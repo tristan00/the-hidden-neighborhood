@@ -1,0 +1,59 @@
+{
+ "id": "street_lights_il_tel_aviv",
+ "name": "Tel Aviv-Yafo street lighting poles (IView2 layer 543 עמודי מאור)",
+ "license": "Tel Aviv-Yafo Municipality open data terms (free reuse with attribution and a link to the licence; https://opendatasource.tel-aviv.gov.il/en/Pages/faq.aspx)",
+ "notes": [
+  "Layer metadata (field names and Hebrew aliases) from the service itself: https://gisn.tel-aviv.gov.il/arcgis/rest/services/IView2/MapServer/543?f=json. One point per lighting pole; ms_panasim = number of lamps on it.",
+  "t_sug (תאור סוג, pole type) -> support: בתוך קיר (inside a wall) -> wall_mounted; מרובע square, קוני conical, דקורטיבי decorative, עץ wood, מתומן octagonal, חח\"י ברזל/בטון/עץ/טרפז (Israel Electric Corp. iron/concrete/wood/trapeze poles), גבוה high, בטון concrete -> pole; לא ידוע unknown -> nothing. לוח משנה (sub-distribution board) is not a lamp and makes no claim."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   32.02,
+   34.73,
+   32.15,
+   34.86
+  ]
+ ],
+ "countries": [
+  "ISR"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gisn.tel-aviv.gov.il/arcgis/rest/services/IView2/MapServer/543/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "t_sug": "!לוח משנה"
+   },
+   "kind": "street_lamp",
+   "geom": "point",
+   "attrs": {
+    "support": "t_sug"
+   },
+   "codes": {
+    "support": [
+     [
+      "בתוך קיר",
+      "wall_mounted"
+     ],
+     [
+      "מרובע|קוני|דקורטיבי|עץ|מתומן|חח\"י*|גבוה|בטון",
+      "pole"
+     ],
+     [
+      "לא ידוע",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

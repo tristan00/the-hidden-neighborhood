@@ -1,0 +1,44 @@
+{
+ "id": "trees_ca_winnipeg",
+ "name": "City of Winnipeg tree inventory (public trees)",
+ "license": "Open Government Licence - Canada (City of Winnipeg open data)",
+ "notes": [
+  "Socrata dataset hfwk-jp4h 'Tree Inventory' (data.winnipeg.ca/api/views/hfwk-jp4h.json): all public trees in the City of Winnipeg with botanical name, common name and precise location; licence Canada Open Government Licence. Asked as GeoJSON with $where=within_box(point, north, west, south, east), ordered by tree_id, paged by $limit/$offset; $select names the point column because the dataset also has an empty location column, which GeoJSON output would otherwise use as the geometry.",
+  "Columns: botanical_name (e.g. Ulmus americana) -> species; tree_id -> register_id; diameter_at_breast_height in cm (column description) is a diameter, not a circumference: not read. No height.",
+  "Socrata GeoJSON features carry no id, so the whole square is asked in one go (tile_zoom 0).",
+  "Coverage: City of Winnipeg [49.71,-97.35,49.99,-96.95]."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   49.71,
+   -97.35,
+   49.99,
+   -96.95
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.winnipeg.ca/resource/hfwk-jp4h.geojson?$select=tree_id,botanical_name,common_name,point&$where=within_box(point,{n},{w},{s},{e})&$order=tree_id&$limit={count}&$offset={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "botanical_name",
+    "register_id": "tree_id"
+   }
+  }
+ ]
+}

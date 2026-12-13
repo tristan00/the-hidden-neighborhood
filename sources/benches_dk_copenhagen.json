@@ -1,0 +1,61 @@
+{
+ "id": "benches_dk_copenhagen",
+ "name": "City of Copenhagen benches and tables (PUMA)",
+ "license": "Københavns Kommune open data (kk.dk/opendata, free use with attribution)",
+ "notes": [
+  "Layer k101:baenke_borde_puma of the City of Copenhagen's keyless GeoServer WFS https://wfs-kbhkort.kk.dk/k101/ows (catalogue https://www.opendata.dk/city-of-copenhagen): benches and tables from the city's park and street asset system PUMA. status 'IDrift' (in service) is mapped; 'TagetPermanentUdAfDrift' (permanently taken out of service) and 'IkkeSatIDriftEndnu' (not yet in service) are not.",
+  "geoobjekttype (values read from the layer): Københavnerbænk (enkelt, dobbelt, ryg mod ryg, rund), Århusbænk, Anden bænk (other bench), Skovbænke (forest benches), Granitbænk, Ortho Bænk, Milewide, Københavnerstol (single seat) -> bench; Bordebænkesæt (table-bench set), A-borde (A-frame picnic tables) -> picnic_table; Ikke registreret (not registered), plinths, grill tables and other tables are not mapped. Coverage: City of Copenhagen."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   55.61,
+   12.44,
+   55.74,
+   12.74
+  ]
+ ],
+ "countries": [
+  "DNK"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://wfs-kbhkort.kk.dk/k101/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=k101:baenke_borde_puma&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "status": "IDrift",
+    "geoobjekttype": "Københavnerbænk*|Århusbænk|Anden bænk|Skovbænke|Granitbænk|Ortho Bænk|Milewide|Københavnerstol"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "bench"
+   },
+   "attrs": {
+    "register_id": "puma_geoobjekt_id"
+   }
+  },
+  {
+   "match": {
+    "status": "IDrift",
+    "geoobjekttype": "Bordebænkesæt|A-borde"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "picnic_table"
+   },
+   "attrs": {
+    "register_id": "puma_geoobjekt_id"
+   }
+  }
+ ]
+}

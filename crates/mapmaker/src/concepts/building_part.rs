@@ -39,8 +39,9 @@ fn own_element(b: &Claim, c: &Claim) -> bool {
     b.key() == c.key() || b.attrs.get("also_from").and_then(|v| v.as_array()).is_some_and(|v| v.iter().any(|k| k.as_str() == Some(&c.key())))
 }
 
-/// the lidar height raster and its bands, when the place has one
-type Lidar = Option<(crate::core::raster::Raster, usize, usize)>;
+/// the height raster building_height measures in (lidar, else a surface-minus-terrain model), when
+/// the place has one
+type Lidar = Option<building_height::Height>;
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("building_part")?;
@@ -52,10 +53,7 @@ pub fn run(w: &mut World) -> Result<()> {
     if claims.is_empty() {
         return Ok(());
     }
-    let lidar: Lidar = w.raster(&hd.raster).cloned().and_then(|r| {
-        let (h, v) = (r.band(&hd.height_band)?, r.band(&hd.veg_band)?);
-        Some((r, h, v))
-    });
+    let lidar: Lidar = building_height::height_raster(w, &hd).ok();
     // each part to the building whose outline it overlaps most (a raised part may overhang the
     // outline: a balcony, an upper floor over the street)
     let boxes: Vec<Option<geo::Rect>> = w.bld.iter().map(|b| b.poly.bounding_rect()).collect();
@@ -138,11 +136,11 @@ pub fn run(w: &mut World) -> Result<()> {
                 half_short * rd.pitch.to_radians().tan()
             };
             let valid = |x: &f64| *x >= bd.height_valid[0] && *x <= bd.height_valid[1];
-            let lidar_top = lidar.as_ref().and_then(|(r, hb, vb)| building_height::top_in(r, *hb, *vb, &exposed, &hd));
+            let lidar_top = lidar.as_ref().and_then(|h| building_height::top_in(h, &exposed, &hd));
             let stated_top = c.f("height").filter(valid);
             if let (Some(m), Some(s)) = (lidar_top, stated_top) {
                 if (m - s).abs() > hd.conflict_m {
-                    w.ledger.conflicts.push(format!("building part {}: height {:.1} m stated, {:.1} m measured in the lidar (stated kept)", c.key(), s, m));
+                    w.ledger.conflicts.push(format!("building part {}: height {:.1} m stated, {:.1} m measured in {} (stated kept)", c.key(), s, m, lidar.as_ref().map_or("", |h| h.src.as_str())));
                     conflicts += 1;
                 }
             }
@@ -219,7 +217,7 @@ pub fn run(w: &mut World) -> Result<()> {
         if left.unsigned_area() > gx::gd().sliver_area {
             let roof_h = parent.ridge - parent.eave;
             let mut inferred: Vec<String> = parent.inferred.iter().filter(|x| ["height", "levels", "roof", "roof_height", "wall_material", "roof_material"].contains(&x.as_str())).cloned().collect();
-            let (eave, ridge) = match lidar.as_ref().and_then(|(r, hb, vb)| building_height::top_in(r, *hb, *vb, &left, &hd)) {
+            let (eave, ridge) = match lidar.as_ref().and_then(|h| building_height::top_in(h, &left, &hd)) {
                 Some(top) => {
                     inferred.retain(|x| x != "height");
                     ((parent.base + top - roof_h).max(parent.base), parent.base + top)
@@ -238,7 +236,7 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("building parts", n_parts);
     w.ledger.observe("building parts that are the building's own outline (one element tagged as both; drawn as the building)", selves);
     w.ledger.observe("buildings drawn as their parts", n_bld);
-    w.ledger.observe("building part tops measured in the lidar", measured);
+    w.ledger.observe(&format!("building part tops measured in {}", lidar.as_ref().map_or("", |h| h.src.as_str())), measured);
     w.ledger.observe("building part heights stated", stated);
     w.ledger.observe("stated building part heights the lidar disagrees with", conflicts);
     w.ledger.observe("building parts with no volume (top at or below the base), left out", dropped);

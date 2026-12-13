@@ -1,8 +1,5 @@
-# building tops measured in the lidar
-raster = "lidar"
-height_band = "height"
-veg_band = "multi"
-veg_min = 0.3
+# building tops measured in a height raster (height above ground)
+# samples this far (m) inside the walls
 inset = 0.5
 sample = 0.5
 quantile = 0.9
@@ -10,3 +7,20 @@ min_samples = 8
 min_height = 2.0
 standing_share = 0.5
 conflict_m = 2.0
+
+# the rasters, in order: the first the place has with the bands named is used alone, and the ledger
+# names it
+#  - "lidar": point-cloud lidar (sources/lidar_*.json); the share of multi-return pulses ("multi")
+#    marks crowns, which are left out (a branch over a roof is not the roof)
+#  - "dem": a published surface model minus a terrain model (sources/dem_*.json); it has no
+#    vegetation band, so a crown over a roof counts as roof: these tops are the surface's, and the
+#    ledger counts them apart
+[[from]]
+raster = "lidar"
+band = "height"
+veg_band = "multi"
+veg_min = 0.3
+
+[[from]]
+raster = "dem"
+band = "height"

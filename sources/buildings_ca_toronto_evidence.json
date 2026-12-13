@@ -1,0 +1,32 @@
+{
+ "id": "buildings_ca_toronto_evidence",
+ "name": "City of Toronto topographic building outlines, around the place, for measured values",
+ "license": "Open Government Licence - Toronto",
+ "notes": [
+  "The same records as buildings_ca_toronto over a wider box, read only to measure values (heights) for buildings no source describes."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   43.58,
+   -79.64,
+   43.86,
+   -79.11
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gis.toronto.ca/arcgis/rest/services/cot_geospatial3/MapServer/2/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "radius_m": 1000.0,
+ "rules_from": "buildings_ca_toronto"
+}

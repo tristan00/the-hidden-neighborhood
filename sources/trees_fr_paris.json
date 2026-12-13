@@ -1,0 +1,60 @@
+{
+ "id": "trees_fr_paris",
+ "name": "Arbres de la Ville de Paris",
+ "license": "ODbL (Ville de Paris, opendata.paris.fr)",
+ "notes": [
+  "Opendatasoft Explore API v2.1 exports/geojson with where=in_bbox(geo_point_2d, s, w, n, e): one GeoJSON FeatureCollection (lon,lat) of every record in the tile, unpaged. Records carry no feature id.",
+  "Dataset les-arbres (https://opendata.paris.fr/explore/dataset/les-arbres/, ~220 000 trees managed by the city: streets, parks, schools, cemeteries). Fields: genre = genus (espece holds only the species epithet, e.g. 'x hispanica', so the genus is the species claim, as osm.json falls back to genus), hauteurenm = height (m), circonferenceencm = girth (cm, not mapped: claims take metres), typeemplacement 'Arbre'.",
+  "hauteurenm 0 means not measured (12% in central Paris, 2026-12-13): a rule without height takes those records."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   48.81,
+   2.22,
+   48.91,
+   2.47
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/les-arbres/exports/geojson?where=in_bbox(geo_point_2d,{s},{w},{n},{e})",
+  "page": 0,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "typeemplacement": "Arbre",
+    "hauteurenm": "0"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "group": "tree",
+   "attrs": {
+    "species": "genre",
+    "register_id": "idbase"
+   }
+  },
+  {
+   "match": {
+    "typeemplacement": "Arbre"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "group": "tree",
+   "attrs": {
+    "species": "genre",
+    "height": "hauteurenm",
+    "register_id": "idbase"
+   }
+  }
+ ]
+}

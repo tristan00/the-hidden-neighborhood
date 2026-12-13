@@ -1,0 +1,44 @@
+{
+ "id": "parcels_il_tel_aviv",
+ "name": "Tel Aviv-Yafo cadastral parcels (IView2 layer 524 חלקות)",
+ "license": "Tel Aviv-Yafo Municipality open data terms (free reuse with attribution and a link to the licence; https://opendatasource.tel-aviv.gov.il/en/Pages/faq.aspx)",
+ "notes": [
+  "Layer metadata (field names and Hebrew aliases) from the service itself: https://gisn.tel-aviv.gov.il/arcgis/rest/services/IView2/MapServer/524?f=json. Israeli cadastre parcels (gush/helka) within the city, loaded from the Survey of Israel cadastre by the municipality.",
+  "ms_gush_vechelka (מספר גוש וחלקה, block and parcel number joined) -> parcel_id; ms_shetach_rashum (שטח רשום, registered area m2) -> recorded_area. The register states no land use."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   32.02,
+   34.73,
+   32.15,
+   34.86
+  ]
+ ],
+ "countries": [
+  "ISR"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gisn.tel-aviv.gov.il/arcgis/rest/services/IView2/MapServer/524/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "ms_chelka": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "ms_gush_vechelka",
+    "recorded_area": "ms_shetach_rashum"
+   }
+  }
+ ]
+}

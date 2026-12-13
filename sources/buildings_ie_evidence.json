@@ -1,0 +1,32 @@
+{
+ "id": "buildings_ie_evidence",
+ "name": "Tailte Éireann Prime2 Buildings (Ireland), around the place, for measured values",
+ "license": "CC BY 4.0 (© Tailte Éireann; attribution required)",
+ "notes": [
+  "The same records as buildings_ie over a wider box, read only to measure typical values (they carry outlines only, so only footprint sizes and spacing)."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   51.35,
+   -10.7,
+   55.45,
+   -5.95
+  ]
+ ],
+ "countries": [
+  "IRL"
+ ],
+ "tile_zoom": 16,
+ "radius_m": 1000.0,
+ "rules_from": "buildings_ie",
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-eu1.arcgis.com/FH5XCsx8rYXqnjF5/arcgis/rest/services/Buildings/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ }
+}

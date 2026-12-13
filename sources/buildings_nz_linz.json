@@ -1,0 +1,69 @@
+{
+ "id": "buildings_nz_linz",
+ "name": "LINZ NZ Building Outlines (New Zealand), LINZ ArcGIS Online",
+ "license": "CC BY 4.0 (Toitu Te Whenua Land Information New Zealand)",
+ "notes": [
+  "Layer LINZ_NZ_Building_Outlines FeatureServer/0 in LINZ's own ArcGIS Online organisation (services.arcgis.com/xdsHIIxuCWByZiCB, item owner administrator_LINZ; keyless), the same records as the LINZ Data Service layer 'NZ Building Outlines' (data.linz.govt.nz/layer/101290, which needs a key there); maxRecordCount 2000.",
+  "Outlines are captured by feature extraction from LINZ aerial imagery (capture_method, capture_source_name e.g. 'Auckland 0.075m Urban Aerial Photos (2017)'; capture_source_to = imagery date, ms since 1970, kept as survey_date). They are roof outlines seen from the air, not wall footprints (LINZ NZ Building Outlines data dictionary).",
+  "use_ (data dictionary: the building's use where known from NZ Facilities): Hospital, School, Supermarket, else Unknown. Unknown states nothing (null); the others become building types hospital, school, supermarket; another value is kept as type_unread. building_id -> register_id; name kept. No heights, storeys or materials.",
+  "Coverage: New Zealand [-47.4, 166.3, -34.3, 178.6]."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -47.4,
+   166.3,
+   -34.3,
+   178.6
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/xdsHIIxuCWByZiCB/arcgis/rest/services/LINZ_NZ_Building_Outlines/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "building_id": "*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "type": "use_",
+    "register_id": "building_id",
+    "name": "name",
+    "survey": "capture_source_name",
+    "survey_date": "capture_source_to"
+   },
+   "codes": {
+    "type": [
+     [
+      "Unknown",
+      null
+     ],
+     [
+      "Hospital",
+      "hospital"
+     ],
+     [
+      "School",
+      "school"
+     ],
+     [
+      "Supermarket",
+      "supermarket"
+     ]
+    ]
+   }
+  }
+ ]
+}

@@ -13,6 +13,10 @@
    -60.0
   ]
  ],
+ "countries": [
+  "USA",
+  "PRI"
+ ],
  "provides": "lidar",
  "tile_zoom": 0,
  "params": {
@@ -105,5 +109,8 @@
    "prof5",
    "prof6"
   ]
- }
+ },
+ "notes": [
+  "countries (2026-12-13): USGS 3DEP covers the United States and Puerto Rico (Natural Earth PRI); the box alone reaches into Canada and Mexico."
+ ]
 }

@@ -1,0 +1,38 @@
+{
+ "id": "ortho_jp_gsi",
+ "name": "GSI 全国最新写真 (seamlessphoto), Japan",
+ "license": "国土地理院コンテンツ利用規約 (CC BY 4.0 compatible; attribution 国土地理院)",
+ "notes": [
+  "XYZ tiles https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg, keyless, Web Mercator 256 px (layer list https://maps.gsi.go.jp/development/ichiran.html: 全国最新写真（シームレス）, zoom 2-18).",
+  "Zoom 18 is the finest served (zoom 19 answers 404, checked at Tokyo 2026-12-13): 0.597 Mercator m/px, about 0.49 m on the ground at 35 N, 0.43 m at 43 N. Coarser than the 0.1-0.3 m the concepts prefer; the best keyless national ortho of Japan found.",
+  "Imagery is GSI 電子国土基本図（オルソ画像） and recent aerial photos, mixed dates per area."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   24.0,
+   122.9,
+   45.6,
+   146.0
+  ]
+ ],
+ "countries": [
+  "JPN"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg",
+  "zoom": 18,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 600
+ },
+ "radius_m": 260.0
+}

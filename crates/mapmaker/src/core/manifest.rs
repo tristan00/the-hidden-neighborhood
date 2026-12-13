@@ -31,6 +31,26 @@ pub struct Rule {
     /// attribute is left out and kept as `<attr>_unread` for the concept to report.
     #[serde(default)]
     pub codes: BTreeMap<String, Vec<(String, Value)>>,
+    /// attributes computed from the record's numbers: claim attribute -> [operator, operand,
+    /// operand] with operator "-" (a difference, e.g. a roof altitude minus the ground altitude
+    /// under it) or "*" (a scale, e.g. centimetres to metres); an operand is a field name or a
+    /// number. A field absent or not a number leaves the attribute out (nothing is guessed).
+    #[serde(default)]
+    pub derive: BTreeMap<String, (String, Value, Value)>,
+}
+
+/// a number from a record's field (numbers and numeric text) or a constant operand
+fn operand(fields: &BTreeMap<String, Value>, o: &Value) -> Option<f64> {
+    let v = match o {
+        Value::String(f) => fields.get(f)?,
+        v => v,
+    };
+    match v {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+    .filter(|x| x.is_finite())
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -118,6 +138,16 @@ impl Manifest {
                     a.insert(attr.clone(), v.clone());
                 }
             }
+            for (attr, (op, x, y)) in &r.derive {
+                let v = match (operand(fields, x), operand(fields, y), op.as_str()) {
+                    (Some(p), Some(q), "-") => Some(p - q),
+                    (Some(p), Some(q), "*") => Some(p * q),
+                    _ => None,
+                };
+                if let Some(v) = v {
+                    a.insert(attr.clone(), Value::from(v));
+                }
+            }
             for (attr, table) in &r.codes {
                 let Some(raw) = a.remove(attr) else { continue };
                 let code = match &raw {
@@ -149,6 +179,7 @@ impl Manifest {
 }
 
 pub fn load_all(dir: &Path) -> Result<Vec<Manifest>> {
+    const OPS: [&str; 2] = ["-", "*"];
     let mut v: Vec<Manifest> = vec![];
     let mut names: Vec<_> = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
     names.sort();
@@ -156,6 +187,9 @@ pub fn load_all(dir: &Path) -> Result<Vec<Manifest>> {
         let m: Manifest = serde_json::from_str(&std::fs::read_to_string(&p)?).with_context(|| format!("manifest {}", p.display()))?;
         if !ROLES.contains(&m.role.as_str()) {
             bail!("manifest {}: role must be one of {:?}", m.id, ROLES);
+        }
+        if let Some((a, (op, _, _))) = m.rules.iter().flat_map(|r| &r.derive).find(|(_, (op, _, _))| !OPS.contains(&op.as_str())) {
+            bail!("manifest {}: derive {a}: operator {op} is not one of {OPS:?}", m.id);
         }
         if v.iter().any(|o| o.id == m.id) {
             bail!("two manifests with id {}", m.id);
@@ -198,5 +232,29 @@ mod tests {
         assert!(rec("").is_empty());
         assert_eq!(rec("77").get("wall_material"), None);
         assert_eq!(rec("77")["wall_material_unread"], json!("77"));
+    }
+
+    /// a derived attribute: a difference of two fields (heights published as altitudes) and a
+    /// scale (centimetres to metres); an absent or non-numeric field gives nothing
+    #[test]
+    fn derived_attributes_from_two_fields_and_a_scale() {
+        let m: Manifest = serde_json::from_value(json!({
+            "id": "t", "name": "t", "license": "t", "role": "facts", "adapter": "features", "priority": 0, "coverage": "global", "tile_zoom": 0,
+            "rules": [{"match": {"id": "*"}, "kind": "building", "geom": "area",
+                       "derive": {"height": ["-", "b3_h_70p", "b3_h_maaiveld"], "eave_height": ["*", "eave_cm", 0.01]}}]
+        }))
+        .unwrap();
+        let rec = |pairs: &[(&str, Value)]| {
+            let mut f: BTreeMap<String, Value> = [("id".to_string(), json!("x"))].into();
+            for (k, v) in pairs {
+                f.insert(k.to_string(), v.clone());
+            }
+            m.apply(&f, "area").remove(0).1
+        };
+        let a = rec(&[("b3_h_70p", json!(14.5)), ("b3_h_maaiveld", json!("2.25")), ("eave_cm", json!(950))]);
+        assert_eq!(a["height"], json!(12.25));
+        assert!((a["eave_height"].as_f64().unwrap() - 9.5).abs() < 1e-9);
+        let b = rec(&[("b3_h_70p", json!(14.5)), ("b3_h_maaiveld", Value::Null), ("eave_cm", json!("n/a"))]);
+        assert!(b.get("height").is_none() && b.get("eave_height").is_none());
     }
 }

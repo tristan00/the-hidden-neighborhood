@@ -1,0 +1,63 @@
+{
+ "id": "buildings_ca_toronto",
+ "name": "City of Toronto topographic building outlines (with derived heights)",
+ "license": "Open Government Licence - Toronto",
+ "notes": [
+  "Layer cot_geospatial3 MapServer/2 'Building Outline Polygon' (gis.toronto.ca; ?f=json, description 'Topographic Data - Building Footprints'): the City of Toronto topographic mapping building outlines (open data 'Topographic Mapping - Building Outlines', open.toronto.ca), captured from high-resolution aerial photography; maxRecordCount 2000, pagination supported.",
+  "Open data description: simple buildings (3 storeys or less) are one polygon at the outer extent of the roof; complex buildings are several overlapping polygons, one per roof elevation (rooftop structures may be collected too). The polygons of one building share BUILDINGID (register_id). Overlapping polygons are left to the builder's fusion (outlines sharing most of the smaller are one building, a small one is a part).",
+  "DERIVED_HEIGHT: roof height above ground in metres (checked on records: houses at 43.6745 N -79.405 E give 10.4-11.0 m; the City Hall towers 76.6 m and 88.6 m over ELEVATION 89.4 m, the ground altitude in m); read as height. ELEVATION (ground altitude above sea level) is not a height and is not read.",
+  "SUBTYPE_DESC values (group-by count 2026-12-13): Building Outline 454596 (building, untyped), Garage 96250 (type garage), Miscellaneous Structure 6848 (not stated to be a building: not read).",
+  "Coverage: City of Toronto, catalogue box for Toronto [43.58,-79.64,43.86,-79.11]. Not in the catalogue (table 13 names only 'Toronto 3D massing', published as shapefiles; this layer carries the heights)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   43.58,
+   -79.64,
+   43.86,
+   -79.11
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gis.toronto.ca/arcgis/rest/services/cot_geospatial3/MapServer/2/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "SUBTYPE_DESC": "Garage"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "height": "DERIVED_HEIGHT",
+    "register_id": "BUILDINGID"
+   },
+   "set": {
+    "type": "garage"
+   },
+   "group": "building"
+  },
+  {
+   "match": {
+    "SUBTYPE_DESC": "Building Outline"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "height": "DERIVED_HEIGHT",
+    "register_id": "BUILDINGID"
+   },
+   "group": "building"
+  }
+ ]
+}

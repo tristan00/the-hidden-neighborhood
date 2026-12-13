@@ -1,0 +1,43 @@
+{
+ "id": "bus_stops_ca_calgary",
+ "name": "Calgary Transit stops (by route)",
+ "license": "Subject to The City of Calgary Open Data Terms of Use (layer copyrightText)",
+ "notes": [
+  "Layer https://services1.arcgis.com/AVP60cs0Q9PEA8rH/arcgis/rest/services/Calgary_Transit_Stops_by_Route_Cross_Reference/FeatureServer/0 ('TRANSIT_ROUTES_STOPS_XREF_PT_V', 11452 records when ported 2026-12-13; catalogue row v13_bus_stop_calgary_transit_stops_by_route_cross_reference_211, Appendix E). Field meanings from the layer's own field list, aliases and coded-value domains (layer JSON ?f=json).",
+  "One record per stop and route (GTFS cross reference), so a stop shared by routes repeats at the same point; the prop concept merges them. STATUS is ACTIVE for all."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.8456,
+   -114.28,
+   51.1931,
+   -113.8977
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/AVP60cs0Q9PEA8rH/arcgis/rest/services/Calgary_Transit_Stops_by_Route_Cross_Reference/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "STATUS": "ACTIVE"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "bus_stop"
+   }
+  }
+ ]
+}

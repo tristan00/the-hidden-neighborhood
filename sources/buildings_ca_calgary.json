@@ -1,0 +1,171 @@
+{
+ "id": "buildings_ca_calgary",
+ "name": "City of Calgary buildings from digital aerial survey (typed footprints)",
+ "license": "Open Government Licence - City of Calgary",
+ "notes": [
+  "Layer Buildings_from_Digital_Aerial_Survey FeatureServer/0 'DAS_BUILDING' (services1.arcgis.com/AVP60cs0Q9PEA8rH, the City of Calgary ArcGIS Online organisation; the same records as open data 'Buildings' uc4c-6kbd on data.calgary.ca): roof outlines digitised from the city's aerial survey, maxRecordCount 2000. No heights (the city's '3D Buildings - Citywide' gives roof and ground altitudes only, see REPORT.md).",
+  "BLDG_CODE / BLDG_CODE_DESC values (group-by on uc4c-6kbd, 2026-12-13): 6 Residential Roof Outline 355404 -> residential; 5 Residential Garage 123954 -> garage; 14 Unclassified 14945 and 8 Miscellaneous (Park Buildings/Structures) 655 -> building, untyped; 2 Commercial 11610 -> commercial; 3 Building Under Construction 1621 -> construction; 11 School Colleges 584 -> school; 10 Religious 292 -> church (as buildings_fr reads Religieux); 9 Parking Garages 219 -> parking; 12 Shopping Centres 92 -> retail; 13 Stadium 12 -> stadium; 1 Bus Shelter 2072 and 7 LRT Stations and Shelters 126 are shelters, not buildings: not read.",
+  "Coverage: City of Calgary [50.84,-114.32,51.22,-113.85]."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   50.84,
+   -114.32,
+   51.22,
+   -113.85
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/AVP60cs0Q9PEA8rH/arcgis/rest/services/Buildings_from_Digital_Aerial_Survey/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "BLDG_CODE": "6"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "OBJECTID"
+   },
+   "set": {
+    "type": "residential"
+   },
+   "group": "building"
+  },
+  {
+   "match": {
+    "BLDG_CODE": "5"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "OBJECTID"
+   },
+   "set": {
+    "type": "garage"
+   },
+   "group": "building"
+  },
+  {
+   "match": {
+    "BLDG_CODE": "2"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "OBJECTID"
+   },
+   "set": {
+    "type": "commercial"
+   },
+   "group": "building"
+  },
+  {
+   "match": {
+    "BLDG_CODE": "11"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "OBJECTID"
+   },
+   "set": {
+    "type": "school"
+   },
+   "group": "building"
+  },
+  {
+   "match": {
+    "BLDG_CODE": "10"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "OBJECTID"
+   },
+   "set": {
+    "type": "church"
+   },
+   "group": "building"
+  },
+  {
+   "match": {
+    "BLDG_CODE": "9"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "OBJECTID"
+   },
+   "set": {
+    "type": "parking"
+   },
+   "group": "building"
+  },
+  {
+   "match": {
+    "BLDG_CODE": "12"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "OBJECTID"
+   },
+   "set": {
+    "type": "retail"
+   },
+   "group": "building"
+  },
+  {
+   "match": {
+    "BLDG_CODE": "13"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "OBJECTID"
+   },
+   "set": {
+    "type": "stadium"
+   },
+   "group": "building"
+  },
+  {
+   "match": {
+    "BLDG_CODE": "3"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "OBJECTID"
+   },
+   "set": {
+    "type": "construction"
+   },
+   "group": "building"
+  },
+  {
+   "match": {
+    "BLDG_CODE": "14|8"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "OBJECTID"
+   },
+   "group": "building"
+  }
+ ]
+}

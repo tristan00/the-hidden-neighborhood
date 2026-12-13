@@ -1,0 +1,46 @@
+{
+ "id": "waste_baskets_dk_copenhagen",
+ "name": "City of Copenhagen litter bins (PUMA)",
+ "license": "Københavns Kommune open data (kk.dk/opendata, free use with attribution)",
+ "notes": [
+  "Layer k101:affaldskurve_puma of the City of Copenhagen's keyless GeoServer WFS https://wfs-kbhkort.kk.dk/k101/ows (catalogue https://www.opendata.dk/city-of-copenhagen): the city's litter bins (all status 'IDrift', in service). type values read from the layer: the bin models (Københavnerkurven, Richard Møller, Pizzakurv, Tremmekurv, Bikab, Tårnkurv, Cecilia, Kampvognen, Pariserkurv, Trådkurv, CitySolar smart bin, Maxikurv, Lotus, Panser...) -> waste_basket; 660L/120L containers, ash trays (Askebæger), needle bins (Kanylebeholder) and Ukendt (unknown) are not mapped. Coverage: City of Copenhagen."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   55.61,
+   12.44,
+   55.74,
+   12.74
+  ]
+ ],
+ "countries": [
+  "DNK"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://wfs-kbhkort.kk.dk/k101/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=k101:affaldskurve_puma&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "status": "IDrift",
+    "type": "*!Ukendt|Askebæger|Kanylebeholder|660L Container*|120L container"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "waste_basket"
+   },
+   "attrs": {
+    "register_id": "puma_geoobjektid"
+   }
+  }
+ ]
+}

@@ -18,6 +18,9 @@
    9.46
   ]
  ],
+ "countries": [
+  "DEU"
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://www.wms.nrw.de/geobasis/wms_nw_dop?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=nw_dop_rgb&STYLES=&CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/jpeg",

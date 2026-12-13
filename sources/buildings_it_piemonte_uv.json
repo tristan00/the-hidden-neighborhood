@@ -1,0 +1,48 @@
+{
+ "id": "buildings_it_piemonte_uv",
+ "name": "Regione Piemonte BDTRE unità volumetriche (building volumes with height), WFS",
+ "license": "CC BY 4.0 (Regione Piemonte, BDTRE)",
+ "notes": [
+  "Layer ms:un_vol ('Unita volumetrica') of https://geoservices.csi.it/ms/wfs/taims/rp-01/taimswfs/bdtre_imm (geojson, lon/lat).",
+  "un_vol_av 'altezza volume': per the DBT specification (Lombardia Allegato 2 III p.133, national catalogue class UN_VOL) the height of the building portion used to compute volumes; a volume unit is extruded from its base up to its 'quota di gronda' (eave level, p.129-130), so un_vol_av is the eave height above the base. In Piemonte most values come from ARPA Piemonte DSM-DTM lidar (modo_prod 'altezza volumi da ARPA PIEMONTE (DSM-DTM,LAS)'), in whole metres.",
+  "un_vol_por: al suolo (base on the ground), ad aggetto / soffitto di portico / sottopassaggio (raised bases). Only 'al suolo' units are used, so the height is above the ground.",
+  "These are building claims of their own source: where a volume unit has the same outline as a BDTRE edificio (buildings_it_piemonte) the builder joins them and takes the eave height; volume units that are only part of a building are not merged (their attributes are not taken)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   44.05,
+   6.62,
+   46.47,
+   9.22
+  ]
+ ],
+ "countries": [
+  "ITA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geoservices.csi.it/ms/wfs/taims/rp-01/taimswfs/bdtre_imm?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=ms:un_vol&outputFormat=geojson&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "data_fin": "9999*",
+    "un_vol_por": "al suolo"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "eave_height": "un_vol_av",
+    "register_id": "uuid"
+   }
+  }
+ ]
+}

@@ -42,7 +42,7 @@
    "green",
    "blue"
   ],
-  "max_tiles": 500,
+  "max_tiles": 1100,
   "max_zoom": 23,
   "origin_tol": 1.0,
   "years": [
@@ -58,5 +58,8 @@
   "export_max_px": 2048,
   "coarser_steps": 1
  },
- "radius_m": 260.0
+ "radius_m": 260.0,
+ "notes": [
+  "max_tiles 1100 (2026-12-13): the zoom is the first whose pixels reach target_m (0.15 m), which is zoom 20 from about 48 to 60 degrees of latitude (zoom 19 pixels are 0.2986 m x cos(lat)); a 620 m square (half 250 m plus margin 60 m) there takes up to (620 / (256 x 0.0746))^2 = 1056 tiles at 60 N (Dublin, 53.35 N, needed 552, over the former 500)."
+ ]
 }

@@ -1,0 +1,155 @@
+{
+ "id": "buildings_au_melbourne",
+ "name": "City of Melbourne building footprints 2020 (tiered, with heights)",
+ "license": "CC BY 4.0 (City of Melbourne)",
+ "notes": [
+  "Dataset 2020-building-footprints on the City of Melbourne open data portal (data.melbourne.vic.gov.au/explore/dataset/2020-building-footprints, Opendatasoft Explore API v2.1, keyless): every structure in the City of Melbourne municipality as footprint polygons, captured 2020. Asked through the GeoJSON export with where=in_bbox(geo_shape, s, w, n, e), ordered by structure_id,tier and paged by limit/offset.",
+  "Field meanings (dataset schema, field descriptions): a structure with a major change of built form is cut into tiers stacked vertically, tier 1 at the ground; footprint_min/max_elevation = base/top of this tier (m AHD); structure_min_elevation = base of the whole structure (m AHD); footprint_extrusion = this tier's own thickness; structure_extrusion = top of this tier above the structure's base (checked on records: 803334 tier 3 = 50.0 - 13.0 = 37.0 m). So structure_extrusion is the height above ground of the tier's top.",
+  "Tier 1 records are the building (height = top of the ground tier above ground, metres); tiers 2+ are building_part (height = top of that tier above ground; their base above ground is structure_extrusion - footprint_extrusion, which no field states, so min_height is not set). The building's overall top is the highest of its parts.",
+  "footprint_type values (group_by on the dataset): Structure 37142, Tram Stop 281, Bridge 183, Jetties 63, Toilet 45, Train Platform 25, Ramp 11. Structure and Toilet (set type toilets) are read; bridges, jetties, ramps, platforms and tram stops are not buildings.",
+  "roof_type (dataset field description: 'Flat', 'Hip', 'Gable', 'Pyramid', 'Shed') -> OSM roof:shape words flat, hipped, gabled, pyramidal, skillion (a shed roof is a single slope).",
+  "Opendatasoft GeoJSON features carry no id, so one request over the whole square (tile_zoom 0) avoids the same footprint coming once per tile.",
+  "A newer 2023-building-footprints dataset (captured May 2023) has the same fields but no tier field, so its ground tier cannot be told from the upper ones by a field pattern; the 2020 dataset is used.",
+  "Coverage: the City of Melbourne municipality (Melbourne CBD, Docklands, Southbank, Carlton, North/West Melbourne, Parkville, Kensington, South Yarra west, East Melbourne)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -37.851,
+   144.896,
+   -37.775,
+   144.991
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/2020-building-footprints/exports/geojson?where=in_bbox(geo_shape,{s},{w},{n},{e})&order_by=structure_id,tier&limit={count}&offset={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "tier": "1",
+    "footprint_type": "Structure"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "height": "structure_extrusion",
+    "roof_shape": "roof_type",
+    "register_id": "structure_id"
+   },
+   "codes": {
+    "roof_shape": [
+     [
+      "Flat",
+      "flat"
+     ],
+     [
+      "Gable",
+      "gabled"
+     ],
+     [
+      "Hip",
+      "hipped"
+     ],
+     [
+      "Pyramid",
+      "pyramidal"
+     ],
+     [
+      "Shed",
+      "skillion"
+     ]
+    ]
+   },
+   "group": "b"
+  },
+  {
+   "match": {
+    "tier": "1",
+    "footprint_type": "Toilet"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "height": "structure_extrusion",
+    "roof_shape": "roof_type",
+    "register_id": "structure_id"
+   },
+   "set": {
+    "type": "toilets"
+   },
+   "codes": {
+    "roof_shape": [
+     [
+      "Flat",
+      "flat"
+     ],
+     [
+      "Gable",
+      "gabled"
+     ],
+     [
+      "Hip",
+      "hipped"
+     ],
+     [
+      "Pyramid",
+      "pyramidal"
+     ],
+     [
+      "Shed",
+      "skillion"
+     ]
+    ]
+   },
+   "group": "b"
+  },
+  {
+   "match": {
+    "tier": "*!1",
+    "footprint_type": "Structure|Toilet"
+   },
+   "kind": "building_part",
+   "geom": "area",
+   "attrs": {
+    "height": "structure_extrusion",
+    "roof_shape": "roof_type",
+    "register_id": "structure_id"
+   },
+   "codes": {
+    "roof_shape": [
+     [
+      "Flat",
+      "flat"
+     ],
+     [
+      "Gable",
+      "gabled"
+     ],
+     [
+      "Hip",
+      "hipped"
+     ],
+     [
+      "Pyramid",
+      "pyramidal"
+     ],
+     [
+      "Shed",
+      "skillion"
+     ]
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,48 @@
+{
+ "id": "parcels_ca_winnipeg",
+ "name": "City of Winnipeg assessment parcels (with building register fields)",
+ "license": "Open Government Licence - Canada (City of Winnipeg open data)",
+ "notes": [
+  "Socrata dataset d4mq-wa44 'Assessment Parcels' (data.winnipeg.ca/api/views/d4mq-wa44.json): every assessment parcel of the City of Winnipeg from the Assessment and Taxation Department, licence Canada Open Government Licence. Asked as GeoJSON with $where=within_box(geometry, north, west, south, east), ordered by roll_number and paged by $limit/$offset (Socrata SODA 2.1).",
+  "Fields (dataset columns): roll_number = assessment roll id; property_use_code = use code with its words (e.g. 'RESSD - DETACHED SINGLE DWELLING', 'CNAPT - CONDO APARTMENT', 'CMOFF - OFFICE'), read as use (the lot concept matches use words); year_built; building_type = storey description of the main building (ONE STOREY, TWO STOREY, ONE & 1/2 STOREY, BI-LEVEL, 4 LEVEL SPLIT ...); dwelling_units; assessed_land_area (land area; column description 'In Square Feet', so it is kept as assessed_land_area_sqft, not recorded_area). These building fields are kept on the parcel as stated (year_built, building_type, units); the builder reads use.",
+  "Socrata GeoJSON features carry no id, so the whole square is asked in one go (tile_zoom 0) to avoid one record per tile.",
+  "Coverage: City of Winnipeg, catalogue box [49.71,-97.35,49.99,-96.95]."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   49.71,
+   -97.35,
+   49.99,
+   -96.95
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.winnipeg.ca/resource/d4mq-wa44.geojson?$where=within_box(geometry,{n},{w},{s},{e})&$order=roll_number&$limit={count}&$offset={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "roll_number",
+    "use": "property_use_code",
+    "year_built": "year_built",
+    "building_type": "building_type",
+    "units": "dwelling_units",
+    "assessed_land_area_sqft": "assessed_land_area"
+   }
+  }
+ ]
+}

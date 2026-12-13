@@ -1,0 +1,43 @@
+{
+ "id": "furniture_be_flanders_grb_wri",
+ "name": "GRB WRI (Flanders): manhole covers",
+ "license": "Modellicentie Gratis Hergebruik / CC0-compatible open data (Digitaal Vlaanderen, Basiskaart Vlaanderen GRB)",
+ "notes": [
+  "WFS https://geo.api.vlaanderen.be/GRB/wfs, typeName GRB:WRI (riooldeksel / putdeksel points), Basiskaart Vlaanderen (GRB). GeoJSON with srsName EPSG:4326 answers lon,lat order (checked 2026-12-13 in Gent). Code labels: LBLTYPE in every record (with TYPE its code) and the Objectenhandboek GRB https://www.vlaanderen.be/digitaal-vlaanderen/onze-diensten-en-platformen/basiskaart-vlaanderen-grb/objectenhandboek-basiskaart-vlaanderen-grb.",
+  "TYPE / LBLTYPE: 1 cirkelvormig putdeksel (round manhole cover), 2 vierkant putdeksel (square manhole cover) -> furniture manhole. H is the cover's altitude (m TAW), not a size, and is not mapped."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.68,
+   2.54,
+   51.51,
+   5.92
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geo.api.vlaanderen.be/GRB/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=GRB:WRI&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "LBLTYPE": "cirkelvormig putdeksel|vierkant putdeksel"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "manhole"
+   }
+  }
+ ],
+ "tile_zoom": 16
+}

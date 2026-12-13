@@ -1,0 +1,131 @@
+{
+ "id": "furniture_nl_bgt_straatmeubilair",
+ "name": "BGT straatmeubilair: street furniture (Netherlands)",
+ "license": "CC0 (BGT, Basisregistratie Grootschalige Topografie, via PDOK)",
+ "notes": [
+  "OGC API Features https://api.pdok.nl/lv/bgt/ogc/v1 (Basisregistratie Grootschalige Topografie, PDOK). The API serves every past version of each object too; the CQL2 filter 'eind_registratie IS NULL' (filter-lang=cql2-text, checked 2026-12-13) keeps only current versions, and the rules also require eind_registratie absent and status 'bestaand' (existing; 'plan' objects are planned).",
+  "Collection straatmeubilair.",
+  "plus_type (TypeStraatmeubilairPlus): lichtpunt = light point not on a mast -> street_lamp; slagboom = barrier arm -> gate lift_gate; bank -> bench; abri = bus shelter -> shelter; fietsenrek, parkeerbeugel, fietsenkluis -> bicycle_parking; brievenbus -> post_box; reclamezuil = advertising column -> advertising; betaalautomaat = (parking) pay machine -> vending_machine; openbaar toilet -> toilets; telefooncel -> telephone; picknicktafel -> picnic_table; fontein -> fountain; kunstobject -> artwork; herdenkingsmonument -> memorial; speelvoorziening -> playground; bolder -> bollard.",
+  "IMGeo value lists: Gegevenscatalogus IMGeo (https://docs.geostandaarden.nl/imgeo/catalogus/imgeo/, sections 3.2 and 8; PDOK serves IMGeo 2.1 codespaces with the same value strings); values seen in the data at Amsterdam, Utrecht and Rotterdam on 2026-12-13."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.75,
+   3.35,
+   53.56,
+   7.23
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://api.pdok.nl/lv/bgt/ogc/v1/collections/straatmeubilair/items?bbox={w},{s},{e},{n}&limit=1000&f=json&filter=eind_registratie%20IS%20NULL&filter-lang=cql2-text",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "eind_registratie": "!*",
+    "status": "bestaand",
+    "plus_type": "lichtpunt"
+   },
+   "kind": "street_lamp",
+   "geom": "point",
+   "group": "s"
+  },
+  {
+   "match": {
+    "eind_registratie": "!*",
+    "status": "bestaand",
+    "plus_type": "slagboom"
+   },
+   "kind": "gate",
+   "geom": "point",
+   "set": {
+    "type": "lift_gate"
+   },
+   "group": "s"
+  },
+  {
+   "match": {
+    "eind_registratie": "!*",
+    "status": "bestaand",
+    "plus_type": "*"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "type": "plus_type"
+   },
+   "group": "s",
+   "codes": {
+    "type": [
+     [
+      "bank",
+      "bench"
+     ],
+     [
+      "abri",
+      "shelter"
+     ],
+     [
+      "fietsenrek|parkeerbeugel|fietsenkluis",
+      "bicycle_parking"
+     ],
+     [
+      "brievenbus",
+      "post_box"
+     ],
+     [
+      "reclamezuil",
+      "advertising"
+     ],
+     [
+      "betaalautomaat",
+      "vending_machine"
+     ],
+     [
+      "openbaar toilet",
+      "toilets"
+     ],
+     [
+      "telefooncel",
+      "telephone"
+     ],
+     [
+      "picknicktafel",
+      "picnic_table"
+     ],
+     [
+      "fontein",
+      "fountain"
+     ],
+     [
+      "kunstobject",
+      "artwork"
+     ],
+     [
+      "herdenkingsmonument",
+      "memorial"
+     ],
+     [
+      "speelvoorziening",
+      "playground"
+     ],
+     [
+      "bolder",
+      "bollard"
+     ]
+    ]
+   }
+  }
+ ]
+}

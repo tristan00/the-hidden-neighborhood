@@ -1,0 +1,44 @@
+{
+ "id": "parcels_lu_cadastre",
+ "name": "Luxembourg cadastral parcels (PCN, INSPIRE CP)",
+ "license": "CC0 (Administration du cadastre et de la topographie, geoportail.lu / data.public.lu open data)",
+ "notes": [
+  "Catalogue row parcels_lu_cadastre: WFS 2.0 https://wms.inspire.geoportail.lu/geoserver/cp/wfs, typeName cp:CP.CadastralParcel, outputFormat application/json, keyless. With srsName EPSG:4326 the answer is lon,lat (checked 2026-12-13: first vertex [6.13088, 49.61123]); features have ids CP.CadastralParcel.PARCELLES.<ref>.",
+  "Fields (flattened INSPIRE CP): national_cadastral_reference (e.g. 075F00405002684 = commune/section/number) -> parcel_id; area (m2, area_uom 'm2') -> recorded_area; label = parcel number as printed on the plan. No land-use field: parcel use is not stated."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   49.44,
+   5.73,
+   50.19,
+   6.53
+  ]
+ ],
+ "countries": [
+  "LUX"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://wms.inspire.geoportail.lu/geoserver/cp/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=cp:CP.CadastralParcel&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "national_cadastral_reference": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "national_cadastral_reference",
+    "recorded_area": "area"
+   }
+  }
+ ]
+}

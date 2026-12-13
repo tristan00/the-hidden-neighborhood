@@ -1,0 +1,102 @@
+{
+ "id": "trees_fi_helsinki",
+ "name": "City of Helsinki tree register (street and park trees)",
+ "license": "CC BY 4.0 (City of Helsinki, Helsinki Region Infoshare)",
+ "notes": [
+  "Layer avoindata:Puurekisteri_piste of https://kartta.hel.fi/ws/geoserver/avoindata/wfs: the city's register of street and park trees maintained by the Urban Environment Division (datanomistaja Helsinki/MAKA). Dataset page: 'Helsingin kaupungin puurekisteri' https://hri.fi/data/en/dataset/helsingin-kaupungin-puurekisteri.",
+  "Fields: suku = genus (scientific), laji = species epithet, suomenknimi = Finnish common name, kokoluokka = trunk diameter class ('0 - 10 cm' ... '70 cm -'), paatyyppi = Katu (street) / Puisto (park), tunnus = tree id. species takes the genus (the record's scientific name; the epithet is a separate field the rules cannot join). 'Määrittelemättä' (undetermined) and 'TunnistamatonLEHTI'/'TunnistamatonHAVU' (unidentified broadleaf/conifer) state no genus.",
+  "leaf_type follows from the genus (OSM Key:leaf_type, https://wiki.openstreetmap.org/wiki/Key:leaf_type): conifers Pinus, Picea, Larix, Abies, Tsuga, Thuja, Pseudotsuga, Juniperus, Taxus, Chamaecyparis, Thujopsis, Sciadopitys and 'TunnistamatonHAVU' -> needleleaved; the listed broadleaf genera and 'TunnistamatonLEHTI' -> broadleaved; shrub genera and Ginkgo are left unread. Genera listed are those found in the full layer (67860 records, 2026-12-13).",
+  "No height or crown in the register; the trunk diameter class is kept as trunk_diameter_class (text). Coverage: City of Helsinki."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   60.0,
+   24.76,
+   60.33,
+   25.29
+  ]
+ ],
+ "countries": [
+  "FIN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://kartta.hel.fi/ws/geoserver/avoindata/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=avoindata:Puurekisteri_piste&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "suku": "Määrittelemättä|Tunnistamaton*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "group": "tree",
+   "attrs": {
+    "leaf_type": "suku",
+    "trunk_diameter_class": "kokoluokka",
+    "name_fi": "suomenknimi",
+    "register_id": "tunnus"
+   },
+   "codes": {
+    "leaf_type": [
+     [
+      "Pinus|Picea|Larix|Abies|Tsuga|Thuja|Pseudotsuga|Juniperus|Taxus|Chamaecyparis|Thujopsis|Sciadopitys|TunnistamatonHAVU",
+      "needleleaved"
+     ],
+     [
+      "Tilia|Acer|Betula|Ulmus|Sorbus|Quercus|Alnus|Prunus|Malus|Populus|Salix|Crataegus|Fraxinus|Aesculus|Juglans|Carpinus|Euonymus|Amelanchier|Pterocarya|Corylus|Pyrus|Fagus|Syringa|Cornus|Rhododendron|Magnolia|Phellodendron|Cercidiphyllum|Laburnum|Ostrya|Cladrastis|Maackia|Carya|Celtis|Sassafras|Styrax|Stewartia|Hamamelis|Ilex|Viburnum|TunnistamatonLEHTI",
+      "broadleaved"
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "suku": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "group": "tree",
+   "attrs": {
+    "leaf_type": "suku",
+    "trunk_diameter_class": "kokoluokka",
+    "name_fi": "suomenknimi",
+    "register_id": "tunnus",
+    "species": "suku"
+   },
+   "codes": {
+    "leaf_type": [
+     [
+      "Pinus|Picea|Larix|Abies|Tsuga|Thuja|Pseudotsuga|Juniperus|Taxus|Chamaecyparis|Thujopsis|Sciadopitys|TunnistamatonHAVU",
+      "needleleaved"
+     ],
+     [
+      "Tilia|Acer|Betula|Ulmus|Sorbus|Quercus|Alnus|Prunus|Malus|Populus|Salix|Crataegus|Fraxinus|Aesculus|Juglans|Carpinus|Euonymus|Amelanchier|Pterocarya|Corylus|Pyrus|Fagus|Syringa|Cornus|Rhododendron|Magnolia|Phellodendron|Cercidiphyllum|Laburnum|Ostrya|Cladrastis|Maackia|Carya|Celtis|Sassafras|Styrax|Stewartia|Hamamelis|Ilex|Viburnum|TunnistamatonLEHTI",
+      "broadleaved"
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "suku": "!*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "group": "tree",
+   "attrs": {
+    "leaf_type": "suku",
+    "trunk_diameter_class": "kokoluokka",
+    "name_fi": "suomenknimi",
+    "register_id": "tunnus"
+   }
+  }
+ ]
+}

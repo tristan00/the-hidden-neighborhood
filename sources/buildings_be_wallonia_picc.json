@@ -1,0 +1,138 @@
+{
+ "id": "buildings_be_wallonia_picc",
+ "name": "PICC bâtiments, emprise (Wallonia): surveyed building footprints with use",
+ "license": "CC BY 4.0 (SPW, PICC - Projet Informatique de Cartographie Continue)",
+ "notes": [
+  "PICC vDIFF, ArcGIS MapServer https://geoservices.wallonie.be/arcgis/rest/services/TOPOGRAPHIE/PICC_VDIFF/MapServer, layer 11 (Construction - Bâtiment - Emprise), read by query with f=geojson, inSR/outSR 4326 (lon,lat), paged by resultOffset (supportsPagination true, maxRecordCount 2000). The catalogue said the PICC vectors were display-only; the layers have the Query capability and answer keyless (2026-12-13). PICC: 1:1000 reference scale, x/y/z accuracy under 25 cm, updated weekly, licence CC BY 4.0 (catalogue https://geoportail.wallonie.be/catalogue/b795de68-726c-4bdf-a62a-a42686aa5b6f.html).",
+  "Code meanings: NATUR_CODE with its own label NATUR_DESC in every record (distinct values listed by the service, returnDistinctValues), and the PICC definitions document https://geoportail.wallonie.be/files/PDF/PICC/D%c3%a9finitions_PICC.pdf.",
+  "NATUR_CODE values (all 30 listed by the service): ADM Administration, ANE Annexe, BAT Habitation (a building for people to live in, with a house number; also the value for a building fitting no other category), BSP and CUL Culture, sport ou loisir, BUG Bus - gare, BUI Building (a tall building for dwellings or commerce: residential or commercial, so no type), CEE Château d'eau, CHT Château, CPE Carport emprise, FRM Agricole, FUN Funérarium, HDV Maison communale, HOP Hôpital, IDS Industriel, LDC Lieu de culte, MAG Commerce ou service, MDR Maison de repos, MUS Musée, POL Police, POM Pompier, PRI Prison, PST Poste, SCF Scolaire fondamental, SCO Scolaire, SCS Scolaire secondaire, SCU Scolaire supérieur, SDE Station d'épuration, STS Station service, TRG Gare.",
+  "Types are the OSM building words for those uses (BAT residential since a Habitation can be a house or a block of flats; MDR, a care home, residential; LDC religious; STS, a filling station, commercial). GEOREF_ID is the PICC object id. No storeys, heights or materials are published in this layer; TYPE_CODE is '(G)' (not detailed) here."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   49.49,
+   2.84,
+   50.82,
+   6.41
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geoservices.wallonie.be/arcgis/rest/services/TOPOGRAPHIE/PICC_VDIFF/MapServer/11/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "NATUR_CODE": "*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "type": "NATUR_CODE",
+    "register_id": "GEOREF_ID"
+   },
+   "codes": {
+    "type": [
+     [
+      "BAT",
+      "residential"
+     ],
+     [
+      "ANE",
+      "outbuilding"
+     ],
+     [
+      "CPE",
+      "carport"
+     ],
+     [
+      "FRM",
+      "barn"
+     ],
+     [
+      "MAG",
+      "commercial"
+     ],
+     [
+      "STS",
+      "commercial"
+     ],
+     [
+      "IDS",
+      "industrial"
+     ],
+     [
+      "SDE",
+      "industrial"
+     ],
+     [
+      "ADM",
+      "government"
+     ],
+     [
+      "HDV",
+      "civic"
+     ],
+     [
+      "BSP|CUL|MUS|FUN|POL|PRI|PST",
+      "civic"
+     ],
+     [
+      "POM",
+      "fire_station"
+     ],
+     [
+      "HOP",
+      "hospital"
+     ],
+     [
+      "MDR",
+      "residential"
+     ],
+     [
+      "LDC",
+      "religious"
+     ],
+     [
+      "SCF|SCO|SCS",
+      "school"
+     ],
+     [
+      "SCU",
+      "university"
+     ],
+     [
+      "BUG",
+      "transportation"
+     ],
+     [
+      "TRG",
+      "train_station"
+     ],
+     [
+      "CEE",
+      "water_tower"
+     ],
+     [
+      "CHT",
+      "castle"
+     ],
+     [
+      "BUI",
+      null
+     ]
+    ]
+   }
+  }
+ ],
+ "tile_zoom": 16
+}

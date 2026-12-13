@@ -1,0 +1,44 @@
+{
+ "id": "furniture_fr_lyon_corbeilles",
+ "name": "Corbeilles de rue, Métropole de Lyon (litter bins)",
+ "license": "Licence Ouverte / Etalab 2.0 (Métropole de Lyon, data.grandlyon.com)",
+ "notes": [
+  "WFS 2.0 https://data.grandlyon.com/geoserver/metropole-de-lyon/ows (GeoServer, keyless), GeoJSON with srsName EPSG:4326, answered in lon,lat order for this layer (checked with probe 2026-12-13).",
+  "Layer gin_nettoiement.gincorbeille (street litter bins of the cleaning service): every record is a bin -> furniture type waste_basket (set: the layer holds only bins). identifiant -> register_id."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   45.55,
+   4.65,
+   45.95,
+   5.12
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.grandlyon.com/geoserver/metropole-de-lyon/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=metropole-de-lyon:gin_nettoiement.gincorbeille&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "waste_basket"
+   },
+   "attrs": {
+    "register_id": "identifiant"
+   }
+  }
+ ]
+}

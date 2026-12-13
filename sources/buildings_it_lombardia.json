@@ -1,0 +1,107 @@
+{
+ "id": "buildings_it_lombardia",
+ "name": "Regione Lombardia DBTR corpi edificati (buildings with use), ArcGIS MapServer",
+ "license": "CC BY 4.0 (Regione Lombardia, DBTR)",
+ "notes": [
+  "Layer 97 'Corpo edificato (1.000 <= scala <= 2.000)' of https://www.cartografia.servizirl.it/arcgis2/rest/services/BaseMap/dbtr/MapServer (read 2026-12-13): building outlines (cr_edf_ct = edificio) joined to their use table. The layer refuses resultOffset/resultRecordCount (HTTP 400), so one request per tile; page is set above the server's maxRecordCount (1000) so no repeat request is made. A z16 tile in central Milan holds a few hundred buildings.",
+  "edifc_uso labels are the use categories of the national DBT content specification (Catalogo dei Dati Territoriali, DM 10/11/2011, class EDIFC attribute EDIFC_USO 'categoria uso': 01 residenziale / 0101 abitativa, 02 amministrativo (municipio, sede provincia/regione...), 03 servizio pubblico (sanità, università, poste, tribunale, forze dell'ordine, vigili del fuoco...), commerciale, industriale, agricolo, ricreativo (sede di attività culturali: teatro, museo), luogo di culto, 95 altro); read in Regione Lombardia 'Specifiche di contenuto' Allegato 2 III, pp. 135-140. Mapped: residenziale*/abitativa -> residential (Piemonte's mixed 'residenziale e commerciale' / 'residenziale e ufficio pubblico' keep dwellings, so residential), commerciale -> commercial, industriale -> industrial, administrative/public-service/worship/university/museum/theatre/recreational-cultural -> civic, strutture ricettive (accommodation) -> hotel, agricolturale/allevamento (farm/livestock building) -> barn, altro / Non conosciuto / uso misto di altro tipo -> nothing; any other label (sports, transport, barracks, prison, car park, fuel station...) is kept as type_unread.",
+  "cr_edf_st (EDIFC_STAT): costruito, in costruzione, diruto/rudere (Lombardia Allegato 2 III p.140): ruins and buildings under construction are typed ruins / construction.",
+  "Heights: the DBTR 'Unità volumetrica' layer 94 holds un_vol_av (eave height) but the service returns no geometry for it (geometry null in json and geojson), so it cannot be used."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   44.68,
+   8.5,
+   46.64,
+   11.43
+  ]
+ ],
+ "countries": [
+  "ITA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://www.cartografia.servizirl.it/arcgis2/rest/services/BaseMap/dbtr/MapServer/97/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson",
+  "page": 2000,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "dbtr_vs_cr_edf_me.cr_edf_st": "diruto*|rudere*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "dbtr_vs_cr_edf_me.cr_edf_id"
+   },
+   "set": {
+    "type": "ruins"
+   }
+  },
+  {
+   "match": {
+    "dbtr_vs_cr_edf_me.cr_edf_st": "in costruzione"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "dbtr_vs_cr_edf_me.cr_edf_id"
+   },
+   "set": {
+    "type": "construction"
+   }
+  },
+  {
+   "match": {
+    "dbtr_vs_cr_edf_me.cr_edf_ct": "edificio"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "dbtr_vs_cr_edf_me.cr_edf_id",
+    "type": "dbtr_vs_cr_edf_edifc_uso.edifc_uso"
+   },
+   "codes": {
+    "type": [
+     [
+      "residenziale*|abitativa",
+      "residential"
+     ],
+     [
+      "commerciale|sede di banca|sede di centro commerciale",
+      "commercial"
+     ],
+     [
+      "strutture ricettive",
+      "hotel"
+     ],
+     [
+      "industriale*|stabilimento industriale",
+      "industrial"
+     ],
+     [
+      "agricolturale|allevamento",
+      "barn"
+     ],
+     [
+      "amministrativo*|servizio pubblico*|luogo di culto*|universit*|museo|biblioteca|teatro*|ricreativo*|sanit*|istruzione*|sede di scuola*|sede di ospedale|sede di attivit* culturali|sede di forze dell'ordine|sede provincia|sede regione|sede di citt* metropolitana|municipio|sede di tribunale|sede di vigili del fuoco|sede di poste*|sede di servizio socio assistenziale",
+      "civic"
+     ],
+     [
+      "altro|Non conosciuto|uso misto di altro tipo",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

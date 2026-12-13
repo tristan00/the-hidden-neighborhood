@@ -1,0 +1,43 @@
+{
+ "id": "trees_nl_amsterdam",
+ "name": "Gemeente Amsterdam tree register (bomen stamgegevens)",
+ "license": "CC0 (Gemeente Amsterdam, api.data.amsterdam.nl)",
+ "notes": [
+  "WFS https://api.data.amsterdam.nl/v1/wfs/bomen/ typeName stamgegevens, outputFormat geojson (answers CRS84 lon,lat). soortnaam = scientific name (with cultivar); id = register id; boomhoogteklasse_actueel is a height class ('c. 9 tot 12 m.') and stamdiameterklasse a diameter class: classes are not mapped."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   52.27,
+   4.72,
+   52.43,
+   5.08
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://api.data.amsterdam.nl/v1/wfs/bomen/?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=stamgegevens&outputFormat=geojson&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "id": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "soortnaam|soortnaam_kort",
+    "register_id": "id"
+   }
+  }
+ ]
+}

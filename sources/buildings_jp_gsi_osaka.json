@@ -1,0 +1,80 @@
+{
+ "id": "buildings_jp_gsi_osaka",
+ "name": "GSI building footprints 2023 (大阪府), CGISJ ArcGIS rehost of the GSI optimal vector tiles",
+ "license": "CC BY 4.0 compatible (Conservation GIS Consortium Japan terms; source: GSI 最適化ベクトルタイル試験公開, 国土地理院コンテンツ利用規約)",
+ "notes": [
+  "Item 建築物2023 (https://www.arcgis.com/home/item.html?id=3c2a999d31ff4e3da2cd3673140f82cb, description page https://rakuno-gis.hub.arcgis.com/pages/2023~3c2a999d31ff4e3da2cd3673140f82cb): polygons of source layer BldA, class 建築物, zoom 14-17, of GSI 最適化ベクトルタイル試験公開 (https://github.com/gsi-cyberjapan/optimal_bvmap) as of 2023-10-01, one FeatureServer per prefecture (all prefectures except 08 and 19-23 published).",
+  "vt_code = GSI feature code (https://maps.gsi.go.jp/help/pdf/vector/optbv_featurecodes.pdf, layer BldA): 3101 普通建物 ordinary building, 3102 堅ろう建物 sturdy (fire-resistant) building, 3103 高層建物 high-rise building, 3111 普通無壁舎 ordinary roofed structure without walls, 3112 堅ろう無壁舎 sturdy structure without walls. Without walls -> type roof (OSM building=roof); the class is kept as gsi_class. Other codes are kept as *_unread.",
+  "vt_lvorder is the drawing order, explicitly NOT a storey count (description page), so it is not mapped. The data has no height, storeys, use or year: PLATEAU (3D Tiles) carries those.",
+  "Coverage box: the main part of 大阪府 (islands excluded). Attribution required: 国土地理院 最適化ベクトルタイル試験公開 data edited by Conservation GIS Consortium Japan (cgisj.jp)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   34.27,
+   135.09,
+   35.06,
+   135.75
+  ]
+ ],
+ "countries": [
+  "JPN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/vtIFKqGmW1wohBxY/arcgis/rest/services/%E5%BB%BA%E7%AF%89%E7%89%A92023_27%E5%A4%A7%E9%98%AA%E5%BA%9C/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "vt_code": "*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "type": "vt_code",
+    "gsi_class": "vt_code"
+   },
+   "codes": {
+    "type": [
+     [
+      "3101|3102|3103",
+      "yes"
+     ],
+     [
+      "3111|3112",
+      "roof"
+     ]
+    ],
+    "gsi_class": [
+     [
+      "3101",
+      "ordinary"
+     ],
+     [
+      "3102",
+      "sturdy"
+     ],
+     [
+      "3103",
+      "high_rise"
+     ],
+     [
+      "3111",
+      "ordinary_without_walls"
+     ],
+     [
+      "3112",
+      "sturdy_without_walls"
+     ]
+    ]
+   }
+  }
+ ]
+}

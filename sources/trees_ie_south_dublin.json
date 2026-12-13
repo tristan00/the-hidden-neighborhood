@@ -1,0 +1,47 @@
+{
+ "id": "trees_ie_south_dublin",
+ "name": "South Dublin County Council trees (Arbortrack tree survey)",
+ "license": "CC BY 4.0 ('Contains Irish Public Sector Data licensed under a Creative Commons Attribution 4.0 International licence', South Dublin County Council)",
+ "notes": [
+  "Layer 0 of https://services1.arcgis.com/PxbTDTskGHCe4sv6/arcgis/rest/services/Tree_Data_Survey_Oct_2022_SDCC/FeatureServer (item 'Tree Data Survey 2026 SDCC'): individual trees under the responsibility of South Dublin County Council, from the council's Arbortrack arboriculture system (item description).",
+  "Fields: Species (botanical name) -> species; ID -> register_id. Height ('10 to 15m'), Spread ('3-6m') and Stem_Diameter ('11cm-20cm') are class ranges, not measurements: height is kept unread (height_unread) rather than set to a guessed value; spread and diameter are not mapped.",
+  "Coverage: South Dublin County (layer extent 53.27-53.36 N, -6.50 to -6.27 E); Dublin City Council's own trees are not in it."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   53.26,
+   -6.5,
+   53.37,
+   -6.26
+  ]
+ ],
+ "countries": [
+  "IRL"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/PxbTDTskGHCe4sv6/arcgis/rest/services/Tree_Data_Survey_Oct_2022_SDCC/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "Species",
+    "height": "Height",
+    "register_id": "ID"
+   },
+   "codes": {
+    "height": []
+   }
+  }
+ ]
+}

@@ -1,0 +1,42 @@
+{
+ "id": "parcels_pl_egib",
+ "name": "GUGiK EGiB aggregated parcels (Poland), WFS",
+ "license": "GUGiK / county EGiB data, free of charge (Prawo geodezyjne i kartograficzne art. 40a, since 31.07.2020)",
+ "notes": [
+  "Layer ms:dzialki of https://mapy.geoportal.gov.pl/wss/service/PZGIK/EGIB/WFS/UslugaZbiorcza (application/json, lon,lat). ID_DZIALKI = full parcel id (TERYT unit . obręb . number), NUMER_DZIALKI = parcel number, POLE_EWIDENYJNE = recorded area in ha where the county publishes it (often empty or 'brak_uprawnień'), KLASOUZYTKI_EGIB = land-use/soil class codes (mostly withheld). EGiB parcels carry no land-use word, so no use is set."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   49.0,
+   14.1,
+   54.9,
+   24.2
+  ]
+ ],
+ "countries": [
+  "POL"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://mapy.geoportal.gov.pl/wss/service/PZGIK/EGIB/WFS/UslugaZbiorcza?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=ms:dzialki&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "ID_DZIALKI": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "ID_DZIALKI"
+   }
+  }
+ ]
+}

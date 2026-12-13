@@ -1,0 +1,43 @@
+{
+ "id": "parcels_nl_brk",
+ "name": "BRK Kadastrale Kaart parcels (Netherlands)",
+ "license": "CC0 (Basisregistratie Kadaster, Kadaster, via PDOK)",
+ "notes": [
+  "OGC API https://api.pdok.nl/kadaster/brk-kadastrale-kaart/ogc/v1, collection perceel: the cadastral parcels. identificatie_lokaal_id = national parcel id (NL.IMKAD.KadastraalObject namespace); kadastrale_grootte_waarde = recorded area in m2 (soort_grootte Vastgesteld = surveyed, else provisional); status_historie_code G = Geldig (valid). The cadastre states no land use."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   50.75,
+   3.35,
+   53.56,
+   7.23
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://api.pdok.nl/kadaster/brk-kadastrale-kaart/ogc/v1/collections/perceel/items?bbox={w},{s},{e},{n}&limit=1000&f=json",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "status_historie_code": "G"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "identificatie_lokaal_id",
+    "recorded_area": "kadastrale_grootte_waarde"
+   }
+  }
+ ]
+}

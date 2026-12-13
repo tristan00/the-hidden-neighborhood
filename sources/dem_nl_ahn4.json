@@ -1,0 +1,53 @@
+{
+ "id": "dem_nl_ahn4",
+ "name": "AHN 0.5 m DSM and DTM (Netherlands), PDOK WCS",
+ "license": "CC0 (Actueel Hoogtebestand Nederland, via PDOK)",
+ "notes": [
+  "WCS 2.0.1 https://service.pdok.nl/rws/ahn/wcs/v1_0, coverages dsm_05m and dtm_05m (GetCapabilities abstract: AHN version 4, flown 2020-2022, at least 10 points/m2; DTM = points classed ground resampled by squared IDW; DSM = all points except water). Values are heights above NAP in metres (DescribeCoverage: 'hoogte t.o.v. NAP in meter', allowed -8..322).",
+  "Asked as GetCoverage with SUBSETTINGCRS and OUTPUTCRS EPSG:3857 and SCALESIZE = the piece's pixels, so the server resamples to the 3857 box (checked 2026-12-13: float32 GeoTIFF, deflate).",
+  "No data is 3.4028235e38 (float32 max, the GeoTIFF nodata tag), written 3.402823466385289e38 because the manifest reader parses 3.402823466385289e38 one unit off and then misses it. The DTM has no data under buildings and on water (not interpolated: 55% of a 200 m box in central Utrecht), so height = dsm - dtm exists only where ground was seen.",
+  "Raster bands dtm, dsm, height only: a raster DSM gives no multi-return, first-return or density bands, so the lidar concepts that need them (building heights, vegetation) do not run from it; terrain does.",
+  "Provides \"dem\", not \"lidar\" (porting 2026-12-13): a surface and a ground model only, no point-cloud return bands (multi, density); terrain reads lidar/dtm first, then dem/dtm (defs/concepts/terrain.toml), and building_height reads dem/height after lidar/height (defs/concepts/building_height.toml). Priority 10: of the sources giving \"dem\" here, a survey of the place ranks above the global terrain_terrarium mosaic (priority 0, resampled from SRTM-class surveys), whatever their pixel sizes (sources/mod.rs). Renamed from lidar_nl_ahn.",
+  "fill_nearest dtm, fill_max_m 150 (2026-12-13): the terrain model has no ground under buildings and water; those pixels take the nearest ground pixel within 150 m, as the lidar rasters fill dtm holes from the nearest ground cell (tools/ept_raster.py), so the terrain concept (which needs every node) and height = dsm - dtm under roofs work; 150 m is half the widest gaps met (Copenhagen inner harbour about 250 m, the largest halls under 300 m); the count filled is in the ledger note; a service edge inside the square stays empty."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 10,
+ "provides": "dem",
+ "coverage": [
+  [
+   50.75,
+   3.35,
+   53.56,
+   7.23
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "urls": [
+   "https://service.pdok.nl/rws/ahn/wcs/v1_0?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=dsm_05m&FORMAT=image/tiff&SUBSET=x({minx},{maxx})&SUBSET=y({miny},{maxy})&SUBSETTINGCRS=http://www.opengis.net/def/crs/EPSG/0/3857&OUTPUTCRS=http://www.opengis.net/def/crs/EPSG/0/3857&SCALESIZE=x({width}),y({height})",
+   "https://service.pdok.nl/rws/ahn/wcs/v1_0?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=dtm_05m&FORMAT=image/tiff&SUBSET=x({minx},{maxx})&SUBSET=y({miny},{maxy})&SUBSETTINGCRS=http://www.opengis.net/def/crs/EPSG/0/3857&OUTPUTCRS=http://www.opengis.net/def/crs/EPSG/0/3857&SCALESIZE=x({width}),y({height})"
+  ],
+  "format": "tiff",
+  "bands": [
+   "dsm",
+   "dtm"
+  ],
+  "difference": [
+   "height",
+   "dsm",
+   "dtm"
+  ],
+  "pixel_m": 0.5,
+  "max_px": 2000,
+  "nodata": 3.402823466385289e+38,
+  "max_nodata_share": 0.9,
+  "fill_nearest": [
+   "dtm"
+  ],
+  "fill_max_m": 150.0
+ }
+}

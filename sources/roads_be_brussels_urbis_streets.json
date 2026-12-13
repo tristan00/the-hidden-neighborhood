@@ -1,0 +1,102 @@
+{
+ "id": "roads_be_brussels_urbis_streets",
+ "name": "UrbIS street surfaces (Brussels-Capital Region): carriageways, sidewalks, squares, on-street parking",
+ "license": "CC0 1.0 (Paradigm, UrbIS)",
+ "notes": [
+  "WFS 2.0 https://geoservices-vector.irisnet.be/geoserver/urbisvector/wfs (UrbIS Vector, Paradigm / Brussels Region; metadata https://geobru-geonetwork.irisnet.be/geonetwork/srv/api/records/f3ad5174-4a86-11ef-b009-010101010000). The catalogue's host geoservices-urbis.irisnet.be/geoserver/urbisvector answers 'Service WFS is disabled' (2026-12-13); the metadata names geoservices-vector.irisnet.be. GeoJSON with srsName EPSG:4326 answers lon,lat order (checked in central Brussels).",
+  "typeName urbisvector:StreetSurfaces. TYPE codes (UrbIS Land cover / Topo technical specification, class 'surface de rue', https://urbisdownload.datastore.brussels/UrbIS/TechSpec/LandCover_TechSpec_FR20240401.pdf): S street section for motor vehicles; SC street section shared with tram tracks; A ramp; AC public-transport ramp; B road bridge/viaduct; C lane reserved for public transport; G gallery (covered passage); I intersection; IC intersection shared with tram tracks; IL level crossing; K on-street parking zone; M median / berm / roundabout island (separator); MS metro station; MT metro tunnel; P square (public open space); RS railway station; RT railway tunnel; SW sidewalk (trottoir: usually raised, along the building line, for pedestrians). The catalogue's 'G/I grass' reading was wrong: G is a gallery, I an intersection.",
+  "LVL = level relative to a crossing axis (integer), mapped to layer. HIERARCHY (H motorway, MER metropolitan, MAR main, IDR inter-district, DC district collector, DR local, UN unknown; Plan Régional de Mobilité) is not mapped: the road_area kind has no class attribute the builder reads.",
+  "Mapped: S, SC, A, B, I, IC, IL as road_area type road; C, AC as road_area type busway (reserved for public transport); SW as paved_area class footway (a sidewalk); P as paved_area class pedestrian (a square); K as parking with parking street_side (on-street). Not mapped: M (a separator whose surface, grass or paving, is not stated), G (covered), MS, MT, RS, RT (stations and tunnels)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   50.76,
+   4.24,
+   50.92,
+   4.49
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geoservices-vector.irisnet.be/geoserver/urbisvector/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=urbisvector:StreetSurfaces&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "TYPE": "S|SC|A|B|I|IC|IL"
+   },
+   "kind": "road_area",
+   "geom": "area",
+   "group": "s",
+   "attrs": {
+    "layer": "LVL"
+   },
+   "set": {
+    "type": "road"
+   }
+  },
+  {
+   "match": {
+    "TYPE": "C|AC"
+   },
+   "kind": "road_area",
+   "geom": "area",
+   "group": "s",
+   "attrs": {
+    "layer": "LVL"
+   },
+   "set": {
+    "type": "busway"
+   }
+  },
+  {
+   "match": {
+    "TYPE": "SW"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "group": "s",
+   "attrs": {
+    "layer": "LVL"
+   },
+   "set": {
+    "class": "footway"
+   }
+  },
+  {
+   "match": {
+    "TYPE": "P"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "group": "s",
+   "attrs": {
+    "layer": "LVL"
+   },
+   "set": {
+    "class": "pedestrian"
+   }
+  },
+  {
+   "match": {
+    "TYPE": "K"
+   },
+   "kind": "parking",
+   "geom": "area",
+   "group": "s",
+   "set": {
+    "parking": "street_side"
+   }
+  }
+ ]
+}

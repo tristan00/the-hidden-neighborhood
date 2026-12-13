@@ -1,0 +1,44 @@
+{
+ "id": "parcels_be_cadgis",
+ "name": "SPF Finances / FOD Financiën cadastral parcels (CadGIS, national), used for Wallonia",
+ "license": "FPS Finance open-data licence for the cadastral plan (https://finances.belgium.be/sites/default/files/Licence_plan_opendata_FR.PDF), free with attribution",
+ "notes": [
+  "ArcGIS MapServer https://eservices.minfin.fgov.be/geoservices/arcgis/rest/services/WMS/Cadastral_Layers/MapServer, layer 11 Cadastral_parcel (the national cadastral plan, CadGIS), read by query with f=geojson, inSR/outSR 4326 (lon,lat), paged by resultOffset (supportsPagination true, maxRecordCount 1000); keyless (2026-12-13). The old host ccff02.minfin.fgov.be redirects here.",
+  "CaPaKey = national cadastral parcel key -> parcel_id; CaSeKey = cadastral section. Status (UN/CO), SuVaCn with SuVaCnType (GR/TI/VE) and FiscSitId are not mapped: their code meanings are not given by the service and were not found in a public document, so recorded_area is not taken from SuVaCn.",
+  "The plan covers all of Belgium; the coverage box is Wallonia's, where no regional parcel layer exists (Flanders has parcels_be_flanders_grb_adp, Brussels parcels_be_brussels_urbis, both derived from the same cadastral plan with the same CaPaKey). The Wallonia box also touches Brussels and southern Flanders."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   49.49,
+   2.84,
+   50.82,
+   6.41
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://eservices.minfin.fgov.be/geoservices/arcgis/rest/services/WMS/Cadastral_Layers/MapServer/11/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "CaPaKey": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "CaPaKey"
+   }
+  }
+ ]
+}

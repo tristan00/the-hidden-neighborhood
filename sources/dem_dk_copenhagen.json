@@ -1,0 +1,53 @@
+{
+ "id": "dem_dk_copenhagen",
+ "name": "City of Copenhagen 2019 surface model and height above terrain (0.4 m), WCS",
+ "license": "Københavns Kommune open data (derived from the Danish Elevation Model DHM 2019, SDFI, free data)",
+ "notes": [
+  "Coverages k101:dhm_kk_dsm_2019 (surface model, metres above sea level) and k101:dhm_2019_nettohoejde ('net height': height of the surface above the terrain, metres) of the City of Copenhagen's keyless GeoServer WCS https://wfs-kbhkort.kk.dk/k101/wcs (catalogue https://www.opendata.dk/city-of-copenhagen). DescribeCoverage: 0.4 m grid in EPSG:25832 over 55.61-55.74 N, 12.44-12.66 E (Copenhagen and Frederiksberg), from the 2019 national lidar flight (Danmarks Højdemodel).",
+  "GeoServer reprojects to EPSG:3857 on request (CRS/RESPONSE_CRS). Asked at 0.4 m, the grid's own spacing; pieces of 1000 px. dtm is not published here: it is computed as dsm minus the net height (difference [dtm, dsm, height]).",
+  "The national DHM (Dataforsyningen/Datafordeler) needs a token, so this city raster is the only keyless Danish elevation found; it gives no point-cloud bands (multi, density).",
+  "-9999 is the coverage's no-data value (seen as the 5th percentile of the DSM over City Hall square, where reprojection leaves gaps).",
+  "Provides \"dem\", not \"lidar\" (porting 2026-12-13): a surface and a ground model only, no point-cloud return bands (multi, density); terrain reads lidar/dtm first, then dem/dtm (defs/concepts/terrain.toml), and building_height reads dem/height after lidar/height (defs/concepts/building_height.toml). Priority 10: of the sources giving \"dem\" here, a survey of the place ranks above the global terrain_terrarium mosaic (priority 0, resampled from SRTM-class surveys), whatever their pixel sizes (sources/mod.rs).",
+  "fill_nearest dtm, fill_max_m 150 (2026-12-13): the terrain model has no ground under buildings and water; those pixels take the nearest ground pixel within 150 m, as the lidar rasters fill dtm holes from the nearest ground cell (tools/ept_raster.py), so the terrain concept (which needs every node) and height = dsm - dtm under roofs work; 150 m is half the widest gaps met (Copenhagen inner harbour about 250 m, the largest halls under 300 m); the count filled is in the ledger note; a service edge inside the square stays empty."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 10,
+ "provides": "dem",
+ "coverage": [
+  [
+   55.61,
+   12.44,
+   55.74,
+   12.66
+  ]
+ ],
+ "countries": [
+  "DNK"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "urls": [
+   "https://wfs-kbhkort.kk.dk/k101/wcs?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=k101:dhm_kk_dsm_2019&CRS=EPSG:3857&RESPONSE_CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=GeoTIFF",
+   "https://wfs-kbhkort.kk.dk/k101/wcs?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=k101:dhm_2019_nettohoejde&CRS=EPSG:3857&RESPONSE_CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=GeoTIFF"
+  ],
+  "format": "tiff",
+  "bands": [
+   "dsm",
+   "height"
+  ],
+  "difference": [
+   "dtm",
+   "dsm",
+   "height"
+  ],
+  "pixel_m": 0.4,
+  "max_px": 1000,
+  "nodata": -9999,
+  "max_nodata_share": 0.5,
+  "fill_nearest": [
+   "dtm"
+  ],
+  "fill_max_m": 150.0
+ }
+}

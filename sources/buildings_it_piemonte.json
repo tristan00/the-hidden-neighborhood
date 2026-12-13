@@ -1,0 +1,154 @@
+{
+ "id": "buildings_it_piemonte",
+ "name": "Regione Piemonte BDTRE edifici (buildings with use), WFS",
+ "license": "CC BY 4.0 (Regione Piemonte, BDTRE)",
+ "notes": [
+  "Layer ms:edifc ('Edificio') of the BDTRE WFS https://geoservices.csi.it/ms/wfs/taims/rp-01/taimswfs/bdtre_imm (MapServer; GetCapabilities read 2026-12-13; outputFormat geojson; lon/lat order for srsName EPSG:4326). BDTRE follows the national DBT specification (DPCM/DM 10 November 2011).",
+  "edifc_uso labels are the use categories of the national DBT content specification (Catalogo dei Dati Territoriali, DM 10/11/2011, class EDIFC attribute EDIFC_USO 'categoria uso': 01 residenziale / 0101 abitativa, 02 amministrativo (municipio, sede provincia/regione...), 03 servizio pubblico (sanità, università, poste, tribunale, forze dell'ordine, vigili del fuoco...), commerciale, industriale, agricolo, ricreativo (sede di attività culturali: teatro, museo), luogo di culto, 95 altro); read in Regione Lombardia 'Specifiche di contenuto' Allegato 2 III, pp. 135-140. Mapped: residenziale*/abitativa -> residential (Piemonte's mixed 'residenziale e commerciale' / 'residenziale e ufficio pubblico' keep dwellings, so residential), commerciale -> commercial, industriale -> industrial, administrative/public-service/worship/university/museum/theatre/recreational-cultural -> civic, strutture ricettive (accommodation) -> hotel, agricolturale/allevamento (farm/livestock building) -> barn, altro / Non conosciuto / uso misto di altro tipo -> nothing; any other label (sports, transport, barracks, prison, car park, fuel station...) is kept as type_unread.",
+  "edifc_stat: costruito (built), in costruzione (under construction), diruto/rudere (ruin), per the same specification (EDIFC_STAT); ruins and buildings under construction are typed ruins / construction. edifc_ty (generica, chiesa, castello...) is the building typology; chiesa -> church, villetta a schiera (row house) -> terrace, villa (detached house) -> house are set from it; capannone, edificio rurale and others are not used (the use decides).",
+  "Only records whose data_fin (end of validity) is 9999-12-31 are current; the rules match that. Heights are not in this layer: see buildings_it_piemonte_uv (volume units)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   44.05,
+   6.62,
+   46.47,
+   9.22
+  ]
+ ],
+ "countries": [
+  "ITA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geoservices.csi.it/ms/wfs/taims/rp-01/taimswfs/bdtre_imm?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=ms:edifc&outputFormat=geojson&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "data_fin": "9999*",
+    "edifc_stat": "diruto*|rudere*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "uuid"
+   },
+   "set": {
+    "type": "ruins"
+   }
+  },
+  {
+   "match": {
+    "data_fin": "9999*",
+    "edifc_stat": "in costruzione"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "uuid"
+   },
+   "set": {
+    "type": "construction"
+   }
+  },
+  {
+   "match": {
+    "data_fin": "9999*",
+    "edifc_ty": "chiesa"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "uuid"
+   },
+   "set": {
+    "type": "church"
+   }
+  },
+  {
+   "match": {
+    "data_fin": "9999*",
+    "edifc_ty": "villetta a schiera"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "uuid"
+   },
+   "set": {
+    "type": "terrace"
+   }
+  },
+  {
+   "match": {
+    "data_fin": "9999*",
+    "edifc_ty": "villa"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "uuid"
+   },
+   "set": {
+    "type": "house"
+   }
+  },
+  {
+   "match": {
+    "data_fin": "9999*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "uuid",
+    "type": "edifc_uso"
+   },
+   "codes": {
+    "type": [
+     [
+      "residenziale*|abitativa",
+      "residential"
+     ],
+     [
+      "commerciale|sede di banca|sede di centro commerciale",
+      "commercial"
+     ],
+     [
+      "strutture ricettive",
+      "hotel"
+     ],
+     [
+      "industriale*|stabilimento industriale",
+      "industrial"
+     ],
+     [
+      "agricolturale|allevamento",
+      "barn"
+     ],
+     [
+      "amministrativo*|servizio pubblico*|luogo di culto*|universit*|museo|biblioteca|teatro*|ricreativo*|sanit*|istruzione*|sede di scuola*|sede di ospedale|sede di attivit* culturali|sede di forze dell'ordine|sede provincia|sede regione|sede di citt* metropolitana|municipio|sede di tribunale|sede di vigili del fuoco|sede di poste*|sede di servizio socio assistenziale",
+      "civic"
+     ],
+     [
+      "altro|Non conosciuto|uso misto di altro tipo",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

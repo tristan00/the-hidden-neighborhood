@@ -1,0 +1,43 @@
+{
+ "id": "trees_ca_kelowna",
+ "name": "Kelowna tree inventory",
+ "license": "City of Kelowna open data",
+ "notes": [
+  "Layer https://geoportal.kelowna.ca/arcgis/rest/services/ArcGISOnline/OpenData_Environment/MapServer/17 ('Tree Inventory', 24605 records when ported 2026-12-13; catalogue row tree_tree_inventory_5, Appendix E). Field meanings from the layer's own field list, aliases and coded-value domains (layer JSON ?f=json).",
+  "Status domain A Active kept (V Vacant, R Removed). CommonName (else TreeType) = species. The diameter at breast height field is not the builder's circumference (that would need converting), so it is not mapped (dbh_cm)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   49.7793,
+   -119.5406,
+   49.9793,
+   -119.3335
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geoportal.kelowna.ca/arcgis/rest/services/ArcGISOnline/OpenData_Environment/MapServer/17/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "Status": "A"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "CommonName|TreeType"
+   }
+  }
+ ]
+}

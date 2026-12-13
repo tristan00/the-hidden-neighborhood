@@ -1,0 +1,39 @@
+{
+ "id": "ortho_ee_maaamet",
+ "name": "Maa- ja Ruumiamet orthophoto (Estonia), WMTS GMC",
+ "license": "Maa- ja Ruumiamet open data licence (free use with attribution)",
+ "notes": [
+  "WMTS https://tiles.maaamet.ee/tm/wmts/1.0.0/WMTSCapabilities.xml (read 2026-12-13): layer foto ('Kogu Eestit kattev ajakohane ortofoto kiht', the current national orthophoto), tile matrix set GMC = EPSG:3857 Google-compatible, levels 0-18, JPEG tiles, RESTful template .../foto/default/GMC/{TileMatrix}/{TileRow}/{TileCol}.jpg.",
+  "The catalogue's WMS https://kaart.maaamet.ee/wms/fotokaart (layer EESTIFOTO) offers only EPSG:3301 and refuses EPSG:3857, so the tiles are used instead. Zoom 18 is the finest GMC level: 0.60 m/px at the equator, about 0.30 m at 59.4N (the national orthophoto is 16-25 cm, so this is a little coarser than the source).",
+  "Draft coverage, superseded (porting 2026-12-13: one box plus countries): Coverage: 52 boxes on a 0.05 deg grid kept only where no point lies within 0.012 deg (about 1 km) of another country's land (Eurostat GISCO countries 2020, 1:10M, https://gisco-services.ec.europa.eu/distribution/v2/countries/), so Estonia and its coastal sea are covered, because outside Estonia the WMTS answers a flat-colour fill (Pskov region, 2026-12-13). Places within roughly 1-5 km of a land border get no raster from this source.",
+  "Coverage (porting 2026-12-13): one box around the 52 0.05-degree cells the draft listed, plus \"countries\": the service answers fill, black or errors outside EST, and the country outlines (defs/countries.toml) keep it to its own country up to the border."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   57.4,
+   21.6,
+   59.8,
+   28.3
+  ]
+ ],
+ "countries": [
+  "EST"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://tiles.maaamet.ee/tm/wmts/1.0.0/foto/default/GMC/{z}/{y}/{x}.jpg",
+  "zoom": 18,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 600
+ },
+ "radius_m": 260.0
+}

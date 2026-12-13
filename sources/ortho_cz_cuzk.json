@@ -1,0 +1,39 @@
+{
+ "id": "ortho_cz_cuzk",
+ "name": "ČÚZK Ortofoto ČR (Czechia), Web Mercator tile cache",
+ "license": "ČÚZK open data, CC BY 4.0 (zeměměřické údaje ČÚZK poskytované bezúplatně od 1.7.2023)",
+ "notes": [
+  "Cached map service https://ags.cuzk.cz/arcgis1/rest/services/ORTOFOTO_WM/MapServer (?f=json read 2026-12-13): the national orthophoto (Ortofoto České republiky, the latest flight per area, 20 cm GSD per ČÚZK product page 'Ortofoto České republiky') as 256 px tiles in Web Mercator (wkid 102100/3857, origin -20037508.34, 20037508.34), levels 0-23; tile URL .../MapServer/tile/{level}/{row}/{col}.",
+  "Zoom 19 = 0.30 m/px at the equator, 0.19 m at 50N, the level matching the 20 cm source; deeper levels upsample.",
+  "Draft coverage, superseded (porting 2026-12-13: one box plus countries): Coverage: 70 boxes on a 0.05 deg grid kept only where no point lies within 0.012 deg (about 1 km) of another country's land (Eurostat GISCO countries 2020, 1:10M, https://gisco-services.ec.europa.eu/distribution/v2/countries/), so Czechia and its coastal sea are covered, because outside Czechia the tile cache has no tiles and the adapter fails the source (Dresden, 2026-12-13), which would fail a build. Places within roughly 1-5 km of a land border get no raster from this source.",
+  "Coverage (porting 2026-12-13): one box around the 70 0.05-degree cells the draft listed, plus \"countries\": the service answers fill, black or errors outside CZE, and the country outlines (defs/countries.toml) keep it to its own country up to the border."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   48.6,
+   12.3,
+   51.0,
+   18.8
+  ]
+ ],
+ "countries": [
+  "CZE"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://ags.cuzk.cz/arcgis1/rest/services/ORTOFOTO_WM/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 19,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 600
+ },
+ "radius_m": 260.0
+}

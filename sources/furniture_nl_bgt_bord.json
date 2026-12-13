@@ -1,0 +1,88 @@
+{
+ "id": "furniture_nl_bgt_bord",
+ "name": "BGT bord: signs and boards (Netherlands)",
+ "license": "CC0 (BGT, Basisregistratie Grootschalige Topografie, via PDOK)",
+ "notes": [
+  "OGC API Features https://api.pdok.nl/lv/bgt/ogc/v1 (Basisregistratie Grootschalige Topografie, PDOK). The API serves every past version of each object too; the CQL2 filter 'eind_registratie IS NULL' (filter-lang=cql2-text, checked 2026-12-13) keeps only current versions, and the rules also require eind_registratie absent and status 'bestaand' (existing; 'plan' objects are planned).",
+  "Collection bord.",
+  "plus_type (TypeBordPlus): reclamebord = advertising board -> furniture advertising; verkeersbord = traffic sign -> sign (which sign is not stated); straatnaambord = street-name sign -> street_name; plaatsnaambord = place-name sign -> city_limit; wegwijzer = direction sign -> guidepost; informatiebord = information board -> information; dynamische snelheidsindicator = speed display -> speed_display; scheepvaartbord (waterway sign), verklikker transportleiding (pipeline marker) and waarschuwingshek (warning barrier) state no sign type (null). A board with no plus_type is a sign of unknown type.",
+  "IMGeo value lists: Gegevenscatalogus IMGeo (https://docs.geostandaarden.nl/imgeo/catalogus/imgeo/, sections 3.2 and 8; PDOK serves IMGeo 2.1 codespaces with the same value strings); values seen in the data at Amsterdam, Utrecht and Rotterdam on 2026-12-13."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.75,
+   3.35,
+   53.56,
+   7.23
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://api.pdok.nl/lv/bgt/ogc/v1/collections/bord/items?bbox={w},{s},{e},{n}&limit=1000&f=json&filter=eind_registratie%20IS%20NULL&filter-lang=cql2-text",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "eind_registratie": "!*",
+    "status": "bestaand",
+    "plus_type": "reclamebord"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "advertising"
+   },
+   "group": "b"
+  },
+  {
+   "match": {
+    "eind_registratie": "!*",
+    "status": "bestaand"
+   },
+   "kind": "sign",
+   "geom": "point",
+   "attrs": {
+    "type": "plus_type"
+   },
+   "group": "b",
+   "codes": {
+    "type": [
+     [
+      "verkeersbord|scheepvaartbord|verklikker transportleiding|waarschuwingshek",
+      null
+     ],
+     [
+      "straatnaambord",
+      "street_name"
+     ],
+     [
+      "plaatsnaambord",
+      "city_limit"
+     ],
+     [
+      "wegwijzer",
+      "guidepost"
+     ],
+     [
+      "informatiebord",
+      "information"
+     ],
+     [
+      "dynamische snelheidsindicator",
+      "speed_display"
+     ]
+    ]
+   }
+  }
+ ]
+}

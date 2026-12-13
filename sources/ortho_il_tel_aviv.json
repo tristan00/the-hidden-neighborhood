@@ -1,0 +1,38 @@
+{
+ "id": "ortho_il_tel_aviv",
+ "name": "Tel Aviv-Yafo municipal orthophoto 2026 (IView2Ortho2026WM tile cache)",
+ "license": "Tel Aviv-Yafo Municipality open data terms (free reuse with attribution and a link to the licence; https://opendatasource.tel-aviv.gov.il/en/Pages/faq.aspx)",
+ "notes": [
+  "Tile cache https://gisn.tel-aviv.gov.il/arcgis/rest/services/WM/IView2Ortho2026WM/MapServer?f=json: Web Mercator (wkid 102100), 256 px tiles, levels 0-23 declared, tiles present to level 21 (level 22 answers 404, checked 2026-12-13).",
+  "Read at level 20 (0.149 Mercator m/px, 0.127 m on the ground at 32 N), the finest level not finer than the 0.15 m the concepts use; the flight itself is finer (level 21 tiles carry detail).",
+  "Earlier flights (1997-2025) are separate services IView2OrthoYYYYWM in the same folder. Coverage: the municipality only."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   32.02,
+   34.73,
+   32.15,
+   34.86
+  ]
+ ],
+ "countries": [
+  "ISR"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://gisn.tel-aviv.gov.il/arcgis/rest/services/WM/IView2Ortho2026WM/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 20,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 600
+ },
+ "radius_m": 260.0
+}

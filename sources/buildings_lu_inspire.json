@@ -1,0 +1,42 @@
+{
+ "id": "buildings_lu_inspire",
+ "name": "Luxembourg buildings (National database of buildings 2023, INSPIRE BU 2D)",
+ "license": "CC0 (Administration du cadastre et de la topographie, geoportail.lu / data.public.lu open data)",
+ "notes": [
+  "Catalogue section-13 row 'Luxembourg buildings / LiDAR' (buildings part). WFS 2.0 https://wms.inspire.geoportail.lu/geoserver/bu/wfs, typeName bu:BU.Building, keyless, GeoJSON lon,lat with srsName EPSG:4326 (checked 2026-12-13).",
+  "DescribeFeatureType: only inspireid_identifier_namespace, inspireid_identifier_localid, gml_identifier, gml_description ('National database of buildings (2023) - Luxembourg') and a MultiPolygon footprint. So this states footprints only: no height, levels, use or date (the heights are in the bulk 'Base de données nationale des bâtiments 3D 2023' files on data.public.lu, not served by area). register_id = inspireid_identifier_localid."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   49.44,
+   5.73,
+   50.19,
+   6.53
+  ]
+ ],
+ "countries": [
+  "LUX"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://wms.inspire.geoportail.lu/geoserver/bu/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=bu:BU.Building&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "inspireid_identifier_localid"
+   }
+  }
+ ]
+}

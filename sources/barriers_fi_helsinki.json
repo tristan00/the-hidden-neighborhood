@@ -1,0 +1,95 @@
+{
+ "id": "barriers_fi_helsinki",
+ "name": "City of Helsinki fences and railings (YLRE street and green-area register)",
+ "license": "CC BY 4.0 (City of Helsinki, Helsinki Region Infoshare)",
+ "notes": [
+  "Layer avoindata:YLRE_Katu_ja_viherosat_eiliikenne_viiva of https://kartta.hel.fi/ws/geoserver/avoindata/wfs: line parts of the street and green-area maintenance register (dataset page https://hri.fi/data/en/dataset/yleisten-alueiden-rekisteri).",
+  "alatyyppi Aidat = fences, Kaiteet = railings, Verkkoaita = mesh fence -> fence; materiaali Käsijohde (handrail) -> handrail; Ajojohde (vehicle guide rail), Suojakaide and HKI - A4 suojakaide (safety barrier) -> guard_rail.",
+  "Fence material from materiaali: Teräs (steel), the HKI A7/A8 steel-tube/flat-steel guard fences, Putkiaita (pipe fence), Kolmilanka (three-wire), vaijeri/ketju (cable/chain) railings -> metal; Puu and wooden guard fences -> wood; Ei tiedossa (unknown), Muu kaide (other), Suoja - aita (guard fence, material not given) state nothing; other model names are kept unread. Bicycle racks (Pyöräteline) and edgings in this layer are not barriers and are not mapped. Coverage: City of Helsinki."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   60.0,
+   24.76,
+   60.33,
+   25.29
+  ]
+ ],
+ "countries": [
+  "FIN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://kartta.hel.fi/ws/geoserver/avoindata/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=avoindata:YLRE_Katu_ja_viherosat_eiliikenne_viiva&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "alatyyppi": "Kaiteet",
+    "materiaali": "Käsijohde"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "group": "barrier",
+   "set": {
+    "type": "handrail"
+   },
+   "attrs": {
+    "register_id": "osan_id"
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Kaiteet|Aidat",
+    "materiaali": "Ajojohde*|Suojakaide|HKI - A4, Tyyppikaide, suojakaide"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "group": "barrier",
+   "set": {
+    "type": "guard_rail"
+   },
+   "attrs": {
+    "register_id": "osan_id"
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Aidat|Kaiteet|Verkkoaita"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "group": "barrier",
+   "set": {
+    "type": "fence"
+   },
+   "attrs": {
+    "material": "materiaali",
+    "register_id": "osan_id"
+   },
+   "codes": {
+    "material": [
+     [
+      "Teräs|Suoja - aita, metalli|HKI - A7*|HKI - A8*|Putkiaita|Kolmilanka*|HKR - vaijerikaide|HKR - ketjukaide|Suoja - aita, lattateräs",
+      "metal"
+     ],
+     [
+      "Puu|Suoja - aita, puu|HKI - A11, suoja-aita, puu*",
+      "wood"
+     ],
+     [
+      "Ei tiedossa|Muu kaide|Suoja - aita",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

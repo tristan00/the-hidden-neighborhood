@@ -14,6 +14,9 @@
    -60.0
   ]
  ],
+ "countries": [
+  "USA"
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer",
@@ -32,6 +35,7 @@
   "max_nodata_share": 0.5
  },
  "notes": [
-  "Provides \"nir_ortho\": an orthophoto with a near-infrared band (any country's colour-infrared flight serves under the same name)."
+  "Provides \"nir_ortho\": an orthophoto with a near-infrared band (any country's colour-infrared flight serves under the same name).",
+  "countries (2026-12-13): NAIP is flown over the conterminous United States (USDA FPAC); the box alone reaches into Canada and Mexico."
  ]
 }

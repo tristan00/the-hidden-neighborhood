@@ -1,0 +1,43 @@
+{
+ "id": "parcels_ca_vancouver",
+ "name": "City of Vancouver property parcel polygons",
+ "license": "Open Government Licence - Vancouver",
+ "notes": [
+  "Dataset property-parcel-polygons on opendata.vancouver.ca (Opendatasoft API v2.1): assessment-based land polygons, extract updated weekly (dataset page). Fields: site_id = site identifier (alphanumeric for a strata plan) -> parcel_id; tax_coord = first 8 digits of the BC Assessment folio. No land use or area.",
+  "Opendatasoft GeoJSON exports carry no feature id, so the whole square is asked in one go (tile_zoom 0).",
+  "Coverage: City of Vancouver [49.198,-123.225,49.315,-123.023]. (ParcelMap BC, the catalogue's provincial row, is incomplete on its public services: see REPORT.md.)"
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   49.198,
+   -123.225,
+   49.315,
+   -123.023
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.vancouver.ca/api/explore/v2.1/catalog/datasets/property-parcel-polygons/exports/geojson?where=in_bbox(geom,{s},{w},{n},{e})&order_by=site_id&limit={count}&offset={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "site_id",
+    "folio": "tax_coord"
+   }
+  }
+ ]
+}

@@ -1,0 +1,42 @@
+{
+ "id": "parcels_ca_london_on",
+ "name": "City of London (Ontario) parcels",
+ "license": "City of London open data licence (Open Government Licence - London)",
+ "notes": [
+  "Layer OpenData_BaseMaps MapServer/53 'Parcels' (maps.london.ca/server/rest/services/OpenData/OpenData_BaseMaps/MapServer/53?f=json): parcel polygons, maxRecordCount 1000, pagination supported, native EPSG:26917 (metres). Fields: GIS_ID = parcel id; PARCELMAPPING.Parcels.Area = polygon area in m2 (UTM metres). No land use.",
+  "Coverage: City of London ON, catalogue box [42.82,-81.42,43.08,-81.08]."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   42.82,
+   -81.42,
+   43.08,
+   -81.08
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://maps.london.ca/server/rest/services/OpenData/OpenData_BaseMaps/MapServer/53/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "GIS_ID",
+    "recorded_area": "PARCELMAPPING.Parcels.Area"
+   }
+  }
+ ]
+}

@@ -1,0 +1,149 @@
+{
+ "id": "waterways_fr_bdtopo_troncon_hydrographique",
+ "name": "IGN BD TOPO tronçons hydrographiques (France)",
+ "license": "Licence Ouverte Etalab 2.0 (IGN BD TOPO)",
+ "notes": [
+  "WFS https://data.geopf.fr/wfs/ows typeName BDTOPO_V3:troncon_hydrographique, GeoJSON in lon,lat (checked with probe 2026-12-13). Field meanings and code values from BD TOPO 3.4 Descriptif de contenu (IGN, juillet 2024; https://geoservices.ign.fr/sites/default/files/2024-08/DC_BDTOPO_3-4.pdf, now redirected to cartes.gouv.fr; read from the web.archive.org copy 2026-12-13).",
+  "Section 9.11 Tronçon hydrographique. fictif=True sections are virtual axes through water surfaces (the surface is in water_fr_bdtopo_surface_hydrographique) and are skipped.",
+  "type: nature Canal -> canal; Ecoulement naturel / Ecoulement canalisé with classe_de_largeur 'Entre 0 et 5 m' -> stream, with 'Entre 5 et 15 m', 'Entre 15 et 50 m', 'Entre 50 et 250 m', 'Plus de 50 m' and wider -> river (OSM: a stream is a watercourse a person can jump or wade across; a river is wider). A width class 'Sans objet', 'Sans valeur' or 'En attente de mise à jour' gives no type (kept as type_unread).",
+  "Conduit buse (pipe/culvert) -> tunnel culvert; position_par_rapport_au_sol -1/-2 (underground) -> tunnel yes; Aqueduc, Conduit forcé (penstock) and underground flows are not mapped. persistance Intermittent/Ephémère -> intermittent yes."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=BDTOPO_V3:troncon_hydrographique&outputFormat=application/json&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "fictif": "false",
+    "nature": "Canal"
+   },
+   "kind": "waterway",
+   "geom": "line",
+   "group": "ww",
+   "set": {
+    "type": "canal"
+   },
+   "attrs": {
+    "name": "cpx_toponyme_de_cours_d_eau",
+    "tunnel": "position_par_rapport_au_sol",
+    "intermittent": "persistance"
+   },
+   "codes": {
+    "tunnel": [
+     [
+      "-1|-2",
+      "yes"
+     ],
+     [
+      "0|1|2|Inconnue",
+      null
+     ]
+    ],
+    "intermittent": [
+     [
+      "Intermittent|Ephémère|Sec",
+      "yes"
+     ],
+     [
+      "Permanent|Inconnue",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "fictif": "false",
+    "nature": "Conduit buse"
+   },
+   "kind": "waterway",
+   "geom": "line",
+   "group": "ww",
+   "set": {
+    "tunnel": "culvert"
+   },
+   "attrs": {
+    "type": "classe_de_largeur",
+    "name": "cpx_toponyme_de_cours_d_eau"
+   },
+   "codes": {
+    "type": [
+     [
+      "Entre 0 et 5 m",
+      "stream"
+     ],
+     [
+      "Entre 5 et 15 m|Entre 15 et 50 m|Entre 50 et 250 m|Entre 250 et 1250 m|Plus de 50 m|Plus de 1250 m",
+      "river"
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "fictif": "false",
+    "nature": "Ecoulement naturel|Ecoulement canalisé"
+   },
+   "kind": "waterway",
+   "geom": "line",
+   "group": "ww",
+   "attrs": {
+    "type": "classe_de_largeur",
+    "name": "cpx_toponyme_de_cours_d_eau",
+    "tunnel": "position_par_rapport_au_sol",
+    "intermittent": "persistance"
+   },
+   "codes": {
+    "type": [
+     [
+      "Entre 0 et 5 m",
+      "stream"
+     ],
+     [
+      "Entre 5 et 15 m|Entre 15 et 50 m|Entre 50 et 250 m|Entre 250 et 1250 m|Plus de 50 m|Plus de 1250 m",
+      "river"
+     ]
+    ],
+    "tunnel": [
+     [
+      "-1|-2",
+      "yes"
+     ],
+     [
+      "0|1|2|Inconnue",
+      null
+     ]
+    ],
+    "intermittent": [
+     [
+      "Intermittent|Ephémère|Sec",
+      "yes"
+     ],
+     [
+      "Permanent|Inconnue",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

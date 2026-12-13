@@ -1,0 +1,42 @@
+{
+ "id": "street_lights_ca_vancouver",
+ "name": "City of Vancouver street lighting poles",
+ "license": "Open Government Licence - Vancouver",
+ "notes": [
+  "Dataset street-lighting-poles on opendata.vancouver.ca (Opendatasoft API v2.1): the nodes of the city's street lighting network (dataset page: street lighting poles, generally survey accuracy, extract updated weekly). Fields: node_number, block_number (no height or type). Read as street_lamp.",
+  "Opendatasoft GeoJSON exports carry no feature id, so the whole square is asked in one go (tile_zoom 0).",
+  "Coverage: City of Vancouver [49.198,-123.225,49.315,-123.023]."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   49.198,
+   -123.225,
+   49.315,
+   -123.023
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.vancouver.ca/api/explore/v2.1/catalog/datasets/street-lighting-poles/exports/geojson?where=in_bbox(geom,{s},{w},{n},{e})&order_by=node_number&limit={count}&offset={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "street_lamp",
+   "geom": "point",
+   "attrs": {
+    "register_id": "node_number"
+   }
+  }
+ ]
+}

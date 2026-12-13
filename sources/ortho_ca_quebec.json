@@ -1,0 +1,39 @@
+{
+ "id": "ortho_ca_quebec",
+ "name": "Gouvernement du Québec Imagerie continue (latest provincial aerial mosaic), WMS",
+ "license": "Gouvernement du Québec (CC BY 4.0, Données Québec)",
+ "notes": [
+  "WMS 1.3.0 servicesmatriciels.mern.gouv.qc.ca/erdas-iws/ogc/wms/Imagerie_Continue, layer Imagerie_GQ (GetCapabilities abstract: provincial layer of the most recent airborne images). CRS EPSG:3857 is offered; MaxWidth/MaxHeight 4000; formats image/jpeg.",
+  "The capabilities give no native resolution (only pyramid levels); the catalogue gives ~20 cm, so it is asked at 0.20 m, pieces of 2048 px.",
+  "Coverage: Québec, catalogue box [44.9,-79.8,62.6,-57.1]."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   44.9,
+   -79.8,
+   62.6,
+   -57.1
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://servicesmatriciels.mern.gouv.qc.ca/erdas-iws/ogc/wms/Imagerie_Continue?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Imagerie_GQ&STYLES=&CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/jpeg",
+  "format": "rgb",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.2,
+  "max_px": 2048,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

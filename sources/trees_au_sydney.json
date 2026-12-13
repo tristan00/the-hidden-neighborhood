@@ -1,0 +1,49 @@
+{
+ "id": "trees_au_sydney",
+ "name": "City of Sydney trees (street and park)",
+ "license": "CC BY 4.0 (City of Sydney open data)",
+ "notes": [
+  "Layer Trees FeatureServer/0 published by the City of Sydney (services1.arcgis.com/cNVyNtjGVZybOQWZ/arcgis/rest/services/Trees/FeatureServer/0?f=json; City of Sydney open data hub, data.cityofsydney.nsw.gov.au): about 49,600 council trees as points; maxRecordCount 2000.",
+  "Fields (layer schema, values checked over the CBD): SpeciesName = botanical name (CommonName as fallback) -> species; TreeHeight = height in metres (values 1-30); TreeCanopyNS = canopy spread north-south in metres -> crown (crown diameter; the layer has no east-west spread); DBH_in_cm = trunk diameter at breast height in cm (kept as dbh, cm); TreeType = Street Tree / Park Tree; Tree_Status: only 'Tree' records are read (other states would be vacant sites or stumps).",
+  "Coverage: City of Sydney local government area."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   -33.925,
+   151.17,
+   -33.85,
+   151.235
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/cNVyNtjGVZybOQWZ/arcgis/rest/services/Trees/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "Tree_Status": "Tree"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "SpeciesName|CommonName",
+    "height": "TreeHeight",
+    "crown": "TreeCanopyNS",
+    "dbh": "DBH_in_cm",
+    "register_id": "asset_id",
+    "located_in": "TreeType"
+   }
+  }
+ ]
+}

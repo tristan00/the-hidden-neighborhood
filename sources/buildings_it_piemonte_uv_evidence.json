@@ -1,0 +1,32 @@
+{
+ "id": "buildings_it_piemonte_uv_evidence",
+ "name": "Regione Piemonte BDTRE unità volumetriche (building volumes with height), WFS, around the place, for measured values",
+ "license": "CC BY 4.0 (Regione Piemonte, BDTRE)",
+ "notes": [
+  "The same records as buildings_it_piemonte_uv over a wider box, read only to measure values for buildings no source describes."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   44.05,
+   6.62,
+   46.47,
+   9.22
+  ]
+ ],
+ "countries": [
+  "ITA"
+ ],
+ "tile_zoom": 16,
+ "radius_m": 1000.0,
+ "rules_from": "buildings_it_piemonte_uv",
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geoservices.csi.it/ms/wfs/taims/rp-01/taimswfs/bdtre_imm?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=ms:un_vol&outputFormat=geojson&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ }
+}

@@ -1,0 +1,125 @@
+{
+ "id": "trees_it_bologna",
+ "name": "Comune di Bologna trees in maintenance (alberi-manutenzioni), Opendatasoft",
+ "license": "CC BY 4.0 (Comune di Bologna)",
+ "notes": [
+  "Dataset alberi-manutenzioni on https://opendata.comune.bologna.it (Opendatasoft Explore v2.1, read 2026-12-13): about 87,000 protected trees of the Comune from its maintenance system. Fields (dataset schema labels): classe = Specie arborea (species), cl_h = Classe di altezza, classe_circonferenza_diametro = trunk circumference class in cm (diameter in brackets), cod_alb = tree code.",
+  "GeoJSON export filtered by in_bbox(geo_point_2d, s, w, n, e); the export is not paged (page set above any tile's count).",
+  "Height classes (values listed by the dataset's group_by): Cl1 <6 m, Cl2 6-12 m, Cl3 12-16 m, Cl4 16-23 m, Cl5 >23 m. Closed classes give their midpoint (9, 14, 19.5 m); the open classes Cl1 and Cl5 state no single value (null).",
+  "Circumference classes (cm): Cl1 <15, Cl2 15-30, Cl3 30-45, Cl4 45-60, Cl5 60-90, Cl6 90-110, Cl7 110-140, Cl8 140-170, Cl9 170-200, Cl10 200-230, Cl11 230-260, Cl12 >260; closed classes give their midpoint in metres (OSM circumference unit), open ones null."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   44.42,
+   11.22,
+   44.56,
+   11.44
+  ]
+ ],
+ "countries": [
+  "ITA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.comune.bologna.it/api/explore/v2.1/catalog/datasets/alberi-manutenzioni/exports/geojson?where=in_bbox(geo_point_2d,{s},{w},{n},{e})&limit=-1",
+  "page": 100000,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "cod_alb": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "classe",
+    "height": "cl_h",
+    "circumference": "classe_circonferenza_diametro"
+   },
+   "codes": {
+    "height": [
+     [
+      "Cl1: *|ClCl1*",
+      null
+     ],
+     [
+      "Cl2: *",
+      9.0
+     ],
+     [
+      "Cl3: *",
+      14.0
+     ],
+     [
+      "Cl4: *",
+      19.5
+     ],
+     [
+      "Cl5: *",
+      null
+     ],
+     [
+      "NULL",
+      null
+     ]
+    ],
+    "circumference": [
+     [
+      "Cl1: *",
+      null
+     ],
+     [
+      "Cl2: *",
+      0.225
+     ],
+     [
+      "Cl3: *",
+      0.375
+     ],
+     [
+      "Cl4: *",
+      0.525
+     ],
+     [
+      "Cl5: *",
+      0.75
+     ],
+     [
+      "Cl6: *",
+      1.0
+     ],
+     [
+      "Cl7: *",
+      1.25
+     ],
+     [
+      "Cl8: *",
+      1.55
+     ],
+     [
+      "Cl9: *",
+      1.85
+     ],
+     [
+      "Cl10: *",
+      2.15
+     ],
+     [
+      "Cl11: *",
+      2.45
+     ],
+     [
+      "Cl12: *",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

@@ -572,3 +572,78 @@ Left: M29 continuous footways (footway=sidewalk crossing a side street at sidewa
   are houses whose upper floor is partly in the roof; OSM `building:levels` excludes roof levels by
   definition, US mappers often count them. Count roof storeys from the measured roof volume
   (roof:levels) instead of moving the storey height toward the holdout.
+
+## SRC. Region sources brought into the build (sources_draft benelux_fr, uk_ie_nordic, south_central, other)
+
+Manifests probed by the four region agents (D:\urban_life\sources_draft\*\REPORT.md) copied into sources/ (236 kept of 311),
+each with `countries` (Natural Earth ADM0_A3); the live national ones got `countries` too (DEU, AUT, CHE (+LIE for
+swissSURFACE3D and SWISSIMAGE), NLD, GBR, USA (+PRI for 3DEP), naip USA). Code and defs changes:
+
+| # | Change | State |
+|---|---|---|
+| SRC1 | Coverage-box workarounds (173/115/70/52 0.05-degree cells) replaced by one box + `countries`: ortho_es_pnoa, dem_es_idee_mdt, ortho_pl_gugik, dem_pl_gugik_nmt, ortho_ee_maaamet, ortho_cz_cuzk, dem_cz_cuzk | done |
+| SRC2 | Surface+ground rasters provide `dem`, not `lidar` (no return bands): dem_nl_ahn4 (was lidar_nl_ahn), dem_be_flanders_dhmv, dem_ca_ontario, dem_cz_cuzk, dem_fr_lidarhd, dem_fr_rgealti_mnscorrel, dem_dk_copenhagen, dem_no_nhm; DTM-only dem_es_idee_mdt, dem_pl_gugik_nmt. Terrain reads lidar then dem (unchanged). Point-cloud lidar (lidar_nl, lidar_de_nw, lidar_ch, lidar_gb_*) kept alongside | done |
+| SRC3 | Rasters of one name: the higher `priority` is kept, then the finest pixels (sources/mod.rs). National dem manifests priority 10 over terrain_terrarium 0: at Madrid the 5 m MDT05 was dropped for the 3.6 m-pixel global mosaic before (finest-only rule) | done; Madrid terrain from dem/dtm 5.0 m |
+| SRC4 | building_height takes an ordered `from` list (defs/concepts/building_height.toml): lidar/height with crowns left out by `multi`, then dem/height (surface minus terrain, no vegetation band, counted apart in the ledger as "building heights measured in dem.height (no vegetation band: ...)"); building_part measures in the same raster. canopy and the other lidar concepts skip a place with no `lidar` (none fails) | done |
+| SRC5 | Feature rules: `derive` = attribute from two numbers, `["-", a, b]` (difference) or `["*", field, k]` (scale, e.g. cm -> m); unit test in manifest.rs. Used by buildings_nl_3dbag (height = b3_h_70p - b3_h_maaiveld) and buildings_at_vienna (eave_height = O_KOTE - HOEHE_DGM) | done |
+| SRC6 | wms adapter `fill_nearest` + `fill_max_m`: no-data of a terrain band takes the nearest pixel with data within a distance (as tools/ept_raster.py fills lidar dtm holes), count in the ledger note; used by dem_nl_ahn4 (no ground under buildings and water) and dem_dk_copenhagen (harbour: 236 884 px at Copenhagen), 150 m. Copenhagen failed the terrain before (3490 of 63001 nodes in holes) | done |
+| SRC7 | Place country: a centre in no outline takes the nearest outline within 2 km (defs/countries.toml near_m: 1:10m x 0.2 mm); central Copenhagen is 140 m outside Natural Earth's Denmark, so every DNK source was out of coverage | done |
+| SRC8 | sources/ortho.json max_tiles 500 -> 1100: zoom 20 is needed north of ~48 N for 0.15 m, Dublin needed 552 tiles and failed | done |
+| SRC9 | float32-max nodata written as 3.402823466385289e38 (dem_nl_ahn4) | done |
+
+Builds (`mapmaker build LAT LON`, half 250, MAPMAKER_CACHE shared; first time includes first fetches; several first
+attempts failed on Nominatim 629 / Overpass 429-504 / OSM API 429 while other agents queried the same hosts, then
+passed on rerun from cache). "national" = sources naming the place's country that ran / gave data; no source of
+another country ran at any place (every other national manifest out_of_coverage).
+
+| place | country | national ran / gave | first build (s) | passing build (s) | building heights measured | notes |
+|---|---|---|---|---|---|---|
+| Utrecht | NLD | 27 / 24 | 153.7 | 153.7 | 1358 lidar | 3D BAG 4273 (heights derived), BAG 4378, BGT 21 layers, BRK 4705, AHN4 dem + AHN6 lidar |
+| Brussels | BEL | 16 / 7 | 144.9 | 144.9 | 1316 dem | UrbIS buildings/parcels/streets, Bruxelles-Ville trees, Flanders+NGI ortho, DHMV dem |
+| Gent | BEL | 13 / 13 | 97.6 (Nominatim) | 105.9 | 1269 dem | GRB 9 layers, Gent trees 794 |
+| Luxembourg | LUX | 3 / 3 | 97.5 | 97.5 | - | buildings 1103, parcels 1482, ortho 0.15 m |
+| Edinburgh | GBR | 3 / 3 | 97.6 | 97.6 | 256 lidar | Edinburgh trees 458, bus stops 35, lidar_gb_sc |
+| London | GBR | 2 / 2 | 98.6 (EA 429) | 13.2 | 313 lidar | after dem_gb_england / trees_gb_ea_vom were left out |
+| Dublin | IRL | 5 / 4 | 82.3 (ortho tiles) | 75.5 | - | buildings 1944, parcels 858, Dublin lamps 1178 |
+| Copenhagen | DNK | 8 / 8 | 72.1 | 7.6 | 425 dem | after SRC6/SRC7 |
+| Oslo | NOR | 1 / 1 | 55.1 (WCS 502) | 9.7 | 396 dem | dem_no_nhm only |
+| Helsinki | FIN | 11 / 11 | 110.6 (Overpass) | 67.0 | - | city + HSY buildings, YLRE furniture 2323, trees 702 |
+| Madrid | ESP | 2 / 2 | 41.7 (defs error, mine) | 12.2 | - | PNOA ortho 0.227 m, MDT05 5 m |
+| Lisboa | PRT | 3 / 2 | 113.9 | 113.9 | - | COS2025 land use 269, DGT ortho 0.25 m; cadastre has no geometry there |
+| Milano | ITA | 8 / 4 | 91.2 | 91.2 | - | Lombardia DBTR 504, ortho 0.20 m + PCN |
+| Warszawa | POL | 5 / 5 | 99.9 (Nominatim) | 37.7 | - | EGiB buildings 547, parcels 794, NMT dem 1 m, ortho 0.183 m |
+| Praha | CZE | 5 / 5 | 103.2 (Nominatim) | 32.8 | 530 dem | RUIAN buildings 1317, parcels 2153, CUZK ortho + dem |
+| Tallinn | EST | 7 / 7 | 73.8 (Overpass) | 55.4 | - | ETAK buildings 513, barriers, trees, parcels 559, ortho 0.30 m |
+| Toronto | CAN | 11 / 11 | 91.9 (Nominatim) | 31.4 | 350 dem | city buildings 2175 with heights, 3 tree layers, poles 1479, Ontario + Toronto ortho |
+| Sydney | AUS | 3 / 3 | 94.2 (Overpass) | 88.5 | - | NSW ortho 0.124 m, parcels 673, trees 1620 |
+| Auckland | NZL | 3 / 3 | 70.4 (Nominatim) | 58.7 | - | LINZ buildings 426, parcels 714 |
+| Tel Aviv | ISR | 6 / 6 | 98.5 | 98.5 | - | buildings 1663, parcels 2189, trees 1555, lamps 2070, hydrants 198, ortho |
+| Tokyo | JPN | 3 / 2 | 76.3 (Nominatim) | 13.3 | - | GSI buildings 859, GSI ortho 0.485 m; MOJ parcels none at Marunouchi |
+| Saint-Denis | FRA | 19 / 14 | 68.0 | 68.0 | 480 lidar | BD TOPO layers, LiDAR HD + RGE ALTI dem |
+| Montpellier | FRA | 19 / 11 | 170 (timeout) | 25.4 | 885 lidar | |
+| Clintonville | USA | 2 / 2 | 12.2 | 12.2 | 284 lidar | no foreign source |
+
+Left out (not in sources/), with the reason:
+- Licence not stated by the publisher or terms not read (the drafts say so): trees_jp_tokyo (re-host without terms),
+  trees_au_adelaide, trees_au_perth, trees_nz_thames_coromandel; Antwerpen trees_be_antwerpen,
+  furniture_be_antwerpen_{parken,verkeerslichten,zitmeubilair} (terms read 2026-12-13: the tree layer states only
+  "use as reference", the city's other layers "Copyright Stad Antwerpen" with a Word terms file, no open licence);
+  Rotterdam trees/signs/street lights/fences (services state nothing, terms not found); 58 Canadian layers (Appendix E and extras)
+  whose drafts say "the layer states no licence" (Halifax, Fredericton, Oakville, Sarnia bus stops; PEI guard rails;
+  Greater Vernon, North Cowichan, Victoria hydrants; 9 manhole, 13 storm-inlet, 8 street-light layers; 4 retaining-wall
+  layers; Woolwich sidewalks; Abbotsford, Kitchener, London-sample signs; Edmonton cabinets; 9 tree layers; Vancouver
+  benches; Lake Country ortho); Oxford University buildings and parking, Edinburgh University shuttle stops.
+- Fails at a normal place inside its coverage: dem_gb_england and trees_gb_ea_vom (environment.data.gov.uk WCS answers
+  429 "too many requests" to every GetCoverage from here, all day; never probed), which would fail every England build.
+- Not ported by the region agents (adapters needed): see each REPORT.md (GML WFS for Catastro/AdE/Toscana, COG+STAC
+  for LINZ/HRDEM, plain LAZ indexes, 3D Tiles, ...).
+
+Open:
+- Toronto: 138 of 350 stated heights (buildings_arcgis, city massing) differ from dem_ca_ontario's surface-minus-ground by
+  more than 2 m, measured lower (median of the conflicts 5.4 m); check the Ontario DSM against the massing's height
+  definition before trusting either.
+- Calgary '3D Buildings - Citywide' (roof and ground altitudes) can now use `derive`; its service was not found among the
+  city's ArcGIS services (likely data.calgary.ca only).
+- trees_fr_lyon / trees_fr_paris girth in cm: `derive ["*", field, 0.01]` would give circumference, but Paris writes 0 for
+  unknown and no concept reads circumference yet.
+- The us folder was not touched (another agent).

@@ -1,0 +1,32 @@
+{
+ "id": "buildings_pl_egib_evidence",
+ "name": "GUGiK EGiB aggregated buildings (Poland), around the place, for measured values",
+ "license": "GUGiK / county EGiB data, free of charge (Prawo geodezyjne i kartograficzne art. 40a, since 31.07.2020)",
+ "notes": [
+  "The same records as buildings_pl_egib over a wider box, read only to measure values (storeys) for buildings no source describes."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   49.0,
+   14.1,
+   54.9,
+   24.2
+  ]
+ ],
+ "countries": [
+  "POL"
+ ],
+ "tile_zoom": 16,
+ "radius_m": 1000.0,
+ "rules_from": "buildings_pl_egib",
+ "params": {
+  "protocol": "wfs",
+  "url": "https://mapy.geoportal.gov.pl/wss/service/PZGIK/EGIB/WFS/UslugaZbiorcza?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=ms:budynki&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ }
+}

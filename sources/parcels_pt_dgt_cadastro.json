@@ -1,0 +1,44 @@
+{
+ "id": "parcels_pt_dgt_cadastro",
+ "name": "DGT Cadastro Predial (Portugal mainland, where geometric cadastre exists), OGC API Features",
+ "license": "CC BY 4.0 (Direção-Geral do Território)",
+ "notes": [
+  "OGC API collection https://ogcapi.dgterritorio.gov.pt/collections/cadastro ('Parcelas Cadastrais', INSPIRE CadastralParcel schema, read 2026-12-13): nationalcadastralreference = parcel id, areavalue = registered area (m2), administrativeunit = parish code (DICOFRE). No land use.",
+  "Coverage: only municipalities with geometric (cadastro geométrico) or BUPi-converted cadastre (mostly the south and centre; Lisboa and Porto city centres answered no parcels on 2026-12-13); elsewhere the probe answers nothing."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   36.9,
+   -9.55,
+   42.16,
+   -6.18
+  ]
+ ],
+ "countries": [
+  "PRT"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://ogcapi.dgterritorio.gov.pt/collections/cadastro/items?bbox={w},{s},{e},{n}&limit=1000&f=json",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "nationalcadastralreference": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "nationalcadastralreference",
+    "recorded_area": "areavalue"
+   }
+  }
+ ]
+}

@@ -1,0 +1,43 @@
+{
+ "id": "hydrants_ca_ottawa",
+ "name": "City of Ottawa fire hydrants",
+ "license": "Open Government Licence - City of Ottawa",
+ "notes": [
+  "Layer WaterInfrastructure MapServer/4 'Hydrants / Bornes-fontaines' (maps.ottawa.ca): city water hydrants; LIFE_CYCLE_STATUS (group-by: IN_SERVICE 28655, the only value) is matched so a future removed/abandoned value is not read; STRUCT_ID = register id.",
+  "Coverage: City of Ottawa [44.96,-76.36,45.54,-75.24]."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   44.96,
+   -76.36,
+   45.54,
+   -75.24
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://maps.ottawa.ca/arcgis/rest/services/WaterInfrastructure/MapServer/4/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "LIFE_CYCLE_STATUS": "IN_SERVICE"
+   },
+   "kind": "hydrant",
+   "geom": "point",
+   "attrs": {
+    "register_id": "STRUCT_ID"
+   }
+  }
+ ]
+}

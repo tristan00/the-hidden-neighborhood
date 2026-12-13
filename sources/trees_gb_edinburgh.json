@@ -1,0 +1,50 @@
+{
+ "id": "trees_gb_edinburgh",
+ "name": "City of Edinburgh Council trees",
+ "license": "Open Government Licence v3 (City of Edinburgh Council, as stated on the ArcGIS Online item)",
+ "notes": [
+  "Layer 41 'Trees' of https://services-eu1.arcgis.com/FgpikkYuSUOuITxp/arcgis/rest/services/Trees/FeatureServer (City of Edinburgh Council organisation; item description 'Trees within the Edinburgh Council boundary area'; licence text 'supplied under the Open Government License v3.0').",
+  "PrimaryKey starts 'Sgl/' for a single tree and 'Grp/' for a group of trees recorded as one point; only single trees are mapped (a group point is not a trunk position).",
+  "Fields: LatinName -> species (CommonName as fallback; both often empty); Height and Spread are classes ('5 to 10 meters', '6 to 9 meters'); a class is a range, not a measurement, so height is kept unread (height_unread) rather than set to a guessed value. DiameterAtBreastHeight is a class in cm ('10 - 20'), not mapped. PrimaryKey -> register_id.",
+  "Coverage: City of Edinburgh council area."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   55.81,
+   -3.45,
+   56.0,
+   -3.07
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-eu1.arcgis.com/FgpikkYuSUOuITxp/arcgis/rest/services/Trees/FeatureServer/41/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "PrimaryKey": "Sgl*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "LatinName|CommonName",
+    "height": "Height",
+    "register_id": "PrimaryKey"
+   },
+   "codes": {
+    "height": []
+   }
+  }
+ ]
+}

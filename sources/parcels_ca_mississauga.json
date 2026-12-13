@@ -1,0 +1,42 @@
+{
+ "id": "parcels_ca_mississauga",
+ "name": "City of Mississauga parcels",
+ "license": "Open Government Licence - Mississauga",
+ "notes": [
+  "Layer Parcel FeatureServer/0 (services6.arcgis.com/hM5ymMLbxIyWTjn2, City of Mississauga open data; ?f=json): parcel polygons, maxRecordCount 2000, GeoJSON output. Fields: CITY_PIN = city property id; GIS_AREA = parcel area in m2 (checked: Shape__Area is the Web Mercator area, about 1.9x GIS_AREA at 43.6 N). No land use.",
+  "Coverage: City of Mississauga, catalogue box [43.47,-79.81,43.74,-79.52]."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   43.47,
+   -79.81,
+   43.74,
+   -79.52
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services6.arcgis.com/hM5ymMLbxIyWTjn2/arcgis/rest/services/Parcel/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "CITY_PIN",
+    "recorded_area": "GIS_AREA"
+   }
+  }
+ ]
+}

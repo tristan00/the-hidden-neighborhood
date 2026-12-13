@@ -1,0 +1,55 @@
+{
+ "id": "trees_gb_belfast",
+ "name": "Belfast City Council trees (OpenDataNI 'Belfast Trees', ArcGIS Online copy)",
+ "license": "Open Government Licence (Belfast City Council 'Belfast Trees' on OpenDataNI, https://www.opendatani.gov.uk/dataset/belfast-trees)",
+ "notes": [
+  "Layer 0 'Env_BelfastTrees' of https://services-eu1.arcgis.com/Jy1PfwTjLp1CBgCI/arcgis/rest/services/BELFAST_ENV_Belfast_Trees/FeatureServer: a keyless ArcGIS Online copy (HUB-IN Belfast project account) of Belfast City Council's OpenDataNI dataset 'Belfast Trees' (OGL; trees on Belfast streets and in parks with location, species, age and dimensions; the council publishes it as a CSV only, so this copy is the only box-queryable form; same columns as the council CSV).",
+  "Fields: SPECIES (botanical name) -> species, SPECIESTYPE (common group, e.g. Cherry, Maple) as fallback; TREEHEIGHTinMETRES (metres) -> height only when it starts with a digit 1-9: 3515 of 37557 records hold 0 and some hold -1 (unrecorded or invalid, counted 2026-12-13), which state nothing. TREETAG is 0 on 3421 records, so it is not used as an id. SPREADRADIUSinMETRES is a crown radius (not mapped: crown is a diameter); DIAMETERinCENTIMETRES has invalid negative values in the source and is not mapped; TYPEOFTREE (ParkTree, StreetTree...), AGE, CONDITION are not claim attributes.",
+  "Coverage: Belfast City Council area (layer extent)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   54.52,
+   -6.05,
+   54.66,
+   -5.81
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-eu1.arcgis.com/Jy1PfwTjLp1CBgCI/arcgis/rest/services/BELFAST_ENV_Belfast_Trees/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "TREEHEIGHTinMETRES": "1*|2*|3*|4*|5*|6*|7*|8*|9*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "group": "tree",
+   "attrs": {
+    "species": "SPECIES|SPECIESTYPE",
+    "height": "TREEHEIGHTinMETRES"
+   }
+  },
+  {
+   "match": {},
+   "kind": "tree",
+   "geom": "point",
+   "group": "tree",
+   "attrs": {
+    "species": "SPECIES|SPECIESTYPE"
+   }
+  }
+ ]
+}

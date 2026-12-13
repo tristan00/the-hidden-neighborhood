@@ -1,0 +1,50 @@
+{
+ "id": "dem_cz_cuzk",
+ "name": "ČÚZK elevation pair (Czechia): DMP OK surface model and DMR 5G terrain model, ArcGIS ImageServer",
+ "license": "ČÚZK open data, CC BY 4.0 (zeměměřické údaje ČÚZK poskytované bezúplatně od 1.7.2023)",
+ "notes": [
+  "Surface: https://ags.cuzk.cz/arcgis2/rest/services/dmp/ImageServer (?f=json read 2026-12-13): 'Digitální model povrchu České republiky z obrazové korelace (DMP OK)', the surface including buildings and vegetation from image matching of the national aerial survey, F32 metres, 0.5 m cells, EPSG:5514, maxImage 15000x4100.",
+  "Terrain: https://ags.cuzk.cz/arcgis2/rest/services/dmr5g/ImageServer: 'Digitální model reliefu České republiky 5. generace (DMR 5G)', bare earth from airborne lidar ground points (TIN), F32 metres, served at 2 m cells; both in Bpv heights, so height = dsm - dtm is the height above ground.",
+  "Both are read through exportImage with bboxSR/imageSR 3857, format tiff, pixelType F32 (tested at Praha: dsm p50 209.8 m, dtm p50 209.6 m). Asked at 0.5 m, the DSM's own cell; the 2 m terrain is interpolated bilinearly by the server.",
+  "The lidar surface model DMP 1G (https://ags.cuzk.cz/arcgis2/rest/services/dmp1g/ImageServer, same ALS campaign 2009-2013 as DMR 5G, 2 m) is the alternative; DMP OK is used because it is newer and finer. No keyless point-cloud service: ČÚZK lidar points are ordered/downloaded per sheet (needs an adapter for LAZ per map sheet).",
+  "Draft coverage, superseded (porting 2026-12-13: one box plus countries): Coverage: 70 boxes on a 0.05 deg grid kept only where no point lies within 0.012 deg (about 1 km) of another country's land (Eurostat GISCO countries 2020, 1:10M, https://gisco-services.ec.europa.eu/distribution/v2/countries/), so Czechia and its coastal sea are covered, because outside Czechia the ImageServers answer truncated TIFFs (Dresden, 2026-12-13), which would fail a build. Places within roughly 1-5 km of a land border get no raster from this source.",
+  "Provides \"dem\", not \"lidar\" (porting 2026-12-13): a surface and a ground model only, no point-cloud return bands (multi, density); terrain reads lidar/dtm first, then dem/dtm (defs/concepts/terrain.toml), and building_height reads dem/height after lidar/height (defs/concepts/building_height.toml). Priority 10: of the sources giving \"dem\" here, a survey of the place ranks above the global terrain_terrarium mosaic (priority 0, resampled from SRTM-class surveys), whatever their pixel sizes (sources/mod.rs). Renamed from lidar_cz_cuzk.",
+  "Coverage (porting 2026-12-13): one box around the 70 0.05-degree cells the draft listed, plus \"countries\": the service answers fill, black or errors outside CZE, and the country outlines (defs/countries.toml) keep it to its own country up to the border."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 10,
+ "provides": "dem",
+ "coverage": [
+  [
+   48.6,
+   12.3,
+   51.0,
+   18.8
+  ]
+ ],
+ "countries": [
+  "CZE"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "urls": [
+   "https://ags.cuzk.cz/arcgis2/rest/services/dmp/ImageServer/exportImage?bbox={minx},{miny},{maxx},{maxy}&bboxSR=3857&imageSR=3857&size={width},{height}&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation&f=image",
+   "https://ags.cuzk.cz/arcgis2/rest/services/dmr5g/ImageServer/exportImage?bbox={minx},{miny},{maxx},{maxy}&bboxSR=3857&imageSR=3857&size={width},{height}&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation&f=image"
+  ],
+  "format": "tiff",
+  "bands": [
+   "dsm",
+   "dtm"
+  ],
+  "difference": [
+   "height",
+   "dsm",
+   "dtm"
+  ],
+  "pixel_m": 0.5,
+  "max_px": 4000,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

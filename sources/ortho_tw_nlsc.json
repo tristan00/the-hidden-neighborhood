@@ -1,0 +1,50 @@
+{
+ "id": "ortho_tw_nlsc",
+ "name": "NLSC 正射影像圖(通用) PHOTO2, Taiwan (WMTS GoogleMapsCompatible)",
+ "license": "Open Government Data License, version 1.0 (Taiwan; attribution 內政部國土測繪中心)",
+ "notes": [
+  "WMTS capabilities https://wmts.nlsc.gov.tw/wmts?SERVICE=WMTS&REQUEST=GetCapabilities: layer PHOTO2 (正射影像圖(通用), the current general-purpose orthophoto mosaic), image/jpeg, matrix set GoogleMapsCompatible only, template https://wmts.nlsc.gov.tw/wmts/PHOTO2/{Style}/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}; keyless.",
+  "Read at zoom 19, the last level the GoogleMapsCompatible set declares in the capabilities (scale 1:1066): 0.299 Mercator m/px, 0.27 m on the ground at 25 N. The server also answers zoom 20 tiles, but the capabilities stop at 19 and NLSC aerial orthophotos are 25 cm, so 19 is the source resolution.",
+  "Layer bounding box 117.9-122.4 E, 21.4-26.4 N (EPSG:3857 1.3124165E7..1.3622663E7, 2441815..3055804); coverage boxes: Taiwan and Penghu, Kinmen, Matsu. Yearly flights are separate layers PHOTO2014..PHOTO2025."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   21.85,
+   119.3,
+   25.35,
+   122.05
+  ],
+  [
+   24.35,
+   118.1,
+   24.55,
+   118.5
+  ],
+  [
+   25.9,
+   119.85,
+   26.4,
+   120.55
+  ]
+ ],
+ "countries": [
+  "TWN"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://wmts.nlsc.gov.tw/wmts/PHOTO2/default/GoogleMapsCompatible/{z}/{y}/{x}",
+  "zoom": 19,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 600
+ },
+ "radius_m": 260.0
+}

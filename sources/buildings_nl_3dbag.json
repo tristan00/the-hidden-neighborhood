@@ -1,0 +1,128 @@
+{
+ "id": "buildings_nl_3dbag",
+ "name": "3D BAG (Netherlands): BAG buildings with roof data from AHN, LoD1.2 footprints",
+ "license": "CC BY 4.0 (3D BAG by the 3D geoinformation group, TU Delft / 3DGI; BAG: Kadaster CC0)",
+ "notes": [
+  "WFS https://data.3dbag.nl/api/BAG3D/wfs, typeName BAG3D:lod12: one feature per BAG pand (building) with its BAG outline; lod13/lod22 split a building into roof parts, so lod12 is used. GeoJSON with srsName EPSG:4326 answers lon,lat order (checked 2026-12-13).",
+  "Fields (https://docs.3dbag.nl/en/schema/attributes/): identificatie = BAG pand id; oorspronkelijkbouwjaar = construction year (from BAG); status = BAG status; b3_bouwlagen = the publisher's estimate of the number of floors (floors_estimation, only for buildings up to 5 floors; an estimate, not a count); b3_dak_type = roof type: slanted (at least one slanted surface), multiple horizontal, horizontal (single horizontal surface), no points, could not detect, unknown; b3_kas_warenhuis = greenhouse or warehouse per TOP10NL (or > 70000 m2); b3_is_glas_dak = glass roof (experimental point-cloud analysis).",
+  "Roof shape: horizontal and multiple horizontal are flat roofs; slanted says only that a surface slopes (not gabled/hipped), so it states no OSM roof shape (null).",
+  "Heights (2026-12-13, derive): every b3_h_* field (b3_h_max, b3_h_70p, b3_h_min, b3_h_nok) is an elevation above NAP and the ground is b3_h_maaiveld (NAP), so height = b3_h_70p - b3_h_maaiveld (the 70th percentile of the roof points over the ground, the value 3D BAG uses for its LoD1.2 blocks: https://docs.3dbag.nl/en/schema/attributes/). A building with no roof points has no b3_h_70p and gets no height. Where point-cloud lidar is present (lidar_nl), building_height measures the top and replaces this.",
+  "BAG status values (Catalogus BAG 2018): Pand in gebruik, Pand in gebruik (niet ingemeten), Verbouwing pand, Sloopvergunning verleend, Pand buiten gebruik stand on the ground; Bouwvergunning verleend, Bouw gestart, Niet gerealiseerd pand, Pand gesloopt, Pand ten onrechte opgevoerd do not and are not taken."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   50.75,
+   3.35,
+   53.56,
+   7.23
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.3dbag.nl/api/BAG3D/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=BAG3D:lod12&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "status": "Pand in gebruik|Pand in gebruik (niet ingemeten)|Verbouwing pand|Sloopvergunning verleend|Pand buiten gebruik",
+    "b3_kas_warenhuis": "true"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "b3_bouwlagen",
+    "start_date": "oorspronkelijkbouwjaar",
+    "roof_shape": "b3_dak_type",
+    "roof_material": "b3_is_glas_dak",
+    "register_id": "identificatie"
+   },
+   "set": {
+    "type": "greenhouse"
+   },
+   "codes": {
+    "roof_shape": [
+     [
+      "horizontal|multiple horizontal",
+      "flat"
+     ],
+     [
+      "slanted|no points|could not detect|unknown",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "true",
+      "glass"
+     ],
+     [
+      "false",
+      null
+     ]
+    ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "b3_h_70p",
+     "b3_h_maaiveld"
+    ]
+   }
+  },
+  {
+   "match": {
+    "status": "Pand in gebruik|Pand in gebruik (niet ingemeten)|Verbouwing pand|Sloopvergunning verleend|Pand buiten gebruik"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "b3_bouwlagen",
+    "start_date": "oorspronkelijkbouwjaar",
+    "roof_shape": "b3_dak_type",
+    "roof_material": "b3_is_glas_dak",
+    "register_id": "identificatie"
+   },
+   "codes": {
+    "roof_shape": [
+     [
+      "horizontal|multiple horizontal",
+      "flat"
+     ],
+     [
+      "slanted|no points|could not detect|unknown",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "true",
+      "glass"
+     ],
+     [
+      "false",
+      null
+     ]
+    ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "b3_h_70p",
+     "b3_h_maaiveld"
+    ]
+   }
+  }
+ ]
+}

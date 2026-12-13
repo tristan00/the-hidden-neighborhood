@@ -1,0 +1,44 @@
+{
+ "id": "kerbs_fr_lyon_bord_chaussee",
+ "name": "Bords de chaussée, Métropole de Lyon (kerb lines)",
+ "license": "Licence Ouverte / Etalab 2.0 (Métropole de Lyon, data.grandlyon.com)",
+ "notes": [
+  "WFS 2.0 https://data.grandlyon.com/geoserver/metropole-de-lyon/ows (GeoServer, keyless), GeoJSON with srsName EPSG:4326, answered in lon,lat order for this layer (checked with probe 2026-12-13).",
+  "Layer fpc_fond_plan_communaut.fpcbordchaussee: the carriageway edge lines of the Métropole's base map (fond de plan communautaire), records carry only a gid. A carriageway edge in this base map is the kerb line -> barrier type kerb, the same claim osm.json makes for a barrier=kerb way. No concept draws kerb lines today (defs/concepts/barrier.toml types exclude kerb; street geometry comes from the road network), so this is held for the kerb/street concepts and verification."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   45.55,
+   4.65,
+   45.95,
+   5.12
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.grandlyon.com/geoserver/metropole-de-lyon/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=metropole-de-lyon:fpc_fond_plan_communaut.fpcbordchaussee&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "kerb"
+   },
+   "attrs": {
+    "register_id": "gid"
+   }
+  }
+ ]
+}

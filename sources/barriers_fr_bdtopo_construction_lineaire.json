@@ -1,0 +1,68 @@
+{
+ "id": "barriers_fr_bdtopo_construction_lineaire",
+ "name": "IGN BD TOPO constructions linéaires: walls and fences (France)",
+ "license": "Licence Ouverte Etalab 2.0 (IGN BD TOPO)",
+ "notes": [
+  "WFS https://data.geopf.fr/wfs/ows typeName BDTOPO_V3:construction_lineaire, GeoJSON in lon,lat (checked with probe 2026-12-13). Field meanings and code values from BD TOPO 3.4 Descriptif de contenu (IGN, juillet 2024; https://geoservices.ign.fr/sites/default/files/2024-08/DC_BDTOPO_3-4.pdf, now redirected to cartes.gouv.fr; read from the web.archive.org copy 2026-12-13).",
+  "Section 8.5 Construction linéaire, nature: Mur (masonry or dry-stone wall at least 3 m high, except dry-stone walls and avalanche walls, any height) -> barrier wall; Mur anti-bruit (noise wall, > 200 m long and 3 m high) -> barrier wall; Mur de soutènement (retaining wall; along roads > 200 m long and 2 m high, else > 3 m high and 100 m long) -> barrier retaining_wall; Clôture (wire fence >= 3 m high bounding an airfield, zoo, military ground...) -> barrier fence.",
+  "Geometry: the wall's axis with Z at its top. No height attribute: the selection thresholds say only a minimum height, so no height is set.",
+  "Pont, Tunnel, Quai, Barrage, Ruines, Portique portuaire, Sport de montagne, Fronton de pelote basque, Autre ligne descriptive are not barriers and are not mapped. etat_de_l_objet must be 'En service' (not En ruine / En projet)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=BDTOPO_V3:construction_lineaire&outputFormat=application/json&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "nature": "Mur|Mur anti-bruit",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "wall"
+   }
+  },
+  {
+   "match": {
+    "nature": "Mur de soutènement",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "retaining_wall"
+   }
+  },
+  {
+   "match": {
+    "nature": "Clôture",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "fence"
+   }
+  }
+ ]
+}

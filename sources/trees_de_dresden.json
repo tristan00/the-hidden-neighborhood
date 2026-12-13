@@ -17,6 +17,9 @@
    13.97
   ]
  ],
+ "countries": [
+  "DEU"
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "ogc_api",

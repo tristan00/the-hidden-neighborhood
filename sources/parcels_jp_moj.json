@@ -1,0 +1,56 @@
+{
+ "id": "parcels_jp_moj",
+ "name": "MOJ 登記所備付地図 parcels (Tokyo, Aichi, Fukuoka; Esri Japan web layer)",
+ "license": "公共データ利用規約 (PDL 1.0, CC BY 4.0 compatible) of the G空間情報センター 登記所備付地図データ; Esri Japan layer free to use (法務省, ESRIジャパン株式会社)",
+ "notes": [
+  "Item https://www.arcgis.com/home/item.html?id=4ade0470798845608337e669ee0c9212: the Ministry of Justice 登記所備付地図 XML (G空間情報センター) converted by Esri Japan; only parcels in the public plane coordinate system (公共座標系) of 東京都, 愛知県 and 福岡県, 地区外 lots excluded. Parcels drawn in arbitrary coordinates (任意座標系) are absent, so coverage has holes (none at the Tokyo sample 35.6762,139.6503; 2,690 in 600 m at Setagaya 35.646,139.653).",
+  "LotNumber (地番, the registered lot number within the 大字/丁目) -> parcel_id; it is unique only together with CityCode and SectionCode1-2. No registered area or land use in the map XML (Shape__Area is computed, not recorded). Attribute meanings: 地図XMLフォーマット (MOJ).",
+  "Data dates: Tokyo 2023-02-09, Aichi 2023-05-19, Fukuoka 2023-10-10."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   35.5,
+   138.94,
+   35.9,
+   139.93
+  ],
+  [
+   34.57,
+   136.67,
+   35.43,
+   137.84
+  ],
+  [
+   33.0,
+   129.95,
+   34.0,
+   131.2
+  ]
+ ],
+ "countries": [
+  "JPN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/wlVTGRSYTzAbjjiC/arcgis/rest/services/touki/FeatureServer/5/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "LotNumber"
+   }
+  }
+ ]
+}

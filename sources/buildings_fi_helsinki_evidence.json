@@ -1,0 +1,33 @@
+{
+ "id": "buildings_fi_helsinki_evidence",
+ "name": "City of Helsinki buildings (register), around the place, for measured values",
+ "license": "CC BY 4.0 (City of Helsinki, Helsinki Region Infoshare)",
+ "notes": [
+  "The same records as buildings_fi_helsinki over a wider box, read only to measure typical values (storeys, facade materials) for buildings no source describes."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   60.0,
+   24.76,
+   60.33,
+   25.29
+  ]
+ ],
+ "countries": [
+  "FIN"
+ ],
+ "tile_zoom": 16,
+ "radius_m": 1000.0,
+ "rules_from": "buildings_fi_helsinki",
+ "params": {
+  "protocol": "wfs",
+  "url": "https://kartta.hel.fi/ws/geoserver/avoindata/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=avoindata:Rakennukset_alue_rekisteritiedot&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": []
+}

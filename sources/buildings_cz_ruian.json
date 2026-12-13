@@ -1,0 +1,375 @@
+{
+ "id": "buildings_cz_ruian",
+ "name": "ČÚZK RÚIAN stavební objekty (Czechia building register), ArcGIS MapServer",
+ "license": "ČÚZK open data, CC BY 4.0 (RÚIAN, zeměměřické údaje ČÚZK poskytované bezúplatně od 1.7.2023)",
+ "notes": [
+  "Layer 3 StavebniObjekt of https://ags.cuzk.cz/arcgis/rest/services/RUIAN/MapServer (?f=json read 2026-12-13; query answers f=geojson, maxRecordCount 1000000): building footprints of the RÚIAN register with ISKN attributes. Field aliases and coded-value domains below are the layer's own (the RÚIAN číselníky).",
+  "zpusobvyuzitikod (Způsob využití): 1 průmyslový objekt -> industrial, 2 zemědělská usedlost -> farm, 3 objekt k bydlení -> residential, 4 objekt lesního hospodářství (forestry) -> no type, 5 objekt občanské vybavenosti -> civic, 6 bytový dům -> apartments, 7 rodinný dům -> house, 8 stavba pro rodinnou rekreaci -> cabin, 9 stavba pro shromažďování většího počtu osob -> civic, 10 stavba pro obchod -> retail, 11 stavba ubytovacího zařízení -> hotel, 12 stavba pro výrobu a skladování -> industrial, 13 zemědělská stavba -> farm_auxiliary, 14 stavba pro administrativu -> office, 15 stavba občanského vybavení -> civic, 16 stavba technického vybavení -> service, 17 stavba pro dopravu -> transportation, 18 garáž -> garage, 19 jiná stavba and 20 víceúčelová stavba -> no type, 21 skleník -> greenhouse, 30 rozestavěné jednotky -> construction. 22-29 are dams, dykes, weirs and other water structures, not buildings: left out.",
+  "druhkonstrukcekod (Druh svislé nosné konstrukce, load-bearing walls): 1 cihly, tvárnice, cihlové bloky -> brick, 2 kámen -> stone, 3 kámen a cihly (mixed) -> nothing, 4 stěnové panely (unspecified panels) -> nothing, 41 panels concrete -> concrete, 42 panels wood -> wood, 43 panels other -> nothing, 5 nepálené cihly -> adobe, 6 and 61-66 dřevo -> wood, 7 other/combinations, 8 nedefinováno, 9 nezjištěno -> nothing, 10 kámen, cihly, tvárnice vč. kombinací -> masonry (stone/brick/block, not told apart), 11 monolit (cast-in-place concrete) -> concrete.",
+  "pocetpodlazi is 'Počet nadzemních a podzemních podlaží': storeys above AND below ground together, so it is not 'levels' (storeys above ground); it is kept as storeys_total for the reader only. pocetbytu = dwellings -> units. kod = RÚIAN building code -> register_id.",
+  "dokonceni (completion date) comes as epoch milliseconds in GeoJSON; the features adapter cannot turn it into a year, so it is not mapped."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   48.55,
+   12.09,
+   51.06,
+   18.86
+  ]
+ ],
+ "countries": [
+  "CZE"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://ags.cuzk.cz/arcgis/rest/services/RUIAN/MapServer/3/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "zpusobvyuzitikod": "*!22|23|24|25|26|27|28|29"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "type": "zpusobvyuzitikod",
+    "wall_material": "druhkonstrukcekod",
+    "units": "pocetbytu",
+    "storeys_total": "pocetpodlazi",
+    "register_id": "kod"
+   },
+   "codes": {
+    "type": [
+     [
+      "1",
+      "industrial"
+     ],
+     [
+      "2",
+      "farm"
+     ],
+     [
+      "3",
+      "residential"
+     ],
+     [
+      "4",
+      null
+     ],
+     [
+      "5",
+      "civic"
+     ],
+     [
+      "6",
+      "apartments"
+     ],
+     [
+      "7",
+      "house"
+     ],
+     [
+      "8",
+      "cabin"
+     ],
+     [
+      "9",
+      "civic"
+     ],
+     [
+      "10",
+      "retail"
+     ],
+     [
+      "11",
+      "hotel"
+     ],
+     [
+      "12",
+      "industrial"
+     ],
+     [
+      "13",
+      "farm_auxiliary"
+     ],
+     [
+      "14",
+      "office"
+     ],
+     [
+      "15",
+      "civic"
+     ],
+     [
+      "16",
+      "service"
+     ],
+     [
+      "17",
+      "transportation"
+     ],
+     [
+      "18",
+      "garage"
+     ],
+     [
+      "19",
+      null
+     ],
+     [
+      "20",
+      null
+     ],
+     [
+      "21",
+      "greenhouse"
+     ],
+     [
+      "30",
+      "construction"
+     ]
+    ],
+    "wall_material": [
+     [
+      "1",
+      "brick"
+     ],
+     [
+      "2",
+      "stone"
+     ],
+     [
+      "3",
+      null
+     ],
+     [
+      "4",
+      null
+     ],
+     [
+      "5",
+      "adobe"
+     ],
+     [
+      "6",
+      "wood"
+     ],
+     [
+      "7",
+      null
+     ],
+     [
+      "8",
+      null
+     ],
+     [
+      "9",
+      null
+     ],
+     [
+      "10",
+      "masonry"
+     ],
+     [
+      "11",
+      "concrete"
+     ],
+     [
+      "41",
+      "concrete"
+     ],
+     [
+      "42",
+      "wood"
+     ],
+     [
+      "43",
+      null
+     ],
+     [
+      "6*",
+      "wood"
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "zpusobvyuzitikod": "!*",
+    "kod": "*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "type": "zpusobvyuzitikod",
+    "wall_material": "druhkonstrukcekod",
+    "units": "pocetbytu",
+    "storeys_total": "pocetpodlazi",
+    "register_id": "kod"
+   },
+   "codes": {
+    "type": [
+     [
+      "1",
+      "industrial"
+     ],
+     [
+      "2",
+      "farm"
+     ],
+     [
+      "3",
+      "residential"
+     ],
+     [
+      "4",
+      null
+     ],
+     [
+      "5",
+      "civic"
+     ],
+     [
+      "6",
+      "apartments"
+     ],
+     [
+      "7",
+      "house"
+     ],
+     [
+      "8",
+      "cabin"
+     ],
+     [
+      "9",
+      "civic"
+     ],
+     [
+      "10",
+      "retail"
+     ],
+     [
+      "11",
+      "hotel"
+     ],
+     [
+      "12",
+      "industrial"
+     ],
+     [
+      "13",
+      "farm_auxiliary"
+     ],
+     [
+      "14",
+      "office"
+     ],
+     [
+      "15",
+      "civic"
+     ],
+     [
+      "16",
+      "service"
+     ],
+     [
+      "17",
+      "transportation"
+     ],
+     [
+      "18",
+      "garage"
+     ],
+     [
+      "19",
+      null
+     ],
+     [
+      "20",
+      null
+     ],
+     [
+      "21",
+      "greenhouse"
+     ],
+     [
+      "30",
+      "construction"
+     ]
+    ],
+    "wall_material": [
+     [
+      "1",
+      "brick"
+     ],
+     [
+      "2",
+      "stone"
+     ],
+     [
+      "3",
+      null
+     ],
+     [
+      "4",
+      null
+     ],
+     [
+      "5",
+      "adobe"
+     ],
+     [
+      "6",
+      "wood"
+     ],
+     [
+      "7",
+      null
+     ],
+     [
+      "8",
+      null
+     ],
+     [
+      "9",
+      null
+     ],
+     [
+      "10",
+      "masonry"
+     ],
+     [
+      "11",
+      "concrete"
+     ],
+     [
+      "41",
+      "concrete"
+     ],
+     [
+      "42",
+      "wood"
+     ],
+     [
+      "43",
+      null
+     ],
+     [
+      "6*",
+      "wood"
+     ]
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,45 @@
+{
+ "id": "trees_ca_ottawa",
+ "name": "City of Ottawa tree inventory (municipal trees)",
+ "license": "Open Government Licence - City of Ottawa",
+ "notes": [
+  "Layer Forestry MapServer/0 'Tree Inventory / Inventaire des arbres' (maps.ottawa.ca/arcgis/rest/services/Forestry/MapServer/0?f=json): city and jointly owned trees (OWNERSHIP domain City/Joint/Private; group-by: City 293182, Joint 9751), maxRecordCount 1000, pagination supported.",
+  "STATUS domain FS_Status: Active, Inactive, PPS = Proposed Plant Site; only Active records are trees. SPECIES = common name as 'Genus-word Species-word' (e.g. 'Elm American') -> species. DBH = trunk diameter at breast height (cm), not a circumference: not read. TREEID = register id.",
+  "Coverage: City of Ottawa [44.96,-76.36,45.54,-75.24]."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   44.96,
+   -76.36,
+   45.54,
+   -75.24
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://maps.ottawa.ca/arcgis/rest/services/Forestry/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "STATUS": "Active"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "SPECIES",
+    "register_id": "TREEID"
+   }
+  }
+ ]
+}

@@ -1,0 +1,49 @@
+{
+ "id": "water_fr_bdtopo_surface_hydrographique",
+ "name": "IGN BD TOPO surfaces hydrographiques (France)",
+ "license": "Licence Ouverte Etalab 2.0 (IGN BD TOPO)",
+ "notes": [
+  "WFS https://data.geopf.fr/wfs/ows typeName BDTOPO_V3:surface_hydrographique, GeoJSON in lon,lat (checked with probe 2026-12-13). Field meanings and code values from BD TOPO 3.4 Descriptif de contenu (IGN, juillet 2024; https://geoservices.ign.fr/sites/default/files/2024-08/DC_BDTOPO_3-4.pdf, now redirected to cartes.gouv.fr; read from the web.archive.org copy 2026-12-13).",
+  "Section 9.9 Surface hydrographique: water surfaces (rivers drawn as areas, lakes, ponds, basins). position_par_rapport_au_sol 0 = at ground level; -1 (underground) and 1 (raised, e.g. aqueduct) are not drawn as open water. Natures Conduit buse, Conduit forcé, Ecoulement karstique / phréatique / hyporhéique (underground flows) and Glacier, névé are not water surfaces to draw and are skipped; every other nature (Lac, Mare, Retenue, Réservoir-bassin, Ecoulement naturel, Canal, Estuaire...) -> kind water type water.",
+  "persistance Intermittent / Ephémère / Sec surfaces (e.g. storm basins) are skipped: they are often dry."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=BDTOPO_V3:surface_hydrographique&outputFormat=application/json&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "position_par_rapport_au_sol": "0",
+    "persistance": "Permanent|Inconnue",
+    "nature": "*!Conduit buse|Conduit forcé|Ecoulement karstique|Ecoulement phréatique|Ecoulement hyporhéique|Glacier, névé"
+   },
+   "kind": "water",
+   "geom": "area",
+   "set": {
+    "type": "water"
+   },
+   "attrs": {
+    "name": "cpx_toponyme_de_plan_d_eau|cpx_toponyme_de_cours_d_eau"
+   }
+  }
+ ]
+}

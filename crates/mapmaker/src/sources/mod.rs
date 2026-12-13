@@ -145,7 +145,9 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     });
     let mut f = Fetched { facts: vec![], evidence: vec![], rasters: vec![], attribution: vec![] };
     let mut failed: Vec<String> = vec![];
-    let take = |f: &mut Fetched, ledger: &mut Ledger, failed: &mut Vec<String>, m: Manifest, r: Result<Got>, t: std::time::Duration| match r {
+    // each raster's source priority, in the order of f.rasters
+    let mut prio: Vec<i64> = vec![];
+    let take = |f: &mut Fetched, prio: &mut Vec<i64>, ledger: &mut Ledger, failed: &mut Vec<String>, m: Manifest, r: Result<Got>, t: std::time::Duration| match r {
         Ok(Got::Claims(c, hit, note)) => {
             ledger.source(&m.id, if hit { Status::Cached } else { Status::Fetched }, c.len(), t, note);
             if !c.is_empty() && m.role == "facts" {
@@ -161,6 +163,7 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
             ledger.source(&m.id, if hit { Status::Cached } else { Status::Fetched }, 1, t, format!("{}x{} px, {:.3} m/px. {note}", r.w, r.h, r.pixel_m()));
             f.attribution.push(format!("{} ({})", m.name, m.license));
             f.rasters.push(r);
+            prio.push(m.priority);
         }
         Ok(Got::Nothing(why)) => ledger.source(&m.id, Status::Empty, 0, t, why),
         Err(e) => {
@@ -171,27 +174,31 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     let mut rs = results.into_inner().unwrap();
     rs.sort_by(|a, b| a.0.id.cmp(&b.0.id));
     for (m, r, t) in rs {
-        take(&mut f, ledger, &mut failed, m, r, t);
+        take(&mut f, &mut prio, ledger, &mut failed, m, r, t);
     }
     // several sources may give the same raster here (a national service and one found by catalogue
-    // search): the finest pixels are kept, and the choice is logged
-    f.rasters.sort_by(|a, b| a.source.cmp(&b.source).then(a.pixel_m().total_cmp(&b.pixel_m())));
-    let before = f.rasters.len();
+    // search, a national survey and a global mosaic): the source of higher priority is kept (a
+    // global mosaic resampled from coarser surveys ranks below a survey of the place, whatever
+    // its pixel size), then the finest pixels; the choice is logged
+    let mut rp: Vec<(i64, Raster)> = std::mem::take(&mut prio).into_iter().zip(std::mem::take(&mut f.rasters)).collect();
+    rp.sort_by(|a, b| a.1.source.cmp(&b.1.source).then(b.0.cmp(&a.0)).then(a.1.pixel_m().total_cmp(&b.1.pixel_m())));
+    let before = rp.len();
     let mut dropped = vec![];
-    f.rasters.dedup_by(|later, kept| {
-        let same = later.source == kept.source;
+    rp.dedup_by(|later, kept| {
+        let same = later.1.source == kept.1.source;
         if same {
-            dropped.push(format!("{}: {:.3} m/px kept over {:.3} m/px", kept.source, kept.pixel_m(), later.pixel_m()));
+            dropped.push(format!("{}: {:.3} m/px (priority {}) kept over {:.3} m/px (priority {})", kept.1.source, kept.1.pixel_m(), kept.0, later.1.pixel_m(), later.0));
         }
         same
     });
+    f.rasters = rp.into_iter().map(|(_, r)| r).collect();
     if f.rasters.len() < before {
-        ledger.gap("rasters given by more than one source (the finest kept)", dropped.join("; "));
+        ledger.gap("rasters given by more than one source (the higher priority, then the finest, kept)", dropped.join("; "));
     }
     for m in models {
         let t = Instant::now();
         let r = fetch_one(&m, proj, half, &f.rasters);
-        take(&mut f, ledger, &mut failed, m, r, t.elapsed());
+        take(&mut f, &mut prio, ledger, &mut failed, m, r, t.elapsed());
     }
     if !failed.is_empty() {
         failed.sort();

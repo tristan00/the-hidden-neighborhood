@@ -1,0 +1,54 @@
+{
+ "id": "poles_ca_brampton",
+ "name": "Brampton utility poles (topographic data, 2022)",
+ "license": "City of Brampton open data (layer copyrightText)",
+ "notes": [
+  "Layer https://services3.arcgis.com/rl7ACuZkiFsmDA2g/arcgis/rest/services/Utility_Poles/FeatureServer/0 ('Utility Poles', 92749 records when ported 2026-12-13; catalogue row pole_utility_poles_2, Appendix E). Field meanings from the layer's own field list, aliases and coded-value domains (layer JSON ?f=json).",
+  "DESCR values: LIGHT_STANDARD (a street light pole: street_lamp), HYDRO_POLE (power_pole), TRAFFIC_LIGHT (traffic_signals)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   43.585,
+   -79.9057,
+   43.8632,
+   -79.6151
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services3.arcgis.com/rl7ACuZkiFsmDA2g/arcgis/rest/services/Utility_Poles/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "DESCR": "LIGHT_STANDARD"
+   },
+   "kind": "street_lamp",
+   "geom": "point"
+  },
+  {
+   "match": {
+    "DESCR": "HYDRO_POLE"
+   },
+   "kind": "power_pole",
+   "geom": "point"
+  },
+  {
+   "match": {
+    "DESCR": "TRAFFIC_LIGHT"
+   },
+   "kind": "traffic_signals",
+   "geom": "point"
+  }
+ ]
+}

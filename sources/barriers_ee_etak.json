@@ -1,0 +1,76 @@
+{
+ "id": "barriers_ee_etak",
+ "name": "Maa- ja Ruumiamet ETAK barriers (fences and walls), Estonia, WFS",
+ "license": "Maa- ja Ruumiamet open data licence (free use with attribution: Maa- ja Ruumiamet, ETAK / maakataster)",
+ "notes": [
+  "ETAK field and domain values: 'Estonian topographic database core data layer names, field names, their descriptions and domain values' (Land Board, 28.10.2020), https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+  "Layer etak:e_405_piire_j (lines). tyyp: 10 fence, 20 stone fence (Estonian kiviaed, a dry stone wall), 30 wall, 40 concrete wall. puittaimed: whether the barrier goes together with trees (10 yes, 20 no, 997 not specified); not used.",
+  "Materials are set only where the type names them: stone fence -> stone, concrete wall -> concrete."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   57.5,
+   21.7,
+   59.8,
+   28.3
+  ]
+ ],
+ "countries": [
+  "EST"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gsavalik.envir.ee/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=etak:e_405_piire_j&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "tyyp": "10"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "fence"
+   }
+  },
+  {
+   "match": {
+    "tyyp": "20"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "wall",
+    "material": "stone"
+   }
+  },
+  {
+   "match": {
+    "tyyp": "30"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "wall"
+   }
+  },
+  {
+   "match": {
+    "tyyp": "40"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "wall",
+    "material": "concrete"
+   }
+  }
+ ]
+}

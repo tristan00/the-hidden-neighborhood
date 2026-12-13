@@ -1,0 +1,47 @@
+{
+ "id": "water_nl_bgt_waterdeel",
+ "name": "BGT waterdeel: water (Netherlands)",
+ "license": "CC0 (BGT, Basisregistratie Grootschalige Topografie, via PDOK)",
+ "notes": [
+  "OGC API Features https://api.pdok.nl/lv/bgt/ogc/v1 (Basisregistratie Grootschalige Topografie, PDOK). The API serves every past version of each object too; the CQL2 filter 'eind_registratie IS NULL' (filter-lang=cql2-text, checked 2026-12-13) keeps only current versions, and the rules also require eind_registratie absent and status 'bestaand' (existing; 'plan' objects are planned).",
+  "Collection waterdeel.",
+  "type (BGT TypeWater): zee, waterloop, watervlakte, greppel, droge sloot; every waterdeel but droge sloot (a dry ditch: no water surface) is open water -> water area, type water as OSM natural=water.",
+  "IMGeo value lists: Gegevenscatalogus IMGeo (https://docs.geostandaarden.nl/imgeo/catalogus/imgeo/, sections 3.2 and 8; PDOK serves IMGeo 2.1 codespaces with the same value strings); values seen in the data at Amsterdam, Utrecht and Rotterdam on 2026-12-13."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.75,
+   3.35,
+   53.56,
+   7.23
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://api.pdok.nl/lv/bgt/ogc/v1/collections/waterdeel/items?bbox={w},{s},{e},{n}&limit=1000&f=json&filter=eind_registratie%20IS%20NULL&filter-lang=cql2-text",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "eind_registratie": "!*",
+    "status": "bestaand",
+    "type": "*!droge sloot"
+   },
+   "kind": "water",
+   "geom": "area",
+   "set": {
+    "type": "water"
+   }
+  }
+ ]
+}

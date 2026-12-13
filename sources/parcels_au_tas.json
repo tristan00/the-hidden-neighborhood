@@ -1,0 +1,49 @@
+{
+ "id": "parcels_au_tas",
+ "name": "The LIST Cadastral Parcels (Tasmania)",
+ "license": "CC BY 3.0 AU (© State of Tasmania, the LIST)",
+ "notes": [
+  "Layer Public/CadastreAndAdministrative MapServer/38 'Cadastral Parcels' (services.thelist.tas.gov.au/arcgis/rest/services/Public/CadastreAndAdministrative/MapServer/38?f=json): Tasmania's cadastral framework as one layer of non-overlapping polygons except vertical strata titles and user roads (layer description); private parcels are fee-simple entitlements. maxRecordCount 2000, pagination supported.",
+  "CAD_TYPE1 = Private Parcel / Authority Land / Casement (casements are road and water corridors); CAD_TYPE2 refines it (Private Parcel, Subdivision Road, LGA Subdivision Road, Acquired Road, Road (type unknown), Local Government Authority, ...). Read: private parcels and authority land that is not a road; casements and road parcels are not lots.",
+  "PID = property identifier -> parcel_id; CID = cadastral id -> register_id; TENURE_TY (Freehold Title, Vertical Strata, Horizontal Strata, Body Corporate, Council, Crown Land, ...) kept as tenure (not a land use); STRATA_LEV (Ground floor, Floor 1, ...) kept as strata_level: stacked vertical strata are folded into the larger parcel by the lot concept. MEAS_AREA is 0 when no measured area exists, so it is not read; PROP_ADD (address) is not read.",
+  "Coverage: Tasmania [-43.7, 143.8, -39.5, 148.5]."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   -43.7,
+   143.8,
+   -39.5,
+   148.5
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.thelist.tas.gov.au/arcgis/rest/services/Public/CadastreAndAdministrative/MapServer/38/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "CAD_TYPE1": "Private Parcel|Authority Land",
+    "CAD_TYPE2": "*!Subdivision Road|LGA Subdivision Road|Acquired Road|Road (type unknown)|Proclaimed Road|Road"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "PID",
+    "register_id": "CID",
+    "tenure": "TENURE_TY",
+    "strata_level": "STRATA_LEV"
+   }
+  }
+ ]
+}

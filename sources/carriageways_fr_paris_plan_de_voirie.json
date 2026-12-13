@@ -1,0 +1,42 @@
+{
+ "id": "carriageways_fr_paris_plan_de_voirie",
+ "name": "Plan de voirie de Paris: chaussées (carriageway areas)",
+ "license": "ODbL (Ville de Paris, opendata.paris.fr)",
+ "notes": [
+  "Opendatasoft Explore API v2.1 exports/geojson with where=in_bbox(geo_point_2d, s, w, n, e): one GeoJSON FeatureCollection (lon,lat) of every record in the tile, unpaged. Records carry no feature id.",
+  "Dataset plan-de-voirie-chaussees (https://opendata.paris.fr/explore/dataset/plan-de-voirie-chaussees/): polygons of the city's street plan (Plan de voirie, drawn per map sheet 'num_pave', so an area can be cut at sheet edges). lib_classe 'Chaussée' (level 'RAMPES, CHAUSSEE'): carriageway areas -> road_area type road (the plan states no road class).",
+  "The mapped_area concept draws every road_area as asphalt; the surface is not stated in this layer."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   48.81,
+   2.22,
+   48.91,
+   2.47
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/plan-de-voirie-chaussees/exports/geojson?where=in_bbox(geo_point_2d,{s},{w},{n},{e})",
+  "page": 0,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "road_area",
+   "geom": "area",
+   "set": {
+    "type": "road"
+   }
+  }
+ ]
+}

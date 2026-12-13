@@ -1,0 +1,43 @@
+{
+ "id": "trees_ca_niagara_falls",
+ "name": "Niagara Falls street and park trees",
+ "license": "City of Niagara Falls open data (layer copyrightText)",
+ "notes": [
+  "Layer https://services9.arcgis.com/oMFQlUUrLd1Uh1bd/arcgis/rest/services/Niagara_Falls_Trees_Inventory/FeatureServer/0 ('OD_vw_Forestry_Trees_Public', 31547 records when ported 2026-12-13; catalogue row tree_niagara_falls_trees_inventory, Appendix E). Field meanings from the layer's own field list, aliases and coded-value domains (layer JSON ?f=json).",
+  "TreeSpecies domain = common species names (e.g. Maple Norway). HeightRange is a 5 m class (00-05 m ...), not a height: not mapped. The diameter at breast height field is not the builder's circumference (that would need converting), so it is not mapped (DBHTrunk)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   42.9561,
+   -79.1807,
+   43.1582,
+   -79.0145
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services9.arcgis.com/oMFQlUUrLd1Uh1bd/arcgis/rest/services/Niagara_Falls_Trees_Inventory/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "TreeSpecies"
+   }
+  }
+ ]
+}

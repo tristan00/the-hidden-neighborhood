@@ -1,0 +1,68 @@
+{
+ "id": "street_lights_fr_paris",
+ "name": "Eclairage public de la Ville de Paris (light points)",
+ "license": "ODbL (Ville de Paris, opendata.paris.fr)",
+ "notes": [
+  "Opendatasoft Explore API v2.1 exports/geojson with where=in_bbox(geo_point_2d, s, w, n, e): one GeoJSON FeatureCollection (lon,lat) of every record in the tile, unpaged. Records carry no feature id.",
+  "Dataset eclairage-public (https://opendata.paris.fr/explore/dataset/eclairage-public/): one record per light point (foyer) with its support. lib_ouvrag (support kind): Candélabre -> support pole; Console, Applique -> wall_mounted; Plafond (ceiling, arcades/tunnels) -> ceiling; Borne (lit bollard) -> ground; Projecteur (floodlight) and Sol (in-ground) are not street lamps and are skipped. lib_domain 'Eclairage Public' only. support_hauteur = support height in metres (0.0 = not recorded; the prop concept ignores heights outside 0.3-40 m).",
+  "A candelabra with several lanterns (bouquet) has one record per lantern at the same point, so a support may be claimed more than once; voie_categorie SOUTERRAINS (underground roads) are skipped."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   48.81,
+   2.22,
+   48.91,
+   2.47
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/eclairage-public/exports/geojson?where=in_bbox(geo_point_2d,{s},{w},{n},{e})",
+  "page": 0,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "lib_domain": "Eclairage Public",
+    "lib_ouvrag": "Candélabre|Console|Applique|Plafond|Borne",
+    "voie_categorie": "*!SOUTERRAINS"
+   },
+   "kind": "street_lamp",
+   "geom": "point",
+   "attrs": {
+    "support": "lib_ouvrag",
+    "height": "support_hauteur",
+    "register_id": "foyer"
+   },
+   "codes": {
+    "support": [
+     [
+      "Candélabre",
+      "pole"
+     ],
+     [
+      "Console|Applique",
+      "wall_mounted"
+     ],
+     [
+      "Plafond",
+      "ceiling"
+     ],
+     [
+      "Borne",
+      "ground"
+     ]
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,43 @@
+{
+ "id": "barriers_be_flanders_grb_wli",
+ "name": "GRB WLI (Flanders): raised kerbs along roads",
+ "license": "Modellicentie Gratis Hergebruik / CC0-compatible open data (Digitaal Vlaanderen, Basiskaart Vlaanderen GRB)",
+ "notes": [
+  "WFS https://geo.api.vlaanderen.be/GRB/wfs, typeName GRB:WLI (lijnvormige inrichting langs de weg), Basiskaart Vlaanderen (GRB). GeoJSON with srsName EPSG:4326 answers lon,lat order (checked 2026-12-13 in Gent). Code labels: LBLTYPE in every record (with TYPE its code) and the Objectenhandboek GRB https://www.vlaanderen.be/digitaal-vlaanderen/onze-diensten-en-platformen/basiskaart-vlaanderen-grb/objectenhandboek-basiskaart-vlaanderen-grb.",
+  "TYPE / LBLTYPE: 1 verhoogde boord- of kantsteen (a raised kerb or edging stone) -> barrier kerb; 2 muur, stootband (a wall or a bumper strip: the record does not say which) and 9 niet-afgeboorde verhoging (a raise without kerb) are not mapped. The catalogue's 'muur / keermuur' reading is not what the service holds: walls are only in type 2 together with bumper strips."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   50.68,
+   2.54,
+   51.51,
+   5.92
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geo.api.vlaanderen.be/GRB/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=GRB:WLI&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "LBLTYPE": "verhoogde boord- of kantsteen"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "kerb"
+   }
+  }
+ ],
+ "tile_zoom": 16
+}

@@ -1,0 +1,46 @@
+{
+ "id": "parcels_nz_linz",
+ "name": "LINZ NZ Primary Parcels (New Zealand), ArcGIS Online mirror",
+ "license": "CC BY 4.0 (Toitu Te Whenua Land Information New Zealand)",
+ "notes": [
+  "Layer LINZ_NZ_Primary_Parcels FeatureServer/0 (services.arcgis.com/xdsHIIxuCWByZiCB/arcgis/rest/services/LINZ_NZ_Primary_Parcels/FeatureServer/0?f=json): a keyless hosted copy of the LINZ layer 'NZ Primary Parcels' (data.linz.govt.nz/layer/50772, which itself needs an API key); maxRecordCount 2000.",
+  "parcel_intent (LINZ data dictionary for NZ Primary Parcels): the purpose of the parcel, e.g. 'Fee Simple Title', 'DCDB' (legacy parcel), 'Road', 'Hydro', 'Railway', 'Streambed'. Road, railway, hydro and streambed parcels are not lots and are not read. appellation = legal description -> parcel_id; survey_area = area from survey (m2) -> recorded_area; calc_area is computed, not recorded, and is not read.",
+  "Coverage: New Zealand [-47.4, 166.3, -34.3, 178.6] (catalogue)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   -47.4,
+   166.3,
+   -34.3,
+   178.6
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/xdsHIIxuCWByZiCB/arcgis/rest/services/LINZ_NZ_Primary_Parcels/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "parcel_intent": "*!Road|Hydro|Railway|Streambed"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "appellation",
+    "recorded_area": "survey_area",
+    "register_id": "id"
+   }
+  }
+ ]
+}

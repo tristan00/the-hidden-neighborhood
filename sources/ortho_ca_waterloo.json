@@ -1,0 +1,39 @@
+{
+ "id": "ortho_ca_waterloo",
+ "name": "Region of Waterloo 2024 orthophoto (10 cm)",
+ "license": "Region of Waterloo open data licence",
+ "notes": [
+  "Service waimagery Imagery_2024 ImageServer (gis.regionofwaterloo.ca; ?f=json): 4 bands U8, 0.1 m pixels, native EPSG:26917, max image 15000x4100 px. Description: 10 cm imagery collected 2024-04-15 to 2024-05-06, bands RGB, PAN, CIR; bands 0,1,2 are read as red, green, blue.",
+  "Asked through exportImage in Web Mercator (bboxSR=imageSR=3857, the server reprojects) as JPEG at 0.15 m (the finest the concepts use; native 0.10 m), pieces of 4000 px.",
+  "Coverage: Region of Waterloo (Kitchener, Waterloo, Cambridge and townships), catalogue box [43.25992,-80.87679,43.69495,-80.18102]."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   43.25992,
+   -80.87679,
+   43.69495,
+   -80.18102
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://gis.regionofwaterloo.ca/waimagery/rest/services/Imagery_2024/ImageServer/exportImage?bbox={minx},{miny},{maxx},{maxy}&bboxSR=3857&imageSR=3857&size={width},{height}&format=jpg&bandIds=0,1,2&f=image",
+  "format": "rgb",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

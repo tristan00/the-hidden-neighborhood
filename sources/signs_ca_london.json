@@ -1,0 +1,67 @@
+{
+ "id": "signs_ca_london",
+ "name": "London (ON) traffic signs",
+ "license": "City of London open data",
+ "notes": [
+  "Layer https://maps.london.ca/server/rest/services/OpenData/OpenData_Transportation/MapServer/5 ('Traffic Signs', 9170 records when ported 2026-12-13; catalogue row sign_traffic_signs_6, Appendix E). Field meanings from the layer's own field list, aliases and coded-value domains (layer JSON ?f=json).",
+  "SignCode domain (layer JSON): STOP Stop -> stop, YIEL Yield -> give_way, ONEW One Way -> one_way, NOEN Do Not Enter -> no_entry; Curve, Sharp/Reverse Curve, Stop Ahead, Traffic Signal Ahead, Two Way Traffic Ahead, Yield Ahead -> warning (warning signs by their names). Checkerboards (object markers) and Wrong Way stay unread."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   42.7611,
+   -81.5063,
+   43.0796,
+   -81.1092
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://maps.london.ca/server/rest/services/OpenData/OpenData_Transportation/MapServer/5/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "SignCode": "*"
+   },
+   "kind": "sign",
+   "geom": "point",
+   "attrs": {
+    "type": "SignCode"
+   },
+   "codes": {
+    "type": [
+     [
+      "STOP",
+      "stop"
+     ],
+     [
+      "YIEL",
+      "give_way"
+     ],
+     [
+      "ONEW",
+      "one_way"
+     ],
+     [
+      "NOEN",
+      "no_entry"
+     ],
+     [
+      "CURV|CRVL|CRVR|CRVLS|CRVRS|RCRVR|RCRVL|STAH|TSAH|TWAH|YAHD",
+      "warning"
+     ]
+    ]
+   }
+  }
+ ]
+}

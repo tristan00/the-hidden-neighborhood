@@ -6,11 +6,12 @@
   "Coverages nw_dom (bDOM, surface incl. buildings and vegetation) of https://www.wcs.nrw.de/geobasis/wcs_nw_dom and nw_dgm (DGM1, bare earth) of https://www.wcs.nrw.de/geobasis/wcs_nw_dgm, WCS 2.0.1 (GetCapabilities read 2026-12-13): both list EPSG:3857 among their CRSs and answer image/tiff in float32 metres (DHHN2016 heights).",
   "1 m grids, asked at 1.0 m. height = dsm - dtm (surface above ground). Pieces of 2000 px.",
   "Only where no point-cloud source covers NRW (the NRW 3D-Messdaten LAZ tiles need an adapter for tiles without a WFS index).",
-  "Provides \"dem\" (not \"lidar\"): it has surface and ground models only, no return counts; NRW point clouds come from lidar_de_nw. Terrain reads dem/dtm after lidar/dtm."
+  "Provides \"dem\" (not \"lidar\"): it has surface and ground models only, no return counts; NRW point clouds come from lidar_de_nw. Terrain reads dem/dtm after lidar/dtm.",
+  "Priority 10 (2026-12-13): of the sources giving \"dem\" here, a survey of the place ranks above the global terrain_terrarium mosaic (priority 0, resampled from SRTM-class surveys), whatever their pixel sizes (sources/mod.rs)."
  ],
  "role": "raster",
  "adapter": "wms",
- "priority": 0,
+ "priority": 10,
  "provides": "dem",
  "coverage": [
   [
@@ -19,6 +20,9 @@
    52.53,
    9.46
   ]
+ ],
+ "countries": [
+  "DEU"
  ],
  "tile_zoom": 0,
  "params": {

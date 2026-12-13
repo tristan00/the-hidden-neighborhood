@@ -1,0 +1,89 @@
+{
+ "id": "furniture_be_wallonia_picc",
+ "name": "PICC équipement, points (Wallonia): poles, gullies, manhole covers, cabinets, pylons",
+ "license": "CC BY 4.0 (SPW, PICC - Projet Informatique de Cartographie Continue)",
+ "notes": [
+  "PICC vDIFF, ArcGIS MapServer https://geoservices.wallonie.be/arcgis/rest/services/TOPOGRAPHIE/PICC_VDIFF/MapServer, layer 4 (Equipement - Point), read by query with f=geojson, inSR/outSR 4326 (lon,lat), paged by resultOffset (supportsPagination true, maxRecordCount 2000). The catalogue said the PICC vectors were display-only; the layers have the Query capability and answer keyless (2026-12-13). PICC: 1:1000 reference scale, x/y/z accuracy under 25 cm, updated weekly, licence CC BY 4.0 (catalogue https://geoportail.wallonie.be/catalogue/b795de68-726c-4bdf-a62a-a42686aa5b6f.html).",
+  "Code meanings: NATUR_CODE with its own label NATUR_DESC in every record (distinct values listed by the service, returnDistinctValues), and the PICC definitions document https://geoportail.wallonie.be/files/PDF/PICC/D%c3%a9finitions_PICC.pdf.",
+  "NATUR_CODE values: AVC Avaloir - Petit (a road gully grate leading runoff to the sewer, 30 cm to 1 m) -> storm_inlet; BRN Borne (a marker stone: kilometre, boundary, survey...) -> furniture marker; CAP Cabine - Petite (electricity, gas or telephone cabinet under 1 m) -> furniture street_cabinet; CDV Chambre de visite (inspection chamber of a sewer connection) and TQC Taque - Petite (cast-iron cover under 1 m) -> furniture manhole; CTP Poteau de caténaire (catenary pole) and POT Poteau (a pole of road equipment: street lamp, electric, telephone) -> furniture utility_pole (OSM: a pole carrying utility lines or street lights); MOC Monument - Petit -> furniture memorial; PYL Pylône (electricity or other pylon) -> power_pole type tower.",
+  "Not mapped: PLU Point lumineux (a light set in the ground or hung, 0-30 cm: not a lamp post), PVA Pavé repère and STW Station Walcors (survey marks). GISEMENT is the bearing of the symbol, not of the object."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   49.49,
+   2.84,
+   50.82,
+   6.41
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geoservices.wallonie.be/arcgis/rest/services/TOPOGRAPHIE/PICC_VDIFF/MapServer/4/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "NATUR_CODE": "AVC"
+   },
+   "kind": "storm_inlet",
+   "geom": "point",
+   "group": "p"
+  },
+  {
+   "match": {
+    "NATUR_CODE": "PYL"
+   },
+   "kind": "power_pole",
+   "geom": "point",
+   "group": "p",
+   "set": {
+    "type": "tower"
+   }
+  },
+  {
+   "match": {
+    "NATUR_CODE": "CAP|CDV|TQC|POT|CTP|MOC|BRN"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "group": "p",
+   "attrs": {
+    "type": "NATUR_CODE"
+   },
+   "codes": {
+    "type": [
+     [
+      "CAP",
+      "street_cabinet"
+     ],
+     [
+      "CDV|TQC",
+      "manhole"
+     ],
+     [
+      "POT|CTP",
+      "utility_pole"
+     ],
+     [
+      "MOC",
+      "memorial"
+     ],
+     [
+      "BRN",
+      "marker"
+     ]
+    ]
+   }
+  }
+ ],
+ "tile_zoom": 16
+}

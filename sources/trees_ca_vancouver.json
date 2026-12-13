@@ -1,0 +1,45 @@
+{
+ "id": "trees_ca_vancouver",
+ "name": "City of Vancouver public trees",
+ "license": "Open Government Licence - Vancouver",
+ "notes": [
+  "Dataset public-trees on opendata.vancouver.ca (Opendatasoft Explore API v2.1, keyless; dataset page: boulevard and park trees owned by the city, private trees not included, refreshed daily on weekdays; coordinates from the 2016 street tree geospatial project). Asked through the GeoJSON export with where=in_bbox(geom, s, w, n, e), ordered by asset_id, paged by limit/offset.",
+  "Fields (dataset schema): common_name (e.g. WESTERN RED CEDAR) -> species (the genus_name/species_name pair is split in two fields and cannot be joined by a rule); height_m -> height in metres. The values sit on class midpoints converted from feet (group-by: 4.6, 7.6, 10.7, 13.7, 16.8 m = 15, 25, 35, 45, 55 ft hold most trees), so a height is good to about +-1.5 m. diameter_cm is the trunk diameter, not a circumference: not read. asset_id = register id.",
+  "Opendatasoft GeoJSON exports carry no feature id, so the whole square is asked in one go (tile_zoom 0).",
+  "Coverage: City of Vancouver [49.198,-123.225,49.315,-123.023]."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   49.198,
+   -123.225,
+   49.315,
+   -123.023
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.vancouver.ca/api/explore/v2.1/catalog/datasets/public-trees/exports/geojson?where=in_bbox(geom,{s},{w},{n},{e})&order_by=asset_id&limit={count}&offset={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "common_name",
+    "height": "height_m",
+    "register_id": "asset_id"
+   }
+  }
+ ]
+}

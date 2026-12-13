@@ -1,0 +1,44 @@
+{
+ "id": "parcels_be_brussels_urbis",
+ "name": "UrbIS cadastral parcels (Brussels-Capital Region)",
+ "license": "FPS Finance open-data licence for the cadastral plan (https://finances.belgium.be/sites/default/files/Licence_plan_opendata_FR.PDF), via UrbIS (Paradigm)",
+ "notes": [
+  "WFS 2.0 https://geoservices-vector.irisnet.be/geoserver/urbisvector/wfs (UrbIS Vector, Paradigm / Brussels Region; metadata https://geobru-geonetwork.irisnet.be/geonetwork/srv/api/records/f3ad5174-4a86-11ef-b009-010101010000). The catalogue's host geoservices-urbis.irisnet.be/geoserver/urbisvector answers 'Service WFS is disabled' (2026-12-13); the metadata names geoservices-vector.irisnet.be. GeoJSON with srsName EPSG:4326 answers lon,lat order (checked in central Brussels).",
+  "typeName urbisvector:CadastralParcels. Fields (Buildings/Parcels technical specification, https://urbisdownload.datastore.brussels/UrbIS/TechSpec/Buildings_TechSpec_FR20250708.pdf): CAPAKEY = national cadastral parcel key; TYPE = PR private-domain plan parcel, PP public-domain plan parcel; CADAST_DIV = cadastral division; AREA = the parcel's area (m2, measured on the plan, not a legal area, so not mapped as recorded_area).",
+  "Only private parcels (PR) are taken: public-domain parcels are streets and squares, not lots. The cadastre states no land use."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   50.76,
+   4.24,
+   50.92,
+   4.49
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geoservices-vector.irisnet.be/geoserver/urbisvector/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=urbisvector:CadastralParcels&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "TYPE": "PR"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "CAPAKEY"
+   }
+  }
+ ]
+}

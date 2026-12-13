@@ -1,0 +1,38 @@
+{
+ "id": "ortho_it_pcn_2012",
+ "name": "MASE Geoportale Nazionale (PCN) colour orthophoto 2012 (Italy), WMS",
+ "license": "PCN / MASE: free use with attribution (Geoportale Nazionale terms)",
+ "notes": [
+  "Service http://wms.pcn.minambiente.it/ogc?map=/ms_ogc/WMS_v1.3/raster/ortofoto_colore_12.map (GetCapabilities read 2026-12-13): layers OI.ORTOIMMAGINI.2012.32 and OI.ORTOIMMAGINI.2012.33 (UTM zone 32 and 33 halves of the country), both asked; EPSG:3857 offered, MaxWidth 2048.",
+  "2012 AGEA-derived national mosaic, about 50 cm GSD (PCN catalogue 'Ortofoto a colori anno 2012'); asked at 0.5 m. Old and coarse: a national fallback only, the regional orthos (20 cm) win wherever they cover because the builder keeps the finest raster."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   36.6,
+   6.6,
+   47.1,
+   18.6
+  ]
+ ],
+ "countries": [
+  "ITA"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "http://wms.pcn.minambiente.it/ogc?map=/ms_ogc/WMS_v1.3/raster/ortofoto_colore_12.map&SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=OI.ORTOIMMAGINI.2012.32,OI.ORTOIMMAGINI.2012.33&STYLES=&CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/png",
+  "format": "rgb",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.5,
+  "max_px": 2048,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

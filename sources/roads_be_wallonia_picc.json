@@ -1,0 +1,102 @@
+{
+ "id": "roads_be_wallonia_picc",
+ "name": "PICC voirie, surfaces (Wallonia): carriageway surfaces",
+ "license": "CC BY 4.0 (SPW, PICC - Projet Informatique de Cartographie Continue)",
+ "notes": [
+  "PICC vDIFF, ArcGIS MapServer https://geoservices.wallonie.be/arcgis/rest/services/TOPOGRAPHIE/PICC_VDIFF/MapServer, layer 24 (Voirie - Surface), read by query with f=geojson, inSR/outSR 4326 (lon,lat), paged by resultOffset (supportsPagination true, maxRecordCount 2000). The catalogue said the PICC vectors were display-only; the layers have the Query capability and answer keyless (2026-12-13). PICC: 1:1000 reference scale, x/y/z accuracy under 25 cm, updated weekly, licence CC BY 4.0 (catalogue https://geoportail.wallonie.be/catalogue/b795de68-726c-4bdf-a62a-a42686aa5b6f.html).",
+  "Code meanings: NATUR_CODE with its own label NATUR_DESC in every record (distinct values listed by the service, returnDistinctValues), and the PICC definitions document https://geoportail.wallonie.be/files/PDF/PICC/D%c3%a9finitions_PICC.pdf.",
+  "NATUR_CODE values: TRC Tronçon (a road surface between an axis and two road edges, not a structure, junction or rest area) and CFR Carrefour (junction) -> road_area type road; OVA Ouvrage d'art (a road surface on a structure: TYPE_CODE PNT pont = bridge, TNL tunnel) -> road_area with bridge or tunnel; RPS Aire de repos (rest area) -> parking. NIVEAU (level, integer) -> layer."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   49.49,
+   2.84,
+   50.82,
+   6.41
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geoservices.wallonie.be/arcgis/rest/services/TOPOGRAPHIE/PICC_VDIFF/MapServer/24/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "NATUR_CODE": "TRC|CFR"
+   },
+   "kind": "road_area",
+   "geom": "area",
+   "group": "s",
+   "attrs": {
+    "layer": "NIVEAU"
+   },
+   "set": {
+    "type": "road"
+   }
+  },
+  {
+   "match": {
+    "NATUR_CODE": "OVA",
+    "TYPE_CODE": "PNT"
+   },
+   "kind": "road_area",
+   "geom": "area",
+   "group": "s",
+   "attrs": {
+    "layer": "NIVEAU"
+   },
+   "set": {
+    "type": "road",
+    "bridge": "yes"
+   }
+  },
+  {
+   "match": {
+    "NATUR_CODE": "OVA",
+    "TYPE_CODE": "TNL"
+   },
+   "kind": "road_area",
+   "geom": "area",
+   "group": "s",
+   "attrs": {
+    "layer": "NIVEAU"
+   },
+   "set": {
+    "type": "road",
+    "tunnel": "yes"
+   }
+  },
+  {
+   "match": {
+    "NATUR_CODE": "OVA"
+   },
+   "kind": "road_area",
+   "geom": "area",
+   "group": "s",
+   "attrs": {
+    "layer": "NIVEAU"
+   },
+   "set": {
+    "type": "road"
+   }
+  },
+  {
+   "match": {
+    "NATUR_CODE": "RPS"
+   },
+   "kind": "parking",
+   "geom": "area",
+   "group": "s"
+  }
+ ],
+ "tile_zoom": 16
+}

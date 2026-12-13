@@ -1,0 +1,89 @@
+{
+ "id": "buildings_ee_etak",
+ "name": "Maa- ja Ruumiamet ETAK buildings (Estonia), WFS",
+ "license": "Maa- ja Ruumiamet open data licence (free use with attribution: Maa- ja Ruumiamet, ETAK / maakataster)",
+ "notes": [
+  "ETAK field and domain values: 'Estonian topographic database core data layer names, field names, their descriptions and domain values' (Land Board, 28.10.2020), https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+  "Layer etak:e_401_hoone_ka on https://gsavalik.envir.ee/geoserver (GeoJSON, lon/lat). tyyp: 10 dwelling or public building, 20 subsidiary building or production facility, 30 foundation, 40 ruins, 50 building under construction. 10 and 20 each join two classes the builder keeps apart, so they state no type (the builder classes them by land use and size). Foundations (30) are not standing buildings and are left out.",
+  "korgus_m = 'building maximum height value (calculated from DTM, in full meters)': the top of the building above the ground, so it is mapped to height (the top), not eave_height.",
+  "ehr_gid = building register (Ehitisregister) id, kept as register_id (etak_id where ehr_gid is empty)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   57.5,
+   21.7,
+   59.8,
+   28.3
+  ]
+ ],
+ "countries": [
+  "EST"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gsavalik.envir.ee/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=etak:e_401_hoone_ka&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "tyyp": "10"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "height": "korgus_m",
+    "register_id": "ehr_gid|etak_id"
+   }
+  },
+  {
+   "match": {
+    "tyyp": "20"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "height": "korgus_m",
+    "register_id": "ehr_gid|etak_id"
+   }
+  },
+  {
+   "match": {
+    "tyyp": "40"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "height": "korgus_m",
+    "register_id": "ehr_gid|etak_id"
+   },
+   "set": {
+    "type": "ruins"
+   }
+  },
+  {
+   "match": {
+    "tyyp": "50"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "height": "korgus_m",
+    "register_id": "ehr_gid|etak_id"
+   },
+   "set": {
+    "type": "construction"
+   }
+  }
+ ]
+}

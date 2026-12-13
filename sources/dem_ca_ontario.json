@@ -1,0 +1,48 @@
+{
+ "id": "dem_ca_ontario",
+ "name": "Ontario lidar-derived DSM and DTM (Land Information Ontario, 0.5 m)",
+ "license": "Open Government Licence - Ontario",
+ "notes": [
+  "ImageServers Elevation/Ontario_DSM_LidarDerived and Elevation/Ontario_DTM_LidarDerived (ws.geoservices.lrc.gov.on.ca/arcgis5, Land Information Ontario; ?f=json): one F32 band each, 0.5 m cells, Web Mercator (102100) with vertical datum CGVD2013 (vcsWkid 6647), max image 30000 px, capabilities Image/Pixels. Values are elevations in metres (service min 1.19, max 666.9).",
+  "Asked through exportImage over a Web Mercator box as float TIFF at the cell size 0.5 m with noData=-9999 (read as no data), bilinear resampling; height = dsm - dtm (height above ground).",
+  "Coverage: the provincial lidar programme areas (southern Ontario and parts of the north; service extent -94.7..-74.3 E, 41.6..50.4 N). Where a place has no lidar the pixels are no data and the source says nothing (max_nodata_share 0.5).",
+  "Not in the catalogue; found on the same LIO server as ortho_ca_ontario. It replaces dem_ca_hrdem in Ontario (that WCS needs an adapter change, see REPORT.md).",
+  "Provides \"dem\", not \"lidar\" (porting 2026-12-13): a surface and a ground model only, no point-cloud return bands (multi, density); terrain reads lidar/dtm first, then dem/dtm (defs/concepts/terrain.toml), and building_height reads dem/height after lidar/height (defs/concepts/building_height.toml). Priority 10: of the sources giving \"dem\" here, a survey of the place ranks above the global terrain_terrarium mosaic (priority 0, resampled from SRTM-class surveys), whatever their pixel sizes (sources/mod.rs). Renamed from lidar_ca_ontario."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 10,
+ "provides": "dem",
+ "coverage": [
+  [
+   41.6,
+   -94.8,
+   50.5,
+   -74.3
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "urls": [
+   "https://ws.geoservices.lrc.gov.on.ca/arcgis5/rest/services/Elevation/Ontario_DSM_LidarDerived/ImageServer/exportImage?bbox={minx},{miny},{maxx},{maxy}&bboxSR=3857&imageSR=3857&size={width},{height}&format=tiff&pixelType=F32&noData=-9999&interpolation=RSP_BilinearInterpolation&f=image",
+   "https://ws.geoservices.lrc.gov.on.ca/arcgis5/rest/services/Elevation/Ontario_DTM_LidarDerived/ImageServer/exportImage?bbox={minx},{miny},{maxx},{maxy}&bboxSR=3857&imageSR=3857&size={width},{height}&format=tiff&pixelType=F32&noData=-9999&interpolation=RSP_BilinearInterpolation&f=image"
+  ],
+  "format": "tiff",
+  "bands": [
+   "dsm",
+   "dtm"
+  ],
+  "difference": [
+   "height",
+   "dsm",
+   "dtm"
+  ],
+  "pixel_m": 0.5,
+  "max_px": 4000,
+  "nodata": -9999,
+  "max_nodata_share": 0.5
+ }
+}

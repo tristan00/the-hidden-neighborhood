@@ -1,0 +1,32 @@
+{
+ "id": "buildings_fi_hsy_evidence",
+ "name": "HSY capital-region buildings, around the place, for measured values",
+ "license": "CC BY 4.0 (HSY Helsinki Region Environmental Services)",
+ "notes": [
+  "The same records as buildings_fi_hsy over a wider box, read only to measure typical values (storeys, facade materials, year) for buildings no source describes."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   60.05,
+   24.49,
+   60.43,
+   25.27
+  ]
+ ],
+ "countries": [
+  "FIN"
+ ],
+ "tile_zoom": 16,
+ "radius_m": 1000.0,
+ "rules_from": "buildings_fi_hsy",
+ "params": {
+  "protocol": "wfs",
+  "url": "https://kartta.hsy.fi/geoserver/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=asuminen_ja_maankaytto:pks_rakennukset_paivittyva&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ }
+}

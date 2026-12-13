@@ -1,0 +1,151 @@
+{
+ "id": "ground_nl_bgt_onbegroeidterreindeel",
+ "name": "BGT onbegroeid terreindeel: paved and bare ground (Netherlands)",
+ "license": "CC0 (BGT, Basisregistratie Grootschalige Topografie, via PDOK)",
+ "notes": [
+  "OGC API Features https://api.pdok.nl/lv/bgt/ogc/v1 (Basisregistratie Grootschalige Topografie, PDOK). The API serves every past version of each object too; the CQL2 filter 'eind_registratie IS NULL' (filter-lang=cql2-text, checked 2026-12-13) keeps only current versions, and the rules also require eind_registratie absent and status 'bestaand' (existing; 'plan' objects are planned).",
+  "Collection onbegroeidterreindeel.",
+  "fysiek_voorkomen (BGT): gesloten verharding, open verharding, half verhard -> paved_area with surface; zand -> landuse sand; plus value 'strand en strandwal' -> landuse beach. erf (yard: the open ground of a lot, cover unstated) and onverhard (unpaved, cover unstated) are not taken.",
+  "surface: plus_fysiek_voorkomen (FysiekVoorkomenWegPlus etc.) read first, else the BGT fysiek_voorkomen. asfalt -> asphalt; cementbeton -> concrete; betonstraatstenen (concrete pavers), tegels (tiles), sierbestrating (decorative paving) -> paving_stones; gebakken klinkers (clay bricks) -> bricks; beton element -> concrete:plates; grasklinkers -> grass_paver; schelpen -> shells; grind -> gravel; gravel -> fine_gravel; boomschors -> woodchips; zand -> sand; puin (rubble) and kunststof (synthetic) have no OSM surface (null). BGT level: gesloten verharding (closed paving: asphalt, concrete) -> paved; open verharding (elements: pavers, tiles, bricks) -> paving_stones; half verhard -> compacted; onverhard -> unpaved. layer = relatieve_hoogteligging (level relative to the ground: 0 at ground, 1 above, -1 below).",
+  "IMGeo value lists: Gegevenscatalogus IMGeo (https://docs.geostandaarden.nl/imgeo/catalogus/imgeo/, sections 3.2 and 8; PDOK serves IMGeo 2.1 codespaces with the same value strings); values seen in the data at Amsterdam, Utrecht and Rotterdam on 2026-12-13."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.75,
+   3.35,
+   53.56,
+   7.23
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://api.pdok.nl/lv/bgt/ogc/v1/collections/onbegroeidterreindeel/items?bbox={w},{s},{e},{n}&limit=1000&f=json&filter=eind_registratie%20IS%20NULL&filter-lang=cql2-text",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "eind_registratie": "!*",
+    "status": "bestaand",
+    "plus_fysiek_voorkomen": "strand en strandwal"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "set": {
+    "use": "beach"
+   },
+   "group": "o"
+  },
+  {
+   "match": {
+    "eind_registratie": "!*",
+    "status": "bestaand",
+    "fysiek_voorkomen": "gesloten verharding|open verharding|half verhard"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "attrs": {
+    "surface": "plus_fysiek_voorkomen|fysiek_voorkomen"
+   },
+   "group": "o",
+   "codes": {
+    "surface": [
+     [
+      "asfalt",
+      "asphalt"
+     ],
+     [
+      "cementbeton",
+      "concrete"
+     ],
+     [
+      "betonstraatstenen|tegels|sierbestrating",
+      "paving_stones"
+     ],
+     [
+      "gebakken klinkers",
+      "bricks"
+     ],
+     [
+      "beton element",
+      "concrete:plates"
+     ],
+     [
+      "grasklinkers",
+      "grass_paver"
+     ],
+     [
+      "schelpen",
+      "shells"
+     ],
+     [
+      "grind",
+      "gravel"
+     ],
+     [
+      "gravel",
+      "fine_gravel"
+     ],
+     [
+      "boomschors",
+      "woodchips"
+     ],
+     [
+      "zand",
+      "sand"
+     ],
+     [
+      "puin",
+      null
+     ],
+     [
+      "kunststof",
+      null
+     ],
+     [
+      "gesloten verharding",
+      "paved"
+     ],
+     [
+      "open verharding",
+      "paving_stones"
+     ],
+     [
+      "half verhard",
+      "compacted"
+     ],
+     [
+      "onverhard",
+      "unpaved"
+     ],
+     [
+      "groenvoorziening",
+      "grass"
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "eind_registratie": "!*",
+    "status": "bestaand",
+    "fysiek_voorkomen": "zand"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "set": {
+    "use": "sand"
+   },
+   "group": "o"
+  }
+ ]
+}

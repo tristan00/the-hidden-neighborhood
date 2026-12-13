@@ -1,0 +1,50 @@
+{
+ "id": "buildings_au_qld",
+ "name": "Queensland building outlines [generated from lidar] (QSpatial)",
+ "license": "CC BY 4.0 (© State of Queensland, Department of Natural Resources and Mines, Manufacturing, and Regional and Rural Development)",
+ "notes": [
+  "Layer Structure/BuildingsAndSettlements MapServer/11 'Building outlines [generated]' (spatial-gis.information.qld.gov.au/arcgis/rest/services/Structure/BuildingsAndSettlements/MapServer/11?f=json): outlines of buildings of 10 m2 or more derived from the Building class (6) of classified lidar point clouds, orthogonally simplified, made for the Queensland Reconstruction Authority's damage assessments; by lidar project area, not statewide (layer description). maxRecordCount 4000, pagination supported.",
+  "status: Current = the latest project's outline, Superseded = an older project's outline of the same place (both present over Brisbane: Brisbane_2025_Prj current, Brisbane_2019_LGA superseded): only Current records are read.",
+  "bsm_min / bsm_max / bsm_edge = lowest / highest / edge elevation of the building surface model and dtm_centre = ground elevation at the centre, all metres AHD (values over Brisbane: ground 4-30 m, roof tops up to 240 m). A height above ground is bsm_max - dtm_centre, which no field states: they are kept as roof_top_elevation and ground_elevation (m AHD), not as height.",
+  "featuresourceproject (lidar project) kept as survey; captureenddate (ms since 1970) kept as survey_date. The layer states no use, storeys or materials.",
+  "Layer 20 'Building areas [topographic]' (same service) has use (feature_type, function) but only for buildings over 625 m2 and its eave_height / maximum_roof_height were empty over Brisbane; it would duplicate these outlines and is not read.",
+  "Coverage: Queensland [-29.2, 137.9, -9.0, 153.6] (lidar project areas inside)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -29.2,
+   137.9,
+   -9.0,
+   153.6
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/Structure/BuildingsAndSettlements/MapServer/11/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "status": "Current"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "roof_top_elevation": "bsm_max",
+    "ground_elevation": "dtm_centre",
+    "survey": "featuresourceproject",
+    "survey_date": "captureenddate"
+   }
+  }
+ ]
+}

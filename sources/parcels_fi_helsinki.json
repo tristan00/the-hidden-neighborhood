@@ -1,0 +1,43 @@
+{
+ "id": "parcels_fi_helsinki",
+ "name": "City of Helsinki real-estate units (kiinteistöt)",
+ "license": "CC BY 4.0 (City of Helsinki, Helsinki Region Infoshare)",
+ "notes": [
+  "Layer avoindata:Kiinteisto_alue of https://kartta.hel.fi/ws/geoserver/avoindata/wfs: the property (real-estate unit) boundaries of the city's cadastre (Helsinki/Kami). Dataset page 'Helsingin kiinteistöt' https://hri.fi/data/en/dataset/helsingin-kiinteistot. kiinteistotunnus = national 14-digit property id (kunta-sijaintialue-ryhmä-yksikkö), kiinteisto = the same in short form. No land use is stated.",
+  "Some city-owned units are multipart and far-reaching, so answers include parts away from the place. Coverage: City of Helsinki (the national MML cadastre needs an API key)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   60.0,
+   24.76,
+   60.33,
+   25.29
+  ]
+ ],
+ "countries": [
+  "FIN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://kartta.hel.fi/ws/geoserver/avoindata/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=avoindata:Kiinteisto_alue&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "kiinteistotunnus": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "kiinteistotunnus"
+   }
+  }
+ ]
+}

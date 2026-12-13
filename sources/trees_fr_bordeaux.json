@@ -1,0 +1,88 @@
+{
+ "id": "trees_fr_bordeaux",
+ "name": "Patrimoine arboré de Bordeaux Métropole (trees)",
+ "license": "Licence Ouverte (Bordeaux Métropole)",
+ "notes": [
+  "Opendatasoft Explore API v2.1 exports/geojson with where=in_bbox(<geo field>, s, w, n, e): one GeoJSON FeatureCollection in lon,lat of every record in the tile, unpaged (page 0: one request per tile). Records carry no feature id, so a point exactly on a tile edge may come twice.",
+  "Dataset ec_arbre_p (https://opendata.bordeaux-metropole.fr/explore/dataset/ec_arbre_p/, ~86 000 trees). Field meanings from the dataset's field descriptions (catalog API metas, 2026-12-13): espece = species (botanical), hauteur = total height in metres (integer), diametre_couronne = crown diameter in metres, classe = Feuillu (broadleaved) | Conifère (needleleaved), statut = VIVANT | MORT | SOUCHE (stump) | PROJET (planned): only VIVANT trees are taken.",
+  "A height of 0 states no height (a rule without height takes those records). circonference_tronc (cm at 1.30 m) is not mapped: the claim attribute circumference is in metres (OSM) and the rules cannot convert units."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   44.7,
+   -0.8,
+   45.0,
+   -0.4
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/ec_arbre_p/exports/geojson?where=in_bbox(geo_point_2d,{s},{w},{n},{e})",
+  "page": 0,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "statut": "VIVANT",
+    "hauteur": "0"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "group": "tree",
+   "attrs": {
+    "species": "espece",
+    "crown": "diametre_couronne",
+    "leaf_type": "classe",
+    "register_id": "gid"
+   },
+   "codes": {
+    "leaf_type": [
+     [
+      "Feuillu",
+      "broadleaved"
+     ],
+     [
+      "Conifère",
+      "needleleaved"
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "statut": "VIVANT"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "group": "tree",
+   "attrs": {
+    "species": "espece",
+    "height": "hauteur",
+    "crown": "diametre_couronne",
+    "leaf_type": "classe",
+    "register_id": "gid"
+   },
+   "codes": {
+    "leaf_type": [
+     [
+      "Feuillu",
+      "broadleaved"
+     ],
+     [
+      "Conifère",
+      "needleleaved"
+     ]
+    ]
+   }
+  }
+ ]
+}

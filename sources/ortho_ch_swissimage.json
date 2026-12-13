@@ -4,7 +4,8 @@
  "license": "swisstopo Open Government Data (free use, attribution: swisstopo)",
  "notes": [
   "Layer ch.swisstopo.swissimage of https://wms.geo.admin.ch/ (GetCapabilities read 2026-12-13): SWISSIMAGE, the national orthophoto mosaic, 10 cm in the lowlands (25 cm in the Alps). Asked at 0.15 m, the finest the concepts use.",
-  "GetCapabilities MaxWidth 10000; pieces of 4000. Flight year per tile: api3.geo.admin.ch identify on ch.swisstopo.images-swissimage-dop10.metadata, attribute datenstand (not read here). No NIR."
+  "GetCapabilities MaxWidth 10000; pieces of 4000. Flight year per tile: api3.geo.admin.ch identify on ch.swisstopo.images-swissimage-dop10.metadata, attribute datenstand (not read here). No NIR.",
+  "countries (2026-12-13): SWISSIMAGE covers Switzerland and Liechtenstein (swisstopo product page)."
  ],
  "role": "raster",
  "adapter": "wms",
@@ -17,6 +18,10 @@
    47.85,
    10.5
   ]
+ ],
+ "countries": [
+  "CHE",
+  "LIE"
  ],
  "tile_zoom": 0,
  "params": {

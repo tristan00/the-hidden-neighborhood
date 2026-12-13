@@ -1,0 +1,43 @@
+{
+ "id": "trees_ca_cambridge",
+ "name": "Cambridge (ON) street trees",
+ "license": "City of Cambridge open data",
+ "notes": [
+  "Layer https://maps.cambridge.ca/arcgispub03/rest/services/OpenData1/MapServer/7 ('Street Trees', 82259 records when ported 2026-12-13; catalogue row tree_street_trees, Appendix E). Field meanings from the layer's own field list, aliases and coded-value domains (layer JSON ?f=json).",
+  "STATUS domain EXISTING and UNDER WARRANTY kept (PROPOSED, REMOVED, STUMP, TRUNK left out). BOTANICAL_NAME / COMMON_NAME = species. HEIGHT_CURRENT has no unit stated and holds values up to 93 (not plausible metres): not mapped. The diameter at breast height field is not the builder's circumference (that would need converting), so it is not mapped (DBH_CURRENT_CM)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   43.3223,
+   -80.4193,
+   43.4821,
+   -80.2401
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://maps.cambridge.ca/arcgispub03/rest/services/OpenData1/MapServer/7/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "STATUS": "EXISTING|UNDER WARRANTY"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "BOTANICAL_NAME|COMMON_NAME"
+   }
+  }
+ ]
+}

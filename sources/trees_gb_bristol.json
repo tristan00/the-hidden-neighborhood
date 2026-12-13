@@ -1,0 +1,381 @@
+{
+ "id": "trees_gb_bristol",
+ "name": "Bristol City Council trees (Confirm arboriculture register)",
+ "license": "Open Government Licence v3 (Bristol City Council; data.gov.uk dataset 'Trees' / opendata.bristol.gov.uk)",
+ "notes": [
+  "Layer 32 'Trees' of Bristol City Council's keyless map server https://maps2.bristol.gov.uk/server2/rest/services/ext/ll_environment_and_planning/MapServer (maxRecordCount 1000, geoJSON). data.gov.uk 'Trees' (https://www.data.gov.uk/dataset/trees1): point features for individual trees under the responsibility of Bristol City Council, managed by Environment & Leisure Services, from the Confirm Arboriculture asset system; partly updated weekly, a tree may not have been re-inspected for 4 years; trees in woodland polygons are not in it.",
+  "Fields: LATIN_NAME (botanical name; 'Prunus - Species Unknown' style values for genus-only records) -> species, falling back to FULL_COMMON_NAME; CROWN_HEIGHT and CROWN_WIDTH are text 'N Metres' (whole metres, values 1-35 read from the layer's distinct values, 2026-12-13) or 'No Code Allocated' (nothing). CROWN_HEIGHT is taken as the tree's height (top of crown above ground: its values reach 35 m, which only whole-tree heights do) and CROWN_WIDTH as the crown diameter. DEAD_FLAG is N on every record; ASSET_ID -> register_id.",
+  "Coverage: Bristol unitary authority (council-managed trees)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   51.39,
+   -2.73,
+   51.55,
+   -2.5
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://maps2.bristol.gov.uk/server2/rest/services/ext/ll_environment_and_planning/MapServer/32/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "DEAD_FLAG": "!Y"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "LATIN_NAME|FULL_COMMON_NAME",
+    "height": "CROWN_HEIGHT",
+    "crown": "CROWN_WIDTH",
+    "register_id": "ASSET_ID"
+   },
+   "codes": {
+    "height": [
+     [
+      "No Code Allocated",
+      null
+     ],
+     [
+      "1 Metres",
+      1
+     ],
+     [
+      "2 Metres",
+      2
+     ],
+     [
+      "3 Metres",
+      3
+     ],
+     [
+      "4 Metres",
+      4
+     ],
+     [
+      "5 Metres",
+      5
+     ],
+     [
+      "6 Metres",
+      6
+     ],
+     [
+      "7 Metres",
+      7
+     ],
+     [
+      "8 Metres",
+      8
+     ],
+     [
+      "9 Metres",
+      9
+     ],
+     [
+      "10 Metres",
+      10
+     ],
+     [
+      "11 Metres",
+      11
+     ],
+     [
+      "12 Metres",
+      12
+     ],
+     [
+      "13 Metres",
+      13
+     ],
+     [
+      "14 Metres",
+      14
+     ],
+     [
+      "15 Metres",
+      15
+     ],
+     [
+      "16 Metres",
+      16
+     ],
+     [
+      "17 Metres",
+      17
+     ],
+     [
+      "18 Metres",
+      18
+     ],
+     [
+      "19 Metres",
+      19
+     ],
+     [
+      "20 Metres",
+      20
+     ],
+     [
+      "21 Metres",
+      21
+     ],
+     [
+      "22 Metres",
+      22
+     ],
+     [
+      "23 Metres",
+      23
+     ],
+     [
+      "24 Metres",
+      24
+     ],
+     [
+      "25 Metres",
+      25
+     ],
+     [
+      "26 Metres",
+      26
+     ],
+     [
+      "27 Metres",
+      27
+     ],
+     [
+      "28 Metres",
+      28
+     ],
+     [
+      "29 Metres",
+      29
+     ],
+     [
+      "30 Metres",
+      30
+     ],
+     [
+      "31 Metres",
+      31
+     ],
+     [
+      "32 Metres",
+      32
+     ],
+     [
+      "33 Metres",
+      33
+     ],
+     [
+      "34 Metres",
+      34
+     ],
+     [
+      "35 Metres",
+      35
+     ],
+     [
+      "36 Metres",
+      36
+     ],
+     [
+      "37 Metres",
+      37
+     ],
+     [
+      "38 Metres",
+      38
+     ],
+     [
+      "39 Metres",
+      39
+     ],
+     [
+      "40 Metres",
+      40
+     ]
+    ],
+    "crown": [
+     [
+      "No Code Allocated",
+      null
+     ],
+     [
+      "1 Metres",
+      1
+     ],
+     [
+      "2 Metres",
+      2
+     ],
+     [
+      "3 Metres",
+      3
+     ],
+     [
+      "4 Metres",
+      4
+     ],
+     [
+      "5 Metres",
+      5
+     ],
+     [
+      "6 Metres",
+      6
+     ],
+     [
+      "7 Metres",
+      7
+     ],
+     [
+      "8 Metres",
+      8
+     ],
+     [
+      "9 Metres",
+      9
+     ],
+     [
+      "10 Metres",
+      10
+     ],
+     [
+      "11 Metres",
+      11
+     ],
+     [
+      "12 Metres",
+      12
+     ],
+     [
+      "13 Metres",
+      13
+     ],
+     [
+      "14 Metres",
+      14
+     ],
+     [
+      "15 Metres",
+      15
+     ],
+     [
+      "16 Metres",
+      16
+     ],
+     [
+      "17 Metres",
+      17
+     ],
+     [
+      "18 Metres",
+      18
+     ],
+     [
+      "19 Metres",
+      19
+     ],
+     [
+      "20 Metres",
+      20
+     ],
+     [
+      "21 Metres",
+      21
+     ],
+     [
+      "22 Metres",
+      22
+     ],
+     [
+      "23 Metres",
+      23
+     ],
+     [
+      "24 Metres",
+      24
+     ],
+     [
+      "25 Metres",
+      25
+     ],
+     [
+      "26 Metres",
+      26
+     ],
+     [
+      "27 Metres",
+      27
+     ],
+     [
+      "28 Metres",
+      28
+     ],
+     [
+      "29 Metres",
+      29
+     ],
+     [
+      "30 Metres",
+      30
+     ],
+     [
+      "31 Metres",
+      31
+     ],
+     [
+      "32 Metres",
+      32
+     ],
+     [
+      "33 Metres",
+      33
+     ],
+     [
+      "34 Metres",
+      34
+     ],
+     [
+      "35 Metres",
+      35
+     ],
+     [
+      "36 Metres",
+      36
+     ],
+     [
+      "37 Metres",
+      37
+     ],
+     [
+      "38 Metres",
+      38
+     ],
+     [
+      "39 Metres",
+      39
+     ],
+     [
+      "40 Metres",
+      40
+     ]
+    ]
+   }
+  }
+ ]
+}

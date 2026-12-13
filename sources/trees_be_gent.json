@@ -1,0 +1,44 @@
+{
+ "id": "trees_be_gent",
+ "name": "Locaties bomen Gent (Stad Gent tree inventory)",
+ "license": "Modellicentie Gratis Hergebruik (Stad Gent open data)",
+ "notes": [
+  "Opendatasoft Explore v2.1 export https://data.stad.gent/api/explore/v2.1/catalog/datasets/locaties-bomen-gent/exports/geojson with where=in_bbox(geo_point_2d,s,w,n,e): GeoJSON points, lon,lat (checked 2026-12-13: 68240 trees managed by Stad Gent, 9914 in a 3x4 km box of the centre). The export answers every match at once (no paging), so page is set above any tile's count.",
+  "Fields (dataset schema, https://data.stad.gent/explore/dataset/locaties-bomen-gent/information/): sortiment = taxon (scientific name, with cultivar) -> species; functie = setting (Straatboom street tree, Stadspark, Woongroen...); stamomtrek = trunk girth in cm; hoogte = height class ('<6 m.', '6-9 m.' ... '> 24 m.'), filled for under 1%; diameter = unlabelled in the schema (under 1% filled); aanlegjaar = planting year.",
+  "Only species is mapped: hoogte is a class, not a height, and the tree claim's circumference is in metres (OSM) while stamomtrek is in cm; diameter's meaning is not documented."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.98,
+   3.57,
+   51.19,
+   3.85
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.stad.gent/api/explore/v2.1/catalog/datasets/locaties-bomen-gent/exports/geojson?where=in_bbox(geo_point_2d,{s},{w},{n},{e})",
+  "page": 1000000,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "gis_id": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "sortiment"
+   }
+  }
+ ]
+}

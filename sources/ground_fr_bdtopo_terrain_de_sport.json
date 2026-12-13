@@ -1,0 +1,194 @@
+{
+ "id": "ground_fr_bdtopo_terrain_de_sport",
+ "name": "IGN BD TOPO terrains de sport (France)",
+ "license": "Licence Ouverte Etalab 2.0 (IGN BD TOPO)",
+ "notes": [
+  "WFS https://data.geopf.fr/wfs/ows typeName BDTOPO_V3:terrain_de_sport, GeoJSON in lon,lat (checked with probe 2026-12-13). Field meanings and code values from BD TOPO 3.4 Descriptif de contenu (IGN, juillet 2024; https://geoservices.ign.fr/sites/default/files/2024-08/DC_BDTOPO_3-4.pdf, now redirected to cartes.gouv.fr; read from the web.archive.org copy 2026-12-13).",
+  "Section 8.11 Terrain de sport, nature: Bassin de natation -> pool; Grand terrain de sport, Petit terrain multi-sports, Terrain de tennis -> leisure_area type pitch; Piste de sport -> leisure_area type track. sport from nature_detaillee (Terrain de basket-ball -> basketball, ... City-stade -> multi) or tennis for Terrain de tennis; OSM sport values.",
+  "No surface attribute exists, so the mapped_area concept draws pitches as grass (its default for a pitch without surface)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=BDTOPO_V3:terrain_de_sport&outputFormat=application/json&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "nature": "Bassin de natation",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "pool",
+   "geom": "area"
+  },
+  {
+   "match": {
+    "nature": "Terrain de tennis",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "leisure_area",
+   "geom": "area",
+   "set": {
+    "type": "pitch",
+    "sport": "tennis"
+   }
+  },
+  {
+   "match": {
+    "nature": "Grand terrain de sport|Petit terrain multi-sports",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "leisure_area",
+   "geom": "area",
+   "set": {
+    "type": "pitch"
+   },
+   "attrs": {
+    "sport": "nature_detaillee"
+   },
+   "codes": {
+    "sport": [
+     [
+      "Terrain de basket-ball",
+      "basketball"
+     ],
+     [
+      "Terrain de football",
+      "soccer"
+     ],
+     [
+      "Terrain de handball",
+      "handball"
+     ],
+     [
+      "Terrain de rugby",
+      "rugby"
+     ],
+     [
+      "Terrain de volley-ball",
+      "volleyball"
+     ],
+     [
+      "Terrain de pelote basque",
+      "basque_pelota"
+     ],
+     [
+      "Terrain de polo",
+      "polo"
+     ],
+     [
+      "City-stade",
+      "multi"
+     ],
+     [
+      "Stade d'athlétisme",
+      "athletics"
+     ],
+     [
+      "Piste de vélodrome",
+      "cycling"
+     ],
+     [
+      "Piste d'hippodrome",
+      "horse_racing"
+     ],
+     [
+      "Piste de cynodrome",
+      "greyhound_racing"
+     ],
+     [
+      "Piste de sports mécaniques",
+      "motor"
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "nature": "Piste de sport",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "leisure_area",
+   "geom": "area",
+   "set": {
+    "type": "track"
+   },
+   "attrs": {
+    "sport": "nature_detaillee"
+   },
+   "codes": {
+    "sport": [
+     [
+      "Terrain de basket-ball",
+      "basketball"
+     ],
+     [
+      "Terrain de football",
+      "soccer"
+     ],
+     [
+      "Terrain de handball",
+      "handball"
+     ],
+     [
+      "Terrain de rugby",
+      "rugby"
+     ],
+     [
+      "Terrain de volley-ball",
+      "volleyball"
+     ],
+     [
+      "Terrain de pelote basque",
+      "basque_pelota"
+     ],
+     [
+      "Terrain de polo",
+      "polo"
+     ],
+     [
+      "City-stade",
+      "multi"
+     ],
+     [
+      "Stade d'athlétisme",
+      "athletics"
+     ],
+     [
+      "Piste de vélodrome",
+      "cycling"
+     ],
+     [
+      "Piste d'hippodrome",
+      "horse_racing"
+     ],
+     [
+      "Piste de cynodrome",
+      "greyhound_racing"
+     ],
+     [
+      "Piste de sports mécaniques",
+      "motor"
+     ]
+    ]
+   }
+  }
+ ]
+}

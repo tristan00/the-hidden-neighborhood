@@ -1,0 +1,43 @@
+{
+ "id": "bollards_dk_copenhagen",
+ "name": "City of Copenhagen bollards (pullerter)",
+ "license": "Københavns Kommune open data (kk.dk/opendata, free use with attribution)",
+ "notes": [
+  "Layer k101:pullert of the City of Copenhagen's keyless GeoServer WFS https://wfs-kbhkort.kk.dk/k101/ows (catalogue https://www.opendata.dk/city-of-copenhagen): the city's register of bollards (6277). pullert_type = finish or material (Varmgalvaniseret hot-dip galvanised steel, Træ wood, Granit granite, Ikke registreret not registered), pullert_montage = fixed or removable. Every record is a bollard. Coverage: City of Copenhagen."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   55.61,
+   12.44,
+   55.74,
+   12.74
+  ]
+ ],
+ "countries": [
+  "DNK"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://wfs-kbhkort.kk.dk/k101/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=k101:pullert&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "bollard"
+   },
+   "attrs": {
+    "register_id": "id"
+   }
+  }
+ ]
+}
