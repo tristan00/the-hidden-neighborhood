@@ -1,0 +1,22 @@
+{
+ "id": "panoramax",
+ "kind": "panoramax",
+ "notes": [
+  "Panoramax federated catalogue (api.panoramax.xyz STAC search): open street photos, mostly 360-degree panoramas from car-roof rigs; licences per picture (etalab-2.0, CC BY-SA 4.0).",
+  "camera_height 2.2 m: a 360 camera on a car roof rack (car roof about 1.5 m, mount and camera 0.5-0.8 m). Rigs differ; the collection's transport semantic is not yet read.",
+  "Panoramas are cut to an 80-degree, 960x540 view along the drive: within the 50-85 degree range phone videos span, and the size the street model reads well."
+ ],
+ "camera_height": 2.2,
+ "search": "https://api.panoramax.xyz/api/search?bbox={w},{s},{e},{n}&limit={limit}",
+ "limit": 1000,
+ "max_pages": 20,
+ "image": "sd",
+ "crop": {
+  "hfov": 80.0,
+  "size": [
+   960,
+   540
+  ]
+ },
+ "attribution": "Street photos: Panoramax contributors (etalab-2.0 / CC BY-SA 4.0)"
+}

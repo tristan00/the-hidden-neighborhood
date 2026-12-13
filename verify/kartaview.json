@@ -1,5 +1,11 @@
 {
  "id": "kartaview",
+ "kind": "kartaview",
+ "notes": [
+  "Phone photos (dashboard mounts): the camera about 1.4 m above the road (a car's dashboard height; was defs/photos.toml camera_height).",
+  "position: the phone's own GPS fields only (matchLat/matchLng are positions snapped to a road line, which would leak the map's road network into the check)."
+ ],
+ "camera_height": 1.4,
  "near": "https://api.kartaview.org/2.0/photo/?lat={lat}&lng={lon}&radius={radius}&page={page}",
  "sequence": "https://api.kartaview.org/2.0/sequence/{id}/photos?itemsPerPage={per_page}&page={page}",
  "per_page": 5000,

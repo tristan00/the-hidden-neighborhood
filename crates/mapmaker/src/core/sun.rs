@@ -27,14 +27,26 @@ pub fn parse_utc(s: &str) -> Option<(i64, u32, f64)> {
     let (date, time) = s.split_once([' ', 'T'])?;
     let mut d = date.split('-');
     let (y, m, day): (i64, u32, u32) = (d.next()?.parse().ok()?, d.next()?.parse().ok()?, d.next()?.parse().ok()?);
-    let mut t = time.trim_end_matches('Z').split(':');
+    // a stated UTC offset ("+02:00", "-0500") is taken off to give UTC
+    let time = time.trim_end_matches('Z');
+    let (time, offset_min) = match time.rfind(['+', '-']) {
+        Some(i) => {
+            let o = time[i + 1..].replace(':', "");
+            let (oh, om): (f64, f64) = (o.get(..2)?.parse().ok()?, o.get(2..).filter(|x| !x.is_empty()).unwrap_or("0").parse().ok()?);
+            (&time[..i], if &time[i..i + 1] == "-" { -(oh * 60.0 + om) } else { oh * 60.0 + om })
+        }
+        None => (time, 0.0),
+    };
+    let mut t = time.split(':');
     let (h, mi, sec): (f64, f64, f64) = (t.next()?.parse().ok()?, t.next()?.parse().ok()?, t.next().unwrap_or("0").parse().ok()?);
     let month_days = [31, if leap(y) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
     if !(1..=12).contains(&m) || day == 0 || day > month_days[m as usize - 1] {
         return None;
     }
     let doy = month_days[..m as usize - 1].iter().sum::<u32>() + day;
-    Some((y, doy, h * 60.0 + mi + sec / 60.0))
+    // an offset that crosses midnight moves the minute outside 0..1440; the sun position
+    // only needs the day of year to within a day
+    Some((y, doy, h * 60.0 + mi + sec / 60.0 - offset_min))
 }
 
 /// degrees above the horizon (negative below) at `utc` ("YYYY-MM-DD hh:mm:ss") seen from lat, lon (degrees)
@@ -70,5 +82,8 @@ mod tests {
         assert!(elevation("2019-04-25 15:01:40.000", 35.86, -78.61).unwrap() > 30.0);
         assert!(parse_utc("2019-02-30 00:00:00").is_none());
         assert!(parse_utc("").is_none());
+        // a stated offset gives the same instant as UTC
+        assert_eq!(parse_utc("2022-02-02T16:42:25+02:00"), parse_utc("2022-02-02 14:42:25"));
+        assert_eq!(parse_utc("2022-02-02T09:42:25-05:00"), parse_utc("2022-02-02T14:42:25Z"));
     }
 }

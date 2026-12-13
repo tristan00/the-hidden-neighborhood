@@ -1,10 +1,10 @@
 # Street-level check (mapmaker photos <map dir>). The builder never reads any of this.
-service = "verify/kartaview.json"
+# photo services, each checked on its own (photos/<service>/report.json); camera height per service
+services = ["verify/kartaview.json", "verify/panoramax.json"]
 spacing = 15.0
 # daylight: the sun no lower than civil twilight (6 degrees below the horizon) at the photo's UTC
 # time and position (defs/sun.toml)
 min_sun_elev_deg = -6.0
-camera_height = 1.4
 pano_deg = 0.5
 pano_elev = [-60.0, 40.0]
 fit_size = [160, 90]

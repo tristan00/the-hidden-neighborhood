@@ -34,17 +34,44 @@ use std::process::Command;
 #[serde(deny_unknown_fields)]
 struct Service {
     id: String,
-    /// photos near a point (one per drive), paged: {lat} {lon} {radius} {page}
+    /// "kartaview" (phone photos listed per drive) or "panoramax" (STAC search over a box)
+    kind: String,
+    #[serde(default)]
+    #[allow(dead_code)]
+    notes: Vec<String>,
+    /// camera height above the ground, metres
+    camera_height: f64,
+    /// kartaview: photos near a point (one per drive), paged: {lat} {lon} {radius} {page}
+    #[serde(default)]
     near: String,
-    /// every photo of a drive, paged: {id} {per_page} {page}
+    /// kartaview: every photo of a drive, paged: {id} {per_page} {page}
+    #[serde(default)]
     sequence: String,
+    #[serde(default)]
     per_page: usize,
     max_pages: usize,
-    /// field of a photo record holding the image url
+    /// kartaview: field of a photo record holding the image url; panoramax: the asset key
     image: String,
-    /// fields of the position, best first (the phone's own: never one matched to a road line)
+    /// kartaview: fields of the position, best first (the phone's own: never one matched to a road line)
+    #[serde(default)]
     position: Vec<[String; 2]>,
+    /// panoramax: pictures over a box: {w} {s} {e} {n} {limit}; paged by the next link
+    #[serde(default)]
+    search: String,
+    #[serde(default)]
+    limit: usize,
+    /// a 360-degree photo is cut to a perspective view this wide (degrees) and this size (px),
+    /// looking along the drive: its camera is then known exactly (no pitch or field of view to fit)
+    #[serde(default)]
+    crop: Option<Crop>,
     attribution: String,
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+struct Crop {
+    hfov: f64,
+    size: [u32; 2],
 }
 
 #[derive(Deserialize)]
@@ -59,13 +86,13 @@ struct Model {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    service: String,
+    /// photo services, each checked on its own (verify/*.json)
+    services: Vec<String>,
     model: Model,
     /// photos kept along a drive are at least this far apart, metres
     spacing: f64,
     /// photos taken with the sun lower than this (degrees above the horizon) are left out
     min_sun_elev_deg: f64,
-    camera_height: f64,
     pano_deg: f64,
     pano_elev: [f64; 2],
     fit_size: [usize; 2],
@@ -182,6 +209,12 @@ struct Photo {
     url: String,
     /// the camera's compass direction as the service states it
     heading: Option<f64>,
+    /// the photo's field of view as the service states it (360: a panorama); 0 when not stated
+    fov: f64,
+    /// a panorama: the compass direction of its centre column
+    azimuth: Option<f64>,
+    /// a panorama: the camera's tilt as the service states it (degrees; pitch up, roll right)
+    tilt: [f64; 2],
 }
 
 fn rec(v: &Value, svc: &Service) -> Option<Photo> {
@@ -198,6 +231,105 @@ fn rec(v: &Value, svc: &Service) -> Option<Photo> {
         time: s("shotDate").unwrap_or_default(),
         url: s(image)?,
         heading: s("heading").and_then(|h| h.parse().ok()),
+        fov: 0.0,
+        azimuth: None,
+        tilt: [0.0; 2],
+    })
+}
+
+/// panoramax: every picture over the square (with a margin for the drive's track), grouped by
+/// collection (one drive), in the collection's order
+fn list_panoramax(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<String, Vec<Photo>>> {
+    let m = &map.meta;
+    let proj = Proj::new(m.lat, m.lon);
+    let (s, w, n, e) = proj.bbox(m.half_size * std::f64::consts::SQRT_2);
+    let first = svc.search.replace("{w}", &w.to_string()).replace("{s}", &s.to_string()).replace("{e}", &e.to_string()).replace("{n}", &n.to_string()).replace("{limit}", &svc.limit.to_string());
+    let (v, _) = net::cached_json(&cache.join(format!("list_{}.json", net::hash8(&first))), || {
+        let mut all = vec![];
+        let mut next = Some(first.clone());
+        let mut pages = 0;
+        while let Some(u) = next.take() {
+            pages += 1;
+            if pages > svc.max_pages {
+                bail!("{}: more than {} pages of pictures over the square", svc.id, svc.max_pages);
+            }
+            let j = net::get_json_named(&u)?;
+            let fs = j["features"].as_array().with_context(|| format!("{}: no features in {}", svc.id, net::excerpt(j.to_string().as_bytes())))?;
+            for f in fs {
+                let pr = &f["properties"];
+                let c = &f["geometry"]["coordinates"];
+                all.push(json!({
+                    "id": f["id"], "seq": f["collection"], "idx": pr["geovisio:rank_in_collection"], "lon": c[0], "lat": c[1],
+                    "time": pr["datetime"], "url": f["assets"][&svc.image]["href"], "heading": pr["view:azimuth"],
+                    "fov": pr["pers:interior_orientation"]["field_of_view"],
+                    "pitch": pr["pers:pitch"], "roll": pr["pers:roll"],
+                }));
+            }
+            next = j["links"].as_array().and_then(|ls| ls.iter().find(|l| l["rel"] == "next")).and_then(|l| l["href"].as_str()).map(String::from);
+            if fs.is_empty() {
+                next = None;
+            }
+        }
+        Ok(Value::Array(all))
+    })?;
+    let mut res: BTreeMap<String, Vec<Photo>> = BTreeMap::new();
+    for p in v.as_array().context("photo list cache")? {
+        let ph = Photo {
+            id: p["id"].as_str().unwrap_or("").into(),
+            seq: p["seq"].as_str().unwrap_or("").into(),
+            idx: p["idx"].as_i64().unwrap_or(0),
+            lat: p["lat"].as_f64().unwrap_or(f64::NAN),
+            lon: p["lon"].as_f64().unwrap_or(f64::NAN),
+            time: p["time"].as_str().unwrap_or("").into(),
+            url: p["url"].as_str().unwrap_or("").into(),
+            heading: p["heading"].as_f64(),
+            fov: p["fov"].as_f64().unwrap_or(0.0),
+            azimuth: p["heading"].as_f64(),
+            tilt: [p["pitch"].as_f64().unwrap_or(0.0), p["roll"].as_f64().unwrap_or(0.0)],
+        };
+        res.entry(ph.seq.clone()).or_default().push(ph);
+    }
+    for ps in res.values_mut() {
+        ps.sort_by_key(|p| p.idx);
+    }
+    Ok(res)
+}
+
+/// a perspective view cut from an equirectangular panorama: `yaw` degrees clockwise from the
+/// panorama's centre column, level (the camera's stated `tilt` [pitch up, roll right] undone),
+/// `hfov` wide; bilinear
+fn crop_pano(pano: &image::RgbImage, yaw: f64, tilt: [f64; 2], hfov: f64, w: u32, h: u32) -> image::RgbImage {
+    let (sp, cp) = tilt[0].to_radians().sin_cos();
+    let (sr, cr) = tilt[1].to_radians().sin_cos();
+    let (sy, cy) = yaw.to_radians().sin_cos();
+    let (pw, ph) = (pano.width() as f64, pano.height() as f64);
+    let f = w as f64 / 2.0 / (hfov.to_radians() / 2.0).tan();
+    let px = |x: f64, y: f64| {
+        let xi = x.rem_euclid(pw) as u32;
+        let yi = y.clamp(0.0, ph - 1.0) as u32;
+        pano.get_pixel(xi, yi).0
+    };
+    image::RgbImage::from_fn(w, h, |i, j| {
+        // the direction in a level frame (x right, y up, z along the centre column)...
+        let (x, y) = ((i as f64 + 0.5 - w as f64 / 2.0) / f, -(j as f64 + 0.5 - h as f64 / 2.0) / f);
+        let (x, z) = (x * cy + sy, -x * sy + cy);
+        // ...in the tilted camera's frame: pitch undone about x, then roll about z (sign checked on
+        // a GoPro Max panorama stated pitch 15.6, roll -10.4: the street's horizon comes level)
+        let (y, z) = (y * cp - z * sp, y * sp + z * cp);
+        let (x, y) = (x * cr + y * sr, -x * sr + y * cr);
+        let lon = x.atan2(z);
+        let lat = y.atan2((x * x + z * z).sqrt());
+        let u = (lon / (2.0 * std::f64::consts::PI) + 0.5) * pw - 0.5;
+        let v = (0.5 - lat / std::f64::consts::PI) * ph - 0.5;
+        let (x0, y0) = (u.floor(), v.floor());
+        let (fx, fy) = (u - x0, v - y0);
+        let (a, b, c, d) = (px(x0, y0), px(x0 + 1.0, y0), px(x0, y0 + 1.0), px(x0 + 1.0, y0 + 1.0));
+        let mut o = [0u8; 3];
+        for k in 0..3 {
+            let t = (a[k] as f64 * (1.0 - fx) + b[k] as f64 * fx) * (1.0 - fy) + (c[k] as f64 * (1.0 - fx) + d[k] as f64 * fx) * fy;
+            o[k] = t.round() as u8;
+        }
+        image::Rgb(o)
     })
 }
 
@@ -255,6 +387,9 @@ fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<String, Vec<P
                 time: p["time"].as_str().unwrap_or("").into(),
                 url: p["url"].as_str().unwrap_or("").into(),
                 heading: p["heading"].as_f64(),
+                fov: 0.0,
+                azimuth: None,
+                tilt: [0.0; 2],
             })
             .collect();
         ps.sort_by_key(|p| p.idx);
@@ -340,11 +475,11 @@ fn add_parts(a: &mut [(u64, u64)], b: &[(u64, u64)]) {
 }
 
 /// the eye of a photo's `li`-th sideways-shifted view, the camera's height over the ground there
-fn pano_eye(s: &Shot, li: usize, d: &Def, sc: &Scene) -> [f64; 3] {
+fn pano_eye(s: &Shot, li: usize, cam_h: f64, sc: &Scene) -> [f64; 3] {
     let l = s.panos[li].0;
     let h = s.heading.to_radians();
     let p = [s.eye[0] + h.cos() * l, s.eye[1] - h.sin() * l];
-    [p[0], p[1], sc.ground_at(p) + d.camera_height]
+    [p[0], p[1], sc.ground_at(p) + cam_h]
 }
 
 /// the q-quantile (nearest rank), None when empty
@@ -359,15 +494,31 @@ fn range(r: [f64; 3]) -> Vec<f64> {
     (0..=n).map(|k| r[0] + k as f64 * r[2]).collect()
 }
 
-/// `fitted`: run the per-photo pose fit against the map (for comparison with the stated pose)
+/// `fitted`: run the per-photo pose fit against the map (for comparison with the stated pose).
+/// Each service is checked on its own (photos/<service>/); a service with no photos in the square
+/// is reported, not a failure.
 pub fn run(map_dir: &Path, fitted: bool) -> Result<()> {
-    let t0 = std::time::Instant::now();
     let d: Def = defs::load("photos")?;
-    let svc: Service = serde_json::from_slice(&std::fs::read(defs::root().join(&d.service)).with_context(|| d.service.clone())?)?;
     let map: Map = serde_json::from_slice(&std::fs::read(map_dir.join("map.json")).context("map.json")?)?;
+    for path in &d.services {
+        let svc: Service = serde_json::from_slice(&std::fs::read(defs::root().join(path)).with_context(|| path.clone())?)?;
+        match run_service(map_dir, fitted, &d, &svc, &map)? {
+            Some(line) => println!("{line}"),
+            None => println!("{}: no daylight photos with a heading inside this square", svc.id),
+        }
+    }
+    Ok(())
+}
+
+fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) -> Result<Option<String>> {
+    let t0 = std::time::Instant::now();
     let cache = net::cache_root().join("photos").join(&svc.id);
     std::fs::create_dir_all(cache.join("img"))?;
-    let drives = list(&svc, &map, &cache)?;
+    let drives = match svc.kind.as_str() {
+        "kartaview" => list(svc, map, &cache)?,
+        "panoramax" => list_panoramax(svc, map, &cache)?,
+        k => bail!("{}: kind must be kartaview or panoramax, not {k}", svc.id),
+    };
     let proj = Proj::new(map.meta.lat, map.meta.lon);
     let half = map.meta.half_size;
     // photos inside the square with a stated heading, at least `spacing` apart along each drive
@@ -438,14 +589,29 @@ pub fn run(map_dir: &Path, fitted: bool) -> Result<()> {
         }
     }
     if chosen.is_empty() {
-        bail!("{} has no photos inside this map square ({} drives near it)", svc.id, drives.len());
+        return Ok(None);
     }
     // images: one the service lists but does not deliver is left out, and reported
     let got: Vec<std::result::Result<PathBuf, String>> = chosen
         .par_iter()
         .map(|(p, _)| {
             let path = cache.join("img").join(format!("{}.jpg", p.id));
-            net::cached_bytes(&path, || net::get(&p.url)).map(|_| path).map_err(|e| format!("{}: {:#}", p.id, e))
+            let got = net::cached_bytes(&path, || net::get(&p.url)).map(|_| path.clone()).map_err(|e| format!("{}: {:#}", p.id, e))?;
+            // a panorama is cut to the view along the photo's heading (its centre column looks
+            // along the stated azimuth)
+            match (&svc.crop, p.fov >= 359.0) {
+                (Some(c), true) => {
+                    let out = cache.join("img").join(format!("{}_crop_{}.jpg", p.id, net::hash8(&format!("{} {:?} {:?} {:?}", c.hfov, c.size, p.heading, p.tilt))));
+                    if !out.exists() {
+                        let pano = image::open(&got).map_err(|e| format!("{}: {e}", p.id))?.to_rgb8();
+                        let yaw = p.heading.unwrap_or(0.0) - p.azimuth.unwrap_or(0.0);
+                        crop_pano(&pano, yaw, p.tilt, c.hfov, c.size[0], c.size[1]).save(&out).map_err(|e| format!("{}: {e}", p.id))?;
+                    }
+                    Ok(out)
+                }
+                (None, true) => Err(format!("{}: a panorama and the service gives no crop", p.id)),
+                _ => Ok(got),
+            }
         })
         .collect();
     let not_served: Vec<String> = got.iter().filter_map(|g| g.as_ref().err().cloned()).collect();
@@ -453,9 +619,11 @@ pub fn run(map_dir: &Path, fitted: bool) -> Result<()> {
     if chosen.is_empty() {
         bail!("{} served none of the photos inside this map square: {}", svc.id, not_served.join("; "));
     }
+    // photos whose camera is known (cut from a panorama): level, at the crop's width
+    let known_cam = |p: &Photo| -> Option<f64> { svc.crop.as_ref().filter(|_| p.fov >= 359.0).map(|c| c.hfov) };
     let seg_dir = cache.join(format!("seg_{}", net::hash8(&d.model.params.to_string())));
     std::fs::create_dir_all(&seg_dir)?;
-    let pairs: Vec<(PathBuf, PathBuf)> = chosen.iter().zip(&img_paths).map(|((p, _), i)| (i.clone(), seg_dir.join(format!("{}.seg", p.id)))).collect();
+    let pairs: Vec<(PathBuf, PathBuf)> = chosen.iter().zip(&img_paths).map(|((p, _), i)| (i.clone(), seg_dir.join(format!("{}.seg", i.file_stem().and_then(|x| x.to_str()).unwrap_or(&p.id))))).collect();
     let names = segment(&d, &pairs, &seg_dir)?;
     // groups: the map's, then the photo's
     let mut groups: Vec<String> = vec![];
@@ -496,7 +664,7 @@ pub fn run(map_dir: &Path, fitted: bool) -> Result<()> {
                 return None;
             }
             let g: Vec<u8> = raw.iter().map(|&c| *class_group.get(c as usize).unwrap_or(&UNKNOWN)).collect();
-            let eye = [q[0], q[1], d.camera_height];
+            let eye = [q[0], q[1], svc.camera_height];
             let heading = p.heading?;
             // the window of directions any fitted camera can see
             let span = d.hfov[1] + 2.0 * yaw_range;
@@ -506,7 +674,7 @@ pub fn run(map_dir: &Path, fitted: bool) -> Result<()> {
                 .copied()
                 .map(|l| {
                     let p = [eye[0] + right[0] * l, eye[1] + right[1] * l];
-                    (l, Pano::new(&scene, [p[0], p[1], scene.ground_at(p) + d.camera_height], d.pano_deg, heading - span / 2.0, span, d.pano_elev[0], d.pano_elev[1]))
+                    (l, Pano::new(&scene, [p[0], p[1], scene.ground_at(p) + svc.camera_height], d.pano_deg, heading - span / 2.0, span, d.pano_elev[0], d.pano_elev[1]))
                 })
                 .collect();
             Some(Shot {
@@ -531,7 +699,7 @@ pub fn run(map_dir: &Path, fitted: bool) -> Result<()> {
     }
     let view_of = |s: &Shot, li: usize, dyaw: f64, pitch: f64, hfov: f64| -> Vec<(u64, u64)> {
         let (_, pano) = &s.panos[li];
-        let cam = Cam { eye: pano_eye(s, li, &d, &scene), yaw: (s.heading + dyaw).to_radians(), pitch: pitch.to_radians(), hfov: hfov.to_radians() };
+        let cam = Cam { eye: pano_eye(s, li, svc.camera_height, &scene), yaw: (s.heading + dyaw).to_radians(), pitch: pitch.to_radians(), hfov: hfov.to_radians() };
         iou_parts(&pano.view(&cam, fw, fh), &s.fit, &pose_g, &ignore)
     };
     let zero_l = shots.first().map(|s| s.panos.iter().enumerate().min_by(|a, b| a.1 .0.abs().total_cmp(&b.1 .0.abs())).map(|x| x.0).unwrap_or(0)).unwrap_or(0);
@@ -542,7 +710,10 @@ pub fn run(map_dir: &Path, fitted: bool) -> Result<()> {
     let yaws = if fitted { range([-d.yaw_refine[0], d.yaw_refine[0], d.yaw_refine[1]]) } else { vec![0.0] };
     for _round in 0..if fitted { d.fit_rounds } else { 1 } {
         for (seq, ids) in &by_seq {
-            let combos: Vec<(f64, f64)> = range(d.pitch).into_iter().flat_map(|p| range(d.hfov).into_iter().map(move |f| (p, f))).collect();
+            let combos: Vec<(f64, f64)> = match known_cam(&shots[ids[0]].p) {
+                Some(f) => vec![(0.0, f)],
+                None => range(d.pitch).into_iter().flat_map(|p| range(d.hfov).into_iter().map(move |f| (p, f))).collect(),
+            };
             let best = combos
                 .par_iter()
                 .map(|&(p, f)| {
@@ -582,12 +753,12 @@ pub fn run(map_dir: &Path, fitted: bool) -> Result<()> {
             let s = &shots[k];
             let (li, dy) = per[k];
             let v = mean_iou(&view_of(s, li, dy, p, f));
-            let cam = Cam { eye: pano_eye(s, li, &d, &scene), yaw: (s.heading + dy).to_radians(), pitch: p.to_radians(), hfov: f.to_radians() };
+            let cam = Cam { eye: pano_eye(s, li, svc.camera_height, &scene), yaw: (s.heading + dy).to_radians(), pitch: p.to_radians(), hfov: f.to_radians() };
             cams[k] = Some((cam, v, s.panos[li].0));
         }
     }
     // compare at the output size
-    let out = map_dir.join(if fitted { "photos_fitted" } else { "photos" });
+    let out = map_dir.join(if fitted { "photos_fitted" } else { "photos" }).join(&svc.id);
     std::fs::create_dir_all(&out)?;
     let ng = groups.len();
     let mut conf = vec![vec![0u64; ng]; ng];
@@ -779,7 +950,7 @@ pub fn run(map_dir: &Path, fitted: bool) -> Result<()> {
         // a base placed from far away is placed loosely: a pitch error moves it by about
         // pitch_error * distance^2 / camera height
         let near = |q: [f64; 2], dist: f64| -> bool {
-            let t = tol + d.ground.pitch_error.to_radians() * dist * dist / d.camera_height;
+            let t = tol + d.ground.pitch_error.to_radians() * dist * dist / svc.camera_height;
             lines.iter().any(|l| l.windows(2).any(|sg| crate::core::gx::seg_dist(crate::core::gx::P { x: q[0], y: q[1] }, crate::core::gx::P { x: sg[0][0], y: sg[0][1] }, crate::core::gx::P { x: sg[1][0], y: sg[1][1] }) <= t))
         };
         let (mut n, mut hit) = (0usize, 0usize);
@@ -817,6 +988,7 @@ pub fn run(map_dir: &Path, fitted: bool) -> Result<()> {
     let only: BTreeMap<String, u64> = photo_only.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| (names[i].clone(), *n)).collect();
     let report = json!({
         "service": svc.id, "attribution": svc.attribution,
+        "pose_note": if svc.crop.is_some() { "panoramas: cut level at the crop's field of view along the stated heading, so no pitch or field of view is fitted for them" } else { "" },
         "pose": if fitted { "per photo: yaw and sideways shift fitted to the map (comparison only, not evidence); per drive: pitch and field of view fitted" } else { "per photo: the phone's position and stated heading (travel direction where they disagree); per drive: pitch and field of view fitted" },
         "drives_near": drives.len(), "night_by_sun_elevation": night, "without_a_readable_time": no_time, "min_sun_elev_deg": d.min_sun_elev_deg,
         "stated_heading_vs_travel_deg": {
@@ -832,8 +1004,7 @@ pub fn run(map_dir: &Path, fitted: bool) -> Result<()> {
         "photos": per_photo, "seconds": t0.elapsed().as_secs_f64(),
     });
     std::fs::write(out.join("report.json"), serde_json::to_string_pretty(&report)?)?;
-    println!("photos ({} pose): {} night by sun elevation, {} without a time, {} inside and served ({} not served), {} compared in {:.1}s -> {}", if fitted { "fitted" } else { "stated" }, night, no_time, chosen.len(), not_served.len(), report["compared"], t0.elapsed().as_secs_f64(), out.display());
-    Ok(())
+    Ok(Some(format!("{} photos ({} pose): {} night by sun elevation, {} without a time, {} inside and served ({} not served), {} compared in {:.1}s -> {}", svc.id, if fitted { "fitted" } else { "stated" }, night, no_time, chosen.len(), not_served.len(), report["compared"], t0.elapsed().as_secs_f64(), out.display())))
 }
 
 #[cfg(test)]
