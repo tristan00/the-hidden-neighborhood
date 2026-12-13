@@ -31,11 +31,29 @@ pub struct Street {
     pub sidewalk: [f64; 2],
     pub surface: String,
     pub bridge: bool,
-    /// cycleway tags: without a side, left, right (empty when not stated)
+    /// cycleway tags: without a side, left, right (empty when not stated; `cycleway:both` fills
+    /// left and right; sides follow the line's direction, which runs the way traffic does)
     #[serde(default)]
     pub cycleway: Vec<String>,
+    /// stated cycleway widths left and right (0 when not stated)
+    #[serde(default)]
+    pub cycleway_width: [f64; 2],
+    /// stated kerbside parking, left and right
+    #[serde(default)]
+    pub parking: [SideParking; 2],
     /// attributes that no source stated
     pub inferred: Vec<String>,
+}
+
+/// kerbside parking a source states on one side of a street: where (OSM `parking:<side>`: lane,
+/// street_side, on_kerb, half_on_kerb, no, separate) and how cars stand (parallel, diagonal,
+/// perpendicular); empty when not stated
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct SideParking {
+    pub position: String,
+    pub orientation: String,
+    /// depth (m, across the kerb) of the row of cars; 0 where none is stated
+    pub depth: f64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -45,6 +63,9 @@ pub struct Surface {
     pub lot: Option<usize>,
     pub inferred: bool,
     pub source: String,
+    /// height (m) the surface stands above the ground: a sidewalk behind a raised curb
+    #[serde(default)]
+    pub lift: f64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -53,6 +74,9 @@ pub struct Curb {
     pub height: f64,
     /// a lowered curb (driveway cut, crossing ramp)
     pub lowered: bool,
+    /// the height or the lowering is inferred (no source states it here)
+    #[serde(default)]
+    pub inferred: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -236,6 +260,18 @@ pub struct Marking {
     pub inferred: bool,
 }
 
+/// a track: its centreline and the distance between the rails' inner faces (gauge, m)
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Rail {
+    pub kind: String,
+    pub line: Vec<Pt>,
+    pub gauge: f64,
+    /// the track runs in a street's surface (embedded), not on its own ballast
+    pub in_street: bool,
+    /// the gauge is not stated
+    pub inferred: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Bridge {
     pub kind: String,
@@ -266,6 +302,9 @@ pub struct Map {
     pub markings: Vec<Marking>,
     pub bridges: Vec<Bridge>,
     pub wires: Vec<Wire>,
+    /// rail tracks at ground level (tram tracks in a street's surface, rail on its own way)
+    #[serde(default)]
+    pub rails: Vec<Rail>,
     /// the ground's elevation; absent where no source measures it (the map is then flat)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terrain: Option<Terrain>,

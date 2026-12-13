@@ -131,7 +131,8 @@ pub fn run(w: &mut World) -> Result<()> {
     let (mut yellow_n, mut white_n, mut edges_read) = (0, 0, 0);
     for (ei, e) in edges.iter().enumerate() {
         let total = gx::length(&e.pts);
-        if total < 2.0 * d.end_skip + d.step * d.min_stations as f64 {
+        // a street with no traffic lanes has no lane paint
+        if e.shared || total < 2.0 * d.end_skip + d.step * d.min_stations as f64 {
             continue;
         }
         // per station: painted runs (offset, width, paint)

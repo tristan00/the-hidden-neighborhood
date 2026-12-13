@@ -1,6 +1,9 @@
 //! Street zones: a guessed cross-section first yields to the walls (building walls, mapped walls
-//! and fences) beside it (observed beats
-//! guessed; observed parts never shrink), then the carriageway, kerbside (carriageway + verge) and
+//! and fences) beside it (observed beats guessed; observed parts never shrink for a guess). A
+//! carriageway a mapped kerb shows stays as mapped, and a building wall inside it is logged as a
+//! conflict. A width a tag states, or the imagery measures, is one number for the whole edge; a
+//! footprint seen whole standing inside it is the more local observation and bounds it there (a
+//! stated width so bounded is logged as a conflict between the two sources), then the carriageway, kerbside (carriageway + verge) and
 //! outer edge (property line side of the sidewalk) are drawn as areas. Curb corners are rounded
 //! only at real joints, concentric across the zones; streets end square where mapped to end, or in
 //! a turning circle where one is mapped.
@@ -32,6 +35,8 @@ struct Def {
     /// disc reach around a joint for local corner rounding, as a multiple of the widest outer offset
     joint_reach: f64,
     turning_circle_radius: f64,
+    /// pieces of a pedestrian street's zone thinner than twice this (m) are slivers between zones
+    sliver: f64,
     node_snap: f64,
 }
 
@@ -63,6 +68,7 @@ pub fn run(w: &mut World) -> Result<()> {
     };
     let mut narrowed = 0;
     let mut walled = 0;
+    let (mut kerb_kept, mut stated_cut, mut shared_tight) = (0, 0, 0);
     for e in edges.iter_mut() {
         let st = &mut w.map.streets[e.street];
         let line = geo::LineString::new(e.pts.clone());
@@ -119,9 +125,20 @@ pub fn run(w: &mut World) -> Result<()> {
             // reading's median can run past a wall standing at one spot); a footprint is seen whole,
             // so it bounds the carriageway even below a lane's width (the centreline is hand-traced)
             if clear_bld < e.hw[s] && !e.width_inferred {
-                e.hw[s] = clear_bld;
-                walled += 1;
-                st.half = e.hw;
+                let side_name = if s == 0 { "left" } else { "right" };
+                if e.kerb_seen[s] {
+                    w.ledger.conflicts.push(format!("street {} ({}) {side_name}: mapped kerb at {:.1} m, a building wall at {:.1} m; the kerb is kept", st.id, st.name, e.hw[s], clear_bld));
+                    kerb_kept += 1;
+                } else {
+                    if e.width_stated {
+                        w.ledger.conflicts.push(format!("street {} ({}) {side_name}: stated half-width {:.1} m, a building wall at {:.1} m; the wall bounds it", st.id, st.name, e.hw[s], clear_bld));
+                        stated_cut += 1;
+                    } else {
+                        walled += 1;
+                    }
+                    e.hw[s] = clear_bld;
+                    st.half = e.hw;
+                }
             }
             if clear >= e.outer(s) {
                 continue;
@@ -140,8 +157,14 @@ pub fn run(w: &mut World) -> Result<()> {
                 excess -= cut;
             }
             if excess > 0.0 && e.width_inferred {
-                // a guessed width keeps a lane's width against fences and walls, not against a building
-                let floor = e.floor_hw.min(clear_bld);
+                // a guessed width keeps a lane's width against fences and walls, not against a
+                // building; a street of no lanes keeps a footway's width (a building closer than that
+                // to its line is a conflict between the sources, logged)
+                let floor = if e.shared { e.floor_hw } else { e.floor_hw.min(clear_bld) };
+                if e.shared && clear_bld < e.floor_hw {
+                    w.ledger.conflicts.push(format!("street {} ({}) {side_name}: a building wall {:.1} m from the line of a street of no lanes (at least {:.1} m wide each side)", st.id, st.name, clear_bld, e.floor_hw));
+                    shared_tight += 1;
+                }
                 let cut = excess.min((e.hw[s] - floor).max(0.0));
                 e.hw[s] -= cut;
             }
@@ -152,7 +175,10 @@ pub fn run(w: &mut World) -> Result<()> {
         }
     }
     w.ledger.infer("street sides whose guessed cross-section was narrowed to the walls beside them", narrowed);
-    w.ledger.infer("street sides whose measured carriageway was cut back to a building wall", walled);
+    w.ledger.infer("street sides whose imagery-measured carriageway was cut back to a building wall", walled);
+    w.ledger.observe("street sides of a stated width bounded by a building wall inside it (a conflict)", stated_cut);
+    w.ledger.observe("street sides of a mapped kerb with a building wall inside it (kept, a conflict)", kerb_kept);
+    w.ledger.observe("sides of streets of no lanes with a building closer to the line than a footway's half width (a conflict)", shared_tight);
     let tc: Vec<P> = w.facts.get("turning_circle").iter().filter_map(|c| c.point()).collect();
     let mut at: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
     for (ei, e) in edges.iter().enumerate() {
@@ -183,8 +209,17 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         gx::clean(gx::union_all(&parts))
     };
-    let carriage = zone(&|e, s| e.hw[s]);
-    let kerbside = gx::union_all(&[carriage.clone(), zone(&|e, s| e.hw[s] + e.verge[s])]);
+    // (closed by a sliver's width: the union of near-parallel strip pieces can leave a zero-width
+    // crack into it at a vertex where the line barely turns)
+    let whole = gx::close(&zone(&|e, s| e.hw[s]), d.sliver);
+    // a street with no traffic lanes is walking surface over its whole width; where it meets a
+    // street with lanes, the carriageway runs through
+    let lanes_strip = gx::union_all(&edges.iter().filter(|e| !e.shared).map(|e| gx::strip(&e.pts, e.hw[0], e.hw[1])).collect::<Vec<_>>());
+    let shared_strip = gx::union_all(&edges.iter().filter(|e| e.shared).map(|e| gx::strip(&e.pts, e.hw[0], e.hw[1])).collect::<Vec<_>>());
+    // (the strips and the rounded zone differ by slivers along their shared edges: opened away)
+    let shared = gx::clean(gx::open(&gx::inter(&whole, &gx::minus(&shared_strip, &lanes_strip)), d.sliver));
+    let carriage = gx::clean(gx::minus(&whole, &shared));
+    let kerbside = gx::union_all(&[whole.clone(), zone(&|e, s| e.hw[s] + e.verge[s])]);
     let outer = gx::union_all(&[kerbside.clone(), zone(&|e, s| e.outer(s))]);
     w.map.meta.curb_height = d.curb_height;
     // a turning circle mapped where no street ends is reported, not drawn
@@ -192,6 +227,7 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("turning circles mapped off any carriageway", unplaced);
     w.net.edges = edges;
     w.net.carriage = carriage;
+    w.net.shared = shared;
     w.net.kerbside = kerbside;
     w.net.outer = outer;
     Ok(())
