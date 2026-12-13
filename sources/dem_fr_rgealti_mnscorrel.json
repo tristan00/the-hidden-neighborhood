@@ -7,12 +7,16 @@
   "A fallback for lidar_fr (same 'lidar' name): the build keeps the finest raster of a name, and on a tie the first by id, so lidar_fr (COPC point clouds, all bands) wins wherever its tiles exist; this raster is used where no COPC tile is published yet or the COPC fetch answers nothing. Raster DSMs give only dsm, dtm, height (no multi/first/density bands), so building heights and vegetation from lidar do not run on it; terrain does.",
   "Layers ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES (DTM 'issu du RGE ALTI', 1 m grid, complete and interpolated over metropolitan France: metadata https://cartes.gouv.fr/rechercher-une-donnee/dataset/IGNF_RGE-ALTI) and ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES.MNS (DSM, metadata id IGNF_MNS-CORREL: a surface model by correlation of aerial images, https://cartes.gouv.fr/rechercher-une-donnee/dataset/IGNF_MNS-CORREL). Asked at 1 m, RGE ALTI's grid, so where lidar_fr (0.5 m) answers, it is kept over this one.",
   "No data is -99999 (GeoTIFF nodata tag). An image-correlation DSM and a lidar/correlation DTM of different dates: height = dsm - dtm is coarse (trees and recent buildings may differ); used only as a last resort.",
-  "Provides \"dem\", not \"lidar\" (porting 2026-12-13): a surface and a ground model only, no point-cloud return bands (multi, density); terrain reads lidar/dtm first, then dem/dtm (defs/concepts/terrain.toml), and building_height reads dem/height after lidar/height (defs/concepts/building_height.toml). Priority 10: of the sources giving \"dem\" here, a survey of the place ranks above the global terrain_terrarium mosaic (priority 0, resampled from SRTM-class surveys), whatever their pixel sizes (sources/mod.rs). Renamed from lidar_fr_rgealti_mnscorrel."
+  "Provides \"dem\", not \"lidar\" (porting 2026-12-13): a surface and a ground model only, no point-cloud return bands (multi, density); terrain reads lidar/dtm first, then dem/dtm (defs/concepts/terrain.toml), and building_height reads dem/height after lidar/height (defs/concepts/building_height.toml). Priority 10: of the sources giving \"dem\" here, a survey of the place ranks above the global terrain_terrarium mosaic (priority 0, resampled from SRTM-class surveys), whatever their pixel sizes (sources/mod.rs). Renamed from lidar_fr_rgealti_mnscorrel.",
+  "unless lidar: terrain and building heights read the lidar point cloud first (lidar_fr, IGN LiDAR HD COPC); this model is fetched only where no lidar was given here (2026-12-13: it took 10-35 s at every French place where it went unused)"
  ],
  "role": "raster",
  "adapter": "wms",
  "priority": 10,
  "provides": "dem",
+ "unless": [
+  "lidar"
+ ],
  "coverage": [
   [
    41.3,

@@ -7,12 +7,16 @@
   "1 m grids, asked at 1.0 m. height = dsm - dtm (surface above ground). Pieces of 2000 px.",
   "Only where no point-cloud source covers NRW (the NRW 3D-Messdaten LAZ tiles need an adapter for tiles without a WFS index).",
   "Provides \"dem\" (not \"lidar\"): it has surface and ground models only, no return counts; NRW point clouds come from lidar_de_nw. Terrain reads dem/dtm after lidar/dtm.",
-  "Priority 10 (2026-12-13): of the sources giving \"dem\" here, a survey of the place ranks above the global terrain_terrarium mosaic (priority 0, resampled from SRTM-class surveys), whatever their pixel sizes (sources/mod.rs)."
+  "Priority 10 (2026-12-13): of the sources giving \"dem\" here, a survey of the place ranks above the global terrain_terrarium mosaic (priority 0, resampled from SRTM-class surveys), whatever their pixel sizes (sources/mod.rs).",
+  "unless lidar: terrain and building heights take the first raster present, lidar before dem (defs/concepts/terrain.toml, building_height.toml), so this is fetched only where no lidar was given here"
  ],
  "role": "raster",
  "adapter": "wms",
  "priority": 10,
  "provides": "dem",
+ "unless": [
+  "lidar"
+ ],
  "coverage": [
   [
    50.32,

@@ -132,17 +132,32 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     }
     // model sources read other sources' rasters, so they run after the others
     let (models, plain): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "model");
+    // a source that another's raster makes unneeded waits for the first round
+    let (later, plain): (Vec<Manifest>, Vec<Manifest>) = plain.into_iter().partition(|m| !m.unless.is_empty());
     let results: Mutex<Vec<(Manifest, Result<Got>, std::time::Duration)>> = Mutex::new(vec![]);
-    std::thread::scope(|sc| {
-        for m in &plain {
-            let results = &results;
-            sc.spawn(move || {
-                let t = Instant::now();
-                let r = fetch_one(m, proj, half, &[]);
-                results.lock().unwrap().push((m.clone(), r, t.elapsed()));
-            });
-        }
-    });
+    let run = |ms: &[Manifest]| {
+        std::thread::scope(|sc| {
+            for m in ms {
+                let results = &results;
+                sc.spawn(move || {
+                    let t = Instant::now();
+                    let r = fetch_one(m, proj, half, &[]);
+                    results.lock().unwrap().push((m.clone(), r, t.elapsed()));
+                });
+            }
+        })
+    };
+    run(&plain);
+    let given: std::collections::BTreeSet<String> = results.lock().unwrap().iter().filter_map(|(_, r, _)| match r {
+        Ok(Got::Raster(r, ..)) => Some(r.source.clone()),
+        _ => None,
+    }).collect();
+    let (skip, later): (Vec<Manifest>, Vec<Manifest>) = later.into_iter().partition(|m| m.unless.iter().any(|u| given.contains(u)));
+    for m in &skip {
+        let by: Vec<&String> = m.unless.iter().filter(|u| given.contains(*u)).collect();
+        ledger.source(&m.id, Status::Empty, 0, std::time::Duration::ZERO, format!("not fetched: {by:?} given here by other sources"));
+    }
+    run(&later);
     let mut f = Fetched { facts: vec![], evidence: vec![], rasters: vec![], attribution: vec![] };
     let mut failed: Vec<String> = vec![];
     // each raster's source priority, in the order of f.rasters

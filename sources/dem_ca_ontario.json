@@ -7,12 +7,16 @@
   "Asked through exportImage over a Web Mercator box as float TIFF at the cell size 0.5 m with noData=-9999 (read as no data), bilinear resampling; height = dsm - dtm (height above ground).",
   "Coverage: the provincial lidar programme areas (southern Ontario and parts of the north; service extent -94.7..-74.3 E, 41.6..50.4 N). Where a place has no lidar the pixels are no data and the source says nothing (max_nodata_share 0.5).",
   "Not in the catalogue; found on the same LIO server as ortho_ca_ontario. It replaces dem_ca_hrdem in Ontario (that WCS needs an adapter change, see REPORT.md).",
-  "Provides \"dem\", not \"lidar\" (porting 2026-12-13): a surface and a ground model only, no point-cloud return bands (multi, density); terrain reads lidar/dtm first, then dem/dtm (defs/concepts/terrain.toml), and building_height reads dem/height after lidar/height (defs/concepts/building_height.toml). Priority 10: of the sources giving \"dem\" here, a survey of the place ranks above the global terrain_terrarium mosaic (priority 0, resampled from SRTM-class surveys), whatever their pixel sizes (sources/mod.rs). Renamed from lidar_ca_ontario."
+  "Provides \"dem\", not \"lidar\" (porting 2026-12-13): a surface and a ground model only, no point-cloud return bands (multi, density); terrain reads lidar/dtm first, then dem/dtm (defs/concepts/terrain.toml), and building_height reads dem/height after lidar/height (defs/concepts/building_height.toml). Priority 10: of the sources giving \"dem\" here, a survey of the place ranks above the global terrain_terrarium mosaic (priority 0, resampled from SRTM-class surveys), whatever their pixel sizes (sources/mod.rs). Renamed from lidar_ca_ontario.",
+  "unless lidar: terrain and building heights take the first raster present, lidar before dem (defs/concepts/terrain.toml, building_height.toml), so this is fetched only where no lidar was given here"
  ],
  "role": "raster",
  "adapter": "wms",
  "priority": 10,
  "provides": "dem",
+ "unless": [
+  "lidar"
+ ],
  "coverage": [
   [
    41.6,

@@ -8,12 +8,16 @@
   "No data is -9999 (GeoTIFF nodata tag). The DTM is filled under buildings (no gaps in a 300 m box of central Gent), so height = dsm - dtm stands on roofs.",
   "The service now and then answers HTTP 400 (ArcGIS Server error page) and succeeds on retry (seen once in four requests, 2026-12-13).",
   "Raster bands dtm, dsm, height only; no multi-return or density bands.",
-  "Provides \"dem\", not \"lidar\" (porting 2026-12-13): a surface and a ground model only, no point-cloud return bands (multi, density); terrain reads lidar/dtm first, then dem/dtm (defs/concepts/terrain.toml), and building_height reads dem/height after lidar/height (defs/concepts/building_height.toml). Priority 10: of the sources giving \"dem\" here, a survey of the place ranks above the global terrain_terrarium mosaic (priority 0, resampled from SRTM-class surveys), whatever their pixel sizes (sources/mod.rs). Renamed from lidar_be_flanders_dhmv."
+  "Provides \"dem\", not \"lidar\" (porting 2026-12-13): a surface and a ground model only, no point-cloud return bands (multi, density); terrain reads lidar/dtm first, then dem/dtm (defs/concepts/terrain.toml), and building_height reads dem/height after lidar/height (defs/concepts/building_height.toml). Priority 10: of the sources giving \"dem\" here, a survey of the place ranks above the global terrain_terrarium mosaic (priority 0, resampled from SRTM-class surveys), whatever their pixel sizes (sources/mod.rs). Renamed from lidar_be_flanders_dhmv.",
+  "unless lidar: terrain and building heights take the first raster present, lidar before dem (defs/concepts/terrain.toml, building_height.toml), so this is fetched only where no lidar was given here"
  ],
  "role": "raster",
  "adapter": "wms",
  "priority": 10,
  "provides": "dem",
+ "unless": [
+  "lidar"
+ ],
  "coverage": [
   [
    50.68,

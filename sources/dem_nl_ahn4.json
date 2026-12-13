@@ -8,12 +8,16 @@
   "No data is 3.4028235e38 (float32 max, the GeoTIFF nodata tag), written 3.402823466385289e38 because the manifest reader parses 3.402823466385289e38 one unit off and then misses it. The DTM has no data under buildings and on water (not interpolated: 55% of a 200 m box in central Utrecht), so height = dsm - dtm exists only where ground was seen.",
   "Raster bands dtm, dsm, height only: a raster DSM gives no multi-return, first-return or density bands, so the lidar concepts that need them (building heights, vegetation) do not run from it; terrain does.",
   "Provides \"dem\", not \"lidar\" (porting 2026-12-13): a surface and a ground model only, no point-cloud return bands (multi, density); terrain reads lidar/dtm first, then dem/dtm (defs/concepts/terrain.toml), and building_height reads dem/height after lidar/height (defs/concepts/building_height.toml). Priority 10: of the sources giving \"dem\" here, a survey of the place ranks above the global terrain_terrarium mosaic (priority 0, resampled from SRTM-class surveys), whatever their pixel sizes (sources/mod.rs). Renamed from lidar_nl_ahn.",
-  "fill_nearest dtm, fill_max_m 150 (2026-12-13): the terrain model has no ground under buildings and water; those pixels take the nearest ground pixel within 150 m, as the lidar rasters fill dtm holes from the nearest ground cell (tools/ept_raster.py), so the terrain concept (which needs every node) and height = dsm - dtm under roofs work; 150 m is half the widest gaps met (Copenhagen inner harbour about 250 m, the largest halls under 300 m); the count filled is in the ledger note; a service edge inside the square stays empty."
+  "fill_nearest dtm, fill_max_m 150 (2026-12-13): the terrain model has no ground under buildings and water; those pixels take the nearest ground pixel within 150 m, as the lidar rasters fill dtm holes from the nearest ground cell (tools/ept_raster.py), so the terrain concept (which needs every node) and height = dsm - dtm under roofs work; 150 m is half the widest gaps met (Copenhagen inner harbour about 250 m, the largest halls under 300 m); the count filled is in the ledger note; a service edge inside the square stays empty.",
+  "unless lidar: terrain and building heights take the first raster present, lidar before dem (defs/concepts/terrain.toml, building_height.toml), so this is fetched only where no lidar was given here"
  ],
  "role": "raster",
  "adapter": "wms",
  "priority": 10,
  "provides": "dem",
+ "unless": [
+  "lidar"
+ ],
  "coverage": [
   [
    50.75,

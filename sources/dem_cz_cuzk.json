@@ -9,12 +9,16 @@
   "The lidar surface model DMP 1G (https://ags.cuzk.cz/arcgis2/rest/services/dmp1g/ImageServer, same ALS campaign 2009-2013 as DMR 5G, 2 m) is the alternative; DMP OK is used because it is newer and finer. No keyless point-cloud service: ČÚZK lidar points are ordered/downloaded per sheet (needs an adapter for LAZ per map sheet).",
   "Draft coverage, superseded (porting 2026-12-13: one box plus countries): Coverage: 70 boxes on a 0.05 deg grid kept only where no point lies within 0.012 deg (about 1 km) of another country's land (Eurostat GISCO countries 2020, 1:10M, https://gisco-services.ec.europa.eu/distribution/v2/countries/), so Czechia and its coastal sea are covered, because outside Czechia the ImageServers answer truncated TIFFs (Dresden, 2026-12-13), which would fail a build. Places within roughly 1-5 km of a land border get no raster from this source.",
   "Provides \"dem\", not \"lidar\" (porting 2026-12-13): a surface and a ground model only, no point-cloud return bands (multi, density); terrain reads lidar/dtm first, then dem/dtm (defs/concepts/terrain.toml), and building_height reads dem/height after lidar/height (defs/concepts/building_height.toml). Priority 10: of the sources giving \"dem\" here, a survey of the place ranks above the global terrain_terrarium mosaic (priority 0, resampled from SRTM-class surveys), whatever their pixel sizes (sources/mod.rs). Renamed from lidar_cz_cuzk.",
-  "Coverage (porting 2026-12-13): one box around the 70 0.05-degree cells the draft listed, plus \"countries\": the service answers fill, black or errors outside CZE, and the country outlines (defs/countries.toml) keep it to its own country up to the border."
+  "Coverage (porting 2026-12-13): one box around the 70 0.05-degree cells the draft listed, plus \"countries\": the service answers fill, black or errors outside CZE, and the country outlines (defs/countries.toml) keep it to its own country up to the border.",
+  "unless lidar: terrain and building heights take the first raster present, lidar before dem (defs/concepts/terrain.toml, building_height.toml), so this is fetched only where no lidar was given here"
  ],
  "role": "raster",
  "adapter": "wms",
  "priority": 10,
  "provides": "dem",
+ "unless": [
+  "lidar"
+ ],
  "coverage": [
   [
    48.6,

@@ -73,6 +73,10 @@ pub struct Manifest {
     /// of coverage even inside a box (national services answer fill or errors abroad)
     #[serde(default)]
     pub countries: Vec<String>,
+    /// rasters that make this source unneeded: it is fetched after the others, and only when none
+    /// of them gave a raster of these names here (a coarser model kept for where a survey is missing)
+    #[serde(default)]
+    pub unless: Vec<String>,
     /// for a raster: the name concepts know it by (several sources covering different countries
     /// provide the same raster); the id when absent
     #[serde(default)]

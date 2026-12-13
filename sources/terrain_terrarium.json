@@ -6,13 +6,17 @@
   "Keyless: https://registry.opendata.aws/terrain-tiles/ (bucket elevation-tiles-prod, s3.amazonaws.com).",
   "Terrarium encoding (https://github.com/tilezen/joerd/blob/master/docs/formats.md): height (m) = R*256 + G + B/256 - 32768; hence rgb_m [256, 1, 1/256] and offset_m -32768.",
   "Zoom 15 is the deepest the bucket serves (joerd docs: zooms 0-15), about 4.8 m/px at the equator. The data underneath is coarser where only SRTM (about 30 m) exists: the raster is smooth and is read bilinearly by the terrain concept.",
-  "Tiles are 256 px PNG. It provides the raster 'dem' (a coarse global bare-earth DEM), taken by terrain.toml after any finer source."
+  "Tiles are 256 px PNG. It provides the raster 'dem' (a coarse global bare-earth DEM), taken by terrain.toml after any finer source.",
+  "unless lidar: terrain and building heights take the first raster present, lidar before dem (defs/concepts/terrain.toml, building_height.toml), so this is fetched only where no lidar was given here"
  ],
  "role": "raster",
  "adapter": "terrarium",
  "priority": 0,
  "coverage": "global",
  "provides": "dem",
+ "unless": [
+  "lidar"
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
