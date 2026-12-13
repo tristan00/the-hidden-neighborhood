@@ -56,6 +56,23 @@
     "FENCE_MAT",
     "FENCEMAT",
     "FENCE_MATERIAL"
+   ],
+   "type_text": [
+    "DESCRIPTION",
+    "TYPE",
+    "FEAT_TYPE",
+    "FEATURE",
+    "FEATURETYPE",
+    "FEAT_DESC",
+    "FCODE",
+    "FCODE_DESC",
+    "SUBTYPE",
+    "LINETYPE",
+    "CLASS",
+    "FENCE_TYPE",
+    "FEATURE_TY",
+    "LAYER",
+    "NAME"
    ]
   },
   "field_share": 0.3,
@@ -115,8 +132,33 @@
     ]
    ]
   },
-  "set": {
-   "type": "fence"
+  "layer_values": {
+   "type": [
+    [
+     "retaining_wall",
+     [
+      "RETAIN"
+     ]
+    ],
+    [
+     "fence",
+     [
+      "FENCE"
+     ]
+    ],
+    [
+     "wall",
+     [
+      "WALL"
+     ]
+    ],
+    [
+     "hedge",
+     [
+      "HEDGE"
+     ]
+    ]
+   ]
   }
  }
 }

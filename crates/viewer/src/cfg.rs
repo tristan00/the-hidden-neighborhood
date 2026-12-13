@@ -204,7 +204,46 @@ pub struct Palm {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Barrier {
+    /// thickness (m) by kind of a barrier whose form is not drawn (unknown); others get default
     pub thickness: BTreeMap<String, f64>,
+    /// colour by material; default for an unknown material
+    pub material: BTreeMap<String, Rgb>,
+    /// the parts of each form (m); a form not listed is drawn as a bar of `thickness`
+    pub form: BTreeMap<String, BarrierForm>,
+}
+
+/// a barrier form's parts: a slab, posts, rails, bars or pickets, a mesh, a coping or a rounded top;
+/// what is zero is not drawn
+#[derive(Deserialize, Default, Clone)]
+#[serde(deny_unknown_fields, default)]
+pub struct BarrierForm {
+    /// a solid slab this thick from the foot to the top
+    pub slab: f64,
+    /// square posts this wide, this far apart (and at each end)
+    pub post: f64,
+    pub spacing: f64,
+    /// horizontal rails at these shares of the height, this tall and as thick as `rail_depth`
+    pub rails: Vec<f64>,
+    pub rail: f64,
+    pub rail_depth: f64,
+    /// vertical bars or pickets this wide, with this gap between them; pointed pickets rise
+    /// `point` over the top
+    pub bar: f64,
+    pub gap: f64,
+    pub point: f64,
+    /// how thick a bar or picket is across the line (0: as wide as `bar`, square)
+    pub bar_depth: f64,
+    /// a diamond wire mesh of this cell (drawn coarser than real fabric so it reads at a distance)
+    /// with wires this wide
+    pub mesh: f64,
+    pub wire: f64,
+    /// a coping on top of a slab: this much wider each side, this tall
+    pub coping: [f64; 2],
+    /// a rounded top: the corners cut this far (a hedge)
+    pub round: f64,
+    /// a cross-section profile across the line: (offset, share of the height) pairs, closed (a
+    /// jersey barrier)
+    pub profile: Vec<[f64; 2]>,
 }
 
 #[derive(Deserialize)]
@@ -242,8 +281,6 @@ pub struct Palette {
     pub background: Rgb,
     pub surface: BTreeMap<String, Rgb>,
     pub surface_order: Vec<String>,
-    pub barrier: BTreeMap<String, Rgb>,
-    pub barrier_default: Rgb,
     pub shrub: Rgb,
     pub tree: Rgb,
     pub marking: BTreeMap<String, Rgb>,
@@ -263,7 +300,7 @@ pub fn load(defs: &Path) -> Result<(Cfg, Palette)> {
         anyhow::ensure!(cfg.tree.palm.blade.len() >= 2, "defs/viewer.toml: [tree.palm] blade needs two points or more");
         anyhow::ensure!(name == "palm" || (f.outline.len() >= 2 && f.outline.windows(2).all(|w| w[1][0] > w[0][0])), "defs/viewer.toml: [tree.form.{name}] outline needs points of rising t");
     }
-    for (name, has) in [("building.wall", cfg.building.wall.contains_key("default")), ("building.roof", cfg.building.roof.contains_key("default")), ("barrier.thickness", cfg.barrier.thickness.contains_key("default")), ("prop", cfg.prop.contains_key("default"))] {
+    for (name, has) in [("building.wall", cfg.building.wall.contains_key("default")), ("building.roof", cfg.building.roof.contains_key("default")), ("barrier.thickness", cfg.barrier.thickness.contains_key("default")), ("barrier.material", cfg.barrier.material.contains_key("default")), ("prop", cfg.prop.contains_key("default"))] {
         anyhow::ensure!(has, "defs/viewer.toml: [{name}] needs a default entry");
     }
     anyhow::ensure!(cfg.building.roof_form.contains_key("default"), "defs/viewer.toml: [building.roof_form] needs a default entry");

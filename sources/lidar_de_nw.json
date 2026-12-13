@@ -5,7 +5,8 @@
  "notes": [
   "OpenGeodata.NRW publishes the state's points as 1 km tiles named 3dm_32_<east km>_<north km>_1_nw.laz in ETRS89 / UTM 32N (EPSG:25832), heights DHHN2016 (metres); the folder's own page (an XML listing of every file) tells which tiles exist.",
   "Classes (Geobasis NRW, 'Nutzerinformation 3D-Messdaten aus dem Laserscanning' 02/2020, table Klassifikation): 2 ground, 24 cellar (a stairwell or light well below ground), 17 bridge deck, 20 last return not ground (roofs, cars), 1 unclassified (intermediate returns, vegetation), 18 high points (noise: birds, fog, steam); 26 ground, 21 building and 9 water are synthetic, interpolated under bridges, dense woods and large buildings. Read as noise (not used): 18 and the synthetic 9, 21, 26: an interpolated point is not a return.",
-  "Raster parameters as sources/lidar_fr.json: 0.5 m cells; ground is class 2 as everywhere; the classes not used are the publisher's own (above)."
+  "Raster parameters as sources/lidar_fr.json: 0.5 m cells; ground is class 2 as everywhere; the classes not used are the publisher's own (above).",
+  "Barrier bands as sources/lidar_fr.json (ground count, vertical profile); NRW puts vegetation in class 1 with other intermediate returns (above), so no vegetation share: hedges come from imagery."
  ],
  "role": "raster",
  "adapter": "las_tiles",
@@ -58,6 +59,17 @@
    0.8,
    2.5
   ],
+  "vegetation": [],
+  "profile": [
+   0.25,
+   0.55,
+   0.85,
+   1.15,
+   1.45,
+   1.75,
+   2.05,
+   2.5
+  ],
   "script": "tools/ept_raster.py",
   "python": "python",
   "packages": [
@@ -91,7 +103,16 @@
    "count",
    "density",
    "low",
-   "mid"
+   "mid",
+   "ground",
+   "mid_veg",
+   "prof0",
+   "prof1",
+   "prof2",
+   "prof3",
+   "prof4",
+   "prof5",
+   "prof6"
   ]
  }
 }

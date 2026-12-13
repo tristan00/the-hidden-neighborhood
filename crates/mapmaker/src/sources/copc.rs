@@ -29,6 +29,11 @@ struct Params {
     above: f64,
     low_min: f64,
     mid: [f64; 2],
+    #[serde(default)]
+    profile: Vec<f64>,
+    /// classification codes of vegetation returns (ASPRS LAS 1.4: 3, 4, 5 low, medium, high vegetation)
+    #[serde(default)]
+    vegetation: Vec<u8>,
     script: String,
     python: String,
     packages: Vec<(String, String)>,
@@ -62,6 +67,8 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         above: p.above,
         low_min: p.low_min,
         mid: p.mid,
+        profile: &p.profile,
+        vegetation: &p.vegetation,
         script: &p.script,
         python: &p.python,
         packages: &p.packages,

@@ -169,6 +169,20 @@ pub struct Barrier {
     pub line: Vec<Pt>,
     pub height: f64,
     pub gates: Vec<Gate>,
+    /// how it is built (picket, panel, chain_link, railing, rail, wall, hedge, solid, open, ...)
+    pub form: String,
+    pub material: String,
+    /// a solid plinth under it
+    pub base: Option<BarrierBase>,
+    /// measured across the line (m)
+    pub thickness: Option<f64>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct BarrierBase {
+    pub height: f64,
+    pub material: String,
 }
 
 #[derive(Deserialize, Default)]

@@ -62,6 +62,10 @@ struct Params {
     exclude: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     set: BTreeMap<String, Value>,
+    /// claim attribute -> ordered [value, [words]]: a layer with no field for the attribute whose
+    /// name holds a word states that value for each of its records (a layer named "Fences")
+    #[serde(default)]
+    layer_values: BTreeMap<String, Vec<(String, Vec<String>)>>,
     /// plausible median size: area m² (polygon), length m (line), nearest-neighbour spacing m (point)
     size: [f64; 2],
     min_features: usize,
@@ -445,6 +449,12 @@ fn claims_of(m: &Manifest, p: &Params, l: &Layer, feats: &[(String, Value, Value
                 if words.is_empty() || words.iter().any(|w| s.split(|c: char| !c.is_alphanumeric()).any(|t| t.starts_with(&w.to_uppercase()))) {
                     continue 'f;
                 }
+            }
+        }
+        for (attr, map) in &p.layer_values {
+            let name = l.name.to_uppercase();
+            if let Some((ours, _)) = map.iter().find(|(_, ws)| !a.contains_key(attr) && ws.iter().any(|w| name.contains(&w.to_uppercase()))) {
+                a.insert(attr.clone(), Value::String(ours.clone()));
             }
         }
         for (attr, map) in &p.values {

@@ -9,9 +9,11 @@
 #        WKT's coordinates [w,s,e,n], "unit_m": metres in one of its horizontal units}
 # params: merc [w,s,e,n], wkt (the points' coordinate system, null for Web Mercator; heights are in
 #   its vertical unit, else its horizontal one), width, height, ground [classes], noise [classes], above (m), low_min (m), mid [lo, hi] (m),
+#   profile [edges] (m), vegetation [classes],
 #   fill_cells: a cell no return fell in takes the nearest cell's values within this many cells (dsm, multi, first, low),
-#   proj_dir (also in --box): a folder of PROJ grid files the transformation needs (null: none)
-# out: float32 bands in this order, each width*height, row 0 north:
+#   proj_dir (also in --box): a folder of PROJ grid files the transformation needs (null: none),
+#   bands: the names of the bands to write, in order
+# out: float32 bands named in `bands`, each width*height, row 0 north, of:
 #   dtm     mean ground elevation (holes filled from the nearest ground cell)
 #   dsm     highest return (holes from the dtm)
 #   height  dsm - dtm
@@ -21,6 +23,11 @@
 #   density all returns per cell
 #   low     lowest return above `low_min` over the ground (0 where none): under a crown, its base
 #   mid     returns between `mid` [lo, hi] metres over the ground (fences and walls, even under crowns)
+#   ground  ground-class returns (what a barrier lets through to the ground beneath it)
+#   mid_veg share of the `mid` returns classified as vegetation (`vegetation` [classes]); NaN over the
+#           whole raster when no return is (a survey that does not classify vegetation)
+#   prof0.. returns between successive `profile` edges (metres over the ground): a barrier's vertical
+#           profile (a solid plinth under sparse railing bars, a wall's top, a fence's boards)
 import sys, json, os, shutil, zipfile
 import numpy as np
 
@@ -176,6 +183,15 @@ low = np.where(np.isfinite(lo), lo, 0.0)
 mlo, mhi = p["mid"]
 km = (hz >= mlo) & (hz <= mhi)
 mid = np.bincount(idx[km], minlength=N).astype(np.float64)
+gnd = np.bincount(idx[g], minlength=N).astype(np.float64)
+veg = np.isin(c, np.array(p.get("vegetation") or [], dtype=c.dtype))
+if veg.any():
+    with np.errstate(invalid="ignore", divide="ignore"):
+        mid_veg = np.where(mid > 0, np.bincount(idx[km & veg], minlength=N) / mid, 0.0)
+else:
+    mid_veg = np.full(N, np.nan)
+edges = p.get("profile") or []
+prof = [np.bincount(idx[(hz >= a) & (hz < b)], minlength=N).astype(np.float64) for a, b in zip(edges[:-1], edges[1:])]
 
 # cells between scan lines got no return: they take the nearest cell with returns, within fill_cells
 empty = (dens == 0).reshape(H, W)
@@ -188,6 +204,8 @@ if empty.any() and not empty.all() and p["fill_cells"] > 0:
     for b in (multi, first, low):
         b[near] = b[src[near]]
 
-bands = [dtm.reshape(-1), dsm.reshape(-1), height.reshape(-1), multi, first, cnt, dens, low, mid]
-np.concatenate([b.astype(np.float32) for b in bands]).tofile(out)
+named = {"dtm": dtm.reshape(-1), "dsm": dsm.reshape(-1), "height": height.reshape(-1), "multi": multi, "first": first, "count": cnt, "density": dens, "low": low, "mid": mid, "ground": gnd, "mid_veg": mid_veg}
+named.update({"prof%d" % i: b for i, b in enumerate(prof)})
+# the bands the manifest names, in its order
+np.concatenate([named[b].astype(np.float32) for b in p["bands"]]).tofile(out)
 print(len(x))

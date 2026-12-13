@@ -509,3 +509,33 @@ Idea from ORIGIN `crates/mapgen/tests/no_geo_logic.rs` (forbidden tokens, `m.cou
 | G2 | `cargo test --release -p viewer --test no_geo_logic`: same scanner on crates/viewer/src with numbers on; allowlist: degrees, 8-bit 255, sRGB curve (IEC 61966-2-1), look-at guard 0.99, hydraulic width 4 x area / perimeter | done |
 | G3 | Fixes: tools/dev.py macro region from defs/sites.toml units (was two country lists in code); ledger example counts via `core::ledger::examples` + `defs/ledger.toml` (was `take(10)` in building, roof, building_part); crossing street-beside offset 1.5 -> `defs/concepts/marking.toml beside_offset` | done: clintonville ledger (inferred, observed, gaps, params) identical before/after, check unchanged (1 of 10 fails, as before) |
 | G4 | Left (allowlisted as NOT FIXED, tree.rs is edited elsewhere): tree.rs `ordered()` `* 1000.0` (use f64::total_cmp), tree.rs `take(12)` in a ledger gap (use ledger::examples). Outside concepts (not enforced): verify/heldout.rs `e < 1.5` storeys-within-one threshold, verify/photos.rs `fov >= 359.0` panorama test and `[255, 0, 255]` colour fallback, photos.rs `take(5)` stderr lines | todo |
+## F. Fences, walls and hedges as they are (remote_gap #14, #22; rerank G5-42, G5-30/FH-15, G5-41, R14, G9-04)
+
+Ported from ORIGIN `crates/client/src/fences.rs` (form builders: posts, rails, bars, pickets, chain sheet, plinth with coping, hedge, guard rail, jersey), `sim/src/map/fence.rs` (forms and materials), `area_describer/src/observations.rs` (fence_type to form), `build.rs` classify, `mapgen/src/import.rs` + `reconcile.rs` (barrier attributes per source), `lidar/features.rs` judge() (hedge = vegetation returns); V13 `area/src/lib.rs` Barrier with optional material/form and a base (plinth), `real.rs` lidar lot barriers (hedge by vegetation share, else unknown).
+
+| # | Task | Status |
+|---|---|---|
+| F1 | Barrier form (picket, panel, chain_link, railing, rail, wall, hedge, guard_rail, jersey; from the lidar only: open / solid / hedge) and material read from the source's own words (OSM barrier, fence_type, material, wall; city layers' type text and layer names), vocabulary in defs/concepts/barrier.toml with the OSM wiki and layer values cited; no default: an untyped line is kind `barrier`, form and material `unknown`, counted as gaps | done |
+| F2 | The lidar per barrier: height (tallest standing cell 0.5-3 m, so crowns and roofs do not count), thickness (run of standing cells across the line), see-through share (ground returns on the line against open ground beside it), classified-vegetation share of the mid band (new raster bands ground, mid_veg, prof0-6 in tools/ept_raster.py), plinth from the vertical return profile (dense low band with sparse returns above). Open >= 0.8, solid <= 0.35, between stays unknown | done: `cargo test forms_from_lidar` |
+| F3 | Imagery: a hedge where the survey has no vegetation class (Ohio 3DEP: classes 1, 2, 7 only) and the aerial cover along the line is vegetation >= 0.7 | done |
+| F4 | Fusion per attribute with the source of each recorded (`attr_src`): stated before measured before inferred; lidar/imagery foliage on a stated non-hedge is a ledger conflict; heights from the place's tagged median or the def's default are counted as inferred (they were silent before) | done |
+| F5 | Viewer draws each form (crates/viewer/src/mesh/fence.rs; dimensions in defs/viewer.toml [barrier.form.*] with standards cited), colour by material (unknown is neutral grey), railings on a plinth, gate spans | done |
+| F6 | Colour tags (barrier colour) | todo |
+| F7 | Attribute transfer from a covering line when fusion drops a part match (ORIGIN reconcile.rs) | todo |
+| F8 | Most lidar-only lines stay form unknown (see-through between 0.35 and 0.8): needs a better see-through measure (per-return, not per-cell) | todo |
+| F9 | Plinth candidates in surveys without a vegetation class may be shrubs under a fence (Oakley 3) | todo: check against photos |
+| F10 | Photo check (defs/photos.toml [scene.barrier]) maps by kind; kind `barrier` (untyped, unknown form) is ignored there; hedges by form are mapped as kind hedge | todo: map by form |
+| F11 | The barrier bands for the `las_tiles` manifests too (after the rebase onto the national-lidar adapter): the same script and band list; vegetation classes as each publisher documents them (swissSURFACE3D 3; EA and Scotland ASPRS 3-5; AHN and NRW have no vegetation class, so hedges there come from imagery) | done in the manifests; not built on a place there |
+
+After the rebase onto main (265f1b7), rebuilt from the same cache: Clintonville 196 barriers: unknown 107, hedge 44, solid 26, open 16, chain_link 2, wall 1; Montpellier 136: unknown 53, wall 42, hedge 15, solid 12, open 9, railing 4, open on a plinth 1. The totals and the canopy hedges (Clintonville 26 -> 4) changed with main itself (main alone: 196 and 136 barriers, 4 canopy hedges); the forms of the lines both have are as in the table above. `mapmaker check` identical to main alone on both.
+
+Numbers (before = this branch's baseline commit 3b531ed, after = this section's commits; same cache):
+
+| Place | Barriers | Before (material as drawn) | After by form |
+|---|---|---|---|
+| Clintonville | 214 | wood 185, hedge 26, chain_link 2, brick 1 | unknown 108 (1647 m), hedge 61, solid 25, open 17, chain_link 2 (574 m), wall 1 |
+| Oakley | 545 | wood 534, hedge 10, stone 1 | unknown 424 (8463 m), open 58, solid 36, hedge 23, open on a plinth 3, wall 1 |
+| Saint-Denis | 206 | railing 204 (the place's mode), stone 1, wall 1 | hedge 84, unknown 77, solid 27, open 11, railing 3, wall 2, open on a plinth 2 |
+| Montpellier | 134 | railing 89, brick 37 (default), stone 5, bars 2, metal 1 | unknown 51, wall 42, hedge 15, solid 12, open 9, railing 4, open on a plinth 1 |
+
+Ledger: new gaps (barrier kind / form / material unknown) Oakley 111 / 424 / 522 of 545, Montpellier 60 / 51 / 116 of 134; heights inferred (place median or default) Oakley 238, Montpellier 31; conflicts Oakley 524 -> 532 (8 city-layer fences under foliage), Montpellier 1988 -> 1990; gates on barriers Saint-Denis 49 -> 40, Montpellier 52 -> 50 (lidar lines that are hedges are not gated), Clintonville and Oakley unchanged. `mapmaker check`: identical on all four places. Holdouts: identical (Oakley city fences found 0.25 -> 0.25). `cargo test --release -p mapmaker`: 14 passed.
