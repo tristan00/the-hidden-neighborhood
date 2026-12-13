@@ -369,7 +369,7 @@ fn fetch_box(p: &Params, url0: &str, cache: &std::path::Path) -> Result<(Vec<Nod
                 bail!("service answered a web page: {}", net::excerpt(&b));
             }
             // a service error is not cached
-            features(&xml::parse(&b).with_context(|| format!("answer to {url}: {}", net::excerpt(&b)))?, &mut vec![])?;
+            features(&xml::parse(&b).with_context(|| format!("answer to {url}: {}", net::excerpt(&b)))?, &mut vec![]).with_context(|| url.clone())?;
             Ok(b)
         })?;
         hit &= h;
@@ -417,8 +417,11 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         .iter()
         .zip(&native)
         .map(|(&(s, w, n, e), &(x0, y0, x1, y1))| {
-            let url = p.url.replace("{minx}", &x0.to_string()).replace("{miny}", &y0.to_string()).replace("{maxx}", &x1.to_string()).replace("{maxy}", &y1.to_string());
-            url.replace("{s}", &s.to_string()).replace("{w}", &w.to_string()).replace("{n}", &n.to_string()).replace("{e}", &e.to_string()).replace("{count}", &p.page.to_string())
+            // seven decimals: a centimetre in degrees, less in metres (Agenzia delle Entrate answers
+            // 'Richiesta non valida' to the 17 digits of a full float)
+            let f = |v: f64| format!("{v:.7}");
+            let url = p.url.replace("{minx}", &f(x0)).replace("{miny}", &f(y0)).replace("{maxx}", &f(x1)).replace("{maxy}", &f(y1));
+            url.replace("{s}", &f(s)).replace("{w}", &f(w)).replace("{n}", &f(n)).replace("{e}", &f(e)).replace("{count}", &p.page.to_string())
         })
         .collect();
     // the boxes in parallel, as many at once as one host is asked (defs net.toml per_host, or the

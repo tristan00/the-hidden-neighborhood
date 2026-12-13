@@ -1,0 +1,43 @@
+{
+ "id": "buildings_de_mv_alkis",
+ "name": "Mecklenburg-Vorpommern ALKIS vereinfacht GebaeudeBauwerk (WFS, GML)",
+ "license": "Datenlizenz Deutschland Namensnennung 2.0 (LAiV M-V); fees 'Es gelten keine Bedingungen'",
+ "notes": [
+  "WFS https://www.geodaten-mv.de/dienste/alkis_wfs_einfach: WFS 1.1/2.0 (CountDefault 30000), CRS 25833 (default) and 5650 only.",
+  "ALKIS vereinfacht (AdV simplified schema, the same as sources/buildings_de_rp_alkis.json: GebaeudeBauwerk fields gebnutzbez record class, funktion text, gfkzshh object type and function code, anzahlgs storeys, name, lagebeztxt address, rellage relative position; Flurstueck fields idflurst, flstkennz, flaeche, lagebeztxt). GML 3.2 only (no JSON output), coordinates easting first in the state's UTM zone; GetCapabilities and a GetFeature read 2026-12-13. The capabilities say ImplementsResultPaging FALSE but COUNT/STARTINDEX pages correctly (tried with COUNT=3), so pages of 1000 are read.",
+  "Buildings: the rules of sources/buildings_de_rp_alkis.json (same schema and code list)."
+ ],
+ "role": "facts",
+ "adapter": "gml_wfs",
+ "priority": 55,
+ "coverage": [
+  [
+   53.1,
+   10.59,
+   54.69,
+   14.42
+  ]
+ ],
+ "countries": [
+  "DEU"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "crs": 25833,
+  "axis": "xy",
+  "page": 1000,
+  "max_pages": 20,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  },
+  "url": "https://www.geodaten-mv.de/dienste/alkis_wfs_einfach?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&SRSNAME=urn:ogc:def:crs:EPSG::25833&BBOX={minx},{miny},{maxx},{maxy},urn:ogc:def:crs:EPSG::25833&COUNT={count}&STARTINDEX={start}&TYPENAMES=ave:GebaeudeBauwerk"
+ },
+ "rules_from": "buildings_de_rp_alkis"
+}
