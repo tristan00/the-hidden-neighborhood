@@ -1,0 +1,90 @@
+{
+ "id": "lidar_gb_en",
+ "name": "England lidar: Environment Agency National LIDAR Programme point clouds (LAZ zipped per 5 km OS tile)",
+ "license": "Open Government Licence v3 (Environment Agency)",
+ "notes": [
+  "The programme's catalogue (ArcGIS FeatureServer National_LIDAR_Programme_Catalogues layer 0) has one footprint per 5 km OS tile and survey: tilename, the LAZ file name pnt_fn, the survey year and the flight dates sd_flown/ed_flown (epoch ms). The tile's zip is served at .../national_lidar_programme_point_cloud/<year>/1/<tilename>; the survey flown last is read.",
+  "A 5 km tile's zip is streamed without a size (TQ1585, 2021: 165 MB); a place fetches one to four.",
+  "Points in British National Grid (EPSG:27700), heights ODN (metres). Without Ordnance Survey's OSTN15 grid PROJ falls back to a Helmert shift 2 m off (EPSG op 'OSGB36 to WGS 84 (6)', accuracy 2 m); the grid (PROJ CDN, open licence) makes it exact to 0.1 m.",
+  "Tile names use the OS national grid letters: 500 km and 100 km squares lettered A-Z without I, row by row from the north-west, the first 500 km square's north-west corner at (-1000 km, 2000 km) (Ordnance Survey, 'A guide to coordinate systems in Great Britain', the national grid).",
+  "Raster parameters as sources/lidar_fr.json: 0.5 m cells; ground and noise are ASPRS LAS 1.4 classes (2 ground; 7 low noise, 18 high noise), which the publisher's classification follows (see below)."
+ ],
+ "role": "raster",
+ "adapter": "las_tiles",
+ "priority": 0,
+ "coverage": [
+  [
+   49.9,
+   -6.0,
+   55.9,
+   2.0
+  ]
+ ],
+ "provides": "lidar",
+ "tile_zoom": 0,
+ "params": {
+  "tiles": {
+   "kind": "features",
+   "url": "https://environment.data.gov.uk/KB6uNVj5ZcJr7jUP/ArcGIS/rest/services/National_LIDAR_Programme_Catalogues/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=tilename,pnt_fn,year,sd_flown,ed_flown&returnGeometry=true&f=geojson",
+   "max_pages": 1,
+   "key": "{tilename}",
+   "edition": "{ed_flown}",
+   "href": "https://environment.data.gov.uk/tiles/collections/survey/national_lidar_programme_point_cloud/{year|year}/1/{tilename}",
+   "member": "{pnt_fn}"
+  },
+  "crs": "EPSG:27700",
+  "grids": [
+   "https://cdn.proj.org/uk_os_OSTN15_NTv2_OSGBtoETRS.tif"
+  ],
+  "cell": 0.5,
+  "fill": 1.0,
+  "ground": [
+   2
+  ],
+  "noise": [
+   7,
+   18
+  ],
+  "above": 2.0,
+  "low_min": 0.5,
+  "mid": [
+   0.8,
+   2.5
+  ],
+  "script": "tools/ept_raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "laspy",
+    "laspy"
+   ],
+   [
+    "lazrs",
+    "lazrs"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ],
+   [
+    "scipy",
+    "scipy"
+   ],
+   [
+    "pyproj",
+    "pyproj"
+   ]
+  ],
+  "bands": [
+   "dtm",
+   "dsm",
+   "height",
+   "multi",
+   "first",
+   "count",
+   "density",
+   "low",
+   "mid"
+  ]
+ }
+}

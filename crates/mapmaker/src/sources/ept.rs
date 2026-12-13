@@ -263,11 +263,13 @@ pub(super) struct Grid<'a> {
     pub python: &'a str,
     pub packages: &'a [(String, String)],
     pub bands: &'a [String],
+    /// a folder of PROJ grid files the points' transformation needs (None: none)
+    pub proj_dir: Option<String>,
 }
 
 impl Params {
     fn grid(&self) -> Grid<'_> {
-        Grid { cell: self.cell, fill: self.fill, ground: &self.ground, noise: &self.noise, above: self.above, low_min: self.low_min, mid: self.mid, script: &self.script, python: &self.python, packages: &self.packages, bands: &self.bands }
+        Grid { cell: self.cell, fill: self.fill, ground: &self.ground, noise: &self.noise, above: self.above, low_min: self.low_min, mid: self.mid, script: &self.script, python: &self.python, packages: &self.packages, bands: &self.bands, proj_dir: None }
     }
 }
 
@@ -281,7 +283,7 @@ pub(super) fn rasterize(m: &Manifest, g: &Grid, proj: &Proj, (s, w, n, e): (f64,
     let cm = g.cell / proj.lat0.to_radians().cos();
     let (rw, rh) = (((me - mw) / cm).ceil() as usize, ((mn - ms) / cm).ceil() as usize);
     let merc_box = [mw, ms, mw + rw as f64 * cm, ms + rh as f64 * cm];
-    let params = serde_json::json!({"merc": merc_box, "wkt": wkt, "width": rw, "height": rh, "ground": g.ground, "noise": g.noise, "above": g.above, "low_min": g.low_min, "mid": g.mid, "fill_cells": (g.fill / g.cell).round() as i64});
+    let params = serde_json::json!({"merc": merc_box, "wkt": wkt, "width": rw, "height": rh, "ground": g.ground, "noise": g.noise, "above": g.above, "low_min": g.low_min, "mid": g.mid, "fill_cells": (g.fill / g.cell).round() as i64, "proj_dir": g.proj_dir});
     // the script's own text is part of the key: a changed script makes a new raster
     let script_text = std::fs::read(crate::core::defs::root().join(g.script)).with_context(|| format!("reading {}", g.script))?;
     let h = net::hash8(&format!("{} {} {}", serde_json::to_string(&params)?, lines.join(","), net::hash_bytes(&script_text)));
@@ -314,7 +316,11 @@ pub(super) fn rasterize(m: &Manifest, g: &Grid, proj: &Proj, (s, w, n, e): (f64,
 
 /// the lon/lat box (s, w, n, e) in a coordinate system's own coordinates, through the runner script
 pub(super) fn box_in(g: &Grid, crs: &str, ll: (f64, f64, f64, f64), cache: &std::path::Path) -> Result<[f64; 4]> {
-    let arg = serde_json::json!({"wkt": crs, "lonlat": [ll.1, ll.0, ll.3, ll.2]}).to_string();
+    let mut arg = serde_json::json!({"wkt": crs, "lonlat": [ll.1, ll.0, ll.3, ll.2]});
+    if let Some(d) = &g.proj_dir {
+        arg["proj_dir"] = d.clone().into();
+    }
+    let arg = arg.to_string();
     let (j, _) = net::cached_json(&cache.join(format!("box_{}.json", net::hash8(&arg))), || {
         super::model::ensure(g.python, g.packages)?;
         let script = crate::core::defs::root().join(g.script);

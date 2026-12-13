@@ -10,6 +10,7 @@ mod xyz;
 pub mod geocode;
 pub mod geojsonl;
 pub mod image;
+pub mod las_tiles;
 pub mod model;
 pub mod mvt;
 pub mod osm;
@@ -58,6 +59,7 @@ fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]) -> Result
         "model" => model::fetch(m, proj, half, rasters),
         "ept" => ept::fetch(m, proj, half),
         "copc_index" => copc::fetch(m, proj, half),
+        "las_tiles" => las_tiles::fetch(m, proj, half),
         "features" => features::fetch(m, proj, half),
         "xyz" => xyz::fetch(m, proj, half),
         "wms" => wms::fetch(m, proj, half),
