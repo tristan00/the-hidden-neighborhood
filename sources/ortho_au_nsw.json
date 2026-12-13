@@ -1,0 +1,39 @@
+{
+ "id": "ortho_au_nsw",
+ "name": "NSW Spatial Services imagery (New South Wales), tile cache",
+ "license": "CC BY 4.0 (© Department of Customer Service NSW)",
+ "notes": [
+  "Service public/NSW_Imagery MapServer (maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery/MapServer?f=json): a fused tile cache in Web Mercator (wkid 102100/3857, standard ArcGIS Online origin and levels 0-23), so its tiles are read as XYZ under .../tile/{z}/{y}/{x}.",
+  "Its description: from scales larger than 1:150,000 higher resolution imagery overlays lower resolution and the most recent overlays older; urban capture is 7-10 cm (catalogue: 7 cm urban, 2021-2022; metadata http://sdi.nsw.gov.au/catalog/search/resource/details.page?uuid=%7BA9550CB1-5908-4A47-936F-64AE50405DF7%7D).",
+  "Zoom 20 = 0.149 m/px at the equator, about 0.12-0.13 m over NSW (cos 28-37 S): the finest level at or under the 0.15 m the concepts ask for; levels 21-23 exist but are finer than asked.",
+  "Coverage box = the service's full extent clipped to NSW [-37.6, 140.9, -28.1, 153.7] (catalogue)."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   -37.6,
+   140.9,
+   -28.1,
+   153.7
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 20,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 600
+ },
+ "radius_m": 260.0
+}

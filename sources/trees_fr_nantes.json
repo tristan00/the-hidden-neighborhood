@@ -1,0 +1,46 @@
+{
+ "id": "trees_fr_nantes",
+ "name": "Patrimoine arboré de Nantes Métropole et de la Ville de Nantes",
+ "license": "Licence Ouverte (Etalab), Nantes Métropole",
+ "notes": [
+  "Opendatasoft Explore API v2.1 exports/geojson with where=in_bbox(geo_point_2d, s, w, n, e): one GeoJSON FeatureCollection (lon,lat) of every record in the tile, unpaged, keyless (checked 2026-12-13).",
+  "Dataset 244400404_patrimoine-arbore-nantes-metropole on data.nantesmetropole.fr (~125 000 trees). lib_genre = genus -> species (lib_espece is only the epithet); diametre_estime_couronne = estimated crown diameter (m) -> crown; lib_hauteur_totale is a class ('0-5 m', '6-10 m', ... '31-40 m'): not mapped (no measured value); diametre = trunk diameter (cm), not mapped. statut 'Planté' only ('A qualifier' records are unconfirmed)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   47.08,
+   -1.83,
+   47.33,
+   -1.38
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.nantesmetropole.fr/api/explore/v2.1/catalog/datasets/244400404_patrimoine-arbore-nantes-metropole/exports/geojson?where=in_bbox(geo_point_2d,{s},{w},{n},{e})",
+  "page": 0,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "statut": "Planté"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "group": "tree",
+   "attrs": {
+    "species": "lib_genre",
+    "crown": "diametre_estime_couronne",
+    "register_id": "id_emplacement"
+   }
+  }
+ ]
+}

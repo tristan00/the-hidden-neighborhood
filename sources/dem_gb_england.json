@@ -1,0 +1,49 @@
+{
+ "id": "dem_gb_england",
+ "name": "Environment Agency LIDAR Composite DSM (first return) and DTM, 1 m (England)",
+ "license": "Open Government Licence v3 (Environment Agency)",
+ "notes": [
+  "Two WCS 2.0.1 coverages of the Defra Data Services Platform (announcement https://environment.data.gov.uk/support/announcements/275811447/275811543: Esri image services withdrawn, replaced by WCS/WMS; WCS returns GeoTIFF with NoData -3.4028235e+38): DSM df4e3ec3-..._Lidar_Composite_Elevation_FZ_DSM_1m (first-return surface) at /spatialdata/lidar-composite-digital-surface-model-first-return-dsm-1m/wcs, DTM 13787b9a-..._Lidar_Composite_Elevation_DTM_1m at /spatialdata/lidar-composite-digital-terrain-model-dtm-1m/wcs. Capabilities list EPSG:3857 among supported CRSs, so the box is asked in 3857 (subsettingCrs/outputCrs) with scaleSize on the grid axes i, j (DescribeCoverage axisLabels E N, grid i j).",
+  "LIDAR Composite 2022: the EA's national 1 m mosaic of its lidar surveys, elevations in metres above Ordnance Datum Newlyn; England only (data.gov.uk 'LIDAR Composite DSM 2022 1m').",
+  "nodata is the float32 value -3.4028235e+38 written exactly as that f32 widened to f64 (-3.402823466385289e38), since the adapter compares within 1e-6.",
+  "height = dsm - dtm. Elevation only (no point classes): provides lidar only where no point-cloud source covers England (EA National LIDAR Programme point clouds need an adapter, see REPORT.md).",
+  "Probe status: the WCS answered GetCapabilities/DescribeCoverage but every GetCoverage from this machine on 2026-12-13 answered HTTP 429 'You are making too many requests' (see REPORT.md).",
+  "Provides \"dem\", not \"lidar\" (porting 2026-12-13): a surface and a ground model only, no point-cloud return bands (multi, density); terrain reads lidar/dtm first, then dem/dtm (defs/concepts/terrain.toml), and building_height reads dem/height after lidar/height (defs/concepts/building_height.toml). Priority 10: of the sources giving \"dem\" here, a survey of the place ranks above the global terrain_terrarium mosaic (priority 0, resampled from SRTM-class surveys), whatever their pixel sizes (sources/mod.rs)."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 10,
+ "provides": "dem",
+ "coverage": [
+  [
+   49.85,
+   -6.45,
+   55.85,
+   1.8
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "urls": [
+   "https://environment.data.gov.uk/spatialdata/lidar-composite-digital-surface-model-first-return-dsm-1m/wcs?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&coverageId=df4e3ec3-315e-48aa-aaaf-b5ae74d7b2bb__Lidar_Composite_Elevation_FZ_DSM_1m&subset=E({minx},{maxx})&subset=N({miny},{maxy})&subsettingCrs=http://www.opengis.net/def/crs/EPSG/0/3857&outputCrs=http://www.opengis.net/def/crs/EPSG/0/3857&scaleSize=i({width}),j({height})&format=image/tiff",
+   "https://environment.data.gov.uk/spatialdata/lidar-composite-digital-terrain-model-dtm-1m/wcs?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&coverageId=13787b9a-26a4-4775-8523-806d13af58fc__Lidar_Composite_Elevation_DTM_1m&subset=E({minx},{maxx})&subset=N({miny},{maxy})&subsettingCrs=http://www.opengis.net/def/crs/EPSG/0/3857&outputCrs=http://www.opengis.net/def/crs/EPSG/0/3857&scaleSize=i({width}),j({height})&format=image/tiff"
+  ],
+  "format": "tiff",
+  "bands": [
+   "dsm",
+   "dtm"
+  ],
+  "difference": [
+   "height",
+   "dsm",
+   "dtm"
+  ],
+  "pixel_m": 1.0,
+  "max_px": 1000,
+  "nodata": -3.402823466385289e38,
+  "max_nodata_share": 0.5
+ }
+}

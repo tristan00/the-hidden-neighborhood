@@ -1,0 +1,77 @@
+{
+ "id": "ground_be_wallonia_picc",
+ "name": "PICC occupation du sol, surfaces (Wallonia): woods, cemeteries, sports grounds, parks",
+ "license": "CC BY 4.0 (SPW, PICC - Projet Informatique de Cartographie Continue)",
+ "notes": [
+  "PICC vDIFF, ArcGIS MapServer https://geoservices.wallonie.be/arcgis/rest/services/TOPOGRAPHIE/PICC_VDIFF/MapServer, layer 17 (Occupation du sol - Surface), read by query with f=geojson, inSR/outSR 4326 (lon,lat), paged by resultOffset (supportsPagination true, maxRecordCount 2000). The catalogue said the PICC vectors were display-only; the layers have the Query capability and answer keyless (2026-12-13). PICC: 1:1000 reference scale, x/y/z accuracy under 25 cm, updated weekly, licence CC BY 4.0 (catalogue https://geoportail.wallonie.be/catalogue/b795de68-726c-4bdf-a62a-a42686aa5b6f.html).",
+  "Code meanings: NATUR_CODE with its own label NATUR_DESC in every record (distinct values listed by the service, returnDistinctValues), and the PICC definitions document https://geoportail.wallonie.be/files/PDF/PICC/D%c3%a9finitions_PICC.pdf.",
+  "NATUR_CODE values: FOE Forêt and BOS Bosquet (a copse) -> wood; CIM Cimetière -> landuse cemetery; TSE Terrain de sport -> landuse use pitch; PRE Parc récréatif -> landuse use park; CAM Camping -> landuse use camp_site; PAC Parc à conteneurs (recycling centre) -> landuse use recycling. Leaf type is not stated."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   49.49,
+   2.84,
+   50.82,
+   6.41
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geoservices.wallonie.be/arcgis/rest/services/TOPOGRAPHIE/PICC_VDIFF/MapServer/17/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "NATUR_CODE": "FOE|BOS"
+   },
+   "kind": "wood",
+   "geom": "area",
+   "group": "cover"
+  },
+  {
+   "match": {
+    "NATUR_CODE": "CIM|TSE|PRE|CAM|PAC"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "attrs": {
+    "use": "NATUR_CODE"
+   },
+   "codes": {
+    "use": [
+     [
+      "CIM",
+      "cemetery"
+     ],
+     [
+      "TSE",
+      "pitch"
+     ],
+     [
+      "PRE",
+      "park"
+     ],
+     [
+      "CAM",
+      "camp_site"
+     ],
+     [
+      "PAC",
+      "recycling"
+     ]
+    ]
+   }
+  }
+ ],
+ "tile_zoom": 16
+}

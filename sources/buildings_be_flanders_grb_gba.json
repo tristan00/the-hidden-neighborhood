@@ -1,0 +1,47 @@
+{
+ "id": "buildings_be_flanders_grb_gba",
+ "name": "GRB Gebouwaanhorigheid (Flanders): canopies attached to buildings",
+ "license": "Modellicentie Gratis Hergebruik / CC0-compatible open data (Digitaal Vlaanderen, Basiskaart Vlaanderen GRB)",
+ "notes": [
+  "WFS https://geo.api.vlaanderen.be/GRB/wfs, typeName GRB:GBA (Gebouwaanhorigheid, building appurtenances). GeoJSON lon,lat order with srsName EPSG:4326 (checked 2026-12-13).",
+  "LBLTYPE domain (Objectenhandboek GRB, https://www.vlaanderen.be/digitaal-vlaanderen/onze-diensten-en-platformen/basiskaart-vlaanderen-grb/objectenhandboek-basiskaart-vlaanderen-grb/gebouwaanhorigheid-gba): 1 verdieping (an overhanging upper storey), 2 afdak (canopy / lean-to roof), 3 loopbrug (footbridge), 4 trap (stairs), 5 zichtbare onderkeldering (visible basement), 6 ingezonken garagetoegang (sunken garage access), 7 uitbreiding (historical only), 11 verheven garagetoegang (raised garage access).",
+  "Only afdak is taken, as a building with type roof (OSM building=roof: a roof on posts, which the record states). The other appurtenances are not standalone buildings and have no claim kind here."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   50.68,
+   2.54,
+   51.51,
+   5.92
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geo.api.vlaanderen.be/GRB/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=GRB:GBA&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "LBLTYPE": "afdak"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "OIDN"
+   },
+   "set": {
+    "type": "roof"
+   }
+  }
+ ]
+}

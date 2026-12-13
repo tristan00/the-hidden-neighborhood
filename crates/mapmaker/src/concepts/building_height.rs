@@ -1,9 +1,12 @@
-//! Building heights measured in a height raster (lidar): the top of a footprint is a high quantile
-//! of the heights inside it, pulled in from the walls and with crown cells left out (a branch over a
-//! roof is not the roof). A measured top replaces a stated or guessed one; a stated one that differs
-//! by more than `conflict_m` is logged. The roof concept then takes its own height off the top.
+//! Building heights measured in a height raster: the top of a footprint is a high quantile of the
+//! heights inside it, pulled in from the walls and, where the raster has a vegetation band (lidar),
+//! with crown cells left out (a branch over a roof is not the roof). The raster is the first of an
+//! ordered list the place has (lidar, then a published surface-minus-terrain model); the ledger
+//! names it. A measured top replaces a stated or guessed one; a stated one that differs by more than
+//! `conflict_m` is logged. The roof concept then takes its own height off the top.
 
 use crate::core::gx::P;
+use crate::core::raster::Raster;
 use crate::core::world::World;
 use anyhow::Result;
 use serde::Deserialize;
@@ -11,12 +14,22 @@ use serde_json::json;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Def {
+pub struct From {
     pub raster: String,
-    pub height_band: String,
-    /// share of returns from multi-return pulses: crowns have many, a roof few
-    pub veg_band: String,
-    veg_min: f64,
+    /// height above ground
+    pub band: String,
+    /// share of returns from multi-return pulses: crowns have many, a roof few (lidar only)
+    #[serde(default)]
+    pub veg_band: Option<String>,
+    #[serde(default)]
+    pub veg_min: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Def {
+    /// height rasters, first present used
+    pub from: Vec<From>,
     /// samples this far (m) inside the walls
     inset: f64,
     sample: f64,
@@ -31,22 +44,62 @@ pub struct Def {
     pub conflict_m: f64,
 }
 
+/// the height raster measured in, with its bands
+pub struct Height {
+    pub r: Raster,
+    /// height band
+    pub hb: usize,
+    /// vegetation band and the share marking crowns (lidar only)
+    pub vb: Option<(usize, f64)>,
+    /// the raster's name
+    pub name: String,
+    /// raster.band, and whether crowns are left out, for the ledger
+    pub src: String,
+}
+
+/// the first raster of the definition's list that the place has with the bands named; Err says
+/// why there is none (none of them here, or each one present lacks a band)
+pub fn height_raster(w: &World, d: &Def) -> std::result::Result<Height, String> {
+    let mut lacking = vec![];
+    for f in &d.from {
+        let Some(r) = w.raster(&f.raster) else { continue };
+        let vb = match &f.veg_band {
+            Some(v) => match r.band(v) {
+                Some(b) => Some((b, f.veg_min)),
+                None => {
+                    lacking.push(format!("{} has no {v} band", f.raster));
+                    continue;
+                }
+            },
+            None => None,
+        };
+        let Some(hb) = r.band(&f.band) else {
+            lacking.push(format!("{} has no {} band", f.raster, f.band));
+            continue;
+        };
+        let src = format!("{}.{}{}", f.raster, f.band, if vb.is_some() { "" } else { " (no vegetation band: crowns over roofs count as roof)" });
+        return Ok(Height { r: r.clone(), hb, vb, name: f.raster.clone(), src });
+    }
+    let names: Vec<&str> = d.from.iter().map(|f| f.raster.as_str()).collect();
+    Err(if lacking.is_empty() { format!("none of the rasters {names:?} here") } else { lacking.join("; ") })
+}
+
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("building_height")?;
-    let Some(r) = w.raster(&d.raster).cloned() else {
-        w.ledger.gap("building heights from lidar", format!("no {} raster here", d.raster));
-        return Ok(());
+    let h = match height_raster(w, &d) {
+        Ok(h) => h,
+        Err(why) => {
+            w.ledger.gap("building heights measured", why);
+            return Ok(());
+        }
     };
-    let (Some(hb), Some(vb)) = (r.band(&d.height_band), r.band(&d.veg_band)) else {
-        w.ledger.gap("building heights from lidar", format!("{} has no {} and {} bands", d.raster, d.height_band, d.veg_band));
-        return Ok(());
-    };
+    w.ledger.param("building_height.raster", json!(h.src), true, 1);
     let (mut measured, mut conflicts) = (0, 0);
     for b in w.bld.iter_mut() {
-        let Some(top) = top_in(&r, hb, vb, &b.poly, &d) else { continue };
+        let Some(top) = top_in(&h, &b.poly, &d) else { continue };
         if let Some(stated) = b.claim.f("height") {
             if (stated - top).abs() > d.conflict_m {
-                w.ledger.conflicts.push(format!("building {}: height {:.1} m stated, {:.1} m measured in the lidar (measured kept)", b.claim.key(), stated, top));
+                w.ledger.conflicts.push(format!("building {}: height {:.1} m stated, {:.1} m measured in {} (measured kept)", b.claim.key(), stated, top, h.name));
                 conflicts += 1;
             }
         }
@@ -56,14 +109,14 @@ pub fn run(w: &mut World) -> Result<()> {
         b.b.inferred.retain(|x| x != "height");
         measured += 1;
     }
-    w.ledger.observe("building heights measured in the lidar", measured);
-    w.ledger.observe("stated building heights the lidar disagrees with", conflicts);
+    w.ledger.observe(&format!("building heights measured in {}", h.src), measured);
+    w.ledger.observe(&format!("stated building heights {} disagrees with", h.name), conflicts);
     Ok(())
 }
 
-/// the top of an outline in the height raster (bands `hb` height, `vb` multi-return share): a high
-/// quantile of the roof samples inside it, crown cells left out; none when too few samples stand
-pub fn top_in(r: &crate::core::raster::Raster, hb: usize, vb: usize, poly: &geo::MultiPolygon, d: &Def) -> Option<f64> {
+/// the top of an outline in the height raster: a high quantile of the roof samples inside it, crown
+/// cells left out where the raster tells them; none when too few samples stand
+pub fn top_in(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<f64> {
     let inner = geo::Buffer::buffer(poly, -d.inset);
     let bb = geo::BoundingRect::bounding_rect(&inner)?;
     let mut hs: Vec<f64> = vec![];
@@ -73,9 +126,10 @@ pub fn top_in(r: &crate::core::raster::Raster, hb: usize, vb: usize, poly: &geo:
         while x < bb.max().x {
             let p = P { x, y };
             if geo::Contains::contains(&inner, &geo::Point(p)) {
-                if let (Some(h), Some(v)) = (r.at(hb, p), r.at(vb, p)) {
-                    if (v as f64) < d.veg_min {
-                        hs.push(h as f64);
+                if let Some(z) = h.r.at(h.hb, p).filter(|z| z.is_finite()) {
+                    let crown = h.vb.map(|(vb, min)| h.r.at(vb, p).is_none_or(|v| v as f64 >= min));
+                    if crown != Some(true) {
+                        hs.push(z as f64);
                     }
                 }
             }
@@ -83,7 +137,7 @@ pub fn top_in(r: &crate::core::raster::Raster, hb: usize, vb: usize, poly: &geo:
         }
         y += d.sample;
     }
-    if hs.len() < d.min_samples || (hs.iter().filter(|h| **h >= d.min_height).count() as f64) < d.standing_share * hs.len() as f64 {
+    if hs.len() < d.min_samples || (hs.iter().filter(|z| **z >= d.min_height).count() as f64) < d.standing_share * hs.len() as f64 {
         return None;
     }
     hs.sort_by(|a, b| a.total_cmp(b));

@@ -1,0 +1,44 @@
+{
+ "id": "parcels_ca_toronto",
+ "name": "City of Toronto property boundaries",
+ "license": "Open Government Licence - Toronto",
+ "notes": [
+  "Layer cot_geospatial27 MapServer/36 'Property Boundary' (gis.toronto.ca/arcgis/rest/services/cot_geospatial27/MapServer/36?f=json): City of Toronto property (parcel) fabric, maxRecordCount 2000, pagination supported, GeoJSON output.",
+  "FEATURE_TYPE values (group-by count on the layer, 2026-12-13): COMMON 491780 (ordinary parcels), CONDO 3782 (condominium plan parcels), RESERVE 3001 (0.3 m reserves and road reserve strips, not lots: dropped). PARCELID = parcel id. STATEDAREA is text with its unit (e.g. '2441.23 sq.m'), so it is not read as a number. The layer states no land use.",
+  "Coverage: City of Toronto, catalogue box [43.58,-79.64,43.86,-79.11]."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   43.58,
+   -79.64,
+   43.86,
+   -79.11
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gis.toronto.ca/arcgis/rest/services/cot_geospatial27/MapServer/36/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "FEATURE_TYPE": "COMMON|CONDO"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "PARCELID"
+   }
+  }
+ ]
+}

@@ -1,0 +1,32 @@
+{
+ "id": "buildings_au_melbourne_evidence",
+ "name": "City of Melbourne building footprints 2020, around the place, for measured values",
+ "license": "CC BY 4.0 (City of Melbourne)",
+ "notes": [
+  "The same records as buildings_au_melbourne over a wider box (1 km), read only to measure typical values (heights, roof shapes) for buildings no source describes."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   -37.851,
+   144.896,
+   -37.775,
+   144.991
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/2020-building-footprints/exports/geojson?where=in_bbox(geo_shape,{s},{w},{n},{e})&order_by=structure_id,tier&limit={count}&offset={start}",
+  "page": 1000,
+  "max_pages": 40,
+  "axis": "lonlat"
+ },
+ "radius_m": 1000.0,
+ "rules_from": "buildings_au_melbourne"
+}

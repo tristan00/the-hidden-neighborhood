@@ -1,0 +1,100 @@
+{
+ "id": "parcels_au_nsw",
+ "name": "NSW Land Parcel and Property Theme, Lot layer (New South Wales DCDB)",
+ "license": "CC BY 4.0 (© Spatial Services, NSW Department of Customer Service)",
+ "notes": [
+  "Layer NSW_Land_Parcel_Property_Theme FeatureServer/8 'Lot' (portal.spatial.nsw.gov.au/server/rest/services/NSW_Land_Parcel_Property_Theme/FeatureServer/8?f=json): the NSW Digital Cadastral Database lots; maxRecordCount 2000, pagination supported, GeoJSON output.",
+  "classsubtype is the layer's subtype field (layer JSON 'subtypes'): 1 StandardLot, 2 StandardPartLot, 3 Strata (the footprint of a strata plan: units stacked in one building), 4 Stratum (a volumetric lot above or below others). Kept as parcel_class; stacked strata/stratum lots are folded into the larger parcel by the lot concept (stacked_share).",
+  "lotidstring = lot/section/plan identifier (e.g. 1//DP123456) -> parcel_id; planlotarea = area stated on the plan, in planlotareaunits (only 'Meters' read as m2: a rule per unit so another unit is not mistaken for m2). The cadastre states no land use.",
+  "Coverage: NSW [-37.6, 140.9, -28.1, 153.7] (catalogue)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   -37.6,
+   140.9,
+   -28.1,
+   153.7
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Land_Parcel_Property_Theme/FeatureServer/8/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "planlotareaunits": "Meters"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "lotidstring",
+    "parcel_class": "classsubtype",
+    "recorded_area": "planlotarea"
+   },
+   "codes": {
+    "parcel_class": [
+     [
+      "1",
+      "standard_lot"
+     ],
+     [
+      "2",
+      "standard_part_lot"
+     ],
+     [
+      "3",
+      "strata"
+     ],
+     [
+      "4",
+      "stratum"
+     ]
+    ]
+   },
+   "group": "parcel"
+  },
+  {
+   "match": {
+    "objectid": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "lotidstring",
+    "parcel_class": "classsubtype"
+   },
+   "codes": {
+    "parcel_class": [
+     [
+      "1",
+      "standard_lot"
+     ],
+     [
+      "2",
+      "standard_part_lot"
+     ],
+     [
+      "3",
+      "strata"
+     ],
+     [
+      "4",
+      "stratum"
+     ]
+    ]
+   },
+   "group": "parcel"
+  }
+ ]
+}

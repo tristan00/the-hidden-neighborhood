@@ -1,0 +1,49 @@
+{
+ "id": "bus_stops_gb_cornwall",
+ "name": "Cornwall Council bus stops (CCmap layer 20)",
+ "license": "Cornwall Council public map service (map.cornwall.gov.uk); stop records are NaPTAN data (Open Government Licence v3)",
+ "notes": [
+  "Layer 20 'Bus stops' of https://map.cornwall.gov.uk/arcgis/rest/services/CCmap/MapServer (keyless, geoJSON query format), pinned in V13 models/assets.json (catalogue Appendix E v13_bus_stop_bus_stops_199). Fields: Commonname (stop name), Status, BusStopType.",
+  "BusStopType holds NaPTAN BusStopType codes (NaPTAN schema guide, DfT): MKD marked (a fixed stop with a pole or shelter), CUS custom (unmarked, a recognised spot without a sign), HAR hail-and-ride (a stretch of road, no fixed stop), FLX flexible zone. Only MKD and CUS are fixed points; HAR/FLX are not mapped. Status 'active' only.",
+  "Records with no BusStopType (22 of 168 around Truro) are left out: without the type a hail-and-ride section cannot be told from a fixed stop.",
+  "Coverage: Cornwall and the Isles of Scilly (layer extent)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   49.89,
+   -6.44,
+   50.93,
+   -4.15
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://map.cornwall.gov.uk/arcgis/rest/services/CCmap/MapServer/20/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "Status": "active",
+    "BusStopType": "MKD|CUS"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "name": "Commonname"
+   },
+   "set": {
+    "type": "bus_stop"
+   }
+  }
+ ]
+}

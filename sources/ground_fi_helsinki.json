@@ -1,0 +1,476 @@
+{
+ "id": "ground_fi_helsinki",
+ "name": "City of Helsinki street and park surface areas (YLRE register)",
+ "license": "CC BY 4.0 (City of Helsinki, Helsinki Region Infoshare)",
+ "notes": [
+  "Layer avoindata:YLRE_Katu_ja_viherosat_kaikki_alue of https://kartta.hel.fi/ws/geoserver/avoindata/wfs: area parts of the street and green-area maintenance register (dataset page https://hri.fi/data/en/dataset/yleisten-alueiden-rekisteri). alatyyppi = part type, materiaali = surface material, osan_id = part id; values read from the layer (central Helsinki sample, 22254 parts).",
+  "alatyyppi -> kind: Ajorata, Ajorata muu, Ajorata (Silta) = carriageway (also on bridges) -> road_area type carriageway; Koroke = traffic island -> road_area traffic_island; Pysäköintialue = parking area -> parking; Jalankulkualue (pedestrian area), Erotettu jalkakäytävä (separated sidewalk), Yhdistetty jk ja pp (combined foot and cycle way), Puistokäytävät (park paths) -> paved_area class footway; Aukiot (squares) -> paved_area pedestrian; Erotettu pyörätie, Pyöräilyalue/kaista (cycle track or lane area) -> paved_area cycleway. Lawns, plantings, stairs, kerbs, retaining walls and other parts are not mapped here.",
+  "materiaali -> OSM surface: Asfalttibetoni (incl. coloured, painted) asphalt; Noppakivi (small granite setts), Graniittikivi granite setts -> sett; Nupukivi (rough-hewn cobbles), Mukulakivi (round cobbles), Kenttäkivi (field stone) -> unhewn_cobblestone; Luonnonkivi natural stone -> stone; Betonikivi/Betonilaatta (concrete pavers and slabs), Graniittilaatta, Luonnonkivilaatta, Liuskekivi (stone slabs) -> paving_stones; Nurmikivi grass pavers -> grass_paver; Betoni - valettu cast concrete -> concrete; Kivituhka stone dust -> fine_gravel; Sora, Sepeli gravel; Hiekka sand; Puu wood; Kumi rubber; Teräsritilä steel grating -> metal_grid; Ei tiedossa (unknown) and 'see the notes field' state nothing; plant names and others stay unread.",
+  "Coverage: City of Helsinki."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   60.0,
+   24.76,
+   60.33,
+   25.29
+  ]
+ ],
+ "countries": [
+  "FIN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://kartta.hel.fi/ws/geoserver/avoindata/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=avoindata:YLRE_Katu_ja_viherosat_kaikki_alue&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "alatyyppi": "Ajorata|Ajorata, muu|Ajorata (Silta)"
+   },
+   "kind": "road_area",
+   "geom": "area",
+   "set": {
+    "type": "carriageway"
+   },
+   "attrs": {
+    "surface": "materiaali",
+    "register_id": "osan_id"
+   },
+   "codes": {
+    "surface": [
+     [
+      "Asfalttibetoni*",
+      "asphalt"
+     ],
+     [
+      "Noppakivi|Graniittikivi*",
+      "sett"
+     ],
+     [
+      "Nupukivi|Mukulakivi|Kenttäkivi",
+      "unhewn_cobblestone"
+     ],
+     [
+      "Luonnonkivi",
+      "stone"
+     ],
+     [
+      "Betonikivi|Betonilaatta|Graniittilaatta|Luonnonkivilaatta|Liuskekivi",
+      "paving_stones"
+     ],
+     [
+      "Nurmikivi",
+      "grass_paver"
+     ],
+     [
+      "Betoni - valettu",
+      "concrete"
+     ],
+     [
+      "Kivituhka",
+      "fine_gravel"
+     ],
+     [
+      "Sora|Sepeli",
+      "gravel"
+     ],
+     [
+      "Hiekka",
+      "sand"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Kumi*",
+      "rubber"
+     ],
+     [
+      "Teräsritilä",
+      "metal_grid"
+     ],
+     [
+      "Ei tiedossa|Katso lisätieto kenttä",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Koroke"
+   },
+   "kind": "road_area",
+   "geom": "area",
+   "set": {
+    "type": "traffic_island"
+   },
+   "attrs": {
+    "surface": "materiaali",
+    "register_id": "osan_id"
+   },
+   "codes": {
+    "surface": [
+     [
+      "Asfalttibetoni*",
+      "asphalt"
+     ],
+     [
+      "Noppakivi|Graniittikivi*",
+      "sett"
+     ],
+     [
+      "Nupukivi|Mukulakivi|Kenttäkivi",
+      "unhewn_cobblestone"
+     ],
+     [
+      "Luonnonkivi",
+      "stone"
+     ],
+     [
+      "Betonikivi|Betonilaatta|Graniittilaatta|Luonnonkivilaatta|Liuskekivi",
+      "paving_stones"
+     ],
+     [
+      "Nurmikivi",
+      "grass_paver"
+     ],
+     [
+      "Betoni - valettu",
+      "concrete"
+     ],
+     [
+      "Kivituhka",
+      "fine_gravel"
+     ],
+     [
+      "Sora|Sepeli",
+      "gravel"
+     ],
+     [
+      "Hiekka",
+      "sand"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Kumi*",
+      "rubber"
+     ],
+     [
+      "Teräsritilä",
+      "metal_grid"
+     ],
+     [
+      "Ei tiedossa|Katso lisätieto kenttä",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Pysäköintialue"
+   },
+   "kind": "parking",
+   "geom": "area",
+   "attrs": {
+    "surface": "materiaali",
+    "register_id": "osan_id"
+   },
+   "codes": {
+    "surface": [
+     [
+      "Asfalttibetoni*",
+      "asphalt"
+     ],
+     [
+      "Noppakivi|Graniittikivi*",
+      "sett"
+     ],
+     [
+      "Nupukivi|Mukulakivi|Kenttäkivi",
+      "unhewn_cobblestone"
+     ],
+     [
+      "Luonnonkivi",
+      "stone"
+     ],
+     [
+      "Betonikivi|Betonilaatta|Graniittilaatta|Luonnonkivilaatta|Liuskekivi",
+      "paving_stones"
+     ],
+     [
+      "Nurmikivi",
+      "grass_paver"
+     ],
+     [
+      "Betoni - valettu",
+      "concrete"
+     ],
+     [
+      "Kivituhka",
+      "fine_gravel"
+     ],
+     [
+      "Sora|Sepeli",
+      "gravel"
+     ],
+     [
+      "Hiekka",
+      "sand"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Kumi*",
+      "rubber"
+     ],
+     [
+      "Teräsritilä",
+      "metal_grid"
+     ],
+     [
+      "Ei tiedossa|Katso lisätieto kenttä",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Jalankulkualue|Jalankulkualue (Silta)|Erotettu jalkakäytävä|Erotettu jalkakäytävä (Silta)|Yhdistetty jk ja pp|Puistokäytävät"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "set": {
+    "class": "footway"
+   },
+   "attrs": {
+    "surface": "materiaali",
+    "register_id": "osan_id"
+   },
+   "codes": {
+    "surface": [
+     [
+      "Asfalttibetoni*",
+      "asphalt"
+     ],
+     [
+      "Noppakivi|Graniittikivi*",
+      "sett"
+     ],
+     [
+      "Nupukivi|Mukulakivi|Kenttäkivi",
+      "unhewn_cobblestone"
+     ],
+     [
+      "Luonnonkivi",
+      "stone"
+     ],
+     [
+      "Betonikivi|Betonilaatta|Graniittilaatta|Luonnonkivilaatta|Liuskekivi",
+      "paving_stones"
+     ],
+     [
+      "Nurmikivi",
+      "grass_paver"
+     ],
+     [
+      "Betoni - valettu",
+      "concrete"
+     ],
+     [
+      "Kivituhka",
+      "fine_gravel"
+     ],
+     [
+      "Sora|Sepeli",
+      "gravel"
+     ],
+     [
+      "Hiekka",
+      "sand"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Kumi*",
+      "rubber"
+     ],
+     [
+      "Teräsritilä",
+      "metal_grid"
+     ],
+     [
+      "Ei tiedossa|Katso lisätieto kenttä",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Aukiot"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "set": {
+    "class": "pedestrian"
+   },
+   "attrs": {
+    "surface": "materiaali",
+    "register_id": "osan_id"
+   },
+   "codes": {
+    "surface": [
+     [
+      "Asfalttibetoni*",
+      "asphalt"
+     ],
+     [
+      "Noppakivi|Graniittikivi*",
+      "sett"
+     ],
+     [
+      "Nupukivi|Mukulakivi|Kenttäkivi",
+      "unhewn_cobblestone"
+     ],
+     [
+      "Luonnonkivi",
+      "stone"
+     ],
+     [
+      "Betonikivi|Betonilaatta|Graniittilaatta|Luonnonkivilaatta|Liuskekivi",
+      "paving_stones"
+     ],
+     [
+      "Nurmikivi",
+      "grass_paver"
+     ],
+     [
+      "Betoni - valettu",
+      "concrete"
+     ],
+     [
+      "Kivituhka",
+      "fine_gravel"
+     ],
+     [
+      "Sora|Sepeli",
+      "gravel"
+     ],
+     [
+      "Hiekka",
+      "sand"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Kumi*",
+      "rubber"
+     ],
+     [
+      "Teräsritilä",
+      "metal_grid"
+     ],
+     [
+      "Ei tiedossa|Katso lisätieto kenttä",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Erotettu pyörätie|Erotettu pyörätie (Silta)|Pyöräilyalue/kaista"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "set": {
+    "class": "cycleway"
+   },
+   "attrs": {
+    "surface": "materiaali",
+    "register_id": "osan_id"
+   },
+   "codes": {
+    "surface": [
+     [
+      "Asfalttibetoni*",
+      "asphalt"
+     ],
+     [
+      "Noppakivi|Graniittikivi*",
+      "sett"
+     ],
+     [
+      "Nupukivi|Mukulakivi|Kenttäkivi",
+      "unhewn_cobblestone"
+     ],
+     [
+      "Luonnonkivi",
+      "stone"
+     ],
+     [
+      "Betonikivi|Betonilaatta|Graniittilaatta|Luonnonkivilaatta|Liuskekivi",
+      "paving_stones"
+     ],
+     [
+      "Nurmikivi",
+      "grass_paver"
+     ],
+     [
+      "Betoni - valettu",
+      "concrete"
+     ],
+     [
+      "Kivituhka",
+      "fine_gravel"
+     ],
+     [
+      "Sora|Sepeli",
+      "gravel"
+     ],
+     [
+      "Hiekka",
+      "sand"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Kumi*",
+      "rubber"
+     ],
+     [
+      "Teräsritilä",
+      "metal_grid"
+     ],
+     [
+      "Ei tiedossa|Katso lisätieto kenttä",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

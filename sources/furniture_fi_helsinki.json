@@ -1,0 +1,269 @@
+{
+ "id": "furniture_fi_helsinki",
+ "name": "City of Helsinki street and park furniture register (YLRE)",
+ "license": "CC BY 4.0 (City of Helsinki, Helsinki Region Infoshare)",
+ "notes": [
+  "Layer avoindata:YLRE_Katu_ja_viherosat_eiliikenne_piste of https://kartta.hel.fi/ws/geoserver/avoindata/wfs: point parts of the city's street and green-area maintenance register (YLRE, Helsinki/YLRE). Dataset page: 'Helsingin katu- ja viherosat' / 'Yleisten alueiden rekisteri' https://hri.fi/data/en/dataset/yleisten-alueiden-rekisteri. paatyyppi/alatyyppi = main/sub type, materiaali = model or material, osan_id = part id.",
+  "alatyyppi (Finnish, values read from the layer): Valaisimet = luminaires -> street_lamp; materiaali gives the mount: Valaisinpylväs (lamp post), Valaisintolppa (low post), (Valaisin,) yhteiskäyttöpylväs (shared pole) -> support pole, Valaisin, riippuva (suspended over the street) -> suspended, seinäkiinnitys -> wall_mounted, maahan upotettu -> ground; Ei tiedossa (unknown) states nothing.",
+  "Kaivot = wells: Siilikaivo (grated street gully) and Kitakaivo (kerb-mouth gully) -> storm_inlet; other wells (track drains, pumping, unknown) -> manhole. Jakokaappi = distribution cabinet -> street_cabinet. Kulkuesteet (pollarit, puomit) = access barriers: the HKI B1-B6 bollard models, Metallipollari, Kivipollari, Satamapollari, Puutolppa (wooden post) -> bollard; Puomi and HKI - B8 ajoestepuomi (boom) -> gate lift_gate; boulders, 'Muu este' and unknown are not mapped.",
+  "Jäteastiat = waste containers: the roska-astia (litter bin) models -> waste_basket (collection containers, ash bins, deep collection tanks not mapped). Pysäkkikatos = bus stop with shelter, Pysäkki ilman katosta = bus stop without shelter -> bus_stop with shelter yes/no. Kiintopenkki (fixed bench), Irtopenkki (loose bench), Yhdenistuttava penkki (single seat) -> bench. Pysäköintilippuautomaatti = parking ticket machine -> vending_machine. Lipputanko = flagpole. Vesipiste = water point -> drinking_water. Pöytä, Pöytä-penkki yhdistelmä -> picnic_table.",
+  "Trees in this layer (Lehtipuu, Havupuu) are left to trees_fi_helsinki, the tree register. Coverage: City of Helsinki."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   60.0,
+   24.76,
+   60.33,
+   25.29
+  ]
+ ],
+ "countries": [
+  "FIN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://kartta.hel.fi/ws/geoserver/avoindata/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=avoindata:YLRE_Katu_ja_viherosat_eiliikenne_piste&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "alatyyppi": "Valaisimet"
+   },
+   "kind": "street_lamp",
+   "geom": "point",
+   "group": "asset",
+   "attrs": {
+    "register_id": "osan_id",
+    "support": "materiaali"
+   },
+   "codes": {
+    "support": [
+     [
+      "Valaisinpylväs",
+      "pole"
+     ],
+     [
+      "Valaisintolppa",
+      "pole"
+     ],
+     [
+      "Valaisin, yhteiskäyttöpylväs",
+      "pole"
+     ],
+     [
+      "Yhteiskäyttöpylväs",
+      "pole"
+     ],
+     [
+      "Valaisin, riippuva",
+      "suspended"
+     ],
+     [
+      "Valaisin, seinäkiinnitys",
+      "wall_mounted"
+     ],
+     [
+      "Valaisin, maahan upotettu",
+      "ground"
+     ],
+     [
+      "Ei tiedossa|Muu valaisin",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Kaivot",
+    "materiaali": "Siilikaivo*|Kitakaivo"
+   },
+   "kind": "storm_inlet",
+   "geom": "point",
+   "group": "asset",
+   "attrs": {
+    "register_id": "osan_id"
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Kaivot"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "group": "asset",
+   "set": {
+    "type": "manhole"
+   },
+   "attrs": {
+    "register_id": "osan_id"
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Jakokaappi"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "group": "asset",
+   "set": {
+    "type": "street_cabinet"
+   },
+   "attrs": {
+    "register_id": "osan_id"
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Kulkuesteet (pollarit, puomit)",
+    "materiaali": "HKI - B1*|HKI - B2*|HKI - B3*|HKI - B4*|HKI - B5*|HKI - B6*|Metallipollari|Kivipollari|Satamapollari|Puutolppa"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "group": "asset",
+   "set": {
+    "type": "bollard"
+   },
+   "attrs": {
+    "register_id": "osan_id"
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Kulkuesteet (pollarit, puomit)",
+    "materiaali": "Puomi|HKI - B8*"
+   },
+   "kind": "gate",
+   "geom": "point",
+   "group": "asset",
+   "set": {
+    "type": "lift_gate"
+   },
+   "attrs": {
+    "register_id": "osan_id"
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Jäteastiat",
+    "materiaali": "HKR - roska-astia*|HKI - H1*|Roska-astia*|HKR - city roska-astia*|HKI - H5*"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "group": "asset",
+   "set": {
+    "type": "waste_basket"
+   },
+   "attrs": {
+    "register_id": "osan_id"
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Pysäkkikatos"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "group": "asset",
+   "set": {
+    "type": "bus_stop",
+    "shelter": "yes"
+   },
+   "attrs": {
+    "register_id": "osan_id"
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Pysäkki ilman katosta"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "group": "asset",
+   "set": {
+    "type": "bus_stop",
+    "shelter": "no"
+   },
+   "attrs": {
+    "register_id": "osan_id"
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Kiintopenkki|Irtopenkki|Yhdenistuttava penkki"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "group": "asset",
+   "set": {
+    "type": "bench"
+   },
+   "attrs": {
+    "register_id": "osan_id"
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Pysäköintilippuautomaatti"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "group": "asset",
+   "set": {
+    "type": "vending_machine"
+   },
+   "attrs": {
+    "register_id": "osan_id"
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Lipputanko"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "group": "asset",
+   "set": {
+    "type": "flagpole"
+   },
+   "attrs": {
+    "register_id": "osan_id"
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Vesipiste"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "group": "asset",
+   "set": {
+    "type": "drinking_water"
+   },
+   "attrs": {
+    "register_id": "osan_id"
+   }
+  },
+  {
+   "match": {
+    "alatyyppi": "Pöytä|Pöytä-penkki yhdistelmä"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "group": "asset",
+   "set": {
+    "type": "picnic_table"
+   },
+   "attrs": {
+    "register_id": "osan_id"
+   }
+  }
+ ]
+}

@@ -1,0 +1,71 @@
+{
+ "id": "street_lights_fr_bordeaux",
+ "name": "Eclairage public: points lumineux 2019, Bordeaux (city)",
+ "license": "Licence Ouverte (Bordeaux Métropole)",
+ "notes": [
+  "Opendatasoft Explore API v2.1 exports/geojson with where=in_bbox(<geo field>, s, w, n, e): one GeoJSON FeatureCollection in lon,lat of every record in the tile, unpaged (page 0: one request per tile). Records carry no feature id, so a point exactly on a tile edge may come twice.",
+  "Dataset bor_ptlum 'Eclairage public : Points lumineux en 2019 de Bordeaux' (https://opendata.bordeaux-metropole.fr/explore/dataset/bor_ptlum/, ~30 000 points, city of Bordeaux only, as of 2019). Code lists from the field descriptions: domaine EP Eclairage Public, EPM + mises en lumière, EPR privé, EPT temporaire, ILL illumination, MU mobilier urbain, Spo sports, Mar marches.",
+  "Only domaine EP/EPM/EPT (public street lighting) and categories that are street lamps are taken: MAT mât and PBO poteau bois -> support pole; CSL console (wall bracket) -> wall_mounted; SUS suspendu, CAT caténaire, FIL filin -> suspended; POR portique -> gantry; BOR borne (lit bollard) -> ground. ASP projecteur, ASR réglette, SOL (in-ground), SFA sous face, BAN banc, ABR abri bus, BB, ENS, GDL, INC inconnu are not street lamps here and are skipped.",
+  "The geo field of this dataset is 'geometrie' (not geo_point_2d)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   44.81,
+   -0.64,
+   44.92,
+   -0.53
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/bor_ptlum/exports/geojson?where=in_bbox(geometrie,{s},{w},{n},{e})",
+  "page": 0,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "domaine": "EP|EPM|EPT",
+    "categorie": "MAT|PBO|CSL|SUS|CAT|FIL|POR|BOR"
+   },
+   "kind": "street_lamp",
+   "geom": "point",
+   "attrs": {
+    "support": "categorie",
+    "register_id": "code_pl"
+   },
+   "codes": {
+    "support": [
+     [
+      "MAT|PBO",
+      "pole"
+     ],
+     [
+      "CSL",
+      "wall_mounted"
+     ],
+     [
+      "SUS|CAT|FIL",
+      "suspended"
+     ],
+     [
+      "POR",
+      "gantry"
+     ],
+     [
+      "BOR",
+      "ground"
+     ]
+    ]
+   }
+  }
+ ]
+}

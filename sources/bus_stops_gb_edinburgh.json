@@ -1,0 +1,45 @@
+{
+ "id": "bus_stops_gb_edinburgh",
+ "name": "Transport for Edinburgh bus stops (open data 2021)",
+ "license": "Transport for Edinburgh open data (published on ArcGIS Online by the City of Edinburgh Council; terms as stated by the publisher)",
+ "notes": [
+  "Layer 0 of https://services-eu1.arcgis.com/wdkaMMi37JKIwKkl/arcgis/rest/services/EdinburghBusStops_View/FeatureServer (layer name Bus_Stops_TfE_OpenData_290721: the Transport for Edinburgh stop list of 29 July 2021), pinned in V13 models/assets.json (catalogue Appendix E v13_bus_stop_bus_stops_230). Fields: stop_id, name, service_type, destinations, services.",
+  "Every record is a bus stop, so type bus_stop is set; the name is the stop name.",
+  "Coverage: Lothian bus network around Edinburgh (layer extent 55.82-56.06 N, -3.78 to -2.51 E)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   55.82,
+   -3.78,
+   56.06,
+   -2.5
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-eu1.arcgis.com/wdkaMMi37JKIwKkl/arcgis/rest/services/EdinburghBusStops_View/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "name": "name"
+   },
+   "set": {
+    "type": "bus_stop"
+   }
+  }
+ ]
+}

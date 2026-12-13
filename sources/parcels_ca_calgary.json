@@ -1,0 +1,1043 @@
+{
+ "id": "parcels_ca_calgary",
+ "name": "City of Calgary current year property assessments (parcels, with use and year of construction)",
+ "license": "Open Government Licence - City of Calgary",
+ "notes": [
+  "Socrata dataset 4bsw-nn7w 'Current Year Property Assessments (Parcel)' (data.calgary.ca/api/views/4bsw-nn7w.json): Calgary lands with a registered parcel at Alberta Land Titles, current roll; titled parking stalls and storage units are excluded (dataset description). Licence: City of Calgary Open Data Terms of Use (Open Government Licence - City of Calgary). Asked as GeoJSON with $where=within_box(multipolygon, north, west, south, east), ordered by unique_key, paged by $limit/$offset.",
+  "Column descriptions: roll_number = assessment account roll number (parcel_id); year_of_construction = actual year of construction (from roll year 2020); property_type LO = land only, LI = land and improvement; land_size_sm = assessable land area in m2 (recorded_area); sub_property_use = account sub property type code; assessment_class_description = predominant assessment class (Residential, Non-Residential, Farm Land).",
+  "sub_property_use codes are translated through the city's own table, dataset 5843-8tyj 'Assessment Subproperty Use Codes' (245 codes, fetched 2026-12-13), to its description (e.g. R110 Detached, R201 Low Rise Apartment Condo, C101 Office, A006 Vacant Land) and read as use; 0000 N/A states nothing; a code not in the table stays use_unread.",
+  "Socrata GeoJSON features carry no id, so the whole square is asked in one go (tile_zoom 0).",
+  "Coverage: City of Calgary (box of the Calgary Appendix E layers, [50.85,-114.45,51.27,-113.82], widened)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   50.84,
+   -114.32,
+   51.22,
+   -113.85
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.calgary.ca/resource/4bsw-nn7w.geojson?$where=within_box(multipolygon,{n},{w},{s},{e})&$order=unique_key&$limit={count}&$offset={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "roll_number",
+    "use": "sub_property_use",
+    "assessment_class": "assessment_class_description",
+    "year_built": "year_of_construction",
+    "property_type": "property_type",
+    "recorded_area": "land_size_sm"
+   },
+   "codes": {
+    "use": [
+     [
+      "A000",
+      "Raw Developer Land"
+     ],
+     [
+      "A001",
+      "Public Utility Lot"
+     ],
+     [
+      "A002",
+      "Ornamental Parks/Signage Lot"
+     ],
+     [
+      "A003",
+      "Amenity Unit/Titled Land/Road"
+     ],
+     [
+      "A004",
+      "Titled Parking Unit"
+     ],
+     [
+      "A005",
+      "Titled Storage Unit"
+     ],
+     [
+      "A006",
+      "Vacant Land"
+     ],
+     [
+      "A010",
+      "Surface Parking"
+     ],
+     [
+      "A011",
+      "Surface Parking Paved"
+     ],
+     [
+      "A101",
+      "Parkade"
+     ],
+     [
+      "A111",
+      "Special Use"
+     ],
+     [
+      "AA01",
+      "Vacant Land/Raw Developers Land"
+     ],
+     [
+      "AA02",
+      "Public Utility Lot/Ornamental Parks"
+     ],
+     [
+      "AI01",
+      "Raw Developers Land/Open Storage"
+     ],
+     [
+      "AP01",
+      "Public Utility Lot/Greenbelt"
+     ],
+     [
+      "AP02",
+      "Vacant Land/Greenbelt"
+     ],
+     [
+      "AP03",
+      "Public Utility Lot/Park - Reserve"
+     ],
+     [
+      "AP04",
+      "Public Utility Lot/Park - Nature"
+     ],
+     [
+      "AP05",
+      "Raw Dev. Land/Indr Sprts, Rec-Multi-Rec"
+     ],
+     [
+      "AR02",
+      "Raw Developers Land/Residential Acreage"
+     ],
+     [
+      "AS01",
+      "Public Utility/Utilities - Electricity"
+     ],
+     [
+      "C101",
+      "Office"
+     ],
+     [
+      "C102",
+      "Small Office"
+     ],
+     [
+      "C103",
+      "Medical/Dental Office"
+     ],
+     [
+      "C106",
+      "Office/Warehouse"
+     ],
+     [
+      "C107",
+      "Office/Residential"
+     ],
+     [
+      "C108",
+      "Office/Retail"
+     ],
+     [
+      "C109",
+      "Office/Parking"
+     ],
+     [
+      "C121",
+      "Office Condo"
+     ],
+     [
+      "C201",
+      "Freestanding Retail"
+     ],
+     [
+      "C202",
+      "Core Retail"
+     ],
+     [
+      "C206",
+      "Funeral Home"
+     ],
+     [
+      "C207",
+      "Retail/Residential"
+     ],
+     [
+      "C208",
+      "Retail/Office"
+     ],
+     [
+      "C209",
+      "Retail/Parking"
+     ],
+     [
+      "C211",
+      "Strip Shopping Centre"
+     ],
+     [
+      "C212",
+      "Neighbourhood Shopping Centre"
+     ],
+     [
+      "C213",
+      "Enclosed Neighbourhood Shopping Centre"
+     ],
+     [
+      "C214",
+      "Power Shopping Centre"
+     ],
+     [
+      "C219",
+      "Regional Mall"
+     ],
+     [
+      "C221",
+      "Retail Condo"
+     ],
+     [
+      "C222",
+      "House Conversion/Residential"
+     ],
+     [
+      "C223",
+      "House Conversion"
+     ],
+     [
+      "C501",
+      "Hotel Downtown Convention"
+     ],
+     [
+      "C502",
+      "Motel"
+     ],
+     [
+      "C503",
+      "Hotel Limited Service"
+     ],
+     [
+      "C504",
+      "Hotel Beverage"
+     ],
+     [
+      "C505",
+      "Hotel Full Service"
+     ],
+     [
+      "C701",
+      "Auto Sales"
+     ],
+     [
+      "C702",
+      "Auto Service"
+     ],
+     [
+      "D001",
+      "Electric Power (Transmission Lines)"
+     ],
+     [
+      "D002",
+      "Cable"
+     ],
+     [
+      "D003",
+      "Telecommunication"
+     ],
+     [
+      "D004",
+      "Pipeline & Well"
+     ],
+     [
+      "F000",
+      "Farm"
+     ],
+     [
+      "FA01",
+      "Farm/Raw Developer Land"
+     ],
+     [
+      "FA02",
+      "Farm/Vacant Land"
+     ],
+     [
+      "FC21",
+      "Farm/Retail"
+     ],
+     [
+      "FI01",
+      "Farm/Open Storage"
+     ],
+     [
+      "FI02",
+      "Farm/Business-Personal Service-Misc"
+     ],
+     [
+      "FI13",
+      "Farm/Warehouse 3 or more units"
+     ],
+     [
+      "FI14",
+      "Farm/Warehouse Multiple Buildings"
+     ],
+     [
+      "FI15",
+      "Farm/Warehouse Minimal/No Office"
+     ],
+     [
+      "FI37",
+      "Farm/Sand & Gravel"
+     ],
+     [
+      "FI41",
+      "Farm/Sand & Gravel/Warehouse"
+     ],
+     [
+      "FR01",
+      "Farm/Residential Acreage"
+     ],
+     [
+      "FS01",
+      "Farm/Utilities"
+     ],
+     [
+      "FS73",
+      "Farm/Fraternal Order"
+     ],
+     [
+      "I001",
+      "Open Storage"
+     ],
+     [
+      "I002",
+      "Business/Personal Service/Misc"
+     ],
+     [
+      "I101",
+      "Industrial Condo"
+     ],
+     [
+      "I102",
+      "Warehouse 2 or less units"
+     ],
+     [
+      "I103",
+      "Warehouse 3 or more units"
+     ],
+     [
+      "I104",
+      "Warehouse Multiple Buildings"
+     ],
+     [
+      "I105",
+      "Warehouse Minimal/No Office"
+     ],
+     [
+      "I106",
+      "Mini Mall Warehouse Storage"
+     ],
+     [
+      "I107",
+      "Refrigerated Cold Storage"
+     ],
+     [
+      "I108",
+      "Distribution Shed"
+     ],
+     [
+      "I109",
+      "Fenced Storage"
+     ],
+     [
+      "I110",
+      "Bulk Oil & Fuel Warehouse Storage"
+     ],
+     [
+      "I111",
+      "Greenhouse/Nursery"
+     ],
+     [
+      "I112",
+      "Laboratory"
+     ],
+     [
+      "I201",
+      "Petroleum Product/Plastic"
+     ],
+     [
+      "I202",
+      "Electronics/Machinery"
+     ],
+     [
+      "I203",
+      "Concrete/Asphalt"
+     ],
+     [
+      "I204",
+      "Wood Fabricating"
+     ],
+     [
+      "I205",
+      "Metal Rolling/Fabricating/Welding"
+     ],
+     [
+      "I206",
+      "Chemical Product"
+     ],
+     [
+      "I301",
+      "Distillery/Brewery/Beverage"
+     ],
+     [
+      "I302",
+      "Food Processing/Packing"
+     ],
+     [
+      "I303",
+      "Dairy/Dairy Product"
+     ],
+     [
+      "I304",
+      "Feed/Flour Mill"
+     ],
+     [
+      "I305",
+      "Bakery"
+     ],
+     [
+      "I306",
+      "Paper/Printing/Publishing"
+     ],
+     [
+      "I307",
+      "Sand & Gravel"
+     ],
+     [
+      "I308",
+      "Cement"
+     ],
+     [
+      "IR01",
+      "Open Storage/Residential Acreage"
+     ],
+     [
+      "M001",
+      "M&E Processing"
+     ],
+     [
+      "M002",
+      "M&E Processing & Manufacturing"
+     ],
+     [
+      "M003",
+      "M&E In Annexation (Taxable)"
+     ],
+     [
+      "P001",
+      "Greenbelt"
+     ],
+     [
+      "P002",
+      "Playground"
+     ],
+     [
+      "P003",
+      "Nature Reserve"
+     ],
+     [
+      "P004",
+      "Park Reserve"
+     ],
+     [
+      "P011",
+      "Greenbelt (Improved)"
+     ],
+     [
+      "P012",
+      "Playground (Improved)"
+     ],
+     [
+      "P013",
+      "Nature Reserve (Improved)"
+     ],
+     [
+      "P014",
+      "Park Reserve (Improved)"
+     ],
+     [
+      "P015",
+      "Park Buildings/Improvement"
+     ],
+     [
+      "P016",
+      "Public Campground"
+     ],
+     [
+      "P018",
+      "Wildlife Sanctuary"
+     ],
+     [
+      "P019",
+      "Amusement Park"
+     ],
+     [
+      "P200",
+      "Exhibition, Fairground"
+     ],
+     [
+      "P201",
+      "Theatre"
+     ],
+     [
+      "P202",
+      "Museum"
+     ],
+     [
+      "P203",
+      "Library"
+     ],
+     [
+      "P204",
+      "Zoo"
+     ],
+     [
+      "P205",
+      "Historic Site"
+     ],
+     [
+      "P206",
+      "Planetarium"
+     ],
+     [
+      "P207",
+      "Clubhouse"
+     ],
+     [
+      "P208",
+      "Fieldhouse"
+     ],
+     [
+      "P209",
+      "Stadium/Coliseum"
+     ],
+     [
+      "P301",
+      "Indoor Skating Rink"
+     ],
+     [
+      "P302",
+      "Indoor Swimming Pool"
+     ],
+     [
+      "P303",
+      "Indoor Gymnasium"
+     ],
+     [
+      "P304",
+      "Indoor Tennis Club"
+     ],
+     [
+      "P305",
+      "Indoor Curling Club"
+     ],
+     [
+      "P306",
+      "Indoor Health Club"
+     ],
+     [
+      "P309",
+      "Indoor Multi-Recreational"
+     ],
+     [
+      "P401",
+      "Outdoor Lake"
+     ],
+     [
+      "P402",
+      "Outdoor Swimming Pool/Water Slide"
+     ],
+     [
+      "P403",
+      "Residents Association"
+     ],
+     [
+      "P404",
+      "Outdoor Tennis Court/Lawn Bowling"
+     ],
+     [
+      "P408",
+      "Outdoor Shooting/Archery Range"
+     ],
+     [
+      "P409",
+      "Outdoor Ski Resort"
+     ],
+     [
+      "P501",
+      "Outdoor Golf Course Park"
+     ],
+     [
+      "P502",
+      "Outdoor Golf Course Club/Parking"
+     ],
+     [
+      "P503",
+      "Outdoor Golf Driving Range"
+     ],
+     [
+      "P504",
+      "Outdoor Golf Course Tunnel"
+     ],
+     [
+      "R010",
+      "Residential Acreage"
+     ],
+     [
+      "R020",
+      "Collective Residence"
+     ],
+     [
+      "R030",
+      "Daycare"
+     ],
+     [
+      "R110",
+      "Detached"
+     ],
+     [
+      "R111",
+      "Detached with Backyard Suite"
+     ],
+     [
+      "R120",
+      "Duplex"
+     ],
+     [
+      "R121",
+      "Duplex Building"
+     ],
+     [
+      "R201",
+      "Low Rise Apartment Condo"
+     ],
+     [
+      "R202",
+      "Low Rise Rental Condo"
+     ],
+     [
+      "R301",
+      "High Rise Apartment Condo"
+     ],
+     [
+      "R302",
+      "High Rise Rental Condo"
+     ],
+     [
+      "R401",
+      "Townhouse"
+     ],
+     [
+      "R402",
+      "Townhouse Complex"
+     ],
+     [
+      "R410",
+      "Fourplex Up/Down"
+     ],
+     [
+      "R420",
+      "Fourplex Back-to-back"
+     ],
+     [
+      "R510",
+      "Apartment Low-rise"
+     ],
+     [
+      "R520",
+      "Apartment Low-rise/Commercial"
+     ],
+     [
+      "R610",
+      "Apartment High-rise"
+     ],
+     [
+      "R620",
+      "Apartment High-rise/Commercial"
+     ],
+     [
+      "R710",
+      "Apartment Townhouse"
+     ],
+     [
+      "R720",
+      "Apartment Townhouse/Commercial"
+     ],
+     [
+      "R800",
+      "Manufactured Home"
+     ],
+     [
+      "R810",
+      "Mixed Low-rise & High-rise"
+     ],
+     [
+      "R820",
+      "Mixed Low-rise & Townhouse"
+     ],
+     [
+      "R830",
+      "Mixed High-rise & Townhouse"
+     ],
+     [
+      "R840",
+      "Mixed Low-rise, High-rise & Townhouse"
+     ],
+     [
+      "R912",
+      "Townhouse Co-op"
+     ],
+     [
+      "R913",
+      "Apartment Co-op"
+     ],
+     [
+      "R920",
+      "Rooming House/Collective 4 or more units"
+     ],
+     [
+      "R930",
+      "University Residential"
+     ],
+     [
+      "R940",
+      "Self-Contained Senior Home (Income)"
+     ],
+     [
+      "R950",
+      "Amenity Building"
+     ],
+     [
+      "RR01",
+      "Residential Detached/Residential Duplex"
+     ],
+     [
+      "S001",
+      "Electricity Utility"
+     ],
+     [
+      "S002",
+      "Natural Gas Utility"
+     ],
+     [
+      "S003",
+      "Sewage Utility"
+     ],
+     [
+      "S004",
+      "Water/Irrigation System Utility"
+     ],
+     [
+      "S005",
+      "Garbage Disposal Utility"
+     ],
+     [
+      "S006",
+      "Communication Utility"
+     ],
+     [
+      "S101",
+      "Office/Retail LRT Concession"
+     ],
+     [
+      "S102",
+      "LRT Station"
+     ],
+     [
+      "S103",
+      "Transit Parking"
+     ],
+     [
+      "S121",
+      "Airport ATB Retail"
+     ],
+     [
+      "S122",
+      "Airport ATB Food & Beverage"
+     ],
+     [
+      "S123",
+      "Airport ATB Office"
+     ],
+     [
+      "S124",
+      "Airport ATB Bank Machine"
+     ],
+     [
+      "S125",
+      "Airport CAA"
+     ],
+     [
+      "S129",
+      "Airport Parkade/Car Rental"
+     ],
+     [
+      "S130",
+      "Airport Non-Airside Warehouse"
+     ],
+     [
+      "S131",
+      "Airport Office Warehouse"
+     ],
+     [
+      "S132",
+      "Airport Airside Warehouse"
+     ],
+     [
+      "S133",
+      "Airport Hangar"
+     ],
+     [
+      "S134",
+      "Airport Office"
+     ],
+     [
+      "S135",
+      "Airport Fuel"
+     ],
+     [
+      "S136",
+      "Airport Recreational"
+     ],
+     [
+      "S137",
+      "Airport Retail"
+     ],
+     [
+      "S201",
+      "Elementary School"
+     ],
+     [
+      "S204",
+      "Junior High School"
+     ],
+     [
+      "S206",
+      "Senior High School"
+     ],
+     [
+      "S208",
+      "Educational"
+     ],
+     [
+      "S209",
+      "College"
+     ],
+     [
+      "S210",
+      "Technical School"
+     ],
+     [
+      "S211",
+      "University"
+     ],
+     [
+      "S213",
+      "Dormitory"
+     ],
+     [
+      "S301",
+      "Hospital"
+     ],
+     [
+      "S302",
+      "Clinic"
+     ],
+     [
+      "S303",
+      "Ambulance Station"
+     ],
+     [
+      "S306",
+      "Nursing Home"
+     ],
+     [
+      "S308",
+      "Public Lavatory"
+     ],
+     [
+      "S309",
+      "Red Cross"
+     ],
+     [
+      "S401",
+      "Prison"
+     ],
+     [
+      "S403",
+      "Reformatory"
+     ],
+     [
+      "S405",
+      "Maternity Home"
+     ],
+     [
+      "S406",
+      "Blind/Deaf Home"
+     ],
+     [
+      "S407",
+      "Handicap Home"
+     ],
+     [
+      "S408",
+      "Animal Pound"
+     ],
+     [
+      "S409",
+      "Group Home"
+     ],
+     [
+      "S410",
+      "Self-Contained Senior Home (Cost)"
+     ],
+     [
+      "S411",
+      "Supervised Senior Home"
+     ],
+     [
+      "S412",
+      "Animal Boarding Kennel"
+     ],
+     [
+      "S413",
+      "Drop-In Facility"
+     ],
+     [
+      "S501",
+      "Garbage Dump/Sanitary Landfill"
+     ],
+     [
+      "S502",
+      "Public Work"
+     ],
+     [
+      "S503",
+      "Police Station"
+     ],
+     [
+      "S506",
+      "Post Office"
+     ],
+     [
+      "S507",
+      "Municipal Hall"
+     ],
+     [
+      "S508",
+      "Fire Station"
+     ],
+     [
+      "S509",
+      "Pumping Station"
+     ],
+     [
+      "S510",
+      "Water Reservoir"
+     ],
+     [
+      "S601",
+      "Military Civil/Defense"
+     ],
+     [
+      "S606",
+      "Military Residential PMQs/Barrack"
+     ],
+     [
+      "S701",
+      "Divine Worship"
+     ],
+     [
+      "S702",
+      "Meeting Hall"
+     ],
+     [
+      "S703",
+      "Fraternal Order"
+     ],
+     [
+      "S704",
+      "Bible School"
+     ],
+     [
+      "S705",
+      "Worship Ancillary Lot"
+     ],
+     [
+      "S707",
+      "Living Quarter in Divine Worship"
+     ],
+     [
+      "S801",
+      "Cemetery"
+     ],
+     [
+      "S802",
+      "Mortuaria/Crematory"
+     ],
+     [
+      "T100",
+      "Railway Line"
+     ],
+     [
+      "T200",
+      "Station Grounds"
+     ],
+     [
+      "T201",
+      "Private Land"
+     ],
+     [
+      "T202",
+      "Railway Property Lease"
+     ],
+     [
+      "T300",
+      "Railway ROW Lease"
+     ],
+     [
+      "T401",
+      "Trackage Private Land Not in ROW"
+     ],
+     [
+      "0000",
+      null
+     ]
+    ],
+    "property_type": [
+     [
+      "LO",
+      "land only"
+     ],
+     [
+      "LI",
+      "land and improvement"
+     ]
+    ]
+   }
+  }
+ ]
+}

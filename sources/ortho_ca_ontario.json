@@ -1,0 +1,39 @@
+{
+ "id": "ortho_ca_ontario",
+ "name": "Ontario GEO Imagery Data Service 2023-2027 (SCOOP/SWOOP/COOP orthophotos)",
+ "license": "Open Government Licence - Ontario",
+ "notes": [
+  "Service AerialImagery/GEO_Imagery_Data_Service_2023to2027 ImageServer (ws.geoservices.lrc.gov.on.ca, Land Information Ontario; service JSON ?f=json): 4 bands U8, pixel size 0.16 m, Web Mercator (102100), max image 30000 px, capabilities Image/Pixels. Bands 0,1,2 are red, green, blue and band 3 near-infrared (catalogue: CIR through bandIds=3,0,1).",
+  "Asked through exportImage over a Web Mercator box (bboxSR=imageSR=3857) with bandIds=0,1,2 as JPEG at the service pixel size 0.16 m (the source resolution, catalogue: 16 cm urban), in pieces of at most 4000 px.",
+  "Coverage: southern and central Ontario (service full extent, -83.3..-74.3 E, 41.6..46.3 N; catalogue box [41.6,-95.2,56.9,-74.3]), flights 2023-2025 (catalogue)."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   41.6,
+   -83.4,
+   46.4,
+   -74.3
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://ws.geoservices.lrc.gov.on.ca/arcgis5/rest/services/AerialImagery/GEO_Imagery_Data_Service_2023to2027/ImageServer/exportImage?bbox={minx},{miny},{maxx},{maxy}&bboxSR=3857&imageSR=3857&size={width},{height}&format=jpg&bandIds=0,1,2&f=image",
+  "format": "rgb",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.16,
+  "max_px": 4000,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

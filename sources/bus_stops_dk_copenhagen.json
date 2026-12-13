@@ -1,0 +1,45 @@
+{
+ "id": "bus_stops_dk_copenhagen",
+ "name": "Movia bus stops in Copenhagen",
+ "license": "Københavns Kommune open data (kk.dk/opendata, free use with attribution)",
+ "notes": [
+  "Layer k101:stoppesteder_movia of the City of Copenhagen's keyless GeoServer WFS https://wfs-kbhkort.kk.dk/k101/ows (catalogue https://www.opendata.dk/city-of-copenhagen): the bus stops of the regional operator Movia in Copenhagen with stop number (stopnr), name (stopnavn) and passenger counts. Every record is a bus stop; shelters are not stated. Coverage: City of Copenhagen.",
+  "The layer has no primary key, so the paged request sorts by objectid (GeoServer refuses startIndex paging without a sort)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   55.61,
+   12.44,
+   55.74,
+   12.74
+  ]
+ ],
+ "countries": [
+  "DNK"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://wfs-kbhkort.kk.dk/k101/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=k101:stoppesteder_movia&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&sortBy=objectid&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "bus_stop"
+   },
+   "attrs": {
+    "name": "stopnavn",
+    "register_id": "stopnr"
+   }
+  }
+ ]
+}

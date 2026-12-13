@@ -1,0 +1,58 @@
+{
+ "id": "trees_dk_copenhagen",
+ "name": "City of Copenhagen street trees (gadetræer)",
+ "license": "Københavns Kommune open data (kk.dk/opendata, free use with attribution)",
+ "notes": [
+  "Layer k101:gadetraer of the City of Copenhagen's keyless GeoServer WFS https://wfs-kbhkort.kk.dk/k101/ows (catalogue https://www.opendata.dk/city-of-copenhagen): the city's register of street trees (20747 records, 2026-12-13). Fields: traeart = scientific name with cultivar (species), slaegt = genus ('Tilia sp.'), dansk_navn = Danish name, planteaar = planting year, id = tree id.",
+  "leaf_type follows from the genus (OSM Key:leaf_type, https://wiki.openstreetmap.org/wiki/Key:leaf_type): Pinus, Larix, Picea, Taxus, Thuja, Juniperus, Cedrus, Abies, Metasequoia, Taxodium ('Taxoduim' as spelled in the layer) -> needleleaved; the broadleaf genera found in the layer -> broadleaved; shrub genera and Ginkgo are left unread.",
+  "No height or crown size in the layer. Coverage: City of Copenhagen."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   55.61,
+   12.44,
+   55.74,
+   12.74
+  ]
+ ],
+ "countries": [
+  "DNK"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://wfs-kbhkort.kk.dk/k101/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=k101:gadetraer&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "traeart|slaegt",
+    "leaf_type": "slaegt",
+    "name_da": "dansk_navn",
+    "planted": "planteaar",
+    "register_id": "id"
+   },
+   "codes": {
+    "leaf_type": [
+     [
+      "Pinus sp.|Larix sp.|Picea sp.|Taxus sp.|Thuja sp.|Juniperus sp.|Cedrus sp.|Abies sp.|Metasequoia sp.|Taxoduim sp.",
+      "needleleaved"
+     ],
+     [
+      "Tilia sp.|Platanus sp.|Sorbus sp.|Fraxinus sp.|Quercus sp.|Acer sp.|Robinia sp.|Prunus sp.|Ulmus sp.|Crataegus sp.|Malus sp.|Aesculus sp.|Alnus sp.|Betula sp.|Gleditsia sp.|Populus sp.|Carpinus sp.|Pyrus sp.|Salix sp.|Amelanchier sp.|Ailanthus sp.|Liriodéndron sp.|Corylus sp.|Liquidambar sp.|Paulownia sp.|Eleagnus sp.|Styphnolobium sp.|Ilex sp.|Cercidiphýllum sp.|Castanea sp.|Juglans sp.|Nothofágus sp.|Koelreuteria sp.|Zanthoxylum sp.|Sophora japonica (Styphnolobium japonica)|Catalpa sp.|Maclura sp.|Fagus sp.|Morus sp.|Ostrya sp.|Celtis sp.|Pterocárya sp.|Pterocarya sp.|Nyssa sp.|Broussonetia sp.|Eucommia sp.|Cydónia sp.|Asimina sp.|Laburnum sp.",
+      "broadleaved"
+     ]
+    ]
+   }
+  }
+ ]
+}

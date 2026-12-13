@@ -18,6 +18,9 @@
    16.58
   ]
  ],
+ "countries": [
+  "AUT"
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

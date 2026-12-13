@@ -1,0 +1,105 @@
+{
+ "id": "parcels_ee_kataster",
+ "name": "Maa- ja Ruumiamet cadastral parcels (Estonia), WFS",
+ "license": "Maa- ja Ruumiamet open data licence (free use with attribution: Maa- ja Ruumiamet, ETAK / maakataster)",
+ "notes": [
+  "Layer kataster:ky_kehtiv (valid cadastral units) on https://gsavalik.envir.ee/geoserver (GeoJSON, lon/lat). tunnus = cadastral id; pindala = registered area (m2); siht1 = first (main) purpose of use (sihtotstarve), so_prts1 its share in %; siht2/siht3 further purposes.",
+  "siht1 values are the purpose-of-use classes of the regulation 'Katastriüksuse sihtotstarvete liigid ja nende määramise alused' (Riigi Teataja): ELAMUMAA residential, ARIMAA commercial, TOOTMISMAA production (industrial), TRANSPORDIMAA transport, UHISKONDLIKE_EHITISTE_MAA public buildings, ULDKASUTATAV_MAA general-use land (parks, squares, green areas open to the public), KAITSEALUNE_MAA protected land, MAATULUNDUSMAA agricultural or forest land, JAATMEHOIDLA_MAA waste disposal, MAEMAA mining, KAITSEOTSTARBELINE_MAA defence, VEEKOGUDE_MAA water bodies. Any other value is kept as use_unread. SIHTOTSTARBETA_MAA (land without an assigned purpose) states nothing."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   57.5,
+   21.7,
+   59.8,
+   28.3
+  ]
+ ],
+ "countries": [
+  "EST"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gsavalik.envir.ee/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=kataster:ky_kehtiv&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "tunnus": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "tunnus",
+    "recorded_area": "pindala",
+    "use": "siht1"
+   },
+   "codes": {
+    "use": [
+     [
+      "ELAMUMAA",
+      "residential"
+     ],
+     [
+      "ARIMAA",
+      "commercial"
+     ],
+     [
+      "TOOTMISMAA",
+      "industrial"
+     ],
+     [
+      "TRANSPORDIMAA",
+      "transportation"
+     ],
+     [
+      "UHISKONDLIKE_EHITISTE_MAA",
+      "public buildings"
+     ],
+     [
+      "ULDKASUTATAV_MAA",
+      "public open space"
+     ],
+     [
+      "KAITSEALUNE_MAA",
+      "protected land"
+     ],
+     [
+      "MAATULUNDUSMAA",
+      "agricultural or forest"
+     ],
+     [
+      "JAATMEHOIDLA_MAA",
+      "waste disposal"
+     ],
+     [
+      "MAEMAA",
+      "mining"
+     ],
+     [
+      "KAITSEOTSTARBELINE_MAA",
+      "defence"
+     ],
+     [
+      "VEEKOGUDE_MAA",
+      "water"
+     ],
+     [
+      "RIIGIKAITSEMAA",
+      "defence"
+     ],
+     [
+      "SIHTOTSTARBETA_MAA",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

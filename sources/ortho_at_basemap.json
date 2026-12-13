@@ -18,6 +18,9 @@
    17.16
   ]
  ],
+ "countries": [
+  "AUT"
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/{z}/{y}/{x}.jpeg",

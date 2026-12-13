@@ -1,0 +1,61 @@
+{
+ "id": "barriers_fr_lyon_pcrs_murs",
+ "name": "PCRS Métropole de Lyon: murs (walls, surveyed)",
+ "license": "Licence Ouverte / Etalab 2.0 (Métropole de Lyon, data.grandlyon.com)",
+ "notes": [
+  "WFS 2.0 https://data.grandlyon.com/geoserver/metropole-de-lyon/ows (GeoServer, keyless), GeoJSON with srsName EPSG:4326, answered in lon,lat order for this layer (checked with probe 2026-12-13).",
+  "Layer pub_pcrs.murpcrs: walls of the Plan Corps de Rue Simplifié, surveyed to 5-10 cm (idprecisionplanimetrique 005/010 cm). idtypemur codes from the dataset description (https://www.data.gouv.fr/datasets/pcrs-de-la-metropole-de-lyon-mur): 01 'mur haut ou mur ne rentrant pas dans les définitions' -> wall; 02 'mur vertical ou sub-vertical qui permet de créer un dénivelé entre des terres' (retaining or gabion wall) -> retaining_wall; 03 'muret de 1 m de hauteur environ pour délimiter les propriétés' -> wall; 04 'muret plutôt bas ou très bas avec clôture ou grillage' -> wall; 05 'mur qui protège ou empêche des chutes' -> wall; 06 'enrochement' (rip-rap) -> no barrier type (null).",
+  "No height is set: the description gives only 'about 1 m' for 03, not a measured value."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   45.55,
+   4.65,
+   45.95,
+   5.12
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.grandlyon.com/geoserver/metropole-de-lyon/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=metropole-de-lyon:pub_pcrs.murpcrs&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "idtypemur": "*"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "attrs": {
+    "type": "idtypemur",
+    "register_id": "gid"
+   },
+   "codes": {
+    "type": [
+     [
+      "01|03|04|05",
+      "wall"
+     ],
+     [
+      "02",
+      "retaining_wall"
+     ],
+     [
+      "06",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

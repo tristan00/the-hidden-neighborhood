@@ -1,0 +1,32 @@
+{
+ "id": "buildings_it_lombardia_evidence",
+ "name": "Regione Lombardia DBTR corpi edificati (buildings with use), ArcGIS MapServer, around the place, for measured values",
+ "license": "CC BY 4.0 (Regione Lombardia, DBTR)",
+ "notes": [
+  "The same records as buildings_it_lombardia over a wider box, read only to measure values (use) for buildings no source describes."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   44.68,
+   8.5,
+   46.64,
+   11.43
+  ]
+ ],
+ "countries": [
+  "ITA"
+ ],
+ "tile_zoom": 16,
+ "radius_m": 1000.0,
+ "rules_from": "buildings_it_lombardia",
+ "params": {
+  "protocol": "wfs",
+  "url": "https://www.cartografia.servizirl.it/arcgis2/rest/services/BaseMap/dbtr/MapServer/97/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson",
+  "page": 2000,
+  "max_pages": 1,
+  "axis": "lonlat"
+ }
+}

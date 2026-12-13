@@ -1,0 +1,48 @@
+{
+ "id": "power_fr_bdtopo_pylone",
+ "name": "IGN BD TOPO pylônes (France, transmission line towers)",
+ "license": "Licence Ouverte Etalab 2.0 (IGN BD TOPO)",
+ "notes": [
+  "WFS https://data.geopf.fr/wfs/ows typeName BDTOPO_V3:pylone, GeoJSON in lon,lat (checked with probe 2026-12-13). Field meanings and code values from BD TOPO 3.4 Descriptif de contenu (IGN, juillet 2024; https://geoservices.ign.fr/sites/default/files/2024-08/DC_BDTOPO_3-4.pdf, now redirected to cartes.gouv.fr; read from the web.archive.org copy 2026-12-13).",
+  "Section 8.9 Pylône: 'metal or concrete support of an overhead power line'; every pylon or portal carrying a line of at least 63 kV -> power_pole type tower (the prop concept's tower rule). hauteur = height of the pylon in metres (decimal) -> height.",
+  "etat_de_l_objet must be 'En service'."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=BDTOPO_V3:pylone&outputFormat=application/json&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "power_pole",
+   "geom": "point",
+   "set": {
+    "type": "tower"
+   },
+   "attrs": {
+    "height": "hauteur",
+    "register_id": "cleabs"
+   }
+  }
+ ]
+}

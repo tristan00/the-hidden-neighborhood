@@ -1,0 +1,48 @@
+{
+ "id": "trees_nz_christchurch",
+ "name": "Christchurch City Council trees (OpenData)",
+ "license": "CC BY 4.0 (Christchurch City Council open data)",
+ "notes": [
+  "Layer OpenData/Tree FeatureServer/0 (gis.ccc.govt.nz/server/rest/services/OpenData/Tree/FeatureServer/0?f=json): council-recorded trees (public and protected private trees) as points; maxRecordCount 2000.",
+  "Fields (layer schema, values checked in the central city): ServiceStatus Current / Special tree / Removed / Stump: only Current and Special tree are read; Species = 'Genus epithet (common name)', e.g. \"Eucalyptus viminalis (Ribbon gum eucalyptus)\" (CommonName fallback) -> species (BotanicName holds only the epithet); Height in metres -> height; CrownSpread in metres -> crown (spread = diameter); DiameterAtBreastHeight in metres (values 0.01-1.5) kept as dbh_m; Ownership CCC/Private/NZTA kept as owner; LocationCertainty is 'Approximate XY' for the records seen.",
+  "Coverage: Christchurch district (city and Banks Peninsula)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   -43.9,
+   172.39,
+   -43.38,
+   173.12
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gis.ccc.govt.nz/server/rest/services/OpenData/Tree/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "ServiceStatus": "Current|Special tree"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "Species|CommonName",
+    "height": "Height",
+    "crown": "CrownSpread",
+    "dbh_m": "DiameterAtBreastHeight",
+    "owner": "Ownership"
+   }
+  }
+ ]
+}

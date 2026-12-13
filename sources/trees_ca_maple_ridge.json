@@ -1,0 +1,43 @@
+{
+ "id": "trees_ca_maple_ridge",
+ "name": "Maple Ridge street trees",
+ "license": "City of Maple Ridge open data (layer copyrightText)",
+ "notes": [
+  "Layer https://geoservices.mapleridge.ca/server/rest/services/DataCatalog/Environment/MapServer/5 ('Street Tree', 15938 records when ported 2026-12-13; catalogue row tree_street_tree_2, Appendix E). Field meanings from the layer's own field list, aliases and coded-value domains (layer JSON ?f=json).",
+  "Status domain Existing kept (Future, Missing, Removed, Developer, Planting Location left out). Type = botanical name with cultivar (used), CommonName = common name. The diameter at breast height field is not the builder's circumference (that would need converting), so it is not mapped (TrunkDBH)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   49.1735,
+   -122.6785,
+   49.2668,
+   -122.4676
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geoservices.mapleridge.ca/server/rest/services/DataCatalog/Environment/MapServer/5/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "Status": "Existing"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "Type|CommonName"
+   }
+  }
+ ]
+}

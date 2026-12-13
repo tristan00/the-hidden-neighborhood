@@ -1,0 +1,32 @@
+{
+ "id": "buildings_cz_ruian_evidence",
+ "name": "ČÚZK RÚIAN stavební objekty (Czechia), around the place, for measured values",
+ "license": "ČÚZK open data, CC BY 4.0 (RÚIAN, zeměměřické údaje ČÚZK poskytované bezúplatně od 1.7.2023)",
+ "notes": [
+  "The same records as buildings_cz_ruian over a wider box, read only to measure values (types, wall materials) for buildings no source describes."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   48.55,
+   12.09,
+   51.06,
+   18.86
+  ]
+ ],
+ "countries": [
+  "CZE"
+ ],
+ "tile_zoom": 16,
+ "radius_m": 1000.0,
+ "rules_from": "buildings_cz_ruian",
+ "params": {
+  "protocol": "wfs",
+  "url": "https://ags.cuzk.cz/arcgis/rest/services/RUIAN/MapServer/3/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ }
+}

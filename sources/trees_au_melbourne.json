@@ -1,0 +1,48 @@
+{
+ "id": "trees_au_melbourne",
+ "name": "City of Melbourne trees, with species and dimensions (Urban Forest)",
+ "license": "CC BY 4.0 (City of Melbourne)",
+ "notes": [
+  "Dataset trees-with-species-and-dimensions-urban-forest (data.melbourne.vic.gov.au/explore/dataset/trees-with-species-and-dimensions-urban-forest, Opendatasoft Explore API v2.1, keyless): the more than 80,000 council-maintained street and park trees as points; GeoJSON export with where=in_bbox(geolocation, s, w, n, e), ordered by com_id and paged by limit/offset.",
+  "Fields (dataset schema): com_id = council asset id; scientific_name / common_name = species (the scientific name is preferred); diameter_breast_height = trunk diameter at breast height in centimetres (kept as dbh, cm; the tree concept reads circumference in metres, which no field states); year_planted is accurate only from 2003 on (before, the date the tree entered the inventory), so it is not read; located_in = Street or Park.",
+  "One request over the square (tile_zoom 0): Opendatasoft features carry no id to merge tiles on.",
+  "Coverage: the City of Melbourne municipality."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   -37.851,
+   144.896,
+   -37.775,
+   144.991
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/trees-with-species-and-dimensions-urban-forest/exports/geojson?where=in_bbox(geolocation,{s},{w},{n},{e})&order_by=com_id&limit={count}&offset={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "com_id": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "scientific_name|common_name",
+    "dbh": "diameter_breast_height",
+    "register_id": "com_id",
+    "located_in": "located_in"
+   }
+  }
+ ]
+}

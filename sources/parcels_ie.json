@@ -1,0 +1,45 @@
+{
+ "id": "parcels_ie",
+ "name": "Tailte Éireann Cadastral Parcels Freehold (Ireland), High Value Dataset",
+ "license": "CC BY 4.0 (© Tailte Éireann; attribution required)",
+ "notes": [
+  "Layer 12 of https://services-eu1.arcgis.com/FH5XCsx8rYXqnjF5/arcgis/rest/services/Cadastral_Parcels_Freehold/FeatureServer (data.gov.ie 'High Value Dataset - Cadastral Parcels Freehold', CC BY 4.0; INSPIRE record lists no access conditions). Layer description: 'Freehold Land Ownership Boundaries - The dataset contains the boundaries of each individual title to land.'",
+  "Fields: SP_ID (the Land Registry's spatial parcel id), COUNTY_NAM (county), Shape__Area/Shape__Length (computed by ArcGIS in Web Mercator, so not a recorded area: not mapped). No land-use field.",
+  "Land Registry maps are non-conclusive as to boundaries (Registration of Title Act 1964, s.85); INSPIRE record scale 1:20,000 zoom extent.",
+  "maxRecordCount 2000."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   51.35,
+   -10.7,
+   55.45,
+   -5.95
+  ]
+ ],
+ "countries": [
+  "IRL"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-eu1.arcgis.com/FH5XCsx8rYXqnjF5/arcgis/rest/services/Cadastral_Parcels_Freehold/FeatureServer/12/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "SP_ID": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "SP_ID"
+   }
+  }
+ ]
+}

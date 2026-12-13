@@ -1,0 +1,177 @@
+{
+ "id": "landuse_pt_cos2025",
+ "name": "DGT Carta de Uso e Ocupação do Solo COS2025 v1 (Portugal mainland), OGC API Features",
+ "license": "CC BY 4.0 (Direção-Geral do Território)",
+ "notes": [
+  "OGC API collection https://ogcapi.dgterritorio.gov.pt/collections/cos2025v1 (read 2026-12-13): land use / land cover polygons, minimum mapping unit 1 ha, 4-level nomenclature; fields cos25v1_n4_c (level-4 code, e.g. 1.1.1.1) and cos25v1_n4_l (its name), with levels 1-3 alongside.",
+  "use is read from the record's own level-4 name cos25v1_n4_l, not the code: COS2025v1 renumbered classes against the COS2023 table (live records on 2026-12-13: 1.2.2.1 'Áreas edificadas turísticas', 1.3.1.1 'Equipamentos de educação', 1.3.1.2 'Equipamentos de saúde', 1.3.2.1 'Equipamentos culturais', 1.3.4.2 'Outros equipamentos' under 'Cemitérios e outros equipamentos'). Names (DGT 'Especificações técnicas e metodologia de produção COS2023', 2025-07-16, nomenclature tables, and the live records): Áreas edificadas residenciais* -> residential; Indústria e logística -> industrial; Comércio e serviços -> commercial; Instalações agrícolas e pecuárias -> farmyard; Equipamentos de educação -> school; Equipamentos de saúde -> hospital; Equipamentos desportivos / de lazer -> recreation_ground; Cemitérios -> cemetery; Campos de golfe -> golf_course; Infraestruturas militares -> military; Rede ferroviária -> railway; Áreas de estacionamento -> parking; Minas a céu aberto / Pedreiras -> quarry; Áreas em construção -> construction; Espaços verdes -> park; Vinhas -> vineyard; Pomares / Olivais -> orchard; Culturas*, Arrozais, Mosaicos culturais*, Agricultura* -> farmland; Pastagens* -> meadow; Florestas* -> forest; Matos* -> scrub. Hortas comunitárias (community gardens, seen in Lisboa records) -> allotments.",
+  "Names that state no use the builder reads (tourism, culture, other equipment, energy/water/waste infrastructure, roads, ports, airports, empty lots, agroforestry) state nothing; any other name (water bodies, wetlands, bare ground, and names not seen) is kept as use_unread.",
+  "Forest polygons also give a wood: 'Florestas de pinheiro*' and 'Florestas de outras resinosas' (conifers) -> needleleaved; florestas de sobreiro, azinheira, outros carvalhos, castanheiro, alfarrobeira, eucalipto, acácias, outras folhosas -> broadleaved; other Florestas* names state no leaf type.",
+  "Priority 40, below OSM (50): a 1 ha generalised map, used where OSM maps no land use. Asked by z14 tiles (polygons are large; the server answers 429 to bursts)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 40,
+ "coverage": [
+  [
+   36.9,
+   -9.55,
+   42.16,
+   -6.18
+  ]
+ ],
+ "countries": [
+  "PRT"
+ ],
+ "tile_zoom": 14,
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://ogcapi.dgterritorio.gov.pt/collections/cos2025v1/items?bbox={w},{s},{e},{n}&limit=1000&f=json",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "cos25v1_n4_l": "*"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "attrs": {
+    "use": "cos25v1_n4_l"
+   },
+   "codes": {
+    "use": [
+     [
+      "Hortas comunitárias",
+      "allotments"
+     ],
+     [
+      "Áreas edificadas residenciais*",
+      "residential"
+     ],
+     [
+      "Indústria*",
+      "industrial"
+     ],
+     [
+      "Comércio*",
+      "commercial"
+     ],
+     [
+      "Instalações agrícolas*",
+      "farmyard"
+     ],
+     [
+      "Equipamentos de educação",
+      "school"
+     ],
+     [
+      "Equipamentos de saúde",
+      "hospital"
+     ],
+     [
+      "Equipamentos desportivos",
+      "recreation_ground"
+     ],
+     [
+      "Equipamentos de lazer",
+      "recreation_ground"
+     ],
+     [
+      "Cemitérios",
+      "cemetery"
+     ],
+     [
+      "Campos de golfe",
+      "golf_course"
+     ],
+     [
+      "Infraestruturas militares",
+      "military"
+     ],
+     [
+      "Rede ferroviária",
+      "railway"
+     ],
+     [
+      "Áreas de estacionamento",
+      "parking"
+     ],
+     [
+      "Minas a céu aberto|Pedreiras",
+      "quarry"
+     ],
+     [
+      "Áreas em construção",
+      "construction"
+     ],
+     [
+      "Espaços verdes",
+      "park"
+     ],
+     [
+      "Vinhas",
+      "vineyard"
+     ],
+     [
+      "Pomares|Olivais",
+      "orchard"
+     ],
+     [
+      "Culturas*|Arrozais|Mosaicos culturais*|Agricultura*",
+      "farmland"
+     ],
+     [
+      "Pastagens*",
+      "meadow"
+     ],
+     [
+      "Florestas*",
+      "forest"
+     ],
+     [
+      "Matos*",
+      "scrub"
+     ],
+     [
+      "Áreas edificadas turísticas|Outros equipamentos*|Equipamentos culturais|Infraestruturas*|Outras infraestruturas|Rede rodoviária|Terminais portuários*|Estaleiros*|Marinas*|Aeroportos|Aeródromos|Vazios sem construção|Aterros|Superfícies agrossilvícolas*|Superfícies silvopastoris*|Parques de campismo*|Subestações*",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "cos25v1_n4_l": "Florestas de pinheiro*|Florestas de outras resinosas"
+   },
+   "kind": "wood",
+   "geom": "area",
+   "group": "cover",
+   "set": {
+    "leaf_type": "needleleaved"
+   }
+  },
+  {
+   "match": {
+    "cos25v1_n4_l": "Florestas de sobreiro|Florestas de azinheira|Florestas de outros carvalhos|Florestas de castanheiro|Florestas de alfarrobeira|Florestas de eucalipto|Florestas de acácias|Florestas de outras folhosas"
+   },
+   "kind": "wood",
+   "geom": "area",
+   "group": "cover",
+   "set": {
+    "leaf_type": "broadleaved"
+   }
+  },
+  {
+   "match": {
+    "cos25v1_n4_l": "Florestas*"
+   },
+   "kind": "wood",
+   "geom": "area",
+   "group": "cover"
+  }
+ ]
+}

@@ -1,0 +1,47 @@
+{
+ "id": "furniture_fr_lyon_stationnement_velo",
+ "name": "Stationnements vélo, Métropole de Lyon (bicycle parking)",
+ "license": "Licence Ouverte / Etalab 2.0 (Métropole de Lyon, data.grandlyon.com)",
+ "notes": [
+  "WFS 2.0 https://data.grandlyon.com/geoserver/metropole-de-lyon/ows (GeoServer, keyless), GeoJSON with srsName EPSG:4326, answered in lon,lat order for this layer (checked with probe 2026-12-13).",
+  "Layer pvo_patrimoine_voirie.pvostationnementvelo: public bicycle parking sites (mobiliervelo: Arceaux Wilmotte, Arceaux en U inversé, Espace Vélo Sécurisé) -> furniture type bicycle_parking. validite 'Validé' only ('En projet ou en cours de validation' are planned). localisation 'Parking en ouvrage' (inside a car-park building) is skipped: not on the street."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   45.55,
+   4.65,
+   45.95,
+   5.12
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.grandlyon.com/geoserver/metropole-de-lyon/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=metropole-de-lyon:pvo_patrimoine_voirie.pvostationnementvelo&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "validite": "Validé",
+    "localisation": "*!Parking en ouvrage"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "bicycle_parking"
+   },
+   "attrs": {
+    "register_id": "nom"
+   }
+  }
+ ]
+}

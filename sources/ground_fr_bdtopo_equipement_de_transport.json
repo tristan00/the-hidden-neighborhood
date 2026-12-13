@@ -1,0 +1,62 @@
+{
+ "id": "ground_fr_bdtopo_equipement_de_transport",
+ "name": "IGN BD TOPO équipements de transport: car parks (France)",
+ "license": "Licence Ouverte Etalab 2.0 (IGN BD TOPO)",
+ "notes": [
+  "WFS https://data.geopf.fr/wfs/ows typeName BDTOPO_V3:equipement_de_transport, GeoJSON in lon,lat (checked with probe 2026-12-13). Field meanings and code values from BD TOPO 3.4 Descriptif de contenu (IGN, juillet 2024; https://geoservices.ign.fr/sites/default/files/2024-08/DC_BDTOPO_3-4.pdf, now redirected to cartes.gouv.fr; read from the web.archive.org copy 2026-12-13).",
+  "Section 13.3 Equipement de transport: nature Parking = 'an area laid out for parking motor vehicles' -> kind parking; nature_detaillee Parking souterrain (underground) and Parking couvert (covered) give parking = underground / multi-storey so the surface concept does not draw them as open asphalt; Parking touristique, Aire de covoiturage and no value state an open car park (parking = surface).",
+  "Other natures (stations, toll, ports, 'Service dédié aux véhicules' e.g. charging points, Carrefour) are not mapped. fictif=True records are skipped: their geometry is an arbitrary 5 m square standing for a facility whose extent is unknown (section 5, attribute Fictif); all central-Paris parkings are such underground ones."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=BDTOPO_V3:equipement_de_transport&outputFormat=application/json&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "nature": "Parking",
+    "fictif": "false",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "parking",
+   "geom": "area",
+   "attrs": {
+    "parking": "nature_detaillee"
+   },
+   "codes": {
+    "parking": [
+     [
+      "Parking souterrain",
+      "underground"
+     ],
+     [
+      "Parking couvert",
+      "multi-storey"
+     ],
+     [
+      "Parking touristique|Aire de covoiturage|Aire de camping-cars",
+      "surface"
+     ]
+    ]
+   }
+  }
+ ]
+}

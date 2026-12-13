@@ -1,0 +1,202 @@
+{
+ "id": "buildings_nl_bag",
+ "name": "BAG panden with use and year (Netherlands)",
+ "license": "CC0 (Basisregistratie Adressen en Gebouwen, Kadaster, via PDOK)",
+ "notes": [
+  "BAG pand (Kadaster OGC API https://api.pdok.nl/kadaster/bag/ogc/v2, collection pand). gebruiksdoel = the use purposes (gebruiksdoelen, Catalogus BAG 2018) of the verblijfsobjecten (units) in the building, comma-joined in alphabetical order; aantal_verblijfsobjecten = number of units; bouwjaar = construction year; identificatie = BAG pand id.",
+  "type from gebruiksdoel: woonfunctie alone with one unit -> house, with more units -> apartments; woonfunctie with other uses (it sorts last) -> residential; winkelfunctie (shop) -> retail; kantoorfunctie -> office; logiesfunctie (lodging) -> hotel; industriefunctie -> industrial; onderwijsfunctie (education) -> school; sportfunctie -> sports_hall. bijeenkomstfunctie (assembly: churches, cafes, theatres), gezondheidszorgfunctie (healthcare, from hospitals to GP rooms), celfunctie, overige gebruiksfunctie, mixed non-residential uses and buildings without units state no type.",
+  "Status: only standing buildings (Pand in gebruik, Pand in gebruik (niet ingemeten), Verbouwing pand, Sloopvergunning verleend, Pand buiten gebruik); permits, buildings under construction, demolished and erroneous ones are not taken.",
+  "Same outlines as buildings_nl_3dbag (3D BAG is built on BAG); BAG is updated daily, 3D BAG a few times a year. Priority 54 so 3D BAG's record (with roof data) keeps a shared footprint; BAG supplies use and buildings newer than the 3D BAG release."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 54,
+ "coverage": [
+  [
+   50.75,
+   3.35,
+   53.56,
+   7.23
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://api.pdok.nl/kadaster/bag/ogc/v2/collections/pand/items?bbox={w},{s},{e},{n}&limit=1000&f=json",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "status": "Pand in gebruik|Pand in gebruik (niet ingemeten)|Verbouwing pand|Sloopvergunning verleend|Pand buiten gebruik",
+    "gebruiksdoel": "woonfunctie",
+    "aantal_verblijfsobjecten": "1"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "start_date": "bouwjaar",
+    "units": "aantal_verblijfsobjecten",
+    "register_id": "identificatie"
+   },
+   "set": {
+    "type": "house"
+   },
+   "group": "b"
+  },
+  {
+   "match": {
+    "status": "Pand in gebruik|Pand in gebruik (niet ingemeten)|Verbouwing pand|Sloopvergunning verleend|Pand buiten gebruik",
+    "gebruiksdoel": "woonfunctie"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "start_date": "bouwjaar",
+    "units": "aantal_verblijfsobjecten",
+    "register_id": "identificatie"
+   },
+   "set": {
+    "type": "apartments"
+   },
+   "group": "b"
+  },
+  {
+   "match": {
+    "status": "Pand in gebruik|Pand in gebruik (niet ingemeten)|Verbouwing pand|Sloopvergunning verleend|Pand buiten gebruik",
+    "gebruiksdoel": "*woonfunctie"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "start_date": "bouwjaar",
+    "units": "aantal_verblijfsobjecten",
+    "register_id": "identificatie"
+   },
+   "set": {
+    "type": "residential"
+   },
+   "group": "b"
+  },
+  {
+   "match": {
+    "status": "Pand in gebruik|Pand in gebruik (niet ingemeten)|Verbouwing pand|Sloopvergunning verleend|Pand buiten gebruik",
+    "gebruiksdoel": "winkelfunctie"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "start_date": "bouwjaar",
+    "units": "aantal_verblijfsobjecten",
+    "register_id": "identificatie"
+   },
+   "set": {
+    "type": "retail"
+   },
+   "group": "b"
+  },
+  {
+   "match": {
+    "status": "Pand in gebruik|Pand in gebruik (niet ingemeten)|Verbouwing pand|Sloopvergunning verleend|Pand buiten gebruik",
+    "gebruiksdoel": "kantoorfunctie"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "start_date": "bouwjaar",
+    "units": "aantal_verblijfsobjecten",
+    "register_id": "identificatie"
+   },
+   "set": {
+    "type": "office"
+   },
+   "group": "b"
+  },
+  {
+   "match": {
+    "status": "Pand in gebruik|Pand in gebruik (niet ingemeten)|Verbouwing pand|Sloopvergunning verleend|Pand buiten gebruik",
+    "gebruiksdoel": "logiesfunctie"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "start_date": "bouwjaar",
+    "units": "aantal_verblijfsobjecten",
+    "register_id": "identificatie"
+   },
+   "set": {
+    "type": "hotel"
+   },
+   "group": "b"
+  },
+  {
+   "match": {
+    "status": "Pand in gebruik|Pand in gebruik (niet ingemeten)|Verbouwing pand|Sloopvergunning verleend|Pand buiten gebruik",
+    "gebruiksdoel": "industriefunctie"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "start_date": "bouwjaar",
+    "units": "aantal_verblijfsobjecten",
+    "register_id": "identificatie"
+   },
+   "set": {
+    "type": "industrial"
+   },
+   "group": "b"
+  },
+  {
+   "match": {
+    "status": "Pand in gebruik|Pand in gebruik (niet ingemeten)|Verbouwing pand|Sloopvergunning verleend|Pand buiten gebruik",
+    "gebruiksdoel": "onderwijsfunctie"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "start_date": "bouwjaar",
+    "units": "aantal_verblijfsobjecten",
+    "register_id": "identificatie"
+   },
+   "set": {
+    "type": "school"
+   },
+   "group": "b"
+  },
+  {
+   "match": {
+    "status": "Pand in gebruik|Pand in gebruik (niet ingemeten)|Verbouwing pand|Sloopvergunning verleend|Pand buiten gebruik",
+    "gebruiksdoel": "sportfunctie"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "start_date": "bouwjaar",
+    "units": "aantal_verblijfsobjecten",
+    "register_id": "identificatie"
+   },
+   "set": {
+    "type": "sports_hall"
+   },
+   "group": "b"
+  },
+  {
+   "match": {
+    "status": "Pand in gebruik|Pand in gebruik (niet ingemeten)|Verbouwing pand|Sloopvergunning verleend|Pand buiten gebruik"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "start_date": "bouwjaar",
+    "units": "aantal_verblijfsobjecten",
+    "register_id": "identificatie"
+   },
+   "group": "b"
+  }
+ ]
+}

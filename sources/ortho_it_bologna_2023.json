@@ -1,0 +1,39 @@
+{
+ "id": "ortho_it_bologna_2023",
+ "name": "Comune di Bologna orthophoto 2023 RGB (20 cm), Regione Emilia-Romagna ImageServer",
+ "license": "CC BY 4.0 (Regione Emilia-Romagna)",
+ "notes": [
+  "Service .../public/Comune_BO_2023_RGB/ImageServer (?f=json read 2026-12-13): U8 RGB at 0.2 m over the Comune di Bologna (EPSG:7791 extent 675980-694020 E, 4920980-4937020 N).",
+  "Read with exportImage (bboxSR/imageSR 3857, JPEG) through the wms adapter, asked at 0.20 m. Areas the flight does not cover come back black, which max_nodata_share rejects, so the next ortho source fills them.",
+  "The id sorts before ortho_it_emilia_romagna (AGEA 2020, also 0.20 m): at equal pixel size the builder keeps the first id, so the newer flight wins where both cover."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   44.42,
+   11.22,
+   44.56,
+   11.44
+  ]
+ ],
+ "countries": [
+  "ITA"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://servizigis.regione.emilia-romagna.it/arcgis/rest/services/public/Comune_BO_2023_RGB/ImageServer/exportImage?bbox={minx},{miny},{maxx},{maxy}&bboxSR=3857&imageSR=3857&size={width},{height}&format=jpg&interpolation=RSP_BilinearInterpolation&f=image",
+  "format": "rgb",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.2,
+  "max_px": 4000,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

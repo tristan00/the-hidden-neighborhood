@@ -1,0 +1,52 @@
+{
+ "id": "trees_ca_calgary",
+ "name": "Calgary public trees and shrubs",
+ "license": "Subject to The City of Calgary Open Data Terms of Use (layer copyrightText)",
+ "notes": [
+  "Layer https://services1.arcgis.com/AVP60cs0Q9PEA8rH/arcgis/rest/services/Public_Trees/FeatureServer/0 ('PARIS_PUBLIC_TREES', 580859 records when ported 2026-12-13; catalogue row tree_public_trees, Appendix E). Field meanings from the layer's own field list, aliases and coded-value domains (layer JSON ?f=json).",
+  "ASSET_TYPE TREE -> tree, SHRUB -> shrub, STUMP left out; LIFE_CYCLE_STATUS ACTIVE / INSTALLED kept. COMMON_NAME = species (common name, e.g. COTONEASTER SPECIES). The diameter at breast height field is not the builder's circumference (that would need converting), so it is not mapped (DBH_CM)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.8425,
+   -114.2873,
+   51.2007,
+   -113.892
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/AVP60cs0Q9PEA8rH/arcgis/rest/services/Public_Trees/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "ASSET_TYPE": "TREE",
+    "LIFE_CYCLE_STATUS": "ACTIVE|INSTALLED"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "COMMON_NAME|GENUS"
+   }
+  },
+  {
+   "match": {
+    "ASSET_TYPE": "SHRUB",
+    "LIFE_CYCLE_STATUS": "ACTIVE|INSTALLED"
+   },
+   "kind": "shrub",
+   "geom": "point"
+  }
+ ]
+}

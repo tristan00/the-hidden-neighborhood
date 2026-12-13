@@ -1,0 +1,57 @@
+{
+ "id": "trees_fr_toulouse",
+ "name": "Arbres urbains de Toulouse Métropole",
+ "license": "Licence Ouverte v2.0 (Etalab), Toulouse Métropole",
+ "notes": [
+  "Opendatasoft Explore API v2.1 exports/geojson with where=in_bbox(geo_point_2d, s, w, n, e): one GeoJSON FeatureCollection (lon,lat) of every record in the tile, unpaged, keyless (checked 2026-12-13).",
+  "Dataset arbres-urbains on data.toulouse-metropole.fr (https://data.toulouse-metropole.fr/explore/dataset/arbres-urbains/, ~124 000 trees). genre = genus -> species (espece holds only the epithet, e.g. 'hippocastanum'). hauteur_approx_forestry is a class ('1 - < à 7m', '2 - 7 à 12m', '3 - 12 à 20m', '4 - > à 20m'), not a measured height: not mapped (a class midpoint would be an invented value). stade_dev '0 - Sans objet' (no tree in the pit) skipped."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   43.5,
+   1.2,
+   43.75,
+   1.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/arbres-urbains/exports/geojson?where=in_bbox(geo_point_2d,{s},{w},{n},{e})",
+  "page": 0,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "stade_dev": "*!0 - Sans objet"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "group": "tree",
+   "attrs": {
+    "species": "genre",
+    "register_id": "id"
+   }
+  },
+  {
+   "match": {
+    "stade_dev": "!*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "group": "tree",
+   "attrs": {
+    "species": "genre",
+    "register_id": "id"
+   }
+  }
+ ]
+}

@@ -1,0 +1,44 @@
+{
+ "id": "trees_ca_edmonton",
+ "name": "City of Edmonton trees (boulevard and open space)",
+ "license": "Open Government Licence - City of Edmonton",
+ "notes": [
+  "Socrata dataset eecg-fc54 'Trees' (data.edmonton.ca/api/views/eecg-fc54.json): boulevard and open space trees owned and maintained by the City of Edmonton (not all city trees are captured; dataset description). Asked as GeoJSON with $where=within_box(geometry_point, north, west, south, east), ordered by id, paged by $limit/$offset.",
+  "Column descriptions: species_botanical = botanical name of species (e.g. Ulmus americana) -> species; id = city tree identification number -> register_id; diameter_breast_height = trunk diameter in cm at 1.2 m (not a circumference: not read). No height.",
+  "Socrata GeoJSON features carry no id, so the whole square is asked in one go (tile_zoom 0).",
+  "Coverage: City of Edmonton [53.39,-113.72,53.72,-113.27]."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   53.39,
+   -113.72,
+   53.72,
+   -113.27
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.edmonton.ca/resource/eecg-fc54.geojson?$where=within_box(geometry_point,{n},{w},{s},{e})&$order=id&$limit={count}&$offset={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "species_botanical",
+    "register_id": "id"
+   }
+  }
+ ]
+}

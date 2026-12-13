@@ -1,0 +1,59 @@
+{
+ "id": "buildings_be_flanders_grb",
+ "name": "GRB Gebouw aan de grond (Flanders): surveyed building footprints",
+ "license": "Modellicentie Gratis Hergebruik / CC0-compatible open data (Digitaal Vlaanderen, Basiskaart Vlaanderen GRB)",
+ "notes": [
+  "WFS https://geo.api.vlaanderen.be/GRB/wfs, typeName GRB:GBG (Gebouw aan de grond): footprints surveyed for the Basiskaart Vlaanderen (GRB). GeoJSON with srsName EPSG:4326 answers lon,lat order (checked 2026-12-13 in Gent).",
+  "Fields (Objectenhandboek GRB, https://www.vlaanderen.be/digitaal-vlaanderen/onze-diensten-en-platformen/basiskaart-vlaanderen-grb/objectenhandboek-basiskaart-vlaanderen-grb/gebouw-aan-de-grond-gbg): OIDN = object id; TYPE/LBLTYPE = 1 hoofdgebouw (the main building of a usage parcel), 2 bijgebouw (any other building of 10 m2 or more), 3 gebouw afgezoomd met virtuele gevels (a building bounded by virtual façades, part of a larger complex). BEGINDATUM/VERSDATUM/OPNDATUM are dates of the record and of the survey, not of construction.",
+  "A bijgebouw is an outbuilding (type outbuilding, as the record says); a hoofdgebouw or virtual-façade building states no use, so no type is set. GRB states no storeys, heights, materials or year: those come from elsewhere (DHMV elevation for terrain)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   50.68,
+   2.54,
+   51.51,
+   5.92
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geo.api.vlaanderen.be/GRB/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=GRB:GBG&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "LBLTYPE": "bijgebouw"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "OIDN"
+   },
+   "set": {
+    "type": "outbuilding"
+   }
+  },
+  {
+   "match": {
+    "LBLTYPE": "hoofdgebouw|gebouw afgezoomd met virtuele gevels"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "OIDN"
+   }
+  }
+ ]
+}

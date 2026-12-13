@@ -1,0 +1,42 @@
+{
+ "id": "buildings_ca_ottawa",
+ "name": "City of Ottawa topographic building footprints",
+ "license": "Open Government Licence - City of Ottawa",
+ "notes": [
+  "Layer TopographicMapping MapServer/3 'Building Footprints / Empreinte des batiments' (maps.ottawa.ca/arcgis/rest/services/TopographicMapping/MapServer/3?f=json): the city's topographic mapping footprints; fields OBJECTID, GlobalID and shape only (no height, type or year); maxRecordCount 1000, pagination supported.",
+  "Footprints only, so priority 55 like other registers: the builder takes heights and types from OSM or measured values. (The city's '3D Buildings LOD1' is a download index by neighbourhood, see REPORT.md.)",
+  "Coverage: City of Ottawa [44.96,-76.36,45.54,-75.24]."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   44.96,
+   -76.36,
+   45.54,
+   -75.24
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://maps.ottawa.ca/arcgis/rest/services/TopographicMapping/MapServer/3/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "GlobalID"
+   }
+  }
+ ]
+}

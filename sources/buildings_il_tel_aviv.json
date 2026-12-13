@@ -1,0 +1,242 @@
+{
+ "id": "buildings_il_tel_aviv",
+ "name": "Tel Aviv-Yafo municipal buildings (IView2 layer 513 מבנים)",
+ "license": "Tel Aviv-Yafo Municipality open data terms (free reuse with attribution and a link to the licence; https://opendatasource.tel-aviv.gov.il/en/Pages/faq.aspx)",
+ "notes": [
+  "Layer metadata (field names and Hebrew aliases) from the service itself: https://gisn.tel-aviv.gov.il/arcgis/rest/services/IView2/MapServer/513?f=json (45,748 buildings, 2026-12-13).",
+  "ms_komot (מספר קומות, number of storeys) -> levels; 0 is used for unknown/structures (4,065 records) and is not read (rules split on ms_komot *!0).",
+  "gova_simplex_2019 (גובה מבנה, building height, 2019 Simplex survey, metres) -> height. Checked: gova_simplex_2019 = max_height (גובה גג, roof altitude a.s.l.) - min_height (גובה תחתית, base altitude a.s.l.), e.g. 28.45 - 7.02 = 21.43. The service field named min_height is a ground altitude above sea level, NOT a building min_height, so it is not mapped.",
+  "year (שנת בניה, year built) -> start_date; 0 means unknown (1,702 records) and is not read.",
+  "t_sug_mivne (סוג מבנה, building kind) code table: מבנה רגיל regular building -> yes; מבנה ציבור public building -> public; מבנה ארעי temporary structure -> temporary; תחנת אוטובוס bus shelter -> roof (open-sided roof structure, OSM building=roof); מבנה בבנייה under construction -> construction; מיכל tank -> storage_tank; מגדל מים water tower -> water_tower; לא ידוע unknown -> nothing. אנטנה (antenna) records are not buildings and make no claim.",
+  "id_binyan (זיהוי מבנה/אתר) -> register_id. t_amudim (pilotis/columns), asbestos risk and DSM statistics are not mapped (no claim attribute).",
+  "Coverage: the municipality of Tel Aviv-Yafo only (service extent 34.67-34.92 E, 32.03-32.15 N)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   32.02,
+   34.73,
+   32.15,
+   34.86
+  ]
+ ],
+ "countries": [
+  "ISR"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gisn.tel-aviv.gov.il/arcgis/rest/services/IView2/MapServer/513/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "t_sug_mivne": "!אנטנה",
+    "year": "*!0",
+    "ms_komot": "*!0"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "type": "t_sug_mivne",
+    "height": "gova_simplex_2019",
+    "register_id": "id_binyan",
+    "start_date": "year",
+    "levels": "ms_komot"
+   },
+   "codes": {
+    "type": [
+     [
+      "מבנה רגיל",
+      "yes"
+     ],
+     [
+      "מבנה ציבור",
+      "public"
+     ],
+     [
+      "מבנה ארעי",
+      "temporary"
+     ],
+     [
+      "תחנת אוטובוס",
+      "roof"
+     ],
+     [
+      "מבנה בבנייה",
+      "construction"
+     ],
+     [
+      "מיכל",
+      "storage_tank"
+     ],
+     [
+      "מגדל מים",
+      "water_tower"
+     ],
+     [
+      "לא ידוע",
+      null
+     ]
+    ]
+   },
+   "group": "building"
+  },
+  {
+   "match": {
+    "t_sug_mivne": "!אנטנה",
+    "year": "*!0"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "type": "t_sug_mivne",
+    "height": "gova_simplex_2019",
+    "register_id": "id_binyan",
+    "start_date": "year"
+   },
+   "codes": {
+    "type": [
+     [
+      "מבנה רגיל",
+      "yes"
+     ],
+     [
+      "מבנה ציבור",
+      "public"
+     ],
+     [
+      "מבנה ארעי",
+      "temporary"
+     ],
+     [
+      "תחנת אוטובוס",
+      "roof"
+     ],
+     [
+      "מבנה בבנייה",
+      "construction"
+     ],
+     [
+      "מיכל",
+      "storage_tank"
+     ],
+     [
+      "מגדל מים",
+      "water_tower"
+     ],
+     [
+      "לא ידוע",
+      null
+     ]
+    ]
+   },
+   "group": "building"
+  },
+  {
+   "match": {
+    "t_sug_mivne": "!אנטנה",
+    "ms_komot": "*!0"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "type": "t_sug_mivne",
+    "height": "gova_simplex_2019",
+    "register_id": "id_binyan",
+    "levels": "ms_komot"
+   },
+   "codes": {
+    "type": [
+     [
+      "מבנה רגיל",
+      "yes"
+     ],
+     [
+      "מבנה ציבור",
+      "public"
+     ],
+     [
+      "מבנה ארעי",
+      "temporary"
+     ],
+     [
+      "תחנת אוטובוס",
+      "roof"
+     ],
+     [
+      "מבנה בבנייה",
+      "construction"
+     ],
+     [
+      "מיכל",
+      "storage_tank"
+     ],
+     [
+      "מגדל מים",
+      "water_tower"
+     ],
+     [
+      "לא ידוע",
+      null
+     ]
+    ]
+   },
+   "group": "building"
+  },
+  {
+   "match": {
+    "t_sug_mivne": "!אנטנה"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "type": "t_sug_mivne",
+    "height": "gova_simplex_2019",
+    "register_id": "id_binyan"
+   },
+   "codes": {
+    "type": [
+     [
+      "מבנה רגיל",
+      "yes"
+     ],
+     [
+      "מבנה ציבור",
+      "public"
+     ],
+     [
+      "מבנה ארעי",
+      "temporary"
+     ],
+     [
+      "תחנת אוטובוס",
+      "roof"
+     ],
+     [
+      "מבנה בבנייה",
+      "construction"
+     ],
+     [
+      "מיכל",
+      "storage_tank"
+     ],
+     [
+      "מגדל מים",
+      "water_tower"
+     ],
+     [
+      "לא ידוע",
+      null
+     ]
+    ]
+   },
+   "group": "building"
+  }
+ ]
+}

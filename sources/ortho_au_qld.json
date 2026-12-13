@@ -1,0 +1,39 @@
+{
+ "id": "ortho_au_qld",
+ "name": "Queensland latest State program aerial imagery (SISP), tile cache",
+ "license": "CC BY 4.0 (State of Queensland); Planet satellite fill is © Planet Labs, reproduced under licence",
+ "notes": [
+  "Service Basemaps/LatestStateProgram_AllUsers ImageServer (spatial-img.information.qld.gov.au/arcgis/rest/services/Basemaps/LatestStateProgram_AllUsers/ImageServer?f=json): 3-band U8 imagery with a Web Mercator tile cache (wkid 102100, ArcGIS Online origin) built to level 20, read as XYZ under .../tile/{z}/{y}/{x}.",
+  "Its description: the latest publicly available State Remotely Sensed Image Library aerial projects (3 years or older, released openly), project resolutions 0.5-240 cm; where no aerial photography exists a Planet Q3 2017 satellite mosaic shows instead (much coarser): rural places may get that.",
+  "Zoom 20 = 0.149 m/px at the equator, about 0.13-0.14 m over Queensland: the finest cached level (catalogue: 10 cm urban, 2022).",
+  "Coverage box: Queensland [-29.2, 137.9, -9.0, 153.6] (catalogue)."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   -29.2,
+   137.9,
+   -9.0,
+   153.6
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://spatial-img.information.qld.gov.au/arcgis/rest/services/Basemaps/LatestStateProgram_AllUsers/ImageServer/tile/{z}/{y}/{x}",
+  "zoom": 20,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 600
+ },
+ "radius_m": 260.0
+}

@@ -1,0 +1,43 @@
+{
+ "id": "sidewalks_ca_toronto",
+ "name": "City of Toronto topographic sidewalks (polygons)",
+ "license": "Open Government Licence - Toronto",
+ "notes": [
+  "Layer cot_geospatial3 MapServer/6 'Sidewalk' (gis.toronto.ca; description 'Topographic Data - Sidewalks'): sidewalk area polygons from the topographic mapping, one subtype (Sidewalk, 14116 records). Read as paved_area class footway (the vocabulary's paved area kind, as in osm.json); the surface is not stated.",
+  "Coverage: City of Toronto [43.58,-79.64,43.86,-79.11]."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   43.58,
+   -79.64,
+   43.86,
+   -79.11
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gis.toronto.ca/arcgis/rest/services/cot_geospatial3/MapServer/6/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "SUBTYPE_DESC": "Sidewalk"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "set": {
+    "class": "footway"
+   }
+  }
+ ]
+}

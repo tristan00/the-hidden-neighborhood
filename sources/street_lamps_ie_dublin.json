@@ -1,0 +1,70 @@
+{
+ "id": "street_lamps_ie_dublin",
+ "name": "Dublin City Council public lighting (Smart Dublin)",
+ "license": "CC BY 4.0 (Dublin City Council, via Smart Dublin / data.gov.ie)",
+ "notes": [
+  "Layer 0 of https://services-eu1.arcgis.com/PyGgzM45TvWtSBsM/arcgis/rest/services/Public_Lighting_DCC/FeatureServer (Smart Dublin data steward; item licence CC BY 4.0). Item description: extracted from Dublin City Council's street lights management system; all public lighting assets in the DCC administrative area regardless of ownership (DCC, ESB Networks and Luas assets included). Every record is a light, so kind street_lamp.",
+  "unit_type counts (2026-12-13): 'PL: Column' 32803 (a dedicated lighting column -> support pole), 'PL: ESB Pole' 8581 (a lantern on an ESB Networks electricity pole -> support pole), 'PL: Wall Bracket' 2261 (-> support wall_mounted), 'PL: Catenary System' 13 (lanterns hung on a span wire -> support suspended), 'PL: LUAS Pole/Line' 366 (on the tram's overhead-line poles or wires: which one is not said, so no support), 'PL: DCC Housing Light' 993 (lights in council housing estates, mount not said, no support). OSM support values per https://wiki.openstreetmap.org/wiki/Key:support.",
+  "Coverage: Dublin City Council area (layer extent)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   53.297,
+   -6.391,
+   53.416,
+   -6.138
+  ]
+ ],
+ "countries": [
+  "IRL"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-eu1.arcgis.com/PyGgzM45TvWtSBsM/arcgis/rest/services/Public_Lighting_DCC/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "street_lamp",
+   "geom": "point",
+   "attrs": {
+    "support": "unit_type"
+   },
+   "codes": {
+    "support": [
+     [
+      "PL: Column",
+      "pole"
+     ],
+     [
+      "PL: ESB Pole",
+      "pole"
+     ],
+     [
+      "PL: Wall Bracket",
+      "wall_mounted"
+     ],
+     [
+      "PL: Catenary System",
+      "suspended"
+     ],
+     [
+      "PL: LUAS Pole/Line",
+      null
+     ],
+     [
+      "PL: DCC Housing Light",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

@@ -19,6 +19,9 @@
    9.46
   ]
  ],
+ "countries": [
+  "DEU"
+ ],
  "provides": "lidar",
  "tile_zoom": 0,
  "params": {

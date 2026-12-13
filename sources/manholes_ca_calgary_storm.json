@@ -1,0 +1,43 @@
+{
+ "id": "manholes_ca_calgary_storm",
+ "name": "Calgary storm manholes",
+ "license": "Subject to The City of Calgary Open Data Terms of Use (layer copyrightText)",
+ "notes": [
+  "Layer https://services1.arcgis.com/AVP60cs0Q9PEA8rH/arcgis/rest/services/Storm_Manholes_DMAP/FeatureServer/0 ('STORM_MANHOLE', 63071 records when ported 2026-12-13; catalogue row manhole_storm_manholes_dmap, Appendix E). Field meanings from the layer's own field list, aliases and coded-value domains (layer JSON ?f=json).",
+  "STATUS_IND ACTIVE / INACTIVE kept, PLANNED left out."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.8424,
+   -114.2861,
+   51.2022,
+   -113.85
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/AVP60cs0Q9PEA8rH/arcgis/rest/services/Storm_Manholes_DMAP/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "STATUS_IND": "*!PLANNED"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "manhole"
+   }
+  }
+ ]
+}

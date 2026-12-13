@@ -18,6 +18,9 @@
    10.5
   ]
  ],
+ "countries": [
+  "CHE"
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

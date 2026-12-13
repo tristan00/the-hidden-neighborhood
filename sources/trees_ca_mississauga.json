@@ -1,0 +1,67 @@
+{
+ "id": "trees_ca_mississauga",
+ "name": "Mississauga city-owned tree inventory (2023)",
+ "license": "City of Mississauga open data (Open Government Licence - Mississauga)",
+ "notes": [
+  "Layer https://services6.arcgis.com/hM5ymMLbxIyWTjn2/arcgis/rest/services/2023_City_Owned_Tree_Inventory/FeatureServer/0 ('City Owned Tree Inventory', 499331 records when ported 2026-12-13; catalogue row tree_city_owned_tree_inventory, Appendix E). Field meanings from the layer's own field list, aliases and coded-value domains (layer JSON ?f=json).",
+  "SERVSTAT values: TREE MAINTAINED BY OPERATIONS and TREE UNDER WARRANTY are standing trees (kept); EXPIRED, FUTURE TREE SITE, PROPOSED, TO BE PLANTED, NOT TO BE REPLANTED, DEVELOPER, PRIVATE, TO BE DETERMINED left out. BOTDESC = species common name (BOTNAME is a 6-letter species code such as MASIOO, not used). UNITTYPE: CONFIR (conifer) -> leaf_type needleleaved, DECID (deciduous) -> leaf_cycle deciduous; SHADE / ORNMTL / MULTI state neither. The diameter at breast height field is not the builder's circumference (that would need converting), so it is not mapped (DIAM)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   43.4503,
+   -79.8461,
+   43.7469,
+   -79.5349
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services6.arcgis.com/hM5ymMLbxIyWTjn2/arcgis/rest/services/2023_City_Owned_Tree_Inventory/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "SERVSTAT": "TREE MAINTAINED BY OPERATIONS|TREE UNDER WARRANTY"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "BOTDESC",
+    "leaf_type": "UNITTYPE",
+    "leaf_cycle": "UNITTYPE"
+   },
+   "codes": {
+    "leaf_type": [
+     [
+      "CONFIR",
+      "needleleaved"
+     ],
+     [
+      "DECID|SHADE|ORNMTL|MULTI",
+      null
+     ]
+    ],
+    "leaf_cycle": [
+     [
+      "DECID",
+      "deciduous"
+     ],
+     [
+      "CONFIR|SHADE|ORNMTL|MULTI",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

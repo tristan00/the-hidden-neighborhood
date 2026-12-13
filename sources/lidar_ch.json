@@ -7,7 +7,8 @@
   "Points in LV95 (EPSG:2056) with LN02 heights (metres).",
   "Classes (swisstopo swissSURFACE3D product description): 1 unclassified, 2 ground, 3 vegetation, 6 building, 7 low point (noise), 9 water, 17 bridge.",
   "Raster parameters as sources/lidar_fr.json: 0.5 m cells; ground and noise are ASPRS LAS 1.4 classes (2 ground; 7 low noise, 18 high noise), which the publisher's classification follows (see below).",
-  "Barrier bands as sources/lidar_fr.json (ground count, vegetation share of the mid band, vertical profile); vegetation is the publisher's class 3 (above)."
+  "Barrier bands as sources/lidar_fr.json (ground count, vegetation share of the mid band, vertical profile); vegetation is the publisher's class 3 (above).",
+  "countries (2026-12-13): swissSURFACE3D covers Switzerland and Liechtenstein (swisstopo product page)."
  ],
  "role": "raster",
  "adapter": "las_tiles",
@@ -19,6 +20,10 @@
    47.85,
    10.5
   ]
+ ],
+ "countries": [
+  "CHE",
+  "LIE"
  ],
  "provides": "lidar",
  "tile_zoom": 0,

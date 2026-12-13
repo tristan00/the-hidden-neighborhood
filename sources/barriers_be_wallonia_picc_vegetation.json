@@ -1,0 +1,51 @@
+{
+ "id": "barriers_be_wallonia_picc_vegetation",
+ "name": "PICC occupation du sol, lignes (Wallonia): hedges and tree rows",
+ "license": "CC BY 4.0 (SPW, PICC - Projet Informatique de Cartographie Continue)",
+ "notes": [
+  "PICC vDIFF, ArcGIS MapServer https://geoservices.wallonie.be/arcgis/rest/services/TOPOGRAPHIE/PICC_VDIFF/MapServer, layer 15 (Occupation du sol - Ligne), read by query with f=geojson, inSR/outSR 4326 (lon,lat), paged by resultOffset (supportsPagination true, maxRecordCount 2000). The catalogue said the PICC vectors were display-only; the layers have the Query capability and answer keyless (2026-12-13). PICC: 1:1000 reference scale, x/y/z accuracy under 25 cm, updated weekly, licence CC BY 4.0 (catalogue https://geoportail.wallonie.be/catalogue/b795de68-726c-4bdf-a62a-a42686aa5b6f.html).",
+  "Code meanings: NATUR_CODE with its own label NATUR_DESC in every record (distinct values listed by the service, returnDistinctValues), and the PICC definitions document https://geoportail.wallonie.be/files/PDF/PICC/D%c3%a9finitions_PICC.pdf.",
+  "NATUR_CODE values: HAI Haie (any run of trees or shrubs with touching crowns, drawn at its axis) -> barrier hedge; RAB Rangée d'arbres (a row of trees over 40 cm girth at 1.5 m, crowns apart by under 5 m) -> tree_row; CPF Coupe-feu (firebreak), LDP / SCM Séparation de couvertures (a boundary between land covers) -> not mapped."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   49.49,
+   2.84,
+   50.82,
+   6.41
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geoservices.wallonie.be/arcgis/rest/services/TOPOGRAPHIE/PICC_VDIFF/MapServer/15/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "NATUR_CODE": "HAI"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "hedge"
+   }
+  },
+  {
+   "match": {
+    "NATUR_CODE": "RAB"
+   },
+   "kind": "tree_row",
+   "geom": "line"
+  }
+ ],
+ "tile_zoom": 16
+}

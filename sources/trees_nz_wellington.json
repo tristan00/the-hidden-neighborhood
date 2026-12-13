@@ -1,0 +1,46 @@
+{
+ "id": "trees_nz_wellington",
+ "name": "Wellington City Council trees",
+ "license": "Wellington City Council open data (CC BY 4.0, data-wcc.opendata.arcgis.com)",
+ "notes": [
+  "Layer 'WCC Trees' (gis.wcc.govt.nz/arcgis/rest/services/Parks/Parks/MapServer/53?f=json): about 13,900 council-surveyed trees as points; maxRecordCount 2000.",
+  "Fields (layer schema, values checked over central Wellington): botanical_name -> species; height in metres (values 1-25) -> height; vitality Good/Fair/Poor/Dead/Excellent: Dead trees are not read; location = Street Tree / Road Reserve / Park / Other; girth (values like 100-1000, unit not stated, likely mm) and csr (crown spread, radius or diameter not stated) are not read.",
+  "Coverage: the layer's extent (Wellington City)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   -41.3452,
+   174.713,
+   -41.1494,
+   174.8477
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gis.wcc.govt.nz/arcgis/rest/services/Parks/Parks/MapServer/53/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "vitality": "*!Dead"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "botanical_name",
+    "height": "height",
+    "located_in": "location"
+   }
+  }
+ ]
+}

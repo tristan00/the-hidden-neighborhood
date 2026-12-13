@@ -1,0 +1,39 @@
+{
+ "id": "ortho_pl_gugik",
+ "name": "GUGiK ORTO StandardResolution (Poland), WMS",
+ "license": "GUGiK open data (free of charge since 31.07.2020, Prawo geodezyjne i kartograficzne art. 40a)",
+ "notes": [
+  "WMTS https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMTS/StandardResolution (GetCapabilities read 2026-12-13): layer ORTOFOTOMAPA, matrix set EPSG:3857 (Google-compatible origin, levels EPSG:3857:0..19, scale 1066 at level 19 = 0.30 m/px at the equator, 0.18 m at 52N), JPEG tiles. The mosaic shows the newest sheet per area.",
+  "The StandardResolution WMS (catalogue row, layer Raster) answered all-white images for EPSG:3857, EPSG:2180 and EPSG:4326 on 2026-12-13, so the WMTS is used. StandardResolution holds 25 cm sheets (finer than 25 cm are in the HighResolution service, EPSG:2180/4326 only); zoom 19 is the first level at or below the source's 0.25 m (zoom 18 would be 0.37 m).",
+  "Draft coverage, superseded (porting 2026-12-13: one box plus countries): Coverage: 115 boxes on a 0.05 deg grid kept only where no point lies within 0.012 deg (about 1 km) of another country's land (Eurostat GISCO countries 2020, 1:10M, https://gisco-services.ec.europa.eu/distribution/v2/countries/), so Poland and its coastal sea are covered, because outside Poland the WMTS answers black tiles (Lviv, 2026-12-13), which the xyz adapter would keep as an image. Places within roughly 1-5 km of a land border get no raster from this source.",
+  "Coverage (porting 2026-12-13): one box around the 115 0.05-degree cells the draft listed, plus \"countries\": the service answers fill, black or errors outside POL, and the country outlines (defs/countries.toml) keep it to its own country up to the border."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   49.1,
+   14.1,
+   54.9,
+   24.05
+  ]
+ ],
+ "countries": [
+  "POL"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMTS/StandardResolution?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTOFOTOMAPA&STYLE=default&TILEMATRIXSET=EPSG:3857&TILEMATRIX=EPSG:3857:{z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg",
+  "zoom": 19,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 600
+ },
+ "radius_m": 260.0
+}

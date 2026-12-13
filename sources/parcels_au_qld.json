@@ -1,0 +1,46 @@
+{
+ "id": "parcels_au_qld",
+ "name": "Queensland DCDB base parcels (Land Parcel Property Framework)",
+ "license": "CC BY 4.0 (State of Queensland, Department of Resources)",
+ "notes": [
+  "Layer PlanningCadastre/LandParcelPropertyFramework MapServer/8 'Base Parcels Only' (spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/LandParcelPropertyFramework/MapServer/8?f=json): the Queensland Digital Cadastral Database base parcels, updated nightly; maxRecordCount 4000, pagination supported.",
+  "parcel_typ values seen: 'Lot Type Parcel', 'Road Type Parcel', 'Watercourse', 'Unlinked parcel or inter...'. Road and watercourse parcels are not lots: only 'Lot Type Parcel' records are read. lotplan = lot+plan id -> parcel_id; lot_area = recorded lot area (m2); tenure (Freehold, Lands Lease, Reserve, State Land...) kept as tenure, it is not a land use.",
+  "Coverage: Queensland [-29.2, 137.9, -9.0, 153.6] (catalogue)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   -29.2,
+   137.9,
+   -9.0,
+   153.6
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/LandParcelPropertyFramework/MapServer/8/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "parcel_typ": "Lot Type Parcel"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "lotplan",
+    "recorded_area": "lot_area",
+    "tenure": "tenure"
+   }
+  }
+ ]
+}

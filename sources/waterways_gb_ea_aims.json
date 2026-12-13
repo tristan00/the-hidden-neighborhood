@@ -1,0 +1,62 @@
+{
+ "id": "waterways_gb_ea_aims",
+ "name": "Environment Agency AIMS channels and culverts (England)",
+ "license": "Open Government Licence v3 (Environment Agency, Asset Information Management System)",
+ "notes": [
+  "Layer 0 'AIMS_Channel' of https://environment.data.gov.uk/KB6uNVj5ZcJr7jUP/ArcGIS/rest/services/AIMS_Channel/FeatureServer (EA ArcGIS Online, keyless; maxRecordCount 1000): flood-risk management channel assets the EA records.",
+  "asset_sub_type values (all distinct values read 2026-12-13): 'Open Channel', 'Simple Culvert', 'Complex Culvert'. A culvert is a channel carried in a closed conduit, so tunnel = culvert; an open channel states it is not culverted, so tunnel = no. The layer does not say whether the channel is a river, stream or drain, so no waterway type is set; asset_id -> register_id.",
+  "Coverage: England (EA assets)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   49.85,
+   -6.45,
+   55.85,
+   1.8
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://environment.data.gov.uk/KB6uNVj5ZcJr7jUP/ArcGIS/rest/services/AIMS_Channel/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "asset_sub_type": "Simple Culvert|Complex Culvert"
+   },
+   "kind": "waterway",
+   "geom": "line",
+   "group": "waterway",
+   "attrs": {
+    "register_id": "asset_id"
+   },
+   "set": {
+    "tunnel": "culvert"
+   }
+  },
+  {
+   "match": {
+    "asset_sub_type": "Open Channel"
+   },
+   "kind": "waterway",
+   "geom": "line",
+   "group": "waterway",
+   "attrs": {
+    "register_id": "asset_id"
+   },
+   "set": {
+    "tunnel": "no"
+   }
+  }
+ ]
+}

@@ -20,6 +20,9 @@
    7.35
   ]
  ],
+ "countries": [
+  "NLD"
+ ],
  "provides": "lidar",
  "tile_zoom": 0,
  "params": {

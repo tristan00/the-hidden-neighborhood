@@ -1,0 +1,49 @@
+{
+ "id": "parcels_au_act",
+ "name": "ACT Government blocks (current), ACTmapi",
+ "license": "CC BY 4.0 (© Australian Capital Territory, ACTmapi open data)",
+ "notes": [
+  "Layer ACTGOV BLOCK CURRENT view FeatureServer/0 (services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_BLOCK_5_view/FeatureServer/0?f=json), published by ACTmapi (ACT Government): blocks = the smallest unit of land that can be held under one lease (layer description); maxRecordCount 1000.",
+  "CURRENT_LIFECYCLE_STAGE: PROPOSED / REGISTERED / APPROVED / OCCUPIED / RETIRED (layer description): proposed and retired blocks are not read. WATER_FLAG 1 = a water block, not read. BLOCK_KEY -> parcel_id; BLOCK_SECTION (block/section) and DIVISION_NAME kept; BLOCK_DERIVED_AREA (m2, derived) is computed, not recorded, and is not read.",
+  "LAND_USE_POLICY_ZONES is the Territory Plan zone (e.g. 'RZ1: SUBURBAN', 'CZ1: CORE ZONE'), a planning zone, not the land use: kept as zoning, not as use. STRATUM_LOWEST/HIGHEST_LEVEL mark stratum blocks (stacked; folded by the lot concept).",
+  "Coverage: Australian Capital Territory [-35.93, 148.76, -35.12, 149.40]."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   -35.93,
+   148.76,
+   -35.12,
+   149.4
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_BLOCK_5_view/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "CURRENT_LIFECYCLE_STAGE": "REGISTERED|APPROVED|OCCUPIED",
+    "WATER_FLAG": "*!1"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "BLOCK_KEY",
+    "block_section": "BLOCK_SECTION",
+    "division": "DIVISION_NAME",
+    "zoning": "LAND_USE_POLICY_ZONES"
+   }
+  }
+ ]
+}

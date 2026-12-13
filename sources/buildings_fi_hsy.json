@@ -1,0 +1,569 @@
+{
+ "id": "buildings_fi_hsy",
+ "name": "HSY capital-region buildings (Helsinki, Espoo, Vantaa, Kauniainen) with register attributes",
+ "license": "CC BY 4.0 (HSY Helsinki Region Environmental Services)",
+ "notes": [
+  "Layer asuminen_ja_maankaytto:pks_rakennukset_paivittyva of the HSY GeoServer WFS (https://kartta.hsy.fi/geoserver/wfs): the building register (DVV population information system extract, poimintapvm 2024-04-19 at the time of checking) of the capital region Helsinki, Espoo, Vantaa and Kauniainen, on building outlines (geometria = alue) or, where no outline exists, points (geometria = piste, not mapped: buildings are areas). Dataset page: HSY 'Rakennustiedot (päivittyvä)' via https://www.hsy.fi/ymparistotieto/avoindata/ and https://hri.fi/data/fi/dataset/paakaupunkiseudun-rakennukset.",
+  "Fields (HSY attribute names; the record carries its own labels in the *_s fields): kerrosten_lkm = storeys, kavu = year of completion, asuntojen_lkm = dwellings, julkisivu_s = facade material, rakennusaine_s = load-bearing material, kayttark/kayttarks = main use class, olotila 3 'Valmis/käyttöönotettu' = completed and in use (the only state found; others not mapped), katu/osno1 = street and number, vtj_prt = national permanent building id. 999999999 is the empty value (no label), so nothing is stated.",
+  "kayttark values observed with their labels (60000-record sample): 101 Asuinrakennus (residential: with asuntojen_lkm 1 a house, else residential), 102 Yleinen rakennus (public), 103 Teollisuusrakennus (industrial), 104 Talousrakennus (household outbuilding), 105 Liikerakennus (commercial), 106 Muu käyttötarkoitus (other: type yes).",
+  "Facade labels (same code list as Helsinki's RA_JULKISIVUMAT, https://kartta.hel.fi/avoindata/dokumentit/2017-01-10_Rakennusaineisto_avoindata_koodistot.pdf): Betoni concrete, Tiili brick, Metallilevy metal sheet, Kivi stone, Puu wood, Lasi glass, Muu other (states nothing). Load-bearing: Betoni tai kevytbetoni concrete, Tiili brick, Teräs steel, Puu wood, Muu other.",
+  "No heights in the register. Coverage: the four capital-region municipalities (box of their extent). Overlaps buildings_fi_helsinki in Helsinki, which states finer use classes; fusion merges the two."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   60.05,
+   24.49,
+   60.43,
+   25.27
+  ]
+ ],
+ "countries": [
+  "FIN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://kartta.hsy.fi/geoserver/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=asuminen_ja_maankaytto:pks_rakennukset_paivittyva&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "olotila": "3",
+    "kayttark": "101",
+    "asuntojen_lkm": "1"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "kerrosten_lkm",
+    "start_date": "kavu",
+    "units": "asuntojen_lkm",
+    "wall_material": "julkisivu_s",
+    "structure_material": "rakennusaine_s",
+    "street": "katu",
+    "housenumber": "osno1",
+    "register_id": "vtj_prt"
+   },
+   "set": {
+    "type": "house"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "Betoni",
+      "concrete"
+     ],
+     [
+      "Tiili",
+      "brick"
+     ],
+     [
+      "Metallilevy",
+      "metal"
+     ],
+     [
+      "Kivi",
+      "stone"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Lasi",
+      "glass"
+     ],
+     [
+      "Muu",
+      null
+     ]
+    ],
+    "structure_material": [
+     [
+      "Betoni tai kevytbetoni",
+      "concrete"
+     ],
+     [
+      "Tiili",
+      "brick"
+     ],
+     [
+      "Teräs",
+      "steel"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Muu",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "olotila": "3",
+    "kayttark": "101"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "kerrosten_lkm",
+    "start_date": "kavu",
+    "units": "asuntojen_lkm",
+    "wall_material": "julkisivu_s",
+    "structure_material": "rakennusaine_s",
+    "street": "katu",
+    "housenumber": "osno1",
+    "register_id": "vtj_prt"
+   },
+   "set": {
+    "type": "residential"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "Betoni",
+      "concrete"
+     ],
+     [
+      "Tiili",
+      "brick"
+     ],
+     [
+      "Metallilevy",
+      "metal"
+     ],
+     [
+      "Kivi",
+      "stone"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Lasi",
+      "glass"
+     ],
+     [
+      "Muu",
+      null
+     ]
+    ],
+    "structure_material": [
+     [
+      "Betoni tai kevytbetoni",
+      "concrete"
+     ],
+     [
+      "Tiili",
+      "brick"
+     ],
+     [
+      "Teräs",
+      "steel"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Muu",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "olotila": "3",
+    "kayttark": "102"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "kerrosten_lkm",
+    "start_date": "kavu",
+    "units": "asuntojen_lkm",
+    "wall_material": "julkisivu_s",
+    "structure_material": "rakennusaine_s",
+    "street": "katu",
+    "housenumber": "osno1",
+    "register_id": "vtj_prt"
+   },
+   "set": {
+    "type": "public"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "Betoni",
+      "concrete"
+     ],
+     [
+      "Tiili",
+      "brick"
+     ],
+     [
+      "Metallilevy",
+      "metal"
+     ],
+     [
+      "Kivi",
+      "stone"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Lasi",
+      "glass"
+     ],
+     [
+      "Muu",
+      null
+     ]
+    ],
+    "structure_material": [
+     [
+      "Betoni tai kevytbetoni",
+      "concrete"
+     ],
+     [
+      "Tiili",
+      "brick"
+     ],
+     [
+      "Teräs",
+      "steel"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Muu",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "olotila": "3",
+    "kayttark": "103"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "kerrosten_lkm",
+    "start_date": "kavu",
+    "units": "asuntojen_lkm",
+    "wall_material": "julkisivu_s",
+    "structure_material": "rakennusaine_s",
+    "street": "katu",
+    "housenumber": "osno1",
+    "register_id": "vtj_prt"
+   },
+   "set": {
+    "type": "industrial"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "Betoni",
+      "concrete"
+     ],
+     [
+      "Tiili",
+      "brick"
+     ],
+     [
+      "Metallilevy",
+      "metal"
+     ],
+     [
+      "Kivi",
+      "stone"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Lasi",
+      "glass"
+     ],
+     [
+      "Muu",
+      null
+     ]
+    ],
+    "structure_material": [
+     [
+      "Betoni tai kevytbetoni",
+      "concrete"
+     ],
+     [
+      "Tiili",
+      "brick"
+     ],
+     [
+      "Teräs",
+      "steel"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Muu",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "olotila": "3",
+    "kayttark": "104"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "kerrosten_lkm",
+    "start_date": "kavu",
+    "units": "asuntojen_lkm",
+    "wall_material": "julkisivu_s",
+    "structure_material": "rakennusaine_s",
+    "street": "katu",
+    "housenumber": "osno1",
+    "register_id": "vtj_prt"
+   },
+   "set": {
+    "type": "outbuilding"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "Betoni",
+      "concrete"
+     ],
+     [
+      "Tiili",
+      "brick"
+     ],
+     [
+      "Metallilevy",
+      "metal"
+     ],
+     [
+      "Kivi",
+      "stone"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Lasi",
+      "glass"
+     ],
+     [
+      "Muu",
+      null
+     ]
+    ],
+    "structure_material": [
+     [
+      "Betoni tai kevytbetoni",
+      "concrete"
+     ],
+     [
+      "Tiili",
+      "brick"
+     ],
+     [
+      "Teräs",
+      "steel"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Muu",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "olotila": "3",
+    "kayttark": "105"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "kerrosten_lkm",
+    "start_date": "kavu",
+    "units": "asuntojen_lkm",
+    "wall_material": "julkisivu_s",
+    "structure_material": "rakennusaine_s",
+    "street": "katu",
+    "housenumber": "osno1",
+    "register_id": "vtj_prt"
+   },
+   "set": {
+    "type": "commercial"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "Betoni",
+      "concrete"
+     ],
+     [
+      "Tiili",
+      "brick"
+     ],
+     [
+      "Metallilevy",
+      "metal"
+     ],
+     [
+      "Kivi",
+      "stone"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Lasi",
+      "glass"
+     ],
+     [
+      "Muu",
+      null
+     ]
+    ],
+    "structure_material": [
+     [
+      "Betoni tai kevytbetoni",
+      "concrete"
+     ],
+     [
+      "Tiili",
+      "brick"
+     ],
+     [
+      "Teräs",
+      "steel"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Muu",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "olotila": "3",
+    "kayttark": "106"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "kerrosten_lkm",
+    "start_date": "kavu",
+    "units": "asuntojen_lkm",
+    "wall_material": "julkisivu_s",
+    "structure_material": "rakennusaine_s",
+    "street": "katu",
+    "housenumber": "osno1",
+    "register_id": "vtj_prt"
+   },
+   "set": {
+    "type": "yes"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "Betoni",
+      "concrete"
+     ],
+     [
+      "Tiili",
+      "brick"
+     ],
+     [
+      "Metallilevy",
+      "metal"
+     ],
+     [
+      "Kivi",
+      "stone"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Lasi",
+      "glass"
+     ],
+     [
+      "Muu",
+      null
+     ]
+    ],
+    "structure_material": [
+     [
+      "Betoni tai kevytbetoni",
+      "concrete"
+     ],
+     [
+      "Tiili",
+      "brick"
+     ],
+     [
+      "Teräs",
+      "steel"
+     ],
+     [
+      "Puu",
+      "wood"
+     ],
+     [
+      "Muu",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

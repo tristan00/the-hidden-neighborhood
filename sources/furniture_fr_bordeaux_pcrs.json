@@ -1,0 +1,130 @@
+{
+ "id": "furniture_fr_bordeaux_pcrs",
+ "name": "PCRS mobilier urbain, Bordeaux Métropole (street furniture points, 3 cm survey)",
+ "license": "Licence Ouverte (Bordeaux Métropole)",
+ "notes": [
+  "Opendatasoft Explore API v2.1 exports/geojson with where=in_bbox(<geo field>, s, w, n, e): one GeoJSON FeatureCollection in lon,lat of every record in the tile, unpaged (page 0: one request per tile). Records carry no feature id, so a point exactly on a tile edge may come twice.",
+  "Dataset cr_objet_mob_p 'Objet ponctuel du PCRS : mobilier urbain' (https://opendata.bordeaux-metropole.fr/explore/dataset/cr_objet_mob_p/): Plan Corps de Rue Simplifié objects surveyed to 3 cm in XY and Z. Code lists from the dataset's field descriptions (catalog API metas, 2026-12-13).",
+  "classe -> OSM-style furniture type: BANC 'banc / chaise / tabouret' -> bench; CORB 'corbeille / cendrier' -> waste_basket; POUB 'bac à poubelle' -> waste_disposal; CONT 'conteneur de tri collectif' -> recycling; BORN 'borne' and POTE 'potelet' -> bollard; BLOC 'bloc anti-intrusion' -> block; BAC 'bac à plante' -> planter; BAL 'boîte aux lettres' -> post_box; HORO 'horodateur' and TITRE 'distributeur de titres de transport' -> vending_machine; TOILE -> toilets; SUP_PUB 'support publicitaire' -> advertising; DRAP 'mât de drapeau' -> flagpole; FONT 'fontaine et robinet' -> fountain; AUBETTE (bus shelter) -> shelter; ARC 'arceau' with ssclasse STAT ('de stationnement pour vélo / moto') -> bicycle_parking, other arceaux (protection hoops) -> bollard. BALI (road studs / lane delimiter beacons) and SUP_INFO (information board support) state no furniture type (null). Classes seen in the data 2026-12-13: ARC BAL BALI BANC BLOC BORN CONT CORB DRAP HORO POTE POUB SUP_INFO SUP_PUB TOILE.",
+  "dx, dy (object size) and alt (altitude) are not claim attributes."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   44.7,
+   -0.8,
+   45.0,
+   -0.4
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/cr_objet_mob_p/exports/geojson?where=in_bbox(geo_point_2d,{s},{w},{n},{e})",
+  "page": 0,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "classe": "ARC",
+    "ssclasse": "STAT"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "group": "f",
+   "set": {
+    "type": "bicycle_parking"
+   },
+   "attrs": {
+    "register_id": "ident"
+   }
+  },
+  {
+   "match": {
+    "classe": "*"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "group": "f",
+   "attrs": {
+    "type": "classe",
+    "register_id": "ident"
+   },
+   "codes": {
+    "type": [
+     [
+      "BANC",
+      "bench"
+     ],
+     [
+      "CORB",
+      "waste_basket"
+     ],
+     [
+      "POUB",
+      "waste_disposal"
+     ],
+     [
+      "CONT",
+      "recycling"
+     ],
+     [
+      "BORN|POTE",
+      "bollard"
+     ],
+     [
+      "BLOC",
+      "block"
+     ],
+     [
+      "BAC",
+      "planter"
+     ],
+     [
+      "BAL",
+      "post_box"
+     ],
+     [
+      "HORO|TITRE",
+      "vending_machine"
+     ],
+     [
+      "TOILE",
+      "toilets"
+     ],
+     [
+      "SUP_PUB",
+      "advertising"
+     ],
+     [
+      "DRAP",
+      "flagpole"
+     ],
+     [
+      "FONT",
+      "fountain"
+     ],
+     [
+      "AUBETTE",
+      "shelter"
+     ],
+     [
+      "ARC",
+      "bollard"
+     ],
+     [
+      "BALI|SUP_INFO",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

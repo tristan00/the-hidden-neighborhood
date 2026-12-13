@@ -1,0 +1,723 @@
+{
+ "id": "buildings_fi_helsinki",
+ "name": "City of Helsinki buildings with building-register attributes",
+ "license": "CC BY 4.0 (City of Helsinki, Helsinki Region Infoshare)",
+ "notes": [
+  "Layer avoindata:Rakennukset_alue_rekisteritiedot of the City of Helsinki WFS (https://kartta.hel.fi/ws/geoserver/avoindata/wfs): base-map building outlines (1:500, City Survey Services) joined to the city's building register. Field meanings from the dataset page 'Buildings in Helsinki' (https://hri.fi/data/en/dataset/helsingin-rakennukset; also avoindata.suomi.fi/data/en/dataset/helsingin-rakennukset): i_kerrlkm = number of floors, c_valmpvm = completion date, i_huoneistojen_lkm = number of flats, c_julkisivu = facade material (code set RA_JULKISIVUMAT), c_rakeaine = load-bearing construction material (RA_KANTRAKAINE), c_kayttark = purpose of use (RA_KAYTTARK), tila_koodi = state (OLOTILA), tyyppi_koodi = base-map type (TYYPPI), vtj_prt = national permanent building id.",
+  "Code tables from the city's code list https://kartta.hel.fi/avoindata/dokumentit/2017-01-10_Rakennusaineisto_avoindata_koodistot.pdf: RA_JULKISIVUMAT 1 Betoni (concrete), 2 Tiili (brick), 3 Metallilevy (metal sheet), 4 Kivi (stone), 5 Puu (wood), 6 Lasi (glass), 7 Muu (other: states nothing). RA_KANTRAKAINE 1 concrete or lightweight concrete, 2 brick, 3 steel, 4 wood, 5 other. OLOTILA 1 Purettu (demolished), 2 Voimassa (in force): only 2 is mapped. TYYPPI 0 no use marked, 1 residential, 2 public or commercial, 3 industrial, 4 outbuilding (talousrakennus), 5 underground space (not mapped: not a building above ground), 6 other.",
+  "RA_KAYTTARK (Statistics Finland building classification 1994) to OSM building types: 011 one-dwelling houses -> house, 012 two-dwelling houses -> semidetached_house, 013 other detached small houses -> house, 021 row houses -> terrace, 022 chain (linked) houses -> house, 032 gallery-access blocks and 039 other blocks of flats -> apartments, 041 holiday homes -> cabin, 111/112/119 shops, department stores -> retail, 121/123/129 hotels and holiday homes -> hotel, 124 rented holiday cottages -> cabin, 131/139 residential homes and hostels -> dormitory, 141 restaurants -> commercial, 151 offices -> office, 161 stations and terminals, 162 vehicle shelters and depots, 169 other transport -> transportation, 163 parking garages -> parking, 164 telecom buildings and 613 utility (community engineering) buildings -> service, 211/213 hospitals -> hospital, 214-241 health, care and social buildings and prisons -> public (231 day-care centres -> kindergarten), 311 theatres, 323 museums, 324 exhibition halls, 331 club houses, 342 parish halls, 349 other religious, 369 other assembly -> civic, 312 cinemas -> commercial, 322 libraries -> library, 341 churches and chapels -> church, 351-359 sports halls -> sports_hall, 511/521/541/549 schools -> school, 531 universities and 532 research institutes -> university, 611/691/692/699 power plants and industry -> industrial, 711-719 warehouses -> warehouse, 721 fire stations -> fire_station, 722 civil-defence shelters -> bunker, 729 other rescue -> public, 811 cow/pig/poultry houses -> barn, 819 animal shelters, stables -> stable, 891/893/899 farm buildings -> farm_auxiliary, 892 greenhouses -> greenhouse, 931 sauna buildings and 941 household outbuildings -> outbuilding, 999 other -> nothing stated. Records without a use code fall back to the base-map TYYPPI.",
+  "structure_material is the frame (kantava rakennusaine), not the facade; wall_material is the facade (julkisivu). The register gives no building height; height comes from elevation sources. Coverage: City of Helsinki only (the layer's WMS extent); the neighbouring municipalities are in buildings_fi_hsy. Answers in lon,lat with srsName EPSG:4326 (checked)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   60.0,
+   24.76,
+   60.33,
+   25.29
+  ]
+ ],
+ "countries": [
+  "FIN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://kartta.hel.fi/ws/geoserver/avoindata/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=avoindata:Rakennukset_alue_rekisteritiedot&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "tila_koodi": "2",
+    "c_kayttark": "*!999"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "i_kerrlkm",
+    "start_date": "c_valmpvm",
+    "units": "i_huoneistojen_lkm",
+    "wall_material": "c_julkisivu",
+    "structure_material": "c_rakeaine",
+    "street": "katunimi_suomi",
+    "housenumber": "osoitenumero",
+    "register_id": "vtj_prt",
+    "type": "c_kayttark"
+   },
+   "codes": {
+    "type": [
+     [
+      "011",
+      "house"
+     ],
+     [
+      "012",
+      "semidetached_house"
+     ],
+     [
+      "013",
+      "house"
+     ],
+     [
+      "021",
+      "terrace"
+     ],
+     [
+      "022",
+      "house"
+     ],
+     [
+      "032",
+      "apartments"
+     ],
+     [
+      "039",
+      "apartments"
+     ],
+     [
+      "041",
+      "cabin"
+     ],
+     [
+      "111",
+      "retail"
+     ],
+     [
+      "112",
+      "retail"
+     ],
+     [
+      "119",
+      "retail"
+     ],
+     [
+      "121",
+      "hotel"
+     ],
+     [
+      "123",
+      "hotel"
+     ],
+     [
+      "124",
+      "cabin"
+     ],
+     [
+      "129",
+      "hotel"
+     ],
+     [
+      "131",
+      "dormitory"
+     ],
+     [
+      "139",
+      "dormitory"
+     ],
+     [
+      "141",
+      "commercial"
+     ],
+     [
+      "151",
+      "office"
+     ],
+     [
+      "161",
+      "transportation"
+     ],
+     [
+      "162",
+      "transportation"
+     ],
+     [
+      "163",
+      "parking"
+     ],
+     [
+      "164",
+      "service"
+     ],
+     [
+      "169",
+      "transportation"
+     ],
+     [
+      "211",
+      "hospital"
+     ],
+     [
+      "213",
+      "hospital"
+     ],
+     [
+      "214",
+      "public"
+     ],
+     [
+      "215",
+      "public"
+     ],
+     [
+      "219",
+      "public"
+     ],
+     [
+      "221",
+      "public"
+     ],
+     [
+      "222",
+      "public"
+     ],
+     [
+      "223",
+      "public"
+     ],
+     [
+      "229",
+      "public"
+     ],
+     [
+      "231",
+      "kindergarten"
+     ],
+     [
+      "239",
+      "public"
+     ],
+     [
+      "241",
+      "public"
+     ],
+     [
+      "311",
+      "civic"
+     ],
+     [
+      "312",
+      "commercial"
+     ],
+     [
+      "322",
+      "library"
+     ],
+     [
+      "323",
+      "civic"
+     ],
+     [
+      "324",
+      "civic"
+     ],
+     [
+      "331",
+      "civic"
+     ],
+     [
+      "341",
+      "church"
+     ],
+     [
+      "342",
+      "civic"
+     ],
+     [
+      "349",
+      "civic"
+     ],
+     [
+      "351",
+      "sports_hall"
+     ],
+     [
+      "352",
+      "sports_hall"
+     ],
+     [
+      "353",
+      "sports_hall"
+     ],
+     [
+      "354",
+      "sports_hall"
+     ],
+     [
+      "359",
+      "sports_hall"
+     ],
+     [
+      "369",
+      "civic"
+     ],
+     [
+      "511",
+      "school"
+     ],
+     [
+      "521",
+      "school"
+     ],
+     [
+      "531",
+      "university"
+     ],
+     [
+      "532",
+      "university"
+     ],
+     [
+      "541",
+      "school"
+     ],
+     [
+      "549",
+      "school"
+     ],
+     [
+      "611",
+      "industrial"
+     ],
+     [
+      "613",
+      "service"
+     ],
+     [
+      "691",
+      "industrial"
+     ],
+     [
+      "692",
+      "industrial"
+     ],
+     [
+      "699",
+      "industrial"
+     ],
+     [
+      "711",
+      "warehouse"
+     ],
+     [
+      "712",
+      "warehouse"
+     ],
+     [
+      "719",
+      "warehouse"
+     ],
+     [
+      "721",
+      "fire_station"
+     ],
+     [
+      "722",
+      "bunker"
+     ],
+     [
+      "729",
+      "public"
+     ],
+     [
+      "811",
+      "barn"
+     ],
+     [
+      "819",
+      "stable"
+     ],
+     [
+      "891",
+      "farm_auxiliary"
+     ],
+     [
+      "892",
+      "greenhouse"
+     ],
+     [
+      "893",
+      "farm_auxiliary"
+     ],
+     [
+      "899",
+      "farm_auxiliary"
+     ],
+     [
+      "931",
+      "outbuilding"
+     ],
+     [
+      "941",
+      "outbuilding"
+     ],
+     [
+      "999",
+      null
+     ]
+    ],
+    "wall_material": [
+     [
+      "1",
+      "concrete"
+     ],
+     [
+      "2",
+      "brick"
+     ],
+     [
+      "3",
+      "metal"
+     ],
+     [
+      "4",
+      "stone"
+     ],
+     [
+      "5",
+      "wood"
+     ],
+     [
+      "6",
+      "glass"
+     ],
+     [
+      "7",
+      null
+     ]
+    ],
+    "structure_material": [
+     [
+      "1",
+      "concrete"
+     ],
+     [
+      "2",
+      "brick"
+     ],
+     [
+      "3",
+      "steel"
+     ],
+     [
+      "4",
+      "wood"
+     ],
+     [
+      "5",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "tila_koodi": "2",
+    "tyyppi_koodi": "1"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "i_kerrlkm",
+    "start_date": "c_valmpvm",
+    "units": "i_huoneistojen_lkm",
+    "wall_material": "c_julkisivu",
+    "structure_material": "c_rakeaine",
+    "street": "katunimi_suomi",
+    "housenumber": "osoitenumero",
+    "register_id": "vtj_prt"
+   },
+   "set": {
+    "type": "residential"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "1",
+      "concrete"
+     ],
+     [
+      "2",
+      "brick"
+     ],
+     [
+      "3",
+      "metal"
+     ],
+     [
+      "4",
+      "stone"
+     ],
+     [
+      "5",
+      "wood"
+     ],
+     [
+      "6",
+      "glass"
+     ],
+     [
+      "7",
+      null
+     ]
+    ],
+    "structure_material": [
+     [
+      "1",
+      "concrete"
+     ],
+     [
+      "2",
+      "brick"
+     ],
+     [
+      "3",
+      "steel"
+     ],
+     [
+      "4",
+      "wood"
+     ],
+     [
+      "5",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "tila_koodi": "2",
+    "tyyppi_koodi": "3"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "i_kerrlkm",
+    "start_date": "c_valmpvm",
+    "units": "i_huoneistojen_lkm",
+    "wall_material": "c_julkisivu",
+    "structure_material": "c_rakeaine",
+    "street": "katunimi_suomi",
+    "housenumber": "osoitenumero",
+    "register_id": "vtj_prt"
+   },
+   "set": {
+    "type": "industrial"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "1",
+      "concrete"
+     ],
+     [
+      "2",
+      "brick"
+     ],
+     [
+      "3",
+      "metal"
+     ],
+     [
+      "4",
+      "stone"
+     ],
+     [
+      "5",
+      "wood"
+     ],
+     [
+      "6",
+      "glass"
+     ],
+     [
+      "7",
+      null
+     ]
+    ],
+    "structure_material": [
+     [
+      "1",
+      "concrete"
+     ],
+     [
+      "2",
+      "brick"
+     ],
+     [
+      "3",
+      "steel"
+     ],
+     [
+      "4",
+      "wood"
+     ],
+     [
+      "5",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "tila_koodi": "2",
+    "tyyppi_koodi": "4"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "i_kerrlkm",
+    "start_date": "c_valmpvm",
+    "units": "i_huoneistojen_lkm",
+    "wall_material": "c_julkisivu",
+    "structure_material": "c_rakeaine",
+    "street": "katunimi_suomi",
+    "housenumber": "osoitenumero",
+    "register_id": "vtj_prt"
+   },
+   "set": {
+    "type": "outbuilding"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "1",
+      "concrete"
+     ],
+     [
+      "2",
+      "brick"
+     ],
+     [
+      "3",
+      "metal"
+     ],
+     [
+      "4",
+      "stone"
+     ],
+     [
+      "5",
+      "wood"
+     ],
+     [
+      "6",
+      "glass"
+     ],
+     [
+      "7",
+      null
+     ]
+    ],
+    "structure_material": [
+     [
+      "1",
+      "concrete"
+     ],
+     [
+      "2",
+      "brick"
+     ],
+     [
+      "3",
+      "steel"
+     ],
+     [
+      "4",
+      "wood"
+     ],
+     [
+      "5",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "tila_koodi": "2",
+    "tyyppi_koodi": "0|2|6"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "i_kerrlkm",
+    "start_date": "c_valmpvm",
+    "units": "i_huoneistojen_lkm",
+    "wall_material": "c_julkisivu",
+    "structure_material": "c_rakeaine",
+    "street": "katunimi_suomi",
+    "housenumber": "osoitenumero",
+    "register_id": "vtj_prt"
+   },
+   "set": {
+    "type": "yes"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "1",
+      "concrete"
+     ],
+     [
+      "2",
+      "brick"
+     ],
+     [
+      "3",
+      "metal"
+     ],
+     [
+      "4",
+      "stone"
+     ],
+     [
+      "5",
+      "wood"
+     ],
+     [
+      "6",
+      "glass"
+     ],
+     [
+      "7",
+      null
+     ]
+    ],
+    "structure_material": [
+     [
+      "1",
+      "concrete"
+     ],
+     [
+      "2",
+      "brick"
+     ],
+     [
+      "3",
+      "steel"
+     ],
+     [
+      "4",
+      "wood"
+     ],
+     [
+      "5",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

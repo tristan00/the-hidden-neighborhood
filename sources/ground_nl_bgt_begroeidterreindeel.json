@@ -1,0 +1,148 @@
+{
+ "id": "ground_nl_bgt_begroeidterreindeel",
+ "name": "BGT begroeid terreindeel: planted ground (Netherlands)",
+ "license": "CC0 (BGT, Basisregistratie Grootschalige Topografie, via PDOK)",
+ "notes": [
+  "OGC API Features https://api.pdok.nl/lv/bgt/ogc/v1 (Basisregistratie Grootschalige Topografie, PDOK). The API serves every past version of each object too; the CQL2 filter 'eind_registratie IS NULL' (filter-lang=cql2-text, checked 2026-12-13) keeps only current versions, and the rules also require eind_registratie absent and status 'bestaand' (existing; 'plan' objects are planned).",
+  "Collection begroeidterreindeel.",
+  "fysiek_voorkomen (BGT FysiekVoorkomenBegroeidTerrein) and plus_fysiek_voorkomen: loofbos / gemengd bos / naaldbos -> wood with leaf_type broadleaved / mixed / needleleaved; struiken, houtwal (wooded bank), heide (heath) and plus heesters, struikrozen (shrub beds) -> scrub; plus bodembedekkers (ground cover) and planten -> landuse flowerbed; groenvoorziening (public green, otherwise) and grasland overig -> landuse grass; grasland agrarisch -> meadow; moeras, rietland, kwelder -> wetland; fruitteelt -> orchard; boomteelt -> plant_nursery; bouwland -> farmland; duin (dune: cover unstated) states nothing (null).",
+  "IMGeo value lists: Gegevenscatalogus IMGeo (https://docs.geostandaarden.nl/imgeo/catalogus/imgeo/, sections 3.2 and 8; PDOK serves IMGeo 2.1 codespaces with the same value strings); values seen in the data at Amsterdam, Utrecht and Rotterdam on 2026-12-13."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.75,
+   3.35,
+   53.56,
+   7.23
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://api.pdok.nl/lv/bgt/ogc/v1/collections/begroeidterreindeel/items?bbox={w},{s},{e},{n}&limit=1000&f=json&filter=eind_registratie%20IS%20NULL&filter-lang=cql2-text",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "eind_registratie": "!*",
+    "status": "bestaand",
+    "fysiek_voorkomen": "loofbos"
+   },
+   "kind": "wood",
+   "geom": "area",
+   "set": {
+    "leaf_type": "broadleaved"
+   },
+   "group": "c"
+  },
+  {
+   "match": {
+    "eind_registratie": "!*",
+    "status": "bestaand",
+    "fysiek_voorkomen": "gemengd bos"
+   },
+   "kind": "wood",
+   "geom": "area",
+   "set": {
+    "leaf_type": "mixed"
+   },
+   "group": "c"
+  },
+  {
+   "match": {
+    "eind_registratie": "!*",
+    "status": "bestaand",
+    "fysiek_voorkomen": "naaldbos"
+   },
+   "kind": "wood",
+   "geom": "area",
+   "set": {
+    "leaf_type": "needleleaved"
+   },
+   "group": "c"
+  },
+  {
+   "match": {
+    "eind_registratie": "!*",
+    "status": "bestaand",
+    "plus_fysiek_voorkomen": "heesters|struikrozen"
+   },
+   "kind": "scrub",
+   "geom": "area",
+   "group": "c"
+  },
+  {
+   "match": {
+    "eind_registratie": "!*",
+    "status": "bestaand",
+    "fysiek_voorkomen": "struiken|houtwal|heide"
+   },
+   "kind": "scrub",
+   "geom": "area",
+   "group": "c"
+  },
+  {
+   "match": {
+    "eind_registratie": "!*",
+    "status": "bestaand",
+    "plus_fysiek_voorkomen": "bodembedekkers|planten"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "set": {
+    "use": "flowerbed"
+   },
+   "group": "c"
+  },
+  {
+   "match": {
+    "eind_registratie": "!*",
+    "status": "bestaand",
+    "fysiek_voorkomen": "*!duin"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "attrs": {
+    "use": "fysiek_voorkomen"
+   },
+   "group": "c",
+   "codes": {
+    "use": [
+     [
+      "groenvoorziening|grasland overig",
+      "grass"
+     ],
+     [
+      "grasland agrarisch",
+      "meadow"
+     ],
+     [
+      "moeras|rietland|kwelder",
+      "wetland"
+     ],
+     [
+      "fruitteelt",
+      "orchard"
+     ],
+     [
+      "boomteelt",
+      "plant_nursery"
+     ],
+     [
+      "bouwland",
+      "farmland"
+     ]
+    ]
+   }
+  }
+ ]
+}

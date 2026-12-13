@@ -1,0 +1,38 @@
+{
+ "id": "ortho_ca_toronto",
+ "name": "City of Toronto orthophoto, current year (2025, 8 cm), tile cache",
+ "license": "Open Government Licence - Toronto",
+ "notes": [
+  "MapServer basemap/cot_ortho (gis.toronto.ca/arcgis/rest/services/basemap/cot_ortho/MapServer?f=json): 'City of Toronto Orthophoto Current Year', a Web Mercator (102100) tile cache on the ArcGIS Online origin, levels 0-23; the dated twin basemap/cot_ortho_2025_color_8cm says the current year is 2025 at 8 cm.",
+  "Zoom 20 = 0.149 m/px at the equator, 0.108 m at 43.7 N: the first level at or finer than 0.15 m (zoom 19 would be 0.216 m).",
+  "Coverage: service extent, City of Toronto [43.58,-79.64,43.86,-79.11]."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   43.58,
+   -79.64,
+   43.86,
+   -79.11
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://gis.toronto.ca/arcgis/rest/services/basemap/cot_ortho/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 20,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 600
+ },
+ "radius_m": 260.0
+}

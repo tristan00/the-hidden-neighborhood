@@ -1,0 +1,105 @@
+{
+ "id": "signs_ca_cambridge",
+ "name": "Cambridge (ON) traffic signs",
+ "license": "City of Cambridge open data",
+ "notes": [
+  "Layer https://maps.cambridge.ca/arcgispub03/rest/services/OpenData2/MapServer/19 ('Traffic Signs', 21188 records when ported 2026-12-13; catalogue row sign_traffic_signs_3, Appendix E). Field meanings from the layer's own field list, aliases and coded-value domains (layer JSON ?f=json).",
+  "SIGN_NAME is the sign's plain name (304 values): names that literally say STOP Sign, YIELD Sign, MAXIMUM SPEED Sign, DO NOT ENTER Sign, ONE-WAY Sign, STREET NAME Sign, PEDESTRIAN X (Crossover) / CROSSING LEFT/RIGHT, SCHOOL AREA / SCHOOL CROSSING Sign get the builder's sign words; SIGN_TYPE domain WARNING -> warning; every other name stays unread."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   43.3223,
+   -80.4198,
+   43.4772,
+   -80.2435
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://maps.cambridge.ca/arcgispub03/rest/services/OpenData2/MapServer/19/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "SIGN_NAME": "STOP Sign*|YIELD Sign*|ROUNDABOUT YIELD sign|MAXIMUM SPEED Sign*|MAXIMUM SPEED KM/H*|MAXIMUM SPEED BEGINS*|SCHOOL ZONE MAXIMUM SPEED*|DO NOT ENTER Sign|ONE-WAY Sign*|STREET NAME Sign*|PEDESTRIAN X (Crossover) Sign|PEDESTRIAN CROSSING LEFT Sign|PEDESTRIAN CROSSING RIGHT sign|SCHOOL AREA Sign*|SCHOOL CROSSING Sign*"
+   },
+   "kind": "sign",
+   "geom": "point",
+   "attrs": {
+    "type": "SIGN_NAME"
+   },
+   "codes": {
+    "type": [
+     [
+      "STOP Sign*",
+      "stop"
+     ],
+     [
+      "YIELD Sign*|ROUNDABOUT YIELD sign",
+      "give_way"
+     ],
+     [
+      "MAXIMUM SPEED Sign*|MAXIMUM SPEED KM/H*|MAXIMUM SPEED BEGINS*|SCHOOL ZONE MAXIMUM SPEED*",
+      "speed_limit"
+     ],
+     [
+      "DO NOT ENTER Sign",
+      "no_entry"
+     ],
+     [
+      "ONE-WAY Sign*",
+      "one_way"
+     ],
+     [
+      "STREET NAME Sign*",
+      "street_name"
+     ],
+     [
+      "PEDESTRIAN X (Crossover) Sign|PEDESTRIAN CROSSING LEFT Sign|PEDESTRIAN CROSSING RIGHT sign",
+      "pedestrian_crossing"
+     ],
+     [
+      "SCHOOL AREA Sign*|SCHOOL CROSSING Sign*",
+      "school"
+     ]
+    ]
+   },
+   "group": "sign"
+  },
+  {
+   "match": {
+    "SIGN_TYPE": "WARNING"
+   },
+   "kind": "sign",
+   "geom": "point",
+   "set": {
+    "type": "warning"
+   },
+   "group": "sign"
+  },
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "sign",
+   "geom": "point",
+   "attrs": {
+    "type": "SIGN_NAME"
+   },
+   "group": "sign",
+   "codes": {
+    "type": []
+   }
+  }
+ ]
+}

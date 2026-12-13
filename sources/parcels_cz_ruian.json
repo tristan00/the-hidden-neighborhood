@@ -1,0 +1,93 @@
+{
+ "id": "parcels_cz_ruian",
+ "name": "ČÚZK RÚIAN parcely (Czechia cadastral parcels), ArcGIS MapServer",
+ "license": "ČÚZK open data, CC BY 4.0 (RÚIAN, zeměměřické údaje ČÚZK poskytované bezúplatně od 1.7.2023)",
+ "notes": [
+  "Layer 5 Parcela of https://ags.cuzk.cz/arcgis/rest/services/RUIAN/MapServer (f=geojson). id = parcel id, kmenovecislo/poddelenicisla = parcel number, vymeraparcely = recorded area (m2), druhpozemkukod = land type, zpusobyvyuzitipozemku = land use.",
+  "druhpozemkukod (Druh pozemku, ČÚZK číselník SC_D_POZEMKU): 2 orná půda, 3 chmelnice, 4 vinice, 5 zahrada, 6 ovocný sad, 7 and 8 trvalý travní porost, 10 lesní pozemek, 11 vodní plocha, 13 zastavěná plocha a nádvoří, 14 ostatní plocha. Mapped to use words: 2 arable, 3 hop garden, 4 vineyard, 5 garden, 6 orchard, 7/8 grassland, 10 forest, 11 water, 13 built-up area and courtyard, 14 other area; other codes kept as use_unread."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   48.55,
+   12.09,
+   51.06,
+   18.86
+  ]
+ ],
+ "countries": [
+  "CZE"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://ags.cuzk.cz/arcgis/rest/services/RUIAN/MapServer/5/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "id": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "id",
+    "recorded_area": "vymeraparcely",
+    "use": "druhpozemkukod"
+   },
+   "codes": {
+    "use": [
+     [
+      "2",
+      "arable"
+     ],
+     [
+      "3",
+      "hop garden"
+     ],
+     [
+      "4",
+      "vineyard"
+     ],
+     [
+      "5",
+      "garden"
+     ],
+     [
+      "6",
+      "orchard"
+     ],
+     [
+      "7",
+      "grassland"
+     ],
+     [
+      "8",
+      "grassland"
+     ],
+     [
+      "10",
+      "forest"
+     ],
+     [
+      "11",
+      "water"
+     ],
+     [
+      "13",
+      "built-up area and courtyard"
+     ],
+     [
+      "14",
+      "other area"
+     ]
+    ]
+   }
+  }
+ ]
+}

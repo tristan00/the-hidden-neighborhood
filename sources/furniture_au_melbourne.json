@@ -1,0 +1,108 @@
+{
+ "id": "furniture_au_melbourne",
+ "name": "City of Melbourne street furniture (bollards, bicycle rails, bins, seats, fountains...)",
+ "license": "CC BY 4.0 (City of Melbourne)",
+ "notes": [
+  "Dataset street-furniture-including-bollards-bicycle-rails-bins-drinking-fountains-horse- (data.melbourne.vic.gov.au, Opendatasoft Explore API v2.1, keyless): council-owned outdoor furniture as points; GeoJSON export with where=in_bbox(geo_point_2d, s, w, n, e), ordered by assetid, paged by limit/offset.",
+  "type values (group_by on the dataset): Bollard 10719, Bicycle Rails 6618, Seat 3779, Litter Bin 2930, Tree Guard 692, Floral Crate/Planter Box 515, Drinking Fountain 338, Hoop 233 (a bicycle hoop), Picnic Setting 202, Marine Fixture 103, Barbeque 49, Information Pillar 39, Water Connection Point 32, Horse Trough 21, Bicycle Maintenance Station 5. They become OSM amenity/street-furniture words (bollard, bicycle_parking, waste_basket, bench, drinking_water, picnic_table, bbq, planter, horse_trough, information, bicycle_repair_station, tree_guard, water_tap); Marine Fixture states no street object (null).",
+  "assetid -> register_id; installationdate kept as start_date. colourscheme holds scheme names such as Other, not colours, and is not read.",
+  "One request over the square (tile_zoom 0): Opendatasoft features carry no id.",
+  "Coverage: the City of Melbourne municipality."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   -37.851,
+   144.896,
+   -37.775,
+   144.991
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/street-furniture-including-bollards-bicycle-rails-bins-drinking-fountains-horse-/exports/geojson?where=in_bbox(geo_point_2d,{s},{w},{n},{e})&order_by=assetid&limit={count}&offset={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "type": "*"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "type": "type",
+    "register_id": "assetid",
+    "start_date": "installationdate"
+   },
+   "codes": {
+    "type": [
+     [
+      "Bollard",
+      "bollard"
+     ],
+     [
+      "Bicycle Rails|Hoop",
+      "bicycle_parking"
+     ],
+     [
+      "Litter Bin",
+      "waste_basket"
+     ],
+     [
+      "Seat",
+      "bench"
+     ],
+     [
+      "Drinking Fountain",
+      "drinking_water"
+     ],
+     [
+      "Picnic Setting",
+      "picnic_table"
+     ],
+     [
+      "Barbeque",
+      "bbq"
+     ],
+     [
+      "Floral Crate/Planter Box",
+      "planter"
+     ],
+     [
+      "Horse Trough",
+      "horse_trough"
+     ],
+     [
+      "Information Pillar",
+      "information"
+     ],
+     [
+      "Bicycle Maintenance Station",
+      "bicycle_repair_station"
+     ],
+     [
+      "Tree Guard",
+      "tree_guard"
+     ],
+     [
+      "Water Connection Point",
+      "water_tap"
+     ],
+     [
+      "Marine Fixture",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

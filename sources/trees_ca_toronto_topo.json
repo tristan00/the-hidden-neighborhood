@@ -1,0 +1,44 @@
+{
+ "id": "trees_ca_toronto_topo",
+ "name": "City of Toronto topographic tree points (with derived heights)",
+ "license": "Open Government Licence - Toronto",
+ "notes": [
+  "Layer cot_geospatial3 MapServer/10 'Tree' (gis.toronto.ca; description 'Topographic Data - Tree Points'): every tree visible in the city's aerial photography (public and private; 1,249,665 Tree Point records), maxRecordCount 2000.",
+  "DERIVED_HEIGHT = tree height above ground in metres (same derivation as the building outlines of this topographic series; checked: street trees at 43.6745 N give 14.8-17.9 m); read as height. No species (the street tree inventories trees_ca_toronto_street_* carry species; fusion joins points within 3 m).",
+  "Coverage: City of Toronto [43.58,-79.64,43.86,-79.11]."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   43.58,
+   -79.64,
+   43.86,
+   -79.11
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gis.toronto.ca/arcgis/rest/services/cot_geospatial3/MapServer/10/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "SUBTYPE_DESC": "Tree Point"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "height": "DERIVED_HEIGHT"
+   }
+  }
+ ]
+}

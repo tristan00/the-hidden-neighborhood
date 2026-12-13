@@ -1,0 +1,80 @@
+{
+ "id": "power_fr_bdtopo_ligne_electrique",
+ "name": "IGN BD TOPO lignes électriques (France, RTE transmission lines)",
+ "license": "Licence Ouverte Etalab 2.0 (IGN BD TOPO)",
+ "notes": [
+  "WFS https://data.geopf.fr/wfs/ows typeName BDTOPO_V3:ligne_electrique, GeoJSON in lon,lat (checked with probe 2026-12-13). Field meanings and code values from BD TOPO 3.4 Descriptif de contenu (IGN, juillet 2024; https://geoservices.ign.fr/sites/default/files/2024-08/DC_BDTOPO_3-4.pdf, now redirected to cartes.gouv.fr; read from the web.archive.org copy 2026-12-13).",
+  "Section 12.4 Ligne électrique: overhead lines only ('les lignes électriques souterraines ne sont pas représentées'), so location overhead is implied by the record. voltage (maximum voltage, RTE construction voltage) -> OSM voltage in volts: 63 kV -> 63000 ... 400 kV -> 400000; '<63 kV', 'Hors tension' and 'Inconnue' state no number (nothing).",
+  "type 'line' (OSM power=line, a transmission line) is set because the layer holds only the RTE network lines."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=BDTOPO_V3:ligne_electrique&outputFormat=application/json&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "power_line",
+   "geom": "line",
+   "set": {
+    "type": "line",
+    "location": "overhead"
+   },
+   "attrs": {
+    "voltage": "voltage"
+   },
+   "codes": {
+    "voltage": [
+     [
+      "<63 kV",
+      null
+     ],
+     [
+      "63 kV",
+      "63000"
+     ],
+     [
+      "90 kV",
+      "90000"
+     ],
+     [
+      "150 kV",
+      "150000"
+     ],
+     [
+      "225 kV",
+      "225000"
+     ],
+     [
+      "400 kV",
+      "400000"
+     ],
+     [
+      "Hors tension|Inconnue",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

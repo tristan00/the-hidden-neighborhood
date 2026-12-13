@@ -1,0 +1,38 @@
+{
+ "id": "ortho_be_wallonia",
+ "name": "SPW Orthophotos, latest campaign (Wallonia), WMS",
+ "license": "SPW Conditions d'accès et d'utilisation des services web géographiques de visualisation (free, keyless; attribution SPW)",
+ "notes": [
+  "WMS 1.3.0 https://geoservices.wallonie.be/arcgis/services/IMAGERIE/ORTHO_LAST/MapServer/WMSServer, layer 0: the latest orthophoto campaign over Wallonia at 25 cm (catalogue https://geoportail.wallonie.be/catalogue/385d8e9c-2c01-41c7-a38c-911f746c8877.html, read 2026-12-13: currently the 2026 campaign; per-year services such as IMAGERIE/ORTHO_2026_PRINTEMPS show it is a spring flight). Asked at 0.25 m, the source's own resolution.",
+  "GetCapabilities: EPSG:3857 offered; MaxWidth/MaxHeight 4096 px; pieces of 2048."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   49.49,
+   2.84,
+   50.82,
+   6.41
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://geoservices.wallonie.be/arcgis/services/IMAGERIE/ORTHO_LAST/MapServer/WMSServer?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=0&STYLES=&CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/jpeg",
+  "format": "rgb",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.25,
+  "max_px": 2048,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

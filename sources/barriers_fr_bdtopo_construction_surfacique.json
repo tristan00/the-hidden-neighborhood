@@ -1,0 +1,53 @@
+{
+ "id": "barriers_fr_bdtopo_construction_surfacique",
+ "name": "IGN BD TOPO constructions surfaciques: bridges, stairs (France)",
+ "license": "Licence Ouverte Etalab 2.0 (IGN BD TOPO)",
+ "notes": [
+  "WFS https://data.geopf.fr/wfs/ows typeName BDTOPO_V3:construction_surfacique, GeoJSON in lon,lat (checked with probe 2026-12-13). Field meanings and code values from BD TOPO 3.4 Descriptif de contenu (IGN, juillet 2024; https://geoservices.ign.fr/sites/default/files/2024-08/DC_BDTOPO_3-4.pdf, now redirected to cartes.gouv.fr; read from the web.archive.org copy 2026-12-13).",
+  "Section 8.7 Construction surfacique, nature: Barrage | Cale | Dalle | Ecluse | Escalier | Pont. Pont (bridge deck drawn as an area when it carries two separate ways or its parapets stand > 20 m from the axis) -> bridge_area; Escalier (outdoor stairs) -> paved_area with class steps.",
+  "Barrage, Cale, Dalle, Ecluse are not mapped (no claim kind reads dams, slipways, slabs or locks). The catalogue's 'walls' for this layer are not in its value list: walls are linear (construction_lineaire)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=BDTOPO_V3:construction_surfacique&outputFormat=application/json&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "nature": "Pont",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "bridge_area",
+   "geom": "area"
+  },
+  {
+   "match": {
+    "nature": "Escalier",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "set": {
+    "class": "steps"
+   }
+  }
+ ]
+}

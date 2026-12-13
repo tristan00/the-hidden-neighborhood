@@ -1,0 +1,47 @@
+{
+ "id": "dem_fr_lidarhd",
+ "name": "IGN LiDAR HD MNS and MNT rasters (France), Géoplateforme WMS",
+ "license": "Licence Ouverte / Open Licence 2.0 (IGN)",
+ "notes": [
+  "WMS 1.3.0 https://data.geopf.fr/wms-r/wms GetMap with STYLES=normal and FORMAT=image/geotiff answers raw float32 elevations (metres, NGF-IGN69) reprojected to the EPSG:3857 box (capabilities abstract: 'TIFF + style normal pour des valeurs brutes'; checked 2026-12-13 at Bordeaux). MaxWidth/MaxHeight 5010 px; pieces of 2048.",
+  "A fallback for lidar_fr (same 'lidar' name): the build keeps the finest raster of a name, and on a tie the first by id, so lidar_fr (COPC point clouds, all bands) wins wherever its tiles exist; this raster is used where no COPC tile is published yet or the COPC fetch answers nothing. Raster DSMs give only dsm, dtm, height (no multi/first/density bands), so building heights and vegetation from lidar do not run on it; terrain does.",
+  "Layers IGNF_LIDAR-HD_MNS_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93 (DSM) and IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93 (DTM): 'données MNS/MNT dérivées des données LiDAR HD', native 0.5 m in Lambert-93, asked at 0.5 m. No data is -9999 (GeoTIFF nodata tag); where the LiDAR HD rasters are not yet produced the image is no data and the source answers nothing (more than half no data).",
+  "Provides \"dem\", not \"lidar\" (porting 2026-12-13): a surface and a ground model only, no point-cloud return bands (multi, density); terrain reads lidar/dtm first, then dem/dtm (defs/concepts/terrain.toml), and building_height reads dem/height after lidar/height (defs/concepts/building_height.toml). Priority 10: of the sources giving \"dem\" here, a survey of the place ranks above the global terrain_terrarium mosaic (priority 0, resampled from SRTM-class surveys), whatever their pixel sizes (sources/mod.rs). Renamed from lidar_fr_lidarhd_rasters."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 10,
+ "provides": "dem",
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "urls": [
+   "https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=IGNF_LIDAR-HD_MNS_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93&STYLES=normal&CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/geotiff",
+   "https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93&STYLES=normal&CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/geotiff"
+  ],
+  "format": "tiff",
+  "bands": [
+   "dsm",
+   "dtm"
+  ],
+  "difference": [
+   "height",
+   "dsm",
+   "dtm"
+  ],
+  "pixel_m": 0.5,
+  "max_px": 2048,
+  "nodata": -9999.0,
+  "max_nodata_share": 0.5
+ }
+}

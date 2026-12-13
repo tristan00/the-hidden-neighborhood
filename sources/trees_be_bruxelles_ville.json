@@ -1,0 +1,44 @@
+{
+ "id": "trees_be_bruxelles_ville",
+ "name": "Arbres gérés par la Ville de Bruxelles, Bruxelles Environnement et Bruxelles Mobilité (City of Brussels territory)",
+ "license": "CC BY 4.0 (Ville de Bruxelles open data)",
+ "notes": [
+  "Opendatasoft Explore v2.1 export https://opendata.bruxelles.be/api/explore/v2.1/catalog/datasets/arbres-bomen-vbx-be-bm/exports/geojson with where=in_bbox(geo_point_2d,s,w,n,e): GeoJSON points, lon,lat (2026-12-13: 31695 trees; 2097 in the Pentagone centre box, refreshed daily). The export answers every match at once (no paging), so page is set above any tile's count.",
+  "Fields (dataset schema): id = tree id; species ('Essence') = taxon, genus alone for some ('Acer') -> species; source_fr = the manager (Ville de Bruxelles, Bruxelles Environnement, Bruxelles Mobilité). No size is published.",
+  "Covers only the territory of the City of Brussels (commune 1000/1020/1120/1130/1050 parts), not the other 18 communes of the Region; the coverage box is that territory's extent."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.79,
+   4.31,
+   50.92,
+   4.44
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.bruxelles.be/api/explore/v2.1/catalog/datasets/arbres-bomen-vbx-be-bm/exports/geojson?where=in_bbox(geo_point_2d,{s},{w},{n},{e})",
+  "page": 1000000,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "id": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "species"
+   }
+  }
+ ]
+}

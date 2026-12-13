@@ -21,6 +21,9 @@
    2.0
   ]
  ],
+ "countries": [
+  "GBR"
+ ],
  "provides": "lidar",
  "tile_zoom": 0,
  "params": {

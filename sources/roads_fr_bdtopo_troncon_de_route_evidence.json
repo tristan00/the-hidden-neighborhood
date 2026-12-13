@@ -1,0 +1,249 @@
+{
+ "id": "roads_fr_bdtopo_troncon_de_route_evidence",
+ "name": "IGN BD TOPO tronçons de route (France), around the place, for measured road widths and lanes",
+ "license": "Licence Ouverte Etalab 2.0 (IGN BD TOPO)",
+ "notes": [
+  "WFS https://data.geopf.fr/wfs/ows typeName BDTOPO_V3:troncon_de_route, GeoJSON in lon,lat (checked with probe 2026-12-13). Field meanings and code values from BD TOPO 3.4 Descriptif de contenu (IGN, juillet 2024; https://geoservices.ign.fr/sites/default/files/2024-08/DC_BDTOPO_3-4.pdf, now redirected to cartes.gouv.fr; read from the web.archive.org copy 2026-12-13).",
+  "Section 13.14 Tronçon de route. Read as EVIDENCE only (measured typical values), not as facts: OSM already maps every road with a richer class, and two road networks would be drawn twice.",
+  "largeur_de_chaussee (metres, decimal): 'width of the carriageway from verge to verge; in town measured from sidewalk to sidewalk; indicative, measured or estimated on the ground or on orthophotos in part of the cases and computed from the number of lanes in the rest' -> width. nombre_de_voies -> lanes ('Sans objet' for Chemin, Sentier, Escalier, Route empierrée: no value). sens_de_circulation: Double sens -> oneway no, Sens direct -> yes, Sens inverse -> -1 (OSM convention), Sans objet -> nothing. position_par_rapport_au_sol (-4..4, 'Gué ou radier' = ford) -> layer.",
+  "Class from nature: Type autoroutier -> motorway, Bretelle -> motorway_link is NOT assumed (a bretelle can join any road), so Bretelle, Route à 1 chaussée, Route à 2 chaussées, Rond-point keep class 'road' (OSM's value for a road of unknown class); Route empierrée and Chemin -> track; Sentier (< 2 m, no motor vehicles) -> kind path class path; Escalier -> kind path class steps. importance (1-6, traffic hierarchy) is not an administrative class and is not mapped to OSM classes. fictif=True sections (virtual links through squares) are skipped."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "tile_zoom": 16,
+ "radius_m": 1000.0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=BDTOPO_V3:troncon_de_route&outputFormat=application/json&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "nature": "Type autoroutier",
+    "fictif": "false",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "road",
+   "geom": "line",
+   "group": "road",
+   "set": {
+    "class": "motorway"
+   },
+   "attrs": {
+    "width": "largeur_de_chaussee",
+    "lanes": "nombre_de_voies",
+    "oneway": "sens_de_circulation",
+    "layer": "position_par_rapport_au_sol",
+    "name": "nom_collaboratif_gauche"
+   },
+   "codes": {
+    "oneway": [
+     [
+      "Double sens",
+      "no"
+     ],
+     [
+      "Sens direct",
+      "yes"
+     ],
+     [
+      "Sens inverse",
+      "-1"
+     ],
+     [
+      "Sans objet",
+      null
+     ]
+    ],
+    "layer": [
+     [
+      "Gué ou radier",
+      null
+     ],
+     [
+      "-4",
+      "-4"
+     ],
+     [
+      "-3",
+      "-3"
+     ],
+     [
+      "-2",
+      "-2"
+     ],
+     [
+      "-1",
+      "-1"
+     ],
+     [
+      "0",
+      "0"
+     ],
+     [
+      "1",
+      "1"
+     ],
+     [
+      "2",
+      "2"
+     ],
+     [
+      "3",
+      "3"
+     ],
+     [
+      "4",
+      "4"
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "nature": "Bretelle|Route à 1 chaussée|Route à 2 chaussées|Rond-point",
+    "fictif": "false",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "road",
+   "geom": "line",
+   "group": "road",
+   "set": {
+    "class": "road"
+   },
+   "attrs": {
+    "width": "largeur_de_chaussee",
+    "lanes": "nombre_de_voies",
+    "oneway": "sens_de_circulation",
+    "layer": "position_par_rapport_au_sol",
+    "name": "nom_collaboratif_gauche"
+   },
+   "codes": {
+    "oneway": [
+     [
+      "Double sens",
+      "no"
+     ],
+     [
+      "Sens direct",
+      "yes"
+     ],
+     [
+      "Sens inverse",
+      "-1"
+     ],
+     [
+      "Sans objet",
+      null
+     ]
+    ],
+    "layer": [
+     [
+      "Gué ou radier",
+      null
+     ],
+     [
+      "-4",
+      "-4"
+     ],
+     [
+      "-3",
+      "-3"
+     ],
+     [
+      "-2",
+      "-2"
+     ],
+     [
+      "-1",
+      "-1"
+     ],
+     [
+      "0",
+      "0"
+     ],
+     [
+      "1",
+      "1"
+     ],
+     [
+      "2",
+      "2"
+     ],
+     [
+      "3",
+      "3"
+     ],
+     [
+      "4",
+      "4"
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "nature": "Route empierrée|Chemin",
+    "fictif": "false",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "road",
+   "geom": "line",
+   "group": "road",
+   "set": {
+    "class": "track"
+   },
+   "attrs": {
+    "width": "largeur_de_chaussee",
+    "name": "nom_collaboratif_gauche"
+   }
+  },
+  {
+   "match": {
+    "nature": "Sentier",
+    "fictif": "false",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "path",
+   "geom": "line",
+   "group": "road",
+   "set": {
+    "class": "path"
+   },
+   "attrs": {
+    "width": "largeur_de_chaussee"
+   }
+  },
+  {
+   "match": {
+    "nature": "Escalier",
+    "fictif": "false",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "path",
+   "geom": "line",
+   "group": "road",
+   "set": {
+    "class": "steps"
+   },
+   "attrs": {
+    "width": "largeur_de_chaussee"
+   }
+  }
+ ]
+}

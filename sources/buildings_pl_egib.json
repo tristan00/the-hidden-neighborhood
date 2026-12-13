@@ -1,0 +1,149 @@
+{
+ "id": "buildings_pl_egib",
+ "name": "GUGiK EGiB aggregated buildings (Poland, county land and building registers), WFS",
+ "license": "GUGiK / county EGiB data, free of charge (Prawo geodezyjne i kartograficzne art. 40a, since 31.07.2020)",
+ "notes": [
+  "Service https://mapy.geoportal.gov.pl/wss/service/PZGIK/EGIB/WFS/UslugaZbiorcza (GetCapabilities read 2026-12-13): layers ms:dzialki and ms:budynki, outputFormat application/json, coordinates answered lon,lat for srsName urn:ogc:def:crs:EPSG::4326. GUGiK forwards each request to the county (powiat) EGiB WFS, so attribute completeness varies by county.",
+  "Fields of ms:budynki (county WFS validation reports of the EGiB aggregated service, e.g. wms16.epodgik.pl/walidator reports; GUGiK requirement list for the 'Budynki' layer): ID_BUDYNKU = full building id; RODZAJ = rodzaj budynku według KŚT (building class by the fixed-asset classification); KONDYGNACJE_NADZIEMNE / KONDYGNACJE_PODZIEMNE = number of storeys above / below ground.",
+  "RODZAJ letters are the EGiB map symbols of the KŚT classes (table of the EGiB regulation reproduced in county guidance 'opis danych ewidencyjnych budynku', powiat-brzeziny.pl 2014): p 101 industrial, t 102 transport and communications (stations, garages), h 103 commercial and service, s 104 tanks, silos and warehouses, b 105 office, z 106 hospitals and health care, k 107 education, science, culture and sport, g 108 production, service and farm buildings for agriculture, i 109 other non-residential, m 110 residential. i states no type; any other letter is kept as type_unread. Types set: m residential, p industrial, t transportation, h commercial, s warehouse, b office, z hospital, k civic, g farm_auxiliary.",
+  "Some counties withhold attributes: they answer 'brak_uprawnień' (no permission) instead of the storey count (seen in Kraków on 2026-12-13); such records give no levels."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   49.0,
+   14.1,
+   54.9,
+   24.2
+  ]
+ ],
+ "countries": [
+  "POL"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://mapy.geoportal.gov.pl/wss/service/PZGIK/EGIB/WFS/UslugaZbiorcza?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=ms:budynki&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "ID_BUDYNKU": "*",
+    "KONDYGNACJE_NADZIEMNE": "*!brak_uprawnień"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "ID_BUDYNKU",
+    "levels": "KONDYGNACJE_NADZIEMNE",
+    "type": "RODZAJ"
+   },
+   "codes": {
+    "type": [
+     [
+      "m",
+      "residential"
+     ],
+     [
+      "p",
+      "industrial"
+     ],
+     [
+      "t",
+      "transportation"
+     ],
+     [
+      "h",
+      "commercial"
+     ],
+     [
+      "s",
+      "warehouse"
+     ],
+     [
+      "b",
+      "office"
+     ],
+     [
+      "z",
+      "hospital"
+     ],
+     [
+      "k",
+      "civic"
+     ],
+     [
+      "g",
+      "farm_auxiliary"
+     ],
+     [
+      "i",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "ID_BUDYNKU": "*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "ID_BUDYNKU",
+    "type": "RODZAJ"
+   },
+   "codes": {
+    "type": [
+     [
+      "m",
+      "residential"
+     ],
+     [
+      "p",
+      "industrial"
+     ],
+     [
+      "t",
+      "transportation"
+     ],
+     [
+      "h",
+      "commercial"
+     ],
+     [
+      "s",
+      "warehouse"
+     ],
+     [
+      "b",
+      "office"
+     ],
+     [
+      "z",
+      "hospital"
+     ],
+     [
+      "k",
+      "civic"
+     ],
+     [
+      "g",
+      "farm_auxiliary"
+     ],
+     [
+      "i",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,38 @@
+{
+ "id": "ortho_fr_nc_fond_imagerie",
+ "name": "Nouvelle-Calédonie fond imagerie (Gouvernement NC / GIE SERAIL), ArcGIS tile cache",
+ "license": "Licence Ouverte (Gouvernement de la Nouvelle-Calédonie, GIE SERAIL, Province Nord)",
+ "notes": [
+  "Catalogue row ortho_nc_fond_imagerie. MapServer?f=json (2026-12-13): spatialReference wkid 102100 (Web Mercator), 256 px tiles from origin -20037508.34, LODs to 23; copyrightText 'GIE SERAIL / Province Nord / Gouvernement de la Nouvelle-Calédonie', description 'Licence d'utilisation : Licence Ouverte'.",
+  "Description: Sentinel-2 10 m, Quickbird 2.4 and 0.6 m, aerial photographs 0.5 m; Grand Nouméa from GIE SERAIL orthophotos at 0.5 m, flown September 2022. Probe at Nouméa: tile z19 answers 200, z20 and z21 answer 404, so z19 (0.28 m pixels at 22°S) is the finest level actually served; outside photo areas the cache holds satellite imagery only.",
+  "Tile URL pattern /MapServer/tile/{z}/{y}/{x} (ArcGIS REST, row before column)."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   -26.20108,
+   156.25571,
+   -14.82636,
+   174.27571
+  ]
+ ],
+ "countries": [
+  "NCL"
+ ],
+ "tile_zoom": 0,
+ "radius_m": 260.0,
+ "params": {
+  "url": "https://tiles.arcgis.com/tiles/TZcrgU6CIbqWt9Qv/arcgis/rest/services/fond_imagerie/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 19,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 600
+ }
+}

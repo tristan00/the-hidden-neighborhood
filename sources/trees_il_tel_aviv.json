@@ -1,0 +1,43 @@
+{
+ "id": "trees_il_tel_aviv",
+ "name": "Tel Aviv-Yafo tree survey (IView2 layer 628 עצים)",
+ "license": "Tel Aviv-Yafo Municipality open data terms (free reuse with attribution and a link to the licence; https://opendatasource.tel-aviv.gov.il/en/Pages/faq.aspx)",
+ "notes": [
+  "Layer metadata (field names and Hebrew aliases) from the service itself: https://gisn.tel-aviv.gov.il/arcgis/rest/services/IView2/MapServer/628?f=json. Municipal tree survey points (data_source e.g. Survey 2017).",
+  "scientific_name (לטיני מדעי, Latin name, often empty) else tree_name (שם העץ, Hebrew common name) -> species. No height, trunk or crown fields."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   32.02,
+   34.73,
+   32.15,
+   34.86
+  ]
+ ],
+ "countries": [
+  "ISR"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gisn.tel-aviv.gov.il/arcgis/rest/services/IView2/MapServer/628/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "oid": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "scientific_name|tree_name"
+   }
+  }
+ ]
+}

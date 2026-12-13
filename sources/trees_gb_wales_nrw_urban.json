@@ -1,0 +1,46 @@
+{
+ "id": "trees_gb_wales_nrw_urban",
+ "name": "NRW Urban Trees 2018: individual tree points (Wales)",
+ "license": "Open Government Licence v3 (Natural Resources Wales; DataMapWales / data.gov.uk 'Urban Tree Cover 2018')",
+ "notes": [
+  "Layer inspire-nrw:NRW_URBAN_TREES_2018_POINTS of the keyless DataMapWales GeoServer https://datamap.gov.wales/geoserver/ows (layer page https://datamap.gov.wales/layers/inspire-nrw:NRW_URBAN_TREES_2018_POINTS; metadata NRW_DS124851). Phase 4 (2018) of NRW's Urban Tree Cover survey: points = individual trees, a separate polygon layer holds groups of trees; mapped over the urban extents of Welsh towns (methodology: NRW (2020) 'Tree Cover in Wales' Towns and Cities').",
+  "The only attribute is treesize (values seen: S, M, L). Its meaning (crown or height classes) is not defined on the layer page or the metadata, so it is kept unread (size_unread) rather than turned into a height.",
+  "Asked with srsName urn:ogc:def:crs:EPSG::4326; this server answers lon,lat order for it (checked: -3.18, 51.48 at Cardiff).",
+  "Coverage box: Wales (DataMapWales extent)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   51.37,
+   -5.35,
+   53.45,
+   -2.65
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://datamap.gov.wales/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=inspire-nrw:NRW_URBAN_TREES_2018_POINTS&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "size": "treesize"
+   },
+   "codes": {
+    "size": []
+   }
+  }
+ ]
+}

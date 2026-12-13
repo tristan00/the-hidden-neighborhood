@@ -1,0 +1,66 @@
+{
+ "id": "retaining_walls_ca_victoria_parks",
+ "name": "City of Victoria parks retaining walls",
+ "license": "City of Victoria open data (Open Government Licence - City of Victoria)",
+ "notes": [
+  "Layer https://maps.victoria.ca/server/rest/services/OpenData/OpenData_Parks/MapServer/61 ('Retaining Wall (Parks)', 395 records when ported 2026-12-13; catalogue row wall_retaining_walls_parks, Appendix E). Field meanings from the layer's own field list, aliases and coded-value domains (layer JSON ?f=json).",
+  "LifecycleStatus domain ACT Active kept (proposed, removed, abandoned, does-not-exist left out). Material values concrete, stone, wood kept; other states nothing."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   48.3952,
+   -123.4043,
+   48.4596,
+   -123.3165
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://maps.victoria.ca/server/rest/services/OpenData/OpenData_Parks/MapServer/61/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "LifecycleStatus": "ACT"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "attrs": {
+    "material": "Material"
+   },
+   "set": {
+    "type": "retaining_wall"
+   },
+   "codes": {
+    "material": [
+     [
+      "concrete",
+      "concrete"
+     ],
+     [
+      "stone",
+      "stone"
+     ],
+     [
+      "wood",
+      "wood"
+     ],
+     [
+      "other",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}
