@@ -304,6 +304,7 @@ pub fn run(w: &mut World) -> Result<()> {
         hit as f64 >= d.dual.share * (n + 1) as f64
     };
     let mut duals = 0;
+    let mut oneways = 0;
     for (pi, (wi, _)) in pieces.iter().enumerate() {
         let (c, class) = &ways[*wi];
         let rev = way_rev[*wi];
@@ -314,10 +315,14 @@ pub fn run(w: &mut World) -> Result<()> {
             parking.swap(0, 1);
         }
         let mut inferred = vec![];
-        // a carriageway of a divided road carries half the class's lanes and width
+        // a carriageway of a divided road carries half the class's lanes and width; so does an
+        // untold one-way street of a class whose lanes run both ways (a lane or more each way): it
+        // carries one direction's
         let dual = dual_of(pi);
         duals += dual as usize;
-        let part = if dual { 0.5 } else { 1.0 };
+        let one_dir = !dual && is_oneway(c) && k.lanes >= 2.0 && c.f("lanes").is_none() && c.f("width").is_none();
+        oneways += one_dir as usize;
+        let part = if dual || one_dir { 0.5 } else { 1.0 };
         // a class of no traffic lanes (pedestrian streets, shared living streets) keeps none unless
         // the way states its lanes
         let lanes = c.f("lanes").filter(|x| *x >= 1.0 && !matches(Some(class), &d.no_lane_classes)).map(|x| x as u32);
@@ -364,6 +369,7 @@ pub fn run(w: &mut World) -> Result<()> {
         tmp.push((pi, hw, ((lanes_n as f64 * lw / 2.0).min(hw1), (lanes_n as f64 * floor_lane / 2.0 + floor_shared).min(hw1)), width_inferred, tags, walk_off, lanes_n, inferred, parking));
     }
     w.ledger.infer("street pieces read as one carriageway of a divided road (half lanes and width)", duals);
+    w.ledger.infer("untold one-way street pieces given one direction's lanes and width (half their class's)", oneways);
     let mut verge_med: BTreeMap<String, f64> = BTreeMap::new();
     for (k, mut v) in verge_obs {
         v.sort_by(|a, b| a.total_cmp(b));

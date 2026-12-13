@@ -84,6 +84,16 @@ track = "ignore"
 water = "ignore"
 gravel = "terrain"
 deck = "ignore"
+# street surfaces by what they are stated to be paved with, and what is drawn across the street:
+# the model's "Bike Lane" and "Parking" are road classes (groups above); setts and cobbles laid in
+# a carriageway are road to it too. A street of no traffic lanes is drawn by its material like any
+# other: the model labels pavement by its look, not its use (Montpellier, 197 Panoramax photos,
+# 2026-12-13: on lane-less streets' pixels it said road 1.34 M px, sidewalk 0.74 M)
+sett = "road"
+cycle_track = "road"
+parking_bay = "road"
+parking_lane = "road"
+island = "sidewalk"
 [scene.prop]
 utility_pole = ["pole", 0.15]
 pole = ["pole", 0.15]
