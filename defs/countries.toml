@@ -1,0 +1,6 @@
+# Country outlines for manifests that name the countries they cover (`countries` in a manifest).
+# Natural Earth 1:10m admin-0 countries (public domain): borders placed to about a few hundred
+# metres, finer than any service's own edge; ADM0_A3 is its three-letter code (ISO 3166-1 alpha-3
+# where one exists; France is FRA here, where ISO_A3 reads -99 in some releases).
+url = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_0_countries.geojson"
+code_field = "ADM0_A3"

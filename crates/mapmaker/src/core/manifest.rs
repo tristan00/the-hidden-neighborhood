@@ -49,6 +49,10 @@ pub struct Manifest {
     pub priority: i64,
     /// "global", or a list of [south, west, north, east] boxes
     pub coverage: Value,
+    /// the countries the service covers (defs countries.toml codes): a place outside them is out
+    /// of coverage even inside a box (national services answer fill or errors abroad)
+    #[serde(default)]
+    pub countries: Vec<String>,
     /// for a raster: the name concepts know it by (several sources covering different countries
     /// provide the same raster); the id when absent
     #[serde(default)]
@@ -69,7 +73,12 @@ pub struct Manifest {
 pub const ROLES: [&str; 4] = ["facts", "evidence", "raster", "verification"];
 
 impl Manifest {
-    pub fn covers(&self, s: f64, w: f64, n: f64, e: f64) -> bool {
+    /// the boxes reach the square and, where the manifest names countries, the place (`country`,
+    /// the country at its centre) is in one of them
+    pub fn covers(&self, s: f64, w: f64, n: f64, e: f64, country: Option<&str>) -> bool {
+        if !self.countries.is_empty() && !country.is_some_and(|c| self.countries.iter().any(|x| x == c)) {
+            return false;
+        }
         match &self.coverage {
             Value::String(g) if g == "global" => true,
             Value::Array(boxes) => boxes.iter().any(|b| {

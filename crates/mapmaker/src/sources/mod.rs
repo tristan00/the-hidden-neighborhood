@@ -75,7 +75,8 @@ pub fn probe(dir: &Path, id: &str, proj: &Proj, half: f64) -> Result<String> {
     let ms = load_all(dir)?;
     let m = ms.iter().find(|m| m.id == id).with_context(|| format!("no source {id} in {}", dir.display()))?;
     let (s, w, n, e) = proj.bbox(m.radius_m.unwrap_or(half));
-    if !m.covers(s, w, n, e) {
+    let country = if m.countries.is_empty() { None } else { crate::core::countries::at((s + n) / 2.0, (w + e) / 2.0)? };
+    if !m.covers(s, w, n, e, country.as_deref()) {
         return Ok(format!("{id}: out of coverage here"));
     }
     let t = Instant::now();
@@ -118,7 +119,12 @@ pub fn probe(dir: &Path, id: &str, proj: &Proj, half: f64) -> Result<String> {
 pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Result<Fetched> {
     let ms: Vec<Manifest> = load_all(dir)?.into_iter().filter(|m| m.role != "verification").collect();
     let (s, w, n, e) = proj.bbox(half);
-    let (cover, out): (Vec<Manifest>, Vec<Manifest>) = ms.into_iter().partition(|m| m.covers(s, w, n, e));
+    // the place's country, looked up only when some manifest names countries
+    let country = if ms.iter().any(|m| !m.countries.is_empty()) { crate::core::countries::at((s + n) / 2.0, (w + e) / 2.0)? } else { None };
+    if let Some(c) = &country {
+        ledger.param("place.country", serde_json::json!(c), true, 1);
+    }
+    let (cover, out): (Vec<Manifest>, Vec<Manifest>) = ms.into_iter().partition(|m| m.covers(s, w, n, e, country.as_deref()));
     for m in &out {
         ledger.source(&m.id, Status::OutOfCoverage, 0, std::time::Duration::ZERO, "");
     }

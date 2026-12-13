@@ -13,6 +13,9 @@
    9.6
   ]
  ],
+ "countries": [
+  "FRA"
+ ],
  "provides": "lidar",
  "tile_zoom": 0,
  "params": {
