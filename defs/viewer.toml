@@ -104,9 +104,47 @@ trunk_ratio = 0.03
 trunk_min = 0.12
 trunk_sides = 6
 crown_segments = 10
-crown_rings = 6
-# needle-leaved crowns are cones, others ellipsoids; their colour from render.toml, needle darkened
+# crown colour from render.toml; needle-leaved crowns darkened by this
 needle_dim = 0.75
+# a stated trunk diameter (map tree `trunk`, m) is drawn as stated; trunk_ratio is for the others
+# a crown with no form takes its leaf type's (needle-leaved: conical), else `default`
+unknown_form = { needleleaved = "conical", default = "round" }
+
+# crown forms (defs/flora.toml forms): each crown is a solid of revolution between the crown base
+# and the top (both measured or stated), its outline given as [t, r] points: t the height up the
+# crown (0 base, 1 top), r the radius as a share of half the crown diameter (measured or stated).
+# The outlines draw each crown-shape class as its definition says (USDA FS / UF-IFAS fact sheets'
+# classes); the size of every crown is the tree's own.
+# round or oval: an ellipse, r = sqrt(1 - (2t - 1)^2)
+[tree.form.round]
+outline = [[0.0, 0.0], [0.1, 0.6], [0.25, 0.866], [0.5, 1.0], [0.75, 0.866], [0.9, 0.6], [1.0, 0.0]]
+# conical (pyramidal): widest at the base, a straight taper to the leader
+[tree.form.conical]
+outline = [[0.0, 0.0], [0.02, 0.9], [0.08, 1.0], [1.0, 0.0]]
+# columnar: sides near parallel, rounded at both ends
+[tree.form.columnar]
+outline = [[0.0, 0.0], [0.05, 0.7], [0.15, 1.0], [0.8, 1.0], [0.92, 0.7], [1.0, 0.0]]
+# vase: narrow at the base, widening upward to a rounded top
+[tree.form.vase]
+outline = [[0.0, 0.0], [0.05, 0.3], [0.4, 0.7], [0.75, 1.0], [0.9, 0.8], [1.0, 0.0]]
+# spreading: widest above the middle, a flattened top
+[tree.form.spreading]
+outline = [[0.0, 0.0], [0.15, 0.7], [0.5, 0.97], [0.7, 1.0], [0.88, 0.8], [1.0, 0.0]]
+# weeping: widest low, branches hanging to the crown base as a skirt
+[tree.form.weeping]
+outline = [[0.0, 0.85], [0.1, 0.97], [0.4, 1.0], [0.7, 0.85], [0.9, 0.5], [1.0, 0.0]]
+# palm: a bare trunk to the crown, the leaves a rosette from its top
+[tree.form.palm]
+outline = []
+[tree.palm]
+# leaves drawn per crown (a drawing simplification: crowns carry more)
+fronds = 12
+# a leaf's width at its widest, as a share of its length
+width = 0.18
+# a leaf's midrib from where it springs: [share of the crown radius out, height in crown radii, width
+# share]: rising a little, arching over, the tip hanging half a radius down (the arching fronds of
+# fan and feather palms)
+blade = [[0.0, 0.0, 0.0], [0.35, 0.1, 0.8], [0.7, -0.15, 1.0], [1.0, -0.5, 0.3]]
 
 # barrier thickness (m) by kind; others get default
 [barrier.thickness]
