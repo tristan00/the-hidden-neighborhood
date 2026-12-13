@@ -406,3 +406,26 @@ Every street-photo number in the rows above (U, P, R, S, L, N, V) was measured w
 | Y7 | G8-17: tuning places kept apart from test places, and each tuned value records the places it came from | todo |
 | Y8 | The photo check runs over 60 s on Raleigh (1282 photos, 225 s with the fit; the stated pose drops the 17x31 per-photo search) | todo: measure after Y4 |
 | Y9 | The builder items of verify/SYNTHESIS.md, by rank (G1-16 street surfaces, G1-18/19 curbs, G2-37 open structures, G5-41/42 fence forms, G4 tree geometry, G3-11/12/14 facades, G6-07 poles and wires, G9-17 sun), each measured on holdouts and photos at the stated pose, never tuned on them | todo |
+
+## T. Port: tree species, crown forms and GBIF genus shares (remote_gap #19/#20; rerank V13, V14, FH-16, FH-17)
+
+Ported from ORIGIN `crates/area_describer/src/observations.rs` (genus -> leaf type/cycle), `ecology.rs` (GBIF genus facets), `models/tag_maps.json` (tree_genera) and V13 `crates/client/src/flora/tree.rs` + `assets/data/flora.json` (genus/species/cultivar words -> look; crown envelope, palm, columnar shell), into the current architecture: `defs/flora.toml` (genus/species/cultivar/vernacular tables, keyed by botanical genus), `concepts/tree_name.rs` (name resolution, tested), `concepts/tree.rs`, `sources/gbif.rs` + `sources/gbif_plants.json` (evidence), viewer forms in `defs/viewer.toml [tree.form.*]`.
+
+| # | Task | Status |
+|---|---|---|
+| T1 | Map trees carry genus, species (botanical when known), leaf_type, leaf_cycle, trunk (diameter from OSM circumference), form, form_from. OSM no longer folds genus/taxon/species:en into one string (genus, common names in 6 languages, cultivar read apart) | done |
+| T2 | City inventories: coded-value domains decoded from the layer's own definition (Columbus SP_CODE -> "Maple, Norway"), botanical/genus/common/cultivar fields read apart, attributes from other plausible layers (Cincinnati inventory species onto the county tree centroids). Side effect: Columbus "Vacant Site"/"Stump" records, previously mapped as trees, are now excluded | done: clintonville tree holdout found 0.387 (119 withheld) -> 0.517 (89); oakley 0.506 (1315) -> 0.512 (1374) |
+| T3 | Genus/species -> leaf type, leaf cycle, crown form (round, conical, columnar, vase, spreading, weeping, palm) via defs/flora.toml; stated tags win; unknown names listed as a ledger gap | done. The form table was written from the USDA FS / UF-IFAS fact sheets' crown-shape classes but NOT re-read line by line (EDIS refused automated reading): check rows against the sheets |
+| T4 | Leaf-off orthophoto now gives the leaf cycle (green = evergreen) instead of calling every green crown needle-leaved (FH-17: broadleaved evergreens) | done |
+| T5 | Crown form from the lidar crown profile (volume form factor: cone 1/3, paraboloid 1/2) | tried and dropped: on named trees it does not separate spruces (mean 0.58, n=11) from maples (0.50, n=18) or planes (0.68); the 0.5 m canopy raster does not resolve conifer tips |
+| T6 | Unnamed trees: the commonest (form, leaf type) of the named trees around (place facts + OSM evidence square) sharing the observed leaf cycle/type, else of GBIF occurrence records of the flora genera in a 10 km square; form_from local/gbif, counted as inferred; too few -> gap | done |
+| T7 | Viewer: each crown a solid of revolution with its form's outline between the measured crown base and top, measured width; palms as trunk + rosette of hanging leaves; stated trunk diameter drawn | done |
+| T8 | Inventory DBH and height (units not stated by the layers: inches/feet vs cm/m) | todo |
+| T9 | Leaf-off drawing by render date; bark/colour per genus; cards/limbs | todo |
+
+Numbers (trees; form counts; where forms came from), before -> after:
+- oakley 2381: before no forms (2266 ellipsoids, 115 cones by leaf); after round 2259, conical 115, vase 7; from genus 36, local 2230, gbif 115. Named 36 (Cincinnati inventory onto centroids).
+- clintonville 1054 -> 1052 (vacant sites out): after round 983, conical 62, vase 7; genus 78 (Picea 18, Acer 24, Ulmus 6 ...), local 931, gbif 43. The inventory's spruce row, ellipsoids before, is conical.
+- montpellier 946: after round 946 (genus 44 Platanus, local 902). Ortho not leaf-off, so no cycle is observed and the named pool's mode (round deciduous, 1311 of 2972) fills all.
+- saint_denis 860: after round 734, columnar 126 (evergreen crowns: the pair columnar+needle is the plurality of named evergreens around, 22 of 74 - weak). No named trees in the square.
+- check: unchanged at all four places (only the tree count tested at clintonville). cargo test: 13 mapmaker (2 new), 1 viewer pass.
