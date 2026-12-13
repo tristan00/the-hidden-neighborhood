@@ -99,13 +99,17 @@ def score(sid):
         sc["check.rules_failing"] = sum(1 for v in rules.values() if v.get("failed"))
         sc["check.failures"] = sum(v.get("failed", 0) for v in rules.values())
         sc["check.tested"] = sum(v.get("tested", 0) for v in rules.values())
-    r = load(d / "photos/report.json")
-    if r and r.get("compared"):
-        sc["photos.compared"] = r["compared"]
-        for g, v in r["groups"].items():
-            for k, short in (("share_of_photo_the_map_also_shows", "p2m"), ("share_of_map_the_photo_also_shows", "m2p")):
-                if v.get(k) is not None and v.get("photo_px", 0) > 0 and v.get("map_px", 0) > 0:
-                    sc[f"photos.{g}.{short}"] = round(v[k], 3)
+    # one report per photo service (photos/<service>/report.json); each service scored on its own,
+    # never pooled (their cameras differ)
+    for rep in sorted((d / "photos").glob("*/report.json")) if (d / "photos").is_dir() else []:
+        r = load(rep)
+        svc = rep.parent.name
+        if r and r.get("compared"):
+            sc[f"photos.{svc}.compared"] = r["compared"]
+            for g, v in r["groups"].items():
+                for k, short in (("share_of_photo_the_map_also_shows", "p2m"), ("share_of_map_the_photo_also_shows", "m2p")):
+                    if v.get(k) is not None and v.get("photo_px", 0) > 0 and v.get("map_px", 0) > 0:
+                        sc[f"photos.{svc}.{g}.{short}"] = round(v[k], 3)
     v = load(d / "verify.json")
     if isinstance(v, list):
         for h in v:
