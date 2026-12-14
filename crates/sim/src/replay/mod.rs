@@ -2,6 +2,7 @@
 //! scenarios that check the game headless on a place or the test course. Values in
 //! `defs/sim/replay.toml`.
 
+pub mod api;
 pub mod course;
 pub mod hash;
 pub mod log;

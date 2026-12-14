@@ -40,7 +40,7 @@ fn start(map: &Map, night: bool) -> String {
 }
 
 /// the scenario day's UTC time this many hours after local solar noon
-pub(super) fn start_at(map: &Map, after_noon: f64) -> String {
+pub fn start_at(map: &Map, after_noon: f64) -> String {
     let utc_noon = map::units::NOON_HOUR - map.meta.lon / map::units::DEG_TURN * map::units::HOURS_PER_DAY;
     let h = (utc_noon + after_noon).rem_euclid(map::units::HOURS_PER_DAY);
     let mins = (h.fract() * map::units::MIN_PER_HOUR) as u32;

@@ -4,6 +4,7 @@
 //! can grip, jumps onto tops it can reach, falls and lands (hurt past its safe drop), swims, and
 //! goes in and out of buildings by their doors. Values in `defs/sim/body.toml`.
 
+pub mod audit;
 pub mod indoor;
 mod motion;
 pub mod nav;
