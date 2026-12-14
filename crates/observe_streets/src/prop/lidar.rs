@@ -66,10 +66,6 @@ pub struct Poles {
     kinds: Vec<String>,
     /// the kind of a pole no source names
     kind: String,
-    /// a pole's cell has at most this share of returns that are not their pulse's only one (a
-    /// crown's many layers give many; a pole, a lamp head and a wire few)
-    multi_band: String,
-    max_multi: f64,
     /// the form a prop of each kind takes when the lidar shows its top over the road (an arm)
     arm_form: BTreeMap<String, String>,
     /// a prop of these kinds no tag or arm gives a form is a post-top one up to this height (m)
@@ -216,11 +212,6 @@ fn lidar_poles(w: &World, d: &Poles, blds: &geo::MultiPolygon) -> Option<Vec<(P,
             }
             if !top {
                 continue;
-            }
-            if let Some(mb) = r.band(&d.multi_band) {
-                if r.get(mb, x as usize, y as usize) as f64 > d.max_multi {
-                    continue;
-                }
             }
             let p = r.at_px(x as f64, y as f64);
             if w.in_bounds(p) && !blds.contains(&geo::Point(p)) && !w.map.trees.iter().any(|t| gx::dist(P { x: t.p[0], y: t.p[1] }, p) <= t.crown / 2.0) {

@@ -456,11 +456,6 @@ arm_reach = 4.0
 apart = 2.0
 kinds = ["utility_pole", "street_lamp", "traffic_signal", "power_tower"]
 kind = "pole"
-# a pole cell has at most 30 % of its returns from multi-return pulses (a crown above 2 m gives
-# 40-70 % in LiDAR HD and 3DEP leaf-on data; a pole or lamp head is hit once): tools/ept_raster.py
-# band multi
-multi_band = "multi"
-max_multi = 0.3
 # a lamp or signal whose top the lidar shows over the road carries an arm over it
 arm_form = { street_lamp = "column_arm", traffic_signal = "mast_arm", pole = "column_arm" }
 # a lamp of no stated form up to 6 m is post-top (EN 13201 / EN 40: post-top luminaires on 3-6 m
