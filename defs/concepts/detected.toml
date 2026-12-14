@@ -270,3 +270,59 @@ min_fill = 0.6
 off_carriageway = true
 parking_facts = "parking"
 height = 0.3
+
+# The open-vocabulary detector's boxes (SRC136; aerial_cover.toml owl): after the trained models and
+# the colour and lidar rows above, so a box adds only what they missed. Sizes as above: a pool 3-25 m
+# long, 2-12 m wide (a plunge pool to a 25 m lap pool); a trampoline's 2.4-4.9 m mat; a shed 1.8-6 m a
+# side (6 x 4 ft to a one-car garage), 2.4 m high (8 ft walls); a deck 2-12 m (IRC R507 decks: a few
+# joist spans), 0.6 m up (under the 30 in = 0.76 m above which IRC R312 asks a guard); a pool level
+# with the ground, a trampoline's frame 0.9 m up (as above); a box
+# fills its piece at least 60 % (a box is drawn round the thing, corners and all).
+[[detector]]
+how = "class"
+kind = "pool"
+layer = "owl"
+class = "pool"
+classes = ["none", "pool", "trampoline", "shed", "deck", "solar_panel"]
+length = [3.0, 25.0]
+width = [2.0, 12.0]
+min_fill = 0.6
+off_carriageway = true
+parking_facts = "parking"
+height = 0.0
+[[detector]]
+how = "class"
+kind = "trampoline"
+layer = "owl"
+class = "trampoline"
+classes = ["none", "pool", "trampoline", "shed", "deck", "solar_panel"]
+length = [2.4, 4.9]
+width = [2.4, 4.9]
+min_fill = 0.6
+off_carriageway = true
+parking_facts = "parking"
+height = 0.9
+[[detector]]
+how = "class"
+kind = "shed"
+layer = "owl"
+class = "shed"
+classes = ["none", "pool", "trampoline", "shed", "deck", "solar_panel"]
+length = [1.8, 6.0]
+width = [1.8, 6.0]
+min_fill = 0.6
+off_carriageway = true
+parking_facts = "parking"
+height = 2.4
+[[detector]]
+how = "class"
+kind = "deck"
+layer = "owl"
+class = "deck"
+classes = ["none", "pool", "trampoline", "shed", "deck", "solar_panel"]
+length = [2.0, 12.0]
+width = [2.0, 12.0]
+min_fill = 0.6
+off_carriageway = true
+parking_facts = "parking"
+height = 0.6

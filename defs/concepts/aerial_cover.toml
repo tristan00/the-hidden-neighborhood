@@ -5,6 +5,9 @@
 cell = 0.25
 otsu_bins = 128
 unknown = "unknown"
+# crown classes: in a leaf-off orthophoto (the tree concept's judgement) the ground under bare
+# crowns is read from the classes after them (VEG80)
+crown_classes = ["tree"]
 
 [[layer]]
 name = "ndvi"
@@ -38,6 +41,12 @@ expr = "luma"
 name = "height"
 raster = "lidar"
 expr = "height"
+# the tallest lidar height within 18 m (what could cast a shadow on the cell)
+[[layer]]
+name = "tall_near"
+raster = "lidar"
+expr = "height"
+max_within = 18.0
 [[layer]]
 name = "footprint"
 facts = "building"
@@ -62,6 +71,13 @@ raster = "land_cover_flair"
 expr = "class"
 classes = ["building", "pervious", "impervious", "bare_soil", "water", "coniferous", "deciduous", "brushwood", "vineyard", "herbaceous", "agricultural", "plowed", "pool", "snow", "clear_cut", "mixed", "ligneous", "greenhouse", "other"]
 
+# the open-vocabulary detector's boxes (SRC135, SRC136; sources/detect_owl.json): its class per cell
+[[layer]]
+name = "owl"
+raster = "detect_owl"
+expr = "class"
+classes = ["none", "pool", "trampoline", "shed", "deck", "solar_panel"]
+
 # the ground and roof net trained by tools/setup.py (defs/models/ground.toml, sources/ground_model.json;
 # SRC139, STR031, LOT87): its class per cell, in the model's class order
 [[layer]]
@@ -84,15 +100,29 @@ classes = ["other", "street", "driveway", "parking", "walk", "patio", "deck", "p
 [[class]]
 name = "roof"
 is = { cover = "building" }
+# a pool apart from open water (VEG86): the published cover's, the yard model's and FLAIR's pool
+[[class]]
+name = "pool"
+is = { cover = "pool" }
+[[class]]
+name = "pool"
+is = { yard_net = "pool" }
+[[class]]
+name = "pool"
+is = { flair = "pool" }
 [[class]]
 name = "water"
-is = { cover = "water|pool" }
+is = { cover = "water" }
+# made ground that lets water in: CoSIA "Zone perméable" (gravel, stabilised earth)
+[[class]]
+name = "gravel"
+is = { cover = "unsealed" }
 [[class]]
 name = "paved"
 is = { cover = "paved|paved_under_canopy" }
 [[class]]
 name = "bare"
-is = { cover = "bare|unsealed|shore|ploughed|clearcut" }
+is = { cover = "bare|shore|ploughed|clearcut" }
 [[class]]
 name = "tree"
 is = { cover = "conifer|broadleaf|mixed_trees" }
@@ -132,7 +162,7 @@ name = "court"
 is = { yard_net = "court" }
 [[class]]
 name = "water"
-is = { yard_net = "pool|water" }
+is = { yard_net = "water" }
 # the FLAIR model's bare soil and open water (VEG85): its bare-soil IoU 61 % and water the best of its
 # classes on the FLAIR test set (model card), ahead of the colour and index rows below
 [[class]]
@@ -140,7 +170,20 @@ name = "bare"
 is = { flair = "bare_soil|plowed" }
 [[class]]
 name = "water"
-is = { flair = "water|pool" }
+is = { flair = "water" }
+# shadow (VEG86, VEG87): ground darker than any lit open surface (sRGB luma under 40, a linear
+# reflectance of 0.02, below fresh asphalt's 0.05: US EPA Cool Pavements) with something at least
+# 2 m tall within 18 m to cast it (aerial survey flies with the sun at least 30 degrees up, USDA
+# NAIP specification, so a 10 m crown's shadow reaches 17 m) is not read as open ground: it stays
+# unclassed and takes the surface around it (ground.rs), as ground under a crown does; not water
+# (the index), not a lidar roof
+[[class]]
+name = "shadow"
+range = { luma = ["-inf", 40.0], tall_near = [2.0, "inf"], ndwi = ["-inf", 0.0] }
+[[class]]
+name = "shadow"
+absent = ["ndwi"]
+range = { luma = ["-inf", 40.0], tall_near = [2.0, "inf"], height = ["-inf", 2.0] }
 [[class]]
 name = "roof"
 is = { seg = "building" }

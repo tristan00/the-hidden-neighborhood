@@ -22,6 +22,8 @@ cycleway = "asphalt"
 parking = "asphalt"
 patio = "paving"
 court = "asphalt"
+pool = "pool"
+gravel = "gravel"
 
 # car parks and courts are laid out as rectangles: a piece filling 85 % of its oriented box (the
 # remote's yard regions snapped at 0.85: a rectangle with its corners rounded by 3 m at 20 x 30 m

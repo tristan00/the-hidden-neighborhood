@@ -109,7 +109,18 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         parts.push((lot, String::new(), gx::clean(region)));
     }
-    let Some(cov) = w.cover.clone() else {
+    // a leaf-off orthophoto sees the ground under bare crowns: read it there (VEG80)
+    let leaf_off = w.map.season.as_ref().is_some_and(|s| s.imagery_leaf == "off");
+    let cover = w.cover.clone().map(|mut c| {
+        if leaf_off {
+            c.class = c.under.clone();
+        }
+        c
+    });
+    if leaf_off {
+        w.ledger.observe("ground under bare crowns read from the leaf-off orthophoto", 1);
+    }
+    let Some(cov) = cover else {
         w.ledger.gap("ground cover from imagery", "no aerial cover here; open ground takes its lot's commonest mapped surface");
         let (mut from_lot, mut from_use, mut default) = (0, 0, 0);
         for (lot, u, region) in parts {

@@ -25,6 +25,10 @@ struct Layer {
     /// ... or mapped areas of this kind: 1 inside one, 0 elsewhere
     #[serde(default)]
     facts: String,
+    /// each cell takes the largest value within this many metres (a square window): what stands
+    /// near enough to cast a shadow on it
+    #[serde(default)]
+    max_within: f64,
     /// a categorical layer: these names, by value
     #[serde(default)]
     classes: Vec<String>,
@@ -70,6 +74,8 @@ struct Def {
     otsu_bins: usize,
     /// the class of cells no rule matches
     unknown: String,
+    /// classes that are tree crowns: under them a leaf-off image shows the ground (Cover.under)
+    crown_classes: Vec<String>,
 }
 
 fn read(r: &Raster, expr: &str, p: P) -> Option<f64> {
@@ -91,6 +97,31 @@ fn read(r: &Raster, expr: &str, p: P) -> Option<f64> {
         }
         name => b(name).filter(|v| !v.is_nan()),
     }
+}
+
+/// each cell's largest finite value within k cells (a square window), along rows then columns
+fn max_filter(v: &[f32], n: usize, k: usize) -> Vec<f32> {
+    let pass = |src: &[f32], along_rows: bool| -> Vec<f32> {
+        let mut out = vec![f32::NAN; n * n];
+        for a in 0..n {
+            for b in 0..n {
+                let mut m = f32::NAN;
+                for c in b.saturating_sub(k)..=(b + k).min(n - 1) {
+                    let x = if along_rows { src[a * n + c] } else { src[c * n + a] };
+                    if x.is_finite() && !(m >= x) {
+                        m = x;
+                    }
+                }
+                if along_rows {
+                    out[a * n + b] = m;
+                } else {
+                    out[b * n + a] = m;
+                }
+            }
+        }
+        out
+    };
+    pass(&pass(v, true), false)
 }
 
 /// Otsu's threshold over finite values
@@ -158,6 +189,9 @@ pub fn run(w: &mut World) -> Result<()> {
                     v[j * n + i] = x as f32;
                 }
             }
+        }
+        if l.max_within > 0.0 {
+            v = max_filter(&v, n, (l.max_within / d.cell).ceil() as usize);
         }
         if !l.classes.is_empty() {
             cats.insert(l.name.clone(), l.classes.clone());
@@ -234,18 +268,28 @@ pub fn run(w: &mut World) -> Result<()> {
             rules.push((rng, is));
         }
     }
-    let mut class = vec![unknown; n * n];
+    let crown: Vec<bool> = d.class.iter().map(|c| d.crown_classes.contains(&c.name)).collect();
+    let (mut class, mut under) = (vec![unknown; n * n], vec![unknown; n * n]);
     for k in 0..n * n {
+        let mut first = true;
         for (ci, (rng, is)) in rules.iter().enumerate() {
             let ok = rng.iter().all(|(l, lo, hi)| layers.get(l).is_some_and(|v| !v[k].is_nan() && (v[k] as f64) >= *lo && (v[k] as f64) < *hi))
                 && is.iter().all(|(l, vals)| vals.contains(&layers[l][k]));
-            if ok {
+            if !ok {
+                continue;
+            }
+            if first {
                 class[k] = name_of[ci];
+                first = false;
+            }
+            // the first class that is not a crown: what lies under it
+            if !crown[ci] {
+                under[k] = name_of[ci];
                 break;
             }
         }
     }
-    let cov = Cover { cell: d.cell, nx: n, ny: n, x0, y0: x0, names, class, layers };
+    let cov = Cover { cell: d.cell, nx: n, ny: n, x0, y0: x0, names, class, under, layers };
     let (sh, _) = cov.shares(&w.bounds);
     w.ledger.param("aerial_cover.shares", serde_json::json!(sh), true, n * n);
     if let Some(dir) = std::env::var_os("MAPMAKER_DUMP_RASTERS") {

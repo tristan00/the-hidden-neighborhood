@@ -225,6 +225,10 @@ pub fn run(w: &mut World) -> Result<()> {
         new.push((bi, Element { kind: "solar_panel".into(), p: gx::round_pt(c), dir: [u.x, u.y], z: b.eave - b.base, size: [2.0 * hl, 2.0 * hs, 0.0], source: key, ..Default::default() }));
         solar += 1;
     }
+    // solar panels the imagery detector sees on roofs (SRC135): its pieces of the class, per roof
+    let seen = solar_seen(w);
+    let seen_n = seen.len();
+    new.extend(seen);
     for (bi, e) in new {
         w.bld[bi].b.elements.push(e);
     }
@@ -232,8 +236,58 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("porch candidates left out: the orthophoto shows vegetation there", green);
     w.ledger.observe("bay windows in mapped outlines", n_bays);
     w.ledger.observe("solar panels mapped on roofs", solar);
-    w.ledger.gap("solar panels seen in imagery", "no imagery model with a solar class is in the tree (aerial_cover classes have none)");
+    if w.cover.as_ref().is_some_and(|c| c.layers.contains_key(SOLAR_LAYER)) {
+        w.ledger.observe("solar panels seen on roofs by the imagery detector", seen_n);
+    } else {
+        w.ledger.gap("solar panels seen in imagery", format!("no {SOLAR_LAYER} layer in the aerial cover here"));
+    }
     Ok(())
+}
+
+/// the aerial cover layer and class of the imagery detector's solar panels (aerial_cover.toml owl)
+const SOLAR_LAYER: &str = "owl";
+const SOLAR_CLASS: &str = "solar_panel";
+
+/// solar panel elements from the detector's cells on each footprint: the cells of the class inside a
+/// roof as one panel array, its oriented box at the eave
+fn solar_seen(w: &World) -> Vec<(usize, Element)> {
+    let Some(cv) = w.cover.as_ref() else { return vec![] };
+    let Some(l) = cv.layers.get(SOLAR_LAYER) else { return vec![] };
+    let Some(k) = owl_classes().iter().position(|c| c == SOLAR_CLASS) else { return vec![] };
+    let mut out = vec![];
+    for (bi, b) in w.bld.iter().enumerate() {
+        let cells = map::grid::Mask::of(&cv.mask(&[], &b.poly, cv.cell), &b.poly);
+        let at = |i: usize| geo::Coord { x: cells.x0 + ((i % cells.nx) as f64 + 0.5) * cells.cell, y: cells.y0 + ((i / cells.nx) as f64 + 0.5) * cells.cell };
+        // the cover grid's own cell under a window cell
+        let global = |q: geo::Coord| {
+            let (gi, gj) = (((q.x - cv.x0) / cv.cell).floor(), ((q.y - cv.y0) / cv.cell).floor());
+            (gi >= 0.0 && gj >= 0.0 && (gi as usize) < cv.nx && (gj as usize) < cv.ny).then(|| gj as usize * cv.nx + gi as usize)
+        };
+        let pts: Vec<geo::Coord> = (0..cells.v.len()).filter(|&i| cells.v[i]).map(at).filter(|q| global(*q).and_then(|g| l.get(g)).is_some_and(|v| *v == k as f32)).collect();
+        if pts.len() < 3 {
+            continue;
+        }
+        let hull = geo::ConvexHull::convex_hull(&geo::MultiPoint::from(pts.clone()));
+        let mp = geo::MultiPolygon::new(vec![hull]);
+        let (Some(c), Some((_, u, hl, hs))) = (geo::Centroid::centroid(&mp).map(|p| p.0), gx::obb(&mp)) else { continue };
+        out.push((bi, Element { kind: "solar_panel".into(), p: gx::round_pt(c), dir: [u.x, u.y], z: b.b.eave - b.b.base, size: [2.0 * hl, 2.0 * hs, 0.0], source: "detect_owl".into(), ..Default::default() }));
+    }
+    out
+}
+
+/// the detector layer's classes, as aerial_cover.toml lists them
+fn owl_classes() -> Vec<String> {
+    #[derive(serde::Deserialize)]
+    struct L {
+        layer: Vec<Lay>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Lay {
+        name: String,
+        #[serde(default)]
+        classes: Vec<String>,
+    }
+    map::defs::load::<L>("concepts/aerial_cover").ok().and_then(|l| l.layer.into_iter().find(|x| x.name == SOLAR_LAYER)).map(|x| x.classes).unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -16,6 +16,9 @@ pub struct Cover {
     pub y0: f64,
     pub names: Vec<String>,
     pub class: Vec<u8>,
+    /// the class each cell has with the crown classes passed over: what a leaf-off image shows
+    /// under bare crowns (VEG80)
+    pub under: Vec<u8>,
     /// numeric layers by name (NaN where absent)
     pub layers: BTreeMap<String, Vec<f32>>,
 }
