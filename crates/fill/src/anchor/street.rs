@@ -35,7 +35,7 @@ pub fn def() -> &'static Def {
 
 fn tags(s: Site, st: &Street, side: usize) -> Site {
     let walk = st.sidewalk[side] > 0.0;
-    s.tag("class", st.class.clone()).tag("side", side.to_string()).tag("walk", if walk { "yes" } else { "no" }).tag("named", if st.name.is_empty() { "no" } else { "yes" }).tag("oneway", if st.oneway { "yes" } else { "no" })
+    s.tag("class", st.class.clone()).tag("side", side.to_string()).tag("walk", if walk { "yes" } else { "no" }).tag("named", if st.name.is_empty() { "no" } else { "yes" }).tag("oneway", if st.oneway { "yes" } else { "no" }).tag("smoothness", st.attrs.get("smoothness").cloned().unwrap_or_default())
 }
 
 /// the kit line's distance from the centre line on one side
@@ -102,6 +102,8 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                         }
                         let off = match which {
                             "kerb" => st.half[side],
+                            // a wheel track: the middle of the lane on that side
+                            "wheel" => st.half[side] * 0.5,
                             "back" => st.half[side] + st.verge[side] + st.sidewalk[side],
                             _ => kit(st, side),
                         } + a.offset;

@@ -724,3 +724,24 @@ why = "GAM153"
 reach = 5.0
 probe = 5.0
 min_samples = 10
+
+# Potholes in the wheel tracks of streets whose source states a bad or worse surface (STR224): at
+# the spacing observed potholes (OSM hazard=pothole) stand at in this map, else at the rate of the
+# ALARM survey: about 2 million potholes filled a year on about 200,000 miles of local roads in
+# England and Wales (Asphalt Industry Alliance, ALARM 2024), 10 a mile a year, taken as the standing
+# count on roads rated bad or worse (a pothole stays until filled). Elsewhere nothing (a ledger gap).
+[[row]]
+name = "pothole"
+emit = "prop"
+anchor = "street_edge"
+at = { line = "wheel", side = "alternate" }
+when = { smoothness = ["bad", "very_bad", "horrible", "very_horrible", "impassable"] }
+observed = ["pothole"]
+size = [0.6, 0.6, 0.0]
+default = [{ value = 160.9, source = "ALARM 2024 (Asphalt Industry Alliance): ~2 million potholes filled a year on ~200,000 miles of local roads in England and Wales, 10 a mile", coverage = ["GBR"] }]
+why = "STR224"
+# it lies in the carriageway, where check keeps everything else out
+unchecked = true
+reach = 5.0
+probe = 5.0
+min_samples = 10

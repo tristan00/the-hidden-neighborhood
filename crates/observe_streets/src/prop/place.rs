@@ -107,7 +107,7 @@ pub fn mapped(w: &mut World, d: &Def, props: &mut Vec<Prop>) {
                 continue;
             }
             let mut inferred = false;
-            if carriage.contains(&geo::Point(p)) {
+            if !rule.in_road && carriage.contains(&geo::Point(p)) {
                 if let Some((q, _, _)) = edge.near(p, d.face_reach) {
                     p = gx::add(q, gx::mul(gx::norm(gx::sub(q, p)), d.setback));
                     inferred = true;

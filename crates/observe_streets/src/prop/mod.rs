@@ -38,6 +38,9 @@ pub struct Rule {
     /// how it faces where no direction is stated: road, walk, along
     #[serde(default)]
     pub face: String,
+    /// it lies in the carriageway (a pothole, a speed hump): not moved to the kerb
+    #[serde(default)]
+    pub in_road: bool,
 }
 
 /// a form for props of a kind whose claim attributes match (first match wins)

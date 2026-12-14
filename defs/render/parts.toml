@@ -634,6 +634,43 @@ parts = [
   { shape = "box", at = [0, 0, "h - 0.5"], size = ["w", "d", 0.5], colour = [0, 131, 81] },
 ]
 # a manhole cover: 0.65 m across, flush (EN 124 clear openings of 600 mm and more)
+# in the carriageway (STR119, STR224): a road hump 75 mm high over 3.7 m of road (UK Highways (Road
+# Humps) Regulations 1999: 25-100 mm high, at least 900 mm long; 3.7 m the common round-top
+# profile) in the road's asphalt with white triangle markings (TSRGD 2016 diagram 1062); a speed
+# table's flat top 6 m long; a speed cushion 1.9 m wide (DfT LTN 1/07: 1.5-1.9 m) leaving gaps for
+# wide wheels; a rumble strip's raised bars; a pothole a dark hollow 0.6 m across (a "pothole" is
+# 150 mm or more across: UK Well-managed Highway Infrastructure code, investigatory levels)
+[kind.speed_hump]
+size = [6.0, 3.7, 0.075]
+material = "asphalt"
+parts = [
+  { shape = "profile", size = ["w", "d", "h"], profile = [[-0.5, 0.0], [-0.3, 0.7], [0.0, 1.0], [0.3, 0.7], [0.5, 0.0]], colour = [70, 70, 72] },
+  { shape = "box", at = ["-w/4", 0, "h"], size = [0.3, 0.9, 0.005], material = "marking", colour = [235, 235, 230] },
+  { shape = "box", at = ["w/4", 0, "h"], size = [0.3, 0.9, 0.005], material = "marking", colour = [235, 235, 230] },
+]
+[kind.speed_table]
+size = [6.0, 6.0, 0.075]
+material = "asphalt"
+parts = [
+  { shape = "profile", size = ["w", "d", "h"], profile = [[-0.5, 0.0], [-0.3, 1.0], [0.3, 1.0], [0.5, 0.0]], colour = [70, 70, 72] },
+  { shape = "box", at = [0, "-d * 0.4", "h"], size = [0.3, 0.9, 0.005], material = "marking", colour = [235, 235, 230] },
+]
+[kind.speed_cushion]
+size = [1.9, 3.0, 0.075]
+material = "asphalt"
+parts = [{ shape = "profile", size = ["w", "d", "h"], profile = [[-0.5, 0.0], [-0.35, 1.0], [0.35, 1.0], [0.5, 0.0]], colour = [90, 60, 55] }]
+[kind.rumble_strip]
+size = [6.0, 3.0, 0.01]
+material = "asphalt"
+parts = [
+  { shape = "box", at = [0, -1.0, 0], size = ["w", 0.3, "h"], colour = [60, 60, 62] },
+  { shape = "box", at = [0, 0, 0], size = ["w", 0.3, "h"], colour = [60, 60, 62] },
+  { shape = "box", at = [0, 1.0, 0], size = ["w", 0.3, "h"], colour = [60, 60, 62] },
+]
+[kind.pothole]
+size = [0.6, 0.6, 0.004]
+material = "asphalt"
+parts = [{ shape = "disc", at = [0, 0, 0.002], r = "w/2", axis = "z", sides = 9, size = [0, 0, "h"], colour = [28, 27, 26] }]
 [kind.manhole]
 size = [0.65, 0.65, 0.01]
 material = "prop"

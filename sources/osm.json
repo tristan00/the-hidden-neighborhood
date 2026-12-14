@@ -67,7 +67,8 @@
     "cycleway_both_width": "cycleway:both:width|cycleway:width",
     "cycleway_left_width": "cycleway:left:width",
     "cycleway_right_width": "cycleway:right:width",
-    "kerb": "kerb"
+    "kerb": "kerb",
+    "smoothness": "smoothness"
    }
   },
   {
@@ -833,6 +834,28 @@
    },
    "set": {
     "type": "mini_roundabout"
+   }
+  },
+  {
+   "match": {
+    "traffic_calming": "bump|hump|table|cushion|rumble_strip|dip"
+   },
+   "kind": "traffic_calming",
+   "geom": "point",
+   "attrs": {
+    "type": "traffic_calming",
+    "surface": "surface",
+    "direction": "direction"
+   }
+  },
+  {
+   "match": {
+    "hazard": "pothole"
+   },
+   "kind": "pothole",
+   "geom": "point",
+   "attrs": {
+    "type": "hazard"
    }
   },
   {

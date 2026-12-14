@@ -106,6 +106,42 @@ when = { hydrant_type = "pillar|post|Ueberflurhydrant*|*berflur*" }
 form = "pillar"
 
 # claim kind + attribute patterns -> map prop kind and its default height (m); first match wins
+# in the carriageway: speed humps and tables, cushions, rumble strips (OSM traffic_calming), drawn
+# by their kind (STR119); potholes (OSM hazard=pothole, STR224). Heights: a road hump 75 mm (UK
+# Highways (Road Humps) Regulations 1999: 25-100 mm), a pothole lies in the surface (0)
+[[rule]]
+kind = "traffic_calming"
+when = { type = "hump|bump" }
+prop = "speed_hump"
+face = "along"
+height = 0.075
+in_road = true
+[[rule]]
+kind = "traffic_calming"
+when = { type = "table" }
+prop = "speed_table"
+face = "along"
+height = 0.075
+in_road = true
+[[rule]]
+kind = "traffic_calming"
+when = { type = "cushion" }
+prop = "speed_cushion"
+face = "along"
+height = 0.075
+in_road = true
+[[rule]]
+kind = "traffic_calming"
+when = { type = "rumble_strip|dip" }
+prop = "rumble_strip"
+face = "along"
+height = 0.01
+in_road = true
+[[rule]]
+kind = "pothole"
+prop = "pothole"
+height = 0.0
+in_road = true
 [[rule]]
 kind = "street_lamp"
 prop = "street_lamp"

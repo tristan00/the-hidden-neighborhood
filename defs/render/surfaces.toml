@@ -32,3 +32,14 @@ water = { material = "water" }
 # a pool: water 0.15 m under a 0.3 m coping 0.03 m over the deck (APSP/ICC-5 residential pools),
 # coping in concrete's colour
 pool = { material = "water/pool", sunk = 0.15, rim = [0.3, 0.03], rim_colour = [210, 205, 195] }
+
+# road wear (VIS-122, STR099) from OSM smoothness on the nearest street within 18 m (the remote's
+# reach: half a wide road's carriageway and verge): drawn this share of the way to a patched,
+# ravelled asphalt grey (weathered asphalt albedo 0.10-0.18 vs 0.05 new: US EPA Cool Pavements,
+# lighter where patched). Shares follow the smoothness classes' order (OSM Key:smoothness: wheels
+# each class still suits); excellent is new surface
+[wear]
+kinds = ["asphalt"]
+reach = 18.0
+worn = [128, 124, 118]
+share = { excellent = 0.0, good = 0.15, intermediate = 0.3, bad = 0.5, very_bad = 0.65, horrible = 0.8, very_horrible = 0.9, impassable = 1.0 }
