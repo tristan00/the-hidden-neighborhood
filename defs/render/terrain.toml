@@ -1,0 +1,5 @@
+# The ground of the 3D view (crates/render_ground/src/terrain.rs): the map square in the palette's
+# background colour, and beyond it:
+# ground beyond the map square, so the horizon is not empty
+outside = [150, 160, 135]
+outside_reach = 2000.0

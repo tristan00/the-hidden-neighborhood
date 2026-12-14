@@ -1,0 +1,99 @@
+# Props (crates/render_things/src/props.rs): shape is "pole" (cylinder of radius), "box" (size =
+# length, width), "sign" (a pole of radius with a plate = width, height on top, as thick as the pole,
+# facing along yaw) or "lamp" (a pole, an arm over the way it faces, a head at its end).
+# a pole is a prism of this many sides (as tree trunks, trees.toml trunk_sides)
+sides = 6
+
+[kind.default]
+shape = "pole"
+radius = 0.1
+colour = [120, 120, 120]
+[kind.pole]
+shape = "pole"
+radius = 0.14
+colour = [110, 95, 80]
+[kind.street_lamp]
+# arm over the way it faces; head size (along, across) and depth (plate[1])
+shape = "lamp"
+radius = 0.1
+arm = 1.8
+size = [0.6, 0.3]
+plate = [0.0, 0.2]
+colour = [90, 95, 100]
+[kind.bollard]
+shape = "pole"
+radius = 0.1
+colour = [90, 90, 90]
+[kind.stop_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.75, 0.75]
+colour = [190, 30, 30]
+[kind.bus_stop]
+shape = "sign"
+radius = 0.04
+plate = [0.45, 0.6]
+colour = [40, 90, 170]
+[kind.traffic_signal]
+shape = "sign"
+radius = 0.12
+plate = [0.35, 1.0]
+colour = [40, 40, 35]
+[kind.storm_inlet]
+shape = "box"
+size = [0.9, 0.6]
+colour = [45, 45, 48]
+[kind.street_name_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.9, 0.2]
+colour = [20, 110, 60]
+[kind.speed_limit_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.6, 0.75]
+colour = [235, 235, 235]
+[kind.no_entry_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.75, 0.75]
+colour = [190, 30, 30]
+[kind.one_way_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.9, 0.3]
+colour = [25, 25, 25]
+[kind.parking_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.3, 0.45]
+colour = [235, 235, 235]
+[kind.school_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.75, 0.75]
+colour = [200, 220, 40]
+[kind.crossing_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.75, 0.75]
+colour = [230, 200, 30]
+[kind.warning_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.75, 0.75]
+colour = [230, 200, 30]
+[kind.yield_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.75, 0.65]
+colour = [230, 230, 230]
+[kind.sign]
+shape = "sign"
+radius = 0.035
+plate = [0.6, 0.6]
+colour = [200, 200, 200]
+[kind.furniture]
+shape = "box"
+size = [1.6, 0.5]
+colour = [120, 95, 70]

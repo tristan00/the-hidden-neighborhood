@@ -1,0 +1,4 @@
+# Curbs (crates/render_ground/src/curbs.rs).
+width = 0.15
+lowered_height = 0.03
+colour = [205, 205, 200]

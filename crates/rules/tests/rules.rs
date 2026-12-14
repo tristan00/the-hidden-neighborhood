@@ -28,20 +28,8 @@ const ALLOW: &[Allow] = &[
     ("concepts/tree.rs", "1000.0", "(v * 1000.0) as i64", "NOT FIXED: orders heights by millimetres; f64::total_cmp would need no constant"),
     ("concepts/tree.rs", "12", "u.iter().take(12)", "NOT FIXED: examples listed in a ledger gap; core::ledger::examples (defs/ledger.toml) does this"),
     // unit and format conversions: fixed by definition
-    ("viewer/src/app.rs", "360.0", "rem_euclid(360.0)", "degrees in a turn"),
-    ("viewer/src/main.rs", "360.0", "rem_euclid(360.0)", "degrees in a turn"),
-    ("viewer/src/cfg.rs", "255.0", "v as f32 / 255.0", "the largest 8-bit channel value"),
-    ("viewer/src/main.rs", "255", "row[k + 2], 255]", "opaque alpha in an 8-bit RGBA image"),
     // the sRGB transfer function (IEC 61966-2-1): a standard's formula, not a value to tune
-    ("viewer/src/cfg.rs", "0.04045", "s <= 0.04045", "sRGB to linear, IEC 61966-2-1"),
-    ("viewer/src/cfg.rs", "12.92", "s / 12.92", "sRGB to linear, IEC 61966-2-1"),
-    ("viewer/src/cfg.rs", "0.055", "(s + 0.055)", "sRGB to linear, IEC 61966-2-1"),
-    ("viewer/src/cfg.rs", "1.055", "/ 1.055)", "sRGB to linear, IEC 61966-2-1"),
-    ("viewer/src/cfg.rs", "2.4", "powf(2.4)", "sRGB to linear, IEC 61966-2-1"),
     // geometry formulas and numerical guards
-    ("viewer/src/gpu.rs", "0.99", "s[2].abs() < 0.99", "sun view: another up vector when the sun is near the zenith (a look-at guard)"),
-    ("viewer/src/mesh/roof.rs", "4.0", "4.0 * area / per", "hydraulic width of a courtyard ring: 4 x area / perimeter"),
-    ("viewer/src/mesh/fence.rs", "0.25", "> pitch * 0.25)", "drawing guard: no extra end post where a regular post already stands within a quarter pitch of the run's end"),
     // units and conventions fixed by definition (map/src/units.rs): one named constant each
     ("map/src/units.rs", "360.0", "const DEG_TURN", "degrees in a turn (SI Brochure table 8)"),
     ("map/src/units.rs", "180.0", "const DEG_HALF_TURN", "degrees in half a turn (SI Brochure table 8)"),
@@ -141,6 +129,8 @@ const ALLOW: &[Allow] = &[
     ("sources/src/lib.rs", "*", "const PERCENTILES", "the percentiles probe prints, each fixed by its label (p5, p50, p95)"),
     ("verify/src/lib.rs", "0.9", "const P90", "the 90th percentile, as the report key p90 names it"),
     ("verify/src/scores.rs", "1.5", "const WITHIN_ONE", "\"within one\" level: levels are whole numbers, so under one and a half differs by at most one"),
+    // geometry formulas
+    ("render_buildings/src/roof.rs", "4.0", "4.0 * area / per", "hydraulic width of a courtyard ring: 4 x area / perimeter"),
 ];
 
 /// every Rust and shader source under crates/<name>/src, by crate

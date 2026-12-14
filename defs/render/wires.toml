@@ -1,0 +1,3 @@
+# Wires (crates/render_things/src/wires.rs): a thin bar at the height the map gives.
+width = 0.03
+colour = [40, 40, 40]

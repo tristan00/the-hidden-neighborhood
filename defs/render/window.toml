@@ -1,0 +1,5 @@
+# The window and offline frames of the 3D view (crates/render, `mapview`).
+# pixels, when --size is not given
+size = [1280, 800]
+# samples per pixel (multisampling)
+msaa = 4
