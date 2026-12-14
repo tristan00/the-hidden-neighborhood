@@ -152,6 +152,34 @@ switch_lux = 21.5
 # A lamp's colour from its colour temperature: Krystek's rational fit of the Planckian locus in CIE
 # 1960 (u, v), 1000-15000 K (M. Krystek, "An algorithm to calculate correlated colour temperature",
 # Color Research & Application 10(1), 1985): u = (a0 + a1 T + a2 T^2) / (b0 + b1 T + b2 T^2)
+# Light indoors (crates/render/src/light/rooms.rs): the lumen method, flux = E x A / (UF x MF).
+# Maintained illuminance by room kind: EN 12464-1:2021 and the IES Lighting Handbook residential
+# ranges (living and bedrooms 100-150 lx general, kitchens 300 lx on the counter, bathrooms 200 lx,
+# halls and stairs 100 lx, offices and classrooms 500 lx, shops 300 lx); other kinds 150 lx
+[rooms]
+lux = { living = 150.0, bedroom = 100.0, kitchen = 300.0, bathroom = 200.0, hall = 100.0, dining = 150.0, office = 500.0, classroom = 500.0, shop = 300.0, store = 100.0, garage = 100.0 }
+lux_other = 150.0
+# a small room's coefficient of utilisation (room index under 1, light ceiling and walls: about 0.5
+# in the CIBSE/IES utilisation tables) and a maintenance factor of 0.8 (clean domestic rooms)
+utilisation = 0.5
+maintenance = 0.8
+# one ceiling fixture per 12 m2 (a fixture to a 3.5 m bay), at most 4 a room, 0.3 m under the ceiling
+area_per_fixture = 12.0
+max = 4
+drop = 0.3
+# warm white household lamps, 2700 K
+kelvin = 2700.0
+margin = 1.0
+# daylight through a window: a wall facing an overcast sky receives about half the horizontal
+# illuminance (the CIE overcast sky's vertical/horizontal ratio is 0.396 for an unobstructed wall;
+# 0.5 for a clear sky's average), clear double glazing transmits 0.8 of the light (EN 410 light
+# transmittance of 4-16-4 clear units, 0.78-0.82); the light stands 0.5 m inside the glass and
+# reaches 8 m (a room's depth)
+vertical_share = 0.4
+transmittance = 0.8
+inset = 0.5
+window_reach = 8.0
+
 [planck]
 u_num = [0.860117757, 1.54118254e-4, 1.28641212e-7]
 u_den = [1.0, 8.42420235e-4, 7.08145163e-7]

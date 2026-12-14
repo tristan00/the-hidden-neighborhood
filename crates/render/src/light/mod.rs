@@ -9,6 +9,7 @@ pub mod lamps;
 pub mod moon;
 pub mod season;
 pub mod occlusion;
+pub mod rooms;
 pub mod sky;
 pub mod weather;
 
@@ -85,6 +86,7 @@ pub struct LightDef {
     pub season: season::SeasonDef,
     pub fog: FogDef,
     pub lamps: LampsDef,
+    pub rooms: rooms::RoomsDef,
     pub planck: PlanckDef,
 }
 
@@ -132,7 +134,7 @@ pub fn plugin(app: &mut App, d: &LightDef) {
         .insert_resource(ClearColor(Color::BLACK))
         .init_resource::<Lighting>()
         .add_systems(Startup, spawn)
-        .add_systems(PostUpdate, follow.run_if(resource_exists_and_changed::<Conditions>));
+        .add_systems(PostUpdate, (follow.run_if(resource_exists_and_changed::<Conditions>), rooms::daylight.after(follow)));
 }
 
 /// the camera's light handling, the same for every view: HDR with AgX tone mapping, the exposure
@@ -163,6 +165,7 @@ fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, lens: Res<cr
     ));
     commands.spawn((DirectionalLight { illuminance: 0.0, shadow_maps_enabled: false, ..default() }, Transform::default(), Moon));
     lamps::spawn(&mut commands, &map.0, &d.lamps, &d.planck);
+    rooms::spawn(&mut commands, &map.0, &d.rooms, &d.planck);
     // the sky's own surface: the fog is between the camera and the map, not in front of the sky
     let deck = standard.add(StandardMaterial { base_color: Color::NONE, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, fog_enabled: false, ..default() });
     // beyond everything the map draws
