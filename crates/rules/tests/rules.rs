@@ -53,6 +53,8 @@ const ALLOW: &[Allow] = &[
     ("map/src/calendar.rs", "*", "let mp = (5 * doy + 2) / 153;", "Hinnant civil_from_days: March-based month"),
     ("map/src/calendar.rs", "*", "yoe + era * 400 + if mp < 10 { 0 } else { 1 }", "Hinnant civil_from_days: January and February belong to the next civil year"),
     // published formulas whose coefficients are in defs/
+    ("render/src/light/sky.rs", "*", "let (x, y) = (3.0 * u / (2.0 * u - 8.0 * v + 4.0), 2.0 * v / (2.0 * u - 8.0 * v + 4.0));", "CIE 15:2004 eq. 7.5: chromaticity x, y from the CIE 1960 u, v of the Planckian locus"),
+    ("render/src/material/noise.rs", "*", "const LOWBIAS32: (u32, u32, u32, u32, u32) = (16, 0x7feb_352d, 15, 0x846c_a68b, 16);", "the lowbias32 integer hash (C. Wellons, hash-prospector): its published shifts and multipliers"),
     ("map/src/sun.rs", "5", "eqtime: [f64; 5],", "NOAA solar position: the equation of time has five terms (defs/sun.toml)"),
     ("map/src/sun.rs", "7", "decl: [f64; 7],", "NOAA solar position: the declination has seven terms (defs/sun.toml)"),
     ("map/src/sun.rs", "*", "let decl = c[0] + c[1] * g.cos()", "NOAA solar position: declination series to the third harmonic"),

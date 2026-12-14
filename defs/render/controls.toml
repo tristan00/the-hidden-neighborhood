@@ -7,3 +7,29 @@ look = 0.15
 max_pitch = 89.0
 # seconds between two clicks of a double-click
 double_click = 0.3
+# turning with the turn keys (degrees per second)
+turn_speed = 90.0
+
+# The keys of each action (the engine's key names: KeyW, ArrowUp, ShiftLeft, F12, ...); the settings
+# screen rebinds them and saves its choice beside the builds (out/mapview_settings.toml).
+[keys]
+forward = "KeyW"
+back = "KeyS"
+left = "KeyA"
+right = "KeyD"
+run = "ShiftLeft"
+up = "Space"
+down = "KeyC"
+turn_left = "KeyQ"
+turn_right = "KeyE"
+mode = "KeyV"
+fly = "KeyF"
+top = "KeyT"
+map = "KeyM"
+debug = "F3"
+mark = "F4"
+cutaway = "KeyX"
+settings = "F10"
+fullscreen = "F11"
+screenshot = "F12"
+

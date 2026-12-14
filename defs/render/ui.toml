@@ -1,0 +1,33 @@
+# The interface of the window (crates/render/src/ui/): never drawn in offline frames.
+# text height (px at interface scale 1) and the gap from the window's edge (px)
+font_size = 15.0
+margin = 10.0
+# panels behind text: sRGB and opacity 0-1 (dark, so white text reads on any sky or wall)
+panel = [10, 12, 16]
+panel_alpha = 0.7
+text = [240, 240, 236]
+
+# settings screen ranges: [least, most, step]
+sensitivity = [0.1, 5.0, 0.1]
+fov = [30.0, 110.0, 5.0]
+ui_scale = [0.5, 2.0, 0.1]
+
+# The minimap: the map's top view rendered once at start into an image of `minimap_texels` texels
+# across, shown in a square inset of `minimap_px` px holding `minimap_span` m around the camera
+# (170 m, the remote client's inset), north up, with the camera as an arrow; the map key opens the
+# whole map instead.
+minimap_texels = 2048
+minimap_px = 220.0
+minimap_span = 170.0
+# the arrow's length (px)
+arrow_px = 14.0
+
+# Cutaway (the cutaway key, third person only, never in offline frames): solid surfaces within this
+# distance (m) of the line from the camera to the walker's eye are cut away so the walker stays in
+# sight behind walls and indoors
+cutaway_radius = 1.5
+
+# Marks (the mark key): a numbered note and a screenshot under the captures folder, in this file
+marks_file = "marks.md"
+# seconds a notice ("saved ...") stays on screen
+notice_s = 3.0
