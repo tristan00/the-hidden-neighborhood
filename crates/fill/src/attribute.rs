@@ -61,6 +61,11 @@ pub struct Row {
     #[serde(default)]
     measure: String,
     min_samples: usize,
+    /// a published distribution for the place (a source's `prior:<name>:<lo>:<hi>:<value>` rates,
+    /// sources/src/dist_table.rs), drawn by the object's year where the place observes too few,
+    /// before the cited default
+    #[serde(default)]
+    prior: Option<String>,
     #[serde(default)]
     default: Vec<Cited>,
     /// what the row is for (the synthesis rows it serves)
@@ -195,6 +200,25 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     Ok(())
 }
 
+/// the place's published distribution `name` by year span: ([first, last], value shares)
+fn priors(rates: &BTreeMap<String, (f64, String)>, name: &str) -> Vec<([i32; 2], Dist)> {
+    let mut out: Vec<([i32; 2], Dist)> = vec![];
+    for (k, (share, _)) in rates {
+        let Some(rest) = k.strip_prefix(&format!("prior:{name}:")) else { continue };
+        let mut it = rest.splitn(3, ':');
+        let (Some(lo), Some(hi), Some(v)) = (it.next().and_then(|x| x.parse().ok()), it.next().and_then(|x| x.parse().ok()), it.next()) else { continue };
+        let i = match out.iter().position(|(r, _)| *r == [lo, hi]) {
+            Some(i) => i,
+            None => {
+                out.push(([lo, hi], Dist::default()));
+                out.len() - 1
+            }
+        };
+        out[i].1.counts.insert(v.to_string(), *share);
+    }
+    out
+}
+
 fn fill_row(c: &mut Ctx, d: &Def, row: &Row, v: &mut Value) -> Result<()> {
     let missing: Vec<Value> = row.missing.iter().map(|m| serde_json::to_value(m)).collect::<Result<_, _>>()?;
     let path: Vec<&str> = row.layer.split('.').collect();
@@ -246,7 +270,9 @@ fn fill_row(c: &mut Ctx, d: &Def, row: &Row, v: &mut Value) -> Result<()> {
         d
     });
     let label = format!("{}.{}", row.layer, row.field);
-    let (mut near_n, mut place_n, mut default_n, mut unmarked) = (0, 0, 0, 0);
+    let mut priors = row.prior.as_deref().map(|n| priors(&c.map.meta.rates, n)).unwrap_or_default();
+    let prior_by: Option<String> = row.prior.as_deref().and_then(|n| c.map.meta.rates.iter().find(|(k, _)| k.starts_with(&format!("prior:{n}:"))).map(|(_, v)| v.1.clone()));
+    let (mut near_n, mut place_n, mut prior_n, mut default_n, mut unmarked) = (0, 0, 0, 0, 0);
     let near = match &row.near {
         Some(toml::Value::String(s)) if s == "@neighbour" => {
             let pts: Vec<P> = seen.iter().filter_map(|s| s.at).collect();
@@ -300,6 +326,13 @@ fn fill_row(c: &mut Ctx, d: &Def, row: &Row, v: &mut Value) -> Result<()> {
             }
         }
         if val.is_none() {
+            let year = get(o, "year").and_then(Value::as_f64);
+            if let Some((_, dist)) = year.and_then(|y| priors.iter_mut().find(|(r, _)| (r[0] as f64) <= y && y <= r[1] as f64)) {
+                val = dist.draw().map(Value::String);
+                prior_n += 1;
+            }
+        }
+        if val.is_none() {
             if let Some(mix) = &mut default_mix {
                 val = mix.draw().map(Value::String);
                 default_n += 1;
@@ -316,6 +349,9 @@ fn fill_row(c: &mut Ctx, d: &Def, row: &Row, v: &mut Value) -> Result<()> {
     }
     c.ledger.infer(&format!("fill/attribute {label}: from nearby observed values"), near_n);
     c.ledger.infer(&format!("fill/attribute {label}: from the place's observed values ({observed} observed)"), place_n);
+    if let Some(by) = &prior_by {
+        c.ledger.infer(&format!("fill/attribute {label}: the place's published distribution ({by})"), prior_n);
+    }
     if let Some(dv) = &default {
         c.ledger.infer(&format!("fill/attribute {label}: cited default ({})", dv.source), default_n);
     }

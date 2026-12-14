@@ -19,6 +19,7 @@ use serde::Deserialize;
 mod facts;
 mod partition;
 mod split;
+mod waste;
 pub mod yard;
 
 #[derive(Deserialize)]
@@ -246,6 +247,7 @@ pub fn run(w: &mut World) -> Result<()> {
         l.rec.rings = gx::rings_of(&l.poly);
     }
     w.lots = lots;
+    waste::attach(w);
     Ok(())
 }
 

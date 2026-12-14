@@ -100,18 +100,38 @@ fn sun(map: &Map, p: &PlanDef, date: &str) -> (f64, f64) {
     (rise, set)
 }
 
+/// the ISO weekday most lots' stated waste days begin with ("Mon, Thu": Monday), if any lot has one
+fn stated_waste_day(map: &Map) -> Option<u32> {
+    let mut count = [0usize; 7];
+    for l in &map.lots {
+        let Some(first) = l.facts.get("waste_days").and_then(|s| s.split([',', ' ', '/']).find(|w| !w.is_empty())) else { continue };
+        let w = first.to_lowercase();
+        if let Some(i) = crate::hours::DAYS.iter().position(|d| w.starts_with(&d.to_lowercase())) {
+            count[i] += 1;
+        }
+    }
+    let (i, n) = count.iter().enumerate().max_by_key(|(i, n)| (**n, std::cmp::Reverse(*i)))?;
+    (*n > 0).then_some(i as u32 + 1)
+}
+
 pub fn calendar(map: &Map, seed: u64) -> Result<Calendar> {
     let p = pd()?;
     let (sunrise, sunset) = sun(map, &p, &p.start);
     let census = households::census(map)?;
     let weekend = census.as_ref().map(|k| k.weekend.clone()).unwrap_or_default();
-    // no waste-collection source is a manifest: the day is drawn among the working days, filled
-    let mut rng = Rng::new(seed, "plan/waste_day");
-    let work: Vec<u32> = (1..=crate::hours::DAYS.len() as u32).filter(|d| !weekend.contains(d)).collect();
-    let waste_day = work.get(rng.below(work.len())).copied().unwrap_or(1);
+    // the day the lots' published collection zones name most (their first refuse day); where no
+    // source gives one, drawn among the working days, filled
+    let (waste_day, waste_day_from) = match stated_waste_day(map) {
+        Some(d) => (d, "observed".to_string()),
+        None => {
+            let mut rng = Rng::new(seed, "plan/waste_day");
+            let work: Vec<u32> = (1..=crate::hours::DAYS.len() as u32).filter(|d| !weekend.contains(d)).collect();
+            (work.get(rng.below(work.len())).copied().unwrap_or(1), "filled".to_string())
+        }
+    };
     let day = weekday(&p, &p.start)?;
     let hour = p.start.split('T').nth(1).and_then(|t| t.split_once(':')).and_then(|(h, m)| Some(h.parse::<f64>().ok()? + m.parse::<f64>().ok()? / MIN_PER_HOUR)).unwrap_or(0.0);
-    Ok(Calendar { start: p.start.clone(), days: p.days, sunrise, sunset, weekend, waste_day, waste_day_from: "filled".into(), day, hour })
+    Ok(Calendar { start: p.start.clone(), days: p.days, sunrise, sunset, weekend, waste_day, waste_day_from, day, hour })
 }
 
 pub fn run(c: &mut Ctx) -> Result<()> {
@@ -155,6 +175,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         .unwrap_or([0.0, 0.0]);
     let clothing = schedule::clothing(&schedule::sd()?, cal.sunset - cal.sunrise).to_string();
     c.layer.plan = Plan { start: cal.start, days: cal.days, sunrise: cal.sunrise, sunset: cal.sunset, weekend: cal.weekend, waste_day: cal.waste_day, waste_day_from: cal.waste_day_from, operations, spawn, clothing };
-    c.note("plan", "waste day", "no waste-collection source is a manifest: the day is drawn from the seed among the working days, marked filled");
+    c.note("plan", "waste day", "the day most lots' published waste-collection zones name first (observed), else drawn from the seed among the working days (filled)");
     Ok(())
 }

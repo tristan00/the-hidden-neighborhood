@@ -1,0 +1,49 @@
+{
+ "id": "waste_us_nyc_dsny",
+ "name": "DSNY Frequencies: New York City sanitation collection days by section",
+ "license": "NYC Open Data terms of use (City of New York; free to use, no restrictions stated)",
+ "notes": [
+  "SRC99: data.cityofnewyork.us dataset rv63-53db (Socrata, keyless; read 2026-12-14): citywide frequency boundaries for refuse, recycling, organics and bulk collection, each subdividing a DSNY section; fields district, section, frequency, schedulecode, freq_refuse ('Mon, Thu'), freq_recycling ('Thu'), freq_organics, freq_bulk. Asked as GeoJSON with intersects() over the box, paged by $limit and $offset.",
+  "freq_refuse -> waste_days, freq_recycling -> recycling_days on the lots inside (observe_lots/lot/waste.rs); the game's plan takes the day most lots name first."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 50,
+ "coverage": [
+  [
+   40.49,
+   -74.26,
+   40.92,
+   -73.69
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.725,
+  -73.985
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.cityofnewyork.us/resource/rv63-53db.geojson?$where=intersects(multipolygon,%27POLYGON(({w}%20{s},{e}%20{s},{e}%20{n},{w}%20{n},{w}%20{s}))%27)&$order=:id&$limit={count}&$offset={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "freq_refuse": "*"
+   },
+   "kind": "waste_zone",
+   "geom": "area",
+   "attrs": {
+    "waste_days": "freq_refuse",
+    "recycling_days": "freq_recycling",
+    "section": "section"
+   }
+  }
+ ]
+}

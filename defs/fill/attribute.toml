@@ -54,6 +54,8 @@ keys = [["class", "era"], ["class"]]
 min_samples = 10
 why = "BLD55 VIS-007 BLD90"
 
+# ... and where the place states too few, the published distribution of exterior finishes for its
+# region by vintage (NREL ResStock, sources/prior_us_resstock_wall.json: SRC100), by the year built
 [[attr]]
 layer = "buildings"
 field = "wall_material"
@@ -61,7 +63,8 @@ missing = ["unknown", ""]
 when = { class = ["!outbuilding"] }
 keys = [[]]
 min_samples = 10
-why = "BLD55 VIS-007 BLD90"
+prior = "wall"
+why = "BLD55 VIS-007 BLD90 SRC100"
 
 # Wall colour: the stated colours of walls of the same material.
 [[attr]]
@@ -80,7 +83,9 @@ field = "roof_material"
 missing = ["unknown", ""]
 keys = [["class", "roof"], ["class"], ["roof"]]
 min_samples = 10
-why = "BLD120"
+# where the place states too few: its region's published roof materials by vintage (SRC100)
+prior = "roof"
+why = "BLD120 SRC100"
 
 # Use: the stated uses of buildings of the class with or without a shop.
 [[attr]]
