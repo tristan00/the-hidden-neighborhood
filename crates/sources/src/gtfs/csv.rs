@@ -61,18 +61,3 @@ impl Iterator for Table<'_> {
 pub fn at(r: &[String], i: usize) -> &str {
     r.get(i).map(|s| s.trim()).unwrap_or("")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn quoted_fields_and_bom() {
-        assert_eq!(split(r#"a,"b, c","say ""hi""",,"#), vec!["a", "b, c", "say \"hi\"", "", ""]);
-        let mut t = Table::new("\u{feff}stop_id,stop_name\r\n1,\"High St\"\r\n\r\n2,Elm\r\n").unwrap();
-        assert_eq!(t.need("stop_name").unwrap(), 1);
-        assert_eq!(t.next().unwrap(), vec!["1", "High St"]);
-        assert_eq!(t.next().unwrap(), vec!["2", "Elm"]);
-        assert!(t.next().is_none());
-    }
-}

@@ -9,6 +9,3 @@ serde.workspace = true
 toml.workspace = true
 map.workspace = true
 render_kit = { path = "../render_kit" }
-
-[dev-dependencies]
-image.workspace = true

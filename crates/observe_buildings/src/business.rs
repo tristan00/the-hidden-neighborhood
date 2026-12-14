@@ -177,33 +177,3 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::tests_util::{point, rect, world};
-    use serde_json::json;
-
-    /// a business inside a shop, one on the pavement in front of it, one mapped twice (OSM and
-    /// Overture), one beside a house (not given to the house)
-    #[test]
-    fn businesses_go_to_their_building_once() {
-        let mut w = world(vec![
-            rect("building", "shop", 0.0, 0.0, 20.0, 15.0, &[("type", json!("retail"))]),
-            rect("building", "house", 60.0, 0.0, 70.0, 10.0, &[("type", json!("house"))]),
-            point("shop", "a", 5.0, 5.0, &[("name", json!("Bakery Dupont")), ("type", json!("bakery")), ("opening_hours", json!("Mo-Sa 07:00-19:00"))]),
-            point("shop", "b", 12.0, -3.0, &[("name", json!("Café du Coin")), ("brand", json!("CoinCo")), ("brand_wikidata", json!("Q1"))]),
-            point("shop", "b2", 13.0, -2.0, &[("name", json!("CAFÉ DU COIN")), ("cuisine", json!("coffee_shop"))]),
-            point("shop", "c", 72.0, 5.0, &[("name", json!("Home Office"))]),
-        ]);
-        for c in ["building", "business"] {
-            crate::run(c, &mut w).unwrap().unwrap();
-        }
-        let shop = &w.bld.iter().find(|b| b.claim.fid == "shop").unwrap().b;
-        assert_eq!(shop.business.len(), 2, "{:?}", shop.business);
-        let cafe = shop.business.iter().find(|z| z.name.to_lowercase().starts_with("caf")).unwrap();
-        assert_eq!(cafe.attrs.get("cuisine").map(String::as_str), Some("coffee_shop"));
-        assert_eq!(cafe.attrs.get("brand_wikidata").map(String::as_str), Some("Q1"));
-        assert!(shop.business.iter().any(|z| z.attrs.contains_key("opening_hours")));
-        assert!(w.bld.iter().find(|b| b.claim.fid == "house").unwrap().b.business.is_empty());
-    }
-}

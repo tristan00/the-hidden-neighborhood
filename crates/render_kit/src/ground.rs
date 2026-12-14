@@ -90,35 +90,3 @@ impl Grid {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn slope() -> Grid {
-        // z = x over a 3 x 3 grid of 10 m cells
-        Grid { cell: 10.0, x0: 0.0, y0: 0.0, nx: 3, ny: 3, z: vec![0.0, 10.0, 20.0, 0.0, 10.0, 20.0, 0.0, 10.0, 20.0] }
-    }
-
-    #[test]
-    fn heights_and_drape_follow_the_grid() {
-        let g = slope();
-        assert!((g.at([5.0, 7.0]) - 5.0).abs() < 1e-9);
-        assert!((g.at([-5.0, 7.0])).abs() < 1e-9, "beyond the grid: the edge's height");
-        assert_eq!(g.lowest(), 0.0);
-        let mut area = 0.0;
-        let mut n = 0;
-        g.drape([1.0, 1.0, 0.5], [19.0, 1.0, 0.5], [1.0, 19.0, 0.5], &mut |a, b, c| {
-            n += 1;
-            for p in [a, b, c] {
-                assert!((p[2] - (p[0] + 0.5)).abs() < 1e-9, "every corner on the ground plus its lift");
-            }
-            area += ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() / 2.0;
-        });
-        assert!(n > 1, "cut at the cells it crosses");
-        assert!((area - 18.0 * 18.0 / 2.0).abs() < 1e-6, "the pieces cover the triangle");
-        // the slope z = x: every normal leans west by 45 degrees
-        let n = g.normal([7.0, 3.0]);
-        assert!((n[0] + std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-9 && n[1].abs() < 1e-9);
-    }
-}

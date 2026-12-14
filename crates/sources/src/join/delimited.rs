@@ -160,33 +160,3 @@ pub fn rows(id: &str, f: &File, wanted: &BTreeSet<String>, key: &Key) -> Result<
     let rows = v.as_array().cloned().unwrap_or_default().into_iter().filter_map(|p| Some((p.get(0)?.as_str()?.to_string(), serde_json::from_value(p.get(1)?.clone()).ok()?))).collect();
     Ok((rows, hit && file_hit))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// a county's dwelling file (tests/data/dwelling_sample.txt: the header and rows of the Franklin
-    /// County Auditor's Dwelling.txt, 2026-11-20 appraisal extract): rows are kept for the wanted
-    /// parcels, matched without the card suffix, quoted fields unquoted
-    #[test]
-    fn dwelling_rows_for_wanted_parcels() {
-        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/dwelling_sample.txt")).unwrap();
-        let f: File = serde_json::from_value(serde_json::json!({"url": "u", "delimiter": "\t", "key_field": "PARCEL ID", "columns": ["CARD", "EXTWALL", "STYLE", "YRBLT"], "max_bytes": 1})).unwrap();
-        let key = Key { form: "digits".into(), first: Some(9) };
-        let wanted: BTreeSet<String> = ["010000002".to_string(), "010000009".to_string()].into();
-        let rows = parse(&text, &f, &wanted, &key).unwrap();
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].1["EXTWALL"], Value::String("1 - WD/ALUM/VINYL".into()));
-        assert_eq!(rows[1].1["STYLE"], Value::String("01 - CONVENTIONAL".into()));
-        assert_eq!(split("\"a\"\"b\"\t\"c\td\"\t", '\t'), ["a\"b", "c\td", ""]);
-    }
-
-    /// an IIS directory listing's links, absolute, with their entry names
-    #[test]
-    fn listing_links() {
-        let html = r#"<A HREF="/Outside_User_Files/2026/2026-11-20%20Appraisal/">2026-11-20 Appraisal</A><br><A HREF="/Outside_User_Files/2026/2026-11-20 Tax Accounting/">x</A>"#;
-        let l = links("https://example.org/Outside_User_Files/2026/", html);
-        assert_eq!(l[0], ("https://example.org/Outside_User_Files/2026/2026-11-20%20Appraisal/".to_string(), "2026-11-20 Appraisal".to_string()));
-        assert!(holds("appraisal$", &l[0].1) && !holds("appraisal$", &l[1].1));
-    }
-}

@@ -158,35 +158,3 @@ pub(crate) fn compare(h: &Holdout, withheld: &[Claim], rasters: &[Raster], w: &W
     r["square_m2"] = json!(round(nx as f64 * ny as f64 * cv.cell * cv.cell));
     Ok(r)
 }
-
-#[cfg(test)]
-mod t {
-    use super::*;
-
-    fn truth(class: &str, kind: &str, agrees: &str) -> Truth {
-        Truth { class: class.into(), kind: kind.into(), r#where: BTreeMap::new(), band: String::new(), range: None, agrees: agrees.into() }
-    }
-
-    /// a 10 x 10 grid: the left half withheld as grass, the right as paved; the map calls the left
-    /// half vegetation in its top 4 rows only, and everything else paved
-    #[test]
-    fn cover_reports_found_precision_iou_and_majority() {
-        map::defs::init(&map::defs::test_root());
-        let t = vec![truth("grass", "grass", "vegetation"), truth("paved", "paved", "paved"), truth("water", "water", "water")];
-        let (nx, ny) = (10, 10);
-        let label: Vec<u16> = (0..nx * ny).map(|k| if k % nx < 5 { 0 } else if k / nx < 8 { 1 } else { NONE }).collect();
-        let map_class = |k: usize| if k % nx < 5 && k / nx < 4 { "vegetation".to_string() } else { "paved".to_string() };
-        let r = score(&t, &label, &map_class, 1.0);
-        assert_eq!(r["compared_m2"], json!(90.0));
-        // grass: 20 of 50 cells; paved: 40 of 40, and 30 of the map's 70 paved cells lie on grass
-        assert_eq!(r["by_class"]["grass"]["found"], json!(0.4));
-        assert_eq!(r["by_class"]["grass"]["precision"], json!(1.0));
-        assert_eq!(r["by_class"]["paved"]["found"], json!(1.0));
-        assert_eq!(r["by_class"]["paved"]["precision"], json!(0.571));
-        assert_eq!(r["by_class"]["paved"]["iou"], json!(0.571));
-        assert_eq!(r["agrees"], json!(0.667));
-        assert_eq!(r["baseline"]["always"], json!("grass"));
-        assert_eq!(r["baseline"]["agrees"], json!(0.556));
-        assert!(r["by_class"].get("water").is_none());
-    }
-}

@@ -56,30 +56,3 @@ pub fn read(c: &Claim, d: &TrunkDef) -> Stated {
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn units_from_the_attribute() {
-        let d = TrunkDef {
-            circumference: [("circumference".to_string(), 1.0)].into(),
-            diameter: [("dbh".to_string(), 0.01), ("dbh_in".to_string(), 0.0254)].into(),
-            height: [("height".to_string(), 1.0), ("height_ft".to_string(), 0.3048)].into(),
-            diameter_valid: [0.02, 4.0],
-            height_valid: [1.0, 120.0],
-        };
-        let claim = |kv: &[(&str, f64)]| {
-            let attrs = kv.iter().map(|(k, v)| (k.to_string(), serde_json::json!(v))).collect();
-            Claim { source: String::new(), unit: String::new(), fid: String::new(), kind: "tree".into(), geom: map::claims::Geom::Point(geo::coord! {x: 0.0, y: 0.0}), attrs, priority: 0, attrs_only: false }
-        };
-        let s = read(&claim(&[("dbh", 30.0)]), &d);
-        assert!((s.trunk.unwrap() - 0.3).abs() < 1e-9);
-        let s = read(&claim(&[("dbh_in", 10.0), ("height_ft", 40.0)]), &d);
-        assert!((s.trunk.unwrap() - 0.254).abs() < 1e-9 && (s.height.unwrap() - 12.192).abs() < 1e-9);
-        // a circumference in centimetres written as metres is no trunk
-        let s = read(&claim(&[("circumference", 120.0)]), &d);
-        assert!(s.trunk.is_none() && s.conflicts.len() == 1);
-    }
-}

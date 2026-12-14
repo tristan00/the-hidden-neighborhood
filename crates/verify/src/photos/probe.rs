@@ -87,28 +87,3 @@ pub fn probe(dir: &Path, x: f64, y: f64, radius: f64) -> Result<Value> {
     let conflicts: Vec<Value> = ledger["conflicts"].as_array().into_iter().flatten().filter(|c| c.as_str().is_some_and(mentions)).cloned().collect();
     Ok(json!({"at": [x, y], "radius_m": radius, "found": near.into_iter().map(|(_, v)| v).collect::<Vec<_>>(), "ledger_gaps": gaps, "ledger_conflicts": conflicts}))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn finds_objects_of_any_layer_by_their_geometry() {
-        let dir = std::env::temp_dir().join("verify_probe");
-        std::fs::create_dir_all(&dir).unwrap();
-        let map = json!({
-            "buildings": [{"rings": [[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]], "source": "osm"}],
-            "barriers": [{"line": [[20.0, 0.0], [20.0, 10.0]], "kind": "fence", "source": "lidar"}],
-            "trees": [{"p": [3.0, 3.0], "source": "city"}],
-            "meta": {"lat": 0.0},
-        });
-        std::fs::write(dir.join("map.json"), serde_json::to_vec(&map).unwrap()).unwrap();
-        std::fs::write(dir.join("ledger.json"), br#"{"gaps": {"barrier form": "1 of 1 unknown"}, "conflicts": ["tree a vs b"]}"#).unwrap();
-        let r = probe(&dir, 5.0, 5.0, 4.0).unwrap();
-        let found: Vec<&str> = r["found"].as_array().unwrap().iter().map(|f| f["layer"].as_str().unwrap()).collect();
-        // inside the building (0 m), then the tree; the fence 15 m away is out of reach
-        assert_eq!(found, vec!["buildings", "trees"]);
-        assert_eq!(r["ledger_conflicts"].as_array().unwrap().len(), 1);
-        assert_eq!(probe(&dir, 18.0, 5.0, 4.0).unwrap()["found"][0]["object"]["kind"], "fence");
-    }
-}

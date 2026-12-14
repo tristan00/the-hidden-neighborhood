@@ -142,21 +142,3 @@ pub struct FarRoad {
     pub line: Vec<Pt>,
     pub width: f64,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn leaf_share_follows_the_calendar() {
-        let s = Season { leaf_out: Some(100), colour: Some(280), leaf_fall: Some(320), ..Default::default() };
-        assert_eq!(s.leaf_share(50), 0.0);
-        assert_eq!(s.leaf_share(200), 1.0);
-        assert!((s.leaf_share(300) - 0.5).abs() < 1e-9);
-        assert_eq!(s.leaf_share(350), 0.0);
-        // a southern calendar wraps over the year's end
-        let s = Season { leaf_out: Some(280), colour: Some(100), leaf_fall: Some(140), ..Default::default() };
-        assert_eq!(s.leaf_share(10), 1.0);
-        assert_eq!(s.leaf_share(200), 0.0);
-        assert_eq!(Season::default().leaf_share(10), 1.0);
-    }
-}

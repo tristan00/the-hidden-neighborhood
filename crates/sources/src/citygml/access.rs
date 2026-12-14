@@ -197,20 +197,3 @@ pub fn bodies(p: &Params, pl: &Place, cache: &Path, each: &(dyn Fn(Body) -> Resu
 fn link(j: &Value, rel: &str) -> Option<String> {
     j["links"].as_array()?.iter().find(|l| l["rel"].as_str() == Some(rel))?["href"].as_str().map(String::from)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// grid tiles over a box, on a grid whose origin is offset (Baden-Wuerttemberg's 2 km tiles
-    /// start at odd kilometres of easting), named through the template
-    #[test]
-    fn grid_tiles_and_names() {
-        let p: Params = serde_json::from_value(serde_json::json!({"format": "citygml", "access": "grid", "url": "t/{e/1000}_{n/1000}.zip", "crs": 25832, "grid_m": 2000.0, "grid_origin": [1000.0, 0.0],
-            "reproject": {"script": "tools/reproject.py", "python": "python", "packages": []}})).unwrap();
-        let pl = Place { native: [512_400.0, 5_401_900.0, 513_600.0, 5_402_100.0], degrees: (0.0, 0.0, 0.0, 0.0) };
-        let ts = tiles(&p, &pl).unwrap();
-        assert_eq!(ts, vec![(511_000, 5_400_000), (511_000, 5_402_000), (513_000, 5_400_000), (513_000, 5_402_000)]);
-        assert_eq!(tile_fill(&p.url, ts[3].0, ts[3].1).unwrap(), "t/513_5402.zip");
-    }
-}

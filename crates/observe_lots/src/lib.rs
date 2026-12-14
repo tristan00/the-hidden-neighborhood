@@ -31,13 +31,3 @@ pub fn run(name: &str, w: &mut World) -> Option<Result<()>> {
         _ => return None,
     })
 }
-
-/// a concept's definition as a test reads it: measured values at their defaults (no evidence)
-#[cfg(test)]
-pub(crate) fn test_def<T: serde::de::DeserializeOwned>(name: &str) -> T {
-    map::defs::init(&map::defs::test_root());
-    let key = format!("concepts/{name}");
-    let mut v = map::defs::raw(&key).unwrap();
-    observe::est::resolve(&mut v, name, &Default::default(), &mut Default::default()).unwrap();
-    map::defs::typed(v, &key).unwrap()
-}

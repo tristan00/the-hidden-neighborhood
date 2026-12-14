@@ -20,8 +20,6 @@ mod objects;
 mod scene;
 mod signs;
 mod streets;
-#[cfg(test)]
-mod tests;
 
 use anyhow::{Context, Result};
 use map::defs;

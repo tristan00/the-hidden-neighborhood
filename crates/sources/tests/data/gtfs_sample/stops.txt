@@ -1,4 +1,0 @@
-stop_id,stop_code,stop_name,stop_desc,stop_lat,stop_lon,zone_id,stop_url,location_type,parent_station,stop_timezone,wheelchair_boarding
-HIGCOOS,1274,N HIGH ST & W COOKE RD,,40.049473,-83.020318,,,,,,0
-HIGCOON,1216,N HIGH ST & E COOKE RD,,40.050198,-83.020077,,,,,,0
-HIGINDN,1215,N HIGH ST & INDIAN SPRINGS DR,,40.04764,-83.02007,,,,,,0

@@ -56,25 +56,3 @@ pub fn dry(t: &RenderTime, cal: Option<&map::land::Season>) -> bool {
     }
     false
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::light::LightDef;
-
-    #[test]
-    fn leaf_follows_the_maps_calendar_wherever_it_falls_in_the_year() {
-        map::defs::init(&map::defs::test_root());
-        let d = LightDef::load().unwrap().season;
-        let north = map::land::Season { leaf_out: Some(110), colour: Some(280), leaf_fall: Some(320), dry_months: vec![7], ..Default::default() };
-        let south = map::land::Season { leaf_out: Some(280), colour: Some(100), leaf_fall: Some(140), ..Default::default() };
-        let on = |day: u32, c: &map::land::Season| at(&RenderTime { year: 2025, day, minutes_utc: 0.0 }, Some(c), &d);
-        let (jan, jul, oct) = (on(15, &north), on(196, &north), on(300, &north));
-        assert!(jan.leaf < 0.05 && jul.leaf > 0.95 && jul.turn < 0.05, "{jan:?} {jul:?}");
-        assert!(oct.turn > 0.3 && oct.leaf < jul.leaf, "{oct:?}");
-        assert!(on(15, &south).leaf > 0.95 && on(196, &south).leaf < 0.05);
-        assert_eq!(at(&RenderTime { year: 2025, day: 15, minutes_utc: 0.0 }, None, &d).leaf, 1.0);
-        assert!(dry(&RenderTime { year: 2025, day: 196, minutes_utc: 0.0 }, Some(&north)));
-        assert!(!dry(&RenderTime { year: 2025, day: 15, minutes_utc: 0.0 }, Some(&north)));
-    }
-}

@@ -208,35 +208,3 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.infer("shop doors on the wall facing the street", shops);
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::tests_util::{point, rect, world};
-    use serde_json::json;
-
-    /// two businesses in one shop row get a door each on the street wall, where their points project;
-    /// a large store faces its car park, not the street
-    #[test]
-    fn each_business_gets_its_door() {
-        let mut w = world(vec![
-            rect("building", "row", 0.0, 0.0, 20.0, 15.0, &[("type", json!("retail"))]),
-            point("shop", "a", 4.0, 5.0, &[("name", json!("A"))]),
-            point("shop", "b", 15.0, 9.0, &[("name", json!("B"))]),
-            rect("building", "big", 40.0, 0.0, 70.0, 30.0, &[("type", json!("supermarket"))]),
-            point("shop", "c", 55.0, 15.0, &[("name", json!("C"))]),
-            rect("parking", "park", 75.0, 0.0, 95.0, 30.0, &[]),
-        ]);
-        w.net.outer = map::gx::mp(map::gx::rect_poly(-50.0, -20.0, 150.0, -5.0));
-        for c in ["building", "business", "door"] {
-            crate::run(c, &mut w).unwrap().unwrap();
-        }
-        let row = &w.bld.iter().find(|b| b.claim.fid == "row").unwrap().b;
-        let mut xs: Vec<[f64; 2]> = row.doors.iter().map(|d| d.p).collect();
-        xs.sort_by(|a, b| a[0].total_cmp(&b[0]));
-        assert_eq!(xs, vec![[4.0, 0.0], [15.0, 0.0]], "{:?}", row.doors);
-        let big = &w.bld.iter().find(|b| b.claim.fid == "big").unwrap().b;
-        assert_eq!(big.doors.len(), 1);
-        assert_eq!(big.doors[0].p[0], 70.0);
-        assert_eq!(big.doors[0].dir, [1.0, 0.0]);
-    }
-}

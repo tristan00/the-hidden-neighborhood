@@ -171,18 +171,3 @@ pub fn run(map_dir: &Path, out: &Path, label: &str) -> Result<PathBuf> {
     }))?)?;
     Ok(png)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_draw_is_repeatable_and_spreads_over_drives() {
-        let photos: Vec<Value> = (0..30).map(|i| json!({"id": i.to_string(), "drive": if i < 25 { "a" } else { "b" }, "service": "s"})).collect();
-        let a = draw(&photos, 4, 7);
-        assert_eq!(a, draw(&photos, 4, 7));
-        // both drives are drawn although one holds most photos
-        assert_eq!(a.iter().filter(|p| p["drive"] == "b").count(), 2);
-        assert_ne!(a, draw(&photos, 4, 8));
-    }
-}

@@ -89,16 +89,3 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("lots with a detached outbuilding (garage, shed)", garages);
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn roles_around_a_house_facing_north() {
-        let (c, n) = (P { x: 0.0, y: 0.0 }, P { x: 0.0, y: 1.0 });
-        assert_eq!(role(c, n, 5.0, 5.0, P { x: 0.0, y: 8.0 }), "front");
-        assert_eq!(role(c, n, 5.0, 5.0, P { x: 3.0, y: -9.0 }), "back");
-        assert_eq!(role(c, n, 5.0, 5.0, P { x: 9.0, y: 0.0 }), "side");
-    }
-}

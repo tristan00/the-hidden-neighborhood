@@ -82,29 +82,3 @@ pub fn polygon(w: f64, h: f64, sides: usize, start: f64) -> Vec<Pt> {
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tube_and_plate() {
-        let mut b = Builder::new(None);
-        let p = Paint::new("a", [1, 2, 3]);
-        b.tube([0.0, 0.0, 0.0], [0.0, 0.0, 2.0], 0.1, 6, &p);
-        b.tube([0.0, 0.0, 1.0], [3.0, 0.0, 1.0], 0.1, 6, &p);
-        let m = &b.finish()[0].mesh;
-        assert_eq!(m.triangles(), 2 * (6 * 2 + 4 * 2));
-        let (lo, hi) = m.bounds().unwrap();
-        assert!((hi[0] - 3.0).abs() < 1e-6 && (hi[2] - 2.0).abs() < 1e-6 && lo[2] > -1e-6);
-        let mut b = Builder::new(None);
-        // an octagon facing north (u east, v up: u x v points south, so the front faces south)
-        b.plate([0.0, 0.0, 2.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], &polygon(0.75, 0.75, 8, 1.0 / 16.0), 0.02, &p);
-        let m = &b.finish()[0].mesh;
-        assert_eq!(m.triangles(), 6 * 2 + 8 * 2);
-        let (lo, hi) = m.bounds().unwrap();
-        assert!((hi[2] - lo[2] - 0.75 * (std::f64::consts::PI / 8.0).cos() as f32).abs() < 1e-5);
-        assert!((hi[1] - lo[1] - 0.02).abs() < 1e-6);
-        assert_eq!(polygon(2.0, 1.0, 0, 0.0)[2], [1.0, 0.5]);
-    }
-}

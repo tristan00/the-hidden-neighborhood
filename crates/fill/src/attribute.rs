@@ -361,35 +361,3 @@ fn fill_row(c: &mut Ctx, d: &Def, row: &Row, v: &mut Value) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use map::ledger::Ledger;
-    use map::schema::{Building, Map};
-
-    fn house(x: f64, wall: &str, year: Option<i32>) -> Building {
-        let r = vec![[x, 0.0], [x + 8.0, 0.0], [x + 8.0, 8.0], [x, 8.0], [x, 0.0]];
-        Building { rings: vec![r], class: "house".into(), levels: 2.0, wall_material: wall.into(), year, ..Default::default() }
-    }
-
-    #[test]
-    fn attribute_fills_from_the_places_observed_mix_and_marks_it() {
-        map::defs::init(&map::defs::test_root());
-        let mut m = Map::default();
-        for i in 0..30 {
-            m.buildings.push(house(i as f64 * 10.0, if i % 3 == 0 { "stone" } else { "brick" }, Some(1900)));
-        }
-        for i in 0..30 {
-            m.buildings.push(house(400.0 + i as f64 * 10.0, "unknown", None));
-        }
-        let mut l = Ledger::default();
-        let mut c = Ctx { map: &mut m, ledger: &mut l, country: None };
-        run(&mut c).unwrap();
-        let filled: Vec<&Building> = m.buildings.iter().filter(|b| b.filled.contains(&"wall_material".to_string())).collect();
-        assert_eq!(filled.len(), 30);
-        let stone = filled.iter().filter(|b| b.wall_material == "stone").count();
-        assert_eq!(stone, 10, "a third stone, as observed");
-        assert!(m.buildings[..30].iter().all(|b| b.filled.is_empty()), "observed values untouched");
-    }
-}

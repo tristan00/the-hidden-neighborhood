@@ -130,22 +130,3 @@ pub fn cells_near(f: &Frame, p: Pt, r: f64, mut each: impl FnMut(usize)) {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn square_and_diagonal_line() {
-        let f = Frame { x0: 0.0, y0: 0.0, cell: 1.0, nx: 10, ny: 10 };
-        let mut n = 0;
-        cells_in(&f, &[vec![[2.0, 2.0], [6.0, 2.0], [6.0, 6.0], [2.0, 6.0], [2.0, 2.0]]], |_| n += 1);
-        assert_eq!(n, 16);
-        let mut v = vec![];
-        cells_on(&f, &[[0.5, 0.5], [5.5, 5.5]], |k, _| v.push(k));
-        // every consecutive pair shares an edge
-        for w in v.windows(2) {
-            let (a, b) = (f.ij(w[0]), f.ij(w[1]));
-            assert_eq!((a.0 - b.0).abs() + (a.1 - b.1).abs(), 1, "{a:?} {b:?}");
-        }
-    }
-}

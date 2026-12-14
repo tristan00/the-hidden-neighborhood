@@ -5214,7 +5214,6 @@ name = "render_figures"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "image",
  "map",
  "render_kit",
  "serde",
@@ -5237,7 +5236,6 @@ version = "0.1.0"
 dependencies = [
  "earcut",
  "serde",
- "toml 0.8.23",
 ]
 
 [[package]]
@@ -5323,13 +5321,6 @@ dependencies = [
  "num-traits",
  "ordered-float",
  "smallvec",
-]
-
-[[package]]
-name = "rules"
-version = "0.1.0"
-dependencies = [
- "toml 0.8.23",
 ]
 
 [[package]]
@@ -6366,7 +6357,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "concepts",
- "fill",
  "game",
  "geo",
  "image",

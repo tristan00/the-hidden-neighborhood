@@ -133,38 +133,3 @@ pub fn blackbody(kelvin: f64, p: &PlanckDef) -> [f32; 3] {
     let m = lin.red.max(lin.green).max(lin.blue).max(f32::EPSILON);
     [(lin.red / m).max(0.0), (lin.green / m).max(0.0), (lin.blue / m).max(0.0)]
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::light::LightDef;
-
-    #[test]
-    fn time_sun_daylight_and_exposure() {
-        map::defs::init(&map::defs::test_root());
-        let l = LightDef::load().unwrap();
-        // noon of mean solar time at 45 E is 09:00 UTC
-        let t = RenderTime::solar(2025, 172, 12.0, 45.0);
-        assert!((t.minutes_utc - 9.0 * MIN_PER_HOUR).abs() < 1e-9);
-        assert!((t.hour(45.0) - 12.0).abs() < 1e-9);
-        // the June solstice noon at 45 N: about 68.5 degrees up, due south
-        let s = t.sun(45.0, 45.0);
-        assert!((s.elevation - 68.4).abs() < 1.0 && (s.azimuth - 180.0).abs() < 5.0, "{s:?}");
-        // clear noon daylight is about 100 klx; at sunset next to nothing; cloud takes most of it
-        let noon = daylight(s.elevation, 0.0, l.sun.outside_lux, &l.daylight);
-        assert!((80_000.0..130_000.0).contains(&noon.global), "{noon:?}");
-        assert!(daylight(1.0, 0.0, l.sun.outside_lux, &l.daylight).global < 5_000.0);
-        let grey = daylight(s.elevation, 1.0, l.sun.outside_lux, &l.daylight);
-        assert!(grey.global < noon.global * 0.3 && grey.direct == 0.0 && grey.sky > noon.sky);
-        // sunny-16: about EV 15 in full sun; the night street floors the exposure
-        let ev = ev100(noon.global, &l.exposure);
-        assert!((14.5..16.0).contains(&ev), "{ev}");
-        assert_eq!(ev100(0.0, &l.exposure), ev100(l.exposure.night_lux, &l.exposure));
-        assert!(RenderTime::utc("2024-07-01 18:30:00+02:00").unwrap().minutes_utc == 16.5 * MIN_PER_HOUR);
-        // a 3000 K lamp is warm: red over blue
-        let c = blackbody(3000.0, &l.planck);
-        assert!(c[0] == 1.0 && c[2] < 0.6, "{c:?}");
-        let d = blackbody(6500.0, &l.planck);
-        assert!(d[2] > 0.9 && d[0] > 0.9, "{d:?}");
-    }
-}

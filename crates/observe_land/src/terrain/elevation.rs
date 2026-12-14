@@ -134,37 +134,3 @@ pub fn fill(z: &mut [f32], nx: usize, ny: usize) -> Vec<u32> {
     filled.sort();
     filled
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use map::proj::{merc, Proj};
-    use map::raster::Band;
-
-    #[test]
-    fn holes_fill_from_neighbours() {
-        let mut z = vec![1.0, 1.0, 1.0, 1.0, f32::NAN, 1.0, 3.0, 3.0, f32::NAN];
-        let f = fill(&mut z, 3, 3);
-        assert_eq!(f, vec![4, 8]);
-        assert!(z.iter().all(|v| v.is_finite()));
-        assert!((z[8] - 2.0).abs() < 1e-6, "the mean of its measured neighbours");
-    }
-
-    #[test]
-    fn bilinear_follows_a_plane() {
-        map::defs::init(&map::defs::test_root());
-        let proj = Proj::new(47.0, 8.0);
-        let (s, w, n, e) = proj.bbox(100.0);
-        let (mw, ms) = merc(s, w);
-        let (me, mn) = merc(n, e);
-        // a ramp rising one unit per pixel eastward
-        let (nw, nh) = (8usize, 8usize);
-        let d: Vec<f32> = (0..nw * nh).map(|i| (i % nw) as f32).collect();
-        let r = Raster { source: "t".into(), bands: vec!["dtm".into()], w: nw, h: nh, data: vec![Band::F32(d)], merc: [mw, ms, me, mn], proj, shift: P { x: 0.0, y: 0.0 } };
-        let p = P { x: 3.0, y: -7.0 };
-        let (fx, _) = r.px(p);
-        let z = bilinear(&r, 0, p).unwrap();
-        assert!((z - (fx - 0.5)).abs() < 1e-4, "between pixel centres the ramp is linear: {z} vs {}", fx - 0.5);
-        assert!(bilinear(&r, 0, P { x: -99.9, y: 0.0 }).is_none(), "no pixel centre west of the first one");
-    }
-}

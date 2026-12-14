@@ -133,31 +133,3 @@ impl Num {
         r
     }
 }
-
-#[cfg(test)]
-mod t {
-    use super::*;
-
-    #[test]
-    fn baselines_sit_beside_the_scores() {
-        map::defs::init(&map::defs::test_root());
-        let mut c = Cat::default();
-        for (s, m) in [("2", "2"), ("2", "3"), ("2", "2"), ("3", "2")] {
-            c.add(s, m, "x");
-        }
-        let o = c.out();
-        assert_eq!(o["exact"], json!(0.5));
-        assert_eq!(o["baseline"]["always"], json!("2"));
-        assert_eq!(o["baseline"]["exact"], json!(0.75));
-        let mut n = Num::default();
-        for (s, m) in [(10.0, 11.0), (12.0, 12.0), (20.0, 14.0)] {
-            n.add(s, m, "x");
-        }
-        let o = n.out();
-        assert_eq!(o["median_abs_error"], json!(1.0));
-        assert_eq!(o["median_signed_error"], json!(0.0));
-        assert_eq!(o["baseline"]["always"], json!(12.0));
-        assert_eq!(o["baseline"]["median_abs_error"], json!(2.0));
-        assert_eq!(f1(Some(0.5), Some(1.0)).map(|x| (x * 3.0).round()), Some(2.0));
-    }
-}

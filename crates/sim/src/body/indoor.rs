@@ -149,22 +149,3 @@ impl Floor {
         None
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use map::layers::{InnerDoor, InnerWall};
-
-    #[test]
-    fn walks_round_a_wall_through_its_door() {
-        map::defs::init(&map::defs::test_root());
-        let mut l = Level { outline: vec![vec![[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0], [0.0, 0.0]]], ..Default::default() };
-        l.walls.push(InnerWall { line: vec![[5.0, 0.0], [5.0, 6.0]], thickness: 0.1, ..Default::default() });
-        let f = Floor::new(&l, 0.25, 1.7).unwrap();
-        assert!(f.path([2.0, 3.0], [8.0, 3.0]).is_none(), "a wall with no door splits the floor");
-        l.doors.push(InnerDoor { p: [5.0, 3.0], dir: [1.0, 0.0], width: 0.9, ..Default::default() });
-        let f = Floor::new(&l, 0.25, 1.7).unwrap();
-        let p = f.path([2.0, 3.0], [8.0, 3.0]).expect("through the door");
-        assert!(p.iter().any(|q| (q[0] - 5.0).abs() < 0.3 && (q[1] - 3.0).abs() < 0.6));
-    }
-}

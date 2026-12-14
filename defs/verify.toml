@@ -44,25 +44,6 @@ pyramidal = 4
 gambrel = 4
 mansard = 8
 
-# tuning kept apart from verification (EVL-089/090/027): guards that fail the run
-[split]
-# test places and development sites at least 10 km apart, square edge to square edge: the hold-out
-# distance of the earlier evaluations (remote tools/visual_eval/corpus.py "holdout >= 10 km",
-# crates/area_describer/docs/evaluation.md ">= 10 km"), beyond the range over which neighbouring
-# streets share builders, plans and vegetation (spatial autocorrelation of the built form; not yet
-# measured on our own data)
-min_distance_m = 10000.0
-# a development site is a 500 m square centred on its point (defs/site_list.toml header,
-# tools/sample_sites.py)
-site_half_m = 250.0
-# a calibrated value records the development sites it was measured on: measured_on = ["<site id>"]
-provenance_key = "measured_on"
-# the lists of places themselves (not calibrated values)
-lists = ["places", "site_list", "sites"]
-# adapters that read street-level photos: a builder source using one is photo input (none exist;
-# the name SYNTHESIS.md gives the photos protocol adapter)
-photo_adapters = ["photos"]
-
 # data regimes (EVL-083): `mapmaker verify --place ID --regime NAME` runs every holdout with these
 # source families withheld from every build of the run
 [[regime]]

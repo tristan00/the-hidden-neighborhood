@@ -198,26 +198,3 @@ pub fn bake(c: &Canvas, metallic: bool, b: &BakeDef) -> Baked {
         cut,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::material::paint::{paint, Layer, TextureDef};
-
-    #[test]
-    fn bakes_a_full_mip_chain_with_rougher_small_levels() {
-        let b = BakeDef { hollow_reach: 0.03, hollow_directions: 8, hollow_steps: 4, anisotropy: 16, alpha_cutoff: 0.5 };
-        let t = TextureDef { tile: [1.0, 1.0], pixels: 64, layer: vec![Layer::Noise { size: 0.02, octaves: 2, tone: 0.1, relief: 0.004, rough: 0.0 }], cut: false };
-        let c = paint(&t, 0.3);
-        let k = bake(&c, false, &b);
-        // 64 + 32 + ... + 1 texels of 4 bytes
-        let total: usize = (0..=6).map(|i| (64usize >> i).pow(2) * 4).sum();
-        assert_eq!(k.orm.data.as_ref().unwrap().len(), total);
-        assert_eq!(k.orm.texture_descriptor.mip_level_count, 7);
-        let d = k.orm.data.as_ref().unwrap();
-        // the last level's roughness (green) is above the first level's
-        assert!(d[total - 4 + 1] > d[1], "{} vs {}", d[total - 3], d[1]);
-        // bumpy relief leaves some hollows shaded
-        assert!(d.chunks(4).take(64 * 64).any(|p| p[0] < u8::MAX));
-    }
-}

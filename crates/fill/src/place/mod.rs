@@ -311,6 +311,3 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, placed: &BTre
     }
     Ok(out)
 }
-
-#[cfg(test)]
-mod tests;

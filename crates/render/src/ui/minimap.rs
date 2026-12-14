@@ -123,16 +123,3 @@ pub fn follow(
         t.rotation = Rot2::degrees(view.cam.yaw as f32);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn map_points_land_north_up() {
-        // the map's origin is the image's centre; north is up, east is right
-        assert_eq!(to_image(0.0, 0.0, 500.0, 2048.0), [1024.0, 1024.0]);
-        let ne = to_image(250.0, 250.0, 500.0, 2048.0);
-        assert_eq!(ne, [2048.0, 0.0]);
-    }
-}

@@ -16,6 +16,3 @@ sources_points.workspace = true
 flate2.workspace = true
 ureq.workspace = true
 jiff.workspace = true
-
-[dev-dependencies]
-serde.workspace = true

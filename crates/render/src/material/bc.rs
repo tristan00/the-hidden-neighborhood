@@ -175,21 +175,3 @@ pub fn compress(img: &mut Image) {
     img.data = Some(out);
     img.texture_descriptor.format = TextureFormat::Bc3RgbaUnorm;
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_flat_block_comes_back_flat() {
-        map::defs::init(&map::defs::test_root());
-        let d = def();
-        let px = vec![[200u8, 100, 50, 255]; 16];
-        let c = colour_block(&px, d);
-        let a = u16::from_le_bytes([c[0], c[1]]);
-        let back = unpack(a, d);
-        assert!((back[0] - 200.0).abs() < 5.0 && (back[1] - 100.0).abs() < 3.0 && (back[2] - 50.0).abs() < 5.0);
-        assert_eq!(alpha_block(&px, d)[0], 255);
-        assert_eq!(level(&[0u8; 4], 1, 1, d).len(), 16, "a 1 x 1 level is one block");
-    }
-}

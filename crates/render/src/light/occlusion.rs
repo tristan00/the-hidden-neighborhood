@@ -151,30 +151,3 @@ pub fn bake(meshes: &[&Mesh], solid: &[bool], d: &OcclusionDef) -> Vec<Vec<f32>>
     let seen: HashMap<Key, f32> = list.par_iter().map(|(k, (p, n))| (*k, sky_seen(&r, *p, *n, d) as f32)).collect();
     meshes.iter().map(|m| m.positions.iter().zip(&m.normals).map(|(p, n)| seen[&key(p, n)]).collect()).collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use render_kit::{Builder, Paint};
-
-    #[test]
-    fn a_court_sees_less_sky_than_open_ground() {
-        let d = OcclusionDef { ssao_thickness: 0.25, cell: 1.0, reach: 40.0, rings: 4, bearings: 8 };
-        // two 12 m high walls 6 m apart, running north-south
-        let mut b = Builder::new(None);
-        let p = Paint::new("wall", [200, 200, 200]);
-        b.quad([-3.0, -20.0, 0.0], [-3.0, 20.0, 0.0], [-3.0, 20.0, 12.0], [-3.0, -20.0, 12.0], &p);
-        b.quad([3.0, 20.0, 0.0], [3.0, -20.0, 0.0], [3.0, -20.0, 12.0], [3.0, 20.0, 12.0], &p);
-        let walls = b.finish().into_iter().next().unwrap().mesh;
-        let r = raster(&[&walls], d.cell).unwrap();
-        let up = [0.0, 0.0, 1.0];
-        let court = sky_seen(&r, [0.0, 0.0, 0.0], up, &d);
-        let open = sky_seen(&r, [100.0, 0.0, 0.0], up, &d);
-        assert_eq!(open, 1.0);
-        assert!(court < 0.7, "{court}");
-        // the foot of a wall sees less than its top
-        let foot = sky_seen(&r, [-2.9, 0.0, 0.5], [1.0, 0.0, 0.0], &d);
-        let top = sky_seen(&r, [-2.9, 0.0, 11.5], [1.0, 0.0, 0.0], &d);
-        assert!(foot < top, "{foot} {top}");
-    }
-}

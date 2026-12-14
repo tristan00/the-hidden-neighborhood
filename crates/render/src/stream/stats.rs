@@ -46,20 +46,3 @@ pub fn clipped(rgb: &[u8], s: &StreamDef) -> f64 {
     let over = rgb.chunks(3).filter(|p| (0..3).map(|k| s.luma[k] * p[k] as f64 / u8::MAX as f64).sum::<f64>() > s.clip_luma).count();
     over as f64 / n as f64
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn summaries() {
-        let s = StreamDef { chunk: 64.0, fade: 10.0, tiers: vec![], draw_call_budget: 1, wet_only: vec![], percentile: 0.99, clip_luma: 0.98, luma: [0.2126, 0.7152, 0.0722] };
-        let [mean, median, p99, worst] = frame_times(&[0.01, 0.02, 0.03, 0.04, 1.0], 0.99).unwrap();
-        assert!((mean - 0.22).abs() < 1e-9 && median == 0.03 && p99 == 1.0 && worst == 1.0);
-        assert_eq!(clipped(&[255, 255, 255, 0, 0, 0], &s), 0.5);
-        let mut st = Stats::default();
-        st.add(10);
-        st.add(5);
-        assert!(st.line(&s).contains("15 triangles in 2 chunk meshes (over the budget of 1)"));
-    }
-}

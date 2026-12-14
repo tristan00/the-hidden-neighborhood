@@ -116,27 +116,3 @@ pub fn tell(l: &Lidar, pts: &[[f64; 3]], d: &AspectDef) -> std::result::Result<(
     };
     Ok((shape.0.into(), shape.1, pitch))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn def() -> AspectDef {
-        AspectDef { slope_reach: 0.5, pitch: [10.0, 60.0], decide_share: 0.6, sectors: 8, sector_share: 0.12, half_hip: 0.3, low_q: 0.05, band_q: [0.1, 0.5, 0.9], even_tol: 0.1, eave_floor: 2.0 }
-    }
-
-    #[test]
-    fn an_even_band_gives_eave_and_ridge() {
-        // a gable from 5 m eaves to a 8 m ridge: heights spread evenly
-        let pts: Vec<[f64; 3]> = (0..=300).map(|i| [0.0, 0.0, 5.0 + 3.0 * i as f64 / 300.0]).collect();
-        let (e, r) = band(&pts, &def()).unwrap();
-        assert!((e - 5.0).abs() < 0.05 && (r - 8.0).abs() < 0.05, "{e} {r}");
-        // most samples at one height (a flat roof with a few high objects) is not even
-        let mut lumpy: Vec<[f64; 3]> = (0..270).map(|_| [0.0, 0.0, 6.0]).collect();
-        lumpy.extend((0..30).map(|i| [0.0, 0.0, 6.0 + i as f64 * 0.1]));
-        assert!(band(&lumpy, &def()).is_none());
-        // a band under the eave floor is refused
-        let low: Vec<[f64; 3]> = (0..=100).map(|i| [0.0, 0.0, 0.5 + i as f64 / 100.0]).collect();
-        assert!(band(&low, &def()).is_none());
-    }
-}

@@ -113,24 +113,3 @@ impl Koppen {
         format!("{group}{season}{heat}")
     }
 }
-
-#[cfg(test)]
-mod tests {
-
-    /// monthly normals of three NASA POWER climatologies (2001-2025) and their classes on the
-    /// Peel et al. world map: Columbus OH (Dfa), Montpellier (Csa), Sydney (Cfa)
-    #[test]
-    fn classes_of_known_places() {
-        map::defs::init(&map::defs::test_root());
-        let k = map::defs::load::<super::super::ClimateDef>("climate").unwrap().koppen;
-        let col_t = [-2.62, -1.42, 4.04, 10.7, 16.53, 21.16, 23.41, 23.09, 19.29, 12.09, 5.25, -0.1];
-        let col_p = [64.78, 61.99, 85.22, 94.55, 105.13, 103.47, 92.92, 77.42, 77.43, 77.31, 70.9, 74.42];
-        assert_eq!(k.class(&col_t, &col_p), "Dfa");
-        let mtp_t = [7.1, 7.41, 10.29, 13.4, 17.02, 21.78, 24.48, 24.09, 20.21, 16.3, 11.4, 7.94];
-        let mtp_p = [51.92, 38.79, 48.11, 59.04, 49.39, 29.83, 19.97, 24.64, 51.34, 82.2, 73.28, 46.36];
-        assert_eq!(k.class(&mtp_t, &mtp_p), "Csa");
-        let syd_t = [22.93, 22.75, 21.8, 19.82, 17.13, 15.05, 14.0, 14.47, 16.55, 18.41, 19.93, 21.38];
-        let syd_p = [83.25, 134.71, 104.48, 73.16, 53.63, 86.67, 44.33, 46.35, 42.87, 64.19, 82.89, 71.9];
-        assert_eq!(k.class(&syd_t, &syd_p), "Cfa");
-    }
-}

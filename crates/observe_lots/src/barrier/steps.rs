@@ -153,29 +153,3 @@ pub(super) fn retaining_walls(w: &World, d: &Steps, blocked: &dyn Fn(P) -> bool)
     let g = Ground { nx: r.w, ny: r.h, cell: pm, z: &z, centre: &centre };
     Ok(find(d, &g).into_iter().filter(|s| s.line.iter().all(|p| w.in_bounds(*p))).collect())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::barrier::def::Def;
-
-    #[test]
-    fn a_terrace_step_is_a_wall_and_a_slope_is_not() {
-        let d: Def = crate::test_def("barrier");
-        let d = d.steps;
-        let (nx, ny, cell) = (60, 60, 0.5);
-        // ground 1.5 m higher north of y = 15 m, flat either side
-        let step = |_: usize, j: usize| Some(if j as f64 * cell >= 15.0 { 1.5 } else { 0.0 });
-        let centre = |i: usize, j: usize| P { x: i as f64 * cell, y: j as f64 * cell };
-        let s = find(&d, &Ground { nx, ny, cell, z: &step, centre: &centre });
-        assert_eq!(s.len(), 1, "{s:?}");
-        assert!((s[0].height - 1.5).abs() < 0.01);
-        assert!(gx::length(&s[0].line) > 20.0);
-        let (a, b) = (s[0].line[0], s[0].line[1]);
-        // the high ground (north) is on the left of a line running east, on the right of one west
-        assert_eq!(s[0].high_left, b.x > a.x);
-        // an even slope of the same rise is no step
-        let slope = |_: usize, j: usize| Some(j as f64 * cell * 0.1);
-        assert!(find(&d, &Ground { nx, ny, cell, z: &slope, centre: &centre }).is_empty());
-    }
-}

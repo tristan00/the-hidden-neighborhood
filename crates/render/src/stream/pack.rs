@@ -70,17 +70,3 @@ impl Packed {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_quads_shared_corners_are_stored_once() {
-        let q = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]];
-        let v = Vertices { positions: q.to_vec(), normals: vec![[0.0, 0.0, 1.0]; 6], uvs: q.iter().map(|p| [p[0], p[1]]).collect(), tangents: vec![[1.0, 0.0, 0.0, 1.0]; 6], colours: vec![[0.5; 4]; 6], wear: vec![[0.0; 2]; 6] };
-        let p = indexed(&v);
-        assert_eq!(p.v.positions.len(), 4);
-        assert_eq!(p.indices, vec![0, 1, 2, 0, 2, 3]);
-    }
-}

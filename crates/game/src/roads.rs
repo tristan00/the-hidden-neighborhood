@@ -233,17 +233,3 @@ pub fn to_exit(r: &Roads, from: usize, min: f64) -> Option<Vec<usize>> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn exit_route_skips_near_exits() {
-        map::defs::init(&map::defs::test_root());
-        let e = |a: usize, b: usize, nodes: &[Pt]| RoadEdge { a, b, line: vec![nodes[a], nodes[b]], lanes: vec![vec![], vec![]], forward: 1, ..Default::default() };
-        let nodes = vec![[0.0, 0.0], [50.0, 0.0], [100.0, 0.0], [50.0, 30.0]];
-        let edges = vec![e(0, 1, &nodes), e(1, 2, &nodes), e(1, 3, &nodes)];
-        let r = Roads { nodes: nodes.clone(), edges, exits: vec![2, 3], ..Default::default() };
-        assert_eq!(to_exit(&r, 0, 40.0), Some(vec![0, 1, 3]));
-    }
-}

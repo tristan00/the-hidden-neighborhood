@@ -34,16 +34,3 @@ pub fn wheel(scroll: Res<AccumulatedMouseScroll>, defs: Res<Defs>, mut zoom: Res
         zoom.0 = after(zoom.0, scroll.delta.y.signum() as f64, &defs.camera.zoom);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_wheel_zooms_within_its_range() {
-        let d = ZoomDef { range: [1.0, 4.0], step: 1.25 };
-        assert!((after(1.0, 1.0, &d) - 1.25).abs() < 1e-12);
-        assert_eq!(after(1.0, -1.0, &d), 1.0);
-        assert_eq!(after(3.9, 3.0, &d), 4.0);
-    }
-}

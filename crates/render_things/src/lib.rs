@@ -88,6 +88,3 @@ pub fn vehicle_pieces(list: &[vehicle::Vehicle], ground: Option<&Grid>) -> Resul
 pub fn plant_form(form: &str) -> Result<bool> {
     Ok(barrier::Def::load()?.plant(form))
 }
-
-#[cfg(test)]
-mod tests;

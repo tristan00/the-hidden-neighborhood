@@ -94,25 +94,3 @@ pub(crate) fn compare(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Re
     r["no_map_building"] = json!(unmatched);
     Ok(r)
 }
-
-#[cfg(test)]
-mod t {
-    use super::*;
-
-    #[test]
-    fn roofs_against_models_report_gaps_forms_and_faces() {
-        map::defs::init(&map::defs::test_root());
-        let d = super::super::def();
-        let st = |eave: f64, ridge: f64, shape: &str, faces: f64| Stated { ground: Some(40.0), eave: Some(eave), ridge: Some(ridge), shape: Some(shape.into()), faces: Some(faces) };
-        let dr = |eave: f64, ridge: f64, shape: &str| Drawn { base: 40.5, eave: 40.5 + eave, ridge: 40.5 + ridge, shape: shape.into(), how: "measured in the lidar".into() };
-        let pairs = vec![(st(6.0, 9.0, "gabled", 2.0), dr(6.0, 9.1, "gabled")), (st(6.0, 10.0, "hipped", 4.0), dr(5.0, 9.0, "gabled")), (st(9.0, 9.0, "flat", 1.0), dr(9.0, 9.0, "flat"))];
-        let r = score(&pairs, &|s| d.roof_faces.get(s).copied(), 0.3);
-        assert_eq!(r["compared"], json!(3));
-        assert_eq!(r["ground_m"]["median_signed_error"], json!(0.5));
-        assert_eq!(r["ridge_near"], json!(0.667));
-        assert_eq!(r["shape"]["exact"], json!(0.667));
-        assert_eq!(r["faces"]["exact"], json!(0.667));
-        assert_eq!(r["faces_error"]["median_abs_error"], json!(0.0));
-        assert_eq!(r["eave_height_m"]["p90_abs_error"], json!(1.0));
-    }
-}

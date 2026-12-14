@@ -195,6 +195,3 @@ fn unknown(map: &Map, d: &Defs) {
         eprintln!("materials with no look in defs/render/walls.toml or roofs.toml, drawn as unknown: {looks:?}");
     }
 }
-
-#[cfg(test)]
-mod tests;

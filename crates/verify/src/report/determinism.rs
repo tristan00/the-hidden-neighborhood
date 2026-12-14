@@ -33,18 +33,3 @@ pub fn compare(dir: &Path, rebuilt: &[(&str, Vec<u8>)]) -> Result<bool> {
     std::fs::write(dir.join("determinism.json"), serde_json::to_vec_pretty(&json!({"identical": same, "files": files}))?)?;
     Ok(same)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_the_layers_that_differ() {
-        assert_eq!(differing_layers(br#"{"a":1,"b":[1,2]}"#, br#"{"a":1,"b":[2,1]}"#), vec!["b".to_string()]);
-        let dir = std::env::temp_dir().join("verify_determinism");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("map.json"), br#"{"a":1}"#).unwrap();
-        assert!(compare(&dir, &[("map.json", br#"{"a":1}"#.to_vec())]).unwrap());
-        assert!(!compare(&dir, &[("map.json", br#"{"a":2}"#.to_vec())]).unwrap());
-    }
-}

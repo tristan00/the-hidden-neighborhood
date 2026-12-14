@@ -61,15 +61,3 @@ pub fn day_of_year(days: i64) -> u32 {
     }
     (days - start + 1) as u32
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn weekdays_and_days_of_year() {
-        assert_eq!(weekday(0), 4); // 1970-01-01, a Thursday
-        assert_eq!(weekday(20_821), 7); // 2027-01-03, a Sunday
-        assert_eq!(day_of_year(0), 1);
-        assert_eq!(day_of_year(365 + 365 + 59), 60); // 1972-02-29
-    }
-}

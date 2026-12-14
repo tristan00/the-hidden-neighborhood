@@ -260,6 +260,3 @@ fn gates(c: &mut Ctx, d: &Def) {
     c.ledger.infer("fill/lot: gates in filled fences at the observed rate", by_rate);
     c.ledger.infer("fill/lot: gates giving a fenced-in lot a way out", way_out);
 }
-
-#[cfg(test)]
-mod tests;

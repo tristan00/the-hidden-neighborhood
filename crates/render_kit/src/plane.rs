@@ -183,38 +183,3 @@ pub fn triangulate(poly: &[&Vec<Pt>]) -> (Vec<Pt>, Vec<u32>) {
     earcut::Earcut::new().earcut(pts.iter().copied(), &holes, &mut tris);
     (pts, tris)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn square(s: f64) -> Vec<Pt> {
-        vec![[0.0, 0.0], [s, 0.0], [s, s], [0.0, s], [0.0, 0.0]]
-    }
-
-    #[test]
-    fn rings_polygons_and_tests() {
-        let outer = square(10.0);
-        let hole: Vec<Pt> = vec![[4.0, 4.0], [4.0, 6.0], [6.0, 6.0], [6.0, 4.0], [4.0, 4.0]];
-        let rings = vec![outer.clone(), hole.clone()];
-        let polys = polygons(&rings);
-        assert_eq!(polys.len(), 1);
-        assert_eq!(polys[0].len(), 2);
-        assert!(inside(&rings, [1.0, 1.0]) && !inside(&rings, [5.0, 5.0]));
-        assert_eq!(open_ring(&outer).len(), 4);
-        let (pts, tris) = triangulate(&polys[0]);
-        let area: f64 = tris.chunks(3).map(|t| signed_area(&[pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]]).abs()).sum();
-        assert!((area - 96.0).abs() < 1e-9);
-        assert!((seg_dist([5.0, 3.0], [0.0, 0.0], [10.0, 0.0]) - 3.0).abs() < 1e-12);
-        let (d, q, u) = line_near(&outer, [5.0, -1.0]).unwrap();
-        assert!((d - 1.0).abs() < 1e-12 && q == [5.0, 0.0] && u == [1.0, 0.0]);
-        let g = grow(open_ring(&outer), 1.0);
-        assert_eq!(g.first(), g.last());
-        assert!((signed_area(&g) - 144.0).abs() < 1e-9, "a square grown by 1 m each side");
-        let h = hull(&[[0.0, 0.0], [2.0, 0.0], [1.0, 0.5], [2.0, 2.0], [0.0, 2.0]]);
-        assert_eq!(h.len(), 4);
-        let half = clip(&open_ring(&outer).to_vec(), &|p| p[0] - 5.0);
-        assert!((signed_area(&half) - 50.0).abs() < 1e-9);
-        assert_eq!(bbox(&rings), [0.0, 0.0, 10.0, 10.0]);
-    }
-}

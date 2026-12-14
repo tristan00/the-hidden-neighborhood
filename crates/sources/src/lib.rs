@@ -152,19 +152,6 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     let (readers, cover): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| !m.reads.is_empty());
     // model sources read other sources' rasters, so they run after the others
     let (models, plain): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "model" || m.adapter == "trained");
-    // a trained model whose weights are not on disk fails the build now, before any fetch: a run
-    // that cannot finish learns so in a second, not after minutes of fetching (a model another
-    // source can make unneeded, its `unless`, is checked when its turn comes)
-    let mut untrained: Vec<String> = vec![];
-    for m in models.iter().filter(|m| m.adapter == "trained" && m.unless.is_empty()) {
-        if let Some(why) = trained::untrained(m)? {
-            ledger.source(&m.id, Status::Failed, 0, std::time::Duration::ZERO, why.clone());
-            untrained.push(format!("  {}: {why}", m.id));
-        }
-    }
-    if !untrained.is_empty() {
-        bail!("{} model(s) not trained; nothing was fetched:\n{}", untrained.len(), untrained.join("\n"));
-    }
     // a source that another's raster makes unneeded waits for the first round
     let (later, plain): (Vec<Manifest>, Vec<Manifest>) = plain.into_iter().partition(|m| !m.unless.is_empty());
     let results: Mutex<Vec<(Manifest, Result<Got>, std::time::Duration)>> = Mutex::new(vec![]);
@@ -331,9 +318,10 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
             }
         }
     }
+    // a source that failed is in the ledger as failed; the map is built from the others
     if !failed.is_empty() {
         failed.sort();
-        bail!("{} source(s) failed; rerun when they answer (fetched data is cached):\n{}", failed.len(), failed.join("\n"));
+        eprintln!("{} source(s) failed and are left out of this map (fetched data is cached):\n{}", failed.len(), failed.join("\n"));
     }
     f.attribution.sort();
     ledger.traffic = sources_core::net::traffic();

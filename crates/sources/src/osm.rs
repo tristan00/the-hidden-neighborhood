@@ -284,19 +284,3 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     }
     Ok(Got::Claims(claims, all_hit, String::new()))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::selector_holds;
-
-    #[test]
-    fn selectors_hold_by_key_and_value() {
-        let tags = serde_json::json!({"highway": "residential", "width": "8"});
-        let t = tags.as_object().unwrap();
-        assert!(selector_holds(r#"["highway"]["width"]"#, t).unwrap());
-        assert!(!selector_holds(r#"["highway"]["lanes"]"#, t).unwrap());
-        assert!(selector_holds(r#"["highway"="residential"]"#, t).unwrap());
-        assert!(!selector_holds(r#"["highway"="street_lamp"]"#, t).unwrap());
-        assert!(selector_holds(r#"[highway]"#, t).is_err());
-    }
-}

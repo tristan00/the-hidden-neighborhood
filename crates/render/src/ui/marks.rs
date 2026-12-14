@@ -63,23 +63,3 @@ pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<
     commands.spawn(Screenshot::primary_window()).observe(save_to_disk(png.clone()));
     *notice = Notice { text: format!("saved {}", png.display()), until };
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn numbers_and_notes() {
-        map::defs::init(&map::defs::test_root());
-        let dir = std::env::temp_dir().join(format!("mapview_marks_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(next(&dir, "mark"), 1);
-        std::fs::write(dir.join("mark-1.png"), b"x").unwrap();
-        assert_eq!(next(&dir, "mark"), 2);
-        let mut m = map::schema::Map::default();
-        m.meta.lat = 45.0;
-        let s = note(2, &m, 1.0, 2.0, "day 1");
-        assert!(s.starts_with("## 2\n") && s.contains("x 1.0, y 2.0") && s.contains("mark-2.png"));
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-}

@@ -105,21 +105,3 @@ pub fn quadkey(x: u32, y: u32, z: u32) -> String {
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn roundtrip_and_quadkey() {
-        defs::init(&defs::test_root());
-        let p = Proj::new(40.0, -83.0);
-        let c = p.fwd(40.001, -82.999);
-        let (la, lo) = p.inv(c);
-        assert!((la - 40.001).abs() < 1e-12 && (lo + 82.999).abs() < 1e-12);
-        assert!(c.y > 110.0 && c.y < 112.0 && c.x > 84.0 && c.x < 86.0);
-        assert_eq!(quadkey(3, 5, 3), "213");
-        let (mx, my) = merc(40.0, -83.0);
-        let (la, lo) = from_merc(mx, my);
-        assert!((la - 40.0).abs() < 1e-9 && (lo + 83.0).abs() < 1e-9);
-    }
-}

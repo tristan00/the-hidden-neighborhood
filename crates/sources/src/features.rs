@@ -240,19 +240,3 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     }
     Ok(Got::Claims(claims, hit, note))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// every position of a MultiPolygon is found (and only positions), so a projected answer is
-    /// reprojected whole
-    #[test]
-    fn positions_of_a_coordinates_tree() {
-        let mut c = serde_json::json!([[[[651890.0, 6861903.4], [651894.9, 6861911.4], [651937.1, 6861885.9], [651890.0, 6861903.4]]], [[[1.0, 2.0, 3.0], [4.0, 5.0], [6.0, 7.0], [1.0, 2.0]]]]);
-        let mut at = vec![];
-        collect(&mut c, &mut at);
-        assert_eq!(at.len(), 8);
-        assert_eq!(*at[4], serde_json::json!([1.0, 2.0, 3.0]));
-    }
-}

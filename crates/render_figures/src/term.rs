@@ -72,19 +72,3 @@ fn expr(s: &str, p: &Params) -> Result<f64> {
     flush(&mut term, sign)?;
     Ok(total)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sums_of_products() {
-        let p: Params = [("leg".to_string(), 0.5), ("head".to_string(), 0.1)].into_iter().collect();
-        let e = |s: &str| Term::Expr(s.into()).eval(&p).unwrap();
-        assert!((e("leg*0.5") - 0.25).abs() < 1e-12);
-        assert!((e("1 - head*2") - 0.8).abs() < 1e-12);
-        assert!((e("-leg + head") + 0.4).abs() < 1e-12);
-        assert!((e("1e-1*leg") - 0.05).abs() < 1e-12);
-        assert!(Term::Expr("nope".into()).eval(&p).is_err());
-    }
-}

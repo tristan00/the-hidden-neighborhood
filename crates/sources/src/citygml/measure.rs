@@ -96,26 +96,3 @@ pub fn face(s: &Surface) -> Option<Face> {
         area,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn roof(ring: Ring) -> Surface {
-        Surface { kind: Kind::Roof, id: None, polys: vec![vec![ring]] }
-    }
-
-    /// a face rising to the north looks south (aspect 180) at its pitch; a level one has no aspect
-    #[test]
-    fn slope_and_aspect_of_faces() {
-        let f = face(&roof(vec![[0.0, 0.0, 10.0], [10.0, 0.0, 10.0], [10.0, 10.0, 20.0], [0.0, 10.0, 20.0]])).unwrap();
-        assert!((f.slope_deg - 45.0).abs() < 1e-9 && (f.aspect_deg.unwrap() - 180.0).abs() < 1e-9);
-        assert!((f.z_min - 10.0).abs() < 1e-12 && (f.z_max - 20.0).abs() < 1e-12);
-        assert!((geo::Area::unsigned_area(&f.area) - 100.0).abs() < 1e-9);
-        // written clockwise, rising to the east: looks west
-        let f = face(&roof(vec![[0.0, 0.0, 5.0], [0.0, 10.0, 5.0], [10.0, 10.0, 8.0], [10.0, 0.0, 8.0]])).unwrap();
-        assert!((f.aspect_deg.unwrap() - 270.0).abs() < 1e-9);
-        let f = face(&roof(vec![[0.0, 0.0, 5.0], [4.0, 0.0, 5.0], [4.0, 4.0, 5.0]])).unwrap();
-        assert!(f.slope_deg.abs() < 1e-12 && f.aspect_deg.is_none());
-    }
-}

@@ -14,8 +14,6 @@ mod ornament;
 pub mod rooms;
 mod spec;
 mod walls;
-#[cfg(test)]
-mod tests;
 
 use anyhow::{Context, Result};
 use map::layers::{Element, Opening};

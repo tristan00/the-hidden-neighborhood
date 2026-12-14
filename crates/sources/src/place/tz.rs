@@ -98,28 +98,3 @@ pub fn facts(zone: &str, tzif: &[u8], year: i16) -> Result<BTreeMap<String, Valu
 pub fn this_year() -> Result<i16> {
     Ok(Timestamp::now().to_zoned(TimeZone::UTC).year())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// recorded TZif files of the tz database (tzdata 2026.6): a northern zone with daylight
-    /// saving (spring forward and fall back in the year), a southern one (the end comes first),
-    /// and one without (no dst attributes)
-    #[test]
-    fn transitions_and_offsets_from_tzif() {
-        let ny = facts("America/New_York", include_bytes!("../../tests/data/tz_new_york.tzif"), 2026).unwrap();
-        assert_eq!(ny["utc_offset_s"], json!(-18000));
-        assert_eq!(ny["dst_offset_s"], json!(-14400));
-        assert_eq!(ny["dst_start"], json!("2026-03-08T07:00:00Z"));
-        assert_eq!(ny["dst_end"], json!("2026-11-01T06:00:00Z"));
-        let syd = facts("Australia/Sydney", include_bytes!("../../tests/data/tz_sydney.tzif"), 2026).unwrap();
-        assert_eq!(syd["utc_offset_s"], json!(36000));
-        assert_eq!(syd["dst_offset_s"], json!(39600));
-        assert_eq!(syd["dst_end"], json!("2026-04-04T16:00:00Z"));
-        assert_eq!(syd["dst_start"], json!("2026-10-03T16:00:00Z"));
-        let tok = facts("Asia/Tokyo", include_bytes!("../../tests/data/tz_tokyo.tzif"), 2026).unwrap();
-        assert_eq!(tok["utc_offset_s"], json!(32400));
-        assert!(tok.get("dst_start").is_none() && tok.get("dst_offset_s").is_none());
-    }
-}

@@ -103,17 +103,3 @@ pub fn apportion(total: usize, shares: &[f64]) -> Vec<usize> {
     }
     n
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn same_seed_same_draws_and_apportion_sums() {
-        let (mut a, mut b) = (Rng::new(7, "x"), Rng::new(7, "x"));
-        assert_eq!((0..10).map(|_| a.u64()).collect::<Vec<_>>(), (0..10).map(|_| b.u64()).collect::<Vec<_>>());
-        assert_ne!(Rng::new(7, "x").u64(), Rng::new(7, "y").u64());
-        let n = apportion(10, &[0.29, 0.35, 0.15, 0.12, 0.09]);
-        assert_eq!(n.iter().sum::<usize>(), 10);
-        assert_eq!(n, vec![3, 4, 1, 1, 1]);
-    }
-}

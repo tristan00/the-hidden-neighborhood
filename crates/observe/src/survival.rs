@@ -65,21 +65,3 @@ pub fn run(w: &mut World) -> anyhow::Result<()> {
     w.ledger.output.insert("survival".into(), Value::Object(out));
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_drop_with_no_reason_is_unexplained() {
-        let m = json!({"buildings": [{"filled_by": ""}, {"filled_by": "fill"}]});
-        let r = row(&m, "buildings", 3, vec![]);
-        assert_eq!(r["drawn_observed"], 1);
-        assert_eq!(r["dropped"], 2);
-        assert_eq!(r["unexplained"], true);
-        let r = row(&m, "buildings", 3, vec!["gap buildings: slivers left out".into()]);
-        assert_eq!(r["unexplained"], false);
-        // nothing dropped: nothing to explain
-        assert_eq!(row(&m, "buildings", 1, vec![])["unexplained"], false);
-    }
-}

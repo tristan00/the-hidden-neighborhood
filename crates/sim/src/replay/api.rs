@@ -130,30 +130,3 @@ pub fn serve(map: &Map, layer: &GameLayer, input: impl BufRead, mut out: impl Wr
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn presses_parse_and_fall_due_once() {
-        map::defs::init(&map::defs::test_root());
-        let p = vec![Press::parse("0.5:jump").unwrap(), Press::parse("2:steer 1 0 walk").unwrap()];
-        assert!(Press::parse("jump").is_err() && Press::parse("-1:jump").is_err());
-        let mut next = 0;
-        assert!(due(&p, 10.0, 10.4, &mut next).is_empty());
-        assert_eq!(due(&p, 10.0, 10.5, &mut next), vec![Command::Jump]);
-        assert!(due(&p, 10.0, 11.0, &mut next).is_empty());
-        assert_eq!(due(&p, 10.0, 13.0, &mut next).len(), 1);
-    }
-
-    #[test]
-    fn requests_before_a_stage_are_refused() {
-        map::defs::init(&map::defs::test_root());
-        let mut out = vec![];
-        serve(&Map::default(), &GameLayer::default(), "{\"op\":\"observe\"}\nnot json\n".as_bytes(), &mut out).unwrap();
-        let lines: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-        assert_eq!(lines.len(), 2);
-        assert!(lines.iter().all(|l| l["ok"] == false));
-    }
-}

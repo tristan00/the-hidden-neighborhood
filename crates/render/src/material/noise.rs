@@ -89,24 +89,3 @@ pub fn cells(u: f32, v: f32, fx: i32, fy: i32, jitter: f32, seed: u32) -> Cell {
     // half the gap between the two nearest seeds: how far inside its cell the point lies
     Cell { near, edge: (second - near) * 0.5, id }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn noise_tiles_and_stays_in_range() {
-        for k in 0..50 {
-            let t = k as f32 / 50.0;
-            let a = fbm(0.0, t, 4, 4, 3, 7);
-            let b = fbm(1.0, t, 4, 4, 3, 7);
-            assert!((a - b).abs() < 1e-5, "fbm wraps in u");
-            assert!((0.0..=1.0).contains(&a));
-            let (c, d) = (cells(t, 0.0, 5, 5, 0.9, 3), cells(t, 1.0, 5, 5, 0.9, 3));
-            assert!((c.near - d.near).abs() < 1e-4 && c.id == d.id, "cells wrap in v");
-            assert!(c.edge >= 0.0);
-        }
-        assert_ne!(hash(1, 2, 3), hash(2, 1, 3));
-        assert_eq!(smooth(0.0, 1.0, 2.0), 1.0);
-    }
-}

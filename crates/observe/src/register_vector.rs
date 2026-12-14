@@ -178,27 +178,3 @@ pub fn run(facts: &mut [Claim], rasters: &[Raster], half: f64, ledger: &mut Ledg
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_shifted_square_is_found() {
-        let g = Grid { n: 20, step: 1.0 };
-        let sq = |x: f64| geo::MultiPolygon::new(vec![geo::Polygon::new(geo::LineString::from(vec![(x, -5.0), (x + 10.0, -5.0), (x + 10.0, 5.0), (x, 5.0), (x, -5.0)]), vec![])]);
-        let c = |mp| Claim { source: "s".into(), unit: String::new(), fid: String::new(), kind: "building".into(), geom: Geom::Area(mp), attrs: Default::default(), priority: 0, attrs_only: false };
-        let (truth, off) = (c(sq(-5.0)), c(sq(-2.0)));
-        let (a, b) = (mask(&[&truth], "inside", &g, 1.0), mask(&[&off], "inside", &g, 1.0));
-        // b shifted by -3 m in x lies on a
-        let at = |m: &[f64], i: i64, j: i64| g.idx(i, j).map_or(0.0, |x| m[x]);
-        let score = |s: i64| {
-            let pts: Vec<(i64, i64)> = (-15..=15).flat_map(|j| (-15..=15).map(move |i| (i, j))).collect();
-            let x: Vec<f64> = pts.iter().map(|&(i, j)| at(&b, i - s, j)).collect();
-            let y: Vec<f64> = pts.iter().map(|&(i, j)| at(&a, i, j)).collect();
-            corr(&x, &y)
-        };
-        let best = (-5..=5).max_by(|p, q| score(*p).total_cmp(&score(*q))).unwrap();
-        assert_eq!(best, -3);
-    }
-}

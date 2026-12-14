@@ -61,7 +61,7 @@ fn gps_time(meta: &[Value]) -> Option<String> {
 pub(super) fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<String, Vec<Photo>>> {
     let cd: CommonsDef = map::defs::load("photos_commons")?;
     let m = &map.meta;
-    let radius = m.half_size * std::f64::consts::SQRT_2;
+    let radius = m.half_size * super::LISTING_WIDEN;
     let search = svc.search.replace("{lat}", &m.lat.to_string()).replace("{lon}", &m.lon.to_string()).replace("{radius}", &format!("{radius:.0}")).replace("{limit}", &svc.limit.to_string());
     let (v, _) = net::cached_json(&cache.join(format!("list_{}.json", net::hash8(&format!("{search} {}", svc.info)))), || {
         let found = net::get_json_named(&search)?;
@@ -105,19 +105,4 @@ pub(super) fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<St
         res.insert(title, vec![ph]);
     }
     Ok(res)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_exif_numbers_and_gps_time() {
-        assert_eq!(num(&json!("123/10")), Some(12.3));
-        assert_eq!(num(&json!(28)), Some(28.0));
-        let as_text = vec![json!({"name": "GPSDateStamp", "value": "2025:11:06"}), json!({"name": "GPSTimeStamp", "value": "\n*20/1\n*8/1\n*9/1"})];
-        assert_eq!(gps_time(&as_text).as_deref(), Some("2025-11-06 20:08:09"));
-        let meta = vec![json!({"name": "GPSDateStamp", "value": "2021:06:05"}), json!({"name": "GPSTimeStamp", "value": ["14/1", "3/1", "59/1"]})];
-        assert_eq!(gps_time(&meta).as_deref(), Some("2021-06-05 14:03:59"));
-    }
 }

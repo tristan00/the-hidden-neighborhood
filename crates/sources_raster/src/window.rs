@@ -193,35 +193,3 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64, a: &Ask) -> Result<Got> {
     };
     Ok(Got::Raster(Raster { source: m.raster_name(), bands: names, w: pw, h: ph, data: band_data, merc: [mw, mn - ph as f64 * res, mw + pw as f64 * res, mn], proj: *proj, shift: P { x: 0.0, y: 0.0 } }, hit, notes.join("; ")))
 }
-
-#[cfg(test)]
-mod tests {
-    /// a colour-infrared tile recorded from the Bavarian DOP20 CIR WMS over the Englischer Garten
-    /// (48 px, JPEG): read as the manifest names its channels (nir, red, green), the park's trees
-    /// and lawns have more near infrared than red, as vegetation does, over most of the tile
-    #[test]
-    fn colour_infrared_tile() {
-        let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/cir_bavaria_munich.jpg")).unwrap();
-        let (w, h, bands) = super::colour(&b).unwrap();
-        assert_eq!((w, h, bands.len()), (48, 48, 3));
-        let names = ["nir", "red", "green"];
-        let (nir, red) = (&bands[names.iter().position(|n| *n == "nir").unwrap()], &bands[names.iter().position(|n| *n == "red").unwrap()]);
-        let green = nir.iter().zip(red).filter(|(n, r)| *n > *r).count();
-        assert!(green * 2 > w * h, "{green} of {} pixels with more near infrared than red", w * h);
-    }
-
-    /// holes take the nearest value; a band with no data at all stays empty
-    #[test]
-    fn holes_take_the_nearest_value() {
-        let n = f32::NAN;
-        let mut v = vec![1.0, n, n, n, n, 5.0];
-        assert_eq!(super::fill_nearest(&mut v, 3, 2, 9), 4);
-        assert_eq!(v, vec![1.0, 1.0, 5.0, 1.0, 1.0, 5.0]);
-        let mut e = vec![n; 4];
-        assert_eq!(super::fill_nearest(&mut e, 2, 2, 9), 0);
-        // only within the distance: one pixel from the data
-        let mut r = vec![1.0, n, n, n];
-        assert_eq!(super::fill_nearest(&mut r, 4, 1, 1), 1);
-        assert!(r[1] == 1.0 && r[2].is_nan());
-    }
-}

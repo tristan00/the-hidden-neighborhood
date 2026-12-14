@@ -191,16 +191,3 @@ fn ghosts(w: &mut World, g: &Ghost) {
     }
     w.ledger.observe("model-traced footprints left out because a mapped road runs through them", before - w.bld.len());
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn shifts_cover_the_disc_nearest_first() {
-        let s = super::shifts(1.0, 0.25);
-        assert_eq!((s[0].x, s[0].y), (0.0, 0.0));
-        assert!(s.iter().all(|p| map::gx::len(*p) <= 1.0));
-        assert!(s.windows(2).all(|w| map::gx::len(w[0]) <= map::gx::len(w[1])));
-        // a 9x9 grid of 0.25 m steps inside the unit disc
-        assert_eq!(s.len(), 49);
-    }
-}

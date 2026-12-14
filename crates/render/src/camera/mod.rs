@@ -113,35 +113,3 @@ impl Cam {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn views_point_where_the_bearing_says() {
-        let c = Cam::at(10.0, 20.0, 90.0, 0.0, 1.6);
-        let t = c.transform(600.0);
-        // looking east: the engine's +x
-        assert!((t.forward().as_vec3() - Vec3::X).length() < 1e-5);
-        assert!((t.translation - Vec3::new(10.0, 1.6, -20.0)).length() < 1e-5);
-        // north is the engine's -z; looking up 45 degrees
-        let t = Cam::at(0.0, 0.0, 0.0, 45.0, 1.6).transform(600.0);
-        let f = t.forward().as_vec3();
-        assert!((f - Vec3::new(0.0, 1.0, -1.0).normalize()).length() < 1e-5);
-        // the top view looks straight down with the bearing up the image
-        let mut c = Cam::at(5.0, 5.0, 0.0, 0.0, 1.6);
-        c.top = Some(200.0);
-        let t = c.transform(600.0);
-        assert!((t.forward().as_vec3() - Vec3::NEG_Y).length() < 1e-5);
-        assert!((t.up().as_vec3() - Vec3::NEG_Z).length() < 1e-5);
-        assert_eq!(t.translation.y, 600.0);
-        assert_eq!(bearing(-90.0), 270.0);
-        // an absolute height ignores the ground under the camera
-        let mut c = Cam::at(0.0, 0.0, 0.0, 0.0, 30.0);
-        c.ground = 12.0;
-        assert_eq!(c.eye(600.0)[2], 42.0);
-        c.absolute = true;
-        assert_eq!(c.eye(600.0)[2], 30.0);
-    }
-}

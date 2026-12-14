@@ -155,20 +155,3 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     }
     Ok(Got::Claims(claims, hit, note))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// recorded catalogue rows (Mobility Database feeds_v2.csv, trimmed to the feeds whose box
-    /// holds Clintonville): national boxes, deprecated and inactive feeds are left out, the
-    /// smallest box comes first
-    #[test]
-    fn catalogue_feeds_holding_the_place() {
-        let m: serde_json::Value = serde_json::from_str(include_str!("../../../../sources/transit_mobilitydatabase.json")).unwrap();
-        let p: Params = serde_json::from_value(m["params"].clone()).unwrap();
-        let fs = candidates(&p, include_str!("../../tests/data/mobilitydb_catalogue.csv"), 40.049, -83.018).unwrap();
-        assert_eq!(fs[0].provider, "Central Ohio Transit Authority (COTA)");
-        assert!(fs.iter().all(|f| f.provider != "Amtrak" && f.provider != "Flixbus"));
-    }
-}

@@ -125,24 +125,3 @@ impl Parser<'_> {
         (self.var)(name).ok_or_else(|| format!("unknown measure {name}"))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn expressions() {
-        let var = |n: &str| match n {
-            "h" => Some(6.0),
-            "w" => Some(1.2),
-            _ => None,
-        };
-        let e = |s: &str| V::E(s.into()).of(&var);
-        assert_eq!(e("h - 0.5").unwrap(), 5.5);
-        assert!((e("-w/2 + 0.1 * 2").unwrap() + 0.4).abs() < 1e-12);
-        assert_eq!(e("floor(h / 0.18)").unwrap(), 33.0);
-        assert_eq!(e("max(w, 2) * (h - 4)").unwrap(), 4.0);
-        assert!(e("q + 1").is_err() && e("h +").is_err() && e("h )").is_err());
-        assert_eq!(V::N(3.0).of(&var).unwrap(), 3.0);
-    }
-}

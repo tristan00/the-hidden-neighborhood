@@ -55,21 +55,3 @@ impl Rng {
         self.0
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn same_seed_same_draws_and_streams_differ() {
-        let (mut a, mut b) = (Rng::new(7), Rng::new(7));
-        let x: Vec<f64> = (0..5).map(|_| a.f()).collect();
-        let y: Vec<f64> = (0..5).map(|_| b.f()).collect();
-        assert_eq!(x, y);
-        assert!(x.iter().all(|v| (0.0..1.0).contains(v)));
-        assert_ne!(Rng::new(7).fork(1).next_u64(), Rng::new(7).fork(2).next_u64());
-        let mut r = Rng::new(3);
-        let mean = (0..10_000).map(|_| r.f()).sum::<f64>() / 10_000.0;
-        assert!((mean - 0.5).abs() < 0.02);
-    }
-}

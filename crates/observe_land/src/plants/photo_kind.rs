@@ -78,15 +78,3 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.output.insert("tree_photos".into(), json!({"photos": read.len(), "shares": shares}));
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn draws_follow_the_shares() {
-        let s: BTreeMap<String, f64> = [("a".to_string(), 1.0), ("b".to_string(), 3.0)].into_iter().collect();
-        assert_eq!(pick(&s, 0.2).map(String::as_str), Some("a"));
-        assert_eq!(pick(&s, 0.3).map(String::as_str), Some("b"));
-    }
-}

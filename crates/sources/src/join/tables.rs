@@ -178,33 +178,3 @@ pub fn rows(id: &str, t: &Table, raw: &[String], wanted: &BTreeSet<String>, key:
     }
     Ok((out, hit))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// recorded answers: a geo.admin.ch identify page (GWR, rows under /results, fields under
-    /// /attributes) and an NSI FeatureCollection (fields under /properties); the key is read in
-    /// normal form and a row without it is dropped
-    #[test]
-    fn rows_keyed_from_recorded_answers() {
-        let k = Key { form: "text".into(), first: None };
-        let gwr: Value = serde_json::from_str(r#"{"results":[{"layerBodId":"ch.bfs.gebaeude_wohnungs_register","featureId":"302036340_0","attributes":{"egid":302036340,"gbauj":1931,"gastw":5,"ganzwhg":12,"gklas":1122}},{"layerBodId":"ch.bfs.gebaeude_wohnungs_register","attributes":{"gbauj":1900}}]}"#).unwrap();
-        let rows = keyed(gwr["results"].as_array().cloned().unwrap(), "egid", "/attributes", &k);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].0, "302036340");
-        assert_eq!(rows[0].1["gklas"], serde_json::json!(1122));
-        let nsi: Value = serde_json::from_str(r#"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[-83.019,40.049]},"properties":{"fd_id":1,"usastrucid":"9866162","num_story":2,"occtype":"RES3B-2SWB"}}]}"#).unwrap();
-        let rows = keyed(nsi["features"].as_array().cloned().unwrap(), "usastrucid", "/properties", &k);
-        assert_eq!((rows[0].0.as_str(), &rows[0].1["num_story"]), ("9866162", &serde_json::json!(2)));
-    }
-
-    /// SODA conditions quote keys (an apostrophe doubled) and a prefix match ORs starts_with
-    #[test]
-    fn soda_conditions() {
-        let keys = vec!["0101".to_string(), "O'B".to_string()];
-        assert_eq!(soda_where("in", "pin", &keys).unwrap(), "pin in ('0101','O''B')");
-        assert_eq!(soda_where("prefix", "pin", &keys[..1]).unwrap(), "starts_with(pin,'0101')");
-        assert!(soda_where("like", "pin", &keys).is_err());
-    }
-}

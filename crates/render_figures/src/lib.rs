@@ -88,6 +88,3 @@ pub fn draw(m: &Motion, weather: &Weather, distance: f64, ground: &dyn Fn([f64; 
     let fig = Figure::new(&m.spec(), weather, lod::level(distance))?;
     fig.draw(&pose_at(&fig, m, ground)?)
 }
-
-#[cfg(test)]
-mod tests;

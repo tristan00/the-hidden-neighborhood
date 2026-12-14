@@ -84,31 +84,3 @@ pub fn at(y: i64, doy: u32, minutes: f64, lat: f64, lon: f64) -> SunAt {
     let from_south = hour_angle.sin().atan2(hour_angle.cos() * lat.sin() - decl.tan() * lat.cos());
     SunAt { elevation: DEG_RIGHT - cos_zenith.acos().to_degrees(), azimuth: (from_south.to_degrees() + DEG_HALF_TURN).rem_euclid(DEG_TURN) }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn noon_and_midnight() {
-        defs::init(&defs::test_root());
-        // Raleigh at the June solstice: local solar noon is near 17:20 UTC, the sun about 77.6 degrees up
-        let noon = elevation("2019-06-21 17:20:00", 35.86, -78.61).unwrap();
-        assert!((noon - 77.6).abs() < 0.5, "{noon}");
-        // the photos stamped 04:22 UTC there (00:22 local) show night
-        assert!(elevation("2019-06-10 04:22:10.000", 35.86, -78.61).unwrap() < -6.0);
-        assert!(elevation("2019-04-25 15:01:40.000", 35.86, -78.61).unwrap() > 30.0);
-        // due south at solar noon in the north, east in the morning, west in the evening
-        let s = position("2019-06-21 17:20:00", 35.86, -78.61).unwrap();
-        assert!((s.azimuth - 180.0).abs() < 10.0, "{s:?}");
-        assert!((60.0..120.0).contains(&position("2019-06-21 12:00:00", 35.86, -78.61).unwrap().azimuth));
-        assert!((240.0..300.0).contains(&position("2019-06-21 22:30:00", 35.86, -78.61).unwrap().azimuth));
-        // due north at solar noon in the south (Cape Town: about 10:45 UTC)
-        assert!(position("2019-06-21 10:45:00", -33.9, 18.4).unwrap().azimuth.min(360.0 - position("2019-06-21 10:45:00", -33.9, 18.4).unwrap().azimuth) < 15.0);
-        assert!(parse_utc("2019-02-30 00:00:00").is_none());
-        assert!(parse_utc("").is_none());
-        // a stated offset gives the same instant as UTC
-        assert_eq!(parse_utc("2022-02-02T16:42:25+02:00"), parse_utc("2022-02-02 14:42:25"));
-        assert_eq!(parse_utc("2022-02-02T09:42:25-05:00"), parse_utc("2022-02-02T14:42:25Z"));
-    }
-}

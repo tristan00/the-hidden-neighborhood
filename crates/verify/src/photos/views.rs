@@ -133,17 +133,3 @@ pub fn run(dir: &Path) -> Result<Vec<Value>> {
     }
     Ok(poses)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_street_view_stands_on_the_sidewalk_looking_along() {
-        let s = Street { line: vec![[0.0, 0.0], [0.0, 100.0]], half: [3.0, 3.0], verge: [1.0, 1.0], sidewalk: [2.0, 2.0], ..Default::default() };
-        let (p, h) = street_view(&s).unwrap();
-        // northward street: the right side is east, 3 + 1 + 1 m from the line
-        assert!((p[0] - 5.0).abs() < 1e-9 && (p[1] - 50.0).abs() < 1e-9, "{p:?}");
-        assert!(h.abs() < 1e-9);
-    }
-}

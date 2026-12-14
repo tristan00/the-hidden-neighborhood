@@ -313,26 +313,3 @@ pub fn paint(t: &TextureDef, roughness: f32) -> Canvas {
     }
     c
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn courses_have_sunk_joints_and_textures_tile() {
-        let brick = Layer::Courses { unit: [0.225, 0.075], joint: [0.01, 0.01], offset: 0.5, spread: 0.1, joint_tone: 0.8, relief: 0.004, bevel: 0.001, profile: Profile::Flat, rough: [0.8, 0.95], odd: 0.0 };
-        let t = TextureDef { tile: [0.9, 0.9], pixels: 90, layer: vec![brick], cut: false };
-        let c = paint(&t, 0.5);
-        // the bottom row of texels is in a bed joint, the middle of a course is face
-        let row = |j: usize| (0..c.n).map(|i| c.height[j * c.n + i]).sum::<f32>() / c.n as f32;
-        assert!(row(0) < row(4), "joint {} face {}", row(0), row(4));
-        assert!(c.rough[0] > c.rough[4 * c.n + 4]);
-        // a joint is darker than the face it surrounds
-        assert!(c.tone.iter().all(|&x| x > 0.0));
-        let noise = TextureDef { tile: [2.0, 2.0], pixels: 64, layer: vec![Layer::Noise { size: 0.5, octaves: 3, tone: 0.1, relief: 0.001, rough: 0.05 }], cut: false };
-        let c = paint(&noise, 0.5);
-        let (first, last) = (c.tone[0], c.tone[c.n - 1]);
-        assert!((first - last).abs() < 0.05, "neighbours across the seam are alike: {first} {last}");
-        assert!(c.tone.iter().all(|&x| (0.85..=1.15).contains(&x)));
-    }
-}

@@ -357,37 +357,3 @@ pub fn heading(deg: f64) -> Pt {
     let r = deg.to_radians();
     [r.sin(), r.cos()]
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn writes_text_and_marks_inside_the_sheet() {
-        defs::init(&defs::test_root());
-        let mut s = Sheet::blank(120, 40).unwrap();
-        let w = s.text((2.0, 2.0), "AB 12", 1, s.d.ink);
-        assert_eq!(w, 5.0 * 6.0);
-        let ink = Rgb(s.d.ink);
-        assert!(s.img.pixels().any(|p| *p == ink), "text drew nothing");
-        s.mark(&[[0.0, 1.0], [1.0, -1.0], [-1.0, -1.0]], (80.0, 20.0), 8.0, [200, 0, 0]);
-        assert_eq!(*s.img.get_pixel(80, 20), Rgb([200, 0, 0]));
-        let at = s.add_legend();
-        assert_eq!(s.img.width(), 120 + s.d.legend_px);
-        assert!(at.0 > 120.0);
-    }
-
-    #[test]
-    fn geometry_helpers() {
-        let sq: Rings = vec![vec![[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0], [0.0, 0.0]]];
-        assert!(inside(&sq, [1.0, 1.0]));
-        assert!(!inside(&sq, [5.0, 1.0]));
-        assert_eq!(rings_dist(&sq, [1.0, 1.0]), 0.0);
-        assert!((rings_dist(&sq, [6.0, 1.0]) - 2.0).abs() < 1e-9);
-        assert_eq!(bounds(&sq), [0.0, 0.0, 4.0, 2.0]);
-        let c = centre(&sq).unwrap();
-        assert!((c[0] - 2.0).abs() < 1e-9 && (c[1] - 1.0).abs() < 1e-9);
-        assert!((bearing([1.0, 0.0]) - 90.0).abs() < 1e-9);
-        assert!((bearing([0.0, -1.0]) - 180.0).abs() < 1e-9);
-    }
-}

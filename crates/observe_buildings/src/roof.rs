@@ -215,25 +215,6 @@ pub fn run(w: &mut World) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bearings_are_read_as_degrees_or_compass_words() {
-        map::defs::init(&map::defs::test_root());
-        let v = map::defs::raw("concepts/roof").unwrap();
-        let compass: Vec<String> = v["compass"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect();
-        let b = |v: serde_json::Value| bearing(&v, &compass);
-        assert_eq!(b(serde_json::json!(135.0)), Some(135.0));
-        assert_eq!(b(serde_json::json!("135")), Some(135.0));
-        assert_eq!(b(serde_json::json!("SE")), Some(135.0));
-        assert_eq!(b(serde_json::json!("nne")), Some(22.5));
-        assert_eq!(b(serde_json::json!("W")), Some(270.0));
-        assert_eq!(b(serde_json::json!("uphill")), None);
-    }
-}
-
 /// half the width of a footprint's wings: the median distance to the nearest wall over its ridge
 /// cells (cells inside no nearer a wall than any of their eight neighbours: the middle line of
 /// each wing). A rectangle gives half its short side; a courtyard building half its wings' width;

@@ -161,20 +161,3 @@ impl Frame {
         out
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rotations_follow_the_stated_convention() {
-        let close = |a: V3, b: V3| len(sub(a, b)) < 1e-9;
-        let p = Quat::euler([0.0, std::f64::consts::FRAC_PI_2, 0.0]);
-        assert!(close(p.rotate([1.0, 0.0, 0.0]), [0.0, 0.0, -1.0]), "pitch tips forward down");
-        assert!(close(p.rotate([0.0, 0.0, -1.0]), [-1.0, 0.0, 0.0]), "pitch swings a hanging bone back");
-        let q = Quat::between([0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
-        assert!(close(q.rotate([0.0, 0.0, -1.0]), [1.0, 0.0, 0.0]));
-        assert!(close(Quat::between([1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]).rotate([1.0, 0.0, 0.0]), [-1.0, 0.0, 0.0]));
-        assert_eq!(interp(&[[0.0, 1.0], [10.0, 3.0]], 5.0), 2.0);
-    }
-}

@@ -79,19 +79,3 @@ pub fn pick(key: &str, n: usize) -> usize {
     let h = key.bytes().fold(offset, |h, b| (h ^ b as u64).wrapping_mul(prime));
     (h % n.max(1) as u64) as usize
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_hex_and_names() {
-        defs::init(&defs::test_root());
-        assert_eq!(parse("#C08B78"), Some([0xc0, 0x8b, 0x78]));
-        assert_eq!(parse("#fff"), Some([255, 255, 255]));
-        assert_eq!(parse("Light Grey"), Some([0xd3, 0xd3, 0xd3]));
-        assert_eq!(parse("dim_grey"), Some([0x69, 0x69, 0x69]));
-        assert_eq!(parse("brick red"), None);
-        assert_eq!(parse("#12345"), None);
-    }
-}

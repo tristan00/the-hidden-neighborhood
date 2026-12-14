@@ -193,33 +193,3 @@ pub(crate) fn cross_section(d: &Def, h: &Holdout, withheld: &[Claim], w: &World)
         "verge": {"result": "no truth here", "needs": "stated verge widths per side (a city kerb and sidewalk layer)"},
     }))
 }
-
-#[cfg(test)]
-mod t {
-    use super::*;
-    use serde_json::json;
-
-    fn road(attrs: &[(&str, &str)]) -> Claim {
-        Claim {
-            source: "t".into(),
-            unit: String::new(),
-            fid: String::new(),
-            kind: "road".into(),
-            geom: map::claims::Geom::Line(vec![P { x: 0.0, y: 0.0 }, P { x: 1.0, y: 0.0 }]),
-            attrs: attrs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect(),
-            priority: 0,
-            attrs_only: false,
-        }
-    }
-
-    #[test]
-    fn stated_sides_read_the_tag_forms() {
-        let (p, a) = ("yes|both|separate", "no|none");
-        assert_eq!(stated_sides(&road(&[("sidewalk", "both")]), p, a), [Some(true), Some(true)]);
-        assert_eq!(stated_sides(&road(&[("sidewalk", "right")]), p, a), [Some(false), Some(true)]);
-        assert_eq!(stated_sides(&road(&[("sidewalk", "no")]), p, a), [Some(false), Some(false)]);
-        assert_eq!(stated_sides(&road(&[("sidewalk_left", "separate"), ("sidewalk_right", "no")]), p, a), [Some(true), Some(false)]);
-        assert_eq!(stated_sides(&road(&[("sidewalk_both", "no")]), p, a), [Some(false), Some(false)]);
-        assert_eq!(stated_sides(&road(&[]), p, a), [None, None]);
-    }
-}

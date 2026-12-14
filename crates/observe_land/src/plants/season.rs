@@ -106,30 +106,3 @@ pub fn run(w: &mut World) -> Result<()> {
     w.map.season = Some(s);
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_temperate_calendar_and_a_mild_one() {
-        // a temperate continental year: cold winters, warm summers, rain every month
-        let t = [-3.0, -1.0, 5.0, 11.0, 17.0, 22.0, 24.0, 23.0, 19.0, 12.0, 6.0, -1.0];
-        let p = [70.0; 12];
-        let s = calendar_of(&t, &p, 5.0, 10.0, 2.0);
-        let (on, c, off) = (s.leaf_out.unwrap(), s.colour.unwrap(), s.leaf_fall.unwrap());
-        assert!(on > 60 && on < 110, "leaf-out in spring: {on}");
-        assert!(c > 270 && c < off && off < 340, "colour then fall in autumn: {c} {off}");
-        assert!(s.dry_months.is_empty());
-        // a mild, summer-dry year: never below the base, dry in summer
-        let t = [8.0, 9.0, 11.0, 14.0, 18.0, 22.0, 25.0, 25.0, 21.0, 17.0, 12.0, 9.0];
-        let p = [60.0, 50.0, 40.0, 50.0, 40.0, 25.0, 10.0, 20.0, 60.0, 90.0, 70.0, 60.0];
-        let s = calendar_of(&t, &p, 5.0, 10.0, 2.0);
-        assert!(s.leaf_out.is_none() && s.leaf_fall.is_none());
-        assert_eq!(s.dry_months, vec![6, 7, 8]);
-        // the southern half of the year: the same climate shifted by six months leafs out in spring there
-        let south: Vec<f64> = (0..12).map(|m| [-3.0, -1.0, 5.0, 11.0, 17.0, 22.0, 24.0, 23.0, 19.0, 12.0, 6.0, -1.0][(m + 6) % 12]).collect();
-        let s = calendar_of(&south, &[70.0; 12], 5.0, 10.0, 2.0);
-        assert!(s.leaf_out.unwrap() > 240, "{:?}", s.leaf_out);
-    }
-}

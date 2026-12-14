@@ -148,28 +148,3 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.infer("units made from split rows", made);
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_row_over_three_plots_is_three_units() {
-        map::defs::init(&map::defs::test_root());
-        let d = super::Def { classes: "house".into(), parcel_kind: "parcel".into(), min_unit_area: 25.0, min_unit_width: 2.5, min_fill: 0.8, row_types: "terrace".into(), min_samples: 5 };
-        let r = |x0: f64, x1: f64, y0: f64, y1: f64| map::gx::mp(map::gx::rect_poly(x0, y0, x1, y1));
-        let foot = r(0.0, 18.0, 0.0, 10.0);
-        // three plots, the middle one's line 0.4 m off the party wall; a plot edge clipping a corner
-        let plots = vec![r(-5.0, 6.4, -5.0, 30.0), r(6.4, 12.0, -5.0, 30.0), r(12.0, 25.0, -5.0, 30.0), r(-5.0, 25.0, -9.0, -5.0)];
-        let u = super::units(&foot, &plots, &d).unwrap();
-        assert_eq!(u.len(), 3);
-        let total: f64 = u.iter().map(geo::Area::unsigned_area).sum();
-        assert!((total - 180.0).abs() < 1e-6, "{total}");
-        // a house overlapping its neighbour's plot by a metre stays whole
-        let plots = vec![r(-5.0, 17.0, -5.0, 30.0), r(17.0, 25.0, -5.0, 30.0)];
-        assert!(super::units(&foot, &plots, &d).is_none());
-        // a 24 m row cut by width into four strips of 6 m
-        let s = super::strips(&r(0.0, 24.0, 0.0, 9.0), 4);
-        let u = super::units(&r(0.0, 24.0, 0.0, 9.0), &s, &d).unwrap();
-        assert_eq!(u.len(), 4);
-        assert!(u.iter().all(|p| (geo::Area::unsigned_area(p) - 54.0).abs() < 1e-6));
-    }
-}

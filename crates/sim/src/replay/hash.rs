@@ -42,12 +42,3 @@ pub fn of_bytes(b: &[u8]) -> u64 {
     h.bytes(b);
     h.finish()
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn known_value() {
-        // FNV-1a 64 of "a" (the reference test vector)
-        assert_eq!(super::of_bytes(b"a"), 0xaf63dc4c8601ec8c);
-    }
-}

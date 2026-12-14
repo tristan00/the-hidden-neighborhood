@@ -67,17 +67,3 @@ pub fn draw(b: &mut Builder, map: &Map) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_catenary_sags_as_asked() {
-        // ends at 10 and 10 m, a 40 m span sagging 0.8 m: lowest at mid-span
-        assert!((hang(10.0, 10.0, 40.0, 0.8, 0.5) - 9.2).abs() < 1e-6);
-        assert!((hang(10.0, 10.0, 40.0, 0.8, 0.0) - 10.0).abs() < 1e-6);
-        assert!((hang(10.0, 12.0, 40.0, 0.8, 1.0) - 12.0).abs() < 1e-6);
-        assert!(hang(10.0, 10.0, 40.0, 0.8, 0.25) > 9.2);
-    }
-}

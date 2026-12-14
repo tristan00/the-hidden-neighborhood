@@ -58,25 +58,3 @@ pub fn fetch(m: &Manifest, proj: &Proj, _half: f64) -> Result<Got> {
     let note = format!("area {}", found.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", "));
     Ok(Got::Claims(claims, hit, note))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    /// a recorded Nomis table (Census 2021 TS017 household size, one LSOA) becomes one record and
-    /// the manifest's rules make the census_area claim
-    #[test]
-    fn category_rows_become_one_record() {
-        let m: Manifest = serde_json::from_value(serde_json::from_str::<Value>(include_str!("../../../sources/census_gb_nomis_household_size.json")).unwrap()).unwrap();
-        let p: Params = serde_json::from_value(m.params.clone()).unwrap();
-        let mut f = pivot(include_str!("../tests/data/nomis_ts017.csv"), &p.key_column, &p.value_column).unwrap();
-        f.insert("lsoa".into(), json!("E01004736"));
-        let got = m.apply(&f, "point");
-        let (kind, a) = &got[0];
-        assert_eq!(kind, "census_area");
-        assert_eq!(a["households"], json!(580.0));
-        assert_eq!(a["households_1_person"], json!(301.0));
-        assert_eq!(a["area_id"], json!("E01004736"));
-    }
-}

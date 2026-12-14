@@ -93,19 +93,3 @@ pub fn fetch(m: &Manifest, proj: &Proj, _half: f64, given: &[Claim]) -> Result<G
     let claim = Claim { source: m.id.clone(), unit: m.id.clone(), fid: "place".into(), kind: "place".into(), geom: Geom::Point(geo::Coord { x: 0.0, y: 0.0 }), attrs: a, priority: m.priority, attrs_only: false };
     Ok(Got::Claims(vec![claim], hit && hit2 && hit3, missing.join("; ")))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// a recorded Wikidata answer for the driving side (P1622 of GBR): the label becomes the side
-    #[test]
-    fn driving_side_from_the_country_statement() {
-        let p: SideParams = serde_json::from_value(json!({"endpoints": ["e"], "query": "{country}", "var": "side", "values": {"left": "left", "right": "right"}, "name": "w"})).unwrap();
-        let answer: Value = serde_json::from_str(include_str!("../../tests/data/wikidata_driving_side.json")).unwrap();
-        let rows = wikidata::rows(&answer).unwrap();
-        assert_eq!(side_of(&p, &rows).as_deref(), Some("left"));
-        let both = vec![[("side".to_string(), json!("left"))].into(), [("side".to_string(), json!("right"))].into()];
-        assert_eq!(side_of(&p, &both), None);
-    }
-}

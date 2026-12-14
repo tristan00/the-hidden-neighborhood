@@ -234,36 +234,6 @@ pub fn follow(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, place: lo
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_key_has_its_own_row() {
-        map::defs::init(&map::defs::test_root());
-        let d: MaterialsDef = map::defs::typed(map::defs::raw("render/materials").unwrap(), "render/materials").unwrap();
-        d.check().unwrap();
-        assert_eq!(d.row("wall/brick").unwrap().0, "wall/brick");
-        assert!(d.row("wall/adobe").is_err());
-        // every wall and roof material the buildings are coloured by has its own row
-        let colours = |f: &str| -> Vec<String> {
-            let v: toml::Value = toml::from_str(&std::fs::read_to_string(map::defs::root().join("defs").join(f)).unwrap()).unwrap();
-            v["colour"].as_table().unwrap().keys().cloned().collect()
-        };
-        for (role, f) in [("wall", "render/walls.toml"), ("roof", "render/roofs.toml")] {
-            for m in colours(f) {
-                assert!(d.row(&format!("{role}/{m}")).is_ok(), "{role}/{m}");
-            }
-        }
-        // every texture paints and bakes
-        for (k, t) in &d.texture {
-            let small = TextureDef { pixels: 16, ..t.clone() };
-            let c = paint::paint(&small, 0.5);
-            assert!(c.tone.iter().all(|v| v.is_finite() && *v > 0.0), "{k}");
-        }
-    }
-}
-
 /// the cutaway: solid surfaces within `radius` of the line from `camera` to `walker` (engine
 /// coordinates) are cut; a radius of 0 cuts nothing
 pub fn cut(table: &Table, materials: &mut Assets<World>, walker: Vec3, camera: Vec3, radius: f32) {

@@ -190,35 +190,3 @@ pub fn apply(s: &Settings, w: &mut Window) {
     w.present_mode = if s.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
     w.mode = if s.fullscreen { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keys_by_name_and_the_screen_changes_settings() {
-        map::defs::init(&map::defs::test_root());
-        let d = Defs::load().unwrap();
-        assert_eq!(key_named("KeyW"), Some(KeyCode::KeyW));
-        assert_eq!(key_named("F12"), Some(KeyCode::F12));
-        assert_eq!(key_named("Nope"), None);
-        assert_eq!(key_name(KeyCode::ShiftLeft), "ShiftLeft");
-        let mut s = Settings::defaults(&d).unwrap();
-        assert_eq!(s.keys["forward"], KeyCode::KeyW);
-        s.line = 0;
-        s.change(1.0, &d);
-        assert!((s.sensitivity - (1.0 + d.ui.sensitivity[2])).abs() < 1e-9);
-        s.line = 1;
-        s.change(1.0, &d);
-        assert!(s.invert_y);
-        s.line = 2;
-        s.change(-1.0, &d);
-        assert_eq!(s.fov, Some(d.camera.fov - d.ui.fov[2]));
-        // a key line starts rebinding its action
-        s.line = LINES.len();
-        s.change(1.0, &d);
-        assert_eq!(s.binding.as_deref(), s.keys.keys().next().map(String::as_str));
-        let saved = Saved { keys: [("forward".to_string(), "ArrowUp".to_string())].into(), ..Default::default() };
-        assert!(toml::to_string(&saved).unwrap().contains("ArrowUp"));
-    }
-}

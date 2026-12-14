@@ -192,38 +192,3 @@ pub fn join(mut lines: Vec<Vec<P>>, gap: f64, cos: f64) -> Vec<Vec<P>> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_bar_thins_to_its_centreline() {
-        // a bar 3 cells thick, 40 long
-        let mut m = Mask::empty(50, 9, 0.0, 0.0, 0.1);
-        for j in 3..6 {
-            for i in 5..45 {
-                m.v[j * 50 + i] = true;
-            }
-        }
-        let t = thin(&m);
-        assert!(t.count() < m.count() / 2);
-        let l = longest(&t);
-        assert_eq!(l.len(), 1);
-        let s = simplify(&l[0], 0.05);
-        assert!(s.iter().all(|p| (p.y - 0.45).abs() < 0.11), "{s:?}");
-        assert!(gx::length(&s) > 3.5);
-        assert_eq!(strokes(&t).len(), 1);
-    }
-
-    #[test]
-    fn collinear_strokes_join() {
-        map::defs::init(&map::defs::test_root());
-        let a = vec![P { x: 0.0, y: 0.0 }, P { x: 5.0, y: 0.0 }];
-        let b = vec![P { x: 9.0, y: 0.0 }, P { x: 5.5, y: 0.0 }];
-        let c = vec![P { x: 5.0, y: 1.0 }, P { x: 5.0, y: 6.0 }];
-        let j = join(vec![a, b, c], 1.0, 0.9);
-        assert_eq!(j.len(), 2);
-        assert!(j.iter().any(|l| gx::length(l) > 8.0));
-    }
-}

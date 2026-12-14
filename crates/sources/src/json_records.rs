@@ -142,26 +142,3 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     }
     Ok(Got::Claims(claims, hit, note))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    /// a recorded iNaturalist species_counts page (mammals around Clintonville) becomes wildlife
-    /// claims through the manifest's rules
-    #[test]
-    fn species_counts_page_becomes_claims() {
-        let v: Value = serde_json::from_str(include_str!("../tests/data/inaturalist_species_counts.json")).unwrap();
-        let m: Manifest = serde_json::from_value(serde_json::from_str::<Value>(include_str!("../../../sources/wildlife_inaturalist.json")).unwrap()).unwrap();
-        let p: Params = serde_json::from_value(m.params.clone()).unwrap();
-        let rs = v.pointer(&p.records).unwrap().as_array().unwrap();
-        let got = m.apply(&fields(&rs[0]), "point");
-        let (kind, a) = &got[0];
-        assert_eq!(kind, "wildlife");
-        assert_eq!(a["species"], json!("Odocoileus virginianus"));
-        assert_eq!(a["common"], json!("White-tailed Deer"));
-        assert_eq!(a["class"], json!("Mammalia"));
-        assert_eq!(a["count"], json!(476));
-    }
-}

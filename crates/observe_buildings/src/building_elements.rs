@@ -289,21 +289,3 @@ fn owl_classes() -> Vec<String> {
     }
     map::defs::load::<L>("concepts/aerial_cover").ok().and_then(|l| l.layer.into_iter().find(|x| x.name == SOLAR_LAYER)).map(|x| x.classes).unwrap_or_default()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_splayed_bay_stands_out_of_a_wall() {
-        map::defs::init(&map::defs::test_root());
-        let d: Def = map::defs::load("concepts/building_elements").unwrap();
-        let p = |x: f64, y: f64| P { x, y };
-        // a 10 x 8 m house, south wall with a splayed bay 2.4 m wide, 0.8 m deep
-        let ring = vec![p(0.0, 0.0), p(3.0, 0.0), p(3.4, -0.8), p(5.0, -0.8), p(5.4, 0.0), p(10.0, 0.0), p(10.0, 8.0), p(0.0, 8.0), p(0.0, 0.0)];
-        let b = bays(&ring, &d.bay);
-        assert_eq!(b.len(), 1, "{b:?}");
-        let (at, o, width, depth, splayed) = b[0];
-        assert!((at.x - 4.2).abs() < 1e-9 && o.y < -0.99 && (width - 2.4).abs() < 1e-9 && (depth - 0.8).abs() < 1e-9 && splayed);
-    }
-}

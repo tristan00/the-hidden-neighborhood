@@ -90,17 +90,3 @@ pub fn run(w: &mut World) -> Result<()> {
     );
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_split_or_thin_vote_says_nothing() {
-        let d = Def { raster: String::new(), band: String::new(), classes: vec![], shapes: BTreeMap::new(), min_px: 10, share: 0.6 };
-        let v = |a: usize, b: usize| vote(&[("gabled".to_string(), a), ("flat".to_string(), b)].into_iter().collect(), &d);
-        assert_eq!(v(8, 2).as_deref(), Some("gabled"));
-        assert_eq!(v(5, 5), None);
-        assert_eq!(v(3, 1), None);
-    }
-}

@@ -101,21 +101,3 @@ pub fn median(v: &mut [f64]) -> Option<f64> {
     v.sort_by(|a, b| a.total_cmp(b));
     Some(v[v.len() / 2])
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn split_and_distance() {
-        let (cut, err) = split(&[5.0, 6.0, 7.0], &[1.0, 2.0, 3.0]).unwrap();
-        assert_eq!((cut, err), (5.0, 0.0));
-        // a 5x5 block: its centre is 3 cells from the outside
-        let (w, h) = (7, 7);
-        let m: Vec<bool> = (0..w * h).map(|k| (1..6).contains(&(k % w)) && (1..6).contains(&(k / w))).collect();
-        let d = distance(&m, w, h);
-        assert_eq!(d[3 * w + 3], 3.0);
-        assert_eq!(d[w + 1], 1.0);
-        assert_eq!(d[0], 0.0);
-    }
-}

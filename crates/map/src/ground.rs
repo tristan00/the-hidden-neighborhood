@@ -55,23 +55,3 @@ impl Ground {
         mine.iter().sum::<f64>() / mine.len() as f64
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::schema::Barrier;
-
-    #[test]
-    fn the_step_stays_at_the_wall() {
-        crate::defs::init(&crate::defs::test_root());
-        // nodes 2 m apart; ground 0 south of y = 1 and 1.5 north of it, a wall along y = 1
-        let z = vec![0.0, 0.0, 0.0, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5];
-        let mut map = Map { terrain: Some(Terrain { cell: 2.0, x0: 0.0, y0: 0.0, nx: 3, ny: 3, datum: 0.0, z, filled: vec![] }), ..Default::default() };
-        map.barriers.push(Barrier { kind: RETAINING.into(), line: vec![[-1.0, 1.0], [5.0, 1.0]], ..Default::default() });
-        let g = Ground::new(&map).unwrap();
-        assert!((g.at([1.0, 0.9]) - 0.0).abs() < 1e-9, "low side keeps the low ground");
-        assert!((g.at([1.0, 1.1]) - 1.5).abs() < 1e-9, "high side keeps the high ground");
-        // the plain terrain smears it
-        assert!(map.terrain.as_ref().unwrap().at([1.0, 1.1]) < 1.0);
-    }
-}

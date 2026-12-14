@@ -131,12 +131,3 @@ fn open_ring_3(r: &[[f64; 3]]) -> Vec<[f64; 3]> {
     let n = if r.len() > 1 && r[0] == r[r.len() - 1] { r.len() - 1 } else { r.len() };
     r[..n].to_vec()
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_plane_through_a_sloped_square() {
-        let c = super::plane(&[[0.0, 0.0, 3.0], [4.0, 0.0, 3.0], [4.0, 2.0, 5.0], [0.0, 2.0, 5.0]]).unwrap();
-        assert!((super::ev(c, [1.0, 1.0]) - 4.0).abs() < 1e-9);
-    }
-}

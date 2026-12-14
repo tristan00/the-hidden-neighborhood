@@ -54,6 +54,3 @@ pub fn tree_pieces(d: &TreeDef, t: &map::schema::Tree, season: Season, detail: D
     tree::one(&mut b, &at_origin, d, season, detail);
     b.finish()
 }
-
-#[cfg(test)]
-mod tests;

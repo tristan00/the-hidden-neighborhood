@@ -192,27 +192,3 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("footprints with a zone on the ground in the lidar (not parted)", grounded);
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_lower_wing_is_its_own_zone() {
-        // a 10 x 10 m block at 7 m and a 6 x 4 m garage at 3 m beside it, samples every 0.5 m
-        let mut pts = vec![];
-        for i in 0..32 {
-            for j in 0..20 {
-                let (x, y) = (i as f64 * 0.5 + 0.25, j as f64 * 0.5 + 0.25);
-                if x < 10.0 {
-                    pts.push([x, y, 7.0 + 0.3 * (y - 5.0).abs().min(5.0) * 0.1]);
-                } else if y < 6.0 {
-                    pts.push([x, y, 3.0]);
-                }
-            }
-        }
-        let z = super::zones(&pts, 0.5, 1.5);
-        let mut roots: Vec<usize> = z.clone();
-        roots.sort();
-        roots.dedup();
-        assert_eq!(roots.len(), 2);
-    }
-}

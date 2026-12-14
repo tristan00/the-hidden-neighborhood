@@ -95,17 +95,3 @@ pub fn bboxes_to(r: &Runner, boxes: &[(f64, f64, f64, f64)], to: u32) -> Result<
         })
         .collect())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn epsg_codes_from_service_names() {
-        assert_eq!(epsg_of("urn:ogc:def:crs:EPSG::25830"), Some(25830));
-        assert_eq!(epsg_of("http://www.opengis.net/def/crs/EPSG/0/6706"), Some(6706));
-        assert_eq!(epsg_of("EPSG:3003"), Some(3003));
-        assert_eq!(epsg_of("http://www.opengis.net/gml/srs/epsg.xml#2056"), Some(2056));
-        assert_eq!(epsg_of("urn:ogc:def:crs:OGC:1.3:CRS84"), Some(4326));
-        assert_eq!(epsg_of("LOCAL"), None);
-    }
-}

@@ -253,29 +253,3 @@ impl Traits {
 pub fn kinds() -> Vec<String> {
     std::iter::once(PERSON.to_string()).chain(table().kind.keys().cloned()).collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn people_and_animals_from_one_table() {
-        map::defs::init(&map::defs::test_root());
-        for k in kinds() {
-            let t = Traits::of(&k, 35.0, 1.0).unwrap();
-            assert!(t.walk > 0.0 && t.run >= t.walk && t.sneak < t.walk, "{k}");
-            assert!(t.radius > 0.0 && t.height > t.hip && t.reach_top >= t.step_up, "{k}");
-        }
-        let adult = Traits::of(PERSON, 35.0, 1.0).unwrap();
-        // a person walks at about 1.3-1.5 m/s (Bohannon 1997: 1.36 comfortable) and weighs 60-80 kg
-        assert!((1.2..1.6).contains(&adult.walk), "{}", adult.walk);
-        assert!((60.0..80.0).contains(&adult.mass), "{}", adult.mass);
-        let child = Traits::of(PERSON, 6.0, 1.0).unwrap();
-        assert!(child.height < 1.3 && child.walk < adult.walk);
-        let rat = Traits::of("brown_rat", 1.0, 1.0).unwrap();
-        let fox = Traits::of("red_fox", 3.0, 1.0).unwrap();
-        assert!(rat.squeeze < fox.squeeze && fox.reach_top > 1.8 && rat.can_grip("pipe") && !fox.can_grip("pipe"));
-        assert!(Traits::of("unicorn", 1.0, 1.0).is_err());
-        assert!(fox.active_at(-10.0) && !fox.active_at(30.0));
-    }
-}

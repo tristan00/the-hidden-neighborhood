@@ -188,39 +188,3 @@ pub fn read(m: &Manifest, f: &Flown, proj: &Proj) -> Result<String> {
     let days: Vec<Day> = values(&b, &f.field).iter().filter_map(|v| parse(v, &f.order)).collect();
     Ok(note(&days).unwrap_or_else(|| format!("flown=unknown (no {} in the metadata here: {})", f.field, net::excerpt(&b))))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// recorded answers: NRW's GetFeatureInfo (text), Hessen's (text, day-month-year with dashes),
-    /// Thuringia's ($#$-separated), swisstopo's identify (JSON, a year) and the USGS NAIP raster
-    /// catalogue (JSON, epoch milliseconds)
-    #[test]
-    fn dates_from_metadata_answers() {
-        let nrw = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/flown_nrw.txt")).unwrap();
-        let d: Vec<Day> = values(&nrw, "Bildflugdatum").iter().filter_map(|v| parse(v, "dmy")).collect();
-        assert_eq!(note(&d).unwrap(), "flown=2025-03-07");
-        let he = b"Layer 'he_dop_rgb_info'\n    flugjahr = '2025'\n    bildflug = '19-08-2025'\n";
-        assert_eq!(note(&values(he, "bildflug").iter().filter_map(|v| parse(v, "dmy")).collect::<Vec<_>>()).unwrap(), "flown=2025-08-19");
-        let th = b"_featuremember_$#$Name=32_642_5649$#$Erstellung=01.05.2024$#$Publikation=2024-10";
-        assert_eq!(parse(&values(th, "Erstellung")[0], "dmy").unwrap().to_string(), "2024-05-01");
-        let ch = br#"{"results": [{"attributes": {"datenstand": "2025", "resolution": "10 cm"}}]}"#;
-        assert_eq!(note(&values(ch, "datenstand").iter().filter_map(|v| parse(v, "year")).collect::<Vec<_>>()).unwrap(), "flown=2025");
-        let naip = br#"{"features": [{"attributes": {"acquisition_date": 1684627200000}}, {"attributes": {"acquisition_date": 1685836800000}}]}"#;
-        let d: Vec<Day> = values(naip, "acquisition_date").iter().filter_map(|v| parse(v, "epoch_ms")).collect();
-        assert_eq!(note(&d).unwrap(), "flown=2023-06-04 flown_earliest=2023-05-21");
-        // a longer name ending in the field is not the field; an impossible date is not read
-        assert!(values(b"xBildflugdatum = '01.01.2020'", "Bildflugdatum").is_empty());
-        assert!(parse(&Value::String("31.02.2024".into()), "dmy").is_none());
-    }
-
-    #[test]
-    fn civil_dates_from_day_counts() {
-        assert_eq!(from_days(0).to_string(), "1970-01-01");
-        // 2024 is a leap year: 29 February exists, 1 March follows it
-        assert_eq!(from_days(19_782).to_string(), "2024-02-29");
-        assert_eq!(from_days(19_783).to_string(), "2024-03-01");
-        assert_eq!(from_days(-1).to_string(), "1969-12-31");
-    }
-}

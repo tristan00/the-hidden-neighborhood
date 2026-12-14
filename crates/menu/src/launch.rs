@@ -151,24 +151,3 @@ pub fn house_miss(address: &str, label: &str) -> Option<String> {
     let found = label.split(|c: char| c.is_whitespace() || c == ',').any(|w| w.eq_ignore_ascii_case(number));
     (!found).then(|| number.to_string())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_builds_lines_give_its_progress() {
-        let l: Vec<String> = ["source osm Fetched 120 claims 1.0s", "source lidar Failed 0 claims 2.0s timeout", "stage sources 3.1s", "noise"].iter().map(|s| s.to_string()).collect();
-        let p = progress(&l);
-        assert_eq!(p.stages, vec![("sources".to_string(), "3.1s".to_string())]);
-        assert_eq!(p.sources.len(), 2);
-        assert!(summary(&p).iter().any(|s| s == "failed: lidar"));
-    }
-
-    #[test]
-    fn a_missing_house_number_is_named() {
-        assert_eq!(house_miss("12 High Street, Town", "High Street, Town"), Some("12".into()));
-        assert_eq!(house_miss("12 High Street", "12, High Street"), None);
-        assert_eq!(house_miss("High Street", "High Street"), None);
-    }
-}

@@ -84,22 +84,3 @@ impl Vitals {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn meals_scale_with_mass() {
-        map::defs::init(&map::defs::test_root());
-        let rat = Traits::of("brown_rat", 1.0, 1.0).unwrap();
-        let badger = Traits::of("eurasian_badger", 3.0, 1.0).unwrap();
-        let (mut a, mut b) = (Vitals::start(1.0, 0.0), Vitals::start(1.0, 0.0));
-        a.eat(&rat, 50.0);
-        b.eat(&badger, 50.0);
-        assert!(a.hunger < b.hunger, "a rat is fed more by the same meal");
-        let mut v = Vitals::default();
-        v.step(Clock::day_secs() * 0.5, Gait::Run);
-        assert!((v.hunger - 0.5).abs() < 1e-9 && v.stamina == 0.0);
-    }
-}

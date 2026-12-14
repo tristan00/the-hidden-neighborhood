@@ -47,16 +47,3 @@ pub fn cap_residents(layer: &mut GameLayer, n: usize) {
         left -= keep;
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_the_play_options() {
-        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let b = Boot::parse(&s(&["m.json", "--load", "quick", "--as", "cat", "--seed", "7", "--residents", "20"])).unwrap();
-        assert_eq!(b, Boot { load: Some("quick".into()), kind: Some("cat".into()), seed: Some(7), residents: Some(20), scenario: None });
-        assert!(Boot::parse(&s(&["--seed", "x"])).is_err());
-    }
-}

@@ -394,25 +394,3 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
         "photos": per_photo,
     }))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn boundaries_match_within_tolerance() {
-        let a = vec![Some(10), None, Some(12), Some(30)];
-        let b = vec![Some(11), Some(12), None, None];
-        // columns 0 and 2 find b within one column and two rows; column 3 has nothing near
-        assert_eq!(matched(&a, &b, 1, 2), (3, 2));
-        assert_eq!(matched(&a, &b, 0, 0), (3, 0));
-    }
-
-    #[test]
-    fn bands_name_their_edges() {
-        let e = [-6.0, 0.0, 6.0];
-        assert_eq!(band(-10.0, &e), "below -6");
-        assert_eq!(band(3.0, &e), "0 to 6");
-        assert_eq!(band(40.0, &e), "6 and above");
-    }
-}

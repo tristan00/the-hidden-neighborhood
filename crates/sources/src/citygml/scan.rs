@@ -215,38 +215,3 @@ pub fn members(r: impl Read, chunk: usize, each: &mut dyn FnMut(Member) -> Resul
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// members come one by one, read through tiny chunks, with their boxes; comments, CDATA and
-    /// self-closed members pass; a truncated document is an error
-    #[test]
-    fn members_streamed_with_boxes() {
-        map::defs::init(&map::defs::test_root());
-        let doc = br#"<?xml version="1.0" encoding="UTF-8"?>
-<!-- a comment -->
-<c:CityModel xmlns:c="urn:c" xmlns:gml="http://www.opengis.net/gml">
- <gml:name>t</gml:name>
- <c:cityObjectMember><b a="x>y"><gml:posList srsDimension="3">10 20 1 30 5 2</gml:posList><![CDATA[<not a tag>]]></b></c:cityObjectMember>
- <!-- between -->
- <c:cityObjectMember><e/><g srsDimension="2"><gml:pos>7 8</gml:pos></g></c:cityObjectMember>
-</c:CityModel>"#;
-        let mut got = vec![];
-        members(&doc[..], 7, &mut |m| {
-            got.push((String::from_utf8(m.doc).unwrap(), m.bbox));
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(got.len(), 3, "{got:?}");
-        assert!(got[0].0.contains("<gml:name>t</gml:name>") && got[0].1.is_none());
-        assert!(got[1].0.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?><c:CityModel xmlns:c=\"urn:c\""));
-        assert!(got[1].0.ends_with("</c:cityObjectMember></c:CityModel>"));
-        assert_eq!(got[1].1, Some([10.0, 5.0, 30.0, 20.0]));
-        assert_eq!(got[2].1, Some([7.0, 8.0, 7.0, 8.0]));
-        assert!(crate::gml::xml::parse(got[1].0.as_bytes()).is_ok());
-        let cut = &doc[..doc.len() - 40];
-        assert!(members(cut, 7, &mut |_| Ok(())).is_err());
-    }
-}

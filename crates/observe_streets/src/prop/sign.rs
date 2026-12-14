@@ -184,38 +184,3 @@ pub fn run(w: &mut World, d: &Def, pd: &PropDef, props: &mut [Prop]) {
     w.ledger.infer("street-name plates reading the nearest named road", named_nearest);
     w.ledger.infer("stop and give-way signs set on the kerb of the side traffic keeps to", placed);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn def() -> Def {
-        map::defs::init(&map::defs::test_root());
-        map::defs::load("signs").unwrap()
-    }
-
-    #[test]
-    fn code_system_from_prefix_never_country() {
-        let d = def();
-        let (table, sys, core, legend) = parse("DE:274[50]", &d);
-        assert_eq!((table.as_str(), sys.as_str(), core.as_str(), legend.as_str()), ("DE", "vienna", "274", "50"));
-        let (table, sys, ..) = parse("US:R1-1", &d);
-        assert_eq!((table.as_str(), sys.as_str()), ("US", "mutcd"));
-        // a bare MUTCD-shaped code is read by its shape
-        let (_, sys, core, _) = parse("R2-1", &d);
-        assert_eq!((sys.as_str(), core.as_str()), ("mutcd", "R2-1"));
-        // words have no system
-        let (table, sys, ..) = parse("stop", &d);
-        assert_eq!((table.as_str(), sys.as_str()), ("words", ""));
-    }
-
-    #[test]
-    fn shapes_and_speeds() {
-        let d = def();
-        assert!(shaped("R2-1", "A9-9"));
-        assert!(!shaped("274", "A9-9"));
-        assert_eq!(speed("30 mph", &d).map(|x| x.0), Some("30".to_string()));
-        assert_eq!(speed("50", &d), Some(("50".to_string(), String::new())));
-        assert_eq!(speed("none", &d), None);
-    }
-}

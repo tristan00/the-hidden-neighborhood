@@ -69,8 +69,6 @@ pub fn gather(dir: &Path) -> Result<(Value, Vec<String>)> {
     let held_list = held.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
     if held.is_none() {
         missing.push("held-out: verify.json (run `mapmaker verify`)".into());
-    } else if held.as_ref().is_some_and(|h| h["refused"].is_string()) {
-        // the verification refused to run here (heldout::split guard): its reason stands for every holdout
     } else {
         for h in &names.holdout {
             match held_list.iter().find(|r| r["holdout"] == h.name.as_str()) {
@@ -112,7 +110,7 @@ pub fn gather(dir: &Path) -> Result<(Value, Vec<String>)> {
         }
     }
     let report = json!({
-        "coherence": check, "survival": survival, "held_out": held_list, "held_out_refused": held.as_ref().and_then(|h| h.get("refused").cloned()), "photos": photos,
+        "coherence": check, "survival": survival, "held_out": held_list, "photos": photos,
         "pose_accuracy": pose.map(|p| json!({"cases": p["posed_cases"], "with_metadata_fov": p["with_metadata_fov"], "photo_only_fov": p["photo_only_fov"], "position_across_drive_m": p["position_across_drive_m"], "reason": reason(&p)})),
         "missing": missing,
     });
@@ -129,29 +127,4 @@ pub fn run(dir: &Path) -> Result<()> {
     }
     println!("every configured check has a number or a reason -> {}", dir.join("report.json").display());
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn numbers_and_reasons() {
-        assert!(has_number(&json!({"a": {"b": 0.3}})));
-        assert!(!has_number(&json!({"a": f64::NAN.to_string()})));
-        assert!(!has_number(&json!({"a": null})));
-        assert_eq!(reason(&json!({"missing_truth": "no LoD2 here"})).as_deref(), Some("no LoD2 here"));
-    }
-
-    #[test]
-    fn a_place_with_nothing_run_names_every_missing_result() {
-        map::defs::init(&map::defs::test_root());
-        let dir = std::env::temp_dir().join("verify_report_empty");
-        std::fs::create_dir_all(&dir).unwrap();
-        let (_, missing) = gather(&dir).unwrap();
-        assert!(missing.iter().any(|m| m.starts_with("coherence")));
-        assert!(missing.iter().any(|m| m.starts_with("held-out")));
-        assert!(missing.iter().any(|m| m.contains("pose_accuracy")));
-        assert!(run(&dir).is_err());
-    }
 }

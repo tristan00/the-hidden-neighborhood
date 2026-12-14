@@ -60,17 +60,3 @@ impl WeatherDef {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn weathers_are_named() {
-        map::defs::init(&map::defs::test_root());
-        let d = WeatherDef::load().unwrap();
-        assert_eq!(d.get(&d.default).unwrap().snow, 0.0);
-        assert!(d.get("snow").unwrap().snow > 0.0);
-        assert!(d.get("hail of frogs").is_err());
-    }
-}

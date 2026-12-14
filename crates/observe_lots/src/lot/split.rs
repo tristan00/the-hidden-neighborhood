@@ -68,25 +68,3 @@ pub(super) fn by_footprint(lot: &MultiPolygon, fps: &[MultiPolygon], cell: f64, 
     }
     Some(out)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use geo::Area;
-
-    #[test]
-    fn a_row_of_three_splits_along_its_party_walls() {
-        // three 6 m units on a 18 x 30 m parcel, fronts at y = 5
-        let lot = gx::mp(gx::rect_poly(0.0, 0.0, 18.0, 30.0));
-        let fps: Vec<MultiPolygon> = (0..3).map(|k| gx::mp(gx::rect_poly(k as f64 * 6.0, 5.0, (k + 1) as f64 * 6.0, 15.0))).collect();
-        assert_eq!(rows(&fps, 0.2), vec![vec![0, 1, 2]]);
-        let parts = by_footprint(&lot, &fps, 0.5, 20.0).unwrap();
-        assert_eq!(parts.len(), 3);
-        for (k, p) in parts.iter().enumerate() {
-            assert!((p.unsigned_area() - 180.0).abs() < 12.0, "{k}: {}", p.unsigned_area());
-        }
-        // detached houses do not make a row
-        let apart: Vec<MultiPolygon> = (0..2).map(|k| gx::mp(gx::rect_poly(k as f64 * 9.0, 5.0, k as f64 * 9.0 + 6.0, 15.0))).collect();
-        assert!(rows(&apart, 0.2).is_empty());
-    }
-}

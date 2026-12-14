@@ -142,20 +142,3 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let n = claims.len();
     Ok(Got::Claims(claims, false, format!("{n} pictures read outside the check's box, on days apart from its photos")))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_picture_inside_the_box_or_on_its_day_is_not_the_builders() {
-        let proj = Proj::new(0.0, 0.0);
-        let pic = |id: &str, day: &str, x: f64| {
-            let (lat, lon) = proj.inv(geo::Coord { x, y: 0.0 });
-            Pic { id: id.into(), drive: id.into(), day: day.into(), lat, lon, url: "u".into() }
-        };
-        let kept = keep(vec![pic("in", "d1", 0.0), pic("out_same_day", "d1", 200.0), pic("out", "d2", 200.0)], &proj, 100.0, 10);
-        let ids: Vec<&str> = kept.iter().map(|(p, _)| p.id.as_str()).collect();
-        assert_eq!(ids, vec!["out"]);
-    }
-}

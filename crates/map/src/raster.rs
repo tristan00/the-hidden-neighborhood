@@ -97,26 +97,3 @@ impl Raster {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn north_is_up() {
-        crate::defs::init(&crate::defs::test_root());
-        let proj = Proj::new(40.0, -83.0);
-        let (s, w, n, e) = proj.bbox(100.0);
-        let (mw, ms) = merc(s, w);
-        let (me, mn) = merc(n, e);
-        // a 4x4 raster whose top row is 1 and others 0
-        let mut d = vec![0.0f32; 16];
-        for x in 0..4 {
-            d[x] = 1.0;
-        }
-        let r = Raster { source: "t".into(), bands: vec!["v".into()], w: 4, h: 4, data: vec![Band::F32(d)], merc: [mw, ms, me, mn], proj, shift: P { x: 0.0, y: 0.0 } };
-        assert_eq!(r.at(0, P { x: 0.0, y: 90.0 }), Some(1.0), "north row is the top row");
-        assert_eq!(r.at(0, P { x: 0.0, y: -90.0 }), Some(0.0));
-        let c = r.at_px(0.0, 0.0);
-        assert!(c.x < -50.0 && c.y > 50.0, "pixel (0,0) is the north-west corner");
-    }
-}

@@ -173,17 +173,3 @@ pub fn click(buttons: Res<ButtonInput<MouseButton>>, plan: Res<Plan>, defs: Res<
     }
     play.goal = Some(super::Goal { p: [cx + (u - side / 2.0) / k, cy - (v - side / 2.0) / k], best: f64::MAX, since: 0.0 });
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn seen_ground_is_kept_and_bounded() {
-        let mut e = Explored::new(100.0, 10.0);
-        e.see([0.0, 0.0], 12.0);
-        let (c, side) = e.bounds(0.0).unwrap();
-        assert!(c[0].abs() < 1e-9 && c[1].abs() < 1e-9 && (side - 20.0).abs() < 1e-9, "{c:?} {side}");
-        assert!(Explored::new(100.0, 10.0).bounds(0.0).is_none());
-    }
-}

@@ -135,19 +135,3 @@ pub fn fetch(m: &Manifest, proj: &Proj, _half: f64) -> Result<Got> {
     let claim = Claim { source: m.id.clone(), unit: m.id.clone(), fid: found.iter().map(|f| f.1.clone()).collect::<Vec<_>>().join("/"), kind: "site_rate".into(), geom: Geom::Point(geo::Coord { x: 0.0, y: 0.0 }), attrs, priority: m.priority, attrs_only: false };
     Ok(Got::Claims(vec![claim], hit, format!("{} for {}", p.name, found.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", "))))
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn rows_pool_by_weight_and_take_a_column_value() {
-        let p: super::Params = serde_json::from_value(serde_json::json!({
-            "lookups": [], "url": "", "name": "wall", "fixed": {"Dependency=State": "{state}"},
-            "bin_column": "Dependency=Vintage", "bins": {"1940-59": [1940, 1959]}, "weight_column": "source_weight",
-            "options": {"Option=Vinyl": "siding", "Option=None": "@Dependency=Wall Type"}, "values": {"Brick": "brick"}
-        })).unwrap();
-        let t = "# a comment\nDependency=Wall Type\tDependency=State\tDependency=Vintage\tOption=Vinyl\tOption=None\tsource_weight\nBrick\tOH\t1940-59\t0.25\t0.75\t100\nWood\tOH\t1940-59\t1\t0\t100\nBrick\tNY\t1940-59\t0\t1\t999\n";
-        let out = super::pool(t, &p, &[("state".into(), "OH".into())]).unwrap();
-        let s = &out["1940-59"];
-        assert!((s["siding"] - 125.0).abs() < 1e-9 && (s["brick"] - 75.0).abs() < 1e-9);
-    }
-}

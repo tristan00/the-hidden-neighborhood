@@ -137,22 +137,3 @@ pub(super) fn hand(f: &Facts, facts: &BTreeMap<String, String>, b: &mut Bld, pli
     }
     got
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn garage_words_and_cars() {
-        let g = Garage {
-            words: vec![("absent".into(), vec!["none".into(), "no_garage".into()]), ("carport".into(), vec!["carport".into()]), ("detached".into(), vec!["detached".into(), "det".into()]), ("attached".into(), vec!["attached".into(), "att".into(), "built_in".into()])],
-            car_words: vec!["car".into()],
-            area_per_car: 21.4,
-            cars_valid: [1.0, 6.0],
-        };
-        assert_eq!(garage(&g, "ATTACHED 2 CAR", None), (Some("attached".into()), Some(2.0)));
-        assert_eq!(garage(&g, "Detached", Some(42.0)), (Some("detached".into()), Some(2.0)));
-        assert_eq!(garage(&g, "NONE", None), (Some("absent".into()), None));
-        assert_eq!(garage(&g, "", Some(400.0)), (None, None));
-    }
-}

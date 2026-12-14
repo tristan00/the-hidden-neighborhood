@@ -342,23 +342,3 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.gap("canopy height", "no canopy source here");
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn compact_parts_are_crowns_lines_are_not() {
-        let w = 10;
-        // a 3x3 block
-        let block: Vec<usize> = (0..3).flat_map(|y| (0..3).map(move |x| y * w + x)).collect();
-        assert!(compact(&block, w));
-        // a straight line and a diagonal
-        let line: Vec<usize> = (0..6).collect();
-        assert!(!compact(&line, w));
-        let diag: Vec<usize> = (0..6).map(|i| i * w + i).collect();
-        assert!(!compact(&diag, w));
-        let m = vec![true, true, false, false, false, false, false, false, true];
-        assert_eq!(parts(&m, 3, 3).len(), 2, "8-connected: a gap of a cell parts them");
-    }
-}

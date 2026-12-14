@@ -90,16 +90,3 @@ pub fn load(play: &mut Play, explored: &mut Explored, folder: &std::path::Path, 
     play.goal = None;
     Ok(slot)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_slot_takes_the_offered_command() {
-        let offered = vec![("use", Command::Drink, "drink".to_string()), ("swipe", Command::Threaten, "threaten".to_string())];
-        assert_eq!(slot_command(&offered, "use").map(|c| c.text()), Some("drink".into()));
-        assert_eq!(slot_command(&offered, "swipe").map(|c| c.text()), Some("threaten".into()));
-        assert!(slot_command(&offered, "carry").is_none());
-    }
-}

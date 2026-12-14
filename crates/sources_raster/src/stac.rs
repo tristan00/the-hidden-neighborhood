@@ -404,30 +404,3 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         notes.join("; "),
     ))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn relative_hrefs_and_editions() {
-        assert_eq!(join("https://b/x/catalog.json", "./a/c/collection.json"), "https://b/x/a/c/collection.json");
-        assert_eq!(join("https://b/x/a/c/collection.json", "./T_1.json"), "https://b/x/a/c/T_1.json");
-        assert_eq!(join("https://b/x/a/c/collection.json", "../d.json"), "https://b/x/a/d.json");
-        assert_eq!(join("https://b/x/i.json", "https://o/f.tif"), "https://o/f.tif");
-        assert!(cmp_edition("10", "9").is_gt());
-        assert!(cmp_edition("2025-01-01T00:00:00Z", "2019-01-01T00:00:00Z").is_gt());
-    }
-
-    #[test]
-    fn map_sheet_cells_from_item_names() {
-        // the grid of sources/ortho_nz_linz.json; BP32_1000_4921's corners in the LINZ item
-        // (nz-imagery wellington/hutt-city_2025_0.075m) reproject to 1765600..1766080 E,
-        // 5442720..5443440 N
-        let m: Value = serde_json::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../sources/ortho_nz_linz.json")).unwrap()).unwrap();
-        let g: Sheets = serde_json::from_value(m["params"]["layers"][0]["items"]["sheets"].clone()).unwrap();
-        let b = g.cell("BP32_1000_4921").unwrap();
-        let want = [1_765_600.0, 5_442_720.0, 1_766_080.0, 5_443_440.0];
-        assert!(b.iter().zip(want).all(|(a, w)| (a - w).abs() < 1.0), "{b:?}");
-        assert!(g.cell("notasheet").is_none());
-    }
-}

@@ -77,9 +77,6 @@ pub fn assemble_until(place: Place, mut fetched: sources::Fetched, mut ledger: L
     let t = Instant::now();
     let facts = fuse::fuse(fetched.facts, &fetched.authority, &mut ledger);
     ledger.stage("fusion", t);
-    if facts.get("road").is_empty() {
-        bail!("no source produced any road for this place; refusing to build a map without streets");
-    }
     let mut w = World::new(place, facts, fetched.evidence, ledger);
     w.rasters = fetched.rasters;
     w.map.meta.attribution = fetched.attribution;

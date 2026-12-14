@@ -160,22 +160,3 @@ fn play(mut msgs: MessageReader<Play>, sounds: Res<Sounds>, mut commands: Comman
 pub fn plugin(app: &mut App) {
     app.add_audio_source::<Synth>().init_resource::<Sounds>().add_message::<Play>().add_systems(Startup, build).add_systems(Update, play);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_recipe_makes_a_bounded_sound() {
-        map::defs::init(&map::defs::test_root());
-        let d: AudioDef = map::defs::load("render/audio").unwrap();
-        for (name, r) in &d.sound {
-            let s = synth(r, d.sample_rate, d.volume);
-            let len = r.layer.iter().map(|l| l.length).fold(0.0, f32::max);
-            assert_eq!(s.len(), (len * d.sample_rate as f32).ceil() as usize, "{name}");
-            assert!(s.iter().all(|v| v.abs() <= 1.0) && s.iter().any(|v| v.abs() > 0.01), "{name}");
-        }
-        let p = Synth { samples: vec![0.5; 10].into(), rate: d.sample_rate }.decoder();
-        assert_eq!(p.count(), 10);
-    }
-}

@@ -184,13 +184,3 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     }
     Ok(Got::Nothing(if tried.is_empty() { "no candidate layer's title holds the words".into() } else { format!("no candidate had features here: {}", tried.join("; ")) }))
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_wfs_feature_type_is_read_from_its_capabilities() {
-        let b = "<wfs:FeatureType><wfs:Name>ns:fences</wfs:Name><wfs:Title>Fences</wfs:Title><ows:WGS84BoundingBox><ows:LowerCorner>4.0 50.0</ows:LowerCorner><ows:UpperCorner>6.0 52.0</ows:UpperCorner></ows:WGS84BoundingBox></wfs:FeatureType>";
-        assert_eq!(super::element(b, "Name"), Some("ns:fences"));
-        assert_eq!(super::element(b, "UpperCorner"), Some("6.0 52.0"));
-    }
-}

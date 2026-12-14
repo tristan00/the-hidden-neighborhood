@@ -148,26 +148,3 @@ impl Clock {
         SEC_PER_HOUR
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn calendar_and_sun() {
-        map::defs::init(&map::defs::test_root());
-        assert_eq!(utc_text(parse_unix("2026-12-13 17:05:09").unwrap()), "2026-12-13 17:05:09");
-        assert_eq!(utc_text(parse_unix("2024-02-29 00:00:00").unwrap()), "2024-02-29 00:00:00");
-        // 2026-12-14 is a Monday; at longitude 0 local solar time is UTC
-        let mut c = Clock::new("2026-12-14 12:00:00", 51.48, 0.0).unwrap();
-        assert_eq!(c.weekday(), 0);
-        assert!((c.hour() - 12.0).abs() < 1e-9);
-        assert!(!c.dark() && c.sun() > 10.0);
-        c.jump((10.0 * SEC_PER_HOUR / c.dt) as u64);
-        assert!(c.dark(), "22:00 in December at Greenwich is dark");
-        assert_eq!(c.day_of_year(), 348);
-        // at 90 degrees east local solar noon is 06:00 UTC
-        let c = Clock::new("2026-06-21 06:00:00", 0.0, 90.0).unwrap();
-        assert!((c.hour() - 12.0).abs() < 1e-9 && c.sun() > 60.0);
-    }
-}

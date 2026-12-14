@@ -36,7 +36,7 @@ pub(super) fn rec(v: &Value, svc: &Service) -> Option<Photo> {
 /// collection (one drive), in the collection's order
 pub(crate) fn list_panoramax(svc: &Service, lat: f64, lon: f64, half: f64, cache: &Path) -> Result<BTreeMap<String, Vec<Photo>>> {
     let proj = Proj::new(lat, lon);
-    let (s, w, n, e) = proj.bbox(half * std::f64::consts::SQRT_2);
+    let (s, w, n, e) = proj.bbox(half * super::LISTING_WIDEN);
     let first = svc.search.replace("{w}", &w.to_string()).replace("{s}", &s.to_string()).replace("{e}", &e.to_string()).replace("{n}", &n.to_string()).replace("{limit}", &svc.limit.to_string());
     let (v, _) = net::cached_json(&cache.join(format!("list_{}.json", net::hash8(&first))), || {
         let mut all = vec![];
@@ -140,7 +140,7 @@ pub(super) fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<St
     // the key names what each record keeps (the camera's field of view since the photo-only pose)
     let path = cache.join(format!("list_{}_{:.4}_{:.4}_{}.json", net::hash8(&format!("{:?}{}{}{} fov", svc.position, svc.image, svc.window, svc.max_drives)), m.lat, m.lon, m.half_size));
     let (v, _) = net::cached_json(&path, || {
-        let radius = m.half_size * std::f64::consts::SQRT_2;
+        let radius = m.half_size * super::LISTING_WIDEN;
         // each drive once, with the index of its photo nearest the place
         let mut seqs: Vec<(String, i64)> = vec![];
         for page in 1..=svc.max_pages {

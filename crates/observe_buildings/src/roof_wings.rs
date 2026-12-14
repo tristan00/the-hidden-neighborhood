@@ -197,39 +197,3 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.infer("wing roofs", wings);
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn def() -> Def {
-        map::defs::init(&map::defs::test_root());
-        map::defs::load("concepts/roof_wings").unwrap()
-    }
-
-    #[test]
-    fn an_l_is_two_wings_the_narrower_stopping_at_the_wider_ridge() {
-        // a 12 x 6 m main wing along x, a 5 m wide wing running north from its west end to y = 11
-        let p = |x: f64, y: f64| P { x, y };
-        let ring = vec![p(0.0, 0.0), p(12.0, 0.0), p(12.0, 6.0), p(5.0, 6.0), p(5.0, 11.0), p(0.0, 11.0), p(0.0, 0.0)];
-        let ws = wings_of(&ring, p(1.0, 0.0), p(0.0, 1.0), &def()).unwrap();
-        assert_eq!(ws.len(), 2, "{ws:?}");
-        let main = ws.iter().find(|w| w.along_s()).unwrap();
-        let wing = ws.iter().find(|w| !w.along_s()).unwrap();
-        assert_eq!((main.s, main.t), ([0.0, 12.0], [0.0, 6.0]));
-        // the 5 m wing runs from the main wing's ridge line (y = 3) to its end
-        assert_eq!((wing.s, wing.t), ([0.0, 5.0], [3.0, 11.0]));
-    }
-
-    #[test]
-    fn a_rectangle_and_a_round_outline_are_not_wings() {
-        let p = |x: f64, y: f64| P { x, y };
-        let rect = vec![p(0.0, 0.0), p(10.0, 0.0), p(10.0, 6.0), p(0.0, 6.0), p(0.0, 0.0)];
-        assert!(wings_of(&rect, p(1.0, 0.0), p(0.0, 1.0), &def()).is_none());
-        let oct: Vec<P> = (0..=8).map(|k| {
-            let a = k as f64 * std::f64::consts::TAU / 8.0;
-            p(10.0 * a.cos(), 10.0 * a.sin())
-        }).collect();
-        assert!(wings_of(&oct, p(1.0, 0.0), p(0.0, 1.0), &def()).is_none());
-    }
-}

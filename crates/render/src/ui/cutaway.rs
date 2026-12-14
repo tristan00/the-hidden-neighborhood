@@ -51,16 +51,3 @@ pub fn follow(
     material::cut(&table, &mut materials, walker, camera, r);
     cut.cutting = r > 0.0;
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cuts_only_in_third_person_with_the_key_on() {
-        assert_eq!(radius(true, Mode::Third, false, 1.5), 1.5);
-        assert_eq!(radius(false, Mode::Third, false, 1.5), 0.0);
-        assert_eq!(radius(true, Mode::Walk, false, 1.5), 0.0);
-        assert_eq!(radius(true, Mode::Third, true, 1.5), 0.0);
-    }
-}

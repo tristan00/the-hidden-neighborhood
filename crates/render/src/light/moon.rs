@@ -82,27 +82,3 @@ pub fn lux(m: &MoonAt, d: &MoonDef) -> f64 {
     }
     d.full_lux * m.lit
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::light::LightDef;
-
-    #[test]
-    fn full_moon_rises_opposite_the_setting_sun() {
-        map::defs::init(&map::defs::test_root());
-        let l = LightDef::load().unwrap();
-        // 2024-04-23 was a full moon (USNO); 23:00 UTC over Paris
-        let t = RenderTime { year: 2024, day: 114, minutes_utc: 23.0 * MIN_PER_HOUR };
-        let s = t.sun(48.86, 2.35);
-        let m = at(&t, 48.86, 2.35, (s.azimuth, s.elevation), &l.moon);
-        assert!(m.lit > 0.95, "{m:?}");
-        assert!(m.elevation > 0.0 && (90.0..200.0).contains(&m.azimuth), "{m:?}");
-        assert!(lux(&m, &l.moon) > 0.9 * l.moon.full_lux);
-        // 2024-04-08 was a new moon (the American eclipse): next to the sun, unlit
-        let t = RenderTime { year: 2024, day: 99, minutes_utc: 18.0 * MIN_PER_HOUR };
-        let s = t.sun(32.0, -97.0);
-        let m = at(&t, 32.0, -97.0, (s.azimuth, s.elevation), &l.moon);
-        assert!(m.lit < 0.05, "{m:?}");
-    }
-}

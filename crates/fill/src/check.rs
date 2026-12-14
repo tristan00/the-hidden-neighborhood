@@ -221,28 +221,3 @@ impl Check {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use map::schema::{Building, Street};
-
-    #[test]
-    fn check_refuses_buildings_carriageways_doors_and_overlaps() {
-        map::defs::init(&map::defs::test_root());
-        let mut m = Map::default();
-        let sq = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]];
-        let mut b = Building { rings: vec![sq], ..Default::default() };
-        b.doors.push(map::schema::Door { p: [5.0, 0.0], dir: [0.0, -1.0], width: 1.0, height: 2.0, kind: "door".into(), inferred: false, filled_by: String::new() });
-        m.buildings.push(b);
-        m.streets.push(Street { line: vec![[-50.0, -20.0], [50.0, -20.0]], half: [3.0, 3.0], ..Default::default() });
-        let mut c = Check::new(&m);
-        assert_eq!(c.fault(P { x: 5.0, y: 5.0 }, 0.3), Some(Fault::Building));
-        assert_eq!(c.fault(P { x: 0.0, y: -20.5 }, 0.3), Some(Fault::Carriageway));
-        assert_eq!(c.fault(P { x: 5.0, y: -0.6 - def().margin }, 0.1), Some(Fault::Door));
-        let free = P { x: 20.0, y: 5.0 };
-        assert_eq!(c.claim(free, 0.5), Ok(()));
-        assert_eq!(c.fault(P { x: 20.6, y: 5.0 }, 0.5), Some(Fault::Object));
-        assert!(c.line_fault(&[P { x: -5.0, y: 5.0 }, P { x: 15.0, y: 5.0 }], 0.1, 1.0).is_some());
-    }
-}

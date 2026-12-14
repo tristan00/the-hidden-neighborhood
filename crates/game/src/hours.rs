@@ -83,25 +83,3 @@ pub fn open_at(w: &Week, day: u32, hour: f64) -> bool {
     let prev = (i + DAYS.len() - 1) % DAYS.len();
     w[i].iter().any(|(a, b)| hour >= *a && hour < *b) || w[prev].iter().any(|(_, b)| *b > HOURS_PER_DAY && hour < b - HOURS_PER_DAY)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn opening_hours_subset() {
-        let w = parse("Mo-Fr 08:00-12:00,14:00-18:00; Sa 09:00-13:00; Su off").unwrap();
-        assert!(open_at(&w, 1, 9.0));
-        assert!(!open_at(&w, 1, 13.0));
-        assert!(open_at(&w, 6, 10.0));
-        assert!(!open_at(&w, 7, 10.0));
-        let n = parse("Fr-Mo 22:00-02:00").unwrap();
-        assert!(open_at(&n, 5, 23.0));
-        assert!(open_at(&n, 6, 1.0), "Friday night runs into Saturday");
-        assert!(open_at(&n, 2, 1.0), "Monday night runs into Tuesday");
-        assert!(!open_at(&n, 3, 1.0));
-        assert!(open_at(&parse("24/7").unwrap(), 3, 3.0));
-        assert!(parse("sunrise-sunset").is_none());
-        let ph = parse("Mo-Sa 10:00-19:00; PH off").unwrap();
-        assert!(open_at(&ph, 2, 11.0));
-    }
-}

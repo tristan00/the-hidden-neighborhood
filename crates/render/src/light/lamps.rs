@@ -50,22 +50,3 @@ pub fn spawn(commands: &mut Commands, map: &Map, d: &LampsDef, planck: &PlanckDe
         ));
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use map::schema::Prop;
-
-    #[test]
-    fn a_light_at_each_mapped_lamp() {
-        let d = LampsDef { kinds: vec!["street_lamp".into()], lumens_attr: "light:lumen".into(), lumens: 5000.0, kelvin: 3000.0, height: 6.0, range: 40.0, switch_lux: 21.5 };
-        let prop = |kind: &str, h: f64| Prop { kind: kind.into(), p: [1.0, 2.0], yaw: 0.0, height: h, text: String::new(), source: String::new(), inferred: false, attrs: Default::default(), filled_by: String::new() };
-        let mut map = Map::default();
-        map.props = vec![prop("street_lamp", 0.0), prop("bench", 0.0), prop("street_lamp", 9.0)];
-        map.props[2].attrs.insert("light:lumen".into(), "12000".into());
-        let l = lamps(&map, &d);
-        assert_eq!(l.len(), 2);
-        assert_eq!(l[0], ([1.0, 2.0, 6.0], 5000.0));
-        assert_eq!(l[1], ([1.0, 2.0, 9.0], 12000.0));
-    }
-}

@@ -250,27 +250,3 @@ fn shape_of(f: &Found) -> (f64, f64) {
     let ext = |a: P| pts.iter().map(|p| gx::dot(gx::sub(*p, f.c), a).abs()).fold(0.0, f64::max);
     (ext(f.u), ext(v))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_piece_of_cells_has_its_box() {
-        // a 4 m x 2 m block of 0.25 m cells, turned 30 degrees
-        let (c, s) = (std::f64::consts::FRAC_PI_6.cos(), std::f64::consts::FRAC_PI_6.sin());
-        let mut pts = vec![];
-        for i in 0..16 {
-            for j in 0..8 {
-                let (x, y) = (-1.875 + i as f64 * 0.25, -0.875 + j as f64 * 0.25);
-                pts.push(P { x: 10.0 + x * c - y * s, y: 5.0 + x * s + y * c });
-            }
-        }
-        let sh = shape(&pts, 0.25).unwrap();
-        assert!((sh.area - 8.0).abs() < 1e-9);
-        assert!((sh.hl - 2.0).abs() < 0.05 && (sh.hw - 1.0).abs() < 0.05, "{} {}", sh.hl, sh.hw);
-        assert!((sh.c.x - 10.0).abs() < 0.05 && (sh.c.y - 5.0).abs() < 0.05);
-        assert!(gx::dot(sh.u, P { x: c, y: s }).abs() > 0.99);
-        assert!(sh.fill > 0.95);
-    }
-}

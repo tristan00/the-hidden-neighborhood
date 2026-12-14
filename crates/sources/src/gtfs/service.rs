@@ -186,30 +186,3 @@ pub fn headways(files: &Files, near: &[Stop], d: &TransitDef) -> Result<Vec<(usi
     }
     Ok(out)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// a small recorded feed (COTA, Columbus: three stops near Clintonville, their trips and
-    /// calendar, trimmed): the busiest service day is chosen, and headways per period follow
-    #[test]
-    fn headways_on_the_busiest_day() {
-        map::defs::init(&map::defs::test_root());
-        let d: TransitDef = map::defs::load("transit").unwrap();
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/gtfs_sample");
-        let files: Files = ["stops.txt", "routes.txt", "trips.txt", "stop_times.txt", "calendar.txt", "calendar_dates.txt"]
-            .iter()
-            .filter_map(|f| Some((f.to_string(), std::fs::read_to_string(format!("{dir}/{f}")).ok()?)))
-            .collect();
-        let near = stops(&files, &|_, _| true).unwrap();
-        assert!(!near.is_empty());
-        let got = headways(&files, &near, &d).unwrap();
-        assert!(!got.is_empty());
-        let (_, f) = &got[0];
-        assert!(f["departures"].as_u64().unwrap() > 0);
-        assert!(f["headway_s"].as_object().unwrap().values().all(|h| h.as_f64().unwrap() > 0.0));
-        assert_eq!(secs("25:01:30"), Some(90090.0));
-        assert_eq!(date("20261213").map(|d| d.to_string()), Some("2026-12-13".to_string()));
-    }
-}

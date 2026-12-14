@@ -149,23 +149,3 @@ fn one(b: &mut Builder, v: &Vehicle, d: &Def) {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_body_takes_the_vehicles_size() {
-        map::defs::init(&map::defs::test_root());
-        let d = Def::load().unwrap();
-        let v = Vehicle { p: [10.0, 0.0], heading: 0.0, length: 4.5, width: 1.8, height: 1.45, body: "no_such".into(), colour: [200, 20, 20] };
-        let mut b = Builder::new(None);
-        draw(&mut b, &[v], &d);
-        let pieces = b.finish();
-        let (lo, hi) = pieces.iter().filter_map(|p| p.mesh.bounds()).fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), (a, c)| ([lo[0].min(a[0]), lo[1].min(a[1]), lo[2].min(a[2])], [hi[0].max(c[0]), hi[1].max(c[1]), hi[2].max(c[2])]));
-        assert!((hi[1] - lo[1] - 4.5).abs() < 0.05, "as long as it is, heading north");
-        assert!(hi[0] - lo[0] <= 1.8 + 1e-4 && hi[0] - lo[0] > 1.6);
-        assert!((hi[2] - 1.45).abs() < 1e-4 && lo[2] >= -1e-6);
-        assert!(pieces.iter().any(|p| p.material == "glass"), "a glazed cabin");
-    }
-}

@@ -78,28 +78,3 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     }
     Ok(Got::Claims(claims, hit, notes.join("; ")))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// a recorded faceted answer (mammals around Clintonville) and a recorded species record
-    /// become a wildlife claim through the manifest's rules
-    #[test]
-    fn species_counts_become_wildlife_claims() {
-        let v: Value = serde_json::from_str(include_str!("../tests/data/gbif_mammal_facets.json")).unwrap();
-        let cs = counts(&v, "SPECIES_KEY");
-        assert_eq!(cs[0], (2440965, 401));
-        let sp: Value = serde_json::from_str(include_str!("../tests/data/gbif_species_2440965.json")).unwrap();
-        let m: Value = serde_json::from_str(include_str!("../../../sources/wildlife_gbif.json")).unwrap();
-        let m: Manifest = serde_json::from_value(m).unwrap();
-        let got = m.apply(&fields(&sp, 401, "mammals"), "point");
-        assert_eq!(got.len(), 1);
-        let (kind, a) = &got[0];
-        assert_eq!(kind, "wildlife");
-        assert_eq!(a["species"], json!("Odocoileus virginianus"));
-        assert_eq!(a["count"], json!(401));
-        assert_eq!(a["class"], json!("Mammalia"));
-        assert_eq!(a["group"], json!("mammals"));
-    }
-}

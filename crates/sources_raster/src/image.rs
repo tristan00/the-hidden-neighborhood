@@ -189,23 +189,3 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         None => super::wms::with_flown(m, proj, got, p.flown.as_ref()),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// the USGS NAIP raster catalogue over Clintonville (recorded, trimmed): the 2023 tiles are
-    /// the newest flight, at their own 0.3 m, with their acquisition dates
-    #[test]
-    fn newest_flight_from_a_catalogue() {
-        let v: Value = serde_json::from_slice(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/naip_catalogue.json")).unwrap()).unwrap();
-        let mut rows: Vec<Value> = v["features"].as_array().unwrap().iter().map(|x| x["attributes"].clone()).collect();
-        // an older flight of the same quarter-quad at its coarser pixel size is not taken
-        rows.push(json!({"OBJECTID": 1, "Year": 2021, "acquisition_date": 1_625_097_600_000i64, "resolution_value": 0.6}));
-        let c = Catalogue { filter: String::new(), date_field: Some("acquisition_date".into()), year_field: Some("Year".into()), pixel_field: Some("resolution_value".into()), pixel_in_name: None };
-        let (ids, days, px) = newest(&rows, "OBJECTID", &c).unwrap();
-        assert_eq!(ids, vec![147_801]);
-        assert_eq!(flown::note(&days).unwrap(), "flown=2023-05-21");
-        assert_eq!(px, Some(0.3));
-    }
-}

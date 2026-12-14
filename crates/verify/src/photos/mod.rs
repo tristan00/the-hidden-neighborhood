@@ -21,6 +21,10 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// the check lists photos over the place's square widened by this, its half-size to its half
+/// diagonal (a photo off a corner still looks in)
+pub const LISTING_WIDEN: f64 = std::f64::consts::SQRT_2;
+
 pub mod accuracy;
 mod check;
 mod colour;

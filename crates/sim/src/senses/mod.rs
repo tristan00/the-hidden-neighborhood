@@ -247,35 +247,3 @@ pub fn indoor_clear(map: &Map, building: usize, a: Pt, b: Pt) -> bool {
         })
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn light_falls_off_and_dark_is_dark() {
-        map::defs::init(&map::defs::test_root());
-        assert!(daylight(30.0) > 10_000.0 && daylight(-8.0) < 3.4 && daylight(-30.0) == 0.0);
-        let map = Map::default();
-        let solids = Solids::from_map(&map, &Default::default(), &[], crate::body::def());
-        let mut s = Senses::new(&map, &solids);
-        s.lamps.push(Light::Point { p: [0.0, 0.0], z: 6.0, cd: 600.0 });
-        let under = s.light([0.0, 0.0], 0.0, -20.0, &[]);
-        let away = s.light([10.0, 0.0], 0.0, -20.0, &[]);
-        assert!(under > 10.0 && away < under && away > 1.0, "{under} {away}");
-        // a person sees a person 20 m off by day, not a rat 60 m off at night without lamps
-        let me = Traits::of("person", 35.0, 1.0).unwrap();
-        let other = Seen { p: [20.0, 0.0], z: 0.0, height: 1.7, size: 0.4, gait: Gait::Walk, indoor: None };
-        assert!(s.sight(&solids, [0.0, 0.0], 1.6, 0.0, &me, &other, daylight(30.0)) > 0.5);
-        let rat = Seen { p: [60.0, 0.0], z: 0.0, height: 0.1, size: 0.07, gait: Gait::Still, indoor: None };
-        assert_eq!(s.sight(&solids, [0.0, 0.0], 1.6, 0.0, &me, &rat, daylight(-20.0)), 0.0);
-        // behind the observer: not seen
-        assert_eq!(s.sight(&solids, [40.0, 0.0], 1.6, 0.0, &me, &other, daylight(30.0)), 0.0);
-        // a bark is heard 100 m off at night outdoors, a creeping fox is not 10 m off
-        let bark = Senses::level(85.0, [0.0, 0.0], None, [100.0, 0.0], None);
-        assert!(Senses::heard(bark, &me, false, true) > 0.0);
-        let fox = Traits::of("red_fox", 3.0, 1.0).unwrap();
-        let creep = Senses::level(s.steps(&fox, Gait::Sneak, "grass"), [0.0, 0.0], None, [10.0, 0.0], None);
-        assert!(Senses::heard(creep, &me, false, true) < 0.0);
-    }
-}

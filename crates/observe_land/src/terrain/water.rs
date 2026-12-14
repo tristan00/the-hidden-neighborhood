@@ -289,24 +289,3 @@ pub fn run(w: &mut World) -> Result<()> {
     w.map.water = out;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use map::claims::ByKind;
-    use map::ledger::Ledger;
-    use observe::world::Place;
-
-    #[test]
-    fn land_left_sea_right() {
-        map::defs::init(&map::defs::test_root());
-        let w = World::new(Place { lat: 0.0, lon: 0.0, half: 20.0, label: String::new() }, ByKind::new(vec![]), vec![], Ledger::default());
-        // a coast running north along x = 0: land on its left (west), sea east; an island in the sea
-        let coast = vec![P { x: 0.0, y: -30.0 }, P { x: 0.0, y: 30.0 }];
-        let island = vec![P { x: 10.0, y: -2.0 }, P { x: 14.0, y: -2.0 }, P { x: 14.0, y: 2.0 }, P { x: 10.0, y: 2.0 }, P { x: 10.0, y: -2.0 }];
-        let s = sea(&w, &[coast, island], 1.0);
-        assert!(s.contains(&geo::Point(P { x: 5.0, y: 10.0 })));
-        assert!(!s.contains(&geo::Point(P { x: -5.0, y: 10.0 })));
-        assert!(!s.contains(&geo::Point(P { x: 12.0, y: 0.0 })), "the island is land");
-    }
-}

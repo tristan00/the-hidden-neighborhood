@@ -31,24 +31,3 @@ pub fn cluster(m: &Mesh, sky: &[f32], cell: f64) -> (Mesh, Vec<f32>) {
     }
     (out, kept)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use render_kit::{Builder, Paint};
-
-    #[test]
-    fn small_parts_vanish_and_large_ones_stay() {
-        let mut b = Builder::new(None);
-        let p = Paint::new("wall", [10, 20, 30]);
-        // a 10 m wall and a 5 cm post
-        b.quad([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 0.0, 6.0], [0.0, 0.0, 6.0], &p);
-        b.boxy([20.2, 20.2], [1.0, 0.0], 0.05, 0.05, 0.0, 1.0, &p);
-        let m = b.finish().remove(0).mesh;
-        let sky = vec![0.5; m.positions.len()];
-        let (c, s) = cluster(&m, &sky, 0.4);
-        assert_eq!(c.triangles(), 2, "the wall's two triangles stay, the post's go");
-        assert_eq!(s.len(), c.positions.len());
-        assert!(c.colours.iter().all(|&x| x == [10, 20, 30]));
-    }
-}

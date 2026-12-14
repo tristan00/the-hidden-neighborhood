@@ -86,28 +86,3 @@ impl LidarGrid {
         Some((r2 / cells).sqrt())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn grid(f: impl Fn(usize, usize) -> f32) -> LidarGrid {
-        let n = 5;
-        let mut g = LidarGrid { nx: n, ny: n, x0: 0.0, y0: 0.0, cell: 0.5, height: vec![3.0; n * n], dsm: vec![0.0; n * n], multi: vec![0.0; n * n] };
-        for j in 0..n {
-            for i in 0..n {
-                g.dsm[j * n + i] = f(i, j);
-            }
-        }
-        g
-    }
-
-    #[test]
-    fn a_sloping_plane_is_smooth_a_step_is_rough() {
-        let g = grid(|i, j| 10.0 + 0.3 * i as f32 + 0.2 * j as f32);
-        assert!(g.roughness(2 * 5 + 2).unwrap() < 1e-5);
-        let g = grid(|i, _| if i < 2 { 10.0 } else { 13.0 });
-        assert!(g.roughness(2 * 5 + 2).unwrap() > 0.5);
-        assert!(g.roughness(0).is_none());
-    }
-}

@@ -106,29 +106,3 @@ pub fn fetch(m: &Manifest, proj: &Proj, _half: f64) -> Result<Got> {
     let claim = Claim { source: m.id.clone(), unit: m.id.clone(), fid: "climate".into(), kind: "climate".into(), geom: Geom::Point(geo::Coord { x: 0.0, y: 0.0 }), attrs: a, priority: m.priority, attrs_only: false };
     Ok(Got::Claims(vec![claim], hit, note))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// a recorded POWER climatology answer (Clintonville, 2001-2025): annual values, monthly
-    /// series, frost months and class; a parameter marked missing leaves its attribute out
-    #[test]
-    fn climate_claim_from_a_recorded_answer() {
-        map::defs::init(&map::defs::test_root());
-        let d: ClimateDef = map::defs::load("climate").unwrap();
-        let m: Value = serde_json::from_str(include_str!("../../../../sources/climate_nasa_power.json")).unwrap();
-        let p: Params = serde_json::from_value(m["params"].clone()).unwrap();
-        let mut v: Value = serde_json::from_str(include_str!("../../tests/data/power_climatology.json")).unwrap();
-        let (a, missing) = attrs(&p, &d, v.pointer(&p.pointer).unwrap());
-        assert!(missing.is_empty(), "{missing:?}");
-        assert_eq!(a["t_mean_c"], json!(11.01));
-        assert_eq!(a["precip_mm"], json!(985.54));
-        assert_eq!(a["frost_months"], json!(7));
-        assert_eq!(a["koppen"], json!("Dfa"));
-        assert_eq!(a["t_mean_monthly_c"].as_array().unwrap().len(), 12);
-        v["properties"]["parameter"]["RH2M"]["ANN"] = json!(-999.0);
-        let (a, missing) = attrs(&p, &d, v.pointer(&p.pointer).unwrap());
-        assert!(a.get("humidity_pct").is_none() && missing.contains(&"humidity_pct".to_string()));
-    }
-}

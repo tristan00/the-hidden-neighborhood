@@ -60,16 +60,3 @@ pub(super) fn gate(q: &QualityDef, path: &Path) -> Result<(), String> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_flat_image_has_no_sharpness_and_edges_do() {
-        let flat = image::GrayImage::from_pixel(32, 32, image::Luma([128]));
-        assert_eq!(sharpness(&flat), 0.0);
-        let stripes = image::GrayImage::from_fn(32, 32, |x, _| image::Luma([if x % 2 == 0 { 0 } else { 255 }]));
-        assert!(sharpness(&stripes) > sharpness(&flat));
-    }
-}

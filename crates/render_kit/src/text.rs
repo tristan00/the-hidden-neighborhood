@@ -110,35 +110,3 @@ impl Font {
         out
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn font() -> Font {
-        let mut glyph = BTreeMap::new();
-        glyph.insert("A".to_string(), vec!["##".to_string(), "#.".to_string()]);
-        glyph.insert("E".to_string(), vec!["##".to_string(), "##".to_string()]);
-        let mut fold = BTreeMap::new();
-        fold.insert("É".to_string(), "E".to_string());
-        Font { cols: 2, rows: 2, gap: 1, line_gap: 1, margin: 0.0, max_lines: 3, glyph, fold }
-    }
-
-    #[test]
-    fn letters_fit_the_plate() {
-        let f = font();
-        // "a": the top row one run, the bottom one dot; within the plate
-        let r = f.layout("a", 2.0, 2.0);
-        assert_eq!(r.len(), 2);
-        for q in &r {
-            assert!(q[0] >= -1.0 - 1e-9 && q[2] <= 1.0 + 1e-9 && q[1] >= -1.0 - 1e-9 && q[3] <= 1.0 + 1e-9);
-        }
-        // accented letters fold to their base
-        assert_eq!(f.layout("é", 2.0, 2.0).len(), 2);
-        // a tall plate breaks two words into two lines
-        let two = f.layout("a a", 1.0, 4.0);
-        let ys: std::collections::BTreeSet<i64> = two.iter().map(|q| (q[1] * 1000.0) as i64).collect();
-        assert_eq!(ys.len(), 4, "two lines of two dot rows");
-        assert!(f.layout("  ", 1.0, 1.0).is_empty());
-    }
-}

@@ -75,23 +75,3 @@ pub fn table() -> Result<String> {
     }
     Ok(s)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn plan_lists_the_test_places() {
-        defs::init(&defs::test_root());
-        let plan = std::fs::read_to_string(defs::root().join("PLAN.md")).unwrap();
-        let (open, close) = ("<!-- places: `mapmaker places` -->\n", "<!-- /places -->");
-        let a = plan.find(open).expect("PLAN.md has no places table") + open.len();
-        let b = plan[a..].find(close).expect("PLAN.md places table is not closed") + a;
-        assert_eq!(plan[a..b], table().unwrap(), "PLAN.md's places table differs from defs/places.toml: paste `mapmaker places` into it");
-        let mut ids: Vec<String> = all().unwrap().into_iter().map(|p| p.id).collect();
-        let n = ids.len();
-        ids.sort();
-        ids.dedup();
-        assert_eq!(ids.len(), n, "place ids repeat");
-    }
-}

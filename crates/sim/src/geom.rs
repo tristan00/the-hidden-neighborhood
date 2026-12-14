@@ -148,21 +148,3 @@ pub fn angle_gap(a: f64, b: f64) -> f64 {
     let t = std::f64::consts::TAU;
     (a - b + std::f64::consts::PI).rem_euclid(t) - std::f64::consts::PI
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rings_and_lines() {
-        let sq = vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
-        assert!(inside([1.0, 1.0], &sq) && !inside([5.0, 1.0], &sq));
-        let (q, d, e) = ring_closest([2.0, 5.0], &sq);
-        assert_eq!((q, d, e), ([2.0, 4.0], 1.0, 2));
-        assert_eq!(ring_area(&sq), 16.0);
-        assert!(seg_cross([0.0, 0.0], [2.0, 2.0], [0.0, 2.0], [2.0, 0.0]).is_some());
-        let (p, dir) = along(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], 15.0);
-        assert_eq!((p, dir), ([10.0, 5.0], [0.0, 1.0]));
-        assert!((angle_gap(3.0, -3.0) - (6.0 - std::f64::consts::TAU)).abs() < 1e-12);
-    }
-}

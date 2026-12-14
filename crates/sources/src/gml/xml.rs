@@ -236,23 +236,3 @@ pub fn parse(bytes: &[u8]) -> Result<Node> {
     }
     root.context("no root element")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn elements_namespaces_text_and_encodings() {
-        map::defs::init(&map::defs::test_root());
-        let doc = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n<!-- c -->\n<a:R xmlns:a=\"urn:a\" xmlns=\"urn:d\"><x k='1 &gt; 0'>caf\u{e9} &amp; <![CDATA[<b>]]></x><a:y/><z xmlns=\"urn:z\" a:q=\"v\"/></a:R>";
-        let bytes: Vec<u8> = doc.chars().map(|c| c as u32 as u8).collect();
-        let r = parse(&bytes).unwrap();
-        assert_eq!((r.ns.as_str(), r.name.as_str()), ("urn:a", "R"));
-        let x = &r.kids[0];
-        assert_eq!((x.ns.as_str(), x.text.as_str(), x.attr("k")), ("urn:d", "café & <b>", Some("1 > 0")));
-        assert_eq!(r.kids[1].ns, "urn:a");
-        assert_eq!(r.kids[2].ns, "urn:z");
-        assert_eq!(r.kids[2].attr_ns("urn:a", "q"), Some("v"));
-        assert!(parse(b"<a><b></a>").is_err());
-        assert!(parse(b"<?xml version='1.0' encoding='Shift_JIS'?><a/>").is_err());
-    }
-}

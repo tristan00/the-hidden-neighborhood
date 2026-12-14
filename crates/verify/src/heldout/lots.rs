@@ -99,33 +99,3 @@ pub(crate) fn compare(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Re
         "baseline": {"what": "each block one lot", "scores": base},
     }))
 }
-
-#[cfg(test)]
-mod t {
-    use super::*;
-
-    /// a block of four parcels: the map draws two of them right and the other two as one lot; the
-    /// block-as-one-lot baseline matches none and finds no line between two lots
-    #[test]
-    fn partition_counts_pq_shared_boundaries_and_merges() {
-        map::defs::init(&map::defs::test_root());
-        let d = super::super::def();
-        let sq = |x0: f64, x1: f64| gx::mp(gx::rect_poly(x0, 0.0, x1, 30.0));
-        let parcels = vec![sq(0.0, 20.0), sq(20.0, 40.0), sq(40.0, 60.0), sq(60.0, 80.0)];
-        let lots = vec![sq(0.0, 20.0), sq(20.0, 40.0), sq(40.0, 80.0)];
-        let all = |_: &MultiPolygon| true;
-        let r = partition(d, &parcels, &parcels, &lots, &all, 1.0, 100.0, &[P { x: 10.0, y: 10.0 }, P { x: 50.0, y: 10.0 }]);
-        assert_eq!(r["objects"]["matched"], json!(2));
-        assert_eq!(r["objects"]["merged"], json!(0.5));
-        assert_eq!(r["of_them_matched"], json!(0.5));
-        // two of four parcels matched, one false lot: RQ = 2 / (2 + 0.5 + 1)
-        assert_eq!(r["recognition_quality"], json!(0.571));
-        assert_eq!(r["boundary_precision"], json!(1.0));
-        let block = vec![sq(0.0, 80.0)];
-        let b = partition(d, &parcels, &parcels, &block, &all, 1.0, 100.0, &[]);
-        assert_eq!(b["objects"]["matched"], json!(0));
-        // only shared samples within the tolerance of the block edge, at the ends of each line
-        assert!(b["shared_boundary_recall"].as_f64().unwrap() < 0.1);
-        assert_eq!(b["panoptic_quality"], json!(0.0));
-    }
-}

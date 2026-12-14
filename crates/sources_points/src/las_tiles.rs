@@ -237,37 +237,3 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     }
     Ok(Got::Raster(r, hit && all_hit, super::ept::with_cloud(note, &cloud)))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn templates() {
-        let get = |k: &str| -> Option<Value> {
-            match k {
-                "x" => Some(325_000.0.into()),
-                "y" => Some(673_000.0.into()),
-                "ms" => Some(1_609_459_200_000u64.into()),
-                "id" => Some("swisssurface3d_2023_2600-1199".into()),
-                _ => None,
-            }
-        };
-        assert_eq!(fill("3dm_32_{x/1000}_{y/1000}_1_nw.laz", &get).unwrap(), "3dm_32_325_673_1_nw.laz");
-        assert_eq!(fill("{x/1000%100:02}{y/1000%100:02}", &get).unwrap(), "2573");
-        assert_eq!(fill("{ms|year}/{id|after:_}", &get).unwrap(), "2021/2600-1199");
-        assert!(fill("{nothing}", &get).is_err());
-    }
-
-    #[test]
-    fn lettered_squares() {
-        // the Ordnance Survey national grid: 500 km and 100 km squares lettered A-Z without I, the
-        // first 500 km square's north-west corner at (-1000 km, 2000 km) (OS, "A guide to
-        // coordinate systems in Great Britain", section on the national grid)
-        let l = Letters { alphabet: "ABCDEFGHJKLMNOPQRSTUVWXYZ".into(), origin: [-1_000_000.0, 2_000_000.0], sizes: vec![500_000.0, 100_000.0], per_side: 5 };
-        assert_eq!(letters(&l, 325_500.0, 673_500.0).unwrap(), "NT");
-        assert_eq!(letters(&l, 530_000.0, 180_000.0).unwrap(), "TQ");
-        assert_eq!(letters(&l, 150_000.0, 30_000.0).unwrap(), "SW");
-        assert_eq!(letters(&l, 450_000.0, 1_150_000.0).unwrap(), "HU");
-    }
-}

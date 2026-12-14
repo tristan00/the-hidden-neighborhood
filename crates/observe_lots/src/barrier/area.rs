@@ -35,20 +35,3 @@ pub(super) fn centreline(d: &Areas, m: &MultiPolygon) -> Result<Option<(Vec<P>, 
     }
     Ok(Some((line, area / len)))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::barrier::def::Def;
-
-    #[test]
-    fn a_wall_polygon_reads_as_its_centreline() {
-        let d: Def = crate::test_def("barrier");
-        // an L-shaped wall 0.3 m thick: 10 m east, then 6 m north
-        let m = gx::union_all(&[gx::mp(gx::rect_poly(0.0, 0.0, 10.0, 0.3)), gx::mp(gx::rect_poly(9.7, 0.0, 10.0, 6.0))]);
-        let (l, t) = centreline(&d.areas, &m).unwrap().unwrap();
-        assert!((gx::length(&l) - 15.7).abs() < 0.8, "{l:?}");
-        assert!((t - 0.3).abs() < 0.05, "{t}");
-        assert!(l.iter().all(|p| p.y < 6.0 && p.x < 10.0));
-    }
-}

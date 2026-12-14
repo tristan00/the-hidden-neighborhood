@@ -273,33 +273,3 @@ pub(crate) fn yard(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Resul
         "by_type": out,
     }))
 }
-
-#[cfg(test)]
-mod t {
-    use super::*;
-
-    #[test]
-    fn point_baselines_spread_the_maps_count() {
-        map::defs::init(&map::defs::test_root());
-        let g = grid(10, 50.0);
-        assert_eq!(g.len(), 10);
-        assert!(g.iter().all(|p| inside(*p, 50.0)));
-        let theirs = vec![P { x: 0.0, y: 0.0 }, P { x: 40.0, y: 40.0 }];
-        let r = point_scores(&theirs, &[P { x: 1.0, y: 0.0 }, P { x: -30.0, y: 0.0 }], 3.0);
-        assert_eq!(r["found"], json!(0.5));
-        assert_eq!(r["right"], json!(0.5));
-        assert_eq!(r["median_offset_m"], json!(1.0));
-    }
-
-    #[test]
-    fn line_scores_count_both_ways() {
-        map::defs::init(&map::defs::test_root());
-        let theirs = vec![vec![P { x: 0.0, y: 0.0 }, P { x: 10.0, y: 0.0 }]];
-        let ours = vec![vec![P { x: 0.0, y: 1.0 }, P { x: 5.0, y: 1.0 }], vec![P { x: 0.0, y: 20.0 }, P { x: 5.0, y: 20.0 }]];
-        let (f, r, m) = line_scores(&theirs, &ours, 1.5, 1.0, 100.0);
-        // the withheld sample at x 5.5 is 1.1 m from the end of the first map line
-        assert_eq!(f, json!(0.6));
-        assert_eq!(r, json!(0.5));
-        assert_eq!(m, 10.0);
-    }
-}

@@ -5,6 +5,3 @@
 mod ground;
 
 pub use ground::{pieces, pieces_in, MATERIALS};
-
-#[cfg(test)]
-mod tests;

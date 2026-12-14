@@ -103,21 +103,3 @@ pub(crate) fn coarsen(r: &Raster, px: f64) -> Option<Raster> {
     let south = y1 - (y1 - y0) * (h * k) as f64 / r.h as f64;
     Some(Raster { w, h, data, merc: [x0, south, east, y1], ..r.clone() })
 }
-
-#[cfg(test)]
-mod t {
-    use super::*;
-
-    #[test]
-    fn coarsening_averages_whole_blocks() {
-        map::defs::init(&map::defs::test_root());
-        let proj = map::proj::Proj::new(0.0, 0.0);
-        let r = Raster { source: "ortho".into(), bands: vec!["v".into()], w: 4, h: 4, data: vec![Band::F32((0..16).map(|i| i as f32).collect())], merc: [0.0, 0.0, 4.0, 4.0], proj, shift: map::gx::P { x: 0.0, y: 0.0 } };
-        let c = coarsen(&r, r.pixel_m() * 2.0).expect("coarser");
-        assert_eq!((c.w, c.h), (2, 2));
-        // the top-left block holds 0, 1, 4, 5
-        assert_eq!(c.data[0].get(0), 2.5);
-        assert_eq!(c.data[0].get(3), 12.5);
-        assert!(coarsen(&r, r.pixel_m()).is_none());
-    }
-}

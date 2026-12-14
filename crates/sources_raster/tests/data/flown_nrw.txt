@@ -1,9 +1,0 @@
-GetFeatureInfo results:
-
-Layer 'nw_dop_utm_info'
-  Feature 15346: 
-    Kachelname = '32393_5708'
-    Bildflugdatum = '07.03.2025'
-    Bodenauflösung = '0.10'
-    Photometrie = 'RGBI'
-    Bit_pro_Kanal = '8'

@@ -125,24 +125,3 @@ pub(super) fn strips(w: &World, d: &Strip, keep_out: &geo::MultiPolygon) -> Opti
     Some(out)
 }
 
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::barrier::def::Def;
-    use geo::Area;
-
-    #[test]
-    fn a_narrow_long_strip_is_a_hedge_a_bed_is_not() {
-        let d: Def = crate::test_def("barrier");
-        let s = &d.strip;
-        let strip = gx::mp(gx::rect_poly(0.0, 0.0, 12.0, 1.2));
-        let (l, wd) = strip_line(s, 12.0 * 1.2, &strip).unwrap();
-        assert!((gx::length(&l) - 12.0).abs() < 1e-6 && (wd - 1.2).abs() < 1e-6);
-        let bed = gx::mp(gx::rect_poly(0.0, 0.0, 6.0, 4.0));
-        assert!(strip_line(s, 24.0, &bed).is_none());
-        // an L of two arms fills its box badly
-        let l_shape = gx::union_all(&[gx::mp(gx::rect_poly(0.0, 0.0, 12.0, 1.0)), gx::mp(gx::rect_poly(0.0, 0.0, 1.0, 12.0))]);
-        assert!(strip_line(s, l_shape.unsigned_area(), &l_shape).is_none());
-    }
-}

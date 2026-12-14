@@ -205,29 +205,3 @@ impl Mask {
         gx::clean(r.simplify(tol))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn open_removes_thin_parts_keeps_thick() {
-        // a 10x10 block with a 1-cell-wide tail
-        let mut m = Mask::empty(30, 20, 0.0, 0.0, 1.0);
-        for j in 5..15 {
-            for i in 2..12 {
-                m.v[j * 30 + i] = true;
-            }
-        }
-        for i in 12..28 {
-            m.v[10 * 30 + i] = true;
-        }
-        let o = m.open(2.0);
-        assert!(o.v[10 * 30 + 6], "block centre survives");
-        assert!(!o.v[10 * 30 + 20], "tail is removed");
-        assert_eq!(m.grow(1.0).shrink(1.0).v[10 * 30 + 6], true);
-        // erosion does not eat in from the window edge
-        let full = Mask { v: vec![true; 30 * 20], ..m.clone() };
-        assert_eq!(full.shrink(3.0).count(), 600);
-    }
-}

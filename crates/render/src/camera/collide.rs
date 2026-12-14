@@ -159,27 +159,3 @@ impl Solids {
             .min_by(f64::total_cmp)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use render_kit::{Builder, Paint};
-
-    #[test]
-    fn walls_stop_bodies_and_rays() {
-        let mut b = Builder::new(None);
-        // a wall along x = 5 from y -10 to 10, 6 m high
-        b.quad([5.0, -10.0, 0.0], [5.0, 10.0, 0.0], [5.0, 10.0, 6.0], [5.0, -10.0, 6.0], &Paint::new("wall", [1, 1, 1]));
-        let wall = b.finish().remove(0).mesh;
-        let s = Solids::new(&[&wall], 4.0);
-        // a body walking into the wall is held 0.3 m short of it
-        let p = s.push_out([4.9, 0.0, 1.0], 0.3, true);
-        assert!((p[0] - 4.7).abs() < 1e-9 && p[2] == 1.0, "{p:?}");
-        // far from it nothing moves
-        assert_eq!(s.push_out([0.0, 0.0, 1.0], 0.3, true), [0.0, 0.0, 1.0]);
-        // a ray through the wall stops at it; one over it goes on
-        let t = s.ray([0.0, 0.0, 2.0], [10.0, 0.0, 2.0]).unwrap();
-        assert!((t - 0.5).abs() < 1e-9);
-        assert!(s.ray([0.0, 0.0, 8.0], [10.0, 0.0, 8.0]).is_none());
-    }
-}

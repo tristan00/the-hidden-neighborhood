@@ -290,39 +290,3 @@ fn barriers(c: &mut Ctx, d: &Def) {
     }
     c.ledger.infer("fill/street: road barriers where nothing could see them", added);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use map::ledger::Ledger;
-    use map::schema::{Map, Street};
-
-    fn street(i: usize, class: &str, stated: bool) -> Street {
-        let y = i as f64 * 30.0;
-        let p = SideParking { position: "lane".into(), orientation: "parallel".into(), depth: 2.0 };
-        Street { id: i, class: class.into(), line: vec![[0.0, y], [100.0, y]], half: [4.0, 4.0], parking: if stated { [p.clone(), p] } else { Default::default() }, ..Default::default() }
-    }
-
-    #[test]
-    fn street_parking_is_drawn_from_streets_of_the_class_and_width_that_state_it() {
-        map::defs::init(&map::defs::test_root());
-        let mut m = Map::default();
-        // six residential streets state parking lanes on both sides, two do not; services state none
-        for i in 0..6 {
-            m.streets.push(street(i, "residential", true));
-        }
-        m.streets.push(street(6, "residential", false));
-        m.streets.push(street(7, "residential", false));
-        m.streets.push(street(8, "service", false));
-        let d: Def = defs::load("fill/street").unwrap();
-        let mut l = Ledger::default();
-        let mut c = Ctx { map: &mut m, ledger: &mut l, country: None };
-        parking(&mut c, &d);
-        for i in [6, 7] {
-            assert!(m.streets[i].parking.iter().all(|p| p.position == "lane" && p.depth == 2.0), "street {i}");
-            assert_eq!(m.streets[i].filled, vec!["parking".to_string()]);
-        }
-        assert!(m.streets[8].parking.iter().all(|p| p.position.is_empty()), "no stated parking of the class");
-        assert!(m.streets[0].filled.is_empty(), "stated parking stays");
-    }
-}

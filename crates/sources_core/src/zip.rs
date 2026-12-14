@@ -235,33 +235,3 @@ pub fn read_member(src: &Source, m: &Member, max: u64) -> Result<Vec<u8>> {
 pub fn remote(url: &str) -> Result<Source<'static>> {
     Ok(Source::Url { url: url.to_string(), len: net::size_of(url)? })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// a two-member archive (one stored, one deflated) recorded by Python's zipfile
-    /// (tests/data/two_members.zip, 233 bytes): members listed, read, and a corrupted member refused
-    #[test]
-    fn members_listed_read_and_checked() {
-        let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/two_members.zip")).unwrap();
-        let src = Source::Bytes(&b);
-        let ms = members(&src).unwrap();
-        let names: Vec<&str> = ms.iter().map(|m| m.name.as_str()).collect();
-        assert_eq!(names, ["a.txt", "dir/b.txt"]);
-        assert_eq!(read_member(&src, &ms[0], 1 << 20).unwrap(), b"stored member\n");
-        let bt = read_member(&src, &ms[1], 1 << 20).unwrap();
-        assert!(bt.starts_with(b"deflated deflated") && bt.len() as u64 == ms[1].size);
-        assert!(read_member(&src, &ms[1], 4).is_err(), "a member over the cap is read");
-        let mut bad = b.clone();
-        let at = ms[0].offset as usize + LOCAL_LEN + ms[0].name.len();
-        bad[at] ^= 1;
-        assert!(read_member(&Source::Bytes(&bad), &ms[0], 1 << 20).is_err(), "a corrupted member passed its CRC");
-        // streamed: the same bytes, and a corrupted member fails at its end
-        assert!(is_zip(&b));
-        let mut v = vec![];
-        member_reader(&b, &ms[1]).unwrap().read_to_end(&mut v).unwrap();
-        assert_eq!(v, bt);
-        assert!(member_reader(&bad, &ms[0]).unwrap().read_to_end(&mut vec![]).is_err(), "a corrupted streamed member passed its CRC");
-    }
-}

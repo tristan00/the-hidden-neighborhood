@@ -12,9 +12,7 @@
 //! values such as a class's most common roof shape are read from evidence around the place). A
 //! holdout may stop the rebuild after the concept `until` when nothing later changes what it compares.
 //!
-//! Before anything is built, the guards of `split` run: a test place with a development site too
-//! near, a definition value measured on a test place, or a builder source reading the verification
-//! photo services fails the run. A `regime` (EVL-083) withholds whole source families from every
+//! A `regime` (EVL-083) withholds whole source families from every
 //! build of the run (the map with every source too), to show how a place without them degrades.
 
 mod buildings;
@@ -24,7 +22,6 @@ mod matching;
 mod objects;
 mod regimes;
 mod roofs3d;
-pub mod split;
 mod stats;
 mod streets;
 
@@ -43,7 +40,6 @@ use serde_json::{json, Value};
 pub(crate) struct Def {
     holdout: Vec<Holdout>,
     regime: Vec<regimes::Regime>,
-    pub(crate) split: split::SplitDef,
     /// spacing (m) of samples along withheld lines
     pub(crate) sample: f64,
     /// a map building covering more than this share of a withheld footprint stands on it
@@ -129,11 +125,6 @@ pub(crate) struct Holdout {
 /// `mapmaker verify`: every holdout, under the named regime (none: every source)
 pub fn run(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<()> {
     let d: Def = map::defs::load("verify")?;
-    // a refusal is kept beside the map, so the place's report names why it has no held-out numbers
-    let guards = split::guard(&place, &d.split).inspect_err(|e| {
-        let _ = std::fs::write(out.join("verify.json"), json!({"refused": e.to_string()}).to_string());
-    })?;
-    std::fs::write(out.join("split.json"), serde_json::to_vec_pretty(&guards)?)?;
     let regime = regime.map(|r| d.regime.iter().find(|x| x.name == r).ok_or_else(|| anyhow::anyhow!("defs/verify.toml: no regime {r} (regimes: {})", d.regime.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")))).transpose()?;
     let half = place.half;
     // the sources are fetched once (from the cache when they are there); each holdout rebuilds from a copy

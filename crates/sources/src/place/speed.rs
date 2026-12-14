@@ -50,21 +50,3 @@ pub fn measure(p: &SpeedParams, claims: &[Claim]) -> (Option<String>, String) {
         _ => (None, note),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn unit_from_the_limits_mapped() {
-        let p: SpeedParams = serde_json::from_value(json!({"kind": "road", "attr": "maxspeed", "units": {"": "km/h", "km/h": "km/h", "mph": "mph"}, "name": "osm"})).unwrap();
-        let road = |v: &str| Claim { source: "osm".into(), unit: "osm".into(), fid: v.into(), kind: "road".into(), geom: map::claims::Geom::Line(vec![]), attrs: [("maxspeed".to_string(), json!(v))].into(), priority: 0, attrs_only: false };
-        let gb = vec![road("30 mph"), road("20 mph"), road("national"), road("GB:nsl_single"), road("20 mph;30 mph")];
-        assert_eq!(measure(&p, &gb).0.as_deref(), Some("mph"));
-        let jp = vec![road("40"), road("30"), road("60;50")];
-        assert_eq!(measure(&p, &jp).0.as_deref(), Some("km/h"));
-        assert_eq!(measure(&p, &[road("walk")]).0, None);
-        assert_eq!(measure(&p, &[road("30"), road("30 mph")]).0, None);
-    }
-}

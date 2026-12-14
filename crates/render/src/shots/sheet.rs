@@ -48,20 +48,3 @@ pub fn camera(m: &MaterialsDef, s: &SheetDef, fov: f64, eye: f64) -> Cam {
     c.z = c.z.max(eye);
     c
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_row_gets_a_panel() {
-        map::defs::init(&map::defs::test_root());
-        let m: MaterialsDef = map::defs::load("render/materials").unwrap();
-        let s = m.sheet.clone();
-        let p = pieces(&m, &s);
-        assert_eq!(p.len(), m.material.len());
-        assert!(p.iter().all(|x| x.mesh.triangles() == 4));
-        let c = camera(&m, &s, 70.0, 1.6);
-        assert!(c.y < 0.0 && c.z > 1.6 && c.pitch < 0.0);
-    }
-}

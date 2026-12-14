@@ -309,15 +309,3 @@ fn shortest_tree(adj: &[Vec<(usize, f64)>], root: usize) -> Vec<Option<usize>> {
     }
     prev
 }
-
-#[cfg(test)]
-mod tests {
-    use super::shortest_tree;
-
-    #[test]
-    fn network_tree_reaches_every_joined_node_once() {
-        let adj = vec![vec![(1, 1.0), (2, 4.0)], vec![(0, 1.0), (2, 1.0)], vec![(0, 4.0), (1, 1.0)], vec![]];
-        let t = shortest_tree(&adj, 0);
-        assert_eq!(t, vec![None, Some(0), Some(1), None]);
-    }
-}

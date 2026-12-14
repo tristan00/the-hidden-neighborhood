@@ -148,15 +148,3 @@ pub fn geocode(address: &str) -> Result<(f64, f64, String)> {
     eprintln!("geocode: no hit carries the house number of {address:?}; taking {:?}", h.name);
     Ok((h.lat, h.lon, if h.name.is_empty() { address.to_string() } else { h.name }))
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn house_number_and_compass() {
-        assert_eq!(super::house_number("12B Main St, Town").as_deref(), Some("12b"));
-        assert_eq!(super::house_number("Main St 12"), None);
-        let g = vec![vec!["north".to_string(), "n".to_string()], vec!["south".to_string(), "s".to_string()]];
-        assert_eq!(super::compass("100 N Main St", &g).as_deref(), Some("north"));
-        assert_eq!(super::compass("100 Main St", &g), None);
-    }
-}

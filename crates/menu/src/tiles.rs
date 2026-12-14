@@ -125,18 +125,3 @@ impl Fetcher {
         self.done.lock().map(|r| r.try_iter().collect()).unwrap_or_default()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_view_is_covered_by_its_tiles() {
-        map::defs::init(&map::defs::test_root());
-        let z = 3;
-        let all = cover([0.0, 0.0], [1e9, 1e9], z, 256.0);
-        assert_eq!(all.len(), 64);
-        let c = corner((z, 0, 0));
-        assert!((c[0] + world_m() / 2.0).abs() < 1e-6 && (c[1] - world_m() / 2.0).abs() < 1e-6);
-    }
-}

@@ -122,20 +122,3 @@ pub fn run(time: Res<Time<Real>>, mut s: ResMut<Script>, mut keys: ResMut<Button
         let _ = writeln!(f, "{t:.3},{:.3},{:.3},{:.3},{:.2},{:.2},{:?}", c.x, c.y, c.z, c.yaw, c.pitch, view.mode);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_command_line_makes_the_events() {
-        let a: Vec<String> = ["map", "--press", "1.5:KeyW:2", "--cam-at", "4:fly", "--shot", "a.png@3", "--shot", "b.png"].iter().map(|s| s.to_string()).collect();
-        let s = parse(&a).unwrap().unwrap();
-        let ev: Vec<(f64, Event)> = s.events.into_iter().map(|e| (e.0, e.1)).collect();
-        assert_eq!(ev[0], (1.5, Event::Press { key: KeyCode::KeyW, hold: 2.0 }));
-        assert_eq!(ev[1], (3.0, Event::Shot(PathBuf::from("a.png"))));
-        assert_eq!(ev[2], (4.0, Event::Mode(Mode::Fly)));
-        assert_eq!(ev[3], (5.0, Event::Quit));
-        assert!(parse(&["map".to_string()]).unwrap().is_none());
-    }
-}

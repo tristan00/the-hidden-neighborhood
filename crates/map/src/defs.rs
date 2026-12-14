@@ -40,7 +40,3 @@ pub fn once<T: DeserializeOwned>(cell: &'static OnceLock<T>, name: &str) -> &'st
     cell.get_or_init(|| load(name).unwrap_or_else(|e| panic!("{e:#}")))
 }
 
-/// the workspace root as it was at compile time: where tests in any crate find defs/
-pub fn test_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}

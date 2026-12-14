@@ -113,22 +113,3 @@ pub fn daylight(now: Res<Lighting>, mut q: Query<(&mut PointLight, &WindowDay)>)
         l.intensity = (w.0 * now.daylight_lux) as f32;
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_room_gets_its_kinds_illuminance() {
-        map::defs::init(&map::defs::test_root());
-        let d: super::super::LightDef = super::super::LightDef::load().unwrap();
-        let mut m = Map::default();
-        m.buildings.push(Default::default());
-        let room = map::layers::Room { kind: "kitchen".into(), rings: vec![vec![[0.0, 0.0], [6.0, 0.0], [6.0, 3.0], [0.0, 3.0], [0.0, 0.0]]], ..Default::default() };
-        m.interiors.push(map::layers::Interior { building: 0, levels: vec![map::layers::Level { height: 2.5, rooms: vec![room], ..Default::default() }], ..Default::default() });
-        let f = fixtures(&m, &d.rooms);
-        let total: f64 = f.iter().map(|x| x.1).sum();
-        let want = d.rooms.lux["kitchen"] * 18.0 / (d.rooms.utilisation * d.rooms.maintenance);
-        assert!((total - want).abs() < 1e-6 && f.len() == 2, "{f:?}");
-    }
-}

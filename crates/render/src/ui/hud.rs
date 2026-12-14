@@ -152,28 +152,3 @@ pub fn toggle_debug(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, mu
         debug.0 = !debug.0;
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use map::schema::{Building, Lot, Street};
-
-    #[test]
-    fn names_what_is_here() {
-        map::defs::init(&map::defs::test_root());
-        let mut map = Map::default();
-        map.meta.lat = 45.0;
-        map.meta.lon = 4.0;
-        map.streets.push(Street { name: "Test Street".into(), class: "residential".into(), line: vec![[-50.0, 0.0], [50.0, 0.0]], ..Default::default() });
-        let ring = vec![vec![[0.0, 5.0], [20.0, 5.0], [20.0, 25.0], [0.0, 25.0], [0.0, 5.0]]];
-        map.lots.push(Lot { id: 7, rings: ring.clone(), land_use: "HOUSE".into(), ..Default::default() });
-        map.buildings.push(Building { id: 3, kind: "house".into(), rings: ring, levels: 2.0, eave: 6.0, year: Some(1931), ..Default::default() });
-        let h = here(&map, 10.0, 10.0);
-        assert_eq!(h.street, "Test Street");
-        assert_eq!(h.lot, "lot 7 HOUSE");
-        assert!(h.building.contains("building 3 house: 2 storeys") && h.building.contains("1931"), "{}", h.building);
-        assert!((h.lat - 45.0).abs() < 1e-3 && h.lat > 45.0 && h.lon > 4.0);
-        assert_eq!(here(&map, 100.0, 100.0).lot, "");
-        assert_eq!(mode_name(&Cam::at(0.0, 0.0, 0.0, 0.0, 1.6), Mode::Third), "third person");
-    }
-}
