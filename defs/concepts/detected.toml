@@ -1,3 +1,12 @@
+# Raised objects stand on the ground (each raised row's ring): in a 1 m ring around the piece (two
+# lidar cells), off footprints, half the cells lie at most 0.3 m above the ground (the lidar's
+# vertical noise is about 0.1 m, ASPRS QL2; lawn, beds and kerbs are lower; a roof is metres up; the
+# rest of the ring may be shrubs, a fence or a car), and at most half the ring is footprint (a deck
+# touches its house on one side; a box mostly ringed by a building is part of it or on its roof).
+# And the imagery shows it: the median orthophoto colour inside differs from the ring's by 20 or
+# more (8-bit RGB distance; judgment: a roof or a deck against the ground around differs by tens of
+# levels, one surface from itself by its JPEG noise and shading, a few levels), as the lidar and the
+# photo are of different days (a van parked under the lidar is a box of a shed's size).
 # Yard objects: one table of detectors, run in order; an earlier detector's object wins an overlap
 # (mapped and registered objects first, then the imagery's, then the lidar's).
 
@@ -121,6 +130,12 @@ max_car = 0.3
 building_gap = 0.5
 near_house = 3.0
 house_class = "house"
+ring = 1.0
+ground_height = 0.3
+ground_share = 0.5
+max_ring_in_building = 0.5
+imagery = "ortho"
+min_colour_diff = 20.0
 
 # Sheds no footprint source maps: roofed boxes 1.8-4 m high (a garden shed's 6-8 ft walls to a
 # garage's ridge), 3-30 m2 (6 x 4 ft to a one-car garage, 21.4 m2, defs/concepts/lot.toml), filling
@@ -145,6 +160,14 @@ car_class = "car"
 max_car = 0.3
 building_gap = 1.0
 house_class = "house"
+ring = 1.0
+ground_height = 0.3
+ground_share = 0.5
+# a shed stands apart: a box whose ring touches a footprint is that building's part the footprint
+# misses (its roof past a shifted outline, an annex, a terrace), not an outbuilding of its own
+max_ring_in_building = 0.0
+imagery = "ortho"
+min_colour_diff = 20.0
 
 # Trampolines: round mats 2.4-4.9 m across (8-16 ft, the sizes sold; 4.5-19 m2) at the frame's 0.6-1.2 m
 # (ASTM F381 frame heights), as wide as long (80 %), filling 70 % of their box (a disc fills 79 %), the
@@ -165,3 +188,9 @@ car_class = "car"
 max_car = 0.3
 building_gap = 1.0
 house_class = "house"
+ring = 1.0
+ground_height = 0.3
+ground_share = 0.5
+max_ring_in_building = 0.5
+imagery = "ortho"
+min_colour_diff = 20.0

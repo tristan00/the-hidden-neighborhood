@@ -131,6 +131,10 @@ veg_min = 0.5
 # railings 0.45-0.52, Oakley fences 0.50-0.83): only the clear ends are told, between them the
 # form stays unknown
 open_min = 0.8
+# a line seen through (open_min) and at most 1 m thick (two 0.5 m cells: a fence's cell and the one
+# its returns spill into; the profile's `narrow`) is a fence of wire or mesh even where the survey
+# classed its returns as vegetation; a wider see-through line is a leaf-off hedge (3DEP flies leaf-off)
+open_thickness = 1.0
 solid_max = 0.35
 # a plinth: the densest profile band lies under the barrier's top by at least `plinth_gap` (m),
 # and the bands above it hold between `upper` shares of the barrier's returns (something stands
@@ -148,6 +152,11 @@ max_thickness = 3.0
 [imagery]
 classes = ["vegetation"]
 hedge_min = 0.7
+# the vegetation must stand: cells whose height above ground (the aerial cover's lidar height layer)
+# is under 0.5 m are lawn, turf or beds beside the line, not a hedge (the lowest clipped hedges are
+# about 0.5 m; mown grass is under 0.1 m). Where no height was measured the colour alone tells.
+height_layer = "height"
+min_height = 0.5
 
 [hedge]
 canopy = "canopy"
