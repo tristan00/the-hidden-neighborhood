@@ -5,3 +5,4 @@ verify/predeletion/full/
 __pycache__/
 *.pyc
 .claude/worktrees/
+cache/
