@@ -1,0 +1,125 @@
+"""Training labels, harvested per model from what the sources give at development sites.
+
+usage: python tools/labels.py <model> [--sites N] [--site ID ...] [--budget-s S] [--place ID]
+
+For each development site outside the holdout guard (trainlib/guard.py), in a fixed order, this
+runs `mapmaker dump` (the build's own manifests and cache) and writes the model's samples:
+  image models (kind seg): out/train/<model>/<site>.npz with the input bytes and the targets of the
+    model's task (trainlib/targets.py: yard and ground classes, lot partitions)
+  tabular models (kind gbdt): out/train/<model>/<site>.jsonl rows (trainlib/features.py)
+  chip models (kind chips): out/train/<model>/<site>.npz chips with their attribute labels
+  floor plans (kind plans): the plan corpora (trainlib/plans.py)
+and out/train/<model>/index.json: per site its split, what it gave and why a site gave nothing.
+--place ID dumps a test place: only to check a model end to end, never written as training data.
+Stops cleanly when --budget-s runs out (exit 3) and resumes from what is on disk.
+"""
+import argparse
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from trainlib import defs, dump, guard  # noqa: E402
+
+OUT_OF_TIME = 3
+
+
+def harvester(m):
+    k = m["kind"]
+    if k == "seg":
+        from trainlib import samples
+        return samples.seg
+    if k == "gbdt":
+        from trainlib import features
+        return features.rows
+    if k == "chips":
+        from trainlib import chips
+        return chips.harvest
+    raise SystemExit(f"{m['name']}: kind {k} has no per-site harvest")
+
+
+def index_path(name):
+    return os.path.join(defs.data_dir(name), "index.json")
+
+
+def load_index(name):
+    p = index_path(name)
+    return json.load(open(p)) if os.path.exists(p) else {}
+
+
+def save_index(name, idx):
+    p = index_path(name)
+    with open(p + ".part", "w") as f:
+        json.dump(idx, f, indent=1, sort_keys=True)
+    os.replace(p + ".part", p)
+
+
+def harvest(name, n_sites=None, only=None, budget_s=None, log=print):
+    """samples for up to n_sites sites; returns the index"""
+    m = defs.model(name)
+    if m["kind"] == "plans":
+        from trainlib import plans
+        return plans.prepare(m, budget_s=budget_s, log=log)
+    st = defs.setup()
+    hv = st["harvest"]
+    fn = harvester(m)
+    idx = load_index(name)
+    sites, removed = guard.training_sites()
+    if only:
+        sites = [s for s in sites if s["id"] in only]
+        missing = set(only) - {s["id"] for s in sites}
+        if missing:
+            raise SystemExit(f"not training sites (unknown or within the holdout guard): {sorted(missing)}")
+    else:
+        sites.sort(key=lambda s: guard.split_of(s["id"] + "#order") + s["id"])
+    t0 = time.time()
+    got = sum(1 for v in idx.values() if v.get("ok"))
+    want = n_sites or hv["sites"]
+    for s in sites:
+        if not only and got >= want:
+            break
+        if s["id"] in idx:
+            continue
+        if budget_s and time.time() - t0 > budget_s:
+            save_index(name, idx)
+            log(f"{name}: time budget spent; {got} sites with samples so far; rerun to continue")
+            sys.exit(OUT_OF_TIME)
+        d, err = dump.run(s["id"], m["px"], m["sources"], hv["half_m"], hv["timeout_s"])
+        if err:
+            idx[s["id"]] = {"split": s["split"], "ok": False, "why": f"dump failed: {err}"}
+            log(f"{s['id']}: dump failed: {err}")
+            continue
+        res = fn(m, dump.Dump(d), os.path.join(defs.data_dir(name), s["id"]))
+        idx[s["id"]] = dict(res, split=s["split"])
+        got += bool(res.get("ok"))
+        log(f"{s['id']} ({s['split']}): {res}")
+        save_index(name, idx)
+    save_index(name, idx)
+    return idx
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument("model")
+    a.add_argument("--sites", type=int)
+    a.add_argument("--site", nargs="*")
+    a.add_argument("--budget-s", type=float)
+    a.add_argument("--place", help="dump a test place and write its samples to out/train/check/ (never training data)")
+    o = a.parse_args()
+    if o.place:
+        m = defs.model(o.model)
+        hv = defs.setup()["harvest"]
+        d, err = dump.run(o.place, m["px"], m["sources"], hv["half_m"], hv["timeout_s"], place=True)
+        if err:
+            raise SystemExit(err)
+        res = harvester(m)(m, dump.Dump(d), os.path.join(defs.data_dir("check", o.model), o.place))
+        print(json.dumps(res))
+        return
+    idx = harvest(o.model, o.sites, o.site, o.budget_s)
+    ok = [k for k, v in idx.items() if v.get("ok")]
+    print(f"{o.model}: {len(ok)} sites with samples of {len(idx)} tried")
+
+
+if __name__ == "__main__":
+    main()

@@ -8,7 +8,7 @@ use observe::{build, world::Place};
 use std::path::{Path, PathBuf};
 
 /// the place a command names (lat lon, or --address), with --half and --label, and its output folder
-fn place_of(args: &[String], root: &Path) -> Result<(Place, PathBuf)> {
+pub(crate) fn place_of(args: &[String], root: &Path) -> Result<(Place, PathBuf)> {
     let bd: build::BuildDef = defs::load("build")?;
     let half = arg(args, "--half").map(|s| s.parse()).transpose()?.unwrap_or(bd.half);
     // a named test place (out/<id>) or a development site (out/sites/<id>)
