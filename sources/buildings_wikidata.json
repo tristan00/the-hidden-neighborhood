@@ -1,0 +1,146 @@
+{
+ "id": "buildings_wikidata",
+ "name": "Wikidata facts of OSM buildings tagged wikidata= (inception, material, floors)",
+ "license": "Wikidata, CC0",
+ "notes": [
+  "Wikidata Query Service (https://query.wikidata.org/sparql, keyless, one query at a time: defs/net.toml); the QIDs are the wikidata attribute of the osm building claims",
+  "P571 inception -> start_date (its year), P186 made from material -> wall_material, P1101 floors above ground -> levels, P1139 floors below ground -> levels_underground; best-rank statements (wdt:); an item with several materials gives the first one answered",
+  "material codes: the P186 values most used on buildings (query of 2026-12-13: instances of building (Q41176) by material, the 30 most frequent), each label turned into an OSM building:material value (https://wiki.openstreetmap.org/wiki/Key:building:material): brick Q40089; wood Q287, structural wood Q1370714, clapboard Q382362; stone Q22731, natural stone Q11990990, fieldstone Q1402843, bluestone Q325173, rubble Q1225329, dimension stone Q121649; sandstone Q13085; limestone Q23757; granite Q41177; marble Q40861; concrete Q22657, reinforced concrete Q184190; plaster Q274988; adobe Q183496; mud Q170449; glass Q11469; steel Q11427; metal Q11426, cast iron Q483269, iron Q677. Roofing and binding materials (tile, slate, mortar, cement) are not walls and stay unread, as does any other QID (wall_material_unread)",
+  "chunk 200: 200 QIDs keep the GET query near 3 kB, under the service's URL limit"
+ ],
+ "role": "facts",
+ "adapter": "wikidata",
+ "priority": 40,
+ "coverage": "global",
+ "sample": [
+  48.8584,
+  2.2945
+ ],
+ "tile_zoom": 0,
+ "reads": [
+  "osm"
+ ],
+ "params": {
+  "endpoint": "https://query.wikidata.org/sparql",
+  "query": "SELECT ?item (YEAR(?inc) AS ?year) ?material ?floors ?basement WHERE { VALUES ?item { {values} } OPTIONAL { ?item wdt:P571 ?inc } OPTIONAL { ?item wdt:P186 ?material } OPTIONAL { ?item wdt:P1101 ?floors } OPTIONAL { ?item wdt:P1139 ?basement } }",
+  "chunk": 200,
+  "key": "item",
+  "qid_attr": "wikidata"
+ },
+ "rules": [
+  {
+   "match": {
+    "item": "*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "start_date": "year",
+    "wall_material": "material",
+    "levels": "floors",
+    "levels_underground": "basement",
+    "register_id": "item"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "Q40089",
+      "brick"
+     ],
+     [
+      "Q287",
+      "wood"
+     ],
+     [
+      "Q1370714",
+      "wood"
+     ],
+     [
+      "Q382362",
+      "wood"
+     ],
+     [
+      "Q22731",
+      "stone"
+     ],
+     [
+      "Q11990990",
+      "stone"
+     ],
+     [
+      "Q1402843",
+      "stone"
+     ],
+     [
+      "Q325173",
+      "stone"
+     ],
+     [
+      "Q1225329",
+      "stone"
+     ],
+     [
+      "Q121649",
+      "stone"
+     ],
+     [
+      "Q13085",
+      "sandstone"
+     ],
+     [
+      "Q23757",
+      "limestone"
+     ],
+     [
+      "Q41177",
+      "granite"
+     ],
+     [
+      "Q40861",
+      "marble"
+     ],
+     [
+      "Q22657",
+      "concrete"
+     ],
+     [
+      "Q184190",
+      "concrete"
+     ],
+     [
+      "Q274988",
+      "plaster"
+     ],
+     [
+      "Q183496",
+      "adobe"
+     ],
+     [
+      "Q170449",
+      "mud"
+     ],
+     [
+      "Q11469",
+      "glass"
+     ],
+     [
+      "Q11427",
+      "steel"
+     ],
+     [
+      "Q11426",
+      "metal"
+     ],
+     [
+      "Q483269",
+      "metal"
+     ],
+     [
+      "Q677",
+      "metal"
+     ]
+    ]
+   }
+  }
+ ]
+}

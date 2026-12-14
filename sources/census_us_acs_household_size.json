@@ -1,0 +1,58 @@
+{
+ "id": "census_us_acs_household_size",
+ "name": "US Census ACS 5-year, by tract: household size (Esri Living Atlas)",
+ "license": "US Census Bureau ACS (public domain, 13 U.S.C. 8/9 releases), served by Esri Living Atlas (Esri Master License Agreement terms of use for the service; the figures are the Bureau's)",
+ "notes": [
+  "keyless ArcGIS feature service ACS_Household_Size_View_Boundaries (owner esri_demographics, 'Latest' ACS 5-year release, updated yearly), layer 2 = census tracts; asked as GeoJSON over the box through the WFS-style paging of the features adapter (resultOffset/resultRecordCount)",
+  "ACS table and field meanings: the Census Bureau's table shells (https://www.census.gov/programs-surveys/acs/technical-documentation/table-shells.html) and the service's field aliases; _calc_pct fields are percentages (x 0.01 to a share)",
+  "B25010 average household size of occupied units; B25009 tenure by household size (counts of households of 1..7+ persons)"
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   18.9,
+   -179.2,
+   71.4,
+   -66.9
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.049,
+  -83.018
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://P3ePLMYs2RVChkJx.svcs.arcgis.com/P3ePLMYs2RVChkJx/arcgis/rest/services/ACS_Household_Size_View_Boundaries/FeatureServer/2/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=GEOID,B25009_001E,B25010_001E,B25009_calc_num1pE,B25009_calc_num2pE,B25009_calc_num3pE,B25009_calc_num4pE,B25009_calc_num5pE,B25009_calc_num6pE,B25009_calc_numGE7pE&outSR=4326&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 100,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "GEOID": "*"
+   },
+   "kind": "census_area",
+   "geom": "area",
+   "attrs": {
+    "tract_id": "GEOID",
+    "households": "B25009_001E",
+    "household_size": "B25010_001E",
+    "households_1_person": "B25009_calc_num1pE",
+    "households_2_persons": "B25009_calc_num2pE",
+    "households_3_persons": "B25009_calc_num3pE",
+    "households_4_persons": "B25009_calc_num4pE",
+    "households_5_persons": "B25009_calc_num5pE",
+    "households_6_persons": "B25009_calc_num6pE",
+    "households_7_plus_persons": "B25009_calc_numGE7pE"
+   },
+   "derive": {}
+  }
+ ]
+}

@@ -301,7 +301,8 @@
     "roof_angle": "roof:angle",
     "use": "building:use",
     "units": "building:flats",
-    "levels_underground": "building:levels:underground"
+    "levels_underground": "building:levels:underground",
+    "wikidata": "wikidata"
    }
   },
   {
@@ -638,7 +639,8 @@
    "geom": "point",
    "attrs": {
     "type": "shop",
-    "name": "name"
+    "name": "name",
+    "brand_wikidata": "brand:wikidata"
    },
    "group": "biz"
   },
@@ -650,7 +652,8 @@
    "geom": "point",
    "attrs": {
     "type": "office",
-    "name": "name"
+    "name": "name",
+    "brand_wikidata": "brand:wikidata"
    },
    "group": "biz"
   },
@@ -662,7 +665,8 @@
    "geom": "point",
    "attrs": {
     "type": "craft",
-    "name": "name"
+    "name": "name",
+    "brand_wikidata": "brand:wikidata"
    },
    "group": "biz"
   },
@@ -674,7 +678,8 @@
    "geom": "point",
    "attrs": {
     "type": "amenity",
-    "name": "name"
+    "name": "name",
+    "brand_wikidata": "brand:wikidata"
    },
    "group": "biz"
   },

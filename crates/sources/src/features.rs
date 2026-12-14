@@ -30,7 +30,7 @@ struct Params {
 }
 
 /// nested properties flattened to dotted names (a.b.c), as the rules name them
-fn flatten(prefix: &str, v: &Value, out: &mut BTreeMap<String, Value>) {
+pub(crate) fn flatten(prefix: &str, v: &Value, out: &mut BTreeMap<String, Value>) {
     match v {
         Value::Object(o) => {
             for (k, x) in o {

@@ -60,3 +60,8 @@ name = "api.gbif.org"
 in_flight = 3
 gap_s = 0.0
 policy = "GBIF API: 3 concurrent requests per client before 429 (GBIF API documentation, rate limiting)"
+[[host]]
+name = "api.inaturalist.org"
+in_flight = 1
+gap_s = 1.0
+policy = "iNaturalist API recommended practices: about 1 request per second (https://api.inaturalist.org/v1/docs/)"

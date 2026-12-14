@@ -1,0 +1,43 @@
+{
+ "id": "wildlife_inaturalist",
+ "name": "iNaturalist research-grade observations of mammals and birds around the place (species counts)",
+ "license": "iNaturalist API; observations licensed by their observers (CC0, CC BY, CC BY-NC: counts aggregate all, some non-commercial)",
+ "notes": [
+  "keyless iNaturalist API v1 (https://api.inaturalist.org/v1/docs/), observations/species_counts: species observed within radius (km) of the centre, with counts; research grade only (community-verified identifications)",
+  "iconic_taxa Mammalia,Aves: iNaturalist's own iconic taxon names; per_page 200 is the API's page size cap for this call",
+  "radius_m 5000 as wildlife_gbif; a second, independent count of the same animals"
+ ],
+ "role": "evidence",
+ "adapter": "json_records",
+ "priority": 0,
+ "coverage": "global",
+ "sample": [
+  40.049,
+  -83.018
+ ],
+ "tile_zoom": 0,
+ "radius_m": 5000.0,
+ "params": {
+  "url": "https://api.inaturalist.org/v1/observations/species_counts?lat={lat}&lng={lon}&radius={radius_km}&iconic_taxa=Mammalia,Aves&quality_grade=research&per_page=200&page={page}",
+  "records": "/results",
+  "per_page": 200,
+  "max_pages": 10
+ },
+ "rules": [
+  {
+   "match": {
+    "taxon.name": "*",
+    "taxon.rank": "species"
+   },
+   "kind": "wildlife",
+   "geom": "point",
+   "attrs": {
+    "species": "taxon.name",
+    "common": "taxon.preferred_common_name",
+    "class": "taxon.iconic_taxon_name",
+    "count": "count",
+    "taxon_key": "taxon.id"
+   }
+  }
+ ]
+}

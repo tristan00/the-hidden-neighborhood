@@ -1,0 +1,69 @@
+{
+ "id": "census_us_acs_population",
+ "name": "US Census ACS 5-year, by tract: population, ages, housing units, tenure (Esri Living Atlas)",
+ "license": "US Census Bureau ACS (public domain, 13 U.S.C. 8/9 releases), served by Esri Living Atlas (Esri Master License Agreement terms of use for the service; the figures are the Bureau's)",
+ "notes": [
+  "keyless ArcGIS feature service ACS_Population_and_Housing_Basics_View_Boundaries (owner esri_demographics, 'Latest' ACS 5-year release, updated yearly), layer 2 = census tracts; asked as GeoJSON over the box through the WFS-style paging of the features adapter (resultOffset/resultRecordCount)",
+  "ACS table and field meanings: the Census Bureau's table shells (https://www.census.gov/programs-surveys/acs/technical-documentation/table-shells.html) and the service's field aliases; _calc_pct fields are percentages (x 0.01 to a share)",
+  "B01001 sex by age (total, under 18, 65+), B01002 median age, B25002 occupancy (housing units), B25003 tenure (occupied units = households; owner share)"
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   18.9,
+   -179.2,
+   71.4,
+   -66.9
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.049,
+  -83.018
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://P3ePLMYs2RVChkJx.svcs.arcgis.com/P3ePLMYs2RVChkJx/arcgis/rest/services/ACS_Population_and_Housing_Basics_View_Boundaries/FeatureServer/2/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=GEOID,B01001_001E,B01001_calc_pctLT18E,B01001_calc_pctGE65E,B01002_001E,B25002_001E,B25003_001E,B25003_calc_pctOwnE&outSR=4326&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 100,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "GEOID": "*"
+   },
+   "kind": "census_area",
+   "geom": "area",
+   "attrs": {
+    "tract_id": "GEOID",
+    "population": "B01001_001E",
+    "median_age": "B01002_001E",
+    "housing_units": "B25002_001E",
+    "households": "B25003_001E"
+   },
+   "derive": {
+    "share_age_0_17": [
+     "*",
+     "B01001_calc_pctLT18E",
+     0.01
+    ],
+    "share_age_65_plus": [
+     "*",
+     "B01001_calc_pctGE65E",
+     0.01
+    ],
+    "owner_share": [
+     "*",
+     "B25003_calc_pctOwnE",
+     0.01
+    ]
+   }
+  }
+ ]
+}

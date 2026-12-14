@@ -1,0 +1,104 @@
+{
+ "id": "census_nl_cbs_buurten",
+ "name": "CBS Kerncijfers wijken en buurten 2024, by neighbourhood (buurt)",
+ "license": "CC BY 4.0, Centraal Bureau voor de Statistiek (CBS) / PDOK",
+ "notes": [
+  "keyless PDOK WFS 2.0 (https://service.pdok.nl/cbs/wijkenbuurten/2024/wfs/v1_0), layer wijkenbuurten:buurten, GeoJSON in EPSG:4326 (lon, lat order in the answer)",
+  "field meanings: CBS Kerncijfers wijken en buurten 2024 toelichting (https://www.cbs.nl/nl-nl/maatwerk/2024/...): aantalInwoners residents, percentagePersonen0Tot15Jaar / 65JaarEnOuder age shares (%), aantalHuishoudens households, gemiddeldeHuishoudsgrootte mean household size, woningvoorraad dwellings, percentageEengezinswoning / Meergezinswoning single- / multi-family dwellings (%), percentageKoopwoningen / Huurwoningen owner / rented (%), percentageBouwjaarklasseTot2000 / Vanaf2000 built before / from 2000 (%), personenautosPerHuishouden cars per household",
+  "-99997 (geheim: kept secret), -99995 (not available) and -99998 / -99999 are CBS's codes for figures not published: they state nothing (missing)",
+  "CBS ages run 0-14 here, the US ACS 0-17: the attribute names say which"
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   50.7,
+   3.3,
+   53.6,
+   7.3
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "sample": [
+  52.371,
+  4.891
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://service.pdok.nl/cbs/wijkenbuurten/2024/wfs/v1_0?service=WFS&version=2.0.0&request=GetFeature&typeNames=wijkenbuurten:buurten&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 100,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "buurtcode": "*",
+    "water": "NEE"
+   },
+   "kind": "census_area",
+   "geom": "area",
+   "missing": "-99995|-99996|-99997|-99998|-99999",
+   "attrs": {
+    "area_id": "buurtcode",
+    "name": "buurtnaam",
+    "population": "aantalInwoners",
+    "households": "aantalHuishoudens",
+    "household_size": "gemiddeldeHuishoudsgrootte",
+    "dwellings": "woningvoorraad",
+    "cars_per_household": "personenautosPerHuishouden"
+   },
+   "derive": {
+    "share_age_0_14": [
+     "*",
+     "percentagePersonen0Tot15Jaar",
+     0.01
+    ],
+    "share_age_65_plus": [
+     "*",
+     "percentagePersonen65JaarEnOuder",
+     0.01
+    ],
+    "share_single_family": [
+     "*",
+     "percentageEengezinswoning",
+     0.01
+    ],
+    "share_multi_family": [
+     "*",
+     "percentageMeergezinswoning",
+     0.01
+    ],
+    "owner_share": [
+     "*",
+     "percentageKoopwoningen",
+     0.01
+    ],
+    "share_built_before_2000": [
+     "*",
+     "percentageBouwjaarklasseTot2000",
+     0.01
+    ],
+    "share_built_from_2000": [
+     "*",
+     "percentageBouwjaarklasseVanaf2000",
+     0.01
+    ],
+    "share_households_with_children": [
+     "*",
+     "percentageHuishoudensMetKinderen",
+     0.01
+    ],
+    "share_one_person_households": [
+     "*",
+     "percentageEenpersoonshuishoudens",
+     0.01
+    ]
+   }
+  }
+ ]
+}
