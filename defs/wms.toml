@@ -1,0 +1,6 @@
+# Images from a request template (crates/sources/src/wms.rs).
+
+# Services paint pure white (or black) where they have no image. A pixel at or above this in all
+# three 8-bit bands counts as that blank white: one level below the top (255) for the rounding of
+# JPEG compression.
+blank_white_from = 254.0

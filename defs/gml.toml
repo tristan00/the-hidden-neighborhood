@@ -1,0 +1,11 @@
+# How GML answers (OGC WFS GetFeature) are read (crates/sources/src/gml.rs).
+
+# A service that fails often answers an HTML error page instead of GML; the page says so in its
+# first lines (`<!doctype html>` or `<html>`), so this many bytes of the start are searched.
+page_sniff_bytes = 400
+# An XML declaration (`<?xml version="1.0" encoding="..."?>`) stands at the very start of a
+# document (XML 1.0, 2.8) and is a few dozen bytes long; this many bytes are searched for it.
+declaration_bytes = 200
+# An unterminated entity is reported with this many characters of the text after its `&`: enough
+# to find it in the answer.
+entity_excerpt = 20

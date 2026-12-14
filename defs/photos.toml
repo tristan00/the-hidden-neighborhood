@@ -28,6 +28,13 @@ heading_agree = 45.0
 thin = [["pole", 2.0], ["sign", 2.0], ["marking", 2.0]]
 # each part is one or more groups taken together: road markings are paint on the road
 pose_groups = [["road", "marking"], ["building"]]
+# a panorama states a field of view of 360 degrees; at least this counts as one (a service may
+# round or state 359.x for a full turn)
+pano_min_fov = 359.0
+# lines of the street model's error output quoted when it fails: the end of a Python traceback
+error_lines = 5
+# drawn colour of a group with no entry in [colour]: magenta, which no group uses, so it stands out
+unknown_colour = [255, 0, 255]
 
 # photo classes (Mapillary Vistas names) -> group; first match wins
 photo = [

@@ -20,6 +20,9 @@ struct Def {
     /// a point in no outline takes the country whose outline is nearest within this (m): the
     /// outlines are generalised and leave harbours and river mouths of coastal cities outside
     near_m: f64,
+    /// metres per degree used only to widen each outline's box before the nearest outline is
+    /// measured (a round figure; the measure itself is exact)
+    box_m_per_deg: f64,
 }
 
 static D: OnceLock<Def> = OnceLock::new();
@@ -61,7 +64,8 @@ fn world() -> Result<&'static Vec<(String, MultiPolygon<f64>)>> {
 }
 
 /// distance (m) from a point to a segment, on a local equirectangular plane (metres per degree
-/// of latitude from the WGS84 mean radius; short distances only)
+/// of latitude from the mean earth radius R1 = 6 371 008.8 m of the WGS 84 ellipsoid, IUGG/Moritz,
+/// "Geodetic Reference System 1980", Bulletin Geodesique 54 (1980); short distances only)
 fn seg_m(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     const M_PER_DEG: f64 = 6_371_008.8 * std::f64::consts::PI / 180.0;
     let k = p.1.to_radians().cos();
@@ -80,9 +84,10 @@ pub fn at(lat: f64, lon: f64) -> Result<Option<String>> {
     if let Some((c, _)) = w.iter().find(|(_, m)| m.contains(&p)) {
         return Ok(Some(c.clone()));
     }
-    let near = defs::once(&D, "countries").near_m;
+    let d = defs::once(&D, "countries");
+    let near = d.near_m;
     // only outlines whose box reaches within near_m are measured
-    let deg = near / 111_000.0 / lat.to_radians().cos().max(0.01);
+    let deg = near / d.box_m_per_deg / lat.to_radians().cos().max(0.01);
     let mut best: Option<(f64, &String)> = None;
     for (c, m) in w {
         let Some(bb) = geo::BoundingRect::bounding_rect(m) else { continue };

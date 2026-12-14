@@ -16,6 +16,10 @@ use geo::Contains;
 use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::Value;
+
+/// an EPT dataset's cube: [xmin, ymin, zmin, xmax, ymax, zmax] (Entwine Point Tile specification,
+/// ept.json `bounds`)
+type Cube = [f64; 6];
 use std::collections::BTreeMap;
 use std::process::Command;
 
@@ -111,7 +115,7 @@ fn candidates(idx: &Index, cache: &std::path::Path, bbox: (f64, f64, f64, f64)) 
 }
 
 /// returns per m² over `bx` from the octree's node counts (each node's points spread over it)
-fn density(nodes: &BTreeMap<String, u64>, cube: &[f64; 6], bx: &[f64; 4], unit_m: f64) -> f64 {
+fn density(nodes: &BTreeMap<String, u64>, cube: &Cube, bx: &[f64; 4], unit_m: f64) -> f64 {
     let area = |b: &[f64; 4]| (b[2] - b[0]).max(0.0) * (b[3] - b[1]).max(0.0);
     let pts: f64 = nodes
         .iter()
@@ -140,7 +144,7 @@ fn polys(g: &Value) -> geo::MultiPolygon {
     }
 }
 
-fn node_box(cube: &[f64; 6], key: &str) -> Option<[f64; 4]> {
+fn node_box(cube: &Cube, key: &str) -> Option<[f64; 4]> {
     let v: Vec<i64> = key.split('-').filter_map(|x| x.parse().ok()).collect();
     if v.len() != 4 {
         return None;
@@ -176,7 +180,7 @@ fn native_box(p: &Params, ept: &Value, dcache: &std::path::Path, ll: (f64, f64, 
 }
 
 /// node key -> point count, for the nodes over `bx`, reading only the hierarchy pages that reach it
-fn hierarchy(base: &str, cache: &std::path::Path, cube: &[f64; 6], bx: &[f64; 4], key: &str, out: &mut BTreeMap<String, u64>) -> Result<()> {
+fn hierarchy(base: &str, cache: &std::path::Path, cube: &Cube, bx: &[f64; 4], key: &str, out: &mut BTreeMap<String, u64>) -> Result<()> {
     let (page, _) = net::cached_json(&cache.join(format!("hier_{key}.json")), || net::get_json(&format!("{base}ept-hierarchy/{key}.json")))?;
     for (k, v) in page.as_object().context("hierarchy page is not an object")? {
         let Some(nb) = node_box(cube, k) else { bail!("bad node key {k}") };
@@ -218,7 +222,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             continue;
         }
         let cube: Vec<f64> = ept["bounds"].as_array().context("ept bounds")?.iter().filter_map(|x| x.as_f64()).collect();
-        let cube: [f64; 6] = cube.try_into().map_err(|_| anyhow::anyhow!("{name}: bounds are not 6 numbers"))?;
+        let cube: Cube = cube.try_into().map_err(|_| anyhow::anyhow!("{name}: bounds are not 6 numbers"))?;
         let (bx, unit) = native_box(&p, &ept, &dcache, (s, w, n, e), [mw, ms, me, mn])?;
         let base = url.trim_end_matches("ept.json").to_string();
         let mut nodes = BTreeMap::new();

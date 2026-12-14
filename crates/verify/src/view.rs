@@ -10,7 +10,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 
 /// label of "nothing in the map here" (beyond the map, or no surface): never compared
-pub const UNKNOWN: u8 = 255;
+pub const UNKNOWN: u8 = u8::MAX;
 
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -420,7 +420,7 @@ impl Pano {
         Pano { deg, a0, lo, na, ne, v }
     }
     pub fn at(&self, az: f64, el: f64) -> u8 {
-        let a = (az.to_degrees() - self.a0).rem_euclid(360.0) / self.deg;
+        let a = (az.to_degrees() - self.a0).rem_euclid(map::units::DEG_TURN) / self.deg;
         let e = (el.to_degrees() - self.lo) / self.deg;
         if a >= self.na as f64 || e < 0.0 || e >= self.ne as f64 {
             return UNKNOWN;

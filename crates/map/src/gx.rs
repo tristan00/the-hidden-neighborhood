@@ -223,7 +223,7 @@ pub fn strip(l: &[P], left: f64, right: f64) -> MultiPolygon {
 
 
 pub fn rings_of(m: &MultiPolygon) -> Rings {
-    let dec = 10f64.powi(gd().decimals);
+    let dec = crate::units::decimal_scale(gd().decimals);
     let r = |v: f64| (v * dec).round() / dec;
     let mut out = vec![];
     // a ring rounded to the output's decimals, repeated points dropped; None when it collapses
@@ -249,7 +249,7 @@ pub fn rings_of(m: &MultiPolygon) -> Rings {
 }
 
 pub fn round_pt(p: P) -> [f64; 2] {
-    let dec = 10f64.powi(gd().decimals);
+    let dec = crate::units::decimal_scale(gd().decimals);
     [(p.x * dec).round() / dec, (p.y * dec).round() / dec]
 }
 

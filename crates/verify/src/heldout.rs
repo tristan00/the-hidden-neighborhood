@@ -36,6 +36,14 @@ pub(crate) struct Def {
     pub(crate) sample: f64,
     /// a map building covering more than this share of a withheld footprint stands on it
     pub(crate) building_match: f64,
+    /// decimals kept in the report's numbers, and in its timings (seconds)
+    decimals: i32,
+    seconds_decimals: i32,
+}
+
+static D: std::sync::OnceLock<Def> = std::sync::OnceLock::new();
+fn def() -> &'static Def {
+    map::defs::once(&D, "verify")
 }
 
 #[derive(Deserialize, Clone)]
@@ -151,7 +159,7 @@ pub fn run(place: Place, out: &std::path::Path) -> Result<()> {
             r
         };
         let mut r = r;
-        r["seconds"] = json!((t.elapsed().as_secs_f64() * 10.0).round() / 10.0);
+        r["seconds"] = json!(map::units::round_dp(t.elapsed().as_secs_f64(), def().seconds_decimals));
         Ok((r, withheld))
     }).collect::<Result<Vec<_>>>());
     let given = given?;
@@ -186,7 +194,7 @@ pub(crate) fn claim_inside(c: &Claim, half: f64) -> bool {
 }
 
 pub(crate) fn round(v: f64) -> f64 {
-    (v * 1000.0).round() / 1000.0
+    map::units::round_dp(v, def().decimals)
 }
 
 fn points(h: &Holdout, withheld: &[Claim], map: &Map, inside: &dyn Fn(P) -> bool) -> Value {

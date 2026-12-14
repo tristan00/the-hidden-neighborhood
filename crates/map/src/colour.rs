@@ -2,6 +2,7 @@
 //! `defs/colours.toml`. Anything else is not a colour this reads, and the caller counts it.
 
 use crate::defs;
+use crate::units::HEX_RADIX;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -14,12 +15,18 @@ struct Def {
 
 static D: OnceLock<Def> = OnceLock::new();
 
+/// a three-digit hex colour (CSS Color Module Level 4, 5.2) doubles each digit (`#abc` is `#aabbcc`): digit x 0x11
+const SHORT_HEX: u8 = 17;
+
 fn hex(s: &str) -> Option<[u8; 3]> {
     let h = s.strip_prefix('#')?;
-    let digits: Vec<u8> = h.chars().map(|c| c.to_digit(16).map(|d| d as u8)).collect::<Option<_>>()?;
+    let digits: Vec<u8> = h.chars().map(|c| c.to_digit(HEX_RADIX).map(|d| d as u8)).collect::<Option<_>>()?;
     match digits[..] {
-        [r, g, b] => Some([r * 17, g * 17, b * 17]),
-        [r1, r0, g1, g0, b1, b0] => Some([r1 * 16 + r0, g1 * 16 + g0, b1 * 16 + b0]),
+        [r, g, b] => Some([r * SHORT_HEX, g * SHORT_HEX, b * SHORT_HEX]),
+        [r1, r0, g1, g0, b1, b0] => {
+            let x = HEX_RADIX as u8;
+            Some([r1 * x + r0, g1 * x + g0, b1 * x + b0])
+        }
         _ => None,
     }
 }

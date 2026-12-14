@@ -87,7 +87,8 @@ impl Raster {
             let b = &self.data[bi];
             let mx = b.max().max(f32::EPSILON);
             let mut v = format!("P5\n{} {}\n255\n", self.w, self.h).into_bytes();
-            v.extend((0..b.len()).map(|i| (b.get(i) / mx * 255.0).clamp(0.0, 255.0) as u8));
+            let top = f32::from(u8::MAX);
+            v.extend((0..b.len()).map(|i| (b.get(i) / mx * top).clamp(0.0, top) as u8));
             std::fs::write(dir.join(format!("{}_{}.pgm", self.source, name)), v)?;
         }
         let maxes: Vec<f32> = self.data.iter().map(|b| b.max()).collect();

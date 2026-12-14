@@ -3,6 +3,7 @@
 //! fields into claims, as for OpenStreetMap tags.
 
 use super::mvt::{self, Shape};
+use crate::protobuf::{VARINT_BITS, VARINT_MORE, VARINT_PAYLOAD};
 use super::Got;
 use map::claims::{Claim, Geom};
 use crate::manifest::Manifest;
@@ -14,6 +15,27 @@ use geo::{Coord, LineString, MultiPolygon, Polygon};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::io::Read;
+
+/// The PMTiles v3 header (PMTiles Version 3 Specification, section 3, "Header"): 127 bytes, the
+/// 7-byte magic "PMTiles" and the version byte, then little-endian u64 fields and single bytes.
+mod header {
+    pub const LEN: usize = 127;
+    pub const MAGIC: &[u8] = b"PMTiles";
+    pub const VERSION: u8 = 3;
+    /// the u64 fields start after the magic and the version byte
+    pub const U64_FIELDS_AT: usize = 8;
+    /// u64 fields by number: root directory offset and length, leaf directories offset, tile data offset
+    pub const ROOT_OFFSET: usize = 0;
+    pub const ROOT_LENGTH: usize = 1;
+    pub const LEAF_OFFSET: usize = 4;
+    pub const DATA_OFFSET: usize = 6;
+    /// byte positions: internal compression, tile compression, tile type
+    pub const INTERNAL_COMPRESSION_AT: usize = 97;
+    pub const TILE_COMPRESSION_AT: usize = 98;
+    pub const TILE_TYPE_AT: usize = 99;
+    /// tile type of Mapbox vector tiles
+    pub const MVT: u8 = 1;
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,13 +88,13 @@ fn varints(b: &[u8]) -> Result<Vec<u64>> {
     let mut v = vec![];
     let (mut x, mut s) = (0u64, 0);
     for &c in b {
-        x |= ((c & 0x7f) as u64) << s;
-        if c < 0x80 {
+        x |= ((c & VARINT_PAYLOAD) as u64) << s;
+        if c < VARINT_MORE {
             v.push(x);
             x = 0;
             s = 0;
         } else {
-            s += 7;
+            s += VARINT_BITS;
         }
     }
     if s != 0 {
@@ -136,13 +158,14 @@ struct Archive {
 impl Archive {
     fn open(url: &str, dir: std::path::PathBuf, head: u64) -> Result<Self> {
         let (h, _) = net::cached_bytes(&dir.join("head.bin"), || net::get_range(url, 0, head))?;
-        if h.len() < 127 || &h[..7] != b"PMTiles" || h[7] != 3 {
+        if h.len() < header::LEN || &h[..header::MAGIC.len()] != header::MAGIC || h[header::MAGIC.len()] != header::VERSION {
             bail!("{url} is not a PMTiles v3 archive");
         }
-        let u = |i: usize| u64::from_le_bytes(h[8 + 8 * i..16 + 8 * i].try_into().expect("8 bytes"));
-        let (root_off, root_len, leaf_off, data_off) = (u(0), u(1), u(4), u(6));
-        let (icomp, tcomp, ty) = (h[97], h[98], h[99]);
-        if ty != 1 {
+        let n = std::mem::size_of::<u64>();
+        let u = |i: usize| u64::from_le_bytes(h[header::U64_FIELDS_AT + n * i..header::U64_FIELDS_AT + n * (i + 1)].try_into().expect("8 bytes"));
+        let (root_off, root_len, leaf_off, data_off) = (u(header::ROOT_OFFSET), u(header::ROOT_LENGTH), u(header::LEAF_OFFSET), u(header::DATA_OFFSET));
+        let (icomp, tcomp, ty) = (h[header::INTERNAL_COMPRESSION_AT], h[header::TILE_COMPRESSION_AT], h[header::TILE_TYPE_AT]);
+        if ty != header::MVT {
             bail!("{url} holds tile type {ty}, not vector tiles");
         }
         let rb = if root_off + root_len <= h.len() as u64 { h[root_off as usize..(root_off + root_len) as usize].to_vec() } else { net::get_range(url, root_off, root_len)? };

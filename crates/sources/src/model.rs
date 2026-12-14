@@ -58,7 +58,7 @@ pub fn fetch(m: &Manifest, _proj: &Proj, _half: f64, rasters: &[Raster]) -> Resu
     let mut bytes = Vec::with_capacity(inp.w * inp.h * idx.len());
     for i in 0..inp.w * inp.h {
         for &b in &idx {
-            bytes.push(inp.data[b].get(i).clamp(0.0, 255.0) as u8);
+            bytes.push(inp.data[b].get(i).clamp(0.0, f32::from(u8::MAX)) as u8);
         }
     }
     let h = net::hash8(&format!("{}x{} {} {}", inp.w, inp.h, serde_json::to_string(&p.model)?, net::hash_bytes(&bytes)));

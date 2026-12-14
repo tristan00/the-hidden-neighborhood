@@ -20,6 +20,7 @@ pub mod model;
 pub mod mvt;
 pub mod osm;
 pub mod pmtiles;
+pub mod protobuf;
 pub mod stac;
 pub mod strip_tiff;
 mod terrarium;
@@ -78,9 +79,23 @@ fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]) -> Result
     }
 }
 
+/// how `probe` summarises what a source gives (`defs/probe.toml`)
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProbeDef {
+    /// every this-many-th pixel of a raster band is read for its percentiles
+    sample_stride: usize,
+    /// example values listed per attribute of a claim kind
+    examples: usize,
+}
+
+/// the percentiles shown per raster band, each with the label it is printed under
+const PERCENTILES: [(&str, f64); 3] = [("p5", 0.05), ("p50", 0.5), ("p95", 0.95)];
+
 /// One source at one place, alone: what it gives there, for writing and testing a manifest.
 /// Raster model sources (which read other rasters) are given none.
 pub fn probe(dir: &Path, id: &str, proj: &Proj, half: f64) -> Result<String> {
+    let pd: ProbeDef = map::defs::load("probe")?;
     let ms = load_all(dir)?;
     let m = ms.iter().find(|m| m.id == id).with_context(|| format!("no source {id} in {}", dir.display()))?;
     let (s, w, n, e) = proj.bbox(m.radius_m.unwrap_or(half));
@@ -96,10 +111,11 @@ pub fn probe(dir: &Path, id: &str, proj: &Proj, half: f64) -> Result<String> {
         Got::Raster(r, hit, note) => {
             let stats: Vec<String> = (0..r.bands.len())
                 .map(|b| {
-                    let mut v: Vec<f64> = (0..r.w * r.h).step_by(97).map(|i| r.data[b].get(i) as f64).filter(|x| x.is_finite()).collect();
+                    let mut v: Vec<f64> = (0..r.w * r.h).step_by(pd.sample_stride).map(|i| r.data[b].get(i) as f64).filter(|x| x.is_finite()).collect();
                     v.sort_by(|a, b| a.total_cmp(b));
                     let q = |f: f64| v.get(((v.len() as f64 - 1.0) * f) as usize).copied().unwrap_or(f64::NAN);
-                    format!("{} p5 {:.2} p50 {:.2} p95 {:.2}", r.bands[b], q(0.05), q(0.5), q(0.95))
+                    let shown: Vec<String> = PERCENTILES.iter().map(|(label, f)| format!("{label} {:.2}", q(*f))).collect();
+                    format!("{} {}", r.bands[b], shown.join(" "))
                 })
                 .collect();
             format!("{id}: raster {} ({}x{} px, {:.3} m/px, {}, {secs:.1}s) {note}\n  {}", r.source, r.w, r.h, r.pixel_m(), if hit { "cached" } else { "fetched" }, stats.join("\n  "))
@@ -111,7 +127,7 @@ pub fn probe(dir: &Path, id: &str, proj: &Proj, half: f64) -> Result<String> {
                 e.0 += 1;
                 for (k, v) in &x.attrs {
                     *e.1.entry(k.clone()).or_default() += 1;
-                    if e.2.len() < 8 && !e.2.iter().any(|s| s.starts_with(&format!("{k}="))) {
+                    if e.2.len() < pd.examples && !e.2.iter().any(|s| s.starts_with(&format!("{k}="))) {
                         e.2.push(format!("{k}={v}"));
                     }
                 }

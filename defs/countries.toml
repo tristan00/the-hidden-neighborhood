@@ -8,3 +8,7 @@ code_field = "ADM0_A3"
 # Copenhagen lies 140 m outside Denmark's outline) takes the nearest outline within this distance:
 # 1:10m scale x 0.2 mm, the usual drafting tolerance of a printed map line = 2000 m.
 near_m = 2000.0
+# Metres per degree used only to widen each outline's bounding box by near_m before the nearest
+# outline is measured: a round figure for a degree of latitude (111.1 km), the widening only has to
+# reach, the distance itself is measured exactly.
+box_m_per_deg = 111000.0

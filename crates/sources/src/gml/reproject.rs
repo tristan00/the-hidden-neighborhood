@@ -19,13 +19,18 @@ pub struct Runner {
     pub packages: Vec<(String, String)>,
 }
 
+/// EPSG:4326, longitude/latitude on WGS 84 (EPSG Geodetic Parameter Dataset, code 4326)
+pub const WGS84: u32 = 4326;
+/// coordinates `bboxes_to` sends per box: its 4 corners and 4 edge midpoints, x and y each
+const BOX_RING_COORDS: usize = 16;
+
 /// the EPSG code in a CRS name as services write it: "EPSG:25830", "urn:ogc:def:crs:EPSG::25830",
 /// "http://www.opengis.net/def/crs/EPSG/0/25830", "http://www.opengis.net/gml/srs/epsg.xml#25830";
 /// OGC's CRS84 is lon/lat on WGS 84 (EPSG 4326 with the axes swapped, which callers state)
 pub fn epsg_of(name: &str) -> Option<u32> {
     let l = name.to_lowercase();
     if l.ends_with("crs84") {
-        return Some(4326);
+        return Some(WGS84);
     }
     if !l.contains("epsg") {
         return None;
@@ -81,8 +86,8 @@ pub fn bboxes_to(r: &Runner, boxes: &[(f64, f64, f64, f64)], to: u32) -> Result<
         let (mlat, mlon) = ((s + n) / 2.0, (w + e) / 2.0);
         pts.extend([w, s, mlon, s, e, s, e, mlat, e, n, mlon, n, w, n, w, mlat]);
     }
-    let t = transform(r, 4326, to, &pts)?;
-    Ok(t.chunks(16)
+    let t = transform(r, WGS84, to, &pts)?;
+    Ok(t.chunks(BOX_RING_COORDS)
         .map(|c| {
             let xs = c.iter().step_by(2);
             let ys = c.iter().skip(1).step_by(2);

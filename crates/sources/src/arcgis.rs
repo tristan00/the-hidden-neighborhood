@@ -133,7 +133,7 @@ impl std::error::Error for Refused {}
 fn get_json(url: &str) -> Result<Value> {
     let v = net::get_json(url)?;
     if let Some(e) = v.get("error") {
-        if e["code"].as_i64().is_some_and(|c| (400..500).contains(&c)) {
+        if e["code"].as_i64().is_some_and(|c| net::CLIENT_ERRORS.contains(&c)) {
             return Err(Refused(format!("{url}: {e}")).into());
         }
         bail!("{url}: {e}");

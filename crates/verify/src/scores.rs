@@ -55,6 +55,9 @@ fn def_range(concept: &str, key: &str) -> Result<[f64; 2]> {
 }
 
 /// k of n as a share (null when nothing was compared)
+/// "within one" level: levels are whole numbers, so a difference under one and a half is at most one
+const WITHIN_ONE: f64 = 1.5;
+
 fn share(k: usize, n: usize) -> Value {
     if n == 0 {
         Value::Null
@@ -143,7 +146,7 @@ impl Num {
         json!({
             "compared": v.len(),
             "median_abs_error_m": quantile(&abs, 0.5),
-            "p90_abs_error_m": quantile(&abs, 0.9),
+            "p90_abs_error_m": quantile(&abs, crate::P90),
             "median_signed_error_m": quantile(&signed, 0.5),
         })
     }
@@ -153,7 +156,7 @@ impl Num {
         let stated: Vec<f64> = self.v.iter().map(|x| x.0).collect();
         if let Some(m) = median(&stated) {
             let abs: Vec<f64> = stated.iter().map(|s| (m - s).abs()).collect();
-            r["baseline"] = json!({"always_m": round(m), "median_abs_error_m": quantile(&abs, 0.5), "p90_abs_error_m": quantile(&abs, 0.9)});
+            r["baseline"] = json!({"always_m": round(m), "median_abs_error_m": quantile(&abs, 0.5), "p90_abs_error_m": quantile(&abs, crate::P90)});
         }
         let mut hows: BTreeMap<&str, Vec<&(f64, f64, String)>> = BTreeMap::new();
         for x in &self.v {
@@ -255,7 +258,7 @@ pub(crate) fn heights(d: &Def, withheld: &[Claim], w: &World) -> Result<Value> {
             storeys.add(&format!("{l}"), &format!("{}", b.b.levels), &how);
             let e = within.entry(how).or_default();
             e.0 += 1;
-            e.1 += ((b.b.levels - l).abs() < 1.5) as usize;
+            e.1 += ((b.b.levels - l).abs() < WITHIN_ONE) as usize;
             stated_levels.push(l);
         }
     }
@@ -264,7 +267,7 @@ pub(crate) fn heights(d: &Def, withheld: &[Claim], w: &World) -> Result<Value> {
     s["within_one"] = share(within.values().map(|x| x.1).sum(), n);
     if let Some((always, _)) = commonest(&storeys.stated) {
         let a: f64 = always.parse().unwrap_or(f64::NAN);
-        s["baseline"]["within_one"] = share(stated_levels.iter().filter(|l| (*l - a).abs() < 1.5).count(), n);
+        s["baseline"]["within_one"] = share(stated_levels.iter().filter(|l| (*l - a).abs() < WITHIN_ONE).count(), n);
     }
     for (how, (k, r)) in &within {
         s["by_how"][how]["within_one"] = share(*r, *k);
@@ -680,7 +683,7 @@ pub(crate) fn widths(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Res
             cls_err.extend(v.iter().map(|x| (m - x.0).abs()));
         }
     }
-    r["baseline_by_class"] = json!({"what": "each road the median stated width of its class here", "median_abs_error_m": quantile(&cls_err, 0.5), "p90_abs_error_m": quantile(&cls_err, 0.9)});
+    r["baseline_by_class"] = json!({"what": "each road the median stated width of its class here", "median_abs_error_m": quantile(&cls_err, 0.5), "p90_abs_error_m": quantile(&cls_err, crate::P90)});
     Ok(json!({
         "compare": format!("stated road width against the carriageway width of the parallel map street within {} m, sampled every {} m (median along the road)", h.reach, d.sample),
         "too_short_here": short,
