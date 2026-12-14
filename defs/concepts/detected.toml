@@ -163,7 +163,9 @@ house_class = "house"
 ring = 1.0
 ground_height = 0.3
 ground_share = 0.5
-max_ring_in_building = 0.5
+# a shed stands apart: a box whose ring touches a footprint is that building's part the footprint
+# misses (its roof past a shifted outline, an annex, a terrace), not an outbuilding of its own
+max_ring_in_building = 0.0
 imagery = "ortho"
 min_colour_diff = 20.0
 
