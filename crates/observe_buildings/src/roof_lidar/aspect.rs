@@ -28,6 +28,32 @@ pub struct AspectDef {
     pub half_hip: f64,
     /// the low quantile of a sector's heights read as where it starts
     pub low_q: f64,
+    /// the height band of an evenly pitched roof (BLD140): its quantiles `band_q` [low, mid, high];
+    /// the mid must sit within `even_tol` of the band's middle (as a share of the band) for the
+    /// heights to be spread evenly from eave to ridge; the eave is at least `eave_floor` (m)
+    pub band_q: [f64; 3],
+    pub even_tol: f64,
+    pub eave_floor: f64,
+}
+
+/// eave and ridge (m over the ground) from the height band of an evenly pitched roof: the heights of
+/// a plane roof spread evenly from eave to ridge, so the low and high quantiles stand that share of
+/// the rise in from each; None where the band is uneven (the mid quantile off its middle), empty,
+/// or the eave would fall under the floor
+pub fn band(pts: &[[f64; 3]], d: &AspectDef) -> Option<(f64, f64)> {
+    let mut z: Vec<f64> = pts.iter().map(|p| p[2]).collect();
+    if z.is_empty() {
+        return None;
+    }
+    let [ql, qm, qh] = d.band_q;
+    let (lo, mid, hi) = (super::sample::quantile(&mut z, ql), super::sample::quantile(&mut z, qm), super::sample::quantile(&mut z, qh));
+    let spread = hi - lo;
+    if spread <= 0.0 || ((mid - lo) / spread - (qm - ql) / (qh - ql)).abs() > d.even_tol {
+        return None;
+    }
+    let rise = spread / (qh - ql);
+    let eave = lo - ql * rise;
+    (eave >= d.eave_floor).then_some((eave, eave + rise))
 }
 
 /// what the slopes tell: shape, the bearing of the ridge (a skillion: the bearing it falls
@@ -89,4 +115,28 @@ pub fn tell(l: &Lidar, pts: &[[f64; 3]], d: &AspectDef) -> std::result::Result<(
         _ => ("complex", ridge(*ways.first().unwrap_or(&0))),
     };
     Ok((shape.0.into(), shape.1, pitch))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn def() -> AspectDef {
+        AspectDef { slope_reach: 0.5, pitch: [10.0, 60.0], decide_share: 0.6, sectors: 8, sector_share: 0.12, half_hip: 0.3, low_q: 0.05, band_q: [0.1, 0.5, 0.9], even_tol: 0.1, eave_floor: 2.0 }
+    }
+
+    #[test]
+    fn an_even_band_gives_eave_and_ridge() {
+        // a gable from 5 m eaves to a 8 m ridge: heights spread evenly
+        let pts: Vec<[f64; 3]> = (0..=300).map(|i| [0.0, 0.0, 5.0 + 3.0 * i as f64 / 300.0]).collect();
+        let (e, r) = band(&pts, &def()).unwrap();
+        assert!((e - 5.0).abs() < 0.05 && (r - 8.0).abs() < 0.05, "{e} {r}");
+        // most samples at one height (a flat roof with a few high objects) is not even
+        let mut lumpy: Vec<[f64; 3]> = (0..270).map(|_| [0.0, 0.0, 6.0]).collect();
+        lumpy.extend((0..30).map(|i| [0.0, 0.0, 6.0 + i as f64 * 0.1]));
+        assert!(band(&lumpy, &def()).is_none());
+        // a band under the eave floor is refused
+        let low: Vec<[f64; 3]> = (0..=100).map(|i| [0.0, 0.0, 0.5 + i as f64 / 100.0]).collect();
+        assert!(band(&low, &def()).is_none());
+    }
 }

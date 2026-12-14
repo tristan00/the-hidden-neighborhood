@@ -1,0 +1,13 @@
+# Model features dumped for training (crates/observe/src/features.rs, SRC168): the remote's
+# building-prior features (tools/building_priors.py), computed by the builder.
+# walls within 0.5 m of another footprint's are shared (a party wall's mapped outlines meet within
+# the 0.5 m a footprint source's outline error allows: the fusion's sliver tolerance)
+shared_m = 0.5
+# neighbours within 30 m, the neighbourhood over 60 m (the remote's radii)
+neighbours_m = 30.0
+context_m = 60.0
+# the nearest street searched for up to 200 m (past it the distance is unknown: NaN)
+road_reach = 200.0
+# lidar heights every 1 m inside the footprint, at the 10th, 50th, 90th and 99th percentiles
+lidar_step = 1.0
+lidar_q = [0.1, 0.5, 0.9, 0.99]

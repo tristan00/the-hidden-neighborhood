@@ -79,6 +79,10 @@ pub struct Manifest {
     pub role: String,
     pub adapter: String,
     pub priority: i64,
+    /// per-attribute priorities over `priority` where this source is a better or worse authority for
+    /// one attribute than for the rest (EVL-088: a measured height beats a tagged one, not a material)
+    #[serde(default)]
+    pub authority: std::collections::BTreeMap<String, i64>,
     /// "global", or a list of [south, west, north, east] boxes
     pub coverage: Value,
     /// the countries the service covers (defs countries.toml codes): a place outside them is out

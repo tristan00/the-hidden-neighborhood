@@ -71,7 +71,7 @@ pub struct Measured {
     pub rise: f64,
     pub dir: f64,
     pub pitch: Option<f64>,
-    /// the top over the ground, when the planes give it
+    /// the top over the ground, when the planes or an even height band give it
     pub top: Option<f64>,
 }
 
@@ -116,6 +116,11 @@ pub fn read(l: &Lidar, poly: &geo::MultiPolygon, roof: &sample::Roof, d: &Def) -
     let complex = s == "complex";
     let shape = if complex { summary(d.summary.len() - 1) } else { s.clone() };
     let tan = pitch.to_radians().tan();
+    // a pitched roof whose heights spread evenly gives its eave and ridge from the band (BLD140)
+    let even = (s != "flat").then(|| aspect::band(&roof.pts, &d.aspect)).flatten();
+    if let Some((eave, ridge)) = even {
+        return Ok(Read { m: Measured { shape, complex, rise: ridge - eave, dir, pitch: Some(pitch), top: Some(ridge) }, by_planes: false, fit: f, faces: vec![], parapet: None, objects: vec![] });
+    }
     let rise = match s.as_str() {
         "flat" => 0.0,
         // a skillion rises across its whole width along the way it falls

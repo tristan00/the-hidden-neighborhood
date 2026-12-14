@@ -5,6 +5,10 @@
  "role": "facts",
  "adapter": "osm",
  "priority": 50,
+ "authority": {
+  "height": 0,
+  "levels": 0
+ },
  "coverage": "global",
  "sample": [
   40.049,
@@ -955,5 +959,8 @@
    "geom": "line",
    "attrs": {}
   }
+ ],
+ "notes": [
+  "authority: OSM building heights and levels are mostly estimated by mappers (OSM wiki Key:height and Key:building:levels: values are commonly estimated from the ground or counted, not surveyed), so a source that states measured heights (a national or city building dataset) is the better authority for them; for material, colour, shape and names OSM keeps its priority (EVL-088)"
  ]
 }

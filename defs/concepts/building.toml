@@ -133,3 +133,11 @@ commercial = { levels = { measure = "median", kind = "building", attr = "levels"
 industrial = { levels = 1.0, floor_height = 6.0, plinth = 0.0, wall_material = "metal", main = true }
 civic = { levels = 2.0, floor_height = 4.0, plinth = 0.5, wall_material = "unknown", main = true }
 other = { levels = 1.0, floor_height = 3.0, plinth = 0.0, wall_material = "unknown", main = true }
+
+# an untyped footprint at least half over mapped bridge outlines whose lidar heights span under
+# 0.5 m (10th-90th percentile; a deck's crossfall and camber, 2.5 % over a 10 m deck, is 0.25 m,
+# and a building's roof and walls span metres) is the deck (BLD141); heights read every 1 m
+[bridge]
+overlap = 0.5
+level_m = 0.5
+step = 1.0

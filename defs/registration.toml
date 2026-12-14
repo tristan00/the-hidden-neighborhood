@@ -6,6 +6,14 @@ min_gain = 0.02
 coarse_sample_m = 3.0
 refine_steps = 3
 
+# the lidar onto the orthophoto (SRC17): the edges of its heights (roof outlines, walls, kerbs of
+# trees) against the image's brightness edges
+[[pairs]]
+moving = "lidar"
+moving_expr = "height:edge"
+reference = "ortho"
+reference_expr = "luma:edge"
+
 [[pairs]]
 moving = "nir_ortho"
 # red: the one band every near-infrared image (NAIP 4-band, colour-infrared flights) shares with an
@@ -19,3 +27,25 @@ moving = "meta_canopy"
 moving_expr = "height"
 reference = "nir_ortho"
 reference_expr = "ndvi"
+
+# Vector sources, each as a whole (register_vector.rs). Footprints onto the lidar (BLD5, EVL-084):
+# the inside of a source's outlines against the heights over the ground; at least 20 footprints
+# (fewer cannot tell a shift from a few odd outlines: the remote's audit used 20). Parcel lines
+# off the footprints' insides (LOT19): a lot line runs between buildings, so the lines' cells are
+# correlated with the cells outside every footprint; lines count within 1 m (a lot line's mapped
+# width, the 1 m of the remote's search)
+[[vectors]]
+kind = "building"
+moving = "inside"
+reference = "lidar"
+reference_expr = "height"
+min_claims = 20
+edge_m = 1.0
+
+[[vectors]]
+kind = "parcel"
+moving = "edge"
+reference = "claims:building"
+reference_expr = "outside"
+min_claims = 20
+edge_m = 1.0

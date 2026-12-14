@@ -100,6 +100,14 @@ sectors = 8
 sector_share = 0.12
 half_hip = 0.3
 low_q = 0.05
+# the height band of an evenly pitched roof (BLD140): a plane roof's heights spread evenly from eave
+# to ridge, so its 10th and 90th percentiles stand a tenth of the rise in from each, and its median
+# in the middle; a median more than 0.1 of the band off the middle is not an even roof (a flat roof
+# with objects, a roof under crowns). Eaves at least 2.0 m (the lowest storey's head: IRC R305
+# ceiling height 7 ft = 2.13 m, less the roof's thickness)
+band_q = [0.1, 0.5, 0.9]
+even_tol = 0.1
+eave_floor = 2.0
 
 [objects]
 # HVAC units, chimneys and dormers stand 0.55-2.6 m above the roof (v13 lidar/roofs.rs gates)

@@ -86,6 +86,7 @@ pub struct Def {
     open_types: String,
     type_fact: Vec<TypeFact>,
     neighbours: Neighbours,
+    bridge: crate::building_bridge::BridgeDef,
 }
 
 /// the year in a start date ("1905", "1900-01-01Z", "~1890", "1890..1900": the first four-digit
@@ -306,7 +307,7 @@ pub fn run(w: &mut World) -> Result<()> {
     let mut out = vec![];
     let (mut below, mut zoned) = (0, std::collections::BTreeSet::new());
     for c in claims {
-        if not_standing(&d, &c) {
+        if not_standing(&d, &c) || crate::building_bridge::is_deck(w, &c, &d.bridge) {
             below += 1;
             continue;
         }

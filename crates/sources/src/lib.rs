@@ -51,6 +51,8 @@ pub struct Fetched {
     pub attribution: Vec<String>,
     /// claim kinds mapped completely by a source that answered, with those sources
     pub complete: BTreeMap<String, Vec<String>>,
+    /// per-attribute priorities by source (manifest `authority`), for fusion
+    pub authority: BTreeMap<String, BTreeMap<String, i64>>,
 }
 
 
@@ -164,7 +166,7 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
         ledger.source(&m.id, Status::Empty, 0, std::time::Duration::ZERO, format!("not fetched: {by:?} given here by other sources"));
     }
     run(&later);
-    let mut f = Fetched { facts: vec![], evidence: vec![], rasters: vec![], attribution: vec![], complete: BTreeMap::new() };
+    let mut f = Fetched { facts: vec![], evidence: vec![], rasters: vec![], attribution: vec![], complete: BTreeMap::new(), authority: BTreeMap::new() };
     let mut failed: Vec<String> = vec![];
     // each raster's source priority, in the order of f.rasters
     let mut prio: Vec<i64> = vec![];
@@ -172,6 +174,9 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
         Ok(Got::Claims(c, hit, note)) => {
             ledger.source(&m.id, if hit { Status::Cached } else { Status::Fetched }, c.len(), t, note);
             ledger.keys(&m.id, c.iter().flat_map(|x| x.attrs.keys()).collect::<std::collections::BTreeSet<_>>().len());
+            if !m.authority.is_empty() {
+                f.authority.insert(m.id.clone(), m.authority.clone());
+            }
             if !c.is_empty() {
                 for k in &m.complete {
                     f.complete.entry(k.clone()).or_default().push(m.id.clone());

@@ -67,18 +67,21 @@ pub fn assemble(place: Place, fetched: sources::Fetched, ledger: Ledger, concept
 
 /// As `assemble`, stopping after the concept `until` (held-out checks of what earlier concepts make
 /// need not run the rest).
-pub fn assemble_until(place: Place, fetched: sources::Fetched, mut ledger: Ledger, until: Option<&str>, concepts: &Concepts) -> Result<World> {
+pub fn assemble_until(place: Place, mut fetched: sources::Fetched, mut ledger: Ledger, until: Option<&str>, concepts: &Concepts) -> Result<World> {
+    // registration first: rasters onto their references, then each vector source as a whole onto
+    // the lidar or another kind, so fusion and every concept read registered data
     let t = Instant::now();
-    let facts = fuse::fuse(fetched.facts, &mut ledger);
+    crate::register::run(&mut fetched.rasters, place.half, &mut ledger)?;
+    crate::register_vector::run(&mut fetched.facts, &fetched.rasters, place.half, &mut ledger)?;
+    ledger.stage("registration", t);
+    let t = Instant::now();
+    let facts = fuse::fuse(fetched.facts, &fetched.authority, &mut ledger);
     ledger.stage("fusion", t);
     if facts.get("road").is_empty() {
         bail!("no source produced any road for this place; refusing to build a map without streets");
     }
     let mut w = World::new(place, facts, fetched.evidence, ledger);
     w.rasters = fetched.rasters;
-    let t = Instant::now();
-    crate::register::run(&mut w.rasters, w.half, &mut w.ledger)?;
-    w.ledger.stage("registration", t);
     w.map.meta.attribution = fetched.attribution;
     w.map.meta.known = fetched.complete;
     transit(&mut w)?;
@@ -109,6 +112,7 @@ pub fn assemble_until(place: Place, fetched: sources::Fetched, mut ledger: Ledge
             break;
         }
     }
+    crate::features::dump(&w)?;
     finish(&mut w);
     Ok(w)
 }

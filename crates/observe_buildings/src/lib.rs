@@ -10,6 +10,7 @@ pub mod business;
 pub mod walls;
 pub mod building_height;
 pub mod building_attach;
+pub mod building_bridge;
 pub mod building_units;
 pub mod touch;
 pub mod roof_lidar;

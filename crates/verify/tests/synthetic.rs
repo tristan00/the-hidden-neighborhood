@@ -47,7 +47,7 @@ fn synthetic_block_is_coherent_and_assumes_nothing() {
         let (cx, w) = ((x0 + x1) / 2.0, ((x1 - x0) * 0.5f64).min(12.0));
         facts.push(claim("building", &format!("b{n}"), rect(cx - w / 2.0, 18.0, cx + w / 2.0, 28.0), &[("building", json!("house")), ("height", json!(7.0))]));
     }
-    let fetched = sources::Fetched { facts: facts.clone(), evidence: vec![], rasters: vec![], attribution: vec![], complete: Default::default() };
+    let fetched = sources::Fetched { facts: facts.clone(), evidence: vec![], rasters: vec![], attribution: vec![], complete: Default::default(), authority: Default::default() };
     let place = Place { lat: 40.0, lon: -83.0, half: 100.0, label: "synthetic".into() };
     let w = assemble(place, fetched, Ledger::default(), &concepts::run).expect("the synthetic block builds");
     let m = &w.map;
@@ -72,7 +72,7 @@ fn synthetic_block_is_coherent_and_assumes_nothing() {
     facts.push(claim("tree", "t_road", Geom::Point(Coord { x: 40.0, y: 0.5 }), &[]));
     facts.push(claim("tree", "t_yard", Geom::Point(Coord { x: 45.0, y: 40.0 }), &[]));
     facts.push(claim("barrier", "f_cross", line(&[(70.0, 30.0), (70.0, -30.0)]), &[("type", json!("fence"))]));
-    let fetched = sources::Fetched { facts, evidence: vec![], rasters: vec![], attribution: vec![], complete: Default::default() };
+    let fetched = sources::Fetched { facts, evidence: vec![], rasters: vec![], attribution: vec![], complete: Default::default(), authority: Default::default() };
     let place = Place { lat: 40.0, lon: -83.0, half: 100.0, label: "synthetic".into() };
     let w = assemble(place, fetched, Ledger::default(), &concepts::run).expect("the block with conflicts builds");
     let m = &w.map;

@@ -22,19 +22,31 @@ struct Pair {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RegDef {
+pub(crate) struct RegDef {
     pairs: Vec<Pair>,
-    max_shift_m: f64,
-    step_m: f64,
+    /// vector sources registered onto a raster or another kind's claims (register_vector.rs)
+    pub(crate) vectors: Vec<crate::register_vector::VectorPair>,
+    pub(crate) max_shift_m: f64,
+    pub(crate) step_m: f64,
     /// a shift is applied only when it raises the correlation by at least this much
-    min_gain: f64,
+    pub(crate) min_gain: f64,
     /// the coarse search scores shifts on samples this far apart, then refines around the best
-    coarse_sample_m: f64,
+    pub(crate) coarse_sample_m: f64,
     /// refinement looks this many steps around the coarse best
-    refine_steps: i64,
+    pub(crate) refine_steps: i64,
 }
 
-fn read(r: &Raster, expr: &str, p: P) -> Option<f64> {
+/// an expression read from a raster at p: "ndvi", "luma", a band name, or any of those with
+/// ":edge", the size of its gradient over one pixel (edges: roof outlines in a height raster, kerbs
+/// and walls in an image) (SRC17)
+pub(crate) fn read(r: &Raster, expr: &str, p: P) -> Option<f64> {
+    if let Some(base) = expr.strip_suffix(":edge") {
+        let h = r.pixel_m();
+        let at = |dx: f64, dy: f64| read(r, base, P { x: p.x + dx, y: p.y + dy });
+        let gx = (at(h, 0.0)? - at(-h, 0.0)?) / (2.0 * h);
+        let gy = (at(0.0, h)? - at(0.0, -h)?) / (2.0 * h);
+        return Some((gx * gx + gy * gy).sqrt());
+    }
     let b = |n: &str| r.band(n).and_then(|i| r.at(i, p)).map(|v| v as f64);
     match expr {
         "ndvi" => {
@@ -46,7 +58,7 @@ fn read(r: &Raster, expr: &str, p: P) -> Option<f64> {
     }
 }
 
-fn corr(a: &[f64], b: &[f64]) -> f64 {
+pub(crate) fn corr(a: &[f64], b: &[f64]) -> f64 {
     let n = a.len() as f64;
     let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
     let (mut sab, mut saa, mut sbb) = (0.0, 0.0, 0.0);

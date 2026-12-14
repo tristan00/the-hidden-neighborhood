@@ -91,7 +91,12 @@ fn bbox(c: &Claim) -> (Coord, Coord) {
     }
 }
 
-pub fn fuse(claims: Vec<Claim>, ledger: &mut Ledger) -> ByKind {
+/// a claim's priority for one attribute: its source's authority for it, else the claim's priority
+fn rank(c: &Claim, attr: &str, authority: &BTreeMap<String, BTreeMap<String, i64>>) -> i64 {
+    authority.get(&c.source).and_then(|a| a.get(attr)).copied().unwrap_or(c.priority)
+}
+
+pub fn fuse(claims: Vec<Claim>, authority: &BTreeMap<String, BTreeMap<String, i64>>, ledger: &mut Ledger) -> ByKind {
     let d = defs::once(&D, "fusion");
     let mut by: BTreeMap<String, Vec<Claim>> = BTreeMap::new();
     for c in claims {
@@ -132,6 +137,11 @@ pub fn fuse(claims: Vec<Claim>, ledger: &mut Ledger) -> ByKind {
                     for (a, v) in c.attrs.iter().filter(|_| whole) {
                         match k.attrs.get(a) {
                             None => {
+                                k.attrs.insert(a.clone(), v.clone());
+                            }
+                            // the merged source is the better authority for this attribute (EVL-088)
+                            Some(o) if o != v && !v.is_null() && rank(&c, a, authority) > rank(k, a, authority) => {
+                                ledger.conflicts.push(format!("{kind} {} vs {}: {a} = {v} kept over {o} (authority)", c.key(), k.key()));
                                 k.attrs.insert(a.clone(), v.clone());
                             }
                             Some(o) if o != v && !o.is_null() && !v.is_null() => {

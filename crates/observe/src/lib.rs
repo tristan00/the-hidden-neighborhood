@@ -5,8 +5,10 @@
 pub mod build;
 pub mod cover;
 pub mod est;
+pub mod features;
 pub mod fuse;
 pub mod marks;
 pub mod register;
+pub mod register_vector;
 pub mod trace;
 pub mod world;
