@@ -13,6 +13,7 @@
 mod claims;
 mod imagery;
 mod lidar;
+mod since;
 
 use map::gx::{self, P};
 use map::schema::Prop;
@@ -48,6 +49,9 @@ struct Def {
     /// how each kind is drawn: surface, prop or building
     emit: BTreeMap<String, String>,
     detector: Vec<Detector>,
+    /// the year a kind first shows, read from a class layer (since.rs)
+    #[serde(default)]
+    since: Option<since::Since>,
 }
 
 /// one detection
@@ -167,6 +171,9 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("detections left out as inside a building footprint", in_bld);
     w.ledger.observe("detections left out as an object an earlier detector found", same);
     w.ledger.observe("detections two detectors agree on", agreed);
+    if let Some(s) = &d.since {
+        since::tag(w, s, &mut kept);
+    }
     write(w, &d, kept)
 }
 
@@ -194,6 +201,7 @@ fn write(w: &mut World, d: &Def, kept: Vec<Found>) -> Result<()> {
             source: f.source.clone(),
             inferred: !measured,
             filled_by: String::new(),
+            since: f.attrs.get("since").cloned().unwrap_or_default(),
         });
         match d.emit[&f.kind].as_str() {
             "surface" => w.surface(&f.kind, &f.outline, lot, false, &f.source),

@@ -78,6 +78,14 @@ raster = "detect_owl"
 expr = "class"
 classes = ["none", "pool", "trampoline", "shed", "deck", "solar_panel"]
 
+# the Sentinel-2 summer water index's pools (LOT110; sources/pools_sentinel2.json): the first year
+# each shows, per cell
+[[layer]]
+name = "s2pool"
+raster = "pools_sentinel2"
+expr = "class"
+classes = ["none", "2017", "2018", "2019", "2020", "2021", "2022", "2023", "2024", "2025"]
+
 # the ground and roof net trained by tools/setup.py (defs/models/ground.toml, sources/ground_model.json;
 # SRC139, STR031, LOT87): its class per cell, in the model's class order
 [[layer]]

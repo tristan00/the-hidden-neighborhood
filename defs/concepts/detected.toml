@@ -271,6 +271,22 @@ off_carriageway = true
 parking_facts = "parking"
 height = 0.3
 
+# National pool rasters (LOT110): the land-cover layer's pool class (IGN CoSIA Piscine, aerial_cover.toml
+# cover; defs/land_cover.toml order), before the open-vocabulary boxes, after mapped pools (which win
+# an overlap: the merge keeps the earlier). Sizes as the boxes' below.
+[[detector]]
+how = "class"
+kind = "pool"
+layer = "cover"
+class = "pool"
+classes = ["building", "paved", "paved_under_canopy", "unsealed", "bare", "pool", "water", "snow", "conifer", "broadleaf", "mixed_trees", "shrub", "grass", "developed_open", "crop", "ploughed", "vineyard", "greenhouse", "clearcut", "wetland", "shore", "other"]
+length = [3.0, 25.0]
+width = [2.0, 12.0]
+min_fill = 0.6
+off_carriageway = true
+parking_facts = "parking"
+height = 0.0
+
 # The open-vocabulary detector's boxes (SRC136; aerial_cover.toml owl): after the trained models and
 # the colour and lidar rows above, so a box adds only what they missed. Sizes as above: a pool 3-25 m
 # long, 2-12 m wide (a plunge pool to a 25 m lap pool); a trampoline's 2.4-4.9 m mat; a shed 1.8-6 m a
@@ -326,3 +342,10 @@ min_fill = 0.6
 off_carriageway = true
 parking_facts = "parking"
 height = 0.6
+
+# The year a pool first shows in the Sentinel-2 summer water index (LOT110; aerial_cover.toml s2pool)
+[since]
+layer = "s2pool"
+kind = "pool"
+none = "none"
+classes = ["none", "2017", "2018", "2019", "2020", "2021", "2022", "2023", "2024", "2025"]

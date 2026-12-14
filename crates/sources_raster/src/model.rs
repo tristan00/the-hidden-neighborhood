@@ -111,6 +111,9 @@ pub fn fetch(m: &Manifest, _proj: &Proj, _half: f64, rasters: &[Raster]) -> Resu
             .arg(inp.h.to_string())
             .arg(format!("{}", inp.pixel_m()))
             .arg(serde_json::to_string(&p.model)?)
+            // the input's Web Mercator bounds (minx, miny, maxx, maxy), for a model that reads its
+            // own imagery over the same grid
+            .arg(serde_json::to_string(&inp.merc)?)
             .env("HF_HOME", net::cache_root().join("hub"))
             .output()
             .with_context(|| format!("running {}", script.display()))?;

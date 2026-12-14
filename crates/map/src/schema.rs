@@ -447,6 +447,9 @@ pub struct YardObject {
     pub inferred: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub filled_by: String,
+    /// the year it first shows in the satellite record (a pool's water index), when one shows it
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub since: String,
 }
 
 /// a body of low woody vegetation (bushes, shrub beds), its median height over the ground
