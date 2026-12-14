@@ -8,7 +8,9 @@
 //! 2. an imagery or photo model's per-building claim (`model_kind`), only where the model, checked
 //!    against this place's stated walls, beats always answering the class's commonest material;
 //! 3. its attached group (footprints sharing a wall): the material most of the group's stated walls
-//!    have, when more than half of them agree (a terrace is built of one material);
+//!    have, when more than half of them agree (a terrace is built of one material); where enough
+//!    stated walls allow the check (each against the rest of its group), only if that beats the
+//!    class's commonest material (a whole attached city block is not one terrace);
 //! 4. its neighbours of the same class within `radius`: the material more than half of at least
 //!    `min_votes` of them state, only where that vote, checked leaving each stated wall out in turn,
 //!    beats the class's commonest material;
@@ -205,6 +207,24 @@ pub fn run(w: &mut World) -> Result<()> {
             *group_votes.entry(group[i]).or_default().entry(m.clone()).or_default() += 1;
         }
     }
+    // the group's walls checked the same way: each stated wall against the rest of its group's
+    let (mut g_checked, mut g_ok, mut g_base) = (0usize, 0usize, 0usize);
+    for i in (0..n).filter(|&i| stated[i].is_some()) {
+        let mut v = group_votes.get(&group[i]).cloned().unwrap_or_default();
+        if let Some(c) = stated[i].as_ref().and_then(|m| v.get_mut(m)) {
+            *c -= 1;
+        }
+        if let Some(p) = majority(&v, &excl[i], 1) {
+            g_checked += 1;
+            g_ok += (Some(&p) == stated[i].as_ref()) as usize;
+            g_base += (base_without(i).as_ref() == stated[i].as_ref()) as usize;
+        }
+    }
+    let use_group = g_checked >= d.min_check && g_ok > g_base;
+    if g_checked > 0 {
+        w.ledger.param("walls.attached_group.accuracy", serde_json::json!(g_ok as f64 / g_checked as f64), true, g_checked);
+        w.ledger.param("walls.attached_group.class_mode_accuracy", serde_json::json!(g_base as f64 / g_checked as f64), true, g_checked);
+    }
     let facades: Vec<Claim> = w.facts.get(&d.facade_kind).to_vec();
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut ruled_out = 0;
@@ -235,7 +255,7 @@ pub fn run(w: &mut World) -> Result<()> {
                 *counts.entry("wall colours from street photos").or_default() += 1;
             }
         }
-        let group_m = group_votes.get(&group[i]).and_then(|v| majority(v, ex, 1));
+        let group_m = group_votes.get(&group[i]).filter(|_| use_group || g_checked < d.min_check).and_then(|v| majority(v, ex, 1));
         let (m, why) = if let Some(m) = majority(&pv, ex, 1) {
             (m, "street photos")
         } else if let Some(m) = model_of[i].clone().filter(|m| use_model && ok(m)) {

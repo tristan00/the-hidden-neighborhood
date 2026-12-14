@@ -301,7 +301,11 @@
     "roof_angle": "roof:angle",
     "use": "building:use",
     "units": "building:flats",
-    "levels_underground": "building:levels:underground"
+    "levels_underground": "building:levels:underground",
+    "architecture": "building:architecture",
+    "historic": "historic",
+    "disused": "disused|abandoned",
+    "ruins": "ruins"
    }
   },
   {
