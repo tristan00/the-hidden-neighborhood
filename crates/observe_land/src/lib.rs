@@ -19,6 +19,7 @@ pub fn run(name: &str, w: &mut World) -> Option<Result<()>> {
         "backdrop" => terrain::backdrop::run(w),
         "canopy" => plants::canopy::run(w),
         "tree" => plants::tree::run(w),
+        "tree_photos" => plants::photo_kind::run(w),
         "season" => plants::season::run(w),
         "woods" => plants::woods::run(w),
         "shrub" => plants::shrub::run(w),

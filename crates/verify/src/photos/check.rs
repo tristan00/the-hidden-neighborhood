@@ -192,7 +192,15 @@ pub(super) fn run_service(map_dir: &Path, d: &Def, svc: &Service, map: &Map) -> 
         "commons" => super::commons::list(svc, map, &cache)?,
         k => bail!("{}: kind must be kartaview, panoramax or commons, not {k}", svc.id),
     };
-    let ch = choose(d, svc, map, &drives);
+    // decision D4: no photo from a day the builder read street photos on (the ledger's
+    // barrier_photos days; sources/street_photos.json keeps the builder's out of this square)
+    let builder_days: std::collections::BTreeSet<String> = std::fs::read(map_dir.join("ledger.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|l| l["output"]["barrier_photos"]["days"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())).unwrap_or_default();
+    let day = |p: &Photo| p.time.chars().take_while(|c| *c != 'T').collect::<String>();
+    let before: usize = drives.values().map(Vec::len).sum();
+    let drives: BTreeMap<String, Vec<Photo>> = drives.into_iter().map(|(k, v)| (k, v.into_iter().filter(|p| !builder_days.contains(&day(p))).collect::<Vec<_>>())).filter(|(_, v)| !v.is_empty()).collect();
+    let on_builder_days = before - drives.values().map(Vec::len).sum::<usize>();
+    let mut ch = choose(d, svc, map, &drives);
+    ch.funnel.insert("dropped_on_builder_photo_days".into(), json!(on_builder_days));
     let out = map_dir.join("photos").join(&svc.id);
     std::fs::create_dir_all(&out)?;
     // nothing to compare: the report says why, so the place's report can tell it from a dropped check

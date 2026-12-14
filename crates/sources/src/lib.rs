@@ -26,6 +26,7 @@ pub mod ogr;
 pub mod osm;
 pub mod pmtiles;
 pub mod probe;
+pub mod street_photos;
 pub mod protobuf;
 
 pub use probe::{probe, probe_all};
@@ -92,6 +93,7 @@ pub(crate) fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]
         "climatology" => climate::fetch(m, proj, half),
         "gbif_species" => gbif_species::fetch(m, proj, half),
         "json_records" => json_records::fetch(m, proj, half),
+        "street_photos" => street_photos::fetch(m, proj, half),
         "gtfs" => gtfs::fetch(m, proj, half),
         "area_table" => area_table::fetch(m, proj, half),
         "dist_table" => dist_table::fetch(m, proj, half),

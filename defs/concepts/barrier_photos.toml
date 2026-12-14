@@ -1,0 +1,17 @@
+# Garden barriers from the builder's street photos (crates/observe_lots/src/barrier/photos.rs, LOT81;
+# sources/street_photos.json). The street model's Wall, Fence and Vegetation columns (the reader's
+# wall, fence, hedge); a fence says no form. A form takes untold barriers when it holds 60 % of the
+# barrier columns: judgment, a split says nothing (as roof.toml learn_share).
+kind = "street_photo"
+open = "open"
+share = 0.6
+unknown = "unknown"
+wall_forms = ["wall", "jersey"]
+wall_colour = "wall_colour"
+fence_colour = "fence_colour"
+source = "street_photos"
+
+[classes]
+wall = "wall"
+fence = ""
+hedge = "hedge"

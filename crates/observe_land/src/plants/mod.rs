@@ -5,6 +5,7 @@ pub mod canopy;
 pub mod crowns;
 pub mod forms;
 pub mod habit;
+pub mod photo_kind;
 pub mod season;
 pub mod shrub;
 pub mod tree;

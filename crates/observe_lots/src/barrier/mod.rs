@@ -28,6 +28,7 @@ mod area;
 mod detect;
 mod hough;
 mod own;
+pub mod photos;
 mod steps;
 mod strips;
 mod tiers;
