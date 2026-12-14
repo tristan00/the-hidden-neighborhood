@@ -1,3 +1,6 @@
-# bridges carry an outline only (no deck height): drawn as a deck on the ground layers
-# (crates/render_ground/src/bridges.rs)
-colour = [160, 160, 155]
+# Bridges (crates/render_ground/src/ground/bridge.rs). The map carries a bridge's outline only, no
+# deck height: the deck is drawn on the ground in a neutral grey with a dark outline 0.3 m wide,
+# showing where the bridge is and that its height is not stated.
+unstated = [128, 128, 128]
+edge = 0.3
+edge_colour = [70, 70, 70]

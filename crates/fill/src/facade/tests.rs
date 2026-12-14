@@ -300,7 +300,7 @@ fn a_large_store_entrance_has_a_vestibule() {
     let m = fill(vec![store]);
     let v: Vec<&Element> = m.buildings[0].elements.iter().filter(|e| e.kind == "vestibule").collect();
     assert_eq!(v.len(), 1);
-    assert!(v[0].p[1] < 0.0 && v[0].dir == [0.0, -1.0], "standing out from the front");
+    assert!(v[0].p[1].abs() < 1e-9 && v[0].dir == [0.0, -1.0], "at the front wall, facing out");
 }
 
 #[test]

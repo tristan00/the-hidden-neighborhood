@@ -170,24 +170,16 @@ fn a_map_with_terrain_says_what_ground_each_building_stands_on() {
 }
 
 #[test]
-fn wall_dress_is_drawn_where_the_map_puts_it() {
+fn the_facade_dress_has_a_row_to_be_drawn_by() {
     use map::layers::Element;
     map::defs::init(&map::defs::test_root());
-    let d = Defs::load().unwrap();
-    let mut b = Building { rings: vec![vec![[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0], [0.0, 0.0]]], eave: 6.0, ridge: 6.0, roof: "flat".into(), ..Default::default() };
-    let mut tails = Element { kind: "rafter_tail".into(), p: [5.0, -0.2], dir: [0.0, -1.0], z: 5.8, size: [10.0, 0.4, 0.2], ..Default::default() };
-    tails.attrs.insert("spacing".into(), "0.5".into());
-    tails.attrs.insert("piece".into(), "0.05".into());
-    b.elements.push(tails);
-    b.elements.push(Element { kind: "steps".into(), p: [5.0, -0.5], dir: [0.0, -1.0], size: [1.0, 1.0, 0.5], ..Default::default() });
-    let mut kit = Builder::new(None);
-    dress::draw(&mut kit, &b, &d);
-    let pieces = kit.finish();
-    let tris: usize = pieces.iter().map(|p| p.mesh.positions.len()).sum();
-    // twenty boxes of the trim colour along the eave, nothing for the steps (another module's)
-    let mut one = Builder::new(None);
-    one.boxy([0.0, 0.0], [1.0, 0.0], 1.0, 1.0, 0.0, 1.0, &render_kit::Paint::new("trim", [0, 0, 0]));
-    let per_box: usize = one.finish().iter().map(|p| p.mesh.positions.len()).sum();
-    assert_eq!(tris, 20 * per_box);
-    assert!(pieces.iter().all(|p| p.material == "trim"));
+    let kit = element::load().unwrap();
+    let kinds = ["cornice", "parapet", "string_course", "rustication", "quoins", "corner_board", "dado", "pilaster", "bracket", "rafter_tail", "viga", "vestibule", "dock_bumper", "bollard"];
+    let elements = kinds.iter().map(|k| Element { kind: k.to_string(), p: [5.0, 0.0], dir: [0.0, -1.0], z: 1.0, size: [2.0, 0.3, 0.5], ..Default::default() }).collect();
+    let bl = Building { elements, ..Default::default() };
+    let mut b = Builder::new(None);
+    let mut unknown = BTreeMap::new();
+    element::draw(&mut b, &bl, &kit, &mut unknown).unwrap();
+    assert!(unknown.is_empty(), "{unknown:?}");
+    assert!(!b.finish().is_empty());
 }

@@ -90,7 +90,7 @@ pub fn at_door(spec: &Spec, b: &Building, p: Pt, out: Pt, o: &Opening, ground_ar
     let v = &spec.vestibule;
     if v.classes.contains(&b.class) && ground_area >= v.area && o.kind == "door" {
         let width = o.width + 2.0 * spec.pier;
-        els.push(element("vestibule", add(p, mul(out, v.depth / 2.0)), out, o.sill, [width, v.depth, o.height + spec.storey.head_room]));
+        els.push(element("vestibule", p, out, o.sill, [width, v.depth, o.height + spec.storey.head_room]));
     }
     let ind = &spec.industrial;
     if kind == ind.door.kind {
@@ -98,10 +98,12 @@ pub fn at_door(spec: &Spec, b: &Building, p: Pt, out: Pt, o: &Opening, ground_ar
         for side in [-1.0, 1.0] {
             let [w, d, h] = ind.bumper;
             let edge = add(p, mul(across, side * (o.width / 2.0 + w / 2.0)));
-            els.push(element("dock_bumper", add(edge, mul(out, d / 2.0)), out, o.sill - h, [w, d, h]));
+            els.push(element("dock_bumper", edge, out, o.sill - h, [w, d, h]));
             let [dia, high] = ind.bollard;
             let post = add(p, mul(across, side * (o.width / 2.0 + w + dia)));
-            els.push(element("bollard", add(post, mul(out, dia)), out, 0.0, [dia, dia, high]));
+            let mut b = element("bollard", add(post, mul(out, dia)), out, 0.0, [dia, dia, high]);
+            b.colour = ind.bollard_colour.to_vec();
+            els.push(b);
         }
     }
     els

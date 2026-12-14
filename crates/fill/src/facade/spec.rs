@@ -201,6 +201,7 @@ pub struct Industrial {
     pub dock_area: f64,
     pub dock_spacing: f64,
     pub bollard: [f64; 2],
+    pub bollard_colour: Rgb,
     pub bumper: [f64; 3],
 }
 

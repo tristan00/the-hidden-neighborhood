@@ -1,0 +1,50 @@
+# Unpainted layout (crates/fill/src/street.rs).
+
+# Fewer fully seen streets of a class than 10 and its share of painted streets is not measured.
+min_streets = 10
+# Kerbside parking shares are measured per class and carriageway width, in bins one 3.0 m lane
+# wide (AASHTO Green Book 2018, 3.0-3.6 m lanes): a parking lane takes about a lane.
+parking_bins = [3.0, 6.0, 9.0, 12.0, 15.0]
+min_parking = 10
+# A lowered kerb within 3 m of a corner is its ramp: a ramp starts within the corner radius.
+ramp_reach = 3.0
+min_corners = 10
+# Ramps at every walked corner when not measured: newly built or altered streets need curb ramps
+# at intersections (28 CFR 35.151(i), ADA Title II).
+ramp_share = [{ value = 1.0, source = "28 CFR 35.151(i): curb ramps at intersections", coverage = ["USA"] }]
+# Ramp length along the kerb when not measured: a 36 in = 0.915 m ramp (2010 ADA Standards 405.5)
+# with two flares no steeper than 10 % (406.3) down a 6 in = 0.15 m kerb (AASHTO Green Book 2018,
+# 4.7: vertical kerbs 6 in high), 1.5 m each: 3.92 m.
+ramp_length = [{ value = 3.92, source = "2010 ADA Standards 405.5 and 406.3 on a 6 in kerb: 0.915 m ramp and two 1.5 m flares", coverage = ["USA"] }]
+# Parking bays (mapped bay surfaces) get stall lines where no paint was read.
+bay_kinds = ["parking_bay"]
+stall_width = [
+  { value = 2.74, source = "ULI/NPA Dimensions of Parking (5th ed.): 9 ft stalls", coverage = ["USA", "CAN"] },
+  { value = 2.30, source = "NF P91-100 (1994): 2.30 m stalls", coverage = ["FRA"] },
+]
+stall_line_width = [
+  { value = 0.10, source = "MUTCD 2009 3A.05: normal line 4 to 6 in", coverage = ["USA"] },
+]
+
+# Samples along a street (m): the 1 m cell of the marking detector's orthophoto reading is finer;
+# 2 m keeps runs of paint under a crown (crowns are metres across) without a sample per pixel.
+sample = 2.0
+# The marking concept logs these when it could not read paint: then no paint was seen anywhere.
+paint_unseen_if_gap = ["road markings"]
+# Lines that run along a street: "centre" on the street's line; "edge" in from each carriageway
+# edge by the median set-in of the observed lines of the kind.
+[lines]
+centre = "centre"
+edge = "edge"
+
+# Road barriers by class where nothing could see them: only where the lidar barrier detector did not
+# run (where it ran and found none, there is none).
+[[barrier]]
+classes = ["motorway"]
+kind = "guard_rail"
+form = "guard_rail"
+material = "metal"
+height = [{ value = 0.79, source = "FHWA (2010) / AASHTO MASH: 31 in top-of-rail height of the Midwest Guardrail System", coverage = ["USA"] }]
+# 2 ft = 0.6 m out from the travelled way: the lateral clearance MUTCD 2009 2A.19 gives roadside posts.
+offset = 0.6
+only_if_gap = ["fences from lidar"]

@@ -467,6 +467,8 @@ door = { width = 2.74, height = 3.05, kind = "loading" }
 dock_area = 929.0
 dock_spacing = 3.66
 bollard = [0.168, 1.2]
+# guard posts in safety yellow (ANSI Z535.1 / OSHA 29 CFR 1910.144: yellow marks striking hazards)
+bollard_colour = [240, 190, 0]
 # laminated dock bumpers either side of each dock door, their top at the dock: 4.5 in out, 10 in
 # wide, 20 in high (0.114 x 0.254 x 0.508 m; Rite-Hite laminated bumpers, the common size)
 bumper = [0.254, 0.114, 0.508]
