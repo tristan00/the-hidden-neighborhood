@@ -5,8 +5,11 @@
 //! main limbs out to the envelope, conifer whorls where the habit has them, and foliage as tufts
 //! of leaf cards spread over the crown envelope (its outline, lumped), inner tufts shaded; a palm
 //! habit a trunk to the top and a rosette of fronds; a rosette habit (agave) leaves from the
-//! ground; a column habit (saguaro) a stem with arms. Leaf-off: a deciduous tree keeps the share
-//! of its cards the season gives, and shows its twigs. Each stands on the ground at its trunk.
+//! ground; a column habit (saguaro) a stem with arms. The season (the render date's, `Season`):
+//! a deciduous tree keeps the share of its cards it gives and shows its twigs; in autumn the share
+//! it gives of a deciduous tree's tufts takes its genus's autumn colour, in spring that of a
+//! flowering genus's tufts its blossom colour, patchily across the crown. Each stands on the
+//! ground at its trunk.
 
 mod crown;
 mod rosette;
@@ -88,8 +91,12 @@ pub struct Def {
     /// the divergence angle between successive tufts (radians) and the R2 sequence's steps
     pub golden_angle: f64,
     pub r2: [f64; 2],
-    /// leaf colour by the map's leaf type; `unstated` where it states none
+    /// leaf colour by genus, else by the map's leaf type; `unstated` where it states neither
     pub leaf: BTreeMap<String, Rgb>,
+    /// autumn colour by genus (a deciduous genus not listed browns: `default`)
+    pub autumn: BTreeMap<String, Rgb>,
+    /// blossom colour of flowering genera
+    pub blossom: BTreeMap<String, Rgb>,
     /// bark colour by genus; `default` for the rest
     pub bark: BTreeMap<String, Rgb>,
     /// genus -> habit, where a genus has a habit of its own
@@ -102,7 +109,7 @@ pub struct Def {
 impl Def {
     pub fn load() -> Result<Def> {
         let d: Def = map::defs::load("render/trees")?;
-        ensure!(d.habit.contains_key(&d.unstated) && d.leaf.contains_key(UNSTATED) && d.bark.contains_key("default"), "defs/render/trees.toml: needs [habit.{}], leaf.{UNSTATED} and bark.default", d.unstated);
+        ensure!(d.habit.contains_key(&d.unstated) && d.leaf.contains_key(UNSTATED) && d.bark.contains_key("default") && d.autumn.contains_key("default"), "defs/render/trees.toml: needs [habit.{}], leaf.{UNSTATED}, bark.default and autumn.default", d.unstated);
         for (name, h) in &d.habit {
             ensure!(["crown", "palm", "rosette", "column"].contains(&h.kind.as_str()), "defs/render/trees.toml: [habit.{name}] kind {}", h.kind);
             ensure!(h.kind != "crown" || (h.outline.len() >= 2 && h.outline.windows(2).all(|w| w[1][0] > w[0][0])), "defs/render/trees.toml: [habit.{name}] outline needs points of rising t");
@@ -122,16 +129,50 @@ impl Def {
 
 const UNSTATED: &str = "unstated";
 
-/// how much of a tree's leaves it carries: 1 in leaf; a deciduous tree keeps `leaf` of them
-pub fn leaf_share(t: &Tree, leaf: f64) -> f64 {
-    if t.leaf_cycle == "deciduous" {
-        leaf.clamp(0.0, 1.0)
-    } else {
-        1.0
+/// the season the trees are drawn in (shares 0..1 of a tree's tufts): leaves a deciduous tree
+/// carries, of those turned to its autumn colour, of a flowering tree's in blossom
+#[derive(Clone, Copy, Debug)]
+pub struct Season {
+    pub leaf: f64,
+    pub turn: f64,
+    pub bloom: f64,
+}
+
+impl Season {
+    /// full summer leaf, nothing turned or in flower
+    pub const SUMMER: Season = Season { leaf: 1.0, turn: 0.0, bloom: 0.0 };
+}
+
+/// a tree's foliage in the season: its leaf share and the colour of a tuft by its place q (0..1)
+pub struct Foliage {
+    pub share: f64,
+    pub leaf: Rgb,
+    /// tufts with q under the share take this colour
+    pub turned: Option<(f64, Rgb)>,
+}
+
+impl Foliage {
+    pub fn of(t: &Tree, d: &Def, s: Season) -> Foliage {
+        let leaf = *d.leaf.get(&t.genus).or(d.leaf.get(&t.leaf)).unwrap_or(&d.leaf[UNSTATED]);
+        let deciduous = t.leaf_cycle == "deciduous";
+        let turned = if let (true, Some(c)) = (s.bloom > 0.0, d.blossom.get(&t.genus)) {
+            Some((s.bloom.clamp(0.0, 1.0), *c))
+        } else if deciduous && s.turn > 0.0 {
+            Some((s.turn.clamp(0.0, 1.0), *d.autumn.get(&t.genus).unwrap_or(&d.autumn["default"])))
+        } else {
+            None
+        };
+        Foliage { share: if deciduous { s.leaf.clamp(0.0, 1.0) } else { 1.0 }, leaf, turned }
+    }
+    pub fn colour(&self, q: f64) -> Rgb {
+        match self.turned {
+            Some((share, c)) if q < share => c,
+            _ => self.leaf,
+        }
     }
 }
 
-pub fn draw(b: &mut Builder, map: &Map, leaf: f64) -> Result<()> {
+pub fn draw(b: &mut Builder, map: &Map, season: Season) -> Result<()> {
     let d = Def::load()?;
     for t in &map.trees {
         if t.height <= 0.0 {
@@ -140,13 +181,14 @@ pub fn draw(b: &mut Builder, map: &Map, leaf: f64) -> Result<()> {
         b.stand(b.ground().map(|g| g.at(t.p)));
         let h = d.habit(t);
         let bark = Paint::new("bark", *d.bark.get(&t.genus).unwrap_or(&d.bark["default"]));
-        let leaves = *d.leaf.get(&t.leaf).unwrap_or(&d.leaf[UNSTATED]);
+        let f = Foliage::of(t, &d, season);
+        let leaves = f.leaf;
         let r = if t.trunk > 0.0 { t.trunk / 2.0 } else { d.trunk_unstated };
         match h.kind.as_str() {
             "palm" => rosette::palm(b, t, h, &d, r, &bark, leaves),
             "rosette" => rosette::agave(b, t, h, &d, leaves),
             "column" => rosette::column(b, t, h, &d, r, leaves),
-            _ => crown::tree(b, t, h, &d, r, &bark, leaves, leaf_share(t, leaf)),
+            _ => crown::tree(b, t, h, &d, r, &bark, &f),
         }
     }
     b.stand(None);

@@ -3,9 +3,9 @@
 //! (Roberts 2018) in depth and turn, so a crown is the same every time it is drawn; each tree's
 //! position turns its pattern so neighbours differ.
 
-use super::{Def, Habit};
+use super::{Def, Foliage, Habit};
 use map::schema::Tree;
-use render_kit::{scale, Builder, Paint, Pt, Rgb, P3};
+use render_kit::{scale, Builder, Paint, Pt, P3};
 use std::f64::consts::{PI, TAU};
 
 /// the envelope's radius as a share of half the crown at height share t
@@ -38,8 +38,8 @@ pub fn trunk(b: &mut Builder, p: Pt, r: f64, top: f64, d: &Def, bark: &Paint) {
     b.revolve(p, foot, 0.0, top, &[[0.0, 1.0], [d.flare[1], 1.0 / (1.0 + d.flare[0])], [1.0, d.taper / (1.0 + d.flare[0])]], d.trunk_sides, bark);
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint, leaves: Rgb, leaf: f64) {
+pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint, f: &Foliage) {
+    let (leaves, leaf) = (f.leaf, f.share);
     let (top, cr) = (t.height, t.crown / 2.0);
     let base = t.crown_base.clamp(0.0, top);
     let ch = top - base;
@@ -94,7 +94,9 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
             b.tube(from, c, d.twig, d.limb_sides, bark);
         }
         if q2 < leaf {
-            cards(b, c, h, a + q2 * TAU, &Paint::new("foliage", scale(leaves, h.shade + (1.0 - h.shade) * depth)));
+            // the colour patchy across the crown: by the tuft's turn in the R2 sequence
+            let colour = f.colour(frac(i as f64 * d.r2[1] + d.r2[0]));
+            cards(b, c, h, a + q2 * TAU, &Paint::new("foliage", scale(colour, h.shade + (1.0 - h.shade) * depth)));
         }
     }
 }

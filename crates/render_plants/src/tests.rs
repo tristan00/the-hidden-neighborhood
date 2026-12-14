@@ -10,7 +10,7 @@ fn tree(form: &str, leaf: &str, genus: &str) -> Tree {
 
 fn draw(trees: Vec<Tree>, shrubs: Vec<Shrub>, ground: Option<&Grid>, leaf: f64) -> std::collections::BTreeMap<String, render_kit::Mesh> {
     map::defs::init(&map::defs::test_root());
-    pieces_in_leaf(&Map { trees, shrubs, ..Default::default() }, ground, leaf).unwrap().into_iter().map(|p| (p.material, p.mesh)).collect()
+    pieces_in_season(&Map { trees, shrubs, ..Default::default() }, ground, Season { leaf, ..Season::SUMMER }).unwrap().into_iter().map(|p| (p.material, p.mesh)).collect()
 }
 
 #[test]
@@ -64,4 +64,18 @@ fn shrubs_and_hedges_stand_on_the_ground() {
     let p = pieces(&Map { barriers: vec![hedge], ..Default::default() }, None).unwrap();
     let (lo, hi) = p[0].mesh.bounds().unwrap();
     assert!(hi[1] - lo[1] >= 0.8 - 1e-4 && lo[0] < 0.0 && hi[0] > 10.0, "as thick as measured, past its ends");
+}
+
+#[test]
+fn autumn_and_blossom_by_genus() {
+    map::defs::init(&map::defs::test_root());
+    let colours = |genus: &str, s: Season| -> std::collections::BTreeSet<[u8; 3]> {
+        let m = Map { trees: vec![tree("round", "broadleaved", genus)], ..Default::default() };
+        pieces_in_season(&m, None, s).unwrap().into_iter().filter(|p| p.material == "foliage").flat_map(|p| p.mesh.colours).collect()
+    };
+    let summer = colours("Acer", Season::SUMMER);
+    let autumn = colours("Acer", Season { turn: 0.5, ..Season::SUMMER });
+    assert!(autumn.len() > summer.len(), "half the tufts turned");
+    let spring = colours("Prunus", Season { bloom: 1.0, ..Season::SUMMER });
+    assert!(spring.is_disjoint(&colours("Prunus", Season::SUMMER)) || spring.len() > 1);
 }

@@ -25,13 +25,43 @@ r2 = [0.7548776662466927, 0.5698402909980532]
 # with no tufts, which shows the form is unknown
 unstated = "unstated"
 
-# leaf colour by the map's leaf type: green foliage, lit (leaf reflectance peaks near 550 nm at
-# 10-15 % and falls to 5 % in the blue and red, USGS Spectral Library v7, Kokaly et al. 2017; needle
-# foliage reflects less across the visible); unstated a neutral grey-green
+# leaf colour by genus where it differs from its leaf type's, else by the map's leaf type: green
+# foliage, lit (leaf reflectance peaks near 550 nm at 10-15 % and falls to 5 % in the blue and red,
+# USGS Spectral Library v7, Kokaly et al. 2017; needle foliage reflects less across the visible);
+# unstated a neutral grey-green. Olives and holm oaks grey-green above with silvery undersides,
+# cypresses and yews dark (RHS plant profiles, foliage colour)
 [leaf]
 broadleaved = [62, 105, 42]
 needleleaved = [40, 78, 42]
 unstated = [120, 125, 115]
+Olea = [105, 120, 90]
+Quercus = [62, 100, 45]
+Cupressus = [35, 65, 40]
+Taxus = [30, 55, 35]
+
+# autumn colour by genus (USDA Forest Service, Silvics of North America; RHS "autumn colour"):
+# maples and sweetgums red to orange, birches, ginkgos, lindens and poplars yellow, oaks and beeches
+# russet; any other deciduous genus browns
+[autumn]
+default = [140, 105, 55]
+Acer = [190, 70, 35]
+Liquidambar = [170, 45, 40]
+Betula = [210, 175, 50]
+Ginkgo = [225, 190, 40]
+Tilia = [200, 170, 60]
+Populus = [205, 180, 55]
+Quercus = [150, 85, 40]
+Fagus = [170, 100, 45]
+Platanus = [165, 120, 60]
+
+# blossom colour of genera flowering before or with their leaves (RHS plant profiles): cherries and
+# plums pink to white, apples and pears white, magnolias pale pink, redbuds magenta
+[blossom]
+Prunus = [240, 190, 205]
+Malus = [245, 235, 235]
+Pyrus = [245, 245, 240]
+Magnolia = [235, 200, 210]
+Cercis = [205, 90, 160]
 
 # bark colour by genus (USDA Forest Service, Silvics of North America, the genus descriptions):
 # plane trees mottled cream and olive, birches white, pines red-brown plates, maples and beeches grey
