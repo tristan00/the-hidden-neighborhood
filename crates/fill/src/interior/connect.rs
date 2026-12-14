@@ -1,0 +1,307 @@
+//! fill/interior/connect: the ways through each interior. Stairs and hatches first (stairs.rs);
+//! then on every level the inner doors, a spanning tree grown from the room the front door opens
+//! into (on other levels, the rooms the stairs reach), each step the cheapest door on offer: the
+//! rarer a door between two kinds of room is in the floor-plan corpus, the dearer. Dead-end kinds
+//! (bathrooms) pass no way on while another exists; a dwelling is entered from the shared rooms
+//! once. Pairs the corpus often leaves open (kitchen and living room) are joined by an opening in
+//! the corpus's share of buildings. Last, the hollows: cavities in the outer walls where their
+//! material has one, and a pipe chase from the lowest bathroom to the top level.
+//! Values: defs/fill/interior/connect.toml.
+
+use super::{stairs, FloorPlans};
+use crate::Ctx;
+use anyhow::Result;
+use geo::{Contains, Distance, Euclidean, InteriorPoint, MultiPolygon, Point};
+use map::gx::{self, P};
+use map::layers::{Cavity, InnerDoor, Interior, Level, Stair};
+use map::schema::{Building, Pt};
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const NAME: &str = "interior/connect";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DoorDef {
+    pub sample: f64,
+    pub height: f64,
+    pub gap: f64,
+    pub side: f64,
+    pub open_pairs: Vec<[String; 2]>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CavityDef {
+    pub wall: BTreeMap<String, f64>,
+    pub chase: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Def {
+    pub dead_end_share: f64,
+    pub link_like: BTreeMap<String, String>,
+    pub door: DoorDef,
+    pub stair: stairs::Def,
+    pub cavity: CavityDef,
+}
+
+impl Def {
+    pub fn load() -> Result<Def> {
+        map::defs::load("fill/interior/connect")
+    }
+}
+
+/// where two rooms face each other across a wall: the wall, and the stretch of it (from, to, m)
+#[derive(Clone, Debug)]
+struct Span {
+    a: usize,
+    b: usize,
+    p: P,
+    t: P,
+    n: P,
+    from: f64,
+    to: f64,
+}
+
+impl Span {
+    fn len(&self) -> f64 {
+        self.to - self.from
+    }
+}
+
+/// counts for the ledger
+#[derive(Default)]
+struct Tally {
+    doors: usize,
+    openings: usize,
+    unreached: usize,
+    stair_gaps: usize,
+    stairs: usize,
+    cavities: usize,
+    through: usize,
+}
+
+pub fn run(c: &mut Ctx) -> Result<()> {
+    let d = Def::load()?;
+    let fp = FloorPlans::load()?;
+    let hall = super::programme::Def::load()?.corridor_kind;
+    let mut t = Tally::default();
+    let mut its = std::mem::take(&mut c.map.interiors);
+    for it in &mut its {
+        let b = &c.map.buildings[it.building];
+        t.stair_gaps += stairs::place(it, &d.stair, &hall, d.door.sample, fp.door.inner_p50, NAME);
+        t.stairs += it.levels.iter().map(|l| l.stairs.len()).sum::<usize>();
+        let first = it.levels.iter().position(|l| l.kind == "storey");
+        let all: Vec<(usize, Stair)> = it.levels.iter().enumerate().flat_map(|(k, l)| l.stairs.iter().map(move |s| (k, s.clone()))).collect();
+        for li in 0..it.levels.len() {
+            let roots = roots(it, li, first, b);
+            let lvl = &mut it.levels[li];
+            let (doors, unreached, through) = doors(lvl, li, &roots, &stair_ground(&all, li), b, &d, &fp);
+            t.through += through;
+            t.openings += doors.iter().filter(|x| x.kind == "opening").count();
+            t.doors += doors.len();
+            t.unreached += unreached;
+            lvl.doors = doors;
+        }
+        t.cavities += cavities(it, b, &d.cavity);
+    }
+    c.map.interiors = its;
+    c.ledger.infer("interiors: inner doors and openings (fill/interior/connect)", t.doors);
+    c.ledger.infer("interiors: openings without a leaf (open plan)", t.openings);
+    c.ledger.infer("interiors: stairs and hatches", t.stairs);
+    c.ledger.infer("interiors: wall cavities and pipe chases", t.cavities);
+    if t.unreached > 0 {
+        c.ledger.gap("interiors: rooms no door reaches", format!("{}", t.unreached));
+    }
+    if t.through > 0 {
+        c.ledger.gap("interiors: ways that pass through a dwelling (shared halls that do not join up)", format!("{}", t.through));
+    }
+    if t.stair_gaps > 0 {
+        c.ledger.gap("interiors: climbs between levels with no room for a stair", format!("{}", t.stair_gaps));
+    }
+    Ok(())
+}
+
+/// the room the ways on a level start from: where the front door opens (the entrance storey),
+/// else where a stair arrives or leaves, else the largest room
+fn roots(it: &Interior, li: usize, first: Option<usize>, b: &Building) -> Vec<usize> {
+    let lvl = &it.levels[li];
+    let polys: Vec<MultiPolygon> = lvl.rooms.iter().map(|r| gx::poly_of(&r.rings)).collect();
+    let nearest = |p: Pt| -> Option<usize> {
+        let q = Point::new(p[0], p[1]);
+        (0..polys.len()).min_by(|a, c| Euclidean.distance(&polys[*a], &q).total_cmp(&Euclidean.distance(&polys[*c], &q)))
+    };
+    let mut out = vec![];
+    if Some(li) == first {
+        out.extend(b.doors.first().and_then(|d| nearest(d.p)));
+    }
+    for (k, l) in it.levels.iter().enumerate() {
+        for s in &l.stairs {
+            if k == li {
+                out.extend(nearest(s.from));
+            } else if s.to_level == li {
+                out.extend(nearest(s.to));
+            }
+        }
+    }
+    if out.is_empty() {
+        out.extend((0..polys.len()).max_by(|a, c| geo::Area::unsigned_area(&polys[*a]).total_cmp(&geo::Area::unsigned_area(&polys[*c]))));
+    }
+    // one room: the level's rooms are joined to each other, not only through the outside
+    out.truncate(1);
+    out
+}
+
+/// the stretches of wall where two rooms face each other and a door fits, the longest per pair
+fn spans(lvl: &Level, li_stairs: &MultiPolygon, d: &Def, width: f64) -> Vec<Span> {
+    let polys: Vec<MultiPolygon> = lvl.rooms.iter().map(|r| gx::poly_of(&r.rings)).collect();
+    let room_at = |q: P| polys.iter().position(|m| m.contains(&Point::from(q)));
+    let mut best: BTreeMap<(usize, usize), Span> = BTreeMap::new();
+    for w in &lvl.walls {
+        let (Some(a0), Some(b0)) = (w.line.first(), w.line.last()) else { continue };
+        let (a, e) = (P { x: a0[0], y: a0[1] }, P { x: b0[0], y: b0[1] });
+        let l = gx::dist(a, e);
+        let t = gx::norm(gx::sub(e, a));
+        let n = gx::perp(t);
+        let off = w.thickness / 2.0 + d.door.sample / 2.0;
+        // samples at most `sample` apart covering the whole wall
+        let k = ((l / d.door.sample).ceil() as usize).max(1);
+        let step = l / k as f64;
+        let mut run: Option<Span> = None;
+        let mut flush = |run: &mut Option<Span>| {
+            if let Some(s) = run.take() {
+                let key = (s.a.min(s.b), s.a.max(s.b));
+                if s.len() >= width + 2.0 * d.door.side && best.get(&key).is_none_or(|o| o.len() < s.len()) {
+                    best.insert(key, s);
+                }
+            }
+        };
+        for j in 0..k {
+            let s = (j as f64 + 0.5) * step;
+            let q = gx::add(a, gx::mul(t, s));
+            let blocked = li_stairs.contains(&Point::from(q));
+            let pair = match (room_at(gx::add(q, gx::mul(n, off))), room_at(gx::sub(q, gx::mul(n, off)))) {
+                (Some(x), Some(y)) if x != y && !blocked => Some((x, y)),
+                _ => None,
+            };
+            match (pair, &mut run) {
+                (Some((x, y)), Some(r)) if r.a == x && r.b == y => r.to = s + step / 2.0,
+                (Some((x, y)), _) => {
+                    flush(&mut run);
+                    run = Some(Span { a: x, b: y, p: a, t, n, from: s - step / 2.0, to: s + step / 2.0 });
+                }
+                (None, _) => flush(&mut run),
+            }
+        }
+        flush(&mut run);
+    }
+    best.into_values().collect()
+}
+
+/// the plan the stairs on and onto this level take up
+fn stair_ground(all: &[(usize, Stair)], li: usize) -> MultiPolygon {
+    gx::union_all(&all.iter().filter(|(k, s)| *k == li || s.to_level == li).filter(|(_, s)| s.kind == "stair").map(|(_, s)| stairs::footprint(s)).collect::<Vec<_>>())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn doors(lvl: &Level, li: usize, roots: &[usize], stair: &MultiPolygon, b: &Building, d: &Def, fp: &FloorPlans) -> (Vec<InnerDoor>, usize, usize) {
+    let n = lvl.rooms.len();
+    if n < 2 {
+        return (vec![], 0, 0);
+    }
+    let width = fp.door.inner_p50;
+    let spans = spans(lvl, stair, d, width);
+    let like = |k: &str| d.link_like.get(k).cloned().unwrap_or_else(|| k.to_string());
+    let kinds: Vec<String> = lvl.rooms.iter().map(|r| like(&r.kind)).collect();
+    let total: f64 = fp.links.values().sum();
+    let cost = |s: &Span| -((fp.links(&kinds[s.a], &kinds[s.b]) + 1.0) / (total + 1.0)).ln();
+    let entries: f64 = fp.entry.values().sum();
+    let entry_cost = |k: &str| -((fp.entry.get(k).copied().unwrap_or_default() + 1.0) / (entries + 1.0)).ln();
+    let dead = |i: usize| fp.room.get(&kinds[i]).is_some_and(|r| r.one_door >= d.dead_end_share);
+    let units: Vec<Option<usize>> = lvl.rooms.iter().map(|r| r.unit).collect();
+    let mut reached: BTreeSet<usize> = roots.iter().copied().filter(|r| *r < n).collect();
+    let mut entered: BTreeSet<usize> = BTreeSet::new();
+    let mut chosen: Vec<&Span> = vec![];
+    // grow the tree: first passing no way on through dead ends, then letting them, last letting a
+    // way pass through a dwelling (counted: a building whose shared halls do not join up)
+    let mut through_dwelling = 0;
+    for (through_dead, through_unit) in [(false, false), (true, false), (true, true)] {
+        loop {
+            let mut best: Option<(f64, &Span, usize)> = None;
+            for s in &spans {
+                for (from, to) in [(s.a, s.b), (s.b, s.a)] {
+                    if !reached.contains(&from) || reached.contains(&to) {
+                        continue;
+                    }
+                    if dead(from) && !roots.contains(&from) && !through_dead {
+                        continue;
+                    }
+                    let ok = match (units[from], units[to]) {
+                        (x, y) if x == y => true,
+                        (None, Some(u)) => !entered.contains(&u) || through_unit,
+                        _ => through_unit,
+                    };
+                    // into a dwelling from the shared rooms: as dear as the corpus's entrance doors
+                    // into that kind of room are rare
+                    let c = cost(s) + if units[from].is_none() && units[to].is_some() { entry_cost(&kinds[to]) } else { 0.0 };
+                    if ok && best.is_none_or(|(b, _, _)| c < b) {
+                        best = Some((c, s, to));
+                    }
+                }
+            }
+            let Some((_, s, to)) = best else { break };
+            if units[s.a] != units[s.b] {
+                through_dwelling += (units[s.a].is_some() && units[s.b].is_some() || units[to].is_none() || units[to].is_some_and(|u| entered.contains(&u))) as usize;
+                entered.extend(units[to]);
+            }
+            reached.insert(to);
+            chosen.push(s);
+        }
+    }
+    // pairs the corpus leaves open: an opening, on the tree's door or added beside it
+    let open = |s: &Span| -> bool {
+        d.door.open_pairs.iter().any(|[x, y]| {
+            let (ka, kb) = (&lvl.rooms[s.a].kind, &lvl.rooms[s.b].kind);
+            ((ka == x && kb == y) || (ka == y && kb == x)) && units[s.a] == units[s.b] && fp.room.get(x).is_some_and(|r| super::draw(b, &format!("open.{li}.{}.{}", s.a.min(s.b), s.a.max(s.b))) < r.no_door)
+        })
+    };
+    let mut out: Vec<InnerDoor> = vec![];
+    let mut put = |s: &Span, opening: bool| {
+        let w = if opening { s.len() - 2.0 * d.door.side } else { width };
+        let mid = gx::add(s.p, gx::mul(s.t, (s.from + s.to) / 2.0));
+        out.push(InnerDoor { p: gx::round_pt(mid), dir: [s.n.x, s.n.y], width: w, kind: if opening { "opening" } else { "door" }.into(), rooms: vec![s.a, s.b], height: d.door.height, gap: if opening { 0.0 } else { d.door.gap }, filled_by: NAME.into() });
+    };
+    for s in &chosen {
+        put(s, open(s));
+    }
+    for s in spans.iter().filter(|s| !chosen.iter().any(|c| std::ptr::eq(*c, *s)) && open(s)) {
+        put(s, true);
+    }
+    (out, n - reached.len(), through_dwelling)
+}
+
+/// wall cavities along the outer walls of each storey where the wall material has one; a pipe
+/// chase from the lowest bathroom up to the top level
+fn cavities(it: &mut Interior, b: &Building, d: &CavityDef) -> usize {
+    let mut n = 0;
+    let top = it.levels.len().saturating_sub(1);
+    if let Some(w) = d.wall.get(&b.wall_material) {
+        for l in it.levels.iter_mut().filter(|l| l.kind == "storey") {
+            for ring in &l.outline {
+                l.cavities.push(Cavity { kind: "wall_cavity".into(), line: ring.clone(), width: *w, to_level: None, filled_by: NAME.into() });
+                n += 1;
+            }
+        }
+    }
+    let bath = it.levels.iter().position(|l| l.kind == "storey" && l.rooms.iter().any(|r| r.kind == "bathroom"));
+    if let Some(li) = bath.filter(|li| *li < top) {
+        let lvl = &mut it.levels[li];
+        if let Some(p) = lvl.rooms.iter().find(|r| r.kind == "bathroom").and_then(|r| gx::poly_of(&r.rings).interior_point()) {
+            lvl.cavities.push(Cavity { kind: "chase".into(), line: vec![[p.x(), p.y()]], width: d.chase, to_level: Some(top), filled_by: NAME.into() });
+            n += 1;
+        }
+    }
+    n
+}

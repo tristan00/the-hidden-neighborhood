@@ -10,6 +10,8 @@ use map::schema::Map;
 use serde::Deserialize;
 use std::time::Instant;
 
+pub mod interior;
+
 #[derive(Deserialize)]
 struct Pipeline {
     #[serde(default)]
@@ -34,8 +36,11 @@ pub fn run(map: &mut Map, ledger: &mut Ledger) -> Result<()> {
     Ok(())
 }
 
-fn step(name: &str, _c: &mut Ctx) -> Result<()> {
+fn step(name: &str, c: &mut Ctx) -> Result<()> {
     match name {
+        interior::levels::NAME => interior::levels::run(c),
+        interior::rooms::NAME => interior::rooms::run(c),
+        interior::connect::NAME => interior::connect::run(c),
         other => bail!("no fill module {other} (defs/pipeline.toml)"),
     }
 }

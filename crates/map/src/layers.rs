@@ -77,13 +77,21 @@ pub struct Level {
     pub z: f64,
     /// clear height (m) floor to ceiling
     pub height: f64,
+    /// the floor inside the outer walls (where the building's volume reaches this level)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outline: Rings,
     pub rooms: Vec<Room>,
     /// inner walls as centre lines
     pub walls: Vec<InnerWall>,
     pub doors: Vec<InnerDoor>,
     pub stairs: Vec<Stair>,
+    /// hollows inside walls and floors an animal can move through: wall cavities, pipe chases
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cavities: Vec<Cavity>,
     /// furniture and fittings: the same props as outdoors, placed on this level
     pub furniture: Vec<crate::schema::Prop>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filled_by: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -94,12 +102,19 @@ pub struct Room {
     /// floor finish
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub floor: String,
+    /// the dwelling or business the room belongs to (rooms shared by all of them have none)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<usize>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filled_by: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct InnerWall {
     pub line: Vec<Pt>,
     pub thickness: f64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filled_by: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -110,6 +125,16 @@ pub struct InnerDoor {
     pub width: f64,
     /// door, opening (no leaf), garage_door, cat_flap, ...
     pub kind: String,
+    /// the two rooms it joins (indices into the level's rooms)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rooms: Vec<usize>,
+    #[serde(default)]
+    pub height: f64,
+    /// the gap (m) under a closed leaf
+    #[serde(default)]
+    pub gap: f64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filled_by: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -120,6 +145,34 @@ pub struct Stair {
     pub width: f64,
     /// the level index it climbs to
     pub to_level: usize,
+    /// stair (flights of steps) or hatch (an opening in the ceiling, reached by a ladder)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    /// where the walking line turns between `from` and `to` (a landing between two flights)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub via: Vec<Pt>,
+    /// the height (m) of each riser, and the risers on the whole climb
+    #[serde(default)]
+    pub rise: f64,
+    #[serde(default)]
+    pub risers: usize,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filled_by: String,
+}
+
+/// a hollow in the structure: a wall cavity along `line`, or a vertical chase at `line[0]` rising
+/// to `to_level`
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Cavity {
+    /// wall_cavity, chase
+    pub kind: String,
+    pub line: Vec<Pt>,
+    /// clear width (m) of the hollow
+    pub width: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_level: Option<usize>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filled_by: String,
 }
 
 /// pipes or cables joining points: storm drains, sewers, power, telecom
