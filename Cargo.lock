@@ -4929,9 +4929,13 @@ dependencies = [
  "anyhow",
  "bevy",
  "map",
+ "render_buildings",
+ "render_ground",
+ "render_kit",
+ "render_plants",
+ "render_things",
  "serde",
  "serde_json",
- "toml 0.8.23",
 ]
 
 [[package]]

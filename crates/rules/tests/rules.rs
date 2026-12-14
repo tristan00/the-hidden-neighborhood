@@ -27,22 +27,8 @@ const ALLOW: &[Allow] = &[
     // not fixed here: tree.rs is being edited on another branch (reported)
     ("concepts/tree.rs", "1000.0", "(v * 1000.0) as i64", "NOT FIXED: orders heights by millimetres; f64::total_cmp would need no constant"),
     ("concepts/tree.rs", "12", "u.iter().take(12)", "NOT FIXED: examples listed in a ledger gap; core::ledger::examples (defs/ledger.toml) does this"),
-    // unit and format conversions: fixed by definition
-    ("viewer/src/app.rs", "360.0", "rem_euclid(360.0)", "degrees in a turn"),
-    ("viewer/src/main.rs", "360.0", "rem_euclid(360.0)", "degrees in a turn"),
-    ("viewer/src/cfg.rs", "255.0", "v as f32 / 255.0", "the largest 8-bit channel value"),
-    ("viewer/src/main.rs", "255", "row[k + 2], 255]", "opaque alpha in an 8-bit RGBA image"),
-    // the sRGB transfer function (IEC 61966-2-1): a standard's formula, not a value to tune
-    ("viewer/src/cfg.rs", "0.04045", "s <= 0.04045", "sRGB to linear, IEC 61966-2-1"),
-    ("viewer/src/cfg.rs", "12.92", "s / 12.92", "sRGB to linear, IEC 61966-2-1"),
-    ("viewer/src/cfg.rs", "0.055", "(s + 0.055)", "sRGB to linear, IEC 61966-2-1"),
-    ("viewer/src/cfg.rs", "1.055", "/ 1.055)", "sRGB to linear, IEC 61966-2-1"),
-    ("viewer/src/cfg.rs", "2.4", "powf(2.4)", "sRGB to linear, IEC 61966-2-1"),
-    // geometry formulas and numerical guards
-    ("viewer/src/gpu.rs", "0.99", "s[2].abs() < 0.99", "sun view: another up vector when the sun is near the zenith (a look-at guard)"),
-    ("viewer/src/mesh.rs", "4.0", "4.0 * area / per", "hydraulic width of a courtyard ring: 4 x area / perimeter"),
+    // geometry formulas
     ("render_buildings/src/roof.rs", "4.0", "4.0 * area / per", "hydraulic width of a courtyard ring: 4 x area / perimeter"),
-    ("viewer/src/mesh/fence.rs", "0.25", "> pitch * 0.25)", "drawing guard: no extra end post where a regular post already stands within a quarter pitch of the run's end"),
 ];
 
 /// every Rust and shader source under crates/<name>/src, by crate
