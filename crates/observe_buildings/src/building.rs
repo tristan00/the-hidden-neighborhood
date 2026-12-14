@@ -172,7 +172,7 @@ pub fn make(w: &World, d: &Def, c: Claim) -> Option<Bld> {
         .map(|r| r.class.clone())
         .unwrap_or_else(|| "other".into());
     let shops = inside(&d.shop_kinds);
-    let mut business: Vec<Business> = shops.iter().filter_map(|s| Some(Business { name: s.s("name")?.to_string(), category: s.s("type").unwrap_or("").to_string(), source: s.source.clone() })).collect();
+    let mut business: Vec<Business> = shops.iter().filter_map(|s| Some(Business { name: s.s("name")?.to_string(), category: s.s("type").unwrap_or("").to_string(), source: s.source.clone(), ..Default::default() })).collect();
     business.sort_by(|a, b| (&a.name, &a.category).cmp(&(&b.name, &b.category)));
     business.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
     let mut b = Bld {

@@ -126,6 +126,14 @@ pub struct Business {
     pub name: String,
     pub category: String,
     pub source: String,
+    /// where the source maps it (a point inside or near the building), when it gives one
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p: Option<Pt>,
+    /// what the source states beyond name and category: brand, brand_wikidata, opening_hours,
+    /// cuisine, drive_through, outdoor_seating, takeaway, colour, ... (keys as the source names them
+    /// after its manifest's mapping)
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub attrs: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -187,6 +195,35 @@ pub struct Building {
     /// what is built onto the walls and roof: balconies, canopies, dormers, porches, steps, signs
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub elements: Vec<crate::layers::Element>,
+    /// the roof as planar faces (fitted to the lidar, or a wing roof's), each a 3D polygon; when
+    /// present they are the roof's surface, and `roof`, `roof_dir` and `ridge` only summarise it
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roof_faces: Vec<RoofFace>,
+    /// height (m) the walls rise above a flat roof's surface (a parapet), where it is measured
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parapet: Option<f64>,
+    /// a roof on posts with no walls (a carport, a fuel station canopy, a shelter)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
+    /// the building it is built onto (an extension, an attached garage), by id, when one is found
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attached_to: Option<usize>,
+    /// what record sources state about the building that has no field of its own (style, frame,
+    /// garage, historic, disused, ...), as the source states it
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub record: std::collections::BTreeMap<String, String>,
+}
+
+/// one planar face of a roof: its outline in plan with each corner's height (m) over the ground the
+/// building stands on (as `eave` and `ridge`)
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct RoofFace {
+    pub ring: Vec<[f64; 3]>,
+    /// "lidar" (a plane fitted to the returns), "wing" (a wing roof over an L, T or U footprint)
+    pub source: String,
+    /// inferred (not measured): completed or generated
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inferred: bool,
 }
 
 /// a part of a building: heights over the ground like the building's
