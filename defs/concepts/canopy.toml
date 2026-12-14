@@ -17,7 +17,7 @@ sees_small_trees = true
 green = { raster = "nir_ortho", nir = "nir", red = "red", roofs = "building", min_cells = 1000 }
 # the survey's own vegetation classes (ASPRS 3-5) as a share of the returns above the ground: used
 # where they call no more roof cells foliage than the pulse test does (measured per cloud); the
-# band is named `veg` (tools/ept_raster.py does not write it yet: the ledger says so)
+# band is named `veg` (tools/raster.py writes it where the survey classifies vegetation)
 classes = { band = "veg", roofs = "building", min_cells = 1000 }
 # cells on a mapped footprint's outline at that roof's own height are its rim, not a crown
 rims = "building"

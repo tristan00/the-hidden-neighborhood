@@ -1,0 +1,76 @@
+{
+ "id": "waterways_us_nhd",
+ "name": "USGS National Hydrography Dataset flowlines (large scale)",
+ "license": "Public domain (USGS)",
+ "notes": [
+  "ArcGIS layer 6 of the USGS NHD map service, queried over the place as the remote did (crates/area_describer: one ArcGIS query, GNIS_NAME and FTYPE). FTYPE codes (NHD Feature Catalog): 460 StreamRiver, 336 CanalDitch, 428 Pipeline (culverts and closed conduits: tunnel), 558 ArtificialPath (the centre line through a waterbody, left out: the waterbody is drawn)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 40,
+ "coverage": [
+  [
+   18.0,
+   -180.0,
+   72.0,
+   -60.0
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  41.805,
+  -87.6
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/6/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=GNIS_NAME,FTYPE&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "FTYPE": "460"
+   },
+   "kind": "waterway",
+   "geom": "line",
+   "attrs": {
+    "name": "GNIS_NAME"
+   },
+   "set": {
+    "type": "stream"
+   }
+  },
+  {
+   "match": {
+    "FTYPE": "336"
+   },
+   "kind": "waterway",
+   "geom": "line",
+   "attrs": {
+    "name": "GNIS_NAME"
+   },
+   "set": {
+    "type": "ditch"
+   }
+  },
+  {
+   "match": {
+    "FTYPE": "428"
+   },
+   "kind": "waterway",
+   "geom": "line",
+   "attrs": {
+    "name": "GNIS_NAME"
+   },
+   "set": {
+    "type": "drain",
+    "tunnel": "culvert"
+   }
+  }
+ ]
+}

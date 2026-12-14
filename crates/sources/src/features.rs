@@ -17,14 +17,24 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// "wfs" or "ogc_api"
+    /// "wfs", "ogc_api", or "ogr" (a file GDAL reads, `url` its GDAL path: crates/sources/src/ogr.rs)
     protocol: String,
+    /// the layer of an "ogr" file (its first when not named)
+    #[serde(default)]
+    layer: Option<String>,
+    /// the runner of an "ogr" file (tools/ogr_features.py and its pinned packages)
+    #[serde(default)]
+    ogr: Option<Runner>,
+    /// an "ogr" product published by grid square (`url` unused): crates/sources/src/ogr.rs Tiles
+    #[serde(default)]
+    tiles: Option<crate::ogr::Tiles>,
     /// request for one page over the box: {s} {w} {n} {e} (degrees); for WFS also {count} {start}
     url: String,
     /// features per page (WFS)
     #[serde(default)]
     page: usize,
     /// pages read at most; more than that is an error, not a silent cut
+    #[serde(default)]
     max_pages: usize,
     /// coordinate order of the answer's positions: "lonlat" or "latlon"
     axis: String,
@@ -93,6 +103,28 @@ pub(crate) fn flatten(prefix: &str, v: &Value, out: &mut BTreeMap<String, Value>
 
 /// every feature over one box, page by page, cached as one answer
 fn fetch_box(p: &Params, (s, w, n, e): (f64, f64, f64, f64), cache: &std::path::Path) -> Result<(Value, bool)> {
+    if p.protocol == "ogr" {
+        let r = p.ogr.as_ref().context("protocol ogr needs `ogr` (the runner script and its packages)")?;
+        let Some(t) = &p.tiles else {
+            return crate::ogr::features(r, &p.url, p.layer.as_deref(), (s, w, n, e), cache);
+        };
+        let reproject = p.reproject.as_ref().context("protocol ogr with tiles needs `reproject` (the grid's system)")?;
+        let (mut all, mut hit) = (vec![], true);
+        for path in crate::ogr::tile_paths(t, reproject, (s, w, n, e), cache)? {
+            let (v, h) = crate::ogr::features(r, &path, None, (s, w, n, e), cache)?;
+            hit &= h;
+            // the member's name goes with each feature, so rules can tell the layers apart
+            let layer = path.rsplit('/').next().unwrap_or("").to_string();
+            for mut f in v.as_array().cloned().unwrap_or_default() {
+                f["properties"]["layer"] = Value::String(layer.clone());
+                if let Some(id) = f["id"].as_str().map(String::from).or_else(|| f["id"].as_i64().map(|x| x.to_string())) {
+                    f["id"] = Value::String(format!("{layer}:{id}"));
+                }
+                all.push(f);
+            }
+        }
+        return Ok((Value::Array(all), hit));
+    }
     let rq = net::Req { headers: p.headers.clone(), named: true, ..Default::default() };
     let first = p.url.replace("{s}", &s.to_string()).replace("{w}", &w.to_string()).replace("{n}", &n.to_string()).replace("{e}", &e.to_string()).replace("{count}", &p.page.to_string());
     net::cached_json(&cache.join(format!("{}.json", net::hash8(&first))), || {
@@ -112,7 +144,7 @@ fn fetch_box(p: &Params, (s, w, n, e): (f64, f64, f64, f64), cache: &std::path::
             next = match p.protocol.as_str() {
                 "wfs" => (k == p.page && k > 0).then(|| first.replace("{start}", &feats.len().to_string())),
                 "ogc_api" => j["links"].as_array().and_then(|ls| ls.iter().find(|l| l["rel"] == "next")).and_then(|l| l["href"].as_str()).map(String::from),
-                x => bail!("protocol must be wfs or ogc_api, not {x}"),
+                x => bail!("protocol must be wfs, ogc_api or ogr, not {x}"),
             };
         }
         Ok(Value::Array(feats))

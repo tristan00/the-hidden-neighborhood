@@ -1,0 +1,71 @@
+{
+ "id": "dem_de_bavaria",
+ "name": "Bayern DGM1 (terrain 1 m, LDBV open data)",
+ "license": "CC BY 4.0 (Bayerische Vermessungsverwaltung)",
+ "notes": [
+  "1 km GeoTIFF tiles on the LDBV open data download (the remote fetched them: crates/area_describer/src/bavaria.rs elevation(), dgm/dgm1/{e}_{n}.tif with e and n the tile corner in km on UTM 32, EPSG:25832).",
+  "Terrain only (provides \"dem\" band dtm, unless lidar): the 20 cm surface model (dom20) is 25 million pixels a tile and is not read; terrain reads dem/dtm (defs/concepts/terrain.toml)."
+ ],
+ "role": "raster",
+ "adapter": "stac_cog",
+ "priority": 0,
+ "provides": "dem",
+ "coverage": [
+  [
+   47.27,
+   8.97,
+   50.57,
+   13.84
+  ]
+ ],
+ "countries": [
+  "DEU"
+ ],
+ "sample": [
+  48.137,
+  11.575
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "layers": [
+   {
+    "items": {
+     "kind": "grid",
+     "crs": 25832,
+     "size": 1000.0,
+     "url": "https://download1.bayernwolke.de/a/dgm/dgm1/{xi}_{yi}.tif"
+    },
+    "bands": [
+     "dtm"
+    ],
+    "resampling": "bilinear",
+    "max_files": 4
+   }
+  ],
+  "pixel_m": 1.0,
+  "max_px": 2000,
+  "max_nodata_share": 0.5,
+  "script": "tools/cog_raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "rasterio",
+    "rasterio"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ]
+  ],
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ }
+}

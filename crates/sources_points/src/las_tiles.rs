@@ -312,12 +312,12 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         all_hit &= hit;
         lines.push(format!("las\t{}\t{}\t{} {} {} {}", path.display(), t.member, b[0], b[1], b[2], b[3]));
     }
-    let (r, hit) = rasterize(m, &grid, proj, ll, &lines, Some(p.crs.clone()), &cache)?;
+    let (r, hit, cloud) = rasterize(m, &grid, proj, ll, &lines, Some(p.crs.clone()), &cache)?;
     let mut note = format!("{} tiles ({})", tiles.len(), tiles.iter().map(|(k, t)| format!("{k} {}", t.edition)).collect::<Vec<_>>().join(", "));
     if !missing.is_empty() {
         note += &format!("; not published: {}", missing.join(", "));
     }
-    Ok(Got::Raster(r, hit && all_hit, note))
+    Ok(Got::Raster(r, hit && all_hit, super::ept::with_cloud(note, &cloud)))
 }
 
 #[cfg(test)]

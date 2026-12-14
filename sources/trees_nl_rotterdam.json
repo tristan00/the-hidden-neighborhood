@@ -1,0 +1,47 @@
+{
+ "id": "trees_nl_rotterdam",
+ "name": "Rotterdam Bomen (municipal tree register)",
+ "license": "CC0 (Gemeente Rotterdam, data.overheid.nl)",
+ "notes": [
+  "ArcGIS layer SB_Infra/Bomen/MapServer/0 of the city's services (the remote's docs: species, height class, crown, trunk). Field names are the register's; those not present are simply not read."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 50,
+ "coverage": [
+  [
+   51.85,
+   4.35,
+   52.0,
+   4.6
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "sample": [
+  51.92,
+  4.48
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://diensten.rotterdam.nl/arcgis/rest/services/SB_Infra/Bomen/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "BOOMSOORT_WETENSCHAPPELIJK|LATIJNSE_NAAM|Boomsoort",
+    "height": "HOOGTE|BOOMHOOGTE",
+    "crown": "KROONDIAMETER",
+    "circumference": "STAMOMTREK"
+   }
+  }
+ ]
+}

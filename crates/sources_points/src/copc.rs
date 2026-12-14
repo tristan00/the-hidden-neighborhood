@@ -85,7 +85,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         all_hit &= net::download(url, &path)?;
         lines.push(format!("copc\t{}\t{} {} {} {}", path.display(), b[0], b[1], b[2], b[3]));
     }
-    let (r, hit) = rasterize(m, &g, proj, (s, w, n, e), &lines, Some(p.crs.clone()), &cache)?;
+    let (r, hit, cloud) = rasterize(m, &g, proj, (s, w, n, e), &lines, Some(p.crs.clone()), &cache)?;
     let editions: Vec<&str> = tiles.values().map(|(e, _)| e.as_str()).collect();
-    Ok(Got::Raster(r, hit && all_hit, format!("{} tiles ({})", tiles.len(), editions.join(", "))))
+    Ok(Got::Raster(r, hit && all_hit, super::ept::with_cloud(format!("{} tiles ({})", tiles.len(), editions.join(", ")), &cloud)))
 }

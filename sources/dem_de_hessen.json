@@ -1,0 +1,55 @@
+{
+ "id": "dem_de_hessen",
+ "name": "Hessen DOM1 and DGM1 (HVBG), WCS",
+ "license": "DL-DE Zero 2.0 (Hessische Verwaltung fuer Bodenmanagement und Geoinformation)",
+ "notes": [
+  "WCS 2.0.1 from the remote (crates/area_describer/models/elevation.json): coverages dom1 (surface) and he_dgm1 (terrain) at 1 m, axes e and n, subset and output in EPSG:3857.",
+  "Provides \"dem\" unless lidar, as sources/dem_nl_ahn4.json."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 10,
+ "provides": "dem",
+ "unless": [
+  "lidar"
+ ],
+ "coverage": [
+  [
+   49.39,
+   7.77,
+   51.66,
+   10.24
+  ]
+ ],
+ "countries": [
+  "DEU"
+ ],
+ "sample": [
+  50.11,
+  8.68
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "urls": [
+   "https://inspire-hessen.de/raster/dom1/ows?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=dom1&FORMAT=image/tiff&SUBSET=e({minx},{maxx})&SUBSET=n({miny},{maxy})&SUBSETTINGCRS=http://www.opengis.net/def/crs/EPSG/0/3857&OUTPUTCRS=http://www.opengis.net/def/crs/EPSG/0/3857&SCALESIZE=e({width}),n({height})",
+   "https://inspire-hessen.de/raster/dgm1/ows?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=he_dgm1&FORMAT=image/tiff&SUBSET=e({minx},{maxx})&SUBSET=n({miny},{maxy})&SUBSETTINGCRS=http://www.opengis.net/def/crs/EPSG/0/3857&OUTPUTCRS=http://www.opengis.net/def/crs/EPSG/0/3857&SCALESIZE=e({width}),n({height})"
+  ],
+  "format": "tiff",
+  "bands": [
+   "dsm",
+   "dtm"
+  ],
+  "difference": [
+   "height",
+   "dsm",
+   "dtm"
+  ],
+  "pixel_m": 1.0,
+  "max_px": 2000,
+  "max_nodata_share": 0.9,
+  "fill_nearest": [
+   "dtm"
+  ],
+  "fill_max_m": 150.0
+ }
+}

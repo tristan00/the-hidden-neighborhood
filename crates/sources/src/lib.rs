@@ -17,6 +17,7 @@ pub mod gml;
 pub mod join;
 pub mod mvt;
 pub mod mvt_stitch;
+pub mod ogr;
 pub mod osm;
 pub mod pmtiles;
 pub mod probe;

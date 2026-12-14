@@ -1,0 +1,62 @@
+{
+ "id": "water_us_nhd",
+ "name": "USGS National Hydrography Dataset waterbodies (large scale)",
+ "license": "Public domain (USGS)",
+ "notes": [
+  "ArcGIS layer 12 of the USGS NHD map service (waterbodies). FTYPE codes (NHD Feature Catalog): 390 LakePond, 436 Reservoir, 466 SwampMarsh (a wetland land use)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 40,
+ "coverage": [
+  [
+   18.0,
+   -180.0,
+   72.0,
+   -60.0
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  41.805,
+  -87.6
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/12/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=GNIS_NAME,FTYPE&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "FTYPE": "390|436"
+   },
+   "kind": "water",
+   "geom": "area",
+   "attrs": {
+    "name": "GNIS_NAME"
+   },
+   "set": {
+    "type": "water"
+   }
+  },
+  {
+   "match": {
+    "FTYPE": "466"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "attrs": {
+    "name": "GNIS_NAME"
+   },
+   "set": {
+    "use": "wetland"
+   }
+  }
+ ]
+}

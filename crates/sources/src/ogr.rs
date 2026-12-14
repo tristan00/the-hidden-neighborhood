@@ -1,0 +1,86 @@
+//! Files GDAL reads (GeoPackage, shapefile, GML, FlatGeobuf), local or remote, read over the
+//! place's box by tools/ogr_features.py (fiona, pinned in the manifest): a national GeoPackage by
+//! HTTP range through its spatial index (`/vsicurl/`), a zipped shapefile or GML member in place
+//! (`/vsizip//vsicurl/`). The answer is GeoJSON features in lon/lat, which the features adapter
+//! turns into claims by the manifest's rules (protocol "ogr").
+
+use anyhow::{bail, Context, Result};
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use sources_core::net;
+use sources_core::reproject::{self, Runner};
+use std::process::Command;
+
+/// a product published as one archive per grid square, listed in a catalogue: the squares the place
+/// touches are found in a projected grid (their codes are the manifest's table, as the publisher
+/// names them), each square's archive in the catalogue, and in it the members ending as named
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tiles {
+    /// EPSG code of the grid and the side of a square (m)
+    pub crs: u32,
+    pub size_m: f64,
+    /// square code by "column,row" (squares counted from the grid's origin)
+    pub codes: BTreeMap<String, String>,
+    /// the catalogue (JSON array of rows) and the row fields: the square's code, the file's URL, and
+    /// fields a row must hold (field -> prefix of its value, e.g. the format)
+    pub catalogue: String,
+    pub code_field: String,
+    pub url_field: String,
+    #[serde(default)]
+    pub row_starts: BTreeMap<String, String>,
+    /// members read, by the end of their path in the archive (one layer each)
+    pub members: Vec<String>,
+}
+
+/// the GDAL paths (`/vsizip//vsicurl/<archive>/<member>`) of the members over the box (s, w, n, e)
+pub fn tile_paths(t: &Tiles, r: &Runner, bbox: (f64, f64, f64, f64), cache: &std::path::Path) -> Result<Vec<String>> {
+    let (x0, y0, x1, y1) = reproject::bboxes_to(r, &[bbox], t.crs)?.into_iter().next().context("no box")?;
+    let mut codes = vec![];
+    for c in (x0 / t.size_m).floor() as i64..=(x1 / t.size_m).floor() as i64 {
+        for w in (y0 / t.size_m).floor() as i64..=(y1 / t.size_m).floor() as i64 {
+            let code = t.codes.get(&format!("{c},{w}")).with_context(|| format!("square {c},{w} is not in the grid's table"))?;
+            codes.push(code.clone());
+        }
+    }
+    let (cat, _) = net::cached_json_index(&cache.join(format!("catalogue_{}.json", net::hash8(&t.catalogue))), || net::get_json(&t.catalogue))?;
+    let rows = cat.as_array().context("the catalogue is not a list of rows")?;
+    let mut out = vec![];
+    for code in codes {
+        let row = rows
+            .iter()
+            .find(|row| row[&t.code_field].as_str() == Some(code.as_str()) && t.row_starts.iter().all(|(f, v)| row[f].as_str().is_some_and(|x| x.starts_with(v.as_str()))))
+            .with_context(|| format!("square {code} is not in the catalogue"))?;
+        let url = row[&t.url_field].as_str().context("the catalogue row has no URL")?;
+        let (names, _) = net::cached_json_index(&cache.join(format!("members_{}.json", net::hash8(url))), || {
+            let src = sources_core::zip::remote(url)?;
+            Ok(Value::Array(sources_core::zip::members(&src)?.into_iter().map(|m| Value::String(m.name)).collect()))
+        })?;
+        for want in &t.members {
+            let name = names.as_array().into_iter().flatten().filter_map(|n| n.as_str()).find(|n| n.ends_with(want.as_str())).with_context(|| format!("no member ending {want} in {url}"))?;
+            out.push(format!("/vsizip//vsicurl/{url}/{name}"));
+        }
+    }
+    Ok(out)
+}
+
+/// the features of `path` (its `layer`, or the first) whose bounds meet the box (s, w, n, e)
+pub fn features(r: &Runner, path: &str, layer: Option<&str>, (s, w, n, e): (f64, f64, f64, f64), cache: &std::path::Path) -> Result<(Value, bool)> {
+    let arg = serde_json::json!({"path": path, "layer": layer, "box": [w, s, e, n]}).to_string();
+    let script = map::defs::root().join(&r.script);
+    let script_text = std::fs::read(&script).with_context(|| format!("reading {}", r.script))?;
+    let key = net::hash8(&format!("{arg} {}", net::hash_bytes(&script_text)));
+    net::cached_json(&cache.join(format!("ogr_{key}.json")), || {
+        sources_core::python::ensure(&r.python, &r.packages)?;
+        std::fs::create_dir_all(cache)?;
+        let out = cache.join(format!("ogr_{key}.part"));
+        let o = Command::new(&r.python).arg(&script).arg(&arg).arg(&out).output().with_context(|| format!("running {}", script.display()))?;
+        if !o.status.success() {
+            bail!("{} failed on {path}: {}", r.script, String::from_utf8_lossy(&o.stderr).lines().rev().take(3).collect::<Vec<_>>().join(" | "));
+        }
+        let v: Value = serde_json::from_slice(&std::fs::read(&out)?)?;
+        let _ = std::fs::remove_file(&out);
+        Ok(v)
+    })
+}

@@ -1,0 +1,46 @@
+{
+ "id": "parcels_au_sa",
+ "name": "South Australia land parcels (PIRSA AgInsight land administration)",
+ "license": "CC BY 4.0 (Government of South Australia)",
+ "notes": [
+  "ArcGIS layer 0 of AgInsight_Services/SIS_AgInsight_LandAdministration_P (found keyless in the earlier sessions: 97 parcels over a test box, fields PLAN_T, PARCEL_T, PLANPARCEL; layer 0 draws only at 1:15,000 or closer but answers queries; layers 1-3 are generalised)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 50,
+ "coverage": [
+  [
+   -38.1,
+   129.0,
+   -26.0,
+   141.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -34.93,
+  138.6
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://pirsa.geohub.sa.gov.au/server/rest/services/AgInsight_Services/SIS_AgInsight_LandAdministration_P/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=PLAN_T,PARCEL_T,PLANPARCEL&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "group": "parcel",
+   "attrs": {
+    "parcel_id": "PLANPARCEL",
+    "parcel_class": "PARCEL_T"
+   }
+  }
+ ]
+}

@@ -93,7 +93,7 @@ enum Items {
         sheets: Option<Sheets>,
     },
     /// files named by their place on a square grid in EPSG `crs`: `url` with {x} {y}, the cell's
-    /// south-west corner (a multiple of `size`)
+    /// south-west corner (a multiple of `size`), or {xi} {yi}, the same corner counted in cells
     Grid { crs: u32, size: f64, url: String },
 }
 
@@ -265,7 +265,7 @@ fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache:
             while y < y1 {
                 let mut x = (x0 / size).floor() * size;
                 while x < x1 {
-                    out.push(url.replace("{x}", &format!("{x:.0}")).replace("{y}", &format!("{y:.0}")));
+                    out.push(url.replace("{xi}", &format!("{:.0}", x / size)).replace("{yi}", &format!("{:.0}", y / size)).replace("{x}", &format!("{x:.0}")).replace("{y}", &format!("{y:.0}")));
                     x += size;
                 }
                 y += size;

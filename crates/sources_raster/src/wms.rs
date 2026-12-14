@@ -16,7 +16,8 @@ use sources_core::Got;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// one image: {minx} {miny} {maxx} {maxy} (EPSG:3857 metres), {width} {height} (px)
+    /// one image: {minx} {miny} {maxx} {maxy} (EPSG:3857 metres), or the same box as {west} {south}
+    /// {east} {north} (degrees, for services subset in longitude and latitude), {width} {height} (px)
     #[serde(default)]
     url: String,
     /// or one single-band TIFF request per band, in the order of `bands` (elevation services

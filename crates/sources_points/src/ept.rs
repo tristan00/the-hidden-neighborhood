@@ -256,8 +256,8 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     }
     let lines: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
     let wkt = (ept["srs"]["horizontal"].as_str() != Some("3857")).then(|| ept["srs"]["wkt"].as_str().unwrap_or("").to_string());
-    let (r, hit) = rasterize(m, &p.grid(), proj, (s, w, n, e), &lines, wkt, &dcache)?;
-    Ok(Got::Raster(r, hit && all_hit, format!("{name} ({density:.1} returns/m², {} nodes)", nodes.len())))
+    let (r, hit, cloud) = rasterize(m, &p.grid(), proj, (s, w, n, e), &lines, wkt, &dcache)?;
+    Ok(Got::Raster(r, hit && all_hit, with_cloud(format!("{name} ({density:.1} returns/m², {} nodes)", nodes.len()), &cloud)))
 }
 
 /// what the runner script needs besides the points
@@ -288,7 +288,7 @@ impl Params {
 /// rasterize the points the runner script reads from `lines` (paths, or remote COPC boxes) over the
 /// square; `wkt` is the points' coordinate system (None for Web Mercator). Returns the raster and
 /// whether it came from the cache.
-pub(super) fn rasterize(m: &Manifest, g: &Grid, proj: &Proj, (s, w, n, e): (f64, f64, f64, f64), lines: &[String], wkt: Option<String>, dcache: &std::path::Path) -> Result<(Raster, bool)> {
+pub(super) fn rasterize(m: &Manifest, g: &Grid, proj: &Proj, (s, w, n, e): (f64, f64, f64, f64), lines: &[String], wkt: Option<String>, dcache: &std::path::Path) -> Result<(Raster, bool, String)> {
     let (mw, ms) = merc(s, w);
     let (me, mn) = merc(n, e);
     // raster size: cells of `cell` metres on the ground, in Mercator metres
@@ -316,6 +316,7 @@ pub(super) fn rasterize(m: &Manifest, g: &Grid, proj: &Proj, (s, w, n, e): (f64,
         let _ = std::fs::remove_file(&tmp);
         Ok(b)
     })?;
+    let cloud = cloud_note(&dcache.join(format!("raster_{h}.json")));
     let nb = g.bands.len();
     if bytes.len() != rw * rh * nb * 4 {
         bail!("{}: raster has {} bytes, expected {}", m.id, bytes.len(), rw * rh * nb * 4);
@@ -323,7 +324,36 @@ pub(super) fn rasterize(m: &Manifest, g: &Grid, proj: &Proj, (s, w, n, e): (f64,
     let data: Vec<Band> = (0..nb)
         .map(|b| Band::F32(bytes[b * rw * rh * 4..(b + 1) * rw * rh * 4].chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()))
         .collect();
-    Ok((Raster { source: m.raster_name(), bands: g.bands.to_vec(), w: rw, h: rh, data, merc: merc_box, proj: proj.clone(), shift: map::gx::P { x: 0.0, y: 0.0 } }, hit))
+    Ok((Raster { source: m.raster_name(), bands: g.bands.to_vec(), w: rw, h: rh, data, merc: merc_box, proj: proj.clone(), shift: map::gx::P { x: 0.0, y: 0.0 } }, hit, cloud))
+}
+
+/// what the runner script measured about the cloud (defs/raster.toml [cloud], written beside the
+/// raster): the flight dates from GPS time (SRC3), the share of above-ground returns classed as
+/// vegetation, by which the canopy decides per cloud whether to trust the classes (SRC10), and
+/// whether it is a full cloud or a ground-only delivery (SRC11); for the ledger note
+fn cloud_note(path: &std::path::Path) -> String {
+    let Some(j) = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else {
+        return String::new();
+    };
+    let mut parts = vec![];
+    if let Some(d) = j.get("dates").filter(|d| !d.is_null()) {
+        parts.push(format!("flown {d}"));
+    }
+    if let Some(v) = j["vegetation_classified_share"].as_f64() {
+        parts.push(format!("vegetation-classed share {v:.2}"));
+    }
+    if let Some(f) = j["full_cloud"].as_bool() {
+        parts.push(format!("{} (non-ground in {:.2} of cells)", if f { "full cloud" } else { "ground-only delivery" }, j["nonground_cell_share"].as_f64().unwrap_or(0.0)));
+    }
+    if j["ground_estimated"].as_bool() == Some(true) {
+        parts.push("ground estimated (no ground class)".into());
+    }
+    parts.join("; ")
+}
+
+/// a note and the cloud's own facts, joined
+pub(super) fn with_cloud(note: String, cloud: &str) -> String {
+    if cloud.is_empty() { note } else { format!("{note}; {cloud}") }
 }
 
 /// the lon/lat box (s, w, n, e) in a coordinate system's own coordinates, through the runner script

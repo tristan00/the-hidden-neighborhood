@@ -127,7 +127,9 @@ fn mapped(w: &mut World, d: &Def, flora: &Flora) -> Vec<T> {
     let (mut by_name, mut by_common, mut leaf_from_name, mut cycle_from_name, mut trunks) = (0, 0, 0, 0, 0);
     let mut unknown: BTreeMap<String, usize> = BTreeMap::new();
     for c in w.facts.get("tree").to_vec() {
-        let Some(p) = c.point() else { continue };
+        // a tree mapped by its crown outline (Trees Outside Woodland) stands at the outline's centre
+        let outline = c.area().and_then(|a| geo::Centroid::centroid(a).map(|q| (q.0, geo::Area::unsigned_area(a))));
+        let Some(p) = c.point().or(outline.map(|o| o.0)) else { continue };
         if !w.in_bounds(p) {
             continue;
         }
@@ -148,7 +150,8 @@ fn mapped(w: &mut World, d: &Def, flora: &Flora) -> Vec<T> {
         trunks += s.trunk.is_some() as usize;
         let mut t = blank(p, s.height.unwrap_or(d.default_height), &c.source);
         t.inferred = s.height.is_none();
-        t.crown = c.f("crown").unwrap_or(0.0);
+        // a stated crown, else the diameter of the circle as large as the mapped outline
+        t.crown = c.f("crown").or(outline.map(|o| 2.0 * (o.1 / std::f64::consts::PI).sqrt())).unwrap_or(0.0);
         t.leaf = stated("leaf_type").unwrap_or_else(|| {
             leaf_from_name += !n.leaf.is_empty() as usize;
             n.leaf.clone()

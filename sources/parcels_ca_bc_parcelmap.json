@@ -1,0 +1,60 @@
+{
+ "id": "parcels_ca_bc_parcelmap",
+ "name": "ParcelMap BC parcel fabric (British Columbia), WFS",
+ "license": "Open Government Licence - British Columbia",
+ "notes": [
+  "Open WFS of the BC Geographic Warehouse (the remote's docs: 'ParcelMap BC is an open WFS'): layer WHSE_CADASTRE.PMBC_PARCEL_FABRIC_POLY_SVW, fields PID, PARCEL_NAME, PARCEL_CLASS (Subdivision, Strata, Road, Right of Way ...)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 50,
+ "coverage": [
+  [
+   48.2,
+   -139.1,
+   60.0,
+   -114.0
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  49.283,
+  -123.12
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://openmaps.gov.bc.ca/geo/pub/wfs?service=WFS&version=2.0.0&request=GetFeature&typeName=pub:WHSE_CADASTRE.PMBC_PARCEL_FABRIC_POLY_SVW&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "PARCEL_CLASS": "Road|Right of Way"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "group": "parcel",
+   "attrs": {
+    "parcel_id": "PID"
+   },
+   "set": {
+    "parcel_class": "road"
+   }
+  },
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "group": "parcel",
+   "attrs": {
+    "parcel_id": "PID",
+    "parcel_class": "PARCEL_CLASS"
+   }
+  }
+ ]
+}

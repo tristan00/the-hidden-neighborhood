@@ -1,0 +1,45 @@
+{
+ "id": "parcels_ca_qc_cadastre",
+ "name": "Cadastre allege du Quebec (lots)",
+ "license": "(c) Gouvernement du Quebec: no open licence stated (accepted for development, D7)",
+ "notes": [
+  "ArcGIS layer Reference/Cadastre_allege/MapServer/0 of the Quebec environment ministry (found keyless in the earlier sessions: province-wide, at most 2000 records per query, the only field NO_LOT, the lot number)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 50,
+ "coverage": [
+  [
+   44.9,
+   -79.8,
+   62.6,
+   -57.1
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  46.81,
+  -71.21
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geo.environnement.gouv.qc.ca/donnees/rest/services/Reference/Cadastre_allege/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=NO_LOT&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "group": "parcel",
+   "attrs": {
+    "parcel_id": "NO_LOT"
+   }
+  }
+ ]
+}

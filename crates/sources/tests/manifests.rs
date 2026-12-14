@@ -59,7 +59,7 @@ fn left_out_sources_are_listed_and_not_live() {
         if e.written != blocked.contains(&e.id) {
             bad.push(format!("{}: written = {} but sources/blocked/ {}", e.id, e.written, if blocked.contains(&e.id) { "has it" } else { "does not" }));
         }
-        if !["keyed", "refused", "licence"].contains(&e.kind.as_str()) {
+        if !["keyed", "refused", "licence", "no_service"].contains(&e.kind.as_str()) {
             bad.push(format!("{}: kind {}", e.id, e.kind));
         }
     }

@@ -1,0 +1,58 @@
+{
+ "id": "trees_gb_tow_eastern",
+ "name": "Forest Research Trees Outside Woodland v2, Eastern",
+ "license": "Open Government Licence v3 (Forest Research)",
+ "notes": [
+  "OGC API Features on the Environment Agency's spatial data service, one collection per English region (collection ids read from /collections, 2026-12-13: FR_TOW_V2_East_Midlands, _Eastern, _London, _North_East, _North_West, _South_East, _South_West, _West_Midlands, _Yorkshire_and_Humber); fields read from a London answer: tow_id, woodland_type, area_sq_m, mean_height, max_height, min_height, lidar_year.",
+  "A lone tree's crown outline becomes a tree (observe_land plants/tree.rs places it at the outline's centre with the outline's diameter) at its maximum height; groups and small woods are wood areas at their mean height."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 40,
+ "coverage": [
+  [
+   49.9,
+   -6.4,
+   55.8,
+   1.8
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "sample": [
+  52.21,
+  0.12
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://environment.data.gov.uk/spatialdata/national-trees-outside-woodland-map-v2/ogc/features/v1/collections/FR_TOW_V2_Eastern/items?bbox={w},{s},{e},{n}&limit=1000&f=json",
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "woodland_type": "Lone Tree"
+   },
+   "kind": "tree",
+   "geom": "area",
+   "attrs": {
+    "height": "max_height",
+    "register_id": "tow_id"
+   }
+  },
+  {
+   "match": {
+    "woodland_type": "*!Lone Tree"
+   },
+   "kind": "wood",
+   "geom": "area",
+   "attrs": {
+    "height": "mean_height",
+    "type": "woodland_type"
+   }
+  }
+ ]
+}

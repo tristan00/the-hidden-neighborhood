@@ -8,7 +8,7 @@
 use crate::classes::{self, Legend};
 use anyhow::{bail, Context, Result};
 use map::gx::P;
-use map::proj::{merc, Proj};
+use map::proj::{from_merc, merc, Proj};
 use map::raster::{Band, Raster};
 use serde::Deserialize;
 use sources_core::manifest::Manifest;
@@ -109,7 +109,8 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64, a: &Ask) -> Result<Got> {
                 // piece box: rows run from the north
                 let (bx0, bx1) = (mw + x0 as f64 * res, mw + (x0 + cw) as f64 * res);
                 let (by1, by0) = (mn - y0 as f64 * res, mn - (y0 + chh) as f64 * res);
-                let url = tpl.replace("{minx}", &format!("{bx0:.2}")).replace("{miny}", &format!("{by0:.2}")).replace("{maxx}", &format!("{bx1:.2}")).replace("{maxy}", &format!("{by1:.2}")).replace("{width}", &cw.to_string()).replace("{height}", &chh.to_string());
+                let ((south, west), (north, east)) = (from_merc(bx0, by0), from_merc(bx1, by1));
+                let url = tpl.replace("{west}", &format!("{west:.7}")).replace("{south}", &format!("{south:.7}")).replace("{east}", &format!("{east:.7}")).replace("{north}", &format!("{north:.7}")).replace("{minx}", &format!("{bx0:.2}")).replace("{miny}", &format!("{by0:.2}")).replace("{maxx}", &format!("{bx1:.2}")).replace("{maxy}", &format!("{by1:.2}")).replace("{width}", &cw.to_string()).replace("{height}", &chh.to_string());
                 let (b, h) = net::cached_bytes(&cache.join(net::hash8(&url)), || {
                     let b = net::get_opt_named(&url)?.with_context(|| format!("404 from {url}"))?;
                     if b.starts_with(b"<") || b.starts_with(b"{") {

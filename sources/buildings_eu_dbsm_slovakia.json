@@ -1,0 +1,57 @@
+{
+ "id": "buildings_eu_dbsm_slovakia",
+ "name": "JRC Digital Building Stock Model R2025, Slovakia",
+ "license": "ODbL (European Commission, Joint Research Centre, DBSM R2025)",
+ "notes": [
+  "Per-country GeoPackage on the JRC open data FTP (crates/area_describer/docs/sources.md:59-63 in the remote, live): columns unique_id, source, area, height, shapefactor, epoch (code), use (code), floor_area_m2, eub_data, osm_data, msb_data. The server takes HTTP range requests, so tools/ogr_features.py reads only the pages the GeoPackage's R-tree points to over the place (/vsicurl/).",
+  "Height, epoch and use are partly modelled (JRC report JRC142133): heights are marked estimated; epoch and use stay their published codes (epoch_code, use_code) for the concepts to read. Priority 15: registers and OSM outline the buildings first; DBSM adds its height, epoch and floor area where it covers one.",
+  "Sample: the capital, a point inside the country (probe)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 15,
+ "coverage": "global",
+ "countries": [
+  "SVK"
+ ],
+ "sample": [
+  48.1486,
+  17.1077
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "ogr",
+  "url": "/vsicurl/https://jeodpp.jrc.ec.europa.eu/ftp/public/JRC-OpenData/DBSM/DBSM_Europe_R2025/per-country/dbsm-slovakia-R2025.gpkg",
+  "axis": "lonlat",
+  "ogr": {
+   "script": "tools/ogr_features.py",
+   "python": "python",
+   "packages": [
+    [
+     "fiona",
+     "fiona==1.10.1"
+    ]
+   ]
+  }
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "unique_id",
+    "height": "height",
+    "epoch_code": "epoch",
+    "use_code": "use",
+    "floor_area": "floor_area_m2"
+   },
+   "set": {
+    "estimated": [
+     "height"
+    ]
+   }
+  }
+ ]
+}
