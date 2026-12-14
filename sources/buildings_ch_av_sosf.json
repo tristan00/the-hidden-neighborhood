@@ -1,0 +1,88 @@
+{
+ "id": "buildings_ch_av_sosf",
+ "name": "Swiss cadastral survey (AV) single objects SOSF (areas): shelters, walls, bridges, steps, platforms",
+ "license": "AV data: open use per canton (geodienste.ch terms; attribution to the cantonal survey offices)",
+ "notes": [
+  "Layer ms:SOSF (Einzelobjekte as areas) of the AV WFS https://wfs.geodienste.ch/av_0/deu (WFS 2.0, outputFormat 'application/json; subtype=geojson', paged by count/startIndex; read 2026-12-13). Data model DM.01-AV-CH, topic Einzelobjekte, attribute Art (the enumeration as published; values seen over Bern 2026-12-13: unterirdisches_Gebaeude, uebriger_Gebaeudeteil, Mauer, Unterstand, wichtige_Treppe, Tunnel_Unterfuehrung_Galerie, Bruecke_Passerelle, Pfeiler, eingedoltes_oeffentliches_Gewaesser, Uferverbauung, Bahnsteig, Brunnen, Schwelle, Hochspannungsfreileitung, Denkmal, Mast_Antenne, Silo_Turm_Gasometer, schmale_bestockte_Flaeche, Aussichtsturm, massiver_Sockel, Reservoir). A few cantons restrict their AV data; elsewhere the layer answers keyless.",
+  "Unterstand (a roofed shelter open on at least one side, DM.01: carports, bus and bicycle shelters, open sheds) -> building type roof (OSM building=roof: a roof with no or few walls); the survey does not say which kind of shelter. GWR_EGID -> register_id where the shelter is a registered building. Mauer -> barrier type wall (outlined as an area). Bruecke_Passerelle -> bridge_area. wichtige_Treppe -> paved_area class steps. Bahnsteig -> paved_area class platform. Not read: fountain basins (Brunnen: an area, and street furniture is read as points), underground buildings, other building parts (eaves and overhangs: the building's own outline holds them), tunnels and culverts (below ground), pillars, bank protection, sills, monuments, masts, silos and towers (LCSF and the GWR outline the standing buildings).",
+  "Box and countries: those of sources/barriers_ch_av_soli.json (the same service)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   45.8,
+   5.9,
+   47.85,
+   10.5
+  ]
+ ],
+ "countries": [
+  "CHE"
+ ],
+ "sample": [
+  46.947,
+  7.444
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://wfs.geodienste.ch/av_0/deu?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=ms:SOSF&outputFormat=application/json;%20subtype=geojson&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "Art": "Unterstand"
+   },
+   "kind": "building",
+   "geom": "area",
+   "set": {
+    "type": "roof"
+   },
+   "attrs": {
+    "register_id": "GWR_EGID"
+   }
+  },
+  {
+   "match": {
+    "Art": "Mauer"
+   },
+   "kind": "barrier",
+   "geom": "area",
+   "set": {
+    "type": "wall"
+   }
+  },
+  {
+   "match": {
+    "Art": "Bruecke_Passerelle"
+   },
+   "kind": "bridge_area",
+   "geom": "area"
+  },
+  {
+   "match": {
+    "Art": "wichtige_Treppe"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "set": {
+    "class": "steps"
+   }
+  },
+  {
+   "match": {
+    "Art": "Bahnsteig"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "set": {
+    "class": "platform"
+   }
+  }
+ ]
+}
