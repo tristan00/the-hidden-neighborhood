@@ -241,7 +241,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let parent_id = joined_id(m)?;
     let ms = load_all(&map::defs::root().join("sources"))?;
     let parent = ms.iter().find(|x| x.id == parent_id).with_context(|| format!("{}: joins {parent_id}, which is not a manifest", m.id))?;
-    let mut claims = match crate::fetch_one(parent, proj, half, &[])? {
+    let mut claims = match crate::fetch_one(parent, proj, half, &[], &[])? {
         Got::Claims(c, ..) => c,
         Got::Nothing(why) => return Ok(Got::Nothing(format!("{parent_id} has nothing here: {why}"))),
         Got::Raster(..) => bail!("{}: joins {parent_id}, which gives a raster", m.id),

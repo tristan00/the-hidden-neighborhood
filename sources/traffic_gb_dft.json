@@ -1,0 +1,69 @@
+{
+ "id": "traffic_gb_dft",
+ "name": "DfT road traffic statistics: annual average daily flow by count point (Great Britain)",
+ "license": "Open Government Licence v3.0 (Department for Transport)",
+ "notes": [
+  "keyless DfT road traffic API (https://roadtraffic.dft.gov.uk/docs/index.html): it answers by local authority, not by box, so the authority is looked up first: postcodes.io (keyless, OGL, https://postcodes.io/docs) gives the ONS code of the district at the point (radius 2000 m), the API's local-authorities endpoint its id; the count points of that authority for the year are then kept to the square",
+  "year 2025: the latest year the API answers for (checked 2026-12-13); all_motor_vehicles is the AADF of all motor vehicles, estimation_method Counted or Estimated (DfT's own)",
+  "kind traffic_count feeds the game's traffic only"
+ ],
+ "role": "evidence",
+ "adapter": "json_records",
+ "priority": 0,
+ "coverage": [
+  [
+   49.8,
+   -8.7,
+   60.9,
+   1.8
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "sample": [
+  51.50622,
+  -0.14409
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "lookups": [
+   {
+    "name": "district",
+    "url": "https://api.postcodes.io/postcodes?lon={lon}&lat={lat}&limit=1&radius=2000",
+    "pointer": "/result/0/codes/admin_district"
+   },
+   {
+    "name": "authority",
+    "url": "https://roadtraffic.dft.gov.uk/api/local-authorities?filter[ons_code]={district}",
+    "pointer": "/0/id"
+   }
+  ],
+  "url": "https://roadtraffic.dft.gov.uk/api/average-annual-daily-flow?filter[local_authority_id]={authority}&filter[year]=2025&page[size]=500&page[number]={page}",
+  "records": "/data",
+  "per_page": 500,
+  "max_pages": 20,
+  "lat_field": "latitude",
+  "lon_field": "longitude",
+  "in_box": true
+ },
+ "rules": [
+  {
+   "match": {
+    "all_motor_vehicles": "*"
+   },
+   "kind": "traffic_count",
+   "geom": "point",
+   "attrs": {
+    "aadt": "all_motor_vehicles",
+    "year": "year",
+    "road": "road_name",
+    "station": "count_point_id",
+    "method": "estimation_method",
+    "hgv": "all_hgvs",
+    "buses": "buses_and_coaches",
+    "pedal_cycles": "pedal_cycles"
+   }
+  }
+ ]
+}

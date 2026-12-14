@@ -1,0 +1,14 @@
+{
+  "head" : {
+    "vars" : [ "side" ]
+  },
+  "results" : {
+    "bindings" : [ {
+      "side" : {
+        "xml:lang" : "en",
+        "type" : "literal",
+        "value" : "left"
+      }
+    } ]
+  }
+}

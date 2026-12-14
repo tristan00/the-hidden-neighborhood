@@ -43,6 +43,10 @@ pub struct Rule {
     /// name starts with `_` are working values (a field a derived attribute reads), never emitted.
     #[serde(default)]
     pub words: BTreeMap<String, Lex>,
+    /// values a publisher writes for "not stated" (a pattern, see `claims::matches`, e.g. CBS's
+    /// -99997 for a figure kept secret): a field holding one counts as absent for this rule
+    #[serde(default)]
+    pub missing: Option<String>,
 }
 
 /// a number from a record's field (numbers and numeric text; "a|b": the first of them present)
@@ -92,6 +96,11 @@ pub struct Manifest {
     /// of them gave a raster of these names here (a coarser model kept for where a survey is missing)
     #[serde(default)]
     pub unless: Vec<String>,
+    /// sources whose claims this one reads (the QIDs tagged on OSM buildings, the speed limits on
+    /// OSM roads): it is fetched after them and given their claims; a source named here must not
+    /// itself read others
+    #[serde(default)]
+    pub reads: Vec<String>,
     /// for a raster: the name concepts know it by (several sources covering different countries
     /// provide the same raster); the id when absent
     #[serde(default)]
@@ -151,6 +160,14 @@ impl Manifest {
                 continue;
             }
             done_groups.push(group);
+            let kept: BTreeMap<String, Value>;
+            let fields = match &r.missing {
+                Some(pat) => {
+                    kept = fields.iter().filter(|(_, v)| !matches(Some(&match v { Value::String(s) => s.clone(), v => v.to_string() }), pat)).map(|(k, v)| (k.clone(), v.clone())).collect();
+                    &kept
+                }
+                None => fields,
+            };
             let mut a: BTreeMap<String, Value> = r.set.clone();
             for (attr, src) in &r.attrs {
                 if let Some(v) = src.split('|').find_map(|f| fields.get(f).filter(|v| !v.is_null() && v.as_str() != Some(""))) {
@@ -235,6 +252,11 @@ pub fn load_all(dir: &Path) -> Result<Vec<Manifest>> {
             for (a, l) in r.words.iter_mut() {
                 *l = Lex::Inline(l.table().with_context(|| format!("manifest {}: words of {a}", m.id))?);
             }
+        }
+    }
+    for m in &v {
+        if let Some(r) = m.reads.iter().find(|r| !v.iter().any(|o| &o.id == *r && o.reads.is_empty())) {
+            bail!("manifest {}: reads {r}, which is not a manifest that reads no others", m.id);
         }
     }
     for i in 0..v.len() {
@@ -323,5 +345,23 @@ mod tests {
         let b = rec(&[("WALL", json!("Half vinyl/half brick")), ("TYPE", json!("XX"))]);
         assert!(b.get("wall_material").is_none() && b.get("wall_material_unread").is_none());
         assert_eq!(b["type_unread"], json!("XX"));
+    }
+
+    /// a publisher's code for "not stated" leaves the attribute out, in attrs and derive alike
+    #[test]
+    fn missing_values_state_nothing() {
+        let m: Manifest = serde_json::from_value(json!({
+            "id": "t", "name": "t", "license": "t", "role": "facts", "adapter": "features", "priority": 0, "coverage": "global", "tile_zoom": 0,
+            "rules": [{"match": {"id": "*"}, "kind": "census_area", "geom": "area", "missing": "-99997|-99995",
+                       "attrs": {"households": "n"}, "derive": {"owner_share": ["*", "pct", 0.01]}}]
+        }))
+        .unwrap();
+        let f: BTreeMap<String, Value> = [("id".to_string(), json!("x")), ("n".to_string(), json!(-99997)), ("pct".to_string(), json!(-99995))].into();
+        let a = m.apply(&f, "area").remove(0).1;
+        assert!(a.is_empty(), "{a:?}");
+        let f: BTreeMap<String, Value> = [("id".to_string(), json!("x")), ("n".to_string(), json!(565)), ("pct".to_string(), json!(16))].into();
+        let a = m.apply(&f, "area").remove(0).1;
+        assert_eq!(a["households"], json!(565));
+        assert!((a["owner_share"].as_f64().unwrap() - 0.16).abs() < 1e-9);
     }
 }

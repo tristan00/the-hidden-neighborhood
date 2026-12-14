@@ -41,7 +41,8 @@ pub fn probe(dir: &Path, id: &str, proj: &Proj, half: f64) -> Result<String> {
         return Ok(format!("{id}: out of coverage here"));
     }
     let t = Instant::now();
-    let got = fetch_one(m, proj, half, &[])?;
+    let given = read_claims(&ms, m, proj, half)?;
+    let got = fetch_one(m, proj, half, &[], &given)?;
     let secs = t.elapsed().as_secs_f64();
     Ok(match got {
         Got::Nothing(why) => format!("{id}: nothing here ({secs:.1}s): {why}"),
@@ -107,7 +108,7 @@ pub fn probe_all(dir: &Path, only: &[String]) -> Result<Vec<Probed>> {
         for _ in 0..pd.parallel.max(1) {
             sc.spawn(|| loop {
                 let Some(m) = queue.lock().unwrap_or_else(|e| e.into_inner()).pop() else { break };
-                let r = probe_one(m, &pd);
+                let r = probe_one(dir, m, &pd);
                 out.lock().unwrap_or_else(|e| e.into_inner()).push(r);
             });
         }
@@ -117,7 +118,25 @@ pub fn probe_all(dir: &Path, only: &[String]) -> Result<Vec<Probed>> {
     Ok(v)
 }
 
-fn probe_one(m: &Manifest, pd: &ProbeDef) -> Probed {
+/// the claims of the sources `m` reads, each fetched here as a build would (a source out of
+/// coverage gives none; one that fails fails the probe)
+fn read_claims(ms: &[Manifest], m: &Manifest, proj: &Proj, half: f64) -> Result<Vec<map::claims::Claim>> {
+    let mut out = vec![];
+    for r in &m.reads {
+        let o = ms.iter().find(|x| &x.id == r).with_context(|| format!("{}: reads {r}, which is not a manifest", m.id))?;
+        let (s, w, n, e) = proj.bbox(o.radius_m.unwrap_or(half));
+        let country = if o.countries.is_empty() { None } else { countries::at((s + n) / 2.0, (w + e) / 2.0)? };
+        if !o.covers(s, w, n, e, country.as_deref()) {
+            continue;
+        }
+        if let Got::Claims(c, ..) = fetch_one(o, proj, half, &[], &[]).with_context(|| format!("{r}, read by {}", m.id))? {
+            out.extend(c);
+        }
+    }
+    Ok(out)
+}
+
+fn probe_one(dir: &Path, m: &Manifest, pd: &ProbeDef) -> Probed {
     let t = Instant::now();
     let mut p = Probed { id: m.id.clone(), sample: m.sample, outcome: "failed", count: 0, secs: 0.0, note: String::new() };
     let Some([lat, lon]) = m.sample else {
@@ -137,7 +156,8 @@ fn probe_one(m: &Manifest, pd: &ProbeDef) -> Probed {
         if !m.covers(s, w, n, e, country.as_deref()) {
             return Ok(Got::Nothing(format!("out_of_coverage: the sample is in {}", country.unwrap_or_default())));
         }
-        fetch_one(m, &proj, half, &[])
+        let given = read_claims(&load_all(dir)?, m, &proj, half)?;
+        fetch_one(m, &proj, half, &[], &given)
     })();
     p.secs = t.elapsed().as_secs_f64();
     let clip = |s: String| s.replace(['\t', '\n'], " ").chars().take(pd.note_chars).collect::<String>();

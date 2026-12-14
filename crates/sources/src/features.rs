@@ -38,6 +38,13 @@ struct Params {
     /// extra request headers (a PostgREST service answers GeoJSON for Accept: application/geo+json)
     #[serde(default)]
     headers: BTreeMap<String, String>,
+    /// JSON pointer to the features in an answer (GeoJSON's /features unless a service nests them)
+    #[serde(default = "features_pointer")]
+    features: String,
+}
+
+fn features_pointer() -> String {
+    "/features".into()
 }
 
 /// the features' positions from EPSG `from` to lon/lat, in one transformation
@@ -70,7 +77,7 @@ fn collect<'a>(v: &'a mut Value, out: &mut Vec<&'a mut Value>) {
 }
 
 /// nested properties flattened to dotted names (a.b.c), as the rules name them
-fn flatten(prefix: &str, v: &Value, out: &mut BTreeMap<String, Value>) {
+pub(crate) fn flatten(prefix: &str, v: &Value, out: &mut BTreeMap<String, Value>) {
     match v {
         Value::Object(o) => {
             for (k, x) in o {
@@ -99,7 +106,7 @@ fn fetch_box(p: &Params, (s, w, n, e): (f64, f64, f64, f64), cache: &std::path::
             }
             let b = net::get_req(&u, &rq)?.with_context(|| format!("404 from {u}"))?;
             let j: Value = serde_json::from_slice(&b).with_context(|| format!("not JSON from {u}: {}", net::excerpt(&b)))?;
-            let got = j["features"].as_array().with_context(|| format!("no features in the answer to {u}: {}", net::excerpt(j.to_string().as_bytes())))?;
+            let got = j.pointer(&p.features).and_then(|f| f.as_array()).with_context(|| format!("no features in the answer to {u}: {}", net::excerpt(j.to_string().as_bytes())))?;
             let k = got.len();
             feats.extend(got.iter().cloned());
             next = match p.protocol.as_str() {

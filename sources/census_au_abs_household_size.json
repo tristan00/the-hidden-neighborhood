@@ -1,0 +1,65 @@
+{
+ "id": "census_au_abs_household_size",
+ "name": "ABS Census 2021 General Community Profile G35 number of persons usually resident in dwelling, by SA2 (Australia)",
+ "license": "CC BY 4.0, Australian Bureau of Statistics",
+ "notes": [
+  "the area: the 2021 Statistical Area Level 2 holding the centre and its state code, from the ABS ASGS 2021 SA2 layer (keyless ArcGIS MapServer geo.abs.gov.au/arcgis/rest/services/ASGS2021/SA2)",
+  "the table: ABS Data API (keyless SDMX REST, https://data.api.abs.gov.au, CSV output) dataflow ABS,C21_G35_SA2, key ._T.{sa2}.SA2.{state} (dimensions in the dataflow's order; '.' leaves one open: the category column NPRD)",
+  "category codes from the dataflow's own codelist (CL_C21_NPRD02: _T total, 1..5 persons, 6 six or more; household composition HHCD fixed at _T, read 2026-12-14)"
+ ],
+ "role": "evidence",
+ "adapter": "area_table",
+ "priority": 0,
+ "coverage": [
+  [
+   -43.7,
+   112.9,
+   -10.0,
+   154.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -33.8688,
+  151.2093
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "lookups": [
+   {
+    "name": "sa2",
+    "url": "https://geo.abs.gov.au/arcgis/rest/services/ASGS2021/SA2/MapServer/0/query?geometry={lon},{lat}&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=sa2_code_2021,state_code_2021&returnGeometry=false&f=json",
+    "pointer": "/features/0/attributes/sa2_code_2021"
+   },
+   {
+    "name": "state",
+    "url": "https://geo.abs.gov.au/arcgis/rest/services/ASGS2021/SA2/MapServer/0/query?geometry={lon},{lat}&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=sa2_code_2021,state_code_2021&returnGeometry=false&f=json",
+    "pointer": "/features/0/attributes/state_code_2021"
+   }
+  ],
+  "url": "https://data.api.abs.gov.au/rest/data/ABS,C21_G35_SA2/._T.{sa2}.SA2.{state}?format=csv",
+  "key_column": "NPRD",
+  "value_column": "OBS_VALUE"
+ },
+ "rules": [
+  {
+   "match": {
+    "sa2": "*"
+   },
+   "kind": "census_area",
+   "geom": "point",
+   "attrs": {
+    "area_id": "sa2",
+    "households": "_T",
+    "households_1_person": "1",
+    "households_2_persons": "2",
+    "households_3_persons": "3",
+    "households_4_persons": "4",
+    "households_5_persons": "5",
+    "households_6_plus_persons": "6"
+   }
+  }
+ ]
+}

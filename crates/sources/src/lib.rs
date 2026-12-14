@@ -3,8 +3,15 @@
 
 pub mod arcgis;
 pub mod citygml;
+pub mod area_table;
 pub mod features;
+pub mod climate;
 pub mod gbif;
+pub mod gbif_species;
+pub mod gtfs;
+pub mod json_records;
+pub mod place;
+pub mod wikidata;
 pub mod geojsonl;
 pub mod gml;
 pub mod join;
@@ -40,8 +47,9 @@ pub struct Fetched {
 }
 
 
-/// fetch one manifest for a place; `half` is the half-size of the fetch square in metres
-pub(crate) fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]) -> Result<Got> {
+/// fetch one manifest for a place; `half` is the half-size of the fetch square in metres; `rasters`
+/// are the other sources' rasters (for models), `claims` the claims of the sources it `reads`
+pub(crate) fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster], claims: &[Claim]) -> Result<Got> {
     let half = m.radius_m.unwrap_or(half);
     match m.adapter.as_str() {
         "osm" => osm::fetch(m, proj, half),
@@ -64,6 +72,13 @@ pub(crate) fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]
         "gml_wfs" => gml::fetch(m, proj, half),
         "stac_cog" => stac::fetch(m, proj, half),
         "join" => join::fetch(m, proj, half),
+        "wikidata" => wikidata::fetch(m, proj, half, claims),
+        "place" => place::fetch(m, proj, half, claims),
+        "climatology" => climate::fetch(m, proj, half),
+        "gbif_species" => gbif_species::fetch(m, proj, half),
+        "json_records" => json_records::fetch(m, proj, half),
+        "gtfs" => gtfs::fetch(m, proj, half),
+        "area_table" => area_table::fetch(m, proj, half),
         a => bail!("{}: unknown adapter {a}", m.id),
     }
 }
@@ -83,6 +98,9 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     // model sources read other sources' rasters, so they run after the others; joins add a table's
     // attributes to another source's claims, so they run after everything else
     let (joins, cover): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "join");
+    // sources that read other sources' claims run after the first rounds
+    let (readers, cover): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| !m.reads.is_empty());
+    // model sources read other sources' rasters, so they run after the others
     let (models, plain): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "model");
     // a source that another's raster makes unneeded waits for the first round
     let (later, plain): (Vec<Manifest>, Vec<Manifest>) = plain.into_iter().partition(|m| !m.unless.is_empty());
@@ -93,7 +111,7 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
                 let results = &results;
                 sc.spawn(move || {
                     let t = Instant::now();
-                    let r = fetch_one(m, proj, half, &[]);
+                    let r = fetch_one(m, proj, half, &[], &[]);
                     results.lock().unwrap().push((m.clone(), r, t.elapsed()));
                 });
             }
@@ -162,9 +180,26 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     if f.rasters.len() < before {
         ledger.gap("rasters given by more than one source (the higher priority, then the finest, kept)", dropped.join("; "));
     }
+    let read: Mutex<Vec<(Manifest, Result<Got>, std::time::Duration)>> = Mutex::new(vec![]);
+    std::thread::scope(|sc| {
+        for m in &readers {
+            let (read, f) = (&read, &f);
+            sc.spawn(move || {
+                let t = Instant::now();
+                let given: Vec<Claim> = f.facts.iter().chain(&f.evidence).filter(|c| m.reads.contains(&c.source)).cloned().collect();
+                let r = fetch_one(m, proj, half, &[], &given);
+                read.lock().unwrap().push((m.clone(), r, t.elapsed()));
+            });
+        }
+    });
+    let mut rs = read.into_inner().unwrap();
+    rs.sort_by(|a, b| a.0.id.cmp(&b.0.id));
+    for (m, r, t) in rs {
+        take(&mut f, &mut prio, ledger, &mut failed, m, r, t);
+    }
     for m in models {
         let t = Instant::now();
-        let r = fetch_one(&m, proj, half, &f.rasters);
+        let r = fetch_one(&m, proj, half, &f.rasters, &[]);
         take(&mut f, &mut prio, ledger, &mut failed, m, r, t.elapsed());
     }
     for m in joins {

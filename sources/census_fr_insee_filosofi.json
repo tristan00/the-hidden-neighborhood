@@ -1,0 +1,74 @@
+{
+ "id": "census_fr_insee_filosofi",
+ "name": "INSEE Filosofi 200 m grid (households, ages, tenure, dwelling type and age)",
+ "license": "Licence Ouverte / Open Licence 2.0 (Etalab), INSEE, served by the IGN Géoplateforme",
+ "notes": [
+  "keyless Géoplateforme WFS 2.0 (https://data.geopf.fr/wfs/ows), layer INSEE.FILOSOFI.INDICATORS:carreaux_200m, GeoJSON in EPSG:4326 (lon, lat order in the answer): INSEE's Revenus, pauvreté et niveau de vie (Filosofi) on the 200 m grid (INSPIRE CRS3035RES200m cells)",
+  "field meanings (INSEE, 'Données carroyées - Filosofi', dictionnaire des variables): ind persons, men households, men_1ind / men_5ind households of 1 / 5+ persons, men_prop owner households, men_coll households in collective housing (flats), men_mais households in houses, log_soc social dwellings, log_av45 / log_45_70 / log_70_90 / log_ap90 dwellings built before 1945, 1945-1969, 1970-1989, from 1990, part_ind_0_17_div_ind and part_ind_65p_div_ind the shares (%) of persons under 18 and 65 or over",
+  "INSEE rounds and imputes small cells to keep households from being identified (i_car_est flags an imputed cell): the counts are those it publishes",
+  "kind census_cell: a grid cell, like the Zensus 2022 grid (other_de_zensus2022)"
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "sample": [
+  43.60472,
+  3.8738
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=INSEE.FILOSOFI.INDICATORS:carreaux_200m&outputFormat=application/json&srsName=EPSG:4326&BBOX={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&COUNT={count}&STARTINDEX={start}",
+  "page": 500,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "id_inspire": "*"
+   },
+   "kind": "census_cell",
+   "geom": "area",
+   "attrs": {
+    "cell_id": "id_inspire",
+    "population": "ind",
+    "households": "men",
+    "households_1_person": "men_1ind",
+    "households_5_plus_persons": "men_5ind",
+    "households_owner": "men_prop",
+    "households_in_flats": "men_coll",
+    "households_in_houses": "men_mais",
+    "dwellings_social": "log_soc",
+    "dwellings_built_before_1945": "log_av45",
+    "dwellings_built_1945_1969": "log_45_70",
+    "dwellings_built_1970_1989": "log_70_90",
+    "dwellings_built_from_1990": "log_ap90",
+    "imputed": "i_car_est"
+   },
+   "derive": {
+    "share_age_0_17": [
+     "*",
+     "part_ind_0_17_div_ind",
+     0.01
+    ],
+    "share_age_65_plus": [
+     "*",
+     "part_ind_65p_div_ind",
+     0.01
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,55 @@
+{
+ "id": "traffic_us_pa_penndot",
+ "name": "PennDOT Roadway Traffic Volume (Pennsylvania)",
+ "license": "public domain (PennDOT Open Data)",
+ "notes": [
+  "layer opendata/roadwaytraffic/0: CUR_AADT the current AADT of the segment (the layer states no year), TRK_PCT truck percentage",
+  "kind traffic_count feeds the game's traffic only (no cars in map.json); asked as GeoJSON over the box through the features adapter's WFS-style paging (resultOffset/resultRecordCount)"
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   39.72,
+   -80.52,
+   42.27,
+   -74.69
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  39.96819,
+  -75.16024
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gis.penndot.pa.gov/gis/rest/services/opendata/roadwaytraffic/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=ST_RT_NO,CUR_AADT,TRK_PCT&outSR=4326&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "CUR_AADT": "*"
+   },
+   "attrs": {
+    "aadt": "CUR_AADT",
+    "road": "ST_RT_NO"
+   },
+   "derive": {
+    "truck_share": [
+     "*",
+     "TRK_PCT",
+     0.01
+    ]
+   },
+   "kind": "traffic_count",
+   "geom": "line"
+  }
+ ]
+}

@@ -1,0 +1,53 @@
+{
+ "id": "brands_wikidata",
+ "name": "Wikidata brand colours of OSM shops tagged brand:wikidata=",
+ "license": "Wikidata, CC0",
+ "notes": [
+  "Wikidata Query Service (keyless); the QIDs are the brand_wikidata attribute of the osm shop claims (brand:wikidata=, as the Name Suggestion Index writes it)",
+  "P465 sRGB colour hex triplet -> brand_colour (#RRGGBB), the brand's label in English -> brand",
+  "brand colours are what storefronts show; they attach to the shop claim that carried the QID"
+ ],
+ "role": "facts",
+ "adapter": "wikidata",
+ "priority": 40,
+ "coverage": "global",
+ "sample": [
+  40.0606,
+  -83.0186
+ ],
+ "tile_zoom": 0,
+ "reads": [
+  "osm"
+ ],
+ "params": {
+  "endpoint": "https://query.wikidata.org/sparql",
+  "query": "SELECT ?item ?colour ?brand WHERE { VALUES ?item { {values} } OPTIONAL { ?item wdt:P465 ?hex. BIND(CONCAT(\"#\", ?hex) AS ?colour) } OPTIONAL { ?item rdfs:label ?brand. FILTER(LANG(?brand) = \"en\") } }",
+  "chunk": 200,
+  "key": "item",
+  "qid_attr": "brand_wikidata"
+ },
+ "rules": [
+  {
+   "match": {
+    "item": "*"
+   },
+   "kind": "shop",
+   "geom": "point",
+   "attrs": {
+    "brand_colour": "colour",
+    "brand": "brand"
+   }
+  },
+  {
+   "match": {
+    "item": "*"
+   },
+   "kind": "shop",
+   "geom": "area",
+   "attrs": {
+    "brand_colour": "colour",
+    "brand": "brand"
+   }
+  }
+ ]
+}

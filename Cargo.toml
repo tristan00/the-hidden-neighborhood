@@ -16,6 +16,7 @@ rayon = "1"
 toml = "0.8"
 tiff = "0.9"
 flate2 = "1"
+jiff = { version = "0.2", default-features = false, features = ["std"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 map = { path = "crates/map" }
 sources = { path = "crates/sources" }

@@ -1,0 +1,50 @@
+{
+ "id": "waste_us_dc_dpw",
+ "name": "DPW trash pickup days by route (District of Columbia)",
+ "license": "CC BY 4.0 (Open Data DC, District of Columbia Department of Public Works)",
+ "notes": [
+  "keyless ArcGIS MapServer DCGIS_DATA/Public_Service_WebMercator layer 28 'Trash Pickup Days' (Open Data DC item 7c6443b23d364689be9b34324e6c677d), GeoJSON over the box",
+  "DAY_: the route's collection days as DPW writes them ('Tuesday/Friday'); ROUTE_ID the route; CUST_CNT customers on the route",
+  "kind waste_collection feeds the game's schedules"
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   38.79,
+   -77.12,
+   39.0,
+   -76.9
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  38.929,
+  -77.031
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Public_Service_WebMercator/MapServer/28/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=ROUTE_ID,DAY_,CUST_CNT&outSR=4326&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "ROUTE_ID": "*"
+   },
+   "kind": "waste_collection",
+   "geom": "area",
+   "attrs": {
+    "refuse_days": "DAY_",
+    "area_id": "ROUTE_ID",
+    "customers": "CUST_CNT"
+   }
+  }
+ ]
+}

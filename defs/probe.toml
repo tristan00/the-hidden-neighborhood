@@ -5,7 +5,7 @@
 # a place's raster are enough for a summary, and a prime stride does not fall in step with rows.
 sample_stride = 97
 # Example values listed per attribute of a claim kind: a line's worth.
-examples = 8
+examples = 20
 # `mapmaker probe --all`: each source asked over a square this size around its sample point (half
 # the side, m): a street block, enough to hold a few buildings, trees or parcels of any register
 sample_half = 100.0

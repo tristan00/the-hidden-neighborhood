@@ -1,0 +1,51 @@
+{
+ "id": "traffic_us_ca_caltrans",
+ "name": "Caltrans Traffic Volumes AADT (California state highways)",
+ "license": "public domain (Caltrans GIS open data; (c) State of California, free to use)",
+ "notes": [
+  "layer CHhighway/Traffic_AADT: AADT ahead of and behind each post mile point (AHEAD_AADT, BACK_AADT); aadt is the ahead figure, else the back one",
+  "kind traffic_count feeds the game's traffic only (no cars in map.json); asked as GeoJSON over the box through the features adapter's WFS-style paging (resultOffset/resultRecordCount)"
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   32.52,
+   -124.42,
+   42.01,
+   -114.12
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  34.05282,
+  -118.25882
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://caltrans-gis.dot.ca.gov/arcgis/rest/services/CHhighway/Traffic_AADT/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=RTE,DESCRIPTION,AHEAD_AADT,BACK_AADT&outSR=4326&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "RTE": "*"
+   },
+   "attrs": {
+    "aadt": "AHEAD_AADT|BACK_AADT",
+    "aadt_ahead": "AHEAD_AADT",
+    "aadt_back": "BACK_AADT",
+    "road": "RTE",
+    "location": "DESCRIPTION"
+   },
+   "kind": "traffic_count",
+   "geom": "point"
+  }
+ ]
+}
