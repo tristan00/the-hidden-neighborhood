@@ -32,6 +32,9 @@ pub struct GameLayer {
     pub kingdoms: Vec<Kingdom>,
     /// what no source gave here and was therefore left out or filled (module: what)
     pub notes: Vec<String>,
+    /// what the sim's people and pets react to (defs/game/schedule.toml [reflex])
+    #[serde(default)]
+    pub reflexes: BTreeMap<String, f64>,
 }
 
 /// when the game starts and what the day holds
@@ -201,6 +204,9 @@ pub struct Home {
 pub struct Resident {
     /// adult roles (commuter, home_worker, shift, carer, student), child, senior, dog, cat
     pub role: String,
+    /// a given name common for the year of birth in the place's country (census defs)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub age: u32,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sex: String,
@@ -284,6 +290,10 @@ pub struct Car {
     pub spot: String,
     pub length: f64,
     pub width: f64,
+    /// road nodes from the node nearest the car to the nearest exit far enough away (a household
+    /// car leaving the map)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leave: Vec<usize>,
 }
 
 /// vehicles passing along a road path at a headway

@@ -20,6 +20,10 @@ gate_gap = 0.075
 # surfaces (driveways, parking bays); garages (OSM building=garage, garages, carport)
 drive_streets = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service", "alley", "road", "busway", "link", "driveway", "parking_aisle"]
 drive_surfaces = ["driveway", "parking_bay"]
+# a surface of these kinds on no lot that meets a drivable carriageway is carriageway (junction cores,
+# between divided carriageways): asphalt is the paving of carriageways (OSM surface=asphalt is the
+# commonest surface of highway=* in both countries, taginfo), sidewalks are drawn as walk/paving
+street_surfaces = ["asphalt"]
 drive_buildings = ["garage", "garages", "carport"]
 
 # nobody walks within this distance (m) of a rail track's gauge: the swept envelope of a train

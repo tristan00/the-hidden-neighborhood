@@ -96,7 +96,10 @@ fn dwellings(map: &Map, d: &HomesDef, bi: usize, b: &Building, lot: Option<usize
     }
     let lot_use = lot.map(|l| map.lots[l].land_use.as_str()).unwrap_or("");
     let is_house = lot.is_some_and(|l| map.lots[l].house == Some(bi));
-    let lives = d.dwelling_kinds.contains(&b.kind) || words_in(&b.use_, &d.residential_words) || b.units.is_some_and(|u| u > 0) || is_house || (b.use_.is_empty() && words_in(lot_use, &d.residential_words));
+    // a residential lot's use speaks for its buildings only when the lot names no house: where it
+    // does, the other buildings on it are its garage and sheds
+    let lot_speaks = lot.is_some_and(|l| map.lots[l].house.is_none()) && b.use_.is_empty() && words_in(lot_use, &d.residential_words);
+    let lives = d.dwelling_kinds.contains(&b.kind) || words_in(&b.use_, &d.residential_words) || b.units.is_some_and(|u| u > 0) || is_house || lot_speaks;
     if !lives {
         return 0;
     }

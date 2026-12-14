@@ -86,6 +86,7 @@ const ALLOW: &[Allow] = &[
     ("game/src/rng.rs", "31", "const SHIFT3", "SplitMix64 output mix shift (Steele, Lea and Flood 2014)"),
     ("game/src/rng.rs", "0xcbf29ce484222325", "const FNV_OFFSET", "FNV-1a 64-bit offset basis"),
     ("game/src/rng.rs", "0x0100000001b3", "const FNV_PRIME", "FNV-1a 64-bit prime"),
+    ("game/src/plan.rs", "4", "const YEAR_DIGITS", "ISO 8601-1: a calendar date starts with a four-digit year"),
     ("game/src/body.rs", "100.0", "const CM", "centimetres in a metre (SI)"),
     ("game/src/wildlife/mod.rs", "10000.0", "const M2_PER_HA", "square metres in a hectare (SI Brochure table 8)"),
     // the protobuf wire format (protobuf.dev, "Encoding")

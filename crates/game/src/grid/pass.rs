@@ -173,5 +173,5 @@ pub fn walk_clear(w: &Walker, a: Pt, b: Pt) -> bool {
 /// somewhere to put a walker or a thing down: a cell the body stands in, off the carriageway, off
 /// every solid
 pub fn clear_spot(w: &Walker, k: usize) -> bool {
-    w.stand(k) && !w.g.road[k] && w.g.top[k] <= 0.0 && w.g.bar[k] == 0
+    w.stand(k) && !w.g.road[k] && !w.g.drive[k] && w.g.top[k] <= 0.0 && w.g.bar[k] == 0
 }

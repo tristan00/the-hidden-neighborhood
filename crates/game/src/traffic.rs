@@ -32,6 +32,9 @@ pub struct TrafficDef {
     pub van: [f64; 2],
     pub bicycle: [f64; 2],
     pub kerb_stall: f64,
+    pub kerb_default_classes: Vec<String>,
+    pub travel_lane: f64,
+    pub parking_lane: f64,
     pub bay_stall: f64,
     pub kerb_max: f64,
     pub bay_max: f64,
@@ -69,7 +72,10 @@ fn kerb_spaces(map: &Map, t: &TrafficDef, np: &NoParking, junctions: &[Pt]) -> V
     for s in &map.streets {
         for side in 0..2 {
             let pos = s.parking[side].position.as_str();
-            if !matches!(pos, "lane" | "street_side" | "on_kerb" | "half_on_kerb") || s.line.len() < 2 {
+            // where nothing is stated, a street of a kerb-parking class parks on a side wide enough
+            // for a travel lane and a parking lane
+            let default = pos.is_empty() && t.kerb_default_classes.contains(&s.class) && s.half[side] >= t.travel_lane + t.parking_lane;
+            if !(default || matches!(pos, "lane" | "street_side" | "on_kerb" | "half_on_kerb")) || s.line.len() < 2 {
                 continue;
             }
             let sg = if side == 0 { 1.0 } else { -1.0 };
@@ -106,7 +112,11 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     }
     let junctions: Vec<Pt> = degree.iter().filter(|(_, d)| **d >= 3).map(|(n, _)| c.layer.roads.nodes[*n]).collect();
     let mut kerb = match t.no_parking.get(&country) {
-        Some(np) => kerb_spaces(map, &t, np, &junctions),
+        Some(np) => {
+            let stated = map.streets.iter().filter(|s| s.parking.iter().any(|x| !x.position.is_empty())).count();
+            c.note("traffic", "kerb parking", format!("{stated} streets state their kerb parking; elsewhere a residential street parks on each side wider than a travel lane and a parking lane (defs/game/traffic.toml)"));
+            kerb_spaces(map, &t, np, &junctions)
+        }
         None => {
             c.note("traffic", "kerb parking", format!("no no-parking law for country {country} in defs/game/traffic.toml: no car parks at the kerb"));
             vec![]
@@ -138,7 +148,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         let h = &c.layer.homes[hi];
         let mut left = h.cars as usize;
         let put = |q: Pt, dir: Pt, spot: &str, cars: &mut Vec<Car>| {
-            cars.push(Car { home: Some(hi), p: gx::round_pt(p(q)), dir, spot: spot.into(), length: t.car[0], width: t.car[1] });
+            cars.push(Car { home: Some(hi), p: gx::round_pt(p(q)), dir, spot: spot.into(), length: t.car[0], width: t.car[1], leave: vec![] });
         };
         if left > 0 {
             if let Some(g) = h.garage {
@@ -174,14 +184,20 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         }
         unplaced += left;
     }
+    // household cars know their way out: from the nearest road node to the nearest exit far enough
+    let exit_min = def::<crate::roads::RoadsDef>("roads")?.exit_min;
+    let roads = &c.layer.roads;
+    for car in cars.iter_mut().filter(|x| x.home.is_some()) {
+        let near = roads.nodes.iter().enumerate().min_by(|a, b| gx::dist(p(*a.1), p(car.p)).total_cmp(&gx::dist(p(*b.1), p(car.p))).then(a.0.cmp(&b.0))).map(|x| x.0);
+        car.leave = near.and_then(|n| crate::roads::to_exit(roads, n, exit_min)).unwrap_or_default();
+    }
     c.ledger.param("game.traffic.kerb_cars", serde_json::json!(placed_kerb), false, placed_kerb);
     if unplaced > 0 {
         c.note("traffic", "household cars", format!("{unplaced} household cars found no garage, driveway, legal kerb space or bay near home: they are away"));
     }
-    for (i, s) in map.props.iter().enumerate().filter(|(_, s)| t.bike_stands.contains(&s.kind)) {
+    for s in map.props.iter().filter(|s| t.bike_stands.contains(&s.kind)) {
         if rng.chance(t.bike_share) {
-            let _ = i;
-            cars.push(Car { home: None, p: s.p, dir: [s.yaw.cos(), s.yaw.sin()], spot: "stand".into(), length: t.bicycle[0], width: t.bicycle[1] });
+            cars.push(Car { home: None, p: s.p, dir: [s.yaw.cos(), s.yaw.sin()], spot: "stand".into(), length: t.bicycle[0], width: t.bicycle[1], leave: vec![] });
         }
     }
     // passing traffic

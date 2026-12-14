@@ -59,6 +59,7 @@ pub struct GridDef {
     /// street classes cars drive, and surface kinds they drive on off the street
     pub drive_streets: Vec<String>,
     pub drive_surfaces: Vec<String>,
+    pub street_surfaces: Vec<String>,
     /// building kinds cars drive into (garages)
     pub drive_buildings: Vec<String>,
     /// clearance (m) beside a rail track's gauge where nobody walks
@@ -168,6 +169,19 @@ impl Grid {
                 g.road[k] = true;
                 g.drive[k] = drive;
             });
+        }
+        // a street surface on no lot that meets a carriageway is carriageway too: junction cores and
+        // the pavement between divided carriageways, which the street strips leave out
+        for s in map.surfaces.iter().filter(|s| s.lot.is_none() && d.street_surfaces.contains(&s.kind)) {
+            let mut cells = vec![];
+            cells_in(&f, &s.rings, |k| cells.push(k));
+            if cells.iter().any(|k| g.road[*k] && g.drive[*k]) {
+                for k in cells {
+                    g.class[k] = cw;
+                    g.road[k] = true;
+                    g.drive[k] = true;
+                }
+            }
         }
         let deck = ci(&d.deck)?;
         for b in &map.bridges {

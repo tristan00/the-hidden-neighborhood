@@ -7,7 +7,6 @@
 
 use crate::grid::raster::cells_on;
 use crate::grid::VEHICLE_GATE;
-use crate::rng::Rng;
 use crate::{def, Ctx};
 use anyhow::Result;
 use map::game::{RoadEdge, Roads, Walkway};
@@ -235,42 +234,16 @@ pub fn to_exit(r: &Roads, from: usize, min: f64) -> Option<Vec<usize>> {
     }
 }
 
-/// a stroll of `steps` edges from a node, going as straight on as the roads allow at each node
-/// (ties broken by the seed)
-pub fn stroll(r: &Roads, from: usize, steps: usize, rng: &mut Rng) -> Vec<usize> {
-    let mut path = vec![from];
-    let mut heading: Option<P> = None;
-    let mut cur = from;
-    for _ in 0..steps {
-        let mut opts = out_edges(r, cur);
-        if opts.is_empty() {
-            break;
-        }
-        rng.shuffle(&mut opts);
-        let turn = |v: usize| {
-            let dv = gx::norm(gx::sub(p(r.nodes[v]), p(r.nodes[cur])));
-            heading.map(|h| -gx::dot(h, dv)).unwrap_or(0.0)
-        };
-        let (_, next) = opts.into_iter().min_by(|a, b| turn(a.1).total_cmp(&turn(b.1))).unwrap_or((0, cur));
-        heading = Some(gx::norm(gx::sub(p(r.nodes[next]), p(r.nodes[cur]))));
-        path.push(next);
-        cur = next;
-    }
-    path
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn exit_route_and_straight_stroll() {
+    fn exit_route_skips_near_exits() {
         map::defs::init(&map::defs::test_root());
         let e = |a: usize, b: usize, nodes: &[Pt]| RoadEdge { a, b, line: vec![nodes[a], nodes[b]], lanes: vec![vec![], vec![]], forward: 1, ..Default::default() };
         let nodes = vec![[0.0, 0.0], [50.0, 0.0], [100.0, 0.0], [50.0, 30.0]];
         let edges = vec![e(0, 1, &nodes), e(1, 2, &nodes), e(1, 3, &nodes)];
         let r = Roads { nodes: nodes.clone(), edges, exits: vec![2, 3], ..Default::default() };
         assert_eq!(to_exit(&r, 0, 40.0), Some(vec![0, 1, 3]));
-        let mut rng = Rng::new(1, "t");
-        assert_eq!(stroll(&r, 0, 2, &mut rng), vec![0, 1, 2], "straight on at the junction");
     }
 }

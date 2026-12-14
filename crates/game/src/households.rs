@@ -29,6 +29,24 @@ pub struct Country {
     pub school: [f64; 2],
     pub weekend: Vec<u32>,
     pub apartment_m2: f64,
+    pub names: Vec<Names>,
+    pub dog_names: Vec<String>,
+    pub cat_names: Vec<String>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Names {
+    pub from: u32,
+    pub male: Vec<String>,
+    pub female: Vec<String>,
+}
+
+/// a name for someone born in a year, of a sex
+fn name(rng: &mut Rng, k: &Country, born: u32, male: bool) -> String {
+    let Some(band) = k.names.iter().rev().find(|n| n.from <= born).or(k.names.first()) else { return String::new() };
+    let pool = if male { &band.male } else { &band.female };
+    pool.get(rng.below(pool.len())).cloned().unwrap_or_default()
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -85,7 +103,7 @@ fn person(rng: &mut Rng, a: &Ages, role: &str, age: u32) -> Resident {
     let base = if (age as f64) < grown { interp(&a.child_height, age as f64) } else { adult };
     let height = base + rng.normal() * a.adult_height.sd * if (age as f64) < grown { base / adult } else { 1.0 };
     let walk = interp(&a.walk, age as f64);
-    Resident { role: role.into(), age, sex: if male { "male".into() } else { "female".into() }, height, walk, run: walk * a.run_of_walk, driver: false, traits: BTreeMap::new(), week: Default::default() }
+    Resident { role: role.into(), name: String::new(), age, sex: if male { "male".into() } else { "female".into() }, height, walk, run: walk * a.run_of_walk, driver: false, traits: BTreeMap::new(), week: Default::default() }
 }
 
 fn age_in(rng: &mut Rng, band: [u32; 2]) -> u32 {
@@ -99,6 +117,7 @@ pub fn run(c: &mut Ctx, census: Option<Country>) -> Result<()> {
     };
     let a = def::<CensusDef>("census")?.ages;
     let mut rng = Rng::new(c.layer.seed, "households");
+    let year: u32 = crate::plan::pd()?.start.get(..crate::plan::YEAR_DIGITS).and_then(|y| y.parse().ok()).unwrap_or(0);
     let n = c.layer.homes.len();
     // sizes apportioned exactly, larger households to larger dwellings (floor area per dwelling)
     let counts = apportion(n, &k.size);
@@ -156,11 +175,16 @@ pub fn run(c: &mut Ctx, census: Option<Country>) -> Result<()> {
                 drivers += 1;
             }
         }
+        for r in res.iter_mut() {
+            r.name = name(&mut rng, &k, year.saturating_sub(r.age), r.sex == "male");
+        }
         if rng.chance(k.dogs) {
-            res.push(Resident { role: "dog".into(), age: 0, ..Default::default() });
+            let name = k.dog_names.get(rng.below(k.dog_names.len())).cloned().unwrap_or_default();
+            res.push(Resident { role: "dog".into(), name, ..Default::default() });
         }
         if rng.chance(k.cats) {
-            res.push(Resident { role: "cat".into(), age: 0, ..Default::default() });
+            let name = k.cat_names.get(rng.below(k.cat_names.len())).cloned().unwrap_or_default();
+            res.push(Resident { role: "cat".into(), name, ..Default::default() });
         }
         let h = &mut c.layer.homes[home];
         h.residents = res;

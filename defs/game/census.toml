@@ -36,6 +36,17 @@ school = [8.0, 15.0]
 weekend = [6, 7]
 apartment_m2 = 85.0
 
+# given names by birth year (from that year on): the commonest names given in the US, Social
+# Security Administration "Popular Baby Names" (top names of the 1960s, the 1990s and 2023)
+names = [
+  { from = 1900, male = ["Michael", "David", "John", "James", "Robert", "Mark", "William", "Richard"], female = ["Lisa", "Mary", "Susan", "Karen", "Kimberly", "Patricia", "Linda", "Donna"] },
+  { from = 1980, male = ["Michael", "Christopher", "Matthew", "Joshua", "Jacob", "Nicholas", "Andrew", "Daniel"], female = ["Jessica", "Ashley", "Emily", "Sarah", "Samantha", "Amanda", "Brittany", "Elizabeth"] },
+  { from = 2010, male = ["Liam", "Noah", "Oliver", "James", "Elijah", "Mateo", "Theodore", "Henry"], female = ["Olivia", "Emma", "Charlotte", "Amelia", "Sophia", "Mia", "Isabella", "Ava"] },
+]
+# pet names: Rover.com "Top dog names" and "Top cat names" 2023 (US)
+dog_names = ["Luna", "Max", "Bella", "Charlie", "Cooper", "Daisy", "Milo", "Lucy"]
+cat_names = ["Luna", "Oliver", "Leo", "Milo", "Charlie", "Kitty", "Lucy", "Nala"]
+
 [country.FRA]
 # INSEE, recensement 2019 (ménages selon la taille: 1 personne 37 %, 2: 32.5 %, 3: 13.6 %, 4: 11.6 %,
 # 5+: 5.3 %); INSEE bilan démographique 2023 (moins de 18 ans 21.1 %, 65 ans ou plus 21.3 %);
@@ -57,6 +68,17 @@ student_age = 25
 school = [8.5, 16.5]
 weekend = [6, 7]
 apartment_m2 = 63.0
+# prénoms par année de naissance (à partir de): les plus donnés en France, INSEE "Fichier des
+# prénoms" (années 1960, années 1990, 2022)
+names = [
+  { from = 1900, male = ["Philippe", "Patrick", "Christophe", "Thierry", "Pascal", "Eric", "Laurent", "Alain"], female = ["Nathalie", "Isabelle", "Sylvie", "Catherine", "Valérie", "Christine", "Martine", "Sandrine"] },
+  { from = 1980, male = ["Nicolas", "Julien", "Thomas", "Kevin", "Alexandre", "Maxime", "Romain", "Anthony"], female = ["Julie", "Laura", "Camille", "Marie", "Sarah", "Manon", "Pauline", "Émilie"] },
+  { from = 2010, male = ["Gabriel", "Léo", "Raphaël", "Arthur", "Louis", "Jules", "Adam", "Lucas"], female = ["Jade", "Louise", "Ambre", "Alba", "Emma", "Rose", "Alice", "Lina"] },
+]
+# noms d'animaux: I-CAD (fichier national d'identification), lettre de l'année 2023 ("T") - the
+# names given most in recent years: chiens et chats
+dog_names = ["Rocky", "Max", "Ruby", "Tango", "Nala", "Lucky", "Oslo", "Tina"]
+cat_names = ["Tigrou", "Minou", "Félix", "Nala", "Simba", "Caramel", "Plume", "Oslo"]
 
 # ages and bodies, the same everywhere
 [ages]

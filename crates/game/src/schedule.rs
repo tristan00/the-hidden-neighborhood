@@ -188,6 +188,8 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         }
     }
     c.layer.visitors = visitors;
+    let r = &d.reflex;
+    c.layer.reflexes = [("investigate_m", r.investigate_m), ("chase_territorial", r.chase_territorial), ("dogs_chase", if r.dogs_chase { 1.0 } else { 0.0 }), ("cat_chase_length", r.cat_chase_length)].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
     Ok(())
 }
 

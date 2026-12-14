@@ -242,6 +242,21 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     for t in out.iter_mut().filter(|t| t.home.is_none()) {
         t.home = c.layer.homes.iter().position(|h| inside(t.p, &h.share));
     }
+    // each home's yard inventory: its things in the back (its garden) and the front, and the
+    // street's things within reach of its kerb point
+    for (hi, h) in c.layer.homes.iter_mut().enumerate() {
+        let mut yard: BTreeMap<String, usize> = BTreeMap::new();
+        for t in out.iter().filter(|t| t.home == Some(hi)) {
+            let side = if inside(t.p, &h.garden) { "back" } else { "front" };
+            *yard.entry(format!("{side}:{}", t.kind)).or_default() += 1;
+        }
+        for i in in_reach(&out, h.kerb, d.reach_m) {
+            if out[i].home.is_none() {
+                *yard.entry(format!("street:{}", out[i].kind)).or_default() += 1;
+            }
+        }
+        h.yard = yard;
+    }
     c.layer.things = out;
     c.layer.stores = stores;
     Ok(())

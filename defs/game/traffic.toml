@@ -13,6 +13,13 @@ bicycle = [1.8, 0.65]
 # a parallel kerb space is 6.1 m long (20 ft: MUTCD 2009 fig. 3B-21; the French norm NF P 91-100
 # gives 5.0-6.0 m) and a parking-lot bay's spacing is 2.5 m (EN/ITE stall widths 2.4-2.7 m)
 kerb_stall = 6.1
+# where a street states no kerb parking, local streets park on a side whose half carriageway holds a
+# travel lane and a parking lane: AASHTO 2018 (Green Book) 5.3.3: local residential streets 10-12 ft
+# (3.0-3.6 m) lanes, parking lanes 7-8 ft (2.1-2.4 m) where parking is allowed; CEREMA (Guide des
+# aménagements urbains, voirie) gives 2.0 m parking strips and 3.0 m lanes - the narrower of each
+kerb_default_classes = ["residential", "living_street", "unclassified", "tertiary"]
+travel_lane = 3.0
+parking_lane = 2.0
 bay_stall = 2.5
 # a household parks at the kerb or in a parking bay at most this far (m) from its door (the old car
 # assignment: kerb 72 m, car park 120 m, remote gamify.rs)
