@@ -21,6 +21,10 @@
  "countries": [
   "ITA"
  ],
+ "sample": [
+  41.899,
+  12.473
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://wfs.cartografia.agenziaentrate.gov.it/inspire/wfs/owfs01.php?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=CP:CadastralParcel&SRSNAME=urn:ogc:def:crs:EPSG::6706&BBOX={miny},{minx},{maxy},{maxx},urn:ogc:def:crs:EPSG::6706",

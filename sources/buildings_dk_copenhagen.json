@@ -23,6 +23,10 @@
  "countries": [
   "DNK"
  ],
+ "sample": [
+  55.687,
+  12.556
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

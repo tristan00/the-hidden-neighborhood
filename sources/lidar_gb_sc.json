@@ -23,6 +23,10 @@
  "countries": [
   "GBR"
  ],
+ "sample": [
+  55.953,
+  -3.188
+ ],
  "provides": "lidar",
  "tile_zoom": 0,
  "params": {

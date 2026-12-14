@@ -21,6 +21,10 @@
  "countries": [
   "DEU"
  ],
+ "sample": [
+  52.375,
+  9.74
+ ],
  "tile_zoom": 0,
  "params": {
   "crs": 25832,

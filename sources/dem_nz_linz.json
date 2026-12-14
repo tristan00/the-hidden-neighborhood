@@ -23,6 +23,10 @@
  "countries": [
   "NZL"
  ],
+ "sample": [
+  -41.29,
+  174.777
+ ],
  "tile_zoom": 0,
  "params": {
   "layers": [

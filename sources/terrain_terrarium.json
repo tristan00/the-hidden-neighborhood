@@ -13,6 +13,10 @@
  "adapter": "terrarium",
  "priority": 0,
  "coverage": "global",
+ "sample": [
+  40.049,
+  -83.018
+ ],
  "provides": "dem",
  "unless": [
   "lidar"

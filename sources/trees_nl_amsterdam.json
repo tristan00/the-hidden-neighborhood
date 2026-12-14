@@ -19,6 +19,10 @@
  "countries": [
   "NLD"
  ],
+ "sample": [
+  52.36,
+  4.885
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

@@ -22,6 +22,10 @@
  "countries": [
   "GBR"
  ],
+ "sample": [
+  51.482,
+  -3.179
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

@@ -17,6 +17,10 @@
   "USA",
   "PRI"
  ],
+ "sample": [
+  40.049,
+  -83.018
+ ],
  "provides": "lidar",
  "tile_zoom": 0,
  "params": {

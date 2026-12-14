@@ -19,6 +19,10 @@
  "countries": [
   "EST"
  ],
+ "sample": [
+  59.433,
+  24.75
+ ],
  "tile_zoom": 16,
  "radius_m": 1000.0,
  "rules_from": "buildings_ee_etak",

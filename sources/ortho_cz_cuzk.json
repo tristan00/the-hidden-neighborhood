@@ -23,6 +23,10 @@
  "countries": [
   "CZE"
  ],
+ "sample": [
+  50.076,
+  14.44
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://ags.cuzk.cz/arcgis1/rest/services/ORTOFOTO_WM/MapServer/tile/{z}/{y}/{x}",

@@ -20,6 +20,10 @@
  "countries": [
   "DEU"
  ],
+ "sample": [
+  49.999,
+  8.27
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://geo4.service24.rlp.de/wms/rp_dop20.fcgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=rp_dop20&STYLES=&CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/jpeg",

@@ -20,6 +20,10 @@
  "countries": [
   "DEU"
  ],
+ "sample": [
+  52.13,
+  11.63
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://www.geodatenportal.sachsen-anhalt.de/wss/service/ST_LVermGeo_DOP_WMS_OpenData/guest?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=lsa_lvermgeo_dop20_2&STYLES=&CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/jpeg",

@@ -6,6 +6,10 @@
  "adapter": "osm",
  "priority": 0,
  "coverage": "global",
+ "sample": [
+  40.049,
+  -83.018
+ ],
  "tile_zoom": 14,
  "radius_m": 1500.0,
  "rules_from": "osm",

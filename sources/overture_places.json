@@ -6,6 +6,10 @@
  "adapter": "pmtiles",
  "priority": 40,
  "coverage": "global",
+ "sample": [
+  40.049,
+  -83.018
+ ],
  "tile_zoom": 14,
  "params": {
   "catalog": "https://stac.overturemaps.org/catalog.json",

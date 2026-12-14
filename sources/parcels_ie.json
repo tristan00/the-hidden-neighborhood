@@ -22,6 +22,10 @@
  "countries": [
   "IRL"
  ],
+ "sample": [
+  53.339,
+  -6.265
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

@@ -23,6 +23,10 @@
  "countries": [
   "ESP"
  ],
+ "sample": [
+  40.42,
+  -3.7
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://ovc.catastro.meh.es/INSPIRE/wfsBU.aspx?service=wfs&version=2.0.0&request=GetFeature&typenames=bu:Building&srsname=EPSG::25830&bbox={minx},{miny},{maxx},{maxy}",

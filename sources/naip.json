@@ -17,6 +17,10 @@
  "countries": [
   "USA"
  ],
+ "sample": [
+  40.049,
+  -83.018
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer",

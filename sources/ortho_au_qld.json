@@ -23,6 +23,10 @@
  "countries": [
   "AUS"
  ],
+ "sample": [
+  -27.47,
+  153.025
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://spatial-img.information.qld.gov.au/arcgis/rest/services/Basemaps/LatestStateProgram_AllUsers/ImageServer/tile/{z}/{y}/{x}",

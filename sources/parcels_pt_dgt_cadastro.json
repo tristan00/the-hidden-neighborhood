@@ -20,6 +20,10 @@
  "countries": [
   "PRT"
  ],
+ "sample": [
+  38.571,
+  -7.907
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "ogc_api",

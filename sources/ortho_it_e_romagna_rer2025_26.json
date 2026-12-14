@@ -22,6 +22,10 @@
  "countries": [
   "ITA"
  ],
+ "sample": [
+  44.494,
+  11.343
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://servizigis.regione.emilia-romagna.it/arcgis/rest/services/public/RER2025_26_RGB/ImageServer/exportImage?bbox={minx},{miny},{maxx},{maxy}&bboxSR=3857&imageSR=3857&size={width},{height}&format=jpg&interpolation=RSP_BilinearInterpolation&f=image",

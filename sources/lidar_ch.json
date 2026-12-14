@@ -25,6 +25,10 @@
   "CHE",
   "LIE"
  ],
+ "sample": [
+  46.947,
+  7.444
+ ],
  "provides": "lidar",
  "tile_zoom": 0,
  "params": {

@@ -20,6 +20,10 @@
  "countries": [
   "ISR"
  ],
+ "sample": [
+  32.075,
+  34.775
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

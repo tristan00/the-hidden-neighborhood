@@ -29,6 +29,10 @@
  "countries": [
   "DNK"
  ],
+ "sample": [
+  55.687,
+  12.556
+ ],
  "tile_zoom": 0,
  "params": {
   "urls": [

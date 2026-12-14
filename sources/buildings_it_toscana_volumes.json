@@ -23,6 +23,10 @@
  "countries": [
   "ITA"
  ],
+ "sample": [
+  43.77,
+  11.255
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://www502.regione.toscana.it/ows2/com.rt.wms.RTmap/wms?map=owsedificato&SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=ms:rt_edif.unitavolumetriche&SRSNAME=urn:ogc:def:crs:EPSG::3003&BBOX={minx},{miny},{maxx},{maxy},urn:ogc:def:crs:EPSG::3003&COUNT={count}&STARTINDEX={start}",

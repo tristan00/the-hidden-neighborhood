@@ -22,6 +22,10 @@
  "countries": [
   "JPN"
  ],
+ "sample": [
+  35.68,
+  139.765
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg",

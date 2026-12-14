@@ -23,6 +23,10 @@
  "countries": [
   "AUS"
  ],
+ "sample": [
+  -33.87,
+  151.207
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery/MapServer/tile/{z}/{y}/{x}",

@@ -28,6 +28,10 @@
  "countries": [
   "DEU"
  ],
+ "sample": [
+  50.933,
+  6.94
+ ],
  "tile_zoom": 0,
  "params": {
   "urls": [

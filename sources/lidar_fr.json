@@ -16,6 +16,10 @@
  "countries": [
   "FRA"
  ],
+ "sample": [
+  43.60472,
+  3.8738
+ ],
  "provides": "lidar",
  "tile_zoom": 0,
  "params": {

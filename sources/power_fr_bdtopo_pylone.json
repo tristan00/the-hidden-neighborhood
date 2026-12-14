@@ -21,6 +21,10 @@
  "countries": [
   "FRA"
  ],
+ "sample": [
+  43.60472,
+  3.8738
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

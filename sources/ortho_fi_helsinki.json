@@ -21,6 +21,10 @@
  "countries": [
   "FIN"
  ],
+ "sample": [
+  60.184,
+  24.95
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://kartta.hel.fi/ws/geoserver/avoindata/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=avoindata:Ortoilmakuva&STYLES=&CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/jpeg",

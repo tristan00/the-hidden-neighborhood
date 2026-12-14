@@ -6,6 +6,10 @@
  "adapter": "tiff_strips",
  "priority": 0,
  "coverage": "global",
+ "sample": [
+  40.049,
+  -83.018
+ ],
  "tile_zoom": 9,
  "params": {
   "url_template": "https://dataforgood-fb-data.s3.amazonaws.com/forests/v1/alsgedi_global_v6_float/chm/{quadkey}.tif",

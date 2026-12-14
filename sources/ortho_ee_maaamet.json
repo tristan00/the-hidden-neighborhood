@@ -23,6 +23,10 @@
  "countries": [
   "EST"
  ],
+ "sample": [
+  59.433,
+  24.75
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://tiles.maaamet.ee/tm/wmts/1.0.0/foto/default/GMC/{z}/{y}/{x}.jpg",

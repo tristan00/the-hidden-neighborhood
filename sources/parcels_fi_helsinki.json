@@ -20,6 +20,10 @@
  "countries": [
   "FIN"
  ],
+ "sample": [
+  60.184,
+  24.95
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

@@ -34,6 +34,10 @@
  "countries": [
   "TWN"
  ],
+ "sample": [
+  25.04,
+  121.515
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://wmts.nlsc.gov.tw/wmts/PHOTO2/default/GoogleMapsCompatible/{z}/{y}/{x}",
