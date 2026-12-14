@@ -194,3 +194,76 @@ pub fn carried_sidewalks(names: &[(String, String)], tags: &[[Option<bool>; 2]])
     }
     names.iter().zip(tags).map(|(k, t)| if *t == [None, None] { seen.get(k).copied().flatten().flatten() } else { None }).collect()
 }
+
+/// Sidewalk presence on street sides no source describes, from how built up each side is: the
+/// building footprint (m^2) standing within `reach` of the side, per metre of street. The relation
+/// is fitted on this place's sides that state their sidewalks: the density above which a side has
+/// one is the threshold that classifies most of them right (fitted only with `min_samples` sides
+/// stating each answer).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fronting {
+    pub reach: f64,
+    pub min_samples: usize,
+}
+
+/// footprint per metre on each side (left, right) of each line
+pub fn fronting(lines: &[&[P]], blds: &[(P, f64)], reach: f64) -> Vec<[f64; 2]> {
+    lines.iter().map(|l| {
+        let len = gx::length(l).max(reach);
+        let mut a = [0.0; 2];
+        for (c, area) in blds {
+            let (q, _, i) = gx::line_closest(*c, l);
+            if gx::dist(q, *c) > reach {
+                continue;
+            }
+            let i = i.min(l.len() - 2);
+            let t = gx::sub(l[i + 1], l[i]);
+            // left of travel is the positive cross product
+            a[if gx::cross(t, gx::sub(*c, q)) > 0.0 { 0 } else { 1 }] += area;
+        }
+        [a[0] / len, a[1] / len]
+    }).collect()
+}
+
+/// the density threshold that best separates sides with a sidewalk from sides without
+pub fn fit_threshold(samples: &[(f64, bool)], min_samples: usize) -> Option<f64> {
+    let yes = samples.iter().filter(|s| s.1).count();
+    if yes < min_samples || samples.len() - yes < min_samples {
+        return None;
+    }
+    let mut v = samples.to_vec();
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // right answers with the threshold just below v[i]: the "no"s before it and the "yes"s from it
+    let mut best = (0, v[0].0);
+    let mut no_before = 0;
+    let mut yes_before = 0;
+    for i in 0..v.len() {
+        let right = no_before + (yes - yes_before);
+        if right > best.0 {
+            best = (right, if i == 0 { v[0].0 } else { (v[i - 1].0 + v[i].0) / 2.0 });
+        }
+        if v[i].1 { yes_before += 1 } else { no_before += 1 }
+    }
+    Some(best.1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn threshold_separates() {
+        let s: Vec<(f64, bool)> = (0..10).map(|i| (i as f64, i >= 4)).collect();
+        let t = fit_threshold(&s, 2).unwrap();
+        assert!(t > 3.0 && t < 4.0, "{t}");
+        assert!(fit_threshold(&s[..3], 2).is_none());
+    }
+
+    #[test]
+    fn fronting_sides() {
+        let l = [P { x: 0.0, y: 0.0 }, P { x: 10.0, y: 0.0 }];
+        let f = fronting(&[&l], &[(P { x: 5.0, y: 3.0 }, 50.0), (P { x: 5.0, y: -30.0 }, 50.0)], 10.0);
+        assert_eq!(f[0], [5.0, 0.0]);
+    }
+}

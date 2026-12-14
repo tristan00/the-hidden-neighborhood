@@ -22,6 +22,11 @@ no_lane_classes = "pedestrian"
 lane_width_valid = [2.4, 4.6]
 width_valid = [2.5, 60.0]
 presence_share = 0.5
+# sides no source describes: sidewalk presence from the building footprint within 40 m per metre of
+# street (a street-facing plot's depth: urban plots run 20-40 m deep, Panerai, Castex & Depaule,
+# Urban Forms 2004 ch. 7; Conzen 1960 burgage plots), the threshold fitted on
+# the place's sides that state theirs; at least 10 stated sides of each answer
+fronting = { reach = 40.0, min_samples = 10 }
 node_snap = 0.05
 
 # attributes kept on the street record as stated (claim attribute names: sources/osm.json `road`):

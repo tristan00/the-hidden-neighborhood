@@ -77,8 +77,10 @@ pub struct Def {
     walk_width_valid: [f64; 2],
     yes: String,
     no: String,
-    /// a street without sidewalk data gets them when its class's measured share reaches this
+    /// a street without sidewalk data gets them when its class's measured share reaches this (where
+    /// the place's stated sides give no fronting relation)
     presence_share: f64,
+    fronting: tags::Fronting,
     absorb: Absorb,
     node_snap: f64,
     dual: Dual,
@@ -452,7 +454,22 @@ pub fn run(w: &mut World) -> Result<()> {
         w.ledger.param(&format!("street.observed_verge.{k}"), serde_json::json!(m), true, v.len());
         verge_med.insert(k, m);
     }
-    for (pi, hw, (min_hw, floor_hw), width_inferred, tags, walk_off, lanes_n, mut inferred, parking) in tmp {
+    // sidewalk presence from how built up each side is, fitted on the sides that state theirs
+    let blds: Vec<(P, f64)> = w.bld.iter().filter_map(|b| Some((geo::Centroid::centroid(&b.poly)?.0, geo::Area::unsigned_area(&b.poly)))).collect();
+    let lines: Vec<&[P]> = tmp.iter().map(|t| pieces[t.0].1.as_slice()).collect();
+    let front = tags::fronting(&lines, &blds, d.fronting.reach);
+    let stated: Vec<(f64, bool)> = tmp.iter().zip(&front).flat_map(|(t, f)| (0..2).filter_map(move |s| match (t.5[s], t.4[s]) {
+        (Some(_), _) => Some((f[s], true)),
+        (None, Some(b)) if t.6 > 0 => Some((f[s], b)),
+        _ => None,
+    })).collect();
+    let threshold = tags::fit_threshold(&stated, d.fronting.min_samples);
+    match threshold {
+        Some(t) => w.ledger.param("street.fronting_threshold", serde_json::json!(t), true, stated.len()),
+        None => w.ledger.gap("sidewalks from fronting buildings", format!("{} stated sides: too few of each answer to fit (the class share is used)", stated.len())),
+    }
+    let mut by_front = 0;
+    for ((pi, hw, (min_hw, floor_hw), width_inferred, tags, walk_off, lanes_n, mut inferred, parking), front) in tmp.into_iter().zip(front) {
         let (wi, pts) = &pieces[pi];
         let (c, class) = &ways[*wi];
         let rev = way_rev[*wi];
@@ -469,7 +486,13 @@ pub fn run(w: &mut World) -> Result<()> {
                 (None, None) if lanes_n == 0 => false,
                 (None, None) => {
                     inferred.push(format!("sidewalk_{}", if s == 0 { "left" } else { "right" }));
-                    k.sidewalk_share >= d.presence_share
+                    match threshold {
+                        Some(t) => {
+                            by_front += 1;
+                            front[s] >= t
+                        }
+                        None => k.sidewalk_share >= d.presence_share,
+                    }
                 }
             };
             if has {
@@ -523,6 +546,7 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     w.ledger.observe("sidewalk lines merged into the street beside them", used_walk.iter().filter(|x| **x).count());
     w.ledger.observe("street edges", edges.len());
+    w.ledger.infer("street sides given sidewalks or none by how built up they are (fitted on stated sides)", by_front);
     // the side traffic keeps to
     let (right, left) = (rb_right + dual_right, rb_left + dual_left);
     w.ledger.observe("roundabout ways and divided-road carriageways showing right-hand traffic", right);
