@@ -35,6 +35,8 @@ pub struct RouteDef {
     pub top_forms: Vec<String>,
     /// how far (m) out from a wall or trunk a ground node stands
     pub foot: f64,
+    /// props climbed to their top like a pole (utility poles, lamps, flagpoles, masts)
+    pub pole_props: Vec<String>,
 }
 
 pub fn rd() -> Result<RouteDef> {
@@ -147,6 +149,7 @@ pub fn build(map: &Map, d: &RouteDef) -> Route {
         }
     }
     interiors(&mut g, d);
+    poles(&mut g, d);
     let trees = trees(&mut g, d);
     // roofs to roofs, and crowns to roofs
     let polys: Vec<_> = map.buildings.iter().map(|b| gx::poly_of(&b.rings)).collect();
@@ -316,6 +319,34 @@ fn interiors(g: &mut G, d: &RouteDef) {
         }
         for (a, b2, k, w) in links {
             g.link(a, b2, k, w, true);
+        }
+    }
+}
+
+/// poles climbed from the ground to their top, and the overhead wires that run between pole tops:
+/// a wire end within a jump of a pole's top is strung from it
+fn poles(g: &mut G, d: &RouteDef) {
+    let mut tops: Vec<(Pt, f64, usize)> = vec![];
+    for (pi, q) in g.map.props.iter().enumerate().filter(|(_, q)| d.pole_props.contains(&q.kind) && q.height > 0.0) {
+        let z0 = g.ground(q.p);
+        let top = g.node("pole", q.p, z0 + q.height, format!("prop:{pi}"));
+        let n = g.node("ground", q.p, z0, format!("prop:{pi}"));
+        g.link(n, top, "climb_pole", 0.0, true);
+        tops.push((q.p, z0 + q.height, top));
+    }
+    for w in &g.map.wires {
+        let (Some(a), Some(b)) = (w.line.first(), w.line.last()) else { continue };
+        let near = |e: &Pt| {
+            tops.iter()
+                .map(|(q, z, n)| ((q[0] - e[0]).hypot(q[1] - e[1]).hypot(z - w.height), *n))
+                .filter(|x| x.0 <= d.jump_gap)
+                .min_by(|x, y| x.0.total_cmp(&y.0))
+                .map(|x| x.1)
+        };
+        if let (Some(na), Some(nb)) = (near(a), near(b)) {
+            if na != nb {
+                g.link(na, nb, "wire", 0.0, true);
+            }
         }
     }
 }

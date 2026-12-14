@@ -1,6 +1,8 @@
 # The game check (crates/verify/src/game.rs; mapmaker game-check <dir>).
 # failures named per check (as defs/coherence.toml examples)
 examples = 8
+# walk classes (defs/game/grid.toml [classes]) measured as lawn on routes: soft is grass and planting
+lawn_classes = ["soft"]
 
 # the game plan (game_plan.png): the map's plan (defs/render/palette.toml) with the game layer over
 # it. Colours are for telling things apart, nothing more.

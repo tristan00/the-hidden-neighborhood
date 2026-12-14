@@ -29,7 +29,39 @@ use std::path::Path;
 struct Def {
     /// failures named per check
     examples: usize,
+    /// walk classes (defs/game/grid.toml) that are lawn and planting, measured on routes
+    lawn_classes: Vec<String>,
     draw: Draw,
+}
+
+/// what a route crosses: metres on lawn, through buildings and off drivable ground, and barriers
+/// crossed where no gate is
+#[derive(Default)]
+struct Crossed {
+    lawn: f64,
+    building: f64,
+    off_drive: f64,
+    barriers: usize,
+}
+
+fn measure(g: &Grid, lawn: &[String], line: &[map::schema::Pt], m: &mut Crossed) {
+    let mut last: Option<(usize, f64)> = None;
+    game::grid::raster::cells_on(&g.f, line, |k, s| {
+        let ds = last.map(|(_, s0)| s - s0).unwrap_or(0.0);
+        if lawn.iter().any(|c| c == g.class_name(k)) {
+            m.lawn += ds;
+        }
+        if g.bld[k] != 0 && g.top[k] > 0.0 && !g.passage[k] {
+            m.building += ds;
+        }
+        if !g.drive[k] {
+            m.off_drive += ds;
+        }
+        if g.bar[k] != 0 && g.gate[k] == 0 && last.is_none_or(|(k0, _)| g.bar[k0] != g.bar[k]) {
+            m.barriers += 1;
+        }
+        last = Some((k, s));
+    });
 }
 
 #[derive(Deserialize)]
@@ -307,7 +339,22 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
     for (s, c) in &dens {
         den_json.insert(s.clone(), c.json(n));
     }
+    // the routes: front paths (door to kerb) and cars' drives out (GAM112)
+    let (mut walk, mut drive) = (Crossed::default(), Crossed::default());
+    for h in layer.homes.iter().filter(|h| h.unit == 0) {
+        measure(&g, &d.lawn_classes, &h.path, &mut walk);
+    }
+    for c in &layer.cars {
+        measure(&g, &d.lawn_classes, &c.out, &mut drive);
+    }
+    // to the decimetre
+    let dm = |x: f64| (x * 10.0).round() / 10.0;
     Ok(json!({
+        "front_paths_m_on_lawn": dm(walk.lawn),
+        "front_paths_m_through_buildings": dm(walk.building),
+        "front_paths_barriers_crossed_not_at_a_gate": walk.barriers,
+        "car_drives_out_m_off_drivable": dm(drive.off_drive),
+        "car_drives_out_barriers_crossed_not_at_a_gate": drive.barriers,
         "front_doors": doors.json(n),
         "front_doors_failed_by": door_why,
         "front_doors_reached_through_a_building": through_building,

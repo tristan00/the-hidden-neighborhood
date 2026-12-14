@@ -310,7 +310,9 @@ drop_m = 3.0
 hop_m = 1.5
 # squirrels leap 2.4-3 m between branches (Penn State Extension, "Tree squirrels")
 jump_m = 2.5
-climbs = ["tree", "pipe", "fence", "wall"]
+# tree squirrels climb utility poles and run along overhead lines (APPA: squirrels are the most
+# frequent cause of animal-caused power outages in the US)
+climbs = ["tree", "pipe", "fence", "wall", "pole", "wire"]
 wade_m = 0.05
 swims = true
 roof_pitch_deg = 60.0
@@ -338,7 +340,9 @@ step_m = 0.5
 drop_m = 3.0
 hop_m = 1.5
 jump_m = 2.5
-climbs = ["tree", "pipe", "fence", "wall"]
+# tree squirrels climb utility poles and run along overhead lines (APPA: squirrels are the most
+# frequent cause of animal-caused power outages in the US)
+climbs = ["tree", "pipe", "fence", "wall", "pole", "wire"]
 wade_m = 0.05
 swims = true
 roof_pitch_deg = 60.0
@@ -363,7 +367,9 @@ step_m = 0.5
 drop_m = 3.0
 hop_m = 1.2
 jump_m = 2.0
-climbs = ["tree", "pipe", "fence", "wall"]
+# tree squirrels climb utility poles and run along overhead lines (APPA: squirrels are the most
+# frequent cause of animal-caused power outages in the US)
+climbs = ["tree", "pipe", "fence", "wall", "pole", "wire"]
 wade_m = 0.05
 swims = true
 roof_pitch_deg = 60.0
