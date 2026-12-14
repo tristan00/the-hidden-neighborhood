@@ -1,55 +1,56 @@
-//! Buildings as pieces: walls from the base (reaching down to the lowest ground under the outline)
-//! up to a flat roof at the eave or the roof form the map names, cut from planes; mapped parts
-//! drawn as buildings of their own; doors, windows and shop fronts. Each drawn thing is one module
-//! with its values in defs/render/<module>.toml.
+//! Buildings as the map states them: each building (or each of its mapped parts) a volume with its
+//! walls cut by the map's openings and its roof in the form, overhang and material the map gives,
+//! standing on the ground the map says it stands on. Nothing here decides anything about the world:
+//! where openings go, how a building meets the ground, how far its eaves reach and which holes are
+//! light wells are the map's (fill/facade where nothing observes them). Facade elements
+//! (Building.elements) are drawn by their own module; each drawn thing has its values in
+//! defs/render/<module>.toml.
 
-mod building;
-mod doors;
+mod body;
+mod element;
 mod forms;
-mod parts;
+mod openings;
 mod roof;
-mod shopfronts;
-mod windows;
+mod wall;
 
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Result};
 use map::schema::{Building, Map};
-use render_kit::plane::{bbox, inside};
-use render_kit::{Builder, Grid, Piece, Pt, Rgb};
+use render_kit::{Builder, Grid, Piece, Rgb};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
 /// material keys (defs/render/materials.toml)
-pub const MATERIALS: &[&str] = &["wall", "roof", "door", "window", "sign"];
+pub const MATERIALS: &[&str] = &["wall", "plinth", "roof", "door", "glass", "frame", "trim", "sign", "prop", "fabric", "foliage"];
 
-/// wall colours by material (defs/render/walls.toml)
+/// wall and plinth looks by wall material (defs/render/walls.toml)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Walls {
     pub colour: BTreeMap<String, Rgb>,
+    pub plinth: BTreeMap<String, Rgb>,
 }
 
 /// every value the buildings are drawn with
 pub struct Defs {
     pub walls: Walls,
     pub roofs: forms::Roofs,
-    pub doors: doors::Def,
-    pub shop: shopfronts::Def,
-    pub windows: windows::Def,
+    pub openings: openings::Def,
 }
 
 impl Defs {
     pub fn load() -> Result<Defs> {
         let walls: Walls = map::defs::load("render/walls")?;
-        ensure!(walls.colour.contains_key("default"), "defs/render/walls.toml: [colour] needs a default entry");
-        Ok(Defs { walls, roofs: forms::Roofs::load()?, doors: map::defs::load("render/doors")?, shop: map::defs::load("render/shopfronts")?, windows: map::defs::load("render/windows")? })
+        ensure!(walls.colour.contains_key("unknown") && walls.plinth.contains_key("unknown"), "defs/render/walls.toml: [colour] and [plinth] need an unknown entry (no source states the material)");
+        Ok(Defs { walls, roofs: forms::Roofs::load()?, openings: map::defs::load("render/openings")? })
     }
 }
 
-/// a stated colour, else the table's colour for the material, else its default
-pub(crate) fn colour(stated: &[u8], table: &BTreeMap<String, Rgb>, material: &str) -> Rgb {
+/// a stated colour, else the look of the stated material (a material the table has no look for is
+/// drawn as unknown, and reported)
+pub(crate) fn look(stated: &[u8], table: &BTreeMap<String, Rgb>, material: &str) -> Rgb {
     match stated {
         [r, g, b] => [*r, *g, *b],
-        _ => *table.get(material).unwrap_or(&table["default"]),
+        _ => *table.get(material).unwrap_or(&table["unknown"]),
     }
 }
 
@@ -57,48 +58,90 @@ pub(crate) fn colour(stated: &[u8], table: &BTreeMap<String, Rgb>, material: &st
 pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
     let d = Defs::load()?;
     let mut b = Builder::new(ground.cloned());
-    unknown_forms(map, &d);
-    let boxes: Vec<[f64; 4]> = map.buildings.iter().map(|bl| bbox(&bl.rings)).collect();
+    unknown(map, &d);
+    let kit = element::load()?;
+    let mut unknown_elements = BTreeMap::new();
     for bl in &map.buildings {
-        // heights are measured over the ground under a building: it stands on the mean ground under
-        // its outline, its walls reaching down to the lowest
-        let gs: Vec<f64> = ground.map(|g| bl.rings.iter().flatten().map(|p| g.at(*p)).collect()).unwrap_or_default();
-        let mean = (!gs.is_empty()).then(|| gs.iter().sum::<f64>() / gs.len() as f64);
-        b.stand(mean);
-        let foot = mean.map_or(0.0, |g| gs.iter().cloned().fold(f64::INFINITY, f64::min) - g);
-        // a point on another building's floor (or another polygon of this one: just outside one of
-        // its own walls the point is on its floor only where a second polygon stands against it)
-        let on_floor = |p: Pt, me: bool| map.buildings.iter().zip(&boxes).any(|(o, bx)| (me || !std::ptr::eq(o, bl)) && p[0] >= bx[0] && p[0] <= bx[2] && p[1] >= bx[1] && p[1] <= bx[3] && inside(&o.rings, p));
-        if bl.parts.is_empty() {
-            whole(&mut b, bl, &d, foot);
-            windows::draw(&mut b, bl, &d, &|p, _| on_floor(p, true));
-        } else {
-            // its own outline is not drawn: only other buildings and its parts stand against a part
-            parts::draw(&mut b, bl, &d, foot, &|p| on_floor(p, false));
-        }
+        // the map says what ground the building's heights stand on; its walls reach down to the
+        // lowest ground under its outline
+        let lift = match (ground, bl.ground) {
+            (Some(_), None) => bail!("building {} has no ground on a map with terrain (fill/facade sets it)", bl.id),
+            (_, g) => g,
+        };
+        b.stand(lift);
+        let foot = match (ground, lift) {
+            (Some(g), Some(z)) => bl.rings.iter().flatten().map(|p| g.at(*p)).fold(f64::INFINITY, f64::min) - z,
+            _ => 0.0,
+        };
+        draw(&mut b, bl, &d, foot.min(0.0));
+        element::draw(&mut b, bl, &kit, &mut unknown_elements)?;
+    }
+    if !unknown_elements.is_empty() {
+        eprintln!("building elements with no row in defs/render/parts.toml, drawn as its unknown marker: {unknown_elements:?}");
     }
     b.stand(None);
     Ok(b.finish())
 }
 
-/// a building's volume, its doors and its shop fronts
-pub(crate) fn whole(b: &mut Builder, bl: &Building, d: &Defs, foot: f64) {
-    building::draw(b, bl, d, foot);
-    doors::draw(b, bl, &d.doors);
-    shopfronts::draw(b, bl, d);
+/// a building's volumes: its own outline, or its mapped parts (its outline not drawn), each with
+/// the openings the map puts on it
+fn draw(b: &mut Builder, bl: &Building, d: &Defs, foot: f64) {
+    let overhang = bl.overhang.unwrap_or(0.0);
+    let floor = bl.floor.unwrap_or(0.0);
+    if bl.parts.is_empty() {
+        let ops: Vec<_> = bl.openings.iter().filter(|o| o.part.is_none()).collect();
+        let body = body::Body { rings: &bl.rings, base: bl.base, eave: bl.eave, ridge: bl.ridge, roof: &bl.roof, roof_dir: bl.roof_dir, roof_material: &bl.roof_material, roof_colour: &bl.roof_colour, wall_material: &bl.wall_material, wall_colour: &bl.wall_colour, wells: &bl.wells, overhang, floor, foot };
+        body::draw(b, &body, &ops, d);
+        return;
+    }
+    for (k, p) in bl.parts.iter().enumerate() {
+        let ops: Vec<_> = bl.openings.iter().filter(|o| o.part == Some(k)).collect();
+        // a part standing on the ground reaches down to it and has the ground floor; a raised one
+        // starts at its own base
+        let grounded = p.base <= bl.base;
+        let wall_material = if p.wall_material.is_empty() { &bl.wall_material } else { &p.wall_material };
+        let body = body::Body {
+            rings: &p.rings,
+            base: p.base,
+            eave: p.eave,
+            ridge: p.ridge,
+            roof: &p.roof,
+            roof_dir: p.roof_dir,
+            roof_material: &p.roof_material,
+            roof_colour: &p.roof_colour,
+            wall_material,
+            wall_colour: &p.wall_colour,
+            wells: &[],
+            overhang,
+            floor: if grounded { floor } else { 0.0 },
+            foot: if grounded { foot } else { 0.0 },
+        };
+        body::draw(b, &body, &ops, d);
+    }
 }
 
-/// sloped roof forms the renderer has no drawing for (drawn as its default form): say which
-fn unknown_forms(map: &Map, d: &Defs) {
-    let mut unknown = BTreeMap::<&str, usize>::new();
-    for bl in map.buildings.iter().filter(|bl| bl.parts.is_empty() && bl.ridge > bl.eave && !d.roofs.form.contains_key(&bl.roof)) {
-        *unknown.entry(bl.roof.as_str()).or_default() += 1;
+/// roof forms and materials the renderer has no drawing or look for: say which
+fn unknown(map: &Map, d: &Defs) {
+    let mut forms = BTreeMap::<&str, usize>::new();
+    let mut looks = BTreeMap::<&str, usize>::new();
+    let roofs = map.buildings.iter().map(|b| (b.roof.as_str(), b.roof_material.as_str(), b.wall_material.as_str()));
+    let parts = map.buildings.iter().flat_map(|b| &b.parts).map(|p| (p.roof.as_str(), p.roof_material.as_str(), p.wall_material.as_str()));
+    for (roof, rm, wm) in roofs.chain(parts) {
+        if d.roofs.form(roof).is_none() {
+            *forms.entry(roof).or_default() += 1;
+        }
+        if !rm.is_empty() && !d.roofs.colour.contains_key(rm) {
+            *looks.entry(rm).or_default() += 1;
+        }
+        if !wm.is_empty() && !d.walls.colour.contains_key(wm) {
+            *looks.entry(wm).or_default() += 1;
+        }
     }
-    for p in map.buildings.iter().flat_map(|bl| &bl.parts).filter(|p| p.ridge > p.eave && !d.roofs.form.contains_key(&p.roof)) {
-        *unknown.entry(p.roof.as_str()).or_default() += 1;
+    if !forms.is_empty() {
+        eprintln!("roof forms with no drawing in defs/render/roofs.toml [form], drawn flat: {forms:?}");
     }
-    if !unknown.is_empty() {
-        eprintln!("roof forms not in defs/render/roofs.toml [form], drawn as its default: {unknown:?}");
+    if !looks.is_empty() {
+        eprintln!("materials with no look in defs/render/walls.toml or roofs.toml, drawn as unknown: {looks:?}");
     }
 }
 
