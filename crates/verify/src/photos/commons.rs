@@ -99,7 +99,7 @@ pub(super) fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<St
             heading: exif(&meta, "GPSImgDirection").and_then(num),
             fov: fov.unwrap_or(0.0),
             azimuth: None,
-            tilt: [0.0; 2],
+            tilt: None,
         };
         res.insert(title, vec![ph]);
     }

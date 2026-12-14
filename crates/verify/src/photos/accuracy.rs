@@ -1,6 +1,6 @@
 //! How accurate the photo-only pose is, measured on photos whose pose is known: perspective views
-//! cut from 360-degree panoramas (Panoramax rigs state the centre column's compass direction and
-//! the camera's tilt) at a random heading, pitch and field of view drawn from a seeded generator.
+//! cut from 360-degree panoramas whose rig states the centre column's compass direction and the
+//! camera's tilt (pitch and roll; panoramas stating no tilt are not known to be level and are not used) at a random heading, pitch and field of view drawn from a seeded generator.
 //! The estimator sees only the cut view, its drive's positions and, for the first estimate, the
 //! field of view as metadata would give it (never the rig's heading); the second estimate gets no
 //! field of view. Errors are the estimate against the cut's known pose; the drive's own position
@@ -71,7 +71,7 @@ pub fn measure(lat: f64, lon: f64, half: f64, out: &Path, label: &str) -> Result
         let v: Vec<_> = ps
             .iter()
             .enumerate()
-            .filter(|(i, p)| p.fov >= d.pano_min_fov && p.azimuth.is_some() && !p.url.is_empty() && pos[*i][0].abs() <= half && pos[*i][1].abs() <= half)
+            .filter(|(i, p)| p.fov >= d.pano_min_fov && p.azimuth.is_some() && p.tilt.is_some() && !p.url.is_empty() && pos[*i][0].abs() <= half && pos[*i][1].abs() <= half)
             .map(|(i, p)| (p.clone(), travel_axis(&pos, i, &d.track), across_track(&pos, i, &d.track)))
             .collect();
         if !v.is_empty() {
@@ -108,7 +108,7 @@ pub fn measure(lat: f64, lon: f64, half: f64, out: &Path, label: &str) -> Result
             let out = cache.join("img").join(format!("{}_known_{}.jpg", p.id, net::hash8(&format!("{dy} {dp} {hf} {:?} {:?}", p.tilt, crop.size))));
             if !out.exists() {
                 let pano = image::open(&path).with_context(|| p.id.clone())?.to_rgb8();
-                crop_pano(&pano, dy, p.tilt, dp, hf, crop.size[0], crop.size[1]).save(&out)?;
+                crop_pano(&pano, dy, p.tilt.unwrap_or_default(), dp, hf, crop.size[0], crop.size[1]).save(&out)?;
             }
             let rig = p.azimuth.unwrap_or(0.0);
             Ok(Case { id: p.id.clone(), truth_heading: (rig + dy).rem_euclid(map::units::DEG_TURN), truth_pitch: dp, truth_hfov: hf, rig, travel: *travel, across: *across, img: out })
@@ -161,17 +161,20 @@ pub fn measure(lat: f64, lon: f64, half: f64, out: &Path, label: &str) -> Result
     let fov_found = rows.iter().filter(|r| r.pointer("/photo_only_fov/hfov_error_deg").is_some_and(|x| !x.is_null())).count();
     let report = json!({
         "place": label, "service": svc.id, "seed": a.seed,
-        "panoramas_in_square": available, "drives": by_drive.len(), "sampled": picked.len(), "failed": failed, "posed_cases": rows.len(),
+        "panoramas_in_square_stating_tilt": available, "drives": by_drive.len(), "sampled": picked.len(), "failed": failed, "posed_cases": rows.len(),
         "draws": {"heading_offset_deg": a.yaw_offset, "pitch_offset_deg": a.pitch_offset, "hfov_deg": [hr[0], hr[1]]},
         "with_metadata_fov": {
             "posed": rows.iter().filter(|r| !r["with_metadata_fov"].is_null()).count(),
             "heading_error_deg": abs_of("/with_metadata_fov/heading_error_deg", &all),
             "heading_error_deg_by_source": {
                 "travel_and_road": abs_of("/with_metadata_fov/heading_error_deg", &from("travel_and_road")),
+                "travel_and_lines": abs_of("/with_metadata_fov/heading_error_deg", &from("travel_and_lines")),
                 "travel": abs_of("/with_metadata_fov/heading_error_deg", &from("travel")),
+                "travel_note": "no road found: the camera is taken to look along the drive, so on these cut views its error is the drawn heading offset itself; how far real cameras look off their drive is not measured here",
             },
             "pitch_abs_error_deg": abs_of("/with_metadata_fov/pitch_error_deg", &all),
             "pitch_abs_error_deg_by_source": {
+                "road_vanishing": abs_of("/with_metadata_fov/pitch_error_deg", &pitch_from("road_vanishing")),
                 "road_end": abs_of("/with_metadata_fov/pitch_error_deg", &pitch_from("road_end")),
                 "verticals": abs_of("/with_metadata_fov/pitch_error_deg", &pitch_from("verticals")),
             },
@@ -207,7 +210,7 @@ pub fn summary(r: &Value) -> String {
     let f = |p: &str| r.pointer(p).and_then(Value::as_f64).map_or("-".to_string(), |x| format!("{x:.2}"));
     format!(
         "{}: {} cases ({} panoramas, {} drives): heading error median {} p90 {} deg; pitch error median {} p90 {} deg; field of view from the photo in {} cases, error median {} p90 {} deg; across-drive position median {} p90 {} m; road end in a level view {} deg ({:.0}s)",
-        r["place"].as_str().unwrap_or(""), r["posed_cases"], r["panoramas_in_square"], r["drives"],
+        r["place"].as_str().unwrap_or(""), r["posed_cases"], r["panoramas_in_square_stating_tilt"], r["drives"],
         f("/with_metadata_fov/heading_error_deg/median"), f("/with_metadata_fov/heading_error_deg/p90"),
         f("/with_metadata_fov/pitch_abs_error_deg/median"), f("/with_metadata_fov/pitch_abs_error_deg/p90"),
         r["photo_only_fov"]["fov_determined"], f("/photo_only_fov/hfov_abs_error_deg/median"), f("/photo_only_fov/hfov_abs_error_deg/p90"),

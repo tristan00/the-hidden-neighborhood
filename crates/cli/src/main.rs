@@ -131,6 +131,37 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        "report" => {
+            // mapmaker report <map dir> [--floorplans] | probe-map <map dir> X,Y [--radius M] | report --determinism --place ID
+            if args.iter().any(|a| a == "--determinism") {
+                let (place, out) = place_of(&args, &root)?;
+                let (map, mut ledger) = build::build(place, Ledger::default(), &concepts::run);
+                let (map, layer) = map.and_then(|mut m| fill::run(&mut m, &mut ledger).map(|_| m)).and_then(|m| game::build(&m, &mut ledger).map(|g| (m, g)))?;
+                let same = verify::report::determinism::compare(&out, &[("map.json", serde_json::to_vec(&map)?), ("game.json", serde_json::to_vec(&layer)?)])?;
+                println!("rebuilt from the same inputs: {} -> {}", if same { "identical" } else { "DIFFERENT" }, out.join("determinism.json").display());
+                if !same {
+                    bail!("a rebuild from the same inputs differs (determinism.json names the layers)");
+                }
+                return Ok(());
+            }
+            let dir = PathBuf::from(args.get(1).context("map directory")?);
+            if args.iter().any(|a| a == "--floorplans") {
+                println!("{} interiors drawn -> {}", verify::report::floorplan::run(&dir)?, dir.join("floorplans").display());
+            }
+            verify::report::run(&dir)
+        }
+        "probe-map" => {
+            // mapmaker probe-map <map dir> X,Y [--radius M]: everything in the built map near a spot
+            let dir = PathBuf::from(args.get(1).context("map directory")?);
+            let xy: Vec<f64> = args.get(2).context("X,Y")?.split(',').map(|v| v.trim().parse()).collect::<Result<_, _>>()?;
+            anyhow::ensure!(xy.len() == 2, "X,Y");
+            let radius = match arg(&args, "--radius") {
+                Some(r) => r.parse()?,
+                None => verify::photos::probe::default_radius()?,
+            };
+            println!("{}", serde_json::to_string_pretty(&verify::photos::probe::probe(&dir, xy[0], xy[1], radius)?)?);
+            Ok(())
+        }
         "photos-sheet" => {
             let dir = PathBuf::from(args.get(1).context("map directory")?);
             let out = PathBuf::from(arg(&args, "--out").context("--out DIR")?);
@@ -139,6 +170,6 @@ fn main() -> Result<()> {
             println!("{}", verify::photos::sheet::run(&dir, &out, &label)?.display());
             Ok(())
         }
-        _ => bail!("usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | check <map dir> | photos <map dir> | photos-pose <map dir> | photos-pose --site ID | photos-pose --calibrate | photos-sheet <map dir> --out DIR [--label NAME] | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID [--regime NAME] | verify --site ID [--regime NAME] | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K]"),
+        _ => bail!("usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | check <map dir> | photos <map dir> | photos-pose <map dir> | photos-pose --site ID | photos-pose --calibrate | photos-sheet <map dir> --out DIR [--label NAME] | report <map dir> [--floorplans] | probe-map <map dir> X,Y [--radius M] | report --determinism --place ID | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID [--regime NAME] | verify --site ID [--regime NAME] | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K]"),
     }
 }

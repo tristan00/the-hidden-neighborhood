@@ -137,17 +137,11 @@ fn largest_part(m: &[bool], w: usize, h: usize) -> Option<Vec<bool>> {
     (best_n > 0).then(|| lab.iter().map(|&l| l == best).collect())
 }
 
-/// edges of a grey image that may be images of verticals: (x, y from the image centre, y up; unit
-/// direction along the edge; weight), from 3x3 Sobel gradients stronger than the image's median
-/// gradient, leaning no more from the image's vertical than a vertical can lean anywhere in the
-/// image for a camera within the def's pitch, roll and field of view ranges
-pub(super) fn vertical_edges(grey: &image::GrayImage, d: &PoseDef) -> Vec<([f64; 2], [f64; 2], f64)> {
+/// edges of a grey image: (x, y from the image centre, y up; unit direction along the edge;
+/// weight), from 3x3 Sobel gradients stronger than the image's median gradient
+pub(super) fn edges(grey: &image::GrayImage) -> Vec<([f64; 2], [f64; 2], f64)> {
     let (w, h) = (grey.width() as i64, grey.height() as i64);
     let p = |x: i64, y: i64| grey.get_pixel(x as u32, y as u32).0[0] as f64;
-    let half_fov = (d.hfov_range[1] / 2.0).to_radians();
-    let tilt = d.pitch_range[0].abs().max(d.pitch_range[1].abs()).to_radians();
-    let roll = d.roll_range[0].abs().max(d.roll_range[1].abs()).to_radians();
-    let max_lean = (half_fov.tan() * tilt.tan()).atan() + roll;
     let mut all = vec![];
     for y in 1..h - 1 {
         for x in 1..w - 1 {
@@ -161,35 +155,80 @@ pub(super) fn vertical_edges(grey: &image::GrayImage, d: &PoseDef) -> Vec<([f64;
     let median = mags.get(mags.len() / 2).copied().unwrap_or(0.0);
     all.into_iter()
         .filter(|a| a.4 > median)
-        .filter_map(|(x, y, gx, gy, g)| {
+        .map(|(x, y, gx, gy, g)| {
             // the edge runs across the gradient (the sign of a direction does not matter)
             let dir = [gy / g, gx / g];
             let dir = if dir[1] < 0.0 { [-dir[0], -dir[1]] } else { dir };
-            (dir[0].abs() <= max_lean.sin()).then(|| ([x as f64 + 0.5 - w as f64 / 2.0, h as f64 / 2.0 - y as f64 - 0.5], dir, g))
+            ([x as f64 + 0.5 - w as f64 / 2.0, h as f64 / 2.0 - y as f64 - 0.5], dir, g)
         })
         .collect()
 }
 
-/// how well vertical edges point at the vanishing point of the world's vertical for a camera of
-/// pitch and roll (radians, pitch up and roll clockwise positive) and focal length f (pixels)
-fn vertical_score(edges: &[([f64; 2], [f64; 2], f64)], pitch: f64, roll: f64, f: f64, tol: f64) -> f64 {
-    // the world's up in the camera's frame (x right, y up, z ahead)
+/// the edges that may be images of verticals: leaning no more from the image's vertical than a
+/// vertical can lean anywhere in the image for a camera within the def's pitch, roll and field of
+/// view ranges
+pub(super) fn verticals(all: &[([f64; 2], [f64; 2], f64)], d: &PoseDef) -> Vec<([f64; 2], [f64; 2], f64)> {
+    let half_fov = (d.hfov_range[1] / 2.0).to_radians();
+    let tilt = d.pitch_range[0].abs().max(d.pitch_range[1].abs()).to_radians();
+    let roll = d.roll_range[0].abs().max(d.roll_range[1].abs()).to_radians();
+    let max_lean = (half_fov.tan() * tilt.tan()).atan() + roll;
+    all.iter().filter(|e| e.1[0].abs() <= max_lean.sin()).cloned().collect()
+}
+
+/// a level-frame direction (x right, y up, z ahead) in the frame of a camera pitched up by `pitch`
+/// and rolled by `roll` (radians)
+fn to_camera(v: [f64; 3], pitch: f64, roll: f64) -> [f64; 3] {
     let (sp, cp, sr, cr) = (pitch.sin(), pitch.cos(), roll.sin(), roll.cos());
-    let u = [sr * cp, cr * cp, sp];
+    // the camera's axes in the level frame: ahead (0, sin p, cos p), up (0, cos p, -sin p)
+    let (x, y, z) = (v[0], v[1] * cp - v[2] * sp, v[1] * sp + v[2] * cp);
+    [x * cr + y * sr, -x * sr + y * cr, z]
+}
+
+/// how well edges point at the vanishing point of camera-frame direction `u`: each edge's weight,
+/// falling to nothing at `tol` (radians) off the line from it to the vanishing point
+fn dir_score(edges: &[([f64; 2], [f64; 2], f64)], u: [f64; 3], f: f64, tol: f64) -> f64 {
     edges
         .iter()
         .map(|(q, e, g)| {
-            // the image of the vertical through this pixel runs along (f u_xy - q u_z)
+            // the image of the line in direction u through this pixel runs along (f u_xy - q u_z)
             let dv = [f * u[0] - q[0] * u[2], f * u[1] - q[1] * u[2]];
             let n = dv[0].hypot(dv[1]);
             if n == 0.0 {
                 return 0.0;
             }
-            let cross = (e[0] * dv[1] - e[1] * dv[0]).abs() / n;
-            let t = cross.asin() / tol;
+            let t = ((e[0] * dv[1] - e[1] * dv[0]).abs() / n).asin() / tol;
             g * (1.0 - t * t).max(0.0)
         })
         .sum()
+}
+
+/// the road's direction from the lines along it (kerbs, paint, cornices): (azimuth right of the
+/// image centre, pitch), degrees, searched with the azimuth within `window` of `az0` and the pitch
+/// over the def's range, the vertical edges scoring the pitch too; coarse in `bin_deg`, then in
+/// the pitch range's step around the best
+pub(super) fn road_vanishing(all: &[([f64; 2], [f64; 2], f64)], vert: &[([f64; 2], [f64; 2], f64)], az0: f64, window: f64, roll: f64, f: f64, d: &PoseDef) -> Option<(f64, f64)> {
+    if all.is_empty() {
+        return None;
+    }
+    let tol = d.edge_tol_deg.to_radians();
+    let r = roll.to_radians();
+    let score = |a: f64, p: f64| {
+        let (sa, ca) = a.to_radians().sin_cos();
+        dir_score(all, to_camera([sa, 0.0, ca], p.to_radians(), r), f, tol) + dir_score(vert, to_camera([0.0, 1.0, 0.0], p.to_radians(), r), f, tol)
+    };
+    let best = |az: Vec<f64>, pi: Vec<f64>| {
+        az.iter().flat_map(|&a| pi.iter().map(move |&p| (a, p))).map(|(a, p)| (score(a, p), a, p)).max_by(|x, y| x.0.total_cmp(&y.0))
+    };
+    let (_, a, p) = best(steps([az0 - window, az0 + window, d.bin_deg]), steps([d.pitch_range[0], d.pitch_range[1], d.bin_deg]))?;
+    let fine = d.pitch_range[2];
+    let (_, a, p) = best(steps([a - d.bin_deg, a + d.bin_deg, fine]), steps([(p - d.bin_deg).max(d.pitch_range[0]), (p + d.bin_deg).min(d.pitch_range[1]), fine]))?;
+    Some((a, p))
+}
+
+/// how well vertical edges point at the vanishing point of the world's vertical for a camera of
+/// pitch and roll (radians) and focal length f (pixels)
+fn vertical_score(edges: &[([f64; 2], [f64; 2], f64)], pitch: f64, roll: f64, f: f64, tol: f64) -> f64 {
+    dir_score(edges, to_camera([0.0, 1.0, 0.0], pitch, roll), f, tol)
 }
 
 /// pitch and roll (degrees) best explained by the photo's vertical edges, for a focal length f
@@ -245,8 +284,12 @@ pub(super) fn hfov_from_photo(edges: &[([f64; 2], [f64; 2], f64)], road_top_px: 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum HeadingFrom {
-    /// the drive's direction of travel, turned by the road's vanishing direction in the photo
+    /// the drive's direction of travel, turned by the road's direction in the photo (the vanishing
+    /// point of the lines along it near its far end, else the far end)
     TravelAndRoad,
+    /// the drive's direction of travel, turned by the strongest vanishing point of level lines in
+    /// view (no single road end seen)
+    TravelAndLines,
     /// the stated heading, which agrees with the direction of travel
     StatedAgreesWithTravel,
     /// the direction of travel alone (no road end seen; the camera taken to look along the drive)
@@ -258,6 +301,8 @@ pub(super) enum HeadingFrom {
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum PitchFrom {
+    /// the vanishing point of the lines along the road (on the horizon) with the vertical edges
+    RoadVanishing,
     /// the road's far end on the horizon
     RoadEnd,
     /// the photo's vertical edges
@@ -309,7 +354,8 @@ pub(super) struct Cues<'a> {
 
 /// the photo-only pose, or None where the photo gives no heading
 pub(super) fn pose(c: &Cues, d: &PoseDef) -> Option<Pose> {
-    let edges = if c.level { vec![] } else { vertical_edges(c.grey, d) };
+    let all = if c.level { vec![] } else { edges(c.grey) };
+    let vert = verticals(&all, d);
     // field of view: metadata, else the photo's geometry (which needs the road end at some focal
     // length: the road end's height in pixels does not depend on it)
     let road_px = |hf: f64| road_ahead(c.road, c.w, c.h, hf, d);
@@ -318,38 +364,46 @@ pub(super) fn pose(c: &Cues, d: &PoseDef) -> Option<Pose> {
         None => (d.hfov_range[0], d.hfov_range[1], FovFrom::Unknown),
     };
     let mid = (hfov + hfov_hi) / 2.0;
-    let mut photo_pitch = None;
     if fov_from == FovFrom::Unknown {
         if let Some((_, el)) = road_px(mid) {
             let f = c.w as f64 / 2.0 / (mid.to_radians() / 2.0).tan();
             let top_px = el.to_radians().tan() * f;
-            if let Some((hf, p)) = hfov_from_photo(&edges, top_px, c.w, d) {
+            if let Some((hf, _)) = hfov_from_photo(&vert, top_px, c.w, d) {
                 (hfov, hfov_hi, fov_from) = (hf, hf, FovFrom::Photo);
-                photo_pitch = Some(p);
             }
         }
     }
     let work = (hfov + hfov_hi) / 2.0;
+    let f = c.w as f64 / 2.0 / (work.to_radians() / 2.0).tan();
     let road = road_px(work);
+    // roll from the verticals; then the road's vanishing point from the lines along it, near its
+    // far end (the far end itself sits off the vanishing direction by the camera's offset from the
+    // road's middle over the end's distance)
+    let roll = if c.level { 0.0 } else { pitch_from_verticals(&vert, f, d).map_or(0.0, |x| x.1) };
+    // with no single road end in view, the lines' vanishing point is searched across the view
+    // (inside the margin the road end needs too)
+    let vanish = match road {
+        Some((az, _)) => road_vanishing(&all, &vert, az, d.narrow_deg / 2.0, roll, f, d),
+        None => road_vanishing(&all, &vert, 0.0, work / 2.0 - d.side_deg, roll, f, d),
+    };
+    let road_az = vanish.map(|v| v.0).or(road.map(|r| r.0));
+    let lines_only = road.is_none() && vanish.is_some();
     let agrees = |a: f64, b: f64| map::units::bearing_gap(a, b) <= d.heading_agree;
-    let (heading, heading_from) = match (c.travel, road, c.stated) {
-        (Some(t), Some((az, _)), _) => ((t - az).rem_euclid(map::units::DEG_TURN), HeadingFrom::TravelAndRoad),
+    let (heading, heading_from) = match (c.travel, road_az, c.stated) {
+        (Some(t), Some(az), _) => ((t - az).rem_euclid(map::units::DEG_TURN), if lines_only { HeadingFrom::TravelAndLines } else { HeadingFrom::TravelAndRoad }),
         (Some(t), None, Some(s)) if agrees(s, t) => (s, HeadingFrom::StatedAgreesWithTravel),
         (Some(t), None, _) => (t, HeadingFrom::Travel),
         (None, _, Some(s)) => (s, HeadingFrom::Stated),
         (None, _, None) => return None,
     };
-    let f = c.w as f64 / 2.0 / (work.to_radians() / 2.0).tan();
-    let (pitch, roll, pitch_from) = if c.level {
-        (0.0, 0.0, PitchFrom::Stated)
-    } else if let (Some(p), Some(_)) = (photo_pitch, road) {
-        (p, pitch_from_verticals(&edges, f, d).map_or(0.0, |x| x.1), PitchFrom::RoadEnd)
+    let (pitch, pitch_from) = if c.level {
+        (0.0, PitchFrom::Stated)
+    } else if let Some((_, p)) = vanish {
+        (p, PitchFrom::RoadVanishing)
     } else if let Some((_, el)) = road {
-        let roll = pitch_from_verticals(&edges, f, d).map_or(0.0, |x| x.1);
-        (d.horizon_deg - el, roll, PitchFrom::RoadEnd)
+        (d.horizon_deg - el, PitchFrom::RoadEnd)
     } else {
-        let (p, r) = pitch_from_verticals(&edges, f, d)?;
-        (p, r, PitchFrom::Verticals)
+        (pitch_from_verticals(&vert, f, d)?.0, PitchFrom::Verticals)
     };
     Some(Pose { heading, heading_from, pitch, pitch_from, roll, hfov, hfov_hi, fov_from })
 }
@@ -452,7 +506,7 @@ mod tests {
                 .fold(f64::INFINITY, f64::min);
             image::Luma([(40.0 + 180.0 * (-near * near / 4.0).exp()) as u8])
         });
-        let e = vertical_edges(&img, &d);
+        let e = verticals(&edges(&img), &d);
         let (p, r) = pitch_from_verticals(&e, f, &d).expect("enough edges");
         assert!((p - 6.0).abs() <= d.pitch_range[2], "pitch {p}");
         assert!(r.abs() <= d.roll_range[2], "roll {r}");

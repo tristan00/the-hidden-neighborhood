@@ -149,7 +149,8 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
     let mut by: BTreeMap<String, Conf> = BTreeMap::new();
     let mut photo_only = vec![0u64; names.len()];
     let mut thin: BTreeMap<String, [u64; 4]> = BTreeMap::new();
-    let mut bound = [[0u64; 4]; 3];
+    // per boundary, at the median and the 90th percentile pose error
+    let mut bound = [[[0u64; 4]; 3]; 2];
     // ground cells: (photo label counts, map label counts), on the plane and on the map's terrain
     let mut seen: [BTreeMap<(i64, i64), (Vec<u32>, Vec<u32>)>; 2] = [BTreeMap::new(), BTreeMap::new()];
     let mut bases: BTreeMap<u8, BTreeMap<(i64, i64), (u32, f64)>> = BTreeMap::new();
@@ -248,13 +249,16 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
         // per-column boundaries within the pose error
         let bp = boundary_rows(&s.full, ow, oh, sky, &base_g, &ground_g, &road_g);
         let bm = boundary_rows(&mv, ow, oh, sky, &base_g, &ground_g, &road_g);
-        for k in 0..3 {
-            let (n, h) = matched(&bp[k], &bm[k], dc, dr);
-            let (n2, h2) = matched(&bm[k], &bp[k], dc, dr);
-            bound[k][0] += n;
-            bound[k][1] += h;
-            bound[k][2] += n2;
-            bound[k][3] += h2;
+        let med = ((d.measured.yaw_median_deg * px_deg).ceil() as usize, (d.measured.pitch_median_deg * px_deg).ceil() as usize);
+        for (t, (dc, dr)) in [med, (dc, dr)].into_iter().enumerate() {
+            for k in 0..3 {
+                let (n, h) = matched(&bp[k], &bm[k], dc, dr);
+                let (n2, h2) = matched(&bm[k], &bp[k], dc, dr);
+                bound[t][k][0] += n;
+                bound[t][k][1] += h;
+                bound[t][k][2] += n2;
+                bound[t][k][3] += h2;
+            }
         }
         if let Ok(seg) = std::fs::read(&s.seg) {
             for &c in &seg {
@@ -355,7 +359,10 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
         .collect();
     let bnames = ["skyline", "building and barrier bases", "road top"];
     let bound_report: serde_json::Map<String, Value> = (0..3)
-        .map(|k| (bnames[k].to_string(), json!({"photo_columns": bound[k][0], "share_the_map_has_within_pose_error": bound[k][1] as f64 / bound[k][0].max(1) as f64, "map_columns": bound[k][2], "share_the_photo_has_within_pose_error": bound[k][3] as f64 / bound[k][2].max(1) as f64})))
+        .map(|k| {
+            let at = |t: usize| { let b = bound[t][k]; json!({"photo_columns": b[0], "share_the_map_has": b[1] as f64 / b[0].max(1) as f64, "map_columns": b[2], "share_the_photo_has": b[3] as f64 / b[2].max(1) as f64}) };
+            (bnames[k].to_string(), json!({"within_the_median_pose_error": at(0), "within_the_p90_pose_error": at(1)}))
+        })
         .collect();
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for s in posed {
@@ -370,7 +377,7 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
         "pose": "from the photo alone (TASKS D9): position from the drive, heading from travel and the road's vanishing direction, pitch from the road's far end or vertical edges, field of view from metadata or the photo; nothing fitted to the map",
         "pose_sources": counts,
         "position_across_drive_m": {"photos": across.len(), "median": quantile(&across, 0.5), "p90": quantile(&across, crate::P90)},
-        "tolerances_from_measured_pose_error": {"yaw_p90_deg": d.measured.yaw_p90_deg, "pitch_p90_deg": d.measured.pitch_p90_deg, "position_p90_m": d.measured.position_p90_m},
+        "tolerances_from_measured_pose_error": {"yaw_median_deg": d.measured.yaw_median_deg, "pitch_median_deg": d.measured.pitch_median_deg, "yaw_p90_deg": d.measured.yaw_p90_deg, "pitch_p90_deg": d.measured.pitch_p90_deg, "position_p90_m": d.measured.position_p90_m},
         "compared": posed.len(),
         "groups": summary(&conf, groups),
         "groups_at_the_upper_field_of_view_where_unknown": summary(&conf_hi, groups),

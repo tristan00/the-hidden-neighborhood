@@ -28,7 +28,7 @@ pub(super) fn rec(v: &Value, svc: &Service) -> Option<Photo> {
         // the service's camera fields, where the uploader's app filled them (0 when not)
         fov: v.pointer("/cameraParameters/hFoV").and_then(|x| x.as_f64()).filter(|x| *x > 0.0).or_else(|| f("fieldOfView")).unwrap_or(0.0),
         azimuth: None,
-        tilt: [0.0; 2],
+        tilt: None,
     })
 }
 
@@ -79,7 +79,7 @@ pub(crate) fn list_panoramax(svc: &Service, lat: f64, lon: f64, half: f64, cache
             heading: p["heading"].as_f64(),
             fov: p["fov"].as_f64().unwrap_or(0.0),
             azimuth: p["heading"].as_f64(),
-            tilt: [p["pitch"].as_f64().unwrap_or(0.0), p["roll"].as_f64().unwrap_or(0.0)],
+            tilt: p["pitch"].as_f64().map(|pi| [pi, p["roll"].as_f64().unwrap_or(0.0)]),
         };
         res.entry(ph.seq.clone()).or_default().push(ph);
     }
@@ -205,7 +205,7 @@ pub(super) fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<St
                 heading: p["heading"].as_f64(),
                 fov: p["fov"].as_f64().unwrap_or(0.0),
                 azimuth: None,
-                tilt: [0.0; 2],
+                tilt: None,
             })
             .collect();
         ps.sort_by_key(|p| p.idx);

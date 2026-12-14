@@ -27,6 +27,7 @@ mod commons;
 mod compare;
 mod fetch;
 mod pose;
+pub mod probe;
 mod quality;
 mod score;
 pub mod sheet;
@@ -169,6 +170,8 @@ pub(crate) struct PoseDef {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Measured {
+    yaw_median_deg: f64,
+    pitch_median_deg: f64,
     yaw_p90_deg: f64,
     pitch_p90_deg: f64,
     position_p90_m: f64,
@@ -219,8 +222,9 @@ struct Photo {
     fov: f64,
     /// a panorama: the compass direction of its centre column
     azimuth: Option<f64>,
-    /// a panorama: the camera's tilt as the service states it (degrees; pitch up, roll right)
-    tilt: [f64; 2],
+    /// a panorama: the camera's tilt as the service states it (degrees; pitch up, roll right);
+    /// None when it states none (the panorama is then not known to be level)
+    tilt: Option<[f64; 2]>,
 }
 
 /// the q-quantile (nearest rank), None when empty

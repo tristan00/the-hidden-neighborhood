@@ -69,8 +69,11 @@ narrow_deg = 40.0
 side_deg = 10.0
 drop_deg = 3.0
 # elevation of the road's far end seen by a level camera (degrees): the median measured on the
-# development sites' panoramas (`mapmaker photos-pose --site`, [accuracy] below), never on a test place
-horizon_deg = -0.4
+# development sites' panoramas (`mapmaker photos-pose --calibrate`, [accuracy] below), never on a
+# test place: 200 views on fr_0009, fr_0012 and fr_0017, 2026-12-13, median -2.46 (the far end is
+# a few tens of metres off, below the horizon by the camera's height over that distance). Used only
+# where the photo shows no lines to find the road's vanishing point from
+horizon_deg = -2.46
 # an edge pixel counts toward a vertical within this angle of it (degrees)
 edge_tol_deg = 2.0
 # search ranges: lo, hi, step (degrees). Pitch: a phone on a dashboard or a hand-held camera is
@@ -88,13 +91,18 @@ heading_agree = 45.0
 # the grey image the vertical edges and the road's end are read from is the comparison's width
 edge_width = 640
 
-# the photo-only pose's errors (90th percentiles) measured on views of known pose cut from the test
-# places' panoramas (`mapmaker photos-pose`, report pose_accuracy.json): the tolerance of every
-# comparison (thin things, boundaries, bases). Not chosen: measured, then written here.
+# the photo-only pose's errors (90th percentiles) measured on views of known pose cut from the
+# development sites' panoramas (`mapmaker photos-pose --calibrate`: 297 views on fr_0009, fr_0012,
+# fr_0017, 2026-12-13, field of view from metadata): the tolerance of every comparison (thin things,
+# boundaries, bases). Not chosen: measured, then written here. Heading median 7.4, p90 26.9; pitch
+# median 1.7, p90 7.3; the drive's position across its straight runs median 0.24, p90 1.11 m. The
+# test places' own figures are in their photos/pose_accuracy.json.
 [measured]
-yaw_p90_deg = 10.0
-pitch_p90_deg = 3.0
-position_p90_m = 1.0
+yaw_median_deg = 7.4
+pitch_median_deg = 1.7
+yaw_p90_deg = 26.9
+pitch_p90_deg = 7.3
+position_p90_m = 1.11
 
 # photos left out on what the photo shows (crates/verify/src/photos/quality.rs)
 [quality]
@@ -126,7 +134,9 @@ photos = 120
 seed = 20261213
 yaw_offset = 25.0
 pitch_offset = 8.0
-calibration_sites = ["fr_0009", "fr_0012", "fr_0017", "fr_0002"]
+# development sites with Panoramax panoramas that state their tilt, more than 10 km from every test
+# place (defs/verify.toml min_distance_m); fr_0002 was tried and has none
+calibration_sites = ["fr_0009", "fr_0012", "fr_0017"]
 
 [boundary]
 sky = "sky"

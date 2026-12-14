@@ -127,14 +127,15 @@ pub(super) fn fetch(d: &Def, svc: &Service, cache: &Path, chosen: &[(Photo, [f64
                 let got = net::cached_bytes(&path, || net::get(&p.url)).map(|_| path.clone()).map_err(|e| format!("{}: {:#}", p.id, e))?;
                 match (&svc.crop, p.fov >= d.pano_min_fov) {
                     (Some(c), true) => {
-                        // along the stated heading, else along the drive; the pose then reads the
-                        // road in the view
+                        // along the stated heading, else along the drive, with the stated tilt
+                        // undone (none stated: the view is as tilted as the rig, and the pose reads
+                        // its pitch from the photo); the pose then reads the road in the view
                         let look = p.heading.or(*travel).unwrap_or(p.azimuth.unwrap_or(0.0));
                         let out = cache.join("img").join(format!("{}_crop_{}.jpg", p.id, net::hash8(&format!("{} {:?} {} {:?}", c.hfov, c.size, look, p.tilt))));
                         if !out.exists() {
                             let pano = image::open(&got).map_err(|e| format!("{}: {e}", p.id))?.to_rgb8();
                             let yaw = look - p.azimuth.unwrap_or(0.0);
-                            crop_pano(&pano, yaw, p.tilt, 0.0, c.hfov, c.size[0], c.size[1]).save(&out).map_err(|e| format!("{}: {e}", p.id))?;
+                            crop_pano(&pano, yaw, p.tilt.unwrap_or_default(), 0.0, c.hfov, c.size[0], c.size[1]).save(&out).map_err(|e| format!("{}: {e}", p.id))?;
                         }
                         Ok(out)
                     }
@@ -176,7 +177,7 @@ pub(super) fn pose_of(d: &Def, svc: &Service, p: &Photo, travel: Option<f64>, rg
         (Some(c), true) => Some(c.hfov),
         _ => (p.fov > 0.0 && !pano).then_some(p.fov),
     };
-    let cues = Cues { stated: p.heading, travel, meta_hfov, level: pano && svc.crop.is_some(), road: &road, grey: &grey, w: ew, h: eh };
+    let cues = Cues { stated: p.heading, travel, meta_hfov, level: pano && svc.crop.is_some() && p.tilt.is_some(), road: &road, grey: &grey, w: ew, h: eh };
     super::pose::pose(&cues, &d.pose)
 }
 
@@ -192,8 +193,15 @@ pub(super) fn run_service(map_dir: &Path, d: &Def, svc: &Service, map: &Map) -> 
         k => bail!("{}: kind must be kartaview, panoramax or commons, not {k}", svc.id),
     };
     let ch = choose(d, svc, map, &drives);
+    let out = map_dir.join("photos").join(&svc.id);
+    std::fs::create_dir_all(&out)?;
+    // nothing to compare: the report says why, so the place's report can tell it from a dropped check
+    let none = |why: &str, funnel: &serde_json::Map<String, Value>| -> Result<Option<String>> {
+        std::fs::write(out.join("report.json"), serde_json::to_string_pretty(&json!({"service": svc.id, "compared": 0, "reason": why, "funnel": funnel}))?)?;
+        Ok(None)
+    };
     if ch.photos.is_empty() {
-        return Ok(None);
+        return none("no daylight photos inside the square", &ch.funnel);
     }
     let got = fetch(d, svc, &cache, &ch.photos)?;
     let deferred = got.iter().filter(|g| g.as_ref().is_err_and(|e| e.is_empty())).count();
@@ -209,7 +217,7 @@ pub(super) fn run_service(map_dir: &Path, d: &Def, svc: &Service, map: &Map) -> 
     }
     if kept.is_empty() {
         if deferred > 0 && not_served.is_empty() {
-            return Ok(None);
+            return none("every image is still to be fetched: run again", &ch.funnel);
         }
         bail!("{}: none of the photos inside this map square was served and readable: {}", svc.id, not_served.join("; "));
     }
@@ -255,8 +263,6 @@ pub(super) fn run_service(map_dir: &Path, d: &Def, svc: &Service, map: &Map) -> 
     funnel.insert("left_out_by_photo_quality".into(), json!(quality_out));
     funnel.insert("without_a_photo_only_pose".into(), json!(no_pose));
     funnel.insert("posed".into(), json!(posed.len()));
-    let out = map_dir.join("photos").join(&svc.id);
-    std::fs::create_dir_all(&out)?;
     let mut report = super::compare::compare(d, svc, map, &scene, &groups, &class_group, &names, &posed, &out)?;
     let stated = json!({
         "photos": ch.stated_off.len(), "median": quantile(&ch.stated_off, 0.5), "p90": quantile(&ch.stated_off, crate::P90),
