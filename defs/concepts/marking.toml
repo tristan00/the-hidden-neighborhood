@@ -114,6 +114,22 @@ cars = { raster = "seg_ortho", band = "class", classes = ["impervious", "buildin
 # stall lines: bright runs 0.05-0.3 m wide (painted lines 0.1-0.15 m: IISR, MUTCD 3B.19) at one
 # place (0.3 m bins) on scan lines 0.5 m apart spanning at least 3 m (a stall is 4.8-5.5 m deep);
 # a gap of more than 1 m breaks one; car parks over 20000 m^2 are not read
+# car-park bays (marking/bays.rs): mapped spaces (OSM amenity=parking_space, claims
+# "parking_space", type = its parking_space value) painted where the outline shows paint on half
+# its stations 0.5 m apart; along car park aisles (street class parking_aisle) in mapped car parks
+# ("parking"), where no stall line was read within 1 m, a row of 2.4 x 4.8 m bays (the standard bay:
+# IStructE Design recommendations for multi-storey and underground car parks, 4th ed. 2011, 2.4 m x
+# 4.8 m), lines 0.1 m wide
+[bays]
+space_kind = "parking_space"
+park_kind = "parking"
+aisle_class = "parking_aisle"
+step = 0.5
+paint_share = 0.5
+bay = [2.4, 4.8]
+line_width = 0.1
+read_reach = 1.0
+
 [parking.stall]
 across = 0.5
 along = 0.05

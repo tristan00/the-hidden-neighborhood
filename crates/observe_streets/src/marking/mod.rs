@@ -1,9 +1,10 @@
 //! Road markings: lines read in the orthophoto (`lines`), crosswalks (`crossing`), stop and
 //! give-way lines and turn arrows on approaches (`approach`), kerbside parking and its paint
-//! (`parking`), traffic calming and mini roundabouts (`calming`). One concept,
+//! (`parking`), car-park bays (`bays`), traffic calming and mini roundabouts (`calming`). One concept,
 //! `defs/concepts/marking.toml`.
 
 mod approach;
+mod bays;
 mod calming;
 mod crossing;
 mod lines;
@@ -22,6 +23,7 @@ pub struct Def {
     crossing: crossing::Def,
     approach: approach::Def,
     parking: parking::Def,
+    bays: bays::Def,
     calming: calming::Def,
 }
 
@@ -66,6 +68,7 @@ pub fn run(w: &mut World) -> Result<()> {
     // parking rows are as deep as the street concept reads them
     let sp: StreetParking = map::defs::load("concepts/street")?;
     parking::run(w, &d, &sp.parking.depth, &rgb, &mut out);
+    bays::run(w, &d, &rgb, &mut out);
     w.map.markings = out;
     Ok(())
 }

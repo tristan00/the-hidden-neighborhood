@@ -763,7 +763,8 @@
    "kind": "parking_space",
    "geom": "area",
    "attrs": {
-    "capacity": "capacity"
+    "capacity": "capacity",
+    "type": "parking_space"
    }
   },
   {
