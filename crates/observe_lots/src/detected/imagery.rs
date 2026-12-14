@@ -68,8 +68,10 @@ pub struct Class {
     length: [f64; 2],
     width: [f64; 2],
     min_fill: f64,
-    /// pieces on a carriageway are left out (moving or stopped traffic at the photo's moment)
+    /// pieces on a carriageway are left out (moving or stopped traffic at the photo's moment),
+    /// except inside the areas of this claim kind (car parks, whose aisles are carriageway)
     off_carriageway: bool,
+    parking_facts: String,
     height: f64,
 }
 
@@ -183,6 +185,7 @@ pub(super) fn class(w: &World, d: &Class) -> Result<Vec<Found>, String> {
     let l = cv.layers.get(&d.layer).ok_or_else(|| format!("no {} layer in the aerial cover here (no {} raster)", d.layer, d.layer))?;
     let id = d.classes.iter().position(|c| *c == d.class).ok_or_else(|| format!("class {} is not among the layer's classes", d.class))? as f32;
     let (parts, cell) = pieces(w, &|k, _| l[k] == id).ok_or("no aerial cover here")?;
+    let parks: Vec<&geo::MultiPolygon> = w.facts.get(&d.parking_facts).iter().filter_map(|c| c.area()).collect();
     let mut out = vec![];
     for p in parts {
         let Some(s): Option<Shape> = shape(&p, cell) else { continue };
@@ -190,7 +193,8 @@ pub(super) fn class(w: &World, d: &Class) -> Result<Vec<Found>, String> {
         if len < d.length[0] || len > d.length[1] || wid < d.width[0] || wid > d.width[1] || s.fill < d.min_fill {
             continue;
         }
-        if d.off_carriageway && w.net.carriage.intersects(&geo::Point(s.c)) {
+        let pt = geo::Point(s.c);
+        if d.off_carriageway && w.net.carriage.intersects(&pt) && !parks.iter().any(|a| a.contains(&pt)) {
             continue;
         }
         let mut attrs = BTreeMap::new();

@@ -2,7 +2,8 @@
 //! ground lies in a band, off buildings, off vegetation (by the cover's class) and off parked cars
 //! (by the segmentation's car class, LOT121), whose area, fill, roundness, height spread and distance
 //! to a house fit the table's entry. Decks are low flat slabs near the house (LOT113), sheds are
-//! small roofed boxes no footprint source maps, trampolines are round mats at their frame's height
+//! small roofed boxes no footprint source maps that the segmentation sees as roof (a van or a
+//! trailer of a shed's height is not), trampolines are round mats at their frame's height
 //! (LOT114).
 
 use super::{rect, shape, Found};
@@ -34,6 +35,11 @@ pub struct Raised {
     seg_classes: Vec<String>,
     car_class: String,
     max_car: f64,
+    /// segmentation classes that must make up `need_share` of the piece (none: not checked)
+    #[serde(default)]
+    need: Vec<String>,
+    #[serde(default)]
+    need_share: f64,
     /// footprints grown by this (m) are left out
     building_gap: f64,
     /// a house within this distance (m) is needed (0: not checked)
@@ -76,6 +82,13 @@ pub(super) fn raised(w: &World, d: &Raised) -> Result<Vec<Found>, String> {
         }
         if let (Some(sg), Some(c)) = (seg, car) {
             if part.iter().filter(|&&k| sg[k] == c).count() as f64 / n > d.max_car {
+                continue;
+            }
+        }
+        if !d.need.is_empty() {
+            let ids: Vec<f32> = d.need.iter().filter_map(|c| d.seg_classes.iter().position(|x| x == c)).map(|k| k as f32).collect();
+            let Some(sg) = seg else { continue };
+            if (part.iter().filter(|&&k| ids.contains(&sg[k])).count() as f64 / n) < d.need_share {
                 continue;
             }
         }

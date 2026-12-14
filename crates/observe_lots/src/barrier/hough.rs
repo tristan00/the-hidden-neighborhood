@@ -190,7 +190,9 @@ pub(super) fn judge(d: &Lines, a: P, b: P, pts: &[Bp], ids: &[usize], cx: &Ctx) 
         && wide_cont >= h.continuity
         && low_top >= h.low_top
         && canopy <= h.canopy;
-    let classed_hedge = (fence || hedge) && (cx.classed_veg)(a, b).is_some_and(|v| v >= h.classed_veg);
+    // a line the survey classed as vegetation is a hedge where it is as wide as one: surveys class
+    // thin fences (chain link, wire) as vegetation too
+    let classed_hedge = (hedge || (fence && width >= h.width[0])) && (cx.classed_veg)(a, b).is_some_and(|v| v >= h.classed_veg);
     if fence && !classed_hedge {
         return Some(Seg { a, b, height: quantile(&mut core_h, d.q_height_top()), hedge: false });
     }

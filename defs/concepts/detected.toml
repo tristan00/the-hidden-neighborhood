@@ -82,7 +82,7 @@ house_class = "house"
 # Parked cars where the orthophoto's segmentation (SegFormer, ISPRS Potsdam classes) classes cars:
 # pieces 3-6 m long and 1.4-2.6 m wide filling 60 % of their box (passenger cars are 3.5-5.5 m by
 # 1.6-2.0 m, Euro NCAP class dimensions; the 0.25 m cells add a cell on each side); left out on the
-# carriageway, where the photo catches traffic. Drawn 1.5 m high (a passenger car's height, same
+# carriageway, where the photo catches traffic, except in car parks (their aisles are carriageway). Drawn 1.5 m high (a passenger car's height, same
 # source).
 [[detector]]
 how = "class"
@@ -94,16 +94,20 @@ length = [3.0, 6.0]
 width = [1.4, 2.6]
 min_fill = 0.6
 off_carriageway = true
+parking_facts = "parking"
 height = 1.5
 
 # Decks: raised flat slabs near the house. A deck stands 0.2-1.5 m above ground (IRC R312 guards from
 # 30 in, 0.76 m; ground-level decks from a step, 0.2 m; one storey up is a balcony), its boards within
 # 0.15 m of flat (judgment: the lidar's vertical noise is about 0.1 m, ASPRS QL2), 6-80 m2 (a 2 x 3 m
-# landing to a 8 x 10 m deck), filling 60 % of its box, within 3 m of the house; not vegetation, not
-# mostly car.
+# landing to a 8 x 10 m deck), filling 60 % of its box, at least a quarter as wide as long (a 2 x 8 m
+# deck; a longer thinner strip along a wall is the lidar's spill off the wall), within 3 m of the
+# house but 0.5 m off its footprint (the cells the wall's returns spill into, one lidar cell); not
+# vegetation, not mostly car.
 [[detector]]
 how = "raised"
 kind = "deck"
+min_aspect = 0.25
 layer = "height"
 height = [0.2, 1.5]
 max_spread = 0.15
@@ -114,17 +118,21 @@ seg_layer = "seg"
 seg_classes = ["impervious", "building", "low_vegetation", "tree", "car", "clutter"]
 car_class = "car"
 max_car = 0.3
-building_gap = 0.0
+building_gap = 0.5
 near_house = 3.0
 house_class = "house"
 
 # Sheds no footprint source maps: roofed boxes 1.8-4 m high (a garden shed's 6-8 ft walls to a
 # garage's ridge), 3-30 m2 (6 x 4 ft to a one-car garage, 21.4 m2, defs/concepts/lot.toml), filling
 # 70 % of their box, their roof within 0.5 m of flat over the piece (a shed roof's rise), 1 m clear of
-# mapped footprints; not vegetation, not mostly car.
+# mapped footprints; not vegetation, not mostly car, and half of it seen as building by the
+# segmentation (a van, a trailer or a stack of pallets of a shed's height in a yard or a car park is
+# not a roof; judgment: half, as the segmentation's piece edges blur into the ground around).
 [[detector]]
 how = "raised"
 kind = "shed"
+need = ["building"]
+need_share = 0.5
 layer = "height"
 height = [1.8, 4.0]
 max_spread = 0.5
