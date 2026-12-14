@@ -1,0 +1,77 @@
+# Paved surface material (SRC161): asphalt, concrete, paving stones, gravel or unpaved, from the
+# imagery over a paved area or road, labelled by every source that states a surface (BGT
+# fysiek_voorkomen code tables, OSM surface). Consumer: observe_streets/street (a street's surface
+# where no source states it). Lines are buffered 1.5 m each side (inside a lane: 3.0 m minimum lane).
+kind = "gbdt"
+sources = ["ortho", "naip", "osm", "ground", "roads"]
+px = 0.5
+objects = [{kind = "road|paved_area|parking|road_area|path|sidewalk", surface = "*"}]
+
+[label]
+attr = "surface"
+type = "class"
+[label.values]
+asphalt = ["asphalt", "paved"]
+concrete = ["concrete", "concrete:plates", "concrete:lanes"]
+paving_stones = ["paving_stones", "sett", "bricks", "cobblestone", "grass_paver"]
+gravel = ["gravel", "fine_gravel", "compacted", "pebblestone", "shells"]
+unpaved = ["unpaved", "ground", "dirt", "earth", "sand", "grass", "woodchips"]
+
+[[feature]]
+name = "red"
+fn = "raster"
+raster = "ortho"
+band = "red"
+stat = "mean"
+buffer_m = 1.5
+[[feature]]
+name = "green"
+fn = "raster"
+raster = "ortho"
+band = "green"
+stat = "mean"
+buffer_m = 1.5
+[[feature]]
+name = "blue"
+fn = "raster"
+raster = "ortho"
+band = "blue"
+stat = "mean"
+buffer_m = 1.5
+[[feature]]
+name = "red_std"
+fn = "raster"
+raster = "ortho"
+band = "red"
+stat = "std"
+buffer_m = 1.5
+[[feature]]
+name = "green_p10"
+fn = "raster"
+raster = "ortho"
+band = "green"
+stat = "p10"
+buffer_m = 1.5
+[[feature]]
+name = "green_p90"
+fn = "raster"
+raster = "ortho"
+band = "green"
+stat = "p90"
+buffer_m = 1.5
+[[feature]]
+name = "naip_ndvi"
+fn = "ratio"
+raster = "naip"
+a = "nir"
+b = "red"
+buffer_m = 1.5
+[[feature]]
+name = "width_or_area"
+fn = "geom"
+measure = "area"
+
+[gbdt]
+iterations = 200
+learning_rate = 0.05
+leaves = 31

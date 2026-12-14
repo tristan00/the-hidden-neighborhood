@@ -168,6 +168,31 @@ name = "wall"
 claims = [{kind = "barrier", type = "wall|retaining_wall", width_m = 0.4}]
 not_on = ["street", "pool", "water"]
 
+# Point heads (SRC147): street furniture as discs of 0.8 m radius (remote targets.py point radii
+# 0.8-1.5 m; the smallest, so discs of neighbours do not merge). Learnt only at sites where a
+# municipal asset inventory of that kind answered (`complete`: such inventories list every asset of
+# their kind they manage); N49: lamps under crowns are invisible from above, so recall stays low.
+[[mark]]
+name = "light"
+claims = [{kind = "street_lamp", radius_m = 0.8}]
+complete = ["furniture_nl_bgt", "furniture_fi_helsinki", "furniture_de_hamburg", "furniture_be_wallonia_picc"]
+[[mark]]
+name = "sign"
+claims = [{kind = "sign", radius_m = 0.8}]
+complete = ["furniture_nl_bgt", "furniture_de_hamburg", "signs_"]
+[[mark]]
+name = "inlet"
+claims = [{kind = "storm_inlet", radius_m = 0.8}]
+complete = ["furniture_nl_bgt_put", "furniture_fi_helsinki", "furniture_be_wallonia_picc", "storm_inlets_", "drainage_"]
+[[mark]]
+name = "hydrant"
+claims = [{kind = "hydrant", radius_m = 0.8}]
+complete = ["hydrants_", "furniture_be_flanders_grb_wpi", "furniture_nl_bgt_put"]
+[[mark]]
+name = "pole"
+claims = [{kind = "power_pole", radius_m = 0.8}]
+complete = ["poles_", "furniture_nl_bgt_mast", "furniture_be_wallonia_picc"]
+
 [arch]
 base = 16
 levels = 4

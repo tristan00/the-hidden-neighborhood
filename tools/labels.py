@@ -14,10 +14,12 @@ and out/train/<model>/index.json: per site its split, what it gave and why a sit
 Stops cleanly when --budget-s runs out (exit 3) and resumes from what is on disk.
 """
 import argparse
+import hashlib
 import json
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from trainlib import defs, dump, guard  # noqa: E402
@@ -55,7 +57,7 @@ def save_index(name, idx):
     os.replace(p + ".part", p)
 
 
-def harvest(name, n_sites=None, only=None, budget_s=None, log=print):
+def harvest(name, n_sites=None, only=None, budget_s=None, log=lambda x: print(x, flush=True)):
     """samples for up to n_sites sites; returns the index"""
     m = defs.model(name)
     if m["kind"] == "plans":
@@ -72,29 +74,38 @@ def harvest(name, n_sites=None, only=None, budget_s=None, log=print):
         if missing:
             raise SystemExit(f"not training sites (unknown or within the holdout guard): {sorted(missing)}")
     else:
-        sites.sort(key=lambda s: guard.split_of(s["id"] + "#order") + s["id"])
-    t0 = time.time()
+        # a fixed order that mixes countries and area types (a hash of the id)
+        sites.sort(key=lambda s: hashlib.sha256(s["id"].encode()).hexdigest())
     got = sum(1 for v in idx.values() if v.get("ok"))
     want = n_sites or hv["sites"]
-    for s in sites:
-        if not only and got >= want:
-            break
-        if s["id"] in idx:
-            continue
-        if budget_s and time.time() - t0 > budget_s:
+    todo = [s for s in sites if s["id"] not in idx]
+    if not only:
+        todo = todo[:max(0, want - got)]
+    t0 = time.time()
+    # dumps run side by side (they wait on the network); each round is bounded by the dump timeout
+    with ThreadPoolExecutor(hv["parallel"]) as pool:
+        for k in range(0, len(todo), hv["parallel"]):
+            if budget_s is not None and k and time.time() - t0 > budget_s:
+                save_index(name, idx)
+                log(f"{name}: time budget spent; {got} sites with samples so far; rerun to continue")
+                sys.exit(OUT_OF_TIME)
+            chunk = todo[k:k + hv["parallel"]]
+            def job(s):
+                d, err = dump.run(s["id"], m["px"], m["sources"], hv["half_m"], hv["timeout_s"])
+                return err, (None if err else fn(m, dump.Dump(d), os.path.join(defs.data_dir(name), s["id"])))
+
+            for s, (err, r) in zip(chunk, pool.map(job, chunk)):
+                if err and ("timed out" in err or "rerun when they answer" in err):
+                    log(f"{s['id']}: {err} (retried on the next run; what was fetched stays cached)")
+                    continue
+                if err:
+                    idx[s["id"]] = {"split": s["split"], "ok": False, "why": f"dump failed: {err}"}
+                    log(f"{s['id']}: dump failed: {err}")
+                    continue
+                idx[s["id"]] = dict(r, split=s["split"])
+                got += bool(r.get("ok"))
+                log(f"{s['id']} ({s['split']}): {r}")
             save_index(name, idx)
-            log(f"{name}: time budget spent; {got} sites with samples so far; rerun to continue")
-            sys.exit(OUT_OF_TIME)
-        d, err = dump.run(s["id"], m["px"], m["sources"], hv["half_m"], hv["timeout_s"])
-        if err:
-            idx[s["id"]] = {"split": s["split"], "ok": False, "why": f"dump failed: {err}"}
-            log(f"{s['id']}: dump failed: {err}")
-            continue
-        res = fn(m, dump.Dump(d), os.path.join(defs.data_dir(name), s["id"]))
-        idx[s["id"]] = dict(res, split=s["split"])
-        got += bool(res.get("ok"))
-        log(f"{s['id']} ({s['split']}): {res}")
-        save_index(name, idx)
     save_index(name, idx)
     return idx
 

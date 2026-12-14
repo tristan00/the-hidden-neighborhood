@@ -28,6 +28,9 @@ def model(name):
         raise SystemExit(f"no model {name!r}: defs/models has {names()}")
     m = load(p)
     m["name"] = name
+    # a shared feature list (defs/models/features/<set>.toml), then the model's own features
+    for fs in m.get("feature_sets", []):
+        m["feature"] = load(os.path.join(MODELS, "features", fs + ".toml"))["feature"] + m.get("feature", [])
     return m
 
 

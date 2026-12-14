@@ -1,0 +1,62 @@
+# Household model (SRC165, GAM183): household size, owner share and vacancy in a census cell from
+# the cell's built morphology, for game/homes where no census manifest answers (marked filled). Rows:
+# census cells of every census manifest (other_de_zensus2022 now: 100 m cells); features measured in
+# the cell; no is_us / is_eu / latitude switch.
+kind = "gbdt"
+sources = ["other", "buildings", "osm", "lidar"]
+px = 1.0
+objects = [{kind = "census_cell", household_size = "*"}]
+
+[label]
+attr = "household_size"
+type = "number"
+
+[[feature]]
+name = "buildings"
+fn = "near"
+rules = [{kind = "building"}]
+radius_m = 50.0
+stat = "count"
+[[feature]]
+name = "building_area"
+fn = "near"
+rules = [{kind = "building"}]
+radius_m = 50.0
+stat = "mean_area"
+[[feature]]
+name = "height_p90"
+fn = "raster"
+raster = "lidar"
+band = "height"
+stat = "p90"
+[[feature]]
+name = "height_p50"
+fn = "raster"
+raster = "lidar"
+band = "height"
+stat = "p50"
+[[feature]]
+name = "stated_buildings"
+fn = "attr"
+attr = "buildings"
+[[feature]]
+name = "built_before_1919"
+fn = "attr"
+attr = "built_before_1919"
+[[feature]]
+name = "built_1949_1978"
+fn = "attr"
+attr = "built_1949_1978"
+[[feature]]
+name = "built_2001_2010"
+fn = "attr"
+attr = "built_2001_2010"
+
+[gbdt]
+iterations = 200
+learning_rate = 0.05
+leaves = 31
+
+[[missing]]
+features = ["height_p90", "height_p50"]
+weight = 0.25
