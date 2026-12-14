@@ -136,7 +136,10 @@ pub fn run(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<
     // the sources are fetched once (from the cache when they are there); each holdout rebuilds from a copy
     let bd: build::BuildDef = map::defs::load("build")?;
     let proj = map::proj::Proj::new(place.lat, place.lon);
-    let mut fetched = sources::fetch_all(&map::defs::root().join("sources"), &proj, half + bd.margin, &mut Ledger::default())?;
+    let full = sources::fetch_all(&map::defs::root().join("sources"), &proj, half + bd.margin, &mut Ledger::default())?;
+    // what the builds receive: everything, or what the regime leaves; what is withheld and compared
+    // is always taken from everything (a regime without a county's trees is still checked against them)
+    let mut fetched = full.clone();
     let regime_note = regime.map(|r| r.apply(&mut fetched));
     let tag = regime.map_or(String::new(), |r| format!("_{}", r.name));
     use rayon::prelude::*;
@@ -167,8 +170,8 @@ pub fn run(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<
         let t = std::time::Instant::now();
         let take = |c: &Claim| !h.source.is_empty() && matches(Some(&c.source), &h.source) && matches(Some(&c.kind), &h.kind);
         let stated = |c: &Claim| h.attrs.is_empty() || c.attrs.keys().any(|k| matches(Some(k), &h.attrs));
-        let withheld: Vec<Claim> = fetched.facts.iter().filter(|c| take(c) && stated(c) && claim_inside(c, half)).cloned().collect();
-        let truth_rasters: Vec<map::raster::Raster> = fetched.rasters.iter().filter(|r| !h.raster.is_empty() && matches(Some(&r.source), &h.raster)).cloned().collect();
+        let withheld: Vec<Claim> = full.facts.iter().filter(|c| take(c) && stated(c) && claim_inside(c, half)).cloned().collect();
+        let truth_rasters: Vec<map::raster::Raster> = full.rasters.iter().filter(|r| !h.raster.is_empty() && matches(Some(&r.source), &h.raster)).cloned().collect();
         let mut r = if withheld.is_empty() && truth_rasters.is_empty() {
             json!({"holdout": h.name, "withheld": 0, "result": "no truth here", "needs": h.needs})
         } else {
