@@ -1,0 +1,64 @@
+{
+ "id": "fences_discover",
+ "name": "Fences found in open-data catalogues beyond ArcGIS (Socrata Discovery API)",
+ "license": "publisher's open data terms (found by catalogue search)",
+ "notes": [
+  "SRC76: the Socrata Discovery API (api.us.socrata.com/api/catalog/v1, keyless) searched for each term with the place's smallest name; datasets whose title holds 'fence' and whose columns hold a line geometry (Socrata types Line, MultiLine) are tried best first by the box query intersects() until one has features here (crates/sources/src/discover.rs). Titles with permit or venue are not fences (a permit's point, a sport). Priority 55, under the ArcGIS discovery's 60 (both found by search; ArcGIS's field mapping reads types and materials, this one sets type fence from the title)."
+ ],
+ "role": "facts",
+ "adapter": "discover",
+ "priority": 55,
+ "coverage": "global",
+ "sample": [
+  47.2,
+  -122.3
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "geometry": "line",
+  "words": [
+   "fence"
+  ],
+  "not_words": [
+   "permit",
+   "venue",
+   "fencing"
+  ],
+  "socrata": {
+   "url": "https://api.us.socrata.com/api/catalog/v1",
+   "terms": [
+    "fences"
+   ],
+   "limit": 50,
+   "types": {
+    "line": [
+     "Line",
+     "MultiLine"
+    ],
+    "polygon": [
+     "Polygon",
+     "MultiPolygon"
+    ],
+    "point": [
+     "Point",
+     "MultiPoint",
+     "Location"
+    ]
+   }
+  },
+  "services": [],
+  "max_candidates": 5,
+  "page": 1000,
+  "max_pages": 10
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "fence"
+   }
+  }
+ ]
+}

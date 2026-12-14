@@ -5,6 +5,7 @@ pub mod arcgis;
 pub mod citygml;
 pub mod area_table;
 mod dist_table;
+mod discover;
 pub mod features;
 pub mod climate;
 pub mod gbif;
@@ -94,6 +95,7 @@ pub(crate) fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]
         "gtfs" => gtfs::fetch(m, proj, half),
         "area_table" => area_table::fetch(m, proj, half),
         "dist_table" => dist_table::fetch(m, proj, half),
+        "discover" => discover::fetch(m, proj, half),
         a => bail!("{}: unknown adapter {a}", m.id),
     }
 }
