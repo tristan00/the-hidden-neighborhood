@@ -1,10 +1,11 @@
 //! Every prop, piece of street and yard furniture and playground or yard object the map holds,
 //! drawn from its row in the part table (defs/render/parts.toml, render_kit::parts): as tall as the
-//! map says, facing the way it faces, in its stated colour, with its text; numeric attributes
+//! map says, facing the way it faces, in its stated colour; numeric attributes
 //! (width, depth, capacity, ...) as its measures, `form` choosing the row's form. The row is the
 //! one for `kind/text` where the table has it (the prop rules write a source's type into the text:
 //! furniture/bench), else `kind`, else the table's marker for a thing nothing here draws (counted
-//! and reported). Each stands on the ground at its foot.
+//! and reported). Since a prop's text is its source's type, not words on it, plates carry only the
+//! row's own lettering (STOP). Each stands on the ground at its foot.
 
 use anyhow::{anyhow, Result};
 use map::game::GameLayer;
@@ -40,7 +41,7 @@ pub fn draw(b: &mut Builder, map: &Map, kit: &Kit) -> Result<()> {
         b.stand(b.ground().map(|g| g.at(p.p)));
         let kind = key(kit, p);
         // yaw is the compass bearing the prop faces
-        let t = Thing { p: p.p, out: [p.yaw.sin(), p.yaw.cos()], z: 0.0, nums: measures(p.height, &p.attrs), attrs: &p.attrs, colour: p.attrs.get("colour").and_then(|c| map::colour::parse(c)), text: &p.text };
+        let t = Thing { p: p.p, out: [p.yaw.sin(), p.yaw.cos()], z: 0.0, nums: measures(p.height, &p.attrs), attrs: &p.attrs, colour: p.attrs.get("colour").and_then(|c| map::colour::parse(c)), text: "" };
         if !kit.draw(b, &kind, &t).map_err(|e| anyhow!("defs/render/parts.toml {e}"))? {
             *unknown.entry(kind).or_default() += 1;
         }

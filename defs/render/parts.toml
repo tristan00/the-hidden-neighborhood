@@ -986,6 +986,12 @@ lettered = [{ shape = "text", at = [0, "d", -0.25], size = ["w * 0.9", 0.0, 0.25
 size = [3.0, 0.08, 0.6]
 material = "sign"
 parts = [{ shape = "text", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [40, 40, 40], tint = true, ink = [241, 240, 234] }]
+# house numbers: a plate on the wall its size, lettered with the number the element gives (a
+# blank plate where it gives none); colours of common enamel number plates
+[kind.house_number]
+size = [0.3, 0.02, 0.1]
+material = "sign"
+parts = [{ shape = "text", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [30, 30, 30], tint = true, ink = [241, 240, 234] }]
 # a projecting (blade) sign: a board out from the wall on a bracket
 [kind.blade_sign]
 size = [0.06, 0.7, 0.7]
