@@ -31,6 +31,10 @@ pub struct Body<'a> {
     pub floor: f64,
     /// the walls' foot under the base (negative: down to lower ground)
     pub foot: f64,
+    /// how worn the walls are drawn, 0-1 (Wear::of)
+    pub wear: f64,
+    /// whether the map has the building's interior (its rooms are drawn: the glazing is clear)
+    pub inside: bool,
 }
 
 /// +1 where out of the building is right of a ring's direction, else -1 (a hole's ring runs the
@@ -63,7 +67,10 @@ pub fn key(role: &str, material: &str) -> String {
 pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
     let wall_c = look(body.wall_colour, &d.walls.colour, body.wall_material);
     // the material table draws each wall and roof material with its own texture
-    let wall = Paint::new(&key("wall", body.wall_material), wall_c);
+    let wall = Paint::new(&key("wall", body.wall_material), wall_c).worn(body.wear, body.base + body.foot);
+    // over the map's own rooms the glazing is clear (a tint); else a pane with rooms behind it in
+    // the colour of the interior's walls (world.wesl draws them)
+    let glass = if body.inside { Paint::new("glass/clear", d.openings.glass) } else { Paint::new("glass", d.interior.wall) };
     let plinth = Paint::new("plinth", look(&[], &d.walls.plinth, body.wall_material));
     let roof = Paint::new(&key("roof", body.roof_material), look(body.roof_colour, &d.roofs.colour, body.roof_material));
     let rise = body.ridge - body.eave;
@@ -155,7 +162,7 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
         }
         let ax = [(c[0] - a[0]) / l, (c[1] - a[1]) / l];
         let s = out_sign(body.rings, o.ring);
-        let place = Place { a, ax, out: [ax[1] * s, -ax[0] * s], base: body.base, wall: wall_c };
+        let place = Place { a, ax, out: [ax[1] * s, -ax[0] * s], base: body.base, wall: wall_c, glass: glass.clone() };
         openings::draw(b, o, &place, d);
     }
 }

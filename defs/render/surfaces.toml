@@ -17,7 +17,9 @@ patio = { material = "paving" }
 sett = { material = "sett" }
 gravel = { material = "gravel" }
 bare = { material = "soil" }
-mulch = { material = "soil" }
+mulch = { material = "mulch" }
+# a wood's floor: last year's leaves over the soil
+forest_floor = { material = "litter" }
 grass = { material = "grass" }
 lawn = { material = "grass" }
 vegetation = { material = "grass" }
@@ -29,4 +31,4 @@ deck = { material = "deck" }
 water = { material = "water" }
 # a pool: water 0.15 m under a 0.3 m coping 0.03 m over the deck (APSP/ICC-5 residential pools),
 # coping in concrete's colour
-pool = { material = "water", sunk = 0.15, rim = [0.3, 0.03], rim_colour = [210, 205, 195] }
+pool = { material = "water/pool", sunk = 0.15, rim = [0.3, 0.03], rim_colour = [210, 205, 195] }

@@ -163,7 +163,8 @@ fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, lens: Res<cr
     ));
     commands.spawn((DirectionalLight { illuminance: 0.0, shadow_maps_enabled: false, ..default() }, Transform::default(), Moon));
     lamps::spawn(&mut commands, &map.0, &d.lamps, &d.planck);
-    let deck = standard.add(StandardMaterial { base_color: Color::NONE, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, ..default() });
+    // the sky's own surface: the fog is between the camera and the map, not in front of the sky
+    let deck = standard.add(StandardMaterial { base_color: Color::NONE, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, fog_enabled: false, ..default() });
     // beyond everything the map draws
     let radius = (2.0 * lens.far) as f32;
     commands.spawn((Mesh3d(meshes.add(Sphere::default().mesh().build())), MeshMaterial3d(deck.clone()), Transform::from_scale(Vec3::splat(radius)), NotShadowCaster, NotShadowReceiver, Cloud(deck)));
@@ -234,7 +235,15 @@ fn follow(
         }
     }
     let around = sky::surround(s.elevation, &day, d.bounce.surround_albedo);
-    material::follow(&defs.materials, &conditions.weather, &defs.weather, l.lamps_on, around, &table, &mut materials);
+    material::follow(&defs.materials, &conditions.weather, &defs.weather, place(&map.0, &l), l.lamps_on, around, &table, &mut materials);
+}
+
+/// what the materials' looks read from the map and the light: the daylight now and the share of
+/// the year's months that freeze (none without the climate normals)
+pub fn place(map: &map::schema::Map, l: &Lighting) -> crate::material::look::Place {
+    let months = map::calendar::month_days(1).len() as f64;
+    let frost = map.season.as_ref().map_or(0.0, |s| s.freezing_months.len() as f64 / months);
+    crate::material::look::Place { daylight_lux: l.daylight_lux, frost }
 }
 
 /// the weather's fog: the extinction of its visibility (none when it states none), in the fog's

@@ -1,7 +1,12 @@
 // The world's surfaces: the engine's standard material (colour per vertex times the procedural
 // texture, normal map, occlusion-roughness-metalness), then what the render's conditions do to it:
-// the sky a vertex sees (baked into the vertex colour's alpha), wetness and lying snow. Every value
-// comes from the uniforms (defs/render/weather.toml, defs/render/materials.toml, defs/render/ui.toml).
+// the sky a vertex sees (baked into the vertex colour's alpha), wetness and lying snow, and the
+// row's look (crates/render/src/material/look.rs): rooms behind a pane, water's swell and rain
+// rings, an irregular ground texture laid from three sides with its repeat broken, a wall's
+// weathering (its wear and its foot's height in the second uv set, render_kit Paint), surfaces lit
+// by their own light only. Every value comes from the uniforms (defs/render/weather.toml,
+// defs/render/materials.toml, defs/render/ui.toml); the hash and noise constants below are the
+// usual ones of a shader hash, not settings.
 // The cutaway (window only, third person, never offline) cuts solid surfaces near the line from
 // the camera to the walker, in the prepass and the main pass alike.
 @if(PREPASS_PIPELINE)
@@ -9,9 +14,14 @@ import bevy_pbr::{prepass::{io::VertexOutput, bindings::previous_view_uniforms},
 @else
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
-    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing, alpha_discard},
     forward_io::{VertexOutput, FragmentOutput},
+    mesh_view_bindings::{view, globals},
+    pbr_bindings,
 };
+
+@if(PREPASS_PIPELINE)
+import bevy_pbr::render::pbr_prepass_functions::prepass_sample_color_and_alpha_discard;
 
 @if(VISIBILITY_RANGE_DITHER)
 import bevy_pbr::render::pbr_functions::visibility_range_dither;
@@ -19,6 +29,10 @@ import bevy_pbr::render::pbr_functions::visibility_range_dither;
 @if(PREPASS_PIPELINE && PREPASS_FRAGMENT)
 import bevy_pbr::prepass::io::FragmentOutput;
 
+const PI: f32 = 3.14159265;
+const TAU: f32 = 6.2831853;
+
+// the same struct as sway.wesl's (one uniform, read by both stages)
 struct Surface {
     // x wetness, y snow cover, z the cosine of the steepest slope snow lies on, w albedo share of a wet surface
     weather: vec4<f32>,
@@ -32,9 +46,40 @@ struct Surface {
     cut_from: vec4<f32>,
     // x: the luminance (cd/m2) of the surroundings (facades, ground), lighting what sees no sky
     bounce: vec4<f32>,
+    // x the look (0 plain, 1 rooms, 2 water, 3 clear water, 4 foliage, 5 unlit), y sways (1),
+    // z textured (1), w irregular ground texture (1: three sides, repeat broken)
+    look: vec4<f32>,
+    // x the noise (m) mixing in the second sample that breaks a texture's repeat
+    tex: vec4<f32>,
+    // a room's width along the pane, depth and storey height (m); the daylight factor
+    rooms: vec4<f32>,
+    // floor and ceiling shade of the room's colour, a lit room's illuminance (lux), a lit window's reach (m)
+    rooms_light: vec4<f32>,
+    // the lamp shade's radius (m) and luminance (cd/m2); the pane's transmittance
+    lamp: vec4<f32>,
+    // water: rms slope of the swell (Cox & Munk), gravity (m/s2), a clear body's brightening
+    water: vec4<f32>,
+    // three wave trains: wavelength (m), bearing (radians)
+    waves: array<vec4<f32>, 3>,
+    // rain rings: cell (m), rings a second, slope, width (share of the cell)
+    ripples: vec4<f32>,
+    // wind (m/s), sway (m per m/s), gust period (s)
+    wind: vec4<f32>,
+    // leaf shiver (m per m/s) and frequency (Hz)
+    shiver: vec4<f32>,
+    // weathering: streak darkening, spacing (m), length (m)
+    wear: vec4<f32>,
+    // rising damp: height (m), darkening, tide line wander (share), frost chalk whitening
+    damp: vec4<f32>,
+    // grime: linear colour, amount
+    grime: vec4<f32>,
+    // daylight illuminance (lux), share of the year freezing, grime height (m)
+    place: vec4<f32>,
 }
 
 @group(3) @binding(100) var<uniform> surface: Surface;
+// the windows lit now: one texel a window, x y z (engine coordinates) and w 1 (0: none)
+@group(3) @binding(101) var lit_windows: texture_2d<f32>;
 
 // whether a point lies in the cutaway: within the radius of the segment from the camera to the
 // walker's eye, on a solid surface
@@ -56,6 +101,7 @@ fn fragment(in: VertexOutput) {
     if (cut_away(in.world_position.xyz)) {
         discard;
     }
+    prepass_sample_color_and_alpha_discard(in);
 }
 
 @if(PREPASS_PIPELINE && PREPASS_FRAGMENT)
@@ -66,6 +112,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if (cut_away(in.world_position.xyz)) {
         discard;
     }
+    prepass_sample_color_and_alpha_discard(in);
     var out: FragmentOutput;
 @if(NORMAL_PREPASS) {
     var n = normalize(in.world_normal);
@@ -83,6 +130,137 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 }
 
 @if(!PREPASS_PIPELINE)
+fn hash2(p: vec2<f32>) -> f32 {
+    return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
+}
+
+// value noise, 0-1, one feature a unit
+@if(!PREPASS_PIPELINE)
+fn vnoise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = mix(hash2(i), hash2(i + vec2<f32>(1.0, 0.0)), u.x);
+    let b = mix(hash2(i + vec2<f32>(0.0, 1.0)), hash2(i + vec2<f32>(1.0, 1.0)), u.x);
+    return mix(a, b, u.y);
+}
+
+@if(!PREPASS_PIPELINE)
+fn tex_at(uv: vec2<f32>) -> vec3<f32> {
+    let t = pbr_bindings::material.uv_transform * vec3<f32>(uv, 1.0);
+    return textureSample(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, t.xy).rgb;
+}
+
+// an irregular ground texture laid from three sides by the normal, its repeat broken by a second
+// sample shifted by half a tile and mixed in by coarse noise: the factor on the colour that swaps
+// the plain sample for these
+@if(!PREPASS_PIPELINE)
+fn regrain(uv: vec2<f32>, p: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+    let plain = tex_at(uv);
+    let n = abs(normal);
+    let w = n / max(n.x + n.y + n.z, 1e-4);
+    // the ground's own uv is the map's x and y (engine x and -z); the sides take the height as v
+    let three = plain * w.y + tex_at(vec2<f32>(-p.z, p.y)) * w.x + tex_at(vec2<f32>(p.x, p.y)) * w.z;
+    let shifted = tex_at(uv + vec2<f32>(0.5, 0.5) / vec2<f32>(pbr_bindings::material.uv_transform[0].x, pbr_bindings::material.uv_transform[1].y));
+    let k = smoothstep(0.3, 0.7, vnoise(vec2<f32>(p.x, p.z) / surface.tex.x));
+    let mixed = mix(three, shifted * w.y + three * (1.0 - w.y), k);
+    return mixed / max(plain, vec3<f32>(1e-3));
+}
+
+// whether a point is within reach of a window the sim says is lit
+@if(!PREPASS_PIPELINE)
+fn is_lit(p: vec3<f32>) -> bool {
+    let n = textureDimensions(lit_windows).x;
+    for (var i = 0u; i < n; i++) {
+        let w = textureLoad(lit_windows, vec2<u32>(i, 0u), 0);
+        if (w.w > 0.0 && distance(w.xyz, p) < surface.rooms_light.w) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// the luminance (cd/m2) of the room seen through a pane at `p` facing `n` (interior mapping, van
+// Dongen 2008): the ray from the eye carried into a grid of rooms behind the pane meets a side
+// wall, the floor, the ceiling or the back wall, each a shade of the room's colour, lit by the
+// daylight through the window or, when the sim says the window is lit, by its lamp
+@if(!PREPASS_PIPELINE)
+fn room(p: vec3<f32>, n: vec3<f32>, colour: vec3<f32>) -> vec3<f32> {
+    let side = cross(vec3<f32>(0.0, 1.0, 0.0), n);
+    if (length(side) < 1e-3) {
+        return vec3<f32>(0.0);
+    }
+    let right = normalize(side);
+    let size = surface.rooms.xyz;
+    let v = normalize(p - view.world_position);
+    let d = vec3<f32>(dot(v, right) / size.x, v.y / size.z, dot(v, -n) / size.y);
+    if (d.z <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let f = fract(vec2<f32>(dot(p, right) / size.x, p.y / size.z));
+    let dx = select(d.x, 1e-5, abs(d.x) < 1e-5);
+    let dy = select(d.y, 1e-5, abs(d.y) < 1e-5);
+    let tx = (select(0.0, 1.0, dx > 0.0) - f.x) / dx;
+    let ty = (select(0.0, 1.0, dy > 0.0) - f.y) / dy;
+    let tz = 1.0 / d.z;
+    let t = min(tx, min(ty, tz));
+    let lit = is_lit(p);
+    let lux = select(surface.place.x * surface.rooms.w, surface.rooms_light.z, lit);
+    var shade = 1.0;
+    var lamp = 0.0;
+    if (t == ty) {
+        shade = select(surface.rooms_light.x, surface.rooms_light.y, dy > 0.0);
+        // the lamp under the ceiling's middle
+        let hit = vec3<f32>(f.x + d.x * t, 0.0, d.z * t) - vec3<f32>(0.5, 0.0, 0.5);
+        let r = length(hit * vec3<f32>(size.x, 0.0, size.y));
+        lamp = select(0.0, surface.lamp.y, lit && dy > 0.0 && r < surface.lamp.x);
+    }
+    return (colour * shade * lux / PI + vec3<f32>(lamp)) * surface.lamp.z;
+}
+
+// water's normal: three wind-wave trains moving at their deep-water speed (c = sqrt(g / k)),
+// sharing the swell's slope, and rain rings when it rains; flattened where the waves shrink under a
+// pixel (their slope then shows as roughness, LEAN mapping, Olano & Baker 2010)
+@if(!PREPASS_PIPELINE)
+fn swell(p: vec3<f32>, t: f32, blend: f32) -> vec3<f32> {
+    let share = surface.water.x / sqrt(3.0);
+    var slope = vec2<f32>(0.0);
+    for (var k = 0u; k < 3u; k++) {
+        let w = surface.waves[k];
+        let kk = TAU / w.x;
+        let c = sqrt(surface.water.y / kk);
+        let dir = vec2<f32>(cos(w.y), sin(w.y));
+        slope += dir * share * sqrt(2.0) * cos(kk * (dot(dir, p.xz) - c * t));
+    }
+    if (surface.weather.x > 0.0) {
+        let r = surface.ripples;
+        let cell = p.xz / r.x;
+        let id = floor(cell);
+        let local = fract(cell) - 0.5;
+        let radius = fract(t * r.y + hash2(id)) * 0.5;
+        let d = length(local);
+        let ring = exp(-pow((d - radius) / r.w, 2.0)) * (1.0 - 2.0 * radius);
+        slope += normalize(local + vec2<f32>(1e-5)) * ring * r.z * surface.weather.x;
+    }
+    return normalize(mix(vec3<f32>(-slope.x, 1.0, -slope.y), vec3<f32>(0.0, 1.0, 0.0), blend));
+}
+
+// a wall's weathering: rain streaks (longest under what shelters it: where it sees less sky, under
+// ledges and eaves), rising damp with a wandering tide line, frost chalk in the damp band, grime at
+// the foot; `along` runs along the wall (its uv's u), `h` is the height over the wall's foot
+@if(!PREPASS_PIPELINE)
+fn worn(colour: vec3<f32>, along: f32, h: f32, wear: f32, sky: f32) -> vec3<f32> {
+    let s = vnoise(vec2<f32>(along / surface.wear.y, h / surface.wear.z));
+    var c = colour * (1.0 - surface.wear.x * wear * s * (2.0 - sky) * 0.5);
+    let tide = surface.damp.x * (1.0 + surface.damp.z * (vnoise(vec2<f32>(along / surface.damp.x, 0.0)) - 0.5) * 2.0);
+    let damp = wear * (1.0 - smoothstep(tide * (1.0 - surface.damp.z), tide, h));
+    c = c * (1.0 - surface.damp.y * damp);
+    c = mix(c, vec3<f32>(1.0), surface.damp.w * surface.place.y * damp);
+    let grime = wear * (1.0 - smoothstep(0.0, surface.place.z, h));
+    return mix(c, surface.grime.rgb, surface.grime.w * grime);
+}
+
+@if(!PREPASS_PIPELINE)
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
 @if(VISIBILITY_RANGE_DITHER)
@@ -95,13 +273,43 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @if(VERTEX_COLORS) {
     sky = in.color.a;
 }
-    pbr_input.material.base_color.a = 1.0;
+    // the vertex colour's alpha is the sky it sees, not an opacity: what is left is the material's
+    // and its texture's (a leaf's coverage, clear glazing's opacity)
+    pbr_input.material.base_color.a = pbr_input.material.base_color.a / max(sky, 1e-3);
+    pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
+    let alpha = pbr_input.material.base_color.a;
     pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * sky;
     pbr_input.specular_occlusion = pbr_input.specular_occlusion * sky;
 
+    let p = in.world_position.xyz;
+    let kind = surface.look.x;
     let up = normalize(in.world_normal).y;
     var colour = pbr_input.material.base_color.rgb;
     var rough = pbr_input.material.perceptual_roughness;
+@if(VERTEX_UVS_A) {
+    if (surface.look.z > 0.5 && surface.look.w > 0.5) {
+        colour = colour * regrain(in.uv, p, normalize(in.world_normal));
+    }
+}
+@if(VERTEX_UVS_B && VERTEX_UVS_A) {
+    if (in.uv_b.x > 0.0) {
+        colour = worn(colour, in.uv.x, p.y - in.uv_b.y, in.uv_b.x, sky);
+    }
+}
+    var emit = vec3<f32>(0.0);
+    if (kind > 0.5 && kind < 1.5) {
+        // a pane: what is seen is the room behind it, and the sky in it by reflection
+        emit = room(p, normalize(in.world_normal), colour);
+        colour = vec3<f32>(0.0);
+    } else if (kind > 1.5 && kind < 3.5) {
+        let footprint = length(fwidth(p.xz));
+        let blend = clamp(footprint / surface.waves[2].x, 0.0, 1.0);
+        pbr_input.N = swell(p, globals.time, blend);
+        rough = mix(rough, sqrt(surface.water.x * sqrt(2.0)), blend);
+        let facing = clamp(dot(pbr_input.N, normalize(view.world_position - p)), 0.0, 1.0);
+        colour = colour * facing * select(1.0, surface.water.z, kind > 2.5);
+    }
+
     let wet = surface.weather.x * surface.answer.x;
     colour = mix(colour, colour * surface.weather.w, wet);
     rough = mix(rough, min(rough, surface.answer.z), wet);
@@ -109,15 +317,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     colour = mix(colour, surface.snow.rgb, snow);
     rough = mix(rough, surface.answer.w, snow);
     pbr_input.N = normalize(mix(pbr_input.N, normalize(in.world_normal), snow));
-    pbr_input.material.base_color = vec4<f32>(colour, 1.0);
+    pbr_input.material.base_color = vec4<f32>(colour, alpha);
     // one bounce from the surroundings over the share of the hemisphere that sees no sky; diffuse
     // only (a metal reflects, it does not scatter), exposed like the rest of the light (alpha 1)
     let bounce = colour * (1.0 - pbr_input.material.metallic) * (1.0 - sky) * surface.bounce.x;
-    pbr_input.material.emissive = vec4<f32>(pbr_input.material.emissive.rgb + bounce, 1.0);
+    pbr_input.material.emissive = vec4<f32>(pbr_input.material.emissive.rgb + bounce + emit, 1.0);
     pbr_input.material.perceptual_roughness = rough;
 
     var out: FragmentOutput;
-    out.color = apply_pbr_lighting(pbr_input);
+    if (kind > 4.5) {
+        // its own light only
+        out.color = vec4<f32>(colour + pbr_input.material.emissive.rgb, alpha);
+    } else {
+        out.color = apply_pbr_lighting(pbr_input);
+    }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
 }

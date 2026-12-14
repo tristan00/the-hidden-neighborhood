@@ -430,6 +430,17 @@ kind = "shutters"
 anchor = "windows"
 attr = "shutters"
 size = [0.0, 0.0, 0.0]
+# window coverings seen from the street (render_buildings draws them behind the glass)
+[[share]]
+kind = "curtains"
+anchor = "windows"
+attr = "curtains"
+size = [0.0, 0.0, 0.0]
+[[share]]
+kind = "blinds"
+anchor = "windows"
+attr = "blinds"
+size = [0.0, 0.0, 0.0]
 
 # Window area by fire separation: the share of a wall's area (each storey's) that may be openings,
 # by its distance to the lot line (a lot's street frontage does not count: the distance there runs

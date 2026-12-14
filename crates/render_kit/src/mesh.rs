@@ -10,6 +10,8 @@ pub struct Mesh {
     /// metres along the two axes the face is most nearly flat in (a box mapping)
     pub uvs: Vec<[f32; 2]>,
     pub colours: Vec<Rgb>,
+    /// per vertex: the paint's wear and the height of its wall's foot ([`crate::Paint`])
+    pub wear: Vec<[f32; 2]>,
 }
 
 fn sub(a: P3, b: P3) -> P3 {
@@ -53,6 +55,7 @@ impl Mesh {
             self.normals.push(nv);
             self.uvs.push(uv(p));
             self.colours.push(col);
+            self.wear.push([0.0, 0.0]);
         }
     }
 
@@ -61,6 +64,7 @@ impl Mesh {
         self.normals.append(&mut o.normals);
         self.uvs.append(&mut o.uvs);
         self.colours.append(&mut o.colours);
+        self.wear.append(&mut o.wear);
     }
 
     pub fn triangles(&self) -> usize {

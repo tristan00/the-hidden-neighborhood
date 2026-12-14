@@ -42,6 +42,20 @@ Taxus = [30, 55, 35]
 # autumn colour by genus (USDA Forest Service, Silvics of North America; RHS "autumn colour"):
 # maples and sweetgums red to orange, birches, ginkgos, lindens and poplars yellow, oaks and beeches
 # russet; any other deciduous genus browns
+# the shape of a genus's leaf, painted on its crown's cards (the material table's [texture.leaf_*]):
+# oaks lobed, lindens heart-shaped, maples, planes and sweetgums palmate, ginkgos a fan, conifers
+# needles (by genus, else by the map's leaf type); every other broadleaf an oval with toothed edges
+# (the commonest blade: Ellis et al. 2009, Manual of Leaf Architecture)
+[leaf_shape]
+Quercus = "lobed"
+Tilia = "heart"
+Acer = "palmate"
+Platanus = "palmate"
+Liquidambar = "palmate"
+Ginkgo = "wedge"
+needleleaved = "needle"
+broadleaved = "oval"
+
 [autumn]
 default = [140, 105, 55]
 Acer = [190, 70, 35]

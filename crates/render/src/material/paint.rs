@@ -1,10 +1,11 @@
 //! The texture painter: a texture's layers (defs/render/materials.toml [texture.*]) painted into a
 //! canvas of tone (a factor on the piece's colour), relief (m) and roughness, one texel at a time.
-//! Three kinds of layer make every texture: units laid in courses, irregular cells, and noise.
+//! Four kinds of layer make every texture: units laid in courses, irregular cells, noise, and
+//! leaves of a painted shape, outside which the texture is cut away (its coverage).
 
 use super::noise::{cells, fbm, hash, smooth};
 use serde::Deserialize;
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 
 /// how a course's face rises across it
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -42,6 +43,81 @@ pub enum Layer {
     Cells { per_m: f32, jitter: f32, joint: f32, share: f32, spread: f32, joint_tone: f32, relief: f32, rough: [f32; 2] },
     /// fractal noise whose coarsest feature is `size` m
     Noise { size: f32, octaves: u32, tone: f32, relief: f32, rough: f32 },
+    /// leaves of `shape`, `size` m long, one per cell of a grid `per_m` across a metre, turned and
+    /// shifted at random; `vein` darkens the midrib (share of the leaf's width), `curl` shades a
+    /// leaf across from its midrib to its edge; each leaf's tone varies by `spread`
+    Leaves { shape: Shape, per_m: f32, size: f32, spread: f32, vein: f32, curl: f32, teeth: f32, relief: f32, rough: f32 },
+}
+
+/// a leaf's outline (VEG46): the commonest blades of urban trees
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Shape {
+    /// elliptic with a toothed margin (elms, hornbeams, cherries)
+    Oval,
+    /// deep rounded lobes along the midrib (oaks)
+    Lobed,
+    /// broad and heart-shaped at the base (lindens)
+    Heart,
+    /// five lobes spread from the base (maples, planes, sweetgums)
+    Palmate,
+    /// a fan notched at its edge (ginkgos)
+    Wedge,
+    /// a narrow needle (conifers)
+    Needle,
+}
+
+/// whether a point (x along the midrib from the base, 0-1; y across, in leaf lengths) is on the
+/// leaf, and how far from its midrib towards its edge (0-1)
+fn on_leaf(shape: Shape, x: f32, y: f32, teeth: f32) -> Option<f32> {
+    if !(0.0..=1.0).contains(&x) {
+        return None;
+    }
+    let ay = y.abs();
+    // half width at x along the blade, as a share of the length
+    let half = match shape {
+        Shape::Oval => 0.25 * (PI * x).sin() * (1.0 - teeth * (x * 24.0).fract()),
+        Shape::Lobed => 0.3 * (PI * x).sin() * (0.6 + 0.4 * (x * 4.0 * PI).cos().abs()),
+        Shape::Heart => 0.42 * (PI * x).sin().powf(0.6) * (1.0 - 0.5 * (1.0 - (x / 0.12).min(1.0))),
+        Shape::Needle => 0.025,
+        Shape::Palmate | Shape::Wedge => {
+            // polar from the base: lobes (palmate) or a fan with a notch (wedge)
+            let (r, a) = ((x * x + y * y).sqrt(), y.atan2(x));
+            let reach = match shape {
+                Shape::Palmate => (0.55 + 0.45 * (2.5 * a).cos().abs()) * f32::from(a.abs() < 0.8 * PI),
+                _ => f32::from(a.abs() < 0.55) * (1.0 - 0.25 * f32::from(a.abs() < 0.06)),
+            };
+            return (r < reach).then(|| (a.abs() / (0.8 * PI)).min(1.0));
+        }
+    };
+    (ay < half).then(|| ay / half.max(f32::EPSILON))
+}
+
+fn leaves(l: &Layer, u: f32, v: f32, tile: [f32; 2], seed: u32) -> Option<Mark> {
+    let Layer::Leaves { shape, per_m, size, spread, vein, curl, teeth, relief, rough } = l else { unreachable!() };
+    let (cols, rows) = (count(tile[0], 1.0 / per_m, false), count(tile[1], 1.0 / per_m, false));
+    let (x, y) = (u * cols as f32, v * rows as f32);
+    let (ci, cj) = (x.floor() as i32, y.floor() as i32);
+    let (cw, ch) = (tile[0] / cols as f32, tile[1] / rows as f32);
+    let mut best: Option<(f32, f32)> = None;
+    // a leaf can reach over from the cells around
+    for dj in -1..=1 {
+        for di in -1..=1 {
+            let (i, j) = (ci + di, cj + dj);
+            let id = |k: u32| hash(i.rem_euclid(cols), j.rem_euclid(rows), seed * 7 + k);
+            let base = [(i as f32 + id(1)) * cw, (j as f32 + id(2)) * ch];
+            let turn = id(3) * TAU;
+            let d = [x * cw - base[0], y * ch - base[1]];
+            let (lx, ly) = ((d[0] * turn.cos() + d[1] * turn.sin()) / size, (-d[0] * turn.sin() + d[1] * turn.cos()) / size);
+            if let Some(edge) = on_leaf(*shape, lx, ly, *teeth) {
+                best = Some((edge, id(4)));
+            }
+        }
+    }
+    let (edge, id) = best?;
+    let midrib = if edge < *vein { 1.0 - 0.5 * (1.0 - edge / vein) } else { 1.0 };
+    let tone = (1.0 + (id - 0.5) * 2.0 * spread) * (1.0 - curl * edge) * midrib;
+    Some(Mark { tone, height: relief * (1.0 - edge), rough: Rough::Set(*rough) })
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -51,6 +127,9 @@ pub struct TextureDef {
     pub tile: [f32; 2],
     pub pixels: usize,
     pub layer: Vec<Layer>,
+    /// cut away where no leaf layer covers it (leaf cards); else leaves only paint the tone
+    #[serde(default)]
+    pub cut: bool,
 }
 
 /// a painted texture: per texel, tone, relief (m) and roughness, rows along v
@@ -60,6 +139,8 @@ pub struct Canvas {
     pub tone: Vec<f32>,
     pub height: Vec<f32>,
     pub rough: Vec<f32>,
+    /// share of each texel covered (a leaf layer's): None, all covered
+    pub cover: Option<Vec<f32>>,
 }
 
 /// units across a tile: at least one, and an even number of courses when every other is shifted
@@ -132,7 +213,7 @@ fn noise(l: &Layer, u: f32, v: f32, tile: [f32; 2], seed: u32) -> Mark {
 /// paints a texture, starting from the material's own roughness
 pub fn paint(t: &TextureDef, roughness: f32) -> Canvas {
     let n = t.pixels.max(1);
-    let mut c = Canvas { n, tile: t.tile, tone: vec![1.0; n * n], height: vec![0.0; n * n], rough: vec![roughness; n * n] };
+    let mut c = Canvas { n, tile: t.tile, tone: vec![1.0; n * n], height: vec![0.0; n * n], rough: vec![roughness; n * n], cover: t.cut.then(|| vec![0.0; n * n]) };
     for (k, l) in t.layer.iter().enumerate() {
         let seed = k as u32;
         for j in 0..n {
@@ -142,9 +223,13 @@ pub fn paint(t: &TextureDef, roughness: f32) -> Canvas {
                     Layer::Courses { .. } => Some(courses(l, u, v, t.tile, seed)),
                     Layer::Cells { .. } => cellular(l, u, v, t.tile, seed),
                     Layer::Noise { .. } => Some(noise(l, u, v, t.tile, seed)),
+                    Layer::Leaves { .. } => leaves(l, u, v, t.tile, seed),
                 };
                 let Some(m) = m else { continue };
                 let at = j * n + i;
+                if let (Layer::Leaves { .. }, Some(cv)) = (l, c.cover.as_mut()) {
+                    cv[at] = 1.0;
+                }
                 c.tone[at] *= m.tone;
                 c.height[at] += m.height;
                 c.rough[at] = match m.rough {
@@ -165,7 +250,7 @@ mod tests {
     #[test]
     fn courses_have_sunk_joints_and_textures_tile() {
         let brick = Layer::Courses { unit: [0.225, 0.075], joint: [0.01, 0.01], offset: 0.5, spread: 0.1, joint_tone: 0.8, relief: 0.004, bevel: 0.001, profile: Profile::Flat, rough: [0.8, 0.95] };
-        let t = TextureDef { tile: [0.9, 0.9], pixels: 90, layer: vec![brick] };
+        let t = TextureDef { tile: [0.9, 0.9], pixels: 90, layer: vec![brick], cut: false };
         let c = paint(&t, 0.5);
         // the bottom row of texels is in a bed joint, the middle of a course is face
         let row = |j: usize| (0..c.n).map(|i| c.height[j * c.n + i]).sum::<f32>() / c.n as f32;
@@ -173,7 +258,7 @@ mod tests {
         assert!(c.rough[0] > c.rough[4 * c.n + 4]);
         // a joint is darker than the face it surrounds
         assert!(c.tone.iter().all(|&x| x > 0.0));
-        let noise = TextureDef { tile: [2.0, 2.0], pixels: 64, layer: vec![Layer::Noise { size: 0.5, octaves: 3, tone: 0.1, relief: 0.001, rough: 0.05 }] };
+        let noise = TextureDef { tile: [2.0, 2.0], pixels: 64, layer: vec![Layer::Noise { size: 0.5, octaves: 3, tone: 0.1, relief: 0.001, rough: 0.05 }], cut: false };
         let c = paint(&noise, 0.5);
         let (first, last) = (c.tone[0], c.tone[c.n - 1]);
         assert!((first - last).abs() < 0.05, "neighbours across the seam are alike: {first} {last}");

@@ -28,6 +28,8 @@ struct Def {
     active_base: f64,
     /// a month is dry when its precipitation (mm) is below this times its mean temperature (C)
     dry_factor: f64,
+    /// a month whose mean temperature (C) is at or under this freezes (frost on walls)
+    freezing_c: f64,
 }
 
 /// the days of a common year with their mean temperature, from twelve monthly normals
@@ -95,9 +97,11 @@ pub fn run(w: &mut World) -> Result<()> {
     };
     let mut s = calendar_of(&t, &p, d.growing_base, d.active_base, d.dry_factor);
     s.source = source;
+    s.precip_mm = Some(p.iter().sum());
+    s.freezing_months = t.iter().enumerate().filter(|(_, x)| **x <= d.freezing_c).map(|(m, _)| m as u32 + 1).collect();
     let prev = w.map.season.take().unwrap_or_default();
     s.imagery_leaf = prev.imagery_leaf;
-    w.ledger.param("season.calendar", serde_json::json!({"leaf_out": s.leaf_out, "colour": s.colour, "leaf_fall": s.leaf_fall, "dry_months": s.dry_months}), true, t.len());
+    w.ledger.param("season.calendar", serde_json::json!({"leaf_out": s.leaf_out, "colour": s.colour, "leaf_fall": s.leaf_fall, "dry_months": s.dry_months, "precip_mm": s.precip_mm, "freezing_months": s.freezing_months}), true, t.len());
     w.map.season = Some(s);
     Ok(())
 }

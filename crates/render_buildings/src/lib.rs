@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 
 /// material keys (defs/render/materials.toml); walls and roofs add the map's material name
 /// ("wall/brick", "roof/unknown": body::key)
-pub const MATERIALS: &[&str] = &["wall", "plinth", "roof", "door", "glass", "frame", "trim", "sign", "prop", "fabric", "foliage", "floor", "inner_wall", "stair"];
+pub const MATERIALS: &[&str] = &["wall", "plinth", "roof", "door", "glass", "glass/clear", "frame", "trim", "sign", "prop", "fabric", "foliage", "floor", "inner_wall", "stair"];
 
 /// wall and plinth looks by wall material (defs/render/walls.toml)
 #[derive(Deserialize)]
@@ -30,6 +30,26 @@ pub const MATERIALS: &[&str] = &["wall", "plinth", "roof", "door", "glass", "fra
 pub struct Walls {
     pub colour: BTreeMap<String, Rgb>,
     pub plinth: BTreeMap<String, Rgb>,
+    pub wear: Wear,
+}
+
+/// how worn a facade is drawn (defs/render/walls.toml [wear])
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wear {
+    pub full_years: f64,
+    pub rain_mm: f64,
+}
+
+impl Wear {
+    /// a wall's wear 0-1 from the years since its stated year and the place's yearly rain; none
+    /// without a stated year, a render year or the climate's rain (nothing is invented)
+    pub fn of(&self, built: Option<i32>, year: Option<i64>, rain_mm: Option<f64>) -> f64 {
+        match (built, year, rain_mm) {
+            (Some(b), Some(y), Some(r)) => (((y - b as i64).max(0) as f64 / self.full_years) * (r / self.rain_mm)).clamp(0.0, 1.0),
+            _ => 0.0,
+        }
+    }
 }
 
 /// every value the buildings are drawn with
@@ -58,9 +78,15 @@ pub(crate) fn look(stated: &[u8], table: &BTreeMap<String, Rgb>, material: &str)
     }
 }
 
-/// every building the map holds, set on `ground` where the map has terrain
+/// every building the map holds, set on `ground` where the map has terrain, unweathered
 pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
+    pieces_in(map, ground, None)
+}
+
+/// every building, its walls weathered by the years from their stated year to `year` (the render's)
+pub fn pieces_in(map: &Map, ground: Option<&Grid>, year: Option<i64>) -> Result<Vec<Piece>> {
     let d = Defs::load()?;
+    let rain = map.season.as_ref().and_then(|s| s.precip_mm);
     let mut b = Builder::new(ground.cloned());
     unknown(map, &d);
     let kit = element::load()?;
@@ -78,7 +104,7 @@ pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
             (Some(g), Some(z)) => bl.rings.iter().flatten().map(|p| g.at(*p)).fold(f64::INFINITY, f64::min) - z,
             _ => 0.0,
         };
-        draw(&mut b, bl, &d, foot.min(0.0));
+        draw(&mut b, bl, &d, foot.min(0.0), d.walls.wear.of(bl.year, year, rain), inside.contains_key(&bi));
         element::draw(&mut b, bl, &kit, &mut unknown_elements)?;
         if let Some(it) = inside.get(&bi) {
             interior::draw(&mut b, bl, it, &d.interior);
@@ -93,12 +119,12 @@ pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
 
 /// a building's volumes: its own outline, or its mapped parts (its outline not drawn), each with
 /// the openings the map puts on it
-fn draw(b: &mut Builder, bl: &Building, d: &Defs, foot: f64) {
+fn draw(b: &mut Builder, bl: &Building, d: &Defs, foot: f64, wear: f64, inside: bool) {
     let overhang = bl.overhang.unwrap_or(0.0);
     let floor = bl.floor.unwrap_or(0.0);
     if bl.parts.is_empty() {
         let ops: Vec<_> = bl.openings.iter().filter(|o| o.part.is_none()).collect();
-        let body = body::Body { rings: &bl.rings, base: bl.base, eave: bl.eave, ridge: bl.ridge, roof: &bl.roof, roof_dir: bl.roof_dir, roof_material: &bl.roof_material, roof_colour: &bl.roof_colour, wall_material: &bl.wall_material, wall_colour: &bl.wall_colour, wells: &bl.wells, overhang, floor, foot };
+        let body = body::Body { rings: &bl.rings, base: bl.base, eave: bl.eave, ridge: bl.ridge, roof: &bl.roof, roof_dir: bl.roof_dir, roof_material: &bl.roof_material, roof_colour: &bl.roof_colour, wall_material: &bl.wall_material, wall_colour: &bl.wall_colour, wells: &bl.wells, overhang, floor, foot, wear, inside };
         body::draw(b, &body, &ops, d);
         return;
     }
@@ -123,6 +149,8 @@ fn draw(b: &mut Builder, bl: &Building, d: &Defs, foot: f64) {
             overhang,
             floor: if grounded { floor } else { 0.0 },
             foot: if grounded { foot } else { 0.0 },
+            wear,
+            inside,
         };
         body::draw(b, &body, &ops, d);
     }

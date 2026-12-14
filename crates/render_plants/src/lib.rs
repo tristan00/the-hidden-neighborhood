@@ -12,7 +12,7 @@ use map::schema::Map;
 use render_kit::{Builder, Grid, Piece};
 
 /// material keys (defs/render/materials.toml)
-pub const MATERIALS: &[&str] = &["bark", "foliage"];
+pub const MATERIALS: &[&str] = &["bark", "foliage", "foliage/oval", "foliage/lobed", "foliage/heart", "foliage/palmate", "foliage/wedge", "foliage/needle"];
 
 /// every tree, shrub and hedge the map holds in full leaf, set on `ground` where the map has
 /// terrain

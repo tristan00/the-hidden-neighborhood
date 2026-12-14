@@ -16,7 +16,7 @@ use map::schema::Map;
 use render_kit::{Builder, Grid, Piece};
 
 /// material keys (defs/render/materials.toml)
-pub const MATERIALS: &[&str] = &["ground", "asphalt", "paving", "concrete", "sett", "gravel", "soil", "grass", "water", "deck", "track", "curb", "marking", "rail", "sleeper", "ballast", "bridge"];
+pub const MATERIALS: &[&str] = &["ground", "asphalt", "paving", "concrete", "sett", "gravel", "soil", "mulch", "litter", "grass", "water", "water/pool", "deck", "track", "curb", "marking", "rail", "sleeper", "ballast", "bridge"];
 
 /// everything on the ground the map holds, set on `ground` where the map has terrain
 pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {

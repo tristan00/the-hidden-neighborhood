@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields)]
 pub struct Def {
     floor: BTreeMap<String, Rgb>,
-    wall: Rgb,
+    pub wall: Rgb,
     stair: Rgb,
     finish: f64,
     handrail: Rgb,

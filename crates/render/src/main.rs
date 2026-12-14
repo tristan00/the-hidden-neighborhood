@@ -63,7 +63,7 @@ fn main() -> Result<()> {
     let conditions = light::conditions(&defs, &map.meta, a.when.day, a.when.hour, a.when.utc.as_deref(), a.when.weather.as_deref())?;
     let season = light::season::at(&conditions.time, map.season.as_ref(), &defs.light.season);
     let dry = light::season::dry(&conditions.time, map.season.as_ref());
-    let pieces = if a.sheet { shots::sheet::pieces(&defs.materials, sheet) } else { stream::pieces(&map, shots::args::read_game(&a.map)?.as_ref(), &defs, season, dry)? };
+    let pieces = if a.sheet { shots::sheet::pieces(&defs.materials, sheet) } else { stream::pieces(&map, shots::args::read_game(&a.map)?.as_ref(), &defs, season, dry, conditions.time.year)? };
     if a.sheet && !argv.iter().any(|x| x == "--cam" || x == "--poses") {
         // the sheet's own camera, unless one is given; the sheet stands on the zero plane, wherever
         // the map's ground is
@@ -133,6 +133,8 @@ fn main() -> Result<()> {
 }
 
 /// the material table, painted and baked once at start for the starting conditions
-fn table(mut commands: Commands, defs: Res<Defs>, conditions: Res<Conditions>, mut images: ResMut<Assets<Image>>, mut materials: ResMut<Assets<material::World>>) {
-    commands.insert_resource(material::build(&defs.materials, &conditions.weather, &defs.weather, &mut images, &mut materials));
+fn table(mut commands: Commands, defs: Res<Defs>, conditions: Res<Conditions>, map: Res<TheMap>, device: Res<bevy::render::renderer::RenderDevice>, mut images: ResMut<Assets<Image>>, mut materials: ResMut<Assets<material::World>>) {
+    let place = light::place(&map.0, &light::lighting(&conditions, &map.0.meta, &defs.light));
+    let bc = device.features().contains(bevy::render::settings::WgpuFeatures::TEXTURE_COMPRESSION_BC);
+    commands.insert_resource(material::build(&defs.materials, &conditions.weather, &defs.weather, place, bc, &mut images, &mut materials));
 }

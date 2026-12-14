@@ -103,6 +103,10 @@ pub struct Def {
     pub bark: BTreeMap<String, Rgb>,
     /// genus -> habit, where a genus has a habit of its own
     pub genus: BTreeMap<String, String>,
+    /// the leaf's shape by genus, else by the map's leaf type: the foliage key's second part
+    /// ("foliage/lobed"), each painted by the material table's leaf painter; a tree neither names
+    /// is drawn with plain "foliage"
+    pub leaf_shape: BTreeMap<String, String>,
     /// the habit for a form the map does not state, or the table lacks
     pub unstated: String,
     pub habit: BTreeMap<String, Habit>,
@@ -126,6 +130,14 @@ impl Def {
     /// the habit a tree is drawn by
     pub fn habit(&self, t: &Tree) -> &Habit {
         self.genus.get(&t.genus).or(Some(&t.form)).and_then(|h| self.habit.get(h)).unwrap_or(&self.habit[&self.unstated])
+    }
+
+    /// the material key a tree's leaves are drawn with: its genus's leaf shape, else its leaf type's
+    pub fn foliage(&self, t: &Tree) -> String {
+        match self.leaf_shape.get(&t.genus).or(self.leaf_shape.get(&t.leaf)) {
+            Some(s) => format!("foliage/{s}"),
+            None => "foliage".into(),
+        }
     }
 }
 

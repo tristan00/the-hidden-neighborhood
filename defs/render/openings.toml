@@ -33,6 +33,19 @@ soldier_shade = 0.85
 
 # casing boards round an opening in a clad wall: 3.5 in wide, 3/4 in proud (common US door and
 # window casing)
+# Curtains and blinds behind the glass, where the map's window states them (attrs curtains and
+# blinds "yes", fill/facade shares them from observed ones; none is drawn otherwise): a pair drawn
+# back covering a sixth of the width each side, a blind down a third of the height, hanging 5 cm
+# behind the glass, 1 cm thick; a linen curtain and a white roller blind where no colour is stated
+# (by eye)
+[covering]
+curtain = [205, 195, 175]
+curtain_share = 0.17
+blind = [235, 232, 225]
+blind_share = 0.33
+behind = 0.05
+depth = 0.01
+
 [casing]
 width = 0.09
 depth = 0.02

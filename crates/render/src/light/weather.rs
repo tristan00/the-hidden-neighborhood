@@ -12,6 +12,7 @@ pub struct Kind {
     pub visibility: f64,
     pub wet: f64,
     pub snow: f64,
+    pub wind: f64,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -41,6 +42,8 @@ pub struct Weather {
     pub visibility: f64,
     pub wet: f64,
     pub snow: f64,
+    /// m/s at 10 m
+    pub wind: f64,
 }
 
 impl WeatherDef {
@@ -52,7 +55,7 @@ impl WeatherDef {
 
     pub fn get(&self, name: &str) -> Result<Weather> {
         match self.kind.get(name) {
-            Some(k) => Ok(Weather { name: name.to_string(), cloud: k.cloud, visibility: k.visibility, wet: k.wet, snow: k.snow }),
+            Some(k) => Ok(Weather { name: name.to_string(), cloud: k.cloud, visibility: k.visibility, wet: k.wet, snow: k.snow, wind: k.wind }),
             None => bail!("weather {name} is not in defs/render/weather.toml ({})", self.kind.keys().cloned().collect::<Vec<_>>().join(", ")),
         }
     }

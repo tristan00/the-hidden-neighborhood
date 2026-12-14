@@ -4,6 +4,7 @@
 //! each chunk also has simplified tiers drawn by distance; offline frames draw full detail only.
 
 pub mod lod;
+mod pack;
 pub mod stats;
 
 use crate::camera::to_bevy;
@@ -11,9 +12,7 @@ use crate::defs::Defs;
 use crate::light::occlusion;
 use crate::material::Table;
 use anyhow::Result;
-use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::VisibilityRange;
-use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 use map::schema::Map;
 use render_kit::{Grid, Mesh as Tris, Piece};
@@ -45,12 +44,14 @@ pub struct Detail {
     pub tiers: bool,
 }
 
-/// everything the area crates draw for a map (the grass dry in the map's dry months) (and its game layer's dens, where it has one), each piece's key checked against the table
-pub fn pieces(map: &Map, game: Option<&map::game::GameLayer>, defs: &Defs, season: render_plants::Season, dry: bool) -> Result<Vec<Piece>> {
+/// everything the area crates draw for a map (the grass dry in the map's dry months, the walls
+/// weathered to the render's year) and its game layer's dens where it has one, each piece's key
+/// checked against the table
+pub fn pieces(map: &Map, game: Option<&map::game::GameLayer>, defs: &Defs, season: render_plants::Season, dry: bool, year: i64) -> Result<Vec<Piece>> {
     let ground = map.terrain.as_ref().map(|t| Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: t.z.clone() });
     let g = ground.as_ref();
     let mut all = render_ground::pieces_in(map, g, dry)?;
-    all.extend(render_buildings::pieces(map, g)?);
+    all.extend(render_buildings::pieces_in(map, g, Some(year))?);
     all.extend(render_plants::pieces_in_season(map, g, season)?);
     all.extend(render_things::pieces(map, g)?);
     if let Some(game) = game {
@@ -101,6 +102,7 @@ pub fn chunks(pieces: &[Piece], defs: &Defs, chunked: bool) -> Result<Vec<Chunk>
                 ch.tris.normals.push(m.normals[k]);
                 ch.tris.uvs.push(m.uvs[k]);
                 ch.tris.colours.push(m.colours[k]);
+                ch.tris.wear.push(m.wear[k]);
                 ch.sky.push(sky[k]);
             }
         }
@@ -127,16 +129,13 @@ fn tangents(m: &Tris) -> Vec<[f32; 4]> {
 }
 
 /// a chunk's triangles as an engine mesh: positions and vectors in the engine's axes, the colour
-/// linear with the sky seen in its alpha
+/// linear with the sky seen in its alpha, a wall's wear and foot in the second uv set; packed for
+/// the GPU (pack.rs). The CPU copy is dropped once uploaded (RENDER_WORLD only)
 pub fn mesh(m: &Tris, sky: &[f32]) -> Mesh {
     let at = |v: &[f32; 3]| to_bevy([v[0] as f64, v[1] as f64, v[2] as f64]).to_array();
     let colours: Vec<[f32; 4]> = m.colours.iter().zip(sky).map(|(c, s)| LinearRgba::from(Color::srgb_u8(c[0], c[1], c[2])).with_alpha(*s).to_f32_array()).collect();
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, m.positions.iter().map(at).collect::<Vec<_>>())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, m.normals.iter().map(at).collect::<Vec<_>>())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, m.uvs.clone())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents(m))
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colours)
+    let v = pack::Vertices { positions: m.positions.iter().map(at).collect(), normals: m.normals.iter().map(at).collect(), uvs: m.uvs.clone(), tangents: tangents(m), colours, wear: m.wear.clone() };
+    pack::indexed(&v).compressed()
 }
 
 /// the chunks built before the engine starts

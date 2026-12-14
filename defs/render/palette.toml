@@ -21,21 +21,30 @@ gate = [250, 200, 0]
 inferred_dim = 0.85
 
 [surface]
-water = [90, 140, 200]
+# Measured reflectances, made sRGB (linear reflectance encoded by IEC 61966-2-1), so the 3D view
+# lights them as they are: pavements by their weathered albedo (US EPA 2012, Reducing Urban Heat
+# Islands: Compendium of Strategies, Cool Pavements: asphalt 0.05 new to 0.10-0.18 weathered, concrete
+# 0.35-0.40 new to 0.20-0.30 weathered): asphalt 0.12, concrete, islands and drives 0.30, paving
+# 0.27; gravel 0.15, bare soil 0.15 and dry sand 0.40 (Oke 1987, Boundary Layer Climates, 2nd ed.,
+# the albedos of natural and urban materials: gravel 0.08-0.18, soils 0.05-0.40, sand 0.20-0.45);
+# grass by a green leaf's visible reflectance, red 0.05, green 0.12, blue 0.04 (PROSPECT, Jacquemoud
+# & Baret 1990); open water by its body reflectance, 2-5 % in the visible (Kirk 2011, Light and
+# Photosynthesis in Aquatic Ecosystems, 3rd ed.): its brightness is the sky it reflects (world.wesl)
+water = [39, 53, 60]
 # a pool's water (lighter: a white or pale-blue shell under clear water)
 pool = [90, 160, 190]
-grass = [150, 190, 110]
-lawn = [140, 185, 100]
+grass = [63, 97, 56]
+lawn = [63, 101, 56]
 vegetation = [120, 160, 90]
-bare = [185, 165, 130]
-gravel = [175, 170, 160]
-concrete = [205, 205, 200]
-asphalt = [90, 90, 95]
-paving = [190, 170, 150]
+bare = [124, 108, 89]
+gravel = [115, 113, 109]
+concrete = [149, 149, 147]
+asphalt = [97, 97, 97]
+paving = [149, 142, 134]
 # granite setts and cobbles (grey stone blocks)
 sett = [130, 125, 120]
-driveway = [170, 170, 165]
-walk = [215, 210, 200]
+driveway = [149, 149, 147]
+walk = [149, 142, 134]
 patio = [200, 180, 160]
 deck = [160, 120, 80]
 # a hot tub: a pool's water, darker (a smaller, deeper, shaded shell)
@@ -44,13 +53,13 @@ turf = [70, 150, 70]
 track = [170, 80, 60]
 mulch = [120, 90, 60]
 # kerbside parking: a lane or bays of asphalt a shade lighter than the carriageway
-parking_lane = [110, 110, 112]
+parking_lane = [97, 97, 97]
 parking_bay = [120, 118, 115]
 # cycle tracks: red-tinted asphalt (the common surface where one is coloured; uncoloured ones read
 # as a band apart all the same)
 cycle_track = [150, 95, 85]
 # refuge islands: concrete, as sidewalks
-island = [200, 200, 195]
+island = [149, 149, 147]
 # land covers laid by observe_land (cover/mapped_area, plants/woods, plants/tree): the material's
 # usual colour seen from above
 wetland = [110, 140, 110]
@@ -59,7 +68,7 @@ long_grass = [165, 180, 110]
 scrub = [110, 140, 80]
 allotment = [140, 150, 95]
 bed = [105, 85, 60]
-sand = [220, 205, 160]
+sand = [179, 170, 149]
 rock = [150, 145, 135]
 clay = [185, 100, 60]
 rubber = [160, 70, 60]

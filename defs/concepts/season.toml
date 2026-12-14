@@ -11,3 +11,6 @@ active_base = 10.0
 # a month is dry when its precipitation (mm) is under twice its mean temperature (C): the
 # ombrothermic rule of Walter-Lieth climate diagrams (Bagnouls & Gaussen 1957)
 dry_factor = 2.0
+# a month whose mean temperature is at or under 0 C, water's freezing point, is a freezing month
+# (frost weathers walls: render_buildings draws its chalk)
+freezing_c = 0.0

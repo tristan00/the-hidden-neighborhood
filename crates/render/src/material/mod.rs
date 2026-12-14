@@ -5,6 +5,8 @@
 //! a key without one is an error.
 
 mod bake;
+mod bc;
+pub mod look;
 mod noise;
 pub mod paint;
 
@@ -36,6 +38,23 @@ pub struct Row {
     /// luminance (cd/m2) given off while the lamps are on
     #[serde(default)]
     pub glow: f32,
+    /// what the shader does beyond the standard material ([`look::Look`])
+    #[serde(default)]
+    pub look: look::Look,
+    /// opacity under one: drawn blended over what is behind (clear glazing)
+    #[serde(default)]
+    pub alpha: Option<f32>,
+    /// whether the weather's fog covers it (the sky's own surfaces are not fogged)
+    #[serde(default = "yes")]
+    pub fog: bool,
+    /// an irregular ground texture: laid from three sides by the normal (no stretching on steep
+    /// slopes) and its repeat broken by a second, shifted sample
+    #[serde(default)]
+    pub triplanar: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -45,6 +64,7 @@ pub struct MaterialsDef {
     pub bake: BakeDef,
     pub sheet: crate::shots::sheet::SheetDef,
     pub texture: BTreeMap<String, TextureDef>,
+    pub look: look::LookDef,
 }
 
 impl MaterialsDef {
@@ -82,12 +102,30 @@ pub struct SurfaceUniform {
     pub cut_from: Vec4,
     /// x: the luminance (cd/m2) of the surroundings, lighting what sees no sky
     pub bounce: Vec4,
+    /// the look (look.rs `uniform` fills them; world.wesl says what each holds)
+    pub look: Vec4,
+    pub tex: Vec4,
+    pub rooms: Vec4,
+    pub rooms_light: Vec4,
+    pub lamp: Vec4,
+    pub water: Vec4,
+    pub waves: [Vec4; 3],
+    pub ripples: Vec4,
+    pub wind: Vec4,
+    pub shiver: Vec4,
+    pub wear: Vec4,
+    pub damp: Vec4,
+    pub grime: Vec4,
+    pub place: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub struct Surface {
     #[uniform(100)]
     pub u: SurfaceUniform,
+    /// the windows lit now (look::lit_image), shared by every row
+    #[texture(101, sample_type = "float", filterable = false)]
+    pub lit: Handle<Image>,
 }
 
 impl MaterialExtension for Surface {
@@ -98,45 +136,68 @@ impl MaterialExtension for Surface {
     fn prepass_fragment_shader() -> ShaderRef {
         Self::fragment_shader()
     }
+
+    /// leaves and blades sway in the main pass (their shadows keep the rest pose)
+    fn vertex_shader() -> ShaderRef {
+        ShaderRef::Path(AssetPath::from_path_buf(embedded_path!("sway.wesl")).with_source("embedded"))
+    }
 }
 
 pub type World = ExtendedMaterial<StandardMaterial, Surface>;
 
-/// the engine's material for each row, by row key
+/// the engine's material for each row, by row key, and the lit windows' texture they share
 #[derive(Resource, Default)]
 pub struct Table {
     pub handles: BTreeMap<String, Handle<World>>,
+    pub lit: Handle<Image>,
 }
 
 pub fn plugin(app: &mut App) {
     embedded_asset!(app, "world.wesl");
+    embedded_asset!(app, "sway.wesl");
     app.add_plugins(MaterialPlugin::<World>::default()).init_resource::<Table>();
 }
 
-fn uniform(row: &Row, w: &Weather, d: &WeatherDef) -> SurfaceUniform {
+fn uniform(row: &Row, w: &Weather, d: &WeatherDef, l: &look::LookDef, place: look::Place) -> SurfaceUniform {
     let flag = |b: bool| if b { 1.0 } else { 0.0 };
     let s = LinearRgba::from(Color::srgb_u8(d.surface.snow_colour[0], d.surface.snow_colour[1], d.surface.snow_colour[2]));
-    SurfaceUniform {
+    let mut u = SurfaceUniform {
         weather: Vec4::new(w.wet as f32, w.snow as f32, d.surface.snow_up as f32, d.surface.wet_albedo as f32),
         answer: Vec4::new(flag(row.wet), flag(row.snow), d.surface.wet_roughness as f32, d.surface.snow_roughness as f32),
         snow: Vec4::new(s.red, s.green, s.blue, 1.0),
         cut: Vec4::ZERO,
         cut_from: Vec4::new(0.0, 0.0, 0.0, flag(row.solid)),
         bounce: Vec4::ZERO,
-    }
+        ..default()
+    };
+    look::uniform(&mut u, look::RowLook { look: row.look, textured: row.texture.is_some(), triplanar: row.triplanar }, l, w, place);
+    u
 }
 
 /// paints and bakes every texture the table uses, then makes one engine material per row
-pub fn build(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, images: &mut Assets<Image>, materials: &mut Assets<World>) -> Table {
+/// (`compress`: the GPU reads block-compressed textures, bc.rs)
+pub fn build(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, place: look::Place, compress: bool, images: &mut Assets<Image>, materials: &mut Assets<World>) -> Table {
     let used: Vec<(&String, &Row)> = defs.material.iter().collect();
     let baked: Vec<Option<bake::Baked>> = used
         .par_iter()
         .map(|(_, r)| r.texture.as_ref().map(|t| bake::bake(&paint::paint(&defs.texture[t], r.roughness), r.metallic > 0.0, &defs.bake)))
         .collect();
-    let mut table = Table::default();
+    let mut table = Table { lit: images.add(look::lit_image(&[])), ..default() };
     for ((key, row), baked) in used.into_iter().zip(baked) {
-        let mut base = StandardMaterial { base_color: Color::WHITE, perceptual_roughness: row.roughness, metallic: row.metallic, reflectance: row.reflectance, double_sided: true, cull_mode: None, ..default() };
-        if let (Some(b), Some(t)) = (baked, &row.texture) {
+        let mut base = StandardMaterial { base_color: Color::WHITE, perceptual_roughness: row.roughness, metallic: row.metallic, reflectance: row.reflectance, double_sided: true, cull_mode: None, fog_enabled: row.fog, unlit: row.look == look::Look::Unlit, ..default() };
+        if let Some(a) = row.alpha {
+            base.alpha_mode = AlphaMode::Blend;
+            base.base_color = base.base_color.with_alpha(a);
+        }
+        if row.look == look::Look::Foliage {
+            base.diffuse_transmission = defs.look.foliage.diffuse_transmission;
+        }
+        if let (Some(mut b), Some(t)) = (baked, &row.texture) {
+            if compress {
+                for img in [&mut b.tone, &mut b.normal, &mut b.orm] {
+                    bc::compress(img);
+                }
+            }
             let tile = defs.texture[t].tile;
             base.base_color = Color::LinearRgba(LinearRgba::rgb(b.tone_scale, b.tone_scale, b.tone_scale));
             base.base_color_texture = Some(images.add(b.tone));
@@ -148,8 +209,12 @@ pub fn build(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, images: &m
             base.perceptual_roughness = 1.0;
             base.metallic = if row.metallic > 0.0 { row.metallic } else { 0.0 };
             base.uv_transform = Affine2::from_scale(Vec2::new(1.0 / tile[0], 1.0 / tile[1]));
+            // a leaf texture's coverage cuts the card's outline
+            if b.cut && row.alpha.is_none() {
+                base.alpha_mode = AlphaMode::Mask(defs.bake.alpha_cutoff);
+            }
         }
-        let h = materials.add(World { base, extension: Surface { u: uniform(row, weather, wd) } });
+        let h = materials.add(World { base, extension: Surface { u: uniform(row, weather, wd, &defs.look, place), lit: table.lit.clone() } });
         table.handles.insert(key.clone(), h);
     }
     table
@@ -157,11 +222,11 @@ pub fn build(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, images: &m
 
 /// the weather or the lamps changed: every material follows
 #[allow(clippy::too_many_arguments)]
-pub fn follow(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, lamps_on: bool, surround: f64, table: &Table, materials: &mut Assets<World>) {
+pub fn follow(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, place: look::Place, lamps_on: bool, surround: f64, table: &Table, materials: &mut Assets<World>) {
     for (key, h) in &table.handles {
         let (Some(mut m), Some(row)) = (materials.get_mut(h), defs.material.get(key)) else { continue };
         let cut = (m.extension.u.cut, m.extension.u.cut_from);
-        m.extension.u = uniform(row, weather, wd);
+        m.extension.u = uniform(row, weather, wd, &defs.look, place);
         (m.extension.u.cut, m.extension.u.cut_from) = (cut.0, cut.1.truncate().extend(m.extension.u.cut_from.w));
         m.extension.u.bounce = Vec4::new(surround as f32, 0.0, 0.0, 0.0);
         let glow = if lamps_on { row.glow } else { 0.0 };

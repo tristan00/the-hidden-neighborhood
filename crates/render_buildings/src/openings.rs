@@ -54,10 +54,28 @@ pub struct Door {
     pub groove_shade: f64,
 }
 
+/// curtains and blinds behind a window's glass, where the map's window states them (fill/facade
+/// shares them from the observed ones)
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Covering {
+    pub curtain: Rgb,
+    /// the share of the window's width each drawn-back curtain covers
+    pub curtain_share: f64,
+    pub blind: Rgb,
+    /// the share of the window's height a blind covers from the head down
+    pub blind_share: f64,
+    /// how far behind the glass they hang (m)
+    pub behind: f64,
+    /// their thickness (m)
+    pub depth: f64,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Def {
     pub glass: Rgb,
+    pub covering: Covering,
     pub frame: Frame,
     pub sill: Sill,
     pub head: Head,
@@ -73,6 +91,8 @@ pub struct Place {
     /// the base its sill is measured from
     pub base: f64,
     pub wall: Rgb,
+    /// its glazing: clear over the map's own rooms, else a pane the shader draws rooms behind
+    pub glass: Paint,
 }
 
 /// "AxB" as two counts (one each where unreadable)
@@ -136,9 +156,9 @@ pub fn draw(b: &mut Builder, o: &Opening, p: &Place, d: &Defs) {
     let def = &d.openings;
     let (w, z0, z1, r) = (o.width, o.sill, o.sill + o.height, o.reveal);
     let mut at = At { b, p, u: o.along };
-    let glass = Paint::new("glass", def.glass);
+    let glass = p.glass.clone();
     match o.kind.as_str() {
-        "door" | "garage_door" => door(&mut at, o, def, w, z0, z1, r),
+        "door" | "garage_door" => door(&mut at, o, def, &glass, w, z0, z1, r),
         // an open bay (a parking deck's): the cut only
         "open" => {}
         _ => {
@@ -148,6 +168,9 @@ pub fn draw(b: &mut Builder, o: &Opening, p: &Place, d: &Defs) {
                 at.block(-w / 2.0, w / 2.0, -r - def.frame.bar, -r, z0, z1, &glass);
             }
         }
+    }
+    if o.kind == "window" {
+        covering(&mut at, o, &def.covering, &def.frame, w, z0, z1, r);
     }
     // what the map says frames the opening on the wall: a sill, a head, casing boards
     if o.attrs.get("sill").is_some_and(|s| s == "ledge") {
@@ -179,8 +202,25 @@ pub fn draw(b: &mut Builder, o: &Opening, p: &Place, d: &Defs) {
     }
 }
 
+/// curtains drawn back to both sides and a blind let down from the head, behind the glass, where
+/// the window states them (attrs curtains, blinds: "yes"; colours curtain_colour, blind_colour)
+#[allow(clippy::too_many_arguments)]
+fn covering(at: &mut At, o: &Opening, c: &Covering, f: &Frame, w: f64, z0: f64, z1: f64, r: f64) {
+    let (d0, d1) = (-r - f.bar - c.behind - c.depth, -r - f.bar - c.behind);
+    if o.attrs.get("curtains").is_some_and(|v| v == "yes") {
+        let paint = Paint::new("fabric", colour(o.attrs.get("curtain_colour")).unwrap_or(c.curtain));
+        let cw = w * c.curtain_share;
+        at.block(-w / 2.0, -w / 2.0 + cw, d0, d1, z0, z1, &paint);
+        at.block(w / 2.0 - cw, w / 2.0, d0, d1, z0, z1, &paint);
+    }
+    if o.attrs.get("blinds").is_some_and(|v| v == "yes") {
+        let paint = Paint::new("fabric", colour(o.attrs.get("blind_colour")).unwrap_or(c.blind));
+        at.block(-w / 2.0, w / 2.0, d0, d1, z1 - (z1 - z0) * c.blind_share, z1, &paint);
+    }
+}
+
 /// a door's leaf in its reveal: panelled, glazed, planked or sectional
-fn door(at: &mut At, o: &Opening, def: &Def, w: f64, z0: f64, z1: f64, r: f64) {
+fn door(at: &mut At, o: &Opening, def: &Def, glass: &Paint, w: f64, z0: f64, z1: f64, r: f64) {
     let dd = &def.door;
     let c = colour(o.attrs.get("colour")).unwrap_or(def.glass);
     let (leaf, panels) = (o.attrs.get("leaf").map(String::as_str).unwrap_or(""), grid(o.attrs.get("panels")));
@@ -188,7 +228,7 @@ fn door(at: &mut At, o: &Opening, def: &Def, w: f64, z0: f64, z1: f64, r: f64) {
     let back = -r - dd.depth;
     match leaf {
         "glazed" => {
-            at.glazed(&def.frame, &Paint::new("glass", def.glass), &paint, w, z0, z1, -r, panels);
+            at.glazed(&def.frame, glass, &paint, w, z0, z1, -r, panels);
             return;
         }
         _ => at.block(-w / 2.0, w / 2.0, back, -r, z0, z1, &paint),

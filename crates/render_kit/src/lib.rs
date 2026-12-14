@@ -24,16 +24,25 @@ pub type P3 = [f64; 3];
 /// an sRGB colour, 0-255 a channel
 pub type Rgb = [u8; 3];
 
-/// what a face is drawn with: a material from the material table and a colour per vertex
+/// what a face is drawn with: a material from the material table and a colour per vertex, and the
+/// weathering it shows: `wear` 0-1 (none to the most the material table draws) and `foot`, the
+/// height (m) of the foot of the wall it is on, from which rising damp and grime are measured
 #[derive(Clone, Debug, PartialEq)]
 pub struct Paint {
     pub material: String,
     pub colour: Rgb,
+    pub wear: f32,
+    pub foot: f32,
 }
 
 impl Paint {
     pub fn new(material: &str, colour: Rgb) -> Paint {
-        Paint { material: material.to_string(), colour }
+        Paint { material: material.to_string(), colour, wear: 0.0, foot: 0.0 }
+    }
+
+    /// the same paint weathered by `wear` over a wall whose foot stands at `foot`
+    pub fn worn(&self, wear: f64, foot: f64) -> Paint {
+        Paint { wear: wear as f32, foot: foot as f32, ..self.clone() }
     }
 }
 

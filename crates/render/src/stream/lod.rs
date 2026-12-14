@@ -25,6 +25,7 @@ pub fn cluster(m: &Mesh, sky: &[f32], cell: f64) -> (Mesh, Vec<f32>) {
             out.normals.push(m.normals[i]);
             out.uvs.push(m.uvs[i]);
             out.colours.push(m.colours[i]);
+            out.wear.push(m.wear[i]);
             kept.push(sky[i]);
         }
     }

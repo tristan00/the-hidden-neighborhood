@@ -3,13 +3,16 @@
 # Building.floor) the plinth.
 # the look of each wall material the map names, where the map states no wall colour (a drawing of
 # the material, not a choice of it: the map says which)
+# brick, stone and concrete by their measured albedos made sRGB (Oke 1987, Boundary Layer Climates,
+# 2nd ed.: brick 0.20-0.40, stone 0.20-0.35, concrete 0.10-0.35): red brick 0.33 / 0.17 / 0.12 by
+# channel, stone 0.27, concrete 0.30; the others the materials' usual finishes
 [colour]
-brick = [150, 85, 65]
+brick = [155, 115, 97]
 siding = [215, 210, 195]
 wood = [175, 140, 100]
 plaster = [225, 215, 190]
-stone = [160, 155, 145]
-concrete = [180, 180, 175]
+stone = [143, 140, 133]
+concrete = [149, 149, 147]
 glass = [120, 150, 170]
 metal = [170, 175, 180]
 # no source states the material: a neutral colour that reads as unknown
@@ -18,6 +21,18 @@ unknown = [200, 195, 185]
 # the plinth under the ground floor, by the wall's material: masonry walls stand on their own
 # material a shade darker (a damp-proof course and splash zone darken it), frame walls on a
 # concrete or block foundation wall (IRC R404: foundation walls of concrete or masonry)
+# Facade weathering (body.rs, drawn by the world shader: rain streaks, drips under ledges and eaves,
+# rising damp, grime at the foot, frost chalk; crates/render/src/material/world.wesl): a wall's
+# wear grows with the years since its stated year and with the place's yearly rain; a wall with no
+# stated year, or a place with no climate normals, shows none (nothing is invented).
+[wear]
+# full wear after this many years at the reference rain: set by eye on the material sheet
+# (mapview --materials), as the texture amplitudes are (defs/render/materials.toml)
+full_years = 60.0
+# the reference rain (mm a year): the mean over land, 113,000 km3 a year over 149 million km2
+# (Trenberth et al. 2007, "Estimates of the global water budget", J. Hydrometeorology 8): 760 mm
+rain_mm = 760.0
+
 [plinth]
 brick = [120, 70, 55]
 siding = [150, 150, 145]

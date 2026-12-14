@@ -9,13 +9,16 @@ plane_tolerance = 1e-7
 thickness = 0.2
 
 # roof colours by material, where the imagery gave no roof colour
+# measured albedos made sRGB (Oke 1987, Boundary Layer Climates, 2nd ed.: tile 0.10-0.35, slate
+# 0.10, asphalt shingles and gravel as their pavements 0.12 and 0.15, concrete 0.30): clay tile
+# 0.30 / 0.15 / 0.09 by channel, slate 0.09
 [colour]
-asphalt = [80, 80, 85]
+asphalt = [97, 97, 97]
 metal = [140, 145, 150]
-tile = [170, 90, 60]
-slate = [70, 75, 85]
-concrete = [170, 170, 165]
-gravel = [150, 145, 140]
+tile = [149, 108, 85]
+slate = [85, 85, 89]
+concrete = [149, 149, 147]
+gravel = [115, 113, 109]
 # no source states the material: a neutral grey that reads as unknown
 unknown = [110, 110, 115]
 

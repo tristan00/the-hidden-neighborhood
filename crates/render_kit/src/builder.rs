@@ -47,11 +47,19 @@ impl Builder {
     pub fn tri(&mut self, a: P3, b: P3, c: P3, paint: &Paint) {
         let mesh = self.meshes.entry(paint.material.clone()).or_default();
         let col = paint.colour;
+        let from = mesh.wear.len();
         match (&self.ground, self.lift) {
             (None, _) => mesh.push(a, b, c, col),
             (Some(_), Some(dz)) => mesh.push([a[0], a[1], a[2] + dz], [b[0], b[1], b[2] + dz], [c[0], c[1], c[2] + dz], col),
             (Some(g), None) if self.smooth => g.drape(a, b, c, &mut |p, q, r| mesh.push_n(p, q, r, Some([g.normal([p[0], p[1]]), g.normal([q[0], q[1]]), g.normal([r[0], r[1]])]), col)),
             (Some(g), None) => g.drape(a, b, c, &mut |p, q, r| mesh.push(p, q, r, col)),
+        }
+        if paint.wear > 0.0 {
+            // the foot is lifted with the faces
+            let foot = paint.foot + self.lift.unwrap_or(0.0) as f32;
+            for w in &mut mesh.wear[from..] {
+                *w = [paint.wear, foot];
+            }
         }
     }
 

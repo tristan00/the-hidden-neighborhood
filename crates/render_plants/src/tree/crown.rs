@@ -96,7 +96,7 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
         if q2 < leaf {
             // the colour patchy across the crown: by the tuft's turn in the R2 sequence
             let colour = f.colour(frac(i as f64 * d.r2[1] + d.r2[0]));
-            cards(b, c, h, a + q2 * TAU, &Paint::new("foliage", scale(colour, h.shade + (1.0 - h.shade) * depth)));
+            cards(b, c, h, a + q2 * TAU, &Paint::new(&d.foliage(t), scale(colour, h.shade + (1.0 - h.shade) * depth)));
         }
     }
 }

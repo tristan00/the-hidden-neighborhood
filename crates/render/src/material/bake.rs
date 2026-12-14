@@ -18,6 +18,8 @@ pub struct BakeDef {
     pub hollow_directions: usize,
     pub hollow_steps: usize,
     pub anisotropy: u16,
+    /// alpha under which a covered texture's texel is cut away
+    pub alpha_cutoff: f32,
 }
 
 /// the textures of one material; `tone_scale` brings the stored tone (0-1) back to its value
@@ -26,6 +28,8 @@ pub struct Baked {
     pub normal: Image,
     pub orm: Image,
     pub tone_scale: f32,
+    /// the tone's alpha is the coverage: cut the outline at the cutoff
+    pub cut: bool,
 }
 
 /// one mip level: per texel tone, the mean of the unit normals under it (not renormalised), the
@@ -36,6 +40,7 @@ struct Level {
     normal: Vec<[f32; 3]>,
     rough: Vec<f32>,
     ao: Vec<f32>,
+    cover: Vec<f32>,
 }
 
 fn wrap(i: isize, n: usize) -> usize {
@@ -83,12 +88,12 @@ fn first(c: &Canvas, b: &BakeDef) -> Level {
             normal[j as usize * n + i as usize] = [-gx / l, -gy / l, 1.0 / l];
         }
     }
-    Level { n, tone: c.tone.clone(), normal, rough: c.rough.clone(), ao: hollows(c, b) }
+    Level { n, tone: c.tone.clone(), normal, rough: c.rough.clone(), ao: hollows(c, b), cover: c.cover.clone().unwrap_or_else(|| vec![1.0; n * n]) }
 }
 
 fn half(l: &Level) -> Level {
     let n = (l.n / 2).max(1);
-    let mut o = Level { n, tone: vec![0.0; n * n], normal: vec![[0.0; 3]; n * n], rough: vec![0.0; n * n], ao: vec![0.0; n * n] };
+    let mut o = Level { n, tone: vec![0.0; n * n], normal: vec![[0.0; 3]; n * n], rough: vec![0.0; n * n], ao: vec![0.0; n * n], cover: vec![0.0; n * n] };
     for j in 0..n {
         for i in 0..n {
             let kids = [(2 * i, 2 * j), (2 * i + 1, 2 * j), (2 * i, 2 * j + 1), (2 * i + 1, 2 * j + 1)].map(|(x, y)| y.min(l.n - 1) * l.n + x.min(l.n - 1));
@@ -96,6 +101,7 @@ fn half(l: &Level) -> Level {
             let at = j * n + i;
             o.tone[at] = kids.iter().map(|&q| l.tone[q]).sum::<f32>() / k;
             o.ao[at] = kids.iter().map(|&q| l.ao[q]).sum::<f32>() / k;
+            o.cover[at] = kids.iter().map(|&q| l.cover[q]).sum::<f32>() / k;
             for c in 0..3 {
                 o.normal[at][c] = kids.iter().map(|&q| l.normal[q][c]).sum::<f32>() / k;
             }
@@ -137,6 +143,29 @@ fn image(levels: &[Level], texel: impl Fn(&Level, usize) -> [f32; 4], b: &BakeDe
     img
 }
 
+/// the share of a level's texels at or over the cutoff
+fn kept(l: &Level, cutoff: f32) -> f32 {
+    l.cover.iter().filter(|&&a| a >= cutoff).count() as f32 / l.cover.len() as f32
+}
+
+/// scales a smaller level's coverage so as many of its texels pass the cutoff as in the largest
+/// level: averaged coverage thins cut-out foliage with distance (Castano 2010, "Computing alpha
+/// mipmaps"); the scale is found by bisection
+fn keep_coverage(l: &mut Level, target: f32, cutoff: f32) {
+    let (mut lo, mut hi) = (0.0f32, 1.0 / cutoff.max(f32::EPSILON));
+    let raw = l.cover.clone();
+    for _ in 0..16 {
+        let s = 0.5 * (lo + hi);
+        l.cover = raw.iter().map(|a| (a * s).min(1.0)).collect();
+        if kept(l, cutoff) < target {
+            lo = s;
+        } else {
+            hi = s;
+        }
+    }
+    l.cover = raw.iter().map(|a| (a * hi).min(1.0)).collect();
+}
+
 /// the textures of a painted canvas, for a metallic material or not
 pub fn bake(c: &Canvas, metallic: bool, b: &BakeDef) -> Baked {
     let mut levels = vec![first(c, b)];
@@ -144,10 +173,17 @@ pub fn bake(c: &Canvas, metallic: bool, b: &BakeDef) -> Baked {
         let next = half(levels.last().unwrap());
         levels.push(next);
     }
+    let cut = c.cover.is_some();
+    if cut {
+        let target = kept(&levels[0], b.alpha_cutoff);
+        for l in levels.iter_mut().skip(1) {
+            keep_coverage(l, target, b.alpha_cutoff);
+        }
+    }
     let scale = c.tone.iter().copied().fold(f32::EPSILON, f32::max);
     let metal = if metallic { 1.0 } else { 0.0 };
     Baked {
-        tone: image(&levels, |l, at| [l.tone[at] / scale, l.tone[at] / scale, l.tone[at] / scale, 1.0], b),
+        tone: image(&levels, |l, at| [l.tone[at] / scale, l.tone[at] / scale, l.tone[at] / scale, l.cover[at]], b),
         normal: image(
             &levels,
             |l, at| {
@@ -159,6 +195,7 @@ pub fn bake(c: &Canvas, metallic: bool, b: &BakeDef) -> Baked {
         ),
         orm: image(&levels, |l, at| [l.ao[at], l.rough[at], metal, 1.0], b),
         tone_scale: scale,
+        cut,
     }
 }
 
@@ -169,8 +206,8 @@ mod tests {
 
     #[test]
     fn bakes_a_full_mip_chain_with_rougher_small_levels() {
-        let b = BakeDef { hollow_reach: 0.03, hollow_directions: 8, hollow_steps: 4, anisotropy: 16 };
-        let t = TextureDef { tile: [1.0, 1.0], pixels: 64, layer: vec![Layer::Noise { size: 0.02, octaves: 2, tone: 0.1, relief: 0.004, rough: 0.0 }] };
+        let b = BakeDef { hollow_reach: 0.03, hollow_directions: 8, hollow_steps: 4, anisotropy: 16, alpha_cutoff: 0.5 };
+        let t = TextureDef { tile: [1.0, 1.0], pixels: 64, layer: vec![Layer::Noise { size: 0.02, octaves: 2, tone: 0.1, relief: 0.004, rough: 0.0 }], cut: false };
         let c = paint(&t, 0.3);
         let k = bake(&c, false, &b);
         // 64 + 32 + ... + 1 texels of 4 bytes
