@@ -121,6 +121,7 @@ pub fn check_map(m: &Map) -> Result<Vec<Check>> {
     let mut levels = Check { name: "interior stairs reach every level", tested: 0, failed: vec![] };
     let mut dead = Check { name: "interior dead-end rooms have one door", tested: 0, failed: vec![] };
     let mut windows = Check { name: "windows open onto rooms", tested: 0, failed: vec![] };
+    let mut between = Check { name: "no door joins two dwellings", tested: 0, failed: vec![] };
     let mut sizes = Check { name: "room sizes near the floor-plan corpus", tested: 0, failed: vec![] };
     let dead_kinds: BTreeSet<&str> = corpus.room.iter().filter(|(_, s)| s.one_door >= d.dead_end_share).map(|(k, _)| k.as_str()).collect();
     let mut areas: BTreeMap<String, Vec<f64>> = BTreeMap::new();
@@ -129,6 +130,19 @@ pub fn check_map(m: &Map) -> Result<Vec<Check>> {
         let polys: Vec<Vec<MultiPolygon>> = it.levels.iter().map(|l| l.rooms.iter().map(|r| poly(&r.rings)).collect()).collect();
         let got = reached(m, it, &polys, &d);
         let ok_level = |l: &Level| d.unreached_ok.contains(&l.kind);
+        // a way into a dwelling comes from the shared halls, never from another dwelling
+        for (li, l) in it.levels.iter().enumerate() {
+            for dr in l.doors.iter().filter(|x| x.rooms.len() == 2) {
+                let (a, c) = (l.rooms.get(dr.rooms[0]).and_then(|r| r.unit), l.rooms.get(dr.rooms[1]).and_then(|r| r.unit));
+                if a.is_none() && c.is_none() {
+                    continue;
+                }
+                between.tested += 1;
+                if a.is_some() && c.is_some() && a != c {
+                    between.failed.push(format!("building {} level {li}: dwellings {} and {}", b.id, a.unwrap_or_default(), c.unwrap_or_default()));
+                }
+            }
+        }
         for (li, l) in it.levels.iter().enumerate() {
             if ok_level(l) {
                 continue;
@@ -184,7 +198,7 @@ pub fn check_map(m: &Map) -> Result<Vec<Check>> {
             sizes.failed.push(format!("{kind}: median {med:.1} m2 against the corpus's {want:.1} m2"));
         }
     }
-    Ok(vec![reach, levels, dead, windows, sizes, yards(m, &d)?, fences(m, &d)])
+    Ok(vec![reach, levels, between, dead, windows, sizes, yards(m, &d)?, fences(m, &d)])
 }
 
 fn lived(m: &Map, l: &map::schema::Lot, d: &Def) -> bool {
