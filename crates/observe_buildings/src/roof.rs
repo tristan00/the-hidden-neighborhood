@@ -62,7 +62,8 @@ pub struct Def {
 /// `learn_min` of them, the shape held by `learn_share` of them), and how many roofs of each class were seen
 pub fn learnt_shapes(bld: &[observe::world::Bld], d: &Def) -> (BTreeMap<String, String>, BTreeMap<String, usize>) {
     let mut seen: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
-    for b in bld {
+    // a shape the imagery model read (roof_imagery) is not learnt from: only told ones are
+    for b in bld.iter().filter(|b| !b.b.inferred.iter().any(|i| i == "roof_shape")) {
         if let Some(s) = b.claim.s("roof_shape").filter(|s| !matches(Some(s), &d.not_learnt)) {
             *seen.entry(b.b.class.clone()).or_default().entry(s.to_lowercase()).or_default() += 1;
         }

@@ -16,6 +16,7 @@ pub mod touch;
 pub mod roof_lidar;
 pub mod roof;
 pub mod roof_colour;
+pub mod roof_imagery;
 pub mod ridge_aerial;
 pub mod roof_parts;
 pub mod roof_wings;
@@ -44,6 +45,7 @@ pub fn run(name: &str, w: &mut World) -> Option<Result<()>> {
         "roof_lidar" => roof_lidar::run(w),
         "roof" => roof::run(w),
         "roof_colour" => roof_colour::run(w),
+        "roof_imagery" => roof_imagery::run(w),
         "roof_parts" => roof_parts::run(w),
         "roof_wings" => roof_wings::run(w),
         "building_elements" => building_elements::run(w),
