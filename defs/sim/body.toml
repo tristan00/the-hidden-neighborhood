@@ -56,6 +56,15 @@ step_share = 0.54
 # (adult body mass of wild mammals varies by about +-20%, i.e. linear size by +-6%: the ranges of
 # the species accounts in defs/sim/species.toml)
 size_spread = 0.06
+# body condition on the 1-9 scale (WSAVA body condition score: 5 ideal, each point about 10% of
+# body mass over or under it); individuals drawn about 5 with a spread of 1 point (GAM249)
+condition_sd = 1.0
+condition_mass = 0.1
+# age stages: young below adult_age, old from old_age (years). People: adulthood at 18, old age at
+# 65 (UN/WHO convention); small wild mammals breed in their first year (red fox, raccoon, badger
+# reach adult size by 1 year: species accounts) and few live past 5 in towns
+adult_age = { person = 18.0, default = 1.0 }
+old_age = { person = 65.0, default = 5.0 }
 
 # a body whose path is blocked tries a sidestep this many times before giving up on a target, and
 # looks for a new path every replan_s seconds (v13 crew.rs: replan every 48 ticks = 2.4 s, give up

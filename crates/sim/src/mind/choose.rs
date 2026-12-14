@@ -86,6 +86,12 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
             let n = ring.len().max(1) as f64;
             Some(Target::Point(ring.iter().fold([0.0, 0.0], |s, p| geom::add(s, geom::mul(*p, 1.0 / n)))))
         }
+        "border" => {
+            // a point of its kingdom's edge (a vertex of the ring, picked at random)
+            let k = sim.layer.kingdoms.get(ag.kingdom?)?;
+            let ring = geom::open_ring(k.rings.first()?);
+            (!ring.is_empty()).then(|| Target::Point(ring[rng.below(ring.len())]))
+        }
         "food" => act::find_food(sim, i).map(Target::Thing),
         "water" => act::find_water(sim, i),
         _ => None,

@@ -66,7 +66,7 @@ yard_m = 6.0
 #     local solar hours in `hours`, wrapping past midnight), "need" (`need` at least `at`), "any"
 #   share: the chance a day it is done (people's routines; time-use surveys below)
 #   days: weekdays it is done on (0 Monday .. 6 Sunday); dry: not in rain
-#   target: home, bed, den, food, water, roam, yard, kerb, meet, here
+#   target: home, bed, den, food, water, roam, yard, kerb, meet, here, border (a point on its kingdom's edge)
 #   gait, pose, prop: how it goes and what it does there (pose and prop keys are render_figures')
 #   secs: how long it stays once there [min, max]; away: hidden while there (gone out)
 # People's hours and shares: harmonised European and American time-use surveys (HETUS 2010,
@@ -186,6 +186,33 @@ target = "yard"
 gait = "run"
 pose = "stand"
 secs = [600.0, 1800.0]
+
+# kingdom routines (GAM236; no route is planned: each is a place picked when the routine starts):
+# an animal walks its kingdom's border in the first hours of the night and visits a latrine at its
+# edge (urban foxes and badgers mark territory edges with scent and latrines: Macdonald 1979, "Some
+# observations and field experiments on the urine marking behaviour of the red fox"; Roper,
+# Shepherdson & Davies 1986, badger latrines at territory borders); shares are game design
+[[activity]]
+name = "border_walk"
+who = ["animal"]
+when = "hours"
+hours = [21.0, 2.0]
+share = 0.5
+target = "border"
+gait = "walk"
+pose = "sniff"
+secs = [30.0, 120.0]
+
+[[activity]]
+name = "latrine"
+who = ["animal"]
+when = "hours"
+hours = [2.0, 4.0]
+share = 0.6
+target = "border"
+gait = "walk"
+pose = "sit"
+secs = [20.0, 60.0]
 
 [[activity]]
 name = "gather"

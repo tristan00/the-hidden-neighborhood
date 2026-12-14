@@ -1,0 +1,91 @@
+//! Long watches over the game layer's own bodies (its households and its kingdoms' animals), headless:
+//! the kingdom watch logs every animal's activity changes with periodic summaries (GAM244); the
+//! week runs several seeds in parallel, each fast-forwarded to the hour it watches every day and
+//! run live for a while there (GAM194).
+
+use super::def;
+use super::scenario::{spec, start_at};
+use crate::world::Sim;
+use anyhow::Result;
+use map::game::GameLayer;
+use map::schema::Map;
+use std::collections::BTreeMap;
+
+/// what the bodies present are doing: activity name -> count
+fn doing(sim: &Sim, wild: bool) -> BTreeMap<String, usize> {
+    let mut m = BTreeMap::new();
+    for a in sim.agents.iter().filter(|a| a.present && (a.den.is_some() == wild)) {
+        *m.entry(a.mind.activity().map_or("none".to_string(), |x| x.name.clone())).or_insert(0) += 1;
+    }
+    m
+}
+
+/// the kingdoms' animals from their dens, from local midnight: every activity change logged, a
+/// summary each summary_s
+pub fn kingdoms(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> {
+    let sc = &def().scenario;
+    let mut sp = spec(map, true, vec![]);
+    sp.bare = false;
+    let mut sim = Sim::new(map.clone(), layer.clone(), sp)?;
+    sim.watch = true;
+    let animals = sim.agents.iter().filter(|a| a.den.is_some()).count();
+    let starts: Vec<_> = sim.agents.iter().map(|a| a.body.p).collect();
+    let mut next = sim.now() + sc.summary_s;
+    let end = sim.now() + sc.kingdom_s;
+    while sim.now() < end {
+        sim.step(&[]);
+        if sim.now() >= next {
+            lines.push(format!("{:.0} min: animals {:?}", (sim.now() - (end - sc.kingdom_s)) / (crate::clock::Clock::hour_secs() / map::units::MIN_PER_HOUR), doing(&sim, true)));
+            next += sc.summary_s;
+        }
+    }
+    let moved = sim.agents.iter().zip(&starts).filter(|(a, s)| a.den.is_some() && crate::geom::dist(a.body.p, **s) > 1.0).count();
+    lines.push(format!("{animals} animals of {} kingdoms from their dens: {moved} went out", layer.kingdoms.len()));
+    lines.extend(sim.journal.iter().cloned());
+    Ok(animals > 0 && moved > 0)
+}
+
+/// week_runs seeds in parallel, each over week_days days: fast-forward to week_hour, run live for
+/// week_live_s, and count who is home, out of the neighbourhood and abroad
+pub fn week(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> {
+    let sc = &def().scenario;
+    let runs: Vec<Result<Vec<String>>> = std::thread::scope(|s| {
+        let hs: Vec<_> = (0..sc.week_runs)
+            .map(|seed| {
+                s.spawn(move || -> Result<Vec<String>> {
+                    let mut sp = spec(map, false, vec![]);
+                    sp.bare = false;
+                    sp.seed = seed;
+                    sp.start = start_at(map, map::units::NOON_HOUR);
+                    let mut sim = Sim::new(map.clone(), layer.clone(), sp)?;
+                    let mut out = vec![];
+                    for day in 0..sc.week_days {
+                        let target = day as f64 * crate::clock::Clock::day_secs() + sc.week_hour * crate::clock::Clock::hour_secs();
+                        let to = target - sim.now();
+                        sim.skip(to.max(0.0), |_| false);
+                        let end = sim.now() + sc.week_live_s;
+                        while sim.now() < end {
+                            sim.step(&[]);
+                        }
+                        let people: Vec<_> = sim.agents.iter().filter(|a| a.home.is_some()).collect();
+                        let (inside, away) = (people.iter().filter(|a| a.present && a.body.indoor.is_some()).count(), people.iter().filter(|a| !a.present).count());
+                        out.push(format!("seed {seed} day {day} weekday {} {:02.0}h: {} residents, {inside} indoors, {away} away; doing {:?}", sim.clock.weekday(), sim.clock.hour(), people.len(), doing(&sim, false)));
+                    }
+                    Ok(out)
+                })
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(anyhow::anyhow!("a week run panicked")))).collect()
+    });
+    let mut ok = true;
+    for r in runs {
+        match r {
+            Ok(v) => lines.extend(v),
+            Err(e) => {
+                ok = false;
+                lines.push(format!("{e:#}"));
+            }
+        }
+    }
+    Ok(ok && !layer.homes.is_empty())
+}

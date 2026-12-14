@@ -125,6 +125,9 @@ pub struct Camera {
     pub home: Option<usize>,
 }
 
+/// the game layer's thing kind where sounds from under the ground come out (defs/game/things.toml)
+const DRAIN_PORTAL: &str = "drain_inlet";
+
 /// a sound made: where, how loud at 1 m, when, by whom
 #[derive(Clone, Debug)]
 pub struct Noise {
@@ -154,6 +157,9 @@ pub struct View {
     pub pose: String,
     pub prop: String,
     pub indoor: Option<usize>,
+    /// young, adult, old; body condition 1-9
+    pub stage: String,
+    pub condition: f64,
 }
 
 pub struct Sim {
@@ -208,7 +214,9 @@ impl Sim {
     fn add(&mut self, kind: &str, role: &str, age: f64, at: Pt, name: String) -> Result<usize> {
         let id = self.agents.len() as u32;
         let mut r = self.rng.fork(id as u64);
-        let t = Traits::of(kind, age, size_factor(r.f()))?;
+        // a standard normal draw (Box-Muller) for the body condition
+        let normal = (-2.0 * r.f().max(f64::MIN_POSITIVE).ln()).sqrt() * (std::f64::consts::TAU * r.f()).cos();
+        let t = Traits::of(kind, age, size_factor(r.f()))?.with_condition(crate::mind::traits::condition_score(normal));
         // on the ground, out of anything solid
         let at = self.free_spot(at, &t, self.solids.ground(at));
         let z = self.solids.floor(at, t.radius, self.solids.ground(at) + t.step_up, None).0.max(self.solids.ground(at));
@@ -401,7 +409,10 @@ impl Sim {
         if a.body.speed > 0.0 {
             let surface = if a.body.on.is_some() { "roof" } else { self.senses.surfaces.at(a.body.p) };
             let db = self.senses.steps(&a.body.t, a.body.gait, surface);
-            let n = Noise { p: a.body.p, indoor: a.body.indoor, db, t: self.now(), by: a.id };
+            // a body under the ground (in a drain or burrow) is heard at the nearest drain inlet
+            let under = a.body.indoor.is_none() && a.body.z < self.solids.ground(a.body.p) - a.body.t.height;
+            let at = if under { self.things.iter().filter(|t| t.kind == DRAIN_PORTAL).map(|t| t.p).min_by(|x, y| geom::dist(*x, a.body.p).total_cmp(&geom::dist(*y, a.body.p))).unwrap_or(a.body.p) } else { a.body.p };
+            let n = Noise { p: at, indoor: a.body.indoor, db, t: self.now(), by: a.id };
             // motion lights see what moves near the door
             let l = &crate::senses::def().light;
             if let Some(h) = self.layer.homes.iter().position(|h| geom::dist(h.door, n.p) <= l.motion_detect_m) {
@@ -488,6 +499,8 @@ impl Sim {
                     pose: pose.into(),
                     prop: prop.into(),
                     indoor: b.indoor,
+                    stage: b.t.stage().into(),
+                    condition: b.t.condition,
                 }
             })
             .collect()

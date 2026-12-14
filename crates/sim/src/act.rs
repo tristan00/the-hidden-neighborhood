@@ -246,6 +246,38 @@ pub fn player_intent(sim: &mut Sim, i: usize) -> Intent {
     it
 }
 
+/// what each of the player's action slots does where body i is now (GAM270): use (eat, else drink),
+/// knock, carry, call (its kind's voice), swipe (a pet near, else threaten); each with a hint
+pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
+    let mut v = vec![];
+    let a = &sim.agents[i];
+    let food = nearest_thing(sim, i, |t| !t.food.is_empty()).filter(|k| sim.things[*k].food > 0 && can_get(sim, i, *k));
+    if let Some(k) = food {
+        v.push(("use", Command::Eat, format!("eat from the {}", sim.things[k].kind)));
+    } else if nearest_thing(sim, i, |t| t.water).is_some() || sim.solids.water.iter().any(|r| geom::ring_closest(a.body.p, r).1 <= def().reach_m) {
+        v.push(("use", Command::Drink, "drink".into()));
+    } else if a.cargo > 0 {
+        v.push(("use", Command::Eat, "eat what it carries".into()));
+    }
+    if let Some(k) = nearest_thing(sim, i, |t| t.tips).filter(|k| !sim.things[*k].tipped && a.body.t.mass >= def().tip_kg) {
+        v.push(("knock", Command::Knock, format!("knock the {} over", sim.things[k].kind)));
+    }
+    let most = def().cargo.get(&a.body.t.kind).copied().unwrap_or(def().cargo["default"]);
+    if let (Some(k), true) = (food, a.cargo < most) {
+        v.push(("carry", Command::Carry, format!("take a portion from the {}", sim.things[k].kind)));
+    }
+    v.push(("call", Command::Vocal, format!("call ({})", a.body.t.kind)));
+    let bl = &def().blow;
+    let pet = sim.agents.iter().enumerate().any(|(j, o)| j != i && o.present && !o.role.is_empty() && geom::dist(o.body.p, a.body.p) <= bl.threaten_m + o.body.t.radius);
+    if pet {
+        v.push(("swipe", Command::Swipe, "swipe at the pet".into()));
+        v.push(("greet", Command::Greet, "sniff and greet the pet".into()));
+    } else {
+        v.push(("swipe", Command::Threaten, "threaten".into()));
+    }
+    v
+}
+
 /// the heading bent toward a door or gate ahead (steering assist): the nearest within assist_m whose
 /// bearing is within assist_deg of the heading
 fn assist(sim: &Sim, i: usize, dir: Pt) -> Pt {

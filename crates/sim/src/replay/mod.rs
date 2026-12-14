@@ -6,6 +6,7 @@ pub mod hash;
 pub mod log;
 pub mod rng;
 pub mod scenario;
+pub mod watch;
 
 use serde::Deserialize;
 use std::sync::OnceLock;
@@ -33,6 +34,12 @@ pub struct ScenarioDef {
     pub replay_s: f64,
     pub speed_bodies: usize,
     pub speed_ticks: usize,
+    pub kingdom_s: f64,
+    pub summary_s: f64,
+    pub week_runs: u64,
+    pub week_days: u32,
+    pub week_hour: f64,
+    pub week_live_s: f64,
 }
 
 static D: OnceLock<Def> = OnceLock::new();

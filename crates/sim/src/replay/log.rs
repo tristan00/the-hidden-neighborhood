@@ -12,6 +12,9 @@ use map::schema::Map;
 
 const HEADER: &str = "# sim log v1";
 
+/// a save slot's file extension
+pub const SAVE_EXT: &str = "simlog";
+
 /// a run that writes its log as it goes
 pub struct Recorder {
     pub sim: Sim,
@@ -50,6 +53,27 @@ impl Recorder {
     pub fn save(&self, path: &std::path::Path) -> Result<()> {
         std::fs::write(path, self.text()).with_context(|| format!("writing {}", path.display()))
     }
+}
+
+/// the save slot `name` in a saves folder: one log file a slot
+pub fn slot(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    dir.join(format!("{name}.{SAVE_EXT}"))
+}
+
+/// the saves in a folder: (slot name, path, last written), newest first
+pub fn slots(dir: &std::path::Path) -> Result<Vec<(String, std::path::PathBuf, std::time::SystemTime)>> {
+    let mut v = vec![];
+    let Ok(rd) = std::fs::read_dir(dir) else { return Ok(v) };
+    for e in rd {
+        let p = e?.path();
+        if p.extension().is_some_and(|x| x == SAVE_EXT) {
+            let name = p.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+            let when = std::fs::metadata(&p)?.modified()?;
+            v.push((name, p, when));
+        }
+    }
+    v.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
+    Ok(v)
 }
 
 /// replay a log against the map and game files, checking every hash; the run at its end

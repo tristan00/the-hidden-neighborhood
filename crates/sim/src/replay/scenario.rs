@@ -15,7 +15,7 @@ use map::game::GameLayer;
 use map::schema::Map;
 use std::time::Instant;
 
-pub const ALL: &[&str] = &["walk", "climb", "fence", "night", "sneak", "lights", "traffic", "replay", "house", "speed"];
+pub const ALL: &[&str] = &["walk", "climb", "fence", "night", "sneak", "lights", "traffic", "replay", "house", "speed", "kingdoms", "week"];
 
 pub struct Outcome {
     pub name: String,
@@ -36,13 +36,18 @@ fn run_for(sim: &mut Sim, secs: f64, mut stop: impl FnMut(&Sim) -> bool) {
 
 /// a start an hour after the map's local solar noon (day) or midnight (night) on a fixed date
 fn start(map: &Map, night: bool) -> String {
+    start_at(map, if night { map::units::NOON_HOUR } else { 1.0 })
+}
+
+/// the scenario day's UTC time this many hours after local solar noon
+pub(super) fn start_at(map: &Map, after_noon: f64) -> String {
     let utc_noon = map::units::NOON_HOUR - map.meta.lon / map::units::DEG_TURN * map::units::HOURS_PER_DAY;
-    let h = (utc_noon + if night { map::units::NOON_HOUR } else { 1.0 }).rem_euclid(map::units::HOURS_PER_DAY);
+    let h = (utc_noon + after_noon).rem_euclid(map::units::HOURS_PER_DAY);
     let mins = (h.fract() * map::units::MIN_PER_HOUR) as u32;
     format!("{} {:02}:{:02}:00", def().scenario.date, h.floor() as u32, mins)
 }
 
-fn spec(map: &Map, night: bool, spawns: Vec<Spawn>) -> Spec {
+pub(super) fn spec(map: &Map, night: bool, spawns: Vec<Spawn>) -> Spec {
     Spec { start: start(map, night), seed: 1, spawns, bare: true, ..Spec::default() }
 }
 
@@ -88,6 +93,8 @@ pub fn run(name: &str, map: &Map, layer: &GameLayer) -> Result<Outcome> {
             w.arrived(&sim.agents[0].body)
         }
         "climb" => climb(map, layer, &mut lines)?,
+        "kingdoms" => super::watch::kingdoms(map, layer, &mut lines)?,
+        "week" => super::watch::week(map, layer, &mut lines)?,
         "fence" => fence(map, layer, &mut lines)?,
         "night" => night(map, layer, &mut lines)?,
         "sneak" => sneak(map, layer, &mut lines)?,

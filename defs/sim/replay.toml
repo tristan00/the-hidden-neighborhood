@@ -33,3 +33,13 @@ replay_s = 30.0
 # the speed test: bodies wandering at a place, and ticks timed
 speed_bodies = 120
 speed_ticks = 200
+# the kingdom watch: the game layer's animals from their dens for an hour from local midnight,
+# summarised every 10 minutes
+kingdom_s = 3600.0
+summary_s = 600.0
+# the week: 4 seeds in parallel (one a core of a small machine), 7 days, each fast-forwarded to
+# 08:00 local solar time (people leaving for work and school) and run live for 10 minutes there
+week_runs = 4
+week_days = 7
+week_hour = 8.0
+week_live_s = 600.0

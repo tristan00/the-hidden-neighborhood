@@ -70,6 +70,10 @@ pub struct BodyDef {
     pub collide_share: f64,
     pub step_share: f64,
     pub size_spread: f64,
+    pub condition_sd: f64,
+    pub condition_mass: f64,
+    pub adult_age: std::collections::BTreeMap<String, f64>,
+    pub old_age: std::collections::BTreeMap<String, f64>,
 }
 
 static T: OnceLock<Table> = OnceLock::new();
@@ -82,6 +86,9 @@ fn body_def() -> &'static BodyDef {
 }
 
 pub const PERSON: &str = "person";
+
+/// the middle of the 1-9 body condition scale
+pub const IDEAL_CONDITION: f64 = 5.0;
 
 /// one individual's body and senses
 #[derive(Clone, Debug)]
@@ -118,6 +125,8 @@ pub struct Traits {
     pub diet: Vec<String>,
     pub defence: String,
     pub safe_drop: f64,
+    /// body condition, 1 (emaciated) to 9 (obese), 5 ideal
+    pub condition: f64,
 }
 
 /// linear interpolation in an (x, y) table sorted by x, held flat beyond its ends
@@ -138,6 +147,11 @@ fn froude_speed(fr: f64, hip: f64) -> f64 {
 }
 
 /// the size factor of an individual from a draw in 0..1: the kind's mean times 1 +- the spread
+/// a body condition score from a standard normal draw: about the ideal, rounded, within 1-9
+pub fn condition_score(normal: f64) -> f64 {
+    (IDEAL_CONDITION + body_def().condition_sd * normal).round().clamp(1.0, 9.0)
+}
+
 pub fn size_factor(draw: f64) -> f64 {
     1.0 + body_def().size_spread * (draw * 2.0 - 1.0)
 }
@@ -190,7 +204,32 @@ impl Traits {
             diet: common.diet.clone(),
             defence: common.defence.clone(),
             safe_drop: common.safe_drop_m,
+            condition: IDEAL_CONDITION,
         })
+    }
+    /// the same body at a body condition score: heavier or lighter by condition_mass a point from
+    /// the ideal, its girth (and the disc it takes) with the square root of the mass
+    pub fn with_condition(mut self, score: f64) -> Traits {
+        let b = body_def();
+        let k = (1.0 + b.condition_mass * (score - IDEAL_CONDITION)).max(f64::EPSILON);
+        self.mass *= k;
+        if !self.person {
+            self.radius *= k.sqrt();
+        }
+        self.condition = score;
+        self
+    }
+    /// young, adult or old by age (body.toml adult_age, old_age)
+    pub fn stage(&self) -> &'static str {
+        let b = body_def();
+        let at = |m: &std::collections::BTreeMap<String, f64>| m.get(&self.kind).or(m.get("default")).copied().unwrap_or(0.0);
+        if self.age < at(&b.adult_age) {
+            "young"
+        } else if self.age >= at(&b.old_age) {
+            "old"
+        } else {
+            "adult"
+        }
     }
     pub fn can_grip(&self, grip: &str) -> bool {
         self.grips.iter().any(|g| g == grip)

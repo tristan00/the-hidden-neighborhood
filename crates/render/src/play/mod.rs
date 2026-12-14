@@ -281,6 +281,10 @@ fn readout(play: Res<Play>, defs: Res<Defs>, mut text: Query<&mut Text, With<Rea
     if let Some(a) = s.player.map(|i| &s.agents[i]) {
         let v = &a.vitals;
         lines.push(format!("health {:.0}%  stamina {:.0}%  hunger {:.0}%  thirst {:.0}%", v.health * 100.0, v.stamina * 100.0, v.hunger * 100.0, v.thirst * 100.0));
+        if let Some(i) = s.player {
+            let can: Vec<String> = sim::act::actions(s, i).into_iter().map(|(slot, _, hint)| format!("{slot}: {hint}")).collect();
+            lines.push(format!("{}  {}", sim::act::place(s, i), can.join("  ")));
+        }
     }
     if let Some(a) = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f)) {
         let act = a.mind.activity().map_or("", |x| x.name.as_str());
