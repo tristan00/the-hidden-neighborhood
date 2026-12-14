@@ -168,6 +168,19 @@ coastal_km = 10
 # Coast search boxes (degrees around the site), tried in order until a coastline is found.
 coast_search_deg = [0.5, 2.0, 8.0, 30.0]
 
+[photos]
+# Street-photo coverage per site (the photos step): plain counts over the site's square, a trait only; the site is
+# never moved toward photos (that would bias the sample toward photographed streets; synthesis rows SRC108, EVL-117).
+# The service is the keyless Panoramax catalogue the street-photo check already uses (its manifest: search URL,
+# page size, page limit). KartaView is not counted: its listing gives one photo per drive near a point, so counting
+# its photos means fetching every drive whole, minutes a site (verify/kartaview.json notes).
+service = "verify/panoramax.json"
+# The panorama threshold (pano_min_fov) is the street-photo check's own.
+photo_defs = "defs/photos.toml"
+# Headings are counted in bins of 45 degrees, the eight points of the compass rose (N, NE, E, ...): a street
+# photographed both ways along it gives two headings, a crossing street two more.
+heading_bin_deg = 45
+
 # ---------------------------------------------------------------------------------------------
 # Countries (keys are Natural Earth ADM0_A3 codes). region_field: admin-1 field written as the site's region.
 # lonlat_box [w, s, e, n]: only that part of the country is sampled (European territory, as the approved

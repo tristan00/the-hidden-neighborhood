@@ -7,6 +7,9 @@
 # relief_m = max - min Terrarium elevation in the square; coast_km = distance to the Natural Earth 1:10m ocean coastline;
 # koppen = Kottek et al. 2006 class (0.5 degree); hilly / coastal per the thresholds in defs/sites.toml [traits];
 # seed_draw = index of the draw (0-based, rejected draws counted) in its unit x type cell.
+# photos / photo_headings / photo_panoramas = street photos over the square in verify/panoramax.json (plain
+# counts; headings in 45 degree bins); present once the photos step has counted the site;
+# photos_capped = the square holds more photos than the service's page limit (photos is then a lower bound).
 
 [[site]]
 id = "us_ne_0001"
@@ -26,6 +29,9 @@ nres_2020 = 0.215
 height_2020 = 19.2
 water_share = 0.004
 builtup_share_square = 0.933
+photos = 0
+photo_headings = 0
+photo_panoramas = 0
 snap_m = [0, 0]
 seed_draw = 0
 
@@ -1118,6 +1124,9 @@ nres_2020 = 0.241
 height_2020 = 14.1
 water_share = 0.000
 builtup_share_square = 0.952
+photos = 0
+photo_headings = 0
+photo_panoramas = 0
 snap_m = [0, 0]
 seed_draw = 3
 
@@ -3596,6 +3605,9 @@ nres_2020 = 0.164
 height_2020 = 10.3
 water_share = 0.065
 builtup_share_square = 0.584
+photos = 147
+photo_headings = 5
+photo_panoramas = 0
 snap_m = [0, 0]
 seed_draw = 7
 
@@ -9350,6 +9362,9 @@ nres_2020 = 0.000
 height_2020 = 4.4
 water_share = 0.000
 builtup_share_square = 0.060
+photos = 0
+photo_headings = 0
+photo_panoramas = 0
 snap_m = [0, 0]
 seed_draw = 11
 

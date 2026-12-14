@@ -9,7 +9,8 @@ parallel = 4
 working_set = 4
 # a quick check of a kept change draws this many sites outside the working set
 sample = 8
-# the working set is replaced when this many kept changes in a row brought no gain on it
+# the working set is replaced when this many kept changes in a row brought no gain on it (a change is kept
+# when its quick-check `sample` is run; no gain = no metric better on any working-set site than the run before)
 plateau_changes = 3
 # steps run per site, in order; a step is skipped when the previous failed
 steps = ["build", "check", "photos", "verify"]
