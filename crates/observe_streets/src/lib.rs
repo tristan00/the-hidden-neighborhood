@@ -10,6 +10,7 @@ pub mod street_surface;
 pub mod structure;
 pub mod marking;
 pub mod cycle_lane;
+pub mod path;
 pub mod prop;
 
 use anyhow::Result;
@@ -25,6 +26,7 @@ pub fn run(name: &str, w: &mut World) -> Option<Result<()>> {
         "structure" => structure::run(w),
         "marking" => marking::run(w),
         "cycle_lane" => cycle_lane::run(w),
+        "path" => path::run(w),
         "prop" => prop::run(w),
         _ => return None,
     })
