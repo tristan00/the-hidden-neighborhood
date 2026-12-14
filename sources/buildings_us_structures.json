@@ -1,0 +1,248 @@
+{
+ "id": "buildings_us_structures",
+ "name": "USA Structures (FEMA / ORNL building footprints)",
+ "license": "Creative Commons Attribution 3.0 (USA Structures, Oak Ridge National Laboratory and FEMA Geospatial Response Office; licence on the ArcGIS item)",
+ "notes": [
+  "ArcGIS layer USA_Structures_View (https://services2.arcgis.com/FiaPA4ga0iQKduv3/arcgis/rest/services/USA_Structures_View/FeatureServer/0; the remote's us_structures.rs), every building footprint of the United States, asked as GeoJSON over the box, paged by resultOffset (maxRecordCount 2000).",
+  "Fields (the layer's field descriptions): BUILD_ID unique id (the NSI's usastrucid: joined by buildings_us_nsi); OCC_CLS top occupancy class and PRIM_OCC primary occupancy (FEMA Data Standard 'Locations: Building Occupancy Classification', 2018: Residential / Single Family Dwelling, Multi - Family Dwelling, Manufactured Home; Commercial / Retail Trade ...; Industrial; Agriculture; Education; Government; Assembly; Utility and Misc); OUTBLDG = a non-primary structure (garage, shed); HEIGHT = height in metres 'as determined from LiDAR or other source data'.",
+  "The footprints are machine-extracted and validated in part (VAL_METHOD 'Unverified', 'Automated'); the heights' source is not stated per building, so height carries height_source = usa_structures and is listed in estimated: observe ranks it below stated heights and lidar (synthesis BLD85/SRC55). Priority below OSM and the county layers: these footprints fill where nothing better outlines a building."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 35,
+ "coverage": [
+  [
+   24.4,
+   -125.0,
+   49.4,
+   -66.9
+  ],
+  [
+   51.2,
+   -179.9,
+   71.5,
+   -129.9
+  ],
+  [
+   18.9,
+   -160.3,
+   22.3,
+   -154.8
+  ],
+  [
+   17.8,
+   -67.3,
+   18.6,
+   -65.2
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.049,
+  -83.018
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services2.arcgis.com/FiaPA4ga0iQKduv3/arcgis/rest/services/USA_Structures_View/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=BUILD_ID,OCC_CLS,PRIM_OCC,OUTBLDG,HEIGHT&outSR=4326&f=geojson&orderByFields=OBJECTID&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "BUILD_ID",
+    "use": "OCC_CLS",
+    "type": "PRIM_OCC",
+    "height": "HEIGHT",
+    "outbuilding": "OUTBLDG"
+   },
+   "set": {
+    "height_source": "usa_structures",
+    "estimated": [
+     "height"
+    ]
+   },
+   "words": {
+    "use": [
+     [
+      "residential",
+      [
+       "residential"
+      ]
+     ],
+     [
+      "commercial",
+      [
+       "commercial"
+      ]
+     ],
+     [
+      "industrial",
+      [
+       "industrial"
+      ]
+     ],
+     [
+      "agricultural",
+      [
+       "agricultur"
+      ]
+     ],
+     [
+      "education",
+      [
+       "education"
+      ]
+     ],
+     [
+      "government",
+      [
+       "government"
+      ]
+     ],
+     [
+      "assembly",
+      [
+       "assembly"
+      ]
+     ],
+     [
+      "utility",
+      [
+       "utility"
+      ]
+     ],
+     [
+      null,
+      [
+       "unclassified",
+       "=other"
+      ]
+     ]
+    ],
+    "type": [
+     [
+      "house",
+      [
+       "single family"
+      ]
+     ],
+     [
+      "apartments",
+      [
+       "multi - family",
+       "multi-family",
+       "multi family"
+      ]
+     ],
+     [
+      "static_caravan",
+      [
+       "manufactured",
+       "mobile"
+      ]
+     ],
+     [
+      "retail",
+      [
+       "retail"
+      ]
+     ],
+     [
+      "warehouse",
+      [
+       "wholesale"
+      ]
+     ],
+     [
+      "office",
+      [
+       "professional",
+       "technical"
+      ]
+     ],
+     [
+      "industrial",
+      [
+       "manufactur",
+       "industr",
+       "heavy",
+       "light fabrication"
+      ]
+     ],
+     [
+      "school",
+      [
+       "school"
+      ]
+     ],
+     [
+      "church",
+      [
+       "church",
+       "religio",
+       "worship"
+      ]
+     ],
+     [
+      "hospital",
+      [
+       "hospital"
+      ]
+     ],
+     [
+      "hotel",
+      [
+       "lodging",
+       "hotel"
+      ]
+     ],
+     [
+      "<as is>",
+      [
+       ""
+      ]
+     ]
+    ],
+    "height": [
+     [
+      null,
+      [
+       "<=0"
+      ]
+     ],
+     [
+      "<number>",
+      [
+       ">0"
+      ]
+     ]
+    ],
+    "outbuilding": [
+     [
+      true,
+      [
+       "=y",
+       "=yes",
+       "=1",
+       "=true"
+      ]
+     ],
+     [
+      null,
+      [
+       ""
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

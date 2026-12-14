@@ -6,6 +6,7 @@ use sources_core::Got;
 use map::claims::{Claim, Geom};
 use sources_core::manifest::Manifest;
 use sources_core::net;
+use sources_core::reproject::{self, Runner};
 use map::proj::Proj;
 use anyhow::{bail, Context, Result};
 use geo::{Coord, LineString, MultiPolygon, Polygon};
@@ -27,6 +28,45 @@ struct Params {
     max_pages: usize,
     /// coordinate order of the answer's positions: "lonlat" or "latlon"
     axis: String,
+    /// EPSG code of a projected system the service asks and answers in: {s} {w} {n} {e} are then
+    /// the box's bounds in it (south and west the least northing and easting) and the answer's
+    /// positions are easting, northing, reprojected through `reproject`
+    #[serde(default)]
+    crs: Option<u32>,
+    #[serde(default)]
+    reproject: Option<Runner>,
+    /// extra request headers (a PostgREST service answers GeoJSON for Accept: application/geo+json)
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
+}
+
+/// the features' positions from EPSG `from` to lon/lat, in one transformation
+fn to_lonlat(feats: &mut [Value], from: u32, r: &Runner) -> Result<()> {
+    let mut xy = vec![];
+    let mut at: Vec<&mut Value> = vec![];
+    for f in feats.iter_mut() {
+        collect(&mut f["geometry"]["coordinates"], &mut at);
+    }
+    for p in &at {
+        xy.extend([p[0].as_f64().unwrap_or(f64::NAN), p[1].as_f64().unwrap_or(f64::NAN)]);
+    }
+    let ll = reproject::transform(r, from, reproject::WGS84, &xy)?;
+    for (p, c) in at.into_iter().zip(ll.chunks(2)) {
+        *p = Value::from(vec![c[0], c[1]]);
+    }
+    Ok(())
+}
+
+/// the positions of a coordinates tree, as mutable references
+fn collect<'a>(v: &'a mut Value, out: &mut Vec<&'a mut Value>) {
+    let leaf = matches!(v, Value::Array(a) if a.len() >= 2 && a.iter().all(Value::is_number));
+    if leaf {
+        out.push(v);
+    } else if let Value::Array(a) = v {
+        for x in a {
+            collect(x, out);
+        }
+    }
 }
 
 /// nested properties flattened to dotted names (a.b.c), as the rules name them
@@ -46,6 +86,7 @@ fn flatten(prefix: &str, v: &Value, out: &mut BTreeMap<String, Value>) {
 
 /// every feature over one box, page by page, cached as one answer
 fn fetch_box(p: &Params, (s, w, n, e): (f64, f64, f64, f64), cache: &std::path::Path) -> Result<(Value, bool)> {
+    let rq = net::Req { headers: p.headers.clone(), named: true, ..Default::default() };
     let first = p.url.replace("{s}", &s.to_string()).replace("{w}", &w.to_string()).replace("{n}", &n.to_string()).replace("{e}", &e.to_string()).replace("{count}", &p.page.to_string());
     net::cached_json(&cache.join(format!("{}.json", net::hash8(&first))), || {
         let mut feats: Vec<Value> = vec![];
@@ -56,7 +97,8 @@ fn fetch_box(p: &Params, (s, w, n, e): (f64, f64, f64, f64), cache: &std::path::
             if pages > p.max_pages {
                 bail!("more than {} pages of features over the place", p.max_pages);
             }
-            let j = net::get_json_named(&u)?;
+            let b = net::get_req(&u, &rq)?.with_context(|| format!("404 from {u}"))?;
+            let j: Value = serde_json::from_slice(&b).with_context(|| format!("not JSON from {u}: {}", net::excerpt(&b)))?;
             let got = j["features"].as_array().with_context(|| format!("no features in the answer to {u}: {}", net::excerpt(j.to_string().as_bytes())))?;
             let k = got.len();
             feats.extend(got.iter().cloned());
@@ -85,6 +127,12 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     } else {
         vec![bbox]
     };
+    let runner = || p.reproject.as_ref().with_context(|| format!("{}: coordinates in EPSG {:?} need `reproject`", m.id, p.crs));
+    // a projected service's box: (least northing, least easting, greatest northing, greatest easting)
+    let boxes = match p.crs {
+        Some(c) => reproject::bboxes_to(runner()?, &boxes, c)?.into_iter().map(|(x0, y0, x1, y1)| (y0, x0, y1, x1)).collect(),
+        None => boxes,
+    };
     let cache = net::cache_root().join(&m.id);
     let mut all: Vec<Value> = vec![];
     let mut seen = std::collections::BTreeSet::new();
@@ -99,6 +147,9 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                 all.push(f);
             }
         }
+    }
+    if let Some(c) = p.crs {
+        to_lonlat(&mut all, c, runner()?)?;
     }
     let all = Value::Array(all);
     let fwd = |c: &Value| -> Option<Coord> {
@@ -139,4 +190,20 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         return Ok(Got::Nothing(note));
     }
     Ok(Got::Claims(claims, hit, note))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// every position of a MultiPolygon is found (and only positions), so a projected answer is
+    /// reprojected whole
+    #[test]
+    fn positions_of_a_coordinates_tree() {
+        let mut c = serde_json::json!([[[[651890.0, 6861903.4], [651894.9, 6861911.4], [651937.1, 6861885.9], [651890.0, 6861903.4]]], [[[1.0, 2.0, 3.0], [4.0, 5.0], [6.0, 7.0], [1.0, 2.0]]]]);
+        let mut at = vec![];
+        collect(&mut c, &mut at);
+        assert_eq!(at.len(), 8);
+        assert_eq!(*at[4], serde_json::json!([1.0, 2.0, 3.0]));
+    }
 }

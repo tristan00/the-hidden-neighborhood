@@ -1,0 +1,122 @@
+{
+ "id": "parcels_us_ca_sf_roll",
+ "name": "San Francisco Assessor secured property tax roll, joined to the parcels",
+ "license": "Open Data Commons Public Domain Dedication and License (DataSF, dataset wv5m-vpq2)",
+ "notes": [
+  "Socrata dataset wv5m-vpq2 'Assessor Historical Secured Property Tax Rolls' (DataSF; licence ODC PDDL), one row per parcel and closed roll year. Asked for the place's parcels in batches of 80 with $where=parcel_number in (...); keys compared as text (parcel_number = the parcels' blklot). The newest closed roll year is taken.",
+  "Columns (dataset column descriptions): year_property_built; number_of_stories; number_of_units; number_of_rooms; number_of_bedrooms; property_area = building area in square feet (to m2 at 0.09290304); use_definition ('Single Family Residential', 'Multi-Family Residential', 'Commercial Retail' ...) as the parcel's use; construction_type = the building class (California Assessors' Handbook section 531 classes, as the remote read them, layers.rs sf roll: A steel frame, B reinforced concrete, C masonry, D wood frame, S metal), kept as building_structure (the frame, not the cladding: no wall material is guessed from it). Zeros state nothing.",
+  "Attributes are those of the parcel's building, named building_<attribute> on the parcel claim."
+ ],
+ "role": "facts",
+ "adapter": "join",
+ "priority": 45,
+ "coverage": [
+  [
+   37.7,
+   -122.52,
+   37.84,
+   -122.35
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  37.7599,
+  -122.4148
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "joins": "parcels_us_ca_sf",
+  "key_attr": "parcel_id",
+  "key": {
+   "form": "text"
+  },
+  "table": {
+   "protocol": "soda",
+   "url": "https://data.sf.gov/resource/wv5m-vpq2",
+   "key_field": "parcel_number",
+   "batch": 80,
+   "match": "in",
+   "page": 10000,
+   "max_pages": 20
+  },
+  "pick": [
+   [
+    "closed_roll_year",
+    "max"
+   ]
+  ],
+  "combine": "first"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "row",
+   "attrs": {
+    "building_start_date": "year_property_built",
+    "building_levels": "number_of_stories",
+    "building_units": "number_of_units",
+    "building_rooms": "number_of_rooms",
+    "building_bedrooms": "number_of_bedrooms",
+    "use": "use_definition",
+    "building_structure": "construction_type"
+   },
+   "derive": {
+    "building_living_area": [
+     "*",
+     "property_area",
+     0.09290304
+    ]
+   },
+   "words": {
+    "building_start_date": "@count",
+    "building_levels": "@count",
+    "building_units": "@count",
+    "building_rooms": "@count",
+    "building_bedrooms": "@count",
+    "building_living_area": "@count",
+    "building_structure": [
+     [
+      null,
+      [
+       "=NA",
+       "=0"
+      ]
+     ],
+     [
+      "steel",
+      [
+       "=A"
+      ]
+     ],
+     [
+      "concrete",
+      [
+       "=B"
+      ]
+     ],
+     [
+      "masonry",
+      [
+       "=C"
+      ]
+     ],
+     [
+      "wood_frame",
+      [
+       "=D"
+      ]
+     ],
+     [
+      "metal",
+      [
+       "=S"
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

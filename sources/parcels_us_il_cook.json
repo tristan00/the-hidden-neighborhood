@@ -1,0 +1,89 @@
+{
+ "id": "parcels_us_il_cook",
+ "name": "Cook County (Illinois) parcels 2020",
+ "license": "Public Domain (Cook County Open Data, dataset 2yvh-uwrw)",
+ "notes": [
+  "Socrata dataset 2yvh-uwrw 'ccgisdata - Parcel 2020' (datacatalog.cookcountyil.gov; licence Public Domain on the dataset page), asked as GeoJSON with $where=within_box(the_geom, north, west, south, east), ordered by pin10, paged by $limit/$offset. The newer 77tz-riq7 (Parcel 2021) names no licence ('See Terms of Use'), so the 2020 edition is read.",
+  "Fields: pin10 = the parcel's 10-digit PIN (the assessor's records use the 14-digit PIN of each unit on it: joined by parcels_us_il_cook_characteristics); assessorbldgclass = the Assessor's property class (Cook County Assessor classification of real property: 1xx vacant, 2xx residential, 3xx multi-family residential of 7+ units, 4xx not-for-profit, 5xx commercial and industrial, EX exempt, RR railroad).",
+  "Residential rule (LOT6): classes 2xx and 3xx are residential, 5xx commercial, 1xx vacant, EX exempt, RR railroad; other classes are kept as published."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   41.46,
+   -88.27,
+   42.16,
+   -87.52
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  41.8049,
+  -87.5993
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://datacatalog.cookcountyil.gov/resource/2yvh-uwrw.geojson?$where=within_box(the_geom,{n},{w},{s},{e})&$order=pin10&$limit={count}&$offset={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "pin10",
+    "use": "assessorbldgclass",
+    "use_code": "assessorbldgclass"
+   },
+   "words": {
+    "use": [
+     [
+      "residential",
+      [
+       "^2",
+       "^3"
+      ]
+     ],
+     [
+      "commercial",
+      [
+       "^5"
+      ]
+     ],
+     [
+      "vacant",
+      [
+       "^1"
+      ]
+     ],
+     [
+      "exempt",
+      [
+       "=EX"
+      ]
+     ],
+     [
+      "railway",
+      [
+       "=RR"
+      ]
+     ],
+     [
+      "<as is>",
+      [
+       ""
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

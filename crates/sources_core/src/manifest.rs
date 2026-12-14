@@ -1,6 +1,7 @@
 //! Source manifests (`sources/*.json`): how to get a dataset or model output, what it covers, and
 //! how its records become claims. Adding a source is adding a manifest.
 
+use crate::lexicon::{self, Lex};
 use map::claims::matches;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -37,12 +38,18 @@ pub struct Rule {
     /// number. A field absent or not a number leaves the attribute out (nothing is guessed).
     #[serde(default)]
     pub derive: BTreeMap<String, (String, Value, Value)>,
+    /// word tables (see `lexicon`): claim attribute -> the publisher's words or codes -> the map's
+    /// words, applied after `codes`; an unlisted value is kept as `<attr>_unread`. Attributes whose
+    /// name starts with `_` are working values (a field a derived attribute reads), never emitted.
+    #[serde(default)]
+    pub words: BTreeMap<String, Lex>,
 }
 
-/// a number from a record's field (numbers and numeric text) or a constant operand
-fn operand(fields: &BTreeMap<String, Value>, o: &Value) -> Option<f64> {
+/// a number from a record's field (numbers and numeric text; "a|b": the first of them present)
+/// or a constant operand
+pub fn operand(fields: &BTreeMap<String, Value>, o: &Value) -> Option<f64> {
     let v = match o {
-        Value::String(f) => fields.get(f)?,
+        Value::String(f) => f.split('|').find_map(|f| fields.get(f).filter(|v| !v.is_null()))?,
         v => v,
     };
     match v {
@@ -150,8 +157,11 @@ impl Manifest {
                     a.insert(attr.clone(), v.clone());
                 }
             }
+            // an operand names a field, or an attribute derived before it (in name order: a working
+            // value "_h_ft" before "height")
             for (attr, (op, x, y)) in &r.derive {
-                let v = match (operand(fields, x), operand(fields, y), op.as_str()) {
+                let get = |o: &Value| operand(&a, o).or_else(|| operand(fields, o));
+                let v = match (get(x), get(y), op.as_str()) {
                     (Some(p), Some(q), "-") => Some(p - q),
                     (Some(p), Some(q), "*") => Some(p * q),
                     _ => None,
@@ -177,6 +187,13 @@ impl Manifest {
                     }
                 }
             }
+            for (attr, l) in &r.words {
+                // tables are read when the manifests are loaded (load_all), so this one is inline
+                if let Lex::Inline(t) = l {
+                    lexicon::translate(&mut a, &[(attr.clone(), t.clone())].into());
+                }
+            }
+            a.retain(|k, _| !k.starts_with('_'));
             out.push((r.kind.clone(), a));
         }
         out
@@ -212,6 +229,13 @@ pub fn load_all(dir: &Path) -> Result<Vec<Manifest>> {
             bail!("two manifests with id {}", m.id);
         }
         v.push(m);
+    }
+    for m in v.iter_mut() {
+        for r in m.rules.iter_mut() {
+            for (a, l) in r.words.iter_mut() {
+                *l = Lex::Inline(l.table().with_context(|| format!("manifest {}: words of {a}", m.id))?);
+            }
+        }
     }
     for i in 0..v.len() {
         if let Some(from) = v[i].rules_from.clone() {
@@ -273,5 +297,31 @@ mod tests {
         assert!((a["eave_height"].as_f64().unwrap() - 9.5).abs() < 1e-9);
         let b = rec(&[("b3_h_70p", json!(14.5)), ("b3_h_maaiveld", Value::Null), ("eave_cm", json!("n/a"))]);
         assert!(b.get("height").is_none() && b.get("eave_height").is_none());
+    }
+
+    /// words after codes: a word table names the map's word, a value it does not name is kept
+    /// as `<attr>_unread`; a derive reads an attribute derived before it (feet to metres from a
+    /// working difference), and working attributes (leading `_`) are dropped
+    #[test]
+    fn words_derived_chains_and_working_values() {
+        let m: Manifest = serde_json::from_value(json!({
+            "id": "t", "name": "t", "license": "t", "role": "facts", "adapter": "features", "priority": 0, "coverage": "global", "tile_zoom": 0,
+            "rules": [{"match": {}, "kind": "building", "geom": "area", "attrs": {"wall_material": "EXTWALL|WALL", "type": "TYPE"},
+                       "derive": {"_h_ft": ["-", "TOP", "GROUND"], "height": ["*", "_h_ft", 0.3048]},
+                       "words": {"wall_material": [[null, ["half "]], ["brick", ["^brick"]], ["siding", ["vinyl"]]], "type": [["house", ["=SFR"]]]}}]
+        }))
+        .unwrap();
+        let rec = |pairs: &[(&str, Value)]| {
+            let f: BTreeMap<String, Value> = pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+            m.apply(&f, "area").remove(0).1
+        };
+        let a = rec(&[("EXTWALL", json!("Brick w/some vinyl")), ("TYPE", json!("SFR")), ("TOP", json!(450.0)), ("GROUND", json!(420.0))]);
+        assert_eq!(a["wall_material"], json!("brick"));
+        assert_eq!(a["type"], json!("house"));
+        assert!((a["height"].as_f64().unwrap() - 30.0 * 0.3048).abs() < 1e-9);
+        assert!(a.keys().all(|k| !k.starts_with('_')));
+        let b = rec(&[("WALL", json!("Half vinyl/half brick")), ("TYPE", json!("XX"))]);
+        assert!(b.get("wall_material").is_none() && b.get("wall_material_unread").is_none());
+        assert_eq!(b["type_unread"], json!("XX"));
     }
 }

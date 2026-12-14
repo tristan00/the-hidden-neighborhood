@@ -1,0 +1,47 @@
+{
+ "id": "parcels_us_va_fairfax",
+ "name": "Fairfax County (Virginia) parcels",
+ "license": "Fairfax County GIS open data terms (public records, provided as is)",
+ "notes": [
+  "ArcGIS layer Parcels (https://services1.arcgis.com/ioennV6PpG5Xodq0/arcgis/rest/services/Parcels/FeatureServer/0, Fairfax County GIS and Mapping Services open data), asked as GeoJSON over the box, paged by resultOffset.",
+  "Fields: PIN = parcel identification number ('0574 01  0014'), the key of the Tax Administration dwelling table (parcels_us_va_fairfax_dwelling: PARID, synthesis SRC71 'Fairfax PTM_ID -> PARID'); PARCEL_TYPE (coded domain GIS_X_Parcel_Type: ORDINARY, CONDO) kept as parcel_type.",
+  "Coverage: Fairfax County, box [38.59,-77.54,39.06,-77.04] (the county's extent)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   38.59,
+   -77.54,
+   39.06,
+   -77.04
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  38.836,
+  -77.196
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/ioennV6PpG5Xodq0/arcgis/rest/services/Parcels/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=PIN,PARCEL_TYPE&outSR=4326&f=geojson&orderByFields=OBJECTID&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "PIN",
+    "parcel_type": "PARCEL_TYPE"
+   }
+  }
+ ]
+}

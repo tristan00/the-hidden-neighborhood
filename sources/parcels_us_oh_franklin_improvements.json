@@ -1,0 +1,39 @@
+{
+ "id": "parcels_us_oh_franklin_improvements",
+ "name": "Franklin County (Ohio) Auditor improvement records (outbuildings), joined to its tax parcels",
+ "license": "Franklin County Auditor's Office public records (Ohio Revised Code 149.43); published for public use without a stated licence, with the Auditor's disclaimer of warranty",
+ "notes": [
+  "Improvement.txt of the Auditor's monthly 'Outside User' appraisal files (Tab-Delimited.zip, newest folder; see parcels_us_oh_franklin_dwelling): one row per improvement of a parcel, CODE naming it ('RG1 - DETACHED FRAME GARAGE', 'RG2 - DETACHED CONC BLK GARAGE', 'RG3 - DETACHED MAS GARAGE', 'RG4 - DETACHED METAL GARAGE', 'RCP - CARPORT', 'CPP - PORTABLE CARPORT', 'RS1/RS2/RS3 - FRAME/METAL/BRICK UTILITY SHED', 'SHP - SHED ON SKIDS', 'RP1-RP4 - residential pools', 'PPP - PP POOL', 'WD1/WD2 - WOOD DECK', 'OFP - OPEN FRAME PORCH', 'EFP - ENCLOSED FRAME PORCH'; codes as the 2026-11-20 file writes them).",
+  "Joined by parcel number like the dwelling file (first 9 digits); every row of a parcel counts (combine sum): garages_detached, carports, sheds, pools, decks, porches on the parcel. Value rows (TBV, TXP, TIF, ABP) and paving, fences and other improvements give nothing."
+ ],
+ "role": "facts",
+ "adapter": "join",
+ "priority": 45,
+ "coverage": [[39.79, -83.27, 40.16, -82.75]],
+ "countries": ["USA"],
+ "sample": [40.049, -83.018],
+ "tile_zoom": 0,
+ "params": {
+  "joins": "parcels_us_oh_franklin",
+  "key_attr": "parcel_id",
+  "key": {"form": "digits", "first": 9},
+  "table": {
+   "protocol": "delimited",
+   "latest": {"listing": "https://apps.franklincountyauditor.com/Outside_User_Files/", "steps": ["^2", "appraisal$"], "file": "Tab-Delimited.zip"},
+   "member": "Improvement.txt",
+   "delimiter": "\t",
+   "key_field": "PARCEL ID",
+   "columns": ["CODE"],
+   "max_bytes": 400000000
+  },
+  "combine": "sum"
+ },
+ "rules": [
+  {"match": {"CODE": "RG*"}, "kind": "parcel", "geom": "row", "set": {"garages_detached": 1}},
+  {"match": {"CODE": "RCP*|CPP*"}, "kind": "parcel", "geom": "row", "set": {"carports": 1}},
+  {"match": {"CODE": "RS1*|RS2*|RS3*|SHP*"}, "kind": "parcel", "geom": "row", "set": {"sheds": 1}},
+  {"match": {"CODE": "RP*|PPP*"}, "kind": "parcel", "geom": "row", "set": {"pools": 1}},
+  {"match": {"CODE": "WD1*|WD2*"}, "kind": "parcel", "geom": "row", "set": {"decks": 1}},
+  {"match": {"CODE": "OFP*|EFP*"}, "kind": "parcel", "geom": "row", "set": {"porches": 1}}
+ ]
+}

@@ -1,0 +1,1686 @@
+[
+ {
+  "url": "https://services7.arcgis.com/C5jGehHIWwh9CwVV/arcgis/rest/services/Parcels/FeatureServer/2",
+  "title": "Parcels",
+  "bbox": [
+   41.88295,
+   -80.37548,
+   41.89797,
+   -80.35279
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "Class"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services.arcgis.com/FQD0rKU8X5sAQfh8/arcgis/rest/services/ParcelManagement/FeatureServer/0",
+  "title": "Parcels",
+  "bbox": [
+   32.36993,
+   -85.82448,
+   32.3946,
+   -85.79276
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "ZONING"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services.arcgis.com/c5WwApDsDjRhIVkH/arcgis/rest/services/Winthrop_Parcels/FeatureServer/0",
+  "title": "Winthrop Parcels",
+  "bbox": [
+   42.35584,
+   -71.01043,
+   42.39188,
+   -70.9617
+  ],
+  "kind": "parcel",
+  "fields": {
+   "building_start_date": "yr_built"
+  }
+ },
+ {
+  "url": "https://services3.arcgis.com/jespP4GywVY8PeJe/arcgis/rest/services/Parcels/FeatureServer/0",
+  "title": "Parcels",
+  "bbox": [
+   36.09475,
+   -75.74843,
+   36.15112,
+   -75.71072
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "zoning"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services3.arcgis.com/9GbPfrQRyZbRsXU4/arcgis/rest/services/Basemap_Layer/FeatureServer/113",
+  "title": "Parcels, City Limits, Building Footprints, and Streets",
+  "bbox": [
+   32.80631,
+   -97.18465,
+   32.88251,
+   -97.0814
+  ],
+  "kind": "parcel",
+  "fields": {
+   "building_start_date": "Year_Built"
+  }
+ },
+ {
+  "url": "https://services5.arcgis.com/Ox3HYmIeiVBmWWrQ/arcgis/rest/services/Parcels/FeatureServer/0",
+  "title": "Parcels",
+  "bbox": [
+   38.75504,
+   -94.97773,
+   38.85522,
+   -94.85973
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "LandUse",
+   "building_start_date": "YearBuilt"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services1.arcgis.com/vxOp0tAbyRlC6rYE/arcgis/rest/services/Parcels/FeatureServer/0",
+  "title": "Parcels",
+  "bbox": [
+   35.95438,
+   -86.62562,
+   36.06909,
+   -86.50575
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "ZONING"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services1.arcgis.com/WAUuvHqqP3le2PMh/arcgis/rest/services/Newark_Parcels/FeatureServer/0",
+  "title": "Newark Parcels",
+  "bbox": [
+   40.68001,
+   -74.2515,
+   40.78847,
+   -74.11773
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "ZONING",
+   "building_start_date": "YEARBUILT"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services7.arcgis.com/5UWZI2tAQt1CsRiC/arcgis/rest/services/Parcels/FeatureServer/0",
+  "title": "Parcels",
+  "bbox": [
+   41.32661,
+   -72.97583,
+   41.46487,
+   -72.85138
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "LAND_USE"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://gis.ramseycountymn.gov/server/rest/services/Cadastral/CAD_AttributedParcelPoly_ViewOnly/FeatureServer/0",
+  "title": "Ramsey County attributed parcels (Minnesota)",
+  "bbox": [
+   44.89,
+   -93.23,
+   45.12,
+   -92.98
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "LandUseCode",
+   "building_start_date": "YearBuilt",
+   "building_levels": "Stories"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "^4",
+      "^5"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services.arcgis.com/K8hCj4l2z1EMabnx/arcgis/rest/services/Parcels_View/FeatureServer/0",
+  "title": "Parcels",
+  "bbox": [
+   38.51478,
+   -90.1606,
+   38.65839,
+   -89.70581
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "LANDUSE"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services2.arcgis.com/qvkbeam7Wirps6zC/arcgis/rest/services/parcel_file_current/FeatureServer/0",
+  "title": "Parcels Current",
+  "bbox": [
+   42.25539,
+   -83.28762,
+   42.45011,
+   -82.91064
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "use_code",
+   "building_start_date": "year_built"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services.arcgis.com/fLeGjb7u4uXqeF9q/arcgis/rest/services/PWD_PARCELS/FeatureServer/0",
+  "title": "Philadelphia parcels (PWD)",
+  "bbox": [
+   39.86,
+   -75.29,
+   40.14,
+   -74.95
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "bldg_desc"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "^ROW",
+      "^APT",
+      "^DET",
+      "^S/D",
+      "^SEMI",
+      "^RES"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services3.arcgis.com/PhDlW50qzuHSLgLK/arcgis/rest/services/Steele_County/FeatureServer/0",
+  "title": "Steele County",
+  "bbox": [
+   43.84749,
+   -93.40951,
+   44.19736,
+   -93.04506
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "Class"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services2.arcgis.com/WkBUojyNPhsWOk1W/arcgis/rest/services/Parcels/FeatureServer/36",
+  "title": "Parcels",
+  "bbox": [
+   36.62577,
+   -119.95541,
+   36.92481,
+   -119.51782
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "Zoning"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services1.arcgis.com/zdB7qR0BtYrg0Xpl/arcgis/rest/services/ODC_PROP_PARCELS_A/FeatureServer/245",
+  "title": "City and County of Denver parcels (Colorado)",
+  "bbox": [
+   39.61,
+   -105.22,
+   39.92,
+   -104.6
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "D_CLASS_CN",
+   "building_start_date": "RES_ORIG_YEAR_BUILT"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "SFR",
+      "RESID",
+      "CONDO",
+      "MULTI",
+      "DUPLEX",
+      "TRIPLEX",
+      "ROW",
+      "APART"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services1.arcgis.com/2AGLxyiJoNiVHKwq/arcgis/rest/services/Parcels/FeatureServer/0",
+  "title": "Parcels",
+  "bbox": [
+   34.82085,
+   -81.49196,
+   35.16489,
+   -80.86602
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "LandUse",
+   "building_start_date": "YearBuilt"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services2.arcgis.com/uXyoacYrZTPTKD3R/arcgis/rest/services/CCAD_Parcel_Feature_Set/FeatureServer/4",
+  "title": "Collin Central Appraisal District parcels (Texas)",
+  "bbox": [
+   32.98,
+   -96.85,
+   33.41,
+   -96.29
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "imprvClassCd",
+   "building_start_date": "imprvYearBuilt"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "^R"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services1.arcgis.com/P5Mv5GY5S66M8Z1Q/arcgis/rest/services/Subbasin_Parcel_2024/FeatureServer/0",
+  "title": "Subbasin Parcel 2024",
+  "bbox": [
+   38.11034,
+   -122.86108,
+   38.60683,
+   -122.34982
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "UseCode"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services5.arcgis.com/GfwWNkhOj9bNBqoJ/ArcGIS/rest/services/MAPPLUTO/FeatureServer/0",
+  "title": "NYC Department of City Planning MapPLUTO tax lots",
+  "bbox": [
+   40.47,
+   -74.27,
+   40.93,
+   -73.68
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "LandUse",
+   "building_start_date": "YearBuilt",
+   "building_levels": "NumFloors"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "=01",
+      "=02",
+      "=03",
+      "=04",
+      "=1",
+      "=2",
+      "=3",
+      "=4"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services1.arcgis.com/1Cfo0re3un0w6a30/arcgis/rest/services/Tax_Parcels/FeatureServer/0",
+  "title": "Tax Parcels",
+  "bbox": [
+   39.94143,
+   -77.61757,
+   40.33115,
+   -76.85756
+  ],
+  "kind": "parcel",
+  "fields": {
+   "building_start_date": "YEAR_BLT"
+  }
+ },
+ {
+  "url": "https://intervector.leoncountyfl.gov/intervector/rest/services/MapServices/TLC_OverlayParnal_D_WM/MapServer/0",
+  "title": "Parcels - NAL",
+  "bbox": [
+   30.27366,
+   -84.71559,
+   30.68564,
+   -83.97803
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "PROP_USE",
+   "building_start_date": "YR_BLT"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services1.arcgis.com/kOChldNuKsox8qZD/arcgis/rest/services/Montgomery_County_Parcels/FeatureServer/6",
+  "title": "Montgomery County Parcels",
+  "bbox": [
+   39.97133,
+   -75.70531,
+   40.45009,
+   -75.00297
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "LAND_USE",
+   "building_start_date": "YEAR_BUILT",
+   "building_levels": "STORIES"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://gisdata.alleghenycounty.us/arcgis/rest/services/OPENDATA/Parcels/MapServer/0",
+  "title": "Allegheny County parcels (Pennsylvania)",
+  "bbox": [
+   40.19,
+   -80.37,
+   40.68,
+   -79.68
+  ],
+  "kind": "parcel",
+  "fields": {}
+ },
+ {
+  "url": "https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_SaltLake_LIR/FeatureServer/0",
+  "title": "UGRC Land Information Records, Salt Lake County (Utah)",
+  "bbox": [
+   40.41,
+   -112.23,
+   40.92,
+   -111.55
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "PROP_CLASS",
+   "building_start_date": "BUILT_YR",
+   "building_levels": "FLOORS_CNT"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "^Residential",
+      "Apartment",
+      "Condo"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://gis.cccounty.us/arcgis/rest/services/CCMAP/Assessment_Parcels_ArcPro/MapServer/0",
+  "title": "CCMAP Assessment Parcels",
+  "bbox": [
+   37.71177,
+   -122.43896,
+   38.10158,
+   -121.53293
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "USE_CODE",
+   "building_start_date": "YR_BUILT"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_Weber_LIR/FeatureServer/0",
+  "title": "Utah Weber County Parcels LIR",
+  "bbox": [
+   41.07686,
+   -112.49349,
+   41.43393,
+   -111.4203
+  ],
+  "kind": "parcel",
+  "fields": {
+   "building_start_date": "BUILT_YR"
+  }
+ },
+ {
+  "url": "https://services5.arcgis.com/ROBnTHSNjoZ2Wm1P/arcgis/rest/services/Parcels/FeatureServer/0",
+  "title": "Alameda County parcels (California)",
+  "bbox": [
+   37.45,
+   -122.37,
+   37.91,
+   -121.47
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "UseCode"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "^1",
+      "^2",
+      "^3",
+      "^7"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services.arcgis.com/KYQI4l6C3kTBM5OU/arcgis/rest/services/Parcels_County/FeatureServer/0",
+  "title": "Parcels County",
+  "bbox": [
+   38.15332,
+   -122.64922,
+   38.86495,
+   -122.06123
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "Zoning",
+   "building_start_date": "YearBuilt"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://taxmaps.traviscountytx.gov/arcgis/rest/services/Parcels/FeatureServer/0",
+  "title": "Travis Central Appraisal District parcels, via Travis County tax maps (Texas)",
+  "bbox": [
+   30.02,
+   -98.18,
+   30.63,
+   -97.37
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "land_state_cd",
+   "building_start_date": "F1year_imprv"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "^A",
+      "^B",
+      "^E"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://maps.vilascountywi.gov/vilasgis/rest/services/V4/OwnerTaxParcels/FeatureServer/0",
+  "title": "Owner Parcels",
+  "bbox": [
+   45.84183,
+   -90.05988,
+   46.30076,
+   -88.92571
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "zoning"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://gismaps.fultoncountyga.gov/arcgispub/rest/services/OpenData/Tax_Parcels/MapServer/0",
+  "title": "Fulton County tax parcels (Georgia; Atlanta and its north and south suburbs)",
+  "bbox": [
+   33.5,
+   -84.86,
+   34.19,
+   -84.09
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "LUCode",
+   "building_units": "LivUnits"
+  },
+  "words": {
+   "use": [
+    [
+     "<as is>",
+     [
+      "=100"
+     ]
+    ],
+    [
+     "residential",
+     [
+      "^1"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_Wasatch_LIR/FeatureServer/0",
+  "title": "Utah Wasatch County Parcels LIR",
+  "bbox": [
+   39.8996,
+   -111.6211,
+   40.69107,
+   -110.89146
+  ],
+  "kind": "parcel",
+  "fields": {
+   "building_start_date": "BUILT_YR"
+  }
+ },
+ {
+  "url": "https://services2.arcgis.com/tcv2cMrq63AgvbHF/arcgis/rest/services/Parcels_Public_View/FeatureServer/0",
+  "title": "Santa Clara County parcels (California)",
+  "bbox": [
+   36.89,
+   -122.21,
+   37.49,
+   -121.21
+  ],
+  "kind": "parcel",
+  "fields": {
+   "building_start_date": "Year_Built"
+  }
+ },
+ {
+  "url": "https://services2.arcgis.com/McQ0OlIABe29rJJy/arcgis/rest/services/Taxlots_(Public)/FeatureServer/3",
+  "title": "Portland Metro taxlots (RLIS)",
+  "bbox": [
+   45.1,
+   -123.2,
+   45.75,
+   -122.2
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "LANDUSE",
+   "building_start_date": "YEARBUILT"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "FR$"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services2.arcgis.com/Ce3DhLRthdwbHlfF/arcgis/rest/services/PropertyInformation_Hosted/FeatureServer/0",
+  "title": "PropertyInformation_Hosted",
+  "bbox": [
+   60.76846,
+   -150.28791,
+   61.48605,
+   -148.80224
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "Land_Use",
+   "building_start_date": "YearBuilt"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://gisdata.pima.gov/arcgis1/rest/services/GISOpenData/LandRecords/MapServer/12",
+  "title": "Pima County parcels (Arizona)",
+  "bbox": [
+   31.42,
+   -113.34,
+   32.52,
+   -110.44
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "PARCEL_USE"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "^01",
+      "^02",
+      "^03",
+      "^07",
+      "^08"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://maps.clarkcountynv.gov/arcgis/rest/services/GISMO/AssessorMap/MapServer/1",
+  "title": "Clark County parcels (Nevada)",
+  "bbox": [
+   35.0,
+   -115.9,
+   36.85,
+   -114.04
+  ],
+  "kind": "parcel",
+  "fields": {}
+ },
+ {
+  "url": "https://gis.mcassessor.maricopa.gov/arcgis/rest/services/Parcels/MapServer/0",
+  "title": "Maricopa County parcels (Arizona)",
+  "bbox": [
+   32.5,
+   -113.34,
+   34.05,
+   -111.03
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "PUC",
+   "building_start_date": "CONST_YEAR",
+   "building_levels": "FLOOR"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "^01",
+      "^02",
+      "^03",
+      "^07"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services2.arcgis.com/XVOqAjTOJ5P6ngMu/arcgis/rest/services/Parcels_Composite_NJ_WM/FeatureServer/0",
+  "title": "New Jersey parcels and MOD-IV (NJOGIS)",
+  "bbox": [
+   38.92,
+   -75.57,
+   41.36,
+   -73.89
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "PROP_CLASS",
+   "building_start_date": "YR_CONSTR"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "=2",
+      "=4C"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://maps.nj.gov/arcgis/rest/services/Framework/Cadastral/MapServer/0",
+  "title": "Parcels and MOD-IV Composite of New Jersey",
+  "bbox": [
+   38.92066,
+   -75.58708,
+   41.35678,
+   -73.89919
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "PROP_USE"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services1.arcgis.com/hGdibHYSPO59RG1h/arcgis/rest/services/Massachusetts_Property_Tax_Parcels/FeatureServer/0",
+  "title": "MassGIS Property Tax Parcels (Massachusetts assessors)",
+  "bbox": [
+   41.18,
+   -73.51,
+   42.89,
+   -69.85
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "USE_CODE",
+   "building_start_date": "YEAR_BUILT",
+   "building_levels": "STORIES",
+   "building_units": "UNITS",
+   "building_style": "STYLE",
+   "building_rooms": "NUM_ROOMS",
+   "_living_area_sqft": "RES_AREA"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "^1",
+      "^01"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_ParcelBoundaries/MapServer/0",
+  "title": "Maryland parcel boundaries (MD iMAP)",
+  "bbox": [
+   37.88,
+   -79.49,
+   39.73,
+   -75.04
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "LU",
+   "building_start_date": "YEARBLT",
+   "building_levels": "BLDG_STORY"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "=R",
+      "=M",
+      "=TH",
+      "=U",
+      "=CR"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://maps.matsugov.us/map/rest/services/OpenData/Cadastral_Parcels/FeatureServer/0",
+  "title": "Cadastral Parcels",
+  "bbox": [
+   61.15203,
+   -153.2236,
+   63.52033,
+   -146.27209
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "LANDUSE"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services.nconemap.gov/secure/rest/services/NC1Map_Parcels/MapServer/1",
+  "title": "North Carolina parcels (NC OneMap)",
+  "bbox": [
+   33.84,
+   -84.33,
+   36.59,
+   -75.45
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "parusedesc",
+   "building_start_date": "structyear"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "^R"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://vginmaps.vdem.virginia.gov/arcgis/rest/services/VA_Base_Layers/VA_Parcels/FeatureServer/0",
+  "title": "Virginia parcels (VGIN)",
+  "bbox": [
+   36.54,
+   -83.68,
+   39.47,
+   -75.24
+  ],
+  "kind": "parcel",
+  "fields": {}
+ },
+ {
+  "url": "https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_Utah_LIR/FeatureServer/0",
+  "title": "Utah parcels, Land Information Records (UGRC)",
+  "bbox": [
+   36.99,
+   -114.06,
+   42.01,
+   -109.04
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "PROP_CLASS",
+   "building_start_date": "BUILT_YR",
+   "building_levels": "FLOORS_CNT"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "^Residential",
+      "Apartment",
+      "Condo"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services.arcgis.com/jsIt88o09Q0r1j8h/arcgis/rest/services/Current_Parcels/FeatureServer/0",
+  "title": "Washington State Current Parcels (Washington Geoportal, informational use, no warranty)",
+  "bbox": [
+   45.54,
+   -124.8,
+   49.01,
+   -116.91
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "LANDUSE_CD"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "^1"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://gis.colorado.gov/public/rest/services/Address_and_Parcel/Colorado_Public_Parcels/FeatureServer/0",
+  "title": "Colorado public parcels (OIT, statewide)",
+  "bbox": [
+   36.99,
+   -109.06,
+   41.0,
+   -102.05
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "landUseDsc"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "SFR",
+      "RESID",
+      "CONDO",
+      "MULTI",
+      "DUPLEX",
+      "APART",
+      "SINGLE FAM",
+      "TOWNH"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services3.arcgis.com/n6uYoouQZW75n5WI/arcgis/rest/services/Wisconsin_Statewide_Parcels_DB/FeatureServer/0",
+  "title": "Wisconsin Statewide Parcel Map (V12)",
+  "bbox": [
+   42.49,
+   -92.89,
+   47.31,
+   -86.25
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "PROPCLASS"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "#1"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_mngeo/plan_parcels_open/FeatureServer/0",
+  "title": "Minnesota open parcels (MnGeo, opted-in counties)",
+  "bbox": [
+   43.49,
+   -97.24,
+   49.39,
+   -89.49
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "useclass1",
+   "building_start_date": "year_built"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "APART",
+      "HOMESTEAD"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://services9.arcgis.com/Gh9awoU677aKree0/arcgis/rest/services/Florida_Statewide_Cadastral/FeatureServer/0",
+  "title": "Florida statewide cadastral (FDOR)",
+  "bbox": [
+   24.4,
+   -87.64,
+   31.01,
+   -79.97
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "DOR_UC",
+   "building_start_date": "ACT_YR_BLT"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "<10"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "url": "https://bz1uwWPKUInZBK94.svcs5.arcgis.com/bz1uwWPKUInZBK94/arcgis/rest/services/CA_Statewide_Parcels_Public_view/FeatureServer/0",
+  "title": "California statewide parcels (CAL FIRE)",
+  "bbox": [
+   32.38,
+   -125.0,
+   42.15,
+   -113.35
+  ],
+  "kind": "parcel",
+  "fields": {}
+ }
+]

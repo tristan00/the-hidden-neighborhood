@@ -1,0 +1,69 @@
+{
+ "id": "parcels_us_ct_cama",
+ "name": "Connecticut Parcel and CAMA Data 2026, joined to the parcels",
+ "license": "State of Connecticut, CT Open Data Portal terms of use (data.ct.gov dataset ibe8-9i3q; no licence named on the dataset)",
+ "notes": [
+  "Socrata dataset ibe8-9i3q '2026 Connecticut Parcel and CAMA Data' (data.ct.gov), one row per CAMA record; link = the town code and PID, the parcels' CAMA_Link (the remote's yard/data.py ct record join). Asked in batches of 80 keys with $where=link in (...), keys compared as text.",
+  "Columns: style_desc (Colonial, Cape Cod, Ranch, Raised Ranch, Split Level ...: @style_us_assessor); ext_wall1_description (Vinyl Siding, Clapboard, Wood Shingle, Brick Veneer, Aluminum Sidng, Stucco ...: @wall_material_us_assessor); roof_cover_description (Asph/F Gls/Cmp, Wood Shingle, Metal/Tin, Slate, Clay Tile, Roll Comp ...: @roof_material_us_assessor); roof_structure_description (Gable/Hip, Gable, Hip, Flat, Gambrel, Mansard, Shed, Salt Box: @roof_shape_us_assessor; the ambiguous Gable/Hip states nothing, synthesis SRC70); stories; number_of_units.",
+  "Attributes are those of the parcel's main building, named building_<attribute> on the parcel claim."
+ ],
+ "role": "facts",
+ "adapter": "join",
+ "priority": 45,
+ "coverage": [
+  [
+   40.95,
+   -73.74,
+   42.06,
+   -71.78
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  41.762,
+  -72.742
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "joins": "parcels_us_ct",
+  "key_attr": "cama_link",
+  "key": {
+   "form": "text"
+  },
+  "table": {
+   "protocol": "soda",
+   "url": "https://data.ct.gov/resource/ibe8-9i3q",
+   "key_field": "link",
+   "batch": 80,
+   "match": "in",
+   "page": 10000,
+   "max_pages": 20
+  },
+  "combine": "first"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "row",
+   "attrs": {
+    "building_style": "style_desc",
+    "building_wall_material": "ext_wall1_description",
+    "building_roof_material": "roof_cover_description",
+    "building_roof_shape": "roof_structure_description",
+    "building_levels": "stories",
+    "building_units": "number_of_units"
+   },
+   "words": {
+    "building_style": "@style_us_assessor",
+    "building_wall_material": "@wall_material_us_assessor",
+    "building_roof_material": "@roof_material_us_assessor",
+    "building_roof_shape": "@roof_shape_us_assessor",
+    "building_levels": "@levels_us_assessor",
+    "building_units": "@count"
+   }
+  }
+ ]
+}
