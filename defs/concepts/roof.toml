@@ -1,7 +1,9 @@
 # "complex": a roof measured as faces (roof_lidar.rs) that no single form fits
 sloped = "gabled|hipped|pyramidal|half-hipped|gambrel|mansard|skillion|saltbox|round|dome|onion|cone|complex"
-# a complex roof is drawn from its own measured faces: it is never the shape given to roofs nobody measured
-not_learnt = "complex"
+# forms the lidar tells apart only by measuring them (faces, the way a skillion falls, the side of a
+# saltbox ridge, the break of a gambrel or mansard, the apex of a pyramid, the clip of a half-hip)
+# are never given to roofs nobody measured, as a class's most common shape
+not_learnt = "complex|skillion|saltbox|gambrel|mansard|pyramidal|half-hipped"
 pitch = { measure = "median", kind = "building", attr = "roof_angle", valid = [10.0, 60.0], min_samples = 10, default = 30.0 }
 level_height = 2.5
 max_pitched_width = 20.0

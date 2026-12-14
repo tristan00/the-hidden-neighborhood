@@ -33,8 +33,8 @@ pub struct Def {
     /// footprints whose wings are wider than this (m) get a flat roof unless stated: a pitched roof that wide is rare
     max_pitched_width: f64,
     /// the wings' width is read on a grid this fine (m), coarsened to at most `width_cells` cells
-    width_step: f64,
-    width_cells: usize,
+    pub width_step: f64,
+    pub width_cells: usize,
     /// shapes not learnt as a class's most common (drawn only from measured faces)
     not_learnt: String,
     flat: String,
@@ -180,7 +180,7 @@ pub fn run(w: &mut World) -> Result<()> {
 /// cells (cells inside no nearer a wall than any of their eight neighbours: the middle line of
 /// each wing). A rectangle gives half its short side; a courtyard building half its wings' width;
 /// an L half its arms' (its corner, a little wider, is one cell among many).
-fn wing_half_width(poly: &geo::MultiPolygon, half_short: f64, step: f64, max_cells: usize) -> f64 {
+pub fn wing_half_width(poly: &geo::MultiPolygon, half_short: f64, step: f64, max_cells: usize) -> f64 {
     let Some(r) = geo::BoundingRect::bounding_rect(poly) else { return half_short };
     let (wd, ht) = (r.width(), r.height());
     // fine enough that the narrowest wing holds cells across, coarse enough to stay cheap

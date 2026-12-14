@@ -37,6 +37,9 @@ struct PlaneDef {
     max_slope: f64,
     merge_tilt: f64,
     merge_drop: f64,
+    tilt: f64,
+    link: usize,
+    planar_min: usize,
 }
 
 #[derive(Deserialize)]
@@ -49,13 +52,13 @@ struct FormDef {
     fit: f64,
     fit_quantile: f64,
     flat_mix: f64,
-    step: f64,
     steep: f64,
     pitch_split: f64,
     apex_share: f64,
     half_hip: f64,
     saltbox: f64,
     eave_quantile: f64,
+    minor: f64,
 }
 
 #[derive(Deserialize)]
@@ -84,6 +87,8 @@ struct Def {
     /// share of returns from multi-return pulses: crowns have many, a roof few
     veg_band: String,
     veg_min: f64,
+    /// returns per cell: a cell none fell in holds a copy of its nearest neighbour's heights
+    density_band: String,
     min_height: f64,
     inset: f64,
     sample: f64,
@@ -136,6 +141,13 @@ impl Grid {
         k.iter().filter_map(move |(di, dj)| {
             let (a, b) = (i + di, j + dj);
             (a >= 0 && b >= 0 && (a as usize) < self.w && (b as usize) < self.h).then(|| b as usize * self.w + a as usize)
+        })
+    }
+    /// the cells within r cells of a cell (itself left out)
+    fn reach(&self, c: usize, r: usize) -> impl Iterator<Item = usize> + '_ {
+        let (i, j, r) = ((c % self.w) as i64, (c / self.w) as i64, r as i64);
+        (j - r..=j + r).flat_map(move |b| (i - r..=i + r).map(move |a| (a, b))).filter_map(move |(a, b)| {
+            (a >= 0 && b >= 0 && (a as usize) < self.w && (b as usize) < self.h && (a, b) != (i, j)).then(|| b as usize * self.w + a as usize)
         })
     }
 }
@@ -213,8 +225,47 @@ struct Smp {
     p: P,
     z: f64,
     cell: usize,
+    /// it and its neighbours lie on one plane (cells on a ridge, a hip, an eave or a chimney do not)
+    planar: bool,
+    /// that plane's slope (rise over run east and north), where planar
+    grad: P,
 }
 
+/// marks the samples whose 3 x 3 neighbourhood lies on one plane within the inlier distance, with
+/// that plane's slope
+fn mark_planar(s: &mut [Smp], at: &[i32], g: &Grid, d: &PlaneDef) {
+    let tol = d.inlier;
+    let window = |c: usize, r: i64| -> Vec<(P, f64)> {
+        let (i, j) = ((c % g.w) as i64, (c / g.w) as i64);
+        let mut v = vec![];
+        for b in j - r..=j + r {
+            for a in i - r..=i + r {
+                if a >= 0 && b >= 0 && (a as usize) < g.w && (b as usize) < g.h {
+                    let k = at[b as usize * g.w + a as usize];
+                    if k >= 0 {
+                        v.push((s[k as usize].p, s[k as usize].z));
+                    }
+                }
+            }
+        }
+        v
+    };
+    let marks: Vec<(bool, P)> = (0..s.len())
+        .map(|i| {
+            let near = window(s[i].cell, 1);
+            match fit(&near) {
+                Some(c) if near.len() >= d.planar_min && (near.iter().map(|(p, z)| (ev(c, *p) - z).powi(2)).sum::<f64>() / near.len() as f64).sqrt() <= tol + c[1].hypot(c[2]) * g.s / 2.0 => (true, P { x: c[1], y: c[2] }),
+                _ => (false, P { x: 0.0, y: 0.0 }),
+            }
+        })
+        .collect();
+    for (x, (planar, grad)) in s.iter_mut().zip(marks) {
+        x.planar = planar;
+        x.grad = grad;
+    }
+}
+
+/// one roof sample: where, how high, in which grid cell
 /// a fitted plane with its samples
 struct Fitted {
     c: Pl,
@@ -242,8 +293,9 @@ impl Fitted {
     }
 }
 
-/// the largest connected patch (8 neighbours on the grid) of the given samples
-fn patch(set: &[usize], s: &[Smp], at: &[i32], g: &Grid) -> Vec<usize> {
+/// the largest connected patch of the given samples (linked across `link` cells: the gaps between
+/// scan lines hold no return)
+fn patch(set: &[usize], s: &[Smp], at: &[i32], g: &Grid, link: usize) -> Vec<usize> {
     let mut on = vec![false; at.len()];
     for &i in set {
         on[s[i].cell] = true;
@@ -260,7 +312,7 @@ fn patch(set: &[usize], s: &[Smp], at: &[i32], g: &Grid) -> Vec<usize> {
         let mut comp = vec![];
         while let Some(c) = q.pop_front() {
             comp.push(at[c] as usize);
-            for k in g.around(c, true) {
+            for k in g.reach(c, link) {
                 if on[k] && !seen[k] {
                     seen[k] = true;
                     q.push_back(k);
@@ -278,14 +330,21 @@ fn patch(set: &[usize], s: &[Smp], at: &[i32], g: &Grid) -> Vec<usize> {
 /// on, refitted to its largest connected patch), then planes alike merged
 fn planes(s: &[Smp], at: &[i32], g: &Grid, d: &PlaneDef, seed: u64) -> Vec<Fitted> {
     let n = s.len();
+    // on the plane, and (where the sample's neighbourhood is planar) sloping as it does: a level
+    // plane through a pitched roof meets it along a contour line, not over a patch
+    let on = |c: Pl, i: usize| (ev(c, s[i].p) - s[i].z).abs() < d.inlier + c[1].hypot(c[2]) * g.s / 2.0 && (!s[i].planar || (s[i].grad.x - c[1]).hypot(s[i].grad.y - c[2]) < d.tilt);
     let min_in = d.min_count.max((d.min_share * n as f64).ceil() as usize);
     let max_grad = d.max_slope.to_radians().tan();
     let mut left = vec![true; n];
+    // samples a plane may be drawn through: not those of a plane found in pieces too small
+    let mut seedable = vec![true; n];
+    let mut misses = 0;
     let mut rng = Rng(seed | 1);
     let mut out: Vec<Fitted> = vec![];
     let pt = |i: usize| (s[i].p, s[i].z);
-    while out.len() < d.max_planes {
-        let idx: Vec<usize> = (0..n).filter(|&i| left[i]).collect();
+    while out.len() < d.max_planes && misses < d.max_planes {
+        let all: Vec<usize> = (0..n).filter(|&i| left[i]).collect();
+        let idx: Vec<usize> = all.iter().copied().filter(|&i| seedable[i]).collect();
         if idx.len() < min_in {
             break;
         }
@@ -298,7 +357,7 @@ fn planes(s: &[Smp], at: &[i32], g: &Grid, d: &PlaneDef, seed: u64) -> Vec<Fitte
             if c[1].hypot(c[2]) > max_grad {
                 continue;
             }
-            let k = score.iter().filter(|&&i| (ev(c, s[i].p) - s[i].z).abs() < d.inlier).count();
+            let k = score.iter().filter(|&&i| on(c, i)).count();
             if best.is_none_or(|b| k > b.0) {
                 best = Some((k, c));
                 // most of what is left lies on it: no draw will do better
@@ -310,15 +369,20 @@ fn planes(s: &[Smp], at: &[i32], g: &Grid, d: &PlaneDef, seed: u64) -> Vec<Fitte
         let Some((_, mut c)) = best else { break };
         let mut members = vec![];
         for _ in 0..2 {
-            let inl: Vec<usize> = idx.iter().copied().filter(|&i| (ev(c, s[i].p) - s[i].z).abs() < d.inlier).collect();
-            members = patch(&inl, s, at, g);
+            let inl: Vec<usize> = all.iter().copied().filter(|&i| on(c, i)).collect();
+            members = patch(&inl, s, at, g, d.link);
             match fit(&members.iter().map(|&i| pt(i)).collect::<Vec<_>>()) {
                 Some(f) if f[1].hypot(f[2]) <= max_grad => c = f,
                 _ => break,
             }
         }
         if members.len() < min_in {
-            break;
+            // a plane only in pieces: draw elsewhere
+            misses += 1;
+            for i in all.iter().copied().filter(|&i| on(c, i)) {
+                seedable[i] = false;
+            }
+            continue;
         }
         for &i in &members {
             left[i] = false;
@@ -383,26 +447,37 @@ fn meet3(a: Pl, b: Pl, c: Pl) -> Option<P> {
 
 fn classify(pl: &[Fitted], s: &[Smp], poly: &MultiPolygon, f: &FormDef) -> Told {
     let n = s.len();
+    // the share of the roof's planar samples the planes hold
+    let planar = s.iter().filter(|x| x.planar).count().max(1);
+    let held = pl.iter().map(|p| p.members.iter().filter(|&&m| s[m].planar).count()).sum::<usize>();
     let cover: f64 = pl.iter().map(|p| p.share(n)).sum();
-    if pl.is_empty() || cover < f.cover {
+    if pl.is_empty() || (held as f64) < f.cover * planar as f64 {
         return Told::No("the planes found hold too little of the roof");
     }
     let flat: Vec<usize> = (0..pl.len()).filter(|&i| pl[i].slope() < f.flat_slope).collect();
     let sloped: Vec<usize> = (0..pl.len()).filter(|&i| pl[i].slope() >= f.flat_slope).collect();
     let flat_share = flat.iter().map(|&i| pl[i].share(n)).sum::<f64>() / cover;
     if sloped.is_empty() {
-        let hs: Vec<f64> = flat.iter().map(|&i| pl[i].zq(s, 0.5)).collect();
-        let spread = hs.iter().cloned().fold(f64::MIN, f64::max) - hs.iter().cloned().fold(f64::MAX, f64::min);
-        return if spread > f.step { Told::Complex } else { Told::Flat };
+        // level planes only: a flat roof (membrane roofs fall a little to their drains; levels at
+        // different heights are flat roofs too, their parts are building parts)
+        return Told::Flat;
     }
-    let sd = sides(pl, &sloped, f.facing_tol);
+    let all_sides = sides(pl, &sloped, f.facing_tol);
+    // a small side with no side facing away from it is an addition on the roof (a porch, a
+    // dormer, a bay): left out of the form, which must still fit the heights without it
+    let held_n: f64 = pl.iter().map(|p| p.share(n)).sum();
+    let sd: Vec<(P, Vec<usize>)> = all_sides
+        .iter()
+        .filter(|(g, members)| {
+            members.iter().map(|&i| pl[i].share(n)).sum::<f64>() >= f.minor * held_n || all_sides.iter().any(|(h, _)| angle(*g, *h) >= f.opposite)
+        })
+        .cloned()
+        .collect();
     let opp = |a: usize, b: usize| angle(sd[a].0, sd[b].0) >= f.opposite;
     let side_share = |k: usize| sd[k].1.iter().map(|&i| pl[i].share(n)).sum::<f64>();
-    let pitches = |k: usize| sd[k].1.iter().map(|&i| pl[i].slope()).collect::<Vec<f64>>();
-    let one_pitch = |k: usize| {
-        let p = pitches(k);
-        p.iter().cloned().fold(f64::MIN, f64::max) - p.iter().cloned().fold(f64::MAX, f64::min) < f.pitch_split
-    };
+    // the pitches of a side: of its planes holding a real part of it (a sliver along a ridge or a
+    // small dormer facing the same way is not a second pitch)
+    let pitches = |k: usize| sd[k].1.iter().filter(|&&i| pl[i].share(n) >= f.minor * side_share(k)).map(|&i| pl[i].slope()).collect::<Vec<f64>>();
     // a side breaks when a steep lower slope meets a shallower upper one
     let breaks = |k: usize| {
         let p = pitches(k);
@@ -411,15 +486,26 @@ fn classify(pl: &[Fitted], s: &[Smp], poly: &MultiPolygon, f: &FormDef) -> Told 
     };
     let steep_side = |k: usize| pitches(k).iter().any(|&p| p >= f.steep);
     let main = |k: usize| sd[k].1[0];
+    // the planes a single-pitch form is made of: each side's largest (smaller ones on a side are
+    // porches, dormers, lower additions: the fit below says whether they matter)
+    let mains: Vec<usize> = (0..sd.len()).map(main).collect();
     let ext: Vec<P> = poly.0.iter().flat_map(|p| p.exterior().0.iter().copied()).collect();
     let span = |dir: P| {
         let t: Vec<f64> = ext.iter().map(|p| gx::dot(*p, dir)).collect();
         (t.iter().cloned().fold(f64::MAX, f64::min), t.iter().cloned().fold(f64::MIN, f64::max))
     };
     let all: Vec<usize> = (0..pl.len()).collect();
+    // planes that, the lowest of them at each point, are the roof: within `fit` at fit_quantile
+    // of the samples (the rest may be additions: porches, bays, dormers)
+    let fits = |used: &[usize]| {
+        let mut res: Vec<f64> = s.iter().map(|x| (used.iter().map(|&i| ev(pl[i].c, x.p)).fold(f64::INFINITY, f64::min) - x.z).abs()).collect();
+        quantile(&mut res, f.fit_quantile) <= f.fit
+    };
     let told = match sd.len() {
-        1 if flat_share <= f.flat_mix && one_pitch(0) => Told::Form("skillion", sd[0].0, sloped.clone()),
-        2 if opp(0, 1) && flat_share <= f.flat_mix && one_pitch(0) && one_pitch(1) => {
+        1 if flat_share <= f.flat_mix => Told::Form("skillion", sd[0].0, mains.clone()),
+        // a break on both sides, the broken planes together the roof
+        2 if opp(0, 1) && flat_share <= f.flat_mix && breaks(0) && breaks(1) && fits(&sloped) => Told::Form("gambrel", gx::perp(sd[0].0), sloped.clone()),
+        2 if opp(0, 1) && flat_share <= f.flat_mix => {
             // where the two sides meet across the footprint (along the first side's facing)
             let fa = sd[0].0;
             let (a, b) = (pl[main(0)].c, pl[main(1)].c);
@@ -427,16 +513,18 @@ fn classify(pl: &[Fitted], s: &[Smp], poly: &MultiPolygon, f: &FormDef) -> Told 
             let (ga, gb) = (a[1] * fa.x + a[2] * fa.y, b[1] * fa.x + b[2] * fa.y);
             let (t0, t1) = span(fa);
             let ridge = if (ga - gb).abs() > 1e-9 { Some(gx::dot(c, fa) + (ev(b, c) - ev(a, c)) / (ga - gb)) } else { None };
+            // the ridge off the middle both of the outline and of the roof's own samples (the
+            // short side holds the smaller share)
+            let held = side_share(1) / (side_share(0) + side_share(1));
             match ridge.map(|r| (r - t0) / (t1 - t0)) {
                 // the short side falls the way roof_dir's right points (defs/viewer.toml saltbox)
-                Some(sh) if (0.0..=1.0).contains(&sh) && sh.min(1.0 - sh) <= f.saltbox => {
+                Some(sh) if (0.0..=1.0).contains(&sh) && sh.min(1.0 - sh) <= f.saltbox && held.min(1.0 - held) <= f.saltbox && (sh < 0.5) == (held < 0.5) => {
                     let short = if sh > 0.5 { fa } else { sd[1].0 };
-                    Told::Form("saltbox", P { x: -short.y, y: short.x }, sloped.clone())
+                    Told::Form("saltbox", P { x: -short.y, y: short.x }, mains.clone())
                 }
-                _ => Told::Form("gabled", gx::perp(fa), sloped.clone()),
+                _ => Told::Form("gabled", gx::perp(fa), mains.clone()),
             }
         }
-        2 if opp(0, 1) && flat_share <= f.flat_mix && breaks(0) && breaks(1) => Told::Form("gambrel", gx::perp(sd[0].0), sloped.clone()),
         4 => {
             // the two pairs of opposite sides; the larger pair are the long sides
             let pair = (1..4).find(|&k| opp(0, k));
@@ -452,9 +540,9 @@ fn classify(pl: &[Fitted], s: &[Smp], poly: &MultiPolygon, f: &FormDef) -> Told 
             let ridge_dir = gx::perp(sd[a].0);
             let steep_n = [a, b, c, e].iter().filter(|&&x| steep_side(x)).count();
             let upper = flat_share > 0.0 || [a, b, c, e].iter().any(|&x| breaks(x));
-            if steep_n >= 3 && upper && [a, b, c, e].iter().all(|&x| one_pitch(x) || breaks(x)) {
+            if steep_n >= 3 && upper && fits(&all) {
                 Told::Form("mansard", ridge_dir, all.clone())
-            } else if flat_share <= f.flat_mix && [a, b, c, e].iter().all(|&x| one_pitch(x)) {
+            } else if flat_share <= f.flat_mix {
                 let (pa, pb) = (pl[main(a)].c, pl[main(b)].c);
                 let (long0, long1) = span(ridge_dir);
                 let apex = match (meet3(pa, pb, pl[main(c)].c), meet3(pa, pb, pl[main(e)].c)) {
@@ -466,11 +554,11 @@ fn classify(pl: &[Fitted], s: &[Smp], poly: &MultiPolygon, f: &FormDef) -> Told 
                 let (lo, hi) = (quantile(&mut side_z, 0.1), quantile(&mut side_z, 0.9));
                 let end_lo = [c, e].iter().flat_map(|&x| sd[x].1.iter().map(|&i| pl[i].zq(s, 0.1))).fold(f64::MAX, f64::min);
                 if apex {
-                    Told::Form("pyramidal", ridge_dir, sloped.clone())
+                    Told::Form("pyramidal", ridge_dir, mains.clone())
                 } else if hi > lo && (end_lo - lo) / (hi - lo) >= f.half_hip {
-                    Told::Form("half-hipped", ridge_dir, sloped.clone())
+                    Told::Form("half-hipped", ridge_dir, mains.clone())
                 } else {
-                    Told::Form("hipped", ridge_dir, sloped.clone())
+                    Told::Form("hipped", ridge_dir, mains.clone())
                 }
             } else {
                 Told::Complex
@@ -478,10 +566,9 @@ fn classify(pl: &[Fitted], s: &[Smp], poly: &MultiPolygon, f: &FormDef) -> Told 
         }
         _ => Told::Complex,
     };
-    // a form stands only where its planes, the lowest of them at each point, are the roof
+    // a form stands only where its planes are the roof
     if let Told::Form(_, _, ref used) = told {
-        let mut res: Vec<f64> = s.iter().map(|x| (used.iter().map(|&i| ev(pl[i].c, x.p)).fold(f64::INFINITY, f64::min) - x.z).abs()).collect();
-        if quantile(&mut res, f.fit_quantile) > f.fit {
+        if !fits(used) {
             return Told::Complex;
         }
     }
@@ -713,8 +800,8 @@ pub fn run(w: &mut World) -> Result<()> {
         w.ledger.gap("roof shapes from lidar", format!("no {} raster here", d.raster));
         return Ok(());
     };
-    let (Some(hb), Some(vb)) = (r.band(&d.height_band), r.band(&d.veg_band)) else {
-        w.ledger.gap("roof shapes from lidar", format!("{} has no {} and {} bands", d.raster, d.height_band, d.veg_band));
+    let (Some(hb), Some(vb), Some(db)) = (r.band(&d.height_band), r.band(&d.veg_band), r.band(&d.density_band)) else {
+        w.ledger.gap("roof shapes from lidar", format!("{} has no {}, {} and {} bands", d.raster, d.height_band, d.veg_band, d.density_band));
         return Ok(());
     };
     let roof_at = |p: P| match (r.at(hb, p), r.at(vb, p)) {
@@ -740,22 +827,22 @@ pub fn run(w: &mut World) -> Result<()> {
             if !cover[c] || !inner.contains(&geo::Point(p)) {
                 continue;
             }
+            // only cells a return fell in (the others copy a neighbour: steps on a slope)
+            if r.at(db, p).is_none_or(|n| n <= 0.0) {
+                continue;
+            }
             if let Some(z) = roof_at(p).filter(|z| *z >= d.min_height) {
                 at[c] = s.len() as i32;
-                s.push(Smp { p, z, cell: c });
+                s.push(Smp { p, z, cell: c, planar: false, grad: P { x: 0.0, y: 0.0 } });
             }
         }
         if s.len() < d.min_samples {
             continue;
         }
+        mark_planar(&mut s, &at, &g, &d.plane);
         let seed = ((ctr.x * 100.0).round() as i64 as u64).wrapping_mul(0x9E3779B97F4A7C15) ^ ((ctr.y * 100.0).round() as i64 as u64);
         let pl = planes(&s, &at, &g, &d.plane, seed);
         let told = classify(&pl, &s, &b.poly, &d.form);
-        if std::env::var("ROOF_DEBUG").is_ok() {
-            let t = match &told { Told::Form(n, _, _) => n.to_string(), Told::Flat => "flat".into(), Told::Complex => "complex".into(), Told::No(_) => "no".into() };
-            let pls: Vec<String> = pl.iter().map(|f| { let mut r: Vec<f64> = f.members.iter().map(|&m| (ev(f.c, s[m].p) - s[m].z).abs()).collect(); format!("{}:{:.0}deg@{:.0} rms{:.2}", f.members.len(), f.slope(), f.facing().x.atan2(f.facing().y).to_degrees(), quantile(&mut r, 0.5)) }).collect();
-            eprintln!("ROOF {:.1},{:.1} n={} {} [{}]", ctr.x, ctr.y, s.len(), t, pls.join(" "));
-        }
         let walls = along_walls(&b.poly, d.sample);
         // the measured top (building_height), else the highest sample
         let top = b.claim.f("height").unwrap_or_else(|| s.iter().map(|x| x.z).fold(f64::MIN, f64::max));
@@ -810,18 +897,27 @@ pub fn run(w: &mut World) -> Result<()> {
                     *counts.entry("not told (no faces drawn from the planes)".into()).or_default() += 1;
                     continue;
                 }
-                // the eave: the faces' height along the walls
-                let mut ez: Vec<f64> = walls
-                    .iter()
-                    .filter_map(|(p, o)| {
-                        let q = gx::sub(*p, gx::mul(*o, d.sample / 2.0));
-                        fs.iter().find(|(m, _)| m.contains(&geo::Point(q))).map(|(_, l)| ev(cs[*l], q))
-                    })
-                    .collect();
-                if ez.is_empty() {
+                // each face's eave is its height along the walls it reaches; the roof's is the
+                // middle of those by face area (a porch roof or a bay is low, the main eave holds
+                // most of the roof)
+                let mut by_face: Vec<Vec<f64>> = vec![vec![]; fs.len()];
+                for (p, o) in &walls {
+                    let q = gx::sub(*p, gx::mul(*o, d.sample / 2.0));
+                    if let Some(k) = fs.iter().position(|(m, _)| m.contains(&geo::Point(q))) {
+                        by_face[k].push(ev(cs[fs[k].1], q));
+                    }
+                }
+                let mut fe: Vec<(f64, f64)> = by_face.iter_mut().zip(&fs).filter(|(v, _)| !v.is_empty()).map(|(v, (m, _))| (quantile(v, d.form.eave_quantile), m.unsigned_area())).collect();
+                if fe.is_empty() {
                     continue;
                 }
-                let eave = quantile(&mut ez, d.form.eave_quantile);
+                fe.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let half = fe.iter().map(|x| x.1).sum::<f64>() / 2.0;
+                let mut acc = 0.0;
+                let eave = fe.iter().find(|x| {
+                    acc += x.1;
+                    acc >= half
+                }).map_or(fe[fe.len() - 1].0, |x| x.0);
                 let base = b.b.base;
                 b.b.roof_faces = fs
                     .into_iter()
@@ -852,7 +948,7 @@ mod tests {
 
     /// samples of a synthetic roof over a footprint of wd x ht m (x along the long side), one
     /// cell in from the walls
-    fn roof(wd: f64, ht: f64, z: impl Fn(f64, f64) -> f64) -> (Vec<Smp>, Vec<i32>, Grid, MultiPolygon) {
+    pub(super) fn roof(wd: f64, ht: f64, z: impl Fn(f64, f64) -> f64) -> (Vec<Smp>, Vec<i32>, Grid, MultiPolygon) {
         let poly = MultiPolygon(vec![gx::rect_poly(0.0, 0.0, wd, ht)]);
         let g = Grid::of(&poly, P { x: 1.0, y: 0.0 }, 0.5).unwrap();
         let mut at = vec![-1i32; g.w * g.h];
@@ -861,9 +957,12 @@ mod tests {
             let p = g.centre(c);
             if p.x > 0.5 && p.x < wd - 0.5 && p.y > 0.5 && p.y < ht - 0.5 {
                 at[c] = s.len() as i32;
-                s.push(Smp { p, z: z(p.x, p.y), cell: c });
+                s.push(Smp { p, z: z(p.x, p.y), cell: c, planar: false, grad: P { x: 0.0, y: 0.0 } });
             }
         }
+        let t: toml::Value = toml::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../defs/concepts/roof_lidar.toml")).unwrap()).unwrap();
+        let pd: PlaneDef = t["plane"].clone().try_into().unwrap();
+        mark_planar(&mut s, &at, &g, &pd);
         (s, at, g, poly)
     }
 
@@ -901,10 +1000,12 @@ mod tests {
         assert_eq!(told(|_, y| 3.0 + if y < 2.5 { 1.0 * y } else { 2.5 - 0.33 * (y - 2.5) }), "saltbox");
         // two pitches a side: steep (60 deg) for the outer 2 m, shallow (20 deg) above
         assert_eq!(told(|_, y| 3.0 + (1.73 * side(y)).min(1.73 * 2.0 + 0.36 * (side(y) - 2.0))), "gambrel");
-        // steep (70 deg) on every side for 1.5 m, a nearly level top
+        // steep (60 deg) on every side for 2.5 m, a nearly level top: the steep band must hold
+        // several cells across (a narrower one reads as level rows, see TASKS)
+        assert_eq!(told(|x, y| { let q = side(y).min(end(x)); 3.0 + (1.73 * q).min(1.73 * 2.5 + 0.05 * (q - 2.5)) }), "mansard");
         // a cross gable (a second gable across the first at one end): no single form
         assert_eq!(told(|x, y| 3.0 + k * side(y).max(5.0 - (x - 11.0).abs())), "complex");
-        // two flat roofs 3 m apart
-        assert_eq!(told(|x, _| if x < 8.0 { 6.0 } else { 9.0 }), "complex");
+        // two flat roofs 3 m apart: flat (their levels are building parts)
+        assert_eq!(told(|x, _| if x < 8.0 { 6.0 } else { 9.0 }), "flat");
     }
 }

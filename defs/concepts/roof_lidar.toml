@@ -5,6 +5,10 @@ height_band = "height"
 veg_band = "multi"
 # as building_height.toml: a cell with this share of multi-return pulses is a crown
 veg_min = 0.3
+# returns per cell (tools/ept_raster.py): a cell no return fell in takes its nearest cell's
+# heights there; on a slope those copies are steps, so planes are fitted to cells with returns only
+# (a third to a half of the cells in these clouds of 4-12 returns per m² at 0.5 m)
+density_band = "density"
 # as building_height.toml: lower samples are ground (yards, courtyards, footprint-to-lidar offsets)
 min_height = 2.0
 # samples this far (m) inside the walls: one raster cell, so a cell straddling a wall (half roof,
@@ -17,17 +21,20 @@ min_samples = 30
 
 [plane]
 # a sample lies on a plane within this (m): the lidar's vertical accuracy (USGS 3DEP QL2 10 cm
-# RMSEz, IGN LiDAR HD under 10 cm) plus the spread of the highest return within a 0.5 m cell
+# RMSEz, IGN LiDAR HD under 10 cm) plus the spread of the highest return within a 0.5 m cell; on a
+# slope, plus the slope times half a cell (the cell's highest return lies anywhere in it, its
+# sample is read at the middle)
 inlier = 0.15
 # draws of three samples per plane (the earlier version's lidar/roofs.rs: 250); a draw is scored
 # on at most score_max samples taken evenly (its 4000), the plane then refitted to all
 tries = 250
 score_max = 3000
-# a roof of more planes than this is not split further (the earlier version: 6; two more for
-# dormers and small wings)
-max_planes = 8
+# a roof of more planes than this is not split further (the earlier version: 6; four more for
+# dormers and small wings); as many draws may find a plane only in pieces too small to keep
+max_planes = 10
 # a plane holds at least this share of the samples and this many (3 m² at 0.5 m cells: a dormer's
-# cheek); the earlier version: 8 % and 25 points
+# cheek); the earlier version: 8 % and 25 points, which loses the small end planes of a half-hipped
+# roof (on a 16 x 10 m house hipped over the top third of its rise, each end holds 3-4 %)
 min_share = 0.03
 min_count = 12
 # planes steeper than this (degrees) are walls and the edges of roofs over lower ones, not roofs
@@ -37,6 +44,18 @@ max_slope = 72.0
 # within merge_drop m of each other are one (the earlier version's V13 merge: 0.14 and 0.25 m)
 merge_tilt = 0.12
 merge_drop = 0.2
+# a sample whose own neighbourhood is planar joins a plane only if it slopes as the plane does
+# (over its 3 x 3 cells), within this (rise over run, as vectors: 17 degrees on a level roof;
+# a 30 degree roof differs from level by 0.58, so a level plane cannot run along its contour
+# lines); the earlier version's region growing had such a tilt guard (roof_faces.rs)
+tilt = 0.3
+# samples within this many cells of each other are one patch (one empty cell between them: the gap
+# between scan lines)
+link = 2
+# a sample's neighbourhood is planar when at least planar_min of its 3 x 3 cells hold returns
+# with one plane through them within `inlier` (a plane needs three, one more to test it); that
+# plane's slope is the sample's slope
+planar_min = 4
 
 [form]
 # a plane flatter than this (degrees) is level (the earlier version's 6; membrane roofs fall
@@ -46,20 +65,24 @@ flat_slope = 6.0
 # `opposite` apart face away from each other (the earlier version: 35 and 145)
 facing_tol = 35.0
 opposite = 145.0
-# no form is stated unless the planes hold this share of the samples (the rest: chimneys,
-# dormers too small to be planes, crowns the veg band missed); the earlier version's envelope
-# needs 0.8 of the samples on its major planes
-cover = 0.7
+# nothing is stated unless the planes hold this share of the roof's planar samples (the rest:
+# dormers and bays too small to be planes, patches the veg band missed); measured over the five
+# test places, the roofs the planes cannot explain hold 50-70 %, the rest of the samples scattered
+# along the planes' edges; whether a form fits is then the envelope test below (`fit`)
+cover = 0.5
 # a form stands when its planes, the lowest of them at each point, are within `fit` m of the
-# measured heights at fit_quantile of the samples (the earlier version's envelope: 0.35 m at 90 %)
+# measured heights at fit_quantile of the samples (the earlier version's envelope: 0.35 m at 90 %;
+# here 80 %, see `minor`)
 fit = 0.35
-fit_quantile = 0.9
+fit_quantile = 0.8
+# a side holding less than this share of the planes' samples, with no side facing away from it,
+# is an addition (porch roof, dormer, bay: a 3 x 4 m porch on a 10 x 12 m house is a tenth) and
+# is left out of the form; the fit above (80 %: the rest may be such additions) decides whether
+# the form still holds without it
+minor = 0.15
 # with sloped planes, level ones may hold at most this share (the earlier version: 0.25); more is
 # a mix (a terrace beside a pitched roof): complex, unless the level part tops a mansard
 flat_mix = 0.25
-# level planes this far (m) apart in height are separate roofs (a storey is about 3 m; a parapet
-# or step under 1 m is one roof)
-step = 1.0
 # two pitches on one side are a break (gambrel, mansard) when the lower is at least this steep,
 # the upper flatter, and they differ by pitch_split degrees (the earlier version: across 45,
 # at least 15 apart)
@@ -73,10 +96,11 @@ apex_share = 0.08
 # half-hip (jerkinhead clips the gable's top third to half; a hip whose ends are pulled in by the
 # inset starts within a tenth)
 half_hip = 0.3
-# a gable whose ridge stands within this share of the width from one wall is a saltbox (0.5 is
-# the middle; 0.4 is a metre off on a 10 m house, twice the cell and beyond the footprint-to-lidar
-# offsets of a few decimetres)
-saltbox = 0.4
+# a gable whose ridge stands within this share of the width from one wall (both of the outline
+# and of the roof's samples) is a saltbox: 0.5 is the middle; 0.3 is 2 m off on a 10 m house,
+# beyond the footprint-to-lidar offsets of up to 2 m seen in Columbus (the outlines are not
+# registered to the lidar: a 0.4 share named offset gables saltboxes)
+saltbox = 0.3
 # the eave is this quantile of the roof's height along the walls (most of a wall's length is at
 # the eave on every form; the ends of a gable and the high side of a skillion are not)
 eave_quantile = 0.1

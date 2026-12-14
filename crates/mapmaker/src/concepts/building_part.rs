@@ -135,7 +135,7 @@ pub fn run(w: &mut World) -> Result<()> {
                 l * rd.level_height
             } else {
                 inferred.push("roof_height".into());
-                half_short * rd.pitch.to_radians().tan()
+                roof::wing_half_width(a, half_short, rd.width_step, rd.width_cells) * rd.pitch.to_radians().tan()
             };
             let valid = |x: &f64| *x >= bd.height_valid[0] && *x <= bd.height_valid[1];
             let lidar_top = lidar.as_ref().and_then(|(r, hb, vb)| building_height::top_in(r, *hb, *vb, &exposed, &hd));
