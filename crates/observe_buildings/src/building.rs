@@ -26,6 +26,35 @@ pub struct Rule {
     #[serde(default)]
     holds: Option<String>,
     class: String,
+    /// the kind an untyped footprint this rule classes is taken to be (marked inferred)
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+/// what a stated type says by its own definition (a bungalow has one storey, a greenhouse glass walls)
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TypeFact {
+    when: String,
+    #[serde(default)]
+    levels: Option<f64>,
+    #[serde(default)]
+    wall_material: Option<String>,
+}
+
+/// untyped footprints classed by their typed neighbours
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Neighbours {
+    /// the nearest typed buildings voting, within this distance (m, centre to centre)
+    k: usize,
+    radius: f64,
+    /// a class wins with at least this share of the votes
+    share: f64,
+    /// and only for a footprint no bigger than this quantile of the place's typed footprints of
+    /// that class, measured from at least `min_samples` of them
+    area_q: f64,
+    min_samples: usize,
 }
 
 #[derive(Deserialize, Clone)]
@@ -51,6 +80,12 @@ pub struct Def {
     pub shop_kinds: String,
     /// a stated start date's year: its first four-digit number, when inside this range
     pub year_valid: [i32; 2],
+    /// claims matching any of these are not standing buildings (a building on a bridge, under the ground)
+    not_building: Vec<BTreeMap<String, String>>,
+    /// stated types that are a roof on posts with no walls (Building.open)
+    open_types: String,
+    type_fact: Vec<TypeFact>,
+    neighbours: Neighbours,
 }
 
 /// the year in a start date ("1905", "1900-01-01Z", "~1890", "1890..1900": the first four-digit
@@ -83,7 +118,8 @@ pub fn apply_class(b: &mut Bld, d: &Def, class: &str, why: &str) {
     let c = &b.claim;
     b.b.class = class.to_string();
     b.b.inferred.retain(|x| x != "levels" && x != "height" && x != "wall_material");
-    let levels = c.f("levels").filter(|x| *x >= d.levels_valid[0] && *x <= d.levels_valid[1]);
+    let fact = d.type_fact.iter().find(|f| matches(c.s("type"), &f.when));
+    let levels = c.f("levels").filter(|x| *x >= d.levels_valid[0] && *x <= d.levels_valid[1]).or(fact.and_then(|f| f.levels));
     let lv = levels.unwrap_or_else(|| {
         b.b.inferred.push("levels".into());
         k.levels
@@ -103,8 +139,8 @@ pub fn apply_class(b: &mut Bld, d: &Def, class: &str, why: &str) {
     };
     b.b.eave = eave;
     b.b.ridge = eave;
-    b.b.wall_material = match c.s("wall_material") {
-        Some(m) => m.to_lowercase(),
+    b.b.wall_material = match c.s("wall_material").map(str::to_lowercase).or(fact.and_then(|f| f.wall_material.clone())) {
+        Some(m) => m,
         None => {
             b.b.inferred.push("wall_material".into());
             k.wall_material.clone()
@@ -155,22 +191,18 @@ pub fn reclass(b: &mut Bld, d: &Def, rd: &super::roof::Def, learnt: &std::collec
 pub fn make(w: &World, d: &Def, c: Claim) -> Option<Bld> {
     let a = gx::clean(c.area()?.clone());
     let area = a.unsigned_area();
-    if area < d.min_area {
+    if area < d.min_area || not_standing(d, &c) {
         return None;
     }
     let zone = zone_of(w, &a);
     let inside = |kinds: &str| w.facts.kinds().filter(|(k, _)| matches(Some(k), kinds)).flat_map(|(_, v)| v.iter()).filter(|c| c.point().is_some_and(|p| a.contains(&geo::Point(p)))).collect::<Vec<_>>();
-    let class = d
-        .rule
-        .iter()
-        .find(|r| {
-            r.when.iter().all(|(k, p)| matches(c.s(k), p))
-                && r.zone.as_ref().is_none_or(|z| matches(zone.as_deref(), z))
-                && r.area.is_none_or(|[lo, hi]| area >= lo && area < hi)
-                && r.holds.as_ref().is_none_or(|k| !inside(k).is_empty())
-        })
-        .map(|r| r.class.clone())
-        .unwrap_or_else(|| "other".into());
+    let rule = d.rule.iter().find(|r| {
+        r.when.iter().all(|(k, p)| matches(c.s(k), p))
+            && r.zone.as_ref().is_none_or(|z| matches(zone.as_deref(), z))
+            && r.area.is_none_or(|[lo, hi]| area >= lo && area < hi)
+            && r.holds.as_ref().is_none_or(|k| !inside(k).is_empty())
+    });
+    let class = rule.map(|r| r.class.clone()).unwrap_or_else(|| "other".into());
     let shops = inside(&d.shop_kinds);
     let mut business: Vec<Business> = shops.iter().filter_map(|s| Some(Business { name: s.s("name")?.to_string(), category: s.s("type").unwrap_or("").to_string(), source: s.source.clone(), ..Default::default() })).collect();
     business.sort_by(|a, b| (&a.name, &a.category).cmp(&(&b.name, &b.category)));
@@ -182,7 +214,72 @@ pub fn make(w: &World, d: &Def, c: Claim) -> Option<Bld> {
     };
     apply_class(&mut b, d, &class, "");
     record(&mut b.b, &b.claim, d);
+    b.b.open = matches(b.claim.s("type"), &d.open_types);
+    if let Some(k) = rule.and_then(|r| r.kind.as_ref()).filter(|_| untyped(&b.claim)) {
+        b.b.kind = k.clone();
+        b.b.inferred.push("kind".into());
+    }
     Some(b)
+}
+
+/// a claim no source gives a type (or only "yes")
+pub fn untyped(c: &Claim) -> bool {
+    c.s("type").is_none_or(|t| t.eq_ignore_ascii_case("yes"))
+}
+
+/// a building on a bridge or under the ground: mapped, but not standing here on the ground
+fn not_standing(d: &Def, c: &Claim) -> bool {
+    d.not_building.iter().any(|m| m.iter().all(|(k, p)| matches(c.s(k), p)))
+}
+
+/// untyped footprints classed by the land use or size rule take the class most of their typed
+/// neighbours have, when the footprint is no bigger than that class's typed footprints here
+fn by_neighbours(bld: &mut [Bld], d: &Def, bd_rules_zone: &dyn Fn(&Bld) -> bool, ledger: &mut map::ledger::Ledger) {
+    let n = &d.neighbours;
+    let typed: Vec<(gx::P, String, f64)> = bld
+        .iter()
+        .filter(|b| !untyped(&b.claim))
+        .filter_map(|b| Some((geo::Centroid::centroid(&b.poly)?.0, b.b.class.clone(), b.poly.unsigned_area())))
+        .collect();
+    let mut cap: BTreeMap<String, f64> = BTreeMap::new();
+    let mut by: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    for (_, c, a) in &typed {
+        by.entry(c.clone()).or_default().push(*a);
+    }
+    for (c, mut v) in by.into_iter().filter(|(_, v)| v.len() >= n.min_samples) {
+        v.sort_by(|a, b| a.total_cmp(b));
+        let q = v[((v.len() - 1) as f64 * n.area_q).round() as usize];
+        ledger.param(&format!("building.neighbours.{c}.max_area"), serde_json::json!(q), true, v.len());
+        cap.insert(c, q);
+    }
+    let mut changed = 0;
+    let mut out: Vec<(usize, String)> = vec![];
+    for (i, b) in bld.iter().enumerate() {
+        if !untyped(&b.claim) || bd_rules_zone(b) {
+            continue;
+        }
+        let Some(c) = geo::Centroid::centroid(&b.poly).map(|p| p.0) else { continue };
+        let mut near: Vec<(f64, &str)> = typed.iter().map(|(p, cl, _)| (gx::dist(*p, c), cl.as_str())).filter(|(dd, _)| *dd <= n.radius).collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.truncate(n.k);
+        if near.len() < n.k {
+            continue;
+        }
+        let mut votes: BTreeMap<&str, usize> = BTreeMap::new();
+        for (_, cl) in &near {
+            *votes.entry(cl).or_default() += 1;
+        }
+        let Some((win, v)) = votes.into_iter().max_by_key(|(_, v)| *v) else { continue };
+        if (v as f64) < n.share * near.len() as f64 || win == b.b.class || cap.get(win).is_none_or(|q| b.poly.unsigned_area() > *q) {
+            continue;
+        }
+        out.push((i, win.to_string()));
+    }
+    for (i, class) in out {
+        apply_class(&mut bld[i], d, &class, "typed neighbours");
+        changed += 1;
+    }
+    ledger.infer("untyped buildings classed by their typed neighbours", changed);
 }
 
 pub fn run(w: &mut World) -> Result<()> {
@@ -217,11 +314,23 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     w.ledger.infer("building outlines trimmed where a better source's footprint overlaps them", trimmed);
     let mut out = vec![];
+    let (mut below, mut zoned) = (0, std::collections::BTreeSet::new());
     for c in claims {
+        if not_standing(&d, &c) {
+            below += 1;
+            continue;
+        }
+        let z = c.area().map(|a| zone_of(w, &gx::clean(a.clone())).is_some()).unwrap_or(false);
         if let Some(b) = make(w, &d, c) {
+            if z {
+                zoned.insert(b.claim.key());
+            }
             out.push(b);
         }
     }
+    w.ledger.observe("buildings mapped on a bridge or under the ground (not standing buildings, left out)", below);
+    by_neighbours(&mut out, &d, &|b: &Bld| zoned.contains(&b.claim.key()), &mut w.ledger);
+    w.ledger.observe("open structures (a roof on posts, no walls)", out.iter().filter(|b| b.b.open).count());
     w.ledger.infer("building storeys", out.iter().filter(|b| b.b.inferred.iter().any(|x| x == "levels")).count());
     w.ledger.observe("building wall colours stated", out.iter().filter(|b| !b.b.wall_colour.is_empty()).count());
     let unknown = out.iter().filter(|b| b.b.wall_material == "unknown").count();

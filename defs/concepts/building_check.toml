@@ -12,3 +12,25 @@ band = "height"
 min = 2.0
 share = 0.5
 sample = 1.0
+
+# Relief displacement: in an orthophoto that is not a true orthophoto (most national mosaics and
+# NAIP are rectified to the terrain, not to the buildings) a roof lies shifted from its footprint by
+# height x tan(view angle off nadir). The largest view angle a mosaic keeps is about half the
+# camera's cross-track field of view less the side overlap trimmed off: large-format frame cameras
+# (UltraCam Eagle, DMC III) see about 25-28 degrees either side of nadir, and mosaics flown with
+# 30 % side overlap keep about two thirds of that. The footprint is judged at shifts up to that lean,
+# every `step` (two cover cells).
+[lean]
+max_off_nadir = 18.0
+step = 0.5
+
+# Footprints traced by a model from imagery ("ghosts" on alleys and roads: TASKS P24). A mapped road
+# sampled every `step` m (the earlier version's 3e-5 degree step, ~3 m: overture.rs:366-534) running
+# through a footprint at `min_points` samples or more (its 4: about 10 m of road inside the
+# footprint, more than a model's outline error) leaves it out. Roads in a tunnel pass beneath.
+[ghost]
+sources = "ms_buildings"
+road_kind = "road"
+step = 3.0
+min_points = 4
+under = ["tunnel"]
