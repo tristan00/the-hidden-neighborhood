@@ -89,6 +89,21 @@ fn body_def() -> &'static BodyDef {
 
 pub const PERSON: &str = "person";
 
+/// the species table's kind for a game species name: the same key ("raccoon"), else the one key
+/// that ends in it ("opossum": "virginia_opossum", "fox": "red_fox"); None when the table has none
+pub fn kind_for(name: &str) -> Option<String> {
+    let t = table();
+    if t.kind.contains_key(name) {
+        return Some(name.to_string());
+    }
+    let tail = format!("_{name}");
+    let mut found = t.kind.keys().filter(|k| k.ends_with(&tail));
+    match (found.next(), found.next()) {
+        (Some(k), None) => Some(k.clone()),
+        _ => None,
+    }
+}
+
 /// the middle of the body condition scale (defs/sim/body.toml condition_scale)
 pub fn ideal_condition() -> f64 {
     let [lo, hi] = body_def().condition_scale;

@@ -260,9 +260,16 @@ impl Sim {
                     choose::go_inside(self, i, home.building);
                 }
             }
+            let mut missing = std::collections::BTreeSet::new();
             for d in 0..self.layer.dens.len() {
                 let den = self.layer.dens[d].clone();
-                let i = self.add(&den.species, "", 0.0, den.p, format!("{}-{d}", den.species))?;
+                let Some(kind) = crate::mind::traits::kind_for(&den.species) else {
+                    if missing.insert(den.species.clone()) {
+                        eprintln!("{}: no kind in defs/sim/species.toml; its dens stay empty", den.species);
+                    }
+                    continue;
+                };
+                let i = self.add(&kind, "", 0.0, den.p, format!("{}-{d}", den.species))?;
                 self.agents[i].den = Some(d);
                 self.agents[i].kingdom = self.layer.kingdoms.iter().position(|k| k.rings.first().is_some_and(|r| geom::inside(den.p, r)));
                 self.agents[i].body.z = self.solids.ground(den.p) + den.z;
