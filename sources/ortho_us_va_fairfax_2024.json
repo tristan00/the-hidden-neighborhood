@@ -1,0 +1,50 @@
+{
+ "id": "ortho_us_va_fairfax_2024",
+ "name": "Fairfax County 3 inch 2024",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'Fairfax County 3 inch 2024', box [38.6, -77.54, 39.06, -77.04]); service https://www.fairfaxcounty.gov/gisimagery/rest/services/AerialPhotography/2024AerialPhotography3inch/ImageServer read 2026-12-13.",
+  "Service description: AerialPhotography/2024AerialPhotography3inch",
+  "Asked at 0.15 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
+  "flown: the year 2024 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   38.6,
+   -77.54,
+   39.06,
+   -77.04
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  38.83,
+  -77.29
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://www.fairfaxcounty.gov/gisimagery/rest/services/AerialPhotography/2024AerialPhotography3inch/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2024",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

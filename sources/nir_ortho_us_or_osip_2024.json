@@ -1,0 +1,49 @@
+{
+ "id": "nir_ortho_us_or_osip_2024",
+ "name": "Oregon OSIP 2024 colour infrared",
+ "license": "none stated by the publisher; service copyright: Oregon Statewide Imagery Program (OSIP) - Oregon Imagery Framework Implementation Team",
+ "notes": [
+  "ArcGIS ImageServer https://imagery.oregonexplorer.info/arcgis/rest/services/OSIP_2024/OSIP_2024_WM/ImageServer (read 2026-12-13): four bands red, green, blue, near infrared; bandIds 3,0,1 give near infrared, red, green.",
+  "One-foot four-band orthophotos (service description).",
+  "Colour infrared: near infrared shown as red, red as green, green as blue (the false-colour convention of CIR orthophotos), so the image's three channels are named nir, red, green. Provides \"nir_ortho\", read with the orthophoto (defs/registration.toml registers it onto \"ortho\" by its red band) for a vegetation index at the orthophoto's pixel size; asked at the pixel size of the same publisher's colour manifest."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "nir_ortho",
+ "coverage": [
+  [
+   41.99,
+   -124.6,
+   46.3,
+   -116.46
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  45.5152,
+  -122.6784
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://imagery.oregonexplorer.info/arcgis/rest/services/OSIP_2024/OSIP_2024_WM/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "nir",
+   "red",
+   "green"
+  ],
+  "band_ids": "3,0,1",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.3,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2024",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

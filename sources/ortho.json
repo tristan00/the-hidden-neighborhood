@@ -53,6 +53,14 @@
    1990,
    2100
   ],
+  "date_fields": [
+   "AcquisitionDate",
+   "acquisition_date",
+   "AcqDate",
+   "ACQ_DATE",
+   "Date_",
+   "FlightDate"
+  ],
   "not_hosts": [
    "utility.arcgis.com",
    "services.arcgisonline.com",
@@ -64,6 +72,7 @@
  },
  "radius_m": 260.0,
  "notes": [
-  "max_tiles 1100 (2026-12-13): the zoom is the first whose pixels reach target_m (0.15 m), which is zoom 20 from about 48 to 60 degrees of latitude (zoom 19 pixels are 0.2986 m x cos(lat)); a 620 m square (half 250 m plus margin 60 m) there takes up to (620 / (256 x 0.0746))^2 = 1056 tiles at 60 N (Dublin, 53.35 N, needed 552, over the former 500)."
+  "max_tiles 1100 (2026-12-13): the zoom is the first whose pixels reach target_m (0.15 m), which is zoom 20 from about 48 to 60 degrees of latitude (zoom 19 pixels are 0.2986 m x cos(lat)); a 620 m square (half 250 m plus margin 60 m) there takes up to (620 / (256 x 0.0746))^2 = 1056 tiles at 60 N (Dublin, 53.35 N, needed 552, over the former 500).",
+  "date_fields: the date field names image service raster catalogues use for when a raster was flown (ArcGIS mosaic datasets' AcquisitionDate, the USGS NAIP catalogue's acquisition_date, and the variants met in the catalogue's services, 2026-12-13); a service whose catalogue has one dates its flight by it, else the year in its name stands for it (the note says which)."
  ]
 }

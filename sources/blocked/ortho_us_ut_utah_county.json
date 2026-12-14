@@ -1,0 +1,45 @@
+{
+ "id": "ortho_us_ut_utah_county",
+ "name": "NewestImagery_WGS84",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'NewestImagery_WGS84', box [39.74753, -112.31613, 40.62721, -110.80996]); service https://gisaerials.utahcounty.gov/arcgis/rest/services/NewestImagery/NewestImagery_WGS84/ImageServer read 2026-12-13.",
+  "Service description: A derived mosaic dataset using 3-inch and 6-inch aerial photography and NAIP imagery.",
+  "Asked at 0.2 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m)."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   39.74753,
+   -112.31613,
+   40.62721,
+   -110.80996
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.18737,
+  -111.56304
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://gisaerials.utahcounty.gov/arcgis/rest/services/NewestImagery/NewestImagery_WGS84/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.2,
+  "max_px": 4000,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

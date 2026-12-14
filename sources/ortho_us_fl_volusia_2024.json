@@ -1,0 +1,50 @@
+{
+ "id": "ortho_us_fl_volusia_2024",
+ "name": "2024_Aerial",
+ "license": "none stated by the publisher; service copyright: Volusia County Property Appraiser",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/photos.json: '2024_Aerial', box [28.6, -81.7, 29.4, -80.7]); service https://maps5.vcgov.org/arcgis/rest/services/Aerials/2024_Aerial/ImageServer read 2026-12-13.",
+  "Service description: Volusia County, FL 3-inch Imagery for 2024 flown in Jan 2024 and processed by Eagleview.",
+  "Asked at 0.15 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
+  "flown: the year 2024 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   28.6,
+   -81.7,
+   29.4,
+   -80.7
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  29.0,
+  -81.2
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://maps5.vcgov.org/arcgis/rest/services/Aerials/2024_Aerial/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2024",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

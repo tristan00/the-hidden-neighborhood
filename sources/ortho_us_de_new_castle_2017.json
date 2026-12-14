@@ -1,0 +1,50 @@
+{
+ "id": "ortho_us_de_new_castle_2017",
+ "name": "Imagery_2017",
+ "license": "none stated by the publisher; service copyright: NCCDE GIS",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'Imagery_2017', box [39.25853, -75.82247, 39.85358, -75.4062]); service https://gis.nccde.org/agsserver/rest/services/Imagery/Imagery_2017/ImageServer read 2026-12-13.",
+  "Service description: Imagery 2017",
+  "Asked at 0.2 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
+  "flown: the year 2017 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   39.25853,
+   -75.82247,
+   39.85358,
+   -75.4062
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  39.55606,
+  -75.61433
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://gis.nccde.org/agsserver/rest/services/Imagery/Imagery_2017/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.2,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2017",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

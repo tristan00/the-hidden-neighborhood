@@ -1,0 +1,47 @@
+{
+ "id": "ortho_us_sc_2023",
+ "name": "South Carolina 6 inch 2023",
+ "license": "none stated by the publisher; service copyright: Imagery collected in 2023 by Kucera International. Imagery is managed by South Carolina Revenue & Fiscal Affairs Office, GIS Department.",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'South Carolina 6 inch 2023', box [32.03, -83.36, 35.22, -78.5]); service https://tiles.arcgis.com/tiles/RvqSyw3diI7dTKo5/arcgis/rest/services/SC_2023_RGB/MapServer read 2026-12-13.",
+  "Service description: Prior to 2020, South Carolina State Government, along with a majority of our Local Governments saw a need for high quality aerial imagery.&nbsp; State law requires that counties must map using orthophotography every 10 years for assessment purposes.&nbsp; This created a unique dataset which had a mu",
+  "A Web Mercator tile cache: zoom 20 (0.124 m/px at the sample), the deepest the service draws (maxScale 564.248588) and no finer than 0.15 m.",
+  "flown: the year 2023 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   32.03,
+   -83.36,
+   35.22,
+   -78.5
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  33.625,
+  -80.94029
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://tiles.arcgis.com/tiles/RvqSyw3diI7dTKo5/arcgis/rest/services/SC_2023_RGB/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 20,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 1100,
+  "flown": {
+   "stated": "2023",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

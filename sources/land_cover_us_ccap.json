@@ -1,0 +1,193 @@
+{
+ "id": "land_cover_us_ccap",
+ "name": "NOAA C-CAP high-resolution land cover (1 m, US coastal project areas)",
+ "license": "public domain (US Government work, NOAA Office for Coastal Management)",
+ "notes": [
+  "ArcGIS ImageServer https://imagery.coast.noaa.gov/arcgis/rest/services/Landcover/CCAP_High_Resolution_Landcover/ImageServer (read 2026-12-13): one band of class codes (U8, 1 m), drawn in the class colours by default; renderingRule {\"rasterFunction\":\"None\"} gives the codes themselves, read with nearest-neighbour resampling.",
+  "Class codes: the C-CAP classification scheme (NOAA OCM, C-CAP Classification Scheme and Class Definitions): 2 impervious surface, 4 impervious under canopy, 5 developed open space, 6 cultivated, 7 pasture/hay, 8 grassland, 9 deciduous forest, 10 evergreen forest, 11 mixed forest, 12 scrub/shrub, 13-15 palustrine forested, scrub/shrub and emergent wetland, 16-18 estuarine forested, scrub/shrub and emergent wetland, 19 unconsolidated shore, 20 bare land, 21 water, 22-23 palustrine and estuarine aquatic bed, 25 snow/ice. Codes 2, 4, 5, 8, 11-15, 18-22 were checked against the service's legend colours by drawing the same boxes raw and rendered (Providence, Cleveland, Seattle, Tampa, Portland ME); the others follow the scheme's order, which the legend's order matches. Code 0 is background (no data); any other code is left unread.",
+  "coverage: the boxes of the nine project rasters in the catalogue (Category = 1; Tampa 2021, Houston 2020, Maine 2021, Alabama-Mississippi coast 2021, Green Bay 2020, northeast Ohio 2021, Puget Sound 2021, Rhode Island 2021, Waquoit Bay 2021). The catalogue's Year field dates the raster used (flown=, the imagery year the classes were drawn from).",
+  "Provides \"land_cover\", classes named as in defs/land_cover.toml. Model and analyst output from imagery: a raster of evidence, ranked below observations; also a candidate cover holdout (G10)."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "land_cover",
+ "coverage": [
+  [
+   26.783,
+   -83.105,
+   28.582,
+   -81.01
+  ],
+  [
+   28.004,
+   -96.954,
+   30.634,
+   -93.787
+  ],
+  [
+   42.36,
+   -71.874,
+   47.732,
+   -65.937
+  ],
+  [
+   29.988,
+   -89.89,
+   31.51,
+   -87.143
+  ],
+  [
+   44.204,
+   -88.48,
+   44.805,
+   -87.679
+  ],
+  [
+   40.324,
+   -83.111,
+   42.575,
+   -80.208
+  ],
+  [
+   46.44,
+   -124.238,
+   49.417,
+   -120.017
+  ],
+  [
+   40.95,
+   -72.284,
+   42.252,
+   -70.72
+  ],
+  [
+   41.521,
+   -70.633,
+   41.752,
+   -70.39
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  41.824,
+  -71.4128
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://imagery.coast.noaa.gov/arcgis/rest/services/Landcover/CCAP_High_Resolution_Landcover/ImageServer",
+  "format": "tiff",
+  "bands": [
+   "code"
+  ],
+  "band_ids": "",
+  "pixel_type": "U8",
+  "interpolation": "RSP_NearestNeighbor",
+  "rendering_rule": {
+   "rasterFunction": "None"
+  },
+  "pixel_m": 1.0,
+  "max_px": 4100,
+  "nodata": 0.0,
+  "max_nodata_share": 0.5,
+  "catalogue": {
+   "where": "Category = 1",
+   "year_field": "Year"
+  },
+  "legend": {
+   "codes": [
+    [
+     2,
+     "paved"
+    ],
+    [
+     4,
+     "paved_under_canopy"
+    ],
+    [
+     5,
+     "developed_open"
+    ],
+    [
+     6,
+     "crop"
+    ],
+    [
+     7,
+     "grass"
+    ],
+    [
+     8,
+     "grass"
+    ],
+    [
+     9,
+     "broadleaf"
+    ],
+    [
+     10,
+     "conifer"
+    ],
+    [
+     11,
+     "mixed_trees"
+    ],
+    [
+     12,
+     "shrub"
+    ],
+    [
+     13,
+     "wetland"
+    ],
+    [
+     14,
+     "wetland"
+    ],
+    [
+     15,
+     "wetland"
+    ],
+    [
+     16,
+     "wetland"
+    ],
+    [
+     17,
+     "wetland"
+    ],
+    [
+     18,
+     "wetland"
+    ],
+    [
+     19,
+     "shore"
+    ],
+    [
+     20,
+     "bare"
+    ],
+    [
+     21,
+     "water"
+    ],
+    [
+     22,
+     "wetland"
+    ],
+    [
+     23,
+     "wetland"
+    ],
+    [
+     25,
+     "snow"
+    ]
+   ]
+  }
+ },
+ "radius_m": 260.0
+}

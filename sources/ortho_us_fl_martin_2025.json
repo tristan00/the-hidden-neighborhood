@@ -1,0 +1,50 @@
+{
+ "id": "ortho_us_fl_martin_2025",
+ "name": "2025 Imagery",
+ "license": "none stated by the publisher; service copyright: Martin County BOCC (ITS-GIS)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/photos.json: '2025 Imagery', box [26.9, -80.7, 27.3, -80.1]); service https://geoweb.martin.fl.us/raster/rest/services/2025_Imagery/ImageServer read 2026-12-13.",
+  "Service description: This data set is composed of digital aerial imagery of Martin County, which is a project area calculated to total approximately 665 square miles or 2,846 tiles at 6,250,000 square feet each. Delivered is 1\"=100' at 3” (three inch) resolution in  geoTIFF format.  All orthoimagery and other derivative",
+  "Asked at 0.15 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
+  "flown: the year 2025 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   26.9,
+   -80.7,
+   27.3,
+   -80.1
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  27.1,
+  -80.4
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://geoweb.martin.fl.us/raster/rest/services/2025_Imagery/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2025",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

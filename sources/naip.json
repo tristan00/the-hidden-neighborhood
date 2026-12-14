@@ -1,6 +1,6 @@
 {
  "id": "naip",
- "name": "USDA NAIP imagery (USGS National Map)",
+ "name": "USDA NAIP imagery, newest flight over the place (USGS National Map image service)",
  "license": "public domain",
  "role": "raster",
  "provides": "nir_ortho",
@@ -17,13 +17,10 @@
  "countries": [
   "USA"
  ],
- "sample": [
-  40.049,
-  -83.018
- ],
  "tile_zoom": 0,
  "params": {
   "url": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer",
+  "format": "tiff",
   "bands": [
    "red",
    "green",
@@ -36,10 +33,22 @@
   "pixel_m": 0.6,
   "max_px": 4000,
   "nodata": 0.0,
-  "max_nodata_share": 0.5
+  "max_nodata_share": 0.5,
+  "catalogue": {
+   "where": "Category = 1",
+   "date_field": "acquisition_date",
+   "year_field": "Year",
+   "pixel_field": "resolution_value"
+  }
  },
  "notes": [
-  "Provides \"nir_ortho\": an orthophoto with a near-infrared band (any country's colour-infrared flight serves under the same name).",
+  "Provides \"nir_ortho\": an orthophoto with a near-infrared band (any country's colour-infrared flight serves under the same name; where several give it, the finest pixels are kept, sources/src/lib.rs fetch_all).",
+  "The service's raster catalogue (query, read 2026-12-13) lists each NAIP quarter-quad with State, Year, acquisition_date (epoch ms, the day it was flown), resolution_value (m: 0.3 from 2022 in many states, else 0.6) and band_count 4 (red, green, blue, near infrared). Category = 1 selects the quarter-quads (2 are overviews). The rasters of the newest Year over the place are locked in the mosaic, asked at their own resolution, and their acquisition dates go into the ledger note (flown=).",
+  "pixel_m (0.6 m, NAIP's coarsest since 2009) is used only when the catalogue gives no resolution.",
   "countries (2026-12-13): NAIP is flown over the conterminous United States (USDA FPAC); the box alone reaches into Canada and Mexico."
+ ],
+ "sample": [
+  40.049,
+  -83.018
  ]
 }

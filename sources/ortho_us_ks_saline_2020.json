@@ -1,0 +1,46 @@
+{
+ "id": "ortho_us_ks_saline_2020",
+ "name": "Aerials2020",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'Aerials2020', box [38.60344, -97.94361, 38.96757, -97.36766]); service https://tiles.arcgis.com/tiles/a2nS8siweXHvPShD/arcgis/rest/services/Aerials2020/MapServer read 2026-12-13.",
+  "A Web Mercator tile cache: zoom 20 (0.116 m/px at the sample), the deepest the service draws (maxScale 0.0) and no finer than 0.2 m.",
+  "flown: the year 2020 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   38.60344,
+   -97.94361,
+   38.96757,
+   -97.36766
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  38.78551,
+  -97.65564
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://tiles.arcgis.com/tiles/a2nS8siweXHvPShD/arcgis/rest/services/Aerials2020/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 20,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 1100,
+  "flown": {
+   "stated": "2020",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

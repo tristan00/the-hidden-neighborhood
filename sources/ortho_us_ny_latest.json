@@ -1,0 +1,44 @@
+{
+ "id": "ortho_us_ny_latest",
+ "name": "New York State orthos",
+ "license": "none stated by the publisher; service copyright: NYS ITS Geospatial Services",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'New York State orthos', box [40.49, -79.77, 45.02, -71.85]); service https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer read 2026-12-13.",
+  "Service description: Combination of multiple years of orthoimagery encompassing 2022, 2023, 2024, and 2025. The service provides a Natural Color view at approximately 12 inch resolution. The source orthoimagery is 4-band at resolutions of 12 or 6 inches.For more information see https://gis.ny.gov/orthoimagery#statewide-",
+  "A map service drawn on request (export), asked in Web Mercator.",
+  "Asked at 0.15 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m)."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   40.49,
+   -79.77,
+   45.02,
+   -71.85
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  42.755,
+  -75.81
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

@@ -1,0 +1,45 @@
+{
+ "id": "ortho_us_fl_broward",
+ "name": "aerialscurrent",
+ "license": "none stated by the publisher; service copyright: BCPA, BCGIS",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/photos.json: 'aerialscurrent', box [25.957, -80.459, 26.364, -80.07]); service https://bcgishub.broward.org/image/rest/services/Imagery/aerialscurrent/ImageServer read 2026-12-13.",
+  "Service description: Aerials for Broward County urban extent. The current year provided by BCPA. Color Aerials Hi-Res All County Uncompressed hi-resolution county-wide individual .tif files.-Approx. 460 .tif files with accompanying tiff world (.tfw) files.-Approx. 275 GB total, each .tiff weighs between 500 MB to 900 MB",
+  "Asked at 0.15 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m)."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   25.957,
+   -80.459,
+   26.364,
+   -80.07
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  26.16039,
+  -80.2645
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://bcgishub.broward.org/image/rest/services/Imagery/aerialscurrent/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

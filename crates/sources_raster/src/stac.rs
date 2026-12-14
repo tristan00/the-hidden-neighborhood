@@ -88,10 +88,54 @@ enum Items {
         /// item documents fetched at most (each collection's item links are fetched to read their
         /// boxes): more is an error
         max_items: usize,
+        /// items named by their map sheet: their boxes come from their names, no item is fetched
+        #[serde(default)]
+        sheets: Option<Sheets>,
     },
     /// files named by their place on a square grid in EPSG `crs`: `url` with {x} {y}, the cell's
     /// south-west corner (a multiple of `size`)
     Grid { crs: u32, size: f64, url: String },
+}
+
+/// A national map-sheet grid as data: sheets `width` x `height` in EPSG `crs`, the first row's top
+/// at `top` and column 0's left edge at `left`; a sheet is named by two row letters (from `letters`,
+/// counted from `first_row`) and its column number. An item `<sheet>_<scale>_<row><col>` is one cell
+/// of the sheet cut into `whole / scale` cells a side, rows and columns counted from 1 (north-west).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Sheets {
+    crs: u32,
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+    letters: String,
+    first_row: String,
+    whole: f64,
+    /// the file beside the item document: the item's href with `.json` replaced by this
+    asset_ext: String,
+}
+
+impl Sheets {
+    /// the item's box [minx, miny, maxx, maxy] in `crs`, from its name
+    fn cell(&self, name: &str) -> Option<[f64; 4]> {
+        let mut it = name.split('_');
+        let (sheet, scale, rc) = (it.next()?, it.next()?.parse::<f64>().ok()?, it.next()?);
+        let pos = |c: char| self.letters.find(c);
+        let row_of = |t: &str| -> Option<usize> {
+            let mut c = t.chars();
+            Some(pos(c.next()?)? * self.letters.len() + pos(c.next()?)?)
+        };
+        let row = row_of(sheet.get(..2)?)?.checked_sub(row_of(&self.first_row)?)?;
+        let col: f64 = sheet.get(2..)?.parse().ok()?;
+        let n = self.whole / scale;
+        let half = rc.len() / 2;
+        let (r, c): (f64, f64) = (rc.get(..half)?.parse().ok()?, rc.get(half..)?.parse().ok()?);
+        let (cw, ch) = (self.width / n, self.height / n);
+        let x0 = self.left + col * self.width + (c - 1.0) * cw;
+        let y1 = self.top - row as f64 * self.height - (r - 1.0) * ch;
+        Some([x0, y1 - ch, x0 + cw, y1])
+    }
 }
 
 fn intersects(b: &[f64], (s, w, n, e): (f64, f64, f64, f64)) -> bool {
@@ -173,7 +217,7 @@ fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache:
             let note = format!("{} item(s)", v.len());
             Ok((v.into_iter().map(|x| x.1).collect(), note))
         }
-        Items::Static { catalog, child, max_items } => {
+        Items::Static { catalog, child, max_items, sheets } => {
             let (cat, _) = net::cached_json_index(&cache.join(format!("catalog_{}.json", net::hash8(catalog))), || net::get_json_named(catalog))?;
             let kids: Vec<String> = cat["links"].as_array().context("catalogue without links")?.iter().filter(|x| x["rel"] == "child").filter_map(|x| x["href"].as_str()).filter(|h| matches(Some(h), child)).map(|h| join(catalog, h)).collect();
             let cols: Vec<(String, Value)> = kids
@@ -191,6 +235,9 @@ fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache:
                 })
                 .collect();
             hits.sort_by(|a, b| b.0.cmp(&a.0));
+            if let Some(g) = sheets {
+                return by_sheet(p, g, &hits, bbox);
+            }
             let n_items: usize = hits.iter().map(|h| h.2.len()).sum();
             if n_items > *max_items {
                 bail!("{} collections reach the place with {n_items} items, more than {max_items} to read", hits.len());
@@ -227,6 +274,30 @@ fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache:
             Ok((out, note))
         }
     }
+}
+
+/// the files of collections whose items are map-sheet cells: the cells over the place, read from
+/// the item names, newest collection first; the note names the collections that gave files and the
+/// newest one's end date (flown=, the end of its capture)
+fn by_sheet(p: &Params, g: &Sheets, hits: &[(String, String, Vec<String>)], bbox: (f64, f64, f64, f64)) -> Result<(Vec<String>, String)> {
+    let r = p.reproject.as_ref().context("sheet items need `reproject`")?;
+    let (x0, y0, x1, y1) = reproject::bboxes_to(r, &[bbox], g.crs)?[0];
+    let mut out = vec![];
+    let mut used = vec![];
+    for (end, col, items) in hits {
+        let before = out.len();
+        for u in items {
+            let stem = u.rsplit('/').next().unwrap_or(u).trim_end_matches(".json");
+            if g.cell(stem).is_some_and(|b| intersects(&[b[0], b[1], b[2], b[3]], (y0, x0, y1, x1))) {
+                out.push(format!("{}{}", u.trim_end_matches(".json"), g.asset_ext));
+            }
+        }
+        if out.len() > before {
+            used.push((end.get(..10).unwrap_or(end).to_string(), col.rsplit('/').nth(3).unwrap_or(col).to_string()));
+        }
+    }
+    let flown = used.first().map(|(e, _)| format!("flown={e} (end of the newest collection's capture); ")).unwrap_or_default();
+    Ok((out, format!("{flown}{} collection(s) give files: {}", used.len(), used.iter().map(|u| u.1.as_str()).collect::<Vec<_>>().join(", "))))
 }
 
 /// editions compare as numbers when both are, else as text (ISO dates order as text)
@@ -326,5 +397,18 @@ mod tests {
         assert_eq!(join("https://b/x/i.json", "https://o/f.tif"), "https://o/f.tif");
         assert!(cmp_edition("10", "9").is_gt());
         assert!(cmp_edition("2025-01-01T00:00:00Z", "2019-01-01T00:00:00Z").is_gt());
+    }
+
+    #[test]
+    fn map_sheet_cells_from_item_names() {
+        // the grid of sources/ortho_nz_linz.json; BP32_1000_4921's corners in the LINZ item
+        // (nz-imagery wellington/hutt-city_2025_0.075m) reproject to 1765600..1766080 E,
+        // 5442720..5443440 N
+        let m: Value = serde_json::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../sources/ortho_nz_linz.json")).unwrap()).unwrap();
+        let g: Sheets = serde_json::from_value(m["params"]["layers"][0]["items"]["sheets"].clone()).unwrap();
+        let b = g.cell("BP32_1000_4921").unwrap();
+        let want = [1_765_600.0, 5_442_720.0, 1_766_080.0, 5_443_440.0];
+        assert!(b.iter().zip(want).all(|(a, w)| (a - w).abs() < 1.0), "{b:?}");
+        assert!(g.cell("notasheet").is_none());
     }
 }

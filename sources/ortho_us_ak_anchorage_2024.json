@@ -1,0 +1,46 @@
+{
+ "id": "ortho_us_ak_anchorage_2024",
+ "name": "Photo_2024",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'Photo_2024', box [60.93019, -150.08863, 61.46787, -149.0471]); service https://www.ancgis.com/arcgis/rest/services/imagery_public/Photo_2024/MapServer read 2026-12-13.",
+  "A Web Mercator tile cache: zoom 19 (0.144 m/px at the sample), the deepest the service draws (maxScale 282.124294) and no finer than 0.2 m.",
+  "flown: the year 2024 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   60.93019,
+   -150.08863,
+   61.46787,
+   -149.0471
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  61.19903,
+  -149.56787
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://www.ancgis.com/arcgis/rest/services/imagery_public/Photo_2024/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 19,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 1100,
+  "flown": {
+   "stated": "2024",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}
