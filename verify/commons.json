@@ -1,0 +1,16 @@
+{
+ "id": "commons",
+ "kind": "commons",
+ "notes": [
+  "Wikimedia Commons (keyless MediaWiki API): geotagged files in the File namespace around the place (list=geosearch, radius at most 10 km), each file's EXIF from prop=imageinfo&iiprop=metadata.",
+  "Heading only from EXIF GPSImgDirection; field of view from FocalLengthIn35mmFilm; time from the EXIF GPS time stamp (UTC). Files are hand-held photos: the camera about 1.6 m above the ground, the eye height of a standing adult (defs/render/camera.toml eye).",
+  "Each file is its own 'drive' of one photo: no direction of travel, so its heading is the stated one, unchecked, and labelled so."
+ ],
+ "camera_height": 1.6,
+ "search": "https://commons.wikimedia.org/w/api.php?action=query&list=geosearch&gscoord={lat}%7C{lon}&gsradius={radius}&gslimit={limit}&gsnamespace=6&format=json",
+ "info": "https://commons.wikimedia.org/w/api.php?action=query&prop=imageinfo&iiprop=url%7Csize%7Cmetadata&iiurlwidth={width}&titles={titles}&format=json",
+ "limit": 500,
+ "max_pages": 1,
+ "image": "1280",
+ "attribution": "Street photos: Wikimedia Commons contributors (licences per file)"
+}

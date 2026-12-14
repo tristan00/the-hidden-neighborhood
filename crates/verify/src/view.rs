@@ -23,6 +23,9 @@ pub struct SceneDef {
     pub surface: BTreeMap<String, String>,
     /// group of each barrier kind
     pub barrier: BTreeMap<String, String>,
+    /// group of each barrier form (how it is built), taken before the kind: an untyped barrier
+    /// the lidar found is drawn by its form
+    pub barrier_form: BTreeMap<String, String>,
     pub building: String,
     pub tree: String,
     /// group of shrub bodies
@@ -37,6 +40,11 @@ pub struct SceneDef {
     pub hipped: String,
     /// group and radius (m) of each prop kind, drawn as a column to its height (a kind not listed is an error)
     pub prop: BTreeMap<String, (String, f64)>,
+}
+
+/// the comparison group of a barrier: by its form, else its kind; None when neither is listed
+pub fn barrier_group<'a>(d: &'a SceneDef, b: &map::schema::Barrier) -> Option<&'a str> {
+    d.barrier_form.get(&b.form).or_else(|| d.barrier.get(&b.kind)).map(String::as_str)
 }
 
 /// one solid interval per cell from the ground (buildings, barriers, trunks) and one floating (crowns)
@@ -174,7 +182,7 @@ impl Scene {
         }
         // barriers as thin walls
         for br in &map.barriers {
-            let g = d.barrier.get(&br.kind).map(|s| s.as_str()).unwrap_or("ignore");
+            let g = barrier_group(d, br).unwrap_or("ignore");
             if g == "ignore" {
                 continue;
             }
@@ -392,48 +400,4 @@ pub fn render(sc: &Scene, c: &Cam, w: usize, h: usize) -> Vec<u8> {
             sc.cast(c.eye, az, el, tree)
         })
         .collect()
-}
-
-/// directions around a point: azimuth a0..a0+span and elevation lo..hi, both by `deg`
-pub struct Pano {
-    pub deg: f64,
-    pub a0: f64,
-    pub lo: f64,
-    pub na: usize,
-    pub ne: usize,
-    pub v: Vec<u8>,
-}
-
-impl Pano {
-    /// all in degrees
-    pub fn new(sc: &Scene, eye: [f64; 3], deg: f64, a0: f64, span: f64, lo: f64, hi: f64) -> Pano {
-        let na = (span / deg).round() as usize;
-        let ne = ((hi - lo) / deg).round() as usize;
-        let tree = sc.tree_group();
-        let v = (0..na * ne)
-            .into_par_iter()
-            .map(|i| {
-                let (a, e) = (i % na, i / na);
-                sc.cast(eye, (a0 + (a as f64 + 0.5) * deg).to_radians(), (lo + (e as f64 + 0.5) * deg).to_radians(), tree)
-            })
-            .collect();
-        Pano { deg, a0, lo, na, ne, v }
-    }
-    pub fn at(&self, az: f64, el: f64) -> u8 {
-        let a = (az.to_degrees() - self.a0).rem_euclid(map::units::DEG_TURN) / self.deg;
-        let e = (el.to_degrees() - self.lo) / self.deg;
-        if a >= self.na as f64 || e < 0.0 || e >= self.ne as f64 {
-            return UNKNOWN;
-        }
-        self.v[e as usize * self.na + a as usize]
-    }
-    /// the view of camera `c` (its eye is the pano's) as a w x h label image
-    pub fn view(&self, c: &Cam, w: usize, h: usize) -> Vec<u8> {
-        (0..w * h)
-            .map(|i| {
-                let (az, el) = ray(c, w, h, (i % w) as f64 + 0.5, (i / w) as f64 + 0.5);
-                self.at(az, el)
-            })
-            .collect()
-    }
 }

@@ -25,18 +25,18 @@ pub(super) fn rec(v: &Value, svc: &Service) -> Option<Photo> {
         time: s("shotDate").unwrap_or_default(),
         url: s(image)?,
         heading: s("heading").and_then(|h| h.parse().ok()),
-        fov: 0.0,
+        // the service's camera fields, where the uploader's app filled them (0 when not)
+        fov: v.pointer("/cameraParameters/hFoV").and_then(|x| x.as_f64()).filter(|x| *x > 0.0).or_else(|| f("fieldOfView")).unwrap_or(0.0),
         azimuth: None,
-        tilt: [0.0; 2],
+        tilt: None,
     })
 }
 
 /// panoramax: every picture over the square (with a margin for the drive's track), grouped by
 /// collection (one drive), in the collection's order
-pub(super) fn list_panoramax(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<String, Vec<Photo>>> {
-    let m = &map.meta;
-    let proj = Proj::new(m.lat, m.lon);
-    let (s, w, n, e) = proj.bbox(m.half_size * std::f64::consts::SQRT_2);
+pub(crate) fn list_panoramax(svc: &Service, lat: f64, lon: f64, half: f64, cache: &Path) -> Result<BTreeMap<String, Vec<Photo>>> {
+    let proj = Proj::new(lat, lon);
+    let (s, w, n, e) = proj.bbox(half * std::f64::consts::SQRT_2);
     let first = svc.search.replace("{w}", &w.to_string()).replace("{s}", &s.to_string()).replace("{e}", &e.to_string()).replace("{n}", &n.to_string()).replace("{limit}", &svc.limit.to_string());
     let (v, _) = net::cached_json(&cache.join(format!("list_{}.json", net::hash8(&first))), || {
         let mut all = vec![];
@@ -79,7 +79,7 @@ pub(super) fn list_panoramax(svc: &Service, map: &Map, cache: &Path) -> Result<B
             heading: p["heading"].as_f64(),
             fov: p["fov"].as_f64().unwrap_or(0.0),
             azimuth: p["heading"].as_f64(),
-            tilt: [p["pitch"].as_f64().unwrap_or(0.0), p["roll"].as_f64().unwrap_or(0.0)],
+            tilt: p["pitch"].as_f64().map(|pi| [pi, p["roll"].as_f64().unwrap_or(0.0)]),
         };
         res.entry(ph.seq.clone()).or_default().push(ph);
     }
@@ -90,9 +90,10 @@ pub(super) fn list_panoramax(svc: &Service, map: &Map, cache: &Path) -> Result<B
 }
 
 /// a perspective view cut from an equirectangular panorama: `yaw` degrees clockwise from the
-/// panorama's centre column, level (the camera's stated `tilt` [pitch up, roll right] undone),
-/// `hfov` wide; bilinear
-pub(super) fn crop_pano(pano: &image::RgbImage, yaw: f64, tilt: [f64; 2], hfov: f64, w: u32, h: u32) -> image::RgbImage {
+/// panorama's centre column, level (the camera's stated `tilt` [pitch up, roll right] undone), then
+/// pitched up by `pitch` degrees, `hfov` wide; bilinear
+pub(crate) fn crop_pano(pano: &image::RgbImage, yaw: f64, tilt: [f64; 2], pitch: f64, hfov: f64, w: u32, h: u32) -> image::RgbImage {
+    let (sq, cq) = pitch.to_radians().sin_cos();
     let (sp, cp) = tilt[0].to_radians().sin_cos();
     let (sr, cr) = tilt[1].to_radians().sin_cos();
     let (sy, cy) = yaw.to_radians().sin_cos();
@@ -106,7 +107,9 @@ pub(super) fn crop_pano(pano: &image::RgbImage, yaw: f64, tilt: [f64; 2], hfov: 
     image::RgbImage::from_fn(w, h, |i, j| {
         // the direction in a level frame (x right, y up, z along the centre column)...
         let (x, y) = ((i as f64 + 0.5 - w as f64 / 2.0) / f, -(j as f64 + 0.5 - h as f64 / 2.0) / f);
-        let (x, z) = (x * cy + sy, -x * sy + cy);
+        // the view's own pitch, about its x axis
+        let (y, z) = (y * cq + sq, -y * sq + cq);
+        let (x, z) = (x * cy + z * sy, -x * sy + z * cy);
         // ...in the tilted camera's frame: pitch undone about x, then roll about z (sign checked on
         // a GoPro Max panorama stated pitch 15.6, roll -10.4: the street's horizon comes level)
         let (y, z) = (y * cp - z * sp, y * sp + z * cp);
@@ -134,7 +137,8 @@ pub(super) fn data(v: &Value) -> Result<Vec<Value>> {
 /// every drive near the map and all of each drive's photos
 pub(super) fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<String, Vec<Photo>>> {
     let m = &map.meta;
-    let path = cache.join(format!("list_{}_{:.4}_{:.4}_{}.json", net::hash8(&format!("{:?}{}{}{}", svc.position, svc.image, svc.window, svc.max_drives)), m.lat, m.lon, m.half_size));
+    // the key names what each record keeps (the camera's field of view since the photo-only pose)
+    let path = cache.join(format!("list_{}_{:.4}_{:.4}_{}.json", net::hash8(&format!("{:?}{}{}{} fov", svc.position, svc.image, svc.window, svc.max_drives)), m.lat, m.lon, m.half_size));
     let (v, _) = net::cached_json(&path, || {
         let radius = m.half_size * std::f64::consts::SQRT_2;
         // each drive once, with the index of its photo nearest the place
@@ -199,9 +203,9 @@ pub(super) fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<St
                 time: p["time"].as_str().unwrap_or("").into(),
                 url: p["url"].as_str().unwrap_or("").into(),
                 heading: p["heading"].as_f64(),
-                fov: 0.0,
+                fov: p["fov"].as_f64().unwrap_or(0.0),
                 azimuth: None,
-                tilt: [0.0; 2],
+                tilt: None,
             })
             .collect();
         ps.sort_by_key(|p| p.idx);

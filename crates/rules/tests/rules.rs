@@ -58,6 +58,7 @@ const ALLOW: &[Allow] = &[
     ("map/src/proj.rs", "4.0", "let mlat = g.lat[0]", "metres per degree of latitude: series in cos 2phi and cos 4phi (defs/geodesy.toml)"),
     ("map/src/proj.rs", "*", "let mlon = g.lon[0]", "metres per degree of longitude: series in cos phi, cos 3phi, cos 5phi (defs/geodesy.toml)"),
     ("verify/src/photos/pose.rs", "4.0", "let disc = (tr * tr / 4.0 - det)", "eigenvalues of a 2x2 matrix: tr/2 +- sqrt(tr^2/4 - det)"),
+    ("verify/src/photos/sheet.rs", "*", "const SPLITMIX", "splitmix64's published increment, multipliers and shifts (Steele, Lea and Flood 2014)"),
     // means of the three colour channels
     ("observe/src/register.rs", "3.0", "b(\"blue\")?) / 3.0", "luma: the mean of the three colour channels"),
     ("sources/src/tiles.rs", "3.0", "p[2] as f64) / 3.0", "luma: the mean of the three colour channels"),
@@ -138,7 +139,6 @@ const ALLOW: &[Allow] = &[
     // definitions of reported statistics
     ("sources/src/lib.rs", "*", "const PERCENTILES", "the percentiles probe prints, each fixed by its label (p5, p50, p95)"),
     ("verify/src/lib.rs", "0.9", "const P90", "the 90th percentile, as the report key p90 names it"),
-    ("verify/src/scores.rs", "1.5", "const WITHIN_ONE", "\"within one\" level: levels are whole numbers, so under one and a half differs by at most one"),
     // geometry formulas
     ("fill/src/facade/mod.rs", "4.0", "4.0 * a / p", "hydraulic width of a courtyard ring: 4 x area / perimeter"),
 ];

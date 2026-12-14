@@ -117,11 +117,11 @@ fn reached(m: &Map, it: &Interior, polys: &[Vec<MultiPolygon>], d: &Def) -> BTre
 pub fn check_map(m: &Map) -> Result<Vec<Check>> {
     let d: Def = defs::load("verify/fill")?;
     let corpus: Corpus = defs::load("fill/floor_plans")?;
-    let mut reach = Check { name: "interior rooms reached from the door", tested: 0, failed: vec![] };
-    let mut levels = Check { name: "interior stairs reach every level", tested: 0, failed: vec![] };
-    let mut dead = Check { name: "interior dead-end rooms have one door", tested: 0, failed: vec![] };
-    let mut windows = Check { name: "windows open onto rooms", tested: 0, failed: vec![] };
-    let mut sizes = Check { name: "room sizes near the floor-plan corpus", tested: 0, failed: vec![] };
+    let mut reach = Check { name: "interior rooms reached from the door", tested: 0, failed: vec![], ..Default::default() };
+    let mut levels = Check { name: "interior stairs reach every level", tested: 0, failed: vec![], ..Default::default() };
+    let mut dead = Check { name: "interior dead-end rooms have one door", tested: 0, failed: vec![], ..Default::default() };
+    let mut windows = Check { name: "windows open onto rooms", tested: 0, failed: vec![], ..Default::default() };
+    let mut sizes = Check { name: "room sizes near the floor-plan corpus", tested: 0, failed: vec![], ..Default::default() };
     let dead_kinds: BTreeSet<&str> = corpus.room.iter().filter(|(_, s)| s.one_door >= d.dead_end_share).map(|(k, _)| k.as_str()).collect();
     let mut areas: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     for it in &m.interiors {
@@ -193,7 +193,7 @@ fn lived(m: &Map, l: &map::schema::Lot, d: &Def) -> bool {
 
 /// lived-in lots whose yard holds nothing at all, observed or filled
 fn yards(m: &Map, d: &Def) -> Result<Check> {
-    let mut c = Check { name: "lived-in yards hold something", tested: 0, failed: vec![] };
+    let mut c = Check { name: "lived-in yards hold something", tested: 0, failed: vec![], ..Default::default() };
     let mut pts: Vec<Point> = m.props.iter().map(|p| Point::new(p.p[0], p.p[1])).collect();
     pts.extend(m.trees.iter().map(|t| Point::new(t.p[0], t.p[1])));
     pts.extend(m.shrubs.iter().filter_map(|s| s.rings.first().and_then(|r| r.first()).map(|q| Point::new(q[0], q[1]))));
@@ -220,7 +220,7 @@ fn yards(m: &Map, d: &Def) -> Result<Check> {
 /// observed one, among lots where fences could be observed (the lots that have any barrier observed
 /// on the map's whole set of lots)
 fn fences(m: &Map, d: &Def) -> Check {
-    let mut c = Check { name: "filled fences no commoner than observed ones", tested: 0, failed: vec![] };
+    let mut c = Check { name: "filled fences no commoner than observed ones", tested: 0, failed: vec![], ..Default::default() };
     let lived: Vec<&map::schema::Lot> = m.lots.iter().filter(|l| lived(m, l, d)).collect();
     if lived.is_empty() {
         return c;
