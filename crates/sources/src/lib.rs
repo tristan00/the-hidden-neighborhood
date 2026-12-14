@@ -2,6 +2,7 @@
 //! the build and is named; what was fetched stays cached, so a rerun asks only for what is missing.
 
 pub mod arcgis;
+pub mod citygml;
 pub mod features;
 pub mod gbif;
 pub mod geojsonl;
@@ -58,6 +59,7 @@ pub(crate) fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]
         "pmtiles" => pmtiles::fetch(m, proj, half),
         "terrarium" => terrarium::fetch(m, proj, half),
         "gml_wfs" => gml::fetch(m, proj, half),
+        "citygml" => citygml::fetch(m, proj, half),
         "stac_cog" => stac::fetch(m, proj, half),
         a => bail!("{}: unknown adapter {a}", m.id),
     }

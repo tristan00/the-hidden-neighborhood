@@ -1,0 +1,12 @@
+# How LoD2 building models are read and measured (crates/sources/src/citygml).
+
+# A roof face sloping at most this many degrees counts as level: a building whose roof faces are
+# all level has a flat roof (measured_roof_shape), where the provider gives no roof type. LoD2 flat
+# roofs are modelled with a few degrees of tilt (drainage falls, fitting noise); the v13 describer
+# took LoD2 faces under 6.5 degrees as flat (v13 crates/area_describer/src/lod2.rs,
+# classify_roof_faces), which keeps the 5-degree upper bound of a flat roof in the German
+# flat-roof rules (ZVDH Flachdachrichtlinie: Dachneigung bis 5 Grad) inside it.
+flat_slope_deg = 6.5
+# Bytes read from a document stream at a time: a member (one building, a few to a few hundred kB)
+# is gathered from as many reads as it needs; a megabyte keeps the reads few on gigabyte sheets.
+read_chunk_bytes = 1_048_576

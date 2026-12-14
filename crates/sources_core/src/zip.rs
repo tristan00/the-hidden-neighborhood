@@ -152,17 +152,65 @@ pub fn members(src: &Source) -> Result<Vec<Member>> {
     Ok(out)
 }
 
+/// whether bytes start like a ZIP archive (a local file header, APPNOTE 4.3.7)
+pub fn is_zip(b: &[u8]) -> bool {
+    u32_at(b, 0).ok() == Some(LOCAL_SIG)
+}
+
+/// where a member's packed bytes start in the archive (after its local header)
+fn data_start(src: &Source, m: &Member) -> Result<u64> {
+    let head = src.read(m.offset, LOCAL_LEN as u64)?;
+    if u32_at(&head, 0)? != LOCAL_SIG {
+        bail!("zip member {}: bad local header", m.name);
+    }
+    Ok(m.offset + LOCAL_LEN as u64 + u16_at(&head, LOCAL_NAME_LEN_AT)? as u64 + u16_at(&head, LOCAL_EXTRA_LEN_AT)? as u64)
+}
+
+/// a member inflated as it is read, for members too large to hold whole (a national CityGML sheet
+/// inflates to gigabytes); the end of the stream fails unless the size and CRC-32 agree
+struct Checked<R: Read> {
+    inner: R,
+    crc: flate2::Crc,
+    n: u64,
+    size: u64,
+    want: u32,
+    name: String,
+}
+
+impl<R: Read> Read for Checked<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let k = self.inner.read(buf)?;
+        if k == 0 && !buf.is_empty() {
+            if self.n != self.size || self.crc.sum() != self.want {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("zip member {}: {} bytes inflated with CRC-32 {:08x}, stated {} bytes and {:08x}", self.name, self.n, self.crc.sum(), self.size, self.want)));
+            }
+        } else {
+            self.crc.update(&buf[..k]);
+            self.n += k as u64;
+        }
+        Ok(k)
+    }
+}
+
+/// a member of a local archive as a stream of its inflated bytes (checked at its end)
+pub fn member_reader<'a>(b: &'a [u8], m: &Member) -> Result<Box<dyn Read + 'a>> {
+    let start = data_start(&Source::Bytes(b), m)? as usize;
+    let packed = b.get(start..start + m.packed as usize).with_context(|| format!("zip member {}: beyond the archive", m.name))?;
+    let inner: Box<dyn Read + 'a> = match m.method {
+        STORED => Box::new(packed),
+        // one byte past the stated size is read so that a member inflating to more fails
+        DEFLATED => Box::new(flate2::read::DeflateDecoder::new(packed).take(m.size + 1)),
+        x => bail!("zip member {}: compression method {x} is not stored or deflated", m.name),
+    };
+    Ok(Box::new(Checked { inner, crc: flate2::Crc::new(), n: 0, size: m.size, want: m.crc, name: m.name.clone() }))
+}
+
 /// one member's bytes, inflated and checked against its size and CRC-32; at most `max` bytes
 pub fn read_member(src: &Source, m: &Member, max: u64) -> Result<Vec<u8>> {
     if m.size > max {
         bail!("zip member {} is {} bytes, over the {max} allowed", m.name, m.size);
     }
-    let head = src.read(m.offset, LOCAL_LEN as u64)?;
-    if u32_at(&head, 0)? != LOCAL_SIG {
-        bail!("zip member {}: bad local header", m.name);
-    }
-    let skip = LOCAL_LEN as u64 + u16_at(&head, LOCAL_NAME_LEN_AT)? as u64 + u16_at(&head, LOCAL_EXTRA_LEN_AT)? as u64;
-    let packed = src.read(m.offset + skip, m.packed)?;
+    let packed = src.read(data_start(src, m)?, m.packed)?;
     let data = match m.method {
         STORED => packed,
         DEFLATED => {
@@ -209,5 +257,11 @@ mod tests {
         let at = ms[0].offset as usize + LOCAL_LEN + ms[0].name.len();
         bad[at] ^= 1;
         assert!(read_member(&Source::Bytes(&bad), &ms[0], 1 << 20).is_err(), "a corrupted member passed its CRC");
+        // streamed: the same bytes, and a corrupted member fails at its end
+        assert!(is_zip(&b));
+        let mut v = vec![];
+        member_reader(&b, &ms[1]).unwrap().read_to_end(&mut v).unwrap();
+        assert_eq!(v, bt);
+        assert!(member_reader(&bad, &ms[0]).unwrap().read_to_end(&mut vec![]).is_err(), "a corrupted streamed member passed its CRC");
     }
 }
