@@ -239,6 +239,12 @@ fn fill_row(c: &mut Ctx, d: &Def, row: &Row, v: &mut Value) -> Result<()> {
     }
     let observed: usize = place.last().map(|m| m.values().map(Dist::n).sum()).unwrap_or(0);
     let default = common::cited(c, &row.default).cloned();
+    // a default that is a table of values and their shares is drawn in those shares
+    let mut default_mix = default.as_ref().and_then(|d| d.value.as_table()).map(|t| {
+        let mut d = Dist::default();
+        d.counts = t.iter().map(|(k, v)| (k.clone(), common::num(v).unwrap_or(0.0))).collect();
+        d
+    });
     let label = format!("{}.{}", row.layer, row.field);
     let (mut near_n, mut place_n, mut default_n, mut unmarked) = (0, 0, 0, 0);
     let near = match &row.near {
@@ -294,7 +300,10 @@ fn fill_row(c: &mut Ctx, d: &Def, row: &Row, v: &mut Value) -> Result<()> {
             }
         }
         if val.is_none() {
-            if let Some(dv) = &default {
+            if let Some(mix) = &mut default_mix {
+                val = mix.draw().map(Value::String);
+                default_n += 1;
+            } else if let Some(dv) = &default {
                 val = Some(serde_json::to_value(&dv.value)?);
                 default_n += 1;
             }

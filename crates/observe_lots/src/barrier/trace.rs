@@ -218,6 +218,7 @@ mod tests {
 
     #[test]
     fn collinear_strokes_join() {
+        map::defs::init(&map::defs::test_root());
         let a = vec![P { x: 0.0, y: 0.0 }, P { x: 5.0, y: 0.0 }];
         let b = vec![P { x: 9.0, y: 0.0 }, P { x: 5.5, y: 0.0 }];
         let c = vec![P { x: 5.0, y: 1.0 }, P { x: 5.0, y: 6.0 }];

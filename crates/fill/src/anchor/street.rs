@@ -124,6 +124,7 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                     continue;
                 }
                 arms.sort_by(|x, y| x.1.y.atan2(x.1.x).total_cmp(&y.1.y.atan2(y.1.x)));
+                let mut first = true;
                 for k in 0..arms.len() {
                     let (s1, u1, left1) = arms[k];
                     let (s2, u2, left2) = arms[(k + 1) % arms.len()];
@@ -143,7 +144,10 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                         .tag("named", if named { "yes" } else { "no" })
                         .tag("walk", if st.sidewalk[left1] > 0.0 { "yes" } else { "no" })
                         .tag("arms", arms.len().to_string())
-                        .tag("text", format!("{}|{}", st.name, m.streets[s2].name));
+                        .tag("text", format!("{}|{}", st.name, m.streets[s2].name))
+                        // the junction's first corner between named arms (counterclockwise from east)
+                        .tag("first_named", if first && named { "yes" } else { "no" });
+                    first &= !named;
                     list.push(s);
                 }
             }
@@ -159,7 +163,8 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                 }
                 for (end, prev) in [(l[0], l[1]), (l[l.len() - 1], l[l.len() - 2])] {
                     let joined = js.iter().any(|q| gx::dist(*q, end) < gx::gd().eps_len);
-                    if joined || end.x.abs() > lim || end.y.abs() > lim {
+                    // `min_length`: only dead ends longer than this (m) from their street's other end
+                    if joined || end.x.abs() > lim || end.y.abs() > lim || gx::length(&l) < a.f("min_length").unwrap_or(0.0) {
                         continue;
                     }
                     list.push(tags(Site::new(end, gx::norm(gx::sub(end, prev)), i, 1.0), st, 0));

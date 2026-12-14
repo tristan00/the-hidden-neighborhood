@@ -17,7 +17,7 @@ pub fn line(l: &[Pt]) -> Vec<P> {
 }
 
 /// a value no measurement gave: what it is, where it comes from, and the countries (ISO 3166-1
-/// alpha-3, `defs/countries.toml` codes) the source covers; empty `coverage` = a physical or
+/// alpha-3, `defs/countries.toml` codes, or `@group`s of them) the source covers; empty `coverage` = a physical or
 /// international standard that holds anywhere
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -29,9 +29,28 @@ pub struct Cited {
 }
 
 impl Cited {
+    /// an entry `@group` stands for the countries `defs/fill/coverage.toml` lists under the group
+    /// (the parties to a convention, the users of a sign manual)
     pub fn covers(&self, country: Option<&str>) -> bool {
-        self.coverage.is_empty() || country.is_some_and(|c| self.coverage.iter().any(|x| x == c))
+        self.coverage.is_empty()
+            || country.is_some_and(|c| {
+                self.coverage.iter().any(|x| match x.strip_prefix('@') {
+                    Some(g) => groups().get(g).is_some_and(|l| l.iter().any(|y| y == c)),
+                    None => x == c,
+                })
+            })
     }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Coverage {
+    group: BTreeMap<String, Vec<String>>,
+}
+
+fn groups() -> &'static BTreeMap<String, Vec<String>> {
+    static G: std::sync::OnceLock<BTreeMap<String, Vec<String>>> = std::sync::OnceLock::new();
+    G.get_or_init(|| map::defs::load::<Coverage>("fill/coverage").map(|c| c.group).unwrap_or_default())
 }
 
 /// the first default whose source covers the place
