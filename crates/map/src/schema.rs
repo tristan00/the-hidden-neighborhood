@@ -41,6 +41,10 @@ pub struct Street {
     /// stated kerbside parking, left and right
     #[serde(default)]
     pub parking: [SideParking; 2],
+    /// form keys nothing else in the format holds (wear, crossfall, foundation, lawn height, ...),
+    /// as a source states them or the fill sets them (then also listed in `filled`)
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub attrs: std::collections::BTreeMap<String, String>,
     /// attributes that no source stated
     pub inferred: Vec<String>,
     /// attributes the fill stage set (nothing observed them)
@@ -102,6 +106,10 @@ pub struct Lot {
     pub source: String,
     pub flags: Vec<String>,
     pub barriers: Vec<usize>,
+    /// form keys nothing else in the format holds (wear, crossfall, foundation, lawn height, ...),
+    /// as a source states them or the fill sets them (then also listed in `filled`)
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub attrs: std::collections::BTreeMap<String, String>,
     /// attributes the fill stage set (nothing observed them)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub filled: Vec<String>,
@@ -198,6 +206,10 @@ pub struct Building {
     /// other holes are courtyards a pitched roof slopes down to
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wells: Vec<usize>,
+    /// form keys nothing else in the format holds (wear, crossfall, foundation, lawn height, ...),
+    /// as a source states them or the fill sets them (then also listed in `filled`)
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub attrs: std::collections::BTreeMap<String, String>,
 }
 
 /// a part of a building: heights over the ground like the building's
