@@ -46,8 +46,9 @@ pub fn run(w: &mut World, md: &MDef, props: &[Prop], rgb: &dyn Fn(P) -> Option<[
     let edges = &w.net.edges;
     let lum = |q: P| rgb(q).map(|c| super::luma(&c));
     let (mut seen, mut inferred, mut arrows) = (0, 0, 0);
-    // each edge end that is a junction (another edge ends there)
-    let mut done: Vec<(usize, bool)> = vec![];
+    let at_junction = |ei: usize, end: P| edges.iter().enumerate().any(|(j, e)| j != ei && (gx::dist(e.pts[0], end) <= md.lines.junction_margin || gx::dist(e.pts[e.pts.len() - 1], end) <= md.lines.junction_margin));
+    // approaches: (edge, at its start, the line's kind if a sign or signal serves it)
+    let mut todo: Vec<(usize, bool, Option<bool>)> = vec![];
     for o in props.iter().filter(|o| d.stop.contains(&o.kind) || d.give_way.contains(&o.kind)) {
         let p = P { x: o.p[0], y: o.p[1] };
         // traffic it serves comes toward its face: the sign faces against the traffic
@@ -57,11 +58,21 @@ pub fn run(w: &mut World, md: &MDef, props: &[Prop], rgb: &dyn Fn(P) -> Option<[
             [(ei, true, e.pts[0], e.pts[1]), (ei, false, e.pts[n - 1], e.pts[n - 2])]
         }).filter(|(_, _, end, next)| gx::dist(*end, p) <= d.reach && gx::dot(gx::norm(gx::sub(*end, *next)), toward) > 0.0).min_by(|a, b| gx::dist(a.2, p).total_cmp(&gx::dist(b.2, p)));
         let Some((ei, at_start, end, _)) = best else { continue };
-        if done.contains(&(ei, at_start)) || !edges.iter().enumerate().any(|(j, e)| j != ei && (gx::dist(e.pts[0], end) <= md.lines.junction_margin || gx::dist(e.pts[e.pts.len() - 1], end) <= md.lines.junction_margin)) {
+        if todo.iter().any(|t| (t.0, t.1) == (ei, at_start)) || !at_junction(ei, end) {
             continue;
         }
-        done.push((ei, at_start));
+        todo.push((ei, at_start, Some(d.give_way.contains(&o.kind))));
+    }
+    // a street stating turn lanes: its arrows before the junction it runs into (lines run the way
+    // traffic does; turn:lanes is the forward direction's)
+    for (ei, e) in edges.iter().enumerate() {
+        if w.map.streets[e.street].attrs.contains_key("turn_lanes") && !todo.iter().any(|t| (t.0, t.1) == (ei, false)) && at_junction(ei, e.pts[e.pts.len() - 1]) {
+            todo.push((ei, false, None));
+        }
+    }
+    for (ei, at_start, line_kind) in todo {
         let e = &edges[ei];
+        let end = if at_start { e.pts[0] } else { e.pts[e.pts.len() - 1] };
         let len = gx::length(&e.pts);
         // the junction's edge: the widest other street there, then a crosswalk's width if one lies there
         let other = edges.iter().enumerate().filter(|(j, x)| *j != ei && (gx::dist(x.pts[0], end) <= md.lines.junction_margin || gx::dist(x.pts[x.pts.len() - 1], end) <= md.lines.junction_margin)).map(|(_, x)| x.hw[0].max(x.hw[1])).fold(0.0, f64::max);
@@ -99,24 +110,25 @@ pub fn run(w: &mut World, md: &MDef, props: &[Prop], rgb: &dyn Fn(P) -> Option<[
             lit as f64 >= d.bar_share * (k + 1) as f64
         };
         let steps = (d.search / d.search_step) as i64;
-        let found = (-steps..=steps).map(|k| s0 + k as f64 * d.search_step).find(|s| bar(*s));
+        let found = line_kind.and_then(|_| (-steps..=steps).map(|k| s0 + k as f64 * d.search_step).find(|s| bar(*s)));
         let s = found.unwrap_or(s0);
         let (a, b) = at_s(s);
-        let give = d.give_way.contains(&o.kind);
-        out.push(Marking {
-            kind: if give { "give_way_line".into() } else { "stop_line".into() },
-            line: vec![gx::round_pt(a), gx::round_pt(b)],
-            width: if give { d.give_way_width } else { d.stop_width },
-            dash: if give { d.give_way_dash } else { [0.0, 0.0] },
-            color: "white".into(),
-            inferred: found.is_none(),
-            filled_by: String::new(),
-            attrs: BTreeMap::new(),
-        });
-        if found.is_some() {
-            seen += 1;
-        } else {
-            inferred += 1;
+        if let Some(give) = line_kind {
+            out.push(Marking {
+                kind: if give { "give_way_line".into() } else { "stop_line".into() },
+                line: vec![gx::round_pt(a), gx::round_pt(b)],
+                width: if give { d.give_way_width } else { d.stop_width },
+                dash: if give { d.give_way_dash } else { [0.0, 0.0] },
+                color: "white".into(),
+                inferred: found.is_none(),
+                filled_by: String::new(),
+                attrs: BTreeMap::new(),
+            });
+            if found.is_some() {
+                seen += 1;
+            } else {
+                inferred += 1;
+            }
         }
         // turn arrows in each stated lane, before the line (lanes listed left to right of travel)
         let Some(tl) = w.map.streets[e.street].attrs.get("turn_lanes") else { continue };
