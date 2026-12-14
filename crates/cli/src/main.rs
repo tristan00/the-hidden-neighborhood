@@ -113,6 +113,24 @@ fn main() -> Result<()> {
             println!("{} sources: {tally:?}; report in {}", rows.len(), out.join(name).display());
             Ok(())
         }
+        "probe" if args.get(1).map(|s| s.as_str()) == Some("--index") => {
+            // mapmaker probe --index <manifest id>: each pinned layer of an arcgis_discover manifest at its own box centre
+            let id = args.get(2).context("manifest id")?;
+            let ms = sources::manifest::load_all(&root.join("sources"))?;
+            let m = ms.iter().find(|m| &m.id == id).with_context(|| format!("no source {id}"))?;
+            let rows = sources::arcgis::check_pinned(m, sources::probe::sample_half()?)?;
+            let mut tsv = String::from("url\toutcome\tcount\tnote\n");
+            let mut tally: std::collections::BTreeMap<&str, usize> = Default::default();
+            for (u, o, n, note) in &rows {
+                *tally.entry(o).or_default() += 1;
+                tsv += &format!("{u}\t{o}\t{n}\t{note}\n");
+            }
+            let out = root.join("out").join("probe");
+            std::fs::create_dir_all(&out)?;
+            std::fs::write(out.join(format!("index_{id}.tsv")), tsv)?;
+            println!("{id}: {} pinned layers: {tally:?}; report in {}", rows.len(), out.join(format!("index_{id}.tsv")).display());
+            Ok(())
+        }
         "probe" => {
             // mapmaker probe <source id> <lat> <lon> [--half M]
             let id = args.get(1).context("source id")?;

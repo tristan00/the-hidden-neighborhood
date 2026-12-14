@@ -79,6 +79,11 @@ pub fn probe(dir: &Path, id: &str, proj: &Proj, half: f64) -> Result<String> {
 }
 
 
+/// the half-size of the square a source is asked over at a sample point (defs/probe.toml)
+pub fn sample_half() -> Result<f64> {
+    Ok(map::defs::load::<ProbeDef>("probe")?.sample_half)
+}
+
 /// one source's answer at its sample point
 pub struct Probed {
     pub id: String,
