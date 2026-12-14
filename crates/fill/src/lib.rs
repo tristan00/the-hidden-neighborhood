@@ -3,7 +3,7 @@
 //! its values in `defs/fill/<module>.toml`. Everything a module adds carries `filled_by` (whole
 //! objects) or is listed in its object's `filled` (attributes); nothing observed is changed.
 //!
-//! Modules: `attribute` (any missing attribute from the place's observed values), `place` (any
+//! Modules: `facade` (the walls' openings and dress), `attribute` (any missing attribute from the place's observed values), `place` (any
 //! object at an anchor, as often as the observed ones), `lot` (fences, gates, drives, walks,
 //! patios), `street` (paint, parking, ramps, stalls, road barriers), `network` (wires, drops,
 //! drains); `check` says where a filled object may stand; `anchor` says where things can stand.
@@ -12,6 +12,7 @@ pub mod anchor;
 pub mod attribute;
 pub mod check;
 pub mod common;
+pub mod facade;
 pub mod lot;
 pub mod network;
 pub mod place;
@@ -55,6 +56,7 @@ pub fn run(map: &mut Map, ledger: &mut Ledger) -> Result<()> {
 fn step(name: &str, c: &mut Ctx) -> Result<()> {
     match name {
         "attribute" => attribute::run(c),
+        "facade" => facade::run(c.map, c.ledger),
         "place" => place::run(c),
         "lot" => lot::run(c),
         "street" => street::run(c),

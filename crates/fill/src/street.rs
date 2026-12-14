@@ -215,7 +215,9 @@ fn ramps(c: &mut Ctx, d: &Def) -> Result<()> {
     let n = corners.len();
     let k = corners.iter().filter(|s| has(s.p)).count();
     let share = common::measured_or(c, "fill/street ramps/share", (n > 0).then(|| k as f64 / n as f64), n, d.min_corners, &d.ramp_share);
-    let len = common::measured_or(c, "fill/street ramps/length", median(lowered.iter().map(|x| x.1).collect()), lowered.len(), d.min_corners, &d.ramp_length);
+    // a ramp's length from the lowered kerbs at corners (the others are drive crossings)
+    let at_corner: Vec<f64> = lowered.iter().filter(|(l, _)| corners.iter().any(|s| gx::line_dist(s.p, l) <= d.ramp_reach)).map(|x| x.1).collect();
+    let len = common::measured_or(c, "fill/street ramps/length", median(at_corner.clone()), at_corner.len(), d.min_corners, &d.ramp_length);
     let (Some(share), Some(len)) = (share, len) else {
         c.ledger.gap("fill/street kerb ramps", "no measured or cited share and length");
         return Ok(());
@@ -287,4 +289,40 @@ fn barriers(c: &mut Ctx, d: &Def) {
         }
     }
     c.ledger.infer("fill/street: road barriers where nothing could see them", added);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::ledger::Ledger;
+    use map::schema::{Map, Street};
+
+    fn street(i: usize, class: &str, stated: bool) -> Street {
+        let y = i as f64 * 30.0;
+        let p = SideParking { position: "lane".into(), orientation: "parallel".into(), depth: 2.0 };
+        Street { id: i, class: class.into(), line: vec![[0.0, y], [100.0, y]], half: [4.0, 4.0], parking: if stated { [p.clone(), p] } else { Default::default() }, ..Default::default() }
+    }
+
+    #[test]
+    fn street_parking_is_drawn_from_streets_of_the_class_and_width_that_state_it() {
+        map::defs::init(&map::defs::test_root());
+        let mut m = Map::default();
+        // six residential streets state parking lanes on both sides, two do not; services state none
+        for i in 0..6 {
+            m.streets.push(street(i, "residential", true));
+        }
+        m.streets.push(street(6, "residential", false));
+        m.streets.push(street(7, "residential", false));
+        m.streets.push(street(8, "service", false));
+        let d: Def = defs::load("fill/street").unwrap();
+        let mut l = Ledger::default();
+        let mut c = Ctx { map: &mut m, ledger: &mut l, country: None };
+        parking(&mut c, &d);
+        for i in [6, 7] {
+            assert!(m.streets[i].parking.iter().all(|p| p.position == "lane" && p.depth == 2.0), "street {i}");
+            assert_eq!(m.streets[i].filled, vec!["parking".to_string()]);
+        }
+        assert!(m.streets[8].parking.iter().all(|p| p.position.is_empty()), "no stated parking of the class");
+        assert!(m.streets[0].filled.is_empty(), "stated parking stays");
+    }
 }

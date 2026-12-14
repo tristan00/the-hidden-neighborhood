@@ -2196,6 +2196,7 @@ name = "cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "concepts",
  "fill",
  "game",
  "map",
@@ -2246,6 +2247,18 @@ checksum = "4975c25ba6a0c525b83d1595ce81a38c8fdfe494c9d54a16d4b5509c57f8dc22"
 dependencies = [
  "bytes",
  "memchr",
+]
+
+[[package]]
+name = "concepts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "observe",
+ "observe_buildings",
+ "observe_land",
+ "observe_lots",
+ "observe_streets",
 ]
 
 [[package]]
@@ -4495,6 +4508,55 @@ dependencies = [
 ]
 
 [[package]]
+name = "observe_buildings"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "geo",
+ "map",
+ "observe",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "observe_land"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "geo",
+ "map",
+ "observe",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "observe_lots"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "geo",
+ "map",
+ "observe",
+ "observe_buildings",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "observe_streets"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "geo",
+ "map",
+ "observe",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "offset-allocator"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6027,6 +6089,7 @@ name = "verify"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "concepts",
  "geo",
  "image",
  "map",

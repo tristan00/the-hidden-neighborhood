@@ -71,8 +71,9 @@ pub fn put(m: &mut Map, row: &Row, size: [f64; 3], kind: &str, s: &Site) -> bool
             m.buildings[b].elements.push(Element { kind: kind.into(), p: pt(s.p), dir: pt(s.dir), z, size: [w, d, height], text: String::new(), colour: vec![], attrs, filled_by: by(), source: String::new() });
         }
         "opening" => {
+            // wall anchors walk the outline: ring 0 of the building's own rings
             let Host::Wall { building, edge, along } = s.host else { return false };
-            m.buildings[building].openings.push(Opening { kind: kind.into(), edge, along, sill: row.z, width: w, height: h, reveal: 0.0, attrs, filled_by: by(), source: String::new() });
+            m.buildings[building].openings.push(Opening { kind: kind.into(), part: None, ring: 0, edge, along, sill: row.z, width: w, height: h, reveal: 0.0, attrs, filled_by: by(), source: String::new() });
         }
         "shrub" => m.shrubs.push(Shrub { rings: vec![rect(s.p, face, w, d.max(w))], height: h, source: "fill".into(), filled_by: by() }),
         "surface" => m.surfaces.push(Surface { kind: kind.into(), rings: vec![rect(s.p, face, w, d.max(w))], lot: None, inferred: false, source: "fill".into(), lift: 0.0, filled_by: by() }),

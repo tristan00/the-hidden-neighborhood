@@ -1,0 +1,12 @@
+[package]
+name = "concepts"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+observe.workspace = true
+observe_buildings.workspace = true
+observe_streets.workspace = true
+observe_lots.workspace = true
+observe_land.workspace = true
+anyhow.workspace = true
