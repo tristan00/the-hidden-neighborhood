@@ -48,8 +48,8 @@ policy = "OSM API usage policy: no heavy use, one request at a time"
 [[host]]
 name = "query.wikidata.org"
 in_flight = 1
-gap_s = 1.05
-policy = "Wikidata Query Service: one query at a time per client (User-Agent policy and 429 on parallel queries)"
+gap_s = 61.0
+policy = "Wikidata Query Service: one query at a time per client (User-Agent policy and 429 on parallel queries); since 2026-12 it answers 429 with Retry-After 1000 s to more than one request a minute ('Aggressively rate-limiting to 1 req / min - this rule was created during active wdqs outage', reply of 2026-12-14): one a minute, back to 1.05 s when the rule is lifted"
 [[host]]
 name = "tile.openstreetmap.org"
 in_flight = 2
