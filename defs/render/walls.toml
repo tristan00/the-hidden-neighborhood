@@ -1,6 +1,8 @@
-# Building walls (crates/render_buildings/src/walls.rs): from the base, reaching down to the lowest
-# ground under the outline, up to the eave or the roof.
-# wall colours by material, where the map states no wall colour
+# Building walls (crates/render_buildings/src/wall.rs, body.rs): from the base, reaching down to the
+# lowest ground under the outline, up to the eave or the roof; below the ground floor (the map's
+# Building.floor) the plinth.
+# the look of each wall material the map names, where the map states no wall colour (a drawing of
+# the material, not a choice of it: the map says which)
 [colour]
 brick = [150, 85, 65]
 siding = [215, 210, 195]
@@ -10,4 +12,19 @@ stone = [160, 155, 145]
 concrete = [180, 180, 175]
 glass = [120, 150, 170]
 metal = [170, 175, 180]
-default = [200, 195, 185]
+# no source states the material: a neutral colour that reads as unknown
+unknown = [200, 195, 185]
+
+# the plinth under the ground floor, by the wall's material: masonry walls stand on their own
+# material a shade darker (a damp-proof course and splash zone darken it), frame walls on a
+# concrete or block foundation wall (IRC R404: foundation walls of concrete or masonry)
+[plinth]
+brick = [120, 70, 55]
+siding = [150, 150, 145]
+wood = [150, 150, 145]
+plaster = [175, 170, 155]
+stone = [135, 130, 120]
+concrete = [150, 150, 145]
+glass = [90, 95, 100]
+metal = [150, 150, 145]
+unknown = [165, 160, 152]

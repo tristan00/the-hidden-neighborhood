@@ -1,0 +1,36 @@
+# Lots: fences, gates, drives, walks, patios where the sources could not see (crates/fill/src/lot).
+
+# Samples along a lot edge (m): the lidar fence detector's 1 m cell (defs/concepts/barrier.toml).
+sample = 1.0
+# A barrier within 1 m of a lot edge runs on it: the same lot-line reach the barrier concept uses
+# to put lidar fences on lot lines (defs/concepts/barrier.toml).
+reach = 1.0
+# Gaps the barrier concept logs when its fence detectors cannot run here: then no lot edge was seen.
+unseen_if_gap = ["fences along lot lines from lidar", "fences from lidar"]
+# Fewer seen edges of a side than 10 and the share is not measured (the min_samples of the measured
+# modes in defs/concepts).
+min_edges = 10
+# Fewer observed gates than 10 and their rate and width are not measured.
+min_gates = 10
+# Gate width when not measured: 32 in = 0.815 m minimum clear width of a gate on an accessible
+# route (2010 ADA Standards 404.2.3).
+gate_width = [{ value = 0.815, source = "2010 ADA Standards 404.2.3: 32 in clear width of doors and gates", coverage = ["USA"] }]
+# A lot edge shorter than 1 m (a kink in the parcel line) gets no fence of its own.
+min_length = 1.0
+# Lots of any use with a house on them get fences.
+uses = ["*"]
+
+[access]
+# Gaps the walk and drive concepts log when they cannot look at the imagery: nothing was seen.
+unseen_if_gap = ["driveways from imagery", "walks and patios from imagery"]
+drive_kinds = ["driveway"]
+walk_kinds = ["walk"]
+patio_kinds = ["patio"]
+# A walk, drive or patio within the 1.5 m door manoeuvring space (fill/check.toml) serves the door.
+door_reach = 1.5
+min_lots = 10
+min_samples = 10
+# Walk width when not measured: 36 in = 0.915 m minimum clear width of a walking surface on an
+# accessible route (2010 ADA Standards 403.5.1).
+walk_width = [{ value = 0.915, source = "2010 ADA Standards 403.5.1: 36 in clear width", coverage = ["USA"] }]
+drive_width = []

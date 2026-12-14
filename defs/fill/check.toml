@@ -1,0 +1,19 @@
+# Where a filled object may stand (crates/fill/src/check.rs).
+
+# A filled object may touch a wall or the carriageway's edge but not stand in them: 0 m. The kit
+# line (fill/anchor.toml) already keeps the lateral offset from the kerb face.
+margin = 0.0
+# Clear space kept in front of a door: a 1.5 m deep manoeuvring space before an entrance door
+# (ISO 21542:2021, accessible entrances: a clear turning space of 1.5 m diameter).
+door_depth = 1.5
+# and beside the leaf: 18 in = 0.455 m latch-side clearance for a front approach (2010 ADA
+# Standards 404.2.4.1, table 404.2.4.1); used as a physical clearance for a hand on a door.
+door_side = 0.455
+# Footprint radius of an observed prop or a tree trunk when nothing states it: half the 0.5 m
+# shoulder breadth of a large adult (ISO 7250-1:2017, ~95th percentile), so a filled object leaves
+# room to pass a person-width around what stands there.
+object_radius = 0.25
+# Bucket size (m) of the spatial index: a performance setting only, results do not depend on it.
+cell = 10.0
+# The ways to doors: nothing filled stands on a walk or a drive.
+keep_clear = ["walk", "driveway"]

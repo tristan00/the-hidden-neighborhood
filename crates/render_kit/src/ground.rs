@@ -32,6 +32,26 @@ impl Grid {
         }
     }
 
+    /// the ground's smooth normal at a point: the normals at the four nodes round it (each from
+    /// the slope between its neighbours) blended by distance
+    pub fn normal(&self, p: Pt) -> P3 {
+        let fx = ((p[0] - self.x0) / self.cell).clamp(0.0, (self.nx - 1) as f64);
+        let fy = ((p[1] - self.y0) / self.cell).clamp(0.0, (self.ny - 1) as f64);
+        let (i, j) = ((fx as usize).min(self.nx.saturating_sub(2)), (fy as usize).min(self.ny.saturating_sub(2)));
+        let (u, v) = (fx - i as f64, fy - j as f64);
+        let z = |a: usize, b: usize| self.z[b.min(self.ny - 1) * self.nx + a.min(self.nx - 1)] as f64;
+        let at = |a: usize, b: usize| -> P3 {
+            let (a0, a1, b0, b1) = (a.saturating_sub(1), a + 1, b.saturating_sub(1), b + 1);
+            let gx = (z(a1, b) - z(a0, b)) / ((a1.min(self.nx - 1) - a0) as f64 * self.cell).max(f64::MIN_POSITIVE);
+            let gy = (z(a, b1) - z(a, b0)) / ((b1.min(self.ny - 1) - b0) as f64 * self.cell).max(f64::MIN_POSITIVE);
+            [-gx, -gy, 1.0]
+        };
+        let (n00, n10, n01, n11) = (at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1));
+        let n: Vec<f64> = (0..3).map(|k| n00[k] * (1.0 - u) * (1.0 - v) + n10[k] * u * (1.0 - v) + n01[k] * (1.0 - u) * v + n11[k] * u * v).collect();
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        [n[0] / l, n[1] / l, n[2] / l]
+    }
+
     pub fn lowest(&self) -> f64 {
         self.z.iter().fold(f64::INFINITY, |a, b| a.min(*b as f64))
     }
@@ -97,5 +117,8 @@ mod tests {
         });
         assert!(n > 1, "cut at the cells it crosses");
         assert!((area - 18.0 * 18.0 / 2.0).abs() < 1e-6, "the pieces cover the triangle");
+        // the slope z = x: every normal leans west by 45 degrees
+        let n = g.normal([7.0, 3.0]);
+        assert!((n[0] + std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-9 && n[1].abs() < 1e-9);
     }
 }
