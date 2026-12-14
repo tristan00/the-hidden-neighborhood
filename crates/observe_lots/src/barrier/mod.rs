@@ -259,6 +259,8 @@ pub fn run(w: &mut World) -> Result<()> {
     let walls: Vec<Vec<P>> = w.bld.iter().flat_map(|b| b.poly.0.iter().map(|p| p.exterior().0.clone())).collect();
     let near_bld = lookup(w, d.mask_cell, &gx::union_all(&[geo::Buffer::buffer(&blds, d.lines.building_gap), w.net.carriage.clone()]));
     let blocked = |p: P| near_bld(p);
+    // the Hough lines are found anywhere: each is checked against its own surface profile below
+    let hough_from = out.len();
     match hough::lidar_lines(w, &d.lines, &blocked, &walls) {
         Some(segs) => {
             let (nf, nh) = (segs.iter().filter(|s| !s.hedge).count(), segs.iter().filter(|s| s.hedge).count());
@@ -277,6 +279,7 @@ pub fn run(w: &mut World) -> Result<()> {
         None => w.ledger.gap("fences from lidar", format!("no {} raster with bands {}, {}, {}, {}, {} here", d.lines.raster, d.lines.mid_band, d.lines.height_band, d.lines.veg_band, d.lines.multi_band, d.lines.density_band)),
     }
     let step_block = lookup(w, d.mask_cell, &geo::Buffer::buffer(&blds, d.steps.building_gap));
+    let hough_to = out.len();
     match steps::retaining_walls(w, &d.steps, &step_block) {
         Ok(v) => {
             w.ledger.observe("retaining walls where the lidar's ground steps", v.len());
@@ -290,17 +293,21 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         Err(e) => w.ledger.gap("retaining walls from the lidar's ground", e),
     }
-    // each lidar line's own surface profile: no ridge there, no barrier
+    // each line's own surface profile (its form where nothing else tells it); a Hough line with no
+    // ridge there is no barrier (the lot-line detector has its own test against the yard rate)
     let mut no_ridge = 0;
     for dr in out.iter_mut() {
         dr.prof = own::profile(w, &d.profile, &pts(&dr.b));
     }
+    let mut k = 0;
     out.retain(|dr| {
-        let keep = dr.tier != t_lid || dr.b.kind == d.retaining_kind || dr.prof.is_none_or(|p| p.0 != "none");
+        let hough = (hough_from..hough_to).contains(&k);
+        k += 1;
+        let keep = !hough || dr.prof.is_none_or(|p| p.0 != "none");
         no_ridge += usize::from(!keep);
         keep
     });
-    w.ledger.observe("lidar lines dropped: their surface profile shows no barrier", no_ridge);
+    w.ledger.observe("lidar Hough lines dropped: their surface profile shows no barrier", no_ridge);
     let n_all = out.len();
     let (out, given, dropped) = tiers::fuse(out, &d.fusion, &d.unknown, &d.untyped);
     for (a, n) in given {
