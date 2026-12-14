@@ -73,6 +73,9 @@ plinth_height = 0.6
 keep_attrs = ["species", "genus", "leaf_type"]
 # the kind of a retaining wall seen where the lidar's ground steps
 retaining_kind = "retaining_wall"
+# the detectors test points against buildings and carriageways rasterised at the aerial cover's cell
+# (defs/concepts/aerial_cover.toml cell), a quarter of the lidar raster's 0.5 m
+mask_cell = 0.25
 
 # heights of barriers whose source has none and the lidar did not see: the place's tagged median
 # (inferred), else the default (inferred)

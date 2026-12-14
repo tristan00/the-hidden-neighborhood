@@ -257,8 +257,8 @@ pub fn run(w: &mut World) -> Result<()> {
         None => w.ledger.gap("fences along lot lines from lidar", format!("no {} raster with bands {}, {}, {} here", d.lot_lidar.raster, d.lot_lidar.mid_band, d.lot_lidar.veg_band, d.lot_lidar.height_band)),
     }
     let walls: Vec<Vec<P>> = w.bld.iter().flat_map(|b| b.poly.0.iter().map(|p| p.exterior().0.clone())).collect();
-    let near_bld = gx::union_all(&[geo::Buffer::buffer(&blds, d.lines.building_gap), w.net.carriage.clone()]);
-    let blocked = |p: P| near_bld.contains(&geo::Point(p));
+    let near_bld = lookup(w, d.mask_cell, &gx::union_all(&[geo::Buffer::buffer(&blds, d.lines.building_gap), w.net.carriage.clone()]));
+    let blocked = |p: P| near_bld(p);
     match hough::lidar_lines(w, &d.lines, &blocked, &walls) {
         Some(segs) => {
             let (nf, nh) = (segs.iter().filter(|s| !s.hedge).count(), segs.iter().filter(|s| s.hedge).count());
@@ -276,8 +276,8 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         None => w.ledger.gap("fences from lidar", format!("no {} raster with bands {}, {}, {}, {}, {} here", d.lines.raster, d.lines.mid_band, d.lines.height_band, d.lines.veg_band, d.lines.multi_band, d.lines.density_band)),
     }
-    let step_block = geo::Buffer::buffer(&blds, d.steps.building_gap);
-    match steps::retaining_walls(w, &d.steps, &|p| step_block.contains(&geo::Point(p))) {
+    let step_block = lookup(w, d.mask_cell, &geo::Buffer::buffer(&blds, d.steps.building_gap));
+    match steps::retaining_walls(w, &d.steps, &step_block) {
         Ok(v) => {
             w.ledger.observe("retaining walls where the lidar's ground steps", v.len());
             for s in v {
@@ -360,6 +360,18 @@ pub fn run(w: &mut World) -> Result<()> {
 
 /// lidar barriers low enough to be guard rails and running along a carriageway's edge (STR212):
 /// typed guard rail; the count
+/// a test of points against an area, rasterised once over the map (a point-in-polygon test per
+/// raster cell against every building is too slow)
+fn lookup(w: &World, cell: f64, m: &MultiPolygon) -> impl Fn(P) -> bool {
+    let n = (2.0 * w.half / cell).ceil() as usize;
+    let mut k = map::grid::Mask::empty(n, n, -w.half, -w.half, cell);
+    k.fill(m, true);
+    move |p: P| {
+        let (i, j) = (((p.x - k.x0) / k.cell).floor(), ((p.y - k.y0) / k.cell).floor());
+        i >= 0.0 && j >= 0.0 && (i as usize) < k.nx && (j as usize) < k.ny && k.v[j as usize * k.nx + i as usize]
+    }
+}
+
 fn guard_rails(w: &World, d: &Def, out: &mut [Draft], t_lid: usize) -> usize {
     let g = &d.guard_rail;
     let mut idx = gx::SegIndex::new();

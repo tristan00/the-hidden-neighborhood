@@ -11,11 +11,11 @@ fn square(x0: f64, y0: f64, s: f64) -> Vec<[f64; 2]> {
 fn map() -> Map {
     map::defs::init(&map::defs::test_root());
     let mut m = Map { meta: Meta { half_size: 50.0, curb_height: 0.15, ..Default::default() }, ..Default::default() };
-    m.surfaces.push(Surface { kind: "asphalt".into(), rings: vec![square(0.0, 0.0, 10.0)], lot: None, inferred: false, source: String::new(), lift: 0.0, filled_by: String::new() });
-    m.surfaces.push(Surface { kind: "walk".into(), rings: vec![square(0.0, 10.0, 2.0)], lot: None, inferred: false, source: String::new(), lift: 0.15, filled_by: String::new() });
+    m.surfaces.push(Surface { kind: "asphalt".into(), rings: vec![square(0.0, 0.0, 10.0)], lot: None, inferred: false, source: String::new(), lift: 0.0, filled_by: String::new(), material: String::new() });
+    m.surfaces.push(Surface { kind: "walk".into(), rings: vec![square(0.0, 10.0, 2.0)], lot: None, inferred: false, source: String::new(), lift: 0.15, filled_by: String::new(), material: String::new() });
     m.curbs.push(Curb { line: vec![[0.0, 10.0], [10.0, 10.0]], height: 0.0, lowered: false, inferred: false, filled_by: String::new() });
-    m.curbs.push(Curb { line: vec![[0.0, 20.0], [10.0, 20.0]], height: 0.0, lowered: true, inferred: false, filled_by: String::new() });
-    m.markings.push(Marking { kind: "centre".into(), line: vec![[0.0, 5.0], [10.0, 5.0]], width: 0.1, dash: [3.0, 3.0], color: "white".into(), inferred: false, filled_by: String::new() });
+    m.curbs.push(Curb { line: vec![[0.0, 20.0], [10.0, 20.0]], height: 0.0, lowered: true, inferred: false, filled_by: String::new(), material: String::new() });
+    m.markings.push(Marking { kind: "centre".into(), line: vec![[0.0, 5.0], [10.0, 5.0]], width: 0.1, dash: [3.0, 3.0], color: "white".into(), inferred: false, filled_by: String::new(), material: String::new() });
     m.rails.push(Rail { kind: "tram".into(), line: vec![[0.0, 2.0], [10.0, 2.0]], gauge: 1.435, in_street: true, inferred: false });
     m
 }

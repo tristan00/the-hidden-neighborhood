@@ -327,4 +327,6 @@ pub struct Def {
     pub keep_attrs: Vec<String>,
     /// the kind a retaining wall seen in the ground's steps gets
     pub retaining_kind: String,
+    /// cell of the masks the detectors test points against (m)
+    pub mask_cell: f64,
 }

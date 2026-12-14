@@ -59,7 +59,7 @@ pub struct SideParking {
     pub depth: f64,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Surface {
     pub kind: String,
     pub rings: Rings,
@@ -72,6 +72,10 @@ pub struct Surface {
     /// the fill module that made it; empty when observed or inferred from observation
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub filled_by: String,
+    /// what it is made of, where its kind does not say and something observed it (a driveway's
+    /// concrete, asphalt, paving or gravel)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub material: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
