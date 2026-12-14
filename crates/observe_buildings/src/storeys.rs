@@ -6,10 +6,11 @@
 //! construction period too (storeys were taller before the wars than after), and a building of a known
 //! year takes its period's.
 //!
-//! A roof storey: where no source states the storeys in the roof and the roof's rise is measured
-//! (or stated), the roof holds a habitable storey when the attic floor at the eave has the
-//! building code's room height over the code's share of its area: under a ridge rising `rise` over
-//! the half width, the share with at least `head` of height is 1 - head / rise.
+//! A roof storey: where no source states the storeys in the roof, the roof holds a habitable storey
+//! when the lidar shows it lit (dormers measured on it, roof_lidar) and its measured rise gives the
+//! attic floor at the eave the building code's room height over the code's share of its area: under
+//! a ridge rising `rise` over the half width, the share with at least `head` of height is
+//! 1 - head / rise. A tall roof without dormers may be a loft void: no storey is taken from it.
 
 use crate::building::Def as BDef;
 use observe::world::World;
@@ -99,7 +100,8 @@ pub fn run(w: &mut World) -> Result<()> {
     for b in w.bld.iter_mut() {
         let guessed = |n: &str| b.b.inferred.iter().any(|x| x == n);
         let rise = b.b.ridge - b.b.eave;
-        if b.b.roof_levels.is_some() || guessed("roof_height") || rise <= d.head {
+        let lit = b.b.elements.iter().any(|e| e.kind == "dormer" && e.source == "lidar");
+        if b.b.roof_levels.is_some() || guessed("roof_height") || !lit || rise <= d.head {
             continue;
         }
         if 1.0 - d.head / rise >= d.head_share {
@@ -108,7 +110,7 @@ pub fn run(w: &mut World) -> Result<()> {
             roofed += 1;
         }
     }
-    w.ledger.infer("roof storeys from the measured roof rise", roofed);
+    w.ledger.infer("roof storeys from the measured roof rise and dormers seen in the lidar", roofed);
     w.ledger.infer("storeys counted from the measured wall height", counted);
     w.ledger.infer("storeys counted with the storey height of the building's construction period", by_era);
     Ok(())

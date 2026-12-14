@@ -10,6 +10,9 @@ compass = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "
 # OSM roof:orientation=across: the ridge across the long side (https://wiki.openstreetmap.org/wiki/Key:roof:orientation)
 across = "across"
 learn_min = 10
+# ... and the class's most common shape is taken only when it holds half of them: a plurality of a
+# split vote is no rule: it would give every untold shed the shape of a third of the told ones
+learn_share = 0.5
 default = { shape = "flat", material = "asphalt" }
 
 [class]

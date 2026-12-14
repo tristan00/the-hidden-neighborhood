@@ -2,8 +2,9 @@
 //! each with its source).
 //! - Porches measured in the lidar at a house's door: in front of the wall holding the door, columns
 //!   of samples standing at a porch roof's height (crowns left out), outside every footprint and off
-//!   the carriageway, reaching at least `min_depth` out; their extent along the wall and out from it
-//!   is the porch, its height their median. Kept only when the orthophoto under it is not mostly
+//!   the carriageway, reaching at least `min_depth` out (the house's eave over the porch skipped
+//!   near the wall); the unbroken run of such columns at the door, its reach out from the wall, is
+//!   the porch, its height their median. Kept only when the orthophoto under it is not mostly
 //!   vegetation (decks found in the lidar were shrubs and parked cars in the earlier version, N43:
 //!   a porch roof stands above a car and is not green).
 //! - Mapped porches (building=porch) are open structures (building.toml open_types).
@@ -32,6 +33,8 @@ struct Porch {
     out: [f64; 2],
     /// a column counts when it reaches this far (m) out
     min_depth: f64,
+    /// samples nearer the wall than this (m) standing above a porch roof are the house's eave over it
+    eave: f64,
     /// a porch is at least this wide (m) and this large (m2)
     min_width: f64,
     min_area: f64,
@@ -142,7 +145,8 @@ pub fn run(w: &mut World) -> Result<()> {
             let len = gx::dist(a, c);
             let t = gx::norm(gx::sub(c, a));
             let o = P { x: t.y, y: -t.x };
-            let (mut s0, mut s1, mut depth, mut cells, mut hs) = (f64::INFINITY, f64::NEG_INFINITY, 0f64, 0usize, vec![]);
+            // the porch columns: (position along the wall, reach out, heights)
+            let mut cols: Vec<(f64, f64, Vec<f64>)> = vec![];
             let mut s = step / 2.0;
             while s < len {
                 let mut off = d.porch.out[0];
@@ -150,8 +154,17 @@ pub fn run(w: &mut World) -> Result<()> {
                 let mut col_hs = vec![];
                 while off < d.porch.out[1] {
                     let p = gx::add(gx::add(a, gx::mul(t, s)), gx::mul(o, off));
-                    let h = l.surface(p).map(|z| z - ground).filter(|h| *h >= d.porch.height[0] && *h <= d.porch.height[1]);
-                    let Some(h) = h else { break };
+                    // the top whatever covers it: an eave's edge splits pulses as a crown does
+                    // (crowns are left out by the cover check below)
+                    let Some(h) = l.top(p).map(|z| z - ground) else { break };
+                    // the house's own eave hides the porch roof under it near the wall
+                    if h > d.porch.height[1] && off < d.porch.eave {
+                        off += step;
+                        continue;
+                    }
+                    if h < d.porch.height[0] || h > d.porch.height[1] {
+                        break;
+                    }
                     if in_building(p) || carriage.contains(&geo::Point(p)) {
                         break;
                     }
@@ -160,14 +173,25 @@ pub fn run(w: &mut World) -> Result<()> {
                     off += step;
                 }
                 if col >= d.porch.min_depth {
-                    s0 = s0.min(s);
-                    s1 = s1.max(s);
-                    depth = depth.max(col);
-                    cells += col_hs.len();
-                    hs.extend(col_hs);
+                    cols.push((s, col, col_hs));
                 }
                 s += step;
             }
+            // the unbroken run of columns at the door (or nearest it): a porch is one roof
+            let at = gx::dot(gx::sub(dp, a), t);
+            let mut runs: Vec<Vec<&(f64, f64, Vec<f64>)>> = vec![];
+            for c in &cols {
+                match runs.last_mut() {
+                    Some(r) if c.0 - r[r.len() - 1].0 <= step + step / 2.0 => r.push(c),
+                    _ => runs.push(vec![c]),
+                }
+            }
+            let gap = |r: &Vec<&(f64, f64, Vec<f64>)>| (r[0].0 - at).max(at - r[r.len() - 1].0).max(0.0);
+            let Some(run) = runs.iter().min_by(|x, y| gap(x).total_cmp(&gap(y))).filter(|r| gap(r) <= d.porch.min_width) else { continue };
+            let (s0, s1) = (run[0].0, run[run.len() - 1].0);
+            let depth = run.iter().map(|c| c.1).fold(0.0, f64::max);
+            let mut hs: Vec<f64> = run.iter().flat_map(|c| c.2.iter().copied()).collect();
+            let cells = hs.len();
             let width = s1 - s0 + step;
             if hs.is_empty() || width < d.porch.min_width || cells as f64 * step * step < d.porch.min_area {
                 continue;

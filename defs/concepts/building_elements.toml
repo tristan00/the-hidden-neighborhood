@@ -11,6 +11,9 @@ height = [2.0, 4.5]
 out = [0.3, 4.0]
 # a column counts when it reaches 1 m out (porches.rs:33)
 min_depth = 1.0
+# within 1 m of the wall a sample above porch height is the house's eave over the porch roof
+# (overhangs run to 0.9 m, Ching, Building Construction Illustrated, ch. 6; fill/facade.toml overhang)
+eave = 1.0
 # a porch is at least 1.5 m wide and 3 m2 (porches.rs:43)
 min_width = 1.5
 min_area = 3.0

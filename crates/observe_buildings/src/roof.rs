@@ -46,10 +46,12 @@ pub struct Def {
     /// with at least this many roofs of a class stated or measured here, that class's untold roofs
     /// take their most common shape (the place's own roofs over the class default)
     learn_min: usize,
+    /// ... when the most common shape holds at least this share of them (a split vote says nothing)
+    learn_share: f64,
 }
 
 /// the shape most common among this place's stated or measured roofs of each class (with at least
-/// `learn_min` of them), and how many roofs of each class were seen
+/// `learn_min` of them, the shape held by `learn_share` of them), and how many roofs of each class were seen
 pub fn learnt_shapes(bld: &[observe::world::Bld], d: &Def) -> (BTreeMap<String, String>, BTreeMap<String, usize>) {
     let mut seen: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
     for b in bld {
@@ -61,8 +63,8 @@ pub fn learnt_shapes(bld: &[observe::world::Bld], d: &Def) -> (BTreeMap<String, 
         .iter()
         .filter_map(|(class, by)| {
             let n: usize = by.values().sum();
-            let (shape, _) = by.iter().max_by_key(|(_, c)| **c)?;
-            (n >= d.learn_min).then(|| (class.clone(), shape.clone()))
+            let (shape, c) = by.iter().max_by_key(|(_, c)| **c)?;
+            (n >= d.learn_min && *c as f64 >= d.learn_share * n as f64).then(|| (class.clone(), shape.clone()))
         })
         .collect();
     (learnt, seen.into_iter().map(|(c, by)| (c, by.values().sum())).collect())
