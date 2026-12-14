@@ -1,0 +1,39 @@
+# The road graph and walkways (crates/game/src/roads.rs).
+# street ends closer than this (m) are one node (the old road graph merged on a 0.5 m grid, remote
+# gamify/roads.rs)
+snap = 0.5
+# a dangling end is joined to the nearest node within this (m) when the link crosses no building
+# (remote gamify/roads.rs JOIN 4 m); such links are marked inferred
+join = 4.0
+# a node within this (m) of the map's edge is where a road leaves the map (remote: EDGE 4 m)
+exit_margin = 4.0
+# a car leaving goes to an exit at least this far (m) away (remote gamify/roads.rs: 40 m)
+exit_min = 40.0
+# street classes cars drive (defs/game/grid.toml drive_streets)
+# speed on the straight (m/s) by class: the middle of the design-speed ranges of urban streets
+# (AASHTO A Policy on Geometric Design of Highways and Streets 2018, ch. 5-7: local 20-30 mph,
+# collector 30-45, arterial 30-55); service roads and alleys at walking-pace-plus (10 mph, ITE
+# Traditional Neighborhood Development guidance); living streets at walking pace (7 km/h, the
+# Dutch woonerf rule, RVV 1990 art. 44)
+speed = { motorway = 27.0, trunk = 22.0, primary = 17.0, secondary = 15.0, tertiary = 13.0, unclassified = 11.0, residential = 11.0, link = 11.0, road = 11.0, busway = 13.0, service = 4.5, alley = 4.5, driveway = 2.2, parking_aisle = 2.2, living_street = 2.0 }
+# through a turn sharper than corner_deg a car slows to corner_speed (m/s): the old lane model
+# (remote gamify/roads.rs: 40 degrees, 3.5 m/s) - a 3.5 m/s turn on a 6 m radius is a lateral
+# acceleration of 2 m/s2, within the 3-4 m/s2 comfort limit of AASHTO 2018 3.3.4
+corner_deg = 40.0
+corner_speed = 3.5
+# walkways: a sidewalk's centre runs at half the sidewalk's width out from the kerb, but at least
+# this far (m) (remote gamify.rs: max(walk/2, 0.6)); walkways shorter than min_walkway (m) are dropped
+sidewalk_min = 0.6
+min_walkway = 14.0
+# classes walked on their centreline
+walk_classes = ["pedestrian", "footway", "path", "living_street", "steps", "cycleway"]
+
+# the side traffic keeps to. Measured first: on divided roads (two one-way carriageways side by side
+# running opposite ways, less than pair_gap m apart and within pair_tol of parallel - cosine), the
+# side each carriageway lies on says it; at least min_pairs pairs, else the place's country: the
+# countries that drive on the left (Wikipedia "Left- and right-hand traffic", list by country,
+# ADM0_A3 codes); every other country drives on the right
+pair_gap = 40.0
+pair_tol = 0.95
+min_pairs = 2
+left = ["GBR", "IRL", "IMN", "JEY", "GGY", "MLT", "CYP", "AUS", "NZL", "JPN", "IND", "PAK", "BGD", "LKA", "NPL", "BTN", "THA", "MYS", "SGP", "IDN", "BRN", "TLS", "HKG", "MAC", "ZAF", "LSO", "SWZ", "BWA", "NAM", "ZWE", "ZMB", "MWI", "MOZ", "TZA", "KEN", "UGA", "MUS", "SYC", "JAM", "TTO", "BRB", "BHS", "GUY", "SUR", "FJI", "PNG", "SLB", "TON", "WSM", "KIR", "TUV", "NRU", "ATG", "DMA", "GRD", "KNA", "LCA", "VCT", "VGB", "VIR", "AIA", "MSR", "CYM", "TCA", "BMU", "FLK", "SHN", "COK", "NIU", "NFK", "CXR", "CCK", "PCN", "MDV"]

@@ -1,0 +1,32 @@
+# Ground surfaces (crates/render_ground/src/ground/surface.rs): each kind's material key (its look
+# in defs/render/materials.toml; its colour is the palette's, shared with the plan). A kind not
+# listed here is drawn in the unstated colour, a neutral grey.
+unstated = [128, 128, 128]
+
+[kind]
+asphalt = { material = "asphalt" }
+parking_lane = { material = "asphalt" }
+parking_bay = { material = "asphalt" }
+cycle_track = { material = "asphalt" }
+concrete = { material = "concrete" }
+island = { material = "concrete" }
+driveway = { material = "concrete" }
+paving = { material = "paving" }
+walk = { material = "paving" }
+patio = { material = "paving" }
+sett = { material = "sett" }
+gravel = { material = "gravel" }
+bare = { material = "soil" }
+mulch = { material = "soil" }
+grass = { material = "grass" }
+lawn = { material = "grass" }
+vegetation = { material = "grass" }
+turf = { material = "grass" }
+track = { material = "track" }
+deck = { material = "deck" }
+# water at the level the terrain gives over it (lidar terrain models flatten water bodies to their
+# surface: the hydro-flattening of the USGS Lidar Base Specification and IGN's RGE ALTI)
+water = { material = "water" }
+# a pool: water 0.15 m under a 0.3 m coping 0.03 m over the deck (APSP/ICC-5 residential pools),
+# coping in concrete's colour
+pool = { material = "water", sunk = 0.15, rim = [0.3, 0.03], rim_colour = [210, 205, 195] }

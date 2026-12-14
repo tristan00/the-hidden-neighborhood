@@ -1,5 +1,9 @@
-# The ground of the 3D view (crates/render_ground/src/terrain.rs): the map square in the palette's
-# background colour, and beyond it:
-# ground beyond the map square, so the horizon is not empty
-outside = [150, 160, 135]
+# The ground of the 3D view (crates/render_ground/src/ground/terrain.rs): the map square where no
+# surface of the map lies, and the land beyond it. Neither is stated by the map: both are drawn in
+# neutral greys, the square a shade lighter, so that ground nothing covers shows as such (a map
+# whose land cover is complete leaves none of it in sight).
+unstated = [150, 150, 146]
+outside = [132, 132, 128]
 outside_reach = 2000.0
+# the land beyond lies 0.05 m under the map's lowest ground, so it never shows through the square
+outside_drop = 0.05

@@ -19,11 +19,11 @@ const FILE_LINES: usize = 800;
 const ALLOW: &[Allow] = &[
     // unit and format conversions: fixed by definition, nothing to measure
     ("observe_land/src/aerial_cover.rs", "3.0", "b(\"blue\")?) / 3.0", "luma: the mean of the three colour channels"),
-    ("observe_streets/src/marking.rs", "3.0", "c[2]) / 3.0", "brightness: the mean of the three colour channels"),
+    ("observe_streets/src/marking/mod.rs", "3.0", "c[2]) / 3.0", "brightness: the mean of the three colour channels"),
     ("observe_buildings/src/building_check.rs", "100.0", "* 100.0", "shares written as percentages in a ledger message"),
     ("observe_buildings/src/roof_lidar.rs", "360.0", "rem_euclid(360.0)", "degrees in a turn (compass bearing 0-360)"),
     // numerical guards, not values
-    ("observe_streets/src/marking.rs", "1e-9", "m.max(1e-9)", "guard against division by a zero mean"),
+    ("observe_streets/src/marking/lines.rs", "1e-9", "m.max(1e-9)", "guard against division by a zero mean"),
     // not fixed here: tree.rs is being edited on another branch (reported)
     ("observe_land/src/tree.rs", "1000.0", "(v * 1000.0) as i64", "NOT FIXED: orders heights by millimetres; f64::total_cmp would need no constant"),
     ("observe_land/src/tree.rs", "12", "u.iter().take(12)", "NOT FIXED: examples listed in a ledger gap; core::ledger::examples (defs/ledger.toml) does this"),
@@ -53,6 +53,8 @@ const ALLOW: &[Allow] = &[
     ("map/src/calendar.rs", "*", "let mp = (5 * doy + 2) / 153;", "Hinnant civil_from_days: March-based month"),
     ("map/src/calendar.rs", "*", "yoe + era * 400 + if mp < 10 { 0 } else { 1 }", "Hinnant civil_from_days: January and February belong to the next civil year"),
     // published formulas whose coefficients are in defs/
+    ("render/src/light/sky.rs", "*", "let (x, y) = (3.0 * u / (2.0 * u - 8.0 * v + 4.0), 2.0 * v / (2.0 * u - 8.0 * v + 4.0));", "CIE 15:2004 eq. 7.5: chromaticity x, y from the CIE 1960 u, v of the Planckian locus"),
+    ("render/src/material/noise.rs", "*", "const LOWBIAS32: (u32, u32, u32, u32, u32) = (16, 0x7feb_352d, 15, 0x846c_a68b, 16);", "the lowbias32 integer hash (C. Wellons, hash-prospector): its published shifts and multipliers"),
     ("map/src/sun.rs", "5", "eqtime: [f64; 5],", "NOAA solar position: the equation of time has five terms (defs/sun.toml)"),
     ("map/src/sun.rs", "7", "decl: [f64; 7],", "NOAA solar position: the declination has seven terms (defs/sun.toml)"),
     ("map/src/sun.rs", "*", "let decl = c[0] + c[1] * g.cos()", "NOAA solar position: declination series to the third harmonic"),
@@ -79,6 +81,17 @@ const ALLOW: &[Allow] = &[
     ("sources/src/net.rs", "400", "const CLIENT_ERRORS", "HTTP 4xx class (RFC 9110, 15.5)"),
     ("sources/src/net.rs", "0xcbf29ce484222325", "const FNV_OFFSET", "FNV-1a 64-bit offset basis"),
     ("sources/src/net.rs", "0x100000001b3", "const FNV_PRIME", "FNV-1a 64-bit prime"),
+    ("game/src/rng.rs", "0x9e3779b97f4a7c15", "const GAMMA", "SplitMix64 increment (Steele, Lea and Flood 2014)"),
+    ("game/src/rng.rs", "0xbf58476d1ce4e5b9", "const MIX1", "SplitMix64 output mix multiplier (Steele, Lea and Flood 2014)"),
+    ("game/src/rng.rs", "0x94d049bb133111eb", "const MIX2", "SplitMix64 output mix multiplier (Steele, Lea and Flood 2014)"),
+    ("game/src/rng.rs", "30", "const SHIFT1", "SplitMix64 output mix shift (Steele, Lea and Flood 2014)"),
+    ("game/src/rng.rs", "27", "const SHIFT2", "SplitMix64 output mix shift (Steele, Lea and Flood 2014)"),
+    ("game/src/rng.rs", "31", "const SHIFT3", "SplitMix64 output mix shift (Steele, Lea and Flood 2014)"),
+    ("game/src/rng.rs", "0xcbf29ce484222325", "const FNV_OFFSET", "FNV-1a 64-bit offset basis"),
+    ("game/src/rng.rs", "0x0100000001b3", "const FNV_PRIME", "FNV-1a 64-bit prime"),
+    ("game/src/plan.rs", "4", "const YEAR_DIGITS", "ISO 8601-1: a calendar date starts with a four-digit year"),
+    ("game/src/body.rs", "100.0", "const CM", "centimetres in a metre (SI)"),
+    ("game/src/wildlife/mod.rs", "10000.0", "const M2_PER_HA", "square metres in a hectare (SI Brochure table 8)"),
     // the protobuf wire format (protobuf.dev, "Encoding")
     ("sources/src/protobuf.rs", "0x7f", "const VARINT_PAYLOAD", "protobuf varint: 7 payload bits a byte"),
     ("sources/src/protobuf.rs", "0x80", "const VARINT_MORE", "protobuf varint: continuation bit"),

@@ -6,7 +6,7 @@
 //! Modules: `facade` (the walls' openings and dress), `attribute` (any missing attribute from the place's observed values), `place` (any
 //! object at an anchor, as often as the observed ones), `lot` (fences, gates, drives, walks,
 //! patios), `street` (paint, parking, ramps, stalls, road barriers), `network` (wires, drops,
-//! drains); `check` says where a filled object may stand; `anchor` says where things can stand.
+//! drains); `interior` (levels, rooms, doors and stairs inside buildings); `check` says where a filled object may stand; `anchor` says where things can stand.
 
 pub mod anchor;
 pub mod attribute;
@@ -17,6 +17,7 @@ pub mod lot;
 pub mod network;
 pub mod place;
 pub mod street;
+pub mod interior;
 
 use anyhow::{bail, Result};
 use map::defs;
@@ -55,6 +56,10 @@ pub fn run(map: &mut Map, ledger: &mut Ledger) -> Result<()> {
 
 fn step(name: &str, c: &mut Ctx) -> Result<()> {
     match name {
+        interior::levels::NAME => interior::levels::run(c),
+        interior::rooms::NAME => interior::rooms::run(c),
+        interior::connect::NAME => interior::connect::run(c),
+        interior::furnish::NAME => interior::furnish::run(c),
         "attribute" => attribute::run(c),
         "facade" => facade::run(c.map, c.ledger),
         "place" => place::run(c),

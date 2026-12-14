@@ -85,7 +85,10 @@ pub fn check_map(map: &Map) -> Result<Vec<Check>> {
 /// every check on a map and, when there is one, its game layer
 pub fn check_all(map: &Map, game: Option<&GameLayer>) -> Result<Vec<Check>> {
     let d: Def = defs::load("coherence")?;
-    Ok(run_checks(map, game, &d))
+    let mut out = run_checks(map, game, &d);
+    // what fill made: interiors and yards (crates/verify/src/fill.rs)
+    out.extend(crate::fill::check_map(map)?);
+    Ok(out)
 }
 
 pub(crate) fn run_checks(map: &Map, game: Option<&GameLayer>, d: &Def) -> Vec<Check> {
@@ -116,7 +119,7 @@ pub fn run(dir: &Path) -> Result<()> {
         Err(_) => None,
     };
     let t = std::time::Instant::now();
-    let checks = run_checks(&map, game.as_ref(), &d);
+    let checks = check_all(&map, game.as_ref())?;
     let mut out = serde_json::Map::new();
     let (mut failing, mut flagging) = (0, 0);
     for c in &checks {

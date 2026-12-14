@@ -1,0 +1,231 @@
+//! Light (defs/render/light.toml, defs/render/weather.toml): the sun where it stands at the render
+//! time over the map's place (map::sun), drawn through the engine's physical atmosphere (sky,
+//! aerial perspective, and the sky's light on the scene from an environment map it renders), a
+//! fixed exposure from the clear-sky daylight model, cascaded and contact shadows, screen-space
+//! and baked sky occlusion, fog from the weather's visibility, wet and snowy surfaces, and lamp
+//! light at night. Everything follows the render time and the weather; nothing follows the camera.
+
+pub mod lamps;
+pub mod occlusion;
+pub mod sky;
+pub mod weather;
+
+use crate::camera::to_bevy;
+use crate::defs::Defs;
+use crate::material::{self, Table, World};
+use crate::TheMap;
+use anyhow::Result;
+use bevy::anti_alias::taa::TemporalAntiAliasing;
+use bevy::camera::{Exposure, Hdr};
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::light::{Atmosphere, AtmosphereEnvironmentMapLight, NotShadowCaster, NotShadowReceiver, CascadeShadowConfigBuilder, DirectionalLightShadowMap, GlobalAmbientLight, ShadowFilteringMethod};
+use bevy::light::atmosphere::ScatteringMedium;
+use bevy::pbr::{AtmosphereSettings, ContactShadows, DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion};
+use bevy::post_process::bloom::Bloom;
+use bevy::prelude::*;
+use bevy::render::view::Msaa;
+use lamps::{Lamp, LampsDef};
+use occlusion::OcclusionDef;
+use serde::Deserialize;
+use sky::{DaylightDef, ExposureDef, PlanckDef, RenderTime, TimeDef};
+use weather::Weather;
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SunDef {
+    pub outside_lux: f64,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SkyDef {
+    pub falloff_resolution: u32,
+    pub phase_resolution: u32,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ShadowsDef {
+    pub map: u32,
+    pub cascades: usize,
+    pub first_cascade: f64,
+    pub max_distance: f64,
+    pub normal_bias: f64,
+    pub contact_steps: u32,
+    pub contact_thickness: f64,
+    pub contact_length: f64,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct FogDef {
+    pub colour: [u8; 3],
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct LightDef {
+    pub time: TimeDef,
+    pub sun: SunDef,
+    pub daylight: DaylightDef,
+    pub exposure: ExposureDef,
+    pub sky: SkyDef,
+    pub shadows: ShadowsDef,
+    pub occlusion: OcclusionDef,
+    pub fog: FogDef,
+    pub lamps: LampsDef,
+    pub planck: PlanckDef,
+}
+
+impl LightDef {
+    pub fn load() -> Result<LightDef> {
+        map::defs::load("render/light")
+    }
+}
+
+/// the conditions a frame is rendered in: when, and in what weather
+#[derive(Resource, Clone, Debug, PartialEq)]
+pub struct Conditions {
+    pub time: RenderTime,
+    pub weather: Weather,
+}
+
+/// what the conditions give, for the readout and the reports
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct Lighting {
+    pub elevation: f64,
+    pub azimuth: f64,
+    pub daylight_lux: f64,
+    pub ev100: f64,
+    pub lamps_on: bool,
+}
+
+#[derive(Component)]
+pub struct Sun;
+
+/// the cloud deck: a dome over everything, as opaque as the cloud cover, glowing with the
+/// overcast sky's luminance (a uniform sky: luminance = diffuse illuminance / pi); the engine's
+/// atmosphere only knows a clear sky lit by the sun
+#[derive(Component)]
+pub struct Cloud(Handle<StandardMaterial>);
+
+pub fn plugin(app: &mut App, d: &LightDef) {
+    app.insert_resource(DirectionalLightShadowMap { size: d.shadows.map as usize })
+        // the clear sky's light comes from the atmosphere's environment map; a flat term only for cloud (follow)
+        .insert_resource(GlobalAmbientLight { brightness: 0.0, ..default() })
+        .insert_resource(ClearColor(Color::BLACK))
+        .init_resource::<Lighting>()
+        .add_systems(Startup, spawn)
+        .add_systems(PostUpdate, follow.run_if(resource_exists_and_changed::<Conditions>));
+}
+
+/// the camera's light handling, the same for every view: HDR with AgX tone mapping, the exposure
+/// set by `follow`, temporal anti-aliasing (no multisampling: the screen-space passes need a
+/// single-sampled depth), screen-space ambient occlusion, contact shadows, the atmosphere and its
+/// environment light, fog, and the engine's natural bloom
+pub fn camera(d: &LightDef) -> impl Bundle {
+    (
+        (Hdr, Tonemapping::AgX, Exposure::default(), Msaa::Off, TemporalAntiAliasing::default(), ShadowFilteringMethod::Temporal),
+        ScreenSpaceAmbientOcclusion { constant_object_thickness: d.occlusion.ssao_thickness as f32, ..default() },
+        ContactShadows { linear_steps: d.shadows.contact_steps, thickness: d.shadows.contact_thickness as f32, length: d.shadows.contact_length as f32 },
+        (AtmosphereSettings::default(), AtmosphereEnvironmentMapLight::default()),
+        DistanceFog { color: Color::NONE, ..default() },
+        Bloom::NATURAL,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, lens: Res<crate::Lens>, mut media: ResMut<Assets<ScatteringMedium>>, mut meshes: ResMut<Assets<Mesh>>, mut standard: ResMut<Assets<StandardMaterial>>) {
+    let d = &defs.light;
+    let medium = media.add(ScatteringMedium::earth(d.sky.falloff_resolution, d.sky.phase_resolution));
+    commands.spawn(Atmosphere::earth(medium));
+    commands.spawn((
+        DirectionalLight { illuminance: d.sun.outside_lux as f32, shadow_maps_enabled: true, shadow_normal_bias: d.shadows.normal_bias as f32, ..default() },
+        CascadeShadowConfigBuilder { num_cascades: d.shadows.cascades, first_cascade_far_bound: d.shadows.first_cascade as f32, maximum_distance: d.shadows.max_distance as f32, ..default() }.build(),
+        Transform::default(),
+        Sun,
+    ));
+    lamps::spawn(&mut commands, &map.0, &d.lamps, &d.planck);
+    let deck = standard.add(StandardMaterial { base_color: Color::NONE, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, ..default() });
+    // beyond everything the map draws
+    let radius = (2.0 * lens.far) as f32;
+    commands.spawn((Mesh3d(meshes.add(Sphere::default().mesh().build())), MeshMaterial3d(deck.clone()), Transform::from_scale(Vec3::splat(radius)), NotShadowCaster, NotShadowReceiver, Cloud(deck)));
+}
+
+/// where the sun is, how bright the day is and what the exposure is, at the conditions over a map
+pub fn lighting(c: &Conditions, meta: &map::schema::Meta, d: &LightDef) -> Lighting {
+    let s = c.time.sun(meta.lat, meta.lon);
+    let day = sky::daylight(s.elevation, c.weather.cloud, d.sun.outside_lux, &d.daylight);
+    Lighting { elevation: s.elevation, azimuth: s.azimuth, daylight_lux: day.global, ev100: sky::ev100(day.global, &d.exposure), lamps_on: day.global < d.lamps.switch_lux }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn follow(
+    conditions: Res<Conditions>,
+    defs: Res<Defs>,
+    map: Res<TheMap>,
+    table: Res<Table>,
+    mut materials: ResMut<Assets<World>>,
+    mut now: ResMut<Lighting>,
+    mut sun: Query<(&mut Transform, &mut DirectionalLight), With<Sun>>,
+    mut lamps: Query<&mut Visibility, With<Lamp>>,
+    mut cams: Query<(&mut Exposure, &mut DistanceFog)>,
+    mut ambient: ResMut<GlobalAmbientLight>,
+    mut standard: ResMut<Assets<StandardMaterial>>,
+    deck: Query<&Cloud>,
+) {
+    let d = &defs.light;
+    let l = lighting(&conditions, &map.0.meta, d);
+    *now = l;
+    let s = conditions.time.sun(map.0.meta.lat, map.0.meta.lon);
+    let day = sky::daylight(s.elevation, conditions.weather.cloud, d.sun.outside_lux, &d.daylight);
+    let (el, az) = (s.elevation.to_radians(), s.azimuth.to_radians());
+    let to_sun = to_bevy([az.sin() * el.cos(), az.cos() * el.cos(), el.sin()]).normalize();
+    for (mut t, mut light) in &mut sun {
+        *t = Transform::default().looking_to(-to_sun, Vec3::Y);
+        light.illuminance = (d.sun.outside_lux * day.direct) as f32;
+        light.shadow_maps_enabled = s.elevation > 0.0;
+    }
+    for mut v in &mut lamps {
+        *v = if l.lamps_on { Visibility::Inherited } else { Visibility::Hidden };
+    }
+    let exposed = day.global.max(d.exposure.night_lux);
+    for (mut e, mut fog) in &mut cams {
+        *e = Exposure { ev100: l.ev100 as f32 };
+        *fog = weather_fog(&conditions.weather, &d.fog, (day.global / exposed).min(1.0));
+    }
+    // the atmosphere's sky light dims with the sun it is lit by; the cloud's light makes up the
+    // rest of the day's diffuse light, from every direction (still shaded by the baked sky)
+    let cloud = conditions.weather.cloud.clamp(0.0, 1.0);
+    let clear = sky::daylight(s.elevation, 0.0, d.sun.outside_lux, &d.daylight);
+    let cloud_lux = (day.sky - clear.sky * (1.0 - cloud)).max(0.0);
+    ambient.brightness = (cloud_lux / std::f64::consts::PI) as f32;
+    let grey = LinearRgba::from(Color::srgb_u8(d.fog.colour[0], d.fog.colour[1], d.fog.colour[2]));
+    for c in &deck {
+        if let Some(mut m) = standard.get_mut(&c.0) {
+            m.base_color = Color::LinearRgba(LinearRgba::BLACK.with_alpha(cloud as f32));
+            m.emissive = grey * (day.sky / std::f64::consts::PI) as f32;
+        }
+    }
+    material::follow(&defs.materials, &conditions.weather, &defs.weather, l.lamps_on, &table, &mut materials);
+}
+
+/// the weather's fog: the extinction of its visibility (none when it states none), in the fog's
+/// colour dimmed with the daylight as the frame is exposed
+pub fn weather_fog(w: &Weather, f: &FogDef, bright: f64) -> DistanceFog {
+    if w.visibility <= 0.0 {
+        return DistanceFog { color: Color::NONE, ..default() };
+    }
+    let c = LinearRgba::from(Color::srgb_u8(f.colour[0], f.colour[1], f.colour[2])) * bright as f32;
+    DistanceFog { color: Color::LinearRgba(c.with_alpha(1.0)), falloff: FogFalloff::from_visibility(w.visibility as f32), ..default() }
+}
+
+/// a frame's conditions from the defaults, and what overrides them
+pub fn conditions(d: &Defs, meta: &map::schema::Meta, day: Option<u32>, hour: Option<f64>, when: Option<&str>, weather: Option<&str>) -> Result<Conditions> {
+    let t = &d.light.time;
+    let time = match when {
+        Some(s) => RenderTime::utc(s)?,
+        None => RenderTime::solar(t.year, day.unwrap_or(t.day_of_year), hour.unwrap_or(t.hour), meta.lon),
+    };
+    Ok(Conditions { time, weather: d.weather.get(weather.unwrap_or(&d.weather.default))? })
+}

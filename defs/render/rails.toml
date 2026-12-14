@@ -1,5 +1,16 @@
-# Rails (crates/render_ground/src/rails.rs): two heads a gauge apart (inner faces), just above the
-# street's surface.
+# Rails (crates/render_ground/src/ground/rail.rs): two heads a gauge apart (inner faces).
 # a rail's head is about 70 mm wide (UIC 60 and tram grooved rail 59R2 heads: 72 and 56 mm)
 width = 0.07
 colour = [150, 150, 155]
+# a tram rail's groove beside its head: 42 mm (59R2 groove width), dark
+groove = 0.042
+groove_colour = [45, 45, 45]
+# a track on its own bed: rails 172 mm high (UIC 60) on sleepers 2.6 m long (0.5 m past a standard
+# gauge's rails each side less the head), 0.26 m wide, 0.22 m deep, 0.6 m apart (UIC sleeper
+# B70: 2.6 x 0.3/0.22 x 0.21 m at 600 mm centres), on ballast 0.35 m past the sleepers' ends and
+# 0.3 m deep under them (EN 13450; UIC 719R shoulders 0.35-0.5 m, depth 0.25-0.35 m)
+rail_height = 0.172
+sleeper = [0.43, 0.26, 0.22, 0.6]
+sleeper_colour = [120, 115, 110]
+ballast = [0.35, 0.3]
+ballast_colour = [125, 120, 112]

@@ -1,2 +1,21 @@
-# Shrubs (crates/render_plants/src/shrubs.rs): each body of low woody vegetation a prism as high as
-# measured, in the palette's shrub colour (palette.toml `shrub`). Nothing else to set.
+# Shrubs and hedges (crates/render_plants/src/shrub.rs), in the palette's shrub colour
+# (palette.toml `shrub`).
+# puffs 1.2 m apart (the spread of a mature garden shrub, 1-1.5 m: RHS plant profiles' "spread"
+# class 0.5-1.5 m), at most 400 a shrub body (beyond, wider apart: a drawing budget)
+pitch = 1.2
+most = 400
+# a puff's radius as a share of the pitch: 0.65 overlaps neighbours so the body reads closed
+overlap = 0.65
+# puff heights vary by up to a fifth of the measured height (the lidar median is the body's middle)
+vary = 0.2
+sides = 8
+# the R2 low-discrepancy sequence's steps (Roberts 2018: 1/p and 1/p^2, p the plastic number)
+r2 = [0.7548776662466927, 0.5698402909980532]
+# a hedge: top corners rounded 0.25 m (a clipped hedge's batter), puffs every 0.7 m along it (the
+# planting distance of hedging, 3 plants a metre in a double row to 2 in a single: RHS hedge
+# planting), reaching 0.2 m past its mapped ends; drawn 0.3 m thick where the map states no
+# thickness (a marker width, not a measurement)
+round = 0.25
+hedge_pitch = 0.7
+reach = 0.2
+unstated_thickness = 0.3

@@ -1,0 +1,24 @@
+{
+ "id": "gbif_fauna",
+ "name": "GBIF occurrence records of the game's wildlife species (around the place, for which species live there)",
+ "license": "GBIF.org occurrence data, CC0 / CC BY per dataset",
+ "notes": [
+  "keyless GBIF API v1 (https://techdocs.gbif.org/en/openapi/): species/match turns each species of defs/game/wildlife.toml (its taxon) into its key; occurrence/search with facet=speciesKey counts records of those species in the square",
+  "radius_m 5000: a 10 km square, the scale of a city district, as gbif_plants; the animals of a 500 m map range over a few km (urban fox ranges 0.1-0.4 km2, raccoon 0.05-1 km2: defs/game/wildlife.toml), and a 500 m square alone holds too few records to say a species is absent",
+  "facetLimit 100 is above the number of species in defs/game/wildlife.toml",
+  "min_confidence 90: GBIF's match confidence for an exact species name is 94-100"
+ ],
+ "role": "game",
+ "adapter": "gbif_species",
+ "priority": 0,
+ "coverage": "global",
+ "tile_zoom": 0,
+ "radius_m": 5000.0,
+ "params": {
+  "names_def": "game/wildlife",
+  "names_table": "species",
+  "match_url": "https://api.gbif.org/v1/species/match?name={name}&rank=SPECIES&kingdom=Animalia&strict=true",
+  "count_url": "https://api.gbif.org/v1/occurrence/search?decimalLatitude={s},{n}&decimalLongitude={w},{e}&{taxa}&occurrenceStatus=PRESENT&limit=0&facet=speciesKey&facetLimit=100",
+  "min_confidence": 90
+ }
+}

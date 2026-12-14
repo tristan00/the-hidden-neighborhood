@@ -1,5 +1,6 @@
 //! Lot anchors: `frontage` (the middle of each frontage, facing the street), `front_yard` (between
-//! the house and the street), `back_yard` (a grid over the lot behind the house), `lot_line`
+//! the house and the street), `back_yard` (a grid over the lot behind the house; one site a lot
+//! with `nth`), `lot_line`
 //! (along the lot's edges, inside), `lot_corner` (the back corners).
 
 use super::{Args, Shape, Site, Sites};
@@ -54,22 +55,36 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                     _ => None,
                 };
                 let (lo, hi) = r.iter().fold((r[0], r[0]), |(lo, hi), q| (P { x: lo.x.min(q.x), y: lo.y.min(q.y) }, P { x: hi.x.max(q.x), y: hi.y.max(q.y) }));
+                let mut mine = vec![];
                 let mut y = lo.y + step * 0.5;
                 while y < hi.y {
                     let mut x = lo.x + step * 0.5;
                     while x < hi.x {
                         let q = P { x, y };
                         let back = behind.is_none_or(|(c, dir)| gx::dot(gx::sub(q, c), dir) < 0.0);
-                        if back && inside(q, &r) && gx::line_dist(q, &r) >= a.offset {
+                        let in_house = house(m, l).is_some_and(|h| inside(q, &outer(&m.buildings[h])));
+                        if back && !in_house && inside(q, &r) && gx::line_dist(q, &r) >= a.offset {
                             let dir = behind.map(|(_, d)| gx::mul(d, -1.0)).unwrap_or(P { x: 0.0, y: 1.0 });
-                            list.push(tags(Site::new(q, dir, i, step * step), m, l));
+                            mine.push(tags(Site::new(q, dir, i, step * step), m, l));
                         }
                         x += step;
                     }
                     y += step;
                 }
+                // `nth`: one site a lot, the nth from the house (from the far end when negative)
+                match a.f("nth") {
+                    Some(k) if !mine.is_empty() => {
+                        let from = behind.map(|(c, _)| c).unwrap_or(mine[0].p);
+                        mine.sort_by(|x, y| gx::dist(x.p, from).total_cmp(&gx::dist(y.p, from)));
+                        let n = mine.len() as i64;
+                        let at = (k as i64).rem_euclid(n).min(n - 1) as usize;
+                        list.push(mine.swap_remove(at));
+                    }
+                    Some(_) => {}
+                    None => list.extend(mine),
+                }
             }
-            Shape::Area
+            if a.f("nth").is_some() { Shape::Point } else { Shape::Area }
         }
         "lot_line" => {
             for (i, l) in m.lots.iter().enumerate() {
