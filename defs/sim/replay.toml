@@ -1,0 +1,35 @@
+# Replays, saves and scenario tests (crates/sim/src/replay).
+
+# a replay log records the state hash every this many ticks, and a replay stops at the first
+# mismatch (v13 mechanics/log.rs recorded a hash a tick; one a second at 20 ticks/s keeps logs
+# small and still finds a divergence within a second)
+hash_every = 20
+
+# scenarios: how long each runs (game seconds) and what it puts down. Test parameters (no world
+# value): long enough for the thing tested to happen at the speeds in defs/sim/species.toml, short
+# enough to run in seconds.
+[scenario]
+# the day scenarios run on (a June day: long evenings, short nights in the north, the reverse in the
+# south; the sun at the place decides which hours are dark)
+date = "2026-06-15"
+# a walk: a person from one door to another this far or more away (m)
+walk_m = 80.0
+walk_s = 240.0
+# climbing and jumping on the course and at a place
+course_s = 60.0
+# the night watch: animals of each kind at this many yards, from local midnight, for this long (ten
+# minutes of game time is 12,000 ticks: a few seconds to run)
+night_each = 3
+night_s = 600.0
+# sneaking: a creeping animal this far behind a person goes unseen, one walking this far in front
+# by daylight is seen (m)
+sneak_m = 6.0
+sneak_s = 20.0
+# a route along the longest street, so many vehicles an hour, with a person standing on it
+traffic_per_hour = 120.0
+traffic_s = 60.0
+# the replay test: this long with the player steering
+replay_s = 30.0
+# the speed test: bodies wandering at a place, and ticks timed
+speed_bodies = 120
+speed_ticks = 200

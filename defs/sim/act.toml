@@ -1,0 +1,146 @@
+# Actions on things (crates/sim/src/act.rs): what the game layer's things hold and how bodies use
+# them, households' defences, the player's controls and blows. Thing kinds are the game layer's
+# (defs/game/things.toml); a kind the game layer writes that is not here stops the run (no guess).
+
+# a body uses a thing whose edge is within this reach (m) of its own edge, and whose top is no
+# higher than the body can get onto (v13 humans/run/things.rs reach 0.6 m + radius)
+reach_m = 0.6
+# food is put out again at this local solar hour each day (bins filled, bowls refilled: game design,
+# v13 mechanics/survival.rs daily restock)
+restock_hour = 18.0
+# a raid on a thing counts against the home whose thing it is (v13 defence.rs: attributed within
+# 2.5 m of the home's thing; here the thing's own home)
+# a body at least this heavy (kg) tips a wheeled bin over by pushing it: an empty 240 l bin weighs
+# about 11 kg (EN 840 product data) and tips at its wheels with a push of a few kilograms; foxes,
+# badgers, raccoons and dogs tip light bins (v13 species tricks "tip_light_bin")
+tip_kg = 5.0
+# lids: 0 none, 1 closed (lift it), 2 strapped (a bungee), 3 weighted (a brick on it). How strong a
+# lid each kind can open: raccoons lift lids and unhook straps (Davis, Raccoons in urban areas;
+# v13 species tricks "unhook_bungee"); badgers and possums lift light lids; people open any
+[opens]
+raccoon = 2
+eurasian_badger = 1
+brushtail_possum = 1
+brown_rat = 1
+person = 3
+default = 0
+
+[thing.bin]
+# a 240 l wheeled bin, EN 840-2: 580 x 740 mm, 1070 mm high
+radius = 0.33
+height = 1.07
+food = "scraps"
+portions = 6
+kcal = 300.0
+lid = 1
+tips = true
+[thing.recycling_bin]
+radius = 0.33
+height = 1.07
+food = ""
+portions = 0
+kcal = 0.0
+lid = 1
+tips = true
+[thing.compost]
+radius = 0.4
+height = 0.9
+food = "fruit"
+portions = 4
+kcal = 150.0
+lid = 1
+tips = false
+[thing.pet_bowl]
+radius = 0.12
+height = 0.08
+food = "pet_food"
+portions = 2
+kcal = 200.0
+lid = 0
+tips = false
+[thing.bird_feeder]
+radius = 0.15
+height = 1.5
+food = "seeds"
+portions = 6
+kcal = 50.0
+lid = 0
+tips = false
+[thing.chicken_coop]
+radius = 0.8
+height = 1.2
+food = "eggs"
+portions = 3
+kcal = 80.0
+lid = 2
+tips = false
+[thing.water_bowl]
+radius = 0.12
+height = 0.08
+food = ""
+portions = 0
+kcal = 0.0
+lid = 0
+tips = false
+water = true
+[thing.pond]
+radius = 1.0
+height = 0.0
+food = ""
+portions = 0
+kcal = 0.0
+lid = 0
+tips = false
+water = true
+[thing.stash]
+# food kept indoors (a fridge, a cupboard): game design
+radius = 0.3
+height = 0.9
+food = "scraps"
+portions = 4
+kcal = 300.0
+lid = 1
+tips = false
+[thing.bed]
+radius = 0.5
+height = 0.5
+food = ""
+portions = 0
+kcal = 0.0
+lid = 0
+tips = false
+bed = true
+
+# households learn: after this many raids by any animal on its things a home takes the step
+# (game design: v13 humans/defence.rs ladder; the remote's gamify/reflexes.rs)
+[[defence]]
+name = "strap"
+after = 2
+lid = 2
+[[defence]]
+name = "motion_light"
+after = 3
+light = true
+[[defence]]
+name = "brick"
+after = 4
+lid = 3
+
+[blow]
+# the player's blows (v13 humans/run/ai.rs swipe and threaten): a swipe reaches this far (m) in
+# this half-angle (degrees) and takes nerve from a pet by the ratio of the swiper's mass to the
+# pet's; a threat takes this much nerve; nerve below 0 sends the pet off; nerve comes back this
+# much a second (game design)
+swipe_m = 0.8
+swipe_deg = 60.0
+swipe_nerve = 0.5
+threaten_m = 4.0
+threaten_nerve = 0.2
+regain = 0.02
+
+[controls]
+# the player's controller: a jump pressed this long before landing still counts (buffer), and one
+# pressed this long after walking off an edge (coyote time): game-feel values from v13
+# motion/drive.rs (game design)
+buffer_s = 0.15
+coyote_s = 0.1

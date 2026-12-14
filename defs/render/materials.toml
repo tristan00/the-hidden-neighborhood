@@ -81,6 +81,18 @@ stair = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, wet = false, snow 
 "roof/concrete" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = true }
 "roof/gravel" = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "gravel", wet = true, snow = true, solid = true }
 "roof/unknown" = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = true }
+# people and animals (crates/render_figures): matte like the rest until a source says how glossy
+# skin, fur, feathers or cloth look outdoors; the keys let render/material give each its own
+# shading (cloth weave, fur sheen, skin) without the figures changing
+figure_skin = { roughness = 0.5, metallic = 0.0, reflectance = 0.0, wet = false, snow = false, solid = false }
+figure_hair = { roughness = 0.5, metallic = 0.0, reflectance = 0.0, wet = false, snow = false, solid = false }
+figure_eye = { roughness = 0.5, metallic = 0.0, reflectance = 0.0, wet = false, snow = false, solid = false }
+figure_fur = { roughness = 0.5, metallic = 0.0, reflectance = 0.0, wet = false, snow = false, solid = false }
+figure_feather = { roughness = 0.5, metallic = 0.0, reflectance = 0.0, wet = false, snow = false, solid = false }
+figure_cloth = { roughness = 0.5, metallic = 0.0, reflectance = 0.0, wet = false, snow = false, solid = false }
+figure_knit = { roughness = 0.5, metallic = 0.0, reflectance = 0.0, wet = false, snow = false, solid = false }
+figure_leather = { roughness = 0.5, metallic = 0.0, reflectance = 0.0, wet = false, snow = false, solid = false }
+figure_prop = { roughness = 0.5, metallic = 0.0, reflectance = 0.0, wet = false, snow = false, solid = false }
 
 # How a painted texture is baked (crates/render/src/material/bake.rs):
 [bake]

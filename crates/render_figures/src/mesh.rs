@@ -1,0 +1,316 @@
+//! Parts into a skinned mesh: a tube is a tapered capsule swept along a bone (a superellipse
+//! section, rounded ends), an ellipsoid a blob on a bone, a block a box (props). Each vertex is
+//! weighted to its bone and, near a tube's ends, to the bone it joins, so joints bend smoothly;
+//! weights sum to one. Colours follow each part's paint (upper and under colours by the way the
+//! surface faces, a tip, bands); strands stand out where a part asks for them. Skinning on the CPU
+//! turns the mesh and a pose into render_kit pieces.
+
+use crate::defs::Level;
+use crate::math::{add, cross, dot, len, lerp, mul, sub, unit, Frame, V3};
+use render_kit::{Mesh, Piece, Rgb};
+use std::collections::BTreeMap;
+use std::f64::consts::{FRAC_PI_2, PI};
+
+#[derive(Clone, Debug)]
+pub enum Shape {
+    /// from `a` to `b`, radii at each end (the second radius; the side one is times `aspect`),
+    /// superellipse exponent `n`
+    /// `cap`: how deep each end's rounded cap is, as a share of its radius (1 a half sphere, 0
+    /// flat, a cut hem)
+    Tube { a: V3, b: V3, r: [f64; 2], aspect: f64, n: f64, cap: [f64; 2] },
+    Ellipsoid { c: V3, radii: V3 },
+    Block { c: V3, size: V3 },
+}
+
+#[derive(Clone, Debug)]
+pub struct Strands {
+    pub len: f64,
+    pub width: f64,
+    pub lean: f64,
+    pub cut: f64,
+    pub colour: Rgb,
+}
+
+/// one part, its geometry in the figure's rest frame (m)
+#[derive(Clone, Debug)]
+pub struct Part {
+    pub bone: usize,
+    pub shape: Shape,
+    pub material: String,
+    pub colour: Rgb,
+    /// colour where the surface faces up more than the cut (normal z)
+    pub over: Option<(Rgb, f64)>,
+    /// colour where it faces down more than the cut
+    pub under: Option<(Rgb, f64)>,
+    /// colour over the last share of a tube
+    pub tip: Option<(Rgb, f64)>,
+    /// every other of this many bands along a tube
+    pub bands: Option<(Rgb, f64)>,
+    pub strands: Option<Strands>,
+    /// bones a tube blends into at its start and its end
+    pub blend: [Option<usize>; 2],
+    /// what clothing can cover (empty: nothing)
+    pub tag: String,
+    /// the share of its bone's tube this part spans (a sleeve over part of an arm), for weights
+    pub span: [f64; 2],
+}
+
+impl Part {
+    pub fn plain(bone: usize, shape: Shape, material: &str, colour: Rgb) -> Part {
+        Part { bone, shape, material: material.into(), colour, over: None, under: None, tip: None, bands: None, strands: None, blend: [None, None], tag: String::new(), span: [0.0, 1.0] }
+    }
+}
+
+/// a skinned mesh in one material: smooth vertices with up to four bone weights, and triangles
+#[derive(Clone, Debug, Default)]
+pub struct SkinPiece {
+    pub material: String,
+    pub positions: Vec<V3>,
+    pub normals: Vec<V3>,
+    pub joints: Vec<[u16; 4]>,
+    pub weights: Vec<[f32; 4]>,
+    pub colours: Vec<Rgb>,
+    pub indices: Vec<u32>,
+}
+
+/// vertices of one part before they join a piece
+#[derive(Default)]
+struct Raw {
+    p: Vec<V3>,
+    /// share along the tube (weights, tips, bands)
+    t: Vec<f64>,
+    tris: Vec<[usize; 3]>,
+}
+
+impl Raw {
+    /// a grid of rings (each `ring` points, closed around) joined into quads
+    fn grid(&mut self, rows: usize, ring: usize) {
+        for k in 0..rows.saturating_sub(1) {
+            for j in 0..ring {
+                let (a, b) = (k * ring + j, k * ring + (j + 1) % ring);
+                let (c, d) = (b + ring, a + ring);
+                self.tris.push([a, b, c]);
+                self.tris.push([a, c, d]);
+            }
+        }
+    }
+}
+
+fn superellipse(phi: f64, n: f64) -> (f64, f64) {
+    let (s, c) = phi.sin_cos();
+    let e = 2.0 / n;
+    (c.signum() * c.abs().powf(e), s.signum() * s.abs().powf(e))
+}
+
+/// two unit vectors square to `d`: the first as near the figure's left (y) as can be
+pub fn section_axes(d: V3) -> (V3, V3) {
+    let y = [0.0, 1.0, 0.0];
+    let mut u = sub(y, mul(d, dot(y, d)));
+    if len(u) < 0.5 {
+        let x = [1.0, 0.0, 0.0];
+        u = sub(x, mul(d, dot(x, d)));
+    }
+    let u = unit(u);
+    (u, cross(d, u))
+}
+
+fn tube(a: V3, b: V3, r: [f64; 2], aspect: f64, n: f64, cap: [f64; 2], lv: &Level) -> Raw {
+    let axis = sub(b, a);
+    let l = len(axis);
+    let d = if l > 0.0 { mul(axis, 1.0 / l) } else { [0.0, 0.0, 1.0] };
+    let (u, v) = section_axes(d);
+    let caps = (lv.rings / 2).max(2);
+    // (offset along the axis, radius) of each ring
+    let mut rows: Vec<(f64, f64)> = vec![];
+    for k in 0..caps {
+        let th = -FRAC_PI_2 + FRAC_PI_2 * k as f64 / caps as f64;
+        rows.push((r[0] * cap[0] * th.sin(), r[0] * th.cos()));
+    }
+    for k in 0..=lv.rings {
+        let t = k as f64 / lv.rings as f64;
+        rows.push((t * l, lerp(r[0], r[1], t)));
+    }
+    for k in 1..=caps {
+        let th = FRAC_PI_2 * k as f64 / caps as f64;
+        rows.push((l + r[1] * cap[1] * th.sin(), r[1] * th.cos()));
+    }
+    let mut raw = Raw::default();
+    for (s, rad) in &rows {
+        for j in 0..lv.ring {
+            let (cx, cy) = superellipse(2.0 * PI * j as f64 / lv.ring as f64, n);
+            raw.p.push(add(add(a, mul(d, *s)), add(mul(u, cx * rad * aspect), mul(v, cy * rad))));
+            raw.t.push(if l > 0.0 { (s / l).clamp(0.0, 1.0) } else { 0.5 });
+        }
+    }
+    raw.grid(rows.len(), lv.ring);
+    raw
+}
+
+fn ellipsoid(c: V3, r: V3, lv: &Level) -> Raw {
+    let rows = lv.sphere / 2 + 1;
+    let mut raw = Raw::default();
+    for k in 0..rows {
+        let lat = -FRAC_PI_2 + PI * k as f64 / (rows - 1) as f64;
+        for j in 0..lv.sphere {
+            let lon = 2.0 * PI * j as f64 / lv.sphere as f64;
+            raw.p.push(add(c, [r[0] * lat.cos() * lon.cos(), r[1] * lat.cos() * lon.sin(), r[2] * lat.sin()]));
+            raw.t.push(0.5);
+        }
+    }
+    raw.grid(rows, lv.sphere);
+    raw
+}
+
+fn block(c: V3, s: V3) -> Raw {
+    let mut raw = Raw::default();
+    for axis in 0..3 {
+        for side in [-1.0, 1.0] {
+            let (i, j) = ((axis + 1) % 3, (axis + 2) % 3);
+            let base = raw.p.len();
+            for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let mut p = c;
+                p[axis] += side * s[axis] * 0.5;
+                p[i] += a * s[i] * 0.5;
+                p[j] += b * s[j] * 0.5;
+                raw.p.push(p);
+                raw.t.push(0.5);
+            }
+            // faces wound outward
+            if side > 0.0 {
+                raw.tris.extend([[base, base + 1, base + 2], [base, base + 2, base + 3]]);
+            } else {
+                raw.tris.extend([[base, base + 2, base + 1], [base, base + 3, base + 2]]);
+            }
+        }
+    }
+    raw
+}
+
+fn normals(raw: &Raw, fallback: V3) -> Vec<V3> {
+    let mut n = vec![[0.0; 3]; raw.p.len()];
+    for t in &raw.tris {
+        let f = cross(sub(raw.p[t[1]], raw.p[t[0]]), sub(raw.p[t[2]], raw.p[t[0]]));
+        for &i in t {
+            n[i] = add(n[i], f);
+        }
+    }
+    n.into_iter().map(|v| if len(v) > 0.0 { unit(v) } else { fallback }).collect()
+}
+
+fn paint(part: &Part, n: V3, t: f64) -> Rgb {
+    let mut c = part.colour;
+    if let Some((col, k)) = part.bands {
+        if k > 0.0 && ((t * k).floor() as i64) % 2 == 1 {
+            c = col;
+        }
+    }
+    if let Some((col, cut)) = part.under {
+        if n[2] < cut {
+            c = col;
+        }
+    }
+    if let Some((col, cut)) = part.over {
+        if n[2] > cut {
+            c = col;
+        }
+    }
+    if let Some((col, share)) = part.tip {
+        if t > 1.0 - share {
+            c = col;
+        }
+    }
+    c
+}
+
+/// bone weights of a point a share `t` along a part: its bone, blended toward the bones it joins
+/// over the `blend` share at each end (half and half at the joint)
+fn weights(part: &Part, t: f64, blend: f64) -> ([u16; 4], [f32; 4]) {
+    let t = lerp(part.span[0], part.span[1], t);
+    let mut j = [part.bone as u16, 0, 0, 0];
+    let mut w = [1.0f64, 0.0, 0.0, 0.0];
+    if let (Some(p), true) = (part.blend[0], t < blend) {
+        j[1] = p as u16;
+        w[1] = 0.5 * (1.0 - t / blend);
+    }
+    if let (Some(c), true) = (part.blend[1], t > 1.0 - blend) {
+        j[2] = c as u16;
+        w[2] = 0.5 * (t - (1.0 - blend)) / blend;
+    }
+    w[0] = 1.0 - w[1] - w[2];
+    (j, w.map(|x| x as f32))
+}
+
+/// the parts as skinned pieces, one per material
+pub fn build(parts: &[Part], lv: &Level, blend: f64) -> Vec<SkinPiece> {
+    let mut out: BTreeMap<String, SkinPiece> = BTreeMap::new();
+    for part in parts {
+        let (raw, along) = match &part.shape {
+            Shape::Tube { a, b, r, aspect, n, cap } => (tube(*a, *b, *r, *aspect, *n, *cap, lv), unit(sub(*b, *a))),
+            Shape::Ellipsoid { c, radii } => (ellipsoid(*c, *radii, lv), [1.0, 0.0, 0.0]),
+            Shape::Block { c, size } => (block(*c, *size), [1.0, 0.0, 0.0]),
+        };
+        let nrm = normals(&raw, along);
+        let piece = out.entry(part.material.clone()).or_insert_with(|| SkinPiece { material: part.material.clone(), ..Default::default() });
+        let base = piece.positions.len() as u32;
+        for i in 0..raw.p.len() {
+            let (j, w) = weights(part, raw.t[i], blend);
+            piece.positions.push(raw.p[i]);
+            piece.normals.push(nrm[i]);
+            piece.joints.push(j);
+            piece.weights.push(w);
+            piece.colours.push(paint(part, nrm[i], raw.t[i]));
+        }
+        piece.indices.extend(raw.tris.iter().flat_map(|t| t.map(|i| base + i as u32)));
+        if let (Some(s), true) = (&part.strands, lv.tufts) {
+            for i in 0..raw.p.len() {
+                let n = nrm[i];
+                let side = cross(n, along);
+                if n[2] < s.cut || len(side) == 0.0 {
+                    continue;
+                }
+                let side = mul(unit(side), s.width * s.len * 0.5);
+                // a strand `len` long, leaning back along the part `lean` times as far as it stands out
+                let tip = add(raw.p[i], mul(unit(sub(n, mul(along, s.lean))), s.len));
+                let (j, w) = weights(part, raw.t[i], blend);
+                let at = piece.positions.len() as u32;
+                for p in [add(raw.p[i], side), sub(raw.p[i], side), tip] {
+                    piece.positions.push(p);
+                    piece.normals.push(n);
+                    piece.joints.push(j);
+                    piece.weights.push(w);
+                    piece.colours.push(s.colour);
+                }
+                piece.indices.extend([at, at + 1, at + 2]);
+            }
+        }
+    }
+    out.into_values().collect()
+}
+
+/// a rest point carried by the skinning frames with its weights
+pub fn carry(frames: &[Frame], p: V3, j: [u16; 4], w: [f32; 4]) -> V3 {
+    let mut out = [0.0; 3];
+    for k in 0..4 {
+        if w[k] > 0.0 {
+            out = add(out, mul(frames[j[k] as usize].apply(p), w[k] as f64));
+        }
+    }
+    out
+}
+
+/// the skinned pieces posed by the skinning frames, as flat-shaded render_kit pieces in the world
+pub fn skin(pieces: &[SkinPiece], frames: &[Frame]) -> Vec<Piece> {
+    pieces
+        .iter()
+        .map(|sp| {
+            let posed: Vec<V3> = (0..sp.positions.len()).map(|i| carry(frames, sp.positions[i], sp.joints[i], sp.weights[i])).collect();
+            let mut mesh = Mesh::default();
+            for t in sp.indices.chunks(3) {
+                let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
+                mesh.push(posed[a], posed[b], posed[c], sp.colours[a]);
+            }
+            Piece { mesh, material: sp.material.clone() }
+        })
+        .filter(|p| !p.mesh.is_empty())
+        .collect()
+}

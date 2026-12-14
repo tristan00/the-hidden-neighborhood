@@ -1,0 +1,241 @@
+# Minds: needs, threat and routines for people and animals alike (crates/sim/src/mind). Who does
+# what is a table: a new routine is a row, not code.
+
+[needs]
+# daily energy need: Kleiber's basal rate 70 M^0.75 kcal a day (Kleiber, "Body size and metabolic
+# rate", Physiol. Rev. 27, 1947) times the field-to-basal ratio of free-living mammals, about 2.5
+# (Nagy, Girard & Brown, "Energetics of free-ranging mammals, reptiles and birds", Annu. Rev.
+# Nutr. 19, 1999). Hunger is the share of a day's need not eaten: it rises by 1 a day.
+kleiber_kcal = 70.0
+kleiber_exp = 0.75
+field_ratio = 2.5
+# thirst rises by this much a day: mammals turn over their body water in a few days and drink about
+# daily (Adolph, "Quantitative relations in the physiological constitutions of mammals", Science
+# 109, 1949); taken as 1 a day like hunger
+thirst_per_day = 1.0
+# running tires: stamina (0-1) falls this much a second at a run and comes back this much a second
+# otherwise (game design: v13 mechanics/survival.rs stamina; a sprint lasts about half a minute)
+run_drain = 0.03
+recover = 0.01
+# health (0-1) heals this much a day (game design, v13 survival.rs)
+heal_per_day = 0.5
+# a drink takes away this much thirst (game design: a drink quenches the day's thirst)
+drink = 1.0
+
+[threat]
+# an animal that has seen a person within its kind's flight distance, or a dog or cat within
+# `pet_m`, flees home and hides `hide_s` (game design: dens branch gamify/settings/wildlife.toml
+# pet_fear_m 14, hide_s 120); a food or water place where it was frightened is shunned by its
+# whole kingdom for `shun_h` hours (wildlife.toml avoid_hours 3)
+pet_m = 14.0
+hide_s = 120.0
+shun_h = 3.0
+# a body cornered closer than `corner_m` by what it fears uses its kind's defence for `defence_s`
+# instead of fleeing (curl, play dead, spray: game design, v13 mechanics/lib.rs species defences)
+corner_m = 2.0
+defence_s = 30.0
+# a seen body counts once awareness of it reaches 1 (defs/sim/senses.toml rate); a heard one
+# raises awareness by `heard` a hearing (game design)
+heard = 0.5
+# a reaction (shoo, chase, look) lasts at most this long (s) before the mind thinks again about it
+# (game design, v13 humans/run/ai.rs reaction timers)
+react_s = 30.0
+# a reaction ends when the reacting body is this close to the other (m): within arm's reach
+reach_m = 1.5
+
+[roam]
+# animals wander within this distance of their den (m) and rest between walks (s): dens branch
+# wildlife.toml roam_m 30, rest_s 20-90 (game design; home ranges are far larger, but a night's
+# activity keeps near the den: urban fox core areas of a few hectares, Harris & Baker 2001)
+radius_m = 30.0
+rest_s = [20.0, 90.0]
+# a body that gave up on reaching what an activity wanted does not try that activity again for this
+# long (s): game design, so a fenced-off pond is not walked at every think (v13 brain.rs "failed
+# target" cooldown 300 s)
+retry_s = 300.0
+# people step this far into their yard to garden, and chat this long at the kerb (s)
+yard_m = 6.0
+
+# activities, tried in order each time a mind thinks (defs/sim/senses.toml think_s); the first
+# whose conditions hold is done. Columns:
+#   who: kinds, resident roles, "animal", "person" or "*"
+#   when: "threat" (frightened), "inactive" (outside its kind's active sun window), "hours" (the
+#     local solar hours in `hours`, wrapping past midnight), "need" (`need` at least `at`), "any"
+#   share: the chance a day it is done (people's routines; time-use surveys below)
+#   days: weekdays it is done on (0 Monday .. 6 Sunday); dry: not in rain
+#   target: home, bed, den, food, water, roam, yard, kerb, meet, here
+#   gait, pose, prop: how it goes and what it does there (pose and prop keys are render_figures')
+#   secs: how long it stays once there [min, max]; away: hidden while there (gone out)
+# People's hours and shares: harmonised European and American time-use surveys (HETUS 2010,
+# Eurostat; ATUS 2019, BLS): sleep about 23-7 h; employed adults away about 8-17 h on weekdays
+# (employment-population ratio about 0.6, ILO); children at school 8.30-15.30 on school days;
+# gardening done by about a fifth of adults on a given summer day (ATUS "lawn and garden care"
+# 0.1-0.2 participation); a short chat at the door or kerb by most on a day.
+[[activity]]
+name = "flee"
+who = ["animal"]
+when = "threat"
+target = "den"
+gait = "run"
+pose = "flee"
+secs = [0.0, 0.0]
+
+[[activity]]
+name = "sleep"
+who = ["animal"]
+when = "inactive"
+target = "den"
+gait = "walk"
+pose = "sleep"
+secs = [600.0, 1800.0]
+
+[[activity]]
+name = "sleep"
+who = ["person", "dog", "cat"]
+when = "hours"
+hours = [23.0, 7.0]
+target = "bed"
+gait = "walk"
+pose = "sleep"
+secs = [1800.0, 3600.0]
+
+[[activity]]
+name = "work"
+who = ["adult"]
+when = "hours"
+hours = [8.0, 17.0]
+days = [0, 1, 2, 3, 4]
+share = 0.6
+target = "kerb"
+gait = "walk"
+pose = ""
+secs = [3600.0, 3600.0]
+away = true
+
+[[activity]]
+name = "school"
+who = ["child"]
+when = "hours"
+hours = [8.5, 15.5]
+days = [0, 1, 2, 3, 4]
+share = 0.95
+target = "kerb"
+gait = "walk"
+pose = ""
+secs = [3600.0, 3600.0]
+away = true
+
+[[activity]]
+name = "drink"
+who = ["animal"]
+when = "need"
+need = "thirst"
+at = 0.5
+target = "water"
+gait = "walk"
+pose = "drink"
+secs = [10.0, 30.0]
+
+[[activity]]
+name = "eat"
+who = ["animal"]
+when = "need"
+need = "hunger"
+at = 0.4
+target = "food"
+gait = "walk"
+pose = "eat"
+secs = [25.0, 25.0]
+
+[[activity]]
+name = "garden"
+who = ["adult", "senior"]
+when = "hours"
+hours = [9.0, 19.0]
+share = 0.2
+dry = true
+target = "yard"
+gait = "walk"
+pose = "water"
+prop = "watering_can"
+secs = [600.0, 1800.0]
+
+[[activity]]
+name = "chat"
+who = ["adult", "senior"]
+when = "hours"
+hours = [10.0, 20.0]
+share = 0.5
+dry = true
+target = "kerb"
+gait = "walk"
+pose = "chat"
+secs = [120.0, 600.0]
+
+[[activity]]
+name = "play"
+who = ["child", "dog"]
+when = "hours"
+hours = [15.5, 19.0]
+share = 0.5
+dry = true
+target = "yard"
+gait = "run"
+pose = "stand"
+secs = [600.0, 1800.0]
+
+[[activity]]
+name = "gather"
+who = ["animal"]
+when = "hours"
+hours = [0.0, 1.0]
+share = 0.5
+target = "meet"
+gait = "walk"
+pose = "sniff"
+secs = [60.0, 180.0]
+
+[[activity]]
+name = "roam"
+who = ["animal", "cat"]
+when = "any"
+target = "roam"
+gait = "walk"
+pose = "sniff"
+secs = [20.0, 90.0]
+
+[[activity]]
+name = "home"
+who = ["person", "dog"]
+when = "any"
+target = "home"
+gait = "walk"
+pose = "stand"
+secs = [600.0, 1800.0]
+
+# reactions of a mind to a body it has become aware of: who reacts, to what (kinds, "animal",
+# "person"), and what it does: look (turn and watch), shoo (go at it shouting), chase (run at it),
+# stalk (creep at it), greet (go to it). `own` only near its own home (m). Game design (v13
+# humans/run/ai.rs reactions Look, Shoo, Chase, Stalk, Greet).
+[[react]]
+who = ["adult", "senior"]
+to = ["animal"]
+does = "shoo"
+own_m = 20.0
+[[react]]
+who = ["person"]
+to = ["animal"]
+does = "look"
+[[react]]
+who = ["dog"]
+to = ["animal", "cat"]
+does = "chase"
+[[react]]
+who = ["cat"]
+to = ["brown_rat", "grey_squirrel"]
+does = "stalk"
+[[react]]
+who = ["dog"]
+to = ["person"]
+does = "greet"
+own_m = 30.0

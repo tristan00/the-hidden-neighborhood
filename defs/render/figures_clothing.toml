@@ -1,0 +1,233 @@
+# Clothing by season and weather (crates/render_figures: clothing).
+
+# the insulation (clo) people wear outdoors by air temperature (C): the UTCI clothing model
+# (Havenith, G. et al. (2012) "The UTCI-clothing model", Int. J. Biometeorol. 56: 461-470, from
+# field surveys of people outdoors across Europe: about 2 clo at -20 C, 1.1 at 10 C, falling to 0.5
+# near 26 C and above), read at these points
+clo = [[-20.0, 2.0], [-10.0, 1.6], [0.0, 1.35], [10.0, 1.1], [20.0, 0.8], [26.0, 0.5], [35.0, 0.35]]
+
+# an ensemble's insulation from its garments' (ISO 9920:2007, eq. for the summation method:
+# I_cl = 0.161 + 0.835 * sum of garment insulations)
+ensemble = [0.161, 0.835]
+
+# outfits within this many clo of the nearest one to the need are drawn among by their shares
+# (a tenth of a clo is about the step between wearing a T-shirt and a light shirt under the same
+# garments, ISO 9920 table B)
+tolerance = 0.12
+
+# Garments: insulation (clo) from ISO 9920:2007 annex tables and ASHRAE 55-2020 table 5.2.2.2B
+# (T-shirt 0.08, long-sleeve shirt 0.25, thin trousers 0.15, thick trousers 0.24, shorts 0.06,
+# skirt 0.14, sleeveless dress 0.23, thick sweater 0.36, single-breasted jacket 0.36, shoes
+# 0.02 with socks 0.02, boots 0.1, long underwear 0.2; down or wool overcoat 0.6 and a light rain
+# shell 0.15 from ISO 9920 table A.2). Pad: thickness over the body (m): woven shirting and
+# trousers 2-5 mm with ease, knitwear 6-10 mm, jackets 15 mm, coats 20-25 mm (fabric thickness by
+# ISO 5084 is 0.2-0.5 mm woven, 2-5 mm knit, 10-20 mm quilted; the rest is ease, the room a
+# garment stands off the body). `cover`: body part tags and the share of their length covered.
+# A skirt's hem is cut flat (`cap` 0 at its lower end).
+[garment.tshirt]
+clo = 0.08
+material = "figure_cloth"
+palette = "tops"
+pad = 0.004
+cover = [{ tag = "chest" }, { tag = "belly" }, { tag = "waist" }, { tag = "upperarm", to = 0.45 }]
+
+[garment.shirt]
+clo = 0.25
+material = "figure_cloth"
+palette = "tops"
+pad = 0.005
+cover = [{ tag = "chest" }, { tag = "belly" }, { tag = "waist" }, { tag = "upperarm" }, { tag = "forearm", to = 0.95 }]
+
+[garment.sweater]
+clo = 0.36
+material = "figure_knit"
+palette = "knits"
+pad = 0.009
+cover = [{ tag = "chest" }, { tag = "belly" }, { tag = "waist" }, { tag = "upperarm" }, { tag = "forearm", to = 0.93 }]
+
+[garment.jacket]
+clo = 0.36
+material = "figure_cloth"
+palette = "outer"
+pad = 0.015
+cover = [{ tag = "chest" }, { tag = "belly" }, { tag = "waist" }, { tag = "hips" }, { tag = "upperarm" }, { tag = "forearm", to = 0.95 }]
+
+[garment.coat]
+clo = 0.6
+material = "figure_cloth"
+palette = "outer"
+pad = 0.022
+cover = [{ tag = "chest" }, { tag = "belly" }, { tag = "waist" }, { tag = "hips" }, { tag = "upperarm" }, { tag = "forearm", to = 0.97 }, { tag = "thigh", to = 0.55 }]
+
+[garment.raincoat]
+clo = 0.15
+material = "figure_cloth"
+palette = "rain"
+pad = 0.026
+cover = [{ tag = "chest" }, { tag = "belly" }, { tag = "waist" }, { tag = "hips" }, { tag = "upperarm" }, { tag = "forearm", to = 0.97 }, { tag = "thigh", to = 0.5 }]
+parts = [{ bone = "head", shape = "ellipsoid", at = ["-head*0.06", 0, "head*0.58"], radii = ["head*0.5", "head*0.42", "head*0.5"], colour = "garment", material = "figure_cloth" }]
+
+[garment.shorts]
+clo = 0.06
+material = "figure_cloth"
+palette = "bottoms"
+pad = 0.005
+cover = [{ tag = "hips" }, { tag = "thigh", to = 0.5 }]
+
+[garment.trousers]
+clo = 0.15
+material = "figure_cloth"
+palette = "bottoms"
+pad = 0.005
+cover = [{ tag = "hips" }, { tag = "thigh" }, { tag = "shin", to = 0.93 }]
+
+[garment.jeans]
+clo = 0.24
+material = "figure_cloth"
+palette = "denim"
+pad = 0.005
+cover = [{ tag = "hips" }, { tag = "thigh" }, { tag = "shin", to = 0.93 }]
+
+[garment.skirt]
+clo = 0.14
+material = "figure_cloth"
+palette = "bottoms"
+pad = 0.005
+cover = [{ tag = "hips" }]
+parts = [{ bone = "root", from = [0, 0, "trunk*0.05"], to = [0, 0, "-thigh*0.65"], r = ["hips*1.08", "hips*1.3"], aspect = "hips_aspect", cap = [1.0, 0.0], colour = "garment", material = "figure_cloth" }]
+
+[garment.dress]
+clo = 0.23
+material = "figure_cloth"
+palette = "dresses"
+pad = 0.005
+cover = [{ tag = "chest" }, { tag = "belly" }, { tag = "waist" }, { tag = "hips" }]
+parts = [{ bone = "root", from = [0, 0, "trunk*0.05"], to = [0, 0, "-thigh*0.85"], r = ["hips*1.08", "hips*1.35"], aspect = "hips_aspect", cap = [1.0, 0.0], colour = "garment", material = "figure_cloth" }]
+
+[garment.trainers]
+clo = 0.04
+material = "figure_cloth"
+palette = "shoes"
+pad = 0.012
+cover = [{ tag = "foot" }]
+
+[garment.shoes]
+clo = 0.04
+material = "figure_leather"
+palette = "leather"
+pad = 0.008
+cover = [{ tag = "foot" }]
+
+[garment.sandals]
+clo = 0.02
+material = "figure_leather"
+palette = "leather"
+pad = 0.003
+cover = [{ tag = "foot", from = 0.1 }]
+
+[garment.boots]
+clo = 0.1
+material = "figure_leather"
+palette = "leather"
+pad = 0.012
+cover = [{ tag = "foot" }, { tag = "shin", from = 0.65 }]
+
+[garment.thermals]
+clo = 0.2
+material = "figure_cloth"
+palette = "tops"
+pad = 0.0
+
+[garment.beanie]
+clo = 0.02
+material = "figure_knit"
+palette = "knits"
+pad = 0.0
+parts = [{ bone = "head", shape = "ellipsoid", at = ["-head*0.03", 0, "head*0.68"], radii = ["head*0.47", "head*0.39", "head*0.38"], colour = "garment", material = "figure_knit" }]
+
+[garment.scarf]
+clo = 0.05
+material = "figure_knit"
+palette = "knits"
+pad = 0.016
+cover = [{ tag = "neck" }]
+
+[garment.gloves]
+clo = 0.02
+material = "figure_leather"
+palette = "leather"
+pad = 0.004
+cover = [{ tag = "hand" }]
+
+# outfits people put together, each with a share (no measured source: equal shares, so the
+# weather alone decides between them) and the age from which it is worn
+[[outfit]]
+garments = ["tshirt", "shorts", "sandals"]
+share = 1.0
+[[outfit]]
+garments = ["dress", "sandals"]
+share = 1.0
+min_age = 2.0
+[[outfit]]
+garments = ["tshirt", "trousers", "trainers"]
+share = 1.0
+[[outfit]]
+garments = ["tshirt", "jeans", "trainers"]
+share = 1.0
+[[outfit]]
+garments = ["shirt", "trousers", "shoes"]
+share = 1.0
+min_age = 12.0
+[[outfit]]
+garments = ["shirt", "skirt", "shoes"]
+share = 1.0
+min_age = 12.0
+[[outfit]]
+garments = ["tshirt", "sweater", "jeans", "trainers"]
+share = 1.0
+[[outfit]]
+garments = ["tshirt", "sweater", "skirt", "boots"]
+share = 1.0
+min_age = 12.0
+[[outfit]]
+garments = ["shirt", "jacket", "trousers", "shoes"]
+share = 1.0
+min_age = 12.0
+[[outfit]]
+garments = ["tshirt", "sweater", "jacket", "jeans", "trainers"]
+share = 1.0
+[[outfit]]
+garments = ["tshirt", "sweater", "coat", "jeans", "boots"]
+share = 1.0
+[[outfit]]
+garments = ["tshirt", "thermals", "sweater", "coat", "trousers", "boots", "scarf", "beanie", "gloves"]
+share = 1.0
+
+# in rain people put on a shell or carry an umbrella; half do each (no measured source)
+[rain]
+garment = "raincoat"
+prop = "umbrella"
+prop_share = 0.5
+
+# garment colours: CSS Color Module 4 named colours (W3C 2022), the sRGB values the standard gives
+# for each name, picked for the common colours of each kind of garment; black is drawn as
+# 20, 20, 20 rather than 0, 0, 0 so its shading still reads
+[palette]
+# white smoke, black, navy, dim grey, steel blue, firebrick, dark olive green, light grey, teal, indian red
+tops = [[245, 245, 245], [20, 20, 20], [0, 0, 128], [105, 105, 105], [70, 130, 180], [178, 34, 34], [85, 107, 47], [211, 211, 211], [0, 128, 128], [205, 92, 92]]
+# dark slate grey, maroon, slate grey, rosy brown, cadet blue, beige
+knits = [[47, 79, 79], [128, 0, 0], [112, 128, 144], [188, 143, 143], [95, 158, 160], [245, 245, 220]]
+# black, midnight blue, saddle brown, dark olive green, dim grey, tan
+outer = [[20, 20, 20], [25, 25, 112], [139, 69, 19], [85, 107, 47], [105, 105, 105], [210, 180, 140]]
+# goldenrod, navy, dark green, firebrick
+rain = [[218, 165, 32], [0, 0, 128], [0, 100, 0], [178, 34, 34]]
+# black, dim grey, khaki, tan, navy, dark slate grey
+bottoms = [[20, 20, 20], [105, 105, 105], [240, 230, 140], [210, 180, 140], [0, 0, 128], [47, 79, 79]]
+# midnight blue, dark slate blue, steel blue (denims)
+denim = [[25, 25, 112], [72, 61, 139], [70, 130, 180]]
+# light coral, cornflower blue, plum, dark sea green, white smoke, black
+dresses = [[240, 128, 128], [100, 149, 237], [221, 160, 221], [143, 188, 143], [245, 245, 245], [20, 20, 20]]
+# white smoke, black, dim grey, firebrick
+shoes = [[245, 245, 245], [20, 20, 20], [105, 105, 105], [178, 34, 34]]
+# saddle brown, sienna, black
+leather = [[139, 69, 19], [160, 82, 45], [20, 20, 20]]

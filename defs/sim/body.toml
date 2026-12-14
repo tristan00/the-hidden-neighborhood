@@ -1,0 +1,168 @@
+# Bodies: how they move through the map and the game layer (crates/sim/src/body).
+
+# standard acceleration of gravity, m/s2 (3rd CGPM, 1901)
+gravity = 9.80665
+
+# speeds by gait from the Froude number v^2 / (g * hip height): animals of every size walk at about
+# 0.25 and change from walking to running (or trotting) at about 0.5 (Alexander, "Optimization and
+# gaits in the locomotion of vertebrates", Physiol. Rev. 69, 1989); trot to gallop at about 2.5
+# (Alexander & Jayes, "A dynamic similarity hypothesis for the gaits of quadrupedal mammals",
+# J. Zool. 201, 1983), the speed people run at when they hurry. Sneaking: v13 crept at 0.4 of the
+# walking speed (motion/body.rs SNEAK_FACTOR), a Froude number of 0.25 x 0.4^2 = 0.04 (game design).
+froude_walk = 0.25
+froude_run = 2.5
+froude_sneak = 0.04
+
+# the longest step (m) a body moves in one substep, so a fast body cannot pass through a thin fence
+# (a 4 cm chain-link post is the thinnest solid): v13 motion/body.rs SUB_M
+substep_m = 0.04
+
+# climbing speed as a share of the walking speed: tree squirrels climb at about their walking pace,
+# heavier climbers slower (Taylor et al., "Running up and down hills", Am. J. Physiol. 1972: the
+# cost of lifting the body; game design value 0.5 from v13 CLIMB_MS bounds)
+climb_share = 0.5
+# reaching up from a climb onto a top (mantling) takes this long (s): v13 MANTLE_S (game design)
+mantle_s = 0.6
+# a body walks along the top of a barrier when the top is at least this share of its length wide
+# (v13 judge.rs FENCE_TOP_RATIO 0.08: a cat on a 4 cm fence top; game design)
+fence_top_share = 0.08
+# a body landing faster than from its safe drop is hurt in proportion to the excess drop height,
+# a whole body's health lost at this many safe drops (game design, v13 survival fall damage)
+fatal_drops = 4.0
+
+# body shape from mass and length: a mammal's body is about as dense as water, 1000-1060 kg/m3
+# (Wang et al., "Body density of mammals", 1980s compilations; people 1010-1070, Siri 1961), so
+# a body of mass m and length L is a cylinder of radius sqrt(m / (density pi L))
+density = 1030.0
+# a body turns within a disc reaching this share of its length each way (a quadruped's body
+# swings about its middle; game design, as v13's capsules: motion/shape.rs)
+collide_share = 0.25
+# a body steps up onto a top without jumping up to this share of its hip height: a person's knee
+# height is 0.54 of their hip height (Drillis & Contini 1966: 0.285 / 0.530), and a quadruped
+# lifts a forefoot about as high relative to its leg
+step_share = 0.54
+
+# individuals vary: body size is the kind's mean times a factor drawn in [1 - spread, 1 + spread]
+# (adult body mass of wild mammals varies by about +-20%, i.e. linear size by +-6%: the ranges of
+# the species accounts in defs/sim/species.toml)
+size_spread = 0.06
+
+# a body whose path is blocked tries a sidestep this many times before giving up on a target, and
+# looks for a new path every replan_s seconds (v13 crew.rs: replan every 48 ticks = 2.4 s, give up
+# at 240 ticks; game design)
+sidesteps = 5
+replan_s = 2.4
+# progress (m) under which a walker counts as stuck over one replan period
+stuck_m = 0.2
+
+# the side (m) of the cells solids are filed in for lookup: v13 motion/world.rs CELL 8 m, a few
+# bodies' reach and a house's side (lookup speed only, nothing depends on it)
+cell_m = 8.0
+# roofs: the height inside a pitched roof rises from the eave to the ridge over the distance to the
+# outline's farthest inside point, found on a grid of this step (m)
+roof_step_m = 1.0
+# roof forms that are flat at the eave (map roof keys)
+flat_roofs = ["flat", ""]
+# building elements a climber can hug from the ground to the eave (map element kinds, from
+# defs/fill/facade.toml): downpipes are climbed by raccoons, rats, squirrels and martens (species
+# accounts in species.toml)
+climb_elements = ["drainpipe", "downpipe"]
+# swimming: a body crosses water at this share of its walking speed (game design: mammals swim at
+# about a third to a half of their walking pace, Fish, "Transitions from drag-based to lift-based
+# propulsion in mammalian swimming", Am. Zool. 36, 1996); map surface kinds that are water
+swim_share = 0.4
+water_kinds = ["water"]
+
+# what each surface lets a body climb, by its material or form. Grips: rough (brick, stone,
+# masonry: claws catch in joints), trunk (bark), pipe (downpipes and poles a body can hug), mesh
+# (chain link, wire), rails (railings, pickets: bars to hold), none (render, glass, metal sheet,
+# boards: nothing to grip; a top edge can still be reached by jumping). Which kinds can climb
+# which grips is in defs/sim/species.toml. Natural history: raccoons climb brick and downpipes,
+# squirrels and martens bark, brick and pipes (species accounts as in species.toml).
+[grip]
+wall_material = { brick = "rough", stone = "rough", masonry = "rough", wood = "rough", timber = "rough", render = "none", plaster = "none", concrete = "none", glass = "none", metal = "none", unknown = "none" }
+barrier_form = { chain_link = "mesh", mesh = "mesh", wire = "mesh", railing = "rails", picket = "rails", rail = "rails", wall = "rough", panel = "none", solid = "none", open = "rails", hedge = "none", unknown = "none" }
+
+# the gap (m) between the parts of a barrier: a body whose squeeze_m fits passes through.
+# Railings and balustrades are built so a 100 mm sphere cannot pass (UK Approved Document K, 3.3;
+# IBC 1015.4 uses 4 in); picket fences leave about 5 cm between pickets; chain link has a 50 mm
+# mesh (ASTM F668 common size 2 in); a hedge's base leaves gaps animals use as runs (hedgehog
+# highways need 13 cm, which most garden hedges lack: Hedgehog Street) — taken as 0.10 m, the
+# size foxes and badgers push through (Natural England, badger fencing advice).
+[gap]
+chain_link = 0.05
+mesh = 0.05
+wire = 0.05
+railing = 0.10
+picket = 0.05
+rail = 0.30
+open = 0.10
+hedge = 0.10
+wall = 0.0
+panel = 0.0
+solid = 0.0
+unknown = 0.0
+
+[tree]
+# trunk diameter from height where none is stated: trees stand at a margin below the elastic
+# buckling height, h = 34.64 d^(2/3) in metres (McMahon, "Size and shape in biology", Science 179,
+# 1973), so d = (h / 34.64)^1.5
+buckling_coeff = 34.64
+buckling_exp = 1.5
+# a climber that reaches the crown base can move about the crown this share of its radius out
+perch_share = 0.5
+
+# props as solids: radius (m) by kind, else `default`; heights are the map's. Bench and bin
+# footprints from EN 840 (240 l wheeled bin 580 x 740 mm) and common street furniture catalogues;
+# poles and bollards 0.1-0.2 m wide.
+[prop_radius]
+default = 0.15
+bench = 0.6
+trash_can = 0.3
+bicycle_parking = 0.5
+bus_stop = 1.0
+furniture = 0.4
+billboard = 0.5
+pole = 0.12
+street_lamp = 0.12
+traffic_signal = 0.12
+bollard = 0.1
+
+# what props a climber can hug: wooden utility poles (raccoons and squirrels climb them: the
+# species accounts in species.toml); other props have nothing to grip
+[prop_grip]
+pole = "pipe"
+
+# a barrier's thickness (m) where the lidar did not measure it, by form: a one-brick garden wall is
+# 215 mm (a brick's length, BS EN 771-1 work size 215 x 102.5 x 65); fences of boards or wire
+# 20-50 mm; railings 20 mm bars; a clipped garden hedge 0.6 m deep (RHS hedge-planting guidance,
+# 0.45-0.9 m); others `default`, a fence board
+[thickness]
+default = 0.04
+wall = 0.215
+hedge = 0.6
+solid = 0.1
+railing = 0.02
+chain_link = 0.02
+
+# paths: one grid over the map, each cell holding the tallest solid in it, its grip and its gap;
+# each body judges a cell by its own reach, grips and size. Costs are metres of walking a crossing
+# is worth (game design, the shape of v13's route graph link costs: humans/nav.rs and
+# motion/judge.rs; climbing is slow, about half the walking speed, and tiring).
+[nav]
+# cell side (m): about a person's shoulder width, the narrowest passage that matters
+cell_m = 0.5
+climb_per_m = 4.0
+jump = 3.0
+squeeze = 2.0
+roof = 1.5
+swim = 2.5
+# a search gives up after expanding this many cells (a 500 m map holds a million): what a body
+# cannot reach within a few hundred metres of detours it does not try
+max_nodes = 300000
+# a body has arrived when its centre is this many cells from the goal
+arrive_cells = 1.5
+# a goal on a cell the body cannot stand on (water, a wall's raster, a thing on a ledge) moves to
+# the nearest cell it can within this distance (m): an arm's reach and a step, as a body drinks
+# at a bank or stands at a bin
+snap_m = 2.0

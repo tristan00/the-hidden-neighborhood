@@ -1,0 +1,181 @@
+# Figure kinds (crates/render_figures: body, identity). Each names its template
+# (figures_plans.toml) and gives its proportions as shares of head-body length (birds: total
+# length) for a typical adult of `length` metres and `mass` kilograms; an individual of another
+# mass is scaled whole (length with the cube root of mass). A person has no length: their scale
+# is their height, their proportions come from figures_people.toml.
+#
+# Dimensions are species means rounded to the nearest centimetre from the species accounts named
+# on each kind (head-body and tail length, shoulder height, mass); smaller measures (head, ears,
+# legs, chest depth, eyes) are read off the accounts' skeletal and body drawings at the same scale,
+# so they are approximate to about a centimetre. Torso length is what is left of head-body length
+# after head, neck and the rounding of chest and haunch (1 - head - neck_x - 1.3 girth).
+# Colours are the coat colours the accounts describe, written as sRGB by eye from their plates;
+# no colour measurement stands behind them (a coat spectrum source would replace them).
+# Colour keys: coat, under (belly), back (along the top), throat, muzzle, dark (lower legs, paws,
+# ear tips), tail, band (tail rings), tip (tail tip), nose, eye; birds: coat, under, back (folded
+# wings), muzzle (head), tip (wing and tail tips), nose (bill), legs, eye.
+
+[kind.person]
+template = "biped"
+
+# Vulpes vulpes. Lariviere, S. & Pasitschniak-Arts, M. (1996) "Vulpes vulpes",
+# Mammalian Species 537: 1-11 (head-body 0.68 m, tail 0.40, shoulder 0.38, mass 5.5 kg)
+[kind.red_fox]
+template = "quadruped"
+length = 0.68
+mass = 5.5
+params = { shoulder = 0.55, hip = 0.55, girth = 0.13, aspect = 0.8, torso = 0.51, head = 0.22, head_r = 0.08, snout_r = 0.035, neck_x = 0.1, neck_z = 0.12, neck_r = 0.07, ear = 0.13, ear_r = 0.06, tail = 0.59, tail_r = 0.07, tail_lift = -0.29, tail_back = 0.96, tip_lift = -0.29, tip_back = 0.96, tail_fur = 0.03, tail_tip = 0.25, fur = 0.018, leg_r = 0.026, paw = 0.07, hock = 0.3, body_w = 0.07, eye_r = 0.012 }
+coats = [{ coat = [190, 92, 42], under = [236, 230, 220], back = [172, 80, 36], throat = [236, 230, 220], muzzle = [236, 228, 215], dark = [42, 32, 27], tail = [182, 88, 42], band = [182, 88, 42], tip = [240, 240, 235], nose = [30, 25, 25], eye = [150, 100, 30] }]
+
+# Procyon lotor. Lotze, J.-H. & Anderson, S. (1979) "Procyon lotor", Mammalian Species 119: 1-8
+# (head-body 0.60 m, tail 0.25, shoulder 0.30, mass 7 kg; ringed tail of 5-7 dark bands; black mask)
+[kind.raccoon]
+template = "quadruped"
+length = 0.6
+mass = 7.0
+params = { shoulder = 0.5, hip = 0.55, girth = 0.17, aspect = 0.95, torso = 0.48, head = 0.22, head_r = 0.11, snout_r = 0.037, neck_x = 0.08, neck_z = 0.08, neck_r = 0.11, ear = 0.08, ear_r = 0.08, tail = 0.42, tail_r = 0.06, tail_lift = -0.15, tail_back = 0.99, tip_lift = -0.15, tip_back = 0.99, tail_fur = 0.03, tail_bands = 6.0, tail_tip = 0.15, fur = 0.05, leg_r = 0.033, paw = 0.08, hock = 0.08, body_w = 0.11, eye_r = 0.03 }
+coats = [{ coat = [130, 125, 115], under = [162, 157, 147], back = [105, 100, 92], throat = [150, 145, 138], muzzle = [215, 212, 205], dark = [70, 65, 60], tail = [140, 134, 124], band = [45, 40, 38], tip = [45, 40, 38], nose = [20, 20, 20], eye = [25, 22, 20] }]
+
+# Rattus norvegicus. Hedrich, H. J. (ed.) (2006) "The laboratory rat", ch. 1 (wild form: head-body
+# 0.22 m, tail 0.20, mass 0.35 kg; tail scaly, nearly naked)
+[kind.brown_rat]
+template = "quadruped"
+length = 0.22
+mass = 0.35
+params = { shoulder = 0.34, hip = 0.4, girth = 0.16, aspect = 0.95, torso = 0.48, head = 0.25, head_r = 0.08, snout_r = 0.04, neck_x = 0.06, neck_z = 0.04, neck_r = 0.07, ear = 0.09, ear_r = 0.07, tail = 0.9, tail_r = 0.018, tail_lift = -0.05, tail_back = 1.0, tip_lift = -0.05, tip_back = 1.0, fur = 0.036, leg_r = 0.027, paw = 0.09, hock = 0.1, body_w = 0.11, eye_r = 0.018 }
+coats = [{ coat = [110, 95, 80], under = [175, 165, 150], back = [95, 82, 70], throat = [160, 150, 136], muzzle = [110, 95, 80], dark = [190, 155, 145], tail = [170, 140, 130], band = [170, 140, 130], tip = [170, 140, 130], nose = [190, 140, 140], eye = [15, 10, 10] }]
+
+# Sciurus carolinensis. Koprowski, J. L. (1994) "Sciurus carolinensis", Mammalian Species 480: 1-9
+# (head-body 0.25 m, tail 0.21, mass 0.5 kg; grey with a white belly, tail fringed white)
+# the tail held up along the back with its end curled forward, as photographs show it at rest
+[kind.grey_squirrel]
+template = "quadruped"
+length = 0.25
+mass = 0.5
+params = { shoulder = 0.36, hip = 0.45, girth = 0.14, aspect = 0.9, torso = 0.53, head = 0.24, head_r = 0.08, snout_r = 0.04, neck_x = 0.05, neck_z = 0.05, neck_r = 0.07, ear = 0.1, ear_r = 0.06, tail = 0.84, tail_r = 0.1, tail_lift = 0.97, tail_back = 0.24, tip_lift = 0.3, tip_back = -0.95, tail_fur = 0.06, tail_tip = 0.12, fur = 0.03, leg_r = 0.024, paw = 0.1, hock = 0.12, body_w = 0.1, eye_r = 0.024 }
+coats = [{ coat = [135, 130, 125], under = [226, 222, 215], back = [125, 112, 100], throat = [226, 222, 215], muzzle = [135, 130, 125], dark = [120, 110, 100], tail = [130, 125, 120], band = [130, 125, 120], tip = [216, 216, 210], nose = [60, 50, 50], eye = [10, 10, 10] }]
+
+# Didelphis virginiana. McManus, J. J. (1974) "Didelphis virginiana", Mammalian Species 40: 1-6
+# (head-body 0.43 m, tail 0.30, mass 3 kg; grizzled grey with a white face, naked pink tail, black
+# legs and ears)
+[kind.virginia_opossum]
+template = "quadruped"
+length = 0.43
+mass = 3.0
+params = { shoulder = 0.4, hip = 0.44, girth = 0.14, aspect = 0.95, torso = 0.5, head = 0.26, head_r = 0.08, snout_r = 0.045, neck_x = 0.06, neck_z = 0.05, neck_r = 0.08, ear = 0.08, ear_r = 0.09, tail = 0.7, tail_r = 0.028, tail_lift = -0.1, tail_back = 1.0, tip_lift = -0.1, tip_back = 1.0, fur = 0.06, leg_r = 0.028, paw = 0.09, hock = 0.08, body_w = 0.1, eye_r = 0.014 }
+coats = [{ coat = [178, 175, 168], under = [150, 145, 140], back = [125, 122, 116], throat = [200, 198, 192], muzzle = [236, 233, 228], dark = [30, 28, 28], tail = [215, 195, 185], band = [215, 195, 185], tip = [215, 195, 185], nose = [230, 170, 170], eye = [10, 10, 10] }]
+
+# Erinaceus europaeus. Reeve, N. (1994) "Hedgehogs", Poyser (head-body 0.24 m, tail 0.02, mass
+# 0.9 kg; spines 22-25 mm, banded brown and cream, a brown hairy face and belly)
+# walking it stands about 0.12 m to the top of the spines with a 0.03 m belly clearance (Reeve
+# 1994, the photographs of a walking hedgehog), so the back is half its length up
+[kind.european_hedgehog]
+template = "quadruped"
+length = 0.24
+mass = 0.9
+params = { shoulder = 0.52, hip = 0.52, girth = 0.2, aspect = 1.25, torso = 0.34, head = 0.25, head_r = 0.09, snout_r = 0.04, neck_x = 0.03, neck_z = 0.02, neck_r = 0.1, ear = 0.06, ear_r = 0.03, tail = 0.08, tail_r = 0.02, tail_lift = -0.29, tail_back = 0.96, tip_lift = -0.29, tip_back = 0.96, spines = 0.1, fur = 0.0, leg_r = 0.025, paw = 0.08, hock = 0.06, body_w = 0.12, eye_r = 0.017 }
+coats = [{ coat = [120, 100, 80], under = [150, 130, 110], back = [150, 128, 100], throat = [140, 122, 104], muzzle = [110, 95, 80], dark = [70, 60, 50], tail = [120, 100, 80], band = [120, 100, 80], tip = [120, 100, 80], nose = [20, 15, 15], eye = [10, 10, 10] }]
+
+# Mephitis mephitis. Wade-Smith, J. & Verts, B. J. (1982) "Mephitis mephitis", Mammalian Species
+# 173: 1-7 (head-body 0.40 m, tail 0.25, mass 2.5 kg; black with white dorsal stripes and a
+# white-tipped bushy tail)
+# the white covers the back down to where it slopes 63 degrees (cut 0.45), the tail held up
+# with its plume tipped forward, as in the photographs in Wade-Smith & Verts
+[kind.striped_skunk]
+template = "quadruped"
+length = 0.4
+mass = 2.5
+params = { shoulder = 0.42, hip = 0.5, girth = 0.16, aspect = 1.0, torso = 0.53, head = 0.21, head_r = 0.075, snout_r = 0.038, neck_x = 0.05, neck_z = 0.05, neck_r = 0.08, ear = 0.06, ear_r = 0.05, tail = 0.62, tail_r = 0.1, tail_lift = 0.62, tail_back = 0.78, tip_lift = 0.9, tip_back = 0.44, tail_fur = 0.08, tail_tip = 0.3, fur = 0.05, leg_r = 0.03, paw = 0.1, hock = 0.08, body_w = 0.11, eye_r = 0.013, back_cut = 0.45 }
+coats = [{ coat = [25, 25, 25], under = [25, 25, 25], back = [236, 236, 230], throat = [25, 25, 25], muzzle = [25, 25, 25], dark = [20, 20, 20], tail = [30, 30, 30], band = [30, 30, 30], tip = [230, 230, 225], nose = [15, 15, 15], eye = [10, 10, 10] }]
+
+# Martes foina. Proulx, G. et al. (2004) "World distribution and status of the genus Martes", in
+# Martens and fishers in human-altered environments, and Mitchell-Jones et al. (1999) "The atlas of
+# European mammals" (head-body 0.45 m, tail 0.25, mass 1.6 kg; brown with a white forked bib)
+[kind.stone_marten]
+template = "quadruped"
+length = 0.45
+mass = 1.6
+params = { shoulder = 0.27, hip = 0.3, girth = 0.1, aspect = 0.9, torso = 0.61, head = 0.18, head_r = 0.055, snout_r = 0.029, neck_x = 0.08, neck_z = 0.05, neck_r = 0.05, ear = 0.055, ear_r = 0.05, tail = 0.55, tail_r = 0.055, tail_lift = -0.1, tail_back = 1.0, tip_lift = -0.1, tip_back = 1.0, tail_fur = 0.04, fur = 0.033, leg_r = 0.02, paw = 0.067, hock = 0.15, body_w = 0.067, eye_r = 0.011 }
+coats = [{ coat = [100, 75, 55], under = [90, 65, 48], back = [90, 68, 50], throat = [236, 230, 220], muzzle = [105, 80, 60], dark = [60, 45, 35], tail = [80, 60, 45], band = [80, 60, 45], tip = [60, 45, 35], nose = [40, 30, 30], eye = [10, 8, 8] }]
+
+# Meles meles. Neal, E. & Cheeseman, C. (1996) "Badgers", Poyser (head-body 0.75 m, tail 0.15,
+# shoulder 0.30, mass 12 kg; grey above, black below and on the legs, a white head with black
+# stripes through the eyes)
+[kind.eurasian_badger]
+template = "quadruped"
+length = 0.75
+mass = 12.0
+params = { shoulder = 0.4, hip = 0.42, girth = 0.17, aspect = 1.15, torso = 0.55, head = 0.19, head_r = 0.073, snout_r = 0.033, neck_x = 0.04, neck_z = 0.03, neck_r = 0.1, ear = 0.033, ear_r = 0.04, tail = 0.2, tail_r = 0.04, tail_lift = -0.2, tail_back = 0.98, tip_lift = -0.2, tip_back = 0.98, tail_fur = 0.04, fur = 0.053, leg_r = 0.03, paw = 0.08, hock = 0.07, body_w = 0.093, eye_r = 0.02 }
+coats = [{ coat = [140, 138, 135], under = [30, 28, 28], back = [152, 150, 146], throat = [30, 28, 28], muzzle = [236, 236, 232], dark = [25, 25, 25], tail = [150, 148, 145], band = [150, 148, 145], tip = [150, 148, 145], nose = [20, 20, 20], eye = [10, 10, 10] }]
+
+# Trichosurus vulpecula. Kerle, J. A. (2001) "Possums: the brushtails, ringtails and greater
+# glider", UNSW Press (head-body 0.42 m, tail 0.32, mass 3 kg; silver grey, pale belly, large ears,
+# black bushy tail, pink nose)
+[kind.brushtail_possum]
+template = "quadruped"
+length = 0.42
+mass = 3.0
+params = { shoulder = 0.4, hip = 0.45, girth = 0.14, aspect = 0.95, torso = 0.58, head = 0.19, head_r = 0.07, snout_r = 0.036, neck_x = 0.05, neck_z = 0.05, neck_r = 0.08, ear = 0.12, ear_r = 0.06, tail = 0.76, tail_r = 0.07, tail_lift = -0.2, tail_back = 0.98, tip_lift = -0.2, tip_back = 0.98, tail_fur = 0.05, fur = 0.048, leg_r = 0.026, paw = 0.083, hock = 0.08, body_w = 0.095, eye_r = 0.021 }
+coats = [{ coat = [130, 128, 125], under = [215, 210, 195], back = [120, 118, 115], throat = [215, 210, 195], muzzle = [130, 128, 125], dark = [70, 65, 60], tail = [40, 35, 32], band = [40, 35, 32], tip = [40, 35, 32], nose = [220, 170, 170], eye = [10, 10, 10] }]
+
+# Felis catus. Turner, D. C. & Bateson, P. (eds) (2014) "The domestic cat: the biology of its
+# behaviour", 3rd ed. (head-body 0.46 m, tail 0.30, shoulder 0.25, mass 4 kg); coats: tabby,
+# black, ginger, grey, white, the common colours of Pontier et al. (1995) J. Heredity 86: 37-42
+# the tail hangs back and its last third curves up, the relaxed carriage in photographs
+[kind.cat]
+template = "quadruped"
+length = 0.46
+mass = 4.0
+params = { shoulder = 0.54, hip = 0.56, girth = 0.15, aspect = 0.85, torso = 0.54, head = 0.2, head_r = 0.1, snout_r = 0.05, neck_x = 0.06, neck_z = 0.08, neck_r = 0.08, ear = 0.087, ear_r = 0.05, tail = 0.65, tail_r = 0.04, tail_lift = -0.3, tail_back = 0.95, tip_lift = 0.5, tip_back = 0.87, tail_fur = 0.017, fur = 0.017, leg_r = 0.026, paw = 0.065, hock = 0.32, body_w = 0.087, eye_r = 0.017 }
+coats = [
+  { coat = [140, 110, 80], under = [175, 150, 120], back = [100, 78, 55], throat = [175, 150, 120], muzzle = [160, 130, 100], dark = [130, 100, 72], tail = [130, 100, 72], band = [130, 100, 72], tip = [70, 55, 40], nose = [190, 120, 120], eye = [150, 160, 60] },
+  { coat = [30, 28, 28], under = [32, 30, 30], back = [26, 24, 24], throat = [32, 30, 30], muzzle = [30, 28, 28], dark = [30, 28, 28], tail = [30, 28, 28], band = [30, 28, 28], tip = [30, 28, 28], nose = [30, 25, 25], eye = [170, 160, 50] },
+  { coat = [200, 120, 55], under = [225, 175, 120], back = [185, 105, 45], throat = [225, 175, 120], muzzle = [215, 150, 90], dark = [195, 115, 52], tail = [195, 115, 52], band = [195, 115, 52], tip = [185, 105, 45], nose = [200, 130, 120], eye = [180, 150, 50] },
+  { coat = [125, 125, 130], under = [150, 150, 155], back = [110, 110, 116], throat = [150, 150, 155], muzzle = [130, 130, 135], dark = [120, 120, 125], tail = [120, 120, 125], band = [120, 120, 125], tip = [110, 110, 116], nose = [120, 110, 115], eye = [140, 160, 70] },
+  { coat = [226, 222, 212], under = [232, 228, 220], back = [220, 216, 206], throat = [232, 228, 220], muzzle = [230, 226, 216], dark = [220, 216, 206], tail = [220, 216, 206], band = [220, 216, 206], tip = [220, 216, 206], nose = [220, 150, 150], eye = [90, 140, 190] },
+]
+
+# Canis familiaris, a medium dog: proportions of a retriever-type dog (withers 0.55-0.62 m, mass
+# 25-36 kg, FCI breed standard 122); smaller or larger dogs are scaled by the mass the game gives.
+# Coats: the common solid colours (black, yellow, liver, white) of the same standard. Body
+# (withers to hip) about 0.4 m and chest depth about 0.3 m, set from breed-standard side photographs.
+[kind.dog]
+template = "quadruped"
+length = 0.8
+mass = 25.0
+params = { shoulder = 0.68, hip = 0.68, girth = 0.19, aspect = 0.8, torso = 0.5, head = 0.27, head_r = 0.088, snout_r = 0.05, neck_x = 0.1, neck_z = 0.09, neck_r = 0.085, ear = 0.1, ear_r = 0.07, tail = 0.37, tail_r = 0.03, tail_lift = 0.29, tail_back = 0.96, tip_lift = 0.29, tip_back = 0.96, tail_fur = 0.012, fur = 0.012, leg_r = 0.037, paw = 0.087, hock = 0.3, body_w = 0.1, eye_r = 0.015 }
+coats = [
+  { coat = [30, 28, 26], under = [34, 32, 30], back = [26, 24, 22], throat = [34, 32, 30], muzzle = [30, 28, 26], dark = [30, 28, 26], tail = [30, 28, 26], band = [30, 28, 26], tip = [30, 28, 26], nose = [20, 18, 18], eye = [70, 45, 25] },
+  { coat = [200, 160, 105], under = [215, 185, 140], back = [190, 150, 95], throat = [215, 185, 140], muzzle = [200, 160, 105], dark = [195, 155, 100], tail = [195, 155, 100], band = [195, 155, 100], tip = [195, 155, 100], nose = [40, 30, 28], eye = [70, 45, 25] },
+  { coat = [110, 70, 40], under = [120, 78, 46], back = [100, 62, 35], throat = [120, 78, 46], muzzle = [110, 70, 40], dark = [105, 66, 38], tail = [105, 66, 38], band = [105, 66, 38], tip = [105, 66, 38], nose = [90, 55, 40], eye = [120, 80, 30] },
+  { coat = [235, 232, 225], under = [238, 236, 230], back = [228, 225, 218], throat = [238, 236, 230], muzzle = [235, 232, 225], dark = [232, 229, 222], tail = [232, 229, 222], band = [232, 229, 222], tip = [232, 229, 222], nose = [30, 25, 25], eye = [60, 40, 25] },
+]
+
+# Columba livia (feral). Johnston, R. F. & Janiga, M. (1995) "Feral pigeons", Oxford University Press
+# (length 0.32 m, mass 0.35 kg, wing chord 0.22 m; blue-grey, paler wings with dark bars, red legs,
+# orange eye)
+[kind.feral_pigeon]
+template = "bird"
+length = 0.32
+mass = 0.35
+params = { legs = 0.19, body_l = 0.28, body_r = 0.14, neck_x = 0.09, neck_z = 0.16, head_r = 0.056, beak = 0.056, beak_r = 0.0125, wing = 0.69, tail = 0.34, tail_w = 0.22, leg_r = 0.0125, toe = 0.094, eye_r = 0.0125, leg_w = 0.047 }
+coats = [{ coat = [120, 125, 135], under = [130, 135, 145], back = [150, 155, 165], muzzle = [95, 100, 115], tip = [45, 45, 55], nose = [60, 55, 55], legs = [190, 80, 80], eye = [220, 120, 40] }]
+
+# Passer domesticus. Summers-Smith, J. D. (1988) "The sparrows", Poyser (length 0.15 m, mass 30 g;
+# hops on the ground)
+[kind.house_sparrow]
+template = "bird"
+length = 0.15
+mass = 0.03
+gaits = ["hop"]
+params = { legs = 0.17, body_l = 0.27, body_r = 0.15, neck_x = 0.05, neck_z = 0.1, head_r = 0.075, beak = 0.067, beak_r = 0.027, wing = 0.5, tail = 0.37, tail_w = 0.23, leg_r = 0.01, toe = 0.1, eye_r = 0.013, leg_w = 0.047 }
+coats = [{ coat = [140, 105, 70], under = [190, 185, 175], back = [120, 85, 55], muzzle = [120, 120, 120], tip = [70, 50, 35], nose = [60, 55, 50], legs = [170, 140, 120], eye = [15, 10, 10] }]
+
+# Corvus corone. Madge, S. & Burn, H. (1994) "Crows and jays", Helm (length 0.48 m, mass 0.5 kg;
+# black throughout)
+[kind.carrion_crow]
+template = "bird"
+length = 0.48
+mass = 0.5
+params = { legs = 0.15, body_l = 0.25, body_r = 0.125, neck_x = 0.05, neck_z = 0.08, head_r = 0.058, beak = 0.1, beak_r = 0.019, wing = 0.67, tail = 0.37, tail_w = 0.21, leg_r = 0.01, toe = 0.094, eye_r = 0.008, leg_w = 0.042 }
+coats = [{ coat = [25, 25, 30], under = [28, 28, 33], back = [35, 35, 42], muzzle = [25, 25, 30], tip = [22, 22, 26], nose = [20, 20, 20], legs = [25, 25, 25], eye = [30, 25, 20] }]

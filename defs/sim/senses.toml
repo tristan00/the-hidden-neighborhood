@@ -1,0 +1,97 @@
+# Senses: light at a point, sight, hearing and smell (crates/sim/src/senses).
+
+[light]
+# horizontal illuminance under a clear sky against the sun's elevation, as (degrees, log10 lux):
+# starlight about 0.0005 lux at -18, 0.008 at the end of nautical twilight (-12), 3.4 at the end of
+# civil twilight (-6), about 400 at sunset, 10 000 with the sun 10 degrees up, 100 000 at 60
+# (Bond & Henderson, "The Conquest of Darkness", 1963; tabulated in Seidelmann (ed.), Explanatory
+# Supplement to the Astronomical Almanac, 1992, "Illuminance from the sun and twilight"). Moonlight
+# (up to 0.3 lux) is not counted yet.
+daylight = [[-18.0, -3.3], [-12.0, -2.1], [-6.0, 0.53], [0.0, 2.6], [5.0, 3.6], [10.0, 4.0], [30.0, 4.6], [60.0, 5.0]]
+# street lamps: props of these kinds, a point source of this peak intensity (candela) at the prop's
+# height (else `lamp_height_m`). Residential roads are lit to EN 13201-2 classes P3-P4 (5-7.5 lux
+# average); a 600 cd luminaire 6 m up gives 17 lux below it and about 2 lux 10 m away, that average
+# at the usual 25-35 m spacing (BS 5489-1:2020, residential road examples)
+lamp_kinds = ["street_lamp"]
+lamp_cd = 600.0
+lamp_height_m = 6.0
+# the farthest a lamp's light is counted (m): at 30 m it adds under 0.1 lux
+lamp_reach_m = 30.0
+# lit windows: a lit room of `room_lux` (CIBSE SLL Lighting Guide 9, homes: 50-300 lux living
+# rooms) seen through glazing of visible transmittance `glazing` (clear double glazing 0.78,
+# EN 410) over a window of `window_m2` (a 1.2 x 1.2 m casement); outside, a window lights a point
+# at distance d by room_lux * glazing * area / (pi d^2) (a diffuse area source), never more than
+# the room light behind it
+room_lux = 150.0
+glazing = 0.78
+window_m2 = 1.44
+window_reach_m = 15.0
+# motion-sensor floodlights (a household's defence, defs/sim/mind.toml): a 300 cd PIR floodlight
+# mounted at 2.5 m that sees movement within 10 m and stays on 60 s (typical PIR floodlight
+# specifications: 8-12 m detection, 10 s - 10 min timer)
+motion_cd = 300.0
+motion_height_m = 2.5
+motion_detect_m = 10.0
+motion_on_s = 60.0
+
+[sight]
+# how sharp an eye is in a light, as a share of its daylight acuity, against log10 lux at the
+# target: acuity falls from cones to rods over about seven decades of light (Shlaer, "The relation
+# between visual acuity and illumination", J. Gen. Physiol. 21, 1937)
+acuity_by_lux = [[-4.0, 0.02], [-3.0, 0.05], [-2.0, 0.1], [-1.0, 0.25], [0.0, 0.45], [1.0, 0.7], [2.0, 0.9], [3.0, 1.0]]
+# a shape is detected when its smaller side spans this many resolvable cycles (Johnson, "Analysis
+# of image forming systems", 1958: detection 1.0 cycle)
+detect_cycles = 1.0
+# acuity falls off the line of gaze as 1 / (1 + E / E2), E the angle off it in degrees: E2 about
+# 2.5 for resolution (Strasburger et al. 2011, section 3); minds look straight ahead
+e2_deg = 2.5
+# a moving target is spotted further off the gaze than a still one: motion sensitivity holds up in
+# the periphery (Strasburger et al. 2011, section 7). Factors on the target's apparent size by gait
+# (game design: v13 humans/senses.rs Motion::visibility, still 0.25 .. run 1.2, scaled to still = 1)
+motion = { still = 1.0, sneak = 1.6, walk = 3.2, run = 4.8 }
+# awareness of a seen target grows by this much a second at a clear sighting (alarm at 1) and fades
+# by `forget` a second when it is out of sight (game design: v13 humans/senses.rs SIGHT_RATE 2.2)
+rate = 2.2
+forget = 0.1
+# minds look about this often (s): a glance a second (game design, v13 crew think_s 1.0)
+think_s = 1.0
+# a target hidden in a shrub bed lower than the bed is seen only from closer than this (m)
+shrub_reveal_m = 1.0
+# the farthest a mind looks at another body (m): beyond it nothing in a neighbourhood game matters
+# (a person 1.7 m tall at 150 m spans 0.65 degrees; game design bound on the work done)
+reach_m = 150.0
+
+[sound]
+# levels (dB at 1 m) a source makes; a body's footsteps scale with 10 lg(mass / person_kg), the
+# impact energy a step puts into the ground growing with the mass that lands (footfall levels
+# from walking tests on floors: about 50 dB(A) at 1 m for an adult walking, 60 running, 35 creeping)
+person_kg = 70.0
+step = { still = -100.0, sneak = 35.0, walk = 50.0, run = 60.0 }
+# offsets (dB) by the surface underfoot (map surface kinds; "roof" and "barrier" for tops). Gravel
+# and boards are loud, grass and soil soft (game design from v13 humans/senses.rs surface factors
+# 0.7-1.7 on hearing radius, as 20 lg of the factor)
+surface = { gravel = 3.2, deck = 3.5, roof = 4.6, barrier = -1.9, grass = -3.1, bare = -3.1, soil = -3.1, turf = -3.1, water = 1.2 }
+# event levels at 1 m: speech 60 dB normal and 76 raised (ANSI S3.5-1997 vocal effort levels);
+# a dog's bark 85 (Sales et al., "Noise in dog kennelling", Vet. Rec. 1997: 85-100 dB);
+# a wheeled bin knocked over 80, a lid dropped 70, a door or gate 70 (impact sounds of plastic and
+# timber, game design, no measurement)
+vocal = { person = 60.0, shout = 76.0, dog = 85.0, cat = 65.0, red_fox = 80.0, raccoon = 60.0, default = 55.0 }
+knock = 80.0
+lid = 70.0
+door = 70.0
+# a level falls by 20 lg(distance / 1 m) (spherical spreading, ISO 9613-2:1996, 7.1); a facade
+# with closed windows takes off about 30 dB (EN 12354-3 / typical dwelling facades Rw 30-35)
+facade_db = 30.0
+# what a sound must exceed to be heard: background levels in residential areas, about 50 dB by
+# day and 40 by night outdoors and 30 indoors (WHO Guidelines for Community Noise, 1999; Night
+# Noise Guidelines for Europe, 2009)
+ambient_day = 50.0
+ambient_night = 40.0
+ambient_indoor = 30.0
+# the farthest anything is listened for (m): an 85 dB bark falls to 40 dB at 180 m
+reach_m = 180.0
+
+[smell]
+# smell through walls and lids is weaker: indoors and closed bins at this share of the range
+# (game design: v13 humans/senses.rs smelling x0.25 indoors)
+indoor_share = 0.25

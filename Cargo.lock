@@ -5046,6 +5046,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "render_figures"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "image",
+ "map",
+ "render_kit",
+ "serde",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "render_ground"
 version = "0.1.0"
 dependencies = [
