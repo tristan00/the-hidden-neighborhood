@@ -224,10 +224,12 @@ kind = "rosette"
 fronds = 20
 blade = [[0.0, 0.0, 0.6], [0.5, 0.6, 1.0], [1.0, 1.0, 0.1]]
 width = 0.2
-# saguaro: a column a quarter of the spread in radius, three arms from 45 % up rising to 80 %
+# saguaro: a column a quarter of the spread in radius, its top rounded over the top tenth, three
+# arms from 45 % up rising to 80 % (Flora of North America, Carnegiea gigantea)
 [habit.saguaro]
 kind = "column"
 width = 0.25
+dome = 0.1
 arms = 3
 arm_from = 0.45
 arm_to = 0.8

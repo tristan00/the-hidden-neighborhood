@@ -86,7 +86,8 @@ pub fn draw(b: &mut Builder, map: &Map, plant: &dyn Fn(&str) -> bool) -> Result<
                     x += pitch;
                 }
                 row += 1;
-                y += pitch * 3f64.sqrt() / 2.0;
+                // rows an equilateral triangle's height apart: pitch times sqrt(1 - 1/4)
+                y += pitch * (1.0f64 - 0.5 * 0.5).sqrt();
             }
         }
     }

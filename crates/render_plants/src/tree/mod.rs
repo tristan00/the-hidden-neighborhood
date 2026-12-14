@@ -72,6 +72,8 @@ pub struct Habit {
     pub arms: usize,
     pub arm_from: f64,
     pub arm_to: f64,
+    /// a column's top rounds off over this share of its height
+    pub dome: f64,
 }
 
 #[derive(Deserialize)]

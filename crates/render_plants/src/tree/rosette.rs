@@ -57,7 +57,7 @@ pub fn agave(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, leaves: Rgb) {
 pub fn column(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, leaves: Rgb) {
     let paint = Paint::new("foliage", leaves);
     let stem = (t.crown / 2.0 * h.width).max(r);
-    b.revolve(t.p, stem, 0.0, t.height, &[[0.0, 1.0], [0.9, 1.0], [1.0, 0.0]], d.trunk_sides, &paint);
+    b.revolve(t.p, stem, 0.0, t.height, &[[0.0, 1.0], [1.0 - h.dome, 1.0], [1.0, 0.0]], d.trunk_sides, &paint);
     let ph = phase(t, d);
     for k in 0..h.arms {
         let a = ph + TAU * k as f64 / h.arms as f64;
