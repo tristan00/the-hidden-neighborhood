@@ -152,6 +152,8 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
     for p in parts.iter().filter(|p| **p != u32::MAX) {
         *part_size.entry(*p).or_default() += 1;
     }
+    // the parts that hold some street (any carriageway cell): a door on none is in an enclosed court
+    let on_street: std::collections::BTreeSet<u32> = parts.iter().enumerate().filter(|(k, p)| **p != u32::MAX && g.road[*k]).map(|x| *x.1).collect();
     let mut door_why: BTreeMap<&str, usize> = BTreeMap::new();
     let mut person_reach = Reach::new(&w, &layer.route, pd.snap);
     let mut through_building = 0;
@@ -172,6 +174,7 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
             _ if g.f.at(h.door).is_none() => "door beyond the map's edge",
             (None, _) => "no standing room at the door",
             (_, None) => "no standing room at the kerb",
+            (Some(a), Some(b)) if a != b && !joined && !on_street.contains(&a) => "door in an enclosed court (no mapped way to a street)",
             (Some(a), Some(b)) if a != b && !joined => "door and kerb on separate ground",
             (Some(a), Some(b)) if a != b => {
                 through_building += 1;

@@ -140,38 +140,15 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         *size.entry(*pt).or_default() += 1;
     }
     let main = size.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))).map(|x| *x.0);
-    // and on ground beside the buildings and lots, not an island between carriageways: the
-    // pieces of standing room the carriageway cuts apart, kept where one touches a lot or a wall
-    let mut piece = vec![u32::MAX; g.f.len()];
-    let mut beside: Vec<bool> = vec![];
-    let mut nb = vec![];
-    for k0 in 0..g.f.len() {
-        if piece[k0] != u32::MAX || g.road[k0] || !w.stand(k0) {
-            continue;
-        }
-        let id = beside.len() as u32;
-        let mut touches = false;
-        let mut stack = vec![k0];
-        piece[k0] = id;
-        while let Some(k) = stack.pop() {
-            touches |= g.lot[k] != 0;
-            w.next(k, &mut nb);
-            for (m, _, _) in &nb {
-                touches |= g.bld[*m] != 0;
-                if piece[*m] == u32::MAX && !g.road[*m] {
-                    piece[*m] = id;
-                    stack.push(*m);
-                }
-            }
-            let (i, j) = g.f.ij(k);
-            for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                touches |= g.f.k(i + di, j + dj).is_some_and(|m| g.bld[m] != 0 && g.top[m] > 0.0);
-            }
-        }
-        beside.push(touches);
-    }
-    let spawn = (0..g.f.len())
-        .filter(|k| Some(parts[*k]) == main && clear_spot(&w, *k) && g.lot[*k] == 0 && piece[*k] != u32::MAX && beside[piece[*k] as usize])
+    // on the pavement in front of a home, not an island between carriageways: the kerb points
+    // homes' front paths reach (homes), the one nearest the map's centre
+    let pd = path::pd()?;
+    let kerbs: std::collections::BTreeSet<usize> =
+        c.layer.homes.iter().filter(|h| h.unit == 0).filter_map(|h| path::nearest(&w, h.kerb, pd.snap)).filter(|k| g.lot[*k] == 0).collect();
+    let spawn = kerbs
+        .iter()
+        .copied()
+        .filter(|k| Some(parts[*k]) == main && clear_spot(&w, *k))
         .map(|k| (g.f.centre(k), k))
         .min_by(|a, b| a.0[0].hypot(a.0[1]).total_cmp(&b.0[0].hypot(b.0[1])).then(a.1.cmp(&b.1)))
         .map(|x| x.0)
