@@ -57,6 +57,17 @@ pub struct Layout {
     pub ground_with_business: Option<String>,
 }
 
+/// an integral garage where a mapped drive meets a house's wall
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Garage {
+    pub kind: String,
+    pub drive: Vec<String>,
+    pub reach: f64,
+    pub width: f64,
+    pub depth: f64,
+}
+
 /// defs/fill/interior/rooms.toml
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -68,6 +79,7 @@ pub struct Def {
     pub wall: f64,
     pub max_depth_per_height: f64,
     pub rect_fill: f64,
+    pub garage: Garage,
     pub floor: BTreeMap<String, String>,
     pub day: Vec<String>,
     pub night: Vec<String>,
