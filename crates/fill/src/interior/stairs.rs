@@ -65,6 +65,10 @@ fn fit(region: &MultiPolygon, dz: f64, d: &Def, step: f64, pass: f64) -> Option<
     parts.sort_by(|a, b| b.unsigned_area().total_cmp(&a.unsigned_area()));
     for part in parts {
         let Some((c, u, hl, hw)) = gx::obb(&gx::mp(part.clone())) else { continue };
+        // the rooms' corners are rounded to the map's decimals: the region's sides may lie that
+        // far inside its rectangle, so the stair keeps that far off them
+        let tol = 2.0 / map::units::decimal_scale(gx::gd().decimals);
+        let (hl, hw) = (hl - tol, hw - tol);
         let v = gx::perp(u);
         let inside = |p: &Polygon| part.contains(p);
         // straight: the flight and a landing at its foot, against either long side, either way up

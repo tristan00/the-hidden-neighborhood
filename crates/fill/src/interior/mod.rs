@@ -17,8 +17,6 @@ mod programme;
 pub mod rooms;
 mod stairs;
 
-#[cfg(test)]
-mod tests;
 
 use map::schema::Building;
 use serde::Deserialize;

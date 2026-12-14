@@ -47,7 +47,8 @@ miter_min_angle = 0.5
 
 # whether a building has a basement where no source states its storeys underground: the share of
 # the place's buildings of the same class that state storeys underground and have at least one,
-# measured where at least `basement_min_samples` of them state it; else `basement_default`. No
-# source covers every place, so the default is no basement.
+# measured where at least `basement_min_samples` of them state it; else the first `basement_default`
+# whose source covers the place (for houses: what the class's storeys say is not known); else none.
 basement_min_samples = 10
-basement_default = 0.0
+basement_default = [{ value = 0.23, source = "US Census Bureau, Survey of Construction, Characteristics of New Housing 2022: 23% of new single-family houses completed have a full or partial basement", coverage = ["USA"] }]
+basement_default_for = ["house"]

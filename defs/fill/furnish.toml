@@ -486,3 +486,20 @@ size = [0.55, 0.55, 1.5]
 offset = 1.0
 default = [{ value = 1.0, source = "IRC 2021 R306.4 hot water supply to fixtures; M1305.1.4 appliances in basements" }]
 why = "GAM61"
+
+# --- lights -----------------------------------------------------------------------------------
+# A ceiling light in the middle of every room of a storey or basement (NFPA 70 National Electrical
+# Code 2020, 210.70(A): a wall-switched lighting outlet in every habitable room, bathroom, hallway,
+# stairway and garage). Its height is the fitting's drop from the ceiling.
+[[row]]
+name = "ceiling_light"
+emit = "furniture"
+anchor = "room_centre"
+when = { level = ["storey", "basement"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.3, 0.3, 0.15]
+attrs = { mount = "ceiling" }
+default = [{ value = 1.0, source = "NFPA 70 (NEC) 2020 210.70(A)(1)-(2): a lighting outlet in every habitable room, bathroom, hallway, stairway and garage" }]
+why = "EVL-064"

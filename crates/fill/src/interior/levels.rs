@@ -29,7 +29,10 @@ pub struct Def {
     pub min_width: f64,
     pub miter_min_angle: f64,
     pub basement_min_samples: usize,
-    pub basement_default: f64,
+    /// cited shares of houses with a basement, by the countries their sources cover
+    pub basement_default: Vec<crate::common::Cited>,
+    /// the classes the default speaks for
+    pub basement_default_for: Vec<String>,
 }
 
 impl Def {
@@ -120,6 +123,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         k.and_then(|k| k.get("plinth")).and_then(|v| v.as_float()).unwrap_or_default()
     };
     let shares = basement_shares(c, &d);
+    let default_share = crate::common::measured_or(c, "fill/interior/levels basement share", None, 0, d.basement_min_samples, &d.basement_default).unwrap_or(0.0);
     let mut out = vec![];
     let (mut basements, mut crawls, mut attics, mut roof_storeys, mut none) = (0, 0, 0, 0, 0);
     for (bi, b) in c.map.buildings.iter().enumerate() {
@@ -142,7 +146,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         let whole = floor(&vs, f64::INFINITY, f64::NEG_INFINITY, |v| v.eave, wall, &d);
         // below the ground floor
         let underground = b.levels_underground.map(|u| u.round() as usize).unwrap_or_else(|| {
-            let share = shares.get(&b.class).copied().unwrap_or(d.basement_default);
+            let share = shares.get(&b.class).copied().unwrap_or(if d.basement_default_for.contains(&b.class) { default_share } else { 0.0 });
             (crate::interior::draw(b, "basement") < share) as usize
         });
         if underground > 0 {

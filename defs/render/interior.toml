@@ -1,0 +1,24 @@
+# Interiors (crates/render_buildings/src/interior.rs): each level's room floors, inner walls with
+# their door openings, and stairs, as fill/interior puts them in the map. Colours are drawings of
+# the materials the map names (as defs/render/walls.toml), not choices of them.
+
+# inner walls: plastered partitions (a gypsum or lime plaster finish)
+wall = [235, 230, 220]
+# the treads and risers of stairs: timber
+stair = [150, 110, 75]
+# a floor is drawn as its finish only, 1 cm thick: the slab depth of defs/fill/interior/levels.toml
+# drawn solid would hide the level under it in a cutaway
+finish = 0.01
+
+# the floor finishes the map's rooms name (defs/fill/interior/rooms.toml [floor])
+[floor]
+wood = [165, 120, 80]
+tile = [205, 200, 190]
+concrete = [160, 160, 155]
+earth = [120, 100, 80]
+boards = [185, 150, 105]
+vinyl = [190, 185, 170]
+carpet = [140, 130, 120]
+# no finish stated: reads as unknown
+unknown = [175, 170, 160]
+

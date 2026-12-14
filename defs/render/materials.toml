@@ -28,4 +28,8 @@ foliage = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 barrier = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 gate = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 prop = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+# interiors (render_buildings interior.rs): room floors, inner walls, stairs
+floor = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+inner_wall = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+stair = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 wire = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }

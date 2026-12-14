@@ -54,7 +54,10 @@ pub struct Check {
 /// every check on a map, with the tolerances of `defs/coherence.toml`
 pub fn check_map(map: &Map) -> Result<Vec<Check>> {
     let d: Def = defs::load("coherence")?;
-    Ok(check(map, &d))
+    let mut out = check(map, &d);
+    // what fill made: interiors and yards (crates/verify/src/fill.rs)
+    out.extend(crate::fill::check_map(map)?);
+    Ok(out)
 }
 
 pub fn run(dir: &Path) -> Result<()> {
