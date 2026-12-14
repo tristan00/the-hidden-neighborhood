@@ -84,6 +84,10 @@ pub struct Agent {
     pub has_mind: bool,
     /// where it started: the centre of its wanderings when it has no den
     pub base: Pt,
+    /// portions it carries, their energy each (kcal), and when it may eat again
+    pub cargo: u32,
+    pub cargo_kcal: f64,
+    pub next_eat: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -95,6 +99,8 @@ pub struct ThingState {
     pub food: u32,
     pub lid: u8,
     pub tipped: bool,
+    /// a wild animal fed here and its household has not found the mess yet
+    pub mess: bool,
     pub last_restock: i64,
 }
 
@@ -104,6 +110,19 @@ pub struct HomeState {
     pub defences: Vec<String>,
     /// a motion light at the door, on until this time
     pub light: Option<f64>,
+    /// animals its cameras saw since its people last thought, by id
+    pub seen: Vec<u32>,
+}
+
+/// a camera of the game layer: where its lens is, which way it faces, its reach and half field
+#[derive(Clone, Debug)]
+pub struct Camera {
+    pub p: Pt,
+    pub z: f64,
+    pub facing: Pt,
+    pub range: f64,
+    pub cone: f64,
+    pub home: Option<usize>,
 }
 
 /// a sound made: where, how loud at 1 m, when, by whom
@@ -147,6 +166,7 @@ pub struct Sim {
     pub nav: Option<Nav>,
     pub agents: Vec<Agent>,
     pub things: Vec<ThingState>,
+    pub cameras: Vec<Camera>,
     pub homes: Vec<HomeState>,
     /// per kingdom: things it shuns, until when (s)
     pub shun: Vec<BTreeMap<usize, f64>>,
@@ -158,6 +178,8 @@ pub struct Sim {
     /// activity changes and what happened, when `watch` is on
     pub journal: Vec<String>,
     pub watch: bool,
+    /// barrier crossings by how: over (climbed or jumped), gate, through (a gap it fits) (GAM126)
+    pub fence_use: BTreeMap<String, u32>,
 }
 
 impl Sim {
@@ -168,16 +190,17 @@ impl Sim {
         for t in &layer.things {
             let Some(k) = act::def().thing.get(&t.kind) else { bail!("game layer thing kind {:?} is not in defs/sim/act.toml", t.kind) };
             sizes.push((t.p, k.radius, k.height));
-            things.push(ThingState { kind: t.kind.clone(), p: t.p, z: t.z, home: t.home, food: k.portions, lid: k.lid, tipped: false, last_restock: i64::MIN });
+            things.push(ThingState { kind: t.kind.clone(), p: t.p, z: t.z, home: t.home, food: k.portions, lid: k.lid, tipped: false, mess: false, last_restock: i64::MIN });
         }
         let solids = Solids::from_map(&map, &layer, &sizes, body::def());
+        let cameras = layer.things.iter().filter_map(|t| Some(Camera { p: t.p, z: solids.ground(t.p) + t.z + act::def().thing.get(&t.kind)?.height, facing: t.facing?, range: t.range, cone: t.cone.to_radians(), home: t.home.or_else(|| layer.homes.iter().position(|h| h.share.iter().any(|r| geom::inside(t.p, &geom::open_ring(r))))) })).filter(|c| c.range > 0.0).collect();
         let senses = Senses::new(&map, &solids);
         let nav = Some(Nav::new(&solids, map.meta.half_size));
         let rng = Rng::new(spec.seed);
         let homes = vec![HomeState::default(); layer.homes.len()];
         let shun = vec![BTreeMap::new(); layer.kingdoms.len()];
         let traffic = Traffic::new(&spec.routes);
-        let mut sim = Sim { map, layer, spec, clock, solids, senses, nav, agents: vec![], things, homes, shun, noises: vec![], traffic, rng, controls: Controls::default(), player: None, journal: vec![], watch: false };
+        let mut sim = Sim { map, layer, spec, clock, solids, senses, nav, agents: vec![], things, cameras, homes, shun, noises: vec![], traffic, rng, controls: Controls::default(), player: None, journal: vec![], watch: false, fence_use: BTreeMap::new() };
         sim.populate()?;
         Ok(sim)
     }
@@ -192,7 +215,7 @@ impl Sim {
         let mut b = Body::new(t, at, z);
         b.yaw = r.range(-std::f64::consts::PI, std::f64::consts::PI);
         let vit = Vitals::start(r.f(), r.f());
-        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at });
+        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0 });
         Ok(id as usize)
     }
 
@@ -320,7 +343,17 @@ impl Sim {
                 Intent::default()
             };
             let intent = if !self.agents[i].vitals.can_run() && intent.gait == Some(Gait::Run) { Intent { gait: Some(Gait::Walk), ..intent } } else { intent };
-            let ev = body::step(&mut self.agents[i].body, &intent, &self.solids, dt);
+            // a body at rest on the ground with nothing moving near it keeps its place without a
+            // physics step (GAM118)
+            let before = self.agents[i].body.p;
+            let b = &self.agents[i].body;
+            let still = geom::len(intent.dir) == 0.0 && !intent.jump && b.mode == body::Mode::Ground && b.speed == 0.0 && b.vz == 0.0;
+            let quiet = self.solids.dynamic.iter().all(|s| match s.form {
+                body::solids::Form::Line { a, b: e, .. } => geom::dist(geom::lerp(a, e, 0.5), b.p) > body::def().rest_m,
+                _ => false,
+            });
+            let ev = if still && quiet { vec![] } else { body::step(&mut self.agents[i].body, &intent, &self.solids, dt) };
+            self.fence_crossed(before, i, &ev);
             self.after_step(i, &ev);
         }
         self.nav = nav;
@@ -342,9 +375,28 @@ impl Sim {
                 }
             }
         }
+        // the player pressing against something: auto-mount's clock, and a refusal when a jump at
+        // it cannot get on
+        if Some(i) == self.player {
+            let blocked = ev.iter().find_map(|e| if let Event::Blocked { solid } = e { Some(*solid) } else { None });
+            match blocked {
+                Some(k) => {
+                    let now = self.now();
+                    self.controls.blocked_at.get_or_insert(now);
+                    let (s, b) = (self.solids.get(k), &self.agents[i].body);
+                    if self.controls.blocked_at.is_some_and(|t| now - t >= act::def().controls.mount_s) && s.top - b.z > b.t.reach_top && !b.t.can_grip(&s.grip) {
+                        notes.push(format!("{} cannot get onto that: {:.1} m up, out of reach", self.agents[i].name, s.top - b.z));
+                        self.controls.blocked_at = None;
+                    }
+                }
+                None => self.controls.blocked_at = None,
+            }
+        }
         for n in notes {
             self.note(n);
         }
+        act::find_mess(self, i);
+        self.cameras_see(i);
         let a = &self.agents[i];
         if a.body.speed > 0.0 {
             let surface = if a.body.on.is_some() { "roof" } else { self.senses.surfaces.at(a.body.p) };
@@ -358,6 +410,55 @@ impl Sim {
                 }
             }
             self.noises.push(n);
+        }
+    }
+
+    /// count a barrier body i crossed this step, by how
+    fn fence_crossed(&mut self, before: Pt, i: usize, ev: &[Event]) {
+        use body::solids::{Form, Owner};
+        let after = self.agents[i].body.p;
+        if before == after {
+            return;
+        }
+        let topped: Vec<usize> = ev.iter().filter_map(|e| if let Event::Topped { solid } = e { Some(*solid) } else { None }).collect();
+        let mut how = None;
+        for k in self.solids.near(geom::lerp(before, after, 0.5), geom::dist(before, after) * 0.5) {
+            let s = self.solids.get(k);
+            let (Form::Line { a, b, .. }, Owner::Barrier(_) | Owner::Gate(_)) = (&s.form, s.owner) else { continue };
+            if geom::seg_cross(before, after, *a, *b).is_none() && !topped.contains(&k) {
+                continue;
+            }
+            how = Some(if topped.contains(&k) || self.agents[i].body.mode == body::Mode::Air {
+                "over"
+            } else if matches!(s.owner, Owner::Gate(_)) {
+                "gate"
+            } else {
+                "through"
+            });
+        }
+        if let Some(h) = how {
+            *self.fence_use.entry(h.into()).or_insert(0) += 1;
+        }
+    }
+
+    /// the cameras that see wild body i (in reach, inside the field, a clear line from the lens)
+    /// tell their households (GAM261)
+    fn cameras_see(&mut self, i: usize) {
+        let a = &self.agents[i];
+        if !a.role.is_empty() || a.body.t.person || a.body.indoor.is_some() {
+            return;
+        }
+        let (p, z) = (a.body.p, a.body.z + a.body.t.height * 0.5);
+        let id = a.id;
+        for c in &self.cameras {
+            let to = geom::sub(p, c.p);
+            let Some(h) = c.home else { continue };
+            if geom::len(to) > c.range || geom::angle_gap(geom::yaw_of(to), geom::yaw_of(c.facing)).abs() > c.cone || self.solids.clear(c.p, c.z, p, z, None) <= 0.0 {
+                continue;
+            }
+            if !self.homes[h].seen.contains(&id) {
+                self.homes[h].seen.push(id);
+            }
         }
     }
 

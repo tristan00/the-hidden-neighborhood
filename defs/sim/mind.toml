@@ -37,6 +37,9 @@ defence_s = 30.0
 # a seen body counts once awareness of it reaches 1 (defs/sim/senses.toml rate); a heard one
 # raises awareness by `heard` a hearing (game design)
 heard = 0.5
+# a home camera that sees an animal alerts its household (GAM261): each of its people gains
+# awareness of the animal as from a sound heard twice (game design: a phone notification)
+camera = 1.0
 # a reaction (shoo, chase, look) lasts at most this long (s) before the mind thinks again about it
 # (game design, v13 humans/run/ai.rs reaction timers)
 react_s = 30.0

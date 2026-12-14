@@ -31,6 +31,8 @@ pub enum Owner {
     Vehicle(usize),
     /// furniture on a building's ground storey: (interior, piece)
     Furniture(usize, usize),
+    /// a parked car or bicycle of the game layer (GAM215)
+    Parked(usize),
     /// an overhead wire's span (STR198: a climber on a pole top reaches it where the span starts)
     Wire(usize),
 }
@@ -219,6 +221,17 @@ impl Solids {
             let mut s = solid(Form::Disc { c: p.p, r }, z, z + p.height, grip, Owner::Prop(i));
             s.width = r * 2.0;
             s.see_through = 1.0;
+            list.push(s);
+        }
+        // parked cars and bicycles stand where the game layer put them, blocking the walk grid; a car
+        // is as tall as the traffic table's car, a bicycle as body.toml bicycle_height
+        for (i, c) in layer.cars.iter().enumerate() {
+            let half = [c.dir[0] * c.length * 0.5, c.dir[1] * c.length * 0.5];
+            let (back, front) = ([c.p[0] - half[0], c.p[1] - half[1]], [c.p[0] + half[0], c.p[1] + half[1]]);
+            let h = if c.spot == "stand" { d.bicycle_height } else { crate::traffic::def().kind["car"].size[2] };
+            let z = g(c.p);
+            let mut s = solid(Form::Line { a: back, b: front, half: c.width * 0.5 }, z, z + h, "none", Owner::Parked(i));
+            s.width = c.width;
             list.push(s);
         }
         // overhead wires, each span a thin line at its height a climber can run along

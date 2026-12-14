@@ -14,6 +14,16 @@ restock_hour = 18.0
 # about 11 kg (EN 840 product data) and tips at its wheels with a push of a few kilograms; foxes,
 # badgers, raccoons and dogs tip light bins (v13 species tricks "tip_light_bin")
 tip_kg = 5.0
+# a wild animal's feeding leaves a mess (a tipped bin, scattered scraps, a dug bed); the household
+# counts the raid when one of its people comes within 20 m of the mess (v13 humans/defence.rs mess
+# found within 20 m)
+mess_m = 20.0
+# a body eats a portion at most every 60 s (a bite, chewed and swallowed: game design, the
+# remote's survival cooldowns)
+eat_cooldown_s = 60.0
+# a body carries at most this many portions in its mouth or hands (a fox caches one item at a
+# time: Macdonald 1976, food caching by red foxes; a person carries a bag of them: game design)
+cargo = { person = 6, default = 1 }
 # lids: 0 none, 1 closed (lift it), 2 strapped (a bungee), 3 weighted (a brick on it). How strong a
 # lid each kind can open: raccoons lift lids and unhook straps (Davis, Raccoons in urban areas;
 # v13 species tricks "unhook_bungee"); badgers and possums lift light lids; people open any
@@ -25,23 +35,36 @@ brown_rat = 1
 person = 3
 default = 0
 
-[thing.bin]
-# a 240 l wheeled bin, EN 840-2: 580 x 740 mm, 1070 mm high
-radius = 0.33
-height = 1.07
+# thing kinds as the game layer writes them (defs/game/things.toml); sizes as there
+# a street litter bin: open top (game things.toml street_bin), scraps; 300 kcal a portion (a sandwich crust and wrapper scraps, game design)
+[thing.street_bin]
+radius = 0.3
+height = 1.0
 food = "scraps"
 portions = 6
 kcal = 300.0
-lid = 1
+lid = 0
 tips = true
-[thing.recycling_bin]
-radius = 0.33
-height = 1.07
+rummage = true
+[thing.recycling]
+radius = 0.6
+height = 1.4
 food = ""
 portions = 0
 kcal = 0.0
 lid = 1
-tips = true
+tips = false
+rummage = true
+# a 1100 l commercial bin (EN 840-3) with a hinged lid; restaurant scraps
+[thing.dumpster]
+radius = 1.0
+height = 1.3
+food = "scraps"
+portions = 12
+kcal = 300.0
+lid = 1
+tips = false
+rummage = true
 [thing.compost]
 radius = 0.4
 height = 0.9
@@ -50,6 +73,17 @@ portions = 4
 kcal = 150.0
 lid = 1
 tips = false
+dig = true
+# a 240 l wheeled bin, EN 840-2: 580 x 740 mm, 1070 mm high
+[thing.home_bin]
+radius = 0.33
+height = 1.07
+food = "scraps"
+portions = 6
+kcal = 300.0
+lid = 1
+tips = true
+rummage = true
 [thing.pet_bowl]
 radius = 0.12
 height = 0.08
@@ -58,33 +92,63 @@ portions = 2
 kcal = 200.0
 lid = 0
 tips = false
+water = true
+# windfalls under a fruit tree: 60 kcal an apple (USDA FoodData Central, apple raw, medium 182 g: 95 kcal; windfalls are smaller and bitten)
+[thing.fruit_tree]
+radius = 0.5
+height = 0.0
+food = "fruit"
+portions = 4
+kcal = 60.0
+lid = 0
+tips = false
+# beetles, worms and berries under a shrub: game design
+[thing.shrub_forage]
+radius = 1.0
+height = 0.0
+food = "invertebrates"
+portions = 2
+kcal = 20.0
+lid = 0
+tips = false
+dig = true
+[thing.garden_bed]
+radius = 1.0
+height = 0.3
+food = "invertebrates"
+portions = 2
+kcal = 20.0
+lid = 0
+tips = false
+dig = true
 [thing.bird_feeder]
-radius = 0.15
+radius = 0.2
 height = 1.5
 food = "seeds"
 portions = 6
 kcal = 50.0
 lid = 0
 tips = false
-[thing.chicken_coop]
-radius = 0.8
-height = 1.2
-food = "eggs"
-portions = 3
-kcal = 80.0
-lid = 2
-tips = false
-[thing.water_bowl]
-radius = 0.12
-height = 0.08
+[thing.bird_bath]
+radius = 0.3
+height = 0.7
 food = ""
 portions = 0
 kcal = 0.0
 lid = 0
 tips = false
 water = true
-[thing.pond]
+[thing.fountain]
 radius = 1.0
+height = 1.0
+food = ""
+portions = 0
+kcal = 0.0
+lid = 0
+tips = false
+water = true
+[thing.water_edge]
+radius = 0.5
 height = 0.0
 food = ""
 portions = 0
@@ -92,24 +156,113 @@ kcal = 0.0
 lid = 0
 tips = false
 water = true
-[thing.stash]
-# food kept indoors (a fridge, a cupboard): game design
+[thing.drain_inlet]
 radius = 0.3
-height = 0.9
-food = "scraps"
-portions = 4
-kcal = 300.0
-lid = 1
-tips = false
-[thing.bed]
-radius = 0.5
-height = 0.5
+height = 0.0
 food = ""
 portions = 0
 kcal = 0.0
 lid = 0
 tips = false
-bed = true
+water = true
+[thing.play_set]
+radius = 1.83
+height = 0.9
+food = ""
+portions = 0
+kcal = 0.0
+lid = 0
+tips = false
+[thing.bench]
+radius = 0.6
+height = 0.8
+food = ""
+portions = 0
+kcal = 0.0
+lid = 0
+tips = false
+[thing.camera]
+radius = 0.1
+height = 3.0
+food = ""
+portions = 0
+kcal = 0.0
+lid = 0
+tips = false
+[thing.door]
+radius = 0.5
+height = 2.1
+food = ""
+portions = 0
+kcal = 0.0
+lid = 0
+tips = false
+[thing.garage_door]
+radius = 1.2
+height = 2.1
+food = ""
+portions = 0
+kcal = 0.0
+lid = 0
+tips = false
+[thing.gate]
+radius = 0.5
+height = 1.0
+food = ""
+portions = 0
+kcal = 0.0
+lid = 0
+tips = false
+[thing.inner_door]
+radius = 0.45
+height = 2.0
+food = ""
+portions = 0
+kcal = 0.0
+lid = 0
+tips = false
+# food kept indoors (a cupboard, a fridge, a worktop): game design
+[thing.pantry]
+radius = 0.4
+height = 2.0
+food = "scraps"
+portions = 4
+kcal = 300.0
+lid = 1
+tips = false
+[thing.fridge]
+radius = 0.35
+height = 1.8
+food = "scraps"
+portions = 4
+kcal = 300.0
+lid = 2
+tips = false
+[thing.worktop]
+radius = 0.5
+height = 0.9
+food = "scraps"
+portions = 1
+kcal = 300.0
+lid = 0
+tips = false
+[thing.kitchen_bin]
+radius = 0.2
+height = 0.6
+food = "scraps"
+portions = 2
+kcal = 300.0
+lid = 1
+tips = true
+rummage = true
+[thing.shop_stock]
+radius = 1.0
+height = 1.5
+food = "scraps"
+portions = 6
+kcal = 300.0
+lid = 0
+tips = false
 
 # households learn: after this many raids by any animal on its things a home takes the step
 # (game design: v13 humans/defence.rs ladder; the remote's gamify/reflexes.rs)
@@ -125,6 +278,21 @@ light = true
 name = "brick"
 after = 4
 lid = 3
+# then mesh along its garden barriers (gaps closed), a live trap by its things (an animal feeding
+# there is held until the household comes: 8 h, a night), and pest control clearing dens on its
+# share (v13 defence ladder: fence mesh, trap, pest control / den cleared)
+[[defence]]
+name = "fence_mesh"
+after = 5
+mesh = true
+[[defence]]
+name = "trap"
+after = 6
+trap_s = 28800.0
+[[defence]]
+name = "pest_control"
+after = 8
+clear_dens = true
 
 [blow]
 # the player's blows (v13 humans/run/ai.rs swipe and threaten): a swipe reaches this far (m) in
@@ -144,3 +312,9 @@ regain = 0.02
 # motion/drive.rs (game design)
 buffer_s = 0.15
 coyote_s = 0.1
+# steering assist: a heading within 20 deg of a door or gate within 3 m bends toward it (v13
+# drive.rs steering assist; game design); pressing against something it can get onto for 0.3 s
+# climbs or jumps it without the jump key (auto-mount)
+assist_deg = 20.0
+assist_m = 3.0
+mount_s = 0.3

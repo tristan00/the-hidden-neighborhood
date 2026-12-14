@@ -36,6 +36,8 @@ pub struct ThreatDef {
     pub heard: f64,
     pub react_s: f64,
     pub reach_m: f64,
+    /// awareness a household's person gains of an animal its camera saw (a phone alert)
+    pub camera: f64,
 }
 
 #[derive(Deserialize)]

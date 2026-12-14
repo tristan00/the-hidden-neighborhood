@@ -260,6 +260,7 @@ fn fence(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> 
     });
     let (fox_over, person_over) = (side(&sim, 0), side(&sim, 1));
     lines.push(format!("barrier {bi} ({} {}, {:.2} m): fox {} ({}), person {}", br.kind, br.form, br.height, if fox_over { "over" } else { "not over" }, if jumped { "jumped" } else { "no jump" }, if person_over { "over (went round)" } else { "stays" }));
+    lines.push(format!("barrier crossings by how: {:?}", sim.fence_use));
     Ok(fox_over && jumped)
 }
 

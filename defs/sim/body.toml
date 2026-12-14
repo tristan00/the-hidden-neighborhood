@@ -29,6 +29,16 @@ fence_top_share = 0.08
 # a body landing faster than from its safe drop is hurt in proportion to the excess drop height,
 # a whole body's health lost at this many safe drops (game design, v13 survival fall damage)
 fatal_drops = 4.0
+# a hurt landing puts the body down for up to 3 s at a whole health lost (getting up after a fall:
+# game design, the remote's Recovering mode), in proportion to the hurt
+recover_s = 3.0
+# a body standing still skips its physics step while no vehicle is within 30 m (half a 30 m
+# tram; a car at 50 km/h covers it in about 2 s, well over a tick)
+rest_m = 30.0
+# running at an obstacle no higher than this share of its height, a body vaults it without a jump
+# (a person clears a 0.5 m wall at a run, about 0.3 of their height: parkour step vault; the
+# remote's Vault mode)
+vault_share = 0.3
 
 # body shape from mass and length: a mammal's body is about as dense as water, 1000-1060 kg/m3
 # (Wang et al., "Body density of mammals", 1980s compilations; people 1010-1070, Siri 1961), so
@@ -84,6 +94,9 @@ water_kinds = ["water"]
 # gripping like a pipe
 wire_half = 0.01
 wire_grip = "pipe"
+
+# a parked bicycle stands 1.05 m to the handlebars (an adult city bike, 1.0-1.1 m; GAM215)
+bicycle_height = 1.05
 
 [grip]
 wall_material = { brick = "rough", stone = "rough", masonry = "rough", wood = "rough", timber = "rough", render = "none", plaster = "none", concrete = "none", glass = "none", metal = "none", unknown = "none" }
@@ -180,3 +193,19 @@ arrive_cells = 1.5
 # the nearest cell it can within this distance (m): an arm's reach and a step, as a body drinks
 # at a bank or stands at a bin
 snap_m = 2.0
+
+# indoor paths (GAM83): a 0.2 m grid (a quarter of a 0.8 m door leaf, fine enough to find the gap
+# between a bed and a wall); a cell beside a wall or furniture costs 4 times a free one (the remote's
+# tight-cell cost), so paths keep to the middle of rooms; a search gives up past 20000 cells (a
+# 200 m2 floor holds 5000)
+[indoor]
+cell_m = 0.2
+tight_cost = 4.0
+max_nodes = 20000
+# a body passes under a table (0.72-0.76 m to the top, ~0.65 m clear under the apron: BS EN 1730
+# and ergonomic desk heights) or a desk; under a bed only a body under 0.25 m tall (a bed frame's
+# clearance, 20-30 cm)
+open_under = { table = 0.65, desk = 0.65, dining_table = 0.65, coffee_table = 0.35, bed = 0.25 }
+# a piece of furniture blocks 0.4 m around its centre when its plan size is not known (an armchair
+# is ~0.8 m wide), as body.toml prop_radius furniture
+furniture_radius = 0.4

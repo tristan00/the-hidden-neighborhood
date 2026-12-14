@@ -114,13 +114,41 @@ fn door_of(sim: &Sim, b: usize) -> Option<(Pt, Pt)> {
     }
 }
 
-/// put body i inside building b: on a bed when the building's interior has one, else just inside
-/// its door
+/// where body i stands inside building b (GAM263): a sleeper on the nearest bed no one else lies
+/// on, others at the free spot of a room nearest the door; either reached from the door over the
+/// ground storey's floor (crates/sim/src/body/indoor.rs). None when the building has no interior or
+/// nothing is reachable.
+fn spot_inside(sim: &Sim, i: usize, b: usize, door: Pt) -> Option<Pt> {
+    let level = sim.map.interiors.iter().find(|x| x.building == b)?.levels.iter().filter(|l| l.z >= 0.0).min_by(|x, y| x.z.total_cmp(&y.z))?;
+    let t = &sim.agents[i].body.t;
+    let floor = crate::body::indoor::Floor::new(level, t.radius, t.height)?;
+    let reach = crate::body::def().nav.snap_m;
+    let from = floor.snap(door, reach)?;
+    let taken = |p: Pt| sim.agents.iter().enumerate().any(|(j, a)| j != i && a.body.indoor == Some(b) && geom::dist(a.body.p, p) <= a.body.t.radius + t.radius);
+    let sleeping = sim.agents[i].mind.activity().is_some_and(|a| a.target == "bed");
+    let mut spots: Vec<Pt> = if sleeping { level.furniture.iter().filter(|f| f.kind == "bed").map(|f| f.p).collect() } else { vec![] };
+    spots.sort_by(|x, y| geom::dist(*x, door).total_cmp(&geom::dist(*y, door)));
+    for p in spots.into_iter().filter(|p| !taken(*p)) {
+        // a bed is lain on from beside it: the free floor next to it must be reachable
+        if floor.snap(p, reach + crate::body::def().indoor.furniture_radius).is_some_and(|q| floor.path(from, q).is_some()) {
+            return Some(p);
+        }
+    }
+    let mut rooms: Vec<Pt> = level.rooms.iter().filter_map(|r| r.rings.first()).map(|r| {
+        let ring = geom::open_ring(r);
+        let n = ring.len().max(1) as f64;
+        ring.iter().fold([0.0, 0.0], |s, q| geom::add(s, geom::mul(*q, 1.0 / n)))
+    }).collect();
+    rooms.sort_by(|x, y| geom::dist(*x, door).total_cmp(&geom::dist(*y, door)));
+    rooms.into_iter().filter_map(|c| floor.snap(c, f64::INFINITY)).find(|q| !taken(*q) && floor.path(from, *q).is_some())
+}
+
+/// put body i inside building b: at its spot inside (a free bed for a sleeper, a room otherwise),
+/// else just inside its door
 pub fn go_inside(sim: &mut Sim, i: usize, b: usize) {
-    let bed = sim.map.interiors.iter().find(|x| x.building == b).and_then(|x| x.levels.iter().flat_map(|l| l.furniture.iter()).find(|f| f.kind == "bed").map(|f| f.p));
     let Some((door, dir)) = door_of(sim, b) else { return };
     let step = sim.agents[i].body.t.radius * 2.0 + crate::body::def().nav.cell_m;
-    let p = bed.unwrap_or(geom::sub(door, geom::mul(dir, step)));
+    let p = spot_inside(sim, i, b, door).unwrap_or(geom::sub(door, geom::mul(dir, step)));
     let base = sim.solids.list.iter().find(|s| s.owner == crate::body::solids::Owner::Building(b)).map_or(sim.solids.ground(p), |s| s.base);
     let body = &mut sim.agents[i].body;
     body.p = p;

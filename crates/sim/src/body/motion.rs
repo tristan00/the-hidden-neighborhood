@@ -1,6 +1,6 @@
 //! One body step: ground movement in substeps with slide, step-up, gaps and doors; climbing up and
 //! down what the body grips and mantling onto the top; jumps and falls with the landing verdict;
-//! swimming across water.
+//! swimming across water; vaulting low obstacles at a run; getting up after a hurtful landing.
 
 use super::solids::{Form, Owner, Probe, Solids};
 use super::{def, Body, Event, Gait, Intent, Mode};
@@ -44,6 +44,15 @@ fn slide(b: &mut Body, d: Pt, w: &Solids, intent: &Intent, ev: &mut Vec<Event>) 
                         b.vz = b.t.take_off(h.top - b.z + b.t.hip);
                         b.mode = Mode::Air;
                         b.peak = b.z;
+                        return;
+                    }
+                }
+                // a run at something low: vault over it to the far side if that is clear
+                if b.mode == Mode::Ground && pressing && b.gait == Gait::Run && b.indoor.is_none() && h.top - b.z <= def().vault_share * b.t.height {
+                    let over = geom::add(b.p, geom::mul(h.normal, -(b.t.radius * 2.0 + s.width + def().substep_m)));
+                    if w.hit(over, &probe(b, b.z)).is_none() {
+                        b.p = over;
+                        ev.push(Event::Topped { solid: h.solid });
                         return;
                     }
                 }
@@ -188,6 +197,10 @@ pub fn step(b: &mut Body, intent: &Intent, w: &Solids, dt: f64) -> Vec<Event> {
                 }
             }
         }
+        Mode::Recover { left } => {
+            b.gait = Gait::Still;
+            b.mode = if left > dt { Mode::Recover { left: left - dt } } else { Mode::Ground };
+        }
         Mode::Air => {
             b.vz -= d.gravity * dt;
             b.z += b.vz * dt;
@@ -215,7 +228,7 @@ pub fn step(b: &mut Body, intent: &Intent, w: &Solids, dt: f64) -> Vec<Event> {
                 b.z = floor;
                 b.on = on;
                 b.vz = 0.0;
-                b.mode = Mode::Ground;
+                b.mode = if hurt > 0.0 { Mode::Recover { left: d.recover_s * hurt } } else { Mode::Ground };
                 ev.push(Event::Landed { drop, hurt });
             }
         }

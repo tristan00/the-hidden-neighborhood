@@ -56,6 +56,7 @@ pub struct SightDef {
     pub think_s: f64,
     pub shrub_reveal_m: f64,
     pub reach_m: f64,
+    pub indoor_m: f64,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +69,8 @@ pub struct SoundDef {
     pub knock: f64,
     pub lid: f64,
     pub door: f64,
+    pub rummage: f64,
+    pub dig: f64,
     pub facade_db: f64,
     pub ambient_day: f64,
     pub ambient_night: f64,
@@ -229,6 +232,20 @@ impl Senses {
         let k = if closed { def().smell.indoor_share } else { 1.0 };
         geom::dist(nose, at) <= who.smell * k
     }
+}
+
+/// whether the line from a to b inside building b's ground storey passes no inner wall away from
+/// the wall's doors (GAM129: one opening model, the level's doors, for reach and sight)
+pub fn indoor_clear(map: &Map, building: usize, a: Pt, b: Pt) -> bool {
+    let Some(level) = map.interiors.iter().find(|x| x.building == building).and_then(|x| x.levels.iter().filter(|l| l.z >= 0.0).min_by(|p, q| p.z.total_cmp(&q.z))) else { return true };
+    !level.walls.iter().any(|w| {
+        w.line.windows(2).any(|s| {
+            geom::seg_cross(a, b, s[0], s[1]).is_some_and(|(t, _)| {
+                let x = geom::lerp(a, b, t);
+                !level.doors.iter().any(|d| geom::dist(d.p, x) <= d.width * 0.5)
+            })
+        })
+    })
 }
 
 #[cfg(test)]

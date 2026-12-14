@@ -21,6 +21,9 @@ pub struct Def {
     pub restock_hour: f64,
     pub opens: BTreeMap<String, u8>,
     pub tip_kg: f64,
+    pub mess_m: f64,
+    pub eat_cooldown_s: f64,
+    pub cargo: BTreeMap<String, u32>,
     pub thing: BTreeMap<String, ThingDef>,
     pub defence: Vec<Defence>,
     pub blow: Blow,
@@ -39,8 +42,11 @@ pub struct ThingDef {
     pub tips: bool,
     #[serde(default)]
     pub water: bool,
+    /// food is got at by rummaging (a bag in a bin) or by digging (soil, a bed, a compost heap)
     #[serde(default)]
-    pub bed: bool,
+    pub rummage: bool,
+    #[serde(default)]
+    pub dig: bool,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +58,15 @@ pub struct Defence {
     pub lid: Option<u8>,
     #[serde(default)]
     pub light: bool,
+    /// closes the gaps of the barriers on the home's share
+    #[serde(default)]
+    pub mesh: bool,
+    /// an animal feeding at the home's things is held this long (s)
+    #[serde(default)]
+    pub trap_s: Option<f64>,
+    /// dens on the home's share are cleared: their animals have no den
+    #[serde(default)]
+    pub clear_dens: bool,
 }
 
 #[derive(Deserialize)]
@@ -70,6 +85,9 @@ pub struct Blow {
 pub struct ControlsDef {
     pub buffer_s: f64,
     pub coyote_s: f64,
+    pub assist_deg: f64,
+    pub assist_m: f64,
+    pub mount_s: f64,
 }
 
 static D: OnceLock<Def> = OnceLock::new();
@@ -92,6 +110,8 @@ pub enum Command {
     Threaten,
     Greet,
     Vocal,
+    /// take a portion from the nearest food into the body's cargo
+    Carry,
     /// skip ahead to when the player's kind is out
     Skip,
 }
@@ -122,6 +142,7 @@ impl Command {
             ["threaten"] => Command::Threaten,
             ["greet"] => Command::Greet,
             ["vocal"] => Command::Vocal,
+            ["carry"] => Command::Carry,
             ["skip"] => Command::Skip,
             _ => bail!("not a command: {s:?}"),
         })
@@ -136,6 +157,8 @@ pub struct Controls {
     pub jump_at: Option<f64>,
     pub drop: bool,
     pub ground_at: f64,
+    /// since when the player has pressed against a solid (auto-mount)
+    pub blocked_at: Option<f64>,
 }
 
 pub fn command(sim: &mut Sim, c: &Command) {
@@ -151,6 +174,26 @@ pub fn command(sim: &mut Sim, c: &Command) {
         Command::Eat => {
             if let Some(k) = nearest_thing(sim, i, |t| !t.food.is_empty()) {
                 eat(sim, i, k);
+            } else if sim.agents[i].cargo > 0 && now >= sim.agents[i].next_eat {
+                // eat what it carries
+                sim.agents[i].cargo -= 1;
+                let kcal = sim.agents[i].cargo_kcal;
+                let t = sim.agents[i].body.t.clone();
+                sim.agents[i].vitals.eat(&t, kcal);
+                sim.agents[i].next_eat = now + def().eat_cooldown_s;
+            }
+        }
+        Command::Carry => {
+            let a = &sim.agents[i];
+            let most = def().cargo.get(&a.body.t.kind).copied().unwrap_or(def().cargo["default"]);
+            if a.cargo < most {
+                if let Some(k) = nearest_thing(sim, i, |t| !t.food.is_empty()) {
+                    if get_at(sim, i, k) {
+                        sim.things[k].food -= 1;
+                        sim.agents[i].cargo += 1;
+                        sim.agents[i].cargo_kcal = def().thing[&sim.things[k].kind].kcal;
+                    }
+                }
             }
         }
         Command::Drink => {
@@ -193,12 +236,50 @@ pub fn player_intent(sim: &mut Sim, i: usize) -> Intent {
         // coyote time: a jump just after walking off an edge
         b.mode = Mode::Ground;
     }
-    let it = Intent { dir: sim.controls.dir, gait: sim.controls.gait, jump: pressed, drop: sim.controls.drop };
-    if pressed && b.mode == Mode::Ground {
+    let mounting = sim.controls.blocked_at.is_some_and(|t| now - t >= c.mount_s);
+    let dir = assist(sim, i, sim.controls.dir);
+    let it = Intent { dir, gait: sim.controls.gait, jump: pressed || mounting, drop: sim.controls.drop };
+    if pressed && sim.agents[i].body.mode == Mode::Ground {
         sim.controls.jump_at = None;
     }
     sim.controls.drop = false;
     it
+}
+
+/// the heading bent toward a door or gate ahead (steering assist): the nearest within assist_m whose
+/// bearing is within assist_deg of the heading
+fn assist(sim: &Sim, i: usize, dir: Pt) -> Pt {
+    let c = &def().controls;
+    let b = &sim.agents[i].body;
+    let l = geom::len(dir);
+    if l == 0.0 || b.mode != Mode::Ground {
+        return dir;
+    }
+    let doors = sim.map.buildings.iter().flat_map(|x| x.doors.iter().map(|d| d.p));
+    let gates = sim.map.barriers.iter().flat_map(|x| x.gates.iter().map(|g| geom::along(&x.line, (g.from + g.to) * 0.5).0));
+    let best = doors.chain(gates).map(|p| (p, geom::sub(p, b.p))).filter(|(_, v)| geom::len(*v) <= c.assist_m && geom::len(*v) > b.t.radius && geom::angle_gap(geom::yaw_of(*v), geom::yaw_of(dir)).abs() <= c.assist_deg.to_radians()).min_by(|x, y| geom::len(x.1).total_cmp(&geom::len(y.1)));
+    best.map_or(dir, |(_, v)| geom::mul(geom::norm(v), l))
+}
+
+/// what kind of place body i is at, for the player's readout: indoors, water, a roof, a climb, a
+/// top (fence, wall, perch), the air, or the ground
+pub fn place(sim: &Sim, i: usize) -> &'static str {
+    let b = &sim.agents[i].body;
+    if b.indoor.is_some() {
+        return "indoors";
+    }
+    match b.mode {
+        Mode::Swim => "water",
+        Mode::Climb { .. } => "climbing",
+        Mode::Air => "air",
+        Mode::Recover { .. } => "down",
+        Mode::Ground => match b.on.map(|k| sim.solids.get(k).owner) {
+            Some(crate::body::solids::Owner::Building(_)) => "roof",
+            Some(crate::body::solids::Owner::Tree(_)) => "tree",
+            Some(_) => "top",
+            None => "ground",
+        },
+    }
 }
 
 /// whether body i can use thing k from where it is: within reach, and the top not above what it
@@ -280,9 +361,11 @@ fn tip(sim: &mut Sim, i: usize, k: usize) -> bool {
     true
 }
 
-/// body i eats a portion from thing k: within reach, through the lid it opens or by tipping the bin
-pub fn eat(sim: &mut Sim, i: usize, k: usize) -> bool {
-    if !reaches(sim, i, k) || sim.things[k].food == 0 {
+/// body i gets at the food in thing k: within reach and off its cooldown, through the lid it opens
+/// or by tipping the bin, rummaging or digging for it (each with its sound); a wild body leaves a
+/// mess the household finds later
+fn get_at(sim: &mut Sim, i: usize, k: usize) -> bool {
+    if !reaches(sim, i, k) || sim.things[k].food == 0 || sim.now() < sim.agents[i].next_eat {
         return false;
     }
     let kind = sim.agents[i].body.t.kind.clone();
@@ -290,20 +373,60 @@ pub fn eat(sim: &mut Sim, i: usize, k: usize) -> bool {
     if !t.tipped && t.lid > opens(&kind) && !tip(sim, i, k) {
         return false;
     }
+    let s = &crate::senses::def().sound;
+    let d = &def().thing[&sim.things[k].kind];
     if sim.things[k].lid > 0 && !sim.things[k].tipped {
-        noise(sim, i, crate::senses::def().sound.lid);
+        noise(sim, i, s.lid);
+    }
+    if d.rummage {
+        noise(sim, i, s.rummage);
+    }
+    if d.dig {
+        noise(sim, i, s.dig);
+    }
+    let wild = sim.agents[i].role.is_empty() && !sim.agents[i].body.t.person;
+    if wild && sim.things[k].home.is_some() {
+        sim.things[k].mess = true;
+    }
+    // a trap by the home's things holds a wild feeder
+    let trap = sim.things[k].home.filter(|_| wild).and_then(|h| def().defence.iter().filter(|d| sim.homes[h].defences.contains(&d.name)).find_map(|d| d.trap_s));
+    if let Some(t) = trap {
+        let now = sim.now();
+        sim.agents[i].mind.defence_until = now + t;
+        let s = format!("{} is caught in a trap at {} {k}", sim.agents[i].name, sim.things[k].kind);
+        sim.note(s);
+    }
+    true
+}
+
+/// body i eats a portion from thing k (see get_at)
+pub fn eat(sim: &mut Sim, i: usize, k: usize) -> bool {
+    if !get_at(sim, i, k) {
+        return false;
     }
     let d = &def().thing[&sim.things[k].kind];
     sim.things[k].food -= 1;
     let t = sim.agents[i].body.t.clone();
     sim.agents[i].vitals.eat(&t, d.kcal);
+    sim.agents[i].next_eat = sim.now() + def().eat_cooldown_s;
     let s = format!("{} eats from {} {k}", sim.agents[i].name, sim.things[k].kind);
     sim.note(s);
-    let wild = sim.agents[i].role.is_empty() && !t.person;
-    if let (true, Some(h)) = (wild, sim.things[k].home) {
+    true
+}
+
+/// a household's person who comes within mess_m of a mess at one of its things finds it: the raid
+/// counts against the home and the mess is cleared
+pub fn find_mess(sim: &mut Sim, i: usize) {
+    let a = &sim.agents[i];
+    let (Some(h), true) = (a.home, a.body.t.person) else { return };
+    let p = a.body.p;
+    let found: Vec<usize> = (0..sim.things.len()).filter(|k| sim.things[*k].mess && sim.things[*k].home == Some(h) && geom::dist(sim.things[*k].p, p) <= def().mess_m).collect();
+    for k in found {
+        sim.things[k].mess = false;
+        let s = format!("{} finds a mess at {} {k}", sim.agents[i].name, sim.things[k].kind);
+        sim.note(s);
         raid(sim, h);
     }
-    true
 }
 
 /// a home's things were raided: it counts the raid and takes the next steps of the ladder
@@ -317,6 +440,22 @@ fn raid(sim: &mut Sim, h: usize) {
             if let Some(l) = d.lid {
                 for t in sim.things.iter_mut().filter(|t| t.home == Some(h) && t.lid > 0) {
                     t.lid = t.lid.max(l);
+                }
+            }
+            let share: Vec<Vec<Pt>> = sim.layer.homes.get(h).map(|x| x.share.iter().map(|r| geom::open_ring(r)).collect()).unwrap_or_default();
+            let on_share = |p: Pt| share.iter().any(|r| geom::inside(p, r));
+            if d.mesh {
+                for s in sim.solids.list.iter_mut().filter(|s| matches!(s.owner, crate::body::solids::Owner::Barrier(_))) {
+                    if let crate::body::solids::Form::Line { a, b, .. } = s.form {
+                        if on_share(geom::lerp(a, b, 0.5)) {
+                            s.gap = 0.0;
+                        }
+                    }
+                }
+            }
+            if d.clear_dens {
+                for a in sim.agents.iter_mut().filter(|a| a.den.is_some_and(|k| on_share(sim.layer.dens[k].p))) {
+                    a.den = None;
                 }
             }
             sim.note(format!("home {h} takes {} after {raids} raids", d.name));

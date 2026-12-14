@@ -4,6 +4,7 @@
 //! can grip, jumps onto tops it can reach, falls and lands (hurt past its safe drop), swims, and
 //! goes in and out of buildings by their doors. Values in `defs/sim/body.toml`.
 
+pub mod indoor;
 mod motion;
 pub mod nav;
 pub mod solids;
@@ -28,6 +29,9 @@ pub struct Def {
     pub mantle_s: f64,
     pub fence_top_share: f64,
     pub fatal_drops: f64,
+    pub recover_s: f64,
+    pub rest_m: f64,
+    pub vault_share: f64,
     pub density: f64,
     pub collide_share: f64,
     pub step_share: f64,
@@ -43,6 +47,8 @@ pub struct Def {
     /// an overhead wire as a solid: half its thickness (m) and its grip
     pub wire_half: f64,
     pub wire_grip: String,
+    /// a parked bicycle's height (m)
+    pub bicycle_height: f64,
     pub thickness: BTreeMap<String, f64>,
     pub cell_m: f64,
     pub roof_step_m: f64,
@@ -51,6 +57,7 @@ pub struct Def {
     pub swim_share: f64,
     pub water_kinds: Vec<String>,
     pub nav: nav::NavDef,
+    pub indoor: indoor::IndoorDef,
 }
 
 #[derive(Deserialize)]
@@ -102,6 +109,8 @@ pub enum Mode {
     Climb { solid: usize, normal: Pt, up: bool },
     Air,
     Swim,
+    /// down after a hard landing, getting up for `left` more seconds
+    Recover { left: f64 },
 }
 
 impl Mode {
@@ -111,6 +120,7 @@ impl Mode {
             Mode::Climb { .. } => "climb",
             Mode::Air => "air",
             Mode::Swim => "swim",
+            Mode::Recover { .. } => "recover",
         }
     }
 }

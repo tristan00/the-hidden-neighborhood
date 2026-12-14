@@ -24,7 +24,8 @@ pub fn think(sim: &mut Sim, i: usize, extra: &[Light]) {
         }
         let d = geom::dist(eye, o.body.p);
         let entry = aware.entry(o.id).or_insert(0.0);
-        let seen = if d <= sd.reach_m {
+        let inside_ok = indoor.is_none_or(|b| d <= sd.indoor_m && senses::indoor_clear(&sim.map, b, eye, o.body.p));
+        let seen = if d <= sd.reach_m && inside_ok {
             let lux = sim.senses.light(o.body.p, o.body.z, sun, extra);
             let s = Seen { p: o.body.p, z: o.body.z, height: o.body.t.height, size: o.body.t.height.min(o.body.t.length), gait: o.body.gait, indoor: o.body.indoor };
             sim.senses.sight(&sim.solids, eye, eye_z, yaw, &me.body.t, &s, lux)
@@ -42,8 +43,17 @@ pub fn think(sim: &mut Sim, i: usize, extra: &[Light]) {
             *aware.entry(n.by).or_insert(0.0) += def().threat.heard;
         }
     }
+    // what the home's cameras saw since its people last thought
+    if let Some(h) = me.home.filter(|_| me.body.t.person) {
+        for id in &sim.homes[h].seen {
+            *aware.entry(*id).or_insert(0.0) += def().threat.camera;
+        }
+    }
     aware.retain(|_, v| *v > 0.0);
     sim.agents[i].mind.aware = aware;
+    if let Some(h) = sim.agents[i].home.filter(|_| sim.agents[i].body.t.person) {
+        sim.homes[h].seen.clear();
+    }
     let wild = sim.agents[i].role.is_empty() && sim.agents[i].body.t.kind != PERSON;
     if wild {
         fear(sim, i, now);

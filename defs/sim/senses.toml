@@ -60,6 +60,9 @@ shrub_reveal_m = 1.0
 # the farthest a mind looks at another body (m): beyond it nothing in a neighbourhood game matters
 # (a person 1.7 m tall at 150 m spans 0.65 degrees; game design bound on the work done)
 reach_m = 150.0
+# indoors a body notices others within 10 m (a house's longest room-to-room view; v13 humans
+# indoor sight 10 m), and not through an inner wall away from its door
+indoor_m = 10.0
 
 [sound]
 # levels (dB at 1 m) a source makes; a body's footsteps scale with 10 lg(mass / person_kg), the
@@ -79,6 +82,10 @@ vocal = { person = 60.0, shout = 76.0, dog = 85.0, cat = 65.0, red_fox = 80.0, r
 knock = 80.0
 lid = 70.0
 door = 70.0
+# rummaging in a bin bag 55 and digging soil 45 (paper and plastic rustle, soft soil scraping: game
+# design, no measurement)
+rummage = 55.0
+dig = 45.0
 # a level falls by 20 lg(distance / 1 m) (spherical spreading, ISO 9613-2:1996, 7.1); a facade
 # with closed windows takes off about 30 dB (EN 12354-3 / typical dwelling facades Rw 30-35)
 facade_db = 30.0
