@@ -21,7 +21,6 @@ const ALLOW: &[Allow] = &[
     ("observe_land/src/aerial_cover.rs", "3.0", "b(\"blue\")?) / 3.0", "luma: the mean of the three colour channels"),
     ("observe_streets/src/marking.rs", "3.0", "c[2]) / 3.0", "brightness: the mean of the three colour channels"),
     ("observe_buildings/src/building_check.rs", "100.0", "* 100.0", "shares written as percentages in a ledger message"),
-    ("observe_buildings/src/roof_lidar.rs", "360.0", "rem_euclid(360.0)", "degrees in a turn (compass bearing 0-360)"),
     // numerical guards, not values
     ("observe_streets/src/marking.rs", "1e-9", "m.max(1e-9)", "guard against division by a zero mean"),
     // not fixed here: tree.rs is being edited on another branch (reported)

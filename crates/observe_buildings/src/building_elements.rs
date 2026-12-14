@@ -64,9 +64,6 @@ fn bays(ring: &[P], d: &Bay) -> Vec<(P, P, f64, f64, bool)> {
     let r: Vec<P> = if ring.first() == ring.last() { ring[..ring.len().saturating_sub(1)].to_vec() } else { ring.to_vec() };
     let n = r.len();
     let mut out = vec![];
-    if n < 6 {
-        return out;
-    }
     for i in 0..n {
         // a = r[i], b = r[i + k] on one wall line; the k - 1 corners between stand out
         for k in [3usize, 4] {
