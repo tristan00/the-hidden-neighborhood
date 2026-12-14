@@ -13,7 +13,7 @@ use crate::Ctx;
 use anyhow::Result;
 use geo::{Contains, Distance, Euclidean, InteriorPoint, MultiPolygon, Point};
 use map::gx::{self, P};
-use map::layers::{Cavity, InnerDoor, Interior, Level, Stair};
+use map::layers::{Cavity, InnerDoor, InnerWall, Interior, Level, Stair};
 use map::schema::{Building, Pt};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,6 +41,7 @@ pub struct CavityDef {
 #[serde(deny_unknown_fields)]
 pub struct Def {
     pub dead_end_share: f64,
+    pub merge_behind: Vec<String>,
     pub link_like: BTreeMap<String, String>,
     pub door: DoorDef,
     pub stair: stairs::Def,
@@ -81,12 +82,14 @@ struct Tally {
     stairs: usize,
     cavities: usize,
     through: usize,
+    tidied: usize,
 }
 
 pub fn run(c: &mut Ctx) -> Result<()> {
     let d = Def::load()?;
     let fp = FloorPlans::load()?;
-    let hall = super::programme::Def::load()?.corridor_kind;
+    let prog = super::programme::Def::load()?;
+    let hall = prog.corridor_kind.clone();
     let mut t = Tally::default();
     let mut its = std::mem::take(&mut c.map.interiors);
     for it in &mut its {
@@ -96,6 +99,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         let first = it.levels.iter().position(|l| l.kind == "storey");
         let all: Vec<(usize, Stair)> = it.levels.iter().enumerate().flat_map(|(k, l)| l.stairs.iter().map(move |s| (k, s.clone()))).collect();
         for li in 0..it.levels.len() {
+            t.tidied += behind_dead_ends(it, li, first, b, &stair_ground(&all, li), &d, &fp, &prog);
             let roots = roots(it, li, first, b);
             let lvl = &mut it.levels[li];
             let (doors, unreached, through) = doors(lvl, li, &roots, &stair_ground(&all, li), b, &d, &fp);
@@ -112,6 +116,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     c.ledger.infer("interiors: openings without a leaf (open plan)", t.openings);
     c.ledger.infer("interiors: stairs and hatches", t.stairs);
     c.ledger.infer("interiors: wall cavities and pipe chases", t.cavities);
+    c.ledger.infer("interiors: rooms behind a dead end merged into it or swapped with it", t.tidied);
     if t.unreached > 0 {
         c.ledger.gap("interiors: rooms no door reaches", format!("{}", t.unreached));
     }
@@ -122,6 +127,69 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         c.ledger.gap("interiors: climbs between levels with no room for a stair", format!("{}", t.stair_gaps));
     }
     Ok(())
+}
+
+/// rooms only a dead end (a bathroom) leads to: a small one (a dead-end kind or one of
+/// `merge_behind`) becomes part of the dead end; a larger one changes kind with it where each is
+/// as big as the corpus's rooms of the other kind (area p10), so the dead end lies at the end of
+/// the way; else the way goes through it (left to the door tree). Returns the rooms changed.
+#[allow(clippy::too_many_arguments)]
+fn behind_dead_ends(it: &mut Interior, li: usize, first: Option<usize>, b: &Building, stair: &MultiPolygon, d: &Def, fp: &FloorPlans, prog: &super::programme::Def) -> usize {
+    let mut changed = 0;
+    let mut tried: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let like = |k: &str| d.link_like.get(k).cloned().unwrap_or_else(|| k.to_string());
+    for _ in 0..it.levels[li].rooms.len() {
+        let roots = roots(it, li, first, b);
+        let lvl = &mut it.levels[li];
+        let n = lvl.rooms.len();
+        if n < 2 {
+            return changed;
+        }
+        let dead = |i: usize| fp.room.get(&like(&lvl.rooms[i].kind)).is_some_and(|r| r.one_door >= d.dead_end_share);
+        let spans = spans(lvl, stair, d, fp.door.inner_p50);
+        // the rooms reached without passing through a dead end
+        let mut reached: BTreeSet<usize> = roots.iter().copied().filter(|r| *r < n).collect();
+        let mut q: Vec<usize> = reached.iter().copied().collect();
+        while let Some(i) = q.pop() {
+            if dead(i) && !roots.contains(&i) {
+                continue;
+            }
+            for s in spans.iter().filter(|s| s.a == i || s.b == i) {
+                let j = if s.a == i { s.b } else { s.a };
+                if reached.insert(j) {
+                    q.push(j);
+                }
+            }
+        }
+        let pair = spans.iter().find_map(|s| {
+            [(s.a, s.b), (s.b, s.a)].into_iter().find(|(dd, x)| reached.contains(dd) && dead(*dd) && !reached.contains(x) && lvl.rooms[*dd].unit == lvl.rooms[*x].unit && !tried.contains(&(*dd, *x)))
+        });
+        let Some((dd, x)) = pair else { return changed };
+        tried.insert((dd, x));
+        let area = |i: usize| geo::Area::unsigned_area(&gx::poly_of(&lvl.rooms[i].rings));
+        let p10 = |k: &str| fp.room.get(&like(k)).map(|r| r.area_p10).unwrap_or(f64::INFINITY);
+        let (kd, kx) = (lvl.rooms[dd].kind.clone(), lvl.rooms[x].kind.clone());
+        if dead(x) || d.merge_behind.contains(&kx) {
+            let whole = gx::union_all(&[gx::poly_of(&lvl.rooms[dd].rings), gx::poly_of(&lvl.rooms[x].rings)]);
+            if whole.0.len() != 1 {
+                continue;
+            }
+            lvl.rooms[dd].rings = gx::rings_of(&whole);
+            lvl.rooms.remove(x);
+        } else if area(dd) >= p10(&kx) && area(x) >= p10(&kd) {
+            lvl.rooms[dd].kind = kx.clone();
+            lvl.rooms[dd].floor = prog.floor_of(&kx);
+            lvl.rooms[x].kind = kd.clone();
+            lvl.rooms[x].floor = prog.floor_of(&kd);
+            tried.clear();
+        } else {
+            continue;
+        }
+        changed += 1;
+        let outline = gx::poly_of(&lvl.outline);
+        lvl.walls = super::rooms::walls(&lvl.rooms, &outline).into_iter().map(|w| InnerWall { line: w.to_vec(), thickness: prog.wall, filled_by: super::rooms::NAME.into() }).collect();
+    }
+    changed
 }
 
 /// the room the ways on a level start from: where the front door opens (the entrance storey),
