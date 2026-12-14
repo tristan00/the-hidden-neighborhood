@@ -51,7 +51,8 @@
    "background_px": 5,
    "delta": 0.12,
    "max_scenes": 3,
-   "timeout_s": 60
+   "timeout_s": 60,
+     "workers": 16
   },
   "packages": [
    [

@@ -5,7 +5,7 @@ The input's pixels are not read: only its grid (w x h over the Web Mercator boun
 [minx, miny, maxx, maxy]). model_json: {"stac": search URL, "collection", "green", "nir" (asset
 keys), "years": [...], "summer_north": [months], "summer_south": [months], "max_cloud": %,
 "background_px": side of the median window (pixels of 10 m), "delta": the water index over its
-surroundings a pool cell needs, "max_scenes": per year}.
+surroundings a pool cell needs, "max_scenes": per year, "workers": requests at once}.
 Per year, the median McFeeters water index (green - nir) / (green + nir) of that year's summer
 scenes under max_cloud (summer months by the hemisphere of the bounds' centre); a cell is a pool in
 a year where it exceeds the median of the window around it by delta. Written: one byte a pixel of
@@ -14,7 +14,9 @@ that reaches the last year read (a pool still there, since that year).
 """
 import json
 import math
+import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import rasterio
@@ -23,6 +25,8 @@ from rasterio.warp import Resampling, reproject
 from scipy import ndimage
 
 MERC = "EPSG:3857"
+# a COG is read by ranges: no directory listing beside it
+os.environ.setdefault("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
 
 
 def lat_of(y):
@@ -42,24 +46,38 @@ def main():
     cell = cfg["cell_m"]
     nx, ny = max(1, int((merc[2] - merc[0]) / cell)), max(1, int((merc[3] - merc[1]) / cell))
     grid = rasterio.transform.from_bounds(*merc, nx, ny)
-    pool_years = []
+    # every year's summer searches, then every scene's two bands, read side by side (cfg "workers"
+    # requests at once); the scenes are stacked in search order, so the result is the one a read in
+    # turn gives
+    searches = []
     for year in cfg["years"]:
-        stack = []
         for m in months:
             y = year if not (m < months[0]) else year + 1
             last = [31, 29 if y % 4 == 0 else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]
-            body = {"collections": [cfg["collection"]], "bbox": bbox, "datetime": f"{y}-{m:02d}-01T00:00:00Z/{y}-{m:02d}-{last}T23:59:59Z",
-                    "query": {"eo:cloud_cover": {"lt": cfg["max_cloud"]}}, "limit": cfg["max_scenes"]}
-            for f in requests.post(cfg["stac"], json=body, timeout=cfg["timeout_s"]).json().get("features", []):
-                bands = []
-                for key in (cfg["green"], cfg["nir"]):
-                    dst = np.full((ny, nx), np.nan, dtype=np.float32)
-                    with rasterio.open(f["assets"][key]["href"]) as src:
-                        reproject(rasterio.band(src, 1), dst, dst_transform=grid, dst_crs=MERC, resampling=Resampling.bilinear, src_nodata=0, dst_nodata=np.nan)
-                    bands.append(dst)
-                g, n = bands
-                with np.errstate(invalid="ignore", divide="ignore"):
-                    stack.append((g - n) / (g + n))
+            searches.append((year, {"collections": [cfg["collection"]], "bbox": bbox, "datetime": f"{y}-{m:02d}-01T00:00:00Z/{y}-{m:02d}-{last}T23:59:59Z",
+                                    "query": {"eo:cloud_cover": {"lt": cfg["max_cloud"]}}, "limit": cfg["max_scenes"]}))
+
+    def search(body):
+        return requests.post(cfg["stac"], json=body, timeout=cfg["timeout_s"]).json().get("features", [])
+
+    def band(href):
+        dst = np.full((ny, nx), np.nan, dtype=np.float32)
+        with rasterio.open(href) as src:
+            reproject(rasterio.band(src, 1), dst, dst_transform=grid, dst_crs=MERC, resampling=Resampling.bilinear, src_nodata=0, dst_nodata=np.nan)
+        return dst
+
+    with ThreadPoolExecutor(cfg["workers"]) as ex:
+        found = list(ex.map(search, [b for _, b in searches]))
+        scenes = [(year, f) for (year, _), fs in zip(searches, found) for f in fs]
+        read = list(ex.map(band, [f["assets"][k]["href"] for _, f in scenes for k in (cfg["green"], cfg["nir"])]))
+    by_year = {}
+    for i, (year, _) in enumerate(scenes):
+        g, n = read[2 * i], read[2 * i + 1]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            by_year.setdefault(year, []).append((g - n) / (g + n))
+    pool_years = []
+    for year in cfg["years"]:
+        stack = by_year.get(year, [])
         if not stack:
             pool_years.append(None)
             continue

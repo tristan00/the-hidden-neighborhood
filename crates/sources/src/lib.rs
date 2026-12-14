@@ -159,30 +159,116 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     let (models, plain): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "model");
     // a source that another's raster makes unneeded waits for the first round
     let (later, plain): (Vec<Manifest>, Vec<Manifest>) = plain.into_iter().partition(|m| !m.unless.is_empty());
-    let results: Mutex<Vec<(Manifest, Result<Got>, std::time::Duration)>> = Mutex::new(vec![]);
-    let run = |ms: &[Manifest]| {
-        std::thread::scope(|sc| {
-            for m in ms {
-                let results = &results;
-                sc.spawn(move || {
-                    let t = Instant::now();
-                    let r = fetch_one(m, proj, half, &[], &[]);
-                    results.lock().unwrap().push((m.clone(), r, t.elapsed()));
-                });
+    // every source runs on its own thread; a source with `unless` waits for the first round (the
+    // plain sources), then is not fetched when another gave what it names; a model starts as soon as
+    // every source giving a raster it reads (its input, its planes, what its `unless` names) is done,
+    // a few at a time (defs/model_sources.toml model_workers), while the other sources go on
+    let workers: Workers = map::defs::load("model_sources")?;
+    let gives = |m: &Manifest| m.provides.clone().unwrap_or_else(|| m.id.clone());
+    let needs = |m: &Manifest| -> Vec<String> {
+        let mut v: Vec<String> = m.params.get("input").and_then(|x| x.as_str()).map(String::from).into_iter().collect();
+        for pl in m.params.get("planes").and_then(|x| x.as_array()).into_iter().flatten() {
+            if let Some(n) = pl.get("source").and_then(|x| x.as_str()) {
+                v.push(n.to_string());
             }
-        })
+        }
+        v.extend(m.unless.iter().cloned());
+        v
     };
-    run(&plain);
-    let given: std::collections::BTreeSet<String> = results.lock().unwrap().iter().filter_map(|(_, r, _)| match r {
-        Ok(Got::Raster(r, ..)) => Some(r.source.clone()),
-        _ => None,
-    }).collect();
-    let (skip, later): (Vec<Manifest>, Vec<Manifest>) = later.into_iter().partition(|m| m.unless.iter().any(|u| given.contains(u)));
-    for m in &skip {
-        let by: Vec<&String> = m.unless.iter().filter(|u| given.contains(*u)).collect();
-        ledger.source(&m.id, Status::Empty, 0, std::time::Duration::ZERO, format!("not fetched: {by:?} given here by other sources"));
+    let all: Vec<Manifest> = plain.iter().chain(&later).chain(&models).cloned().collect();
+    let providers = |m: &Manifest| -> Vec<String> {
+        let need = needs(m);
+        all.iter().filter(|p| p.id != m.id && need.contains(&gives(p))).map(|p| p.id.clone()).collect()
+    };
+    // models waiting on each other in a loop would never start
+    let mut left: Vec<&Manifest> = models.iter().collect();
+    while !left.is_empty() {
+        let ids: Vec<String> = left.iter().map(|m| m.id.clone()).collect();
+        let before = left.len();
+        left.retain(|m| providers(m).iter().any(|p| ids.contains(p)));
+        if left.len() == before {
+            bail!("model sources wait on each other in a loop: {:?}", ids);
+        }
     }
-    run(&later);
+    struct State {
+        results: Vec<(Manifest, Result<Got>, std::time::Duration)>,
+        finished: std::collections::BTreeSet<String>,
+        skipped: Vec<(String, String)>,
+        running: usize,
+    }
+    let given = |st: &State| -> std::collections::BTreeSet<String> {
+        st.results.iter().filter_map(|(_, r, _)| match r {
+            Ok(Got::Raster(r, ..)) => Some(r.source.clone()),
+            _ => None,
+        }).collect()
+    };
+    let st = Mutex::new(State { results: vec![], finished: Default::default(), skipped: vec![], running: 0 });
+    let cv = std::sync::Condvar::new();
+    let plain_ids: Vec<String> = plain.iter().map(|m| m.id.clone()).collect();
+    std::thread::scope(|sc| {
+        let (st, cv, plain_ids) = (&st, &cv, &plain_ids);
+        let done = move |m: &Manifest, r: Option<(Result<Got>, std::time::Duration)>, skip: Option<String>| {
+            let mut g = st.lock().unwrap();
+            match (r, skip) {
+                (Some((r, t)), _) => g.results.push((m.clone(), r, t)),
+                (None, Some(why)) => g.skipped.push((m.id.clone(), why)),
+                (None, None) => {}
+            }
+            g.finished.insert(m.id.clone());
+            cv.notify_all();
+        };
+        for m in &plain {
+            sc.spawn(move || {
+                let t = Instant::now();
+                let r = fetch_one(m, proj, half, &[], &[]);
+                done(m, Some((r, t.elapsed())), None);
+            });
+        }
+        for m in &later {
+            sc.spawn(move || {
+                let g = cv.wait_while(st.lock().unwrap(), |s| !plain_ids.iter().all(|i| s.finished.contains(i))).unwrap();
+                let have = given(&g);
+                drop(g);
+                let by: Vec<&String> = m.unless.iter().filter(|u| have.contains(*u)).collect();
+                if !by.is_empty() {
+                    return done(m, None, Some(format!("not fetched: {by:?} given here by other sources")));
+                }
+                let t = Instant::now();
+                let r = fetch_one(m, proj, half, &[], &[]);
+                done(m, Some((r, t.elapsed())), None);
+            });
+        }
+        for m in &models {
+            let (wait, need) = (providers(m), needs(m));
+            let n = workers.model_workers.max(1);
+            sc.spawn(move || {
+                let mut g = cv.wait_while(st.lock().unwrap(), |s| !wait.iter().all(|i| s.finished.contains(i)) || s.running >= n).unwrap();
+                let have = given(&g);
+                let by: Vec<&String> = m.unless.iter().filter(|u| have.contains(*u)).collect();
+                if !by.is_empty() {
+                    drop(g);
+                    return done(m, None, Some(format!("not run: {by:?} given here by other sources")));
+                }
+                // each raster it reads as the map will keep it: the source of higher priority, then the finest
+                let inputs: Vec<Raster> = need.iter().filter_map(|nm| {
+                    g.results.iter().filter_map(|(p, r, _)| match r {
+                        Ok(Got::Raster(r, ..)) if &r.source == nm => Some((p.priority, r)),
+                        _ => None,
+                    }).max_by(|a, b| a.0.cmp(&b.0).then(b.1.pixel_m().total_cmp(&a.1.pixel_m()))).map(|(_, r)| r.clone())
+                }).collect();
+                g.running += 1;
+                drop(g);
+                let t = Instant::now();
+                let r = fetch_one(m, proj, half, &inputs, &[]);
+                st.lock().unwrap().running -= 1;
+                done(m, Some((r, t.elapsed())), None);
+            });
+        }
+    });
+    let st = st.into_inner().unwrap();
+    for (id, why) in &st.skipped {
+        ledger.source(id, Status::Empty, 0, std::time::Duration::ZERO, why.clone());
+    }
     let mut f = Fetched { facts: vec![], evidence: vec![], rasters: vec![], attribution: vec![], complete: BTreeMap::new(), authority: BTreeMap::new() };
     let mut failed: Vec<String> = vec![];
     // each raster's source priority, in the order of f.rasters
@@ -220,7 +306,7 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
             failed.push(format!("  {}: {}", m.id, format!("{e:#}").lines().next().unwrap_or("")));
         }
     };
-    let mut rs = results.into_inner().unwrap();
+    let mut rs = st.results;
     rs.sort_by(|a, b| a.0.id.cmp(&b.0.id));
     for (m, r, t) in rs {
         take(&mut f, &mut prio, ledger, &mut failed, m, r, t);
@@ -260,38 +346,6 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     rs.sort_by(|a, b| a.0.id.cmp(&b.0.id));
     for (m, r, t) in rs {
         take(&mut f, &mut prio, ledger, &mut failed, m, r, t);
-    }
-    // models read the place's own rasters, never each other's, so they run side by side, a few at a
-    // time (defs/model_sources.toml model_workers); a model whose `unless` names another model waits
-    // for that one's wave, then is not run if it gave its raster
-    let workers: Workers = map::defs::load("model_sources")?;
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(workers.model_workers).build()?;
-    let mut pending = models;
-    while !pending.is_empty() {
-        let waits = |m: &Manifest, pending: &[Manifest]| m.unless.iter().any(|u| pending.iter().any(|p| p.id != m.id && (&p.id == u || p.provides.as_ref() == Some(u))));
-        let (wave, rest): (Vec<Manifest>, Vec<Manifest>) = pending.iter().cloned().partition(|m| !waits(m, &pending));
-        if wave.is_empty() {
-            bail!("model sources wait on each other in a loop: {:?}", rest.iter().map(|m| &m.id).collect::<Vec<_>>());
-        }
-        let (skip, wave): (Vec<Manifest>, Vec<Manifest>) = wave.into_iter().partition(|m| m.unless.iter().any(|u| f.rasters.iter().any(|r| &r.source == u)));
-        for m in &skip {
-            let by: Vec<&String> = m.unless.iter().filter(|u| f.rasters.iter().any(|r| &r.source == *u)).collect();
-            ledger.source(&m.id, Status::Empty, 0, std::time::Duration::ZERO, format!("not run: {by:?} given here by other sources"));
-        }
-        let rasters = &f.rasters;
-        let mut done: Vec<(Manifest, Result<Got>, std::time::Duration)> = pool.install(|| {
-            use rayon::prelude::*;
-            wave.into_par_iter().map(|m| {
-                let t = Instant::now();
-                let r = fetch_one(&m, proj, half, rasters, &[]);
-                (m, r, t.elapsed())
-            }).collect()
-        });
-        done.sort_by(|a, b| a.0.id.cmp(&b.0.id));
-        for (m, r, t) in done {
-            take(&mut f, &mut prio, ledger, &mut failed, m, r, t);
-        }
-        pending = rest;
     }
     for m in joins {
         let t = Instant::now();

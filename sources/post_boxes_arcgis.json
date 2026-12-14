@@ -27,7 +27,8 @@
    ],
    "page": 100,
    "pages": 1,
-   "box_deg": 0.05
+   "box_deg": 0.05,
+   "max_extent_deg2": 30.0
   },
   "layer_words": [
    "collection",

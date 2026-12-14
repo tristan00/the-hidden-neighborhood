@@ -4,7 +4,7 @@
  "license": "publisher's open data terms (found by catalogue search)",
  "role": "raster",
  "adapter": "arcgis_tiles_discover",
- "priority": 0,
+ "priority": -1,
  "coverage": "global",
  "sample": [
   40.049,
@@ -26,7 +26,8 @@
    ],
    "page": 100,
    "pages": 1,
-   "box_deg": 0.05
+   "box_deg": 0.05,
+   "max_extent_deg2": 30.0
   },
   "target_m": 0.15,
   "detail_gain_min": 0.25,
@@ -66,6 +67,7 @@
  "radius_m": 260.0,
  "notes": [
   "max_tiles 1100 (2026-12-13): the zoom is the first whose pixels reach target_m (0.15 m), which is zoom 20 from about 48 to 60 degrees of latitude (zoom 19 pixels are 0.2986 m x cos(lat)); a 620 m square (half 250 m plus margin 60 m) there takes up to (620 / (256 x 0.0746))^2 = 1056 tiles at 60 N (Dublin, 53.35 N, needed 552, over the former 500).",
-  "date_fields: the date field names image service raster catalogues use for when a raster was flown (ArcGIS mosaic datasets' AcquisitionDate, the USGS NAIP catalogue's acquisition_date, and the variants met in the catalogue's services, 2026-12-13); a service whose catalogue has one dates its flight by it, else the year in its name stands for it (the note says which)."
+  "date_fields: the date field names image service raster catalogues use for when a raster was flown (ArcGIS mosaic datasets' AcquisitionDate, the USGS NAIP catalogue's acquisition_date, and the variants met in the catalogue's services, 2026-12-13); a service whose catalogue has one dates its flight by it, else the year in its name stands for it (the note says which).",
+  "priority -1: what the catalogue search finds is often a world basemap mosaic (Esri World Imagery), so a survey of the place with its own manifest (priority 0) is kept over it, as the Satellogic world mosaic is (ortho_satellogic_earthview); measured on fi_0001, where the mosaic's 0.148 m pixels beat Helsinki's own 0.150 m survey and the tree model's canopy on it fell off the canopy height raster (212 mapped trees dropped)"
  ]
 }
