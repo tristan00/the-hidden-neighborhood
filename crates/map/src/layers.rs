@@ -12,11 +12,18 @@ use std::collections::BTreeMap;
 pub struct Opening {
     /// window, door, shopfront, garage_door, vent, ... (`defs/fill/facade.toml` kinds)
     pub kind: String,
-    /// the wall: index into the building's outer ring, from its point `edge` to the next
+    /// the building part whose walls hold it (index into `parts`); none: the building's own rings
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<usize>,
+    /// the ring (index into the building's or the part's `rings`; 0 the outline)
+    #[serde(default)]
+    pub ring: usize,
+    /// the wall: the edge of that ring from its point `edge` to the next
     pub edge: usize,
-    /// distance (m) of the opening's centre along that edge from its first point
+    /// distance (m) of the opening's centre along that edge from its first point; an opening on a
+    /// run of nearly straight edges (a curved wall) may reach on past the edge's ends
     pub along: f64,
-    /// height (m) of the opening's bottom over the building's base
+    /// height (m) of the opening's bottom over the base of the building (or of its part)
     pub sill: f64,
     pub width: f64,
     pub height: f64,

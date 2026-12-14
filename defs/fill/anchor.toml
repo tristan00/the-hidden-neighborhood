@@ -1,0 +1,19 @@
+# Where things can stand (crates/fill/src/anchor).
+
+# Kit line in a walk with no verge: 2 ft = 0.6 m from the kerb face, the minimum lateral offset of
+# a post from a kerb (MUTCD 2009, section 2A.19); a car door's swing, so used anywhere.
+kit_into_walk = 0.6
+# Kit line where there is no walk and no verge: 6 ft = 1.8 m off the travelled way, MUTCD 2009
+# section 2A.19's minimum lateral offset from the edge of the roadway without a kerb.
+kit_off_edge = 1.8
+# A street end this close (m) to the map's edge is where the map cuts it, not a dead end: the map
+# clips streets at its edge and keeps coordinates to 0.01 m (defs/geometry.toml decimals), so 1 m
+# is well clear of rounding and well inside any real cul-de-sac's length.
+edge_margin = 1.0
+# Arms that meet at under 30 degrees (sine 0.5) leave a gore, not a corner: the minimum skew of
+# intersecting legs in the AASHTO Green Book (2018, section 9.5.2: angles below 60 degrees are to be
+# avoided, below 30 the corner lies far down the gore).
+corner_min_sine = 0.5
+# A kerb run's lowest point within two terrain cells of an end is that end's (the run falls to the
+# street it meets): the terrain cannot place a low point finer than a cell, and one cell is noise.
+low_window_cells = 2.0
