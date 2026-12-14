@@ -53,10 +53,13 @@ Sources of tasks:
 | # | Decision | Status |
 |---|---|---|
 | D1 | Interiors are wanted. The work splits into: (1) the place as accurate as observation allows; (2) the unobserved parts filled in so the neighbourhood is coherent; (3) a game layer (pathways, interactable bits). Origin had 2 parts and the lost work 3; any organisation is fine. The filled-in part must exist, and it may need to be measured differently (plausibility and coherence, not agreement with an observation) | todo |
-| D2 | Roof colour where no source states one: the builder decides from evidence what makes the place look real; no simplification is to be passed to the user | todo: measure the orthophoto mean against roof colour in daylight street photos before keeping it |
+| D2 | Roof colour where no source states one: the builder decides from evidence what makes the place look real; no simplification is to be passed to the user | todo: measure the orthophoto mean against roof colour in daylight street photos from areas and dates apart from the verification photos (D4), before keeping it |
 | D3 | Trained models (yard.onnx, lots.onnx: trained by this project, ORIG tools/lots/net.py) are trained by the setup script and must train fairly quickly without a big GPU; no hosted weights | todo |
 | D4 | Street photos may be builder input (style that lidar and vector data do not carry), provided the verification photos are from areas and dates that do not overlap the builder's | todo |
 | D6 | Sources are not limited to the test places' regions: regional and national sources are fine, but every region the origin, v13 and lost-period versions found is ported (not only the regions the test places are in), each checked to answer at a sample point in its own coverage, so swapping test places does not lose coverage | doing |
+| D7 | Licences that allow only non-commercial use (the TCD tree-crown model, CC BY-NC) are acceptable for now; no commercial use is foreseen, and sources with freer licences can be swapped in if that changes. Each such source records its licence in its manifest | todo |
+| D8 | No Mapillary token for now: not needed for development; keyless photo services only | done |
+| D9 | Street photos are aligned to the map's angles and positions from the photo alone (position, heading, pitch, field of view from the photo, its metadata and its drive), never by fitting to the map, and never picked by how well the map agrees: evaluation must not depend on the quality of the map under test. The lost week built this (synthesis.tsv EVL-010..016, EVL-030); the side-by-side tool uses that pose and an unbiased sample | todo |
 | D5 | More places outside the US: Pierrefitte-sur-Seine (or a nearby Paris suburb with photos), Montpellier, Bern, Cambridge (UK); Columbus places named; one place list (defs/places.toml) that the documentation is checked against | doing |
 
 ## P. Open items from PLAN.md
