@@ -1,8 +1,17 @@
 url = "https://nominatim.openstreetmap.org/search"
 # reverse lookups (the names of the town, county and state a place lies in, which catalogue searches
-# use): Photon (komoot, keyless, OpenStreetMap data). Nominatim refused this machine (HTTP 629 from
-# its cache servers, 2026-12-13) once several builds asked it at once; its policy allows one request a
-# second. Photon answers in under a second with city (towns and villages too), county and state.
-reverse_url = "https://photon.komoot.io/reverse?lat={lat}&lon={lon}&limit=1"
-reverse_at = "/features/0/properties"
+# use), keyless, OpenStreetMap data, asked in this order; a cached answer from any of them serves.
+# Photon first: Nominatim refused this machine (HTTP 629 from its cache servers, 2026-12-13) once
+# several builds asked it at once, and its policy allows one request a second (lookups here go one at
+# a time). Both answer with city, county and state.
 place_parts = ["city", "county", "state"]
+
+[[reverse]]
+name = "photon"
+url = "https://photon.komoot.io/reverse?lat={lat}&lon={lon}&limit=1"
+at = "/features/0/properties"
+
+[[reverse]]
+name = "nominatim"
+url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={lat}&lon={lon}"
+at = "/address"
