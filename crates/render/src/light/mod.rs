@@ -18,7 +18,7 @@ use anyhow::Result;
 use bevy::anti_alias::taa::TemporalAntiAliasing;
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::light::{Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfigBuilder, DirectionalLightShadowMap, GlobalAmbientLight, ShadowFilteringMethod};
+use bevy::light::{Atmosphere, AtmosphereEnvironmentMapLight, NotShadowCaster, NotShadowReceiver, CascadeShadowConfigBuilder, DirectionalLightShadowMap, GlobalAmbientLight, ShadowFilteringMethod};
 use bevy::light::atmosphere::ScatteringMedium;
 use bevy::pbr::{AtmosphereSettings, ContactShadows, DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion};
 use bevy::post_process::bloom::Bloom;
@@ -103,9 +103,15 @@ pub struct Lighting {
 #[derive(Component)]
 pub struct Sun;
 
+/// the cloud deck: a dome over everything, as opaque as the cloud cover, glowing with the
+/// overcast sky's luminance (a uniform sky: luminance = diffuse illuminance / pi); the engine's
+/// atmosphere only knows a clear sky lit by the sun
+#[derive(Component)]
+pub struct Cloud(Handle<StandardMaterial>);
+
 pub fn plugin(app: &mut App, d: &LightDef) {
     app.insert_resource(DirectionalLightShadowMap { size: d.shadows.map as usize })
-        // the sky's light comes from the atmosphere's environment map, not a flat ambient term
+        // the clear sky's light comes from the atmosphere's environment map; a flat term only for cloud (follow)
         .insert_resource(GlobalAmbientLight { brightness: 0.0, ..default() })
         .insert_resource(ClearColor(Color::BLACK))
         .init_resource::<Lighting>()
@@ -128,7 +134,8 @@ pub fn camera(d: &LightDef) -> impl Bundle {
     )
 }
 
-fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, mut media: ResMut<Assets<ScatteringMedium>>) {
+#[allow(clippy::too_many_arguments)]
+fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, lens: Res<crate::Lens>, mut media: ResMut<Assets<ScatteringMedium>>, mut meshes: ResMut<Assets<Mesh>>, mut standard: ResMut<Assets<StandardMaterial>>) {
     let d = &defs.light;
     let medium = media.add(ScatteringMedium::earth(d.sky.falloff_resolution, d.sky.phase_resolution));
     commands.spawn(Atmosphere::earth(medium));
@@ -139,6 +146,10 @@ fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, mut media: R
         Sun,
     ));
     lamps::spawn(&mut commands, &map.0, &d.lamps, &d.planck);
+    let deck = standard.add(StandardMaterial { base_color: Color::NONE, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, ..default() });
+    // beyond everything the map draws
+    let radius = (2.0 * lens.far) as f32;
+    commands.spawn((Mesh3d(meshes.add(Sphere::default().mesh().build())), MeshMaterial3d(deck.clone()), Transform::from_scale(Vec3::splat(radius)), NotShadowCaster, NotShadowReceiver, Cloud(deck)));
 }
 
 /// where the sun is, how bright the day is and what the exposure is, at the conditions over a map
@@ -158,7 +169,10 @@ fn follow(
     mut now: ResMut<Lighting>,
     mut sun: Query<(&mut Transform, &mut DirectionalLight), With<Sun>>,
     mut lamps: Query<&mut Visibility, With<Lamp>>,
-    mut cams: Query<(&mut Exposure, &mut DistanceFog, &mut AtmosphereEnvironmentMapLight)>,
+    mut cams: Query<(&mut Exposure, &mut DistanceFog)>,
+    mut ambient: ResMut<GlobalAmbientLight>,
+    mut standard: ResMut<Assets<StandardMaterial>>,
+    deck: Query<&Cloud>,
 ) {
     let d = &defs.light;
     let l = lighting(&conditions, &map.0.meta, d);
@@ -176,10 +190,22 @@ fn follow(
         *v = if l.lamps_on { Visibility::Inherited } else { Visibility::Hidden };
     }
     let exposed = day.global.max(d.exposure.night_lux);
-    for (mut e, mut fog, mut env) in &mut cams {
+    for (mut e, mut fog) in &mut cams {
         *e = Exposure { ev100: l.ev100 as f32 };
-        env.intensity = day.diffuse as f32;
         *fog = weather_fog(&conditions.weather, &d.fog, (day.global / exposed).min(1.0));
+    }
+    // the atmosphere's sky light dims with the sun it is lit by; the cloud's light makes up the
+    // rest of the day's diffuse light, from every direction (still shaded by the baked sky)
+    let cloud = conditions.weather.cloud.clamp(0.0, 1.0);
+    let clear = sky::daylight(s.elevation, 0.0, d.sun.outside_lux, &d.daylight);
+    let cloud_lux = (day.sky - clear.sky * (1.0 - cloud)).max(0.0);
+    ambient.brightness = (cloud_lux / std::f64::consts::PI) as f32;
+    let grey = LinearRgba::from(Color::srgb_u8(d.fog.colour[0], d.fog.colour[1], d.fog.colour[2]));
+    for c in &deck {
+        if let Some(mut m) = standard.get_mut(&c.0) {
+            m.base_color = Color::LinearRgba(LinearRgba::BLACK.with_alpha(cloud as f32));
+            m.emissive = grey * (day.sky / std::f64::consts::PI) as f32;
+        }
     }
     material::follow(&defs.materials, &conditions.weather, &defs.weather, l.lamps_on, &table, &mut materials);
 }

@@ -84,8 +84,8 @@ pub struct Daylight {
     pub global: f64,
     /// share of the clear-sky direct beam that gets through the cloud
     pub direct: f64,
-    /// the diffuse light as a share of the clear sky's
-    pub diffuse: f64,
+    /// the diffuse light on a horizontal plane (lux): the sky's, clear or clouded
+    pub sky: f64,
 }
 
 /// the daylight with the sun `elevation` degrees up, `outside` lux outside the atmosphere, under a
@@ -94,7 +94,7 @@ pub fn daylight(elevation: f64, cloud: f64, outside: f64, d: &DaylightDef) -> Da
     let cloud = cloud.clamp(0.0, 1.0);
     let clear_share = 1.0 - d.cloud[0] * cloud.powf(d.cloud[1]);
     if elevation <= 0.0 {
-        return Daylight { global: 0.0, direct: 1.0 - cloud, diffuse: clear_share };
+        return Daylight { global: 0.0, direct: 1.0 - cloud, sky: 0.0 };
     }
     let [a, b, c] = d.air_mass;
     let am = 1.0 / (elevation.to_radians().sin() + a * (elevation + b).powf(-c));
@@ -103,7 +103,7 @@ pub fn daylight(elevation: f64, cloud: f64, outside: f64, d: &DaylightDef) -> Da
     let diffuse = d.diffuse_share * beam;
     let global = (direct + diffuse) * clear_share;
     let direct_cloudy = direct * (1.0 - cloud);
-    Daylight { global, direct: 1.0 - cloud, diffuse: (global - direct_cloudy).max(0.0) / diffuse }
+    Daylight { global, direct: 1.0 - cloud, sky: (global - direct_cloudy).max(0.0) }
 }
 
 /// the exposure value (EV at the def's ISO) an incident-light meter gives for `lux`, never below
@@ -144,7 +144,7 @@ mod tests {
         assert!((80_000.0..130_000.0).contains(&noon.global), "{noon:?}");
         assert!(daylight(1.0, 0.0, l.sun.outside_lux, &l.daylight).global < 5_000.0);
         let grey = daylight(s.elevation, 1.0, l.sun.outside_lux, &l.daylight);
-        assert!(grey.global < noon.global * 0.3 && grey.direct == 0.0 && grey.diffuse > 1.0);
+        assert!(grey.global < noon.global * 0.3 && grey.direct == 0.0 && grey.sky > noon.sky);
         // sunny-16: about EV 15 in full sun; the night street floors the exposure
         let ev = ev100(noon.global, &l.exposure);
         assert!((14.5..16.0).contains(&ev), "{ev}");

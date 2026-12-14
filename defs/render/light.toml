@@ -89,7 +89,7 @@ bearings = 8
 # haze in front of the scene is the engine's atmosphere (its aerial perspective); weather with a
 # visibility (mist, fog, rain) adds the extinction of that visibility (Koschmieder: 2% contrast
 # left at the visibility distance) in this colour (sRGB 0-255, the grey of water droplets lit by
-# the sky)
+# the sky); the cloud deck of overcast weather glows in the same grey
 colour = [200, 205, 210]
 
 [lamps]

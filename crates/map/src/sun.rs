@@ -103,8 +103,8 @@ mod tests {
         assert!((s.azimuth - 180.0).abs() < 10.0, "{s:?}");
         assert!((60.0..120.0).contains(&position("2019-06-21 12:00:00", 35.86, -78.61).unwrap().azimuth));
         assert!((240.0..300.0).contains(&position("2019-06-21 22:30:00", 35.86, -78.61).unwrap().azimuth));
-        // due north at noon in the south
-        assert!(position("2019-06-21 12:00:00", -33.9, 18.4).unwrap().azimuth.min(360.0 - position("2019-06-21 12:00:00", -33.9, 18.4).unwrap().azimuth) < 15.0);
+        // due north at solar noon in the south (Cape Town: about 10:45 UTC)
+        assert!(position("2019-06-21 10:45:00", -33.9, 18.4).unwrap().azimuth.min(360.0 - position("2019-06-21 10:45:00", -33.9, 18.4).unwrap().azimuth) < 15.0);
         assert!(parse_utc("2019-02-30 00:00:00").is_none());
         assert!(parse_utc("").is_none());
         // a stated offset gives the same instant as UTC
