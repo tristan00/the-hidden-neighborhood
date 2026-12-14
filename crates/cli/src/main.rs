@@ -1,7 +1,7 @@
 //! mapmaker: builds a street-level map of a place from data fetched by code, and the review tools
 //! that read a built map. One module per subcommand:
 //!
-//! mapmaker build <lat> <lon> [--half M] [--out DIR] [--label TEXT]   (build.rs)
+//! mapmaker build <lat> <lon> [--half M] [--out DIR] [--label TEXT] [--progress]   (build.rs)
 //! mapmaker build --address "TEXT" | --place ID | --site ID           (build.rs)
 //! mapmaker verify --place ID | --site ID [--regime NAME]             (build.rs)
 //! mapmaker probe <source id> <lat> <lon> [--half M] [--sources DIR]  (probe.rs: one source at a point)
@@ -29,7 +29,7 @@ mod sheet;
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | probe --all [--only PREFIX,..] [--blocked] | probe --index <manifest id> | probe <map dir> <x> <y> [--r M] [--png OUT] | check <map dir> | game <map dir> | game-check <map dir> | photos <map dir> | photos-pose <map dir> | photos-pose --site ID | photos-pose --calibrate | photos-sheet <map dir> --out DIR [--label NAME] | report <map dir> [--floorplans] | probe-map <map dir> X,Y [--radius M] | views <map dir> | report --determinism --place ID | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID [--regime NAME] | verify --site ID [--regime NAME] | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K] | floorplan <map dir> <building id> <out.png> [--json cams.json] | den_map <map dir> <out.png> [--json dens.json] [--shots shots.json] | kingdom_map <map dir> <out.png> | dump ...";
+const USAGE: &str = "usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | probe --all [--only PREFIX,..] [--blocked] | probe --index <manifest id> | probe <map dir> <x> <y> [--r M] [--png OUT] | check <map dir> | game <map dir> | game-check <map dir> | photos <map dir> | photos-pose <map dir> | photos-pose --site ID | photos-pose --calibrate | photos-sheet <map dir> --out DIR [--label NAME] | report <map dir> [--floorplans] | probe-map <map dir> X,Y [--radius M] | views <map dir> | report --determinism --place ID | build <lat> <lon> [--half M] [--out DIR] [--progress] | build --address TEXT | build --place ID | build --site ID | verify --place ID [--regime NAME] | verify --site ID [--regime NAME] | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K] | floorplan <map dir> <building id> <out.png> [--json cams.json] | den_map <map dir> <out.png> [--json dens.json] [--shots shots.json] | kingdom_map <map dir> <out.png> | dump ...";
 
 /// the value after the flag `k`
 pub(crate) fn arg(args: &[String], k: &str) -> Option<String> {

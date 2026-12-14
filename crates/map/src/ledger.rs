@@ -68,12 +68,20 @@ pub struct Ledger {
     pub traffic: BTreeMap<String, (usize, usize)>,
     /// the written map: its content hash and counts per layer (SRC184)
     pub output: BTreeMap<String, serde_json::Value>,
+    /// print each source's outcome and each stage as it ends (`mapmaker build --progress`: the
+    /// menu's build screen reads them)
+    #[serde(skip)]
+    pub progress: bool,
 }
 
 impl Ledger {
     /// a source's outcome and how long fetching it took
     pub fn source(&mut self, id: &str, status: Status, claims: usize, took: std::time::Duration, note: impl Into<String>) {
-        self.sources.insert(id.into(), SourceRec { status, claims, seconds: took.as_secs_f64(), note: note.into(), keys: 0 });
+        let note = note.into();
+        if self.progress {
+            eprintln!("source {id} {status:?} {claims} claims {:.1}s {note}", took.as_secs_f64());
+        }
+        self.sources.insert(id.into(), SourceRec { status, claims, seconds: took.as_secs_f64(), note, keys: 0 });
     }
     /// the distinct attribute keys a source's claims carry
     pub fn keys(&mut self, id: &str, n: usize) {
@@ -98,6 +106,9 @@ impl Ledger {
         self.gaps.insert(what.into(), looked.into());
     }
     pub fn stage(&mut self, name: &str, t: Instant) {
+        if self.progress {
+            eprintln!("stage {name} {:.1}s", t.elapsed().as_secs_f64());
+        }
         self.stages.push((name.into(), t.elapsed().as_secs_f64()));
     }
 }

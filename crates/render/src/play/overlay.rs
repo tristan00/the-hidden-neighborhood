@@ -37,17 +37,21 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
     let m = Val::Px(u.margin as f32);
     let colour = |c: [u8; 3]| Color::srgb_u8(c[0], c[1], c[2]);
     // the bars, bottom centre
-    let column = Node { position_type: PositionType::Absolute, bottom: m, left: Val::Percent(50.0), margin: UiRect::left(Val::Px(-(d.bar_px[0] as f32) / 2.0)), flex_direction: FlexDirection::Column, row_gap: Val::Px(d.bar_gap as f32), padding: UiRect::all(m), ..default() };
-    commands.spawn((column, panel(u))).with_children(|c| {
+    // a row across the window's foot, centring the column of bars
+    let foot = Node { position_type: PositionType::Absolute, bottom: m, left: Val::Px(0.0), right: Val::Px(0.0), justify_content: JustifyContent::Center, ..default() };
+    let column = Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(d.bar_gap as f32), padding: UiRect::all(m), ..default() };
+    commands.spawn(foot).with_children(|f| {
+    f.spawn((column, panel(u))).with_children(|c| {
         for (i, (name, _)) in vitals(&Default::default()).iter().enumerate() {
             c.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(d.bar_gap as f32), align_items: AlignItems::Center, ..default() }).with_children(|r| {
                 r.spawn((text(u, name), Node { width: Val::Px(d.bar_label_px as f32), ..default() }));
                 r.spawn((Node { width: Val::Px(d.bar_px[0] as f32), height: Val::Px(d.bar_px[1] as f32), ..default() }, BackgroundColor(colour(d.bar_back)))).with_children(|b| {
-                    b.spawn((Node { width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(colour(d.bar_colours[i])), Bar(i)));
+                    b.spawn((Node { width: Val::Px(d.bar_px[0] as f32), height: Val::Px(d.bar_px[1] as f32), ..default() }, BackgroundColor(colour(d.bar_colours[i])), Bar(i)));
                 });
             });
         }
         c.spawn((Node { width: Val::Px(d.cargo_px as f32), height: Val::Px(d.cargo_px as f32), border_radius: BorderRadius::MAX, display: Display::None, ..default() }, BackgroundColor(colour(d.cargo_colour)), Cargo));
+    });
     });
     // the hurt flash and the paused / death screen over the whole window
     let whole = || Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(0.0), bottom: Val::Px(0.0), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() };
@@ -85,7 +89,7 @@ pub fn update(
     let a = &s.agents[i];
     let v = vitals(&a.vitals);
     for (mut n, Bar(k)) in &mut bars {
-        n.width = Val::Percent((v[*k].1.clamp(0.0, 1.0) * 100.0) as f32);
+        n.width = Val::Px((v[*k].1.clamp(0.0, 1.0) * d.bar_px[0]) as f32);
     }
     for mut n in &mut cargo {
         n.display = if a.cargo > 0 { Display::Flex } else { Display::None };

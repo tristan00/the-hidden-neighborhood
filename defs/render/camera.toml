@@ -37,5 +37,8 @@ room = [2.5, 4.5]
 room_clear = 0.5
 room_eye = 1.6
 room_step = 0.5
+room_bearings = 16
+# markers in a signal amber (the amber of EN 12352 warning lights)
+marker_colour = [1.0, 0.8, 0.1]
 # a marker: a sphere of 0.3 m, 1.0 m over its target
 marker = [0.3, 1.0]

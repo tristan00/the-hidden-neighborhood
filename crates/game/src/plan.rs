@@ -102,7 +102,7 @@ fn sun(map: &Map, p: &PlanDef, date: &str) -> (f64, f64) {
 
 /// the ISO weekday most lots' stated waste days begin with ("Mon, Thu": Monday), if any lot has one
 fn stated_waste_day(map: &Map) -> Option<u32> {
-    let mut count = [0usize; 7];
+    let mut count = [0usize; map::calendar::WEEK_DAYS as usize];
     for l in &map.lots {
         let Some(first) = l.facts.get("waste_days").and_then(|s| s.split([',', ' ', '/']).find(|w| !w.is_empty())) else { continue };
         let w = first.to_lowercase();

@@ -56,6 +56,9 @@ pub struct PlayDef {
     pub stuck_s: f64,
     pub stuck_m: f64,
     pub ring: f64,
+    /// the ring's inner radius as a share of its outer, and its lift over the ground (m)
+    pub ring_inner: f64,
+    pub ring_lift: f64,
     pub ring_period: f64,
     pub ring_pulse: f64,
     /// a camera movement faster than this share of the walking speed is a run
@@ -153,22 +156,29 @@ pub struct Play {
 #[derive(Component)]
 struct Readout;
 
-/// the date and time "YYYY-MM-DD hh:mm:ss" of a day of the year and minutes after midnight UTC
-fn stamp(year: i64, day: u32, minutes: f64) -> String {
-    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    let months = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+/// the month (1-12) and day of the month of a day of the year (map/calendar.rs)
+fn month_day(year: i64, day: u32) -> (usize, u32) {
     let (mut m, mut d) = (0, day.max(1));
-    while m < 11 && d > months[m] {
+    let months = map::calendar::month_days(year);
+    while m + 1 < months.len() && d > months[m] {
         d -= months[m];
         m += 1;
     }
-    let s = (minutes * 60.0).round() as i64;
-    format!("{year:04}-{:02}-{d:02} {:02}:{:02}:{:02}", m + 1, s / 3600 % 24, s / 60 % 60, s % 60)
+    (m + 1, d)
+}
+
+/// the date and time "YYYY-MM-DD hh:mm:ss" of a day of the year and minutes after midnight UTC
+fn stamp(year: i64, day: u32, minutes: f64) -> String {
+    use map::units::{HOURS_PER_DAY, MIN_PER_HOUR, MS_PER_DAY};
+    let (m, d) = month_day(year, day);
+    let ms = (minutes / MIN_PER_HOUR / HOURS_PER_DAY * MS_PER_DAY).round() as i64;
+    let t = jiff::civil::Time::midnight().wrapping_add(jiff::SignedDuration::from_millis(ms));
+    format!("{year:04}-{m:02}-{d:02} {}", t.strftime("%H:%M:%S"))
 }
 
 /// the month (1-12) of a day of the year
 fn month(year: i64, day: u32) -> usize {
-    stamp(year, day, 0.0)[5..7].parse().unwrap_or(1)
+    month_day(year, day).0
 }
 
 /// the play layer added to the window's app, when the map has a game layer: `files` are the map
@@ -262,9 +272,9 @@ fn click(
     if let Some(e) = play.marker.take() {
         commands.entity(e).despawn();
     }
-    let ring = meshes.add(Annulus::new((defs.play.ring * 0.8) as f32, defs.play.ring as f32));
+    let ring = meshes.add(Annulus::new((defs.play.ring * defs.play.ring_inner) as f32, defs.play.ring as f32));
     if let Some(m) = table.handles.get("marking") {
-        let e = commands.spawn((Mesh3d(ring), MeshMaterial3d(m.clone()), Transform::from_translation(hit + Vec3::Y * 0.02).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)))).id();
+        let e = commands.spawn((Mesh3d(ring), MeshMaterial3d(m.clone()), Transform::from_translation(hit + Vec3::Y * defs.play.ring_lift as f32).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)))).id();
         play.marker = Some(e);
     }
 }
@@ -373,7 +383,7 @@ fn readout(play: Res<Play>, defs: Res<Defs>, mut text: Query<&mut Text, With<Rea
     let s = &play.rec.sim;
     let hour = s.clock.hour();
     let speed = defs.play.speeds.get(play.speed).copied().unwrap_or(0.0);
-    let mut lines = vec![format!("{:02}:{:02}  {}", hour as u32, ((hour.fract()) * 60.0) as u32, if speed == 0.0 { "paused".to_string() } else { format!("x{speed}") })];
+    let mut lines = vec![format!("{:02}:{:02}  {}", hour as u32, (hour.fract() * map::units::MIN_PER_HOUR) as u32, if speed == 0.0 { "paused".to_string() } else { format!("x{speed}") })];
     if let Some(i) = s.player {
         lines.push(format!("{} · {}", sim::act::place(s, i), if play.sneaking { "sneaking" } else { "" }));
     }

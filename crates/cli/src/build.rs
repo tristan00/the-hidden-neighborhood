@@ -40,7 +40,8 @@ pub(crate) fn place_of(args: &[String], root: &Path) -> Result<(Place, PathBuf)>
 pub fn build(args: &[String], root: &Path) -> Result<()> {
     let (place, out) = place_of(args, root)?;
     let t = std::time::Instant::now();
-    let (map, mut ledger) = build::build(place, Ledger::default(), &concepts::run);
+    let progress = Ledger { progress: args.iter().any(|a| a == "--progress"), ..Default::default() };
+    let (map, mut ledger) = build::build(place, progress, &concepts::run);
     let made = map.and_then(|mut m| fill::run(&mut m, &mut ledger).map(|_| m)).and_then(|m| game::build(&m, &mut ledger).map(|g| (m, g)));
     std::fs::write(out.join("ledger.json"), serde_json::to_vec_pretty(&ledger)?)?;
     let (map, layer) = made?;

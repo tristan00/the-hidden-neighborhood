@@ -29,6 +29,10 @@ pub struct ViewsDef {
     pub room_clear: f64,
     pub room_eye: f64,
     pub room_step: f64,
+    /// bearings tried on each ring round the anchor
+    pub room_bearings: usize,
+    /// the markers' colour (sRGB 0-1)
+    pub marker_colour: [f32; 3],
     /// a marker's radius and height over its target (m)
     pub marker: [f64; 2],
 }
@@ -130,16 +134,17 @@ pub fn find(map: &Map, layer: Option<&GameLayer>, d: &ViewsDef) -> Vec<Viewpoint
             push(format!("street {}", if s.name.is_empty() { i.to_string() } else { s.name.clone() }), "street", [p[0], p[1], ground(map, p)], [-u[0], -u[1]]);
         }
     }
-    for (i, b) in map.buildings.iter().enumerate().filter(|(_, b)| !b.business.is_empty()) {
+    for b in map.buildings.iter().filter(|b| !b.business.is_empty()) {
         let Some(o) = b.openings.iter().find(|o| o.kind == "shopfront" || o.kind == "door") else { continue };
         let Some(r) = b.rings.get(o.ring) else { continue };
         let (Some(a), Some(c)) = (r.get(o.edge), r.get(o.edge + 1)) else { continue };
         let u = unit([c[0] - a[0], c[1] - a[1]]);
         let p = [a[0] + u[0] * o.along, a[1] + u[1] * o.along];
-        let probe = [p[0] - u[1] * 0.1, p[1] + u[0] * 0.1];
-        let out_dir = if render_kit::plane::inside(&b.rings, probe) { [u[1], -u[0]] } else { [-u[1], u[0]] };
+        // outward: the edge's normal pointing away from the footprint's middle
+        let c = centroid(r);
+        let n = [-u[1], u[0]];
+        let out_dir = if n[0] * (p[0] - c[0]) + n[1] * (p[1] - c[1]) >= 0.0 { n } else { [-n[0], -n[1]] };
         push(format!("shop {}", b.business[0].name), "shop", [p[0], p[1], b.base + o.sill + o.height / 2.0], out_dir);
-        let _ = i;
     }
     for it in &map.interiors {
         let Some(bl) = map.buildings.get(it.building) else { continue };
@@ -170,8 +175,8 @@ fn room_view(d: &ViewsDef, z: f64, room: &map::layers::Room, furniture: &[map::s
     let mut best: Option<([f64; 2], f64)> = None;
     let mut r = d.room[0];
     while r <= d.room[1] {
-        for k in 0..16 {
-            let a = k as f64 * std::f64::consts::TAU / 16.0;
+        for k in 0..d.room_bearings {
+            let a = k as f64 * std::f64::consts::TAU / d.room_bearings as f64;
             let p = [anchor.p[0] + r * a.cos(), anchor.p[1] + r * a.sin()];
             if clear(p) && best.is_none_or(|b| r > b.1) {
                 best = Some((p, r));
@@ -204,7 +209,7 @@ pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<
     view.cam.z = v.eye[2];
     view.cam.absolute = true;
     view.cam.top = None;
-    view.cam.yaw = dx.atan2(dy).to_degrees().rem_euclid(360.0);
+    view.cam.yaw = dx.atan2(dy).to_degrees().rem_euclid(map::units::DEG_TURN);
     view.cam.pitch = dz.atan2(dx.hypot(dy)).to_degrees();
 }
 
@@ -216,6 +221,7 @@ pub fn markers(views: Res<Views>, defs: Res<Defs>, mut gizmos: Gizmos) {
     for v in &views.list {
         // the map's x east, y north, z up as the engine's x, -z, y (camera/mod.rs)
         let p = Vec3::new(v.target[0] as f32, (v.target[2] + up) as f32, -v.target[1] as f32);
-        gizmos.sphere(Isometry3d::from_translation(p), r as f32, Color::srgb(1.0, 0.8, 0.1));
+        let c = defs.camera.views.marker_colour;
+        gizmos.sphere(Isometry3d::from_translation(p), r as f32, Color::srgb(c[0], c[1], c[2]));
     }
 }

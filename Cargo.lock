@@ -5167,7 +5167,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bevy",
+ "game",
  "geo",
+ "jiff",
  "map",
  "rayon",
  "render_buildings",
