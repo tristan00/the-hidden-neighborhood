@@ -2,11 +2,108 @@ setback = 0.6
 face_reach = 30.0
 # a mapped prop this close (m) inside a footprint's wall is on the wall; deeper, it is indoors
 wall_reach = 2.0
-merge = 2.0
-wire_kind = "power_line"
-wire_default = 8.0
+# a prop within a walk's half width (1 m: walk_width 1.5-2 m) faces the road; farther, the walk
+on_walk = 1.0
 height_valid = [0.3, 40.0]
-wire_height = { line = 15.0, minor_line = 9.0, cable = 7.0 }
+# claim attributes kept on the prop as stated, for the renderer to draw by (colour, material,
+# mounting, type) and for later concepts (direction, maxspeed)
+keep = ["colour", "material", "support", "lamp_mount", "lamp_type", "lamp_flames", "hydrant_type", "shelter", "bench", "utility", "transformer", "direction", "maxspeed", "type", "sport", "equipment", "inscription", "operator", "backrest", "covered", "capacity", "diameter", "circumference", "light_colour"]
+# claim attributes giving a prop's text, first stated (a sign's legend, a plaque, a stop's name)
+text = ["text", "legend", "inscription", "name"]
+
+# props of one kind from two sources are one within the reach measured between this place's
+# sources: the median distance from a prop to its nearest of another source (pairs within 8 m: a
+# street's half width, beyond which two records are two things), from at least 5 such pairs; else
+# 2 m (two GPS fixes of one thing agree within 2 m at 95 %, US FGDC NSSDA horizontal accuracy of
+# consumer GNSS)
+[merge]
+default = 2.0
+max = 8.0
+q = 0.5
+min_pairs = 5
+
+# mapped overhead lines (OSM power=line|minor_line|cable, communication / telecom lines): wire
+# height stated, else by type: transmission line conductors 15 m (NESC 2017 table 232-1 clearance 5.6 m
+# + sag; typical 69-138 kV spans), distribution lines 9 m (NESC: 5.5-6.7 m over roads plus sag;
+# typical 35-40 ft poles), telecom 7 m (NESC: communication 4.7-5.5 m clearance; below power), cable
+# 7 m
+[lines]
+kinds = ["power_line", "telecom_line"]
+buried = "underground|underwater"
+height = { line = 15.0, minor_line = 9.0, cable = 7.0, telecom = 7.0, communication = 7.0 }
+default = 8.0
+# a stated wire height is read within 3-60 m (NESC minimum clearance 2.9 m for insulated
+# communication cables over pedestrian ways; 60 m the tallest transmission towers in a town)
+valid = [3.0, 60.0]
+
+# service drops from a pole carrying a wire to a house: spans of 5-40 m (NESC 234: drops reach the
+# house from the nearest pole, typically 10-30 m), at least 3 m up (NESC 232: drops 3.0-3.7 m over
+# residential driveways and walks), seen on 40 % of the span like pole wires
+[drops]
+span = [5.0, 40.0]
+min_height = 3.0
+share = 0.4
+kind = "drop"
+
+# signal heads per approach (concept prop/signal): a signals node within 12 m of a junction point
+# controls it (a 4-lane carriageway's half width plus a crossing: OSM signals are mapped at the
+# junction node or on the approach before its crossing); heads stand 5.5 m tall (MUTCD 4D.15:
+# signal faces 8-15 ft over the roadway on a post at the kerb; EN 12368 / Vienna: 2.0-4.5 m post
+# plus the head, 5.5 m with a mast head)
+[signals]
+kind = "traffic_signal"
+height = 5.5
+crossing_kind = "crossing"
+crossing_signals = { crossing = "traffic_signals", signals = "yes" }
+junction_reach = 12.0
+node_snap = 0.6
+
+# forms by tag (first match): lamp_mount / support / lamp_type (OSM wiki Key:lamp_mount, Key:support,
+# Key:lamp_type)
+[[form]]
+prop = "street_lamp"
+when = { support = "wall_mounted|wall|wall_mount" }
+form = "wall"
+[[form]]
+prop = "street_lamp"
+when = { lamp_mount = "wall|wall_mounted|wall_mount" }
+form = "wall"
+[[form]]
+prop = "street_lamp"
+when = { support = "suspended|catenary|suspension|wire" }
+form = "suspended"
+[[form]]
+prop = "street_lamp"
+when = { lamp_mount = "suspended|wire" }
+form = "suspended"
+[[form]]
+prop = "street_lamp"
+when = { lamp_type = "gaslight|gas" }
+form = "gas_lamp"
+[[form]]
+prop = "street_lamp"
+when = { lamp_mount = "bent_mast|bent mast|cast_steel_mast_bent|mast_arm|arm" }
+form = "column_arm"
+[[form]]
+prop = "street_lamp"
+when = { lamp_mount = "straight_mast|straight mast|cast_steel_mast|top|post_top" }
+form = "post_top"
+[[form]]
+prop = "street_lamp"
+when = { support = "ceiling|bridge|portal" }
+form = "ceiling"
+[[form]]
+prop = "storm_inlet"
+when = { type = "*curb*|*kerb*|*CURB*" }
+form = "curb_inlet"
+[[form]]
+prop = "storm_inlet"
+when = { type = "*grate*|*GRATE*|*grating*" }
+form = "grate"
+[[form]]
+prop = "fire_hydrant"
+when = { hydrant_type = "pillar|post|Ueberflurhydrant*|*berflur*" }
+form = "pillar"
 
 # claim kind + attribute patterns -> map prop kind and its default height (m); first match wins
 [[rule]]
@@ -82,9 +179,27 @@ prop = "utility_pole"
 height = 11.0
 [[rule]]
 kind = "furniture"
-when = { type = "kerb|manhole" }
+when = { type = "kerb" }
 prop = ""
 height = 0.0
+# a manhole cover is flush with the ground (OSM man_made=manhole; city manhole layers)
+[[rule]]
+kind = "furniture"
+when = { type = "manhole" }
+prop = "manhole"
+height = 0.0
+# an underground or pipe hydrant has no standing part (a cover in the pavement, OSM
+# fire_hydrant:type=underground|pipe); a wall hydrant is on its wall
+[[rule]]
+kind = "furniture"
+when = { type = "fire_hydrant", hydrant_type = "underground|pipe|Unterflurhydrant*|*nterflur*" }
+prop = ""
+height = 0.0
+[[rule]]
+kind = "furniture"
+when = { type = "fire_hydrant", hydrant_type = "wall" }
+prop = "wall_hydrant"
+height = 0.5
 [[rule]]
 kind = "furniture"
 when = { type = "utility_pole" }
@@ -100,11 +215,13 @@ kind = "furniture"
 when = { type = "bench" }
 prop = "bench"
 height = 0.9
+face = "walk"
 [[rule]]
 kind = "furniture"
 when = { type = "waste_basket" }
 prop = "trash_can"
 height = 1.0
+face = "walk"
 [[rule]]
 kind = "furniture"
 when = { type = "post_box|letter_box" }
@@ -120,6 +237,7 @@ kind = "furniture"
 when = { type = "bollard" }
 prop = "bollard"
 height = 1.0
+face = "along"
 [[rule]]
 kind = "furniture"
 when = { type = "bicycle_parking" }
@@ -135,6 +253,179 @@ kind = "furniture"
 when = { type = "street_cabinet" }
 prop = "cabinet"
 height = 1.4
+# more furniture (OSM amenity / man_made / emergency / tourism / leisure values); heights: toilets
+# kiosk 2.6 m, telephone box 2.5 m (BT K6 2.4 m), drinking fountain 1.0 m (ADA 602.4: spout 0.9 m),
+# vending / parcel locker 1.9 m, charging post 1.5 m, recycling container 1.6 m, clock 3.5 m,
+# fountain 1.2 m basin, information board 2.0 m, guidepost 2.5 m, memorial 2.0 m, defibrillator
+# cabinet 1.5 m (wall), water tap 1.0 m, planter 0.8 m, speed camera 3.0 m, flagpole 8.0 m, CCTV
+# 5.0 m, grit bin 0.9 m, parking meter 1.6 m, tram stop shelter 2.6 m, fitness station 2.0 m,
+# artwork 2.5 m: manufacturers' and standard sizes, rounded
+[[rule]]
+kind = "furniture"
+when = { type = "toilets" }
+prop = "toilets"
+height = 2.6
+[[rule]]
+kind = "furniture"
+when = { type = "telephone" }
+prop = "telephone"
+height = 2.5
+[[rule]]
+kind = "furniture"
+when = { type = "drinking_water|water_tap" }
+prop = "drinking_water"
+height = 1.0
+face = "walk"
+[[rule]]
+kind = "furniture"
+when = { type = "vending_machine", vending = "parking_tickets" }
+prop = "parking_meter"
+height = 1.6
+[[rule]]
+kind = "furniture"
+when = { type = "vending_machine|parcel_locker|atm" }
+prop = "vending_machine"
+height = 1.9
+face = "walk"
+[[rule]]
+kind = "furniture"
+when = { type = "charging_station" }
+prop = "charging_station"
+height = 1.5
+[[rule]]
+kind = "furniture"
+when = { type = "recycling" }
+prop = "recycling"
+height = 1.6
+[[rule]]
+kind = "furniture"
+when = { type = "clock" }
+prop = "clock"
+height = 3.5
+[[rule]]
+kind = "furniture"
+when = { type = "fountain" }
+prop = "fountain"
+height = 1.2
+[[rule]]
+kind = "furniture"
+when = { type = "shelter" }
+prop = "shelter"
+height = 2.6
+[[rule]]
+kind = "furniture"
+when = { type = "information|board|guidepost|map" }
+prop = "information"
+height = 2.0
+face = "walk"
+[[rule]]
+kind = "furniture"
+when = { type = "memorial|artwork|statue|sculpture" }
+prop = "artwork"
+height = 2.5
+[[rule]]
+kind = "furniture"
+when = { type = "defibrillator" }
+prop = "defibrillator"
+height = 1.5
+[[rule]]
+kind = "furniture"
+when = { type = "planter" }
+prop = "planter"
+height = 0.8
+[[rule]]
+kind = "furniture"
+when = { type = "speed_camera" }
+prop = "speed_camera"
+height = 3.0
+[[rule]]
+kind = "furniture"
+when = { type = "flagpole" }
+prop = "flagpole"
+height = 8.0
+[[rule]]
+kind = "furniture"
+when = { type = "surveillance" }
+prop = "cctv"
+height = 5.0
+[[rule]]
+kind = "furniture"
+when = { type = "grit_bin" }
+prop = "grit_bin"
+height = 0.9
+[[rule]]
+kind = "furniture"
+when = { type = "tram_stop|platform" }
+prop = "tram_stop"
+height = 2.6
+[[rule]]
+kind = "furniture"
+when = { type = "fitness_station" }
+prop = "fitness_station"
+height = 2.0
+[[rule]]
+kind = "furniture"
+when = { type = "picnic_table" }
+prop = "picnic_table"
+height = 0.75
+face = "walk"
+[[rule]]
+kind = "furniture"
+when = { type = "cycle_barrier|block" }
+prop = "barrier_post"
+height = 1.0
+face = "along"
+# playground equipment (OSM playground=*): sizes from EN 1176; a type no row names is drawn as
+# generic equipment and counted
+[[rule]]
+kind = "playground_equipment"
+when = { type = "swing|basketswing|baby_swing" }
+prop = "swing"
+height = 2.4
+[[rule]]
+kind = "playground_equipment"
+when = { type = "slide" }
+prop = "slide"
+height = 2.0
+[[rule]]
+kind = "playground_equipment"
+when = { type = "climbingframe|climbing_frame|climbing|structure" }
+prop = "climbing_frame"
+height = 2.5
+[[rule]]
+kind = "playground_equipment"
+when = { type = "seesaw" }
+prop = "seesaw"
+height = 0.9
+[[rule]]
+kind = "playground_equipment"
+when = { type = "springy|spring_rider" }
+prop = "springer"
+height = 0.9
+[[rule]]
+kind = "playground_equipment"
+when = { type = "roundabout|merry_go_round" }
+prop = "play_roundabout"
+height = 0.8
+[[rule]]
+kind = "playground_equipment"
+when = { type = "sandpit" }
+prop = "sandpit"
+height = 0.3
+[[rule]]
+kind = "playground_equipment"
+when = { type = "zipwire|zip_line" }
+prop = "zipline"
+height = 3.0
+[[rule]]
+kind = "playground_equipment"
+when = { type = "skate_ramp|half_pipe" }
+prop = "skate_ramp"
+height = 1.5
+[[rule]]
+kind = "playground_equipment"
+prop = "play_equipment"
+height = 1.5
 [[rule]]
 kind = "furniture"
 prop = "furniture"
@@ -165,6 +456,18 @@ arm_reach = 4.0
 apart = 2.0
 kinds = ["utility_pole", "street_lamp", "traffic_signal", "power_tower"]
 kind = "pole"
+# a pole cell has at most 30 % of its returns from multi-return pulses (a crown above 2 m gives
+# 40-70 % in LiDAR HD and 3DEP leaf-on data; a pole or lamp head is hit once): tools/ept_raster.py
+# band multi
+multi_band = "multi"
+max_multi = 0.3
+# a lamp or signal whose top the lidar shows over the road carries an arm over it
+arm_form = { street_lamp = "column_arm", traffic_signal = "mast_arm", pole = "column_arm" }
+# a lamp of no stated form up to 6 m is post-top (EN 13201 / EN 40: post-top luminaires on 3-6 m
+# columns; arm-mounted road lighting on 8-12 m columns)
+post_top_kinds = ["street_lamp"]
+post_top_max = 6.0
+post_top_form = "post_top"
 
 # overhead wires between poles (mapped or lidar), seen in the lidar along the span
 [wires]

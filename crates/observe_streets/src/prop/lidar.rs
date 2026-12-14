@@ -1,49 +1,39 @@
-//! Props: street furniture where a source puts it (street lamps, signals, signs, poles, hydrants,
-//! benches, ...), and wires along mapped power lines. Height is stated, else the kind's default.
-//! A prop mapped on the carriageway (a node of the road line, as signs and signals often are)
-//! stands just off it: it is moved to the nearest point beyond the carriageway's edge, and that
-//! move is marked. A prop faces its stated direction, else the nearest carriageway.
+//! What the lidar adds to the props: poles (thin, standing, mostly single-return cells, isolated
+//! from crowns and roofs), the arm of a lamp or signal whose top hangs over the road (its length
+//! kept), wires along spans between poles where thin returns run along them, and service drops from
+//! a pole to a house's eave where they run the same way. Mapped power and telecom lines are wires
+//! at their stated height, else their type's.
 
+use super::{at, bearing, Def};
 use map::claims::matches;
 use map::gx::{self, P};
 use map::schema::{Prop, Wire};
 use observe::world::World;
-use anyhow::Result;
 use geo::{Contains, Intersects};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+/// mapped overhead lines: claim kinds and their wire heights by type
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Rule {
-    /// claim kind and attribute patterns
-    kind: String,
-    #[serde(default)]
-    when: BTreeMap<String, String>,
-    /// the prop's kind in the map
-    prop: String,
-    height: f64,
+pub struct Lines {
+    kinds: Vec<String>,
+    /// location values meaning not overhead
+    buried: String,
+    height: BTreeMap<String, f64>,
+    default: f64,
+    /// a stated wire height is read within these bounds (m)
+    valid: [f64; 2],
 }
 
+/// service drops from a pole to a building: spans this long, read like pole wires
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Def {
-    /// a mapped prop this close (m) inside a footprint's wall is on the wall; deeper, indoors
-    wall_reach: f64,
-    rule: Vec<Rule>,
-    wires: Wires,
-    /// a moved prop stands this far beyond the carriageway's edge
-    setback: f64,
-    /// how far to look for a carriageway to face
-    face_reach: f64,
-    /// props of one map kind closer than this are one (the same thing from two sources)
-    merge: f64,
-    wire_kind: String,
-    /// wire height by line type, and for others
-    wire_height: BTreeMap<String, f64>,
-    wire_default: f64,
-    height_valid: [f64; 2],
-    poles: Poles,
+pub struct Drops {
+    span: [f64; 2],
+    min_height: f64,
+    share: f64,
+    kind: String,
 }
 
 /// poles seen in a lidar raster: a cell standing at least `min_height` over the ground with returns
@@ -51,7 +41,7 @@ struct Def {
 /// with few tall cells around it (a crown or roof has many), outside buildings
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Poles {
+pub struct Poles {
     raster: String,
     height_band: String,
     low_band: String,
@@ -76,12 +66,22 @@ struct Poles {
     kinds: Vec<String>,
     /// the kind of a pole no source names
     kind: String,
+    /// a pole's cell has at most this share of returns that are not their pulse's only one (a
+    /// crown's many layers give many; a pole, a lamp head and a wire few)
+    multi_band: String,
+    max_multi: f64,
+    /// the form a prop of each kind takes when the lidar shows its top over the road (an arm)
+    arm_form: BTreeMap<String, String>,
+    /// a prop of these kinds no tag or arm gives a form is a post-top one up to this height (m)
+    post_top_kinds: Vec<String>,
+    post_top_max: f64,
+    post_top_form: String,
 }
 
 /// overhead wires between poles, seen in the lidar along the span
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Wires {
+pub struct Wires {
     raster: String,
     height_band: String,
     /// lowest return over the ground: a wire's returns sit at one height (a crown's spread down)
@@ -102,11 +102,37 @@ struct Wires {
     kind: String,
 }
 
-/// wires between the given poles: (a, b, height)
-fn lidar_wires(w: &World, d: &Wires, poles: &[(P, f64)], blds: &geo::MultiPolygon) -> Option<Vec<(P, P, f64)>> {
+/// the share of a span's points showing a thin return, and their median height
+fn along_span(w: &World, d: &Wires, a: P, b: P, lo_h: f64, top: f64) -> Option<(f64, f64)> {
     let r = w.raster(&d.raster)?;
     let (hb, lb) = (r.band(&d.height_band)?, r.band(&d.low_band)?);
     let pm = r.pixel_m();
+    let len = gx::dist(a, b);
+    let dir = gx::norm(gx::sub(b, a));
+    let across = gx::perp(dir);
+    let n = ((len - 2.0 * d.end_clear) / pm).floor().max(0.0) as usize;
+    if n == 0 {
+        return Some((0.0, 0.0));
+    }
+    let mut hits: Vec<f64> = vec![];
+    for k in 0..n {
+        let p = gx::add(a, gx::mul(dir, d.end_clear + (k as f64 + 0.5) * pm));
+        let seen = [-1.0, 0.0, 1.0].iter().filter_map(|o| {
+            let q = gx::add(p, gx::mul(across, o * pm));
+            let (h, lo) = (r.at(hb, q)? as f64, r.at(lb, q)? as f64);
+            (h >= lo_h && h <= top && lo > 0.0 && h - lo <= d.thin).then_some(h)
+        }).fold(None, |m: Option<f64>, h| Some(m.map_or(h, |m| m.max(h))));
+        if let Some(h) = seen {
+            hits.push(h);
+        }
+    }
+    hits.sort_by(|x, y| x.total_cmp(y));
+    Some((hits.len() as f64 / n as f64, hits.get(hits.len() / 2).copied().unwrap_or(0.0)))
+}
+
+/// wires between the given poles: (a, b, height)
+fn lidar_wires(w: &World, d: &Wires, poles: &[(P, f64)], blds: &geo::MultiPolygon) -> Option<Vec<(P, P, f64)>> {
+    w.raster(&d.raster)?.band(&d.low_band)?;
     let mut out = vec![];
     for i in 0..poles.len() {
         for j in i + 1..poles.len() {
@@ -123,27 +149,9 @@ fn lidar_wires(w: &World, d: &Wires, poles: &[(P, f64)], blds: &geo::MultiPolygo
                 continue;
             }
             let top = ha.max(hb2) + d.top_margin;
-            let dir = gx::norm(gx::sub(b, a));
-            let across = gx::perp(dir);
-            let n = ((len - 2.0 * d.end_clear) / pm).floor().max(0.0) as usize;
-            if n == 0 {
-                continue;
-            }
-            let mut hits: Vec<f64> = vec![];
-            for k in 0..n {
-                let p = gx::add(a, gx::mul(dir, d.end_clear + (k as f64 + 0.5) * pm));
-                let seen = [-1.0, 0.0, 1.0].iter().filter_map(|o| {
-                    let q = gx::add(p, gx::mul(across, o * pm));
-                    let (h, lo) = (r.at(hb, q)? as f64, r.at(lb, q)? as f64);
-                    (h >= d.min_height && h <= top && lo > 0.0 && h - lo <= d.thin).then_some(h)
-                }).fold(None, |m: Option<f64>, h| Some(m.map_or(h, |m| m.max(h))));
-                if let Some(h) = seen {
-                    hits.push(h);
-                }
-            }
-            if hits.len() as f64 >= d.share * n as f64 {
-                hits.sort_by(|x, y| x.total_cmp(y));
-                out.push((a, b, hits[hits.len() / 2]));
+            let (share, h) = along_span(w, d, a, b, d.min_height, top)?;
+            if share >= d.share {
+                out.push((a, b, h));
             }
         }
     }
@@ -209,6 +217,11 @@ fn lidar_poles(w: &World, d: &Poles, blds: &geo::MultiPolygon) -> Option<Vec<(P,
             if !top {
                 continue;
             }
+            if let Some(mb) = r.band(&d.multi_band) {
+                if r.get(mb, x as usize, y as usize) as f64 > d.max_multi {
+                    continue;
+                }
+            }
             let p = r.at_px(x as f64, y as f64);
             if w.in_bounds(p) && !blds.contains(&geo::Point(p)) && !w.map.trees.iter().any(|t| gx::dist(P { x: t.p[0], y: t.p[1] }, p) <= t.crown / 2.0) {
                 out.push((p, v));
@@ -226,106 +239,45 @@ fn lidar_poles(w: &World, d: &Poles, blds: &geo::MultiPolygon) -> Option<Vec<(P,
     Some(kept)
 }
 
-pub fn run(w: &mut World) -> Result<()> {
-    let d: Def = w.def("prop")?;
+
+pub fn run(w: &mut World, d: &Def, props: &mut Vec<Prop>, wires: &mut Vec<Wire>) {
     let carriage = w.net.carriage.clone();
     let mut edge = gx::SegIndex::new();
     edge.add_mp(&carriage, 0);
-    let mut props: Vec<Prop> = vec![];
-    let (mut moved, mut merged, mut walled, mut indoors) = (0, 0, 0, 0);
-    let mut n: BTreeMap<String, usize> = BTreeMap::new();
-    for (kind, cs) in w.facts.kinds() {
-        for c in cs {
-            let Some(rule) = d.rule.iter().find(|r| &r.kind == kind && r.when.iter().all(|(k, p)| matches(c.s(k), p))) else { continue };
-            // a rule with no prop names something that is not a prop (a kerb node)
-            if rule.prop.is_empty() {
+    // mapped overhead lines (power, telecom)
+    let mut mapped = 0;
+    for kind in &d.lines.kinds {
+        for c in w.facts.get(kind) {
+            let Some(l) = c.line() else { continue };
+            if !geo::LineString::new(l.clone()).intersects(&w.bounds) || matches(c.s("location"), &d.lines.buried) {
                 continue;
             }
-            let Some(mut p) = c.point() else { continue };
-            if !w.in_bounds(p) {
-                continue;
-            }
-            let mut inferred = false;
-            if carriage.contains(&geo::Point(p)) {
-                if let Some((q, _, _)) = edge.near(p, d.face_reach) {
-                    let away = gx::norm(gx::sub(q, p));
-                    p = gx::add(q, gx::mul(away, d.setback));
-                    inferred = true;
-                    moved += 1;
-                }
-            }
-            // inside a footprint: near the wall it is mounted on the wall, deeper it is indoors
-            if let Some(b) = w.bld.iter().find(|b| b.poly.contains(&geo::Point(p))) {
-                let wall = geo::MultiLineString::new(b.poly.0.iter().map(|q| q.exterior().clone()).collect());
-                match geo::ClosestPoint::closest_point(&wall, &geo::Point(p)) {
-                    geo::Closest::Intersection(q) | geo::Closest::SinglePoint(q) if gx::dist(q.0, p) <= d.wall_reach => {
-                        p = gx::add(q.0, gx::mul(gx::norm(gx::sub(q.0, p)), d.setback));
-                        inferred = true;
-                        walled += 1;
-                    }
-                    _ => {
-                        indoors += 1;
-                        continue;
-                    }
-                }
-            }
-            if props.iter().any(|o| o.kind == rule.prop && gx::dist(P { x: o.p[0], y: o.p[1] }, p) < d.merge) {
-                merged += 1;
-                continue;
-            }
-            let yaw = match c.f("direction") {
-                Some(deg) => deg.to_radians(),
-                None => match edge.near(p, d.face_reach) {
-                    Some((q, _, _)) => {
-                        let v = gx::sub(q, p);
-                        v.x.atan2(v.y)
-                    }
-                    None => 0.0,
-                },
-            };
-            let height = c.f("height").filter(|h| *h >= d.height_valid[0] && *h <= d.height_valid[1]).unwrap_or(rule.height);
-            *n.entry(rule.prop.clone()).or_default() += 1;
-            props.push(Prop { kind: rule.prop.clone(), p: gx::round_pt(p), yaw, height, text: c.s("type").unwrap_or("").to_string(), source: c.source.clone(), inferred, attrs: Default::default(), filled_by: String::new() });
+            let ty = c.s("type").unwrap_or("");
+            let h = c.f("height").filter(|h| *h >= d.lines.valid[0] && *h <= d.lines.valid[1]).unwrap_or_else(|| *d.lines.height.get(ty).unwrap_or(&d.lines.default));
+            wires.push(Wire { kind: if ty.is_empty() { kind.clone() } else { ty.to_string() }, line: gx::line_of(l), height: h, source: c.source.clone(), filled_by: String::new() });
+            mapped += 1;
         }
     }
-    let mut wires = vec![];
-    for c in w.facts.get(&d.wire_kind) {
-        let Some(l) = c.line() else { continue };
-        if !geo::LineString::new(l.clone()).intersects(&w.bounds) || c.s("location").is_some_and(|x| matches(Some(x), "underground|underwater")) {
-            continue;
-        }
-        let ty = c.s("type").unwrap_or("");
-        let h = c.f("height").unwrap_or_else(|| *d.wire_height.get(ty).unwrap_or(&d.wire_default));
-        wires.push(Wire { kind: ty.to_string(), line: gx::line_of(l), height: h, source: c.source.clone(), filled_by: String::new() });
-    }
-    for (k, v) in &n {
-        w.ledger.observe(&format!("props: {k}"), *v);
-    }
-    w.ledger.infer("props mapped on the carriageway moved just off it", moved);
-    w.ledger.observe("props given by two sources (kept once)", merged);
-    w.ledger.infer("props mapped just inside a footprint set on its wall", walled);
-    w.ledger.observe("props mapped deep inside a building (indoors, left out)", indoors);
-    w.ledger.observe("wires along mapped power lines", wires.len());
-    if props.is_empty() {
-        w.ledger.gap("street furniture", "no source maps any here");
-    }
-    // poles in the lidar: a mapped pole there takes the measured height, others are added
+    w.ledger.observe("wires along mapped power and telecom lines", mapped);
     let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
     match lidar_poles(w, &d.poles, &blds) {
         Some(seen) => {
             let (mut sized, mut added, mut armed, mut over) = (0, 0, 0, 0);
-            for (mut p, h) in seen {
+            for (top, h) in seen {
                 // the top of a pole over the road is its arm or lamp head: the shaft stands at the
                 // kerb within an arm's reach; farther in, nothing stands (a gantry, a wire sag)
-                if carriage.contains(&geo::Point(p)) {
-                    match edge.near(p, d.poles.arm_reach) {
+                let mut p = top;
+                let mut arm = None;
+                if carriage.contains(&geo::Point(top)) {
+                    match edge.near(top, d.poles.arm_reach) {
                         Some((q, _, _)) => {
-                            p = gx::add(q, gx::mul(gx::norm(gx::sub(q, p)), d.setback));
+                            p = gx::add(q, gx::mul(gx::norm(gx::sub(q, top)), d.setback));
                             // a wall at the kerb leaves no room for a shaft: the top is a wall lamp
                             if blds.contains(&geo::Point(p)) {
                                 over += 1;
                                 continue;
                             }
+                            arm = Some(gx::dist(p, top));
                             armed += 1;
                         }
                         None => {
@@ -334,24 +286,50 @@ pub fn run(w: &mut World) -> Result<()> {
                         }
                     }
                 }
-                if let Some(o) = props.iter_mut().find(|o| d.poles.kinds.contains(&o.kind) && gx::dist(P { x: o.p[0], y: o.p[1] }, p) < d.merge) {
+                let reach = d.merge.default.max(arm.unwrap_or(0.0));
+                if let Some(o) = props.iter_mut().filter(|o| d.poles.kinds.contains(&o.kind)).min_by(|a, b| gx::dist(at(a), p).total_cmp(&gx::dist(at(b), p))).filter(|o| gx::dist(at(o), p) < reach) {
                     o.height = h;
+                    if let (Some(len), Some(form)) = (arm, d.poles.arm_form.get(&o.kind)) {
+                        o.attrs.insert("arm".into(), format!("{len:.1}"));
+                        o.yaw = bearing(at(o), top);
+                        if !o.attrs.contains_key("form") {
+                            o.attrs.insert("form".into(), form.clone());
+                            o.attrs.insert("form_from".into(), "lidar".into());
+                        }
+                    }
                     sized += 1;
                     continue;
                 }
-                let yaw = edge.near(p, d.face_reach).map(|(q, _, _)| { let v = gx::sub(q, p); v.x.atan2(v.y) }).unwrap_or(0.0);
-                props.push(Prop { kind: d.poles.kind.clone(), p: gx::round_pt(p), yaw, height: h, text: String::new(), source: d.poles.raster.clone(), inferred: false, attrs: Default::default(), filled_by: String::new() });
+                let yaw = match arm {
+                    Some(_) => bearing(p, top),
+                    None => edge.near(p, d.face_reach).map(|(q, _, _)| bearing(p, q)).unwrap_or(0.0),
+                };
+                let mut attrs = BTreeMap::new();
+                if let Some(len) = arm {
+                    attrs.insert("arm".to_string(), format!("{len:.1}"));
+                }
+                props.push(Prop { kind: d.poles.kind.clone(), p: gx::round_pt(p), yaw, height: h, text: String::new(), source: d.poles.raster.clone(), inferred: false, attrs, filled_by: String::new() });
                 added += 1;
             }
-            w.ledger.infer("lidar pole tops over the road: shaft set at the kerb", armed);
+            w.ledger.infer("lidar pole tops over the road: shaft set at the kerb, the arm's length kept", armed);
             w.ledger.observe("lidar tall points over the road with no room for a shaft at the kerb (left out)", over);
             w.ledger.observe("mapped poles given the height the lidar measures", sized);
             w.ledger.observe("poles seen in the lidar that no source maps", added);
         }
         None => w.ledger.gap("poles from lidar", format!("no {} raster with {} and {} here", d.poles.raster, d.poles.height_band, d.poles.low_band)),
     }
+    // a lamp no tag or arm gives a form: post-top when short
+    let mut post_top = 0;
+    for o in props.iter_mut().filter(|o| d.poles.post_top_kinds.contains(&o.kind) && !o.attrs.contains_key("form")) {
+        if o.height <= d.poles.post_top_max {
+            o.attrs.insert("form".into(), d.poles.post_top_form.clone());
+            o.attrs.insert("form_from".into(), "height".into());
+            post_top += 1;
+        }
+    }
+    w.ledger.infer("lamps read as post-top by their height (no tag or arm says)", post_top);
     // wires between poles, where the lidar shows them along the span
-    let poles: Vec<(P, f64)> = props.iter().filter(|o| d.poles.kinds.contains(&o.kind) || o.kind == d.poles.kind).map(|o| (P { x: o.p[0], y: o.p[1] }, o.height)).collect();
+    let poles: Vec<(P, f64)> = props.iter().filter(|o| d.poles.kinds.contains(&o.kind) || o.kind == d.poles.kind).map(|o| (at(o), o.height)).collect();
     match lidar_wires(w, &d.wires, &poles, &blds) {
         Some(seen) => {
             let n = seen.len();
@@ -362,7 +340,26 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         None => w.ledger.gap("wires from lidar", format!("no {} raster with {} and {} here", d.wires.raster, d.wires.height_band, d.wires.low_band)),
     }
-    w.map.props = props;
-    w.map.wires = wires;
-    Ok(())
+    // service drops: from a pole carrying a wire to the nearest wall of a building within a span
+    let carrying: Vec<(P, f64)> = poles.into_iter().filter(|(p, _)| wires.iter().any(|x| x.line.iter().any(|q| gx::dist(P { x: q[0], y: q[1] }, *p) <= d.wires.via))).collect();
+    let mut drops = 0;
+    for (p, h) in &carrying {
+        for b in &w.bld {
+            let Some(q) = (match geo::ClosestPoint::closest_point(&b.poly, &geo::Point(*p)) {
+                geo::Closest::SinglePoint(q) | geo::Closest::Intersection(q) => Some(q.0),
+                geo::Closest::Indeterminate => None,
+            }) else { continue };
+            let len = gx::dist(*p, q);
+            if len < d.drops.span[0] || len > d.drops.span[1] {
+                continue;
+            }
+            if let Some((share, hh)) = along_span(w, &d.wires, *p, q, d.drops.min_height, h + d.wires.top_margin) {
+                if share >= d.drops.share {
+                    wires.push(Wire { kind: d.drops.kind.clone(), line: gx::line_of(&[*p, q]), height: hh, source: d.wires.raster.clone(), filled_by: String::new() });
+                    drops += 1;
+                }
+            }
+        }
+    }
+    w.ledger.observe("service drops from a pole to a house seen in the lidar", drops);
 }

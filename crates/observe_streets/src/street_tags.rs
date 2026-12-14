@@ -1,0 +1,196 @@
+//! What the street concept reads from tags beyond the cross-section: register lines lending their
+//! facts to the ways they run along, the stated attributes kept on the record, sidewalk tags carried
+//! along a named street, bends rounded between unshared vertices, and the side traffic keeps to.
+
+use map::claims::{matches, Claim, Geom};
+use map::gx::{self, P};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+
+/// a register's road lines (a national road database) lend the facts they state to the mapped way
+/// they run along, where the way states none
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Register {
+    /// evidence claim kind of register lines (claims of mapped ways themselves are skipped)
+    pub kind: String,
+    /// attributes lent
+    pub attrs: Vec<String>,
+    /// a register line runs along a way when this share of the way's samples lie within `reach` m
+    pub share: f64,
+    pub reach: f64,
+    pub sample: f64,
+}
+
+/// round the bends of a line between its unshared vertices: each corner becomes a quadratic curve
+/// whose middle is at most `max_offset` from the vertex, sampled every `step_deg` of turn
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bends {
+    pub max_offset: f64,
+    pub step_deg: f64,
+    /// corners turning less than this (degrees) are left
+    pub min_turn: f64,
+}
+
+/// the side traffic keeps to, from mapped roundabouts (they turn left under right-hand traffic) and
+/// divided roads (the other carriageway lies on the left under right-hand traffic)
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Side {
+    /// junction tag value of a roundabout
+    pub roundabout: String,
+    /// a side is taken when this many ways vote and this share of them agree
+    pub min_votes: usize,
+    pub share: f64,
+}
+
+/// lend register facts to the roads: the count of ways lent something
+pub fn register(roads: &mut [Claim], evidence: &[Claim], r: &Register) -> usize {
+    let own: std::collections::BTreeSet<String> = roads.iter().map(|c| c.fid.clone()).collect();
+    let lines: Vec<&Claim> = evidence.iter().filter(|c| c.line().is_some() && !own.contains(&c.fid)).collect();
+    if lines.is_empty() {
+        return 0;
+    }
+    let mut idx = gx::SegIndex::new();
+    for (i, c) in lines.iter().enumerate() {
+        idx.add_line(c.line().unwrap(), i);
+    }
+    let mut lent = 0;
+    for c in roads.iter_mut() {
+        let Some(l) = c.line().cloned() else { continue };
+        if r.attrs.iter().all(|a| c.attrs.contains_key(a)) {
+            continue;
+        }
+        let total = gx::length(&l);
+        let n = (total / r.sample).ceil().max(1.0) as usize;
+        let mut votes: BTreeMap<usize, usize> = BTreeMap::new();
+        for k in 0..=n {
+            let p = gx::along(&l, total * k as f64 / n as f64).0;
+            if let Some((_, _, i)) = idx.near(p, r.reach) {
+                *votes.entry(i).or_default() += 1;
+            }
+        }
+        let Some((i, v)) = votes.into_iter().max_by_key(|x| x.1) else { continue };
+        if (v as f64) < r.share * (n + 1) as f64 {
+            continue;
+        }
+        let mut any = false;
+        for a in &r.attrs {
+            if !c.attrs.contains_key(a) {
+                if let Some(x) = lines[i].attrs.get(a).filter(|x| !x.is_null()) {
+                    c.attrs.insert(a.clone(), x.clone());
+                    any = true;
+                }
+            }
+        }
+        lent += any as usize;
+    }
+    lent
+}
+
+/// the attributes kept on the street record, as stated
+pub fn attrs_of(c: &Claim, keys: &[String]) -> BTreeMap<String, String> {
+    keys.iter()
+        .filter_map(|k| {
+            let v = c.attrs.get(k)?;
+            let s = match v {
+                serde_json::Value::String(s) => s.clone(),
+                serde_json::Value::Null => return None,
+                v => v.to_string(),
+            };
+            (!s.is_empty()).then(|| (k.clone(), s))
+        })
+        .collect()
+}
+
+/// a line with its interior corners rounded
+pub fn round_bends(l: &[P], b: &Bends) -> Vec<P> {
+    if l.len() < 3 {
+        return l.to_vec();
+    }
+    let mut out = vec![l[0]];
+    for i in 1..l.len() - 1 {
+        let (a, v, c) = (l[i - 1], l[i], l[i + 1]);
+        let (u1, u2) = (gx::norm(gx::sub(v, a)), gx::norm(gx::sub(c, v)));
+        let turn = gx::cross(u1, u2).atan2(gx::dot(u1, u2)).abs();
+        if turn.to_degrees() < b.min_turn {
+            out.push(v);
+            continue;
+        }
+        // the curve's middle lies a quarter of |u2 - u1| times the tangent length from the vertex
+        let k = gx::len(gx::sub(u2, u1));
+        let t = (b.max_offset / (0.5 * 0.5 * k)).min(gx::dist(a, v) / 2.0).min(gx::dist(v, c) / 2.0);
+        let (p0, p2) = (gx::sub(v, gx::mul(u1, t)), gx::add(v, gx::mul(u2, t)));
+        let n = (turn.to_degrees() / b.step_deg).ceil().max(1.0) as usize;
+        for j in 0..=n {
+            let s = j as f64 / n as f64;
+            let q = gx::add(gx::add(gx::mul(p0, (1.0 - s) * (1.0 - s)), gx::mul(v, 2.0 * s * (1.0 - s))), gx::mul(p2, s * s));
+            out.push(q);
+        }
+    }
+    out.push(l[l.len() - 1]);
+    out
+}
+
+/// signed turn (radians, left positive) along a line
+fn turning(l: &[P]) -> f64 {
+    l.windows(3)
+        .map(|w| {
+            let (u, v) = (gx::sub(w[1], w[0]), gx::sub(w[2], w[1]));
+            gx::cross(u, v).atan2(gx::dot(u, v))
+        })
+        .sum()
+}
+
+/// votes for right-hand traffic from roundabout ways: (right, left)
+pub fn roundabout_votes(roads: &[Claim], s: &Side) -> (usize, usize) {
+    let (mut r, mut l) = (0, 0);
+    for c in roads.iter().filter(|c| matches(c.s("junction"), &s.roundabout)) {
+        if let Geom::Line(pts) = &c.geom {
+            let t = turning(pts);
+            if t > 0.0 {
+                r += 1;
+            } else if t < 0.0 {
+                l += 1;
+            }
+        }
+    }
+    (r, l)
+}
+
+/// the side from votes: Some("right" | "left") when enough agree
+pub fn side_of(right: usize, left: usize, s: &Side) -> Option<&'static str> {
+    let n = right + left;
+    if n < s.min_votes {
+        return None;
+    }
+    if right as f64 >= s.share * n as f64 {
+        Some("right")
+    } else if left as f64 >= s.share * n as f64 {
+        Some("left")
+    } else {
+        None
+    }
+}
+
+/// sidewalk tags of a named street carried to its pieces that state none, when every piece of the
+/// same name and class that states them agrees (both sides alike); index -> (has, inferred)
+pub fn carried_sidewalks(names: &[(String, String)], tags: &[[Option<bool>; 2]]) -> Vec<Option<bool>> {
+    let mut seen: BTreeMap<(String, String), Option<Option<bool>>> = BTreeMap::new();
+    for (k, t) in names.iter().zip(tags) {
+        if k.0.is_empty() {
+            continue;
+        }
+        let both = match t {
+            [Some(a), Some(b)] if a == b => Some(*a),
+            [None, None] => continue,
+            _ => None,
+        };
+        let e = seen.entry(k.clone()).or_insert(Some(both));
+        if *e != Some(both) {
+            *e = Some(None);
+        }
+    }
+    names.iter().zip(tags).map(|(k, t)| if *t == [None, None] { seen.get(k).copied().flatten().flatten() } else { None }).collect()
+}
