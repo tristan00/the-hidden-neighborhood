@@ -36,10 +36,30 @@ pub fn fascia(spec: &Spec, b: &Building, run: &Run, s0: f64, s1: f64, head: f64)
     let (p, _, out, _, _) = run.at((s0 + s1) / 2.0);
     let mut e = element("sign", p, out, head + sh.fascia_gap, [s1 - s0, sh.fascia_depth, sh.fascia]);
     e.attrs.insert("form".into(), "fascia".into());
-    if let Some(name) = b.business.iter().map(|x| x.name.trim()).find(|n| !n.is_empty()) {
+    let biz = b.business.iter().find(|x| !x.name.trim().is_empty());
+    if let Some(x) = biz {
         // the name is observed (the business the map holds); the board it is on is filled
-        e.text = name.to_string();
+        e.text = x.name.trim().to_string();
     }
+    // the board's colour (VIS-075): the business's stated colour, muted; else one of the palette
+    // picked by its name (filled); its lettering black or white, whichever contrasts more (WCAG)
+    let stated = biz.and_then(|x| x.attrs.get("colour")).and_then(|c| map::colour::parse(c));
+    let board = match stated {
+        Some(c) => {
+            let grey = (c.iter().map(|v| *v as f64).sum::<f64>() / 3.0).round();
+            c.map(|v| (v as f64 + (grey - v as f64) * sh.sign_mute).round() as u8)
+        }
+        None if !sh.sign_palette.is_empty() => {
+            let name = biz.map_or("", |x| x.name.trim());
+            e.attrs.insert("colour_from".into(), FILLED_BY.into());
+            sh.sign_palette[map::colour::pick(name, sh.sign_palette.len())]
+        }
+        None => return e,
+    };
+    e.colour = board.to_vec();
+    let (white, black) = ([255u8, 255, 255], [0u8, 0, 0]);
+    let ink = if map::colour::contrast(board, white) >= map::colour::contrast(board, black) { white } else { black };
+    e.attrs.insert("ink".into(), format!("{},{},{}", ink[0], ink[1], ink[2]));
     e
 }
 

@@ -132,6 +132,10 @@ pub struct Shopfront {
     pub fascia: f64,
     pub fascia_gap: f64,
     pub fascia_depth: f64,
+    /// a stated brand colour is drawn this share of the way to its grey (a painted board, not a
+    /// logo); with none stated a board takes a colour of `sign_palette`, picked by the name
+    pub sign_mute: f64,
+    pub sign_palette: Vec<[u8; 3]>,
 }
 
 #[derive(Deserialize)]

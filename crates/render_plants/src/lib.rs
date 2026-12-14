@@ -27,7 +27,7 @@ pub fn pieces_in_season(map: &Map, ground: Option<&Grid>, season: Season) -> Res
     let plant = |form: &str| barriers.get("form").and_then(|f| f.get(form)).and_then(|f| f.get("plant")).and_then(|p| p.as_bool()).unwrap_or(false);
     let mut b = Builder::new(ground.cloned());
     tree::draw(&mut b, map, season)?;
-    shrub::draw(&mut b, map, &plant)?;
+    shrub::draw(&mut b, map, &plant, season)?;
     Ok(b.finish())
 }
 

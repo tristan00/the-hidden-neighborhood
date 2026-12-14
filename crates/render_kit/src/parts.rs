@@ -275,7 +275,12 @@ impl Kit {
                     let c = w([o[0], o[1], o[2] + sz[2] / 2.0]);
                     b.plate(c, neg(xa), za, &polygon(sz[0], sz[2], 0, 0.0), sz[1], &paint);
                     let words = if part.text.is_empty() { t.text } else { part.text.as_str() };
-                    let ink = Paint::new(material, part.ink);
+                    // the thing's own lettering colour ("ink" = "r,g,b") over the part's
+                    let own = t.attrs.get("ink").and_then(|v| {
+                        let c: Vec<u8> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                        (c.len() == 3).then(|| [c[0], c[1], c[2]])
+                    });
+                    let ink = Paint::new(material, own.unwrap_or(part.ink));
                     let front = sz[1] / 2.0 + self.table.text_lift;
                     let at3 = |x: f64, y: f64| -> P3 { [c[0] - xa[0] * x + ya[0] * front, c[1] - xa[1] * x + ya[1] * front, c[2] + y] };
                     for q in self.font.layout(words, sz[0], sz[2]) {

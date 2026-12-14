@@ -4,7 +4,8 @@
 //! the top reads as foliage, not a slab. A hedge (a barrier whose form is a plant's) is a rounded
 //! body along its line as high and thick as the map says, lumped by puffs along it and reaching a
 //! little past its ends; where the map states no thickness it is drawn at the unstated thickness, a
-//! marker width.
+//! marker width. A beech or hornbeam hedge browns in winter, a hawthorn one goes bare (by the
+//! genus its source states); bed surfaces carry flower clumps.
 
 use anyhow::Result;
 use map::schema::Map;
@@ -31,6 +32,28 @@ pub struct Def {
     hedge_pitch: f64,
     reach: f64,
     unstated_thickness: f64,
+    /// hedge genera that keep their dead leaves through winter (marcescent), drawn turning to
+    /// `marcescent_colour` as the season's leaf share falls; deciduous hedge genera turning to
+    /// `bare_colour` (twigs); any other genus, or none stated, keeps the shrub colour
+    marcescent: Vec<String>,
+    marcescent_colour: Rgb,
+    deciduous: Vec<String>,
+    bare_colour: Rgb,
+    /// flower clumps on the bed surfaces the map holds: kinds, clumps `flower_pitch` apart,
+    /// `flower_height` tall and `flower_width` across, in `bloom_colour` while the season is in
+    /// full leaf, their leaves' `flower_leaf` colour as it falls
+    flower_beds: Vec<String>,
+    flower_pitch: f64,
+    flower_height: f64,
+    flower_width: f64,
+    bloom_colour: Rgb,
+    flower_leaf: Rgb,
+}
+
+fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
+    let t = t.clamp(0.0, 1.0);
+    let c = |x: u8, y: u8| (x as f64 + (y as f64 - x as f64) * t).round() as u8;
+    [c(a[0], b[0]), c(a[1], b[1]), c(a[2], b[2])]
 }
 
 /// the colours plants share with the plan (defs/render/palette.toml)
@@ -55,7 +78,7 @@ fn puff(b: &mut Builder, p: Pt, r: f64, z0: f64, z1: f64, sides: usize, paint: &
     b.revolve(p, r, z0, z1, &outline, sides, paint);
 }
 
-pub fn draw(b: &mut Builder, map: &Map, plant: &dyn Fn(&str) -> bool) -> Result<()> {
+pub fn draw(b: &mut Builder, map: &Map, plant: &dyn Fn(&str) -> bool, season: crate::Season) -> Result<()> {
     let d: Def = map::defs::load("render/shrubs")?;
     let pal: Palette = map::defs::load("render/palette")?;
     let paint = Paint::new("foliage", pal.shrub);
@@ -92,9 +115,53 @@ pub fn draw(b: &mut Builder, map: &Map, plant: &dyn Fn(&str) -> bool) -> Result<
         }
     }
     for br in map.barriers.iter().filter(|br| plant(&br.form)) {
-        hedge(b, &br.line, br.height, br.thickness.filter(|t| *t > 0.0).unwrap_or(d.unstated_thickness), &d, &paint);
+        // the hedge's genus as its source states it (genus, else a species' first word)
+        let genus = br.attrs.get("genus").cloned().or_else(|| br.attrs.get("species").and_then(|x| x.split_whitespace().next()).map(String::from)).unwrap_or_default();
+        let winter = if d.marcescent.contains(&genus) {
+            Some(d.marcescent_colour)
+        } else if d.deciduous.contains(&genus) {
+            Some(d.bare_colour)
+        } else {
+            None
+        };
+        let colour = winter.map_or(pal.shrub, |w| mix(pal.shrub, w, 1.0 - season.leaf));
+        hedge(b, &br.line, br.height, br.thickness.filter(|t| *t > 0.0).unwrap_or(d.unstated_thickness), &d, &Paint::new("foliage", colour));
     }
+    flowers(b, map, &d, season);
     Ok(())
+}
+
+/// flower clumps on the map's bed surfaces (VEG68): two crossed cards a clump, on a packed grid,
+/// blooming while the season is in full leaf and their leaves only as it falls; no species is
+/// guessed, so every clump is the one bloom colour
+fn flowers(b: &mut Builder, map: &Map, d: &Def, season: crate::Season) {
+    let colour = mix(d.flower_leaf, d.bloom_colour, season.leaf);
+    let paint = Paint::new("foliage", colour);
+    for s in map.surfaces.iter().filter(|s| d.flower_beds.contains(&s.kind)) {
+        for poly in polygons(&s.rings) {
+            let rings: Vec<Vec<Pt>> = poly.iter().map(|r| r.to_vec()).collect();
+            let bb = bbox(&rings);
+            let mut k = 0usize;
+            let mut y = bb[1] + d.flower_pitch / 2.0;
+            while y < bb[3] {
+                let mut x = bb[0] + d.flower_pitch / 2.0;
+                while x < bb[2] {
+                    let p = [x + (frac(k as f64 * d.r2[0]) - 0.5) * d.flower_pitch / 2.0, y + (frac(k as f64 * d.r2[1]) - 0.5) * d.flower_pitch / 2.0];
+                    if inside(&rings, p) {
+                        let (w, h) = (d.flower_width / 2.0, d.flower_height);
+                        for u in [[1.0, 0.0], [0.0, 1.0]] {
+                            let (a, e) = ([p[0] - u[0] * w, p[1] - u[1] * w], [p[0] + u[0] * w, p[1] + u[1] * w]);
+                            b.quad([a[0], a[1], 0.0], [e[0], e[1], 0.0], [e[0], e[1], h], [a[0], a[1], h], &paint);
+                            b.quad([e[0], e[1], 0.0], [a[0], a[1], 0.0], [a[0], a[1], h], [e[0], e[1], h], &paint);
+                        }
+                    }
+                    k += 1;
+                    x += d.flower_pitch;
+                }
+                y += d.flower_pitch;
+            }
+        }
+    }
 }
 
 /// a hedge along its line: a body with rounded top corners, and puffs along it

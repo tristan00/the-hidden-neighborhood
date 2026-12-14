@@ -363,6 +363,15 @@ frame = "aluminium"
 fascia = 0.6
 fascia_gap = 0.1
 fascia_depth = 0.1
+# the fascia's colour (VIS-075): a stated brand colour 20% of the way to its grey (a painted board
+# weathers duller than the logo: game design); with no colour stated, one of the traditional
+# shopfront paint colours (BS 381C / RAL heritage colours conservation guidance recommends for
+# shopfronts: Historic England, "Shopfronts", 2023): RAL 6005 moss green, RAL 3005 wine red, RAL
+# 5013 cobalt blue, RAL 9005 jet black, RAL 9001 cream, RAL 7016 anthracite grey; picked by the
+# business's name (stable per business), marked filled. Lettering is black or white by the higher
+# WCAG 2 contrast ratio
+sign_mute = 0.2
+sign_palette = [[15, 67, 54], [94, 33, 41], [30, 33, 61], [14, 14, 16], [233, 224, 210], [56, 62, 66]]
 
 # steps where a door's floor stands above the ground outside it: risers of at most 7 in (0.178 m)
 # on treads of 11 in (0.279 m) (IBC 2021 1011.5.2), a landing as deep as the door is wide, at

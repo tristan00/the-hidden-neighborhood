@@ -41,6 +41,36 @@ pub fn parse(s: &str) -> Option<[u8; 3]> {
     defs::once(&D, "colours").names.get(&name).and_then(|h| hex(h))
 }
 
+/// WCAG 2 relative luminance of an sRGB colour (WCAG 2.1, "relative luminance"): each channel
+/// linearised, weighted 0.2126, 0.7152, 0.0722
+pub fn luminance(c: [u8; 3]) -> f64 {
+    let lin = |v: u8| {
+        let x = v as f64 / 255.0;
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+}
+
+/// WCAG 2 contrast ratio of two colours, (L1 + 0.05) / (L2 + 0.05) with L1 the lighter
+pub fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
+    let (x, y) = (luminance(a), luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// FNV-1a 64-bit offset basis and prime (Fowler, Noll, Vo; IETF draft-eastlake-fnv)
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+/// a stable pick among n by a key (the same key always picks the same one)
+pub fn pick(key: &str, n: usize) -> usize {
+    let h = key.bytes().fold(FNV_OFFSET, |h, b| (h ^ b as u64).wrapping_mul(FNV_PRIME));
+    (h % n.max(1) as u64) as usize
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

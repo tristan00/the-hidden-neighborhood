@@ -19,3 +19,23 @@ round = 0.25
 hedge_pitch = 0.7
 reach = 0.2
 unstated_thickness = 0.3
+
+# hedges in winter (VEG78), by the genus the source states: beech, hornbeam and young oak hedges
+# keep their dead leaves through winter when clipped (marcescence: RHS, "Beech and hornbeam
+# hedges"), drawn turning to a dry-leaf brown; hawthorn, blackthorn, field maple, dogwood,
+# guelder rose and rose hedges drop theirs, drawn turning to their twigs' grey-brown
+marcescent = ["Fagus", "Carpinus", "Quercus"]
+marcescent_colour = [140, 95, 50]
+deciduous = ["Crataegus", "Prunus", "Acer", "Cornus", "Viburnum", "Rosa"]
+bare_colour = [105, 90, 75]
+
+# flower clumps (VEG68) on the bed surfaces the map holds: a clump every 0.4 m (bedding plants are
+# set 20-45 cm apart: RHS bedding guidance), 0.35 m tall and 0.3 m across (a bedding plant's
+# height and spread); in bloom while the season is in leaf. No species is known, so one bloom
+# colour (a mid magenta, the commonest bedding colour class) stands for all, honest as unstated
+flower_beds = ["flowerbed"]
+flower_pitch = 0.4
+flower_height = 0.35
+flower_width = 0.3
+bloom_colour = [190, 70, 130]
+flower_leaf = [80, 120, 50]
