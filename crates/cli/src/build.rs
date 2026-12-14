@@ -44,6 +44,8 @@ pub fn build(args: &[String], root: &Path) -> Result<()> {
     let made = map.and_then(|mut m| fill::run(&mut m, &mut ledger).map(|_| m)).and_then(|m| game::build(&m, &mut ledger).map(|g| (m, g)));
     std::fs::write(out.join("ledger.json"), serde_json::to_vec_pretty(&ledger)?)?;
     let (map, layer) = made?;
+    let faults = map::integrity::check(&map);
+    anyhow::ensure!(faults.is_empty(), "the map fails its integrity check and is not written:\n{}", faults.join("\n"));
     std::fs::write(out.join("map.json"), serde_json::to_vec(&map)?)?;
     std::fs::write(out.join("game.json"), serde_json::to_vec(&layer)?)?;
     eprintln!(

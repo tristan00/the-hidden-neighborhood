@@ -40,6 +40,9 @@ const ALLOW: &[Allow] = &[
     ("map/src/colour.rs", "17", "const SHORT_HEX", "CSS Color 4, 5.2: a 3-digit hex colour doubles each digit (x 0x11)"),
     // the proleptic Gregorian calendar (ISO 8601-1) and Hinnant's civil_from_days (map/src/calendar.rs)
     ("map/src/calendar.rs", "*", "(y % 4 == 0 && y % 100 != 0) || y % 400 == 0", "the Gregorian leap-year rule"),
+    ("map/src/calendar.rs", "7", "pub const WEEK_DAYS", "days in an ISO week (ISO 8601-1)"),
+    ("map/src/calendar.rs", "4", "const EPOCH_WEEKDAY", "1970-01-01 was a Thursday, ISO weekday 4"),
+    ("map/src/calendar.rs", "1970", "const EPOCH_YEAR", "the Unix epoch year, origin of the day count"),
     ("map/src/calendar.rs", "*", "const COMMON_MONTH_DAYS", "days in the months of a common Gregorian year"),
     ("map/src/calendar.rs", "719468", "let z = days + 719_468;", "Hinnant civil_from_days: days from 0000-03-01 to 1970-01-01"),
     ("map/src/calendar.rs", "146097", "let era = z.div_euclid(146_097);", "Hinnant civil_from_days: days in a 400-year era"),

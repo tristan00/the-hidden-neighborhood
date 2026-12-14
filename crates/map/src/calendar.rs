@@ -33,3 +33,43 @@ pub fn civil_year(days: i64) -> i64 {
     let mp = (5 * doy + 2) / 153;
     yoe + era * 400 + if mp < 10 { 0 } else { 1 }
 }
+
+/// days in an ISO week (ISO 8601-1:2019, 3.2.1)
+pub const WEEK_DAYS: i64 = 7;
+/// the ISO weekday of 1970-01-01: a Thursday (Monday is 1)
+const EPOCH_WEEKDAY: i64 = 4;
+/// the year the day count starts in (1970-01-01 is day 0)
+const EPOCH_YEAR: i64 = 1970;
+
+/// the ISO weekday (1 Monday .. 7 Sunday) of a day counted from 1970-01-01
+pub fn weekday(days: i64) -> u32 {
+    ((days + EPOCH_WEEKDAY - 1).rem_euclid(WEEK_DAYS) + 1) as u32
+}
+
+/// the day of the year (1-based) of a day counted from 1970-01-01
+pub fn day_of_year(days: i64) -> u32 {
+    let y = civil_year(days);
+    let mut start: i64 = 0;
+    if y >= EPOCH_YEAR {
+        for k in EPOCH_YEAR..y {
+            start += year_days(k) as i64;
+        }
+    } else {
+        for k in y..EPOCH_YEAR {
+            start -= year_days(k) as i64;
+        }
+    }
+    (days - start + 1) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn weekdays_and_days_of_year() {
+        assert_eq!(weekday(0), 4); // 1970-01-01, a Thursday
+        assert_eq!(weekday(20_820), 7); // 2027-01-03, a Sunday
+        assert_eq!(day_of_year(0), 1);
+        assert_eq!(day_of_year(365 + 365 + 59), 60); // 1972-02-29
+    }
+}
