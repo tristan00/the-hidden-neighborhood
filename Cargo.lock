@@ -5474,13 +5474,56 @@ dependencies = [
  "anyhow",
  "flate2",
  "geo",
+ "map",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sources_core",
+ "sources_points",
+ "sources_raster",
+ "ureq",
+]
+
+[[package]]
+name = "sources_core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "geo",
+ "map",
+ "rayon",
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
+name = "sources_points"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "geo",
+ "map",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sources_core",
+]
+
+[[package]]
+name = "sources_raster"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "geo",
  "image",
  "map",
  "rayon",
  "serde",
  "serde_json",
+ "sources_core",
  "tiff",
- "ureq",
 ]
 
 [[package]]

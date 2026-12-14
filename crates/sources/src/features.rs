@@ -2,10 +2,10 @@
 //! OGC API Features (paged by the `next` link). Records become claims through the manifest's rules,
 //! like OSM's. National registers (cadastres, building registers) publish this way.
 
-use super::Got;
+use sources_core::Got;
 use map::claims::{Claim, Geom};
-use crate::manifest::Manifest;
-use crate::net;
+use sources_core::manifest::Manifest;
+use sources_core::net;
 use map::proj::Proj;
 use anyhow::{bail, Context, Result};
 use geo::{Coord, LineString, MultiPolygon, Polygon};

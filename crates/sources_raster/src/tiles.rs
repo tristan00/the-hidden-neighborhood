@@ -6,11 +6,11 @@
 //! variation. The newest flight with real detail at the target resolution is used. Hosts named in
 //! the manifest (commercial imagery resold through proxies, reference basemaps) are never used.
 
-use super::arcgis::{search_items, Search};
-use super::Got;
+use sources_core::catalogue::{search_items, Search};
+use sources_core::Got;
 use map::gx::P;
-use crate::manifest::Manifest;
-use crate::net;
+use sources_core::manifest::Manifest;
+use sources_core::net;
 use map::proj::{merc, tile_bbox, tile_of, tiles_covering, Proj};
 use map::raster::{Band, Raster};
 use anyhow::{bail, Context, Result};

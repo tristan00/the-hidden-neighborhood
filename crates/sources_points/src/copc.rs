@@ -3,9 +3,9 @@
 //! by range requests, and rasterized by the same runner script as the point tiles (`ept`).
 
 use super::ept::{box_in, rasterize, Grid};
-use super::Got;
-use crate::manifest::Manifest;
-use crate::net;
+use sources_core::Got;
+use sources_core::manifest::Manifest;
+use sources_core::net;
 use map::proj::Proj;
 use anyhow::{Context, Result};
 use serde::Deserialize;

@@ -6,11 +6,12 @@ edition.workspace = true
 [dependencies]
 map.workspace = true
 anyhow.workspace = true
-flate2.workspace = true
 geo.workspace = true
-image.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tiff.workspace = true
+sources_core.workspace = true
+sources_raster.workspace = true
+sources_points.workspace = true
+flate2.workspace = true
 ureq.workspace = true

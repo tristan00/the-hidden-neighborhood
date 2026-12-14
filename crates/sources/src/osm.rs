@@ -2,11 +2,11 @@
 //! a different one) and then of the OSM API, which serves the same data. The manifest's rules turn
 //! tags into claims, so nothing downstream reads OSM keys.
 
-use super::Got;
+use sources_core::Got;
 use map::claims::{Claim, Geom};
 use map::gx::{self, P};
-use crate::manifest::Manifest;
-use crate::net;
+use sources_core::manifest::Manifest;
+use sources_core::net;
 use map::proj::{tile_bbox, tiles_covering, Proj};
 use anyhow::{bail, Context, Result};
 use geo::{Area, Contains, LineString, MultiPolygon, Polygon};

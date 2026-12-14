@@ -6,9 +6,9 @@
 //! height above ground, and the share of returns above ground that come from pulses with several
 //! returns, which vegetation gives and roofs do not).
 
-use super::Got;
-use crate::manifest::Manifest;
-use crate::net;
+use sources_core::Got;
+use sources_core::manifest::Manifest;
+use sources_core::net;
 use map::proj::{merc, Proj};
 use map::raster::{Band, Raster};
 use anyhow::{bail, Context, Result};
@@ -167,7 +167,7 @@ fn native_box(p: &Params, ept: &Value, dcache: &std::path::Path, ll: (f64, f64, 
     let wkt = ept["srs"]["wkt"].as_str().filter(|w| !w.is_empty()).context("dataset is not in Web Mercator and gives no WKT")?;
     let arg = serde_json::json!({"wkt": wkt, "lonlat": [ll.1, ll.0, ll.3, ll.2]}).to_string();
     let (j, _) = net::cached_json(&dcache.join(format!("box_{}.json", net::hash8(&arg))), || {
-        super::model::ensure(&p.python, &p.packages)?;
+        sources_core::python::ensure(&p.python, &p.packages)?;
         let script = map::defs::root().join(&p.script);
         let o = Command::new(&p.python).arg(&script).arg("--box").arg(&arg).output().with_context(|| format!("running {}", script.display()))?;
         if !o.status.success() {
@@ -302,7 +302,7 @@ pub(super) fn rasterize(m: &Manifest, g: &Grid, proj: &Proj, (s, w, n, e): (f64,
     std::fs::create_dir_all(dcache)?;
     let out_path = dcache.join(format!("raster_{h}.bin"));
     let (bytes, hit) = net::cached_bytes(&out_path, || {
-        super::model::ensure(g.python, g.packages)?;
+        sources_core::python::ensure(g.python, g.packages)?;
         let list = dcache.join(format!("list_{h}.txt"));
         std::fs::write(&list, lines.join("\n"))?;
         let tmp = dcache.join(format!("raster_{h}.part"));
@@ -334,7 +334,7 @@ pub(super) fn box_in(g: &Grid, crs: &str, ll: (f64, f64, f64, f64), cache: &std:
     }
     let arg = arg.to_string();
     let (j, _) = net::cached_json(&cache.join(format!("box_{}.json", net::hash8(&arg))), || {
-        super::model::ensure(g.python, g.packages)?;
+        sources_core::python::ensure(g.python, g.packages)?;
         let script = map::defs::root().join(g.script);
         let o = Command::new(g.python).arg(&script).arg("--box").arg(&arg).output().with_context(|| format!("running {}", script.display()))?;
         if !o.status.success() {

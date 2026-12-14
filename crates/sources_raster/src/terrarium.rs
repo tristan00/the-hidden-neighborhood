@@ -3,9 +3,9 @@
 //! coefficients from the manifest. A tile that cannot be had fails the source: the encoding covers
 //! the whole globe, so no tile is never "not covered here".
 
-use super::Got;
-use crate::manifest::Manifest;
-use crate::net;
+use sources_core::Got;
+use sources_core::manifest::Manifest;
+use sources_core::net;
 use map::proj::Proj;
 use map::raster::{Band, Raster};
 use anyhow::{anyhow, bail, Context, Result};

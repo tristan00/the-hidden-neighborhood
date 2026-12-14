@@ -6,15 +6,14 @@
 //! repeated element `path[2]`...; its geometry (the first, or the one the manifest names) becomes
 //! the claim's. Records become claims through the manifest's rules, as in the features adapter.
 
-pub mod reproject;
 pub mod xml;
 
-use reproject::{epsg_of, Runner};
+use sources_core::reproject::{self, epsg_of, Runner};
 use xml::{Node, XSI};
-use super::Got;
+use sources_core::Got;
 use map::claims::{Claim, Geom};
-use crate::manifest::Manifest;
-use crate::net;
+use sources_core::manifest::Manifest;
+use sources_core::net;
 use map::proj::Proj;
 use anyhow::{anyhow, bail, Context, Result};
 use geo::{Coord, LineString, MultiPolygon, Polygon};

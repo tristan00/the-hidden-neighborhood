@@ -2,33 +2,22 @@
 //! the build and is named; what was fetched stays cached, so a rerun asks only for what is missing.
 
 pub mod arcgis;
-pub mod countries;
-pub mod manifest;
-pub mod net;
-pub mod copc;
-pub mod ept;
 pub mod features;
 pub mod gbif;
-mod wms;
-mod xyz;
-pub mod geocode;
 pub mod geojsonl;
 pub mod gml;
-pub mod image;
-pub mod las_tiles;
-pub mod model;
 pub mod mvt;
 pub mod osm;
 pub mod pmtiles;
 pub mod protobuf;
-pub mod stac;
-pub mod strip_tiff;
-mod terrarium;
-pub mod tiles;
+
+pub use sources_core::{countries, geocode, manifest, net, Got};
+pub use sources_points::{copc, ept, las_tiles};
+pub use sources_raster::{image, model, stac, strip_tiff, terrarium, tiles, wms, xyz};
 
 use map::claims::Claim;
 use map::ledger::{Ledger, Status};
-use crate::manifest::{load_all, Manifest};
+use sources_core::manifest::{load_all, Manifest};
 use map::proj::Proj;
 use map::raster::Raster;
 use anyhow::{bail, Context, Result};
@@ -44,14 +33,6 @@ pub struct Fetched {
     pub attribution: Vec<String>,
 }
 
-/// what a source delivered: claims or a raster, whether it all came from the cache, and a note for
-/// the ledger (e.g. discovery candidates that could not be reached)
-pub enum Got {
-    Claims(Vec<Claim>, bool, String),
-    Raster(Raster, bool, String),
-    /// the source has nothing for this place, and says so (not a failure)
-    Nothing(String),
-}
 
 /// fetch one manifest for a place; `half` is the half-size of the fetch square in metres
 fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]) -> Result<Got> {
@@ -99,7 +80,7 @@ pub fn probe(dir: &Path, id: &str, proj: &Proj, half: f64) -> Result<String> {
     let ms = load_all(dir)?;
     let m = ms.iter().find(|m| m.id == id).with_context(|| format!("no source {id} in {}", dir.display()))?;
     let (s, w, n, e) = proj.bbox(m.radius_m.unwrap_or(half));
-    let country = if m.countries.is_empty() { None } else { crate::countries::at((s + n) / 2.0, (w + e) / 2.0)? };
+    let country = if m.countries.is_empty() { None } else { sources_core::countries::at((s + n) / 2.0, (w + e) / 2.0)? };
     if !m.covers(s, w, n, e, country.as_deref()) {
         return Ok(format!("{id}: out of coverage here"));
     }
@@ -145,7 +126,7 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     let ms: Vec<Manifest> = load_all(dir)?.into_iter().filter(|m| m.role != "verification").collect();
     let (s, w, n, e) = proj.bbox(half);
     // the place's country, looked up only when some manifest names countries
-    let country = if ms.iter().any(|m| !m.countries.is_empty()) { crate::countries::at((s + n) / 2.0, (w + e) / 2.0)? } else { None };
+    let country = if ms.iter().any(|m| !m.countries.is_empty()) { sources_core::countries::at((s + n) / 2.0, (w + e) / 2.0)? } else { None };
     if let Some(c) = &country {
         ledger.param("place.country", serde_json::json!(c), true, 1);
     }

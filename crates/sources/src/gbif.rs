@@ -3,10 +3,10 @@
 //! genus mix, for trees whose name no source gives. Genus names become GBIF keys through the
 //! species-match API (each cached once, independent of place).
 
-use super::Got;
+use sources_core::Got;
 use map::claims::{Claim, Geom};
-use crate::manifest::Manifest;
-use crate::net;
+use sources_core::manifest::Manifest;
+use sources_core::net;
 use map::proj::Proj;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;

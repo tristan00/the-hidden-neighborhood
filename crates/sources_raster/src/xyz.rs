@@ -1,9 +1,9 @@
 //! Orthophotos published as Web Mercator tiles under a fixed template (WMTS in the "PM"/GoogleMaps
 //! matrix set, or XYZ): national mapping agencies serve their aerial imagery this way.
 
-use super::Got;
-use crate::manifest::Manifest;
-use crate::net;
+use sources_core::Got;
+use sources_core::manifest::Manifest;
+use sources_core::net;
 use map::proj::Proj;
 use anyhow::{Context, Result};
 use serde::Deserialize;

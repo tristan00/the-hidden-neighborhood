@@ -5,13 +5,13 @@
 //! Several files over the place make one mosaic, newest first; older ones fill only what newer ones
 //! leave empty.
 
-use super::gml::reproject::{self, Runner};
-use super::las_tiles::fill;
-use super::Got;
+use sources_core::reproject::{self, Runner};
+use sources_core::template::fill;
+use sources_core::Got;
 use map::claims::matches;
 use map::gx::P;
-use crate::manifest::Manifest;
-use crate::net;
+use sources_core::manifest::Manifest;
+use sources_core::net;
 use map::proj::{merc, Proj};
 use map::raster::{Band, Raster};
 use anyhow::{bail, Context, Result};
@@ -278,7 +278,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         if net::offline() {
             bail!("{}: raster not cached and offline", m.id);
         }
-        super::model::ensure(&p.python, &p.packages)?;
+        sources_core::python::ensure(&p.python, &p.packages)?;
         std::fs::create_dir_all(&cache)?;
         let job_path = cache.join(format!("{h}.job.json"));
         let tmp = cache.join(format!("{h}.out"));
