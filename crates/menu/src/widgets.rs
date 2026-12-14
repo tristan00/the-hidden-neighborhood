@@ -1,0 +1,233 @@
+//! The menu's widgets (VIS-160): buttons, choices (left and right cycle their options) and text
+//! fields, each with a procedural icon; Tab and Shift+Tab (or the up and down arrows) move the
+//! focus through them in order, Enter presses the focused one, a click focuses and presses. A press
+//! is read by the screen as the widget's id (`Focus::pressed`).
+
+use crate::def::MenuDef;
+use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::ButtonState;
+use bevy::prelude::*;
+use bevy::ui::UiGlobalTransform;
+use bevy::window::PrimaryWindow;
+
+#[derive(Component, Clone)]
+pub struct Widget {
+    pub id: String,
+    pub order: usize,
+}
+
+#[derive(Component)]
+pub struct Choice {
+    pub options: Vec<String>,
+    pub at: usize,
+}
+
+#[derive(Component)]
+pub struct Field {
+    pub text: String,
+}
+
+/// the label text of a widget (a child)
+#[derive(Component)]
+pub struct Label;
+
+#[derive(Resource, Default)]
+pub struct Focus {
+    pub at: usize,
+    /// ids pressed this frame
+    pub pressed: Vec<String>,
+    /// choices changed this frame: id and the option now chosen
+    pub chosen: Vec<(String, usize)>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Icon {
+    Play,
+    Pin,
+    Build,
+    Back,
+    Load,
+    Search,
+    Quit,
+    Pick,
+}
+
+fn rgb(c: [u8; 3]) -> Color {
+    Color::srgb_u8(c[0], c[1], c[2])
+}
+
+pub fn text(d: &MenuDef, s: &str) -> impl Bundle {
+    (Text::new(s), TextFont { font_size: FontSize::Px(d.font_size as f32), ..default() }, TextColor(rgb(d.text)))
+}
+
+impl Icon {
+    pub fn name(self) -> &'static str {
+        match self {
+            Icon::Play => "play",
+            Icon::Pin => "pin",
+            Icon::Build => "build",
+            Icon::Back => "back",
+            Icon::Load => "load",
+            Icon::Search => "search",
+            Icon::Quit => "quit",
+            Icon::Pick => "pick",
+        }
+    }
+}
+
+/// whether a point is inside a polygon (even-odd)
+fn inside(poly: &[[f32; 2]], p: [f32; 2]) -> bool {
+    let mut on = false;
+    for (k, a) in poly.iter().enumerate() {
+        let b = poly[(k + 1) % poly.len()];
+        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+            on = !on;
+        }
+    }
+    on
+}
+
+/// an icon drawn into an image: its polygons (defs/menu.toml [icons], in -1..1 with y up), the
+/// ink set where any covers a texel's centre
+pub fn icon_image(polys: &[Vec<[f32; 2]>], px: u32, ink: [u8; 3]) -> Image {
+    let n = px as f32;
+    let mut data = vec![0u8; (px * px * 4) as usize];
+    for j in 0..px {
+        for i in 0..px {
+            let p = [((i as f32 + 0.5) / n) * 2.0 - 1.0, 1.0 - ((j as f32 + 0.5) / n) * 2.0];
+            if polys.iter().any(|q| inside(q, p)) {
+                let k = ((j * px + i) * 4) as usize;
+                data[k..k + 4].copy_from_slice(&[ink[0], ink[1], ink[2], u8::MAX]);
+            }
+        }
+    }
+    Image::new(
+        bevy::render::render_resource::Extent3d { width: px, height: px, depth_or_array_layers: 1 },
+        bevy::render::render_resource::TextureDimension::D2,
+        data,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        bevy::asset::RenderAssetUsages::default(),
+    )
+}
+
+fn icon(d: &MenuDef, images: &mut Assets<Image>, i: Icon) -> Handle<Image> {
+    images.add(icon_image(d.icons.get(i.name()).map_or(&[][..], |v| v.as_slice()), d.icon_px as u32, d.icon_ink))
+}
+
+fn face(d: &MenuDef) -> Node {
+    let g = Val::Px(d.gap as f32);
+    Node { padding: UiRect::all(g), column_gap: g, align_items: AlignItems::Center, border: UiRect::all(Val::Px(d.border_px as f32)), ..default() }
+}
+
+/// a button with an icon and a label
+pub fn button(c: &mut ChildSpawnerCommands, d: &MenuDef, images: &mut Assets<Image>, id: &str, label: &str, i: Icon, order: usize) {
+    let img = icon(d, images, i);
+    c.spawn((face(d), BackgroundColor(rgb(d.button)), BorderColor::all(rgb(d.button)), Widget { id: id.into(), order })).with_children(|b| {
+        b.spawn((ImageNode::new(img), Node { width: Val::Px(d.icon_px as f32), height: Val::Px(d.icon_px as f32), ..default() }));
+        b.spawn((text(d, label), Label));
+    });
+}
+
+/// a choice among options, shown as "name: < option >"
+pub fn choice(c: &mut ChildSpawnerCommands, d: &MenuDef, images: &mut Assets<Image>, id: &str, name: &str, options: Vec<String>, at: usize, order: usize) {
+    let img = icon(d, images, Icon::Pick);
+    let shown = format!("{name}: < {} >", options.get(at).cloned().unwrap_or_default());
+    c.spawn((face(d), BackgroundColor(rgb(d.button)), BorderColor::all(rgb(d.button)), Widget { id: id.into(), order }, Choice { options, at })).with_children(|b| {
+        b.spawn((ImageNode::new(img), Node { width: Val::Px(d.icon_px as f32), height: Val::Px(d.icon_px as f32), ..default() }));
+        b.spawn((text(d, &shown), Label, Name::new(name.to_string())));
+    });
+}
+
+/// a text field
+pub fn field(c: &mut ChildSpawnerCommands, d: &MenuDef, images: &mut Assets<Image>, id: &str, start: &str, order: usize) {
+    let img = icon(d, images, Icon::Search);
+    c.spawn((face(d), BackgroundColor(rgb(d.button)), BorderColor::all(rgb(d.button)), Widget { id: id.into(), order }, Field { text: start.into() })).with_children(|b| {
+        b.spawn((ImageNode::new(img), Node { width: Val::Px(d.icon_px as f32), height: Val::Px(d.icon_px as f32), ..default() }));
+        b.spawn((text(d, start), Label));
+    });
+}
+
+/// keys and clicks move the focus, press buttons, cycle choices and type into fields
+#[allow(clippy::too_many_arguments)]
+pub fn input(
+    d: Res<MenuDef>,
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    mut typed: MessageReader<KeyboardInput>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut focus: ResMut<Focus>,
+    mut widgets: Query<(&Widget, &ComputedNode, &UiGlobalTransform, &mut BorderColor, &mut BackgroundColor, Option<&mut Choice>, Option<&mut Field>, &Children)>,
+    mut labels: Query<(&mut Text, Option<&Name>), With<Label>>,
+) {
+    focus.pressed.clear();
+    focus.chosen.clear();
+    let mut order: Vec<usize> = widgets.iter().map(|w| w.0.order).collect();
+    order.sort();
+    if order.is_empty() {
+        return;
+    }
+    let n = order.len();
+    let mut at = order.iter().position(|o| *o == focus.at).unwrap_or(0);
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    if keys.just_pressed(KeyCode::ArrowDown) || (keys.just_pressed(KeyCode::Tab) && !shift) {
+        at = (at + 1) % n;
+    }
+    if keys.just_pressed(KeyCode::ArrowUp) || (keys.just_pressed(KeyCode::Tab) && shift) {
+        at = (at + n - 1) % n;
+    }
+    let mut press = keys.just_pressed(KeyCode::Enter);
+    let step: i64 = if keys.just_pressed(KeyCode::ArrowRight) { 1 } else if keys.just_pressed(KeyCode::ArrowLeft) { -1 } else { 0 };
+    // a click focuses and presses the widget under the cursor
+    if buttons.just_pressed(MouseButton::Left) {
+        let cursor = windows.single().ok().and_then(|w| w.physical_cursor_position());
+        if let Some(p) = cursor {
+            if let Some(w) = widgets.iter().find(|w| w.1.contains_point(*w.2, p)) {
+                at = order.iter().position(|o| *o == w.0.order).unwrap_or(at);
+                press = true;
+            }
+        }
+    }
+    focus.at = order[at];
+    let text_in: String = typed.read().filter(|k| k.state == ButtonState::Pressed).filter_map(|k| if let Key::Character(c) = &k.logical_key { Some(c.to_string()) } else { None }).collect();
+    let back = keys.just_pressed(KeyCode::Backspace);
+    for (w, _, _, mut border, mut bg, choice, field, children) in &mut widgets {
+        let focused = w.order == focus.at;
+        let c = rgb(if focused { d.button_focus } else { d.button });
+        *border = BorderColor::all(c);
+        bg.0 = c;
+        if !focused {
+            continue;
+        }
+        let mut shown = None;
+        if let Some(mut ch) = choice {
+            let k = ch.options.len().max(1) as i64;
+            let moved = if press { 1 } else { step };
+            if moved != 0 {
+                ch.at = (ch.at as i64 + moved).rem_euclid(k) as usize;
+                focus.chosen.push((w.id.clone(), ch.at));
+            }
+            shown = Some(ch.options.get(ch.at).cloned().unwrap_or_default());
+        } else if let Some(mut f) = field {
+            f.text.push_str(&text_in);
+            if back {
+                f.text.pop();
+            }
+            if press {
+                focus.pressed.push(w.id.clone());
+            }
+            shown = Some(f.text.clone());
+        } else if press {
+            focus.pressed.push(w.id.clone());
+        }
+        if let Some(s) = shown {
+            for c in children.iter() {
+                if let Ok((mut t, name)) = labels.get_mut(c) {
+                    t.0 = match name {
+                        Some(nm) => format!("{}: < {s} >", nm.as_str()),
+                        None => s.clone(),
+                    };
+                }
+            }
+        }
+    }
+}

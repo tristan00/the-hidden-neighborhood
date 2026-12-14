@@ -4038,6 +4038,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "menu"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bevy",
+ "image",
+ "map",
+ "serde",
+ "serde_json",
+ "sim",
+ "sources_core",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"

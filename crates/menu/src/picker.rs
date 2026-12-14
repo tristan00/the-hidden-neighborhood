@@ -1,0 +1,243 @@
+//! The location picker (VIS-177, GAM316, SRC189): OpenStreetMap tiles under a square box of the
+//! build's size and a pin at its centre. Drag the box to move it, drag elsewhere to pan, the wheel
+//! zooms, Shift and the arrow keys move the box; an address searched by the geocoder (sources_core)
+//! puts the box there, saying when the house number was not found; preset places (defs/places.toml)
+//! too; build starts the build of the square (launch.rs).
+
+use crate::def::MenuDef;
+use crate::tiles::{self, Fetcher, Key};
+use crate::widgets::{button, choice, field, text, Icon};
+use crate::{Menu, Root};
+use bevy::input::mouse::AccumulatedMouseScroll;
+use bevy::prelude::*;
+use bevy::ui::UiGlobalTransform;
+use bevy::window::PrimaryWindow;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+/// what the picker shows: the view's centre and the box's (Web Mercator m), the zoom, the size
+pub struct Pick {
+    pub centre: [f64; 2],
+    pub pin: [f64; 2],
+    pub z: u32,
+    pub half: usize,
+    pub presets: Vec<(String, f64, f64)>,
+    pub preset: usize,
+    pub found: Arc<Mutex<Option<Result<(f64, f64, String), String>>>>,
+    pub asked: String,
+    drag: Option<(bool, Vec2)>,
+}
+
+impl Pick {
+    pub fn new(d: &MenuDef) -> Pick {
+        let presets: Vec<(String, f64, f64)> = map::places::all().unwrap_or_default().into_iter().map(|p| (format!("{}, {}", p.name, p.city), p.lat, p.lon)).collect();
+        let (lat, lon) = presets.first().map_or((0.0, 0.0), |p| (p.1, p.2));
+        let (x, y) = map::proj::merc(lat, lon);
+        Pick { centre: [x, y], pin: [x, y], z: d.zoom, half: d.halves.len() / 2, presets, preset: 0, found: Arc::default(), asked: String::new(), drag: None }
+    }
+    pub fn latlon(&self) -> (f64, f64) {
+        map::proj::from_merc(self.pin[0], self.pin[1])
+    }
+    fn go(&mut self, lat: f64, lon: f64) {
+        let (x, y) = map::proj::merc(lat, lon);
+        self.centre = [x, y];
+        self.pin = [x, y];
+    }
+    /// Mercator metres per px at the zoom
+    fn m_per_px(&self, d: &MenuDef) -> f64 {
+        tiles::tile_m(self.z) / d.tile_px
+    }
+}
+
+#[derive(Component)]
+pub struct MapPanel;
+
+#[derive(Component)]
+pub struct BoxNode;
+
+#[derive(Component)]
+pub struct Tile(Key);
+
+#[derive(Component)]
+pub struct Said;
+
+#[derive(Resource)]
+pub struct TileImages {
+    pub fetcher: Fetcher,
+    pub images: BTreeMap<Key, Handle<Image>>,
+    pub shown: Vec<Key>,
+}
+
+pub fn spawn(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, menu: &Menu) {
+    let p = &menu.pick;
+    let m = Val::Px(d.margin as f32);
+    commands.spawn((crate::screens::whole(), Root)).with_children(|r| {
+        r.spawn(Node { flex_direction: FlexDirection::Row, column_gap: m, padding: UiRect::all(m), ..default() }).with_children(|row| {
+            row.spawn((Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(d.gap as f32), ..default() }, BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], d.panel[3])))).with_children(|c| {
+                let mut order = 0;
+                let mut next = || {
+                    order += 1;
+                    order
+                };
+                field(c, d, images, "address", &p.asked, next());
+                button(c, d, images, "search", "search the address", Icon::Search, next());
+                choice(c, d, images, "preset", "preset", p.presets.iter().map(|x| x.0.clone()).collect(), p.preset, next());
+                button(c, d, images, "go", "go to the preset", Icon::Pin, next());
+                choice(c, d, images, "size", "half side (m)", d.halves.iter().map(|h| format!("{h:.0}")).collect(), p.half, next());
+                button(c, d, images, "build", "build this square", Icon::Build, next());
+                button(c, d, images, "back", "back", Icon::Back, next());
+                c.spawn((text(d, &menu.status), Said));
+            });
+            let [w, h] = d.map_px;
+            row.spawn((Node { width: Val::Px(w as f32), height: Val::Px(h as f32), overflow: Overflow::clip(), ..default() }, BackgroundColor(Color::srgb_u8(d.button[0], d.button[1], d.button[2])), MapPanel)).with_children(|mp| {
+                let b = d.box_colour;
+                mp.spawn((Node { position_type: PositionType::Absolute, border: UiRect::all(Val::Px(d.border_px as f32)), ..default() }, BorderColor::all(Color::srgb_u8(b[0], b[1], b[2])), BoxNode));
+            });
+        });
+    });
+}
+
+/// the cursor over the map panel: its offset from the panel's centre (logical px)
+fn over_panel(win: &Window, node: &ComputedNode, at: &UiGlobalTransform) -> Option<Vec2> {
+    let p = win.physical_cursor_position()?;
+    if !node.contains_point(*at, p) {
+        return None;
+    }
+    at.try_inverse().map(|i| i.transform_point2(p) * node.inverse_scale_factor())
+}
+
+/// dragging, the wheel, Shift and the arrows; the tiles asked for and placed, the box placed
+#[allow(clippy::too_many_arguments)]
+pub fn update(
+    mut commands: Commands,
+    d: Res<MenuDef>,
+    mut menu: ResMut<Menu>,
+    mut tiles_res: ResMut<TileImages>,
+    mut images: ResMut<Assets<Image>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    scroll: Res<AccumulatedMouseScroll>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    panel: Query<(Entity, &ComputedNode, &UiGlobalTransform), With<MapPanel>>,
+    mut boxes: Query<&mut Node, (With<BoxNode>, Without<Tile>)>,
+    mut placed: Query<(Entity, &Tile, &mut Node), Without<BoxNode>>,
+    mut said: Query<&mut Text, With<Said>>,
+) {
+    let (Ok(win), Ok((panel_e, node, at))) = (windows.single(), panel.single()) else { return };
+    let menu = &mut *menu;
+    let p = &mut menu.pick;
+    let k = p.m_per_px(&d);
+    let (lat, _) = p.latlon();
+    // the box's half side in Mercator m: ground metres stretched by 1 / cos(latitude)
+    let half_m = d.halves.get(p.half).copied().unwrap_or_default() / lat.to_radians().cos();
+    let cursor = over_panel(win, node, at);
+    if let Some(c) = cursor {
+        let m = [p.centre[0] + c.x as f64 * k, p.centre[1] - c.y as f64 * k];
+        if buttons.just_pressed(MouseButton::Left) {
+            let on_box = (m[0] - p.pin[0]).abs() <= half_m && (m[1] - p.pin[1]).abs() <= half_m;
+            p.drag = Some((on_box, c));
+        }
+        if scroll.delta.y != 0.0 {
+            let z = p.z as i64 + scroll.delta.y.signum() as i64;
+            p.z = z.clamp(d.zoom_range[0] as i64, d.zoom_range[1] as i64) as u32;
+        }
+    }
+    if let (Some((on_box, last)), Some(c)) = (p.drag, cursor) {
+        let dm = [(c.x - last.x) as f64 * k, -(c.y - last.y) as f64 * k];
+        if on_box {
+            p.pin = [p.pin[0] + dm[0], p.pin[1] + dm[1]];
+        } else {
+            p.centre = [p.centre[0] - dm[0], p.centre[1] - dm[1]];
+        }
+        p.drag = Some((on_box, c));
+    }
+    if !buttons.pressed(MouseButton::Left) {
+        p.drag = None;
+    }
+    if keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight) {
+        let step = 2.0 * half_m * d.box_step;
+        for (key, dx, dy) in [(KeyCode::ArrowLeft, -step, 0.0), (KeyCode::ArrowRight, step, 0.0), (KeyCode::ArrowUp, 0.0, step), (KeyCode::ArrowDown, 0.0, -step)] {
+            if keys.just_pressed(key) {
+                p.pin = [p.pin[0] + dx, p.pin[1] + dy];
+            }
+        }
+    }
+    // a search's answer
+    let answer = p.found.lock().ok().and_then(|mut f| f.take());
+    if let Some(a) = answer {
+        menu.status = match a {
+            Ok((lat, lon, label)) => {
+                p.go(lat, lon);
+                match crate::launch::house_miss(&p.asked, &label) {
+                    Some(n) => format!("{label}\n(house number {n} not found: the box is on the street or the area)"),
+                    None => label,
+                }
+            }
+            Err(e) => format!("not found: {e}"),
+        };
+        for mut t in &mut said {
+            t.0 = menu.status.clone();
+        }
+    }
+    let p = &menu.pick;
+    let size = [node.size.x as f64 * node.inverse_scale_factor() as f64, node.size.y as f64 * node.inverse_scale_factor() as f64];
+    let want = tiles::cover(p.centre, size, p.z, d.tile_px);
+    if want != tiles_res.shown {
+        tiles_res.fetcher.want(&want);
+        tiles_res.shown = want.clone();
+    }
+    for (key, bytes) in tiles_res.fetcher.fetched() {
+        if let Ok(img) = image::load_from_memory(&bytes) {
+            let rgba = img.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            let im = Image::new(
+                bevy::render::render_resource::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                bevy::render::render_resource::TextureDimension::D2,
+                rgba.into_raw(),
+                bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+                bevy::asset::RenderAssetUsages::default(),
+            );
+            let h = images.add(im);
+            tiles_res.images.insert(key, h.clone());
+        }
+    }
+    // tiles: one node per wanted tile with an image, placed from the view's top-left corner
+    let left_top = [p.centre[0] - size[0] / 2.0 * k, p.centre[1] + size[1] / 2.0 * k];
+    let mut have: Vec<Key> = vec![];
+    for (e, Tile(key), mut n) in &mut placed {
+        if !want.contains(key) {
+            commands.entity(e).despawn();
+            continue;
+        }
+        have.push(*key);
+        let c = tiles::corner(*key);
+        (n.left, n.top) = (Val::Px(((c[0] - left_top[0]) / k) as f32), Val::Px(((left_top[1] - c[1]) / k) as f32));
+    }
+    for key in want.iter().filter(|key| !have.contains(key)) {
+        if let Some(h) = tiles_res.images.get(key) {
+            let c = tiles::corner(*key);
+            let n = Node { position_type: PositionType::Absolute, left: Val::Px(((c[0] - left_top[0]) / k) as f32), top: Val::Px(((left_top[1] - c[1]) / k) as f32), width: Val::Px(d.tile_px as f32), height: Val::Px(d.tile_px as f32), ..default() };
+            let t = commands.spawn((n, ImageNode::new(h.clone()), Tile(*key), ZIndex(-1))).id();
+            commands.entity(panel_e).add_child(t);
+        }
+    }
+    for mut n in &mut boxes {
+        let side = 2.0 * half_m / k;
+        n.left = Val::Px(((p.pin[0] - half_m - left_top[0]) / k) as f32);
+        n.top = Val::Px(((left_top[1] - p.pin[1] - half_m) / k) as f32);
+        (n.width, n.height) = (Val::Px(side as f32), Val::Px(side as f32));
+    }
+}
+
+/// search the address in the background (the geocoder answers over the network)
+pub fn search(menu: &mut Menu, address: String) {
+    menu.pick.asked = address.clone();
+    let found = menu.pick.found.clone();
+    menu.status = format!("searching {address}");
+    std::thread::spawn(move || {
+        let r = sources_core::geocode::geocode(&address).map_err(|e| format!("{e:#}"));
+        if let Ok(mut f) = found.lock() {
+            *f = Some(r);
+        }
+    });
+}

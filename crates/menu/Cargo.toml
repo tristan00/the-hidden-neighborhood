@@ -1,0 +1,19 @@
+[package]
+name = "menu"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "urban"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+image.workspace = true
+map.workspace = true
+sources_core.workspace = true
+sim = { path = "../sim" }
+bevy = { version = "0.20.1", default-features = false, features = ["2d", "png", "ui"] }

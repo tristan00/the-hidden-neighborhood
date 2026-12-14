@@ -1,0 +1,142 @@
+//! Slippy-map tiles for the location picker (VIS-177, GAM316): which tiles cover a view (Web
+//! Mercator, map/proj.rs), fetched by a few worker threads in the order asked, a newer view
+//! cancelling what an older one asked and nobody fetched yet, each tile kept on disk and fetched
+//! again once older than the cache's age.
+
+use crate::def::MenuDef;
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+
+/// a tile: zoom, column, row
+pub type Key = (u32, u32, u32);
+
+/// the side of the Web Mercator square (m) and of one tile at a zoom
+pub fn world_m() -> f64 {
+    2.0 * std::f64::consts::PI * map::proj::geodesy().mercator_radius
+}
+pub fn tile_m(z: u32) -> f64 {
+    world_m() / (1u64 << z) as f64
+}
+
+/// the tiles covering a view: its centre (Mercator m), its size (px) and its zoom
+pub fn cover(centre: [f64; 2], size_px: [f64; 2], z: u32, tile_px: f64) -> Vec<Key> {
+    let t = tile_m(z);
+    let m_per_px = t / tile_px;
+    let half = world_m() / 2.0;
+    let n = 1i64 << z;
+    let col = |x: f64| ((x + half) / t).floor() as i64;
+    let row = |y: f64| ((half - y) / t).floor() as i64;
+    let (x0, x1) = (col(centre[0] - size_px[0] / 2.0 * m_per_px), col(centre[0] + size_px[0] / 2.0 * m_per_px));
+    let (y0, y1) = (row(centre[1] + size_px[1] / 2.0 * m_per_px), row(centre[1] - size_px[1] / 2.0 * m_per_px));
+    let mut out = vec![];
+    for j in y0.max(0)..=y1.min(n - 1) {
+        for i in x0.max(0)..=x1.min(n - 1) {
+            out.push((z, i as u32, j as u32));
+        }
+    }
+    out
+}
+
+/// a tile's top-left corner (Mercator m)
+pub fn corner(k: Key) -> [f64; 2] {
+    let t = tile_m(k.0);
+    let half = world_m() / 2.0;
+    [k.1 as f64 * t - half, half - k.2 as f64 * t]
+}
+
+pub struct Fetcher {
+    jobs: Arc<Mutex<VecDeque<(u64, Key)>>>,
+    generation: Arc<AtomicU64>,
+    done: Mutex<Receiver<(Key, Vec<u8>)>>,
+    pub asked: BTreeMap<Key, ()>,
+}
+
+fn path_of(cache: &std::path::Path, k: Key) -> PathBuf {
+    cache.join(k.0.to_string()).join(k.1.to_string()).join(format!("{}.png", k.2))
+}
+
+/// a tile from the cache when fresh enough, otherwise from the server (and kept)
+fn fetch(url: &str, cache: &std::path::Path, max_age: std::time::Duration, k: Key) -> anyhow::Result<Vec<u8>> {
+    let p = path_of(cache, k);
+    let fresh = std::fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age < max_age);
+    if fresh {
+        return Ok(std::fs::read(&p)?);
+    }
+    let u = url.replace("{z}", &k.0.to_string()).replace("{x}", &k.1.to_string()).replace("{y}", &k.2.to_string());
+    let b = sources_core::net::get(&u)?;
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&p, &b)?;
+    Ok(b)
+}
+
+impl Fetcher {
+    pub fn new(d: &MenuDef, root: &std::path::Path) -> Fetcher {
+        let jobs: Arc<Mutex<VecDeque<(u64, Key)>>> = Arc::default();
+        let generation: Arc<AtomicU64> = Arc::default();
+        let (tx, rx): (Sender<(Key, Vec<u8>)>, Receiver<(Key, Vec<u8>)>) = channel();
+        let cache = root.join(&d.tile_cache);
+        let max_age = std::time::Duration::from_millis((d.tile_max_age_days * map::units::MS_PER_DAY) as u64);
+        let idle = std::time::Duration::from_millis(d.tile_idle_ms);
+        for _ in 0..d.tile_threads.max(1) {
+            let (jobs, generation, tx, cache, url) = (jobs.clone(), generation.clone(), tx.clone(), cache.clone(), d.tile_url.clone());
+            std::thread::spawn(move || loop {
+                let job = jobs.lock().ok().and_then(|mut q| q.pop_front());
+                match job {
+                    // a job of an older view is dropped unfetched (cancelled)
+                    Some((g, _)) if g != generation.load(Ordering::SeqCst) => {}
+                    Some((_, k)) => {
+                        if let Ok(b) = fetch(&url, &cache, max_age, k) {
+                            if tx.send((k, b)).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                    None => std::thread::park_timeout(idle),
+                }
+            });
+        }
+        Fetcher { jobs, generation, done: Mutex::new(rx), asked: BTreeMap::new() }
+    }
+
+    /// ask for a view's tiles, cancelling what an older view asked and is not yet fetched
+    pub fn want(&mut self, keys: &[Key]) {
+        let g = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Ok(mut q) = self.jobs.lock() {
+            q.clear();
+            for k in keys.iter().filter(|k| !self.asked.contains_key(k)) {
+                q.push_back((g, *k));
+            }
+        }
+        for k in keys {
+            self.asked.insert(*k, ());
+        }
+        // what was cancelled may be asked again
+        let queued: Vec<Key> = self.jobs.lock().map(|q| q.iter().map(|j| j.1).collect()).unwrap_or_default();
+        self.asked.retain(|k, _| keys.contains(k) || !queued.contains(k));
+    }
+
+    /// tiles fetched since the last call
+    pub fn fetched(&self) -> Vec<(Key, Vec<u8>)> {
+        self.done.lock().map(|r| r.try_iter().collect()).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_view_is_covered_by_its_tiles() {
+        map::defs::init(&map::defs::test_root());
+        let z = 3;
+        let all = cover([0.0, 0.0], [1e9, 1e9], z, 256.0);
+        assert_eq!(all.len(), 64);
+        let c = corner((z, 0, 0));
+        assert!((c[0] + world_m() / 2.0).abs() < 1e-6 && (c[1] - world_m() / 2.0).abs() < 1e-6);
+    }
+}
