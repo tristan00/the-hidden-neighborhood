@@ -40,7 +40,7 @@ const ALLOW: &[Allow] = &[
     ("viewer/src/cfg.rs", "2.4", "powf(2.4)", "sRGB to linear, IEC 61966-2-1"),
     // geometry formulas and numerical guards
     ("viewer/src/gpu.rs", "0.99", "s[2].abs() < 0.99", "sun view: another up vector when the sun is near the zenith (a look-at guard)"),
-    ("viewer/src/mesh.rs", "4.0", "4.0 * area / per", "hydraulic width of a courtyard ring: 4 x area / perimeter"),
+    ("viewer/src/mesh/roof.rs", "4.0", "4.0 * area / per", "hydraulic width of a courtyard ring: 4 x area / perimeter"),
     ("viewer/src/mesh/fence.rs", "0.25", "> pitch * 0.25)", "drawing guard: no extra end post where a regular post already stands within a quarter pitch of the run's end"),
     // units and conventions fixed by definition (map/src/units.rs): one named constant each
     ("map/src/units.rs", "360.0", "const DEG_TURN", "degrees in a turn (SI Brochure table 8)"),
@@ -70,7 +70,7 @@ const ALLOW: &[Allow] = &[
     ("map/src/sun.rs", "*", "let decl = c[0] + c[1] * g.cos()", "NOAA solar position: declination series to the third harmonic"),
     ("map/src/proj.rs", "4.0", "let mlat = g.lat[0]", "metres per degree of latitude: series in cos 2phi and cos 4phi (defs/geodesy.toml)"),
     ("map/src/proj.rs", "*", "let mlon = g.lon[0]", "metres per degree of longitude: series in cos phi, cos 3phi, cos 5phi (defs/geodesy.toml)"),
-    ("verify/src/photos.rs", "4.0", "let disc = (tr * tr / 4.0 - det)", "eigenvalues of a 2x2 matrix: tr/2 +- sqrt(tr^2/4 - det)"),
+    ("verify/src/photos/pose.rs", "4.0", "let disc = (tr * tr / 4.0 - det)", "eigenvalues of a 2x2 matrix: tr/2 +- sqrt(tr^2/4 - det)"),
     // means of the three colour channels
     ("observe/src/register.rs", "3.0", "b(\"blue\")?) / 3.0", "luma: the mean of the three colour channels"),
     ("sources/src/tiles.rs", "3.0", "p[2] as f64) / 3.0", "luma: the mean of the three colour channels"),
