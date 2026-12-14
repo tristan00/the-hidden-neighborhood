@@ -27,6 +27,11 @@ presence_share = 0.5
 # Urban Forms 2004 ch. 7; Conzen 1960 burgage plots), the threshold fitted on
 # the place's sides that state theirs; at least 10 stated sides of each answer
 fronting = { reach = 40.0, min_samples = 10 }
+# curbed classes from mapped kerbs (OSM barrier=kerb nodes and lines, Key:kerb): raised, regular,
+# rolled, lowered and flush kerbs are curbs (let down at a crossing or drive), kerb=no is none;
+# a kerb within 12 m of a way's line is that way's (half a four-lane carriageway, 4 x 3 m, plus a
+# parking lane); a class needs 10 stating kerbs, else its class row's `curbed`
+curbs = { node_kind = "furniture", line_kind = "barrier", kind_type = "kerb", curbed = "raised|regular|rolled|lowered|flush", none = "no", reach = 12.0, min_samples = 10 }
 node_snap = 0.05
 
 # attributes kept on the street record as stated (claim attribute names: sources/osm.json `road`):

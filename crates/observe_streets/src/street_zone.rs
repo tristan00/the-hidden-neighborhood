@@ -7,6 +7,13 @@
 //! outer edge (property line side of the sidewalk) are drawn as areas. Curb corners are rounded
 //! only at real joints, concentric across the zones; streets end square where mapped to end, or in
 //! a turning circle where one is mapped.
+//!
+//! Before the walls, other evidence bounds a guessed sidewalk and verge (never an observed one):
+//! a row of street-tree trunks along a side sets its verge (trunks stand in the middle of it), and
+//! the surveyed parcels' front line (the median distance at which a ray across the side meets a
+//! parcel boundary) is the right of way's edge. The street-wall descriptor (setback of the nearest
+//! building beyond the property line, and the share of stations with one within reach) is kept on
+//! the street record for the models and the frontage.
 
 use map::gx::{self, P};
 use observe::world::{Edge, World};
@@ -42,6 +49,24 @@ struct Def {
     /// pieces of a pedestrian street's zone thinner than twice this (m) are slivers between zones
     sliver: f64,
     node_snap: f64,
+    bounds: Bounds,
+}
+
+/// right-of-way evidence beyond the walls
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bounds {
+    tree_kind: String,
+    parcel_kind: String,
+    /// at least this many trunks along a side make a row; they are looked for this far past the outer edge
+    min_trunks: usize,
+    reach: f64,
+    /// a verge narrower than this (m) is not set from trunks
+    min_verge: f64,
+    /// a parcel front line needs hits on this share of the stations
+    parcel_share: f64,
+    /// street-wall descriptor: buildings looked for this far (m) beyond the property line
+    wall_reach: f64,
 }
 
 fn key(p: P, snap: f64) -> (i64, i64) {
@@ -70,6 +95,93 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         idx
     };
+    let trunks: Vec<P> = w.facts.get(&d.bounds.tree_kind).iter().filter_map(|c| c.point()).collect();
+    let parcels = {
+        let mut idx = gx::SegIndex::new();
+        for (i, c) in w.facts.get(&d.bounds.parcel_kind).iter().enumerate() {
+            if let Some(a) = c.area() {
+                idx.add_mp(a, i);
+            }
+        }
+        idx
+    };
+    let bld_idx = {
+        let mut idx = gx::SegIndex::new();
+        for (bi, b) in w.bld.iter().enumerate() {
+            idx.add_mp(&b.poly, bi);
+        }
+        idx
+    };
+    let (mut by_trunks, mut by_parcels, mut described) = (0, 0, 0);
+    for e in edges.iter_mut() {
+        let st = &mut w.map.streets[e.street];
+        let total = gx::length(&e.pts);
+        let n = (total / d.wall.sample).ceil().max(1.0) as usize;
+        for s in 0..2 {
+            let side_name = if s == 0 { "left" } else { "right" };
+            let sg = if s == 0 { 1.0 } else { -1.0 };
+            let guessed = |st: &map::schema::Street, k: &str| st.inferred.iter().any(|x| *x == format!("{k}_{side_name}"));
+            // a trunk row: trunks beside this side past the kerb, within the reach
+            if guessed(st, "verge") && e.walk[s] + e.verge[s] > 0.0 {
+                let mut offs: Vec<f64> = trunks.iter().filter_map(|t| {
+                    let (q, along, i) = gx::line_closest(*t, &e.pts);
+                    let dir = gx::sub(e.pts[(i + 1).min(e.pts.len() - 1)], e.pts[i]);
+                    let side = if gx::cross(dir, gx::sub(*t, q)) > 0.0 { 0 } else { 1 };
+                    let off = gx::dist(*t, q) - e.hw[s];
+                    (side == s && along > 0.0 && along < total && off > 0.0 && off <= e.verge[s] + e.walk[s] + d.bounds.reach).then_some(off)
+                }).collect();
+                if offs.len() >= d.bounds.min_trunks {
+                    offs.sort_by(|a, b| a.total_cmp(b));
+                    let v = 2.0 * offs[offs.len() / 2];
+                    if v >= d.bounds.min_verge {
+                        e.verge[s] = v;
+                        by_trunks += 1;
+                    }
+                }
+            }
+            // the parcels' front line across this side
+            let mut hits: Vec<f64> = vec![];
+            let mut fronts: Vec<f64> = vec![];
+            for k in 0..=n {
+                let (p, dir) = gx::along(&e.pts, total * k as f64 / n as f64);
+                let ray = gx::mul(gx::perp(dir), sg);
+                if let Some((t, _)) = parcels.ray(p, ray, e.outer(s) + d.wall.reach) {
+                    hits.push(t);
+                }
+                if let Some((t, _)) = bld_idx.ray(gx::add(p, gx::mul(ray, e.outer(s))), ray, d.bounds.wall_reach) {
+                    fronts.push(t);
+                }
+            }
+            if hits.len() as f64 >= d.bounds.parcel_share * (n + 1) as f64 {
+                hits.sort_by(|a, b| a.total_cmp(b));
+                let front = hits[hits.len() / 2];
+                let mut excess = e.outer(s) - front;
+                if excess > 0.0 && front > e.hw[s] {
+                    if guessed(st, "verge") {
+                        let cut = excess.min(e.verge[s]);
+                        e.verge[s] -= cut;
+                        excess -= cut;
+                    }
+                    if guessed(st, "sidewalk") {
+                        e.walk[s] -= excess.min(e.walk[s]);
+                    }
+                    by_parcels += 1;
+                }
+            }
+            // street-wall descriptor
+            if !fronts.is_empty() {
+                fronts.sort_by(|a, b| a.total_cmp(b));
+                st.attrs.insert(format!("setback_{side_name}"), format!("{:.1}", fronts[fronts.len() / 2]));
+                described += 1;
+            }
+            st.attrs.insert(format!("wall_share_{side_name}"), format!("{:.2}", fronts.len() as f64 / (n + 1) as f64));
+            st.verge = e.verge;
+            st.sidewalk = e.walk;
+        }
+    }
+    w.ledger.infer("street sides whose guessed verge a row of street-tree trunks sets", by_trunks);
+    w.ledger.infer("street sides whose guessed sidewalk or verge the parcels' front line bounds", by_parcels);
+    w.ledger.observe("street sides with a building setback measured beyond the property line", described);
     let mut narrowed = 0;
     let mut walled = 0;
     let (mut kerb_kept, mut stated_cut, mut shared_tight) = (0, 0, 0);

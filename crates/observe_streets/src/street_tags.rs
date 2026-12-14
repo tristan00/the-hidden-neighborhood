@@ -248,6 +248,23 @@ pub fn fit_threshold(samples: &[(f64, bool)], min_samples: usize) -> Option<f64>
     Some(best.1)
 }
 
+/// whether each class is curbed, from mapped kerbs beside its ways: a class with at least
+/// `min_samples` kerbs stating curb or none takes the majority
+pub fn curbed_by_class(ways: &[(&[P], &str)], kerbs: &[(Vec<P>, bool)], reach: f64, min_samples: usize) -> BTreeMap<String, bool> {
+    let mut idx = gx::SegIndex::new();
+    for (i, (l, _)) in ways.iter().enumerate() {
+        idx.add_line(l, i);
+    }
+    let mut votes: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    for (pts, curbed) in kerbs {
+        let Some(p) = pts.get(pts.len() / 2) else { continue };
+        let Some((_, _, i)) = idx.near(*p, reach) else { continue };
+        let v = votes.entry(ways[i].1.to_string()).or_default();
+        if *curbed { v.0 += 1 } else { v.1 += 1 }
+    }
+    votes.into_iter().filter(|(_, (y, n))| y + n >= min_samples).map(|(k, (y, n))| (k, y >= n)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

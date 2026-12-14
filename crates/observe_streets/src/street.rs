@@ -91,6 +91,22 @@ pub struct Def {
     side: Side,
     cycle_lane: CycleLane,
     context: Context,
+    curbs: Curbs,
+}
+
+/// curbed classes measured from mapped kerbs (`barrier=kerb` nodes and lines with `kerb=*`)
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Curbs {
+    node_kind: String,
+    line_kind: String,
+    kind_type: String,
+    /// kerb values meaning a curb stands there (a lowered kerb is a curb let down), and meaning none
+    curbed: String,
+    none: String,
+    /// a kerb this close (m) to a way is that way's
+    reach: f64,
+    min_samples: usize,
 }
 
 /// a cycle lane inside the carriageway widens one sized from its lane count
@@ -319,6 +335,17 @@ pub fn run(w: &mut World) -> Result<()> {
     let mut streets: Vec<Street> = vec![];
     let lw = d.lane_width.clamp(d.lane_width_valid[0], d.lane_width_valid[1]);
     let mut verge_obs: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    // whether a class is curbed: where enough mapped kerbs beside its ways state one, their verdict
+    let kerbs: Vec<(Vec<P>, bool)> = [&d.curbs.node_kind, &d.curbs.line_kind].iter().flat_map(|k| w.facts.get(k).iter()).filter(|c| c.s("type") == Some(d.curbs.kind_type.as_str())).filter_map(|c| {
+        let curbed = if matches(c.s("kerb"), &d.curbs.curbed) { true } else if matches(c.s("kerb"), &d.curbs.none) { false } else { return None };
+        Some((c.point().map(|p| vec![p]).or_else(|| c.line().cloned())?, curbed))
+    }).collect();
+    let way_lines: Vec<(&[P], &str)> = ways.iter().filter_map(|(c, k)| Some((c.line()?.as_slice(), k.as_str()))).collect();
+    let curbed_class = tags::curbed_by_class(&way_lines, &kerbs, d.curbs.reach, d.curbs.min_samples);
+    for (k, v) in &curbed_class {
+        w.ledger.param(&format!("street.curbed.{k}"), serde_json::json!(v), true, 0);
+    }
+    let curbed_of = |class: &str, k: &ClassDef| curbed_class.get(class).copied().unwrap_or(k.curbed);
     let mut tmp: Vec<(usize, [f64; 2], (f64, f64), bool, [Option<bool>; 2], [Option<f64>; 2], u32, Vec<String>, [SideParking; 2])> = vec![];
     let is_oneway = |c: &Claim| (matches(c.s("oneway"), &d.oneway_yes) || matches(c.s("class"), &d.oneway_classes)) && c.s("junction") != Some("roundabout");
     // the way's direction at its nearest point to p
@@ -421,7 +448,7 @@ pub fn run(w: &mut World) -> Result<()> {
                 o.sort_by(|a, b| a.total_cmp(b));
                 let m = o[o.len() / 2];
                 walk_off[s] = Some(m);
-                if k.curbed {
+                if curbed_of(class, k) {
                     verge_obs.entry(class.clone()).or_default().push((m - hw[s] - d.sidewalk_width / 2.0).max(0.0));
                 }
             }
@@ -542,7 +569,7 @@ pub fn run(w: &mut World) -> Result<()> {
             attrs: tags::attrs_of(c, &d.attrs),
             context: false,
         });
-        edges.push(Edge { street: si, pts: pts.clone(), hw, min_hw, floor_hw, verge, walk, bridge: streets[si].bridge, width_inferred, width_stated: !width_inferred, kerb_seen: [false; 2], curbed: k.curbed, shared: lanes_n == 0, walk_line: walk_off });
+        edges.push(Edge { street: si, pts: pts.clone(), hw, min_hw, floor_hw, verge, walk, bridge: streets[si].bridge, width_inferred, width_stated: !width_inferred, kerb_seen: [false; 2], curbed: curbed_of(class, k), shared: lanes_n == 0, walk_line: walk_off });
     }
     w.ledger.observe("sidewalk lines merged into the street beside them", used_walk.iter().filter(|x| **x).count());
     w.ledger.observe("street edges", edges.len());
