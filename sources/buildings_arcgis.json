@@ -42,6 +42,38 @@
     "NO_STORIES",
     "FLOORS",
     "STORIES_ABOVE"
+   ],
+   "_top": [
+    "TOP_ELEV",
+    "TOPELEV",
+    "ROOF_ELEV",
+    "MAX_ELEV",
+    "Z_MAX"
+   ],
+   "_ground": [
+    "GROUND_ELEV",
+    "GRND_ELEV",
+    "BASE_ELEV",
+    "GROUNDELEV",
+    "Z_MIN"
+   ],
+   "height": [
+    "HEIGHT",
+    "BLDG_HEIGHT",
+    "BLDGHEIGHT",
+    "HGT"
+   ],
+   "start_date": [
+    "YEAR_BUILT",
+    "YR_BUILT",
+    "YEARBUILT",
+    "CONST_YEAR"
+   ],
+   "units": [
+    "UNITS",
+    "NUM_UNITS",
+    "DWELL_UNITS",
+    "RES_UNITS"
    ]
   },
   "field_share": 0.3,
@@ -65,6 +97,16 @@
    "BOOK",
    "PAGE"
   ],
-  "attrs_from_others": false
- }
+  "attrs_from_others": false,
+  "derive": {
+   "height": [
+    "-",
+    "_top",
+    "_ground"
+   ]
+  }
+ },
+ "notes": [
+  "Height from the layer's top and ground elevations (TOP_ELEV minus GROUND_ELEV and the like: county planimetric building layers, SRC59) where both are published (over a height field: both are measured, the difference is the building's own), else a height field; storeys, year and units by their usual field names."
+ ]
 }

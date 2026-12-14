@@ -1,0 +1,81 @@
+{
+ "id": "solar_arcgis",
+ "name": "Solar facility areas and rooftop solar (utility and county layers)",
+ "license": "publisher's open data terms (found by catalogue search)",
+ "role": "facts",
+ "adapter": "arcgis_discover",
+ "priority": 60,
+ "coverage": "global",
+ "sample": [
+  35.78,
+  -78.64
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "kind": "solar",
+  "geometry": "polygon",
+  "search": {
+   "url": "https://www.arcgis.com/sharing/rest/search",
+   "terms": [
+    "solar arrays",
+    "solar panels",
+    "rooftop solar",
+    "solar facilities"
+   ],
+   "types": [
+    "Feature Service",
+    "Map Service"
+   ],
+   "page": 100,
+   "pages": 1,
+   "box_deg": 0.05,
+   "max_extent_deg2": 30.0
+  },
+  "layer_words": [
+   "solar",
+   "photovoltaic",
+   "pv"
+  ],
+  "fields": {
+   "status": [
+    "STATUS",
+    "LIFECYCLE",
+    "ACTIVE"
+   ]
+  },
+  "field_share": 0.3,
+  "size": [
+   2.0,
+   5000.0
+  ],
+  "min_features": 5,
+  "page_size": 1000,
+  "max_split_depth": 6,
+  "personal_words": [
+   "OWN",
+   "MAIL",
+   "NME",
+   "NAME",
+   "TAXPAYER",
+   "GRANT",
+   "PHONE",
+   "EMAIL",
+   "DEED",
+   "BOOK",
+   "PAGE"
+  ],
+  "attrs_from_others": false,
+  "exclude": {
+   "status": [
+    "REMOVED",
+    "ABANDONED",
+    "INACTIVE",
+    "RETIRED",
+    "PROPOSED"
+   ]
+  }
+ },
+ "notes": [
+  "Catalogue kind for solar facility and rooftop panel outlines (SRC68), the same kind as OSM generator:source=solar areas."
+ ]
+}

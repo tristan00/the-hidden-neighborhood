@@ -56,6 +56,13 @@
     "LIFECYCLE",
     "ACTIVE",
     "OPERSTATUS"
+   ],
+   "inlet_type": [
+    "INLET_TYPE",
+    "INLETTYPE",
+    "STRUCT_TYPE",
+    "SUBTYPE",
+    "TYPE_DESC"
    ]
   },
   "field_share": 0.3,
@@ -96,5 +103,8 @@
    "removed",
    "planned"
   ]
- }
+ },
+ "notes": [
+  "The inlet type (curb inlet, grate, combination) by its usual field names, read by defs/concepts/prop.toml storm_inlet forms (LOT159)."
+ ]
 }

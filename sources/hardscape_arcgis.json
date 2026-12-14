@@ -1,0 +1,138 @@
+{
+ "id": "hardscape_arcgis",
+ "name": "Planimetric yard hardscape (county planimetrics: patios, decks, steps, pools, driveways, courts)",
+ "license": "publisher's open data terms (found by catalogue search)",
+ "role": "facts",
+ "adapter": "arcgis_discover",
+ "priority": 60,
+ "coverage": "global",
+ "sample": [
+  41.67,
+  -70.3
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "kind": "paved_area",
+  "geometry": "polygon",
+  "search": {
+   "url": "https://www.arcgis.com/sharing/rest/search",
+   "terms": [
+    "planimetric impervious",
+    "impervious surfaces",
+    "planimetrics"
+   ],
+   "types": [
+    "Feature Service",
+    "Map Service"
+   ],
+   "page": 100,
+   "pages": 1,
+   "box_deg": 0.05,
+   "max_extent_deg2": 30.0
+  },
+  "layer_words": [
+   "impervious",
+   "hardscape",
+   "planimetric"
+  ],
+  "fields": {
+   "status": [
+    "STATUS",
+    "LIFECYCLE",
+    "ACTIVE"
+   ],
+   "class": [
+    "SUBTYPE",
+    "FEATURE",
+    "TYPE",
+    "FEAT_TYPE",
+    "CLASS",
+    "DESCRIPT"
+   ]
+  },
+  "field_share": 0.3,
+  "size": [
+   2.0,
+   5000.0
+  ],
+  "min_features": 5,
+  "page_size": 1000,
+  "max_split_depth": 6,
+  "personal_words": [
+   "OWN",
+   "MAIL",
+   "NME",
+   "NAME",
+   "TAXPAYER",
+   "GRANT",
+   "PHONE",
+   "EMAIL",
+   "DEED",
+   "BOOK",
+   "PAGE"
+  ],
+  "attrs_from_others": false,
+  "exclude": {
+   "status": [
+    "REMOVED",
+    "ABANDONED",
+    "INACTIVE",
+    "RETIRED",
+    "PROPOSED"
+   ]
+  },
+  "values": {
+   "class": [
+    [
+     "patio",
+     [
+      "PATIO",
+      "TERRACE"
+     ]
+    ],
+    [
+     "deck",
+     [
+      "DECK"
+     ]
+    ],
+    [
+     "steps",
+     [
+      "STEP",
+      "STAIR"
+     ]
+    ],
+    [
+     "pool",
+     [
+      "POOL"
+     ]
+    ],
+    [
+     "driveway",
+     [
+      "DRIVE"
+     ]
+    ],
+    [
+     "court",
+     [
+      "COURT",
+      "TENNIS"
+     ]
+    ],
+    [
+     "parking",
+     [
+      "PARKING",
+      "LOT"
+     ]
+    ]
+   ]
+  }
+ },
+ "notes": [
+  "Catalogue kind for county planimetric impervious layers (Cape Cod, Fairfax, CT; the remote's catalogue, SRC64): a subtype field gives patio, deck, steps, pool, driveway or court; values map them onto the map's classes, a pool to the pool kind's class word."
+ ]
+}

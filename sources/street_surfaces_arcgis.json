@@ -1,0 +1,136 @@
+{
+ "id": "street_surfaces_arcgis",
+ "name": "Planimetric street surfaces (roadbed, sidewalk, parking lot, median, island, alley, path)",
+ "license": "publisher's open data terms (found by catalogue search)",
+ "role": "facts",
+ "adapter": "arcgis_discover",
+ "priority": 60,
+ "coverage": "global",
+ "sample": [
+  38.9,
+  -77.03
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "kind": "paved_area",
+  "geometry": "polygon",
+  "search": {
+   "url": "https://www.arcgis.com/sharing/rest/search",
+   "terms": [
+    "sidewalks",
+    "roadbed",
+    "planimetric sidewalks",
+    "pavement edges"
+   ],
+   "types": [
+    "Feature Service",
+    "Map Service"
+   ],
+   "page": 100,
+   "pages": 1,
+   "box_deg": 0.05,
+   "max_extent_deg2": 30.0
+  },
+  "layer_words": [
+   "sidewalk",
+   "roadbed",
+   "pavement",
+   "median"
+  ],
+  "fields": {
+   "status": [
+    "STATUS",
+    "LIFECYCLE",
+    "ACTIVE"
+   ],
+   "class": [
+    "SUBTYPE",
+    "FEATURETYP",
+    "TYPE",
+    "DESCRIPTION",
+    "FEAT_TYPE",
+    "CLASS"
+   ]
+  },
+  "field_share": 0.3,
+  "size": [
+   2.0,
+   5000.0
+  ],
+  "min_features": 5,
+  "page_size": 1000,
+  "max_split_depth": 6,
+  "personal_words": [
+   "OWN",
+   "MAIL",
+   "NME",
+   "NAME",
+   "TAXPAYER",
+   "GRANT",
+   "PHONE",
+   "EMAIL",
+   "DEED",
+   "BOOK",
+   "PAGE"
+  ],
+  "attrs_from_others": false,
+  "exclude": {
+   "status": [
+    "REMOVED",
+    "ABANDONED",
+    "INACTIVE",
+    "RETIRED",
+    "PROPOSED"
+   ]
+  },
+  "values": {
+   "class": [
+    [
+     "footway",
+     [
+      "SIDEWALK",
+      "WALK"
+     ]
+    ],
+    [
+     "carriageway",
+     [
+      "ROAD",
+      "ROADBED",
+      "STREET"
+     ]
+    ],
+    [
+     "parking",
+     [
+      "PARKING"
+     ]
+    ],
+    [
+     "traffic_island",
+     [
+      "MEDIAN",
+      "ISLAND"
+     ]
+    ],
+    [
+     "driveway",
+     [
+      "DRIVE",
+      "ALLEY"
+     ]
+    ],
+    [
+     "pedestrian",
+     [
+      "PLAZA",
+      "PATH"
+     ]
+    ]
+   ]
+  }
+ },
+ "notes": [
+  "Catalogue kind for US city planimetrics (DC Planimetrics, NYC Roadbed and Sidewalk; SRC65): the subtype maps onto the classes the street surface reads (footway, carriageway, parking, traffic_island, driveway, pedestrian); a layer naming one kind gives its words."
+ ]
+}

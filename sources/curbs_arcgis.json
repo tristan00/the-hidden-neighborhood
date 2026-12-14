@@ -1,0 +1,100 @@
+{
+ "id": "curbs_arcgis",
+ "name": "Curb and curb-cut lines (city planimetrics)",
+ "license": "publisher's open data terms (found by catalogue search)",
+ "role": "facts",
+ "adapter": "arcgis_discover",
+ "priority": 60,
+ "coverage": "global",
+ "sample": [
+  40.71,
+  -74.0
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "kind": "barrier",
+  "geometry": "line",
+  "search": {
+   "url": "https://www.arcgis.com/sharing/rest/search",
+   "terms": [
+    "curbs",
+    "curb lines",
+    "curb ramps",
+    "curb cuts"
+   ],
+   "types": [
+    "Feature Service",
+    "Map Service"
+   ],
+   "page": 100,
+   "pages": 1,
+   "box_deg": 0.05,
+   "max_extent_deg2": 30.0
+  },
+  "layer_words": [
+   "curb",
+   "kerb"
+  ],
+  "fields": {
+   "status": [
+    "STATUS",
+    "LIFECYCLE",
+    "ACTIVE"
+   ],
+   "kerb": [
+    "SUBTYPE",
+    "TYPE",
+    "FEATURETYP"
+   ]
+  },
+  "field_share": 0.3,
+  "size": [
+   2.0,
+   150.0
+  ],
+  "min_features": 5,
+  "page_size": 1000,
+  "max_split_depth": 6,
+  "personal_words": [
+   "OWN",
+   "MAIL",
+   "NME",
+   "NAME",
+   "TAXPAYER",
+   "GRANT",
+   "PHONE",
+   "EMAIL",
+   "DEED",
+   "BOOK",
+   "PAGE"
+  ],
+  "attrs_from_others": false,
+  "exclude": {
+   "status": [
+    "REMOVED",
+    "ABANDONED",
+    "INACTIVE",
+    "RETIRED",
+    "PROPOSED"
+   ]
+  },
+  "set": {
+   "type": "kerb"
+  },
+  "values": {
+   "kerb": [
+    [
+     "lowered",
+     [
+      "RAMP",
+      "CUT",
+      "DEPRESS"
+     ]
+    ]
+   ]
+  }
+ },
+ "notes": [
+  "Catalogue kind for curb lines and curb ramps (NYC Curb_2022, SF curbs; SRC66): the kerb barrier line the street surface takes as the true carriageway edge; a ramp or cut subtype marks a lowered kerb."
+ ]
+}

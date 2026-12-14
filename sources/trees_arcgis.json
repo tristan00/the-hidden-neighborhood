@@ -81,6 +81,25 @@
     "STATUS",
     "CONDITION",
     "COND"
+   ],
+   "dbh": [
+    "DBH",
+    "DIAMETER",
+    "TRUNK_DIAM",
+    "DBH_IN",
+    "DIAM"
+   ],
+   "height": [
+    "HEIGHT",
+    "TREE_HEIGHT",
+    "HT",
+    "HEIGHT_FT"
+   ],
+   "crown": [
+    "CROWN",
+    "SPREAD",
+    "CANOPY_DIA",
+    "CROWN_WIDTH"
    ]
   },
   "field_share": 0.3,
@@ -147,5 +166,8 @@
    ]
   },
   "domains": true
- }
+ },
+ "notes": [
+  "Trunk diameter, height and crown by their usual field names; the unit is decided by observe_land plants/trunk from the field name and the value range (VEG16), never by the country."
+ ]
 }
