@@ -43,6 +43,9 @@ pub fn draw(b: &mut Builder, map: &Map, lay: &Layers, lift: f64) -> Result<()> {
             let Some((u, len)) = dir(s[0], s[1]) else { continue };
             let n = [-u[1], u[0]];
             let at = |a: f64, o: f64| [s[0][0] + u[0] * a + n[0] * o, s[0][1] + u[1] * a + n[1] * o];
+            // on a raised bridge deck the track stands on the deck, not the ground under it
+            let deck = super::bridge::deck_under(map, b.ground(), at(len / 2.0, 0.0));
+            b.stand(deck);
             if r.in_street {
                 for k in [-1.0, 1.0] {
                     b.ribbon(at(0.0, off * k), at(len, off * k), d.width, street, &rail);
@@ -63,6 +66,7 @@ pub fn draw(b: &mut Builder, map: &Map, lay: &Layers, lift: f64) -> Result<()> {
                     b.bar(at(0.0, off * k), at(len, off * k), d.width, bed + sd, bed + sd + d.rail_height, &rail);
                 }
             }
+            b.stand(None);
             along += len;
         }
     }

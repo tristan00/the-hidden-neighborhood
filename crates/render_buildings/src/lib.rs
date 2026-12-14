@@ -20,7 +20,8 @@ use render_kit::{Builder, Grid, Piece, Rgb};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-/// material keys (defs/render/materials.toml)
+/// material keys (defs/render/materials.toml); walls and roofs add the map's material name
+/// ("wall/brick", "roof/unknown": body::key)
 pub const MATERIALS: &[&str] = &["wall", "plinth", "roof", "door", "glass", "frame", "trim", "sign", "prop", "fabric", "foliage", "floor", "inner_wall", "stair"];
 
 /// wall and plinth looks by wall material (defs/render/walls.toml)

@@ -30,6 +30,12 @@ pub struct Def {
     tyre: Rgb,
     /// sides of a wheel
     sides: usize,
+    /// prop kinds drawn as vehicles, the body by length, the height and colour where unstated
+    pub props: Vec<String>,
+    by_length: Vec<(f64, String)>,
+    longer: String,
+    height: f64,
+    colour: Rgb,
     body: BTreeMap<String, Body>,
 }
 
@@ -49,12 +55,30 @@ struct Body {
 impl Def {
     pub fn load() -> Result<Def> {
         let d: Def = map::defs::load("render/vehicles")?;
-        ensure!(d.body.contains_key(&d.unstated), "defs/render/vehicles.toml: no [body.{}]", d.unstated);
+        for b in std::iter::once(&d.unstated).chain(d.by_length.iter().map(|(_, b)| b)).chain([&d.longer]) {
+            ensure!(d.body.contains_key(b), "defs/render/vehicles.toml: no [body.{b}]");
+        }
         for (n, b) in &d.body {
             ensure!(b.stations.len() >= 2 && b.stations.windows(2).all(|w| w[1][0] > w[0][0]), "defs/render/vehicles.toml: [body.{n}] needs stations of rising share");
         }
         Ok(d)
     }
+}
+
+/// the map's observed vehicles (props of the kinds `props` names) as vehicles: measured length and
+/// width, facing the prop's yaw, the body by length
+pub fn from_props(map: &map::schema::Map, d: &Def) -> Vec<Vehicle> {
+    let num = |p: &map::schema::Prop, k: &str| p.attrs.get(k).and_then(|v| v.trim().parse::<f64>().ok());
+    map.props
+        .iter()
+        .filter(|p| d.props.contains(&p.kind))
+        .filter_map(|p| {
+            let (length, width) = (num(p, "length")?, num(p, "width")?);
+            let body = d.by_length.iter().find(|(l, _)| length < *l).map_or(&d.longer, |(_, b)| b).clone();
+            let colour = p.attrs.get("colour").and_then(|c| map::colour::parse(c)).unwrap_or(d.colour);
+            Some(Vehicle { p: p.p, heading: p.yaw, length, width, height: if p.height > 0.0 { p.height } else { d.height }, body, colour })
+        })
+        .collect()
 }
 
 pub fn draw(b: &mut Builder, list: &[Vehicle], d: &Def) {

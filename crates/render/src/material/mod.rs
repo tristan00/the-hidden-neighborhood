@@ -1,8 +1,8 @@
 //! The material table (defs/render/materials.toml): for every key a piece can name, how its surface
 //! answers light, the procedural texture that varies it (painted and baked once at start, in
 //! parallel), whether rain and snow change it, whether it is solid, and the light it gives off once
-//! the lamps are on. A key "role/name" (a role and the map's material name) is drawn with its own
-//! row when the table has one, else with its role's; an unknown role is an error.
+//! the lamps are on. Every key has its own row ("wall/brick": a role and the map's material name);
+//! a key without one is an error.
 
 mod bake;
 mod noise;
@@ -48,15 +48,13 @@ pub struct MaterialsDef {
 }
 
 impl MaterialsDef {
-    /// the row a piece's key is drawn with: its own, else its role's (the part before '/')
+    /// the row a piece's key is drawn with: every key the area crates draw with has its own row
+    /// ("wall/brick", "roof/unknown", "asphalt"), so a material name the map gains and the table
+    /// lacks is an error, never a silent stand-in
     pub fn row(&self, key: &str) -> Result<(&str, &Row)> {
-        if let Some((k, r)) = self.material.get_key_value(key) {
-            return Ok((k, r));
-        }
-        let role = key.split('/').next().unwrap_or(key);
-        match self.material.get_key_value(role) {
+        match self.material.get_key_value(key) {
             Some((k, r)) => Ok((k, r)),
-            None => bail!("material {key} is not in defs/render/materials.toml (nor its role {role})"),
+            None => bail!("material {key} is not in defs/render/materials.toml"),
         }
     }
 
@@ -82,6 +80,8 @@ pub struct SurfaceUniform {
     /// the cutaway: the walker's eye and the radius (0 off); the camera and whether solid
     pub cut: Vec4,
     pub cut_from: Vec4,
+    /// x: the luminance (cd/m2) of the surroundings, lighting what sees no sky
+    pub bounce: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -122,6 +122,7 @@ fn uniform(row: &Row, w: &Weather, d: &WeatherDef) -> SurfaceUniform {
         snow: Vec4::new(s.red, s.green, s.blue, 1.0),
         cut: Vec4::ZERO,
         cut_from: Vec4::new(0.0, 0.0, 0.0, flag(row.solid)),
+        bounce: Vec4::ZERO,
     }
 }
 
@@ -155,12 +156,14 @@ pub fn build(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, images: &m
 }
 
 /// the weather or the lamps changed: every material follows
-pub fn follow(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, lamps_on: bool, table: &Table, materials: &mut Assets<World>) {
+#[allow(clippy::too_many_arguments)]
+pub fn follow(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, lamps_on: bool, surround: f64, table: &Table, materials: &mut Assets<World>) {
     for (key, h) in &table.handles {
         let (Some(mut m), Some(row)) = (materials.get_mut(h), defs.material.get(key)) else { continue };
         let cut = (m.extension.u.cut, m.extension.u.cut_from);
         m.extension.u = uniform(row, weather, wd);
         (m.extension.u.cut, m.extension.u.cut_from) = (cut.0, cut.1.truncate().extend(m.extension.u.cut_from.w));
+        m.extension.u.bounce = Vec4::new(surround as f32, 0.0, 0.0, 0.0);
         let glow = if lamps_on { row.glow } else { 0.0 };
         m.base.emissive = LinearRgba::rgb(glow, glow, glow);
     }
@@ -171,14 +174,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keys_resolve_to_their_row_or_their_role() {
+    fn every_key_has_its_own_row() {
         map::defs::init(&map::defs::test_root());
         let d: MaterialsDef = map::defs::typed(map::defs::raw("render/materials").unwrap(), "render/materials").unwrap();
         d.check().unwrap();
         assert_eq!(d.row("wall/brick").unwrap().0, "wall/brick");
-        assert_eq!(d.row("wall/adobe").unwrap().0, "wall");
-        assert_eq!(d.row("roof").unwrap().0, "roof");
-        assert!(d.row("nonsense/brick").is_err());
+        assert!(d.row("wall/adobe").is_err());
+        // every wall and roof material the buildings are coloured by has its own row
+        let colours = |f: &str| -> Vec<String> {
+            let v: toml::Value = toml::from_str(&std::fs::read_to_string(map::defs::root().join("defs").join(f)).unwrap()).unwrap();
+            v["colour"].as_table().unwrap().keys().cloned().collect()
+        };
+        for (role, f) in [("wall", "render/walls.toml"), ("roof", "render/roofs.toml")] {
+            for m in colours(f) {
+                assert!(d.row(&format!("{role}/{m}")).is_ok(), "{role}/{m}");
+            }
+        }
         // every texture paints and bakes
         for (k, t) in &d.texture {
             let small = TextureDef { pixels: 16, ..t.clone() };

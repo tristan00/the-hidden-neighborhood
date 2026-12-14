@@ -87,3 +87,17 @@ fn every_row_draws_and_dens_show() {
     let (lo, _) = p[0].mesh.bounds().unwrap();
     assert!((lo[2] - 8.0).abs() < 1e-5, "a drey up in its tree");
 }
+
+#[test]
+fn observed_cars_are_drawn_as_bodies_of_their_size() {
+    let mut m = Map::default();
+    let mut car = prop("car", "", [0.0, 0.0], 0.0);
+    car.attrs.insert("length".into(), "4.5".into());
+    car.attrs.insert("width".into(), "1.8".into());
+    m.props.push(car);
+    let p = draw(m);
+    let (lo, hi) = p["vehicle"].bounds().unwrap();
+    // facing north (yaw 0): 4.5 m along y, 1.8 m across x
+    assert!((hi[1] - lo[1] - 4.5).abs() < 0.1 && hi[0] - lo[0] <= 1.85, "{lo:?} {hi:?}");
+    assert!(!p.contains_key("prop"), "a car is not also drawn as an unknown prop");
+}

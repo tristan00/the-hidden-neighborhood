@@ -62,6 +62,16 @@ pub fn read_map(p: &Path) -> Result<map::schema::Map> {
     serde_json::from_str(&std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?).with_context(|| format!("parsing {}", p.display()))
 }
 
+/// the game layer written beside the map (game.json), where there is one
+pub fn read_game(map: &Path) -> Result<Option<map::game::GameLayer>> {
+    let p = map.with_file_name("game.json");
+    if !p.exists() {
+        return Ok(None);
+    }
+    let s = std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
+    Ok(Some(serde_json::from_str(&s).with_context(|| format!("parsing {}", p.display()))?))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Pose {

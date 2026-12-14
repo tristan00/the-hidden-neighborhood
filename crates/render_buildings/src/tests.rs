@@ -17,7 +17,26 @@ fn house(roof: &str) -> Building {
 fn draw(bs: Vec<Building>) -> BTreeMap<String, Mesh> {
     map::defs::init(&map::defs::test_root());
     let m = Map { buildings: bs, ..Default::default() };
-    pieces(&m, None).unwrap().into_iter().map(|p| (p.material, p.mesh)).collect()
+    // by role: "wall/brick" is a wall
+    let mut out: BTreeMap<String, Mesh> = BTreeMap::new();
+    for p in pieces(&m, None).unwrap() {
+        let role = p.material.split('/').next().unwrap_or_default().to_string();
+        let e = out.entry(role).or_default();
+        e.positions.extend(p.mesh.positions);
+        e.normals.extend(p.mesh.normals);
+        e.uvs.extend(p.mesh.uvs);
+        e.colours.extend(p.mesh.colours);
+    }
+    out
+}
+
+#[test]
+fn walls_and_roofs_name_their_material() {
+    map::defs::init(&map::defs::test_root());
+    let m = Map { buildings: vec![house("gabled")], ..Default::default() };
+    let keys: Vec<String> = pieces(&m, None).unwrap().into_iter().map(|p| p.material).collect();
+    assert!(keys.contains(&"wall/brick".to_string()) && keys.contains(&"roof/tile".to_string()), "{keys:?}");
+    assert_eq!(crate::body::key("wall", ""), "wall/unknown");
 }
 
 fn top(m: &Mesh) -> f32 {
@@ -165,7 +184,7 @@ fn a_map_with_terrain_says_what_ground_each_building_stands_on() {
     b.ground = Some(5.0);
     let m = Map { buildings: vec![b], ..Default::default() };
     let p = pieces(&m, Some(&g)).unwrap();
-    let wall = &p.iter().find(|x| x.material == "wall").unwrap().mesh;
+    let wall = &p.iter().find(|x| x.material == "wall/brick").unwrap().mesh;
     assert!((top(wall) - 11.0).abs() < 1e-4);
 }
 

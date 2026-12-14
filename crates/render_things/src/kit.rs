@@ -35,9 +35,9 @@ pub fn measures(h: f64, attrs: &BTreeMap<String, String>) -> BTreeMap<String, f6
     nums
 }
 
-pub fn draw(b: &mut Builder, map: &Map, kit: &Kit) -> Result<()> {
+pub fn draw(b: &mut Builder, map: &Map, kit: &Kit, vehicles: &[String]) -> Result<()> {
     let mut unknown = BTreeMap::<String, usize>::new();
-    for p in &map.props {
+    for p in map.props.iter().filter(|p| !vehicles.contains(&p.kind)) {
         b.stand(b.ground().map(|g| g.at(p.p)));
         let kind = key(kit, p);
         // yaw is the compass bearing the prop faces

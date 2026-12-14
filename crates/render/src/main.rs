@@ -60,7 +60,9 @@ fn main() -> Result<()> {
     let map = shots::args::read_map(&a.map)?;
     let ground = |c: &mut Cam| c.ground = map.terrain.as_ref().map_or(0.0, |t| t.at([c.x, c.y]));
     let sheet = &defs.materials.sheet;
-    let pieces = if a.sheet { shots::sheet::pieces(&defs.materials, sheet) } else { stream::pieces(&map, &defs)? };
+    let conditions = light::conditions(&defs, &map.meta, a.when.day, a.when.hour, a.when.utc.as_deref(), a.when.weather.as_deref())?;
+    let season = light::season::at(&conditions.time, map.meta.lat, &defs.light.season);
+    let pieces = if a.sheet { shots::sheet::pieces(&defs.materials, sheet) } else { stream::pieces(&map, shots::args::read_game(&a.map)?.as_ref(), &defs, season)? };
     if a.sheet && !argv.iter().any(|x| x == "--cam" || x == "--poses") {
         // the sheet's own camera, unless one is given; the sheet stands on the zero plane, wherever
         // the map's ground is
@@ -73,9 +75,8 @@ fn main() -> Result<()> {
     }
     let lens = Lens { fov: a.fov, far: stream::reach(&pieces) };
     let started = Instant::now();
-    let chunks = stream::chunks(&pieces, &defs)?;
+    let chunks = stream::chunks(&pieces, &defs, a.shots.is_none())?;
     let stats = Stats { build_s: started.elapsed().as_secs_f64(), ..default() };
-    let conditions = light::conditions(&defs, &map.meta, a.when.day, a.when.hour, a.when.utc.as_deref(), a.when.weather.as_deref())?;
     let mut app = App::new();
     let log = LogPlugin { level: Level::WARN, ..default() };
     match a.shots.take() {

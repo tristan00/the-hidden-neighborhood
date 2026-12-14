@@ -106,6 +106,17 @@ pub fn daylight(elevation: f64, cloud: f64, outside: f64, d: &DaylightDef) -> Da
     Daylight { global, direct: 1.0 - cloud, sky: (global - direct_cloudy).max(0.0) }
 }
 
+/// the luminance (cd/m2) of the surroundings (facades, ground) of albedo `albedo` under this
+/// daylight, the sun `elevation` degrees up: what lights a surface where it sees no sky
+pub fn surround(elevation: f64, day: &Daylight, albedo: f64) -> f64 {
+    let el = elevation.to_radians();
+    let direct = (day.global - day.sky).max(0.0);
+    // the beam at normal incidence on the mean vertical surface: max(0, cos) over bearings is 1/pi
+    let vertical_direct = if el > 0.0 { direct / el.sin() * el.cos() / std::f64::consts::PI } else { 0.0 };
+    let vertical = vertical_direct + 0.5 * day.sky + 0.5 * albedo * day.global;
+    albedo * vertical / std::f64::consts::PI
+}
+
 /// the exposure value (EV at the def's ISO) an incident-light meter gives for `lux`, never below
 /// the night street's illuminance
 pub fn ev100(lux: f64, e: &ExposureDef) -> f64 {

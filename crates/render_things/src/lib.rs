@@ -1,7 +1,7 @@
 //! Things as pieces: every prop, piece of street and yard furniture, playground and yard object
 //! from the part table (`kit`), barriers by their form (`barrier`), wires hanging between their
-//! points (`wire`), and vehicles as parametric bodies (`vehicle`, only those the map or the game
-//! layer holds). Values in defs/render/parts.toml, barriers.toml, wires.toml, vehicles.toml.
+//! points (`wire`), and vehicles as parametric bodies (`vehicle`: the map's observed cars, and
+//! any the game layer holds). Values in defs/render/parts.toml, barriers.toml, wires.toml, vehicles.toml.
 
 mod barrier;
 mod kit;
@@ -21,7 +21,9 @@ pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
     let kit = kit::load()?;
     let mut b = Builder::new(ground.cloned());
     barrier::draw(&mut b, map)?;
-    kit::draw(&mut b, map, &kit)?;
+    let cars = vehicle::Def::load()?;
+    kit::draw(&mut b, map, &kit, &cars.props)?;
+    vehicle::draw(&mut b, &vehicle::from_props(map, &cars), &cars);
     wire::draw(&mut b, map)?;
     Ok(b.finish())
 }

@@ -55,11 +55,17 @@ fn starts(r: &[Pt]) -> Vec<f64> {
     s
 }
 
+/// a piece's material key: the role and the map's material name, "unknown" when the map has none
+pub fn key(role: &str, material: &str) -> String {
+    format!("{role}/{}", if material.is_empty() { "unknown" } else { material })
+}
+
 pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
     let wall_c = look(body.wall_colour, &d.walls.colour, body.wall_material);
-    let wall = Paint::new("wall", wall_c);
+    // the material table draws each wall and roof material with its own texture
+    let wall = Paint::new(&key("wall", body.wall_material), wall_c);
     let plinth = Paint::new("plinth", look(&[], &d.walls.plinth, body.wall_material));
-    let roof = Paint::new("roof", look(body.roof_colour, &d.roofs.colour, body.roof_material));
+    let roof = Paint::new(&key("roof", body.roof_material), look(body.roof_colour, &d.roofs.colour, body.roof_material));
     let rise = body.ridge - body.eave;
     let index = |r: &Vec<Pt>| body.rings.iter().position(|x| std::ptr::eq(x, r)).unwrap_or(0);
     let (z0, floor) = (body.base + body.foot, body.base + body.floor);

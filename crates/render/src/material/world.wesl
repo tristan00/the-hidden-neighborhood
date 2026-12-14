@@ -30,6 +30,8 @@ struct Surface {
     // whether this surface is solid (w)
     cut: vec4<f32>,
     cut_from: vec4<f32>,
+    // x: the luminance (cd/m2) of the surroundings (facades, ground), lighting what sees no sky
+    bounce: vec4<f32>,
 }
 
 @group(3) @binding(100) var<uniform> surface: Surface;
@@ -108,6 +110,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     rough = mix(rough, surface.answer.w, snow);
     pbr_input.N = normalize(mix(pbr_input.N, normalize(in.world_normal), snow));
     pbr_input.material.base_color = vec4<f32>(colour, 1.0);
+    // one bounce from the surroundings over the share of the hemisphere that sees no sky; diffuse
+    // only (a metal reflects, it does not scatter), exposed like the rest of the light (alpha 1)
+    let bounce = colour * (1.0 - pbr_input.material.metallic) * (1.0 - sky) * surface.bounce.x;
+    pbr_input.material.emissive = vec4<f32>(pbr_input.material.emissive.rgb + bounce, 1.0);
     pbr_input.material.perceptual_roughness = rough;
 
     var out: FragmentOutput;
