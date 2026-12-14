@@ -1,0 +1,64 @@
+{
+ "id": "tcd_trees",
+ "name": "Tree cover from a SegFormer trained on OAM-TCD (Restor / ETH Zurich), run on the orthophoto where the place has no lidar",
+ "license": "CC BY-NC 4.0 (the TCD tree-crown models and the OAM-TCD dataset's non-commercial part); non-commercial use accepted for now by decision D7 in TASKS.md; outputs derived from the orthophoto",
+ "notes": [
+  "OAM-TCD: Veitch-Michaelis et al. 2024, 'OAM-TCD: A globally diverse dataset of high-resolution tree cover maps' (NeurIPS Datasets and Benchmarks): OpenAerialMap images at 10 cm per pixel in 2048 x 2048 tiles, every tree or tree group outlined. Class 1 is tree cover.",
+  "The weights are trained by tools/setup.py on that dataset into out/models/tcd_segformer (not downloaded); that training step is not written yet, so a place without lidar fails the build here until it is (missing setup is a hard error).",
+  "Not fetched where the place has lidar: the lidar measures crowns.",
+  "Run in tiles of 1024 px (half the dataset's 2048 px tiles, to fit a consumer GPU's memory) overlapping by 128 px (an eighth, the seg_ortho runner's share); normalised with the ImageNet mean and std the SegFormer encoders were pretrained with."
+ ],
+ "role": "raster",
+ "adapter": "model",
+ "priority": 0,
+ "coverage": "global",
+ "unless": [
+  "lidar"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "input": "ortho",
+  "input_bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "script": "tools/segformer.py",
+  "model": {
+   "hub_id": "out/models/tcd_segformer",
+   "native_m": 0.1,
+   "tile": 1024,
+   "overlap": 128,
+   "mean": [
+    0.485,
+    0.456,
+    0.406
+   ],
+   "std": [
+    0.229,
+    0.224,
+    0.225
+   ],
+   "batch": 4
+  },
+  "packages": [
+   [
+    "torch",
+    "torch"
+   ],
+   [
+    "transformers",
+    "transformers"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ]
+  ],
+  "classes": [
+   "background",
+   "tree"
+  ],
+  "python": "python"
+ }
+}

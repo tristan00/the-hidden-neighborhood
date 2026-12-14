@@ -11,7 +11,7 @@ fn square(x0: f64, y0: f64, s: f64) -> Vec<[f64; 2]> {
 }
 
 fn surface(kind: &str, ring: Vec<[f64; 2]>, lift: f64) -> Surface {
-    Surface { kind: kind.into(), rings: vec![ring], lot: None, inferred: false, source: String::new(), lift, filled_by: String::new(), material: String::new(), colour: Vec::new() }
+    Surface { kind: kind.into(), rings: vec![ring], lot: None, inferred: false, source: String::new(), lift, area_use: String::new(), filled_by: String::new(), material: String::new(), colour: Vec::new() }
 }
 
 fn curb(line: Vec<[f64; 2]>, height: f64, lowered: bool) -> Curb {

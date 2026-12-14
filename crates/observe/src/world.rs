@@ -192,6 +192,6 @@ impl World {
         if m.0.is_empty() {
             return;
         }
-        self.map.surfaces.push(Surface { kind: kind.into(), rings: gx::rings_of(&m), lot, inferred, source: source.into(), lift: 0.0, filled_by: String::new(), material: String::new(), colour: Vec::new() });
+        self.map.surfaces.push(Surface { kind: kind.into(), rings: gx::rings_of(&m), lot, inferred, source: source.into(), lift: 0.0, area_use: String::new(), filled_by: String::new(), material: String::new(), colour: Vec::new() });
     }
 }

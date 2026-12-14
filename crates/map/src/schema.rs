@@ -83,6 +83,9 @@ pub struct Surface {
     /// height (m) the surface stands above the ground: a sidewalk behind a raised curb
     #[serde(default)]
     pub lift: f64,
+    /// the use of the mapped area it lies in (playground, pitch, wood ...); empty outside one
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub area_use: String,
     /// the fill module that made it; empty when observed or inferred from observation
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub filled_by: String,
@@ -353,10 +356,14 @@ pub struct Tree {
     /// crown form class (defs/flora.toml forms), empty when unknown
     #[serde(default)]
     pub form: String,
-    /// where the form came from: species, cultivar, genus (the tree's name) or lidar (the crown's
-    /// measured profile)
+    /// where the form came from: species, cultivar, genus (the tree's name), lidar (the crown's
+    /// measured profile), local or gbif (the commonest of the named trees or records around)
     #[serde(default)]
     pub form_from: String,
+    /// the crown's measured radius (m) at evenly spaced heights from its base (first) to its top
+    /// (last), from the lidar; empty when not measured
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profile: Vec<f64>,
     pub source: String,
     pub inferred: bool,
     /// the fill module that made it; empty when observed or inferred from observation
@@ -370,6 +377,9 @@ pub struct Shrub {
     pub rings: Rings,
     pub height: f64,
     pub source: String,
+    /// the outline or height is not observed (a mapped point given a size)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inferred: bool,
     /// the fill module that made it; empty when observed or inferred from observation
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub filled_by: String,
@@ -512,6 +522,18 @@ pub struct Map {
     /// the ground's elevation; absent where no source measures it (the map is then flat)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terrain: Option<Terrain>,
+    /// woods (their crowns are in `trees`)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub woods: Vec<crate::land::Wood>,
+    /// water drawn flat at its measured level
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub water: Vec<crate::land::Water>,
+    /// when plants are in leaf
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub season: Option<crate::land::Season>,
+    /// the land beyond the map square
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<crate::land::Backdrop>,
     /// building insides (fill)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interiors: Vec<crate::layers::Interior>,
@@ -534,6 +556,9 @@ pub struct Terrain {
     pub ny: usize,
     pub datum: f64,
     pub z: Vec<f32>,
+    /// nodes no raster measured, filled from their measured neighbours (indices into `z`)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filled: Vec<u32>,
 }
 
 impl Terrain {

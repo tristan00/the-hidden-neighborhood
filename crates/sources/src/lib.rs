@@ -260,6 +260,12 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
         ledger.gap("rasters given by more than one source (the higher priority, then the finest, kept)", dropped.join("; "));
     }
     for m in models {
+        // a model another source's raster makes unneeded (its `unless`) is not run
+        let by: Vec<&String> = m.unless.iter().filter(|u| f.rasters.iter().any(|r| &r.source == *u)).collect();
+        if !by.is_empty() {
+            ledger.source(&m.id, Status::Empty, 0, std::time::Duration::ZERO, format!("not run: {by:?} given here by other sources"));
+            continue;
+        }
         let t = Instant::now();
         let r = fetch_one(&m, proj, half, &f.rasters);
         take(&mut f, &mut prio, ledger, &mut failed, m, r, t.elapsed());

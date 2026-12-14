@@ -1,9 +1,16 @@
 //! Shrubs: low woody vegetation (bushes, shrub beds, unclipped hedges) seen in a lidar raster as
 //! a surface between shrub heights over the ground. Under a crown nothing tells shrubs from the
-//! trunk and low limbs (both return at shrub height), so shrubs there are a gap. Kept only on soft ground (not on paving, where
-//! low returns are cars), away from buildings, and as bodies wide enough not to be a fence, a pole
-//! or a trunk (an opening by `open_m`). Above `veg_above` a cell must have the split returns of
-//! foliage (a shed roof has none). No shrub is assumed: where the raster is missing this is a gap.
+//! trunk and low limbs (both return at shrub height), so shrubs there are a gap. Kept only on soft
+//! ground (not on paving, where low returns are cars) and as bodies wide enough not to be a fence, a
+//! pole or a trunk (an opening by `open_m`). Above `veg_above` a cell must have the split returns of
+//! foliage (a shed roof has none). Next to a wall (within `building_gap`), where walls and eaves
+//! return at shrub height too, a cell is a shrub only where the aerial cover sees vegetation there
+//! (foundation plantings); elsewhere near walls it is not taken. No shrub is assumed: where the
+//! raster is missing this is a gap.
+//!
+//! Mapped shrubs (points with a height): a lidar body holding one is that shrub; one no body holds
+//! is drawn as a disc as wide as its stated crown, else as wide as it is tall, at its stated height,
+//! else the place's median shrub height, marked inferred.
 
 use map::claims::matches;
 use map::gx::{self, P};
@@ -33,7 +40,11 @@ struct Def {
     min_area: f64,
     /// half width (m) kept clear around barrier lines
     barrier_gap: f64,
-
+    /// aerial cover classes that are vegetation (a shrub next to a wall must be seen as one)
+    green: Vec<String>,
+    /// mapped shrubs: claim kind, and the height (m) of one when neither it nor the place's lidar says
+    mapped: String,
+    default_height: f64,
 }
 
 pub fn run(w: &mut World) -> Result<()> {
@@ -52,16 +63,22 @@ pub fn run(w: &mut World) -> Result<()> {
     let n = (2.0 * half / cell).ceil() as usize;
     let centre = |i: usize, j: usize| P { x: -half + (i as f64 + 0.5) * cell, y: -half + (j as f64 + 0.5) * cell };
     // where shrubs may stand: soft or unsurfaced ground, off the carriageway, clear of buildings
-    let hard: Vec<geo::MultiPolygon> = w.map.surfaces.iter().filter(|s| !matches(Some(&s.kind), &d.on)).map(|s| gx::poly_of(&s.rings)).collect();
+    // an inferred surface (ground hidden from the imagery, given what surrounds it) does not stop a
+    // shrub the lidar sees
+    let hard: Vec<geo::MultiPolygon> = w.map.surfaces.iter().filter(|s| !s.inferred && !matches(Some(&s.kind), &d.on)).map(|s| gx::poly_of(&s.rings)).collect();
     let hard = gx::union_all(&hard);
     let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
     let near_blds = gx::close(&blds, 0.0).buffer(d.building_gap);
+    let green: Vec<&str> = d.green.iter().map(String::as_str).collect();
+    let cover = w.cover.clone();
+    let mut near = map::grid::Mask::empty(n, n, -half, -half, cell);
+    near.fill(&near_blds, true);
     // barriers already drawn (a board fence two cells thick is no shrub)
     let fences: Vec<geo::MultiPolygon> = w.map.barriers.iter().map(|b| {
         let l: Vec<P> = b.line.iter().map(|q| P { x: q[0], y: q[1] }).collect();
         gx::strip(&l, d.barrier_gap, d.barrier_gap)
     }).collect();
-    let blocked = gx::union_all(&[hard, w.net.carriage.clone(), near_blds, gx::union_all(&fences)]);
+    let blocked = gx::union_all(&[hard, w.net.carriage.clone(), blds.clone(), gx::union_all(&fences)]);
 
     let mut mask = vec![false; n * n];
     for j in 0..n {
@@ -70,6 +87,10 @@ pub fn run(w: &mut World) -> Result<()> {
             let (Some(h), Some(v)) = (r.at(hb, p), r.at(vb, p)) else { continue };
             let (h, v) = (h as f64, v as f64);
             mask[j * n + i] = h >= d.height[0] && h <= d.height[1] && (h < d.veg_above || v >= d.veg_min);
+            // next to a wall: only where the imagery sees vegetation
+            if mask[j * n + i] && near.v[j * n + i] {
+                mask[j * n + i] = cover.as_ref().and_then(|c| c.at(p)).is_some_and(|k| green.contains(&k));
+            }
         }
     }
     let shrubs_raw = gx::grid_region(n, n, -half, -half, cell, |i, j| mask[j * n + i]);
@@ -104,10 +125,35 @@ pub fn run(w: &mut World) -> Result<()> {
             continue;
         }
         hs.sort_by(|a, b| a.total_cmp(b));
-        out.push(Shrub { rings: gx::rings_of(&gx::mp(poly)), height: hs[hs.len() / 2], source: d.raster.clone(), filled_by: String::new() });
+        out.push(Shrub { rings: gx::rings_of(&gx::mp(poly)), height: hs[hs.len() / 2], source: d.raster.clone(), inferred: false, filled_by: String::new() });
     }
     w.ledger.observe("shrub bodies seen in the lidar", out.len());
     w.ledger.gap("shrubs under tree crowns", "trunks and low limbs return at shrub height too");
-    w.map.shrubs = out;
+    let mut hs: Vec<f64> = out.iter().map(|s| s.height).collect();
+    let median = super::median(&mut hs);
+    mapped(w, &d, &mut out, median);
+    w.map.shrubs.extend(out);
     Ok(())
+}
+
+/// mapped shrub points: a seen body holding one is that shrub; others are discs, marked inferred
+fn mapped(w: &mut World, d: &Def, out: &mut Vec<Shrub>, median: Option<f64>) {
+    let (mut held, mut drawn) = (0, 0);
+    for c in w.facts.get(&d.mapped).to_vec() {
+        let Some(p) = c.point() else { continue };
+        if !w.in_bounds(p) {
+            continue;
+        }
+        if out.iter().any(|s| gx::poly_of(&s.rings).contains(&geo::Point(p))) {
+            held += 1;
+            continue;
+        }
+        let height = c.f("height").or(median).unwrap_or(d.default_height);
+        let r = c.f("crown").unwrap_or(height) / 2.0;
+        let disc = geo::Buffer::buffer(&geo::Point(p), r);
+        out.push(Shrub { rings: gx::rings_of(&disc), height, source: c.source.clone(), inferred: true, filled_by: String::new() });
+        drawn += 1;
+    }
+    w.ledger.observe("mapped shrubs seen in the lidar", held);
+    w.ledger.infer("mapped shrubs drawn as discs (a size not seen)", drawn);
 }
