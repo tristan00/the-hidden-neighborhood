@@ -5,6 +5,7 @@ pub mod claims;
 pub mod colour;
 pub mod defs;
 pub mod grid;
+pub mod ground;
 pub mod integrity;
 pub mod game;
 pub mod gx;

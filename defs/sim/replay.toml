@@ -43,3 +43,15 @@ week_runs = 4
 week_days = 7
 week_hour = 8.0
 week_live_s = 600.0
+
+# the test course (crates/sim/src/replay/course.rs): adult bodies (animals 3 years: every kind adult;
+# people 35, the scenarios' adult), dropped from 1, 2, 4 and 8 m (a fence, a shed roof, a house
+# eave, a third storey), and tried against gaps of 5 cm (chain link), 10 cm (railings), 20 and 30 cm
+# (fence boards missing, a field gate's rails: defs/sim/body.toml [gap]); each run at most 400
+# ticks (20 s)
+[course]
+age = 3.0
+person_age = 35.0
+drops = [1.0, 2.0, 4.0, 8.0]
+gaps = [0.05, 0.1, 0.2, 0.3]
+max_ticks = 400

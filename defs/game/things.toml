@@ -23,6 +23,11 @@ water_every_m = 6.0
 # things a body reaches from where it stands (m): an arm or a muzzle's reach, the old sim's
 # things_in_reach (remote sim/humans.rs) - a game rule
 reach_m = 1.0
+# a growing thing (garden beds) holds nothing at a month mean of 5 C (the thermal growing season's
+# threshold, ETCCDI GSL; defs/concepts/season.toml) and its full stock at 20 C (cool-season and
+# warm-season vegetables grow best at 15-24 C: University extension planting guides); with no
+# climate normals it holds nothing (no guess)
+grow_c = [5.0, 20.0]
 
 [kind.street_bin]
 props = ["trash_can", "waste_basket"]
@@ -84,6 +89,9 @@ radius = 1.0
 height = 0.0
 [kind.garden_bed]
 surfaces = ["flowerbed", "garden", "planter", "vegetable_garden", "allotment"]
+props = ["raised_bed", "planter"]
+grows = true
+approach = true
 food = 0.25
 refill_days = 7.0
 flags = ["dig"]
@@ -126,6 +134,7 @@ height = 0.0
 # backyard trampolines; retailer size tables)
 [kind.play_set]
 props = ["trampoline", "swing", "slide", "play_structure", "climbing_frame"]
+approach = true
 flags = ["climb", "shelter"]
 radius = 1.83
 height = 0.9

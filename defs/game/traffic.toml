@@ -98,3 +98,11 @@ living_street = 80.0
 service = 80.0
 alley = 80.0
 link = 3700.0
+
+# the measure of a drive out (crates/game/src/drivable.rs, GAM112): sampled every 0.25 m (half a
+# tyre's contact length, finer than the 0.5 m game grid); a barrier is crossed through an opening
+# only at a vehicle gate at least 2 m wide (a single-car driveway gate is 2.4-3 m; 2 m is a car's
+# width plus mirrors)
+[measure]
+step_m = 0.25
+gate_m = 2.0

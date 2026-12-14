@@ -5,9 +5,11 @@
 //! observed), framed and filled as its host's form. A barrier stands on the ground along its line,
 //! its foot `footing` below it so no gap shows on a slope. A form the map leaves unknown, or one
 //! the table lacks, is drawn as the table's `unstated` form in the unstated colour: a plain slab
-//! as thick as measured that shows the map holds a barrier of no known form.
+//! as thick as measured that shows the map holds a barrier of no known form. A retaining wall whose
+//! high side the map states stands between its two ground levels (retaining.rs).
 
 mod form;
+mod retaining;
 
 use anyhow::{ensure, Result};
 use form::{parts, Form};
@@ -55,17 +57,21 @@ const UNSTATED: &str = "unstated";
 pub fn draw(b: &mut Builder, map: &Map) -> Result<()> {
     let d = Def::load()?;
     b.stand(None);
+    let ground = map::ground::Ground::new(map);
     for br in map.barriers.iter().filter(|br| !d.plant(&br.form)) {
-        one(b, br, &d);
+        one(b, br, &d, ground.as_ref());
     }
     Ok(())
 }
 
-fn one(b: &mut Builder, br: &Barrier, d: &Def) {
+fn one(b: &mut Builder, br: &Barrier, d: &Def, ground: Option<&map::ground::Ground>) {
     let (f, paint) = match d.form.get(&br.form) {
         Some(f) => (f, Paint::new("barrier", d.colour(&br.material))),
         None => (&d.form[UNSTATED], Paint::new("barrier", d.colour(UNSTATED))),
     };
+    if br.kind == map::ground::RETAINING && retaining::draw(b, br, f, ground, d, &paint) {
+        return;
+    }
     let (runs, gates) = split(br);
     let plinth = br.base.as_ref().filter(|x| x.height > 0.0 && x.height < br.height);
     let z0 = plinth.map_or(-d.footing, |x| x.height);

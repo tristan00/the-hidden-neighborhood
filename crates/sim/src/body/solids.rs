@@ -6,7 +6,7 @@
 use super::Def;
 use crate::geom::{self, Pt};
 use map::game::GameLayer;
-use map::schema::{Map, Terrain};
+use map::schema::Map;
 
 #[derive(Clone, Debug)]
 pub enum Form {
@@ -86,7 +86,7 @@ pub struct Solids {
     pub dynamic: Vec<Solid>,
     /// water outlines (map surfaces of the water kinds)
     pub water: Vec<Vec<Pt>>,
-    terrain: Option<Terrain>,
+    terrain: Option<map::ground::Ground>,
     cell: f64,
     origin: Pt,
     n: [usize; 2],
@@ -136,7 +136,7 @@ impl Solids {
     }
 
     pub fn from_map(map: &Map, layer: &GameLayer, things: &[(Pt, f64, f64)], d: &Def) -> Solids {
-        let terrain = map.terrain.clone();
+        let terrain = map::ground::Ground::new(map);
         let g = |p: Pt| terrain.as_ref().map_or(0.0, |t| t.at(p));
         let mut list = vec![];
         let solid = |form, base: f64, top: f64, grip: &str, owner| Solid { form, base, top, ridge: top, grip: grip.to_string(), gap: 0.0, width: 0.0, perch: 0.0, doors: vec![], owner, see_through: 0.0 };

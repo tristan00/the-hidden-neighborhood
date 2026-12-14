@@ -6,6 +6,7 @@
 
 pub mod access;
 pub mod body;
+pub mod drivable;
 pub mod grid;
 pub mod homes;
 pub mod hours;

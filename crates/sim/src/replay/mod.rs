@@ -2,6 +2,7 @@
 //! scenarios that check the game headless on a place or the test course. Values in
 //! `defs/sim/replay.toml`.
 
+pub mod course;
 pub mod hash;
 pub mod log;
 pub mod rng;
@@ -16,6 +17,7 @@ use std::sync::OnceLock;
 pub struct Def {
     pub hash_every: u64,
     pub scenario: ScenarioDef,
+    pub course: CourseDef,
 }
 
 #[derive(Deserialize)]
@@ -40,6 +42,16 @@ pub struct ScenarioDef {
     pub week_days: u32,
     pub week_hour: f64,
     pub week_live_s: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CourseDef {
+    pub age: f64,
+    pub person_age: f64,
+    pub drops: Vec<f64>,
+    pub gaps: Vec<f64>,
+    pub max_ticks: usize,
 }
 
 static D: OnceLock<Def> = OnceLock::new();

@@ -264,6 +264,9 @@ pub struct Thing {
     pub range: f64,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub cone: f64,
+    /// where a body stands to use it (a bed's tend spot, a play set's approach), when not at it
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Pt>,
 }
 
 fn is_zero(v: &f64) -> bool {

@@ -65,6 +65,7 @@ pub struct TrafficDef {
     pub pull_out: f64,
     pub pull_out_speed: f64,
     pub drive_out_speed: f64,
+    pub measure: crate::drivable::MeasureDef,
 }
 
 pub fn td() -> Result<TrafficDef> {
@@ -234,6 +235,15 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     if stuck > 0 {
         c.ledger.param("game.traffic.cars_without_drive_out", serde_json::json!(stuck), true, stuck);
     }
+    // what the drives out cross that a car should not (GAM112)
+    let mut off = crate::drivable::Measure::default();
+    for car in cars.iter().filter(|x| !x.out.is_empty() && x.spot != "kerb") {
+        let m = crate::drivable::measure(map, g, &t.measure, &car.out);
+        off.lawn_m += m.lawn_m;
+        off.building_m += m.building_m;
+        off.fences += m.fences;
+    }
+    c.ledger.param("game.traffic.drive_out_off_drivable", serde_json::json!({"lawn_m": off.lawn_m, "building_m": off.building_m, "fence_crossings": off.fences}), false, off.fences);
     // a kerb car pulls out into the nearest lane, joining it `pull_out` m ahead (GAM214); off-street
     // cars leave at the drive's speed, kerb cars at the pull-out speed
     for car in cars.iter_mut().filter(|x| x.home.is_some()) {

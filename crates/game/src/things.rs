@@ -49,6 +49,11 @@ pub struct KindDef {
     pub range: f64,
     pub cone: f64,
     pub wall_reach: f64,
+    /// its stock grows with the month's warmth (a bed's crop, GAM160)
+    pub grows: bool,
+    /// a body uses it from a spot beside it on its home's side (a bed's tend spot, a play set's
+    /// approach point)
+    pub approach: bool,
 }
 
 /// a camera's facing: its stated compass direction (deg clockwise from north), else away from the
@@ -101,6 +106,8 @@ pub struct ThingsDef {
     pub reach_m: f64,
     pub kind: BTreeMap<String, KindDef>,
     pub store: Vec<StoreDef>,
+    /// a growing thing's stock is nil at a month mean of grow_c[0] (C) and full at grow_c[1]
+    pub grow_c: [f64; 2],
 }
 
 pub fn td() -> Result<ThingsDef> {
@@ -153,7 +160,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         c.note("things", "opening hours", format!("the map carries no opening hours: {filled_hours} stores take their category's default (defs/game/things.toml), marked filled"));
     }
     let mut out: Vec<Thing> = vec![];
-    let mk = |kind: &str, k: &KindDef, p: Pt, z: f64, from: String, home: Option<usize>, facing: Option<Pt>, st: String| Thing { kind: kind.into(), p, z, facing, home, from, state: st, stock: k.food.max(k.water), range: k.range, cone: k.cone };
+    let mk = |kind: &str, k: &KindDef, p: Pt, z: f64, from: String, home: Option<usize>, facing: Option<Pt>, st: String| Thing { kind: kind.into(), p, z, facing, home, from, state: st, stock: k.food.max(k.water), range: k.range, cone: k.cone, at: None };
     let mut unknown_genus = 0;
     c.grid()?;
     let g = c.grid.as_ref().expect("checked above");
@@ -279,6 +286,29 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     // a thing on a home's share belongs to that home
     for t in out.iter_mut().filter(|t| t.home.is_none()) {
         t.home = c.layer.homes.iter().position(|h| inside(t.p, &h.share));
+    }
+    // yard objects as things (GAM160): beds grow with the month's warmth (the place's monthly
+    // normals), beds and play sets are used from a spot beside them on their home's side
+    let month = cal.start.get(5..7).and_then(|m| m.parse::<usize>().ok());
+    let warmth = month.and_then(|m| map.season.as_ref()?.temp_c.get(m.checked_sub(1)?).copied());
+    for t in out.iter_mut() {
+        let Some(k) = d.kind.get(&t.kind) else { continue };
+        if k.grows {
+            match warmth {
+                Some(tc) => t.stock *= ((tc - d.grow_c[0]) / (d.grow_c[1] - d.grow_c[0])).clamp(0.0, 1.0),
+                None => t.stock = 0.0,
+            }
+        }
+        if k.approach {
+            if let Some(h) = t.home {
+                let pt = |q: Pt| P { x: q[0], y: q[1] };
+                let to = gx::sub(pt(c.layer.homes[h].door), pt(t.p));
+                if gx::dist(P { x: 0.0, y: 0.0 }, to) > 0.0 {
+                    let q = gx::add(pt(t.p), gx::mul(gx::norm(to), k.radius + d.reach_m));
+                    t.at = Some([q.x, q.y]);
+                }
+            }
+        }
     }
     // each home's yard inventory: its things in the back (its garden) and the front, and the
     // street's things within reach of its kerb point

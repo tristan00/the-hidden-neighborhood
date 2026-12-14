@@ -15,7 +15,7 @@ use map::game::GameLayer;
 use map::schema::Map;
 use std::time::Instant;
 
-pub const ALL: &[&str] = &["walk", "climb", "fence", "night", "sneak", "lights", "traffic", "replay", "house", "speed", "kingdoms", "week"];
+pub const ALL: &[&str] = &["walk", "climb", "fence", "night", "sneak", "lights", "traffic", "replay", "house", "speed", "kingdoms", "week", "course"];
 
 pub struct Outcome {
     pub name: String,
@@ -94,6 +94,7 @@ pub fn run(name: &str, map: &Map, layer: &GameLayer) -> Result<Outcome> {
         }
         "climb" => climb(map, layer, &mut lines)?,
         "kingdoms" => super::watch::kingdoms(map, layer, &mut lines)?,
+        "course" => super::course::run(&mut lines)?,
         "week" => super::watch::week(map, layer, &mut lines)?,
         "fence" => fence(map, layer, &mut lines)?,
         "night" => night(map, layer, &mut lines)?,
