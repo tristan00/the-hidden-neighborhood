@@ -7,6 +7,7 @@ pub mod street_tags;
 pub mod street_profile;
 pub mod street_zone;
 pub mod street_surface;
+pub mod street_tone;
 pub mod structure;
 pub mod marking;
 pub mod cycle_lane;
