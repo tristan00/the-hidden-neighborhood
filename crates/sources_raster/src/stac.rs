@@ -99,6 +99,8 @@ enum Items {
     /// {s} {w} {n} {e}; each feature's `link` property is its file (`prefix` put before a link
     /// written without a scheme), newest `edition` first
     Catalogue { url: String, link: String, #[serde(default)] prefix: String, edition: String },
+    /// files listed in a public bucket under prefixes named by the place's UTM cell (listing.rs)
+    Listing(crate::listing::Listing),
 }
 
 /// A national map-sheet grid as data: sheets `width` x `height` in EPSG `crs`, the first row's top
@@ -285,6 +287,10 @@ fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache:
             let out: Vec<String> = feats.iter().filter_map(|f| f["properties"][link].as_str()).map(|h| if h.contains("://") { h.to_string() } else { format!("{prefix}{h}") }).collect();
             let note = format!("{} catalogue tile(s)", out.len());
             Ok((out, note))
+        }
+        Items::Listing(li) => {
+            let r = p.reproject.as_ref().with_context(|| format!("{}: listed items need `reproject`", m.id))?;
+            crate::listing::files(li, r, pat()?, bbox)
         }
     }
 }

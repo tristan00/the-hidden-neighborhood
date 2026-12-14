@@ -1,0 +1,80 @@
+{
+ "id": "ortho_satellogic_earthview",
+ "name": "Satellogic EarthView 2022, 1 m RGB visual COGs (AWS open data, keyless), scattered regions",
+ "license": "CC BY 4.0 (Satellogic EarthView)",
+ "notes": [
+  "SRC39: listed 2026-12-14 from the public bucket https://satellogic-earthview.s3.us-west-2.amazonaws.com/ (S3 ListObjectsV2, no key): data/tif/zone=<UTM zone, two digits><N|S>/region=<easting>_<northing>/date=<YYYY-MM-DD>/<capture>_<zone>_<easting>_<northing>_<TOA|VISUAL>.tif; regions are 384 m cells (neighbouring names step by 384 m), captures July-December 2022, some regions revisited. The STAC catalogue (stac/catalog.json) is ordered by date, not place, so the bucket is listed by easting bins of 100 m instead.",
+  "VISUAL: the 8-bit RGB rendering (TOA holds the 4-band reflectances); 1 m ground sample distance (the catalogue's description).",
+  "Priority -1: low value (scattered, one season of one year), so any other ortho over the place is kept over it (sources/lib.rs keeps the higher priority); it serves only where no national or catalogued ortho reaches.",
+  "max_files 40: a 620 m square reaches about 9 regions of 384 m, each with up to a few captures."
+ ],
+ "role": "raster",
+ "adapter": "stac_cog",
+ "priority": -1,
+ "provides": "ortho",
+ "coverage": "global",
+ "sample": [
+  47.6062,
+  -122.3321
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "layers": [
+   {
+    "items": {
+     "kind": "listing",
+     "bucket": "https://satellogic-earthview.s3.us-west-2.amazonaws.com/",
+     "prefix": "data/tif/zone={zone}{hemi}/region={e}",
+     "zone_digits": 2,
+     "hemi": [
+      "N",
+      "S"
+     ],
+     "epsg": [
+      32600,
+      32700
+     ],
+     "zone_deg": 6.0,
+     "bin": 100.0,
+     "size": 384.0,
+     "region": "region=",
+     "date": "date=",
+     "max_pages": 20
+    },
+    "asset": "*_VISUAL.tif",
+    "bands": [
+     "red",
+     "green",
+     "blue"
+    ],
+    "resampling": "bilinear",
+    "max_files": 40
+   }
+  ],
+  "pixel_m": 1.0,
+  "max_px": 2000,
+  "max_nodata_share": 0.5,
+  "script": "tools/cog_raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "rasterio",
+    "rasterio"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ]
+  ],
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ }
+}

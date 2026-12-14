@@ -5,6 +5,7 @@ pub mod classes;
 pub mod ecw;
 pub mod flown;
 pub mod image;
+mod listing;
 pub mod model;
 pub mod stac;
 pub mod strip_tiff;
