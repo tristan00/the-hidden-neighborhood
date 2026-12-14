@@ -79,3 +79,28 @@ The synthesis is done when every row is one of those two, the limit test passes,
 4. Rebuild the capabilities by area, in parallel: each agent owns its own modules and definition files and nothing else.
 5. Retire the wgpu viewer; delete what is superseded (`verify/SYNTHESIS.md`, `verify/remote_gap.md` once folded into `synthesis.tsv`).
 6. Run the fixed places end to end; side-by-side renders with their street photos.
+
+## Status at wrap-up (2026-12-13)
+
+The three inputs (the remote, the lost week's work, the new-map attempt) are merged into one
+restructured workspace on `main`. Every one of the 1,536 capabilities they held has a row in
+`synthesis.tsv` with one destination module; `tools/synthesis_check.py` reports 0 misfiled rows.
+
+- **here (698):** ported; the row's `where` names the module and test.
+- **rejected (193):** dropped, each with the reason and what replaces it.
+- **build (645):** has a destination module but is not ported yet. Most wait on an input that does not
+  exist yet: a source adapter (`sources`, 135 rows) or a trained model (`tools`, 78). Each row's `now`
+  and `learnt` columns say what is missing. This is the backlog, not unfinished synthesis: nothing
+  remains to decide about where it goes.
+
+Merged areas: map schema (layers, game layer), observe split into area crates (buildings, streets,
+lots, land), fill (attribute, place, lot, street, facade, interior), game, renderer (Bevy, area render
+crates), verify/fill and verify/game. Rules test (no magic numbers, no geography logic, crate ≤10k
+lines, file ≤800) passes on `main` as of the last merge.
+
+Known open items:
+- `geocoder-fallback` branch (not compiled, not merged): reverse geocoding tries Photon then
+  Nominatim. Photon did not answer at wrap-up, so Montpellier and Saint-Denis do not build offline
+  until it does or this branch is merged.
+- Agent branches stopped mid-work are not merged; each `worktree-agent-*` branch holds its last commit.
+- Superseded plans retired: verify/SYNTHESIS.md, verify/remote_gap.md.
