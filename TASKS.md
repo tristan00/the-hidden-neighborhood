@@ -647,3 +647,14 @@ Open:
 - trees_fr_lyon / trees_fr_paris girth in cm: `derive ["*", field, 0.01]` would give circumference, but Paris writes 0 for
   unknown and no concept reads circumference yet.
 - The us folder was not touched (another agent).
+- R3 (done) Photo check: photos taken on a bridge deck (inside a mapped bridge, or nearest a bridge
+  street) are left out and counted: the map gives no deck height, so the scene put the camera under
+  the deck. Saint-Denis Panoramax (A1 viaduct drives): building 0.10/0.23 -> 0.20/0.50, sky
+  0.71/0.52 -> 0.77/0.76 (map side / photo side). Next: deck heights (lidar DSM along bridge
+  streets) so these photos can be used.
+- R4 (open) Photo check fits pitch and field of view per drive but not roll: hand-held and bike
+  cameras tilted 10-20 degrees (Saint-Denis drive b897b870, pose agreement 0.09) score near 0
+  whatever the map. Fit roll per drive like pitch.
+- R5 (done) Photo check runtime: services run at once, each in its own pool of per-host threads,
+  with a 60 s fetch budget (defs/photos.toml); KartaView capped at 60 photos per run (its CDN takes
+  17-60 s a photo and fails about 1 in 3). Saint-Denis photos 170 s+ (timed out) -> 93-105 s.

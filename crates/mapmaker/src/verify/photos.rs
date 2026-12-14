@@ -555,6 +555,27 @@ pub fn run(map_dir: &Path, fitted: bool) -> Result<()> {
     first_err.map_or(Ok(()), Err)
 }
 
+/// distance from p to the segment a-b
+fn seg_dist(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l = dx * dx + dy * dy;
+    let t = if l > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l).clamp(0.0, 1.0) } else { 0.0 };
+    (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
+}
+
+/// whether a point is inside a polygon's rings (even-odd over all rings: holes excluded)
+fn inside_rings(rings: &[Vec<[f64; 2]>], p: [f64; 2]) -> bool {
+    let mut inside = false;
+    for r in rings {
+        for (a, b) in r.iter().zip(r.iter().cycle().skip(1)) {
+            if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
 fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) -> Result<Option<String>> {
     let t0 = std::time::Instant::now();
     let cache = net::cache_root().join("photos").join(&svc.id);
@@ -572,6 +593,7 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
     let mut no_heading = 0;
     let mut from_travel = 0;
     let (mut night, mut no_time) = (0usize, 0usize);
+    let mut on_bridge = 0usize;
     // how far stated headings sit from the drive's direction of travel (degrees), with no map involved
     let mut stated_off: Vec<f64> = vec![];
     let mut no_track = 0usize;
@@ -609,6 +631,14 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
             }
             let p = &p;
             if q[0].abs() > half || q[1].abs() > half || p.url.is_empty() {
+                continue;
+            }
+            // a photo taken on a bridge deck looks from the deck, whose height the map does not
+            // give: the scene would put the camera under it. On a deck: inside a mapped bridge, or
+            // the street nearest the photo (the one driven) is a bridge
+            let nearest = map.streets.iter().map(|st| (st.line.windows(2).map(|w| seg_dist(q, w[0], w[1])).fold(f64::INFINITY, f64::min), st.bridge)).min_by(|a, b| a.0.total_cmp(&b.0));
+            if map.bridges.iter().any(|b| inside_rings(&b.rings, q)) || nearest.is_some_and(|(_, br)| br) {
+                on_bridge += 1;
                 continue;
             }
             match crate::core::sun::elevation(&p.time, p.lat, p.lon) {
@@ -1070,7 +1100,7 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
             "median": quantile(&stated_off, 0.5), "p90": quantile(&stated_off, 0.9),
             "within_heading_agree": stated_off.iter().filter(|o| **o <= d.heading_agree).count(),
         },
-        "photos_inside_at_spacing": at_spacing, "photos_kept": at_kept, "photos_deferred_to_next_run": deferred, "without_heading": no_heading, "headings_taken_from_travel": from_travel, "not_served": not_served,
+        "photos_inside_at_spacing": at_spacing, "photos_kept": at_kept, "on_a_bridge_deck_the_map_gives_no_height_for": on_bridge, "photos_deferred_to_next_run": deferred, "without_heading": no_heading, "headings_taken_from_travel": from_travel, "not_served": not_served,
         "compared": per_photo.len(),
         "drives": drive_fit, "groups": summary,
         "photo_classes_the_map_has_no_counterpart_for_px": only, "photo_only_px_total": total,
