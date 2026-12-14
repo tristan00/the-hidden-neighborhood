@@ -47,13 +47,15 @@ def augment(X, y, w, m):
     return np.vstack(Xs), np.concatenate(ys), np.concatenate(ws)
 
 
-def tree_json(model, classes):
+def tree_json(model, classes, cols=None):
+    """the trees as JSON; cols maps the fitted columns back to the feature list (None: the same)"""
+    col = (lambda f: int(cols[f])) if cols is not None else int  # noqa: E731
     out = {"baseline": np.asarray(model._baseline_prediction).ravel().tolist(), "classes": classes, "trees": []}
     for it in model._predictors:
         per = []
         for p in it:
             nodes = p.nodes
-            per.append([{"f": int(n["feature_idx"]), "t": float(n["num_threshold"]), "miss_left": bool(n["missing_go_to_left"]),
+            per.append([{"f": col(n["feature_idx"]) if not n["is_leaf"] else 0, "t": float(n["num_threshold"]), "miss_left": bool(n["missing_go_to_left"]),
                          "l": int(n["left"]), "r": int(n["right"]), "leaf": bool(n["is_leaf"]), "v": float(n["value"])} for n in nodes])
         out["trees"].append(per)
     return out
@@ -89,21 +91,27 @@ def train(m, o, log):
     else:
         y = y.astype(str)
         est = HistGradientBoostingClassifier(max_iter=G["iterations"], learning_rate=G["learning_rate"], max_leaf_nodes=G["leaves"], random_state=0, class_weight=G.get("class_weight"))
+    if kind != "number" and len(set(y.tolist())) < 2:
+        raise SystemExit(f"{m['name']}: the harvested rows hold one class only ({y[0]}): harvest more sites")
     Xa, ya, wa = augment(X, y, np.ones(len(y)), m)
-    est.fit(Xa, ya, sample_weight=wa)
+    # a feature no harvested row has (an input none of the sites gives) is left out of the fit
+    cols = np.flatnonzero(np.isfinite(Xa).any(0))
+    from threadpoolctl import threadpool_limits
+    with threadpool_limits(defs.setup()["train"]["gbdt_threads"]):
+        est.fit(Xa[:, cols], ya, sample_weight=wa)
     classes = [str(c) for c in getattr(est, "classes_", [])]
     test = te or (va if not o.tiny else tr)
     Xt = matrix(test, names)
     yt = np.array([r["label"] for r in test], dtype=np.float64 if kind == "number" else object)
     if kind != "number":
         yt = yt.astype(str)
-    pt = est.predict(Xt)
+    pt = est.predict(Xt[:, cols])
     base = np.full(len(yt), np.median(y) if kind == "number" else max(set(y.tolist()), key=y.tolist().count))
     sc = {"model": scores(yt, pt, kind, classes), "baseline": scores(yt, base, kind, classes)}
     better = sc["model"]["mae"] < sc["baseline"]["mae"] if kind == "number" else sc["model"]["accuracy"] > sc["baseline"]["accuracy"]
     path = export.model_path(m["name"], "json")
     with open(path + ".part", "w") as f:
-        json.dump({"model": m["name"], "features": names, "label": m["label"], **tree_json(est, classes)}, f)
+        json.dump({"model": m["name"], "features": names, "label": m["label"], **tree_json(est, classes, cols)}, f)
     os.replace(path + ".part", path)
     entry = {"file": os.path.basename(path), "kind": "gbdt", "tiny": bool(o.tiny), "test_scores": sc, "beats_baseline": bool(better),
              "rows": {"train": len(tr), "val": len(va), "test": len(te)}}

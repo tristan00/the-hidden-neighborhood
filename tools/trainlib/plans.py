@@ -168,7 +168,9 @@ def train(m, o, log):
     priors = {}
     for target in ("bedrooms", "bathrooms"):
         y = np.array([d[target] for d in tr], float)
-        est = HistGradientBoostingRegressor(max_iter=G["iterations"], learning_rate=G["learning_rate"], max_leaf_nodes=G["leaves"], random_state=0).fit(X(tr), y)
+        from threadpoolctl import threadpool_limits
+        with threadpool_limits(defs.setup()["train"]["gbdt_threads"]):
+            est = HistGradientBoostingRegressor(max_iter=G["iterations"], learning_rate=G["learning_rate"], max_leaf_nodes=G["leaves"], random_state=0).fit(X(tr), y)
         yt = np.array([d[target] for d in te], float)
         pt = np.rint(est.predict(X(te)))
         scores[target] = {"mae": float(np.mean(np.abs(pt - yt))), "baseline_mae": float(np.mean(np.abs(np.median(y) - yt))), "rows": len(te)}

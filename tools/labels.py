@@ -78,7 +78,8 @@ def harvest(name, n_sites=None, only=None, budget_s=None, log=lambda x: print(x,
         sites.sort(key=lambda s: hashlib.sha256(("order " + s["id"]).encode()).hexdigest())
     got = sum(1 for v in idx.values() if v.get("ok"))
     want = n_sites or hv["sites"]
-    todo = [s for s in sites if s["id"] not in idx]
+    retry = lambda e: e.get("retry") and e.get("tries", 0) < hv["max_tries"]  # noqa: E731
+    todo = [s for s in sites if s["id"] not in idx or retry(idx[s["id"]])]
     if not only:
         todo = todo[:max(0, want - got)]
     t0 = time.time()
@@ -95,12 +96,12 @@ def harvest(name, n_sites=None, only=None, budget_s=None, log=lambda x: print(x,
                 return err, (None if err else fn(m, dump.Dump(d), os.path.join(defs.data_dir(name), s["id"])))
 
             for s, (err, r) in zip(chunk, pool.map(job, chunk)):
-                if err and ("timed out" in err or "rerun when they answer" in err):
-                    log(f"{s['id']}: {err} (retried on the next run; what was fetched stays cached)")
-                    continue
                 if err:
-                    idx[s["id"]] = {"split": s["split"], "ok": False, "why": f"dump failed: {err}"}
-                    log(f"{s['id']}: dump failed: {err}")
+                    # sources that did not answer (a timeout, a server down): tried again on later runs,
+                    # up to max_tries; what was fetched stays cached
+                    tries = idx.get(s["id"], {}).get("tries", 0) + 1
+                    idx[s["id"]] = {"split": s["split"], "ok": False, "retry": True, "tries": tries, "why": f"dump failed: {err}"}
+                    log(f"{s['id']}: dump failed (try {tries} of {hv['max_tries']}): {err[:300]}")
                     continue
                 idx[s["id"]] = dict(r, split=s["split"])
                 got += bool(r.get("ok"))
