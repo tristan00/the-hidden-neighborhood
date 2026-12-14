@@ -1,5 +1,12 @@
-# The window and offline frames of the 3D view (crates/render, `mapview`).
+# The window and the offline frames of the 3D view (crates/render, `mapview`).
 # pixels, when --size is not given
 size = [1280, 800]
-# samples per pixel (multisampling)
-msaa = 4
+# wait for the display's refresh (the settings screen turns it off)
+vsync = true
+# offline frames are captured once every pipeline is ready and has been for this many frames: the
+# engine compiles shaders in the background and draws a mesh only once its pipeline is ready, and
+# temporal anti-aliasing blends each frame into a history at about a tenth a frame (Bevy 0.20
+# taa.wesl), so 30 frames leave under 5% of the first
+settle_frames = 30
+# screenshots (F12) and marks (F4) are written here, under the map's build directory
+captures = "captures"

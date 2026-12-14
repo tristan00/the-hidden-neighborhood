@@ -1,46 +1,274 @@
-# The material table: every piece the area crates return names one of these. All are matte for
-# now: the hand-written viewer this replaced lit every face by its colour, the sun and the sky alone
-# (Lambert's law, no highlight), and no source yet says how glossy a facade or a road is.
-# Each: perceptual roughness 0-1, metallic 0-1, reflectance 0-1 (0: no specular highlight at all).
-# Roughness 0.5: the engine's diffuse term (Burley's) brightens a fully rough face seen at a grazing
-# angle with the sun behind the eye up to 2.5 times; at 0.5 it stays within a few percent of
-# Lambert's over the views compared (side by side with the old viewer, 2026-12-13: mean difference
-# 0.3 of 255 on an oblique view, against 2.4 at roughness 1).
+# The material table (crates/render/src/material/). Every piece an area crate returns names a key:
+# a role ("wall", "roof", "ground", ...) or a role and the map's material name ("wall/brick",
+# "roof/slate", "ground/asphalt": the wall_material, roof_material or surface kind map.json
+# gives). A key "role/name" is drawn with its own row when the table has one, else with the role's.
+# The colour is the piece's own (per vertex, from the area crates' palettes); a row gives how the
+# surface answers light and the texture that varies it.
+#
+# Each row:
+#   roughness  perceptual roughness 0-1; metallic 0-1; reflectance 0-1 in the engine's mapping
+#              (F0 = 0.16 x reflectance^2): 0.5 is F0 = 0.04, the reflectance at normal incidence
+#              of common dielectrics, 0.02-0.05 (Lagarde & de Rousiers 2014, "Moving Frostbite to
+#              PBR", 4.8: "most dielectrics: 4%"); glass and water 0.5 too (F0 0.04 and 0.02)
+#   texture    a [texture.*] below, or none
+#   wet, snow  whether rain darkens it and snow lies on it (defs/render/weather.toml)
+#   solid      whether the camera collides with it and it shades the sky of what is near
+#   glow       luminance (cd/m2) it gives off while the lamps are on (lit signs, lamp heads)
+# Roughness values: measured materials in Lagarde & de Rousiers 2014 and the Physically Based
+# database (physicallybased.info): concrete, asphalt and brick 0.8-0.95, polished stone 0.3-0.6,
+# glazed tile and painted metal 0.3-0.6, glass and still water under 0.1, leaves 0.6-0.8.
 [material]
-ground = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-curb = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-marking = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-rail = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-bridge = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-wall = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-roof = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-door = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-window = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-plinth = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-frame = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-trim = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-# glass: smooth, so the sky and the sun show in it (float glass reflects about 4% at normal
-# incidence: Fresnel with n = 1.52), not metallic
-glass = { roughness = 0.1, metallic = 0.0, reflectance = 0.5 }
-sign = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-bark = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-foliage = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-barrier = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-gate = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-prop = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-wire = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-# keys the area crates draw with so each can be given its own look here (all matte for now, as above)
-water = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-fabric = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-vehicle = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-asphalt = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-paving = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-concrete = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-sett = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-gravel = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-soil = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-grass = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-deck = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-track = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-sleeper = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
-ballast = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+ground = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false }
+curb = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = false }
+marking = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false }
+rail = { roughness = 0.35, metallic = 1.0, reflectance = 0.5, wet = false, snow = false, solid = false }
+bridge = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = true }
+wall = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = false, solid = true }
+roof = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = true }
+door = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
+window = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
+sign = { roughness = 0.4, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, glow = 150.0 }
+bark = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "bark", wet = true, snow = false, solid = true }
+foliage = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "leaves", wet = false, snow = true, solid = false }
+barrier = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = true }
+gate = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
+prop = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
+wire = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = false }
+# parts of the map's openings and facades (render_buildings): the plinth under the floor like a
+# wall, frames and trim painted (gloss paint 0.3-0.6, Physically Based database), glass smooth
+plinth = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = false, solid = true }
+frame = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
+trim = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
+glass = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
+# keys the area crates draw with directly (render_ground, render_things): the same looks as the
+# matching "ground/..." rows above, measured values as cited there; water and glass smooth (under 0.1),
+# painted vehicle bodies and fabric as painted metal and cloth (0.3-0.6 and 0.8-0.9, Physically Based
+# database), steel rail metallic, timber deck and sleepers as wood
+asphalt = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "asphalt", wet = true, snow = true, solid = false }
+paving = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "flags", wet = true, snow = true, solid = false }
+concrete = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = false }
+sett = { roughness = 0.75, metallic = 0.0, reflectance = 0.5, texture = "setts", wet = true, snow = true, solid = false }
+gravel = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false }
+soil = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false }
+grass = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grass", wet = false, snow = true, solid = false }
+water = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = false }
+deck = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "weatherboard", wet = true, snow = true, solid = true }
+track = { roughness = 0.35, metallic = 1.0, reflectance = 0.5, wet = false, snow = false, solid = false }
+sleeper = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false }
+ballast = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false }
+vehicle = { roughness = 0.4, metallic = 0.0, reflectance = 0.5, wet = true, snow = true, solid = true }
+fabric = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, wet = true, snow = false, solid = true }
+# walls by the map's wall_material
+"wall/brick" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "brick", wet = true, snow = false, solid = true }
+"wall/stone" = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "ashlar", wet = true, snow = false, solid = true }
+"wall/concrete" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = false, solid = true }
+"wall/plaster" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "render", wet = true, snow = false, solid = true }
+"wall/wood" = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "weatherboard", wet = true, snow = false, solid = true }
+# roofs by the map's roof_material
+"roof/tile" = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "roof_tile", wet = true, snow = true, solid = true }
+"roof/slate" = { roughness = 0.55, metallic = 0.0, reflectance = 0.5, texture = "slate", wet = true, snow = true, solid = true }
+"roof/asphalt" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "shingle", wet = true, snow = true, solid = true }
+"roof/metal" = { roughness = 0.45, metallic = 1.0, reflectance = 0.5, texture = "standing_seam", wet = false, snow = true, solid = true }
+"roof/concrete" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = true }
+# ground by the map's surface kind
+"ground/asphalt" = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "asphalt", wet = true, snow = true, solid = false }
+"ground/concrete" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "sidewalk", wet = true, snow = true, solid = false }
+"ground/paving" = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "flags", wet = true, snow = true, solid = false }
+"ground/sett" = { roughness = 0.75, metallic = 0.0, reflectance = 0.5, texture = "setts", wet = true, snow = true, solid = false }
+"ground/grass" = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grass", wet = false, snow = true, solid = false }
+"ground/lawn" = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grass", wet = false, snow = true, solid = false }
+"ground/gravel" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "gravel", wet = true, snow = true, solid = false }
+"ground/bare" = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "soil", wet = true, snow = true, solid = false }
+"ground/water" = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = false }
+
+# How a painted texture is baked (crates/render/src/material/bake.rs):
+[bake]
+# occlusion of hollows: how much of the horizon a texel sees past the relief around it, looked for
+# along `hollow_directions` bearings out to `hollow_reach` m in `hollow_steps` steps (horizon-based
+# ambient occlusion, Bavoil & Sainz 2008); a mortar joint 10 mm wide and 4 mm deep is the case to
+# resolve: 30 mm reaches across it to the faces on both sides
+hollow_reach = 0.03
+hollow_directions = 8
+hollow_steps = 6
+# anisotropic filtering of the textures (samples): 16, the most the graphics APIs offer, keeps the
+# ground's joints sharp at grazing angles
+anisotropy = 16
+
+# The material sheet (mapview <map> --materials --shot sheet.png): every row of the table on a wall
+# panel and a ground patch, laid out in a grid under the map's sun, to review the textures.
+[sheet]
+# a mid grey (sRGB), so every texture shows on the same colour
+colour = [170, 170, 170]
+# wall panel width and height, ground patch depth, spacing of the grid (m)
+panel = [2.0, 1.5]
+patch = 2.0
+spacing = [3.0, 5.0]
+# the camera looks down at this pitch (degrees) from the south
+pitch = -30.0
+
+# Procedural textures. A texture covers `tile` metres (u along the face, v up a wall or north on
+# the ground) in `pixels` texels and repeats; a pattern's counts are rounded so it tiles. Layers
+# add up: `courses` (units laid in rows: brick, block, tile, board, flag, sett, seam), `cells`
+# (irregular stones: rubble, gravel, aggregate) and `noise` (fractal value noise: grain, mottle).
+# Each layer gives the share by which it varies the colour (tone), the relief (m, which bakes into
+# the normal map and the occlusion of hollows) and the roughness (face and joint).
+# Sizes cite the standard or common product they come from; tone, relief and roughness amplitudes
+# are set by eye on the material sheet (mapview --materials), never on a verification photo.
+[texture.grain]
+# a fine even grain: the surface of a role the map names no material for, which claims none
+tile = [2.0, 2.0]
+pixels = 256
+layer = [{ kind = "noise", size = 0.5, octaves = 4, tone = 0.06, relief = 0.0004, rough = 0.05 }]
+
+[texture.brick]
+# BS EN 771-1 work size 215 x 65 mm with 10 mm joints, stretcher bond (half-brick offset)
+tile = [0.9, 0.9]
+pixels = 512
+layer = [
+    { kind = "courses", unit = [0.225, 0.075], joint = [0.01, 0.01], offset = 0.5, spread = 0.12, joint_tone = 0.85, relief = 0.004, bevel = 0.002, rough = [0.85, 0.95] },
+    { kind = "noise", size = 0.05, octaves = 3, tone = 0.1, relief = 0.0005, rough = 0.05 },
+]
+
+[texture.ashlar]
+# dressed stone in courses of 300 mm, blocks 600 mm long, 6 mm joints (BS 5628-3 / common ashlar)
+tile = [1.2, 1.2]
+pixels = 512
+layer = [
+    { kind = "courses", unit = [0.6, 0.3], joint = [0.006, 0.006], offset = 0.5, spread = 0.08, joint_tone = 0.85, relief = 0.003, bevel = 0.004, rough = [0.8, 0.9] },
+    { kind = "noise", size = 0.15, octaves = 4, tone = 0.1, relief = 0.0008, rough = 0.06 },
+]
+
+[texture.concrete]
+# cast concrete: a soft mottle and air pores of 1-5 mm (ACI 309R, "bugholes")
+tile = [2.4, 2.4]
+pixels = 512
+layer = [
+    { kind = "noise", size = 0.6, octaves = 5, tone = 0.08, relief = 0.0005, rough = 0.06 },
+    { kind = "cells", per_m = 120.0, jitter = 0.9, joint = 0.0, share = 0.04, spread = 0.0, joint_tone = 1.0, relief = -0.002, rough = [0.9, 0.9] },
+]
+
+[texture.render]
+# trowelled render (stucco): broad trowel sweeps and a fine sand grain
+tile = [2.0, 2.0]
+pixels = 512
+layer = [
+    { kind = "noise", size = 0.5, octaves = 3, tone = 0.06, relief = 0.001, rough = 0.06 },
+    { kind = "noise", size = 0.02, octaves = 2, tone = 0.05, relief = 0.0004, rough = 0.03 },
+]
+
+[texture.weatherboard]
+# lap siding: boards with 130 mm exposure (DIN 68122 bevel siding 121-145 mm exposure), boards
+# 2.4 m long
+tile = [2.4, 1.04]
+pixels = 512
+layer = [
+    { kind = "courses", unit = [2.4, 0.13], joint = [0.003, 0.0], offset = 0.37, spread = 0.06, joint_tone = 0.6, relief = 0.012, bevel = 0.0, profile = "lap", rough = [0.7, 0.8] },
+    { kind = "noise", size = 0.3, octaves = 3, tone = 0.05, relief = 0.0003, rough = 0.05 },
+]
+
+[texture.roof_tile]
+# clay tiles laid as channels (EN 1304 roman/canal tiles: about 200 mm cover width, 350 mm gauge)
+tile = [0.8, 1.4]
+pixels = 512
+layer = [
+    { kind = "courses", unit = [0.2, 0.35], joint = [0.0, 0.01], offset = 0.0, spread = 0.12, joint_tone = 0.7, relief = 0.03, bevel = 0.0, profile = "barrel", rough = [0.7, 0.8] },
+    { kind = "noise", size = 0.2, octaves = 3, tone = 0.1, relief = 0.0005, rough = 0.05 },
+]
+
+[texture.slate]
+# natural slates 500 x 250 mm at 220 mm gauge, broken bond (BS 5534)
+tile = [1.0, 0.88]
+pixels = 512
+layer = [
+    { kind = "courses", unit = [0.25, 0.22], joint = [0.004, 0.006], offset = 0.5, spread = 0.08, joint_tone = 0.6, relief = 0.006, bevel = 0.0, profile = "lap", rough = [0.55, 0.7] },
+    { kind = "noise", size = 0.1, octaves = 3, tone = 0.06, relief = 0.0003, rough = 0.06 },
+]
+
+[texture.shingle]
+# 3-tab asphalt shingles: 5 in (127 mm) exposure, 12 in (305 mm) tabs (ASTM D3462 strip shingle)
+tile = [1.22, 1.016]
+pixels = 512
+layer = [
+    { kind = "courses", unit = [0.305, 0.127], joint = [0.006, 0.004], offset = 0.5, spread = 0.1, joint_tone = 0.55, relief = 0.004, bevel = 0.0, profile = "lap", rough = [0.9, 0.95] },
+    { kind = "cells", per_m = 150.0, jitter = 0.9, joint = 0.0, share = 1.0, spread = 0.2, joint_tone = 1.0, relief = 0.0005, rough = [0.9, 0.9] },
+]
+
+[texture.standing_seam]
+# metal roofing panels with seams every 500 mm (EN 14782 self-supporting sheet: 400-600 mm)
+tile = [1.0, 1.0]
+pixels = 256
+layer = [
+    { kind = "courses", unit = [0.5, 1.0], joint = [0.025, 0.0], offset = 0.0, spread = 0.03, joint_tone = 1.0, relief = -0.025, bevel = 0.01, rough = [0.45, 0.45] },
+    { kind = "noise", size = 0.5, octaves = 3, tone = 0.04, relief = 0.0, rough = 0.08 },
+]
+
+[texture.asphalt]
+# asphalt concrete: 10-14 mm aggregate in a dark binder (EN 13108-1 AC 14 surf), and wear mottle
+tile = [2.0, 2.0]
+pixels = 512
+layer = [
+    { kind = "noise", size = 1.0, octaves = 4, tone = 0.08, relief = 0.0, rough = 0.04 },
+    { kind = "cells", per_m = 80.0, jitter = 0.9, joint = 0.002, share = 1.0, spread = 0.25, joint_tone = 0.8, relief = 0.002, rough = [0.9, 0.98] },
+]
+
+[texture.sidewalk]
+# a concrete walk scored into 1.5 m panels (ACI 330R / common 5 ft joint spacing), brushed
+tile = [1.5, 1.5]
+pixels = 512
+layer = [
+    { kind = "courses", unit = [1.5, 1.5], joint = [0.008, 0.008], offset = 0.0, spread = 0.05, joint_tone = 0.75, relief = 0.006, bevel = 0.003, rough = [0.85, 0.95] },
+    { kind = "noise", size = 0.4, octaves = 4, tone = 0.07, relief = 0.0004, rough = 0.05 },
+]
+
+[texture.flags]
+# concrete or stone flags 450 x 450 mm with 5 mm joints (BS 7263-1 / EN 1339 type 450 x 450)
+tile = [0.9, 0.9]
+pixels = 512
+layer = [
+    { kind = "courses", unit = [0.45, 0.45], joint = [0.005, 0.005], offset = 0.0, spread = 0.08, joint_tone = 0.7, relief = 0.004, bevel = 0.002, rough = [0.8, 0.9] },
+    { kind = "noise", size = 0.15, octaves = 3, tone = 0.06, relief = 0.0003, rough = 0.05 },
+]
+
+[texture.setts]
+# granite setts 200 x 100 mm with 10 mm joints in courses (EN 1342)
+tile = [0.84, 0.88]
+pixels = 512
+layer = [
+    { kind = "courses", unit = [0.21, 0.11], joint = [0.01, 0.01], offset = 0.5, spread = 0.12, joint_tone = 0.6, relief = 0.008, bevel = 0.008, rough = [0.7, 0.95] },
+    { kind = "noise", size = 0.05, octaves = 3, tone = 0.08, relief = 0.0005, rough = 0.05 },
+]
+
+[texture.grass]
+# turf: patchy tone at a metre, blades at a centimetre
+tile = [2.0, 2.0]
+pixels = 512
+layer = [
+    { kind = "noise", size = 1.0, octaves = 3, tone = 0.15, relief = 0.0, rough = 0.0 },
+    { kind = "noise", size = 0.01, octaves = 2, tone = 0.2, relief = 0.004, rough = 0.05 },
+]
+
+[texture.gravel]
+# loose gravel, 10-20 mm stones (EN 13242 4/20)
+tile = [1.0, 1.0]
+pixels = 512
+layer = [{ kind = "cells", per_m = 70.0, jitter = 0.9, joint = 0.003, share = 1.0, spread = 0.25, joint_tone = 0.6, relief = 0.006, rough = [0.85, 0.95] }]
+
+[texture.soil]
+tile = [2.0, 2.0]
+pixels = 256
+layer = [{ kind = "noise", size = 0.4, octaves = 5, tone = 0.12, relief = 0.003, rough = 0.03 }]
+
+[texture.bark]
+# furrowed bark: ridges running up the trunk, 20-40 mm apart
+tile = [0.5, 1.0]
+pixels = 256
+layer = [
+    { kind = "courses", unit = [0.03, 1.0], joint = [0.008, 0.0], offset = 0.0, spread = 0.1, joint_tone = 0.6, relief = 0.006, bevel = 0.004, rough = [0.95, 0.95] },
+    { kind = "noise", size = 0.1, octaves = 3, tone = 0.12, relief = 0.002, rough = 0.0 },
+]
+
+[texture.leaves]
+# a crown seen from outside: leaf-sized dapple, 50-100 mm
+tile = [2.0, 2.0]
+pixels = 256
+layer = [{ kind = "cells", per_m = 15.0, jitter = 0.9, joint = 0.01, share = 1.0, spread = 0.25, joint_tone = 0.6, relief = 0.01, rough = [0.7, 0.8] }]

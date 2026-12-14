@@ -47,10 +47,28 @@ pub fn parse_utc(s: &str) -> Option<(i64, u32, f64)> {
     Some((y, doy, h * MIN_PER_HOUR + mi + sec / MIN_PER_HOUR - offset_min))
 }
 
+/// the sun seen from a place: degrees above the horizon (negative below) and compass bearing
+/// (degrees clockwise from north)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SunAt {
+    pub elevation: f64,
+    pub azimuth: f64,
+}
+
 /// degrees above the horizon (negative below) at `utc` ("YYYY-MM-DD hh:mm:ss") seen from lat, lon (degrees)
 pub fn elevation(utc: &str, lat: f64, lon: f64) -> Option<f64> {
-    let d = defs::once(&D, "sun");
+    position(utc, lat, lon).map(|s| s.elevation)
+}
+
+/// where the sun stands at `utc` seen from lat, lon (degrees)
+pub fn position(utc: &str, lat: f64, lon: f64) -> Option<SunAt> {
     let (y, doy, minutes) = parse_utc(utc)?;
+    Some(at(y, doy, minutes, lat, lon))
+}
+
+/// where the sun stands on day `doy` of year `y`, `minutes` after midnight UTC
+pub fn at(y: i64, doy: u32, minutes: f64, lat: f64, lon: f64) -> SunAt {
+    let d = defs::once(&D, "sun");
     let days = year_days(y) as f64;
     let g = 2.0 * PI / days * (doy as f64 - 1.0 + (minutes / MIN_PER_HOUR - NOON_HOUR) / HOURS_PER_DAY);
     let e = &d.eqtime;
@@ -62,7 +80,9 @@ pub fn elevation(utc: &str, lat: f64, lon: f64) -> Option<f64> {
     let hour_angle = (solar / MIN_PER_DAY * DEG_TURN - DEG_HALF_TURN).to_radians();
     let lat = lat.to_radians();
     let cos_zenith = (lat.sin() * decl.sin() + lat.cos() * decl.cos() * hour_angle.cos()).clamp(-1.0, 1.0);
-    Some(DEG_RIGHT - cos_zenith.acos().to_degrees())
+    // bearing from the south, westward positive, turned to a bearing from the north
+    let from_south = hour_angle.sin().atan2(hour_angle.cos() * lat.sin() - decl.tan() * lat.cos());
+    SunAt { elevation: DEG_RIGHT - cos_zenith.acos().to_degrees(), azimuth: (from_south.to_degrees() + DEG_HALF_TURN).rem_euclid(DEG_TURN) }
 }
 
 #[cfg(test)]
@@ -78,6 +98,13 @@ mod tests {
         // the photos stamped 04:22 UTC there (00:22 local) show night
         assert!(elevation("2019-06-10 04:22:10.000", 35.86, -78.61).unwrap() < -6.0);
         assert!(elevation("2019-04-25 15:01:40.000", 35.86, -78.61).unwrap() > 30.0);
+        // due south at solar noon in the north, east in the morning, west in the evening
+        let s = position("2019-06-21 17:20:00", 35.86, -78.61).unwrap();
+        assert!((s.azimuth - 180.0).abs() < 10.0, "{s:?}");
+        assert!((60.0..120.0).contains(&position("2019-06-21 12:00:00", 35.86, -78.61).unwrap().azimuth));
+        assert!((240.0..300.0).contains(&position("2019-06-21 22:30:00", 35.86, -78.61).unwrap().azimuth));
+        // due north at solar noon in the south (Cape Town: about 10:45 UTC)
+        assert!(position("2019-06-21 10:45:00", -33.9, 18.4).unwrap().azimuth.min(360.0 - position("2019-06-21 10:45:00", -33.9, 18.4).unwrap().azimuth) < 15.0);
         assert!(parse_utc("2019-02-30 00:00:00").is_none());
         assert!(parse_utc("").is_none());
         // a stated offset gives the same instant as UTC

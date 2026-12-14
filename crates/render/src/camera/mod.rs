@@ -1,18 +1,36 @@
 //! The camera: where it stands on the map and which way it looks (compass bearing and pitch, as
-//! the viewer's command line gives them), and the engine's transform and projection for it. Map
-//! coordinates (x east, y north, z up) are the engine's (x, z, -y): y up, right-handed.
+//! the command line gives them), and the engine's transform and projection for it; the modes it
+//! moves in (walk, fly, third person behind the walker, top view), held out of solid pieces
+//! (collide). Map coordinates (x east, y north, z up) are the engine's (x, z, -y): y up,
+//! right-handed.
+
+pub mod collide;
+pub mod controls;
 
 use bevy::camera::ScalingMode;
 use bevy::prelude::*;
 use map::schema::Map;
 use render_kit::plane::line_near;
 
+/// how the window's camera moves
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// on foot at eye height
+    Walk,
+    /// behind and above the walker, pulled in in front of solids
+    Third,
+    /// free flight
+    Fly,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cam {
     pub x: f64,
     pub y: f64,
-    /// height over the ground
+    /// height over the ground (over the map's datum when `absolute`)
     pub z: f64,
+    /// `z` is over the map's datum, not the ground: upper-floor windows, drones
+    pub absolute: bool,
     /// the ground's height under the camera
     pub ground: f64,
     /// compass bearing of the view (degrees, 0 north, 90 east)
@@ -35,7 +53,7 @@ pub fn bearing(deg: f64) -> f64 {
 
 impl Cam {
     pub fn at(x: f64, y: f64, yaw: f64, pitch: f64, z: f64) -> Cam {
-        Cam { x, y, z, ground: 0.0, yaw, pitch, top: None }
+        Cam { x, y, z, absolute: false, ground: 0.0, yaw, pitch, top: None }
     }
 
     /// x, y, yaw, pitch and an optional height (else `eye`)
@@ -63,6 +81,7 @@ impl Cam {
     pub fn eye(&self, top_height: f64) -> [f64; 3] {
         match self.top {
             Some(_) => [self.x, self.y, top_height],
+            None if self.absolute => [self.x, self.y, self.z],
             None => [self.x, self.y, self.ground + self.z],
         }
     }
@@ -116,5 +135,11 @@ mod tests {
         assert!((t.up().as_vec3() - Vec3::NEG_Z).length() < 1e-5);
         assert_eq!(t.translation.y, 600.0);
         assert_eq!(bearing(-90.0), 270.0);
+        // an absolute height ignores the ground under the camera
+        let mut c = Cam::at(0.0, 0.0, 0.0, 0.0, 30.0);
+        c.ground = 12.0;
+        assert_eq!(c.eye(600.0)[2], 42.0);
+        c.absolute = true;
+        assert_eq!(c.eye(600.0)[2], 30.0);
     }
 }
