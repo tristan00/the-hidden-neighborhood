@@ -59,6 +59,7 @@ fn step(name: &str, c: &mut Ctx) -> Result<()> {
         interior::levels::NAME => interior::levels::run(c),
         interior::rooms::NAME => interior::rooms::run(c),
         interior::connect::NAME => interior::connect::run(c),
+        interior::furnish::NAME => interior::furnish::run(c),
         "attribute" => attribute::run(c),
         "facade" => facade::run(c.map, c.ledger),
         "place" => place::run(c),

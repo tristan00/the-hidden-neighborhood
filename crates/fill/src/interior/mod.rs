@@ -9,6 +9,7 @@
 //! This file holds what they share: the corpus figures, a plan frame, and plane geometry in it.
 
 pub mod connect;
+pub mod furnish;
 mod geom;
 pub mod levels;
 mod partition;
