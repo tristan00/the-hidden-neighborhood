@@ -52,6 +52,11 @@ unknown = [165, 160, 152]
 post = 0.15
 post_spacing = 5.5
 post_colour = [150, 152, 150]
+# a floor on piers (foundation=piers): 0.4 m concrete-block or masonry piers (a 16 in CMU, IRC
+# R606 piers at least 8 in by 16 in) no more than 2.4 m apart (8 ft: IRC R606.6 pier spacing for
+# floor girders of common spans), in the plinth's look
+pier = 0.4
+pier_spacing = 2.4
 # glasshouses (OSM building=greenhouse "roof and walls made mainly of a transparent material"):
 # glass on a 0.75 m dwarf wall of brick, glazing bars 0.6 m apart (the 610 mm / 24 in pane of
 # horticultural glass, BS EN 12150 toughened panes cut to it), 40 mm aluminium bars

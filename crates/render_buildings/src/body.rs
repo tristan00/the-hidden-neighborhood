@@ -38,6 +38,8 @@ pub struct Body<'a> {
     pub inside: bool,
     /// walls, a roof on posts, a glasshouse or open decks (structure.rs)
     pub structure: Kind,
+    /// the floor stands on piers (foundation=piers): no plinth wall under it
+    pub piers: bool,
 }
 
 /// a ring's walls as the building's structure draws them
@@ -112,6 +114,11 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
             for ring in &poly {
                 let k = index(ring);
                 let r = Ring { pts: open_ring(ring), out_sign: out_sign(body.rings, k), foot: z0, floor, top: &|_| body.eave, wall: &wall, plinth: &plinth };
+                if body.piers {
+                    structure::piers(b, &r, &d.walls.structure, &plinth);
+                    ring_walls(b, &Ring { foot: floor, ..r }, &holes(k), body.structure, d);
+                    continue;
+                }
                 ring_walls(b, &r, &holes(k), body.structure, d);
             }
             if let Kind::Decks(n) = body.structure {
@@ -175,6 +182,10 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
         }
         for (k, pts) in &walls {
             let r = Ring { pts, out_sign: out_sign(body.rings, *k), foot: z0, floor, top: &z, wall: &wall, plinth: &plinth };
+            if body.piers {
+                structure::piers(b, &r, &d.walls.structure, &plinth);
+            }
+            let r = Ring { foot: if body.piers { floor } else { z0 }, ..r };
             ring_walls(b, &r, &holes(*k), body.structure, d);
         }
     }

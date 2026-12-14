@@ -125,9 +125,10 @@ fn draw(b: &mut Builder, bl: &Building, d: &Defs, foot: f64, wear: f64, inside: 
     let overhang = bl.overhang.unwrap_or(0.0);
     let structure = structure::Kind::of(bl, &d.walls.structure);
     let floor = bl.floor.unwrap_or(0.0);
+    let piers = bl.attrs.get("foundation").is_some_and(|f| f == "piers");
     if bl.parts.is_empty() {
         let ops: Vec<_> = bl.openings.iter().filter(|o| o.part.is_none()).collect();
-        let body = body::Body { rings: &bl.rings, base: bl.base, eave: bl.eave, ridge: bl.ridge, roof: &bl.roof, roof_dir: bl.roof_dir, roof_material: &bl.roof_material, roof_colour: &bl.roof_colour, wall_material: &bl.wall_material, wall_colour: &bl.wall_colour, wells: &bl.wells, overhang, floor, foot, wear, inside, structure };
+        let body = body::Body { rings: &bl.rings, base: bl.base, eave: bl.eave, ridge: bl.ridge, roof: &bl.roof, roof_dir: bl.roof_dir, roof_material: &bl.roof_material, roof_colour: &bl.roof_colour, wall_material: &bl.wall_material, wall_colour: &bl.wall_colour, wells: &bl.wells, overhang, floor, foot, wear, inside, structure, piers };
         body::draw(b, &body, &ops, d);
         return;
     }
@@ -155,6 +156,7 @@ fn draw(b: &mut Builder, bl: &Building, d: &Defs, foot: f64, wear: f64, inside: 
             wear,
             inside,
             structure,
+            piers: piers && grounded,
         };
         body::draw(b, &body, &ops, d);
     }

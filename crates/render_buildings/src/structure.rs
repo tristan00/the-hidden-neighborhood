@@ -15,6 +15,9 @@ pub struct Def {
     pub post: f64,
     pub post_spacing: f64,
     pub post_colour: Rgb,
+    /// a floor on piers: the pier's side and the most between piers (m)
+    pub pier: f64,
+    pub pier_spacing: f64,
     /// stated types that are glasshouses (their walls glass whatever the material says)
     pub glass_types: Vec<String>,
     /// a glasshouse's dwarf wall height, glazing bar spacing and bar side (m), their colours
@@ -76,6 +79,18 @@ pub fn posts(b: &mut Builder, r: &Ring, d: &Def) {
     let paint = Paint::new("frame", d.post_colour);
     for p in stations(r.pts, d.post_spacing) {
         b.boxy(p, [1.0, 0.0], d.post, d.post, r.foot, (r.top)(p), &paint);
+    }
+}
+
+/// piers from the foot up to the floor at the corners and along the edges, and the floor's edge
+/// beam over them (a floor on piers: BLD72)
+pub fn piers(b: &mut Builder, r: &Ring, d: &Def, paint: &Paint) {
+    for p in stations(r.pts, d.pier_spacing) {
+        b.boxy(p, [1.0, 0.0], d.pier, d.pier, r.foot, r.floor, paint);
+    }
+    for i in 0..r.pts.len() {
+        let (a, c) = (r.pts[i], r.pts[(i + 1) % r.pts.len()]);
+        b.bar(a, c, d.pier, r.floor - d.pier, r.floor, paint);
     }
 }
 

@@ -38,6 +38,11 @@ head_room = 0.3
 # plinth the storey count was measured with); the heights are over the ground the building stands
 # on: the mean of the terrain under its outline's corners (where the map has terrain)
 from = "concepts/building"
+# where sloping ground raises a filled floor more than 0.6 m over its class's plinth, it stands on
+# piers: a masonry plinth (crawl-space stem wall) is rarely built past 24 in exposed on the downhill
+# side, piers or posts carry the rest (IRC 2021 R403.1.7 footings on slopes and R404.1.4 stem walls;
+# sheds and decks on blocks or posts, R507.4)
+piers_over = 0.6
 
 [roof]
 # a pitched roof reaches this far past its walls (m): eaves of 300-600 mm are the usual range for

@@ -27,6 +27,9 @@ pub struct Storey {
 pub struct Floor {
     /// the definition file whose [class] table holds each class's plinth
     pub from: String,
+    /// a filled floor raised more than this (m) over its class's plinth stands on piers, not a
+    /// solid plinth wall (BLD72)
+    pub piers_over: f64,
 }
 
 #[derive(Deserialize)]

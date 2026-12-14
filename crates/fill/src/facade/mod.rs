@@ -92,6 +92,12 @@ pub fn run(map: &mut Map, ledger: &mut Ledger) -> Result<()> {
         let mut mark = |what: &str| b.filled.push(what.into());
         if b.floor.is_none() {
             mark("floor");
+            // a floor the slope raised well over its class's plinth stands on piers (BLD72)
+            let base = plinth.get(&b.class).copied().unwrap_or(0.0);
+            if f.floor.is_some_and(|x| x > base + spec.floor.piers_over) && !b.attrs.contains_key("foundation") {
+                b.attrs.insert("foundation".into(), "piers".into());
+                mark("foundation");
+            }
         }
         if f.ground.is_some() && b.ground.is_none() {
             mark("ground");
