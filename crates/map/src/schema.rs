@@ -41,6 +41,10 @@ pub struct Street {
     /// stated kerbside parking, left and right
     #[serde(default)]
     pub parking: [SideParking; 2],
+    /// form keys nothing else in the format holds (wear, crossfall, foundation, lawn height, ...),
+    /// as a source states them or the fill sets them (then also listed in `filled`)
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub attrs: std::collections::BTreeMap<String, String>,
     /// attributes that no source stated
     pub inferred: Vec<String>,
     /// attributes the fill stage set (nothing observed them)
@@ -102,6 +106,10 @@ pub struct Lot {
     pub source: String,
     pub flags: Vec<String>,
     pub barriers: Vec<usize>,
+    /// form keys nothing else in the format holds (wear, crossfall, foundation, lawn height, ...),
+    /// as a source states them or the fill sets them (then also listed in `filled`)
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub attrs: std::collections::BTreeMap<String, String>,
     /// attributes the fill stage set (nothing observed them)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub filled: Vec<String>,
@@ -212,6 +220,21 @@ pub struct Building {
     /// garage, historic, disused, ...), as the source states it
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub record: std::collections::BTreeMap<String, String>,
+    /// elevation (m, over the terrain's datum) of the ground the building's heights stand on
+    /// (absent on a map without terrain)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ground: Option<f64>,
+    /// how far (m) a pitched roof reaches past the walls at its eaves (its parts' roofs too)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overhang: Option<f64>,
+    /// rings (indices into `rings`) that are light wells: holes cut straight through the roof; the
+    /// other holes are courtyards a pitched roof slopes down to
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wells: Vec<usize>,
+    /// form keys nothing else in the format holds (wear, crossfall, foundation, lawn height, ...),
+    /// as a source states them or the fill sets them (then also listed in `filled`)
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub attrs: std::collections::BTreeMap<String, String>,
 }
 
 /// one planar face of a roof: its outline in plan with each corner's height (m) over the ground the
