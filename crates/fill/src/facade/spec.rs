@@ -147,6 +147,9 @@ pub struct Share {
     pub size: [f64; 3],
     #[serde(default)]
     pub attr: Option<String>,
+    /// the window at the anchor becomes a door with this leaf (a balcony's French door)
+    #[serde(default)]
+    pub opens: Option<String>,
 }
 
 #[derive(Deserialize)]

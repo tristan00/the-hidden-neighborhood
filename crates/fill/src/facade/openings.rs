@@ -162,7 +162,11 @@ impl On<'_> {
             a.insert("panels".into(), format!("{}x{}", spec.panels[0], spec.panels[1]));
             a.insert("colour".into(), hex(spec.colour));
             a.insert("door".into(), dr.kind.clone());
-            let mut o = self.opening(kind, d.along, sill, dr.width, dr.height, a);
+            // the opening stays on its run of wall (a door mapped at a corner, or wider than the
+            // wall, is fitted to it)
+            let len = self.run.len();
+            let width = dr.width.min(len);
+            let mut o = self.opening(kind, d.along.clamp(width / 2.0, len - width / 2.0), sill, width, dr.height, a);
             if dr.filled_by.is_empty() {
                 o.source = "door".into();
             }

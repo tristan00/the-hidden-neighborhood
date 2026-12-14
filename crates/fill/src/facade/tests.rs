@@ -159,8 +159,11 @@ fn kinds_at_the_share_observed() {
     // two in four: the other two get one at each upper window
     balcony(&mut bs[1]);
     let m = fill(bs);
-    let filled = m.buildings[2].elements.iter().filter(|e| e.kind == "balcony" && e.filled_by == FILLED_BY).count();
-    assert_eq!(filled, windows(&m.buildings[2]).iter().filter(|o| o.sill > 3.0).count());
+    let b = &m.buildings[2];
+    let filled = b.elements.iter().filter(|e| e.kind == "balcony" && e.filled_by == FILLED_BY).count();
+    let french = b.openings.iter().filter(|o| o.kind == "door" && o.attrs["leaf"] == "glazed").count();
+    assert!(filled > 0 && french == filled, "each upper window opening onto a balcony is a French door");
+    assert!(windows(b).iter().all(|o| o.sill < 3.0), "no upper windows left");
 }
 
 #[test]

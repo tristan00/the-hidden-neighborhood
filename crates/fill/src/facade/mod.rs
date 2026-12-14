@@ -42,8 +42,20 @@ struct Filled {
     door: Option<Door>,
     openings: Vec<Opening>,
     elements: Vec<Element>,
-    /// where the kinds filled at a share go: (anchor, point, out, height over the ground, width)
-    anchors: Vec<(&'static str, Pt, Pt, f64, f64)>,
+    /// where the kinds filled at a share go
+    anchors: Vec<Anchor>,
+}
+
+/// a place a kind filled at a share can go: the anchor kind, the point on the wall, out, the floor
+/// it stands on (over the ground, and over the opening's base), its width, and the opening there
+struct Anchor {
+    at: &'static str,
+    p: Pt,
+    out: Pt,
+    z: f64,
+    floor: f64,
+    width: f64,
+    opening: Option<usize>,
 }
 
 pub fn run(map: &mut Map, ledger: &mut Ledger) -> Result<()> {
@@ -132,11 +144,12 @@ fn unit(d: Pt) -> Pt {
     if l > 0.0 { mul(d, 1.0 / l) } else { [1.0, 0.0] }
 }
 
-/// the run whose outward side faces a point most squarely (long enough for a door and its piers)
-fn facing(runs: &[Run], target: Pt, width: f64, pier: f64) -> Option<usize> {
+/// the run whose outward side faces a point most squarely (long enough for a door and its piers,
+/// and not against another building)
+fn facing(runs: &[Run], target: Pt, width: f64, spec: &Spec, open: &dyn Fn(&Run) -> bool) -> Option<usize> {
     runs.iter()
         .enumerate()
-        .filter(|(_, r)| r.ring == 0 && r.len() >= width + 2.0 * pier)
+        .filter(|(_, r)| r.ring == 0 && r.len() >= width + 2.0 * spec.pier && open(r))
         .map(|(k, r)| {
             let (p, _, o, _, _) = r.at(r.len() / 2.0);
             (k, dot(o, unit(sub(target, p))))
@@ -188,7 +201,12 @@ fn building(spec: &Spec, index: &Index, map: &Map, bi: usize, floor: f64) -> Fil
         let size = spec.added_door.get(&b.class).unwrap_or(&spec.added_door["default"]);
         if let (Some(body), Some(target)) = (bs.iter().find(|x| x.grounded), door_target(map, bi)) {
             let runs = walls::runs(body, spec.run_turn);
-            if let Some(k) = facing(&runs, target, size.width, spec.pier) {
+            let height = body.base + floor + size.height;
+            let open = |r: &Run| {
+                let (p, _, o, _, _) = r.at(r.len() / 2.0);
+                !index.against(bi, body.part, add(p, mul(o, spec.neighbour.party)), body.base, height)
+            };
+            if let Some(k) = facing(&runs, target, size.width, spec, &open) {
                 let r = &runs[k];
                 let (p, _, o, _, _) = r.at(r.len() / 2.0);
                 let d = Door { p, dir: o, width: size.width, height: size.height, kind: size.kind.clone(), inferred: true, filled_by: FILLED_BY.into() };
@@ -254,7 +272,8 @@ fn lay(spec: &Spec, index: &Index, map: &Map, bi: usize, body: &Body, doors: &[&
         on.windows(here, front.is_some(), &mut ops);
         on.doors(here, &mut ops);
         // steps up to each door's floor from the ground outside it
-        for o in ops.iter().filter(|o| o.kind == "door") {
+        let first = f.openings.len();
+        for (i, o) in ops.iter().enumerate().filter(|(_, o)| o.kind == "door") {
             let (p, _, out, _, _) = run.at(run_distance(run, o));
             let outside = add(p, mul(out, spec.steps.landing));
             let rise = match (map.terrain.as_ref(), f.ground) {
@@ -262,22 +281,24 @@ fn lay(spec: &Spec, index: &Index, map: &Map, bi: usize, body: &Body, doors: &[&
                 _ => body.base + o.sill,
             };
             f.elements.extend(elements::steps(spec, p, out, o.width, rise));
-            f.anchors.push(("doors", p, out, body.base + o.sill, o.width));
+            f.anchors.push(Anchor { at: "doors", p, out, z: body.base + o.sill, floor: o.sill, width: o.width, opening: Some(first + i) });
         }
-        for o in ops.iter().filter(|o| o.kind == "window") {
+        for (i, o) in ops.iter().enumerate().filter(|(_, o)| o.kind == "window") {
             let s = run_distance(run, o);
             let (p, _, out, _, _) = run.at(s);
             let level = ((o.sill - st.floor) / st.h).floor();
-            let z = body.base + st.floor + level * st.h;
-            f.anchors.push(("windows", p, out, z, o.width));
+            let floor = st.floor + level * st.h;
+            let a = |at| Anchor { at, p, out, z: body.base + floor, floor, width: o.width, opening: Some(first + i) };
+            f.anchors.push(a("windows"));
             if level >= 1.0 {
-                f.anchors.push(("upper_windows", p, out, z, o.width));
+                f.anchors.push(a("upper_windows"));
             }
         }
         if !here.is_empty() {
             let (p, _, out, _, _) = run.at(run.len() / 2.0);
             for l in 0..st.levels {
-                f.anchors.push(("street_run", p, out, body.base + st.floor + l as f64 * st.h, run.len()));
+                let floor = st.floor + l as f64 * st.h;
+                f.anchors.push(Anchor { at: "street_run", p, out, z: body.base + floor, floor, width: run.len(), opening: None });
             }
         }
         // the roof over the run: a gable end (across the ridge) or an eave
@@ -347,8 +368,21 @@ fn apply_shares(spec: &Spec, shares: &BTreeMap<(String, String), f64>, b: &Build
             }
             continue;
         }
-        for (_, p, out, z, width) in f.anchors.iter().filter(|x| x.0 == sh.anchor) {
-            f.elements.push(elements::shared(&sh.kind, *p, *out, *z, [width + sh.size[0], sh.size[1], sh.size[2]]));
+        for a in f.anchors.iter().filter(|x| x.at == sh.anchor) {
+            f.elements.push(elements::shared(&sh.kind, a.p, a.out, a.z, [a.width + sh.size[0], sh.size[1], sh.size[2]]));
+            // a window opening onto it becomes a glazed door down to its floor
+            if let (Some(leaf), Some(o)) = (&sh.opens, a.opening.and_then(|k| f.openings.get_mut(k))) {
+                if o.kind == "window" {
+                    let (head, panes) = (o.sill + o.height, o.attrs.get("panes").cloned().unwrap_or_default());
+                    (o.kind, o.sill, o.height) = ("door".into(), a.floor, head - a.floor);
+                    o.attrs.insert("leaf".into(), leaf.clone());
+                    o.attrs.insert("panels".into(), panes);
+                    o.attrs.remove("sill");
+                    if let Some(c) = o.attrs.get("frame_colour").cloned() {
+                        o.attrs.insert("colour".into(), c);
+                    }
+                }
+            }
         }
     }
 }

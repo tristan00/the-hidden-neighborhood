@@ -1,0 +1,155 @@
+//! One volume (a building, or one of its mapped parts): walls from the foot (the lowest ground
+//! under it) up to the roof with the map's openings cut through them, the plinth below the ground
+//! floor; a flat roof at the eave, or the form the map states rising from the eave to the ridge
+//! over the footprint (gable walls rise with it), reaching past the walls by the map's overhang,
+//! with a fascia and soffit there; courtyards sloped to, light wells cut through. Walls in their
+//! stated colour, else their material's look (defs/render/walls.toml); roofs likewise.
+
+use crate::openings::{self, Place};
+use crate::roof::Planes;
+use crate::wall::{self, Hole, Ring};
+use crate::{look, Defs};
+use map::layers::Opening;
+use render_kit::plane::{grow, inside, open_ring, polygons, signed_area, triangulate};
+use render_kit::{Builder, Paint, Pt, P3};
+
+pub struct Body<'a> {
+    pub rings: &'a [Vec<Pt>],
+    pub base: f64,
+    pub eave: f64,
+    pub ridge: f64,
+    pub roof: &'a str,
+    pub roof_dir: Pt,
+    pub roof_material: &'a str,
+    pub roof_colour: &'a [u8],
+    pub wall_material: &'a str,
+    pub wall_colour: &'a [u8],
+    /// rings that are light wells
+    pub wells: &'a [usize],
+    pub overhang: f64,
+    /// the ground floor over the base: the plinth's top
+    pub floor: f64,
+    /// the walls' foot under the base (negative: down to lower ground)
+    pub foot: f64,
+}
+
+/// +1 where out of the building is right of a ring's direction, else -1 (a hole's ring runs the
+/// other way round its floor)
+fn out_sign(rings: &[Vec<Pt>], k: usize) -> f64 {
+    let r = open_ring(&rings[k]);
+    let hole = r.first().is_some_and(|p| rings.iter().enumerate().any(|(j, o)| j != k && inside(std::slice::from_ref(o), *p)));
+    if (signed_area(r) > 0.0) != hole {
+        1.0
+    } else {
+        -1.0
+    }
+}
+
+/// distance along a ring to the start of each edge
+fn starts(r: &[Pt]) -> Vec<f64> {
+    let mut s = vec![0.0];
+    for i in 0..r.len() {
+        let (a, c) = (r[i], r[(i + 1) % r.len()]);
+        s.push(s[i] + ((c[0] - a[0]).powi(2) + (c[1] - a[1]).powi(2)).sqrt());
+    }
+    s
+}
+
+pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
+    let wall_c = look(body.wall_colour, &d.walls.colour, body.wall_material);
+    let wall = Paint::new("wall", wall_c);
+    let plinth = Paint::new("plinth", look(&[], &d.walls.plinth, body.wall_material));
+    let roof = Paint::new("roof", look(body.roof_colour, &d.roofs.colour, body.roof_material));
+    let rise = body.ridge - body.eave;
+    let index = |r: &Vec<Pt>| body.rings.iter().position(|x| std::ptr::eq(x, r)).unwrap_or(0);
+    let (z0, floor) = (body.base + body.foot, body.base + body.floor);
+    let holes = |k: usize| -> Vec<Hole> {
+        let s = starts(open_ring(&body.rings[k]));
+        ops.iter()
+            .filter(|o| o.ring == k && o.edge + 1 < s.len())
+            .map(|o| {
+                let c = s[o.edge] + o.along;
+                Hole { s0: c - o.width / 2.0, s1: c + o.width / 2.0, z0: body.base + o.sill, z1: body.base + o.sill + o.height, reveal: o.reveal }
+            })
+            .collect()
+    };
+    let form = d.roofs.form(body.roof).filter(|f| f.kind != "flat" && rise > 0.0);
+    for poly in polygons(body.rings) {
+        let Some(form) = form else {
+            for ring in &poly {
+                let k = index(ring);
+                let r = Ring { pts: open_ring(ring), out_sign: out_sign(body.rings, k), foot: z0, floor, top: &|_| body.eave, wall: &wall, plinth: &plinth };
+                wall::draw(b, &r, &holes(k));
+            }
+            b.cap(&poly, &|_| body.eave, &roof);
+            continue;
+        };
+        let slopes: Vec<bool> = poly[1..].iter().map(|r| !body.wells.contains(&index(r))).collect();
+        let planes = Planes::of(body.roof_dir, form, &poly, &slopes, d.roofs.plane_tolerance);
+        // roof: the footprint (grown by the overhang: past the walls the planes keep falling), its
+        // triangles split wherever the planes meet so each piece is planar
+        let grown = if body.overhang > 0.0 { grow(open_ring(poly[0]), body.overhang) } else { poly[0].clone() };
+        let mut roof_poly: Vec<&Vec<Pt>> = vec![&grown];
+        roof_poly.extend(poly[1..].iter().copied());
+        let (pts, tris) = triangulate(&roof_poly);
+        let mut pieces = vec![];
+        for tri in tris.chunks(3) {
+            planes.pieces([pts[tri[0] as usize], pts[tri[1] as usize], pts[tri[2] as usize]], &mut pieces);
+        }
+        // walls up to the roof, with a point wherever an edge passes under a line where two of its
+        // planes meet (gable walls rise with it)
+        let bent = |ring: &[Pt]| {
+            let mut out: Vec<Pt> = vec![];
+            for i in 0..ring.len() {
+                let (a, c) = (ring[i], ring[(i + 1) % ring.len()]);
+                out.push(a);
+                planes.edge(a, c, &mut out);
+            }
+            out
+        };
+        let walls: Vec<(usize, Vec<Pt>)> = poly.iter().map(|ring| (index(ring), bent(open_ring(ring)))).collect();
+        // the top reaches the ridge the map states, wherever the footprint lets the planes rise
+        // (a courtyard's wings, or an outline the rectangle's middle misses, stop short of 1):
+        // the highest of the roof's corners over the walls and within them
+        let rings: Vec<Vec<Pt>> = poly.iter().map(|r| r.to_vec()).collect();
+        let within = pieces.iter().flatten().filter(|p| inside(&rings, **p));
+        let top = walls.iter().flat_map(|w| &w.1).chain(within).map(|p| planes.share(*p)).fold(f64::NEG_INFINITY, f64::max);
+        let top = if top > 0.0 { top } else { 1.0 };
+        let z = |p: Pt| body.eave + rise * planes.share(p) / top;
+        let at = |p: Pt, dz: f64| -> P3 { [p[0], p[1], z(p) + dz] };
+        for [a, c, e] in &pieces {
+            b.tri(at(*a, 0.0), at(*c, 0.0), at(*e, 0.0), &roof);
+        }
+        if body.overhang > 0.0 {
+            // the roof's thickness where it reaches past the walls: soffit under, fascia round
+            let t = d.roofs.thickness;
+            for [a, c, e] in &pieces {
+                b.tri(at(*a, -t), at(*e, -t), at(*c, -t), &roof);
+            }
+            let edge = bent(open_ring(&grown));
+            for i in 0..edge.len() {
+                let (p, q) = (edge[i], edge[(i + 1) % edge.len()]);
+                b.quad(at(p, -t), at(q, -t), at(q, 0.0), at(p, 0.0), &roof);
+            }
+        }
+        for (k, pts) in &walls {
+            let r = Ring { pts, out_sign: out_sign(body.rings, *k), foot: z0, floor, top: &z, wall: &wall, plinth: &plinth };
+            wall::draw(b, &r, &holes(*k));
+        }
+    }
+    for o in ops {
+        let r = open_ring(&body.rings[o.ring.min(body.rings.len() - 1)]);
+        if o.edge >= r.len() {
+            continue;
+        }
+        let (a, c) = (r[o.edge], r[(o.edge + 1) % r.len()]);
+        let l = ((c[0] - a[0]).powi(2) + (c[1] - a[1]).powi(2)).sqrt();
+        if l <= 0.0 {
+            continue;
+        }
+        let ax = [(c[0] - a[0]) / l, (c[1] - a[1]) / l];
+        let s = out_sign(body.rings, o.ring);
+        let place = Place { a, ax, out: [ax[1] * s, -ax[0] * s], base: body.base, wall: wall_c };
+        openings::draw(b, o, &place, d);
+    }
+}

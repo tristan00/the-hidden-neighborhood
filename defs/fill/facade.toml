@@ -365,12 +365,15 @@ cap = 0.3
 #   anchor: upper_windows (each window above the ground storey), windows (each window), doors (each
 #     door), street_run (each storey of the run facing the street)
 #   size = [width over the anchor's, depth out, height] (m); attr: set on the window instead of an
-#     element (shutters)
+#     element (shutters); opens: the window at the anchor becomes a door with this leaf, down to its
+#     storey's floor (a balcony is stepped onto through a French door)
 [[share]]
 kind = "balcony"
 anchor = "upper_windows"
-# a balcony 1.2 m deep: the least a table and chairs need (Neufert, 4th ed., balconies)
+# a balcony 1.2 m deep: the least a table and chairs need (Neufert, 4th ed., balconies), its
+# guard 1.0 m high (NF P01-012; IBC 1015.3 asks 42 in, 1.07 m)
 size = [0.6, 1.2, 1.0]
+opens = "glazed"
 [[share]]
 kind = "porch"
 anchor = "doors"
@@ -386,6 +389,11 @@ size = [0.0, 1.5, 2.3]
 kind = "canopy"
 anchor = "doors"
 size = [0.6, 1.0, 0.2]
+# a projecting (blade) sign at a shop door, as a place's mapped ones show
+[[share]]
+kind = "blade_sign"
+anchor = "doors"
+size = [-0.3, 0.6, 0.6]
 [[share]]
 kind = "fire_escape"
 anchor = "street_run"
