@@ -61,8 +61,9 @@ fn main() -> Result<()> {
     let ground = |c: &mut Cam| c.ground = map.terrain.as_ref().map_or(0.0, |t| t.at([c.x, c.y]));
     let sheet = &defs.materials.sheet;
     let pieces = if a.sheet { shots::sheet::pieces(&defs.materials, sheet) } else { stream::pieces(&map, &defs)? };
-    if a.sheet {
-        // the sheet stands on the zero plane, wherever the map's ground is
+    if a.sheet && !argv.iter().any(|x| x == "--cam" || x == "--poses") {
+        // the sheet's own camera, unless one is given; the sheet stands on the zero plane, wherever
+        // the map's ground is
         let mut c = shots::sheet::camera(&defs.materials, sheet, a.fov, defs.camera.eye);
         c.absolute = true;
         a.cam = c.clone();

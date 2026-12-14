@@ -36,13 +36,13 @@ pub fn pieces(m: &MaterialsDef, s: &SheetDef) -> Vec<Piece> {
     b.finish()
 }
 
-/// a camera south of the grid, looking north and down at the sheet's pitch, far enough back for a
-/// vertical field of view `fov` to hold the grid's depth
+/// a camera south of the grid, looking north and down at the sheet's pitch at its centre, far
+/// enough back for a vertical field of view `fov` to hold the grid's larger side
 pub fn camera(m: &MaterialsDef, s: &SheetDef, fov: f64, eye: f64) -> Cam {
     let cols = columns(m.material.len());
     let rows = m.material.len().div_ceil(cols);
     let (width, depth) = (cols as f64 * s.spacing[0], rows as f64 * s.spacing[1] + s.patch);
-    let reach = depth.max(width) / (fov.to_radians() * 0.5).tan();
+    let reach = depth.max(width) * 0.5 / (fov.to_radians() * 0.5).tan();
     let down = (-s.pitch).to_radians();
     let mut c = Cam::at(width * 0.5, depth * 0.5 - s.patch - reach * down.cos(), 0.0, s.pitch, reach * down.sin());
     c.z = c.z.max(eye);
