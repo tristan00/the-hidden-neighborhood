@@ -1,16 +1,19 @@
-//! Barriers: fences, walls and hedges, only where a source shows one. Mapped barrier lines (any
-//! fact source) are drawn as mapped. Hedges are also seen in the canopy height: vegetation between
-//! hedge and tree height running along a lot line. Fences are also seen in lidar as thin standing
-//! lines off the carriageway, and along lot lines. No barrier is assumed.
+//! Barriers: fences, walls, hedges and retaining walls, only where a source shows one. Each
+//! detector gives lines in its tier (`fusion.tiers`):
+//! - mapped: barrier lines of any fact source, and barriers a source draws as polygons read as
+//!   their centreline (`area`), with the colour, species and other words their source states;
+//! - imagery: hedges along lot lines in the canopy height, hedges as narrow strips of hedge-high
+//!   vegetation anywhere (`strips`), barrier marks a yard model draws on the imagery;
+//! - lidar: fences along lot lines (`detect`), fence and hedge lines in the returns at fence height
+//!   (`hough`), retaining walls where the ground steps (`steps`).
 //!
-//! What each barrier is (kind), how it is built (form: picket, panel, chain-link, railing, wall,
-//! railings on a plinth, hedge, ...), its material and height are fused per attribute: a source's
-//! own words first (OSM barrier, fence_type, material, wall, height; a city layer's type text),
-//! then the barrier's own lidar (height; foliage share of its returns: hedge; how much ground it
-//! lets through: open or solid; a dense low band under sparse returns: a plinth under railings),
-//! then the aerial imagery (vegetation along it: a hedge), then for height only the place's tagged
-//! median or a default (inferred). A kind, form or material nothing states stays unknown and is
-//! counted; there is no regional default.
+//! The tiers are fused (`tiers`): a line seen again by a lower tier gives what it measured to the
+//! line it repeats (an untagged mapped fence gets its lidar height) and is not drawn twice. A lidar
+//! line whose own surface profile shows no barrier is dropped. Then each barrier's attributes are
+//! fused (`own`): its source's words, its own lidar (height, foliage, see-through, plinth), the
+//! imagery; a height nothing measured is the place's tagged median or the def's (inferred). A low
+//! lidar barrier along a carriageway is a guard rail. Each barrier records the lot on either side.
+//! No barrier is assumed.
 
 use map::claims::matches;
 use map::gx::{self, P};
@@ -18,184 +21,43 @@ use map::schema::{Barrier, BarrierBase};
 use observe::world::World;
 use anyhow::Result;
 use geo::{Contains, Intersects};
-use serde::Deserialize;
 use std::collections::BTreeMap;
 
+pub(crate) mod def;
+mod area;
 mod detect;
+mod hough;
 mod own;
+mod steps;
+mod strips;
+mod tiers;
+mod trace;
 
-use detect::{lidar_lines, lot_line_fences};
-use own::{fuse, stated};
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Kind {
-    height: f64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Hedge {
-    canopy: String,
-    band: String,
-    vegetation_class: String,
-    height: [f64; 2],
-    /// a lot-line point has a hedge when such vegetation is this close
-    reach: f64,
-    /// no vegetation of tree height within this distance (a crown's tapering edge is not a hedge)
-    clear: f64,
-    sample: f64,
-    min_len: f64,
-}
-
-/// each barrier's own lidar, measured across its line at samples along it
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Measure {
-    raster: String,
-    height_band: String,
-    ground_band: String,
-    mid_band: String,
-    veg_band: String,
-    profile: Vec<String>,
-    profile_edges: Vec<f64>,
-    sample: f64,
-    reach: f64,
-    stand: f64,
-    top: f64,
-    min_seen: f64,
-    side: f64,
-    veg_min: f64,
-    open_min: f64,
-    solid_max: f64,
-    plinth_gap: f64,
-    plinth_max: f64,
-    upper: [f64; 2],
-    max_thickness: f64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Imagery {
-    classes: Vec<String>,
-    hedge_min: f64,
-}
-
-/// barriers seen in a lidar raster: thin lines of cells standing between fence heights over the
-/// ground (thin: gone after an opening by one cell, which keeps cars, shrubs and roofs), long and
-/// mostly straight, away from buildings and from mapped barriers
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Lidar {
-    raster: String,
-    band: String,
-    /// band counting returns at fence height, and the count a cell needs
-    mid_band: String,
-    mid_min: f64,
-    /// a cell over `roof_height` with a vegetation share under `veg_min` is roof; fence cells
-    /// within `roof_gap` of a roof are its walls
-    veg_band: String,
-    veg_min: f64,
-    roof_height: f64,
-    roof_gap: f64,
-    /// fence heights: the line's height is its cells' median surface height, capped at the top
-    height: [f64; 2],
-    /// a line traced end to end must make this length (m) ...
-    min_len: f64,
-    /// ... and its cells spread over it no wider than this on average (m; a blob's rim is wider)
-    max_width: f64,
-    /// lines this close to a building footprint (its rim) or to a mapped barrier are left out
-    building_gap: f64,
-    mapped_gap: f64,
-    /// simplification tolerance of the traced line (m)
-    simplify: f64,
-}
-
-/// fences along lot lines, seen in the lidar: returns at fence height along a lot line more often
-/// than in the yards beside it. Each sample along a lot line is a hit when a return at fence height
-/// (not under a crown) lies within `reach` across the line; the yards' rate is the same test `probe`
-/// metres to either side, pooled over the place. A run of a lot line is a fence when its hits beat
-/// that rate by `z` standard deviations over at least `min_len`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LotLidar {
-    raster: String,
-    mid_band: String,
-    veg_band: String,
-    veg_min: f64,
-    height_band: String,
-    height: [f64; 2],
-    reach: f64,
-    probe: f64,
-    sample: f64,
-    z: f64,
-    min_len: f64,
-    building_gap: f64,
-    min_hits: f64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Def {
-    lidar: Lidar,
-    lot_lidar: LotLidar,
-    own_lidar: Measure,
-    imagery: Imagery,
-    kind: BTreeMap<String, Kind>,
-    /// barrier types that may cross a carriageway (gates, bollards across a drive)
-    on_road: String,
-    /// pieces shorter than this (m) left after cutting at the carriageway are dropped
-    clip_min: f64,
-    /// barrier types drawn (others, like kerbs, belong to other concepts)
-    types: String,
-    /// the kind of a mapped barrier whose source states none
-    untyped: String,
-    /// a material or form nothing states
-    unknown: String,
-    lot_probe: f64,
-    hedge: Hedge,
-    height_valid: [f64; 2],
-    form_words: Vec<(String, Vec<String>)>,
-    form_attrs: Vec<String>,
-    material_words: Vec<(String, Vec<String>)>,
-    material_attrs: Vec<String>,
-    form_material: BTreeMap<String, String>,
-    kind_form: BTreeMap<String, String>,
-    form_kind: BTreeMap<String, String>,
-    wall_kinds: String,
-    open_forms: String,
-    plinth_height: f64,
-}
+use def::Def;
 
 /// a barrier while its attributes are fused: the map record (kind, form, material and base as far
-/// as its source states them) and its height when its source or detector gave one
-struct Draft {
-    b: Barrier,
-    height: Option<f64>,
+/// as its source states them), its height when its source or detector gave one, its tier, and what
+/// its surface profile shows
+pub(crate) struct Draft {
+    pub b: Barrier,
+    pub height: Option<f64>,
+    pub tier: usize,
+    pub prof: Option<(&'static str, f64)>,
 }
 
-fn draft(kind: &str, unknown: &str, line: &[P], lot: Option<usize>, source: &str) -> Barrier {
-    Barrier {
-        kind: kind.into(),
-        material: unknown.into(),
-        line: gx::line_of(line),
-        height: 0.0,
-        gates: vec![],
-        lot,
-        inferred: false,
-        source: source.into(),
-        form: unknown.into(),
-        base: None,
-        thickness: None,
-        see_through: None,
-        attr_src: BTreeMap::new(),
-        filled_by: String::new(),
+impl Draft {
+    fn new(b: Barrier, height: Option<f64>, tier: usize) -> Self {
+        Draft { b, height, tier, prof: None }
     }
+}
+
+fn draft(kind: &str, unknown: &str, line: &[P], source: &str) -> Barrier {
+    Barrier { kind: kind.into(), material: unknown.into(), line: gx::line_of(line), source: source.into(), form: unknown.into(), ..Default::default() }
 }
 
 /// tallies for the ledger
 #[derive(Default)]
-struct Tally {
+pub(crate) struct Tally {
     from: BTreeMap<String, usize>,
     conflicts: Vec<String>,
 }
@@ -207,35 +69,61 @@ impl Tally {
     }
 }
 
-pub fn run(w: &mut World) -> Result<()> {
-    let d: Def = w.def("barrier")?;
-    for k in [&d.untyped].into_iter().chain(d.form_kind.values()).chain(d.kind_form.keys()) {
-        anyhow::ensure!(d.kind.contains_key(k), "defs/concepts/barrier.toml: kind {k} has no [kind] height");
-    }
-    let mut out: Vec<Draft> = vec![];
-    let lot_of = |w: &World, l: &[P]| -> Option<usize> {
-        let m = gx::along(l, gx::length(l) / 2.0).0;
-        // a barrier on a lot line belongs to the lot it bounds most: the one on its left at the middle
-        let (_, t) = gx::along(l, gx::length(l) / 2.0);
-        let probe = gx::add(m, gx::mul(gx::perp(t), d.lot_probe));
-        w.lots.iter().position(|lot| lot.poly.contains(&geo::Point(probe))).or_else(|| w.lots.iter().position(|lot| lot.poly.contains(&geo::Point(gx::sub(m, gx::mul(gx::perp(t), d.lot_probe))))))
+fn tier(d: &Def, name: &str) -> Result<usize> {
+    d.fusion.tiers.iter().position(|t| t == name).ok_or_else(|| anyhow::anyhow!("defs/concepts/barrier.toml: no tier {name} in fusion.tiers"))
+}
+
+fn pts(b: &Barrier) -> Vec<P> {
+    b.line.iter().map(|q| P { x: q[0], y: q[1] }).collect()
+}
+
+/// the lot to each side of a line at its middle: (left, right)
+fn sides(w: &World, l: &[P], probe: f64) -> (Option<usize>, Option<usize>) {
+    let (m, t) = gx::along(l, gx::length(l) / 2.0);
+    let at = |s: f64| {
+        let q = gx::add(m, gx::mul(gx::perp(t), s * probe));
+        w.lots.iter().position(|lot| lot.poly.contains(&geo::Point(q)))
     };
-    let (mut clipped, mut untyped) = (0, 0);
-    for c in w.facts.get("barrier") {
-        let Some(l) = c.line() else { continue };
+    (at(1.0), at(-1.0))
+}
+
+/// mapped barriers: lines as drawn (cut where they run into the carriageway), polygons as their
+/// centrelines
+fn mapped(w: &mut World, d: &Def, t0: usize) -> Vec<Draft> {
+    let mut out = vec![];
+    let (mut clipped, mut untyped, mut areas, mut bad) = (0, 0, 0, vec![]);
+    for c in w.facts.get("barrier").to_vec() {
         let ty = c.s("type").map(|t| t.to_lowercase());
-        if ty.as_ref().is_some_and(|t| !matches(Some(t), &d.types)) || !geo::LineString::new(l.clone()).intersects(&w.bounds) {
+        if ty.as_ref().is_some_and(|t| !matches(Some(t), &d.types)) {
+            continue;
+        }
+        let (l, thickness): (Vec<P>, Option<f64>) = match (c.line(), c.area()) {
+            (Some(l), _) => (l.clone(), None),
+            (None, Some(a)) if a.intersects(&w.bounds) => match area::centreline(&d.areas, a) {
+                Ok(Some((l, th))) => {
+                    areas += 1;
+                    (l, Some(th))
+                }
+                Ok(None) => continue,
+                Err(e) => {
+                    bad.push(format!("{} {}: {e}", c.source, c.fid));
+                    continue;
+                }
+            },
+            _ => continue,
+        };
+        if !geo::LineString::new(l.clone()).intersects(&w.bounds) {
             continue;
         }
         untyped += usize::from(ty.is_none());
         let kind = ty.clone().unwrap_or_else(|| d.untyped.clone());
         let height = c.f("height").filter(|h| *h >= d.height_valid[0] && *h <= d.height_valid[1]);
-        let form = stated(c, &d.form_attrs, &d.form_words);
-        let material = stated(c, &d.material_attrs, &d.material_words);
+        let form = own::stated(&c, &d.form_attrs, &d.form_words);
+        let material = own::stated(&c, &d.material_attrs, &d.material_words);
+        let colour = c.s("colour").and_then(map::colour::parse).map(|x| x.to_vec()).unwrap_or_default();
         // a wall a source also gives an open form: that form on a plinth of the wall's material
         let plinth = ty.is_some() && matches(Some(&kind), &d.wall_kinds) && form.as_ref().is_some_and(|(f, _)| matches(Some(f), &d.open_forms));
-        // a mapped barrier never runs in the carriageway (gates across a drive aside): where the two
-        // disagree beyond what the walls already narrowed, the road keeps its lanes
+        // a mapped barrier never runs in the carriageway (gates across a drive aside)
         let line = geo::LineString::new(l.clone());
         let pieces: Vec<Vec<P>> = if matches(Some(&kind), &d.on_road) || !w.net.carriage.intersects(&line) {
             vec![l.clone()]
@@ -250,19 +138,29 @@ pub fn run(w: &mut World) -> Result<()> {
                     _ => joined.push(q),
                 }
             }
-            if joined.iter().map(|q| gx::length(q)).sum::<f64>() + d.clip_min < gx::length(l) {
+            if joined.iter().map(|q| gx::length(q)).sum::<f64>() + d.clip_min < gx::length(&l) {
                 clipped += 1;
                 w.ledger.conflicts.push(format!("{} from {} runs into the carriageway near ({:.0}, {:.0}): the part inside left out", kind, c.source, l[0].x, l[0].y));
             }
             joined.into_iter().filter(|q| q.len() >= 2 && gx::length(q) >= d.clip_min).collect()
         };
         for l in &pieces {
-            let mut b = draft(&kind, &d.unknown, l, lot_of(w, l), &c.source);
+            let mut b = draft(&kind, &d.unknown, l, &c.source);
+            b.thickness = thickness;
             if ty.is_some() {
                 b.attr_src.insert("kind".into(), c.source.clone());
             }
             if height.is_some() {
                 b.attr_src.insert("height".into(), c.source.clone());
+            }
+            if !colour.is_empty() {
+                b.colour = colour.clone();
+                b.attr_src.insert("colour".into(), c.source.clone());
+            }
+            for a in &d.keep_attrs {
+                if let Some(v) = c.s(a) {
+                    b.attrs.insert(a.clone(), v.to_string());
+                }
             }
             if let Some((f, _)) = &form {
                 b.form = f.to_string();
@@ -281,121 +179,136 @@ pub fn run(w: &mut World) -> Result<()> {
                 b.base = Some(BarrierBase { height: f64::NAN, material: m });
                 b.attr_src.insert("base".into(), c.source.clone());
             }
-            out.push(Draft { b, height });
+            out.push(Draft::new(b, height, t0));
         }
     }
     w.ledger.observe("mapped barriers cut where they run into the carriageway", clipped);
     w.ledger.observe("mapped barrier lines whose source states no type", untyped);
-    let mapped = out.len();
-    let lines_of = |out: &[Draft]| -> Vec<Vec<P>> { out.iter().map(|dr| dr.b.line.iter().map(|q| P { x: q[0], y: q[1] }).collect()).collect() };
-    // hedges along lot lines seen in the canopy height
-    let mut hedges = 0;
-    let canopy = w.raster(&d.hedge.canopy).cloned();
-    if let (Some(r), Some(cov)) = (canopy, w.cover.clone()) {
-        let band = r.band(&d.hedge.band).unwrap_or(0);
-        let mapped_lines = lines_of(&out);
-        let near_mapped = |p: P| mapped_lines.iter().any(|l| gx::line_dist(p, l) < d.hedge.reach);
-        let hedge_at = |p: P| -> bool {
-            let ok = |q: P| r.at(band, q).is_some_and(|h| (h as f64) >= d.hedge.height[0] && (h as f64) < d.hedge.height[1]) && cov.at(q).is_some_and(|c| c == d.hedge.vegetation_class || c == "tree");
-            let k = (d.hedge.reach / r.pixel_m()).ceil() as i64;
-            let found = (-k..=k).any(|dy| (-k..=k).any(|dx| ok(P { x: p.x + dx as f64 * r.pixel_m(), y: p.y + dy as f64 * r.pixel_m() })));
-            // not the tapering edge of a tree crown: nothing of tree height close by
-            let c = (d.hedge.clear / r.pixel_m()).ceil() as i64;
-            found && !(-c..=c).any(|dy| (-c..=c).any(|dx| (dx * dx + dy * dy) as f64 * r.pixel_m().powi(2) <= d.hedge.clear.powi(2) && r.at(band, P { x: p.x + dx as f64 * r.pixel_m(), y: p.y + dy as f64 * r.pixel_m() }).is_some_and(|h| (h as f64) >= d.hedge.height[1])))
-        };
-        let mut done: Vec<(P, P)> = vec![];
-        for li in 0..w.lots.len() {
-            for poly in &w.lots[li].poly.0 {
-                let ring = &poly.exterior().0;
-                let mut cur: Vec<P> = vec![];
-                let mut runs: Vec<Vec<P>> = vec![];
-                for s in ring.windows(2) {
-                    // each shared lot line once
-                    if done.iter().any(|(a, b)| gx::dist(*a, s[1]) < gx::gd().eps_len.sqrt() && gx::dist(*b, s[0]) < gx::gd().eps_len.sqrt()) {
-                        if cur.len() >= 2 {
-                            runs.push(std::mem::take(&mut cur));
-                        }
-                        cur.clear();
-                        continue;
-                    }
-                    done.push((s[0], s[1]));
-                    let n = (gx::dist(s[0], s[1]) / d.hedge.sample).ceil().max(1.0) as usize;
-                    for k in 0..n {
-                        let (a, b) = (gx::lerp(s[0], s[1], k as f64 / n as f64), gx::lerp(s[0], s[1], (k + 1) as f64 / n as f64));
-                        let m = gx::lerp(a, b, 0.5);
-                        // vegetation over the carriageway is a crown over the road, not a hedge
-                        if w.in_bounds(m) && hedge_at(m) && !near_mapped(m) && !w.net.carriage.contains(&geo::Point(m)) {
-                            if cur.is_empty() {
-                                cur.push(a);
-                            }
-                            cur.push(b);
-                        } else if cur.len() >= 2 {
-                            runs.push(std::mem::take(&mut cur));
-                        } else {
-                            cur.clear();
-                        }
-                    }
+    w.ledger.observe("barriers a source draws as polygons, read as their centreline", areas);
+    for e in bad {
+        w.ledger.conflicts.push(e);
+    }
+    out
+}
+
+pub fn run(w: &mut World) -> Result<()> {
+    let d: Def = w.def("barrier")?;
+    for k in [&d.untyped, &d.retaining_kind, &d.guard_rail.kind].into_iter().chain(d.form_kind.values()).chain(d.kind_form.keys()) {
+        anyhow::ensure!(d.kind.contains_key(k), "defs/concepts/barrier.toml: kind {k} has no [kind] height");
+    }
+    let (t_map, t_img, t_lid) = (tier(&d, "mapped")?, tier(&d, "imagery")?, tier(&d, "lidar")?);
+    let mut out: Vec<Draft> = mapped(w, &d, t_map);
+    let n_mapped = out.len();
+    let taken: Vec<Vec<P>> = out.iter().map(|dr| pts(&dr.b)).collect();
+    let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
+    // imagery: hedges along lot lines, hedge strips anywhere, a yard model's marks
+    match strips::along_lots(w, &d.hedge, &taken) {
+        Some(v) => {
+            w.ledger.observe("hedges along lot lines seen in the canopy height", v.len());
+            for (line, h, _) in v {
+                let mut b = draft("hedge", &d.unknown, &line, &d.hedge.canopy);
+                b.attr_src.insert("kind".into(), d.hedge.canopy.clone());
+                if h > 0.0 {
+                    b.attr_src.insert("height".into(), d.hedge.canopy.clone());
                 }
-                if cur.len() >= 2 {
-                    runs.push(cur);
-                }
-                for run in runs.into_iter().filter(|r| gx::length(r) >= d.hedge.min_len) {
-                    let h = run.iter().filter_map(|p| r.at(band, *p)).map(|x| x as f64).filter(|x| *x >= d.hedge.height[0]).fold(0.0, f64::max);
-                    let mut b = draft("hedge", &d.unknown, &run, Some(li), &d.hedge.canopy);
-                    b.attr_src.insert("kind".into(), d.hedge.canopy.clone());
-                    if h > 0.0 {
-                        b.attr_src.insert("height".into(), d.hedge.canopy.clone());
-                    }
-                    out.push(Draft { b, height: (h > 0.0).then_some(h) });
-                    hedges += 1;
-                }
+                out.push(Draft::new(b, (h > 0.0).then_some(h), t_img));
             }
         }
-    } else {
-        w.ledger.gap("hedges from canopy height", "no canopy raster or aerial cover here");
+        None => w.ledger.gap("hedges from canopy height", "no canopy raster or aerial cover here"),
     }
-    // barriers seen in the lidar, where nothing mapped stands: along lot lines, then anywhere. What
-    // they are (hedge, open or solid fence, railings on a plinth) is read from their own lidar below
-    let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
-    let taken = lines_of(&out);
-    match lot_line_fences(w, &d.lot_lidar, &blds, &taken) {
+    let keep_out = gx::union_all(&[blds.clone(), w.net.carriage.clone()]);
+    match strips::strips(w, &d.strip, &keep_out) {
+        Some(v) => {
+            w.ledger.observe("hedges from narrow strips of hedge-high vegetation", v.len());
+            for (line, h, _) in v {
+                let src = d.strip.canopy.iter().map(|(r, _)| r.as_str()).find(|r| w.raster(r).is_some()).unwrap_or_default().to_string();
+                let mut b = draft("hedge", &d.unknown, &line, "aerial_cover");
+                b.attr_src.insert("kind".into(), "aerial_cover".into());
+                b.attr_src.insert("height".into(), src);
+                out.push(Draft::new(b, (h > 0.0).then_some(h), t_img));
+            }
+        }
+        None => w.ledger.gap("hedges from vegetation strips", "no surface height raster (defs/concepts/barrier.toml strip.canopy) or no aerial cover here"),
+    }
+    match strips::marks(w, &d.marks) {
+        Ok(v) => {
+            w.ledger.observe("barriers from a yard model's marks on the imagery", v.len());
+            for (kind, line, h) in v {
+                let mut b = draft(&kind, &d.unknown, &line, &d.marks.raster);
+                b.attr_src.insert("kind".into(), d.marks.raster.clone());
+                out.push(Draft::new(b, (h >= d.height_valid[0]).then_some(h), t_img));
+            }
+        }
+        Err(e) => w.ledger.gap("barriers from a yard model on the imagery", e),
+    }
+    // lidar: fences along lot lines, fence and hedge lines anywhere, ground steps
+    match detect::lot_line_fences(w, &d.lot_lidar, &blds, &[]) {
         Some((lines, rate, samples)) => {
-            let n = lines.len();
+            w.ledger.observe("fences along lot lines seen in the lidar", lines.len());
+            w.ledger.param("barrier.lot_lidar.yard_rate", serde_json::json!(rate), true, samples);
             for (line, h) in lines {
-                let mid = gx::along(&line, gx::length(&line) / 2.0).0;
-                let lot = w.lots.iter().position(|l| l.poly.contains(&geo::Point(mid)));
-                let mut b = draft(&d.untyped, &d.unknown, &line, lot, &d.lot_lidar.raster);
+                let mut b = draft(&d.untyped, &d.unknown, &line, &d.lot_lidar.raster);
                 if h > 0.0 {
                     b.attr_src.insert("height".into(), d.lot_lidar.raster.clone());
                 }
-                out.push(Draft { b, height: (h > 0.0).then_some(h) });
+                out.push(Draft::new(b, (h > 0.0).then_some(h), t_lid));
             }
-            w.ledger.observe("fences along lot lines seen in the lidar", n);
-            w.ledger.param("barrier.lot_lidar.yard_rate", serde_json::json!(rate), true, samples);
         }
         None => w.ledger.gap("fences along lot lines from lidar", format!("no {} raster with bands {}, {}, {} here", d.lot_lidar.raster, d.lot_lidar.mid_band, d.lot_lidar.veg_band, d.lot_lidar.height_band)),
     }
-    match lidar_lines(w, &d.lidar, &blds) {
-        Some(lines) => {
-            let before = lines_of(&out);
-            let mut n = 0;
-            for (line, h) in lines {
-                let mid = gx::along(&line, gx::length(&line) / 2.0).0;
-                if before.iter().any(|l| gx::line_dist(mid, l) < d.lidar.mapped_gap) {
-                    continue;
+    let walls: Vec<Vec<P>> = w.bld.iter().flat_map(|b| b.poly.0.iter().map(|p| p.exterior().0.clone())).collect();
+    let near_bld = gx::union_all(&[geo::Buffer::buffer(&blds, d.lines.building_gap), w.net.carriage.clone()]);
+    let blocked = |p: P| near_bld.contains(&geo::Point(p));
+    match hough::lidar_lines(w, &d.lines, &blocked, &walls) {
+        Some(segs) => {
+            let (nf, nh) = (segs.iter().filter(|s| !s.hedge).count(), segs.iter().filter(|s| s.hedge).count());
+            w.ledger.observe("fence lines found in the lidar's returns at fence height", nf);
+            w.ledger.observe("hedge lines found in the lidar's returns at fence height", nh);
+            for s in segs {
+                let kind = if s.hedge { "hedge" } else { d.untyped.as_str() };
+                let mut b = draft(kind, &d.unknown, &[s.a, s.b], &d.lines.raster);
+                b.attr_src.insert("height".into(), d.lines.raster.clone());
+                if s.hedge {
+                    b.attr_src.insert("kind".into(), d.lines.raster.clone());
                 }
-                let lot = w.lots.iter().position(|l| l.poly.contains(&geo::Point(mid)));
-                let mut b = draft(&d.untyped, &d.unknown, &line, lot, &d.lidar.raster);
-                b.attr_src.insert("height".into(), d.lidar.raster.clone());
-                out.push(Draft { b, height: Some(h) });
-                n += 1;
+                out.push(Draft::new(b, Some(s.height), t_lid));
             }
-            w.ledger.observe("fences seen in the lidar (thin standing lines)", n);
         }
-        None => w.ledger.gap("fences from lidar", format!("no {} raster with band {} here", d.lidar.raster, d.lidar.band)),
+        None => w.ledger.gap("fences from lidar", format!("no {} raster with bands {}, {}, {}, {}, {} here", d.lines.raster, d.lines.mid_band, d.lines.height_band, d.lines.veg_band, d.lines.multi_band, d.lines.density_band)),
     }
-    w.ledger.observe("barriers from a mapped line", mapped);
-    w.ledger.observe("hedges along lot lines seen in the canopy height", hedges);
+    let step_block = geo::Buffer::buffer(&blds, d.steps.building_gap);
+    match steps::retaining_walls(w, &d.steps, &|p| step_block.contains(&geo::Point(p))) {
+        Ok(v) => {
+            w.ledger.observe("retaining walls where the lidar's ground steps", v.len());
+            for s in v {
+                let mut b = draft(&d.retaining_kind, &d.unknown, &s.line, &d.steps.raster);
+                b.attr_src.insert("kind".into(), d.steps.raster.clone());
+                b.attr_src.insert("height".into(), d.steps.raster.clone());
+                b.attrs.insert("high_side".into(), if s.high_left { "left" } else { "right" }.into());
+                out.push(Draft::new(b, Some(s.height), t_lid));
+            }
+        }
+        Err(e) => w.ledger.gap("retaining walls from the lidar's ground", e),
+    }
+    // each lidar line's own surface profile: no ridge there, no barrier
+    let mut no_ridge = 0;
+    for dr in out.iter_mut() {
+        dr.prof = own::profile(w, &d.profile, &pts(&dr.b));
+    }
+    out.retain(|dr| {
+        let keep = dr.tier != t_lid || dr.b.kind == d.retaining_kind || dr.prof.is_none_or(|p| p.0 != "none");
+        no_ridge += usize::from(!keep);
+        keep
+    });
+    w.ledger.observe("lidar lines dropped: their surface profile shows no barrier", no_ridge);
+    let n_all = out.len();
+    let (out, given, dropped) = tiers::fuse(out, &d.fusion, &d.unknown, &d.untyped);
+    for (a, n) in given {
+        w.ledger.observe(&format!("barrier {a} given by the same barrier seen in a lower tier"), n);
+    }
+    w.ledger.observe("barrier lines left out as seen again along a barrier already drawn", dropped);
+    w.ledger.observe("barrier lines from every detector before fusion", n_all);
+    w.ledger.observe("barriers from a mapped line or polygon", n_mapped);
     // every barrier's attributes, fused
     if w.raster(&d.own_lidar.raster).is_none_or(|r| r.band(&d.own_lidar.ground_band).is_none() || d.own_lidar.profile.iter().any(|b| r.band(b).is_none())) {
         w.ledger.gap("barrier form and height from each barrier's own lidar", format!("no {} raster with bands {}, {}, {} here", d.own_lidar.raster, d.own_lidar.ground_band, d.own_lidar.veg_band, d.own_lidar.profile.join(", ")));
@@ -404,10 +317,13 @@ pub fn run(w: &mut World) -> Result<()> {
         w.ledger.gap("hedges from imagery along barriers", "no aerial cover here");
     }
     let mut t = Tally::default();
+    let mut out = out;
     for dr in out.iter_mut() {
-        fuse(w, &d, dr, &mut t);
+        own::attributes(w, &d, dr, &mut t);
     }
-    let out: Vec<Barrier> = out.into_iter().map(|dr| dr.b).collect();
+    let rails = guard_rails(w, &d, &mut out, t_lid);
+    w.ledger.observe("guard rails: low lidar barriers along a carriageway", rails);
+    let mut out: Vec<Barrier> = out.into_iter().map(|dr| dr.b).collect();
     for (k, n) in t.from {
         w.ledger.observe(&k, n);
     }
@@ -426,11 +342,52 @@ pub fn run(w: &mut World) -> Result<()> {
             w.ledger.gap(&format!("barrier {what}"), format!("{n} of {} barriers: no source states it and nothing measured tells it (left unknown)", out.len()));
         }
     }
-    for (i, b) in out.iter().enumerate() {
-        if let Some(l) = b.lot {
-            w.lots[l].rec.barriers.push(i);
+    // the lots either side: the barrier's own (left at its middle, else right) and its neighbour
+    let mut shared = 0;
+    for (i, b) in out.iter_mut().enumerate() {
+        let (l, r) = sides(w, &pts(b), d.lot_probe);
+        b.lot = l.or(r);
+        b.neighbour = r.filter(|_| l.is_some()).filter(|x| Some(*x) != l);
+        for x in [b.lot, b.neighbour].into_iter().flatten() {
+            w.lots[x].rec.barriers.push(i);
         }
+        shared += usize::from(b.neighbour.is_some());
     }
+    w.ledger.observe("barriers between two lots (both recorded)", shared);
     w.map.barriers = out;
     Ok(())
+}
+
+/// lidar barriers low enough to be guard rails and running along a carriageway's edge (STR212):
+/// typed guard rail; the count
+fn guard_rails(w: &World, d: &Def, out: &mut [Draft], t_lid: usize) -> usize {
+    let g = &d.guard_rail;
+    let mut idx = gx::SegIndex::new();
+    let mut dirs = vec![];
+    for p in &w.net.carriage.0 {
+        for s in p.exterior().0.windows(2) {
+            idx.add(s[0], s[1], dirs.len());
+            dirs.push(gx::norm(gx::sub(s[1], s[0])));
+        }
+    }
+    let mut n = 0;
+    for dr in out.iter_mut().filter(|dr| dr.tier == t_lid && dr.b.kind != d.retaining_kind) {
+        if !(dr.b.height >= g.height[0] && dr.b.height <= g.height[1]) {
+            continue;
+        }
+        let l = pts(&dr.b);
+        let ss = own::samples(&l, d.own_lidar.sample);
+        let along = ss.iter().filter(|(p, nrm)| idx.near(*p, g.reach).is_some_and(|(_, _, k)| gx::dot(gx::perp(*nrm), dirs[k]).abs() >= g.cos)).count();
+        if !ss.is_empty() && along as f64 >= g.share * ss.len() as f64 {
+            dr.b.kind = g.kind.clone();
+            dr.b.form = g.kind.clone();
+            let src = dr.b.source.clone();
+            dr.b.attr_src.insert("kind".into(), src);
+            if let Some(m) = d.form_material.get(&g.kind) {
+                dr.b.material = m.clone();
+            }
+            n += 1;
+        }
+    }
+    n
 }

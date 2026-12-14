@@ -105,6 +105,29 @@ pub struct Lot {
     /// attributes the fill stage set (nothing observed them)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub filled: Vec<String>,
+    /// what the lot's source states of it (storeys, year, units, garage: absent, attached, detached,
+    /// carport; garage_cars, wall, roof_cover: `defs/concepts/lot.toml` facts) and what the builder
+    /// observed of it (drive_side: left, right or front of the house seen from the street;
+    /// outbuilding: detached)
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub facts: std::collections::BTreeMap<String, String>,
+    /// whether the lot is a dwelling: from its land use, else its main building; None when unknown
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dwelling: Option<bool>,
+    /// the lot's open land split by its place around the main building: front (toward the street),
+    /// back, side
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub yards: Vec<Yard>,
+}
+
+/// a part of a lot's open land and its role
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Yard {
+    /// front, back, side
+    pub role: String,
+    pub rings: Rings,
+    /// open depth (m) from the building to the lot line across the yard
+    pub depth: f64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -220,7 +243,7 @@ pub struct Gate {
     pub filled_by: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Barrier {
     /// fence, wall, hedge, ...; "barrier" when no source states what it is
     pub kind: String,
@@ -251,6 +274,16 @@ pub struct Barrier {
     /// the fill module that made it; empty when observed or inferred from observation
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub filled_by: String,
+    /// the colour its source states (empty when none does)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colour: Vec<u8>,
+    /// the lot on its other side, when it runs on a line between two lots
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighbour: Option<usize>,
+    /// what else its source or measurement states: a hedge's species or genus, a retaining wall's
+    /// high side ("left"/"right" of the line's direction)
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub attrs: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
