@@ -34,7 +34,9 @@ fn manifests_have_licences_and_samples_in_their_boxes() {
             if m.license.trim().is_empty() {
                 bad.push(format!("{}: no licence", m.id));
             }
-            if m.sample.is_some() && !m.sample_in_boxes() {
+            if m.sample.is_none() {
+                bad.push(format!("{}: no sample point (D6: every manifest, live or blocked, is probed at one)", m.id));
+            } else if !m.sample_in_boxes() {
                 bad.push(format!("{}: sample {:?} outside its coverage boxes", m.id, m.sample));
             }
         }
