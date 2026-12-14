@@ -1,0 +1,57 @@
+# Households with no car or van as a share (SRC165, GAM183): a site model where no census area answers, for
+# game/households (marked filled). Rows: development sites where an area census table answers
+# (["census_gb_nomis_vehicles", "census_au_abs_vehicles", "census_us_acs_vehicles"]); label the households with no car (ONS TS045, ABS G34, ACS B08201), over all households.
+kind = "gbdt"
+sources = ["census", "osm", "buildings", "lidar"]
+px = 1.0
+objects = "site"
+
+[label]
+attr = "no_car_share"
+type = "number"
+from = [{kind = "census_area"}]
+part = [["households_0_vehicles", 1.0]]
+whole = "households"
+
+# the site's own morphology (as defs/models/drainage.toml: buildings within the 250 m half side of
+# the dumped square, their heights), no country switch (GAM183)
+[[feature]]
+name = "buildings"
+fn = "near"
+rules = [{kind = "building"}]
+radius_m = 250.0
+stat = "count"
+[[feature]]
+name = "building_area"
+fn = "near"
+rules = [{kind = "building"}]
+radius_m = 250.0
+stat = "mean_area"
+[[feature]]
+name = "height_p90"
+fn = "raster"
+raster = "lidar"
+band = "height"
+stat = "p90"
+[[feature]]
+name = "height_p50"
+fn = "raster"
+raster = "lidar"
+band = "height"
+stat = "p50"
+[[feature]]
+name = "roads"
+fn = "near"
+rules = [{kind = "road"}]
+radius_m = 250.0
+stat = "count"
+
+[gbdt]
+# as defs/models/demographics.toml
+iterations = 200
+learning_rate = 0.05
+leaves = 31
+
+[[missing]]
+features = ["height_p90", "height_p50"]
+weight = 0.25

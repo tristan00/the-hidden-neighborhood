@@ -1,4 +1,5 @@
-paved = ["paved", "concrete"]
+# the cover classes a drive is traced over (aerial_cover.toml; driveway: the ground net's class)
+paved = ["paved", "concrete", "driveway"]
 min_width = 2.4
 min_area = 12.0
 touch = 1.0

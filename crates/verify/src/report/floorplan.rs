@@ -170,7 +170,7 @@ mod tests {
         let d: Def = map::defs::load("report").unwrap();
         let b = Building { rings: vec![vec![[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]]], ..Default::default() };
         let room = |kind: &str, x0: f64, x1: f64| Room { kind: kind.into(), rings: vec![vec![[x0, 0.0], [x1, 0.0], [x1, 8.0], [x0, 8.0]]], ..Default::default() };
-        let lv = |z: f64| Level { z, height: 3.0, rooms: vec![room("kitchen", 0.0, 5.0), room("living", 5.0, 10.0)], walls: vec![InnerWall { line: vec![[5.0, 0.0], [5.0, 8.0]], thickness: 0.1 }], doors: vec![InnerDoor { p: [5.0, 4.0], dir: [1.0, 0.0], width: 0.9, kind: "door".into() }], stairs: vec![Stair { from: [1.0, 1.0], to: [1.0, 4.0], width: 0.9, to_level: 1 }], ..Default::default() };
+        let lv = |z: f64| Level { z, height: 3.0, rooms: vec![room("kitchen", 0.0, 5.0), room("living", 5.0, 10.0)], walls: vec![InnerWall { line: vec![[5.0, 0.0], [5.0, 8.0]], thickness: 0.1, ..Default::default() }], doors: vec![InnerDoor { p: [5.0, 4.0], dir: [1.0, 0.0], width: 0.9, kind: "door".into(), ..Default::default() }], stairs: vec![Stair { from: [1.0, 1.0], to: [1.0, 4.0], width: 0.9, to_level: 1, ..Default::default() }], ..Default::default() };
         let it = Interior { building: 0, levels: vec![lv(0.0), lv(3.0)], ..Default::default() };
         let img = sheet(&d, &b, &it);
         let pw = ((10.0 + 2.0 * d.margin) * d.px_per_m).ceil() as u32;

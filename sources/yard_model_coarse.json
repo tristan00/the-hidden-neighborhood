@@ -1,0 +1,43 @@
+{
+ "id": "yard_model_coarse",
+ "name": "Coarse yard model (defs/models/yard_coarse.toml): the yard classes and marks from imagery coarser than the sharp tier, with lot lines",
+ "license": "the project's own model, trained by tools/setup.py on the sources its model file names (their licences apply to the labels); outputs derived from the place's own sources",
+ "notes": [
+  "Trained by tools/setup.py (D3); run by tools/infer.py where the sharp yard model does not serve (its unless: a yard_model raster given here).",
+  "Gives the same bands as yard_model under the same raster name, so the concepts read either."
+ ],
+ "role": "raster",
+ "adapter": "trained",
+ "priority": 0,
+ "coverage": "global",
+ "provides": "yard_model",
+ "tile_zoom": 0,
+ "params": {
+  "model": "yard_coarse",
+  "px": 0.4,
+  "output": "raster",
+  "python": "python",
+  "script": "tools/infer.py",
+  "packages": [
+   [
+    "numpy",
+    "numpy>=2.0"
+   ],
+   [
+    "onnxruntime",
+    "onnxruntime>=1.18"
+   ],
+   [
+    "scipy",
+    "scipy>=1.12"
+   ],
+   [
+    "shapely",
+    "shapely>=2.0"
+   ]
+  ]
+ },
+ "unless": [
+  "yard_model"
+ ]
+}

@@ -28,6 +28,9 @@ parking_bay = "surface"
 shed = "building"
 car = "prop"
 trampoline = "prop"
+planter = "prop"
+climbing_frame = "prop"
+raised_bed = "prop"
 
 # Mapped and registered pools (OSM leisure=swimming_pool, AV Wasserbecken, BD TOPO bassin de
 # natation arrive as pool claims; sources/*.json). Indoor, roof and underground pools are not yard
@@ -194,3 +197,76 @@ ground_share = 0.5
 max_ring_in_building = 0.5
 imagery = "ortho"
 min_colour_diff = 20.0
+
+# The yard model's rare yard objects (SRC146; aerial_cover.toml yard_net): its pieces of the class,
+# sized as the things are made: a trampoline's 2.4-4.9 m mat (as above, the frame 0.9 m up, ASTM
+# F381's 0.6-1.2 m middle); a hot tub 1.5-2.5 m a side (the 4-8 person tubs sold; 0.9 m deep); a
+# planter 0.5-3 m long (a tub to a trough box; 0.6 m high, judgment); a play set 2-8 m (one swing bay
+# to a climbing frame with a slide, EN 1176-2/-3; 2.5 m to its beam). Each fills 60 % of its box, as
+# the cars above (a model's piece of a thing has ragged cells).
+[[detector]]
+how = "class"
+kind = "trampoline"
+layer = "yard_net"
+class = "trampoline"
+classes = ["other", "street", "driveway", "parking", "walk", "patio", "deck", "pool", "house", "outbuilding", "green", "water", "trampoline", "hot_tub", "planter", "playset", "court", "steps"]
+length = [2.4, 4.9]
+width = [2.4, 4.9]
+min_fill = 0.6
+off_carriageway = true
+parking_facts = "parking"
+height = 0.9
+[[detector]]
+how = "class"
+kind = "hot_tub"
+layer = "yard_net"
+class = "hot_tub"
+classes = ["other", "street", "driveway", "parking", "walk", "patio", "deck", "pool", "house", "outbuilding", "green", "water", "trampoline", "hot_tub", "planter", "playset", "court", "steps"]
+length = [1.5, 2.5]
+width = [1.5, 2.5]
+min_fill = 0.6
+off_carriageway = true
+parking_facts = "parking"
+height = 0.9
+[[detector]]
+how = "class"
+kind = "planter"
+layer = "yard_net"
+class = "planter"
+classes = ["other", "street", "driveway", "parking", "walk", "patio", "deck", "pool", "house", "outbuilding", "green", "water", "trampoline", "hot_tub", "planter", "playset", "court", "steps"]
+length = [0.5, 3.0]
+width = [0.5, 3.0]
+min_fill = 0.6
+off_carriageway = true
+parking_facts = "parking"
+height = 0.6
+[[detector]]
+how = "class"
+kind = "climbing_frame"
+layer = "yard_net"
+class = "playset"
+classes = ["other", "street", "driveway", "parking", "walk", "patio", "deck", "pool", "house", "outbuilding", "green", "water", "trampoline", "hot_tub", "planter", "playset", "court", "steps"]
+length = [2.0, 8.0]
+width = [1.0, 8.0]
+min_fill = 0.6
+off_carriageway = true
+parking_facts = "parking"
+height = 2.5
+
+# Garden beds (VEG70): compact pieces of the FLAIR model's bare soil (aerial_cover.toml flair; VEG85)
+# off the carriageway, the size beds are dug: 0.6-1.2 m across (a bed is worked from its sides, and
+# 1.2 m is the reach from both; RHS raised-bed guidance) and 1-6 m long, filling 60 % of their box
+# as the pieces above; 0.3 m high (a raised bed's one to two boards, RHS). A bare piece larger than
+# this is open ground or works, not a bed.
+[[detector]]
+how = "class"
+kind = "raised_bed"
+layer = "flair"
+class = "bare_soil"
+classes = ["building", "pervious", "impervious", "bare_soil", "water", "coniferous", "deciduous", "brushwood", "vineyard", "herbaceous", "agricultural", "plowed", "pool", "snow", "clear_cut", "mixed", "ligneous", "greenhouse", "other"]
+length = [1.0, 6.0]
+width = [0.6, 1.2]
+min_fill = 0.6
+off_carriageway = true
+parking_facts = "parking"
+height = 0.3

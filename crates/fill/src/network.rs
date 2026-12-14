@@ -134,6 +134,10 @@ fn overhead(c: &mut Ctx, d: &Def) {
     }
 }
 
+/// the map's rate the drainage model predicts (tools/infer.py names a site rate by its model)
+const DRAINAGE_RATE: &str = "drainage";
+const M_PER_KM: f64 = 1000.0;
+
 fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
     let opt = toml::Table::new();
     let lows = anchor::sites(c.map, &Args { name: "kerb_low", step: d.kerb_sample, offset: 0.0, opt: &opt })?;
@@ -152,7 +156,14 @@ fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
     let inlets_seen = observed(&d.inlet_kind);
     let manholes_seen = observed(&d.manhole_kind);
     let with = lows.iter().filter(|s| !inlets_seen.within(s.p, d.drain_reach).is_empty()).count();
-    let share = common::measured_or(c, "fill/network inlets/share_of_low_points", Some(with as f64 / lows.len() as f64), with, d.min_inlets, &d.sag_share);
+    // the drainage model's inlets per km of draining street (defs/models/drainage.toml, on the map's
+    // meta) as the last default: the same count of inlets spread over the low points
+    let mut defaults = d.sag_share.clone();
+    if let Some((per_km, by)) = c.map.meta.rates.get(DRAINAGE_RATE) {
+        let km: f64 = c.map.streets.iter().filter(|s| d.drain_classes.contains(&s.class)).map(|s| gx::length(&common::line(&s.line))).sum::<f64>() / M_PER_KM;
+        defaults.push(Cited { value: toml::Value::Float((per_km * km / lows.len() as f64).min(1.0)), source: format!("{by}: {per_km:.1} inlets per km of draining street"), coverage: vec![] });
+    }
+    let share = common::measured_or(c, "fill/network inlets/share_of_low_points", Some(with as f64 / lows.len() as f64), with, d.min_inlets, &defaults);
     let mut nodes: Vec<(P, &'static str, Option<usize>)> = vec![];
     let mut added = vec![];
     if let Some(share) = share {

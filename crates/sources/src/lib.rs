@@ -11,6 +11,8 @@ pub mod gbif_species;
 pub mod gtfs;
 pub mod json_records;
 pub mod place;
+pub mod dump;
+pub mod trained;
 pub mod wikidata;
 pub mod geojsonl;
 pub mod gml;
@@ -27,7 +29,7 @@ pub use probe::{probe, probe_all};
 
 pub use sources_core::{countries, geocode, manifest, net, Got};
 pub use sources_points::{copc, ept, las_tiles};
-pub use sources_raster::{image, model, stac, strip_tiff, terrarium, tiles, wms, xyz};
+pub use sources_raster::{ecw, image, model, stac, strip_tiff, terrarium, tiles, wms, xyz};
 
 use map::claims::Claim;
 use map::ledger::{Ledger, Status};
@@ -61,9 +63,11 @@ pub(crate) fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]
         "tiff_strips" => strip_tiff::fetch(m, proj, half),
         "arcgis_tiles_discover" => tiles::fetch(m, proj, half),
         "model" => model::fetch(m, proj, half, rasters),
+        "trained" => trained::fetch(m, proj, half, rasters, claims),
         "ept" => ept::fetch(m, proj, half),
         "copc_index" => copc::fetch(m, proj, half),
         "las_tiles" => las_tiles::fetch(m, proj, half),
+        "ecw_tiles" => ecw::fetch(m, proj, half),
         "features" => features::fetch(m, proj, half),
         "gbif_facets" => gbif::fetch(m, proj, half),
         // two adapters answer to gbif_species: the game layer's (a species table) and the evidence groups
@@ -129,7 +133,7 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     // sources that read other sources' claims run after the first rounds
     let (readers, cover): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| !m.reads.is_empty());
     // model sources read other sources' rasters, so they run after the others
-    let (models, plain): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "model");
+    let (models, plain): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "model" || m.adapter == "trained");
     // a source that another's raster makes unneeded waits for the first round
     let (later, plain): (Vec<Manifest>, Vec<Manifest>) = plain.into_iter().partition(|m| !m.unless.is_empty());
     let results: Mutex<Vec<(Manifest, Result<Got>, std::time::Duration)>> = Mutex::new(vec![]);
@@ -233,7 +237,9 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
             continue;
         }
         let t = Instant::now();
-        let r = fetch_one(&m, proj, half, &f.rasters, &[]);
+        // a trained model reads the place's claims too (the map's planes it learnt from)
+        let given: Vec<Claim> = if m.adapter == "trained" { f.facts.iter().chain(&f.evidence).cloned().collect() } else { vec![] };
+        let r = fetch_one(&m, proj, half, &f.rasters, &given);
         take(&mut f, &mut prio, ledger, &mut failed, m, r, t.elapsed());
     }
     for m in joins {

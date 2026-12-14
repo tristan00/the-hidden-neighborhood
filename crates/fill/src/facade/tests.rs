@@ -81,7 +81,7 @@ fn doors_shop_fronts_and_signs() {
     let mut shop = house(0.0, 0.0, 12.0, 8.0);
     (shop.class, shop.kind, shop.roof, shop.ridge, shop.eave, shop.levels) = ("commercial".into(), "commercial".into(), "flat".into(), 8.0, 8.0, 2.0);
     shop.doors.push(Door { p: [6.0, 0.0], dir: [0.0, -1.0], width: 1.0, height: 2.2, kind: "shop".into(), inferred: false, filled_by: String::new() });
-    shop.business.push(Business { name: "Boulangerie".into(), category: "bakery".into(), source: "osm".into() });
+    shop.business.push(Business { name: "Boulangerie".into(), category: "bakery".into(), source: "osm".into(), ..Default::default() });
     let m = fill(vec![shop]);
     let b = &m.buildings[0];
     let door: Vec<&Opening> = b.openings.iter().filter(|o| o.kind == "door").collect();

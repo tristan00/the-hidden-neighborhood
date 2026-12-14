@@ -392,7 +392,8 @@ pub fn run(w: &mut World) -> Result<()> {
         if rev {
             parking.swap(0, 1);
         }
-        let mut inferred = vec![];
+        // attributes a trained model gave the claim (sources::trained: `<attr>:inferred`)
+        let mut inferred: Vec<String> = c.attrs.keys().filter_map(|k| k.strip_suffix(":inferred")).map(String::from).collect();
         // a carriageway of a divided road carries half the class's lanes and width; so does an
         // untold one-way street of a class whose lanes run both ways (a lane or more each way): it
         // carries one direction's

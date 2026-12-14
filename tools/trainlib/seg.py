@@ -48,12 +48,27 @@ def known_mask(s, task):
     return s["allowed"] != 0
 
 
-def crop(s, task, c, gen):
-    """a crop of side c centred near a labelled pixel, turned by a random dihedral element"""
+def rare_pixels(s, m):
+    """the pixels labelled only as one of the model's rare classes (train.rare), cached on the sample"""
+    if "_rare" not in s:
+        names = [c["name"] for c in m.get("class", [])]
+        bits = sum(1 << names.index(r) for r in m["train"].get("rare", []) if r in names)
+        a = s.get("allowed")
+        s["_rare"] = np.nonzero((a > 0) & ((a & ~bits) == 0)) if bits and a is not None else (np.array([]), np.array([]))
+    return s["_rare"]
+
+
+def crop(s, task, c, gen, m=None):
+    """a crop of side c centred near a labelled pixel (a rare class's at the model's rare_share),
+    turned by a random dihedral element"""
     n = s["x"].shape[-1]
     kn = known_mask(s, task)
     ys, xs = np.nonzero(kn[::4, ::4])
-    if len(ys):
+    rys, rxs = rare_pixels(s, m) if m is not None and task != "partition" else (np.array([]), np.array([]))
+    if len(rys) and float(torch.rand(1, generator=gen)) < m["train"].get("rare_share", 0.0):
+        i = int(torch.randint(len(rys), (1,), generator=gen))
+        cy, cx = int(rys[i]), int(rxs[i])
+    elif len(ys):
         i = int(torch.randint(len(ys), (1,), generator=gen))
         cy, cx = ys[i] * 4, xs[i] * 4
     else:
@@ -86,7 +101,7 @@ def _batch(samples, m, bs, crop_px, groups, gen, aug):
     items = []
     for _ in range(bs):
         s = samples[int(torch.randint(len(samples), (1,), generator=gen))]
-        it = crop(s, task, crop_px, gen)
+        it = crop(s, task, crop_px, gen, m)
         if aug:
             augment.apply(it["x"], groups, m["train"], gen)
         items.append(it)

@@ -4,7 +4,7 @@
 use map::gx::{self, P};
 use observe::world::World;
 use super::def::LotLidar;
-use super::trace::simplify;
+use observe::trace::simplify;
 
 /// (polyline, height) of fences along lot lines, and the yards' hit rate
 pub(super) fn lot_line_fences(w: &World, d: &LotLidar, blds: &geo::MultiPolygon, taken: &[Vec<P>]) -> Option<(Vec<(Vec<P>, f64)>, f64, usize)> {

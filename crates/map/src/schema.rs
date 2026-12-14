@@ -19,6 +19,10 @@ pub struct Meta {
     /// and divided roads; empty when nothing here shows it
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub driving_side: String,
+    /// rates for the whole place a trained model predicted where no source gives them (a mean
+    /// household size, storm inlets per km of street): name -> (value, the model); all inferred
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub rates: std::collections::BTreeMap<String, (f64, String)>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

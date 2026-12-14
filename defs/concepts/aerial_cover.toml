@@ -54,6 +54,30 @@ raster = "seg_ortho"
 expr = "class"
 classes = ["impervious", "building", "low_vegetation", "tree", "car", "clutter"]
 
+# the published FLAIR land-cover model (VEG85; sources/land_cover_flair.json): bare soil, pervious and
+# impervious ground, brushwood, pools, in its class order
+[[layer]]
+name = "flair"
+raster = "land_cover_flair"
+expr = "class"
+classes = ["building", "pervious", "impervious", "bare_soil", "water", "coniferous", "deciduous", "brushwood", "vineyard", "herbaceous", "agricultural", "plowed", "pool", "snow", "clear_cut", "mixed", "ligneous", "greenhouse", "other"]
+
+# the ground and roof net trained by tools/setup.py (defs/models/ground.toml, sources/ground_model.json;
+# SRC139, STR031, LOT87): its class per cell, in the model's class order
+[[layer]]
+name = "ground_net"
+raster = "ground_model"
+expr = "class"
+classes = ["carriageway", "parking", "sidewalk", "cycleway", "other_paved", "driveway", "green", "water", "bare", "roof_flat", "roof_gable", "roof_hip", "roof_shed", "roof_complex"]
+
+# the yard model trained by tools/setup.py (defs/models/yard.toml or yard_coarse.toml, both as
+# sources/yard_model*.json; LOT100, LOT119): its class per cell, in the model's class order
+[[layer]]
+name = "yard_net"
+raster = "yard_model"
+expr = "class"
+classes = ["other", "street", "driveway", "parking", "walk", "patio", "deck", "pool", "house", "outbuilding", "green", "water", "trampoline", "hot_tub", "planter", "playset", "court", "steps"]
+
 # a roof stands: where lidar measures height, the model's "building" needs it (a plaza is not a roof)
 # the land-cover raster decides first where it has a class: its own published classification
 # (impervious gates paving; the model and the indices only fill where it has none)
@@ -75,6 +99,48 @@ is = { cover = "conifer|broadleaf|mixed_trees" }
 [[class]]
 name = "vegetation"
 is = { cover = "shrub|grass|developed_open|crop|vineyard|wetland" }
+# the ground net's paved classes no index separates: a drive, a sidewalk, a cycle track, a car park
+# (the street profile and the drive tracer read them by name; STR220, LOT87); roofs, water and plants
+# stay with the published cover, the lidar and the indices above and below
+[[class]]
+name = "driveway"
+is = { ground_net = "driveway" }
+[[class]]
+name = "sidewalk"
+is = { ground_net = "sidewalk" }
+[[class]]
+name = "cycleway"
+is = { ground_net = "cycleway" }
+[[class]]
+name = "parking"
+is = { ground_net = "parking" }
+# the yard model's paved yard ground (LOT100): drives, car parks, patios and garden walks unmapped
+[[class]]
+name = "driveway"
+is = { yard_net = "driveway" }
+[[class]]
+name = "parking"
+is = { yard_net = "parking" }
+[[class]]
+name = "patio"
+is = { yard_net = "patio" }
+[[class]]
+name = "sidewalk"
+is = { yard_net = "walk" }
+[[class]]
+name = "court"
+is = { yard_net = "court" }
+[[class]]
+name = "water"
+is = { yard_net = "pool|water" }
+# the FLAIR model's bare soil and open water (VEG85): its bare-soil IoU 61 % and water the best of its
+# classes on the FLAIR test set (model card), ahead of the colour and index rows below
+[[class]]
+name = "bare"
+is = { flair = "bare_soil|plowed" }
+[[class]]
+name = "water"
+is = { flair = "water|pool" }
 [[class]]
 name = "roof"
 is = { seg = "building" }

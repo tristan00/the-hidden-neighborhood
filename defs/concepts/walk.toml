@@ -1,4 +1,5 @@
-paved = ["paved", "concrete"]
+# the cover classes of pavement (aerial_cover.toml; sidewalk, cycleway: the ground net's walks)
+paved = ["paved", "concrete", "sidewalk", "cycleway"]
 min_area = 1.5
 touch = 1.0
 open = 0.25

@@ -69,13 +69,18 @@ def box_mode(a):
     print(json.dumps({"box": [float(np.min(x)), float(np.min(y)), float(np.max(x)), float(np.max(y))], "unit_m": horiz.axis_info[0].unit_conversion_factor}))
 
 
+# exit status: no decoder for the format here (the source has nothing for the place, not a failure)
+NO_DECODER = 3
+
+
 def ecw_mode(job, out):
     import rasterio
     from rasterio.enums import Resampling
     from rasterio.transform import from_bounds
     from rasterio.vrt import WarpedVRT
     if not _has_driver("ECW"):
-        sys.exit("this GDAL has no ECW driver: install a GDAL build with the ECW SDK (e.g. conda-forge libgdal-ecw) to read EA aerial photography")
+        print("this GDAL has no ECW driver: install a GDAL build with the ECW SDK to read EA aerial photography", file=sys.stderr)
+        sys.exit(NO_DECODER)
     w, s, e, n = job["merc"]
     W, H = job["width"], job["height"]
     tr = from_bounds(w, s, e, n, W, H)

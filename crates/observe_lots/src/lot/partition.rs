@@ -265,24 +265,81 @@ fn largest_parts(g: &Grid, lab: &mut [usize]) {
 }
 
 /// Douglas-Peucker on a corner chain
-fn dp(l: &[P], tol: f64) -> Vec<P> {
-    if l.len() < 3 {
-        return l.to_vec();
+/// Douglas-Peucker: the indices of `l` kept within `tol`
+fn dp(l: &[P], tol: f64) -> Vec<usize> {
+    fn go(l: &[P], tol: f64, off: usize, out: &mut Vec<usize>) {
+        let (a, b) = (l[0], l[l.len() - 1]);
+        let (k, dmax) = (1..l.len().saturating_sub(1)).map(|i| (i, map::gx::seg_dist(l[i], a, b))).fold((0, 0.0), |m, x| if x.1 > m.1 { x } else { m });
+        if dmax > tol {
+            go(&l[..=k], tol, off, out);
+            go(&l[k..], tol, off + k, out);
+        } else {
+            out.push(off + l.len() - 1);
+        }
     }
-    let (a, b) = (l[0], l[l.len() - 1]);
-    let (k, dmax) = (1..l.len() - 1).map(|i| (i, map::gx::seg_dist(l[i], a, b))).fold((0, 0.0), |m, x| if x.1 > m.1 { x } else { m });
-    if dmax <= tol {
-        return vec![a, b];
+    let mut out = vec![0];
+    if l.len() >= 2 {
+        go(l, tol, 0, &mut out);
     }
-    let mut left = dp(&l[..=k], tol);
-    let right = dp(&l[k..], tol);
-    left.pop();
-    left.extend(right);
-    left
+    out
+}
+
+/// a line fitted to points by their principal axis: (centroid, unit direction)
+type Line = (P, P);
+
+fn fit(pts: &[P]) -> Line {
+    let n = pts.len() as f64;
+    let c = P { x: pts.iter().map(|p| p.x).sum::<f64>() / n, y: pts.iter().map(|p| p.y).sum::<f64>() / n };
+    let (mut sxx, mut sxy, mut syy) = (0.0, 0.0, 0.0);
+    for p in pts {
+        let (dx, dy) = (p.x - c.x, p.y - c.y);
+        sxx += dx * dx;
+        sxy += dx * dy;
+        syy += dy * dy;
+    }
+    let a = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+    (c, P { x: a.cos(), y: a.sin() })
+}
+
+/// the point nearest all `lines` in least squares; None when they are near parallel
+fn meet(lines: &[Line]) -> Option<P> {
+    let (mut a, mut b, mut c, mut u, mut v) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for (p, d) in lines {
+        // I - d d^T, applied to p
+        let (m11, m12, m22) = (1.0 - d.x * d.x, -d.x * d.y, 1.0 - d.y * d.y);
+        a += m11;
+        b += m12;
+        c += m22;
+        u += m11 * p.x + m12 * p.y;
+        v += m12 * p.x + m22 * p.y;
+    }
+    let det = a * c - b * b;
+    // parallel lines leave the normal matrix singular: its determinant is the lines' summed squared
+    // sines, under 1e-6 within about 0.06 deg
+    (det.abs() > 1e-6).then(|| P { x: (c * u - b * v) / det, y: (a * v - b * u) / det })
+}
+
+/// an arc's corners: the simplified vertices, each inner one moved to where the lines fitted to the
+/// raw edge on either side cross (kept where that lands farther than `tol` from it); its two end
+/// lines for the nodes
+fn shape(raw: &[P], tol: f64) -> (Vec<P>, Line, Line) {
+    let idx = dp(raw, tol);
+    let lines: Vec<Line> = idx.windows(2).map(|w| fit(&raw[w[0]..=w[1]])).collect();
+    let mut pts = vec![raw[idx[0]]];
+    for k in 1..idx.len() - 1 {
+        let v = raw[idx[k]];
+        pts.push(meet(&lines[k - 1..=k]).filter(|q| map::gx::dist(*q, v) <= tol).unwrap_or(v));
+    }
+    pts.push(raw[idx[idx.len() - 1]]);
+    let first = lines.first().copied().unwrap_or((raw[0], P { x: 1.0, y: 0.0 }));
+    let last = lines.last().copied().unwrap_or(first);
+    (pts, first, last)
 }
 
 /// every label's outline, traced along the cell edges with the label on the left; corners where
-/// three labels meet (the outside counts) are nodes, the arcs between nodes simplified once each
+/// three labels meet (the outside counts) are nodes, the arcs between nodes simplified once each,
+/// their corners where fitted lines cross and each node where its arcs' end lines meet in least
+/// squares (LOT25), so neighbours share every corner exactly
 pub(super) fn outlines(g: &Grid, m: &Model, lab: &[usize]) -> BTreeMap<usize, Vec<P>> {
     let (nx, ny) = (g.nx, g.ny);
     let at = |i: i64, j: i64| -> usize { if i < 0 || j < 0 || i as usize >= nx || j as usize >= ny { 0 } else { lab[j as usize * nx + i as usize] } };
@@ -331,8 +388,9 @@ pub(super) fn outlines(g: &Grid, m: &Model, lab: &[usize]) -> BTreeMap<usize, Ve
             rings.entry(l).or_default().push(ring);
         }
     }
-    let mut cache: HashMap<Vec<(i64, i64)>, Vec<P>> = HashMap::new();
-    let mut out = BTreeMap::new();
+    // each lot's arcs (the canonical key, whether it runs forward, whether two lots share it)
+    let mut arcs: BTreeMap<usize, Vec<(Vec<(i64, i64)>, bool)>> = BTreeMap::new();
+    let mut shaped: HashMap<Vec<(i64, i64)>, (Vec<P>, Line, Line)> = HashMap::new();
     for (l, rs) in rings {
         // the outer ring is the longest
         let Some(ring) = rs.into_iter().max_by_key(|r| r.len()) else { continue };
@@ -340,7 +398,6 @@ pub(super) fn outlines(g: &Grid, m: &Model, lab: &[usize]) -> BTreeMap<usize, Ve
         let nodes: Vec<usize> = (0..ring.len()).filter(|&k| labels_at(ring[k].0, ring[k].1) >= 3).collect();
         let n = ring.len();
         let cut: Vec<usize> = if nodes.is_empty() { vec![0, n / 2] } else { nodes };
-        let mut pts: Vec<P> = vec![];
         for (a, &s) in cut.iter().enumerate() {
             let e = cut[(a + 1) % cut.len()];
             let len = if e > s { e - s } else { e + n - s };
@@ -354,7 +411,28 @@ pub(super) fn outlines(g: &Grid, m: &Model, lab: &[usize]) -> BTreeMap<usize, Ve
                 let (ci, cj) = mid;
                 [at(ci - 1, cj - 1), at(ci, cj - 1), at(ci - 1, cj), at(ci, cj)].iter().all(|x| *x != 0)
             };
-            let simp = cache.entry(key.clone()).or_insert_with(|| dp(&key.iter().map(|c| g.corner(c.0 as usize, c.1 as usize)).collect::<Vec<_>>(), if shared { m.tol_shared } else { m.tol })).clone();
+            shaped.entry(key.clone()).or_insert_with(|| shape(&key.iter().map(|c| g.corner(c.0 as usize, c.1 as usize)).collect::<Vec<_>>(), if shared { m.tol_shared } else { m.tol }));
+            arcs.entry(l).or_default().push((key, fwd));
+        }
+    }
+    // each node where its arcs' end lines meet, kept within the tolerance of its cell corner
+    let mut ends: HashMap<(i64, i64), Vec<Line>> = HashMap::new();
+    for (key, (_, first, last)) in &shaped {
+        ends.entry(key[0]).or_default().push(*first);
+        ends.entry(key[key.len() - 1]).or_default().push(*last);
+    }
+    let node = |c: (i64, i64)| -> P {
+        let v = g.corner(c.0 as usize, c.1 as usize);
+        ends.get(&c).and_then(|ls| meet(ls)).filter(|q| map::gx::dist(*q, v) <= m.tol).unwrap_or(v)
+    };
+    let mut out = BTreeMap::new();
+    for (l, list) in arcs {
+        let mut pts: Vec<P> = vec![];
+        for (key, fwd) in list {
+            let mut simp = shaped[&key].0.clone();
+            let last = simp.len() - 1;
+            simp[0] = node(key[0]);
+            simp[last] = node(key[key.len() - 1]);
             let simp: Vec<P> = if fwd { simp } else { simp.into_iter().rev().collect() };
             pts.extend_from_slice(&simp[..simp.len() - 1]);
         }

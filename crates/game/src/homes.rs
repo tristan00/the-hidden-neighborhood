@@ -328,6 +328,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 yard: Default::default(),
                 residents: vec![],
                 cars: 0,
+                owner: None,
                 filled,
             });
         }

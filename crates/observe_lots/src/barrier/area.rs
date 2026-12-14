@@ -4,7 +4,7 @@
 //! is its area over that length. A polygon too large for that is an error of the source, reported.
 
 use super::def::Areas;
-use super::trace;
+use observe::trace;
 use map::grid::Mask;
 use map::gx::{self, P};
 use geo::{Area, BoundingRect, MultiPolygon};

@@ -6,6 +6,8 @@ kind = "gbdt"
 sources = ["osm", "traffic", "buildings"]
 px = 1.0
 objects = [{kind = "traffic_count", aadt = "*"}]
+# in a build: the objects no source gives the label (tools/infer.py; their claims gain it, marked inferred)
+predict = [{kind = "road", class = "!footway|path|cycleway|steps|track|bridleway|pedestrian", aadt = "!*"}]
 
 [label]
 attr = "aadt"

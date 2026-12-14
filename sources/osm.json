@@ -267,7 +267,8 @@
    "kind": "pool",
    "geom": "area",
    "attrs": {
-    "access": "access"
+    "access": "access",
+    "swimming_pool": "swimming_pool"
    },
    "group": "water"
   },
@@ -607,7 +608,7 @@
   },
   {
    "match": {
-    "leisure": "picnic_table|playground|swimming_pool|outdoor_seating"
+    "leisure": "picnic_table|playground|swimming_pool|outdoor_seating|trampoline"
    },
    "kind": "furniture",
    "geom": "point",
@@ -768,7 +769,8 @@
    "attrs": {
     "type": "leisure",
     "surface": "surface",
-    "sport": "sport"
+    "sport": "sport",
+    "access": "access"
    },
    "group": "leis"
   },

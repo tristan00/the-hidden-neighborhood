@@ -137,6 +137,9 @@ pub fn apply_class(b: &mut Bld, d: &Def, class: &str, why: &str) {
         }
     };
     b.b.wall_colour = c.s("colour").and_then(map::colour::parse).map(|c| c.to_vec()).unwrap_or_default();
+    // attributes a trained model gave the footprint (sources::trained: `<attr>:inferred`)
+    let by_model: Vec<String> = c.attrs.keys().filter_map(|k| k.strip_suffix(":inferred")).map(String::from).filter(|k| !b.b.inferred.contains(k)).collect();
+    b.b.inferred.extend(by_model);
     if !why.is_empty() {
         b.b.inferred.push(format!("class: {why}"));
     }

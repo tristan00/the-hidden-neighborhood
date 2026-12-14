@@ -15,6 +15,9 @@ use map::schema::{Map, Pt};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+/// the street attribute holding its annual average daily traffic (defs/concepts/street.toml attrs)
+const AADT: &str = "aadt";
+
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NoParking {
@@ -226,7 +229,10 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     // passing traffic
     let mut flows = vec![];
     for e in c.layer.roads.edges.iter().filter(|e| !e.inferred && !e.blocked) {
-        let Some(aadt) = t.aadt.get(&e.class) else { continue };
+        // the street's own count (a count source, or the traffic model), else the class default
+        let own = e.street.and_then(|i| map.streets[i].attrs.get(AADT)).and_then(|v| v.parse::<f64>().ok()).filter(|v| *v > 0.0);
+        let Some(aadt) = own.or_else(|| t.aadt.get(&e.class).copied()) else { continue };
+        let from = if own.is_some() { format!("street aadt ({})", e.class) } else { format!("class default ({})", e.class) };
         let dirs = if e.lanes.len() > e.forward { 2.0 } else { 1.0 };
         let headway = (S_PER_DAY / (aadt / dirs)).clamp(t.headway[0], t.headway[1]);
         let mut lanes = vec![];
@@ -237,7 +243,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             lanes.push(e.lanes[e.forward].clone());
         }
         for l in lanes {
-            flows.push(Flow { kind: "car".into(), path: l, headway, active: t.active, length: t.car[0], width: t.car[1], from: format!("class default ({})", e.class) });
+            flows.push(Flow { kind: "car".into(), path: l, headway, active: t.active, length: t.car[0], width: t.car[1], from: from.clone() });
         }
     }
     for r in map.rails.iter().filter(|r| t.rail_kinds.contains(&r.kind)) {

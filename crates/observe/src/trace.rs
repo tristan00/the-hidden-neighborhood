@@ -7,7 +7,7 @@ use map::grid::Mask;
 use map::gx::{self, P};
 
 /// the mask thinned to strokes one cell wide (8-connected)
-pub(super) fn thin(m: &Mask) -> Mask {
+pub fn thin(m: &Mask) -> Mask {
     let (nx, ny) = (m.nx, m.ny);
     let mut v = m.v.clone();
     let at = |v: &[bool], i: i64, j: i64| i >= 0 && j >= 0 && (i as usize) < nx && (j as usize) < ny && v[j as usize * nx + i as usize];
@@ -65,7 +65,7 @@ fn centre(m: &Mask, k: usize) -> P {
 
 /// the longest path through each 8-connected part of a stroke mask (its two farthest cells and the
 /// cells between): the part's centreline
-pub(super) fn longest(m: &Mask) -> Vec<Vec<P>> {
+pub fn longest(m: &Mask) -> Vec<Vec<P>> {
     let mut seen = vec![false; m.v.len()];
     let mut out = vec![];
     for s in 0..m.v.len() {
@@ -103,7 +103,7 @@ pub(super) fn longest(m: &Mask) -> Vec<Vec<P>> {
 }
 
 /// every stroke of a stroke mask, from an end or junction to the next
-pub(super) fn strokes(m: &Mask) -> Vec<Vec<P>> {
+pub fn strokes(m: &Mask) -> Vec<Vec<P>> {
     let deg = |k: usize| nbrs(m, k).len();
     let node = |k: usize| deg(k) != 2;
     let mut used: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
@@ -139,7 +139,7 @@ pub(super) fn strokes(m: &Mask) -> Vec<Vec<P>> {
 }
 
 /// Douglas-Peucker
-pub(super) fn simplify(l: &[P], tol: f64) -> Vec<P> {
+pub fn simplify(l: &[P], tol: f64) -> Vec<P> {
     if l.len() < 3 {
         return l.to_vec();
     }
@@ -156,7 +156,7 @@ pub(super) fn simplify(l: &[P], tol: f64) -> Vec<P> {
 }
 
 /// strokes whose ends meet (within `gap`) heading the same way (cosine at least `cos`) joined
-pub(super) fn join(mut lines: Vec<Vec<P>>, gap: f64, cos: f64) -> Vec<Vec<P>> {
+pub fn join(mut lines: Vec<Vec<P>>, gap: f64, cos: f64) -> Vec<Vec<P>> {
     let dir_end = |l: &[P]| gx::norm(gx::sub(l[l.len() - 1], l[l.len().saturating_sub(2)]));
     loop {
         let mut merged = false;

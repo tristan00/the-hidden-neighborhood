@@ -11,7 +11,7 @@ keep = [0.15, 0.85]
 min_pixels = 10
 # pavement is near grey: asphalt and concrete are achromatic within a few percent per channel
 # (CIE chromaticity of road surfaces, CIE 144:2001), so the image's cast over them is the camera's
-pavement = ["paved", "concrete"]
+pavement = ["paved", "concrete", "driveway", "sidewalk", "cycleway", "parking"]
 pavement_stride = 7
 # gains beyond +-25% mean the paved cells are not grey (red brick paving, sand): none applied
 gain_valid = [0.8, 1.25]

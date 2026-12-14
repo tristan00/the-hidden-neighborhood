@@ -13,6 +13,7 @@ pub mod net;
 pub mod python;
 pub mod reproject;
 pub mod template;
+pub mod tile_index;
 pub mod zip;
 
 use map::claims::Claim;

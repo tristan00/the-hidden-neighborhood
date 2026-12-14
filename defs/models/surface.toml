@@ -6,6 +6,8 @@ kind = "gbdt"
 sources = ["ortho", "naip", "osm", "ground", "roads"]
 px = 0.5
 objects = [{kind = "road|paved_area|parking|road_area|path|sidewalk", surface = "*"}]
+# in a build: the objects no source gives the label (tools/infer.py; their claims gain it, marked inferred)
+predict = [{kind = "road|paved_area|parking|road_area|path|sidewalk", surface = "!*"}]
 
 [label]
 attr = "surface"

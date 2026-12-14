@@ -418,6 +418,15 @@ parts = [
 ]
 [kind.mailbox.form]
 pillar = [{ shape = "blob", at = [0, 0, "h - 0.15"], r = "w/2", size = [0, 0, 0.3], colour = [128, 128, 128], tint = true }]
+# a CCTV camera on a wall bracket, its top at the prop's height (5 m, prop.toml surveillance): a
+# bullet housing 0.3 m long and 0.12 m across on a 0.2 m arm (the common outdoor bullet cameras)
+[kind.cctv]
+size = [0.12, 0.5, 5.0]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0.1, "h - 0.1"], size = [0.04, 0.2, 0.04], colour = [200, 200, 200] },
+  { shape = "box", at = [0, 0.3, "h - 0.14"], size = ["w", 0.3, "w"], colour = [225, 225, 225] },
+]
 [kind.post_box]
 size = [0.5, 0.5, 1.6]
 material = "prop"

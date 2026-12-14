@@ -1,0 +1,63 @@
+{
+ "id": "ortho_gb_ea_vap",
+ "name": "England orthophotos: Environment Agency Vertical Aerial Photography (RGB ECW per 500 m OS tile, zipped per 5 km)",
+ "license": "Open Government Licence v3 (Environment Agency)",
+ "notes": [
+  "The catalogue (ArcGIS FeatureServer Vertical_Aerial_Photography_Catalogues layer 0, read 2026-12-14) has one footprint per image: filename (the ECW), os_ref (its 500 m OS tile, e.g. SD4560ne), os_ref_5k (the 5 km tile whose zip holds it), year, resolution (m), type (RGB or RGBN), ed_flown (the survey's last flight day).",
+  "The zip of a survey's 5 km tile is https://environment.data.gov.uk/tiles/collections/survey/vertical_aerial_photography_tiles_{type}/{year}/{resolution}/{os_ref_5k} (answered 200 for rgb/2006/0.1/SD4060 on 2026-12-14); it is streamed without a length, so it is fetched whole once and the ECW read out of it.",
+  "The newest flight of each 500 m tile is kept (edition ed_flown); RGB and RGBN images both give red, green, blue as bands 1-3 (the type's band order).",
+  "Decoded by GDAL's ECW driver through tools/raster.py --ecw; the pip rasterio wheels carry no ECW driver, so where the installed GDAL has none the source fails with that reason in the ledger and the build takes the next orthophoto.",
+  "0.25 m pixels: the surveys are 5-100 cm (catalogue resolution); 0.25 m is the orthophoto cell the other national orthophotos are read at (sources/ortho_be_ngi.json, ortho_be_wallonia.json) and the aerial cover concept's cell (defs/concepts/aerial_cover.toml)."
+ ],
+ "role": "raster",
+ "adapter": "ecw_tiles",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   49.9,
+   -6.0,
+   55.9,
+   2.0
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "sample": [
+  54.04,
+  -2.835
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "index": "https://environment.data.gov.uk/KB6uNVj5ZcJr7jUP/ArcGIS/rest/services/Vertical_Aerial_Photography_Catalogues/FeatureServer/0/query?where=type%20IN%20(%27RGB%27,%27RGBN%27)&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=filename,os_ref,os_ref_5k,year,resolution,type,ed_flown&returnGeometry=true&f=geojson",
+  "max_pages": 1,
+  "key": "{os_ref}",
+  "edition": "{ed_flown}",
+  "href": "https://environment.data.gov.uk/tiles/collections/survey/vertical_aerial_photography_tiles_{type|lower}/{year}/{resolution}/{os_ref_5k}",
+  "member": "{filename}",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_numbers": [
+   1,
+   2,
+   3
+  ],
+  "pixel_m": 0.25,
+  "script": "tools/raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "numpy",
+    "numpy"
+   ],
+   [
+    "rasterio",
+    "rasterio"
+   ]
+  ]
+ }
+}

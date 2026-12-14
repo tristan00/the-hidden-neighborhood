@@ -8,6 +8,8 @@ sources = ["ortho", "naip", "lidar", "buildings", "osm", "overture", "ms_buildin
 px = 0.5
 # machine-learnt footprints (ml = true) never give labels: a model must not learn another model
 objects = [{kind = "building", ml = "!true"}]
+# in a build: the objects no source gives the label (tools/infer.py; their claims gain it, marked inferred)
+predict = [{kind = "building", roof_material = "!*"}]
 feature_sets = ["building"]
 
 [label]

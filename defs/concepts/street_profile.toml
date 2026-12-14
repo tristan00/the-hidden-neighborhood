@@ -1,10 +1,12 @@
-paved = ["paved", "concrete"]
+# the cover classes of pavement (aerial_cover.toml; sidewalk, cycleway, driveway, parking: the ground net's)
+paved = ["paved", "concrete", "sidewalk", "cycleway", "driveway", "parking"]
 # a sidewalk against the curb is brighter than the carriageway by at least this (orthophoto luma, 0-255)
 brightness = "luma"
 min_step = 20.0
 # or the cover's own split: asphalt giving way to a sidewalk-wide band of concrete
 carriage_class = "paved"
-walk_class = "concrete"
+# (alternatives by |: the ground net names sidewalks and cycle tracks, aerial_cover.toml)
+walk_class = "concrete|sidewalk|cycleway"
 open = ["vegetation", "bare"]
 hiding = ["tree"]
 step = 3.0
@@ -35,3 +37,19 @@ agree_share = 0.08
 agree_min = 0.6
 # a sidewalk area beside the kerb starts within this (m): a verge of planting strip width
 walk_gap = 3.0
+
+# kerb lines the yard model marks (STR219; defs/models/yard.toml mark kerb), traced as the barrier
+# marks are (barrier.toml [marks]: over 0.5, joined within 1.5 m in line, simplified within 0.3 m) and
+# at least 6 m: a kerb runs the block face, and a shorter stroke is a step or a planter's edge
+# (judgment); read only where no kerb line is mapped
+[kerb.marks]
+raster = "yard_model"
+classes = [["kerb", "kerb"]]
+threshold = 0.5
+join_gap = 1.5
+join_cos = 0.9
+simplify = 0.3
+min_len = 6.0
+height_raster = "lidar"
+height_band = "height"
+q_height = 0.9

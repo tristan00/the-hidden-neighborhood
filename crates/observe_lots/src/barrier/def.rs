@@ -39,23 +39,6 @@ pub struct Strip {
     pub fill: f64,
 }
 
-/// barrier marks drawn by a yard model on the imagery (LOT52)
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Marks {
-    pub raster: String,
-    /// barrier kind -> the model's band
-    pub classes: Vec<(String, String)>,
-    pub threshold: f64,
-    pub join_gap: f64,
-    pub join_cos: f64,
-    pub simplify: f64,
-    pub min_len: f64,
-    pub height_raster: String,
-    pub height_band: String,
-    pub q_height: f64,
-}
-
 /// each barrier's own lidar, measured across its line at samples along it
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -306,7 +289,7 @@ pub struct Def {
     pub steps: Steps,
     pub areas: Areas,
     pub strip: Strip,
-    pub marks: Marks,
+    pub marks: observe::marks::Marks,
     pub fusion: Fusion,
     pub guard_rail: GuardRail,
     pub kind: BTreeMap<String, Kind>,

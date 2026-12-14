@@ -2,6 +2,7 @@
 //! ArcGIS tiles and image services, STAC COGs and TIFF strips, and models run on another raster.
 
 pub mod classes;
+pub mod ecw;
 pub mod flown;
 pub mod image;
 pub mod model;

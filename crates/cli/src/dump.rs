@@ -16,63 +16,11 @@
 
 use crate::{arg, build::place_of};
 use anyhow::{bail, Context, Result};
-use map::claims::{Claim, Geom};
-use map::gx::P;
+use map::claims::Claim;
 use map::ledger::Ledger;
 use map::proj::Proj;
-use map::raster::Raster;
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-
-/// bilinear value of band `b` at fractional pixel (fx, fy) (pixel centres at +0.5); NaN outside
-fn bilinear(r: &Raster, b: usize, fx: f64, fy: f64) -> f32 {
-    let (x, y) = (fx - 0.5, fy - 0.5);
-    if x < -0.5 || y < -0.5 || x > r.w as f64 - 0.5 || y > r.h as f64 - 0.5 {
-        return f32::NAN;
-    }
-    let (x0, y0) = (x.floor().max(0.0) as usize, y.floor().max(0.0) as usize);
-    let (x1, y1) = ((x0 + 1).min(r.w - 1), (y0 + 1).min(r.h - 1));
-    let (tx, ty) = ((x - x0 as f64).clamp(0.0, 1.0) as f32, (y - y0 as f64).clamp(0.0, 1.0) as f32);
-    let g = |xx, yy| r.get(b, xx, yy);
-    let top = g(x0, y0) * (1.0 - tx) + g(x1, y0) * tx;
-    let bot = g(x0, y1) * (1.0 - tx) + g(x1, y1) * tx;
-    top * (1.0 - ty) + bot * ty
-}
-
-/// the raster's bands on the dump grid: n x n cells of `px` metres over [-half, half]
-fn resample(r: &Raster, half: f64, px: f64, n: usize) -> Vec<f32> {
-    let mut out = Vec::with_capacity(r.bands.len() * n * n);
-    let at: Vec<(f64, f64)> = (0..n * n)
-        .map(|i| {
-            let (c, row) = ((i % n) as f64, (i / n) as f64);
-            r.px(P { x: -half + (c + 0.5) * px, y: half - (row + 0.5) * px })
-        })
-        .collect();
-    for b in 0..r.bands.len() {
-        out.extend(at.iter().map(|&(fx, fy)| bilinear(r, b, fx, fy)));
-    }
-    out
-}
-
-fn coords(l: &[geo::Coord]) -> Value {
-    Value::Array(l.iter().map(|c| json!([c.x, c.y])).collect())
-}
-
-fn geom(g: &Geom) -> Value {
-    match g {
-        Geom::Point(p) => json!({"type": "point", "coords": [p.x, p.y]}),
-        Geom::Line(l) => json!({"type": "line", "coords": coords(l)}),
-        Geom::Area(mp) => {
-            let polys: Vec<Value> = mp.0.iter().map(|p| Value::Array(std::iter::once(p.exterior()).chain(p.interiors()).map(|r| coords(&r.0)).collect())).collect();
-            json!({"type": "area", "coords": polys})
-        }
-    }
-}
-
-fn claim(c: &Claim) -> Value {
-    json!({"source": c.source, "unit": c.unit, "fid": c.fid, "kind": c.kind, "priority": c.priority, "attrs_only": c.attrs_only, "attrs": c.attrs, "geom": geom(&c.geom)})
-}
 
 /// the manifests a dump fetches, written to `dir` (the sources crate reads a folder of manifests)
 fn select(root: &Path, want: Option<&str>, dir: &Path) -> Result<usize> {
@@ -130,22 +78,11 @@ pub fn run(args: &[String], root: &Path) -> Result<()> {
     let bd: observe::build::BuildDef = map::defs::load("build")?;
     let mut f = sources::fetch_all(&mdir, &proj, place.half + bd.margin, &mut ledger)?;
     observe::register::run(&mut f.rasters, place.half + bd.margin, &mut ledger)?;
-    let mut listed = vec![];
-    for r in &f.rasters {
-        let v = resample(r, half, px, n);
-        let file = format!("{}.f32", r.source);
-        let mut w = std::io::BufWriter::new(std::fs::File::create(out.join(&file))?);
-        for x in v {
-            w.write_all(&x.to_le_bytes())?;
-        }
-        listed.push(json!({"name": r.source, "bands": r.bands, "file": file, "pixel_m": r.pixel_m()}));
-    }
-    let claims: Vec<Value> = f.facts.iter().chain(&f.evidence).map(claim).collect();
-    std::fs::write(out.join("rasters.json"), serde_json::to_vec_pretty(&listed)?)?;
-    std::fs::write(out.join("claims.json"), serde_json::to_vec(&claims)?)?;
+    let claims: Vec<&Claim> = f.facts.iter().chain(&f.evidence).collect();
+    let listed = sources::dump::write(&out, &f.rasters, &claims, half, px, n)?;
     let status = serde_json::to_value(&ledger)?;
     std::fs::write(out.join("place.json"), serde_json::to_vec_pretty(&json!({"lat": place.lat, "lon": place.lon, "half": half, "px": px, "n": n, "manifests": picked, "ledger": status}))?)?;
     let _ = std::fs::remove_dir_all(&mdir);
-    eprintln!("dump: {} rasters, {} claims, {n}x{n} cells of {px} m -> {}", listed.len(), claims.len(), out.display());
+    eprintln!("dump: {listed} rasters, {} claims, {n}x{n} cells of {px} m -> {}", claims.len(), out.display());
     Ok(())
 }

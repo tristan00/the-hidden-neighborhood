@@ -34,6 +34,32 @@ struct Def {
     uses: Vec<UseRule>,
     /// hidden ground between a shop's wall and its lot's street frontage
     forecourt: String,
+    /// cover classes laid out as rectangles (car parks, courts): a piece filling at least `fill`
+    /// of its oriented box is drawn as the box, within the region (LOT100)
+    boxy: Boxy,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Boxy {
+    classes: Vec<String>,
+    fill: f64,
+}
+
+/// each piece of `m` that fills `fill` of its oriented box, as the box
+fn boxed(m: &MultiPolygon, fill: f64) -> MultiPolygon {
+    let pieces = m.0.iter().map(|p| {
+        let one = gx::mp(p.clone());
+        match gx::obb(&one) {
+            Some((c, u, hl, hw)) if hl * hw > 0.0 && p.unsigned_area() >= fill * 4.0 * hl * hw => {
+                let v = P { x: -u.y, y: u.x };
+                let at = |a: f64, b: f64| P { x: c.x + u.x * a + v.x * b, y: c.y + u.y * a + v.y * b };
+                gx::mp(gx::poly(vec![at(-hl, -hw), at(hl, -hw), at(hl, hw), at(-hl, hw), at(-hl, -hw)]))
+            }
+            _ => one,
+        }
+    });
+    gx::union_all(&pieces.collect::<Vec<_>>())
 }
 
 /// a shop lot's wall and street frontage, for its forecourt
@@ -127,7 +153,8 @@ pub fn run(w: &mut World) -> Result<()> {
             let m = cov.mask(&[class.as_str()], &region, cov.cell).and(&inside);
             let m = Mask::from_cells(&m, &m.parts().into_iter().filter(|p| (p.len() as f64) * m.cell * m.cell >= d.min_area).flatten().collect::<Vec<_>>());
             done = done.or(&m);
-            let p = gx::inter(&m.polys(d.smooth), &region);
+            let p = m.polys(d.smooth);
+            let p = gx::inter(&if d.boxy.classes.contains(class) { boxed(&p, d.boxy.fill) } else { p }, &region);
             surface_of_use(w, surf, &p, lot, false, "imagery", &u);
             classed.push((surf.clone(), m));
         }

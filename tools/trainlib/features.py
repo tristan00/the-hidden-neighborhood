@@ -13,6 +13,13 @@ Catalogue (`[[feature]]` fn = ...):
   near      rules, radius_m, stat = count | mean_area: claims around the object's centre
   dist      rules: distance (m) to the nearest such claim
   site      trait: the development site's measured trait (defs/site_list.toml)
+  surface   raster, band (a height above ground), measure: the roof surface over the footprint
+            (BLD111) — pca_flatness, pca_tilt (the points' least-variance axis), tilt (quantile q of
+            the cells' slope, deg), flat_share (cells under flat_deg), azimuth_share (tilted cells
+            whose downslope lies within [lo, hi] deg of the footprint's long axis, folded to 0-90),
+            end_drop (top quantile q minus the mean of the end `share` along the long axis),
+            side_asym (the two long halves' mean difference), centre_rise (the middle `share`
+            across the long axis minus the rest)
 """
 import json
 import math
@@ -97,10 +104,78 @@ def feature(f, c, shape, ctx, cache):
         if tree is None:
             return None
         return float(shape.distance(ss[tree.nearest(shape)]))
+    if fn == "surface":
+        return surface(f, shape, ctx, cache)
     if fn == "site":
         v = ctx.site.get(f["trait"])
         return float(v) if isinstance(v, (int, float)) else None
     raise SystemExit(f"unknown feature fn {fn}")
+
+
+def surface(f, shape, ctx, cache):
+    """the roof surface measures over the footprint (see the catalogue above)"""
+    key = ("surf", f["raster"], f["band"])
+    if key not in cache:
+        cache[key] = None
+        h = ctx.dump.band(f["raster"], f["band"])
+        if "mask" not in cache:
+            cache["mask"] = pixels(ctx.dump, shape, f.get("buffer_m"))
+        mk = cache["mask"]
+        if h is not None and mk.sum() >= 3:
+            px, half = ctx.dump.px, ctx.dump.half
+            gy, gx = np.gradient(h, px)
+            # rows run north to south (draw.transform), so northing is minus the row gradient
+            gy = -gy
+            j, i = np.nonzero(mk & np.isfinite(h))
+            if len(j) >= 3:
+                x, y, z = -half + (i + 0.5) * px, half - (j + 0.5) * px, h[j, i]
+                r = shape.minimum_rotated_rectangle
+                xs, ys = r.exterior.coords.xy
+                e = [(xs[k + 1] - xs[k], ys[k + 1] - ys[k]) for k in range(2)]
+                ax = max(e, key=lambda v: math.hypot(*v))
+                ux = np.array(ax) / (math.hypot(*ax) or 1.0)
+                u = (x - x.mean()) * ux[0] + (y - y.mean()) * ux[1]
+                v = -(x - x.mean()) * ux[1] + (y - y.mean()) * ux[0]
+                sx, sy = gx[j, i], gy[j, i]
+                cache[key] = {"z": z, "u": u, "v": v, "tilt": np.degrees(np.arctan(np.hypot(sx, sy))),
+                              "rel": np.degrees(np.abs(np.arctan2(sx * ux[1] - sy * ux[0], sx * ux[0] + sy * ux[1]))),
+                              "pts": np.stack([x, y, z], 1)}
+    m = cache[key]
+    if m is None:
+        return None
+    q = f["measure"]
+    ok = np.isfinite(m["tilt"])
+    if q in ("pca_flatness", "pca_tilt"):
+        pts = m["pts"][np.isfinite(m["pts"]).all(1)]
+        if len(pts) < 3:
+            return None
+        w, vec = np.linalg.eigh(np.cov((pts - pts.mean(0)).T))
+        if q == "pca_flatness":
+            return float(w[0] / w.sum()) if w.sum() > 0 else None
+        return float(np.degrees(np.arccos(min(1.0, abs(vec[2, 0])))))
+    if q == "tilt":
+        return float(np.quantile(m["tilt"][ok], f["q"])) if ok.any() else None
+    if q == "flat_share":
+        return float(np.mean(m["tilt"][ok] < f["flat_deg"])) if ok.any() else None
+    if q == "azimuth_share":
+        t = ok & (m["tilt"] >= f["flat_deg"])
+        if not t.any():
+            return 0.0
+        rel = np.minimum(m["rel"][t], 180.0 - m["rel"][t])
+        return float(np.mean((rel >= f["lo"]) & (rel < f["hi"])))
+    z, u, v = m["z"], m["u"], m["v"]
+    if q == "end_drop":
+        span = u.max() - u.min()
+        ends = (u <= u.min() + span * f["share"]) | (u >= u.max() - span * f["share"])
+        return float(np.nanquantile(z, f["q"]) - np.nanmean(z[ends])) if ends.any() else None
+    if q == "side_asym":
+        a, b = z[v < 0], z[v >= 0]
+        return float(abs(np.nanmean(a) - np.nanmean(b))) if len(a) and len(b) else None
+    if q == "centre_rise":
+        w = v.max() - v.min()
+        mid = np.abs(v) <= w * f["share"] / 2
+        return float(np.nanmean(z[mid]) - np.nanmean(z[~mid])) if mid.any() and (~mid).any() else None
+    raise SystemExit(f"unknown surface measure {q}")
 
 
 def label_of(m, c):
@@ -120,21 +195,43 @@ def label_of(m, c):
     return None
 
 
-def site_rows(m, ctx):
-    """one row for the site: label = count of `count` claims per `per` length (km) or area (km2)"""
-    L = m["label"]
+def site_label(L, ctx):
+    """the site's label: a count of `count` claims per `per` length (km); or a share, the summed
+    `part` attributes ([attr, weight]; those a table lacks count none) over the summed `whole`
+    attribute of the `from` claims"""
+    if "part" in L:
+        num = den = 0.0
+        for c, _ in cl.select(L["from"], ctx.dump.claims):
+            a = c["attrs"]
+            w = _num(a.get(L["whole"]))
+            # tables name their categories apart (3 or more cars, or 3 and 4 or more): a part a table
+            # does not have is none of its households; a table with none of the parts says nothing
+            parts = [(_num(a.get(k)), wt) for k, wt in L["part"]]
+            if w is None or w <= 0 or all(v is None for v, _ in parts):
+                continue
+            num += sum(v * wt for v, wt in parts if v is not None)
+            den += w
+        return (num / den, None) if den > 0 else (None, "no area table answers here")
     from .targets import answered
     if not answered(ctx.dump, L["complete"]):
-        return [], "no complete source of the counted kind here"
+        return None, "no complete source of the counted kind here"
     n = len(cl.select(L["count"], ctx.dump.claims))
     ss, _ = ctx.shapes(L["per"])
     km = sum(s.length for s in ss) / L["per_unit_m"]
     if km <= 0:
-        return [], "nothing to count per"
+        return None, "nothing to count per"
+    return n / km, None
+
+
+def site_rows(m, ctx):
+    """one row for the site: its label (site_label), the features of its whole square"""
+    y, why = site_label(m["label"], ctx)
+    if y is None:
+        return [], why
     from shapely.geometry import box
     sq = box(-ctx.dump.half, -ctx.dump.half, ctx.dump.half, ctx.dump.half)
     f = {x["name"]: feature(x, {"attrs": {}, "geom": {"type": "area", "coords": [[list(sq.exterior.coords)]]}}, sq, ctx, {}) for x in m["feature"]}
-    return [{"label": n / km, "features": f}], None
+    return [{"label": y, "features": f}], None
 
 
 def rows(m, dump, base):

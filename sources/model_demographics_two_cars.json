@@ -1,0 +1,39 @@
+{
+ "id": "model_demographics_two_cars",
+ "name": "Share of households with two or more cars where no census area table covers the place (SRC165, GAM183): the trained model defs/models/demographics_two_cars.toml",
+ "license": "the project's own model, trained by tools/setup.py on the sources its model file names (their licences apply to the labels); outputs derived from the place's own sources",
+ "notes": [
+  "Trained by tools/setup.py (D3); run by tools/infer.py on the place's dump (the trees' JSON, no Python model at build time beyond the runner). It ships only where it beats its baseline on its test split (EVL-102); otherwise the source reports nothing here.",
+  "Gives a site rate on the map's meta (two_cars_share); the game's households draw by it in place of the national figure."
+ ],
+ "role": "facts",
+ "adapter": "trained",
+ "priority": -1,
+ "coverage": "global",
+ "tile_zoom": 0,
+ "params": {
+  "model": "demographics_two_cars",
+  "px": 1.0,
+  "output": "claims",
+  "python": "python",
+  "script": "tools/infer.py",
+  "packages": [
+   [
+    "numpy",
+    "numpy>=2.0"
+   ],
+   [
+    "onnxruntime",
+    "onnxruntime>=1.18"
+   ],
+   [
+    "scipy",
+    "scipy>=1.12"
+   ],
+   [
+    "shapely",
+    "shapely>=2.0"
+   ]
+  ]
+ }
+}

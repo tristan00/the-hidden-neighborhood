@@ -1,5 +1,5 @@
 roof = "roof"
-open = ["paved", "concrete", "vegetation", "bare"]
+open = ["paved", "concrete", "vegetation", "bare", "driveway", "sidewalk", "cycleway", "parking", "patio", "court"]
 max_roof = 0.15
 min_open = 0.7
 min_cells = 40

@@ -7,6 +7,8 @@ kind = "gbdt"
 sources = ["ortho", "lidar", "barriers", "osm"]
 px = 0.5
 objects = [{kind = "barrier", type = "*"}]
+# in a build: the objects no source gives the label (tools/infer.py; their claims gain it, marked inferred)
+predict = [{kind = "barrier", type = "!*"}]
 
 [label]
 attr = "type"

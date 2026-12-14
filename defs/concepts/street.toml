@@ -35,8 +35,9 @@ curbs = { node_kind = "furniture", line_kind = "barrier", kind_type = "kerb", cu
 node_snap = 0.05
 
 # attributes kept on the street record as stated (claim attribute names: sources/osm.json `road`):
-# lamps read lit, signs maxspeed, wear smoothness, markings lane_markings and turn_lanes, decks layer
-attrs = ["lit", "maxspeed", "smoothness", "foot", "sidewalk_surface", "lane_markings", "turn_lanes", "layer", "handrail", "tracktype", "access", "service"]
+# lamps read lit, signs maxspeed, wear smoothness, markings lane_markings and turn_lanes, decks layer;
+# the game's traffic aadt (a count source, or the traffic model: defs/models/aadt.toml, marked inferred)
+attrs = ["lit", "maxspeed", "smoothness", "foot", "sidewalk_surface", "lane_markings", "turn_lanes", "layer", "handrail", "tracktype", "access", "service", "aadt"]
 
 # renamed classes (first match wins); a way matching none keeps its own class
 # a road in a tunnel runs under the ground: not part of the surface network

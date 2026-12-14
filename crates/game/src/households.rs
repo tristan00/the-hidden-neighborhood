@@ -77,6 +77,45 @@ pub struct CensusDef {
     pub ages: Ages,
 }
 
+/// the map's rate the demographics model predicts (its label attribute)
+const HOUSEHOLD_SIZE: &str = "household_size";
+/// the demographics models' site shares (defs/models/demographics_*.toml), each in place of the
+/// national figure it names
+const CHILDREN: &str = "children_share";
+const SENIORS: &str = "seniors_share";
+const NO_CAR: &str = "no_car_share";
+const TWO_CARS: &str = "two_cars_share";
+const OWNERS: &str = "owner_share";
+/// bisection steps for the tilt: each halves the bracket, 60 reach a double's precision
+const TILT_STEPS: usize = 60;
+/// the tilt's bracket: exp(±8) per person moves every share to the smallest or largest size
+const TILT_MAX: f64 = 8.0;
+
+/// household-size shares (sizes 1..n, the last `top` persons on average) tilted to a mean: the
+/// shares closest to the national ones (least relative entropy) with that mean, w_i ∝ p_i e^(t x_i)
+/// (Csiszár 1975, I-divergence geometry), t found by bisection; a mean outside the sizes' range
+/// gives the nearest end
+fn tilt(p: &[f64], top: f64, mean: f64) -> Vec<f64> {
+    let x: Vec<f64> = (1..=p.len()).map(|s| if s == p.len() { top } else { s as f64 }).collect();
+    let at = |t: f64| -> (Vec<f64>, f64) {
+        let w: Vec<f64> = p.iter().zip(&x).map(|(pi, xi)| pi * (t * xi).exp()).collect();
+        let sum: f64 = w.iter().sum();
+        let w: Vec<f64> = w.iter().map(|v| v / sum).collect();
+        let m = w.iter().zip(&x).map(|(wi, xi)| wi * xi).sum();
+        (w, m)
+    };
+    let (mut lo, mut hi) = (-TILT_MAX, TILT_MAX);
+    for _ in 0..TILT_STEPS {
+        let mid = (lo + hi) / 2.0;
+        if at(mid).1 < mean {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    at((lo + hi) / 2.0).0
+}
+
 /// the place's national figures, when the census table has its country
 pub fn census(map: &Map) -> Result<Option<Country>> {
     let d: CensusDef = def("census")?;
@@ -111,10 +150,29 @@ fn age_in(rng: &mut Rng, band: [u32; 2]) -> u32 {
 }
 
 pub fn run(c: &mut Ctx, census: Option<Country>) -> Result<()> {
-    let Some(k) = census else {
+    let Some(mut k) = census else {
         c.note("households", "census", "no national household table in defs/game/census.toml covers this place's country: homes have no residents");
         return Ok(());
     };
+    // a local mean household size the demographics model predicts for the place (the map's meta
+    // rates, inferred): the national shares tilted to it
+    if let Some((mean, by)) = c.map.meta.rates.get(HOUSEHOLD_SIZE) {
+        k.size = tilt(&k.size, k.size5, *mean);
+        c.note("households", "household size", &format!("national shares tilted to a mean of {mean:.2} persons ({by})"));
+    }
+    let rates = &c.map.meta.rates;
+    let mut notes = vec![];
+    let [no_car, two_cars] = &mut k.cars;
+    for (key, field) in [(CHILDREN, &mut k.children), (SENIORS, &mut k.seniors), (NO_CAR, no_car), (TWO_CARS, two_cars)] {
+        if let Some((v, by)) = rates.get(key) {
+            *field = v.clamp(0.0, 1.0);
+            notes.push(format!("{key} {v:.3} ({by})"));
+        }
+    }
+    let owners = rates.get(OWNERS).map(|(v, _)| v.clamp(0.0, 1.0));
+    for n in notes {
+        c.note("households", "national figure replaced by the place's model", &n);
+    }
     let a = def::<CensusDef>("census")?.ages;
     let mut rng = Rng::new(c.layer.seed, "households");
     let year: u32 = crate::plan::pd()?.start.get(..crate::plan::YEAR_DIGITS).and_then(|y| y.parse().ok()).unwrap_or(0);
@@ -190,6 +248,10 @@ pub fn run(c: &mut Ctx, census: Option<Country>) -> Result<()> {
         h.residents = res;
         h.cars = cars as u32;
         h.filled.extend(["residents".to_string(), "cars".to_string()]);
+        if let Some(p) = owners {
+            h.owner = Some(rng.chance(p));
+            h.filled.push("owner".to_string());
+        }
     }
     Ok(())
 }

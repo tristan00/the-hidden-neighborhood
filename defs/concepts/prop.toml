@@ -478,3 +478,15 @@ end_clear = 2.0
 share = 0.4
 via = 2.0
 kind = "line"
+
+# street fixtures the yard model marks on the imagery (SRC147, STR206; defs/models/yard.toml point
+# marks, sources/yard_model.json; kerb ramps go to street_surface.toml [kerb.marks]): a band's peaks over 0.5 (the barrier marks' threshold), one per
+# 1.6 m (the marks' 0.8 m disc radius twice: two discs that would overlap are one thing), and one
+# within 2 m of a mapped fixture of the kind is it (the merge default above: two GPS fixes of one
+# thing agree within 2 m at 95 %)
+[marked]
+raster = "yard_model"
+classes = [["street_lamp", "light"], ["sign", "sign"], ["storm_inlet", "inlet"], ["hydrant", "hydrant"], ["utility_pole", "pole"], ["manhole", "manhole"]]
+threshold = 0.5
+spacing = 1.6
+reach = 2.0

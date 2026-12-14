@@ -176,6 +176,32 @@ reach = 15.0
 why = "STR161"
 min_samples = 10
 
+# Bicycle racks along shopping streets (STR206: the spacing street photos measure, defs/fill/rates.toml).
+[[row]]
+name = "bicycle_parking"
+emit = "prop"
+anchor = "street_edge"
+at = { line = "kit" }
+when = { class = ["pedestrian", "living_street"] }
+observed = ["bicycle_parking"]
+why = "STR206"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# CCTV cameras on shop walls, 5 m up (prop.toml surveillance), at the spacing street photos measure.
+[[row]]
+name = "cctv"
+emit = "prop"
+anchor = "wall"
+offset = 0.0
+when = { side = ["front"], shop = ["yes"] }
+observed = ["cctv", "surveillance"]
+why = "STR206"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
 # Post boxes at corners.
 [[row]]
 name = "post_box"

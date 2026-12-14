@@ -6,5 +6,7 @@ pub mod build;
 pub mod cover;
 pub mod est;
 pub mod fuse;
+pub mod marks;
 pub mod register;
+pub mod trace;
 pub mod world;

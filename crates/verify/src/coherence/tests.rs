@@ -10,19 +10,19 @@ fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Vec<[f64; 2]>> {
     vec![vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]
 }
 fn surface(kind: &str, r: Vec<Vec<[f64; 2]>>) -> Surface {
-    Surface { kind: kind.into(), rings: r, lot: None, inferred: false, source: "test".into(), lift: 0.0, filled_by: String::new() }
+    Surface { kind: kind.into(), rings: r, lot: None, inferred: false, source: "test".into(), lift: 0.0, filled_by: String::new(), ..Default::default() }
 }
 fn door(kind: &str, p: [f64; 2], dir: [f64; 2]) -> Door {
     Door { p, dir, width: 1.0, height: 2.1, kind: kind.into(), inferred: true, filled_by: String::new() }
 }
 fn barrier(line: Vec<[f64; 2]>) -> Barrier {
-    Barrier { kind: "fence".into(), material: "wood".into(), line, height: 1.5, gates: vec![], lot: None, inferred: true, source: "test".into(), form: String::new(), base: None, thickness: None, see_through: None, attr_src: Default::default(), filled_by: String::new() }
+    Barrier { kind: "fence".into(), material: "wood".into(), line, height: 1.5, gates: vec![], lot: None, inferred: true, source: "test".into(), form: String::new(), base: None, thickness: None, see_through: None, attr_src: Default::default(), filled_by: String::new(), ..Default::default() }
 }
 fn prop(kind: &str, p: [f64; 2]) -> Prop {
     Prop { kind: kind.into(), p, yaw: 0.0, height: 1.0, text: String::new(), source: "test".into(), inferred: true, attrs: Default::default(), filled_by: String::new() }
 }
 fn tree(p: [f64; 2]) -> Tree {
-    Tree { p, height: 8.0, crown: 3.0, crown_base: 2.0, leaf: String::new(), species: String::new(), genus: String::new(), leaf_cycle: String::new(), trunk: 0.0, form: String::new(), form_from: String::new(), source: "test".into(), inferred: false, filled_by: String::new() }
+    Tree { p, height: 8.0, crown: 3.0, crown_base: 2.0, leaf: String::new(), species: String::new(), genus: String::new(), leaf_cycle: String::new(), trunk: 0.0, form: String::new(), form_from: String::new(), source: "test".into(), inferred: false, filled_by: String::new(), profile: vec![] }
 }
 
 /// a street along y = 0 with sidewalks, a lot north of it with a house whose front door opens onto
@@ -132,7 +132,7 @@ fn lot_topology() {
 fn crossings_and_sidewalks() {
     // a crossing that lands on the sidewalks passes; one past a side street with no sidewalk fails
     let mut m = block();
-    m.markings.push(Marking { kind: "crosswalk".into(), line: vec![[-30.0, -3.0], [-30.0, 3.0]], width: 3.0, dash: [0.5, 0.5], color: "white".into(), inferred: true, filled_by: String::new() });
+    m.markings.push(Marking { kind: "crosswalk".into(), line: vec![[-30.0, -3.0], [-30.0, 3.0]], width: 3.0, dash: [0.5, 0.5], color: "white".into(), inferred: true, filled_by: String::new(), ..Default::default() });
     let cs = run(&m, None);
     assert!(get(&cs, "crossings land on a walk").failed.is_empty());
     m.surfaces[1] = surface("concrete", rect(-70.0, 3.0, -40.0, 5.0));
@@ -265,7 +265,7 @@ fn terrain(f: impl Fn(f64, f64) -> f64) -> Terrain {
     let (cell, n) = (2.0, 61);
     let x0 = -60.0;
     let z = (0..n).flat_map(|j| (0..n).map(move |i| (i, j))).map(|(i, j)| f(x0 + i as f64 * cell, x0 + j as f64 * cell) as f32).collect();
-    Terrain { cell, x0, y0: x0, nx: n, ny: n, datum: 0.0, z }
+    Terrain { cell, x0, y0: x0, nx: n, ny: n, datum: 0.0, z, filled: vec![] }
 }
 
 #[test]
@@ -344,11 +344,11 @@ fn drainage() {
 #[test]
 fn interiors() {
     let mut m = block();
-    let room = |kind: &str, r| Room { kind: kind.into(), rings: r, floor: String::new() };
+    let room = |kind: &str, r| Room { kind: kind.into(), rings: r, floor: String::new(), ..Default::default() };
     let ground = Level { kind: "storey".into(), z: 0.0, height: 2.6, rooms: vec![room("living", rect(-8.0, 15.0, 8.0, 25.0))], ..Default::default() };
     let upper = Level { kind: "storey".into(), z: 3.0, height: 2.6, rooms: vec![room("bedroom", rect(-8.0, 15.0, 8.0, 25.0))], ..Default::default() };
     let mut ok = ground.clone();
-    ok.stairs.push(Stair { from: [0.0, 20.0], to: [3.0, 20.0], width: 0.9, to_level: 1 });
+    ok.stairs.push(Stair { from: [0.0, 20.0], to: [3.0, 20.0], width: 0.9, to_level: 1, ..Default::default() });
     m.interiors.push(Interior { building: 0, levels: vec![ok, upper.clone()], filled_by: "interior".into() });
     let cs = run(&m, None);
     for name in ["interiors have the shell's storeys", "interiors have a garage where the shell does", "outside doors lead into a room", "rooms inside the walls and under the roof", "upper levels are reached by a stair"] {

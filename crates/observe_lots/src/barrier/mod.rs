@@ -31,7 +31,6 @@ mod own;
 mod steps;
 mod strips;
 mod tiers;
-mod trace;
 
 use def::Def;
 
@@ -148,7 +147,10 @@ fn mapped(w: &mut World, d: &Def, t0: usize) -> Vec<Draft> {
             let mut b = draft(&kind, &d.unknown, l, &c.source);
             b.thickness = thickness;
             if ty.is_some() {
-                b.attr_src.insert("kind".into(), c.source.clone());
+                // a type the barrier model gave (sources::trained `type:inferred`) is inferred
+                let by_model = c.attrs.get("type:inferred").and_then(|v| v.as_str());
+                b.attr_src.insert("kind".into(), by_model.map(String::from).unwrap_or_else(|| c.source.clone()));
+                b.inferred |= by_model.is_some();
             }
             if height.is_some() {
                 b.attr_src.insert("height".into(), c.source.clone());
@@ -230,7 +232,7 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         None => w.ledger.gap("hedges from vegetation strips", "no surface height raster (defs/concepts/barrier.toml strip.canopy) or no aerial cover here"),
     }
-    match strips::marks(w, &d.marks) {
+    match observe::marks::marks(w, &d.marks) {
         Ok(v) => {
             w.ledger.observe("barriers from a yard model's marks on the imagery", v.len());
             for (kind, line, h) in v {

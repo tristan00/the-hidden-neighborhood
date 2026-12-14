@@ -8,7 +8,9 @@ sources = ["ortho", "naip", "lidar", "buildings", "osm", "overture", "ms_buildin
 px = 0.5
 # machine-learnt footprints (ml = true) never give labels: a model must not learn another model
 objects = [{kind = "building", ml = "!true"}]
-feature_sets = ["building"]
+# in a build: the objects no source gives the label (tools/infer.py; their claims gain it, marked inferred)
+predict = [{kind = "building", roof_shape = "!*"}]
+feature_sets = ["building", "roof_surface"]
 
 [label]
 attr = "roof_shape"
@@ -29,7 +31,7 @@ leaves = 31
 
 # SRC169: copies of the rows with a group blanked, weighted as the remote did (0.15-0.25)
 [[missing]]
-features = ["h_p50", "h_p90", "h_p10", "h_std", "multi_mean"]
+features = ["h_p50", "h_p90", "h_p10", "h_std", "multi_mean", "pca_flatness", "pca_tilt", "tilt_q25", "tilt_q50", "tilt_q75", "flat_share", "az_across", "az_diag", "az_along", "end_drop", "side_asym", "centre_rise"]
 weight = 0.25
 [[missing]]
 features = ["red", "green", "blue", "red_std", "naip_ndvi"]

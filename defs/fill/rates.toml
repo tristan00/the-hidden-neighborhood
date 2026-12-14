@@ -1,0 +1,115 @@
+# Rates measured over the development sites (defs/site_list.toml) for fill rows (defs/fill/place.toml)
+# that no published source gives: tools/osm_corpus.py measures them from OpenStreetMap,
+# tools/facade_rates.py from street photos. Each [[measure]] says what is counted; a run writes the
+# result under [rate.<row>] (value, the sites it came from, the date), which crates/fill/src/place
+# adds as the row's last cited default (after any published source covering the place), marked as a
+# corpus measurement. A row measured on no site has no [rate] entry and keeps its ledger gap.
+#
+# Units are the row's own (place.toml header): metres along a line anchor per object (`spacing`),
+# square metres of an area anchor per object (`area_per`). Only sites where the objects are mapped at
+# all count (`only_with`): OSM leaves most objects unmapped, and a site mapping none says nothing of
+# their rate; the measurement is therefore of places where mappers record the kind, a floor on
+# neither side.
+
+# the run: sites read at most, the square's half side (the site list's 500 m squares), the probe
+# step and reach of the rows (place.toml: probe = 5.0, reach = 5.0), and the sites a rate needs
+[run]
+max_sites = 1000
+half_m = 250.0
+probe_m = 5.0
+reach_m = 5.0
+min_sites = 10
+
+# playground equipment: OSM playground=* items inside leisure=playground areas (STR187, LOT136, VEG98)
+[[measure]]
+row = "play_item"
+kind = "area_per"
+anchor = 'way["leisure"="playground"]'
+objects = 'node["playground"]'
+only_with = "anchor"
+
+# waste containers by the back walls of shops and restaurants (LOT145, GAM177): a building holding a
+# shop or eatery node; its back walls are the edges farther than front_m from every street line
+# (fill's frontage: the edge facing a street is the front)
+[[measure]]
+row = "dumpster"
+kind = "spacing"
+anchor = 'way["building"]'
+anchor_holds = 'node["shop"];node["amenity"~"^(restaurant|cafe|fast_food|pub|bar)$"]'
+edges = "back"
+streets = 'way["highway"~"^(primary|secondary|tertiary|residential|unclassified|service|living_street)$"]'
+front_m = 15.0
+objects = 'nwr["amenity"="waste_disposal"];nwr["amenity"="recycling"]["recycling_type"="container"]'
+only_with = "site"
+
+# reeds along water edges (VEG140): the outline of mapped water and the reed beds within reach
+[[measure]]
+row = "reeds"
+kind = "spacing"
+anchor = 'nwr["natural"="water"]'
+edges = "all"
+objects = 'nwr["wetland"="reedbed"]'
+only_with = "site"
+
+# decks around public pools (LOT147): the outline of a pool open to the public and the paved or
+# decked areas mapped within reach of it
+[[measure]]
+row = "pool_deck"
+kind = "spacing"
+anchor = 'nwr["leisure"="swimming_pool"]["access"!~"^(private|no)$"]'
+edges = "all"
+objects = 'nwr["area"="yes"]["surface"~"^(paving_stones|concrete|wood|tiles|sett|paved)$"]'
+only_with = "site"
+
+# ivy and climbers on walls (VEG71) and wall vents (GAM99), from street photos: an open-vocabulary
+# detector (OWLv2, Minderer et al. 2023, "Scaling Open-Vocabulary Object Detection") counts them on
+# the facade a photo faces; metres of facade seen per object found (tools/facade_rates.py)
+[photos]
+detector = "google/owlv2-base-patch16-ensemble"
+# a detection counts at this score or more: the OWLv2 paper's operating point for its LVIS
+# open-vocabulary results reads boxes over 0.3 (its figure 4 threshold)
+min_score = 0.3
+# the facade a photo faces: the first building edge its central ray meets within this distance (m);
+# a street is about 10-30 m between facades, so a farther hit is across a square or a park
+max_range_m = 30.0
+# photos read per site at most (one per heading bin keeps the sample spread)
+per_site = 8
+heading_bin_deg = 45.0
+
+[[photos.measure]]
+row = "ivy"
+queries = ["ivy on a wall", "climbing plant on a wall"]
+
+[[photos.measure]]
+row = "wall_vent"
+queries = ["wall vent", "air brick", "pipe hole in a wall"]
+
+# street fixtures the photos show in front of the facade (STR206): the metres of facade a frame
+# shows stand for the metres of street before it, so the rate is street metres per fixture, the
+# spacing the fill rows take
+[[photos.measure]]
+row = "bench"
+queries = ["street bench", "public bench"]
+
+[[photos.measure]]
+row = "trash_can"
+queries = ["litter bin", "public trash can"]
+
+[[photos.measure]]
+row = "post_box"
+queries = ["post box", "mailbox"]
+
+[[photos.measure]]
+row = "fire_hydrant"
+queries = ["fire hydrant"]
+
+[[photos.measure]]
+row = "bicycle_parking"
+queries = ["bicycle rack", "bike stand"]
+
+[[photos.measure]]
+row = "cctv"
+queries = ["security camera on a wall", "CCTV camera"]
+
+# results (written by the tools; none measured yet)
+[rate]

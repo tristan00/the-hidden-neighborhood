@@ -80,6 +80,15 @@ pub fn assemble_until(place: Place, fetched: sources::Fetched, mut ledger: Ledge
     crate::register::run(&mut w.rasters, w.half, &mut w.ledger)?;
     w.ledger.stage("registration", t);
     w.map.meta.attribution = fetched.attribution;
+    // a trained model's rates for the whole place (sources::trained site_rate claims)
+    for c in w.facts.get("site_rate") {
+        for (k, v) in c.attrs.iter().filter(|(k, _)| !k.ends_with(":inferred")) {
+            if let Some(x) = v.as_f64() {
+                let by = c.attrs.get(&format!("{k}:inferred")).and_then(|b| b.as_str()).unwrap_or(&c.source).to_string();
+                w.map.meta.rates.insert(k.clone(), (x, by));
+            }
+        }
+    }
     if let Some(dir) = std::env::var_os("MAPMAKER_DUMP_RASTERS") {
         std::fs::create_dir_all(&dir)?;
         for r in &w.rasters {

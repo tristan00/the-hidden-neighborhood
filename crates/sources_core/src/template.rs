@@ -5,8 +5,8 @@ use serde_json::Value;
 
 /// a template: `{v}` is the value `v`, `{v/1000}` its quotient by 1000 rounded down, `{v%100}`
 /// the remainder, `{v:03}` zero-padded to 3 digits (in that order, each optional); filters after
-/// `|`: `year` (the year of an epoch-milliseconds number or of an ISO date) and `after:X` (the
-/// text after the last X). A value the template names that is missing is an error.
+/// `|`: `year` (the year of an epoch-milliseconds number or of an ISO date), `lower` (lower case)
+/// and `after:X` (the text after the last X). A value the template names that is missing is an error.
 pub fn fill(t: &str, get: &dyn Fn(&str) -> Option<Value>) -> Result<String> {
     let mut out = String::new();
     let mut rest = t;
@@ -58,6 +58,7 @@ fn field(spec: &str, get: &dyn Fn(&str) -> Option<Value>) -> Result<String> {
                 Ok(ms) => map::calendar::civil_year((ms / map::units::MS_PER_DAY).floor() as i64).to_string(),
                 Err(_) => text.get(..4).with_context(|| format!("{name} = {text} has no year"))?.to_string(),
             },
+            None if f == "lower" => text.to_lowercase(),
             Some(("after", sep)) => text.rsplit(sep).next().unwrap_or("").to_string(),
             _ => bail!("unknown filter {f}"),
         };

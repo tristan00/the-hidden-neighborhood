@@ -30,7 +30,8 @@ struct Def {
     /// cover layer of brightness, and the least step up (in its units) from carriageway to a sidewalk against it
     brightness: String,
     min_step: f64,
-    /// classes of carriageway pavement and of a sidewalk against the curb (where the cover splits them)
+    /// classes of carriageway pavement and of a sidewalk against the curb (where the cover splits
+    /// them; alternatives by |)
     carriage_class: String,
     walk_class: String,
     /// ground a paved run may legitimately end at; any other class hides the ground
@@ -65,6 +66,9 @@ struct Def {
 struct Kerb {
     /// barrier lines that are kerbs
     lines: String,
+    /// kerb lines a trained model marks on the imagery (the yard model's kerb band, STR219), read
+    /// where no kerb is mapped as mapped ones are
+    marks: observe::marks::Marks,
     /// claim kind of mapped street areas, and their types that are carriageway or sidewalk
     area_kind: String,
     carriage_types: String,
@@ -139,6 +143,19 @@ fn from_kerbs(w: &mut World, d: &Def) -> (Vec<[bool; 2]>, Vec<[bool; 2]>) {
             for r in std::iter::once(p.exterior()).chain(p.interiors()) {
                 push_ring(&mut segs, r, if carriage { 0 } else { 1 });
             }
+        }
+    }
+    if kerb_lines == 0 {
+        match observe::marks::marks(w, &d.kerb.marks) {
+            Ok(found) => {
+                w.ledger.observe("kerb lines the yard model marks", found.len());
+                for (_, l, _) in found {
+                    for s in l.windows(2) {
+                        segs.push((s[0], s[1], 0));
+                    }
+                }
+            }
+            Err(why) => w.ledger.gap("street_profile: kerbs from imagery", why),
         }
     }
     w.ledger.observe("kerb lines mapped", kerb_lines);
@@ -343,8 +360,8 @@ pub fn run(w: &mut World) -> Result<()> {
                 let (mut wc, mut cc) = (vec![], vec![]);
                 while x < d.max_out && is(at(x), &d.paved) {
                     lum.push(cov.layer(&d.brightness, at(x)).map(|v| v as f64));
-                    wc.push(cov.at(at(x)).is_some_and(|c| c == d.walk_class));
-                    cc.push(cov.at(at(x)).is_some_and(|c| c == d.carriage_class));
+                    wc.push(cov.at(at(x)).is_some_and(|c| d.walk_class.split('|').any(|k| k == c)));
+                    cc.push(cov.at(at(x)).is_some_and(|c| d.carriage_class.split('|').any(|k| k == c)));
                     x += dr;
                 }
                 // a step up in brightness: a sidewalk against the curb
