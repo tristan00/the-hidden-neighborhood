@@ -1,9 +1,9 @@
 # Synthesis G6: props / street furniture
 
-Input: `topics/G6_props.md` (131 rows). Rules read: PLAN.md "Your requirements" (no geography-locked logic; no magic
+Input: `topics/G6_props.md` (131 rows). Rules read: PLAN.md "Requirements" (no geography-locked logic; no magic
 numbers in code; no repair passes; "no made-up cars or traffic"; verification never uses the map's own input),
 LOST_WORK §5 (synthetic scatter "deleted as ungrounded" §5.4; "No made-up cars or traffic" [12-11T00:55]; tuning on
-eval photos banned §5.1), and the audit summary. The audit says some current values were chosen by Clintonville photo
+eval photos not used §5.1), and the audit summary. The audit says some current values were chosen by Clintonville photo
 score (pole height, pole shaft tests). Those are flagged below where they touch this topic.
 
 Path roots. ORIG = origin_master. V13 = 037561767653\scratchpad\head. CUR = D:\urban_life.

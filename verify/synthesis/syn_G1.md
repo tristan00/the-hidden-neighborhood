@@ -2,7 +2,7 @@
 
 Path prefixes: `O:` = origin_master (C:\Users\trist\AppData\Local\Temp\claude\s\358678412119\scratchpad\origin_master),
 `V:` = v13 head (C:\Users\trist\AppData\Local\Temp\claude\s\037561767653\scratchpad\head), `LATE-n log Lx` = line in
-LATE-n.edits.txt, `C:` = D:\urban_life. Rules quoted from D:\urban_life\PLAN.md "Your requirements" (PLAN:8-20) and
+LATE-n.edits.txt, `C:` = D:\urban_life. Rules quoted from D:\urban_life\PLAN.md "Requirements" (written by agents; PLAN:8-20) and
 LOST_WORK_SINCE_DEC5.md section 5. Current-build facts below were checked in the code (street_surface.rs, street.rs,
 street_zone.rs, bridge.rs, door.rs, viewer mesh.rs, sources/osm.json, defs) during this synthesis.
 

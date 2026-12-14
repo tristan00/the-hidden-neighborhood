@@ -1,6 +1,6 @@
 # Synthesis G2: buildings, footprints, roofs
 
-Input: `topics/G2_buildings_roofs.md` (155 rows on 154 lines; line 96 holds V13sim-2:S2-44 and CURRENT-1:D17). Rules read: PLAN.md "Your requirements" and "Lost improvements: verdicts",
+Input: `topics/G2_buildings_roofs.md` (155 rows on 154 lines; line 96 holds V13sim-2:S2-44 and CURRENT-1:D17). Rules read: PLAN.md "Requirements" and "Lost improvements: verdicts",
 LOST_WORK_SINCE_DEC5.md sections 3.3 and 5, verify/audit_previous_session.md summary.
 
 Path prefixes: `O:` = origin (`...\358678412119\scratchpad\origin_master\`), `V:` = v13 surviving copy

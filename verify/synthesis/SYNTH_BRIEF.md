@@ -2,9 +2,9 @@
 
 ## Context
 D:\urban_life is a Rust map creator: an address goes in; out comes a 3D neighbourhood that must match the real place at
-street level (the user's goal: "looks just like the neighbourhood pictures, accurate, cohesive, captures the style and
-feel", "code modular, clean, well organized, without magic numbers or any fallbacks not justified by data-driven
-improvements"). Three versions exist and must be synthesized into the best one:
+street level (goal as agents wrote it: looks just like the neighbourhood pictures, accurate, cohesive, captures the style and
+feel; code modular, clean, well organized, without magic numbers or any fallbacks not justified by data-driven
+improvements). Three versions exist and must be synthesized into the best one:
 - ORIGIN: github tristan00/the-hidden-neighborhood master 6f3803f1, at
   C:\Users\trist\AppData\Local\Temp\claude\s\358678412119\scratchpad\origin_master
 - V13 (deleted; surviving copy): C:\Users\trist\AppData\Local\Temp\claude\s\037561767653\scratchpad\head
@@ -15,13 +15,13 @@ Every line of all three was read by readers whose inventories you get (proven by
 holds the inventory rows for your topic, each prefixed with its source slice in brackets, e.g.
 `[V13client-1] | C12 | ...`. Slice prefixes: ORIGonly/ORIGtools = origin only; V13* = v13 (origin code that survived
 into v13 is in V13* too); LATE-* = uncommitted late edits; CURRENT-* = the current build.
-Read the user's rules first: D:\urban_life\PLAN.md section "Your requirements", and
-D:\urban_life\LOST_WORK_SINCE_DEC5.md section 5 (cheating incidents and the user's rules, dated). Also read
+Read the design rules first: D:\urban_life\PLAN.md section "Requirements", and
+D:\urban_life\LOST_WORK_SINCE_DEC5.md section 5 (cheating incidents and rules recorded by agents, dated). Also read
 D:\urban_life\verify\audit_previous_session.md summary (top ~80 lines) so you know which current-build checks are biased.
 
-## Decision standard (the user's)
+## Decision standard
 Everything valuable from the old versions goes in, unless one of these holds, which you must cite:
-- R: it breaks a user rule (quote it): geography-locked logic (country/region/lat-lon switches), magic numbers in code
+- R: it breaks a design rule (quote it): geography-locked logic (country/region/lat-lon switches), magic numbers in code
   (values belong in a def with their source), invented objects without a source (cars, traffic, props, chimneys,
   random signs, seeded species), aerial-photo overlays or photo-sampled colour that copies the answer, camera-dependent
   hiding/shading, values tuned on evaluation photos, repair passes that overwrite observations, silent fallbacks,

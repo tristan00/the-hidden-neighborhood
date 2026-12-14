@@ -81,7 +81,7 @@ Note: main.rs declares `mod concepts; mod core;` -- those trees (crates/mapmaker
 | T2 | model | segformer.py: tiles the input raster into windows scaled so the model sees its native ground resolution (win = tile/scale), reflect padding, overlap kept as `keep` core, bilinear resize to model tile, ImageNet normalisation, fp16 on CUDA, argmax logits resized back, stitches cores; validates class range | tools/segformer.py:1-63 | HF transformers SegFormer, torch | none in code | none |
 | T3 | eval/verification / model | street_seg.py: Mask2Former (or any universal-segmentation model) on street photos, batched, fp16 autocast on CUDA, semantic post-processing at each photo's size, writes u8 class maps, prints class names JSON; refuses >255 classes | tools/street_seg.py:1-41 | facebook/mask2former-swin-large-mapillary-vistas-semantic | none in code | if a model has exactly 255 classes, class id 255 would collide with view.rs UNKNOWN=255 (only >255 refused) |
 
-## 1b. Rule check (user's rules) for this slice
+## 1b. Rule check (design rules in PLAN.md) for this slice
 
 | rule | finding | where |
 |---|---|---|

@@ -1,6 +1,6 @@
 # G5 synthesis: lots/parcels, fences/walls/hedges
 
-Input: `synth/topics/G5_lots_fences.md` (121 rows on 120 lines; line 49 holds both V13sim-1:S13 and CURRENT-1:C29). Rules read: PLAN.md "Your requirements" + "Lost improvements: verdicts";
+Input: `synth/topics/G5_lots_fences.md` (121 rows on 120 lines; line 49 holds both V13sim-1:S13 and CURRENT-1:C29). Rules read: PLAN.md "Requirements" + "Lost improvements: verdicts";
 LOST_WORK_SINCE_DEC5.md §3.2 and §5; verify/audit_previous_session.md summary (biased current checks: carriageway mask
 deleted real lidar fences, "lots reach a street" loosened, photo set used for tuning).
 

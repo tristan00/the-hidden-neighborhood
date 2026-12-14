@@ -1,6 +1,8 @@
+Written by agents; nothing here is a rule from the user.
+
 # Synthesis of the three versions
 
-Nothing else is worked on until this is done and cleaned up.
+Nothing else is worked on until this is done and cleaned up (the owner, 2026-12-14: "the synthesis has to be completed asap, nothign can be done until it is completed ad cleaned up").
 
 ## The three inputs (none good alone)
 | | What | Where |

@@ -8,22 +8,22 @@ reading, and except the shared download cache below.
 - Current project (Rust): crates/mapmaker (src/concepts: one module per concept, run in defs/pipeline.toml order;
   src/core: claims, fusion, world, map.rs = the map format; src/sources: adapters; src/verify: coherence, holdouts,
   photos), crates/viewer (3D viewer), defs/*.toml and defs/concepts/*.toml (EVERY value code uses), sources/*.json
-  (manifests), tools/*.py. PLAN.md describes design and verification; TASKS.md section D the user's decisions.
+  (manifests), tools/*.py. PLAN.md describes design and verification; TASKS.md section D the decisions recorded by agents.
 - What the earlier versions had and the current lacks: D:\urban_life\verify\remote_gap.md (section per area, ranked
   top 40 at "## The list"), D:\urban_life\verify\synthesis\rerank_1000.md (ranked ADOPT rows, false HAVEs, missing items).
 - Earlier code: ORIGIN (remote master) at C:\Users\trist\AppData\Local\Temp\claude\s\358678412119\scratchpad\origin_master;
   V13 at C:\Users\trist\AppData\Local\Temp\claude\s\037561767653\scratchpad\head. Read the original implementation before
   porting; port the idea into the current architecture (concept module + defs + claims), not the old structure.
 
-## The user's rules (strict)
+## Design rules (written by agents)
 - No geography-locked logic (no country switches, no city names, no regional constants); no magic numbers in code:
   every value in defs with a comment saying where it comes from (a measurement, a standard, a publisher's document).
 - Observed before inferred; never invent objects; anything inferred is flagged `inferred` and counted in the ledger
   (`w.ledger.infer`), anything missing reported (`w.ledger.gap`). No repair passes (fix a conflict where it starts).
   No silent fallbacks. No composite scores.
 - Verification never uses the map's own input; no tuning on evaluation photos.
-- Keyless data only, fetched by code from URLs in manifests/defs; a failed fetch fails the build.
-- No command may run longer than ~2-3 minutes. No bulk downloads (> ~1 GB).
+- Sources needing a key or account are not set up; data is fetched by code from URLs in manifests/defs; a failed fetch fails the build.
+- No command may run longer than ~2-3 minutes (the owner, 2026-12-13: "you can never run tests more than a few minutes without my explicit approval"). No bulk downloads (> ~1 GB).
 
 ## Building and testing in your worktree
 - `cargo build --release -p mapmaker` (and `-p viewer` only if you changed the viewer). First build ~3 min.

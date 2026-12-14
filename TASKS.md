@@ -1,3 +1,5 @@
+Written by agents; nothing here is a rule from the user.
+
 # Task inventory
 
 Every task the map creator owes, from every source, numbered so none can be dropped quietly.
@@ -7,13 +9,13 @@ Verdicts on lost improvements are judged on merit: general (no geography switch)
 Status: `todo`, `doing`, `done: <evidence>`, `rejected: <reason>`, `blocked: <what, where looked>`.
 
 Sources of tasks:
-- **U** = your own words (sessions 27d09d0c, 5a5a715e, f184ed39, this one), and PLAN.md "Your requirements".
+- **U** = requirements and directions as agents wrote them down (after sessions 27d09d0c, 5a5a715e, f184ed39 and the one that wrote this file), and PLAN.md "Requirements"; the owner's own words only where quoted with a date.
 - **P** = open items and weak spots written in PLAN.md.
 - **R** = promises and admitted misses of the earlier sessions.
 - **L** = items of LOST_WORK_SINCE_DEC5.md (section numbers in brackets).
 - **S** = findings of the street-level photo review.
 
-## U. Your requirements and directions
+## U. Requirements and directions (written by agents)
 
 | # | Task | Status |
 |---|---|---|
@@ -28,27 +30,27 @@ Sources of tasks:
 | U9 | No geography-locked logic | todo |
 | U10 | No constants or magic numbers in code files | done (audit 2026-12-13): a grep for float literals over concepts, core, verify and the viewer finds only definitional ones (halves, three-band means, percent, degrees, the sRGB transfer function, a 3x3 kernel's average, report rounding, the p90 a report is named for) and test fixtures; every threshold is in defs/ or sources/ |
 | U11 | Fewer decision points wherever possible | todo |
-| U12 | Every dataset and model is fetched or built by code from a manifest; the data folder is only a cache; nothing assumed on disk | todo |
-| U13 | Missing setup or a failed fetch is a hard error that names the source; no silent fallback, skip or narrowing | todo |
-| U14 | The source search is broad: whole catalogs, indicator datasets too, not a fixed list of categories; gaps logged with where we looked | todo |
+| U12 | Every dataset and model is fetched or built by code from a manifest; the data folder is only a cache; nothing assumed on disk (the owner, 2026-12-12: "you need code that can handle getting new datasets and models rather than assuming they are in the file system already") | todo |
+| U13 | Missing setup or a failed fetch is a hard error that names the source; no silent fallback, skip or narrowing (the owner, 2026-12-12: "the issue is thatt he code could run without doing the setup when there was missing setup") | todo |
+| U14 | The source search is broad: whole catalogs, indicator datasets too, not a fixed list of categories; gaps logged with where we looked (the owner, 2026-12-12: "i expect the search to be very voard and extensive.") | todo |
 | U15 | Scales to hundreds of datasets and models: adding one is a manifest, not code | todo |
-| U16 | Verification never against the map's own input (held-out data, street photos, coherence rules) | doing: `mapmaker photos` (KartaView street photos) and `mapmaker check` (10 coherence rules on the map output) built; held-out data comparison not built |
-| U17 | Street-level photos are the ground truth for what a player sees; compare at street level, not only from above | done: `mapmaker photos` compares KartaView photos, segmented, with the map seen from each fitted pose (Columbus 139 photos, Raleigh 869) |
-| U18 | No token needed for street photos | done: KartaView needs no token (verify/kartaview.json has no key) |
-| U19 | Every probe, eval or test run finishes in under 60 s; slowness is a bug to fix, not to wait out | done for current probes: build 6-8 s cached (Raleigh cold 28 s incl. NAIP), `mapmaker check` 0.4-2 s, `mapmaker photos` ~20 s, `cargo test` 0.02 s |
-| U20 | Test time is not hidden by waiting; tests run with no network and no model inference | done: `cargo test -p mapmaker --offline` runs 4 tests with no network and no model (synthetic test feeds fabricated claims to `build::assemble`) |
-| U21 | No human check-ins or launches required for the work to proceed | todo |
-| U22 | Native viewer, no web frameworks | done: `crates/viewer` (`mapview`, Rust with winit 0.30 and wgpu 31, built offline): window, `--shot`, `--poses`; meshes the whole map (Columbus 806k vertices in 0.03 s): ground layers, curbs, dashed markings, walls with gabled or flat roofs and doors, barriers with gate spans, trees, shrubs, props, wires; renders out/v_street.png, out/v_obl.png, out/v_top.png (Columbus), out/v_ral.png (Raleigh) |
+| U16 | Verification never against the map's own input (held-out data, street photos, coherence rules) (the owner, 2026-12-12: "checking ti matches the input dataset is circular so you basically have no verification") | doing: `mapmaker photos` (KartaView street photos) and `mapmaker check` (10 coherence rules on the map output) built; held-out data comparison not built |
+| U17 | Street-level photos are the ground truth for what a player sees; compare at street level, not only from above (the owner, 2026-12-13: "every pic i see is from above, why are you not evaluating it vs streetside pics which are more relevant to quality of a map a player would palky on?") | done: `mapmaker photos` compares KartaView photos, segmented, with the map seen from each fitted pose (Columbus 139 photos, Raleigh 869) |
+| U18 | No token needed for street photos (the owner, 2026-12-13: "no token, l.you don't need it") | done: KartaView needs no token (verify/kartaview.json has no key) |
+| U19 | Every probe, eval or test run finishes in under 60 s; slowness is a bug to fix, not to wait out (the owner, 2026-12-13: "the max time on a probe is now 60 secodns"; 2026-12-12: "whatever evals you build should take a few seconds only, not minutes") | done for current probes: build 6-8 s cached (Raleigh cold 28 s incl. NAIP), `mapmaker check` 0.4-2 s, `mapmaker photos` ~20 s, `cargo test` 0.02 s |
+| U20 | Test time is not hidden by waiting; tests run with no network and no model inference (the owner, 2026-12-12: "previosuly, tests often consumed 90% of the work time. and when i cracked down on that then agents would just wait extra to make the test time look like a smaller percentage of the time") | done: `cargo test -p mapmaker --offline` runs 4 tests with no network and no model (synthetic test feeds fabricated claims to `build::assemble`) |
+| U21 | No human check-ins or launches required for the work to proceed (the owner, 2026-12-12: "you had made it to require human checkins and launches that woild never happen") | todo |
+| U22 | Native viewer, no web frameworks (the owner, 2026-12-13: "we need native viewers, no web based frameworks") | done: `crates/viewer` (`mapview`, Rust with winit 0.30 and wgpu 31, built offline): window, `--shot`, `--poses`; meshes the whole map (Columbus 806k vertices in 0.03 s): ground layers, curbs, dashed markings, walls with gabled or flat roofs and doors, barriers with gate spans, trees, shrubs, props, wires; renders out/v_street.png, out/v_obl.png, out/v_top.png (Columbus), out/v_ral.png (Raleigh) |
 | U23 | The old web viewer is gone (no web code left) | done: no .html/.js or web code anywhere in the workspace outside target/ (grep) |
 | U24 | No repair passes; a conflict between concepts is a builder bug | doing: conflicts between sources are settled inside the concept that owns them and logged, not by a later pass: trunk cannot stand in a building/carriageway (tree), lidar pole top over the road gets its shaft at the kerb within arm reach (prop), mapped prop just inside a footprint goes on the wall, deeper is indoors (prop), mapped barrier cut where it runs into the carriageway (barrier), lower-priority footprint yields where it overlaps a better one (building). Judge whether any of these is a repair pass |
-| U25 | No cheating: nothing that makes the work look further along than it is or quietly narrows the task | todo |
-| U26 | Catch your own problems; report every weakness without being asked | todo |
+| U25 | No cheating: nothing that makes the work look further along than it is or quietly narrows the task (the owner, 2026-12-12: "don't cheat") | todo |
+| U26 | Catch your own problems; report every weakness without being asked (the owner, 2026-12-13: "you didn't catch it yourself despite knwoing the issue") | todo |
 | U27 | No made-up cars or traffic (that is game behaviour, not map making) | done: no concept writes vehicles; grep for car/vehicle in concepts finds only the barrier filter (vehicle returns on carriageways are not fences) and vehicle gates where a drive crosses a barrier |
 | U28 | No composite scores; every attribute reported on its own | done: verify writes each holdout and attribute on its own line; photos report per-group shares (verify/photos.rs header: "no score") |
-| U29 | Do not tune against held-out data or verification photos | todo |
-| U30 | Code is clean: no unused code paths, no ad hoc test code in the repo | todo |
+| U29 | Do not tune against held-out data or verification photos (the owner, 2026-11-30: "i hiope you are not plannign t o fix things for my test set. that would b hard overfitting.") | todo |
+| U30 | Code is clean: no unused code paths, no ad hoc test code in the repo (the owner, 2026-12-12: "make shure the unused code is deleted") | todo |
 
-## D. Your decisions, 2026-12-13 (answers to the questions in verify/SYNTHESIS.md)
+## D. Decisions recorded by agents, 2026-12-13 (on the questions in verify/SYNTHESIS.md; the owner's words only where quoted with a date)
 
 | # | Decision | Status |
 |---|---|---|
@@ -57,10 +59,10 @@ Sources of tasks:
 | D3 | Trained models (yard.onnx, lots.onnx: trained by this project, ORIG tools/lots/net.py) are trained by the setup script and must train fairly quickly without a big GPU; no hosted weights | todo |
 | D4 | Street photos may be builder input (style that lidar and vector data do not carry), provided the verification photos are from areas and dates that do not overlap the builder's | todo |
 | D6 | Sources are not limited to the test places' regions: regional and national sources are fine, but every region the origin, v13 and lost-period versions found is ported (not only the regions the test places are in), each checked to answer at a sample point in its own coverage, so swapping test places does not lose coverage | doing |
-| D7 | Licences that allow only non-commercial use (the TCD tree-crown model, CC BY-NC) are acceptable for now; no commercial use is foreseen, and sources with freer licences can be swapped in if that changes. Each such source records its licence in its manifest | todo |
-| D8 | No Mapillary token for now: not needed for development; keyless photo services only | done |
-| D9 | Street photos are aligned to the map's angles and positions from the photo alone (position, heading, pitch, field of view from the photo, its metadata and its drive), never by fitting to the map, and never picked by how well the map agrees: evaluation must not depend on the quality of the map under test. The lost week built this (synthesis.tsv EVL-010..016, EVL-030); the side-by-side tool uses that pose and an unbiased sample | todo |
-| D5 | More places outside the US: Pierrefitte-sur-Seine (or a nearby Paris suburb with photos), Montpellier, Bern, Cambridge (UK); Columbus places named; one place list (defs/places.toml) that the documentation is checked against | doing |
+| D7 | Licences that allow only non-commercial use (the TCD tree-crown model, CC BY-NC) are acceptable for now; no commercial use is foreseen, and sources with freer licences can be swapped in if that changes. Each such source records its licence in its manifest (the owner, 2026-12-01: "this isn't a puiblic facing app so its not againnthe fuckng license terms"; 2026-11-30: "if licensed data ends up being useful then well find non licensed alternatives") | todo |
+| D8 | No Mapillary token (the owner, 2026-12-13: "no token, l.you don't need it"); photo services that need a key or account are not set up | done |
+| D9 | Street photos are aligned to the map's angles and positions from the photo alone (position, heading, pitch, field of view from the photo, its metadata and its drive), never by fitting to the map, and never picked by how well the map agrees: evaluation must not depend on the quality of the map under test. The lost week built this (synthesis.tsv EVL-010..016, EVL-030); the side-by-side tool uses that pose and an unbiased sample (the owner, 2026-12-10: "You shouldn't be dependent on the game rendering at all to allign it. your allignement using game rendering at all is rejected") | todo |
+| D5 | More places outside the US: Pierrefitte-sur-Seine (or a nearby Paris suburb with photos), Montpellier, Bern, Cambridge (UK); Columbus places named; one place list (defs/places.toml) that the documentation is checked against (the owner, 2026-12-13: "Pierrefitte sur seine, france (if no photos then try nearby paris area subhurbs)", "montpelier, france", "berne, switzerland", "cambridge, uk", "also define the one in columbus better. make sure the documentation matches the tests so you don';t have to guess") | doing |
 
 ## P. Open items from PLAN.md
 
@@ -504,7 +506,7 @@ Found on the way: `lot` reclassing a building (apply_class) after `roof`/`storey
 class values and drops its roof height (ridge = eave).
 ## G. Port: the no-geography / no-magic-number test (remote_gap #36)
 
-Idea from ORIGIN `crates/mapgen/tests/no_geo_logic.rs` (forbidden tokens, `m.country` fields, `"US" | "CA"` match arms), widened to the user's rules. Scanner `crates/mapmaker/tests/geo_scan/mod.rs` (comments, doc comments, Python docstrings and `#[cfg(test)]` modules are not read; defs/ and sources/ are data and never scanned). Geographic words come from defs: `defs/sites.toml` countries (names, ADM0_A3) and admin-1 values, `defs/places.toml` place ids and cities, plus ISO alpha-2 codes and US state names listed in the scanner.
+Idea from ORIGIN `crates/mapgen/tests/no_geo_logic.rs` (forbidden tokens, `m.country` fields, `"US" | "CA"` match arms), widened to the design rules in PLAN.md. Scanner `crates/mapmaker/tests/geo_scan/mod.rs` (comments, doc comments, Python docstrings and `#[cfg(test)]` modules are not read; defs/ and sources/ are data and never scanned). Geographic words come from defs: `defs/sites.toml` countries (names, ADM0_A3) and admin-1 values, `defs/places.toml` place ids and cities, plus ISO alpha-2 codes and US state names listed in the scanner.
 
 | # | Task | Status |
 |---|---|---|

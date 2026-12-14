@@ -80,7 +80,7 @@ concept's def file (`defs/concepts/<name>.toml`, loaded via `w.def(name)` with `
 | C2-70 | infra/setup | World state: place, bounds square, facts, evidence, ledger, rasters, buildings (Bld = record + polygon + claim), Net (edges with hw/min_hw/floor_hw/verge/walk/curbed/walk_line; carriage/kerbside/outer polygons), blocks, lots (LotW: rec, poly, house, front, frame, access, drive, walk; flags), paved, cuts, mapped, canopy_sees_small_trees, cover, map. `def()` loads concept defs resolving measured values; `surface()` clips to bounds and records kind/lot/inferred/source. | crates/mapmaker/src/core/world.rs:1-187 | - | - | none |
 | C2-71 | infra/setup | core module list. | crates/mapmaker/src/core/mod.rs:1-15 | - | - | none |
 
-## 1b. Rule check against the user's rules (this slice)
+## 1b. Rule check against the design rules in PLAN.md (this slice)
 
 Overall: this slice follows the rules much more closely than not. Almost every threshold is a def field
 (`deny_unknown_fields`). Absences are logged as ledger gaps. Guesses are marked `inferred` and counted. The synthetic

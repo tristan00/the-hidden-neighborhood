@@ -1,3 +1,5 @@
+Written by agents; nothing here is a rule from the user.
+
 # Map creator plan
 
 The old pipeline was deleted on purpose, and so was the work of the sessions that cheated. This map creator was rebuilt from PLAN.md and LOST_WORK_SINCE_DEC5.md only; nothing older is carried over unless it was judged on its own merit (see "Lost improvements" below). TASKS.md holds every task, numbered, each closed only with evidence.
@@ -5,7 +7,7 @@ The old pipeline was deleted on purpose, and so was the work of the sessions tha
 ## Goal
 An address goes in. Out comes a neighbourhood that is coherent and matches reality at street level, built from as many datasets and models as help, all fetched by code.
 
-## Your requirements
+## Requirements (written by agents; the owner's own words only where quoted with a date)
 - Fences, driveways and gates are **not assumed on every lot**.
 - **Parcel and fence sources are built here**, not left for later.
 - The builder **uses aerial imagery** (and models run on it).
@@ -14,10 +16,10 @@ An address goes in. Out comes a neighbourhood that is coherent and matches reali
 - **No geography-locked logic.**
 - **No constants or magic numbers in code files.**
 - **Fewer decision points.**
-- Every dataset and model **fetched by code from manifests**; the data folder is only a cache; a failed fetch fails the build.
-- Verification **never uses the map's own input**; **street-level photos** are ground truth.
-- Every probe or eval runs **under 60 s**; no human check-ins; no repair passes; no made-up cars or traffic; no composite scores.
-- A **native viewer**, no web frameworks.
+- Every dataset and model **fetched by code from manifests**; the data folder is only a cache; a failed fetch fails the build. The owner (2026-12-12): "you need code that can handle getting new datasets and models rather than assuming they are in the file system already".
+- Verification **never uses the map's own input**; **street-level photos** are ground truth. The owner (2026-12-12): "checking ti matches the input dataset is circular so you basically have no verification"; (2026-12-10): "The ground truth are the pictures of neighborhoods or indoors."
+- Every probe or eval runs **under 60 s**; no human check-ins; no repair passes; no made-up cars or traffic; no composite scores. The owner (2026-12-13): "the max time on a probe is now 60 secodns"; (2026-12-12): "you had made it to require human checkins and launches that woild never happen".
+- A **native viewer**, no web frameworks. The owner (2026-12-13): "we need native viewers, no web based frameworks".
 
 ## Design
 - **Concepts.** One module `crates/observe_<area>/src/<name>.rs` (area: buildings, streets, lots, land; the dispatcher over them is `crates/concepts`) plus one definition `defs/concepts/<name>.toml` holding every value it uses. `defs/pipeline.toml` gives the order: canopy, aerial_cover, building, building_check, building_seen, building_height, roof, street, street_profile, street_zone, bridge, block, lot, frontage, mapped_area, drive, walk, door, barrier, gate, street_surface, ground, tree, shrub, prop, marking.
@@ -43,7 +45,7 @@ Viewer (`crates/viewer`, Rust, winit + wgpu on Direct3D 12 / Vulkan / Metal, set
 - `mapview <dir> --poses list.json [--size WxH]`: many frames in one run.
 
 ## Development sites and the loop
-The 1,000 development sites (`defs/site_list.toml`, drawn by `tools/sample_sites.py` from `defs/sites.toml`: North America 450, Western Europe 400, other developed countries 150, eleven area types) are all development sites. Work happens on a working set of 3-5 varied sites drawn from them (`tools/dev.py pick`), each iteration rebuilding and scoring only those (`tools/dev.py run`, seconds to a minute); when the working set stops improving it is replaced by a fresh draw. A change is kept only if a small fresh draw of other sites (`tools/dev.py sample`) is not worse; no run takes longer than a few minutes without the user's approval.
+The 1,000 development sites (`defs/site_list.toml`, drawn by `tools/sample_sites.py` from `defs/sites.toml`: North America 450, Western Europe 400, other developed countries 150, eleven area types) are all development sites. Work happens on a working set of 3-5 varied sites drawn from them (`tools/dev.py pick`), each iteration rebuilding and scoring only those (`tools/dev.py run`, seconds to a minute); when the working set stops improving it is replaced by a fresh draw. A change is kept only if a small fresh draw of other sites (`tools/dev.py sample`) is not worse; no run takes longer than a few minutes (the owner, 2026-12-13: "you can never run tests more than a few minutes without my explicit approval").
 
 The named places below were tuned on earlier and stay as debugging places, outside the 1,000:
 
@@ -58,8 +60,8 @@ The named places below were tuned on earlier and stay as debugging places, outsi
 | livermore | Downtown | Livermore, California | United States | small-city downtown | 37.6821, -121.7681 | none | the city's name given to the geocoder, as a user would (TASKS N68) |
 | campbell | Downtown | Campbell, California | United States | small-city downtown with strip malls | 37.2871, -121.9449 | kartaview | the city's name given to the geocoder, as a user would (TASKS N68) |
 | san_jose | Saint James Square, Japantown | San Jose, California | United States | big-city downtown edge: towers, parking, a park square | 37.3362, -121.8906 | kartaview | the city's name given to the geocoder, as a user would (TASKS N68) |
-| saint_denis | Grand Centre Ville | Saint-Denis, Seine-Saint-Denis | France | Paris inner suburb town centre: dense mid-rise blocks, a market square, tram | 48.92965, 2.35658 | panoramax | asked for Pierrefitte-sur-Seine or a nearby Paris suburb with photos; Pierrefitte has at most 64 Panoramax photos (one drive) in any 500 m square, Saint-Denis's town centre, next to it, 361 from 8 drives |
-| montpellier | Gambetta, Centre | Montpellier, Hérault | France | southern French city centre: 19th-century faubourg, narrow streets, stone and render, few trees | 43.60472, 3.8738 | panoramax | asked for Montpellier; among the 500 m squares near the centre with the most Panoramax photos (3245, 60 drives), the one in a lived-in district rather than the historic core |
+| saint_denis | Grand Centre Ville | Saint-Denis, Seine-Saint-Denis | France | Paris inner suburb town centre: dense mid-rise blocks, a market square, tram | 48.92965, 2.35658 | panoramax | the owner (2026-12-13): "Pierrefitte sur seine, france (if no photos then try nearby paris area subhurbs)"; Pierrefitte has at most 64 Panoramax photos (one drive) in any 500 m square, Saint-Denis's town centre, next to it, 361 from 8 drives |
+| montpellier | Gambetta, Centre | Montpellier, Hérault | France | southern French city centre: 19th-century faubourg, narrow streets, stone and render, few trees | 43.60472, 3.8738 | panoramax | the owner (2026-12-13): "montpelier, france"; among the 500 m squares near the centre with the most Panoramax photos (3245, 60 drives), the one in a lived-in district rather than the historic core |
 <!-- /places -->
 
 ## Verification (never against the map's own input)
