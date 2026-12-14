@@ -24,7 +24,8 @@ pub(super) fn thin(m: &Mask) -> Mask {
                     let n = [at(&v, i, j + 1), at(&v, i + 1, j + 1), at(&v, i + 1, j), at(&v, i + 1, j - 1), at(&v, i, j - 1), at(&v, i - 1, j - 1), at(&v, i - 1, j), at(&v, i - 1, j + 1)];
                     let b = n.iter().filter(|x| **x).count();
                     let a = (0..n.len()).filter(|&k| !n[k] && n[(k + 1) % n.len()]).count();
-                    let (p2, p4, p6, p8) = (n[0], n[2], n[4], n[6]);
+                    // the four edge neighbours: north, east, south, west
+                    let [p2, p4, p6, p8] = [n[0], n[2], n[4], n[n.len() - 2]];
                     let ok = if pass == 0 { !(p2 && p4 && p6) && !(p4 && p6 && p8) } else { !(p2 && p4 && p8) && !(p2 && p6 && p8) };
                     // two to six set neighbours: an edge cell, not an end, not inside
                     if b >= 2 && b <= n.len() - 2 && a == 1 && ok {

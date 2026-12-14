@@ -1,0 +1,159 @@
+# Yard objects: one table of detectors, run in order; an earlier detector's object wins an overlap
+# (mapped and registered objects first, then the imagery's, then the lidar's).
+
+# Two outlines over each other by half the smaller are one object (judgment: two detectors' outlines
+# of one pool or car differ by their cells; two neighbouring objects overlap far less); a detection
+# 60 % inside a footprint is part of the building (ORIGIN area_describer detect.rs building-overlap
+# veto, 0.6).
+[merge]
+same = 0.5
+in_building = 0.6
+
+# how each kind is drawn: the surfaces' palette names them (defs/render/palette.toml); sheds are
+# outbuildings; cars and trampolines are props at their centre and heading
+[emit]
+pool = "surface"
+hot_tub = "surface"
+deck = "surface"
+parking_bay = "surface"
+shed = "building"
+car = "prop"
+trampoline = "prop"
+
+# Mapped and registered pools (OSM leisure=swimming_pool, AV Wasserbecken, BD TOPO bassin de
+# natation arrive as pool claims; sources/*.json). Indoor, roof and underground pools are not yard
+# pools (OSM Key:location).
+[[detector]]
+how = "claims"
+kind = "pool"
+facts = "pool"
+when = { location = "!indoor|roof|rooftop|underground" }
+
+# Off-street parking spaces mapped as polygons (OSM amenity=parking_space) are bays on their lot;
+# the street surface concept draws the ones on the street.
+[[detector]]
+how = "claims"
+kind = "parking_bay"
+facts = "parking_space"
+on_lot = true
+
+# Pools and hot tubs by colour in the orthophoto. ORIGIN area_describer detect.rs (the pool pixel
+# rule and piece gates): blue over red by 25, blue within 12 of green; cyan where green is 30 over
+# red at brightness 80 and saturation 40, or 20 over red at brightness 150; deep cyan where blue is
+# 60 and green 40 over red at saturation 60; NDVI under 0.02 (deep cyan under 0.5); pieces from
+# 1.8 m2; a pool 9-250 m2 at least 2 m wide; a tub 2.5-7.5 m2 and under 3.6 m long, only in imagery
+# of 0.25 m/px or finer; both fill 60 % of their box.
+[[detector]]
+how = "colour"
+kind = "pool"
+small_kind = "hot_tub"
+raster = "ortho"
+blue_over_red = 25.0
+green_slack = 12.0
+cyan = [30.0, 80.0, 40.0]
+cyan_bright = [20.0, 150.0]
+deep_cyan = [60.0, 40.0, 60.0]
+ndvi = [0.02, 0.5]
+min_piece = 1.8
+area = [9.0, 250.0]
+min_width = 2.0
+min_fill = 0.6
+small_area = [2.5, 7.5]
+small_length = 3.6
+small_pixel = 0.25
+# Water returns little of the lidar's near-infrared pulse (specular, absorbed: ASPRS LAS class 9
+# areas are where returns drop out), so a pool's return density is well under its surroundings';
+# a piece returning 90 % of the density of a 2 m ring around it is a hard blue surface (a tarp, a
+# court, a roof), not water (ORIGIN pool GBDT feature density ratio; 0.9 judgment: the ratio of
+# water is near 0, of a surface like its ring near 1).
+lidar = "lidar"
+density_band = "density"
+ring = 2.0
+max_density_ratio = 0.9
+# an above-ground pool stands 0.5-1.4 m (frame pool wall heights 30-52 in, retailers' ranges); a
+# piece over 2.5 m above ground is on a roof or a tarp over something, not a yard pool
+above_ground = [0.5, 2.5]
+# ORIGIN context checks (LOT111): a yard pool lies within 40 m of a house (a lot's depth, defs
+# concepts/lot.toml max_dist), at most 30 % on a carriageway, and not on a lot that is not a dwelling
+max_house_dist = 40.0
+max_on_street = 0.3
+house_class = "house"
+
+# Parked cars where the orthophoto's segmentation (SegFormer, ISPRS Potsdam classes) classes cars:
+# pieces 3-6 m long and 1.4-2.6 m wide filling 60 % of their box (passenger cars are 3.5-5.5 m by
+# 1.6-2.0 m, Euro NCAP class dimensions; the 0.25 m cells add a cell on each side); left out on the
+# carriageway, where the photo catches traffic. Drawn 1.5 m high (a passenger car's height, same
+# source).
+[[detector]]
+how = "class"
+kind = "car"
+layer = "seg"
+class = "car"
+classes = ["impervious", "building", "low_vegetation", "tree", "car", "clutter"]
+length = [3.0, 6.0]
+width = [1.4, 2.6]
+min_fill = 0.6
+off_carriageway = true
+height = 1.5
+
+# Decks: raised flat slabs near the house. A deck stands 0.2-1.5 m above ground (IRC R312 guards from
+# 30 in, 0.76 m; ground-level decks from a step, 0.2 m; one storey up is a balcony), its boards within
+# 0.15 m of flat (judgment: the lidar's vertical noise is about 0.1 m, ASPRS QL2), 6-80 m2 (a 2 x 3 m
+# landing to a 8 x 10 m deck), filling 60 % of its box, within 3 m of the house; not vegetation, not
+# mostly car.
+[[detector]]
+how = "raised"
+kind = "deck"
+layer = "height"
+height = [0.2, 1.5]
+max_spread = 0.15
+area = [6.0, 80.0]
+min_fill = 0.6
+not_classes = ["tree", "vegetation"]
+seg_layer = "seg"
+seg_classes = ["impervious", "building", "low_vegetation", "tree", "car", "clutter"]
+car_class = "car"
+max_car = 0.3
+building_gap = 0.0
+near_house = 3.0
+house_class = "house"
+
+# Sheds no footprint source maps: roofed boxes 1.8-4 m high (a garden shed's 6-8 ft walls to a
+# garage's ridge), 3-30 m2 (6 x 4 ft to a one-car garage, 21.4 m2, defs/concepts/lot.toml), filling
+# 70 % of their box, their roof within 0.5 m of flat over the piece (a shed roof's rise), 1 m clear of
+# mapped footprints; not vegetation, not mostly car.
+[[detector]]
+how = "raised"
+kind = "shed"
+layer = "height"
+height = [1.8, 4.0]
+max_spread = 0.5
+area = [3.0, 30.0]
+min_fill = 0.7
+not_classes = ["tree", "vegetation"]
+seg_layer = "seg"
+seg_classes = ["impervious", "building", "low_vegetation", "tree", "car", "clutter"]
+car_class = "car"
+max_car = 0.3
+building_gap = 1.0
+house_class = "house"
+
+# Trampolines: round mats 2.4-4.9 m across (8-16 ft, the sizes sold; 4.5-19 m2) at the frame's 0.6-1.2 m
+# (ASTM F381 frame heights), as wide as long (80 %), filling 70 % of their box (a disc fills 79 %), the
+# mat within 0.2 m of level; not vegetation, not car.
+[[detector]]
+how = "raised"
+kind = "trampoline"
+layer = "height"
+height = [0.6, 1.2]
+max_spread = 0.2
+area = [4.5, 19.0]
+min_fill = 0.7
+min_aspect = 0.8
+not_classes = ["tree", "vegetation"]
+seg_layer = "seg"
+seg_classes = ["impervious", "building", "low_vegetation", "tree", "car", "clutter"]
+car_class = "car"
+max_car = 0.3
+building_gap = 1.0
+house_class = "house"

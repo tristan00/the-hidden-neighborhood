@@ -4,6 +4,7 @@
 //! `defs/pipeline.toml` against the shared world.
 
 pub mod block;
+pub mod detected;
 pub mod lot;
 pub mod frontage;
 pub mod drive;
@@ -25,6 +26,7 @@ pub fn run(name: &str, w: &mut World) -> Option<Result<()>> {
         "barrier" => barrier::run(w),
         "gate" => gate::run(w),
         "yard" => lot::yard::run(w),
+        "detected" => detected::run(w),
         _ => return None,
     })
 }
