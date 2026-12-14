@@ -321,7 +321,7 @@ fn lay(at: &At, body: &Body, doors: &[&Door], floor: f64, f: &mut Filled) {
         }
         let dress = ornament::Wall { spec, index, bi, body, st: &st, gable: pitched && gable, pitched };
         for o in &rows {
-            dress.dress(o, run, &mut f.elements);
+            dress.dress(o, run, &ops, &mut f.elements);
         }
         if pitched && !gable && !party {
             elements::gutters(spec, run, body.eave, f.overhang.unwrap_or(0.0), &mut f.elements);

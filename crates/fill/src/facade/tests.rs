@@ -287,7 +287,7 @@ fn industrial_dock_doors_with_bumpers_and_bollards_and_its_dress() {
     assert!(ops.len() == docks.len() && ops.iter().all(|o| o.sill == s.door("loading").sill.unwrap()));
     let count = |k: &str| b.elements.iter().filter(|e| e.kind == k).count();
     assert_eq!((count("dock_bumper"), count("bollard")), (2 * docks.len(), 2 * docks.len()));
-    assert_eq!(count("dado"), 4);
+    assert!(count("dado") > 4, "the dado stops at each dock door");
     assert!(count("pilaster") >= 4 * ((40.0 / 6.0) as usize - 1));
     assert_eq!(count("parapet"), 4);
 }
@@ -314,7 +314,13 @@ fn ornament_by_era_material_and_roof() {
     let m = fill(vec![a, h]);
     let count = |b: &Building, k: &str| b.elements.iter().filter(|e| e.kind == k).count();
     let (a, h) = (&m.buildings[0], &m.buildings[1]);
-    assert_eq!((count(a, "cornice"), count(a, "parapet"), count(a, "rustication")), (4, 4, 4));
+    assert_eq!((count(a, "cornice"), count(a, "parapet")), (4, 4));
+    // the rusticated ground storey stops at the sides of its windows and doors
+    let rust: Vec<&Element> = a.elements.iter().filter(|e| e.kind == "rustication").collect();
+    let ground: Vec<&Opening> = a.openings.iter().filter(|o| o.sill < a.floor.unwrap() + 1.0).collect();
+    assert!(rust.len() > 4 && !ground.is_empty());
+    let banded: f64 = rust.iter().map(|e| e.size[0]).sum();
+    assert!((banded + ground.iter().map(|o| o.width).sum::<f64>() - 2.0 * (20.0 + 12.0)).abs() < 1e-6, "band and openings share the perimeter");
     assert_eq!(count(a, "string_course"), 4 * 5, "at each upper floor line of each wall");
     assert_eq!(count(a, "quoins"), 8, "a strip on each face at each corner");
     assert!(a.elements.iter().filter(|e| e.kind == "cornice").all(|e| (e.z + e.size[2] - a.eave).abs() < 1e-9));
