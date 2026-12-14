@@ -69,6 +69,7 @@ fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]) -> Result
         "las_tiles" => las_tiles::fetch(m, proj, half),
         "features" => features::fetch(m, proj, half),
         "gbif_facets" => gbif::fetch(m, proj, half),
+        "gbif_species" => gbif::fetch_species(m, proj, half),
         "xyz" => xyz::fetch(m, proj, half),
         "wms" => wms::fetch(m, proj, half),
         "pmtiles" => pmtiles::fetch(m, proj, half),
@@ -141,8 +142,33 @@ pub fn probe(dir: &Path, id: &str, proj: &Proj, half: f64) -> Result<String> {
     })
 }
 
+/// The game layer's sources (role "game") that cover the place, one after another: their claims.
+/// A source that fails fails the game layer, like any source fails a build.
+pub fn fetch_game(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Result<Vec<Claim>> {
+    let ms: Vec<Manifest> = load_all(dir)?.into_iter().filter(|m| m.role == "game").collect();
+    let (s, w, n, e) = proj.bbox(half);
+    let country = if ms.iter().any(|m| !m.countries.is_empty()) { crate::countries::at((s + n) / 2.0, (w + e) / 2.0)? } else { None };
+    let mut out = vec![];
+    for m in ms {
+        if !m.covers(s, w, n, e, country.as_deref()) {
+            ledger.source(&m.id, Status::OutOfCoverage, 0, std::time::Duration::ZERO, "");
+            continue;
+        }
+        let t = Instant::now();
+        match fetch_one(&m, proj, half, &[]).with_context(|| format!("game source {}", m.id))? {
+            Got::Claims(c, hit, note) => {
+                ledger.source(&m.id, if hit { Status::Cached } else { Status::Fetched }, c.len(), t.elapsed(), note);
+                out.extend(c);
+            }
+            Got::Nothing(why) => ledger.source(&m.id, Status::Empty, 0, t.elapsed(), why),
+            Got::Raster(..) => bail!("{}: a game source gives claims, not a raster", m.id),
+        }
+    }
+    Ok(out)
+}
+
 pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Result<Fetched> {
-    let ms: Vec<Manifest> = load_all(dir)?.into_iter().filter(|m| m.role != "verification").collect();
+    let ms: Vec<Manifest> = load_all(dir)?.into_iter().filter(|m| m.role != "verification" && m.role != "game").collect();
     let (s, w, n, e) = proj.bbox(half);
     // the place's country, looked up only when some manifest names countries
     let country = if ms.iter().any(|m| !m.countries.is_empty()) { crate::countries::at((s + n) / 2.0, (w + e) / 2.0)? } else { None };

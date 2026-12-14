@@ -75,6 +75,11 @@ pub fn put(m: &mut Map, row: &Row, size: [f64; 3], kind: &str, s: &Site) -> bool
             let Host::Wall { building, edge, along } = s.host else { return false };
             m.buildings[building].openings.push(Opening { kind: kind.into(), part: None, ring: 0, edge, along, sill: row.z, width: w, height: h, reveal: 0.0, attrs, filled_by: by(), source: String::new() });
         }
+        // furniture: a prop on the floor of the site's room
+        "furniture" => {
+            let Host::Room { interior, level, .. } = s.host else { return false };
+            m.interiors[interior].levels[level].furniture.push(Prop { kind: kind.into(), p: pt(s.p), yaw: yaw(face), height: h, text: String::new(), source: "fill".into(), inferred: false, attrs, filled_by: by() });
+        }
         "shrub" => m.shrubs.push(Shrub { rings: vec![rect(s.p, face, w, d.max(w))], height: h, source: "fill".into(), inferred: false, filled_by: by() }),
         "surface" => m.surfaces.push(Surface { kind: kind.into(), rings: vec![rect(s.p, face, w, d.max(w))], lot: None, inferred: false, source: "fill".into(), lift: 0.0, area_use: String::new(), filled_by: by() }),
         "marking" => {

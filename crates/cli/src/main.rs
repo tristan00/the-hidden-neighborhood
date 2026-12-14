@@ -6,6 +6,8 @@
 //! mapmaker build --site ID (a development site in defs/site_list.toml; out/sites/ID)
 //! mapmaker probe <source id> <lat> <lon> (one source alone at a point: what it gives)
 //! mapmaker places (the test places as the table PLAN.md carries)
+//! mapmaker game <map dir> (the game layer again from the folder's map.json)
+//! mapmaker game-check <map dir> (what the game layer must hold: game_check.json)
 
 use map::{defs, ledger::Ledger};
 use observe::{build, world::Place};
@@ -106,8 +108,19 @@ fn main() -> Result<()> {
             print!("{}", map::places::table()?);
             Ok(())
         }
+        "game" => {
+            let dir = std::path::Path::new(args.get(1).context("map directory")?);
+            let m: map::schema::Map = serde_json::from_slice(&std::fs::read(dir.join("map.json"))?)?;
+            let mut ledger = Ledger::default();
+            let layer = game::build(&m, &mut ledger)?;
+            std::fs::write(dir.join("game.json"), serde_json::to_vec(&layer)?)?;
+            std::fs::write(dir.join("game_ledger.json"), serde_json::to_vec_pretty(&ledger)?)?;
+            eprintln!("game layer: {} homes, {} things, {} cars, {} dens, {} animals, {} kingdoms, {} notes", layer.homes.len(), layer.things.len(), layer.cars.len(), layer.dens.len(), layer.animals.len(), layer.kingdoms.len(), layer.notes.len());
+            Ok(())
+        }
+        "game-check" => verify::game::run(std::path::Path::new(args.get(1).context("map directory")?)),
         "check" => verify::coherence::run(std::path::Path::new(args.get(1).context("map directory")?)),
         "photos" => verify::photos::run(std::path::Path::new(args.get(1).context("map directory")?), args.iter().any(|a| a == "--fitted")),
-        _ => bail!("usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | check <map dir> | photos <map dir> [--fitted] | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID | verify --site ID | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K]"),
+        _ => bail!("usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | check <map dir> | game <map dir> | game-check <map dir> | photos <map dir> [--fitted] | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID | verify --site ID | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K]"),
     }
 }

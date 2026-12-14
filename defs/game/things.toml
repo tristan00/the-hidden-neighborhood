@@ -1,0 +1,245 @@
+# Interactable things (crates/game/src/things.rs): one table. A kind is a row; it names the map
+# objects it is made from (props, surfaces, trees, doors, gates, facade elements, furniture, rooms,
+# network nodes, water edges) or that it is made per home or per pet in the game layer. A thing made
+# from a map object refers to it and never changes it.
+#
+# Stock is in meals (food) or "drinks" (water) a thing holds at a time; refill_days how long it takes
+# to fill again. These are game rules carried from the dens branch's food table
+# (D:/urban_life_wt/dens crates/gamify/settings/food.toml: bin 1 meal refilled weekly, dumpster 2
+# every 3 days, garden 0.25) - agent-chosen there, unverified in play.
+# flags: lid (must be opened), knock (can be tipped), rummage, dig, climb, operable (opens and
+# shuts), shelter, camera, stash
+# states: the states a thing can be in; open_share the share that starts open (game rules unless
+# cited).
+
+# fruit- and nut-bearing genera whose crops urban mammals eat (fleshy fruit or nuts: USDA PLANTS
+# database fruit/seed type; diets in DR1 of defs/game/wildlife.toml). A tree of another genus, or of
+# none named, bears nothing (the game does not guess).
+fruit_genera = ["Malus", "Prunus", "Pyrus", "Cydonia", "Mespilus", "Ficus", "Morus", "Juglans", "Carya", "Castanea", "Corylus", "Quercus", "Fagus", "Citrus", "Olea", "Diospyros", "Eriobotrya", "Sorbus", "Amelanchier", "Crataegus", "Celtis", "Ginkgo", "Arbutus", "Vitis", "Rubus"]
+
+# water edges: a drinking point every this many metres along mapped water (the old water sources,
+# remote mechanics/features.rs: 6 m)
+water_every_m = 6.0
+# things a body reaches from where it stands (m): an arm or a muzzle's reach, the old sim's
+# things_in_reach (remote sim/humans.rs) - a game rule
+reach_m = 1.0
+
+[kind.street_bin]
+props = ["trash_can", "waste_basket"]
+food = 1.0
+refill_days = 1.0
+flags = ["rummage", "knock"]
+radius = 0.3
+height = 1.0
+[kind.recycling]
+props = ["recycling"]
+flags = ["rummage"]
+radius = 0.6
+height = 1.4
+[kind.dumpster]
+props = ["dumpster", "waste_disposal"]
+food = 2.0
+refill_days = 3.0
+flags = ["lid", "rummage", "climb"]
+radius = 1.0
+height = 1.3
+[kind.compost]
+props = ["compost"]
+food = 1.0
+refill_days = 7.0
+flags = ["lid", "dig"]
+radius = 0.4
+height = 0.9
+# every household with kerbside collection keeps a wheeled bin (the plan's waste day); 240 l
+# wheeled bins are 0.58 x 0.74 x 1.07 m (EN 840-1)
+[kind.home_bin]
+per_home = 1
+food = 1.0
+refill_days = 7.0
+flags = ["lid", "knock", "rummage"]
+states = ["in", "out"]
+radius = 0.3
+height = 1.07
+[kind.pet_bowl]
+per_pet = ["dog", "cat"]
+food = 1.0
+water = 1.0
+refill_days = 1.0
+flags = ["knock"]
+radius = 0.12
+height = 0.08
+[kind.fruit_tree]
+trees = "fruit"
+food = 2.0
+refill_days = 1.0
+flags = ["climb"]
+radius = 0.5
+height = 0.0
+[kind.shrub_forage]
+shrubs = true
+food = 0.5
+refill_days = 1.0
+flags = ["dig", "shelter"]
+radius = 1.0
+height = 0.0
+[kind.garden_bed]
+surfaces = ["flowerbed", "garden", "planter", "vegetable_garden", "allotment"]
+food = 0.25
+refill_days = 7.0
+flags = ["dig"]
+radius = 1.0
+height = 0.3
+[kind.bird_feeder]
+props = ["bird_feeder"]
+food = 0.5
+refill_days = 1.0
+flags = ["knock", "climb"]
+radius = 0.2
+height = 1.5
+[kind.bird_bath]
+props = ["bird_bath"]
+water = 2.0
+refill_days = 1.0
+radius = 0.3
+height = 0.7
+[kind.fountain]
+props = ["fountain", "drinking_water"]
+water = 100.0
+refill_days = 0.0
+radius = 1.0
+height = 1.0
+[kind.water_edge]
+water_edge = true
+water = 100.0
+refill_days = 0.0
+radius = 0.5
+height = 0.0
+[kind.drain_inlet]
+nodes = ["inlet"]
+water = 1.0
+refill_days = 1.0
+flags = ["shelter"]
+radius = 0.3
+height = 0.0
+[kind.bench]
+props = ["bench", "picnic_table"]
+flags = ["climb"]
+radius = 0.6
+height = 0.8
+[kind.camera]
+props = ["surveillance", "camera"]
+flags = ["camera"]
+radius = 0.1
+height = 3.0
+# doors: front doors start shut; shop doors open with the store's hours (things.rs)
+[kind.door]
+doors = ["front", "main", "yes", "staircase", "service", "entrance", "home", "shop"]
+flags = ["operable"]
+states = ["shut", "open"]
+open_share = 0.0
+radius = 0.5
+height = 2.1
+# a garage door opens in 3.5 s (roll-up and sectional openers run at 6-8 in/s over a 7 ft door:
+# Chamberlain/LiftMaster product data) - the old game's value
+[kind.garage_door]
+doors = ["garage"]
+flags = ["operable"]
+states = ["shut", "open"]
+open_share = 0.0
+open_s = 3.5
+radius = 1.2
+height = 2.1
+[kind.gate]
+gates = true
+flags = ["operable", "climb"]
+states = ["shut", "open"]
+open_share = 0.0
+radius = 0.5
+height = 1.0
+# inner doors: the share that starts open by the kind of room behind them (the old interior
+# layout's odds, remote mapgen/interior/layout.rs - unsourced, game rules)
+[kind.inner_door]
+inner_doors = true
+flags = ["operable"]
+states = ["shut", "open"]
+room_open = { hall = 1.0, garage = 0.15, bedroom = 0.55, bathroom = 0.45, utility = 0.5 }
+open_share = 0.85
+radius = 0.45
+height = 2.0
+# indoor stashes from furniture and rooms (the old indoor stashes: remote mechanics/indoors.rs)
+[kind.pantry]
+furniture = ["pantry", "larder", "cupboard"]
+food = 3.0
+refill_days = 7.0
+flags = ["stash"]
+radius = 0.4
+height = 2.0
+[kind.fridge]
+furniture = ["fridge", "refrigerator"]
+food = 2.0
+refill_days = 7.0
+flags = ["stash", "operable"]
+radius = 0.35
+height = 1.8
+[kind.worktop]
+furniture = ["worktop", "counter", "kitchen_counter"]
+food = 0.5
+refill_days = 1.0
+flags = ["stash"]
+radius = 0.5
+height = 0.9
+[kind.kitchen_bin]
+rooms = ["kitchen"]
+food = 0.75
+refill_days = 2.0
+flags = ["stash", "knock", "lid"]
+radius = 0.2
+height = 0.6
+[kind.shop_stock]
+stores = true
+food = 3.0
+refill_days = 1.0
+flags = ["stash"]
+radius = 1.0
+height = 1.5
+
+# store categories: the words of a business's category (as the map gives it: OSM shop/amenity
+# values and Overture categories) that put it in each group, first group whose word occurs wins;
+# whether it sells or serves food and holds stock worth taking (sells_food), and its hours when no
+# source states them (OSM opening_hours syntax). The default hours are the game's, marked filled
+# on each store: typical weekday trading hours, not a measured value.
+[[store]]
+name = "food_shop"
+words = ["supermarket", "convenience", "grocery", "greengrocer", "food_and_beverage", "bakery", "butcher", "deli", "pastry", "cheese", "seafood", "confection", "beverage"]
+sells_food = true
+hours = "Mo-Sa 08:00-20:00"
+[[store]]
+name = "eatery"
+words = ["restaurant", "fast_food", "cafe", "bar", "pub", "eatery", "ice_cream", "food_court", "bistro", "pizza"]
+sells_food = true
+hours = "Mo-Su 11:00-23:00"
+[[store]]
+name = "pharmacy"
+words = ["pharmacy", "chemist", "drug"]
+sells_food = false
+hours = "Mo-Sa 09:00-19:00"
+[[store]]
+name = "pet"
+words = ["pet"]
+sells_food = true
+hours = "Mo-Sa 09:00-19:00"
+[[store]]
+name = "hardware"
+words = ["hardware", "doityourself", "garden"]
+sells_food = false
+hours = "Mo-Sa 08:00-19:00"
+[[store]]
+name = "service"
+words = ["service", "office", "bank", "financial", "attorney", "law", "agent", "estate", "clinic", "health", "dent", "medicine", "insurance", "government", "association", "company"]
+sells_food = false
+hours = "Mo-Fr 09:00-18:00"
+[[store]]
+name = "shop"
+words = [""]
+sells_food = false
+hours = "Mo-Sa 10:00-19:00"

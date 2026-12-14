@@ -1,18 +1,24 @@
-//! The 3D view's settings, one file per module in defs/render/: window.toml, camera.toml,
-//! controls.toml, light.toml, materials.toml.
+//! The 3D view's settings, one file per module in defs/render/: window, camera, controls, light,
+//! weather, materials, stream, ui, audio.
 
+use crate::audio::AudioDef;
+use crate::light::weather::WeatherDef;
+use crate::light::LightDef;
+use crate::material::MaterialsDef;
+use crate::stream::StreamDef;
+use crate::ui::UiDef;
 use anyhow::Result;
 use bevy::prelude::Resource;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-pub type Rgb = [u8; 3];
-
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct WindowDef {
     pub size: [u32; 2],
-    pub msaa: u32,
+    pub vsync: bool,
+    pub settle_frames: u32,
+    pub captures: String,
 }
 
 #[derive(Deserialize, Clone)]
@@ -23,6 +29,9 @@ pub struct CameraDef {
     pub eye: f64,
     pub top_span: f64,
     pub top_height: f64,
+    pub body_radius: f64,
+    pub follow: f64,
+    pub clearance: f64,
 }
 
 #[derive(Deserialize, Clone)]
@@ -35,37 +44,9 @@ pub struct ControlsDef {
     pub look: f64,
     pub max_pitch: f64,
     pub double_click: f64,
-}
-
-#[derive(Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
-pub struct LightDef {
-    pub sky: Rgb,
-    pub fog_start: f64,
-    pub fog_end: f64,
-    pub sun: [f64; 3],
-    pub ambient: f64,
-    pub diffuse: f64,
-    pub shadow_map: u32,
-    pub shadow_offset: f64,
-    pub cascades: usize,
-    pub first_cascade: f64,
-    pub ambient_response: f64,
-    pub settle_frames: u32,
-}
-
-#[derive(Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
-pub struct Material {
-    pub roughness: f32,
-    pub metallic: f32,
-    pub reflectance: f32,
-}
-
-#[derive(Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
-pub struct MaterialsDef {
-    pub material: BTreeMap<String, Material>,
+    pub turn_speed: f64,
+    /// action -> the engine's key name
+    pub keys: BTreeMap<String, String>,
 }
 
 /// every setting of the 3D view
@@ -75,18 +56,27 @@ pub struct Defs {
     pub camera: CameraDef,
     pub controls: ControlsDef,
     pub light: LightDef,
+    pub weather: WeatherDef,
     pub materials: MaterialsDef,
+    pub stream: StreamDef,
+    pub ui: UiDef,
+    pub audio: AudioDef,
 }
 
 impl Defs {
     pub fn load() -> Result<Defs> {
-        let l = |n: &str| map::defs::raw(&format!("render/{n}"));
+        let materials: MaterialsDef = map::defs::load("render/materials")?;
+        materials.check()?;
         Ok(Defs {
-            window: map::defs::typed(l("window")?, "render/window")?,
-            camera: map::defs::typed(l("camera")?, "render/camera")?,
-            controls: map::defs::typed(l("controls")?, "render/controls")?,
-            light: map::defs::typed(l("light")?, "render/light")?,
-            materials: map::defs::typed(l("materials")?, "render/materials")?,
+            window: map::defs::load("render/window")?,
+            camera: map::defs::load("render/camera")?,
+            controls: map::defs::load("render/controls")?,
+            light: LightDef::load()?,
+            weather: WeatherDef::load()?,
+            materials,
+            stream: map::defs::load("render/stream")?,
+            ui: map::defs::load("render/ui")?,
+            audio: map::defs::load("render/audio")?,
         })
     }
 }
