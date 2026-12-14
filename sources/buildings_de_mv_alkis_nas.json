@@ -1,0 +1,168 @@
+{
+ "id": "buildings_de_mv_alkis_nas",
+ "name": "Mecklenburg-Vorpommern ALKIS AX_Gebaeude (NAS WFS): roof form, height, storeys, built form",
+ "license": "Datenlizenz Deutschland Namensnennung 2.0 (LAiV M-V), attribution GeoBasis-DE/M-V; fees 'Es gelten keine Bedingungen'",
+ "notes": [
+  "WFS https://www.geodaten-mv.de/dienste/alkis_wfs_sf (LAiV M-V, ALKIS NAS WFS; capabilities read 2026-12-13: fees 'Es gelten keine Bedingungen', attribution GeoBasis-DE/M-V; CRS 25833 and 5650). Over Rostock (1 km square at E 311000 N 5998000) 41 of 300 buildings carry dachform and storeys, 27 objekthoehe, 22 bauweise, 7 baujahr.",
+  "Box: the state's extent, as sources/buildings_de_mv_alkis.json.",
+  "AX_Gebaeude of the full ALKIS model (NAS, GeoInfoDok 7.1; not the 'vereinfacht' schema of the state's other building manifest, which has no roof form or height). GML 3.2, the feature's properties read as element paths by the gml_wfs adapter. A GetFeature over a 1 km square read 2026-12-13: the capabilities say ImplementsResultPaging FALSE, but COUNT/STARTINDEX pages correctly (STARTINDEX=298 gave the 299th record of the unpaged answer), so pages of 1000 are read.",
+  "Fields: dachform (roof form), objekthoehe.AX_RelativeHoehe.hoehe (object height above the ground in metres, uom urn:adv:uom:m), anzahlDerOberirdischenGeschosse / anzahlDerUnterirdischenGeschosse (storeys above / below ground), bauweise (built form), lageZurErdoberflaeche (1200 'Unter der Erdoberflaeche': underground, not read), gml_id (the ALKIS object id). The building's use (gebaeudefunktion) and address come from the state's vereinfacht manifest, which outlines the same footprints; observe fuses the two per attribute.",
+  "dachform: AdV code list AX_Dachform (GDI-DE registry https://registry.gdi-de.org/codelist/de.adv-online.gid/AX_Dachform, read 2026-12-13): 1000 Flachdach -> flat, 2100 Pultdach -> skillion, 2200 Versetztes Pultdach (no OSM shape: nothing), 3100 Satteldach -> gabled, 3200 Walmdach -> hipped, 3300 Kruppelwalmdach -> half-hipped, 3400 Mansardendach -> mansard, 3500 Zeltdach -> pyramidal, 3600 Kegeldach -> cone, 3700 Kuppeldach -> dome, 3800 Sheddach -> sawtooth, 3900 Bogendach -> round; 4000 Turmdach, 5000 Mischform and 9999 Sonstiges state no single shape (nothing). The same table as the LoD2 manifests (sources/lod2_de_*.json).",
+  "bauweise: AdV code list AX_Bauweise_Gebaeude (https://registry.gdi-de.org/codelist/de.adv-online.gid/AX_Bauweise_Gebaeude, read 2026-12-13) -> built_form: 1100 Freistehendes Einzelgebaeude -> detached, 1200 Freistehender Gebaeudeblock -> detached_block, 1300 Einzelgarage / 1400 Doppelgarage / 1500 Sammelgarage -> garage, 2100 Doppelhaushaelfte -> semi_detached, 2200 Reihenhaus / 2300 Haus in Reihe -> terraced, 2400 Gruppenhaus -> group, 2500 Gebaeudeblock in geschlossener Bauweise -> closed_block, 4000 Offene Halle -> open_hall, 9999 Sonstiges -> nothing."
+ ],
+ "role": "facts",
+ "adapter": "gml_wfs",
+ "priority": 56,
+ "coverage": [
+  [
+   53.1,
+   10.59,
+   54.69,
+   14.42
+  ]
+ ],
+ "countries": [
+  "DEU"
+ ],
+ "sample": [
+  54.088,
+  12.133
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "crs": 25833,
+  "axis": "xy",
+  "page": 1000,
+  "max_pages": 20,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  },
+  "url": "https://www.geodaten-mv.de/dienste/alkis_wfs_sf?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&SRSNAME=urn:ogc:def:crs:EPSG::25833&BBOX={minx},{miny},{maxx},{maxy},urn:ogc:def:crs:EPSG::25833&COUNT={count}&STARTINDEX={start}&TYPENAMES=adv:AX_Gebaeude"
+ },
+ "rules": [
+  {
+   "match": {
+    "lageZurErdoberflaeche": "!1200"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "roof_shape": "dachform",
+    "height": "objekthoehe.AX_RelativeHoehe.hoehe",
+    "levels": "anzahlDerOberirdischenGeschosse",
+    "levels_underground": "anzahlDerUnterirdischenGeschosse",
+    "built_form": "bauweise",
+    "register_id": "gml_id"
+   },
+   "codes": {
+    "roof_shape": [
+     [
+      "1000",
+      "flat"
+     ],
+     [
+      "2100",
+      "skillion"
+     ],
+     [
+      "2200",
+      null
+     ],
+     [
+      "3100",
+      "gabled"
+     ],
+     [
+      "3200",
+      "hipped"
+     ],
+     [
+      "3300",
+      "half-hipped"
+     ],
+     [
+      "3400",
+      "mansard"
+     ],
+     [
+      "3500",
+      "pyramidal"
+     ],
+     [
+      "3600",
+      "cone"
+     ],
+     [
+      "3700",
+      "dome"
+     ],
+     [
+      "3800",
+      "sawtooth"
+     ],
+     [
+      "3900",
+      "round"
+     ],
+     [
+      "4000",
+      null
+     ],
+     [
+      "5000",
+      null
+     ],
+     [
+      "9999",
+      null
+     ]
+    ],
+    "built_form": [
+     [
+      "1100",
+      "detached"
+     ],
+     [
+      "1200",
+      "detached_block"
+     ],
+     [
+      "1300|1400|1500",
+      "garage"
+     ],
+     [
+      "2100",
+      "semi_detached"
+     ],
+     [
+      "2200|2300",
+      "terraced"
+     ],
+     [
+      "2400",
+      "group"
+     ],
+     [
+      "2500",
+      "closed_block"
+     ],
+     [
+      "4000",
+      "open_hall"
+     ],
+     [
+      "9999",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}
