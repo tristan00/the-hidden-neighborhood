@@ -13,8 +13,17 @@ bicycle = [1.8, 0.65]
 # a parallel kerb space is 6.1 m long (20 ft: MUTCD 2009 fig. 3B-21; the French norm NF P 91-100
 # gives 5.0-6.0 m) and a parking-lot bay's spacing is 2.5 m (EN/ITE stall widths 2.4-2.7 m)
 kerb_stall = 6.1
-# where a street states no kerb parking, local streets park on a side whose half carriageway holds a
-# travel lane and a parking lane: AASHTO 2018 (Green Book) 5.3.3: local residential streets 10-12 ft
+# a car drives over a kerb up to this high (m): mountable kerbs are at most 150 mm (AASHTO 2018,
+# 4.7.1, sloping curbs 6 in or less)
+car_step = 0.15
+# a passenger car stands about 1.5 m high (ICCT European Vehicle Market Statistics 2022: new-car
+# mean height 1.55 m); it does not slip under a shut gate
+car_height = 1.5
+# public ground of these walk classes (defs/game/grid.toml) a car crosses between a driveway and the
+# road: the sidewalk at a driveway apron (MUTCD/ADA driveway crossings keep the sidewalk paved)
+car_crosses = ["paved"]
+# where a street states no kerb parking (neither a source nor fill/street's measure at the place),
+# local streets park on as many sides as the carriageway holds parking lanes beside its travel lanes: AASHTO 2018 (Green Book) 5.3.3: local residential streets 10-12 ft
 # (3.0-3.6 m) lanes, parking lanes 7-8 ft (2.1-2.4 m) where parking is allowed; CEREMA (Guide des
 # aménagements urbains, voirie) gives 2.0 m parking strips and 3.0 m lanes - the narrower of each
 kerb_default_classes = ["residential", "living_street", "unclassified", "tertiary"]

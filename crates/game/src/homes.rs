@@ -165,7 +165,27 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let map = c.map;
     let census = households::census(map)?;
     let lots = lot_of(map);
-    let units: Vec<u32> = map.buildings.iter().enumerate().map(|(bi, b)| dwellings(map, &d, bi, b, lots[bi], census.as_ref().map(|x| x.apartment_m2))).collect();
+    // where the map's interior divides a dwelling building into units, those are its homes
+    let mut inner: BTreeMap<usize, std::collections::BTreeSet<usize>> = BTreeMap::new();
+    for int in &map.interiors {
+        for r in int.levels.iter().flat_map(|l| l.rooms.iter()) {
+            if let Some(u) = r.unit {
+                inner.entry(int.building).or_default().insert(u);
+            }
+        }
+    }
+    let units: Vec<u32> = map
+        .buildings
+        .iter()
+        .enumerate()
+        .map(|(bi, b)| {
+            let n = dwellings(map, &d, bi, b, lots[bi], census.as_ref().map(|x| x.apartment_m2));
+            match inner.get(&bi) {
+                Some(us) if n > 0 => us.len() as u32,
+                _ => n,
+            }
+        })
+        .collect();
     let g = c.grid()?;
     let private = access::private_lots(map)?;
     let person = body::all()?.remove("person").expect("the person body");
@@ -176,6 +196,21 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let (mut no_lot, mut no_path, mut filled_doors, mut back_doors) = (0, 0, 0, 0);
     let w0 = Walker::new(g, &person, map, &private);
     let parts = path::parts(&w0);
+    // standing room within kerb_out of a carriageway
+    let mut kerbside = vec![false; g.f.len()];
+    let r = (d.kerb_out / g.f.cell).ceil() as i64;
+    for k in (0..g.f.len()).filter(|k| g.road[*k]) {
+        let (i, j) = g.f.ij(k);
+        for dj in -r..=r {
+            for di in -r..=r {
+                if let Some(m) = g.f.k(i + di, j + dj) {
+                    if !g.road[m] && w0.stand(m) {
+                        kerbside[m] = true;
+                    }
+                }
+            }
+        }
+    }
     for (bi, b) in map.buildings.iter().enumerate() {
         if units[bi] == 0 {
             continue;
@@ -224,15 +259,16 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             }
         };
         let outside = [door[0] + dir[0] * reach, door[1] + dir[1] * reach];
-        let kp = kerb(map, &d, outside).map(|k| k.0).unwrap_or(outside);
+        // the kerb point: the nearest standing room beside a carriageway by walking (not by
+        // straight distance), and the walk to it
         let mut walker = Walker::new(g, &person, map, &private);
         walker.own = lots[bi].map(|l| l as u32 + 1).unwrap_or(0);
-        let path = path::walk(&walker, &pd, outside, kp).unwrap_or_default();
+        let cells = path::nearest(&walker, outside, pd.snap).and_then(|k| path::to_nearest(&walker, &pd, k, |m| kerbside[m]));
+        let path = cells.map(|cs| path::pull(&walker, &cs)).unwrap_or_default();
         if path.is_empty() {
             no_path += 1;
         }
-        // the kerb point is where the walk ends: standing room beside the carriageway
-        let kp = path.last().copied().unwrap_or(kp);
+        let kp = path.last().copied().unwrap_or_else(|| kerb(map, &d, outside).map(|k| k.0).unwrap_or(outside));
         // the garden: the share behind the building, away from the kerb
         let away = [bc[0] - kp[0], bc[1] - kp[1]];
         let garden = if share.is_empty() { vec![] } else { clip(&share, bc, away) };

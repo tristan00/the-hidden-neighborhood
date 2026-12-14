@@ -20,3 +20,6 @@ portals = ["inlet", "outfall", "manhole"]
 top_forms = ["wall", "panel", "picket", "rail", "railing", "solid"]
 # a ground node beside a wall or trunk stands this far (m) out from it: one grid cell
 foot = 0.5
+# props climbed to their top like a pole: utility and lamp poles, flagpoles, masts (observe's prop
+# kinds); overhead wires whose end lies within jump_gap of a pole's top are strung between them
+pole_props = ["pole", "utility_pole", "street_lamp", "flagpole", "mast"]

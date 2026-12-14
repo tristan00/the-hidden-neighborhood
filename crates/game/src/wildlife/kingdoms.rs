@@ -188,6 +188,7 @@ pub fn run(c: &mut Ctx, w: &WildlifeDef) -> Result<()> {
             *kingdoms[k].makeup.entry(a.species.clone()).or_default() += 1;
         }
     }
+    let mut taken: Vec<String> = vec![];
     for (ki, kg) in kingdoms.iter_mut().enumerate() {
         let cells: Vec<usize> = (0..g.f.len()).filter(|k| ward[*k] == ki as u32).collect();
         kg.rings = gx::rings_of(&Mask::from_cells(&Mask::empty(g.f.nx, g.f.ny, g.f.x0, g.f.y0, g.f.cell), &cells).polys(d.simplify_m));
@@ -197,8 +198,11 @@ pub fn run(c: &mut Ctx, w: &WildlifeDef) -> Result<()> {
                 *bound.entry(s).or_default() += 1;
             }
         }
-        let named = bound.iter().filter(|(s, _)| !map.streets[**s].name.is_empty()).max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)));
-        kg.name = named.map(|(s, _)| map.streets[*s].name.clone()).unwrap_or_else(|| format!("ward {}", ki + 1));
+        // named by its longest bounding street whose name no kingdom before took, else numbered
+        let mut named: Vec<(&usize, &usize)> = bound.iter().filter(|(s, _)| !map.streets[**s].name.is_empty()).collect();
+        named.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        kg.name = named.iter().map(|(s, _)| map.streets[**s].name.clone()).find(|n| !taken.contains(n)).unwrap_or_else(|| format!("ward {}", ki + 1));
+        taken.push(kg.name.clone());
         let mine: Vec<usize> = c.layer.dens.iter().enumerate().filter(|(_, dn)| g.f.at(dn.p).is_some_and(|k| ward[k] == ki as u32)).map(|(i, _)| i).collect();
         let rarest = kg.makeup.iter().min_by(|a, b| a.1.cmp(b.1).then(a.0.cmp(b.0))).map(|x| x.0.clone());
         kg.seat = mine.iter().copied().find(|i| c.layer.dens[*i].kind == "sett").or_else(|| mine.iter().copied().find(|i| c.layer.dens[*i].nursery && Some(&c.layer.dens[*i].species) == rarest.as_ref()));

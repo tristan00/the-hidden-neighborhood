@@ -121,13 +121,21 @@ refill_days = 1.0
 flags = ["shelter"]
 radius = 0.3
 height = 0.0
+# play sets in yards (observed trampolines, mapped playground equipment): a 12 ft trampoline, the
+# commonest backyard size, is 3.66 m across and its mat stands about 0.9 m up (ASTM F381 covers
+# backyard trampolines; retailer size tables)
+[kind.play_set]
+props = ["trampoline", "swing", "slide", "play_structure", "climbing_frame"]
+flags = ["climb", "shelter"]
+radius = 1.83
+height = 0.9
 [kind.bench]
 props = ["bench", "picnic_table"]
 flags = ["climb"]
 radius = 0.6
 height = 0.8
 [kind.camera]
-props = ["surveillance", "camera"]
+props = ["surveillance", "camera", "cctv"]
 flags = ["camera"]
 radius = 0.1
 height = 3.0

@@ -4,6 +4,7 @@
 
 use crate::def;
 use crate::grid::pass::{walk_clear, Cross, Walker};
+use crate::grid::raster::cells_on;
 use anyhow::Result;
 use map::schema::Pt;
 use serde::Deserialize;
@@ -104,6 +105,15 @@ pub fn astar(w: &Walker, d: &PathDef, a: usize, b: usize) -> Option<Vec<usize>> 
         let (dx, dy) = (((i - bi).abs()) as f64, ((j - bj).abs()) as f64);
         (dx.max(dy) + (std::f64::consts::SQRT_2 - 1.0) * dx.min(dy)) * f.cell
     };
+    search(w, d, a, |k| k == b, h)
+}
+
+/// the cheapest path of cells from a to the nearest cell (by walking cost) that meets `goal`
+pub fn to_nearest(w: &Walker, d: &PathDef, a: usize, goal: impl Fn(usize) -> bool) -> Option<Vec<usize>> {
+    search(w, d, a, goal, |_| 0.0)
+}
+
+fn search(w: &Walker, d: &PathDef, a: usize, goal: impl Fn(usize) -> bool, h: impl Fn(usize) -> f64) -> Option<Vec<usize>> {
     let mut g: std::collections::HashMap<usize, (f64, usize)> = std::collections::HashMap::new();
     let mut open = BinaryHeap::new();
     g.insert(a, (0.0, a));
@@ -111,9 +121,9 @@ pub fn astar(w: &Walker, d: &PathDef, a: usize, b: usize) -> Option<Vec<usize>> 
     let mut opened = 0;
     let mut nb = vec![];
     while let Some(Open(_, k)) = open.pop() {
-        if k == b {
-            let mut path = vec![b];
-            let mut c = b;
+        if goal(k) {
+            let mut path = vec![k];
+            let mut c = k;
             while c != a {
                 c = g[&c].1;
                 path.push(c);
@@ -145,17 +155,27 @@ pub fn astar(w: &Walker, d: &PathDef, a: usize, b: usize) -> Option<Vec<usize>> 
 }
 
 /// a path of cells as points, pulled straight: from the last kept point the line is stretched
-/// along the path while it stays walkable, and the last point it reached is kept
+/// along the path while it stays walkable and crosses no ground dearer to walk than the stretch
+/// of path it replaces (a path along paving is not pulled across a lawn)
 pub fn pull(w: &Walker, cells: &[usize]) -> Vec<Pt> {
     let pts: Vec<Pt> = cells.iter().map(|k| w.g.f.centre(*k)).collect();
     if pts.len() < 3 {
         return pts;
     }
+    let cost = |k: usize| w.g.cost[w.g.class[k] as usize];
+    let fits = |i: usize, j: usize| {
+        let most = cells[i..=j].iter().map(|k| cost(*k)).fold(0.0, f64::max);
+        let mut ok = walk_clear(w, pts[i], pts[j]);
+        if ok {
+            cells_on(&w.g.f, &[pts[i], pts[j]], |k, _| ok &= cost(k) <= most);
+        }
+        ok
+    };
     let mut out = vec![pts[0]];
     let mut i = 0;
     let mut j = 1;
     while j < pts.len() {
-        if j + 1 < pts.len() && walk_clear(w, pts[i], pts[j + 1]) {
+        if j + 1 < pts.len() && fits(i, j + 1) {
             j += 1;
             continue;
         }

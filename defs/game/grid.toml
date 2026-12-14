@@ -31,6 +31,11 @@ drive_buildings = ["garage", "garages", "carport"]
 # kinematic gauge, half width 1.645 m) - the gauge's half (0.72 m) leaves 0.9 m
 rail_clear = 0.9
 
+# a way drawn through a building passes under it at least this half width (m): a building passage
+# for people is at least 0.9 m clear (ICC A117.1 403.5.1 accessible route; French arrêté du 20 avril
+# 2017, cheminement 1.20 m); half of 1.2 m
+passage_half = 0.6
+
 # a body in a tree stands at this share of its height: the old sim's canopy fraction (remote
 # sim/motion/world.rs CANOPY_FRACTION), where boughs are thick enough to stand on - a game rule
 canopy = 0.6

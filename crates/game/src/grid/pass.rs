@@ -1,7 +1,7 @@
 //! What a body can do on the walk grid: stand in a cell, step to a neighbour (risers, drops,
 //! water, barriers and their openings, other people's lots), see from one point to another.
 
-use super::{raster::cells_on, Grid, GATE};
+use super::{raster::cells_on, Grid, GATE, VEHICLE_GATE};
 use crate::body::Body;
 use map::schema::{Map, Pt};
 
@@ -41,6 +41,12 @@ impl<'a> Walker<'a> {
     /// may the body stand in cell k
     pub fn stand(&self, k: usize) -> bool {
         let g = self.g;
+        // a vehicle stands on drivable ground (a garage's inside included), or crosses public
+        // ground of the classes its body names (a sidewalk between a driveway and the road)
+        if self.b.drives {
+            let crossing = g.lot[k] == 0 && g.top[k] as f64 <= self.b.step && self.b.crosses.iter().any(|c| c == g.class_name(k));
+            return (g.drive[k] || crossing) && g.water[k] as f64 <= self.b.wade;
+        }
         if g.top[k] as f64 > self.b.step {
             return false;
         }
@@ -93,7 +99,7 @@ impl<'a> Walker<'a> {
         let g = self.g;
         let bar = &self.map.barriers[g.bar[k] as usize - 1];
         if g.gate[k] != 0 {
-            if self.b.human || g.gate[k] == GATE && self.b.height <= g.def.gate_gap {
+            if self.b.human && !self.b.drives || g.gate[k] == VEHICLE_GATE && self.b.drives || g.gate[k] == GATE && self.b.height <= g.def.gate_gap {
                 return Some(Cross::Gate);
             }
         }

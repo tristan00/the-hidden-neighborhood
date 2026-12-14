@@ -55,6 +55,8 @@ pub struct ScheduleDef {
     pub warm_below_h: f64,
     pub role: BTreeMap<String, RoleDef>,
     pub cat_range_m: f64,
+    pub sleep_rooms: Vec<String>,
+    pub day_rooms: Vec<String>,
     pub cat_own_share: f64,
     pub tendencies: Vec<String>,
     pub shift: BTreeMap<String, BTreeMap<String, f64>>,
@@ -116,6 +118,15 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let daylight = cal.sunset - cal.sunrise;
     let mut rng = Rng::new(c.layer.seed, "schedule");
     let nstores = c.layer.stores.len();
+    // the rooms of each home where the map has the building's interior: (building, unit) -> room
+    // kind -> route node
+    let mut rooms: BTreeMap<(usize, Option<usize>), BTreeMap<String, usize>> = BTreeMap::new();
+    for (ni, n) in c.layer.route.nodes.iter().enumerate().filter(|(_, n)| n.kind == "room") {
+        let Some((ii, li, ri)) = room_of(&n.from) else { continue };
+        let Some(int) = c.map.interiors.get(ii) else { continue };
+        let Some(rm) = int.levels.get(li).and_then(|l| l.rooms.get(ri)) else { continue };
+        rooms.entry((int.building, rm.unit)).or_default().entry(rm.kind.clone()).or_insert(ni);
+    }
     for h in c.layer.homes.iter_mut() {
         let mut bins_done = false;
         for r in h.residents.iter_mut() {
@@ -145,6 +156,16 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 insert(&mut week[0], d.bins_in, "bins_in", "kerb", d.jitter);
                 insert(&mut week[0], d.bins_out, "bins_out", "kerb", d.jitter);
                 bins_done = true;
+            }
+            // at home in the home's own rooms: sleeping in a bedroom, else in the living room
+            let own = rooms.get(&(h.building, Some(h.unit as usize))).or_else(|| rooms.get(&(h.building, None)));
+            if let Some(own) = own {
+                for a in week.iter_mut().flatten().filter(|a| a.place == "home") {
+                    let want: &[String] = if a.what == "sleep" { &d.sleep_rooms } else { &d.day_rooms };
+                    if let Some(n) = want.iter().find_map(|k| own.get(k)) {
+                        a.place = format!("node:{n}");
+                    }
+                }
             }
             r.week = week;
         }
@@ -191,6 +212,14 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let r = &d.reflex;
     c.layer.reflexes = [("investigate_m", r.investigate_m), ("chase_territorial", r.chase_territorial), ("dogs_chase", if r.dogs_chase { 1.0 } else { 0.0 }), ("cat_chase_length", r.cat_chase_length)].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
     Ok(())
+}
+
+/// (interior, level, room) of a room node's `from` ("interior:i/l/room:r")
+fn room_of(from: &str) -> Option<(usize, usize, usize)> {
+    let rest = from.strip_prefix("interior:")?;
+    let (il, r) = rest.split_once("/room:")?;
+    let (i, l) = il.split_once('/')?;
+    Some((i.parse().ok()?, l.parse().ok()?, r.parse().ok()?))
 }
 
 /// the clothing of the day from its length: light on long days, warm on short ones

@@ -29,7 +29,39 @@ use std::path::Path;
 struct Def {
     /// failures named per check
     examples: usize,
+    /// walk classes (defs/game/grid.toml) that are lawn and planting, measured on routes
+    lawn_classes: Vec<String>,
     draw: Draw,
+}
+
+/// what a route crosses: metres on lawn, through buildings and off drivable ground, and barriers
+/// crossed where no gate is
+#[derive(Default)]
+struct Crossed {
+    lawn: f64,
+    building: f64,
+    off_drive: f64,
+    barriers: usize,
+}
+
+fn measure(g: &Grid, lawn: &[String], line: &[map::schema::Pt], m: &mut Crossed) {
+    let mut last: Option<(usize, f64)> = None;
+    game::grid::raster::cells_on(&g.f, line, |k, s| {
+        let ds = last.map(|(_, s0)| s - s0).unwrap_or(0.0);
+        if lawn.iter().any(|c| c == g.class_name(k)) {
+            m.lawn += ds;
+        }
+        if g.bld[k] != 0 && g.top[k] > 0.0 && !g.passage[k] {
+            m.building += ds;
+        }
+        if !g.drive[k] {
+            m.off_drive += ds;
+        }
+        if g.bar[k] != 0 && g.gate[k] == 0 && last.is_none_or(|(k0, _)| g.bar[k0] != g.bar[k]) {
+            m.barriers += 1;
+        }
+        last = Some((k, s));
+    });
 }
 
 #[derive(Deserialize)]
@@ -45,6 +77,7 @@ struct Draw {
     spawn: [u8; 3],
     dot_px: f64,
     line_px: f64,
+    kingdom_px: f64,
 }
 
 /// the map's plan with the game layer over it: front paths, doors, back doors, kerb points, cars,
@@ -65,23 +98,23 @@ fn draw(map: &Map, layer: &GameLayer, d: &Draw, out: &Path) -> Result<()> {
             }
         }
     };
-    let line = |img: &mut image::RgbImage, l: &[map::schema::Pt], c: [u8; 3]| {
+    let line = |img: &mut image::RgbImage, l: &[map::schema::Pt], c: [u8; 3], wpx: f64| {
         for s in l.windows(2) {
             let (a, b) = (px(s[0]), px(s[1]));
             let n = (a.0 - b.0).hypot(a.1 - b.1).ceil().max(1.0) as usize;
             for i in 0..=n {
                 let t = i as f64 / n as f64;
-                dot(img, (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t), d.line_px * 0.5, c);
+                dot(img, (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t), wpx * 0.5, c);
             }
         }
     };
     for kg in &layer.kingdoms {
         for r in &kg.rings {
-            line(&mut img, r, d.kingdom);
+            line(&mut img, r, d.kingdom, d.kingdom_px);
         }
     }
     for h in layer.homes.iter().filter(|h| h.unit == 0) {
-        line(&mut img, &h.path, d.path);
+        line(&mut img, &h.path, d.path, d.line_px);
     }
     let dot2 = |img: &mut image::RgbImage, q: map::schema::Pt, c: [u8; 3]| dot(img, px(q), d.dot_px, c);
     for h in layer.homes.iter().filter(|h| h.unit == 0) {
@@ -151,7 +184,11 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
     for p in parts.iter().filter(|p| **p != u32::MAX) {
         *part_size.entry(*p).or_default() += 1;
     }
+    // the parts that hold some street (any carriageway cell): a door on none is in an enclosed court
+    let on_street: std::collections::BTreeSet<u32> = parts.iter().enumerate().filter(|(k, p)| **p != u32::MAX && g.road[*k]).map(|x| *x.1).collect();
     let mut door_why: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut person_reach = Reach::new(&w, &layer.route, pd.snap);
+    let mut through_building = 0;
 
     // homes: the door's part is the kerb's; a yard cell is in it too
     let (mut doors, mut yards) = (Count::new(), Count::new());
@@ -162,11 +199,19 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
         }
         let door = part_at(h.door);
         let kerb = part_at(h.kerb);
+        // separate ground may still be joined through a building (its doors, rooms and stairs)
+        let mut set = |q| game::path::nearest(&w, q, pd.snap).and_then(|k| person_reach.of_cell(k));
+        let joined = door.is_some() && kerb.is_some() && set(h.door) == set(h.kerb);
         let why = match (door, kerb) {
             _ if g.f.at(h.door).is_none() => "door beyond the map's edge",
             (None, _) => "no standing room at the door",
             (_, None) => "no standing room at the kerb",
-            (Some(a), Some(b)) if a != b => "door and kerb on separate ground",
+            (Some(a), Some(b)) if a != b && !joined && !on_street.contains(&a) => "door in an enclosed court (no mapped way to a street)",
+            (Some(a), Some(b)) if a != b && !joined => "door and kerb on separate ground",
+            (Some(a), Some(b)) if a != b => {
+                through_building += 1;
+                ""
+            }
             _ => "",
         };
         if !why.is_empty() {
@@ -294,9 +339,25 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
     for (s, c) in &dens {
         den_json.insert(s.clone(), c.json(n));
     }
+    // the routes: front paths (door to kerb) and cars' drives out (GAM112)
+    let (mut walk, mut drive) = (Crossed::default(), Crossed::default());
+    for h in layer.homes.iter().filter(|h| h.unit == 0) {
+        measure(&g, &d.lawn_classes, &h.path, &mut walk);
+    }
+    for c in &layer.cars {
+        measure(&g, &d.lawn_classes, &c.out, &mut drive);
+    }
+    // to the decimetre
+    let dm = |x: f64| (x * 10.0).round() / 10.0;
     Ok(json!({
+        "front_paths_m_on_lawn": dm(walk.lawn),
+        "front_paths_m_through_buildings": dm(walk.building),
+        "front_paths_barriers_crossed_not_at_a_gate": walk.barriers,
+        "car_drives_out_m_off_drivable": dm(drive.off_drive),
+        "car_drives_out_barriers_crossed_not_at_a_gate": drive.barriers,
         "front_doors": doors.json(n),
         "front_doors_failed_by": door_why,
+        "front_doors_reached_through_a_building": through_building,
         "yards": yards.json(n),
         "yard_cells_reached": yard_cells[0],
         "yard_cells": yard_cells[1],

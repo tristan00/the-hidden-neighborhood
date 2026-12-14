@@ -54,9 +54,18 @@ pub struct Body {
     pub roof_pitch: f64,
     /// people keep out of other people's lots (`access`)
     pub human: bool,
+    /// a vehicle: it keeps to drivable ground and passes vehicle gates, crossing public ground
+    /// only of these walk classes
+    pub drives: bool,
+    pub crosses: Vec<String>,
 }
 
 impl Body {
+    /// a car of a width and height that mounts a kerb up to `step` and crosses public ground of
+    /// the walk classes `crosses` (kept in `climbs`)
+    pub fn car(width: f64, height: f64, step: f64, crosses: &[String]) -> Body {
+        Body { name: "car".into(), width, height, step, drop: step, drives: true, crosses: crosses.to_vec(), ..Default::default() }
+    }
     pub fn climbs(&self, what: &str) -> bool {
         self.climbs.iter().any(|c| c == what)
     }
@@ -77,6 +86,8 @@ impl Body {
             jump: 0.0,
             roof_pitch: 0.0,
             human: true,
+            drives: false,
+            crosses: vec![],
         }
     }
 }
@@ -115,6 +126,8 @@ impl SpeciesBody {
             jump: self.jump_m,
             roof_pitch: self.roof_pitch_deg,
             human: false,
+            drives: false,
+            crosses: vec![],
         }
     }
 }

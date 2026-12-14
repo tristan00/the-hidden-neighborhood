@@ -16,6 +16,8 @@ pub fn usable(l: &Link, r: &Route, b: &Body) -> bool {
         "climb_wall" => b.climbs("wall") && to_slope(l.b),
         "climb_pipe" => b.climbs("pipe") && to_slope(l.b),
         "climb_tree" => b.climbs("tree"),
+        "climb_pole" => b.climbs("pole"),
+        "wire" => b.climbs("wire"),
         "climb_fence" | "along_top" => b.climbs("fence") && fits,
         "branch" | "jump" => l.length <= b.jump && to_slope(l.a) && to_slope(l.b),
         "pipe" | "portal" => !b.human && fits,
