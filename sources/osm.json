@@ -1,7 +1,7 @@
 {
  "id": "osm",
  "name": "OpenStreetMap",
- "license": "ODbL, \u00a9 OpenStreetMap contributors",
+ "license": "ODbL, © OpenStreetMap contributors",
  "role": "facts",
  "adapter": "osm",
  "priority": 50,
@@ -94,7 +94,9 @@
     "crossing": "crossing",
     "markings": "crossing:markings|crossing_ref",
     "island": "crossing:island",
-    "kerb": "kerb"
+    "kerb": "kerb",
+    "tactile_paving": "tactile_paving",
+    "tactile_colour": "tactile_paving:colour"
    },
    "group": "walk"
   },
@@ -126,7 +128,9 @@
     "signals": "crossing:signals",
     "island": "crossing:island",
     "kerb": "kerb",
-    "kerb_height": "kerb:height"
+    "kerb_height": "kerb:height",
+    "tactile_paving": "tactile_paving",
+    "tactile_colour": "tactile_paving:colour"
    },
    "group": "hwnode"
   },
@@ -225,7 +229,9 @@
     "bridge": "bridge",
     "tunnel": "tunnel",
     "layer": "layer",
-    "service": "service"
+    "service": "service",
+    "electrified": "electrified",
+    "voltage": "voltage"
    }
   },
   {
@@ -361,7 +367,11 @@
     "wall": "wall",
     "height": "height",
     "kerb": "kerb",
-    "kerb_height": "kerb:height"
+    "kerb_height": "kerb:height",
+    "colour": "colour|color",
+    "species": "species",
+    "genus": "genus",
+    "leaf_type": "leaf_type"
    }
   },
   {
@@ -386,7 +396,9 @@
    "attrs": {
     "type": "barrier",
     "kerb": "kerb",
-    "kerb_height": "kerb:height"
+    "kerb_height": "kerb:height",
+    "tactile_paving": "tactile_paving",
+    "tactile_colour": "tactile_paving:colour"
    },
    "group": "barrier_node"
   },
@@ -791,6 +803,116 @@
    "geom": "line",
    "set": {
     "type": "hedge"
+   },
+   "attrs": {
+    "colour": "colour|color",
+    "species": "species",
+    "genus": "genus",
+    "leaf_type": "leaf_type",
+    "height": "height"
+   }
+  },
+  {
+   "match": {
+    "highway": "mini_roundabout"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "diameter": "diameter",
+    "direction": "direction"
+   },
+   "set": {
+    "type": "mini_roundabout"
+   }
+  },
+  {
+   "match": {
+    "traffic_calming": "*!no"
+   },
+   "kind": "traffic_calming",
+   "geom": "point",
+   "attrs": {
+    "type": "traffic_calming",
+    "width": "width",
+    "length": "length",
+    "height": "height"
+   }
+  },
+  {
+   "match": {
+    "traffic_calming": "*!no"
+   },
+   "kind": "traffic_calming",
+   "geom": "line",
+   "attrs": {
+    "type": "traffic_calming",
+    "width": "width",
+    "length": "length",
+    "height": "height"
+   }
+  },
+  {
+   "match": {
+    "power": "catenary_mast"
+   },
+   "kind": "catenary_mast",
+   "geom": "point",
+   "attrs": {
+    "height": "height",
+    "material": "material"
+   }
+  },
+  {
+   "match": {
+    "telecom": "line"
+   },
+   "kind": "telecom_line",
+   "geom": "line",
+   "attrs": {
+    "location": "location",
+    "height": "height"
+   },
+   "set": {
+    "type": "telecom"
+   }
+  },
+  {
+   "match": {
+    "communication": "line"
+   },
+   "kind": "telecom_line",
+   "geom": "line",
+   "attrs": {
+    "location": "location",
+    "height": "height"
+   },
+   "set": {
+    "type": "communication"
+   }
+  },
+  {
+   "match": {
+    "playground": "*!no"
+   },
+   "kind": "playground_equipment",
+   "geom": "point",
+   "attrs": {
+    "type": "playground",
+    "height": "height",
+    "material": "material"
+   }
+  },
+  {
+   "match": {
+    "playground": "*!no"
+   },
+   "kind": "playground_equipment",
+   "geom": "area",
+   "attrs": {
+    "type": "playground",
+    "height": "height",
+    "material": "material"
    }
   }
  ]
