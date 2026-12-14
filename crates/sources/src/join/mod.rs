@@ -164,7 +164,9 @@ pub fn join(m: &Manifest, parents: &[Claim], proj: &Proj, half: f64) -> Result<(
         return Ok((BTreeMap::new(), true, format!("no claim of {} carries {}", p.joins, p.key_attr)));
     }
     let wanted: BTreeSet<String> = by_norm.keys().cloned().collect();
-    let (rows, hit) = tables::rows(&m.id, &p.table, &raw.into_iter().collect::<Vec<_>>(), &wanted, &p.key, proj, half)?;
+    // a table asked over a box is asked over all the parents (tiled sources reach past the place)
+    let reach = parents.iter().filter_map(|c| extent(&c.geom)).fold(half, f64::max);
+    let (rows, hit) = tables::rows(&m.id, &p.table, &raw.into_iter().collect::<Vec<_>>(), &wanted, &p.key, &read(m, &p), proj, reach)?;
     let mut grouped: BTreeMap<String, Vec<Row>> = BTreeMap::new();
     for (k, r) in rows {
         if wanted.contains(&k) {
@@ -185,6 +187,32 @@ pub fn join(m: &Manifest, parents: &[Claim], proj: &Proj, half: f64) -> Result<(
     }
     let note = format!("{found} of {} keys of {} found in the table with attributes; {} claims enriched", by_norm.len(), p.joins, out.len());
     Ok((out, hit, note))
+}
+
+/// the table's columns the manifest reads (keys, picks, rule fields, matches, derive operands):
+/// services asked by key are asked for these only, never for owner or mailing columns
+fn read(m: &Manifest, p: &Params) -> Vec<String> {
+    let mut f: BTreeSet<String> = p.pick.iter().map(|(x, _)| x.clone()).collect();
+    for r in &m.rules {
+        let made: BTreeSet<&String> = r.attrs.keys().chain(r.derive.keys()).collect();
+        f.extend(r.attrs.values().flat_map(|v| v.split('|')).map(String::from));
+        f.extend(r.when.keys().cloned());
+        for (_, x, y) in r.derive.values() {
+            f.extend([x, y].into_iter().filter_map(|o| o.as_str()).flat_map(|v| v.split('|')).filter(|v| !made.contains(&v.to_string())).map(String::from));
+        }
+    }
+    f.into_iter().collect()
+}
+
+/// how far a geometry reaches from the place's centre along either axis (m)
+fn extent(g: &map::claims::Geom) -> Option<f64> {
+    use geo::BoundingRect;
+    let r = match g {
+        map::claims::Geom::Point(p) => geo::Rect::new(*p, *p),
+        map::claims::Geom::Line(l) => geo::LineString::new(l.clone()).bounding_rect()?,
+        map::claims::Geom::Area(a) => a.bounding_rect()?,
+    };
+    Some([r.min().x, r.min().y, r.max().x, r.max().y].into_iter().map(f64::abs).fold(0.0, f64::max))
 }
 
 /// Add joined attributes to claims: an attribute the claim states is kept (the map's own source

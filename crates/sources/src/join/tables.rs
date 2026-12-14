@@ -86,8 +86,9 @@ fn to_row(v: &Value) -> Row {
 }
 
 /// The table's rows for the wanted keys: (key in normal form, row), and whether all came from the
-/// cache. `raw` are the keys as the claims write them (sent to services asked by key).
-pub fn rows(id: &str, t: &Table, raw: &[String], wanted: &BTreeSet<String>, key: &Key, proj: &Proj, half: f64) -> Result<(Vec<(String, Row)>, bool)> {
+/// cache. `raw` are the keys as the claims write them (sent to services asked by key); `read` the
+/// columns asked of them besides the key.
+pub fn rows(id: &str, t: &Table, raw: &[String], wanted: &BTreeSet<String>, key: &Key, read: &[String], proj: &Proj, half: f64) -> Result<(Vec<(String, Row)>, bool)> {
     let cache = net::cache_root().join(id);
     let mut hit = true;
     let mut out = vec![];
@@ -99,6 +100,11 @@ pub fn rows(id: &str, t: &Table, raw: &[String], wanted: &BTreeSet<String>, key:
                 out.push((k, row));
             }
         }
+    };
+    let columns = |key_field: &str| {
+        let mut c: Vec<&str> = vec![key_field];
+        c.extend(read.iter().map(String::as_str).filter(|x| *x != key_field));
+        c.join(",")
     };
     match t {
         Table::Soda { url, key_field, batch, how, filter, page, max_pages } => {
@@ -112,10 +118,10 @@ pub fn rows(id: &str, t: &Table, raw: &[String], wanted: &BTreeSet<String>, key:
                     Some(f) => format!("({f}) AND ({any})"),
                     None => any,
                 };
-                let path = cache.join(format!("soda_{}.json", net::hash8(&format!("{url}{cond}"))));
+                let path = cache.join(format!("soda_{}.json", net::hash8(&format!("{url}{cond}{}", columns(key_field)))));
                 let (v, h) = net::cached_json(&path, || {
                     Ok(Value::Array(paged(*page, *max_pages, |off| {
-                        let u = format!("{url}.json?$where={}&$order=:id&$limit={page}&$offset={off}", urlenc(&cond));
+                        let u = format!("{url}.json?$select={}&$where={}&$order=:id&$limit={page}&$offset={off}", urlenc(&columns(key_field)), urlenc(&cond));
                         let v = net::get_json_named(&u)?;
                         v.as_array().cloned().with_context(|| format!("not a list of rows from {u}: {}", net::excerpt(v.to_string().as_bytes())))
                     })?))
@@ -128,10 +134,10 @@ pub fn rows(id: &str, t: &Table, raw: &[String], wanted: &BTreeSet<String>, key:
             for chunk in raw.chunks((*batch).max(1)) {
                 let list = chunk.iter().map(|k| if *quoted { quote(k) } else { k.clone() }).collect::<Vec<_>>().join(",");
                 let cond = format!("{key_field} IN ({list})");
-                let path = cache.join(format!("arcgis_{}.json", net::hash8(&format!("{url}{cond}"))));
+                let path = cache.join(format!("arcgis_{}.json", net::hash8(&format!("{url}{cond}{}", columns(key_field)))));
                 let (v, h) = net::cached_json(&path, || {
                     Ok(Value::Array(paged(*page, *max_pages, |off| {
-                        let u = format!("{url}/query?where={}&outFields=*&returnGeometry=false&f=json&resultOffset={off}&resultRecordCount={page}", urlenc(&cond));
+                        let u = format!("{url}/query?where={}&outFields={}&returnGeometry=false&f=json&resultOffset={off}&resultRecordCount={page}", urlenc(&cond), urlenc(&columns(key_field)));
                         let v = net::get_json_named(&u)?;
                         if v.get("error").is_some() {
                             bail!("{u}: {}", v["error"]);

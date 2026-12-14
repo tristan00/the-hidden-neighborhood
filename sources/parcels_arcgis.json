@@ -64,23 +64,97 @@
     "PROPTYPE",
     "PROP_TYPE"
    ],
-   "year_built": [
+   "building_start_date": [
     "YEARBUILT",
     "YEAR_BUILT",
     "YRBLT",
     "YR_BUILT",
     "YEARBLT"
    ],
-   "stories": [
+   "building_levels": [
     "STORIES",
     "NUM_STORIES",
     "STORY"
    ],
-   "units": [
+   "building_units": [
     "TOTUNITS",
     "UNITS",
     "NUM_UNITS",
     "DWELLING_UNITS"
+   ],
+   "parcel_id": [
+    "PARCELID",
+    "PARCEL_ID",
+    "PIN",
+    "APN",
+    "PARID",
+    "PARCELNO",
+    "PARCEL_NO",
+    "PARCEL_NUM",
+    "PRCL_ID"
+   ],
+   "parcel_type": [
+    "PARCELTYPE",
+    "PARCEL_TYPE",
+    "PARCEL_TYP",
+    "PARCEL_ROAD",
+    "PARCEL_INTENT",
+    "CLASSSUBTYPE",
+    "FEATURE_TYPE",
+    "POLY_TYPE"
+   ],
+   "building_wall_material": [
+    "EXTWALL",
+    "EXT_WALL",
+    "EXTWALL_DESC",
+    "EXT_WALL_DESC",
+    "EXTERIOR_WALL",
+    "EXTERIOR_WALLS",
+    "EXT_WALL1",
+    "EXTWALL1",
+    "WALL_TYPE",
+    "EXT_WALL_T",
+    "EXTERIORMATERIAL"
+   ],
+   "building_roof_material": [
+    "ROOF_COVER",
+    "ROOFCOVER",
+    "ROOF_COVER_DESC",
+    "ROOF_MATERIAL",
+    "ROOFMAT",
+    "ROOF_MAT",
+    "ROOFMATD"
+   ],
+   "building_roof_shape": [
+    "ROOF_STRUCTURE",
+    "ROOFSTRUCT",
+    "ROOF_STRUCT",
+    "ROOF_STYLE",
+    "ROOF_SHAPE",
+    "ROOF_FORM"
+   ],
+   "building_style": [
+    "STYLE",
+    "STYLE_DESC",
+    "BLDG_STYLE",
+    "BLDGSTYLE",
+    "RES_STYLE",
+    "RESSTRTYP",
+    "DWELL_STYLE"
+   ],
+   "building_rooms": [
+    "NUM_ROOMS",
+    "ROOMS",
+    "TOTAL_ROOMS",
+    "TOT_ROOMS",
+    "RMTOT",
+    "TOTALROOMS"
+   ],
+   "building_garage": [
+    "GARAGE_TYPE",
+    "GARAGETYPE",
+    "GAR_TYPE",
+    "GARAGE_DESC"
    ]
   },
   "field_share": 0.3,
@@ -122,6 +196,45 @@
     "RETAIL",
     "AGRIC"
    ]
+  },
+  "words": {
+   "building_start_date": "@count",
+   "building_levels": "@levels_us_assessor",
+   "building_units": "@count",
+   "building_rooms": "@count",
+   "building_wall_material": "@wall_material_us_assessor",
+   "building_roof_material": "@roof_material_us_assessor",
+   "building_roof_shape": "@roof_shape_us_assessor",
+   "building_style": "@style_us_assessor",
+   "building_garage": "@garage_us_assessor",
+   "building_living_area": "@count"
+  },
+  "derive": {
+   "building_living_area": [
+    "*",
+    "_living_area_sqft",
+    0.09290304
+   ]
+  },
+  "exclude": {
+   "parcel_type": [
+    "ROAD",
+    "RIGHT",
+    "STREET",
+    "RAILROAD",
+    "ROW"
+   ]
+  },
+  "pinned": {
+   "file": "sources/index/parcels_us.json",
+   "kind": "parcel"
   }
- }
+ },
+ "notes": [
+  "Parcel layers found by ArcGIS Online catalogue search near the place, and the US state and county parcel services an earlier harvest found (sources/index/parcels_us.json: the v13 models/parcels.json providers on ArcGIS servers, each with its own use field, year, storeys, units and style fields and its own residential rule, synthesis LOT6/LOT13). Providers with their own manifest (Franklin OH, Connecticut, Mississauga, London ON, Toronto, NSW, QLD) are not in the index.",
+  "Attribute names: parcel {parcel_id, use, parcel_type}; the main building's attributes as building_<attribute> in the building vocabulary (start_date, levels, units, rooms, wall_material, roof_material, roof_shape, style, garage, living_area in m2), for observe to move onto the parcel's main building. A field is chosen from the candidates by its name; the word tables are the shared US assessor lexicons in sources/lexicons/ (their notes say where the words come from); an unlisted value is kept as <attribute>_unread.",
+  "Residential rule (LOT6): an index entry's words for `use` name its residential codes (v13 rule ops: contains, prefix ^, suffix $, eq =, csv token #, num_lt <, any_of as several patterns, exclude as an earlier entry); other codes are kept as published (<as is>) for the lot concept's word lists. A layer with no use field states no use (v13 parcels.rs:126 defaulted to residential: not repeated).",
+  "Road and right-of-way parcels (synthesis SRC75): the parcel type field (PARCELTYPE, parcel_typ, parcel_road, classsubtype, FEATURE_TYPE ...) is kept as parcel_type, and a parcel whose type names a road, a right of way, a street or a railroad is dropped (otherwise it becomes a lot).",
+  "Living area: only index entries name a living-area field (_living_area_sqft, square feet as US assessors publish it, e.g. MassGIS RES_AREA), converted to m2 at 0.09290304 m2 per sq ft; catalogue layers' area fields are not read (their unit is not stated)."
+ ]
 }

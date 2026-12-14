@@ -438,14 +438,6 @@ fn claims_of(m: &Manifest, p: &Params, l: &Layer, feats: &[(String, Value, Value
                 a.insert(attr.clone(), v);
             }
         }
-        for (attr, words) in &p.exclude {
-            if let Some(v) = a.get(attr) {
-                let s = v.to_string().trim_matches('"').to_uppercase();
-                if words.is_empty() || words.iter().any(|w| s.split(|c: char| !c.is_alphanumeric()).any(|t| t.starts_with(&w.to_uppercase()))) {
-                    continue 'f;
-                }
-            }
-        }
         for (attr, map) in &p.layer_values {
             let name = l.name.to_uppercase();
             if let Some((ours, _)) = map.iter().find(|(_, ws)| !a.contains_key(attr) && ws.iter().any(|w| name.contains(&w.to_uppercase()))) {
@@ -474,6 +466,14 @@ fn claims_of(m: &Manifest, p: &Params, l: &Layer, feats: &[(String, Value, Value
         }
         lexicon::translate(&mut a, &words);
         a.retain(|k, _| !k.starts_with('_'));
+        for (attr, words) in &p.exclude {
+            if let Some(v) = a.get(attr) {
+                let s = v.to_string().trim_matches('"').to_uppercase();
+                if words.is_empty() || words.iter().any(|w| s.split(|c: char| !c.is_alphanumeric()).any(|t| t.starts_with(&w.to_uppercase()))) {
+                    continue 'f;
+                }
+            }
+        }
         for (k, g) in esri_to_geoms(geom, proj).into_iter().enumerate() {
             let fid = if k == 0 { id.clone() } else { format!("{id}#{k}") };
             out.push(Claim { source: m.id.clone(), unit: format!("{}|{}", m.id, l.url), fid, kind: p.kind.clone(), geom: g, attrs: a.clone(), priority: m.priority, attrs_only });

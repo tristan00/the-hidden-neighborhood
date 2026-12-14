@@ -17,7 +17,9 @@
 //! - `<n`, `<=n`, `>n`, `>=n`: the value is a number in that range
 //!
 //! The map's value "<number>" is the publisher's value itself read as a number (a storey count
-//! after the words that state none, a garage's spaces after "none").
+//! after the words that state none, a garage's spaces after "none"); "<as is>" keeps the
+//! publisher's value (a residential rule that names the residential codes and leaves the others'
+//! words for the lot concept to read).
 
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -27,6 +29,8 @@ use std::sync::{Mutex, OnceLock};
 
 /// the map's value that stands for the publisher's value read as a number
 pub const NUMBER: &str = "<number>";
+/// the map's value that keeps the publisher's value
+pub const AS_IS: &str = "<as is>";
 
 /// one table: [the map's value (null: states nothing), [patterns]] in order
 pub type Table = Vec<(Value, Vec<String>)>;
@@ -103,6 +107,7 @@ pub fn say(table: &Table, v: &Value) -> Said {
             Ok(x) if x.is_finite() => Said::Value(Value::from(x)),
             _ => Said::Unread,
         },
+        Some((Value::String(n), _)) if n == AS_IS => Said::Value(v.clone()),
         Some((x, _)) => Said::Value(x.clone()),
         None => Said::Unread,
     }
@@ -192,6 +197,10 @@ mod tests {
         assert_eq!(say(&n, &json!("1.5")), Said::Value(json!(1.5)));
         assert_eq!(say(&n, &json!("0")), Said::Nothing);
         assert_eq!(say(&n, &json!("two")), Said::Unread);
+        let r: Table = serde_json::from_value(json!([["<as is>", ["=100"]], ["residential", ["^1"]], ["<as is>", [""]]])).unwrap();
+        assert_eq!(say(&r, &json!("100")), Said::Value(json!("100")));
+        assert_eq!(say(&r, &json!("110")), Said::Value(json!("residential")));
+        assert_eq!(say(&r, &json!("OFFICE")), Said::Value(json!("OFFICE")));
         let mut a: BTreeMap<String, Value> = [("w".to_string(), json!("Log")), ("r".to_string(), json!("gable or hip"))].into();
         translate(&mut a, &[("w".to_string(), t.clone()), ("r".to_string(), t)].into());
         assert_eq!(a, [("w_unread".to_string(), json!("Log"))].into());

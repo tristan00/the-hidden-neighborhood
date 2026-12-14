@@ -1,0 +1,283 @@
+{
+ "id": "buildings_us_nsi",
+ "name": "USACE National Structure Inventory, joined to the USA Structures footprints",
+ "license": "US Army Corps of Engineers National Structure Inventory, public API (a work of the US federal government, public domain)",
+ "notes": [
+  "NSI API (nsi.sec.usace.army.mil/nsiapi/structures?bbox=<ring>&fmt=fc, the remote's layers.rs nsi), keyless, one GeoJSON answer of every structure point in the box (no paging: the whole box in one FeatureCollection).",
+  "Joined to buildings_us_structures by usastrucid (the USA Structures BUILD_ID the NSI point was built from) against their register_id.",
+  "Fields (NSI 2022 technical documentation): num_story storeys; resunits residential units; med_yr_blt = the median year built of the census block group (not the building's own year); found_type foundation (B basement, C crawl, S slab, P pier, I pile, F fill, W solid wall); bldgtype construction (W wood, M masonry, C concrete, S steel, H manufactured); occtype Hazus occupancy, read by its prefix (the NSI adds a suffix such as RES1-1SNB: storeys and basement) (RES1 single family, RES2 manufactured housing, RES3A duplex, RES3B 3-4 units, RES3C-F 5 and more units, RES4 lodging, RES5 dormitory, RES6 nursing home, COM1 retail, COM2 wholesale, COM3 repair services, COM4 offices, COM5 banks, COM6 hospital, COM7 medical offices, COM8 restaurants and recreation, COM9 theatres, COM10 parking, IND1-6 industry, AGR1 agriculture, REL1 churches, GOV1-2 government, EDU1 schools, EDU2 colleges).",
+  "These values are modelled from county and census distributions (synthesis BLD85, G7-46): levels, start_date, units, structure and levels_underground are listed in estimated, so observe ranks them below stated values. A foundation of B gives levels_underground 1, any other foundation 0."
+ ],
+ "role": "facts",
+ "adapter": "join",
+ "priority": 35,
+ "coverage": [
+  [
+   24.4,
+   -125.0,
+   49.4,
+   -66.9
+  ],
+  [
+   51.2,
+   -179.9,
+   71.5,
+   -129.9
+  ],
+  [
+   18.9,
+   -160.3,
+   22.3,
+   -154.8
+  ],
+  [
+   17.8,
+   -67.3,
+   18.6,
+   -65.2
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.049,
+  -83.018
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "joins": "buildings_us_structures",
+  "key_attr": "register_id",
+  "key": {
+   "form": "text"
+  },
+  "table": {
+   "protocol": "box",
+   "url": "https://nsi.sec.usace.army.mil/nsiapi/structures?bbox={w},{s},{e},{s},{e},{n},{w},{n},{w},{s}&fmt=fc",
+   "page": 0,
+   "max_pages": 1,
+   "rows": "/features",
+   "fields": "/properties",
+   "key_field": "usastrucid"
+  },
+  "combine": "first"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "building",
+   "geom": "row",
+   "attrs": {
+    "levels": "num_story",
+    "units": "resunits",
+    "start_date": "med_yr_blt",
+    "levels_underground": "found_type",
+    "structure": "bldgtype",
+    "type": "occtype"
+   },
+   "set": {
+    "estimated": [
+     "levels",
+     "start_date",
+     "units",
+     "structure",
+     "levels_underground"
+    ]
+   },
+   "words": {
+    "levels": "@count",
+    "start_date": "@count",
+    "units": [
+     [
+      null,
+      [
+       "<0"
+      ]
+     ],
+     [
+      "<number>",
+      [
+       ">=0"
+      ]
+     ]
+    ],
+    "levels_underground": [
+     [
+      1,
+      [
+       "=B"
+      ]
+     ],
+     [
+      0,
+      [
+       "=C",
+       "=S",
+       "=P",
+       "=I",
+       "=F",
+       "=W"
+      ]
+     ]
+    ],
+    "structure": [
+     [
+      "wood_frame",
+      [
+       "=W"
+      ]
+     ],
+     [
+      "masonry",
+      [
+       "=M"
+      ]
+     ],
+     [
+      "concrete",
+      [
+       "=C"
+      ]
+     ],
+     [
+      "steel",
+      [
+       "=S"
+      ]
+     ],
+     [
+      "manufactured",
+      [
+       "=H"
+      ]
+     ]
+    ],
+    "type": [
+     [
+      "house",
+      [
+       "^RES1"
+      ]
+     ],
+     [
+      "static_caravan",
+      [
+       "^RES2"
+      ]
+     ],
+     [
+      "residential",
+      [
+       "^RES3A"
+      ]
+     ],
+     [
+      "apartments",
+      [
+       "^RES3"
+      ]
+     ],
+     [
+      "hotel",
+      [
+       "^RES4"
+      ]
+     ],
+     [
+      "dormitory",
+      [
+       "^RES5"
+      ]
+     ],
+     [
+      "residential",
+      [
+       "^RES6"
+      ]
+     ],
+     [
+      "parking",
+      [
+       "^COM10"
+      ]
+     ],
+     [
+      "retail",
+      [
+       "^COM1"
+      ]
+     ],
+     [
+      "warehouse",
+      [
+       "^COM2"
+      ]
+     ],
+     [
+      "commercial",
+      [
+       "^COM3",
+       "^COM5",
+       "^COM8"
+      ]
+     ],
+     [
+      "office",
+      [
+       "^COM4",
+       "^COM7"
+      ]
+     ],
+     [
+      "hospital",
+      [
+       "^COM6"
+      ]
+     ],
+     [
+      "civic",
+      [
+       "^COM9"
+      ]
+     ],
+     [
+      "industrial",
+      [
+       "^IND"
+      ]
+     ],
+     [
+      "farm_auxiliary",
+      [
+       "^AGR"
+      ]
+     ],
+     [
+      "church",
+      [
+       "^REL"
+      ]
+     ],
+     [
+      "public",
+      [
+       "^GOV"
+      ]
+     ],
+     [
+      "school",
+      [
+       "^EDU1"
+      ]
+     ],
+     [
+      "university",
+      [
+       "^EDU2"
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

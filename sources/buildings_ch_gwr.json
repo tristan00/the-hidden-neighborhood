@@ -1,0 +1,394 @@
+{
+ "id": "buildings_ch_gwr",
+ "name": "Swiss federal register of buildings and dwellings (GWR), joined to the cadastral survey's buildings by EGID",
+ "license": "Federal Statistical Office (BFS) GWR open data: free use, source must be stated (opendata.swiss terms 'open use, must provide the source')",
+ "notes": [
+  "Layer ch.bfs.gebaeude_wohnungs_register of the federal geoportal, asked with the geo.admin.ch REST identify service (api3.geo.admin.ch/rest/services/ech/MapServer/identify) over the place's box, 200 records a page (the service's page size), paged by offset to the end (the remote's tools/property/registers.py _gwr; v13 skipped failed sub-boxes silently: here a failed page fails the join). One record per entrance: a building's first record is taken.",
+  "Joined to buildings_ch_av_lcsf, whose buildings carry the AV's GWR_EGID as register_id, by egid (the federal building identifier).",
+  "Fields (GWR Merkmalskatalog 4.2, BFS): gbauj year of construction -> start_date; gastw number of storeys above ground -> levels; ganzwhg number of dwellings -> units; gklas building class (Eurostat Classification of Types of Construction, GWR code list): 1110 one dwelling -> house, 1121 two dwellings -> residential, 1122 three or more -> apartments, 1130 residence for communities -> dormitory, 1211/1212 hotels -> hotel, 1220 offices -> office, 1230 wholesale and retail -> retail, 1231 restaurants and bars -> commercial, 1241 stations and communication buildings -> train_station, 1242 garages -> garages, 1251 industrial -> industrial, 1252 tanks, silos and warehouses -> warehouse, 1261/1262 culture, leisure, museums and libraries -> civic, 1263 schools and research -> school, 1264 hospitals -> hospital, 1265 sports halls -> sports_hall, 1271/1276/1278 farm buildings -> farm_auxiliary, 1272 churches -> church, 1275 other collective housing -> dormitory, 1277 greenhouses -> greenhouse; 1273 (protected monuments) and 1274 (other buildings) state no type. The class also gives use. An unlisted class is kept as type_unread."
+ ],
+ "role": "facts",
+ "adapter": "join",
+ "priority": 55,
+ "coverage": [
+  [
+   45.8,
+   5.9,
+   47.85,
+   10.5
+  ]
+ ],
+ "countries": [
+  "CHE"
+ ],
+ "sample": [
+  47.3753,
+  8.5368
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "joins": "buildings_ch_av_lcsf",
+  "key_attr": "register_id",
+  "key": {
+   "form": "text"
+  },
+  "table": {
+   "protocol": "box",
+   "url": "https://api3.geo.admin.ch/rest/services/ech/MapServer/identify?geometryType=esriGeometryEnvelope&geometry={w},{s},{e},{n}&layers=all:ch.bfs.gebaeude_wohnungs_register&tolerance=0&sr=4326&returnGeometry=false&limit={limit}&offset={offset}",
+   "page": 200,
+   "max_pages": 200,
+   "rows": "/results",
+   "fields": "/attributes",
+   "key_field": "egid"
+  },
+  "combine": "first"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "building",
+   "geom": "row",
+   "attrs": {
+    "start_date": "gbauj",
+    "levels": "gastw",
+    "units": "ganzwhg",
+    "type": "gklas",
+    "use": "gklas"
+   },
+   "words": {
+    "start_date": "@count",
+    "levels": "@count",
+    "units": [
+     [
+      null,
+      [
+       "<0"
+      ]
+     ],
+     [
+      "<number>",
+      [
+       ">=0"
+      ]
+     ]
+    ],
+    "type": [
+     [
+      "house",
+      [
+       "=1110"
+      ]
+     ],
+     [
+      "residential",
+      [
+       "=1121"
+      ]
+     ],
+     [
+      "apartments",
+      [
+       "=1122"
+      ]
+     ],
+     [
+      "dormitory",
+      [
+       "=1130"
+      ]
+     ],
+     [
+      "hotel",
+      [
+       "=1211"
+      ]
+     ],
+     [
+      "hotel",
+      [
+       "=1212"
+      ]
+     ],
+     [
+      "office",
+      [
+       "=1220"
+      ]
+     ],
+     [
+      "retail",
+      [
+       "=1230"
+      ]
+     ],
+     [
+      "commercial",
+      [
+       "=1231"
+      ]
+     ],
+     [
+      "train_station",
+      [
+       "=1241"
+      ]
+     ],
+     [
+      "garages",
+      [
+       "=1242"
+      ]
+     ],
+     [
+      "industrial",
+      [
+       "=1251"
+      ]
+     ],
+     [
+      "warehouse",
+      [
+       "=1252"
+      ]
+     ],
+     [
+      "civic",
+      [
+       "=1261"
+      ]
+     ],
+     [
+      "civic",
+      [
+       "=1262"
+      ]
+     ],
+     [
+      "school",
+      [
+       "=1263"
+      ]
+     ],
+     [
+      "hospital",
+      [
+       "=1264"
+      ]
+     ],
+     [
+      "sports_hall",
+      [
+       "=1265"
+      ]
+     ],
+     [
+      "farm_auxiliary",
+      [
+       "=1271"
+      ]
+     ],
+     [
+      "church",
+      [
+       "=1272"
+      ]
+     ],
+     [
+      null,
+      [
+       "=1273"
+      ]
+     ],
+     [
+      null,
+      [
+       "=1274"
+      ]
+     ],
+     [
+      "dormitory",
+      [
+       "=1275"
+      ]
+     ],
+     [
+      "farm_auxiliary",
+      [
+       "=1276"
+      ]
+     ],
+     [
+      "greenhouse",
+      [
+       "=1277"
+      ]
+     ],
+     [
+      "farm_auxiliary",
+      [
+       "=1278"
+      ]
+     ]
+    ],
+    "use": [
+     [
+      "residential",
+      [
+       "=1110"
+      ]
+     ],
+     [
+      "residential",
+      [
+       "=1121"
+      ]
+     ],
+     [
+      "residential",
+      [
+       "=1122"
+      ]
+     ],
+     [
+      "residential",
+      [
+       "=1130"
+      ]
+     ],
+     [
+      "commercial",
+      [
+       "=1211"
+      ]
+     ],
+     [
+      "commercial",
+      [
+       "=1212"
+      ]
+     ],
+     [
+      "commercial",
+      [
+       "=1220"
+      ]
+     ],
+     [
+      "commercial",
+      [
+       "=1230"
+      ]
+     ],
+     [
+      "commercial",
+      [
+       "=1231"
+      ]
+     ],
+     [
+      "transport",
+      [
+       "=1241"
+      ]
+     ],
+     [
+      "parking",
+      [
+       "=1242"
+      ]
+     ],
+     [
+      "industrial",
+      [
+       "=1251"
+      ]
+     ],
+     [
+      "industrial",
+      [
+       "=1252"
+      ]
+     ],
+     [
+      "civic",
+      [
+       "=1261"
+      ]
+     ],
+     [
+      "civic",
+      [
+       "=1262"
+      ]
+     ],
+     [
+      "education",
+      [
+       "=1263"
+      ]
+     ],
+     [
+      "health",
+      [
+       "=1264"
+      ]
+     ],
+     [
+      "sport",
+      [
+       "=1265"
+      ]
+     ],
+     [
+      "agricultural",
+      [
+       "=1271"
+      ]
+     ],
+     [
+      "religious",
+      [
+       "=1272"
+      ]
+     ],
+     [
+      null,
+      [
+       "=1273"
+      ]
+     ],
+     [
+      null,
+      [
+       "=1274"
+      ]
+     ],
+     [
+      "residential",
+      [
+       "=1275"
+      ]
+     ],
+     [
+      "agricultural",
+      [
+       "=1276"
+      ]
+     ],
+     [
+      "agricultural",
+      [
+       "=1277"
+      ]
+     ],
+     [
+      "agricultural",
+      [
+       "=1278"
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

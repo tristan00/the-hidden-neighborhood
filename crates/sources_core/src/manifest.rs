@@ -157,8 +157,11 @@ impl Manifest {
                     a.insert(attr.clone(), v.clone());
                 }
             }
+            // an operand names a field, or an attribute derived before it (in name order: a working
+            // value "_h_ft" before "height")
             for (attr, (op, x, y)) in &r.derive {
-                let v = match (operand(fields, x), operand(fields, y), op.as_str()) {
+                let get = |o: &Value| operand(&a, o).or_else(|| operand(fields, o));
+                let v = match (get(x), get(y), op.as_str()) {
                     (Some(p), Some(q), "-") => Some(p - q),
                     (Some(p), Some(q), "*") => Some(p * q),
                     _ => None,

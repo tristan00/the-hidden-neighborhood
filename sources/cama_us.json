@@ -1,0 +1,57 @@
+{
+ "id": "cama_us",
+ "name": "US county assessor (CAMA) parcel layers with building fields",
+ "license": "each county's open data terms (public records; the layer is named in the ledger)",
+ "notes": [
+  "sources/index/cama_us.json: 119 US county parcel layers with assessor building fields, harvested by the remote (crates/area_describer/models/counties.json, kept in v13): per layer its URL, title, box and the fields for wall (5 layers), roof cover (3), garage (12), year built (110) and storeys (29), mapped to building_wall_material, building_roof_material, building_garage / building_garage_spaces / building_garage_area_sqft / garages, building_start_date and building_levels on the parcel (observe moves them onto the parcel's main building).",
+  "Garage fields differ by county (the index entry carries its own word table): attached garage areas (Broomfield SUBAREA_GARATT, James City AttGarSF: > 0 is an attached garage, 0 none), garage areas of unstated type (square feet, kept as building_garage_area_sqft), capacities (building_garage_spaces), garage counts (garages), type words (@garage_us_assessor).",
+  "Wall, roof and storey words go through the shared US assessor lexicons (sources/lexicons/); an unlisted value is kept as <attribute>_unread. Layers that no longer answer at their own box are listed by `mapmaker probe --index cama_us` (see the dead list below once checked)."
+ ],
+ "role": "facts",
+ "adapter": "arcgis_discover",
+ "priority": 42,
+ "coverage": "global",
+ "tile_zoom": 16,
+ "params": {
+  "kind": "parcel",
+  "geometry": "polygon",
+  "pinned": {
+   "file": "sources/index/cama_us.json",
+   "kind": "parcel"
+  },
+  "layer_words": [],
+  "fields": {},
+  "words": {
+   "building_start_date": "@count",
+   "building_levels": "@levels_us_assessor",
+   "building_wall_material": "@wall_material_us_assessor",
+   "building_roof_material": "@roof_material_us_assessor",
+   "building_garage": "@garage_us_assessor",
+   "building_garage_spaces": "@count",
+   "building_garage_area_sqft": "@count",
+   "garages": "@count"
+  },
+  "field_share": 0.3,
+  "size": [
+   100.0,
+   60000.0
+  ],
+  "min_features": 20,
+  "page_size": 1000,
+  "max_split_depth": 6,
+  "personal_words": [
+   "OWN",
+   "MAIL",
+   "NME",
+   "NAME",
+   "TAXPAYER",
+   "GRANT",
+   "PHONE",
+   "EMAIL",
+   "DEED",
+   "BOOK",
+   "PAGE"
+  ],
+  "attrs_from_others": false
+ }
+}

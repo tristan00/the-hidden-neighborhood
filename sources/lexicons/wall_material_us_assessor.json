@@ -4,7 +4,7 @@
   "Words seen in the publishers' own values: Franklin County OH Dwelling EXTWALL ('1 - WD/ALUM/VINYL', '2 - STUCCO', '7 - BRICK', '8 - STONE', '4 - CONCRETE BLOCK', '5 - METAL', '6 - CONCRETE', '3 - TILE'); Cook County IL char_ext_wall (Frame, Masonry, Frame + Masonry, Stucco); Connecticut CAMA ext_wall1_description (Vinyl Siding, Clapboard, Wood Shingle, Brick Veneer, Aluminum Sidng, Stucco ...); the remote's yard/house.py and records.py word lists.",
   "Synthesis row SRC70 (LATE-3 L3-39 defect): vinyl, aluminium, fibre cement (Hardie), asbestos shingle, clapboard and other lap or shingle cladding are siding, not wood. Only log walls are wood. 'Frame' alone is a wood frame house, which in US assessor practice is clad in siding.",
   "Masonry without saying brick or stone is kept as 'masonry' (the publisher does not say which); mixed walls naming two materials (brick/frame, frame + masonry, combination) state nothing: which one faces the street is not said.",
-  "Order matters: the first entry with a matching pattern wins (patterns: sources_core::lexicon). Siding's own words (vinyl, aluminium, fibre cement, clapboard) come first; then brick, stone and stucco, so 'brick on frame' or 'stucco over frame' is the facing material; then the generic frame and wood words, which mean siding."
+  "Order matters: the first entry with a matching pattern wins (patterns: sources_core::lexicon). A value that starts with brick, stone, stucco or block names its main material first ('Brick w/some wood', 'Stone w/some vinyl': Fairfax County VA EXTWALL_DESC), so those come first; 'half X/half Y' states nothing; then siding's own words (vinyl, aluminium, fibre cement, clapboard: 'Aluminum w/ Brick Trim' is siding); then brick, stone and stucco anywhere, so 'brick on frame' is the facing material; then the generic frame and wood words, which mean siding."
  ],
  "table": [
   [
@@ -34,7 +34,10 @@
     "brick/siding",
     "siding/brick",
     "stone/frame",
-    "frame/stone"
+    "frame/stone",
+    "half ",
+    "half/",
+    "/half"
    ]
   ],
   [
@@ -51,6 +54,36 @@
     "corrugated",
     "pre-fin",
     "prefinished metal"
+   ]
+  ],
+  [
+   "brick",
+   [
+    "^brick",
+    "^brk"
+   ]
+  ],
+  [
+   "stone",
+   [
+    "^stone",
+    "^permastone"
+   ]
+  ],
+  [
+   "plaster",
+   [
+    "^stucco",
+    "^dryvit",
+    "^eifs"
+   ]
+  ],
+  [
+   "concrete",
+   [
+    "^block",
+    "^concrete",
+    "^precast"
    ]
   ],
   [
@@ -74,7 +107,13 @@
     "t1-11",
     "t-111",
     "t111",
-    "masonite"
+    "masonite",
+    "frame shingle",
+    "composition",
+    "hardy",
+    "plank",
+    "vertical",
+    "batten"
    ]
   ],
   [

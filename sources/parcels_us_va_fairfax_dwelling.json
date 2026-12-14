@@ -1,0 +1,102 @@
+{
+ "id": "parcels_us_va_fairfax_dwelling",
+ "name": "Fairfax County Tax Administration dwelling data, joined to the parcels",
+ "license": "Fairfax County GIS open data terms (public records, provided as is)",
+ "notes": [
+  "ArcGIS table Tax_Administration_Real_Estate_Dwelling_Data (https://services1.arcgis.com/ioennV6PpG5Xodq0/arcgis/rest/services/Tax_Administration_Real_Estate_Dwelling_Data/FeatureServer/0), asked for the place's parcels in batches of 25 (the service answers 404 to a longer query URL) with PARID IN (...); keys compared as text. A parcel with several dwellings takes the first row.",
+  "Columns (the remote's yard/house.py fairfax reading and the table's values): STYLE_DESC = storeys and level form ('1 Story', '1 1/2 Story', '2 Story + Attic', 'Split Level 3-Levels', 'Bi-Level', 'Split Foyer': @levels_us_assessor, split levels state none); EXTWALL_DESC ('Brick', 'Brick w/some wood', 'Aluminum w/ Brick Trim', 'Half vinyl/half Brick', 'Hardiplank' ...: @wall_material_us_assessor, the first-named material is the main one, half and half states nothing); USER13_DESC = roof cover ('Composition Shingle', 'Tar/Gravel', 'Heavy Slate', 'Cedar Shakes or Wood Shakes', 'Spanish Tile', 'Metal' ...: @roof_material_us_assessor); YRBLT; RMBED; SFLA living area in sq ft (to m2 at 0.09290304); BSMT_DESC (Full, Partial, None ...)."
+ ],
+ "role": "facts",
+ "adapter": "join",
+ "priority": 45,
+ "coverage": [
+  [
+   38.59,
+   -77.54,
+   39.06,
+   -77.04
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  38.836,
+  -77.196
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "joins": "parcels_us_va_fairfax",
+  "key_attr": "parcel_id",
+  "key": {
+   "form": "text"
+  },
+  "table": {
+   "protocol": "arcgis",
+   "url": "https://services1.arcgis.com/ioennV6PpG5Xodq0/arcgis/rest/services/Tax_Administration_Real_Estate_Dwelling_Data/FeatureServer/0",
+   "key_field": "PARID",
+   "batch": 25,
+   "quoted": true,
+   "page": 2000,
+   "max_pages": 20
+  },
+  "combine": "first"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "row",
+   "attrs": {
+    "building_levels": "STYLE_DESC",
+    "building_wall_material": "EXTWALL_DESC",
+    "building_roof_material": "USER13_DESC",
+    "building_start_date": "YRBLT",
+    "building_bedrooms": "RMBED",
+    "building_basement": "BSMT_DESC"
+   },
+   "derive": {
+    "building_living_area": [
+     "*",
+     "SFLA",
+     0.09290304
+    ]
+   },
+   "words": {
+    "building_levels": "@levels_us_assessor",
+    "building_wall_material": "@wall_material_us_assessor",
+    "building_roof_material": "@roof_material_us_assessor",
+    "building_start_date": "@count",
+    "building_bedrooms": "@count",
+    "building_living_area": "@count",
+    "building_basement": [
+     [
+      "none",
+      [
+       "=none",
+       "no basement"
+      ]
+     ],
+     [
+      "full",
+      [
+       "full"
+      ]
+     ],
+     [
+      "partial",
+      [
+       "partial"
+      ]
+     ],
+     [
+      "crawl",
+      [
+       "crawl"
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

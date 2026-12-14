@@ -1,0 +1,79 @@
+{
+ "notes": [
+  "Storey counts of US county assessors, published as numbers (STORIES 2, 1.5) or words ('1 Story', '1.5 Story', '2 1/2 Story', '3 Story +', 'Split Level': Cook County IL char_type_resd, county CAMA layers). A number above zero is kept; split, bi- and tri-level houses state no storey count (their floors are offset half levels); zero states nothing.",
+  "Order matters: numbers first, then the half storeys before the whole ones."
+ ],
+ "table": [
+  [
+   null,
+   [
+    "split",
+    "bi-level",
+    "bi level",
+    "tri-level",
+    "tri level",
+    "multi-level",
+    "<=0"
+   ]
+  ],
+  [
+   "<number>",
+   [
+    ">0"
+   ]
+  ],
+  [
+   1.5,
+   [
+    "1 1/2",
+    "1-1/2",
+    "1.5",
+    "one and one half",
+    "one and a half"
+   ]
+  ],
+  [
+   2.5,
+   [
+    "2 1/2",
+    "2-1/2",
+    "2.5",
+    "two and one half",
+    "two and a half"
+   ]
+  ],
+  [
+   1,
+   [
+    "1 story",
+    "one story",
+    "1 sty",
+    "=1s"
+   ]
+  ],
+  [
+   2,
+   [
+    "2 story",
+    "two story",
+    "2 sty",
+    "=2s"
+   ]
+  ],
+  [
+   3,
+   [
+    "3 story",
+    "three story",
+    "3 sty"
+   ]
+  ],
+  [
+   4,
+   [
+    "4 story",
+    "four story"
+   ]
+  ]
+ ]
+}

@@ -1,0 +1,46 @@
+{
+ "id": "parcels_us_ca_sf",
+ "name": "San Francisco parcels (active)",
+ "license": "Open Data Commons Public Domain Dedication and License (DataSF, dataset acdm-wktn)",
+ "notes": [
+  "Socrata dataset acdm-wktn 'Parcels - Active and Retired' (data.sfgov.org, now served from data.sf.gov; licence ODC PDDL on the dataset page), asked as GeoJSON over the box ($where=within_box(shape, north, west, south, east) AND active=true), ordered by blklot, paged by $limit/$offset. Retired parcels are left out.",
+  "Fields: blklot = block and lot (the Assessor's parcel number, joined by parcels_us_ca_sf_roll); zoning_code (RH-1, RM-2, NC-2 ...) kept as zoning: a zoning district is not a use, so the use comes from the Assessor's roll."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   37.7,
+   -122.52,
+   37.84,
+   -122.35
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  37.7599,
+  -122.4148
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.sf.gov/resource/acdm-wktn.geojson?$where=within_box(shape,{n},{w},{s},{e})%20AND%20active=true&$order=blklot&$limit={count}&$offset={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "blklot",
+    "zoning": "zoning_code"
+   }
+  }
+ ]
+}

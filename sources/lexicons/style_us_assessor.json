@@ -5,24 +5,165 @@
   "A condominium is a tenure, not a style: it states nothing. 'Other' and conversions state nothing. Order matters (raised ranch before ranch, multi-level before multi-family)."
  ],
  "table": [
-  [null, ["condo", "=other", "other/conversion", "conversion", "unknown", "=n/a", "=0", "architectural"]],
-  ["raised_ranch", ["raised ranch", "bi-level", "bilevel", "bi level", "split foyer", "split entry"]],
-  ["split", ["split", "multi-level", "multi level", "tri-level", "tri level"]],
-  ["ranch", ["ranch", "rambler"]],
-  ["cape", ["cape"]],
-  ["colonial", ["colonial", "garrison", "federal", "georgian"]],
-  ["contemporary", ["contemp", "modern"]],
-  ["townhouse", ["townh", "town house", "rowh", "row house", "row end", "row mid", "row/"]],
-  ["multi_family", ["duplex", "triplex", "fourplex", "two family", "three family", "2 family", "3 family", "multi", "apartment"]],
-  ["bungalow", ["bungalow"]],
-  ["tudor", ["tudor"]],
-  ["victorian", ["victorian", "queen anne"]],
-  ["foursquare", ["foursquare", "four square"]],
-  ["craftsman", ["craftsman"]],
-  ["cottage", ["cottage", "cabin"]],
-  ["log", ["log"]],
-  ["mobile_home", ["mobile", "manufactured", "double wide", "single wide"]],
-  ["old_style", ["old style"]],
-  ["conventional", ["conventional", "traditional", "#conv"]]
+  [
+   null,
+   [
+    "condo",
+    "=other",
+    "other/conversion",
+    "conversion",
+    "unknown",
+    "=n/a",
+    "=0",
+    "architectural",
+    "conver"
+   ]
+  ],
+  [
+   "raised_ranch",
+   [
+    "raised ranch",
+    "bi-level",
+    "bilevel",
+    "bi level",
+    "split foyer",
+    "split entry",
+    "high ranch"
+   ]
+  ],
+  [
+   "split",
+   [
+    "split",
+    "multi-level",
+    "multi level",
+    "tri-level",
+    "tri level"
+   ]
+  ],
+  [
+   "ranch",
+   [
+    "ranch",
+    "rambler"
+   ]
+  ],
+  [
+   "cape",
+   [
+    "cape"
+   ]
+  ],
+  [
+   "colonial",
+   [
+    "colonial",
+    "garrison",
+    "federal",
+    "georgian"
+   ]
+  ],
+  [
+   "contemporary",
+   [
+    "contemp",
+    "modern"
+   ]
+  ],
+  [
+   "townhouse",
+   [
+    "townh",
+    "town house",
+    "rowh",
+    "row house",
+    "row end",
+    "row mid",
+    "row/"
+   ]
+  ],
+  [
+   "multi_family",
+   [
+    "duplex",
+    "triplex",
+    "fourplex",
+    "two family",
+    "three family",
+    "2 family",
+    "3 family",
+    "multi",
+    "apartment"
+   ]
+  ],
+  [
+   "bungalow",
+   [
+    "bungalow"
+   ]
+  ],
+  [
+   "tudor",
+   [
+    "tudor"
+   ]
+  ],
+  [
+   "victorian",
+   [
+    "victorian",
+    "queen anne"
+   ]
+  ],
+  [
+   "foursquare",
+   [
+    "foursquare",
+    "four square"
+   ]
+  ],
+  [
+   "craftsman",
+   [
+    "craftsman"
+   ]
+  ],
+  [
+   "cottage",
+   [
+    "cottage",
+    "cabin"
+   ]
+  ],
+  [
+   "log",
+   [
+    "log"
+   ]
+  ],
+  [
+   "mobile_home",
+   [
+    "mobile",
+    "manufactured",
+    "double wide",
+    "single wide"
+   ]
+  ],
+  [
+   "old_style",
+   [
+    "old style",
+    "antique"
+   ]
+  ],
+  [
+   "conventional",
+   [
+    "conventional",
+    "traditional",
+    "#conv"
+   ]
+  ]
  ]
 }
