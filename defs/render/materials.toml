@@ -23,3 +23,8 @@ barrier = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 gate = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 prop = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 wire = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+# keys the area crates draw with so each can be given its own look here (all matte for now, as above)
+glass = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+water = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+fabric = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+vehicle = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
