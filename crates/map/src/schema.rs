@@ -15,6 +15,10 @@ pub struct Meta {
     pub curb_height: f64,
     pub generated_by: String,
     pub attribution: Vec<String>,
+    /// the side traffic keeps to ("right" or "left"), measured from the place's mapped roundabouts
+    /// and divided roads; empty when nothing here shows it
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub driving_side: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -42,7 +46,9 @@ pub struct Street {
     #[serde(default)]
     pub parking: [SideParking; 2],
     /// form keys nothing else in the format holds (wear, crossfall, foundation, lawn height, ...),
-    /// as a source states them or the fill sets them (then also listed in `filled`)
+    /// as a source states them or the fill sets them (then also listed in `filled`); observe puts
+    /// here what sources state (lit, maxspeed, smoothness, lane_markings, turn_lanes, layer, ...;
+    /// defs/concepts/street.toml `attrs`)
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub attrs: std::collections::BTreeMap<String, String>,
     /// attributes that no source stated
@@ -50,6 +56,10 @@ pub struct Street {
     /// attributes the fill stage set (nothing observed them)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub filled: Vec<String>,
+    /// the street lies beyond the map square (a context ring for views down the street): drawn,
+    /// never built on
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub context: bool,
 }
 
 /// kerbside parking a source states on one side of a street: where (OSM `parking:<side>`: lane,
@@ -80,6 +90,9 @@ pub struct Surface {
     /// concrete, asphalt, paving or gravel)
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub material: String,
+    /// the surface's colour measured in the orthophoto over its visible cells (empty when not read)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colour: Vec<u8>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -379,7 +392,7 @@ pub struct Prop {
     pub filled_by: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Marking {
     pub kind: String,
     pub line: Vec<Pt>,
@@ -390,6 +403,9 @@ pub struct Marking {
     /// the fill module that made it; empty when observed or inferred from observation
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub filled_by: String,
+    /// form keys the renderer draws by (crossing style, arrow turns, ...), as sources state them
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub attrs: std::collections::BTreeMap<String, String>,
 }
 
 /// a track: its centreline and the distance between the rails' inner faces (gauge, m)
@@ -404,10 +420,57 @@ pub struct Rail {
     pub inferred: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Bridge {
     pub kind: String,
     pub rings: Rings,
+    /// the deck's centreline and its height (m) over the ground at each point (0 on the banks)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub line: Vec<Pt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deck: Vec<f64>,
+    /// where the deck height comes from: the lidar, or the way's layer and a cited clearance
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub deck_from: String,
+    /// what runs along the deck's edges: parapet (solid) or railing, and its height (m)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub parapet: String,
+    #[serde(default)]
+    pub parapet_height: f64,
+    /// attributes no source states
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inferred: Vec<String>,
+}
+
+/// a way under the ground (a road, rail or foot tunnel) where it lies in the map; a portal stands
+/// at each end that surfaces inside the map
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Tunnel {
+    pub kind: String,
+    pub line: Vec<Pt>,
+    pub width: f64,
+    /// clear height (m) inside
+    pub height: f64,
+    /// the line's first and last point surface here (a portal: ramp, side and wing walls, roof)
+    pub portal: [bool; 2],
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inferred: Vec<String>,
+}
+
+/// a flight of outdoor steps from its foot to its head
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Steps {
+    pub line: Vec<Pt>,
+    pub width: f64,
+    pub count: u32,
+    /// riser height (m)
+    pub riser: f64,
+    /// a handrail along the left and right side (going up)
+    pub handrail: [bool; 2],
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inferred: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -440,6 +503,12 @@ pub struct Map {
     /// rail tracks at ground level (tram tracks in a street's surface, rail on its own way)
     #[serde(default)]
     pub rails: Vec<Rail>,
+    /// ways under the ground and the portals where they surface
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tunnels: Vec<Tunnel>,
+    /// outdoor steps
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Steps>,
     /// the ground's elevation; absent where no source measures it (the map is then flat)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terrain: Option<Terrain>,

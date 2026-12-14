@@ -11,7 +11,7 @@ fn square(x0: f64, y0: f64, s: f64) -> Vec<[f64; 2]> {
 }
 
 fn surface(kind: &str, ring: Vec<[f64; 2]>, lift: f64) -> Surface {
-    Surface { kind: kind.into(), rings: vec![ring], lot: None, inferred: false, source: String::new(), lift, filled_by: String::new(), material: String::new() }
+    Surface { kind: kind.into(), rings: vec![ring], lot: None, inferred: false, source: String::new(), lift, filled_by: String::new(), material: String::new(), colour: Vec::new() }
 }
 
 fn curb(line: Vec<[f64; 2]>, height: f64, lowered: bool) -> Curb {
@@ -26,7 +26,7 @@ fn map() -> Map {
     m.surfaces.push(surface("no_such_kind", square(20.0, 0.0, 2.0), 0.0));
     m.curbs.push(curb(vec![[0.0, 10.0], [10.0, 10.0]], 0.15, false));
     m.curbs.push(curb(vec![[10.0, 10.0], [12.0, 10.0]], 0.013, true));
-    m.markings.push(Marking { kind: "centre".into(), line: vec![[0.0, 5.0], [10.0, 5.0]], width: 0.1, dash: [3.0, 3.0], color: "white".into(), inferred: false, filled_by: String::new() });
+    m.markings.push(Marking { kind: "centre".into(), line: vec![[0.0, 5.0], [10.0, 5.0]], width: 0.1, dash: [3.0, 3.0], color: "white".into(), inferred: false, filled_by: String::new(), attrs: Default::default() });
     m.rails.push(Rail { kind: "tram".into(), line: vec![[0.0, 2.0], [10.0, 2.0]], gauge: 1.435, in_street: true, inferred: false });
     m
 }
@@ -70,7 +70,7 @@ fn kerbs_are_as_high_as_stated_and_slope_to_a_dropped_kerb() {
 fn bridges_and_tracks_on_their_bed() {
     let mut m = map();
     m.rails[0].in_street = false;
-    m.bridges.push(Bridge { kind: "bridge".into(), rings: vec![square(30.0, 0.0, 5.0)] });
+    m.bridges.push(Bridge { kind: "bridge".into(), rings: vec![square(30.0, 0.0, 5.0)], ..Default::default() });
     let p = by_material(&m, None);
     assert!(p["sleeper"].triangles() > 0 && p["ballast"].triangles() > 0);
     assert!(p["rail"].bounds().unwrap().1[2] > 0.5, "rails on sleepers on ballast");

@@ -56,7 +56,7 @@ pub fn run(w: &mut World) -> Result<()> {
                     gx::add(p, gx::mul(gx::perp(t), off))
                 })
                 .collect();
-            out.push(Marking { kind: "bike_lane".into(), line: gx::line_of(&line), width: d.line_width, dash: [0.0, 0.0], color: d.colour.clone(), inferred: false, filled_by: String::new() });
+            out.push(Marking { kind: "bike_lane".into(), line: gx::line_of(&line), width: d.line_width, dash: [0.0, 0.0], color: d.colour.clone(), inferred: false, filled_by: String::new(), attrs: Default::default() });
             drawn += 1;
         }
     }

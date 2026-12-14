@@ -12,6 +12,9 @@
 //! one states it, else the place's measured curb height. Verge, sidewalk and track behind a raised
 //! curb stand on it (their `lift`); a curb ramp at each lowered curb and each drive apron stays at
 //! the carriageway's level.
+//!
+//! A carriageway or sidewalk stating no surface takes the one the imagery shows, else the place's
+//! usual one (`street_tone`); every street surface carries the colour the orthophoto measures.
 
 use map::claims::matches;
 use map::gx::{self, P};
@@ -53,6 +56,7 @@ struct Def {
     crossing: CrossingDef,
     parking: ParkingDef,
     track: TrackDef,
+    tone: crate::street_tone::Tone,
 }
 
 #[derive(Deserialize)]
@@ -160,14 +164,36 @@ fn push(w: &mut World, kind: &str, m: &MultiPolygon, lift: f64, inferred: bool, 
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("street_surface")?;
+    let n0 = w.map.surfaces.len();
     let carriage = w.net.carriage.clone();
+    let kind_of = |s: &str| d.carriage_by_surface.iter().find(|(p, _)| matches(Some(s), p)).map(|(_, k)| k.clone());
+    // the place's usual carriageway where nothing states or shows one
+    let usual = kind_of(&d.tone.usual_carriage).unwrap_or_else(|| d.carriage.clone());
+    let (mut by_seen, mut by_usual) = (0, 0);
     let curb_h = w.map.meta.curb_height;
     // a street stating its surface has its own carriageway drawn in it (junctions keep `carriage`)
     let mut by_kind: std::collections::BTreeMap<String, Vec<geo::MultiPolygon>> = Default::default();
     let mut unread: std::collections::BTreeSet<String> = Default::default();
     for e in &w.net.edges {
         let stated = w.map.streets.get(e.street).map(|s| s.surface.clone()).unwrap_or_default();
+        if e.shared {
+            continue;
+        }
         if stated.is_empty() {
+            let piece = gx::inter(&gx::strip(&e.pts, e.hw[0], e.hw[1]), &carriage);
+            let k = match crate::street_tone::seen_material(w, &d.tone, &piece).and_then(|m| kind_of(&m)) {
+                Some(k) => {
+                    by_seen += 1;
+                    k
+                }
+                None => {
+                    by_usual += 1;
+                    usual.clone()
+                }
+            };
+            if k != d.carriage {
+                by_kind.entry(k).or_default().push(piece);
+            }
             continue;
         }
         match d.carriage_by_surface.iter().find(|(p, _)| matches(Some(&stated), p)) {
@@ -178,6 +204,8 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         }
     }
+    w.ledger.observe("carriageways stating no surface, given the one the imagery shows", by_seen);
+    w.ledger.infer("carriageways stating no surface and unseen, given the place's usual one", by_usual);
     if !unread.is_empty() {
         w.ledger.gap("street surfaces no pattern names (street_surface.carriage_by_surface)", format!("{unread:?}"));
     }
@@ -191,7 +219,6 @@ pub fn run(w: &mut World) -> Result<()> {
     w.surface(&d.carriage, &rest, None, false, "street");
     // streets with no traffic lanes: walking surface wall to wall, as stated, else the place's usual
     let shared = w.net.shared.clone();
-    let kind_of = |s: &str| d.carriage_by_surface.iter().find(|(p, _)| matches(Some(s), p)).map(|(_, k)| k.clone());
     let mut shared_by: std::collections::BTreeMap<(String, bool), Vec<MultiPolygon>> = Default::default();
     for e in w.net.edges.iter().filter(|e| e.shared) {
         let stated = &w.map.streets[e.street].surface;
@@ -548,6 +575,45 @@ pub fn run(w: &mut World) -> Result<()> {
 
     let verge = gx::clean(gx::minus(&gx::minus(&gx::minus(&gx::minus(&w.net.kerbside, &carriage), &shared), &bays), &tracks));
     let walk = gx::clean(gx::minus(&gx::minus(&gx::minus(&w.net.outer, &w.net.kerbside), &bays), &tracks));
+    // each edge side's sidewalk: its stated surface, else what the imagery shows, else the usual
+    let usual_walk = kind_of(&d.tone.usual_sidewalk).unwrap_or_else(|| d.sidewalk.clone());
+    let mut walk_by: std::collections::BTreeMap<(String, bool), Vec<MultiPolygon>> = Default::default();
+    let mut walk_left = walk.clone();
+    let (mut w_stated, mut w_seen, mut w_usual) = (0, 0, 0);
+    for e in &w.net.edges {
+        for s in 0..2 {
+            if e.walk[s] <= 0.0 {
+                continue;
+            }
+            let piece = gx::inter(&band(&e.pts, s, e.hw[s] + e.verge[s], e.outer(s)), &walk_left);
+            if piece.0.is_empty() {
+                continue;
+            }
+            walk_left = gx::minus(&walk_left, &piece);
+            let stated = w.map.streets[e.street].attrs.get("sidewalk_surface").and_then(|v| kind_of(v));
+            let key = match stated {
+                Some(k) => {
+                    w_stated += 1;
+                    (k, false)
+                }
+                None => match crate::street_tone::seen_material(w, &d.tone, &piece).and_then(|m| kind_of(&m)) {
+                    Some(k) => {
+                        w_seen += 1;
+                        (k, false)
+                    }
+                    None => {
+                        w_usual += 1;
+                        (usual_walk.clone(), true)
+                    }
+                },
+            };
+            walk_by.entry(key).or_default().push(piece);
+        }
+    }
+    walk_by.entry((usual_walk.clone(), true)).or_default().push(walk_left);
+    w.ledger.observe("sidewalk sides drawn in their stated surface", w_stated);
+    w.ledger.observe("sidewalk sides drawn in the surface the imagery shows", w_seen);
+    w.ledger.infer("sidewalk sides given the place's usual sidewalk surface", w_usual);
     let (mut planted, mut paved) = (vec![], vec![]);
     for part in verge.0 {
         let part = geo::MultiPolygon::new(vec![part]);
@@ -561,12 +627,10 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     w.ledger.observe("verge pieces the imagery shows paved", paved.len());
     let mut raised_area = 0.0;
-    for (kind, m, inferred) in [
-        (d.verge.clone(), gx::union_all(&planted), false),
-        (d.verge_paved.clone(), gx::union_all(&paved), false),
-        (d.sidewalk.clone(), walk, false),
-        (d.track.surface.clone(), tracks, false),
-    ] {
+    let mut layers = vec![(d.verge.clone(), gx::union_all(&planted), false), (d.verge_paved.clone(), gx::union_all(&paved), false)];
+    layers.extend(walk_by.into_iter().map(|((k, inf), v)| (k, gx::clean(gx::union_all(&v)), inf)));
+    layers.push((d.track.surface.clone(), tracks, false));
+    for (kind, m, inferred) in layers {
         let (up, down) = lift(&m);
         raised_area += geo::Area::unsigned_area(&up);
         push(w, &kind, &up, curb_h, inferred, "street");
@@ -577,5 +641,14 @@ pub fn run(w: &mut World) -> Result<()> {
     push(w, &d.parking.bay_surface, &gx::union_all(&[bays, gx::union_all(&spaces)]), 0.0, false, "street");
     push(w, &d.crossing.island_surface, &islands, curb_h, true, "street");
     w.map.curbs = curbs;
+    // the colour each street surface shows in the orthophoto
+    let mut coloured = 0;
+    for i in n0..w.map.surfaces.len() {
+        let m = gx::poly_of(&w.map.surfaces[i].rings);
+        let c = crate::street_tone::colour(w, &d.tone, &m);
+        coloured += !c.is_empty() as usize;
+        w.map.surfaces[i].colour = c;
+    }
+    w.ledger.observe("street surfaces given the colour the orthophoto measures", coloured);
     Ok(())
 }

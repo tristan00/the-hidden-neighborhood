@@ -37,6 +37,8 @@ struct Def {
     /// disc reach around a joint for local corner rounding, as a multiple of the widest outer offset
     joint_reach: f64,
     turning_circle_radius: f64,
+    /// a stated turning-circle diameter is read within these bounds (m)
+    diameter_valid: [f64; 2],
     /// pieces of a pedestrian street's zone thinner than twice this (m) are slivers between zones
     sliver: f64,
     node_snap: f64,
@@ -181,7 +183,9 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("street sides of a stated width bounded by a building wall inside it (a conflict)", stated_cut);
     w.ledger.observe("street sides of a mapped kerb with a building wall inside it (kept, a conflict)", kerb_kept);
     w.ledger.observe("sides of streets of no lanes with a building closer to the line than a footway's half width (a conflict)", shared_tight);
-    let tc: Vec<P> = w.facts.get("turning_circle").iter().filter_map(|c| c.point()).collect();
+    // turning circles: the stated diameter's radius, else the guides'
+    let tc: Vec<(P, f64)> = w.facts.get("turning_circle").iter().filter_map(|c| Some((c.point()?, c.f("diameter").filter(|x| *x >= d.diameter_valid[0] && *x <= d.diameter_valid[1]).map(|x| x / 2.0).unwrap_or(d.turning_circle_radius)))).collect();
+    w.ledger.observe("turning circles stating their diameter", w.facts.get("turning_circle").iter().filter(|c| c.f("diameter").is_some_and(|x| x >= d.diameter_valid[0] && x <= d.diameter_valid[1])).count());
     let mut at: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
     for (ei, e) in edges.iter().enumerate() {
         at.entry(key(e.pts[0], d.node_snap)).or_default().push(ei);
@@ -191,7 +195,8 @@ pub fn run(w: &mut World) -> Result<()> {
         let mut parts: Vec<MultiPolygon> = edges.iter().map(|e| gx::strip(&e.pts, off(e, 0), off(e, 1))).collect();
         for (k, es) in &at {
             let p = P { x: k.0 as f64 * d.node_snap, y: k.1 as f64 * d.node_snap };
-            let is_tc = tc.iter().any(|q| gx::dist(*q, p) <= d.node_snap);
+            let tc_r = tc.iter().find(|q| gx::dist(q.0, p) <= d.node_snap).map(|q| q.1);
+            let is_tc = tc_r.is_some();
             if es.len() < 2 && !is_tc {
                 continue;
             }
@@ -199,7 +204,7 @@ pub fn run(w: &mut World) -> Result<()> {
             let max_off = es.iter().map(|&i| off(&edges[i], 0).max(off(&edges[i], 1))).fold(0.0, f64::max);
             let min_off = es.iter().map(|&i| off(&edges[i], 0).min(off(&edges[i], 1))).fold(f64::INFINITY, f64::min);
             if is_tc && es.len() == 1 {
-                parts.push(geo::Buffer::buffer(&geo::Point(p), d.turning_circle_radius + (min_off - min_hw)));
+                parts.push(geo::Buffer::buffer(&geo::Point(p), tc_r.unwrap_or(d.turning_circle_radius) + (min_off - min_hw)));
                 continue;
             }
             // concentric corners: each zone's radius is the curb's plus its own offset from the curb
@@ -225,7 +230,7 @@ pub fn run(w: &mut World) -> Result<()> {
     let outer = gx::union_all(&[kerbside.clone(), zone(&|e, s| e.outer(s))]);
     w.map.meta.curb_height = d.curb_height;
     // a turning circle mapped where no street ends is reported, not drawn
-    let unplaced = tc.iter().filter(|q| !carriage.contains(&geo::Point(**q))).count();
+    let unplaced = tc.iter().filter(|q| !carriage.contains(&geo::Point(q.0))).count();
     w.ledger.observe("turning circles mapped off any carriageway", unplaced);
     w.net.edges = edges;
     w.net.carriage = carriage;
