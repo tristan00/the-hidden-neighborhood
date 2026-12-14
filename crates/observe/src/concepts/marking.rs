@@ -311,7 +311,7 @@ pub fn run(w: &mut World) -> Result<()> {
                     Paint::Yellow => yellow_n += 1,
                     Paint::White => white_n += 1,
                 }
-                out.push(Marking { kind: kind.into(), line: gx::line_of(&inner), width, dash, color: if paint == Paint::Yellow { "yellow".into() } else { "white".into() }, inferred: false });
+                out.push(Marking { kind: kind.into(), line: gx::line_of(&inner), width, dash, color: if paint == Paint::Yellow { "yellow".into() } else { "white".into() }, inferred: false, filled_by: String::new() });
             }
         }
     }
@@ -409,11 +409,11 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.infer(&format!("crosswalk patterns taken from this place's known crossings ({ks} striped, {kl} lined)"), unknown);
     for (line, a, b, t, seen, known) in crossings_drawn {
         if known.unwrap_or(local_stripes) {
-            out.push(Marking { kind: "crosswalk".into(), line, width: d.crossing.width, dash: d.crossing.stripe, color: "white".into(), inferred: !seen });
+            out.push(Marking { kind: "crosswalk".into(), line, width: d.crossing.width, dash: d.crossing.stripe, color: "white".into(), inferred: !seen, filled_by: String::new() });
         } else {
             for side in [-1.0, 1.0] {
                 let o = gx::mul(t, side * (d.crossing.width - d.crossing.line_width) / 2.0);
-                out.push(Marking { kind: "crosswalk".into(), line: vec![gx::round_pt(gx::add(a, o)), gx::round_pt(gx::add(b, o))], width: d.crossing.line_width, dash: [0.0, 0.0], color: "white".into(), inferred: !seen });
+                out.push(Marking { kind: "crosswalk".into(), line: vec![gx::round_pt(gx::add(a, o)), gx::round_pt(gx::add(b, o))], width: d.crossing.line_width, dash: [0.0, 0.0], color: "white".into(), inferred: !seen, filled_by: String::new() });
             }
         }
     }

@@ -449,7 +449,7 @@ pub fn run(w: &mut World) -> Result<()> {
             let mut cur_st: State = (false, 0.0, false, false);
             let mut flush = |cur: &mut Vec<P>, st: State, curbs: &mut Vec<Curb>| {
                 if cur.len() >= 2 && gx::length(cur) >= d.min_curb {
-                    curbs.push(Curb { line: gx::line_of(cur), height: st.1, lowered: st.0, inferred: st.2 });
+                    curbs.push(Curb { line: gx::line_of(cur), height: st.1, lowered: st.0, inferred: st.2, filled_by: String::new() });
                     from_line += st.3 as usize;
                     low_n += st.0 as usize;
                     low_inferred += (st.0 && st.2) as usize;

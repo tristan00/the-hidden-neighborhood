@@ -189,6 +189,7 @@ fn draft(kind: &str, unknown: &str, line: &[P], lot: Option<usize>, source: &str
         thickness: None,
         see_through: None,
         attr_src: BTreeMap::new(),
+        filled_by: String::new(),
     }
 }
 

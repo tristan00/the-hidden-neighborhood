@@ -104,7 +104,7 @@ pub fn run(w: &mut World) -> Result<()> {
             continue;
         }
         hs.sort_by(|a, b| a.total_cmp(b));
-        out.push(Shrub { rings: gx::rings_of(&gx::mp(poly)), height: hs[hs.len() / 2], source: d.raster.clone() });
+        out.push(Shrub { rings: gx::rings_of(&gx::mp(poly)), height: hs[hs.len() / 2], source: d.raster.clone(), filled_by: String::new() });
     }
     w.ledger.observe("shrub bodies seen in the lidar", out.len());
     w.ledger.gap("shrubs under tree crowns", "trunks and low limbs return at shrub height too");

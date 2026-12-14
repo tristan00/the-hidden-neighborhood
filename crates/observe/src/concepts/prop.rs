@@ -285,7 +285,7 @@ pub fn run(w: &mut World) -> Result<()> {
             };
             let height = c.f("height").filter(|h| *h >= d.height_valid[0] && *h <= d.height_valid[1]).unwrap_or(rule.height);
             *n.entry(rule.prop.clone()).or_default() += 1;
-            props.push(Prop { kind: rule.prop.clone(), p: gx::round_pt(p), yaw, height, text: c.s("type").unwrap_or("").to_string(), source: c.source.clone(), inferred });
+            props.push(Prop { kind: rule.prop.clone(), p: gx::round_pt(p), yaw, height, text: c.s("type").unwrap_or("").to_string(), source: c.source.clone(), inferred, attrs: Default::default(), filled_by: String::new() });
         }
     }
     let mut wires = vec![];
@@ -296,7 +296,7 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         let ty = c.s("type").unwrap_or("");
         let h = c.f("height").unwrap_or_else(|| *d.wire_height.get(ty).unwrap_or(&d.wire_default));
-        wires.push(Wire { kind: ty.to_string(), line: gx::line_of(l), height: h, source: c.source.clone() });
+        wires.push(Wire { kind: ty.to_string(), line: gx::line_of(l), height: h, source: c.source.clone(), filled_by: String::new() });
     }
     for (k, v) in &n {
         w.ledger.observe(&format!("props: {k}"), *v);
@@ -340,7 +340,7 @@ pub fn run(w: &mut World) -> Result<()> {
                     continue;
                 }
                 let yaw = edge.near(p, d.face_reach).map(|(q, _, _)| { let v = gx::sub(q, p); v.x.atan2(v.y) }).unwrap_or(0.0);
-                props.push(Prop { kind: d.poles.kind.clone(), p: gx::round_pt(p), yaw, height: h, text: String::new(), source: d.poles.raster.clone(), inferred: false });
+                props.push(Prop { kind: d.poles.kind.clone(), p: gx::round_pt(p), yaw, height: h, text: String::new(), source: d.poles.raster.clone(), inferred: false, attrs: Default::default(), filled_by: String::new() });
                 added += 1;
             }
             w.ledger.infer("lidar pole tops over the road: shaft set at the kerb", armed);
@@ -356,7 +356,7 @@ pub fn run(w: &mut World) -> Result<()> {
         Some(seen) => {
             let n = seen.len();
             for (a, b, h) in seen {
-                wires.push(Wire { kind: d.wires.kind.clone(), line: gx::line_of(&[a, b]), height: h, source: d.wires.raster.clone() });
+                wires.push(Wire { kind: d.wires.kind.clone(), line: gx::line_of(&[a, b]), height: h, source: d.wires.raster.clone(), filled_by: String::new() });
             }
             w.ledger.observe("wires between poles seen in the lidar", n);
         }

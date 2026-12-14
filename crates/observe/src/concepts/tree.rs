@@ -290,6 +290,7 @@ pub fn run(w: &mut World) -> Result<()> {
             form_from: n.form_from,
             source: c.source.clone(),
             inferred,
+            filled_by: String::new(),
         });
     }
     w.ledger.observe("mapped trees whose genus is known from their name", by_name);
@@ -392,6 +393,7 @@ pub fn run(w: &mut World) -> Result<()> {
                 form_from: String::new(),
                 source: "canopy".into(),
                 inferred: false,
+                filled_by: String::new(),
             });
             from_canopy += 1;
         }

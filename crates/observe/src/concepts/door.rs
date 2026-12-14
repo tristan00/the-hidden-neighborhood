@@ -62,7 +62,7 @@ pub fn run(w: &mut World) -> Result<()> {
             if let Some((q, n, dd)) = on_wall(&b.poly, *p) {
                 if dd <= d.snap {
                     let (wd, ht) = size("door");
-                    b.b.doors.push(Door { p: gx::round_pt(q), dir: [n.x, n.y], width: wd, height: ht, kind: kind.clone(), inferred: false });
+                    b.b.doors.push(Door { p: gx::round_pt(q), dir: [n.x, n.y], width: wd, height: ht, kind: kind.clone(), inferred: false, filled_by: String::new() });
                     mapped += 1;
                 }
             }
@@ -81,7 +81,7 @@ pub fn run(w: &mut World) -> Result<()> {
             if let Some(t) = target {
                 if let Some((q, n, _)) = on_wall(&w.bld[h].poly, t) {
                     let (wd, ht) = size("door");
-                    w.bld[h].b.doors.push(Door { p: gx::round_pt(q), dir: [n.x, n.y], width: wd, height: ht, kind: "front".into(), inferred: true });
+                    w.bld[h].b.doors.push(Door { p: gx::round_pt(q), dir: [n.x, n.y], width: wd, height: ht, kind: "front".into(), inferred: true, filled_by: String::new() });
                     if how == "walk" {
                         walk_doors += 1;
                     } else {
@@ -108,7 +108,7 @@ pub fn run(w: &mut World) -> Result<()> {
                 if span < wmin {
                     continue;
                 }
-                w.bld[bi].b.doors.push(Door { p: gx::round_pt(q), dir: [n.x, n.y], width: span.min(d.max_garage), height: ht, kind: "garage".into(), inferred: true });
+                w.bld[bi].b.doors.push(Door { p: gx::round_pt(q), dir: [n.x, n.y], width: span.min(d.max_garage), height: ht, kind: "garage".into(), inferred: true, filled_by: String::new() });
                 garages += 1;
             }
         }
@@ -124,7 +124,7 @@ pub fn run(w: &mut World) -> Result<()> {
         let Some((q, _, _)) = idx.near(c, d.shop_reach) else { continue };
         if let Some((p, n, _)) = on_wall(&b.poly, q) {
             let (wd, ht) = size("shop");
-            b.b.doors.push(Door { p: gx::round_pt(p), dir: [n.x, n.y], width: wd, height: ht, kind: "shop".into(), inferred: true });
+            b.b.doors.push(Door { p: gx::round_pt(p), dir: [n.x, n.y], width: wd, height: ht, kind: "shop".into(), inferred: true, filled_by: String::new() });
             shops += 1;
         }
     }

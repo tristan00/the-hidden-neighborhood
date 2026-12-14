@@ -438,6 +438,7 @@ pub fn run(w: &mut World) -> Result<()> {
             cycleway_width: [0, 1].map(|s| c.f(&format!("cycleway_{}_width", tag_side(s))).or(c.f("cycleway_both_width")).unwrap_or(0.0)),
             parking,
             inferred,
+            filled: Vec::new(),
         });
         edges.push(Edge { street: si, pts: pts.clone(), hw, min_hw, floor_hw, verge, walk, bridge: streets[si].bridge, width_inferred, width_stated: !width_inferred, kerb_seen: [false; 2], curbed: k.curbed, shared: lanes_n == 0, walk_line: walk_off });
     }

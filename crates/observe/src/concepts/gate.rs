@@ -58,7 +58,7 @@ pub fn run(w: &mut World) -> Result<()> {
             let (q, s, _) = gx::line_closest(*p, &l);
             if gx::dist(q, *p) <= d.snap {
                 let wd = width.unwrap_or(if *vehicle { d.vehicle_width } else { d.width });
-                b.gates.push(Gate { from: (s - wd / 2.0).max(0.0), to: s + wd / 2.0, vehicle: *vehicle, inferred: false });
+                b.gates.push(Gate { from: (s - wd / 2.0).max(0.0), to: s + wd / 2.0, vehicle: *vehicle, inferred: false, filled_by: String::new() });
                 mapped += 1;
             }
         }
@@ -70,7 +70,7 @@ pub fn run(w: &mut World) -> Result<()> {
                 if b.gates.iter().any(|g| g.from < s1 && g.to > s0) {
                     continue;
                 }
-                b.gates.push(Gate { from: s0, to: s1, vehicle, inferred: true });
+                b.gates.push(Gate { from: s0, to: s1, vehicle, inferred: true, filled_by: String::new() });
                 crossed += 1;
             }
         }
