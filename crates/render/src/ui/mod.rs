@@ -7,6 +7,7 @@ pub mod hud;
 pub mod marks;
 pub mod minimap;
 pub mod settings;
+pub mod video;
 
 use crate::defs::Defs;
 use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
@@ -43,10 +44,11 @@ fn scale(settings: Res<settings::Settings>, mut ui: ResMut<UiScale>) {
 pub fn plugin(app: &mut App) {
     app.add_plugins(FrameTimeDiagnosticsPlugin::default())
         .init_resource::<hud::Notice>()
+        .init_resource::<video::Recording>()
         .init_resource::<hud::Debug>()
         .init_resource::<cutaway::Cutaway>()
         .add_systems(Startup, (hud::spawn, minimap::spawn))
-        .add_systems(Update, (settings::keys, hud::toggle_debug, marks::keys, minimap::follow, minimap::settle, cutaway::follow, hud::update, scale));
+        .add_systems(Update, (settings::keys, hud::toggle_debug, marks::keys, video::keys, minimap::follow, minimap::settle, cutaway::follow, hud::update, scale));
 }
 
 /// the settings, or the defaults with the reason the file was not read

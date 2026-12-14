@@ -72,6 +72,9 @@ pub struct Part {
     pub text: String,
     #[serde(default)]
     pub ink: Rgb,
+    /// a text plate's border in the ink's colour, as a share of the plate's height (0: none)
+    #[serde(default)]
+    pub border: f64,
     /// drawn only when the thing's attribute is this ("key=value"), is given at all ("key"), or is
     /// not given ("!key")
     #[serde(default)]
@@ -285,6 +288,13 @@ impl Kit {
                     let at3 = |x: f64, y: f64| -> P3 { [c[0] - xa[0] * x + ya[0] * front, c[1] - xa[1] * x + ya[1] * front, c[2] + y] };
                     for q in self.font.layout(words, sz[0], sz[2]) {
                         b.quad(at3(q[0], q[1]), at3(q[2], q[1]), at3(q[2], q[3]), at3(q[0], q[3]), &ink);
+                    }
+                    if part.border > 0.0 {
+                        // a frame just inside the plate's edge, as wide as the border share of its height
+                        let (hw, hh, k) = (sz[0] / 2.0, sz[2] / 2.0, part.border * sz[2]);
+                        for q in [[-hw, hh - k, hw, hh], [-hw, -hh, hw, -hh + k], [-hw, -hh, -hw + k, hh], [hw - k, -hh, hw, hh]] {
+                            b.quad(at3(q[0], q[1]), at3(q[2], q[1]), at3(q[2], q[3]), at3(q[0], q[3]), &ink);
+                        }
                     }
                 }
                 other => return Err(format!("unknown shape {other}")),

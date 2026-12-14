@@ -19,6 +19,17 @@ pub struct WindowDef {
     pub vsync: bool,
     pub settle_frames: u32,
     pub captures: String,
+    pub video: Video,
+}
+
+/// video capture (ui/video.rs): frames a second, and the encoder run on them
+#[derive(Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Video {
+    pub fps: f64,
+    pub encoder: String,
+    pub codec: String,
+    pub crf: u32,
 }
 
 #[derive(Deserialize, Clone)]

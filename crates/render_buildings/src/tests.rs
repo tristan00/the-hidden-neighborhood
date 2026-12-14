@@ -202,3 +202,20 @@ fn the_facade_dress_has_a_row_to_be_drawn_by() {
     assert!(unknown.is_empty(), "{unknown:?}");
     assert!(!b.finish().is_empty());
 }
+
+/// a roof the map gives as faces is drawn at the faces' own heights, and the walls reach them
+#[test]
+fn roof_faces_are_drawn_at_their_heights() {
+    let mut b = house("gabled");
+    b.overhang = None;
+    // two faces of a gable along x, eaves at 6 m, ridge at 9 m over y = 4
+    b.roof_faces = vec![
+        map::schema::RoofFace { ring: vec![[0.0, 0.0, 6.0], [12.0, 0.0, 6.0], [12.0, 4.0, 9.0], [0.0, 4.0, 9.0]], source: "lidar".into(), inferred: false },
+        map::schema::RoofFace { ring: vec![[0.0, 4.0, 9.0], [12.0, 4.0, 9.0], [12.0, 8.0, 6.0], [0.0, 8.0, 6.0]], source: "lidar".into(), inferred: false },
+    ];
+    let p = draw(vec![b]);
+    assert!((top(&p["roof"]) - 9.0).abs() < 1e-4, "ridge at 9: {}", top(&p["roof"]));
+    let low = p["roof"].positions.iter().map(|v| v[2]).fold(f32::MAX, f32::min);
+    assert!((low - 6.0).abs() < 1e-4, "eaves at 6: {low}");
+    assert!((top(&p["wall"]) - 9.0).abs() < 1e-4, "the gable walls rise to the faces");
+}

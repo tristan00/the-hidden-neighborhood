@@ -195,12 +195,14 @@ parts = [
   { shape = "post", r = 0.03, size = [0, 0, "h"], colour = [150, 152, 150] },
   { shape = "text", at = [0, 0.04, "h - 0.6"], size = ["w", "d", 0.6], colour = [241, 240, 234], ink = [187, 30, 16] },
 ]
+# a street-name plate keeps a white border round its legend (MUTCD 2009 2D.43, D3-1: a 3/8 in border on
+# an 8 in plate, about 0.05 of its height)
 [kind.street_name_sign]
 size = [0.9, 0.02, 2.7]
 material = "sign"
 parts = [
   { shape = "post", r = 0.03, size = [0, 0, "h"], colour = [150, 152, 150] },
-  { shape = "text", at = [0, 0.04, "h - 0.2"], size = ["w", "d", 0.2], colour = [0, 131, 81], ink = [241, 240, 234], tint = true },
+  { shape = "text", at = [0, 0.04, "h - 0.2"], size = ["w", "d", 0.2], colour = [0, 131, 81], ink = [241, 240, 234], tint = true, border = 0.05 },
 ]
 [kind.school_sign]
 size = [0.75, 0.02, 2.2]

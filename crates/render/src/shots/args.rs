@@ -130,7 +130,8 @@ pub fn parse(args: &[String], root: &Path, defs: &Defs) -> Result<Args> {
         utc: arg(args, "--when").map(str::to_string),
         weather: arg(args, "--weather").map(str::to_string),
     };
-    let shots = if let Some(out) = arg(args, "--shot") {
+    // a --shot FILE@SECS is a scripted shot in the window (script.rs), not an offline frame
+    let shots = if let Some(out) = arg(args, "--shot").filter(|o| !o.contains('@')) {
         Some(vec![Shot { out: PathBuf::from(out), cam, fov, when: when.clone() }])
     } else if let Some(list) = arg(args, "--poses") {
         let poses: Vec<Pose> = serde_json::from_str(&std::fs::read_to_string(list).with_context(|| format!("reading {list}"))?).with_context(|| format!("parsing {list}"))?;

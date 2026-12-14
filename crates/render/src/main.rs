@@ -3,6 +3,8 @@
 //! mapview <map> [--fov DEG] [--cam x,y,yaw,pitch[,z]] [--abs] [--top [--span M]]
 //! mapview <map> --shot file.png [--size WxH] [same view options] [time options]
 //! mapview <map> --poses list.json [--size WxH] [--bench N] [time options]
+//! mapview <map> --press SECS:KEY[:HOLD] --cam-at SECS:MODE --shot FILE@SECS --trail FILE.csv
+//!   (a scripted window run: script.rs)
 //! time options: --hour H (local solar), --day-of-year D, --when 'YYYY-MM-DD hh:mm:ss+hh:mm',
 //! --weather NAME (defs/render/weather.toml); --materials draws the material sheet instead.
 //!
@@ -20,6 +22,7 @@ mod defs;
 mod light;
 mod material;
 mod play;
+mod script;
 mod shots;
 mod stream;
 mod ui;
@@ -119,6 +122,10 @@ fn main() -> Result<()> {
                 }
             });
             app.add_systems(Update, (camera::controls::steer, camera::controls::place).chain());
+            // a scripted run: keys pressed, modes set and shots taken on the script's clock
+            if let Some(s) = script::parse(&argv)? {
+                app.insert_resource(s).add_systems(PreUpdate, script::run.after(bevy::input::InputSystems));
+            }
             // the game's sim, live, where the map has a game layer
             if let Some(layer) = shots::args::read_game(&a.map)? {
                 play::start(&mut app, &map, layer, &conditions, &c, &defs.play)?;

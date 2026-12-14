@@ -10,3 +10,12 @@ vsync = true
 settle_frames = 30
 # screenshots (F12) and marks (F4) are written here, under the map's build directory
 captures = "captures"
+
+# video capture (the record key, crates/render/src/ui/video.rs): frames at 30 a second (the common
+# video rate), encoded by ffmpeg to H.264 (libx264) at CRF 18, which x264's documentation calls
+# visually lossless or nearly so, in yuv420p for players
+[video]
+fps = 30.0
+encoder = "ffmpeg"
+codec = "libx264"
+crf = 18
