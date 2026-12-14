@@ -2,6 +2,7 @@
 //! with nothing on it but the ground the map states, and the land beyond), surfaces, kerbs,
 //! markings, rails, bridge decks. Surfaces lying on the ground take its smooth normals.
 
+mod beyond;
 mod bridge;
 mod kerb;
 mod layers;
@@ -32,7 +33,7 @@ pub fn pieces_in(map: &Map, ground: Option<&Grid>, dry: bool) -> Result<Vec<Piec
     }
     let lay = layers::Layers::new(&pal)?;
     let mut b = Builder::new(ground.cloned());
-    terrain::draw(&mut b, map)?;
+    terrain::draw(&mut b, map, &pal)?;
     surface::draw(&mut b, map, &pal, &lay)?;
     bridge::draw(&mut b, map, &lay)?;
     kerb::draw(&mut b, map)?;

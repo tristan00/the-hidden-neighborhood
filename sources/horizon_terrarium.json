@@ -1,0 +1,34 @@
+{
+ "id": "horizon_terrarium",
+ "name": "The land to the horizon: AWS Terrain Tiles (Terrarium) at zoom 10 over 35 km around the place",
+ "license": "open data on AWS (Registry of Open Data, elevation-tiles-prod); attribution to the sources per https://github.com/tilezen/joerd/blob/master/docs/attribution.md",
+ "notes": [
+  "The same keyless tiles as terrain_terrarium.json, coarse (zoom 10: about 150 m a pixel at the equator) and wide: radius_m 35 km, the reach of the horizon rings (SRC26: 1.2-35 km). observe_land terrain/backdrop.rs reads it as \"horizon\": per bearing the highest elevation angle of the land and its distance, and the ground at the skirt's rim.",
+  "Provides \"horizon\" whether or not lidar or a finer DEM is present: those cover the square, not the land beyond it.",
+  "max_tiles 36: a zoom-10 tile spans 39 km at the equator and 39 km x cos(latitude) further north, so 70 km takes 3 tiles a side at the equator and 6 at 65 degrees; 36 covers the place up to there."
+ ],
+ "role": "raster",
+ "adapter": "terrarium",
+ "priority": 0,
+ "coverage": "global",
+ "sample": [
+  40.049,
+  -83.018
+ ],
+ "provides": "horizon",
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+  "zoom": 10,
+  "tile_px": 256,
+  "band": "dtm",
+  "rgb_m": [
+   256.0,
+   1.0,
+   0.00390625
+  ],
+  "offset_m": -32768.0,
+  "max_tiles": 36
+ },
+ "radius_m": 35000.0
+}

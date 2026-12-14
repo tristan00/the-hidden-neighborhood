@@ -3,10 +3,11 @@
 //! raster (relative to the map's datum), building footprints with their stated or lidar-measured
 //! heights (else the place's median, marked inferred), canopy as one tree per block where the canopy
 //! is a tree tall (at the block's highest cell, as wide as the canopy in it), and roads at their
-//! stated width, else the median width of the map's streets of their class, else of all.
+//! stated width, else the median width of the map's streets of their class, else of all. Beyond it,
+//! out to the horizon, the ground in rings from a coarse wide elevation raster (`horizon`).
 
 use map::gx::{self, P};
-use map::land::{Backdrop, FarBuilding, FarRoad, FarTree};
+use map::land::{Backdrop, FarBuilding, FarRoad, FarTree, Horizon};
 use map::schema::Terrain;
 use observe::world::World;
 use super::elevation::{bilinear, boxed, fill};
@@ -33,6 +34,34 @@ struct Def {
     /// road claims and their stated width attribute
     road: String,
     width_attr: String,
+    /// the wide coarse elevation raster and band, its rings' count and the farthest (m), and the
+    /// bearings per ring
+    horizon: (String, String),
+    rings: usize,
+    far: f64,
+    bins: usize,
+}
+
+/// the ground on rings from the backdrop's corner out to `far`, spaced evenly in the log of the
+/// distance (a ring's spacing grows with its distance, as its detail shrinks in a view from the map)
+fn horizon(w: &mut World, d: &Def, reach: f64, datum: f64) -> Option<Horizon> {
+    let Some((r, bi)) = w.raster(&d.horizon.0).and_then(|r| Some((r, r.band(&d.horizon.1)?))) else {
+        w.ledger.gap("horizon", "no wide elevation raster here");
+        return None;
+    };
+    let near = reach * std::f64::consts::SQRT_2;
+    let rings: Vec<f64> = (0..d.rings).map(|k| near * (d.far / near).powf(k as f64 / (d.rings - 1).max(1) as f64)).map(|v| v.round()).collect();
+    let mut h = Horizon { rings, bins: d.bins, z: vec![0.0; d.rings * d.bins], filled: vec![] };
+    let at: Vec<P> = (0..h.z.len()).map(|k| h.node(k / d.bins, k % d.bins)).map(|[x, y, _]| P { x, y }).collect();
+    h.z = at.into_iter().map(|p| bilinear(r, bi, p).map_or(f32::NAN, |v| (v - datum) as f32)).collect();
+    if !h.z.iter().any(|v| v.is_finite()) {
+        w.ledger.gap("horizon", "the wide elevation raster misses the rings");
+        return None;
+    }
+    h.filled = fill(&mut h.z, d.bins, d.rings);
+    w.ledger.observe("horizon ring nodes", h.z.len() - h.filled.len());
+    w.ledger.infer("horizon ring nodes beyond the raster, filled from their neighbours", h.filled.len());
+    Some(h)
 }
 
 pub fn run(w: &mut World) -> Result<()> {
@@ -151,6 +180,9 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     w.ledger.observe("backdrop trees (canopy blocks beyond the square)", back.trees.len());
     w.ledger.observe("backdrop roads", back.roads.len());
+    if let Some(datum) = datum {
+        back.horizon = horizon(w, &d, reach, datum);
+    }
     w.map.backdrop = Some(back);
     Ok(())
 }

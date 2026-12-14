@@ -92,6 +92,31 @@ pub struct Backdrop {
     pub buildings: Vec<FarBuilding>,
     pub trees: Vec<FarTree>,
     pub roads: Vec<FarRoad>,
+    /// the land from the backdrop's edge to the horizon
+    #[serde(default)]
+    pub horizon: Option<Horizon>,
+}
+
+/// The land from the backdrop's edge out to the horizon, in rings around the centre: the ground's
+/// height (relative to the map's datum) at `bins` bearings on each ring, anticlockwise from east;
+/// `z` runs over the bins first, the nearest ring first
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Horizon {
+    pub rings: Vec<f64>,
+    pub bins: usize,
+    pub z: Vec<f32>,
+    /// the nodes no raster value reached, filled from their neighbours
+    #[serde(default)]
+    pub filled: Vec<u32>,
+}
+
+impl Horizon {
+    /// the node of ring `r` at bin `b`, (x, y, z)
+    pub fn node(&self, r: usize, b: usize) -> [f64; 3] {
+        let a = std::f64::consts::TAU * (b % self.bins) as f64 / self.bins as f64;
+        let d = self.rings[r];
+        [d * a.cos(), d * a.sin(), self.z[r * self.bins + b % self.bins] as f64]
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

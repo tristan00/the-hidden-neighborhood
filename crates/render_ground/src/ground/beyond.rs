@@ -1,0 +1,121 @@
+//! The land beyond the map square, as the map's backdrop states it (observe_land
+//! terrain/backdrop.rs): its ground on the backdrop's grid, its buildings to their heights, its
+//! trees as crowns, its roads at their widths, and past it the ground in rings to the horizon,
+//! dropped by the earth's curvature as seen through the air. Where the map holds no backdrop
+//! ground, the land beyond is flat at the map's lowest ground (terrain.rs).
+
+use super::palette::Palette;
+use map::land::{Backdrop, Horizon};
+use map::schema::Terrain;
+use render_kit::{Builder, Grid, Paint, Rgb};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Def {
+    /// the earth's mean radius (m) and the refraction coefficient of the air near the ground
+    pub earth_radius: f64,
+    pub refraction: f64,
+    /// a far crown's outline, base first: [share of the crown's height, share of its radius]
+    pub crown: Vec<[f64; 2]>,
+    /// the crown's share of a far tree's height, and its sides
+    pub crown_share: f64,
+    pub crown_sides: usize,
+    /// a far road's lift over the ground (m), so the ground does not show through it
+    pub road_lift: f64,
+}
+
+/// how far the ground at distance `d` (m) lies under the eye's level plane: d^2 / 2R, the radius
+/// lengthened by refraction to R / (1 - k)
+fn curve(d: &Def, dist: f64) -> f64 {
+    dist * dist * (1.0 - d.refraction) / (2.0 * d.earth_radius)
+}
+
+fn grid(t: &Terrain) -> Grid {
+    Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: t.z.clone() }
+}
+
+/// the backdrop's ground: each grid cell not wholly inside the map square, `drop` under its height
+fn ground(b: &mut Builder, t: &Terrain, half: f64, drop: f64, paint: &Paint) {
+    let z = |i: usize, j: usize| t.z[j * t.nx + i] as f64 - drop;
+    for j in 0..t.ny.saturating_sub(1) {
+        for i in 0..t.nx.saturating_sub(1) {
+            let (x0, y0) = (t.x0 + i as f64 * t.cell, t.y0 + j as f64 * t.cell);
+            let (x1, y1) = (x0 + t.cell, y0 + t.cell);
+            if x0 >= -half && x1 <= half && y0 >= -half && y1 <= half {
+                continue;
+            }
+            b.quad([x0, y0, z(i, j)], [x1, y0, z(i + 1, j)], [x1, y1, z(i + 1, j + 1)], [x0, y1, z(i, j + 1)], paint);
+        }
+    }
+}
+
+/// the rings to the horizon, a further `drop` under the backdrop so neither shows through the
+/// other where they overlap: first a skirt from the edge of the square already drawn (`inner`, its
+/// ground `edge`) out to the first ring, then each quad between rings not wholly inside the square
+fn rings(b: &mut Builder, h: &Horizon, d: &Def, inner: f64, edge: &dyn Fn([f64; 2]) -> f64, drop: f64, paint: &Paint) {
+    let node = |r: usize, k: usize| {
+        let [x, y, z] = h.node(r, k);
+        [x, y, z - curve(d, h.rings[r]) - drop]
+    };
+    // the square's edge on bin k's bearing
+    let rim = |k: usize| {
+        let [x, y, _] = h.node(0, k);
+        let s = inner / x.abs().max(y.abs());
+        let p = [x * s, y * s];
+        [p[0], p[1], edge(p) - drop]
+    };
+    for k in 0..h.bins {
+        b.quad(rim(k), rim(k + 1), node(0, k + 1), node(0, k), paint);
+    }
+    let inside = |p: [f64; 3]| p[0].abs() <= inner && p[1].abs() <= inner;
+    for r in 0..h.rings.len().saturating_sub(1) {
+        for k in 0..h.bins {
+            let q = [node(r, k), node(r, k + 1), node(r + 1, k + 1), node(r + 1, k)];
+            if q.iter().all(|p| inside(*p)) {
+                continue;
+            }
+            b.quad(q[0], q[1], q[2], q[3], paint);
+        }
+    }
+}
+
+/// what the backdrop holds, drawn at the heights it states (relative to the map's datum); returns
+/// the half-side of the square its ground covers, None where it states no ground
+pub fn draw(b: &mut Builder, back: &Backdrop, pal: &Palette, d: &Def, outside: Rgb, half: f64, drop: f64) -> Option<f64> {
+    let (building, tree) = (pal.building_default, pal.tree);
+    let land = Paint::new("ground", outside);
+    let g = back.terrain.as_ref().map(grid);
+    // where the backdrop states no ground: the map's lowest, as the flat land beyond (terrain.rs)
+    let base = b.ground().map_or(0.0, |g| g.lowest()) - drop;
+    let at = |p: [f64; 2]| g.as_ref().map_or(base, |g| g.at(p));
+    if let Some(t) = &back.terrain {
+        ground(b, t, half, drop, &land);
+    }
+    let inner = back.terrain.as_ref().map(|_| back.reach);
+    if let Some(h) = &back.horizon {
+        rings(b, h, d, inner.unwrap_or(half), &|p| at(p) - drop, 2.0 * drop, &land);
+    }
+    let wall = Paint::new("concrete", building);
+    for f in &back.buildings {
+        let Some(outer) = f.rings.first() else { continue };
+        let z0 = outer.iter().map(|p| at(*p)).fold(f64::INFINITY, f64::min);
+        if z0.is_finite() {
+            let poly: Vec<&Vec<[f64; 2]>> = f.rings.iter().collect();
+            b.prism(&poly, z0, z0 + f.height, &wall);
+        }
+    }
+    let crown = Paint::new("ground", tree);
+    for t in &back.trees {
+        let z0 = at(t.p) + t.height * (1.0 - d.crown_share);
+        b.revolve(t.p, t.crown / 2.0, z0, at(t.p) + t.height, &d.crown, d.crown_sides, &crown);
+    }
+    let asphalt = Paint::new("asphalt", pal.surface.get("asphalt").copied().unwrap_or(outside));
+    for r in &back.roads {
+        for s in r.line.windows(2) {
+            let z = (at(s[0]) + at(s[1])) / 2.0 + d.road_lift;
+            b.ribbon(s[0], s[1], r.width, z, &asphalt);
+        }
+    }
+    inner
+}
