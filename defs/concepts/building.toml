@@ -72,6 +72,16 @@ class = "industrial"
 [[rule]]
 when = { type = "church|chapel|cathedral|mosque|synagogue|temple|school|university|college|kindergarten|hospital|public|civic|government|fire_station|library" }
 class = "civic"
+# untyped footprints a building-role classifier names (an attribute-only source adding `role` to
+# the footprints: home, garage, shed, carport, other; synthesis BLD25). No such source is in the
+# tree yet (its trainer, tools/train_roles.py, and manifest are to come): these rules read its
+# claims when it is.
+[[rule]]
+when = { role = "garage|shed|carport" }
+class = "outbuilding"
+[[rule]]
+when = { role = "home" }
+class = "house"
 # untyped footprints: by the land use under them, then by size
 # small buildings on allotment gardens are their sheds (OSM landuse=allotments: "a piece of land
 # given over to small-scale growing", whose plots hold garden sheds); a footprint up to the size

@@ -26,6 +26,8 @@ struct Def {
     /// a unit is at least this big (m2) and this wide (m, its minimum rectangle's short side)
     min_unit_area: f64,
     min_unit_width: f64,
+    /// and fills at least this share of its minimum rectangle
+    min_fill: f64,
     /// stated types that are a whole row, split by the measured unit width
     row_types: String,
     min_samples: usize,
@@ -34,11 +36,22 @@ struct Def {
 /// the footprint cut into the given pieces' shapes, pieces below the unit size merged into the kept
 /// piece they touch most (else the largest); None when fewer than two units are left
 fn units(foot: &geo::MultiPolygon, cuts: &[geo::MultiPolygon], d: &Def) -> Option<Vec<geo::MultiPolygon>> {
-    let mut pieces: Vec<geo::MultiPolygon> = cuts.iter().map(|c| gx::clean(gx::inter(foot, c))).filter(|p| p.unsigned_area() > gx::gd().sliver_area).collect();
+    // cuts made disjoint (parcels overlap where one is stacked on another or misdrawn)
+    let mut pieces: Vec<geo::MultiPolygon> = vec![];
+    let mut taken = gx::empty();
+    for c in cuts {
+        let p = gx::clean(gx::minus(&gx::inter(foot, c), &taken));
+        if p.unsigned_area() > gx::gd().sliver_area {
+            taken = gx::union_all(&[taken, p.clone()]);
+            pieces.push(p);
+        }
+    }
     let covered = gx::union_all(&pieces);
     let rest = gx::clean(gx::minus(foot, &covered));
     pieces.extend(rest.0.into_iter().map(gx::mp));
-    let big = |p: &geo::MultiPolygon| p.unsigned_area() >= d.min_unit_area && gx::obb(p).is_some_and(|(.., hs)| 2.0 * hs >= d.min_unit_width);
+    // a unit is one piece, big, wide, and near enough a rectangle (a row's plots are cut square to
+    // it; a parcel line running diagonally through a house is a misdrawn line, not a party wall)
+    let big = |p: &geo::MultiPolygon| p.0.len() == 1 && p.unsigned_area() >= d.min_unit_area && gx::obb(p).is_some_and(|(_, _, hl, hs)| 2.0 * hs >= d.min_unit_width && p.unsigned_area() >= d.min_fill * (2.0 * hl) * (2.0 * hs));
     let (mut kept, small): (Vec<_>, Vec<_>) = pieces.into_iter().partition(big);
     if kept.len() < 2 {
         return None;
@@ -141,7 +154,7 @@ mod tests {
     #[test]
     fn a_row_over_three_plots_is_three_units() {
         map::defs::init(&map::defs::test_root());
-        let d = super::Def { classes: "house".into(), parcel_kind: "parcel".into(), min_unit_area: 25.0, min_unit_width: 2.5, row_types: "terrace".into(), min_samples: 5 };
+        let d = super::Def { classes: "house".into(), parcel_kind: "parcel".into(), min_unit_area: 25.0, min_unit_width: 2.5, min_fill: 0.8, row_types: "terrace".into(), min_samples: 5 };
         let r = |x0: f64, x1: f64, y0: f64, y1: f64| map::gx::mp(map::gx::rect_poly(x0, y0, x1, y1));
         let foot = r(0.0, 18.0, 0.0, 10.0);
         // three plots, the middle one's line 0.4 m off the party wall; a plot edge clipping a corner

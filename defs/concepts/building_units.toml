@@ -11,6 +11,10 @@ parcel_kind = "parcel"
 # parcel line straying across a wall, and goes to the unit beside it
 min_unit_area = 25.0
 min_unit_width = 2.5
+# and fills 80 % of its minimum rectangle: plots in a row are cut square to the street, so a unit is
+# near a rectangle; a triangle or a sliver left by a parcel line drawn across a house at an angle is
+# a misdrawn line (four in five of a rectangle allows a back extension's step)
+min_fill = 0.8
 # a footprint typed as a whole row (OSM building=terrace "a linear row of residential dwellings")
 # that no parcel splits is cut by the median width of the place's terraced houses mapped one by one,
 # from at least 10 of them
