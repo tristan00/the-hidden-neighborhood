@@ -25,6 +25,11 @@ pub struct BuildDef {
 #[serde(deny_unknown_fields)]
 pub struct Pipeline {
     pub build: Vec<String>,
+    /// run by crates/fill and crates/game
+    #[serde(default)]
+    pub fill: Vec<String>,
+    #[serde(default)]
+    pub game: Vec<String>,
 }
 
 pub fn build(place: Place, ledger: Ledger) -> (Result<map::schema::Map>, Ledger) {

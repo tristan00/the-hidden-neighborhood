@@ -2196,6 +2196,8 @@ name = "cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "fill",
+ "game",
  "map",
  "observe",
  "serde_json",
@@ -2718,6 +2720,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fill"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "geo",
+ "map",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2882,6 +2896,18 @@ dependencies = [
  "futures-task",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "game"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "geo",
+ "map",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -5281,6 +5307,17 @@ name = "sif-itree"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d7f45b8998ced5134fb1d75732c77842a3e888f19c1ff98481822e8fbfbf930b"
+
+[[package]]
+name = "sim"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "map",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
 
 [[package]]
 name = "simd-adler32"

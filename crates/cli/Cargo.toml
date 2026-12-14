@@ -12,5 +12,7 @@ map.workspace = true
 sources.workspace = true
 observe.workspace = true
 verify.workspace = true
+fill.workspace = true
+game.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true

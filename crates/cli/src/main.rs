@@ -54,10 +54,12 @@ fn main() -> Result<()> {
         "build" => {
             let (place, out) = place_of(&args, &root)?;
             let t = std::time::Instant::now();
-            let (map, ledger) = build::build(place, Ledger::default());
+            let (map, mut ledger) = build::build(place, Ledger::default());
+            let made = map.and_then(|mut m| fill::run(&mut m, &mut ledger).map(|_| m)).and_then(|m| game::build(&m, &mut ledger).map(|g| (m, g)));
             std::fs::write(out.join("ledger.json"), serde_json::to_vec_pretty(&ledger)?)?;
-            let map = map?;
+            let (map, layer) = made?;
             std::fs::write(out.join("map.json"), serde_json::to_vec(&map)?)?;
+            std::fs::write(out.join("game.json"), serde_json::to_vec(&layer)?)?;
             eprintln!(
                 "built {} in {:.1}s: {} streets, {} lots, {} buildings, {} barriers, {} trees, {} surfaces -> {}",
                 map.meta.label,
