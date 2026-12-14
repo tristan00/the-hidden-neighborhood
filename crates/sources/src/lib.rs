@@ -2,6 +2,7 @@
 //! the build and is named; what was fetched stays cached, so a rerun asks only for what is missing.
 
 pub mod arcgis;
+pub mod citygml;
 pub mod features;
 pub mod gbif;
 pub mod geojsonl;
@@ -43,6 +44,7 @@ pub(crate) fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]
     let half = m.radius_m.unwrap_or(half);
     match m.adapter.as_str() {
         "osm" => osm::fetch(m, proj, half),
+        "citygml" => citygml::fetch(m, proj, half),
         "arcgis_discover" => arcgis::fetch(m, proj, half),
         "geojsonl_quadkey" => geojsonl::fetch(m, proj, half),
         "arcgis_image" => image::fetch(m, proj, half),
