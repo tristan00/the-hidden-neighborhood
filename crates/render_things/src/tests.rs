@@ -1,3 +1,6 @@
+//! Tests of the crate (the module is compiled for tests only; the attribute below marks where the
+//! rules scanner stops reading).
+#[cfg(test)]
 use super::*;
 use map::schema::{Barrier, BarrierBase, Gate, Prop, Wire};
 use std::collections::BTreeMap;

@@ -41,6 +41,7 @@ const ALLOW: &[Allow] = &[
     // geometry formulas and numerical guards
     ("viewer/src/gpu.rs", "0.99", "s[2].abs() < 0.99", "sun view: another up vector when the sun is near the zenith (a look-at guard)"),
     ("viewer/src/mesh.rs", "4.0", "4.0 * area / per", "hydraulic width of a courtyard ring: 4 x area / perimeter"),
+    ("render_buildings/src/roof.rs", "4.0", "4.0 * area / per", "hydraulic width of a courtyard ring: 4 x area / perimeter"),
     ("viewer/src/mesh/fence.rs", "0.25", "> pitch * 0.25)", "drawing guard: no extra end post where a regular post already stands within a quarter pitch of the run's end"),
 ];
 

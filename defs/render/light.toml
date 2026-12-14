@@ -18,3 +18,11 @@ shadow_offset = 1.5
 # engine's directional shadows)
 cascades = 4
 first_cascade = 30.0
+# how the engine answers the ambient term: its standard material lights a rough face under ambient
+# light `b` with about this share of b (Bevy 0.20 pbr_ambient.wesl: the diffuse ambient is
+# colour x F_AB(1, NdotV).x, which its polynomial puts at 0.452 for a fully rough face), so the
+# ambient light set is ambient / ambient_response
+ambient_response = 0.452
+# offline frames are captured once every pipeline is ready and has been for this many frames (the
+# engine compiles shaders in the background and draws a mesh only once its pipeline is ready)
+settle_frames = 3
