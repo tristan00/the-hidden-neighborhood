@@ -127,6 +127,12 @@ pub fn fetch_game(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Re
     Ok(out)
 }
 
+/// how many model sources run at once (defs/models/setup.toml)
+#[derive(serde::Deserialize)]
+struct Workers {
+    model_workers: usize,
+}
+
 pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Result<Fetched> {
     let ms: Vec<Manifest> = load_all(dir)?.into_iter().filter(|m| m.role != "verification" && m.role != "game").collect();
     let (s, w, n, e) = proj.bbox(half);
@@ -146,6 +152,19 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     let (readers, cover): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| !m.reads.is_empty());
     // model sources read other sources' rasters, so they run after the others
     let (models, plain): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "model" || m.adapter == "trained");
+    // a trained model whose weights are not on disk fails the build now, before any fetch: a run
+    // that cannot finish learns so in a second, not after minutes of fetching (a model another
+    // source can make unneeded, its `unless`, is checked when its turn comes)
+    let mut untrained: Vec<String> = vec![];
+    for m in models.iter().filter(|m| m.adapter == "trained" && m.unless.is_empty()) {
+        if let Some(why) = trained::untrained(m)? {
+            ledger.source(&m.id, Status::Failed, 0, std::time::Duration::ZERO, why.clone());
+            untrained.push(format!("  {}: {why}", m.id));
+        }
+    }
+    if !untrained.is_empty() {
+        bail!("{} model(s) not trained; nothing was fetched:\n{}", untrained.len(), untrained.join("\n"));
+    }
     // a source that another's raster makes unneeded waits for the first round
     let (later, plain): (Vec<Manifest>, Vec<Manifest>) = plain.into_iter().partition(|m| !m.unless.is_empty());
     let results: Mutex<Vec<(Manifest, Result<Got>, std::time::Duration)>> = Mutex::new(vec![]);
@@ -250,18 +269,40 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     for (m, r, t) in rs {
         take(&mut f, &mut prio, ledger, &mut failed, m, r, t);
     }
-    for m in models {
-        // a model another source's raster makes unneeded (its `unless`) is not run
-        let by: Vec<&String> = m.unless.iter().filter(|u| f.rasters.iter().any(|r| &r.source == *u)).collect();
-        if !by.is_empty() {
-            ledger.source(&m.id, Status::Empty, 0, std::time::Duration::ZERO, format!("not run: {by:?} given here by other sources"));
-            continue;
+    // models read the place's own rasters, never each other's, so they run side by side, a few at a
+    // time (defs/models/setup.toml model_workers); a model whose `unless` names another model waits
+    // for that one's wave, then is not run if it gave its raster
+    let workers: Workers = map::defs::load("models/setup")?;
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(workers.model_workers).build()?;
+    // a trained model reads the place's claims too (the map's planes it learnt from)
+    let all: Vec<Claim> = f.facts.iter().chain(&f.evidence).cloned().collect();
+    let mut pending = models;
+    while !pending.is_empty() {
+        let waits = |m: &Manifest, pending: &[Manifest]| m.unless.iter().any(|u| pending.iter().any(|p| p.id != m.id && (&p.id == u || p.provides.as_ref() == Some(u))));
+        let (wave, rest): (Vec<Manifest>, Vec<Manifest>) = pending.iter().cloned().partition(|m| !waits(m, &pending));
+        if wave.is_empty() {
+            bail!("model sources wait on each other in a loop: {:?}", rest.iter().map(|m| &m.id).collect::<Vec<_>>());
         }
-        let t = Instant::now();
-        // a trained model reads the place's claims too (the map's planes it learnt from)
-        let given: Vec<Claim> = if m.adapter == "trained" { f.facts.iter().chain(&f.evidence).cloned().collect() } else { vec![] };
-        let r = fetch_one(&m, proj, half, &f.rasters, &given);
-        take(&mut f, &mut prio, ledger, &mut failed, m, r, t.elapsed());
+        let (skip, wave): (Vec<Manifest>, Vec<Manifest>) = wave.into_iter().partition(|m| m.unless.iter().any(|u| f.rasters.iter().any(|r| &r.source == u)));
+        for m in &skip {
+            let by: Vec<&String> = m.unless.iter().filter(|u| f.rasters.iter().any(|r| &r.source == *u)).collect();
+            ledger.source(&m.id, Status::Empty, 0, std::time::Duration::ZERO, format!("not run: {by:?} given here by other sources"));
+        }
+        let rasters = &f.rasters;
+        let mut done: Vec<(Manifest, Result<Got>, std::time::Duration)> = pool.install(|| {
+            use rayon::prelude::*;
+            wave.into_par_iter().map(|m| {
+                let t = Instant::now();
+                let given: &[Claim] = if m.adapter == "trained" { &all } else { &[] };
+                let r = fetch_one(&m, proj, half, rasters, given);
+                (m, r, t.elapsed())
+            }).collect()
+        });
+        done.sort_by(|a, b| a.0.id.cmp(&b.0.id));
+        for (m, r, t) in done {
+            take(&mut f, &mut prio, ledger, &mut failed, m, r, t);
+        }
+        pending = rest;
     }
     for m in joins {
         let t = Instant::now();

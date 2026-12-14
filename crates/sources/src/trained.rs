@@ -39,7 +39,42 @@ const BYTE: f32 = u8::MAX as f32;
 /// photo is coarser than the model reads; another tier serves it)
 const NOT_HERE: i32 = 3;
 
+/// the trained models' index tools/trainlib/export.py writes in models_dir
+const INDEX: &str = "index.json";
+
+#[derive(Deserialize)]
+struct Setup {
+    models_dir: String,
+}
+
+/// Why the model a manifest runs cannot run, read from disk without starting Python: its weights
+/// are not in the index or the file is gone, or it was trained only on the --tiny check subset
+/// (tools/trainlib/export.py require). None when the weights are there; a model trained from an
+/// older model file is still refused by tools/infer.py.
+pub fn untrained(m: &Manifest) -> Result<Option<String>> {
+    let p: Params = serde_json::from_value(m.params.clone()).with_context(|| format!("{} params", m.id))?;
+    let s: Setup = map::defs::load("models/setup")?;
+    let dir = map::defs::root().join(&s.models_dir);
+    let idx: serde_json::Value = match std::fs::read(dir.join(INDEX)) {
+        Ok(b) => serde_json::from_slice(&b).with_context(|| format!("parsing {}", dir.join(INDEX).display()))?,
+        Err(_) => serde_json::Value::Null,
+    };
+    let e = &idx[&p.model];
+    let setup = format!("run `python tools/setup.py --model {}`", p.model);
+    let on_disk = e.get("file").and_then(|f| f.as_str()).is_some_and(|f| dir.join(f).exists());
+    Ok(if !on_disk {
+        Some(format!("model {:?} is not trained (missing setup): {setup}", p.model))
+    } else if e.get("tiny").and_then(|t| t.as_bool()).unwrap_or(false) {
+        Some(format!("model {:?} was trained only on the --tiny check subset: {setup}", p.model))
+    } else {
+        None
+    })
+}
+
 pub fn fetch(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster], claims: &[Claim]) -> Result<Got> {
+    if let Some(why) = untrained(m)? {
+        bail!("{why}");
+    }
     let p: Params = serde_json::from_value(m.params.clone()).with_context(|| format!("{} params", m.id))?;
     let model = map::defs::root().join("defs").join("models").join(format!("{}.toml", p.model));
     let n = (2.0 * half / p.px).round() as usize;

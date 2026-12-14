@@ -2,7 +2,7 @@
  "id": "pools_sentinel2",
  "name": "Pools in the Sentinel-2 L2A summer water index (Element 84 Earth Search STAC, keyless COGs on AWS), with the year each first shows",
  "license": "Copernicus Sentinel data, free and open (Copernicus data policy); outputs derived",
- "note": "LOT110: per year 2017-2025 (L2A global from 2017), the median McFeeters water index (B03 green, B08 nir) of the summer scenes under 20 % cloud (June-August north of the equator, December-February south: the months pools are filled), at 10 m; a cell 0.12 over the median of the 50 m window around it is a pool that year (an in-ground pool of 35 m2 or more fills a third of a 10 m cell, enough to lift the index by that much over lawns and roofs: the threshold and size come from the remote's own measurement and stay a judgment until checked). The class is the first year of the run of pool years reaching the latest year. 3 scenes a month at most. The ortho only lends its grid. Read by detected.toml [since].",
+ "notes": ["LOT110: per year 2017-2025 (L2A global from 2017), the median McFeeters water index (B03 green, B08 nir) of the summer scenes under 20 % cloud (June-August north of the equator, December-February south: the months pools are filled), at 10 m; a cell 0.12 over the median of the 50 m window around it is a pool that year (an in-ground pool of 35 m2 or more fills a third of a 10 m cell, enough to lift the index by that much over lawns and roofs: the threshold and size come from the remote's own measurement and stay a judgment until checked). The class is the first year of the run of pool years reaching the latest year. 3 scenes a month at most. The ortho only lends its grid. Read by detected.toml [since]."],
  "role": "raster",
  "adapter": "model",
  "priority": 0,

@@ -2,7 +2,7 @@
  "id": "land_cover_flair",
  "name": "FLAIR land cover (IGNF FLAIR-INC RGB 15-class ResNet34 U-Net), run on the orthophoto",
  "license": "model weights Etalab Open Licence 2.0 (IGNF, Hugging Face hub); outputs derived from the orthophoto",
- "note": "VEG85: a second land-cover model with bare soil, pervious and impervious ground, brushwood and pools. Trained on French BD ORTHO at 0.2 m with no scale augmentation (model card), so the input is resampled to 0.2 m; 19 logits, of which 15, 16, 17 and 19 (clear cut, mixed, ligneous, other) were untrained and are never predicted. Normalisation: the card's channel means 105.08/110.87/101.82 and stds 52.17/45.38/44.0 on 0-255, here on 0-1. The FLAIR-HUB successors (Swin UPerNet) need their own code; the INC U-Net loads with segmentation_models_pytorch.",
+ "notes": ["VEG85: a second land-cover model with bare soil, pervious and impervious ground, brushwood and pools. Trained on French BD ORTHO at 0.2 m with no scale augmentation (model card), so the input is resampled to 0.2 m; 19 logits, of which 15, 16, 17 and 19 (clear cut, mixed, ligneous, other) were untrained and are never predicted. Normalisation: the card's channel means 105.08/110.87/101.82 and stds 52.17/45.38/44.0 on 0-255, here on 0-1. The FLAIR-HUB successors (Swin UPerNet) need their own code; the INC U-Net loads with segmentation_models_pytorch."],
  "role": "raster",
  "adapter": "model",
  "priority": 0,

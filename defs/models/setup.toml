@@ -9,6 +9,10 @@ data_dir = "out/train"
 # the binary that fetches training data through the sources' manifests (`mapmaker dump`)
 mapmaker = "target/release/mapmaker.exe"
 python = "python"
+# model sources a build runs at once (crates/sources fetch_all): each is a Python process holding its
+# model and the place's dump in memory (the OWLv2 detector took 1.6 GB of RAM, its weights a few GB of
+# the GPU's); 4 keeps a 32 GB machine and a single GPU clear: judgment
+model_workers = 4
 
 # Pinned packages: import name -> pip requirement. Versions are the environment the models were
 # first trained in (2026-12-13: torch 2.11+cu128, onnx 1.23, onnxruntime 1.32, scikit-learn 1.9,

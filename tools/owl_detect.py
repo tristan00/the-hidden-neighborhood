@@ -45,7 +45,7 @@ def main():
                 o = model(**enc)
                 # boxes in the tile's own pixels (the processor pads to a square of the longer side)
                 side = max(th, tw)
-                r = proc.post_process_object_detection(o, threshold=cfg["threshold"], target_sizes=torch.tensor([[side, side]], device=dev))[0]
+                r = proc.post_process_grounded_object_detection(o, threshold=cfg["threshold"], target_sizes=torch.tensor([[side, side]], device=dev))[0]
                 for s, lab, b in zip(r["scores"].tolist(), r["labels"].tolist(), r["boxes"].tolist()):
                     x0, y0, x1, y1 = [int(round(v)) for v in b]
                     x0, y0, x1, y1 = max(0, x0), max(0, y0), min(tw, x1), min(th, y1)

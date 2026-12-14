@@ -79,7 +79,7 @@ def count(det, image_path, queries, min_score):
     inputs = proc(text=[queries], images=im, return_tensors="pt")
     with torch.no_grad():
         out = model(**inputs)
-    res = proc.post_process_object_detection(out, threshold=min_score, target_sizes=torch.tensor([[im.height, im.width]]))[0]
+    res = proc.post_process_grounded_object_detection(out, threshold=min_score, target_sizes=torch.tensor([[im.height, im.width]]))[0]
     return len(res["scores"])
 
 

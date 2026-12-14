@@ -2,7 +2,7 @@
  "id": "roof_class_owl",
  "name": "OWLv2 open-vocabulary detector (google/owlv2-base-patch16-ensemble), run on the orthophoto for roof shapes",
  "license": "model weights Apache 2.0 (Google, Hugging Face hub); outputs derived from the orthophoto",
- "note": "BLD112: zero-shot roof shape boxes by text query (Minderer et al. 2023, OWLv2), no training on this imagery; the roof_imagery concept votes them over each footprint and sets a shape only where no source or lidar tells one, reporting its agreement with told shapes beside the always-majority and no-height baselines. Same threshold, ground size and tiling as detect_owl (its note).",
+ "notes": ["BLD112: zero-shot roof shape boxes by text query (Minderer et al. 2023, OWLv2), no training on this imagery; the roof_imagery concept votes them over each footprint and sets a shape only where no source or lidar tells one, reporting its agreement with told shapes beside the always-majority and no-height baselines. Same threshold, ground size and tiling as detect_owl (its notes)."],
  "role": "raster",
  "adapter": "model",
  "priority": 0,
