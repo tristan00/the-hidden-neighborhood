@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/map", "crates/sources", "crates/observe", "crates/observe_buildings", "crates/observe_streets", "crates/observe_lots", "crates/observe_land", "crates/concepts", "crates/verify", "crates/cli", "crates/fill", "crates/game", "crates/sim", "crates/rules", "crates/render_kit", "crates/render_ground", "crates/render_buildings", "crates/render_plants", "crates/render_things", "crates/render"]
+members = ["crates/map", "crates/sources", "crates/observe", "crates/observe_buildings", "crates/observe_streets", "crates/observe_lots", "crates/observe_land", "crates/concepts", "crates/verify", "crates/cli", "crates/fill", "crates/game", "crates/sim", "crates/rules", "crates/render_kit", "crates/render_ground", "crates/render_buildings", "crates/render_plants", "crates/render_things", "crates/render_figures", "crates/render"]
 resolver = "2"
 
 [workspace.package]
