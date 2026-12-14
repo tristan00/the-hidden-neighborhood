@@ -1,0 +1,40 @@
+# Leaf outlines painted into leaf textures (crates/render/src/material/paint.rs on_leaf, VEG46).
+# x runs along the midrib from the base (0-1); widths are half widths as shares of the leaf's length.
+# Judgment: proportions drawn so each blade reads as its genera at texture scale (a leaf is a few
+# dozen texels), from the outline types of the RHS leaf-shape glossary (elliptic, lobed, cordate,
+# palmate, flabellate, acicular).
+# each layer's random stream starts this many hash keys after the previous layer's
+seed_stride = 7
+
+# elliptic, toothed: teeth along the margin, `teeth` of them a blade
+[oval]
+width = 0.25
+teeth = 24.0
+# lobed (oaks): width swings between base and base + lobe, `lobes` swings along the blade
+[lobed]
+width = 0.3
+base = 0.6
+lobe = 0.4
+lobes = 4.0
+# cordate (lindens): a rounded blade (sine to `power`), cut in by `cut` over the first `notch` of it
+[heart]
+width = 0.42
+power = 0.6
+cut = 0.5
+notch = 0.12
+# acicular (conifers)
+[needle]
+width = 0.025
+# palmate (maples, planes): reach from the base swings between base and base + lobe, `lobes` per
+# radian of fan, over a fan of `fan` half turns either side
+[palmate]
+base = 0.55
+lobe = 0.45
+lobes = 2.5
+fan = 0.8
+# flabellate (ginkgos): a fan of `fan` radians either side, its tip notched over `notch` radians
+# by `depth` of its reach
+[wedge]
+fan = 0.55
+notch = 0.06
+depth = 0.25

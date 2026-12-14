@@ -12,8 +12,9 @@ use serde::Deserialize;
 pub struct BridgeDef {
     /// the share of the footprint over mapped bridge outlines
     pub overlap: f64,
-    /// the lidar's heights inside span less than this (m, 10th to 90th percentile): a level deck
+    /// the lidar's heights inside span less than this (m, between the `span` percentiles): a level deck
     pub level_m: f64,
+    pub span: [f64; 2],
     /// heights read on a grid this fine (m)
     pub step: f64,
 }
@@ -53,5 +54,5 @@ pub fn is_deck(w: &World, c: &Claim, d: &BridgeDef) -> bool {
     }
     z.sort_by(|p, q| p.total_cmp(q));
     let q = |s: f64| z[((z.len() - 1) as f64 * s).round() as usize];
-    q(0.9) - q(0.1) < d.level_m
+    q(d.span[1]) - q(d.span[0]) < d.level_m
 }

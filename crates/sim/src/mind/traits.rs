@@ -71,6 +71,8 @@ pub struct BodyDef {
     pub step_share: f64,
     pub size_spread: f64,
     pub condition_sd: f64,
+    /// the body condition scale's ends (1-9)
+    pub condition_scale: [f64; 2],
     pub condition_mass: f64,
     pub adult_age: std::collections::BTreeMap<String, f64>,
     pub old_age: std::collections::BTreeMap<String, f64>,
@@ -87,8 +89,11 @@ fn body_def() -> &'static BodyDef {
 
 pub const PERSON: &str = "person";
 
-/// the middle of the 1-9 body condition scale
-pub const IDEAL_CONDITION: f64 = 5.0;
+/// the middle of the body condition scale (defs/sim/body.toml condition_scale)
+pub fn ideal_condition() -> f64 {
+    let [lo, hi] = body_def().condition_scale;
+    (lo + hi) / 2.0
+}
 
 /// one individual's body and senses
 #[derive(Clone, Debug)]
@@ -149,7 +154,8 @@ fn froude_speed(fr: f64, hip: f64) -> f64 {
 /// the size factor of an individual from a draw in 0..1: the kind's mean times 1 +- the spread
 /// a body condition score from a standard normal draw: about the ideal, rounded, within 1-9
 pub fn condition_score(normal: f64) -> f64 {
-    (IDEAL_CONDITION + body_def().condition_sd * normal).round().clamp(1.0, 9.0)
+    let [lo, hi] = body_def().condition_scale;
+    (ideal_condition() + body_def().condition_sd * normal).round().clamp(lo, hi)
 }
 
 pub fn size_factor(draw: f64) -> f64 {
@@ -204,14 +210,14 @@ impl Traits {
             diet: common.diet.clone(),
             defence: common.defence.clone(),
             safe_drop: common.safe_drop_m,
-            condition: IDEAL_CONDITION,
+            condition: ideal_condition(),
         })
     }
     /// the same body at a body condition score: heavier or lighter by condition_mass a point from
     /// the ideal, its girth (and the disc it takes) with the square root of the mass
     pub fn with_condition(mut self, score: f64) -> Traits {
         let b = body_def();
-        let k = (1.0 + b.condition_mass * (score - IDEAL_CONDITION)).max(f64::EPSILON);
+        let k = (1.0 + b.condition_mass * (score - ideal_condition())).max(f64::EPSILON);
         self.mass *= k;
         if !self.person {
             self.radius *= k.sqrt();

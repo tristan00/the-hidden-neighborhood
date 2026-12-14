@@ -140,4 +140,5 @@ other = { levels = 1.0, floor_height = 3.0, plinth = 0.0, wall_material = "unkno
 [bridge]
 overlap = 0.5
 level_m = 0.5
+span = [0.1, 0.9]
 step = 1.0

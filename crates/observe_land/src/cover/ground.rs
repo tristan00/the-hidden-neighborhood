@@ -51,7 +51,7 @@ fn boxed(m: &MultiPolygon, fill: f64) -> MultiPolygon {
     let pieces = m.0.iter().map(|p| {
         let one = gx::mp(p.clone());
         match gx::obb(&one) {
-            Some((c, u, hl, hw)) if hl * hw > 0.0 && p.unsigned_area() >= fill * 4.0 * hl * hw => {
+            Some((c, u, hl, hw)) if hl * hw > 0.0 && p.unsigned_area() >= fill * (2.0 * hl) * (2.0 * hw) => {
                 let v = P { x: -u.y, y: u.x };
                 let at = |a: f64, b: f64| P { x: c.x + u.x * a + v.x * b, y: c.y + u.y * a + v.y * b };
                 gx::mp(gx::poly(vec![at(-hl, -hw), at(hl, -hw), at(hl, hw), at(-hl, hw), at(-hl, -hw)]))

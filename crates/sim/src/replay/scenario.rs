@@ -24,7 +24,7 @@ pub struct Outcome {
 }
 
 fn spawn(kind: &str, at: Pt, goal: Option<Pt>, name: &str) -> Spawn {
-    Spawn { kind: kind.into(), at, age: if kind == "person" { 35.0 } else { 3.0 }, name: name.into(), goal, gait: None }
+    Spawn { kind: kind.into(), at, age: if kind == "person" { def().course.person_age } else { def().course.age }, name: name.into(), goal, gait: None }
 }
 
 fn run_for(sim: &mut Sim, secs: f64, mut stop: impl FnMut(&Sim) -> bool) {
@@ -187,10 +187,11 @@ pub fn run(name: &str, map: &Map, layer: &GameLayer) -> Result<Outcome> {
             for _ in 0..sc.speed_ticks {
                 sim.step(&[]);
             }
-            let ms = t.elapsed().as_secs_f64() * 1000.0 / sc.speed_ticks as f64;
+            let ms_per_s = map::units::decimal_scale(3);
+            let ms = t.elapsed().as_secs_f64() * ms_per_s / sc.speed_ticks as f64;
             let moving = sim.agents.iter().filter(|a| a.body.speed > 0.0).count();
-            lines.push(format!("{} bodies ({} moving): {ms:.2} ms a tick, {:.1}x real time on one core", sim.agents.len(), moving, sim.clock.dt * 1000.0 / ms));
-            ms < sim.clock.dt * 1000.0
+            lines.push(format!("{} bodies ({} moving): {ms:.2} ms a tick, {:.1}x real time on one core", sim.agents.len(), moving, sim.clock.dt * ms_per_s / ms));
+            ms < sim.clock.dt * ms_per_s
         }
         _ => bail!("no scenario {name} (one of {ALL:?})"),
     };
@@ -203,7 +204,7 @@ pub fn run(name: &str, map: &Map, layer: &GameLayer) -> Result<Outcome> {
 fn climb(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> {
     let sc = &def().scenario;
     let d = crate::body::def();
-    let raccoon = Traits::of("raccoon", 3.0, 1.0)?;
+    let raccoon = Traits::of("raccoon", def().course.age, 1.0)?;
     let rough = |m: &str| d.grip.wall_material.get(m).is_some_and(|g| g == "rough");
     let inner = |p: Pt| p[0].abs() < map.meta.half_size - sc.sneak_m && p[1].abs() < map.meta.half_size - sc.sneak_m;
     let wall = map
@@ -247,8 +248,8 @@ fn climb(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> 
 /// over a tall barrier: a fox jumps it, a person does not get over, a rat squeezes or climbs
 fn fence(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> {
     let sc = &def().scenario;
-    let fox = Traits::of("red_fox", 3.0, 1.0)?;
-    let person = Traits::of("person", 35.0, 1.0)?;
+    let fox = Traits::of("red_fox", def().course.age, 1.0)?;
+    let person = Traits::of("person", def().course.person_age, 1.0)?;
     let bi = map
         .barriers
         .iter()
@@ -306,7 +307,7 @@ fn night(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> 
     let ds = doors(map);
     for (e, d) in ds.iter().step_by((ds.len() / sc.night_each).max(1)).take(sc.night_each).enumerate() {
         let far = ds.iter().copied().max_by(|a, b| geom::dist(*a, *d).total_cmp(&geom::dist(*b, *d)));
-        spawns.push(Spawn { kind: "person".into(), at: *d, age: 40.0, name: format!("night walker {e}"), goal: far, gait: None });
+        spawns.push(Spawn { kind: "person".into(), at: *d, age: def().course.person_age, name: format!("night walker {e}"), goal: far, gait: None });
     }
     let mut sim = Sim::new(map.clone(), layer.clone(), spec(map, true, spawns))?;
     sim.watch = true;
@@ -333,7 +334,7 @@ fn sneak(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> 
     let sim = Sim::new(map.clone(), layer.clone(), spec(map, false, vec![spawn("person", at, None, "watcher")]))?;
     let me = &sim.agents[0].body;
     let ahead = geom::heading(me.yaw);
-    let fox = Traits::of("red_fox", 3.0, 1.0)?;
+    let fox = Traits::of("red_fox", def().course.age, 1.0)?;
     let lux = sim.senses.light(at, me.z, sim.clock.sun(), &[]);
     let look = |p: Pt, gait| sim.senses.sight(&sim.solids, me.p, me.z + me.eye(), me.yaw, &me.t, &Seen { p, z: me.z, height: fox.height, size: fox.height, gait, indoor: None }, lux);
     let behind = look(geom::sub(at, geom::mul(ahead, sc.sneak_m)), Gait::Sneak);

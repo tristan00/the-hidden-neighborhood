@@ -18,13 +18,25 @@ pub struct Def {
     frame: f64,
     /// the canopy: depth out from the wall, thickness, and its underside over the window's head (m)
     canopy: [f64; 3],
-    /// the menu board: width, height, its foot over the ground, its distance before the window
-    /// along the wall and out from it (m), the post's side (m)
-    board: [f64; 6],
+    /// the menu board
+    board: Board,
     frame_colour: Rgb,
     pane: Rgb,
     canopy_colour: Rgb,
     board_colour: Rgb,
+}
+
+/// the menu board: width, height, its foot over the ground, its distance before the window along
+/// the wall and out from it (m), the post's side (m)
+#[derive(Deserialize, Clone, Copy)]
+#[serde(deny_unknown_fields)]
+pub struct Board {
+    width: f64,
+    height: f64,
+    foot: f64,
+    before: f64,
+    out: f64,
+    post: f64,
 }
 
 pub fn draw(b: &mut Builder, bl: &Building, d: &Def) {
@@ -63,7 +75,7 @@ pub fn draw(b: &mut Builder, bl: &Building, d: &Def) {
     let cz = (z + sill + h + f + over).min(z + bl.eave);
     b.boxy(at(mid, depth / 2.0), u, w + 2.0 * depth, depth, cz, cz + thick, &Paint::new("trim", d.canopy_colour));
     // the menu board before the window, on its post
-    let [bw, bh, foot, before, off, post] = d.board;
+    let Board { width: bw, height: bh, foot, before, out: off, post } = d.board;
     let s = (mid - before).max(bw / 2.0);
     let p = at(s, off);
     b.boxy(p, u, post, post, z, z + foot, &frame);

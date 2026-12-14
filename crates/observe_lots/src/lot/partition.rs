@@ -315,8 +315,9 @@ fn meet(lines: &[Line]) -> Option<P> {
     }
     let det = a * c - b * b;
     // parallel lines leave the normal matrix singular: its determinant is the lines' summed squared
-    // sines, under 1e-6 within about 0.06 deg
-    (det.abs() > 1e-6).then(|| P { x: (c * u - b * v) / det, y: (a * v - b * u) / det })
+    // sines; under the square of the geometry's length tolerance (defs/geometry.toml eps_len) they
+    // are taken as parallel
+    (det.abs() > map::gx::gd().eps_len.powi(2)).then(|| P { x: (c * u - b * v) / det, y: (a * v - b * u) / det })
 }
 
 /// an arc's corners: the simplified vertices, each inner one moved to where the lines fitted to the

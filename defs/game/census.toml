@@ -15,6 +15,11 @@
 # school: hours the school day runs (local solar time); weekend: ISO weekdays of the weekend
 # apartment_m2: mean floor area of a dwelling in a multi-dwelling building
 
+# the household-size tilt's search bracket (households.rs tilt): exp(+-8) per person moves every
+# share to the smallest or largest size (a factor of e^8, about 3000, a person), so any mean the
+# sizes can reach lies inside it
+tilt_max = 8.0
+
 [country.USA]
 # US Census Bureau, CPS ASEC 2022, table HH-4 (households by size); ACS 2022 1-year, table S0101
 # (under 18: 21.7 %, 65+: 17.3 %); AVMA Pet Ownership and Demographics Sourcebook 2017-2018 (dogs

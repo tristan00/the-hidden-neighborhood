@@ -136,7 +136,6 @@ fn overhead(c: &mut Ctx, d: &Def) {
 
 /// the map's rate the drainage model predicts (tools/infer.py names a site rate by its model)
 const DRAINAGE_RATE: &str = "drainage";
-const M_PER_KM: f64 = 1000.0;
 
 fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
     let opt = toml::Table::new();
@@ -160,7 +159,7 @@ fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
     // meta) as the last default: the same count of inlets spread over the low points
     let mut defaults = d.sag_share.clone();
     if let Some((per_km, by)) = c.map.meta.rates.get(DRAINAGE_RATE) {
-        let km: f64 = c.map.streets.iter().filter(|s| d.drain_classes.contains(&s.class)).map(|s| gx::length(&common::line(&s.line))).sum::<f64>() / M_PER_KM;
+        let km: f64 = c.map.streets.iter().filter(|s| d.drain_classes.contains(&s.class)).map(|s| gx::length(&common::line(&s.line))).sum::<f64>() / map::units::decimal_scale(3);
         defaults.push(Cited { value: toml::Value::Float((per_km * km / lows.len() as f64).min(1.0)), source: format!("{by}: {per_km:.1} inlets per km of draining street"), coverage: vec![] });
     }
     // a source that maps inlets completely answered here (map meta known): the low points without

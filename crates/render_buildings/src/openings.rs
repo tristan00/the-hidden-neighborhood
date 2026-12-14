@@ -60,6 +60,8 @@ pub struct Door {
     pub plank: f64,
     pub groove: f64,
     pub groove_shade: f64,
+    /// the dark room's face this far (m) behind the leaf
+    pub dark_depth: f64,
 }
 
 /// curtains and blinds behind a window's glass, where the map's window states them (fill/facade
@@ -88,6 +90,8 @@ pub struct Vent {
     /// the grille's slat pitch and the depth behind the wall face (m)
     pub slat: f64,
     pub depth: f64,
+    /// each slat blade's thickness (m)
+    pub blade: f64,
 }
 
 #[derive(Deserialize)]
@@ -247,7 +251,7 @@ fn vent(at: &mut At, o: &Opening, v: &Vent, w: f64, z0: f64, z1: f64, r: f64) {
     let n = ((z1 - z0) / v.slat).floor() as usize;
     for k in 0..n {
         let z = z0 + (k as f64 + 0.5) * v.slat;
-        at.block(-w / 2.0, w / 2.0, -r - v.depth / 2.0, -r, z - v.slat / 4.0, z + v.slat / 4.0, &paint);
+        at.block(-w / 2.0, w / 2.0, -r - v.depth / 2.0, -r, z - v.blade / 2.0, z + v.blade / 2.0, &paint);
     }
 }
 
@@ -276,7 +280,7 @@ fn door(at: &mut At, o: &Opening, def: &Def, glass: &Paint, w: f64, z0: f64, z1:
     let raised = o.attrs.get("raised").and_then(|v| v.parse::<f64>().ok()).map_or(0.0, |s| s.clamp(0.0, 1.0));
     let z0 = if raised > 0.0 {
         let top = z0 + (z1 - z0) * raised;
-        at.block(-w / 2.0, w / 2.0, -r - dd.depth - 0.02, -r - dd.depth, z0, top, &dark);
+        at.block(-w / 2.0, w / 2.0, -r - dd.depth - dd.dark_depth, -r - dd.depth, z0, top, &dark);
         top
     } else {
         z0
@@ -287,7 +291,7 @@ fn door(at: &mut At, o: &Opening, def: &Def, glass: &Paint, w: f64, z0: f64, z1:
     // a door stated open: the dark room through the opening, the leaf swung in about its hinge
     let ajar = o.attrs.get("ajar").map(|v| if v == "yes" { dd.ajar_deg } else { v.parse::<f64>().unwrap_or(0.0) }).unwrap_or(0.0);
     if ajar > 0.0 {
-        at.block(-w / 2.0, w / 2.0, -r - dd.depth - 0.02, -r - dd.depth, z0, z1, &dark);
+        at.block(-w / 2.0, w / 2.0, -r - dd.depth - dd.dark_depth, -r - dd.depth, z0, z1, &dark);
         let a = ajar.to_radians();
         let hinge = at.u - w / 2.0;
         let p = at.p;

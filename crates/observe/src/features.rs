@@ -42,8 +42,9 @@ fn shape(poly: &geo::MultiPolygon) -> Option<Shape> {
     let perim: f64 = poly.0.iter().map(|p| Euclidean.length(p.exterior())).sum();
     let b = poly.bounding_rect()?;
     let (w, h) = (b.width(), b.height());
-    // compactness: 4 pi A / P^2 (1 for a circle); elongation: the bounding box's long side over its short
-    Some(Shape { c, area, compact: if perim > 0.0 { 4.0 * std::f64::consts::PI * area / (perim * perim) } else { 0.0 }, elong: w.max(h) / w.min(h).max(f64::EPSILON), perim })
+    // compactness: 4 pi A / P^2 = 2 tau A / P^2 (1 for a circle, Polsby-Popper); elongation: the
+    // bounding box's long side over its short
+    Some(Shape { c, area, compact: if perim > 0.0 { 2.0 * std::f64::consts::TAU * area / (perim * perim) } else { 0.0 }, elong: w.max(h) / w.min(h).max(f64::EPSILON), perim })
 }
 
 fn median(mut v: Vec<f64>) -> f64 {
@@ -71,7 +72,8 @@ pub fn table(w: &World) -> Result<String> {
     let lidar = w.raster("lidar").and_then(|r| r.band("height").map(|b| (r, b)));
     let mut out = String::from("fid\tclass\tarea\tperimeter\tcompactness\telongation\tshared_share\trow\tneighbours\troad_m\tctx_area_median\tctx_levels_median\tctx_same_class_share");
     for q in &d.lidar_q {
-        let _ = write!(out, "\tlidar_q{:02.0}", q * 100.0);
+        // the quantile as a percentile (hundredths)
+        let _ = write!(out, "\tlidar_q{:02.0}", q * map::units::decimal_scale(2));
     }
     out.push('\n');
     for (i, b) in w.bld.iter().enumerate() {

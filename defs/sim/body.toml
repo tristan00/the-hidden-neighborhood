@@ -59,6 +59,7 @@ size_spread = 0.06
 # body condition on the 1-9 scale (WSAVA body condition score: 5 ideal, each point about 10% of
 # body mass over or under it); individuals drawn about 5 with a spread of 1 point (GAM249)
 condition_sd = 1.0
+condition_scale = [1.0, 9.0]
 condition_mass = 0.1
 # age stages: young below adult_age, old from old_age (years). People: adulthood at 18, old age at
 # 65 (UN/WHO convention); small wild mammals breed in their first year (red fox, raccoon, badger

@@ -76,3 +76,14 @@ lift_colour = [200, 200, 205]
 casing = 0.07
 sill = [0.15, 0.025]
 wall_depth = 0.3
+# the casing (architrave) 18 mm proud of the wall (an 18 mm timber architrave)
+casing_depth = 0.018
+# the corner darkening 2 mm off the wall, wall tiles 6 mm (a 6 mm glazed wall tile), so each draws
+# over what is under it
+ao_depth = 0.002
+tile_depth = 0.006
+# a coir door mat 10 mm thick
+mat_thickness = 0.01
+# eight samples down a rafter between two rafters (judgment: the roof's slope is followed to a few
+# centimetres at 0.6 m spacing)
+rafter_samples = 8.0

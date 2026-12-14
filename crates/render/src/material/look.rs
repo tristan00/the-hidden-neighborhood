@@ -33,15 +33,10 @@ pub enum Look {
 }
 
 impl Look {
+    /// the shader's code: the variant's place in the list above, from 0 (world.wesl reads them in
+    /// this order)
     pub fn code(self) -> f32 {
-        match self {
-            Look::Plain => 0.0,
-            Look::Rooms => 1.0,
-            Look::Water => 2.0,
-            Look::ClearWater => 3.0,
-            Look::Foliage => 4.0,
-            Look::Unlit => 5.0,
-        }
+        f32::from(self as u8)
     }
 }
 
@@ -171,7 +166,7 @@ pub fn uniform(u: &mut SurfaceUniform, row: RowLook, d: &LookDef, w: &Weather, p
 /// an empty list is one texel of zeros (the shader skips a point whose w is 0)
 pub fn lit_image(points: &[Vec3]) -> Image {
     let n = points.len().max(1);
-    let mut data: Vec<u8> = Vec::with_capacity(n * 16);
+    let mut data: Vec<u8> = Vec::with_capacity(n * std::mem::size_of::<[f32; 4]>());
     for k in 0..n {
         let v = points.get(k).map_or([0.0f32; 4], |p| [p.x, p.y, p.z, 1.0]);
         for c in v {

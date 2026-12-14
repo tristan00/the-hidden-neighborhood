@@ -48,7 +48,7 @@ pub fn run(lines: &mut Vec<String>) -> Result<bool> {
         ok &= t.hip > 0.0 && t.hip <= t.height && t.walk < t.run;
         lines.push(format!(
             "{kind}: {:.1} kg, {:.2} m tall; walk {:.1} run {:.1} m/s; safe drop {:.1} m, hurt at {:?} m: {:?}; gaps {}; climbs {:?}; carries {carry}; belly {:.2} m",
-            t.mass, t.height, t.walk, t.run, t.safe_drop, c.drops, hurts.iter().map(|h| (h * 100.0).round() / 100.0).collect::<Vec<_>>(), gaps.join(" "), climbs, belly
+            t.mass, t.height, t.walk, t.run, t.safe_drop, c.drops, hurts.iter().map(|h| map::units::round_dp(*h, 2)).collect::<Vec<_>>(), gaps.join(" "), climbs, belly
         ));
     }
     // the cost of a body step on the course: a walk across it
@@ -59,6 +59,7 @@ pub fn run(lines: &mut Vec<String>) -> Result<bool> {
     for _ in 0..c.max_ticks {
         body::step(&mut b, &it, &solids, dt);
     }
-    lines.push(format!("a body step costs {:.1} us on the course", t0.elapsed().as_secs_f64() * 1e6 / c.max_ticks as f64));
+    let ms_per_s = map::units::decimal_scale(3);
+    lines.push(format!("a body step costs {:.4} ms on the course", t0.elapsed().as_secs_f64() * ms_per_s / c.max_ticks as f64));
     Ok(ok)
 }

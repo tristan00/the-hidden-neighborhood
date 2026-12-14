@@ -58,6 +58,15 @@ pub struct Trim {
     casing: f64,
     sill: [f64; 2],
     wall_depth: f64,
+    /// the casing's depth proud of the wall (m)
+    casing_depth: f64,
+    /// how far (m) the corner darkening and the tiles stand off the wall (each over the one under)
+    ao_depth: f64,
+    tile_depth: f64,
+    /// a door mat's thickness (m)
+    mat_thickness: f64,
+    /// samples down a rafter between two rafters' spacing
+    rafter_samples: f64,
 }
 
 /// the roof's underside over a point (absolute height), where the building has a pitched roof of
@@ -100,7 +109,9 @@ impl Under {
 /// the inward unit normal of a ring's edge a->c (the side its points' interior lies on)
 pub(crate) fn inward(ring: &[Vec<Pt>], a: Pt, u: Pt) -> Pt {
     let n = [-u[1], u[0]];
-    let probe = [a[0] + u[0] * 0.01 + n[0] * 0.01, a[1] + u[1] * 0.01 + n[1] * 0.01];
+    // one unit of the map's last kept decimal along the edge and off it
+    let e = map::units::decimal_scale(-map::gx::gd().decimals);
+    let probe = [a[0] + u[0] * e + n[0] * e, a[1] + u[1] * e + n[1] * e];
     if inside(ring, probe) {
         n
     } else {
@@ -158,10 +169,10 @@ pub fn rooms(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, wall: 
                         // the corner's darkening, step by step up from the floor, under the bands
                         for (k, shade) in t.ao_shades.iter().enumerate() {
                             let z0 = z + k as f64 * t.ao_step;
-                            band(b, 0.002, z0, z0 + t.ao_step, scale(wall, *shade), "inner_wall");
+                            band(b, t.ao_depth, z0, z0 + t.ao_step, scale(wall, *shade), "inner_wall");
                         }
                         if tiled {
-                            band(b, 0.006, z, z + t.tile_height, t.tile_colour, "inner_wall/tile");
+                            band(b, t.tile_depth, z, z + t.tile_height, t.tile_colour, "inner_wall/tile");
                         }
                         band(b, t.skirting[1], z, z + t.skirting[0], t.skirting_colour, "trim");
                         let cz = ceiling(off((s0 + s1) / 2.0, 0.0));
@@ -190,7 +201,7 @@ pub fn attic(b: &mut Builder, bl: &Building, lvl: &Level, z: f64, under: &Under,
     let (a0, a1) = pts.iter().map(|p| proj(*p, along)).fold((f64::INFINITY, f64::NEG_INFINITY), |m, v| (m.0.min(v), m.1.max(v)));
     let (c0, c1) = pts.iter().map(|p| proj(*p, across)).fold((f64::INFINITY, f64::NEG_INFINITY), |m, v| (m.0.min(v), m.1.max(v)));
     // rafters run down the slopes, across the ridge's direction, one each `spacing` along it
-    let step = rw.max(spacing / 8.0);
+    let step = rw.max(spacing / t.rafter_samples);
     let mut s = a0 + spacing / 2.0;
     while s < a1 {
         let mut run: Vec<([f64; 3], [f64; 3])> = vec![];
@@ -282,7 +293,7 @@ pub fn mats(b: &mut Builder, bl: &Building, z: f64, t: &Trim) {
         let n = inward(&bl.rings, a, u);
         let k = t.wall_depth + t.mat[1] / 2.0;
         let p = [a[0] + u[0] * o.along + n[0] * k, a[1] + u[1] * o.along + n[1] * k];
-        b.boxy(p, u, t.mat[0].min(o.width), t.mat[1], z + o.sill, z + o.sill + 0.01, &paint);
+        b.boxy(p, u, t.mat[0].min(o.width), t.mat[1], z + o.sill, z + o.sill + t.mat_thickness, &paint);
     }
 }
 
@@ -361,10 +372,10 @@ pub fn linings(b: &mut Builder, bl: &Building, t: &Trim) {
         let c = r[(o.edge + 1) % r.len()];
         let Some((u, _)) = dir(a, c) else { continue };
         let n = inward(&bl.rings, a, u);
-        let k = t.wall_depth + t.casing / 4.0;
+        let k = t.wall_depth + t.casing_depth;
         let at = |s: f64, k: f64| -> Pt { [a[0] + u[0] * (o.along + s) + n[0] * k, a[1] + u[1] * (o.along + s) + n[1] * k] };
         let (z0, z1, w) = (bl.base + o.sill, bl.base + o.sill + o.height, o.width);
-        let depth = t.casing / 4.0;
+        let depth = t.casing_depth;
         b.boxy(at(-w / 2.0 - t.casing / 2.0, k), u, t.casing, depth, z0, z1 + t.casing, &paint);
         b.boxy(at(w / 2.0 + t.casing / 2.0, k), u, t.casing, depth, z0, z1 + t.casing, &paint);
         b.boxy(at(0.0, k), u, w + 2.0 * t.casing, depth, z1, z1 + t.casing, &paint);

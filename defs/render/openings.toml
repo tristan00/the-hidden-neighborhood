@@ -57,6 +57,8 @@ colour = [235, 235, 230]
 hole = [25, 25, 25]
 slat = 0.025
 depth = 0.05
+# blades half the pitch thick (a louvred air brick's open half)
+blade = 0.0125
 
 [casing]
 width = 0.09
@@ -78,6 +80,8 @@ shade = 0.85
 plank = 0.12
 groove = 0.01
 groove_shade = 0.6
+# the unlit room's face 20 mm behind the leaf (just off it, so it draws behind)
+dark_depth = 0.02
 
 # A drive-through (crates/render_buildings/src/drive.rs), where a business states drive_through=yes.
 # The serving window 1.2 m wide, its sill 1.0 m up (a car window's height: the remote's hatch), 1.0 m
@@ -89,7 +93,7 @@ groove_shade = 0.6
 window = [1.2, 1.0, 1.0]
 frame = 0.06
 canopy = [1.0, 0.15, 0.3]
-board = [1.5, 1.2, 0.9, 8.0, 1.5, 0.1]
+board = { width = 1.5, height = 1.2, foot = 0.9, before = 8.0, out = 1.5, post = 0.1 }
 frame_colour = [60, 60, 62]
 pane = [40, 50, 55]
 canopy_colour = [235, 235, 230]

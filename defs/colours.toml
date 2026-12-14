@@ -2,6 +2,21 @@
 # Source: W3C CSS Color Module Level 4, section 6.1 "Named Colors" (the 148 CSS keywords),
 # https://www.w3.org/TR/css-color-4/#named-colors. Hex values (#rgb, #rrggbb) are read directly.
 # A stated colour that is neither is counted in the ledger as unread, never guessed.
+# Colour arithmetic fixed by standards (crates/map/src/colour.rs):
+# the sRGB transfer function (IEC 61966-2-1:1999, 5.2): a channel c in 0-1 is linear c / 12.92 up to
+# 0.04045, else ((c + 0.055) / 1.055) ^ 2.4
+srgb_knee = 0.04045
+srgb_slope = 12.92
+srgb_offset = 0.055
+srgb_gamma = 2.4
+# relative luminance weights of linear R, G, B (WCAG 2.1, "relative luminance"; ITU-R BT.709-6 luma)
+luminance = [0.2126, 0.7152, 0.0722]
+# the contrast ratio's flare term: (L1 + 0.05) / (L2 + 0.05) (WCAG 2.1, "contrast ratio")
+contrast_flare = 0.05
+# FNV-1a 64-bit offset basis and prime (Fowler, Noll, Vo; IETF draft-eastlake-fnv-21, 2.1), hex
+fnv_offset = "cbf29ce484222325"
+fnv_prime = "100000001b3"
+
 [names]
 aliceblue = "#f0f8ff"
 antiquewhite = "#faebd7"

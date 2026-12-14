@@ -17,6 +17,8 @@ use std::sync::OnceLock;
 #[serde(deny_unknown_fields)]
 pub struct Def {
     pub hash_every: u64,
+    /// journal lines a debug answer carries, newest first
+    pub journal_tail: usize,
     pub scenario: ScenarioDef,
     pub course: CourseDef,
 }

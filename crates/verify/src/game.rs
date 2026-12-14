@@ -348,7 +348,7 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
         measure(&g, &d.lawn_classes, &c.out, &mut drive);
     }
     // to the decimetre
-    let dm = |x: f64| (x * 10.0).round() / 10.0;
+    let dm = |x: f64| map::units::round_dp(x, 1);
     Ok(json!({
         "front_paths_m_on_lawn": dm(walk.lawn),
         "front_paths_m_through_buildings": dm(walk.building),

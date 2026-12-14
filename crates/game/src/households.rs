@@ -73,6 +73,8 @@ pub struct Ages {
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct CensusDef {
+    /// the household-size tilt's bracket (tilt)
+    pub tilt_max: f64,
     pub country: BTreeMap<String, Country>,
     pub ages: Ages,
 }
@@ -86,16 +88,12 @@ const SENIORS: &str = "seniors_share";
 const NO_CAR: &str = "no_car_share";
 const TWO_CARS: &str = "two_cars_share";
 const OWNERS: &str = "owner_share";
-/// bisection steps for the tilt: each halves the bracket, 60 reach a double's precision
-const TILT_STEPS: usize = 60;
-/// the tilt's bracket: exp(±8) per person moves every share to the smallest or largest size
-const TILT_MAX: f64 = 8.0;
 
 /// household-size shares (sizes 1..n, the last `top` persons on average) tilted to a mean: the
 /// shares closest to the national ones (least relative entropy) with that mean, w_i ∝ p_i e^(t x_i)
 /// (Csiszár 1975, I-divergence geometry), t found by bisection; a mean outside the sizes' range
 /// gives the nearest end
-fn tilt(p: &[f64], top: f64, mean: f64) -> Vec<f64> {
+fn tilt(p: &[f64], top: f64, mean: f64, tilt_max: f64) -> Vec<f64> {
     let x: Vec<f64> = (1..=p.len()).map(|s| if s == p.len() { top } else { s as f64 }).collect();
     let at = |t: f64| -> (Vec<f64>, f64) {
         let w: Vec<f64> = p.iter().zip(&x).map(|(pi, xi)| pi * (t * xi).exp()).collect();
@@ -104,9 +102,13 @@ fn tilt(p: &[f64], top: f64, mean: f64) -> Vec<f64> {
         let m = w.iter().zip(&x).map(|(wi, xi)| wi * xi).sum();
         (w, m)
     };
-    let (mut lo, mut hi) = (-TILT_MAX, TILT_MAX);
-    for _ in 0..TILT_STEPS {
+    // bisection down to a double's precision: until the midpoint is one of the ends
+    let (mut lo, mut hi) = (-tilt_max, tilt_max);
+    loop {
         let mid = (lo + hi) / 2.0;
+        if mid <= lo || mid >= hi {
+            break;
+        }
         if at(mid).1 < mean {
             lo = mid;
         } else {
@@ -157,7 +159,8 @@ pub fn run(c: &mut Ctx, census: Option<Country>) -> Result<()> {
     // a local mean household size the demographics model predicts for the place (the map's meta
     // rates, inferred): the national shares tilted to it
     if let Some((mean, by)) = c.map.meta.rates.get(HOUSEHOLD_SIZE) {
-        k.size = tilt(&k.size, k.size5, *mean);
+        let tilt_max = def::<CensusDef>("census")?.tilt_max;
+        k.size = tilt(&k.size, k.size5, *mean, tilt_max);
         c.note("households", "household size", &format!("national shares tilted to a mean of {mean:.2} persons ({by})"));
     }
     let rates = &c.map.meta.rates;

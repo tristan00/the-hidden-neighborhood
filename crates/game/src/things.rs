@@ -289,7 +289,8 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     }
     // yard objects as things (GAM160): beds grow with the month's warmth (the place's monthly
     // normals), beds and play sets are used from a spot beside them on their home's side
-    let month = cal.start.get(5..7).and_then(|m| m.parse::<usize>().ok());
+    // the month field of the ISO 8601 date (YYYY-MM-DD)
+    let month = cal.start.split('-').nth(1).and_then(|m| m.parse::<usize>().ok());
     let warmth = month.and_then(|m| map.season.as_ref()?.temp_c.get(m.checked_sub(1)?).copied());
     for t in out.iter_mut() {
         let Some(k) = d.kind.get(&t.kind) else { continue };

@@ -87,7 +87,7 @@ fn on_run(sim: &mut Sim, r: Request) -> Result<Value> {
         Request::Debug => {
             let i = sim.player;
             let slots: Vec<Value> = i.map(|i| act::actions(sim, i).into_iter().map(|(slot, c, why)| json!({"slot": slot, "command": c.text(), "why": why})).collect()).unwrap_or_default();
-            let tail: Vec<&String> = sim.journal.iter().rev().take(20).collect();
+            let tail: Vec<&String> = sim.journal.iter().rev().take(super::def().journal_tail).collect();
             json!({
                 "ok": true,
                 "t": sim.now(),

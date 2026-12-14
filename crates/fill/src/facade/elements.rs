@@ -46,7 +46,7 @@ pub fn fascia(spec: &Spec, b: &Building, run: &Run, s0: f64, s1: f64, head: f64)
     let stated = biz.and_then(|x| x.attrs.get("colour")).and_then(|c| map::colour::parse(c));
     let board = match stated {
         Some(c) => {
-            let grey = (c.iter().map(|v| *v as f64).sum::<f64>() / 3.0).round();
+            let grey = (c.iter().map(|v| *v as f64).sum::<f64>() / c.len() as f64).round();
             c.map(|v| (v as f64 + (grey - v as f64) * sh.sign_mute).round() as u8)
         }
         None if !sh.sign_palette.is_empty() => {
@@ -57,7 +57,7 @@ pub fn fascia(spec: &Spec, b: &Building, run: &Run, s0: f64, s1: f64, head: f64)
         None => return e,
     };
     e.colour = board.to_vec();
-    let (white, black) = ([255u8, 255, 255], [0u8, 0, 0]);
+    let (white, black) = ([u8::MAX; 3], [u8::MIN; 3]);
     let ink = if map::colour::contrast(board, white) >= map::colour::contrast(board, black) { white } else { black };
     e.attrs.insert("ink".into(), format!("{},{},{}", ink[0], ink[1], ink[2]));
     e

@@ -6,6 +6,68 @@
 use super::noise::{cells, fbm, hash, smooth};
 use serde::Deserialize;
 use std::f32::consts::{PI, TAU};
+use std::sync::OnceLock;
+
+/// leaf outline proportions (defs/render/leaves.toml)
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LeafDef {
+    seed_stride: u32,
+    oval: Oval,
+    lobed: Lobed,
+    heart: Heart,
+    needle: Needle,
+    palmate: Palmate,
+    wedge: Wedge,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Oval {
+    width: f32,
+    teeth: f32,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lobed {
+    width: f32,
+    base: f32,
+    lobe: f32,
+    lobes: f32,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Heart {
+    width: f32,
+    power: f32,
+    cut: f32,
+    notch: f32,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Needle {
+    width: f32,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Palmate {
+    base: f32,
+    lobe: f32,
+    lobes: f32,
+    fan: f32,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wedge {
+    fan: f32,
+    notch: f32,
+    depth: f32,
+}
+
+static LEAF: OnceLock<LeafDef> = OnceLock::new();
+
+fn leaf_def() -> &'static LeafDef {
+    map::defs::once(&LEAF, "render/leaves")
+}
 
 /// how a course's face rises across it
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -78,20 +140,21 @@ fn on_leaf(shape: Shape, x: f32, y: f32, teeth: f32) -> Option<f32> {
         return None;
     }
     let ay = y.abs();
+    let d = leaf_def();
     // half width at x along the blade, as a share of the length
     let half = match shape {
-        Shape::Oval => 0.25 * (PI * x).sin() * (1.0 - teeth * (x * 24.0).fract()),
-        Shape::Lobed => 0.3 * (PI * x).sin() * (0.6 + 0.4 * (x * 4.0 * PI).cos().abs()),
-        Shape::Heart => 0.42 * (PI * x).sin().powf(0.6) * (1.0 - 0.5 * (1.0 - (x / 0.12).min(1.0))),
-        Shape::Needle => 0.025,
+        Shape::Oval => d.oval.width * (PI * x).sin() * (1.0 - teeth * (x * d.oval.teeth).fract()),
+        Shape::Lobed => d.lobed.width * (PI * x).sin() * (d.lobed.base + d.lobed.lobe * (x * d.lobed.lobes * PI).cos().abs()),
+        Shape::Heart => d.heart.width * (PI * x).sin().powf(d.heart.power) * (1.0 - d.heart.cut * (1.0 - (x / d.heart.notch).min(1.0))),
+        Shape::Needle => d.needle.width,
         Shape::Palmate | Shape::Wedge => {
             // polar from the base: lobes (palmate) or a fan with a notch (wedge)
             let (r, a) = ((x * x + y * y).sqrt(), y.atan2(x));
             let reach = match shape {
-                Shape::Palmate => (0.55 + 0.45 * (2.5 * a).cos().abs()) * f32::from(a.abs() < 0.8 * PI),
-                _ => f32::from(a.abs() < 0.55) * (1.0 - 0.25 * f32::from(a.abs() < 0.06)),
+                Shape::Palmate => (d.palmate.base + d.palmate.lobe * (d.palmate.lobes * a).cos().abs()) * f32::from(a.abs() < d.palmate.fan * PI),
+                _ => f32::from(a.abs() < d.wedge.fan) * (1.0 - d.wedge.depth * f32::from(a.abs() < d.wedge.notch)),
             };
-            return (r < reach).then(|| (a.abs() / (0.8 * PI)).min(1.0));
+            return (r < reach).then(|| (a.abs() / (d.palmate.fan * PI)).min(1.0));
         }
     };
     (ay < half).then(|| ay / half.max(f32::EPSILON))
@@ -108,7 +171,7 @@ fn leaves(l: &Layer, u: f32, v: f32, tile: [f32; 2], seed: u32) -> Option<Mark> 
     for dj in -1..=1 {
         for di in -1..=1 {
             let (i, j) = (ci + di, cj + dj);
-            let id = |k: u32| hash(i.rem_euclid(cols), j.rem_euclid(rows), seed * 7 + k);
+            let id = |k: u32| hash(i.rem_euclid(cols), j.rem_euclid(rows), seed * leaf_def().seed_stride + k);
             let base = [(i as f32 + id(1)) * cw, (j as f32 + id(2)) * ch];
             let turn = id(3) * TAU;
             let d = [x * cw - base[0], y * ch - base[1]];

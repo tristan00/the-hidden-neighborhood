@@ -10,6 +10,14 @@ use std::sync::OnceLock;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
+    srgb_knee: f64,
+    srgb_slope: f64,
+    srgb_offset: f64,
+    srgb_gamma: f64,
+    luminance: [f64; 3],
+    contrast_flare: f64,
+    fnv_offset: String,
+    fnv_prime: String,
     names: BTreeMap<String, String>,
 }
 
@@ -44,30 +52,31 @@ pub fn parse(s: &str) -> Option<[u8; 3]> {
 /// WCAG 2 relative luminance of an sRGB colour (WCAG 2.1, "relative luminance"): each channel
 /// linearised, weighted 0.2126, 0.7152, 0.0722
 pub fn luminance(c: [u8; 3]) -> f64 {
+    let d = defs::once(&D, "colours");
     let lin = |v: u8| {
-        let x = v as f64 / 255.0;
-        if x <= 0.04045 {
-            x / 12.92
+        let x = f64::from(v) / f64::from(u8::MAX);
+        if x <= d.srgb_knee {
+            x / d.srgb_slope
         } else {
-            ((x + 0.055) / 1.055).powf(2.4)
+            ((x + d.srgb_offset) / (1.0 + d.srgb_offset)).powf(d.srgb_gamma)
         }
     };
-    0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+    (0..3).map(|k| d.luminance[k] * lin(c[k])).sum()
 }
 
 /// WCAG 2 contrast ratio of two colours, (L1 + 0.05) / (L2 + 0.05) with L1 the lighter
 pub fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
+    let f = defs::once(&D, "colours").contrast_flare;
     let (x, y) = (luminance(a), luminance(b));
-    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    (x.max(y) + f) / (x.min(y) + f)
 }
 
-/// FNV-1a 64-bit offset basis and prime (Fowler, Noll, Vo; IETF draft-eastlake-fnv)
-const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-
-/// a stable pick among n by a key (the same key always picks the same one)
+/// a stable pick among n by a key (the same key always picks the same one): FNV-1a 64-bit
 pub fn pick(key: &str, n: usize) -> usize {
-    let h = key.bytes().fold(FNV_OFFSET, |h, b| (h ^ b as u64).wrapping_mul(FNV_PRIME));
+    let d = defs::once(&D, "colours");
+    let num = |s: &str| u64::from_str_radix(s, HEX_RADIX).unwrap_or_else(|e| panic!("defs/colours.toml FNV constant {s}: {e}"));
+    let (offset, prime) = (num(&d.fnv_offset), num(&d.fnv_prime));
+    let h = key.bytes().fold(offset, |h, b| (h ^ b as u64).wrapping_mul(prime));
     (h % n.max(1) as u64) as usize
 }
 

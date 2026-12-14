@@ -34,7 +34,7 @@ struct Params {
 }
 
 /// a probability plane is written as a byte (probability x 255: tools/infer.py BYTE)
-const BYTE: f32 = 255.0;
+const BYTE: f32 = u8::MAX as f32;
 /// the runner's exit status for a place the model does not serve (tools/infer.py NOT_HERE: its
 /// photo is coarser than the model reads; another tier serves it)
 const NOT_HERE: i32 = 3;
