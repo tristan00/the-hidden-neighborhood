@@ -3,12 +3,13 @@
 //! standing on the ground the map says it stands on. Nothing here decides anything about the world:
 //! where openings go, how a building meets the ground, how far its eaves reach and which holes are
 //! light wells are the map's (fill/facade where nothing observes them). Facade elements
-//! (Building.elements) are drawn by their own module; each drawn thing has its values in
-//! defs/render/<module>.toml.
+//! (Building.elements) are drawn by their own module, interiors (Map.interiors) by `interior`; each
+//! drawn thing has its values in defs/render/<module>.toml.
 
 mod body;
 mod element;
 mod forms;
+mod interior;
 mod openings;
 mod roof;
 mod wall;
@@ -20,7 +21,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 
 /// material keys (defs/render/materials.toml)
-pub const MATERIALS: &[&str] = &["wall", "plinth", "roof", "door", "glass", "frame", "trim", "sign", "prop", "fabric", "foliage"];
+pub const MATERIALS: &[&str] = &["wall", "plinth", "roof", "door", "glass", "frame", "trim", "sign", "prop", "fabric", "foliage", "floor", "inner_wall", "stair"];
 
 /// wall and plinth looks by wall material (defs/render/walls.toml)
 #[derive(Deserialize)]
@@ -35,13 +36,15 @@ pub struct Defs {
     pub walls: Walls,
     pub roofs: forms::Roofs,
     pub openings: openings::Def,
+    pub interior: interior::Def,
 }
 
 impl Defs {
     pub fn load() -> Result<Defs> {
         let walls: Walls = map::defs::load("render/walls")?;
         ensure!(walls.colour.contains_key("unknown") && walls.plinth.contains_key("unknown"), "defs/render/walls.toml: [colour] and [plinth] need an unknown entry (no source states the material)");
-        Ok(Defs { walls, roofs: forms::Roofs::load()?, openings: map::defs::load("render/openings")? })
+        let interior: interior::Def = map::defs::load("render/interior")?;
+        Ok(Defs { walls, roofs: forms::Roofs::load()?, openings: map::defs::load("render/openings")?, interior })
     }
 }
 
@@ -61,7 +64,8 @@ pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
     unknown(map, &d);
     let kit = element::load()?;
     let mut unknown_elements = BTreeMap::new();
-    for bl in &map.buildings {
+    let inside: BTreeMap<usize, &map::layers::Interior> = map.interiors.iter().map(|it| (it.building, it)).collect();
+    for (bi, bl) in map.buildings.iter().enumerate() {
         // the map says what ground the building's heights stand on; its walls reach down to the
         // lowest ground under its outline
         let lift = match (ground, bl.ground) {
@@ -75,6 +79,9 @@ pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
         };
         draw(&mut b, bl, &d, foot.min(0.0));
         element::draw(&mut b, bl, &kit, &mut unknown_elements)?;
+        if let Some(it) = inside.get(&bi) {
+            interior::draw(&mut b, bl, it, &d.interior);
+        }
     }
     if !unknown_elements.is_empty() {
         eprintln!("building elements with no row in defs/render/parts.toml, drawn as its unknown marker: {unknown_elements:?}");

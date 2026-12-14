@@ -1028,7 +1028,6 @@ dependencies = [
  "bevy_render",
  "bevy_shader",
  "bevy_shape",
- "bevy_sprite_render",
  "bevy_transform",
  "bevy_utils",
  "bytemuck",
@@ -1148,7 +1147,6 @@ dependencies = [
  "bevy_anti_alias",
  "bevy_app",
  "bevy_asset",
- "bevy_audio",
  "bevy_camera",
  "bevy_clipboard",
  "bevy_color",
@@ -1190,8 +1188,6 @@ dependencies = [
  "bevy_time",
  "bevy_transform",
  "bevy_ui",
- "bevy_ui_render",
- "bevy_ui_widgets",
  "bevy_utils",
  "bevy_window",
  "bevy_winit",
@@ -2925,7 +2921,6 @@ dependencies = [
  "map",
  "serde",
  "serde_json",
- "sources",
  "toml 0.8.23",
 ]
 
@@ -5022,9 +5017,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bevy",
- "geo",
  "map",
- "rayon",
  "render_buildings",
  "render_ground",
  "render_kit",
@@ -5032,7 +5025,6 @@ dependencies = [
  "render_things",
  "serde",
  "serde_json",
- "toml 0.8.23",
 ]
 
 [[package]]
@@ -5060,8 +5052,6 @@ name = "render_kit"
 version = "0.1.0"
 dependencies = [
  "earcut",
- "serde",
- "toml 0.8.23",
 ]
 
 [[package]]
@@ -6100,7 +6090,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "concepts",
- "game",
+ "fill",
  "geo",
  "image",
  "map",

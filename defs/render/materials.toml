@@ -58,6 +58,10 @@ sleeper = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grain
 ballast = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false }
 vehicle = { roughness = 0.4, metallic = 0.0, reflectance = 0.5, wet = true, snow = true, solid = true }
 fabric = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, wet = true, snow = false, solid = true }
+# interiors (render_buildings interior.rs): room floors, inner walls (plaster), stairs (timber)
+floor = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
+inner_wall = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "render", wet = false, snow = false, solid = true }
+stair = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
 # walls by the map's wall_material
 "wall/brick" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "brick", wet = true, snow = false, solid = true }
 "wall/stone" = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "ashlar", wet = true, snow = false, solid = true }
