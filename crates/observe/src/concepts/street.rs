@@ -437,6 +437,7 @@ pub fn run(w: &mut World) -> Result<()> {
             ],
             cycleway_width: [0, 1].map(|s| c.f(&format!("cycleway_{}_width", tag_side(s))).or(c.f("cycleway_both_width")).unwrap_or(0.0)),
             parking,
+            attrs: Default::default(),
             inferred,
             filled: Vec::new(),
         });

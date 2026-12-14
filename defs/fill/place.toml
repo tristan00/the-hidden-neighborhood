@@ -1,0 +1,519 @@
+# Objects placed at anchors (crates/fill/src/place). Each row places one kind (or a mix of
+# `kinds`) at an anchor's sites, as often as the observed ones of the kind stand there in this map:
+# the spacing along lines, area per object over areas, share at points; else the cited default
+# whose source covers the place; else nothing (a ledger gap). Shared values:
+# - probe = 5.0, reach = 5.0 on line and area anchors: the observed ones are counted on sites 5 m
+#   apart, each standing for anything within 5 m, so every point of the line is in some site's reach;
+# - min_samples = 10, the min_samples of the measured modes in defs/concepts;
+# - offset = 0.6 from a corner, frontage or kerb line: the 2 ft lateral offset of MUTCD 2009 2A.19;
+#   1.5 m from a door or wall: just outside a door's 1.5 m clear manoeuvring space (ISO 21542,
+#   fill/check.toml door_depth), so what stands by a door or a back wall leaves the way in free;
+#   1.0 m into a back yard: off the lot line by a bit more than check's person-width.
+# A prop's height is the observed ones' median; sizes of shrubs and surfaces are the observed ones'.
+
+
+# Utility poles along streets, only where the lidar pole detector did not run.
+[[row]]
+name = "utility_pole"
+emit = "prop"
+anchor = "street_edge"
+at = { line = "kit" }
+observed = ["pole", "utility_pole", "power_pole"]
+seen_by = { gaps = ["poles from lidar"] }
+why = "STR149 STR137"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Street lamps along streets (a lidar pole may be a lamp: it counts), only where the lidar did not look.
+[[row]]
+name = "street_lamp"
+emit = "prop"
+anchor = "street_edge"
+at = { line = "kit" }
+observed = ["street_lamp", "pole"]
+seen_by = { gaps = ["poles from lidar"] }
+why = "STR150 STR137"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Fire hydrants on alternate sides of walked streets. Height: AWWA M17 (2016) puts the lowest outlet
+# at least 18 in = 0.46 m above grade and a dry-barrel hydrant's bonnet about as high again: 0.75 m.
+[[row]]
+name = "fire_hydrant"
+emit = "prop"
+anchor = "street_edge"
+at = { line = "kit", side = "alternate" }
+when = { walk = ["yes"] }
+observed = ["fire_hydrant"]
+size = [0.0, 0.0, 0.75]
+default = [{ value = 152.4, source = "IFC 2021 Appendix C table C102.1: 500 ft average hydrant spacing at fire-flow up to 1,750 gpm", coverage = ["USA"] }]
+why = "STR152"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Benches on pedestrian and living streets.
+[[row]]
+name = "bench"
+emit = "prop"
+anchor = "street_edge"
+at = { line = "kit" }
+when = { class = ["pedestrian", "living_street"] }
+observed = ["bench"]
+yaw = "along"
+why = "STR155"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Litter bins along streets.
+[[row]]
+name = "trash_can"
+emit = "prop"
+anchor = "street_edge"
+at = { line = "kit" }
+observed = ["trash_can", "waste_basket"]
+why = "STR156"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Bollards at the kerb of pedestrian and living streets.
+[[row]]
+name = "bollard"
+emit = "prop"
+anchor = "street_edge"
+at = { line = "kit" }
+when = { class = ["pedestrian", "living_street"] }
+observed = ["bollard"]
+why = "STR157"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# One-way signs along one-way streets.
+[[row]]
+name = "one_way_sign"
+emit = "prop"
+anchor = "street_edge"
+at = { line = "kit", side = "right" }
+when = { oneway = ["yes"] }
+observed = ["one_way_sign"]
+why = "STR160"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Street-name signs at the corners of named streets, the names of both arms as text. Points: an
+# observed one within 10 m (a corner's radius and the walk beside it) stands at the corner.
+[[row]]
+name = "street_name_sign"
+emit = "prop"
+anchor = "corner"
+offset = 0.6
+when = { named = ["yes"] }
+observed = ["street_name_sign"]
+reach = 10.0
+why = "STR159"
+min_samples = 10
+
+# Stop or give-way signs where a minor street meets a major one.
+[[row]]
+name = "stop_sign"
+emit = "prop"
+anchor = "corner"
+offset = 0.6
+when = { class = ["residential", "service", "living_street", "unclassified"], other_class = ["primary", "secondary", "tertiary"] }
+observed = ["stop_sign", "yield_sign"]
+reach = 10.0
+why = "STR160"
+min_samples = 10
+
+# Traffic signals where major streets cross: a signal head stands within 15 m of the corner
+# (its mast arm reaches over the near lanes).
+[[row]]
+name = "traffic_signal"
+emit = "prop"
+anchor = "corner"
+offset = 0.6
+when = { class = ["primary", "secondary", "tertiary"], other_class = ["primary", "secondary", "tertiary"] }
+observed = ["traffic_signal"]
+reach = 15.0
+why = "STR161"
+min_samples = 10
+
+# Post boxes at corners.
+[[row]]
+name = "post_box"
+emit = "prop"
+anchor = "corner"
+offset = 0.6
+observed = ["post_box"]
+reach = 15.0
+why = "STR154"
+min_samples = 10
+
+# Kerbside mailboxes at lot frontages.
+[[row]]
+name = "mailbox"
+emit = "prop"
+anchor = "frontage"
+offset = 0.6
+observed = ["mailbox", "letter_box"]
+reach = 5.0
+why = "STR153"
+min_samples = 10
+
+# Bicycle symbols just past each junction on cycle lanes; MUTCD 2009 figure 9C-3 draws the
+# bicyclist symbol 6 ft = 1.83 m long and about 3.3 ft = 1.0 m wide.
+[[row]]
+name = "bicycle"
+emit = "marking"
+anchor = "lane_start"
+at = { after = 1.0 }
+observed = ["bicycle"]
+reach = 10.0
+size = [1.0, 1.83, 0.0]
+attrs = { colour = "white" }
+default = [{ value = 1.0, source = "MUTCD 2009 9C.04: a bike lane symbol immediately after each intersection", coverage = ["USA"] }]
+why = "STR091"
+min_samples = 10
+
+# Turning heads at dead ends of residential streets, sized as the mapped ones.
+[[row]]
+name = "turning_head"
+emit = "surface"
+anchor = "dead_end"
+when = { class = ["residential", "living_street", "unclassified"] }
+observed = ["turning_head"]
+reach = 10.0
+why = "STR047"
+min_samples = 10
+
+# Tree pits under street trees standing in paving.
+[[row]]
+name = "tree_pit"
+emit = "surface"
+anchor = "tree"
+when = { on_lot = ["no"], ground = ["walk", "paving", "concrete"] }
+observed = ["tree_pit"]
+reach = 1.0
+why = "STR195"
+min_samples = 10
+
+# Bridge piers along decks.
+[[row]]
+name = "bridge_pier"
+emit = "prop"
+anchor = "bridge"
+observed = ["bridge_pier"]
+why = "STR107"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Planters at shop doors.
+[[row]]
+name = "planter"
+emit = "prop"
+anchor = "door"
+offset = 1.5
+when = { shop = ["yes"] }
+observed = ["planter"]
+reach = 5.0
+why = "STR157"
+min_samples = 10
+
+# Outdoor seating at the doors of cafes, restaurants and bars.
+[[row]]
+name = "cafe_table"
+emit = "prop"
+anchor = "door"
+offset = 1.5
+when = { category = ["cafe", "restaurant", "bar", "pub", "fast_food", "ice_cream"] }
+observed = ["cafe_table", "outdoor_seating"]
+reach = 5.0
+why = "STR158"
+min_samples = 10
+
+# Waste containers behind shops.
+[[row]]
+name = "dumpster"
+emit = "prop"
+anchor = "wall"
+offset = 1.5
+when = { side = ["back"], shop = ["yes"] }
+observed = ["dumpster", "waste_container"]
+why = "LOT145 GAM177"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Downpipes at the ends of eaves, from the eave to the ground; 0.1 m across: the 100 mm round
+# rainwater pipe of EN 12200-1 and the 3 x 4 in leader of the IPC (2021) table 1106.2 alike.
+[[row]]
+name = "downpipe"
+emit = "element"
+anchor = "corner"
+when = { eave = ["yes"] }
+observed = ["downpipe", "drainpipe"]
+reach = 1.0
+size = [0.1, 0.1, 0.0]
+default = [{ value = 0.5, source = "EN 12056-3:2000 7: each gutter run discharges through an outlet to a rainwater pipe; a run has two ends" }]
+why = "BLD70 VIS-090"
+min_samples = 10
+
+# House numbers over the front door: at 2.1 m, over the 80 in = 2.03 m minimum door height (IBC
+# 2021 1010.1.1); 0.102 m high (IFC 505.1); 0.3 m wide, three such digits.
+[[row]]
+name = "house_number"
+emit = "element"
+anchor = "door"
+when = { kind = ["front", "main", "entrance", "yes", "home"] }
+observed = ["house_number"]
+reach = 1.5
+z = 2.1
+size = [0.3, 0.02, 0.102]
+default = [{ value = 1.0, source = "IFC 2021 505.1: address numbers on every building, legible from the street, at least 4 in high", coverage = ["USA"] }]
+why = "VIS-058"
+min_samples = 10
+
+# Letter-box banks at the doors of buildings that state their dwellings, one box a dwelling.
+[[row]]
+name = "letter_boxes"
+emit = "element"
+anchor = "door"
+when = { units = ["*"], kind = ["front", "main", "entrance", "yes", "home"] }
+observed = ["letter_boxes"]
+reach = 1.5
+attrs = { count = "@units" }
+why = "VIS-058"
+min_samples = 10
+
+# Meter boxes on side and front walls.
+[[row]]
+name = "meter_box"
+emit = "element"
+anchor = "wall"
+when = { side = ["side", "front"] }
+observed = ["meter_box"]
+why = "VIS-091"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Ivy and climbers on walls.
+[[row]]
+name = "ivy"
+emit = "element"
+anchor = "wall"
+observed = ["ivy", "climber"]
+why = "VEG71 VIS-091"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Chimneys on pitched roofs.
+[[row]]
+name = "chimney"
+emit = "element"
+anchor = "roof"
+when = { roof = ["gabled", "hipped", "pyramidal", "gambrel", "mansard", "half-hipped"] }
+observed = ["chimney"]
+reach = 5.0
+on_top = true
+why = "BLD135"
+min_samples = 10
+
+# Plant on flat roofs (HVAC, vents, stair penthouses, skylights) in the observed mix.
+[[row]]
+name = "roof_plant"
+emit = "element"
+anchor = "roof"
+when = { roof = ["flat"] }
+kinds = ["hvac", "vent", "stair_penthouse", "skylight"]
+reach = 5.0
+on_top = true
+why = "BLD135"
+min_samples = 10
+
+# Cat flaps in back doors.
+[[row]]
+name = "cat_flap"
+emit = "opening"
+anchor = "door"
+when = { kind = ["back", "garden"] }
+observed = ["cat_flap"]
+reach = 1.0
+why = "GAM98"
+min_samples = 10
+
+# Wall vents, pipe holes and air bricks.
+[[row]]
+name = "wall_vent"
+emit = "opening"
+anchor = "wall"
+kinds = ["wall_vent", "pipe_hole", "air_brick"]
+why = "GAM99"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Basement windows and crawl vents on buildings with a basement.
+[[row]]
+name = "basement_window"
+emit = "opening"
+anchor = "wall"
+when = { basement = ["yes"] }
+observed = ["basement_window", "crawl_vent"]
+why = "GAM100"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Foundation planting along house fronts, where the lidar could not see (no shrub raster, or
+# under crowns); sized as the observed shrubs. 0.6 m out from the wall: the kit line's clearance.
+[[row]]
+name = "shrub"
+emit = "shrub"
+anchor = "wall"
+offset = 0.6
+when = { side = ["front"], class = ["house"] }
+observed = ["shrub"]
+seen_by = { gaps = ["shrubs from lidar", "shrubs"], crowns = true }
+why = "VEG63"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Reeds along water edges.
+[[row]]
+name = "reeds"
+emit = "shrub"
+anchor = "water_edge"
+observed = ["reeds"]
+why = "VEG140"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Understory in woods.
+[[row]]
+name = "understory"
+emit = "shrub"
+anchor = "area"
+at = { kinds = "wood|forest" }
+observed = ["understory"]
+why = "VEG31"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Wood floor: logs, brambles, rock piles in the observed mix.
+[[row]]
+name = "log"
+emit = "prop"
+anchor = "area"
+at = { kinds = "wood|forest" }
+kinds = ["log", "bramble", "rock_pile"]
+why = "VEG32"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Plants in garden beds.
+[[row]]
+name = "bed_plant"
+emit = "shrub"
+anchor = "area"
+at = { kinds = "bed|flowerbed|planter" }
+observed = ["bed_plant"]
+why = "VEG69"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Playground equipment in the observed mix.
+[[row]]
+name = "play_item"
+emit = "prop"
+anchor = "area"
+at = { kinds = "playground" }
+kinds = ["swing", "slide", "climbing_frame", "seesaw", "springy", "sandpit"]
+why = "STR187 LOT136 VEG98"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Pitch equipment in the observed mix.
+[[row]]
+name = "goal"
+emit = "prop"
+anchor = "area"
+at = { kinds = "pitch" }
+kinds = ["goal", "basketball_hoop", "table_tennis_table"]
+why = "VEG98"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Decks around pools.
+[[row]]
+name = "pool_deck"
+emit = "surface"
+anchor = "water_edge"
+at = { kind = "pool" }
+observed = ["pool_deck"]
+why = "LOT147"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Beds in allotments.
+[[row]]
+name = "allotment_bed"
+emit = "surface"
+anchor = "area"
+at = { uses = "allotments" }
+observed = ["allotment_bed"]
+why = "LOT146"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Wheelie bins in front yards.
+[[row]]
+name = "wheelie_bin"
+emit = "prop"
+anchor = "front_yard"
+observed = ["wheelie_bin", "waste_bin"]
+reach = 5.0
+why = "LOT144"
+min_samples = 10
+
+# Back-yard things in the observed mix (the grid of back-yard sites is the garden spot finder;
+# check keeps them off walks and drives and out of door space).
+[[row]]
+name = "yard_item"
+emit = "prop"
+anchor = "back_yard"
+offset = 1.0
+kinds = ["table", "bbq", "washing_line", "trampoline", "play_set", "compost", "woodpile", "greenhouse", "kennel", "bird_bath", "raised_bed", "pot"]
+why = "LOT140 GAM174 GAM175 GAM176 GAM148 LOT143"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Gaps and holes under or through fences, hedges and walls.
+[[row]]
+name = "fence_gap"
+emit = "prop"
+anchor = "barrier"
+when = { kind = ["fence", "hedge", "wall"] }
+observed = ["fence_gap", "fence_hole"]
+why = "GAM153"
+reach = 5.0
+probe = 5.0
+min_samples = 10
