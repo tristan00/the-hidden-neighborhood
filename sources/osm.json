@@ -335,6 +335,16 @@
   },
   {
    "match": {
+    "generator:source": "solar"
+   },
+   "kind": "solar",
+   "geom": "area",
+   "attrs": {
+    "method": "generator:method"
+   }
+  },
+  {
+   "match": {
     "barrier": "fence|wall|hedge|retaining_wall|guard_rail|city_wall|handrail|jersey_barrier|kerb|chain"
    },
    "kind": "barrier",

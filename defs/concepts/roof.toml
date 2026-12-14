@@ -3,8 +3,12 @@ pitch = { measure = "median", kind = "building", attr = "roof_angle", valid = [1
 level_height = 2.5
 max_pitched_width = 20.0
 flat = "flat"
-colour_image = "ortho"
-colour_inset = 0.5
+# stated shapes that only say the roof is pitched (as roof_lidar.toml generic)
+generic = "sloped|slanted|pitched"
+# OSM roof:direction may be a 16-point compass word (https://wiki.openstreetmap.org/wiki/Key:roof:direction)
+compass = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
+# OSM roof:orientation=across: the ridge across the long side (https://wiki.openstreetmap.org/wiki/Key:roof:orientation)
+across = "across"
 learn_min = 10
 default = { shape = "flat", material = "asphalt" }
 
@@ -18,3 +22,15 @@ apartments = { shape = { measure = "mode", kind = "building", attr = "roof_shape
 commercial = { shape = "flat", material = "asphalt" }
 industrial = { shape = "flat", material = "metal" }
 civic = { shape = "flat", material = "asphalt" }
+
+# ridges from the orthophoto's light and shade (crates/observe_buildings/src/ridge_aerial.rs, L97):
+# used only where it finds the place's known ridges more often than the long axis does
+[aerial]
+image = "ortho"
+inset = 0.5
+# one axis's halves differ 1.5 times more than the other's (the earlier version's threshold, LATE-1
+# C31 priors.rs ridges; checked here against the place's known ridges before use)
+min_ratio = 1.5
+min_pixels = 20
+min_checked = 20
+ridged = "gabled|hipped|half-hipped|gambrel|mansard|saltbox"

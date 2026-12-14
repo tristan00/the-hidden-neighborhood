@@ -5,6 +5,11 @@
 //! enough of them also state the year they were built, the storey height is learnt per class and
 //! construction period too (storeys were taller before the wars than after), and a building of a known
 //! year takes its period's.
+//!
+//! A roof storey: where no source states the storeys in the roof and the roof's rise is measured
+//! (or stated), the roof holds a habitable storey when the attic floor at the eave has the
+//! building code's room height over the code's share of its area: under a ridge rising `rise` over
+//! the half width, the share with at least `head` of height is 1 - head / rise.
 
 use crate::building::Def as BDef;
 use observe::world::World;
@@ -21,6 +26,9 @@ struct Def {
     floor_valid: [f64; 2],
     /// construction periods: a period starts at each of these years
     era_starts: Vec<i32>,
+    /// a habitable roof storey: room height `head` (m) over `head_share` of its floor
+    head: f64,
+    head_share: f64,
 }
 
 /// the construction period of a year: the index of the last period start at or before it
@@ -86,6 +94,21 @@ pub fn run(w: &mut World) -> Result<()> {
         b.b.inferred.retain(|x| x != "levels");
         counted += 1;
     }
+    // roof storeys from the measured rise
+    let mut roofed = 0;
+    for b in w.bld.iter_mut() {
+        let guessed = |n: &str| b.b.inferred.iter().any(|x| x == n);
+        let rise = b.b.ridge - b.b.eave;
+        if b.b.roof_levels.is_some() || guessed("roof_height") || rise <= d.head {
+            continue;
+        }
+        if 1.0 - d.head / rise >= d.head_share {
+            b.b.roof_levels = Some(1.0);
+            b.b.inferred.push("roof_levels".into());
+            roofed += 1;
+        }
+    }
+    w.ledger.infer("roof storeys from the measured roof rise", roofed);
     w.ledger.infer("storeys counted from the measured wall height", counted);
     w.ledger.infer("storeys counted with the storey height of the building's construction period", by_era);
     Ok(())

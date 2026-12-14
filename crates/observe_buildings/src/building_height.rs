@@ -3,7 +3,8 @@
 //! with crown cells left out (a branch over a roof is not the roof). The raster is the first of an
 //! ordered list the place has (lidar, then a published surface-minus-terrain model); the ledger
 //! names it. A measured top replaces a stated or guessed one; a stated one that differs by more than
-//! `conflict_m` is logged. The roof concept then takes its own height off the top.
+//! `conflict_m` is logged. A small building whose top quantile stands well above its median (a
+//! branch or a chimney over a shed's flat top) takes the median. The roof concept then takes its own height off the top.
 
 use map::gx::P;
 use map::raster::Raster;
@@ -42,6 +43,10 @@ pub struct Def {
     standing_share: f64,
     /// a stated height this far (m) from the measured one is logged
     pub conflict_m: f64,
+    /// footprints under this area (m2) whose top quantile stands more than `small_drop` (m) over
+    /// their median take the median
+    small_area: f64,
+    small_drop: f64,
 }
 
 /// the height raster measured in, with its bands
@@ -141,5 +146,12 @@ pub fn top_in(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<f64> {
         return None;
     }
     hs.sort_by(|a, b| a.total_cmp(b));
-    Some(hs[((hs.len() - 1) as f64 * d.quantile).round() as usize])
+    let top = hs[((hs.len() - 1) as f64 * d.quantile).round() as usize];
+    let median = hs[hs.len() / 2];
+    // a small building's high quantile well above its median is a crown or a chimney over a flat
+    // top: the median is the top
+    if geo::Area::unsigned_area(poly) < d.small_area && top - median > d.small_drop {
+        return Some(median);
+    }
+    Some(top)
 }

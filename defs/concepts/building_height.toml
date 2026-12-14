@@ -7,6 +7,11 @@ min_samples = 8
 min_height = 2.0
 standing_share = 0.5
 conflict_m = 2.0
+# small buildings (under 40 m2: sheds, garages) whose 0.9 quantile stands 1.5 m over their median
+# take the median: on so few samples a crown or chimney sets the quantile (earlier version,
+# area_describer lidar/roofs.rs:325,410-413)
+small_area = 40.0
+small_drop = 1.5
 
 # the rasters, in order: the first the place has with the bands named is used alone, and the ledger
 # names it

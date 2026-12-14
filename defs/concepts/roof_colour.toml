@@ -1,0 +1,19 @@
+# Roof colours and materials from the orthophoto (crates/observe_buildings/src/roof_colour.rs)
+image = "ortho"
+# pixels 0.5 m inside the walls (the wall line and eave shadow stay out)
+inset = 0.5
+# crowns over a roof are not the roof (aerial_cover.toml classes)
+vegetation = ["tree", "vegetation"]
+# the darkest and brightest 15% of a roof's pixels are shadows (chimneys, dormers, trees), skylights
+# and glare: the middle 70% is the roof's own colour
+keep = [0.15, 0.85]
+# at least 10 pixels (2.5 m2 at 0.5 m; IGN BD ORTHO is 0.2 m, NAIP 0.6 m)
+min_pixels = 10
+# pavement is near grey: asphalt and concrete are achromatic within a few percent per channel
+# (CIE chromaticity of road surfaces, CIE 144:2001), so the image's cast over them is the camera's
+pavement = ["paved", "concrete"]
+pavement_stride = 7
+# gains beyond +-25% mean the paved cells are not grey (red brick paving, sand): none applied
+gain_valid = [0.8, 1.25]
+# a material's colour cluster needs 5 stated roofs with a colour
+cluster_min = 5

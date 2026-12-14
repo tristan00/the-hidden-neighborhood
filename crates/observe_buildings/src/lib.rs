@@ -14,6 +14,11 @@ pub mod building_units;
 pub mod touch;
 pub mod roof_lidar;
 pub mod roof;
+pub mod roof_colour;
+pub mod ridge_aerial;
+pub mod roof_parts;
+pub mod roof_wings;
+pub mod building_elements;
 pub mod storeys;
 pub mod building_part;
 pub mod door;
@@ -37,6 +42,10 @@ pub fn run(name: &str, w: &mut World) -> Option<Result<()>> {
         "building_attach" => building_attach::run(w),
         "roof_lidar" => roof_lidar::run(w),
         "roof" => roof::run(w),
+        "roof_colour" => roof_colour::run(w),
+        "roof_parts" => roof_parts::run(w),
+        "roof_wings" => roof_wings::run(w),
+        "building_elements" => building_elements::run(w),
         "storeys" => storeys::run(w),
         "building_part" => building_part::run(w),
         "door" => door::run(w),

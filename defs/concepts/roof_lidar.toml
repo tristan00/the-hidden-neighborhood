@@ -1,13 +1,116 @@
-# roof shapes read from the slopes of the lidar heights inside each footprint (where no source states one)
+# Roofs measured in the lidar (crates/observe_buildings/src/roof_lidar). The lidar raster is the
+# one tools/ept_raster.py writes (sources/lidar_*.json): 0.5 m cells, dsm the highest return, dtm the
+# ground (filled from the nearest ground return where none fell), ground the ground-class returns
+# per cell, multi the share of returns from multi-return pulses.
+
+# stated roof shapes that only say the roof is pitched (3D BAG b3_dak_type "slanted"; OSM's own
+# roof:shape vocabulary has no such word, mappers write "pitched" or "sloped"): measured shapes refine them
+generic = "sloped|slanted|pitched"
+# a complex roof drawn as one form: no slopes -> flat, one way -> skillion, two -> gabled, more ->
+# hipped (the form whose slopes fall the most ways of the four)
+summary = ["flat", "skillion", "gabled", "hipped"]
+
+[lidar]
 raster = "lidar"
-height_band = "height"
-veg_band = "multi"
+dsm = "dsm"
+dtm = "dtm"
+ground = "ground"
+veg = "multi"
+# crowns return many multi-return pulses, roofs few: same split as building_height.toml veg_min
 veg_min = 0.3
+
+[sample]
+# samples 0.75 m inside the walls (the wall's returns and the eave's overhang stay out: a 0.5 m cell
+# straddling the wall line reaches 0.35 m past it along a diagonal, plus a typical 0.4 m overhang),
+# on the raster's own 0.5 m cells
 inset = 0.75
-sample = 0.5
-slope_reach = 0.5
+step = 0.5
+# 30 samples = 7.5 m2 of roof inside the inset: the smallest roof a plane fit is tried on
 min_samples = 30
+# the ground ring: 1-3 m outside the walls (the earlier version's ring, area_describer
+# lidar/roofs.rs:336-355; inside 1 m the eave hides the ground, beyond 3 m the neighbour's yard)
+ground_ring = [1.0, 3.0]
+# at least 4 ring cells (1 m2) with ground returns (the earlier version's minimum)
+ground_min = 4
+
+[planes]
+# a sample within 0.15 m of a plane lies on it: 1.5 times the 10 cm vertical RMSE of USGS 3DEP QL2
+# and IGN LiDAR HD (each programme's stated accuracy), the earlier version's RANSAC tolerance
+tol = 0.15
+tries = 250
+# a plane holds at least 16 samples (4 m2: a half-hip's end face on a 10 m wide house clipped at its
+# top third) and 3% of the roof; faces of a roof's shape need 8% (shape.major_share, the earlier
+# version's plane minimum, roofs.rs:139)
+min_points = 16
+min_share = 0.03
+# up to 6 planes (a hipped roof with two dormers; the earlier version's cap)
+max_planes = 6
+# planes explaining less than 70% of the samples are not trusted (L100: fits explaining less discarded)
+fitted_share = 0.7
+# integrity diagnostic: share of samples within 0.3 m of a plane (twice the tolerance)
+within = 0.3
+# a plane's height range read at its 5th and 95th percentile samples
+range_q = [0.05, 0.95]
+
+[shape]
+# faces under 6.5 degrees are level (L3-29: flat roofs are laid at 1-5 degrees for drainage)
+level_deg = 6.5
+major_share = 0.08
+# faces within 35 degrees of each other face one way (earlier version, roofs.rs ang_diff 35)
+az_tol = 35.0
+# level faces holding 72% of the faces: flat; 35% among slopes: complex (L3-29)
+flat_share = 0.72
+complex_level = 0.35
+# a side breaks from steep (over 45 degrees) to shallow by at least 15 degrees: gambrel or mansard
+# (earlier version's gambrel test, roofs.rs:204-215)
+break_deg = 45.0
+break_diff = 15.0
+# end slopes starting a third of the rise up: half-hipped (a jerkinhead clips the gable's top third
+# to half; defs/render/roofs.toml draws it from halfway)
+half_hip = 0.3
+# the envelope is kept when 90% of the samples lie within 0.35 m of it (earlier version, roofs.rs:244)
+fit_q = 0.9
+fit_m = 0.35
+# else the eave and ridge are the 5th and 95th percentile sample heights
+eave_q = 0.05
+ridge_q = 0.95
+
+[faces]
+# cell steps under a cell's size are simplified away
+simplify = 0.5
+# faces under 1 m2 are left out (4 cells)
+min_area = 1.0
+# faces steeper than 67 degrees are walls caught by a plane (L86: slivers steeper than 67 deg rejected)
+max_slope = 67.0
+
+[aspect]
+slope_reach = 0.5
+# pitched cells slope 10-60 degrees (the range roofs are built in; a steeper cell is a wall or edge)
 pitch = [10.0, 60.0]
 decide_share = 0.6
-# a hipped roof on a footprint twice as long as wide has a quarter of its slopes facing the ends
-gable_share = 0.15
+# 8 bearings (the earlier version's aspect histogram, tools/property/buildings.py:77-99)
+sectors = 8
+# a way the roof falls holds 12% of its pitched samples (earlier version, buildings.py: 0.12)
+sector_share = 0.12
+half_hip = 0.3
+low_q = 0.05
+
+[objects]
+# HVAC units, chimneys and dormers stand 0.55-2.6 m above the roof (v13 lidar/roofs.rs gates)
+above = [0.55, 2.6]
+# 1.5-25 m2 in plan (v13 gates)
+area = [1.5, 25.0]
+# more than 1.5 m from the roof's edge (v13 gate: an edge sample is a parapet or a tree)
+edge = 1.5
+# a dormer is at least 2.5 m2 in plan (a single-window dormer is about 1.5 m wide and deep)
+dormer_area = 2.5
+height_q = 0.9
+
+[parapet]
+# the edge: samples within 0.75 m of the walls (a parapet is 0.2-0.5 m thick; one cell either side)
+ring = 0.75
+q = 0.9
+min_samples = 8
+# a parapet rises 0.2-2.0 m over the roof (below: coping and noise; above: another storey). Building
+# codes ask guards of 1.0-1.1 m on accessible roofs (IBC 1015.3, NF P01-012)
+range = [0.2, 2.0]

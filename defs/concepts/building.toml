@@ -21,7 +21,8 @@ not_building = [{ bridge = "yes" }, { man_made = "bridge" }, { location = "under
 # building=carport ("a covered structure used to offer limited protection to vehicles", wiki
 # Tag:building=carport); register codes map to these types in their manifests (ALKIS 51009_1610
 # Ueberdachung -> roof, 51009_1611 Carport -> carport).
-open_types = "roof|carport"
+# building=porch: a roofed entrance, open at the front (wiki Tag:building=porch)
+open_types = "roof|carport|porch"
 
 # what a stated type says by its definition, when the source states nothing more specific:
 # OSM building=bungalow is "a single-storey detached small house" (wiki Tag:building=bungalow);

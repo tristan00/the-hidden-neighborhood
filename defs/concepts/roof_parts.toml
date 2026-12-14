@@ -1,0 +1,12 @@
+# Building parts from lidar height zones (crates/observe_buildings/src/roof_parts.rs; L93, LATE-3
+# L3-28: heights cut at 1.5 m steps)
+# neighbouring samples 1.5 m apart in height are parted by a step (STEP_M 1.5; a 60 degree roof
+# rises 0.87 m between samples 0.5 m apart, so no roof is parted within itself)
+step_m = 1.5
+# a part holds at least 15 m2 of roof: a single garage (2.5 x 6 m, the smallest attached part
+# worth a volume of its own)
+min_area = 15.0
+# a zone lower than 2 m stands on the ground (building_check.toml height min)
+min_height = 2.0
+simplify = 0.5
+max_parts = 6

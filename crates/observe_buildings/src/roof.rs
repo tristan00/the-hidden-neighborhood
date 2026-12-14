@@ -1,7 +1,12 @@
-//! Roofs: shape, ridge direction, material and height. Stated tags first (roof shape, levels,
-//! height, direction, material); otherwise the shape most common for the building's class around
-//! the place, its ridge along the footprint's long axis, its height from a measured pitch. A stated
-//! total height is the ridge: the walls end below the roof.
+//! Roofs: shape, ridge direction, material and height. Stated or measured values first (roof shape,
+//! levels, height, angle, direction as degrees or compass words, orientation along or across the
+//! footprint, material); a stated shape that only says "sloped" takes the place's sloped shape;
+//! otherwise the shape most common for the building's class around the place. An untold ridge runs
+//! along the footprint's long axis, or across where the orthophoto's light and shade say so and that
+//! rule agrees with the lidar's ridges here better than the long axis does (ridge_aerial). An untold
+//! height comes from the building's own stated angle, else the place's pitch (measured roofs' median
+//! when enough are measured). A stated or measured total height is the ridge: the walls end below
+//! the roof. Colour and material from imagery are the roof_colour concept's.
 
 use map::claims::matches;
 use map::gx;
@@ -31,9 +36,13 @@ pub struct Def {
     /// footprints wider than this (m, short side) get a flat roof unless stated: a pitched roof that wide is rare
     max_pitched_width: f64,
     flat: String,
-    /// the image roof colours are read from, and how far inside the footprint
-    colour_image: String,
-    colour_inset: f64,
+    /// stated shapes that only say the roof is pitched (as roof_lidar.toml `generic`)
+    generic: String,
+    /// compass words for a bearing, from north clockwise, evenly spaced (OSM roof:direction)
+    pub compass: Vec<String>,
+    /// the ridge across the long axis (OSM roof:orientation=across)
+    across: String,
+    pub aerial: crate::ridge_aerial::Def,
     /// with at least this many roofs of a class stated or measured here, that class's untold roofs
     /// take their most common shape (the place's own roofs over the class default)
     learn_min: usize,
@@ -70,28 +79,58 @@ pub fn guess_height(d: &Def, half_short: f64) -> f64 {
     half_short * d.pitch.to_radians().tan()
 }
 
+/// a bearing (degrees) stated as a number or a compass word
+pub fn bearing(v: &serde_json::Value, compass: &[String]) -> Option<f64> {
+    if let Some(x) = v.as_f64() {
+        return Some(x);
+    }
+    let s = v.as_str()?.trim();
+    if let Ok(x) = s.parse::<f64>() {
+        return Some(x);
+    }
+    let i = compass.iter().position(|c| c.eq_ignore_ascii_case(s))?;
+    Some(i as f64 / compass.len() as f64 * std::f64::consts::TAU.to_degrees())
+}
+
 /// an untold roof's material for a class
 pub fn class_material(d: &Def, class: &str) -> String {
     d.class.get(class).unwrap_or(&d.default).material.clone()
 }
 
 pub fn run(w: &mut World) -> Result<()> {
-    let d: Def = w.def("roof")?;
-    let (mut stated, mut guessed, mut coloured) = (0, 0, 0);
-    let (mut colour_stated, mut colour_unread) = (0usize, Vec::<String>::new());
-    let img = w.rasters.iter().find(|r| r.source == d.colour_image).cloned();
+    let mut d: Def = w.def("roof")?;
+    let (mut stated, mut guessed, mut refined, mut across, mut words) = (0, 0, 0, 0, 0);
     let (learnt, seen) = learnt_shapes(&w.bld, &d);
     for (class, shape) in &learnt {
         w.ledger.param(&format!("roof.class.{class}.shape"), serde_json::json!(shape), true, seen[class]);
     }
+    // the place's pitch: the median of its measured or stated roof angles, when enough
+    let mut angles: Vec<f64> = w.bld.iter().filter_map(|b| b.claim.f("roof_angle")).filter(|a| *a > 0.0).collect();
+    if angles.len() >= d.learn_min {
+        d.pitch = crate::roof_lidar::sample::quantile(&mut angles, 0.5);
+        w.ledger.param("roof.pitch", serde_json::json!(d.pitch), true, angles.len());
+    }
+    // the place's most common sloped shape (for roofs stated only as sloped)
+    let mut by: BTreeMap<String, usize> = BTreeMap::new();
+    for s in w.bld.iter().filter_map(|b| b.claim.s("roof_shape")).map(|s| s.to_lowercase()).filter(|s| matches(Some(s), &d.sloped)) {
+        *by.entry(s).or_default() += 1;
+    }
+    let sloped_mode = by.iter().max_by_key(|(_, n)| **n).map(|(s, _)| s.clone());
+    let ridges = crate::ridge_aerial::Rule::learn(w, &d);
     for b in w.bld.iter_mut() {
         let c = &b.claim;
         let k = d.class.get(&b.b.class).unwrap_or(&d.default);
         let (_, axis, _, half_short) = gx::obb(&b.poly).unwrap_or((gx::P { x: 0.0, y: 0.0 }, gx::P { x: 1.0, y: 0.0 }, 0.0, 0.0));
-        let shape = match c.s("roof_shape") {
+        let shape = match c.s("roof_shape").map(|s| s.to_lowercase()) {
+            Some(s) if matches(Some(&s), &d.generic) => {
+                refined += 1;
+                b.b.inferred.push("roof: stated only as sloped".into());
+                let g = guess_shape(&d, &learnt, &b.b.class, half_short);
+                if matches(Some(&g), &d.sloped) { g } else { sloped_mode.clone().unwrap_or_else(|| k.shape.clone()) }
+            }
             Some(s) => {
                 stated += 1;
-                s.to_lowercase()
+                s
             }
             None => {
                 guessed += 1;
@@ -106,13 +145,26 @@ pub fn run(w: &mut World) -> Result<()> {
                 k.material.clone()
             }
         };
-        // ridge direction: stated as a compass bearing of the ridge, else the long axis
-        b.b.roof_dir = match c.f("roof_direction") {
+        // ridge direction: stated (or measured) as a bearing, else along the long axis, across it
+        // where the roof's orientation says so or the orthophoto's light shows it
+        let stated_dir = c.attrs.get("roof_direction").and_then(|v| bearing(v, &d.compass));
+        words += (stated_dir.is_some() && c.f("roof_direction").is_none()) as usize;
+        b.b.roof_dir = match stated_dir {
             Some(deg) => {
                 let a = deg.to_radians();
                 [a.sin(), a.cos()]
             }
-            None => [axis.x, axis.y],
+            None if c.s("roof_orientation").is_some_and(|o| o.eq_ignore_ascii_case(&d.across)) => {
+                across += 1;
+                [-axis.y, axis.x]
+            }
+            None => {
+                let u = ridges.as_ref().and_then(|r| r.axis(&b.poly)).unwrap_or(axis);
+                if matches(Some(&shape), &d.sloped) {
+                    b.b.inferred.push("roof_dir".into());
+                }
+                [u.x, u.y]
+            }
         };
         let roof_h = if !matches(Some(&shape), &d.sloped) {
             0.0
@@ -120,6 +172,9 @@ pub fn run(w: &mut World) -> Result<()> {
             h
         } else if let Some(l) = c.f("roof_levels") {
             l * d.level_height
+        } else if let Some(a) = c.f("roof_angle").filter(|a| *a > 0.0 && *a < std::f64::consts::FRAC_PI_2.to_degrees()) {
+            // the building's own angle across its half width
+            half_short * a.to_radians().tan()
         } else {
             b.b.inferred.push("roof_height".into());
             guess_height(&d, half_short)
@@ -132,57 +187,11 @@ pub fn run(w: &mut World) -> Result<()> {
             b.b.ridge = b.b.eave + roof_h;
         }
         b.b.roof = shape;
-        let stated_colour = c.s("roof_colour");
-        if let Some(rgb) = stated_colour.and_then(map::colour::parse) {
-            b.b.roof_colour = rgb.to_vec();
-            colour_stated += 1;
-            continue;
-        }
-        if let Some(raw) = stated_colour {
-            colour_unread.push(raw.to_string());
-        }
-        if let Some(img) = &img {
-            if let (Some(ri), Some(gi), Some(bi)) = (img.band("red"), img.band("green"), img.band("blue")) {
-                let inner = geo::Buffer::buffer(&b.poly, -d.colour_inset);
-                let mut sum = [0f64; 3];
-                let mut n = 0usize;
-                let step = img.pixel_m();
-                if let Some(r) = geo::BoundingRect::bounding_rect(&inner) {
-                    let mut y = r.min().y;
-                    while y <= r.max().y {
-                        let mut x = r.min().x;
-                        while x <= r.max().x {
-                            let p = gx::P { x, y };
-                            if geo::Contains::contains(&inner, &geo::Point(p)) {
-                                if let (Some(rv), Some(gv), Some(bv)) = (img.at(ri, p), img.at(gi, p), img.at(bi, p)) {
-                                    sum[0] += rv as f64;
-                                    sum[1] += gv as f64;
-                                    sum[2] += bv as f64;
-                                    n += 1;
-                                }
-                            }
-                            x += step;
-                        }
-                        y += step;
-                    }
-                }
-                if n > 0 {
-                    b.b.roof_colour = sum.iter().map(|s| (s / n as f64).round() as u8).collect();
-                    coloured += 1;
-                }
-            }
-        }
     }
     w.ledger.observe("roof shapes stated by a source or measured", stated);
+    w.ledger.infer("roof shapes stated only as sloped, given the place's sloped shape", refined);
     w.ledger.infer("roof shapes", guessed);
-    w.ledger.observe("roof colours stated by a source", colour_stated);
-    let unknown = w.bld.iter().filter(|b| b.b.roof_material == "unknown" && b.b.roof_colour.is_empty()).count();
-    if unknown > 0 {
-        w.ledger.gap("roof materials and colours", format!("{unknown} roofs: no source states the material nearby and no orthophoto gives the colour"));
-    }
-    if !colour_unread.is_empty() {
-        w.ledger.gap("roof colours stated in a form not read (defs/colours.toml)", format!("{} roofs: {:?}", colour_unread.len(), map::ledger::examples(colour_unread.iter())));
-    }
-    w.ledger.observe("roof colours from the orthophoto", coloured);
+    w.ledger.observe("ridges across the footprint (roof:orientation=across)", across);
+    w.ledger.observe("roof directions stated as compass words", words);
     Ok(())
 }
