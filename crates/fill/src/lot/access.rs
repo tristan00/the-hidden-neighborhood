@@ -63,7 +63,7 @@ fn lot_has(m: &Map, li: usize, kinds: &[String]) -> bool {
 }
 
 fn surface(kind: &str, ring: Vec<[f64; 2]>, lot: usize) -> Surface {
-    Surface { kind: kind.into(), rings: vec![ring], lot: Some(lot), inferred: false, source: "fill".into(), lift: 0.0, filled_by: "lot".into() }
+    Surface { kind: kind.into(), rings: vec![ring], lot: Some(lot), inferred: false, source: "fill".into(), lift: 0.0, area_use: String::new(), filled_by: "lot".into() }
 }
 
 pub fn run(c: &mut Ctx, d: &super::Def, check: &mut Check) -> Result<()> {

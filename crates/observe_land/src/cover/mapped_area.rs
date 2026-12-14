@@ -3,7 +3,8 @@
 //! (a pitch's own `surface` tag, never a colour guessed from its sport); they are laid after water
 //! and before the imagery fills the rest. Reconciled in rule order: an earlier area wins where two
 //! overlap (an area inside another becomes its hole), slivers are dropped, and an area mostly
-//! covered by earlier ones is not drawn and is logged as a conflict.
+//! covered by earlier ones is not drawn and is logged as a conflict. A drawn area carries its
+//! claim's use (ground.toml `uses`: the same table the ground under use areas reads).
 
 use map::claims::matches;
 use map::gx;
@@ -30,14 +31,21 @@ struct Def {
     covered_share: f64,
 }
 
+/// the use table of the ground concept
+#[derive(Deserialize)]
+struct Uses {
+    uses: Vec<super::UseRule>,
+}
+
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("mapped_area")?;
+    let uses: Uses = w.def("ground")?;
     let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
     // a claim takes the first rule it matches; later areas do not draw over earlier ones (nor over
     // water and woods, laid before)
     let mut taken = w.mapped.clone();
     let mut n: BTreeMap<String, usize> = BTreeMap::new();
-    let mut claims: Vec<(usize, MultiPolygon, String, String)> = vec![];
+    let mut claims: Vec<(usize, MultiPolygon, String, String, String)> = vec![];
     for (kind, cs) in w.facts.kinds() {
         for c in cs {
             let Some(a) = c.area() else { continue };
@@ -45,14 +53,14 @@ pub fn run(w: &mut World) -> Result<()> {
                 continue;
             }
             if let Some((ri, r)) = d.rule.iter().enumerate().find(|(_, r)| &r.kind == kind && r.when.iter().all(|(k, p)| matches(c.s(k), p))) {
-                claims.push((ri, gx::inter(a, &w.bounds), r.surface.clone(), c.source.clone()));
+                claims.push((ri, gx::inter(a, &w.bounds), r.surface.clone(), c.source.clone(), super::use_of(c, &uses.uses).unwrap_or_default()));
             }
         }
     }
     // rule order is drawing priority
     claims.sort_by_key(|c| c.0);
     let mut covered = 0;
-    for (_, a, surf, source) in claims {
+    for (_, a, surf, source, area_use) in claims {
         let whole = gx::minus(&a, &blds).unsigned_area();
         let a = gx::clean(gx::minus(&gx::minus(&a, &blds), &taken));
         if a.0.is_empty() {
@@ -65,7 +73,7 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         taken = gx::union_all(&[taken, a.clone()]);
         *n.entry(surf.clone()).or_default() += 1;
-        w.surface(&surf, &a, None, false, "mapped area");
+        super::surface_of_use(w, &surf, &a, None, false, "mapped area", &area_use);
     }
     for (s, k) in n {
         w.ledger.observe(&format!("mapped areas drawn as {s}"), k);

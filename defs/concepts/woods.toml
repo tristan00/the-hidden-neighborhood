@@ -17,7 +17,11 @@ density_band = "density"
 # never got there (N61: dense clouds give 10-20 per 0.25 m2 cell under canopy, sparse ones about 1)
 understory_min_returns = 2.0
 understory_top = 2.5
+# the smallest understory body: the shrub concept's min_area (shrub.toml)
+understory_min_area = 1.5
 # CORINE Land Cover nomenclature (3.1.1-3.1.3): broad-leaved or coniferous forest where that type
 # covers more than 75 percent of the crowns, else mixed
 leaf_share = 0.75
 surface = "forest_floor"
+# the use its surfaces carry (as OSM natural=wood)
+area_use = "wood"

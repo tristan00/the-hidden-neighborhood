@@ -461,9 +461,9 @@ fn leaf_off(w: &mut World, d: &Def, trees: &mut [T]) {
 /// a pit under each trunk standing on a walk: stated size, else the definition's, long side along
 /// the nearest kerb, inside the walk
 fn pits(w: &mut World, d: &Def, out: &[Tree], trees: &[T]) {
-    let walks: Vec<geo::MultiPolygon> = w.map.surfaces.iter().filter(|s| matches(Some(&s.kind), &d.pit.on)).map(|s| gx::poly_of(&s.rings)).collect();
-    let walk = gx::union_all(&walks);
-    if walk.0.is_empty() {
+    use geo::{BoundingRect, Contains, Intersects};
+    let walks: Vec<(geo::MultiPolygon, geo::Rect)> = w.map.surfaces.iter().filter(|s| matches(Some(&s.kind), &d.pit.on)).map(|s| gx::poly_of(&s.rings)).filter_map(|m| Some((m.clone(), m.bounding_rect()?))).collect();
+    if walks.is_empty() {
         return;
     }
     let mut edge = gx::SegIndex::new();
@@ -474,16 +474,19 @@ fn pits(w: &mut World, d: &Def, out: &[Tree], trees: &[T]) {
     let mut beds = vec![];
     for (t, x) in out.iter().zip(trees) {
         let p = P { x: t.p[0], y: t.p[1] };
-        if !geo::Contains::contains(&walk, &geo::Point(p)) {
+        let pt = geo::Point(p);
+        if !walks.iter().any(|(m, b)| b.intersects(&pt) && m.contains(&pt)) {
             continue;
         }
         let [wd, ln] = x.pit.unwrap_or(d.pit.size);
         // along the kerb: the direction of the nearest carriageway edge, else east
-        let along = edge.near(p, f64::INFINITY).map(|(q, _, _)| gx::perp(gx::norm(gx::sub(q, p)))).filter(|v| gx::len(*v) > 0.0).unwrap_or(P { x: 1.0, y: 0.0 });
+        let along = edge.near(p, 2.0 * w.half).map(|(q, _, _)| gx::perp(gx::norm(gx::sub(q, p)))).filter(|v| gx::len(*v) > 0.0).unwrap_or(P { x: 1.0, y: 0.0 });
         let across = gx::perp(along);
         let (a, c) = (gx::mul(along, ln / 2.0), gx::mul(across, wd / 2.0));
         let ring = vec![gx::sub(gx::sub(p, a), c), gx::sub(gx::add(p, a), c), gx::add(gx::add(p, a), c), gx::add(gx::sub(p, a), c), gx::sub(gx::sub(p, a), c)];
-        let bed = gx::inter(&gx::mp(gx::poly(ring)), &walk);
+        let rect = gx::mp(gx::poly(ring));
+        let near: Vec<geo::MultiPolygon> = rect.bounding_rect().map(|r| walks.iter().filter(|(_, b)| b.intersects(&r)).map(|(m, _)| m.clone()).collect()).unwrap_or_default();
+        let bed = gx::inter(&rect, &gx::union_all(&near));
         if bed.0.is_empty() {
             continue;
         }

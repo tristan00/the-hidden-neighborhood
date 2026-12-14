@@ -63,7 +63,9 @@ pub fn run(w: &mut World) -> Result<()> {
     let n = (2.0 * half / cell).ceil() as usize;
     let centre = |i: usize, j: usize| P { x: -half + (i as f64 + 0.5) * cell, y: -half + (j as f64 + 0.5) * cell };
     // where shrubs may stand: soft or unsurfaced ground, off the carriageway, clear of buildings
-    let hard: Vec<geo::MultiPolygon> = w.map.surfaces.iter().filter(|s| !matches(Some(&s.kind), &d.on)).map(|s| gx::poly_of(&s.rings)).collect();
+    // an inferred surface (ground hidden from the imagery, given what surrounds it) does not stop a
+    // shrub the lidar sees
+    let hard: Vec<geo::MultiPolygon> = w.map.surfaces.iter().filter(|s| !s.inferred && !matches(Some(&s.kind), &d.on)).map(|s| gx::poly_of(&s.rings)).collect();
     let hard = gx::union_all(&hard);
     let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
     let near_blds = gx::close(&blds, 0.0).buffer(d.building_gap);

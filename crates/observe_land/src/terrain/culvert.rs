@@ -50,8 +50,8 @@ pub fn run(w: &mut World) -> Result<()> {
             // width: across the open water just beyond the portal
             let width = body.and_then(|_| {
                 let n = gx::perp(dir);
-                let a = edges.ray(out, n, f64::INFINITY)?.0;
-                let b = edges.ray(out, gx::mul(n, -1.0), f64::INFINITY)?.0;
+                let a = edges.ray(out, n, 2.0 * w.half)?.0;
+                let b = edges.ray(out, gx::mul(n, -1.0), 2.0 * w.half)?.0;
                 Some(a + b)
             }).or_else(|| c.f(&d.width_attr));
             // height: the bank beside the portal over the water's level

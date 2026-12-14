@@ -73,6 +73,9 @@ pub struct Surface {
     /// height (m) the surface stands above the ground: a sidewalk behind a raised curb
     #[serde(default)]
     pub lift: f64,
+    /// the use of the mapped area it lies in (playground, pitch, wood ...); empty outside one
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub area_use: String,
     /// the fill module that made it; empty when observed or inferred from observation
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub filled_by: String,
