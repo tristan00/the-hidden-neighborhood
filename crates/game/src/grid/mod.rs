@@ -64,6 +64,7 @@ pub struct GridDef {
     pub drive_buildings: Vec<String>,
     /// clearance (m) beside a rail track's gauge where nobody walks
     pub rail_clear: f64,
+    pub passage_half: f64,
     /// share of a tree's height a body in its crown stands at
     pub canopy: f64,
 }
@@ -99,6 +100,8 @@ pub struct Grid {
     pub road: Vec<bool>,
     pub drive: Vec<bool>,
     pub rail: Vec<bool>,
+    /// open ground under a building (a passage the map's ways run through)
+    pub passage: Vec<bool>,
     pub def: GridDef,
 }
 
@@ -129,6 +132,7 @@ impl Grid {
             gate: vec![0; len],
             road: vec![false; len],
             drive: vec![false; len],
+            passage: vec![false; len],
             rail: vec![false; len],
             def: d.clone(),
         };
@@ -221,6 +225,19 @@ impl Grid {
                 }
             });
         }
+        // a way the map draws through a building runs through a passage in it (OSM
+        // tunnel=building_passage, covered=yes, archways): its strip stays open under the building
+        for s in map.streets.iter().filter(|s| s.line.len() > 1) {
+            let line: Vec<gx::P> = s.line.iter().map(|p| gx::P { x: p[0], y: p[1] }).collect();
+            let (l, r) = (s.half[0].max(d.passage_half), s.half[1].max(d.passage_half));
+            let rings = gx::rings_of(&gx::strip(&line, l, r));
+            cells_in(&f, &rings, |k| {
+                if g.bld[k] != 0 && g.top[k] > 0.0 {
+                    g.top[k] = 0.0;
+                    g.passage[k] = true;
+                }
+            });
+        }
         for (i, b) in map.barriers.iter().enumerate() {
             if d.ground_steps.contains(&b.kind) {
                 continue;
@@ -265,7 +282,7 @@ impl Grid {
         let mut c: BTreeMap<String, usize> = BTreeMap::new();
         for k in 0..self.f.len() {
             *c.entry(format!("class:{}", self.class_name(k))).or_default() += 1;
-            for (name, on) in [("building", self.bld[k] != 0), ("barrier", self.bar[k] != 0), ("gate", self.gate[k] != 0), ("drive", self.drive[k]), ("rail", self.rail[k]), ("solid", self.top[k] > 0.0), ("cover", self.cover[k] > 0.0)] {
+            for (name, on) in [("building", self.bld[k] != 0), ("barrier", self.bar[k] != 0), ("gate", self.gate[k] != 0), ("drive", self.drive[k]), ("rail", self.rail[k]), ("passage", self.passage[k]), ("solid", self.top[k] > 0.0), ("cover", self.cover[k] > 0.0)] {
                 if on {
                     *c.entry(name.to_string()).or_default() += 1;
                 }

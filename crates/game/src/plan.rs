@@ -8,7 +8,7 @@ use crate::rng::Rng;
 use crate::{access, body, def, households, path, schedule, Ctx};
 use anyhow::{Context, Result};
 use map::game::{Operation, Plan};
-use map::schema::{Map, Pt};
+use map::schema::Map;
 use map::units::{DEG_TURN, HOURS_PER_DAY, MIN_PER_HOUR};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -140,16 +140,42 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         *size.entry(*pt).or_default() += 1;
     }
     let main = size.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))).map(|x| *x.0);
-    // and off every carriageway (junction cores included: beyond each street's half width)
-    let mut open: Vec<(Pt, usize)> = (0..g.f.len()).filter(|k| Some(parts[*k]) == main && clear_spot(&w, *k) && g.lot[*k] == 0).map(|k| (g.f.centre(k), k)).collect();
-    open.sort_by(|a, b| a.0[0].hypot(a.0[1]).total_cmp(&b.0[0].hypot(b.0[1])).then(a.1.cmp(&b.1)));
-    let off_road = |q: Pt| {
-        c.map.streets.iter().filter(|s| s.line.len() > 1).all(|s| {
-            let line: Vec<map::gx::P> = s.line.iter().map(|x| map::gx::P { x: x[0], y: x[1] }).collect();
-            map::gx::line_dist(map::gx::P { x: q[0], y: q[1] }, &line) > s.half[0].max(s.half[1])
-        })
-    };
-    let spawn = open.iter().find(|x| off_road(x.0)).map(|x| x.0).unwrap_or([0.0, 0.0]);
+    // and on ground beside the buildings and lots, not an island between carriageways: the
+    // pieces of standing room the carriageway cuts apart, kept where one touches a lot or a wall
+    let mut piece = vec![u32::MAX; g.f.len()];
+    let mut beside: Vec<bool> = vec![];
+    let mut nb = vec![];
+    for k0 in 0..g.f.len() {
+        if piece[k0] != u32::MAX || g.road[k0] || !w.stand(k0) {
+            continue;
+        }
+        let id = beside.len() as u32;
+        let mut touches = false;
+        let mut stack = vec![k0];
+        piece[k0] = id;
+        while let Some(k) = stack.pop() {
+            touches |= g.lot[k] != 0;
+            w.next(k, &mut nb);
+            for (m, _, _) in &nb {
+                touches |= g.bld[*m] != 0;
+                if piece[*m] == u32::MAX && !g.road[*m] {
+                    piece[*m] = id;
+                    stack.push(*m);
+                }
+            }
+            let (i, j) = g.f.ij(k);
+            for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                touches |= g.f.k(i + di, j + dj).is_some_and(|m| g.bld[m] != 0 && g.top[m] > 0.0);
+            }
+        }
+        beside.push(touches);
+    }
+    let spawn = (0..g.f.len())
+        .filter(|k| Some(parts[*k]) == main && clear_spot(&w, *k) && g.lot[*k] == 0 && piece[*k] != u32::MAX && beside[piece[*k] as usize])
+        .map(|k| (g.f.centre(k), k))
+        .min_by(|a, b| a.0[0].hypot(a.0[1]).total_cmp(&b.0[0].hypot(b.0[1])).then(a.1.cmp(&b.1)))
+        .map(|x| x.0)
+        .unwrap_or([0.0, 0.0]);
     let clothing = schedule::clothing(&schedule::sd()?, cal.sunset - cal.sunrise).to_string();
     c.layer.plan = Plan { start: cal.start, days: cal.days, sunrise: cal.sunrise, sunset: cal.sunset, weekend: cal.weekend, waste_day: cal.waste_day, waste_day_from: cal.waste_day_from, operations, spawn, clothing };
     c.note("plan", "waste day", "no waste-collection source is a manifest: the day is drawn from the seed among the working days, marked filled");

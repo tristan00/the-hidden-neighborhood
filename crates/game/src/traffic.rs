@@ -32,6 +32,9 @@ pub struct TrafficDef {
     pub van: [f64; 2],
     pub bicycle: [f64; 2],
     pub kerb_stall: f64,
+    pub car_step: f64,
+    pub car_height: f64,
+    pub car_crosses: Vec<String>,
     pub kerb_default_classes: Vec<String>,
     pub travel_lane: f64,
     pub parking_lane: f64,
@@ -64,17 +67,23 @@ fn p(q: Pt) -> P {
 }
 
 /// legal kerb spaces: (point, heading)
-fn kerb_spaces(map: &Map, t: &TrafficDef, np: &NoParking, junctions: &[Pt]) -> Vec<(Pt, Pt)> {
+fn kerb_spaces(map: &Map, t: &TrafficDef, np: &NoParking, junctions: &[Pt], keep_right: bool) -> Vec<(Pt, Pt)> {
     let hydrants: Vec<Pt> = map.props.iter().filter(|q| q.kind == "fire_hydrant").map(|q| q.p).collect();
     let crossings: Vec<Vec<P>> = map.markings.iter().filter(|m| m.kind.contains("cross")).map(|m| m.line.iter().map(|q| p(*q)).collect()).collect();
     let drives: Vec<geo::MultiPolygon> = map.surfaces.iter().filter(|s| s.kind == "driveway").map(|s| gx::poly_of(&s.rings)).collect();
     let mut out = vec![];
     for s in &map.streets {
+        // where neither a source nor the place's measured parking (fill/street) states it, a street
+        // of a kerb-parking class parks on as many sides as its carriageway holds parking lanes
+        // beside its travel lanes, the side traffic keeps to first
+        let lanes = if s.oneway { s.lanes.max(1) } else { s.lanes.max(2) } as f64;
+        let spare = s.half[0] + s.half[1] - lanes * t.travel_lane;
+        let fit = (spare / t.parking_lane).floor().max(0.0) as usize;
+        let first = if keep_right { 1 } else { 0 };
         for side in 0..2 {
             let pos = s.parking[side].position.as_str();
-            // where nothing is stated, a street of a kerb-parking class parks on a side wide enough
-            // for a travel lane and a parking lane
-            let default = pos.is_empty() && t.kerb_default_classes.contains(&s.class) && s.half[side] >= t.travel_lane + t.parking_lane;
+            let rank = if side == first { 1 } else { 2 };
+            let default = pos.is_empty() && t.kerb_default_classes.contains(&s.class) && fit >= rank;
             if !(default || matches!(pos, "lane" | "street_side" | "on_kerb" | "half_on_kerb")) || s.line.len() < 2 {
                 continue;
             }
@@ -114,8 +123,8 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let mut kerb = match t.no_parking.get(&country) {
         Some(np) => {
             let stated = map.streets.iter().filter(|s| s.parking.iter().any(|x| !x.position.is_empty())).count();
-            c.note("traffic", "kerb parking", format!("{stated} streets state their kerb parking; elsewhere a residential street parks on each side wider than a travel lane and a parking lane (defs/game/traffic.toml)"));
-            kerb_spaces(map, &t, np, &junctions)
+            c.note("traffic", "kerb parking", format!("{stated} streets state their kerb parking (observed or measured at the place by fill/street); elsewhere a street of a kerb-parking class parks on as many sides as its carriageway holds parking lanes beside its travel lanes (defs/game/traffic.toml)"));
+            kerb_spaces(map, &t, np, &junctions, c.layer.roads.side == "right")
         }
         None => {
             c.note("traffic", "kerb parking", format!("no no-parking law for country {country} in defs/game/traffic.toml: no car parks at the kerb"));
@@ -148,7 +157,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         let h = &c.layer.homes[hi];
         let mut left = h.cars as usize;
         let put = |q: Pt, dir: Pt, spot: &str, cars: &mut Vec<Car>| {
-            cars.push(Car { home: Some(hi), p: gx::round_pt(p(q)), dir, spot: spot.into(), length: t.car[0], width: t.car[1], leave: vec![] });
+            cars.push(Car { home: Some(hi), p: gx::round_pt(p(q)), dir, spot: spot.into(), length: t.car[0], width: t.car[1], leave: vec![], out: vec![] });
         };
         if left > 0 {
             if let Some(g) = h.garage {
@@ -184,6 +193,20 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         }
         unplaced += left;
     }
+    // an off-street car's drive to the carriageway, on drivable ground only (GAM110)
+    let body = crate::body::Body::car(t.car[1], t.car_height, t.car_step, &t.car_crosses);
+    let private = crate::access::private_lots(map)?;
+    let w = crate::grid::pass::Walker::new(g, &body, map, &private);
+    let pd = crate::path::pd()?;
+    let mut stuck = 0;
+    for car in cars.iter_mut().filter(|x| x.home.is_some() && x.spot != "kerb") {
+        let cells = crate::path::nearest(&w, car.p, pd.snap).and_then(|k| crate::path::to_nearest(&w, &pd, k, |m| g.road[m] && g.drive[m]));
+        car.out = cells.map(|cs| crate::path::pull(&w, &cs)).unwrap_or_default();
+        stuck += usize::from(car.out.is_empty());
+    }
+    if stuck > 0 {
+        c.ledger.param("game.traffic.cars_without_drive_out", serde_json::json!(stuck), true, stuck);
+    }
     // household cars know their way out: from the nearest road node to the nearest exit far enough
     let exit_min = def::<crate::roads::RoadsDef>("roads")?.exit_min;
     let roads = &c.layer.roads;
@@ -197,7 +220,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     }
     for s in map.props.iter().filter(|s| t.bike_stands.contains(&s.kind)) {
         if rng.chance(t.bike_share) {
-            cars.push(Car { home: None, p: s.p, dir: [s.yaw.cos(), s.yaw.sin()], spot: "stand".into(), length: t.bicycle[0], width: t.bicycle[1], leave: vec![] });
+            cars.push(Car { home: None, p: s.p, dir: [s.yaw.cos(), s.yaw.sin()], spot: "stand".into(), length: t.bicycle[0], width: t.bicycle[1], leave: vec![], out: vec![] });
         }
     }
     // passing traffic

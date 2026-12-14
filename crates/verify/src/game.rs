@@ -45,6 +45,7 @@ struct Draw {
     spawn: [u8; 3],
     dot_px: f64,
     line_px: f64,
+    kingdom_px: f64,
 }
 
 /// the map's plan with the game layer over it: front paths, doors, back doors, kerb points, cars,
@@ -65,23 +66,23 @@ fn draw(map: &Map, layer: &GameLayer, d: &Draw, out: &Path) -> Result<()> {
             }
         }
     };
-    let line = |img: &mut image::RgbImage, l: &[map::schema::Pt], c: [u8; 3]| {
+    let line = |img: &mut image::RgbImage, l: &[map::schema::Pt], c: [u8; 3], wpx: f64| {
         for s in l.windows(2) {
             let (a, b) = (px(s[0]), px(s[1]));
             let n = (a.0 - b.0).hypot(a.1 - b.1).ceil().max(1.0) as usize;
             for i in 0..=n {
                 let t = i as f64 / n as f64;
-                dot(img, (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t), d.line_px * 0.5, c);
+                dot(img, (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t), wpx * 0.5, c);
             }
         }
     };
     for kg in &layer.kingdoms {
         for r in &kg.rings {
-            line(&mut img, r, d.kingdom);
+            line(&mut img, r, d.kingdom, d.kingdom_px);
         }
     }
     for h in layer.homes.iter().filter(|h| h.unit == 0) {
-        line(&mut img, &h.path, d.path);
+        line(&mut img, &h.path, d.path, d.line_px);
     }
     let dot2 = |img: &mut image::RgbImage, q: map::schema::Pt, c: [u8; 3]| dot(img, px(q), d.dot_px, c);
     for h in layer.homes.iter().filter(|h| h.unit == 0) {
@@ -152,6 +153,8 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
         *part_size.entry(*p).or_default() += 1;
     }
     let mut door_why: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut person_reach = Reach::new(&w, &layer.route, pd.snap);
+    let mut through_building = 0;
 
     // homes: the door's part is the kerb's; a yard cell is in it too
     let (mut doors, mut yards) = (Count::new(), Count::new());
@@ -162,11 +165,18 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
         }
         let door = part_at(h.door);
         let kerb = part_at(h.kerb);
+        // separate ground may still be joined through a building (its doors, rooms and stairs)
+        let mut set = |q| game::path::nearest(&w, q, pd.snap).and_then(|k| person_reach.of_cell(k));
+        let joined = door.is_some() && kerb.is_some() && set(h.door) == set(h.kerb);
         let why = match (door, kerb) {
             _ if g.f.at(h.door).is_none() => "door beyond the map's edge",
             (None, _) => "no standing room at the door",
             (_, None) => "no standing room at the kerb",
-            (Some(a), Some(b)) if a != b => "door and kerb on separate ground",
+            (Some(a), Some(b)) if a != b && !joined => "door and kerb on separate ground",
+            (Some(a), Some(b)) if a != b => {
+                through_building += 1;
+                ""
+            }
             _ => "",
         };
         if !why.is_empty() {
@@ -297,6 +307,7 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
     Ok(json!({
         "front_doors": doors.json(n),
         "front_doors_failed_by": door_why,
+        "front_doors_reached_through_a_building": through_building,
         "yards": yards.json(n),
         "yard_cells_reached": yard_cells[0],
         "yard_cells": yard_cells[1],

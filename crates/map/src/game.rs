@@ -294,6 +294,9 @@ pub struct Car {
     /// car leaving the map)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub leave: Vec<usize>,
+    /// the drive from an off-street spot (garage, drive, bay) to the carriageway, pulled straight
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub out: Vec<Pt>,
 }
 
 /// vehicles passing along a road path at a headway

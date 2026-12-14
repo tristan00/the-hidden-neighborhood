@@ -34,6 +34,12 @@ cat_own_share = 0.55
 
 # tendencies drawn per resident, evenly in [0, 1], plus these shifts by role (game rules)
 tendencies = ["watchful", "gardener", "territorial", "curious", "tidy"]
+# where the map has a home's rooms (fill interior), "home" acts take place in them: sleep in the
+# first of sleep_rooms the home has, the rest of the time in the first of day_rooms (room kinds of
+# defs/fill interior rooms)
+sleep_rooms = ["bedroom", "living"]
+day_rooms = ["living", "kitchen", "bedroom"]
+
 # templates: [hour, what, place]; "place" is home, garden, kerb, away, street, store
 # (a store of the place, drawn), yard (a cat's own garden), neighbours (a neighbour's garden)
 [role.commuter]

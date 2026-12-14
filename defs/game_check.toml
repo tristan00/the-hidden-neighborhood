@@ -11,8 +11,10 @@ back_door = [255, 150, 0]
 kerb = [40, 90, 230]
 car = [90, 90, 90]
 den = [0, 0, 0]
-kingdom = [255, 220, 0]
+kingdom = [140, 0, 255]
 spawn = [0, 255, 255]
 # dot radius and line width (pixels)
 dot_px = 1.5
 line_px = 1.0
+# kingdom borders, wider than any map line so they read over road markings
+kingdom_px = 3.0
