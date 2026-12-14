@@ -12,7 +12,7 @@
 # Each step stops cleanly when the time budget runs out (exit code 3) and resumes from its caches on the next run.
 # The draw is deterministic: the same defs and the same cached answers give the same list.
 
-import sys, os, json, time, math, hashlib, zipfile, io, tomllib, argparse, re
+import sys, os, json, time, math, hashlib, zipfile, io, tomllib, argparse, re, copy
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -499,7 +499,7 @@ def step_grid(args):
             L = {k: srcs[k].read(1, window=win).astype(np.float64) for k in LAYERS}
             H, W = r1 - r0, c1 - c0
             wbox = box(*rasterio.windows.bounds(win, ref.transform))
-            near = [(i + 1, g) for i, (code, g) in enumerate(all0) if g.intersects(wbox)]
+            near = [(g, i + 1) for i, (code, g) in enumerate(all0) if g.intersects(wbox)]
             owner = features.rasterize(near, out_shape=(H, W), transform=wt, fill=0, dtype="int32") if near else np.zeros((H, W), "int32")
             ours = {i for i, (code, g) in enumerate(all0, 1) if code == cc}
             inside = np.isin(owner, list(ours)) if ours else np.zeros((H, W), bool)
@@ -600,17 +600,21 @@ def variables(g):
             "peak": g["peak"].astype(np.float64),
         }
     v["new80"] = 1.0 - v["old80"]
-    # rank (0..1) of the mean building height among the unit's urban-centre cells
-    rank = np.full(len(b20), np.nan)
-    ucc = D["grid"]["smod_urban_centre"]
-    for ui in range(len(UNITS)):
-        m = np.nonzero((g["unit"] == ui) & (g["smod"] == ucc) & np.isfinite(v["height"]))[0]
-        if len(m):
-            order = np.argsort(v["height"][m], kind="stable")
-            r = np.empty(len(m))
-            r[order] = (np.arange(len(m)) + 0.5) / len(m)
-            rank[m] = r
-    v["height_rank_uc"] = rank
+    def rank_in_unit(x, classes):
+        """rank (0..1) of x among the unit's cells of the given SMOD classes (nan elsewhere)"""
+        rank = np.full(len(b20), np.nan)
+        cls = np.isin(g["smod"], classes) & np.isfinite(x)
+        for ui in range(len(UNITS)):
+            m = np.nonzero((g["unit"] == ui) & cls)[0]
+            if len(m):
+                order = np.argsort(x[m], kind="stable")
+                r = np.empty(len(m))
+                r[order] = (np.arange(len(m)) + 0.5) / len(m)
+                rank[m] = r
+        return rank
+    # mean building height among the unit's urban-centre cells; residential height among its urban cells
+    v["height_rank_uc"] = rank_in_unit(v["height"], [D["grid"]["smod_urban_centre"]])
+    v["height_res_rank"] = rank_in_unit(v["height_res"], D["grid"]["smod_urban"])
     return v
 
 
@@ -803,23 +807,42 @@ _OVP_FAIL = {}
 _OVP_LAST = [0.0]
 
 
-def overpass(query):
-    key = hashlib.sha1(query.encode()).hexdigest()[:24]
-    p = cpath("overpass", key[:2], key + ".json")
-    if os.path.exists(p):
-        return json.load(open(p))
-    check_time()
+def ovp_path(body):
+    key = hashlib.sha1(body.encode()).hexdigest()[:24]
+    return cpath("overpass", key[:2], key + ".json")
+
+
+def overpass(body):
+    """Cached answer (list of elements) of one Overpass query body."""
+    p = ovp_path(body)
+    if not os.path.exists(p):
+        overpass_batch([body])
+    return json.load(open(p))
+
+
+def overpass_batch(bodies):
+    """Fetch several query bodies in ONE request (each after a marker element "sub"), and cache each answer under
+    its own body. One request at a time; mirrors tried in defs order; every failure is an error."""
+    bodies = [b for b in dict.fromkeys(bodies) if not os.path.exists(ovp_path(b))]
+    if not bodies:
+        return
     S = D["sources"]["overpass"]
+    query = f"[out:json][timeout:{S['timeout_s']}];" + "".join(f'make marker sub="{i}";out;' + b for i, b in enumerate(bodies))
+    reserve = S["timeout_s"] + S["connect_s"]
+    t_start = time.time()
     errs = []
     for ep in S["endpoints"]:
         if _OVP_FAIL.get(ep, 0) >= S["skip_after_failures"]:
             continue
         for a in range(D["http"]["attempts"]):
+            # do not start a request that could outlast the budget
+            if time.time() - T0 > BUDGET - reserve:
+                raise OutOfTime()
             wait = D["http"]["pause_s"] - (time.time() - _OVP_LAST[0])
             if wait > 0:
                 time.sleep(wait)
             try:
-                r = SESSION.post(ep, data={"data": query}, timeout=(D["http"]["connect_s"], S["timeout_s"] + D["http"]["connect_s"]))
+                r = SESSION.post(ep, data={"data": query}, timeout=(S["connect_s"], S["timeout_s"]))
                 _OVP_LAST[0] = time.time()
             except requests.ConnectionError as e:
                 _OVP_LAST[0] = time.time()
@@ -830,54 +853,89 @@ def overpass(query):
                 _OVP_LAST[0] = time.time()
                 errs.append(f"{ep}: {e!r}"[:300])
                 continue
-            ok = r.status_code == 200 and r.headers.get("Content-Type", "").startswith("application/json")
-            if ok:
+            js = None
+            if r.status_code == 200 and r.headers.get("Content-Type", "").startswith("application/json"):
                 try:
                     js = r.json()
                 except ValueError:
-                    ok = False
-            if ok and "remark" in js and ("runtime error" in js["remark"] or "timed out" in js["remark"]):
+                    js = None
+            if js is not None and "remark" in js and ("runtime error" in js["remark"] or "timed out" in js["remark"]):
                 errs.append(f"{ep}: {js['remark'][:200]}")
-                ok = False
-            if ok:
+                js = None
+            if js is not None:
                 ledger_add("overpass", ep, len(r.content))
-                js["_endpoint"] = ep
-                js["_fetched"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-                json.dump(js, open(p + ".tmp", "w"))
-                os.replace(p + ".tmp", p)
-                return js
+                parts = {}
+                cur = None
+                for el in js.get("elements", []):
+                    if el["type"] == "marker" and "sub" in el.get("tags", {}):
+                        cur = int(el["tags"]["sub"])
+                        parts[cur] = []
+                    elif cur is not None:
+                        parts[cur].append(el)
+                if sorted(parts) != list(range(len(bodies))):
+                    errs.append(f"{ep}: answer incomplete ({len(parts)} of {len(bodies)} parts)")
+                    continue
+                stamp = {"endpoint": ep, "fetched": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                         "osm_base": js.get("osm3s", {}).get("timestamp_osm_base", "")}
+                for i, b in enumerate(bodies):
+                    p = ovp_path(b)
+                    json.dump({"query": b, **stamp, "elements": parts[i]}, open(p + ".tmp", "w"))
+                    os.replace(p + ".tmp", p)
+                print(f"  overpass: {len(bodies)} queries, {len(r.content) / 1e3:.0f} kB in {time.time() - t_start:.0f} s", flush=True)
+                return
             errs.append(f"{ep}: HTTP {r.status_code} {r.text[:150]!r}")
             if r.status_code in (429, 504):
                 time.sleep(D["http"]["retry_wait_s"])
             elif r.status_code != 200:
                 break
-        check_time()
     raise FetchError("Overpass: every endpoint failed: " + " | ".join(errs[-6:]))
 
 
 def osm_query(t, s, w, n, e):
-    """One query per draw: every OSM group the type's rule uses, each after a marker element naming it."""
+    """The query body of one draw: every OSM group the type's rule uses, each after a marker element naming it,
+    every selector limited to the box of all snap positions."""
     O = D["osm"]
     groups = []
     for r in D["types"][t]["osm"]["any"]:
         if r["group"] not in groups:
             groups.append(r["group"])
-    q = [f"[out:json][timeout:{D['sources']['overpass']['timeout_s']}][bbox:{s:.6f},{w:.6f},{n:.6f},{e:.6f}];"]
+    bb = f"({s:.6f},{w:.6f},{n:.6f},{e:.6f})"
+    q = []
     for gname in groups:
         G = O["groups"][gname]
         q.append(f'make marker g="{gname}";out;')
+        sel = "".join(x + bb + ";" for x in G["selectors"])
         if G["geom"] == "area":
-            q.append("(" + "".join(sel + ";" for sel in G["selectors"]) + ");out skel geom qt;")
+            q.append("(" + sel + ");out skel geom qt;")
         else:
             # points only: node coordinates, and the centre of ways and relations
-            q.append("(" + "".join(sel + ";" for sel in G["selectors"]) + ")->.g;node.g;out skel qt;(way.g;rel.g;);out ids center qt;")
+            q.append("(" + sel + ")->.g;node.g;out skel qt;(way.g;rel.g;);out ids center qt;")
     return "".join(q), groups
+
+
+def osm_box(lat0, lon0, offsets, half):
+    reach = max(max(abs(dx), abs(dy)) for dx, dy in offsets) + half
+    return square_bounds(lat0, lon0, reach)
+
+
+def polygonal(geom):
+    """The polygon parts of a geometry, made valid (OSM rings can self-intersect)."""
+    import shapely
+    from shapely.geometry import Polygon, MultiPolygon, GeometryCollection
+    gm = shapely.make_valid(geom)
+    if isinstance(gm, (Polygon, MultiPolygon)):
+        return gm
+    if isinstance(gm, GeometryCollection):
+        parts = [p for p in gm.geoms if isinstance(p, (Polygon, MultiPolygon))]
+        return shapely.union_all(parts) if parts else None
+    return None
 
 
 def osm_polygons(elems, lat0, lon0):
     """Shapely geometry (local metres around lat0, lon0) of the closed ways and multipolygon relations."""
+    import shapely
     from shapely.geometry import Polygon, LineString
-    from shapely.ops import unary_union, polygonize, linemerge
+    from shapely.ops import polygonize, linemerge
     mlat, mlon = m_per_deg(lat0)
     def xy(geom):
         return [((p["lon"] - lon0) * mlon, (p["lat"] - lat0) * mlat) for p in geom if p]
@@ -886,8 +944,8 @@ def osm_polygons(elems, lat0, lon0):
         if el["type"] == "way" and "geometry" in el:
             c = xy(el["geometry"])
             if len(c) >= 4 and c[0] == c[-1]:
-                pg = Polygon(c).buffer(0)
-                if not pg.is_empty:
+                pg = polygonal(Polygon(c))
+                if pg is not None and not pg.is_empty:
                     polys.append(pg)
         elif el["type"] == "relation":
             outer, inner = [], []
@@ -897,13 +955,15 @@ def osm_polygons(elems, lat0, lon0):
                     if len(c) >= 2:
                         (inner if m.get("role") == "inner" else outer).append(LineString(c))
             if outer:
-                po = unary_union(list(polygonize(linemerge(outer)))) if outer else None
+                po = polygonal(shapely.union_all([polygonal(x) for x in polygonize(linemerge(outer)) if polygonal(x) is not None]))
+                if po is not None and not po.is_empty and inner:
+                    pis = [polygonal(x) for x in polygonize(linemerge(inner))]
+                    pis = [x for x in pis if x is not None]
+                    if pis:
+                        po = polygonal(po.difference(shapely.union_all(pis)))
                 if po is not None and not po.is_empty:
-                    if inner:
-                        pi = unary_union(list(polygonize(linemerge(inner))))
-                        po = po.difference(pi)
-                    polys.append(po.buffer(0))
-    return unary_union(polys) if polys else None
+                    polys.append(po)
+    return polygonal(shapely.union_all(polys)) if polys else None
 
 
 def osm_points(elems, lat0, lon0):
@@ -920,8 +980,7 @@ def osm_points(elems, lat0, lon0):
 def osm_metrics(t, lat0, lon0, offsets, half):
     """Per snap position: {group: metric}, from one cached Overpass answer over the box of every position."""
     from shapely.geometry import box as sbox
-    reach = max(max(abs(dx), abs(dy)) for dx, dy in offsets) + half
-    s, w, n, e = square_bounds(lat0, lon0, reach)
+    s, w, n, e = osm_box(lat0, lon0, offsets, half)
     query, groups = osm_query(t, s, w, n, e)
     key = hashlib.sha1((query + json.dumps(offsets) + str(half)).encode()).hexdigest()[:24]
     p = cpath("osm_metrics", key[:2], key + ".json")
@@ -991,6 +1050,42 @@ def snap_offsets():
     return sorted(offs, key=lambda o: (o[0] ** 2 + o[1] ** 2, -o[1], o[0]))
 
 
+def enrich(chosen, g, v):
+    """GHSL traits of each chosen site's 1 km cell, and its country and admin-1 region."""
+    for s_ in chosen:
+        i = s_["cell"]
+        s_["country"] = list(COUNTRIES)[int(g["country"][i])]
+        s_["region"] = str(g["region_name"][i])
+        s_["smod"] = int(g["smod"][i])
+        s_["pop_cell"] = float(g["pop"][i])
+        s_["built_1975"] = float(v["built75"][i])
+        s_["built_2020"] = float(v["built20"][i])
+        s_["built_1980"] = float(v["built80"][i])
+        s_["nres_2020"] = float(v["nres"][i]) if np.isfinite(v["nres"][i]) else 0.0
+        s_["height_2020"] = float(v["height"][i]) if np.isfinite(v["height"][i]) else 0.0
+
+
+def run_all(fill, redistribute, quota, done, unfillable):
+    """Type by type, macro region by macro region, unit by unit (defs order); unfillable cells hand their remaining
+    quota to the other units of the same macro region and type, which are then filled in the same pass."""
+    for t in TYPES:
+        for m in MACROS:
+            pending = True
+            while pending:
+                pending = False
+                for ui, u in enumerate(UNITS):
+                    if u["macro"] != m:
+                        continue
+                    k = (u["id"], t)
+                    if k in unfillable or done[k] >= quota[k]:
+                        continue
+                    if not fill(ui, t):
+                        unfillable.add(k)
+                        rest = quota[k] - done[k]
+                        redistribute(m, t, k, rest)
+                        pending = True
+
+
 def step_draw(args):
     from pyproj import Geod
     check_defs()
@@ -1026,13 +1121,50 @@ def step_draw(args):
         _, _, dist = geod.inv(np.full(len(la), plon), np.full(len(la), plat), lo, la)
         return bool((dist < Dr["min_spacing_m"]).any())
 
-    def fill(ui, t):
-        u = UNITS[ui]
-        k = (u["id"], t)
+    def start(ui, t):
+        k = (UNITS[ui]["id"], t)
         if k not in weights:
             weights[k] = candidates(v, g, ui, t)
             rngs[k] = np.random.default_rng(np.random.SeedSequence([seed, ui, TYPES.index(t)]))
             draws[k] = 0
+        return k
+
+    def upcoming_bodies(ui, t, n):
+        """Query bodies of the next n draws of a unit x type, without drawing (copies of its RNG and weights)."""
+        k = start(ui, t)
+        cidx, w = weights[k]
+        r2, w2, out = copy.deepcopy(rngs[k]), w.copy(), []
+        while len(out) < n and w2.sum() > 0:
+            j2 = int(r2.choice(len(w2), p=w2 / w2.sum()))
+            w2[j2] = 0.0
+            la2, lo2 = cell_lonlat(np.array([g["row"][cidx[j2]]]), np.array([g["col"][cidx[j2]]]), ref)
+            out.append(osm_query(t, *osm_box(float(la2[0]), float(lo2[0]), offs, half))[0])
+        return out
+
+    def prefetch(ui, t, body, streak):
+        """The cells every unit x type will draw next do not depend on outcomes: fetch, in one request, the next
+        draws of this cell (enough for its remaining quota) and of the cells that come after it in run order."""
+        S = D["sources"]["overpass"]
+        per = S["lookahead_per_site"]
+        order = [(uj, tt) for tt in TYPES if "osm" in D["types"][tt] for m in MACROS
+                 for uj, uu in enumerate(UNITS) if uu["macro"] == m]
+        pos0 = order.index((ui, t))
+        bodies = [body]
+        for uj, tt in order[pos0:]:
+            kk = (UNITS[uj]["id"], tt)
+            need = quota[kk] - done[kk]
+            if need <= 0 or kk in unfillable:
+                continue
+            # the current cell: every draw it may still make before it is declared unfillable
+            n = need * per if (uj, tt) != (ui, t) else need - 1 + Dr["max_rejections_per_site"] - streak
+            bodies += [b for b in upcoming_bodies(uj, tt, n) if not os.path.exists(ovp_path(b))]
+            if len(bodies) >= S["batch_draws"]:
+                break
+        overpass_batch(bodies[:S["batch_draws"]])
+
+    def fill(ui, t):
+        u = UNITS[ui]
+        k = start(ui, t)
         cidx, w = weights[k]
         streak = 0
         is_osm = "osm" in D["types"][t]
@@ -1063,6 +1195,9 @@ def step_draw(args):
             met = None
             if max(stage) >= 3:
                 if is_osm:
+                    body = osm_query(t, *osm_box(lat0, lon0, offs, half))[0]
+                    if not os.path.exists(ovp_path(body)):
+                        prefetch(ui, t, body, streak)
                     met = osm_metrics(t, lat0, lon0, offs, half)
                     for j in range(len(pos)):
                         if stage[j] == 3 and osm_score(t, met[j]) >= 1.0:
@@ -1102,7 +1237,11 @@ def step_draw(args):
         type, in proportion to their unit counts (largest remainder, ties in defs order)."""
         el = [u for u in UNITS if u["macro"] == m and (u["id"], t) not in unfillable]
         if not el:
-            raise SystemExit(f"type {t} in {m}: no unit left to take {n} sites")
+            # no unit of the macro region can take them: they stay unfilled, logged (never filled by a weaker rule)
+            quota[k_from] -= n
+            redistrib.append({"type": t, "from": k_from[0], "to": None, "sites": n})
+            print(f"draw: type {t} in {m}: no unit left; {n} site(s) unfilled", flush=True)
+            return
         tot = sum(u["count"] for u in el)
         ex = [(u["id"], n * u["count"] / tot) for u in el]
         base = {uid: math.floor(x) for uid, x in ex}
@@ -1115,36 +1254,20 @@ def step_draw(args):
                 quota[k_from] -= add
                 redistrib.append({"type": t, "from": k_from[0], "to": uid, "sites": add})
 
-    for t in TYPES:
-        for m in MACROS:
-            pending = True
-            while pending:
-                pending = False
-                for ui, u in enumerate(UNITS):
-                    if u["macro"] != m:
-                        continue
-                    k = (u["id"], t)
-                    if k in unfillable or done[k] >= quota[k]:
-                        continue
-                    if not fill(ui, t):
-                        unfillable.add(k)
-                        rest = quota[k] - done[k]
-                        redistribute(m, t, k, rest)
-                        pending = True
+    try:
+        run_all(fill, redistribute, quota, done, unfillable)
+    except OutOfTime:
+        print(f"draw: so far {len(chosen)} sites, {len(rejections)} rejected draws; now at {chosen[-1]['type'] if chosen else '-'}")
+        enrich(chosen, g, v)
+        json.dump({"sites": chosen, "rejections": rejections, "redistributions": redistrib, "partial": True,
+                   "quota_initial": {f"{a}|{b}": c for (a, b), c in q.items()},
+                   "quota_final": {f"{a}|{b}": c for (a, b), c in quota.items()}},
+                  open(cpath("draw_partial.json"), "w"))
+        raise
     state = {"sites": chosen, "rejections": rejections, "redistributions": redistrib, "quota_initial": {f"{a}|{b}": c for (a, b), c in q.items()},
              "quota_final": {f"{a}|{b}": c for (a, b), c in quota.items()},
              "draws": {f"{a}|{b}": c for (a, b), c in draws.items()}}
-    for s_ in chosen:
-        i = s_["cell"]
-        s_["country"] = list(COUNTRIES)[int(g["country"][i])]
-        s_["region"] = str(g["region_name"][i])
-        s_["smod"] = int(g["smod"][i])
-        s_["pop_cell"] = float(g["pop"][i])
-        s_["built_1975"] = float(v["built75"][i])
-        s_["built_2020"] = float(v["built20"][i])
-        s_["built_1980"] = float(v["built80"][i])
-        s_["nres_2020"] = float(v["nres"][i]) if np.isfinite(v["nres"][i]) else 0.0
-        s_["height_2020"] = float(v["height"][i]) if np.isfinite(v["height"][i]) else 0.0
+    enrich(chosen, g, v)
     json.dump(state, open(cpath("draw_state.json") + ".tmp", "w"), indent=0)
     os.replace(cpath("draw_state.json") + ".tmp", cpath("draw_state.json"))
     print(f"draw: {len(chosen)} sites, {len(rejections)} rejected draws, {len(redistrib)} redistributions")
@@ -1249,8 +1372,16 @@ def koppen(lat, lon):
     return _KG["vals"][i]
 
 
+def draw_result():
+    """The finished draw, else the partial one (sites drawn so far)."""
+    p = cpath("draw_state.json")
+    if os.path.exists(p):
+        return json.load(open(p))
+    return json.load(open(cpath("draw_partial.json")))
+
+
 def step_traits(args):
-    state = json.load(open(cpath("draw_state.json")))
+    state = draw_result()
     half = D["run"]["square_m"] / 2
     out = {}
     p = cpath("traits.json")
@@ -1278,8 +1409,9 @@ def tq(s):
 
 
 def step_write(args):
-    state = json.load(open(cpath("draw_state.json")))
-    traits = json.load(open(cpath("traits.json")))
+    state = draw_result()
+    partial = state.get("partial", False)
+    traits = json.load(open(cpath("traits.json"))) if os.path.exists(cpath("traits.json")) else {}
     T = D["traits"]
     sites = state["sites"]
     # ids: per unit, numbered in draw order
@@ -1295,18 +1427,17 @@ def step_write(args):
              "# relief_m = max - min Terrarium elevation in the square; coast_km = distance to the Natural Earth 1:10m ocean coastline;",
              "# koppen = Kottek et al. 2006 class (0.5 degree); hilly / coastal per the thresholds in defs/sites.toml [traits];",
              "# seed_draw = index of the draw (0-based, rejected draws counted) in its unit x type cell.", ""]
-    hilly = coastal = 0
+    if partial:
+        lines[1:1] = [f"# PARTIAL LIST: the draw has not finished; {len(sites)} of {D['run']['total_sites']} sites so far (ids may change when it does)."]
+    hilly = coastal = with_traits = 0
     for s in sites:
-        tr = traits[f"{s['lat']:.6f},{s['lon']:.6f}"]
-        is_h = tr["relief_m"] >= T["hilly_relief_m"]
-        is_c = tr["coast_m"] <= T["coastal_km"] * 1000
-        hilly += is_h
-        coastal += is_c
+        tr = traits.get(f"{s['lat']:.6f},{s['lon']:.6f}")
         u = UNITS[UNIT_IDS.index(s["unit"])]
         lines += ["[[site]]",
                   f"id = {tq(s['id'])}",
                   f"country = {tq(COUNTRIES[s['country']]['name'])}",
                   f"unit = {tq(u['name'])}",
+                  f"macro = {tq(u['macro'])}",
                   f"region = {tq(s['region'])}",
                   f"type = {tq(s['type'])}",
                   f"lat = {s['lat']:.5f}",
@@ -1319,14 +1450,20 @@ def step_write(args):
                   f"nres_2020 = {s['nres_2020']:.3f}",
                   f"height_2020 = {s['height_2020']:.1f}",
                   f"water_share = {s['water']:.3f}",
-                  f"builtup_share_square = {s['built']:.3f}",
-                  f"coast_km = {tr['coast_m'] / 1000:.2f}" if math.isfinite(tr["coast_m"]) else "coast_km = 9999.0",
-                  f"relief_m = {tr['relief_m']:.0f}",
-                  f"elevation_m = {tr['elevation_m']:.0f}",
-                  f"koppen = {tq(tr['koppen'])}",
-                  f"hilly = {'true' if is_h else 'false'}",
-                  f"coastal = {'true' if is_c else 'false'}",
-                  f"snap_m = [{s['snap_m'][0]}, {s['snap_m'][1]}]",
+                  f"builtup_share_square = {s['built']:.3f}"]
+        if tr is not None:
+            is_h = tr["relief_m"] >= T["hilly_relief_m"]
+            is_c = tr["coast_m"] <= T["coastal_km"] * 1000
+            hilly += is_h
+            coastal += is_c
+            with_traits += 1
+            lines += [f"coast_km = {tr['coast_m'] / 1000:.2f}" if math.isfinite(tr["coast_m"]) else "coast_km = 9999.0",
+                      f"relief_m = {tr['relief_m']:.0f}",
+                      f"elevation_m = {tr['elevation_m']:.0f}",
+                      f"koppen = {tq(tr['koppen'])}",
+                      f"hilly = {'true' if is_h else 'false'}",
+                      f"coastal = {'true' if is_c else 'false'}"]
+        lines += [f"snap_m = [{s['snap_m'][0]}, {s['snap_m'][1]}]",
                   f"seed_draw = {s['seed_draw']}"]
         if "osm" in s:
             lines.append("osm = { " + ", ".join(f"{k} = {round(x, 3) if isinstance(x, float) else x}" for k, x in s["osm"].items()) + " }")
@@ -1349,7 +1486,10 @@ def step_write(args):
     md += ["", "## Redistributions", ""]
     if state["redistributions"]:
         for r in state["redistributions"]:
-            md.append(f"- {r['type']}: {r['sites']} site(s) from {r['from']} to {r['to']} (cell could not be filled)")
+            if r["to"] is None:
+                md.append(f"- {r['type']}: {r['sites']} site(s) of {r['from']} UNFILLED: no unit of its macro region could take them")
+            else:
+                md.append(f"- {r['type']}: {r['sites']} site(s) from {r['from']} to {r['to']} (cell could not be filled)")
     else:
         md.append("- none")
     md += ["", "## Draws", "", "| unit | type | draw | cell lat | cell lon | reason | water | built | best OSM metric |",
@@ -1372,11 +1512,15 @@ def step_write(args):
     print(f"\ncheck: total {sum(counts.values())} (want {D['run']['total_sites']}); equals the quotas after redistribution: {ok_final}; "
           f"macro x type totals equal the approved tables: {ok_macro}; equals the initial quotas: {ok_init}")
     print(f"rejected draws: {len(rej)} " + ", ".join(f"{k}: {by_reason.get(k, 0)}" for k in REASONS))
-    print(f"hilly (relief >= {T['hilly_relief_m']} m): {hilly} = {hilly / len(sites):.1%}; coastal (<= {T['coastal_km']} km): {coastal} = {coastal / len(sites):.1%}")
+    n_t = max(with_traits, 1)
+    print(f"traits for {with_traits} of {len(sites)} sites; hilly (relief >= {T['hilly_relief_m']} m): {hilly} = {hilly / n_t:.1%}; "
+          f"coastal (<= {T['coastal_km']} km): {coastal} = {coastal / n_t:.1%}")
     led = json.load(open(LEDGER)) if os.path.exists(LEDGER) else {}
     print("downloaded: " + ", ".join(f"{k} {e['bytes'] / 1e6:.1f} MB in {e['requests']} requests" for k, e in led.items())
           + f"; total {sum(e['bytes'] for e in led.values()) / 1e9:.2f} GB")
-    if not (ok_final and ok_macro and sum(counts.values()) == D["run"]["total_sites"]):
+    if partial:
+        print("PARTIAL list written (draw not finished)")
+    elif not (ok_final and ok_macro and sum(counts.values()) == D["run"]["total_sites"]):
         sys.exit(1)
 
 

@@ -95,7 +95,17 @@ endpoints = [
   "https://overpass.private.coffee/api/interpreter",
   "https://overpass.kumi.systems/api/interpreter",
 ]
-timeout_s = 90
+# Server-side query timeout (s); a run does not start a request later than this plus connect_s before its budget ends.
+timeout_s = 60
+connect_s = 10
+# Draws asked in one request. The cells every unit x type will draw next are known in advance (the draw order does
+# not depend on outcomes), so the next draws of the current cell and of the cells after it in run order are fetched
+# together. The mirror took 6-60 s per request even for tiny answers (queueing, measured 2026-12-13), so batching
+# cuts the wall time; some fetched cells end up unused (their answers stay in the cache).
+batch_draws = 48
+# Draws fetched ahead per site still to fill in the cells after the current one: about 1 / acceptance (30% of
+# commercial-strip draws passed, about 10% of housing-estate and campus draws).
+lookahead_per_site = 8
 # A mirror that refuses connections is skipped for the rest of the run after this many connection failures.
 skip_after_failures = 2
 
@@ -128,6 +138,8 @@ nbhd_cells = 3
 peak_cells = 3
 # SMOD L2 code of an urban centre (GHSL Data Package 2023).
 smod_urban_centre = 30
+# SMOD L2 codes of urban cells (urban centre, dense / semi-dense urban cluster, suburban or peri-urban).
+smod_urban = [21, 22, 23, 30]
 
 [draw]
 # Snap positions: squares centred on the drawn cell's centre offset by -1, 0, +1 steps east and north. 250 m steps
@@ -517,6 +529,7 @@ historic_old_town = 5
 # old75 / old80 (share of the 2020 built-up surface already built in 1975 / 1980), new80 = 1 - old80, nres
 # (non-residential share of the 2020 built-up surface), height / height_res (mean height of all / of residential
 # buildings, m = volume / surface), height_rank_uc (rank 0..1 of height among the unit's urban-centre cells),
+# height_res_rank (rank 0..1 of height_res among the unit's urban cells),
 # inner (distance to the urban centre's cell of largest built volume over the radius of a disc of the centre's
 # area; only in urban centres), peak (1 if the cell has the largest population of its 3 x 3 neighbourhood).
 # weight: the variable a cell is drawn in proportion to (population; "pop_nbhd" where residents are few by nature
@@ -637,8 +650,10 @@ label = "Large housing estates / apartment complexes"
 weight = "pop"
 filters = [
   { var = "smod", in = [21, 22, 23, 30] },
-  # residential buildings of four storeys or more on average (4 x 3 m)
-  { var = "height_res", min = 12.0 },
+  # the tallest residential fabric of the unit: top 15% of its urban cells by mean residential building height
+  # (an absolute 4-storey bound left no cell at all in the UK, Ireland or Finland: 1 km means mix estates with
+  # low-rise; judgment: estates are a minority of urban housing, so the top 15% are the cells that can hold them)
+  { var = "height_res_rank", min = 0.85 },
   { var = "nres", max = 0.5 },
   { var = "height_rank_uc", below = 0.95 },
 ]
