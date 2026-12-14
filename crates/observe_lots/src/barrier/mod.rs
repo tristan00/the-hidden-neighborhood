@@ -233,17 +233,6 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         None => w.ledger.gap("hedges from vegetation strips", "no surface height raster (defs/concepts/barrier.toml strip.canopy) or no aerial cover here"),
     }
-    match observe::marks::marks(w, &d.marks) {
-        Ok(v) => {
-            w.ledger.observe("barriers from a yard model's marks on the imagery", v.len());
-            for (kind, line, h) in v {
-                let mut b = draft(&kind, &d.unknown, &line, &d.marks.raster);
-                b.attr_src.insert("kind".into(), d.marks.raster.clone());
-                out.push(Draft::new(b, (h >= d.height_valid[0]).then_some(h), t_img));
-            }
-        }
-        Err(e) => w.ledger.gap("barriers from a yard model on the imagery", e),
-    }
     // lidar: fences along lot lines, fence and hedge lines anywhere, ground steps
     match detect::lot_line_fences(w, &d.lot_lidar, &blds, &[]) {
         Some((lines, rate, samples)) => {

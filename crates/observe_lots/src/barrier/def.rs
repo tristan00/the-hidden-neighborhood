@@ -289,7 +289,6 @@ pub struct Def {
     pub steps: Steps,
     pub areas: Areas,
     pub strip: Strip,
-    pub marks: observe::marks::Marks,
     pub fusion: Fusion,
     pub guard_rail: GuardRail,
     pub kind: BTreeMap<String, Kind>,

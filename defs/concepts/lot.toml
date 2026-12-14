@@ -68,32 +68,3 @@ car_words = ["car", "stall"]
 area_per_car = 21.4
 cars_valid = [1.0, 6.0]
 
-# The lot model (LOT22-26): a network trained by tools/setup.py (defs/models/lot) on parcels as
-# truth, run on the orthophoto, the surface height and the map's planes; its raster gives per cell
-# the chance of lying inside a lot, on a lot boundary, and the closeness to a lot's centre.
-# ORIGIN area_describer partition.rs values: cells inside where the chance is over 0.5; the basin
-# level is the centre map less half the boundary map, blurred twice by 1/4-1/2-1/4; basins whose peak
-# rises less than 0.06 over the saddle merge; borders weaker than 0.3 on average join basins; a home
-# holds 80 cells of a basin (20 m2 at 0.5 m), a footprint of at most 1600 cells is joined whole when
-# a piece holds an eighth of its main part; basins under 160 cells (40 m2) or homeless drop; 4 rounds;
-# a 3 x 3 majority twice; outlines simplified within 1.1 m (1.6 m where two lots share the line); lots
-# under 30 m2 drop. A parcel holding 3 homes and no flats is split by it (lot_net.rs shared_lots).
-[model]
-raster = "lot_model"
-bands = ["inside", "boundary", "centre"]
-mask = 0.5
-boundary_weight = 0.5
-blur_passes = 2
-persist = 0.06
-weak = 0.3
-home_cells = 80
-whole_cells = 1600
-min_cells = 160
-share_of_main = 0.125
-rounds = 4
-window = 1
-passes = 2
-tol = 1.1
-tol_shared = 1.6
-min_area = 30.0
-split_homes = 3

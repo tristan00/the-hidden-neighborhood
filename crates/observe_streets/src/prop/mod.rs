@@ -12,7 +12,6 @@
 //! one where closer than the reach measured between this place's sources for that kind (signs only
 //! when their code or text agrees); the one kept takes the attributes only the other states.
 
-mod marked;
 mod lidar;
 mod place;
 mod sign;
@@ -85,7 +84,6 @@ pub struct Def {
     pub wires: lidar::Wires,
     pub drops: lidar::Drops,
     pub signals: signal::Def,
-    pub marked: marked::Marked,
 }
 
 /// a prop's point
@@ -109,7 +107,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let mut wires = std::mem::take(&mut w.map.wires);
     lidar::run(w, &d, &mut props, &mut wires);
     signal::run(w, &d, &mut props);
-    marked::run(w, &d.marked, &mut props);
     if props.is_empty() {
         w.ledger.gap("street furniture", "no source maps any here");
     }

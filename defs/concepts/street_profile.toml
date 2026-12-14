@@ -38,18 +38,3 @@ agree_min = 0.6
 # a sidewalk area beside the kerb starts within this (m): a verge of planting strip width
 walk_gap = 3.0
 
-# kerb lines the yard model marks (STR219; defs/models/yard.toml mark kerb), traced as the barrier
-# marks are (barrier.toml [marks]: over 0.5, joined within 1.5 m in line, simplified within 0.3 m) and
-# at least 6 m: a kerb runs the block face, and a shorter stroke is a step or a planter's edge
-# (judgment); read only where no kerb line is mapped
-[kerb.marks]
-raster = "yard_model"
-classes = [["kerb", "kerb"]]
-threshold = 0.5
-join_gap = 1.5
-join_cos = 0.9
-simplify = 0.3
-min_len = 6.0
-height_raster = "lidar"
-height_band = "height"
-q_height = 0.9

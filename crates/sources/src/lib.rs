@@ -13,9 +13,7 @@ pub mod gbif_species;
 pub mod gtfs;
 pub mod json_records;
 pub mod place;
-pub mod dump;
 pub use sources_core::net::hash_bytes;
-pub mod trained;
 pub mod wikidata;
 pub mod geojsonl;
 pub mod gml;
@@ -72,7 +70,6 @@ pub(crate) fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]
         "tiff_strips" => strip_tiff::fetch(m, proj, half),
         "arcgis_tiles_discover" => tiles::fetch(m, proj, half),
         "model" => model::fetch(m, proj, half, rasters),
-        "trained" => trained::fetch(m, proj, half, rasters, claims),
         "ept" => ept::fetch(m, proj, half),
         "copc_index" => copc::fetch(m, proj, half),
         "las_tiles" => las_tiles::fetch(m, proj, half),
@@ -135,7 +132,7 @@ pub fn fetch_game(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Re
     Ok(out)
 }
 
-/// how many model sources run at once (defs/models/setup.toml)
+/// how many model sources run at once (defs/model_sources.toml)
 #[derive(serde::Deserialize)]
 struct Workers {
     model_workers: usize,
@@ -159,7 +156,7 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     // sources that read other sources' claims run after the first rounds
     let (readers, cover): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| !m.reads.is_empty());
     // model sources read other sources' rasters, so they run after the others
-    let (models, plain): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "model" || m.adapter == "trained");
+    let (models, plain): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "model");
     // a source that another's raster makes unneeded waits for the first round
     let (later, plain): (Vec<Manifest>, Vec<Manifest>) = plain.into_iter().partition(|m| !m.unless.is_empty());
     let results: Mutex<Vec<(Manifest, Result<Got>, std::time::Duration)>> = Mutex::new(vec![]);
@@ -265,12 +262,10 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
         take(&mut f, &mut prio, ledger, &mut failed, m, r, t);
     }
     // models read the place's own rasters, never each other's, so they run side by side, a few at a
-    // time (defs/models/setup.toml model_workers); a model whose `unless` names another model waits
+    // time (defs/model_sources.toml model_workers); a model whose `unless` names another model waits
     // for that one's wave, then is not run if it gave its raster
-    let workers: Workers = map::defs::load("models/setup")?;
+    let workers: Workers = map::defs::load("model_sources")?;
     let pool = rayon::ThreadPoolBuilder::new().num_threads(workers.model_workers).build()?;
-    // a trained model reads the place's claims too (the map's planes it learnt from)
-    let all: Vec<Claim> = f.facts.iter().chain(&f.evidence).cloned().collect();
     let mut pending = models;
     while !pending.is_empty() {
         let waits = |m: &Manifest, pending: &[Manifest]| m.unless.iter().any(|u| pending.iter().any(|p| p.id != m.id && (&p.id == u || p.provides.as_ref() == Some(u))));
@@ -288,8 +283,7 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
             use rayon::prelude::*;
             wave.into_par_iter().map(|m| {
                 let t = Instant::now();
-                let given: &[Claim] = if m.adapter == "trained" { &all } else { &[] };
-                let r = fetch_one(&m, proj, half, rasters, given);
+                let r = fetch_one(&m, proj, half, rasters, &[]);
                 (m, r, t.elapsed())
             }).collect()
         });

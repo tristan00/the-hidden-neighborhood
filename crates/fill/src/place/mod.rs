@@ -118,29 +118,8 @@ impl Row {
     }
 }
 
-/// a rate measured over the development sites (defs/fill/rates.toml, written by tools/osm_corpus.py
-/// and tools/facade_rates.py) where no published source gives one
-#[derive(Deserialize)]
-struct Measured {
-    value: f64,
-    source: String,
-}
-
-#[derive(Deserialize)]
-struct Rates {
-    #[serde(default)]
-    rate: BTreeMap<String, Measured>,
-}
-
 pub fn run(c: &mut Ctx) -> Result<()> {
-    let mut d: Def = defs::load("fill/place")?;
-    // a measured rate is a row's last cited default: any published source covering the place first
-    let rates: Rates = defs::load("fill/rates")?;
-    for row in &mut d.row {
-        if let Some(m) = rates.rate.get(&row.name) {
-            row.default.push(Cited { value: toml::Value::Float(m.value), source: m.source.clone(), coverage: vec![] });
-        }
-    }
+    let d: Def = defs::load("fill/place")?;
     let mut check = Check::new(c.map);
     let mut placed: BTreeMap<String, Vec<Site>> = BTreeMap::new();
     for row in &d.row {

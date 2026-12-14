@@ -48,12 +48,6 @@ raised = "raised|regular"
 # a kerb line is traced on the curb: it states what the curb within half a lane of it is
 reach = 1.5
 height_valid = [0.0, 0.4]
-# kerb ramps the yard model marks (STR206; defs/models/yard.toml mark kerb_ramp): as the street
-# fixtures it marks (prop.toml [marked]: over 0.5, one per 1.6 m)
-marks_raster = "yard_model"
-marks_band = "kerb_ramp"
-marks_threshold = 0.5
-marks_spacing = 1.6
 
 [crossing]
 kind = "crossing"

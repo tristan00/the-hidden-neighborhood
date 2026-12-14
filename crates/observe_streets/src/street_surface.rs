@@ -73,12 +73,6 @@ struct KerbDef {
     /// a kerb line's stated height or kind applies to curb pieces this close (m)
     reach: f64,
     height_valid: [f64; 2],
-    /// lowered kerbs (kerb ramps) a trained model marks on the imagery (STR206): its raster and band,
-    /// peaks over `threshold`, one per `spacing` m; read where no kerb node is mapped
-    marks_raster: String,
-    marks_band: String,
-    marks_threshold: f64,
-    marks_spacing: f64,
 }
 
 #[derive(Deserialize)]
@@ -379,16 +373,6 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         let h = c.f("kerb_height").filter(|h| *h >= d.kerb.height_valid[0] && *h <= d.kerb.height_valid[1]);
         kerb_nodes.push((p, k, h));
-    }
-    if kerb_nodes.is_empty() {
-        let k = &d.kerb;
-        match observe::marks::points(w, &k.marks_raster, &k.marks_band, k.marks_threshold, k.marks_spacing) {
-            Ok(ps) => {
-                w.ledger.infer("kerb ramps the yard model marks where no kerb is mapped", ps.len());
-                kerb_nodes.extend(ps.into_iter().map(|p| (p, true, None)));
-            }
-            Err(why) => w.ledger.gap("street_surface: kerb ramps from imagery", why),
-        }
     }
     let stated = stated_low + stated_raised;
     let share = if stated > 0 { stated_low as f64 / stated as f64 } else { 0.0 };

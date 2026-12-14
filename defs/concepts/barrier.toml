@@ -387,22 +387,6 @@ min_len = 6.0
 elongation = 4.0
 fill = 0.6
 
-# Barrier marks a yard model draws on the imagery (LOT52): the model's band per barrier kind over
-# 0.5, thinned, strokes meeting within 1.5 m in line (cos 0.9) joined, simplified within 0.3 m, at
-# least 2 m; the height is the 90th percentile of the surface along it. The model is trained by
-# tools/setup.py (defs/models/yard); without it this detector reports a gap.
-[marks]
-raster = "yard_model"
-classes = [["wall", "wall"], ["fence", "fence"], ["hedge", "hedge"]]
-threshold = 0.5
-join_gap = 1.5
-join_cos = 0.9
-simplify = 0.3
-min_len = 2.0
-height_raster = "lidar"
-height_band = "height"
-q_height = 0.9
-
 # A lidar barrier standing 0.6-1.1 m beside a carriageway (within 2.5 m of its edge, cos 0.95 to it
 # along 70 % of its length) is a guard rail (STR212): AASHTO M180 W-beam rail tops stand 27-31 in
 # (0.69-0.79 m) and the lidar reads a top within its 0.1 m accuracy above the post; ORIGIN read
