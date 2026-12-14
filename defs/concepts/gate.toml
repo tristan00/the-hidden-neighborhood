@@ -4,3 +4,5 @@ vehicle_width = { measure = "median", kind = "gate", attr = "width", where = { t
 # kinds with openings where a drive or walk crosses them ("barrier": a mapped line no source types)
 gated = "fence|wall|chain|barrier"
 sample = 0.25
+# gate node types that open for vehicles (OSM wiki Key:barrier: lift_gate, swing_gate, sliding_gate)
+vehicle_types = "lift_gate|sliding_gate|swing_gate"
