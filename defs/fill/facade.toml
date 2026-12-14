@@ -86,6 +86,20 @@ from = 1991
 # Where a row cites a window-to-wall ratio (WWR), the bay is the one that gives it: window area /
 # (bay x a typical storey).
 [[window]]
+# a multi-storey car park (OSM building=parking): open decks between the columns, a spandrel to
+# guard height (IBC 2021 406.4.3 / 1015.3: 42 in, 1.07 m) under each, open up to the slab over;
+# columns at the 27 ft (8.2 m) bay of three 9 ft stalls (Chrest, Smith et al., Parking Structures,
+# 3rd ed. 2001), 0.6 m square
+when = { kind = "parking" }
+bay = 8.2
+width = 7.6
+height = 10.0
+sill = 1.07
+panes = [1, 1]
+frame = "steel"
+open = true
+
+[[window]]
 # a glass wall is a curtain wall: panels of the common unitised module (1.5 m; systems run 1.2 to
 # 1.8 m) between spandrels that hide the floor slabs, 0.9 m high (IBC 705.8.5 asks 3 ft of vertical
 # separation between openings of successive storeys)
@@ -574,3 +588,16 @@ anchor = "top"
 size = [0.0, 0.2, 0.762]
 party = true
 above = true
+
+# Windows and the rooms behind them (fill/facade/rooms, run after fill/interior lays the rooms).
+# A room that is not habitable needs no natural light (IRC 2021 R303.1 requires glazing of 8% of
+# the floor area in habitable rooms only; R202: storage, closets, utility rooms and garages are not
+# habitable): its filled window is left out. A bathroom needs at least 3 sq ft (0.28 m2) of glazing
+# (R303.3): its window is cut down to a 0.6 m square sash under the same head (the next size up in
+# standard sash ranges, BS 644 / NFRC sizes).
+[rooms]
+# the room is found this far inside the wall from the window: past the thickest wall the facade
+# rows cut (a 0.6 m rubble stone wall, Historic England, Practical Building Conservation: Stone)
+probe = 0.6
+blank = ["store", "garage"]
+small = { bathroom = { width = 0.6, height = 0.6 } }

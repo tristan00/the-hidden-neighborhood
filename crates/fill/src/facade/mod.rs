@@ -11,6 +11,7 @@ mod elements;
 mod entrances;
 mod openings;
 mod ornament;
+pub mod rooms;
 mod spec;
 mod walls;
 #[cfg(test)]
@@ -198,8 +199,15 @@ struct At<'a> {
 fn building(at: &At, floor: f64) -> Filled {
     let (spec, index, map, bi) = (at.spec, at.index, at.map, at.bi);
     let b = &map.buildings[bi];
-    let mut f = Filled { floor: Some(floor), ..Default::default() };
+    let mut f = Filled::default();
     f.ground = b.ground.or_else(|| map.terrain.as_ref().and_then(|t| ground(t, &b.rings)));
+    // a filled ground floor stands clear of the highest ground under the outline (on sloping
+    // ground the floor is raised over the low side: a shed on piers, a house on a taller plinth)
+    let floor = match (b.floor, map.terrain.as_ref(), f.ground) {
+        (None, Some(t), Some(g)) => floor.max(b.rings.iter().flat_map(|r| open(r)).map(|p| t.at(*p)).fold(f64::MIN, f64::max) - g),
+        _ => floor,
+    };
+    f.floor = Some(floor);
     let pitched = |roof: &str, rise: f64| rise > 0.0 && !spec.roof.no_eaves.iter().any(|r| r == roof);
     let bs = bodies(b);
     if bs.iter().any(|x| pitched(x.roof, x.ridge - x.eave)) {

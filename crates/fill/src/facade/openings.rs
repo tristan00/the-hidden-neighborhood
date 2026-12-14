@@ -99,7 +99,11 @@ impl On<'_> {
             for k in 0..keep {
                 // the k-th of `keep` spread evenly over the bays
                 let s = bays[((k as f64 + 0.5) * bays.len() as f64 / keep as f64) as usize];
-                out.push(self.opening("window", s, sill, width, height, self.window_attrs(w.panes, &w.frame)));
+                if w.open {
+                    out.push(self.opening("open", s, sill, width, height, BTreeMap::new()));
+                } else {
+                    out.push(self.opening("window", s, sill, width, height, self.window_attrs(w.panes, &w.frame)));
+                }
             }
         }
     }
