@@ -10,6 +10,12 @@ unknown = "unknown"
 name = "ndvi"
 raster = "nir_ortho"
 expr = "ndvi"
+# open water: the normalised difference water index (McFeeters 1996, Int. J. Remote Sensing 17:1425),
+# (green - nir) / (green + nir), is above 0 over water and below it over soil and plants
+[[layer]]
+name = "ndwi"
+raster = "nir_ortho"
+expr = "ndwi"
 [[layer]]
 name = "chm"
 raster = "canopy"
@@ -50,6 +56,10 @@ range = { height = [2.0, "inf"] }
 name = "roof"
 is = { seg = "building" }
 absent = ["height"]
+# water: the index above McFeeters' 0 where no roof stands (a lidar hole over water has no height)
+[[class]]
+name = "water"
+range = { ndwi = [0.0, "inf"] }
 # what the model calls building but the lidar shows on the ground is pavement, split by brightness
 [[class]]
 name = "concrete"

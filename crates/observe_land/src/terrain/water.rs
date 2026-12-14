@@ -13,7 +13,9 @@
 //! - Sea: cells right of the nearest coastline segment (OSM draws land on the left), islands too.
 //! - Unseen water: an area of cells with no lidar return at all (water swallows the pulses), wider
 //!   than scan gaps (an opening) and large enough to hold a level, off footprints, carriageways and
-//!   mapped water.
+//!   mapped water, that the imagery sees as water over most of it (the aerial cover's water class):
+//!   a hole alone is not water (glass roofs, dark roofs and moving cars return no pulses either).
+//!   Without a near-infrared image to tell, holes are not drawn and the ledger says so.
 
 use map::claims::matches;
 use map::gx::{self, P};
@@ -72,6 +74,9 @@ struct Def {
     /// unseen water: opening radius (cells) and the smallest area (m2)
     open_cells: usize,
     min_area: f64,
+    /// the aerial cover's water index layer and water class confirming a hole
+    imagery_layer: String,
+    imagery_class: String,
     surface: String,
 }
 
@@ -218,7 +223,7 @@ pub fn run(w: &mut World) -> Result<()> {
         }
     }
     // water no source maps: no returns at all over an area
-    let mut unseen = 0;
+    let (mut unseen, mut dry, mut unconfirmed) = (0, 0, 0);
     if let Some(r) = &lidar_r {
         if let Some(db) = r.band(&d.density_band) {
             let empty: Vec<bool> = (0..r.w * r.h).map(|i| r.data[db].get(i) <= 0.0).collect();
@@ -241,18 +246,30 @@ pub fn run(w: &mut World) -> Result<()> {
                     let (i, j) = (((p.x + w.half) / px) as usize, ((p.y + w.half) / px) as usize);
                     m.v[j.min(n - 1) * n + i.min(n - 1)] = true;
                 }
+                let cover = w.cover.as_ref().filter(|c| c.layers.contains_key(&d.imagery_layer));
                 for poly in m.polys(px / 2.0).0 {
-                    if poly.unsigned_area() >= d.min_area {
-                        unseen += 1;
-                        bodies.push((gx::mp(poly), "water".into(), None, "shore", d.lidar.clone(), false));
+                    if poly.unsigned_area() < d.min_area {
+                        continue;
+                    }
+                    let poly = gx::mp(poly);
+                    match cover.map(|c| c.shares(&poly).0.get(&d.imagery_class).copied().unwrap_or(0.0)) {
+                        Some(s) if s >= 0.5 => {
+                            unseen += 1;
+                            bodies.push((poly, "water".into(), None, "shore", d.lidar.clone(), false));
+                        }
+                        Some(_) => dry += 1,
+                        None => unconfirmed += 1,
                     }
                 }
             }
         }
     }
     w.ledger.observe("water areas mapped", mapped_areas);
-    w.ledger.observe("water areas seen in the lidar only (no returns over them)", unseen);
-    w.ledger.gap("water seen in imagery", "no land-cover model with water classes here (the aerial cover has none)");
+    w.ledger.observe("water areas no source maps: no lidar returns and water in the imagery", unseen);
+    w.ledger.observe("lidar holes the imagery does not see as water (not drawn)", dry);
+    if unconfirmed > 0 {
+        w.ledger.gap("lidar holes as water", &format!("{unconfirmed} holes not drawn: no near-infrared image here to see water in"));
+    }
     let mut out = vec![];
     for (m, kind, bed, how, source, inferred) in bodies {
         let m = gx::clean(gx::minus(&gx::inter(&m, &w.bounds), &w.mapped));

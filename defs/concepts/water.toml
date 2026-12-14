@@ -21,6 +21,9 @@ coast_cell = 1.0
 # least four terrain cells (16 m2: a smaller hole cannot be given a level of its own)
 open_cells = 1
 min_area = 16.0
+# a hole is water only where the aerial cover sees water over most of it (aerial_cover.toml: NDWI)
+imagery_layer = "ndwi"
+imagery_class = "water"
 
 # mapped areas, in drawing priority
 [[area]]
