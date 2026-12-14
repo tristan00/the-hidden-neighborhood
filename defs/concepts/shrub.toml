@@ -10,3 +10,9 @@ building_gap = 1.0
 open_m = 0.5
 min_area = 1.5
 barrier_gap = 0.75
+# next to a wall (building_gap) a shrub cell must be seen as vegetation in the aerial cover
+green = ["vegetation", "tree"]
+# mapped shrub points (sources/osm.json natural=shrub|bush) and the height of one when neither it
+# nor the place's lidar shrubs say: the middle of the shrub band above
+mapped = "shrub"
+default_height = 1.75

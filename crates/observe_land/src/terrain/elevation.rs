@@ -2,7 +2,9 @@
 //! first: lidar ground returns, then a global coarse DEM), sampled at the nodes of a grid over the map
 //! square and kept relative to its median. A raster as fine as the grid is averaged over each node's
 //! cell; a coarser one is smooth and is read bilinearly. Where no listed raster is present, the map
-//! has no terrain (flat) and the ledger says so; the ledger records which raster was used.
+//! has no terrain (flat) and the ledger says so; the ledger records which raster was used. Nodes the
+//! raster does not cover (a missing tile) take the mean of their measured neighbours, ring by ring
+//! inwards, and are listed in the terrain's `filled`; a raster covering no node fails the build.
 
 use map::gx::P;
 use map::schema::Terrain;
@@ -28,7 +30,7 @@ struct Def {
 }
 
 /// the band's mean over the pixels within half a cell of a point, each way
-fn boxed(r: &Raster, b: usize, p: P, cell: f64) -> Option<f64> {
+pub fn boxed(r: &Raster, b: usize, p: P, cell: f64) -> Option<f64> {
     let px = r.pixel_m();
     let k = ((cell / 2.0) / px).floor().max(0.0) as i64;
     let vals: Vec<f64> = (-k..=k)
@@ -39,7 +41,7 @@ fn boxed(r: &Raster, b: usize, p: P, cell: f64) -> Option<f64> {
 }
 
 /// the band interpolated bilinearly between the four pixel centres around a point
-fn bilinear(r: &Raster, b: usize, p: P) -> Option<f64> {
+pub fn bilinear(r: &Raster, b: usize, p: P) -> Option<f64> {
     let (fx, fy) = r.px(p);
     // pixel centres sit at half-integer positions
     let (gx, gy) = (fx - 0.5, fy - 0.5);
@@ -77,10 +79,14 @@ pub fn run(w: &mut World) -> Result<()> {
             z.push(v.map_or(f32::NAN, |v| v as f32));
         }
     }
-    if missing > 0 {
-        bail!("terrain: {missing} of {} nodes fall outside the {} raster", n * n, src.raster);
+    if missing == n * n {
+        bail!("terrain: the {} raster covers no node of the map", src.raster);
     }
-    let mut sorted = z.clone();
+    let filled = fill(&mut z, n, n);
+    if !filled.is_empty() {
+        w.ledger.infer(&format!("terrain nodes the {} raster does not cover, filled from their measured neighbours", src.raster), filled.len());
+    }
+    let mut sorted: Vec<f32> = z.iter().enumerate().filter(|(k, _)| filled.binary_search(&(*k as u32)).is_err()).map(|(_, v)| *v).collect();
     sorted.sort_by(|a, b| a.total_cmp(b));
     let datum = sorted[sorted.len() / 2] as f64;
     let z: Vec<f32> = z.iter().map(|v| (*v as f64 - datum) as f32).collect();
@@ -89,8 +95,44 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.param("terrain.sampling", serde_json::json!(if smooth { "bilinear" } else { "cell mean" }), true, n * n);
     w.ledger.param("terrain.datum", serde_json::json!(datum), true, n * n);
     w.ledger.param("terrain.relief", serde_json::json!([sorted[0], sorted[sorted.len() - 1]]), true, n * n);
-    w.map.terrain = Some(Terrain { cell: d.cell, x0, y0: x0, nx: n, ny: n, datum, z });
+    w.map.terrain = Some(Terrain { cell: d.cell, x0, y0: x0, nx: n, ny: n, datum, z, filled });
     Ok(())
+}
+
+/// fill NaN nodes of a grid with the mean of their finite 8-neighbours, repeatedly (the measured
+/// edge moves inwards a ring at a time); returns the filled indices, sorted
+pub fn fill(z: &mut [f32], nx: usize, ny: usize) -> Vec<u32> {
+    let mut filled = vec![];
+    loop {
+        let todo: Vec<(usize, f32)> = (0..nx * ny)
+            .filter(|k| z[*k].is_nan())
+            .filter_map(|k| {
+                let (i, j) = ((k % nx) as i64, (k / nx) as i64);
+                let mut v = vec![];
+                for dj in -1..=1i64 {
+                    for di in -1..=1i64 {
+                        let (a, b) = (i + di, j + dj);
+                        if a >= 0 && b >= 0 && (a as usize) < nx && (b as usize) < ny {
+                            let x = z[b as usize * nx + a as usize];
+                            if x.is_finite() {
+                                v.push(x);
+                            }
+                        }
+                    }
+                }
+                (!v.is_empty()).then(|| (k, v.iter().sum::<f32>() / v.len() as f32))
+            })
+            .collect();
+        if todo.is_empty() {
+            break;
+        }
+        for (k, v) in todo {
+            z[k] = v;
+            filled.push(k as u32);
+        }
+    }
+    filled.sort();
+    filled
 }
 
 #[cfg(test)]
@@ -98,6 +140,15 @@ mod tests {
     use super::*;
     use map::proj::{merc, Proj};
     use map::raster::Band;
+
+    #[test]
+    fn holes_fill_from_neighbours() {
+        let mut z = vec![1.0, 1.0, 1.0, 1.0, f32::NAN, 1.0, 3.0, 3.0, f32::NAN];
+        let f = fill(&mut z, 3, 3);
+        assert_eq!(f, vec![4, 8]);
+        assert!(z.iter().all(|v| v.is_finite()));
+        assert!((z[8] - 2.0).abs() < 1e-6, "the mean of its measured neighbours");
+    }
 
     #[test]
     fn bilinear_follows_a_plane() {

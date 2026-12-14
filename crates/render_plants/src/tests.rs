@@ -5,7 +5,7 @@ use super::*;
 use map::schema::{Shrub, Tree};
 
 fn tree(form: &str, leaf: &str) -> Tree {
-    Tree { p: [0.0, 0.0], height: 10.0, crown: 6.0, crown_base: 3.0, leaf: leaf.into(), species: String::new(), genus: String::new(), leaf_cycle: String::new(), trunk: 0.0, form: form.into(), form_from: String::new(), source: String::new(), inferred: false, filled_by: String::new() }
+    Tree { p: [0.0, 0.0], height: 10.0, crown: 6.0, crown_base: 3.0, leaf: leaf.into(), species: String::new(), genus: String::new(), leaf_cycle: String::new(), trunk: 0.0, form: form.into(), form_from: String::new(), profile: vec![], source: String::new(), inferred: false, filled_by: String::new() }
 }
 
 fn draw(trees: Vec<Tree>, shrubs: Vec<Shrub>, ground: Option<&Grid>) -> Vec<Piece> {
@@ -46,7 +46,7 @@ fn needles_are_darker_and_palms_have_fronds() {
 fn trees_stand_on_the_ground_and_shrubs_are_prisms() {
     let g = Grid { cell: 10.0, x0: -10.0, y0: -10.0, nx: 3, ny: 3, z: vec![7.0; 9] };
     let sq = vec![[5.0, 5.0], [7.0, 5.0], [7.0, 7.0], [5.0, 7.0], [5.0, 5.0]];
-    let p = draw(vec![tree("round", "broadleaved")], vec![Shrub { rings: vec![sq], height: 1.5, source: String::new(), filled_by: String::new() }], Some(&g));
+    let p = draw(vec![tree("round", "broadleaved")], vec![Shrub { rings: vec![sq], height: 1.5, source: String::new(), inferred: false, filled_by: String::new() }], Some(&g));
     let (lo, _) = extent(&p[0].mesh);
     assert!((lo[2] - 7.0).abs() < 1e-5);
     let shrub_top = p[1].mesh.positions.iter().filter(|v| v[0] >= 5.0).map(|v| v[2]).fold(f32::MIN, f32::max);
