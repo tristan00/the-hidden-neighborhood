@@ -27,7 +27,7 @@ The pattern the new map creator already uses, applied to everything: **a concept
 |---|---|---|
 | `map` | the one map format (every object marked observed, inferred or filled; game objects in their own layer), geometry, definition loading, ledger | `mapmaker/src/core` |
 | `sources` | manifests and adapters: fetch, cache, claims | `mapmaker/src/sources` |
-| `observe` | concepts that turn claims into what is observed or inferred from observation | `mapmaker/src/concepts` |
+| `observe` | the runner and what every concept shares (world, build, est, fuse, register, the aerial cover grid); the concepts that turn claims into what is observed or inferred from observation are in the area crates `observe_buildings`, `observe_streets`, `observe_lots`, `observe_land`, dispatched by name through `concepts` | `mapmaker/src/concepts` |
 | `fill` | concepts that fill in what nothing observes (interiors, facade detail, yard objects, drainage) so the neighbourhood is coherent; each object marked filled | rebuilt from v13 mapgen, describer priors, the Dec 10-12 edits |
 | `game` | the game layer: walkable grid, pathways, interactable things, dens, households and schedules | rebuilt from v13 gamify, sim, mechanics, the dens branch |
 | `verify` | coherence, held-out sources, street photos | `mapmaker/src/verify` |
