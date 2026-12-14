@@ -1,6 +1,18 @@
-# Bridges (crates/render_ground/src/ground/bridge.rs). The map carries a bridge's outline only, no
-# deck height: the deck is drawn on the ground in a neutral grey with a dark outline 0.3 m wide,
-# showing where the bridge is and that its height is not stated.
+# Bridges (crates/render_ground/src/ground/bridge.rs). Where the map gives the deck's height along
+# its centreline, the deck is a concrete slab at that height with the parapet or railing the map
+# states; where it gives none, the deck is drawn on the ground in a neutral grey with a dark outline
+# 0.3 m wide, showing where the bridge is and that its height is not stated.
 unstated = [128, 128, 128]
 edge = 0.3
 edge_colour = [70, 70, 70]
+# structural depth of a short road or foot bridge: span/20 for a continuous concrete slab or T-beam
+# (AASHTO LRFD 2020 table 2.5.2.6.3-1, 0.065-0.07 L), about 0.8 m for the 10-20 m spans of a town
+thickness = 0.8
+# a concrete parapet wall 0.3 m thick (UK DMRB CD 377 concrete parapets 0.25-0.35 m); a pedestrian
+# railing's top rail and posts 0.06 m (50-60 mm steel sections, EN 1317-6 / BS 7818), posts about
+# 2 m apart (BS 7818 post spacing up to 2.5 m)
+parapet_thickness = 0.3
+rail = 0.06
+post_spacing = 2.0
+# outline edges within 30 degrees of the centreline are the deck's sides
+side_angle = 30.0

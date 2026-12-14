@@ -7,6 +7,7 @@
 
 pub mod lamps;
 pub mod moon;
+pub mod season;
 pub mod occlusion;
 pub mod sky;
 pub mod weather;
@@ -81,6 +82,7 @@ pub struct LightDef {
     pub occlusion: OcclusionDef,
     pub bounce: BounceDef,
     pub moon: moon::MoonDef,
+    pub season: season::SeasonDef,
     pub fog: FogDef,
     pub lamps: LampsDef,
     pub planck: PlanckDef,

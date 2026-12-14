@@ -101,6 +101,21 @@ sidereal = [280.46061837, 360.98564736629]
 # moonlight?", Astronomy & Geophysics 58(1)); dimmed by the lit share of its disc
 full_lux = 0.3
 
+[season]
+# temperate deciduous phenology at 45 degrees north (days of the year): leaf unfolding of beech,
+# oak, lime and horse chestnut mid-April to early May (Menzel & Fabian 1999, Nature 397: 659,
+# International Phenological Gardens, mean 1959-96 day ~115-125), full leaf by mid-May; colouring
+# from late September to leaf fall by mid-November (same network, autumn colouring day ~280-300)
+leaf_out = [105.0, 135.0]
+turn = [270.0, 315.0]
+# Prunus blossom: open early April, peak mid-April, over by early May (PEP725 cherry flowering
+# BBCH 60-69, central Europe)
+bloom = [90.0, 105.0, 125.0]
+# Hopkins' bioclimatic law: spring events 4 days later per degree of latitude poleward (Hopkins
+# 1918, US Weather Bureau Monthly Weather Review Suppl. 9), autumn ones as much earlier
+reference_lat = 45.0
+days_per_degree = 4.0
+
 [bounce]
 # light reflected by the surroundings (facades, ground) onto what does not see the sky: one bounce,
 # the obstructions' luminance = albedo x the mean illuminance on a vertical surface of any bearing

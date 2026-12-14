@@ -90,3 +90,21 @@ fn draped_on_terrain() {
     let n = &p["asphalt"].normals;
     assert!(n.iter().any(|v| (v[0] - n[0][0]).abs() > 1e-3) || n.iter().all(|v| v[2] < 1.0));
 }
+
+#[test]
+fn a_deck_with_heights_stands_at_them_with_its_parapets() {
+    let mut m = map();
+    // a 20 m bridge 4 m wide along x, its deck 6 m over flat ground, a solid parapet 1 m high
+    let ring = vec![[40.0, -2.0], [60.0, -2.0], [60.0, 2.0], [40.0, 2.0], [40.0, -2.0]];
+    let line = vec![[40.0, 0.0], [60.0, 0.0]];
+    m.bridges.push(Bridge { kind: "bridge".into(), rings: vec![ring], line: line.clone(), deck: vec![6.0, 6.0], parapet: "parapet".into(), parapet_height: 1.0, ..Default::default() });
+    m.rails.push(Rail { kind: "rail".into(), line, gauge: 1.435, in_street: false, inferred: false });
+    let g = Grid { cell: 50.0, x0: -100.0, y0: -100.0, nx: 5, ny: 5, z: vec![0.0; 25] };
+    let p = by_material(&m, Some(&g));
+    let (lo, hi) = p["bridge"].bounds().unwrap();
+    assert!((hi[2] - 7.0).abs() < 1e-3, "parapet top 1 m over the 6 m deck: {hi:?}");
+    assert!(lo[2] < 6.0 && lo[2] > 4.0, "the deck's underside: {lo:?}");
+    // the parapets run along the sides only: nothing stands over the deck's ends' middle
+    let over_end = p["bridge"].positions.iter().any(|v| (v[0] - 40.0).abs() < 1e-3 && v[1].abs() < 1.0 && v[2] > 6.5);
+    assert!(!over_end);
+}

@@ -11,6 +11,18 @@ glass = [60, 75, 85]
 tyre = [25, 25, 25]
 sides = 12
 
+# Observed vehicles in the map's props (kind car, measured length and width from the imagery):
+# the body by overall length, the first whose bound it is under (Euro NCAP / ACRISS size classes:
+# small hatchbacks under 4.2 m, saloons and estates under 4.9 m, vans and pickups longer), the
+# height when the prop states none (passenger cars 1.4-1.6 m, ISO 612 overall height), and the
+# colour when no source states one (neutral grey: white, black and grey make up over 70% of cars,
+# Axalta Global Automotive Color Popularity Report 2023)
+props = ["car"]
+by_length = [[4.2, "hatchback"], [4.9, "saloon"]]
+longer = "van"
+height = 1.5
+colour = [128, 128, 128]
+
 # [share of the length from the rear, sill share of the height, top share, width share]
 # a saloon: 4.5 m long and 1.45 m high: boot to 0.65 of the height, roof 0.3-0.7 of the length,
 # bonnet at 0.6, wheels 0.2 and 0.8 along (wheelbase 0.6 of the length)

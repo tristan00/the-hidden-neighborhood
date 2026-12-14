@@ -45,14 +45,17 @@ pub struct Detail {
     pub tiers: bool,
 }
 
-/// everything the area crates draw for a map, each piece's key checked against the table
-pub fn pieces(map: &Map, defs: &Defs) -> Result<Vec<Piece>> {
+/// everything the area crates draw for a map (and its game layer's dens, where it has one), each piece's key checked against the table
+pub fn pieces(map: &Map, game: Option<&map::game::GameLayer>, defs: &Defs, season: render_plants::Season) -> Result<Vec<Piece>> {
     let ground = map.terrain.as_ref().map(|t| Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: t.z.clone() });
     let g = ground.as_ref();
     let mut all = render_ground::pieces(map, g)?;
     all.extend(render_buildings::pieces(map, g)?);
-    all.extend(render_plants::pieces(map, g)?);
+    all.extend(render_plants::pieces_in_season(map, g, season)?);
     all.extend(render_things::pieces(map, g)?);
+    if let Some(game) = game {
+        all.extend(render_things::game_pieces(game, g)?);
+    }
     for p in &all {
         defs.materials.row(&p.material)?;
     }
