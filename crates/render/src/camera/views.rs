@@ -1,0 +1,221 @@
+//! Named viewpoints (VIS-175, VIS-178) and route markers (GAM313): places worth looking at, found
+//! in the map and its game layer: a gate in a barrier (gap), a way through narrower than a person
+//! (hole), a drainpipe climbed (pipe), a jump between roofs (roof_gap), a back garden, a street, a
+//! shop front, and each furnished room from inside. A viewpoint is a target and an eye standing off
+//! from it at its kind's distance and height, facing it; a room's eye stands inside the room, clear
+//! of its walls, at the distance range from its tallest piece of furniture. The view key steps
+//! through them (the camera flies there); the markers key draws a marker over each target.
+//! Values in defs/render/camera.toml [views].
+
+use super::controls::View;
+use super::Mode;
+use crate::defs::Defs;
+use crate::ui::settings::Settings;
+use bevy::prelude::*;
+use map::game::GameLayer;
+use map::schema::Map;
+use serde::Deserialize;
+use std::collections::BTreeMap;
+
+#[derive(Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ViewsDef {
+    /// per kind: the eye's distance from the target and its height over the target (m)
+    pub stand_off: BTreeMap<String, [f64; 2]>,
+    /// route links narrower than this (m) are holes
+    pub hole_width: f64,
+    /// a room's eye: distance range from the anchor, clearance from the walls, height, step (m)
+    pub room: [f64; 2],
+    pub room_clear: f64,
+    pub room_eye: f64,
+    pub room_step: f64,
+    /// a marker's radius and height over its target (m)
+    pub marker: [f64; 2],
+}
+
+#[derive(Clone, Debug)]
+pub struct Viewpoint {
+    pub name: String,
+    pub target: [f64; 3],
+    pub eye: [f64; 3],
+}
+
+#[derive(Resource, Default)]
+pub struct Views {
+    pub list: Vec<Viewpoint>,
+    at: Option<usize>,
+    markers: bool,
+}
+
+impl Views {
+    pub fn new(list: Vec<Viewpoint>) -> Views {
+        Views { list, at: None, markers: false }
+    }
+}
+
+fn ground(map: &Map, p: [f64; 2]) -> f64 {
+    map.terrain.as_ref().map_or(0.0, |t| t.at(p))
+}
+
+/// an eye standing off from a target along `away` (a unit plan direction)
+fn stand(d: &ViewsDef, kind: &str, target: [f64; 3], away: [f64; 2]) -> Option<[f64; 3]> {
+    let [dist, up] = *d.stand_off.get(kind)?;
+    Some([target[0] + away[0] * dist, target[1] + away[1] * dist, target[2] + up])
+}
+
+fn unit(v: [f64; 2]) -> [f64; 2] {
+    let l = v[0].hypot(v[1]);
+    if l > 0.0 {
+        [v[0] / l, v[1] / l]
+    } else {
+        [1.0, 0.0]
+    }
+}
+
+/// the point `s` m along a line
+fn along(line: &[[f64; 2]], s: f64) -> Option<([f64; 2], [f64; 2])> {
+    let mut left = s;
+    for w in line.windows(2) {
+        let l = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        if left <= l && l > 0.0 {
+            let u = [(w[1][0] - w[0][0]) / l, (w[1][1] - w[0][1]) / l];
+            return Some(([w[0][0] + u[0] * left, w[0][1] + u[1] * left], u));
+        }
+        left -= l;
+    }
+    None
+}
+
+pub fn find(map: &Map, layer: Option<&GameLayer>, d: &ViewsDef) -> Vec<Viewpoint> {
+    let mut out = vec![];
+    let mut push = |name: String, kind: &str, target: [f64; 3], away: [f64; 2]| {
+        if let Some(eye) = stand(d, kind, target, unit(away)) {
+            out.push(Viewpoint { name, target, eye });
+        }
+    };
+    for (i, b) in map.barriers.iter().enumerate() {
+        for g in &b.gates {
+            if let Some((p, u)) = along(&b.line, (g.from + g.to) / 2.0) {
+                push(format!("gap {i}"), "gap", [p[0], p[1], ground(map, p)], [-u[1], u[0]]);
+            }
+        }
+    }
+    if let Some(l) = layer {
+        let nodes = &l.route.nodes;
+        for (i, k) in l.route.links.iter().enumerate() {
+            let (Some(a), Some(b)) = (nodes.get(k.a), nodes.get(k.b)) else { continue };
+            let mid = [(a.p[0] + b.p[0]) / 2.0, (a.p[1] + b.p[1]) / 2.0];
+            let across = [-(b.p[1] - a.p[1]), b.p[0] - a.p[0]];
+            let z = (a.z + b.z) / 2.0;
+            if k.kind == "climb_pipe" {
+                push(format!("pipe {i}"), "pipe", [a.p[0], a.p[1], a.z.max(b.z)], across);
+            } else if k.kind == "jump" && a.kind == "roof" && b.kind == "roof" {
+                push(format!("roof gap {i}"), "roof_gap", [mid[0], mid[1], z], across);
+            } else if k.width > 0.0 && k.width < d.hole_width {
+                push(format!("hole {i}"), "hole", [mid[0], mid[1], z], across);
+            }
+        }
+    }
+    for (i, lot) in map.lots.iter().enumerate() {
+        let (Some(h), Some(ring)) = (lot.house, lot.rings.first()) else { continue };
+        let Some(house) = map.buildings.get(h) else { continue };
+        let c = centroid(ring);
+        let hc = house.rings.first().map(|r| centroid(r)).unwrap_or(c);
+        // the garden: the lot's middle away from the house, looked at from the house's side
+        push(format!("garden {i}"), "garden", [c[0], c[1], ground(map, c)], [hc[0] - c[0], hc[1] - c[1]]);
+    }
+    for (i, s) in map.streets.iter().enumerate() {
+        let len: f64 = s.line.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
+        if let Some((p, u)) = along(&s.line, len / 2.0) {
+            push(format!("street {}", if s.name.is_empty() { i.to_string() } else { s.name.clone() }), "street", [p[0], p[1], ground(map, p)], [-u[0], -u[1]]);
+        }
+    }
+    for (i, b) in map.buildings.iter().enumerate().filter(|(_, b)| !b.business.is_empty()) {
+        let Some(o) = b.openings.iter().find(|o| o.kind == "shopfront" || o.kind == "door") else { continue };
+        let Some(r) = b.rings.get(o.ring) else { continue };
+        let (Some(a), Some(c)) = (r.get(o.edge), r.get(o.edge + 1)) else { continue };
+        let u = unit([c[0] - a[0], c[1] - a[1]]);
+        let p = [a[0] + u[0] * o.along, a[1] + u[1] * o.along];
+        let probe = [p[0] - u[1] * 0.1, p[1] + u[0] * 0.1];
+        let out_dir = if render_kit::plane::inside(&b.rings, probe) { [u[1], -u[0]] } else { [-u[1], u[0]] };
+        push(format!("shop {}", b.business[0].name), "shop", [p[0], p[1], b.base + o.sill + o.height / 2.0], out_dir);
+        let _ = i;
+    }
+    for it in &map.interiors {
+        let Some(bl) = map.buildings.get(it.building) else { continue };
+        for (li, lvl) in it.levels.iter().enumerate() {
+            for (ri, room) in lvl.rooms.iter().enumerate() {
+                if let Some(v) = room_view(d, bl.base + lvl.z, room, &lvl.furniture) {
+                    out.push(Viewpoint { name: format!("room {} {} {li}.{ri}", it.building, room.kind), ..v });
+                }
+            }
+        }
+    }
+    out
+}
+
+fn centroid(r: &[[f64; 2]]) -> [f64; 2] {
+    let n = r.len().max(1) as f64;
+    let s = r.iter().fold([0.0, 0.0], |a, p| [a[0] + p[0], a[1] + p[1]]);
+    [s[0] / n, s[1] / n]
+}
+
+/// a room seen from inside: the eye on a ring round the tallest piece in it, within the distance
+/// range, inside the room and clear of its walls, the farthest such
+fn room_view(d: &ViewsDef, z: f64, room: &map::layers::Room, furniture: &[map::schema::Prop]) -> Option<Viewpoint> {
+    let anchor = furniture.iter().filter(|f| render_kit::plane::inside(&room.rings, f.p)).max_by(|a, b| a.height.total_cmp(&b.height))?;
+    let clear = |p: [f64; 2]| {
+        render_kit::plane::inside(&room.rings, p) && room.rings.iter().all(|r| r.windows(2).all(|w| render_kit::plane::seg_dist(p, w[0], w[1]) >= d.room_clear))
+    };
+    let mut best: Option<([f64; 2], f64)> = None;
+    let mut r = d.room[0];
+    while r <= d.room[1] {
+        for k in 0..16 {
+            let a = k as f64 * std::f64::consts::TAU / 16.0;
+            let p = [anchor.p[0] + r * a.cos(), anchor.p[1] + r * a.sin()];
+            if clear(p) && best.is_none_or(|b| r > b.1) {
+                best = Some((p, r));
+            }
+        }
+        r += d.room_step;
+    }
+    let (p, _) = best?;
+    Some(Viewpoint { name: String::new(), target: [anchor.p[0], anchor.p[1], z + anchor.height / 2.0], eye: [p[0], p[1], z + d.room_eye] })
+}
+
+/// the view key: the camera flies to the next viewpoint and faces its target; the markers key
+/// shows or hides the markers
+pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<Defs>, time: Res<Time<Real>>, mut views: ResMut<Views>, mut view: ResMut<View>, mut notice: ResMut<crate::ui::hud::Notice>) {
+    let pressed = |a: &str| settings.keys.get(a).is_some_and(|k| keys.just_pressed(*k));
+    if pressed("markers") {
+        views.markers = !views.markers;
+    }
+    if !pressed("view") || views.list.is_empty() {
+        return;
+    }
+    let i = views.at.map_or(0, |i| (i + 1) % views.list.len());
+    views.at = Some(i);
+    let v = &views.list[i];
+    *notice = crate::ui::hud::Notice { text: format!("{} ({} of {})", v.name, i + 1, views.list.len()), until: time.elapsed_secs_f64() + defs.ui.notice_s };
+    let (dx, dy, dz) = (v.target[0] - v.eye[0], v.target[1] - v.eye[1], v.target[2] - v.eye[2]);
+    view.mode = Mode::Fly;
+    view.cam.x = v.eye[0];
+    view.cam.y = v.eye[1];
+    view.cam.z = v.eye[2];
+    view.cam.absolute = true;
+    view.cam.top = None;
+    view.cam.yaw = dx.atan2(dy).to_degrees().rem_euclid(360.0);
+    view.cam.pitch = dz.atan2(dx.hypot(dy)).to_degrees();
+}
+
+pub fn markers(views: Res<Views>, defs: Res<Defs>, mut gizmos: Gizmos) {
+    if !views.markers {
+        return;
+    }
+    let [r, up] = defs.camera.views.marker;
+    for v in &views.list {
+        // the map's x east, y north, z up as the engine's x, -z, y (camera/mod.rs)
+        let p = Vec3::new(v.target[0] as f32, (v.target[2] + up) as f32, -v.target[1] as f32);
+        gizmos.sphere(Isometry3d::from_translation(p), r as f32, Color::srgb(1.0, 0.8, 0.1));
+    }
+}

@@ -126,8 +126,12 @@ fn main() -> Result<()> {
             if let Some(s) = script::parse(&argv)? {
                 app.insert_resource(s).add_systems(PreUpdate, script::run.after(bevy::input::InputSystems));
             }
+            // the named viewpoints and route markers of the map and its game layer
+            let layer = shots::args::read_game(&a.map)?;
+            let found = camera::views::find(&map, layer.as_ref(), &defs.camera.views);
+            app.insert_resource(camera::views::Views::new(found)).add_systems(Update, (camera::views::keys.before(camera::controls::steer), camera::views::markers));
             // the game's sim, live, where the map has a game layer
-            if let Some(layer) = shots::args::read_game(&a.map)? {
+            if let Some(layer) = layer {
                 play::start(&mut app, &map, layer, &conditions, &c, &defs.play)?;
             }
             ui::plugin(&mut app);

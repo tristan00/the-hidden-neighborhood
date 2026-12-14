@@ -33,4 +33,6 @@ settings = "F10"
 fullscreen = "F11"
 screenshot = "F12"
 record = "F9"
+view = "KeyN"
+markers = "KeyB"
 

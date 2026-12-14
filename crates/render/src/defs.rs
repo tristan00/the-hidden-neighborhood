@@ -43,6 +43,7 @@ pub struct CameraDef {
     pub body_radius: f64,
     pub follow: f64,
     pub clearance: f64,
+    pub views: crate::camera::views::ViewsDef,
 }
 
 #[derive(Deserialize, Clone)]

@@ -6,6 +6,7 @@
 
 pub mod collide;
 pub mod controls;
+pub mod views;
 
 use bevy::camera::ScalingMode;
 use bevy::prelude::*;

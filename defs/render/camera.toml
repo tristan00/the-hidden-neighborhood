@@ -14,3 +14,22 @@ body_radius = 0.25
 # far in front of a solid between them (m)
 follow = 4.0
 clearance = 0.2
+
+# Named viewpoints and route markers (crates/render/src/camera/views.rs). The eye stands off from
+# each kind of target by [distance, height over it] (m): close enough that the thing fills a good
+# part of a 70 degree view, at a person's eye height or over a wall where the target is low; a
+# roof gap and a pipe from higher up, over the roofs.
+[views]
+stand_off = { gap = [4.0, 1.6], hole = [3.0, 1.2], pipe = [6.0, 1.0], roof_gap = [8.0, 4.0], garden = [10.0, 3.0], street = [15.0, 1.6], shop = [8.0, 0.0] }
+# a way narrower than an adult's shoulders (ISO 7250-1, about 0.4 m: camera.toml body_radius) is a
+# hole a person cannot use
+hole_width = 0.4
+# a room from 2.5-4.5 m from its tallest piece (a person standing across a room: the remote's
+# picker), 0.5 m clear of the walls (a person's shoulder half-width with room to turn), at eye height,
+# tried every 0.5 m
+room = [2.5, 4.5]
+room_clear = 0.5
+room_eye = 1.6
+room_step = 0.5
+# a marker: a sphere of 0.3 m, 1.0 m over its target
+marker = [0.3, 1.0]
