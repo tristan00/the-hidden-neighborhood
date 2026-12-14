@@ -2,6 +2,7 @@
 //! the build and is named; what was fetched stays cached, so a rerun asks only for what is missing.
 
 pub mod arcgis;
+pub mod area_table;
 pub mod features;
 pub mod climate;
 pub mod gbif;
@@ -72,6 +73,7 @@ pub(crate) fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]
         "gbif_species" => gbif_species::fetch(m, proj, half),
         "json_records" => json_records::fetch(m, proj, half),
         "gtfs" => gtfs::fetch(m, proj, half),
+        "area_table" => area_table::fetch(m, proj, half),
         a => bail!("{}: unknown adapter {a}", m.id),
     }
 }

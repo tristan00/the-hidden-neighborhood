@@ -70,7 +70,9 @@ pub fn fetch(m: &Manifest, proj: &Proj, _half: f64, given: &[Claim]) -> Result<G
         missing.push(format!("no daylight saving time in {zone} this year"));
     }
     let mut hit3 = true;
-    match countries::at(lat, lon)? {
+    // the ISO 3166-1 alpha-3 code the Wikidata query is asked with (no branch on which it is)
+    let iso = countries::at(lat, lon)?;
+    match iso {
         Some(c) => {
             let (rows, h) = wikidata::sparql(&p.driving_side.endpoint, &p.driving_side.query.replace("{country}", &c), &dir)?;
             hit3 = h;

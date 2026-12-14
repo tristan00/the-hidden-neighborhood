@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Lookup {
+pub(crate) struct Lookup {
     /// the value's name in later URLs ({name})
     name: String,
     /// {lat} {lon} and earlier lookups' names
@@ -47,6 +47,31 @@ struct Params {
     lat_field: Option<String>,
     #[serde(default)]
     lon_field: Option<String>,
+}
+
+/// the lookups' values in order (name, value), each URL filled with the point and the values
+/// before it; Err(why) when a service has no value for the point (nothing there, not a failure)
+pub(crate) fn resolve(lookups: &[Lookup], lat: f64, lon: f64, dir: &std::path::Path) -> Result<std::result::Result<Vec<(String, String)>, String>> {
+    let f = |x: f64| format!("{x:.5}");
+    let mut found: Vec<(String, String)> = vec![];
+    for l in lookups {
+        let url = fill(&l.url.replace("{lat}", &f(lat)).replace("{lon}", &f(lon)), &found);
+        let (v, _) = net::cached_json(&dir.join(format!("lookup_{}.json", net::hash8(&url))), || net::get_json_named(&url))?;
+        match v.pointer(&l.pointer).and_then(|x| x.as_str().map(String::from).or_else(|| x.as_i64().map(|i| i.to_string()))) {
+            Some(x) => found.push((l.name.clone(), x)),
+            None => return Ok(Err(format!("no {} here ({} at {})", l.name, l.pointer, url))),
+        }
+    }
+    Ok(Ok(found))
+}
+
+/// a URL with the lookups' values in place of their {names}
+pub(crate) fn fill(url: &str, found: &[(String, String)]) -> String {
+    let mut u = url.to_string();
+    for (k, v) in found {
+        u = u.replace(&format!("{{{k}}}"), &net::urlenc(v));
+    }
+    u
 }
 
 /// a record's fields (nested objects flattened to dotted names)
@@ -82,23 +107,11 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let (lat, lon) = proj.inv(geo::Coord { x: 0.0, y: 0.0 });
     let f = |x: f64| format!("{x:.5}");
     let dir = net::cache_root().join(&m.id);
-    let mut found: Vec<(String, String)> = vec![];
-    for l in &p.lookups {
-        let mut url = l.url.replace("{lat}", &f(lat)).replace("{lon}", &f(lon));
-        for (k, v) in &found {
-            url = url.replace(&format!("{{{k}}}"), &net::urlenc(v));
-        }
-        let (v, _) = net::cached_json(&dir.join(format!("lookup_{}.json", net::hash8(&url))), || net::get_json_named(&url))?;
-        match v.pointer(&l.pointer).and_then(|x| x.as_str().map(String::from).or_else(|| x.as_i64().map(|i| i.to_string()))) {
-            Some(x) => found.push((l.name.clone(), x)),
-            None => return Ok(Got::Nothing(format!("no {} here ({} at {})", l.name, l.pointer, url))),
-        }
-    }
-    let mut url = p.url.clone();
-    for (k, v) in &found {
-        url = url.replace(&format!("{{{k}}}"), &net::urlenc(v));
-    }
-    let first = url.replace("{lat}", &f(lat)).replace("{lon}", &f(lon)).replace("{s}", &f(s)).replace("{w}", &f(w)).replace("{n}", &f(n)).replace("{e}", &f(e)).replace("{radius_km}", &format!("{:.3}", half / 1000.0));
+    let found = match resolve(&p.lookups, lat, lon, &dir)? {
+        Ok(f) => f,
+        Err(why) => return Ok(Got::Nothing(why)),
+    };
+    let first = fill(&p.url, &found).replace("{lat}", &f(lat)).replace("{lon}", &f(lon)).replace("{s}", &f(s)).replace("{w}", &f(w)).replace("{n}", &f(n)).replace("{e}", &f(e)).replace("{radius_km}", &format!("{:.3}", half / 1000.0));
     let (recs, hit) = pages(&p, &first, &dir)?;
     let mut claims = vec![];
     for (i, r) in recs.iter().enumerate() {

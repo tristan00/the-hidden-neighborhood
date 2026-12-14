@@ -126,7 +126,9 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     for f in feeds.iter().take(p.max_feeds) {
         let path = dir.join("feeds").join(format!("{}_{}.zip", f.id, net::hash8(&f.url)));
         if !path.exists() {
-            let size = net::size_of(&f.url).with_context(|| format!("feed {} ({})", f.id, f.provider))?;
+            // the feed's length, kept like an index entry so an offline build knows it too
+            let (size, _) = net::cached_json_index(&path.with_extension("size.json"), || Ok(json!(net::size_of(&f.url)?))).with_context(|| format!("feed {} ({})", f.id, f.provider))?;
+            let size = size.as_u64().unwrap_or(u64::MAX);
             if size > p.max_feed_bytes {
                 notes.push(format!("{} ({}): {size} bytes, over the {} cap", f.id, f.provider, p.max_feed_bytes));
                 continue;
