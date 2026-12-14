@@ -18,15 +18,15 @@ const FILE_LINES: usize = 800;
 /// it is allowed. Keep this short: a new entry needs a reason a reviewer accepts.
 const ALLOW: &[Allow] = &[
     // unit and format conversions: fixed by definition, nothing to measure
-    ("concepts/aerial_cover.rs", "3.0", "b(\"blue\")?) / 3.0", "luma: the mean of the three colour channels"),
-    ("concepts/marking.rs", "3.0", "c[2]) / 3.0", "brightness: the mean of the three colour channels"),
-    ("concepts/building_check.rs", "100.0", "* 100.0", "shares written as percentages in a ledger message"),
-    ("concepts/roof_lidar.rs", "360.0", "rem_euclid(360.0)", "degrees in a turn (compass bearing 0-360)"),
+    ("observe_land/src/aerial_cover.rs", "3.0", "b(\"blue\")?) / 3.0", "luma: the mean of the three colour channels"),
+    ("observe_streets/src/marking.rs", "3.0", "c[2]) / 3.0", "brightness: the mean of the three colour channels"),
+    ("observe_buildings/src/building_check.rs", "100.0", "* 100.0", "shares written as percentages in a ledger message"),
+    ("observe_buildings/src/roof_lidar.rs", "360.0", "rem_euclid(360.0)", "degrees in a turn (compass bearing 0-360)"),
     // numerical guards, not values
-    ("concepts/marking.rs", "1e-9", "m.max(1e-9)", "guard against division by a zero mean"),
+    ("observe_streets/src/marking.rs", "1e-9", "m.max(1e-9)", "guard against division by a zero mean"),
     // not fixed here: tree.rs is being edited on another branch (reported)
-    ("concepts/tree.rs", "1000.0", "(v * 1000.0) as i64", "NOT FIXED: orders heights by millimetres; f64::total_cmp would need no constant"),
-    ("concepts/tree.rs", "12", "u.iter().take(12)", "NOT FIXED: examples listed in a ledger gap; core::ledger::examples (defs/ledger.toml) does this"),
+    ("observe_land/src/tree.rs", "1000.0", "(v * 1000.0) as i64", "NOT FIXED: orders heights by millimetres; f64::total_cmp would need no constant"),
+    ("observe_land/src/tree.rs", "12", "u.iter().take(12)", "NOT FIXED: examples listed in a ledger gap; core::ledger::examples (defs/ledger.toml) does this"),
     // unit and format conversions: fixed by definition
     // the sRGB transfer function (IEC 61966-2-1): a standard's formula, not a value to tune
     // geometry formulas and numerical guards
