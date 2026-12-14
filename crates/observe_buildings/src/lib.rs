@@ -1,16 +1,21 @@
-//! Observed buildings: footprints, checks, heights, roofs, storeys, parts, doors.
+//! Observed buildings: footprints, checks, records, businesses, walls, heights, roofs, storeys, parts, doors.
 //! Each concept is a module plus `defs/concepts/<name>.toml`, run in the order of
 //! `defs/pipeline.toml` against the shared world.
 
 pub mod building;
 pub mod building_check;
 pub mod building_seen;
+pub mod record;
+pub mod business;
+pub mod walls;
 pub mod building_height;
 pub mod roof_lidar;
 pub mod roof;
 pub mod storeys;
 pub mod building_part;
 pub mod door;
+#[cfg(test)]
+mod tests_util;
 
 use anyhow::Result;
 use observe::world::World;
@@ -21,6 +26,9 @@ pub fn run(name: &str, w: &mut World) -> Option<Result<()>> {
         "building" => building::run(w),
         "building_check" => building_check::run(w),
         "building_seen" => building_seen::run(w),
+        "record" => record::run(w),
+        "business" => business::run(w),
+        "walls" => walls::run(w),
         "building_height" => building_height::run(w),
         "roof_lidar" => roof_lidar::run(w),
         "roof" => roof::run(w),

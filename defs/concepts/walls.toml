@@ -1,0 +1,57 @@
+# Walls (crates/observe_buildings/src/walls.rs): wall materials no source states, and balconies.
+
+# street-photo facade observations (a point on the facade seen, wall_material, colour) arrive as
+# claims of this kind from a photo model run on builder photos from areas and dates apart from the
+# verification photos (TASKS.md D4); none is in the tree yet
+facade_kind = "facade"
+# a facade observation belongs to the building whose wall is within this distance (m): a photo
+# model's facade point carries the camera's position error, which for phone and dashcam GPS is a
+# few metres (consumer GNSS: about 5 m horizontal, US GPS SPS Performance Standard 2020)
+photo_reach = 5.0
+# per-building attributes from an imagery model (wall_material, ...), used only where the model
+# beats the class's commonest material on this place's stated walls
+model_kind = "building_model"
+
+# footprints closer than this share a wall (m): two footprints of one terrace drawn by different
+# mappers or registers leave a gap of outline error, the earlier version's 0.3 m (remote
+# build.rs:733-782)
+touch_m = 0.3
+# ... when they touch along at least this length (m): shorter contacts are corners, not party
+# walls; the earlier version asked 4 of 6 wall samples 0.5 m apart (2 m)
+shared_min = 2.0
+
+# neighbours of the same class within this distance vote (m): about one block face (a street's
+# buildings seen together), the earlier versions' 100 m (remote priors.rs:113-118); the vote is used
+# only where it beats the class's commonest material on this place's stated walls, each left out
+radius = 100.0
+# at least this many stated neighbours (the earlier version's 3)
+min_votes = 3
+# a vote or a model is judged on at least this many stated walls before it is used: below 10 one
+# wrong answer moves the accuracy by more than 10 points (same floor as the place measures'
+# min_samples in building.toml)
+min_check = 10
+
+# stated wall colours far from the others of their material are reported: Iglewicz and Hoaglin's
+# modified z-score (How to Detect and Handle Outliers, ASQC 1993): 0.6745 (the normal distribution's
+# 0.75 quantile) times the deviation over the median absolute deviation, an outlier above 3.5
+mad_scale = 0.6745
+outlier_z = 3.5
+# checked when at least this many buildings of a material state a colour (min_check's floor)
+colour_min = 10
+
+# mapped balconies (OSM building:part=balcony) become wall elements
+balcony_types = "balcony"
+# a balcony belongs to the building whose wall is within this reach (m): the earlier version's
+# 1.65 m (remote client buildings.rs:998-1027), deeper than a balcony is usually built
+balcony_reach = 1.65
+# a balcony's guard height where none is stated (m): the International Building Code 1015.3 asks
+# 42 in (1.07 m) of guard, the French NF P01-012 1.0 m; the larger is taken
+guard_height = 1.07
+
+# a recorded structure frame rules out the walls it cannot carry: a masonry or concrete frame is not
+# clad in timber siding or metal sheet (USACE National Structure Inventory bldgtype M (masonry), C
+# (concrete); assessor construction classes)
+[[frames]]
+frame = "m|masonry|brick|stone|block|c|concrete"
+excludes = "siding|wood|metal"
+
