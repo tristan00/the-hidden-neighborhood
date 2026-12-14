@@ -1,40 +1,42 @@
-//! Street-level check: open street photos inside the map square (service in `verify/*.json`,
+//! Street-level check: open street photos inside the map square (services in `verify/*.json`,
 //! settings in `defs/photos.toml`) are segmented by a street-scene model, and the map is ray cast
-//! from each photo's position. The builder never reads the photos.
+//! from each photo's camera. The builder never reads the photos.
 //!
-//! Photo positions are the phone's own (never the service's position matched to a road line: those
-//! lines are the map's own street input), and the camera's direction is its stated heading, or the
-//! direction of travel along the drive where the stated one disagrees. Photos taken with the sun
-//! below `min_sun_elev_deg` (from their UTC time and position) are left out and counted. Every
-//! photo with a pose is compared; none is dropped for disagreeing with the map.
-//!
-//! What the photo's own data leave open, a pitch and a field of view per drive, is fitted on the
-//! pose groups (road and buildings), which are therefore reported as "used for pose". With
-//! `--fitted` the old per-photo fit (a yaw refinement and a sideways shift chosen by agreement with
-//! the map) is run instead and written to `photos_fitted/`, labelled, for comparison only: it moves
-//! each camera toward the map and so is not evidence about it. Every group is compared pixel by
-//! pixel, as a confusion between what the map shows and what the photo shows, and per-group shares;
-//! no score is made of them.
+//! Each camera comes from the photo alone (TASKS D9, `pose`): the phone's own position (never a
+//! position matched to a road line: those lines are the map's own street input), the heading from
+//! the drive's direction of travel turned by the road's vanishing direction in the photo, the pitch
+//! from the road's far end and the photo's vertical edges, the field of view from metadata (else the
+//! photo's geometry, else both ends of the plausible range). Nothing about the pose is fitted to the
+//! map, and no photo is kept or dropped by how well the map agrees: photos are left out only on
+//! grounds the photo itself gives (night by sun elevation, unreadable, too dark or blurred, no
+//! heading), each counted. How accurate the photo-only pose is, is measured on views cut from
+//! panoramas whose pose is known (`accuracy`), and those measured errors set every tolerance.
 
-use super::view::{Pano, SceneDef};
+use super::view::SceneDef;
 use map::defs;
 use map::schema::Map;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+pub mod accuracy;
 mod check;
+mod commons;
+mod compare;
 mod fetch;
 mod pose;
+mod quality;
 mod score;
+pub mod sheet;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Service {
     id: String,
-    /// "kartaview" (phone photos listed per drive) or "panoramax" (STAC search over a box)
+    /// "kartaview" (phone photos listed per drive), "panoramax" (STAC search over a box) or
+    /// "commons" (Wikimedia Commons geosearch, EXIF per file)
     kind: String,
     #[serde(default)]
     #[allow(dead_code)]
@@ -54,25 +56,29 @@ struct Service {
     /// the rest are counted as left out
     #[serde(default)]
     max_drives: usize,
-    /// kartaview: photos fetched each side of a drive's nearest photo (pages are in drive order):
-    /// enough to cross the square, instead of the whole drive
+    /// kartaview: photos fetched each side of a drive's nearest photo (pages are in drive order)
     #[serde(default)]
     window: i64,
     /// most photos this service compares per run, where its images are slower than the defs' cap allows
     #[serde(default)]
     max_photos: Option<usize>,
-    /// kartaview: field of a photo record holding the image url; panoramax: the asset key
+    /// kartaview: field of a photo record holding the image url; panoramax: the asset key;
+    /// commons: the thumbnail width asked for (px)
     image: String,
     /// kartaview: fields of the position, best first (the phone's own: never one matched to a road line)
     #[serde(default)]
     position: Vec<[String; 2]>,
-    /// panoramax: pictures over a box: {w} {s} {e} {n} {limit}; paged by the next link
+    /// panoramax: pictures over a box: {w} {s} {e} {n} {limit}; paged by the next link;
+    /// commons: files around a point: {lat} {lon} {radius} {limit}
     #[serde(default)]
     search: String,
+    /// commons: image facts (EXIF) of up to `limit` files: {titles} {width}
+    #[serde(default)]
+    info: String,
     #[serde(default)]
     limit: usize,
     /// a 360-degree photo is cut to a perspective view this wide (degrees) and this size (px),
-    /// looking along the drive: its camera is then known exactly (no pitch or field of view to fit)
+    /// looking along the drive, level
     #[serde(default)]
     crop: Option<Crop>,
     attribution: String,
@@ -96,7 +102,7 @@ struct Model {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Def {
+pub(crate) struct Def {
     /// photo services, each checked on its own (verify/*.json)
     services: Vec<String>,
     model: Model,
@@ -104,89 +110,99 @@ struct Def {
     spacing: f64,
     /// most photos one service compares per run; more are thinned by an even stride
     max_photos: usize,
-    /// seconds a run spends starting image downloads; photos not yet fetched then wait for the next
-    /// run (images are cached, so each run adds to what the last fetched)
+    /// seconds a run spends starting image downloads
     fetch_budget_s: f64,
     /// photos taken with the sun lower than this (degrees above the horizon) are left out
     min_sun_elev_deg: f64,
-    pano_deg: f64,
-    pano_elev: [f64; 2],
-    fit_size: [usize; 2],
+    /// shares are also reported per band of sun elevation (degrees, band edges)
+    sun_bands: Vec<f64>,
     out_size: [usize; 2],
-    /// sideways shifts of the stated position tried per photo: lo, hi, step (metres; GPS error)
-    lateral: [f64; 3],
-    /// rounds of (per-drive pitch and field of view, then per-photo yaw and shift)
-    fit_rounds: usize,
-    /// pitch: lo, hi, step (degrees)
-    pitch: [f64; 3],
-    /// horizontal field of view: lo, hi, step (degrees)
-    hfov: [f64; 3],
-    /// thin groups and the tolerance (degrees across) within which the other side must show them
-    thin: Vec<(String, f64)>,
-    /// a stated heading further than this from the direction of travel (degrees) is replaced by it
-    heading_agree: f64,
-    /// the direction of travel, from the drive's own positions
-    track: Track,
-    /// per-photo yaw around the stated heading: +- range, step (degrees)
-    yaw_refine: [f64; 2],
-    /// the parts the pose is fitted on (the mean of their agreements), each a set of groups taken
-    /// as one (paint lies on the road)
-    pose_groups: Vec<Vec<String>>,
+    /// thin groups: found when the other side shows them within the measured heading error
+    thin: Vec<String>,
     /// photo classes (patterns over the model's class names) -> group; "ignore" = never compared
-    /// (cars, people: they hide what is behind them); a class matching nothing is "photo only"
     photo: Vec<(String, String)>,
     scene: SceneDef,
     ground: Ground,
     colour: BTreeMap<String, [u8; 3]>,
-    /// the colour of a group with none in `colour`
     unknown_colour: [u8; 3],
     /// a photo whose field of view is at least this (degrees) is a panorama
     pano_min_fov: f64,
-    /// lines of the street model's error output quoted when it fails
     error_lines: usize,
+    track: Track,
+    pub(crate) pose: PoseDef,
+    /// the photo-only pose's errors as measured on views of known pose (`mapmaker photos-pose`)
+    measured: Measured,
+    quality: quality::QualityDef,
+    pub(crate) sample: sheet::SampleDef,
+    pub(crate) accuracy: accuracy::AccuracyDef,
+    /// per-column boundaries compared (`compare::boundaries`)
+    boundary: compare::BoundaryDef,
 }
 
-/// group ids are bytes: a table over every group id has this many entries
-const GROUP_IDS: usize = u8::MAX as usize + 1;
+/// the photo-only pose (`pose`)
+#[derive(Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PoseDef {
+    /// photo groups that are the road
+    pub road_groups: Vec<String>,
+    pub bin_deg: f64,
+    pub plateau_deg: f64,
+    pub narrow_deg: f64,
+    pub side_deg: f64,
+    pub drop_deg: f64,
+    /// elevation of the road's far end seen by a level camera (degrees)
+    pub horizon_deg: f64,
+    /// an edge counts toward a vertical within this angle of it (degrees)
+    pub edge_tol_deg: f64,
+    /// search ranges: lo, hi, step (degrees)
+    pub pitch_range: [f64; 3],
+    pub roll_range: [f64; 3],
+    pub hfov_range: [f64; 3],
+    pub hfov_contrast: f64,
+    /// a stated heading within this of the direction of travel agrees with it (degrees)
+    pub heading_agree: f64,
+    /// the grey image the vertical edges are read from is this wide (px)
+    pub edge_width: u32,
+}
+
+/// measured pose errors (90th percentiles), the tolerances of every comparison
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Measured {
+    yaw_p90_deg: f64,
+    pitch_p90_deg: f64,
+    position_p90_m: f64,
+}
 
 /// the direction of travel at a photo: the main axis of the drive's positions around it
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Track {
-    /// photos taken on each side of the photo, at most
-    photos: usize,
-    /// and no farther from it than this (m)
-    radius: f64,
-    /// a bend: the spread across the axis is more than this share of the spread along it
-    bend: f64,
-    /// the photos taken must span at least this along the axis (m)
-    min_span: f64,
+pub(crate) struct Track {
+    pub photos: usize,
+    pub radius: f64,
+    pub bend: f64,
+    pub min_span: f64,
 }
 
 /// the ground seen in the photos, projected onto the plan
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Ground {
-    /// groups that lie on the ground
     groups: Vec<String>,
     cell: f64,
-    /// farther than this from the camera a pixel covers too much ground to place
     reach: f64,
-    /// a cell is drawn when this many pixels saw it and this share of them agree
     min_obs: usize,
     majority: f64,
     px_per_m: f64,
-    /// the plan under the drawing is darkened to this share
     dim: f64,
     /// standing groups whose bases are placed on the plan, and how near the map's own must be (m)
     standing: Vec<(String, f64)>,
-    /// a base cell counts when this many photo pixels put a base there
     min_base_px: u32,
-    /// bases are placed only this close to the camera
     base_reach: f64,
-    /// how far off the fitted pitch may be (degrees), for the tolerance of far bases
-    pitch_error: f64,
 }
+
+/// group ids are bytes: a table over every group id has this many entries
+const GROUP_IDS: usize = u8::MAX as usize + 1;
 
 #[derive(Clone, Debug, Serialize)]
 struct Photo {
@@ -207,19 +223,6 @@ struct Photo {
     tilt: [f64; 2],
 }
 
-struct Shot {
-    p: Photo,
-    eye: [f64; 3],
-    heading: f64,
-    /// views from the stated position shifted sideways
-    panos: Vec<(f64, Pano)>,
-    /// photo groups at the fit size and at the output size
-    fit: Vec<u8>,
-    full: Vec<u8>,
-    rgb: image::RgbImage,
-    seg: PathBuf,
-}
-
 /// the q-quantile (nearest rank), None when empty
 fn quantile(v: &[f64], q: f64) -> Option<f64> {
     let mut v = v.to_vec();
@@ -227,29 +230,26 @@ fn quantile(v: &[f64], q: f64) -> Option<f64> {
     (!v.is_empty()).then(|| v[((v.len() - 1) as f64 * q).round() as usize])
 }
 
-fn range(r: [f64; 3]) -> Vec<f64> {
-    let n = ((r[1] - r[0]) / r[2]).round() as i64;
-    (0..=n).map(|k| r[0] + k as f64 * r[2]).collect()
+fn load_services(d: &Def) -> Result<Vec<Service>> {
+    d.services.iter().map(|path| Ok(serde_json::from_slice(&std::fs::read(defs::root().join(path)).with_context(|| path.clone())?)?)).collect()
 }
 
-/// `fitted`: run the per-photo pose fit against the map (for comparison with the stated pose).
 /// Each service is checked on its own (photos/<service>/); a service with no photos in the square
 /// is reported, not a failure.
-pub fn run(map_dir: &Path, fitted: bool) -> Result<()> {
+pub fn run(map_dir: &Path) -> Result<()> {
     let d: Def = defs::load("photos")?;
     let map: Map = serde_json::from_slice(&std::fs::read(map_dir.join("map.json")).context("map.json")?)?;
-    let svcs: Vec<Service> = d.services.iter().map(|path| Ok(serde_json::from_slice(&std::fs::read(defs::root().join(path)).with_context(|| path.clone())?)?)).collect::<Result<_>>()?;
-    // the services are independent: each is checked at the same time as the others, so a slow one
-    // does not hold the rest back
+    let svcs = load_services(&d)?;
+    // the services are independent: each is checked at the same time as the others
     let results: Vec<Result<Option<String>>> = std::thread::scope(|sc| {
-        let hs: Vec<_> = svcs.iter().map(|svc| sc.spawn(|| check::run_service(map_dir, fitted, &d, svc, &map))).collect();
+        let hs: Vec<_> = svcs.iter().map(|svc| sc.spawn(|| check::run_service(map_dir, &d, svc, &map))).collect();
         hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(anyhow::anyhow!("photo service thread panicked")))).collect()
     });
     let mut first_err = None;
     for (svc, r) in svcs.iter().zip(results) {
         match r {
             Ok(Some(line)) => println!("{line}"),
-            Ok(None) => println!("{}: no daylight photos with a heading inside this square fetched in this run", svc.id),
+            Ok(None) => println!("{}: no daylight photos inside this square fetched in this run", svc.id),
             Err(e) => {
                 println!("{}: {e:#}", svc.id);
                 first_err.get_or_insert(e);

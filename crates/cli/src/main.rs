@@ -108,7 +108,37 @@ fn main() -> Result<()> {
             Ok(())
         }
         "check" => verify::coherence::run(std::path::Path::new(args.get(1).context("map directory")?)),
-        "photos" => verify::photos::run(std::path::Path::new(args.get(1).context("map directory")?), args.iter().any(|a| a == "--fitted")),
-        _ => bail!("usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | check <map dir> | photos <map dir> [--fitted] | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID [--regime NAME] | verify --site ID [--regime NAME] | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K]"),
+        "photos" => verify::photos::run(std::path::Path::new(args.get(1).context("map directory")?)),
+        "photos-pose" => {
+            // the photo-only pose's accuracy on views of known pose: a built place's square, or a
+            // development site's (--site ID), or every calibration site (--calibrate)
+            let half = defs::load::<build::BuildDef>("build")?.half;
+            let sites: Vec<String> = match (arg(&args, "--site"), args.iter().any(|a| a == "--calibrate")) {
+                (Some(id), _) => vec![id],
+                (None, true) => verify::photos::accuracy::calibration_sites()?,
+                (None, false) => vec![],
+            };
+            if sites.is_empty() {
+                let dir = PathBuf::from(args.get(1).context("map directory")?);
+                let m: map::schema::Map = serde_json::from_slice(&std::fs::read(dir.join("map.json"))?)?;
+                let r = verify::photos::accuracy::measure(m.meta.lat, m.meta.lon, m.meta.half_size, &dir.join("photos"), &m.meta.label)?;
+                println!("{}", verify::photos::accuracy::summary(&r));
+            }
+            for id in sites {
+                let p = map::places::site(&id)?;
+                let r = verify::photos::accuracy::measure(p.lat, p.lon, half, &root.join("out").join("sites").join(&id).join("photos"), &id)?;
+                println!("{}", verify::photos::accuracy::summary(&r));
+            }
+            Ok(())
+        }
+        "photos-sheet" => {
+            let dir = PathBuf::from(args.get(1).context("map directory")?);
+            let out = PathBuf::from(arg(&args, "--out").context("--out DIR")?);
+            let label = arg(&args, "--label").unwrap_or_else(|| dir.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default());
+            std::fs::create_dir_all(&out)?;
+            println!("{}", verify::photos::sheet::run(&dir, &out, &label)?.display());
+            Ok(())
+        }
+        _ => bail!("usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | check <map dir> | photos <map dir> | photos-pose <map dir> | photos-pose --site ID | photos-pose --calibrate | photos-sheet <map dir> --out DIR [--label NAME] | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID [--regime NAME] | verify --site ID [--regime NAME] | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K]"),
     }
 }

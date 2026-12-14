@@ -1,7 +1,5 @@
-//! What the photos show and how far it agrees with the map: segmentation by the street model,
-//! label resizing, and intersection over union on the pose groups.
+//! What the photos show: segmentation by the street model, and label resizing.
 
-use crate::view::UNKNOWN;
 use map::defs;
 use sources::net;
 use anyhow::{bail, Context, Result};
@@ -40,33 +38,4 @@ pub(super) fn segment(d: &Def, imgs: &[(PathBuf, PathBuf)], dir: &Path) -> Resul
 /// nearest-neighbour resize of a label image
 pub(super) fn resize(v: &[u8], w: usize, h: usize, nw: usize, nh: usize) -> Vec<u8> {
     (0..nw * nh).map(|i| v[((i / nw) * h / nh) * w + (i % nw) * w / nw]).collect()
-}
-
-/// agreement on the pose groups: per group, intersection and union over pixels both sides can speak for
-pub(super) fn iou_parts(map: &[u8], photo: &[u8], gs: &[Vec<u8>], ignore: &[bool]) -> Vec<(u64, u64)> {
-    let mut out = vec![(0u64, 0u64); gs.len()];
-    for (&m, &p) in map.iter().zip(photo) {
-        if m == UNKNOWN || ignore[p as usize] {
-            continue;
-        }
-        for (k, g) in gs.iter().enumerate() {
-            let (a, b) = (g.contains(&m), g.contains(&p));
-            out[k].0 += (a && b) as u64;
-            out[k].1 += (a || b) as u64;
-        }
-    }
-    out
-}
-
-/// mean agreement over the pose groups present
-pub(super) fn mean_iou(parts: &[(u64, u64)]) -> f64 {
-    let v: Vec<f64> = parts.iter().filter(|(_, u)| *u > 0).map(|(i, u)| *i as f64 / *u as f64).collect();
-    if v.is_empty() { 0.0 } else { v.iter().sum::<f64>() / v.len() as f64 }
-}
-
-pub(super) fn add_parts(a: &mut [(u64, u64)], b: &[(u64, u64)]) {
-    for (x, y) in a.iter_mut().zip(b) {
-        x.0 += y.0;
-        x.1 += y.1;
-    }
 }
