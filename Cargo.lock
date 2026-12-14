@@ -6090,6 +6090,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "concepts",
+ "fill",
  "geo",
  "image",
  "map",
