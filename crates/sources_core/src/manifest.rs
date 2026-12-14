@@ -1,6 +1,7 @@
 //! Source manifests (`sources/*.json`): how to get a dataset or model output, what it covers, and
 //! how its records become claims. Adding a source is adding a manifest.
 
+use crate::lexicon::{self, Lex};
 use map::claims::matches;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -37,12 +38,18 @@ pub struct Rule {
     /// number. A field absent or not a number leaves the attribute out (nothing is guessed).
     #[serde(default)]
     pub derive: BTreeMap<String, (String, Value, Value)>,
+    /// word tables (see `lexicon`): claim attribute -> the publisher's words or codes -> the map's
+    /// words, applied after `codes`; an unlisted value is kept as `<attr>_unread`. Attributes whose
+    /// name starts with `_` are working values (a field a derived attribute reads), never emitted.
+    #[serde(default)]
+    pub words: BTreeMap<String, Lex>,
 }
 
-/// a number from a record's field (numbers and numeric text) or a constant operand
-fn operand(fields: &BTreeMap<String, Value>, o: &Value) -> Option<f64> {
+/// a number from a record's field (numbers and numeric text; "a|b": the first of them present)
+/// or a constant operand
+pub fn operand(fields: &BTreeMap<String, Value>, o: &Value) -> Option<f64> {
     let v = match o {
-        Value::String(f) => fields.get(f)?,
+        Value::String(f) => f.split('|').find_map(|f| fields.get(f).filter(|v| !v.is_null()))?,
         v => v,
     };
     match v {
@@ -177,6 +184,13 @@ impl Manifest {
                     }
                 }
             }
+            for (attr, l) in &r.words {
+                // tables are read when the manifests are loaded (load_all), so this one is inline
+                if let Lex::Inline(t) = l {
+                    lexicon::translate(&mut a, &[(attr.clone(), t.clone())].into());
+                }
+            }
+            a.retain(|k, _| !k.starts_with('_'));
             out.push((r.kind.clone(), a));
         }
         out
@@ -212,6 +226,13 @@ pub fn load_all(dir: &Path) -> Result<Vec<Manifest>> {
             bail!("two manifests with id {}", m.id);
         }
         v.push(m);
+    }
+    for m in v.iter_mut() {
+        for r in m.rules.iter_mut() {
+            for (a, l) in r.words.iter_mut() {
+                *l = Lex::Inline(l.table().with_context(|| format!("manifest {}: words of {a}", m.id))?);
+            }
+        }
     }
     for i in 0..v.len() {
         if let Some(from) = v[i].rules_from.clone() {

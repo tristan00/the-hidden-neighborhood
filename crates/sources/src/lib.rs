@@ -6,6 +6,7 @@ pub mod features;
 pub mod gbif;
 pub mod geojsonl;
 pub mod gml;
+pub mod join;
 pub mod mvt;
 pub mod osm;
 pub mod pmtiles;
@@ -59,6 +60,7 @@ pub(crate) fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]
         "terrarium" => terrarium::fetch(m, proj, half),
         "gml_wfs" => gml::fetch(m, proj, half),
         "stac_cog" => stac::fetch(m, proj, half),
+        "join" => join::fetch(m, proj, half),
         a => bail!("{}: unknown adapter {a}", m.id),
     }
 }
@@ -75,7 +77,9 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     for m in &out {
         ledger.source(&m.id, Status::OutOfCoverage, 0, std::time::Duration::ZERO, "");
     }
-    // model sources read other sources' rasters, so they run after the others
+    // model sources read other sources' rasters, so they run after the others; joins add a table's
+    // attributes to another source's claims, so they run after everything else
+    let (joins, cover): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "join");
     let (models, plain): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "model");
     // a source that another's raster makes unneeded waits for the first round
     let (later, plain): (Vec<Manifest>, Vec<Manifest>) = plain.into_iter().partition(|m| !m.unless.is_empty());
@@ -159,6 +163,33 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
         let t = Instant::now();
         let r = fetch_one(&m, proj, half, &f.rasters);
         take(&mut f, &mut prio, ledger, &mut failed, m, r, t.elapsed());
+    }
+    for m in joins {
+        let t = Instant::now();
+        let r = (|| -> Result<(usize, bool, String)> {
+            let parent = join::joined_id(&m)?;
+            let idx: Vec<usize> = f.facts.iter().enumerate().filter(|(_, c)| c.source == parent).map(|(i, _)| i).collect();
+            if idx.is_empty() {
+                return Ok((0, true, format!("{parent} gave no claims here")));
+            }
+            let parents: Vec<Claim> = idx.iter().map(|&i| f.facts[i].clone()).collect();
+            let (add, hit, note) = join::join(&m, &parents, proj, half)?;
+            for (k, a) in &add {
+                join::merge(&mut f.facts[idx[*k]], a);
+            }
+            Ok((add.len(), hit, note))
+        })();
+        match r {
+            Ok((0, _, note)) => ledger.source(&m.id, Status::Empty, 0, t.elapsed(), note),
+            Ok((n, hit, note)) => {
+                ledger.source(&m.id, if hit { Status::Cached } else { Status::Fetched }, n, t.elapsed(), note);
+                f.attribution.push(format!("{} ({})", m.name, m.license));
+            }
+            Err(e) => {
+                ledger.source(&m.id, Status::Failed, 0, t.elapsed(), format!("{e:#}"));
+                failed.push(format!("  {}: {}", m.id, format!("{e:#}").lines().next().unwrap_or("")));
+            }
+        }
     }
     if !failed.is_empty() {
         failed.sort();

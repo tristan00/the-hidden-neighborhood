@@ -1,0 +1,9 @@
+{
+ "notes": [
+  "A count or a measure published as a number, where 0 or nothing means 'not recorded' in US assessor tables (year built 0 for a vacant lot, 0 storeys, 0 rooms): zero and negative values state nothing, a positive number is kept as the number. Text that is not a number is kept unread."
+ ],
+ "table": [
+  [null, ["<=0"]],
+  ["<number>", [">0"]]
+ ]
+}

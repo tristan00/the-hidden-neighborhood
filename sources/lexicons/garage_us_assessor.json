@@ -1,0 +1,13 @@
+{
+ "notes": [
+  "Garage words of US county assessors into the map's garage words (building_garage on parcels: attached, detached, carport, none).",
+  "Words seen in the publishers' values: Cook County IL char_gar1_att (Yes/No, with char_gar1_size), garage type fields of county layers (Attached, Detached, Built-in, Basement, Carport, None). A built-in or basement garage is under the house's roof: attached.",
+  "Order matters: carport and none first, then detached (its abbreviation 'det'), then attached."
+ ],
+ "table": [
+  ["carport", ["carport", "car port"]],
+  ["none", ["=none", "=no", "=n", "=0", "no garage"]],
+  ["detached", ["detach", "#det", "#dt"]],
+  ["attached", ["attach", "#att", "built-in", "builtin", "built in", "basement", "integral", "#bi"]]
+ ]
+}

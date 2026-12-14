@@ -1,0 +1,19 @@
+{
+ "notes": [
+  "Roof cover words of US county assessors into the map's roof_material words (defs/render/roofs.toml colours: asphalt, metal, tile, slate, concrete, gravel; plus wood and membrane).",
+  "Words seen in the publishers' values: Cook County IL char_roof_cnst (Shingle + Asphalt, Tar + Gravel, Slate, Shake, Tile, Other); Connecticut CAMA roof_cover_description (Asph/F Gls/Cmp, Wood Shingle, Metal/Tin, Slate, Clay Tile, Roll Composition, Rubber ...); the remote's yard/house.py cover list and LATE-3 L3-39 roof_word.",
+  "Wood shingles and shakes are wood (checked before 'shingle', which alone is an asphalt shingle). Built-up tar and gravel is gravel (what the surface shows). Rubber, EPDM, TPO, modified bitumen and roll roofing are membrane. Other or unknown states nothing.",
+  "Order matters: the first entry with a matching pattern wins."
+ ],
+ "table": [
+  [null, ["unknown", "=other", "=n/a", "=none", "=0"]],
+  ["slate", ["slate"]],
+  ["wood", ["shake", "wood", "cedar"]],
+  ["tile", ["tile", "clay", "spanish", "terra cotta", "terracotta"]],
+  ["metal", ["metal", "#tin", "steel", "copper", "standing seam", "corrugated", "alum"]],
+  ["gravel", ["tar", "gravel", "built-up", "built up", "#bur", "t&g"]],
+  ["membrane", ["rubber", "epdm", "membrane", "#tpo", "roll", "bitum", "mod bit", "#pvc", "torch", "elastomer"]],
+  ["asphalt", ["asph", "shingle", "comp", "fiberglass", "f gls", "#arch", "architectural", "3-tab", "3 tab", "dimensional"]],
+  ["concrete", ["concrete"]]
+ ]
+}

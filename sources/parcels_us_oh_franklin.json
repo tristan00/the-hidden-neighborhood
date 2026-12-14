@@ -1,0 +1,50 @@
+{
+ "id": "parcels_us_oh_franklin",
+ "name": "Franklin County (Ohio) Auditor tax parcels",
+ "license": "Franklin County Auditor's Office public records (Ohio Revised Code 149.43); published for public use without a stated licence, with the Auditor's disclaimer of warranty",
+ "notes": [
+  "Layer 'Tax Parcel' of the Franklin County Auditor's ParcelFeatures/Parcel_Features MapServer (gis.franklincountyohio.gov/hosting, layer 0, maxRecordCount 3000), asked as GeoJSON over the place's box (ArcGIS REST query f=geojson, paged by resultOffset/resultRecordCount). Owner, mailing and tax fields are never requested (outFields names the fields read).",
+  "Fields (the layer's own aliases): PARCELID 'Parcel ID' (written 010-129165; the Auditor's appraisal files write 010-129165-00, the card suffix); CLASSCD 'Property Class Code' and CLASSDSCRP its words ('SINGLE FAMILY DWELLING, PLATTED LOT', 'TWO FAMILY DWELLING, PLATTED LOT', 'APARTMENTS 4-19 RENTAL UNITS', 'CHURCHES ETC PUBLIC WORSHIP' ...); PCLASS 'Parcel Class' (R residential, C commercial, I industrial, E exempt, A agricultural: Ohio Administrative Code 5703-25-10 property classes, the first digit of CLASSCD 1 agricultural, 3 industrial, 4 commercial, 5 residential, 6 exempt); RESYRBLT 'Res. Year Built'; BEDRMS 'Bed Rooms'; RESFLRAREA_AG 'Res Floor Area Above Grade' in square feet (living area, converted to m2 at 0.09290304 m2 per sq ft).",
+  "Residential rule (synthesis LOT6): use comes from PCLASS through this provider's own table; a parcel with no class states no use. The class words are kept as use_description.",
+  "The layer's WALL, ROOMS, HEIGHT and style fields are empty on every parcel (checked at Clintonville 2026-12-13, 291 parcels): the Auditor's dwelling records come from its appraisal files, joined by parcels_us_oh_franklin_dwelling and parcels_us_oh_franklin_improvements.",
+  "Coverage: Franklin County, box [39.79,-83.27,40.16,-82.75] (v13 models/parcels.json oh_franklin). Sample: Clintonville, Columbus."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [[39.79, -83.27, 40.16, -82.75]],
+ "countries": ["USA"],
+ "sample": [40.049, -83.018],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gis.franklincountyohio.gov/hosting/rest/services/ParcelFeatures/Parcel_Features/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=PARCELID,CLASSCD,CLASSDSCRP,PCLASS,RESYRBLT,BEDRMS,RESFLRAREA_AG&outSR=4326&f=geojson&orderByFields=OBJECTID&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "PARCELID",
+    "use": "PCLASS",
+    "use_code": "CLASSCD",
+    "use_description": "CLASSDSCRP",
+    "building_start_date": "RESYRBLT",
+    "building_bedrooms": "BEDRMS"
+   },
+   "derive": {
+    "building_living_area": ["*", "RESFLRAREA_AG", 0.09290304]
+   },
+   "words": {
+    "use": [["residential", ["=R"]], ["commercial", ["=C"]], ["industrial", ["=I"]], ["exempt", ["=E"]], ["agricultural", ["=A"]]],
+    "building_start_date": "@count",
+    "building_bedrooms": "@count",
+    "building_living_area": "@count"
+   }
+  }
+ ]
+}

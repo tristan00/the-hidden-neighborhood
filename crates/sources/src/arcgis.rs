@@ -9,7 +9,8 @@ use sources_core::catalogue::{get_json, search_items, Refused, Search};
 use sources_core::Got;
 use map::claims::{Claim, Geom};
 use map::gx::P;
-use sources_core::manifest::Manifest;
+use sources_core::lexicon::{self, Lex};
+use sources_core::manifest::{operand, Manifest};
 use sources_core::net::{self, urlenc};
 use map::proj::{tile_bbox, tiles_covering, Proj};
 use anyhow::{bail, Context, Result};
@@ -48,9 +49,20 @@ struct Params {
     field_words: BTreeMap<String, Vec<String>>,
     /// a field is taken only when at least this share of values contain one of its words
     field_share: f64,
-    /// claim attribute -> ordered [our value, [words]]; records matching none are dropped
+    /// claim attribute -> ordered [our value, [words]]; records matching none are dropped (the
+    /// attribute says what the object is: a layer of "trees" holding stumps and planting sites)
     #[serde(default)]
     values: BTreeMap<String, Vec<(String, Vec<String>)>>,
+    /// claim attribute -> word table (sources_core::lexicon): the publisher's words become the
+    /// map's, a value stating nothing is dropped, an unlisted one is kept as `<attr>_unread`; the
+    /// record is kept either way (an attribute describing the object, not saying what it is)
+    #[serde(default)]
+    words: BTreeMap<String, Lex>,
+    /// attributes computed from other attributes of the record: attribute -> [operator, operand,
+    /// operand] as in a manifest rule's `derive`, the operands naming attributes (or numbers);
+    /// attributes whose name starts with `_` are working values, never emitted
+    #[serde(default)]
+    derive: BTreeMap<String, (String, Value, Value)>,
     /// claim attribute -> words; a record whose value starts with one is dropped ([] = drop when present)
     #[serde(default)]
     exclude: BTreeMap<String, Vec<String>>,
@@ -97,6 +109,10 @@ pub struct Pinned {
     pub kind: Option<String>,
     #[serde(default)]
     pub fields: BTreeMap<String, String>,
+    /// claim attribute -> word table for this layer's own words or codes (taken over the
+    /// manifest's): a county's use codes and its residential rule, its wall words
+    #[serde(default)]
+    pub words: BTreeMap<String, Lex>,
 }
 
 fn pinned_list(r: &PinnedRef) -> Result<Vec<Pinned>> {
@@ -138,6 +154,9 @@ struct Layer {
     /// the fields a pinned entry names for attributes (they take precedence)
     #[serde(default)]
     pinned_fields: BTreeMap<String, String>,
+    /// the word tables a pinned entry gives for its own values (they take precedence)
+    #[serde(default)]
+    pinned_words: BTreeMap<String, Lex>,
 }
 
 fn esri_geom(p: &Params) -> &'static str {
@@ -226,6 +245,7 @@ fn layer_info(p: &Params, url: &str, key: &str) -> Result<Option<Layer>> {
         fields: v["fields"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
         oid: v["oid"].as_str().map(String::from),
         pinned_fields: BTreeMap::new(),
+        pinned_words: BTreeMap::new(),
     }))
 }
 
@@ -399,8 +419,10 @@ fn choose_fields(p: &Params, l: &Layer, feats: &[(String, Value, Value)]) -> BTr
     out
 }
 
-fn claims_of(m: &Manifest, p: &Params, l: &Layer, feats: &[(String, Value, Value)], proj: &Proj, attrs_only: bool, dom: &Domains) -> Vec<Claim> {
+fn claims_of(m: &Manifest, p: &Params, l: &Layer, feats: &[(String, Value, Value)], proj: &Proj, attrs_only: bool, dom: &Domains) -> Result<Vec<Claim>> {
     let fmap = choose_fields(p, l, feats);
+    let mut words = lexicon::tables(&p.words)?;
+    words.extend(lexicon::tables(&l.pinned_words)?);
     let mut out = vec![];
     'f: for (id, attrs, geom) in feats {
         let mut a: BTreeMap<String, Value> = p.set.clone();
@@ -440,12 +462,24 @@ fn claims_of(m: &Manifest, p: &Params, l: &Layer, feats: &[(String, Value, Value
                 None => continue 'f,
             }
         }
+        for (attr, (op, x, y)) in &p.derive {
+            let v = match (operand(&a, x), operand(&a, y), op.as_str()) {
+                (Some(p), Some(q), "-") => Some(p - q),
+                (Some(p), Some(q), "*") => Some(p * q),
+                _ => None,
+            };
+            if let Some(v) = v {
+                a.insert(attr.clone(), Value::from(v));
+            }
+        }
+        lexicon::translate(&mut a, &words);
+        a.retain(|k, _| !k.starts_with('_'));
         for (k, g) in esri_to_geoms(geom, proj).into_iter().enumerate() {
             let fid = if k == 0 { id.clone() } else { format!("{id}#{k}") };
             out.push(Claim { source: m.id.clone(), unit: format!("{}|{}", m.id, l.url), fid, kind: p.kind.clone(), geom: g, attrs: a.clone(), priority: m.priority, attrs_only });
         }
     }
-    out
+    Ok(out)
 }
 
 fn dead_note(dead: &[String]) -> String {
@@ -482,7 +516,12 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     // discovery (search, candidates, counts) is done once per place and cached with its findings
     // the search's place names are part of what was searched
     let places = sources_core::geocode::place_names(proj.lat0, proj.lon0)?;
-    let rank_path = net::cache_root().join("discover").join(&m.id).join(format!("rank_{:.4}_{:.4}_{:.0}_{}.json", proj.lat0, proj.lon0, half, net::hash8(&format!("{}{:?}", serde_json::to_string(&m.params)?, places))));
+    // an edited index (a layer added, a field map corrected) is a new discovery
+    let pinned_text = match &p.pinned {
+        Some(r) => std::fs::read_to_string(map::defs::root().join(&r.file)).unwrap_or_default(),
+        None => String::new(),
+    };
+    let rank_path = net::cache_root().join("discover").join(&m.id).join(format!("rank_{:.4}_{:.4}_{:.0}_{}.json", proj.lat0, proj.lon0, half, net::hash8(&format!("{}{:?}{pinned_text}", serde_json::to_string(&m.params)?, places))));
     let (rk, _) = net::cached_json_index(&rank_path, || {
         let items = match &p.search {
             Some(s) => search_items(s, proj.lat0, proj.lon0, &m.id)?,
@@ -507,6 +546,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                 Ok(Some(mut l)) => {
                     if let Some(e) = pins.iter().find(|e| e.url == l.url) {
                         l.pinned_fields = e.fields.clone();
+                        l.pinned_words = e.words.clone();
                     }
                     layers.push(l)
                 }
@@ -544,7 +584,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             Err(e) => return Err(e),
         };
         let dom = if p.domains { coded_domains(l, &m.id)? } else { Domains::new() };
-        let cs = claims_of(m, &p, l, &feats, proj, false, &dom);
+        let cs = claims_of(m, &p, l, &feats, proj, false, &dom)?;
         let size = median_size(&p, &cs);
         if cs.len() >= p.min_features && size >= p.size[0] && size <= p.size[1] {
             chosen = Some((l.clone(), feats, cs, hit));
@@ -572,7 +612,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                 Err(e) => return Err(e),
             };
             let dom = if p.domains { coded_domains(l, &m.id)? } else { Domains::new() };
-            let cs = claims_of(m, &p, l, &feats, proj, true, &dom);
+            let cs = claims_of(m, &p, l, &feats, proj, true, &dom)?;
             claims.extend(cs.into_iter().filter(|c| c.attrs.keys().any(|k| !p.set.contains_key(k))));
         }
     }

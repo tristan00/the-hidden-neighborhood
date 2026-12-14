@@ -1,0 +1,161 @@
+{
+ "notes": [
+  "Exterior wall words of US county assessors (CAMA) into the map's wall_material words (defs/render/walls.toml colours: brick, siding, wood, plaster, stone, concrete, glass, metal; plus masonry).",
+  "Words seen in the publishers' own values: Franklin County OH Dwelling EXTWALL ('1 - WD/ALUM/VINYL', '2 - STUCCO', '7 - BRICK', '8 - STONE', '4 - CONCRETE BLOCK', '5 - METAL', '6 - CONCRETE', '3 - TILE'); Cook County IL char_ext_wall (Frame, Masonry, Frame + Masonry, Stucco); Connecticut CAMA ext_wall1_description (Vinyl Siding, Clapboard, Wood Shingle, Brick Veneer, Aluminum Sidng, Stucco ...); the remote's yard/house.py and records.py word lists.",
+  "Synthesis row SRC70 (LATE-3 L3-39 defect): vinyl, aluminium, fibre cement (Hardie), asbestos shingle, clapboard and other lap or shingle cladding are siding, not wood. Only log walls are wood. 'Frame' alone is a wood frame house, which in US assessor practice is clad in siding.",
+  "Masonry without saying brick or stone is kept as 'masonry' (the publisher does not say which); mixed walls naming two materials (brick/frame, frame + masonry, combination) state nothing: which one faces the street is not said.",
+  "Order matters: the first entry with a matching pattern wins (patterns: sources_core::lexicon). Siding's own words (vinyl, aluminium, fibre cement, clapboard) come first; then brick, stone and stucco, so 'brick on frame' or 'stucco over frame' is the facing material; then the generic frame and wood words, which mean siding."
+ ],
+ "table": [
+  [
+   null,
+   [
+    "unknown",
+    "=n/a",
+    "=none",
+    "=other",
+    "=0",
+    "mixed",
+    "combination",
+    "#comb",
+    "brick/frame",
+    "frame/brick",
+    "brk/frm",
+    "frm/brk",
+    "brick & frame",
+    "frame & brick",
+    "frame + masonry",
+    "masonry + frame",
+    "masonry/frame",
+    "frame/masonry",
+    "masonry to frame",
+    "frame & masonry",
+    "masonry & frame",
+    "brick/siding",
+    "siding/brick",
+    "stone/frame",
+    "frame/stone"
+   ]
+  ],
+  [
+   "wood",
+   [
+    "log"
+   ]
+  ],
+  [
+   "metal",
+   [
+    "steel",
+    "metal panel",
+    "corrugated",
+    "pre-fin",
+    "prefinished metal"
+   ]
+  ],
+  [
+   "siding",
+   [
+    "vinyl",
+    "alum",
+    "hardi",
+    "fiber cement",
+    "fibre cement",
+    "fiber-cement",
+    "cement board",
+    "cement fiber",
+    "asbestos",
+    "clapboard",
+    "clap bd",
+    "clapbd",
+    "siding",
+    "sidng",
+    "sdg",
+    "t1-11",
+    "t-111",
+    "t111",
+    "masonite"
+   ]
+  ],
+  [
+   "brick",
+   [
+    "brick",
+    "#brk"
+   ]
+  ],
+  [
+   "stone",
+   [
+    "stone",
+    "#stn",
+    "limestone",
+    "fieldstone"
+   ]
+  ],
+  [
+   "plaster",
+   [
+    "stucco",
+    "plaster",
+    "eifs",
+    "dryvit",
+    "adobe"
+   ]
+  ],
+  [
+   "siding",
+   [
+    "shingle",
+    "shake",
+    "cedar",
+    "redwood",
+    "board",
+    "plywood",
+    "#wd",
+    "wood",
+    "frame",
+    "#frm",
+    "lap"
+   ]
+  ],
+  [
+   "concrete",
+   [
+    "concrete",
+    "block",
+    "cinder",
+    "#cmu",
+    "#conc",
+    "#cb"
+   ]
+  ],
+  [
+   "masonry",
+   [
+    "masonry",
+    "#mas"
+   ]
+  ],
+  [
+   "glass",
+   [
+    "glass",
+    "curtain"
+   ]
+  ],
+  [
+   "metal",
+   [
+    "metal",
+    "tin"
+   ]
+  ],
+  [
+   "tile",
+   [
+    "tile"
+   ]
+  ]
+ ]
+}

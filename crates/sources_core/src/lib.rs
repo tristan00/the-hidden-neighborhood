@@ -7,6 +7,7 @@ pub mod cache;
 pub mod catalogue;
 pub mod countries;
 pub mod geocode;
+pub mod lexicon;
 pub mod manifest;
 pub mod net;
 pub mod python;
