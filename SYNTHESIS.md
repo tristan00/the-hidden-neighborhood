@@ -31,13 +31,14 @@ The pattern the new map creator already uses, applied to everything: **a concept
 | `fill` | concepts that fill in what nothing observes (interiors, facade detail, yard objects, drainage) so the neighbourhood is coherent; each object marked filled | rebuilt from v13 mapgen, describer priors, the Dec 10-12 edits |
 | `game` | the game layer: walkable grid, pathways, interactable things, dens, households and schedules | rebuilt from v13 gamify, sim, mechanics, the dens branch |
 | `verify` | coherence, held-out sources, street photos | `mapmaker/src/verify` |
-| `render` | draws the map: each drawn thing a module plus a definition (mesh, material, texture) | rebuilt from v13 client and the current viewer |
+| `render_kit`, `render_ground`, `render_buildings`, `render_plants`, `render_things` | plain Rust, no engine: each drawn thing a module turning its part of the map into meshes and material keys, with its values in `defs/render/` | rebuilt from v13 client and the current viewer |
+| `render` | the only crate that uses Bevy: window, camera, light, sky, materials, shots; draws what the area crates give and decides nothing | rebuilt from v13 client and the current viewer |
 | `sim` | the running game: movement, people, animals | rebuilt from v13 sim and client |
 | `cli` | one binary: build, check, photos, verify, plan, view, play | `mapmaker/src/main.rs` |
 
 Dependencies point one way: `map` <- `sources` <- `observe` <- `fill` <- `game`; `verify`, `render` and `sim` read `map`; `cli` ties them together.
 
-**Renderer: Bevy.** The game needs lighting, shadows, skinned people and animals, audio, input and UI. Bevy provides those, so far less code is ours than with the hand-written wgpu viewer, which is retired once `render` draws everything it draws.
+**Renderer: Bevy.** The game needs lighting, shadows, skinned people and animals, audio, input and UI. Bevy provides those, so far less code is ours than with the hand-written wgpu viewer, which is retired once `render` draws everything it draws. Bevy stays inside `render`: the area crates are plain Rust, so they build fast, are tested without a window, and can be worked on side by side.
 
 **Limits, enforced by a test that fails the build:** a crate at most 10,000 lines, a file at most 800; no numeric literal in code except definitional ones (0, 1, halves, unit conversions); no country or region name in code. A crate that reaches its limit is redesigned (split by concept area), not raised.
 
