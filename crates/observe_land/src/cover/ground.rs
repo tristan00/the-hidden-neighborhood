@@ -4,7 +4,8 @@
 //! takes the surface most of the ground around it shows, marked inferred; with nothing classed
 //! around it, the definition's hidden surface. Where there is no imagery at all, the ground of a
 //! lot or of a use area is the surface most of the mapped surfaces on that lot or area are, else
-//! the definition's default, marked inferred. Hidden ground on a shop's lot reaching from its wall
+//! the one most of the mapped surfaces on the lots of its land use are, else the definition's
+//! default, marked inferred. Hidden ground on a shop's lot reaching from its wall
 //! to the street frontage is its forecourt: paved (the forecourt surface), marked inferred; ground
 //! the imagery shows there keeps what it shows.
 
@@ -84,18 +85,24 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     let Some(cov) = w.cover.clone() else {
         w.ledger.gap("ground cover from imagery", "no aerial cover here; open ground takes its lot's commonest mapped surface");
-        let (mut from_lot, mut default) = (0, 0);
+        let (mut from_lot, mut from_use, mut default) = (0, 0, 0);
         for (lot, u, region) in parts {
             if region.0.is_empty() {
                 continue;
             }
             let around = lot.map(|i| w.lots[i].poly.clone()).unwrap_or_else(|| region.clone());
-            let s = match commonest(w, &around) {
-                Some(s) => {
+            // lots of the same land use, for a lot with nothing mapped on it
+            let alike = lot.map(|i| gx::union_all(&w.lots.iter().filter(|l| l.rec.land_use == w.lots[i].rec.land_use).map(|l| l.poly.clone()).collect::<Vec<_>>()));
+            let s = match (commonest(w, &around), alike.and_then(|a| commonest(w, &a))) {
+                (Some(s), _) => {
                     from_lot += 1;
                     s
                 }
-                None => {
+                (None, Some(s)) => {
+                    from_use += 1;
+                    s
+                }
+                (None, None) => {
                     default += 1;
                     d.default.clone()
                 }
@@ -103,7 +110,8 @@ pub fn run(w: &mut World) -> Result<()> {
             surface_of_use(w, &s, &region, lot, true, "no imagery: its lot's commonest surface", &u);
         }
         w.ledger.infer("ground with no imagery: its lot's commonest mapped surface", from_lot);
-        w.ledger.infer("ground with no imagery and no mapped surface on its lot: the default", default);
+        w.ledger.infer("ground with no imagery and nothing mapped on its lot: the commonest mapped surface of lots of its land use", from_use);
+        w.ledger.infer("ground with no imagery and no mapped surface on its lot or lots of its use: the default", default);
         return Ok(());
     };
     let (mut around_n, mut hidden_n, mut fore_n) = (0, 0, 0);

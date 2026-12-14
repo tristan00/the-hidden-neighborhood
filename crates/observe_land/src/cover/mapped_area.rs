@@ -2,7 +2,8 @@
 //! covers: wetland, sand, rock, scrub, meadows, flowerbeds), with the surface its own tags give
 //! (a pitch's own `surface` tag, never a colour guessed from its sport); they are laid after water
 //! and before the imagery fills the rest. Reconciled in rule order: an earlier area wins where two
-//! overlap (an area inside another becomes its hole), slivers are dropped, and an area mostly
+//! overlap (an area inside another becomes its hole), slivers are dropped (pieces left smaller than
+//! the specks the ground concept merges into their surroundings, ground.toml `min_area`), and an area mostly
 //! covered by earlier ones is not drawn and is logged as a conflict. A drawn area carries its
 //! claim's use (ground.toml `uses`: the same table the ground under use areas reads).
 
@@ -31,10 +32,11 @@ struct Def {
     covered_share: f64,
 }
 
-/// the use table of the ground concept
+/// the use table of the ground concept, and the smallest piece of ground it keeps
 #[derive(Deserialize)]
 struct Uses {
     uses: Vec<super::UseRule>,
+    min_area: f64,
 }
 
 pub fn run(w: &mut World) -> Result<()> {
@@ -59,10 +61,13 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     // rule order is drawing priority
     claims.sort_by_key(|c| c.0);
-    let mut covered = 0;
+    let (mut covered, mut slivers) = (0, 0);
     for (_, a, surf, source, area_use) in claims {
         let whole = gx::minus(&a, &blds).unsigned_area();
         let a = gx::clean(gx::minus(&gx::minus(&a, &blds), &taken));
+        let n_parts = a.0.len();
+        let a = MultiPolygon(a.0.into_iter().filter(|p| p.unsigned_area() >= uses.min_area).collect());
+        slivers += n_parts - a.0.len();
         if a.0.is_empty() {
             continue;
         }
@@ -79,6 +84,7 @@ pub fn run(w: &mut World) -> Result<()> {
         w.ledger.observe(&format!("mapped areas drawn as {s}"), k);
     }
     w.ledger.observe("mapped areas mostly under areas drawn before them (not drawn)", covered);
+    w.ledger.observe("slivers of mapped areas left between areas drawn before them (dropped)", slivers);
     w.mapped = taken;
     Ok(())
 }

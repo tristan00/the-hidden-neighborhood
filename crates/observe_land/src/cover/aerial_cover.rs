@@ -19,7 +19,7 @@ struct Layer {
     /// a raster, read by `expr` ...
     #[serde(default)]
     raster: String,
-    /// a band name, or "ndvi" (nir, red), "luma" (red, green, blue), "exg" (2g - r - b)
+    /// a band name, or "ndvi" (nir, red), "ndwi" (green, nir), "luma" (red, green, blue), "exg" (2g - r - b)
     #[serde(default)]
     expr: String,
     /// ... or mapped areas of this kind: 1 inside one, 0 elsewhere
@@ -69,6 +69,10 @@ fn read(r: &Raster, expr: &str, p: P) -> Option<f64> {
         "ndvi" => {
             let (n, red) = (b("nir")?, b("red")?);
             (n + red > 0.0).then(|| (n - red) / (n + red))
+        }
+        "ndwi" => {
+            let (g, n) = (b("green")?, b("nir")?);
+            (g + n > 0.0).then(|| (g - n) / (g + n))
         }
         "luma" => Some((b("red")? + b("green")? + b("blue")?) / 3.0),
         "exg" => {
