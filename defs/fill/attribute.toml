@@ -1,0 +1,165 @@
+# Attributes nothing observed (crates/fill/src/attribute.rs). Each row fills one field of one
+# layer from the place's own observed values: the nearest observed neighbour's first when `near`
+# is set, else drawn in the observed proportions under the finest `keys` with `min_samples`, else a
+# cited default whose source covers the place, else left unknown (a ledger gap).
+#
+# min_samples: 10, the min_samples of the measured modes in defs/concepts (building, roof, barrier).
+
+# Construction periods: the decade bins of the US Census ACS table B25034 "year structure built"
+# (1939 or earlier, 1940-49, ..., 2010-19, 2020 or later); INSEE and Zensus 2022 publish periods
+# that nest in decades the same way.
+[key.era]
+field = "year"
+edges = [1940, 1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020]
+
+# Year built: the nearest neighbour's stated year (buildings built together, a terrace, a block),
+# within the place's median distance between neighbouring buildings; else left unknown.
+[[attr]]
+layer = "buildings"
+field = "year"
+keys = [["class"], []]
+near = "@neighbour"
+near_only = true
+min_samples = 10
+why = "VIS-019 BLD58"
+
+# Year built elsewhere: drawn from the place's stated years for the class.
+[[attr]]
+layer = "buildings"
+field = "year"
+keys = [["class"]]
+min_samples = 10
+why = "BLD58"
+
+# Wall material: first the nearest neighbour's stated material, within the place's median distance
+# between neighbouring buildings (a block or terrace is built of one material), same class first.
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+when = { class = ["!outbuilding"] }
+keys = [["class"], []]
+near = "@neighbour"
+near_only = true
+min_samples = 10
+why = "BLD55 VIS-007"
+
+# Wall material: the place's stated materials for the class and era, then the class, then (for
+# all but outbuildings, whose sheds and garages are built otherwise) the place's whole mix.
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+keys = [["class", "era"], ["class"]]
+min_samples = 10
+why = "BLD55 VIS-007 BLD90"
+
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+when = { class = ["!outbuilding"] }
+keys = [[]]
+min_samples = 10
+why = "BLD55 VIS-007 BLD90"
+
+# Wall colour: the stated colours of walls of the same material.
+[[attr]]
+layer = "buildings"
+field = "wall_colour"
+missing = [[]]
+keys = [["wall_material"]]
+min_samples = 10
+why = "VIS-016"
+
+# Roof material: the place's stated or measured materials for the class and roof form, then the
+# roof form alone.
+[[attr]]
+layer = "buildings"
+field = "roof_material"
+missing = ["unknown", ""]
+keys = [["class", "roof"], ["class"], ["roof"]]
+min_samples = 10
+why = "BLD120"
+
+# Use: the stated uses of buildings of the class with or without a shop.
+[[attr]]
+layer = "buildings"
+field = "use"
+missing = [""]
+keys = [["class", "shop"], ["class"]]
+min_samples = 10
+why = "BLD69"
+
+# Dwellings in an apartment block: its floor area over the place's median floor area per dwelling
+# of the blocks that state their count.
+[[attr]]
+layer = "buildings"
+field = "units"
+when = { class = ["apartments"] }
+how = "per"
+measure = "@floor_area"
+keys = [["class"]]
+min_samples = 10
+why = "BLD57"
+
+# Storeys below ground (a basement when above zero): the stated mix for the class and era.
+[[attr]]
+layer = "buildings"
+field = "levels_underground"
+keys = [["class", "era"], ["class"]]
+min_samples = 10
+why = "GAM3"
+
+# Bedrooms: the mix stated (assessor records) for buildings of the class.
+[[attr]]
+layer = "buildings"
+field = "attrs.bedrooms"
+keys = [["class"]]
+min_samples = 10
+why = "GAM17"
+
+# Interior style: the mix stated for buildings of the class and era (no source states one yet).
+[[attr]]
+layer = "buildings"
+field = "attrs.interior_style"
+keys = [["class", "era"], ["class"]]
+min_samples = 10
+why = "GAM64"
+
+# Floor finish of a room: the mix stated for rooms of the kind.
+[[attr]]
+layer = "interiors.levels.rooms"
+field = "floor"
+missing = [""]
+keys = [["kind"]]
+min_samples = 10
+why = "GAM66"
+
+# Carriageway crossfall (m/m): measured where a source gives it, else the design value.
+[[attr]]
+layer = "streets"
+field = "attrs.crossfall"
+keys = [["class"]]
+min_samples = 10
+default = [
+  { value = "0.02", source = "AASHTO Green Book (2018) 4.2.2: 1.5-2 % cross slope on high-type pavements", coverage = ["USA"] },
+  { value = "0.025", source = "SETRA ARP (1994): 2.5 % crossfall of carriageways in straight alignment", coverage = ["FRA"] },
+]
+why = "STR071"
+
+# Surface smoothness (road wear): the stated smoothness of streets of the class and surface.
+[[attr]]
+layer = "streets"
+field = "attrs.smoothness"
+keys = [["class", "surface"], ["class"]]
+min_samples = 10
+why = "STR098"
+
+# Lawn height on a lot: measured low-vegetation heights of lots of the same use.
+[[attr]]
+layer = "lots"
+field = "attrs.lawn_height"
+keys = [["use"], []]
+min_samples = 10
+why = "VEG82"

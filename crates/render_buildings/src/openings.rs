@@ -1,0 +1,224 @@
+//! The map's openings as built: each set back in its reveal; a window or shop front a frame round
+//! glass divided by bars into the panes it states, with the sill, head and casing it states; a door
+//! a leaf (panelled, glazed, planked or sectional, as it states) in its colour
+//! (defs/render/openings.toml).
+
+use crate::Defs;
+use map::layers::Opening;
+use render_kit::{scale, Builder, Paint, Pt, Rgb};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Frame {
+    pub width: f64,
+    pub depth: f64,
+    pub bar: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sill {
+    pub height: f64,
+    pub out: f64,
+    pub past: f64,
+    pub colour: Rgb,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Head {
+    pub height: f64,
+    pub past: f64,
+    pub lintel: Rgb,
+    pub soldier_height: f64,
+    pub soldier_shade: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Casing {
+    pub width: f64,
+    pub depth: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Door {
+    pub depth: f64,
+    pub stile: f64,
+    pub panel: f64,
+    pub shade: f64,
+    pub plank: f64,
+    pub groove: f64,
+    pub groove_shade: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Def {
+    pub glass: Rgb,
+    pub frame: Frame,
+    pub sill: Sill,
+    pub head: Head,
+    pub casing: Casing,
+    pub door: Door,
+}
+
+/// where an opening stands: the edge's start, its direction, out of the wall, and the wall's colour
+pub struct Place {
+    pub a: Pt,
+    pub ax: Pt,
+    pub out: Pt,
+    /// the base its sill is measured from
+    pub base: f64,
+    pub wall: Rgb,
+}
+
+/// "AxB" as two counts (one each where unreadable)
+fn grid(s: Option<&String>) -> [u32; 2] {
+    let v: Vec<u32> = s.map(|s| s.split('x').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
+    match v[..] {
+        [a, b] if a > 0 && b > 0 => [a, b],
+        _ => [1, 1],
+    }
+}
+
+fn colour(s: Option<&String>) -> Option<Rgb> {
+    s.and_then(|s| map::colour::parse(s))
+}
+
+struct At<'a> {
+    b: &'a mut Builder,
+    p: &'a Place,
+    /// the opening's centre along the edge
+    u: f64,
+}
+
+impl At<'_> {
+    /// a box from u0 to u1 across the opening's middle, d0 to d1 out of the wall face (negative in),
+    /// z0 to z1 over the base
+    #[allow(clippy::too_many_arguments)]
+    fn block(&mut self, u0: f64, u1: f64, d0: f64, d1: f64, z0: f64, z1: f64, paint: &Paint) {
+        if u1 <= u0 || d1 <= d0 || z1 <= z0 {
+            return;
+        }
+        let (u, d) = (self.u + (u0 + u1) / 2.0, (d0 + d1) / 2.0);
+        let c = [self.p.a[0] + self.p.ax[0] * u + self.p.out[0] * d, self.p.a[1] + self.p.ax[1] * u + self.p.out[1] * d];
+        self.b.boxy(c, self.p.ax, u1 - u0, d1 - d0, self.p.base + z0, self.p.base + z1, paint);
+    }
+
+    /// a frame round glass divided into panes, its face at depth d (negative: in the wall)
+    #[allow(clippy::too_many_arguments)]
+    fn glazed(&mut self, f: &Frame, glass: &Paint, frame: &Paint, w: f64, z0: f64, z1: f64, d: f64, panes: [u32; 2]) {
+        let (fw, fd) = (f.width, f.depth);
+        let (x0, x1) = (-w / 2.0, w / 2.0);
+        self.block(x0, x0 + fw, d - fd, d, z0, z1, frame);
+        self.block(x1 - fw, x1, d - fd, d, z0, z1, frame);
+        self.block(x0 + fw, x1 - fw, d - fd, d, z0, z0 + fw, frame);
+        self.block(x0 + fw, x1 - fw, d - fd, d, z1 - fw, z1, frame);
+        // the glass in the frame's middle, the bars on it
+        let mid = d - fd / 2.0;
+        self.block(x0 + fw, x1 - fw, mid - f.bar / 2.0, mid, z0 + fw, z1 - fw, glass);
+        let (iw, ih) = (w - 2.0 * fw, z1 - z0 - 2.0 * fw);
+        for k in 1..panes[0] {
+            let u = x0 + fw + iw * k as f64 / panes[0] as f64;
+            self.block(u - f.bar / 2.0, u + f.bar / 2.0, mid - f.bar / 2.0, mid + f.bar / 2.0, z0 + fw, z1 - fw, frame);
+        }
+        for k in 1..panes[1] {
+            let z = z0 + fw + ih * k as f64 / panes[1] as f64;
+            self.block(x0 + fw, x1 - fw, mid - f.bar / 2.0, mid + f.bar / 2.0, z - f.bar / 2.0, z + f.bar / 2.0, frame);
+        }
+    }
+}
+
+pub fn draw(b: &mut Builder, o: &Opening, p: &Place, d: &Defs) {
+    let def = &d.openings;
+    let (w, z0, z1, r) = (o.width, o.sill, o.sill + o.height, o.reveal);
+    let mut at = At { b, p, u: o.along };
+    let glass = Paint::new("glass", def.glass);
+    match o.kind.as_str() {
+        "door" | "garage_door" => door(&mut at, o, def, w, z0, z1, r),
+        _ => {
+            if let Some(c) = colour(o.attrs.get("frame_colour")) {
+                at.glazed(&def.frame, &glass, &Paint::new("frame", c), w, z0, z1, -r, grid(o.attrs.get("panes")));
+            } else {
+                at.block(-w / 2.0, w / 2.0, -r - def.frame.bar, -r, z0, z1, &glass);
+            }
+        }
+    }
+    // what the map says frames the opening on the wall: a sill, a head, casing boards
+    if o.attrs.get("sill").is_some_and(|s| s == "ledge") {
+        let s = &def.sill;
+        at.block(-w / 2.0 - s.past, w / 2.0 + s.past, -r, s.out, z0 - s.height, z0, &Paint::new("trim", s.colour));
+    }
+    let h = &def.head;
+    match o.attrs.get("head").map(String::as_str) {
+        Some("lintel") => at.block(-w / 2.0 - h.past, w / 2.0 + h.past, -r, def.casing.depth, z1, z1 + h.height, &Paint::new("trim", h.lintel)),
+        Some("soldier") => at.block(-w / 2.0 - h.past, w / 2.0 + h.past, -r, def.casing.depth, z1, z1 + h.soldier_height, &Paint::new("trim", scale(p.wall, h.soldier_shade))),
+        _ => {}
+    }
+    if o.attrs.get("trim").is_some_and(|t| t == "casing") {
+        let c = &def.casing;
+        let paint = Paint::new("trim", colour(o.attrs.get("frame_colour")).or(colour(o.attrs.get("colour"))).unwrap_or(p.wall));
+        at.block(-w / 2.0 - c.width, -w / 2.0, -r, c.depth, z0 - c.width, z1 + c.width, &paint);
+        at.block(w / 2.0, w / 2.0 + c.width, -r, c.depth, z0 - c.width, z1 + c.width, &paint);
+        at.block(-w / 2.0, w / 2.0, -r, c.depth, z1, z1 + c.width, &paint);
+        if o.kind == "window" {
+            at.block(-w / 2.0, w / 2.0, -r, c.depth, z0 - c.width, z0, &paint);
+        }
+    }
+    if o.attrs.get("shutters").is_some_and(|s| s == "yes") {
+        if let Some(c) = colour(o.attrs.get("frame_colour")) {
+            let paint = Paint::new("frame", c);
+            at.block(-w, -w / 2.0, 0.0, def.door.depth, z0, z1, &paint);
+            at.block(w / 2.0, w, 0.0, def.door.depth, z0, z1, &paint);
+        }
+    }
+}
+
+/// a door's leaf in its reveal: panelled, glazed, planked or sectional
+fn door(at: &mut At, o: &Opening, def: &Def, w: f64, z0: f64, z1: f64, r: f64) {
+    let dd = &def.door;
+    let c = colour(o.attrs.get("colour")).unwrap_or(def.glass);
+    let (leaf, panels) = (o.attrs.get("leaf").map(String::as_str).unwrap_or(""), grid(o.attrs.get("panels")));
+    let paint = Paint::new("door", c);
+    let back = -r - dd.depth;
+    match leaf {
+        "glazed" => {
+            at.glazed(&def.frame, &Paint::new("glass", def.glass), &paint, w, z0, z1, -r, panels);
+            return;
+        }
+        _ => at.block(-w / 2.0, w / 2.0, back, -r, z0, z1, &paint),
+    }
+    let (h, st) = (z1 - z0, dd.stile);
+    let groove = Paint::new("door", scale(c, dd.groove_shade));
+    match leaf {
+        "panelled" => {
+            let pw = (w - (panels[0] + 1) as f64 * st) / panels[0] as f64;
+            let ph = (h - (panels[1] + 1) as f64 * st) / panels[1] as f64;
+            let raised = Paint::new("door", scale(c, dd.shade));
+            for i in 0..panels[0] {
+                for j in 0..panels[1] {
+                    let u = -w / 2.0 + st + i as f64 * (pw + st);
+                    let z = z0 + st + j as f64 * (ph + st);
+                    at.block(u, u + pw, -r, -r + dd.panel, z, z + ph, &raised);
+                }
+            }
+        }
+        "sectional" => {
+            for j in 1..panels[1] {
+                let z = z0 + h * j as f64 / panels[1] as f64;
+                at.block(-w / 2.0, w / 2.0, -r, -r + dd.groove, z - dd.groove / 2.0, z + dd.groove / 2.0, &groove);
+            }
+        }
+        "plank" => {
+            let n = (w / dd.plank).floor() as u32;
+            for k in 1..n {
+                let u = -w / 2.0 + w * k as f64 / n as f64;
+                at.block(u - dd.groove / 2.0, u + dd.groove / 2.0, -r, -r + dd.groove, z0, z1, &groove);
+            }
+        }
+        _ => {}
+    }
+}

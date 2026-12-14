@@ -1,0 +1,51 @@
+# Openings (crates/render_buildings/src/openings.rs): how the map's windows, shop fronts and doors
+# are built. Where they are, how big, how deep in the wall, their panes, frame colour, sill, head,
+# casing and door leaf are the map's (fill/facade where nothing observes them); these are the sizes
+# of the members they are built of.
+# glass seen from outside by day: dark, a little blue (the room behind is darker than the street)
+glass = [46, 56, 68]
+
+# a window frame's outer members (m): timber casement and sash frames are 45-70 mm wide and about
+# 70 mm deep (BS 644:2012 frame sections); glazing bars and mullions 25-35 mm (Historic England,
+# Traditional Windows, 2017: sash bars)
+[frame]
+width = 0.06
+depth = 0.07
+bar = 0.03
+
+# a projecting sill: about 60 mm thick, throwing water 40-50 mm clear of the wall face, its ends
+# 50 mm past the opening (BS 5642-1:1978 sills; the stooled ends of a stone sill)
+[sill]
+height = 0.06
+out = 0.045
+past = 0.05
+colour = [205, 200, 188]
+
+# a lintel showing over the opening: 150 mm deep (BS EN 845-2 standard lintel heights), bearing at
+# least 100 mm each side (BS 5977-1); a soldier course a brick's length high (215 mm, BS EN 771-1)
+# in the wall's brick, drawn a shade darker (the bricks stand on end: their headers' darker faces)
+[head]
+height = 0.15
+past = 0.1
+lintel = [205, 200, 188]
+soldier_height = 0.215
+soldier_shade = 0.85
+
+# casing boards round an opening in a clad wall: 3.5 in wide, 3/4 in proud (common US door and
+# window casing)
+[casing]
+width = 0.09
+depth = 0.02
+
+# door leaves: 44 mm thick (1 3/4 in exterior doors, ANSI/SDI A250.8 and BS EN 14351-1 leaves);
+# stiles and rails of a panelled leaf about 110 mm (BS 4787-1); raised panels 12 mm proud, drawn a
+# shade darker (a drawing value: the shadow line round a fielded panel); a planked leaf of 120 mm
+# boards; grooves 10 mm, drawn darker still (a drawing value)
+[door]
+depth = 0.045
+stile = 0.11
+panel = 0.012
+shade = 0.85
+plank = 0.12
+groove = 0.01
+groove_shade = 0.6
