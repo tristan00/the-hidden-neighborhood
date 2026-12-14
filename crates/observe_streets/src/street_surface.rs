@@ -589,38 +589,52 @@ pub fn run(w: &mut World) -> Result<()> {
     // each edge side's sidewalk: its stated surface, else what the imagery shows, else the usual
     let usual_walk = kind_of(&d.tone.usual_sidewalk).unwrap_or_else(|| d.sidewalk.clone());
     let mut walk_by: std::collections::BTreeMap<(String, bool), Vec<MultiPolygon>> = Default::default();
-    let mut walk_left = walk.clone();
     let (mut w_stated, mut w_seen, mut w_usual) = (0, 0, 0);
-    for e in &w.net.edges {
-        for s in 0..2 {
-            if e.walk[s] <= 0.0 {
-                continue;
+    // each side takes the walk inside its band that no earlier side took: its band's walk (cut side
+    // by side at once) less the earlier pieces near it (an earlier piece lies in its own band, so
+    // only pieces whose boxes meet this band's can overlap it)
+    let sides: Vec<(usize, usize)> = w.net.edges.iter().enumerate().flat_map(|(ei, e)| (0..2).filter(move |&s| e.walk[s] > 0.0).map(move |s| (ei, s))).collect();
+    let cut: Vec<MultiPolygon> = {
+        use rayon::prelude::*;
+        let edges = &w.net.edges;
+        sides.par_iter().map(|&(ei, s)| {
+            let e = &edges[ei];
+            gx::inter(&band(&e.pts, s, e.hw[s] + e.verge[s], e.outer(s)), &walk)
+        }).collect()
+    };
+    let meets = |a: &geo::Rect, b: &geo::Rect| a.min().x <= b.max().x && b.min().x <= a.max().x && a.min().y <= b.max().y && b.min().y <= a.max().y;
+    let mut taken: Vec<(geo::Rect, MultiPolygon)> = vec![];
+    for (&(ei, _), raw) in sides.iter().zip(cut) {
+        let Some(bb) = geo::BoundingRect::bounding_rect(&raw) else { continue };
+        let near: Vec<MultiPolygon> = taken.iter().filter(|(r, _)| meets(r, &bb)).map(|(_, m)| m.clone()).collect();
+        let piece = if near.is_empty() { raw } else { gx::minus(&raw, &gx::union_all(&near)) };
+        if piece.0.is_empty() {
+            continue;
+        }
+        if let Some(r) = geo::BoundingRect::bounding_rect(&piece) {
+            taken.push((r, piece.clone()));
+        }
+        let e = &w.net.edges[ei];
+        let stated = w.map.streets[e.street].attrs.get("sidewalk_surface").and_then(|v| kind_of(v));
+        let key = match stated {
+            Some(k) => {
+                w_stated += 1;
+                (k, false)
             }
-            let piece = gx::inter(&band(&e.pts, s, e.hw[s] + e.verge[s], e.outer(s)), &walk_left);
-            if piece.0.is_empty() {
-                continue;
-            }
-            walk_left = gx::minus(&walk_left, &piece);
-            let stated = w.map.streets[e.street].attrs.get("sidewalk_surface").and_then(|v| kind_of(v));
-            let key = match stated {
+            None => match crate::street_tone::seen_material(w, &d.tone, &piece).and_then(|m| kind_of(&m)) {
                 Some(k) => {
-                    w_stated += 1;
+                    w_seen += 1;
                     (k, false)
                 }
-                None => match crate::street_tone::seen_material(w, &d.tone, &piece).and_then(|m| kind_of(&m)) {
-                    Some(k) => {
-                        w_seen += 1;
-                        (k, false)
-                    }
-                    None => {
-                        w_usual += 1;
-                        (usual_walk.clone(), true)
-                    }
-                },
-            };
-            walk_by.entry(key).or_default().push(piece);
-        }
+                None => {
+                    w_usual += 1;
+                    (usual_walk.clone(), true)
+                }
+            },
+        };
+        walk_by.entry(key).or_default().push(piece);
     }
+    let walk_left = gx::minus(&walk, &gx::union_all(&taken.into_iter().map(|(_, m)| m).collect::<Vec<_>>()));
     walk_by.entry((usual_walk.clone(), true)).or_default().push(walk_left);
     w.ledger.observe("sidewalk sides drawn in their stated surface", w_stated);
     w.ledger.observe("sidewalk sides drawn in the surface the imagery shows", w_seen);
