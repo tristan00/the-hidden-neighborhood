@@ -56,6 +56,15 @@ pub struct TrafficDef {
     pub van_active: [f64; 2],
     pub bike_stands: Vec<String>,
     pub bike_share: f64,
+    /// timetable modes that run as buses on the streets
+    pub bus_modes: Vec<String>,
+    /// the prop kind of cars the imagery saw parked (defs/concepts/detected.toml)
+    pub observed_car: String,
+    /// a kerb car joins its lane this far ahead (m) at this speed (m/s); off-street cars drive out at
+    /// drive_out_speed
+    pub pull_out: f64,
+    pub pull_out_speed: f64,
+    pub drive_out_speed: f64,
 }
 
 pub fn td() -> Result<TrafficDef> {
@@ -160,12 +169,27 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         let h = &c.layer.homes[hi];
         let mut left = h.cars as usize;
         let put = |q: Pt, dir: Pt, spot: &str, cars: &mut Vec<Car>| {
-            cars.push(Car { home: Some(hi), p: gx::round_pt(p(q)), dir, spot: spot.into(), length: t.car[0], width: t.car[1], leave: vec![], out: vec![] });
+            cars.push(Car { home: Some(hi), p: gx::round_pt(p(q)), dir, spot: spot.into(), length: t.car[0], width: t.car[1], leave: vec![], out: vec![], out_speed: 0.0 });
         };
         if left > 0 {
             if let Some(g) = h.garage {
                 let dir = gx::norm(gx::sub(p(h.kerb), p(g)));
                 put(g, [dir.x, dir.y], "garage", &mut cars);
+                left -= 1;
+            }
+        }
+        // cars the imagery saw standing on the home's share (map props of the observed car kind,
+        // transient: they seed the game's parking, GAM213), each turned along its own long axis
+        // toward the kerb, taken in turn
+        for o in map.props.iter().filter(|o| o.kind == t.observed_car) {
+            if left == 0 {
+                break;
+            }
+            if !h.share.is_empty() && crate::route::inside(o.p, &h.share) && !cars.iter().any(|c: &Car| gx::dist(p(c.p), p(o.p)) < t.car[1]) {
+                let along = gx::norm(gx::sub(p(h.kerb), p(o.p)));
+                let yaw = P { x: o.yaw.sin(), y: o.yaw.cos() };
+                let dir = if gx::dot(yaw, along) >= 0.0 { yaw } else { gx::mul(yaw, -1.0) };
+                put(o.p, [dir.x, dir.y], "seen", &mut cars);
                 left -= 1;
             }
         }
@@ -210,6 +234,23 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     if stuck > 0 {
         c.ledger.param("game.traffic.cars_without_drive_out", serde_json::json!(stuck), true, stuck);
     }
+    // a kerb car pulls out into the nearest lane, joining it `pull_out` m ahead (GAM214); off-street
+    // cars leave at the drive's speed, kerb cars at the pull-out speed
+    for car in cars.iter_mut().filter(|x| x.home.is_some()) {
+        if car.spot != "kerb" {
+            car.out_speed = t.drive_out_speed;
+            continue;
+        }
+        let q = p(car.p);
+        let lanes = c.layer.roads.edges.iter().filter(|e| !e.inferred && !e.blocked).flat_map(|e| e.lanes.iter());
+        let best = lanes.map(|l| l.iter().map(|x| p(*x)).collect::<Vec<_>>()).filter(|l| l.len() >= 2).map(|l| (gx::line_dist(q, &l), l)).min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((_, l)) = best else { continue };
+        let (_, at, k) = gx::line_closest(q, &l);
+        let ahead = if gx::dot(gx::sub(l[k + 1], l[k]), p(car.dir)) >= 0.0 { at + t.pull_out } else { at - t.pull_out };
+        let to = gx::along(&l, ahead.clamp(0.0, gx::length(&l))).0;
+        car.out = vec![car.p, gx::round_pt(to)];
+        car.out_speed = t.pull_out_speed;
+    }
     // household cars know their way out: from the nearest road node to the nearest exit far enough
     let exit_min = def::<crate::roads::RoadsDef>("roads")?.exit_min;
     let roads = &c.layer.roads;
@@ -223,7 +264,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     }
     for s in map.props.iter().filter(|s| t.bike_stands.contains(&s.kind)) {
         if rng.chance(t.bike_share) {
-            cars.push(Car { home: None, p: s.p, dir: [s.yaw.cos(), s.yaw.sin()], spot: "stand".into(), length: t.bicycle[0], width: t.bicycle[1], leave: vec![], out: vec![] });
+            cars.push(Car { home: None, p: s.p, dir: [s.yaw.cos(), s.yaw.sin()], spot: "stand".into(), length: t.bicycle[0], width: t.bicycle[1], leave: vec![], out: vec![], out_speed: 0.0 });
         }
     }
     // passing traffic
@@ -262,7 +303,25 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             }
         }
     }
-    c.note("traffic", "buses", "the map holds no bus routes and no timetable source is read: no buses run");
+    // buses: each timetabled bus stop's street edge runs a bus flow per period at the stop's
+    // headway (the busiest stop on an edge sets it), along the edge's first lane (STR117)
+    let mut bus: BTreeMap<(usize, u64, u64), f64> = BTreeMap::new();
+    for st in map.transit.iter().filter(|s| t.bus_modes.contains(&s.mode)) {
+        let q = p(st.p);
+        let best = c.layer.roads.edges.iter().enumerate().filter(|(_, e)| !e.inferred && !e.blocked).map(|(i, e)| (gx::line_dist(q, &e.line.iter().map(|x| p(*x)).collect::<Vec<_>>()), i)).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let Some((_, i)) = best else { continue };
+        for [h0, h1, hw] in &st.headways {
+            let e = bus.entry((i, h0.to_bits(), h1.to_bits())).or_insert(*hw);
+            *e = e.min(*hw);
+        }
+    }
+    if bus.is_empty() {
+        c.note("traffic", "buses", "no timetable source states a bus stop here: no buses run");
+    }
+    for ((i, h0, h1), hw) in bus {
+        let e = &c.layer.roads.edges[i];
+        flows.push(Flow { kind: "bus".into(), path: e.lanes.first().cloned().unwrap_or_else(|| e.line.clone()), headway: hw, active: [f64::from_bits(h0), f64::from_bits(h1)], length: t.bus[0], width: t.bus[1], from: "timetable".into() });
+    }
     c.note("traffic", "traffic counts", "the map holds no traffic counts: every car flow's headway is its street class's default (defs/game/traffic.toml)");
     c.layer.cars = cars;
     c.layer.flows = flows;

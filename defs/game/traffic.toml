@@ -61,6 +61,18 @@ bike_share = 0.5
 # notes it). USA: Uniform Vehicle Code 11-1003 (20 ft of a crosswalk at an intersection, 15 ft of a
 # hydrant); FRA: Code de la route R417-11 (5 m before a pedestrian crossing, loi LOM 2019 art. 52)
 # and R417-10 (in front of hydrant access, taken as the hydrant's own clear width, 1 m)
+# timetable modes (sources/transit_mobilitydatabase.json route_type codes) that run on the streets
+# as buses (STR117)
+bus_modes = ["bus", "trolleybus", "coach"]
+# cars the imagery saw parked on a home's share seed its parking (GAM213; detected.toml car)
+observed_car = "car"
+# leaving: a kerb car joins its lane 6 m ahead at 2.2 m/s (8 km/h, a parking manoeuvre's speed);
+# a car leaves a garage or drive at 1.2 m/s (4.3 km/h, reversing at walking pace) (the remote's
+# drive routes; GAM214)
+pull_out = 6.0
+pull_out_speed = 2.2
+drive_out_speed = 1.2
+
 [no_parking.USA]
 junction = 6.1
 crossing = 6.1

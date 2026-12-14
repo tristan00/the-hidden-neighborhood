@@ -81,6 +81,7 @@ pub fn assemble_until(place: Place, fetched: sources::Fetched, mut ledger: Ledge
     w.ledger.stage("registration", t);
     w.map.meta.attribution = fetched.attribution;
     w.map.meta.known = fetched.complete;
+    transit(&mut w)?;
     // a trained model's rates for the whole place (sources::trained site_rate claims)
     for c in w.facts.get("site_rate") {
         for (k, v) in c.attrs.iter().filter(|(k, _)| !k.ends_with(":inferred")) {
@@ -146,3 +147,34 @@ fn finish(w: &mut World) {
     m.label = w.place.label.clone();
     m.generated_by = format!("mapmaker {}", env!("CARGO_PKG_VERSION"));
 }
+
+#[derive(serde::Deserialize)]
+struct Periods {
+    period: Vec<Period>,
+}
+
+#[derive(serde::Deserialize)]
+struct Period {
+    name: String,
+    from_h: f64,
+    to_h: f64,
+}
+
+/// the timetable sources' stops on the map, with their headways per period (defs/transit.toml)
+fn transit(w: &mut World) -> anyhow::Result<()> {
+    let d: Periods = map::defs::load("transit")?;
+    let mut out = vec![];
+    for c in w.facts.get("transit_stop") {
+        let Some(p) = c.point() else { continue };
+        if !w.in_bounds(p) {
+            continue;
+        }
+        let hw = c.attrs.get("headway_s").and_then(|v| v.as_object());
+        let headways = d.period.iter().filter_map(|q| hw.and_then(|h| h.get(&q.name)).and_then(|v| v.as_f64()).map(|s| [q.from_h, q.to_h, s])).collect();
+        out.push(map::schema::TransitStop { p: [p.x, p.y], name: c.s("name").unwrap_or("").into(), mode: c.s("mode").unwrap_or("").into(), routes: c.s("routes").unwrap_or("").into(), headways, source: c.source.clone() });
+    }
+    w.ledger.observe("transit stops with a timetable", out.len());
+    w.map.transit = out;
+    Ok(())
+}
+

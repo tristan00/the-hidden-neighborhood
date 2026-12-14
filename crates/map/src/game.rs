@@ -309,6 +309,9 @@ pub struct Car {
     /// the drive from an off-street spot (garage, drive, bay) to the carriageway, pulled straight
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub out: Vec<Pt>,
+    /// the speed (m/s) it drives `out` at
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub out_speed: f64,
 }
 
 /// vehicles passing along a road path at a headway

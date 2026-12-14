@@ -416,6 +416,18 @@ pub struct Tree {
     pub filled_by: String,
 }
 
+/// a stop of a timetable source: its mode (bus, tram, rail, ...), routes, and per period of the
+/// measured service day the seconds between departures ([from hour, to hour, headway s])
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct TransitStop {
+    pub p: Pt,
+    pub name: String,
+    pub mode: String,
+    pub routes: String,
+    pub headways: Vec<[f64; 3]>,
+    pub source: String,
+}
+
 /// a yard object (pool, hot tub, deck, raised bed, trampoline, play set, shed, ...): its outline,
 /// height (the detector's drawing value where none is measured, defs/concepts/detected.toml),
 /// colour and stated surface, lot, source and mark
@@ -595,6 +607,9 @@ pub struct Map {
     /// layer its emit names (props, surfaces, buildings)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub yard_objects: Vec<YardObject>,
+    /// public transport stops a timetable source states, with their service (STR117)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transit: Vec<TransitStop>,
     /// the ground's elevation; absent where no source measures it (the map is then flat)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terrain: Option<Terrain>,
