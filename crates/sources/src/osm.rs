@@ -73,29 +73,53 @@ fn selector_holds(sel: &str, tags: &serde_json::Map<String, Value>) -> Result<bo
     Ok(true)
 }
 
+/// The OSM API is asked by tiles of this zoom whatever the manifest's tile zoom, and its answers
+/// are kept in one cache shared by every OSM manifest: the map and its evidence queries read the
+/// same answers instead of each asking the API (one request at a time) for the same ground.
+const API_ZOOM: u32 = 14;
+
+/// the OSM API's elements over tile (x, y) at zoom z, from the shared answer of the API_ZOOM tile
+/// holding it; with selectors only the elements one of them holds for are kept
+fn api_tile(p: &Params, z: u32, x: u32, y: u32) -> Result<Vec<Value>> {
+    let pz = z.min(API_ZOOM);
+    let (px, py) = (x >> (z - pz), y >> (z - pz));
+    let path = net::cache_root().join("osm_api").join(format!("{pz}_{px}_{py}.json"));
+    // one request per shared tile even when two manifests want it at once
+    static LOCKS: std::sync::OnceLock<std::sync::Mutex<BTreeMap<std::path::PathBuf, std::sync::Arc<std::sync::Mutex<()>>>>> = std::sync::OnceLock::new();
+    let lock = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).entry(path.clone()).or_default().clone();
+    let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let (bytes, _) = net::cached_bytes(&path, || Ok(serde_json::to_vec(&api_box(p, tile_bbox(px, py, pz), 0)?)?))?;
+    let all: Vec<Value> = serde_json::from_slice(&bytes)?;
+    let b = tile_bbox(x, y, z);
+    let inside = |q: &Value| q["lat"].as_f64().zip(q["lon"].as_f64()).is_some_and(|(la, lo)| b.0 <= la && la <= b.2 && b.1 <= lo && lo <= b.3);
+    let mut out = vec![];
+    for e in all {
+        let here = pz == z
+            || inside(&e)
+            || e["geometry"].as_array().is_some_and(|g| g.iter().any(inside))
+            || e["members"].as_array().is_some_and(|ms| ms.iter().any(|m| m["geometry"].as_array().is_some_and(|g| g.iter().any(inside))));
+        let keep = here
+            && (p.selectors.is_empty() || {
+                let tags = e["tags"].as_object().cloned().unwrap_or_default();
+                let mut any = false;
+                for s in &p.selectors {
+                    any |= selector_holds(s, &tags)?;
+                }
+                any
+            });
+        if keep {
+            out.push(e);
+        }
+    }
+    Ok(out)
+}
+
 /// the OSM API's elements in a box (south, west, north, east), split in four where it refuses
-/// the box as too large; with selectors only the elements one of them holds for are kept
+/// the box as too large
 fn api_box(p: &Params, b: (f64, f64, f64, f64), depth: u32) -> Result<Vec<Value>> {
     let url = format!("{}?bbox={},{},{},{}", p.api, b.1, b.0, b.3, b.2);
     match net::get_json(&url) {
-        Ok(raw) => {
-            let v = api_to_geom(&raw)?;
-            let mut out = vec![];
-            for e in v["elements"].as_array().cloned().unwrap_or_default() {
-                let keep = p.selectors.is_empty() || {
-                    let tags = e["tags"].as_object().cloned().unwrap_or_default();
-                    let mut any = false;
-                    for s in &p.selectors {
-                        any |= selector_holds(s, &tags)?;
-                    }
-                    any
-                };
-                if keep {
-                    out.push(e);
-                }
-            }
-            Ok(out)
-        }
+        Ok(raw) => Ok(api_to_geom(&raw)?["elements"].as_array().cloned().unwrap_or_default()),
         Err(e) if depth < p.api_split_depth && format!("{e:#}").contains("400") => {
             let (my, mx) = ((b.0 + b.2) / 2.0, (b.1 + b.3) / 2.0);
             let mut out = vec![];
@@ -230,7 +254,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                 match net::post_form(&p.overpass, k, &[("data", &q)], valid_overpass) {
                     Ok(b) => Ok(b),
                     Err(e) => {
-                        let els = api_box(&p, b, 0).with_context(|| format!("Overpass failed ({e:#}) and so did the OSM API"))?;
+                        let els = api_tile(&p, m.tile_zoom, x, y).with_context(|| format!("Overpass failed ({e:#}) and so did the OSM API"))?;
                         Ok(serde_json::to_vec(&serde_json::json!({ "elements": els }))?)
                     }
                 }

@@ -7,7 +7,8 @@
   "QLever first, then the Wikidata Query Service: the same query (prefixes declared) on both; QLever gives a client 600 s of query time an hour and answered 429 past it (2026-12-14), WDQS one query a minute (defs/net.toml)",
   "P571 inception -> start_date (its year), P186 made from material -> wall_material, P1101 floors above ground -> levels, P1139 floors below ground -> levels_underground; best-rank statements (wdt:); an item with several materials gives the first one answered",
   "material codes: the P186 values most used on buildings (query of 2026-12-13: instances of building (Q41176) by material, the 30 most frequent), each label turned into an OSM building:material value (https://wiki.openstreetmap.org/wiki/Key:building:material): brick Q40089; wood Q287, structural wood Q1370714, clapboard Q382362; stone Q22731, natural stone Q11990990, fieldstone Q1402843, bluestone Q325173, rubble Q1225329, dimension stone Q121649; sandstone Q13085; limestone Q23757; granite Q41177; marble Q40861; concrete Q22657, reinforced concrete Q184190; plaster Q274988; adobe Q183496; mud Q170449; glass Q11469; steel Q11427; metal Q11426, cast iron Q483269, iron Q677. Roofing and binding materials (tile, slate, mortar, cement) are not walls and stay unread, as does any other QID (wall_material_unread)",
-  "chunk 200: 200 QIDs keep the GET query near 3 kB, under the service's URL limit"
+  "chunk 200: 200 QIDs keep the GET query near 3 kB, under the service's URL limit",
+  "Read from the entity API (wbgetentities, 50 items a request): the SPARQL endpoints ration queries (WDQS one a minute here, QLever 600 s of query time an hour) and refused whole harvests; the facts are the items' statements either way."
  ],
  "role": "facts",
  "adapter": "wikidata",
@@ -22,12 +23,27 @@
   "osm"
  ],
  "params": {
-  "endpoints": [
-   "https://qlever.dev/api/wikidata",
-   "https://query.wikidata.org/sparql"
+  "api": "https://www.wikidata.org/w/api.php",
+  "props": [
+   {
+    "var": "year",
+    "prop": "P571",
+    "take": "year"
+   },
+   {
+    "var": "material",
+    "prop": "P186"
+   },
+   {
+    "var": "floors",
+    "prop": "P1101"
+   },
+   {
+    "var": "basement",
+    "prop": "P1139"
+   }
   ],
-  "query": "PREFIX wd: <http://www.wikidata.org/entity/> PREFIX wdt: <http://www.wikidata.org/prop/direct/> SELECT ?item (YEAR(?inc) AS ?year) ?material ?floors ?basement WHERE { VALUES ?item { {values} } OPTIONAL { ?item wdt:P571 ?inc } OPTIONAL { ?item wdt:P186 ?material } OPTIONAL { ?item wdt:P1101 ?floors } OPTIONAL { ?item wdt:P1139 ?basement } }",
-  "chunk": 200,
+  "chunk": 50,
   "key": "item",
   "qid_attr": "wikidata"
  },

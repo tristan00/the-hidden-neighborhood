@@ -145,6 +145,12 @@ pub fn slot(url: &str, limit: usize) -> Result<Slot> {
     let gap = Duration::from_secs_f64(own.map(|h| h.gap_s).unwrap_or(0.0));
     let (m, cv) = gates();
     let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
+    if !g.contains_key(&host) {
+        // another process (a parallel dump, an earlier build) may have found the host unreachable
+        if let Some((left, why)) = down_elsewhere(&host) {
+            g.entry(host.clone()).or_default().refused_until = Some((Instant::now() + left, why));
+        }
+    }
     loop {
         let st = g.entry(host.clone()).or_default();
         if let Some((until, why)) = &st.refused_until {
@@ -183,11 +189,29 @@ fn unreachable(e: &ureq::Error) -> bool {
     }
 }
 
-/// the host is left alone for `down_s` after a request's last try could not reach it
+/// the host is left alone for `down_s` after a request's last try could not reach it, by this
+/// process and (through a file in the cache) by the others started in that time
 fn mark_down(url: &str, e: &ureq::Error) {
     if unreachable(e) {
-        refuse_host(url, Duration::from_secs(def().down_s), format!("not reached: {e}"));
+        let why = format!("not reached: {e}");
+        refuse_host(url, Duration::from_secs(def().down_s), why.clone());
+        let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() + def().down_s;
+        let dir = crate::cache::cache_root().join(DOWN_DIR);
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join(host_of(url).replace(':', "_")), format!("{until} {why}"));
     }
+}
+
+/// the folder in the cache naming hosts found unreachable: one file per host, "<until unix s> <why>"
+const DOWN_DIR: &str = "_hosts_down";
+
+/// how much longer another process asked to leave the host alone, and why
+fn down_elsewhere(host: &str) -> Option<(Duration, String)> {
+    let s = std::fs::read_to_string(crate::cache::cache_root().join(DOWN_DIR).join(host.replace(':', "_"))).ok()?;
+    let (until, why) = s.split_once(' ')?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let left = until.parse::<u64>().ok()?.checked_sub(now).filter(|l| *l > 0)?;
+    Some((Duration::from_secs(left), format!("{why}, found by another run")))
 }
 
 fn refuse_host(url: &str, wait: Duration, why: String) {
