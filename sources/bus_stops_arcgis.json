@@ -1,0 +1,80 @@
+{
+ "id": "bus_stops_arcgis",
+ "name": "Bus stops (transit agency GIS)",
+ "license": "publisher's open data terms (found by catalogue search)",
+ "role": "facts",
+ "adapter": "arcgis_discover",
+ "priority": 60,
+ "coverage": "global",
+ "sample": [
+  47.61,
+  -122.33
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "kind": "furniture",
+  "geometry": "point",
+  "search": {
+   "url": "https://www.arcgis.com/sharing/rest/search",
+   "terms": [
+    "bus stops",
+    "transit stops"
+   ],
+   "types": [
+    "Feature Service",
+    "Map Service"
+   ],
+   "page": 100,
+   "pages": 1,
+   "box_deg": 0.05,
+   "max_extent_deg2": 30.0
+  },
+  "layer_words": [
+   "stop"
+  ],
+  "fields": {
+   "status": [
+    "STATUS",
+    "LIFECYCLE",
+    "ACTIVE"
+   ]
+  },
+  "field_share": 0.3,
+  "size": [
+   2.0,
+   150.0
+  ],
+  "min_features": 5,
+  "page_size": 1000,
+  "max_split_depth": 6,
+  "personal_words": [
+   "OWN",
+   "MAIL",
+   "NME",
+   "NAME",
+   "TAXPAYER",
+   "GRANT",
+   "PHONE",
+   "EMAIL",
+   "DEED",
+   "BOOK",
+   "PAGE"
+  ],
+  "attrs_from_others": false,
+  "exclude": {
+   "status": [
+    "REMOVED",
+    "ABANDONED",
+    "INACTIVE",
+    "RETIRED",
+    "PROPOSED"
+   ]
+  },
+  "set": {
+   "type": "bus_stop"
+  }
+ },
+ "notes": [
+  "Catalogue kind ported from the remote catalogue (crates/area_describer/src/catalogue.rs:110-153, assets.json): found by ArcGIS catalogue search near the place, layers named for the kind, removed or proposed assets excluded as for hydrants."
+ ]
+}

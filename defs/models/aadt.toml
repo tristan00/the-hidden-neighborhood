@@ -1,7 +1,7 @@
 # Traffic volume (SRC166, STR021): log AADT of a road from its class, lanes, speed, junctions and
 # buildings near, for game/traffic where no count exists (marked filled, never drawn as map fact).
-# Labels: traffic counts of any counts manifest (kind traffic_count, attribute aadt). No such
-# manifest exists yet (2026-12-13), so this model has no rows: setup.py reports it and skips it.
+# Labels: traffic counts of the counts manifests (kind traffic_count, attribute aadt): sources/
+# traffic_gb_dft.json, traffic_ch_are.json and the US state DOT layers (traffic_us_*.json).
 kind = "gbdt"
 sources = ["osm", "traffic", "buildings"]
 px = 1.0

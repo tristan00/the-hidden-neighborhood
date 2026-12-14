@@ -29,6 +29,8 @@
 #   ground  ground-class returns (what a barrier lets through to the ground beneath it)
 #   mid_veg share of the `mid` returns classified as vegetation (`vegetation` [classes]); NaN over the
 #           whole raster when no return is (a survey that does not classify vegetation)
+#   veg     share of the returns above `above` classified as vegetation (`vegetation` [classes]): the
+#           survey's own vegetation mask (canopy.toml [classes]); NaN when no return is classified so
 #   prof0.. returns between successive `profile` edges (metres over the ground): a barrier's vertical
 #           profile (a solid plinth under sparse railing bars, a wall's top, a fence's boards)
 # beside out (its name without .part, extension .json): what the cloud says about itself, for the
@@ -262,8 +264,11 @@ def rasterize(paths, out, p, points_out):
     if veg.any():
         with np.errstate(invalid="ignore", divide="ignore"):
             mid_veg = np.where(mid > 0, np.bincount(idx[km & veg], minlength=N) / mid, 0.0)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            veg_share = np.where(cnt > 0, np.bincount(idx[ag & veg], minlength=N) / cnt, 0.0)
     else:
         mid_veg = np.full(N, np.nan)
+        veg_share = np.full(N, np.nan)
     edges = p.get("profile") or []
     prof = [np.bincount(idx[(hz >= a) & (hz < b)], minlength=N).astype(np.float64) for a, b in zip(edges[:-1], edges[1:])]
 
@@ -278,7 +283,7 @@ def rasterize(paths, out, p, points_out):
         for b in (multi, first, low):
             b[near] = b[src[near]]
 
-    named = {"dtm": dtm.reshape(-1), "dsm": dsm.reshape(-1), "height": height.reshape(-1), "multi": multi, "first": first, "count": cnt, "density": dens, "low": low, "mid": mid, "ground": gnd, "mid_veg": mid_veg}
+    named = {"dtm": dtm.reshape(-1), "dsm": dsm.reshape(-1), "height": height.reshape(-1), "multi": multi, "first": first, "count": cnt, "density": dens, "low": low, "mid": mid, "ground": gnd, "mid_veg": mid_veg, "veg": veg_share}
     named.update({"prof%d" % i: b for i, b in enumerate(prof)})
     # the bands the manifest names, in its order
     np.concatenate([named[b].astype(np.float32) for b in p["bands"]]).tofile(out)
