@@ -69,7 +69,6 @@ pub struct BodyDef {
     pub density: f64,
     pub collide_share: f64,
     pub step_share: f64,
-    pub reach_share: f64,
     pub size_spread: f64,
 }
 
@@ -160,7 +159,7 @@ impl Traits {
             let mass = k.mass_kg * size.powi(3);
             let (length, hip) = (k.length_m * size, k.hip_m * size);
             let girth = (mass / (b.density * std::f64::consts::PI * length)).sqrt();
-            (&k.common, mass, hip + girth, length, hip, girth.max(b.collide_share * length), k.squeeze_m * size, k.run_mps * size.sqrt(), k.jump_m * size + b.reach_share * length)
+            (&k.common, mass, hip + girth, length, hip, girth.max(b.collide_share * length), k.squeeze_m * size, k.run_mps * size.sqrt(), k.jump_m * size)
         };
         let Some(active) = t.active.get(&common.active) else { bail!("{kind}: no active pattern {:?} in defs/sim/species.toml", common.active) };
         Ok(Traits {

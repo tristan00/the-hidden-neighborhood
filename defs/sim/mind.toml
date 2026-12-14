@@ -49,6 +49,10 @@ reach_m = 1.5
 # activity keeps near the den: urban fox core areas of a few hectares, Harris & Baker 2001)
 radius_m = 30.0
 rest_s = [20.0, 90.0]
+# a body that gave up on reaching what an activity wanted does not try that activity again for this
+# long (s): game design, so a fenced-off pond is not walked at every think (v13 brain.rs "failed
+# target" cooldown 300 s)
+retry_s = 300.0
 # people step this far into their yard to garden, and chat this long at the kerb (s)
 yard_m = 6.0
 

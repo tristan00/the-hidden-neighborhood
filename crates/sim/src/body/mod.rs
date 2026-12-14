@@ -26,7 +26,6 @@ pub struct Def {
     pub substep_m: f64,
     pub climb_share: f64,
     pub mantle_s: f64,
-    pub reach_share: f64,
     pub fence_top_share: f64,
     pub fatal_drops: f64,
     pub density: f64,

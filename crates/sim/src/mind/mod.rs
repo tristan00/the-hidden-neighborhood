@@ -43,6 +43,7 @@ pub struct ThreatDef {
 pub struct RoamDef {
     pub radius_m: f64,
     pub rest_s: [f64; 2],
+    pub retry_s: f64,
     pub yard_m: f64,
 }
 
@@ -129,6 +130,8 @@ pub struct Mind {
     pub react: Option<Reaction>,
     /// a pet's nerve: below 0 it leaves
     pub nerve: f64,
+    /// activity rows it gave up on, and until when it leaves each alone
+    pub gave_up: BTreeMap<usize, f64>,
 }
 
 impl Mind {

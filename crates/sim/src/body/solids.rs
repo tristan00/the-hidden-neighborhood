@@ -290,8 +290,17 @@ impl Solids {
                 (q, if geom::inside(p, ring) { -d } else { d })
             }
             Form::Line { a, b, half } => {
-                let (q, _) = geom::seg_closest(p, *a, *b);
-                (q, geom::dist(p, q) - half)
+                // a wall with square ends: the closest point of the box along a-b, `half` either side
+                let l = geom::dist(*a, *b);
+                let along = geom::norm(geom::sub(*b, *a));
+                let across = geom::perp(along);
+                let rel = geom::sub(p, *a);
+                let (u, v) = (geom::dot(rel, along), geom::dot(rel, across));
+                let (cu, cv) = (u.clamp(0.0, l), v.clamp(-half, *half));
+                let q = geom::add(*a, geom::add(geom::mul(along, cu), geom::mul(across, cv)));
+                let d = geom::dist(p, q);
+                let inside = (0.0..=l).contains(&u) && v.abs() <= *half;
+                (q, if inside { -((half - v.abs()).min(u).min(l - u)) } else { d })
             }
             Form::Disc { c, r } => {
                 let d = geom::dist(p, *c);

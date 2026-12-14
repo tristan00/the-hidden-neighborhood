@@ -10,6 +10,10 @@ reach_m = 0.6
 restock_hour = 18.0
 # a raid on a thing counts against the home whose thing it is (v13 defence.rs: attributed within
 # 2.5 m of the home's thing; here the thing's own home)
+# a body at least this heavy (kg) tips a wheeled bin over by pushing it: an empty 240 l bin weighs
+# about 11 kg (EN 840 product data) and tips at its wheels with a push of a few kilograms; foxes,
+# badgers, raccoons and dogs tip light bins (v13 species tricks "tip_light_bin")
+tip_kg = 5.0
 # lids: 0 none, 1 closed (lift it), 2 strapped (a bungee), 3 weighted (a brick on it). How strong a
 # lid each kind can open: raccoons lift lids and unhook straps (Davis, Raccoons in urban areas;
 # v13 species tricks "unhook_bungee"); badgers and possums lift light lids; people open any
@@ -20,10 +24,6 @@ brushtail_possum = 1
 brown_rat = 1
 person = 3
 default = 0
-# a body at least this heavy (kg) tips a wheeled bin over by pushing it: an empty 240 l bin weighs
-# about 11 kg (EN 840 product data) and tips at its wheels with a push of a few kilograms; foxes,
-# badgers, raccoons and dogs tip light bins (v13 species tricks "tip_light_bin")
-tip_kg = 5.0
 
 [thing.bin]
 # a 240 l wheeled bin, EN 840-2: 580 x 740 mm, 1070 mm high

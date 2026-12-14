@@ -23,9 +23,6 @@ substep_m = 0.04
 climb_share = 0.5
 # reaching up from a climb onto a top (mantling) takes this long (s): v13 MANTLE_S (game design)
 mantle_s = 0.6
-# a body reaches up this share of its length beyond its jump to catch a top edge: forelegs or arms
-# (v13 hop_up_m: 0.3 of the length for non-climbers; game design)
-reach_share = 0.3
 # a body walks along the top of a barrier when the top is at least this share of its length wide
 # (v13 judge.rs FENCE_TOP_RATIO 0.08: a cat on a 4 cm fence top; game design)
 fence_top_share = 0.08
@@ -165,3 +162,7 @@ swim = 2.5
 max_nodes = 300000
 # a body has arrived when its centre is this many cells from the goal
 arrive_cells = 1.5
+# a goal on a cell the body cannot stand on (water, a wall's raster, a thing on a ledge) moves to
+# the nearest cell it can within this distance (m): an arm's reach and a step, as a body drinks
+# at a bank or stands at a bin
+snap_m = 2.0

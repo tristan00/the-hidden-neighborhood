@@ -38,6 +38,9 @@ fn holds(sim: &Sim, i: usize, k: usize, a: &Activity) -> bool {
         return false;
     }
     let now = sim.now();
+    if ag.mind.gave_up.get(&k).is_some_and(|until| now < *until) {
+        return false;
+    }
     let ok = match a.when.as_str() {
         "threat" => ag.mind.threat.is_some() || now < ag.mind.hide_until,
         "inactive" => !t.active_at(sim.clock.sun()),
@@ -71,11 +74,11 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
             })
         }
         "roam" => {
+            // a cell it can walk to, around its den or where it is when it has none
+            let centre = ag.den.map_or(ag.body.p, |d| sim.layer.dens[d].p);
             let nav = sim.nav.as_ref()?;
-            (0..r.radius_m as usize).find_map(|_| {
-                let p = geom::add(base, geom::mul(geom::heading(rng.range(-std::f64::consts::PI, std::f64::consts::PI)), rng.f() * r.radius_m));
-                nav.cell_at(p).and_then(|c| nav.cost(&ag.body, c)).map(|_| Target::Point(p))
-            })
+            let cells = nav.reach_within(&ag.body, centre, r.radius_m);
+            (!cells.is_empty()).then(|| Target::Point(nav.centre(cells[rng.below(cells.len())])))
         }
         "meet" => {
             let k = sim.layer.kingdoms.get(ag.kingdom?)?;
@@ -160,41 +163,24 @@ pub fn windows(sim: &Sim, b: usize) -> Vec<(Pt, f64)> {
     }
 }
 
-/// pick what body i does now
+/// pick what body i does now: the first row of the table that holds and has somewhere to go, unless
+/// the body reaches its current activity first and is still at it
 pub fn think(sim: &mut Sim, i: usize) {
     let now = sim.now();
     let table = &def().activity;
-    let pick = (0..table.len()).find(|k| holds(sim, i, *k, &table[*k]));
     let m = &sim.agents[i].mind;
-    let done = m.until.is_some_and(|u| now >= u) || (m.walker.is_none() && m.until.is_none());
-    let (cur_act, cur_target) = (m.act, m.target.clone());
-    let keep = match (pick, cur_act) {
-        (Some(p), Some(c)) => p == c && !done || (p > c && !done),
-        (None, _) => false,
-        _ => false,
-    };
-    if keep {
-        return;
-    }
-    let Some(p) = pick else {
-        sim.agents[i].mind.act = None;
-        return;
-    };
-    let a = &table[p];
-    let Some(t) = target(sim, i, a) else {
-        // nothing to go to: try the rows after it
-        let next = (p + 1..table.len()).find(|k| holds(sim, i, *k, &table[*k]) && table[*k].target != a.target);
-        if let Some(n) = next {
-            if let Some(t) = target(sim, i, &table[n]) {
-                start(sim, i, n, t);
-            }
+    let going = m.act.filter(|_| !(m.until.is_some_and(|u| now >= u) || (m.walker.is_none() && m.until.is_none())));
+    let rows: Vec<usize> = (0..table.len()).filter(|k| holds(sim, i, *k, &table[*k])).collect();
+    for k in rows {
+        if going == Some(k) {
+            return;
         }
-        return;
-    };
-    if cur_act == Some(p) && cur_target.as_ref() == Some(&t) && !done {
-        return;
+        if let Some(t) = target(sim, i, &table[k]) {
+            start(sim, i, k, t);
+            return;
+        }
     }
-    start(sim, i, p, t);
+    sim.agents[i].mind.act = None;
 }
 
 fn start(sim: &mut Sim, i: usize, k: usize, t: Target) {
@@ -284,8 +270,12 @@ pub fn intent(sim: &mut Sim, i: usize, nav: &mut Nav, dt: f64) -> Intent {
             let s = format!("{} gives up on {}", sim.agents[i].name, sim.activity_named(i));
             sim.note(s);
             let rest = def().roam.rest_s;
+            let retry = def().roam.retry_s;
             let m = &mut sim.agents[i].mind;
             m.until = Some(now + rng.range(rest[0], rest[1]));
+            if let Some(a) = m.act {
+                m.gave_up.insert(a, now + retry);
+            }
             Intent::default()
         }
         None => {

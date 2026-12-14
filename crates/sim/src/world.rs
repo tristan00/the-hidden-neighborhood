@@ -186,9 +186,10 @@ impl Sim {
         let id = self.agents.len() as u32;
         let mut r = self.rng.fork(id as u64);
         let t = Traits::of(kind, age, size_factor(r.f()))?;
-        let z = self.solids.floor(at, t.radius, f64::MAX, None).0.max(self.solids.ground(at));
-        let at = self.free_spot(at, &t, z);
-        let mut b = Body::new(t, at, self.solids.ground(at).max(z));
+        // on the ground, out of anything solid
+        let at = self.free_spot(at, &t, self.solids.ground(at));
+        let z = self.solids.floor(at, t.radius, self.solids.ground(at) + t.step_up, None).0.max(self.solids.ground(at));
+        let mut b = Body::new(t, at, z);
         b.yaw = r.range(-std::f64::consts::PI, std::f64::consts::PI);
         let vit = Vitals::start(r.f(), r.f());
         self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at });
@@ -308,7 +309,10 @@ impl Sim {
             } else if self.agents[i].has_mind {
                 if now >= self.agents[i].mind.next_think {
                     perceive::think(self, i, &extra);
+                    // choosing a place looks at the grid (where a body can stand)
+                    self.nav = nav.take();
                     choose::think(self, i);
+                    nav = self.nav.take();
                     self.agents[i].mind.next_think = now + crate::senses::def().sight.think_s;
                 }
                 choose::intent(self, i, nav.as_mut().expect("nav"), dt)

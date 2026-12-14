@@ -23,9 +23,10 @@ pub struct NavDef {
     pub swim: f64,
     pub max_nodes: usize,
     pub arrive_cells: f64,
+    pub snap_m: f64,
 }
 
-fn nd() -> &'static NavDef {
+pub fn nd() -> &'static NavDef {
     &def().nav
 }
 
@@ -91,6 +92,16 @@ impl Nav {
                             cells.push(c)
                         }
                     });
+                    // and every cell its walls pass through
+                    for k in 0..ring.len() {
+                        let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+                        let n = (geom::dist(a, b) / (cell * 0.5)).ceil().max(1.0) as usize;
+                        for i in 0..=n {
+                            if let Some(c) = nav.cell_at(geom::lerp(a, b, i as f64 / n as f64)) {
+                                cells.push(c);
+                            }
+                        }
+                    }
                 }
                 Form::Line { a, b, half } => {
                     let l = geom::dist(*a, *b);
@@ -198,9 +209,77 @@ impl Nav {
     }
 
     /// the cheapest path from a to goal for body b, as cell centres (the goal last), or None
+    /// the cells body b can walk to from `from` (on the ground), as a mask over the grid
+    pub fn reach(&self, b: &Body, from: Pt) -> Vec<bool> {
+        let mut seen = vec![false; self.flags.len()];
+        for c in self.reach_within(b, from, f64::INFINITY) {
+            seen[c] = true;
+        }
+        seen
+    }
+
+    /// the cells body b can walk to from `from` without going further than `radius` from it
+    pub fn reach_within(&self, b: &Body, from: Pt, radius: f64) -> Vec<usize> {
+        let Some(s) = self.cell_at(from).and_then(|c| self.open_near(b, c)) else { return vec![] };
+        let nx = self.n[0] as i64;
+        let mut seen = std::collections::HashSet::from([s]);
+        let mut todo = vec![s];
+        let mut out = vec![s];
+        while let Some(c) = todo.pop() {
+            let (ci, cj) = ((c % self.n[0]) as i64, (c / self.n[0]) as i64);
+            for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (i, j) = (ci + di, cj + dj);
+                if i < 0 || j < 0 || i >= nx || j >= self.n[1] as i64 {
+                    continue;
+                }
+                let k = (j * nx + i) as usize;
+                if !seen.contains(&k) && self.cost(b, k).is_some() && geom::dist(self.centre(k), from) <= radius {
+                    seen.insert(k);
+                    todo.push(k);
+                    out.push(k);
+                }
+            }
+        }
+        out
+    }
+
+    /// moving from c to k along the top of something the body stands on but could not get onto
+    /// from the ground: the roof's cost while both cells are such cells (dry ones)
+    fn on_top(&self, b: &Body, on_top: bool, c: usize, k: usize) -> Option<f32> {
+        let blocked = |x: usize| self.cost(b, x).is_none() && self.flags[x] & WATER == 0;
+        (on_top && blocked(c) && blocked(k)).then_some(nd().roof as f32)
+    }
+
+    /// the cell nearest c that body b can stand on, within the snap distance
+    fn open_near(&self, b: &Body, c: usize) -> Option<usize> {
+        if self.cost(b, c).is_some() {
+            return Some(c);
+        }
+        let r = (nd().snap_m / self.cell).ceil() as i64;
+        let (nx, ny) = (self.n[0] as i64, self.n[1] as i64);
+        let (ci, cj) = ((c % self.n[0]) as i64, (c / self.n[0]) as i64);
+        let mut best: Option<(i64, usize)> = None;
+        for dj in -r..=r {
+            for di in -r..=r {
+                let (i, j) = (ci + di, cj + dj);
+                if i < 0 || j < 0 || i >= nx || j >= ny {
+                    continue;
+                }
+                let k = (j * nx + i) as usize;
+                let d = di * di + dj * dj;
+                if d <= r * r && best.is_none_or(|(bd, _)| d < bd) && self.cost(b, k).is_some() {
+                    best = Some((d, k));
+                }
+            }
+        }
+        best.map(|(_, k)| k)
+    }
+
     pub fn path(&mut self, b: &Body, a: Pt, goal: Pt) -> Option<Vec<Pt>> {
-        let (s, t) = (self.cell_at(a)?, self.cell_at(goal)?);
-        self.cost(b, t)?;
+        let s = self.cell_at(a)?;
+        let t = self.open_near(b, self.cell_at(goal)?)?;
+        // a body standing on what it could not walk onto (a roof, a wall top) walks along it to an edge
+        let on_top = self.cost(b, s).is_none();
         self.gen = self.gen.wrapping_add(1);
         let gen = self.gen;
         let mut open = BinaryHeap::new();
@@ -231,9 +310,10 @@ impl Nav {
                     continue;
                 }
                 let k = (j * nx + i) as usize;
-                let Some(cost) = self.cost(b, k) else { continue };
+                let Some(cost) = self.cost(b, k).or_else(|| self.on_top(b, on_top, c, k)) else { continue };
                 let diag = di != 0 && dj != 0;
-                if diag && (self.cost(b, (cj * nx + i) as usize).is_none() || self.cost(b, (j * nx + ci) as usize).is_none()) {
+                let pass = |x: usize| self.cost(b, x).is_some() || self.on_top(b, on_top, c, x).is_some();
+                if diag && (!pass((cj * nx + i) as usize) || !pass((j * nx + ci) as usize)) {
                     continue;
                 }
                 let step = if diag { std::f32::consts::SQRT_2 } else { 1.0 } * cost;
@@ -283,7 +363,11 @@ impl Nav {
     /// a straight walk with nothing to cross
     fn plain(&self, b: &Body, a: Pt, c: Pt) -> bool {
         let k = (geom::dist(a, c) / (self.cell * 0.5)).ceil().max(1.0) as usize;
-        (0..=k).all(|i| self.cell_at(geom::lerp(a, c, i as f64 / k as f64)).is_some_and(|x| self.cost(b, x) == Some(1.0)))
+        let side = geom::mul(geom::perp(geom::norm(geom::sub(c, a))), b.t.radius);
+        (0..=k).all(|i| {
+            let p = geom::lerp(a, c, i as f64 / k as f64);
+            [p, geom::add(p, side), geom::sub(p, side)].iter().all(|q| self.cell_at(*q).is_some_and(|x| self.cost(b, x) == Some(1.0)))
+        })
     }
 }
 
@@ -332,15 +416,18 @@ impl Walker {
             }
             self.mark = b.p;
             self.since = 0.0;
-            match nav.path(b, b.p, self.goal) {
-                Some(p) => {
-                    self.path = p;
-                    self.next = 0;
-                }
-                None => {
+            // plan at the start and again when stuck (a path stays good while the body moves along it)
+            if self.path.is_empty() || stuck {
+                let Some(mut p) = nav.path(b, b.p, self.goal) else {
                     self.failed = true;
                     return None;
+                };
+                // a person going indoors walks the last steps through the door to the goal itself
+                if b.t.person && nav.cell_at(self.goal).is_some_and(|c| nav.flags[c] & BUILDING != 0) {
+                    p.push(self.goal);
                 }
+                self.path = p;
+                self.next = 0;
             }
         }
         if self.sidestep > 0.0 {
