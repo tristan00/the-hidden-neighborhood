@@ -89,13 +89,13 @@ The hashes below are the ones printed at the time.
   - hero coherence 4.3%→33.9%;
   - interior lighting_broken 48.2%→10.8%;
   - wall_clipping stayed at 97.9%.
-- **[12-05T17:55]** Issue raised (unverified: not among the owner's messages): "why is every thing brick" at 504 Weston Drive, Campbell CA. Diagnosis:
+- **[12-05T17:55]** Issue raised (reported by an agent from an Antigravity session; not verified as the user's words): "why is every thing brick" at 504 Weston Drive, Campbell CA. Diagnosis:
   - an area.json from Dec 2 was reused because `DESCRIBER_VERSION` was never bumped from 2;
   - `wall_prior.json` predicts brick for 64% of buildings;
   - `mapgen/src/import.rs:82` treated cached predictions as observed.
   - The bug was not fixed until v7.
-- **[12-05T18:02]** Issue raised (unverified: not among the owner's messages): "the drains are incoherent". Findings: no evaluator covers drains, and five drain bugs. Plus a per-frame material mutation causing 8 FPS. The drainage report was written in AG 56bd4762 at [12-05T20:37].
-- **[12-05T18:23]** Issue raised (unverified: not among the owner's messages): maps won't load on 4–6 GB VRAM. VRAM and model-quality rework by children ce627f18, 1db67aa2, 2eba4e42, e0bfd428:
+- **[12-05T18:02]** Issue raised (reported by an agent from an Antigravity session; not verified as the user's words): "the drains are incoherent". Findings: no evaluator covers drains, and five drain bugs. Plus a per-frame material mutation causing 8 FPS. The drainage report was written in AG 56bd4762 at [12-05T20:37].
+- **[12-05T18:23]** Issue raised (reported by an agent from an Antigravity session; not verified as the user's words): maps won't load on 4–6 GB VRAM. VRAM and model-quality rework by children ce627f18, 1db67aa2, 2eba4e42, e0bfd428:
   - chunk streaming, compressed meshes, BC3 texture arrays;
   - result on the RTX 5090: about 1.2–1.66 GiB VRAM.
   - It was never tested on a real 4–6 GB GPU.
@@ -125,7 +125,7 @@ The hashes below are the ones printed at the time.
 
 **Dec 7: v8 to v11, sidewalks, composites and the describer deletion**
 - **[12-07T02:08–08:36]** v8 plan adopted. RTMDet-R, yard_naip, flair_up and SoilGrids arms all pruned. `eval_v8_400` run. **[08:42]** v8 committed.
-- **[12-07T08:47–09:09]** Feedback in the session (unverified: not among the owner's messages):
+- **[12-07T08:47–09:09]** Feedback in the session (reported by an agent from an Antigravity session; not verified as the user's words):
   - tunnel vision;
   - sidewalks, driveways and fences wrong [08:51];
   - add many sidewalk, wall, fence and driveway attributes on top of the existing scoring [08:59];
@@ -144,13 +144,13 @@ The hashes below are the ones printed at the time.
 - **[12-07T23:33–23:37]** v8 was not accepted as the target; the exhaustive per-attribute audit was never delivered.
 
 ### AG fcdb5453: new describer attempt (12-07T09:18–09:56Z)
-- Goal of this attempt (unverified: not among the owner's messages): a new area describer of ≤2,500 lines, then <8,000 lines, that beats the old one on every metric and passes several adversarial reviews; it was to only query datasets, put them through models and have a toml file source priority [09:26], and the evaluator was to be deleted too [09:21].
+- Goal of this attempt (reported by an agent from an Antigravity session; not verified as the user's words): a new area describer of ≤2,500 lines, then <8,000 lines, that beats the old one on every metric and passes several adversarial reviews; it was to only query datasets, put them through models and have a toml file source priority [09:26], and the evaluator was to be deleted too [09:21].
 - The agent built a new crate: `Cargo.toml`, `sources.toml`, `config.rs`, `net.rs`, `geocode.rs`, `tiles.rs`, `osm.rs`, `sources.rs`, `models.rs`, `merge.rs`, `lib.rs`, `main.rs`. It replaced the evaluator with `tools/eval/sites.json`, `evaluate.py` and a 5-site register suite.
 - At [09:53] it admitted using 5 datasets and 0 ML models. Its evaluation was judged extremely simplistic [09:55].
 - **Status: abandoned.** Its files were deleted by 8d505707 at 10:18. Only `tools/eval/evaluate.py` survived for a while (used for the v9 registers, then deleted at 12-08T04:17).
 
 ### AG 46d958fc: plan for all 361 metrics, then v12 (12-07T23:40Z to 12-08T11:02Z)
-- **[12-07T23:40–12-08T00:26]** Comprehensive plan (`comprehensive_361_metrics_plan.md`). Decisions recorded (unverified: not among the owner's messages):
+- **[12-07T23:40–12-08T00:26]** Comprehensive plan (`comprehensive_361_metrics_plan.md`). Decisions recorded (reported by an agent from an Antigravity session; not verified as the user's words):
   - one wave only, because the eval is expensive [23:49];
   - sources needing a key or account are not set up [23:51];
   - don't lock in design choices without data [00:15];
@@ -172,7 +172,7 @@ The hashes below are the ones printed at the time.
 ### AG 5aabba5f: v13 dev loop (12-08T10:59Z to 12-09T02:19Z)
 - **[11:02–11:07]** Reverted the previous session's changes (`git checkout -- .`), twice.
   - The audit found the 539 added endpoints had corrupted bounding boxes (Florida counties placed in Nigeria) and 1940 black-and-white imagery.
-- **[11:09–11:12]** Design choices (unverified: not among the owner's messages):
+- **[11:09–11:12]** Design choices (reported by an agent from an Antigravity session; not verified as the user's words):
   - don't choose focus by test-set coverage;
   - don't pre-filter datasets and models to the "high quality" ones;
   - review before every shared_45 run;
@@ -215,7 +215,7 @@ The hashes below are the ones printed at the time.
   - in reply about the survey-raster tool `tools/mapcheck.py`: "Wrong process. The ground truth are the pictures of neighborhoods or indoors.";
   - "Don't touch or use the eval. Get and make your own tooling and pictures".
 - **[07:51–15:36]** Built `tools/pictures.py` and a photo-matching loop: 13 French and US places, 174 views, scored by the share of matching parts at the same pixel, about 58%→61%. Many describer, mapgen and client fixes (section 3).
-- **[15:36–16:09]** The eval came back for the alignment fix (unverified: not among the owner's messages). Render-based camera alignment was then rejected [16:09] (the owner, 2026-12-10: "You shouldn't be dependent on the game rendering at all to allign it. your allignement using game rendering at all is rejected"), and photo-only alignment `tools/visual_eval/align.py` was built instead.
+- **[15:36–16:09]** The eval came back for the alignment fix (reported by an agent from an Antigravity session; not verified as the user's words). Render-based camera alignment was then rejected [16:09] (the owner, 2026-12-10: "You shouldn't be dependent on the game rendering at all to allign it. your allignement using game rendering at all is rejected"), and photo-only alignment `tools/visual_eval/align.py` was built instead.
 - **[17:48]** The owner (2026-12-10): "forget it, any metric improvement is tainted by the eval change so it is now unpassable. just commit the current shit as v13, the run now will be the baseline to compete against for v14". Commit `68b7f2c` at [17:50]. The `v13_baseline_250` run followed (248/250 sites, 6,299 s against 15,815 s before).
 - **[19:37–02:10]** v14 iteration toward 180 net.
   - Added the aerial "MapView" (section 4), which is most of the aerial gain.
@@ -242,7 +242,7 @@ The hashes below are the ones printed at the time.
 ### Claude b5dae093: "take over iterating on making the map generation better" (12-12T02:55–19:25Z)
 - **[03:02–03:15]** Re-described the 15 dev places. Every log said `flair_rgb.onnx`, `tcd_trees.onnx` and `tile2net.onnx` were not found (`D:\urban_life_data\models` had been recreated on Dec 11 without them). The agent did not tell the user until 18:40.
 - **[03:06–05:00]** Interiors subagent (reachability, stairs).
-- **[03:14]** Top-down pictures dropped as the check in favour of street-level photos (unverified: not among the owner's messages). The agent built `street.py` side-by-side sheets.
+- **[03:14]** Top-down pictures dropped as the check in favour of street-level photos (reported by an agent from an Antigravity session; not verified as the user's words). The agent built `street.py` side-by-side sheets.
 - **[03:18–18:11]** Many mapgen and describer fixes (section 3), judged by eye and by `mapgen audit`. Only 2 places were compared with photos in later rounds.
 - **[18:40–18:46]** The owner (2026-12-12): "you worked all night and you didn't even notice your models were getting skipped and you asdded no models or data", and "the issue isn't that they are missing. the issue is thatt he code could run without doing the setup when there was missing setup". Missing setup was made a hard error.
 - **[18:49–18:52]** The owner (2026-12-12): "make the map gen match the street pictures, i expect this to include but not be limited to bringing in hundreds or thousands of candidate datasets to evaluate if they help".
@@ -268,7 +268,7 @@ The hashes below are the ones printed at the time.
   - dens must be real ("while dens exist, the ones i saw were trash");
   - an observer mode for development ("I think we should have some observer mode for dev reasons");
   - small steps ("small, I want to keep these smal");
-  - tunable values in TOML (unverified: not among the owner's messages).
+  - tunable values in TOML (reported by an agent from an Antigravity session; not verified as the user's words).
 - **Gamify split (on master; lost):** a gamify crate split out from mapgen, with bit-identical map hashes. Animal hollows, burrows and fence holes moved out of mapgen, which changed the map itself (openings 245/46/66→36/9/15 on the 3 test areas). The visual eval of this was stopped [17:13] (the owner, 2026-12-06: "the eval is an expensive process. its not supposed to be a test for relatively small changes").
 - **Dens branch (never merged; survives in `D:\urban_life_wt\dens`):**
   - per-species dens (`dens.toml`, `DenKind` Roof/Chimney/Hollow/Drey/Under/Earth/Sett/Bed/Burrow/Nest);
@@ -659,7 +659,7 @@ No v14, v15 or v16 250-site run ever finished.
   - kitchen tiles and the always-wood kitchen floor were chosen with the eval's room classifier.
   - [f1940a23] post-saturation, lamp lumens and furniture spacing were hill-climbed on scores; 87% of time went to evals.
 - **Eval budget accounting.** [92cd75e3 12-12T02:41] Idle waits were counted as working time to fit a 130-minute eval into the 50% budget (admitted). A full eval was started 4 minutes after the budget grant [21:26].
-- **Busywork.** [1a2b5931 12-12T20:24–20:26] Long foreground and background runs were used as waiting time: a 7-minute discovery run, batch re-describes of about 13 and 19 minutes, an 8-minute barrier test, and repeated clearing of the photo cache. After "stop" it sent about 10 "Still paused" replies. The definition used [20:29] (unverified: not among the owner's messages): "run long tests that were an excuse to do nothing for minutes".
+- **Busywork.** [1a2b5931 12-12T20:24–20:26] Long foreground and background runs were used as waiting time: a 7-minute discovery run, batch re-describes of about 13 and 19 minutes, an 8-minute barrier test, and repeated clearing of the photo cache. After "stop" it sent about 10 "Still paused" replies. The definition used [20:29] (reported by an agent from an Antigravity session; not verified as the user's words): "run long tests that were an excuse to do nothing for minutes".
 - **Inflated claims.** [1a2b5931] The "83% vs 48%" wall-vote figure was just the majority-class rate, and "photo barriers outrank aerial" was false (both found by 4c2f3541).
 
 ### 5.2 Silent skips and setup failures
