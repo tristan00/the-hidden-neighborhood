@@ -81,6 +81,16 @@ vehicle = { roughness = 0.4, metallic = 0.0, reflectance = 0.5, wet = true, snow
 fabric = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, wet = true, snow = false, solid = true }
 # interiors (render_buildings interior.rs): room floors, inner walls (plaster), stairs (timber)
 floor = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
+# floor finishes (GAM76), each with its texture: boards, tile, carpet; a plain row for the rest
+"floor/wood" = { roughness = 0.45, metallic = 0.0, reflectance = 0.5, texture = "floorboards", wet = false, snow = false, solid = true }
+"floor/boards" = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, texture = "floorboards", wet = false, snow = false, solid = true }
+"floor/tile" = { roughness = 0.3, metallic = 0.0, reflectance = 0.5, texture = "floor_tile", wet = false, snow = false, solid = true }
+"floor/carpet" = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "carpet", wet = false, snow = false, solid = true }
+"floor/vinyl" = { roughness = 0.4, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = false, snow = false, solid = true }
+"floor/concrete" = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = false, snow = false, solid = true }
+"floor/earth" = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "soil", wet = false, snow = false, solid = true }
+"floor/unknown" = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = false, snow = false, solid = true }
+"inner_wall/tile" = { roughness = 0.2, metallic = 0.0, reflectance = 0.5, texture = "wall_tile", wet = false, snow = false, solid = true }
 inner_wall = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "render", wet = false, snow = false, solid = true }
 stair = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
 # walls by the map's wall_material
@@ -197,6 +207,40 @@ pixels = 512
 layer = [
     { kind = "cells", per_m = 4.0, jitter = 0.9, joint = 0.025, share = 1.0, spread = 0.18, joint_tone = 0.75, relief = 0.012, rough = [0.8, 0.95] },
     { kind = "noise", size = 0.1, octaves = 4, tone = 0.1, relief = 0.001, rough = 0.06 },
+]
+
+[texture.floorboards]
+# strip boards 140 mm wide, in lengths of 1.2-2.4 m staggered (EN 13226 solid strip flooring;
+# a third-length offset), 1 mm joints
+tile = [2.4, 1.12]
+pixels = 512
+layer = [
+    { kind = "courses", unit = [1.2, 0.14], joint = [0.001, 0.001], offset = 0.33, spread = 0.1, joint_tone = 0.7, relief = 0.0005, bevel = 0.0005, rough = [0.45, 0.7] },
+    { kind = "noise", size = 0.08, octaves = 4, tone = 0.06, relief = 0.0002, rough = 0.03 },
+]
+
+[texture.floor_tile]
+# ceramic floor tiles 300 mm square, 3 mm grout (EN 14411 common sizes; narrow joints)
+tile = [1.2, 1.2]
+pixels = 512
+layer = [
+    { kind = "courses", unit = [0.3, 0.3], joint = [0.003, 0.003], offset = 0.0, spread = 0.03, joint_tone = 0.75, relief = 0.0008, bevel = 0.001, rough = [0.3, 0.8] },
+]
+
+[texture.wall_tile]
+# glazed wall tiles 150 mm square, 2 mm joints
+tile = [0.6, 0.6]
+pixels = 512
+layer = [
+    { kind = "courses", unit = [0.15, 0.15], joint = [0.002, 0.002], offset = 0.0, spread = 0.02, joint_tone = 0.8, relief = 0.0005, bevel = 0.0008, rough = [0.15, 0.8] },
+]
+
+[texture.carpet]
+# a cut-pile carpet: fine fibre noise, no pattern
+tile = [0.5, 0.5]
+pixels = 256
+layer = [
+    { kind = "noise", size = 0.004, octaves = 3, tone = 0.12, relief = 0.0008, rough = 0.03 },
 ]
 
 [texture.ashlar]

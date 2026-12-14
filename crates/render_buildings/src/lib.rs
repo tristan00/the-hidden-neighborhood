@@ -7,8 +7,11 @@
 //! drawn thing has its values in defs/render/<module>.toml.
 
 mod body;
+mod drive;
 mod element;
+mod faces;
 mod forms;
+mod inside;
 mod interior;
 mod openings;
 mod roof;
@@ -110,8 +113,9 @@ pub fn pieces_in(map: &Map, ground: Option<&Grid>, year: Option<i64>) -> Result<
         };
         draw(&mut b, bl, &d, foot.min(0.0), d.walls.wear.of(bl.year, year, rain), inside.contains_key(&bi));
         element::draw(&mut b, bl, &kit, &mut unknown_elements)?;
+        drive::draw(&mut b, bl, &d.openings.drive);
         if let Some(it) = inside.get(&bi) {
-            interior::draw(&mut b, bl, it, &d.interior);
+            interior::draw(&mut b, bl, it, &d);
         }
     }
     if !unknown_elements.is_empty() {
@@ -131,7 +135,7 @@ fn draw(b: &mut Builder, bl: &Building, d: &Defs, foot: f64, wear: f64, inside: 
     let finish = bl.attrs.get("wall_finish").map_or("", String::as_str);
     if bl.parts.is_empty() {
         let ops: Vec<_> = bl.openings.iter().filter(|o| o.part.is_none()).collect();
-        let body = body::Body { rings: &bl.rings, base: bl.base, eave: bl.eave, ridge: bl.ridge, roof: &bl.roof, roof_dir: bl.roof_dir, roof_material: &bl.roof_material, roof_colour: &bl.roof_colour, wall_material: &bl.wall_material, wall_colour: &bl.wall_colour, wells: &bl.wells, overhang, floor, foot, wear, inside, structure, piers, finish };
+        let body = body::Body { rings: &bl.rings, base: bl.base, eave: bl.eave, ridge: bl.ridge, roof: &bl.roof, roof_dir: bl.roof_dir, roof_material: &bl.roof_material, roof_colour: &bl.roof_colour, wall_material: &bl.wall_material, wall_colour: &bl.wall_colour, wells: &bl.wells, overhang, floor, foot, wear, inside, structure, piers, finish, faces: &bl.roof_faces };
         body::draw(b, &body, &ops, d);
         return;
     }
@@ -161,6 +165,7 @@ fn draw(b: &mut Builder, bl: &Building, d: &Defs, foot: f64, wear: f64, inside: 
             structure,
             piers: piers && grounded,
             finish,
+            faces: &[],
         };
         body::draw(b, &body, &ops, d);
     }

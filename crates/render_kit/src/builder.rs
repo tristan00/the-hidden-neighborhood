@@ -7,6 +7,9 @@ use crate::plane::{dir, open_ring, triangulate};
 use crate::{Grid, Mesh, Paint, Piece, Pt, P3};
 use std::collections::BTreeMap;
 
+/// a face whose normal is at least this upright is level (the uv projection drops z: mesh.rs)
+const LEVEL_NZ: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
 #[derive(Default)]
 pub struct Builder {
     meshes: BTreeMap<String, Mesh>,
@@ -58,6 +61,16 @@ impl Builder {
             (Some(_), Some(dz)) => mesh.push([a[0], a[1], a[2] + dz], [b[0], b[1], b[2] + dz], [c[0], c[1], c[2] + dz], col),
             (Some(g), None) if self.smooth => g.drape(a, b, c, &mut |p, q, r| mesh.push_n(p, q, r, Some([g.normal([p[0], p[1]]), g.normal([q[0], q[1]]), g.normal([r[0], r[1]])]), col)),
             (Some(g), None) => g.drape(a, b, c, &mut |p, q, r| mesh.push(p, q, r, col)),
+        }
+        if let Some(g) = paint.grain {
+            // level faces' surface coordinates turned to run along the grain
+            for k in from..mesh.positions.len() {
+                if mesh.normals[k][2].abs() >= LEVEL_NZ {
+                    let p = mesh.positions[k];
+                    let (x, y) = (p[0] as f64, p[1] as f64);
+                    mesh.uvs[k] = [(x * g[0] + y * g[1]) as f32, (-x * g[1] + y * g[0]) as f32];
+                }
+            }
         }
         if paint.wear > 0.0 {
             // the foot is lifted with the faces

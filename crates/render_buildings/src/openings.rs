@@ -48,6 +48,11 @@ pub struct Casing {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Door {
+    /// a door stated open (attr ajar: "yes", or its angle in degrees) stands this far open, a dark
+    /// room behind it; a garage door stated raised (attr raised: the share of its height) shows the
+    /// dark garage under it (GAM81)
+    pub ajar_deg: f64,
+    pub dark: Rgb,
     pub depth: f64,
     pub stile: f64,
     pub panel: f64,
@@ -96,6 +101,7 @@ pub struct Def {
     pub head: Head,
     pub casing: Casing,
     pub door: Door,
+    pub drive: crate::drive::Def,
 }
 
 /// where an opening stands: the edge's start, its direction, out of the wall, and the wall's colour
@@ -265,6 +271,35 @@ fn covering(at: &mut At, o: &Opening, c: &Covering, f: &Frame, w: f64, z0: f64, 
 /// a door's leaf in its reveal: panelled, glazed, planked or sectional
 fn door(at: &mut At, o: &Opening, def: &Def, glass: &Paint, w: f64, z0: f64, z1: f64, r: f64) {
     let dd = &def.door;
+    let dark = Paint::new("prop", dd.dark);
+    // a garage door raised by its stated share: the dark garage under it, the door rolled up above
+    let raised = o.attrs.get("raised").and_then(|v| v.parse::<f64>().ok()).map_or(0.0, |s| s.clamp(0.0, 1.0));
+    let z0 = if raised > 0.0 {
+        let top = z0 + (z1 - z0) * raised;
+        at.block(-w / 2.0, w / 2.0, -r - dd.depth - 0.02, -r - dd.depth, z0, top, &dark);
+        top
+    } else {
+        z0
+    };
+    if z1 <= z0 {
+        return;
+    }
+    // a door stated open: the dark room through the opening, the leaf swung in about its hinge
+    let ajar = o.attrs.get("ajar").map(|v| if v == "yes" { dd.ajar_deg } else { v.parse::<f64>().unwrap_or(0.0) }).unwrap_or(0.0);
+    if ajar > 0.0 {
+        at.block(-w / 2.0, w / 2.0, -r - dd.depth - 0.02, -r - dd.depth, z0, z1, &dark);
+        let a = ajar.to_radians();
+        let hinge = at.u - w / 2.0;
+        let p = at.p;
+        let base = p.base;
+        let pt = |s: f64, d: f64| -> Pt { [p.a[0] + p.ax[0] * s + p.out[0] * d, p.a[1] + p.ax[1] * s + p.out[1] * d] };
+        let h0 = pt(hinge, -r - dd.depth / 2.0);
+        // the leaf turned in (into the building) by the angle
+        let v = [p.ax[0] * a.cos() - p.out[0] * a.sin(), p.ax[1] * a.cos() - p.out[1] * a.sin()];
+        let end = [h0[0] + v[0] * w, h0[1] + v[1] * w];
+        at.b.bar(h0, end, dd.depth, base + z0, base + z1, &Paint::new("door", colour(o.attrs.get("colour")).unwrap_or(def.glass)));
+        return;
+    }
     let c = colour(o.attrs.get("colour")).unwrap_or(def.glass);
     let (leaf, panels) = (o.attrs.get("leaf").map(String::as_str).unwrap_or(""), grid(o.attrs.get("panels")));
     let paint = Paint::new("door", c);

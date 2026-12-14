@@ -67,6 +67,10 @@ depth = 0.02
 # shade darker (a drawing value: the shadow line round a fielded panel); a planked leaf of 120 mm
 # boards; grooves 10 mm, drawn darker still (a drawing value)
 [door]
+# a door stated open stands 15 degrees ajar (GAM81, the remote's swung leaf); behind an open door or
+# under a raised garage door, the unlit room (as a raised sash's gap)
+ajar_deg = 15.0
+dark = [24, 22, 20]
 depth = 0.045
 stile = 0.11
 panel = 0.012
@@ -74,3 +78,19 @@ shade = 0.85
 plank = 0.12
 groove = 0.01
 groove_shade = 0.6
+
+# A drive-through (crates/render_buildings/src/drive.rs), where a business states drive_through=yes.
+# The serving window 1.2 m wide, its sill 1.0 m up (a car window's height: the remote's hatch), 1.0 m
+# high, in a 60 mm frame; a canopy 1.0 m deep, 0.15 m thick, 0.3 m over the window's head; a menu
+# board 1.5 x 1.2 m on a post, its foot 0.9 m up, 8 m before the window (one car length and a gap,
+# the order point ahead of the pay window) and 1.5 m out from the wall (the lane's near edge, a
+# 3.0-3.6 m lane passing the wall)
+[drive]
+window = [1.2, 1.0, 1.0]
+frame = 0.06
+canopy = [1.0, 0.15, 0.3]
+board = [1.5, 1.2, 0.9, 8.0, 1.5, 0.1]
+frame_colour = [60, 60, 62]
+pane = [40, 50, 55]
+canopy_colour = [235, 235, 230]
+board_colour = [30, 30, 32]

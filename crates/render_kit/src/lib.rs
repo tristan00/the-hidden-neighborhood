@@ -33,11 +33,20 @@ pub struct Paint {
     pub colour: Rgb,
     pub wear: f32,
     pub foot: f32,
+    /// the grain of a level face (floorboards, paving courses): the unit direction its texture's
+    /// u runs along, carried in the vertices' surface coordinates; None: the world's x axis
+    pub grain: Option<[f64; 2]>,
 }
 
 impl Paint {
     pub fn new(material: &str, colour: Rgb) -> Paint {
-        Paint { material: material.to_string(), colour, wear: 0.0, foot: 0.0 }
+        Paint { material: material.to_string(), colour, wear: 0.0, foot: 0.0, grain: None }
+    }
+
+    /// the same paint with its texture's grain along `dir` on level faces (VIS-102)
+    pub fn along(&self, dir: [f64; 2]) -> Paint {
+        let l = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+        Paint { grain: (l > 0.0).then(|| [dir[0] / l, dir[1] / l]), ..self.clone() }
     }
 
     /// the same paint weathered by `wear` over a wall whose foot stands at `foot`

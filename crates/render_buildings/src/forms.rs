@@ -49,6 +49,16 @@ impl RoofForm {
     }
 }
 
+/// how a roof of the map's faces is drawn
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Faces {
+    /// a face's edge over a lower neighbour by more than this (m) gets a drop face
+    pub step: f64,
+    /// how far (m) past a face's edge its neighbour is sought, and a corner taken to stand on an edge
+    pub seek: f64,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Roofs {
@@ -56,6 +66,8 @@ pub struct Roofs {
     pub plane_tolerance: f64,
     /// the roof's thickness at its edges past the walls (m): fascia and soffit
     pub thickness: f64,
+    /// a roof drawn from the map's faces (faces.rs)
+    pub faces: Faces,
     /// roof colour by material, where the map gives no roof colour
     pub colour: BTreeMap<String, Rgb>,
     /// how each roof form the map can state is drawn

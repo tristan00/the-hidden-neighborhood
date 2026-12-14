@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields)]
 pub struct Def {
     floor: BTreeMap<String, Rgb>,
+    pub trim: crate::inside::Trim,
     pub wall: Rgb,
     stair: Rgb,
     finish: f64,
@@ -26,21 +27,33 @@ pub struct Def {
     handrail_size: f64,
 }
 
-pub fn draw(b: &mut Builder, bl: &Building, it: &Interior, d: &Def) {
+pub fn draw(b: &mut Builder, bl: &Building, it: &Interior, defs: &crate::Defs) {
+    let d = &defs.interior;
+    let under = crate::inside::Under::of(bl, defs);
     for (li, lvl) in it.levels.iter().enumerate() {
         let z = bl.base + lvl.z;
         // the stairwell: the floor is open over every stair that climbs to this level
-        let wells: Vec<gx::Rings> = it.levels.iter().flat_map(|l| &l.stairs).filter(|s| s.to_level == li && s.kind != "hatch").map(footprint).collect();
+        let wells: Vec<gx::Rings> = it.levels.iter().flat_map(|l| &l.stairs).filter(|s| s.to_level == li && s.kind != "hatch").map(stair_plan).collect();
         floors(b, lvl, z, &wells, d);
         walls(b, lvl, z, d);
         for s in lvl.stairs.iter().filter(|s| s.kind != "hatch") {
             stair(b, s, z, d);
         }
+        crate::inside::rooms(b, lvl, z, under.as_ref(), d.wall, &d.trim);
+        crate::inside::doors(b, lvl, z, &d.trim);
+        crate::inside::stairs(b, bl, it, li, z, d.handrail_height, &d.trim);
+        if let (Some(u), "attic") = (under.as_ref(), lvl.kind.as_str()) {
+            crate::inside::attic(b, bl, lvl, z, u, &d.trim);
+        }
     }
+    if let Some(ground) = it.levels.iter().find(|l| l.kind != "basement" && l.kind != "crawlspace") {
+        crate::inside::mats(b, bl, bl.base + ground.z, &d.trim);
+    }
+    crate::inside::linings(b, bl, &d.trim);
 }
 
 /// a stair's plan: its walking line widened by its width
-fn footprint(s: &Stair) -> gx::Rings {
+pub fn stair_plan(s: &Stair) -> gx::Rings {
     let mut path = vec![s.from];
     path.extend(s.via.iter().copied());
     path.push(s.to);
@@ -51,7 +64,11 @@ fn footprint(s: &Stair) -> gx::Rings {
 fn floors(b: &mut Builder, lvl: &Level, z: f64, wells: &[gx::Rings], d: &Def) {
     let holes = gx::union_all(&wells.iter().map(gx::poly_of).collect::<Vec<_>>());
     for r in &lvl.rooms {
-        let paint = Paint::new("floor", look(&[], &d.floor, if r.floor.is_empty() { "unknown" } else { &r.floor }));
+        // each finish its own material (floorboards, tile, carpet: GAM76), its grain along the
+        // room's longest wall (VIS-102)
+        let finish = if r.floor.is_empty() || !d.floor.contains_key(&r.floor) { "unknown" } else { r.floor.as_str() };
+        let long = r.rings.first().and_then(|ring| ring.windows(2).filter_map(|w| dir(w[0], w[1])).max_by(|a, b| a.1.total_cmp(&b.1))).map_or([1.0, 0.0], |x| x.0);
+        let paint = Paint::new(&format!("floor/{finish}"), look(&[], &d.floor, finish)).along(long);
         let rings = if wells.is_empty() { r.rings.clone() } else { gx::rings_of(&gx::minus(&gx::poly_of(&r.rings), &holes)) };
         for poly in polygons(&rings) {
             b.prism(&poly, z - d.finish, z, &paint);

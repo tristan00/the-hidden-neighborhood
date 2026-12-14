@@ -42,6 +42,8 @@ pub struct Body<'a> {
     pub piers: bool,
     /// the wall's finish (wall_finish: a brick bond, rubble), drawn where walls.toml lists it
     pub finish: &'a str,
+    /// the roof as the map's planar faces (Building.roof_faces), when it gives them
+    pub faces: &'a [map::schema::RoofFace],
 }
 
 /// a ring's walls as the building's structure draws them
@@ -99,7 +101,8 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
     // the colour of the interior's walls (world.wesl draws them)
     let glass = if body.inside { clear.clone() } else { Paint::new("glass", d.interior.wall) };
     let plinth = if glasshouse { Paint::new("wall/brick", s.dwarf_colour) } else { Paint::new("plinth", look(&[], &d.walls.plinth, body.wall_material)) };
-    let roof = if glasshouse { clear.clone() } else { Paint::new(&key("roof", body.roof_material), look(body.roof_colour, &d.roofs.colour, body.roof_material)) };
+    // the covering's courses run along the ridge (VIS-102)
+    let roof = if glasshouse { clear.clone() } else { Paint::new(&key("roof", body.roof_material), look(body.roof_colour, &d.roofs.colour, body.roof_material)).along(body.roof_dir) };
     let rise = body.ridge - body.eave;
     let index = |r: &Vec<Pt>| body.rings.iter().position(|x| std::ptr::eq(x, r)).unwrap_or(0);
     // a glasshouse's glass stands on its dwarf wall (drawn as the plinth)
@@ -115,7 +118,22 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
             .collect()
     };
     let form = d.roofs.form(body.roof).filter(|f| f.kind != "flat" && rise > 0.0);
-    for poly in polygons(body.rings) {
+    // a roof of the map's own faces (BLD125): the faces, their steps, the walls up to them
+    let faces = if glasshouse { None } else { crate::faces::Faces::of(body.faces, body.base) };
+    if let Some(f) = &faces {
+        let tol = d.roofs.faces.seek;
+        f.draw(b, d.roofs.faces.step, tol, &roof);
+        for (k, ring) in body.rings.iter().enumerate() {
+            let top = |p: Pt| f.top(p, tol);
+            let r = Ring { pts: open_ring(ring), out_sign: out_sign(body.rings, k), foot: z0, floor, top: &top, wall: &wall, plinth: &plinth };
+            if body.piers {
+                structure::piers(b, &r, &d.walls.structure, &plinth);
+            }
+            ring_walls(b, &Ring { foot: if body.piers { floor } else { z0 }, ..r }, &holes(k), body.structure, d);
+            f.gables(b, open_ring(ring), tol, &wall);
+        }
+    }
+    for poly in polygons(body.rings).into_iter().filter(|_| faces.is_none()) {
         let Some(form) = form else {
             for ring in &poly {
                 let k = index(ring);
