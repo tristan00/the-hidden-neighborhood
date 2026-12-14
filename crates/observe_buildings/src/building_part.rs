@@ -288,7 +288,7 @@ mod tests {
         ];
         let place = Place { lat: 45.0, lon: 3.0, half: 100.0, label: "test".into() };
         let mut w = World::new(place, ByKind::new(facts), vec![], Ledger::default());
-        for c in ["building", "roof", "building_part"] {
+        for c in ["building", "record", "roof", "building_part"] {
             crate::run(c, &mut w).unwrap().unwrap();
         }
         let b = &w.bld[0].b;

@@ -5,7 +5,7 @@
 
 use map::claims::{matches, Claim};
 use map::gx;
-use map::schema::{Building, Business};
+use map::schema::Building;
 use observe::world::{Bld, World};
 use anyhow::Result;
 use geo::{Area, Contains, InteriorPoint, Intersects};
@@ -96,16 +96,6 @@ pub fn year_of(v: &str, valid: [i32; 2]) -> Option<i32> {
         .find(|&i| b[i..i + 4].iter().all(u8::is_ascii_digit) && (i == 0 || !b[i - 1].is_ascii_digit()) && b.get(i + 4).is_none_or(|c| !c.is_ascii_digit()))
         .and_then(|i| v[i..i + 4].parse().ok())
         .filter(|y| *y >= valid[0] && *y <= valid[1])
-}
-
-/// what the building's sources state about it beyond its shape: year built, use, dwellings,
-/// storeys below ground and in the roof
-fn record(b: &mut Building, c: &Claim, d: &Def) {
-    b.year = c.s("start_date").and_then(|v| year_of(v, d.year_valid));
-    b.use_ = c.s("use").map(|s| s.to_lowercase()).unwrap_or_default();
-    b.units = c.f("units").filter(|u| *u >= 0.0 && u.fract() == 0.0).map(|u| u as u32);
-    b.levels_underground = c.f("levels_underground").filter(|l| *l >= 0.0);
-    b.roof_levels = c.f("roof_levels").filter(|l| *l >= 0.0);
 }
 
 fn zone_of(w: &World, b: &geo::MultiPolygon) -> Option<String> {
@@ -204,16 +194,12 @@ pub fn make(w: &World, d: &Def, c: Claim) -> Option<Bld> {
     });
     let class = rule.map(|r| r.class.clone()).unwrap_or_else(|| "other".into());
     let shops = inside(&d.shop_kinds);
-    let mut business: Vec<Business> = shops.iter().filter_map(|s| Some(Business { name: s.s("name")?.to_string(), category: s.s("type").unwrap_or("").to_string(), source: s.source.clone(), ..Default::default() })).collect();
-    business.sort_by(|a, b| (&a.name, &a.category).cmp(&(&b.name, &b.category)));
-    business.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
     let mut b = Bld {
-        b: Building { fid: c.key(), kind: c.s("type").unwrap_or("yes").to_string(), rings: gx::rings_of(&a), shop: !shops.is_empty(), business, ..Default::default() },
+        b: Building { fid: c.key(), kind: c.s("type").unwrap_or("yes").to_string(), rings: gx::rings_of(&a), shop: !shops.is_empty(), ..Default::default() },
         poly: a,
         claim: c,
     };
     apply_class(&mut b, d, &class, "");
-    record(&mut b.b, &b.claim, d);
     b.b.open = matches(b.claim.s("type"), &d.open_types);
     if let Some(k) = rule.and_then(|r| r.kind.as_ref()).filter(|_| untyped(&b.claim)) {
         b.b.kind = k.clone();
@@ -351,15 +337,6 @@ pub fn run(w: &mut World) -> Result<()> {
         w.ledger.gap("building wall colours stated in a form not read (defs/colours.toml)", format!("{} buildings: {:?}", unread.len(), map::ledger::examples(unread.iter())));
     }
     w.ledger.infer("building wall materials", out.iter().filter(|b| b.b.inferred.iter().any(|x| x == "wall_material")).count());
-    w.ledger.observe("buildings with a stated year built", out.iter().filter(|b| b.b.year.is_some()).count());
-    w.ledger.observe("buildings with a stated use", out.iter().filter(|b| !b.b.use_.is_empty()).count());
-    w.ledger.observe("buildings with a stated dwelling count", out.iter().filter(|b| b.b.units.is_some()).count());
-    w.ledger.observe("buildings with stated storeys below ground", out.iter().filter(|b| b.b.levels_underground.is_some()).count());
-    w.ledger.observe("buildings with stated storeys in the roof", out.iter().filter(|b| b.b.roof_levels.is_some()).count());
-    let unread: Vec<String> = out.iter().filter(|b| b.b.year.is_none()).filter_map(|b| b.claim.s("start_date").map(String::from)).collect();
-    if !unread.is_empty() {
-        w.ledger.gap("building start dates stated in a form not read as a year", format!("{} buildings: {:?}", unread.len(), map::ledger::examples(unread.iter())));
-    }
     w.ledger.observe("buildings", out.len());
     w.bld = out;
     Ok(())
