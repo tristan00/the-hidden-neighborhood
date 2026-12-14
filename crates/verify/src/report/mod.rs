@@ -100,8 +100,19 @@ pub fn gather(dir: &Path) -> Result<(Value, Vec<String>)> {
     if pose.is_none() {
         missing.push("photos: pose_accuracy.json (run `mapmaker photos-pose`)".into());
     }
+    // observation survival (observe/survival.rs, written in the ledger): integrity, not accuracy;
+    // a kind that dropped observed claims with no ledger line naming why is listed as missing
+    let survival = read(&dir.join("ledger.json")).map(|l| l["output"]["survival"].clone()).unwrap_or(Value::Null);
+    match survival.as_object() {
+        None => missing.push("survival: ledger.json has no survival (rebuild the place)".into()),
+        Some(kinds) => {
+            for (k, v) in kinds.iter().filter(|(_, v)| v["unexplained"].as_bool() == Some(true)) {
+                missing.push(format!("survival: {k} dropped {} observed claims with no reason", v["dropped"]));
+            }
+        }
+    }
     let report = json!({
-        "coherence": check, "held_out": held_list, "held_out_refused": held.as_ref().and_then(|h| h.get("refused").cloned()), "photos": photos,
+        "coherence": check, "survival": survival, "held_out": held_list, "held_out_refused": held.as_ref().and_then(|h| h.get("refused").cloned()), "photos": photos,
         "pose_accuracy": pose.map(|p| json!({"cases": p["posed_cases"], "with_metadata_fov": p["with_metadata_fov"], "photo_only_fov": p["photo_only_fov"], "position_across_drive_m": p["position_across_drive_m"], "reason": reason(&p)})),
         "missing": missing,
     });

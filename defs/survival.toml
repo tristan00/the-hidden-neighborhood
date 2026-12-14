@@ -1,0 +1,32 @@
+# Observation survival (crates/observe/src/survival.rs, EVL-055): per map list, the claim kinds that
+# feed it, and words a ledger line explaining a drop of it holds. Only observed objects count as
+# drawn (filled ones carry filled_by). Integrity of the map against its own input, never accuracy.
+[[row]]
+map = "buildings"
+claims = ["building"]
+words = ["building"]
+
+[[row]]
+map = "barriers"
+claims = ["barrier"]
+words = ["barrier", "fence", "wall", "hedge"]
+
+[[row]]
+map = "trees"
+claims = ["tree", "tree_row"]
+words = ["tree"]
+
+[[row]]
+map = "shrubs"
+claims = ["shrub", "scrub"]
+words = ["shrub", "scrub"]
+
+[[row]]
+map = "props"
+claims = ["furniture", "street_lamp", "sign", "hydrant", "power_pole", "traffic_signals", "storm_inlet", "waste_collection", "playground_equipment", "catenary_mast"]
+words = ["prop", "furniture", "lamp", "sign", "hydrant", "pole", "signal", "inlet"]
+
+[[row]]
+map = "bridges"
+claims = ["bridge_area"]
+words = ["bridge"]

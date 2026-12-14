@@ -23,6 +23,7 @@ use std::path::Path;
 
 pub mod accuracy;
 mod check;
+mod colour;
 mod commons;
 mod compare;
 mod fetch;
@@ -141,6 +142,8 @@ pub(crate) struct Def {
     views: views::ViewsDef,
     /// per-column boundaries compared (`compare::boundaries`)
     boundary: compare::BoundaryDef,
+    /// the facade colour difference on the side-by-side sheet (`colour`)
+    difference: colour::DifferenceDef,
 }
 
 /// the photo-only pose (`pose`)

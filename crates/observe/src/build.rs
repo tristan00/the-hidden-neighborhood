@@ -114,6 +114,9 @@ pub fn assemble_until(place: Place, mut fetched: sources::Fetched, mut ledger: L
     }
     crate::features::dump(&w)?;
     finish(&mut w);
+    if until.is_none() {
+        crate::survival::run(&mut w)?;
+    }
     Ok(w)
 }
 

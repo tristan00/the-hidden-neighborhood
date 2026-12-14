@@ -10,5 +10,6 @@ pub mod fuse;
 pub mod marks;
 pub mod register;
 pub mod register_vector;
+pub mod survival;
 pub mod trace;
 pub mod world;

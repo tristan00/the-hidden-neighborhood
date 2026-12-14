@@ -142,13 +142,20 @@ pub fn run(map_dir: &Path, out: &Path, label: &str) -> Result<PathBuf> {
     let mut sheet = image::RgbImage::from_pixel(2 * pw + 3 * g, height, image::Rgb([s.gap_grey; 3]));
     let mut y = g;
     let mut index = vec![];
+    let mut deltas = vec![];
     for (img, render, w, h, p, hfov) in &rows {
         let hh = ph(*w, *h);
         let photo = image::imageops::resize(&image::open(img)?.to_rgb8(), pw, hh, image::imageops::FilterType::Triangle);
         let ren = image::imageops::resize(&image::open(render).with_context(|| render.display().to_string())?.to_rgb8(), pw, hh, image::imageops::FilterType::Triangle);
         image::imageops::replace(&mut sheet, &photo, g as i64, y as i64);
         image::imageops::replace(&mut sheet, &ren, (2 * g + pw) as i64, y as i64);
-        index.push(json!({"row": index.len(), "y_px": y, "photo": p["id"], "service": p["service"], "drive": p["drive"], "time": p["time"], "x": p["x"], "y": p["y"], "pose": p["pose"], "drawn_hfov_deg": hfov, "camera_inside_map_geometry": p["inside"]}));
+        // the facade colour difference, from the check's label panels (photos/colour.rs)
+        let panel = map_dir.join("photos").join(p["service"].as_str().unwrap_or("")).join(format!("{}.png", p["id"].as_str().unwrap_or("")));
+        let facade = super::colour::row(&panel, render, &d.colour, &d.difference);
+        if let Some(de) = facade.as_ref().and_then(|f| f["delta_e76"].as_f64()) {
+            deltas.push(de);
+        }
+        index.push(json!({"facade_colour": facade, "row": index.len(), "y_px": y, "photo": p["id"], "service": p["service"], "drive": p["drive"], "time": p["time"], "x": p["x"], "y": p["y"], "pose": p["pose"], "drawn_hfov_deg": hfov, "camera_inside_map_geometry": p["inside"]}));
         y += hh + g;
     }
     let png = out.join(format!("{label}.png"));
@@ -157,6 +164,9 @@ pub fn run(map_dir: &Path, out: &Path, label: &str) -> Result<PathBuf> {
         "place": label, "map": map_dir, "drawn": rows.len(), "posed_photos": all.len(), "seed": s.seed,
         "how_drawn": "seeded random, an even draw across drives among every photo the check posed; never by agreement with the map",
         "columns": ["street photo", "the map rendered by mapview from the photo-only pose (roll not applied)"],
+        "facade_delta_e76_median": super::quantile(&deltas, 0.5),
+        "facade_delta_e76_rows": deltas.len(),
+        "facade_colour": "where photo and map both show a building: the photo's and the render's mean colour, each white-balanced on its own road, CIE76 delta E in CIELAB; a finding only, render colours are never tuned on it",
         "rows": index,
     }))?)?;
     Ok(png)
