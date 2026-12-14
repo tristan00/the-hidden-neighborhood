@@ -1,0 +1,3 @@
+# The game check (crates/verify/src/game.rs; mapmaker game-check <dir>).
+# failures named per check (as defs/coherence.toml examples)
+examples = 8

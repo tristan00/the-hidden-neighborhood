@@ -1,6 +1,7 @@
 //! Checks of a built map against what it never read.
 
 pub mod coherence;
+pub mod game;
 pub mod heldout;
 pub mod photos;
 pub mod plan;

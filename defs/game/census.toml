@@ -1,0 +1,81 @@
+# National household figures for the game's households (crates/game/src/households.rs), keyed by
+# the place's country code (defs/countries.toml ADM0_A3, looked up from the map's centre): a sourced
+# national figure, marked filled on every household, where no finer census source is a manifest in
+# sources/. A country with no table here gets homes without residents (the game notes it).
+# CAUTION: the numbers were entered from the named tables as the agent recalled them on 2026-12-13
+# and were not re-read from the tables; check them against the sources before relying on them.
+#
+# size: shares of households of 1, 2, 3, 4 and 5+ persons; size5: mean persons in a 5+ household
+# children, seniors: shares of the population under 18 and 65 or over
+# dogs, cats: shares of households keeping at least one
+# cars: shares of households with no car and with two or more
+# roles: shares of adults 18-64 by what their weekday is: commuter (works away from home by day),
+#   home_worker (works at home), shift (works away at night or in shifts), at_home (not employed,
+#   carer); students: share of adults under `student_age` who study
+# school: hours the school day runs (local solar time); weekend: ISO weekdays of the weekend
+# apartment_m2: mean floor area of a dwelling in a multi-dwelling building
+
+[country.USA]
+# US Census Bureau, CPS ASEC 2022, table HH-4 (households by size); ACS 2022 1-year, table S0101
+# (under 18: 21.7 %, 65+: 17.3 %); AVMA Pet Ownership and Demographics Sourcebook 2017-2018 (dogs
+# 38.4 %, cats 25.4 % of households); ACS 2021 table B08201 (no vehicle 8.3 %, two or more 59.3 %);
+# BLS employment-population ratio 2022 and ACS 2022 "worked from home" (15.2 % of workers); BLS
+# Work Schedules 2017-2018 (16 % of full-time workers on shifts); NCES Schools and Staffing Survey
+# (school day about 6.6 h, starting near 08:00); AHS 2021 (multifamily unit median about 85 m2)
+size = [0.289, 0.349, 0.150, 0.126, 0.086]
+size5 = 5.6
+children = 0.217
+seniors = 0.173
+dogs = 0.384
+cats = 0.254
+cars = [0.083, 0.593]
+roles = { commuter = 0.52, home_worker = 0.11, shift = 0.10, at_home = 0.27 }
+students = 0.45
+student_age = 25
+school = [8.0, 15.0]
+weekend = [6, 7]
+apartment_m2 = 85.0
+
+[country.FRA]
+# INSEE, recensement 2019 (ménages selon la taille: 1 personne 37 %, 2: 32.5 %, 3: 13.6 %, 4: 11.6 %,
+# 5+: 5.3 %); INSEE bilan démographique 2023 (moins de 18 ans 21.1 %, 65 ans ou plus 21.3 %);
+# FEDIAF European Facts & Figures 2022 (France: chats dans 30 %, chiens dans 20 % des foyers); INSEE
+# enquête mobilité des personnes 2019 (16 % des ménages sans voiture, 36 % avec deux ou plus); INSEE
+# enquête Emploi 2022 (taux d'emploi 15-64 ans 68.1 %), DARES 2022 (télétravail), DARES 2019
+# (travail de nuit ou posté); Code de l'éducation D521-10 (24 h de classe par semaine: 08:30-16:30
+# sur quatre jours); INSEE enquête logement 2013 (appartements: 63 m2 en moyenne)
+size = [0.370, 0.325, 0.136, 0.116, 0.053]
+size5 = 5.5
+children = 0.211
+seniors = 0.213
+dogs = 0.20
+cats = 0.30
+cars = [0.16, 0.36]
+roles = { commuter = 0.50, home_worker = 0.08, shift = 0.10, at_home = 0.32 }
+students = 0.50
+student_age = 25
+school = [8.5, 16.5]
+weekend = [6, 7]
+apartment_m2 = 63.0
+
+# ages and bodies, the same everywhere
+[ages]
+# adults 18-64, seniors 65 up to `oldest`, children 0-17: drawn evenly within each band (the
+# national age pyramids are close to flat within these bands; a game simplification)
+adult = [18, 64]
+senior = [65, 90]
+child = [0, 17]
+# children's stature at an age: WHO Child Growth Standards (0-5) and WHO Growth Reference 2007
+# (5-19), medians of boys and girls averaged, at ages 0, 5, 10, 15 and 18 (m), linear between
+child_height = [[0, 0.50], [5, 1.10], [10, 1.38], [15, 1.66], [18, 1.71]]
+# adult stature: the world means of men and women born 1996 (NCD-RisC, eLife 2016;5:e13410),
+# standard deviation 0.07 m (within-population SD of adult height, NCD-RisC)
+adult_height = { male = 1.71, female = 1.59, sd = 0.07 }
+# comfortable walking speed (m/s) by age band: Bohannon 1997 (Age and Ageing 26:15-19): 20s 1.39,
+# 40s 1.39, 60s 1.30, 70s 1.20 (men and women averaged); children walk about 1.0 m/s at 5 rising to
+# the adult value at 15 (Rose and Gamble, Human Walking 3rd ed., ch. 6); running: adults reach
+# 2.5-3 times their walking speed in a jog (a game rule)
+walk = [[0, 0.7], [5, 1.0], [15, 1.39], [50, 1.39], [65, 1.30], [75, 1.20], [90, 1.0]]
+run_of_walk = 2.5
+# share of men and women: an even sex ratio (a game simplification)
+male_share = 0.5

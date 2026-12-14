@@ -1,0 +1,103 @@
+# The walk grid (crates/game/src/grid). Every value: where it comes from.
+
+# cell size (m): half a typical adult shoulder width-and-sway envelope is 0.3-0.4 m (Fruin,
+# Pedestrian Planning and Design, 1971: body ellipse 0.46 x 0.61 m); a 0.5 m cell holds one standing
+# person, as the old walk grids did (remote gamify/grids.rs, 0.5 m)
+cell = 0.5
+
+# building kinds that are roofs on posts, walked under (OSM wiki Key:building: building=roof "a
+# structure that consists of a roof with open sides", building=carport)
+open_buildings = ["roof", "carport"]
+
+# barrier kinds that are a step in the ground (the terrain on each side gives the drop), not a fence
+ground_steps = ["retaining_wall"]
+
+# the gap (m) under a shut gate: residential gates hang 2-4 in (0.05-0.10 m) above grade for swing
+# clearance (pool-gate rule: no more than 4 in under, IRC AG105.2 item 1); the middle of that range
+gate_gap = 0.075
+
+# what cars drive: street classes (defs/concepts/street.toml) with traffic lanes, and off-street
+# surfaces (driveways, parking bays); garages (OSM building=garage, garages, carport)
+drive_streets = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service", "alley", "road", "busway", "link", "driveway", "parking_aisle"]
+drive_surfaces = ["driveway", "parking_bay"]
+drive_buildings = ["garage", "garages", "carport"]
+
+# nobody walks within this distance (m) of a rail track's gauge: the swept envelope of a train
+# overhangs the rail by about 1.6 m each side of the track centre for standard gauge (UIC 505-1
+# kinematic gauge, half width 1.645 m) - the gauge's half (0.72 m) leaves 0.9 m
+rail_clear = 0.9
+
+# a body in a tree stands at this share of its height: the old sim's canopy fraction (remote
+# sim/motion/world.rs CANOPY_FRACTION), where boughs are thick enough to stand on - a game rule
+canopy = 0.6
+
+
+# map surface kind -> walk class
+ground = "ground"
+carriageway = "carriageway"
+water = "water"
+deck = "deck"
+
+[surface]
+grass = "soft"
+turf = "soft"
+bare = "soft"
+concrete = "paved"
+paving = "paved"
+asphalt = "paved"
+sett = "paved"
+walk = "paved"
+patio = "paved"
+driveway = "paved"
+parking_bay = "paved"
+cycle_track = "paved"
+water = "water"
+
+# walking cost per metre relative to paving. Soft ground: walking on grass costs 1.1-1.2 times the
+# energy of walking on asphalt (Pandolf, Givoni and Goldman 1977 terrain factors: blacktop 1.0,
+# dirt road 1.1, light brush 1.2); a carriageway costs the same as paving to walk, but people keep
+# off it when a sidewalk runs beside: 1.5 is a routing preference of the game (no source), so a
+# path crosses a street rather than walking along it
+[classes]
+paved = { cost = 1.0 }
+ground = { cost = 1.1 }
+soft = { cost = 1.2 }
+deck = { cost = 1.0 }
+carriageway = { cost = 1.5, drive = true }
+water = { cost = 1.0 }
+
+# props that stand as solids: radius (m) of the footprint, height (m) when the map has none.
+# Bench: EN 1176/street-furniture catalogues give seat depth 0.45-0.6 m, back 0.8 m; fire hydrant:
+# AWWA C502 dry-barrel hydrants stand 0.6-0.9 m with a 0.15-0.25 m barrel; cabinet (telecom/
+# traffic signal): NEMA TS-2 type P cabinets 0.6 x 0.6 x 1.3 m; trash can: municipal street bins
+# 0.5-0.6 m across, 1.0 m high; bollard: 0.15-0.2 m across, 0.9-1.0 m (FHWA Bollard guidance);
+# pole: utility poles 0.25-0.35 m diameter (ANSI O5.1 class 4-5 at ground line)
+[props]
+bench = { radius = 0.3, height = 0.8 }
+fire_hydrant = { radius = 0.15, height = 0.75 }
+cabinet = { radius = 0.3, height = 1.3 }
+trash_can = { radius = 0.3, height = 1.0 }
+bollard = { radius = 0.1, height = 0.95 }
+pole = { radius = 0.15, height = 9.0 }
+street_lamp = { radius = 0.15, height = 6.0 }
+traffic_signal = { radius = 0.15, height = 4.0 }
+
+# the widest opening (m) in a barrier of each form (barrier forms: defs/concepts/barrier.toml).
+# railing and picket: guards and pool barriers must not pass a 4 in (0.1016 m) sphere (ICC IRC 2021
+# R312.1.3; IRC Appendix AG105.2 for vertical members), so 0.10 m is the widest code-built gap;
+# chain_link: residential chain-link fabric is 2 in (0.05 m) mesh (ASTM F668 / Chain Link Fence
+# Manufacturers Institute product manual); rail (post and rail): three rails on a 1.2 m post leave
+# about 0.4 m between rails (USDA NRCS Conservation Practice Standard 382, Fence: wood rail fences);
+# open (lidar: see-through, construction unknown) takes the smallest of the open forms; hedge: a
+# hedge's base lets through what passes a 13 cm hole, the gap hedgehogs need and hedge bottoms
+# commonly leave (People's Trust for Endangered Species, Hedgehog Street: 13 x 13 cm "hedgehog
+# highways"); solid forms (panel, wall, solid, jersey) and unknown forms are closed
+[form_gap]
+railing = 0.10
+picket = 0.10
+chain_link = 0.05
+rail = 0.4
+open = 0.05
+hedge = 0.13
+guard_rail = 0.4
+chain = 0.4

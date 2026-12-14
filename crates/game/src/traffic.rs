@@ -1,0 +1,215 @@
+//! Cars and traffic, only in the game layer. Each household's cars stand in its garage, on its
+//! driveway, then at the nearest legal kerb space (the country's no-parking distances from
+//! junctions, crossings and hydrants; never across a driveway) or parking bay. Passing traffic runs
+//! on the road graph's lanes at a headway from the day's vehicles by street class; trams on mapped
+//! tram tracks; delivery vans on the streets of food shops; bicycles on mapped stands.
+//! Values: `defs/game/traffic.toml`.
+
+use crate::rng::Rng;
+use crate::roads::offset;
+use crate::{def, Ctx};
+use anyhow::Result;
+use map::game::{Car, Flow};
+use map::gx::{self, P};
+use map::schema::{Map, Pt};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct NoParking {
+    pub junction: f64,
+    pub crossing: f64,
+    pub hydrant: f64,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct TrafficDef {
+    pub car: [f64; 2],
+    pub bus: [f64; 2],
+    pub tram: [f64; 2],
+    pub van: [f64; 2],
+    pub bicycle: [f64; 2],
+    pub kerb_stall: f64,
+    pub bay_stall: f64,
+    pub kerb_max: f64,
+    pub bay_max: f64,
+    pub drive_gap: f64,
+    pub no_parking: BTreeMap<String, NoParking>,
+    pub aadt: BTreeMap<String, f64>,
+    pub active: [f64; 2],
+    pub headway: [f64; 2],
+    pub tram_headway: f64,
+    pub tram_active: [f64; 2],
+    pub rail_kinds: Vec<String>,
+    pub van_headway: f64,
+    pub van_active: [f64; 2],
+    pub bike_stands: Vec<String>,
+    pub bike_share: f64,
+}
+
+pub fn td() -> Result<TrafficDef> {
+    def("traffic")
+}
+
+/// seconds in a day (SI Brochure, table 8)
+const S_PER_DAY: f64 = map::units::HOURS_PER_DAY * map::units::MIN_PER_HOUR * map::units::MIN_PER_HOUR;
+
+fn p(q: Pt) -> P {
+    P { x: q[0], y: q[1] }
+}
+
+/// legal kerb spaces: (point, heading)
+fn kerb_spaces(map: &Map, t: &TrafficDef, np: &NoParking, junctions: &[Pt]) -> Vec<(Pt, Pt)> {
+    let hydrants: Vec<Pt> = map.props.iter().filter(|q| q.kind == "fire_hydrant").map(|q| q.p).collect();
+    let crossings: Vec<Vec<P>> = map.markings.iter().filter(|m| m.kind.contains("cross")).map(|m| m.line.iter().map(|q| p(*q)).collect()).collect();
+    let drives: Vec<geo::MultiPolygon> = map.surfaces.iter().filter(|s| s.kind == "driveway").map(|s| gx::poly_of(&s.rings)).collect();
+    let mut out = vec![];
+    for s in &map.streets {
+        for side in 0..2 {
+            let pos = s.parking[side].position.as_str();
+            if !matches!(pos, "lane" | "street_side" | "on_kerb" | "half_on_kerb") || s.line.len() < 2 {
+                continue;
+            }
+            let sg = if side == 0 { 1.0 } else { -1.0 };
+            let line: Vec<P> = offset(&s.line, sg * (s.half[side] - t.car[1] * 0.5)).iter().map(|q| p(*q)).collect();
+            let len = gx::length(&line);
+            let n = (len / t.kerb_stall).floor() as usize;
+            for i in 0..n {
+                let (q, dir) = gx::along(&line, (i as f64 + 0.5) * t.kerb_stall);
+                let near = |pts: &[Pt], r: f64| pts.iter().any(|x| gx::dist(p(*x), q) < r);
+                if near(junctions, np.junction) || near(&hydrants, np.hydrant) || crossings.iter().any(|l| l.len() > 1 && gx::line_dist(q, l) < np.crossing) {
+                    continue;
+                }
+                let behind = gx::add(q, gx::mul(gx::perp(dir), sg * (t.car[1] + s.verge[side] + s.sidewalk[side])));
+                if drives.iter().any(|m| geo::Contains::contains(m, &behind)) {
+                    continue;
+                }
+                let heading = if side == 0 { gx::mul(dir, -1.0) } else { dir };
+                out.push(([q.x, q.y], [heading.x, heading.y]));
+            }
+        }
+    }
+    out
+}
+
+pub fn run(c: &mut Ctx) -> Result<()> {
+    let t = td()?;
+    let map = c.map;
+    let mut rng = Rng::new(c.layer.seed, "traffic");
+    let country = sources::countries::at(map.meta.lat, map.meta.lon)?.unwrap_or_default();
+    let mut degree: BTreeMap<usize, usize> = BTreeMap::new();
+    for e in &c.layer.roads.edges {
+        *degree.entry(e.a).or_default() += 1;
+        *degree.entry(e.b).or_default() += 1;
+    }
+    let junctions: Vec<Pt> = degree.iter().filter(|(_, d)| **d >= 3).map(|(n, _)| c.layer.roads.nodes[*n]).collect();
+    let mut kerb = match t.no_parking.get(&country) {
+        Some(np) => kerb_spaces(map, &t, np, &junctions),
+        None => {
+            c.note("traffic", "kerb parking", format!("no no-parking law for country {country} in defs/game/traffic.toml: no car parks at the kerb"));
+            vec![]
+        }
+    };
+    let mut bays: Vec<(Pt, Pt)> = vec![];
+    for s in map.surfaces.iter().filter(|s| s.kind == "parking_bay" || s.kind == "parking") {
+        let Some((ctr, ax, hl, _)) = gx::obb(&gx::poly_of(&s.rings)) else { continue };
+        let n = (2.0 * hl / t.bay_stall).floor() as usize;
+        for i in 0..n {
+            let q = gx::add(ctr, gx::mul(ax, -hl + (i as f64 + 0.5) * t.bay_stall));
+            let h = gx::perp(ax);
+            bays.push(([q.x, q.y], [h.x, h.y]));
+        }
+    }
+    let mut cars = vec![];
+    let mut order: Vec<usize> = (0..c.layer.homes.len()).collect();
+    rng.shuffle(&mut order);
+    let (mut unplaced, mut placed_kerb) = (0, 0);
+    for hi in order {
+        let h = &c.layer.homes[hi];
+        let mut left = h.cars as usize;
+        let put = |q: Pt, dir: Pt, spot: &str, cars: &mut Vec<Car>| {
+            cars.push(Car { home: Some(hi), p: gx::round_pt(p(q)), dir, spot: spot.into(), length: t.car[0], width: t.car[1] });
+        };
+        if left > 0 {
+            if let Some(g) = h.garage {
+                let dir = gx::norm(gx::sub(p(h.kerb), p(g)));
+                put(g, [dir.x, dir.y], "garage", &mut cars);
+                left -= 1;
+            }
+        }
+        if let Some([street_end, house_end]) = h.drive {
+            let ax = gx::norm(gx::sub(p(street_end), p(house_end)));
+            let len = gx::dist(p(street_end), p(house_end));
+            let mut along = t.car[0] * 0.5 + t.drive_gap;
+            while left > 0 && along + t.car[0] * 0.5 <= len {
+                let q = gx::add(p(house_end), gx::mul(ax, along));
+                put([q.x, q.y], [ax.x, ax.y], "drive", &mut cars);
+                left -= 1;
+                along += t.kerb_stall;
+            }
+        }
+        for (pool, max, spot) in [(&mut kerb, t.kerb_max, "kerb"), (&mut bays, t.bay_max, "bay")] {
+            while left > 0 {
+                let best = pool.iter().enumerate().map(|(i, (q, _))| (gx::dist(p(*q), p(h.door)), i)).filter(|(d, _)| *d <= max).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                let Some((_, i)) = best else { break };
+                let (q, dir) = pool.remove(i);
+                put(q, dir, spot, &mut cars);
+                if spot == "kerb" {
+                    placed_kerb += 1;
+                }
+                left -= 1;
+            }
+        }
+        unplaced += left;
+    }
+    c.ledger.param("game.traffic.kerb_cars", serde_json::json!(placed_kerb), false, placed_kerb);
+    if unplaced > 0 {
+        c.note("traffic", "household cars", format!("{unplaced} household cars found no garage, driveway, legal kerb space or bay near home: they are away"));
+    }
+    for (i, s) in map.props.iter().enumerate().filter(|(_, s)| t.bike_stands.contains(&s.kind)) {
+        if rng.chance(t.bike_share) {
+            let _ = i;
+            cars.push(Car { home: None, p: s.p, dir: [s.yaw.cos(), s.yaw.sin()], spot: "stand".into(), length: t.bicycle[0], width: t.bicycle[1] });
+        }
+    }
+    // passing traffic
+    let mut flows = vec![];
+    for e in c.layer.roads.edges.iter().filter(|e| !e.inferred && !e.blocked) {
+        let Some(aadt) = t.aadt.get(&e.class) else { continue };
+        let dirs = if e.lanes.len() > e.forward { 2.0 } else { 1.0 };
+        let headway = (S_PER_DAY / (aadt / dirs)).clamp(t.headway[0], t.headway[1]);
+        let mut lanes = vec![];
+        if let Some(l) = e.lanes.first() {
+            lanes.push(l.clone());
+        }
+        if e.lanes.len() > e.forward {
+            lanes.push(e.lanes[e.forward].clone());
+        }
+        for l in lanes {
+            flows.push(Flow { kind: "car".into(), path: l, headway, active: t.active, length: t.car[0], width: t.car[1], from: format!("class default ({})", e.class) });
+        }
+    }
+    for r in map.rails.iter().filter(|r| t.rail_kinds.contains(&r.kind)) {
+        flows.push(Flow { kind: "tram".into(), path: r.line.clone(), headway: t.tram_headway, active: t.tram_active, length: t.tram[0], width: t.tram[1], from: "mode default".into() });
+    }
+    // delivery vans along the street in front of each food shop
+    let food: Vec<String> = crate::things::td()?.store.into_iter().filter(|s| s.sells_food).map(|s| s.name).collect();
+    let mut served: Vec<usize> = vec![];
+    for s in c.layer.stores.iter().filter(|s| food.contains(&s.category)) {
+        let best = c.layer.roads.edges.iter().enumerate().filter(|(_, e)| !e.inferred).map(|(i, e)| (gx::line_dist(p(s.door), &e.line.iter().map(|q| p(*q)).collect::<Vec<_>>()), i)).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        if let Some((_, i)) = best {
+            if !served.contains(&i) {
+                served.push(i);
+                let e = &c.layer.roads.edges[i];
+                flows.push(Flow { kind: "van".into(), path: e.lanes.first().cloned().unwrap_or_else(|| e.line.clone()), headway: t.van_headway, active: t.van_active, length: t.van[0], width: t.van[1], from: "game rule".into() });
+            }
+        }
+    }
+    c.note("traffic", "buses", "the map holds no bus routes and no timetable source is read: no buses run");
+    c.note("traffic", "traffic counts", "the map holds no traffic counts: every car flow's headway is its street class's default (defs/game/traffic.toml)");
+    c.layer.cars = cars;
+    c.layer.flows = flows;
+    Ok(())
+}
