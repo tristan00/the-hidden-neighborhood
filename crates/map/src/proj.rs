@@ -1,6 +1,7 @@
 //! Local tangent-plane projection (x east, y north, metres) around the place, and Web Mercator.
 
 use crate::defs;
+use crate::units::{DEG_HALF_TURN, DEG_TURN};
 use geo::Coord;
 use serde::Deserialize;
 use std::sync::OnceLock;
@@ -67,7 +68,7 @@ pub fn from_merc(x: f64, y: f64) -> (f64, f64) {
 /// slippy tile of a point
 pub fn tile_of(lat: f64, lon: f64, z: u32) -> (u32, u32) {
     let n = (1u64 << z) as f64;
-    let x = ((lon + 180.0) / 360.0 * n).floor();
+    let x = ((lon + DEG_HALF_TURN) / DEG_TURN * n).floor();
     let lr = lat.to_radians();
     let y = ((1.0 - (lr.tan() + 1.0 / lr.cos()).ln() / std::f64::consts::PI) / 2.0 * n).floor();
     (x as u32, y as u32)
@@ -76,7 +77,7 @@ pub fn tile_of(lat: f64, lon: f64, z: u32) -> (u32, u32) {
 /// (south, west, north, east) of a slippy tile
 pub fn tile_bbox(x: u32, y: u32, z: u32) -> (f64, f64, f64, f64) {
     let n = (1u64 << z) as f64;
-    let lon = |x: f64| x / n * 360.0 - 180.0;
+    let lon = |x: f64| x / n * DEG_TURN - DEG_HALF_TURN;
     let lat = |y: f64| (std::f64::consts::PI * (1.0 - 2.0 * y / n)).sinh().atan().to_degrees();
     (lat(y as f64 + 1.0), lon(x as f64), lat(y as f64), lon(x as f64 + 1.0))
 }
