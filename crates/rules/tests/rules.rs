@@ -130,7 +130,7 @@ const ALLOW: &[Allow] = &[
     ("verify/src/lib.rs", "0.9", "const P90", "the 90th percentile, as the report key p90 names it"),
     ("verify/src/scores.rs", "1.5", "const WITHIN_ONE", "\"within one\" level: levels are whole numbers, so under one and a half differs by at most one"),
     // geometry formulas
-    ("render_buildings/src/roof.rs", "4.0", "4.0 * area / per", "hydraulic width of a courtyard ring: 4 x area / perimeter"),
+    ("fill/src/facade/mod.rs", "4.0", "4.0 * a / p", "hydraulic width of a courtyard ring: 4 x area / perimeter"),
 ];
 
 /// every Rust and shader source under crates/<name>/src, by crate

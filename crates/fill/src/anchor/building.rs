@@ -1,0 +1,114 @@
+//! Building anchors: `wall` (along the outer walls, out from them), `building_corner` (the outer corners;
+//! `eave` tags the ends of eaves, where gutters drain), `door` (each door, out from it), `roof`
+//! (the top of each building).
+
+use super::{Args, Host, Shape, Site, Sites};
+use crate::common::{centroid, nearest_street, outer, p, ring_area};
+use map::gx::{self, P};
+use map::schema::{Building, Map};
+
+/// unit direction from a building to its nearest street
+pub fn to_street(m: &Map, b: &Building) -> Option<P> {
+    let c = centroid(&outer(b));
+    nearest_street(m, c).map(|(_, _, q, _)| gx::norm(gx::sub(q, c)))
+}
+
+fn side(n: P, street: Option<P>) -> &'static str {
+    match street {
+        Some(s) if gx::dot(n, s) > 0.5 => "front",
+        Some(s) if gx::dot(n, s) < -0.5 => "back",
+        _ => "side",
+    }
+}
+
+fn tags(s: Site, b: &Building) -> Site {
+    let category = b.business.first().map(|x| x.category.clone()).unwrap_or_default();
+    s.tag("class", b.class.clone())
+        .tag("roof", b.roof.clone())
+        .tag("wall_material", b.wall_material.clone())
+        .tag("use", b.use_.clone())
+        .tag("shop", if b.shop { "yes" } else { "no" })
+        .tag("category", category)
+        .tag("year", b.year.map(|y| y.to_string()).unwrap_or_default())
+        .tag("basement", match b.levels_underground { Some(l) if l > 0.0 => "yes", Some(_) => "no", None => "" })
+        .tag("foundation", b.attrs.get("foundation").cloned().unwrap_or_default())
+}
+
+pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
+    let mut list = vec![];
+    let min_area = a.f("min_area").unwrap_or(0.0);
+    let shape = match a.name {
+        "wall" => {
+            for (bi, b) in m.buildings.iter().enumerate() {
+                let r = outer(b);
+                if r.len() < 4 || ring_area(&r) < min_area {
+                    continue;
+                }
+                let st = to_street(m, b);
+                for (q, n, edge, along) in crate::common::ring_walk(&r, a.step, a.step * 0.5) {
+                    let mut s = tags(Site::new(gx::add(q, gx::mul(n, a.offset)), n, bi, a.step), b).tag("side", side(n, st));
+                    s.host = Host::Wall { building: bi, edge, along };
+                    list.push(s);
+                }
+            }
+            Shape::Line
+        }
+        "building_corner" => {
+            for (bi, b) in m.buildings.iter().enumerate() {
+                let r = outer(b);
+                if r.len() < 4 || ring_area(&r) < min_area {
+                    continue;
+                }
+                let ccw = r.windows(2).map(|w| gx::cross(w[0], w[1])).sum::<f64>() > 0.0;
+                let ridge = p(b.roof_dir);
+                let st = to_street(m, b);
+                let n = r.len() - 1;
+                for k in 0..n {
+                    let (prev, v, next) = (r[(k + n - 1) % n], r[k], r[k + 1]);
+                    let (u0, u1) = (gx::norm(gx::sub(v, prev)), gx::norm(gx::sub(next, v)));
+                    let turn = gx::cross(u0, u1);
+                    // convex corners only: the ring turns the way it winds
+                    if (turn > 0.0) != ccw {
+                        continue;
+                    }
+                    let out = gx::norm(gx::sub(u0, u1));
+                    let eave = [u0, u1].iter().any(|u| gx::dot(*u, ridge).abs() > 0.5) && b.roof != "flat";
+                    let mut s = tags(Site::new(gx::add(v, gx::mul(out, a.offset)), out, bi, 1.0), b).tag("eave", if eave { "yes" } else { "no" }).tag("side", side(out, st));
+                    s.host = Host::Wall { building: bi, edge: k, along: 0.0 };
+                    s.z = b.eave;
+                    list.push(s);
+                }
+            }
+            Shape::Point
+        }
+        "door" => {
+            for (bi, b) in m.buildings.iter().enumerate() {
+                let r = outer(b);
+                for dr in &b.doors {
+                    let (q, n) = (p(dr.p), p(dr.dir));
+                    let (_, _, edge) = if r.len() >= 2 { gx::line_closest(q, &r) } else { (q, 0.0, 0) };
+                    let along = if r.len() >= 2 { gx::dist(r[edge], q) } else { 0.0 };
+                    let mut s = tags(Site::new(gx::add(q, gx::mul(n, a.offset)), n, bi, 1.0), b).tag("kind", dr.kind.clone()).tag("units", b.units.map(|u| u.to_string()).unwrap_or_default());
+                    s.host = Host::Wall { building: bi, edge, along };
+                    list.push(s);
+                }
+            }
+            Shape::Point
+        }
+        "roof" => {
+            for (bi, b) in m.buildings.iter().enumerate() {
+                let r = outer(b);
+                if r.len() < 4 || ring_area(&r) < min_area {
+                    continue;
+                }
+                let mut s = tags(Site::new(centroid(&r), p(b.roof_dir), bi, 1.0), b);
+                s.z = b.ridge.max(b.eave);
+                s.host = Host::Building(bi);
+                list.push(s);
+            }
+            Shape::Point
+        }
+        _ => return None,
+    };
+    Some(Sites { shape, list })
+}
