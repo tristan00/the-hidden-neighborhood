@@ -283,7 +283,10 @@ fn check(map: &Map, d: &Def) -> Vec<Check> {
         c.tested += 1;
         let over = poly.intersection(&gx::parts_near(&carriage, &poly)).unsigned_area();
         if over > d.overlap_area {
-            c.failed.push(format!("building {} ({}) {:.1} m² on a carriageway", b.id, b.class, over));
+            // the street whose carriageway covers most of it, and how its width was set
+            let by = map.streets.iter().filter(|s| !s.bridge && s.lanes > 0).map(|s| (poly.intersection(&gx::strip(&pts(&s.line), s.half[0], s.half[1])).unsigned_area(), s)).max_by(|a, b| a.0.total_cmp(&b.0));
+            let st = by.map(|(_, s)| format!(" (street {} {} '{}', carriageway {:.1}+{:.1} m, {})", s.id, s.class, s.name, s.half[0], s.half[1], if s.inferred.iter().any(|x| x == "width") { "width inferred" } else { "width stated" })).unwrap_or_default();
+            c.failed.push(format!("building {} ({}) {:.1} m² on a carriageway{st}", b.id, b.class, over));
         }
     }
     out.push(c);
