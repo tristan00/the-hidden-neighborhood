@@ -1,0 +1,127 @@
+//! Building a map: sources -> claims -> facts and evidence -> concepts in pipeline order -> map.
+
+use crate::concepts;
+use map::defs;
+use crate::fuse;
+use map::ledger::Ledger;
+use map::proj::Proj;
+use crate::world::{Place, World};
+use sources;
+use anyhow::{bail, Result};
+use geo::{Area, BooleanOps};
+use serde::Deserialize;
+use std::time::Instant;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildDef {
+    /// default half-size of the map square, metres
+    pub half: f64,
+    /// data is fetched this far beyond the square, so edges are built from real context
+    pub margin: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pipeline {
+    pub build: Vec<String>,
+}
+
+pub fn build(place: Place, ledger: Ledger) -> (Result<map::schema::Map>, Ledger) {
+    build_with(place, ledger, |_| {})
+}
+
+/// Build, letting `adjust` change what the sources delivered before anything uses it (held-out
+/// verification withholds data this way).
+pub fn build_with(place: Place, ledger: Ledger, adjust: impl FnOnce(&mut sources::Fetched)) -> (Result<map::schema::Map>, Ledger) {
+    let mut ledger = ledger;
+    let res = (|| -> Result<World> {
+        let d: BuildDef = defs::load("build")?;
+        let t = Instant::now();
+        let proj = Proj::new(place.lat, place.lon);
+        let mut fetched = sources::fetch_all(&defs::root().join("sources"), &proj, place.half + d.margin, &mut ledger)?;
+        adjust(&mut fetched);
+        ledger.stage("sources", t);
+        assemble(place, fetched, std::mem::take(&mut ledger))
+    })();
+    match res {
+        Ok(mut w) => {
+            let map = std::mem::take(&mut w.map);
+            (Ok(map), std::mem::take(&mut w.ledger))
+        }
+        Err(e) => (Err(e), ledger),
+    }
+}
+
+/// Fuse what the sources delivered and run every concept in pipeline order.
+pub fn assemble(place: Place, fetched: sources::Fetched, ledger: Ledger) -> Result<World> {
+    assemble_until(place, fetched, ledger, None)
+}
+
+/// As `assemble`, stopping after the concept `until` (held-out checks of what earlier concepts make
+/// need not run the rest).
+pub fn assemble_until(place: Place, fetched: sources::Fetched, mut ledger: Ledger, until: Option<&str>) -> Result<World> {
+    let t = Instant::now();
+    let facts = fuse::fuse(fetched.facts, &mut ledger);
+    ledger.stage("fusion", t);
+    if facts.get("road").is_empty() {
+        bail!("no source produced any road for this place; refusing to build a map without streets");
+    }
+    let mut w = World::new(place, facts, fetched.evidence, ledger);
+    w.rasters = fetched.rasters;
+    let t = Instant::now();
+    crate::register::run(&mut w.rasters, w.half, &mut w.ledger)?;
+    w.ledger.stage("registration", t);
+    w.map.meta.attribution = fetched.attribution;
+    if let Some(dir) = std::env::var_os("MAPMAKER_DUMP_RASTERS") {
+        std::fs::create_dir_all(&dir)?;
+        for r in &w.rasters {
+            r.dump(std::path::Path::new(&dir))?;
+        }
+    }
+    let p: Pipeline = defs::load("pipeline")?;
+    if let Some(u) = until.filter(|u| !p.build.iter().any(|n| n == u)) {
+        bail!("no concept {u} in defs/pipeline.toml");
+    }
+    for name in &p.build {
+        let t = Instant::now();
+        concepts::run(name, &mut w)?;
+        w.ledger.stage(name, t);
+        if until == Some(name.as_str()) {
+            break;
+        }
+    }
+    finish(&mut w);
+    Ok(w)
+}
+
+/// Keep buildings reaching into the square, renumber them, and write the lots.
+fn finish(w: &mut World) {
+    let mut remap = vec![usize::MAX; w.bld.len()];
+    for (i, b) in w.bld.iter().enumerate() {
+        // a building reaching into the square is in the map whole (a share rule would drop a large one on the edge)
+        if b.poly.intersection(&w.bounds).unsigned_area() > map::gx::gd().sliver_area {
+            remap[i] = w.map.buildings.len();
+            let mut rec = b.b.clone();
+            rec.id = w.map.buildings.len();
+            w.map.buildings.push(rec);
+        }
+    }
+    let keep = |i: &usize| (remap[*i] != usize::MAX).then(|| remap[*i]);
+    w.map.lots = w
+        .lots
+        .iter()
+        .map(|l| {
+            let mut r = l.rec.clone();
+            r.house = l.house.and_then(|i| keep(&i));
+            r.buildings = r.buildings.iter().filter_map(keep).collect();
+            r
+        })
+        .collect();
+    let m = &mut w.map.meta;
+    m.lat = w.place.lat;
+    m.lon = w.place.lon;
+    m.half_size = w.half;
+    m.label = w.place.label.clone();
+    m.generated_by = format!("mapmaker {}", env!("CARGO_PKG_VERSION"));
+}

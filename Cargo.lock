@@ -300,6 +300,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
+name = "cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "map",
+ "observe",
+ "serde_json",
+ "sources",
+ "verify",
+]
+
+[[package]]
 name = "cmake"
 version = "0.1.58"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1058,19 +1070,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
-name = "mapmaker"
+name = "map"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "flate2",
  "geo",
- "image",
- "rayon",
  "serde",
  "serde_json",
- "tiff",
  "toml",
- "ureq",
 ]
 
 [[package]]
@@ -1502,6 +1509,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "observe"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "geo",
+ "map",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sources",
+ "toml",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1850,6 +1871,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rules"
+version = "0.1.0"
+dependencies = [
+ "toml",
+]
+
+[[package]]
 name = "rustc-hash"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2110,6 +2138,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd538fb6910ac1099850255cf94a94df6551fbdd602454387d0adb2d1ca6dead"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "sources"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "geo",
+ "image",
+ "map",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tiff",
+ "ureq",
 ]
 
 [[package]]
@@ -2424,6 +2468,22 @@ name = "utf8-zero"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b8c0a043c9540bae7c578c88f91dda8bd82e59ae27c21baca69c8b191aaf5a6e"
+
+[[package]]
+name = "verify"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "geo",
+ "image",
+ "map",
+ "observe",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sources",
+ "toml",
+]
 
 [[package]]
 name = "version_check"

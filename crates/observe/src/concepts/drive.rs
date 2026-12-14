@@ -1,0 +1,267 @@
+//! Driveways: only where a source shows one. A mapped driveway line gives a drive along it; the
+//! imagery gives one where pavement at least a drive wide reaches the lot's frontage. A lot with
+//! neither has no drive. Where a drive meets the street and the imagery shows pavement across the
+//! land between, an apron crosses it and the curb there is lowered.
+
+use map::claims::matches;
+use map::grid::Mask;
+use map::gx::{self, P};
+use crate::world::World;
+use anyhow::Result;
+use geo::{Intersects, MultiPolygon};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Def {
+    paved: Vec<String>,
+    /// pavement narrower than this is not a drive (it may be a walk)
+    min_width: f64,
+    min_area: f64,
+    /// pavement this close to the frontage reaches it
+    touch: f64,
+    /// a mapped driveway line: road claims matching all of these
+    line_when: BTreeMap<String, String>,
+    line_width: f64,
+    smooth: f64,
+    /// an apron is drawn when this share of the land between drive and carriageway is paved
+    apron_share: f64,
+    /// surface of pavement on a lot that has no way onto the street
+    pad_surface: String,
+    /// how far from the lot the carriageway may be
+    max_reach: f64,
+    /// cover classes that hide the ground (crowns): a seen drive continues under them straight to
+    /// the frontage, at most `max_hidden` m
+    hidden: Vec<String>,
+    max_hidden: f64,
+    /// a frontage run is split where it turns by more than this (degrees)
+    bend_deg: f64,
+    /// the surface a drive gets on a lot with a house, and on other lots
+    house_surface: String,
+    other_surface: String,
+}
+
+pub fn run(w: &mut World) -> Result<()> {
+    let d: Def = w.def("drive")?;
+    let Some(cov) = w.cover.clone() else {
+        w.ledger.gap("driveways from imagery", "no aerial cover here");
+        return Ok(());
+    };
+    let paved_classes: Vec<&str> = d.paved.iter().map(String::as_str).collect();
+    let lines: Vec<Vec<P>> = w.facts.get("road").iter().filter(|c| d.line_when.iter().all(|(k, p)| matches(c.s(k), p))).filter_map(|c| c.line().cloned()).collect();
+    let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
+    let walk_zone = gx::minus(&w.net.outer, &w.net.kerbside);
+    let lots_all = gx::union_all(&w.lots.iter().map(|l| l.poly.clone()).collect::<Vec<_>>());
+    // land a drive may cross on its way to the carriageway: not lots, carriageway, sidewalk or buildings
+    let crossable = gx::minus(&w.bounds, &gx::union_all(&[lots_all.clone(), w.net.carriage.clone(), walk_zone.clone(), blds.clone()]));
+    let mut carriage_edge = gx::SegIndex::new();
+    carriage_edge.add_mp(&w.net.carriage, 0);
+    let hidden_classes: Vec<&str> = d.hidden.iter().map(String::as_str).collect();
+    let (mut from_line, mut from_air, mut aprons, mut bridged, mut under, mut pads) = (0, 0, 0, 0, 0, 0);
+    let mut cuts: Vec<MultiPolygon> = vec![];
+    for li in 0..w.lots.len() {
+        if w.lots[li].front.is_empty() {
+            continue;
+        }
+        let lot_poly = w.lots[li].poly.clone();
+        let win = cov.mask(&paved_classes, &lot_poly, d.touch + d.min_width);
+        let inside = Mask::of(&win, &gx::minus(&gx::minus(&lot_poly, &blds), &gx::parts_near(&w.mapped, &lot_poly)));
+        let paved = win.and(&inside);
+        let front_strips: Vec<MultiPolygon> = w.lots[li].front.iter().map(|(a, b)| gx::strip(&[*a, *b], d.touch, d.touch)).collect();
+        let front = Mask::of(&win, &gx::union_all(&front_strips));
+        // cells a drive may run on toward its frontage: hidden under crowns, or pavement too thin to be a drive alone
+        let hidden = cov.mask(&hidden_classes, &lot_poly, d.touch + d.min_width).and(&inside).or(&paved);
+        let mut drive = Mask::like(&win);
+        let mut src = "";
+        for part in paved.open(d.min_width / 2.0).parts() {
+            if (part.len() as f64 * win.cell * win.cell) < d.min_area {
+                continue;
+            }
+            let mut mine = Mask::from_cells(&win, &part);
+            let added = under_crowns(&mut mine, &hidden, &w.lots[li].front, &front_strips, d.max_hidden);
+            if mine.v.iter().zip(&front.v).any(|(a, b)| *a && *b) {
+                for (k, on) in mine.v.iter().enumerate() {
+                    drive.v[k] |= *on;
+                }
+                src = "imagery";
+                bridged += added as usize;
+            }
+        }
+        let mut poly = drive.polys(d.smooth);
+        let mine: Vec<MultiPolygon> = lines.iter().filter(|l| geo::LineString::new(l.to_vec()).intersects(&lot_poly)).map(|l| gx::strip(l, d.line_width / 2.0, d.line_width / 2.0)).collect();
+        if !mine.is_empty() {
+            poly = gx::union_all(&[poly, gx::union_all(&mine)]);
+            src = "mapped line";
+        }
+        let poly = gx::clean(gx::minus(&gx::inter(&poly, &lot_poly), &blds));
+        if poly.0.is_empty() {
+            continue;
+        }
+        // a drive is connected: it meets the curb or the sidewalk, or an apron crosses to it
+        let mut links: Vec<(Option<(MultiPolygon, bool)>, MultiPolygon)> = vec![];
+        // apron across the verge where the drive meets the frontage
+        // each straight piece of a frontage run (a corner lot's run bends round the corner)
+        let runs: Vec<Vec<P>> = w.lots[li].rec.frontage.iter().flat_map(|r| straight_pieces(&r.iter().map(|q| P { x: q[0], y: q[1] }).collect::<Vec<_>>(), d.bend_deg)).collect();
+        for run in runs {
+            let contact = gx::inter(&gx::strip(&run, d.touch, d.touch), &poly);
+            if contact.0.is_empty() {
+                continue;
+            }
+            // the contact's extent along the frontage run
+            let ss: Vec<f64> = contact.0.iter().flat_map(|p| p.exterior().0.iter().map(|q| gx::line_closest(*q, &run).1)).collect();
+            let (s0, s1) = (ss.iter().cloned().fold(f64::MAX, f64::min), ss.iter().cloned().fold(f64::MIN, f64::max));
+            if s1 - s0 < d.min_width {
+                continue;
+            }
+            let (p0, p1) = (gx::along(&run, s0).0, gx::along(&run, s1).0);
+            let t = gx::norm(gx::sub(p1, p0));
+            let n = gx::perp(t);
+            // the street side is the side away from the lot
+            let probe = gx::add(gx::lerp(p0, p1, 0.5), gx::mul(n, d.touch));
+            let out = if lot_poly.intersects(&geo::Point(probe)) { gx::mul(n, -1.0) } else { n };
+            // the land crossed on the way to the carriageway (right-of-way lawn, verge; not the sidewalk)
+            let mid = gx::lerp(p0, p1, 0.5);
+            let Some((reach, _)) = carriage_edge.ray(mid, out, d.max_reach) else { continue };
+            let band = gx::mp(gx::poly(vec![p0, p1, gx::add(p1, gx::mul(out, reach)), gx::add(p0, gx::mul(out, reach)), p0]));
+            let across = gx::clean(gx::inter(&band, &gx::parts_near(&crossable, &band)));
+            let grown = geo::Buffer::buffer(&band, d.touch);
+            let cut = gx::inter(&grown, &gx::parts_near(&w.net.carriage, &grown));
+            if across.0.is_empty() {
+                // the drive meets the sidewalk or the curb directly
+                links.push((None, cut));
+                continue;
+            }
+            // the share of the land seen: cells under crowns are neither paved nor not; a drive that
+            // reaches its frontage with the land beyond all hidden continues across it
+            let wa = cov.mask(&paved_classes, &across, 0.0);
+            let am = Mask::of(&wa, &across);
+            let hid = am.and(&cov.mask(&hidden_classes, &across, 0.0)).count();
+            let visible = am.count().saturating_sub(hid);
+            let share = if visible == 0 { 1.0 } else { wa.and(&am).count() as f64 / visible as f64 };
+            if share >= d.apron_share {
+                links.push((Some((across, visible == 0)), cut));
+            }
+        }
+        // pavement with no way onto the street is a pad, not a drive
+        if links.is_empty() && src != "mapped line" {
+            w.surface(&d.pad_surface, &poly, Some(li), false, src);
+            pads += 1;
+            continue;
+        }
+        match src {
+            "mapped line" => from_line += 1,
+            _ => from_air += 1,
+        }
+        let lot = &mut w.lots[li];
+        lot.rec.driveway = true;
+        lot.drive = Some(poly.clone());
+        let surf = if lot.house.is_some() { d.house_surface.clone() } else { d.other_surface.clone() };
+        w.surface(&surf, &poly, Some(li), false, src);
+        for (apron, cut) in links {
+            if let Some((across, hidden)) = apron {
+                if hidden {
+                    under += 1;
+                }
+                w.surface(&surf, &across, None, hidden, if hidden { "under tree crowns" } else { "imagery" });
+                w.paved.push(across);
+                aprons += 1;
+            }
+            cuts.push(cut);
+        }
+    }
+    w.ledger.observe("paved pads with no way onto the street (not drives)", pads);
+    w.cuts.extend(cuts);
+    w.ledger.observe("driveways from a mapped driveway line", from_line);
+    w.ledger.observe("driveways from pavement in the imagery", from_air);
+    w.ledger.observe("drive aprons across the verge seen in the imagery", aprons);
+    w.ledger.infer("drive pieces continued under tree crowns or along thin pavement to the frontage", bridged);
+    w.ledger.infer("drive aprons across a verge hidden under tree crowns", under);
+    Ok(())
+}
+
+/// a seen drive continued straight toward each frontage segment through cells hidden under crowns
+/// (or thin pavement): a walk from the drive across the segment's normal that reaches the segment's
+/// line, and crosses only drive and such cells (or the strip along the line) within `max` m, adds the
+/// cells it crossed. True if any added.
+fn under_crowns(drive: &mut Mask, hidden: &Mask, front: &[(P, P)], strips: &[MultiPolygon], max: f64) -> bool {
+    let cell = drive.cell;
+    let at = |p: P| -> Option<usize> {
+        let (i, j) = ((p.x - drive.x0) / cell, (p.y - drive.y0) / cell);
+        (i >= 0.0 && j >= 0.0 && (i as usize) < drive.nx && (j as usize) < drive.ny).then(|| j as usize * drive.nx + i as usize)
+    };
+    let centre = |k: usize| P { x: drive.x0 + (k % drive.nx) as f64 * cell + cell / 2.0, y: drive.y0 + (k / drive.nx) as f64 * cell + cell / 2.0 };
+    let start: Vec<usize> = (0..drive.v.len()).filter(|&k| drive.v[k]).collect();
+    let mut add: Vec<usize> = vec![];
+    for (si, (a, b)) in front.iter().enumerate() {
+        let len = gx::dist(*a, *b);
+        if len <= 0.0 {
+            continue;
+        }
+        let u = gx::mul(gx::sub(*b, *a), 1.0 / len);
+        let strip = Mask::of(drive, &strips[si]);
+        for &k in &start {
+            let c = centre(k);
+            let t = gx::dot(gx::sub(c, *a), u);
+            if t < 0.0 || t > len {
+                continue;
+            }
+            // toward the segment's line
+            let foot = gx::add(*a, gx::mul(u, t));
+            let off = gx::dist(c, foot);
+            if off > max || off <= 0.0 {
+                continue;
+            }
+            let dir = gx::mul(gx::sub(foot, c), 1.0 / off);
+            let mut crossed = vec![];
+            // up to the frontage line itself; the strip along it counts as reached ground
+            let mut s = cell;
+            loop {
+                if s >= off {
+                    add.extend(crossed);
+                    break;
+                }
+                let Some(q) = at(gx::add(c, gx::mul(dir, s))) else { break };
+                if (hidden.v[q] || strip.v[q]) && !drive.v[q] {
+                    crossed.push(q);
+                } else if !drive.v[q] {
+                    break;
+                }
+                s += cell;
+            }
+        }
+    }
+    for &q in &add {
+        drive.v[q] = true;
+    }
+    !add.is_empty()
+}
+
+/// a polyline cut where its direction turns by more than `bend` degrees from its piece's start
+fn straight_pieces(l: &[P], bend: f64) -> Vec<Vec<P>> {
+    let cos = bend.to_radians().cos();
+    let mut out = vec![];
+    let mut cur: Vec<P> = vec![];
+    let mut dir: Option<P> = None;
+    for w in l.windows(2) {
+        let d = gx::norm(gx::sub(w[1], w[0]));
+        if cur.is_empty() {
+            cur.push(w[0]);
+        }
+        if let Some(d0) = dir {
+            if gx::dot(d0, d) < cos {
+                out.push(std::mem::take(&mut cur));
+                cur.push(w[0]);
+                dir = None;
+            }
+        }
+        if dir.is_none() {
+            dir = Some(d);
+        }
+        cur.push(w[1]);
+    }
+    if cur.len() > 1 {
+        out.push(cur);
+    }
+    out
+}

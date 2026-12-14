@@ -20,7 +20,7 @@ An address goes in. Out comes a neighbourhood that is coherent and matches reali
 - A **native viewer**, no web frameworks.
 
 ## Design
-- **Concepts.** One module `crates/mapmaker/src/concepts/<name>.rs` plus one definition `defs/concepts/<name>.toml` holding every value it uses. `defs/pipeline.toml` gives the order: canopy, aerial_cover, building, building_check, building_seen, building_height, roof, street, street_profile, street_zone, bridge, block, lot, frontage, mapped_area, drive, walk, door, barrier, gate, street_surface, ground, tree, shrub, prop, marking.
+- **Concepts.** One module `crates/observe/src/concepts/<name>.rs` plus one definition `defs/concepts/<name>.toml` holding every value it uses. `defs/pipeline.toml` gives the order: canopy, aerial_cover, building, building_check, building_seen, building_height, roof, street, street_profile, street_zone, bridge, block, lot, frontage, mapped_area, drive, walk, door, barrier, gate, street_surface, ground, tree, shrub, prop, marking.
 - **Measured values instead of regional priors.** A definition value can be `{ measure = "median" | "share" | "mode", kind, attr, valid, min_samples, default }`, resolved from evidence claims around the place; the ledger records each as measured (with its sample count) or as the default.
 - **Sources** are manifests (`sources/*.json`): OSM (facts and evidence), county/city ArcGIS layers found by catalogue search (buildings, parcels, trees, fences, street lights, signs, poles, hydrants), Microsoft ML footprints, USGS 3DEP lidar (Entwine), NAIP, local orthophotos found by search, Meta/WRI canopy height, and SegFormer (ISPRS Potsdam) run on the orthophoto. Fetched in parallel, cached in `out/cache`; `MAPMAKER_OFFLINE=1` builds from the cache alone. A source that fails fails the build.
 - **Sources speak claims**, fused by manifest priority with a conflict log; footprints are exclusive (two sharing over 30% are one building; overlaps are trimmed to the better source). Every run writes `ledger.json`: sources, measured parameters, every inference with its count, conflicts, gaps, stage times.
@@ -29,11 +29,11 @@ An address goes in. Out comes a neighbourhood that is coherent and matches reali
 
 ## Running
 ```
-cargo run --release -p mapmaker -- build --address "..." [--label L]   # or: build LAT LON [--half M]
-cargo run --release -p mapmaker -- check out/<dir>      # coherence rules on the map
-cargo run --release -p mapmaker -- photos out/<dir>     # street photos against the map (verification only)
-cargo run --release -p mapmaker -- verify LAT LON       # held-out sources (defs/verify.toml)
-cargo run --release -p mapmaker -- plan out/<dir>/map.json out.png [--window x0,y0,x1,y1] [--px-per-m K]
+cargo run --release --bin mapmaker -- build --address "..." [--label L]   # or: build LAT LON [--half M]
+cargo run --release --bin mapmaker -- check out/<dir>      # coherence rules on the map
+cargo run --release --bin mapmaker -- photos out/<dir>     # street photos against the map (verification only)
+cargo run --release --bin mapmaker -- verify LAT LON       # held-out sources (defs/verify.toml)
+cargo run --release --bin mapmaker -- plan out/<dir>/map.json out.png [--window x0,y0,x1,y1] [--px-per-m K]
 cargo test --release                                    # offline tests (synthetic block, viewer input)
 MAPMAKER_DUMP_RASTERS=dir ...build...                   # rasters as pgm for inspection
 ```

@@ -1,0 +1,16 @@
+[package]
+name = "cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "mapmaker"
+path = "src/main.rs"
+
+[dependencies]
+map.workspace = true
+sources.workspace = true
+observe.workspace = true
+verify.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,169 @@
+//! Fusion: claims of the same kind from different sources that describe the same object become one
+//! object. The higher-priority source keeps its geometry; attributes are filled in priority order,
+//! and every disagreement is logged in the ledger. Objects of one source unit never merge with each
+//! other (a source does not repeat itself; adapters deduplicate).
+
+use map::claims::{ByKind, Claim, Geom};
+use map::defs;
+use map::ledger::Ledger;
+use geo::{Area, BooleanOps, BoundingRect, Coord};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FuseDef {
+    /// points closer than this are one object
+    pub point_match: f64,
+    /// areas match when intersection over union exceeds this, or the overlap exceeds `area_contained` of the smaller
+    pub area_iou: f64,
+    pub area_contained: f64,
+    /// kinds whose objects never overlap one another (one footprint per spot): two of them overlapping
+    /// more than `exclusive_contained` of the smaller are one object outlined twice
+    pub exclusive: Vec<String>,
+    pub exclusive_contained: f64,
+    /// lines match when `line_share` of one lies within `line_match` of the other
+    pub line_match: f64,
+    pub line_share: f64,
+    /// a matched outline under this share of the other's area is a part of it: its attributes are not the whole's
+    pub part_ratio: f64,
+    /// grid cell of the spatial index
+    pub cell: f64,
+}
+
+static D: OnceLock<FuseDef> = OnceLock::new();
+
+fn seg_dist(p: Coord, a: Coord, b: Coord) -> f64 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 > 0.0 { (((p.x - a.x) * dx + (p.y - a.y) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    ((p.x - a.x - t * dx).powi(2) + (p.y - a.y - t * dy).powi(2)).sqrt()
+}
+
+pub fn line_dist(p: Coord, l: &[Coord]) -> f64 {
+    l.windows(2).map(|w| seg_dist(p, w[0], w[1])).fold(f64::INFINITY, f64::min)
+}
+
+fn same(a: &Claim, b: &Claim, d: &FuseDef) -> bool {
+    match (&a.geom, &b.geom) {
+        (Geom::Point(p), Geom::Point(q)) => ((p.x - q.x).powi(2) + (p.y - q.y).powi(2)).sqrt() <= d.point_match,
+        (Geom::Area(x), Geom::Area(y)) => {
+            let i = x.intersection(y).unsigned_area();
+            if i <= 0.0 {
+                return false;
+            }
+            let (ax, ay) = (x.unsigned_area(), y.unsigned_area());
+            let contained = if d.exclusive.iter().any(|k| *k == a.kind) { d.exclusive_contained } else { d.area_contained };
+            i / (ax + ay - i) > d.area_iou || i > contained * ax.min(ay)
+        }
+        (Geom::Line(x), Geom::Line(y)) => {
+            let share = |s: &[Coord], o: &[Coord]| s.iter().filter(|p| line_dist(**p, o) <= d.line_match).count() as f64 / s.len().max(1) as f64;
+            share(x, y) >= d.line_share || share(y, x) >= d.line_share
+        }
+        _ => false,
+    }
+}
+
+/// whether two matched claims outline the same thing (not one a part of the other): only then do
+/// attributes pass between them (a canopy's "roof" type is not the type of the building it touches)
+fn same_extent(a: &Claim, b: &Claim, d: &FuseDef) -> bool {
+    match (&a.geom, &b.geom) {
+        (Geom::Area(x), Geom::Area(y)) => {
+            let (ax, ay) = (x.unsigned_area(), y.unsigned_area());
+            ax.min(ay) / ax.max(ay).max(f64::MIN_POSITIVE) >= d.part_ratio
+        }
+        _ => true,
+    }
+}
+
+fn bbox(c: &Claim) -> (Coord, Coord) {
+    match &c.geom {
+        Geom::Point(p) => (*p, *p),
+        Geom::Line(l) => {
+            let r = geo::LineString::new(l.clone()).bounding_rect().unwrap();
+            (r.min(), r.max())
+        }
+        Geom::Area(a) => {
+            let r = a.bounding_rect().unwrap_or(geo::Rect::new(Coord::zero(), Coord::zero()));
+            (r.min(), r.max())
+        }
+    }
+}
+
+pub fn fuse(claims: Vec<Claim>, ledger: &mut Ledger) -> ByKind {
+    let d = defs::once(&D, "fusion");
+    let mut by: BTreeMap<String, Vec<Claim>> = BTreeMap::new();
+    for c in claims {
+        by.entry(c.kind.clone()).or_default().push(c);
+    }
+    let mut out = ByKind::default();
+    for (kind, mut cs) in by {
+        // highest priority first; within a priority, stable by source and id
+        cs.sort_by(|a, b| b.priority.cmp(&a.priority).then(a.attrs_only.cmp(&b.attrs_only)).then(a.source.cmp(&b.source)).then(a.fid.cmp(&b.fid)));
+        let mut kept: Vec<Claim> = vec![];
+        let mut grid: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+        let cell = |v: f64| (v / d.cell).floor() as i64;
+        let mut merged = 0usize;
+        let mut parts = 0usize;
+        let mut dropped_attrs_only = 0usize;
+        for c in cs {
+            let (lo, hi) = bbox(&c);
+            let pad = d.point_match.max(d.line_match);
+            let mut cands: Vec<usize> = vec![];
+            for gx in cell(lo.x - pad)..=cell(hi.x + pad) {
+                for gy in cell(lo.y - pad)..=cell(hi.y + pad) {
+                    if let Some(v) = grid.get(&(gx, gy)) {
+                        cands.extend(v);
+                    }
+                }
+            }
+            cands.sort();
+            cands.dedup();
+            let hit = cands.into_iter().find(|&i| kept[i].unit != c.unit && same(&kept[i], &c, d));
+            match hit {
+                Some(i) => {
+                    merged += 1;
+                    let whole = same_extent(&kept[i], &c, d);
+                    if !whole {
+                        parts += 1;
+                    }
+                    let k = &mut kept[i];
+                    for (a, v) in c.attrs.iter().filter(|_| whole) {
+                        match k.attrs.get(a) {
+                            None => {
+                                k.attrs.insert(a.clone(), v.clone());
+                            }
+                            Some(o) if o != v && !o.is_null() && !v.is_null() => {
+                                ledger.conflicts.push(format!("{kind} {} vs {}: {a} = {o} kept over {v}", k.key(), c.key()));
+                            }
+                            _ => {}
+                        }
+                    }
+                    k.attrs.entry("also_from".into()).or_insert_with(|| serde_json::json!([])).as_array_mut().map(|v| v.push(serde_json::json!(c.key())));
+                }
+                None if c.attrs_only => dropped_attrs_only += 1,
+                None => {
+                    let i = kept.len();
+                    for gx in cell(lo.x)..=cell(hi.x) {
+                        for gy in cell(lo.y)..=cell(hi.y) {
+                            grid.entry((gx, gy)).or_default().push(i);
+                        }
+                    }
+                    kept.push(c);
+                }
+            }
+        }
+        if merged > 0 {
+            ledger.observe(&format!("{kind}: claims merged across sources"), merged);
+            ledger.observe(&format!("{kind}: merged claims that are a part of the kept one (their attributes not taken)"), parts);
+        }
+        if dropped_attrs_only > 0 {
+            ledger.observe(&format!("{kind}: attribute-only claims matching no object"), dropped_attrs_only);
+        }
+        for c in kept {
+            out.push(c);
+        }
+    }
+    out
+}
