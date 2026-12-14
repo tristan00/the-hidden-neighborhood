@@ -26,6 +26,7 @@ mod check;
 mod colour;
 mod commons;
 mod compare;
+mod facade;
 mod fetch;
 mod pose;
 pub mod probe;
@@ -144,6 +145,8 @@ pub(crate) struct Def {
     boundary: compare::BoundaryDef,
     /// the facade colour difference on the side-by-side sheet (`colour`)
     difference: colour::DifferenceDef,
+    /// facades read in the photos (`facade`)
+    facade: facade::FacadeDef,
 }
 
 /// the photo-only pose (`pose`)

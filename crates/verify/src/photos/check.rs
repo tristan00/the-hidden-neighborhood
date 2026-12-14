@@ -264,6 +264,8 @@ pub(super) fn run_service(map_dir: &Path, d: &Def, svc: &Service, map: &Map) -> 
     funnel.insert("without_a_photo_only_pose".into(), json!(no_pose));
     funnel.insert("posed".into(), json!(posed.len()));
     let mut report = super::compare::compare(d, svc, map, &scene, &groups, &class_group, &names, &posed, &out)?;
+    // facades read in the photos beside the map's (photos/facade.rs); a failed reader is a reason
+    report["facade"] = super::facade::run(d, svc, map, &scene, &groups, &posed, &out).unwrap_or_else(|e| json!({"read": 0, "reason": format!("{e:#}")}));
     let stated = json!({
         "photos": ch.stated_off.len(), "median": quantile(&ch.stated_off, 0.5), "p90": quantile(&ch.stated_off, crate::P90),
         "within_heading_agree": ch.stated_off.iter().filter(|o| **o <= d.pose.heading_agree).count(),

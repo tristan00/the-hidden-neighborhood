@@ -304,3 +304,43 @@ kappa = 0.128419
 lab_offset = 0.137931
 scale = [116.0, 500.0, 200.0]
 l_offset = 16.0
+
+# Facades read in the photos (crates/verify/src/photos/facade.rs, tools/facade_read.py; EVL-021,
+# EVL-022). A check only: the builder never reads it, no fill rate or render is tuned on it.
+# The facade parser: SegFormer fine-tuned on the CMP Facade database (Tylecek and Sara 2013; the
+# fine-tune LOST_WORK 4.1 swapped in for a degenerate one), its window, door and balcony classes;
+# blobs under 30 px (a 5 x 6 px speck) are noise. The material model: CLIP ViT-L/14 (Radford et al.
+# 2021) zero-shot over material label groups only (no aesthetic groups). Photos sharing under 2000
+# building pixels with the map (about 1 % of a 640 x 360 view) are not read; the building is found
+# 1 m at a time out to 80 m along the middle of the shared pixels.
+[facade]
+script = "tools/facade_read.py"
+python = "python"
+packages = [["torch", "torch"], ["transformers", "transformers"], ["PIL", "pillow"], ["scipy", "scipy"]]
+parser = "Xpitfire/segformer-finetuned-segments-cmp-facade"
+clip = "openai/clip-vit-large-patch14"
+min_blob_px = 30
+building = "building"
+min_px = 2000
+step = 1.0
+reach = 80.0
+[facade.classes]
+windows = ["window"]
+doors = ["door"]
+balconies = ["balcony"]
+# label texts and the map materials each stands for (OSM building:material / roof:material values)
+[facade.labels.wall]
+brick = { text = "a photo of a brick wall", map = ["brick"] }
+stone = { text = "a photo of a stone wall", map = ["stone", "sandstone", "limestone"] }
+plaster = { text = "a photo of a plastered or rendered wall", map = ["plaster", "render", "stucco"] }
+wood = { text = "a photo of a wooden clapboard wall", map = ["wood", "timber_framing"] }
+concrete = { text = "a photo of a bare concrete wall", map = ["concrete"] }
+glass = { text = "a photo of a glass curtain wall", map = ["glass", "mirror"] }
+metal = { text = "a photo of a metal-clad wall", map = ["metal", "steel"] }
+siding = { text = "a photo of a wall with vinyl siding", map = ["vinyl", "siding", "plastic"] }
+[facade.labels.roof]
+tile = { text = "a photo of a roof of clay tiles", map = ["roof_tiles", "tile", "clay"] }
+slate = { text = "a photo of a slate roof", map = ["slate"] }
+shingle = { text = "a photo of an asphalt shingle roof", map = ["asphalt", "tar_paper", "shingle"] }
+metal = { text = "a photo of a metal roof", map = ["metal", "copper", "zinc"] }
+concrete = { text = "a photo of a flat concrete or gravel roof", map = ["concrete", "gravel"] }
