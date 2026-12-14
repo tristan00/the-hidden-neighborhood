@@ -6,12 +6,13 @@ use render_kit::Rgb;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-/// a roof form over the footprint's bounding rectangle along roof_dir
+/// a roof form over the footprint's bounding rectangle along roof_dir (a radial one over the
+/// outline itself)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoofForm {
     /// "flat", "ridge" (slopes across the ridge, and from the ends when hipped), "shed" (one slope
-    /// along roof_dir) or "radial" (rising from all round to the middle)
+    /// along roof_dir) or "radial" (rising from every wall of the outline to its middle)
     pub kind: String,
     /// the half profile from the eave to the top: [share of the way in, share of the rise] points
     /// from [0, 0] to [1, 1], each segment no steeper than the one before (concave)
@@ -31,9 +32,6 @@ pub struct RoofForm {
     /// "ridge": the end slopes rise over the half length to one apex (else at the sides' pitch)
     #[serde(default)]
     pub apex: bool,
-    /// the roof reaches past the walls by `overhang`
-    #[serde(default)]
-    pub eaves: bool,
 }
 
 impl RoofForm {
@@ -54,26 +52,27 @@ impl RoofForm {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Roofs {
-    /// a pitched roof reaches this far past its walls (m)
-    pub overhang: f64,
     /// roof heights (shares of the rise) closer than this are one plane
     pub plane_tolerance: f64,
-    /// a courtyard at least this wide (4 area / perimeter, m) has the roof slope down to it
-    pub courtyard_width: f64,
-    /// a radial roof (dome, cone) is drawn with this many sides
-    pub radial_sides: usize,
-    /// roof colour by material, where the map gives no roof colour; "default" for the others
+    /// the roof's thickness at its edges past the walls (m): fascia and soffit
+    pub thickness: f64,
+    /// roof colour by material, where the map gives no roof colour
     pub colour: BTreeMap<String, Rgb>,
-    /// how each roof form the map states is drawn; others take "default"
+    /// how each roof form the map can state is drawn
     pub form: BTreeMap<String, RoofForm>,
 }
 
 impl Roofs {
     pub fn load() -> Result<Roofs> {
         let r: Roofs = map::defs::load("render/roofs")?;
-        ensure!(r.colour.contains_key("default"), "defs/render/roofs.toml: [colour] needs a default entry");
-        ensure!(r.form.contains_key("default"), "defs/render/roofs.toml: [form] needs a default entry");
-        ensure!(r.radial_sides >= 3, "defs/render/roofs.toml: radial_sides is at least 3");
+        ensure!(r.colour.contains_key("unknown"), "defs/render/roofs.toml: [colour] needs an unknown entry (no source states the material)");
+        // every form the map can state (defs/concepts/roof.toml: its sloped and flat names)
+        let vocab = map::defs::raw("concepts/roof")?;
+        for key in ["sloped", "flat"] {
+            for name in vocab.get(key).and_then(|v| v.as_str()).unwrap_or_default().split('|').filter(|n| !n.is_empty()) {
+                ensure!(r.form.contains_key(name), "defs/render/roofs.toml: [form] has no {name} (a roof defs/concepts/roof.toml can state)");
+            }
+        }
         for (name, f) in &r.form {
             let bad = |why: &str| anyhow!("defs/render/roofs.toml: [form.{name}] {why}");
             match f.kind.as_str() {
@@ -100,8 +99,9 @@ impl Roofs {
         Ok(r)
     }
 
-    /// the form drawn for a roof name (the default form for a name not listed)
-    pub fn form(&self, name: &str) -> &RoofForm {
-        self.form.get(name).unwrap_or(&self.form["default"])
+    /// the form drawn for a roof name: none for a name the renderer has no drawing for (the map
+    /// states a roof outside its vocabulary)
+    pub fn form(&self, name: &str) -> Option<&RoofForm> {
+        self.form.get(name)
     }
 }

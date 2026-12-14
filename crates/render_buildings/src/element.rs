@@ -1,5 +1,5 @@
 //! What is built onto a building (Building.elements: balconies, canopies, awnings, dormers, bay
-//! windows, porches, steps, fire escapes, signs, chimneys, drainpipes, cornices, wall fittings, ...),
+//! windows, porches, steps, fire escapes, signs, chimneys, gutters, downpipes, cornices, wall fittings, ...),
 //! each drawn from its row in the part table (defs/render/parts.toml, render_kit::parts): the row
 //! `wall/<kind>` where there is one (a sign on a wall is not a sign on its post), else `<kind>`,
 //! else the table's marker (counted and reported). It stands at its point on the wall facing away

@@ -16,6 +16,12 @@ wall = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 roof = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 door = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 window = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+plinth = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+frame = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+trim = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+# glass: smooth, so the sky and the sun show in it (float glass reflects about 4% at normal
+# incidence: Fresnel with n = 1.52), not metallic
+glass = { roughness = 0.1, metallic = 0.0, reflectance = 0.5 }
 sign = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 bark = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 foliage = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
@@ -24,7 +30,6 @@ gate = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 prop = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 wire = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 # keys the area crates draw with so each can be given its own look here (all matte for now, as above)
-glass = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 water = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 fabric = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 vehicle = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }

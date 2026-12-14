@@ -143,7 +143,7 @@ pub struct World {
     /// aerial land cover, when imagery exists
     /// the canopy raster sees young, small trees (set by the canopy concept)
     pub canopy_sees_small_trees: bool,
-    pub cover: Option<crate::concepts::aerial_cover::Cover>,
+    pub cover: Option<crate::cover::Cover>,
     pub map: Map,
 }
 

@@ -114,7 +114,7 @@ pub fn run(place: Place, out: &std::path::Path) -> Result<()> {
     // the map with every source, for the same comparisons: what each one gives when nothing is
     // withheld (a comparison that scores low even then measures the comparison, not the builder);
     // built beside the holdouts' rebuilds
-    let (given, held) = rayon::join(|| build::assemble(place.clone(), fetched.clone(), Ledger::default()), || d.holdout.par_iter().map(|h| -> Result<(Value, Vec<Claim>)> {
+    let (given, held) = rayon::join(|| build::assemble(place.clone(), fetched.clone(), Ledger::default(), &concepts::run), || d.holdout.par_iter().map(|h| -> Result<(Value, Vec<Claim>)> {
         let t = std::time::Instant::now();
         let take = |c: &Claim| matches(Some(&c.source), &h.source) && matches(Some(&c.kind), &h.kind);
         let stated = |c: &Claim| h.attrs.is_empty() || c.attrs.keys().any(|k| matches(Some(k), &h.attrs));
@@ -137,7 +137,7 @@ pub fn run(place: Place, out: &std::path::Path) -> Result<()> {
                 }
             }
             let until = (!h.until.is_empty()).then_some(h.until.as_str());
-            let built = build::assemble_until(place.clone(), f, Ledger::default(), until)?;
+            let built = build::assemble_until(place.clone(), f, Ledger::default(), until, &concepts::run)?;
             let map = &built.map;
             // each holdout's map is kept beside the result, to look at what was missed
             let dir = out.join("verify");

@@ -986,8 +986,8 @@ lettered = [{ shape = "text", at = [0, "d", -0.25], size = ["w * 0.9", 0.0, 0.25
 size = [3.0, 0.08, 0.6]
 material = "sign"
 parts = [{ shape = "text", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [40, 40, 40], tint = true, ink = [241, 240, 234] }]
-# a projecting sign: a board out from the wall on a bracket
-[kind.projecting_sign]
+# a projecting (blade) sign: a board out from the wall on a bracket
+[kind.blade_sign]
 size = [0.06, 0.7, 0.7]
 material = "sign"
 parts = [
@@ -1032,7 +1032,15 @@ parts = [
 [kind.steps]
 size = [1.2, 0.84, 0.51]
 material = "wall"
-parts = [{ shape = "box", at = [0, "0.14 + 0.28 * i", 0], size = ["w", 0.28, "h - i * h / max(floor(h / 0.17 + 0.5), 1)"], colour = [175, 170, 160], tint = true, repeat = { n = "max(floor(h / 0.17 + 0.5), 1)" } }]
+vars = { tread = 0.28 }
+parts = [
+  # the risers the element states (fill/facade gives risers and tread, its depth the landing at the
+  # top and the treads below it)
+  { shape = "box", at = [0, "(d - (risers - 1) * tread) / 2", 0], size = ["w", "d - (risers - 1) * tread", "h"], colour = [175, 170, 160], tint = true, when = "risers" },
+  { shape = "box", at = [0, "d - (risers - 1) * tread + tread * (i + 0.5)", 0], size = ["w", "tread", "h - (i + 1) * h / risers"], colour = [175, 170, 160], tint = true, when = "risers", repeat = { n = "risers - 1" } },
+  # else whole risers near 0.17 m each, treads 0.28 m
+  { shape = "box", at = [0, "tread / 2 + tread * i", 0], size = ["w", "tread", "h - i * h / max(floor(h / 0.17 + 0.5), 1)"], colour = [175, 170, 160], tint = true, when = "!risers", repeat = { n = "max(floor(h / 0.17 + 0.5), 1)" } },
+]
 # a stoop: a landing 1 m out at the floor's height and its steps down in front
 [kind.stoop]
 size = [1.4, 1.5, 0.9]
@@ -1072,8 +1080,14 @@ parts = [
   { shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [150, 85, 65], tint = true },
   { shape = "box", at = [0, "d/2", "h"], size = ["w + 0.1", "d + 0.1", 0.08], colour = [180, 178, 170] },
 ]
-# a drainpipe: 68 mm round (BS EN 12200-1 downpipes 50-110 mm) from its foot to its height
-[kind.drainpipe]
+# a gutter along an eave: a half-round trough its size across (BS EN 612 half-round gutters
+# 100-150 mm), the element's width long
+[kind.gutter]
+size = [10.0, 0.12, 0.12]
+material = "prop"
+parts = [{ shape = "profile", size = ["w", "d", "h"], profile = [[-0.5, 1.0], [-0.5, 0.5], [-0.35, 0.15], [0.0, 0.0], [0.35, 0.15], [0.5, 0.5], [0.5, 1.0]], colour = [128, 128, 128], tint = true }]
+# a downpipe: 68 mm round (BS EN 12200-1 downpipes 50-110 mm) from its foot to its height
+[kind.downpipe]
 size = [0.07, 0.1, 6.0]
 material = "prop"
 parts = [{ shape = "post", at = [0, "d/2", 0], r = "w/2", size = [0, 0, "h"], colour = [128, 128, 128], tint = true }]

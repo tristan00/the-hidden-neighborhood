@@ -1,0 +1,12 @@
+[package]
+name = "observe_buildings"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+map.workspace = true
+observe.workspace = true
+anyhow.workspace = true
+geo.workspace = true
+serde.workspace = true
+serde_json.workspace = true

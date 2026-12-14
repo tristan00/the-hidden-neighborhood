@@ -72,7 +72,8 @@ pub struct Part {
     pub text: String,
     #[serde(default)]
     pub ink: Rgb,
-    /// drawn only when the thing's attribute is this ("key=value") or is given at all ("key")
+    /// drawn only when the thing's attribute is this ("key=value"), is given at all ("key"), or is
+    /// not given ("!key")
     #[serde(default)]
     pub when: String,
     #[serde(default)]
@@ -170,9 +171,11 @@ impl Kit {
 
     fn part(&self, b: &mut Builder, k: &Kind, part: &Part, t: &Thing) -> Result<(), String> {
         if !part.when.is_empty() {
-            let ok = match part.when.split_once('=') {
-                Some((key, val)) => t.attrs.get(key).is_some_and(|v| v == val),
-                None => t.attrs.get(&part.when).is_some_and(|v| !v.is_empty()),
+            let given = |key: &str| t.attrs.get(key).is_some_and(|v| !v.is_empty());
+            let ok = match (part.when.split_once('='), part.when.strip_prefix('!')) {
+                (Some((key, val)), _) => t.attrs.get(key).is_some_and(|v| v == val),
+                (None, Some(key)) => !given(key),
+                (None, None) => given(&part.when),
             };
             if !ok {
                 return Ok(());
