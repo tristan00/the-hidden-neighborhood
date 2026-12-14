@@ -1,5 +1,0 @@
-# Doors (crates/render_buildings/src/doors.rs): a slab standing out of the wall where the map puts a
-# door, as wide and tall as the map says.
-colour = [70, 50, 40]
-depth = 0.06
-out = 0.02
