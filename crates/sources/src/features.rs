@@ -27,6 +27,13 @@ struct Params {
     max_pages: usize,
     /// coordinate order of the answer's positions: "lonlat" or "latlon"
     axis: String,
+    /// JSON pointer to the features in an answer (GeoJSON's /features unless a service nests them)
+    #[serde(default = "features_pointer")]
+    features: String,
+}
+
+fn features_pointer() -> String {
+    "/features".into()
 }
 
 /// nested properties flattened to dotted names (a.b.c), as the rules name them
@@ -57,7 +64,7 @@ fn fetch_box(p: &Params, (s, w, n, e): (f64, f64, f64, f64), cache: &std::path::
                 bail!("more than {} pages of features over the place", p.max_pages);
             }
             let j = net::get_json_named(&u)?;
-            let got = j["features"].as_array().with_context(|| format!("no features in the answer to {u}: {}", net::excerpt(j.to_string().as_bytes())))?;
+            let got = j.pointer(&p.features).and_then(|f| f.as_array()).with_context(|| format!("no features in the answer to {u}: {}", net::excerpt(j.to_string().as_bytes())))?;
             let k = got.len();
             feats.extend(got.iter().cloned());
             next = match p.protocol.as_str() {

@@ -1,0 +1,56 @@
+{
+ "id": "traffic_us_fl_fdot",
+ "name": "FDOT Annual Average Daily Traffic (Florida)",
+ "license": "public domain (FDOT Transportation Data and Analytics open data)",
+ "notes": [
+  "layer Annual_Average_Daily_Traffic_TDA (SECTADT): AADT per section, YEAR_ its year, TFCTR the truck factor in percent",
+  "kind traffic_count feeds the game's traffic only (no cars in map.json); asked as GeoJSON over the box through the features adapter's WFS-style paging (resultOffset/resultRecordCount)"
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   24.45,
+   -87.64,
+   31.01,
+   -80.02
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  25.78707,
+  -80.18742
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/O1JpcwDW8sjYuddV/arcgis/rest/services/Annual_Average_Daily_Traffic_TDA/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=ROADWAY,DESC_FRM,AADT,YEAR_,TFCTR&outSR=4326&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "AADT": "*"
+   },
+   "attrs": {
+    "aadt": "AADT",
+    "year": "YEAR_",
+    "road": "ROADWAY"
+   },
+   "derive": {
+    "truck_share": [
+     "*",
+     "TFCTR",
+     0.01
+    ]
+   },
+   "kind": "traffic_count",
+   "geom": "line"
+  }
+ ]
+}

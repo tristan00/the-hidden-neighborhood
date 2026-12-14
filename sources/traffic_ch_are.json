@@ -1,0 +1,56 @@
+{
+ "id": "traffic_ch_are",
+ "name": "ARE road traffic loads, national passenger transport model (Switzerland)",
+ "license": "Open use with source attribution (opendata.swiss terms 'Open use. Must provide the source.'), Federal Office for Spatial Development ARE",
+ "notes": [
+  "keyless api3.geo.admin.ch identify over the box, layer ch.are.belastung-personenverkehr-strasse (GeoJSON geometry, results nested at /results, paged by limit/offset, 200 at most per answer)",
+  "dtv_fzg: average daily traffic (DTV) of all vehicles per link; dwv_fzg the average workday traffic; msp/asp morning/evening peak hour (field aliases of the layer's own description). These are loads of the national passenger transport model (NPVM), not counts: method says so",
+  "kind traffic_count feeds the game's traffic only"
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   45.8,
+   5.9,
+   47.9,
+   10.5
+  ]
+ ],
+ "countries": [
+  "CHE"
+ ],
+ "sample": [
+  47.3704,
+  8.5499
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://api3.geo.admin.ch/rest/services/api/MapServer/identify?geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&layers=all:ch.are.belastung-personenverkehr-strasse&sr=4326&tolerance=0&returnGeometry=true&geometryFormat=geojson&limit={count}&offset={start}",
+  "page": 200,
+  "max_pages": 20,
+  "axis": "lonlat",
+  "features": "/results"
+ },
+ "rules": [
+  {
+   "match": {
+    "dtv_fzg": "*"
+   },
+   "kind": "traffic_count",
+   "geom": "line",
+   "set": {
+    "method": "modelled (national passenger transport model)"
+   },
+   "attrs": {
+    "aadt": "dtv_fzg",
+    "awdt": "dwv_fzg",
+    "am_peak_hour": "msp_fzg",
+    "pm_peak_hour": "asp_fzg",
+    "link": "nr"
+   }
+  }
+ ]
+}

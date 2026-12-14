@@ -1,0 +1,49 @@
+{
+ "id": "traffic_us_wa_wsdot",
+ "name": "WSDOT Traffic Counts AADT (Washington)",
+ "license": "public domain (WSDOT open data)",
+ "notes": [
+  "layer Shared/TrafficData/0 (Traffic Counts): AADT per count location, ReportingYear its year",
+  "kind traffic_count feeds the game's traffic only (no cars in map.json); asked as GeoJSON over the box through the features adapter's WFS-style paging (resultOffset/resultRecordCount)"
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   45.54,
+   -124.78,
+   49.01,
+   -116.91
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  47.59397,
+  -122.31916
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.wsdot.wa.gov/arcgis/rest/services/Shared/TrafficData/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=RouteIdentifier,AADT,ReportingYear,SingleUnitTruckPct,DoubleUnitTruckPct,TripleUnitTruckPct&outSR=4326&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "AADT": "*"
+   },
+   "attrs": {
+    "aadt": "AADT",
+    "year": "ReportingYear",
+    "road": "RouteIdentifier"
+   },
+   "kind": "traffic_count",
+   "geom": "point"
+  }
+ ]
+}

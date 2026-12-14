@@ -1,0 +1,165 @@
+{
+ "id": "traffic_us_nc_ncdot",
+ "name": "NCDOT AADT traffic count stations (North Carolina)",
+ "license": "public domain (NCDOT Traffic Survey Group open data)",
+ "notes": [
+  "layer NCDOT_AADT_Stations (the remote's models/aadt.json): one field per year AADT_2002..AADT_2022, a station not counted that year holds a blank (' '); the latest counted year since 2015 is taken, its year set",
+  "kind traffic_count feeds the game's traffic only (no cars in map.json); asked as GeoJSON over the box through the features adapter's WFS-style paging (resultOffset/resultRecordCount)"
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   33.84,
+   -84.33,
+   36.59,
+   -75.45
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  35.85079,
+  -78.60534
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/NuWFvHYDMVmmxMeM/arcgis/rest/services/NCDOT_AADT_Stations/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=LocationID,ROUTE,LOCATION,AADT_2022,AADT_2021,AADT_2020,AADT_2019,AADT_2018,AADT_2017,AADT_2016,AADT_2015&outSR=4326&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "AADT_2022": "*! "
+   },
+   "group": "aadt",
+   "set": {
+    "year": 2022
+   },
+   "attrs": {
+    "aadt": "AADT_2022",
+    "road": "ROUTE",
+    "station": "LocationID"
+   },
+   "kind": "traffic_count",
+   "geom": "point"
+  },
+  {
+   "match": {
+    "AADT_2021": "*! "
+   },
+   "group": "aadt",
+   "set": {
+    "year": 2021
+   },
+   "attrs": {
+    "aadt": "AADT_2021",
+    "road": "ROUTE",
+    "station": "LocationID"
+   },
+   "kind": "traffic_count",
+   "geom": "point"
+  },
+  {
+   "match": {
+    "AADT_2020": "*! "
+   },
+   "group": "aadt",
+   "set": {
+    "year": 2020
+   },
+   "attrs": {
+    "aadt": "AADT_2020",
+    "road": "ROUTE",
+    "station": "LocationID"
+   },
+   "kind": "traffic_count",
+   "geom": "point"
+  },
+  {
+   "match": {
+    "AADT_2019": "*! "
+   },
+   "group": "aadt",
+   "set": {
+    "year": 2019
+   },
+   "attrs": {
+    "aadt": "AADT_2019",
+    "road": "ROUTE",
+    "station": "LocationID"
+   },
+   "kind": "traffic_count",
+   "geom": "point"
+  },
+  {
+   "match": {
+    "AADT_2018": "*! "
+   },
+   "group": "aadt",
+   "set": {
+    "year": 2018
+   },
+   "attrs": {
+    "aadt": "AADT_2018",
+    "road": "ROUTE",
+    "station": "LocationID"
+   },
+   "kind": "traffic_count",
+   "geom": "point"
+  },
+  {
+   "match": {
+    "AADT_2017": "*! "
+   },
+   "group": "aadt",
+   "set": {
+    "year": 2017
+   },
+   "attrs": {
+    "aadt": "AADT_2017",
+    "road": "ROUTE",
+    "station": "LocationID"
+   },
+   "kind": "traffic_count",
+   "geom": "point"
+  },
+  {
+   "match": {
+    "AADT_2016": "*! "
+   },
+   "group": "aadt",
+   "set": {
+    "year": 2016
+   },
+   "attrs": {
+    "aadt": "AADT_2016",
+    "road": "ROUTE",
+    "station": "LocationID"
+   },
+   "kind": "traffic_count",
+   "geom": "point"
+  },
+  {
+   "match": {
+    "AADT_2015": "*! "
+   },
+   "group": "aadt",
+   "set": {
+    "year": 2015
+   },
+   "attrs": {
+    "aadt": "AADT_2015",
+    "road": "ROUTE",
+    "station": "LocationID"
+   },
+   "kind": "traffic_count",
+   "geom": "point"
+  }
+ ]
+}
