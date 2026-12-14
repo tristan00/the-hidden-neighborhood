@@ -90,6 +90,29 @@ fn main() -> Result<()> {
             let (place, out) = place_of(&args, &root)?;
             verify::heldout::run(place, &out)
         }
+        "probe" if args.get(1).map(|s| s.as_str()) == Some("--all") => {
+            // mapmaker probe --all [--only PREFIX,PREFIX] [--blocked]: every source at its sample point
+            let only: Vec<String> = arg(&args, "--only").map(|s| s.split(',').map(String::from).collect()).unwrap_or_default();
+            let blocked = args.iter().any(|a| a == "--blocked");
+            let dir = if blocked { root.join("sources").join("blocked") } else { root.join("sources") };
+            let rows = sources::probe_all(&dir, &only)?;
+            let out = root.join("out").join("probe");
+            std::fs::create_dir_all(&out)?;
+            let mut tsv = String::from("id\tsample\toutcome\tcount\tseconds\tnote\n");
+            let mut tally: std::collections::BTreeMap<&str, usize> = Default::default();
+            for r in &rows {
+                *tally.entry(r.outcome).or_default() += 1;
+                let sample = r.sample.map(|[a, b]| format!("{a},{b}")).unwrap_or_default();
+                tsv += &format!("{}\t{sample}\t{}\t{}\t{:.1}\t{}\n", r.id, r.outcome, r.count, r.secs, r.note);
+                if r.outcome != "answered" {
+                    println!("{:<16} {} {}", r.outcome, r.id, r.note);
+                }
+            }
+            let name = if blocked { "blocked.tsv" } else if only.is_empty() { "report.tsv" } else { "report_only.tsv" };
+            std::fs::write(out.join(name), tsv)?;
+            println!("{} sources: {tally:?}; report in {}", rows.len(), out.join(name).display());
+            Ok(())
+        }
         "probe" => {
             // mapmaker probe <source id> <lat> <lon> [--half M]
             let id = args.get(1).context("source id")?;
@@ -108,6 +131,6 @@ fn main() -> Result<()> {
         }
         "check" => verify::coherence::run(std::path::Path::new(args.get(1).context("map directory")?)),
         "photos" => verify::photos::run(std::path::Path::new(args.get(1).context("map directory")?), args.iter().any(|a| a == "--fitted")),
-        _ => bail!("usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | check <map dir> | photos <map dir> [--fitted] | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID | verify --site ID | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K]"),
+        _ => bail!("usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | probe --all [--only PREFIX,..] [--blocked] | check <map dir> | photos <map dir> [--fitted] | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID | verify --site ID | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K]"),
     }
 }

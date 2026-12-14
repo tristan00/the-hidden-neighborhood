@@ -45,7 +45,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let (s, w, n, e) = proj.bbox(half);
     let cache = net::cache_root().join(&m.id);
     let q = p.index.replace("{s}", &s.to_string()).replace("{w}", &w.to_string()).replace("{n}", &n.to_string()).replace("{e}", &e.to_string());
-    let (j, _) = net::cached_json(&cache.join(format!("index_{}.json", net::hash8(&q))), || net::get_json(&q))?;
+    let (j, _) = net::cached_json_index(&cache.join(format!("index_{}.json", net::hash8(&q))), || net::get_json(&q))?;
     // tile file name -> (edition, url): the newest edition of each tile
     let mut tiles: BTreeMap<String, (String, String)> = BTreeMap::new();
     for f in j["features"].as_array().context("tile index answered without features")? {

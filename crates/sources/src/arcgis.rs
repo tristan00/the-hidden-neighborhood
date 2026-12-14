@@ -436,7 +436,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     // the search's place names are part of what was searched
     let places = sources_core::geocode::place_names(proj.lat0, proj.lon0)?;
     let rank_path = net::cache_root().join("discover").join(&m.id).join(format!("rank_{:.4}_{:.4}_{:.0}_{}.json", proj.lat0, proj.lon0, half, net::hash8(&format!("{}{:?}", serde_json::to_string(&m.params)?, places))));
-    let (rk, _) = net::cached_json(&rank_path, || {
+    let (rk, _) = net::cached_json_index(&rank_path, || {
         let items = search_items(&p.search, proj.lat0, proj.lon0, &m.id)?;
         // candidates a publisher has taken down or that do not answer are listed in the ledger, not fatal
         let mut dead = vec![];

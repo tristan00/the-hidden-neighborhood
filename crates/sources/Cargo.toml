@@ -15,3 +15,6 @@ sources_raster.workspace = true
 sources_points.workspace = true
 flate2.workspace = true
 ureq.workspace = true
+
+[dev-dependencies]
+serde.workspace = true

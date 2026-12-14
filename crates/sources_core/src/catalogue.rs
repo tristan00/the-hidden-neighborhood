@@ -60,7 +60,7 @@ pub fn search_items(s: &Search, lat: f64, lon: f64, cache_key: &str) -> Result<V
         }
     }
     let path = net::cache_root().join("discover").join(cache_key).join(format!("search_{:.3}_{:.3}_{}.json", lat, lon, net::hash8(&serde_json::to_string(&(terms.clone(), s.types.clone(), s.pages, s.page)).unwrap())));
-    let (v, _) = net::cached_json(&path, || {
+    let (v, _) = net::cached_json_index(&path, || {
         let bbox = format!("{},{},{},{}", lon - s.box_deg, lat - s.box_deg, lon + s.box_deg, lat + s.box_deg);
         let mut jobs = vec![];
         for t in &terms {

@@ -177,7 +177,7 @@ fn from_features(cache: &std::path::Path, url: &str, max_pages: usize, key: &str
             bail!("the tile index has more than {max_pages} pages over the place");
         }
         pages += 1;
-        let (j, _) = net::cached_json(&cache.join(format!("index_{}.json", net::hash8(&q))), || net::get_json_named(&q))?;
+        let (j, _) = net::cached_json_index(&cache.join(format!("index_{}.json", net::hash8(&q))), || net::get_json_named(&q))?;
         let feats = j["features"].as_array().with_context(|| format!("tile index answered without features: {}", net::excerpt(j.to_string().as_bytes())))?;
         for f in feats {
             // footprints that only touch the place hold none of it
@@ -236,7 +236,7 @@ fn from_grid(cache: &std::path::Path, size: [f64; 2], name: &str, lt: &Option<Le
             let mut found = None;
             for ed in editions {
                 let list = fill(&ed.list, &named)?;
-                let (body, _) = net::cached_bytes(&cache.join(format!("list_{}.txt", net::hash8(&list))), || net::get(&list))?;
+                let (body, _) = net::cached_page(&cache.join(format!("list_{}.txt", net::hash8(&list))), || net::get(&list))?;
                 let text = String::from_utf8_lossy(&body);
                 let (pre, suf) = (fill(&ed.prefix, &named)?, fill(&ed.suffix, &named)?);
                 let listed = text.split(ed.open.as_str()).skip(1).filter_map(|s| s.split(ed.close.as_str()).next()).filter(|k| k.starts_with(&pre) && k.ends_with(&suf)).max();

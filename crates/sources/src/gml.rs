@@ -20,7 +20,6 @@ use geo::{Coord, LineString, MultiPolygon, Polygon};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -87,78 +86,10 @@ fn is_gml(n: &Node) -> bool {
     n.ns.starts_with("http://www.opengis.net/gml")
 }
 
-/// requests in flight per host from this adapter, held until dropped (a service's own limit, below
-/// the shared one, holds across all its manifests: Catastro's three run at once)
-struct Slot(String);
-static GATES: std::sync::OnceLock<(std::sync::Mutex<BTreeMap<String, usize>>, std::sync::Condvar)> = std::sync::OnceLock::new();
-fn gates() -> &'static (std::sync::Mutex<BTreeMap<String, usize>>, std::sync::Condvar) {
-    GATES.get_or_init(Default::default)
-}
-fn slot(url: &str, limit: usize) -> Slot {
-    let host = url.split("://").nth(1).unwrap_or(url).split(['/', '?']).next().unwrap_or("").to_lowercase();
-    let (m, cv) = gates();
-    let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
-    while g.get(&host).copied().unwrap_or(0) >= limit {
-        g = cv.wait(g).unwrap_or_else(|e| e.into_inner());
-    }
-    *g.entry(host.clone()).or_default() += 1;
-    Slot(host)
-}
-impl Drop for Slot {
-    fn drop(&mut self) {
-        let (m, cv) = gates();
-        let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(n) = g.get_mut(&self.0) {
-            *n = n.saturating_sub(1);
-        }
-        cv.notify_all();
-    }
-}
-
-/// GET with the manifest's headers and answer time (neither: the shared client); 404 and service
-/// errors fail
+/// GET with the manifest's headers, answer time and requests in flight (`net::get_req`); 404 fails
 fn get(url: &str, p: &Params) -> Result<Vec<u8>> {
-    let d = net::def();
-    let limit = p.parallel.unwrap_or(d.per_host).clamp(1, d.per_host.max(1));
-    if p.headers.is_empty() && p.answer_s.is_none() && p.parallel.is_none() {
-        return net::get_opt_named(url)?.ok_or_else(|| anyhow!("404 from {url}"));
-    }
-    if net::offline() {
-        bail!("offline and not cached: {url}");
-    }
-    let wait = p.answer_s.unwrap_or(d.silence_s).max(d.silence_s);
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(d.connect_s)))
-        .timeout_recv_response(Some(Duration::from_secs(wait)))
-        .timeout_recv_body(Some(Duration::from_secs(wait)))
-        .timeout_global(Some(Duration::from_secs(p.answer_s.unwrap_or(d.request_s).max(d.request_s))))
-        .user_agent(&d.user_agent)
-        .build()
-        .into();
-    let mut last = anyhow!("no attempt");
-    for round in 0..d.rounds + d.named_silent_rounds {
-        if round > 0 {
-            std::thread::sleep(Duration::from_secs(d.pause_s));
-        }
-        let _slot = slot(url, limit);
-        let mut rq = agent.get(url);
-        for (k, v) in &p.headers {
-            rq = rq.header(k.as_str(), v.as_str());
-        }
-        match rq.call() {
-            Ok(mut r) => {
-                let mut v = vec![];
-                use std::io::Read;
-                match r.body_mut().as_reader().take(d.max_body_bytes).read_to_end(&mut v) {
-                    Ok(_) => return Ok(v),
-                    Err(e) => last = anyhow!("{e}"),
-                }
-            }
-            Err(ureq::Error::StatusCode(net::NOT_FOUND)) => bail!("404 from {url}"),
-            Err(e) => last = anyhow!("{e}"),
-        }
-    }
-    Err(last.context(format!("GET {url}")))
+    let rq = net::Req { headers: p.headers.clone(), answer_s: p.answer_s, parallel: p.parallel, named: true, range: None };
+    net::get_req(url, &rq)?.ok_or_else(|| anyhow!("404 from {url}"))
 }
 
 /// positions in one element: posList, pos, coordinates (GML 2), coord (GML 2), as x/y pairs in

@@ -50,7 +50,7 @@ pub fn fetch(m: &Manifest, _proj: &Proj, _half: f64, rasters: &[Raster]) -> Resu
     let h = net::hash8(&format!("{}x{} {} {}", inp.w, inp.h, serde_json::to_string(&p.model)?, net::hash_bytes(&bytes)));
     let dir = net::cache_root().join(&m.id);
     let out_path = dir.join(format!("{h}.bin"));
-    let (out, hit) = net::cached_bytes(&out_path, || {
+    let (out, hit) = net::cached_derived(&out_path, || {
         if net::offline() {
             bail!("{}: model output not cached and offline", m.id);
         }

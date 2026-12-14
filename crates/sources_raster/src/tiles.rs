@@ -168,7 +168,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     // Mercator metres per pixel at the target ground resolution
     let res = p.target_m / k;
     let banned = |u: &str| p.not_hosts.iter().any(|h| u.split('/').nth(2).is_some_and(|host| host == h || host.ends_with(&format!(".{h}"))));
-    let (choice, _) = net::cached_json(&choice_path, || {
+    let (choice, _) = net::cached_json_index(&choice_path, || {
         let items = search_items(&p.search, proj.lat0, proj.lon0, &m.id)?;
         let mut svcs: BTreeSet<String> = BTreeSet::new();
         for it in &items {

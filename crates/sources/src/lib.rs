@@ -9,7 +9,10 @@ pub mod gml;
 pub mod mvt;
 pub mod osm;
 pub mod pmtiles;
+pub mod probe;
 pub mod protobuf;
+
+pub use probe::{probe, probe_all};
 
 pub use sources_core::{countries, geocode, manifest, net, Got};
 pub use sources_points::{copc, ept, las_tiles};
@@ -20,7 +23,7 @@ use map::ledger::{Ledger, Status};
 use sources_core::manifest::{load_all, Manifest};
 use map::proj::Proj;
 use map::raster::Raster;
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -35,7 +38,7 @@ pub struct Fetched {
 
 
 /// fetch one manifest for a place; `half` is the half-size of the fetch square in metres
-fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]) -> Result<Got> {
+pub(crate) fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]) -> Result<Got> {
     let half = m.radius_m.unwrap_or(half);
     match m.adapter.as_str() {
         "osm" => osm::fetch(m, proj, half),
@@ -58,68 +61,6 @@ fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]) -> Result
         "stac_cog" => stac::fetch(m, proj, half),
         a => bail!("{}: unknown adapter {a}", m.id),
     }
-}
-
-/// how `probe` summarises what a source gives (`defs/probe.toml`)
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ProbeDef {
-    /// every this-many-th pixel of a raster band is read for its percentiles
-    sample_stride: usize,
-    /// example values listed per attribute of a claim kind
-    examples: usize,
-}
-
-/// the percentiles shown per raster band, each with the label it is printed under
-const PERCENTILES: [(&str, f64); 3] = [("p5", 0.05), ("p50", 0.5), ("p95", 0.95)];
-
-/// One source at one place, alone: what it gives there, for writing and testing a manifest.
-/// Raster model sources (which read other rasters) are given none.
-pub fn probe(dir: &Path, id: &str, proj: &Proj, half: f64) -> Result<String> {
-    let pd: ProbeDef = map::defs::load("probe")?;
-    let ms = load_all(dir)?;
-    let m = ms.iter().find(|m| m.id == id).with_context(|| format!("no source {id} in {}", dir.display()))?;
-    let (s, w, n, e) = proj.bbox(m.radius_m.unwrap_or(half));
-    let country = if m.countries.is_empty() { None } else { sources_core::countries::at((s + n) / 2.0, (w + e) / 2.0)? };
-    if !m.covers(s, w, n, e, country.as_deref()) {
-        return Ok(format!("{id}: out of coverage here"));
-    }
-    let t = Instant::now();
-    let got = fetch_one(m, proj, half, &[])?;
-    let secs = t.elapsed().as_secs_f64();
-    Ok(match got {
-        Got::Nothing(why) => format!("{id}: nothing here ({secs:.1}s): {why}"),
-        Got::Raster(r, hit, note) => {
-            let stats: Vec<String> = (0..r.bands.len())
-                .map(|b| {
-                    let mut v: Vec<f64> = (0..r.w * r.h).step_by(pd.sample_stride).map(|i| r.data[b].get(i) as f64).filter(|x| x.is_finite()).collect();
-                    v.sort_by(|a, b| a.total_cmp(b));
-                    let q = |f: f64| v.get(((v.len() as f64 - 1.0) * f) as usize).copied().unwrap_or(f64::NAN);
-                    let shown: Vec<String> = PERCENTILES.iter().map(|(label, f)| format!("{label} {:.2}", q(*f))).collect();
-                    format!("{} {}", r.bands[b], shown.join(" "))
-                })
-                .collect();
-            format!("{id}: raster {} ({}x{} px, {:.3} m/px, {}, {secs:.1}s) {note}\n  {}", r.source, r.w, r.h, r.pixel_m(), if hit { "cached" } else { "fetched" }, stats.join("\n  "))
-        }
-        Got::Claims(c, hit, note) => {
-            let mut by: std::collections::BTreeMap<String, (usize, std::collections::BTreeMap<String, usize>, Vec<String>)> = Default::default();
-            for x in &c {
-                let e = by.entry(x.kind.clone()).or_default();
-                e.0 += 1;
-                for (k, v) in &x.attrs {
-                    *e.1.entry(k.clone()).or_default() += 1;
-                    if e.2.len() < pd.examples && !e.2.iter().any(|s| s.starts_with(&format!("{k}="))) {
-                        e.2.push(format!("{k}={v}"));
-                    }
-                }
-            }
-            let mut out = format!("{id}: {} claims ({}, {secs:.1}s) {note}", c.len(), if hit { "cached" } else { "fetched" });
-            for (k, (n, attrs, ex)) in by {
-                out += &format!("\n  {k}: {n}; attributes present: {attrs:?}\n    e.g. {}", ex.join(", "));
-            }
-            out
-        }
-    })
 }
 
 pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Result<Fetched> {

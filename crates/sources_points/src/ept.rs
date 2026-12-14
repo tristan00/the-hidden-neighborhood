@@ -85,7 +85,7 @@ fn candidates(idx: &Index, cache: &std::path::Path, bbox: (f64, f64, f64, f64)) 
     let mut out = vec![];
     match idx {
         Index::Geojson { url } => {
-            let (j, _) = net::cached_json(&cache.join(format!("index_{}.json", net::hash8(url))), || net::get_json(url))?;
+            let (j, _) = net::cached_json_index(&cache.join(format!("index_{}.json", net::hash8(url))), || net::get_json(url))?;
             for f in j["features"].as_array().context("index has no features")? {
                 if let (true, Some(name), Some(url)) = (holds(&f["geometry"]), f["properties"]["name"].as_str(), f["properties"]["url"].as_str()) {
                     out.push((name.to_string(), url.to_string()));
@@ -98,7 +98,7 @@ fn candidates(idx: &Index, cache: &std::path::Path, bbox: (f64, f64, f64, f64)) 
                 net::urlenc(where_),
                 net::urlenc(id_field)
             );
-            let (j, _) = net::cached_json(&cache.join(format!("index_{}.json", net::hash8(&q))), || net::get_json(&q))?;
+            let (j, _) = net::cached_json_index(&cache.join(format!("index_{}.json", net::hash8(&q))), || net::get_json(&q))?;
             for f in j["features"].as_array().context("index answer has no features")? {
                 let id = match &f["properties"][id_field.as_str()] {
                     Value::Number(x) => x.to_string(),
@@ -166,7 +166,7 @@ fn native_box(p: &Params, ept: &Value, dcache: &std::path::Path, ll: (f64, f64, 
     }
     let wkt = ept["srs"]["wkt"].as_str().filter(|w| !w.is_empty()).context("dataset is not in Web Mercator and gives no WKT")?;
     let arg = serde_json::json!({"wkt": wkt, "lonlat": [ll.1, ll.0, ll.3, ll.2]}).to_string();
-    let (j, _) = net::cached_json(&dcache.join(format!("box_{}.json", net::hash8(&arg))), || {
+    let (j, _) = net::cached_json_derived(&dcache.join(format!("box_{}.json", net::hash8(&arg))), || {
         sources_core::python::ensure(&p.python, &p.packages)?;
         let script = map::defs::root().join(&p.script);
         let o = Command::new(&p.python).arg(&script).arg("--box").arg(&arg).output().with_context(|| format!("running {}", script.display()))?;
@@ -301,7 +301,7 @@ pub(super) fn rasterize(m: &Manifest, g: &Grid, proj: &Proj, (s, w, n, e): (f64,
     let h = net::hash8(&format!("{} {} {}", serde_json::to_string(&params)?, lines.join(","), net::hash_bytes(&script_text)));
     std::fs::create_dir_all(dcache)?;
     let out_path = dcache.join(format!("raster_{h}.bin"));
-    let (bytes, hit) = net::cached_bytes(&out_path, || {
+    let (bytes, hit) = net::cached_derived(&out_path, || {
         sources_core::python::ensure(g.python, g.packages)?;
         let list = dcache.join(format!("list_{h}.txt"));
         std::fs::write(&list, lines.join("\n"))?;
@@ -333,7 +333,7 @@ pub(super) fn box_in(g: &Grid, crs: &str, ll: (f64, f64, f64, f64), cache: &std:
         arg["proj_dir"] = d.clone().into();
     }
     let arg = arg.to_string();
-    let (j, _) = net::cached_json(&cache.join(format!("box_{}.json", net::hash8(&arg))), || {
+    let (j, _) = net::cached_json_derived(&cache.join(format!("box_{}.json", net::hash8(&arg))), || {
         sources_core::python::ensure(g.python, g.packages)?;
         let script = map::defs::root().join(g.script);
         let o = Command::new(g.python).arg(&script).arg("--box").arg(&arg).output().with_context(|| format!("running {}", script.display()))?;

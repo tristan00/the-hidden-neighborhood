@@ -135,7 +135,7 @@ fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache:
     match &l.items {
         Items::Api { url, max_pages, key, edition } => {
             let first = url.replace("{s}", &s.to_string()).replace("{w}", &w.to_string()).replace("{n}", &n.to_string()).replace("{e}", &e.to_string());
-            let (items, _) = net::cached_json(&cache.join(format!("search_{}.json", net::hash8(&first))), || {
+            let (items, _) = net::cached_json_index(&cache.join(format!("search_{}.json", net::hash8(&first))), || {
                 let mut all = vec![];
                 let mut next = Some(first.clone());
                 let mut pages = 0;
@@ -174,7 +174,7 @@ fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache:
             Ok((v.into_iter().map(|x| x.1).collect(), note))
         }
         Items::Static { catalog, child, max_items } => {
-            let (cat, _) = net::cached_json(&cache.join(format!("catalog_{}.json", net::hash8(catalog))), || net::get_json_named(catalog))?;
+            let (cat, _) = net::cached_json_index(&cache.join(format!("catalog_{}.json", net::hash8(catalog))), || net::get_json_named(catalog))?;
             let kids: Vec<String> = cat["links"].as_array().context("catalogue without links")?.iter().filter(|x| x["rel"] == "child").filter_map(|x| x["href"].as_str()).filter(|h| matches(Some(h), child)).map(|h| join(catalog, h)).collect();
             let cols: Vec<(String, Value)> = kids
                 .par_iter()
@@ -274,7 +274,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let job = serde_json::json!({"merc": gbox, "width": pw, "height": ph, "layers": layers});
     let h = net::hash8(&job.to_string());
     let out_path = cache.join(format!("{h}.f32"));
-    let (bytes, hit) = net::cached_bytes(&out_path, || {
+    let (bytes, hit) = net::cached_derived(&out_path, || {
         if net::offline() {
             bail!("{}: raster not cached and offline", m.id);
         }

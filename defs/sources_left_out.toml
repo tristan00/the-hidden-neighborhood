@@ -1,0 +1,96 @@
+# Sources found by an earlier version or a region agent that are not live manifests, with why
+# (TASKS D6, SRC123). `mapmaker probe --all --blocked` asks the written ones (sources/blocked/) again;
+# a test keeps this list and sources/blocked/ equal, and no id here is also a live manifest.
+# kind: keyed (needs a key or an account: the keyless rule, 12-07), refused (the host refuses or
+# fails at a normal place inside its coverage), licence (no open licence stated).
+# written: whether a manifest exists in sources/blocked/.
+
+[[source]]
+id = "dem_gb_england"
+host = "environment.data.gov.uk"
+kind = "refused"
+reason = "EA LIDAR composite DSM/DTM over WCS: every GetCoverage answered 429 from here, all day (TASKS SRC, 2026-12-12)"
+reply = "429 Too Many Requests"
+checked = "2026-12-12"
+written = false
+
+[[source]]
+id = "trees_gb_ea_vom"
+host = "environment.data.gov.uk"
+kind = "refused"
+reason = "EA Vegetation Object Model over the same WCS: 429 to every GetCoverage (TASKS SRC, 2026-12-12)"
+reply = "429 Too Many Requests"
+checked = "2026-12-12"
+written = false
+
+[[source]]
+id = "buildings_gb_epc"
+host = "epc.opendatacommunities.org"
+kind = "keyed"
+reason = "EPC England and Wales (built form, age band, walls, roof): an account and API key (BLD89)"
+reply = "registration required"
+checked = "2026-12-13"
+written = false
+
+[[source]]
+id = "buildings_ie_seai_ber"
+host = "ndber.seai.ie"
+kind = "keyed"
+reason = "SEAI BER research file: download behind registration (BLD89)"
+reply = "registration required"
+checked = "2026-12-13"
+written = false
+
+[[source]]
+id = "buildings_dk_bbr"
+host = "datafordeler.dk"
+kind = "keyed"
+reason = "Danish BBR building register: Datafordeler user and service account (BLD89)"
+reply = "account required"
+checked = "2026-12-13"
+written = false
+
+[[source]]
+id = "buildings_se_lantmateriet"
+host = "geotorget.lantmateriet.se"
+kind = "keyed"
+reason = "Lantmateriet buildings (Geotorget): an account and order (BLD89)"
+reply = "account required"
+checked = "2026-12-13"
+written = false
+
+[[source]]
+id = "buildings_fi_mml"
+host = "avoin-paikkatieto.maanmittauslaitos.fi"
+kind = "keyed"
+reason = "MML topographic database OGC API: an API key on every request (BLD89)"
+reply = "401 without api-key"
+checked = "2026-12-13"
+written = false
+
+[[source]]
+id = "parcels_au_wa_landgate"
+host = "services.slip.wa.gov.au"
+kind = "keyed"
+reason = "Landgate SLIP parcels: a SLIP account (LOT17)"
+reply = "login required"
+checked = "2026-12-13"
+written = false
+
+[[source]]
+id = "street_photos_mapillary"
+host = "graph.mapillary.com"
+kind = "keyed"
+reason = "Mapillary images and map features need an access token (D8: keyless photo services only; STR205)"
+reply = "401 without access_token"
+checked = "2026-12-13"
+written = false
+
+[[source]]
+id = "imagery_hxgn"
+host = "hxgncontent.com"
+kind = "keyed"
+reason = "HxGN Content Program orthophotos: subscription"
+reply = "subscription required"
+checked = "2026-12-13"
+written = false

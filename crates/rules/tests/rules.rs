@@ -76,6 +76,12 @@ const ALLOW: &[Allow] = &[
     ("sources_core/src/net.rs", "404", "const NOT_FOUND", "HTTP status 404 (RFC 9110, 15.5.5)"),
     ("sources_core/src/net.rs", "206", "const PARTIAL_CONTENT", "HTTP status 206 (RFC 9110, 15.3.7)"),
     ("sources_core/src/net.rs", "400", "const CLIENT_ERRORS", "HTTP 4xx class (RFC 9110, 15.5)"),
+    ("sources_core/src/net.rs", "429", "const TOO_MANY", "HTTP status 429 (RFC 6585, 4)"),
+    ("sources_core/src/net.rs", "503", "const UNAVAILABLE", "HTTP status 503 (RFC 9110, 15.6.4)"),
+    ("sources_core/src/net.rs", "*", "const SUCCESS", "HTTP 2xx class (RFC 9110, 15.3)"),
+    ("sources_core/src/net.rs", "*", "const SERVER_ERRORS", "HTTP 5xx class (RFC 9110, 15.6)"),
+    // ZIP (PKWARE APPNOTE 6.3.10): signatures, record lengths and field offsets, each a named const
+    ("sources_core/src/zip.rs", "*", "const ", "PKWARE APPNOTE 6.3.10 record signatures, lengths and field offsets"),
     ("sources_core/src/net.rs", "0xcbf29ce484222325", "const FNV_OFFSET", "FNV-1a 64-bit offset basis"),
     ("sources_core/src/net.rs", "0x100000001b3", "const FNV_PRIME", "FNV-1a 64-bit prime"),
     // the protobuf wire format (protobuf.dev, "Encoding")
@@ -126,7 +132,7 @@ const ALLOW: &[Allow] = &[
     ("sources_raster/src/strip_tiff.rs", "8", "const DEFLATE", "TIFF Compression code Deflate"),
     ("sources_raster/src/strip_tiff.rs", "32946", "const DEFLATE_OLD", "TIFF Compression code Deflate (old)"),
     // definitions of reported statistics
-    ("sources/src/lib.rs", "*", "const PERCENTILES", "the percentiles probe prints, each fixed by its label (p5, p50, p95)"),
+    ("sources/src/probe.rs", "*", "const PERCENTILES", "the percentiles probe prints, each fixed by its label (p5, p50, p95)"),
     ("verify/src/lib.rs", "0.9", "const P90", "the 90th percentile, as the report key p90 names it"),
     ("verify/src/scores.rs", "1.5", "const WITHIN_ONE", "\"within one\" level: levels are whole numbers, so under one and a half differs by at most one"),
     // geometry formulas

@@ -73,6 +73,14 @@ pub struct Manifest {
     /// of coverage even inside a box (national services answer fill or errors abroad)
     #[serde(default)]
     pub countries: Vec<String>,
+    /// a point (lat, lon) inside the coverage where the source answers with data: `mapmaker probe
+    /// --all` asks every source there, so coverage is checked wherever the test places are (D6)
+    #[serde(default)]
+    pub sample: Option<[f64; 2]>,
+    /// claim kinds the source maps completely where it covers: there, a missing object of the kind
+    /// means there is none, and fill does not add one (observe and fill read it from the ledger)
+    #[serde(default)]
+    pub complete: Vec<String>,
     /// rasters that make this source unneeded: it is fetched after the others, and only when none
     /// of them gave a raster of these names here (a coarser model kept for where a survey is missing)
     #[serde(default)]
@@ -176,6 +184,11 @@ impl Manifest {
 }
 
 impl Manifest {
+    /// whether the sample point lies in the manifest's boxes (its countries are checked by probing)
+    pub fn sample_in_boxes(&self) -> bool {
+        self.sample.is_some_and(|[la, lo]| self.covers(la, lo, la, lo, self.countries.first().map(|c| c.as_str())))
+    }
+
     /// the raster's name for concepts
     pub fn raster_name(&self) -> String {
         self.provides.clone().unwrap_or_else(|| self.id.clone())
