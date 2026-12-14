@@ -42,9 +42,32 @@ Dependencies point one way: `map` <- `sources` <- `observe` <- `fill` <- `game`;
 
 **Limits, enforced by a test that fails the build:** a crate at most 10,000 lines, a file at most 800; no numeric literal in code except definitional ones (0, 1, halves, unit conversions); no country or region name in code. A crate that reaches its limit is redesigned (split by concept area), not raised.
 
+## Modules
+The inventories proposed about 560 modules, most of them one instance of a general mechanism (a lamp, a hydrant and a bench each "placed at a spacing measured from the ones observed"; a bench, a bin and a post box each "a mesh"). Each mechanism is one module driven by a table in `defs/`; a new kind of thing is a new row, not new code. `synthesis.tsv` points every row at one of these:
+
+| crate | modules |
+|---|---|
+| `observe` | `world`, `build`, `est`, `fuse`, `register`: the runner and what every concept shares |
+| `observe_buildings` | `building` (footprints, parts, storeys, doors, use, businesses), `roof` (forms, lidar planes and faces, wings, parapets, roof objects, colour, material), `walls` |
+| `observe_streets` | `street` (profile, surface, kerbs, zones, cycle lanes), `marking` (paint, crossings, parking), `path`, `structure` (bridges, tunnels, rail), `prop` (poles, signs, signals, wires, street objects) |
+| `observe_lots` | `lot` (blocks, lots, frontage, yards, drives, gates), `barrier` (fences, walls, hedges, retaining walls), `detected` (anything a detector finds in a lot: pools, decks, sheds, parking bays, cars; one module, a table of detectors) |
+| `observe_land` | `plants` (canopy, trees, forms, rows, shrubs, beds, woods, phenology), `cover`, `terrain` (ground, water, banks, culverts, backdrop) |
+| `fill` | `attribute` (any missing attribute from the place's observed distribution, else a cited default), `place` (any kind of object at an anchor: street edge, junction, kerb low point, frontage, yard, wall, door, roof, water edge, room wall; spacing or share measured from the observed ones), `facade` (wall runs into bays, openings and facade elements), `lot` (unobserved lot edges: fences, gates, drives, walks), `street` (unpainted layout: markings, parking, ramps, turning heads), `network` (wires and drains joined along streets), `interior/levels`, `interior/rooms`, `interior/connect`, `check` (no filled object inside a building, carriageway or another object) |
+| `game` | `grid` (walk surface, floors, cover, transitions, water depth), `access`, `route` (one graph: gates, fence gaps, entries, roofs, trees, drains, indoors), `roads`, `homes`, `things` (interactables, food, water, stashes, stores, doors and gates with state), `schedule`, `traffic`, `wildlife` (presence, dens, population, kingdoms), `plan` |
+| `sim` | `clock`, `body`, `senses`, `mind` (needs, threat and routines for people and animals alike, from trait tables), `act`, `traffic`, `replay` |
+| `render_kit` | `geometry`, and `parts`: a mesh from a part list in a table (posts, boxes, cylinders, discs, panels, sweeps, text plates) |
+| `render_ground`, `render_buildings`, `render_plants`, `render_things`, `render_figures` | ground (terrain, surfaces, kerbs, markings, rails, decks, water, grass); buildings (`wall` with openings, `roof`, `element` from parts, `interior`); plants (`tree`: one generator, a habit table; `shrub`); things (`kit`: every prop, yard object and piece of furniture from parts; `barrier` by form; `wire`; `vehicle`); figures (people and animals: one skinned body from parts, gait, clothing) |
+| `render` | `camera`, `light` (sun, sky, exposure, shadows, fog, seasons), `material`, `shots`, `stream`, `ui`, `audio` |
+| `verify` | `coherence`, `heldout`, `photos`, `game`, `fill`, `report` |
+| `sources` | protocol adapters only (wms, xyz, stac, ept, copc, las, arcgis, socrata, features, gml, citygml, shapefile, pmtiles, mvt, gtfs, wikidata, gbif, climate, photos, model); a provider is a manifest in `sources/`, never code |
+| `tools` | `setup.py` (fetches training data and trains every model in `defs/models/`), `train.py`, `labels.py`, `raster.py` |
+
+A module is a file under 800 lines; when one outgrows that, it becomes a folder of files, each with one job.
+
 ## How completeness is proven
-`synthesis.tsv` has one row per capability found in any input: what it is, where it was (input, file:line), and its outcome:
+`synthesis.tsv` has one row per capability found in any input: what it is, where it was (input, file:line), what it does now, what was learnt, and its outcome. `python tools/synthesis_check.py` checks it and counts what is left; `--done` fails while any row says `build`. The outcome is:
 - `here <crate>/<module>`: a script checks the module exists and its concept is in a pipeline file, and the row names the test or render that shows it working;
+- `build <crate>/<module>`: still to do, in that module;
 - `rejected <rule>`: it breaks a rule (a cheat, camera-dependent behaviour, values tuned on the verification photos), or it is replaced by a better way named in the row.
 
 The synthesis is done when every row is one of those two, the limit test passes, and the fixed places (Montpellier, Saint-Denis, Clintonville) build, render, and are put beside their street photos.
