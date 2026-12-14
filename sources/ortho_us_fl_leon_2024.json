@@ -1,0 +1,47 @@
+{
+ "id": "ortho_us_fl_leon_2024",
+ "name": "Leon County Imagery 2024 Color",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'Leon County Imagery 2024 Color', box [30.27366, -84.71551, 30.68541, -83.97803]); service https://tiles.arcgis.com/tiles/ptvDyBs1KkcwzQNJ/arcgis/rest/services/Imagery_2024_Color_Leon_County_FL/MapServer read 2026-12-13.",
+  "Service description: Our 2024 high-resolution (0.5 ft. per pixel) imagery is available in Natural Color (Red, Green, Blue) and Color Infrared. The aerial imagery was captured by our vendor Dewberry during February of 2024. Prior to delivery, the vendor geometrically corrected (orthorectified) the imagery such that its s",
+  "flown: the year 2024 the publisher gives in the layer's name; the service holds no date per raster.",
+  "A Web Mercator tile cache: zoom 19 (0.257 m/px at the sample), the deepest zoom with tiles at the sample (checked 2026-12-13)."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   30.27366,
+   -84.71551,
+   30.68541,
+   -83.97803
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  30.4383,
+  -84.2807
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://tiles.arcgis.com/tiles/ptvDyBs1KkcwzQNJ/arcgis/rest/services/Imagery_2024_Color_Leon_County_FL/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 19,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 1100,
+  "flown": {
+   "stated": "2024",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

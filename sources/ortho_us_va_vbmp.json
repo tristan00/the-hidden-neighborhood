@@ -1,0 +1,42 @@
+{
+ "id": "ortho_us_va_vbmp",
+ "name": "Virginia VBMP orthos",
+ "license": "none stated by the publisher; service copyright: Virginia Geographic Information Network (VGIN)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'Virginia VBMP orthos', box [36.54, -83.68, 39.47, -75.24]); service https://vginmaps.vdem.virginia.gov/arcgis/rest/services/VBMP_Imagery/MostRecentImagery_WGS/MapServer read 2026-12-13.",
+  "Service description: Orthoimagery collected in Spring 2023, 2025 and 2026 (whichever is most recently available) by the VBMP program for Virginia. The imagery is displayed in true color (RED, GREEN, BLUE). The spatial reference is WGS 1984 Web Mercator (Auxiliary Sphere). The imagery is tiled at 20 levels from 1:591,657",
+  "A Web Mercator tile cache: zoom 19 (0.235 m/px at the sample), the deepest zoom with tiles at the sample (checked 2026-12-13)."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   36.54,
+   -83.68,
+   39.47,
+   -75.24
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  38.005,
+  -79.46
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://vginmaps.vdem.virginia.gov/arcgis/rest/services/VBMP_Imagery/MostRecentImagery_WGS/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 19,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 1100
+ },
+ "radius_m": 260.0
+}

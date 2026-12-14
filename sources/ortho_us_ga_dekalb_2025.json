@@ -1,0 +1,50 @@
+{
+ "id": "ortho_us_ga_dekalb_2025",
+ "name": "2025 DeKalb Imagery",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/photos.json: '2025 DeKalb Imagery', box [33.6, -84.4, 34.0, -84.0]); service https://dcgis.dekalbcountyga.gov/geoanalytics/rest/services/Imagery/Imagery2025/ImageServer read 2026-12-13.",
+  "Service description: Imagery/Imagery2025",
+  "Asked at 0.15 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
+  "flown: the year 2025 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   33.6,
+   -84.4,
+   34.0,
+   -84.0
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  33.79203,
+  -84.18617
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://dcgis.dekalbcountyga.gov/geoanalytics/rest/services/Imagery/Imagery2025/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2025",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

@@ -1,0 +1,47 @@
+{
+ "id": "ortho_us_mn_otter_tail_2024",
+ "name": "Photo2024_0",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'Photo2024_0', box [46.10621, -96.28212, 46.72074, -95.14216]); service https://tiles.arcgis.com/tiles/Pg1yLLk3jMuhxBKI/arcgis/rest/services/Photo2024_0/MapServer read 2026-12-13.",
+  "Service description: Aerial orthophoto of Otter Tail County, taken in April 2025",
+  "A Web Mercator tile cache: zoom 20 (0.103 m/px at the sample), the deepest the service draws (maxScale 0.0) and no finer than 0.2 m.",
+  "flown: the year 2024 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   46.10621,
+   -96.28212,
+   46.72074,
+   -95.14216
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  46.41348,
+  -95.71214
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://tiles.arcgis.com/tiles/Pg1yLLk3jMuhxBKI/arcgis/rest/services/Photo2024_0/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 20,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 1100,
+  "flown": {
+   "stated": "2024",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

@@ -1,0 +1,84 @@
+{
+ "id": "parcels_us_ct",
+ "name": "Connecticut parcels with CAMA summary (2025)",
+ "license": "State of Connecticut Office of Policy and Management, CT Geodata Portal open data (public records; no licence named on the layer)",
+ "notes": [
+  "ArcGIS layer Connecticut_CAMA_and_Parcel_Layer_2025 (services3.arcgis.com/3FL1kr7L4LvwA2Kb, layer 0; the remote's yard/data.py CT_LOTS), asked as GeoJSON over the box, paged by resultOffset. Owner and mailing fields are never requested.",
+  "Fields: Parcel_ID; CAMA_Link = the town code and the CAMA record's PID ('01080-68'), the key of the full CAMA table (joined by parcels_us_ct_cama); State_Use_Description ('Single Fam MDL-01', 'Two Family', 'Condominium' ...); AYB actual year built; Living_Area square feet (to m2 at 0.09290304); Total_Rooms; Number_of_Bedroom.",
+  "Residential rule (LOT6, v13 models/parcels.json ct): a use description holding Residential, Condo, Apart, Single, Two Fam, Three Fam or Multi is residential; other uses are kept as published."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   40.95,
+   -73.74,
+   42.06,
+   -71.78
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  41.762,
+  -72.742
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services3.arcgis.com/3FL1kr7L4LvwA2Kb/arcgis/rest/services/Connecticut_CAMA_and_Parcel_Layer_2025/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=Parcel_ID,CAMA_Link,State_Use_Description,AYB,Living_Area,Total_Rooms,Number_of_Bedroom&outSR=4326&f=geojson&orderByFields=OBJECTID&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "Parcel_ID",
+    "cama_link": "CAMA_Link",
+    "use": "State_Use_Description",
+    "building_start_date": "AYB",
+    "building_rooms": "Total_Rooms",
+    "building_bedrooms": "Number_of_Bedroom"
+   },
+   "derive": {
+    "building_living_area": [
+     "*",
+     "Living_Area",
+     0.09290304
+    ]
+   },
+   "words": {
+    "use": [
+     [
+      "residential",
+      [
+       "Residential",
+       "Condo",
+       "Apart",
+       "Single",
+       "Two Fam",
+       "Three Fam",
+       "Multi"
+      ]
+     ],
+     [
+      "<as is>",
+      [
+       ""
+      ]
+     ]
+    ],
+    "building_start_date": "@count",
+    "building_rooms": "@count",
+    "building_bedrooms": "@count",
+    "building_living_area": "@count"
+   }
+  }
+ ]
+}

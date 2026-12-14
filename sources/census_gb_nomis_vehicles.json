@@ -1,0 +1,58 @@
+{
+ "id": "census_gb_nomis_vehicles",
+ "name": "Census 2021 TS045 car or van availability, by LSOA (England and Wales, Nomis)",
+ "license": "Open Government Licence v3.0 (Office for National Statistics, Census 2021, via Nomis); postcodes.io OGL (ONS Postcode Directory)",
+ "notes": [
+  "the area: the 2021 LSOA (lsoa21) of the postcode nearest the centre within 2000 m, from postcodes.io (keyless, https://postcodes.io/docs): an LSOA holds about 1,500 people, so its nearest postcode's LSOA is the place's in a built-up area",
+  "the table: Nomis API (keyless, https://www.nomisweb.co.uk/api/v01/help) dataset NM_2063_1 = ONS Census 2021 TS045, measures 20100 (counts), CSV with one row per category (C2021_CARS_5_NAME); categories named as ONS writes them",
+  "Census 2021 covers England and Wales (Scotland and Northern Ireland ran their own censuses): the box is theirs"
+ ],
+ "role": "evidence",
+ "adapter": "area_table",
+ "priority": 0,
+ "coverage": [
+  [
+   49.9,
+   -6.4,
+   55.8,
+   1.8
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "sample": [
+  51.5034,
+  -0.1276
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "lookups": [
+   {
+    "name": "lsoa",
+    "url": "https://api.postcodes.io/postcodes?lon={lon}&lat={lat}&limit=1&radius=2000",
+    "pointer": "/result/0/codes/lsoa21"
+   }
+  ],
+  "url": "https://www.nomisweb.co.uk/api/v01/dataset/NM_2063_1.data.csv?geography={lsoa}&measures=20100&select=geography_code,c2021_cars_5_name,obs_value",
+  "key_column": "C2021_CARS_5_NAME",
+  "value_column": "OBS_VALUE"
+ },
+ "rules": [
+  {
+   "match": {
+    "lsoa": "*"
+   },
+   "kind": "census_area",
+   "geom": "point",
+   "attrs": {
+    "area_id": "lsoa",
+    "households": "Total: All households",
+    "households_0_vehicles": "No cars or vans in household",
+    "households_1_vehicle": "1 car or van in household",
+    "households_2_vehicles": "2 cars or vans in household",
+    "households_3_plus_vehicles": "3 or more cars or vans in household"
+   }
+  }
+ ]
+}

@@ -22,6 +22,10 @@
  "countries": [
   "JPN"
  ],
+ "sample": [
+  34.69,
+  135.5
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

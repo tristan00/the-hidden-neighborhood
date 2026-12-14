@@ -1,0 +1,21 @@
+{
+ "notes": [
+  "Roof structure words of US county assessors into the map's roof shapes (defs/render/roofs.toml [form]: flat, gabled, hipped, pyramidal, half-hipped, gambrel, mansard, saltbox, round, skillion, dome).",
+  "Words seen in the publishers' values: Connecticut CAMA roof_structure_description (Gable/Hip, Gable, Hip, Flat, Gambrel, Mansard, Shed, Salt Box, Irregular ...); the remote's yard/house.py roof list.",
+  "Synthesis row SRC70: an ambiguous 'Gable/Hip' (either one) states nothing, as do irregular, combination and other. Order matters: the first entry with a matching pattern wins, so the two-form entries come first."
+ ],
+ "table": [
+  [null, ["gable/hip", "gable or hip", "hip/gable", "gable-hip", "hip-gable", "gable & hip", "hip & gable", "irregular", "combination", "#comb", "unknown", "=other", "=n/a", "=0"]],
+  ["gambrel", ["gambrel", "barn"]],
+  ["mansard", ["mansard"]],
+  ["saltbox", ["salt"]],
+  ["half-hipped", ["jerkin", "clipped gable"]],
+  ["pyramidal", ["pyramid"]],
+  ["hipped", ["hip"]],
+  ["gabled", ["gable", "a-frame", "a frame"]],
+  ["flat", ["flat"]],
+  ["skillion", ["shed", "lean-to", "lean to", "mono"]],
+  ["dome", ["dome"]],
+  ["round", ["barrel", "bowstring", "quonset", "arch"]]
+ ]
+}

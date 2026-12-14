@@ -1,0 +1,46 @@
+{
+ "id": "ortho_us_fl_st_lucie_2023",
+ "name": "2023_Aerial_Imagery",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: '2023_Aerial_Imagery', box [27.193, -80.69595, 27.56588, -80.18768]); service https://tiles.arcgis.com/tiles/UZU5YYWrSlE9YWnx/arcgis/rest/services/2023_Aerial_Imagery/MapServer read 2026-12-13.",
+  "A Web Mercator tile cache: zoom 20 (0.133 m/px at the sample), the deepest the service draws (maxScale 0.0) and no finer than 0.2 m.",
+  "flown: the year 2023 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   27.193,
+   -80.69595,
+   27.56588,
+   -80.18768
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  27.37944,
+  -80.44182
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://tiles.arcgis.com/tiles/UZU5YYWrSlE9YWnx/arcgis/rest/services/2023_Aerial_Imagery/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 20,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 1100,
+  "flown": {
+   "stated": "2023",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

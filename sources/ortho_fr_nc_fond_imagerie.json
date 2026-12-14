@@ -22,6 +22,10 @@
  "countries": [
   "NCL"
  ],
+ "sample": [
+  -22.276,
+  166.458
+ ],
  "tile_zoom": 0,
  "radius_m": 260.0,
  "params": {

@@ -1,0 +1,49 @@
+{
+ "id": "traffic_us_az_adot",
+ "name": "ADOT 2024 Average Annual Daily Traffic (Arizona)",
+ "license": "public domain (ADOT open data)",
+ "notes": [
+  "layer ADOT_2024_Average_Annual_Daily_Traffic_(AADT): AADT per route segment, SubmittalYear the HPMS submittal year",
+  "kind traffic_count feeds the game's traffic only (no cars in map.json); asked as GeoJSON over the box through the features adapter's WFS-style paging (resultOffset/resultRecordCount)"
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   31.33,
+   -114.82,
+   37.01,
+   -109.04
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  33.46155,
+  -112.09128
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services6.arcgis.com/clPWQMwZfdWn4MQZ/arcgis/rest/services/ADOT_2024_Average_Annual_Daily_Traffic_(AADT)/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=RouteId,AADT,SubmittalYear&outSR=4326&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "AADT": "*"
+   },
+   "attrs": {
+    "aadt": "AADT",
+    "year": "SubmittalYear",
+    "road": "RouteId"
+   },
+   "kind": "traffic_count",
+   "geom": "line"
+  }
+ ]
+}

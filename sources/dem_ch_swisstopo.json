@@ -23,6 +23,10 @@
  "countries": [
   "CHE"
  ],
+ "sample": [
+  46.947,
+  7.444
+ ],
  "tile_zoom": 0,
  "params": {
   "layers": [

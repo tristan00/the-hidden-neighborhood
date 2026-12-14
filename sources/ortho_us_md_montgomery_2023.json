@@ -1,0 +1,51 @@
+{
+ "id": "ortho_us_md_montgomery_2023",
+ "name": "2023 6-in Orthophotos (State of MD)",
+ "license": "none stated by the publisher; service copyright: MCG,GIS,ESRI,Maryland",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/photos.json: '2023 6-in Orthophotos (State of MD)', box [38.9, -77.6, 39.4, -76.9]); service https://geohub.montgomerycountymd.gov/imageserver/rest/services/Images/SID2023_State/ImageServer read 2026-12-13.",
+  "Service description: 6-inch pixel orthophotography collected during February to March of 2023. Collected as part of the State of Maryland’s High Resolution Orthophotography Program.",
+  "5 bands: 0, 1, 2 are red, green, blue (the service's default rendering).",
+  "Asked at 0.15 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
+  "flown: the year 2023 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   38.9,
+   -77.6,
+   39.4,
+   -76.9
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  39.15,
+  -77.25
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://geohub.montgomerycountymd.gov/imageserver/rest/services/Images/SID2023_State/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "0,1,2",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2023",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

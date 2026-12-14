@@ -21,6 +21,10 @@
  "countries": [
   "BEL"
  ],
+ "sample": [
+  50.465,
+  4.864
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

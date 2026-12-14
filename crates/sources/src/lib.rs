@@ -2,33 +2,35 @@
 //! the build and is named; what was fetched stays cached, so a rerun asks only for what is missing.
 
 pub mod arcgis;
-pub mod countries;
-pub mod manifest;
-pub mod net;
-pub mod copc;
-pub mod ept;
+pub mod citygml;
+pub mod area_table;
 pub mod features;
+pub mod climate;
 pub mod gbif;
-mod wms;
-mod xyz;
-pub mod geocode;
+pub mod gbif_species;
+pub mod gtfs;
+pub mod json_records;
+pub mod place;
+pub mod wikidata;
 pub mod geojsonl;
 pub mod gml;
-pub mod image;
-pub mod las_tiles;
-pub mod model;
+pub mod join;
 pub mod mvt;
+pub mod mvt_stitch;
 pub mod osm;
 pub mod pmtiles;
+pub mod probe;
 pub mod protobuf;
-pub mod stac;
-pub mod strip_tiff;
-mod terrarium;
-pub mod tiles;
+
+pub use probe::{probe, probe_all};
+
+pub use sources_core::{countries, geocode, manifest, net, Got};
+pub use sources_points::{copc, ept, las_tiles};
+pub use sources_raster::{image, model, stac, strip_tiff, terrarium, tiles, wms, xyz};
 
 use map::claims::Claim;
 use map::ledger::{Ledger, Status};
-use crate::manifest::{load_all, Manifest};
+use sources_core::manifest::{load_all, Manifest};
 use map::proj::Proj;
 use map::raster::Raster;
 use anyhow::{bail, Context, Result};
@@ -44,20 +46,14 @@ pub struct Fetched {
     pub attribution: Vec<String>,
 }
 
-/// what a source delivered: claims or a raster, whether it all came from the cache, and a note for
-/// the ledger (e.g. discovery candidates that could not be reached)
-pub enum Got {
-    Claims(Vec<Claim>, bool, String),
-    Raster(Raster, bool, String),
-    /// the source has nothing for this place, and says so (not a failure)
-    Nothing(String),
-}
 
-/// fetch one manifest for a place; `half` is the half-size of the fetch square in metres
-fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]) -> Result<Got> {
+/// fetch one manifest for a place; `half` is the half-size of the fetch square in metres; `rasters`
+/// are the other sources' rasters (for models), `claims` the claims of the sources it `reads`
+pub(crate) fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster], claims: &[Claim]) -> Result<Got> {
     let half = m.radius_m.unwrap_or(half);
     match m.adapter.as_str() {
         "osm" => osm::fetch(m, proj, half),
+        "citygml" => citygml::fetch(m, proj, half),
         "arcgis_discover" => arcgis::fetch(m, proj, half),
         "geojsonl_quadkey" => geojsonl::fetch(m, proj, half),
         "arcgis_image" => image::fetch(m, proj, half),
@@ -69,77 +65,24 @@ fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]) -> Result
         "las_tiles" => las_tiles::fetch(m, proj, half),
         "features" => features::fetch(m, proj, half),
         "gbif_facets" => gbif::fetch(m, proj, half),
-        "gbif_species" => gbif::fetch_species(m, proj, half),
+        // two adapters answer to gbif_species: the game layer's (a species table) and the evidence groups
+        "gbif_species" if m.role == "game" => gbif::fetch_species(m, proj, half),
         "xyz" => xyz::fetch(m, proj, half),
         "wms" => wms::fetch(m, proj, half),
         "pmtiles" => pmtiles::fetch(m, proj, half),
         "terrarium" => terrarium::fetch(m, proj, half),
         "gml_wfs" => gml::fetch(m, proj, half),
         "stac_cog" => stac::fetch(m, proj, half),
+        "join" => join::fetch(m, proj, half),
+        "wikidata" => wikidata::fetch(m, proj, half, claims),
+        "place" => place::fetch(m, proj, half, claims),
+        "climatology" => climate::fetch(m, proj, half),
+        "gbif_species" => gbif_species::fetch(m, proj, half),
+        "json_records" => json_records::fetch(m, proj, half),
+        "gtfs" => gtfs::fetch(m, proj, half),
+        "area_table" => area_table::fetch(m, proj, half),
         a => bail!("{}: unknown adapter {a}", m.id),
     }
-}
-
-/// how `probe` summarises what a source gives (`defs/probe.toml`)
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ProbeDef {
-    /// every this-many-th pixel of a raster band is read for its percentiles
-    sample_stride: usize,
-    /// example values listed per attribute of a claim kind
-    examples: usize,
-}
-
-/// the percentiles shown per raster band, each with the label it is printed under
-const PERCENTILES: [(&str, f64); 3] = [("p5", 0.05), ("p50", 0.5), ("p95", 0.95)];
-
-/// One source at one place, alone: what it gives there, for writing and testing a manifest.
-/// Raster model sources (which read other rasters) are given none.
-pub fn probe(dir: &Path, id: &str, proj: &Proj, half: f64) -> Result<String> {
-    let pd: ProbeDef = map::defs::load("probe")?;
-    let ms = load_all(dir)?;
-    let m = ms.iter().find(|m| m.id == id).with_context(|| format!("no source {id} in {}", dir.display()))?;
-    let (s, w, n, e) = proj.bbox(m.radius_m.unwrap_or(half));
-    let country = if m.countries.is_empty() { None } else { crate::countries::at((s + n) / 2.0, (w + e) / 2.0)? };
-    if !m.covers(s, w, n, e, country.as_deref()) {
-        return Ok(format!("{id}: out of coverage here"));
-    }
-    let t = Instant::now();
-    let got = fetch_one(m, proj, half, &[])?;
-    let secs = t.elapsed().as_secs_f64();
-    Ok(match got {
-        Got::Nothing(why) => format!("{id}: nothing here ({secs:.1}s): {why}"),
-        Got::Raster(r, hit, note) => {
-            let stats: Vec<String> = (0..r.bands.len())
-                .map(|b| {
-                    let mut v: Vec<f64> = (0..r.w * r.h).step_by(pd.sample_stride).map(|i| r.data[b].get(i) as f64).filter(|x| x.is_finite()).collect();
-                    v.sort_by(|a, b| a.total_cmp(b));
-                    let q = |f: f64| v.get(((v.len() as f64 - 1.0) * f) as usize).copied().unwrap_or(f64::NAN);
-                    let shown: Vec<String> = PERCENTILES.iter().map(|(label, f)| format!("{label} {:.2}", q(*f))).collect();
-                    format!("{} {}", r.bands[b], shown.join(" "))
-                })
-                .collect();
-            format!("{id}: raster {} ({}x{} px, {:.3} m/px, {}, {secs:.1}s) {note}\n  {}", r.source, r.w, r.h, r.pixel_m(), if hit { "cached" } else { "fetched" }, stats.join("\n  "))
-        }
-        Got::Claims(c, hit, note) => {
-            let mut by: std::collections::BTreeMap<String, (usize, std::collections::BTreeMap<String, usize>, Vec<String>)> = Default::default();
-            for x in &c {
-                let e = by.entry(x.kind.clone()).or_default();
-                e.0 += 1;
-                for (k, v) in &x.attrs {
-                    *e.1.entry(k.clone()).or_default() += 1;
-                    if e.2.len() < pd.examples && !e.2.iter().any(|s| s.starts_with(&format!("{k}="))) {
-                        e.2.push(format!("{k}={v}"));
-                    }
-                }
-            }
-            let mut out = format!("{id}: {} claims ({}, {secs:.1}s) {note}", c.len(), if hit { "cached" } else { "fetched" });
-            for (k, (n, attrs, ex)) in by {
-                out += &format!("\n  {k}: {n}; attributes present: {attrs:?}\n    e.g. {}", ex.join(", "));
-            }
-            out
-        }
-    })
 }
 
 /// The game layer's sources (role "game") that cover the place, one after another: their claims.
@@ -147,7 +90,7 @@ pub fn probe(dir: &Path, id: &str, proj: &Proj, half: f64) -> Result<String> {
 pub fn fetch_game(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Result<Vec<Claim>> {
     let ms: Vec<Manifest> = load_all(dir)?.into_iter().filter(|m| m.role == "game").collect();
     let (s, w, n, e) = proj.bbox(half);
-    let country = if ms.iter().any(|m| !m.countries.is_empty()) { crate::countries::at((s + n) / 2.0, (w + e) / 2.0)? } else { None };
+    let country = if ms.iter().any(|m| !m.countries.is_empty()) { sources_core::countries::at((s + n) / 2.0, (w + e) / 2.0)? } else { None };
     let mut out = vec![];
     for m in ms {
         if !m.covers(s, w, n, e, country.as_deref()) {
@@ -155,7 +98,7 @@ pub fn fetch_game(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Re
             continue;
         }
         let t = Instant::now();
-        match fetch_one(&m, proj, half, &[]).with_context(|| format!("game source {}", m.id))? {
+        match fetch_one(&m, proj, half, &[], &[]).with_context(|| format!("game source {}", m.id))? {
             Got::Claims(c, hit, note) => {
                 ledger.source(&m.id, if hit { Status::Cached } else { Status::Fetched }, c.len(), t.elapsed(), note);
                 out.extend(c);
@@ -171,7 +114,7 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     let ms: Vec<Manifest> = load_all(dir)?.into_iter().filter(|m| m.role != "verification" && m.role != "game").collect();
     let (s, w, n, e) = proj.bbox(half);
     // the place's country, looked up only when some manifest names countries
-    let country = if ms.iter().any(|m| !m.countries.is_empty()) { crate::countries::at((s + n) / 2.0, (w + e) / 2.0)? } else { None };
+    let country = if ms.iter().any(|m| !m.countries.is_empty()) { sources_core::countries::at((s + n) / 2.0, (w + e) / 2.0)? } else { None };
     if let Some(c) = &country {
         ledger.param("place.country", serde_json::json!(c), true, 1);
     }
@@ -179,6 +122,11 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     for m in &out {
         ledger.source(&m.id, Status::OutOfCoverage, 0, std::time::Duration::ZERO, "");
     }
+    // model sources read other sources' rasters, so they run after the others; joins add a table's
+    // attributes to another source's claims, so they run after everything else
+    let (joins, cover): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "join");
+    // sources that read other sources' claims run after the first rounds
+    let (readers, cover): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| !m.reads.is_empty());
     // model sources read other sources' rasters, so they run after the others
     let (models, plain): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "model");
     // a source that another's raster makes unneeded waits for the first round
@@ -190,7 +138,7 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
                 let results = &results;
                 sc.spawn(move || {
                     let t = Instant::now();
-                    let r = fetch_one(m, proj, half, &[]);
+                    let r = fetch_one(m, proj, half, &[], &[]);
                     results.lock().unwrap().push((m.clone(), r, t.elapsed()));
                 });
             }
@@ -259,6 +207,23 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     if f.rasters.len() < before {
         ledger.gap("rasters given by more than one source (the higher priority, then the finest, kept)", dropped.join("; "));
     }
+    let read: Mutex<Vec<(Manifest, Result<Got>, std::time::Duration)>> = Mutex::new(vec![]);
+    std::thread::scope(|sc| {
+        for m in &readers {
+            let (read, f) = (&read, &f);
+            sc.spawn(move || {
+                let t = Instant::now();
+                let given: Vec<Claim> = f.facts.iter().chain(&f.evidence).filter(|c| m.reads.contains(&c.source)).cloned().collect();
+                let r = fetch_one(m, proj, half, &[], &given);
+                read.lock().unwrap().push((m.clone(), r, t.elapsed()));
+            });
+        }
+    });
+    let mut rs = read.into_inner().unwrap();
+    rs.sort_by(|a, b| a.0.id.cmp(&b.0.id));
+    for (m, r, t) in rs {
+        take(&mut f, &mut prio, ledger, &mut failed, m, r, t);
+    }
     for m in models {
         // a model another source's raster makes unneeded (its `unless`) is not run
         let by: Vec<&String> = m.unless.iter().filter(|u| f.rasters.iter().any(|r| &r.source == *u)).collect();
@@ -267,8 +232,35 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
             continue;
         }
         let t = Instant::now();
-        let r = fetch_one(&m, proj, half, &f.rasters);
+        let r = fetch_one(&m, proj, half, &f.rasters, &[]);
         take(&mut f, &mut prio, ledger, &mut failed, m, r, t.elapsed());
+    }
+    for m in joins {
+        let t = Instant::now();
+        let r = (|| -> Result<(usize, bool, String)> {
+            let parent = join::joined_id(&m)?;
+            let idx: Vec<usize> = f.facts.iter().enumerate().filter(|(_, c)| c.source == parent).map(|(i, _)| i).collect();
+            if idx.is_empty() {
+                return Ok((0, true, format!("{parent} gave no claims here")));
+            }
+            let parents: Vec<Claim> = idx.iter().map(|&i| f.facts[i].clone()).collect();
+            let (add, hit, note) = join::join(&m, &parents, proj, half)?;
+            for (k, a) in &add {
+                join::merge(&mut f.facts[idx[*k]], a);
+            }
+            Ok((add.len(), hit, note))
+        })();
+        match r {
+            Ok((0, _, note)) => ledger.source(&m.id, Status::Empty, 0, t.elapsed(), note),
+            Ok((n, hit, note)) => {
+                ledger.source(&m.id, if hit { Status::Cached } else { Status::Fetched }, n, t.elapsed(), note);
+                f.attribution.push(format!("{} ({})", m.name, m.license));
+            }
+            Err(e) => {
+                ledger.source(&m.id, Status::Failed, 0, t.elapsed(), format!("{e:#}"));
+                failed.push(format!("  {}: {}", m.id, format!("{e:#}").lines().next().unwrap_or("")));
+            }
+        }
     }
     if !failed.is_empty() {
         failed.sort();

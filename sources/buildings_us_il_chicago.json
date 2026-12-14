@@ -1,0 +1,53 @@
+{
+ "id": "buildings_us_il_chicago",
+ "name": "City of Chicago building footprints with storeys, year built and dwelling units",
+ "license": "City of Chicago Data Portal terms of use (dataset syp8-uezg; the dataset names no other licence)",
+ "notes": [
+  "Socrata dataset syp8-uezg 'Building Footprints' (data.cityofchicago.org; the remote's layers.rs chicago), asked as GeoJSON over the box ($where=within_box(the_geom, north, west, south, east) AND bldg_statu='ACTIVE': demolished and proposed buildings are left out), ordered by bldg_id, paged by $limit/$offset.",
+  "Fields (dataset columns): bldg_id; stories; year_built; no_of_unit = dwelling units; zeros state nothing (the dataset writes 0 for unknown). Synthesis SRC59."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 56,
+ "coverage": [
+  [
+   41.64,
+   -87.94,
+   42.03,
+   -87.52
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  41.8049,
+  -87.5993
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.cityofchicago.org/resource/syp8-uezg.geojson?$select=the_geom,bldg_id,stories,year_built,no_of_unit&$where=within_box(the_geom,{n},{w},{s},{e})%20AND%20bldg_statu=%27ACTIVE%27&$order=bldg_id&$limit={count}&$offset={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "bldg_id",
+    "levels": "stories",
+    "start_date": "year_built",
+    "units": "no_of_unit"
+   },
+   "words": {
+    "levels": "@count",
+    "start_date": "@count",
+    "units": "@count"
+   }
+  }
+ ]
+}

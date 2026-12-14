@@ -1,0 +1,45 @@
+{
+ "id": "ortho_us_ma_2025",
+ "name": "MassGIS 2025 orthophoto (Massachusetts, spring, 15 cm)",
+ "license": "none stated by the publisher (MassGIS public tile layer)",
+ "notes": [
+  "Tile layer https://tiles.arcgis.com/tiles/hGdibHYSPO59RG1h/arcgis/rest/services/Massachusetts_Aerial_Imagery_2025/MapServer (read 2026-12-13): spring 2025 true colour, 15 cm (7.5 cm on Cape Cod), flown on 14 days before leaf-out (service description; the remote's ortho.rs: 2025-03-18 to 2025-04-23). Tiles exist to zoom 20 (0.114 m/px at 42 N), the first zoom at or below the 0.15 m the concepts use.",
+  "Replaces the v13 catalogue's MassGIS 2023 tile layer (orthos2023), an older flight."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   41.18,
+   -73.51,
+   42.89,
+   -69.85
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  42.3601,
+  -71.0589
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://tiles.arcgis.com/tiles/hGdibHYSPO59RG1h/arcgis/rest/services/Massachusetts_Aerial_Imagery_2025/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 20,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 1100,
+  "flown": {
+   "stated": "2025",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

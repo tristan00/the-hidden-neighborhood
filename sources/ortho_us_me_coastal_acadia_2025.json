@@ -1,0 +1,51 @@
+{
+ "id": "ortho_us_me_coastal_acadia_2025",
+ "name": "Maine Orthoimagery Coastal Acadia 2025",
+ "license": "none stated by the publisher; service copyright: Orthophotos were produced for the State of Maine Department of Environmental Protection. James W. Sewall was the primary contractor and Bluesky Geospatial the subcontractor for aerial imagery acquisition and orthophoto production.",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/photos.json: 'Maine Orthoimagery Coastal Acadia 2025', box [44.1, -68.6, 44.7, -67.5]); service https://gis.maine.gov/image/rest/services/Coastal/Maine_Orthoimagery_Coastal_Acadia_2025/ImageServer read 2026-12-13.",
+  "Service description: This dataset consists of true color aerial imagery covering the coastline and islands of the greater Acadia region, from Brooklin, ME to Jonesport, ME. Imagery was captured at 15-cm GSD resolution and used to produce 6” orthorectified imagery with one-foot horizontal accuracy. Imagery collection dat",
+  "4 bands: 0, 1, 2 are red, green, blue (the service's default rendering).",
+  "The raster catalogue's date field DateBegin dates each raster: the newest year's rasters over the place are locked in the mosaic and their dates noted (flown=).",
+  "Asked at 0.15 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m)."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   44.1,
+   -68.6,
+   44.7,
+   -67.5
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  44.4,
+  -68.05
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://gis.maine.gov/image/rest/services/Coastal/Maine_Orthoimagery_Coastal_Acadia_2025/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "0,1,2",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "catalogue": {
+   "where": "Category = 1",
+   "date_field": "DateBegin"
+  }
+ },
+ "radius_m": 260.0
+}

@@ -1,0 +1,47 @@
+{
+ "id": "ortho_us_mt_missoula_2020",
+ "name": "2020 City of Missoula Aerial Photo",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: '2020 City of Missoula Aerial Photo', box [46.78629, -114.17255, 46.99047, -113.87397]); service https://tiles.arcgis.com/tiles/HfwHS0BxZBQ1E5DY/arcgis/rest/services/2020_City_of_Missoula_Aerial_Photo/MapServer read 2026-12-13.",
+  "Service description: Aerial photography of the greater Missoula valley. Captured in March, 2020 with 3-inch resolution.",
+  "A Web Mercator tile cache: zoom 20 (0.102 m/px at the sample), the deepest the service draws (maxScale 282.124294) and no finer than 0.2 m.",
+  "flown: the year 2020 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   46.78629,
+   -114.17255,
+   46.99047,
+   -113.87397
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  46.88838,
+  -114.02326
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://tiles.arcgis.com/tiles/HfwHS0BxZBQ1E5DY/arcgis/rest/services/2020_City_of_Missoula_Aerial_Photo/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 20,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 1100,
+  "flown": {
+   "stated": "2020",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

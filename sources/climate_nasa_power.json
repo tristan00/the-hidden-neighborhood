@@ -1,0 +1,57 @@
+{
+ "id": "climate_nasa_power",
+ "name": "NASA POWER climatology (monthly and annual normals at the place)",
+ "license": "NASA Earth science data: open, no restriction on use (NASA Earth Science Data and Information Policy); cite NASA Langley Research Center POWER Project",
+ "notes": [
+  "keyless POWER Climatology API v2 (https://power.larc.nasa.gov/docs/services/api/temporal/climatology/): one answer per point on its native 0.5 x 0.625 deg MERRA-2 grid, 2001-2025 climatology",
+  "parameters (https://power.larc.nasa.gov/#resources, parameter dictionary): T2M mean temperature at 2 m (C), T2M_MIN and T2M_MAX the lowest and highest temperature of the period (C, absolute extremes, not mean daily ones), PRECTOTCORR_SUM precipitation total per month and year (mm), RH2M relative humidity at 2 m (%), FROST_DAYS mean days per month with frost",
+  "months JAN..DEC and ANN are the answer's keys; -999 is the API's fill value (header.fill_value)",
+  "community AG: the agroclimatology community's units (C, mm)"
+ ],
+ "role": "facts",
+ "adapter": "climatology",
+ "priority": 0,
+ "coverage": "global",
+ "sample": [
+  40.049,
+  -83.018
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://power.larc.nasa.gov/api/temporal/climatology/point?parameters={parameters}&community=AG&longitude={lon}&latitude={lat}&format=JSON",
+  "pointer": "/properties/parameter",
+  "months": [
+   "JAN",
+   "FEB",
+   "MAR",
+   "APR",
+   "MAY",
+   "JUN",
+   "JUL",
+   "AUG",
+   "SEP",
+   "OCT",
+   "NOV",
+   "DEC"
+  ],
+  "annual": "ANN",
+  "fill_value": -999.0,
+  "annual_values": {
+   "t_mean_c": "T2M",
+   "t_min_c": "T2M_MIN",
+   "t_max_c": "T2M_MAX",
+   "precip_mm": "PRECTOTCORR_SUM",
+   "humidity_pct": "RH2M",
+   "frost_days": "FROST_DAYS"
+  },
+  "monthly_values": {
+   "t_mean_monthly_c": "T2M",
+   "precip_monthly_mm": "PRECTOTCORR_SUM",
+   "humidity_monthly_pct": "RH2M",
+   "frost_days_monthly": "FROST_DAYS"
+  },
+  "frost_days": "FROST_DAYS",
+  "koppen_temperature": "T2M",
+  "koppen_precipitation": "PRECTOTCORR_SUM"
+ }
+}

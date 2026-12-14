@@ -1,0 +1,51 @@
+{
+ "id": "ortho_us_ct_2023",
+ "name": "Connecticut 3 inch 2023",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'Connecticut 3 inch 2023', box [40.95, -73.74, 42.06, -71.78]); service https://cteco.uconn.edu/ctraster/rest/services/images/Ortho_2023/ImageServer read 2026-12-13.",
+  "Service description: images/Ortho_2023",
+  "4 bands: 0, 1, 2 are red, green, blue (the service's default rendering).",
+  "Asked at 0.15 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
+  "flown: the year 2023 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   40.95,
+   -73.74,
+   42.06,
+   -71.78
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  41.51677,
+  -72.75943
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://cteco.uconn.edu/ctraster/rest/services/images/Ortho_2023/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "0,1,2",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2023",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

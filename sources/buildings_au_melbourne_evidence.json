@@ -19,6 +19,10 @@
  "countries": [
   "AUS"
  ],
+ "sample": [
+  -37.8136,
+  144.9631
+ ],
  "tile_zoom": 0,
  "params": {
   "protocol": "wfs",

@@ -23,6 +23,10 @@
  "countries": [
   "DEU"
  ],
+ "sample": [
+  50.933,
+  6.94
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "ogc_api",

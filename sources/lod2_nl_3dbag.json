@@ -1,0 +1,183 @@
+{
+ "id": "lod2_nl_3dbag",
+ "name": "3D BAG LoD2.2 roof models (Netherlands; CityJSON from the 3D BAG API)",
+ "license": "CC BY 4.0 (3D BAG by the 3D geoinformation group, TU Delft / 3DGI; BAG: Kadaster CC0)",
+ "notes": [
+  "OGC API https://api.3dbag.nl/collections/pand/items?bbox=<minx>,<miny>,<maxx>,<maxy> in EPSG 28992 (RD New; heights NAP, EPSG 7415): a FeatureCollection of CityJSONFeatures with the CityJSON 2.0 transform in metadata, paged by its next link (read 2026-12-14). Each BAG pand is a Building (attributes) with a BuildingPart holding LoD 1.2, 1.3 and 2.2 solids with semantics; the LoD 2.2 solid is read (roof planes = semantic RoofSurface objects).",
+  "Attributes (https://docs.3dbag.nl/en/schema/attributes/): identificatie (BAG pand id), oorspronkelijkbouwjaar (construction year), b3_bouwlagen (the publisher's storey estimate; counts an attic as a storey), b3_dak_type (slanted, multiple horizontal, horizontal...), b3_kas_warenhuis (greenhouse per TOP10NL 'kas, warenhuis', or over 70000 m2), b3_is_glas_dak (glass roof, experimental), b3_pw_onvoldoende (too few lidar points for a model), b3_extrusie (how the model was extruded: anything but 'standard' is a fallback). Buildings with too few points or a non-standard extrusion are not taken (their LoD2.2 is not a roof measurement: BLD77 learnt).",
+  "Roof shape: the measured flat, else b3_dak_type horizontal/multiple horizontal -> flat; slanted says nothing more (nothing). A greenhouse (b3_kas_warenhuis) is type greenhouse; its walls are glass only where the roof is also glass (b3_is_glas_dak), since the flag also covers very large non-glass buildings.",
+  "Heights: measured from the LoD 2.2 surfaces (roof points above the ground surface). buildings_nl_3dbag keeps the LoD 1.2 outline and the 70th-percentile height at priority 55; this source wins the heights and roof attributes.",
+  "Read by the citygml adapter (crates/sources/src/citygml): a record per bldg:Building and bldg:BuildingPart (its properties as fields) with measured_height (highest roof point above the lowest ground-surface point), measured_eave_height (lowest roof point above it) and measured_roof_shape (flat when every roof face slopes at most defs citygml.toml flat_slope_deg); a record per RoofSurface (slope_deg, aspect_deg = compass bearing it looks down to, z_min, z_max above its building's ground) as a roof_face claim. roof_height = measured_roof_height (highest minus lowest roof point). A roof_face's building is the fid of its building claim (the building's gml:id), part the part's."
+ ],
+ "role": "facts",
+ "adapter": "citygml",
+ "priority": 60,
+ "coverage": [
+  [
+   50.75,
+   3.35,
+   53.56,
+   7.23
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "sample": [
+  52.0116,
+  4.3571
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "format": "cityjson",
+  "access": "pages",
+  "url": "https://api.3dbag.nl/collections/pand/items?bbox={minx},{miny},{maxx},{maxy}&limit=500",
+  "crs": 28992,
+  "lod": "2.2",
+  "max_pages": 40,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ },
+ "rules": [
+  {
+   "match": {
+    "object": "Building",
+    "b3_pw_onvoldoende": "false",
+    "b3_extrusie": "standard",
+    "b3_kas_warenhuis": "true",
+    "b3_is_glas_dak": "true"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "height": "measured_height",
+    "eave_height": "measured_eave_height",
+    "roof_height": "measured_roof_height",
+    "levels": "b3_bouwlagen",
+    "start_date": "oorspronkelijkbouwjaar",
+    "roof_shape": "measured_roof_shape|b3_dak_type",
+    "register_id": "identificatie|object_id"
+   },
+   "codes": {
+    "roof_shape": [
+     [
+      "flat",
+      "flat"
+     ],
+     [
+      "horizontal|multiple horizontal",
+      "flat"
+     ],
+     [
+      "slanted|no points|could not detect|unknown",
+      null
+     ]
+    ]
+   },
+   "set": {
+    "type": "greenhouse",
+    "wall_material": "glass",
+    "roof_material": "glass"
+   }
+  },
+  {
+   "match": {
+    "object": "Building",
+    "b3_pw_onvoldoende": "false",
+    "b3_extrusie": "standard",
+    "b3_kas_warenhuis": "true"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "height": "measured_height",
+    "eave_height": "measured_eave_height",
+    "roof_height": "measured_roof_height",
+    "levels": "b3_bouwlagen",
+    "start_date": "oorspronkelijkbouwjaar",
+    "roof_shape": "measured_roof_shape|b3_dak_type",
+    "register_id": "identificatie|object_id"
+   },
+   "codes": {
+    "roof_shape": [
+     [
+      "flat",
+      "flat"
+     ],
+     [
+      "horizontal|multiple horizontal",
+      "flat"
+     ],
+     [
+      "slanted|no points|could not detect|unknown",
+      null
+     ]
+    ]
+   },
+   "set": {
+    "type": "greenhouse"
+   }
+  },
+  {
+   "match": {
+    "object": "Building",
+    "b3_pw_onvoldoende": "false",
+    "b3_extrusie": "standard"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "height": "measured_height",
+    "eave_height": "measured_eave_height",
+    "roof_height": "measured_roof_height",
+    "levels": "b3_bouwlagen",
+    "start_date": "oorspronkelijkbouwjaar",
+    "roof_shape": "measured_roof_shape|b3_dak_type",
+    "register_id": "identificatie|object_id"
+   },
+   "codes": {
+    "roof_shape": [
+     [
+      "flat",
+      "flat"
+     ],
+     [
+      "horizontal|multiple horizontal",
+      "flat"
+     ],
+     [
+      "slanted|no points|could not detect|unknown",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "object": "RoofSurface"
+   },
+   "kind": "roof_face",
+   "geom": "area",
+   "attrs": {
+    "slope_deg": "slope_deg",
+    "aspect_deg": "aspect_deg",
+    "z_min": "z_min",
+    "z_max": "z_max",
+    "building": "building",
+    "part": "part",
+    "register_id": "object_id"
+   }
+  }
+ ]
+}

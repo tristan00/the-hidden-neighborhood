@@ -1,0 +1,184 @@
+# Sources found by an earlier version or a region agent that are not live manifests, with why
+# (TASKS D6, SRC123). `mapmaker probe --all --blocked` asks the written ones (sources/blocked/) again;
+# a test keeps this list and sources/blocked/ equal, and no id here is also a live manifest.
+# kind: keyed (needs a key or an account: the keyless rule, 12-07), refused (the host refuses or
+# fails at a normal place inside its coverage), licence (no open licence stated).
+# written: whether a manifest exists in sources/blocked/.
+
+[[source]]
+id = "dem_gb_england"
+host = "environment.data.gov.uk"
+kind = "refused"
+reason = "EA LIDAR composite DSM/DTM over WCS: every GetCoverage answered 429 from here, all day (TASKS SRC, 2026-12-12)"
+reply = "429 Too Many Requests"
+checked = "2026-12-12"
+written = false
+
+[[source]]
+id = "trees_gb_ea_vom"
+host = "environment.data.gov.uk"
+kind = "refused"
+reason = "EA Vegetation Object Model over the same WCS: 429 to every GetCoverage (TASKS SRC, 2026-12-12)"
+reply = "429 Too Many Requests"
+checked = "2026-12-12"
+written = false
+
+[[source]]
+id = "buildings_gb_epc"
+host = "epc.opendatacommunities.org"
+kind = "keyed"
+reason = "EPC England and Wales (built form, age band, walls, roof): an account and API key (BLD89)"
+reply = "registration required"
+checked = "2026-12-13"
+written = false
+
+[[source]]
+id = "buildings_ie_seai_ber"
+host = "ndber.seai.ie"
+kind = "keyed"
+reason = "SEAI BER research file: download behind registration (BLD89)"
+reply = "registration required"
+checked = "2026-12-13"
+written = false
+
+[[source]]
+id = "buildings_dk_bbr"
+host = "datafordeler.dk"
+kind = "keyed"
+reason = "Danish BBR building register: Datafordeler user and service account (BLD89)"
+reply = "account required"
+checked = "2026-12-13"
+written = false
+
+[[source]]
+id = "buildings_se_lantmateriet"
+host = "geotorget.lantmateriet.se"
+kind = "keyed"
+reason = "Lantmateriet buildings (Geotorget): an account and order (BLD89)"
+reply = "account required"
+checked = "2026-12-13"
+written = false
+
+[[source]]
+id = "buildings_fi_mml"
+host = "avoin-paikkatieto.maanmittauslaitos.fi"
+kind = "keyed"
+reason = "MML topographic database OGC API: an API key on every request (BLD89)"
+reply = "401 without api-key"
+checked = "2026-12-13"
+written = false
+
+[[source]]
+id = "parcels_au_wa_landgate"
+host = "services.slip.wa.gov.au"
+kind = "keyed"
+reason = "Landgate SLIP parcels: a SLIP account (LOT17)"
+reply = "login required"
+checked = "2026-12-13"
+written = false
+
+[[source]]
+id = "street_photos_mapillary"
+host = "graph.mapillary.com"
+kind = "keyed"
+reason = "Mapillary images and map features need an access token (D8: keyless photo services only; STR205)"
+reply = "401 without access_token"
+checked = "2026-12-13"
+written = false
+
+[[source]]
+id = "imagery_hxgn"
+host = "hxgncontent.com"
+kind = "keyed"
+reason = "HxGN Content Program orthophotos: subscription"
+reply = "subscription required"
+checked = "2026-12-13"
+written = false
+
+[[source]]
+id = "lod2_de_th"
+host = "geoportal.geoportal-th.de"
+kind = "refused"
+reason = "Thueringen LoD2 CityGML (2 km ZIP tiles LoD2_32_<e>_<n>_2_TH.zip, GDI-Th, SRC50/BLD79): every tile and the Atom feed answer 200 with an HTML outage page instead of the file; geoportal.thueringen.de is behind a CAPTCHA"
+reply = "200 text/html: 'Dieser Geodaten-Dienst ist im Moment leider noch nicht verfuegbar.'"
+checked = "2026-12-14"
+written = false
+id = "ortho_ca_bc_west_kelowna_2017"
+host = "gis.westkelownacity.ca"
+kind = "refused"
+reason = "West Kelowna 2017 orthophoto ImageServer: the host does not accept connections from here (service info and exportImage, 2026-12-13)"
+reply = "connect timeout (WinError 10060)"
+checked = "2026-12-13"
+written = true
+
+[[source]]
+id = "ortho_us_va_franklin_2017"
+host = "gis.franklincountyva.gov"
+kind = "refused"
+reason = "Franklin County (Virginia) 2017 9-inch MapServer: service info answered HTTP 500 and every export timed out (2026-12-13)"
+reply = "{\"code\":500,\"message\":\"Error handling service request :Wait timeout for the request exceeded\"}; export: timeout receiving the response"
+checked = "2026-12-13"
+written = true
+
+[[source]]
+id = "ortho_us_nc_raleigh_2021"
+host = "maps.raleighnc.gov"
+kind = "refused"
+reason = "Raleigh 2021 orthophoto ImageServer: exportImage refused from here"
+reply = "HTTP 403 (HTML error page)"
+checked = "2026-12-13"
+written = true
+
+[[source]]
+id = "ortho_us_ms_desoto_2025"
+host = "DeSoto County ArcGIS host"
+kind = "refused"
+reason = "DeSoto County (Mississippi) 2025 orthophoto: the host serves a maintenance page instead of the service (2026-12-13)"
+reply = "HTTP 200 text/html '<title>Website Maintenance</title>'"
+checked = "2026-12-13"
+written = true
+
+[[source]]
+id = "ortho_us_oh_champaign_2025"
+host = "tiles.arcgis.com"
+kind = "keyed"
+reason = "Champaign County (Ohio) 2025 aerial tile layer: an ArcGIS token is required"
+reply = "{\"code\":499,\"message\":\"Token Required.\"}"
+checked = "2026-12-13"
+written = true
+
+[[source]]
+id = "ortho_us_mn_otter_tail_2024"
+host = "tiles.arcgis.com"
+kind = "refused"
+reason = "Otter Tail County (Minnesota) photo 2024 tile layer: every tile inside its full extent answers 404, zooms 8-20 (2026-12-13)"
+reply = "HTTP 404 for every tile; tilemap: {\"code\":422,\"message\":\"No tile available for the specified boundary.\"}"
+checked = "2026-12-13"
+written = true
+
+[[source]]
+id = "ortho_us_md_sixinch"
+host = "mdgeodata.md.gov"
+kind = "refused"
+reason = "Maryland six-inch imagery ImageServer: exportImage answers 'General function failure' or a blank 130-byte JPEG, and the raster catalogue query returns no rasters (2026-12-13)"
+reply = "{\"code\":400,\"message\":\"Unable to complete operation.\",\"details\":[\"General function failure\"]}"
+checked = "2026-12-13"
+written = true
+
+[[source]]
+id = "ortho_us_ut_utah_county"
+host = "gisaerials.utahcounty.gov"
+kind = "refused"
+reason = "Utah County newest imagery ImageServer: exportImage answers 'General function failure' or a blank 130-byte JPEG, and the raster catalogue query returns no rasters (2026-12-13)"
+reply = "{\"code\":400,\"message\":\"Unable to complete operation.\",\"details\":[\"General function failure\"]}"
+checked = "2026-12-13"
+written = true
+
+[[source]]
+id = "naip_usda_fpac"
+host = "apps.fpac.usda.gov"
+kind = "refused"
+reason = "USDA FPAC NAIP ImageServer (conus_naip, newest NAIP per state with year_ts and QQDATE): the host name does not resolve from here; it answered its service description once, then DNS failed on every later try (2026-12-13)"
+reply = "Could not resolve host: apps.fpac.usda.gov (DNS request timed out)"
+checked = "2026-12-13"
+written = true

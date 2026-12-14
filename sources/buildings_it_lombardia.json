@@ -22,6 +22,10 @@
  "countries": [
   "ITA"
  ],
+ "sample": [
+  45.47,
+  9.185
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

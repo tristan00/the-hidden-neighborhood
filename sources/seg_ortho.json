@@ -6,6 +6,10 @@
  "adapter": "model",
  "priority": 0,
  "coverage": "global",
+ "sample": [
+  40.049,
+  -83.018
+ ],
  "tile_zoom": 0,
  "params": {
   "input": "ortho",

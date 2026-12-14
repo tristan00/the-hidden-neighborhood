@@ -1,0 +1,202 @@
+{
+ "id": "parcels_us_il_cook_characteristics",
+ "name": "Cook County Assessor residential improvement characteristics, joined to the 2020 parcels",
+ "license": "Cook County Open Data terms of use (Cook County Assessor's Office dataset x54s-btds; no licence named on the dataset)",
+ "notes": [
+  "Socrata dataset x54s-btds 'Assessor - Residential Single and Multi-Family Improvement Characteristics' (datacatalog.cookcountyil.gov), one row per PIN, card and assessment year. Asked for the place's parcels in batches of 80 keys (LATE-3 L3-39) with $where=starts_with(pin,'<pin10>') OR ..., since the table's 14-digit PINs extend the parcels' 10-digit ones; keys compared by their first 10 digits. The newest year is taken, then the first card (synthesis SRC71).",
+  "Columns (dataset column descriptions): char_yrblt year built; char_type_resd storeys ('1 Story', '1.5 Story', '2 Story', '3 Story +', 'Split Level': @levels_us_assessor, a split level states none; the remote's default of 1.5 storeys for Cook is not repeated); char_ext_wall (Frame, Masonry, Frame + Masonry, Stucco: @wall_material_us_assessor: Frame is siding, Masonry is masonry, the mixed one states nothing); char_roof_cnst (Shingle + Asphalt, Tar + Gravel, Slate, Shake, Tile, Other: @roof_material_us_assessor); char_rooms, char_beds; char_bldg_sf building square feet (to m2 at 0.09290304); char_gar1_size ('0 cars' .. '4 cars') and char_gar1_att (Yes/No): attached or detached garage, spaces; char_bsmt (Full, Partial, Slab, Crawl).",
+  "Attributes are those of the parcel's main dwelling, named building_<attribute> on the parcel claim (observe moves them onto the main building)."
+ ],
+ "role": "facts",
+ "adapter": "join",
+ "priority": 45,
+ "coverage": [
+  [
+   41.46,
+   -88.27,
+   42.16,
+   -87.52
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  41.8049,
+  -87.5993
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "joins": "parcels_us_il_cook",
+  "key_attr": "parcel_id",
+  "key": {
+   "form": "digits",
+   "first": 10
+  },
+  "table": {
+   "protocol": "soda",
+   "url": "https://datacatalog.cookcountyil.gov/resource/x54s-btds",
+   "key_field": "pin",
+   "batch": 80,
+   "match": "prefix",
+   "page": 10000,
+   "max_pages": 20
+  },
+  "pick": [
+   [
+    "year",
+    "max"
+   ],
+   [
+    "card",
+    "min"
+   ]
+  ],
+  "combine": "first"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "row",
+   "group": "main",
+   "attrs": {
+    "building_start_date": "char_yrblt",
+    "building_levels": "char_type_resd",
+    "building_wall_material": "char_ext_wall",
+    "building_roof_material": "char_roof_cnst",
+    "building_rooms": "char_rooms",
+    "building_bedrooms": "char_beds",
+    "building_basement": "char_bsmt",
+    "building_garage_spaces": "char_gar1_size"
+   },
+   "derive": {
+    "building_living_area": [
+     "*",
+     "char_bldg_sf",
+     0.09290304
+    ]
+   },
+   "words": {
+    "building_start_date": "@count",
+    "building_levels": "@levels_us_assessor",
+    "building_wall_material": "@wall_material_us_assessor",
+    "building_roof_material": "@roof_material_us_assessor",
+    "building_rooms": "@count",
+    "building_bedrooms": "@count",
+    "building_living_area": "@count",
+    "building_basement": [
+     [
+      "full",
+      [
+       "=full"
+      ]
+     ],
+     [
+      "partial",
+      [
+       "partial"
+      ]
+     ],
+     [
+      "none",
+      [
+       "slab"
+      ]
+     ],
+     [
+      "crawl",
+      [
+       "crawl"
+      ]
+     ]
+    ],
+    "building_garage_spaces": [
+     [
+      null,
+      [
+       "=0 cars"
+      ]
+     ],
+     [
+      1,
+      [
+       "=1 cars"
+      ]
+     ],
+     [
+      1.5,
+      [
+       "=1.5 cars"
+      ]
+     ],
+     [
+      2,
+      [
+       "=2 cars"
+      ]
+     ],
+     [
+      2.5,
+      [
+       "=2.5 cars"
+      ]
+     ],
+     [
+      3,
+      [
+       "=3 cars"
+      ]
+     ],
+     [
+      3.5,
+      [
+       "=3.5 cars"
+      ]
+     ],
+     [
+      4,
+      [
+       "=4 cars"
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "char_gar1_size": "0 cars"
+   },
+   "kind": "parcel",
+   "geom": "row",
+   "group": "garage",
+   "set": {
+    "building_garage": "none"
+   }
+  },
+  {
+   "match": {
+    "char_gar1_size": "*",
+    "char_gar1_att": "Yes"
+   },
+   "kind": "parcel",
+   "geom": "row",
+   "group": "garage",
+   "set": {
+    "building_garage": "attached"
+   }
+  },
+  {
+   "match": {
+    "char_gar1_size": "*",
+    "char_gar1_att": "No"
+   },
+   "kind": "parcel",
+   "geom": "row",
+   "group": "garage",
+   "set": {
+    "building_garage": "detached"
+   }
+  }
+ ]
+}

@@ -1,10 +1,10 @@
 //! Datasets split into quadkey files of GeoJSON lines, listed in an index CSV (e.g. the Microsoft
 //! global ML building footprints). Files are downloaded once and cut per place.
 
-use super::Got;
+use sources_core::Got;
 use map::claims::{Claim, Geom};
-use crate::manifest::Manifest;
-use crate::net;
+use sources_core::manifest::Manifest;
+use sources_core::net;
 use map::proj::{quadkey, tiles_covering, Proj};
 use anyhow::{Context, Result};
 use flate2::read::GzDecoder;

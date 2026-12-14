@@ -22,6 +22,10 @@
  "countries": [
   "CAN"
  ],
+ "sample": [
+  43.665,
+  -79.405
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://gis.toronto.ca/arcgis/rest/services/basemap/cot_ortho/MapServer/tile/{z}/{y}/{x}",

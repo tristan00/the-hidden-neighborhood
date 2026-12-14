@@ -22,6 +22,10 @@
  "countries": [
   "ITA"
  ],
+ "sample": [
+  45.07,
+  7.685
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "http://geomap.reteunitaria.piemonte.it/mapproxy/service?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=coto_ortofoto_2023&STYLES=&CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/jpeg",

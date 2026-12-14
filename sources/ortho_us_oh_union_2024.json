@@ -1,0 +1,46 @@
+{
+ "id": "ortho_us_oh_union_2024",
+ "name": "2024 Aerial Photo",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: '2024 Aerial Photo', box [40.10323, -83.55678, 40.50839, -83.16853]); service https://www7.co.union.oh.us/unioncountyohio/rest/services/AerialPhoto2024/MapServer read 2026-12-13.",
+  "A Web Mercator tile cache: zoom 20 (0.114 m/px at the sample), the deepest the service draws (maxScale 282.124294) and no finer than 0.2 m.",
+  "flown: the year 2024 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   40.10323,
+   -83.55678,
+   40.50839,
+   -83.16853
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.30581,
+  -83.36266
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://www7.co.union.oh.us/unioncountyohio/rest/services/AerialPhoto2024/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 20,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 1100,
+  "flown": {
+   "stated": "2024",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

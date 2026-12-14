@@ -1,0 +1,173 @@
+{
+ "id": "buildings_us_va_fairfax",
+ "name": "Fairfax County (Virginia) building footprints with roof and ground elevations",
+ "license": "Fairfax County GIS open data terms (public records, provided as is)",
+ "notes": [
+  "ArcGIS layer Buildings (https://services1.arcgis.com/ioennV6PpG5Xodq0/arcgis/rest/services/Buildings/FeatureServer/0; the remote's yard/data.py fairfax 'bld' with TYPE, TOP_ELEV, GROUND_ELEV), asked as GeoJSON over the box.",
+  "TOP_ELEV and GROUND_ELEV are the elevations of the roof's top and of the ground at the building, in feet (the county's NAVD88 elevations in US survey feet; their difference is the layer's BLDG_HEIGHT, 38 ft for a two-storey house): height = (TOP_ELEV - GROUND_ELEV) x 0.3048 m per foot (synthesis SRC59: a derive).",
+  "TYPE is a coded domain (GIS_X_BuildingType): SFR single family residential, MFR multi family residential, C commercial, I industrial, P public, O other, MU mixed use, MG multi-storey garage, MH mobile home; mapped to type and use words."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 58,
+ "coverage": [
+  [
+   38.59,
+   -77.54,
+   39.06,
+   -77.04
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  38.836,
+  -77.196
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/ioennV6PpG5Xodq0/arcgis/rest/services/Buildings/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,TYPE,TOP_ELEV,GROUND_ELEV&outSR=4326&f=geojson&orderByFields=OBJECTID&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "OBJECTID",
+    "type": "TYPE",
+    "use": "TYPE"
+   },
+   "derive": {
+    "_height_ft": [
+     "-",
+     "TOP_ELEV",
+     "GROUND_ELEV"
+    ],
+    "height": [
+     "*",
+     "_height_ft",
+     0.3048
+    ]
+   },
+   "words": {
+    "type": [
+     [
+      "house",
+      [
+       "=SFR"
+      ]
+     ],
+     [
+      "apartments",
+      [
+       "=MFR"
+      ]
+     ],
+     [
+      "commercial",
+      [
+       "=C"
+      ]
+     ],
+     [
+      "industrial",
+      [
+       "=I"
+      ]
+     ],
+     [
+      "public",
+      [
+       "=P"
+      ]
+     ],
+     [
+      "parking",
+      [
+       "=MG"
+      ]
+     ],
+     [
+      "static_caravan",
+      [
+       "=MH"
+      ]
+     ],
+     [
+      null,
+      [
+       "=O",
+       "=MU"
+      ]
+     ]
+    ],
+    "use": [
+     [
+      "residential",
+      [
+       "=SFR",
+       "=MFR",
+       "=MH"
+      ]
+     ],
+     [
+      "commercial",
+      [
+       "=C"
+      ]
+     ],
+     [
+      "industrial",
+      [
+       "=I"
+      ]
+     ],
+     [
+      "public",
+      [
+       "=P"
+      ]
+     ],
+     [
+      "mixed",
+      [
+       "=MU"
+      ]
+     ],
+     [
+      "parking",
+      [
+       "=MG"
+      ]
+     ],
+     [
+      null,
+      [
+       "=O"
+      ]
+     ]
+    ],
+    "height": [
+     [
+      null,
+      [
+       "<=0"
+      ]
+     ],
+     [
+      "<number>",
+      [
+       ">0"
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

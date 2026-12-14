@@ -1,0 +1,341 @@
+id	sample	outcome	count	seconds	note
+barriers_at_vienna_walls	48.20185,16.36103	answered	4	0.0	4 features over the place
+barriers_be_flanders_grb_wli	51.05,3.725	answered	123	0.0	145 features over the place
+barriers_be_wallonia_picc	50.465,4.864	answered	212	0.0	408 features over the place
+barriers_be_wallonia_picc_vegetation	50.465,4.864	answered	53	0.0	66 features over the place
+barriers_ch_av_soli	46.947,7.444	answered	79	0.1	3894 features over the place
+barriers_de_berlin_strassenbefahrung	52.497,13.42	answered	44	0.0	44 features over the place
+barriers_de_hamburg_feinkartierung	53.56,9.965	answered	780	0.0	895 features over the place
+barriers_ee_etak	59.433,24.75	answered	8	0.0	8 features over the place
+barriers_fi_helsinki	60.184,24.95	answered	40	0.0	53 features over the place
+barriers_fr_bdtopo_construction_lineaire	43.60472,3.8738	answered	2	0.0	3 features over the place
+barriers_fr_bdtopo_construction_surfacique	43.59686,3.89904	answered	4	0.0	4 features over the place
+barriers_fr_bdtopo_haie	43.57738,3.89291	answered	7	0.0	7 features over the place
+barriers_fr_lyon_pcrs_murs	45.764,4.8357	answered	88	0.1	88 features over the place
+barriers_nl_bgt_kunstwerkdeel_vlak	52.091,5.115	answered	133	0.2	133 features over the place
+barriers_nl_bgt_scheiding_lijn	52.091,5.115	answered	350	0.0	350 features over the place
+barriers_nl_bgt_scheiding_vlak	52.091,5.115	answered	402	0.0	402 features over the place
+barriers_nl_bgt_vegetatieobject_lijn	52.09812,5.15197	answered	31	0.0	31 features over the place
+barriers_nl_bgt_vegetatieobject_vlak	52.36169,4.91716	answered	54	0.0	54 features over the place
+barriers_nl_bgt_weginrichtingselement_lijn	52.091,5.115	answered	6	0.0	7 features over the place
+benches_dk_copenhagen	55.687,12.556	answered	126	0.0	180 features over the place
+bollards_dk_copenhagen	55.687,12.556	answered	164	0.0	164 features over the place
+buildings_arcgis	40.049,-83.018	answered	950	0.0	layer Franklin County Buildings (https://services6.arcgis.com/Do88DoK2xjTUCXd1/arcgis/rest/services/Franklin_County_OH_Buildings/FeatureServer/1). 9 candidate(s) passed over or unreachable: listing service http://geo.oit.ohio.gov/arcgis/rest/services/SchoolDistricts/FeatureServer: GET http://geo.oit
+buildings_at_vienna	48.2045,16.36	answered	148	0.0	166 features over the place
+buildings_at_vienna_info	48.2045,16.36	answered	18	0.0	18 features over the place
+buildings_au_melbourne	-37.8136,144.9631	answered	114	0.0	119 features over the place
+buildings_au_melbourne_evidence	-37.8136,144.9631	answered	5713	0.2	5876 features over the place
+buildings_au_qld	-27.47,153.025	answered	296	0.0	593 features over the place
+buildings_be_brussels_urbis	50.846,4.352	answered	1111	0.0	1111 features over the place
+buildings_be_flanders_grb	51.05,3.725	answered	942	0.0	942 features over the place
+buildings_be_flanders_grb_gba	51.05,3.725	answered	31	0.0	78 features over the place
+buildings_be_flanders_grb_wga	51.05,3.725	answered	3	0.0	3 features over the place
+buildings_be_wallonia_picc	50.465,4.864	answered	1811	0.0	1811 features over the place
+buildings_ca_calgary	51.04,-114.07	answered	214	0.0	216 features over the place
+buildings_ca_ottawa	45.415,-75.695	answered	567	0.0	567 features over the place
+buildings_ca_toronto	43.665,-79.405	answered	432	0.0	435 features over the place
+buildings_ca_toronto_evidence	43.665,-79.405	answered	11458	0.3	11545 features over the place
+buildings_ch_av_lcsf	46.947,7.444	answered	1232	0.1	1298 features over the place
+buildings_cz_ruian	50.076,14.44	answered	209	0.0	209 features over the place
+buildings_cz_ruian_evidence	50.076,14.44	answered	4987	0.2	4987 features over the place
+buildings_de_bb_alkis	52.399,13.059	answered	328	0.0	384 features over the place
+buildings_de_berlin_alkis	52.497,13.42	answered	949	0.1	1440 features over the place
+buildings_de_berlin_alkis_evidence	52.497,13.42	answered	6518	0.3	9496 features over the place
+buildings_de_dresden	51.05,13.74	answered	121	0.0	121 features over the place
+buildings_de_dresden_evidence	51.05,13.74	answered	3031	0.1	3031 features over the place
+buildings_de_he_alkis	50.115,8.69	answered	112	8.1	129 features over the place
+buildings_de_mv_alkis	54.088,12.133	answered	52	6.9	81 features over the place
+buildings_de_ni_alkis	52.375,9.74	answered	63	7.9	92 features over the place
+buildings_de_nrw_alkis	50.933,6.94	answered	474	0.0	578 features over the place
+buildings_de_rp_alkis	49.999,8.27	answered	404	0.0	452 features over the place
+buildings_de_sn_alkis	51.34,12.375	answered	24	9.4	24 features over the place
+buildings_de_st_alkis	52.13,11.63	answered	27	8.0	32 features over the place
+buildings_de_th_alkis	50.978,11.03	answered	180	11.5	180 features over the place
+buildings_dk_copenhagen	55.687,12.556	answered	849	1.8	849 features over the place
+buildings_dk_copenhagen_evidence	55.687,12.556	answered	5091	8.5	5106 features over the place
+buildings_ee_etak	59.433,24.75	answered	51	0.0	51 features over the place
+buildings_ee_etak_evidence	59.433,24.75	answered	2726	1.5	2728 features over the place
+buildings_es_catastro	40.42,-3.7	answered	86	12.6	86 features over the place
+buildings_es_catastro_parts	40.42,-3.7	answered	608	14.4	638 features over the place
+buildings_fi_helsinki	60.184,24.95	answered	112	0.0	125 features over the place
+buildings_fi_helsinki_evidence	60.184,24.95	answered	1307	0.2	1562 features over the place
+buildings_fi_hsy	60.184,24.95	answered	100	0.0	105 features over the place
+buildings_fi_hsy_evidence	60.184,24.95	answered	1138	0.1	1213 features over the place
+buildings_fr	43.60472,3.8738	answered	1958	0.1	1958 features over the place
+buildings_fr_evidence	43.60472,3.8738	answered	13509	0.9	13515 features over the place
+buildings_ie	53.339,-6.265	answered	160	0.0	160 features over the place
+buildings_ie_evidence	53.339,-6.265	answered	16550	5.4	16550 features over the place
+buildings_il_tel_aviv	32.075,34.775	answered	469	0.0	469 features over the place
+buildings_it_lombardia	45.47,9.185	answered	269	0.0	269 features over the place
+buildings_it_lombardia_evidence	45.47,9.185	answered	3544	2.5	3544 features over the place
+buildings_it_piemonte	45.07,7.685	answered	526	0.0	526 features over the place
+buildings_it_piemonte_evidence	45.07,7.685	answered	5392	3.0	5392 features over the place
+buildings_it_piemonte_uv	45.07,7.685	answered	538	0.2	538 features over the place
+buildings_it_piemonte_uv_evidence	45.07,7.685	answered	5778	0.3	5778 features over the place
+buildings_it_toscana_volumes	43.77,11.255	answered	215	15.1	229 features over the place
+buildings_jp_gsi_osaka	34.69,135.5	answered	790	0.0	790 features over the place
+buildings_jp_gsi_tokyo	35.68,139.765	answered	205	0.0	205 features over the place
+buildings_lu_inspire	49.611,6.13	answered	718	0.5	718 features over the place
+buildings_nl_3dbag	52.091,5.115	answered	520	0.1	521 features over the place
+buildings_nl_bag	52.091,5.115	answered	541	0.0	618 features over the place
+buildings_nl_bgt_gebouwinstallatie	52.091,5.115	answered	34	0.0	34 features over the place
+buildings_nl_bgt_overigbouwwerk	52.091,5.115	answered	23	0.0	23 features over the place
+buildings_nz_linz	-41.29,174.777	answered	728	0.3	728 features over the place
+buildings_nz_linz_evidence	-41.29,174.777	answered	4977	2.2	4977 features over the place
+buildings_pl_egib	52.229,21.012	answered	129	0.0	129 features over the place
+buildings_pl_egib_evidence	52.229,21.012	answered	3190	0.2	3190 features over the place
+bus_stops_ca_calgary	51.04,-114.07	answered	15	0.0	15 features over the place
+bus_stops_dk_copenhagen	55.687,12.556	answered	12	0.0	12 features over the place
+bus_stops_gb_cornwall	50.263,-5.051	answered	9	0.0	21 features over the place
+bus_stops_gb_edinburgh	55.953,-3.188	answered	8	0.0	8 features over the place
+carriageways_fr_paris_plan_de_voirie	48.859,2.362	answered	114	0.0	114 features over the place
+crossings_fr_paris_plan_de_voirie	48.859,2.362	answered	102	0.0	102 features over the place
+dem_at_bev_als	48.2045,16.36	answered	40200	14.2	200x201 px, 1.000 m/px. 1 grid cell(s); 1 grid cell(s)
+dem_be_flanders_dhmv	51.05,3.725	answered	40200	0.0	200x201 px, 1.000 m/px. 1x1 piece(s)
+dem_ca_hrdem	45.415,-75.695	answered	40200	0.0	200x201 px, 1.000 m/px. 6 item(s); 6 item(s)
+dem_ca_ontario	43.665,-79.405	answered	160400	0.0	400x401 px, 0.500 m/px. 1x1 piece(s)
+dem_ch_swisstopo	46.947,7.444	answered	160400	0.0	400x401 px, 0.500 m/px. 1 item(s); 1 item(s)
+dem_cz_cuzk	50.076,14.44	answered	1080558	0.0	1038x1041 px, 0.500 m/px. 1x1 piece(s)
+dem_de_nrw	50.933,6.94	answered	270399	0.0	519x521 px, 1.000 m/px. 1x1 piece(s)
+dem_dk_copenhagen	55.687,12.556	answered	249500	0.0	499x500 px, 0.400 m/px. 1x1 piece(s); no-data filled from the nearest pixel with data: dtm: 22912 px
+dem_es_idee_mdt	40.42,-3.7	answered	10920	0.0	104x105 px, 5.000 m/px. 1x1 piece(s)
+dem_fr_lidarhd	43.60472,3.8738	answered	160400	0.0	400x401 px, 0.500 m/px. 1x1 piece(s)
+dem_fr_rgealti_mnscorrel	43.60472,3.8738	answered	40200	0.0	200x201 px, 1.000 m/px. 1x1 piece(s)
+dem_nl_ahn4	52.091,5.115	answered	160400	0.2	400x401 px, 0.500 m/px. 1x1 piece(s); no-data filled from the nearest pixel with data: dtm: 111101 px
+dem_no_nhm	59.913,10.74	answered	40000	0.0	200x200 px, 1.000 m/px. 1x1 piece(s)
+dem_nz_linz	-41.29,174.777	answered	40200	0.7	200x201 px, 1.000 m/px. 4 collection(s) reach the place: new-zealand, wellington-city_2025, wellington-city_2019-2020, wellington_2013-2014; 4 collection(s) reach the place: new-zealand, wellington-city_2025, wellington-city_2019-2020, wellington_2013-2014
+dem_pl_gugik_nmt	52.229,21.012	answered	270399	0.0	519x521 px, 1.000 m/px. 1x1 piece(s)
+drainage_arcgis	37.3362,-121.8906	answered	88	0.0	layer Storm Inlets (https://geo.sanjoseca.gov/server/rest/services/OPN/OPN_OpenDataService/MapServer/295). 1 candidate(s) passed over or unreachable: listing service https://services6.arcgis.com/wyJygLsBd4XEYUkl/arcgis/rest/services/San_Francisco_Bay_Historical_Creeks/FeatureServer: https://services
+fences_arcgis	39.1512,-84.4332	answered	785	0.0	layer Fences (https://cagisonline.hamilton-co.org/arcgis/rest/services/COUNTYWIDE/PlanimetricLayers/MapServer/1). 2 candidate(s) passed over or unreachable: listing service https://services1.arcgis.com/NqY8dnPSEdMJhuRw/arcgis/rest/services/Dublin WID Basemap_WFL1/FeatureServer: GET https://services1
+fences_ca_ottawa	45.415,-75.695	answered	181	0.0	181 features over the place
+furniture_au_melbourne	-37.8136,144.9631	answered	199	0.0	199 features over the place
+furniture_be_flanders_grb_wpi	51.05,3.725	answered	107	0.0	107 features over the place
+furniture_be_flanders_grb_wri	51.05,3.725	answered	322	0.0	322 features over the place
+furniture_be_wallonia_picc	50.465,4.864	answered	663	0.0	663 features over the place
+furniture_de_berlin_strassenbefahrung	52.497,13.42	answered	2093	0.0	2093 features over the place
+furniture_de_hamburg_feinkartierung	53.56,9.965	answered	2268	0.1	2558 features over the place
+furniture_fi_helsinki	60.184,24.95	answered	173	0.0	351 features over the place
+furniture_fr_bordeaux_pcrs	44.84,-0.575	answered	3670	0.1	3670 features over the place
+furniture_fr_lyon_corbeilles	45.764,4.8357	answered	160	0.0	160 features over the place
+furniture_fr_lyon_stationnement_velo	45.764,4.8357	answered	45	0.0	56 features over the place
+furniture_fr_paris_fontaines	48.859,2.362	answered	8	0.0	8 features over the place
+furniture_fr_paris_toilettes	48.859,2.362	answered	2	0.0	2 features over the place
+furniture_nl_bgt_bak	52.091,5.115	answered	1	0.0	1 features over the place
+furniture_nl_bgt_bord	52.09543,5.11397	answered	6	0.0	6 features over the place
+furniture_nl_bgt_kast	52.091,5.115	answered	20	0.0	20 features over the place
+furniture_nl_bgt_mast	52.091,5.115	answered	4	0.0	4 features over the place
+furniture_nl_bgt_paal	52.091,5.115	answered	326	0.0	331 features over the place
+furniture_nl_bgt_put	52.091,5.115	answered	1087	0.0	1092 features over the place
+furniture_nl_bgt_straatmeubilair	52.091,5.115	answered	57	0.0	57 features over the place
+gbif_plants	40.049,-83.018	answered	51	0.0	genera with no exact GBIF match: Cupressocyparis
+ground_be_flanders_grb_trn	51.05,3.725	answered	4	0.0	4 features over the place
+ground_be_wallonia_picc	50.465,4.864	answered	1	0.0	1 features over the place
+ground_fi_helsinki	60.184,24.95	answered	236	0.2	400 features over the place
+ground_fr_bdtopo_equipement_de_transport	43.60351,3.89252	answered	1	0.0	11 features over the place
+ground_fr_bdtopo_terrain_de_sport	43.60506,3.85673	answered	5	0.0	5 features over the place
+ground_nl_bgt_begroeidterreindeel	52.091,5.115	answered	188	0.0	188 features over the place
+ground_nl_bgt_onbegroeidterreindeel	52.091,5.115	answered	192	0.1	573 features over the place
+ground_nl_bgt_ondersteunendwegdeel	52.091,5.115	answered	31	0.0	31 features over the place
+ground_nl_bgt_wegdeel	52.091,5.115	answered	694	0.5	694 features over the place
+hydrants_arcgis	39.1512,-84.4332	answered	41	0.0	layer Hydrant Locations (https://arcgis.cincinnati-oh.gov/arcgis/rest/services/GCWW_Waternet_Dynamic/MapServer/11). 2 candidate(s) passed over or unreachable: listing service https://services3.arcgis.com/rWeRB0nQ9JLpHRDl/arcgis/rest/services/Cincinnati_Fire_Department_Fire_Hydrants_WFL1/FeatureServe
+hydrants_ca_calgary	51.04,-114.07	answered	21	0.0	21 features over the place
+hydrants_ca_calgary_network	51.04,-114.07	answered	21	0.0	21 features over the place
+hydrants_ca_ottawa	45.415,-75.695	answered	62	0.0	62 features over the place
+hydrants_il_tel_aviv	32.075,34.775	answered	33	0.0	52 features over the place
+kerbs_fr_lyon_bord_chaussee	45.764,4.8357	answered	90	0.0	90 features over the place
+landuse_pt_cos2025	38.72,-9.14	answered	269	1.3	264 features over the place
+lidar_ch	46.947,7.444	answered	160400	0.0	400x401 px, 0.500 m/px. 1 tiles (2600-1199 2023-01-01T00:00:00Z)
+lidar_de_nw	50.933,6.94	answered	160400	0.0	400x401 px, 0.500 m/px. 1 tiles (3dm_32_355_5644_1_nw.laz 3D-Messdaten)
+lidar_fr	43.60472,3.8738	answered	160400	0.2	400x401 px, 0.500 m/px. 1 tiles (2024-12-19Z)
+lidar_gb_en	51.455,-2.59	answered	160400	0.0	400x401 px, 0.500 m/px. 1 tiles (ST5570 1547683200000)
+lidar_gb_sc	55.953,-3.188	answered	160000	0.3	400x400 px, 0.500 m/px. 4 tiles (NT2573 phase 5, NT2574 phase 5, NT2673 phase 5, NT2674 phase 5)
+lidar_nl	52.091,5.115	answered	160400	0.0	400x401 px, 0.500 m/px. 1 tiles (136000_455000 ED_AHN6)
+lidar_us	40.049,-83.018	answered	160800	0.2	400x402 px, 0.500 m/px. OH_StatewideP3_5_B21 (37.2 returns/m², 75 nodes)
+manholes_ca_calgary_sanitary	51.04,-114.07	answered	85	0.0	85 features over the place
+manholes_ca_calgary_storm	51.04,-114.07	answered	61	0.3	61 features over the place
+manholes_ca_lake_country_sanitary	50.054,-119.414	answered	37	0.0	37 features over the place
+meta_canopy	40.049,-83.018	answered	47742	0.0	218x219 px, 0.916 m/px. 
+ms_buildings	40.049,-83.018	answered	19	0.5	
+naip	40.049,-83.018	answered	111555	0.0	333x335 px, 0.600 m/px. 
+ortho	40.049,-83.018	answered	23658496	0.2	4864x4864 px, 0.114 m/px. http://maps.columbus.gov/arcgis/rest/services/Imagery/Imagery2025/MapServer at zoom 20; 15 candidate(s) unreachable
+ortho_at_basemap	48.2045,16.36	answered	9437184	0.1	3072x3072 px, 0.199 m/px. zoom 19
+ortho_au_nsw	-33.87,151.207	answered	18939904	0.6	4352x4352 px, 0.124 m/px. zoom 20
+ortho_au_qld	-27.47,153.025	answered	18939904	0.7	4352x4352 px, 0.132 m/px. zoom 20
+ortho_be_flanders	51.05,3.725	answered	12002740	0.5	3460x3469 px, 0.150 m/px. 2x2 piece(s)
+ortho_be_ngi	50.465,4.864	answered	4322232	0.2	2076x2082 px, 0.250 m/px. 2x2 piece(s)
+ortho_be_wallonia	50.465,4.864	answered	4322232	0.1	2076x2082 px, 0.250 m/px. 2x2 piece(s)
+ortho_ca_ontario	43.665,-79.405	answered	10568965	2.0	3245x3257 px, 0.160 m/px. 1x1 piece(s)
+ortho_ca_ottawa	45.415,-75.695	answered	12020053	0.9	3461x3473 px, 0.150 m/px. 1x1 piece(s)
+ortho_ca_quebec	45.51,-73.57	answered	6762580	2.3	2596x2605 px, 0.200 m/px. 2x2 piece(s)
+ortho_ca_toronto	43.665,-79.405	answered	24903680	0.9	5120x4864 px, 0.108 m/px. zoom 20
+ortho_ca_waterloo	43.451,-80.492	answered	12026988	0.4	3462x3474 px, 0.150 m/px. 1x1 piece(s)
+ortho_ch_swissimage	46.947,7.444	answered	12016592	0.5	3461x3472 px, 0.150 m/px. 1x1 piece(s)
+ortho_cz_cuzk	50.076,14.44	answered	9437184	1.4	3072x3072 px, 0.192 m/px. zoom 19
+ortho_de_bavaria_dop20	48.137,11.575	answered	6757388	0.3	2596x2603 px, 0.200 m/px. 1x1 piece(s)
+ortho_de_bebb_dop20	52.497,13.42	answered	6749595	0.4	2595x2601 px, 0.200 m/px. 1x1 piece(s)
+ortho_de_bw_dop20	48.776,9.177	answered	6757388	0.3	2596x2603 px, 0.200 m/px. 1x1 piece(s)
+ortho_de_hamburg_dop	53.56,9.965	answered	6749595	0.3	2595x2601 px, 0.200 m/px. 1x1 piece(s)
+ortho_de_hb_dop20	53.076,8.807	answered	6749595	0.2	2595x2601 px, 0.200 m/px. 1x1 piece(s)
+ortho_de_hessen_dop20	50.115,8.69	answered	6754785	0.2	2595x2603 px, 0.200 m/px. 1x1 piece(s)
+ortho_de_mv_dop	54.088,12.133	answered	6749595	2.4	2595x2601 px, 0.200 m/px. 1x1 piece(s)
+ortho_de_ni_dop20	52.375,9.74	answered	6752190	0.2	2595x2602 px, 0.200 m/px. 1x1 piece(s)
+ortho_de_nrw_dop10	50.933,6.94	answered	12002740	0.3	3460x3469 px, 0.150 m/px. 1x1 piece(s)
+ortho_de_rp_dop20	49.999,8.27	answered	6754785	2.5	2595x2603 px, 0.200 m/px. 1x1 piece(s)
+ortho_de_saxony_dop20	51.34,12.375	answered	6752190	0.2	2595x2602 px, 0.200 m/px. 1x1 piece(s)
+ortho_de_sh_dop20	54.323,10.135	answered	6749595	0.2	2595x2601 px, 0.200 m/px. 1x1 piece(s)
+ortho_de_sl_dop20	49.235,6.996	answered	6757388	0.2	2596x2603 px, 0.200 m/px. 1x1 piece(s)
+ortho_de_st_dop20	52.13,11.63	answered	6752190	0.2	2595x2602 px, 0.200 m/px. 1x1 piece(s)
+ortho_de_th_dop20	50.978,11.03	answered	6752190	0.2	2595x2602 px, 0.200 m/px. 1x1 piece(s)
+ortho_ee_maaamet	59.433,24.75	answered	3670016	0.1	1792x2048 px, 0.304 m/px. zoom 18
+ortho_es_pnoa	40.42,-3.7	answered	5898240	0.4	2304x2560 px, 0.227 m/px. zoom 19
+ortho_fi_helsinki	60.184,24.95	answered	11978512	0.4	3458x3464 px, 0.150 m/px. 2x2 piece(s)
+ortho_fi_hsy	60.184,24.95	answered	11978512	0.4	3458x3464 px, 0.150 m/px. 2x2 piece(s)
+ortho_fr	43.60472,3.8738	answered	7208960	0.1	2816x2560 px, 0.216 m/px. zoom 19
+ortho_fr_irc	43.60472,3.8738	answered	7208960	0.3	2816x2560 px, 0.216 m/px. zoom 19
+ortho_fr_nc_fond_imagerie	-22.276,166.458	answered	4718592	0.3	2048x2304 px, 0.276 m/px. zoom 19
+ortho_il_tel_aviv	32.075,34.775	answered	20054016	0.7	4352x4608 px, 0.127 m/px. zoom 20
+ortho_it_bologna_2023	44.494,11.343	answered	6762580	0.2	2596x2605 px, 0.200 m/px. 1x1 piece(s)
+ortho_it_e_romagna_rer2023_24	44.059,12.568	answered	6762580	0.2	2596x2605 px, 0.200 m/px. 1x1 piece(s)
+ortho_it_e_romagna_rer2025_26	44.8015,10.328	answered	6762580	1.6	2596x2605 px, 0.200 m/px. 1x1 piece(s)
+ortho_it_emilia_romagna	44.494,11.343	answered	6762580	0.2	2596x2605 px, 0.200 m/px. 2x2 piece(s)
+ortho_it_lombardia	45.47,9.185	answered	6762580	0.3	2596x2605 px, 0.200 m/px. 1x1 piece(s)
+ortho_it_pcn_2012	41.899,12.473	answered	1083677	0.0	1039x1043 px, 0.500 m/px. 1x1 piece(s)
+ortho_it_torino_2023	45.07,7.685	answered	12020053	3.1	3461x3473 px, 0.150 m/px. 2x2 piece(s)
+ortho_it_toscana	43.77,11.255	answered	6762580	1.7	2596x2605 px, 0.200 m/px. 2x2 piece(s)
+ortho_jp_gsi	35.68,139.765	answered	1638400	0.3	1280x1280 px, 0.485 m/px. zoom 18
+ortho_lu_geoportail	49.611,6.13	answered	12006200	3.8	3460x3470 px, 0.150 m/px. 2x2 piece(s)
+ortho_nl	52.091,5.115	answered	12002740	3.8	3460x3469 px, 0.150 m/px. 2x2 piece(s)
+ortho_pl_gugik	52.229,21.012	answered	9437184	0.2	3072x3072 px, 0.183 m/px. zoom 19
+ortho_pt_dgt_2025	38.72,-9.14	answered	4334708	0.2	2078x2086 px, 0.250 m/px. 2x2 piece(s)
+ortho_tw_nlsc	25.04,121.515	answered	4718592	0.1	2048x2304 px, 0.271 m/px. zoom 19
+osm	40.049,-83.018	answered	1469	0.0	
+osm_evidence	40.049,-83.018	answered	5526	0.1	
+other_de_zensus2022	52.497,13.42	answered	73	0.0	73 features over the place
+overture_places	40.044,-83.019	answered	90	0.0	release 2026-11-18.0: 2 tile(s), 93 features here, 85 below {"confidence": 0.5}
+parcels_arcgis	40.049,-83.018	answered	705	0.1	layer Tax Parcel (https://gis.franklincountyohio.gov/hosting/rest/services/ParcelFeatures/Parcel_Features/MapServer/0). 13 candidate(s) passed over or unreachable: listing service http://131.187.129.114/arcgiswebadaptor/rest/services/DelcoGIS_OH_Basemap/MapServer: GET http://131.187.129.114/arcgiswe
+parcels_au_act	-35.281,149.13	answered	217	0.1	219 features over the place
+parcels_au_nsw	-33.87,151.207	answered	500	0.2	500 features over the place
+parcels_au_qld	-27.47,153.025	answered	503	0.1	630 features over the place
+parcels_au_tas	-42.882,147.327	answered	1118	0.1	1189 features over the place
+parcels_au_vic	-37.8136,144.9631	answered	12728	0.9	12857 features over the place
+parcels_be_brussels_urbis	50.846,4.352	answered	980	0.0	980 features over the place
+parcels_be_cadgis	50.465,4.864	answered	859	0.0	859 features over the place
+parcels_be_flanders_grb_adp	51.05,3.725	answered	886	0.0	886 features over the place
+parcels_ca_calgary	51.04,-114.07	answered	385	0.1	385 features over the place
+parcels_ca_london_on	42.984,-81.246	answered	223	0.1	223 features over the place
+parcels_ca_mississauga	43.589,-79.644	answered	180	0.0	180 features over the place
+parcels_ca_toronto	43.665,-79.405	answered	543	0.0	543 features over the place
+parcels_ca_vancouver	49.263,-123.138	answered	50	0.0	50 features over the place
+parcels_ca_winnipeg	49.895,-97.138	answered	6	0.0	6 features over the place
+parcels_ch_av_resf	46.947,7.444	answered	765	0.1	765 features over the place
+parcels_cz_ruian	50.076,14.44	answered	360	0.0	360 features over the place
+parcels_de_bb_alkis	52.399,13.059	answered	298	0.2	298 features over the place
+parcels_de_berlin_alkis	52.497,13.42	answered	503	0.0	503 features over the place
+parcels_de_he_alkis	50.115,8.69	answered	93	14.8	93 features over the place
+parcels_de_mv_alkis	54.088,12.133	answered	80	14.2	80 features over the place
+parcels_de_ni_alkis	52.375,9.74	answered	65	16.5	65 features over the place
+parcels_de_nrw_alkis	50.933,6.94	answered	298	0.0	298 features over the place
+parcels_de_rp_alkis	49.999,8.27	answered	405	0.0	405 features over the place
+parcels_de_sn_alkis	51.34,12.375	answered	66	19.5	66 features over the place
+parcels_de_st_alkis	52.13,11.63	answered	93	16.1	93 features over the place
+parcels_de_th_alkis	50.978,11.03	answered	171	15.0	171 features over the place; 9 arc segments read as their control points
+parcels_ee_kataster	59.433,24.75	answered	66	0.0	66 features over the place
+parcels_es_catastro	40.42,-3.7	answered	87	15.5	87 features over the place
+parcels_fi_helsinki	60.184,24.95	answered	108	0.0	108 features over the place
+parcels_fr	43.60472,3.8738	answered	1706	0.1	1706 features over the place
+parcels_ie	53.339,-6.265	answered	106	0.0	106 features over the place
+parcels_il_tel_aviv	32.075,34.775	answered	488	0.0	488 features over the place
+parcels_it_agenzia_entrate	41.899,12.473	answered	64	14.3	64 features over the place
+parcels_jp_moj	35.646,139.653	answered	3072	0.1	3072 features over the place
+parcels_lu_cadastre	49.611,6.13	answered	932	0.0	932 features over the place
+parcels_nl_brk	52.091,5.115	answered	930	0.1	930 features over the place
+parcels_nz_linz	-41.29,174.777	answered	1214	0.5	1542 features over the place
+parcels_pl_egib	52.229,21.012	answered	208	0.0	208 features over the place
+parcels_pt_dgt_cadastro	37.01213,-7.96753	answered	10	0.0	10 features over the place
+poles_arcgis	43.665,-79.405	answered	175	0.0	layer TOPO_POLES_WGS84 (https://services.arcgis.com/As5CFN3ThbQpy8Ph/arcgis/rest/services/TorontoPoles/FeatureServer/0). 
+poles_ca_brampton	43.685,-79.76	answered	442	0.0	442 features over the place
+poles_ca_toronto	43.665,-79.405	answered	152	0.0	175 features over the place
+power_fr_bdtopo_ligne_electrique	43.58517,3.89701	answered	3	0.0	3 features over the place
+power_fr_bdtopo_pylone	43.58517,3.89701	answered	3	0.1	3 features over the place
+retaining_walls_ca_victoria_parks	48.413,-123.364	answered	33	0.0	33 features over the place
+roads_at_vienna_kerb_ramps	48.2045,16.36	answered	51	0.0	51 features over the place
+roads_at_vienna_kerbs	48.2045,16.36	answered	476	0.0	473 features over the place
+roads_at_vienna_surfaces	48.2045,16.36	answered	413	0.0	713 features over the place
+roads_be_brussels_urbis_streets	50.846,4.352	answered	654	0.0	663 features over the place
+roads_be_flanders_grb_wbn	51.05,3.725	answered	173	0.0	173 features over the place
+roads_be_wallonia_picc	50.465,4.864	answered	85	0.0	85 features over the place
+roads_de_berlin_strassenbefahrung	52.497,13.42	answered	2107	0.1	2107 features over the place
+roads_de_hamburg_feinkartierung	53.56,9.965	answered	1470	0.1	2166 features over the place
+roads_fr_bdtopo_troncon_de_route_evidence	43.60472,3.8738	answered	3863	0.3	3872 features over the place
+seg_ortho	40.049,-83.018	model	0	0.0	reads other sources' rasters: checked by a build
+sidewalks_ca_ottawa	45.415,-75.695	answered	119	0.2	119 features over the place
+sidewalks_ca_toronto	43.665,-79.405	answered	15	0.0	15 features over the place
+sidewalks_fr_paris_plan_de_voirie	48.859,2.362	answered	278	0.0	278 features over the place
+signs_arcgis	38.5694,-121.4489	answered	437	0.0	layer Signs (https://services5.arcgis.com/54falWtcpty3V47Z/arcgis/rest/services/Signs/FeatureServer/0). 
+signs_ca_cambridge	43.359,-80.314	answered	417	0.0	417 features over the place
+signs_ca_london	42.984,-81.246	answered	23	0.0	23 features over the place
+signs_de_berlin_verkehrszeichen	52.497,13.42	answered	421	0.2	421 features over the place
+storm_inlets_ca_calgary	51.04,-114.07	answered	57	0.0	57 features over the place
+street_lamps_ie_dublin	53.339,-6.265	answered	157	0.0	157 features over the place
+street_lights_arcgis	35.8648,-78.6071	answered	44	0.0	layer Streetlights (https://services.arcgis.com/v400IkDOw1ad7Yad/arcgis/rest/services/Raleigh_Streetlights/FeatureServer/0). 8 candidate(s) passed over or unreachable: listing service https://ebill.wemc.com/ios/arcgis/rest/services/ReportStreetlightProblem/FeatureServer: GET https://ebill.wemc.com/i
+street_lights_ca_london	42.984,-81.246	answered	296	0.0	300 features over the place
+street_lights_ca_vancouver	49.263,-123.138	answered	51	0.0	51 features over the place
+street_lights_fr_bordeaux	44.84,-0.575	answered	684	0.0	1051 features over the place
+street_lights_fr_nantes	47.215,-1.555	answered	2637	0.1	2643 features over the place
+street_lights_fr_paris	48.859,2.362	answered	507	0.1	507 features over the place
+street_lights_fr_toulouse	43.604,1.444	answered	1836	0.0	1836 features over the place
+street_lights_il_tel_aviv	32.075,34.775	answered	352	0.0	352 features over the place
+terrain_terrarium	40.049,-83.018	answered	65536	0.0	256x256 px, 3.657 m/px. zoom 15
+tree_rows_ee_etak	59.433,24.75	answered	14	0.0	14 features over the place
+trees_arcgis	40.049,-83.018	answered	377	0.0	layer Public Owned Trees (https://maps2.columbus.gov/arcgis/rest/services/Schemas/RecreationParks/MapServer/1). 2 candidate(s) passed over or unreachable: listing service https://gis.cscc.edu/csccgis/rest/services/CSCC_TreeUSA_Viewer/MapServer: GET https://gis.cscc.edu/csccgis/rest/services/CSCC_Tre
+trees_at_vienna	48.2045,16.36	answered	313	0.0	313 features over the place
+trees_au_melbourne	-37.8136,144.9631	answered	28	0.0	28 features over the place
+trees_au_sydney	-33.87,151.207	answered	615	0.0	615 features over the place
+trees_be_bruxelles_ville	50.846,4.352	answered	196	0.0	196 features over the place
+trees_be_gent	51.05,3.725	answered	191	0.0	191 features over the place
+trees_be_wallonia_picc	50.465,4.864	answered	55	0.0	55 features over the place
+trees_ca_calgary	51.04,-114.07	answered	538	0.0	581 features over the place
+trees_ca_cambridge	43.359,-80.314	answered	230	0.0	342 features over the place
+trees_ca_edmonton	53.54,-113.5	answered	108	0.0	108 features over the place
+trees_ca_kelowna	49.888,-119.495	answered	590	0.0	590 features over the place
+trees_ca_london_planimetric	42.984,-81.246	answered	715	0.0	715 features over the place
+trees_ca_maple_ridge	49.219,-122.6	answered	248	0.0	248 features over the place
+trees_ca_mississauga	43.589,-79.644	answered	473	0.0	883 features over the place
+trees_ca_niagara_falls	43.09,-79.08	answered	96	0.0	96 features over the place
+trees_ca_ottawa	45.415,-75.695	answered	403	0.0	403 features over the place
+trees_ca_toronto_street_data	43.665,-79.405	answered	448	0.0	448 features over the place
+trees_ca_toronto_street_wfl1	43.665,-79.405	answered	451	0.2	451 features over the place
+trees_ca_toronto_topo	43.665,-79.405	answered	342	0.0	342 features over the place
+trees_ca_vancouver	49.263,-123.138	answered	29	0.0	29 features over the place
+trees_ca_winnipeg	49.895,-97.138	answered	3	0.0	3 features over the place
+trees_ca_york_region	44.056,-79.461	answered	23	0.0	23 features over the place
+trees_de_berlin	52.497,13.42	answered	802	0.2	802 features over the place
+trees_de_berlin_parks	52.497,13.42	answered	405	0.2	405 features over the place
+trees_de_dresden	51.05,13.74	answered	220	0.0	220 features over the place
+trees_de_hamburg	53.56,9.965	answered	541	0.2	541 features over the place
+trees_dk_copenhagen	55.687,12.556	answered	156	0.2	156 features over the place
+trees_ee_etak	59.433,24.75	answered	4	0.0	5 features over the place
+trees_fi_helsinki	60.184,24.95	answered	75	0.0	75 features over the place
+trees_fr_bdtopo_vegetation	43.60472,3.8738	answered	67	0.0	67 features over the place
+trees_fr_bordeaux	44.84,-0.575	answered	271	0.0	273 features over the place
+trees_fr_lyon	45.764,4.8357	answered	248	0.2	296 features over the place
+trees_fr_nantes	47.215,-1.555	answered	1085	0.4	1182 features over the place
+trees_fr_paris	48.859,2.362	answered	254	0.0	254 features over the place
+trees_fr_strasbourg	48.583,7.745	answered	294	0.0	294 features over the place
+trees_fr_toulouse	43.604,1.444	answered	636	0.0	653 features over the place
+trees_gb_belfast	54.597,-5.93	answered	328	0.0	328 features over the place
+trees_gb_bristol	51.455,-2.59	answered	244	0.0	244 features over the place
+trees_gb_edinburgh	55.953,-3.188	answered	20	0.0	20 features over the place
+trees_gb_wales_nrw_urban	51.482,-3.179	answered	87	0.0	87 features over the place
+trees_ie_south_dublin	53.289,-6.373	answered	105	0.0	105 features over the place
+trees_il_tel_aviv	32.075,34.775	answered	170	0.0	170 features over the place
+trees_it_bologna	44.494,11.343	answered	36	0.0	36 features over the place
+trees_nl_amsterdam	52.36,4.885	answered	268	0.4	268 features over the place
+trees_nl_bgt	52.091,5.115	answered	178	0.4	181 features over the place
+trees_nz_christchurch	-43.532,172.636	answered	465	0.4	823 features over the place
+trees_nz_wellington	-41.29,174.777	answered	843	0.6	896 features over the place
+waste_baskets_dk_copenhagen	55.687,12.556	answered	70	0.5	74 features over the place
+water_fr_bdtopo_surface_hydrographique	43.59686,3.89904	answered	3	0.5	7 features over the place
+water_nl_bgt_waterdeel	52.091,5.115	answered	11	0.5	11 features over the place
+waterways_fr_bdtopo_troncon_hydrographique	43.59686,3.89904	answered	1	0.5	3 features over the place
+waterways_gb_ea_aims	53.958,-1.08	answered	1	0.5	1 features over the place

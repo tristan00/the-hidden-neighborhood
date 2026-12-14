@@ -22,6 +22,10 @@
  "countries": [
   "CAN"
  ],
+ "sample": [
+  49.895,
+  -97.138
+ ],
  "tile_zoom": 0,
  "params": {
   "protocol": "wfs",

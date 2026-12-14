@@ -1,0 +1,50 @@
+{
+ "id": "naip_usda_fpac",
+ "name": "USDA NAIP imagery, newest year per state (USDA FPAC conus_naip image service)",
+ "license": "public domain (US Government work, USDA Farm Production and Conservation Business Center)",
+ "role": "raster",
+ "provides": "nir_ortho",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "coverage": [
+  [
+   18.0,
+   -180.0,
+   72.0,
+   -60.0
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://apps.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer",
+  "format": "tiff",
+  "bands": [
+   "red",
+   "green",
+   "blue",
+   "nir"
+  ],
+  "band_ids": "",
+  "pixel_type": "U8",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.6,
+  "max_px": 4000,
+  "nodata": 0.0,
+  "max_nodata_share": 0.5,
+  "catalogue": {
+   "where": "1=1",
+   "date_field": "QQDATE"
+  }
+ },
+ "notes": [
+  "ArcGIS ImageServer https://apps.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer: the USDA's own NAIP mosaic, newest year per state, four bands red, green, blue, near infrared; its raster catalogue carries year_ts and QQDATE (the quarter-quad's flight date), seen in the service description once (2026-12-13).",
+  "Provides \"nir_ortho\" as sources/naip.json; newer than the USGS copy where USDA has published a state's new year first (SRC28)."
+ ],
+ "sample": [
+  40.049,
+  -83.018
+ ]
+}

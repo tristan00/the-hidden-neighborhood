@@ -1,0 +1,46 @@
+{
+ "id": "ortho_us_nc_latest",
+ "name": "North Carolina orthos",
+ "license": "none stated by the publisher; service copyright: NC Center for Geographic Information and Analysis, NC 911 Board",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'North Carolina orthos', box [33.84, -84.33, 36.59, -75.45]); service https://services.nconemap.gov/secure/rest/services/Imagery/Orthoimagery_Latest/ImageServer read 2026-12-13.",
+  "Service description: NOTE: DO NOT DOWNLOAD THE IMAGERY BY USING THE MAP OR DOWNLOAD TOOLS ON THIS ARCGIS HUB ITEM PAGE. IT WILL RESULT IN A PIXELATED ORTHOIMAGE. INSTEAD, DOWNLOAD THE IMAGERY BY TILE OR BY COUNTY MOSAIC (2010 - current year).\n\n\n     \n\n\n    The NC Orthoimagery Program collects and produces 6-inch (15cm) ",
+  "Asked at 0.15 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
+  "The raster catalogue's query answers HTTP 500 'Error performing query operation' (2026-12-13), so the flight date is not read: the newest flight per area, no single date."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   33.84,
+   -84.33,
+   36.59,
+   -75.45
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  35.215,
+  -79.89
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://services.nconemap.gov/secure/rest/services/Imagery/Orthoimagery_Latest/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

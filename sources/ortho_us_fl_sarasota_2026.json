@@ -1,0 +1,50 @@
+{
+ "id": "ortho_us_fl_sarasota_2026",
+ "name": "2026 Aerial Imagery WM",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: '2026 Aerial Imagery WM', box [26.93202, -82.65082, 27.40116, -82.03427]); service https://ags3.scgov.net/agsimg/rest/services/Imagery2020s/SC2026WM/ImageServer read 2026-12-13.",
+  "Service description: Imagery2020s/SC2026WM",
+  "Asked at 0.2 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
+  "flown: the year 2026 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   26.93202,
+   -82.65082,
+   27.40116,
+   -82.03427
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  27.16659,
+  -82.34254
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://ags3.scgov.net/agsimg/rest/services/Imagery2020s/SC2026WM/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.2,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2026",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

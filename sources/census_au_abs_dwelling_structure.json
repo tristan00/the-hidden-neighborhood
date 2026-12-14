@@ -1,0 +1,69 @@
+{
+ "id": "census_au_abs_dwelling_structure",
+ "name": "ABS Census 2021 General Community Profile G36 dwelling structure, by SA2 (Australia)",
+ "license": "CC BY 4.0, Australian Bureau of Statistics",
+ "notes": [
+  "the area: the 2021 Statistical Area Level 2 holding the centre and its state code, from the ABS ASGS 2021 SA2 layer (keyless ArcGIS MapServer geo.abs.gov.au/arcgis/rest/services/ASGS2021/SA2)",
+  "the table: ABS Data API (keyless SDMX REST, https://data.api.abs.gov.au, CSV output) dataflow ABS,C21_G36_SA2, key .D.{sa2}.SA2.{state} (dimensions in the dataflow's order; '.' leaves one open: the category column DWTSTRD)",
+  "category codes from the dataflow's own codelist (CL_C21_DWTSTRD02: _T total private dwellings, OCC occupied, N_OCC unoccupied, 11 separate house, 2 semi-detached/row/terrace, 3 flat (31-34 by storeys of the block), 9 other; SUM fixed at D, read 2026-12-14)"
+ ],
+ "role": "evidence",
+ "adapter": "area_table",
+ "priority": 0,
+ "coverage": [
+  [
+   -43.7,
+   112.9,
+   -10.0,
+   154.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -33.8688,
+  151.2093
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "lookups": [
+   {
+    "name": "sa2",
+    "url": "https://geo.abs.gov.au/arcgis/rest/services/ASGS2021/SA2/MapServer/0/query?geometry={lon},{lat}&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=sa2_code_2021,state_code_2021&returnGeometry=false&f=json",
+    "pointer": "/features/0/attributes/sa2_code_2021"
+   },
+   {
+    "name": "state",
+    "url": "https://geo.abs.gov.au/arcgis/rest/services/ASGS2021/SA2/MapServer/0/query?geometry={lon},{lat}&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=sa2_code_2021,state_code_2021&returnGeometry=false&f=json",
+    "pointer": "/features/0/attributes/state_code_2021"
+   }
+  ],
+  "url": "https://data.api.abs.gov.au/rest/data/ABS,C21_G36_SA2/.D.{sa2}.SA2.{state}?format=csv",
+  "key_column": "DWTSTRD",
+  "value_column": "OBS_VALUE"
+ },
+ "rules": [
+  {
+   "match": {
+    "sa2": "*"
+   },
+   "kind": "census_area",
+   "geom": "point",
+   "attrs": {
+    "area_id": "sa2",
+    "dwellings": "_T",
+    "households": "OCC",
+    "dwellings_unoccupied": "N_OCC",
+    "households_separate_house": "11",
+    "households_semi_terrace": "2",
+    "households_flat": "3",
+    "households_flat_1_2_storeys": "31",
+    "households_flat_3_storeys": "32",
+    "households_flat_4_8_storeys": "33",
+    "households_flat_9_plus_storeys": "34",
+    "households_other_dwelling": "9"
+   }
+  }
+ ]
+}

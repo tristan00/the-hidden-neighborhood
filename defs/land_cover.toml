@@ -1,0 +1,31 @@
+# Land-cover classes a `land_cover` raster's band "class" counts in (crates/sources_raster/src/classes.rs).
+# Each land-cover source maps its own legend (a palette of colours or a table of pixel codes, in the
+# manifest with the publisher's legend cited) onto these names; the band holds the class's index in
+# this list, and no value (NaN) where a pixel matches no entry of the source's legend. The names are
+# the union of the legends of the sources that provide land cover: IGN CoSIA (17 classes, legend
+# https://data.geopf.fr/annexes/ressources/legendes/CoSIA-legend.png) and NOAA C-CAP high
+# resolution (22 classes, C-CAP classification scheme), kept as fine as both allow.
+classes = [
+  "building",          # CoSIA Bâtiment
+  "paved",             # CoSIA Zone imperméable; C-CAP Impervious Surface
+  "paved_under_canopy",# C-CAP Impervious Under Canopy: a paved surface under tree crowns
+  "unsealed",          # CoSIA Zone perméable: made ground that lets water in (gravel, stabilised earth)
+  "bare",              # CoSIA Sol nu; C-CAP Bare Land
+  "pool",              # CoSIA Piscine
+  "water",             # CoSIA Surface eau; C-CAP Water
+  "snow",              # CoSIA Neige; C-CAP Snow/Ice
+  "conifer",           # CoSIA Conifère; C-CAP Evergreen Forest
+  "broadleaf",         # CoSIA Feuillu; C-CAP Deciduous Forest
+  "mixed_trees",       # C-CAP Mixed Forest
+  "shrub",             # CoSIA Broussaille; C-CAP Scrub/Shrub
+  "grass",             # CoSIA Pelouse; C-CAP Grassland, Pasture/Hay
+  "developed_open",    # C-CAP Developed Open Space: lawns and scattered trees among buildings
+  "crop",              # CoSIA Culture; C-CAP Cultivated
+  "ploughed",          # CoSIA Terre labourée
+  "vineyard",          # CoSIA Vigne
+  "greenhouse",        # CoSIA Serre
+  "clearcut",          # CoSIA Coupe
+  "wetland",           # C-CAP palustrine and estuarine wetlands and aquatic beds
+  "shore",             # C-CAP Unconsolidated Shore
+  "other",             # CoSIA Autre
+]

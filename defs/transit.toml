@@ -1,0 +1,39 @@
+# Transit service measured from GTFS feeds (sources `gtfs` adapter).
+
+# The service day headways are measured on: the date of the feed's calendar with the most
+# departures at the place's stops (a regular weekday wherever weekdays run more service than
+# weekends), scanned over at most this many days from the calendar's start: a GTFS feed is
+# published for up to a year ahead (GTFS Schedule Best Practices, "Dataset publishing": a feed
+# should cover at least the next 7 days and ideally the next 30, agencies publish up to a year).
+max_days = 400
+
+# Periods of the service day a headway is given for (hours; GTFS times run past 24 for trips
+# after midnight on the same service day). The bounds are the time-of-day periods transit service
+# standards report frequency by (TCRP Report 165, Transit Capacity and Quality of Service Manual,
+# 3rd ed., ch. 5, "service frequency" by period: early morning, AM peak, midday, PM peak, evening,
+# night), with the AM peak 6-9 and PM peak 15-18 windows of the US National Transit Database's
+# peak-service reporting.
+[[period]]
+name = "early"
+from_h = 4.0
+to_h = 6.0
+[[period]]
+name = "am_peak"
+from_h = 6.0
+to_h = 9.0
+[[period]]
+name = "midday"
+from_h = 9.0
+to_h = 15.0
+[[period]]
+name = "pm_peak"
+from_h = 15.0
+to_h = 18.0
+[[period]]
+name = "evening"
+from_h = 18.0
+to_h = 22.0
+[[period]]
+name = "night"
+from_h = 22.0
+to_h = 28.0

@@ -27,6 +27,10 @@
  "countries": [
   "NOR"
  ],
+ "sample": [
+  59.913,
+  10.74
+ ],
  "tile_zoom": 0,
  "params": {
   "urls": [

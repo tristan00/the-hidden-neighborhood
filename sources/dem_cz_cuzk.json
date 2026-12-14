@@ -30,6 +30,10 @@
  "countries": [
   "CZE"
  ],
+ "sample": [
+  50.076,
+  14.44
+ ],
  "tile_zoom": 0,
  "params": {
   "urls": [

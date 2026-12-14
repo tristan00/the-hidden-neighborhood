@@ -28,6 +28,10 @@
  "countries": [
   "CAN"
  ],
+ "sample": [
+  43.665,
+  -79.405
+ ],
  "tile_zoom": 0,
  "params": {
   "urls": [

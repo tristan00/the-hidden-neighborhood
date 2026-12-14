@@ -1,0 +1,635 @@
+{
+ "id": "lod2_de_nrw",
+ "name": "Nordrhein-Westfalen 3D-Gebaeudemodell LoD2 (CityGML 1.0, 1 km tiles)",
+ "license": "Datenlizenz Deutschland Zero 2.0 (dl-de/zero-2-0, Geobasis NRW)",
+ "notes": [
+  "Tiles https://www.opengeodata.nrw.de/produkte/geobasis/3dg/lod2_gml/lod2_gml/ (directory listing, read 2026-12-14): LoD2_32_<e km>_<n km>_1_NW.gml, 1 km tiles of ETRS89/UTM32 (EPSG 25832), about 50 MB each in a city. Licence: Geobasis NRW open data, dl-de/zero-2-0 (opengeodata.nrw.de). No storey counts; HoeheDach/HoeheGrund absent (heights are measured from the surfaces).",
+  "Box: the state's extent, as buildings_de_nrw_alkis. Priority 60, above the footprint registers (buildings_*, 55): measured roof heights, eaves and roof types win over their heights; the footprint is the ALKIS outline the model was built on.",
+  "Read by the citygml adapter (crates/sources/src/citygml): a record per bldg:Building and bldg:BuildingPart (its properties as fields) with measured_height (highest roof point above the lowest ground-surface point), measured_eave_height (lowest roof point above it) and measured_roof_shape (flat when every roof face slopes at most defs citygml.toml flat_slope_deg); a record per RoofSurface (slope_deg, aspect_deg = compass bearing it looks down to, z_min, z_max above its building's ground) as a roof_face claim. roof_height = measured_roof_height (highest minus lowest roof point). A roof_face's building is the fid of its building claim (the building's gml:id), part the part's.",
+  "roofType: the AdV CityGML LoD2 profile's Dachform code list (AdV 'Modellierungshandbuch fuer 3D-Gebaeudemodelle (LoD1/LoD2)', Codeliste Dachform = ALKIS AX_Dachform): 1000 Flachdach -> flat, 2100 Pultdach -> skillion, 2200 Versetztes Pultdach (no OSM shape: nothing), 3100 Satteldach -> gabled, 3200 Walmdach -> hipped, 3300 Krueppelwalmdach -> half-hipped, 3400 Mansardendach -> mansard, 3500 Zeltdach -> pyramidal, 3600 Kegeldach -> cone, 3700 Kuppeldach -> dome, 3800 Sheddach -> sawtooth, 3900 Bogendach -> round; 4000 Turmdach, 5000 Mischform and 9999 Sonstiges state no single shape (nothing). 'flat' is the adapter's measured value, used where a record has no roofType (a building of parts carries roofType on its parts).",
+  "function: AdV ALKIS Gebaeudefunktion written '31001_<code>' (object type AX_Gebaeude), the code table of buildings_de_nrw_alkis (its notes say where the meanings come from), plus 51009_1610 Ueberdachung -> roof and 51009_1611 Carport -> carport (AX_SonstigesBauwerkOderSonstigeEinrichtung). storeysAboveGround/storeysBelowGround: the AdV storey counts, where the Land fills them. register_id: the ALKIS object id in externalReference (else the gml:id).",
+  "Coordinates: ETRS89/UTM (EPSG 25832 or 25833), easting first, heights DHHN2016 (srsName urn:adv:crs:ETRS89_UTM3x*DE_DHHN2016_NH, AdV CRS registry); reprojected by PROJ."
+ ],
+ "role": "facts",
+ "adapter": "citygml",
+ "priority": 60,
+ "coverage": [
+  [
+   50.32,
+   5.86,
+   52.53,
+   9.46
+  ]
+ ],
+ "countries": [
+  "DEU"
+ ],
+ "sample": [
+  50.9314,
+  6.9582
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "format": "citygml",
+  "access": "grid",
+  "url": "https://www.opengeodata.nrw.de/produkte/geobasis/3dg/lod2_gml/lod2_gml/LoD2_32_{e/1000}_{n/1000}_1_NW.gml",
+  "crs": 25832,
+  "grid_m": 1000.0,
+  "answer_s": 600,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ },
+ "rules": [
+  {
+   "match": {
+    "object": "Building"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "height": "measured_height",
+    "eave_height": "measured_eave_height",
+    "roof_height": "measured_roof_height",
+    "roof_shape": "roofType|measured_roof_shape",
+    "levels": "storeysAboveGround",
+    "levels_underground": "storeysBelowGround",
+    "type": "function",
+    "register_id": "externalReference.externalObject.name|object_id"
+   },
+   "codes": {
+    "roof_shape": [
+     [
+      "1000",
+      "flat"
+     ],
+     [
+      "2100",
+      "skillion"
+     ],
+     [
+      "2200",
+      null
+     ],
+     [
+      "3100",
+      "gabled"
+     ],
+     [
+      "3200",
+      "hipped"
+     ],
+     [
+      "3300",
+      "half-hipped"
+     ],
+     [
+      "3400",
+      "mansard"
+     ],
+     [
+      "3500",
+      "pyramidal"
+     ],
+     [
+      "3600",
+      "cone"
+     ],
+     [
+      "3700",
+      "dome"
+     ],
+     [
+      "3800",
+      "sawtooth"
+     ],
+     [
+      "3900",
+      "round"
+     ],
+     [
+      "4000",
+      null
+     ],
+     [
+      "5000",
+      null
+     ],
+     [
+      "9999",
+      null
+     ],
+     [
+      "flat",
+      "flat"
+     ]
+    ],
+    "type": [
+     [
+      "31001_1000|31001_1010",
+      "residential"
+     ],
+     [
+      "31001_102*",
+      "dormitory"
+     ],
+     [
+      "31001_11*",
+      "residential"
+     ],
+     [
+      "31001_12*",
+      "farm"
+     ],
+     [
+      "31001_1310",
+      null
+     ],
+     [
+      "31001_1311|31001_1312",
+      "cabin"
+     ],
+     [
+      "31001_1313",
+      "shed"
+     ],
+     [
+      "31001_2020|31001_2030|31001_2040",
+      "office"
+     ],
+     [
+      "31001_2051|31001_2052|31001_2053|31001_2054|31001_2056",
+      "retail"
+     ],
+     [
+      "31001_2055",
+      "kiosk"
+     ],
+     [
+      "31001_207*",
+      "hotel"
+     ],
+     [
+      "31001_20*",
+      "commercial"
+     ],
+     [
+      "31001_2140|31001_2141|31001_2142|31001_2143|31001_2150",
+      "warehouse"
+     ],
+     [
+      "31001_21*|31001_22*",
+      "industrial"
+     ],
+     [
+      "31001_2310",
+      "commercial"
+     ],
+     [
+      "31001_2320",
+      "industrial"
+     ],
+     [
+      "31001_2412",
+      "roof"
+     ],
+     [
+      "31001_2460|31001_2463|31001_2464",
+      "garage"
+     ],
+     [
+      "31001_2461|31001_2462",
+      "parking"
+     ],
+     [
+      "31001_2465",
+      null
+     ],
+     [
+      "31001_24*",
+      "service"
+     ],
+     [
+      "31001_2612",
+      "toilets"
+     ],
+     [
+      "31001_25*|31001_26*",
+      "service"
+     ],
+     [
+      "31001_2721",
+      "barn"
+     ],
+     [
+      "31001_2723",
+      "shed"
+     ],
+     [
+      "31001_2724|31001_2726|31001_2727",
+      "stable"
+     ],
+     [
+      "31001_274*",
+      "greenhouse"
+     ],
+     [
+      "31001_27*",
+      "farm_auxiliary"
+     ],
+     [
+      "31001_301*",
+      "government"
+     ],
+     [
+      "31001_3021|31001_3022",
+      "school"
+     ],
+     [
+      "31001_3023",
+      "university"
+     ],
+     [
+      "31001_3037",
+      "library"
+     ],
+     [
+      "31001_3041",
+      "church"
+     ],
+     [
+      "31001_3042",
+      "synagogue"
+     ],
+     [
+      "31001_3043",
+      "chapel"
+     ],
+     [
+      "31001_3046",
+      "mosque"
+     ],
+     [
+      "31001_3047",
+      "temple"
+     ],
+     [
+      "31001_3048",
+      "monastery"
+     ],
+     [
+      "31001_304*",
+      "religious"
+     ],
+     [
+      "31001_3051|31001_3052",
+      "hospital"
+     ],
+     [
+      "31001_3065",
+      "kindergarten"
+     ],
+     [
+      "31001_3072",
+      "fire_station"
+     ],
+     [
+      "31001_3091",
+      "train_station"
+     ],
+     [
+      "31001_309*",
+      "transportation"
+     ],
+     [
+      "31001_3210|31001_3211",
+      "sports_hall"
+     ],
+     [
+      "31001_3*",
+      "public"
+     ],
+     [
+      "31001_9998",
+      null
+     ],
+     [
+      "51009_1610",
+      "roof"
+     ],
+     [
+      "51009_1611",
+      "carport"
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "object": "BuildingPart"
+   },
+   "kind": "building_part",
+   "geom": "area",
+   "attrs": {
+    "height": "measured_height",
+    "eave_height": "measured_eave_height",
+    "roof_height": "measured_roof_height",
+    "roof_shape": "roofType|measured_roof_shape",
+    "levels": "storeysAboveGround",
+    "levels_underground": "storeysBelowGround",
+    "type": "function",
+    "register_id": "object_id",
+    "building": "building"
+   },
+   "codes": {
+    "roof_shape": [
+     [
+      "1000",
+      "flat"
+     ],
+     [
+      "2100",
+      "skillion"
+     ],
+     [
+      "2200",
+      null
+     ],
+     [
+      "3100",
+      "gabled"
+     ],
+     [
+      "3200",
+      "hipped"
+     ],
+     [
+      "3300",
+      "half-hipped"
+     ],
+     [
+      "3400",
+      "mansard"
+     ],
+     [
+      "3500",
+      "pyramidal"
+     ],
+     [
+      "3600",
+      "cone"
+     ],
+     [
+      "3700",
+      "dome"
+     ],
+     [
+      "3800",
+      "sawtooth"
+     ],
+     [
+      "3900",
+      "round"
+     ],
+     [
+      "4000",
+      null
+     ],
+     [
+      "5000",
+      null
+     ],
+     [
+      "9999",
+      null
+     ],
+     [
+      "flat",
+      "flat"
+     ]
+    ],
+    "type": [
+     [
+      "31001_1000|31001_1010",
+      "residential"
+     ],
+     [
+      "31001_102*",
+      "dormitory"
+     ],
+     [
+      "31001_11*",
+      "residential"
+     ],
+     [
+      "31001_12*",
+      "farm"
+     ],
+     [
+      "31001_1310",
+      null
+     ],
+     [
+      "31001_1311|31001_1312",
+      "cabin"
+     ],
+     [
+      "31001_1313",
+      "shed"
+     ],
+     [
+      "31001_2020|31001_2030|31001_2040",
+      "office"
+     ],
+     [
+      "31001_2051|31001_2052|31001_2053|31001_2054|31001_2056",
+      "retail"
+     ],
+     [
+      "31001_2055",
+      "kiosk"
+     ],
+     [
+      "31001_207*",
+      "hotel"
+     ],
+     [
+      "31001_20*",
+      "commercial"
+     ],
+     [
+      "31001_2140|31001_2141|31001_2142|31001_2143|31001_2150",
+      "warehouse"
+     ],
+     [
+      "31001_21*|31001_22*",
+      "industrial"
+     ],
+     [
+      "31001_2310",
+      "commercial"
+     ],
+     [
+      "31001_2320",
+      "industrial"
+     ],
+     [
+      "31001_2412",
+      "roof"
+     ],
+     [
+      "31001_2460|31001_2463|31001_2464",
+      "garage"
+     ],
+     [
+      "31001_2461|31001_2462",
+      "parking"
+     ],
+     [
+      "31001_2465",
+      null
+     ],
+     [
+      "31001_24*",
+      "service"
+     ],
+     [
+      "31001_2612",
+      "toilets"
+     ],
+     [
+      "31001_25*|31001_26*",
+      "service"
+     ],
+     [
+      "31001_2721",
+      "barn"
+     ],
+     [
+      "31001_2723",
+      "shed"
+     ],
+     [
+      "31001_2724|31001_2726|31001_2727",
+      "stable"
+     ],
+     [
+      "31001_274*",
+      "greenhouse"
+     ],
+     [
+      "31001_27*",
+      "farm_auxiliary"
+     ],
+     [
+      "31001_301*",
+      "government"
+     ],
+     [
+      "31001_3021|31001_3022",
+      "school"
+     ],
+     [
+      "31001_3023",
+      "university"
+     ],
+     [
+      "31001_3037",
+      "library"
+     ],
+     [
+      "31001_3041",
+      "church"
+     ],
+     [
+      "31001_3042",
+      "synagogue"
+     ],
+     [
+      "31001_3043",
+      "chapel"
+     ],
+     [
+      "31001_3046",
+      "mosque"
+     ],
+     [
+      "31001_3047",
+      "temple"
+     ],
+     [
+      "31001_3048",
+      "monastery"
+     ],
+     [
+      "31001_304*",
+      "religious"
+     ],
+     [
+      "31001_3051|31001_3052",
+      "hospital"
+     ],
+     [
+      "31001_3065",
+      "kindergarten"
+     ],
+     [
+      "31001_3072",
+      "fire_station"
+     ],
+     [
+      "31001_3091",
+      "train_station"
+     ],
+     [
+      "31001_309*",
+      "transportation"
+     ],
+     [
+      "31001_3210|31001_3211",
+      "sports_hall"
+     ],
+     [
+      "31001_3*",
+      "public"
+     ],
+     [
+      "31001_9998",
+      null
+     ],
+     [
+      "51009_1610",
+      "roof"
+     ],
+     [
+      "51009_1611",
+      "carport"
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "object": "RoofSurface"
+   },
+   "kind": "roof_face",
+   "geom": "area",
+   "attrs": {
+    "slope_deg": "slope_deg",
+    "aspect_deg": "aspect_deg",
+    "z_min": "z_min",
+    "z_max": "z_max",
+    "building": "building",
+    "part": "part",
+    "register_id": "object_id"
+   }
+  }
+ ]
+}

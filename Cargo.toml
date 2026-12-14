@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/map", "crates/sources", "crates/observe", "crates/observe_buildings", "crates/observe_streets", "crates/observe_lots", "crates/observe_land", "crates/concepts", "crates/verify", "crates/cli", "crates/fill", "crates/game", "crates/sim", "crates/rules", "crates/render_kit", "crates/render_ground", "crates/render_buildings", "crates/render_plants", "crates/render_things", "crates/render_figures", "crates/render"]
+members = ["crates/map", "crates/sources_core", "crates/sources_raster", "crates/sources_points", "crates/sources", "crates/observe", "crates/observe_buildings", "crates/observe_streets", "crates/observe_lots", "crates/observe_land", "crates/concepts", "crates/verify", "crates/cli", "crates/fill", "crates/game", "crates/sim", "crates/rules", "crates/render_kit", "crates/render_ground", "crates/render_buildings", "crates/render_plants", "crates/render_things", "crates/render_figures", "crates/render"]
 resolver = "2"
 
 [workspace.package]
@@ -10,15 +10,19 @@ edition = "2021"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-ureq = "3"
+ureq = { version = "3", features = ["cookies"] }
 geo = "0.34"
 rayon = "1"
 toml = "0.8"
 tiff = "0.9"
 flate2 = "1"
+jiff = { version = "0.2", default-features = false, features = ["std"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 map = { path = "crates/map" }
 sources = { path = "crates/sources" }
+sources_core = { path = "crates/sources_core" }
+sources_raster = { path = "crates/sources_raster" }
+sources_points = { path = "crates/sources_points" }
 observe = { path = "crates/observe" }
 observe_buildings = { path = "crates/observe_buildings" }
 observe_streets = { path = "crates/observe_streets" }

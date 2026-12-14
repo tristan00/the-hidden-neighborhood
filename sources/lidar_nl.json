@@ -23,6 +23,10 @@
  "countries": [
   "NLD"
  ],
+ "sample": [
+  52.091,
+  5.115
+ ],
  "provides": "lidar",
  "tile_zoom": 0,
  "params": {

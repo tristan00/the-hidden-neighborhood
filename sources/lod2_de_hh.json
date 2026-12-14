@@ -1,0 +1,49 @@
+{
+ "id": "lod2_de_hh",
+ "name": "Hamburg 3D-Stadtmodell LoD2-DE (CityGML 1.0, members of one ZIP)",
+ "license": "Datenlizenz Deutschland - Namensnennung - Version 2.0 (dl-de/by-2-0, Freie und Hansestadt Hamburg, LGV)",
+ "notes": [
+  "One archive https://www.daten-hamburg.de/opendata/3d_stadtmodell_lod2/LoD2-DE_HH_2026-04-28.zip (660 MB, byte ranges served; 783 deflated members LoD2_32_<e km>_<n km>_1_HH.gml, 1 km tiles of ETRS89/UTM32, EPSG 25832; read 2026-12-14): the member of each tile is read by range. The file name carries the release date: a new release makes this URL fail, and the manifest must name the new file (Transparenzportal Hamburg, dataset 3D-Stadtmodell LoD2-DE). roofType and storeysAboveGround. Licence: dl-de/by-2-0 (Transparenzportal/GovData record).",
+  "Box: Hamburg's extent. Priority 60, above the footprint registers (buildings_*, 55): measured roof heights, eaves and roof types win over their heights; the footprint is the ALKIS outline the model was built on.",
+  "Rules from lod2_de_nrw (the AdV LoD2 profile, its roofType and function code tables, is common to the Laender): see its notes for the fields and the measured values."
+ ],
+ "role": "facts",
+ "adapter": "citygml",
+ "priority": 60,
+ "coverage": [
+  [
+   53.39,
+   9.73,
+   53.74,
+   10.33
+  ]
+ ],
+ "countries": [
+  "DEU"
+ ],
+ "sample": [
+  53.5511,
+  9.9937
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "format": "citygml",
+  "access": "archive",
+  "url": "https://www.daten-hamburg.de/opendata/3d_stadtmodell_lod2/LoD2-DE_HH_2026-04-28.zip",
+  "crs": 25832,
+  "grid_m": 1000.0,
+  "member": "*LoD2_32_{e/1000}_{n/1000}_1_HH.gml",
+  "answer_s": 600,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ },
+ "rules_from": "lod2_de_nrw"
+}

@@ -6,6 +6,10 @@
  "adapter": "arcgis_discover",
  "priority": 60,
  "coverage": "global",
+ "sample": [
+  38.5694,
+  -121.4489
+ ],
  "tile_zoom": 16,
  "params": {
   "kind": "sign",

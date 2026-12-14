@@ -1,0 +1,49 @@
+{
+ "id": "lod2_de_mv",
+ "name": "Mecklenburg-Vorpommern 3D-Gebaeudemodell LoD2 (CityGML 1.0 in ZIPs, 2 km tiles)",
+ "license": "CC BY 4.0 (GeoBasis-DE/M-V)",
+ "notes": [
+  "Tiles from the Atom download service https://www.geodaten-mv.de/dienste/gebaeude_atom?type=dataset&id=8397b554-5cb9-4274-8be8-c20490d9a6e8: https://www.geodaten-mv.de/dienste/gebaeude_download?index=0&dataset=8397b554-5cb9-4274-8be8-c20490d9a6e8&file=lod2_33_<e km>_<n km>_2_gml.zip, 2 km tiles of ETRS89/UTM33 (EPSG 25833) at even kilometres, holding LoD2_33_<e>_<n>_2_MV.gml (lod2_33_312_5996_2_gml.zip checked 2026-12-14; roofType yes, storeys no). Licence: the feed's rights, CC BY 4.0 'GeoBasis-DE/M-V'.",
+  "Box: the state's extent. Priority 60, above the footprint registers (buildings_*, 55): measured roof heights, eaves and roof types win over their heights; the footprint is the ALKIS outline the model was built on.",
+  "Rules from lod2_de_nrw (the AdV LoD2 profile, its roofType and function code tables, is common to the Laender): see its notes for the fields and the measured values."
+ ],
+ "role": "facts",
+ "adapter": "citygml",
+ "priority": 60,
+ "coverage": [
+  [
+   53.11,
+   10.59,
+   54.69,
+   14.41
+  ]
+ ],
+ "countries": [
+  "DEU"
+ ],
+ "sample": [
+  54.0887,
+  12.1405
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "format": "citygml",
+  "access": "grid",
+  "url": "https://www.geodaten-mv.de/dienste/gebaeude_download?index=0&dataset=8397b554-5cb9-4274-8be8-c20490d9a6e8&file=lod2_33_{e/1000}_{n/1000}_2_gml.zip",
+  "crs": 25833,
+  "grid_m": 2000.0,
+  "member": "*.gml",
+  "answer_s": 600,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ },
+ "rules_from": "lod2_de_nrw"
+}

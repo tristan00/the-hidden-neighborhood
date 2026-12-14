@@ -22,6 +22,10 @@
  "countries": [
   "NZL"
  ],
+ "sample": [
+  -41.29,
+  174.777
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

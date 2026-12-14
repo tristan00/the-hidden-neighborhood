@@ -20,6 +20,10 @@
  "countries": [
   "LUX"
  ],
+ "sample": [
+  49.611,
+  6.13
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

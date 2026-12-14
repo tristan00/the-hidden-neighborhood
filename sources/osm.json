@@ -6,6 +6,10 @@
  "adapter": "osm",
  "priority": 50,
  "coverage": "global",
+ "sample": [
+  40.049,
+  -83.018
+ ],
  "tile_zoom": 16,
  "params": {
   "overpass": [
@@ -308,7 +312,8 @@
     "architecture": "building:architecture",
     "historic": "historic",
     "disused": "disused|abandoned",
-    "ruins": "ruins"
+    "ruins": "ruins",
+    "wikidata": "wikidata"
    }
   },
   {

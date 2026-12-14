@@ -21,6 +21,10 @@
  "countries": [
   "EST"
  ],
+ "sample": [
+  59.433,
+  24.75
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

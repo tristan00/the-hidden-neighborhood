@@ -22,6 +22,10 @@
  "countries": [
   "NLD"
  ],
+ "sample": [
+  52.09543,
+  5.11397
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "ogc_api",

@@ -20,6 +20,10 @@
  "countries": [
   "BEL"
  ],
+ "sample": [
+  51.05,
+  3.725
+ ],
  "params": {
   "protocol": "wfs",
   "url": "https://geo.api.vlaanderen.be/GRB/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=GRB:WRI&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",

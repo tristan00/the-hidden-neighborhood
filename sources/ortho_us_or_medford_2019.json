@@ -1,0 +1,51 @@
+{
+ "id": "ortho_us_or_medford_2019",
+ "name": "Basemap Aerials 2019",
+ "license": "none stated by the publisher; service copyright: City of Medford",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'Basemap Aerials 2019', box [42.28272, -122.92065, 42.44453, -122.75402]); service https://maps.medfordmaps.org/arcgis/rest/services/Aerials/MDS_Aerials_2019_Master_SP_2011_WKID6561/ImageServer read 2026-12-13.",
+  "Service description: Aerial photo of the City or Medford, Oregon.  Captured in March 2019.",
+  "4 bands: 0, 1, 2 are red, green, blue (the service's default rendering).",
+  "Asked at 0.2 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
+  "flown: the year 2019 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   42.28272,
+   -122.92065,
+   42.44453,
+   -122.75402
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  42.36362,
+  -122.83733
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://maps.medfordmaps.org/arcgis/rest/services/Aerials/MDS_Aerials_2019_Master_SP_2011_WKID6561/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "0,1,2",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.2,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2019",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

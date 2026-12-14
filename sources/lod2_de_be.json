@@ -1,0 +1,49 @@
+{
+ "id": "lod2_de_be",
+ "name": "Berlin 3D-Gebaeudemodelle LoD2 (CityGML 1.0 in ZIPs, 1 km tiles)",
+ "license": "Datenlizenz Deutschland - Zero - Version 2.0 (dl-de/zero-2-0, Geoportal Berlin)",
+ "notes": [
+  "Tiles from the INSPIRE Atom feed https://gdi.berlin.de/data/a_lod2/atom/0.atom: https://gdi.berlin.de/data/a_lod2/atom/LoD2_<e km>_<n km>.zip, 1 km tiles of ETRS89/UTM33 (EPSG 25833) holding LoD2_33_<e>_<n>_1_BE.xml (LoD2_389_5819.zip checked 2026-12-14: 2.9 MB; roofType yes, storeys no). Licence: the feed's rights element, dl-de/zero-2-0.",
+  "Box: Berlin's extent. Priority 60, above the footprint registers (buildings_*, 55): measured roof heights, eaves and roof types win over their heights; the footprint is the ALKIS outline the model was built on.",
+  "Rules from lod2_de_nrw (the AdV LoD2 profile, its roofType and function code tables, is common to the Laender): see its notes for the fields and the measured values."
+ ],
+ "role": "facts",
+ "adapter": "citygml",
+ "priority": 60,
+ "coverage": [
+  [
+   52.33,
+   13.08,
+   52.68,
+   13.77
+  ]
+ ],
+ "countries": [
+  "DEU"
+ ],
+ "sample": [
+  52.5163,
+  13.3777
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "format": "citygml",
+  "access": "grid",
+  "url": "https://gdi.berlin.de/data/a_lod2/atom/LoD2_{e/1000}_{n/1000}.zip",
+  "crs": 25833,
+  "grid_m": 1000.0,
+  "member": "*.xml",
+  "answer_s": 600,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ },
+ "rules_from": "lod2_de_nrw"
+}

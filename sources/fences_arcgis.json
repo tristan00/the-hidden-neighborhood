@@ -6,6 +6,10 @@
  "adapter": "arcgis_discover",
  "priority": 60,
  "coverage": "global",
+ "sample": [
+  39.1512,
+  -84.4332
+ ],
  "tile_zoom": 16,
  "params": {
   "kind": "barrier",

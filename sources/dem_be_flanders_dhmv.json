@@ -29,6 +29,10 @@
  "countries": [
   "BEL"
  ],
+ "sample": [
+  51.05,
+  3.725
+ ],
  "tile_zoom": 0,
  "params": {
   "urls": [

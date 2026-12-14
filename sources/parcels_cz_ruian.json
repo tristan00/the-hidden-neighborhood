@@ -20,6 +20,10 @@
  "countries": [
   "CZE"
  ],
+ "sample": [
+  50.076,
+  14.44
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

@@ -22,6 +22,10 @@
  "countries": [
   "ISR"
  ],
+ "sample": [
+  32.075,
+  34.775
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://gisn.tel-aviv.gov.il/arcgis/rest/services/WM/IView2Ortho2026WM/MapServer/tile/{z}/{y}/{x}",

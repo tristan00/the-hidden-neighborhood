@@ -22,6 +22,10 @@
  "countries": [
   "DEU"
  ],
+ "sample": [
+  50.933,
+  6.94
+ ],
  "provides": "lidar",
  "tile_zoom": 0,
  "params": {

@@ -20,6 +20,10 @@
  "countries": [
   "DEU"
  ],
+ "sample": [
+  52.497,
+  13.42
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

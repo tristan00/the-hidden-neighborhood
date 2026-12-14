@@ -1,0 +1,56 @@
+{
+ "id": "wildlife_gbif",
+ "name": "GBIF occurrence records of mammals and birds around the place (species and counts, for the game's animals)",
+ "license": "GBIF.org occurrence data, CC0 / CC BY / CC BY-NC per dataset (counts aggregate records of all three)",
+ "notes": [
+  "keyless GBIF API v1 (https://techdocs.gbif.org/en/openapi/): occurrence/search with facet=speciesKey counts the records of each species in the square; species/{key} names it (canonicalName, vernacularName, class, order, family)",
+  "groups: classKey 359 Mammalia, classKey 212 Aves (GBIF backbone taxonomy keys, https://www.gbif.org/species/359 and /212)",
+  "radius_m 5000: a 10 km square, the scale of a city district, as for gbif_plants; facetLimit 100 species per group (the most recorded), noted when reached",
+  "occurrenceStatus=PRESENT leaves out records of absence"
+ ],
+ "role": "evidence",
+ "adapter": "gbif_species",
+ "priority": 0,
+ "coverage": "global",
+ "sample": [
+  40.049,
+  -83.018
+ ],
+ "tile_zoom": 0,
+ "radius_m": 5000.0,
+ "params": {
+  "count_url": "https://api.gbif.org/v1/occurrence/search?{filter}&decimalLatitude={s},{n}&decimalLongitude={w},{e}&occurrenceStatus=PRESENT&limit=0&facet=speciesKey&facetLimit=100",
+  "species_url": "https://api.gbif.org/v1/species/{key}",
+  "facet": "SPECIES_KEY",
+  "facet_limit": 100,
+  "groups": [
+   {
+    "name": "mammals",
+    "filter": "classKey=359"
+   },
+   {
+    "name": "birds",
+    "filter": "classKey=212"
+   }
+  ]
+ },
+ "rules": [
+  {
+   "match": {
+    "canonicalName": "*"
+   },
+   "kind": "wildlife",
+   "geom": "point",
+   "attrs": {
+    "species": "canonicalName",
+    "common": "vernacularName",
+    "class": "class",
+    "order": "order",
+    "family": "family",
+    "count": "count",
+    "group": "group",
+    "taxon_key": "key"
+   }
+  }
+ ]
+}

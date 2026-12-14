@@ -20,6 +20,10 @@
  "countries": [
   "AUT"
  ],
+ "sample": [
+  48.2045,
+  16.36
+ ],
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",

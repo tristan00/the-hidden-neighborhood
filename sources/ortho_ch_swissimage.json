@@ -5,7 +5,8 @@
  "notes": [
   "Layer ch.swisstopo.swissimage of https://wms.geo.admin.ch/ (GetCapabilities read 2026-12-13): SWISSIMAGE, the national orthophoto mosaic, 10 cm in the lowlands (25 cm in the Alps). Asked at 0.15 m, the finest the concepts use.",
   "GetCapabilities MaxWidth 10000; pieces of 4000. Flight year per tile: api3.geo.admin.ch identify on ch.swisstopo.images-swissimage-dop10.metadata, attribute datenstand (not read here). No NIR.",
-  "countries (2026-12-13): SWISSIMAGE covers Switzerland and Liechtenstein (swisstopo product page)."
+  "countries (2026-12-13): SWISSIMAGE covers Switzerland and Liechtenstein (swisstopo product page).",
+  "flown: the swisstopo identify service on layer ch.swisstopo.images-swissimage-dop10.metadata gives the tile's datenstand (the flight year) at the place (read 2026-12-13). SWISSIMAGE has no colour-infrared layer on the open WMS (only the unrectified LUBIS infrared archive photos), so Switzerland has no nir_ortho."
  ],
  "role": "raster",
  "adapter": "wms",
@@ -23,6 +24,10 @@
   "CHE",
   "LIE"
  ],
+ "sample": [
+  46.947,
+  7.444
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://wms.geo.admin.ch/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ch.swisstopo.swissimage&STYLES=&CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/jpeg",
@@ -34,7 +39,12 @@
   ],
   "pixel_m": 0.15,
   "max_px": 4000,
-  "max_nodata_share": 0.5
+  "max_nodata_share": 0.5,
+  "flown": {
+   "url": "https://api3.geo.admin.ch/rest/services/ech/MapServer/identify?geometryType=esriGeometryPoint&geometry={x},{y}&sr=3857&layers=all:ch.swisstopo.images-swissimage-dop10.metadata&tolerance=0&returnGeometry=false",
+   "field": "datenstand",
+   "order": "year"
+  }
  },
  "radius_m": 260.0
 }

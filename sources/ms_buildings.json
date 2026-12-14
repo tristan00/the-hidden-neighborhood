@@ -6,6 +6,10 @@
  "adapter": "geojsonl_quadkey",
  "priority": 30,
  "coverage": "global",
+ "sample": [
+  40.049,
+  -83.018
+ ],
  "tile_zoom": 9,
  "params": {
   "index_url": "https://minedbuildings.z5.web.core.windows.net/global-buildings/dataset-links.csv",

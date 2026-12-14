@@ -5,6 +5,7 @@
 //! mapmaker build --address "TEXT" | --place ID | --site ID           (build.rs)
 //! mapmaker verify --place ID | --site ID [--regime NAME]             (build.rs)
 //! mapmaker probe <source id> <lat> <lon> [--half M] [--sources DIR]  (probe.rs: one source at a point)
+//! mapmaker probe --all [--only PREFIX,..] [--blocked] | probe --index <manifest id>  (probe.rs)
 //! mapmaker probe <map dir> <x> <y> [--r M] [--png OUT]               (map_probe.rs: the built map at a point)
 //! mapmaker plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K]  (plan.rs)
 //! mapmaker floorplan <map dir> <building id> <out.png> [--json cams.json]  (floorplan.rs)
@@ -28,7 +29,7 @@ mod sheet;
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | probe <map dir> <x> <y> [--r M] [--png OUT] | check <map dir> | game <map dir> | game-check <map dir> | photos <map dir> | photos-pose <map dir> | photos-pose --site ID | photos-pose --calibrate | photos-sheet <map dir> --out DIR [--label NAME] | report <map dir> [--floorplans] | probe-map <map dir> X,Y [--radius M] | views <map dir> | report --determinism --place ID | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID [--regime NAME] | verify --site ID [--regime NAME] | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K] | floorplan <map dir> <building id> <out.png> [--json cams.json] | den_map <map dir> <out.png> [--json dens.json] [--shots shots.json] | kingdom_map <map dir> <out.png> | dump ...";
+const USAGE: &str = "usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | probe --all [--only PREFIX,..] [--blocked] | probe --index <manifest id> | probe <map dir> <x> <y> [--r M] [--png OUT] | check <map dir> | game <map dir> | game-check <map dir> | photos <map dir> | photos-pose <map dir> | photos-pose --site ID | photos-pose --calibrate | photos-sheet <map dir> --out DIR [--label NAME] | report <map dir> [--floorplans] | probe-map <map dir> X,Y [--radius M] | views <map dir> | report --determinism --place ID | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID [--regime NAME] | verify --site ID [--regime NAME] | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K] | floorplan <map dir> <building id> <out.png> [--json cams.json] | den_map <map dir> <out.png> [--json dens.json] [--shots shots.json] | kingdom_map <map dir> <out.png> | dump ...";
 
 /// the value after the flag `k`
 pub(crate) fn arg(args: &[String], k: &str) -> Option<String> {
@@ -70,6 +71,8 @@ fn main() -> Result<()> {
         "build" => build::build(&args, &root),
         "verify" => build::verify(&args, &root),
         "plan" => plan::run(&args),
+        "probe" if args.get(1).map(|s| s.as_str()) == Some("--all") => probe::all(&args, &root),
+        "probe" if args.get(1).map(|s| s.as_str()) == Some("--index") => probe::index(&args, &root),
         "probe" if args.get(1).is_some_and(|a| is_map_dir(a)) => map_probe::run(&args),
         "probe" => probe::run(&args, &root),
         "floorplan" => floorplan::run(&args),

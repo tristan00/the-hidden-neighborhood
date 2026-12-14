@@ -20,6 +20,10 @@
  "countries": [
   "DEU"
  ],
+ "sample": [
+  53.076,
+  8.807
+ ],
  "tile_zoom": 0,
  "params": {
   "url": "https://geodienste.bremen.de/wms_dop20_2023?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=DOP20_2023_HB,DOP20_2023_BHV&STYLES=&CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/jpeg",

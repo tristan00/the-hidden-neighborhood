@@ -1,0 +1,46 @@
+{
+ "id": "ortho_ca_bc_west_kelowna_2017",
+ "name": "2017 West Kelowna Orthos",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: '2017 West Kelowna Orthos', box [49.78212, -119.74631, 49.95908, -119.4591]); service https://gis.westkelownacity.ca/arcgis/rest/services/Orthos/WK_Orthos_2017/ImageServer read 2026-12-13.",
+  "flown: the year 2017 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   49.78212,
+   -119.74631,
+   49.95908,
+   -119.4591
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  49.8706,
+  -119.60271
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://gis.westkelownacity.ca/arcgis/rest/services/Orthos/WK_Orthos_2017/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.2,
+  "max_px": 2048,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2017",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

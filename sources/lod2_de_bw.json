@@ -1,0 +1,53 @@
+{
+ "id": "lod2_de_bw",
+ "name": "Baden-Wuerttemberg 3D-Gebaeudemodell LoD2 (CityGML 1.0 in ZIPs, 2 km tiles)",
+ "license": "Datenlizenz Deutschland - Namensnennung - Version 2.0 (dl-de/by-2-0, LGL Baden-Wuerttemberg)",
+ "notes": [
+  "Tiles https://opengeodata.lgl-bw.de/data/lod2/LoD2_32_<e km>_<n km>_2_bw.zip, 2 km tiles of ETRS89/UTM32 (EPSG 25832) starting at odd kilometres of easting and even of northing (grid_origin), each holding four 1 km LoD2_32_<e>_<n>_1_BW.gml (LoD2_32_513_5402_2_bw.zip checked 2026-12-14: 18 MB; roofType yes, storeys no). Licence: dl-de/by-2-0, the GovData licence text inside each ZIP.",
+  "Box: the state's extent. Priority 60, above the footprint registers (buildings_*, 55): measured roof heights, eaves and roof types win over their heights; the footprint is the ALKIS outline the model was built on.",
+  "Rules from lod2_de_nrw (the AdV LoD2 profile, its roofType and function code tables, is common to the Laender): see its notes for the fields and the measured values."
+ ],
+ "role": "facts",
+ "adapter": "citygml",
+ "priority": 60,
+ "coverage": [
+  [
+   47.53,
+   7.51,
+   49.79,
+   10.5
+  ]
+ ],
+ "countries": [
+  "DEU"
+ ],
+ "sample": [
+  48.7758,
+  9.1829
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "format": "citygml",
+  "access": "grid",
+  "url": "https://opengeodata.lgl-bw.de/data/lod2/LoD2_32_{e/1000}_{n/1000}_2_bw.zip",
+  "crs": 25832,
+  "grid_m": 2000.0,
+  "grid_origin": [
+   1000.0,
+   0.0
+  ],
+  "member": "*.gml",
+  "answer_s": 600,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ },
+ "rules_from": "lod2_de_nrw"
+}

@@ -1,0 +1,48 @@
+{
+ "id": "traffic_us_tx_txdot",
+ "name": "TxDOT Annual Average Daily Traffic (Texas)",
+ "license": "public domain (TxDOT TPP open data)",
+ "notes": [
+  "layer TxDOT_AADT: AADT_CUR the current AADT of the segment (the layer states no year)",
+  "kind traffic_count feeds the game's traffic only (no cars in map.json); asked as GeoJSON over the box through the features adapter's WFS-style paging (resultOffset/resultRecordCount)"
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   25.83,
+   -106.65,
+   36.51,
+   -93.51
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  30.28669,
+  -97.74478
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/KTcxiTD9dsQw4r7Z/arcgis/rest/services/TxDOT_AADT/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=RTE_NM,AADT_CUR&outSR=4326&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "AADT_CUR": "*"
+   },
+   "attrs": {
+    "aadt": "AADT_CUR",
+    "road": "RTE_NM"
+   },
+   "kind": "traffic_count",
+   "geom": "line"
+  }
+ ]
+}

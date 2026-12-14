@@ -1,0 +1,37 @@
+{
+ "total_results": 26,
+ "page": 1,
+ "per_page": 3,
+ "results": [
+  {
+   "count": 476,
+   "taxon": {
+    "id": 42223,
+    "rank": "species",
+    "name": "Odocoileus virginianus",
+    "iconic_taxon_name": "Mammalia",
+    "preferred_common_name": "White-tailed Deer"
+   }
+  },
+  {
+   "count": 240,
+   "taxon": {
+    "id": 46017,
+    "rank": "species",
+    "name": "Sciurus carolinensis",
+    "iconic_taxon_name": "Mammalia",
+    "preferred_common_name": "Eastern Gray Squirrel"
+   }
+  },
+  {
+   "count": 158,
+   "taxon": {
+    "id": 43111,
+    "rank": "species",
+    "name": "Sylvilagus floridanus",
+    "iconic_taxon_name": "Mammalia",
+    "preferred_common_name": "Eastern Cottontail"
+   }
+  }
+ ]
+}

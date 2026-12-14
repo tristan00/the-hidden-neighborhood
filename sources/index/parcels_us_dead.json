@@ -1,0 +1,79 @@
+[
+ {
+  "url": "https://services5.arcgis.com/Xl0cAd6WMhA7fHTz/arcgis/rest/services/RaymoreGIS2386_Parcel/FeatureServer/0",
+  "title": "Parcels",
+  "bbox": [
+   38.74994,
+   -94.49942,
+   38.8417,
+   -94.40083
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "Class"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "RES",
+      "SINGLE",
+      "MULTI",
+      "APART",
+      "CONDO",
+      "DWELL",
+      "HOUSE",
+      "TOWN",
+      "R-"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  },
+  "dead": {
+   "checked": "2026-12-13",
+   "reply": "reading candidate layer https://services5.arcgis.com/Xl0cAd6WMhA7fHTz/arcgis/rest/services/RaymoreGIS2386_Parcel/FeatureServer/0: https://services5.arcgis.com/Xl0cAd6WMhA7fHTz/arcgis/rest/services/RaymoreGIS2386_Parcel/FeatureServer/0?f=json: {\"code\":499,\"details\":[\"Token Required\"],\"message\":\"Token Required\",\"messageCode\":\"GWM_0003\"}"
+  }
+ },
+ {
+  "url": "https://gisdata.in.gov/server/rest/services/Hosted/Parcel_Boundaries_of_Indiana_Current/FeatureServer/0",
+  "title": "Indiana parcels (DLGF)",
+  "bbox": [
+   37.77,
+   -88.1,
+   41.77,
+   -84.78
+  ],
+  "kind": "parcel",
+  "fields": {
+   "use": "dlgf_prop_class_code"
+  },
+  "words": {
+   "use": [
+    [
+     "residential",
+     [
+      "^5",
+      "^40"
+     ]
+    ],
+    [
+     "<as is>",
+     [
+      ""
+     ]
+    ]
+   ]
+  },
+  "dead": {
+   "checked": "2026-12-13",
+   "reply": "reading candidate layer https://gisdata.in.gov/server/rest/services/Hosted/Parcel_Boundaries_of_Indiana_Current/FeatureServer/0: GET https://gisdata.in.gov/server/rest/services/Hosted/Parcel_Boundaries_of_Indiana_Current/FeatureServer/0?f=json: status 504"
+  }
+ }
+]

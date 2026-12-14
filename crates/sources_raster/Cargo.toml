@@ -1,0 +1,16 @@
+[package]
+name = "sources_raster"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+map.workspace = true
+anyhow.workspace = true
+geo.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sources_core.workspace = true
+flate2.workspace = true
+image.workspace = true
+tiff.workspace = true

@@ -1,0 +1,46 @@
+{
+ "id": "ortho_ca_bc_lake_country_2021",
+ "name": "2021 Lake Country Orthos",
+ "license": "none stated by the publisher; service copyright: Test",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: '2021 Lake Country Orthos', box [49.99857, -119.48007, 50.16014, -119.28374]); service https://tiles.arcgis.com/tiles/s787ID5Rs3GKchXK/arcgis/rest/services/Ortho2021ForAGOLV5/MapServer read 2026-12-13.",
+  "A Web Mercator tile cache: zoom 19 (0.192 m/px at the sample), the deepest the service draws (maxScale 0.0) and no finer than 0.2 m.",
+  "flown: the year 2021 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   49.99857,
+   -119.48007,
+   50.16014,
+   -119.28374
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  50.07935,
+  -119.3819
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://tiles.arcgis.com/tiles/s787ID5Rs3GKchXK/arcgis/rest/services/Ortho2021ForAGOLV5/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 19,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 1100,
+  "flown": {
+   "stated": "2021",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}
