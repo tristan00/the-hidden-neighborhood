@@ -162,6 +162,7 @@ pub fn reclass(b: &mut Bld, d: &Def, rd: &super::roof::Def, learnt: &std::collec
     }
     if guessed(b, "roof") {
         let half_short = gx::obb(&b.poly).map(|(.., h)| h).unwrap_or(0.0);
+        let half_short = super::roof::wing_half_width(&b.poly, half_short, rd.width_step, rd.width_cells);
         b.b.roof = super::roof::guess_shape(rd, learnt, class, half_short);
         if guessed(b, "roof_height") || b.b.ridge == b.b.eave {
             let roof_h = if matches(Some(&b.b.roof), &rd.sloped) { super::roof::guess_height(rd, half_short) } else { 0.0 };
