@@ -23,3 +23,15 @@ barrier = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 gate = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 prop = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 wire = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+# people and animals (crates/render_figures): matte like the rest until a source says how glossy
+# skin, fur, feathers or cloth look outdoors; the keys let render/material give each its own
+# shading (cloth weave, fur sheen, skin) without the figures changing
+figure_skin = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+figure_hair = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+figure_eye = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+figure_fur = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+figure_feather = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+figure_cloth = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+figure_knit = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+figure_leather = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+figure_prop = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }

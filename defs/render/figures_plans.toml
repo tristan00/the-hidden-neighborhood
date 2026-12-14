@@ -1,0 +1,236 @@
+# Body templates (crates/render_figures: skeleton, body, mesh). A template is a skeleton and the
+# parts on it with every length a term in the body's proportions: shares of a person's height or
+# of an animal's head-body length. A kind (figures_kinds.toml) names its template and gives the
+# proportions; `derive` works out the rest, in order. Frame: x forward, y left, z up, origin on
+# the ground under the body. A bone `_l` gets a mirrored `_r` twin, and so do parts on it.
+# Parts: tube (a tapered capsule, `r` its radii at each end: the radius square to the side, the
+# side one times `aspect`) or ellipsoid (`at`, semi-axes `radii`); `colour` a key of the figure's
+# colours; `tag` what clothing may cover; `when` the look flag it needs; `paint` colours by facing
+# (`over`/`under` with a cut on the surface normal's z), a tip and bands; `tuft` strands.
+
+# ---------------------------------------------------------------------------------------------
+# People. Segment lengths as shares of stature from Drillis, R. & Contini, R. (1966) "Body segment
+# parameters", report 1166-03, New York University (knee height 0.285, hip 0.530, ankle 0.039,
+# foot 0.152, upper arm 0.186, forearm 0.146, hand 0.108 of height); arm length given by age
+# (figures_people.toml), split in Drillis and Contini's shares (0.186 : 0.146 : 0.108 of 0.44).
+# Girths from ANSUR II (Gordon et al. (2014) "2012 Anthropometric survey of U.S. Army personnel",
+# NATICK/TR-15/007), circumferences of the 50th percentile over 2 pi, as shares of the mean
+# stature (male 1.756 m): mid-thigh 52 cm, knee 38, calf 38, ankle 23, biceps 32, elbow 27,
+# forearm 29, wrist 17, neck 38 cm; scaled by `girth` (the build). Head proportions from Farkas,
+# L. G. (1994) "Anthropometry of the head and face": head length 0.86 and breadth 0.68 of the
+# vertex-chin height, eyes at mid-height, ears level with the eyes.
+[template.biped]
+gaits = ["walk", "run"]
+derive = [
+  ["shoulder_z", "1 - head*1.4"],
+  ["trunk", "shoulder_z - leg"],
+  ["knee", "leg*0.538"],
+  ["ankle", 0.039],
+  ["thigh", "leg - knee"],
+  ["shin", "knee - ankle"],
+  ["foot", 0.152],
+  ["upper_arm", "arm*0.423"],
+  ["forearm", "arm*0.332"],
+  ["hand", "arm*0.245"],
+  ["thigh_r", "0.047*girth"],
+  ["knee_r", "0.034*girth"],
+  ["calf_r", "0.036*girth"],
+  ["ankle_r", "0.021*girth"],
+  ["upperarm_r", "0.029*girth"],
+  ["elbow_r", "0.024*girth"],
+  ["forearm_r", "0.026*girth"],
+  ["wrist_r", "0.016*girth"],
+  ["neck_r", "0.034*girth"],
+  ["chest", "chest_r*girth"],
+  ["waist", "waist_r*girth"],
+  ["hips", "hips_r*girth"],
+]
+bones = [
+  { name = "root", at = [0, 0, "leg"] },
+  { name = "spine", parent = "root", at = [0, 0, "trunk*0.35"] },
+  { name = "chest", parent = "spine", at = [0, 0, "trunk*0.35"] },
+  { name = "neck", parent = "chest", at = [0, 0, "trunk*0.3"] },
+  { name = "head", parent = "neck", at = [0, 0, "head*0.4"], tail = [0, 0, "head"] },
+  { name = "thigh_l", parent = "root", at = [0, "hip_w", 0] },
+  { name = "shin_l", parent = "thigh_l", at = [0, 0, "-thigh"] },
+  { name = "foot_l", parent = "shin_l", at = [0, 0, "-shin"], tail = ["foot*0.75", 0, "-ankle"] },
+  { name = "upperarm_l", parent = "chest", at = [0, "shoulder", "trunk*0.3 - head*0.12"] },
+  { name = "forearm_l", parent = "upperarm_l", at = [0, "upper_arm*0.12", "-upper_arm"] },
+  { name = "hand_l", parent = "forearm_l", at = [0, "forearm*0.08", "-forearm"], tail = [0, 0, "-hand"] },
+]
+legs = [
+  { upper = "thigh_l", lower = "shin_l", foot = "foot_l", key = "l", bend = 1.0 },
+  { upper = "thigh_r", lower = "shin_r", foot = "foot_r", key = "r", bend = 1.0 },
+]
+# arms swing against the legs: the left arm forward with the right leg; about 12 degrees per unit
+# of stride over leg height gives the 15-20 degree shoulder swing of normal walking (Murray, M. P.
+# et al. (1967) "Walking patterns of normal men", J. Bone Joint Surg. 46A: 335-360)
+swing = [
+  { bone = "upperarm_l", leg = "r", axis = 1, amp = -12.0 },
+  { bone = "upperarm_r", leg = "l", axis = 1, amp = -12.0 },
+  { bone = "forearm_l", leg = "r", axis = 1, amp = -6.0 },
+  { bone = "forearm_r", leg = "l", axis = 1, amp = -6.0 },
+]
+breathe = [{ bone = "chest", share = 1.0 }]
+look = [{ bone = "neck", share = 0.4 }, { bone = "head", share = 0.6 }]
+stoop = [{ bone = "spine", share = 0.3 }, { bone = "chest", share = 0.5 }, { bone = "neck", share = 0.2 }]
+parts = [
+  { bone = "root", shape = "ellipsoid", at = [0, 0, "trunk*0.06"], radii = ["hips", "hips*hips_aspect", "trunk*0.2"], colour = "skin", material = "figure_skin", tag = "hips" },
+  # the waist's lower cap is shallow so it stays inside the hips
+  { bone = "root", r = ["hips*0.95", "waist"], aspect = "waist_aspect", cap = [0.5, 1.0], colour = "skin", material = "figure_skin", tag = "waist" },
+  { bone = "spine", r = ["waist", "chest*0.98"], aspect = "chest_aspect", colour = "skin", material = "figure_skin", tag = "belly" },
+  { bone = "chest", r = ["chest", "chest*0.8"], aspect = "chest_aspect", colour = "skin", material = "figure_skin", tag = "chest" },
+  { bone = "chest", shape = "ellipsoid", at = [0, 0, "trunk*0.22"], radii = ["chest*0.75", "shoulder*1.05", "head*0.32"], colour = "skin", material = "figure_skin", tag = "chest" },
+  { bone = "neck", r = ["neck_r", "neck_r"], colour = "skin", material = "figure_skin", tag = "neck" },
+  { bone = "head", shape = "ellipsoid", at = ["head*0.05", 0, "head*0.5"], radii = ["head*0.43", "head*0.34", "head*0.52"], colour = "skin", material = "figure_skin", tag = "head" },
+  { bone = "head", shape = "ellipsoid", at = ["head*0.43", 0, "head*0.42"], radii = ["head*0.07", "head*0.045", "head*0.1"], colour = "skin", material = "figure_skin" },
+  { bone = "head", shape = "ellipsoid", at = ["head*0.4", "head*0.13", "head*0.55"], radii = ["head*0.04", "head*0.05", "head*0.032"], colour = "eye", material = "figure_eye", mirror = true },
+  { bone = "head", shape = "ellipsoid", at = ["head*0.43", "head*0.13", "head*0.64"], radii = ["head*0.025", "head*0.075", "head*0.018"], colour = "brow", material = "figure_hair", mirror = true },
+  { bone = "head", shape = "ellipsoid", at = ["head*0.43", 0, "head*0.25"], radii = ["head*0.035", "head*0.12", "head*0.03"], colour = "lip", material = "figure_skin" },
+  { bone = "head", shape = "ellipsoid", at = [0, "head*0.34", "head*0.52"], radii = ["head*0.06", "head*0.035", "head*0.11"], colour = "skin", material = "figure_skin", mirror = true },
+  { bone = "head", shape = "ellipsoid", when = "hair:short", at = ["-head*0.03", 0, "head*0.6"], radii = ["head*0.46", "head*0.37", "head*0.45"], colour = "hair", material = "figure_hair" },
+  { bone = "head", shape = "ellipsoid", when = "hair:crop", at = [0, 0, "head*0.58"], radii = ["head*0.445", "head*0.355", "head*0.44"], colour = "hair", material = "figure_hair" },
+  { bone = "head", shape = "ellipsoid", when = "hair:curly", at = ["-head*0.05", 0, "head*0.66"], radii = ["head*0.5", "head*0.43", "head*0.47"], colour = "hair", material = "figure_hair" },
+  { bone = "head", shape = "ellipsoid", when = "hair:long", at = ["-head*0.03", 0, "head*0.6"], radii = ["head*0.46", "head*0.38", "head*0.45"], colour = "hair", material = "figure_hair" },
+  { bone = "head", when = "hair:long", from = ["-head*0.2", 0, "head*0.55"], to = ["-head*0.28", 0, "-head*0.45"], r = ["head*0.3", "head*0.22"], aspect = 1.3, colour = "hair", material = "figure_hair" },
+  { bone = "head", shape = "ellipsoid", when = "hair:bun", at = ["-head*0.03", 0, "head*0.6"], radii = ["head*0.46", "head*0.37", "head*0.45"], colour = "hair", material = "figure_hair" },
+  { bone = "head", shape = "ellipsoid", when = "hair:bun", at = ["-head*0.38", 0, "head*0.82"], radii = ["head*0.17", "head*0.17", "head*0.15"], colour = "hair", material = "figure_hair" },
+  { bone = "head", shape = "ellipsoid", when = "hair:bald", at = ["-head*0.12", 0, "head*0.5"], radii = ["head*0.36", "head*0.355", "head*0.2"], colour = "hair", material = "figure_hair" },
+  { bone = "head", shape = "ellipsoid", when = "beard", at = ["head*0.27", 0, "head*0.2"], radii = ["head*0.2", "head*0.29", "head*0.19"], colour = "hair", material = "figure_hair" },
+  { bone = "head", shape = "ellipsoid", when = "glasses", at = ["head*0.47", "head*0.14", "head*0.55"], radii = ["head*0.012", "head*0.085", "head*0.06"], colour = "frame", material = "figure_prop", mirror = true },
+  { bone = "head", when = "glasses", from = ["head*0.47", "head*0.06", "head*0.57"], to = ["head*0.47", "-head*0.06", "head*0.57"], r = ["head*0.012", "head*0.012"], colour = "frame", material = "figure_prop" },
+  # the shoulder's cap is shallow so the arm does not stand out of the deltoid's line
+  { bone = "upperarm_l", r = ["upperarm_r", "elbow_r"], cap = [0.5, 1.0], colour = "skin", material = "figure_skin", tag = "upperarm" },
+  { bone = "forearm_l", r = ["forearm_r", "wrist_r"], colour = "skin", material = "figure_skin", tag = "forearm" },
+  { bone = "hand_l", shape = "ellipsoid", at = [0, 0, "-hand*0.45"], radii = ["hand*0.2", "hand*0.11", "hand*0.5"], colour = "skin", material = "figure_skin", tag = "hand" },
+  { bone = "thigh_l", r = ["thigh_r", "knee_r"], colour = "skin", material = "figure_skin", tag = "thigh" },
+  { bone = "shin_l", r = ["calf_r", "ankle_r"], colour = "skin", material = "figure_skin", tag = "shin" },
+  { bone = "foot_l", from = ["-foot*0.2", 0, "-ankle*0.35"], to = ["foot*0.68", 0, "-ankle*0.55"], r = ["ankle*0.6", "ankle*0.4"], aspect = 1.4, colour = "skin", material = "figure_skin", tag = "foot" },
+]
+
+# ---------------------------------------------------------------------------------------------
+# Four-legged mammals. Shares of head-body length; the kind gives shoulder and hip height, torso
+# girth (half the chest depth) and its width over its depth, neck, head, snout, ears, tail, legs,
+# how high the hock stands (plantigrade low, digitigrade high), and how far apart the legs are.
+# Shoulder and hip heights are to the top of the back. The tail's first two thirds point back by
+# `tail_back` and up by `tail_lift` (the cosine and sine of their rise), its last third by
+# `tip_back` and `tip_lift`.
+# Proportions by species are in figures_kinds.toml with their sources. A front leg swings from
+# the top of the shoulder blade (half the girth above the chest's line), a hind leg from the hip
+# joint (three tenths of the girth above the pelvis's line), so their reach is the leg's own; a
+# standing animal's joints are flexed (the elbow back, the knee forward, the hock back), leaving
+# about a tenth of its leg's length to reach with (Fischer & Blickhan (2006) "The tri-segmented
+# limbs of therian mammals: kinematics, dynamics, and self-stabilization", J. Exp. Zool. 305A:
+# 935-952, joint angles at mid-stance).
+[template.quadruped]
+gaits = ["walk", "trot", "gallop"]
+# unless the kind says otherwise: no strands, no tail bands or tip, a digitigrade hock, a torso a
+# little narrower than deep
+defaults = { fur = 0.0, tail_fur = 0.0, spines = 0.0, tail_bands = 0.0, tail_tip = 0.0, hock = 0.3, aspect = 0.9, back_cut = 0.75 }
+derive = [
+  ["fl", "shoulder - girth*0.5"],
+  ["hl", "hip - girth*0.7"],
+  ["rise", "shoulder*0.5 - hip*0.5"],
+  ["tail3", "tail*0.333"],
+  ["shin_drop", "hl*0.6 - hl*hock"],
+  ["foot_run", "paw + hock*hl*0.4"],
+]
+bones = [
+  { name = "root", at = ["-torso*0.5", 0, "hip - girth"] },
+  { name = "spine", parent = "root", at = ["torso*0.5", 0, "rise"] },
+  { name = "chest", parent = "spine", at = ["torso*0.5", 0, "rise"] },
+  { name = "neck", parent = "chest", at = ["girth*0.5", 0, "girth*0.4"], tail = ["neck_x", 0, "neck_z"] },
+  { name = "head", parent = "neck", at = ["neck_x", 0, "neck_z"], tail = ["head", 0, "-head*0.1"] },
+  { name = "ear_l", parent = "head", at = ["head*0.22", "head_r*0.55", "head_r*0.7"], tail = ["-ear*0.15", "ear*0.3", "ear"] },
+  { name = "tail_a", parent = "root", at = ["-girth*0.8", 0, "girth*0.3"] },
+  { name = "tail_b", parent = "tail_a", at = ["-tail3*tail_back", 0, "tail3*tail_lift"] },
+  { name = "tail_c", parent = "tail_b", at = ["-tail3*tail_back", 0, "tail3*tail_lift"], tail = ["-tail3*tip_back", 0, "tail3*tip_lift"] },
+  { name = "fore_upper_l", parent = "chest", at = [0, "body_w", "girth*0.5"] },
+  { name = "fore_lower_l", parent = "fore_upper_l", at = ["-fl*0.22", 0, "-fl*0.45"] },
+  { name = "fore_paw_l", parent = "fore_lower_l", at = ["fl*0.2", 0, "-fl*0.45"], tail = ["paw", 0, "-fl*0.1"] },
+  { name = "hind_thigh_l", parent = "root", at = [0, "body_w", "girth*0.3"] },
+  { name = "hind_shin_l", parent = "hind_thigh_l", at = ["hl*0.25", 0, "-hl*0.4"] },
+  { name = "hind_foot_l", parent = "hind_shin_l", at = ["-hl*0.25", 0, "-shin_drop"], tail = ["foot_run", 0, "-hl*hock"] },
+]
+legs = [
+  { upper = "fore_upper_l", lower = "fore_lower_l", foot = "fore_paw_l", key = "lf", bend = -1.0 },
+  { upper = "fore_upper_r", lower = "fore_lower_r", foot = "fore_paw_r", key = "rf", bend = -1.0 },
+  { upper = "hind_thigh_l", lower = "hind_shin_l", foot = "hind_foot_l", key = "lh", bend = 1.0 },
+  { upper = "hind_thigh_r", lower = "hind_shin_r", foot = "hind_foot_r", key = "rh", bend = 1.0 },
+]
+# a resting tail sways and the ears flick now and then (rates chosen to read as idle, no measured
+# source; a tail swings slower than the stride and its tip lags its base)
+idle = [
+  { bone = "tail_a", axis = 2, amp = 6.0, rate = 0.35 },
+  { bone = "tail_b", axis = 2, amp = 8.0, rate = 0.35, phase = 0.12 },
+  { bone = "tail_c", axis = 2, amp = 11.0, rate = 0.35, phase = 0.25 },
+  { bone = "ear_l", axis = 0, amp = 5.0, rate = 0.21 },
+  { bone = "ear_r", axis = 0, amp = 5.0, rate = 0.17, phase = 0.4 },
+]
+breathe = [{ bone = "spine", share = 0.5 }, { bone = "chest", share = 0.5 }]
+look = [{ bone = "neck", share = 0.5 }, { bone = "head", share = 0.5 }]
+parts = [
+  { bone = "root", r = ["girth*0.85", "girth"], aspect = "aspect", colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.4, over = "back", over_cut = "back_cut" }, tuft = { len = "fur", width = 0.5, lean = 2.5, cut = -0.3 } },
+  { bone = "spine", r = ["girth", "girth*0.95"], aspect = "aspect", colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.4, over = "back", over_cut = "back_cut" }, tuft = { len = "fur", width = 0.5, lean = 2.5, cut = -0.3 } },
+  { bone = "root", shape = "ellipsoid", at = ["-girth*0.3", 0, 0], radii = ["girth", "girth*aspect", "girth*0.95"], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.5, over = "back", over_cut = "back_cut*1.07" }, tuft = { len = "spines", width = 0.3, lean = 0.8, cut = -0.2, colour = "back" } },
+  { bone = "chest", shape = "ellipsoid", at = [0, 0, "-girth*0.05"], radii = ["girth*0.9", "girth*aspect*0.95", "girth"], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.4, over = "back", over_cut = "back_cut*1.07" }, tuft = { len = "spines", width = 0.3, lean = 0.8, cut = -0.2, colour = "back" } },
+  { bone = "spine", shape = "ellipsoid", at = [0, 0, 0], radii = ["torso*0.55", "girth*aspect*1.02", "girth*1.02"], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.4, over = "back", over_cut = "back_cut" }, tuft = { len = "spines", width = 0.3, lean = 0.8, cut = -0.2, colour = "back" } },
+  { bone = "neck", r = ["neck_r", "head_r*0.8"], colour = "coat", material = "figure_fur", paint = { under = "throat", under_cut = -0.3 } },
+  { bone = "head", shape = "ellipsoid", at = ["head*0.3", 0, "head_r*0.1"], radii = ["head*0.36", "head_r", "head_r*0.9"], colour = "coat", material = "figure_fur", paint = { under = "muzzle", under_cut = -0.35 } },
+  { bone = "head", from = ["head*0.45", 0, "-head_r*0.05"], to = ["head", 0, "-head_r*0.35"], r = ["snout_r", "snout_r*0.5"], colour = "muzzle", material = "figure_fur" },
+  { bone = "head", shape = "ellipsoid", at = ["head", 0, "-head_r*0.32"], radii = ["snout_r*0.4", "snout_r*0.45", "snout_r*0.38"], colour = "nose", material = "figure_skin" },
+  { bone = "head", shape = "ellipsoid", at = ["head*0.53", "head_r*0.55", "head_r*0.3"], radii = ["eye_r", "eye_r", "eye_r"], colour = "eye", material = "figure_eye", mirror = true },
+  { bone = "ear_l", r = ["ear_r*0.3", "ear_r*0.05"], aspect = 3.0, colour = "coat", material = "figure_fur", paint = { tip = "dark", tip_len = 0.3 } },
+  { bone = "tail_a", r = ["tail_r*0.7", "tail_r"], colour = "tail", material = "figure_fur", paint = { band = "band", bands = "tail_bands*0.333" }, tuft = { len = "tail_fur", width = 0.5, lean = 1.2, cut = -1.0 } },
+  { bone = "tail_b", r = ["tail_r", "tail_r*0.9"], colour = "tail", material = "figure_fur", paint = { band = "band", bands = "tail_bands*0.333" }, tuft = { len = "tail_fur", width = 0.5, lean = 1.2, cut = -1.0 } },
+  { bone = "tail_c", r = ["tail_r*0.9", "tail_r*0.3"], colour = "tail", material = "figure_fur", paint = { band = "band", bands = "tail_bands*0.333", tip = "tip", tip_len = "tail_tip" }, tuft = { len = "tail_fur", width = 0.5, lean = 1.2, cut = -1.0 } },
+  { bone = "fore_upper_l", r = ["leg_r*1.6", "leg_r"], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.6 } },
+  { bone = "fore_lower_l", r = ["leg_r", "leg_r*0.75"], colour = "dark", material = "figure_fur" },
+  { bone = "fore_paw_l", r = ["leg_r*0.8", "leg_r*0.7"], aspect = 1.2, colour = "dark", material = "figure_fur" },
+  { bone = "hind_thigh_l", r = ["leg_r*2.3", "leg_r*1.2"], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.6 } },
+  { bone = "hind_shin_l", r = ["leg_r*1.2", "leg_r*0.75"], colour = "coat", material = "figure_fur" },
+  { bone = "hind_foot_l", r = ["leg_r*0.75", "leg_r*0.7"], aspect = 1.2, colour = "dark", material = "figure_fur" },
+]
+
+# ---------------------------------------------------------------------------------------------
+# Birds. Shares of total length (bill tip to tail tip); the kind gives leg height, body half
+# length and radius, neck, head, bill, folded wing and tail. Feathers lie flat, so the folded
+# wing is a flat blade along the body's side and the tail a flat fan.
+[template.bird]
+gaits = ["walk", "run"]
+defaults = { crest = 0.0 }
+derive = [["half_wing", "wing*0.5"]]
+bones = [
+  { name = "root", at = [0, 0, "legs"] },
+  { name = "neck", parent = "root", at = ["body_l*0.6", 0, "body_r*0.7"], tail = ["neck_x", 0, "neck_z"] },
+  { name = "head", parent = "neck", at = ["neck_x", 0, "neck_z"], tail = ["head_r + beak", 0, 0] },
+  { name = "wing_l", parent = "root", at = ["body_l*0.35", "body_r*0.8", "body_r*0.85"], tail = ["-half_wing", 0, "-body_r*0.1"] },
+  { name = "wingtip_l", parent = "wing_l", at = ["-half_wing", 0, "-body_r*0.1"], tail = ["-half_wing", 0, "-body_r*0.05"] },
+  { name = "tail_a", parent = "root", at = ["-body_l*0.75", 0, "body_r*0.45"], tail = ["-tail", 0, "-tail*0.1"] },
+  { name = "thigh_l", parent = "root", at = [0, "leg_w", 0] },
+  { name = "shank_l", parent = "thigh_l", at = ["legs*0.12", 0, "-legs*0.45"] },
+  { name = "foot_l", parent = "shank_l", at = ["-legs*0.12", 0, "-legs*0.55"], tail = ["toe", 0, 0] },
+]
+legs = [
+  { upper = "thigh_l", lower = "shank_l", foot = "foot_l", key = "l", bend = 1.0 },
+  { upper = "thigh_r", lower = "shank_r", foot = "foot_r", key = "r", bend = 1.0 },
+]
+# a standing bird bobs its head and flicks its tail now and then (rates chosen to read as idle)
+idle = [
+  { bone = "head", axis = 2, amp = 15.0, rate = 0.4 },
+  { bone = "tail_a", axis = 1, amp = -6.0, rate = 0.27 },
+]
+breathe = [{ bone = "neck", share = 0.5 }]
+look = [{ bone = "head", share = 1.0 }]
+parts = [
+  { bone = "root", shape = "ellipsoid", at = [0, 0, "body_r*0.6"], radii = ["body_l", "body_r", "body_r"], colour = "coat", material = "figure_feather", paint = { under = "under", under_cut = -0.3, over = "back", over_cut = 0.6 } },
+  { bone = "neck", r = ["body_r*0.55", "head_r*0.8"], colour = "coat", material = "figure_feather", paint = { under = "under", under_cut = -0.2 } },
+  { bone = "head", shape = "ellipsoid", at = ["head_r*0.25", 0, 0], radii = ["head_r*1.1", "head_r", "head_r"], colour = "muzzle", material = "figure_feather", tuft = { len = "crest", width = 0.6, lean = 1.0, cut = 0.7 } },
+  { bone = "head", from = ["head_r*0.9", 0, "-head_r*0.1"], to = ["head_r + beak", 0, "-head_r*0.25"], r = ["beak_r", "beak_r*0.1"], colour = "nose", material = "figure_skin" },
+  { bone = "head", shape = "ellipsoid", at = ["head_r*0.6", "head_r*0.75", "head_r*0.2"], radii = ["eye_r", "eye_r", "eye_r"], colour = "eye", material = "figure_eye", mirror = true },
+  { bone = "wing_l", r = ["body_r*0.5", "body_r*0.45"], aspect = 0.22, colour = "back", material = "figure_feather" },
+  { bone = "wingtip_l", r = ["body_r*0.45", "body_r*0.12"], aspect = 0.2, colour = "tip", material = "figure_feather" },
+  { bone = "tail_a", r = ["tail_w*0.12", "tail_w*0.14"], aspect = 3.5, colour = "back", material = "figure_feather", paint = { tip = "tip", tip_len = 0.25 } },
+  { bone = "shank_l", r = ["leg_r", "leg_r"], colour = "legs", material = "figure_skin" },
+  { bone = "foot_l", r = ["leg_r*0.9", "leg_r*0.5"], aspect = 1.5, colour = "legs", material = "figure_skin" },
+]

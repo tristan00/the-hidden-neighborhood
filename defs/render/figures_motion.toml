@@ -1,0 +1,177 @@
+# How figures move (crates/render_figures: gait, pose, track, lod, splash).
+
+# standard acceleration of gravity (m/s2), CGPM 1901 (3rd General Conference on Weights and Measures)
+gravity = 9.80665
+
+# stride length over leg height = 2.3 * Froude^0.3: Alexander, R. McN. (1976) "Estimates of speeds
+# of dinosaurs", Nature 261: 129-130, fitted to walking and running mammals and people
+stride = [2.3, 0.3]
+
+# a swinging foot is lifted about a tenth of leg height at mid-swing (Winter, D. A. (2009)
+# "Biomechanics and motor control of human movement", 4th ed., toe clearance and heel rise curves;
+# quadruped paw clearance in the same proportion, Hildebrand 1985 film tracings)
+lift = 0.1
+
+# the trunk's vertical travel over a step, as a share of leg height: about 4-5 cm for an adult
+# walker with a 0.9 m leg (Gard, S. A., Miff, S. C., Kuo, A. D. (2004) "Comparison of kinematic and
+# kinetic methods for computing the vertical motion of the body center of mass during walking",
+# Human Movement Science 22: 597-610)
+bob = 0.05
+# a moving body's hip rides lower than a standing one's: the stance knee is flexed 15-20 degrees
+# in loading and mid-stance (Perry, J. (1992) "Gait analysis: normal and pathological function"),
+# lowering the hip by about 3.5% of leg height
+stride_drop = 0.035
+
+# share of each tube's length at each end that bends with the joint it meets (linear blend skinning
+# needs a band either side of a joint so the skin does not crease; a fifth is the band width used
+# by automatic rigging, Baran & Popovic (2007) "Automatic rigging and animation of 3D characters",
+# SIGGRAPH, heat-diffusion weights falling off over about that share)
+skin_blend = 0.2
+
+# a knee or elbow is never shown locked straight: 5 degrees short of straight, about the knee
+# flexion at heel strike in walking (Perry, J. (1992) "Gait analysis: normal and pathological
+# function", knee 5 degrees at initial contact)
+straight = 5.0
+
+# seconds to blend one pose into the next: about the duration of a human postural transition
+# component (sit-to-stand phases 0.2-0.4 s; Schenkman et al. (1990) Physical Therapy 70: 638-648)
+blend = 0.3
+# seconds for the shown speed to close half the gap to the game's: a quarter of a typical step
+# (0.5 s) so a stop or a start reads within one step
+ease = 0.12
+
+# Froude bands and duty factors: Alexander, R. McN. & Jayes, A. S. (1983) "A dynamic similarity
+# hypothesis for the gaits of quadrupedal mammals", J. Zool. 201: 135-152 (walk to trot near
+# Froude 0.5, trot to gallop near 2.5, duty factors ~0.6, ~0.4, ~0.3); bipedal walk-run at Froude
+# 0.5 (Alexander 1984, "The gaits of bipedal and quadrupedal animals", Int. J. Robotics Research
+# 3(2): 49-59; Kram, Domingo & Ferris (1997) measured 0.5). Phase keys: l, r (two legs); lf, rf,
+# lh, rh (front and hind, left and right); a gait not naming a key leaves it at 0.
+# A walking quadruped puts its feet down in lateral sequence (lh, lf, rh, rf a quarter apart);
+# a trot moves diagonal pairs together; a transverse gallop leads with one hind then front
+# (Hildebrand, M. (1965) "Symmetrical gaits of horses", Science 150: 701-708; (1977) "Analysis of
+# asymmetrical gaits", J. Mammalogy 58: 131-156). Birds that hop move both feet together
+# (Hayes & Alexander (1983) J. Exp. Biol. 104: 161-173 for small passerines).
+[gait.walk]
+froude = 0.5
+duty = 0.62
+phases = { l = 0.0, r = 0.5, lh = 0.0, lf = 0.25, rh = 0.5, rf = 0.75 }
+# running: the swinging foot rises to about a third of leg height (knee flexed past 90 degrees in
+# swing) and the elbows are held bent near 90 degrees (Novacheck, T. F. (1998) "The biomechanics
+# of running", Gait & Posture 7: 77-95)
+[gait.run]
+froude = 1.0e9
+duty = 0.35
+phases = { l = 0.0, r = 0.5 }
+lift = 0.3
+pose = "run"
+[gait.trot]
+froude = 2.5
+duty = 0.42
+phases = { lh = 0.0, rf = 0.0, rh = 0.5, lf = 0.5 }
+[gait.gallop]
+froude = 1.0e9
+duty = 0.3
+phases = { lh = 0.0, rh = 0.1, lf = 0.5, rf = 0.6 }
+[gait.hop]
+froude = 1.0e9
+duty = 0.4
+phases = { l = 0.0, r = 0.0 }
+
+# modes with their own pose, and the distance one cycle of their motion covers as a share of leg
+# height (a climbing or swimming limb reaches about its own length a stroke: Cartmill 1985
+# "Climbing", in Functional Vertebrate Morphology; Fish 1993 "Influence of hydrodynamic design and
+# propulsive mode on mammalian swimming energetics", Aust. J. Zool. 42)
+[mode.climb]
+pose = "climb"
+stride = 0.8
+[mode.air]
+pose = "air"
+stride = 1.0
+[mode.swim]
+pose = "swim"
+stride = 0.8
+[mode.squeeze]
+pose = "squeeze"
+stride = 0.5
+[mode.ground]
+pose = ""
+stride = 1.0
+
+# sneaking: the body lowered by a sixth of leg height and strides shortened by a third (no measured
+# source; chosen so a sneak reads as lower and shorter-stepped than a walk at the same speed)
+[sneak]
+drop = 0.16
+stride = 0.67
+
+# breathing: breaths a minute = 53.5 * mass^-0.26 (mass kg), Stahl, W. R. (1967) "Scaling of
+# respiratory variables in mammals", J. Appl. Physiol. 22: 453-460; the chest rocks 2 degrees
+[breath]
+k = 53.5
+e = -0.26
+amp = 2.0
+
+# an idle look around: up to 30 degrees each way over 7 seconds (head yaw while standing at ease,
+# Grasso et al. (1998) gaze-head coordination ranges; the period is chosen, no measured source)
+[look]
+amp = 30.0
+period = 7.0
+
+# display smoothing: half the gap closed every 60 ms (three game ticks at 50 Hz); heading every
+# 80 ms; a jump of more than 3 m is a cut, not a slide (farther than any body moves in one tick)
+[track]
+half_life = 0.06
+yaw_half_life = 0.08
+teleport = 3.0
+
+# detail by distance from the eye: a figure of 1.7 m fills about 300 px at 5 m on a 1080 px
+# screen with a 60 degree field of view, 60 px at 25 m, 12 px at 120 m; sections are fine enough
+# that no facet is wider than a few pixels at each reach. Gait: full within 30 m (each foot on
+# the ground under it), planar to 120 m, frozen beyond (the old client's choice: 8 animals within
+# 30 m, frozen past 120 m, crates/client/src/engine/gait.rs:1231-1285).
+[[lod]]
+distance = 8.0
+ring = 14
+rings = 6
+sphere = 14
+tufts = true
+gait = "full"
+rate = 60.0
+[[lod]]
+distance = 30.0
+ring = 10
+rings = 4
+sphere = 10
+tufts = true
+gait = "full"
+rate = 30.0
+[[lod]]
+distance = 120.0
+ring = 6
+rings = 2
+sphere = 6
+tufts = false
+gait = "planar"
+rate = 10.0
+[[lod]]
+distance = 1.0e9
+ring = 4
+rings = 1
+sphere = 4
+tufts = false
+gait = "frozen"
+rate = 2.0
+
+# water rings: spread at the minimum phase speed of surface waves on water, 0.23 m/s (gravity-
+# capillary minimum; Lighthill (1978) "Waves in fluids", 3.2), a new ring every 0.6 s of
+# swimming (about one paddle stroke), each lasting 2 s, starting 0.1 m out
+[splash]
+speed = 0.23
+life = 2.0
+every = 0.6
+start = 0.1
+
+# SplitMix64 (Steele, Lea & Flood (2014) "Fast splittable pseudorandom number generators", OOPSLA):
+# the increment (golden-ratio constant) and the two multipliers of its finaliser, and its shifts
+[random]
+mix = ["9e3779b97f4a7c15", "bf58476d1ce4e5b9", "94d049bb133111eb"]
+shifts = [30, 27, 31]
