@@ -49,7 +49,8 @@ def main():
         found = next((p for p in candidates(target) if p.exists()), None)
         if found is None:
             bad.append(f"{r['id']}: here {target}: no such module")
-        elif found.parent.name == 'concepts' and found.stem not in staged:
+        elif (found.parent.name == 'concepts' or (found.parent.name == 'src' and found.parent.parent.name.startswith('observe_'))) \
+                and found.suffix == '.rs' and found.stem not in staged:
             bad.append(f"{r['id']}: here {target}: concept not in defs/pipeline.toml")
         else:
             here += 1

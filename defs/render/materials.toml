@@ -34,6 +34,12 @@ barrier = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "grai
 gate = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
 prop = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
 wire = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = false }
+# parts of the map's openings and facades (render_buildings): the plinth under the floor like a
+# wall, frames and trim painted (gloss paint 0.3-0.6, Physically Based database), glass smooth
+plinth = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = false, solid = true }
+frame = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
+trim = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
+glass = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
 # walls by the map's wall_material
 "wall/brick" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "brick", wet = true, snow = false, solid = true }
 "wall/stone" = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "ashlar", wet = true, snow = false, solid = true }
