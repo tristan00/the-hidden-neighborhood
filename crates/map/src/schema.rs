@@ -1,4 +1,4 @@
-//! The map file: everything the viewer and the game read. Coordinates are metres, x east, y north,
+//! The map file: everything the renderer and the game read; more object kinds in `layers`. Coordinates are metres, x east, y north,
 //! around the place's centre.
 
 use crate::gx::Rings;
@@ -43,6 +43,9 @@ pub struct Street {
     pub parking: [SideParking; 2],
     /// attributes that no source stated
     pub inferred: Vec<String>,
+    /// attributes the fill stage set (nothing observed them)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filled: Vec<String>,
 }
 
 /// kerbside parking a source states on one side of a street: where (OSM `parking:<side>`: lane,
@@ -66,6 +69,9 @@ pub struct Surface {
     /// height (m) the surface stands above the ground: a sidewalk behind a raised curb
     #[serde(default)]
     pub lift: f64,
+    /// the fill module that made it; empty when observed or inferred from observation
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filled_by: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -77,6 +83,9 @@ pub struct Curb {
     /// the height or the lowering is inferred (no source states it here)
     #[serde(default)]
     pub inferred: bool,
+    /// the fill module that made it; empty when observed or inferred from observation
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filled_by: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -93,6 +102,9 @@ pub struct Lot {
     pub source: String,
     pub flags: Vec<String>,
     pub barriers: Vec<usize>,
+    /// attributes the fill stage set (nothing observed them)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filled: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -104,6 +116,9 @@ pub struct Door {
     pub height: f64,
     pub kind: String,
     pub inferred: bool,
+    /// the fill module that made it; empty when observed or inferred from observation
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filled_by: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -160,6 +175,18 @@ pub struct Building {
     /// Buildings)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Part>,
+    /// attributes the fill stage set (nothing observed them)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filled: Vec<String>,
+    /// height (m) of the ground floor over the ground at the door (steps lead up to it)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor: Option<f64>,
+    /// windows, doors, shopfronts and other openings in the walls (observed `doors` stay there)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub openings: Vec<crate::layers::Opening>,
+    /// what is built onto the walls and roof: balconies, canopies, dormers, porches, steps, signs
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elements: Vec<crate::layers::Element>,
 }
 
 /// a part of a building: heights over the ground like the building's
@@ -188,6 +215,9 @@ pub struct Gate {
     pub to: f64,
     pub vehicle: bool,
     pub inferred: bool,
+    /// the fill module that made it; empty when observed or inferred from observation
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filled_by: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -218,6 +248,9 @@ pub struct Barrier {
     /// attribute -> the source that gave it (a fact source, a raster, "place_median", "default")
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub attr_src: std::collections::BTreeMap<String, String>,
+    /// the fill module that made it; empty when observed or inferred from observation
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filled_by: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -253,6 +286,9 @@ pub struct Tree {
     pub form_from: String,
     pub source: String,
     pub inferred: bool,
+    /// the fill module that made it; empty when observed or inferred from observation
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filled_by: String,
 }
 
 /// a body of low woody vegetation (bushes, shrub beds), its median height over the ground
@@ -261,6 +297,9 @@ pub struct Shrub {
     pub rings: Rings,
     pub height: f64,
     pub source: String,
+    /// the fill module that made it; empty when observed or inferred from observation
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filled_by: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -272,6 +311,12 @@ pub struct Prop {
     pub text: String,
     pub source: String,
     pub inferred: bool,
+    /// form keys the renderer draws by (colour, material, model, ...), as sources state them
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub attrs: std::collections::BTreeMap<String, String>,
+    /// the fill module that made it; empty when observed or inferred from observation
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filled_by: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -282,6 +327,9 @@ pub struct Marking {
     pub dash: [f64; 2],
     pub color: String,
     pub inferred: bool,
+    /// the fill module that made it; empty when observed or inferred from observation
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filled_by: String,
 }
 
 /// a track: its centreline and the distance between the rails' inner faces (gauge, m)
@@ -308,6 +356,9 @@ pub struct Wire {
     pub line: Vec<Pt>,
     pub height: f64,
     pub source: String,
+    /// the fill module that made it; empty when observed or inferred from observation
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filled_by: String,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
@@ -332,6 +383,12 @@ pub struct Map {
     /// the ground's elevation; absent where no source measures it (the map is then flat)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terrain: Option<Terrain>,
+    /// building insides (fill)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interiors: Vec<crate::layers::Interior>,
+    /// drains, sewers, power and telecom lines
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub networks: Vec<crate::layers::Network>,
 }
 
 /// ground elevation (m) at the nodes of a square grid, relative to `datum` (m above the source's
