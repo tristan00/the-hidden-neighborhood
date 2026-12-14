@@ -29,6 +29,10 @@ pub enum Owner {
     Element(usize),
     Thing(usize),
     Vehicle(usize),
+    /// furniture on a building's ground storey: (interior, piece)
+    Furniture(usize, usize),
+    /// an overhead wire's span (STR198: a climber on a pole top reaches it where the span starts)
+    Wire(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -216,6 +220,30 @@ impl Solids {
             s.width = r * 2.0;
             s.see_through = 1.0;
             list.push(s);
+        }
+        // overhead wires, each span a thin line at its height a climber can run along
+        for (i, wr) in map.wires.iter().enumerate() {
+            for seg in wr.line.windows(2) {
+                let mid = [(seg[0][0] + seg[1][0]) * 0.5, (seg[0][1] + seg[1][1]) * 0.5];
+                let z = g(mid) + wr.height;
+                let mut s = solid(Form::Line { a: seg[0], b: seg[1], half: d.wire_half }, z - d.wire_half, z + d.wire_half, &d.wire_grip, Owner::Wire(i));
+                s.width = d.wire_half * 2.0;
+                s.see_through = 1.0;
+                list.push(s);
+            }
+        }
+        // furniture on each building's lowest storey at or over the ground, its top a surface to stand
+        // on (GAM62: the furnishing tables' heights, defs/fill/furnish.toml); its plan size the
+        // furniture default radius
+        for (ii, it) in map.interiors.iter().enumerate() {
+            let Some(lv) = it.levels.iter().filter(|l| l.z >= 0.0).min_by(|a, b| a.z.total_cmp(&b.z)) else { continue };
+            for (k, p) in lv.furniture.iter().enumerate().filter(|(_, p)| p.height > 0.0) {
+                let r = *d.prop_radius.get(&p.kind).unwrap_or(&d.prop_radius["furniture"]);
+                let z = g(p.p) + lv.z;
+                let mut s = solid(Form::Disc { c: p.p, r }, z, z + p.height, "none", Owner::Furniture(ii, k));
+                s.width = r * 2.0;
+                list.push(s);
+            }
         }
         for (i, &(p, r, h)) in things.iter().enumerate() {
             let z = g(p) + layer.things.get(i).map_or(0.0, |t| t.z);

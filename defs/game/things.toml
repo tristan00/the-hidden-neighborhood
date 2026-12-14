@@ -134,9 +134,16 @@ props = ["bench", "picnic_table"]
 flags = ["climb"]
 radius = 0.6
 height = 0.8
+# security cameras (STR196): an 18 m reach (the remote's value; common bullet cameras' infrared
+# reach is 20-30 m), a 42 deg half field (a 3.6 mm lens' 84 deg horizontal view, cos 0.74), facing
+# away from a wall within 4 m (a wall bracket's camera stands off it by its arm) when OSM
+# camera:direction is not stated
 [kind.camera]
 props = ["surveillance", "camera", "cctv"]
 flags = ["camera"]
+range = 18.0
+cone = 42.0
+wall_reach = 4.0
 radius = 0.1
 height = 3.0
 # doors: front doors start shut; shop doors open with the store's hours (things.rs)

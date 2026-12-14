@@ -579,7 +579,8 @@
    "attrs": {
     "type": "man_made",
     "utility": "utility",
-    "height": "height"
+    "height": "height",
+    "direction": "camera:direction|direction"
    },
    "group": "mm"
   },

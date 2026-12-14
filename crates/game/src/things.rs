@@ -44,6 +44,44 @@ pub struct KindDef {
     pub open_s: f64,
     pub radius: f64,
     pub height: f64,
+    /// a camera's reach (m) and half field of view (deg); a camera with no stated direction faces
+    /// away from a wall within `wall_reach` m, else toward the nearest street (STR196)
+    pub range: f64,
+    pub cone: f64,
+    pub wall_reach: f64,
+}
+
+/// a camera's facing: its stated compass direction (deg clockwise from north), else away from the
+/// nearest wall within reach, else toward the nearest street; None with nothing to face
+fn camera_facing(map: &map::schema::Map, o: &map::schema::Prop, wall_reach: f64) -> Option<Pt> {
+    if let Some(deg) = o.attrs.get("direction").and_then(|v| v.parse::<f64>().ok()) {
+        let r = deg.to_radians();
+        return Some([r.sin(), r.cos()]);
+    }
+    let q = P { x: o.p[0], y: o.p[1] };
+    let mut wall: Option<(f64, P)> = None;
+    for b in &map.buildings {
+        for ring in &b.rings {
+            let l: Vec<P> = ring.iter().map(|c| P { x: c[0], y: c[1] }).collect();
+            if l.len() < 2 {
+                continue;
+            }
+            let (c, _, _) = gx::line_closest(q, &l);
+            let d = gx::dist(q, c);
+            if d <= wall_reach && wall.is_none_or(|(e, _)| d < e) {
+                wall = Some((d, c));
+            }
+        }
+    }
+    let toward = match wall {
+        Some((d, c)) if d > 0.0 => gx::sub(q, c),
+        _ => {
+            let s = map.streets.iter().filter(|s| s.line.len() >= 2).map(|s| gx::line_closest(q, &s.line.iter().map(|c| P { x: c[0], y: c[1] }).collect::<Vec<_>>()).0).min_by(|a, b| gx::dist(q, *a).total_cmp(&gx::dist(q, *b)))?;
+            gx::sub(s, q)
+        }
+    };
+    let n = gx::norm(toward);
+    Some([n.x, n.y])
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -115,14 +153,14 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         c.note("things", "opening hours", format!("the map carries no opening hours: {filled_hours} stores take their category's default (defs/game/things.toml), marked filled"));
     }
     let mut out: Vec<Thing> = vec![];
-    let mk = |kind: &str, k: &KindDef, p: Pt, z: f64, from: String, home: Option<usize>, facing: Option<Pt>, st: String| Thing { kind: kind.into(), p, z, facing, home, from, state: st, stock: k.food.max(k.water) };
+    let mk = |kind: &str, k: &KindDef, p: Pt, z: f64, from: String, home: Option<usize>, facing: Option<Pt>, st: String| Thing { kind: kind.into(), p, z, facing, home, from, state: st, stock: k.food.max(k.water), range: k.range, cone: k.cone };
     let mut unknown_genus = 0;
     c.grid()?;
     let g = c.grid.as_ref().expect("checked above");
     let cal = crate::plan::calendar(map, c.layer.seed)?;
     for (name, k) in &d.kind {
         for (i, p) in map.props.iter().enumerate().filter(|(_, p)| k.props.contains(&p.kind)) {
-            let facing = k.flags.iter().any(|f| f == "camera").then(|| [p.yaw.cos(), p.yaw.sin()]);
+            let facing = if k.flags.iter().any(|f| f == "camera") { camera_facing(map, p, k.wall_reach).or(Some([p.yaw.cos(), p.yaw.sin()])) } else { None };
             out.push(mk(name, k, p.p, ground(p.p), format!("prop:{i}"), None, facing, String::new()));
         }
         for (i, s) in map.surfaces.iter().enumerate().filter(|(_, s)| k.surfaces.contains(&s.kind)) {

@@ -40,6 +40,9 @@ pub struct Def {
     pub tree: TreeDef,
     pub prop_radius: BTreeMap<String, f64>,
     pub prop_grip: BTreeMap<String, String>,
+    /// an overhead wire as a solid: half its thickness (m) and its grip
+    pub wire_half: f64,
+    pub wire_grip: String,
     pub thickness: BTreeMap<String, f64>,
     pub cell_m: f64,
     pub roof_step_m: f64,

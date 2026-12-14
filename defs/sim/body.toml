@@ -79,6 +79,12 @@ water_kinds = ["water"]
 # boards: nothing to grip; a top edge can still be reached by jumping). Which kinds can climb
 # which grips is in defs/sim/species.toml. Natural history: raccoons climb brick and downpipes,
 # squirrels and martens bark, brick and pipes (species accounts as in species.toml).
+# overhead wires (STR198): a distribution conductor or service drop is 10-25 mm across (ACSR "Sparrow"
+# 8.4 mm to "Linnet" 18.3 mm, aerial bundled cables ~25 mm): 0.01 m half; squirrels run along them,
+# gripping like a pipe
+wire_half = 0.01
+wire_grip = "pipe"
+
 [grip]
 wall_material = { brick = "rough", stone = "rough", masonry = "rough", wood = "rough", timber = "rough", render = "none", plaster = "none", concrete = "none", glass = "none", metal = "none", unknown = "none" }
 barrier_form = { chain_link = "mesh", mesh = "mesh", wire = "mesh", railing = "rails", picket = "rails", rail = "rails", wall = "rough", panel = "none", solid = "none", open = "rails", hedge = "none", unknown = "none" }
@@ -130,8 +136,16 @@ bollard = 0.1
 
 # what props a climber can hug: wooden utility poles (raccoons and squirrels climb them: the
 # species accounts in species.toml); other props have nothing to grip
+# poles, masts and flagpoles are hugged like a utility pole (STR198); a pad-mounted transformer box
+# is climbed like a rough wall
 [prop_grip]
 pole = "pipe"
+utility_pole = "pipe"
+power_pole = "pipe"
+flagpole = "pipe"
+mast = "pipe"
+street_lamp = "pipe"
+transformer = "rough"
 
 # a barrier's thickness (m) where the lidar did not measure it, by form: a one-brick garden wall is
 # 215 mm (a brick's length, BS EN 771-1 work size 215 x 102.5 x 65); fences of boards or wire

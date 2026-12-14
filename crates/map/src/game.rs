@@ -259,6 +259,15 @@ pub struct Thing {
     /// meals (or litres of water) it holds now
     #[serde(default)]
     pub stock: f64,
+    /// what it sees: reach (m) and half field of view (deg), for a camera
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub range: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cone: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
