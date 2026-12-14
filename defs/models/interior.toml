@@ -1,0 +1,57 @@
+# Floor plans and interior priors (GAM10, SRC173, SRC174, SRC176, GAM20): the plan corpus, the
+# template library fill/interior/rooms lays rooms out from, the corpus's measured rates (back door,
+# open plan, garage) replacing invented odds, and priors for bedrooms and bathrooms from floor area
+# and shape, scored on held-out plans. Consumer: fill/interior/{levels,rooms,connect} (JSON).
+kind = "plans"
+# corpus room types that say the kitchen and living area are one room
+open_plan_kinds = ["LIVING_DINING", "KITCHEN_DINING"]
+
+[[corpus]]
+# Neufert 4.0 (Zenodo 14223942, CC BY 4.0): the Swiss Dwellings dataset (Archilyse, Zenodo 7788422)
+# geometries of 20,419 apartments with outlines, cleaned; 433 MB. Flats only: houses with garages
+# (CubiCasa5k, Zenodo 2613548, 5.4 GB of SVG) and ResPlan are rows to add with their readers.
+name = "msd"
+url = "https://zenodo.org/api/records/14223942/files/geometries_w_outlines.csv/content"
+format = "msd_csv"
+licence = "CC-BY-4.0"
+# --tiny reads the first 6 MB (about a hundred plans) by an HTTP range request
+tiny_bytes = 6000000
+timeout_s = 150
+
+# corpus room types -> map room kinds (crates/map/src/layers.rs Room.kind)
+[room_kinds]
+BEDROOM = "bedroom"
+LIVING_ROOM = "living"
+LIVING_DINING = "living"
+KITCHEN = "kitchen"
+KITCHEN_DINING = "kitchen"
+DINING = "dining"
+BATHROOM = "bathroom"
+CORRIDOR = "hall"
+# MSD names bedrooms and other habitable rooms ROOM (Swiss "Zimmer"): counted as bedrooms, as
+# Swiss listings count rooms; living rooms are named apart (LIVING_ROOM, LIVING_DINING)
+ROOM = "bedroom"
+STOREROOM = "store"
+BALCONY = "balcony"
+LOGGIA = "balcony"
+TERRACE = "balcony"
+GARAGE = "garage"
+OFFICE = "office"
+STUDIO = "living"
+
+[split]
+# 1 plan in 5 held out (remote train_interior.py)
+test_share = 0.2
+
+[buckets]
+# templates kept per bucket of source, garage, bedrooms and aspect (remote: 4 per bucket, coverage
+# of the outline by rooms 0.55-1.25, 128 templates in all)
+per_bucket = 4
+coverage = [0.55, 1.25]
+bedrooms_max = 5
+aspect_edges = [1.3, 1.8, 2.5]
+
+[gbdt]
+iterations = 200
+learning_rate = 0.05
+leaves = 15
