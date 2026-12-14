@@ -261,6 +261,39 @@ mod tests {
     }
 
     #[test]
+    fn bends_round_within_offset() {
+        map::defs::init(&map::defs::test_root());
+        let b = Bends { max_offset: 0.5, step_deg: 10.0, min_turn: 5.0 };
+        let l = [P { x: 0.0, y: 0.0 }, P { x: 20.0, y: 0.0 }, P { x: 20.0, y: 20.0 }];
+        let r = round_bends(&l, &b);
+        assert!(r.len() > l.len());
+        // the curve passes max_offset from the corner (its chords a little farther), and keeps the ends
+        let corner = gx::line_dist(l[1], &r);
+        assert!(corner >= b.max_offset - 1e-9 && corner < b.max_offset * 1.05, "{corner}");
+        assert_eq!((r[0], r[r.len() - 1]), (l[0], l[2]));
+        // a straight line is left alone
+        let s = [P { x: 0.0, y: 0.0 }, P { x: 10.0, y: 0.1 }, P { x: 20.0, y: 0.0 }];
+        assert_eq!(round_bends(&s, &b).len(), 3);
+    }
+
+    #[test]
+    fn side_needs_agreement() {
+        let s = Side { roundabout: String::new(), min_votes: 3, share: 0.8 };
+        assert_eq!(side_of(9, 1, &s), Some("right"));
+        assert_eq!(side_of(1, 9, &s), Some("left"));
+        assert_eq!(side_of(5, 5, &s), None);
+        assert_eq!(side_of(2, 0, &s), None);
+    }
+
+    #[test]
+    fn sidewalks_carried_only_when_all_agree() {
+        let n = |a: &str| (a.to_string(), "residential".to_string());
+        let names = [n("A"), n("A"), n("B"), n("B"), n("B")];
+        let tags = [[Some(true), Some(true)], [None, None], [Some(true), Some(true)], [Some(false), Some(false)], [None, None]];
+        assert_eq!(carried_sidewalks(&names, &tags), vec![None, Some(true), None, None, None]);
+    }
+
+    #[test]
     fn fronting_sides() {
         let l = [P { x: 0.0, y: 0.0 }, P { x: 10.0, y: 0.0 }];
         let f = fronting(&[&l], &[(P { x: 5.0, y: 3.0 }, 50.0), (P { x: 5.0, y: -30.0 }, 50.0)], 10.0);
