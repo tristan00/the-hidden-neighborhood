@@ -1,7 +1,8 @@
 //! Attached buildings (after heights are measured): which buildings share walls, and what that says.
 //!
 //! - An extension: a building sharing a wall with a main building much larger than itself (a lean-to,
-//!   an attached garage, a rear wing mapped apart) is attached to it (`attached_to`), and takes its
+//!   an attached garage, a rear wing mapped apart), and not itself of a main class by a stated type,
+//!   is attached to it (`attached_to`), and takes its
 //!   wall material where its own is only guessed and the main building's is stated.
 //! - A terrace: houses in a row of at least `min_row` touching houses are terraced (their record's
 //!   `form`, marked inferred).
@@ -48,6 +49,11 @@ pub fn run(w: &mut World) -> Result<()> {
     // extensions
     let (mut ext, mut walls) = (0, 0);
     for i in 0..w.bld.len() {
+        // a building of a main class with a stated type is a building of its own (two blocks of
+        // flats touching in a street are not one's extension)
+        if main(i, w) && !crate::building::untyped(&w.bld[i].claim) {
+            continue;
+        }
         let host = t[i].keys().copied().filter(|&o| main(o, w) && area[i] <= d.extension_ratio * area[o]).max_by(|a, b| area[*a].total_cmp(&area[*b]));
         let Some(h) = host else { continue };
         w.bld[i].b.attached_to = Some(h);

@@ -218,7 +218,6 @@ pub fn run(w: &mut World) -> Result<()> {
         (None, Some(g)) => Mask::empty(g.nx, g.ny, g.x0, g.y0, g.cell),
         (None, None) => unreachable!(),
     };
-    let imagery_cells = roof.count();
     let mut lidar_cells = 0;
     if let Some(g) = &lg {
         let veto_seg = map::defs::raw("concepts/aerial_cover")
@@ -258,7 +257,8 @@ pub fn run(w: &mut World) -> Result<()> {
         }
     }
     for b in &w.bld {
-        roof.fill(&geo::Buffer::buffer(&b.poly, d.footprint_gap), false);
+        let near = geo::Buffer::buffer(&b.poly, d.footprint_gap);
+        roof.fill(&near, false);
     }
     // rolling stock reads as roofs
     for c in w.facts.get(&d.rail.kind) {
@@ -338,8 +338,7 @@ pub fn run(w: &mut World) -> Result<()> {
             n += 1;
         }
     }
-    w.ledger.observe("roof cells seen in the imagery outside mapped footprints", imagery_cells);
-    w.ledger.observe("roof cells seen only in the lidar (standing, planar, few multi-returns)", lidar_cells);
+    w.ledger.observe("roof cells seen only in the lidar (standing, planar, few multi-returns; mapped footprints included)", lidar_cells);
     w.ledger.observe("seen roofs split where they narrow between two cores", splits);
     w.ledger.observe("seen roofs left out: planes fitted to the lidar explain too little of them", not_planar);
     w.ledger.observe("seen small roofs left out: not boxy (a car, clutter)", not_boxy);

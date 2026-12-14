@@ -1,6 +1,7 @@
-//! Rows split into their units. A house footprint that several parcels share is one building per
-//! parcel (a row mapped as one outline over its plots): cut at the parcel lines, slivers going to the
-//! unit they touch. A footprint stated to be a whole terrace (OSM building=terrace) that no parcel
+//! Rows split into their units. A house footprint that at least a row's number of parcels share (or
+//! two, for a footprint stated to be a row) is one building per parcel (a row mapped as one outline
+//! over its plots): cut at the parcel lines, slivers going to the unit they touch; a detached house
+//! over two plots stays whole. A footprint stated to be a whole terrace (OSM building=terrace) that no parcel
 //! splits is cut along its length into units as wide as the place's own terraced houses (measured from
 //! the rows mapped house by house, at least `min_samples` of them; no width is assumed where too few
 //! are mapped). Each unit is a building of its own, classed like a mapped one (its businesses with
@@ -95,8 +96,11 @@ pub fn run(w: &mut World) -> Result<()> {
         let mut split: Option<(Vec<geo::MultiPolygon>, &str)> = None;
         if matches(Some(&b.b.class), &d.classes) || row {
             let near: Vec<geo::MultiPolygon> = parcels.iter().filter(|p| p.intersects(&b.poly)).cloned().collect();
-            if near.len() >= 2 {
-                split = units(&b.poly, &near, &d).map(|u| (u, "split at the parcel lines"));
+            // a detached house built over two plots is one house: a row has at least min_row units,
+            // unless its type says it is a row
+            let fewest = if row { 2 } else { ad.min_row };
+            if near.len() >= fewest {
+                split = units(&b.poly, &near, &d).filter(|u| u.len() >= fewest).map(|u| (u, "split at the parcel lines"));
             }
         }
         if split.is_none() && row {
