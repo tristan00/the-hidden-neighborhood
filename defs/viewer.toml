@@ -62,6 +62,9 @@ plane_tolerance = 1e-7
 courtyard_width = 4.0
 # domes and cones are drawn as pyramids of this many sides (a circle to within 2% of its radius)
 radial_sides = 16
+# a parapet's wall (the map states its height, measured in the lidar; no source states its
+# thickness): a brick and a half, or a 20 cm concrete upstand with its coping
+parapet_thickness = 0.3
 
 # Roof forms, by the name the map states (buildings[].roof; the vocabulary is defs/concepts/roof.toml's
 # `sloped` list plus "flat"). Each is drawn over the footprint's bounding rectangle along roof_dir,
@@ -100,6 +103,9 @@ skillion = { kind = "shed", profile = [[0.0, 0.0], [1.0, 1.0]], eaves = true }
 dome = { kind = "radial", curve = [2.0, 0.5], segments = 8, eaves = false }
 onion = { kind = "radial", curve = [1.0, 0.5], segments = 8, eaves = false }
 cone = { kind = "radial", profile = [[0.0, 0.0], [1.0, 1.0]], eaves = false }
+# a roof the map states as measured faces (buildings[].roof_faces): drawn face by face, each
+# with upright walls under its edges down to the eave (steps, gable ends), not through a form
+complex = { kind = "faces" }
 # a sloped form not listed here (the map states the shape; the viewer has no drawing for it)
 default = { kind = "ridge", profile = [[0.0, 0.0], [1.0, 1.0]], ridge = 0.5, hip_from = 1.0, eaves = true }
 [building.shop]

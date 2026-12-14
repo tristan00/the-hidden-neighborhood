@@ -422,12 +422,20 @@ fn building(m: &mut Mesh, b: &Building, cfg: &Cfg, foot: f64) {
     });
     let rise = b.ridge - b.eave;
     let form = pick(&cfg.building.roof_form, &b.roof);
-    for poly in polygons(&b.rings) {
-        if form.kind == "flat" || rise <= 0.0 {
+    if !b.roof_faces.is_empty() {
+        faces_roof(m, b, foot, wall, roof);
+    }
+    for poly in polygons(&b.rings).into_iter().filter(|_| b.roof_faces.is_empty()) {
+        // a form drawn from faces with none stated has nothing to draw: flat
+        if form.kind == "flat" || form.kind == "faces" || rise <= 0.0 {
+            let top = b.eave + b.parapet;
             for ring in &poly {
-                m.walls(open_ring(ring), b.base + foot, &|_| b.eave, wall);
+                m.walls(open_ring(ring), b.base + foot, &|_| top, wall);
             }
             m.cap(&poly, &|_| b.eave, roof);
+            if b.parapet > 0.0 {
+                parapet(m, &poly, b.eave, top, cfg.building.parapet_thickness, wall);
+            }
             continue;
         }
         let planes = Planes::of(b, form, &poly, cfg);
@@ -487,6 +495,41 @@ fn building(m: &mut Mesh, b: &Building, cfg: &Cfg, foot: f64) {
             let top = b.base + dr.height.max(s.head) + s.sign_gap;
             m.boxy(sc, ax, dr.width + 2.0 * s.window_width, s.sign_depth, top, top + s.sign_height, lin(s.sign));
         }
+    }
+}
+
+/// a roof the map states as measured faces: the walls up to the eave, each face on its plane (never
+/// below the eave) and, under each face's edges, upright walls down to the eave: the steps between
+/// faces and the gable ends (where a neighbouring face is as high they stay hidden under it)
+fn faces_roof(m: &mut Mesh, b: &Building, foot: f64, wall: [f32; 3], roof: [f32; 3]) {
+    for poly in polygons(&b.rings) {
+        for ring in &poly {
+            m.walls(open_ring(ring), b.base + foot, &|_| b.eave, wall);
+        }
+    }
+    for f in &b.roof_faces {
+        let z = |p: Pt| (f.plane[0] + f.plane[1] * p[0] + f.plane[2] * p[1]).max(b.eave);
+        for poly in polygons(&f.rings) {
+            m.cap(&poly, &z, roof);
+            for ring in &poly {
+                m.walls(open_ring(ring), b.eave, &z, wall);
+            }
+        }
+    }
+}
+
+/// a parapet round a flat roof: its walls' inner faces (`thick` in from the outline, out from a
+/// courtyard) and its top, from the roof at z0 to z1
+fn parapet(m: &mut Mesh, poly: &[&Vec<Pt>], z0: f64, z1: f64, thick: f64, col: [f32; 3]) {
+    for (k, ring) in poly.iter().enumerate() {
+        let r = open_ring(ring);
+        // in from the outline, out from a courtyard: into the roof either way
+        let inner = grow(r, if k == 0 { -thick } else { thick });
+        let mut back: Vec<Pt> = open_ring(&inner).to_vec();
+        back.reverse();
+        m.walls(&back, z0, &|_| z1, col);
+        let outer = r.to_vec();
+        m.cap(&[&outer, &inner], &|_| z1, col);
     }
 }
 
@@ -953,6 +996,8 @@ fn parts(m: &mut Mesh, b: &Building, cfg: &Cfg, foot: f64, other: &dyn Fn(Pt) ->
             shop: b.shop && !doors.is_empty(),
             doors,
             parts: vec![],
+            roof_faces: vec![],
+            parapet: 0.0,
         };
         building(m, &pb, cfg, if grounded(k) { foot } else { 0.0 });
         // another part against this one's wall at a window's height (its floor below the window's

@@ -84,7 +84,7 @@ pub struct ShopFront {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoofForm {
-    /// "flat", "ridge" (slopes across the ridge, and from the ends when hipped), "shed" (one slope
+    /// "flat", "faces" (the measured faces the map states), "ridge" (slopes across the ridge, and from the ends when hipped), "shed" (one slope
     /// along roof_dir) or "radial" (rising from all round to the middle)
     pub kind: String,
     /// the half profile from the eave to the top: [share of the way in, share of the rise] points
@@ -139,6 +139,8 @@ pub struct Building {
     pub courtyard_width: f64,
     /// a radial roof (dome, cone) is drawn with this many sides
     pub radial_sides: usize,
+    /// a measured parapet's walls are this thick (m)
+    pub parapet_thickness: f64,
     /// how each roof form the map states is drawn; others take "default"
     pub roof_form: BTreeMap<String, RoofForm>,
     pub shop: ShopFront,
@@ -271,9 +273,9 @@ pub fn load(defs: &Path) -> Result<(Cfg, Palette)> {
     for (name, f) in &cfg.building.roof_form {
         let bad = |why: &str| anyhow::anyhow!("defs/viewer.toml: [building.roof_form.{name}] {why}");
         match f.kind.as_str() {
-            "flat" => continue,
+            "flat" | "faces" => continue,
             "ridge" | "shed" | "radial" => {}
-            k => return Err(bad(&format!("kind {k:?} is not flat, ridge, shed or radial"))),
+            k => return Err(bad(&format!("kind {k:?} is not flat, faces, ridge, shed or radial"))),
         }
         if f.curve.is_some() && f.segments == 0 {
             return Err(bad("a curve needs segments"));

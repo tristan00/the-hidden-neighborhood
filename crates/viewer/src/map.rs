@@ -136,6 +136,18 @@ pub struct Building {
     pub shop: bool,
     /// mapped parts (towers, wings, spires): when present they are the building's volume
     pub parts: Vec<Part>,
+    /// the roof as measured faces (roof "complex"): drawn as they are, not through a form
+    pub roof_faces: Vec<RoofFace>,
+    /// a measured parapet round a flat roof, m above the eave
+    pub parapet: f64,
+}
+
+/// a measured roof face: a polygon on its plane, z = plane[0] + plane[1] x + plane[2] y
+#[derive(Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct RoofFace {
+    pub rings: Rings,
+    pub plane: [f64; 3],
 }
 
 /// a part of a building, with its own heights and roof (see the builder's map.rs)
