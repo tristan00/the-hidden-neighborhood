@@ -38,7 +38,22 @@ pub fn trunk(b: &mut Builder, p: Pt, r: f64, top: f64, d: &Def, bark: &Paint) {
     b.revolve(p, foot, 0.0, top, &[[0.0, 1.0], [d.flare[1], 1.0 / (1.0 + d.flare[0])], [1.0, d.taper / (1.0 + d.flare[0])]], d.trunk_sides, bark);
 }
 
-pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint, f: &Foliage) {
+/// the far level: the trunk and, in leaf, the crown's envelope in its mean colour, both with few
+/// sides; out of leaf the trunk alone (a line)
+pub fn far(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint, f: &Foliage) {
+    let (top, cr) = (t.height, t.crown / 2.0);
+    let base = t.crown_base.clamp(0.0, top);
+    let trunk_top = if h.leader || top - base <= 0.0 { top } else { base };
+    b.revolve(t.p, r, 0.0, trunk_top, &[[0.0, 1.0], [1.0, d.taper]], d.lod_far_sides, bark);
+    if top - base > 0.0 && cr > 0.0 && f.share > 0.0 {
+        let shell: Vec<[f64; 2]> = h.outline.iter().map(|q| [q[0], q[1] * f.share.min(1.0)]).collect();
+        b.revolve(t.p, cr, base, top, &shell, d.lod_far_sides, &Paint::new(&d.foliage(t), f.leaf));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint, f: &Foliage, detail: super::Detail) {
+    let mid = detail == super::Detail::Mid;
     let (leaves, leaf) = (f.leaf, f.share);
     let (top, cr) = (t.height, t.crown / 2.0);
     let base = t.crown_base.clamp(0.0, top);
@@ -60,7 +75,7 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
         b.tube(fork, e, stem(base) * h.limb_share, d.limb_sides, bark);
         ends.push(e);
     }
-    if h.whorl > 0.0 {
+    if h.whorl > 0.0 && !mid {
         let mut z = base;
         let mut ring = 0.0;
         while z < top {
@@ -75,12 +90,14 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
             ring += 1.0;
         }
     }
-    if leaf >= 1.0 && h.depth > 0.0 {
+    if (leaf >= 1.0 || mid && leaf > 0.0) && h.depth > 0.0 {
         // the crown's dense heart, shaded as its innermost tufts: no daylight through the middle
         let core: Vec<[f64; 2]> = h.outline.iter().map(|q| [q[0], q[1] * h.depth]).collect();
         b.revolve(t.p, cr, base, top, &core, d.crown_sides, &Paint::new("foliage", scale(leaves, h.shade)));
     }
-    let n = (area(h, cr, ch) * h.tufts).clamp(h.tufts_min, h.tufts_max) as usize;
+    let all = (area(h, cr, ch) * h.tufts).clamp(h.tufts_min, h.tufts_max);
+    // the mid level: fewer tufts of larger cards, the same leaf area
+    let (n, grow) = if mid { ((all * d.lod_mid_tufts).ceil().max(1.0) as usize, d.lod_mid_tufts.recip().sqrt()) } else { (all as usize, 1.0) };
     for i in 0..n {
         let s = (i as f64 + 0.5) / n as f64;
         let a = phase + i as f64 * d.golden_angle;
@@ -88,7 +105,7 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
         let depth = h.depth + (1.0 - h.depth) * q1;
         let lump = 1.0 + h.lumps * (h.lump_count * a).sin() * (PI * h.lump_count * s + phase).sin();
         let c = at(a, cr * outline(h, s) * lump * depth, base + s * ch);
-        if leaf < 1.0 {
+        if leaf < 1.0 && !mid {
             // out of leaf: a twig to the tuft from the nearest limb's end, or the stem
             let from = ends.iter().copied().min_by(|x, y| dist(*x, c).total_cmp(&dist(*y, c))).unwrap_or([t.p[0], t.p[1], c[2].min(trunk_top)]);
             b.tube(from, c, d.twig, d.limb_sides, bark);
@@ -96,7 +113,7 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
         if q2 < leaf {
             // the colour patchy across the crown: by the tuft's turn in the R2 sequence
             let colour = f.colour(frac(i as f64 * d.r2[1] + d.r2[0]));
-            cards(b, c, h, a + q2 * TAU, &Paint::new(&d.foliage(t), scale(colour, h.shade + (1.0 - h.shade) * depth)));
+            cards(b, c, h, grow, a + q2 * TAU, &Paint::new(&d.foliage(t), scale(colour, h.shade + (1.0 - h.shade) * depth)));
         }
     }
 }
@@ -106,8 +123,8 @@ fn dist(a: P3, b: P3) -> f64 {
 }
 
 /// a tuft: cards crossed round its centre, turned by `yaw`; hanging cards drop from it
-fn cards(b: &mut Builder, c: P3, h: &Habit, yaw: f64, paint: &Paint) {
-    let (len, wid) = (h.card, h.card * h.card_width);
+fn cards(b: &mut Builder, c: P3, h: &Habit, grow: f64, yaw: f64, paint: &Paint) {
+    let (len, wid) = (h.card * grow, h.card * grow * h.card_width);
     for k in 0..h.cards {
         let a = yaw + PI * k as f64 / h.cards as f64;
         let across = [a.cos(), a.sin(), 0.0];

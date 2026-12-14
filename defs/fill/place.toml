@@ -745,3 +745,97 @@ unchecked = true
 reach = 5.0
 probe = 5.0
 min_samples = 10
+
+# Ground scatter (VEG72): small plants and fallen leaves, drawn by render_plants (litter) and the
+# parts table (the rest), streamed and culled by distance in the window (defs/render/flora.toml).
+# Nothing observes them: each stands on its default, which covers every place (no coverage list).
+
+# Fallen leaves under each deciduous tree, the patch its crown wide; drawn by the render date's leaf
+# fall (render_plants litter.rs): most litterfall lands within about a crown radius of the stem
+# (Ferrari & Sugita 1996, Can. J. For. Res. 26: 1905-1913, litter dispersal from the crown edge)
+[[row]]
+name = "leaf_litter"
+emit = "prop"
+anchor = "tree"
+when = { leaf_cycle = ["deciduous"] }
+observed = ["leaf_litter"]
+attrs = { genus = "@genus", crown = "@crown" }
+default = [{ value = 1.0, source = "Ferrari & Sugita 1996, Can. J. For. Res. 26: most leaf litter falls within about a crown radius of the stem" }]
+why = "VEG72"
+unchecked = true
+reach = 5.0
+min_samples = 10
+
+# Daisies and clover in lawns: one clump of each per 4 m2 and 6 m2 of an unsprayed lawn (by eye;
+# the Plantlife "Every Flower Counts" survey of 2019 found daisies and white clover the commonest
+# lawn flowers across Britain's lawns)
+[[row]]
+name = "daisy"
+emit = "prop"
+anchor = "area"
+at = { kinds = "lawn|grass" }
+observed = ["daisy"]
+default = [{ value = 4.0, source = "by eye; Plantlife Every Flower Counts 2019: daisy the commonest lawn flower" }]
+why = "VEG72"
+unchecked = true
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+[[row]]
+name = "clover"
+emit = "prop"
+anchor = "area"
+at = { kinds = "lawn|grass" }
+observed = ["clover"]
+default = [{ value = 6.0, source = "by eye; Plantlife Every Flower Counts 2019: white clover among the commonest lawn flowers" }]
+why = "VEG72"
+unchecked = true
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Weeds in the kerb's joint every 8 m (by eye: the gutter line where seed and silt gather and
+# sweepers leave a strip)
+[[row]]
+name = "kerb_weed"
+emit = "prop"
+anchor = "street_edge"
+at = { line = "kerb" }
+observed = ["kerb_weed"]
+default = [{ value = 8.0, source = "by eye: weeds in the kerb joint where silt gathers" }]
+why = "VEG72"
+unchecked = true
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+# Ferns at the foot of back walls, at a tenth of their sites (by eye: the shaded, damp foot of a
+# rear wall where ferns seed)
+[[row]]
+name = "fern"
+emit = "prop"
+anchor = "wall"
+offset = 0.1
+when = { side = ["back"] }
+observed = ["fern"]
+default = [{ value = 0.1, source = "by eye: ferns at the shaded foot of rear walls" }]
+why = "VEG72"
+unchecked = true
+reach = 5.0
+min_samples = 10
+
+# Puddles (LOT148) at each kerb run's low point, where the run's water gathers before its gully
+# (the sag of a kerb profile, Highways England CD 526 drainage of carriageways: water collects at
+# sag points); drawn only when the render's weather is wet (render/stream.rs)
+[[row]]
+name = "puddle"
+emit = "prop"
+anchor = "kerb_low"
+observed = ["puddle"]
+size = [1.2, 0.8, 0.0]
+default = [{ value = 1.0, source = "CD 526 (Highways England, 2020): surface water collects at the sag points of kerbed carriageways" }]
+why = "LOT148"
+unchecked = true
+reach = 5.0
+min_samples = 10

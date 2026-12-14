@@ -109,7 +109,20 @@ pub struct Def {
     pub leaf_shape: BTreeMap<String, String>,
     /// the habit for a form the map does not state, or the table lacks
     pub unstated: String,
+    /// levels of detail: the share of tufts the mid level keeps (its cards larger by the inverse
+    /// square root, the leaf area kept), and the far level's sides
+    pub lod_mid_tufts: f64,
+    pub lod_far_sides: usize,
     pub habit: BTreeMap<String, Habit>,
+}
+
+/// how much of a tree is drawn: everything, the mid level (main limbs, the crown's heart and fewer,
+/// larger cards) or the far level (the trunk and the crown's envelope)
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub enum Detail {
+    Near,
+    Mid,
+    Far,
 }
 
 impl Def {
@@ -193,18 +206,27 @@ pub fn draw(b: &mut Builder, map: &Map, season: Season) -> Result<()> {
             continue;
         }
         b.stand(b.ground().map(|g| g.at(t.p)));
-        let h = d.habit(t);
-        let bark = Paint::new("bark", *d.bark.get(&t.genus).unwrap_or(&d.bark["default"]));
-        let f = Foliage::of(t, &d, season);
-        let leaves = f.leaf;
-        let r = if t.trunk > 0.0 { t.trunk / 2.0 } else { d.trunk_unstated };
-        match h.kind.as_str() {
-            "palm" => rosette::palm(b, t, h, &d, r, &bark, leaves),
-            "rosette" => rosette::agave(b, t, h, &d, leaves),
-            "column" => rosette::column(b, t, h, &d, r, leaves),
-            _ => crown::tree(b, t, h, &d, r, &bark, &f),
-        }
+        one(b, t, &d, season, Detail::Near);
     }
     b.stand(None);
     Ok(())
+}
+
+/// one tree at a level of detail, standing where the builder stands it. Palms, rosettes and
+/// columns are few and cheap: they are drawn whole at every level
+pub fn one(b: &mut Builder, t: &Tree, d: &Def, season: Season, detail: Detail) {
+    let h = d.habit(t);
+    let bark = Paint::new("bark", *d.bark.get(&t.genus).unwrap_or(&d.bark["default"]));
+    let f = Foliage::of(t, d, season);
+    let leaves = f.leaf;
+    let r = if t.trunk > 0.0 { t.trunk / 2.0 } else { d.trunk_unstated };
+    match h.kind.as_str() {
+        "palm" => rosette::palm(b, t, h, d, r, &bark, leaves),
+        "rosette" => rosette::agave(b, t, h, d, leaves),
+        "column" => rosette::column(b, t, h, d, r, leaves),
+        _ => match detail {
+            Detail::Far => crown::far(b, t, h, d, r, &bark, &f),
+            _ => crown::tree(b, t, h, d, r, &bark, &f, detail),
+        },
+    }
 }

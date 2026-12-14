@@ -24,6 +24,13 @@ r2 = [0.7548776662466927, 0.5698402909980532]
 # the crown form drawn for a form the map does not state or this table lacks: a plain smooth body
 # with no tufts, which shows the form is unknown
 unstated = "unstated"
+# Levels of detail (crates/render/src/flora): the mid level keeps the trunk, the main limbs, the
+# crown's dense heart (its puff) and a quarter of the tufts at twice the card size (the same leaf
+# area: four times fewer cards of four times the area); the far level is the trunk and the crown's
+# envelope with 5 sides, in the crown's mean colour: a stand-in that never leaves a gap where a tree
+# stands
+lod_mid_tufts = 0.25
+lod_far_sides = 5
 
 # leaf colour by genus where it differs from its leaf type's, else by the map's leaf type: green
 # foliage, lit (leaf reflectance peaks near 550 nm at 10-15 % and falls to 5 % in the blue and red,

@@ -33,6 +33,8 @@ pub struct StreamDef {
     pub fade: f64,
     pub tiers: Vec<Tier>,
     pub draw_call_budget: usize,
+    /// prop kinds drawn only when the render's weather is wet (puddles)
+    pub wet_only: Vec<String>,
     pub percentile: f64,
     pub clip_luma: f64,
     pub luma: [f64; 3],
@@ -49,13 +51,28 @@ pub struct Detail {
 /// checked against the table
 /// (`live`: the play layer draws the game's things in their state, so their props are left out
 /// here)
-pub fn pieces(map: &Map, game: Option<&map::game::GameLayer>, defs: &Defs, season: render_plants::Season, dry: bool, year: i64, live: bool) -> Result<Vec<Piece>> {
+/// (`trees`: the trees too; the window leaves them to flora, which streams them by detail)
+/// (`wet`: the weather is wet, so the wet-only props, puddles, are drawn)
+pub struct Draw {
+    pub season: render_plants::Season,
+    pub dry: bool,
+    pub wet: bool,
+    pub year: i64,
+    pub live: bool,
+    pub trees: bool,
+}
+
+pub fn pieces(map: &Map, game: Option<&map::game::GameLayer>, defs: &Defs, w: &Draw) -> Result<Vec<Piece>> {
+    let Draw { season, dry, wet, year, live, trees } = *w;
     let ground = map.terrain.as_ref().map(|t| Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: t.z.clone() });
     let g = ground.as_ref();
     let mut all = render_ground::pieces_in(map, g, dry)?;
     all.extend(render_buildings::pieces_in(map, g, Some(year))?);
-    all.extend(render_plants::pieces_in_season(map, g, season)?);
-    let skip: std::collections::BTreeSet<usize> = game.filter(|_| live).map(|l| l.things.iter().filter_map(|t| render_things::prop_of(&t.from)).collect()).unwrap_or_default();
+    all.extend(if trees { render_plants::pieces_in_season(map, g, season)? } else { render_plants::shrub_pieces(map, g, season)? });
+    let mut skip: std::collections::BTreeSet<usize> = game.filter(|_| live).map(|l| l.things.iter().filter_map(|t| render_things::prop_of(&t.from)).collect()).unwrap_or_default();
+    if !wet {
+        skip.extend(map.props.iter().enumerate().filter(|(_, p)| defs.stream.wet_only.contains(&p.kind)).map(|(i, _)| i));
+    }
     all.extend(render_things::pieces_except(map, g, &skip)?);
     if let Some(game) = game {
         all.extend(render_things::game_pieces(game, g)?);

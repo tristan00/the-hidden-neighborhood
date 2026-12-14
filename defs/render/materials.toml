@@ -522,6 +522,11 @@ diffuse_transmission = 0.45
 sway = 0.02
 gust_s = 3.0
 shiver = [0.001, 4.0]
+# a leaf card fades out within 1 m of the camera (the eye never sits inside a card: the remote
+# client's near fade) and seen within about 80 degrees of edge-on (facing under 0.2, the cosine of
+# 78 degrees: a card seen that thin is a sliver that flickers)
+fade_near = 1.0
+fade_edge = 0.2
 
 [look.wear]
 # rain streaks: how much a fully worn wall darkens under them, their spacing along it and length

@@ -75,6 +75,7 @@ pub struct Defs {
     pub ui: UiDef,
     pub audio: AudioDef,
     pub play: crate::play::PlayDef,
+    pub flora: crate::flora::FloraDef,
 }
 
 impl Defs {
@@ -92,6 +93,7 @@ impl Defs {
             ui: map::defs::load("render/ui")?,
             audio: map::defs::load("render/audio")?,
             play: map::defs::load("render/play")?,
+            flora: map::defs::load("render/flora")?,
         })
     }
 }

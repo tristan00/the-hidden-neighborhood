@@ -2,10 +2,11 @@
 //! as plants (`shrub`). Values in defs/render/trees.toml and shrubs.toml; the shrub colour comes
 //! from defs/render/palette.toml, shared with the plan.
 
+mod litter;
 mod shrub;
 mod tree;
 
-pub use tree::Season;
+pub use tree::{Def as TreeDef, Detail, Season};
 
 use anyhow::Result;
 use map::schema::Map;
@@ -23,12 +24,35 @@ pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
 /// the same in a season (the render date's): deciduous trees carry its share of their leaves,
 /// turned or in blossom by its shares
 pub fn pieces_in_season(map: &Map, ground: Option<&Grid>, season: Season) -> Result<Vec<Piece>> {
-    let barriers = map::defs::raw("render/barriers")?;
-    let plant = |form: &str| barriers.get("form").and_then(|f| f.get(form)).and_then(|f| f.get("plant")).and_then(|p| p.as_bool()).unwrap_or(false);
     let mut b = Builder::new(ground.cloned());
     tree::draw(&mut b, map, season)?;
-    shrub::draw(&mut b, map, &plant, season)?;
+    shrubs(&mut b, map, season)?;
+    litter::draw(&mut b, map, season)?;
     Ok(b.finish())
+}
+
+/// the shrubs, hedges and fallen leaves alone (where the trees are drawn one by one: render/flora)
+pub fn shrub_pieces(map: &Map, ground: Option<&Grid>, season: Season) -> Result<Vec<Piece>> {
+    let mut b = Builder::new(ground.cloned());
+    shrubs(&mut b, map, season)?;
+    litter::draw(&mut b, map, season)?;
+    Ok(b.finish())
+}
+
+fn shrubs(b: &mut Builder, map: &Map, season: Season) -> Result<()> {
+    let barriers = map::defs::raw("render/barriers")?;
+    let plant = |form: &str| barriers.get("form").and_then(|f| f.get(form)).and_then(|f| f.get("plant")).and_then(|p| p.as_bool()).unwrap_or(false);
+    shrub::draw(b, map, &plant, season)
+}
+
+/// one tree at a level of detail, its foot at the origin (the tree's own place is left to whoever
+/// draws it there)
+/// (`d`: TreeDef::load)
+pub fn tree_pieces(d: &TreeDef, t: &map::schema::Tree, season: Season, detail: Detail) -> Vec<Piece> {
+    let mut b = Builder::new(None);
+    let at_origin = map::schema::Tree { p: [0.0, 0.0], ..t.clone() };
+    tree::one(&mut b, &at_origin, d, season, detail);
+    b.finish()
 }
 
 #[cfg(test)]

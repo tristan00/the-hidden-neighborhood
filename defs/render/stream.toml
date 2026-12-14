@@ -21,6 +21,10 @@ tiers = [
 
 # a frame's draw calls over this are reported (the v5 budget, LOST_WORK 3.8)
 draw_call_budget = 500
+
+# props drawn only when the weather is wet: puddles (fill's puddle row, LOT148) stand at the
+# kerbs' sags whatever the weather, and show only while it rains or the ground is wet
+wet_only = ["puddle"]
 # a benchmark (--bench N) renders N frames after settling and reports the frame times: the share of
 # frames at the p99 line (Bevy's FrameTimeDiagnostics records the rest)
 percentile = 0.99

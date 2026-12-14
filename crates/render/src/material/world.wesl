@@ -93,12 +93,32 @@ fn cut_away(p: vec3<f32>) -> bool {
     return t < 1.0 && length(p - (a + ab * t)) < surface.cut.w;
 }
 
+// a leaf card fades out near the camera (within shiver.z m) and, in the colour pass, seen edge-on
+// (its facing under shiver.w): a screen-door dither by a per-pixel hash, so the eye is not inside a
+// card and thin slivers of cards do not flicker
+fn card_faded(p: vec3<f32>, screen: vec2<f32>) -> bool {
+    if (surface.look.x != 4.0 || surface.shiver.z <= 0.0) {
+        return false;
+    }
+    let near = clamp(distance(view.world_position, p) / surface.shiver.z, 0.0, 1.0);
+    return near < fract(sin(dot(floor(screen), vec2<f32>(12.9898, 78.233))) * 43758.5453);
+}
+
+@if(!PREPASS_PIPELINE)
+fn card_edge_faded(p: vec3<f32>, n: vec3<f32>, screen: vec2<f32>) -> bool {
+    if (surface.look.x != 4.0 || surface.shiver.w <= 0.0) {
+        return false;
+    }
+    let facing = abs(dot(normalize(n), normalize(view.world_position - p)));
+    return clamp(facing / surface.shiver.w, 0.0, 1.0) < fract(sin(dot(floor(screen), vec2<f32>(39.3468, 11.1353))) * 24634.6345);
+}
+
 @if(PREPASS_PIPELINE && !PREPASS_FRAGMENT)
 @fragment
 fn fragment(in: VertexOutput) {
 @if(VISIBILITY_RANGE_DITHER)
     visibility_range_dither(in.position, in.visibility_range_dither);
-    if (cut_away(in.world_position.xyz)) {
+    if (cut_away(in.world_position.xyz) || card_faded(in.world_position.xyz, in.position.xy)) {
         discard;
     }
     prepass_sample_color_and_alpha_discard(in);
@@ -109,7 +129,7 @@ fn fragment(in: VertexOutput) {
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
 @if(VISIBILITY_RANGE_DITHER)
     visibility_range_dither(in.position, in.visibility_range_dither);
-    if (cut_away(in.world_position.xyz)) {
+    if (cut_away(in.world_position.xyz) || card_faded(in.world_position.xyz, in.position.xy)) {
         discard;
     }
     prepass_sample_color_and_alpha_discard(in);
@@ -265,7 +285,7 @@ fn worn(colour: vec3<f32>, along: f32, h: f32, wear: f32, sky: f32) -> vec3<f32>
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
 @if(VISIBILITY_RANGE_DITHER)
     visibility_range_dither(in.position, in.visibility_range_dither);
-    if (cut_away(in.world_position.xyz)) {
+    if (cut_away(in.world_position.xyz) || card_faded(in.world_position.xyz, in.position.xy) || card_edge_faded(in.world_position.xyz, in.world_normal, in.position.xy)) {
         discard;
     }
     var pbr_input = pbr_input_from_standard_material(in, is_front);

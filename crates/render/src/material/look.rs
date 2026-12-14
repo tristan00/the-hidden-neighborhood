@@ -91,6 +91,10 @@ pub struct FoliageDef {
     pub sway: f32,
     pub gust_s: f32,
     pub shiver: [f32; 2],
+    /// leaf cards fade out within this distance of the camera (m) and seen edge-on (facing, the
+    /// cosine between the card and the view, under this)
+    pub fade_near: f32,
+    pub fade_edge: f32,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -155,7 +159,7 @@ pub fn uniform(u: &mut SurfaceUniform, row: RowLook, d: &LookDef, w: &Weather, p
     }
     u.ripples = Vec4::new(wa.ripple_cell, wa.ripple_rate, wa.ripple_slope, wa.ripple_width);
     u.wind = Vec4::new(w.wind as f32, f.sway, f.gust_s, 0.0);
-    u.shiver = Vec4::new(f.shiver[0], f.shiver[1], 0.0, 0.0);
+    u.shiver = Vec4::new(f.shiver[0], f.shiver[1], f.fade_near, f.fade_edge);
     let g = LinearRgba::from(Color::srgb_u8(we.grime_colour[0], we.grime_colour[1], we.grime_colour[2]));
     u.wear = Vec4::new(we.streak[0], we.streak[1], we.streak[2], 0.0);
     u.damp = Vec4::new(we.damp[0], we.damp[1], we.damp[2], we.chalk);

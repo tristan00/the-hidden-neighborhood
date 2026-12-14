@@ -181,6 +181,14 @@ fn month(year: i64, day: u32) -> usize {
     month_day(year, day).0
 }
 
+impl Play {
+    /// where the player's body stands (map m)
+    pub fn player_at(&self) -> Option<[f64; 2]> {
+        let s = &self.rec.sim;
+        s.player.map(|i| s.agents[i].body.p)
+    }
+}
+
 /// the play layer added to the window's app, when the map has a game layer: `files` are the map
 /// and game files' text hashes (log::files), `saves` the map's saves folder
 #[allow(clippy::too_many_arguments)]

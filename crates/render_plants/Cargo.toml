@@ -8,3 +8,4 @@ anyhow.workspace = true
 serde.workspace = true
 map.workspace = true
 render_kit = { path = "../render_kit" }
+sim = { path = "../sim" }

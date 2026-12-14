@@ -53,7 +53,7 @@ mod tests {
 
     #[test]
     fn summaries() {
-        let s = StreamDef { chunk: 64.0, fade: 10.0, tiers: vec![], draw_call_budget: 1, percentile: 0.99, clip_luma: 0.98, luma: [0.2126, 0.7152, 0.0722] };
+        let s = StreamDef { chunk: 64.0, fade: 10.0, tiers: vec![], draw_call_budget: 1, wet_only: vec![], percentile: 0.99, clip_luma: 0.98, luma: [0.2126, 0.7152, 0.0722] };
         let [mean, median, p99, worst] = frame_times(&[0.01, 0.02, 0.03, 0.04, 1.0], 0.99).unwrap();
         assert!((mean - 0.22).abs() < 1e-9 && median == 0.03 && p99 == 1.0 && worst == 1.0);
         assert_eq!(clipped(&[255, 255, 255, 0, 0, 0], &s), 0.5);

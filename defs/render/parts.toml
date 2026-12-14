@@ -1641,3 +1641,43 @@ parts = [
   { shape = "post", r = 0.012, size = [0, 0, "h"], colour = [40, 40, 40] },
   { shape = "post", at = [0, 0, 1.2], r = 0.04, size = [0, 0, 0.3], material = "glass", colour = [170, 195, 205] },
 ]
+
+# Ground scatter fill places (defs/fill/place.toml, VEG72) and puddles (LOT148); sizes by eye from
+# street and garden photos
+# a daisy clump: a rosette 12 cm across with white heads 2 cm across on 5 cm stalks
+[kind.daisy]
+size = [0.12, 0.12, 0.05]
+material = "foliage"
+parts = [
+  { shape = "disc", axis = "z", r = "w/2", size = [0, 0, 0.01], colour = [70, 110, 45] },
+  { shape = "disc", axis = "z", at = [0.02, 0.01, 0.05], r = 0.01, size = [0, 0, 0.005], colour = [240, 240, 235] },
+  { shape = "disc", axis = "z", at = [-0.02, -0.015, 0.05], r = 0.01, size = [0, 0, 0.005], colour = [240, 240, 235] },
+]
+# a white clover patch: a low mat 30 cm across with white heads 1.5 cm across
+[kind.clover]
+size = [0.3, 0.3, 0.06]
+material = "foliage"
+parts = [
+  { shape = "disc", axis = "z", r = "w/2", size = [0, 0, 0.03], colour = [60, 105, 50] },
+  { shape = "blob", at = [0.05, 0.03, 0.05], r = 0.0075, size = [0, 0, 0.015], colour = [235, 235, 225] },
+]
+# a weed in the kerb joint: a tuft 15 cm across and 20 cm tall
+[kind.kerb_weed]
+size = [0.15, 0.15, 0.2]
+material = "foliage"
+parts = [{ shape = "cone", r = "w/2", size = [0, 0, 0.2], colour = [85, 115, 50] }]
+# a fern at a wall's foot: fronds 50 cm long in a clump 60 cm across and 40 cm tall
+[kind.fern]
+size = [0.6, 0.6, 0.4]
+material = "foliage"
+parts = [{ shape = "blob", at = [0, 0, 0.2], r = "w/2", size = [0, 0, 0.4], colour = [55, 100, 40] }]
+# a puddle: a film of water 1.2 by 0.8 m, 3 mm proud of the ground (so it does not fight it)
+[kind.puddle]
+size = [1.2, 0.8, 0.003]
+material = "water"
+parts = [{ shape = "disc", axis = "z", r = "w/2", size = [0, 0, 0.003], colour = [60, 70, 75] }]
+# fallen leaves: drawn by render_plants (litter.rs, defs/render/litter.toml), so no parts here
+[kind.leaf_litter]
+size = [0.0, 0.0, 0.0]
+material = "foliage"
+parts = []

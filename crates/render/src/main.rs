@@ -23,6 +23,7 @@ mod camera;
 mod defs;
 mod light;
 mod material;
+mod flora;
 mod play;
 mod script;
 mod shots;
@@ -69,7 +70,10 @@ fn main() -> Result<()> {
     let conditions = light::conditions(&defs, &map.meta, a.when.day, a.when.hour, a.when.utc.as_deref(), a.when.weather.as_deref())?;
     let season = light::season::at(&conditions.time, map.season.as_ref(), &defs.light.season);
     let dry = light::season::dry(&conditions.time, map.season.as_ref());
-    let pieces = if a.sheet { shots::sheet::pieces(&defs.materials, sheet) } else { stream::pieces(&map, shots::args::read_game(&a.map)?.as_ref(), &defs, season, dry, conditions.time.year, a.shots.is_none())? };
+    let pieces = if a.sheet { shots::sheet::pieces(&defs.materials, sheet) } else {
+        let draw = stream::Draw { season, dry, wet: conditions.weather.wet > 0.0, year: conditions.time.year, live: a.shots.is_none(), trees: a.shots.is_some() };
+        stream::pieces(&map, shots::args::read_game(&a.map)?.as_ref(), &defs, &draw)?
+    };
     if a.sheet && !argv.iter().any(|x| x == "--cam" || x == "--poses") {
         // the sheet's own camera, unless one is given; the sheet stands on the zero plane, wherever
         // the map's ground is
@@ -127,6 +131,12 @@ fn main() -> Result<()> {
             // a scripted run: keys pressed, modes set and shots taken on the script's clock
             if let Some(s) = script::parse(&argv)? {
                 app.insert_resource(s).add_systems(PreUpdate, script::run.after(bevy::input::InputSystems));
+            }
+            // the trees by level of detail and the grass round the camera (offline frames draw the
+            // trees in the chunks)
+            if !a.sheet {
+                flora::plugin(&mut app, season);
+                app.add_systems(Startup, flora::start_system.after(table));
             }
             // the named viewpoints and route markers of the map and its game layer
             let layer = shots::args::read_game(&a.map)?;
