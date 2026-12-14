@@ -58,6 +58,10 @@ pub struct Row {
     /// shrubs, surfaces), none for things on walls, roofs or paint
     #[serde(default)]
     pub radius: f64,
+    /// it belongs where check would refuse it (a turning head on the carriageway, a tree pit under
+    /// its tree): not asked of check
+    #[serde(default)]
+    pub unchecked: bool,
     /// width, depth, height (m)
     #[serde(default)]
     pub size: [f64; 3],
@@ -141,7 +145,10 @@ fn sites_of(c: &Ctx, row: &Row, step: f64, placed: &BTreeMap<String, Vec<Site>>)
     }
     let a = Args { name: &row.anchor, step, offset: row.offset, opt: &row.at };
     let mut s = anchor::sites(c.map, &a)?;
-    s.list.retain(|x| anchor::selects(x, &row.when));
+    // only inside the map's square (when it has one): the sources' streets and lots run past it,
+    // its ground does not
+    let h = c.map.meta.half_size;
+    s.list.retain(|x| anchor::selects(x, &row.when) && (h <= 0.0 || (x.p.x.abs() <= h && x.p.y.abs() <= h)));
     Ok(s)
 }
 
@@ -257,7 +264,7 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, placed: &BTre
             continue;
         }
         let radius = if row.radius > 0.0 { row.radius } else if matches!(row.emit.as_str(), "prop" | "shrub" | "surface") { crate::check::def().object_radius } else { 0.0 };
-        if radius > 0.0 {
+        if radius > 0.0 && !row.unchecked {
             if let Err(e) = check.claim(s.p, radius) {
                 *refused.entry(format!("{e:?}")).or_default() += 1;
                 continue;

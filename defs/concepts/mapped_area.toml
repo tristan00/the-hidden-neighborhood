@@ -1,8 +1,5 @@
 # kind + tag patterns -> surface; earlier rules draw first and win overlaps
 [[rule]]
-kind = "pool"
-surface = "water"
-[[rule]]
 kind = "water"
 surface = "water"
 [[rule]]

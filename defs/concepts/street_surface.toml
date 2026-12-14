@@ -10,6 +10,11 @@ carriage_by_surface = [
   ["gravel|fine_gravel|compacted|pebblestone", "gravel"],
   ["unpaved|dirt|ground|earth|mud|sand", "bare"],
   ["grass|grass_paver", "grass"],
+  ["clay", "bare"],
+  ["wood|metal|metal_grid", "deck"],
+  ["artificial_turf", "turf"],
+  ["tartan|rubber|acrylic", "track"],
+  ["woodchips|bark_mulch|mulch", "mulch"],
 ]
 verge = "grass"
 # a verge mostly paved in the imagery (downtown: sidewalk to the curb, tree wells)
@@ -83,3 +88,21 @@ values = "track|opposite_track"
 width = 2.0
 width_valid = [0.8, 5.0]
 surface = "cycle_track"
+
+# surfaces no tag states (crates/observe_streets/src/street_tone.rs): the aerial cover's bright
+# pavement is concrete, its dark pavement asphalt (aerial_cover.toml: concrete = impervious above the
+# Otsu brightness split), named when half the piece's cells are pavement and 60 % of those show it
+# (a clear majority over
+# shadows and cars); else the surface this place's carriageways (sidewalks) most often state (OSM
+# surface=*, sidewalk:surface=*). Colours: the orthophoto every 0.5 m (its 20 cm pixels averaged a
+# little), skipping crowns and roofs, from at least 20 cells
+[tone]
+by_cover = [["concrete", "concrete"], ["paved", "asphalt"]]
+min_paved = 0.5
+min_seen = 0.6
+usual_carriage = { measure = "mode", kind = "road", attr = "surface", where = { class = "!pedestrian|living_street|footway|path|track" }, min_samples = 10, default = "asphalt" }
+usual_sidewalk = { measure = "mode", kind = "sidewalk", attr = "surface", min_samples = 10, default = "concrete" }
+image = "ortho"
+step = 0.5
+hidden = "tree|roof"
+min_cells = 20

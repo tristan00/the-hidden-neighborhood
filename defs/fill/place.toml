@@ -63,6 +63,7 @@ at = { line = "kit" }
 when = { class = ["pedestrian", "living_street"] }
 observed = ["bench"]
 yaw = "along"
+default = [{ value = 50.0, source = "DfT Inclusive Mobility (2021) 4.5: seats at intervals of no more than 50 m in pedestrian areas", coverage = ["GBR"] }]
 why = "STR155"
 reach = 5.0
 probe = 5.0
@@ -106,20 +107,30 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Street-name signs at the corners of named streets, the names of both arms as text. Points: an
-# observed one within 10 m (a corner's radius and the walk beside it) stands at the corner.
+# Street-name signs at junctions of named streets, one at the junction's first corner between named
+# arms, the names of both arms as text. Signs stand 7 ft = 2.13 m to the plate's bottom: the minimum
+# beside the road where people park or walk (MUTCD 2009 2A.18); the measured height of a place's
+# own mapped signs takes over at min_samples (the Vienna places have no sourced height here). Points: an observed one within 10 m (a corner's radius and
+# the walk beside it) stands at the corner.
 [[row]]
 name = "street_name_sign"
 emit = "prop"
 anchor = "corner"
 offset = 0.6
-when = { named = ["yes"] }
+when = { first_named = ["yes"] }
+default = [{ value = 1.0, source = "MUTCD 2009 2D.43 (11th ed. 2D.45): street name signs should be installed in urban areas at all street intersections", coverage = ["@mutcd"] }]
 observed = ["street_name_sign"]
 reach = 10.0
+size = [0.0, 0.0, 2.13]
 why = "STR159"
 min_samples = 10
 
-# Stop or give-way signs where a minor street meets a major one.
+# Stop signs where a lower class street meets a higher one, on the minor arm: MUTCD 2009 2B.04 03
+# (a street entering a through street gets YIELD or STOP), 11th ed. 2B.06 04 (STOP normally on the
+# minor road) and 2B.11 (a lower functional class meeting a higher one). STOP rather than YIELD:
+# 2009 2B.06 02 considers STOP above 6,000 vehicles a day on the through street, the middle of the
+# urban minor arterial range (3,000-14,000, FHWA Highway Functional Classification 2013 table 3-5)
+# and below the principal arterial range (7,000-27,000).
 [[row]]
 name = "stop_sign"
 emit = "prop"
@@ -128,6 +139,27 @@ offset = 0.6
 when = { class = ["residential", "service", "living_street", "unclassified"], other_class = ["primary", "secondary", "tertiary"] }
 observed = ["stop_sign", "yield_sign"]
 reach = 10.0
+size = [0.0, 0.0, 2.13]
+default = [{ value = 1.0, source = "MUTCD 2009 2B.04 03 and 11th ed. 2B.06 04: STOP or YIELD on the minor road entering a through street", coverage = ["@mutcd"] }]
+why = "STR160"
+min_samples = 10
+
+# Give-way signs where a local street meets a priority road, on the local arm: Vienna Convention
+# (1968) art. 10 8 (sign B,1 or B,2 on all other roads at a priority road's intersections; B,2 STOP
+# only where visibility is poor) and the IISR 3e partie art. 43-12 (AB3a or AB4 on the road meeting
+# a priority road). Which roads are priority roads is not mapped: the primary and secondary classes
+# are taken as such; between two other roads priority to the right holds unsigned (IISR 43-11 A),
+# so they get none. A place's own mapped signs take over at min_samples.
+[[row]]
+name = "yield_sign"
+emit = "prop"
+anchor = "corner"
+offset = 0.6
+when = { class = ["residential", "service", "living_street", "unclassified", "tertiary"], other_class = ["primary", "secondary"] }
+observed = ["stop_sign", "yield_sign"]
+reach = 10.0
+size = [0.0, 0.0, 2.13]
+default = [{ value = 1.0, source = "Vienna Convention on Road Signs and Signals (1968) art. 10 8; IISR 3e partie (2019) art. 43-12", coverage = ["@vienna"] }]
 why = "STR160"
 min_samples = 10
 
@@ -155,13 +187,17 @@ reach = 15.0
 why = "STR154"
 min_samples = 10
 
-# Kerbside mailboxes at lot frontages.
+# Kerbside mailboxes at the frontages of lots with a house, the box's bottom 43 in = 1.09 m over the
+# road, the middle of the USPS 41-45 in.
 [[row]]
 name = "mailbox"
 emit = "prop"
 anchor = "frontage"
 offset = 0.6
+when = { house = ["yes"] }
 observed = ["mailbox", "letter_box"]
+size = [0.0, 0.0, 1.09]
+default = [{ value = 0.41, source = "USPS OIG RISC-WP-22-004 (2022): curbside delivery is 41 % of all delivery points (FY2021)", coverage = ["USA"] }]
 reach = 5.0
 why = "STR153"
 min_samples = 10
@@ -177,22 +213,31 @@ observed = ["bicycle"]
 reach = 10.0
 size = [1.0, 1.83, 0.0]
 attrs = { colour = "white" }
-default = [{ value = 1.0, source = "MUTCD 2009 9C.04: a bike lane symbol immediately after each intersection", coverage = ["USA"] }]
+default = [{ value = 1.0, source = "MUTCD 11th ed. 9E.01 02-03 (2009 9C.04 03): bicycle lane markings at the beginning of the lane and after major intersections", coverage = ["@mutcd"] }]
 why = "STR091"
 min_samples = 10
 
-# Turning heads at dead ends of residential streets, sized as the mapped ones.
+# Turning heads at dead ends of residential streets longer than 150 ft = 45.72 m (IFC 503.2.5),
+# sized as the mapped ones, else the 96 ft = 29.26 m cul-de-sac of IFC appendix D figure D103.1. On
+# the carriageway, so not asked of check.
 [[row]]
 name = "turning_head"
 emit = "surface"
 anchor = "dead_end"
+at = { min_length = 45.72 }
 when = { class = ["residential", "living_street", "unclassified"] }
 observed = ["turning_head"]
 reach = 10.0
+unchecked = true
+size = [29.26, 29.26, 0.0]
+default = [{ value = 1.0, source = "IFC 2021 503.2.5: dead-end fire apparatus access roads over 150 ft get an approved turnaround", coverage = ["USA"] }]
 why = "STR047"
 min_samples = 10
 
-# Tree pits under street trees standing in paving.
+# Tree pits under street trees standing in paving: a tree in paving stands in a bed (every planting
+# standard below gives each street tree its own). Sized 5 x 10 ft = 1.52 x 3.05 m (NYC Parks) or
+# 1.80 m square (Montpellier's individual pit, at least 1.80 m wide), unless pits are mapped. Under
+# their tree, so not asked of check.
 [[row]]
 name = "tree_pit"
 emit = "surface"
@@ -200,15 +245,34 @@ anchor = "tree"
 when = { on_lot = ["no"], ground = ["walk", "paving", "concrete"] }
 observed = ["tree_pit"]
 reach = 1.0
+unchecked = true
+size = [1.52, 3.05, 0.0]
+default = [{ value = 1.0, source = "NYC Parks Street Tree Planting Standards (2026), tree bed dimensions: the standard street tree bed is 5 by 10 ft", coverage = ["USA"] }]
 why = "STR195"
 min_samples = 10
 
-# Bridge piers along decks.
+[[row]]
+name = "tree_pit"
+emit = "surface"
+anchor = "tree"
+when = { on_lot = ["no"], ground = ["walk", "paving", "concrete"] }
+observed = ["tree_pit"]
+reach = 1.0
+unchecked = true
+size = [1.8, 1.8, 0.0]
+default = [{ value = 1.0, source = "Ville de Montpellier, fiche Fosse de plantation individuelle (2020): a pit for each tree, at least 1.80 m wide", coverage = ["FRA"] }]
+why = "STR195"
+min_samples = 10
+
+# Bridge piers along decks, at the longest typical span of prestressed concrete beams 27-42 in deep
+# and AASHTO type III girders, 85 ft = 25.9 m (a span is a matter of the beam, not of a country).
+# Check keeps them off the roads, rails and water under the deck.
 [[row]]
 name = "bridge_pier"
 emit = "prop"
 anchor = "bridge"
 observed = ["bridge_pier"]
+default = [{ value = 25.9, source = "INDOT Design Manual (2012) ch. 402 figure 402-5A: typical spans of prestressed box beams 60-85 ft, AASHTO type III 55-85 ft" }]
 why = "STR107"
 reach = 5.0
 probe = 5.0
@@ -292,6 +356,20 @@ attrs = { count = "@units" }
 why = "VIS-058"
 min_samples = 10
 
+# Electricity cut-out boxes at the street edge of lots with a house: the box is reachable from the
+# public road at all hours, generally at the property line (the meter may be indoors).
+[[row]]
+name = "meter_box"
+emit = "prop"
+anchor = "frontage"
+offset = 0.6
+when = { house = ["yes"] }
+observed = ["meter_box", "cabinet"]
+reach = 5.0
+default = [{ value = 1.0, source = "Enedis-NMO-RAC_001E v2 (2025) 4.1.1: the CCPI box is reachable from the public domain, generally at the property line", coverage = ["FRA"] }]
+why = "VIS-091"
+min_samples = 10
+
 # Meter boxes on side and front walls.
 [[row]]
 name = "meter_box"
@@ -315,25 +393,44 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Chimneys on pitched roofs.
+# Chimneys on the pitched roofs of houses, at the share of homes with a usable fireplace (blocked
+# chimneys and wood stoves not counted, so a floor).
+# 2 ft = 0.61 m over the ridge: the least a chimney may rise over the roof within 10 ft of it (IRC
+# 2018 R1003.9).
 [[row]]
 name = "chimney"
 emit = "element"
 anchor = "roof"
-when = { roof = ["gabled", "hipped", "pyramidal", "gambrel", "mansard", "half-hipped"] }
+when = { roof = ["gabled", "hipped", "pyramidal", "gambrel", "mansard", "half-hipped"], class = ["house", "detached", "semidetached_house", "terrace"] }
 observed = ["chimney"]
+size = [0.0, 0.0, 0.61]
+default = [{ value = 0.349, source = "American Housing Survey 2009 (H150/09) table 2-7: 38,998k of 111,806k occupied units have a usable fireplace", coverage = ["USA"] }]
 reach = 5.0
 on_top = true
 why = "BLD135"
 min_samples = 10
 
-# Plant on flat roofs (HVAC, vents, stair penthouses, skylights) in the observed mix.
+# Packaged air conditioners on the flat roofs of commercial buildings, at the share of cooled
+# commercial buildings using packaged units (mostly on the roof).
+[[row]]
+name = "hvac"
+emit = "element"
+anchor = "roof"
+when = { roof = ["flat"], class = ["commercial", "retail", "office"] }
+observed = ["hvac"]
+reach = 5.0
+on_top = true
+default = [{ value = 0.55, source = "EIA Today in Energy (27 Jul 2023), CBECS 2018: 55 % of commercial buildings with cooling use packaged air-conditioning units", coverage = ["USA"] }]
+why = "BLD135"
+min_samples = 10
+
+# Other plant on flat roofs (vents, stair penthouses, skylights) in the observed mix.
 [[row]]
 name = "roof_plant"
 emit = "element"
 anchor = "roof"
 when = { roof = ["flat"] }
-kinds = ["hvac", "vent", "stair_penthouse", "skylight"]
+kinds = ["vent", "stair_penthouse", "skylight"]
 reach = 5.0
 on_top = true
 why = "BLD135"
@@ -359,6 +456,22 @@ kinds = ["wall_vent", "pipe_hole", "air_brick"]
 why = "GAM99"
 reach = 5.0
 probe = 5.0
+min_samples = 10
+
+# Crawl-space vents near each corner of a house on a crawl space (attrs.foundation, filled by
+# attribute where not stated): one vent within 3 ft of each corner (IRC R408.1), the size of the
+# concrete block it replaces, 16 x 8 in = 0.406 x 0.203 m nominal (ASTM C90 units), at the foot of
+# the wall.
+[[row]]
+name = "crawl_vent"
+emit = "opening"
+anchor = "building_corner"
+when = { foundation = ["crawl_space"] }
+observed = ["crawl_vent", "air_brick"]
+reach = 1.0
+size = [0.406, 0.0, 0.203]
+default = [{ value = 1.0, source = "IRC 2018 R408.1: one ventilating opening within 3 ft of each corner of the crawl space", coverage = ["USA"] }]
+why = "GAM100"
 min_samples = 10
 
 # Basement windows and crawl vents on buildings with a basement.
@@ -478,6 +591,10 @@ emit = "surface"
 anchor = "area"
 at = { uses = "allotments" }
 observed = ["allotment_bed"]
+default = [
+  { value = 250.0, source = "National Allotment Society, Creating a new allotment site: the standard plot is 10 poles, about 250 m2", coverage = ["GBR"] },
+  { value = 400.0, source = "Bundeskleingartengesetz 3(1): a Kleingarten should be no larger than 400 m2", coverage = ["DEU"] },
+]
 why = "LOT146"
 reach = 5.0
 probe = 5.0
@@ -493,14 +610,76 @@ reach = 5.0
 why = "LOT144"
 min_samples = 10
 
-# Back-yard things in the observed mix (the grid of back-yard sites is the garden spot finder;
+# Single back-yard things at the share of households or gardens that have one, one a lot: the
+# barbecue nearest the house, the shed at the far end, the rest between.
+[[row]]
+name = "bbq"
+emit = "prop"
+anchor = "back_yard"
+at = { nth = 0 }
+probe = 2.0
+when = { house = ["yes"] }
+reach = 5.0
+default = [{ value = 0.7, source = "HPBA 2023 State of the Barbecue Industry: 70 % of US households own a grill or smoker", coverage = ["USA"] }]
+why = "LOT140 GAM174"
+min_samples = 10
+
+[[row]]
+name = "shed"
+emit = "prop"
+anchor = "back_yard"
+at = { nth = -1 }
+probe = 2.0
+when = { house = ["yes"] }
+reach = 5.0
+default = [{ value = 0.57, source = "HTA Domestic Garden Size and Contents (2024): 57 % of UK gardens have a shed", coverage = ["GBR"] }]
+why = "LOT140"
+min_samples = 10
+
+[[row]]
+name = "greenhouse"
+emit = "prop"
+anchor = "back_yard"
+at = { nth = -2 }
+probe = 2.0
+when = { house = ["yes"] }
+reach = 5.0
+default = [{ value = 0.15, source = "HTA Domestic Garden Size and Contents (2024): 15 % of UK gardens have a greenhouse", coverage = ["GBR"] }]
+why = "LOT140"
+min_samples = 10
+
+[[row]]
+name = "compost"
+emit = "prop"
+anchor = "back_yard"
+at = { nth = -3 }
+probe = 2.0
+when = { house = ["yes"] }
+reach = 5.0
+default = [{ value = 0.24, source = "HTA Domestic Garden Size and Contents (2024): 24 % of UK gardens have a composter", coverage = ["GBR"] }]
+why = "LOT140"
+min_samples = 10
+
+[[row]]
+name = "play_set"
+emit = "prop"
+anchor = "back_yard"
+at = { nth = 2 }
+probe = 2.0
+when = { house = ["yes"] }
+reach = 5.0
+default = [{ value = 0.08, source = "HTA Domestic Garden Size and Contents (2024): 8 % of UK gardens have fixed children's play equipment", coverage = ["GBR"] }]
+why = "LOT140 GAM174"
+min_samples = 10
+
+# Other back-yard things in the observed mix (the grid of back-yard sites is the garden spot finder;
 # check keeps them off walks and drives and out of door space).
 [[row]]
 name = "yard_item"
 emit = "prop"
 anchor = "back_yard"
 offset = 1.0
-kinds = ["table", "bbq", "washing_line", "trampoline", "play_set", "compost", "woodpile", "greenhouse", "kennel", "bird_bath", "raised_bed", "pot"]
+kinds = ["table", "washing_line", "trampoline", "woodpile", "kennel", "bird_bath", "raised_bed", "pot"]
 why = "LOT140 GAM174 GAM175 GAM176 GAM148 LOT143"
 reach = 5.0
 probe = 5.0

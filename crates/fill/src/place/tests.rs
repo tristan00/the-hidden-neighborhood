@@ -34,6 +34,7 @@ fn row() -> Row {
 fn place_fills_at_the_measured_spacing_and_never_duplicates() {
     map::defs::init(&map::defs::test_root());
     let mut m = Map::default();
+    m.meta.half_size = 1000.0;
     m.streets.push(street(0.0));
     m.streets.push(street(100.0));
     // ten observed benches on the first street's left kit line, every 20 m
@@ -69,6 +70,7 @@ source = "test"
 coverage = ["USA"]"#).unwrap()];
     for (country, expect) in [(None, false), (Some("USA".to_string()), true)] {
         let mut m = Map::default();
+        m.meta.half_size = 1000.0;
         m.streets.push(street(0.0));
         let mut l = Ledger::default();
         let mut c = Ctx { map: &mut m, ledger: &mut l, country };

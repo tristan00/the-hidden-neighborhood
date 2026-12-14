@@ -111,8 +111,9 @@ impl Check {
                 c.doors.push((p(dr.p), p(dr.dir), dr.width));
             }
         }
+        // a bridge's deck is in the air: what stands on the ground under it is not on its carriageway
         for (i, s) in m.streets.iter().enumerate() {
-            let l = line(&s.line);
+            let l = if s.bridge { vec![] } else { line(&s.line) };
             c.road.add_line(&l, i);
             c.lines.push(l);
             c.half.push(s.half);

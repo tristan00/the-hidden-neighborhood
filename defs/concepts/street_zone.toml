@@ -7,6 +7,9 @@ curb_ratio = 1.4
 curb_height = { measure = "median", kind = "furniture", attr = "kerb_height", where = { type = "kerb" }, valid = [0.08, 0.30], min_samples = 5, default = 0.15 }
 joint_reach = 2.5
 turning_circle_radius = 10.0
+# OSM diameter=* on a turning circle, read between 8 m (a car turning in one go: kerb-to-kerb 2 x 4 m,
+# DfT Manual for Streets 6.3) and 40 m (a bus loop: AASHTO 2018 fig. 5-4, 25 m outside radius)
+diameter_valid = [8.0, 40.0]
 # the zones are unions of strips rounded to 1 mm and offset curves: slivers under 0.1 m wide between
 # a pedestrian street and a carriageway, and zero-width cracks into a union, are its rounding
 sliver = 0.05

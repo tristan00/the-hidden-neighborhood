@@ -156,10 +156,25 @@ keys = [["class", "surface"], ["class"]]
 min_samples = 10
 why = "STR098"
 
-# Lawn height on a lot: measured low-vegetation heights of lots of the same use.
+# Lawn height on a lot (m): measured low-vegetation heights of lots of the same use, else the middle
+# of the recommended mowing height of the cool-season lawn grasses: 2.0-3.5 in for Kentucky
+# bluegrass and tall fescue, so 2.75 in = 0.0699 m.
 [[attr]]
 layer = "lots"
 field = "attrs.lawn_height"
 keys = [["use"], []]
 min_samples = 10
+default = [{ value = "0.0699", source = "University of Kentucky AGR-209 (2013) table 1: mow Kentucky bluegrass and tall fescue at 2.0-3.5 in", coverage = ["USA"] }]
 why = "VEG82"
+
+# Foundation of a house (slab, crawl space, basement): the stated mix for the class and era, else
+# the shares of foundation types of new single-family houses. Those are new houses: the older stock
+# has more basements and crawl spaces, so a place's own records win as soon as there are enough.
+[[attr]]
+layer = "buildings"
+field = "attrs.foundation"
+when = { class = ["house", "detached", "semidetached_house", "terrace"] }
+keys = [["class", "era"], ["class"]]
+min_samples = 10
+default = [{ value = { basement = 0.16, slab = 0.75, crawl_space = 0.09 }, source = "US Census Survey of Construction (2025), type of foundation in new single-family houses completed: basement 16 %, slab 75 %, crawl space 9 %", coverage = ["USA"] }]
+why = "GAM3 GAM100"

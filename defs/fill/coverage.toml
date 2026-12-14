@@ -1,0 +1,10 @@
+# Groups of countries (defs/countries.toml codes) a cited default can name as `@group` in its
+# coverage: the users of one sign manual or the parties to one convention, so a rule is keyed by
+# the place's sign system and not by its country.
+
+[group]
+# The US Manual on Uniform Traffic Control Devices (23 CFR 655.603 makes it the national standard).
+mutcd = ["USA"]
+# Contracting parties to the Vienna Convention on Road Signs and Signals (1968) checked against the
+# UN Treaty Collection, chapter XI.B.20; extend from that list.
+vienna = ["FRA", "DEU", "ITA", "AUT", "CHE"]
