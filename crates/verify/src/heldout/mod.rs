@@ -166,7 +166,7 @@ pub fn run(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<
     // withheld (a comparison that scores low even then measures the comparison, not the builder);
     // built beside the holdouts' rebuilds
     type Held = (Value, Vec<Claim>, Vec<map::raster::Raster>);
-    let (given, held) = rayon::join(|| build::assemble(place.clone(), fetched.clone(), Ledger::default()), || d.holdout.par_iter().map(|h| -> Result<Held> {
+    let (given, held) = rayon::join(|| build::assemble(place.clone(), fetched.clone(), Ledger::default(), &concepts::run), || d.holdout.par_iter().map(|h| -> Result<Held> {
         let t = std::time::Instant::now();
         let take = |c: &Claim| !h.source.is_empty() && matches(Some(&c.source), &h.source) && matches(Some(&c.kind), &h.kind);
         let stated = |c: &Claim| h.attrs.is_empty() || c.attrs.keys().any(|k| matches(Some(k), &h.attrs));
@@ -191,7 +191,7 @@ pub fn run(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<
                 }
             }
             let until = (!h.until.is_empty()).then_some(h.until.as_str());
-            let built = build::assemble_until(place.clone(), f, Ledger::default(), until)?;
+            let built = build::assemble_until(place.clone(), f, Ledger::default(), until, &concepts::run)?;
             write_holdout(out, &tag, h, &built, &withheld)?;
             let mut r = compare(h, &withheld, &truth_rasters, &built)?;
             r["holdout"] = json!(h.name);

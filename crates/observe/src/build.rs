@@ -1,13 +1,12 @@
 //! Building a map: sources -> claims -> facts and evidence -> concepts in pipeline order -> map.
 
-use crate::concepts;
 use map::defs;
 use crate::fuse;
 use map::ledger::Ledger;
 use map::proj::Proj;
 use crate::world::{Place, World};
 use sources;
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use geo::{Area, BooleanOps};
 use serde::Deserialize;
 use std::time::Instant;
@@ -32,13 +31,16 @@ pub struct Pipeline {
     pub game: Vec<String>,
 }
 
-pub fn build(place: Place, ledger: Ledger) -> (Result<map::schema::Map>, Ledger) {
-    build_with(place, ledger, |_| {})
+/// Runs the concept a pipeline names, or None if no concept has that name (crates/concepts).
+pub type Concepts = dyn Fn(&str, &mut World) -> Option<Result<()>> + Sync;
+
+pub fn build(place: Place, ledger: Ledger, concepts: &Concepts) -> (Result<map::schema::Map>, Ledger) {
+    build_with(place, ledger, concepts, |_| {})
 }
 
 /// Build, letting `adjust` change what the sources delivered before anything uses it (held-out
 /// verification withholds data this way).
-pub fn build_with(place: Place, ledger: Ledger, adjust: impl FnOnce(&mut sources::Fetched)) -> (Result<map::schema::Map>, Ledger) {
+pub fn build_with(place: Place, ledger: Ledger, concepts: &Concepts, adjust: impl FnOnce(&mut sources::Fetched)) -> (Result<map::schema::Map>, Ledger) {
     let mut ledger = ledger;
     let res = (|| -> Result<World> {
         let d: BuildDef = defs::load("build")?;
@@ -47,7 +49,7 @@ pub fn build_with(place: Place, ledger: Ledger, adjust: impl FnOnce(&mut sources
         let mut fetched = sources::fetch_all(&defs::root().join("sources"), &proj, place.half + d.margin, &mut ledger)?;
         adjust(&mut fetched);
         ledger.stage("sources", t);
-        assemble(place, fetched, std::mem::take(&mut ledger))
+        assemble(place, fetched, std::mem::take(&mut ledger), concepts)
     })();
     match res {
         Ok(mut w) => {
@@ -59,13 +61,13 @@ pub fn build_with(place: Place, ledger: Ledger, adjust: impl FnOnce(&mut sources
 }
 
 /// Fuse what the sources delivered and run every concept in pipeline order.
-pub fn assemble(place: Place, fetched: sources::Fetched, ledger: Ledger) -> Result<World> {
-    assemble_until(place, fetched, ledger, None)
+pub fn assemble(place: Place, fetched: sources::Fetched, ledger: Ledger, concepts: &Concepts) -> Result<World> {
+    assemble_until(place, fetched, ledger, None, concepts)
 }
 
 /// As `assemble`, stopping after the concept `until` (held-out checks of what earlier concepts make
 /// need not run the rest).
-pub fn assemble_until(place: Place, fetched: sources::Fetched, mut ledger: Ledger, until: Option<&str>) -> Result<World> {
+pub fn assemble_until(place: Place, fetched: sources::Fetched, mut ledger: Ledger, until: Option<&str>, concepts: &Concepts) -> Result<World> {
     let t = Instant::now();
     let facts = fuse::fuse(fetched.facts, &mut ledger);
     ledger.stage("fusion", t);
@@ -90,7 +92,7 @@ pub fn assemble_until(place: Place, fetched: sources::Fetched, mut ledger: Ledge
     }
     for name in &p.build {
         let t = Instant::now();
-        concepts::run(name, &mut w)?;
+        concepts(name, &mut w).unwrap_or_else(|| Err(anyhow!("pipeline names concept {name:?}, which does not exist")))?;
         w.ledger.stage(name, t);
         if until == Some(name.as_str()) {
             break;

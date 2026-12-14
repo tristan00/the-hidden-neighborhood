@@ -1,12 +1,13 @@
 //! A roof as planes: its height over the eave, as a share of the rise, is the lowest of them at
 //! each point (never below `floor` where one is set). Every form is drawn so: a concave profile is
 //! the lowest of its segments' lines, the slopes from each side the lowest of theirs. A courtyard
-//! wide enough has the roof slope down to it as to the outer walls: there the profile is taken
-//! over the distance out from the courtyard (from the nearest of its walls' lines, so from its
-//! convex hull, and never less than none).
+//! the map does not call a light well has the roof slope down to it as to the outer walls: there
+//! the profile is taken over the distance out from the courtyard (from the nearest of its walls'
+//! lines, so from its convex hull, and never less than none). A radial roof rises from every wall
+//! of the outline to the outline's middle.
 
-use crate::forms::{RoofForm, Roofs};
-use render_kit::plane::{clip as clip2, hull, open_ring, signed_area};
+use crate::forms::RoofForm;
+use render_kit::plane::{clip as clip2, hull, open_ring};
 use render_kit::Pt;
 
 pub struct Planes {
@@ -30,9 +31,9 @@ fn diff(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 }
 
 impl Planes {
-    /// a form's planes over one polygon (outline and courtyards), from its outline's bounding
-    /// rectangle along roof_dir
-    pub fn of(roof_dir: Pt, form: &RoofForm, poly: &[&Vec<Pt>], def: &Roofs) -> Planes {
+    /// a form's planes over one polygon (outline and holes), from its outline's bounding rectangle
+    /// along roof_dir; `slopes[k]`: the roof slopes down to hole k (else it is cut straight through)
+    pub fn of(roof_dir: Pt, form: &RoofForm, poly: &[&Vec<Pt>], slopes: &[bool], tol: f64) -> Planes {
         let ring0 = open_ring(poly[0]);
         let l = (roof_dir[0].powi(2) + roof_dir[1].powi(2)).sqrt();
         let d = if l > 0.0 { [roof_dir[0] / l, roof_dir[1] / l] } else { [1.0, 0.0] };
@@ -69,14 +70,29 @@ impl Planes {
         match form.kind.as_str() {
             "shed" => add(0.5, 0.0, -1.0 / (2.0 * hl), 0.0),
             "radial" => {
-                // a pyramid of many sides standing in the ellipse in the rectangle (its corners on
-                // the ellipse, so a round footprint's walls end level at the eave), never below
-                // the eave (a dome on a square leaves the corners flat)
-                let k = def.radial_sides;
-                let inner = (std::f64::consts::PI / k as f64).cos();
-                for i in 0..k {
-                    let a = std::f64::consts::TAU * i as f64 / k as f64;
-                    add(1.0, -a.cos() / (w * inner), -a.sin() / (hl * inner), 0.0);
+                // from each wall of the outline (share 0 on its line) to the outline's middle
+                // (share 1), never below the eave where the outline turns inward
+                let n = ring0.len() as f64;
+                let c = ring0.iter().fold([0.0, 0.0], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n]);
+                for i in 0..ring0.len() {
+                    let (a, e) = (ring0[i], ring0[(i + 1) % ring0.len()]);
+                    let l = ((e[0] - a[0]).powi(2) + (e[1] - a[1]).powi(2)).sqrt();
+                    if l <= 0.0 {
+                        continue;
+                    }
+                    // the edge's normal pointing away from the middle; q = o.(a - p) / o.(a - c)
+                    let mut o = [(e[1] - a[1]) / l, -(e[0] - a[0]) / l];
+                    if o[0] * (a[0] - c[0]) + o[1] * (a[1] - c[1]) < 0.0 {
+                        o = [-o[0], -o[1]];
+                    }
+                    let dd = o[0] * (a[0] - c[0]) + o[1] * (a[1] - c[1]);
+                    if dd <= 0.0 {
+                        continue;
+                    }
+                    let q = [(o[0] * a[0] + o[1] * a[1]) / dd, -o[0] / dd, -o[1] / dd];
+                    for [h, k] in &lines {
+                        planes.push([h + k * q[0], k * q[1], k * q[2]]);
+                    }
                 }
                 floor = Some(0.0);
             }
@@ -93,14 +109,8 @@ impl Planes {
                     add(hl / e, 0.0, 1.0 / e, form.hip_from);
                 }
                 // courtyards: each hull edge's distance out (away from the courtyard)
-                for ring in &poly[1..] {
-                    let r = open_ring(ring);
-                    let area = signed_area(r).abs();
-                    let per: f64 = (0..r.len()).map(|i| ((r[(i + 1) % r.len()][0] - r[i][0]).powi(2) + (r[(i + 1) % r.len()][1] - r[i][1]).powi(2)).sqrt()).sum();
-                    if per <= 0.0 || 4.0 * area / per < def.courtyard_width {
-                        continue;
-                    }
-                    let h = hull(r);
+                for (ring, _) in poly[1..].iter().zip(slopes).filter(|(_, s)| **s) {
+                    let h = hull(open_ring(ring));
                     if h.len() < 3 {
                         continue;
                     }
@@ -118,7 +128,6 @@ impl Planes {
                 }
             }
         }
-        let tol = def.plane_tolerance;
         Planes { planes: dedup(planes, tol), holes, lines, ws: w, floor, tol }
     }
     /// a courtyard wall's distance plane as the profile's planes
