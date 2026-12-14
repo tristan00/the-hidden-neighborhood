@@ -14,9 +14,7 @@ use render_kit::Builder;
 use std::collections::BTreeMap;
 
 pub fn load() -> Result<Kit> {
-    let kit = Kit { table: map::defs::load("render/parts")?, font: map::defs::load("render/font")? };
-    kit.check().map_err(|e| anyhow!("defs/render/{e}"))?;
-    Ok(kit)
+    Kit::new(map::defs::load("render/parts")?, map::defs::load("render/font")?).map_err(|e| anyhow!("defs/render/{e}"))
 }
 
 /// the row a prop is drawn by

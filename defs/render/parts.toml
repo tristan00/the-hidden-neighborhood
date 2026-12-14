@@ -1022,24 +1022,24 @@ vars = { floor_h = 0.6 }
 parts = [
   { shape = "box", at = [0, "d/2", "floor_h - 0.05"], size = ["w", "d", 0.05], material = "prop", colour = [140, 105, 70] },
   { shape = "box", at = [0, "d/2", 0], size = ["w", "d - 0.1", "floor_h - 0.05"], colour = [150, 148, 142] },
-  { shape = "box", at = [0, "d + 0.14 + 0.28 * i", 0], size = [1.2, 0.28, "floor_h - 0.17 * (i + 1)"], colour = [150, 148, 142], repeat = { n = "floor(floor_h / 0.17) - 1" } },
+  { shape = "box", at = [0, "d + 0.14 + 0.28 * i", 0], size = [1.2, 0.28, "floor_h - (i + 1) * floor_h / max(floor(floor_h / 0.17 + 0.5), 1)"], colour = [150, 148, 142], repeat = { n = "floor(floor_h / 0.17 + 0.5) - 1" } },
   { shape = "post", at = ["-w/2 + 0.1", "d - 0.1", "floor_h"], r = 0.07, size = [0, 0, "h - floor_h - 0.25"], material = "prop", colour = [230, 228, 220], repeat = { n = 2, step = ["w - 0.2", 0, 0] } },
   { shape = "box", at = [0, "d/2", "h - 0.25"], size = ["w + 0.2", "d + 0.2", 0.25], material = "roof", colour = [110, 90, 80] },
 ]
 # steps up to a door: risers of 0.17 m and treads of 0.28 m (IRC R311.7.5 and Approved Document K
 # 1.1: risers 150-196 mm, treads 254-280 mm) from the ground up to the element's height, the top
-# step against the wall
+# step against the wall; the rise split into the whole number of risers nearest 0.17 m each
 [kind.steps]
 size = [1.2, 0.84, 0.51]
 material = "wall"
-parts = [{ shape = "box", at = [0, "0.14 + 0.28 * i", 0], size = ["w", 0.28, "h - 0.17 * i"], colour = [175, 170, 160], tint = true, repeat = { n = "floor(h / 0.17)" } }]
+parts = [{ shape = "box", at = [0, "0.14 + 0.28 * i", 0], size = ["w", 0.28, "h - i * h / max(floor(h / 0.17 + 0.5), 1)"], colour = [175, 170, 160], tint = true, repeat = { n = "max(floor(h / 0.17 + 0.5), 1)" } }]
 # a stoop: a landing 1 m out at the floor's height and its steps down in front
 [kind.stoop]
 size = [1.4, 1.5, 0.9]
 material = "wall"
 parts = [
   { shape = "box", at = [0, 0.5, 0], size = ["w", 1.0, "h"], colour = [175, 170, 160], tint = true },
-  { shape = "box", at = [0, "1.14 + 0.28 * i", 0], size = ["w", 0.28, "h - 0.17 * (i + 1)"], colour = [175, 170, 160], tint = true, repeat = { n = "floor(h / 0.17) - 1" } },
+  { shape = "box", at = [0, "1.14 + 0.28 * i", 0], size = ["w", 0.28, "h - (i + 1) * h / max(floor(h / 0.17 + 0.5), 1)"], colour = [175, 170, 160], tint = true, repeat = { n = "floor(h / 0.17 + 0.5) - 1" } },
 ]
 # a fire escape: a platform at each storey above the first (storey apart: 3 m, a common
 # floor-to-floor height, unless the element states its own) with a guard 0.95 m high of bars, a

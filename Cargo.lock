@@ -4989,6 +4989,8 @@ name = "render_kit"
 version = "0.1.0"
 dependencies = [
  "earcut",
+ "serde",
+ "toml 0.8.23",
 ]
 
 [[package]]

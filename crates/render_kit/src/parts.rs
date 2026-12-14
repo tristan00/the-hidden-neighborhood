@@ -2,7 +2,8 @@
 //! blobs, discs and plates, tubes along a path, profiles drawn along the thing's width, text plates;
 //! each part's place and size a number or an expression over the thing's own measures (its height,
 //! width, depth and numeric attributes), its colour the thing's stated colour where the part takes
-//! it, its text the thing's. A part may repeat at a step, or be drawn only when an attribute says.
+//! it, its text the thing's. A part may repeat at a step (its values may use the copy's number `i`,
+//! from 0), or be drawn only when an attribute says.
 //!
 //! The thing's frame: x across it, y out (the way it faces: a prop's bearing, away from the wall
 //! for an element), z up from its foot. A plate's front faces out and its text reads from there.
@@ -85,6 +86,9 @@ pub struct Kind {
     pub size: [f64; 3],
     /// the material its parts take unless they name one
     pub material: String,
+    /// further measures its parts use (a count, an arm's reach) when the thing does not state them
+    #[serde(default)]
+    pub vars: BTreeMap<String, f64>,
     pub parts: Vec<Part>,
     /// further parts by the thing's `form` attribute
     #[serde(default)]
@@ -125,6 +129,13 @@ pub struct Kit {
 }
 
 impl Kit {
+    /// the table and its font, checked
+    pub fn new(table: Table, font: Font) -> Result<Kit, String> {
+        let k = Kit { table, font };
+        k.check()?;
+        Ok(k)
+    }
+
     /// every kind's parts evaluate at its own size, and the marker for unknown kinds exists
     pub fn check(&self) -> Result<(), String> {
         if !self.table.kind.contains_key(&self.table.unknown) {
@@ -171,21 +182,18 @@ impl Kit {
             "w" => Some(k.size[0]),
             "d" => Some(k.size[1]),
             "h" => Some(k.size[2]),
-            _ => None,
+            _ => k.vars.get(n).copied(),
         };
-        let var = |n: &str| t.nums.get(n).copied().filter(|v| *v > 0.0).or_else(|| size(n));
-        let ev = |v: &V| v.of(&var);
+        let stated = |n: &str| t.nums.get(n).copied().filter(|v| *v > 0.0).or_else(|| size(n));
         let (n, step) = match &part.repeat {
-            Some(r) => (ev(&r.n)?.floor().max(0.0) as usize, [ev(&r.step[0])?, ev(&r.step[1])?, ev(&r.step[2])?]),
+            Some(r) => {
+                let ev = |v: &V| v.of(&stated);
+                (ev(&r.n)?.floor().max(0.0) as usize, [ev(&r.step[0])?, ev(&r.step[1])?, ev(&r.step[2])?])
+            }
             None => (1, [0.0; 3]),
         };
         let material = if part.material.is_empty() { &k.material } else { &part.material };
         let paint = Paint::new(material, if part.tint { t.colour.unwrap_or(part.colour) } else { part.colour });
-        let at = [ev(&part.at[0])?, ev(&part.at[1])?, ev(&part.at[2])?];
-        let sz = [ev(&part.size[0])?, ev(&part.size[1])?, ev(&part.size[2])?];
-        let (r, r1) = (ev(&part.r)?, ev(&part.r1)?);
-        let path: Vec<P3> = part.path.iter().map(|q| Ok([ev(&q[0])?, ev(&q[1])?, ev(&q[2])?])).collect::<Result<_, String>>()?;
-        let turn = ev(&part.turn)?;
         let sides = if part.sides > 0 { part.sides } else { self.table.sides };
         // the frame: x across (right of the way it faces), y out, z up
         let ax = [t.out[1], -t.out[0]];
@@ -196,6 +204,13 @@ impl Kit {
         let za: P3 = [0.0, 0.0, 1.0];
         let neg = |v: P3| [-v[0], -v[1], -v[2]];
         for i in 0..n {
+            let var = |name: &str| if name == "i" { Some(i as f64) } else { stated(name) };
+            let ev = |v: &V| v.of(&var);
+            let at = [ev(&part.at[0])?, ev(&part.at[1])?, ev(&part.at[2])?];
+            let sz = [ev(&part.size[0])?, ev(&part.size[1])?, ev(&part.size[2])?];
+            let (r, r1) = (ev(&part.r)?, ev(&part.r1)?);
+            let path: Vec<P3> = part.path.iter().map(|q| Ok([ev(&q[0])?, ev(&q[1])?, ev(&q[2])?])).collect::<Result<_, String>>()?;
+            let turn = ev(&part.turn)?;
             let o = [at[0] + step[0] * i as f64, at[1] + step[1] * i as f64, at[2] + step[2] * i as f64];
             let (z0, z1) = (t.z + o[2], t.z + o[2] + sz[2]);
             match part.shape.as_str() {

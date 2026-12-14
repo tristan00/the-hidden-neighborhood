@@ -1,10 +1,12 @@
 //! Buildings as pieces: walls from the base (reaching down to the lowest ground under the outline)
 //! up to a flat roof at the eave or the roof form the map names, cut from planes; mapped parts
-//! drawn as buildings of their own; doors, windows and shop fronts. Each drawn thing is one module
+//! drawn as buildings of their own; doors, windows and shop fronts; what is built onto them
+//! (element.rs, from the part table). Each drawn thing is one module
 //! with its values in defs/render/<module>.toml.
 
 mod building;
 mod doors;
+mod element;
 mod forms;
 mod parts;
 mod roof;
@@ -19,7 +21,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 
 /// material keys (defs/render/materials.toml)
-pub const MATERIALS: &[&str] = &["wall", "roof", "door", "window", "sign"];
+pub const MATERIALS: &[&str] = &["wall", "roof", "door", "window", "sign", "prop", "glass", "fabric", "foliage"];
 
 /// wall colours by material (defs/render/walls.toml)
 #[derive(Deserialize)]
@@ -56,6 +58,8 @@ pub(crate) fn colour(stated: &[u8], table: &BTreeMap<String, Rgb>, material: &st
 /// every building the map holds, set on `ground` where the map has terrain
 pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
     let d = Defs::load()?;
+    let kit = element::load()?;
+    let mut unknown_elements = BTreeMap::new();
     let mut b = Builder::new(ground.cloned());
     unknown_forms(map, &d);
     let boxes: Vec<[f64; 4]> = map.buildings.iter().map(|bl| bbox(&bl.rings)).collect();
@@ -76,8 +80,12 @@ pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
             // its own outline is not drawn: only other buildings and its parts stand against a part
             parts::draw(&mut b, bl, &d, foot, &|p| on_floor(p, false));
         }
+        element::draw(&mut b, bl, &kit, &mut unknown_elements)?;
     }
     b.stand(None);
+    if !unknown_elements.is_empty() {
+        eprintln!("building elements with no row in defs/render/parts.toml, drawn as its unknown marker: {unknown_elements:?}");
+    }
     Ok(b.finish())
 }
 
