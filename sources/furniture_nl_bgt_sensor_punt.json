@@ -1,0 +1,54 @@
+{
+ "id": "furniture_nl_bgt_sensor_punt",
+ "name": "BGT sensor punt: cameras and sensors (Netherlands)",
+ "license": "CC0 (BGT, Basisregistratie Grootschalige Topografie, via PDOK)",
+ "notes": [
+  "OGC API Features https://api.pdok.nl/lv/bgt/ogc/v1 (Basisregistratie Grootschalige Topografie, PDOK). The API serves every past version of each object too; the CQL2 filter 'eind_registratie IS NULL' (filter-lang=cql2-text, checked 2026-12-13) keeps only current versions, and the rules also require eind_registratie absent and status 'bestaand' (existing; 'plan' objects are planned).",
+  "Collection sensor_punt.",
+  "plus_type (IMGeo TypeSensorPlus, niet-bgt records): camera -> furniture type surveillance (OSM man_made=surveillance); other sensors (detectielus = induction loop, windmeter, debietmeter ...) are in the road or on masts and are not read. Values seen over Rotterdam 2026-12-13: camera.",
+  "IMGeo value lists: Gegevenscatalogus IMGeo (https://docs.geostandaarden.nl/imgeo/catalogus/imgeo/, sections 3.2 and 8; PDOK serves IMGeo 2.1 codespaces with the same value strings); values seen in the data at Amsterdam, Utrecht and Rotterdam on 2026-12-13."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.75,
+   3.35,
+   53.56,
+   7.23
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "sample": [
+  51.9222,
+  4.4716
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://api.pdok.nl/lv/bgt/ogc/v1/collections/sensor_punt/items?bbox={w},{s},{e},{n}&limit=1000&f=json&filter=eind_registratie%20IS%20NULL&filter-lang=cql2-text",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "eind_registratie": "!*",
+    "status": "bestaand",
+    "plus_type": "camera"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "surveillance"
+   },
+   "attrs": {
+    "register_id": "lokaal_id"
+   }
+  }
+ ]
+}

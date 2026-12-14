@@ -7,6 +7,7 @@
   "Collection wegdeel.",
   "functie (BGT FunctieWeg): rijbaan autosnelweg (motorway) -> motorway; rijbaan autoweg (expressway) -> trunk; rijbaan regionale weg / lokale weg -> road; OV-baan (bus/tram lane) -> busway; woonerf -> living_street; fietspad -> cycleway; voetpad, voetgangersgebied -> footway; voetpad op trap -> steps; ruiterpad -> bridleway; overweg -> level_crossing: all road_area with that type. parkeervlak (parking area) -> parking; inrit (driveway) -> paved_area class driveway; spoorbaan (track bed) -> landuse railway; baan voor vliegverkeer (runway) is not taken.",
   "surface: plus_fysiek_voorkomen (FysiekVoorkomenWegPlus etc.) read first, else the BGT fysiek_voorkomen. asfalt -> asphalt; cementbeton -> concrete; betonstraatstenen (concrete pavers), tegels (tiles), sierbestrating (decorative paving) -> paving_stones; gebakken klinkers (clay bricks) -> bricks; beton element -> concrete:plates; grasklinkers -> grass_paver; schelpen -> shells; grind -> gravel; gravel -> fine_gravel; boomschors -> woodchips; zand -> sand; puin (rubble) and kunststof (synthetic) have no OSM surface (null). BGT level: gesloten verharding (closed paving: asphalt, concrete) -> paved; open verharding (elements: pavers, tiles, bricks) -> paving_stones; half verhard -> compacted; onverhard -> unpaved. layer = relatieve_hoogteligging (level relative to the ground: 0 at ground, 1 above, -1 below).",
+  "plus_functie (IMGeo FunctieWegPlus) verkeersdrempel = a speed hump or table built into the carriageway -> traffic_calming hump on the road_area (78 of 1000 parts over Utrecht centre, 2026-12-13); other plus_functie values state no traffic calming.",
   "IMGeo value lists: Gegevenscatalogus IMGeo (https://docs.geostandaarden.nl/imgeo/catalogus/imgeo/, sections 3.2 and 8; PDOK serves IMGeo 2.1 codespaces with the same value strings); values seen in the data at Amsterdam, Utrecht and Rotterdam on 2026-12-13."
  ],
  "role": "facts",
@@ -241,7 +242,8 @@
    "attrs": {
     "type": "functie",
     "surface": "plus_fysiek_voorkomen|fysiek_voorkomen",
-    "layer": "relatieve_hoogteligging"
+    "layer": "relatieve_hoogteligging",
+    "traffic_calming": "plus_functie"
    },
    "group": "w",
    "codes": {
@@ -359,6 +361,16 @@
      [
       "groenvoorziening",
       "grass"
+     ]
+    ],
+    "traffic_calming": [
+     [
+      "verkeersdrempel",
+      "hump"
+     ],
+     [
+      "*",
+      null
      ]
     ]
    }
