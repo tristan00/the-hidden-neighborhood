@@ -1,0 +1,99 @@
+{
+ "id": "atp_places",
+ "name": "AllThePlaces chain-store locations",
+ "license": "CC0 1.0 (AllThePlaces)",
+ "notes": [
+  "Release: the run_id of AllThePlaces' latest weekly run (data.alltheplaces.xyz/runs/latest.json, asked again daily, which also names its pmtiles_url); the archive is alltheplaces-data.openaddresses.io/runs/<run>/output.pmtiles.",
+  "The archive is cut by tippecanoe with --maximum-zoom=15 --cluster-maxzoom=g (archive metadata generator_options): every point is in its own feature at zoom 15. Fields are OpenStreetMap tags as each spider publishes them (alltheplaces.xyz, docs: brand, brand:wikidata, name, shop, amenity, ...); contact fields are not read.",
+  "Claims: shop (the kind sources/osm.json and overture_places give, which observe_buildings reads for businesses) with type = the shop / office / craft / amenity value, name, brand, brand_wikidata.",
+  "Priority 45: a chain's own published store (brand, name, category) over Overture places (40), under OpenStreetMap's mapped shops (50). Points from several sources meeting at one store are fused by observe's point match.",
+  "Licence: AllThePlaces data is published under CC0 1.0 (alltheplaces.xyz)."
+ ],
+ "role": "facts",
+ "adapter": "pmtiles",
+ "priority": 45,
+ "coverage": "global",
+ "sample": [
+  40.0366,
+  -83.0175
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "index": "https://data.alltheplaces.xyz/runs/latest.json",
+  "release_at": "/run_id",
+  "url": "https://alltheplaces-data.openaddresses.io/runs/{release}/output.pmtiles",
+  "layer": "alltheplaces",
+  "zoom": 15,
+  "drop_fields": [
+   "phone",
+   "email",
+   "website",
+   "contact:email",
+   "contact:phone",
+   "contact:website",
+   "contact:facebook",
+   "contact:instagram",
+   "contact:twitter",
+   "@edit_url"
+  ],
+  "head_bytes": 16384
+ },
+ "rules": [
+  {
+   "match": {
+    "shop": "*!no|vacant"
+   },
+   "kind": "shop",
+   "geom": "point",
+   "attrs": {
+    "type": "shop",
+    "name": "name",
+    "brand": "brand",
+    "brand_wikidata": "brand:wikidata"
+   },
+   "group": "biz"
+  },
+  {
+   "match": {
+    "amenity": "restaurant|cafe|bar|pub|fast_food|bank|pharmacy|dentist|doctors|clinic|ice_cream|post_office|veterinary|car_wash|car_rental|fuel"
+   },
+   "kind": "shop",
+   "geom": "point",
+   "attrs": {
+    "type": "amenity",
+    "name": "name",
+    "brand": "brand",
+    "brand_wikidata": "brand:wikidata"
+   },
+   "group": "biz"
+  },
+  {
+   "match": {
+    "office": "*"
+   },
+   "kind": "shop",
+   "geom": "point",
+   "attrs": {
+    "type": "office",
+    "name": "name",
+    "brand": "brand",
+    "brand_wikidata": "brand:wikidata"
+   },
+   "group": "biz"
+  },
+  {
+   "match": {
+    "craft": "*"
+   },
+   "kind": "shop",
+   "geom": "point",
+   "attrs": {
+    "type": "craft",
+    "name": "name",
+    "brand": "brand",
+    "brand_wikidata": "brand:wikidata"
+   },
+   "group": "biz"
+  }
+ ]
+}

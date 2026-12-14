@@ -1,0 +1,741 @@
+{
+ "id": "overture_transportation",
+ "name": "Overture Maps transportation segments",
+ "license": "ODbL 1.0, © OpenStreetMap contributors, Overture Maps Foundation",
+ "notes": [
+  "Release: the `latest` entry of Overture's STAC catalogue (stac.overturemaps.org/catalog.json), asked again daily; the release's transportation catalogue (stac.overturemaps.org/<release>/transportation/catalog.json) links tiles.overturemaps.org/<release>/transportation.pmtiles as rel=pmtiles.",
+  "Fields: Overture schema, transportation theme, segment (docs.overturemaps.org/schema/reference/transportation/segment), as the PMTiles' vector_layers metadata lists them: subtype (road, rail, water), class, subclass, subclass_rules, road_flags / rail_flags (values is_bridge, is_tunnel, is_link, is_under_construction, is_abandoned, is_covered, is_indoor; rail also is_disused, is_passenger, is_freight), road_surface (unknown, paved, unpaved, gravel, dirt, paving_stones, metal), speed_limits (max_speed {value, unit}), width_rules (value, m), level_rules (value: the layer), access_restrictions (access_type denied, allowed, designated; when {heading, mode, ...}).",
+  "Ranged rules: every one of those rules may hold over `between` [from, to] fractions of the segment only; the line is cut at each range end and each stretch is read alone, so a bridge flag marks only its stretch (synthesis STR036: whole-segment bridge flags made whole streets bridges). A rule with a `when` condition is read only under its condition (speed_limits[mode=hgv]..., not the plain speed limit). A segment not whole within the tiles read has its ranged rules left out (counted in the note).",
+  "Claim kinds and attributes are those sources/osm.json gives and observe_streets reads: road {class (OSM highway words; Overture's classes are the same words, subclass link gives <class>_link), name, surface, bridge, tunnel, layer, width, oneway (denied heading backward: one-way along the line), access, service}, sidewalk, crossing_line, path, rail {type, bridge, tunnel, layer}. maxspeed and maxspeed_unit carry the unconditional speed limit and its unit (km/h or mph) as published.",
+  "Not in the tiles: lanes (the schema dropped them), cycle lanes on roads. Segments flagged abandoned or under construction, and disused rail, are not read.",
+  "Stitching: Planetiler cuts segments at tile edges; pieces sharing the GERS `id` are joined on a grid of 1e7 steps per tile unit, ends within 2 steps of a tile edge lying on it (as for buildings).",
+  "Priority 40: under OpenStreetMap (50), from which most segments come, so OSM's ways and tags win where both map a street; Overture adds what OSM lacks (TomTom-derived segments and speed limits where OSM has none).",
+  "Licence: the transportation theme is ODbL 1.0 (docs.overturemaps.org/attribution)."
+ ],
+ "role": "facts",
+ "adapter": "pmtiles",
+ "priority": 40,
+ "coverage": "global",
+ "sample": [
+  40.0423,
+  -83.0201
+ ],
+ "tile_zoom": 14,
+ "params": {
+  "index": "https://stac.overturemaps.org/catalog.json",
+  "release_at": "/latest",
+  "url": "https://tiles.overturemaps.org/{release}/transportation.pmtiles",
+  "layer": "segment",
+  "zoom": 14,
+  "id_field": "id",
+  "drop_fields": [
+   "sources",
+   "names",
+   "connectors",
+   "routes",
+   "destinations",
+   "prohibited_transitions"
+  ],
+  "head_bytes": 16384,
+  "stitch": {
+   "quantum": 10000000.0,
+   "seam_tolerance": 2
+  },
+  "ranged": {
+   "fields": [
+    "road_flags",
+    "rail_flags",
+    "road_surface",
+    "speed_limits",
+    "width_rules",
+    "level_rules",
+    "access_restrictions",
+    "subclass_rules"
+   ],
+   "range_key": "between",
+   "condition_key": "when"
+  }
+ },
+ "rules": [
+  {
+   "match": {
+    "subtype": "road",
+    "class": "motorway|trunk|primary|secondary|tertiary",
+    "road_flags.values.is_abandoned": "!*",
+    "road_flags.values.is_under_construction": "!*",
+    "subclass": "link"
+   },
+   "kind": "road",
+   "geom": "line",
+   "attrs": {
+    "class": "class",
+    "name": "@name",
+    "surface": "road_surface.value",
+    "bridge": "road_flags.values.is_bridge",
+    "tunnel": "road_flags.values.is_tunnel",
+    "layer": "level_rules.value",
+    "width": "width_rules.value",
+    "maxspeed": "speed_limits.max_speed.value",
+    "maxspeed_unit": "speed_limits.max_speed.unit",
+    "oneway": "access_restrictions[heading=backward].access_type",
+    "access": "access_restrictions.access_type"
+   },
+   "codes": {
+    "bridge": [
+     [
+      "true",
+      "yes"
+     ]
+    ],
+    "tunnel": [
+     [
+      "true",
+      "yes"
+     ]
+    ],
+    "surface": [
+     [
+      "unknown",
+      null
+     ],
+     [
+      "paved",
+      "paved"
+     ],
+     [
+      "unpaved",
+      "unpaved"
+     ],
+     [
+      "gravel",
+      "gravel"
+     ],
+     [
+      "dirt",
+      "dirt"
+     ],
+     [
+      "paving_stones",
+      "paving_stones"
+     ],
+     [
+      "metal",
+      "metal"
+     ]
+    ],
+    "oneway": [
+     [
+      "denied",
+      "yes"
+     ]
+    ],
+    "access": [
+     [
+      "denied",
+      "no"
+     ],
+     [
+      "allowed",
+      "yes"
+     ],
+     [
+      "designated",
+      "designated"
+     ]
+    ],
+    "class": [
+     [
+      "motorway",
+      "motorway_link"
+     ],
+     [
+      "trunk",
+      "trunk_link"
+     ],
+     [
+      "primary",
+      "primary_link"
+     ],
+     [
+      "secondary",
+      "secondary_link"
+     ],
+     [
+      "tertiary",
+      "tertiary_link"
+     ]
+    ]
+   },
+   "group": "road"
+  },
+  {
+   "match": {
+    "subtype": "road",
+    "class": "motorway|trunk|primary|secondary|tertiary",
+    "road_flags.values.is_abandoned": "!*",
+    "road_flags.values.is_under_construction": "!*",
+    "subclass_rules.value": "link"
+   },
+   "kind": "road",
+   "geom": "line",
+   "attrs": {
+    "class": "class",
+    "name": "@name",
+    "surface": "road_surface.value",
+    "bridge": "road_flags.values.is_bridge",
+    "tunnel": "road_flags.values.is_tunnel",
+    "layer": "level_rules.value",
+    "width": "width_rules.value",
+    "maxspeed": "speed_limits.max_speed.value",
+    "maxspeed_unit": "speed_limits.max_speed.unit",
+    "oneway": "access_restrictions[heading=backward].access_type",
+    "access": "access_restrictions.access_type"
+   },
+   "codes": {
+    "bridge": [
+     [
+      "true",
+      "yes"
+     ]
+    ],
+    "tunnel": [
+     [
+      "true",
+      "yes"
+     ]
+    ],
+    "surface": [
+     [
+      "unknown",
+      null
+     ],
+     [
+      "paved",
+      "paved"
+     ],
+     [
+      "unpaved",
+      "unpaved"
+     ],
+     [
+      "gravel",
+      "gravel"
+     ],
+     [
+      "dirt",
+      "dirt"
+     ],
+     [
+      "paving_stones",
+      "paving_stones"
+     ],
+     [
+      "metal",
+      "metal"
+     ]
+    ],
+    "oneway": [
+     [
+      "denied",
+      "yes"
+     ]
+    ],
+    "access": [
+     [
+      "denied",
+      "no"
+     ],
+     [
+      "allowed",
+      "yes"
+     ],
+     [
+      "designated",
+      "designated"
+     ]
+    ],
+    "class": [
+     [
+      "motorway",
+      "motorway_link"
+     ],
+     [
+      "trunk",
+      "trunk_link"
+     ],
+     [
+      "primary",
+      "primary_link"
+     ],
+     [
+      "secondary",
+      "secondary_link"
+     ],
+     [
+      "tertiary",
+      "tertiary_link"
+     ]
+    ]
+   },
+   "group": "road"
+  },
+  {
+   "match": {
+    "subtype": "road",
+    "class": "service",
+    "road_flags.values.is_abandoned": "!*",
+    "road_flags.values.is_under_construction": "!*"
+   },
+   "kind": "road",
+   "geom": "line",
+   "attrs": {
+    "class": "class",
+    "name": "@name",
+    "surface": "road_surface.value",
+    "bridge": "road_flags.values.is_bridge",
+    "tunnel": "road_flags.values.is_tunnel",
+    "layer": "level_rules.value",
+    "width": "width_rules.value",
+    "maxspeed": "speed_limits.max_speed.value",
+    "maxspeed_unit": "speed_limits.max_speed.unit",
+    "oneway": "access_restrictions[heading=backward].access_type",
+    "access": "access_restrictions.access_type",
+    "service": "subclass_rules.value|subclass"
+   },
+   "codes": {
+    "bridge": [
+     [
+      "true",
+      "yes"
+     ]
+    ],
+    "tunnel": [
+     [
+      "true",
+      "yes"
+     ]
+    ],
+    "surface": [
+     [
+      "unknown",
+      null
+     ],
+     [
+      "paved",
+      "paved"
+     ],
+     [
+      "unpaved",
+      "unpaved"
+     ],
+     [
+      "gravel",
+      "gravel"
+     ],
+     [
+      "dirt",
+      "dirt"
+     ],
+     [
+      "paving_stones",
+      "paving_stones"
+     ],
+     [
+      "metal",
+      "metal"
+     ]
+    ],
+    "oneway": [
+     [
+      "denied",
+      "yes"
+     ]
+    ],
+    "access": [
+     [
+      "denied",
+      "no"
+     ],
+     [
+      "allowed",
+      "yes"
+     ],
+     [
+      "designated",
+      "designated"
+     ]
+    ],
+    "service": [
+     [
+      "driveway",
+      "driveway"
+     ],
+     [
+      "parking_aisle",
+      "parking_aisle"
+     ],
+     [
+      "alley",
+      "alley"
+     ]
+    ]
+   },
+   "group": "road"
+  },
+  {
+   "match": {
+    "subtype": "road",
+    "class": "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|pedestrian|service",
+    "road_flags.values.is_abandoned": "!*",
+    "road_flags.values.is_under_construction": "!*"
+   },
+   "kind": "road",
+   "geom": "line",
+   "attrs": {
+    "class": "class",
+    "name": "@name",
+    "surface": "road_surface.value",
+    "bridge": "road_flags.values.is_bridge",
+    "tunnel": "road_flags.values.is_tunnel",
+    "layer": "level_rules.value",
+    "width": "width_rules.value",
+    "maxspeed": "speed_limits.max_speed.value",
+    "maxspeed_unit": "speed_limits.max_speed.unit",
+    "oneway": "access_restrictions[heading=backward].access_type",
+    "access": "access_restrictions.access_type"
+   },
+   "codes": {
+    "bridge": [
+     [
+      "true",
+      "yes"
+     ]
+    ],
+    "tunnel": [
+     [
+      "true",
+      "yes"
+     ]
+    ],
+    "surface": [
+     [
+      "unknown",
+      null
+     ],
+     [
+      "paved",
+      "paved"
+     ],
+     [
+      "unpaved",
+      "unpaved"
+     ],
+     [
+      "gravel",
+      "gravel"
+     ],
+     [
+      "dirt",
+      "dirt"
+     ],
+     [
+      "paving_stones",
+      "paving_stones"
+     ],
+     [
+      "metal",
+      "metal"
+     ]
+    ],
+    "oneway": [
+     [
+      "denied",
+      "yes"
+     ]
+    ],
+    "access": [
+     [
+      "denied",
+      "no"
+     ],
+     [
+      "allowed",
+      "yes"
+     ],
+     [
+      "designated",
+      "designated"
+     ]
+    ]
+   },
+   "group": "road"
+  },
+  {
+   "match": {
+    "subtype": "road",
+    "class": "footway|path|cycleway",
+    "road_flags.values.is_abandoned": "!*",
+    "road_flags.values.is_under_construction": "!*",
+    "subclass": "sidewalk"
+   },
+   "kind": "sidewalk",
+   "geom": "line",
+   "attrs": {
+    "width": "width_rules.value",
+    "surface": "road_surface.value"
+   },
+   "codes": {
+    "surface": [
+     [
+      "unknown",
+      null
+     ],
+     [
+      "paved",
+      "paved"
+     ],
+     [
+      "unpaved",
+      "unpaved"
+     ],
+     [
+      "gravel",
+      "gravel"
+     ],
+     [
+      "dirt",
+      "dirt"
+     ],
+     [
+      "paving_stones",
+      "paving_stones"
+     ],
+     [
+      "metal",
+      "metal"
+     ]
+    ]
+   },
+   "group": "road"
+  },
+  {
+   "match": {
+    "subtype": "road",
+    "class": "footway|path|cycleway",
+    "road_flags.values.is_abandoned": "!*",
+    "road_flags.values.is_under_construction": "!*",
+    "subclass_rules.value": "sidewalk"
+   },
+   "kind": "sidewalk",
+   "geom": "line",
+   "attrs": {
+    "width": "width_rules.value",
+    "surface": "road_surface.value"
+   },
+   "codes": {
+    "surface": [
+     [
+      "unknown",
+      null
+     ],
+     [
+      "paved",
+      "paved"
+     ],
+     [
+      "unpaved",
+      "unpaved"
+     ],
+     [
+      "gravel",
+      "gravel"
+     ],
+     [
+      "dirt",
+      "dirt"
+     ],
+     [
+      "paving_stones",
+      "paving_stones"
+     ],
+     [
+      "metal",
+      "metal"
+     ]
+    ]
+   },
+   "group": "road"
+  },
+  {
+   "match": {
+    "subtype": "road",
+    "class": "footway|path|cycleway",
+    "road_flags.values.is_abandoned": "!*",
+    "road_flags.values.is_under_construction": "!*",
+    "subclass": "crosswalk|cycle_crossing"
+   },
+   "kind": "crossing_line",
+   "geom": "line",
+   "attrs": {},
+   "set": {
+    "crossing": "yes"
+   },
+   "group": "road"
+  },
+  {
+   "match": {
+    "subtype": "road",
+    "class": "footway|path|cycleway",
+    "road_flags.values.is_abandoned": "!*",
+    "road_flags.values.is_under_construction": "!*",
+    "subclass_rules.value": "crosswalk|cycle_crossing"
+   },
+   "kind": "crossing_line",
+   "geom": "line",
+   "attrs": {},
+   "set": {
+    "crossing": "yes"
+   },
+   "group": "road"
+  },
+  {
+   "match": {
+    "subtype": "road",
+    "class": "footway|path|cycleway|steps|bridleway|track",
+    "road_flags.values.is_abandoned": "!*",
+    "road_flags.values.is_under_construction": "!*"
+   },
+   "kind": "path",
+   "geom": "line",
+   "attrs": {
+    "class": "class",
+    "width": "width_rules.value",
+    "surface": "road_surface.value",
+    "access": "access_restrictions.access_type",
+    "bridge": "road_flags.values.is_bridge",
+    "tunnel": "road_flags.values.is_tunnel"
+   },
+   "codes": {
+    "bridge": [
+     [
+      "true",
+      "yes"
+     ]
+    ],
+    "tunnel": [
+     [
+      "true",
+      "yes"
+     ]
+    ],
+    "surface": [
+     [
+      "unknown",
+      null
+     ],
+     [
+      "paved",
+      "paved"
+     ],
+     [
+      "unpaved",
+      "unpaved"
+     ],
+     [
+      "gravel",
+      "gravel"
+     ],
+     [
+      "dirt",
+      "dirt"
+     ],
+     [
+      "paving_stones",
+      "paving_stones"
+     ],
+     [
+      "metal",
+      "metal"
+     ]
+    ],
+    "access": [
+     [
+      "denied",
+      "no"
+     ],
+     [
+      "allowed",
+      "yes"
+     ],
+     [
+      "designated",
+      "designated"
+     ]
+    ]
+   },
+   "group": "road"
+  },
+  {
+   "match": {
+    "subtype": "rail",
+    "class": "standard_gauge|narrow_gauge|tram|light_rail|subway|monorail|funicular",
+    "rail_flags.values.is_abandoned": "!*",
+    "rail_flags.values.is_disused": "!*",
+    "rail_flags.values.is_under_construction": "!*"
+   },
+   "kind": "rail",
+   "geom": "line",
+   "attrs": {
+    "type": "class",
+    "bridge": "rail_flags.values.is_bridge",
+    "tunnel": "rail_flags.values.is_tunnel",
+    "layer": "level_rules.value"
+   },
+   "codes": {
+    "type": [
+     [
+      "standard_gauge",
+      "rail"
+     ],
+     [
+      "narrow_gauge",
+      "narrow_gauge"
+     ],
+     [
+      "tram",
+      "tram"
+     ],
+     [
+      "light_rail",
+      "light_rail"
+     ],
+     [
+      "subway",
+      "subway"
+     ],
+     [
+      "monorail",
+      "monorail"
+     ],
+     [
+      "funicular",
+      "funicular"
+     ]
+    ],
+    "bridge": [
+     [
+      "true",
+      "yes"
+     ]
+    ],
+    "tunnel": [
+     [
+      "true",
+      "yes"
+     ]
+    ]
+   },
+   "group": "rail"
+  }
+ ]
+}

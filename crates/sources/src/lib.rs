@@ -7,6 +7,7 @@ pub mod gbif;
 pub mod geojsonl;
 pub mod gml;
 pub mod mvt;
+pub mod mvt_stitch;
 pub mod osm;
 pub mod pmtiles;
 pub mod probe;
