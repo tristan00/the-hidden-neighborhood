@@ -199,6 +199,11 @@ fn yards(m: &Map, d: &Def) -> Result<Check> {
     pts.extend(m.shrubs.iter().filter_map(|s| s.rings.first().and_then(|r| r.first()).map(|q| Point::new(q[0], q[1]))));
     pts.extend(m.surfaces.iter().filter_map(|s| s.rings.first().and_then(|r| r.first()).map(|q| Point::new(q[0], q[1]))));
     pts.extend(m.barriers.iter().filter_map(|b| b.line.first().map(|q| Point::new(q[0], q[1]))));
+    // a map fill has not run on (observed only) may have empty yards: only filled maps are judged
+    let filled = !m.interiors.is_empty() || m.props.iter().any(|p| !p.filled_by.is_empty()) || m.surfaces.iter().any(|s| !s.filled_by.is_empty());
+    if !filled {
+        return Ok(c);
+    }
     for l in m.lots.iter().filter(|l| lived(m, l, d)) {
         c.tested += 1;
         let lot = poly(&l.rings);
@@ -224,7 +229,7 @@ fn fences(m: &Map, d: &Def) -> Check {
     let (obs, fil) = (with(false), with(true));
     c.tested = 1;
     if obs > 0.0 && fil > obs * d.fence_factor {
-        c.failed.push(format!("{:.0}% of lived-in lots have a filled barrier, {:.0}% an observed one", fil * 100.0, obs * 100.0));
+        c.failed.push(format!("a share of {fil:.2} of lived-in lots have a filled barrier, {obs:.2} an observed one"));
     }
     c
 }
