@@ -40,7 +40,7 @@ pub struct Row {
     /// values that mean "not known" (null and an absent key always do)
     #[serde(default)]
     missing: Vec<toml::Value>,
-    /// only objects whose fields hold one of these values
+    /// only objects whose fields hold one of these values (`!value`: any value but that)
     #[serde(default)]
     when: BTreeMap<String, Vec<String>>,
     /// conditioning keys, finest first: the first set with enough samples is used
@@ -210,7 +210,13 @@ fn fill_row(c: &mut Ctx, d: &Def, row: &Row, v: &mut Value) -> Result<()> {
             measure: (!row.measure.is_empty()).then(|| measure(o, &row.measure)).flatten(),
         })
         .collect();
-    let applies = |o: &Value| row.when.iter().all(|(k, vals)| vals.contains(&get(o, k).map(text).unwrap_or_default()));
+    // `!value` keeps every object whose field is not that value
+    let applies = |o: &Value| {
+        row.when.iter().all(|(k, vals)| {
+            let v = get(o, k).map(text).unwrap_or_default();
+            vals.iter().any(|x| *x == v) || vals.iter().any(|x| x.strip_prefix('!').is_some_and(|n| n != v))
+        })
+    };
     // the observed values, by key set and bucket
     let mut place: Vec<BTreeMap<Vec<String>, Dist>> = vec![BTreeMap::new(); row.keys.len()];
     let mut ratios: Vec<BTreeMap<Vec<String>, Vec<f64>>> = vec![BTreeMap::new(); row.keys.len()];

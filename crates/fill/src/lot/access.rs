@@ -39,9 +39,18 @@ fn kinds_near(m: &Map, kinds: &[String], q: P, r: f64) -> bool {
     })
 }
 
-/// widths of observed surfaces of these kinds (the short side of each one's bounding rectangle)
+/// widths of observed surfaces of these kinds: twice the area over the perimeter, a strip's width
+/// whatever way it bends
 fn widths(m: &Map, kinds: &[String]) -> Vec<f64> {
-    m.surfaces.iter().filter(|s| kinds.contains(&s.kind) && s.filled_by.is_empty()).filter_map(|s| gx::obb(&gx::poly_of(&s.rings)).map(|o| o.3 * 2.0)).collect()
+    m.surfaces
+        .iter()
+        .filter(|s| kinds.contains(&s.kind) && s.filled_by.is_empty())
+        .filter_map(|s| {
+            let poly = gx::poly_of(&s.rings);
+            let per: f64 = s.rings.iter().map(|r| gx::length(&line(r))).sum();
+            (per > 0.0).then(|| 2.0 * poly.unsigned_area() / per)
+        })
+        .collect()
 }
 
 fn areas(m: &Map, kinds: &[String]) -> Vec<f64> {
@@ -156,7 +165,8 @@ pub fn run(c: &mut Ctx, d: &super::Def, check: &mut Check) -> Result<()> {
                 let back = crate::common::ring_walk(&h, f64::MAX, 0.0).into_iter().min_by(|x, y| gx::dot(x.1, dir).total_cmp(&gx::dot(y.1, dir)));
                 if let Some((_, n, edge, _)) = back {
                     let wall_mid = gx::lerp(h[edge], h[edge + 1], 0.5);
-                    let centre = gx::add(wall_mid, gx::mul(n, side * 0.5 + crate::check::def().margin));
+                    // touching the wall, not in it
+                    let centre = gx::add(wall_mid, gx::mul(n, side * 0.5 + crate::check::def().margin + gx::gd().eps_len));
                     if check.fault(centre, side * 0.5).is_none() && common::inside(centre, &lot_ring) {
                         check.take(centre, side * 0.5);
                         c.map.surfaces.push(surface(&a.patio_kinds[0], common::rect(centre, n, side, side), li));

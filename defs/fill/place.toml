@@ -256,7 +256,7 @@ min_samples = 10
 [[row]]
 name = "downpipe"
 emit = "element"
-anchor = "corner"
+anchor = "building_corner"
 when = { eave = ["yes"] }
 observed = ["downpipe", "drainpipe"]
 reach = 1.0

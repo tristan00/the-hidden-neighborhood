@@ -14,6 +14,6 @@ edge_margin = 1.0
 # intersecting legs in the AASHTO Green Book (2018, section 9.5.2: angles below 60 degrees are to be
 # avoided, below 30 the corner lies far down the gore).
 corner_min_sine = 0.5
-# A kerb low point is lower than every sample within two terrain cells either way: the terrain
-# cannot place a low point finer than one cell, and a single-cell dip is noise.
+# A kerb run's lowest point within two terrain cells of an end is that end's (the run falls to the
+# street it meets): the terrain cannot place a low point finer than a cell, and one cell is noise.
 low_window_cells = 2.0

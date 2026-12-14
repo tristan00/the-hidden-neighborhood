@@ -31,12 +31,35 @@ keys = [["class"]]
 min_samples = 10
 why = "BLD58"
 
-# Wall material: the place's stated materials for the class and era, then the class.
+# Wall material: first the nearest neighbour's stated material, within the place's median distance
+# between neighbouring buildings (a block or terrace is built of one material), same class first.
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+when = { class = ["!outbuilding"] }
+keys = [["class"], []]
+near = "@neighbour"
+near_only = true
+min_samples = 10
+why = "BLD55 VIS-007"
+
+# Wall material: the place's stated materials for the class and era, then the class, then (for
+# all but outbuildings, whose sheds and garages are built otherwise) the place's whole mix.
 [[attr]]
 layer = "buildings"
 field = "wall_material"
 missing = ["unknown", ""]
 keys = [["class", "era"], ["class"]]
+min_samples = 10
+why = "BLD55 VIS-007 BLD90"
+
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+when = { class = ["!outbuilding"] }
+keys = [[]]
 min_samples = 10
 why = "BLD55 VIS-007 BLD90"
 
@@ -49,12 +72,13 @@ keys = [["wall_material"]]
 min_samples = 10
 why = "VIS-016"
 
-# Roof material: the place's stated or measured materials for the class and roof form.
+# Roof material: the place's stated or measured materials for the class and roof form, then the
+# roof form alone.
 [[attr]]
 layer = "buildings"
 field = "roof_material"
 missing = ["unknown", ""]
-keys = [["class", "roof"], ["class"]]
+keys = [["class", "roof"], ["class"], ["roof"]]
 min_samples = 10
 why = "BLD120"
 

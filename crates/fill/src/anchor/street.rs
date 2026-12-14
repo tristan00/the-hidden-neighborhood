@@ -1,6 +1,6 @@
 //! Street anchors: `street_edge` (along each side, on the kerb, the kit line or the back of the
 //! walk), `corner` (where the kerbs of two arms of a junction meet), `junction` (its centre),
-//! `dead_end`, `crossing` (each end of a crosswalk), `kerb_low` (low points of the kerb line in the
+//! `dead_end`, `crossing` (each end of a crosswalk), `kerb_low` (the sag of each kerb run in the
 //! terrain), `lane_start` (a cycle lane just past each junction, `after` m beyond the crossing
 //! carriageway). Values in `defs/fill/anchor.toml`.
 
@@ -24,7 +24,7 @@ pub struct Def {
     pub edge_margin: f64,
     /// arms meeting at a smaller angle than this sine make a long gore, not a corner
     pub corner_min_sine: f64,
-    /// a kerb low point is the lowest sample within this many terrain cells either way along the kerb
+    /// a kerb's lowest point closer than this many terrain cells to the run's end is the end's
     pub low_window_cells: f64,
 }
 
@@ -178,24 +178,26 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
             Shape::Point
         }
         "kerb_low" => {
+            // a sag: the lowest point of a street side's kerb, when it lies inside the run (farther
+            // than `low_window_cells` terrain cells from both ends); a run lowest at an end drains
+            // to the street it meets there
             let Some(t) = &m.terrain else { return Some(Sites { shape: Shape::Point, list }) };
             let step = a.step.max(gx::gd().eps_len);
-            let win = (d.low_window_cells * t.cell / step).ceil() as usize;
+            let keep_off = d.low_window_cells * t.cell;
             for (i, st) in m.streets.iter().enumerate() {
                 let l = line(&st.line);
                 let len = gx::length(&l);
                 let n = (len / step).floor() as usize;
                 for side in [0, 1] {
-                    let pts: Vec<(P, P, f64)> = (1..n).map(|k| {
-                        let (q, nn, _) = beside(&l, k as f64 * step, side, st.half[side] + a.offset);
-                        (q, nn, t.at([q.x, q.y]))
-                    }).collect();
-                    for k in 0..pts.len() {
-                        let lo = k.saturating_sub(win);
-                        let hi = (k + win + 1).min(pts.len());
-                        if (lo..hi).all(|o| o == k || pts[o].2 > pts[k].2) {
-                            list.push(tags(Site::new(pts[k].0, pts[k].1, i, 1.0), st, side));
-                        }
+                    let low = (1..n)
+                        .map(|k| {
+                            let s = k as f64 * step;
+                            let (q, nn, _) = beside(&l, s, side, st.half[side] + a.offset);
+                            (q, nn, t.at([q.x, q.y]), s)
+                        })
+                        .min_by(|x, y| x.2.total_cmp(&y.2));
+                    if let Some((q, nn, _, s)) = low.filter(|x| x.3 > keep_off && x.3 < len - keep_off) {
+                        list.push(tags(Site::new(q, nn, i, 1.0), st, side).tag("along", s.to_string()));
                     }
                 }
             }

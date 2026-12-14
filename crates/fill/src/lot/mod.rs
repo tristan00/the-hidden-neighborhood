@@ -209,7 +209,8 @@ fn gates(c: &mut Ctx, d: &Def) {
     let m = &*c.map;
     let fenced: Vec<&Barrier> = m.barriers.iter().filter(|b| b.filled_by.is_empty() && matches!(b.kind.as_str(), "fence" | "wall" | "hedge")).collect();
     let length: f64 = fenced.iter().map(|b| gx::length(&line(&b.line))).sum();
-    let observed: Vec<f64> = fenced.iter().flat_map(|b| b.gates.iter().filter(|g| g.filled_by.is_empty()).map(|g| g.to - g.from)).collect();
+    // gates people walk through: vehicle gates are the drives' (lot access), not a fence's
+    let observed: Vec<f64> = fenced.iter().flat_map(|b| b.gates.iter().filter(|g| g.filled_by.is_empty() && !g.vehicle).map(|g| g.to - g.from)).collect();
     let n = observed.len();
     let per = (n > 0).then(|| length / n as f64);
     let spacing = common::measured_or(c, "fill/lot gates/spacing", per, n, d.min_gates, &[]);

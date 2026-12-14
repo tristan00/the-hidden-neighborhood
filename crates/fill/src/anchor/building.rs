@@ -1,4 +1,4 @@
-//! Building anchors: `wall` (along the outer walls, out from them), `corner` (the outer corners;
+//! Building anchors: `wall` (along the outer walls, out from them), `building_corner` (the outer corners;
 //! `eave` tags the ends of eaves, where gutters drain), `door` (each door, out from it), `roof`
 //! (the top of each building).
 
@@ -53,7 +53,7 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
             }
             Shape::Line
         }
-        "corner" => {
+        "building_corner" => {
             for (bi, b) in m.buildings.iter().enumerate() {
                 let r = outer(b);
                 if r.len() < 4 || ring_area(&r) < min_area {

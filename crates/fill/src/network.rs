@@ -2,7 +2,7 @@
 //! between consecutive poles along a street where nothing could have seen wires, and service drops
 //! from a wired pole to the buildings it can reach (no longer than the place's observed spans).
 //! Drains: inlets at the kerb's low points, manholes at junctions and at the cited spacing along
-//! streets, pipes along the streets joined into one tree that drains to the lowest node. Each
+//! streets, pipes along the streets joined into trees, each draining to its part's lowest node. Each
 //! network goes to `map.networks`; the props and wires it adds are marked `filled_by = "network"`.
 //! Values in `defs/fill/network.toml`.
 
@@ -219,16 +219,37 @@ fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
             adj[b].push((a, l));
         }
     }
+    // each connected part drains to its own lowest node, its outfall
     let z = |q: P| c.map.terrain.as_ref().map(|t| t.at([q.x, q.y])).unwrap_or(0.0);
-    let Some(out) = (0..nodes.len()).min_by(|&a, &b| z(nodes[a].0).total_cmp(&z(nodes[b].0))) else { return Ok(()) };
-    let tree = shortest_tree(&adj, out);
+    let mut part = vec![usize::MAX; nodes.len()];
+    let mut outfalls = vec![];
+    for start in 0..nodes.len() {
+        if part[start] != usize::MAX {
+            continue;
+        }
+        let (mut stack, mut members) = (vec![start], vec![]);
+        part[start] = outfalls.len();
+        while let Some(u) = stack.pop() {
+            members.push(u);
+            for &(v, _) in &adj[u] {
+                if part[v] == usize::MAX {
+                    part[v] = outfalls.len();
+                    stack.push(v);
+                }
+            }
+        }
+        outfalls.push(members.into_iter().min_by(|&a, &b| z(nodes[a].0).total_cmp(&z(nodes[b].0)).then(a.cmp(&b))).expect("a part has its start"));
+    }
     let mut net = Network { kind: "storm_drain".into(), filled_by: "network".into(), ..Default::default() };
     for (i, (q, kind, _)) in nodes.iter().enumerate() {
-        net.nodes.push(Node { kind: if i == out { "outfall".into() } else { (*kind).into() }, p: common::pt(*q), z: 0.0 });
+        let out = outfalls.contains(&i) && !adj[i].is_empty();
+        net.nodes.push(Node { kind: if out { "outfall".into() } else { (*kind).into() }, p: common::pt(*q), z: 0.0 });
     }
-    for (i, p) in tree.iter().enumerate() {
-        if let Some(p) = p {
-            net.links.push(Link { a: i, b: *p, size: 0.0 });
+    for &root in &outfalls {
+        for (i, p) in shortest_tree(&adj, root).iter().enumerate() {
+            if let Some(p) = p {
+                net.links.push(Link { a: i, b: *p, size: 0.0 });
+            }
         }
     }
     c.ledger.infer("fill/network: drain pipes along streets (tree to the lowest node)", net.links.len());

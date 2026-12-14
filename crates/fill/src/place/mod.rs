@@ -251,6 +251,11 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, placed: &BTre
         if sites.shape == Shape::Point && !q.yes(point_share) {
             continue;
         }
+        // on a wall or a corner: only where the wall is outside, not against a neighbour's
+        if matches!(row.emit.as_str(), "element" | "opening") && !row.on_top && check.in_building(gx::add(s.p, gx::mul(s.dir, crate::check::def().object_radius)), 0.0) {
+            *refused.entry("Building".into()).or_default() += 1;
+            continue;
+        }
         let radius = if row.radius > 0.0 { row.radius } else if matches!(row.emit.as_str(), "prop" | "shrub" | "surface") { crate::check::def().object_radius } else { 0.0 };
         if radius > 0.0 {
             if let Err(e) = check.claim(s.p, radius) {
