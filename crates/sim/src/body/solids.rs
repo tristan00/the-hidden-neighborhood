@@ -1,0 +1,407 @@
+//! What bodies collide with and stand on, from the map and the game layer: buildings (walls to the
+//! eave, a roof to walk on), barriers by form (with gates and gaps a small body slips through),
+//! tree trunks (a perch at the crown base), props, drainpipes, the game layer's things, and the
+//! vehicles moving now. One solid serves collision, standing, climbing (its grip) and sight.
+
+use super::Def;
+use crate::geom::{self, Pt};
+use map::game::GameLayer;
+use map::schema::{Map, Terrain};
+
+#[derive(Clone, Debug)]
+pub enum Form {
+    /// a closed outline; `inner` is the distance from the outline to its farthest inside point
+    Ring { ring: Vec<Pt>, inner: f64 },
+    /// a wall of half-thickness `half` along a-b
+    Line { a: Pt, b: Pt, half: f64 },
+    Disc { c: Pt, r: f64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owner {
+    Building(usize),
+    Barrier(usize),
+    /// a gate in barrier i: people open it and pass
+    Gate(usize),
+    Tree(usize),
+    Prop(usize),
+    /// a drainpipe or other climbable element on building i
+    Element(usize),
+    Thing(usize),
+    Vehicle(usize),
+}
+
+#[derive(Clone, Debug)]
+pub struct Solid {
+    pub form: Form,
+    /// absolute heights (m, the terrain's datum) of the bottom and top; for a building the top is
+    /// the eave and `ridge` the roof's highest line
+    pub base: f64,
+    pub top: f64,
+    pub ridge: f64,
+    pub grip: String,
+    /// a round body narrower than this passes through (railings, mesh, hedge runs)
+    pub gap: f64,
+    /// width of the top a body can walk along
+    pub width: f64,
+    /// a perch radius on the top (a tree's crown)
+    pub perch: f64,
+    /// door points and widths in a building's outline
+    pub doors: Vec<(Pt, f64)>,
+    pub owner: Owner,
+    /// lets light and sight through (railings, mesh, open fences): the lidar's share of returns
+    pub see_through: f64,
+}
+
+/// a contact: which solid, the unit normal from the solid toward the body, the top there
+#[derive(Clone, Copy, Debug)]
+pub struct Hit {
+    pub solid: usize,
+    pub normal: Pt,
+    pub top: f64,
+}
+
+/// how a body meets solids
+#[derive(Clone, Copy, Debug)]
+pub struct Probe {
+    pub r: f64,
+    /// the vertical span the body takes (absolute)
+    pub z0: f64,
+    pub z1: f64,
+    pub squeeze: f64,
+    /// opens doors and gates (people)
+    pub opens: bool,
+    /// the building it is inside
+    pub indoor: Option<usize>,
+}
+
+pub struct Solids {
+    pub list: Vec<Solid>,
+    pub dynamic: Vec<Solid>,
+    /// water outlines (map surfaces of the water kinds)
+    pub water: Vec<Vec<Pt>>,
+    terrain: Option<Terrain>,
+    cell: f64,
+    origin: Pt,
+    n: [usize; 2],
+    cells: Vec<Vec<u32>>,
+}
+
+fn bounds(f: &Form) -> (Pt, Pt) {
+    match f {
+        Form::Ring { ring, .. } => geom::bbox(ring.iter()),
+        Form::Line { a, b, half } => {
+            let (lo, hi) = geom::bbox([*a, *b].iter());
+            ([lo[0] - half, lo[1] - half], [hi[0] + half, hi[1] + half])
+        }
+        Form::Disc { c, r } => ([c[0] - r, c[1] - r], [c[0] + r, c[1] + r]),
+    }
+}
+
+/// the distance from a ring's outline to its farthest inside point, sampled on a grid
+fn inner_reach(ring: &[Pt], step: f64) -> f64 {
+    let (lo, hi) = geom::bbox(ring.iter());
+    let mut best: f64 = 0.0;
+    let mut y = lo[1] + step * 0.5;
+    while y < hi[1] {
+        let mut x = lo[0] + step * 0.5;
+        while x < hi[0] {
+            if geom::inside([x, y], ring) {
+                best = best.max(geom::ring_closest([x, y], ring).1);
+            }
+            x += step;
+        }
+        y += step;
+    }
+    best.max(step * 0.5)
+}
+
+fn table<'a>(t: &'a std::collections::BTreeMap<String, String>, k: &str) -> &'a str {
+    t.get(k).or_else(|| t.get("unknown")).map(String::as_str).unwrap_or("none")
+}
+
+impl Solids {
+    pub fn in_water(&self, p: Pt) -> bool {
+        self.water.iter().any(|r| geom::inside(p, r))
+    }
+
+    pub fn ground(&self, p: Pt) -> f64 {
+        self.terrain.as_ref().map_or(0.0, |t| t.at(p))
+    }
+
+    pub fn from_map(map: &Map, layer: &GameLayer, things: &[(Pt, f64, f64)], d: &Def) -> Solids {
+        let terrain = map.terrain.clone();
+        let g = |p: Pt| terrain.as_ref().map_or(0.0, |t| t.at(p));
+        let mut list = vec![];
+        let solid = |form, base: f64, top: f64, grip: &str, owner| Solid { form, base, top, ridge: top, grip: grip.to_string(), gap: 0.0, width: 0.0, perch: 0.0, doors: vec![], owner, see_through: 0.0 };
+        for (i, b) in map.buildings.iter().enumerate() {
+            let Some(outer) = b.rings.first() else { continue };
+            let ring = geom::open_ring(outer);
+            if ring.len() < 3 {
+                continue;
+            }
+            let z = g(ring[0]) + b.base;
+            let flat = d.flat_roofs.iter().any(|f| *f == b.roof);
+            let inner = inner_reach(&ring, d.roof_step_m);
+            let mut s = solid(Form::Ring { ring, inner }, z, z + b.eave, table(&d.grip.wall_material, &b.wall_material), Owner::Building(i));
+            s.ridge = if flat { s.top } else { z + b.ridge.max(b.eave) };
+            s.doors = b.doors.iter().map(|dr| (dr.p, dr.width)).collect();
+            list.push(s);
+            for e in b.elements.iter().filter(|e| d.climb_elements.iter().any(|k| *k == e.kind)) {
+                let mut s = solid(Form::Disc { c: e.p, r: e.size[0] * 0.5 }, g(e.p), z + b.eave, "pipe", Owner::Element(i));
+                s.width = e.size[0];
+                list.push(s);
+            }
+        }
+        for (i, br) in map.barriers.iter().enumerate() {
+            if br.height <= 0.0 || br.line.len() < 2 {
+                continue;
+            }
+            let form = if br.form.is_empty() { "unknown" } else { br.form.as_str() };
+            let thick = br.thickness.unwrap_or_else(|| *d.thickness.get(form).unwrap_or(&d.thickness["default"]));
+            let gap = *d.gap.get(form).unwrap_or(&0.0);
+            let grip = table(&d.grip.barrier_form, form);
+            let total = geom::line_length(&br.line);
+            // the barrier's line cut into walls and gates by distance along it
+            let mut cuts: Vec<(f64, f64, bool)> = vec![];
+            let mut at = 0.0;
+            let mut gates: Vec<_> = br.gates.iter().map(|gt| (gt.from.min(gt.to), gt.from.max(gt.to))).collect();
+            gates.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (f, t) in gates {
+                if f > at {
+                    cuts.push((at, f, false));
+                }
+                cuts.push((f, t, true));
+                at = at.max(t);
+            }
+            if at < total {
+                cuts.push((at, total, false));
+            }
+            for (f, t, gate) in cuts {
+                // pieces of the line between f and t
+                let mut walked = 0.0;
+                for w in br.line.windows(2) {
+                    let l = geom::dist(w[0], w[1]);
+                    let (a, b) = ((f - walked).clamp(0.0, l), (t - walked).clamp(0.0, l));
+                    walked += l;
+                    if b - a <= 0.0 || l <= 0.0 {
+                        continue;
+                    }
+                    let (pa, pb) = (geom::lerp(w[0], w[1], a / l), geom::lerp(w[0], w[1], b / l));
+                    let mid = geom::lerp(pa, pb, 0.5);
+                    let mut s = solid(Form::Line { a: pa, b: pb, half: thick * 0.5 }, g(mid), g(mid) + br.height, grip, if gate { Owner::Gate(i) } else { Owner::Barrier(i) });
+                    s.gap = gap;
+                    s.width = thick;
+                    s.see_through = br.see_through.unwrap_or(gap.min(1.0));
+                    list.push(s);
+                }
+            }
+        }
+        for (i, t) in map.trees.iter().enumerate() {
+            let dbh = if t.trunk > 0.0 { t.trunk } else { (t.height / d.tree.buckling_coeff).powf(d.tree.buckling_exp) };
+            let z = g(t.p);
+            let mut s = solid(Form::Disc { c: t.p, r: dbh * 0.5 }, z, z + t.crown_base.max(t.height * 0.5).min(t.height), "trunk", Owner::Tree(i));
+            s.perch = t.crown * 0.5 * d.tree.perch_share;
+            s.see_through = 1.0;
+            list.push(s);
+        }
+        for (i, p) in map.props.iter().enumerate() {
+            if p.height <= 0.0 {
+                continue;
+            }
+            let r = *d.prop_radius.get(&p.kind).unwrap_or(&d.prop_radius["default"]);
+            let grip = d.prop_grip.get(&p.kind).map(String::as_str).unwrap_or("none");
+            let z = g(p.p);
+            let mut s = solid(Form::Disc { c: p.p, r }, z, z + p.height, grip, Owner::Prop(i));
+            s.width = r * 2.0;
+            s.see_through = 1.0;
+            list.push(s);
+        }
+        for (i, &(p, r, h)) in things.iter().enumerate() {
+            let z = g(p) + layer.things.get(i).map_or(0.0, |t| t.z);
+            let mut s = solid(Form::Disc { c: p, r }, z, z + h, "none", Owner::Thing(i));
+            s.width = r * 2.0;
+            list.push(s);
+        }
+        let (lo, hi) = list.iter().fold(([-map.meta.half_size; 2], [map.meta.half_size; 2]), |(lo, hi), s| {
+            let (a, b) = bounds(&s.form);
+            ([lo[0].min(a[0]), lo[1].min(a[1])], [hi[0].max(b[0]), hi[1].max(b[1])])
+        });
+        let cell = d.cell_m;
+        let n = [((hi[0] - lo[0]) / cell).ceil() as usize + 1, ((hi[1] - lo[1]) / cell).ceil() as usize + 1];
+        let water = map.surfaces.iter().filter(|s| d.water_kinds.iter().any(|k| *k == s.kind)).filter_map(|s| s.rings.first().map(|r| geom::open_ring(r))).collect();
+        let mut s = Solids { list, dynamic: vec![], water, terrain, cell, origin: lo, n, cells: vec![vec![]; n[0] * n[1]] };
+        for i in 0..s.list.len() {
+            let (a, b) = bounds(&s.list[i].form);
+            let (i0, j0) = s.cell_of(a);
+            let (i1, j1) = s.cell_of(b);
+            for j in j0..=j1 {
+                for k in i0..=i1 {
+                    s.cells[j * n[0] + k].push(i as u32);
+                }
+            }
+        }
+        s
+    }
+
+    fn cell_of(&self, p: Pt) -> (usize, usize) {
+        let f = |v: f64, o: f64, n: usize| (((v - o) / self.cell).floor().max(0.0) as usize).min(n - 1);
+        (f(p[0], self.origin[0], self.n[0]), f(p[1], self.origin[1], self.n[1]))
+    }
+
+    /// indices of solids whose cells meet the box around p of half-side r (dynamic ones after the
+    /// static, offset by the static count)
+    pub fn near(&self, p: Pt, r: f64) -> Vec<usize> {
+        let (i0, j0) = self.cell_of([p[0] - r, p[1] - r]);
+        let (i1, j1) = self.cell_of([p[0] + r, p[1] + r]);
+        let mut v: Vec<usize> = vec![];
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                v.extend(self.cells[j * self.n[0] + i].iter().map(|x| *x as usize));
+            }
+        }
+        v.sort_unstable();
+        v.dedup();
+        v.extend((0..self.dynamic.len()).map(|k| self.list.len() + k));
+        v
+    }
+
+    pub fn get(&self, i: usize) -> &Solid {
+        if i < self.list.len() {
+            &self.list[i]
+        } else {
+            &self.dynamic[i - self.list.len()]
+        }
+    }
+
+    /// the roof's height at p inside building solid s
+    pub fn roof_z(s: &Solid, p: Pt) -> f64 {
+        match &s.form {
+            Form::Ring { ring, inner } if s.ridge > s.top => s.top + (s.ridge - s.top) * (geom::ring_closest(p, ring).1 / inner).min(1.0),
+            _ => s.top,
+        }
+    }
+
+    /// where the solid's outline is closest to p: the point and the distance (negative inside)
+    fn closest(s: &Solid, p: Pt) -> (Pt, f64) {
+        match &s.form {
+            Form::Ring { ring, .. } => {
+                let (q, d, _) = geom::ring_closest(p, ring);
+                (q, if geom::inside(p, ring) { -d } else { d })
+            }
+            Form::Line { a, b, half } => {
+                let (q, _) = geom::seg_closest(p, *a, *b);
+                (q, geom::dist(p, q) - half)
+            }
+            Form::Disc { c, r } => {
+                let d = geom::dist(p, *c);
+                (geom::add(*c, geom::mul(geom::norm(geom::sub(p, *c)), *r)), d - r)
+            }
+        }
+    }
+
+    /// whether p is within a door's span of building solid s (a body squeezes through any door)
+    fn at_door(s: &Solid, p: Pt) -> bool {
+        s.doors.iter().any(|(d, w)| geom::dist(p, *d) <= w * 0.5)
+    }
+
+    /// the first solid a body at p meets, if any
+    pub fn hit(&self, p: Pt, b: &Probe) -> Option<Hit> {
+        let mut best: Option<(f64, Hit)> = None;
+        for i in self.near(p, b.r) {
+            let s = self.get(i);
+            if s.base >= b.z1 || (s.gap > 0.0 && b.squeeze <= s.gap) {
+                continue;
+            }
+            if matches!(s.owner, Owner::Gate(_)) && b.opens {
+                continue;
+            }
+            let (q, d) = Self::closest(s, p);
+            let is_home = matches!(s.owner, Owner::Building(k) if b.indoor == Some(k));
+            let top = match s.owner {
+                Owner::Building(_) => Self::roof_z(s, q),
+                _ => s.top,
+            };
+            // a top the body stands above is not in its way
+            if top <= b.z0 && !is_home {
+                continue;
+            }
+            let (pen, normal) = if is_home {
+                // inside: the walls hold it in, except at a door
+                (b.r + d, geom::norm(geom::sub(q, p)))
+            } else {
+                (b.r - d, if d > 0.0 { geom::norm(geom::sub(p, q)) } else { geom::norm(geom::sub(q, p)) })
+            };
+            if pen <= 0.0 {
+                continue;
+            }
+            if matches!(s.owner, Owner::Building(_)) && b.opens && Self::at_door(s, p) {
+                continue;
+            }
+            let normal = if is_home { geom::mul(normal, -1.0) } else { normal };
+            let normal = if geom::len(normal) > 0.0 { normal } else { [1.0, 0.0] };
+            if best.as_ref().is_none_or(|(bp, _)| pen > *bp) {
+                best = Some((pen, Hit { solid: i, normal, top }));
+            }
+        }
+        best.map(|(_, h)| h)
+    }
+
+    /// the highest top under p that is not above `limit` (what a body stands on), and its solid
+    pub fn floor(&self, p: Pt, r: f64, limit: f64, indoor: Option<usize>) -> (f64, Option<usize>) {
+        let mut best = (self.ground(p), None);
+        if let Some(b) = indoor {
+            // indoors: the ground floor of the building (its base)
+            if let Some(i) = self.list.iter().position(|s| s.owner == Owner::Building(b)) {
+                return (self.list[i].base, Some(i));
+            }
+        }
+        for i in self.near(p, r) {
+            let s = self.get(i);
+            let z = match &s.form {
+                Form::Ring { ring, .. } if geom::inside(p, ring) => Self::roof_z(s, p),
+                Form::Disc { c, r: dr } if s.perch > 0.0 && geom::dist(p, *c) <= s.perch.max(*dr) => s.top,
+                Form::Disc { c, r: dr } if geom::dist(p, *c) <= *dr => s.top,
+                Form::Line { a, b, .. } if s.width > 0.0 && geom::dist(p, geom::seg_closest(p, *a, *b).0) <= s.width * 0.5 => s.top,
+                _ => continue,
+            };
+            if z <= limit && z > best.0 {
+                best = (z, Some(i));
+            }
+        }
+        best
+    }
+
+    /// whether the straight line from a to b at heights za..zb passes no solid that blocks sight
+    /// (buildings always; barriers and things that light does not pass); returns the share of the
+    /// view left (1 clear, 0 blocked)
+    pub fn clear(&self, a: Pt, za: f64, b: Pt, zb: f64, ignore: Option<usize>) -> f64 {
+        let mid = geom::lerp(a, b, 0.5);
+        let mut left = 1.0;
+        for i in self.near(mid, geom::dist(a, b) * 0.5) {
+            let s = self.get(i);
+            if Some(i) == ignore || s.see_through >= 1.0 {
+                continue;
+            }
+            let cross = match &s.form {
+                Form::Ring { ring, .. } => {
+                    let n = ring.len();
+                    (0..n).find_map(|k| geom::seg_cross(a, b, ring[k], ring[(k + 1) % n]).map(|x| x.0))
+                }
+                Form::Line { a: p, b: q, .. } => geom::seg_cross(a, b, *p, *q).map(|x| x.0),
+                Form::Disc { c, r } => {
+                    let (q, t) = geom::seg_closest(*c, a, b);
+                    (geom::dist(q, *c) < *r && t > 0.0 && t < 1.0).then_some(t)
+                }
+            };
+            if let Some(t) = cross {
+                let z = za + (zb - za) * t;
+                let top = if matches!(s.owner, Owner::Building(_)) { s.ridge } else { s.top };
+                if z < top && z > s.base {
+                    left *= s.see_through;
+                }
+            }
+        }
+        left
+    }
+}
