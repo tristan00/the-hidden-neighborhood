@@ -6,6 +6,7 @@
 //! frame times of N more frames are reported too. A frame that cannot be written fails the run.
 
 pub mod args;
+pub mod figures;
 pub mod sheet;
 
 use crate::camera::Cam;

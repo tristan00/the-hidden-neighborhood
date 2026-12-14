@@ -29,6 +29,9 @@ pub fn draw(b: &mut Builder, map: &Map, pal: &Palette, lay: &Layers) -> Result<f
             if len <= 0.0 {
                 continue;
             }
+            // a marking the map holds on a raised bridge deck lies on the deck (none is made up
+            // there: only the map's own markings are drawn)
+            b.stand(super::bridge::deck_under(map, b.ground(), [(a[0] + e[0]) / 2.0, (a[1] + e[1]) / 2.0]));
             if on <= 0.0 || off <= 0.0 {
                 b.ribbon(a, e, mk.width, z, &paint);
             } else {
@@ -47,5 +50,6 @@ pub fn draw(b: &mut Builder, map: &Map, pal: &Palette, lay: &Layers) -> Result<f
             along += len;
         }
     }
+    b.stand(None);
     Ok(d.lift)
 }

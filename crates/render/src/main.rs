@@ -72,7 +72,16 @@ fn main() -> Result<()> {
     let dry = light::season::dry(&conditions.time, map.season.as_ref());
     let pieces = if a.sheet { shots::sheet::pieces(&defs.materials, sheet) } else {
         let draw = stream::Draw { season, dry, wet: conditions.weather.wet > 0.0, year: conditions.time.year, live: a.shots.is_none(), trees: a.shots.is_some() };
-        stream::pieces(&map, shots::args::read_game(&a.map)?.as_ref(), &defs, &draw)?
+        let mut all = stream::pieces(&map, shots::args::read_game(&a.map)?.as_ref(), &defs, &draw)?;
+        if let Some(list) = &a.figures {
+            // bodies posed into the frames, dressed for the render's month (shots/figures.rs)
+            let t = &conditions.time;
+            let air = map.season.as_ref().and_then(|s| s.temp_c.get(play::month(t.year, t.day) - 1).copied());
+            let weather = render_figures::Weather { air_c: air.unwrap_or(defs.play.unstated_air_c), rain: conditions.weather.wet > 0.0 };
+            let ground = |p: [f64; 2]| map.terrain.as_ref().map_or(0.0, |g| g.at(p));
+            all.extend(shots::figures::pieces(list, &weather, &ground)?);
+        }
+        all
     };
     if a.sheet && !argv.iter().any(|x| x == "--cam" || x == "--poses") {
         // the sheet's own camera, unless one is given; the sheet stands on the zero plane, wherever

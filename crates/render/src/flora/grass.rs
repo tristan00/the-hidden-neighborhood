@@ -75,14 +75,22 @@ fn near(map: &Map, b: Box2) -> Near<'_> {
     Near {
         footprints: map.buildings.iter().filter(|x| meets(bounds(x.rings.iter().flatten()), b)).map(|x| &x.rings).collect(),
         lines: map.barriers.iter().flat_map(|x| x.line.windows(2).map(|w| (w[0], w[1]))).filter(|(a, c)| meets(bounds([a, c].into_iter()), b)).collect(),
-        points: map.props.iter().map(|q| (q.p, 0.0)).chain(map.trees.iter().map(|t| (t.p, t.trunk / 2.0))).filter(|(q, _)| meets([q[0], q[1], q[0], q[1]], b)).collect(),
+        // props, trunks, and the open ends of underpasses (their portals, a tunnel's width across)
+        points: map
+            .props
+            .iter()
+            .map(|q| (q.p, 0.0))
+            .chain(map.trees.iter().map(|t| (t.p, t.trunk / 2.0)))
+            .chain(map.tunnels.iter().flat_map(|t| t.portal.iter().zip([t.line.first(), t.line.last()]).filter(|(open, _)| **open).filter_map(|(_, p)| p.map(|p| (*p, t.width / 2.0)))))
+            .filter(|(q, _)| meets([q[0], q[1], q[0], q[1]], b))
+            .collect(),
     }
 }
 
 /// the blades of one patch (its south-west corner and side), at a density and width scale, leaning
 /// away from the player where it stands within the trampling radius
 #[allow(clippy::too_many_arguments)]
-pub fn patch(map: &Map, lawns: &[usize], d: &GrassDef, at: [f64; 2], density: f64, wide: f64, player: Option<[f64; 2]>) -> (render_kit::Mesh, Vec<f32>) {
+pub fn patch(map: &Map, lawns: &[usize], d: &GrassDef, at: [f64; 2], density: f64, wide: f64, player: Option<[f64; 2]>, hole: Option<([f64; 2], f64)>) -> (render_kit::Mesh, Vec<f32>) {
     let mut m = render_kit::Mesh::default();
     let mut sky = vec![];
     let area: Box2 = [at[0], at[1], at[0] + d.patch, at[1] + d.patch];
@@ -104,7 +112,7 @@ pub fn patch(map: &Map, lawns: &[usize], d: &GrassDef, at: [f64; 2], density: f6
             let p = [base[0] + r.f() * step, base[1] + r.f() * step];
             let (tall, turn, tone) = (r.f(), r.f(), r.f());
             let Some(lawn) = here.iter().find(|x| inside(x, p)) else { continue };
-            if !keep_off.clear(p, d.clear) {
+            if !keep_off.clear(p, d.clear) || hole.is_some_and(|(q, r)| (q[0] - p[0]).hypot(q[1] - p[1]) < r) {
                 continue;
             }
             let edge = lawn.iter().flat_map(|x| x.windows(2)).map(|w| seg_dist(p, w[0], w[1])).fold(f64::MAX, f64::min);
@@ -162,6 +170,8 @@ pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<T
     let Some(material) = table.handles.get(defs.materials.row(&d.material).map(|(r, _)| r).unwrap_or_default()).cloned() else { return };
     let cam = [view.cam.x, view.cam.y];
     let player = play.as_ref().and_then(|p| p.player_at());
+    // the hole over a body below the ground (play/below.rs) grows no grass
+    let hole = play.as_ref().and_then(|p| crate::play::below::below(p, &defs.below)).filter(|b| b.2).map(|b| (b.0, defs.below.hole));
     let outer = d.rings.last().map_or(0.0, |r| r[0]);
     let n = (outer / d.patch).ceil() as i64;
     let (ci, cj) = ((cam[0] / d.patch).floor() as i64, (cam[1] / d.patch).floor() as i64);
@@ -174,7 +184,8 @@ pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<T
             let Some(ring) = d.rings.iter().position(|x| r <= x[0]) else { continue };
             // trampled: the player within the patch or its trampling reach, at its step
             let near = player.filter(|q| (q[0] - mid[0]).abs() <= d.patch / 2.0 + d.trample && (q[1] - mid[1]).abs() <= d.patch / 2.0 + d.trample);
-            let tramp = near.map(|q| [(q[0] / d.trample_step).round() as i64, (q[1] / d.trample_step).round() as i64]);
+            let dug = hole.filter(|(q, r)| (q[0] - mid[0]).abs() <= d.patch / 2.0 + r && (q[1] - mid[1]).abs() <= d.patch / 2.0 + r);
+            let tramp = near.or(dug.map(|h| h.0)).map(|q| [(q[0] / d.trample_step).round() as i64, (q[1] / d.trample_step).round() as i64]);
             keep.push((i, j));
             if let Some((was, t, _)) = sward.shown.get(&(i, j)) {
                 if *was == ring && *t == tramp {
@@ -185,7 +196,7 @@ pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<T
                 commands.entity(e).despawn();
             }
             let [_, density, wide] = d.rings[ring];
-            let (m, sky) = patch(map, &lawns_all, d, at, density, wide, near);
+            let (m, sky) = patch(map, &lawns_all, d, at, density, wide, near, dug);
             let e = if m.positions.is_empty() {
                 commands.spawn_empty().id()
             } else {

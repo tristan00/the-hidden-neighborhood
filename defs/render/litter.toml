@@ -1,7 +1,7 @@
 # Fallen leaves under deciduous trees (crates/render_plants/src/litter.rs), on the leaf_litter props
 # fill places (defs/fill/place.toml).
 kind = "leaf_litter"
-material = "foliage/oval"
+material = "litter"
 # 150 leaves a m2 when all are down: an urban street tree's crown sheds 2-4 kg dry leaf a year over
 # its crown (about 0.3 kg m-2 a year, McPherson et al. 2016, Urban For. Urban Green.), a broadleaf
 # leaf weighs about 0.5-1 g dry, so several hundred a m2 fall; about half lie at once, the rest

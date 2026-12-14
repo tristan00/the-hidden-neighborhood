@@ -41,6 +41,8 @@ pub struct Args {
     pub bench: u32,
     /// draw the material sheet instead of the map's pieces
     pub sheet: bool,
+    /// bodies posed into the frames (shots/figures.rs)
+    pub figures: Option<PathBuf>,
 }
 
 fn arg<'a>(args: &'a [String], k: &str) -> Option<&'a str> {
@@ -95,7 +97,7 @@ struct Pose {
     weather: Option<String>,
 }
 
-const USAGE: &str = "usage: mapview <map dir | map.json | build name> [--shot file.png | --poses list.json [--bench N]] [--size WxH] [--cam x,y,yaw,pitch[,z]] [--abs] [--top] [--span M] [--fov DEG] [--hour H] [--day-of-year D] [--when 'YYYY-MM-DD hh:mm:ss+hh:mm'] [--weather NAME] [--materials]";
+const USAGE: &str = "usage: mapview <map dir | map.json | build name> [--shot file.png | --poses list.json [--bench N]] [--size WxH] [--cam x,y,yaw,pitch[,z]] [--abs] [--top] [--span M] [--fov DEG] [--hour H] [--day-of-year D] [--when 'YYYY-MM-DD hh:mm:ss+hh:mm'] [--weather NAME] [--materials] [--figures list.json]";
 
 /// the start camera is the map's own (Cam::start) unless --cam gives one; the caller sets the
 /// ground under it
@@ -148,7 +150,7 @@ pub fn parse(args: &[String], root: &Path, defs: &Defs) -> Result<Args> {
         None
     };
     let bench = arg(args, "--bench").map(str::parse).transpose().context("--bench N")?.unwrap_or(0);
-    Ok(Args { map, cam, fov, size, when, shots, bench, sheet: args.iter().any(|a| a == "--materials") })
+    Ok(Args { map, cam, fov, size, when, shots, bench, sheet: args.iter().any(|a| a == "--materials"), figures: arg(args, "--figures").map(PathBuf::from) })
 }
 
 #[cfg(test)]

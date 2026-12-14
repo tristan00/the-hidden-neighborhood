@@ -13,6 +13,7 @@
 //! Values in defs/render/play.toml.
 
 mod actions;
+pub mod below;
 pub mod boot;
 mod explore;
 mod figures;
@@ -177,7 +178,7 @@ fn stamp(year: i64, day: u32, minutes: f64) -> String {
 }
 
 /// the month (1-12) of a day of the year
-fn month(year: i64, day: u32) -> usize {
+pub fn month(year: i64, day: u32) -> usize {
     month_day(year, day).0
 }
 
@@ -217,7 +218,7 @@ pub fn start(app: &mut App, map: &map::schema::Map, mut layer: GameLayer, files:
         .init_resource::<reach::Overlay>()
         .add_systems(Startup, (spawn_readout, overlay::spawn, reach::spawn))
         .add_systems(Update, (actions::keys, keys, click, explore::click, step, pulse, figures::draw, figures::traffic, figures::things, lights, readout, overlay::update).chain().after(crate::camera::controls::steer).before(crate::camera::controls::place))
-        .add_systems(Update, (explore::spawn, explore::follow.after(crate::ui::minimap::follow), reach::keys, reach::draw, overlay::cues));
+        .add_systems(Update, (explore::spawn, explore::follow.after(crate::ui::minimap::follow), reach::keys, reach::draw, overlay::cues, below::draw));
     Ok(())
 }
 
