@@ -56,6 +56,9 @@ pub struct Season {
     /// months (1-12) whose mean temperature is at or under freezing (frost works on walls)
     #[serde(default)]
     pub freezing_months: Vec<u32>,
+    /// the mean air temperature (C) of each month, January first (people dress for it)
+    #[serde(default)]
+    pub temp_c: Vec<f64>,
     /// leaf state of deciduous crowns in the orthophoto: "on", "off", or empty when not judged
     pub imagery_leaf: String,
     /// the climate source the calendar comes from; empty when the place has none

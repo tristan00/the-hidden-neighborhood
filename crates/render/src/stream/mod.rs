@@ -47,13 +47,16 @@ pub struct Detail {
 /// everything the area crates draw for a map (the grass dry in the map's dry months, the walls
 /// weathered to the render's year) and its game layer's dens where it has one, each piece's key
 /// checked against the table
-pub fn pieces(map: &Map, game: Option<&map::game::GameLayer>, defs: &Defs, season: render_plants::Season, dry: bool, year: i64) -> Result<Vec<Piece>> {
+/// (`live`: the play layer draws the game's things in their state, so their props are left out
+/// here)
+pub fn pieces(map: &Map, game: Option<&map::game::GameLayer>, defs: &Defs, season: render_plants::Season, dry: bool, year: i64, live: bool) -> Result<Vec<Piece>> {
     let ground = map.terrain.as_ref().map(|t| Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: t.z.clone() });
     let g = ground.as_ref();
     let mut all = render_ground::pieces_in(map, g, dry)?;
     all.extend(render_buildings::pieces_in(map, g, Some(year))?);
     all.extend(render_plants::pieces_in_season(map, g, season)?);
-    all.extend(render_things::pieces(map, g)?);
+    let skip: std::collections::BTreeSet<usize> = game.filter(|_| live).map(|l| l.things.iter().filter_map(|t| render_things::prop_of(&t.from)).collect()).unwrap_or_default();
+    all.extend(render_things::pieces_except(map, g, &skip)?);
     if let Some(game) = game {
         all.extend(render_things::game_pieces(game, g)?);
     }

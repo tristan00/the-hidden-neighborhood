@@ -38,6 +38,11 @@ impl Builder {
         self.smooth = on;
     }
 
+    /// a piece built elsewhere, as it is (already placed), added to its material's mesh
+    pub fn add(&mut self, mut piece: Piece) {
+        self.meshes.entry(piece.material.clone()).or_default().append(&mut piece.mesh);
+    }
+
     /// the pieces built, one per material
     pub fn finish(self) -> Vec<Piece> {
         self.meshes.into_iter().filter(|(_, m)| !m.is_empty()).map(|(material, mesh)| Piece { mesh, material }).collect()

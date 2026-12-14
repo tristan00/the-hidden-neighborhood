@@ -19,6 +19,7 @@ mod camera;
 mod defs;
 mod light;
 mod material;
+mod play;
 mod shots;
 mod stream;
 mod ui;
@@ -63,7 +64,7 @@ fn main() -> Result<()> {
     let conditions = light::conditions(&defs, &map.meta, a.when.day, a.when.hour, a.when.utc.as_deref(), a.when.weather.as_deref())?;
     let season = light::season::at(&conditions.time, map.season.as_ref(), &defs.light.season);
     let dry = light::season::dry(&conditions.time, map.season.as_ref());
-    let pieces = if a.sheet { shots::sheet::pieces(&defs.materials, sheet) } else { stream::pieces(&map, shots::args::read_game(&a.map)?.as_ref(), &defs, season, dry, conditions.time.year)? };
+    let pieces = if a.sheet { shots::sheet::pieces(&defs.materials, sheet) } else { stream::pieces(&map, shots::args::read_game(&a.map)?.as_ref(), &defs, season, dry, conditions.time.year, a.shots.is_none())? };
     if a.sheet && !argv.iter().any(|x| x == "--cam" || x == "--poses") {
         // the sheet's own camera, unless one is given; the sheet stands on the zero plane, wherever
         // the map's ground is
@@ -118,6 +119,10 @@ fn main() -> Result<()> {
                 }
             });
             app.add_systems(Update, (camera::controls::steer, camera::controls::place).chain());
+            // the game's sim, live, where the map has a game layer
+            if let Some(layer) = shots::args::read_game(&a.map)? {
+                play::start(&mut app, &map, layer, &conditions, &c, &defs.play)?;
+            }
             ui::plugin(&mut app);
             audio::plugin(&mut app);
         }

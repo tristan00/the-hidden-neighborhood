@@ -365,18 +365,24 @@ size = [0.58, 0.74, 1.07]
 material = "prop"
 parts = [
   { shape = "box", at = [0, 0, 0.05], size = ["w", "d", "h - 0.1"], colour = [128, 128, 128], tint = true },
-  { shape = "box", at = [0, 0.03, "h - 0.05"], size = ["w + 0.03", "d + 0.06", 0.05], colour = [128, 128, 128], tint = true },
+  { shape = "box", at = [0, 0.03, "h - 0.05"], size = ["w + 0.03", "d + 0.06", 0.05], colour = [128, 128, 128], tint = true, when = "!open" },
   { shape = "disc", at = ["-w/2", "-d/2 + 0.1", 0.1], r = 0.1, axis = "x", size = [0.05, 0, 0], colour = [30, 30, 30], repeat = { n = 2, step = ["w", 0, 0] } },
 ]
+# its lid thrown back on the hinge at the back, standing up behind the bin (the game opens it)
+[kind.wheelie_bin.form]
+open = [{ shape = "box", at = [0, "-d/2 - 0.03", "h - 0.05"], size = ["w + 0.03", 0.05, "d + 0.06"], colour = [128, 128, 128], tint = true }]
 # a 1100 L four-wheeled container: 1370 x 1070 x 1330 mm (EN 840-2)
 [kind.dumpster]
 size = [1.37, 1.07, 1.33]
 material = "prop"
 parts = [
-  { shape = "box", at = [0, 0, 0.15], size = ["w", "d", "h - 0.15"], colour = [128, 128, 128], tint = true },
+  { shape = "box", at = [0, 0, 0.15], size = ["w", "d", "h - 0.2"], colour = [128, 128, 128], tint = true },
+  { shape = "box", at = [0, 0, "h - 0.05"], size = ["w + 0.04", "d + 0.04", 0.05], colour = [56, 62, 66], when = "!open" },
   { shape = "post", at = ["-w/2 + 0.12", "-d/2 + 0.12", 0], r = 0.06, size = [0, 0, 0.15], colour = [30, 30, 30], repeat = { n = 2, step = ["w - 0.24", 0, 0] } },
   { shape = "post", at = ["-w/2 + 0.12", "d/2 - 0.12", 0], r = 0.06, size = [0, 0, 0.15], colour = [30, 30, 30], repeat = { n = 2, step = ["w - 0.24", 0, 0] } },
 ]
+[kind.dumpster.form]
+open = [{ shape = "box", at = [0, "-d/2 - 0.03", "h - 0.05"], size = ["w + 0.04", 0.05, "d + 0.04"], colour = [56, 62, 66] }]
 # recycling banks: a 1.5 x 1.5 x 1.6 m igloo bank (manufacturers' 2.5-3 m3 banks)
 [kind."furniture/recycling"]
 size = [1.5, 1.5, 1.6]
@@ -868,7 +874,9 @@ parts = [{ shape = "box", size = ["w", "d", "h"], colour = [150, 115, 75] }]
 [kind.compost]
 size = [0.8, 0.8, 1.0]
 material = "prop"
-parts = [{ shape = "cone", r = "w/2", r1 = "w/2 - 0.1", size = [0, 0, "h"], colour = [128, 128, 128], tint = true }]
+parts = [{ shape = "cone", r = "w/2", r1 = "w/2 - 0.1", size = [0, 0, "h - 0.05"], colour = [128, 128, 128], tint = true }, { shape = "cone", at = [0, 0, "h - 0.05"], r = "w/2 - 0.08", r1 = "w/2 - 0.12", size = [0, 0, 0.05], colour = [128, 128, 128], tint = true, when = "!open" }]
+[kind.compost.form]
+open = [{ shape = "cone", at = [0, "-w/2 - 0.03", "h - 0.05"], r = 0.02, r1 = 0.02, size = [0, 0, "w - 0.2"], colour = [128, 128, 128], tint = true }]
 # a barbecue: a 0.6 m kettle on legs, 0.95 m high
 [kind.bbq]
 size = [0.6, 0.6, 0.95]
@@ -1575,4 +1583,13 @@ material = "prop"
 parts = [
   { shape = "box", at = [0, 0, 0], size = [1.2, 0.6, 0.15], material = "concrete", colour = [180, 178, 170] },
   { shape = "box", at = [0, 0, 0.15], size = ["w", "d", "h - 0.15"], colour = [128, 128, 128], tint = true },
+]
+# a hanging bird feeder on its pole: a 0.3 m tube feeder 1.5 m up (garden feeder poles 1.5-2 m;
+# RSPB feeding advice: out of a cat's leap)
+[kind.bird_feeder]
+size = [0.1, 0.1, 1.8]
+material = "prop"
+parts = [
+  { shape = "post", r = 0.012, size = [0, 0, "h"], colour = [40, 40, 40] },
+  { shape = "post", at = [0, 0, 1.2], r = 0.04, size = [0, 0, 0.3], material = "glass", colour = [170, 195, 205] },
 ]

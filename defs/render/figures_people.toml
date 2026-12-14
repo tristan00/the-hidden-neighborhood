@@ -105,3 +105,12 @@ params = { shoulder = 0.116, hip_w = 0.048, chest_r = 0.073, chest_aspect = 1.31
 share = 0.5
 rohrer = 15.7
 params = { shoulder = 0.112, hip_w = 0.054, chest_r = 0.076, chest_aspect = 1.21, waist_r = 0.064, waist_aspect = 1.38, hips_r = 0.077, hips_aspect = 1.48 }
+
+# skin drawn lined from 50: visible facial wrinkles (crow's feet, forehead and nasolabial lines)
+# are graded present in most people from the fifth decade (Ezure, T. et al. (2009) "Sagging of
+# the cheek is related to skin elasticity...", and the Bazin & Doublet (2007) Skin Aging Atlas,
+# vol. 1, Caucasian type: grades rise steadily from 40 and most faces carry grade 2+ lines by 50)
+[aged]
+from_age = 50.0
+skin = "figure_skin"
+material = "figure_skin/aged"

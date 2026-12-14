@@ -35,9 +35,9 @@ pub fn measures(h: f64, attrs: &BTreeMap<String, String>) -> BTreeMap<String, f6
     nums
 }
 
-pub fn draw(b: &mut Builder, map: &Map, kit: &Kit, vehicles: &[String]) -> Result<()> {
+pub fn draw(b: &mut Builder, map: &Map, kit: &Kit, vehicles: &[String], skip: &std::collections::BTreeSet<usize>) -> Result<()> {
     let mut unknown = BTreeMap::<String, usize>::new();
-    for p in map.props.iter().filter(|p| !vehicles.contains(&p.kind)) {
+    for (_, p) in map.props.iter().enumerate().filter(|(i, p)| !vehicles.contains(&p.kind) && !skip.contains(i)) {
         b.stand(b.ground().map(|g| g.at(p.p)));
         let kind = key(kit, p);
         // yaw is the compass bearing the prop faces
@@ -48,6 +48,49 @@ pub fn draw(b: &mut Builder, map: &Map, kit: &Kit, vehicles: &[String]) -> Resul
     }
     b.stand(None);
     report(&unknown, "props");
+    Ok(())
+}
+
+/// one prop in a state the game gives it: its lid open (drawn by its row's `open` form, where the
+/// row has one) or knocked over (turned onto its side about its foot, away from where it faces)
+pub fn one(b: &mut Builder, p: &Prop, kit: &Kit, open: bool, tipped: bool) -> Result<()> {
+    let mut attrs = p.attrs.clone();
+    if open {
+        // its row's `open` form draws the lid raised; parts `when = "!open"` (the shut lid) drop
+        attrs.insert("form".into(), "open".into());
+        attrs.insert("open".into(), "1".into());
+    }
+    let kind = key(kit, p);
+    let foot = b.ground().map_or(0.0, |g| g.at(p.p));
+    let mut own = Builder::new(None);
+    let out = [p.yaw.sin(), p.yaw.cos()];
+    let t = Thing { p: [0.0, 0.0], out, z: 0.0, nums: measures(p.height, &attrs), attrs: &attrs, colour: attrs.get("colour").and_then(|c| map::colour::parse(c)), text: "" };
+    kit.draw(&mut own, &kind, &t).map_err(|e| anyhow!("defs/render/parts.toml {e}"))?;
+    // turned a quarter about the horizontal axis across its facing, its top falling back: what
+    // pointed up points back, what pointed out points up; then set down on its lowest point
+    let o = [out[0] as f32, out[1] as f32];
+    let turn = |v: [f32; 3]| -> [f32; 3] {
+        if !tipped {
+            return v;
+        }
+        let along = v[0] * o[0] + v[1] * o[1];
+        [v[0] - along * o[0] - v[2] * o[0], v[1] - along * o[1] - v[2] * o[1], along]
+    };
+    let mut pieces = own.finish();
+    let low = pieces.iter().flat_map(|q| q.mesh.positions.iter()).map(|v| turn(*v)[2]).fold(f32::INFINITY, f32::min);
+    let lift = if tipped && low.is_finite() { -low } else { 0.0 };
+    for piece in &mut pieces {
+        for v in &mut piece.mesh.positions {
+            let q = turn(*v);
+            *v = [q[0] + p.p[0] as f32, q[1] + p.p[1] as f32, q[2] + lift + foot as f32];
+        }
+        for n in &mut piece.mesh.normals {
+            *n = turn(*n);
+        }
+    }
+    for piece in pieces {
+        b.add(piece);
+    }
     Ok(())
 }
 

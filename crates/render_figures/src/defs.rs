@@ -208,6 +208,15 @@ pub struct Kind {
     pub gaits: Option<Vec<String>>,
 }
 
+/// skin drawn lined from an age: the skin material key and its aged one
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Aged {
+    pub from_age: f64,
+    pub skin: String,
+    pub material: String,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct People {
@@ -222,6 +231,7 @@ pub struct People {
     pub styles: Vec<Style>,
     pub beard: Beard,
     pub glasses: Vec<[f64; 2]>,
+    pub aged: Aged,
     pub features: BTreeMap<String, Rgb>,
 }
 
@@ -299,6 +309,11 @@ pub struct Garment {
     pub cover: Vec<Cover>,
     #[serde(default)]
     pub parts: Vec<PartDef>,
+    /// printed fabrics (material keys) one in `print_share` of these garments is made of
+    #[serde(default)]
+    pub prints: Vec<String>,
+    #[serde(default)]
+    pub print_share: f64,
 }
 
 /// a garment over the body parts with a tag, from and to shares of their length

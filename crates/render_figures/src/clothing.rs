@@ -54,7 +54,10 @@ pub fn dress(seed: u64, age: f64, w: &Weather) -> Result<Dressing> {
     }
     let mut garments = vec![];
     for n in names {
-        let g = c.garment[&n].clone();
+        let mut g = c.garment[&n].clone();
+        if !g.prints.is_empty() && r.unit() < g.print_share {
+            g.material = g.prints[(r.unit() * g.prints.len() as f64) as usize % g.prints.len()].clone();
+        }
         let Some(pal) = c.palette.get(&g.palette).filter(|p| !p.is_empty()) else { bail!("defs/render/figures_clothing.toml: garment {n} names no palette with colours") };
         let colour = pal[(r.unit() * pal.len() as f64) as usize % pal.len()];
         garments.push((n, g, colour));

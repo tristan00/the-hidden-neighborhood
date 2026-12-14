@@ -61,6 +61,7 @@ pub struct Defs {
     pub stream: StreamDef,
     pub ui: UiDef,
     pub audio: AudioDef,
+    pub play: crate::play::PlayDef,
 }
 
 impl Defs {
@@ -77,6 +78,7 @@ impl Defs {
             stream: map::defs::load("render/stream")?,
             ui: map::defs::load("render/ui")?,
             audio: map::defs::load("render/audio")?,
+            play: map::defs::load("render/play")?,
         })
     }
 }

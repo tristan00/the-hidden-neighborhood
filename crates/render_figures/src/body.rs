@@ -151,6 +151,13 @@ impl Figure {
         for d in t.parts.iter().filter(|d| holds(&body.look, &d.when)) {
             parts.extend(resolve(d, &skeleton, &params, body.scale, &body.look, None)?);
         }
+        // skin lined with age (figures_people.toml [aged])
+        let aged = &crate::defs::people().aged;
+        if person && spec.age_years >= aged.from_age {
+            for p in parts.iter_mut().filter(|p| p.material == aged.skin) {
+                p.material = aged.material.clone();
+            }
+        }
         let mut carry = String::new();
         if person {
             let dressing = clothing::dress(spec.seed, spec.age_years, weather)?;

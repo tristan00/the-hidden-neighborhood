@@ -25,6 +25,9 @@ tolerance = 0.12
 # garment stands off the body). `cover`: body part tags and the share of their length covered.
 # A skirt's hem is cut flat (`cap` 0 at its lower end).
 [garment.tshirt]
+# printed one time in five (by eye: plain fabrics outnumber prints in street wear)
+prints = ["figure_cloth/stripes", "figure_cloth/check", "figure_cloth/dots"]
+print_share = 0.2
 clo = 0.08
 material = "figure_cloth"
 palette = "tops"
@@ -32,11 +35,16 @@ pad = 0.004
 cover = [{ tag = "chest" }, { tag = "belly" }, { tag = "waist" }, { tag = "upperarm", to = 0.45 }]
 
 [garment.shirt]
+# printed one time in five (by eye: plain fabrics outnumber prints in street wear)
+prints = ["figure_cloth/stripes", "figure_cloth/check", "figure_cloth/dots"]
+print_share = 0.2
 clo = 0.25
 material = "figure_cloth"
 palette = "tops"
 pad = 0.005
 cover = [{ tag = "chest" }, { tag = "belly" }, { tag = "waist" }, { tag = "upperarm" }, { tag = "forearm", to = 0.95 }]
+# three buttons down its placket (shirt buttons 10-11 mm, ASTM D7142 line 16-18)
+parts = [{ bone = "chest", shape = "ellipsoid", at = ["chest + 0.006", 0, "trunk*0.05"], radii = [0.003, 0.0055, 0.0055], colour = "garment", material = "figure_prop" }, { bone = "chest", shape = "ellipsoid", at = ["chest + 0.006", 0, "trunk*0.13"], radii = [0.003, 0.0055, 0.0055], colour = "garment", material = "figure_prop" }, { bone = "chest", shape = "ellipsoid", at = ["chest + 0.006", 0, "trunk*0.21"], radii = [0.003, 0.0055, 0.0055], colour = "garment", material = "figure_prop" }]
 
 [garment.sweater]
 clo = 0.36
@@ -51,6 +59,8 @@ material = "figure_cloth"
 palette = "outer"
 pad = 0.015
 cover = [{ tag = "chest" }, { tag = "belly" }, { tag = "waist" }, { tag = "hips" }, { tag = "upperarm" }, { tag = "forearm", to = 0.95 }]
+# its zip up the front and two hip pockets standing off the fabric
+parts = [{ bone = "spine", from = ["waist + 0.015", 0, 0], to = ["chest*0.98 + 0.015", 0, "trunk*0.35"], r = [0.004, 0.004], colour = "garment", material = "figure_prop" }, { bone = "chest", from = ["chest + 0.015", 0, 0], to = ["chest*0.8 + 0.015", 0, "trunk*0.28"], r = [0.004, 0.004], colour = "garment", material = "figure_prop" }, { bone = "root", shape = "ellipsoid", at = ["hips*0.55", "hips*hips_aspect*0.75", "-trunk*0.02"], radii = [0.01, 0.07, 0.06], colour = "garment", material = "figure_cloth" }, { bone = "root", shape = "ellipsoid", at = ["hips*0.55", "-hips*hips_aspect*0.75", "-trunk*0.02"], radii = [0.01, 0.07, 0.06], colour = "garment", material = "figure_cloth" }]
 
 [garment.coat]
 clo = 0.6
@@ -58,6 +68,8 @@ material = "figure_cloth"
 palette = "outer"
 pad = 0.022
 cover = [{ tag = "chest" }, { tag = "belly" }, { tag = "waist" }, { tag = "hips" }, { tag = "upperarm" }, { tag = "forearm", to = 0.97 }, { tag = "thigh", to = 0.55 }]
+# its zip up the front and two hip pockets standing off the fabric
+parts = [{ bone = "spine", from = ["waist + 0.022", 0, 0], to = ["chest*0.98 + 0.022", 0, "trunk*0.35"], r = [0.004, 0.004], colour = "garment", material = "figure_prop" }, { bone = "chest", from = ["chest + 0.022", 0, 0], to = ["chest*0.8 + 0.022", 0, "trunk*0.28"], r = [0.004, 0.004], colour = "garment", material = "figure_prop" }, { bone = "root", shape = "ellipsoid", at = ["hips*0.55", "hips*hips_aspect*0.75", "-trunk*0.02"], radii = [0.01, 0.07, 0.06], colour = "garment", material = "figure_cloth" }, { bone = "root", shape = "ellipsoid", at = ["hips*0.55", "-hips*hips_aspect*0.75", "-trunk*0.02"], radii = [0.01, 0.07, 0.06], colour = "garment", material = "figure_cloth" }]
 
 [garment.raincoat]
 clo = 0.15
@@ -89,6 +101,9 @@ pad = 0.005
 cover = [{ tag = "hips" }, { tag = "thigh" }, { tag = "shin", to = 0.93 }]
 
 [garment.skirt]
+# printed one time in five (by eye: plain fabrics outnumber prints in street wear)
+prints = ["figure_cloth/stripes", "figure_cloth/check", "figure_cloth/dots"]
+print_share = 0.2
 clo = 0.14
 material = "figure_cloth"
 palette = "bottoms"
@@ -97,6 +112,9 @@ cover = [{ tag = "hips" }]
 parts = [{ bone = "root", from = [0, 0, "trunk*0.05"], to = [0, 0, "-thigh*0.65"], r = ["hips*1.08", "hips*1.3"], aspect = "hips_aspect", cap = [1.0, 0.0], colour = "garment", material = "figure_cloth" }]
 
 [garment.dress]
+# printed one time in five (by eye: plain fabrics outnumber prints in street wear)
+prints = ["figure_cloth/stripes", "figure_cloth/check", "figure_cloth/dots"]
+print_share = 0.2
 clo = 0.23
 material = "figure_cloth"
 palette = "dresses"
@@ -158,6 +176,14 @@ material = "figure_leather"
 palette = "leather"
 pad = 0.004
 cover = [{ tag = "hand" }]
+
+# a shoulder bag at the hip on its strap (a 30 x 22 x 8 cm messenger bag); no clo
+[garment.bag]
+clo = 0.0
+material = "figure_leather"
+palette = "leather"
+pad = 0.0
+parts = [{ bone = "root", shape = "ellipsoid", at = [0, "-hips*hips_aspect - 0.05", "-trunk*0.05"], radii = [0.15, 0.04, 0.11], colour = "garment", material = "figure_leather" }, { bone = "chest", from = [0, "-shoulder*0.9", "trunk*0.3"], to = ["chest*0.9", "shoulder*0.4", "-trunk*0.1"], r = [0.008, 0.008], colour = "garment", material = "figure_leather" }]
 
 # outfits people put together, each with a share (no measured source: equal shares, so the
 # weather alone decides between them) and the age from which it is worn
@@ -231,3 +257,12 @@ dresses = [[240, 128, 128], [100, 149, 237], [221, 160, 221], [143, 188, 143], [
 shoes = [[245, 245, 245], [20, 20, 20], [105, 105, 105], [178, 34, 34]]
 # saddle brown, sienna, black
 leather = [[139, 69, 19], [160, 82, 45], [20, 20, 20]]
+# with a bag (the same outfits as above with one carried)
+[[outfit]]
+garments = ["shirt", "trousers", "shoes", "bag"]
+share = 1.0
+min_age = 12.0
+[[outfit]]
+garments = ["tshirt", "sweater", "jacket", "jeans", "trainers", "bag"]
+share = 1.0
+min_age = 12.0

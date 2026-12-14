@@ -113,6 +113,11 @@ figure_eye = { roughness = 0.05, metallic = 0.0, reflectance = 0.40, texture = "
 figure_fur = { roughness = 0.7, metallic = 0.0, reflectance = 0.54, texture = "hair", wet = false, snow = false, solid = false }
 figure_feather = { roughness = 0.6, metallic = 0.0, reflectance = 0.54, texture = "hair", wet = false, snow = false, solid = false }
 figure_cloth = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "weave", wet = true, snow = false, solid = false }
+# skin lined with age (figures_people.toml [aged]) and printed cloth (figures_clothing.toml prints): as their plain rows
+"figure_skin/aged" = { roughness = 0.5, metallic = 0.0, reflectance = 0.42, texture = "skin_aged", wet = false, snow = false, solid = false }
+"figure_cloth/stripes" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "stripes", wet = true, snow = false, solid = false }
+"figure_cloth/check" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "check", wet = true, snow = false, solid = false }
+"figure_cloth/dots" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "dots", wet = true, snow = false, solid = false }
 figure_knit = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "knit", wet = true, snow = false, solid = false }
 figure_leather = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, texture = "crease", wet = true, snow = false, solid = false }
 figure_prop = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = false }
@@ -475,3 +480,26 @@ layer = [{ kind = "cells", per_m = 40.0, jitter = 1.0, joint = 0.002, share = 1.
 tile = [0.5, 0.5]
 pixels = 256
 layer = [{ kind = "noise", size = 0.2, octaves = 3, tone = 0.2, relief = 0.004, rough = 0.05 }, { kind = "leaves", shape = "oval", per_m = 12.0, size = 0.08, spread = 0.3, vein = 0.1, curl = 0.3, teeth = 0.1, relief = 0.003, rough = 0.9 }]
+
+# aged skin: the skin's grain with fine lines 3-5 mm apart (the spacing of crow's-feet and forehead
+# lines on the Bazin atlas plates at life size)
+[texture.skin_aged]
+tile = [0.05, 0.05]
+pixels = 128
+layer = [{ kind = "noise", size = 0.004, octaves = 3, tone = 0.03, relief = 0.0001, rough = 0.05 }, { kind = "courses", unit = [0.05, 0.004], joint = [0.0, 0.0005], offset = 0.0, spread = 0.1, joint_tone = 0.85, relief = 0.0002, bevel = 0.0002, rough = [0.5, 0.55] }]
+
+# printed fabrics: stripes 1 cm (a Breton stripe 1-2 cm), a 2 cm gingham check, 6 mm polka dots
+[texture.stripes]
+tile = [0.02, 0.02]
+pixels = 64
+layer = [{ kind = "courses", unit = [0.02, 0.02], joint = [0.0, 0.01], offset = 0.0, spread = 0.0, joint_tone = 0.35, relief = 0.0, bevel = 0.0, rough = [0.85, 0.9] }]
+
+[texture.check]
+tile = [0.04, 0.04]
+pixels = 64
+layer = [{ kind = "courses", unit = [0.02, 0.02], joint = [0.01, 0.01], offset = 0.0, spread = 0.0, joint_tone = 0.6, relief = 0.0, bevel = 0.0, rough = [0.85, 0.9] }]
+
+[texture.dots]
+tile = [0.02, 0.02]
+pixels = 64
+layer = [{ kind = "cells", per_m = 50.0, jitter = 0.0, joint = 0.007, share = 1.0, spread = 0.0, joint_tone = 1.6, relief = 0.0, rough = [0.85, 0.9] }]

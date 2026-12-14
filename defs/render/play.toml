@@ -1,0 +1,51 @@
+# The play layer (crates/render/src/play): the game's sim run live in the window when the map has a
+# game layer. Nothing here is used by offline frames.
+
+# the player: an adult person of the median age of adults (UN World Population Prospects 2022: the
+# world's median age 30.5; 35 for an adult population of 18 and over in the OECD)
+player_kind = "person"
+player_age = 35.0
+seed = 1
+
+# sim seconds per real second on the keys 0, 1, 2, 3, 4 (paused, real time, then 4x, 16x and 60x:
+# a minute of the sim in a second at the fastest), starting at real time
+speeds = [0.0, 1.0, 4.0, 16.0, 60.0]
+start_speed = 1
+# at most 240 sim ticks in one frame: at 60x and 20 ticks a second (defs/sim/clock.toml) a frame of
+# 0.2 s still keeps up; a slower frame drops the rest, slowing the clock rather than the window
+max_ticks = 240
+
+# click-to-move: arrived within an arm's reach (0.4 m), given up after 2 s without getting 0.1 m
+# closer (a stall, not a slow walk: 0.1 m is a twentieth of a second at walking pace); the goal's
+# ring 0.5 m across its outside, pulsing by a fifth once a second
+arrive = 0.4
+stuck_s = 2.0
+stuck_m = 0.1
+ring = 0.25
+ring_period = 1.0
+ring_pulse = 0.2
+# moving the camera faster than 1.2 times the walking speed is a run (between the walking and
+# running speeds of defs/render/controls.toml)
+run_share = 1.2
+
+# the lit windows are read from the sim every 2 sim seconds (people switch lights by the minute)
+lights_s = 2.0
+
+# where the map holds no climate normals, people are dressed for 14 C, the global mean surface air
+# temperature over land and sea (NOAA NCEI Global Climate Report: the 20th-century mean 13.9 C)
+unstated_air_c = 14.0
+
+# a swimmer's water rings (render_figures splash gives their radius and strength): 24 sides, 3 cm
+# wide, 1 cm over the water so they do not fight its face, in the white of breaking foam (foam
+# reflectance 0.5-0.6, Koepke 1984, Applied Optics 23: 1816) fading with their strength
+splash_sides = 24
+splash_width = 0.03
+splash_lift = 0.01
+splash_colour = [190, 195, 195]
+
+# the part rows the things the game makes are drawn by (defs/game/things.toml kinds placed per home
+# or per pet, not from a map prop): a home's bin is a 240 L wheeled bin
+[rows]
+home_bin = "wheelie_bin"
+pet_bowl = "pet_bowl"
+bird_feeder = "bird_feeder"

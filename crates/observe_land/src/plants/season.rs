@@ -98,6 +98,7 @@ pub fn run(w: &mut World) -> Result<()> {
     let mut s = calendar_of(&t, &p, d.growing_base, d.active_base, d.dry_factor);
     s.source = source;
     s.precip_mm = Some(p.iter().sum());
+    s.temp_c = t.to_vec();
     s.freezing_months = t.iter().enumerate().filter(|(_, x)| **x <= d.freezing_c).map(|(m, _)| m as u32 + 1).collect();
     let prev = w.map.season.take().unwrap_or_default();
     s.imagery_leaf = prev.imagery_leaf;
