@@ -45,13 +45,16 @@ impl Explored {
             }
         }
     }
-    /// the explored square's centre and side (m), with a margin
+    /// the explored square's centre and side (m), with a margin: the whole of every explored cell
+    /// (the fog greys whole cells, so a fit to their centres would cut the outer half of the edge
+    /// cells off)
     pub fn bounds(&self, margin: f64) -> Option<([f64; 2], f64)> {
         let c = self.cell();
         let mut b: Option<[f64; 4]> = None;
         for (k, _) in self.seen.iter().enumerate().filter(|(_, s)| **s) {
-            let q = [-self.half + ((k % self.n) as f64 + 0.5) * c, -self.half + ((k / self.n) as f64 + 0.5) * c];
-            b = Some(b.map_or([q[0], q[1], q[0], q[1]], |b| [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])]));
+            let lo = [-self.half + (k % self.n) as f64 * c, -self.half + (k / self.n) as f64 * c];
+            let hi = [lo[0] + c, lo[1] + c];
+            b = Some(b.map_or([lo[0], lo[1], hi[0], hi[1]], |b| [b[0].min(lo[0]), b[1].min(lo[1]), b[2].max(hi[0]), b[3].max(hi[1])]));
         }
         b.map(|b| ([(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0], (b[2] - b[0]).max(b[3] - b[1]) + 2.0 * margin))
     }

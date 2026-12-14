@@ -130,9 +130,10 @@ fn rows_by_era_and_material() {
     let m = fill(vec![old, glass]);
     assert_eq!(s.era(Some(1890)), "pre1919");
     assert!(windows(&m.buildings[0]).iter().all(|o| o.attrs["panes"] == "2x3" && o.attrs["frame"] == "timber"));
-    // a glass wall: panels filling their bays
+    // a glass wall: panels filling their bays (the glass row's)
+    let glass_row = s.window.iter().find(|w| w.when.material.as_deref() == Some("glass")).unwrap();
     let g = windows(&m.buildings[1]);
-    assert!(!g.is_empty() && g.iter().all(|o| o.reveal == 0.0 && o.width >= s.window[0].bay));
+    assert!(!g.is_empty() && g.iter().all(|o| o.reveal == 0.0 && o.width >= glass_row.bay));
 }
 
 #[test]

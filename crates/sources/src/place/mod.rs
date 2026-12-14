@@ -23,7 +23,8 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SideParams {
-    endpoint: String,
+    /// equivalent SPARQL endpoints, asked in turn
+    endpoints: Vec<String>,
     /// the query; {country} becomes the place's ISO 3166-1 alpha-3 code
     query: String,
     /// the answer variable holding the side's label
@@ -36,7 +37,8 @@ struct SideParams {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    time_zone: tz::ZoneParams,
+    /// equivalent services, asked in turn
+    time_zone: Vec<tz::ZoneParams>,
     tz_rules: tz::RulesParams,
     driving_side: SideParams,
     speed_unit: speed::SpeedParams,
@@ -60,8 +62,8 @@ pub fn fetch(m: &Manifest, proj: &Proj, _half: f64, given: &[Claim]) -> Result<G
         a.insert(k.to_string(), v);
         a.insert(format!("{k}_source"), json!(src));
     };
-    let (zone, hit) = tz::zone_at(&p.time_zone, lat, lon, &dir)?;
-    set(&mut a, "time_zone", json!(zone), &p.time_zone.name);
+    let (zone, hit, by) = tz::zone_at(&p.time_zone, lat, lon, &dir)?;
+    set(&mut a, "time_zone", json!(zone), &by.name);
     let (bytes, hit2) = tz::tzif(&p.tz_rules, &zone, &dir)?;
     for (k, v) in tz::facts(&zone, &bytes, tz::this_year()?)? {
         set(&mut a, &k, v, &p.tz_rules.name);
@@ -74,7 +76,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, _half: f64, given: &[Claim]) -> Result<G
     let iso = countries::at(lat, lon)?;
     match iso {
         Some(c) => {
-            let (rows, h) = wikidata::sparql(&p.driving_side.endpoint, &p.driving_side.query.replace("{country}", &c), &dir)?;
+            let (rows, h) = wikidata::sparql(&p.driving_side.endpoints, &p.driving_side.query.replace("{country}", &c), &dir)?;
             hit3 = h;
             match side_of(&p.driving_side, &rows) {
                 Some(s) => set(&mut a, "driving_side", json!(s), &format!("{} ({c})", p.driving_side.name)),
@@ -99,7 +101,7 @@ mod tests {
     /// a recorded Wikidata answer for the driving side (P1622 of GBR): the label becomes the side
     #[test]
     fn driving_side_from_the_country_statement() {
-        let p: SideParams = serde_json::from_value(json!({"endpoint": "e", "query": "{country}", "var": "side", "values": {"left": "left", "right": "right"}, "name": "w"})).unwrap();
+        let p: SideParams = serde_json::from_value(json!({"endpoints": ["e"], "query": "{country}", "var": "side", "values": {"left": "left", "right": "right"}, "name": "w"})).unwrap();
         let answer: Value = serde_json::from_str(include_str!("../../tests/data/wikidata_driving_side.json")).unwrap();
         let rows = wikidata::rows(&answer).unwrap();
         assert_eq!(side_of(&p, &rows).as_deref(), Some("left"));

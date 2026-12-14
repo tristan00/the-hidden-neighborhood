@@ -16,7 +16,7 @@ use sources_core::net;
 use map::proj::{merc, tile_bbox, tile_of, tiles_covering, Proj};
 use map::raster::{Band, Raster};
 use anyhow::{bail, Context, Result};
-use rayon::prelude::*;
+use sources_core::net::NetMap;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -195,7 +195,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             }
         }
         let mut dead: Vec<String> = vec![];
-        let sib: Vec<Result<Vec<String>>> = svcs.par_iter().map(|u| siblings(u, &cache)).collect();
+        let sib: Vec<Result<Vec<String>>> = svcs.iter().cloned().collect::<Vec<String>>().net_map(|u| siblings(u, &cache));
         for s in sib {
             match s {
                 Ok(v) => svcs.extend(v),
@@ -207,8 +207,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         let (mx, my) = merc(proj.lat0, proj.lon0);
         // per service: the median detail gain at the target resolution and at each coarser step
         let probed: Vec<Result<Option<(String, Vec<Option<f64>>, &str, Option<crate::flown::Day>)>>> = svcs
-            .par_iter()
-            .map(|u| {
+            .net_map(|u| {
                 let v = svc_info(u, &cache)?;
                 // an image service without a Web Mercator tile cache renders the window asked for;
                 // only a picture (three or more 8-bit bands) is imagery, not an elevation or index
@@ -269,8 +268,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                     by_step.push(gains.get(gains.len() / 2).copied());
                 }
                 Ok(by_step.iter().any(|g| g.is_some()).then(|| (u.clone(), by_step, "tile", None)))
-            })
-            .collect();
+            });
         let mut ok = vec![];
         let mut all = vec![];
         for r in probed {
@@ -329,7 +327,7 @@ pub(super) fn mosaic(m: &Manifest, band_names: &[String], tile_px: u32, max_tile
     let (x1, y1) = (tiles.iter().map(|t| t.0).max().unwrap(), tiles.iter().map(|t| t.1).max().unwrap());
     let n = tile_px as usize;
     let (w, h) = (((x1 - x0 + 1) as usize) * n, ((y1 - y0 + 1) as usize) * n);
-    let got: Vec<Result<((u32, u32), Option<image::RgbImage>)>> = tiles.par_iter().map(|&(x, y)| Ok(((x, y), get(x, y)?))).collect();
+    let got: Vec<Result<((u32, u32), Option<image::RgbImage>)>> = tiles.net_map(|&(x, y)| Ok(((x, y), get(x, y)?)));
     let mut bands = vec![vec![0u8; w * h]; 3];
     let mut missing = 0;
     for g in got {
@@ -375,12 +373,10 @@ fn export_area(m: &Manifest, p: &Params, url: &str, proj: &Proj, bbox: (f64, f64
     let (cols, rows) = (w.div_ceil(n), h.div_ceil(n));
     let pieces: Vec<(usize, usize)> = (0..rows).flat_map(|j| (0..cols).map(move |i| (i, j))).collect();
     let got: Vec<Result<((usize, usize), Option<image::RgbImage>)>> = pieces
-        .par_iter()
-        .map(|&(i, j)| {
+        .net_map(|&(i, j)| {
             let (x0, y1) = (mw + (i * n) as f64 * res, mn - (j * n) as f64 * res);
             Ok(((i, j), export(url, [x0, y1 - n as f64 * res, x0 + n as f64 * res, y1], n as u32, cache)?))
-        })
-        .collect();
+        });
     let (wf, hf) = (cols * n, rows * n);
     let mut bands = vec![vec![0u8; wf * hf]; 3];
     for g in got {

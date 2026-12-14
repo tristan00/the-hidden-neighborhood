@@ -1,13 +1,15 @@
 {
  "id": "place_facts",
  "name": "Place facts: time zone and its daylight saving rule, driving side, speed unit",
- "license": "timeapi.io (free public API, no licence stated beyond its terms of use: the zone name only); IANA tz database (public domain), via the tzdata package (Apache-2.0); Wikidata (CC0); OpenStreetMap (ODbL, (c) OpenStreetMap contributors)",
+ "license": "timeapi.io (free public API, no licence stated beyond its terms of use: the zone name only); wheretheiss.at (free public API, its terms: the zone name only); IANA tz database (public domain), via the tzdata package (Apache-2.0); Wikidata (CC0); OpenStreetMap (ODbL, (c) OpenStreetMap contributors)",
  "notes": [
   "time zone: the IANA name at the point from timeapi.io's keyless coordinate endpoint (https://timeapi.io/swagger, GET /api/TimeZone/coordinate; field timeZone). Chosen over timezone-boundary-builder (the boundary release is a 100+ MB GeoJSON for one lookup) and Overpass is_in (timezone= tags on admin areas are not on every country)",
   "tz rules: the zone's compiled TZif file (RFC 8536) from the IANA tz database 2026f as packaged by the Python tzdata wheel 2026.6 (https://pypi.org/project/tzdata/, members tzdata/zoneinfo/<zone>), read with jiff: standard offset, offset under daylight saving time and the build year's transitions. Pinned: a new tz release is a new URL here",
-  "driving side: Wikidata P1622 (driving side) of the country whose P298 (ISO 3166-1 alpha-3) is the place's country (Natural Earth outlines, defs/countries.toml), current statements only (no P582 end time); labels left/right (Q11920728 / Q14565199)",
+  "driving side: Wikidata P1622 (driving side) of the country whose P298 (ISO 3166-1 alpha-3) is the place's country (Natural Earth outlines, defs/countries.toml), current statements only (no P582 end time), asked through QLever (https://qlever.dev/api/wikidata: the Wikidata Query Service takes one query a minute since 2026-12); labels left/right (Q11920728 / Q14565199)",
   "speed unit: measured from the place's own OSM maxspeed values (reads osm): OSM's Key:maxspeed (https://wiki.openstreetmap.org/wiki/Key:maxspeed) gives km/h for a bare number and names other units after it (mph, knots); the unit most limits use is the place's. No limits here: no speed unit",
-  "dst_start and dst_end are UTC instants (RFC 3339) of the build year; in the southern hemisphere dst_end comes before dst_start in the year"
+  "dst_start and dst_end are UTC instants (RFC 3339) of the build year; in the southern hemisphere dst_end comes before dst_start in the year",
+  "time zone: timeapi.io first, then wheretheiss.at's keyless coordinates lookup (its timezone_id, an IANA name; America/Los_Angeles at 35.3733,-119.0187 from both on 2026-12-14): timeapi.io answered 502 that day and failed the build",
+  "driving side: QLever first, then the Wikidata Query Service: the same query (prefixes declared) on both; QLever gives a client 600 s of query time an hour and answered 429 past it (2026-12-14), WDQS one query a minute (defs/net.toml)"
  ],
  "role": "facts",
  "adapter": "place",
@@ -22,11 +24,18 @@
   "osm"
  ],
  "params": {
-  "time_zone": {
-   "url": "https://timeapi.io/api/TimeZone/coordinate?latitude={lat}&longitude={lon}",
-   "pointer": "/timeZone",
-   "name": "timeapi.io coordinate lookup"
-  },
+  "time_zone": [
+   {
+    "url": "https://timeapi.io/api/TimeZone/coordinate?latitude={lat}&longitude={lon}",
+    "pointer": "/timeZone",
+    "name": "timeapi.io coordinate lookup"
+   },
+   {
+    "url": "https://api.wheretheiss.at/v1/coordinates/{lat},{lon}",
+    "pointer": "/timezone_id",
+    "name": "wheretheiss.at coordinates lookup"
+   }
+  ],
   "tz_rules": {
    "archive": "https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl",
    "member": "tzdata/zoneinfo/{zone}",
@@ -34,8 +43,11 @@
    "name": "IANA tz database (tzdata 2026.6)"
   },
   "driving_side": {
-   "endpoint": "https://query.wikidata.org/sparql",
-   "query": "SELECT ?side WHERE { ?c wdt:P298 \"{country}\"; p:P1622 ?st. ?st ps:P1622 ?s. FILTER NOT EXISTS { ?st pq:P582 ?end } ?s rdfs:label ?side. FILTER(LANG(?side) = \"en\") }",
+   "endpoints": [
+    "https://qlever.dev/api/wikidata",
+    "https://query.wikidata.org/sparql"
+   ],
+   "query": "PREFIX wdt: <http://www.wikidata.org/prop/direct/> PREFIX p: <http://www.wikidata.org/prop/> PREFIX ps: <http://www.wikidata.org/prop/statement/> PREFIX pq: <http://www.wikidata.org/prop/qualifier/> PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> SELECT ?side WHERE { ?c wdt:P298 \"{country}\"; p:P1622 ?st. ?st ps:P1622 ?s. FILTER NOT EXISTS { ?st pq:P582 ?end } ?s rdfs:label ?side. FILTER(LANG(?side) = \"en\") }",
    "var": "side",
    "values": {
     "left": "left",

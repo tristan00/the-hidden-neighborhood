@@ -3,7 +3,7 @@
 
 use crate::net::{self, urlenc};
 use anyhow::{bail, Result};
-use rayon::prelude::*;
+use crate::net::NetMap;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -51,7 +51,8 @@ pub fn get_json(url: &str) -> Result<Value> {
 /// items from the catalogue near the place, filtered by extent
 pub fn search_items(s: &Search, lat: f64, lon: f64, cache_key: &str) -> Result<Vec<Value>> {
     // the catalogue ranks by words, not by place: each term is also searched with the names of the
-    // places the point lies in
+    // places the point lies in (one search per term, type and page: OR-ing them into one query per
+    // name was tried and drops layers the separate searches find, e.g. a statewide parcel layer)
     let places = crate::geocode::place_names(lat, lon)?;
     let mut terms: Vec<String> = s.terms.clone();
     for t in &s.terms {
@@ -70,7 +71,7 @@ pub fn search_items(s: &Search, lat: f64, lon: f64, cache_key: &str) -> Result<V
                 }
             }
         }
-        let got: Vec<Result<Value>> = jobs.par_iter().map(|u| get_json(u)).collect();
+        let got: Vec<Result<Value>> = jobs.net_map(|u| get_json(u));
         let mut items: BTreeMap<String, Value> = BTreeMap::new();
         for r in got {
             for it in r?["results"].as_array().cloned().unwrap_or_default() {

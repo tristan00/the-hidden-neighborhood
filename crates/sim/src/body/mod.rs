@@ -38,6 +38,8 @@ pub struct Def {
     pub step_share: f64,
     pub size_spread: f64,
     pub condition_sd: f64,
+    /// the body condition scale's ends (1-9; read by mind::traits)
+    pub condition_scale: [f64; 2],
     pub condition_mass: f64,
     pub adult_age: std::collections::BTreeMap<String, f64>,
     pub old_age: std::collections::BTreeMap<String, f64>,

@@ -10,7 +10,7 @@ use sources_core::net;
 use map::proj::{tile_bbox, tiles_covering, Proj};
 use anyhow::{bail, Context, Result};
 use geo::{Area, Contains, LineString, MultiPolygon, Polygon};
-use rayon::prelude::*;
+use sources_core::net::NetMap;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -220,10 +220,9 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let p: Params = serde_json::from_value(m.params.clone()).with_context(|| format!("{} params", m.id))?;
     let tiles = tiles_covering(proj.bbox(half), m.tile_zoom);
     let dir = net::cache_root().join(&m.id);
-    let results: Vec<Result<(Value, bool)>> = tiles
-        .par_iter()
-        .enumerate()
-        .map(|(k, &(x, y))| {
+    let numbered: Vec<(usize, (u32, u32))> = tiles.iter().copied().enumerate().collect();
+    let results: Vec<Result<(Value, bool)>> = numbered
+        .net_map(|&(k, (x, y))| {
             let b = tile_bbox(x, y, m.tile_zoom);
             let q = overpass_query(&p, b);
             let path = dir.join(format!("{}_{}_{}_{}.json", m.tile_zoom, x, y, net::hash8(&q)));
@@ -237,8 +236,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                 }
             })?;
             Ok((serde_json::from_slice(&bytes)?, hit))
-        })
-        .collect();
+        });
     let mut seen: BTreeSet<(String, i64)> = BTreeSet::new();
     let mut claims = vec![];
     let mut all_hit = true;

@@ -104,6 +104,8 @@ reason = "Thueringen LoD2 CityGML (2 km ZIP tiles LoD2_32_<e>_<n>_2_TH.zip, GDI-
 reply = "200 text/html: 'Dieser Geodaten-Dienst ist im Moment leider noch nicht verfuegbar.'"
 checked = "2026-12-14"
 written = false
+
+[[source]]
 id = "ortho_ca_bc_west_kelowna_2017"
 host = "gis.westkelownacity.ca"
 kind = "refused"

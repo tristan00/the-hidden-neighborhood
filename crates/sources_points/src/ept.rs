@@ -13,7 +13,7 @@ use map::proj::{merc, Proj};
 use map::raster::{Band, Raster};
 use anyhow::{bail, Context, Result};
 use geo::Contains;
-use rayon::prelude::*;
+use sources_core::net::NetMap;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -75,6 +75,30 @@ enum Index {
         ept: String,
         name: String,
     },
+    /// a STAC ItemCollection of datasets (a publisher's static copy of its footprints): footprint
+    /// geometry, the item's id as its name, its `ept` asset as its ept.json
+    StacItems { url: String },
+}
+
+/// the parts of a STAC ItemCollection the index reads (the rest, metadata and schemas, is skipped
+/// unparsed: NOAA's runs to 190 MB)
+#[derive(Deserialize)]
+struct StacItems {
+    features: Vec<StacItem>,
+}
+#[derive(Deserialize)]
+struct StacItem {
+    id: String,
+    geometry: Value,
+    assets: StacAssets,
+}
+#[derive(Deserialize)]
+struct StacAssets {
+    ept: Option<StacHref>,
+}
+#[derive(Deserialize)]
+struct StacHref {
+    href: String,
 }
 
 /// (name, ept.json url, whether its footprint holds every corner) of datasets whose footprint
@@ -118,6 +142,16 @@ fn candidates(idx: &Index, cache: &std::path::Path, bbox: (f64, f64, f64, f64)) 
                 };
                 if let Some(whole) = holds(&f["geometry"]) {
                     out.push((name.replace("{id}", &id), ept.replace("{id}", &id), whole));
+                }
+            }
+        }
+        Index::StacItems { url } => {
+            let rq = net::Req { answer_s: Some(net::def().download_s), ..Default::default() };
+            let (b, _) = net::cached_index(&cache.join(format!("index_{}.json", net::hash8(url))), || net::get_req(url, &rq)?.with_context(|| format!("404 from {url}")))?;
+            let items: StacItems = serde_json::from_slice(&b).with_context(|| format!("{url} is not a STAC ItemCollection"))?;
+            for it in items.features {
+                if let (Some(whole), Some(ept)) = (holds(&it.geometry), it.assets.ept) {
+                    out.push((it.id, ept.href, whole));
                 }
             }
         }
@@ -268,13 +302,11 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         let got: Vec<Result<(std::path::PathBuf, bool)>> = nodes
             .keys()
             .collect::<Vec<_>>()
-            .par_iter()
-            .map(|key| {
+            .net_map(|key| {
                 let path = dcache.join(format!("{key}.laz"));
                 let (_, hit) = net::cached_bytes(&path, || net::get(&format!("{base}ept-data/{key}.laz")))?;
                 Ok((path, hit))
-            })
-            .collect();
+            });
         for g in got {
             let (pth, hit) = g?;
             all_hit &= hit;

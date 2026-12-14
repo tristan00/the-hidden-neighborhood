@@ -30,12 +30,8 @@
     "url": "https://raw.githubusercontent.com/hobuinc/usgs-lidar/master/boundaries/resources.geojson"
    },
    {
-    "kind": "arcgis",
-    "url": "https://coast.noaa.gov/arcgis/rest/services/DAV/DAV_footprints/FeatureServer/0",
-    "where": "data_type = 'Lidar'",
-    "id_field": "id",
-    "ept": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/entwine/geoid18/{id}/ept.json",
-    "name": "NOAA_{id}"
+    "kind": "stac_items",
+    "url": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/entwine/stac/noaa_item_collection.json"
    }
   ],
   "cell": 0.5,
@@ -116,6 +112,7 @@
   ]
  },
  "notes": [
+  "NOAA Digital Coast datasets from the STAC ItemCollection NOAA keeps beside its EPT copies (entwine/stac/noaa_item_collection.json, 1003 items on 2026-12-14, each with its footprint and ept asset): the DAV footprint service (coast.noaa.gov/arcgis DAV_footprints) answered 503 all of 2026-12-14 and so failed every US build",
   "countries (2026-12-13): USGS 3DEP covers the United States and Puerto Rico (Natural Earth PRI); the box alone reaches into Canada and Mexico."
  ]
 }

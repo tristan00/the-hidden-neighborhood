@@ -54,6 +54,9 @@ struct Params {
     /// JSON pointer to the features in an answer (GeoJSON's /features unless a service nests them)
     #[serde(default = "features_pointer")]
     features: String,
+    /// seconds a slow service is given to answer (defs/net.toml's request_s when absent)
+    #[serde(default)]
+    answer_s: Option<u64>,
 }
 
 fn features_pointer() -> String {
@@ -132,7 +135,7 @@ fn fetch_box(p: &Params, (s, w, n, e): (f64, f64, f64, f64), cache: &std::path::
         }
         return Ok((Value::Array(all), hit));
     }
-    let rq = net::Req { headers: p.headers.clone(), named: true, ..Default::default() };
+    let rq = net::Req { headers: p.headers.clone(), answer_s: p.answer_s, named: true, ..Default::default() };
     let first = p.url.replace("{s}", &s.to_string()).replace("{w}", &w.to_string()).replace("{n}", &n.to_string()).replace("{e}", &e.to_string()).replace("{count}", &p.page.to_string());
     net::cached_json(&cache.join(format!("{}.json", net::hash8(&first))), || {
         let mut feats: Vec<Value> = vec![];

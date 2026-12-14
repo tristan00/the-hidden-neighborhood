@@ -1,9 +1,11 @@
 {
  "id": "water_us_nhd",
  "name": "USGS National Hydrography Dataset waterbodies (large scale)",
- "license": "Public domain (USGS)",
+ "license": "Public domain (USGS NHD); hosted by Esri (ArcGIS Online terms of use)",
  "notes": [
-  "ArcGIS layer 12 of the USGS NHD map service (waterbodies). FTYPE codes (NHD Feature Catalog): 390 LakePond, 436 Reservoir, 466 SwampMarsh (a wetland land use)."
+  "ArcGIS layer 12 of the USGS NHD map service (waterbodies). FTYPE codes (NHD Feature Catalog): 390 LakePond, 436 Reservoir, 466 SwampMarsh (a wetland land use).",
+  "served from Esri's hosted NHDPlus High Resolution (esri_environment, layer 1, the USGS NHD High Resolution features with NHDPlus attributes, snapshot of 2023-03-09; USGS stopped updating the NHD in 2023 for 3DHP): hydro.nationalmap.gov's NHD layer 12 (waterbodies) answered 502/504 or in 30-60 s through 2026-12-14 and failed builds; the same query at 40.04-40.06 N, 83.00-83.03 W gave the same features, codes and names from both (2026-12-14)",
+  "the answer's keys are lowercase (gnis_name, ftype) on both services; rules written as GNIS_NAME and FTYPE matched nothing before 2026-12-14"
  ],
  "role": "facts",
  "adapter": "features",
@@ -26,7 +28,7 @@
  "tile_zoom": 16,
  "params": {
   "protocol": "wfs",
-  "url": "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/12/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=GNIS_NAME,FTYPE&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "url": "https://services.arcgis.com/P3ePLMYs2RVChkJx/arcgis/rest/services/NHDPlus_High_Resolution_9March2023_view/FeatureServer/1/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=gnis_name,ftype&f=geojson&resultOffset={start}&resultRecordCount={count}",
   "page": 1000,
   "max_pages": 20,
   "axis": "lonlat"
@@ -34,12 +36,12 @@
  "rules": [
   {
    "match": {
-    "FTYPE": "390|436"
+    "ftype": "390|436"
    },
    "kind": "water",
    "geom": "area",
    "attrs": {
-    "name": "GNIS_NAME"
+    "name": "gnis_name"
    },
    "set": {
     "type": "water"
@@ -47,12 +49,12 @@
   },
   {
    "match": {
-    "FTYPE": "466"
+    "ftype": "466"
    },
    "kind": "landuse",
    "geom": "area",
    "attrs": {
-    "name": "GNIS_NAME"
+    "name": "gnis_name"
    },
    "set": {
     "use": "wetland"

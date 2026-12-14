@@ -8,9 +8,20 @@ fn tree(form: &str, leaf: &str, genus: &str) -> Tree {
     Tree { p: [0.0, 0.0], height: 10.0, crown: 6.0, crown_base: 3.0, leaf: leaf.into(), species: String::new(), genus: genus.into(), leaf_cycle: "deciduous".into(), trunk: 0.0, form: form.into(), form_from: String::new(), profile: vec![], source: String::new(), inferred: false, filled_by: String::new() }
 }
 
+/// a foliage material: the crown's own ("foliage") or its tufts' cards by leaf shape ("foliage/oval")
+fn is_foliage(material: &str) -> bool {
+    material == "foliage" || material.starts_with("foliage/")
+}
+
+/// the drawn pieces by material, every foliage material under "foliage"
 fn draw(trees: Vec<Tree>, shrubs: Vec<Shrub>, ground: Option<&Grid>, leaf: f64) -> std::collections::BTreeMap<String, render_kit::Mesh> {
     map::defs::init(&map::defs::test_root());
-    pieces_in_season(&Map { trees, shrubs, ..Default::default() }, ground, Season { leaf, ..Season::SUMMER }).unwrap().into_iter().map(|p| (p.material, p.mesh)).collect()
+    let mut by: std::collections::BTreeMap<String, render_kit::Mesh> = Default::default();
+    for mut p in pieces_in_season(&Map { trees, shrubs, ..Default::default() }, ground, Season { leaf, ..Season::SUMMER }).unwrap() {
+        let key = if is_foliage(&p.material) { "foliage".to_string() } else { p.material };
+        by.entry(key).or_default().append(&mut p.mesh);
+    }
+    by
 }
 
 #[test]
@@ -71,7 +82,7 @@ fn autumn_and_blossom_by_genus() {
     map::defs::init(&map::defs::test_root());
     let colours = |genus: &str, s: Season| -> std::collections::BTreeSet<[u8; 3]> {
         let m = Map { trees: vec![tree("round", "broadleaved", genus)], ..Default::default() };
-        pieces_in_season(&m, None, s).unwrap().into_iter().filter(|p| p.material == "foliage").flat_map(|p| p.mesh.colours).collect()
+        pieces_in_season(&m, None, s).unwrap().into_iter().filter(|p| is_foliage(&p.material)).flat_map(|p| p.mesh.colours).collect()
     };
     let summer = colours("Acer", Season::SUMMER);
     let autumn = colours("Acer", Season { turn: 0.5, ..Season::SUMMER });

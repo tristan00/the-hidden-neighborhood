@@ -15,9 +15,18 @@ cache_dir = "out/cache"
 # requests in flight to one host at once: browsers keep 6 connections per host (the HTTP/1.1
 # convention RFC 7230 left to clients); IGN answered 429 to a map's dozens of parallel range reads
 per_host = 6
+# threads one fan-out of requests runs on (net::par_map): its own, never rayon's shared pool, so a
+# call waiting on one host's limit holds up nobody else; a little over per_host keeps a host's six
+# connections busy while answers are parsed: judgment
+fan_out = 8
 # a Retry-After (RFC 9110, 10.2.3) up to this long is waited out; a longer one fails at once and
 # the host is left alone meanwhile (the EA WCS answered 429 all day: waiting would hang the build)
 retry_after_max_s = 60
+# a host not reached on a request's last try (no address, no connection) is left alone this long, so
+# the rest of a fan-out fails over at once instead of each waiting out connect_s (overpass-api.de
+# refused connections on 2026-12-14 and every OSM tile queued behind its two slots): one build's
+# fetch stage, judgment
+down_s = 300
 # bytes at the start of an answer read to tell an error page from data (an HTML or XML error
 # declares itself in its first element)
 soft_error_bytes = 512

@@ -1,6 +1,9 @@
 # Building walls (crates/render_buildings/src/wall.rs, body.rs): from the base, reaching down to the
 # lowest ground under the outline, up to the eave or the roof; below the ground floor (the map's
 # Building.floor) the plinth.
+# wall finishes with their own material row (materials.toml "wall/<material>/<finish>")
+finishes = ["brick/english", "stone/rubble"]
+
 # the look of each wall material the map names, where the map states no wall colour (a drawing of
 # the material, not a choice of it: the map says which)
 # brick, stone and concrete by their measured albedos made sRGB (Oke 1987, Boundary Layer Climates,
@@ -25,9 +28,6 @@ unknown = [200, 195, 185]
 # rising damp, grime at the foot, frost chalk; crates/render/src/material/world.wesl): a wall's
 # wear grows with the years since its stated year and with the place's yearly rain; a wall with no
 # stated year, or a place with no climate normals, shows none (nothing is invented).
-# wall finishes with their own material row (materials.toml "wall/<material>/<finish>")
-finishes = ["brick/english", "stone/rubble"]
-
 [wear]
 # full wear after this many years at the reference rain: set by eye on the material sheet
 # (mapview --materials), as the texture amplitudes are (defs/render/materials.toml)

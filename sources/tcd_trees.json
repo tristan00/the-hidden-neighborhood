@@ -12,6 +12,10 @@
  "adapter": "model",
  "priority": 0,
  "coverage": "global",
+ "sample": [
+  40.049,
+  -83.018
+ ],
  "unless": [
   "lidar"
  ],

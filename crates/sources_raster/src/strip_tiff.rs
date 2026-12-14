@@ -208,8 +208,8 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                 }
             }
             let got: Vec<Result<(usize, usize, Vec<u8>)>> = {
-                use rayon::prelude::*;
-                wanted.par_iter().map(|&(br, bc, k)| Ok((br, bc, fetch_rng(offs[k], lens[k])?))).collect()
+                use sources_core::net::NetMap;
+                wanted.net_map(|&(br, bc, k)| Ok((br, bc, fetch_rng(offs[k], lens[k])?)))
             };
             for g in got {
                 let (br, bc, raw) = g?;

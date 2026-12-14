@@ -3,7 +3,8 @@
  "name": "Wikidata brand colours of OSM shops tagged brand:wikidata=",
  "license": "Wikidata, CC0",
  "notes": [
-  "Wikidata Query Service (keyless); the QIDs are the brand_wikidata attribute of the osm shop claims (brand:wikidata=, as the Name Suggestion Index writes it)",
+  "Wikidata through QLever (https://qlever.dev/api/wikidata, the University of Freiburg's SPARQL engine over the full Wikidata dump, keyless): the Wikidata Query Service limits a client to one query a minute since 2026-12 (defs/net.toml), a minute per query in a build; the same rows were checked on both 2026-12-14 (prefixes declared, which WDQS predeclares); the QIDs are the brand_wikidata attribute of the osm shop claims (brand:wikidata=, as the Name Suggestion Index writes it)",
+  "QLever first, then the Wikidata Query Service: the same query (prefixes declared) on both; QLever gives a client 600 s of query time an hour and answered 429 past it (2026-12-14), WDQS one query a minute (defs/net.toml)",
   "P465 sRGB colour hex triplet -> brand_colour (#RRGGBB), the brand's label in English -> brand",
   "brand colours are what storefronts show; they attach to the shop claim that carried the QID"
  ],
@@ -20,8 +21,11 @@
   "osm"
  ],
  "params": {
-  "endpoint": "https://query.wikidata.org/sparql",
-  "query": "SELECT ?item ?colour ?brand WHERE { VALUES ?item { {values} } OPTIONAL { ?item wdt:P465 ?hex. BIND(CONCAT(\"#\", ?hex) AS ?colour) } OPTIONAL { ?item rdfs:label ?brand. FILTER(LANG(?brand) = \"en\") } }",
+  "endpoints": [
+   "https://qlever.dev/api/wikidata",
+   "https://query.wikidata.org/sparql"
+  ],
+  "query": "PREFIX wd: <http://www.wikidata.org/entity/> PREFIX wdt: <http://www.wikidata.org/prop/direct/> PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> SELECT ?item ?colour ?brand WHERE { VALUES ?item { {values} } OPTIONAL { ?item wdt:P465 ?hex. BIND(CONCAT(\"#\", ?hex) AS ?colour) } OPTIONAL { ?item rdfs:label ?brand. FILTER(LANG(?brand) = \"en\") } }",
   "chunk": 200,
   "key": "item",
   "qid_attr": "brand_wikidata"

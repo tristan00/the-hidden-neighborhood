@@ -15,7 +15,7 @@ use sources_core::net::{self, urlenc};
 use map::proj::{tile_bbox, tiles_covering, Proj};
 use anyhow::{bail, Context, Result};
 use geo::{Area, Contains, LineString, MultiPolygon, Polygon};
-use rayon::prelude::*;
+use sources_core::net::NetMap;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -182,8 +182,7 @@ fn candidates(p: &Params, items: &[Value], key: &str, dead: &mut Vec<String>) ->
         words.iter().any(|w| n.contains(w))
     };
     let got: Vec<Result<Vec<(String, String)>>> = items
-        .par_iter()
-        .map(|it| {
+        .net_map(|it| {
             let url = it["url"].as_str().unwrap_or("").to_string();
             let title = it["title"].as_str().unwrap_or("").to_string();
             if is_layer_url(&url) {
@@ -202,8 +201,7 @@ fn candidates(p: &Params, items: &[Value], key: &str, dead: &mut Vec<String>) ->
                 }
             }
             Ok(out)
-        })
-        .collect();
+        });
     let mut all: Vec<(String, String)> = vec![];
     for g in got {
         match g {
@@ -357,13 +355,11 @@ fn features(m: &Manifest, p: &Params, l: &Layer, proj: &Proj, half: f64) -> Resu
     let tiles = tiles_covering(proj.bbox(half), m.tile_zoom);
     let dir = net::cache_root().join(&m.id).join(net::hash8(&l.url));
     let got: Vec<Result<(Vec<Value>, bool)>> = tiles
-        .par_iter()
-        .map(|&(x, y)| {
+        .net_map(|&(x, y)| {
             let path = dir.join(format!("{}_{}_{}_{}.json", m.tile_zoom, x, y, net::hash8(&flds_s)));
             let (v, hit) = net::cached_json(&path, || Ok(Value::Array(query_box(p, l, tile_bbox(x, y, m.tile_zoom), 0, &flds_s).with_context(|| format!("tile {x},{y} of {}", l.url))?)))?;
             Ok((v.as_array().cloned().unwrap_or_default(), hit))
-        })
-        .collect();
+        });
     let mut out = vec![];
     let mut seen = BTreeSet::new();
     let mut all_hit = true;
@@ -539,7 +535,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                 cands.push((e.url.clone(), e.title.clone()));
             }
         }
-        let infos: Vec<Result<Option<Layer>>> = cands.par_iter().map(|(u, _)| layer_info(&p, u, &m.id)).collect();
+        let infos: Vec<Result<Option<Layer>>> = cands.net_map(|(u, _)| layer_info(&p, u, &m.id));
         let mut layers = vec![];
         for i in infos {
             match i {
@@ -554,7 +550,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                 Err(e) => dead.push(format!("{e:#}")),
             }
         }
-        let counts: Vec<Result<u64>> = layers.par_iter().map(|l| count(l, bbox, &m.id)).collect();
+        let counts: Vec<Result<u64>> = layers.net_map(|l| count(l, bbox, &m.id));
         let mut ranked: Vec<(u64, Layer)> = vec![];
         for (l, c) in layers.into_iter().zip(counts) {
             match c {
@@ -628,8 +624,7 @@ pub fn check_pinned(m: &Manifest, half: f64) -> Result<Vec<(String, &'static str
     let Some(r) = &p.pinned else { anyhow::bail!("{}: no pinned layers", m.id) };
     let list = pinned_list(r)?;
     Ok(list
-        .par_iter()
-        .map(|e| {
+        .net_map(|e| {
             let (lat, lon) = ((e.bbox[0] + e.bbox[2]) / 2.0, (e.bbox[1] + e.bbox[3]) / 2.0);
             let bx = Proj::new(lat, lon).bbox(half);
             match layer_info(&p, &e.url, &m.id).and_then(|l| l.map(|l| count(&l, bx, &m.id)).transpose()) {
@@ -638,6 +633,5 @@ pub fn check_pinned(m: &Manifest, half: f64) -> Result<Vec<(String, &'static str
                 Ok(None) => (e.url.clone(), "failed", 0, format!("{}: not a {} layer", e.title, p.geometry)),
                 Err(err) => (e.url.clone(), "failed", 0, format!("{}: {}", e.title, format!("{err:#}").replace(['\t', '\n'], " "))),
             }
-        })
-        .collect())
+        }))
 }

@@ -38,9 +38,15 @@ pub struct NetDef {
     /// requests in flight to one host at a time (sources fetch in parallel; a national service
     /// answers 429 when one map asks it dozens of things at once)
     pub per_host: usize,
+    /// threads one fan-out of requests (`par_map`) runs on: its own threads, never the shared
+    /// pool, so a call waiting on a busy host holds up only itself
+    pub fan_out: usize,
     /// a Retry-After up to this long is waited out; a longer one fails the request at once and the
     /// host is not asked again until it has passed (seconds)
     pub retry_after_max_s: u64,
+    /// a host that could not be reached on a request's last try is not asked again for this long
+    /// (seconds): every other request to it fails at once instead of waiting out the connect timeout
+    pub down_s: u64,
     /// cache lifetimes by class
     pub ttl: TtlDef,
     /// bytes at the start of a body examined for an error page
@@ -143,7 +149,7 @@ pub fn slot(url: &str, limit: usize) -> Result<Slot> {
         let st = g.entry(host.clone()).or_default();
         if let Some((until, why)) = &st.refused_until {
             if Instant::now() < *until {
-                bail!("{host} asked not to be asked again for {:.0} s more ({why})", (*until - Instant::now()).as_secs_f64());
+                bail!("{host} is left alone for {:.0} s more ({why})", (*until - Instant::now()).as_secs_f64());
             }
         }
         let wait_gap = st.last.map(|l| (l + gap).saturating_duration_since(Instant::now())).unwrap_or_default();
@@ -164,6 +170,23 @@ impl Drop for Slot {
             st.in_flight = st.in_flight.saturating_sub(1);
         }
         cv.notify_all();
+    }
+}
+
+/// the request never reached the host: its name did not resolve or no connection was made
+fn unreachable(e: &ureq::Error) -> bool {
+    match e {
+        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => true,
+        ureq::Error::Timeout(t) => matches!(t, ureq::Timeout::Resolve | ureq::Timeout::Connect),
+        ureq::Error::Io(io) => io.kind() == std::io::ErrorKind::ConnectionRefused,
+        _ => false,
+    }
+}
+
+/// the host is left alone for `down_s` after a request's last try could not reach it
+fn mark_down(url: &str, e: &ureq::Error) {
+    if unreachable(e) {
+        refuse_host(url, Duration::from_secs(def().down_s), format!("not reached: {e}"));
     }
 }
 
@@ -234,7 +257,7 @@ pub fn get_req(url: &str, rq: &Req) -> Result<Option<Vec<u8>>> {
             std::thread::sleep(Duration::from_secs(d.pause_s));
         }
         round += 1;
-        let got: Result<Answer, (anyhow::Error, bool)> = {
+        let got: Result<Answer, (anyhow::Error, bool, Option<ureq::Error>)> = {
             let _slot = slot(url, rq.parallel.unwrap_or(d.per_host))?;
             let mut r = ag.get(url);
             for (k, v) in &rq.headers {
@@ -244,7 +267,7 @@ pub fn get_req(url: &str, rq: &Req) -> Result<Option<Vec<u8>>> {
                 r = r.header("Range", format!("bytes={}-{}", start, start + len - 1));
             }
             match r.call() {
-                Err(e) => Err((anyhow!("{e}"), matches!(e, ureq::Error::Timeout(_)) || matches!(e, ureq::Error::Io(_)))),
+                Err(e) => Err((anyhow!("{e}"), matches!(e, ureq::Error::Timeout(_)) || matches!(e, ureq::Error::Io(_)), Some(e))),
                 Ok(mut resp) => {
                     let code = resp.status().as_u16();
                     let after = retry_after_s(resp.headers().get("retry-after").and_then(|v| v.to_str().ok()));
@@ -260,7 +283,7 @@ pub fn get_req(url: &str, rq: &Req) -> Result<Option<Vec<u8>>> {
                                 count(url, v.len());
                                 Ok(Answer::Body(v))
                             }
-                            Err(e) => Err((anyhow!("body stalled: {e}"), true)),
+                            Err(e) => Err((anyhow!("body stalled: {e}"), true, None)),
                         }
                     } else if code == TOO_MANY || code == UNAVAILABLE {
                         let excerpt = {
@@ -272,17 +295,17 @@ pub fn get_req(url: &str, rq: &Req) -> Result<Option<Vec<u8>>> {
                             Some(s) if s <= d.retry_after_max_s => {
                                 drop(_slot);
                                 std::thread::sleep(Duration::from_secs(s));
-                                Err((anyhow!("status {code}, waited the {s} s it asked"), false))
+                                Err((anyhow!("status {code}, waited the {s} s it asked"), false, None))
                             }
                             Some(s) => {
                                 let why = format!("status {code}, Retry-After {}", if s == u64::MAX { "a date".to_string() } else { format!("{s} s") });
                                 refuse_host(url, Duration::from_secs(s.min(d.retry_after_max_s.saturating_mul(d.rounds as u64 + 1))), why.clone());
                                 return Err(anyhow!("GET {url}: {why}: {excerpt}"));
                             }
-                            None => Err((anyhow!("status {code}: {excerpt}"), false)),
+                            None => Err((anyhow!("status {code}: {excerpt}"), false, None)),
                         }
                     } else if SERVER_ERRORS.contains(&code) {
-                        Err((anyhow!("status {code}"), false))
+                        Err((anyhow!("status {code}"), false, None))
                     } else {
                         let mut v = vec![];
                         let _ = resp.body_mut().as_reader().take(d.error_excerpt as u64).read_to_end(&mut v);
@@ -294,12 +317,14 @@ pub fn get_req(url: &str, rq: &Req) -> Result<Option<Vec<u8>>> {
         match got {
             Ok(Answer::Body(b)) => return Ok(Some(b)),
             Ok(Answer::NotFound) => return Ok(None),
-            Err((e, stalled)) => {
-                if stalled {
-                    silences += 1;
-                    if silences > silent_rounds {
-                        return Err(e.context(format!("GET {url}")));
+            Err((e, stalled, cause)) => {
+                silences += usize::from(stalled);
+                // a stall past the silent rounds ends it, as does the last round
+                if (stalled && silences > silent_rounds) || round >= d.rounds + silences.min(silent_rounds) {
+                    if let Some(c) = &cause {
+                        mark_down(url, c);
                     }
+                    return Err(e.context(format!("GET {url}")));
                 }
                 last = e;
             }
@@ -401,7 +426,12 @@ pub fn download(url: &str, path: &std::path::Path) -> Result<bool> {
                 std::fs::rename(&part, path)?;
                 return Ok(false);
             }
-            Err(e) => last = anyhow!("{e}"),
+            Err(e) => {
+                if round + 1 == d.rounds {
+                    mark_down(url, &e);
+                }
+                last = anyhow!("{e}");
+            }
         }
     }
     Err(last.context(format!("GET {url}")))
@@ -479,11 +509,46 @@ pub fn post_form(endpoints: &[String], first: usize, form: &[(&str, &str)], vali
                         Err(e) => errs.push(format!("{url}: {e}")),
                     }
                 }
-                Err(e) => errs.push(format!("{url}: {e}")),
+                Err(e) => {
+                    if round + 1 == d.rounds {
+                        mark_down(url, &e);
+                    }
+                    errs.push(format!("{url}: {e}"));
+                }
             }
         }
     }
     bail!("every endpoint failed: {}", errs.join("; "))
+}
+
+/// `f` over `items` on threads of this call's own (at most `fan_out`), results in the items' order.
+/// Network work does not go through rayon's shared pool: there a call blocked on one busy host's
+/// limit holds pool threads every other source (and every cached read) is waiting for.
+pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let out: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
+    let width = def().fan_out.min(items.len());
+    std::thread::scope(|sc| {
+        for _ in 0..width {
+            sc.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(x) = items.get(i) else { break };
+                *out[i].lock().unwrap() = Some(f(x));
+            });
+        }
+    });
+    out.into_iter().map(|m| m.into_inner().unwrap().expect("every item mapped")).collect()
+}
+
+/// `par_map` as a method of a slice: `xs.net_map(f)` where rayon's would be `xs.par_iter().map(f)`
+pub trait NetMap<T> {
+    fn net_map<R: Send>(&self, f: impl Fn(&T) -> R + Sync) -> Vec<R>;
+}
+
+impl<T: Sync> NetMap<T> for [T] {
+    fn net_map<R: Send>(&self, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+        par_map(self, f)
+    }
 }
 
 /// A short stable hash for cache keys (FNV-1a).

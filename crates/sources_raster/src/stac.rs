@@ -15,7 +15,7 @@ use sources_core::net;
 use map::proj::{merc, Proj};
 use map::raster::{Band, Raster};
 use anyhow::{bail, Context, Result};
-use rayon::prelude::*;
+use sources_core::net::NetMap;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -227,8 +227,8 @@ fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache:
             let (cat, _) = net::cached_json_index(&cache.join(format!("catalog_{}.json", net::hash8(catalog))), || net::get_json_named(catalog))?;
             let kids: Vec<String> = cat["links"].as_array().context("catalogue without links")?.iter().filter(|x| x["rel"] == "child").filter_map(|x| x["href"].as_str()).filter(|h| matches(Some(h), child)).map(|h| join(catalog, h)).collect();
             let cols: Vec<(String, Value)> = kids
-                .par_iter()
-                .map(|u| Ok((u.clone(), net::cached_json(&cache.join(format!("col_{}.json", net::hash8(u))), || net::get_json_named(u))?.0)))
+                .net_map(|u| Ok((u.clone(), net::cached_json(&cache.join(format!("col_{}.json", net::hash8(u))), || net::get_json_named(u))?.0)))
+                .into_iter()
                 .collect::<Result<_>>()?;
             // collections reaching the place, newest first (the end of their temporal extent)
             let mut hits: Vec<(String, String, Vec<String>)> = cols
@@ -251,8 +251,8 @@ fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache:
             let mut out = vec![];
             for (_, _, items) in &hits {
                 let docs: Vec<(String, Value)> = items
-                    .par_iter()
-                    .map(|u| Ok((u.clone(), net::cached_json(&cache.join(format!("item_{}.json", net::hash8(u))), || net::get_json_named(u))?.0)))
+                    .net_map(|u| Ok((u.clone(), net::cached_json(&cache.join(format!("item_{}.json", net::hash8(u))), || net::get_json_named(u))?.0)))
+                    .into_iter()
                     .collect::<Result<_>>()?;
                 for (u, it) in docs {
                     if intersects(&bbox_of(&it["bbox"]), bbox) {

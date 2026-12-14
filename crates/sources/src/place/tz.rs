@@ -1,5 +1,5 @@
 //! The place's time zone: its IANA name from a keyless point service (the manifest's url and the
-//! JSON pointer to the name), then the zone's rules from a compiled tz database (the manifest
+//! JSON pointer to the name; several equivalent services are asked in turn until one answers), then the zone's rules from a compiled tz database (the manifest
 //! names an archive holding one TZif file per zone, RFC 8536) read through jiff: the standard UTC
 //! offset, the UTC offset under daylight saving time, and the year's two transitions. Nothing is
 //! computed from the longitude or a fixed window of days.
@@ -37,12 +37,24 @@ pub struct RulesParams {
     pub name: String,
 }
 
-/// the zone's name at the point
-pub fn zone_at(p: &ZoneParams, lat: f64, lon: f64, dir: &Path) -> Result<(String, bool)> {
+/// the zone's name at the point from one service
+fn zone_from(p: &ZoneParams, lat: f64, lon: f64, dir: &Path) -> Result<(String, bool)> {
     let url = p.url.replace("{lat}", &format!("{lat:.4}")).replace("{lon}", &format!("{lon:.4}"));
     let (v, hit) = net::cached_json(&dir.join(format!("zone_{}.json", net::hash8(&url))), || net::get_json_named(&url))?;
     let z = v.pointer(&p.pointer).and_then(|z| z.as_str()).with_context(|| format!("no zone name at {} in {}", p.pointer, net::excerpt(v.to_string().as_bytes())))?;
     Ok((z.to_string(), hit))
+}
+
+/// the zone's name at the point from the first service that answers, with that service
+pub fn zone_at<'a>(ps: &'a [ZoneParams], lat: f64, lon: f64, dir: &Path) -> Result<(String, bool, &'a ZoneParams)> {
+    let mut errs = vec![];
+    for p in ps {
+        match zone_from(p, lat, lon, dir) {
+            Ok((z, hit)) => return Ok((z, hit, p)),
+            Err(e) => errs.push(format!("{}: {e:#}", p.name)),
+        }
+    }
+    bail!("no time zone service answered: {}", errs.join("; "))
 }
 
 /// the compiled rules of one zone (TZif bytes), from the archive (cached whole: it is small and

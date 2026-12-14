@@ -1,4 +1,4 @@
-//! mapmaker dump <place args> --px M [--sources a,b,c] [--out DIR]
+//! mapmaker dump <place args> --px M [--sources a,b,c] [--out DIR] [--progress]
 //!
 //! What the sources give over a place, written for training (tools/labels.py reads it): every
 //! raster resampled onto one north-up grid over the place's square, and every claim with its
@@ -73,7 +73,8 @@ pub fn run(args: &[String], root: &Path) -> Result<()> {
     let mdir: PathBuf = out.join("manifests");
     let picked = select(root, arg(args, "--sources").as_deref(), &mdir)?;
     let proj = Proj::new(place.lat, place.lon);
-    let mut ledger = Ledger::default();
+    // --progress prints each source's outcome and time as `build --progress` does
+    let mut ledger = Ledger { progress: args.iter().any(|a| a == "--progress"), ..Default::default() };
     // fetched as a build fetches (its square and margin), so a built place's cache answers
     let bd: observe::build::BuildDef = map::defs::load("build")?;
     let mut f = sources::fetch_all(&mdir, &proj, place.half + bd.margin, &mut ledger)?;

@@ -12,6 +12,10 @@
  "adapter": "gbif_species",
  "priority": 0,
  "coverage": "global",
+ "sample": [
+  40.049,
+  -83.018
+ ],
  "tile_zoom": 0,
  "radius_m": 5000.0,
  "params": {

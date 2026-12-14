@@ -14,7 +14,7 @@ use sources_core::manifest::Manifest;
 use sources_core::net;
 use map::proj::Proj;
 use anyhow::{Context, Result};
-use rayon::prelude::*;
+use sources_core::net::NetMap;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -218,13 +218,11 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let got: Vec<Result<(PathBuf, bool)>> = tiles
         .values()
         .collect::<Vec<_>>()
-        .par_iter()
-        .map(|t| {
+        .net_map(|t| {
             let file = format!("{}_{}", net::hash8(&t.url), t.url.rsplit('/').next().unwrap_or(&t.url).split('?').next().unwrap_or(""));
             let path = cache.join("tiles").join(file);
             Ok((path.clone(), net::download(&t.url, &path)?))
-        })
-        .collect();
+        });
     let mut lines = vec![];
     let mut all_hit = true;
     for (g, t) in got.into_iter().zip(tiles.values()) {

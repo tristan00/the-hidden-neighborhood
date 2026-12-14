@@ -1,4 +1,4 @@
-//! Wikidata Query Service: SPARQL over GET (keyless; one query at a time, defs/net.toml). The
+//! Wikidata over SPARQL GET (keyless; the endpoint the manifest names, each host as defs/net.toml limits it). The
 //! items asked are the QIDs other sources' claims carry (`wikidata=` on OSM buildings,
 //! `brand:wikidata=` on shops), named by the manifest's `reads` and `qid_attr`; they are asked in
 //! chunks. Each answer row becomes fields (variable -> value, an entity URI shortened to its QID),
@@ -18,8 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// the SPARQL endpoint (GET ?query=)
-    endpoint: String,
+    /// equivalent SPARQL endpoints (GET ?query=), asked in turn until one answers
+    endpoints: Vec<String>,
     /// the query; {values} becomes the chunk's items as `wd:Q1 wd:Q2 ...`
     query: String,
     /// items per query
@@ -56,14 +56,25 @@ pub fn rows(answer: &Value) -> Result<Vec<BTreeMap<String, Value>>> {
     Ok(bs.iter().map(|r| r.as_object().map(|o| o.iter().filter_map(|(k, b)| Some((k.clone(), binding(b)?))).collect()).unwrap_or_default()).collect())
 }
 
-/// one query's answer rows, cached under `dir` by the query text
-pub fn sparql(endpoint: &str, query: &str, dir: &std::path::Path) -> Result<(Vec<BTreeMap<String, Value>>, bool)> {
-    let url = format!("{endpoint}?query={}", net::urlenc(query));
+/// one query's answer rows from the first endpoint that answers, cached under `dir` by the query
+/// text (the endpoints serve the same data, so the answer is the query's whichever gave it)
+pub fn sparql(endpoints: &[String], query: &str, dir: &std::path::Path) -> Result<(Vec<BTreeMap<String, Value>>, bool)> {
     let path = dir.join(format!("{}.json", net::hash8(query)));
     let (v, hit) = net::cached_json(&path, || {
         let rq = net::Req { headers: [("Accept".to_string(), "application/sparql-results+json".to_string())].into(), named: true, ..Default::default() };
-        let b = net::get_req(&url, &rq)?.with_context(|| format!("404 from {endpoint}"))?;
-        serde_json::from_slice(&b).with_context(|| format!("not JSON from {endpoint}: {}", net::excerpt(&b)))
+        let mut errs = vec![];
+        for endpoint in endpoints {
+            let url = format!("{endpoint}?query={}", net::urlenc(query));
+            match net::get_req(&url, &rq) {
+                Ok(Some(b)) => match serde_json::from_slice(&b) {
+                    Ok(v) => return Ok(v),
+                    Err(e) => errs.push(format!("not JSON from {endpoint} ({e}): {}", net::excerpt(&b))),
+                },
+                Ok(None) => errs.push(format!("404 from {endpoint}")),
+                Err(e) => errs.push(format!("{e:#}")),
+            }
+        }
+        bail!("no SPARQL endpoint answered: {}", errs.join("; "))
     })?;
     Ok((rows(&v)?, hit))
 }
@@ -130,7 +141,7 @@ pub fn fetch(m: &Manifest, _proj: &Proj, _half: f64, given: &[Claim]) -> Result<
     let mut hit = true;
     for ch in list.chunks(p.chunk) {
         let values: Vec<String> = ch.iter().map(|q| format!("wd:{q}")).collect();
-        let (r, h) = sparql(&p.endpoint, &p.query.replace("{values}", &values.join(" ")), &dir)?;
+        let (r, h) = sparql(&p.endpoints, &p.query.replace("{values}", &values.join(" ")), &dir)?;
         hit &= h;
         rs.extend(r);
     }
@@ -158,7 +169,7 @@ mod tests {
         let facts = merge(&rs, "item");
         let m: Manifest = serde_json::from_value(json!({
             "id": "wd", "name": "t", "license": "CC0", "role": "facts", "adapter": "wikidata", "priority": 0, "coverage": "global", "tile_zoom": 0,
-            "params": {"endpoint": "e", "query": "{values}", "chunk": 10, "key": "item", "qid_attr": "wikidata"},
+            "params": {"endpoints": ["e"], "query": "{values}", "chunk": 10, "key": "item", "qid_attr": "wikidata"},
             "rules": [{"match": {"item": "*"}, "kind": "building", "geom": "area",
                        "attrs": {"start_date": "year", "levels": "floors", "wall_material": "material"},
                        "codes": {"wall_material": [["Q40089", "brick"], ["Q287", "wood"]]}}]

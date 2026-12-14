@@ -10,6 +10,10 @@
  "adapter": "trained",
  "priority": -1,
  "coverage": "global",
+ "sample": [
+  40.049,
+  -83.018
+ ],
  "tile_zoom": 0,
  "params": {
   "model": "aadt",
