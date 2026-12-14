@@ -145,9 +145,10 @@ fn sites_of(c: &Ctx, row: &Row, step: f64, placed: &BTreeMap<String, Vec<Site>>)
     }
     let a = Args { name: &row.anchor, step, offset: row.offset, opt: &row.at };
     let mut s = anchor::sites(c.map, &a)?;
-    // only inside the map's square: the sources' streets and lots run past it, its ground does not
+    // only inside the map's square (when it has one): the sources' streets and lots run past it,
+    // its ground does not
     let h = c.map.meta.half_size;
-    s.list.retain(|x| anchor::selects(x, &row.when) && x.p.x.abs() <= h && x.p.y.abs() <= h);
+    s.list.retain(|x| anchor::selects(x, &row.when) && (h <= 0.0 || (x.p.x.abs() <= h && x.p.y.abs() <= h)));
     Ok(s)
 }
 
