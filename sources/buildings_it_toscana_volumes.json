@@ -1,0 +1,59 @@
+{
+ "id": "buildings_it_toscana_volumes",
+ "name": "Regione Toscana edificato multiscala: building volume units (rt_edif.unitavolumetriche), eave heights",
+ "license": "CC BY 4.0 (Regione Toscana, Geoscopio)",
+ "notes": [
+  "WFS 2.0 https://www502.regione.toscana.it/ows2/com.rt.wms.RTmap/wms?map=owsedificato (MapServer 'Geoscopio_wfs EDIFICATO'; GetCapabilities read 2026-12-13): type ms:rt_edif.unitavolumetriche, GML 3.2, default CRS EPSG:3003 (Monte Mario / Italy zone 1, easting first), paging by COUNT/STARTINDEX (CountDefault 3000).",
+  "Dataset record r_toscan:c3e27a3a-c62d-48f3-9cd7-738b6e96b6c9 ('Edificato multiscala', Regione Toscana geonetwork): a volume unit (UV) is 'the elementary portion of a building of uniform height ... based on the ground', classes per the national catalogue (DPCM 10-11-2011), converted from the regional technical maps of 1988-2007.",
+  "Heights: uv_qs = ground elevation, uv_qe = elevation of the top, uv_av = their difference (uv_av = uv_qe - uv_qs held for all 219 units read in Florence). The field names are not documented in the layer; the successor dataset 'Edificato - unita volumetriche al 2023' (record r_toscan:294be9db-ba10-4e2d-a890-89f87d00f30a) documents the same two elevations as QTERR (quota al suolo) and QGRON (quota in gronda minima: the lowest eave), so uv_av is read as the eave height above ground. The 2023 layer has WFS disabled ('WFS request not enabled').",
+  "uv_por/uv_dpor: 01 Al Suolo (stands on the ground); 03 portico, 04 underpass, 05 loggia soffits (volumes raised over a passage, whose base is not the ground): only units on the ground are read. uv_id = the unit's id, edifc_id = its building's.",
+  "Claimed as building parts: the units divide each building by height (several per building), the building outlines come from other sources."
+ ],
+ "role": "facts",
+ "adapter": "gml_wfs",
+ "priority": 55,
+ "coverage": [
+  [
+   42.23,
+   9.68,
+   44.48,
+   12.38
+  ]
+ ],
+ "countries": [
+  "ITA"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://www502.regione.toscana.it/ows2/com.rt.wms.RTmap/wms?map=owsedificato&SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=ms:rt_edif.unitavolumetriche&SRSNAME=urn:ogc:def:crs:EPSG::3003&BBOX={minx},{miny},{maxx},{maxy},urn:ogc:def:crs:EPSG::3003&COUNT={count}&STARTINDEX={start}",
+  "crs": 3003,
+  "axis": "xy",
+  "page": 3000,
+  "max_pages": 10,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ },
+ "rules": [
+  {
+   "match": {
+    "uv_por": "01",
+    "uv_av": "*"
+   },
+   "kind": "building_part",
+   "geom": "area",
+   "attrs": {
+    "eave_height": "uv_av",
+    "register_id": "uv_id",
+    "building_id": "edifc_id"
+   }
+  }
+ ]
+}

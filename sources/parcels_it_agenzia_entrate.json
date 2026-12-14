@@ -1,0 +1,53 @@
+{
+ "id": "parcels_it_agenzia_entrate",
+ "name": "Italy Agenzia delle Entrate INSPIRE cadastral parcels (CP:CadastralParcel)",
+ "license": "CC BY 4.0 (Agenzia delle Entrate, cartografia catastale, since February 2025)",
+ "notes": [
+  "WFS 2.0 https://wfs.cartografia.agenziaentrate.gov.it/inspire/wfs/owfs01.php (MapServer; GetCapabilities read 2026-12-13): types CP:CadastralParcel and CP:CadastralZoning, GML 3.2 only (application/json answers InvalidFormat), the only CRS is EPSG:6706 (RDN2008 geographic, latitude first in the box and in the answer).",
+  "Fields: NATIONALCADASTRALREFERENCE = municipality code (Belfiore), sheet and parcel number (H501A048800.121 = Roma, foglio, particella 121); LABEL = the parcel number; ADMINISTRATIVEUNIT = municipality code. No area is published. Geometry CP:msGeometry (Polygon or MultiSurface).",
+  "One request over the square (a 200 m box in Rome: 46 parcels in 1-3 s); the answer's numberMatched is checked against what came back."
+ ],
+ "role": "facts",
+ "adapter": "gml_wfs",
+ "priority": 45,
+ "coverage": [
+  [
+   35.4,
+   6.6,
+   47.1,
+   18.6
+  ]
+ ],
+ "countries": [
+  "ITA"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://wfs.cartografia.agenziaentrate.gov.it/inspire/wfs/owfs01.php?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=CP:CadastralParcel&SRSNAME=urn:ogc:def:crs:EPSG::6706&BBOX={miny},{minx},{maxy},{maxx},urn:ogc:def:crs:EPSG::6706",
+  "crs": 6706,
+  "axis": "yx",
+  "max_pages": 1,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ },
+ "rules": [
+  {
+   "match": {
+    "NATIONALCADASTRALREFERENCE": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "NATIONALCADASTRALREFERENCE"
+   }
+  }
+ ]
+}

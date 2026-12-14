@@ -1,0 +1,79 @@
+{
+ "id": "dem_nz_linz",
+ "name": "New Zealand LINZ elevation: lidar DSM + DEM 1 m COG (nz-elevation static STAC catalogue)",
+ "license": "CC BY 4.0 (Toitu Te Whenua Land Information New Zealand)",
+ "notes": [
+  "Static STAC catalogue https://nz-elevation.s3-ap-southeast-2.amazonaws.com/catalog.json (AWS open data 'New Zealand Elevation'; read 2026-12-13): one collection per region, survey and product (<region>/<survey>/dsm_1m/2193/collection.json, .../dem_1m/2193/...), each listing its items (1:10k map-sheet tiles, 4.8 x 7.2 km) without their boxes, so the items of the collections whose extent reaches the place are fetched once (cached) to read their boxes.",
+  "Items hold one asset 'visual': a 1 m cloud-optimised GeoTIFF in NZTM2000 (EPSG:2193), heights in metres (NZVD2016). Collections reaching the place are read newest first (end of their temporal extent); older surveys fill only what newer ones lack.",
+  "Read by tools/cog_raster.py: GDAL (rasterio) reads only the COG tiles over the place by HTTP range and warps them to the map's Web Mercator grid, bilinear (continuous elevations).",
+  "Provides \"dem\" (surface and terrain models, no return counts), as sources/dem_de_nrw.json: terrain reads dem/dtm after lidar/dtm; height = dsm - dtm."
+ ],
+ "role": "raster",
+ "adapter": "stac_cog",
+ "priority": 0,
+ "provides": "dem",
+ "coverage": [
+  [
+   -47.4,
+   166.3,
+   -34.3,
+   178.6
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "layers": [
+   {
+    "items": {
+     "kind": "static",
+     "catalog": "https://nz-elevation.s3-ap-southeast-2.amazonaws.com/catalog.json",
+     "child": "*/dsm_1m/2193/collection.json",
+     "max_items": 4000
+    },
+    "asset": "visual",
+    "bands": [
+     "dsm"
+    ],
+    "resampling": "bilinear",
+    "max_files": 24
+   },
+   {
+    "items": {
+     "kind": "static",
+     "catalog": "https://nz-elevation.s3-ap-southeast-2.amazonaws.com/catalog.json",
+     "child": "*/dem_1m/2193/collection.json",
+     "max_items": 4000
+    },
+    "asset": "visual",
+    "bands": [
+     "dtm"
+    ],
+    "resampling": "bilinear",
+    "max_files": 24
+   }
+  ],
+  "difference": [
+   "height",
+   "dsm",
+   "dtm"
+  ],
+  "pixel_m": 1.0,
+  "max_px": 2000,
+  "max_nodata_share": 0.5,
+  "script": "tools/cog_raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "rasterio",
+    "rasterio"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ]
+  ]
+ }
+}
