@@ -1,0 +1,25 @@
+# The floor-plan corpus that tools/floor_plans.py measures room programmes, room sizes and door links
+# from; it writes defs/fill/floor_plans.toml. Fetched keylessly, cached under out/cache/floor_plans/.
+#
+# Swiss Dwellings (Standfest, Archilyse AG, 2022; Zenodo 10.5281/zenodo.7070952), CC BY 4.0, in the
+# Modified Swiss Dwellings release (van Engelenburg et al., ECCV 2024, arXiv:2407.10121): every
+# area, wall, door and window of whole floors of multi-dwelling buildings, in metres, with the
+# dwelling (unit) each area belongs to. Coverage: dwellings in Switzerland; the earlier versions used
+# it with ResPlan (US plans in pixels, no scale) and CubiCasa5k (Finnish, CC BY-NC); only the metric
+# one is measured here. The programme a dwelling of a given floor area holds (bedrooms, bathrooms,
+# separate kitchen) and the doors between kinds of room are taken from it for every place: no other
+# open metric corpus covers more places, which is why the figures carry the corpus's coverage.
+url = "https://huggingface.co/datasets/philippds/modified-swiss-dwellings-enriched/resolve/main/geometries/test-00000-of-00001.parquet"
+licence = "CC BY 4.0"
+name = "Modified Swiss Dwellings (geometries, test split)"
+coverage = "dwellings in Switzerland"
+cache = "out/cache/floor_plans"
+# the corpus's room types -> the room kinds of the map (layers.rs Room.kind); others are not rooms
+kinds = { Bedroom = "bedroom", Livingroom = "living", Kitchen = "kitchen", Bathroom = "bathroom", Corridor = "hall", Storeroom = "store", Dining = "dining" }
+# dwellings are grouped into floor-area bands this wide (m2) for the programme tables
+band_m2 = 20.0
+# a band is written only with at least this many dwellings in it (fewer: the last band holds)
+band_min = 10
+# a door belongs to the two areas its outline overlaps most once grown by this much (m): doors are
+# drawn in the wall's thickness, between the areas
+door_reach = 0.15

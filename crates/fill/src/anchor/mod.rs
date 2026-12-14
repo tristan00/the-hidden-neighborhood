@@ -4,11 +4,12 @@
 //! and `network` use the same sites.
 //!
 //! A family is one file with one function; add a file and list its function in `FAMILIES` to give
-//! the table new anchor names (rooms, for interiors, belong in their own file the same way).
+//! the table new anchor names (`room`: the rooms of interiors).
 
 pub mod area;
 pub mod building;
 pub mod lot;
+pub mod room;
 pub mod street;
 
 use anyhow::{bail, Result};
@@ -37,6 +38,8 @@ pub enum Host {
     Building(usize),
     /// a barrier line and the distance along it
     Barrier { barrier: usize, along: f64 },
+    /// a room of a building's interior (indices into `interiors`, its levels, the level's rooms)
+    Room { interior: usize, level: usize, room: usize },
 }
 
 #[derive(Clone, Debug)]
@@ -93,7 +96,7 @@ impl Args<'_> {
 /// a family: Some(sites) when it knows the anchor's name
 pub type Family = fn(&Map, &Args) -> Option<Sites>;
 
-pub const FAMILIES: &[Family] = &[street::sites, lot::sites, building::sites, area::sites];
+pub const FAMILIES: &[Family] = &[street::sites, lot::sites, building::sites, area::sites, room::sites];
 
 pub fn sites(m: &Map, a: &Args) -> Result<Sites> {
     for f in FAMILIES {

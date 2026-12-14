@@ -8,7 +8,9 @@
 //! as observed (a building with none gets one, marked filled).
 
 mod elements;
+mod entrances;
 mod openings;
+mod ornament;
 mod spec;
 mod walls;
 #[cfg(test)]
@@ -17,7 +19,7 @@ mod tests;
 use anyhow::{Context, Result};
 use map::layers::{Element, Opening};
 use map::ledger::Ledger;
-use map::schema::{Building, Door, Map, Pt, Terrain};
+use map::schema::{Building, Door, Lot, Map, Pt, Terrain};
 use openings::{door_on, DoorAt, On};
 use spec::Spec;
 use std::collections::BTreeMap;
@@ -39,7 +41,7 @@ struct Filled {
     ground: Option<f64>,
     overhang: Option<f64>,
     wells: Option<Vec<usize>>,
-    door: Option<Door>,
+    doors: Vec<Door>,
     openings: Vec<Opening>,
     elements: Vec<Element>,
     /// where the kinds filled at a share go
@@ -62,13 +64,24 @@ pub fn run(map: &mut Map, ledger: &mut Ledger) -> Result<()> {
     let spec = Spec::load()?;
     let plinth = plinths(&spec)?;
     let index = Index::new(&map.buildings);
+    let back = entrances::back_share(&spec, map);
+    ledger.param("facade/back_door_share", serde_json::json!(back), true, 0);
+    let mut lot_of = vec![None; map.buildings.len()];
+    for (li, l) in map.lots.iter().enumerate() {
+        for &b in &l.buildings {
+            if let Some(x) = lot_of.get_mut(b) {
+                *x = Some(li);
+            }
+        }
+    }
     let mut all = vec![];
     for (bi, b) in map.buildings.iter().enumerate() {
         let floor = match b.floor {
             Some(f) => f,
             None => *plinth.get(&b.class).with_context(|| format!("defs/{}.toml [class] has no {}", spec.floor.from, b.class))?,
         };
-        all.push(building(&spec, &index, map, bi, floor));
+        let at = At { spec: &spec, index: &index, map, bi, lot: lot_of[bi].map(|l| &map.lots[l]), back };
+        all.push(building(&at, floor));
     }
     let shares = measure(&spec, &map.buildings);
     let mut counts = BTreeMap::<String, usize>::new();
@@ -94,8 +107,8 @@ pub fn run(map: &mut Map, ledger: &mut Ledger) -> Result<()> {
         if let Some(w) = f.wells {
             b.wells = w;
         }
-        if let Some(d) = f.door {
-            *counts.entry("door".into()).or_default() += 1;
+        for d in f.doors {
+            *counts.entry(format!("added_door/{}", d.kind)).or_default() += 1;
             b.doors.push(d);
         }
         for o in &f.openings {
@@ -139,27 +152,13 @@ fn storeys(spec: &Spec, body: &Body, floor: f64) -> Storeys {
     Storeys { floor, h: if levels > 0.0 { avail / levels } else { avail }, levels: levels as usize }
 }
 
-fn unit(d: Pt) -> Pt {
+pub(crate) fn unit(d: Pt) -> Pt {
     let l = len(d);
     if l > 0.0 { mul(d, 1.0 / l) } else { [1.0, 0.0] }
 }
 
-/// the run whose outward side faces a point most squarely (long enough for a door and its piers,
-/// and not against another building)
-fn facing(runs: &[Run], target: Pt, width: f64, spec: &Spec, open: &dyn Fn(&Run) -> bool) -> Option<usize> {
-    runs.iter()
-        .enumerate()
-        .filter(|(_, r)| r.ring == 0 && r.len() >= width + 2.0 * spec.pier && open(r))
-        .map(|(k, r)| {
-            let (p, _, o, _, _) = r.at(r.len() / 2.0);
-            (k, dot(o, unit(sub(target, p))))
-        })
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(k, _)| k)
-}
-
 /// where a door-less building's door faces: an outbuilding its lot's house, others the nearest street
-fn door_target(map: &Map, bi: usize) -> Option<Pt> {
+pub(crate) fn door_target(map: &Map, bi: usize) -> Option<Pt> {
     let b = &map.buildings[bi];
     let c = centroid(&b.rings);
     let house = map.lots.iter().find(|l| l.buildings.contains(&bi)).and_then(|l| l.house).filter(|&h| h != bi);
@@ -179,13 +178,25 @@ fn door_target(map: &Map, bi: usize) -> Option<Pt> {
     best.map(|b| b.1)
 }
 
-fn centroid(rings: &[Vec<Pt>]) -> Pt {
+pub(crate) fn centroid(rings: &[Vec<Pt>]) -> Pt {
     let r = rings.first().map(|r| open(r)).unwrap_or(&[]);
     let n = r.len().max(1) as f64;
     r.iter().fold([0.0, 0.0], |a, p| add(a, mul(*p, 1.0 / n)))
 }
 
-fn building(spec: &Spec, index: &Index, map: &Map, bi: usize, floor: f64) -> Filled {
+/// what the fill of one building reads
+struct At<'a> {
+    spec: &'a Spec,
+    index: &'a Index,
+    map: &'a Map,
+    bi: usize,
+    lot: Option<&'a Lot>,
+    /// the place's share of houses with a mapped back door
+    back: f64,
+}
+
+fn building(at: &At, floor: f64) -> Filled {
+    let (spec, index, map, bi) = (at.spec, at.index, at.map, at.bi);
     let b = &map.buildings[bi];
     let mut f = Filled { floor: Some(floor), ..Default::default() };
     f.ground = b.ground.or_else(|| map.terrain.as_ref().and_then(|t| ground(t, &b.rings)));
@@ -195,32 +206,21 @@ fn building(spec: &Spec, index: &Index, map: &Map, bi: usize, floor: f64) -> Fil
         f.overhang = Some(spec.roof.overhang);
     }
     f.wells = Some(wells(spec, b));
-    // a building with no door gets one, on its ground body
+    // the entrances the map does not hold, on the ground body
     let mut doors: Vec<Door> = b.doors.clone();
-    if doors.is_empty() {
+    if let Some(body) = bs.iter().find(|x| x.grounded) {
         let size = spec.added_door.get(&b.class).unwrap_or(&spec.added_door["default"]);
-        if let (Some(body), Some(target)) = (bs.iter().find(|x| x.grounded), door_target(map, bi)) {
-            let runs = walls::runs(body, spec.run_turn);
-            let height = body.base + floor + size.height;
-            let open = |r: &Run| {
-                let (p, _, o, _, _) = r.at(r.len() / 2.0);
-                !index.against(bi, body.part, add(p, mul(o, spec.neighbour.party)), body.base, height)
-            };
-            if let Some(k) = facing(&runs, target, size.width, spec, &open) {
-                let r = &runs[k];
-                let (p, _, o, _, _) = r.at(r.len() / 2.0);
-                let d = Door { p, dir: o, width: size.width, height: size.height, kind: size.kind.clone(), inferred: true, filled_by: FILLED_BY.into() };
-                doors.push(d.clone());
-                f.door = Some(d);
-            }
-        }
+        let g = entrances::Ground::new(spec, index, bi, body, floor + size.height);
+        let area = body.rings.iter().map(|r| signed_area(open(r))).sum::<f64>().abs();
+        f.doors = entrances::added(spec, map, bi, &g, &doors, at.back, area);
+        doors.extend(f.doors.iter().cloned());
     }
     // each door on the ground body whose walls pass nearest it
     let near = |body: &Body, p: Pt| body.rings.iter().flat_map(|r| r.windows(2)).map(|s| len(sub(walls::closest(p, s[0], s[1]).0, p))).fold(f64::INFINITY, f64::min);
     let door_body: Vec<Option<usize>> = doors.iter().map(|d| (0..bs.len()).filter(|&k| bs[k].grounded).min_by(|&x, &y| near(&bs[x], d.p).total_cmp(&near(&bs[y], d.p)))).collect();
     for (k, body) in bs.iter().enumerate() {
         let mine: Vec<&Door> = doors.iter().zip(&door_body).filter(|(_, o)| **o == Some(k)).map(|(d, _)| d).collect();
-        lay(spec, index, map, bi, body, &mine, if body.grounded { floor } else { 0.0 }, &mut f);
+        lay(at, body, &mine, if body.grounded { floor } else { 0.0 }, &mut f);
     }
     f
 }
@@ -237,13 +237,14 @@ fn wells(spec: &Spec, b: &Building) -> Vec<usize> {
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn lay(spec: &Spec, index: &Index, map: &Map, bi: usize, body: &Body, doors: &[&Door], floor: f64, f: &mut Filled) {
+fn lay(at: &At, body: &Body, doors: &[&Door], floor: f64, f: &mut Filled) {
+    let (spec, index, map, bi) = (at.spec, at.index, at.map, at.bi);
     let b = &map.buildings[bi];
     let st = storeys(spec, body, floor);
     let win = spec.window(b, body.material, st.levels as f64);
     let wall = spec.wall(body.material);
     let runs = walls::runs(body, spec.run_turn);
+    let ground_area = if body.grounded { body.rings.iter().map(|r| signed_area(open(r))).sum::<f64>().abs() } else { 0.0 };
     let mut on_run: Vec<Vec<DoorAt>> = runs.iter().map(|_| vec![]).collect();
     for d in doors {
         if let Some((k, _, s)) = door_on(&runs, d.p) {
@@ -260,6 +261,7 @@ fn lay(spec: &Spec, index: &Index, map: &Map, bi: usize, body: &Body, doors: &[&
     let ts: Vec<f64> = body.rings.iter().flatten().map(|p| dot(*p, across)).collect();
     let half = (ts.iter().cloned().fold(f64::MIN, f64::max) - ts.iter().cloned().fold(f64::MAX, f64::min)) / 2.0;
     let pitch = if half > 0.0 { (ridge - eave) / half } else { 0.0 };
+    let rows = ornament::rows(spec, b, body, &st);
     for (k, run) in runs.iter().enumerate() {
         let on = On { spec, index, bi, part: body.part, run, st: &st, win, wall, base: body.base };
         let here = &on_run[k];
@@ -269,7 +271,11 @@ fn lay(spec: &Spec, index: &Index, map: &Map, bi: usize, body: &Body, doors: &[&
         if let Some((s0, s1, head)) = front {
             f.elements.push(elements::fascia(spec, b, run, s0, s1, body.base + head));
         }
-        on.windows(here, front.is_some(), &mut ops);
+        // a shop's sales floor is lit from its front only; side and back walls near a lot line or
+        // another building have fewer windows, by fire separation
+        let blank_ground = body.grounded && here.is_empty() && spec.shopfront.front_only.contains(&b.class);
+        let share = |lo: f64, hi: f64| spec.opening_share(b, separation(at, body, run, lo, hi)).0;
+        on.windows(here, front.is_some(), blank_ground, &share, &mut ops);
         on.doors(here, &mut ops);
         // steps up to each door's floor from the ground outside it
         let first = f.openings.len();
@@ -282,6 +288,10 @@ fn lay(spec: &Spec, index: &Index, map: &Map, bi: usize, body: &Body, doors: &[&
             };
             f.elements.extend(elements::steps(spec, p, out, o.width, rise));
             f.anchors.push(Anchor { at: "doors", p, out, z: body.base + o.sill, floor: o.sill, width: o.width, opening: Some(first + i) });
+        }
+        for o in ops.iter().filter(|o| o.kind == "door" || o.kind == "garage_door") {
+            let (p, _, out, _, _) = run.at(run_distance(run, o));
+            f.elements.extend(elements::at_door(spec, b, p, out, o, ground_area));
         }
         for (i, o) in ops.iter().enumerate().filter(|(_, o)| o.kind == "window") {
             let s = run_distance(run, o);
@@ -309,6 +319,10 @@ fn lay(spec: &Spec, index: &Index, map: &Map, bi: usize, body: &Body, doors: &[&
         if roof_storeys && gable && !party {
             on.gable(eave, ridge, &mut ops);
         }
+        let dress = ornament::Wall { spec, index, bi, body, st: &st, gable: pitched && gable, pitched };
+        for o in &rows {
+            dress.dress(o, run, &ops, &mut f.elements);
+        }
         if pitched && !gable && !party {
             elements::gutters(spec, run, body.eave, f.overhang.unwrap_or(0.0), &mut f.elements);
             if roof_storeys && run.ring == 0 {
@@ -317,6 +331,35 @@ fn lay(spec: &Spec, index: &Index, map: &Map, bi: usize, body: &Body, doors: &[&
         }
         f.openings.extend(ops);
     }
+}
+
+/// a run's fire separation distance between heights lo and hi over its body's base, as the codes
+/// measure it (IBC 2021 chapter 2, fire separation distance; IRC R202): the least, over its middle
+/// and quarter points, of the distance out to its lot's line (not its street frontage: a public way
+/// leaves the wall open) and half the distance out to another building on the same lot standing
+/// between those heights (the imaginary line between them); a building in no lot is measured to
+/// the line half way to any other
+fn separation(at: &At, body: &Body, run: &Run, lo: f64, hi: f64) -> f64 {
+    let (_, reach) = at.spec.opening_share(&at.map.buildings[at.bi], 0.0);
+    let tol = at.spec.neighbour.party;
+    let frontage = |a: Pt, c: Pt| {
+        let m = mul(add(a, c), 0.5);
+        at.lot.is_some_and(|l| l.frontage.iter().flat_map(|f| f.windows(2)).any(|s| len(sub(walls::closest(m, s[0], s[1]).0, m)) <= tol))
+    };
+    let mut least = reach;
+    for s in [0.25, 0.5, 0.75].map(|q| q * run.len()) {
+        let (p, _, out, _, _) = run.at(s);
+        let q = add(p, mul(out, 2.0 * reach));
+        if let Some(d) = at.index.hit(at.bi, body.part, p, q, body.base + lo, body.base + hi, &|o| at.lot.is_none_or(|l| l.buildings.contains(&o))) {
+            least = least.min(d / 2.0);
+        }
+        if let Some(l) = at.lot {
+            if let Some(d) = walls::ray(&l.rings, p, add(p, mul(out, reach)), &|a, c| !frontage(a, c)) {
+                least = least.min(d);
+            }
+        }
+    }
+    least
 }
 
 /// an opening's distance along its run
