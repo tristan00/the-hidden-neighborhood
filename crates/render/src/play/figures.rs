@@ -78,9 +78,9 @@ fn rings(at: [f64; 3], entered: f64, now: f64, d: &super::PlayDef) -> Vec<render
 #[allow(clippy::too_many_arguments)]
 pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<Time<Real>>, defs: Res<crate::defs::Defs>, table: Res<Table>, mut meshes: ResMut<Assets<Mesh>>, mut shown: ResMut<Shown>) {
     let dt = time.delta_secs_f64();
-    let now = play.sim.now();
-    let ground = |p: [f64; 2]| play.sim.map.terrain.as_ref().map_or(0.0, |t| t.at(p));
-    let views = play.sim.views();
+    let now = play.rec.sim.now();
+    let ground = |p: [f64; 2]| play.rec.sim.map.terrain.as_ref().map_or(0.0, |t| t.at(p));
+    let views = play.rec.sim.views();
     let shown = &mut *shown;
     shown.bodies.retain(|id, b| {
         let keep = views.iter().any(|v| v.id == *id);
@@ -132,7 +132,7 @@ pub fn traffic(mut commands: Commands, play: Res<Play>, defs: Res<crate::defs::D
         }
     }
     let Some(d) = vd.as_ref() else { return };
-    let t = &play.sim.traffic;
+    let t = &play.rec.sim.traffic;
     let list: Vec<render_things::vehicle::Vehicle> = t
         .vehicles
         .iter()
@@ -144,7 +144,7 @@ pub fn traffic(mut commands: Commands, play: Res<Play>, defs: Res<crate::defs::D
         })
         .collect();
     if grid.is_none() {
-        *grid = play.sim.map.terrain.as_ref().map(|t| render_kit::Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: t.z.clone() });
+        *grid = play.rec.sim.map.terrain.as_ref().map(|t| render_kit::Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: t.z.clone() });
     }
     let mut b = render_kit::Builder::new(grid.clone());
     render_things::vehicle::draw(&mut b, &list, d);
@@ -167,12 +167,12 @@ pub fn things(mut commands: Commands, play: Res<Play>, defs: Res<crate::defs::De
         }
     }
     let Some(k) = kit.as_ref() else { return };
-    let map = &play.sim.map;
+    let map = &play.rec.sim.map;
     if grid.is_none() {
         *grid = map.terrain.as_ref().map(|t| render_kit::Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: t.z.clone() });
     }
     let shown = &mut *shown;
-    for (n, (t, state)) in play.sim.layer.things.iter().zip(&play.sim.things).enumerate() {
+    for (n, (t, state)) in play.rec.sim.layer.things.iter().zip(&play.rec.sim.things).enumerate() {
         // a map prop, or a thing the game made (a home's bin, a pet's bowl) by its row
         let prop = render_things::prop_of(&t.from);
         let row = defs.play.rows.get(&t.kind).filter(|_| t.from.is_empty());

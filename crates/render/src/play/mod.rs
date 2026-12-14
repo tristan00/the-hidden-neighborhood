@@ -7,10 +7,17 @@
 //! calls for, its pose stepped at that detail's rate, its shown place smoothed between ticks), the
 //! traffic by render_things, the game's things in their state (a lid open, a bin knocked over),
 //! and the windows the sim says are lit glow at night (world.wesl). A
-//! readout gives the clock, the speed, the player's vitals and what the followed body is doing.
+//! readout gives the clock, the speed and what the followed body is doing; the HUD (overlay.rs) the
+//! player's vitals, prompts and feed; actions.rs the action keys, pause, save and load; boot.rs how
+//! the run starts; explore.rs the explored map; reach.rs the reach overlay.
 //! Values in defs/render/play.toml.
 
+mod actions;
+pub mod boot;
+mod explore;
 mod figures;
+mod overlay;
+mod reach;
 
 use crate::camera::controls::View;
 use crate::camera::{to_bevy, Cam, Mode};
@@ -25,8 +32,9 @@ use map::game::GameLayer;
 use serde::Deserialize;
 use sim::act::Command;
 use sim::body::Gait;
+use sim::replay::log::{self, Recorder};
 use sim::world::{Spawn, Weather};
-use sim::{Sim, Spec};
+use sim::Spec;
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -63,6 +71,52 @@ pub struct PlayDef {
     pub splash_colour: render_kit::Rgb,
     /// the part row (defs/render/parts.toml) each kind of thing the game makes is drawn by
     pub rows: std::collections::BTreeMap<String, String>,
+    /// the player's name in the sim (its journal lines feed the HUD)
+    pub player_name: String,
+    /// saves: the folder beside the map, the quick slot's name, the explored map's extension
+    pub saves: String,
+    pub quick_slot: String,
+    pub fog_ext: String,
+    /// the HUD: bar size [w, h] (px), gap and label width (px), their back and fill colours
+    pub bar_px: [f64; 2],
+    pub bar_gap: f64,
+    pub bar_label_px: f64,
+    pub bar_back: [u8; 3],
+    pub bar_colours: [[u8; 3]; 4],
+    pub cargo_px: f64,
+    pub cargo_colour: [u8; 3],
+    /// the hurt flash: colour, most opacity and how long it fades (s)
+    pub flash_colour: [u8; 3],
+    pub flash_alpha: f64,
+    pub flash_s: f64,
+    /// the feed: how long a line stays (s) and how many are shown
+    pub feed_s: f64,
+    pub feed_lines: usize,
+    /// awareness (0-1) from which a body counts as having noticed the player
+    pub noticed: f64,
+    /// world cues: rings' radius, lift and reach (m), colours; reactions that ready a strike
+    pub cue_ring: f64,
+    pub cue_lift: f64,
+    pub cue_reach: f64,
+    pub cue_use: [u8; 3],
+    pub cue_dropped: [u8; 3],
+    pub cue_strike: [u8; 3],
+    pub strike_does: Vec<String>,
+    /// the explored map: radius explored round the player (m), cell (m), the grey over the rest,
+    /// the most icons and their glyphs
+    pub explore_m: f64,
+    pub explore_cell: f64,
+    pub fog_grey: [u8; 4],
+    pub icons: usize,
+    pub icon_goal: String,
+    pub icon_follow: String,
+    pub icon_view: String,
+    /// the reach overlay: plate radius and lift (m), the dimming of what is not reached, the colour
+    /// of each kind of route node
+    pub reach_plate: f32,
+    pub reach_lift: f32,
+    pub reach_dim: f32,
+    pub reach_colours: std::collections::BTreeMap<String, [f32; 3]>,
 }
 
 /// a click-to-move goal
@@ -74,7 +128,10 @@ struct Goal {
 
 #[derive(Resource)]
 pub struct Play {
-    sim: Sim,
+    /// the run, recording every command (a save is its log)
+    rec: Recorder,
+    /// the map and game files the run was made from (log::files)
+    files: String,
     speed: usize,
     owed: f64,
     goal: Option<Goal>,
@@ -82,6 +139,15 @@ pub struct Play {
     last_cam: Option<[f64; 2]>,
     weather: render_figures::Weather,
     marker: Option<Entity>,
+    /// commands the action keys gave, for the next tick
+    pending: Vec<Command>,
+    paused: bool,
+    sneaking: bool,
+    sneak_toggled: bool,
+    last_health: f64,
+    hurt_at: Option<f64>,
+    journal_read: usize,
+    feed: Vec<(f64, String)>,
 }
 
 #[derive(Component)]
@@ -105,20 +171,43 @@ fn month(year: i64, day: u32) -> usize {
     stamp(year, day, 0.0)[5..7].parse().unwrap_or(1)
 }
 
-/// the play layer added to the window's app, when the map has a game layer
-pub fn start(app: &mut App, map: &map::schema::Map, layer: GameLayer, conditions: &Conditions, cam: &Cam, d: &PlayDef) -> Result<()> {
+/// the play layer added to the window's app, when the map has a game layer: `files` are the map
+/// and game files' text hashes (log::files), `saves` the map's saves folder
+#[allow(clippy::too_many_arguments)]
+pub fn start(app: &mut App, map: &map::schema::Map, mut layer: GameLayer, files: String, saves: &std::path::Path, boot: &boot::Boot, conditions: &Conditions, cam: &Cam, d: &PlayDef) -> Result<()> {
     let t = &conditions.time;
     let air = map.season.as_ref().and_then(|s| s.temp_c.get(month(t.year, t.day) - 1).copied());
     let rain = conditions.weather.wet > 0.0;
-    let player = Spawn { kind: d.player_kind.clone(), at: [cam.x, cam.y], age: d.player_age, ..Default::default() };
-    let spec = Spec { start: stamp(t.year, t.day, t.minutes_utc), seed: d.seed, player: Some(player), weather: air.map(|air_c| Weather { air_c, rain }), ..Default::default() };
-    let sim = Sim::new(map.clone(), layer, spec)?;
+    if let Some(n) = boot.residents {
+        boot::cap_residents(&mut layer, n);
+    }
+    let kind = boot.kind.clone().unwrap_or_else(|| d.player_kind.clone());
+    let player = Spawn { kind, at: [cam.x, cam.y], age: d.player_age, name: d.player_name.clone(), ..Default::default() };
+    let base = boot.scenario()?.unwrap_or_else(|| Spec { start: stamp(t.year, t.day, t.minutes_utc), weather: air.map(|air_c| Weather { air_c, rain }), ..Default::default() });
+    let spec = Spec { seed: boot.seed.unwrap_or(d.seed), player: Some(player), ..base };
+    let mut rec = Recorder::of(map.clone(), layer, files.clone(), spec)?;
+    rec.sim.watch = true;
     let weather = render_figures::Weather { air_c: air.unwrap_or(d.unstated_air_c), rain };
-    app.insert_resource(Play { sim, speed: d.start_speed, owed: 0.0, goal: None, follow: None, last_cam: None, weather, marker: None })
+    let mut play = Play { rec, files, speed: d.start_speed, owed: 0.0, goal: None, follow: None, last_cam: None, weather, marker: None, pending: vec![], paused: false, sneaking: false, sneak_toggled: false, last_health: 1.0, hurt_at: None, journal_read: 0, feed: vec![] };
+    let mut explored = explore::Explored::new(map.meta.half_size, d.explore_cell);
+    if let Some(slot) = &boot.load {
+        actions::load(&mut play, &mut explored, saves, Some(slot), &d.fog_ext)?;
+    }
+    app.insert_resource(play)
+        .insert_resource(explored)
         .init_resource::<figures::Shown>()
-        .add_systems(Startup, spawn_readout)
-        .add_systems(Update, (keys, click, step, pulse, figures::draw, figures::traffic, figures::things, lights, readout).chain().after(crate::camera::controls::steer).before(crate::camera::controls::place));
+        .init_resource::<reach::Overlay>()
+        .add_systems(Startup, (spawn_readout, overlay::spawn, reach::spawn))
+        .add_systems(Update, (actions::keys, keys, click, explore::click, step, pulse, figures::draw, figures::traffic, figures::things, lights, readout, overlay::update).chain().after(crate::camera::controls::steer).before(crate::camera::controls::place))
+        .add_systems(Update, (explore::spawn, explore::follow.after(crate::ui::minimap::follow), reach::keys, reach::draw, overlay::cues));
     Ok(())
+}
+
+/// the map and game files' hashes, as a save names them (their text is read once here)
+pub fn files(map: &std::path::Path) -> Result<String> {
+    let m = std::fs::read_to_string(map)?;
+    let g = std::fs::read_to_string(map.with_file_name("game.json"))?;
+    Ok(log::files(&m, &g))
 }
 
 fn spawn_readout(mut commands: Commands, defs: Res<Defs>) {
@@ -137,8 +226,8 @@ fn keys(input: Res<ButtonInput<KeyCode>>, defs: Res<Defs>, mut play: ResMut<Play
         }
     }
     if input.just_pressed(KeyCode::Tab) {
-        let player = play.sim.player.map(|i| play.sim.agents[i].id);
-        let animals: Vec<u32> = play.sim.views().into_iter().filter(|v| v.kind != defs.play.player_kind && Some(v.id) != player).map(|v| v.id).collect();
+        let player = play.rec.sim.player.map(|i| play.rec.sim.agents[i].id);
+        let animals: Vec<u32> = play.rec.sim.views().into_iter().filter(|v| v.kind != defs.play.player_kind && Some(v.id) != player).map(|v| v.id).collect();
         play.follow = match play.follow {
             None => animals.first().copied(),
             Some(f) => animals.iter().position(|a| *a == f).and_then(|i| animals.get(i + 1)).copied(),
@@ -158,8 +247,9 @@ fn click(
     table: Res<Table>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut play: ResMut<Play>,
+    plan: Option<Res<crate::ui::minimap::Plan>>,
 ) {
-    if view.captured || !buttons.just_pressed(MouseButton::Left) {
+    if view.captured || !buttons.just_pressed(MouseButton::Left) || plan.is_some_and(|p| p.big) {
         return;
     }
     let (Ok(w), Ok((cam, at))) = (windows.single(), cams.single()) else { return };
@@ -186,8 +276,8 @@ fn step(mut commands: Commands, time: Res<Time<Real>>, defs: Res<Defs>, mut view
     let dt = time.delta_secs_f64();
     let here = [view.cam.x, view.cam.y];
     let play = &mut *play;
-    let player = play.sim.player.map(|i| play.sim.agents[i].id);
-    let me = play.sim.views().into_iter().find(|v| Some(v.id) == player);
+    let player = play.rec.sim.player.map(|i| play.rec.sim.agents[i].id);
+    let me = play.rec.sim.views().into_iter().find(|v| Some(v.id) == player);
     // in flight the camera is free: the player stands still where it was left
     let on_foot = view.mode != Mode::Fly && view.cam.top.is_none();
     let mut cmds = vec![];
@@ -220,14 +310,19 @@ fn step(mut commands: Commands, time: Res<Time<Real>>, defs: Res<Defs>, mut view
                 ([0.0, 0.0], false)
             }
         };
-        let gait = if dir == [0.0, 0.0] { Gait::Still } else if fast { Gait::Run } else { Gait::Walk };
+        let gait = if dir == [0.0, 0.0] { Gait::Still } else if play.sneaking { Gait::Sneak } else if fast { Gait::Run } else { Gait::Walk };
         cmds.push(Command::Steer { dir, gait });
     }
+    cmds.append(&mut play.pending);
+    if play.paused {
+        play.last_cam = Some(here);
+        return;
+    }
     play.owed += dt * d.speeds.get(play.speed).copied().unwrap_or(0.0);
-    let tick = play.sim.clock.dt;
+    let tick = play.rec.sim.clock.dt;
     let mut n = 0;
     while play.owed >= tick && n < d.max_ticks {
-        play.sim.step(if n == 0 { &cmds } else { &[] });
+        play.rec.step(if n == 0 { &cmds } else { &[] });
         play.owed -= tick;
         n += 1;
     }
@@ -235,7 +330,7 @@ fn step(mut commands: Commands, time: Res<Time<Real>>, defs: Res<Defs>, mut view
         play.owed = 0.0;
     }
     let target = play.follow.or(player.filter(|_| on_foot));
-    if let Some(v) = play.sim.views().into_iter().find(|v| Some(v.id) == target) {
+    if let Some(v) = play.rec.sim.views().into_iter().find(|v| Some(v.id) == target) {
         view.cam.x = v.p[0];
         view.cam.y = v.p[1];
     } else if play.follow.is_some() {
@@ -255,12 +350,13 @@ fn pulse(play: Res<Play>, time: Res<Time<Real>>, defs: Res<Defs>, mut rings: Que
 
 /// the windows the sim says are lit, handed to the material table's lit-window texture
 fn lights(play: Res<Play>, defs: Res<Defs>, table: Res<Table>, mut images: ResMut<Assets<Image>>, mut at: Local<Option<f64>>) {
-    let now = play.sim.now();
+    let now = play.rec.sim.now();
     if at.is_some_and(|t| (now - t).abs() < defs.play.lights_s) {
         return;
     }
     *at = Some(now);
     let pts: Vec<Vec3> = play
+        .rec
         .sim
         .lights()
         .iter()
@@ -274,17 +370,12 @@ fn lights(play: Res<Play>, defs: Res<Defs>, table: Res<Table>, mut images: ResMu
 
 /// the clock, the speed, the player's vitals and what the followed body is doing
 fn readout(play: Res<Play>, defs: Res<Defs>, mut text: Query<&mut Text, With<Readout>>) {
-    let s = &play.sim;
+    let s = &play.rec.sim;
     let hour = s.clock.hour();
     let speed = defs.play.speeds.get(play.speed).copied().unwrap_or(0.0);
     let mut lines = vec![format!("{:02}:{:02}  {}", hour as u32, ((hour.fract()) * 60.0) as u32, if speed == 0.0 { "paused".to_string() } else { format!("x{speed}") })];
-    if let Some(a) = s.player.map(|i| &s.agents[i]) {
-        let v = &a.vitals;
-        lines.push(format!("health {:.0}%  stamina {:.0}%  hunger {:.0}%  thirst {:.0}%", v.health * 100.0, v.stamina * 100.0, v.hunger * 100.0, v.thirst * 100.0));
-        if let Some(i) = s.player {
-            let can: Vec<String> = sim::act::actions(s, i).into_iter().map(|(slot, _, hint)| format!("{slot}: {hint}")).collect();
-            lines.push(format!("{}  {}", sim::act::place(s, i), can.join("  ")));
-        }
+    if let Some(i) = s.player {
+        lines.push(format!("{} · {}", sim::act::place(s, i), if play.sneaking { "sneaking" } else { "" }));
     }
     if let Some(a) = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f)) {
         let act = a.mind.activity().map_or("", |x| x.name.as_str());

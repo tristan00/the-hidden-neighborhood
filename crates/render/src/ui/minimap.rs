@@ -20,6 +20,10 @@ pub struct Plan {
     /// frames the plan camera has drawn
     pub frames: u32,
     pub big: bool,
+    /// the big map's fit, where a play run has explored some of the map: centre and side (m)
+    pub fit: Option<([f64; 2], f64)>,
+    /// what the inset shows: the map point at its centre, px per metre and its side (px)
+    pub shown: [f64; 4],
 }
 
 #[derive(Component)]
@@ -56,7 +60,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, mut imag
         crate::light::camera(&defs.light),
         PlanCamera,
     ));
-    commands.insert_resource(Plan { span, frames: 0, big: false });
+    commands.insert_resource(Plan { span, frames: 0, big: false, fit: None, shown: [0.0; 4] });
     let px = d.minimap_px as f32;
     let m = Val::Px(d.margin as f32);
     commands
@@ -94,12 +98,19 @@ pub fn follow(
     }
     let d: &UiDef = &defs.ui;
     let win_h = windows.iter().next().map_or(d.minimap_px, |w| w.height() as f64 - 2.0 * d.margin);
-    // the inset's side (px) and the metres it shows
-    let (side, shown) = if plan.big { (win_h, plan.span) } else { (d.minimap_px, d.minimap_span) };
+    // the inset's side (px), the metres it shows and the map point at its centre: the camera's
+    // surroundings, the whole map, or on the big map what a play run has explored
+    let (side, shown, centre) = match (plan.big, plan.fit) {
+        (true, Some((c, m))) => (win_h, m, c),
+        (true, None) => (win_h, plan.span, [0.0, 0.0]),
+        _ => (d.minimap_px, d.minimap_span, [view.cam.x, view.cam.y]),
+    };
     let k = side / shown;
+    plan.shown = [centre[0], centre[1], k, side];
     let full = plan.span * k;
     let at = to_image(view.cam.x, view.cam.y, plan.span, full);
-    let (left, top) = if plan.big { (0.0, 0.0) } else { (side * 0.5 - at[0], side * 0.5 - at[1]) };
+    let mid = to_image(centre[0], centre[1], plan.span, full);
+    let (left, top) = (side * 0.5 - mid[0], side * 0.5 - mid[1]);
     for mut n in &mut inset {
         (n.width, n.height) = (Val::Px(side as f32), Val::Px(side as f32));
     }

@@ -1,0 +1,163 @@
+//! The play run's HUD (GAM299, GAM300): the player's vitals as bars (health, stamina, fed, watered),
+//! a dot while it carries food (with how many portions), a red flash over the window when it is
+//! hurt, the paused and death screens, the action prompts with their keys, who has noticed the
+//! player and what they do about it, and a feed of what happened to the player; in the world, rings
+//! round what the player can use, round food lying dropped, and round a body readying to strike at
+//! the player. Values in defs/render/play.toml.
+
+use super::Play;
+use crate::camera::to_bevy;
+use crate::defs::Defs;
+use crate::ui::hud::{panel, text};
+use crate::ui::settings::Settings;
+use bevy::prelude::*;
+
+#[derive(Component)]
+pub struct Bar(usize);
+
+#[derive(Component)]
+pub struct Cargo;
+
+#[derive(Component)]
+pub struct Flash;
+
+#[derive(Component)]
+pub struct Screen;
+
+#[derive(Component)]
+pub struct Lines;
+
+/// the vitals the bars show: name and share full (hunger and thirst shown as how fed and watered)
+pub fn vitals(v: &sim::mind::needs::Vitals) -> [(&'static str, f64); 4] {
+    [("health", v.health), ("stamina", v.stamina), ("fed", 1.0 - v.hunger), ("watered", 1.0 - v.thirst)]
+}
+
+pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
+    let (u, d) = (&defs.ui, &defs.play);
+    let m = Val::Px(u.margin as f32);
+    let colour = |c: [u8; 3]| Color::srgb_u8(c[0], c[1], c[2]);
+    // the bars, bottom centre
+    let column = Node { position_type: PositionType::Absolute, bottom: m, left: Val::Percent(50.0), margin: UiRect::left(Val::Px(-(d.bar_px[0] as f32) / 2.0)), flex_direction: FlexDirection::Column, row_gap: Val::Px(d.bar_gap as f32), padding: UiRect::all(m), ..default() };
+    commands.spawn((column, panel(u))).with_children(|c| {
+        for (i, (name, _)) in vitals(&Default::default()).iter().enumerate() {
+            c.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(d.bar_gap as f32), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+                r.spawn((text(u, name), Node { width: Val::Px(d.bar_label_px as f32), ..default() }));
+                r.spawn((Node { width: Val::Px(d.bar_px[0] as f32), height: Val::Px(d.bar_px[1] as f32), ..default() }, BackgroundColor(colour(d.bar_back)))).with_children(|b| {
+                    b.spawn((Node { width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(colour(d.bar_colours[i])), Bar(i)));
+                });
+            });
+        }
+        c.spawn((Node { width: Val::Px(d.cargo_px as f32), height: Val::Px(d.cargo_px as f32), border_radius: BorderRadius::MAX, display: Display::None, ..default() }, BackgroundColor(colour(d.cargo_colour)), Cargo));
+    });
+    // the hurt flash and the paused / death screen over the whole window
+    let whole = || Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(0.0), bottom: Val::Px(0.0), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() };
+    commands.spawn((whole(), BackgroundColor(Color::NONE), Flash, Pickable::IGNORE));
+    commands.spawn((Node { display: Display::None, ..whole() }, Screen)).with_children(|c| {
+        c.spawn((Node { padding: UiRect::all(m), ..default() }, panel(u), text(u, "")));
+    });
+    // prompts, who has noticed and the feed, bottom right
+    commands.spawn((Node { position_type: PositionType::Absolute, right: m, bottom: m, padding: UiRect::all(m), ..default() }, panel(u), text(u, ""), Lines));
+}
+
+/// the key name a binding shows as
+fn key_name(s: &Settings, action: &str) -> String {
+    s.keys.get(action).map(|k| format!("{k:?}").trim_start_matches("Key").to_string()).unwrap_or_default()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn update(
+    defs: Res<Defs>,
+    settings: Res<Settings>,
+    time: Res<Time<Real>>,
+    mut play: ResMut<Play>,
+    mut bars: Query<(&mut Node, &Bar), (Without<Cargo>, Without<Screen>)>,
+    mut cargo: Query<&mut Node, (With<Cargo>, Without<Bar>, Without<Screen>)>,
+    mut flash: Query<&mut BackgroundColor, With<Flash>>,
+    mut screen: Query<(&mut Node, &Children), (With<Screen>, Without<Bar>, Without<Cargo>)>,
+    mut texts: Query<&mut Text>,
+    lines: Query<Entity, With<Lines>>,
+) {
+    let d = &defs.play;
+    let now = time.elapsed_secs_f64();
+    let play = &mut *play;
+    let s = &play.rec.sim;
+    let Some(i) = s.player else { return };
+    let a = &s.agents[i];
+    let v = vitals(&a.vitals);
+    for (mut n, Bar(k)) in &mut bars {
+        n.width = Val::Percent((v[*k].1.clamp(0.0, 1.0) * 100.0) as f32);
+    }
+    for mut n in &mut cargo {
+        n.display = if a.cargo > 0 { Display::Flex } else { Display::None };
+    }
+    // hurt: the flash starts at the drop in health and fades over flash_s
+    if a.vitals.health < play.last_health {
+        play.hurt_at = Some(now);
+    }
+    play.last_health = a.vitals.health;
+    let alpha = play.hurt_at.map_or(0.0, |t| (1.0 - (now - t) / d.flash_s).max(0.0) * d.flash_alpha);
+    for mut b in &mut flash {
+        b.0 = Color::srgba_u8(d.flash_colour[0], d.flash_colour[1], d.flash_colour[2], (alpha * u8::MAX as f64) as u8);
+    }
+    let dead = a.vitals.health <= 0.0;
+    let says = if dead { Some(format!("dead: {} loads the last save", key_name(&settings, "load"))) } else if play.paused { Some(format!("paused: {} goes on", key_name(&settings, "pause"))) } else { None };
+    for (mut n, children) in &mut screen {
+        n.display = if says.is_some() { Display::Flex } else { Display::None };
+        for c in children.iter() {
+            if let Ok(mut t) = texts.get_mut(c) {
+                t.0 = says.clone().unwrap_or_default();
+            }
+        }
+    }
+    // the feed: what the journal said about the player
+    let me = if a.name.is_empty() { a.body.t.kind.clone() } else { a.name.clone() };
+    let fresh: Vec<String> = s.journal[play.journal_read.min(s.journal.len())..].iter().filter(|l| l.contains(&me)).cloned().collect();
+    play.journal_read = s.journal.len();
+    play.feed.extend(fresh.into_iter().map(|l| (now, l)));
+    play.feed.retain(|(t, _)| now - *t < d.feed_s);
+    let keep = play.feed.len().saturating_sub(d.feed_lines);
+    play.feed.drain(..keep);
+    let mut out: Vec<String> = sim::act::actions(s, i).into_iter().map(|(slot, _, hint)| format!("[{}] {hint}", key_name(&settings, slot))).collect();
+    if a.cargo > 0 {
+        out.push(format!("carrying {} portion(s)", a.cargo));
+    }
+    // who has noticed the player, and what they do about it
+    for o in s.agents.iter().filter(|o| o.present && o.id != a.id && o.mind.aware.get(&a.id).is_some_and(|w| *w >= d.noticed)) {
+        let does = o.mind.react.as_ref().filter(|r| r.at == a.id).map_or_else(|| o.mind.activity().map_or(String::new(), |x| x.name.clone()), |r| r.does.clone());
+        let who = if o.name.is_empty() { o.body.t.kind.clone() } else { format!("{} ({})", o.name, o.body.t.kind) };
+        out.push(format!("{who} has noticed you: {does}"));
+    }
+    out.extend(play.feed.iter().map(|(_, l)| l.clone()));
+    for e in &lines {
+        if let Ok(mut t) = texts.get_mut(e) {
+            t.0 = out.join("\n");
+        }
+    }
+}
+
+/// rings in the world: what the player can use within reach, food lying dropped, a body readying
+/// to strike at the player
+pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
+    let d = &defs.play;
+    let s = &play.rec.sim;
+    let Some(i) = s.player else { return };
+    let me = &s.agents[i];
+    let ground = |p: [f64; 2]| s.map.terrain.as_ref().map_or(0.0, |t| t.at(p));
+    let flat = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+    let ring = |g: &mut Gizmos, p: [f64; 2], z: f64, r: f64, c: [u8; 3]| {
+        g.circle(Isometry3d::new(to_bevy([p[0], p[1], z + d.cue_lift]), flat), r as f32, Color::srgb_u8(c[0], c[1], c[2]));
+    };
+    for t in &s.things {
+        let near = (t.p[0] - me.body.p[0]).hypot(t.p[1] - me.body.p[1]) <= d.cue_reach;
+        if t.tipped && t.food > 0 {
+            ring(&mut gizmos, t.p, t.z.max(ground(t.p)), d.cue_ring, d.cue_dropped);
+        } else if near && (t.food > 0 || t.tipped) {
+            ring(&mut gizmos, t.p, t.z.max(ground(t.p)), d.cue_ring, d.cue_use);
+        }
+    }
+    for o in s.agents.iter().filter(|o| o.present && o.id != me.id) {
+        if o.mind.react.as_ref().is_some_and(|r| r.at == me.id && d.strike_does.contains(&r.does)) {
+            ring(&mut gizmos, o.body.p, o.body.z, o.body.t.radius + d.cue_ring, d.cue_strike);
+        }
+    }
+}

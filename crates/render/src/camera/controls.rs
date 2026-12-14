@@ -93,11 +93,12 @@ pub fn advance(cam: &mut Cam, held: Held, mode: Mode, dt: f64, c: &ControlsDef, 
 
 /// the third-person camera: `follow` m behind the walker's eye along the view, pulled in to
 /// `clearance` m in front of the first solid between them
-pub fn third_person(cam: &Cam, e: &CameraDef, walls: Option<&Solids>) -> Transform {
+pub fn third_person(cam: &Cam, e: &CameraDef, walls: Option<&Solids>, zoom: f64) -> Transform {
     let head = [cam.x, cam.y, cam.ground + e.eye];
     let f = cam.forward();
-    let back = [head[0] - f[0] * e.follow, head[1] - f[1] * e.follow, head[2] - f[2] * e.follow];
-    let share = walls.and_then(|w| w.ray(head, back)).map_or(1.0, |t| (t - e.clearance / e.follow).max(0.0));
+    let follow = e.follow / zoom;
+    let back = [head[0] - f[0] * follow, head[1] - f[1] * follow, head[2] - f[2] * follow];
+    let share = walls.and_then(|w| w.ray(head, back)).map_or(1.0, |t| (t - e.clearance / follow).max(0.0));
     let eye = [head[0] + (back[0] - head[0]) * share, head[1] + (back[1] - head[1]) * share, head[2] + (back[2] - head[2]) * share];
     Transform::from_translation(super::to_bevy(eye)).looking_to(super::to_bevy(f), Vec3::Y)
 }
@@ -172,14 +173,14 @@ pub fn steer(
 }
 
 /// the engine's camera follows the view
-pub fn place(view: Res<View>, defs: Res<Defs>, settings: Res<Settings>, lens: Res<Lens>, walls: Option<Res<Walls>>, mut cams: Query<(&mut Transform, &mut Projection), With<Camera3d>>) {
+pub fn place(view: Res<View>, defs: Res<Defs>, settings: Res<Settings>, lens: Res<Lens>, walls: Option<Res<Walls>>, zoom: Option<Res<super::zoom::Zoom>>, mut cams: Query<(&mut Transform, &mut Projection), With<Camera3d>>) {
     let e = &defs.camera;
+    let z = zoom.map_or(1.0, |z| z.0);
     for (mut t, mut p) in &mut cams {
-        *t = match (view.mode, view.cam.top) {
-            (Mode::Third, None) => third_person(&view.cam, e, walls.as_ref().map(|w| &w.0)),
-            _ => view.cam.transform(e.top_height),
-        };
-        *p = view.cam.projection(settings.fov.unwrap_or(lens.fov), e.near, lens.far, e.top_height);
+        let third = view.mode == Mode::Third && view.cam.top.is_none();
+        *t = if third { third_person(&view.cam, e, walls.as_ref().map(|w| &w.0), z) } else { view.cam.transform(e.top_height) };
+        let fov = settings.fov.unwrap_or(lens.fov) / if third { 1.0 } else { z };
+        *p = view.cam.projection(fov, e.near, lens.far, e.top_height);
     }
 }
 
@@ -232,7 +233,7 @@ mod tests {
         // the third-person camera stands behind the walker, in front of the wall behind it
         let mut back = Cam::at(0.0, 0.0, 180.0, 0.0, 0.0);
         back.y = 2.0 - e.follow * 0.5;
-        let t = third_person(&back, e, Some(&walls));
+        let t = third_person(&back, e, Some(&walls), 1.0);
         assert!(-t.translation.z < 2.0, "{t:?}");
     }
 }

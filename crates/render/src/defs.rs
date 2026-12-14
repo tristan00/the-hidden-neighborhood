@@ -44,6 +44,7 @@ pub struct CameraDef {
     pub follow: f64,
     pub clearance: f64,
     pub views: crate::camera::views::ViewsDef,
+    pub zoom: crate::camera::zoom::ZoomDef,
 }
 
 #[derive(Deserialize, Clone)]

@@ -19,6 +19,7 @@ render_plants = { path = "../render_plants" }
 render_things = { path = "../render_things" }
 render_figures = { path = "../render_figures" }
 sim = { path = "../sim" }
+game = { path = "../game" }
 bevy = { version = "0.20.1", default-features = false, features = ["3d", "png", "ui", "bevy_audio"] }
 rayon.workspace = true
 toml.workspace = true

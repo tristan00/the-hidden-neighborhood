@@ -1,0 +1,186 @@
+//! The explored map (GAM305): the ground the player has been near, in cells over the map's square,
+//! saved with each save (a file beside the run's log). The big map (the map key) is fitted to what
+//! is explored and greys the rest; it marks the player's goal, the followed body and the named
+//! viewpoints; a click on it sends the player there (click-to-go). Values in defs/render/play.toml.
+
+use super::Play;
+use crate::camera::views::Views;
+use crate::defs::Defs;
+use crate::ui::minimap::{Inset, Plan};
+use bevy::asset::RenderAssetUsages;
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::window::PrimaryWindow;
+
+#[derive(Resource, Clone)]
+pub struct Explored {
+    /// cells across the map's square, and the square's half side (m)
+    pub n: usize,
+    pub half: f64,
+    pub seen: Vec<bool>,
+    pub changed: bool,
+}
+
+impl Explored {
+    pub fn new(half: f64, cell: f64) -> Explored {
+        let n = ((2.0 * half / cell).ceil() as usize).max(1);
+        Explored { n, half, seen: vec![false; n * n], changed: true }
+    }
+    fn cell(&self) -> f64 {
+        2.0 * self.half / self.n as f64
+    }
+    /// the cells within `r` m of a point are explored
+    pub fn see(&mut self, p: [f64; 2], r: f64) {
+        let c = self.cell();
+        let at = |v: f64| ((v + self.half) / c).floor() as i64;
+        let (i0, i1, j0, j1) = (at(p[0] - r), at(p[0] + r), at(p[1] - r), at(p[1] + r));
+        for j in j0.max(0)..=j1.min(self.n as i64 - 1) {
+            for i in i0.max(0)..=i1.min(self.n as i64 - 1) {
+                let q = [-self.half + (i as f64 + 0.5) * c, -self.half + (j as f64 + 0.5) * c];
+                let k = j as usize * self.n + i as usize;
+                if (q[0] - p[0]).hypot(q[1] - p[1]) <= r && !self.seen[k] {
+                    self.seen[k] = true;
+                    self.changed = true;
+                }
+            }
+        }
+    }
+    /// the explored square's centre and side (m), with a margin
+    pub fn bounds(&self, margin: f64) -> Option<([f64; 2], f64)> {
+        let c = self.cell();
+        let mut b: Option<[f64; 4]> = None;
+        for (k, _) in self.seen.iter().enumerate().filter(|(_, s)| **s) {
+            let q = [-self.half + ((k % self.n) as f64 + 0.5) * c, -self.half + ((k / self.n) as f64 + 0.5) * c];
+            b = Some(b.map_or([q[0], q[1], q[0], q[1]], |b| [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])]));
+        }
+        b.map(|b| ([(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0], (b[2] - b[0]).max(b[3] - b[1]) + 2.0 * margin))
+    }
+    pub fn save(&self, p: &std::path::Path) -> anyhow::Result<()> {
+        let bytes: Vec<u8> = self.seen.iter().map(|s| *s as u8).collect();
+        Ok(std::fs::write(p, bytes)?)
+    }
+    /// a saved explored map, where it fits this one (otherwise nothing is explored)
+    pub fn load(&mut self, p: &std::path::Path) {
+        let b = std::fs::read(p).unwrap_or_default();
+        self.seen = if b.len() == self.seen.len() { b.iter().map(|x| *x != 0).collect() } else { vec![false; self.seen.len()] };
+        self.changed = true;
+    }
+    /// the grey over the unexplored cells, north up
+    fn image(&self, grey: [u8; 4]) -> Image {
+        let mut data = vec![0u8; self.n * self.n * 4];
+        for (k, s) in self.seen.iter().enumerate() {
+            let (i, j) = (k % self.n, k / self.n);
+            let row = self.n - 1 - j;
+            if !*s {
+                data[(row * self.n + i) * 4..][..4].copy_from_slice(&grey);
+            }
+        }
+        Image::new(Extent3d { width: self.n as u32, height: self.n as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())
+    }
+}
+
+#[derive(Component)]
+pub struct Fog;
+
+#[derive(Component)]
+pub struct Icon(usize);
+
+/// the fog image over the big map, and its icons, under the minimap's inset
+pub fn spawn(mut commands: Commands, defs: Res<Defs>, explored: Res<Explored>, inset: Query<Entity, Added<Inset>>, mut images: ResMut<Assets<Image>>) {
+    let d = &defs.play;
+    for e in &inset {
+        let img = images.add(explored.image(d.fog_grey));
+        commands.entity(e).with_children(|c| {
+            c.spawn((ImageNode::new(img), Node { position_type: PositionType::Absolute, display: Display::None, ..default() }, Fog));
+            for i in 0..d.icons {
+                c.spawn((crate::ui::hud::text(&defs.ui, ""), Node { position_type: PositionType::Absolute, display: Display::None, ..default() }, Icon(i)));
+            }
+        });
+    }
+}
+
+/// the player's surroundings are explored; the fog, the fit and the icons follow
+#[allow(clippy::too_many_arguments)]
+pub fn follow(
+    defs: Res<Defs>,
+    play: Res<Play>,
+    views: Option<Res<Views>>,
+    mut explored: ResMut<Explored>,
+    mut plan: ResMut<Plan>,
+    mut images: ResMut<Assets<Image>>,
+    mut fog: Query<(&mut Node, &ImageNode), (With<Fog>, Without<Icon>)>,
+    mut icons: Query<(&mut Node, &mut Text, &Icon), Without<Fog>>,
+) {
+    let d = &defs.play;
+    let s = &play.rec.sim;
+    let me = s.player.map(|i| s.agents[i].body.p);
+    if let Some(p) = me {
+        explored.see(p, d.explore_m);
+    }
+    plan.fit = if plan.big { explored.bounds(d.explore_m) } else { None };
+    let [cx, cy, k, side] = plan.shown;
+    let at = |p: [f64; 2]| [side / 2.0 + (p[0] - cx) * k, side / 2.0 - (p[1] - cy) * k];
+    let corner = at([-explored.half, explored.half]);
+    let full = 2.0 * explored.half * k;
+    for (mut n, img) in &mut fog {
+        n.display = if plan.big { Display::Flex } else { Display::None };
+        (n.left, n.top, n.width, n.height) = (Val::Px(corner[0] as f32), Val::Px(corner[1] as f32), Val::Px(full as f32), Val::Px(full as f32));
+        if explored.changed {
+            let _ = images.insert(img.image.id(), explored.image(d.fog_grey));
+        }
+    }
+    explored.changed = false;
+    // the icons: the goal, the followed body, the named viewpoints
+    let mut marks: Vec<(String, [f64; 2])> = vec![];
+    if let Some(g) = &play.goal {
+        marks.push((d.icon_goal.clone(), g.p));
+    }
+    if let Some(a) = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f)) {
+        marks.push((d.icon_follow.clone(), a.body.p));
+    }
+    if let Some(v) = &views {
+        marks.extend(v.list.iter().map(|v| (d.icon_view.clone(), [v.target[0], v.target[1]])));
+    }
+    for (mut n, mut t, Icon(i)) in &mut icons {
+        match marks.get(*i).filter(|_| plan.big) {
+            Some((glyph, p)) => {
+                let q = at(*p);
+                (n.display, n.left, n.top) = (Display::Flex, Val::Px(q[0] as f32), Val::Px(q[1] as f32));
+                t.0 = glyph.clone();
+            }
+            None => n.display = Display::None,
+        }
+    }
+}
+
+/// a click on the big map sends the player there
+pub fn click(buttons: Res<ButtonInput<MouseButton>>, plan: Res<Plan>, defs: Res<Defs>, windows: Query<&Window, With<PrimaryWindow>>, mut play: ResMut<Play>) {
+    if !plan.big || !buttons.just_pressed(MouseButton::Left) {
+        return;
+    }
+    let Ok(w) = windows.single() else { return };
+    let Some(c) = w.cursor_position() else { return };
+    let [cx, cy, k, side] = plan.shown;
+    // the inset stands in the window's top right corner, `margin` px in
+    let m = defs.ui.margin;
+    let (x0, y0) = (w.width() as f64 - m - side, m);
+    let (u, v) = (c.x as f64 - x0, c.y as f64 - y0);
+    if !(0.0..=side).contains(&u) || !(0.0..=side).contains(&v) || k <= 0.0 {
+        return;
+    }
+    play.goal = Some(super::Goal { p: [cx + (u - side / 2.0) / k, cy - (v - side / 2.0) / k], best: f64::MAX, since: 0.0 });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seen_ground_is_kept_and_bounded() {
+        let mut e = Explored::new(100.0, 10.0);
+        e.see([0.0, 0.0], 12.0);
+        let (c, side) = e.bounds(0.0).unwrap();
+        assert!(c[0].abs() < 1e-9 && c[1].abs() < 1e-9 && (side - 20.0).abs() < 1e-9, "{c:?} {side}");
+        assert!(Explored::new(100.0, 10.0).bounds(0.0).is_none());
+    }
+}

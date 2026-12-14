@@ -45,6 +45,61 @@ splash_colour = [190, 195, 195]
 
 # the part rows the things the game makes are drawn by (defs/game/things.toml kinds placed per home
 # or per pet, not from a map prop): a home's bin is a 240 L wheeled bin
+# the player's name in the sim: its journal lines about the player feed the HUD
+player_name = "you"
+
+# saves: a folder beside the map; the quick save's slot; the explored map beside each save
+saves = "saves"
+quick_slot = "quick"
+fog_ext = "fog"
+
+# The HUD (play/hud.rs). Vitals bars 200 x 10 px, 6 px apart, labels 70 px, on a dark back; the
+# fills in the colours of the remote's bars: health red, stamina yellow, fed orange, watered blue
+bar_px = [200.0, 10.0]
+bar_gap = 6.0
+bar_label_px = 70.0
+bar_back = [40, 40, 44]
+bar_colours = [[214, 69, 65], [232, 196, 64], [224, 138, 52], [72, 140, 214]]
+# the cargo dot: 12 px, food orange
+cargo_px = 12.0
+cargo_colour = [224, 138, 52]
+# the hurt flash: red at 40% opacity fading over 0.6 s (a flash long enough to see, the length of a
+# saccade-and-fixation, about 0.25-0.6 s)
+flash_colour = [200, 0, 0]
+flash_alpha = 0.4
+flash_s = 0.6
+# the feed: a line stays 8 s, at most 5 shown
+feed_s = 8.0
+feed_lines = 5
+# a body has noticed the player once its awareness of it is past half (sim mind awareness 0-1)
+noticed = 0.5
+# world cues: rings 0.4 m across their radius, 5 cm over what they mark, round things within 1.5 m
+# (the player's reach and a step); use in white, dropped food in orange, a strike readying in red;
+# a reaction of chase, stalk or shoo at the player readies a strike (sim mind reactions)
+cue_ring = 0.4
+cue_lift = 0.05
+cue_reach = 1.5
+cue_use = [240, 240, 236]
+cue_dropped = [224, 138, 52]
+cue_strike = [214, 40, 40]
+strike_does = ["chase", "stalk", "shoo"]
+# the explored map: 25 m round the player is explored (a street's width and the fronts across it),
+# in 5 m cells; the rest under 70% grey; at most 64 icons: the goal x, the followed body o and the
+# named viewpoints +
+explore_m = 25.0
+explore_cell = 5.0
+fog_grey = [20, 22, 26, 180]
+icons = 64
+icon_goal = "x"
+icon_follow = "o"
+icon_view = "+"
+# the reach overlay: plates 0.3 m across their radius, 0.1 m over their node; what is not reached at
+# a third of its colour and crossed
+reach_plate = 0.3
+reach_lift = 0.1
+reach_dim = 0.33
+reach_colours = { ground = [0.3, 0.85, 0.35], door = [0.3, 0.85, 0.35], kerb = [0.3, 0.85, 0.35], deck = [0.3, 0.85, 0.35], indoor = [0.9, 0.9, 0.9], room = [0.9, 0.9, 0.9], roof = [0.85, 0.35, 0.3], fence_top = [0.9, 0.75, 0.25], tree = [0.2, 0.6, 0.25], drain = [0.4, 0.5, 0.9], other = [0.8, 0.8, 0.8] }
+
 [rows]
 home_bin = "wheelie_bin"
 pet_bowl = "pet_bowl"

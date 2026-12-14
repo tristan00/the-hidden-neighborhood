@@ -26,11 +26,13 @@ impl Recorder {
     pub fn new(map_json: &str, game_json: &str, spec: Spec) -> Result<Recorder> {
         let map: Map = serde_json::from_str(map_json).context("map.json")?;
         let layer: GameLayer = serde_json::from_str(game_json).context("game.json")?;
-        let lines = vec![
-            HEADER.to_string(),
-            format!("spec {}", serde_json::to_string(&spec)?),
-            format!("files {:016x} {:016x}", of_bytes(map_json.as_bytes()), of_bytes(game_json.as_bytes())),
-        ];
+        Recorder::of(map, layer, files(map_json, game_json), spec)
+    }
+
+    /// start a run from the map and game layer already read, `files` naming their files' bytes
+    /// (`files`)
+    pub fn of(map: Map, layer: GameLayer, files: String, spec: Spec) -> Result<Recorder> {
+        let lines = vec![HEADER.to_string(), format!("spec {}", serde_json::to_string(&spec)?), format!("files {files}")];
         Ok(Recorder { sim: Sim::new(map, layer, spec)?, lines })
     }
 
@@ -76,19 +78,31 @@ pub fn slots(dir: &std::path::Path) -> Result<Vec<(String, std::path::PathBuf, s
     Ok(v)
 }
 
+/// the map and game files a log was made from, by the hashes of their bytes
+pub fn files(map_json: &str, game_json: &str) -> String {
+    format!("{:016x} {:016x}", of_bytes(map_json.as_bytes()), of_bytes(game_json.as_bytes()))
+}
+
 /// replay a log against the map and game files, checking every hash; the run at its end
 pub fn replay(map_json: &str, game_json: &str, log: &str) -> Result<Sim> {
+    let map: Map = serde_json::from_str(map_json).context("map.json")?;
+    let layer: GameLayer = serde_json::from_str(game_json).context("game.json")?;
+    Ok(resume(map, layer, &files(map_json, game_json), log)?.sim)
+}
+
+/// a log replayed against the map and game layer already read (`files` naming their files' bytes),
+/// checking every hash: the run at the log's end, still recording (a loaded save goes on)
+pub fn resume(map: Map, layer: GameLayer, files: &str, log: &str) -> Result<Recorder> {
     let mut lines = log.lines();
     if lines.next() != Some(HEADER) {
         bail!("not a sim log (first line is not {HEADER:?})");
     }
     let spec: Spec = serde_json::from_str(lines.next().and_then(|l| l.strip_prefix("spec ")).context("no spec line")?)?;
-    let files = lines.next().and_then(|l| l.strip_prefix("files ")).context("no files line")?;
-    let want = format!("{:016x} {:016x}", of_bytes(map_json.as_bytes()), of_bytes(game_json.as_bytes()));
-    if files != want {
-        bail!("the log was made from other map or game files ({files}, these are {want})");
+    let made = lines.next().and_then(|l| l.strip_prefix("files ")).context("no files line")?;
+    if made != files {
+        bail!("the log was made from other map or game files ({made}, these are {files})");
     }
-    let mut rec = Recorder::new(map_json, game_json, spec)?;
+    let mut rec = Recorder::of(map, layer, files.to_string(), spec)?;
     let mut pending: Vec<Command> = vec![];
     for l in lines {
         if let Some(rest) = l.strip_prefix("= ") {
@@ -115,5 +129,5 @@ pub fn replay(map_json: &str, game_json: &str, log: &str) -> Result<Sim> {
             pending.push(Command::parse(c)?);
         }
     }
-    Ok(rec.sim)
+    Ok(rec)
 }

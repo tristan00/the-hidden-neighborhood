@@ -19,6 +19,12 @@ clearance = 0.2
 # each kind of target by [distance, height over it] (m): close enough that the thing fills a good
 # part of a 70 degree view, at a person's eye height or over a wall where the target is low; a
 # roof gap and a pipe from higher up, over the roofs.
+# Zoom (crates/render/src/camera/zoom.rs): the wheel zooms 1-4 times (a 70 degree view down to
+# about 19 degrees, a short telephoto; the third-person camera from 4 m to 1 m behind), by 1.25 a step
+[zoom]
+range = [1.0, 4.0]
+step = 1.25
+
 [views]
 stand_off = { gap = [4.0, 1.6], hole = [3.0, 1.2], pipe = [6.0, 1.0], roof_gap = [8.0, 4.0], garden = [10.0, 3.0], street = [15.0, 1.6], shop = [8.0, 0.0] }
 # a way narrower than an adult's shoulders (ISO 7250-1, about 0.4 m: camera.toml body_radius) is a

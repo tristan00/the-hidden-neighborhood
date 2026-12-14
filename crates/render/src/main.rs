@@ -5,6 +5,8 @@
 //! mapview <map> --poses list.json [--size WxH] [--bench N] [time options]
 //! mapview <map> --press SECS:KEY[:HOLD] --cam-at SECS:MODE --shot FILE@SECS --trail FILE.csv
 //!   (a scripted window run: script.rs)
+//! mapview <map> [--load SLOT] [--as KIND] [--seed N] [--residents N] [--scenario SPEC.json]
+//!   (a play run's start, where the map has a game layer: play/boot.rs)
 //! time options: --hour H (local solar), --day-of-year D, --when 'YYYY-MM-DD hh:mm:ss+hh:mm',
 //! --weather NAME (defs/render/weather.toml); --materials draws the material sheet instead.
 //!
@@ -129,10 +131,12 @@ fn main() -> Result<()> {
             // the named viewpoints and route markers of the map and its game layer
             let layer = shots::args::read_game(&a.map)?;
             let found = camera::views::find(&map, layer.as_ref(), &defs.camera.views);
-            app.insert_resource(camera::views::Views::new(found)).add_systems(Update, (camera::views::keys.before(camera::controls::steer), camera::views::markers));
+            app.insert_resource(camera::views::Views::new(found)).init_resource::<camera::zoom::Zoom>().add_systems(Update, (camera::views::keys.before(camera::controls::steer), camera::views::markers, camera::zoom::wheel.before(camera::controls::place)));
             // the game's sim, live, where the map has a game layer
             if let Some(layer) = layer {
-                play::start(&mut app, &map, layer, &conditions, &c, &defs.play)?;
+                let boot = play::boot::Boot::parse(&argv)?;
+                let saves = a.map.parent().unwrap_or(std::path::Path::new(".")).join(&defs.play.saves);
+                play::start(&mut app, &map, layer, play::files(&a.map)?, &saves, &boot, &conditions, &c, &defs.play)?;
             }
             ui::plugin(&mut app);
             audio::plugin(&mut app);
