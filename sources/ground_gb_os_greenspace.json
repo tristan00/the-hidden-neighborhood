@@ -34,8 +34,16 @@
    "python": "python",
    "packages": [
     [
-     "fiona",
-     "fiona==1.10.1"
+     "pyogrio",
+     "pyogrio==0.13.0"
+    ],
+    [
+     "shapely",
+     "shapely>=2.0"
+    ],
+    [
+     "pyproj",
+     "pyproj>=3.6"
     ]
    ]
   },

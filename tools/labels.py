@@ -81,12 +81,14 @@ def harvest(name, n_sites=None, only=None, budget_s=None, log=lambda x: print(x,
     retry = lambda e: e.get("retry") and e.get("tries", 0) < hv["max_tries"]  # noqa: E731
     # sites not tried yet first, then those whose sources did not answer last time
     todo = [s for s in sites if s["id"] not in idx] + [s for s in sites if s["id"] in idx and retry(idx[s["id"]])]
-    if not only:
-        todo = todo[:max(0, want - got)]
     t0 = time.time()
     # dumps run side by side (they wait on the network); each round is bounded by the dump timeout
     with ThreadPoolExecutor(hv["parallel"]) as pool:
         for k in range(0, len(todo), hv["parallel"]):
+            # until `want` sites gave samples (a site may have no labels for this model): more sites
+            # are dumped until then, or until every site was tried
+            if not only and got >= want:
+                break
             if budget_s is not None and k and time.time() - t0 > budget_s:
                 save_index(name, idx)
                 log(f"{name}: time budget spent; {got} sites with samples so far; rerun to continue")

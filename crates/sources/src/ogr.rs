@@ -1,5 +1,5 @@
 //! Files GDAL reads (GeoPackage, shapefile, GML, FlatGeobuf), local or remote, read over the
-//! place's box by tools/ogr_features.py (fiona, pinned in the manifest): a national GeoPackage by
+//! place's box by tools/ogr_features.py (pyogrio, pinned in the manifest): a national GeoPackage by
 //! HTTP range through its spatial index (`/vsicurl/`), a zipped shapefile or GML member in place
 //! (`/vsizip//vsicurl/`). The answer is GeoJSON features in lon/lat, which the features adapter
 //! turns into claims by the manifest's rules (protocol "ogr").

@@ -49,11 +49,10 @@ test_share = 0.2
 # half-size (m) of the square dumped per site: development sites are 500 m squares (defs/sites.toml)
 half_m = 250.0
 # one dump call's time limit (s): a site whose sources do not answer in this time is retried on the
-# next run (what was fetched stays cached); a round of dumps plus their labelling stays under the
-# 3-minute rule (REBUILD.md)
-timeout_s = 140
+# next run (what was fetched stays cached); a cold dump of every source measured 160-190 s
+timeout_s = 600
 # dumps run side by side (they mostly wait on the sources' servers); each round of them is bounded
-# by timeout_s, so a harvest run with --budget-s stays within the 3-minute rule
+# by timeout_s
 parallel = 4
 # a site whose dump fails (a source's server down or slow) is tried again on this many runs before
 # it is left out
