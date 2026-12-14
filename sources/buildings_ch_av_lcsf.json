@@ -1,11 +1,12 @@
 {
  "id": "buildings_ch_av_lcsf",
- "name": "Swiss cadastral survey (AV) land cover LCSF: buildings, sidewalks, roads, paved and planted ground",
+ "name": "Swiss cadastral survey (AV) land cover LCSF: buildings, sidewalks, roads, paved, planted, wooded, water and bare ground",
  "license": "AV data: open use per canton (geodienste.ch terms; attribution to the cantonal survey offices)",
  "notes": [
   "Layer ms:LCSF (Bodenbedeckung, areas) of the AV WFS. Amtliche Vermessung (AV) data model DM.01-AV-CH, published for all cantons by geodienste.ch (https://wfs.geodienste.ch/av_0/deu, WFS 2.0, outputFormat 'application/json; subtype=geojson', read 2026-12-13). A few cantons restrict their AV data; elsewhere the layer answers keyless. Art values are the DM.01 enumerations (Bodenbedeckung: Gebaeude, befestigt: Strasse_Weg, Trottoir, Verkehrsinsel, Bahn, Flugplatz, Wasserbecken, uebrige_befestigte; humusiert: Acker_Wiese_Weide, Reben, uebrige_Intensivkultur, Gartenanlage, Hoch_Flachmoor, uebrige_humusierte; Gewaesser; bestockt: geschlossener_Wald, uebrige_bestockte; vegetationslos ...); GWR_EGID = federal building id (join to the GWR).",
   "Gebaeude -> building (type not stated by LCSF; the GWR holds it, see REPORT). Trottoir -> paved_area class footway (sidewalk), Verkehrsinsel -> paved_area class traffic_island, uebrige_befestigte -> paved_area (other sealed ground, incl. driveways and yards), Strasse_Weg -> road_area, Wasserbecken -> pool, Gartenanlage -> landuse use garden. The AV states no surface material.",
-  "The same layer serves the catalogue row roads_ch_av_lcsf."
+  "The same layer serves the catalogue row roads_ch_av_lcsf.",
+  "Ground cover (VEG94; Art values seen over Sion 2026-12-13 and the DM.01 Bodenbedeckung enumeration): geschlossener_Wald (closed forest) and Wytweide_dicht (dense wooded pasture) and uebrige_bestockte (other wooded: copses, tree groups) -> wood; Wytweide_offen (open wooded pasture) -> landuse meadow; Acker_Wiese_Weide (arable land, meadow and pasture are one class in DM.01) -> landuse farmland; Reben -> landuse vineyard; uebrige_Intensivkultur (orchards, nurseries, market gardens: one class) -> landuse farmland; uebrige_humusierte (other humus-covered ground: verges, lawns, green strips) -> landuse grass; Hoch_Flachmoor (bog, fen) and Schilfguertel (reed belt) -> landuse wetland; Gewaesser_stehendes and Gewaesser_fliessendes -> water; Bahn (railway ground) -> landuse railway; Flugplatz -> landuse aerodrome (OSM aeroway); Fels -> landuse bare_rock; Gletscher_Firn -> landuse glacier; Geroell_Sand -> landuse scree; Abbau_Deponie (quarry, landfill: one class) -> landuse quarry; uebrige_vegetationslose (other bare ground) states no use (not read). Cantons that restrict their AV data (Lucerne and Valais's Zermatt answered no features on 2026-12-13) give nothing here."
  ],
  "role": "facts",
  "adapter": "features",
@@ -93,6 +94,133 @@
    "geom": "area",
    "set": {
     "use": "garden"
+   }
+  },
+  {
+   "match": {
+    "Art": "geschlossener_Wald|Wytweide_dicht|uebrige_bestockte"
+   },
+   "kind": "wood",
+   "geom": "area"
+  },
+  {
+   "match": {
+    "Art": "Wytweide_offen"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "set": {
+    "use": "meadow"
+   }
+  },
+  {
+   "match": {
+    "Art": "Acker_Wiese_Weide|uebrige_Intensivkultur"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "set": {
+    "use": "farmland"
+   }
+  },
+  {
+   "match": {
+    "Art": "Reben"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "set": {
+    "use": "vineyard"
+   }
+  },
+  {
+   "match": {
+    "Art": "uebrige_humusierte"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "set": {
+    "use": "grass"
+   }
+  },
+  {
+   "match": {
+    "Art": "Hoch_Flachmoor|Schilfguertel"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "set": {
+    "use": "wetland"
+   }
+  },
+  {
+   "match": {
+    "Art": "Gewaesser_stehendes|Gewaesser_fliessendes"
+   },
+   "kind": "water",
+   "geom": "area",
+   "set": {
+    "type": "water"
+   }
+  },
+  {
+   "match": {
+    "Art": "Bahn"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "set": {
+    "use": "railway"
+   }
+  },
+  {
+   "match": {
+    "Art": "Flugplatz"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "set": {
+    "use": "aerodrome"
+   }
+  },
+  {
+   "match": {
+    "Art": "Fels"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "set": {
+    "use": "bare_rock"
+   }
+  },
+  {
+   "match": {
+    "Art": "Gletscher_Firn"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "set": {
+    "use": "glacier"
+   }
+  },
+  {
+   "match": {
+    "Art": "Geroell_Sand"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "set": {
+    "use": "scree"
+   }
+  },
+  {
+   "match": {
+    "Art": "Abbau_Deponie"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "set": {
+    "use": "quarry"
    }
   }
  ]
