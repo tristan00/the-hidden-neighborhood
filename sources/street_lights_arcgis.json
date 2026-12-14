@@ -7,8 +7,8 @@
  "priority": 60,
  "coverage": "global",
  "sample": [
-  40.049,
-  -83.018
+  35.8648,
+  -78.6071
  ],
  "tile_zoom": 16,
  "params": {
