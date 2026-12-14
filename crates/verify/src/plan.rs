@@ -16,6 +16,9 @@ struct Def {
     surface: BTreeMap<String, [u8; 3]>,
     /// surface kinds drawn first to last
     surface_order: Vec<String>,
+    /// surface colours in a dry month (the 3D view's; the plan draws the map's own surfaces)
+    #[serde(default, rename = "dry")]
+    _dry: BTreeMap<String, [u8; 3]>,
     building: BTreeMap<String, [u8; 3]>,
     building_default: [u8; 3],
     lot_outline: [u8; 3],

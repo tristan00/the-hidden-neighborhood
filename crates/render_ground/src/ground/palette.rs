@@ -11,6 +11,9 @@ pub struct Palette {
     pub surface_order: Vec<String>,
     pub marking: BTreeMap<String, Rgb>,
     pub marking_default: Rgb,
+    /// surface kinds' colours in a dry month (summer-dry grass), over `surface`
+    #[serde(default)]
+    pub dry: BTreeMap<String, Rgb>,
 }
 
 pub fn load() -> Result<Palette> {

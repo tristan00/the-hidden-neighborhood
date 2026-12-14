@@ -13,7 +13,7 @@ step = 2.0
 # cross-sections finding both banks needed to measure a waterway's width (the sample size used for
 # measured values elsewhere)
 min_sections = 30
-# coastline claims (OSM natural=coastline: land on the left; no source fetches them yet) and the
+# coastline claims (OSM natural=coastline: land on the left; sources/osm.json rule natural=coastline) and the
 # cell the sea is found on (the lidar's 0.5 m doubled: the sea's edge is the coastline's, not the cell's)
 coast = "coastline"
 coast_cell = 1.0

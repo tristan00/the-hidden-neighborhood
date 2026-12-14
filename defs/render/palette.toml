@@ -66,6 +66,14 @@ rubber = [160, 70, 60]
 acrylic = [70, 120, 160]
 tree_pit = [95, 75, 55]
 
+[dry]
+# grass in a dry month of the map's season (Walter-Lieth dry months, map.season.dry_months):
+# cured, straw-coloured sward; the sRGB of dry grassland in the Munsell soil-colour charts' 2.5Y 7/4
+# (pale yellow, about 200 180 120) for long grass, a little greener where it is mown and watered
+grass = [190, 175, 115]
+lawn = [175, 170, 105]
+long_grass = [200, 180, 120]
+
 [building]
 house = [200, 120, 100]
 apartments = [180, 100, 110]

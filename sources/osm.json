@@ -914,6 +914,14 @@
     "height": "height",
     "material": "material"
    }
+  },
+  {
+   "match": {
+    "natural": "coastline"
+   },
+   "kind": "coastline",
+   "geom": "line",
+   "attrs": {}
   }
  ]
 }

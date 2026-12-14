@@ -41,6 +41,13 @@ expr = "height"
 [[layer]]
 name = "footprint"
 facts = "building"
+# a complete land-cover raster (IGN CoSIA, NOAA C-CAP: sources/land_cover_*.json, band "class" in
+# the order of defs/land_cover.toml), mapped directly where it covers the place (VEG92)
+[[layer]]
+name = "cover"
+raster = "land_cover"
+expr = "class"
+classes_from = "land_cover"
 [[layer]]
 name = "seg"
 raster = "seg_ortho"
@@ -48,6 +55,26 @@ expr = "class"
 classes = ["impervious", "building", "low_vegetation", "tree", "car", "clutter"]
 
 # a roof stands: where lidar measures height, the model's "building" needs it (a plaza is not a roof)
+# the land-cover raster decides first where it has a class: its own published classification
+# (impervious gates paving; the model and the indices only fill where it has none)
+[[class]]
+name = "roof"
+is = { cover = "building" }
+[[class]]
+name = "water"
+is = { cover = "water|pool" }
+[[class]]
+name = "paved"
+is = { cover = "paved|paved_under_canopy" }
+[[class]]
+name = "bare"
+is = { cover = "bare|unsealed|shore|ploughed|clearcut" }
+[[class]]
+name = "tree"
+is = { cover = "conifer|broadleaf|mixed_trees" }
+[[class]]
+name = "vegetation"
+is = { cover = "shrub|grass|developed_open|crop|vineyard|wetland" }
 [[class]]
 name = "roof"
 is = { seg = "building" }

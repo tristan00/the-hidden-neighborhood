@@ -61,8 +61,9 @@ fn main() -> Result<()> {
     let ground = |c: &mut Cam| c.ground = map.terrain.as_ref().map_or(0.0, |t| t.at([c.x, c.y]));
     let sheet = &defs.materials.sheet;
     let conditions = light::conditions(&defs, &map.meta, a.when.day, a.when.hour, a.when.utc.as_deref(), a.when.weather.as_deref())?;
-    let season = light::season::at(&conditions.time, map.meta.lat, &defs.light.season);
-    let pieces = if a.sheet { shots::sheet::pieces(&defs.materials, sheet) } else { stream::pieces(&map, shots::args::read_game(&a.map)?.as_ref(), &defs, season)? };
+    let season = light::season::at(&conditions.time, map.season.as_ref(), &defs.light.season);
+    let dry = light::season::dry(&conditions.time, map.season.as_ref());
+    let pieces = if a.sheet { shots::sheet::pieces(&defs.materials, sheet) } else { stream::pieces(&map, shots::args::read_game(&a.map)?.as_ref(), &defs, season, dry)? };
     if a.sheet && !argv.iter().any(|x| x == "--cam" || x == "--poses") {
         // the sheet's own camera, unless one is given; the sheet stands on the zero plane, wherever
         // the map's ground is

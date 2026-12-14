@@ -28,6 +28,15 @@ struct Layer {
     /// a categorical layer: these names, by value
     #[serde(default)]
     classes: Vec<String>,
+    /// ... or the names of this defs file's `classes` list (one list shared with the sources that
+    /// write the raster, e.g. "land_cover" for defs/land_cover.toml)
+    #[serde(default)]
+    classes_from: String,
+}
+
+#[derive(Deserialize)]
+struct ClassList {
+    classes: Vec<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -152,6 +161,8 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         if !l.classes.is_empty() {
             cats.insert(l.name.clone(), l.classes.clone());
+        } else if !l.classes_from.is_empty() {
+            cats.insert(l.name.clone(), map::defs::load::<ClassList>(&l.classes_from)?.classes);
         }
         layers.insert(l.name.clone(), v);
     }

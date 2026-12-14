@@ -20,7 +20,16 @@ pub const MATERIALS: &[&str] = &["ground", "asphalt", "paving", "concrete", "set
 
 /// everything on the ground the map holds, set on `ground` where the map has terrain
 pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
-    let pal = palette::load()?;
+    pieces_in(map, ground, false)
+}
+
+/// the same, with the grass in its dry colours when `dry` (a dry month of the map's season)
+pub fn pieces_in(map: &Map, ground: Option<&Grid>, dry: bool) -> Result<Vec<Piece>> {
+    let mut pal = palette::load()?;
+    if dry {
+        let d = std::mem::take(&mut pal.dry);
+        pal.surface.extend(d);
+    }
     let lay = layers::Layers::new(&pal)?;
     let mut b = Builder::new(ground.cloned());
     terrain::draw(&mut b, map)?;
