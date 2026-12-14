@@ -1,3 +1,11 @@
-# Wires (crates/render_things/src/wires.rs): a thin bar at the height the map gives.
-width = 0.03
+# Wires (crates/render_things/src/wire.rs): each span a catenary between its ends at the height the
+# map gives, drawn as a thin tube in pieces.
+# a 1/0 AWG ACSR distribution conductor is 10 mm across (ASTM B232 table 1: 10.1 mm); drawn 5 mm
+# in radius
+radius = 0.005
+sides = 4
+# distribution spans sag about 2 % of their length at the design temperature (RUS Bulletin 1724E-200
+# sag tables for 150-300 ft spans: 1.5-3 %)
+sag = 0.02
+pieces = 8
 colour = [40, 40, 40]

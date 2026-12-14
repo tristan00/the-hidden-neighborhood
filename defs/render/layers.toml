@@ -1,4 +1,4 @@
-# Ground surfaces lie in layers (crates/render_ground/src/layers.rs), one per kind in the palette's
+# Ground surfaces lie in layers (crates/render_ground/src/ground/layers.rs), one per kind in the palette's
 # surface_order; bridges, markings and rails above them all.
 # vertical step between ground-surface layers (m), in surface_order
 layer_step = 0.004

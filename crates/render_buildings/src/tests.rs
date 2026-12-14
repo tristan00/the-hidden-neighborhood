@@ -168,3 +168,18 @@ fn a_map_with_terrain_says_what_ground_each_building_stands_on() {
     let wall = &p.iter().find(|x| x.material == "wall").unwrap().mesh;
     assert!((top(wall) - 11.0).abs() < 1e-4);
 }
+
+#[test]
+fn the_facade_dress_has_a_row_to_be_drawn_by() {
+    use map::layers::Element;
+    map::defs::init(&map::defs::test_root());
+    let kit = element::load().unwrap();
+    let kinds = ["cornice", "parapet", "string_course", "rustication", "quoins", "corner_board", "dado", "pilaster", "bracket", "rafter_tail", "viga", "vestibule", "dock_bumper", "bollard"];
+    let elements = kinds.iter().map(|k| Element { kind: k.to_string(), p: [5.0, 0.0], dir: [0.0, -1.0], z: 1.0, size: [2.0, 0.3, 0.5], ..Default::default() }).collect();
+    let bl = Building { elements, ..Default::default() };
+    let mut b = Builder::new(None);
+    let mut unknown = BTreeMap::new();
+    element::draw(&mut b, &bl, &kit, &mut unknown).unwrap();
+    assert!(unknown.is_empty(), "{unknown:?}");
+    assert!(!b.finish().is_empty());
+}

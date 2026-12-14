@@ -1,14 +1,19 @@
 //! The geometry every drawn thing is made of, with no engine in it: a builder of flat-shaded
 //! triangles (quads, boxes, a ring extruded to a height, polygons with holes, solids of
-//! revolution, profiles and lofts along a line), set on the ground or lifted whole, and the output
+//! revolution, profiles and lofts along a line, tubes and plates in any direction), set on the
+//! ground or lifted whole; things drawn from a part table with text plates (`parts`); and the output
 //! every area crate returns: a list of [`Piece`]s, each a mesh and the key of its material in the
 //! material table (defs/render/materials.toml). Coordinates are the map's: metres, x east, y north,
 //! z up.
 
 mod builder;
+pub mod expr;
 mod ground;
 mod mesh;
+pub mod parts;
 pub mod plane;
+pub mod solid;
+pub mod text;
 
 pub use builder::Builder;
 pub use ground::Grid;
