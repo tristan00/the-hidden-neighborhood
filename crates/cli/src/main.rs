@@ -1,113 +1,84 @@
-//! mapmaker: builds a street-level map of a place from data fetched by code.
+//! mapmaker: builds a street-level map of a place from data fetched by code, and the review tools
+//! that read a built map. One module per subcommand:
 //!
-//! mapmaker build <lat> <lon> [--half M] [--out DIR] [--label TEXT]
-//! mapmaker build --address "TEXT" [--half M] [--out DIR]
-//! mapmaker build --place ID (a test place in defs/places.toml; out/ID)
-//! mapmaker build --site ID (a development site in defs/site_list.toml; out/sites/ID)
-//! mapmaker probe <source id> <lat> <lon> (one source alone at a point: what it gives)
-//! mapmaker places (the test places as the table PLAN.md carries)
+//! mapmaker build <lat> <lon> [--half M] [--out DIR] [--label TEXT]   (build.rs)
+//! mapmaker build --address "TEXT" | --place ID | --site ID           (build.rs)
+//! mapmaker verify --place ID | --site ID                             (build.rs)
+//! mapmaker probe <source id> <lat> <lon> [--half M] [--sources DIR]  (probe.rs: one source at a point)
+//! mapmaker probe <map dir> <x> <y> [--r M] [--png OUT]               (map_probe.rs: the built map at a point)
+//! mapmaker plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K]  (plan.rs)
+//! mapmaker floorplan <map dir> <building id> <out.png> [--json cams.json]  (floorplan.rs)
+//! mapmaker den_map <map dir> <out.png> [--json dens.json] [--shots shots.json]  (den_map.rs)
+//! mapmaker kingdom_map <map dir> <out.png>                           (kingdom_map.rs)
+//! mapmaker check <map dir> | photos <map dir> [--fitted] | places | dump ...
 
-use map::{defs, ledger::Ledger};
-use observe::{build, world::Place};
+mod build;
+mod den_map;
+mod dump;
+mod floorplan;
+mod kingdom_map;
+mod map_probe;
+mod plan;
+mod probe;
+mod sheet;
+
 use anyhow::{bail, Context, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-fn arg(args: &[String], k: &str) -> Option<String> {
+const USAGE: &str = "usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | probe <map dir> <x> <y> [--r M] [--png OUT] | check <map dir> | photos <map dir> [--fitted] | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID | verify --site ID | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K] | floorplan <map dir> <building id> <out.png> [--json cams.json] | den_map <map dir> <out.png> [--json dens.json] [--shots shots.json] | kingdom_map <map dir> <out.png> | dump ...";
+
+/// the value after the flag `k`
+pub(crate) fn arg(args: &[String], k: &str) -> Option<String> {
     args.iter().position(|a| a == k).and_then(|i| args.get(i + 1).cloned())
 }
 
-/// the place a command names (lat lon, or --address), with --half and --label, and its output folder
-fn place_of(args: &[String], root: &std::path::Path) -> Result<(Place, PathBuf)> {
-    let bd: build::BuildDef = defs::load("build")?;
-    let half = arg(args, "--half").map(|s| s.parse()).transpose()?.unwrap_or(bd.half);
-    // a named test place (out/<id>) or a development site (out/sites/<id>)
-    let named = match (arg(args, "--place"), arg(args, "--site")) {
-        (Some(id), _) => Some(map::places::get(&id).map(|p| (p.lat, p.lon, format!("{}, {}, {}", p.name, p.city, p.country), PathBuf::from(&p.id)))?),
-        (None, Some(id)) => Some(map::places::site(&id).map(|p| (p.lat, p.lon, format!("{} ({}), {}, {}", p.id, p.kind, p.region, p.country), PathBuf::from("sites").join(&p.id)))?),
-        (None, None) => None,
-    };
-    let (lat, lon, label) = match (&named, arg(args, "--address")) {
-        (Some((lat, lon, label, _)), _) => (*lat, *lon, label.clone()),
-        (None, Some(a)) => sources::geocode::geocode(&a)?,
-        (None, None) => {
-            let lat: f64 = args.get(1).context("lat")?.parse()?;
-            let lon: f64 = args.get(2).context("lon")?.parse()?;
-            (lat, lon, format!("{lat:.5},{lon:.5}"))
-        }
-    };
-    let label = arg(args, "--label").unwrap_or(label);
-    let folder = match &named {
-        Some((.., f)) => f.clone(),
-        None => PathBuf::from(format!("{lat:.4}_{lon:.4}_{half:.0}")),
-    };
-    let out = PathBuf::from(arg(args, "--out").unwrap_or_else(|| root.join("out").join(folder).to_string_lossy().into()));
-    std::fs::create_dir_all(&out)?;
-    Ok((Place { lat, lon, half, label }, out))
+/// the positional argument `i` (flags and their values are not positional)
+pub(crate) fn pos<'a>(args: &'a [String], i: usize, what: &str) -> Result<&'a str> {
+    args.get(i).filter(|a| !a.starts_with("--")).map(String::as_str).with_context(|| format!("{what} missing\n{USAGE}"))
+}
+
+/// a number given on the command line
+pub(crate) fn num(args: &[String], i: usize, what: &str) -> Result<f64> {
+    pos(args, i, what)?.parse().with_context(|| format!("{what} is not a number"))
+}
+
+/// a built map's directory: the one holding map.json
+pub(crate) fn is_map_dir(p: &str) -> bool {
+    Path::new(p).join("map.json").is_file()
+}
+
+pub(crate) fn read_map(dir: &Path) -> Result<map::schema::Map> {
+    let p = dir.join("map.json");
+    serde_json::from_slice(&std::fs::read(&p).with_context(|| format!("reading {}", p.display()))?).with_context(|| format!("parsing {}", p.display()))
+}
+
+/// the game layer the build writes beside map.json
+pub(crate) fn read_game(dir: &Path) -> Result<map::game::GameLayer> {
+    let p = dir.join("game.json");
+    serde_json::from_slice(&std::fs::read(&p).with_context(|| format!("reading {}", p.display()))?).with_context(|| format!("parsing {}", p.display()))
 }
 
 fn main() -> Result<()> {
     let root = std::env::var_os("MAPMAKER_ROOT").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
-    defs::init(&root);
+    map::defs::init(&root);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).unwrap_or("");
     match cmd {
-        "build" => {
-            let (place, out) = place_of(&args, &root)?;
-            let t = std::time::Instant::now();
-            let (map, mut ledger) = build::build(place, Ledger::default(), &concepts::run);
-            let made = map.and_then(|mut m| fill::run(&mut m, &mut ledger).map(|_| m)).and_then(|m| game::build(&m, &mut ledger).map(|g| (m, g)));
-            std::fs::write(out.join("ledger.json"), serde_json::to_vec_pretty(&ledger)?)?;
-            let (map, layer) = made?;
-            std::fs::write(out.join("map.json"), serde_json::to_vec(&map)?)?;
-            std::fs::write(out.join("game.json"), serde_json::to_vec(&layer)?)?;
-            eprintln!(
-                "built {} in {:.1}s: {} streets, {} lots, {} buildings, {} barriers, {} trees, {} surfaces -> {}",
-                map.meta.label,
-                t.elapsed().as_secs_f64(),
-                map.streets.len(),
-                map.lots.len(),
-                map.buildings.len(),
-                map.barriers.len(),
-                map.trees.len(),
-                map.surfaces.len(),
-                out.display()
-            );
-            Ok(())
-        }
-        "plan" => {
-            let m: map::schema::Map = serde_json::from_slice(&std::fs::read(args.get(1).context("map.json")?)?)?;
-            let window = match arg(&args, "--window") {
-                Some(w) => {
-                    let v: Vec<f64> = w.split(',').map(|x| x.trim().parse()).collect::<Result<_, _>>()?;
-                    Some([v[0], v[1], v[2], v[3]])
-                }
-                None => None,
-            };
-            let k = arg(&args, "--px-per-m").map(|s| s.parse()).transpose()?;
-            verify::plan::render(&m, std::path::Path::new(args.get(2).context("out.png")?), window, k)
-        }
-        "verify" => {
-            let (place, out) = place_of(&args, &root)?;
-            verify::heldout::run(place, &out)
-        }
-        "probe" => {
-            // mapmaker probe <source id> <lat> <lon> [--half M]
-            let id = args.get(1).context("source id")?;
-            let lat: f64 = args.get(2).context("lat")?.parse()?;
-            let lon: f64 = args.get(3).context("lon")?.parse()?;
-            let bd: build::BuildDef = defs::load("build")?;
-            let half = arg(&args, "--half").map(|s| s.parse()).transpose()?.unwrap_or(bd.half);
-            // --sources DIR: draft manifests (with any they take rules from), not the live ones
-            let dir = arg(&args, "--sources").map(PathBuf::from).unwrap_or_else(|| root.join("sources"));
-            println!("{}", sources::probe(&dir, id, &map::proj::Proj::new(lat, lon), half)?);
-            Ok(())
-        }
+        "build" => build::build(&args, &root),
+        "verify" => build::verify(&args, &root),
+        "plan" => plan::run(&args),
+        "probe" if args.get(1).is_some_and(|a| is_map_dir(a)) => map_probe::run(&args),
+        "probe" => probe::run(&args, &root),
+        "floorplan" => floorplan::run(&args),
+        "den_map" => den_map::run(&args),
+        "kingdom_map" => kingdom_map::run(&args),
+        "dump" => dump::run(&args, &root),
         "places" => {
             print!("{}", map::places::table()?);
             Ok(())
         }
-        "check" => verify::coherence::run(std::path::Path::new(args.get(1).context("map directory")?)),
-        "photos" => verify::photos::run(std::path::Path::new(args.get(1).context("map directory")?), args.iter().any(|a| a == "--fitted")),
-        _ => bail!("usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | check <map dir> | photos <map dir> [--fitted] | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID | verify --site ID | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K]"),
+        "check" => verify::coherence::run(Path::new(pos(&args, 1, "map directory")?)),
+        "photos" => verify::photos::run(Path::new(pos(&args, 1, "map directory")?), args.iter().any(|a| a == "--fitted")),
+        _ => bail!("{USAGE}"),
     }
 }

@@ -17,3 +17,6 @@ fill.workspace = true
 game.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
+geo.workspace = true
+image.workspace = true
+serde.workspace = true

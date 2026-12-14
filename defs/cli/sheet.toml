@@ -1,0 +1,29 @@
+# The review sheets the cli draws over the top-down plan (crates/cli/src/sheet.rs): map probe,
+# floor plans, den maps, kingdom maps. Drawing choices for legibility on a screen, not values of
+# the world; the pixel sizes are those of the dens branch's den and kingdom maps
+# (dens:crates/gamify/src/den_map.rs, LEGEND_PX, INK, FADE), which were read side by side with
+# renders and kept.
+
+# lines, outlines and text
+ink = [25, 25, 25]
+# the legend column and blank panels
+paper = [255, 255, 255]
+# width (px) of the legend column right of the map
+legend_px = 340
+# legend text is drawn at this many pixels per font dot; labels on the map at label_scale
+text_scale = 2
+label_scale = 1
+# font dots between two characters
+glyph_gap = 1
+# pixels between two legend rows, beyond the text's own height
+row_gap = 12
+# the legend's first row and its left edge (px from the legend column's corner)
+legend_top = 30
+legend_left = 24
+# a legend row's text starts this far (px) right of its swatch's row start, clear of the swatch
+legend_indent = 36
+# the plan under the marks keeps this share of its colour and is washed toward paper by the rest,
+# so the marks stand out (dens branch: FADE = 45 percent)
+fade_keep = 0.45
+# outline (px) drawn in ink round each mark
+mark_outline_px = 2.0

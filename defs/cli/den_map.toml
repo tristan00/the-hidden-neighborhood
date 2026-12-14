@@ -1,0 +1,94 @@
+# `mapmaker den_map <map dir> <out.png>` (crates/cli/src/den_map.rs): the dens of game.json on the
+# plan, a JSON list of them, and a list of close-up shots for `mapview --poses`. A review tool:
+# nothing the game reads. From the dens branch's den map (dens:crates/gamify/src/den_map.rs).
+
+# a mark's size: px from its centre to a unit of its shape (dens branch MARK_PX)
+mark_px = 7.0
+# the shape a legend row of a species is drawn in (a kind below)
+legend_shape = "drey"
+# the colour den kinds are drawn in on the legend (dens branch: [170; 3])
+legend_grey = [170, 170, 170]
+# the close-up shots: eye height (m) over the ground of a standing adult looking at the den
+# (dens branch EYE_M = 1.7: ANSUR II 2012 standing eye height, between the women's and men's
+# medians of 1.52 and 1.64 m above the 50th-percentile stature, rounded up to clear low walls);
+# shots per den, spread evenly round it
+eye = 1.7
+shots_per_den = 3
+# each shot tries these multiples of the kind's view distance, nearest first, until the eye stands
+# outside every building and inside the map (dens branch: 1.0, 1.4, 0.7)
+reach = [1.0, 1.4, 0.7]
+# bearings tried (evenly spread) within each shot's share of the turn when its first is blocked
+tries = 4
+
+# species colours (game.json dens species). Hue tells species apart; the shape tells den kinds
+# apart. The dens branch's rat grey (#545c6e) and hedgehog brown (#6b4a1e) were close on the map,
+# so rat is a light blue-grey here and hedgehog a dark warm brown; their dens differ in kind too
+# (burrow, nest). A species not listed is an error: add the row.
+[species]
+fox = [37, 125, 224]
+raccoon = [238, 127, 172]
+squirrel = [0, 138, 23]
+red_squirrel = [229, 56, 59]
+opossum = [0, 184, 148]
+possum = [244, 114, 48]
+skunk = [236, 70, 71]
+badger = [242, 166, 0]
+marten = [106, 76, 226]
+hedgehog = [107, 66, 20]
+rat = [150, 165, 190]
+mouse = [190, 190, 160]
+ringtail = [0, 163, 163]
+cat = [60, 60, 60]
+pigeon = [120, 120, 200]
+
+# den kinds (game.json dens kind): the mark's shape (points in units of mark_px, y up, as on the
+# map; dens branch shapes) and the close-up view: distance (m) and vertical field of view
+# (degrees) of the shot (dens branch: roof and chimney from 7 m with a 26 degree lens to see up
+# to them, dreys from 2.4 m, burrows and nests from 1.7 m, the rest from 2.6 m at 42 degrees).
+# A kind not listed is an error: add the row.
+[kind.roof]
+points = [[0.0, 1.2], [1.2, -0.9], [-1.2, -0.9]]
+view_m = 7.0
+fov = 26.0
+[kind.chimney]
+points = [[-0.5, 1.3], [0.5, 1.3], [0.5, -1.3], [-0.5, -1.3]]
+view_m = 7.0
+fov = 26.0
+[kind.hollow]
+points = [[0.0, 1.3], [1.3, 0.0], [0.0, -1.3], [-1.3, 0.0]]
+view_m = 3.5
+fov = 34.0
+# a disc: a twelve-sided ring
+[kind.drey]
+points = [[1.0, 0.0], [0.866, 0.5], [0.5, 0.866], [0.0, 1.0], [-0.5, 0.866], [-0.866, 0.5], [-1.0, 0.0], [-0.866, -0.5], [-0.5, -0.866], [0.0, -1.0], [0.5, -0.866], [0.866, -0.5]]
+view_m = 2.4
+fov = 42.0
+[kind.under]
+points = [[-0.9, 0.9], [0.9, 0.9], [0.9, -0.9], [-0.9, -0.9]]
+view_m = 2.6
+fov = 42.0
+# a triangle point down
+[kind.earth]
+points = [[0.0, -1.2], [1.2, 0.9], [-1.2, 0.9]]
+view_m = 2.6
+fov = 42.0
+# a large hexagon
+[kind.sett]
+points = [[1.7, 0.0], [0.85, 1.47], [-0.85, 1.47], [-1.7, 0.0], [-0.85, -1.47], [0.85, -1.47]]
+view_m = 7.0
+fov = 60.0
+# a plus sign
+[kind.burrow]
+points = [[-0.45, 1.3], [0.45, 1.3], [0.45, 0.45], [1.3, 0.45], [1.3, -0.45], [0.45, -0.45], [0.45, -1.3], [-0.45, -1.3], [-0.45, -0.45], [-1.3, -0.45], [-1.3, 0.45], [-0.45, 0.45]]
+view_m = 1.7
+fov = 42.0
+# a wide bar
+[kind.bed]
+points = [[-1.4, 0.5], [1.4, 0.5], [1.4, -0.5], [-1.4, -0.5]]
+view_m = 2.6
+fov = 42.0
+# a bowl: the lower half of a disc
+[kind.nest]
+points = [[-1.4, 0.4], [-1.21, -0.3], [-0.7, -0.81], [0.0, -1.0], [0.7, -0.81], [1.21, -0.3], [1.4, 0.4]]
+view_m = 1.7
+fov = 42.0
