@@ -1,4 +1,6 @@
-//! Mapbox vector tiles (protobuf) decoded to features in longitude/latitude.
+//! Mapbox vector tiles (protobuf) decoded to features in tile units: a point (gx, gy) at zoom z
+//! lies in tile (floor gx, floor gy), so tile edges fall on whole numbers (where `mvt_stitch` joins
+//! the pieces a feature was cut into); `lonlat` turns tile units into longitude/latitude.
 
 use crate::protobuf::{Pb, I32, I64, LEN, VARINT};
 use anyhow::{bail, Result};
@@ -45,11 +47,19 @@ mod spec {
 }
 use spec::*;
 
+/// shapes in tile units at the tile's zoom
 pub enum Shape {
     Points(Vec<(f64, f64)>),
     Lines(Vec<Vec<(f64, f64)>>),
-    /// polygons: each an exterior ring then its holes, as (lon, lat)
+    /// polygons: each an exterior ring (positive signed area, y down) then its holes
     Polygons(Vec<Vec<Vec<(f64, f64)>>>),
+}
+
+/// (lon, lat) of a point in tile units at zoom z (Web Mercator, as the tile grid)
+pub fn lonlat(z: u32, p: (f64, f64)) -> (f64, f64) {
+    let n = (1u64 << z) as f64;
+    let (fx, fy) = (p.0 / n, p.1 / n);
+    (fx * DEG_TURN - DEG_HALF_TURN, (std::f64::consts::PI * (1.0 - 2.0 * fy)).sinh().atan().to_degrees())
 }
 
 pub struct Feature {
@@ -96,7 +106,7 @@ fn value(b: &[u8]) -> Result<Value> {
     Ok(out)
 }
 
-fn signed_area(r: &[(f64, f64)]) -> f64 {
+pub fn signed_area(r: &[(f64, f64)]) -> f64 {
     let mut a = 0.0;
     for i in 0..r.len() {
         let (x0, y0) = r[i];
@@ -107,7 +117,7 @@ fn signed_area(r: &[(f64, f64)]) -> f64 {
 }
 
 /// decode one layer of a tile at (z, x, y)
-pub fn decode(tile: &[u8], layer: &str, z: u32, x: u32, y: u32) -> Result<Vec<Feature>> {
+pub fn decode(tile: &[u8], layer: &str, x: u32, y: u32) -> Result<Vec<Feature>> {
     let mut t = Pb { b: tile, i: 0 };
     let mut out = vec![];
     while t.more() {
@@ -133,12 +143,7 @@ pub fn decode(tile: &[u8], layer: &str, z: u32, x: u32, y: u32) -> Result<Vec<Fe
         if name != layer {
             continue;
         }
-        let n = (1u64 << z) as f64;
-        let to_ll = |px: i64, py: i64| -> (f64, f64) {
-            let fx = (x as f64 + px as f64 / extent as f64) / n;
-            let fy = (y as f64 + py as f64 / extent as f64) / n;
-            (fx * DEG_TURN - DEG_HALF_TURN, (std::f64::consts::PI * (1.0 - 2.0 * fy)).sinh().atan().to_degrees())
-        };
+        let to_units = |px: i64, py: i64| -> (f64, f64) { (x as f64 + px as f64 / extent as f64, y as f64 + py as f64 / extent as f64) };
         for fb in feats {
             let mut p = Pb { b: fb, i: 0 };
             let (mut id, mut tags, mut ty, mut geom) = (0u64, vec![], 0u64, vec![]);
@@ -185,8 +190,8 @@ pub fn decode(tile: &[u8], layer: &str, z: u32, x: u32, y: u32) -> Result<Vec<Fe
                 }
             }
             let shape = match ty {
-                POINT => Shape::Points(parts.into_iter().flatten().map(|(a, b)| to_ll(a, b)).collect()),
-                LINESTRING => Shape::Lines(parts.into_iter().map(|r| r.into_iter().map(|(a, b)| to_ll(a, b)).collect()).collect()),
+                POINT => Shape::Points(parts.into_iter().flatten().map(|(a, b)| to_units(a, b)).collect()),
+                LINESTRING => Shape::Lines(parts.into_iter().map(|r| r.into_iter().map(|(a, b)| to_units(a, b)).collect()).collect()),
                 POLYGON => {
                     // an exterior ring has positive area in tile pixels (y down); holes follow it
                     let mut polys: Vec<Vec<Vec<(f64, f64)>>> = vec![];
@@ -196,7 +201,7 @@ pub fn decode(tile: &[u8], layer: &str, z: u32, x: u32, y: u32) -> Result<Vec<Fe
                         if a == 0.0 {
                             continue;
                         }
-                        let ring: Vec<(f64, f64)> = r.into_iter().map(|(a, b)| to_ll(a, b)).collect();
+                        let ring: Vec<(f64, f64)> = r.into_iter().map(|(a, b)| to_units(a, b)).collect();
                         if a > 0.0 || polys.is_empty() {
                             polys.push(vec![ring]);
                         } else {

@@ -1,0 +1,68 @@
+{
+ "id": "overture_building_parts",
+ "name": "Overture Maps building parts",
+ "license": "ODbL 1.0, © OpenStreetMap contributors, Overture Maps Foundation",
+ "role": "facts",
+ "adapter": "pmtiles",
+ "priority": 40,
+ "coverage": "global",
+ "sample": [
+  40.0423,
+  -83.0201
+ ],
+ "tile_zoom": 14,
+ "notes": [
+  "Release: the `latest` entry of Overture's STAC catalogue (stac.overturemaps.org/catalog.json), asked again daily; the release's buildings catalogue (stac.overturemaps.org/<release>/buildings/catalog.json) links the archive tiles.overturemaps.org/<release>/buildings.pmtiles as rel=pmtiles.",
+  "Fields: Overture schema, buildings theme (docs.overturemaps.org/schema/reference/buildings/building and building_part), as the PMTiles' vector_layers metadata lists them: class (OSM building values), subtype (residential, commercial, industrial, civic, education, religious, agricultural, entertainment, medical, military, outbuilding, service, transportation), height and min_height (m), num_floors, num_floors_underground, min_floor, roof_shape, roof_height (m), roof_material, roof_color, roof_direction (degrees), roof_orientation, facade_material, facade_color, is_underground.",
+  "@height_source and @geometry_source are the tiles' per-feature source datasets of the height and the outline (OpenStreetMap, Microsoft ML Buildings, Google Open Buildings, Esri Community Maps, ...): carried as height_source / geometry_source so observe can rank a machine-learned height below stated tags and lidar. Claims only: OSM's own objects are never rewritten.",
+  "Underground buildings and parts (is_underground true) are not read. A value the feature lacks stays absent (no 0 floors).",
+  "Stitching: Overture's tiles are cut by Planetiler (metadata planetiler:version 0.10.2), so a feature across a tile edge comes as pieces sharing its GERS `id`; pieces are joined on a grid of 1e7 steps per tile unit, coordinates within 2 steps of a tile edge lying on it (the earlier describer's stitch_tile_rings, origin_master area_describer/src/overture.rs:152-283).",
+  "Priority 40: under the registers (55-60) and OpenStreetMap (50), whose outlines and tags win where they map a building, above Microsoft's ML footprints (30), so footprints none of those has come from here with Overture's roof and floor values (synthesis SRC56).",
+  "Licence: the buildings theme is ODbL 1.0 (docs.overturemaps.org/attribution), attribution OpenStreetMap contributors and Overture Maps Foundation."
+ ],
+ "params": {
+  "index": "https://stac.overturemaps.org/catalog.json",
+  "release_at": "/latest",
+  "url": "https://tiles.overturemaps.org/{release}/buildings.pmtiles",
+  "layer": "building_part",
+  "zoom": 14,
+  "id_field": "id",
+  "drop_fields": [
+   "sources",
+   "names"
+  ],
+  "head_bytes": 16384,
+  "stitch": {
+   "quantum": 10000000.0,
+   "seam_tolerance": 2
+  }
+ },
+ "rules": [
+  {
+   "match": {
+    "is_underground": "!true"
+   },
+   "kind": "building_part",
+   "geom": "area",
+   "attrs": {
+    "height": "height",
+    "levels": "num_floors",
+    "levels_underground": "num_floors_underground",
+    "min_height": "min_height",
+    "min_level": "min_floor",
+    "roof_shape": "roof_shape",
+    "roof_height": "roof_height",
+    "roof_material": "roof_material",
+    "roof_colour": "roof_color",
+    "roof_direction": "roof_direction",
+    "roof_orientation": "roof_orientation",
+    "wall_material": "facade_material",
+    "colour": "facade_color",
+    "name": "@name",
+    "height_source": "@height_source",
+    "geometry_source": "@geometry_source",
+    "building_id": "building_id"
+   }
+  }
+ ]
+}

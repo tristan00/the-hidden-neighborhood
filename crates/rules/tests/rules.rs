@@ -99,12 +99,12 @@ const ALLOW: &[Allow] = &[
     ("sources/src/mvt.rs", "7", "const CLOSE_PATH", "MVT 2.1, 4.3.3: ClosePath command id"),
     ("sources/src/mvt.rs", "7", "const COMMAND_ID_MASK", "MVT 2.1, 4.3.1: low 3 bits of a command integer are its id"),
     // PMTiles Version 3 Specification, section 3 (header)
-    ("sources/src/pmtiles.rs", "127", "pub const LEN: usize = 127;", "PMTiles v3 header length"),
-    ("sources/src/pmtiles.rs", "8", "const U64_FIELDS_AT", "PMTiles v3: u64 fields follow the 7-byte magic and the version byte"),
-    ("sources/src/pmtiles.rs", "6", "const DATA_OFFSET", "PMTiles v3: tile data offset is the 7th u64 field"),
-    ("sources/src/pmtiles.rs", "97", "const INTERNAL_COMPRESSION_AT", "PMTiles v3 header byte 97"),
-    ("sources/src/pmtiles.rs", "98", "const TILE_COMPRESSION_AT", "PMTiles v3 header byte 98"),
-    ("sources/src/pmtiles.rs", "99", "const TILE_TYPE_AT", "PMTiles v3 header byte 99"),
+    ("sources/src/pmtiles/archive.rs", "127", "pub const LEN: usize = 127;", "PMTiles v3 header length"),
+    ("sources/src/pmtiles/archive.rs", "8", "const U64_FIELDS_AT", "PMTiles v3: u64 fields follow the 7-byte magic and the version byte"),
+    ("sources/src/pmtiles/archive.rs", "6", "const DATA_OFFSET", "PMTiles v3: tile data offset is the 7th u64 field"),
+    ("sources/src/pmtiles/archive.rs", "97", "const INTERNAL_COMPRESSION_AT", "PMTiles v3 header byte 97"),
+    ("sources/src/pmtiles/archive.rs", "98", "const TILE_COMPRESSION_AT", "PMTiles v3 header byte 98"),
+    ("sources/src/pmtiles/archive.rs", "99", "const TILE_TYPE_AT", "PMTiles v3 header byte 99"),
     // TIFF 6.0, BigTIFF and GeoTIFF 1.0 (sources/src/strip_tiff.rs, mod spec)
     ("sources_raster/src/strip_tiff.rs", "43", "const BIGTIFF_VERSION", "BigTIFF header version"),
     ("sources_raster/src/strip_tiff.rs", "*", "pub const CLASSIC: Layout", "TIFF 6.0 section 2: header and directory entry layout"),

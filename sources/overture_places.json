@@ -2,14 +2,23 @@
  "id": "overture_places",
  "name": "Overture Maps places",
  "license": "CDLA Permissive 2.0 / ODbL (sources per feature), \u00a9 Overture Maps Foundation",
+ "notes": [
+  "Release: the `latest` entry of Overture's STAC catalogue (stac.overturemaps.org/catalog.json), asked again daily; the archive is tiles.overturemaps.org/<release>/places.pmtiles (the release's places catalogue links it as rel=pmtiles).",
+  "Fields: Overture schema, places theme (docs.overturemaps.org/schema/reference/places/place): names, taxonomy.hierarchy, basic_category, brand.names.primary, brand.wikidata, operating_status, confidence.",
+  "Stack filter (BLD35): places geocoded to one parcel or building centroid pile up on one spot; every place in a 0.5 m cell holding 3 or more is dropped (the Dec 10-12 describer's filter, LATE-1 C28: 0.5 m grid, >= 3). The drop is counted in the source's note."
+ ],
  "role": "facts",
  "adapter": "pmtiles",
  "priority": 40,
  "coverage": "global",
+ "sample": [
+  40.0423,
+  -83.0201
+ ],
  "tile_zoom": 14,
  "params": {
-  "catalog": "https://stac.overturemaps.org/catalog.json",
-  "latest_key": "latest",
+  "index": "https://stac.overturemaps.org/catalog.json",
+  "release_at": "/latest",
   "url": "https://tiles.overturemaps.org/{release}/places.pmtiles",
   "layer": "place",
   "zoom": 14,
@@ -28,7 +37,12 @@
    "taxonomy",
    "brand",
    "names"
-  ]
+  ],
+  "id_field": "id",
+  "stack": {
+   "cell_m": 0.5,
+   "count": 3
+  }
  },
  "rules": [
   {
@@ -43,7 +57,8 @@
     "type": "basic_category",
     "name": "names.primary|@name",
     "group": "taxonomy.hierarchy.0",
-    "brand": "brand.names.primary"
+    "brand": "brand.names.primary",
+    "brand_wikidata": "brand.wikidata"
    },
    "group": "place"
   },
@@ -59,7 +74,8 @@
     "type": "basic_category",
     "name": "names.primary|@name",
     "group": "taxonomy.hierarchy.0",
-    "brand": "brand.names.primary"
+    "brand": "brand.names.primary",
+    "brand_wikidata": "brand.wikidata"
    },
    "group": "place"
   }
