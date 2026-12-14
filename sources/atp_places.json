@@ -14,8 +14,8 @@
  "priority": 45,
  "coverage": "global",
  "sample": [
-  40.0423,
-  -83.0201
+  40.0366,
+  -83.0175
  ],
  "tile_zoom": 15,
  "params": {
