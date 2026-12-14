@@ -68,13 +68,22 @@ pub struct MaterialsDef {
 }
 
 impl MaterialsDef {
-    /// the row a piece's key is drawn with: every key the area crates draw with has its own row
-    /// ("wall/brick", "roof/unknown", "asphalt"), so a material name the map gains and the table
-    /// lacks is an error, never a silent stand-in
+    /// the row a piece's key is drawn with ("wall/brick", "roof/unknown", "asphalt"); a key the
+    /// table lacks is drawn with its group's unknown row ("roof/x" as "roof/unknown"), reported once
     pub fn row(&self, key: &str) -> Result<(&str, &Row)> {
-        match self.material.get_key_value(key) {
-            Some((k, r)) => Ok((k, r)),
-            None => bail!("material {key} is not in defs/render/materials.toml"),
+        if let Some((k, r)) = self.material.get_key_value(key) {
+            return Ok((k, r));
+        }
+        let unknown = key.split_once('/').map(|(g, _)| format!("{g}/unknown"));
+        match unknown.as_deref().and_then(|u| self.material.get_key_value(u)) {
+            Some((k, r)) => {
+                static SAID: std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeSet<String>>> = std::sync::OnceLock::new();
+                if SAID.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).insert(key.to_string()) {
+                    eprintln!("material {key} is not in defs/render/materials.toml: drawn as {k}");
+                }
+                Ok((k, r))
+            }
+            None => bail!("material {key} is not in defs/render/materials.toml, nor its group's unknown row"),
         }
     }
 

@@ -23,6 +23,9 @@ impl Mask {
     }
     /// set every cell whose centre lies inside `m` (even-odd scanline fill)
     pub fn fill(&mut self, m: &MultiPolygon, on: bool) {
+        if self.nx == 0 || self.ny == 0 {
+            return;
+        }
         for p in &m.0 {
             let rings: Vec<&Vec<P>> = std::iter::once(&p.exterior().0).chain(p.interiors().iter().map(|h| &h.0)).collect();
             let ymin = rings.iter().flat_map(|r| r.iter()).map(|q| q.y).fold(f64::MAX, f64::min);
@@ -48,11 +51,11 @@ impl Mask {
                         continue;
                     }
                     let i0 = (((pr[0] - self.x0) / self.cell - 0.5).ceil().max(0.0)) as usize;
-                    let i1 = (((pr[1] - self.x0) / self.cell - 0.5).floor()) as i64;
+                    let i1 = ((((pr[1] - self.x0) / self.cell - 0.5).floor()) as i64).min(self.nx as i64 - 1);
                     if i1 < 0 {
                         continue;
                     }
-                    for i in i0..=(i1 as usize).min(self.nx - 1) {
+                    for i in i0..=(i1 as usize) {
                         self.v[j * self.nx + i] = on;
                     }
                 }

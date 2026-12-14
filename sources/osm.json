@@ -327,6 +327,9 @@
     "disused": "disused|abandoned",
     "ruins": "ruins",
     "wikidata": "wikidata"
+   },
+   "words": {
+    "roof_material": "@roof_material_osm"
    }
   },
   {
@@ -349,6 +352,9 @@
     "roof_direction": "roof:direction",
     "wall_material": "building:material",
     "colour": "building:colour"
+   },
+   "words": {
+    "roof_material": "@roof_material_osm"
    }
   },
   {
