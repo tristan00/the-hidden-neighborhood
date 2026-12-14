@@ -6,6 +6,11 @@
 wall = [235, 230, 220]
 # the treads and risers of stairs: timber
 stair = [150, 110, 75]
+# handrails: 34-38 in over the nosings (IRC 2021 R311.7.8.1), here 0.9 m, drawn as a rail 2 in
+# (0.05 m) deep (R311.7.8.5 type I: 1.25-2 in across), painted timber
+handrail = [235, 230, 220]
+handrail_height = 0.9
+handrail_size = 0.05
 # a floor is drawn as its finish only, 1 cm thick: the slab depth of defs/fill/interior/levels.toml
 # drawn solid would hide the level under it in a cutaway
 finish = 0.01

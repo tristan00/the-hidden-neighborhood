@@ -8,6 +8,10 @@
 # [room] one_door) is a dead end. Bathrooms (0.898) are; bedrooms (0.840) and stores (0.772) pass
 # a way on often enough in the corpus not to be
 dead_end_share = 0.85
+# a room only a dead end leads to, of these kinds (or a dead-end kind itself), is made part of the
+# dead end: a store behind a bathroom is its cupboard, a second bathroom behind one is one bathroom
+# (the corpus's stores are 2.26 m2 at the median, floor_plans.toml: a cupboard's size)
+merge_behind = ["store"]
 
 # kinds of room the corpus does not have, linked like one it has
 [link_like]

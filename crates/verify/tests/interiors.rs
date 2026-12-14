@@ -7,7 +7,7 @@ use fill::Ctx;
 use geo::{Area, BooleanOps, Contains, MultiPolygon, Point};
 use map::gx;
 use map::ledger::Ledger;
-use map::schema::{Building, Door, Map};
+use map::schema::{Building, Door, Lot, Map, Part, Surface};
 
 fn house(ring: Vec<[f64; 2]>, holes: Vec<Vec<[f64; 2]>>, class: &str, storeys: f64, base: f64, door: [f64; 2], out: [f64; 2]) -> Building {
     let mut rings = vec![ring];
@@ -30,9 +30,13 @@ fn house(ring: Vec<[f64; 2]>, holes: Vec<Vec<[f64; 2]>>, class: &str, storeys: f
 }
 
 fn fill(b: Building) -> Map {
-    map::defs::init(&map::defs::test_root());
     let mut m = Map::default();
     m.buildings.push(b);
+    fill_map(m)
+}
+
+fn fill_map(mut m: Map) -> Map {
+    map::defs::init(&map::defs::test_root());
     let mut l = Ledger::default();
     let mut c = Ctx { map: &mut m, ledger: &mut l, country: None };
     levels::run(&mut c).unwrap();
@@ -139,4 +143,57 @@ fn furniture_stands_in_its_rooms_a_bed_in_every_bedroom() {
         }
     }
     assert!(m.interiors[0].levels.iter().any(|l| l.furniture.iter().any(|f| f.kind == "toilet")));
+}
+
+fn garages(m: &Map) -> usize {
+    m.interiors.iter().flat_map(|it| &it.levels).flat_map(|l| &l.rooms).filter(|r| r.kind == "garage").count()
+}
+
+/// a house with a mapped drive reaching its front wall
+fn with_drive(lot_garage: bool) -> Map {
+    let mut m = Map::default();
+    m.buildings.push(house(rect(0.0, 0.0, 12.0, 9.0), vec![], "house", 2.0, 0.0, [8.0, 0.0], [0.0, -1.0]));
+    m.surfaces.push(Surface { kind: "driveway".into(), rings: vec![rect(1.0, -8.0, 4.0, 0.0)], ..Default::default() });
+    if lot_garage {
+        m.buildings.push(Building { kind: "garage".into(), class: "outbuilding".into(), ..house(rect(14.0, 0.0, 17.0, 6.0), vec![], "outbuilding", 1.0, 0.0, [15.5, 0.0], [0.0, -1.0]) });
+        m.lots.push(Lot { rings: vec![rect(-2.0, -9.0, 19.0, 12.0)], buildings: vec![0, 1], ..Default::default() });
+    }
+    fill_map(m)
+}
+
+#[test]
+fn a_house_a_mapped_drive_meets_has_a_garage_inside_unless_its_lot_has_one_apart() {
+    let m = with_drive(false);
+    assert_eq!(garages(&m), 1);
+    let g = m.interiors[0].levels.iter().flat_map(|l| &l.rooms).find(|r| r.kind == "garage").unwrap();
+    assert!(gx::poly_of(&g.rings).contains(&Point::new(2.5, 1.0)), "the garage stands behind the drive");
+    assert_eq!(failures(&m, "interior rooms reached from the door"), Vec::<String>::new());
+    rooms_fit(&m);
+    // the lot's own garage: none inside the house (the detached one is a garage itself)
+    let m = with_drive(true);
+    let inside = m.interiors.iter().filter(|it| it.building == 0).flat_map(|it| &it.levels).flat_map(|l| &l.rooms).filter(|r| r.kind == "garage").count();
+    assert_eq!(inside, 0);
+}
+
+#[test]
+fn a_garage_holds_a_workbench_and_shelving_and_no_car() {
+    let mut m = fill(Building { kind: "garage".into(), ..house(rect(0.0, 0.0, 3.5, 6.0), vec![], "outbuilding", 1.0, 0.0, [1.75, 0.0], [0.0, -1.0]) });
+    let mut l = Ledger::default();
+    furnish::run(&mut Ctx { map: &mut m, ledger: &mut l, country: None }).unwrap();
+    let kinds: Vec<&str> = m.interiors[0].levels.iter().flat_map(|l| &l.furniture).map(|f| f.kind.as_str()).collect();
+    assert!(kinds.contains(&"workbench") && kinds.contains(&"shelving"), "{kinds:?}");
+    assert!(!kinds.iter().any(|k| k.contains("car")), "{kinds:?}");
+}
+
+#[test]
+fn each_wing_of_a_part_storey_gets_its_own_stair() {
+    // two two-storey ends joined by a one-storey middle: the upper storey is two wings
+    let part = |x0: f64, x1: f64, storeys: f64| Part { rings: vec![rect(x0, 0.0, x1, 9.0)], base: 0.0, eave: 0.5 + storeys * 3.0, ridge: 0.5 + storeys * 3.0, levels: storeys, roof: "flat".into(), ..Default::default() };
+    let mut b = house(rect(0.0, 0.0, 30.0, 9.0), vec![], "house", 2.0, 0.0, [15.0, 0.0], [0.0, -1.0]);
+    b.parts = vec![part(0.0, 10.0, 2.0), part(10.0, 20.0, 1.0), part(20.0, 30.0, 2.0)];
+    let m = fill(b);
+    let upper = m.interiors[0].levels.iter().position(|l| l.kind == "storey" && l.z > 1.0).unwrap();
+    let climbs = m.interiors[0].levels.iter().flat_map(|l| &l.stairs).filter(|s| s.to_level == upper && s.kind == "stair").count();
+    assert!(climbs >= 2, "{climbs} stairs to the upper storey's two wings");
+    assert_eq!(failures(&m, "interior stairs reach every level"), Vec::<String>::new());
 }

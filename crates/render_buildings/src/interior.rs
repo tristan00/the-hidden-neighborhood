@@ -1,10 +1,12 @@
 //! Interiors as the map states them (`Map.interiors`, made by fill/interior): each level's room
 //! floors in their finish, the inner walls as boxes along their centre lines from floor to ceiling
 //! with the doors' openings left out (a lintel over each), and stairs as one block a tread from the
-//! foot to the head along the walking line. Furniture is a prop and drawn with the things
+//! foot to the head along the walking line, a handrail on one side and the floor above left open
+//! over it (the stairwell). Furniture is a prop and drawn with the things
 //! (render_things). Values in defs/render/interior.toml.
 
 use crate::look;
+use map::gx;
 use map::layers::{Interior, Level, Stair};
 use map::schema::Building;
 use render_kit::plane::{dir, polygons};
@@ -19,12 +21,17 @@ pub struct Def {
     wall: Rgb,
     stair: Rgb,
     finish: f64,
+    handrail: Rgb,
+    handrail_height: f64,
+    handrail_size: f64,
 }
 
 pub fn draw(b: &mut Builder, bl: &Building, it: &Interior, d: &Def) {
-    for lvl in &it.levels {
+    for (li, lvl) in it.levels.iter().enumerate() {
         let z = bl.base + lvl.z;
-        floors(b, lvl, z, d);
+        // the stairwell: the floor is open over every stair that climbs to this level
+        let wells: Vec<gx::Rings> = it.levels.iter().flat_map(|l| &l.stairs).filter(|s| s.to_level == li && s.kind != "hatch").map(footprint).collect();
+        floors(b, lvl, z, &wells, d);
         walls(b, lvl, z, d);
         for s in lvl.stairs.iter().filter(|s| s.kind != "hatch") {
             stair(b, s, z, d);
@@ -32,10 +39,21 @@ pub fn draw(b: &mut Builder, bl: &Building, it: &Interior, d: &Def) {
     }
 }
 
-fn floors(b: &mut Builder, lvl: &Level, z: f64, d: &Def) {
+/// a stair's plan: its walking line widened by its width
+fn footprint(s: &Stair) -> gx::Rings {
+    let mut path = vec![s.from];
+    path.extend(s.via.iter().copied());
+    path.push(s.to);
+    let legs: Vec<_> = path.windows(2).map(|w| gx::strip(&[gx::P { x: w[0][0], y: w[0][1] }, gx::P { x: w[1][0], y: w[1][1] }], s.width / 2.0, s.width / 2.0)).collect();
+    gx::rings_of(&gx::union_all(&legs))
+}
+
+fn floors(b: &mut Builder, lvl: &Level, z: f64, wells: &[gx::Rings], d: &Def) {
+    let holes = gx::union_all(&wells.iter().map(gx::poly_of).collect::<Vec<_>>());
     for r in &lvl.rooms {
         let paint = Paint::new("floor", look(&[], &d.floor, if r.floor.is_empty() { "unknown" } else { &r.floor }));
-        for poly in polygons(&r.rings) {
+        let rings = if wells.is_empty() { r.rings.clone() } else { gx::rings_of(&gx::minus(&gx::poly_of(&r.rings), &holes)) };
+        for poly in polygons(&rings) {
             b.prism(&poly, z - d.finish, z, &paint);
         }
     }
@@ -96,10 +114,19 @@ fn stair(b: &mut Builder, s: &Stair, z: f64, d: &Def) {
         let Some((u, _)) = dir(a, c) else { continue };
         let n = ((len / going).round() as usize).max(1);
         let g = len / n as f64;
+        let k0 = k;
         for j in 0..n {
             let m = (j as f64 + 0.5) * g;
             k += 1;
             b.boxy([a[0] + u[0] * m, a[1] + u[1] * m], u, g, s.width, z, z + s.rise * k.min(s.risers) as f64, &paint);
+        }
+        // a handrail on the flight's left, at the rail height over the nosings (IRC R311.7.8)
+        if n > 1 {
+            let side = [-u[1] * s.width / 2.0, u[0] * s.width / 2.0];
+            let at = |m: f64, step: usize| -> [f64; 3] { [a[0] + u[0] * m + side[0], a[1] + u[1] * m + side[1], z + s.rise * step.min(s.risers) as f64 + d.handrail_height] };
+            let (p0, p1) = (at(g / 2.0, k0 + 1), at(len - g / 2.0, k));
+            let up = |p: [f64; 3]| [p[0], p[1], p[2] + d.handrail_size];
+            b.loft(&[(p0, up(p0)), (p1, up(p1))], true, &Paint::new("stair", d.handrail));
         }
     }
 }

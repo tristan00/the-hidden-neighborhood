@@ -78,6 +78,10 @@ pub fn put(m: &mut Map, row: &Row, size: [f64; 3], kind: &str, s: &Site) -> bool
         // furniture: a prop on the floor of the site's room
         "furniture" => {
             let Host::Room { interior, level, .. } = s.host else { return false };
+            // its plan size goes with it, so it is drawn as big as it was placed
+            let mut attrs = attrs;
+            attrs.insert("width".into(), format!("{w}"));
+            attrs.insert("depth".into(), format!("{d}"));
             m.interiors[interior].levels[level].furniture.push(Prop { kind: kind.into(), p: pt(s.p), yaw: yaw(face), height: h, text: String::new(), source: "fill".into(), inferred: false, attrs, filled_by: by() });
         }
         "shrub" => m.shrubs.push(Shrub { rings: vec![rect(s.p, face, w, d.max(w))], height: h, source: "fill".into(), inferred: false, filled_by: by() }),

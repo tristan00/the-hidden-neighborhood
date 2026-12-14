@@ -51,6 +51,36 @@ pub fn draw(b: &mut Builder, map: &Map, kit: &Kit, vehicles: &[String]) -> Resul
     Ok(())
 }
 
+/// the furniture of every interior (`Level.furniture`), each on its level's floor in the building's
+/// stand (a ceiling fitting, `mount = ceiling`, hangs from the level's ceiling)
+pub fn furniture(b: &mut Builder, map: &Map, kit: &Kit) -> Result<()> {
+    let mut unknown = BTreeMap::<String, usize>::new();
+    for it in &map.interiors {
+        let Some(bl) = map.buildings.get(it.building) else { continue };
+        b.stand(bl.ground);
+        for lvl in &it.levels {
+            for p in &lvl.furniture {
+                let floor = bl.base + lvl.z;
+                let z = if p.attrs.get("mount").is_some_and(|m| m == "ceiling") { floor + lvl.height - p.height } else { floor };
+                // the plan size it was placed with is the row's width and depth
+                let mut nums = measures(p.height, &p.attrs);
+                for (from, to) in [("width", "w"), ("depth", "d")] {
+                    if let Some(v) = nums.get(from).copied() {
+                        nums.insert(to.into(), v);
+                    }
+                }
+                let t = Thing { p: p.p, out: [p.yaw.sin(), p.yaw.cos()], z, nums, attrs: &p.attrs, colour: p.attrs.get("colour").and_then(|c| map::colour::parse(c)), text: "" };
+                if !kit.draw(b, &p.kind, &t).map_err(|e| anyhow!("defs/render/parts.toml {e}"))? {
+                    *unknown.entry(p.kind.clone()).or_default() += 1;
+                }
+            }
+        }
+    }
+    b.stand(None);
+    report(&unknown, "furniture");
+    Ok(())
+}
+
 /// the game layer's dens, each drawn as the mark it leaves (`den/<kind>` rows) where it is
 pub fn dens(b: &mut Builder, game: &GameLayer, kit: &Kit) -> Result<()> {
     let none = BTreeMap::new();

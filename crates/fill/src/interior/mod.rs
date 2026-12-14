@@ -8,6 +8,7 @@
 //! Values: defs/fill/interior/<module>.toml and the corpus figures in defs/fill/floor_plans.toml.
 //! This file holds what they share: the corpus figures, a plan frame, and plane geometry in it.
 
+mod access;
 pub mod connect;
 pub mod furnish;
 mod geom;

@@ -1250,3 +1250,193 @@ parts = [{ shape = "disc", at = [0, 0, 0.01], r = "w/2", axis = "z", sides = 10,
 size = [0.4, 0.05, 0.2]
 material = "prop"
 parts = [{ shape = "plate", size = ["w", 0.01, "h"], colour = [20, 18, 15] }]
+
+# ---------------------------------------------------------------- furniture (interiors)
+# Furniture inside buildings (Level.furniture, made by fill/interior/furnish): drawn as simple
+# blocks the size it was placed with (its width and depth attributes, its height), facing into the
+# room (y out). Sizes and heights are those of defs/fill/furnish.toml (Neufert, Architects' Data,
+# 4th ed. 2012; NKBA 2012; BS EN 527-1, BS EN 1729-1); colours are the materials' own: timber
+# [140, 105, 70], fabric [110, 115, 125], white goods and sanitary ware [235, 235, 230], steel
+# [150, 152, 150], laminate worktops [200, 195, 185].
+[kind.bed_double]
+size = [1.5, 2.0, 0.5]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0, 0], size = ["w", "d", "h"], colour = [140, 105, 70] },
+  { shape = "box", at = [0, 0.05, "h"], size = ["w - 0.06", "d - 0.16", 0.06], colour = [235, 235, 230] },
+  { shape = "box", at = [0, "-d/2 + 0.03", 0], size = ["w", 0.06, "h + 0.5"], colour = [140, 105, 70] },
+]
+[kind.bed_single]
+size = [0.9, 2.0, 0.5]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0, 0], size = ["w", "d", "h"], colour = [140, 105, 70] },
+  { shape = "box", at = [0, 0.05, "h"], size = ["w - 0.06", "d - 0.16", 0.06], colour = [235, 235, 230] },
+  { shape = "box", at = [0, "-d/2 + 0.03", 0], size = ["w", 0.06, "h + 0.5"], colour = [140, 105, 70] },
+]
+[kind.nightstand]
+size = [0.45, 0.4, 0.55]
+material = "prop"
+parts = [{ shape = "box", size = ["w", "d", "h"], colour = [140, 105, 70] }]
+[kind.wardrobe]
+size = [1.0, 0.6, 2.0]
+material = "prop"
+parts = [{ shape = "box", size = ["w", "d", "h"], colour = [140, 105, 70] }]
+[kind.sofa]
+size = [2.0, 0.9, 0.85]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0.1, 0], size = ["w", "d - 0.2", 0.45], colour = [110, 115, 125] },
+  { shape = "box", at = [0, "-d/2 + 0.1", 0], size = ["w", 0.2, "h"], colour = [110, 115, 125] },
+  { shape = "box", at = ["-w/2 + 0.1", 0, 0], size = [0.2, "d", 0.6], colour = [110, 115, 125], repeat = { n = 2, step = ["w - 0.2", 0, 0] } },
+]
+[kind.coffee_table]
+size = [1.0, 0.5, 0.45]
+material = "prop"
+parts = [{ shape = "box", at = [0, 0, "h - 0.04"], size = ["w", "d", 0.04], colour = [140, 105, 70] }, { shape = "box", at = [0, 0, 0], size = ["w - 0.1", "d - 0.1", "h - 0.04"], colour = [140, 105, 70] }]
+[kind.rug]
+size = [2.0, 1.4, 0.01]
+material = "prop"
+parts = [{ shape = "box", size = ["w", "d", "h"], colour = [150, 60, 50] }]
+[kind.tv]
+size = [1.2, 0.4, 0.6]
+material = "prop"
+parts = [
+  { shape = "box", size = ["w", "d", 0.5], colour = [140, 105, 70] },
+  { shape = "box", at = [0, 0, 0.5], size = ["w * 0.9", 0.05, "h"], colour = [20, 20, 22] },
+]
+[kind.dining_table]
+size = [1.6, 0.9, 0.75]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0, "h - 0.04"], size = ["w", "d", 0.04], colour = [140, 105, 70] },
+  { shape = "box", at = ["-w/2 + 0.05", "-d/2 + 0.05", 0], size = [0.06, 0.06, "h - 0.04"], colour = [140, 105, 70], repeat = { n = 2, step = ["w - 0.1", 0, 0] } },
+  { shape = "box", at = ["-w/2 + 0.05", "d/2 - 0.05", 0], size = [0.06, 0.06, "h - 0.04"], colour = [140, 105, 70], repeat = { n = 2, step = ["w - 0.1", 0, 0] } },
+]
+[kind.table]
+size = [0.8, 0.8, 0.75]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0, "h - 0.04"], size = ["w", "d", 0.04], colour = [140, 105, 70] },
+  { shape = "post", r = 0.04, size = [0, 0, "h - 0.04"], colour = [56, 62, 66] },
+]
+[kind.chair]
+size = [0.45, 0.45, 0.9]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0, 0.42], size = ["w", "d", 0.04], colour = [140, 105, 70] },
+  { shape = "box", at = [0, "-d/2 + 0.02", 0.46], size = ["w", 0.04, "h - 0.46"], colour = [140, 105, 70] },
+  { shape = "box", at = [0, 0, 0], size = ["w - 0.08", "d - 0.08", 0.42], colour = [140, 105, 70] },
+]
+[kind.office_chair]
+size = [0.6, 0.6, 1.0]
+material = "prop"
+parts = [
+  { shape = "post", r = 0.03, size = [0, 0, 0.45], colour = [56, 62, 66] },
+  { shape = "box", at = [0, 0, 0.45], size = [0.48, 0.48, 0.06], colour = [56, 62, 66] },
+  { shape = "box", at = [0, -0.22, 0.51], size = [0.45, 0.04, "h - 0.51"], colour = [56, 62, 66] },
+]
+[kind.kitchen_counter]
+size = [2.4, 0.6, 0.9]
+material = "prop"
+parts = [
+  { shape = "box", size = ["w", "d - 0.02", "h - 0.04"], colour = [235, 235, 230] },
+  { shape = "box", at = [0, 0, "h - 0.04"], size = ["w", "d", 0.04], colour = [200, 195, 185] },
+]
+[kind.kitchen_counter_short]
+size = [1.8, 0.6, 0.9]
+material = "prop"
+parts = [
+  { shape = "box", size = ["w", "d - 0.02", "h - 0.04"], colour = [235, 235, 230] },
+  { shape = "box", at = [0, 0, "h - 0.04"], size = ["w", "d", 0.04], colour = [200, 195, 185] },
+]
+[kind.kitchen_island]
+size = [1.8, 0.9, 0.9]
+material = "prop"
+parts = [
+  { shape = "box", size = ["w", "d - 0.02", "h - 0.04"], colour = [235, 235, 230] },
+  { shape = "box", at = [0, 0, "h - 0.04"], size = ["w", "d", 0.04], colour = [200, 195, 185] },
+]
+[kind.cooker]
+size = [0.6, 0.6, 0.9]
+material = "prop"
+parts = [{ shape = "box", size = ["w", "d", "h"], colour = [150, 152, 150] }, { shape = "box", at = [0, 0, "h"], size = ["w - 0.04", "d - 0.04", 0.01], colour = [20, 20, 22] }]
+[kind.fridge]
+size = [0.7, 0.65, 1.8]
+material = "prop"
+parts = [{ shape = "box", size = ["w", "d", "h"], colour = [235, 235, 230] }]
+[kind.toilet]
+size = [0.4, 0.7, 0.8]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0.1, 0], size = ["w", "d - 0.2", 0.4], colour = [235, 235, 230] },
+  { shape = "box", at = [0, "-d/2 + 0.1", 0], size = ["w", 0.2, "h"], colour = [235, 235, 230] },
+]
+[kind.basin]
+size = [0.6, 0.45, 0.85]
+material = "prop"
+parts = [{ shape = "post", r = 0.08, size = [0, 0, "h - 0.15"], colour = [235, 235, 230] }, { shape = "box", at = [0, 0, "h - 0.15"], size = ["w", "d", 0.15], colour = [235, 235, 230] }]
+[kind.bathtub]
+size = [1.7, 0.7, 0.55]
+material = "prop"
+parts = [{ shape = "box", size = ["w", "d", "h"], colour = [235, 235, 230] }]
+[kind.shower]
+size = [0.9, 0.9, 2.0]
+material = "prop"
+parts = [
+  { shape = "box", size = ["w", "d", 0.08], colour = [235, 235, 230] },
+  { shape = "box", at = ["w/2 - 0.01", 0, 0.08], size = [0.02, "d", "h - 0.08"], material = "glass", colour = [170, 195, 205] },
+]
+[kind.desk]
+size = [1.6, 0.8, 0.75]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0, "h - 0.03"], size = ["w", "d", 0.03], colour = [200, 195, 185] },
+  { shape = "box", at = ["-w/2 + 0.03", 0, 0], size = [0.04, "d", "h - 0.03"], colour = [150, 152, 150], repeat = { n = 2, step = ["w - 0.06", 0, 0] } },
+]
+[kind.school_desk]
+size = [1.2, 0.6, 0.71]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0, "h - 0.03"], size = ["w", "d", 0.03], colour = [200, 195, 185] },
+  { shape = "box", at = ["-w/2 + 0.03", 0, 0], size = [0.04, "d", "h - 0.03"], colour = [150, 152, 150], repeat = { n = 2, step = ["w - 0.06", 0, 0] } },
+  { shape = "box", at = [0, "d/2 + 0.25", 0], size = [0.4, 0.4, 0.43], colour = [150, 152, 150] },
+]
+[kind.shop_shelf]
+size = [2.0, 0.5, 2.0]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, "-d/2 + 0.02", 0], size = ["w", 0.04, "h"], colour = [150, 152, 150] },
+  { shape = "box", at = [0, 0, 0.1], size = ["w", "d", 0.03], colour = [150, 152, 150], repeat = { n = 5, step = [0, 0, "(h - 0.2) / 4"] } },
+]
+[kind.shelving]
+size = [1.8, 0.45, 1.8]
+material = "prop"
+parts = [
+  { shape = "box", at = ["-w/2 + 0.02", 0, 0], size = [0.04, "d", "h"], colour = [150, 152, 150], repeat = { n = 2, step = ["w - 0.04", 0, 0] } },
+  { shape = "box", at = [0, 0, 0.1], size = ["w", "d", 0.03], colour = [150, 152, 150], repeat = { n = 4, step = [0, 0, "(h - 0.2) / 3"] } },
+]
+[kind.shop_counter]
+size = [1.8, 0.6, 1.0]
+material = "prop"
+parts = [{ shape = "box", size = ["w", "d", "h"], colour = [140, 105, 70] }]
+[kind.workbench]
+size = [1.8, 0.6, 0.9]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0, "h - 0.05"], size = ["w", "d", 0.05], colour = [140, 105, 70] },
+  { shape = "box", at = ["-w/2 + 0.04", 0, 0], size = [0.06, "d", "h - 0.05"], colour = [140, 105, 70], repeat = { n = 2, step = ["w - 0.08", 0, 0] } },
+]
+[kind.furnace]
+size = [0.6, 0.75, 1.2]
+material = "prop"
+parts = [{ shape = "box", size = ["w", "d", "h"], colour = [150, 152, 150] }]
+[kind.water_heater]
+size = [0.55, 0.55, 1.5]
+material = "prop"
+parts = [{ shape = "post", r = "w/2", size = [0, 0, "h"], colour = [235, 235, 230] }]
+# a ceiling fitting: drawn from its foot (which kit.rs sets under the ceiling) up
+[kind.ceiling_light]
+size = [0.3, 0.3, 0.15]
+material = "prop"
+parts = [{ shape = "post", r = "w/2", size = [0, 0, "h"], colour = [245, 240, 225] }]

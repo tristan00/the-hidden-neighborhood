@@ -6,6 +6,7 @@
 //! are one open room. A stair hall is kept at the same place on every storey of a building with a
 //! stair; inner walls are the lines where rooms meet away from the outer walls.
 
+use super::access;
 use super::partition::{self, Params, Piece, Skeleton};
 use super::programme::{self, Def, Want};
 use super::{geom, stairs, FloorPlans, Frame};
@@ -31,6 +32,8 @@ struct Tally {
     dwellings: usize,
     left: usize,
     cores: usize,
+    no_access: usize,
+    garages: usize,
 }
 
 pub fn run(c: &mut Ctx) -> Result<()> {
@@ -40,15 +43,23 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let p = params(&d, &fp)?;
     let mut t = Tally::default();
     let mut its = std::mem::take(&mut c.map.interiors);
+    let drives: Vec<MultiPolygon> = c.map.surfaces.iter().filter(|s| s.filled_by.is_empty() && d.garage.drive.contains(&s.kind)).map(|s| gx::poly_of(&s.rings)).collect();
+    // a lot whose garage stands apart has its car there: no garage inside its house
+    let detached: std::collections::BTreeSet<usize> = c.map.lots.iter().filter(|l| l.buildings.iter().any(|k| c.map.buildings.get(*k).is_some_and(|g| d.layout_of(g).0 == d.garage.detached))).flat_map(|l| l.buildings.iter().copied()).collect();
     for it in &mut its {
         let b = &c.map.buildings[it.building];
         let Some(f) = Frame::of(b) else { continue };
-        plan_building(it, b, &f, &d, &fp, &sd, &p, &mut t)?;
+        let drive = if detached.contains(&it.building) { None } else { drive_at(b, &drives, d.garage.reach) }.map(|(q, n)| (f.local(q), [n[0] * f.u[0] + n[1] * f.u[1], n[0] * f.v[0] + n[1] * f.v[1]]));
+        plan_building(it, b, &f, drive, &d, &fp, &sd, &p, &mut t)?;
     }
     c.map.interiors = its;
     c.ledger.infer("interiors: rooms (fill/interior/rooms)", t.rooms);
     c.ledger.infer("interiors: dwellings laid out from the floor-plan corpus", t.dwellings);
     c.ledger.infer("interiors: stair halls kept on every storey", t.cores);
+    c.ledger.infer("interiors: integral garages where a mapped drive meets a house", t.garages);
+    if t.no_access > 0 {
+        c.ledger.gap("interiors: dwellings no shared hall could be cut to", format!("{}", t.no_access));
+    }
     if t.left > 0 {
         c.ledger.gap("interiors: rooms of a programme no strip had floor left for", format!("{}", t.left));
     }
@@ -56,8 +67,9 @@ pub fn run(c: &mut Ctx) -> Result<()> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn plan_building(it: &mut Interior, b: &Building, f: &Frame, d: &Def, fp: &FloorPlans, sd: &stairs::Def, p: &Params, t: &mut Tally) -> Result<()> {
+fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, Pt)>, d: &Def, fp: &FloorPlans, sd: &stairs::Def, p: &Params, t: &mut Tally) -> Result<()> {
     let (_, layout) = d.layout_of(b);
+    let levels_def = super::levels::Def::load()?;
     // rooms lit from one side are kept within a multiple of the storey's clear height deep
     let tall = it.levels.iter().filter(|l| l.kind == "storey").map(|l| l.height).fold(0.0, f64::max);
     let p = &Params { max_depth: d.max_depth_per_height * tall, ..*p };
@@ -101,7 +113,7 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, d: &Def, fp: &Floor
     let climbs = storeys.len() > 1 || it.levels.iter().any(|l| l.kind == "basement");
     let ground_sk = partition::skeleton(&floors[first], entry, wants[0].len(), p, depth_row);
     let core = if climbs {
-        let dz = it.levels[first].height + super::levels::Def::load()?.slab;
+        let dz = it.levels[first].height + levels_def.slab;
         // laid out as a corridor plan even where the entrance storey is one row (a shop's)
         let csk = if depth_row { partition::skeleton(&floors[first], entry, usize::MAX, p, false) } else { ground_sk };
         partition::core(&floors[first], &csk, entry, stairs::hall_len(dz, sd), p)
@@ -110,6 +122,26 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, d: &Def, fp: &Floor
     };
     t.cores += core.is_some() as usize;
     let core_unit = house.then_some(0);
+    // an integral garage where a drive meets a house's wall, if it fits whole in the ground floor
+    let garage = drive.filter(|_| house).and_then(|(c, n)| {
+        let a = [-n[1], n[0]];
+        let g = &d.garage;
+        let corner = |s: f64, t: f64| geo::Coord { x: c[0] + a[0] * s + n[0] * t, y: c[1] + a[1] * s + n[1] * t };
+        let quad = |s0: f64, s1: f64| gx::mp(geo::Polygon::new(geo::LineString(vec![corner(s0, 0.0), corner(s1, 0.0), corner(s1, g.depth), corner(s0, g.depth), corner(s0, 0.0)]), vec![]));
+        // the floor's reach either side within the garage's depth: a strip left beside the garage
+        // narrower than a hall is the garage's
+        let far = floors[first].0.iter().flat_map(|q| q.exterior().0.iter()).map(|q| gx::dist(*q, corner(0.0, 0.0))).fold(0.0, f64::max);
+        let s_of = |q: &geo::Coord| (q.x - c[0]) * a[0] + (q.y - c[1]) * a[1];
+        let band = gx::inter(&quad(-far, far), &floors[first]);
+        let along: Vec<f64> = band.0.iter().flat_map(|q| q.exterior().0.iter()).map(s_of).collect();
+        let (lo, hi) = (along.iter().cloned().fold(0.0, f64::min), along.iter().cloned().fold(0.0, f64::max));
+        let s0 = if -g.width / 2.0 - lo < p.entry { lo } else { -g.width / 2.0 };
+        let s1 = if hi - g.width / 2.0 < p.entry { hi } else { g.width / 2.0 };
+        let rect = quad(s0, s1);
+        let inside = gx::inter(&rect, &floors[first]);
+        (geom::area(&rect) - geom::area(&inside) <= p.sliver * g.depth && inside.0.len() == 1).then_some(inside)
+    });
+    t.garages += garage.is_some() as usize;
     for li in 0..it.levels.len() {
         let kind = it.levels[li].kind.clone();
         let pieces: Vec<Piece> = if kind != "storey" {
@@ -118,11 +150,21 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, d: &Def, fp: &Floor
             let k = storeys.iter().position(|i| *i == li).unwrap_or_default();
             let w = std::mem::take(&mut wants[k]);
             let sk: Skeleton = if li == first || !crosses(&floors[li], &ground_sk) { partition::skeleton(&floors[li], entry.filter(|_| li == first), w.len(), p, depth_row) } else { ground_sk };
-            let fixed: Vec<Piece> = core.iter().map(|c| gx::inter(c, &floors[li])).filter(|c| geom::area(c) > p.sliver * p.sliver).map(|c| Piece { kind: d.corridor_kind.clone(), poly: c, unit: core_unit }).collect();
+            let mut fixed: Vec<Piece> = core.iter().map(|c| gx::inter(c, &floors[li])).filter(|c| geom::area(c) > p.sliver * p.sliver).map(|c| Piece { kind: d.corridor_kind.clone(), poly: c, unit: core_unit }).collect();
+            if let Some(g) = garage.as_ref().filter(|_| li == first) {
+                let taken = gx::union_all(&fixed.iter().map(|x| x.poly.clone()).collect::<Vec<_>>());
+                fixed.push(Piece { kind: d.garage.kind.clone(), poly: gx::minus(g, &taken), unit: core_unit });
+            }
             let e = entry.filter(|_| li == first);
             let (mut pieces, left) = partition::plan(&floors[li], sk, e, e.is_some() && !depth_row, fixed, w, p, d, &d.corridor_kind);
             t.left += left.len();
             if flats {
+                // every dwelling off the halls the stair hall (else the entry's hall) joins
+                let shared_at = |q: &MultiPolygon| pieces.iter().enumerate().filter(|(_, pc)| pc.unit.is_none()).max_by(|a, c| geom::area(&gx::inter(&a.1.poly, q)).total_cmp(&geom::area(&gx::inter(&c.1.poly, q)))).map(|x| x.0);
+                let root = core.as_ref().and_then(shared_at).or_else(|| pieces.iter().enumerate().filter(|(_, pc)| pc.unit.is_none()).max_by(|a, c| geom::area(&a.1.poly).total_cmp(&geom::area(&c.1.poly))).map(|x| x.0));
+                if let Some(root) = root {
+                    t.no_access += access::join(&mut pieces, &d.corridor_kind, root, p.entry, p.sliver / 2.0, levels_def.miter_min_angle);
+                }
                 pieces = units(pieces, b, d, fp, p, t)?;
             }
             pieces
@@ -142,6 +184,38 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, d: &Def, fp: &Floor
         lvl.walls = walls(&lvl.rooms, &outline).into_iter().map(|s| InnerWall { line: s.to_vec(), thickness: d.wall, filled_by: NAME.into() }).collect();
     }
     Ok(())
+}
+
+/// where a mapped drive meets a building's outer wall: the wall point nearest the drive and the
+/// wall's inward normal
+fn drive_at(b: &Building, drives: &[MultiPolygon], reach: f64) -> Option<(Pt, Pt)> {
+    let ring: Vec<gx::P> = b.rings.first()?.iter().map(|q| gx::P { x: q[0], y: q[1] }).collect();
+    if ring.len() < 4 {
+        return None;
+    }
+    let n = (ring.len() - 1) as f64;
+    let ctr = ring[..ring.len() - 1].iter().fold(gx::P { x: 0.0, y: 0.0 }, |s, q| gx::add(s, gx::mul(*q, 1.0 / n)));
+    // the drive's corners within reach of the wall, on the wall nearest them: the garage stands
+    // across the middle of where they meet it
+    let mut near: Vec<(f64, gx::P, usize)> = vec![];
+    for dr in drives {
+        for q in dr.0.iter().flat_map(|p| p.exterior().0.iter()) {
+            let (on, _, edge) = gx::line_closest(*q, &ring);
+            let dist = gx::dist(on, *q);
+            if dist <= reach {
+                near.push((dist, on, edge));
+            }
+        }
+    }
+    let edge = near.iter().min_by(|a, b| a.0.total_cmp(&b.0))?.2;
+    let at: Vec<gx::P> = near.iter().filter(|x| x.2 == edge).map(|x| x.1).collect();
+    let on = gx::mul(at.iter().fold(gx::P { x: 0.0, y: 0.0 }, |s, q| gx::add(s, *q)), 1.0 / at.len() as f64);
+    let u = gx::norm(gx::sub(ring[edge + 1], ring[edge]));
+    let mut nrm = gx::perp(u);
+    if gx::dot(nrm, gx::sub(ctr, on)) < 0.0 {
+        nrm = gx::mul(nrm, -1.0);
+    }
+    Some(([on.x, on.y], [nrm.x, nrm.y]))
 }
 
 /// whether the ground storey's corridor band crosses this floor (else it is laid out on its own)
@@ -202,7 +276,7 @@ fn units(pieces: Vec<Piece>, b: &Building, d: &Def, fp: &FloorPlans, p: &Params,
 
 /// the lines where rooms meet away from the outer walls: every room edge split at every room
 /// corner lying on it, each piece kept once, those along the level's outline dropped
-pub fn walls(rooms: &[Room], outline: &MultiPolygon) -> Vec<[Pt; 2]> {
+pub(super) fn walls(rooms: &[Room], outline: &MultiPolygon) -> Vec<[Pt; 2]> {
     let tol = 1.0 / map::units::decimal_scale(gx::gd().decimals);
     let rings: Vec<&Vec<Pt>> = rooms.iter().flat_map(|r| r.rings.iter()).collect();
     let corners: Vec<Pt> = rings.iter().flat_map(|r| r.iter().copied()).collect();

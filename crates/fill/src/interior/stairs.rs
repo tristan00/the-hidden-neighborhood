@@ -140,20 +140,24 @@ pub fn place(it: &mut Interior, d: &Def, hall: &str, step: f64, pass: f64, fille
             continue;
         }
         let halls = |l: &Level| if l.kind == "basement" { polys(l, |_| true) } else { polys(l, |k| k == hall) };
-        let mut region = gx::clean(halls(a).intersection(&halls(b)));
-        let mut found = fit(&region, dz, d, step, pass);
-        if found.is_none() {
-            let rooms = |l: &Level| polys(l, |k| k != "bathroom");
-            region = gx::clean(rooms(a).intersection(&rooms(b)));
-            found = fit(&region, dz, d, step, pass);
-        }
-        match found {
-            Some((from, via, to)) => {
-                let (n, rise, _) = climb(dz, d);
-                let s = Stair { from, to, via, width: d.width, to_level: hi, kind: "stair".into(), rise, risers: n, filled_by: filled_by.into() };
-                it.levels[lo].stairs.push(s);
+        let rooms = |l: &Level| polys(l, |k| k != "bathroom");
+        // a flight up to each part of the upper floor (a wing over its own part of the floor below
+        // gets its own stair), in the halls both levels share where it fits, else in any rooms
+        let (hh, rr) = (gx::clean(halls(a).intersection(&halls(b))), gx::clean(rooms(a).intersection(&rooms(b))));
+        let parts = gx::poly_of(&b.outline);
+        let mut climbs = vec![];
+        for part in &parts.0 {
+            let part = gx::mp(part.clone());
+            let found = fit(&gx::inter(&hh, &part), dz, d, step, pass).or_else(|| fit(&gx::inter(&rr, &part), dz, d, step, pass));
+            match found {
+                Some((from, via, to)) => climbs.push((from, via, to)),
+                None => gaps += 1,
             }
-            None => gaps += 1,
+        }
+        for (from, via, to) in climbs {
+            let (n, rise, _) = climb(dz, d);
+            let s = Stair { from, to, via, width: d.width, to_level: hi, kind: "stair".into(), rise, risers: n, filled_by: filled_by.into() };
+            it.levels[lo].stairs.push(s);
         }
     }
     gaps

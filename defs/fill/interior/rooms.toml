@@ -151,3 +151,18 @@ ground = [{ kind = "store", fill = true }]
 
 [layout.rooms]
 ground = [{ kind = "room", like = "bedroom", fill = true }, { kind = "bathroom" }]
+
+# An integral garage: where a mapped (observed) drive reaches a house's wall, the ground floor
+# holds a garage that far into the house, if one fits whole. A single garage 3.0 x 5.5 m clear
+# (Neufert, Architects' Data, 4th ed. 2012, garages: the smallest single garage), across the wall
+# where the drive meets it. The drive meets the wall when its outline comes within 1.0 m of it: the
+# positional accuracy of the aerial imagery drives and buildings are traced from (about 1 m at the
+# 30 cm imagery OpenStreetMap is traced on). A lot that holds a garage standing apart (a building
+# laid out as `detached`) keeps its car there: its house gets none.
+[garage]
+kind = "garage"
+drive = ["driveway"]
+reach = 1.0
+width = 3.0
+depth = 5.5
+detached = "garage"
