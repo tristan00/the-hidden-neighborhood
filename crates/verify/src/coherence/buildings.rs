@@ -19,6 +19,8 @@ pub(crate) struct BuildingsDef {
     pub slope_materials: String,
     /// the lowest clear height (m) of a storey people live in
     pub min_storey: f64,
+    /// the inferred attributes that size a building's storeys
+    pub sized_by: String,
 }
 
 pub(crate) fn checks(s: &Scene, d: &Def) -> Vec<Check> {
@@ -118,16 +120,17 @@ fn roof_heights(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// a home's storeys under its eave are each at least a habitable room's height (an eave lost when
-/// the building was reclassed shows here: TASKS Z-HO)
+/// a home's storeys under its eave are each at least a habitable room's height. A height or storey
+/// count the builder inferred fails; two sources that disagree are flagged
 fn storeys(s: &Scene, d: &Def) -> Check {
     let b = &d.buildings;
-    let mut k = Check::new("home storeys at least a room high", format!("hard: a home whose eave over its base, shared among its storeys, is under {} m a storey", b.min_storey));
+    let mut k = Check::new("home storeys at least a room high", format!("hard (height or storeys inferred) / soft (both from sources): a home whose eave over its base, shared among its storeys, is under {} m a storey", b.min_storey));
     for x in s.map.buildings.iter().filter(|x| matches(Some(&x.class), &d.common.home_classes) && x.parts.is_empty()) {
         k.tested += 1;
         let per = (x.eave - x.base) / x.levels.max(1.0);
         if per < b.min_storey {
-            k.failed.push(format!("building {} ({}): eave {:.2} m over {} storeys, {:.2} m a storey", x.id, x.class, x.eave - x.base, x.levels, per));
+            let txt = format!("building {} ({}): eave {:.2} m over {} storeys, {:.2} m a storey", x.id, x.class, x.eave - x.base, x.levels, per);
+            if x.inferred.iter().any(|a| b.sized_by.split('|').any(|f| f == a)) { k.failed.push(txt) } else { k.flagged.push(txt) }
         }
     }
     k

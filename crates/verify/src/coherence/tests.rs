@@ -99,6 +99,8 @@ fn roofs_hold_together() {
     assert!(fails(&m, "roof heights in order")[0].contains("eave above ridge"));
     let mut m = block();
     m.buildings[0].eave = 0.05;
+    flags(&m, "home storeys at least a room high");
+    m.buildings[0].inferred.push("height".into());
     fails(&m, "home storeys at least a room high");
     let mut m = block();
     m.buildings[1].roof_material = "tile".into();

@@ -21,7 +21,7 @@ pub(crate) fn checks(s: &Scene, d: &Def) -> Vec<Check> {
     let cell_area = g.cell * g.cell;
     let open = |k: usize| !g.has(k, BLD | WATER | BAR);
     let reached = g.flood((0..g.n * g.n).filter(|&k| g.has(k, STREET | SIDEWALK)), open);
-    let mut k = Check::new("open ground is reached from the streets", format!("hard: a pocket of open ground of at least {} m² no walk reaches; soft: one reached only through a building", e.body_area));
+    let mut k = Check::new("open ground is reached from the streets", format!("hard: a pocket of open ground of at least {} m² no walk reaches; soft: one reached only through a building, or at the map's edge", e.body_area));
     let unreached: Vec<bool> = (0..g.n * g.n).map(|i| open(i) && !reached[i]).collect();
     let pockets = g.parts(&unreached);
     let n_open = (0..g.n * g.n).filter(|&i| open(i)).count();
@@ -34,6 +34,10 @@ pub(crate) fn checks(s: &Scene, d: &Def) -> Vec<Check> {
         k.tested += 1;
         let by = p.iter().flat_map(|&i| g.neighbours(i)).find(|&j| g.bld[j] != NONE).map(|j| g.bld[j]);
         let txt = format!("{:.0} m² pocket at {}", p.len() as f64 * cell_area, at(g.centre(p[p.len() / 2])));
+        if p.iter().any(|&i| super::doors::at_edge(g, i)) {
+            k.flagged.push(format!("{txt}, at the map's edge (may be reached beyond it)"));
+            continue;
+        }
         match by {
             Some(b) => k.flagged.push(format!("{txt}, entered only through building {}", s.map.buildings[b as usize].id)),
             None => {

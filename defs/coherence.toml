@@ -8,10 +8,12 @@
 examples = 4
 
 [common]
-# the ground grid: the aerial cover's cell (defs/concepts/aerial_cover.toml cell = 0.25 m), the
-# finest grid any surface is traced on; the narrowest gate (defs/concepts/gate.toml width valid
-# 0.6 m) spans two cells, so a 4-connected walk passes every gate the map draws
-cell = 0.25
+# the ground grid: the lidar raster cell (sources/lidar_*.json "cell": 0.5 m) building outlines and
+# barriers are traced on. A slot narrower than a cell between two of them is not measured, and no
+# body walks through it; the narrowest gate the map draws (defs/concepts/gate.toml width valid
+# 0.6 m) is wider than a cell. (A 0.25 m grid let walks through 0.3-0.5 m slots between
+# buildings: Montpellier lots 465-466, Saint-Denis 59, 201, 229 "reached" that way.)
+cell = 0.5
 # samples along street centrelines, markings and barriers: a quarter of streets.max_gap, so a gap
 # is measured to within a quarter of the bound (resolution of the check, not a world value)
 sample = 1.0
@@ -105,6 +107,9 @@ slope_materials = "tile|slate"
 # International Residential Code (2018) R305.1: habitable space has a ceiling height of at least
 # 7 ft (2.134 m); a storey is no lower than its ceiling
 min_storey = 2.134
+# the attribute names crates/observe pushes into a building's `inferred` when it guessed the
+# building's height, its roof's height or its storey count
+sized_by = "height|roof_height|levels"
 
 [barriers]
 # barrier kinds that may stand across a carriageway (defs/concepts/barrier.toml on_road)

@@ -37,7 +37,7 @@ fn front(g: &Grid, door: &Door, depth: f64) -> Vec<usize> {
     out
 }
 
-fn at_edge(g: &Grid, k: usize) -> bool {
+pub(crate) fn at_edge(g: &Grid, k: usize) -> bool {
     let (x, y) = (k % g.n, k / g.n);
     x == 0 || y == 0 || x + 1 == g.n || y + 1 == g.n
 }
@@ -52,10 +52,10 @@ fn people(s: &Scene, d: &Def) -> (Check, Check) {
     for (bi, b) in s.map.buildings.iter().enumerate() {
         let own: Vec<u32> = s.lots_of(bi).into_iter().map(|l| l as u32).collect();
         for door in b.doors.iter().filter(|x| !matches(Some(&x.kind), &c.garage_doors)) {
-            if !s.inside(pt(door.p)) {
+            let cells = front(g, door, dd.clearance);
+            if !s.inside(pt(door.p)) || cells.is_empty() {
                 continue;
             }
-            let cells = front(g, door, dd.clearance);
             // the door's own building may reach past its wall where the door sits in a recess
             let outside: Vec<usize> = cells.iter().copied().skip_while(|&k| g.bld[k] == bi as u32).collect();
             let name = format!("{} door of building {} ({}) at {}", door.kind, b.id, b.class, at(pt(door.p)));
