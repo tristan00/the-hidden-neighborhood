@@ -14,8 +14,15 @@ INDEX = "index.json"
 
 
 def def_hash(name):
-    with open(os.path.join(defs.MODELS, name + ".toml"), "rb") as f:
-        return hashlib.sha256(f.read()).hexdigest()[:16]
+    """the model file and the shared feature lists it takes"""
+    h = hashlib.sha256()
+    p = os.path.join(defs.MODELS, name + ".toml")
+    with open(p, "rb") as f:
+        h.update(f.read())
+    for fs in defs.load(p).get("feature_sets", []):
+        with open(os.path.join(defs.MODELS, "features", fs + ".toml"), "rb") as f:
+            h.update(f.read())
+    return h.hexdigest()[:16]
 
 
 def model_path(name, ext):

@@ -65,7 +65,7 @@
    2.5
   ],
   "min_density": 2.0,
-  "script": "tools/ept_raster.py",
+  "script": "tools/raster.py",
   "python": "python",
   "packages": [
    [
