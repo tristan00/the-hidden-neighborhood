@@ -28,3 +28,14 @@ glass = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 water = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 fabric = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
 vehicle = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+asphalt = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+paving = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+concrete = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+sett = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+gravel = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+soil = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+grass = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+deck = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+track = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+sleeper = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+ballast = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }

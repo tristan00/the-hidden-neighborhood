@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
 pub struct Palette {
-    pub background: Rgb,
     pub surface: BTreeMap<String, Rgb>,
     pub surface_order: Vec<String>,
     pub marking: BTreeMap<String, Rgb>,

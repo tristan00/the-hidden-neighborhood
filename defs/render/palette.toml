@@ -3,7 +3,7 @@
 # (crates/render_ground, render_plants, render_things); the rest is the plan's alone.
 px_per_m = 2.0
 background = [196, 214, 160]
-surface_order = ["water", "grass", "lawn", "vegetation", "mulch", "bare", "gravel", "turf", "track", "concrete", "asphalt", "sett", "paving", "parking_lane", "parking_bay", "cycle_track", "island", "driveway", "walk", "patio", "deck"]
+surface_order = ["water", "pool", "grass", "lawn", "vegetation", "mulch", "bare", "gravel", "turf", "track", "concrete", "asphalt", "sett", "paving", "parking_lane", "parking_bay", "cycle_track", "island", "driveway", "walk", "patio", "deck"]
 building_default = [150, 150, 150]
 lot_outline = [120, 140, 100]
 curb = [240, 240, 240]
@@ -15,12 +15,15 @@ tree_outline = [20, 70, 20]
 prop = [230, 40, 40]
 prop_px = 2.0
 marking = { white = [250, 250, 250], yellow = [240, 200, 40] }
-marking_default = [250, 250, 250]
+# a marking whose colour the map states but this table lacks: neutral grey, not a guess at white
+marking_default = [128, 128, 128]
 gate = [250, 200, 0]
 inferred_dim = 0.85
 
 [surface]
 water = [90, 140, 200]
+# a pool's water (lighter: a white or pale-blue shell under clear water)
+pool = [90, 160, 190]
 grass = [150, 190, 110]
 lawn = [140, 185, 100]
 vegetation = [120, 160, 90]
