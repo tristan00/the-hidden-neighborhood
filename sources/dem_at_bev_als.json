@@ -1,0 +1,87 @@
+{
+ "id": "dem_at_bev_als",
+ "name": "Austria BEV ALS DSM + DTM, 1 m COG on a 50 km EPSG:3035 grid",
+ "license": "CC BY 4.0 (BEV, Bundesamt fuer Eich- und Vermessungswesen)",
+ "notes": [
+  "https://data.bev.gv.at/download/ALS/DSM/20250915/ and .../DTM/20250915/ (edition 2025-09-15; tile overview ALS_Kacheluebersicht.zip): one cloud-optimised GeoTIFF per 50 km cell of the ETRS89-LAEA grid (EPSG:3035), named ALS_<DSM|DTM>_CRS3035RES50000mN<northing>E<easting>.tif by the cell's south-west corner (e.g. N2800000E4750000 holds Vienna).",
+  "Read 2026-12-13: 50001 x 50001 px at 1.0 m, float32 metres, nodata -9999, LZW with overviews.",
+  "Read by tools/cog_raster.py: GDAL (rasterio) reads only the COG tiles over the place by HTTP range and warps them to the map's Web Mercator grid, bilinear (continuous elevations).",
+  "Provides \"dem\" (surface and terrain models, no return counts), as sources/dem_de_nrw.json: terrain reads dem/dtm after lidar/dtm; height = dsm - dtm."
+ ],
+ "role": "raster",
+ "adapter": "stac_cog",
+ "priority": 0,
+ "provides": "dem",
+ "coverage": [
+  [
+   46.37,
+   9.53,
+   49.02,
+   17.16
+  ]
+ ],
+ "countries": [
+  "AUT"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "layers": [
+   {
+    "items": {
+     "kind": "grid",
+     "crs": 3035,
+     "size": 50000.0,
+     "url": "https://data.bev.gv.at/download/ALS/DSM/20250915/ALS_DSM_CRS3035RES50000mN{y}E{x}.tif"
+    },
+    "bands": [
+     "dsm"
+    ],
+    "resampling": "bilinear",
+    "max_files": 4
+   },
+   {
+    "items": {
+     "kind": "grid",
+     "crs": 3035,
+     "size": 50000.0,
+     "url": "https://data.bev.gv.at/download/ALS/DTM/20250915/ALS_DTM_CRS3035RES50000mN{y}E{x}.tif"
+    },
+    "bands": [
+     "dtm"
+    ],
+    "resampling": "bilinear",
+    "max_files": 4
+   }
+  ],
+  "difference": [
+   "height",
+   "dsm",
+   "dtm"
+  ],
+  "pixel_m": 1.0,
+  "max_px": 2000,
+  "max_nodata_share": 0.5,
+  "script": "tools/cog_raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "rasterio",
+    "rasterio"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ]
+  ],
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ }
+}

@@ -17,6 +17,7 @@ pub mod model;
 pub mod mvt;
 pub mod osm;
 pub mod pmtiles;
+pub mod stac;
 pub mod strip_tiff;
 mod terrarium;
 pub mod tiles;
@@ -69,6 +70,7 @@ fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]) -> Result
         "pmtiles" => pmtiles::fetch(m, proj, half),
         "terrarium" => terrarium::fetch(m, proj, half),
         "gml_wfs" => gml::fetch(m, proj, half),
+        "stac_cog" => stac::fetch(m, proj, half),
         a => bail!("{}: unknown adapter {a}", m.id),
     }
 }

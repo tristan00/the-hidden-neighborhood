@@ -1,0 +1,79 @@
+{
+ "id": "dem_ca_hrdem",
+ "name": "Canada NRCan HRDEM by lidar project (DSM + DTM, 1 m COG, CCMEO datacube STAC)",
+ "license": "Open Government Licence - Canada (Natural Resources Canada)",
+ "notes": [
+  "STAC API https://datacube.services.geo.ca/stac/api (read 2026-12-13): collection hrdem-lidar, 'Mosaic of High Resolution Digital Elevation Model (HRDEM) by LiDAR acquisition project': one item per lidar project (e.g. TRCA-GTA_2023-1m), assets dsm and dtm as 1 m cloud-optimised GeoTIFFs (canelevation-dem S3 bucket), metres (CGVD2013).",
+  "Several projects overlap (Toronto: 2023, 2019, 2015): the newest by datetime is read first and older ones fill only where it has no data.",
+  "Read by tools/cog_raster.py: GDAL (rasterio) reads only the COG tiles over the place by HTTP range and warps them to the map's Web Mercator grid, bilinear (continuous elevations).",
+  "Provides \"dem\" (surface and terrain models, no return counts), as sources/dem_de_nrw.json: terrain reads dem/dtm after lidar/dtm; height = dsm - dtm."
+ ],
+ "role": "raster",
+ "adapter": "stac_cog",
+ "priority": 0,
+ "provides": "dem",
+ "coverage": [
+  [
+   41.6,
+   -141.1,
+   83.2,
+   -52.6
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "layers": [
+   {
+    "items": {
+     "kind": "api",
+     "url": "https://datacube.services.geo.ca/stac/api/search?collections=hrdem-lidar&bbox={w},{s},{e},{n}&limit=100",
+     "max_pages": 3,
+     "edition": "{datetime}"
+    },
+    "asset": "dsm",
+    "bands": [
+     "dsm"
+    ],
+    "resampling": "bilinear",
+    "max_files": 12
+   },
+   {
+    "items": {
+     "kind": "api",
+     "url": "https://datacube.services.geo.ca/stac/api/search?collections=hrdem-lidar&bbox={w},{s},{e},{n}&limit=100",
+     "max_pages": 3,
+     "edition": "{datetime}"
+    },
+    "asset": "dtm",
+    "bands": [
+     "dtm"
+    ],
+    "resampling": "bilinear",
+    "max_files": 12
+   }
+  ],
+  "difference": [
+   "height",
+   "dsm",
+   "dtm"
+  ],
+  "pixel_m": 1.0,
+  "max_px": 2000,
+  "max_nodata_share": 0.5,
+  "script": "tools/cog_raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "rasterio",
+    "rasterio"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ]
+  ]
+ }
+}

@@ -1,0 +1,81 @@
+{
+ "id": "dem_ch_swisstopo",
+ "name": "Switzerland swissSURFACE3D Raster (DSM) + swissALTI3D (DTM), 0.5 m COG (swisstopo STAC)",
+ "license": "swisstopo Open Government Data (free use, attribution: swisstopo)",
+ "notes": [
+  "STAC API https://data.geo.admin.ch/api/stac/v0.9 (read 2026-12-13): collection ch.swisstopo.swisssurface3d-raster (digital surface model from the swissSURFACE3D point cloud, buildings and vegetation included) and ch.swisstopo.swissalti3d (digital terrain model), one item per 1 km tile and edition, id <product>_<year>_<east km>-<north km>; the newest edition of each tile is read (key = text after the last _, edition = datetime).",
+  "Asset *_0.5_2056_5728.tif: 0.5 m cloud-optimised GeoTIFF in LV95 (EPSG:2056) with LN02 heights (EPSG:5728), metres. swissALTI3D also has a 2 m asset, not read.",
+  "Read by tools/cog_raster.py: GDAL (rasterio) reads only the COG tiles over the place by HTTP range and warps them to the map's Web Mercator grid, bilinear (continuous elevations).",
+  "Provides \"dem\" (surface and terrain models, no return counts), as sources/dem_de_nrw.json: terrain reads dem/dtm after lidar/dtm; height = dsm - dtm."
+ ],
+ "role": "raster",
+ "adapter": "stac_cog",
+ "priority": 0,
+ "provides": "dem",
+ "coverage": [
+  [
+   45.8,
+   5.9,
+   47.85,
+   10.5
+  ]
+ ],
+ "countries": [
+  "CHE"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "layers": [
+   {
+    "items": {
+     "kind": "api",
+     "url": "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swisssurface3d-raster/items?bbox={w},{s},{e},{n}&limit=100",
+     "max_pages": 5,
+     "key": "{id|after:_}",
+     "edition": "{datetime}"
+    },
+    "asset": "*_0.5_2056_5728.tif",
+    "bands": [
+     "dsm"
+    ],
+    "resampling": "bilinear",
+    "max_files": 16
+   },
+   {
+    "items": {
+     "kind": "api",
+     "url": "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissalti3d/items?bbox={w},{s},{e},{n}&limit=100",
+     "max_pages": 5,
+     "key": "{id|after:_}",
+     "edition": "{datetime}"
+    },
+    "asset": "*_0.5_2056_5728.tif",
+    "bands": [
+     "dtm"
+    ],
+    "resampling": "bilinear",
+    "max_files": 16
+   }
+  ],
+  "difference": [
+   "height",
+   "dsm",
+   "dtm"
+  ],
+  "pixel_m": 0.5,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "script": "tools/cog_raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "rasterio",
+    "rasterio"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ]
+  ]
+ }
+}

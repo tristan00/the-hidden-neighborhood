@@ -658,3 +658,29 @@ Open:
 - R5 (done) Photo check runtime: services run at once, each in its own pool of per-host threads,
   with a 60 s fetch budget (defs/photos.toml); KartaView capped at 60 photos per run (its CDN takes
   17-60 s a photo and fails about 1 in 3). Saint-Denis photos 170 s+ (timed out) -> 93-105 s.
+
+## A. Source adapters the region porting agents needed most (sources_draft/*/REPORT.md "Adapters most needed")
+
+Two new adapters in crates/mapmaker/src/sources (no earlier code ported: ORIGIN de.rs/fetch.py read ALKIS/Catastro
+with fixed UTM formulas and per-country code; here every service is a manifest). Probes at 250 m half-size, 2026-12-13.
+
+| # | Task | Status |
+|---|---|---|
+| A1 | `gml_wfs` (gml.rs, gml/xml.rs, gml/reproject.rs): WFS 1.x/2.0 GetFeature over a box, GML 2/3.1/3.2 (Point, LineString, Curve, Ring, Polygon, Surface/PolygonPatch, Multi*, Composite*), any EPSG CRS (srsName checked against the manifest) reprojected through PROJ (tools/reproject.py, pyproj); box placeholders in the service's CRS; properties as dotted local-name fields (`path@attr`, `path[2]`); `Manifest::apply` rules; paging by COUNT/STARTINDEX or a numberMatched check (no silent cap); request headers, per-service connection limit, answer time; ISO-8859-1 answers | done |
+| A2 | `stac_cog` (stac.rs, tools/cog_raster.py): COG files from a STAC API search (newest edition per tile), a static STAC catalogue (collections by extent, items by bbox) or a fixed grid in any EPSG CRS; windowed HTTP-range reads warped to the map's Mercator grid (GDAL via rasterio), newest file first, older ones fill gaps; bands named per layer, `difference` band | done |
+| A3 | Manifests (GML): buildings_es_catastro (+ _parts storeys, parcels_es_catastro), parcels_it_agenzia_entrate, buildings_it_toscana_volumes, buildings/parcels_de_{sn,th,he,st,mv,ni}_alkis (TH older schema: rules on function text; others take the RP rules) | done |
+| A4 | Manifests (COG, provide "dem"): dem_ch_swisstopo (swissSURFACE3D raster + swissALTI3D 0.5 m), dem_ca_hrdem (hrdem-lidar), dem_nz_linz (nz-elevation static catalogue), dem_at_bev_als (50 km EPSG:3035 grid) | done |
+| A5 | LINZ imagery (nz-imagery): 909 collections, 150 MB of collection documents with item links but no item boxes; urban 7.5 cm surveys hold tens of thousands of items. Needs the item names' map-sheet grid (LINZ topo-imagery tile_index.py: 24x36 km sheets with missing row codes) as data, or an index | todo |
+| A6 | Toscana units' eave height (uv_av) is claimed as `eave_height` on `building_part`, which the part concept does not read (it reads height/levels): the parts come in (1889 at Florence) without their heights until the concept reads eave_height | todo (concept) |
+| A7 | Arc segments (gml:Arc in TH parcels, 67 at Erfurt) are read as their three control points, counted in the ledger note | todo |
+
+Probes: Catastro Madrid 813 buildings (year, use, dwellings, type), 2828 parts (storeys), 426 parcels; AdE Rome 272
+parcels; Toscana Florence 1229 units (eave height); ALKIS buildings/parcels Dresden 81/204, Erfurt 830 (744 with
+storeys)/661, Wiesbaden 755/298, Magdeburg 253/344, Schwerin 566/556, Hannover 399/444. Rasters (dsm/dtm/height p50):
+Bern 542/538/9.0 m (0.5 m), Vienna 191/171/20.5 m, Toronto 101/90/10.9 m, Auckland 34.7/22.2/10.7 m (1 m).
+Builds (timeout 170): Madrid 102 s (424 buildings; Catastro is slow: ~50-90 s a request, two connections at most),
+Florence 10 s, Erfurt 99 s, Bern 43 s, Vienna 46 s, Toronto 12 s, Auckland 11 s (first LINZ fetch 140 s: 4101 item
+documents, now cached). Toronto needed naip.json set aside (NAIP has no `countries`, times out in Canada) and Vienna
+roads_at_vienna_kerbs.json (WFS answered non-JSON) - neither is a source of this branch.
+Check: Erfurt with/without the TH ALKIS sources fails the same 5 checks; lots reaching a street 9/240 -> 36/462 failed
+(registered parcels include inner-block parcels). Terrain at Toronto/Auckland/Bern/Vienna now from the 1 m/0.5 m dem.

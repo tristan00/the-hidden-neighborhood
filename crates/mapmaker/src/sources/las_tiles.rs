@@ -115,7 +115,7 @@ struct Edition {
 /// the remainder, `{v:03}` zero-padded to 3 digits (in that order, each optional); filters after
 /// `|`: `year` (the year of an epoch-milliseconds number or of an ISO date) and `after:X` (the
 /// text after the last X). A value the template names that is missing is an error.
-fn fill(t: &str, get: &dyn Fn(&str) -> Option<Value>) -> Result<String> {
+pub(crate) fn fill(t: &str, get: &dyn Fn(&str) -> Option<Value>) -> Result<String> {
     let mut out = String::new();
     let mut rest = t;
     while let Some(i) = rest.find('{') {
