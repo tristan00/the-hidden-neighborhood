@@ -57,6 +57,9 @@ forget = 0.1
 think_s = 1.0
 # a target hidden in a shrub bed lower than the bed is seen only from closer than this (m)
 shrub_reveal_m = 1.0
+# the farthest a mind looks at another body (m): beyond it nothing in a neighbourhood game matters
+# (a person 1.7 m tall at 150 m spans 0.65 degrees; game design bound on the work done)
+reach_m = 150.0
 
 [sound]
 # levels (dB at 1 m) a source makes; a body's footsteps scale with 10 lg(mass / person_kg), the

@@ -1,0 +1,170 @@
+//! Moving vehicles: each route (from the game layer, or a scenario) sends vehicles of its kind along
+//! its line at the rate it gives for the local hour, spawned on the headway's boundaries, driven by
+//! the Intelligent Driver Model behind the vehicle ahead and braking for bodies on the carriageway.
+//! Vehicles are solids while they move (bodies collide with them). Values in `defs/sim/traffic.toml`.
+
+use crate::body::solids::{Form, Owner, Solid, Solids};
+use crate::geom::{self, Pt};
+use crate::replay::hash::Hasher;
+use crate::world::Agent;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Def {
+    pub gap_m: f64,
+    pub headway_s: f64,
+    pub look_m: f64,
+    pub kind: BTreeMap<String, Kind>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Kind {
+    pub size: [f64; 3],
+    pub cruise: f64,
+    pub accel: f64,
+    pub brake: f64,
+}
+
+static D: OnceLock<Def> = OnceLock::new();
+pub fn def() -> &'static Def {
+    map::defs::once(&D, "sim/traffic")
+}
+
+/// a line vehicles drive along, of one kind, so many an hour by local solar hour (24 values)
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Route {
+    pub kind: String,
+    pub line: Vec<Pt>,
+    pub per_hour: Vec<f64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Vehicle {
+    pub route: usize,
+    /// distance along the route's line of the vehicle's front (m)
+    pub s: f64,
+    pub v: f64,
+}
+
+pub struct Traffic {
+    pub routes: Vec<Route>,
+    pub vehicles: Vec<Vehicle>,
+    next: Vec<f64>,
+}
+
+impl Traffic {
+    pub fn new(routes: &[Route]) -> Traffic {
+        Traffic { routes: routes.to_vec(), vehicles: vec![], next: vec![0.0; routes.len()] }
+    }
+
+    fn kind(&self, r: usize) -> &'static Kind {
+        def().kind.get(&self.routes[r].kind).unwrap_or_else(|| panic!("vehicle kind {} is not in defs/sim/traffic.toml", self.routes[r].kind))
+    }
+
+    /// where a vehicle is: front point, direction
+    pub fn place(&self, v: &Vehicle) -> (Pt, Pt) {
+        geom::along(&self.routes[v.route].line, v.s)
+    }
+
+    /// one tick at local solar `hour`, `now` seconds into the run
+    pub fn step(&mut self, solids: &mut Solids, agents: &[Agent], hour: f64, dt: f64, now: f64) {
+        let d = def();
+        // spawn on the headway's boundaries
+        for r in 0..self.routes.len() {
+            let rate = self.routes[r].per_hour.get(hour as usize).copied().unwrap_or(0.0);
+            if rate <= 0.0 || now < self.next[r] {
+                continue;
+            }
+            let k = self.kind(r);
+            let clear = self.vehicles.iter().filter(|v| v.route == r).all(|v| v.s > k.size[0] + d.gap_m);
+            if clear {
+                self.vehicles.push(Vehicle { route: r, s: 0.0, v: k.cruise });
+            }
+            self.next[r] = now + crate::clock::Clock::hour_secs() / rate;
+        }
+        // the Intelligent Driver Model, behind the next vehicle on the route or a body in the way
+        let n = self.vehicles.len();
+        let mut acc = vec![0.0; n];
+        for (i, a) in acc.iter_mut().enumerate() {
+            let v = &self.vehicles[i];
+            let k = self.kind(v.route);
+            let mut gap = f64::INFINITY;
+            let mut dv = 0.0;
+            for (j, o) in self.vehicles.iter().enumerate() {
+                if j != i && o.route == v.route && o.s > v.s {
+                    let g = o.s - self.kind(o.route).size[0] - v.s;
+                    if g < gap {
+                        gap = g;
+                        dv = v.v - o.v;
+                    }
+                }
+            }
+            let line = &self.routes[v.route].line;
+            for b in agents.iter().filter(|b| b.present && b.body.indoor.is_none()) {
+                let (q, _) = geom::line_closest(b.body.p, line);
+                if geom::dist(q, b.body.p) > k.size[1] * 0.5 + b.body.t.radius {
+                    continue;
+                }
+                let s = s_along(line, b.body.p);
+                let g = s - v.s - b.body.t.radius;
+                if g > 0.0 && g < d.look_m.max(gap.min(d.look_m)) && g < gap {
+                    gap = g;
+                    dv = v.v;
+                }
+            }
+            let want = d.gap_m + v.v * d.headway_s + v.v * dv / (2.0 * (k.accel * k.brake).sqrt());
+            let free = 1.0 - (v.v / k.cruise).powi(4);
+            *a = k.accel * (free - if gap.is_finite() { (want.max(0.0) / gap.max(f64::EPSILON)).powi(2) } else { 0.0 });
+        }
+        for (v, a) in self.vehicles.iter_mut().zip(acc) {
+            let k = def().kind.get(&self.routes[v.route].kind).expect("kind");
+            // hard braking is about twice the comfortable rate (IDM's comfortable 1.7-4 m/s2 against
+            // the 8 m/s2 a car stops with on a dry road)
+            let a = a.max(-k.brake * 2.0);
+            v.v = (v.v + a * dt).max(0.0);
+            v.s += v.v * dt;
+        }
+        let routes = &self.routes;
+        self.vehicles.retain(|v| v.s - def().kind[&routes[v.route].kind].size[0] < geom::line_length(&routes[v.route].line));
+        solids.dynamic = self
+            .vehicles
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                let k = self.kind(v.route);
+                let (front, dir) = self.place(v);
+                let back = geom::sub(front, geom::mul(dir, k.size[0]));
+                let z = solids.ground(front);
+                Solid { form: Form::Line { a: back, b: front, half: k.size[1] * 0.5 }, base: z, top: z + k.size[2], ridge: z + k.size[2], grip: "none".into(), gap: 0.0, width: k.size[1], perch: 0.0, doors: vec![], owner: Owner::Vehicle(i), see_through: 0.0 }
+            })
+            .collect();
+    }
+
+    pub fn hash(&self, h: &mut Hasher) {
+        for v in &self.vehicles {
+            h.u64(v.route as u64);
+            h.f64(v.s);
+            h.f64(v.v);
+        }
+    }
+}
+
+/// distance along a line of the point on it closest to p
+fn s_along(line: &[Pt], p: Pt) -> f64 {
+    let mut best = (f64::MAX, 0.0);
+    let mut walked = 0.0;
+    for w in line.windows(2) {
+        let (q, t) = geom::seg_closest(p, w[0], w[1]);
+        let l = geom::dist(w[0], w[1]);
+        let d = geom::dist(p, q);
+        if d < best.0 {
+            best = (d, walked + t * l);
+        }
+        walked += l;
+    }
+    best.1
+}

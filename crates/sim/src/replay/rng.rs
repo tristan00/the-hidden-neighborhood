@@ -12,7 +12,7 @@ const SHIFT_A: u32 = 30;
 const SHIFT_B: u32 = 27;
 const SHIFT_C: u32 = 31;
 /// bits of an f64's mantissa: a draw in 0..1 uses the top 53 bits of a 64-bit word
-const MANTISSA: u32 = 53;
+const MANTISSA: u32 = f64::MANTISSA_DIGITS;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Rng(u64);

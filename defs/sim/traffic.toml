@@ -1,0 +1,42 @@
+# Moving the game layer's vehicles (crates/sim/src/traffic.rs): each route runs vehicles of one kind
+# at the hourly rate it states (the game layer's, from counts where a source gives them); here only
+# how a vehicle drives.
+
+# car-following: the Intelligent Driver Model (Treiber, Hennecke & Helbing, "Congested traffic
+# states in empirical observations and microscopic simulations", Phys. Rev. E 62, 2000): a vehicle
+# keeps a standstill gap `gap_m` and a time gap `headway_s` to what is ahead and brakes
+# comfortably at `brake`; table 1 of the paper gives 2 m, 1.5 s, 1.67 m/s2 for city traffic
+gap_m = 2.0
+headway_s = 1.5
+# the body on the carriageway ahead it looks for (m): a car at 50 km/h needs about 14 m to stop at a
+# comfortable 4 m/s2 after a one-second reaction (v13 humans/run/mod.rs slowed for obstacles 14 m
+# ahead); a body nearer the route's line than half the vehicle's width plus its own radius blocks
+look_m = 14.0
+
+# vehicle kinds: length, width, height (m), cruising speed (m/s), acceleration and comfortable
+# braking (m/s2). Sizes: a mid-size car 4.5 x 1.8 x 1.5 (EU segment C means); a panel van 5.5 x 2.0,
+# 2.45 m high (v13 humans.rs van height); a city bus 12 x 2.55 x 3.05 (Directive (EU) 2015/719 width
+# limit 2.55 m; common low-floor buses 3.0-3.1 m high); a tram 30 x 2.65 x 3.35 (common low-floor
+# trams). Acceleration 2.5 and braking 4.0 (v13 traffic values, inside the IDM's city ranges).
+# Cruising speeds: 30 km/h, the speed of residential streets in many places, until the map states
+# each street's speed limit (observe_streets/street: OSM maxspeed is not read yet).
+[kind.car]
+size = [4.5, 1.8, 1.5]
+cruise = 8.3
+accel = 2.5
+brake = 4.0
+[kind.van]
+size = [5.5, 2.0, 2.45]
+cruise = 8.3
+accel = 2.0
+brake = 4.0
+[kind.bus]
+size = [12.0, 2.55, 3.05]
+cruise = 8.3
+accel = 1.2
+brake = 3.0
+[kind.tram]
+size = [30.0, 2.65, 3.35]
+cruise = 8.3
+accel = 1.2
+brake = 3.0

@@ -1,0 +1,446 @@
+//! The running game: the map and the game layer read once, every body with its mind and needs, the
+//! things' state, households, kingdoms' memory, sounds, vehicles and the clock, stepped one tick at
+//! a time. Deterministic for a seed and the commands given, so a run can be replayed and checked.
+
+use crate::act::{self, Command, Controls};
+use crate::body::nav::{Nav, Walker};
+use crate::body::solids::Solids;
+use crate::body::{self, Body, Event, Gait, Intent};
+use crate::clock::Clock;
+use crate::geom::{self, Pt};
+use crate::mind::needs::Vitals;
+use crate::mind::traits::{size_factor, Traits, PERSON};
+use crate::mind::{self, choose, perceive, Mind};
+use crate::replay::hash::Hasher;
+use crate::replay::rng::Rng;
+use crate::senses::{Light, Senses};
+use crate::traffic::{Route, Traffic};
+use anyhow::{bail, Result};
+use map::game::GameLayer;
+use map::schema::Map;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// what a run starts from (besides the map and the game layer)
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Spec {
+    /// UTC start, "YYYY-MM-DD hh:mm:ss"
+    pub start: String,
+    pub seed: u64,
+    #[serde(default)]
+    pub player: Option<Spawn>,
+    /// bodies a scenario puts down besides the game layer's
+    #[serde(default)]
+    pub spawns: Vec<Spawn>,
+    /// vehicle routes a scenario runs besides the game layer's
+    #[serde(default)]
+    pub routes: Vec<Route>,
+    #[serde(default)]
+    pub weather: Option<Weather>,
+    /// leave out the game layer's residents and dens (a scenario of its own bodies)
+    #[serde(default)]
+    pub bare: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Spawn {
+    pub kind: String,
+    pub at: Pt,
+    #[serde(default)]
+    pub age: f64,
+    #[serde(default)]
+    pub name: String,
+    /// walk there and stop (a scripted course), instead of having a mind
+    #[serde(default)]
+    pub goal: Option<Pt>,
+    #[serde(default)]
+    pub gait: Option<String>,
+}
+
+/// the weather the run is in: air temperature and rain (from the game spec; a climate source
+/// fills it when one is wired)
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
+pub struct Weather {
+    pub air_c: f64,
+    pub rain: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Agent {
+    pub id: u32,
+    pub name: String,
+    /// adult, child, senior, dog, cat for residents; empty for wild animals
+    pub role: String,
+    pub body: Body,
+    pub mind: Mind,
+    pub vitals: Vitals,
+    pub home: Option<usize>,
+    pub den: Option<usize>,
+    pub kingdom: Option<usize>,
+    /// out of the neighbourhood (at work, at school)
+    pub present: bool,
+    pub seed: u64,
+    pub script: Option<Walker>,
+    pub has_mind: bool,
+    /// where it started: the centre of its wanderings when it has no den
+    pub base: Pt,
+}
+
+#[derive(Clone, Debug)]
+pub struct ThingState {
+    pub kind: String,
+    pub p: Pt,
+    pub z: f64,
+    pub home: Option<usize>,
+    pub food: u32,
+    pub lid: u8,
+    pub tipped: bool,
+    pub last_restock: i64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct HomeState {
+    pub raids: u32,
+    pub defences: Vec<String>,
+    /// a motion light at the door, on until this time
+    pub light: Option<f64>,
+}
+
+/// a sound made: where, how loud at 1 m, when, by whom
+#[derive(Clone, Debug)]
+pub struct Noise {
+    pub p: Pt,
+    pub indoor: Option<usize>,
+    pub db: f64,
+    pub t: f64,
+    pub by: u32,
+}
+
+/// a body as the renderer needs it each frame (crates/render_figures Motion)
+#[derive(Clone, Debug, Serialize)]
+pub struct View {
+    pub id: u32,
+    pub kind: String,
+    pub role: String,
+    pub name: String,
+    pub seed: u64,
+    pub age_years: f64,
+    pub height_m: f64,
+    pub mass_kg: f64,
+    pub p: [f64; 3],
+    pub yaw: f64,
+    pub speed: f64,
+    pub gait: String,
+    pub mode: String,
+    pub pose: String,
+    pub prop: String,
+    pub indoor: Option<usize>,
+}
+
+pub struct Sim {
+    pub map: Map,
+    pub layer: GameLayer,
+    pub spec: Spec,
+    pub clock: Clock,
+    pub solids: Solids,
+    pub senses: Senses,
+    pub nav: Option<Nav>,
+    pub agents: Vec<Agent>,
+    pub things: Vec<ThingState>,
+    pub homes: Vec<HomeState>,
+    /// per kingdom: things it shuns, until when (s)
+    pub shun: Vec<BTreeMap<usize, f64>>,
+    pub noises: Vec<Noise>,
+    pub traffic: Traffic,
+    pub rng: Rng,
+    pub controls: Controls,
+    pub player: Option<usize>,
+    /// activity changes and what happened, when `watch` is on
+    pub journal: Vec<String>,
+    pub watch: bool,
+}
+
+impl Sim {
+    pub fn new(map: Map, layer: GameLayer, spec: Spec) -> Result<Sim> {
+        let clock = Clock::new(&spec.start, map.meta.lat, map.meta.lon)?;
+        let mut things = vec![];
+        let mut sizes = vec![];
+        for t in &layer.things {
+            let Some(k) = act::def().thing.get(&t.kind) else { bail!("game layer thing kind {:?} is not in defs/sim/act.toml", t.kind) };
+            sizes.push((t.p, k.radius, k.height));
+            things.push(ThingState { kind: t.kind.clone(), p: t.p, z: t.z, home: t.home, food: k.portions, lid: k.lid, tipped: false, last_restock: i64::MIN });
+        }
+        let solids = Solids::from_map(&map, &layer, &sizes, body::def());
+        let senses = Senses::new(&map, &solids);
+        let nav = Some(Nav::new(&solids, map.meta.half_size));
+        let rng = Rng::new(spec.seed);
+        let homes = vec![HomeState::default(); layer.homes.len()];
+        let shun = vec![BTreeMap::new(); layer.kingdoms.len()];
+        let traffic = Traffic::new(&spec.routes);
+        let mut sim = Sim { map, layer, spec, clock, solids, senses, nav, agents: vec![], things, homes, shun, noises: vec![], traffic, rng, controls: Controls::default(), player: None, journal: vec![], watch: false };
+        sim.populate()?;
+        Ok(sim)
+    }
+
+    fn add(&mut self, kind: &str, role: &str, age: f64, at: Pt, name: String) -> Result<usize> {
+        let id = self.agents.len() as u32;
+        let mut r = self.rng.fork(id as u64);
+        let t = Traits::of(kind, age, size_factor(r.f()))?;
+        let z = self.solids.floor(at, t.radius, f64::MAX, None).0.max(self.solids.ground(at));
+        let at = self.free_spot(at, &t, z);
+        let mut b = Body::new(t, at, self.solids.ground(at).max(z));
+        b.yaw = r.range(-std::f64::consts::PI, std::f64::consts::PI);
+        let vit = Vitals::start(r.f(), r.f());
+        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at });
+        Ok(id as usize)
+    }
+
+    /// the nearest spot to `at`, on rings around it, where the body touches nothing
+    fn free_spot(&self, at: Pt, t: &Traits, z: f64) -> Pt {
+        let probe = |_: Pt| crate::body::solids::Probe { r: t.radius, z0: z + t.step_up, z1: z + t.height, squeeze: t.squeeze, opens: t.person, indoor: None };
+        if self.solids.hit(at, &probe(at)).is_none() {
+            return at;
+        }
+        let step = t.radius * 2.0;
+        for ring in 1..=self.map.meta.half_size.max(step) as usize {
+            let r = step * ring as f64;
+            let n = (std::f64::consts::TAU * r / step).ceil() as usize;
+            for k in 0..n {
+                let a = std::f64::consts::TAU * k as f64 / n as f64;
+                let p = geom::add(at, geom::mul(geom::heading(a), r));
+                if self.solids.hit(p, &probe(p)).is_none() && !self.solids.in_water(p) {
+                    return p;
+                }
+            }
+        }
+        at
+    }
+
+    /// the game layer's residents (indoors at home) and an animal at each den, and the spec's bodies
+    fn populate(&mut self) -> Result<()> {
+        if !self.spec.bare {
+            for h in 0..self.layer.homes.len() {
+                let home = self.layer.homes[h].clone();
+                for (k, r) in home.residents.iter().enumerate() {
+                    let kind = if r.role == "dog" || r.role == "cat" { r.role.clone() } else { PERSON.to_string() };
+                    let i = self.add(&kind, &r.role, r.age as f64, home.door, format!("{}-{h}-{k}", r.role))?;
+                    self.agents[i].home = Some(h);
+                    choose::go_inside(self, i, home.building);
+                }
+            }
+            for d in 0..self.layer.dens.len() {
+                let den = self.layer.dens[d].clone();
+                let i = self.add(&den.species, "", 0.0, den.p, format!("{}-{d}", den.species))?;
+                self.agents[i].den = Some(d);
+                self.agents[i].kingdom = self.layer.kingdoms.iter().position(|k| k.rings.first().is_some_and(|r| geom::inside(den.p, r)));
+                self.agents[i].body.z = self.solids.ground(den.p) + den.z;
+            }
+        }
+        for s in self.spec.spawns.clone() {
+            let i = self.add(&s.kind, "", s.age, s.at, s.name.clone())?;
+            if let Some(g) = s.goal {
+                let gait = s.gait.as_deref().and_then(Gait::parse).unwrap_or(Gait::Walk);
+                self.agents[i].script = Some(Walker::new(g, gait));
+                self.agents[i].has_mind = false;
+            }
+        }
+        if let Some(p) = self.spec.player.clone() {
+            let i = self.add(&p.kind, "", p.age, p.at, if p.name.is_empty() { "player".into() } else { p.name.clone() })?;
+            self.agents[i].has_mind = false;
+            self.player = Some(i);
+        }
+        Ok(())
+    }
+
+    pub fn now(&self) -> f64 {
+        self.clock.secs()
+    }
+
+    pub fn note(&mut self, s: String) {
+        if self.watch {
+            self.journal.push(format!("{} {s}", self.clock.utc()));
+        }
+    }
+
+    /// lights beyond the street lamps: lit windows of awake households at home and motion lights
+    pub fn lights(&self) -> Vec<Light> {
+        let mut v = vec![];
+        if !self.clock.dark() {
+            return v;
+        }
+        for (h, home) in self.layer.homes.iter().enumerate() {
+            let awake = self.agents.iter().any(|a| a.home == Some(h) && a.present && a.body.indoor.is_some() && a.mind.activity().is_none_or(|x| x.pose != "sleep"));
+            if awake {
+                v.extend(choose::windows(self, home.building).into_iter().map(|(p, z)| Light::Window { p, z }));
+            }
+            if self.homes[h].light.is_some_and(|t| t > self.now()) {
+                let l = &crate::senses::def().light;
+                v.push(Light::Point { p: home.door, z: self.solids.ground(home.door) + l.motion_height_m, cd: l.motion_cd });
+            }
+        }
+        v
+    }
+
+    /// one tick: the player's commands, then every body, the vehicles and the clock
+    pub fn step(&mut self, cmds: &[Command]) {
+        let dt = self.clock.dt;
+        let now = self.now();
+        let extra = self.lights();
+        for c in cmds {
+            act::command(self, c);
+        }
+        self.noises.retain(|n| now - n.t <= crate::senses::def().sight.think_s);
+        let mut nav = self.nav.take();
+        for i in 0..self.agents.len() {
+            if !self.agents[i].present {
+                if self.agents[i].has_mind {
+                    choose::away(self, i);
+                }
+                continue;
+            }
+            let intent = if Some(i) == self.player {
+                act::player_intent(self, i)
+            } else if let Some(mut w) = self.agents[i].script.take() {
+                let mut r = self.rng.fork(self.clock.tick ^ i as u64);
+                let it = w.intent(&self.agents[i].body, nav.as_mut().expect("nav"), dt, &mut r).unwrap_or_default();
+                self.agents[i].script = Some(w);
+                it
+            } else if self.agents[i].has_mind {
+                if now >= self.agents[i].mind.next_think {
+                    perceive::think(self, i, &extra);
+                    choose::think(self, i);
+                    self.agents[i].mind.next_think = now + crate::senses::def().sight.think_s;
+                }
+                choose::intent(self, i, nav.as_mut().expect("nav"), dt)
+            } else {
+                Intent::default()
+            };
+            let intent = if !self.agents[i].vitals.can_run() && intent.gait == Some(Gait::Run) { Intent { gait: Some(Gait::Walk), ..intent } } else { intent };
+            let ev = body::step(&mut self.agents[i].body, &intent, &self.solids, dt);
+            self.after_step(i, &ev);
+        }
+        self.nav = nav;
+        self.traffic.step(&mut self.solids, &self.agents, self.clock.hour(), dt, now);
+        act::restock(self);
+        self.clock.advance();
+    }
+
+    fn after_step(&mut self, i: usize, ev: &[Event]) {
+        let a = &mut self.agents[i];
+        a.vitals.step(self.clock.dt, a.body.gait);
+        a.mind.nerve = (a.mind.nerve + act::def().blow.regain * self.clock.dt).min(1.0);
+        let mut notes = vec![];
+        for e in ev {
+            if let Event::Landed { hurt, drop } = e {
+                if *hurt > 0.0 {
+                    a.vitals.hurt(*hurt);
+                    notes.push(format!("{} landed from {drop:.1} m, hurt {hurt:.2}", a.name));
+                }
+            }
+        }
+        for n in notes {
+            self.note(n);
+        }
+        let a = &self.agents[i];
+        if a.body.speed > 0.0 {
+            let surface = if a.body.on.is_some() { "roof" } else { self.senses.surfaces.at(a.body.p) };
+            let db = self.senses.steps(&a.body.t, a.body.gait, surface);
+            let n = Noise { p: a.body.p, indoor: a.body.indoor, db, t: self.now(), by: a.id };
+            // motion lights see what moves near the door
+            let l = &crate::senses::def().light;
+            if let Some(h) = self.layer.homes.iter().position(|h| geom::dist(h.door, n.p) <= l.motion_detect_m) {
+                if self.homes[h].defences.iter().any(|d| d == "motion_light") {
+                    self.homes[h].light = Some(self.now() + l.motion_on_s);
+                }
+            }
+            self.noises.push(n);
+        }
+    }
+
+    /// what the renderer draws for each body present
+    pub fn views(&self) -> Vec<View> {
+        let now = self.now();
+        self.agents
+            .iter()
+            .filter(|a| a.present)
+            .map(|a| {
+                let b = &a.body;
+                let (pose, prop) = if now < a.mind.defence_until { (b.t.defence.as_str(), "") } else { a.mind.pose(now) };
+                View {
+                    id: a.id,
+                    kind: b.t.kind.clone(),
+                    role: a.role.clone(),
+                    name: a.name.clone(),
+                    seed: a.seed,
+                    age_years: b.t.age,
+                    height_m: b.t.height,
+                    mass_kg: b.t.mass,
+                    p: [b.p[0], b.p[1], b.z],
+                    yaw: b.yaw,
+                    speed: b.speed,
+                    gait: b.gait.name().into(),
+                    mode: b.mode.name().into(),
+                    pose: pose.into(),
+                    prop: prop.into(),
+                    indoor: b.indoor,
+                }
+            })
+            .collect()
+    }
+
+    /// the state hash: clock, every body, mind and need, things, homes and vehicles
+    pub fn hash(&self) -> u64 {
+        let mut h = Hasher::default();
+        h.u64(self.clock.tick);
+        h.u64(self.rng.state());
+        for a in &self.agents {
+            let b = &a.body;
+            for v in [b.p[0], b.p[1], b.z, b.yaw, a.vitals.hunger, a.vitals.thirst, a.vitals.stamina, a.vitals.health] {
+                h.f64(v);
+            }
+            h.str(b.mode.name());
+            h.u64(a.mind.act.map_or(u64::MAX, |x| x as u64));
+            h.u64(u64::from(a.present));
+        }
+        for t in &self.things {
+            h.u64(t.food as u64);
+            h.u64(t.lid as u64);
+            h.u64(u64::from(t.tipped));
+        }
+        for x in &self.homes {
+            h.u64(x.raids as u64);
+        }
+        self.traffic.hash(&mut h);
+        h.finish()
+    }
+
+    /// run without bodies moving until the predicate holds or `max_s` passes (skip to when a
+    /// kind is active; settle a town); needs advance, minds re-plan on the next step
+    pub fn skip(&mut self, max_s: f64, until: impl Fn(&Sim) -> bool) {
+        let step = (crate::clock::def().skip_step_s / self.clock.dt).max(1.0) as u64;
+        let end = self.now() + max_s;
+        while self.now() < end && !until(self) {
+            self.clock.jump(step);
+            for a in &mut self.agents {
+                a.vitals.step(step as f64 * self.clock.dt, Gait::Still);
+                a.mind.until = None;
+                a.mind.walker = None;
+                a.mind.next_think = 0.0;
+            }
+        }
+    }
+
+    pub fn by_name(&self, name: &str) -> Option<usize> {
+        self.agents.iter().position(|a| a.name == name)
+    }
+
+    /// the mind table's row named `name` for this body, if any
+    pub fn activity_named(&self, i: usize) -> &str {
+        self.agents[i].mind.activity().map_or("", |a| a.name.as_str())
+    }
+}
+
+/// the reactions table, for minds
+pub fn reacts() -> &'static [mind::React] {
+    &mind::def().react
+}

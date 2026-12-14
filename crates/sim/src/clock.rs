@@ -42,15 +42,18 @@ pub struct Clock {
     sun_at: f64,
 }
 
+/// the year Unix time counts from (POSIX.1-2017, 4.16: seconds since 1970-01-01 00:00 UTC)
+const EPOCH_YEAR: i64 = 1970;
+
 /// days from 1970-01-01 to the first of January of year `y` (y >= 1970)
 fn days_to_year(y: i64) -> i64 {
-    (1970..y).map(|k| year_days(k) as i64).sum()
+    (EPOCH_YEAR..y).map(|k| year_days(k) as i64).sum()
 }
 
 /// "YYYY-MM-DD hh:mm:ss" (UTC, or with a stated offset) as seconds since 1970
 pub fn parse_unix(s: &str) -> Result<f64> {
     let (y, doy, minutes) = map::sun::parse_utc(s).with_context(|| format!("not a date and time: {s:?}"))?;
-    if y < 1970 {
+    if y < EPOCH_YEAR {
         bail!("the game starts after 1970: {s}");
     }
     Ok((days_to_year(y) + doy as i64 - 1) as f64 * SEC_PER_DAY + minutes * MIN_PER_HOUR)

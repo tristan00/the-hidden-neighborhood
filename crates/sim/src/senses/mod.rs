@@ -55,6 +55,7 @@ pub struct SightDef {
     pub forget: f64,
     pub think_s: f64,
     pub shrub_reveal_m: f64,
+    pub reach_m: f64,
 }
 
 #[derive(Deserialize)]

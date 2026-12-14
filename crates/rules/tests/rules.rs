@@ -131,6 +131,18 @@ const ALLOW: &[Allow] = &[
     ("verify/src/scores.rs", "1.5", "const WITHIN_ONE", "\"within one\" level: levels are whole numbers, so under one and a half differs by at most one"),
     // geometry formulas
     ("fill/src/facade/mod.rs", "4.0", "4.0 * a / p", "hydraulic width of a courtyard ring: 4 x area / perimeter"),
+    // the running game (crates/sim): published algorithm constants and unit definitions
+    ("sim/src/clock.rs", "1970", "const EPOCH_YEAR", "POSIX.1: Unix time counts from 1970-01-01"),
+    ("sim/src/replay/hash.rs", "0xcbf29ce484222325", "const FNV_OFFSET", "FNV-1a 64-bit offset basis"),
+    ("sim/src/replay/hash.rs", "0x0100000001b3", "const FNV_PRIME", "FNV-1a 64-bit prime"),
+    ("sim/src/replay/rng.rs", "0x9e3779b97f4a7c15", "const GOLDEN", "SplitMix64 increment (Steele, Lea & Flood 2014)"),
+    ("sim/src/replay/rng.rs", "0xbf58476d1ce4e5b9", "const MIX_A", "SplitMix64 output mix multiplier"),
+    ("sim/src/replay/rng.rs", "0x94d049bb133111eb", "const MIX_B", "SplitMix64 output mix multiplier"),
+    ("sim/src/replay/rng.rs", "30", "const SHIFT_A", "SplitMix64 output mix shift"),
+    ("sim/src/replay/rng.rs", "27", "const SHIFT_B", "SplitMix64 output mix shift"),
+    ("sim/src/replay/rng.rs", "31", "const SHIFT_C", "SplitMix64 output mix shift"),
+    ("sim/src/senses/mod.rs", "10.0", "const DB_POWER", "the decibel: 10 lg of a power ratio (ISO 80000-3)"),
+    ("sim/src/senses/mod.rs", "20.0", "const DB_AMPLITUDE", "the decibel: 20 lg of an amplitude ratio (ISO 80000-3)"),
 ];
 
 /// every Rust and shader source under crates/<name>/src, by crate

@@ -30,9 +30,9 @@ fn nd() -> &'static NavDef {
 }
 
 const BUILDING: u8 = 1;
-const DOOR: u8 = 2;
-const GATE: u8 = 4;
-const WATER: u8 = 8;
+const DOOR: u8 = 1 << 1;
+const GATE: u8 = 1 << 2;
+const WATER: u8 = 1 << 3;
 
 pub struct Nav {
     cell: f64,
