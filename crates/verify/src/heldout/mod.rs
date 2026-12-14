@@ -129,7 +129,10 @@ pub(crate) struct Holdout {
 /// `mapmaker verify`: every holdout, under the named regime (none: every source)
 pub fn run(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<()> {
     let d: Def = map::defs::load("verify")?;
-    let guards = split::guard(&place, &d.split)?;
+    // a refusal is kept beside the map, so the place's report names why it has no held-out numbers
+    let guards = split::guard(&place, &d.split).inspect_err(|e| {
+        let _ = std::fs::write(out.join("verify.json"), json!({"refused": e.to_string()}).to_string());
+    })?;
     std::fs::write(out.join("split.json"), serde_json::to_vec_pretty(&guards)?)?;
     let regime = regime.map(|r| d.regime.iter().find(|x| x.name == r).ok_or_else(|| anyhow::anyhow!("defs/verify.toml: no regime {r} (regimes: {})", d.regime.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")))).transpose()?;
     let half = place.half;

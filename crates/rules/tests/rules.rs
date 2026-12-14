@@ -59,6 +59,7 @@ const ALLOW: &[Allow] = &[
     ("map/src/proj.rs", "4.0", "let mlat = g.lat[0]", "metres per degree of latitude: series in cos 2phi and cos 4phi (defs/geodesy.toml)"),
     ("map/src/proj.rs", "*", "let mlon = g.lon[0]", "metres per degree of longitude: series in cos phi, cos 3phi, cos 5phi (defs/geodesy.toml)"),
     ("verify/src/photos/pose.rs", "4.0", "let disc = (tr * tr / 4.0 - det)", "eigenvalues of a 2x2 matrix: tr/2 +- sqrt(tr^2/4 - det)"),
+    ("verify/src/photos/sheet.rs", "*", "const SPLITMIX", "splitmix64's published increment, multipliers and shifts (Steele, Lea and Flood 2014)"),
     // means of the three colour channels
     ("observe/src/register.rs", "3.0", "b(\"blue\")?) / 3.0", "luma: the mean of the three colour channels"),
     ("sources/src/tiles.rs", "3.0", "p[2] as f64) / 3.0", "luma: the mean of the three colour channels"),

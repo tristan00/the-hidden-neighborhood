@@ -43,13 +43,14 @@ fn num(v: &Value) -> Option<f64> {
 }
 
 /// the EXIF GPS time as "YYYY-MM-DD HH:MM:SS" UTC: GPSDateStamp "YYYY:MM:DD" and GPSTimeStamp,
-/// three rationals (as a list or a map of them)
+/// three rationals (as a list, a map of them, or the API's wikitext list "\n*20/1\n*8/1\n*9/1")
 fn gps_time(meta: &[Value]) -> Option<String> {
     let date = exif(meta, "GPSDateStamp")?.as_str()?.replace(':', "-");
     let t = exif(meta, "GPSTimeStamp")?;
     let parts: Vec<f64> = match t {
         Value::Array(a) => a.iter().filter_map(num).collect(),
         Value::Object(o) => o.values().filter_map(num).collect(),
+        Value::String(s) => s.split(['\n', '*']).filter(|x| !x.trim().is_empty()).filter_map(|x| num(&json!(x))).collect(),
         _ => vec![],
     };
     let [h, m, s] = parts[..] else { return None };
@@ -114,6 +115,8 @@ mod tests {
     fn reads_exif_numbers_and_gps_time() {
         assert_eq!(num(&json!("123/10")), Some(12.3));
         assert_eq!(num(&json!(28)), Some(28.0));
+        let as_text = vec![json!({"name": "GPSDateStamp", "value": "2025:11:06"}), json!({"name": "GPSTimeStamp", "value": "\n*20/1\n*8/1\n*9/1"})];
+        assert_eq!(gps_time(&as_text).as_deref(), Some("2025-11-06 20:08:09"));
         let meta = vec![json!({"name": "GPSDateStamp", "value": "2021:06:05"}), json!({"name": "GPSTimeStamp", "value": ["14/1", "3/1", "59/1"]})];
         assert_eq!(gps_time(&meta).as_deref(), Some("2021-06-05 14:03:59"));
     }

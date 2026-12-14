@@ -28,7 +28,8 @@ pub(crate) fn sharpness(g: &image::GrayImage) -> f64 {
     let (mut s, mut ss, mut n) = (0.0, 0.0, 0.0);
     for y in 1..h - 1 {
         for x in 1..w - 1 {
-            let l = p(x - 1, y) + p(x + 1, y) + p(x, y - 1) + p(x, y + 1) - 4.0 * p(x, y);
+            let c = p(x, y);
+            let l = (p(x - 1, y) - c) + (p(x + 1, y) - c) + (p(x, y - 1) - c) + (p(x, y + 1) - c);
             s += l;
             ss += l * l;
             n += 1.0;

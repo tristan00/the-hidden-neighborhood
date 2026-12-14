@@ -112,8 +112,12 @@ min_side = 360
 black = 0
 white = 255
 max_clipped = 0.5
-# blur: to be measured (`mapmaker photos-calibrate`) on development-site views
-min_sharpness = 0.0
+# blur: the sharpness (variance of the 4-neighbour Laplacian at sharp_width wide) below which the
+# segmenter's labels stop being stable. Measured by tools/blur_stability.py on 40 development-site
+# views (fr_0009, fr_0012, fr_0017; seed [sample]), 2026-12-13: blurred by a Gaussian of radius 1.5
+# px, 83% of views change more labels than a one-pixel shift of the sharp view does (the
+# segmenter's own jitter, median 1.6%); at radius 1.0 px 38% do. The median sharpness at 1.5 px:
+min_sharpness = 18.5
 sharp_width = 640
 
 # side-by-side sheets (`mapmaker photos-sheet`): a seeded draw across drives
@@ -137,6 +141,14 @@ pitch_offset = 8.0
 # development sites with Panoramax panoramas that state their tilt, more than 10 km from every test
 # place (defs/verify.toml min_distance_m); fr_0002 was tried and has none
 calibration_sites = ["fr_0009", "fr_0012", "fr_0017"]
+
+# named viewpoints of a built map (`mapmaker views`): 16:9 like the street photos (KartaView 1280x720,
+# cut panoramas 960x540) and the middle of
+# a phone's field of view range, so the views read like the street photos
+[views]
+per_kind = 4
+size = [960, 540]
+hfov = 67.5
 
 [boundary]
 sky = "sky"
@@ -202,6 +214,8 @@ school_sign = ["sign", 0.3]
 crossing_sign = ["sign", 0.3]
 warning_sign = ["sign", 0.3]
 storm_inlet = ["ignore", 0.0]
+# a manhole cover lies flush in the road: the photos label it road (Mapillary "Manhole" is a road class above)
+manhole = ["ignore", 0.0]
 yield_sign = ["sign", 0.3]
 sign = ["sign", 0.3]
 fire_hydrant = ["furniture", 0.15]

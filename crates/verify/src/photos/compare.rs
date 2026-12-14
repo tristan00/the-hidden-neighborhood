@@ -167,7 +167,8 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
         let mv_hi = if s.pose.fov_from == FovFrom::Unknown { view::render(scene, &cam(s.pose.hfov_hi), ow, oh) } else { mv.clone() };
         add(&mut conf_hi, &mv_hi, &s.full, &ignore);
         let sun = map::sun::elevation(&s.p.time, s.p.lat, s.p.lon);
-        let month = s.p.time.get(5..7).unwrap_or("??").to_string();
+        // the month of "YYYY-MM-DD ..." (the services' time stamps)
+        let month = s.p.time.split(['-', ' ', 'T']).nth(1).unwrap_or("unknown").to_string();
         for key in [format!("pose heading from {:?}", s.pose.heading_from), format!("pose pitch from {:?}", s.pose.pitch_from), format!("field of view from {:?}", s.pose.fov_from), format!("sun elevation {}", band(sun.unwrap_or(f64::NAN), &d.sun_bands)), format!("month {month}")] {
             add(by.entry(key).or_insert_with(new_conf), &mv, &s.full, &ignore);
         }

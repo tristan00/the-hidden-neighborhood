@@ -69,6 +69,8 @@ pub fn gather(dir: &Path) -> Result<(Value, Vec<String>)> {
     let held_list = held.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
     if held.is_none() {
         missing.push("held-out: verify.json (run `mapmaker verify`)".into());
+    } else if held.as_ref().is_some_and(|h| h["refused"].is_string()) {
+        // the verification refused to run here (heldout::split guard): its reason stands for every holdout
     } else {
         for h in &names.holdout {
             match held_list.iter().find(|r| r["holdout"] == h.name.as_str()) {
@@ -99,7 +101,7 @@ pub fn gather(dir: &Path) -> Result<(Value, Vec<String>)> {
         missing.push("photos: pose_accuracy.json (run `mapmaker photos-pose`)".into());
     }
     let report = json!({
-        "coherence": check, "held_out": held_list, "photos": photos,
+        "coherence": check, "held_out": held_list, "held_out_refused": held.as_ref().and_then(|h| h.get("refused").cloned()), "photos": photos,
         "pose_accuracy": pose.map(|p| json!({"cases": p["posed_cases"], "with_metadata_fov": p["with_metadata_fov"], "photo_only_fov": p["photo_only_fov"], "position_across_drive_m": p["position_across_drive_m"], "reason": reason(&p)})),
         "missing": missing,
     });

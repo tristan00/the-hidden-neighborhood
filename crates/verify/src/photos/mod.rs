@@ -31,6 +31,7 @@ pub mod probe;
 mod quality;
 mod score;
 pub mod sheet;
+pub mod views;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -136,6 +137,8 @@ pub(crate) struct Def {
     quality: quality::QualityDef,
     pub(crate) sample: sheet::SampleDef,
     pub(crate) accuracy: accuracy::AccuracyDef,
+    /// named viewpoints of a map (`views`)
+    views: views::ViewsDef,
     /// per-column boundaries compared (`compare::boundaries`)
     boundary: compare::BoundaryDef,
 }

@@ -132,7 +132,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         "report" => {
-            // mapmaker report <map dir> [--floorplans] | probe-map <map dir> X,Y [--radius M] | report --determinism --place ID
+            // mapmaker report <map dir> [--floorplans] | probe-map <map dir> X,Y [--radius M] | views <map dir> | report --determinism --place ID
             if args.iter().any(|a| a == "--determinism") {
                 let (place, out) = place_of(&args, &root)?;
                 let (map, mut ledger) = build::build(place, Ledger::default(), &concepts::run);
@@ -162,6 +162,11 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&verify::photos::probe::probe(&dir, xy[0], xy[1], radius)?)?);
             Ok(())
         }
+        "views" => {
+            let dir = PathBuf::from(args.get(1).context("map directory")?);
+            println!("{} named viewpoints -> {}", verify::photos::views::run(&dir)?.len(), dir.join("views").display());
+            Ok(())
+        }
         "photos-sheet" => {
             let dir = PathBuf::from(args.get(1).context("map directory")?);
             let out = PathBuf::from(arg(&args, "--out").context("--out DIR")?);
@@ -170,6 +175,6 @@ fn main() -> Result<()> {
             println!("{}", verify::photos::sheet::run(&dir, &out, &label)?.display());
             Ok(())
         }
-        _ => bail!("usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | check <map dir> | photos <map dir> | photos-pose <map dir> | photos-pose --site ID | photos-pose --calibrate | photos-sheet <map dir> --out DIR [--label NAME] | report <map dir> [--floorplans] | probe-map <map dir> X,Y [--radius M] | report --determinism --place ID | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID [--regime NAME] | verify --site ID [--regime NAME] | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K]"),
+        _ => bail!("usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | check <map dir> | photos <map dir> | photos-pose <map dir> | photos-pose --site ID | photos-pose --calibrate | photos-sheet <map dir> --out DIR [--label NAME] | report <map dir> [--floorplans] | probe-map <map dir> X,Y [--radius M] | views <map dir> | report --determinism --place ID | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID [--regime NAME] | verify --site ID [--regime NAME] | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K]"),
     }
 }
