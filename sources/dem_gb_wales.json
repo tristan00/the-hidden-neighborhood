@@ -1,0 +1,91 @@
+{
+ "id": "dem_gb_wales",
+ "name": "Welsh Government LiDAR 2020-22 1 m DSM and DTM",
+ "license": "Open Government Licence v3 (Welsh Government)",
+ "notes": [
+  "1 km GeoTIFF tiles listed by the WFS tile catalogue geonode:welsh_government_lidar_tile_catalogue_2020_2023 on datamap.gov.wales (read 2026-12-13: properties british_gr, dtm_link, dsm_link written without a scheme, date, year; 22473 tiles), as the remote found them.",
+  "Provides \"dem\" (dsm, dtm, height = dsm - dtm) unless lidar, as sources/dem_nl_ahn4.json."
+ ],
+ "role": "raster",
+ "adapter": "stac_cog",
+ "priority": 0,
+ "provides": "dem",
+ "coverage": [
+  [
+   51.3,
+   -5.4,
+   53.5,
+   -2.6
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "sample": [
+  51.48,
+  -3.18
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "layers": [
+   {
+    "items": {
+     "kind": "catalogue",
+     "url": "https://datamap.gov.wales/geoserver/ows?service=WFS&version=2.0.0&request=GetFeature&typeNames=geonode:welsh_government_lidar_tile_catalogue_2020_2023&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326",
+     "prefix": "https://",
+     "edition": "year",
+     "link": "dsm_link"
+    },
+    "bands": [
+     "dsm"
+    ],
+    "resampling": "bilinear",
+    "max_files": 4
+   },
+   {
+    "items": {
+     "kind": "catalogue",
+     "url": "https://datamap.gov.wales/geoserver/ows?service=WFS&version=2.0.0&request=GetFeature&typeNames=geonode:welsh_government_lidar_tile_catalogue_2020_2023&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326",
+     "prefix": "https://",
+     "edition": "year",
+     "link": "dtm_link"
+    },
+    "bands": [
+     "dtm"
+    ],
+    "resampling": "bilinear",
+    "max_files": 4
+   }
+  ],
+  "pixel_m": 1.0,
+  "max_px": 2000,
+  "max_nodata_share": 0.5,
+  "script": "tools/cog_raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "rasterio",
+    "rasterio"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ]
+  ],
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  },
+  "difference": [
+   "height",
+   "dsm",
+   "dtm"
+  ]
+ }
+}

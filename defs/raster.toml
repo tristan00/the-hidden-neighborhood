@@ -1,6 +1,12 @@
 # tools/raster.py: what it measures about a point cloud besides its rasters, written beside each
 # raster as <raster>.json for the ledger (SRC3, SRC10, SRC11, VEG112, SRC16), and the ECW reader.
 
+[fetch]
+# the lidar is fetched this far beyond the square on every side (SRC4), so what stands on its edge is
+# measured whole: the largest urban crowns spread about 30 m (London plane, Platanus x hispanica, mature
+# spread 25-30 m: RHS plant entry), a radius of 15 m
+buffer_m = 15.0
+
 [date]
 # acquisition dates from the points' GPS time: the 1st and 99th percentiles, so a few stray stamps
 # do not stretch the span (remote lidar/las.rs); only adjusted standard GPS time (LAS 1.2+ global

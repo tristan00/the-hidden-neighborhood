@@ -11,7 +11,7 @@
 #        warped to the job's box like tools/cog_raster.py: job {"merc", "width", "height",
 #        "files": [paths, newest first], "bands": [1-based]}; needs a GDAL with the ECW driver
 # params: merc [w,s,e,n], wkt (the points' coordinate system, null for Web Mercator; heights are in
-#   its vertical unit, else its horizontal one), width, height, ground [classes], noise [classes], above (m), low_min (m), mid [lo, hi] (m),
+#   its vertical unit, else its horizontal one), width, height, ground [classes], noise [classes], remap [[from, to]], above (m), low_min (m), mid [lo, hi] (m),
 #   profile [edges] (m), vegetation [classes],
 #   fill_cells: a cell no return fell in takes the nearest cell's values within this many cells (dsm, multi, first, low),
 #   proj_dir (also in --box): a folder of PROJ grid files the transformation needs (null: none),
@@ -199,17 +199,24 @@ def rasterize(paths, out, p, points_out):
             if to_merc is not None:
                 x, y = to_merc.transform(x, y)
             k = (x >= w) & (x < e) & (y >= s) & (y < n)
+            names = set(las.point_format.dimension_names)
+            # SRC9: points the provider flags withheld (LAS 1.4 R15 classification flag) are not data
+            if "withheld" in names:
+                k &= ~np.asarray(las.withheld, dtype=bool)
             if not k.any():
                 continue
             xs.append(x[k]); ys.append(y[k]); zs.append(np.asarray(las.z)[k] * zscale)
             cl.append(np.asarray(las.classification)[k]); rn.append(np.asarray(las.return_number)[k]); nr.append(np.asarray(las.number_of_returns)[k])
-            names = set(las.point_format.dimension_names)
             if std and "gps_time" in names:
                 gt.append(np.asarray(las.gps_time)[k])
     if not xs:
         sys.exit("no points in the box")
     x = np.concatenate(xs); y = np.concatenate(ys); z = np.concatenate(zs)
     c = np.concatenate(cl); r = np.concatenate(rn); m = np.concatenate(nr)
+    # SRC9: a provider's own or synthetic classes read as the standard ones its manifest names
+    # (`remap` [[from, to], ...]); then noise classes are dropped
+    for a, b in p.get("remap") or []:
+        c = np.where(c == a, b, c).astype(c.dtype)
     keep = ~np.isin(c, noise)
     x, y, z, c, r, m = x[keep], y[keep], z[keep], c[keep], r[keep], m[keep]
     col = np.clip(((x - w) / (e - w) * W).astype(np.int64), 0, W - 1)

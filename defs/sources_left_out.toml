@@ -194,19 +194,19 @@ checked = "2026-12-13"
 written = false
 
 [[source]]
-id = "dem_gb_wales_lidar"
-host = "datamap.gov.wales"
-kind = "no_service"
-reason = "Welsh Government LiDAR 2020-22 1 m DSM/DTM: GeoTIFF tiles linked from a WFS tile catalogue; the GeoServer offers no WCS coverage of them (DescribeCoverage geonode__LiDAR_1m_2020_22_DSM_16bit_COG: not found)"
-reply = "Could not find the requested coverage(s)"
-checked = "2026-12-13"
-written = false
-
-[[source]]
 id = "dem_de_saxony"
 host = "geocloud.landesvermessung.sachsen.de"
 kind = "no_service"
 reason = "Saxony DGM1/DOM1: files on a Nextcloud share (public.php/dav), no service, index or grid naming"
 reply = "share only"
+checked = "2026-12-13"
+written = false
+
+[[source]]
+id = "lidar_nl_ahn5_geotiles"
+host = "geotiles.citg.tudelft.nl"
+kind = "refused"
+reason = "AHN5 point cloud tiles (TU Delft GeoTiles) for the Netherlands outside AHN6: the host does not answer (PL5; asked again 2026-12-13, no reply in 30 s)"
+reply = "no answer"
 checked = "2026-12-13"
 written = false

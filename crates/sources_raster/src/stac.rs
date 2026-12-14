@@ -95,6 +95,10 @@ enum Items {
     /// files named by their place on a square grid in EPSG `crs`: `url` with {x} {y}, the cell's
     /// south-west corner (a multiple of `size`), or {xi} {yi}, the same corner counted in cells
     Grid { crs: u32, size: f64, url: String },
+    /// a tile catalogue answering GeoJSON features over a lon/lat box (a WFS GetFeature): `url` with
+    /// {s} {w} {n} {e}; each feature's `link` property is its file (`prefix` put before a link
+    /// written without a scheme), newest `edition` first
+    Catalogue { url: String, link: String, #[serde(default)] prefix: String, edition: String },
 }
 
 /// A national map-sheet grid as data: sheets `width` x `height` in EPSG `crs`, the first row's top
@@ -271,6 +275,15 @@ fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache:
                 y += size;
             }
             let note = format!("{} grid cell(s)", out.len());
+            Ok((out, note))
+        }
+        Items::Catalogue { url, link, prefix, edition } => {
+            let q = url.replace("{s}", &s.to_string()).replace("{w}", &w.to_string()).replace("{n}", &n.to_string()).replace("{e}", &e.to_string());
+            let (j, _) = net::cached_json_index(&cache.join(format!("catalogue_{}.json", net::hash8(&q))), || net::get_json_named(&q))?;
+            let mut feats: Vec<&Value> = j["features"].as_array().with_context(|| format!("no features in the answer to {q}"))?.iter().collect();
+            feats.sort_by(|a, b| b["properties"][edition].to_string().cmp(&a["properties"][edition].to_string()));
+            let out: Vec<String> = feats.iter().filter_map(|f| f["properties"][link].as_str()).map(|h| if h.contains("://") { h.to_string() } else { format!("{prefix}{h}") }).collect();
+            let note = format!("{} catalogue tile(s)", out.len());
             Ok((out, note))
         }
     }

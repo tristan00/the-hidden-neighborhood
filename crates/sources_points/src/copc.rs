@@ -34,6 +34,9 @@ struct Params {
     /// classification codes of vegetation returns (ASPRS LAS 1.4: 3, 4, 5 low, medium, high vegetation)
     #[serde(default)]
     vegetation: Vec<u8>,
+    /// a provider's own or synthetic classes read as standard ones: [from, to] (SRC9)
+    #[serde(default)]
+    remap: Vec<[u8; 2]>,
     script: String,
     python: String,
     packages: Vec<(String, String)>,
@@ -42,7 +45,7 @@ struct Params {
 
 pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let p: Params = serde_json::from_value(m.params.clone()).with_context(|| format!("{} params", m.id))?;
-    let (s, w, n, e) = proj.bbox(half);
+    let (s, w, n, e) = proj.bbox(half + crate::buffer_m()?);
     let cache = net::cache_root().join(&m.id);
     let q = p.index.replace("{s}", &s.to_string()).replace("{w}", &w.to_string()).replace("{n}", &n.to_string()).replace("{e}", &e.to_string());
     let (j, _) = net::cached_json_index(&cache.join(format!("index_{}.json", net::hash8(&q))), || net::get_json(&q))?;
@@ -69,6 +72,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         mid: p.mid,
         profile: &p.profile,
         vegetation: &p.vegetation,
+        remap: &p.remap,
         script: &p.script,
         python: &p.python,
         packages: &p.packages,
