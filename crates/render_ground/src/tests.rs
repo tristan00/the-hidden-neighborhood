@@ -70,7 +70,7 @@ fn kerbs_are_as_high_as_stated_and_slope_to_a_dropped_kerb() {
 fn bridges_and_tracks_on_their_bed() {
     let mut m = map();
     m.rails[0].in_street = false;
-    m.bridges.push(Bridge { kind: "bridge".into(), rings: vec![square(30.0, 0.0, 5.0)] });
+    m.bridges.push(Bridge { kind: "bridge".into(), rings: vec![square(30.0, 0.0, 5.0)], ..Default::default() });
     let p = by_material(&m, None);
     assert!(p["sleeper"].triangles() > 0 && p["ballast"].triangles() > 0);
     assert!(p["rail"].bounds().unwrap().1[2] > 0.5, "rails on sleepers on ballast");
