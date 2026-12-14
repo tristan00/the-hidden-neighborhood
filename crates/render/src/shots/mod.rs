@@ -148,7 +148,7 @@ fn step(
     let (flag, out, failures) = (written.clone(), shot.out.clone(), shots.failures.clone());
     let l = *lighting;
     let bench = frame_times(&shots.times, defs.stream.percentile).map(|[mean, median, p, worst]| format!("; frame times (s) mean {mean:.4}, median {median:.4}, at the {} quantile {p:.4}, worst {worst:.4}", defs.stream.percentile)).unwrap_or_default();
-    let line = format!("sun {:.1} deg up at {:.0} deg, daylight {:.0} lux, EV100 {:.2}, lamps {}; {}{bench}", l.elevation, l.azimuth, l.daylight_lux, l.ev100, if l.lamps_on { "on" } else { "off" }, stats.line(&defs.stream));
+    let line = format!("sun {:.1} deg up at {:.0} deg, daylight {:.0} lux, EV100 {:.2}, lamps {}, moon {:.1} deg up, {:.2} lit; {}{bench}", l.elevation, l.azimuth, l.daylight_lux, l.ev100, if l.lamps_on { "on" } else { "off" }, l.moon.elevation, l.moon.lit, stats.line(&defs.stream));
     let sd = defs.stream.clone();
     commands.spawn(Screenshot::image(target.0.clone())).observe(move |shot: On<ScreenshotCaptured>| {
         match write(&shot, &out, &sd) {

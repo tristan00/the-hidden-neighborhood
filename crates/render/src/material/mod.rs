@@ -80,6 +80,8 @@ pub struct SurfaceUniform {
     /// the cutaway: the walker's eye and the radius (0 off); the camera and whether solid
     pub cut: Vec4,
     pub cut_from: Vec4,
+    /// x: the luminance (cd/m2) of the surroundings, lighting what sees no sky
+    pub bounce: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -120,6 +122,7 @@ fn uniform(row: &Row, w: &Weather, d: &WeatherDef) -> SurfaceUniform {
         snow: Vec4::new(s.red, s.green, s.blue, 1.0),
         cut: Vec4::ZERO,
         cut_from: Vec4::new(0.0, 0.0, 0.0, flag(row.solid)),
+        bounce: Vec4::ZERO,
     }
 }
 
@@ -153,12 +156,14 @@ pub fn build(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, images: &m
 }
 
 /// the weather or the lamps changed: every material follows
-pub fn follow(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, lamps_on: bool, table: &Table, materials: &mut Assets<World>) {
+#[allow(clippy::too_many_arguments)]
+pub fn follow(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, lamps_on: bool, surround: f64, table: &Table, materials: &mut Assets<World>) {
     for (key, h) in &table.handles {
         let (Some(mut m), Some(row)) = (materials.get_mut(h), defs.material.get(key)) else { continue };
         let cut = (m.extension.u.cut, m.extension.u.cut_from);
         m.extension.u = uniform(row, weather, wd);
         (m.extension.u.cut, m.extension.u.cut_from) = (cut.0, cut.1.truncate().extend(m.extension.u.cut_from.w));
+        m.extension.u.bounce = Vec4::new(surround as f32, 0.0, 0.0, 0.0);
         let glow = if lamps_on { row.glow } else { 0.0 };
         m.base.emissive = LinearRgba::rgb(glow, glow, glow);
     }

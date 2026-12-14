@@ -1,7 +1,7 @@
 # How the map is drawn at interactive rates (crates/render/src/stream/): every piece is cut into
 # square chunks, each chunk drawn at full detail near the camera and simplified further out.
-# Offline frames (--shot, --poses) always draw every chunk at full detail: what they show never
-# depends on where the camera is.
+# Offline frames (--shot, --poses) draw everything at full detail, one mesh per material (no
+# chunks): what they show never depends on where the camera is.
 
 # chunk side (m): the v5 client's 64 m (LOST_WORK 3.8: 3,000 to 560 draw calls on the test place);
 # the collision grid uses the same cells

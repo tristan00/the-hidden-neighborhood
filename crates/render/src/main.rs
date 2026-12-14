@@ -73,7 +73,7 @@ fn main() -> Result<()> {
     }
     let lens = Lens { fov: a.fov, far: stream::reach(&pieces) };
     let started = Instant::now();
-    let chunks = stream::chunks(&pieces, &defs)?;
+    let chunks = stream::chunks(&pieces, &defs, a.shots.is_none())?;
     let stats = Stats { build_s: started.elapsed().as_secs_f64(), ..default() };
     let conditions = light::conditions(&defs, &map.meta, a.when.day, a.when.hour, a.when.utc.as_deref(), a.when.weather.as_deref())?;
     let mut app = App::new();

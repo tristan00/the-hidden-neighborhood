@@ -10,4 +10,7 @@ join = 0.3
 # a raised kerb slopes down to a dropped kerb over 1.5 m: the flared side of a kerb ramp, at most
 # 1:10 (ADA 2010 406.3; UK Inclusive Mobility 2021 4.6: transition kerbs 0.9-1.5 m)
 flare = 1.5
-colour = [205, 205, 200]
+# concrete or granite kerb stone: albedo about 0.35 (new Portland cement concrete 0.35-0.40, aged
+# 0.20-0.30, Pomerantz et al. 2000, LBNL-43442; granite 0.3), sRGB 160 is linear 0.35
+# (the earlier 205, linear 0.61, read as a polished tube along every street)
+colour = [160, 160, 156]

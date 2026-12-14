@@ -75,8 +75,9 @@ pub struct Chunk {
 }
 
 /// the pieces cut into chunks by where each triangle's centroid falls; triangles of pieces drawn
-/// with the same row share a chunk mesh
-pub fn chunks(pieces: &[Piece], defs: &Defs) -> Result<Vec<Chunk>> {
+/// with the same row share a chunk mesh. Without chunks (offline frames, which draw everything at
+/// full detail) every row is one mesh: one draw call per material
+pub fn chunks(pieces: &[Piece], defs: &Defs, chunked: bool) -> Result<Vec<Chunk>> {
     let rows: Vec<String> = pieces.iter().map(|p| defs.materials.row(&p.material).map(|(k, _)| k.to_string())).collect::<Result<_>>()?;
     let solid: Vec<bool> = rows.iter().map(|r| defs.materials.material[r].solid).collect();
     let meshes: Vec<&Tris> = pieces.iter().map(|p| &p.mesh).collect();
@@ -88,8 +89,8 @@ pub fn chunks(pieces: &[Piece], defs: &Defs) -> Result<Vec<Chunk>> {
         for t in 0..m.triangles() {
             let v = [3 * t, 3 * t + 1, 3 * t + 2];
             let c: Vec<f64> = (0..2).map(|k| v.iter().map(|&i| m.positions[i][k] as f64).sum::<f64>() / v.len() as f64).collect();
-            let (i, j) = ((c[0] / size).floor() as i64, (c[1] / size).floor() as i64);
-            let centre = [(i as f64 + 0.5) * size, (j as f64 + 0.5) * size, 0.0];
+            let (i, j) = if chunked { ((c[0] / size).floor() as i64, (c[1] / size).floor() as i64) } else { (0, 0) };
+            let centre = if chunked { [(i as f64 + 0.5) * size, (j as f64 + 0.5) * size, 0.0] } else { [0.0; 3] };
             let ch = out.entry((row.clone(), i, j)).or_insert_with(|| Chunk { row: row.clone(), centre, tris: Tris::default(), sky: vec![] });
             for &k in &v {
                 let q = m.positions[k];

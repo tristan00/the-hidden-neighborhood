@@ -85,6 +85,31 @@ reach = 40.0
 rings = 4
 bearings = 8
 
+[moon]
+# the moon's place: the Astronomical Almanac's low-precision formulae (about 1 degree; also in
+# Meeus 1998, Astronomical Algorithms, ch. 47 leading terms), days counted from J2000.0
+epoch_year = 2000
+longitude = [218.316, 13.176396]
+anomaly = [134.963, 13.064993]
+latitude_arg = [93.272, 13.229350]
+longitude_term = 6.289
+latitude_term = 5.128
+obliquity = 23.439
+# Greenwich mean sidereal time (Meeus 1998, eq. 12.4, linear terms)
+sidereal = [280.46061837, 360.98564736629]
+# a full moon high in a clear sky: about 0.3 lux (Kyba, Mohar & Posch 2017, "How bright is
+# moonlight?", Astronomy & Geophysics 58(1)); dimmed by the lit share of its disc
+full_lux = 0.3
+
+[bounce]
+# light reflected by the surroundings (facades, ground) onto what does not see the sky: one bounce,
+# the obstructions' luminance = albedo x the mean illuminance on a vertical surface of any bearing
+# (direct beam x cos(elevation) / pi, half the sky's diffuse light, half the light the ground
+# reflects), reaching each vertex over the share of its hemisphere that sees no sky (the BRE
+# daylight factor's externally reflected component works the same way). Albedo of facades: brick
+# 0.20-0.40, concrete 0.10-0.35 (Oke 1987, Boundary Layer Climates, table 1.1): the middle, 0.3
+surround_albedo = 0.3
+
 [fog]
 # haze in front of the scene is the engine's atmosphere (its aerial perspective); weather with a
 # visibility (mist, fog, rain) adds the extinction of that visibility (Koschmieder: 2% contrast

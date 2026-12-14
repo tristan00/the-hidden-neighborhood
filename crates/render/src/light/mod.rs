@@ -6,6 +6,7 @@
 //! light at night. Everything follows the render time and the weather; nothing follows the camera.
 
 pub mod lamps;
+pub mod moon;
 pub mod occlusion;
 pub mod sky;
 pub mod weather;
@@ -64,6 +65,12 @@ pub struct FogDef {
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
+pub struct BounceDef {
+    pub surround_albedo: f64,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct LightDef {
     pub time: TimeDef,
     pub sun: SunDef,
@@ -72,6 +79,8 @@ pub struct LightDef {
     pub sky: SkyDef,
     pub shadows: ShadowsDef,
     pub occlusion: OcclusionDef,
+    pub bounce: BounceDef,
+    pub moon: moon::MoonDef,
     pub fog: FogDef,
     pub lamps: LampsDef,
     pub planck: PlanckDef,
@@ -98,10 +107,15 @@ pub struct Lighting {
     pub daylight_lux: f64,
     pub ev100: f64,
     pub lamps_on: bool,
+    pub moon: moon::MoonAt,
 }
 
 #[derive(Component)]
 pub struct Sun;
+
+/// the moon: a second light of the atmosphere, without shadow maps (one shadowing light)
+#[derive(Component)]
+pub struct Moon;
 
 /// the cloud deck: a dome over everything, as opaque as the cloud cover, glowing with the
 /// overcast sky's luminance (a uniform sky: luminance = diffuse illuminance / pi); the engine's
@@ -145,6 +159,7 @@ fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, lens: Res<cr
         Transform::default(),
         Sun,
     ));
+    commands.spawn((DirectionalLight { illuminance: 0.0, shadow_maps_enabled: false, ..default() }, Transform::default(), Moon));
     lamps::spawn(&mut commands, &map.0, &d.lamps, &d.planck);
     let deck = standard.add(StandardMaterial { base_color: Color::NONE, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, ..default() });
     // beyond everything the map draws
@@ -156,7 +171,8 @@ fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, lens: Res<cr
 pub fn lighting(c: &Conditions, meta: &map::schema::Meta, d: &LightDef) -> Lighting {
     let s = c.time.sun(meta.lat, meta.lon);
     let day = sky::daylight(s.elevation, c.weather.cloud, d.sun.outside_lux, &d.daylight);
-    Lighting { elevation: s.elevation, azimuth: s.azimuth, daylight_lux: day.global, ev100: sky::ev100(day.global, &d.exposure), lamps_on: day.global < d.lamps.switch_lux }
+    let moon = moon::at(&c.time, meta.lat, meta.lon, (s.azimuth, s.elevation), &d.moon);
+    Lighting { elevation: s.elevation, azimuth: s.azimuth, daylight_lux: day.global, ev100: sky::ev100(day.global, &d.exposure), lamps_on: day.global < d.lamps.switch_lux, moon }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -167,7 +183,8 @@ fn follow(
     table: Res<Table>,
     mut materials: ResMut<Assets<World>>,
     mut now: ResMut<Lighting>,
-    mut sun: Query<(&mut Transform, &mut DirectionalLight), With<Sun>>,
+    mut sun: Query<(&mut Transform, &mut DirectionalLight), (With<Sun>, Without<Moon>)>,
+    mut moon_light: Query<(&mut Transform, &mut DirectionalLight), (With<Moon>, Without<Sun>)>,
     mut lamps: Query<&mut Visibility, With<Lamp>>,
     mut cams: Query<(&mut Exposure, &mut DistanceFog)>,
     mut ambient: ResMut<GlobalAmbientLight>,
@@ -185,6 +202,13 @@ fn follow(
         *t = Transform::default().looking_to(-to_sun, Vec3::Y);
         light.illuminance = (d.sun.outside_lux * day.direct) as f32;
         light.shadow_maps_enabled = s.elevation > 0.0;
+    }
+    let m = l.moon;
+    let (mel, maz) = (m.elevation.to_radians(), m.azimuth.to_radians());
+    let to_moon = to_bevy([maz.sin() * mel.cos(), maz.cos() * mel.cos(), mel.sin()]).normalize();
+    for (mut t, mut light) in &mut moon_light {
+        *t = Transform::default().looking_to(-to_moon, Vec3::Y);
+        light.illuminance = (moon::lux(&m, &d.moon) * day.direct) as f32;
     }
     for mut v in &mut lamps {
         *v = if l.lamps_on { Visibility::Inherited } else { Visibility::Hidden };
@@ -207,7 +231,8 @@ fn follow(
             m.emissive = grey * (day.sky / std::f64::consts::PI) as f32;
         }
     }
-    material::follow(&defs.materials, &conditions.weather, &defs.weather, l.lamps_on, &table, &mut materials);
+    let around = sky::surround(s.elevation, &day, d.bounce.surround_albedo);
+    material::follow(&defs.materials, &conditions.weather, &defs.weather, l.lamps_on, around, &table, &mut materials);
 }
 
 /// the weather's fog: the extinction of its visibility (none when it states none), in the fog's
