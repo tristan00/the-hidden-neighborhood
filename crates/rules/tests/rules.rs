@@ -65,7 +65,7 @@ const ALLOW: &[Allow] = &[
     // numerical guards
     ("map/src/grid.rs", "1e20", "let inf = 1e20;", "guard: a finite stand-in for infinity in the Felzenszwalb-Huttenlocher distance transform"),
     ("sources/src/arcgis.rs", "1e-6", "map::gx::dist(*a, *b) < 1e-6", "guard: records at the same spot, up to float rounding"),
-    ("sources_raster/src/wms.rs", "1e-6", "(*x as f64 - nd).abs() < 1e-6", "guard: a value equal to the stated no-data value, up to float rounding"),
+    ("sources_raster/src/window.rs", "1e-6", "(*x as f64 - nd).abs() < 1e-6", "guard: a value equal to the stated no-data value, up to float rounding"),
     ("sources_core/src/countries.rs", "0.01", ".cos().max(0.01)", "guard against division by cos(latitude) = 0 at the poles"),
     // geodesy and EPSG
     ("sources_core/src/countries.rs", "*", "const M_PER_DEG", "mean earth radius R1 of GRS 80 / WGS 84 (Moritz 1980), and degrees in half a turn"),

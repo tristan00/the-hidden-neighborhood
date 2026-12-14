@@ -1,6 +1,9 @@
 //! Orthophotos published as Web Mercator tiles under a fixed template (WMTS in the "PM"/GoogleMaps
-//! matrix set, or XYZ): national mapping agencies serve their aerial imagery this way.
+//! matrix set, or XYZ): national mapping agencies serve their aerial imagery this way. The bands
+//! are named by the manifest in the order the tiles hold them (nir, red, green for colour
+//! infrared); the flight date comes from the metadata the manifest names (`flown`).
 
+use crate::flown::Flown;
 use sources_core::Got;
 use sources_core::manifest::Manifest;
 use sources_core::net;
@@ -18,6 +21,9 @@ struct Params {
     tile_px: u32,
     bands: Vec<String>,
     max_tiles: usize,
+    /// where the flight date is read
+    #[serde(default)]
+    flown: Option<Flown>,
 }
 
 pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
@@ -32,5 +38,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         }
         Ok(Some(image::load_from_memory(&b).with_context(|| format!("{url} is not an image: {}", net::excerpt(&b)))?.to_rgb8()))
     };
-    super::tiles::mosaic(m, &p.bands, p.tile_px, p.max_tiles, proj, proj.bbox(half), z, get, format!("zoom {z}"))
+    let got = super::tiles::mosaic(m, &p.bands, p.tile_px, p.max_tiles, proj, proj.bbox(half), z, get, format!("zoom {z}"))?;
+    super::wms::with_flown(m, proj, got, p.flown.as_ref())
 }

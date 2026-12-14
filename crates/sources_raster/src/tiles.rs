@@ -5,6 +5,8 @@
 //! of it the image at half that resolution cannot explain is a large enough share of its own
 //! variation. The newest flight with real detail at the target resolution is used. Hosts named in
 //! the manifest (commercial imagery resold through proxies, reference basemaps) are never used.
+//! A flight's date is read from an image service's raster catalogue where it has a date field the
+//! manifest names; else the year in the service's name stands for it, and the note says so.
 
 use sources_core::catalogue::{search_items, Search};
 use sources_core::Got;
@@ -40,8 +42,12 @@ struct Params {
     max_zoom: u32,
     /// metres an origin may differ from the standard one
     origin_tol: f64,
-    /// a 4-digit number in this range in a service's name is its flight year
+    /// a 4-digit number in this range in a service's name is its flight year, where no catalogue
+    /// date field says when it was flown
     years: [u32; 2],
+    /// date fields of image service raster catalogues that hold when each raster was flown
+    #[serde(default)]
+    date_fields: Vec<String>,
     /// services on these hosts are never used
     not_hosts: Vec<String>,
     /// largest image (px a side) asked of an image service at once
@@ -145,6 +151,17 @@ fn gain(t: &image::RgbImage, pa: &image::RgbImage, ox: u32, oy: u32, n: u32) -> 
     (s > 0.0).then(|| std(&diff) / s)
 }
 
+/// when an image service's rasters at a Web Mercator point were flown: the newest date in the
+/// first of `fields` its raster catalogue has as a date field
+fn catalogue_date(url: &str, info: &Value, fields: &[String], at: (f64, f64), cache: &std::path::Path) -> Result<Option<crate::flown::Day>> {
+    let has = |f: &str| info["fields"].as_array().is_some_and(|a| a.iter().any(|x| x["name"].as_str() == Some(f) && x["type"].as_str() == Some("esriFieldTypeDate")));
+    let Some(f) = fields.iter().find(|f| has(f)) else { return Ok(None) };
+    let q = format!("{url}/query?geometry={:.2},{:.2}&geometryType=esriGeometryPoint&inSR=3857&spatialRel=esriSpatialRelIntersects&outFields={f}&returnGeometry=false&f=json", at.0, at.1);
+    let path = cache.join("dates").join(format!("{}.json", net::hash8(&q)));
+    let (v, _) = net::cached_json(&path, || net::get_json(&q).with_context(|| format!("raster catalogue of {url}")))?;
+    Ok(v["features"].as_array().into_iter().flatten().filter_map(|x| crate::flown::parse(&x["attributes"][f.as_str()], "epoch_ms")).max())
+}
+
 fn year(s: &str, range: [u32; 2]) -> u32 {
     let b = s.as_bytes();
     (0..b.len().saturating_sub(3)).filter_map(|i| {
@@ -189,7 +206,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         let svcs: Vec<String> = svcs.into_iter().filter(|u| seen.insert(u.replace("http://", "https://")) && !banned(u)).collect();
         let (mx, my) = merc(proj.lat0, proj.lon0);
         // per service: the median detail gain at the target resolution and at each coarser step
-        let probed: Vec<Result<Option<(String, Vec<Option<f64>>, &str)>>> = svcs
+        let probed: Vec<Result<Option<(String, Vec<Option<f64>>, &str, Option<crate::flown::Day>)>>> = svcs
             .par_iter()
             .map(|u| {
                 let v = svc_info(u, &cache)?;
@@ -214,7 +231,8 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                         gains.sort_by(|a, b| a.total_cmp(b));
                         by_step.push(Some(gains[gains.len() / 2]));
                     }
-                    return Ok(Some((u.clone(), by_step, "export")));
+                    let date = catalogue_date(u, &v, &p.date_fields, (mx, my), &cache)?;
+                    return Ok(Some((u.clone(), by_step, "export", date)));
                 }
                 let ti = &v["tileInfo"];
                 let wkid = ti["spatialReference"]["latestWkid"].as_u64().or(ti["spatialReference"]["wkid"].as_u64()).unwrap_or(0);
@@ -250,7 +268,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                     gains.sort_by(|a, b| a.total_cmp(b));
                     by_step.push(gains.get(gains.len() / 2).copied());
                 }
-                Ok(by_step.iter().any(|g| g.is_some()).then(|| (u.clone(), by_step, "tile")))
+                Ok(by_step.iter().any(|g| g.is_some()).then(|| (u.clone(), by_step, "tile", None)))
             })
             .collect();
         let mut ok = vec![];
@@ -263,16 +281,24 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                     continue;
                 }
             };
-            if let Some((u, gains, mode)) = r {
-                all.push(json!({"url": u, "gain_by_step": gains, "mode": mode}));
+            if let Some((u, gains, mode, date)) = r {
+                all.push(json!({"url": u, "gain_by_step": gains, "mode": mode, "flown": date.map(|d| d.to_string())}));
                 // the finest resolution with real detail
                 if let Some((step, g)) = gains.iter().enumerate().find_map(|(i, g)| g.filter(|g| *g >= p.detail_gain_min).map(|g| (i as u32, g))) {
-                    ok.push((year(&u, p.years), step, u, g, mode));
+                    // the flight: the catalogue's date, else the year in the name
+                    let flown = match date {
+                        Some(d) => format!("flown={d} (raster catalogue)"),
+                        None => match year(&u, p.years) {
+                            0 => "flown=unknown (no catalogue date, no year in the service name)".to_string(),
+                            y => format!("flown={y} (the year in the service name)"),
+                        },
+                    };
+                    ok.push((date.map(|d| d.y as u32).unwrap_or_else(|| year(&u, p.years)), step, u, g, mode, flown));
                 }
             }
         }
         ok.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(b.3.total_cmp(&a.3)).then(a.2.cmp(&b.2)));
-        Ok(json!({"chosen": ok.first().map(|x| x.2.clone()), "step": ok.first().map(|x| x.1), "mode": ok.first().map(|x| x.4), "probed": all, "services": svcs.len(), "unreachable": dead}))
+        Ok(json!({"chosen": ok.first().map(|x| x.2.clone()), "step": ok.first().map(|x| x.1), "mode": ok.first().map(|x| x.4), "flown": ok.first().map(|x| x.5.clone()), "probed": all, "services": svcs.len(), "unreachable": dead}))
     })?;
     let Some(url) = choice["chosen"].as_str().map(String::from) else {
         return Ok(Got::Nothing(format!("{} imagery services found; none with real detail at {} m or up to {} halvings coarser", choice["services"], p.target_m, p.coarser_steps)));
@@ -283,7 +309,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     if choice["mode"].as_str() == Some("export") {
         return export_area(m, &p, &url, proj, bbox, res, &cache, &choice);
     }
-    mosaic(m, &p.bands, p.tile_px, p.max_tiles, proj, bbox, z, |x, y| get_tile(&url, z, x, y, &cache), format!("{url} at zoom {z}; {} candidate(s) unreachable", choice["unreachable"].as_array().map(|a| a.len()).unwrap_or(0)))
+    mosaic(m, &p.bands, p.tile_px, p.max_tiles, proj, bbox, z, |x, y| get_tile(&url, z, x, y, &cache), format!("{}; {url} at zoom {z}; {} candidate(s) unreachable", choice["flown"].as_str().unwrap_or(""), choice["unreachable"].as_array().map(|a| a.len()).unwrap_or(0)))
 }
 
 /// the Web Mercator tiles over a box at zoom z, joined into one raster; a missing tile fails
@@ -372,8 +398,8 @@ fn export_area(m: &Manifest, p: &Params, url: &str, proj: &Proj, bbox: (f64, f64
     }
     let merc_box = [mw, mn - (hf as f64) * res, mw + (wf as f64) * res, mn];
     Ok(Got::Raster(
-        Raster { source: m.id.clone(), bands: p.bands.clone(), w: wf, h: hf, data: bands.into_iter().map(Band::U8).collect(), merc: merc_box, proj: *proj, shift: P { x: 0.0, y: 0.0 } },
+        Raster { source: m.raster_name(), bands: p.bands.clone(), w: wf, h: hf, data: bands.into_iter().map(Band::U8).collect(), merc: merc_box, proj: *proj, shift: P { x: 0.0, y: 0.0 } },
         true,
-        format!("{url} rendered at {:.3} m/px; {} candidate(s) unreachable", res * proj.lat0.to_radians().cos(), choice["unreachable"].as_array().map(|a| a.len()).unwrap_or(0)),
+        format!("{}; {url} rendered at {:.3} m/px; {} candidate(s) unreachable", choice["flown"].as_str().unwrap_or(""), res * proj.lat0.to_radians().cos(), choice["unreachable"].as_array().map(|a| a.len()).unwrap_or(0)),
     ))
 }
