@@ -1085,6 +1085,9 @@ material = "wall"
 parts = [
   { shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [150, 85, 65], tint = true },
   { shape = "box", at = [0, "d/2", "h"], size = ["w + 0.1", "d + 0.1", 0.08], colour = [180, 178, 170] },
+  # its pots where the map counts them (attr pots): terracotta, 0.6 m tall, 0.26 m across at the foot
+  # (BS EN 1457 clay flue liners and the common 24 in tapered pot)
+  { shape = "cone", at = ["-w/2 + w / pots * (i + 0.5)", "d/2", "h + 0.08"], r = 0.13, r1 = 0.1, size = [0, 0, 0.6], colour = [170, 95, 65], when = "pots", repeat = { n = "pots" } },
 ]
 # a gutter along an eave: a half-round trough its size across (BS EN 612 half-round gutters
 # 100-150 mm), the element's width long
@@ -1440,3 +1443,136 @@ parts = [{ shape = "post", r = "w/2", size = [0, 0, "h"], colour = [235, 235, 23
 size = [0.3, 0.3, 0.15]
 material = "prop"
 parts = [{ shape = "post", r = "w/2", size = [0, 0, "h"], colour = [245, 240, 225] }]
+
+# ---------------------------------------------------------------- roof plant and panels
+# (crates/render_buildings/src/element.rs; observe_buildings building_elements.rs and roof_lidar
+# objects.rs, fill/place.toml roof_plant). Each at the place and size the map states, on the roof.
+
+# a solar array as the map outlines it: modules of glass over dark cells 0.1 m above the roof on
+# rails (mounting rail standoffs 75-150 mm, MCS 012), each module 1.0 x 1.7 m (a 60-cell module,
+# IEC 61215) with its aluminium frame; cells' busbars show as the module rows
+[kind.solar_panel]
+size = [3.4, 2.0, 0.0]
+material = "frame"
+parts = [
+  { shape = "box", at = [0, 0, 0.06], size = ["w", "d", 0.035], colour = [170, 172, 175] },
+  { shape = "box", at = [0, 0, 0.095], size = ["w - 0.04", "d - 0.04", 0.01], material = "glass", colour = [28, 34, 52] },
+  { shape = "box", at = ["-w/2 + 1.0 * (i + 1)", 0, 0.1], size = [0.02, "d", 0.005], colour = [170, 172, 175], repeat = { n = "floor(w / 1.0) - 1" } },
+]
+# a rooftop unit (packaged air handling or condensing plant on a flat roof): a sheet steel cabinet
+# of its measured size on a 0.1 m curb, a fan grille 0.6 m across on top (ASHRAE Handbook HVAC
+# Systems and Equipment ch. 2, unitary rooftop units)
+[kind.rooftop_unit]
+size = [2.0, 1.5, 1.2]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0, 0], size = ["w + 0.1", "d + 0.1", 0.1], colour = [150, 152, 150] },
+  { shape = "box", at = [0, 0, 0.1], size = ["w", "d", "h - 0.1"], colour = [190, 190, 185], tint = true },
+  { shape = "disc", at = [0, 0, "h"], r = 0.3, axis = "z", size = [0, 0, 0.02], colour = [60, 60, 60] },
+]
+# a roof vent: a 0.15 m pipe 0.6 m up under a cowl (soil and vent stacks: BS EN 12056-2, 0.9 m over
+# a nearby window head is the rule's most; 0.6 m is the common stub)
+[kind.vent]
+size = [0.3, 0.3, 0.6]
+material = "prop"
+parts = [
+  { shape = "post", r = 0.075, size = [0, 0, "h"], colour = [150, 152, 150] },
+  { shape = "cone", at = [0, 0, "h"], r = "w/2", r1 = 0.02, size = [0, 0, 0.12], colour = [150, 152, 150] },
+]
+# a skylight: a glazed upstand 0.15 m over the roof (the minimum upstand of a flat roof rooflight,
+# BS 6229)
+[kind.skylight]
+size = [1.0, 1.0, 0.15]
+material = "frame"
+parts = [
+  { shape = "box", at = [0, 0, 0], size = ["w", "d", "h"], colour = [200, 200, 198] },
+  { shape = "box", at = [0, 0, "h"], size = ["w - 0.08", "d - 0.08", 0.02], material = "glass", colour = [170, 195, 205] },
+]
+# a stair penthouse: the stair's head over a flat roof, a walled box with a door, 2.4 m (a storey's
+# clear height, Approved Document K headroom 2.0 m plus the roof build-up)
+[kind.stair_penthouse]
+size = [3.0, 5.0, 2.4]
+material = "wall"
+parts = [
+  { shape = "box", at = [0, 0, 0], size = ["w", "d", "h"], colour = [128, 128, 128], tint = true },
+  { shape = "box", at = [0, "d/2", 0], size = [0.9, 0.04, 2.0], material = "door", colour = [90, 90, 95] },
+]
+
+# ---------------------------------------------------------------- wood floor
+# (fill/place.toml log row, observed mixes of OSM natural features)
+# a fallen log: 4 m of 0.4 m trunk (the mean diameter of coarse woody debris in temperate woods,
+# Harmon et al. 1986, Ecology of coarse woody debris in temperate ecosystems)
+[kind.log]
+size = [4.0, 0.4, 0.4]
+material = "bark"
+parts = [{ shape = "disc", at = [0, 0, "h/2"], r = "h/2", axis = "x", size = ["w", 0, 0], colour = [110, 85, 60] }]
+# a bramble patch: a low mound 2 m across, 1 m high (Rubus fruticosus agg. thickets, Grime et al.
+# 2007, Comparative Plant Ecology)
+[kind.bramble]
+size = [2.0, 2.0, 1.0]
+material = "foliage"
+parts = [{ shape = "blob", at = [0, 0, 0], r = "w/2", size = [0, 0, "h"], colour = [60, 85, 40] }]
+# a pile of rocks: a low heap 1.5 m across, 0.6 m high
+[kind.rock_pile]
+size = [1.5, 1.5, 0.6]
+material = "plinth"
+parts = [{ shape = "blob", at = [0, 0, "-h/4"], r = "w/2", size = [0, 0, "h * 1.25"], sides = 7, colour = [145, 140, 132] }]
+
+# ---------------------------------------------------------------- yard things
+# a garden pot: a 0.4 m terracotta pot with its plant (the common 16 in pot)
+[kind.pot]
+size = [0.4, 0.4, 0.4]
+material = "prop"
+parts = [
+  { shape = "cone", r = "w/2 - 0.06", r1 = "w/2", size = [0, 0, "h"], colour = [170, 95, 65], tint = true },
+  { shape = "blob", at = [0, 0, "h - 0.05"], r = "w/2", size = [0, 0, "h"], material = "foliage", colour = [70, 110, 50] },
+]
+# a garden pond: a stone edging 0.3 m wide round the water, which lies level with it (RHS:
+# preformed and liner ponds, edging stones over the liner)
+[kind.garden_pond]
+size = [2.5, 1.8, 0.05]
+material = "plinth"
+parts = [
+  { shape = "disc", at = [0, 0, "h/2"], r = "w/2", axis = "z", size = [0, 0, "h"], sides = 12, colour = [160, 155, 145] },
+  { shape = "disc", at = [0, 0, "h + 0.005"], r = "w/2 - 0.3", axis = "z", size = [0, 0, 0.01], sides = 12, material = "water", colour = [70, 110, 140] },
+]
+# a pallet: 1.2 x 0.8 x 0.144 m (EUR pallet, EN 13698-1), stacked to the height the map states
+[kind.pallet]
+size = [1.2, 0.8, 0.144]
+material = "prop"
+parts = [{ shape = "box", at = [0, 0, "0.144 * i"], size = ["w", "d", 0.13], colour = [175, 150, 110], repeat = { n = "max(floor(h / 0.144), 1)", step = [0, 0, 0] } }]
+# a crate: a 0.6 x 0.4 x 0.3 m plastic crate (the 600 x 400 mm Euro container, DIN 55510)
+[kind.crate]
+size = [0.6, 0.4, 0.3]
+material = "prop"
+parts = [{ shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true }]
+# a grease trap's cover at a kitchen's back door: a 0.6 m square steel lid flush with the ground
+# (EN 1825-1 grease separators)
+[kind.grease_trap]
+size = [0.6, 0.6, 0.02]
+material = "prop"
+parts = [{ shape = "box", size = ["w", "d", "h"], colour = [80, 80, 80] }]
+# a pet's bowl: 0.2 m across, 0.06 m high
+[kind.pet_bowl]
+size = [0.2, 0.2, 0.06]
+material = "prop"
+parts = [{ shape = "cone", r = 0.08, r1 = "w/2", size = [0, 0, "h"], colour = [128, 128, 128], tint = true }]
+# a bicycle stood on its stand: wheels 0.67 m across (ISO 5775 622 mm rims with 700x28C tyres), a
+# 1.05 m wheelbase, bars 1.0 m up
+[kind.bicycle]
+size = [1.75, 0.5, 1.0]
+material = "vehicle"
+parts = [
+  { shape = "disc", at = [-0.52, 0, 0.335], r = 0.335, axis = "y", size = [0, 0.03, 0], colour = [30, 30, 30], repeat = { n = 2, step = [1.05, 0, 0] } },
+  { shape = "tube", at = [-0.52, 0, 0.335], path = [[0.0, 0, 0.335], [0.1, 0, 0.85], [-0.25, 0, 0.8], [-0.52, 0, 0.335]], r = 0.015, colour = [128, 128, 128], tint = true },
+  { shape = "tube", at = [0.0, 0, 0.335], path = [[0.53, 0, 0.335], [0.45, 0, "h"]], r = 0.015, colour = [128, 128, 128], tint = true },
+]
+# a fuel dispenser on its island: a 1.2 x 0.6 m island kerb 0.15 m high carrying a 1.0 x 0.5 x 2.0 m
+# dispenser cabinet (the common two-sided multi-product dispenser; PEI RP1300 island dimensions)
+[kind.fuel_pump]
+size = [1.0, 0.5, 2.0]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0, 0], size = [1.2, 0.6, 0.15], material = "concrete", colour = [180, 178, 170] },
+  { shape = "box", at = [0, 0, 0.15], size = ["w", "d", "h - 0.15"], colour = [128, 128, 128], tint = true },
+]

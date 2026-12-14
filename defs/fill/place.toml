@@ -554,7 +554,7 @@ name = "play_item"
 emit = "prop"
 anchor = "area"
 at = { kinds = "playground" }
-kinds = ["swing", "slide", "climbing_frame", "seesaw", "springy", "sandpit"]
+kinds = ["swing", "slide", "climbing_frame", "seesaw", "springer", "sandpit"]
 why = "STR187 LOT136 VEG98"
 reach = 5.0
 probe = 5.0
@@ -566,7 +566,7 @@ name = "goal"
 emit = "prop"
 anchor = "area"
 at = { kinds = "pitch" }
-kinds = ["goal", "basketball_hoop", "table_tennis_table"]
+kinds = ["goal", "basketball_hoop", "table_tennis"]
 why = "VEG98"
 reach = 5.0
 probe = 5.0

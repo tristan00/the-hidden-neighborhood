@@ -7,6 +7,7 @@
 
 use crate::openings::{self, Place};
 use crate::roof::Planes;
+use crate::structure::{self, Kind};
 use crate::wall::{self, Hole, Ring};
 use crate::{look, Defs};
 use map::layers::Opening;
@@ -35,6 +36,21 @@ pub struct Body<'a> {
     pub wear: f64,
     /// whether the map has the building's interior (its rooms are drawn: the glazing is clear)
     pub inside: bool,
+    /// walls, a roof on posts, a glasshouse or open decks (structure.rs)
+    pub structure: Kind,
+}
+
+/// a ring's walls as the building's structure draws them
+fn ring_walls(b: &mut Builder, r: &Ring, holes: &[Hole], kind: Kind, d: &Defs) {
+    match kind {
+        Kind::Walled => wall::draw(b, r, holes),
+        Kind::Open => structure::posts(b, r, &d.walls.structure),
+        Kind::Glass => {
+            wall::draw(b, r, holes);
+            structure::bars(b, r, &d.walls.structure);
+        }
+        Kind::Decks(n) => structure::decks(b, r, &d.walls.structure, n, r.wall),
+    }
 }
 
 /// +1 where out of the building is right of a ring's direction, else -1 (a hole's ring runs the
@@ -67,15 +83,19 @@ pub fn key(role: &str, material: &str) -> String {
 pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
     let wall_c = look(body.wall_colour, &d.walls.colour, body.wall_material);
     // the material table draws each wall and roof material with its own texture
-    let wall = Paint::new(&key("wall", body.wall_material), wall_c).worn(body.wear, body.base + body.foot);
+    let s = &d.walls.structure;
+    let glasshouse = body.structure == Kind::Glass;
+    let clear = Paint::new("glass/clear", d.openings.glass);
+    let wall = if glasshouse { clear.clone() } else { Paint::new(&key("wall", body.wall_material), wall_c).worn(body.wear, body.base + body.foot) };
     // over the map's own rooms the glazing is clear (a tint); else a pane with rooms behind it in
     // the colour of the interior's walls (world.wesl draws them)
-    let glass = if body.inside { Paint::new("glass/clear", d.openings.glass) } else { Paint::new("glass", d.interior.wall) };
-    let plinth = Paint::new("plinth", look(&[], &d.walls.plinth, body.wall_material));
-    let roof = Paint::new(&key("roof", body.roof_material), look(body.roof_colour, &d.roofs.colour, body.roof_material));
+    let glass = if body.inside { clear.clone() } else { Paint::new("glass", d.interior.wall) };
+    let plinth = if glasshouse { Paint::new("wall/brick", s.dwarf_colour) } else { Paint::new("plinth", look(&[], &d.walls.plinth, body.wall_material)) };
+    let roof = if glasshouse { clear.clone() } else { Paint::new(&key("roof", body.roof_material), look(body.roof_colour, &d.roofs.colour, body.roof_material)) };
     let rise = body.ridge - body.eave;
     let index = |r: &Vec<Pt>| body.rings.iter().position(|x| std::ptr::eq(x, r)).unwrap_or(0);
-    let (z0, floor) = (body.base + body.foot, body.base + body.floor);
+    // a glasshouse's glass stands on its dwarf wall (drawn as the plinth)
+    let (z0, floor) = (body.base + body.foot, body.base + if glasshouse { body.floor.max(s.dwarf) } else { body.floor });
     let holes = |k: usize| -> Vec<Hole> {
         let s = starts(open_ring(&body.rings[k]));
         ops.iter()
@@ -92,7 +112,15 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
             for ring in &poly {
                 let k = index(ring);
                 let r = Ring { pts: open_ring(ring), out_sign: out_sign(body.rings, k), foot: z0, floor, top: &|_| body.eave, wall: &wall, plinth: &plinth };
-                wall::draw(b, &r, &holes(k));
+                ring_walls(b, &r, &holes(k), body.structure, d);
+            }
+            if let Kind::Decks(n) = body.structure {
+                // the decks between the ground floor and the roof
+                let deck = Paint::new("concrete", s.deck_colour);
+                for k in 1..n {
+                    let z = floor + (body.eave - floor) * k as f64 / n as f64;
+                    b.cap(&poly, &|_| z, &deck);
+                }
             }
             b.cap(&poly, &|_| body.eave, &roof);
             continue;
@@ -147,7 +175,7 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
         }
         for (k, pts) in &walls {
             let r = Ring { pts, out_sign: out_sign(body.rings, *k), foot: z0, floor, top: &z, wall: &wall, plinth: &plinth };
-            wall::draw(b, &r, &holes(*k));
+            ring_walls(b, &r, &holes(*k), body.structure, d);
         }
     }
     for o in ops {

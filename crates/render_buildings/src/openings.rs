@@ -71,11 +71,23 @@ pub struct Covering {
     pub depth: f64,
 }
 
+/// wall vents, air bricks and pipe holes
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Vent {
+    pub colour: Rgb,
+    pub hole: Rgb,
+    /// the grille's slat pitch and the depth behind the wall face (m)
+    pub slat: f64,
+    pub depth: f64,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Def {
     pub glass: Rgb,
     pub covering: Covering,
+    pub vent: Vent,
     pub frame: Frame,
     pub sill: Sill,
     pub head: Head,
@@ -161,6 +173,8 @@ pub fn draw(b: &mut Builder, o: &Opening, p: &Place, d: &Defs) {
         "door" | "garage_door" => door(&mut at, o, def, &glass, w, z0, z1, r),
         // an open bay (a parking deck's): the cut only
         "open" => {}
+        // a vent through the wall: a grille of slats in its reveal, a pipe hole dark
+        "wall_vent" | "air_brick" | "pipe_hole" => vent(&mut at, o, &def.vent, w, z0, z1, r),
         _ => {
             if let Some(c) = colour(o.attrs.get("frame_colour")) {
                 at.glazed(&def.frame, &glass, &Paint::new("frame", c), w, z0, z1, -r, grid(o.attrs.get("panes")));
@@ -199,6 +213,23 @@ pub fn draw(b: &mut Builder, o: &Opening, p: &Place, d: &Defs) {
             at.block(-w, -w / 2.0, 0.0, def.door.depth, z0, z1, &paint);
             at.block(w / 2.0, w, 0.0, def.door.depth, z0, z1, &paint);
         }
+    }
+}
+
+/// a wall vent or air brick: a grille in the reveal, slats `slat` apart across it; a pipe hole: its
+/// dark depth only
+#[allow(clippy::too_many_arguments)]
+fn vent(at: &mut At, o: &Opening, v: &Vent, w: f64, z0: f64, z1: f64, r: f64) {
+    if o.kind == "pipe_hole" {
+        at.block(-w / 2.0, w / 2.0, -r - v.depth, -r, z0, z1, &Paint::new("prop", v.hole));
+        return;
+    }
+    let paint = Paint::new("prop", colour(o.attrs.get("colour")).unwrap_or(v.colour));
+    at.block(-w / 2.0, w / 2.0, -r - v.depth, -r - v.depth / 2.0, z0, z1, &Paint::new("prop", v.hole));
+    let n = ((z1 - z0) / v.slat).floor() as usize;
+    for k in 0..n {
+        let z = z0 + (k as f64 + 0.5) * v.slat;
+        at.block(-w / 2.0, w / 2.0, -r - v.depth / 2.0, -r, z - v.slat / 4.0, z + v.slat / 4.0, &paint);
     }
 }
 

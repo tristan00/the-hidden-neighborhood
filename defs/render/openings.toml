@@ -46,6 +46,15 @@ blind_share = 0.33
 behind = 0.05
 depth = 0.01
 
+# Wall vents and air bricks (fill/place.toml wall_vent row): a grille of slats 25 mm apart (the
+# 215 x 65 mm terracotta air brick's louvres, BS 493) 50 mm deep, white plastic where no colour is
+# stated; a pipe hole's depth dark
+[vent]
+colour = [235, 235, 230]
+hole = [25, 25, 25]
+slat = 0.025
+depth = 0.05
+
 [casing]
 width = 0.09
 depth = 0.02
