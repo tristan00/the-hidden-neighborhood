@@ -44,10 +44,12 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let mut t = Tally::default();
     let mut its = std::mem::take(&mut c.map.interiors);
     let drives: Vec<MultiPolygon> = c.map.surfaces.iter().filter(|s| s.filled_by.is_empty() && d.garage.drive.contains(&s.kind)).map(|s| gx::poly_of(&s.rings)).collect();
+    // a lot whose garage stands apart has its car there: no garage inside its house
+    let detached: std::collections::BTreeSet<usize> = c.map.lots.iter().filter(|l| l.buildings.iter().any(|k| c.map.buildings.get(*k).is_some_and(|g| d.layout_of(g).0 == d.garage.detached))).flat_map(|l| l.buildings.iter().copied()).collect();
     for it in &mut its {
         let b = &c.map.buildings[it.building];
         let Some(f) = Frame::of(b) else { continue };
-        let drive = drive_at(b, &drives, d.garage.reach).map(|(q, n)| (f.local(q), [n[0] * f.u[0] + n[1] * f.u[1], n[0] * f.v[0] + n[1] * f.v[1]]));
+        let drive = if detached.contains(&it.building) { None } else { drive_at(b, &drives, d.garage.reach) }.map(|(q, n)| (f.local(q), [n[0] * f.u[0] + n[1] * f.u[1], n[0] * f.v[0] + n[1] * f.v[1]]));
         plan_building(it, b, &f, drive, &d, &fp, &sd, &p, &mut t)?;
     }
     c.map.interiors = its;
@@ -125,7 +127,17 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
         let a = [-n[1], n[0]];
         let g = &d.garage;
         let corner = |s: f64, t: f64| geo::Coord { x: c[0] + a[0] * s + n[0] * t, y: c[1] + a[1] * s + n[1] * t };
-        let rect = gx::mp(geo::Polygon::new(geo::LineString(vec![corner(-g.width / 2.0, 0.0), corner(g.width / 2.0, 0.0), corner(g.width / 2.0, g.depth), corner(-g.width / 2.0, g.depth), corner(-g.width / 2.0, 0.0)]), vec![]));
+        let quad = |s0: f64, s1: f64| gx::mp(geo::Polygon::new(geo::LineString(vec![corner(s0, 0.0), corner(s1, 0.0), corner(s1, g.depth), corner(s0, g.depth), corner(s0, 0.0)]), vec![]));
+        // the floor's reach either side within the garage's depth: a strip left beside the garage
+        // narrower than a hall is the garage's
+        let far = floors[first].0.iter().flat_map(|q| q.exterior().0.iter()).map(|q| gx::dist(*q, corner(0.0, 0.0))).fold(0.0, f64::max);
+        let s_of = |q: &geo::Coord| (q.x - c[0]) * a[0] + (q.y - c[1]) * a[1];
+        let band = gx::inter(&quad(-far, far), &floors[first]);
+        let along: Vec<f64> = band.0.iter().flat_map(|q| q.exterior().0.iter()).map(s_of).collect();
+        let (lo, hi) = (along.iter().cloned().fold(0.0, f64::min), along.iter().cloned().fold(0.0, f64::max));
+        let s0 = if -g.width / 2.0 - lo < p.entry { lo } else { -g.width / 2.0 };
+        let s1 = if hi - g.width / 2.0 < p.entry { hi } else { g.width / 2.0 };
+        let rect = quad(s0, s1);
         let inside = gx::inter(&rect, &floors[first]);
         (geom::area(&rect) - geom::area(&inside) <= p.sliver * g.depth && inside.0.len() == 1).then_some(inside)
     });
@@ -183,17 +195,21 @@ fn drive_at(b: &Building, drives: &[MultiPolygon], reach: f64) -> Option<(Pt, Pt
     }
     let n = (ring.len() - 1) as f64;
     let ctr = ring[..ring.len() - 1].iter().fold(gx::P { x: 0.0, y: 0.0 }, |s, q| gx::add(s, gx::mul(*q, 1.0 / n)));
-    let mut best: Option<(f64, gx::P, usize)> = None;
+    // the drive's corners within reach of the wall, on the wall nearest them: the garage stands
+    // across the middle of where they meet it
+    let mut near: Vec<(f64, gx::P, usize)> = vec![];
     for dr in drives {
         for q in dr.0.iter().flat_map(|p| p.exterior().0.iter()) {
             let (on, _, edge) = gx::line_closest(*q, &ring);
             let dist = gx::dist(on, *q);
-            if dist <= reach && best.is_none_or(|x| dist < x.0) {
-                best = Some((dist, on, edge));
+            if dist <= reach {
+                near.push((dist, on, edge));
             }
         }
     }
-    let (_, on, edge) = best?;
+    let edge = near.iter().min_by(|a, b| a.0.total_cmp(&b.0))?.2;
+    let at: Vec<gx::P> = near.iter().filter(|x| x.2 == edge).map(|x| x.1).collect();
+    let on = gx::mul(at.iter().fold(gx::P { x: 0.0, y: 0.0 }, |s, q| gx::add(s, *q)), 1.0 / at.len() as f64);
     let u = gx::norm(gx::sub(ring[edge + 1], ring[edge]));
     let mut nrm = gx::perp(u);
     if gx::dot(nrm, gx::sub(ctr, on)) < 0.0 {

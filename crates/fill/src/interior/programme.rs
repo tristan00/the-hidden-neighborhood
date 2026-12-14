@@ -66,6 +66,8 @@ pub struct Garage {
     pub reach: f64,
     pub width: f64,
     pub depth: f64,
+    /// the layout of a garage that stands apart: a lot holding one has no garage in its house
+    pub detached: String,
 }
 
 /// defs/fill/interior/rooms.toml
