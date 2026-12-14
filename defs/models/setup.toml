@@ -1,8 +1,8 @@
 # Setup and training settings shared by every model (tools/setup.py, tools/train.py, tools/labels.py).
-# One file per model sits beside this one; setup.py trains every model file it finds (D3: models are
+# One file per model sits beside this one; setup.py trains every model file it finds (models are
 # trained by the setup script, quickly and without a big GPU; no hosted project weights).
 
-# Trained models and training data stay out of git and out of GitHub Releases (D3, 12-06): both
+# Trained models and training data stay out of git and out of GitHub Releases: both
 # folders are under out/, which .gitignore excludes. Paths are relative to the repository.
 models_dir = "out/models"
 data_dir = "out/train"
@@ -63,7 +63,7 @@ max_tries = 3
 sites = 40
 
 [train]
-# CPU threads torch may use (0: all). D3: a model trains on a CPU in minutes to tens of minutes.
+# CPU threads torch may use (0: all). a model trains on a CPU in minutes to tens of minutes.
 threads = 0
 # the device: "auto" uses a GPU when one is present (faster, never required), else the CPU
 device = "auto"

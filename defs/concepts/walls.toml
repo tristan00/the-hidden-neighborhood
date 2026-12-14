@@ -2,7 +2,7 @@
 
 # street-photo facade observations (a point on the facade seen, wall_material, colour) arrive as
 # claims of this kind from a photo model run on builder photos from areas and dates apart from the
-# verification photos (TASKS.md D4); none is in the tree yet
+# verification photos; none is in the tree yet
 facade_kind = "facade"
 # a facade observation belongs to the building whose wall is within this distance (m): a photo
 # model's facade point carries the camera's position error, which for phone and dashcam GPS is a

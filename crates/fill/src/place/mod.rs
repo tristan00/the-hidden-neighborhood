@@ -1,8 +1,8 @@
 //! Place: objects of any kind at an anchor's sites, as often as the observed ones of that kind
 //! stand there in this map. Along lines and over areas the spacing is measured on the groups
 //! (streets, lots, areas) that have any, and the share of groups that have any; at points the share
-//! of sites that have one. Too few observed and a cited default whose source covers the place is
-//! used, else nothing is placed (a ledger gap). A site with an observed or earlier filled one
+//! of sites that have one. Too few observed and a cited default (one whose source covers the place
+//! first) is used, else nothing is placed (a ledger gap). A site with an observed or earlier filled one
 //! within reach gets none (no duplicates); every spot is asked of `check`. Each placed object is
 //! marked `filled_by = "place"`. The table is `defs/fill/place.toml`: a new kind is a row.
 
@@ -243,7 +243,7 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, placed: &BTre
         Shape::Point => "share",
     };
     let Some(rate) = common::measured_or(c, &format!("{label}/{what}"), measured, n_obs, row.min_samples, &row.default) else {
-        c.ledger.gap(&label, format!("{n_obs} observed (fewer than {}) and no default whose source covers the place", row.min_samples));
+        c.ledger.gap(&label, format!("{n_obs} observed (fewer than {}) and no cited default", row.min_samples));
         return Ok(vec![]);
     };
     let is_measured = n_obs >= row.min_samples;

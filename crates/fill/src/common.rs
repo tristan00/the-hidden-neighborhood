@@ -53,16 +53,17 @@ fn groups() -> &'static BTreeMap<String, Vec<String>> {
     G.get_or_init(|| map::defs::load::<Coverage>("fill/coverage").map(|c| c.group).unwrap_or_default())
 }
 
-/// the first default whose source covers the place
+/// the first default whose source covers the place, else the first default (its source is in the
+/// ledger with the value)
 pub fn cited<'a>(c: &Ctx, list: &'a [Cited]) -> Option<&'a Cited> {
-    list.iter().find(|d| d.covers(c.country.as_deref()))
+    list.iter().find(|d| d.covers(c.country.as_deref())).or(list.first())
 }
 
 pub fn num(v: &toml::Value) -> Option<f64> {
     v.as_float().or_else(|| v.as_integer().map(|i| i as f64))
 }
 
-/// a measured value when there are enough samples, else the first covering default; logged in the
+/// a measured value when there are enough samples, else a cited default (`cited`); logged in the
 /// ledger either way (None when neither: the caller logs a gap and fills nothing)
 pub fn measured_or(c: &mut Ctx, path: &str, measured: Option<f64>, samples: usize, min_samples: usize, defaults: &[Cited]) -> Option<f64> {
     if let Some(v) = measured.filter(|_| samples >= min_samples) {

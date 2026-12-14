@@ -1,4 +1,4 @@
-//! Checks of what `fill` made, read from map.json alone (D1: filled things are judged for
+//! Checks of what `fill` made, read from map.json alone (filled things are judged for
 //! plausibility and coherence, never against observation, since nothing observed them). Interiors:
 //! every room is reached from the front door through doors and stairs, stairs reach every level,
 //! rooms the corpus almost always gives one door have one, windows open onto rooms, and the filled

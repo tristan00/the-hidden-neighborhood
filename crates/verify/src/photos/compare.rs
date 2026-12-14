@@ -375,7 +375,7 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
     let only: BTreeMap<String, u64> = photo_only.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| (names[i].clone(), *n)).collect();
     let by_report: serde_json::Map<String, Value> = by.iter().map(|(k, c)| (k.clone(), summary(c, groups))).collect();
     Ok(json!({
-        "pose": "from the photo alone (TASKS D9): position from the drive, heading from travel and the road's vanishing direction, pitch from the road's far end or vertical edges, field of view from metadata or the photo; nothing fitted to the map",
+        "pose": "from the photo alone: position from the drive, heading from travel and the road's vanishing direction, pitch from the road's far end or vertical edges, field of view from metadata or the photo; nothing fitted to the map",
         "pose_sources": counts,
         "position_across_drive_m": {"photos": across.len(), "median": quantile(&across, 0.5), "p90": quantile(&across, crate::P90)},
         "tolerances_from_measured_pose_error": {"yaw_median_deg": d.measured.yaw_median_deg, "pitch_median_deg": d.measured.pitch_median_deg, "yaw_p90_deg": d.measured.yaw_p90_deg, "pitch_p90_deg": d.measured.pitch_p90_deg, "position_p90_m": d.measured.position_p90_m},

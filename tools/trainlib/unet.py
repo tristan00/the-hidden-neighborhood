@@ -1,4 +1,4 @@
-"""The small U-Net every image model uses (D3: it trains on a CPU). The input is the byte tensor
+"""The small U-Net every image model uses (it trains on a CPU). The input is the byte tensor
 the channels give (C x H x W, 0-255 as float); normalisation is inside the model, so an exported
 model reads bytes and its consumer needs no table."""
 import torch

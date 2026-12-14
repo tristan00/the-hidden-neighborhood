@@ -1,4 +1,4 @@
-//! Where a photo's camera stands and looks, from the photo alone (TASKS D9): its position from the
+//! Where a photo's camera stands and looks, from the photo alone: its position from the
 //! drive's own GPS track, its heading from the drive's direction of travel and the road's vanishing
 //! direction in the photo's own segmentation, its pitch from where that road meets the horizon and
 //! from the convergence of the photo's vertical edges, and its field of view from its metadata or,

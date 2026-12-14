@@ -5,7 +5,7 @@
 //! probabilities (0-1). A tabular model's predictions come back as claims: on each object it
 //! predicts for, an attribute-only claim that fusion adds where no source states the attribute
 //! (`<attr>:inferred` names the model); for the whole place, a `site_rate` claim. A model setup has not trained is an error naming the setup
-//! command (D3: never a fallback); the ledger records it and the concept reading the raster reports a
+//! command (never a fallback); the ledger records it and the concept reading the raster reports a
 //! gap.
 
 use anyhow::{bail, Context, Result};
@@ -48,9 +48,7 @@ struct Setup {
 }
 
 /// Why the model a manifest runs cannot run, read from disk without starting Python: its weights
-/// are not in the index or the file is gone, or it was trained only on the --tiny check subset
-/// (tools/trainlib/export.py require). None when the weights are there; a model trained from an
-/// older model file is still refused by tools/infer.py.
+/// are not in the index or the file is gone. None when the weights are there.
 pub fn untrained(m: &Manifest) -> Result<Option<String>> {
     let p: Params = serde_json::from_value(m.params.clone()).with_context(|| format!("{} params", m.id))?;
     let s: Setup = map::defs::load("models/setup")?;
@@ -62,13 +60,7 @@ pub fn untrained(m: &Manifest) -> Result<Option<String>> {
     let e = &idx[&p.model];
     let setup = format!("run `python tools/setup.py --model {}`", p.model);
     let on_disk = e.get("file").and_then(|f| f.as_str()).is_some_and(|f| dir.join(f).exists());
-    Ok(if !on_disk {
-        Some(format!("model {:?} is not trained (missing setup): {setup}", p.model))
-    } else if e.get("tiny").and_then(|t| t.as_bool()).unwrap_or(false) {
-        Some(format!("model {:?} was trained only on the --tiny check subset: {setup}", p.model))
-    } else {
-        None
-    })
+    Ok((!on_disk).then(|| format!("model {:?} is not trained: {setup}", p.model)))
 }
 
 pub fn fetch(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster], claims: &[Claim]) -> Result<Got> {

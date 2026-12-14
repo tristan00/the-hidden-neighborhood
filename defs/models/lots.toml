@@ -177,7 +177,7 @@ max_m2 = 8000.0
 min_compactness = 0.10
 
 [arch]
-# a small U-Net (D3: trains on a CPU): base channels and levels; 2.0 M parameters at 16 x 4, 0.5 s a
+# a small U-Net (trains on a CPU): base channels and levels; 2.0 M parameters at 16 x 4, 0.5 s a
 # step of 8 x 256 x 256 on a 24-thread CPU (measured 2026-12-13), 15 ms on a GPU
 base = 16
 levels = 4
@@ -233,5 +233,5 @@ match_iou = 0.5
 boundary_tol_px = 2
 
 [reference]
-# the old lot net, only to compare a retrain against (never shipped: D3)
+# the old lot net, only to compare a retrain against (never shipped)
 onnx = "D:/urban_life_wt/dens/crates/area_describer/models/lots.onnx"

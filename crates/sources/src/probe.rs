@@ -1,5 +1,5 @@
 //! Probing sources: one source at one place, alone (what it gives there, for writing a manifest),
-//! and every source at its own sample point (D6: each manifest is checked to answer inside its own
+//! and every source at its own sample point (each manifest is checked to answer inside its own
 //! coverage, wherever the test places are), with a report of which answered and which did not.
 
 use crate::{countries, fetch_one, Got};

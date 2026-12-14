@@ -617,7 +617,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
 }
 
 /// Each pinned layer of a manifest asked at the centre of its own box: whether it still answers
-/// there and how many features it holds within `half` metres (D6: every layer an earlier harvest
+/// there and how many features it holds within `half` metres (every layer an earlier harvest
 /// found is checked inside its own coverage). (url, outcome, count, note) per entry.
 pub fn check_pinned(m: &Manifest, half: f64) -> Result<Vec<(String, &'static str, u64, String)>> {
     let p: Params = serde_json::from_value(m.params.clone()).with_context(|| format!("{} params", m.id))?;

@@ -1,5 +1,5 @@
 //! Garden barriers from the builder's street photos (LOT81; sources/street_photos.json, apart from
-//! the verification photos by area and date, decision D4). The photos' wall, fence and hedge
+//! the verification photos by area and date). The photos' wall, fence and hedge
 //! column shares around the place give the place's commonest barrier form; a barrier whose form
 //! nothing told takes it where it holds `share` of the barrier columns (a fence says only "a
 //! fence": it leaves the form untold), and a barrier with no colour takes the photos' median wall

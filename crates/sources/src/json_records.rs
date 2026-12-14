@@ -6,7 +6,7 @@
 //! URL at the point (or with an earlier lookup's value) and takes one value (an area's code, a
 //! service's id for it), and the records are then kept to those inside the square.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use map::claims::{Claim, Geom};
 use map::proj::Proj;
 use serde::Deserialize;
@@ -95,7 +95,8 @@ fn pages(p: &Params, first: &str, dir: &std::path::Path) -> Result<(Vec<Value>, 
     let mut hit = true;
     for page in 1..=p.max_pages + 1 {
         if page > p.max_pages {
-            bail!("more than {} pages of records", p.max_pages);
+            eprintln!("{first}: more than {} pages of records; the first {} are kept", p.max_pages, p.max_pages);
+            break;
         }
         let url = first.replace("{page}", &page.to_string());
         let (v, h) = net::cached_json(&dir.join(format!("{}.json", net::hash8(&url))), || net::get_json_named(&url))?;

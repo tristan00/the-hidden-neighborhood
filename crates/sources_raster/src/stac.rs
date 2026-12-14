@@ -192,7 +192,8 @@ fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache:
                 while let Some(u) = next.take() {
                     pages += 1;
                     if pages > *max_pages {
-                        bail!("more than {max_pages} pages of items over the place");
+                        eprintln!("{first}: more than {max_pages} pages of items over the place; the first {max_pages} are kept");
+                        break;
                     }
                     let j = net::get_json_named(&u)?;
                     all.extend(j["features"].as_array().with_context(|| format!("no features in the answer to {u}"))?.iter().cloned());
@@ -244,9 +245,15 @@ fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache:
             if let Some(g) = sheets {
                 return by_sheet(p, g, &hits, bbox);
             }
-            let n_items: usize = hits.iter().map(|h| h.2.len()).sum();
-            if n_items > *max_items {
-                bail!("{} collections reach the place with {n_items} items, more than {max_items} to read", hits.len());
+            // the newest collections first, up to max_items items (at least one collection)
+            let mut n_items = 0;
+            let n_all: usize = hits.iter().map(|h| h.2.len()).sum();
+            hits.retain(|h| {
+                n_items += h.2.len();
+                n_items - h.2.len() == 0 || n_items <= *max_items
+            });
+            if n_all > *max_items {
+                eprintln!("{} collection(s) reach the place with {n_all} items, more than {max_items}: the newest {} are read", hits.len(), hits.len());
             }
             let mut out = vec![];
             for (_, _, items) in &hits {
@@ -335,11 +342,9 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let (me, mn) = merc(n, e);
     // the map's grid, as the wms adapter makes it: Mercator metres per ground metre here
     let k = 1.0 / proj.lat0.to_radians().cos();
-    let res = p.pixel_m * k;
+    // coarser than pixel_m where the place would take more than max_px a side
+    let res = (p.pixel_m * k).max((me - mw).max(mn - ms) / p.max_px as f64);
     let (pw, ph) = (((me - mw) / res).ceil() as usize, ((mn - ms) / res).ceil() as usize);
-    if pw > p.max_px || ph > p.max_px {
-        bail!("{}: {pw}x{ph} px exceeds {} px a side", m.id, p.max_px);
-    }
     let gbox = [mw, mn - ph as f64 * res, mw + pw as f64 * res, mn];
     let cache = net::cache_root().join(&m.id);
     let mut layers = vec![];
@@ -347,9 +352,12 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let mut notes = vec![];
     for l in &p.layers {
         let (urls, note) = files(m, &p, l, bbox, &cache)?;
-        if urls.len() > l.max_files {
-            bail!("{}: {} files over the place, more than {}", m.id, urls.len(), l.max_files);
-        }
+        let urls: Vec<String> = if urls.len() > l.max_files {
+            eprintln!("{}: {} files over the place, more than {}: the first {} are read", m.id, urls.len(), l.max_files, l.max_files);
+            urls.into_iter().take(l.max_files).collect()
+        } else {
+            urls
+        };
         notes.push(note);
         if urls.is_empty() {
             return Ok(Got::Nothing(format!("no files over the place ({})", notes.join("; "))));

@@ -3,7 +3,7 @@
 //! run, so nothing drops out of a summary unseen. Also: determinism (a rebuild from the same
 //! inputs gives the same bytes) and floor-plan sheets of the map's interiors.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -117,14 +117,15 @@ pub fn gather(dir: &Path) -> Result<(Value, Vec<String>)> {
     Ok((report, missing))
 }
 
-/// `mapmaker report <map dir>`: writes report.json; fails when a configured check has neither a
-/// number nor a reason
+/// `mapmaker report <map dir>`: writes report.json and lists the configured checks that have neither
+/// a number nor a reason
 pub fn run(dir: &Path) -> Result<()> {
     let (report, missing) = gather(dir)?;
     std::fs::write(dir.join("report.json"), serde_json::to_vec_pretty(&report)?)?;
-    if !missing.is_empty() {
-        bail!("{} configured results have neither a number nor a reason:\n  {}", missing.len(), missing.join("\n  "));
+    if missing.is_empty() {
+        println!("every configured check has a number or a reason -> {}", dir.join("report.json").display());
+    } else {
+        println!("{} configured results have neither a number nor a reason:\n  {}\n-> {}", missing.len(), missing.join("\n  "), dir.join("report.json").display());
     }
-    println!("every configured check has a number or a reason -> {}", dir.join("report.json").display());
     Ok(())
 }

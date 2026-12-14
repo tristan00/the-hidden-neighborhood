@@ -1,5 +1,5 @@
 # Street-level check (mapmaker photos <map dir>). The builder never reads any of this.
-# Every camera comes from the photo alone (TASKS D9): see [pose] and crates/verify/src/photos/pose.rs.
+# Every camera comes from the photo alone: see [pose] and crates/verify/src/photos/pose.rs.
 # photo services, each checked on its own (photos/<service>/report.json); camera height per service
 services = ["verify/kartaview.json", "verify/panoramax.json", "verify/commons.json"]
 spacing = 15.0

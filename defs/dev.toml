@@ -1,6 +1,7 @@
 # the development loop (tools/dev.py): working set, quick check, time limits
 
-# no run may take longer than this without the user's approval (seconds): the user's rule
+# a run stops after this many seconds (the owner, 2026-12-13: "you can never run tests more than a few
+# minutes without my explicit approval")
 # "never run tests more than a few minutes without my explicit approval"
 budget_s = 180
 # sites built at once (this machine: 8+ cores; each build is itself parallel in its sources)

@@ -4,7 +4,7 @@
 use map::schema::Map;
 use sources::net;
 use map::proj::Proj;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use rayon::prelude::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -45,7 +45,8 @@ pub(crate) fn list_panoramax(svc: &Service, lat: f64, lon: f64, half: f64, cache
         while let Some(u) = next.take() {
             pages += 1;
             if pages > svc.max_pages {
-                bail!("{}: more than {} pages of pictures over the square", svc.id, svc.max_pages);
+                eprintln!("{}: more than {} pages of pictures over the square; the first {} are kept", svc.id, svc.max_pages, svc.max_pages);
+                break;
             }
             let j = net::get_json_named(&u)?;
             let fs = j["features"].as_array().with_context(|| format!("{}: no features in {}", svc.id, net::excerpt(j.to_string().as_bytes())))?;

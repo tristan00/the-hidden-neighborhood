@@ -1,7 +1,7 @@
 # Roof material model (SRC158): where no source states a roof's material, fill/roof_material takes
 # this model's class (marked filled) instead of "asphalt". Labels: roof_material stated by any
 # source (OSM roof:material, IGN BD TOPO codes, Overture roof_material). Roof colour comes from the
-# orthophoto's pixels over the roof (D2: decided from evidence). Consumer: fill/roof_material.
+# orthophoto's pixels over the roof (decided from evidence). Consumer: fill/roof_material.
 kind = "gbdt"
 # one source list for every building model, so one dump per site serves them all
 sources = ["ortho", "naip", "lidar", "buildings", "osm", "overture", "ms_buildings"]

@@ -123,7 +123,7 @@ def step_write(args):
                    for m in MACROS for t in TYPES)
     ok_init = all(counts.get(k, 0) == c for k, c in qi.items())
     print(f"\ncheck: total {sum(counts.values())} (want {D['run']['total_sites']}); equals the quotas after redistribution: {ok_final}; "
-          f"macro x type totals equal the approved tables: {ok_macro}; equals the initial quotas: {ok_init}")
+          f"macro x type totals equal the tables: {ok_macro}; equals the initial quotas: {ok_init}")
     print(f"rejected draws: {len(rej)} " + ", ".join(f"{k}: {by_reason.get(k, 0)}" for k in REASONS))
     n_t = max(with_traits, 1)
     print(f"traits for {with_traits} of {len(sites)} sites; hilly (relief >= {T['hilly_relief_m']} m): {hilly} = {hilly / n_t:.1%}; "

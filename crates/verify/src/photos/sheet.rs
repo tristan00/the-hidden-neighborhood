@@ -1,7 +1,7 @@
 //! Side by side: real street photos beside the map rendered by the renderer (mapview, headless)
 //! from each photo's photo-only camera. The photos are an even random draw (seeded) across the
 //! drives among every photo the check posed, never ordered or picked by how well the map agrees
-//! (TASKS D9; the earlier tool's best-case ordering is what this replaces). One sheet per place:
+//! (the earlier tool's best-case ordering is what this replaces). One sheet per place:
 //! each row a photo and its render; `sheet.json` lists each row's photo, pose and where its pose
 //! came from.
 

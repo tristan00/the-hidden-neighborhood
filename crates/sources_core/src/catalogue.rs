@@ -18,8 +18,6 @@ pub struct Search {
     pub pages: usize,
     /// half-size of the search box around the place, degrees
     pub box_deg: f64,
-    /// items whose extent is larger than this (deg²) are national or global layers: skipped
-    pub max_extent_deg2: f64,
 }
 
 /// the server answered, and refused the request (an ArcGIS error object with a 4xx code): the layer
@@ -79,7 +77,7 @@ pub fn search_items(s: &Search, lat: f64, lon: f64, cache_key: &str) -> Result<V
                 let ext = &it["extent"];
                 let (w, s_, e, n) = (ext[0][0].as_f64(), ext[0][1].as_f64(), ext[1][0].as_f64(), ext[1][1].as_f64());
                 let (Some(w), Some(s_), Some(e), Some(n)) = (w, s_, e, n) else { continue };
-                if !(w <= lon && lon <= e && s_ <= lat && lat <= n) || (e - w) * (n - s_) > s.max_extent_deg2 {
+                if !(w <= lon && lon <= e && s_ <= lat && lat <= n) {
                     continue;
                 }
                 items.insert(url.trim_end_matches('/').to_string(), json!({"url": url.trim_end_matches('/'), "title": it["title"]}));

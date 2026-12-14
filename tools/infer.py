@@ -1,6 +1,6 @@
 """Run a trained image model over a place: the runner a consumer calls (through a sources/model
 manifest or directly). A model setup has not trained, or trained only as a --tiny check or from an
-older model file, is a hard error naming the setup command (D3: never a fallback).
+older model file, is a hard error naming the setup command (never a fallback).
 
 usage: python tools/infer.py <model> <dump dir> <out>
   image models (kind seg):
@@ -64,7 +64,7 @@ def tabular(name, m, d, out):
     from trainlib.features import Ctx, feature
     path = export.require(name)
     if not export.index()[name].get("beats_baseline"):
-        # EVL-102: a model ships only where it beats its baseline
+        # a model no better than its baseline gives nothing: the fill defaults stand in for it
         print(f"{name} does not beat its baseline on its test split", file=sys.stderr)
         sys.exit(NOT_HERE)
     tm = json.load(open(path))

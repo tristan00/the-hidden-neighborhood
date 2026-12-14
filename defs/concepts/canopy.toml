@@ -23,7 +23,7 @@ classes = { band = "veg", roofs = "building", min_cells = 1000 }
 rims = "building"
 
 # 2. where the place has no lidar: a tree-cover model run on the orthophoto (sources/tcd_trees.json,
-# the TCD SegFormer: CC BY-NC 4.0, accepted by decision D7) says where trees are; the heights are a
+# the TCD SegFormer: CC BY-NC 4.0) says where trees are; the heights are a
 # canopy-height model's. Crowns are parted by the distance to the mask's edge.
 [[from]]
 raster = "meta_canopy"

@@ -4,7 +4,7 @@
 //! for the whole layer. The date goes into the ledger note in a parseable form, `flown=YYYY-MM-DD`
 //! (or `flown=YYYY` where only the year is published), with `flown_earliest=` when the image over
 //! the place was flown on several days: builder imagery must be dated to be kept apart from the
-//! verification photos (D4).
+//! verification photos.
 
 use anyhow::{bail, Context, Result};
 use map::proj::{merc, Proj};

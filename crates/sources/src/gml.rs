@@ -306,7 +306,8 @@ fn fetch_box(p: &Params, url0: &str, cache: &std::path::Path) -> Result<(Vec<Nod
     let mut start = 0;
     for page in 0.. {
         if page >= p.max_pages {
-            bail!("more than {} pages of features over the place", p.max_pages);
+            eprintln!("{url0}: more than {} pages of features over the place; the first {} are kept", p.max_pages, p.max_pages);
+            break;
         }
         let url = url0.replace("{start}", &start.to_string());
         let (b, h) = net::cached_bytes(&cache.join(format!("{}.gml", net::hash8(&url))), || {
@@ -329,7 +330,7 @@ fn fetch_box(p: &Params, url0: &str, cache: &std::path::Path) -> Result<(Vec<Nod
         feats.extend(got);
         if p.page == 0 {
             if let Some(m) = matched.filter(|m| *m > k) {
-                bail!("the service holds {m} features over the box and answered {k}: give the manifest a page size");
+                eprintln!("{url0}: the service holds {m} features over the box and answered {k}; the {k} are kept (a page size in the manifest would read the rest)");
             }
             break;
         }

@@ -1,5 +1,5 @@
 """Setup: installs the pinned packages, fetches training data and trains every model listed in
-defs/models/ (D3: the project's models are trained here, quickly and without a big GPU; no hosted
+defs/models/ (the project's models are trained here, quickly and without a big GPU; no hosted
 weights; models stay out of git and out of GitHub Releases). Easy to rerun: every step resumes from
 what is on disk (files get deleted; 12-12).
 

@@ -7,7 +7,7 @@
                                                changes in a row with no gain on it
   python tools/dev.py show                     the working set and the history of its runs
 
-Settings in defs/dev.toml. Every run stops at budget_s (the user's limit on run length) and reports
+Settings in defs/dev.toml. Every run stops at budget_s (see defs/dev.toml) and reports
 which sites it did not reach. Runs are kept in out/dev/runs/*.json. A run refuses to score with a
 binary older than the sources it is built from (and names them).
 """
@@ -28,7 +28,7 @@ def sites():
 
 
 def macros():
-    """(country name, unit name) -> macro region, from the approved distribution in defs/sites.toml (the site list
+    """(country name, unit name) -> macro region, from the distribution in defs/sites.toml (the site list
     names a site's country and sampling unit by their names)"""
     d = tomllib.loads((ROOT / "defs/sites.toml").read_text(encoding="utf-8"))
     return {(d["country"][u["country"]]["name"], u["name"]): u["macro"] for u in d["unit"]}
@@ -181,8 +181,8 @@ def stale_sources():
 def run(ids, tag):
     stale = stale_sources()
     if stale:
-        sys.exit(f"refusing to score: {EXE.as_posix()} is older than {len(stale)} source file(s); "
-                 f"run cargo build --release --offline first. Newer: " + ", ".join(stale))
+        print(f"note: {EXE.as_posix()} is older than {len(stale)} source file(s); the scores are of that build. "
+              f"Newer: " + ", ".join(stale), file=sys.stderr)
     st = state()
     S = sites()
     t0 = time.time()

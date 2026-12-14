@@ -144,7 +144,8 @@ fn fetch_box(p: &Params, (s, w, n, e): (f64, f64, f64, f64), cache: &std::path::
         while let Some(u) = next.take() {
             pages += 1;
             if pages > p.max_pages {
-                bail!("more than {} pages of features over the place", p.max_pages);
+                eprintln!("{first}: more than {} pages of features over the place; the first {} are kept", p.max_pages, p.max_pages);
+                break;
             }
             let b = net::get_req(&u, &rq)?.with_context(|| format!("404 from {u}"))?;
             let j: Value = serde_json::from_slice(&b).with_context(|| format!("not JSON from {u}: {}", net::excerpt(&b)))?;

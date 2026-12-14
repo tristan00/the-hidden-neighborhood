@@ -2,7 +2,7 @@
 //! settings in `defs/photos.toml`) are segmented by a street-scene model, and the map is ray cast
 //! from each photo's camera. The builder never reads the photos.
 //!
-//! Each camera comes from the photo alone (TASKS D9, `pose`): the phone's own position (never a
+//! Each camera comes from the photo alone (`pose`): the phone's own position (never a
 //! position matched to a road line: those lines are the map's own street input), the heading from
 //! the drive's direction of travel turned by the road's vanishing direction in the photo, the pitch
 //! from the road's far end and the photo's vertical edges, the field of view from metadata (else the

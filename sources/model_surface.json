@@ -3,7 +3,7 @@
  "name": "Surface of roads, paths and paved areas no source states (SRC161): the trained model defs/models/surface.toml",
  "license": "the project's own model, trained by tools/setup.py on the sources its model file names (their licences apply to the labels); outputs derived from the place's own sources",
  "notes": [
-  "Trained by tools/setup.py (D3); run by tools/infer.py on the place's dump (the trees' JSON, no Python model at build time beyond the runner). It ships only where it beats its baseline on its test split (EVL-102); otherwise the source reports nothing here.",
+  "Trained by tools/setup.py; run by tools/infer.py on the place's dump (the trees' JSON, no Python model at build time beyond the runner). It ships only where it beats its baseline on its test split (EVL-102); otherwise the source reports nothing here.",
   "Gives surface on streets, paths and paved areas. Attribute-only claims at the lowest priority: fusion adds a value only where no source states it, and the value is marked inferred (`<attr>:inferred`)."
  ],
  "role": "facts",

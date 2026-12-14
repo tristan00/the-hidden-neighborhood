@@ -1,6 +1,6 @@
 """The old models (dens yard.onnx, lots.onnx), only to compare a retrain against on the same held-out
 tiles: they read the same channels (the model files' inputs are their layouts) normalised outside
-the network, and their outputs are mapped onto the model file's classes. Never shipped (D3)."""
+the network, and their outputs are mapped onto the model file's classes. Never shipped."""
 import os
 
 import numpy as np

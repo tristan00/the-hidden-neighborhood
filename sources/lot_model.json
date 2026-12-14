@@ -3,7 +3,7 @@
  "name": "Lot net (defs/models/lots.toml): the chance of lying inside a lot, on a lot boundary, and the closeness to a lot's centre",
  "license": "the project's own model, trained by tools/setup.py on the sources its model file names (their licences apply to the labels); outputs derived from the place's own sources",
  "notes": [
-  "Trained by tools/setup.py (D3) on parcels as truth; run by tools/infer.py on the place's dump. Bands inside, boundary, centre (probabilities 0-1).",
+  "Trained by tools/setup.py on parcels as truth; run by tools/infer.py on the place's dump. Bands inside, boundary, centre (probabilities 0-1).",
   "Read by observe_lots/lot (defs/concepts/lot.toml [model]): partitioned there where no parcel source covers, or a parcel holds 3 homes and no flats (LOT22-26)."
  ],
  "role": "raster",

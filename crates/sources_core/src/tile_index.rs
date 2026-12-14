@@ -56,7 +56,8 @@ pub fn from_features(cache: &std::path::Path, url: &str, max_pages: usize, key: 
     let mut pages = 0;
     while let Some(q) = next.take() {
         if pages == max_pages {
-            bail!("the tile index has more than {max_pages} pages over the place");
+            eprintln!("{url}: the tile index has more than {max_pages} pages over the place; the first {max_pages} are kept");
+            break;
         }
         pages += 1;
         let (j, _) = net::cached_json_index(&cache.join(format!("index_{}.json", net::hash8(&q))), || net::get_json_named(&q))?;

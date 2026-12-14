@@ -142,7 +142,8 @@ pub fn bodies(p: &Params, pl: &Place, cache: &Path, each: &(dyn Fn(Body) -> Resu
             while let Some(u) = next.take() {
                 pages += 1;
                 if pages > p.max_pages {
-                    bail!("more than {} pages of STAC items over the place", p.max_pages);
+                    eprintln!("{}: more than {} pages of STAC items over the place; the first {} are kept", p.url, p.max_pages, p.max_pages);
+                    break;
                 }
                 let (j, h) = net::cached_json_index(&cache.join(format!("{}.json", net::hash8(&u))), || net::get_json_named(&u))?;
                 hit &= h;
@@ -179,7 +180,8 @@ pub fn bodies(p: &Params, pl: &Place, cache: &Path, each: &(dyn Fn(Body) -> Resu
             while let Some(u) = next.take() {
                 pages += 1;
                 if pages > p.max_pages {
-                    bail!("more than {} pages over the place", p.max_pages);
+                    eprintln!("{}: more than {} pages over the place; the first {} are kept", p.url, p.max_pages, p.max_pages);
+                    break;
                 }
                 let (bytes, h) = net::cached_bytes(&cache.join(format!("{}.page", net::hash8(&u))), || net::get_req(&u, &req(p))?.with_context(|| format!("404 from {u}")))?;
                 hit &= h;

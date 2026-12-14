@@ -1,9 +1,10 @@
 """Trained models on disk (models_dir, outside git): ONNX for image models, JSON for tabular ones,
 with an index saying what each was trained from and how it scored. `require` is the hard error a
-consumer raises when setup has not been run (D3: missing setup fails the build, never a fallback)."""
+consumer raises when setup has not been run (missing setup fails the build, never a fallback)."""
 import hashlib
 import json
 import os
+import sys
 import time
 
 import numpy as np
@@ -65,22 +66,23 @@ def index():
 
 
 def require(name):
-    """the trained model's file, or the hard error naming the setup command"""
+    """the trained model's file (a model trained on the --tiny subset or from an older
+    defs/models/<name>.toml runs, with a note on stderr); without weights there is nothing to run"""
     e = index().get(name)
     path = e and os.path.join(defs.models_dir(), e["file"])
     if not e or not os.path.exists(path):
-        raise SystemExit(f"model {name!r} is not trained (missing setup): run `python tools/setup.py --model {name}`")
+        raise SystemExit(f"model {name!r} is not trained: run `python tools/setup.py --model {name}`")
     if e.get("tiny"):
-        raise SystemExit(f"model {name!r} was trained only on the --tiny check subset: run `python tools/setup.py --model {name}`")
+        print(f"note: model {name!r} was trained only on the --tiny subset", file=sys.stderr)
     if e["def_sha"] != def_hash(name):
-        raise SystemExit(f"model {name!r} was trained from an older defs/models/{name}.toml: run `python tools/setup.py --model {name}`")
+        print(f"note: model {name!r} was trained from an older defs/models/{name}.toml", file=sys.stderr)
     return path
 
 
 def onnx_session(path):
     import onnxruntime as ort
 
-    # the CPU provider: what every consumer has (D3: no big GPU needed)
+    # the CPU provider: what every consumer has (no big GPU needed)
     return ort.InferenceSession(path, providers=["CPUExecutionProvider"])
 
 

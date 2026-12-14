@@ -1,6 +1,6 @@
 //! Any attribute nothing observed, on any object: drawn from the place's own observed values of
 //! that attribute (near the object first, then over the place, conditioned on the keys the table
-//! names), else a cited default whose source covers the place, else left unknown. Each value set
+//! names), else a cited default (one whose source covers the place first), else left unknown. Each value set
 //! is listed in its object's `filled`. The table is `defs/fill/attribute.toml`; a new attribute is
 //! a row. Objects are read and written through their JSON form, so any layer and field works.
 
@@ -357,7 +357,7 @@ fn fill_row(c: &mut Ctx, d: &Def, row: &Row, v: &mut Value) -> Result<()> {
     }
     c.ledger.infer(&format!("fill/attribute {label}: set on an object with no list to mark it in"), unmarked);
     if observed < row.min_samples && default.is_none() {
-        c.ledger.gap(&format!("fill/attribute {label}"), format!("{observed} observed values (fewer than {}) and no default whose source covers the place", row.min_samples));
+        c.ledger.gap(&format!("fill/attribute {label}"), format!("{observed} observed values (fewer than {}) and no cited default", row.min_samples));
     }
     Ok(())
 }

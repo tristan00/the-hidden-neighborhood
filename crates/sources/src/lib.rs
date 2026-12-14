@@ -41,7 +41,7 @@ use sources_core::manifest::{load_all, Manifest};
 use map::proj::Proj;
 use map::raster::Raster;
 use std::collections::BTreeMap;
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -103,7 +103,7 @@ pub(crate) fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]
 }
 
 /// The game layer's sources (role "game") that cover the place, one after another: their claims.
-/// A source that fails fails the game layer, like any source fails a build.
+/// A source that fails is recorded in the ledger as failed and left out, as in a build.
 pub fn fetch_game(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Result<Vec<Claim>> {
     let ms: Vec<Manifest> = load_all(dir)?.into_iter().filter(|m| m.role == "game").collect();
     let (s, w, n, e) = proj.bbox(half);
@@ -115,7 +115,15 @@ pub fn fetch_game(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Re
             continue;
         }
         let t = Instant::now();
-        match fetch_one(&m, proj, half, &[], &[]).with_context(|| format!("game source {}", m.id))? {
+        let got = match fetch_one(&m, proj, half, &[], &[]) {
+            Ok(g) => g,
+            Err(e) => {
+                eprintln!("game source {} failed and is left out: {e:#}", m.id);
+                ledger.source(&m.id, Status::Failed, 0, t.elapsed(), format!("{e:#}"));
+                continue;
+            }
+        };
+        match got {
             Got::Claims(c, hit, note) => {
                 ledger.source(&m.id, if hit { Status::Cached } else { Status::Fetched }, c.len(), t.elapsed(), note);
                 out.extend(c);

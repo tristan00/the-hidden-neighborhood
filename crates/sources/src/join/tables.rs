@@ -75,7 +75,7 @@ fn paged(page: usize, max_pages: usize, mut ask: impl FnMut(usize) -> Result<Vec
             return Ok(all);
         }
         if n + 1 == max_pages {
-            bail!("more than {max_pages} pages of {page} rows");
+            eprintln!("more than {max_pages} pages of {page} rows; the first {max_pages} are kept");
         }
     }
     Ok(all)

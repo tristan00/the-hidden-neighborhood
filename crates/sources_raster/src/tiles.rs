@@ -3,8 +3,7 @@
 //! services that render any window on request. A service's stated resolution says nothing about its
 //! real detail, so each is probed: an image at the target resolution has real detail when the part
 //! of it the image at half that resolution cannot explain is a large enough share of its own
-//! variation. The newest flight with real detail at the target resolution is used. Hosts named in
-//! the manifest (commercial imagery resold through proxies, reference basemaps) are never used.
+//! variation. The newest flight with real detail at the target resolution is used.
 //! A flight's date is read from an image service's raster catalogue where it has a date field the
 //! manifest names; else the year in the service's name stands for it, and the note says so.
 
@@ -48,8 +47,6 @@ struct Params {
     /// date fields of image service raster catalogues that hold when each raster was flown
     #[serde(default)]
     date_fields: Vec<String>,
-    /// services on these hosts are never used
-    not_hosts: Vec<String>,
     /// largest image (px a side) asked of an image service at once
     export_max_px: u32,
     /// when no service has real detail at the target resolution, halvings of it also tried
@@ -184,7 +181,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let choice_path = cache.join(format!("choice_{:.3}_{:.3}_z{z}_export_steps.json", proj.lat0, proj.lon0));
     // Mercator metres per pixel at the target ground resolution
     let res = p.target_m / k;
-    let banned = |u: &str| p.not_hosts.iter().any(|h| u.split('/').nth(2).is_some_and(|host| host == h || host.ends_with(&format!(".{h}"))));
     let (choice, _) = net::cached_json_index(&choice_path, || {
         let items = search_items(&p.search, proj.lat0, proj.lon0, &m.id)?;
         let mut svcs: BTreeSet<String> = BTreeSet::new();
@@ -203,7 +199,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             }
         }
         let mut seen = BTreeSet::new();
-        let svcs: Vec<String> = svcs.into_iter().filter(|u| seen.insert(u.replace("http://", "https://")) && !banned(u)).collect();
+        let svcs: Vec<String> = svcs.into_iter().filter(|u| seen.insert(u.replace("http://", "https://"))).collect();
         let (mx, my) = merc(proj.lat0, proj.lon0);
         // per service: the median detail gain at the target resolution and at each coarser step
         let probed: Vec<Result<Option<(String, Vec<Option<f64>>, &str, Option<crate::flown::Day>)>>> = svcs

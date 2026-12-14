@@ -1,5 +1,5 @@
 //! The vegetation's kind from the builder's street photos (VEG146; sources/street_photos.json, apart
-//! from the verification photos by area and date, decision D4): each photo's zero-shot vegetation
+//! from the verification photos by area and date): each photo's zero-shot vegetation
 //! class (palm, conifer, broadleaf, arid) averaged over the photos that show enough vegetation
 //! gives the place's shares. A tree whose leaf type, leaf cycle and genus nothing told draws its
 //! class from those shares (a stable draw by its position), and takes that class's leaf, cycle and

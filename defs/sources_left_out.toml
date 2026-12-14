@@ -1,7 +1,7 @@
 # Sources found by an earlier version or a region agent that are not live manifests, with why
-# (TASKS D6, SRC123). `mapmaker probe --all --blocked` asks the written ones (sources/blocked/) again;
-# a test keeps this list and sources/blocked/ equal, and no id here is also a live manifest.
-# kind: keyed (needs a key or an account: the keyless rule, 12-07), refused (the host refuses or
+# (SRC123). `mapmaker probe --all --blocked` asks the written ones (sources/blocked/) again;
+# sources/blocked/ holds the written ones; no id here is also a live manifest.
+# kind: keyed (needs a key or an account, which only the owner can set up), refused (the host refuses or
 # fails at a normal place inside its coverage), licence (no open licence stated), no_service (published
 # only as files on a share or behind a portal page, with no service, index or grid this pipeline reads).
 # written: whether a manifest exists in sources/blocked/.
@@ -82,7 +82,7 @@ written = false
 id = "street_photos_mapillary"
 host = "graph.mapillary.com"
 kind = "keyed"
-reason = "Mapillary images and map features need an access token (D8: keyless photo services only; STR205)"
+reason = "Mapillary images and map features need an access token (STR205)"
 reply = "401 without access_token"
 checked = "2026-12-13"
 written = false

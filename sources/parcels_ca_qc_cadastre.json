@@ -1,7 +1,7 @@
 {
  "id": "parcels_ca_qc_cadastre",
  "name": "Cadastre allege du Quebec (lots)",
- "license": "(c) Gouvernement du Quebec: no open licence stated (accepted for development, D7)",
+ "license": "(c) Gouvernement du Quebec: no open licence stated (the owner, 2026-12-01: not a public-facing app)",
  "notes": [
   "ArcGIS layer Reference/Cadastre_allege/MapServer/0 of the Quebec environment ministry (found keyless in the earlier sessions: province-wide, at most 2000 records per query, the only field NO_LOT, the lot number)."
  ],

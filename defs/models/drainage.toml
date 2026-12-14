@@ -1,5 +1,5 @@
 # Storm-drain inlet spacing (SRC163): metres of road per inlet where no source maps inlets, so
-# fill/network places drains (marked filled; D1: drains are game borders). One row per development
+# fill/network places drains (marked filled; drains are game borders). One row per development
 # site where a municipal inlet inventory answered; label inlets per km of road; features the site's
 # own morphology and relief, no country switch and no climate default.
 kind = "gbdt"

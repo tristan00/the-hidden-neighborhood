@@ -90,7 +90,7 @@ pub struct Manifest {
     #[serde(default)]
     pub countries: Vec<String>,
     /// a point (lat, lon) inside the coverage where the source answers with data: `mapmaker probe
-    /// --all` asks every source there, so coverage is checked wherever the test places are (D6)
+    /// --all` asks every source there, so coverage is checked wherever the test places are
     #[serde(default)]
     pub sample: Option<[f64; 2]>,
     /// claim kinds the source maps completely where it covers: there, a missing object of the kind

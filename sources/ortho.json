@@ -26,8 +26,7 @@
    ],
    "page": 100,
    "pages": 1,
-   "box_deg": 0.05,
-   "max_extent_deg2": 30.0
+   "box_deg": 0.05
   },
   "target_m": 0.15,
   "detail_gain_min": 0.25,
@@ -60,12 +59,6 @@
    "ACQ_DATE",
    "Date_",
    "FlightDate"
-  ],
-  "not_hosts": [
-   "utility.arcgis.com",
-   "services.arcgisonline.com",
-   "server.arcgisonline.com",
-   "ibasemaps-api.arcgis.com"
   ],
   "export_max_px": 2048,
   "coarser_steps": 1

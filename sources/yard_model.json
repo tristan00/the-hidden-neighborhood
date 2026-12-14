@@ -3,7 +3,7 @@
  "name": "Yard model (defs/models/yard.toml): yard classes and barrier and furniture marks from sharp imagery, lidar and the map",
  "license": "the project's own model, trained by tools/setup.py on the sources its model file names (their licences apply to the labels); outputs derived from the place's own sources",
  "notes": [
-  "Trained by tools/setup.py (D3); run by tools/infer.py on the place's dump. Bands: class (index into the model's classes) and one probability (0-1) per mark: fence, hedge, wall, light, sign, inlet, hydrant, pole.",
+  "Trained by tools/setup.py; run by tools/infer.py on the place's dump. Bands: class (index into the model's classes) and one probability (0-1) per mark: fence, hedge, wall, light, sign, inlet, hydrant, pole.",
   "Read by observe_lots/barrier (marks: fence, hedge, wall; defs/concepts/barrier.toml [marks]).",
   "Runs only where an orthophoto is 0.35 m/px or finer (yard.toml max_input_m); elsewhere yard_model_coarse serves."
  ],

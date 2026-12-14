@@ -11,7 +11,7 @@
 //! only when that rule, checked by leaving each stated roof out, names the stated materials more often
 //! than the place's most common stated material does (the ledger holds both rates).
 //!
-//! Decision D2 asks the orthophoto colour to be measured against roof colours in daylight street
+//! The orthophoto colour is to be measured against roof colours in daylight street
 //! photos from areas and dates apart from the verification photos before it is kept: no such builder
 //! photo set is in the tree, so the ledger records the check as not done.
 
@@ -67,7 +67,7 @@ fn nearest(clusters: &BTreeMap<String, (Rgb, usize)>, c: Rgb, leave_out: Option<
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("roof_colour")?;
-    w.ledger.gap("roof colours checked against street photos (decision D2)", "no builder street-photo set apart from the verification photos is in the tree: orthophoto colours are kept unchecked");
+    w.ledger.gap("roof colours checked against street photos", "no builder street-photo set apart from the verification photos is in the tree: orthophoto colours are kept unchecked");
     let img = w.raster(&d.image).cloned();
     let bands = img.as_ref().and_then(|i| Some([i.band("red")?, i.band("green")?, i.band("blue")?]));
     let cover = w.cover.clone();

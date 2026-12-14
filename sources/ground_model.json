@@ -3,7 +3,7 @@
  "name": "Ground and roof net (defs/models/ground.toml): 14 ground and roof classes from imagery and lidar",
  "license": "the project's own model, trained by tools/setup.py on the sources its model file names (their licences apply to the labels); outputs derived from the place's own sources",
  "notes": [
-  "Trained by tools/setup.py (D3); run by tools/infer.py on the place's dump. Band class: carriageway, parking, sidewalk, cycleway, other paved, driveway, green, water, bare and five roof forms (the model's class order).",
+  "Trained by tools/setup.py; run by tools/infer.py on the place's dump. Band class: carriageway, parking, sidewalk, cycleway, other paved, driveway, green, water, bare and five roof forms (the model's class order).",
   "Read by observe/aerial_cover (defs/concepts/aerial_cover.toml layer ground_net: driveway, sidewalk, cycleway, parking cells) and so by street profiles and lots."
  ],
  "role": "raster",

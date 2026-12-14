@@ -192,7 +192,7 @@ pub(super) fn run_service(map_dir: &Path, d: &Def, svc: &Service, map: &Map) -> 
         "commons" => super::commons::list(svc, map, &cache)?,
         k => bail!("{}: kind must be kartaview, panoramax or commons, not {k}", svc.id),
     };
-    // decision D4: no photo from a day the builder read street photos on (the ledger's
+    // no photo from a day the builder read street photos on (the ledger's
     // barrier_photos days; sources/street_photos.json keeps the builder's out of this square)
     let builder_days: std::collections::BTreeSet<String> = std::fs::read(map_dir.join("ledger.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|l| l["output"]["barrier_photos"]["days"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())).unwrap_or_default();
     let day = |p: &Photo| p.time.chars().take_while(|c| *c != 'T').collect::<String>();
@@ -227,7 +227,7 @@ pub(super) fn run_service(map_dir: &Path, d: &Def, svc: &Service, map: &Map) -> 
         if deferred > 0 && not_served.is_empty() {
             return none("every image is still to be fetched: run again", &ch.funnel);
         }
-        bail!("{}: none of the photos inside this map square was served and readable: {}", svc.id, not_served.join("; "));
+        return none(&format!("none of the photos inside this map square was served and readable: {}", not_served.join("; ")), &ch.funnel);
     }
     let seg_dir = cache.join(format!("seg_{}", net::hash8(&d.model.params.to_string())));
     std::fs::create_dir_all(&seg_dir)?;

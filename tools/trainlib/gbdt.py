@@ -1,4 +1,4 @@
-"""Tabular models: gradient-boosted trees (scikit-learn HistGradientBoosting: CPU seconds, D3) on the
+"""Tabular models: gradient-boosted trees (scikit-learn HistGradientBoosting: CPU seconds) on the
 rows tools/labels.py harvested, with missing-input augmentation (SRC169: copies of the training rows
 with a feature group blanked, weighted down, so a model tolerates a site without lidar or imagery),
 scored on the test split against the trivial baseline (the majority class, or the median) and, where

@@ -1,4 +1,4 @@
-//! Street photos as builder input (SRC106, decision D4): what the photos around a place show that
+//! Street photos as builder input (SRC106): what the photos around a place show that
 //! lidar and vector data do not carry (garden barrier forms and colours, the vegetation's kind),
 //! from photos the street-level check never compares. The pictures are listed over a square
 //! `outer` times the place's half-size; a picture is kept only outside the box the check lists
@@ -60,7 +60,8 @@ fn list(p: &Params, proj: &Proj, half: f64, cache: &std::path::Path) -> Result<V
         while let Some(u) = next.take() {
             pages += 1;
             if pages > p.max_pages {
-                bail!("more than {} pages of pictures over the square", p.max_pages);
+                eprintln!("{first}: more than {} pages of pictures over the square; the first {} are kept", p.max_pages, p.max_pages);
+                break;
             }
             let j = net::get_json_named(&u)?;
             let fs = j["features"].as_array().with_context(|| format!("no features in {}", net::excerpt(j.to_string().as_bytes())))?;

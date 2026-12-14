@@ -4,12 +4,12 @@
 [run]
 # Fixed seed of every draw; any integer works, this one is the date the list was first drawn (2026-12-13).
 seed = 20261213
-# One invocation stops after this many seconds and resumes on the next (user rule: no command over ~3 min).
+# One invocation stops after this many seconds and resumes on the next (a choice made by an agent, not the owner).
 budget_s = 165
 cache_dir = "out/cache/sites"
 output = "defs/site_list.toml"
 rejections = "verify/sites_rejections.md"
-# Approved: 1,000 development sites, each a 500 m square.
+# 1,000 development sites, each a 500 m square (the owner, 2026-12-13: "all 1000 are development sites").
 total_sites = 1000
 square_m = 500
 # Site ids are <unit>_<number>, the number zero-padded to this many digits (e.g. us_s_0042).
@@ -21,7 +21,7 @@ connect_s = 20
 read_s = 120
 # Streamed downloads are written in pieces of this size, so an interrupted download resumes (HTTP Range).
 chunk_bytes = 1_048_576
-# User rule: never start a bulk download larger than ~2 GB.
+# Bulk downloads larger than this are not started (a choice made by an agent, not the owner).
 max_bulk_bytes = 2_000_000_000
 # Polite pause between two requests to the same community service (Overpass usage policy asks for one at a time).
 pause_s = 1.0
@@ -124,7 +124,7 @@ admin1_country = "adm0_a3"
 admin1_name = "name"
 
 # ---------------------------------------------------------------------------------------------
-# Approved distribution (all 1,000 are development sites)
+# The distribution (all 1,000 are development sites)
 # ---------------------------------------------------------------------------------------------
 [grid]
 # Country parts closer than this are read as one window of the 1 km grid (keeps urban centres that cross an
@@ -143,14 +143,14 @@ smod_urban = [21, 22, 23, 30]
 
 [draw]
 # Snap positions: squares centred on the drawn cell's centre offset by -1, 0, +1 steps east and north. 250 m steps
-# keep every 500 m square inside the 1 km cell (approved: "snap within the candidate cell").
+# keep every 500 m square inside the 1 km cell ("snap within the candidate cell").
 snap_step_m = 250
 snap_steps = 1
-# Approved rejection reason "overlaps an already chosen site within 1 km": centres closer than this are rejected.
+# Rejection reason "overlaps an already chosen site within 1 km": centres closer than this are rejected.
 min_spacing_m = 1000
-# Approved reason "mostly water": more than half of the square is water (WorldCover class 80, or no data = open sea).
+# Reason "mostly water": more than half of the square is water (WorldCover class 80, or no data = open sea).
 water_max_square = 0.5
-# Approved reason "no buildings": less than this share of the square is built-up (WorldCover class 50). 0.02 of
+# Reason "no buildings": less than this share of the square is built-up (WorldCover class 50). 0.02 of
 # 25 ha = 5,000 m2, about 12 pixels of 20 m: a handful of buildings with their yards and lanes. Rural uses its own.
 built_min_square = 0.02
 # After this many rejected draws in a row for one site, the unit x type cell is declared unfillable and its
@@ -245,7 +245,7 @@ name = "Singapore"
 name = "Taiwan"
 
 # ---------------------------------------------------------------------------------------------
-# Sampling units (approved counts). A unit with admin1_field takes the admin-1 features whose field has one of
+# Sampling units (counts). A unit with admin1_field takes the admin-1 features whose field has one of
 # admin1_values; admin1_rest takes every other feature of its country.
 # ---------------------------------------------------------------------------------------------
 [[unit]]
@@ -496,7 +496,7 @@ country = "TWN"
 macro = "other"
 count = 5
 
-# Approved area-type counts per macro region (North America = US + Canada; Western Europe = UK .. Finland;
+# Area-type counts per macro region (North America = US + Canada; Western Europe = UK .. Finland;
 # Other = the rest).
 [macro.north_america.types]
 dense_core = 35
