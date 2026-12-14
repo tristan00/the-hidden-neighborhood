@@ -326,7 +326,7 @@ fn lay(at: &At, body: &Body, doors: &[&Door], floor: f64, f: &mut Filled) {
         if pitched && !gable && !party {
             elements::gutters(spec, run, body.eave, f.overhang.unwrap_or(0.0), &mut f.elements);
             if roof_storeys && run.ring == 0 {
-                elements::dormers(spec, run, win, body.eave, pitch, &win.frame, &mut f.elements);
+                elements::dormers(spec, run, body.rings, win, body.eave, pitch, ridge - eave, !gabled, &win.frame, &mut f.elements);
             }
         }
         f.openings.extend(ops);

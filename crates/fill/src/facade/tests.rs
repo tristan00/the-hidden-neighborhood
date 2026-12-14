@@ -144,7 +144,20 @@ fn roof_storeys_get_gable_windows_and_dormers() {
     let b = &m.buildings[0];
     let gable = windows(b).into_iter().filter(|o| o.sill >= b.eave).count();
     assert_eq!(gable, 2, "one in each gable end");
-    assert!(b.elements.iter().filter(|e| e.kind == "dormer").count() >= 2);
+    let dormers: Vec<&Element> = b.elements.iter().filter(|e| e.kind == "dormer").collect();
+    assert!(dormers.len() >= 2);
+    // each stands on the slope: its back inside the outline, its face on the wall line
+    for d in &dormers {
+        let face = add(d.p, mul(d.dir, d.size[1]));
+        assert!(walls::inside(&b.rings, d.p) && (face[1].abs() < 1e-9 || (face[1] - 8.0).abs() < 1e-9), "{d:?}");
+        assert!(d.size[2] <= b.ridge - b.eave);
+    }
+    // a hipped roof: none where the hips cut the slope, within its depth of the run's ends
+    let mut h = house(0.0, 0.0, 16.0, 8.0);
+    (h.roof_levels, h.ridge, h.roof) = (Some(1.0), 11.0, "hipped".into());
+    let m = fill(vec![h]);
+    let ds: Vec<&Element> = m.buildings[0].elements.iter().filter(|e| e.kind == "dormer" && e.dir[0] == 0.0).collect();
+    assert!(!ds.is_empty() && ds.iter().all(|d| d.p[0] - d.size[0] / 2.0 >= d.size[1] - 1e-9 && d.p[0] + d.size[0] / 2.0 <= 16.0 - d.size[1] + 1e-9));
 }
 
 #[test]
