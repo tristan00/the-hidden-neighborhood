@@ -333,9 +333,12 @@ fn lay(at: &At, body: &Body, doors: &[&Door], floor: f64, f: &mut Filled) {
     }
 }
 
-/// a run's fire separation distance between heights lo and hi over its body's base: the least,
-/// over its middle and quarter points, of the distance out to its lot's line (not its street
-/// frontage) and half the distance out to another building standing between those heights
+/// a run's fire separation distance between heights lo and hi over its body's base, as the codes
+/// measure it (IBC 2021 chapter 2, fire separation distance; IRC R202): the least, over its middle
+/// and quarter points, of the distance out to its lot's line (not its street frontage: a public way
+/// leaves the wall open) and half the distance out to another building on the same lot standing
+/// between those heights (the imaginary line between them); a building in no lot is measured to
+/// the line half way to any other
 fn separation(at: &At, body: &Body, run: &Run, lo: f64, hi: f64) -> f64 {
     let (_, reach) = at.spec.opening_share(&at.map.buildings[at.bi], 0.0);
     let tol = at.spec.neighbour.party;
@@ -347,7 +350,7 @@ fn separation(at: &At, body: &Body, run: &Run, lo: f64, hi: f64) -> f64 {
     for s in [0.25, 0.5, 0.75].map(|q| q * run.len()) {
         let (p, _, out, _, _) = run.at(s);
         let q = add(p, mul(out, 2.0 * reach));
-        if let Some(d) = at.index.hit(at.bi, body.part, p, q, body.base + lo, body.base + hi) {
+        if let Some(d) = at.index.hit(at.bi, body.part, p, q, body.base + lo, body.base + hi, &|o| at.lot.is_none_or(|l| l.buildings.contains(&o))) {
             least = least.min(d / 2.0);
         }
         if let Some(l) = at.lot {

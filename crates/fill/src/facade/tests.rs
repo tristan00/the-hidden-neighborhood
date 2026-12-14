@@ -189,7 +189,10 @@ fn side_and_back_walls_near_a_lot_line_get_the_share_the_code_allows() {
     let with = |side: f64| {
         let mut hall = house(0.0, 0.0, 12.0, 20.0);
         (hall.class, hall.kind) = ("civic".into(), "civic".into());
-        let mut m = Map { buildings: vec![hall], lots: vec![lot(side)], ..Default::default() };
+        // across the street, 4 m off, a building on its own lot: the street leaves the front open
+        let across = house(0.0, -12.0, 12.0, -4.0);
+        let other = Lot { rings: vec![rect(-6.0, -14.0, 14.0, -7.0)], buildings: vec![1], ..Default::default() };
+        let mut m = Map { buildings: vec![hall, across], lots: vec![lot(side), other], ..Default::default() };
         map::defs::init(&map::defs::test_root());
         run(&mut m, &mut Ledger::default()).unwrap();
         m
@@ -224,7 +227,7 @@ fn a_shop_has_no_ground_floor_windows_off_its_front() {
 fn apartments_past_the_single_exit_limit_get_a_second_entrance_far_from_the_first() {
     let s = spec();
     let mut a = house(0.0, 0.0, 30.0, 12.0);
-    (a.class, a.kind, a.levels, a.eave, a.ridge, a.roof) = ("apartments".into(), "apartments".into(), 5.0, 15.0, 15.0, "flat".into());
+    (a.class, a.kind, a.levels, a.eave, a.ridge, a.roof, a.year) = ("apartments".into(), "apartments".into(), 5.0, 15.0, 15.0, "flat".into(), Some(2005));
     a.doors.push(Door { p: [3.0, 0.0], dir: [0.0, -1.0], width: 1.0, height: 2.2, kind: "front".into(), inferred: false, filled_by: String::new() });
     let mut low = a.clone();
     (low.levels, low.eave, low.ridge, low.units) = (2.0, 6.0, 6.0, Some(10));
@@ -240,6 +243,10 @@ fn apartments_past_the_single_exit_limit_get_a_second_entrance_far_from_the_firs
     let mut ok = m.buildings[1].clone();
     (ok.units, ok.doors, ok.openings, ok.elements, ok.filled, ok.floor) = (Some(8), vec![ok.doors[0].clone()], vec![], vec![], vec![], None);
     assert_eq!(fill(vec![ok]).buildings[0].doors.len(), 1);
+    // built before the limits: as built
+    let mut old = m.buildings[0].clone();
+    (old.year, old.doors, old.openings, old.elements, old.filled, old.floor) = (Some(1890), vec![old.doors[0].clone()], vec![], vec![], vec![], None);
+    assert_eq!(fill(vec![old]).buildings[0].doors.len(), 1);
 }
 
 #[test]

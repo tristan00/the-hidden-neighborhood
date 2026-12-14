@@ -180,6 +180,7 @@ pub struct Separation {
 #[serde(deny_unknown_fields)]
 pub struct Exits {
     pub classes: Vec<String>,
+    pub eras: Vec<String>,
     pub single_units: f64,
     pub single_storeys: f64,
     pub apart: f64,

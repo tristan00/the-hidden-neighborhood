@@ -85,7 +85,7 @@ pub fn added(spec: &Spec, map: &Map, bi: usize, g: &Ground, doors: &[Door], back
     let ex = &spec.exits;
     let entries: Vec<Door> = all(&out).into_iter().filter(|d| spec.door(&d.kind).leaf != "sectional").collect();
     let per_storey = b.units.map(|u| f64::from(u) / b.levels.max(1.0));
-    if ex.classes.contains(&b.class) && entries.len() == 1 && (per_storey.is_some_and(|u| u > ex.single_units) || b.levels > ex.single_storeys) {
+    if ex.classes.contains(&b.class) && ex.eras.iter().any(|e| e == spec.era(b.year)) && entries.len() == 1 && (per_storey.is_some_and(|u| u > ex.single_units) || b.levels > ex.single_storeys) {
         let first = entries[0].p;
         // at least the stated share of the outline's diagonal from the first
         let r = walls::open(&b.rings[0]);

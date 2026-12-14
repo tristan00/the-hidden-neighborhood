@@ -437,9 +437,13 @@ steps = [[0.914, 0.0], [1.524, 0.15], [3.048, 0.25], [4.572, 0.45], [6.096, 0.75
 # (IBC 2021 table 1006.3.4(1), group R-2: one exit serves at most 4 dwelling units a storey, and
 # 3 storeys); its doors stand at least half the building's diagonal apart (IBC 1007.1.1, without
 # sprinklers). Where the map has only one entrance, the second is filled on the run that puts it
-# farthest from the first.
+# farthest from the first. Only in buildings of the eras built under these limits (the IBC from
+# 2000, its predecessors the BOCA, UBC and SBC model codes through the 1990s); older buildings,
+# and those of unknown date, stand with the entrances they were built with (a nineteenth-century
+# block of flats has one stair: Loyer 1987).
 [exits]
 classes = ["apartments"]
+eras = ["recent"]
 single_units = 4.0
 single_storeys = 3.0
 apart = 0.5

@@ -239,12 +239,13 @@ impl Index {
     }
 
     /// how far along the line from p to q another volume's wall first crosses it, between heights
-    /// lo and hi
-    pub fn hit(&self, building: usize, part: Option<usize>, p: Pt, q: Pt, lo: f64, hi: f64) -> Option<f64> {
+    /// lo and hi, among the buildings `keep` accepts
+    #[allow(clippy::too_many_arguments)]
+    pub fn hit(&self, building: usize, part: Option<usize>, p: Pt, q: Pt, lo: f64, hi: f64, keep: &dyn Fn(usize) -> bool) -> Option<f64> {
         let b = [p[0].min(q[0]), p[1].min(q[1]), p[0].max(q[0]), p[1].max(q[1])];
         let l = len(sub(q, p));
         self.others(building, part, lo, hi)
-            .filter(|v| v.bbox[0] <= b[2] && v.bbox[2] >= b[0] && v.bbox[1] <= b[3] && v.bbox[3] >= b[1])
+            .filter(|v| keep(v.building) && v.bbox[0] <= b[2] && v.bbox[2] >= b[0] && v.bbox[1] <= b[3] && v.bbox[3] >= b[1])
             .flat_map(|v| v.rings.iter().flat_map(|r| {
                 let r = open(r);
                 (0..r.len()).filter_map(move |i| crossing(p, q, r[i], r[(i + 1) % r.len()]).map(|(t, _)| t * l))
