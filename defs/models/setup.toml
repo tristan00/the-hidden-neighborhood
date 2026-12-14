@@ -66,6 +66,9 @@ device = "auto"
 # OpenMP threads for the tabular models: measured on a 24-thread Windows CPU, 11 rows fit in 5 s on
 # one thread and 45 s on eight (the threads spin on rows this few; the tables here are small)
 gbdt_threads = 1
+# CPU threads for cropping and augmenting a batch: measured on a 24-thread Windows CPU, a lots batch
+# (8 crops of 256 x 256 x 20) took 27.7 s on 24 threads, 0.11 s on 4 and 0.05 s on 1
+data_threads = 1
 # tiled inference: windows of this many cells, overlapping by a quarter (the remote used 768 and
 # 1024 cell windows on a GPU; 512 keeps a CPU's memory use small and changes no output)
 window = 512

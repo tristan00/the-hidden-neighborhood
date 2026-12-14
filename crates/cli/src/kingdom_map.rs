@@ -156,14 +156,14 @@ mod tests {
         let m = crate::map_probe::tests::small_map();
         let mut g = den_map::tests::dens();
         let half = |x0: f64, x1: f64| vec![vec![[x0, -12.0], [x1, -12.0], [x1, 12.0], [x0, 12.0], [x0, -12.0]]];
-        g.kingdoms = vec![Kingdom { rings: half(-12.0, 0.0), name: "west".into() }, Kingdom { rings: half(0.0, 12.0), name: "east".into() }];
-        let thing = |kind: &str, p: Pt| Thing { kind: kind.into(), p, z: 0.0, home: None, from: String::new() };
+        g.kingdoms = vec![Kingdom { rings: half(-12.0, 0.0), name: "west".into(), ..Default::default() }, Kingdom { rings: half(0.0, 12.0), name: "east".into(), ..Default::default() }];
+        let thing = |kind: &str, p: Pt| Thing { kind: kind.into(), p, z: 0.0, home: None, from: String::new(), ..Default::default() };
         g.things = vec![thing("bin", [-3.0, 9.0]), thing("bin", [-4.0, 9.0]), thing("pet_bowl", [3.0, 9.0]), thing("bird_bath", [4.0, 9.0]), thing("bench", [5.0, 9.0])];
-        g.homes = vec![Home { door: [-5.0, 0.0], residents: vec![Resident { role: "adult".into(), age: 40, traits: Default::default() }, Resident { role: "dog".into(), age: 3, traits: Default::default() }], ..Default::default() }];
+        g.homes = vec![Home { door: [-5.0, 0.0], residents: vec![Resident { role: "adult".into(), age: 40, traits: Default::default(), ..Default::default() }, Resident { role: "dog".into(), age: 3, traits: Default::default(), ..Default::default() }], ..Default::default() }];
         let hs: Vec<Holding> = g.kingdoms.iter().map(|k| holding(k, &g, &d)).collect();
-        // west: rat, fox (dens at x = -7) and the dog; east: hedgehog, squirrel; the roof den at x = 0 sits on the edge
+        // west: brown_rat, fox (dens at x = -7) and the dog; east: hedgehog, grey_squirrel; the roof den at x = 0 sits on the edge
         assert_eq!(hs[0].animals.get("dog"), Some(&1));
-        assert_eq!(hs[0].animals.get("rat"), Some(&1));
+        assert_eq!(hs[0].animals.get("brown_rat"), Some(&1));
         assert_eq!(hs[1].animals.get("hedgehog"), Some(&1));
         assert_eq!(hs[0].food.get("bin"), Some(&2));
         assert_eq!(hs[1].food.get("pet_bowl"), Some(&1));

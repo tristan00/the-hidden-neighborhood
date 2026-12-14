@@ -155,9 +155,9 @@ pub(crate) mod tests {
     use super::*;
 
     pub fn dens() -> GameLayer {
-        let den = |species: &str, kind: &str, p: [f64; 2], z: f64| Den { species: species.into(), kind: kind.into(), p, z, from: String::new() };
+        let den = |species: &str, kind: &str, p: [f64; 2], z: f64| Den { species: species.into(), kind: kind.into(), p, z, from: String::new(), ..Default::default() };
         GameLayer {
-            dens: vec![den("rat", "burrow", [-7.0, -7.0], 0.0), den("hedgehog", "nest", [7.0, -7.0], 0.0), den("fox", "earth", [-7.0, 7.0], 0.0), den("raccoon", "roof", [0.0, 0.0], 6.0), den("squirrel", "drey", [7.0, 7.0], 9.0)],
+            dens: vec![den("brown_rat", "burrow", [-7.0, -7.0], 0.0), den("hedgehog", "nest", [7.0, -7.0], 0.0), den("fox", "earth", [-7.0, 7.0], 0.0), den("raccoon", "roof", [0.0, 0.0], 6.0), den("grey_squirrel", "drey", [7.0, 7.0], 9.0)],
             ..Default::default()
         }
     }
@@ -168,7 +168,7 @@ pub(crate) mod tests {
         let d = Def::load().unwrap();
         let (m, g) = (crate::map_probe::tests::small_map(), dens());
         let sh = sheet(&m, &g, &d).unwrap();
-        for s in ["rat", "hedgehog", "fox", "raccoon", "squirrel"] {
+        for s in ["brown_rat", "hedgehog", "fox", "raccoon", "grey_squirrel"] {
             assert!(sh.img.pixels().any(|p| p.0 == d.species[s]), "{s} drawn in its colour");
         }
         // rat and hedgehog: their shapes cover different pixels, whatever their colours

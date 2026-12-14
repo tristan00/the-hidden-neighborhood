@@ -49,11 +49,11 @@ def onnx_export(model, m, path):
     os.remove(path + ".part")
 
 
-def record(name, entry):
-    """write a model's index entry (atomic)"""
+def record(name, entry, stamp=True):
+    """write a model's index entry (atomic); stamp: a newly written model (else scores added to one)"""
     p = os.path.join(defs.models_dir(), INDEX)
     idx = json.load(open(p)) if os.path.exists(p) else {}
-    idx[name] = dict(entry, def_sha=def_hash(name), trained=time.strftime("%Y-%m-%dT%H:%M:%S"))
+    idx[name] = dict(entry, def_sha=def_hash(name), trained=time.strftime("%Y-%m-%dT%H:%M:%S")) if stamp else entry
     with open(p + ".part", "w") as f:
         json.dump(idx, f, indent=1)
     os.replace(p + ".part", p)

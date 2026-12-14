@@ -25,27 +25,23 @@ tries = 4
 # so rat is a light blue-grey here and hedgehog a dark warm brown; their dens differ in kind too
 # (burrow, nest). A species not listed is an error: add the row.
 [species]
+# the names defs/game/wildlife.toml gives (and the pets game/homes places)
 fox = [37, 125, 224]
 raccoon = [238, 127, 172]
-squirrel = [0, 138, 23]
+grey_squirrel = [0, 138, 23]
+fox_squirrel = [160, 200, 40]
 red_squirrel = [229, 56, 59]
 opossum = [0, 184, 148]
-possum = [244, 114, 48]
+brushtail_possum = [244, 114, 48]
+ringtail_possum = [0, 163, 163]
 skunk = [236, 70, 71]
 badger = [242, 166, 0]
 marten = [106, 76, 226]
 hedgehog = [107, 66, 20]
-rat = [150, 165, 190]
-mouse = [190, 190, 160]
-ringtail = [0, 163, 163]
+brown_rat = [150, 165, 190]
 cat = [60, 60, 60]
-pigeon = [120, 120, 200]
+dog = [120, 120, 200]
 
-# den kinds (game.json dens kind): the mark's shape (points in units of mark_px, y up, as on the
-# map; dens branch shapes) and the close-up view: distance (m) and vertical field of view
-# (degrees) of the shot (dens branch: roof and chimney from 7 m with a 26 degree lens to see up
-# to them, dreys from 2.4 m, burrows and nests from 1.7 m, the rest from 2.6 m at 42 degrees).
-# A kind not listed is an error: add the row.
 [kind.roof]
 points = [[0.0, 1.2], [1.2, -0.9], [-1.2, -0.9]]
 view_m = 7.0

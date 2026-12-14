@@ -246,15 +246,36 @@ impl Sheet {
         let ink = self.d.ink;
         let scale = self.d.text_scale;
         let indent = self.d.legend_indent as f64;
-        self.text((at.0 + indent, at.1), s, scale, ink);
-        at.1 += self.row_h();
+        for line in self.wrap(s, indent) {
+            self.text((at.0 + indent, at.1), &line, scale, ink);
+            at.1 += self.row_h();
+        }
+    }
+
+    /// `s` broken at spaces into lines that fit the legend column after `indent` px (a word longer
+    /// than the column keeps a line of its own)
+    fn wrap(&self, s: &str, indent: f64) -> Vec<String> {
+        let room = (self.d.legend_px - self.d.legend_left) as f64 - indent;
+        let mut lines: Vec<String> = vec![];
+        for word in s.split(' ') {
+            match lines.last_mut() {
+                Some(l) if self.text_w(&format!("{l} {word}"), self.d.text_scale) <= room => {
+                    l.push(' ');
+                    l.push_str(word);
+                }
+                _ => lines.push(word.to_string()),
+            }
+        }
+        lines
     }
 
     /// a legend row of text alone
     pub fn legend_text(&mut self, at: &mut Px, s: &str) {
         let (ink, scale) = (self.d.ink, self.d.text_scale);
-        self.text(*at, s, scale, ink);
-        at.1 += self.row_h();
+        for line in self.wrap(s, 0.0) {
+            self.text(*at, &line, scale, ink);
+            at.1 += self.row_h();
+        }
     }
 
     pub fn save(&self, out: &std::path::Path) -> Result<()> {

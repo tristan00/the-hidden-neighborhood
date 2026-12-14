@@ -282,6 +282,7 @@ pub(crate) mod tests {
             see_through: None,
             attr_src: Default::default(),
             filled_by: filled_by.into(),
+            ..Default::default()
         };
         m.barriers.push(fence(vec![[-10.0, -10.0], [10.0, -10.0]], ""));
         m.barriers.push(fence(vec![[10.0, -10.0], [10.0, 10.0]], "lot"));

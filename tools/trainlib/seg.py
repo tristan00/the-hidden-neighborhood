@@ -15,7 +15,7 @@ import torch
 import torch.nn.functional as F
 from scipy import ndimage
 
-from . import augment, metrics, tiles, unet
+from . import augment, defs, metrics, tiles, unet
 from . import inputs as inp
 
 TARGETS = {"classes": ("allowed", "marks", "mark_known"), "partition": ("lot", "void")}
@@ -71,6 +71,17 @@ def crop(s, task, c, gen):
 
 
 def batch(samples, m, bs, crop_px, groups, gen, aug):
+    # crops and augmentation run on data_threads CPU threads: many threads on these small tensors
+    # spin far longer than they work (defs/models/setup.toml)
+    n = torch.get_num_threads()
+    torch.set_num_threads(defs.setup()["train"]["data_threads"])
+    try:
+        return _batch(samples, m, bs, crop_px, groups, gen, aug)
+    finally:
+        torch.set_num_threads(n)
+
+
+def _batch(samples, m, bs, crop_px, groups, gen, aug):
     task = m["task"]
     items = []
     for _ in range(bs):
@@ -220,8 +231,15 @@ def train(m, train_s, val_s, run_dir, cfg, steps=None, crop_px=None, overfit=Fal
     step, best, bad = 0, float("inf"), 0
     os.makedirs(run_dir, exist_ok=True)
     ck = os.path.join(run_dir, "ckpt.pt")
-    if os.path.exists(ck):
-        st = torch.load(ck, weights_only=False)
+    st = torch.load(ck, weights_only=False) if os.path.exists(ck) else None
+    if st is not None and st.get("total") != steps:
+        # a run planned for another number of steps (its schedule differs): start again
+        log(f"checkpoint is for {st.get('total')} steps, not {steps}: starting again")
+        for f in ("ckpt.pt", "best_ema.pt", "metrics.jsonl"):
+            if os.path.exists(os.path.join(run_dir, f)):
+                os.remove(os.path.join(run_dir, f))
+        st = None
+    if st is not None:
         model.load_state_dict(st["model"])
         opt.load_state_dict(st["opt"])
         sched.load_state_dict(st["sched"])
@@ -256,7 +274,7 @@ def train(m, train_s, val_s, run_dir, cfg, steps=None, crop_px=None, overfit=Fal
             else:
                 bad += 1
             save_atomic({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(), "ema": ema.shadow, "gen": gen.get_state(),
-                         "torch": torch.get_rng_state(), "step": step, "best": best, "bad": bad}, ck)
+                         "torch": torch.get_rng_state(), "step": step, "total": steps, "best": best, "bad": bad}, ck)
             if bad >= T["patience"] and not overfit:
                 log(f"early stop at step {step}: no lower validation loss in {bad} evaluations")
                 break

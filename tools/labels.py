@@ -79,7 +79,8 @@ def harvest(name, n_sites=None, only=None, budget_s=None, log=lambda x: print(x,
     got = sum(1 for v in idx.values() if v.get("ok"))
     want = n_sites or hv["sites"]
     retry = lambda e: e.get("retry") and e.get("tries", 0) < hv["max_tries"]  # noqa: E731
-    todo = [s for s in sites if s["id"] not in idx or retry(idx[s["id"]])]
+    # sites not tried yet first, then those whose sources did not answer last time
+    todo = [s for s in sites if s["id"] not in idx] + [s for s in sites if s["id"] in idx and retry(idx[s["id"]])]
     if not only:
         todo = todo[:max(0, want - got)]
     t0 = time.time()

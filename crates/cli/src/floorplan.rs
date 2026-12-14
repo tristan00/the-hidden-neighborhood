@@ -216,21 +216,23 @@ mod tests {
             kind: "storey".into(),
             z: 0.0,
             height: 2.5,
-            rooms: vec![Room { kind: "kitchen".into(), rings: sq(-5.0, 0.0, 1.0, 3.0), floor: String::new() }, Room { kind: "living".into(), rings: sq(-5.0, -3.0, 5.0, 0.0), floor: String::new() }, Room { kind: "hall".into(), rings: sq(1.0, 0.0, 5.0, 3.0), floor: String::new() }],
-            walls: vec![InnerWall { line: vec![[-5.0, 0.0], [5.0, 0.0]], thickness: 0.1 }, InnerWall { line: vec![[1.0, 0.0], [1.0, 3.0]], thickness: 0.1 }],
-            doors: vec![InnerDoor { p: [-2.0, 0.0], dir: [0.0, 1.0], width: 0.8, kind: "door".into() }],
-            stairs: vec![Stair { from: [2.0, 0.5], to: [2.0, 2.5], width: 0.9, to_level: 1 }],
+            rooms: vec![Room { kind: "kitchen".into(), rings: sq(-5.0, 0.0, 1.0, 3.0), floor: String::new(), ..Default::default() }, Room { kind: "living".into(), rings: sq(-5.0, -3.0, 5.0, 0.0), floor: String::new(), ..Default::default() }, Room { kind: "hall".into(), rings: sq(1.0, 0.0, 5.0, 3.0), floor: String::new(), ..Default::default() }],
+            walls: vec![InnerWall { line: vec![[-5.0, 0.0], [5.0, 0.0]], thickness: 0.1, ..Default::default() }, InnerWall { line: vec![[1.0, 0.0], [1.0, 3.0]], thickness: 0.1, ..Default::default() }],
+            doors: vec![InnerDoor { p: [-2.0, 0.0], dir: [0.0, 1.0], width: 0.8, kind: "door".into(), ..Default::default() }],
+            stairs: vec![Stair { from: [2.0, 0.5], to: [2.0, 2.5], width: 0.9, to_level: 1, ..Default::default() }],
             furniture: vec![chair],
+            ..Default::default()
         };
         let upper = Level {
             kind: "storey".into(),
             z: 2.8,
             height: 2.4,
-            rooms: vec![Room { kind: "bedroom".into(), rings: sq(-5.0, -3.0, 0.0, 3.0), floor: String::new() }, Room { kind: "bedroom".into(), rings: sq(0.0, -3.0, 5.0, 1.0), floor: String::new() }, Room { kind: "bathroom".into(), rings: sq(0.0, 1.0, 5.0, 3.0), floor: String::new() }],
-            walls: vec![InnerWall { line: vec![[0.0, -3.0], [0.0, 3.0]], thickness: 0.1 }],
+            rooms: vec![Room { kind: "bedroom".into(), rings: sq(-5.0, -3.0, 0.0, 3.0), floor: String::new(), ..Default::default() }, Room { kind: "bedroom".into(), rings: sq(0.0, -3.0, 5.0, 1.0), floor: String::new(), ..Default::default() }, Room { kind: "bathroom".into(), rings: sq(0.0, 1.0, 5.0, 3.0), floor: String::new(), ..Default::default() }],
+            walls: vec![InnerWall { line: vec![[0.0, -3.0], [0.0, 3.0]], thickness: 0.1, ..Default::default() }],
             doors: vec![],
             stairs: vec![],
             furniture: vec![],
+            ..Default::default()
         };
         m.interiors.push(Interior { building: 0, levels: vec![ground, upper], filled_by: "interior/levels".into() });
         m
