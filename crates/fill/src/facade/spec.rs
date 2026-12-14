@@ -13,7 +13,6 @@ pub type Rgb = [u8; 3];
 #[serde(deny_unknown_fields)]
 pub struct Neighbour {
     pub party: f64,
-    pub close: f64,
 }
 
 #[derive(Deserialize)]
@@ -59,6 +58,16 @@ pub struct When {
     pub era: Option<String>,
     pub material: Option<String>,
     pub storeys: Option<[f64; 2]>,
+    /// roof forms (ornament rows)
+    pub roof: Option<String>,
+}
+
+impl When {
+    /// every key given matches the building (with its era, wall material and storeys laid)
+    pub fn matches(&self, b: &Building, era: &str, material: &str, roof: &str, storeys: f64) -> bool {
+        let is = |list: &Option<String>, v: &str| list.as_ref().is_none_or(|l| l.split('|').any(|x| x == v));
+        is(&self.class, &b.class) && is(&self.kind, &b.kind) && is(&self.era, era) && is(&self.material, material) && is(&self.roof, roof) && self.storeys.is_none_or(|[a, z]| storeys >= a && storeys <= z)
+    }
 }
 
 #[derive(Deserialize)]
@@ -93,9 +102,12 @@ pub struct Door {
     pub leaf: String,
     pub panels: [u32; 2],
     pub colour: Rgb,
+    /// its sill over the ground outside (m); absent: at the ground floor
+    #[serde(default)]
+    pub sill: Option<f64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct AddedDoor {
     pub width: f64,
@@ -107,6 +119,8 @@ pub struct AddedDoor {
 #[serde(deny_unknown_fields)]
 pub struct Shopfront {
     pub doors: Vec<String>,
+    /// classes whose ground storey has windows only on runs holding a door
+    pub front_only: Vec<String>,
     pub sill: f64,
     pub head: f64,
     pub window: f64,
@@ -152,6 +166,76 @@ pub struct Share {
     pub opens: Option<String>,
 }
 
+/// the share of a wall's area that may be openings by its fire separation distance
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Separation {
+    #[serde(default)]
+    pub when: When,
+    /// [under this distance (m), share]; at or past the last, no limit
+    pub steps: Vec<[f64; 2]>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Exits {
+    pub classes: Vec<String>,
+    pub single_units: f64,
+    pub single_storeys: f64,
+    pub apart: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackDoor {
+    pub classes: Vec<String>,
+    pub kind: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Industrial {
+    pub classes: Vec<String>,
+    pub door: AddedDoor,
+    pub dock_area: f64,
+    pub dock_spacing: f64,
+    pub bollard: [f64; 2],
+    pub bumper: [f64; 3],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Vestibule {
+    pub classes: Vec<String>,
+    pub area: f64,
+    pub depth: f64,
+}
+
+/// detail on the walls and eaves by what is observed of a building
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ornament {
+    pub kind: String,
+    #[serde(default)]
+    pub when: When,
+    /// eave (points along eave runs every `spacing`), top (each edge at the eave or roof edge),
+    /// floors (each edge at each upper floor line), ground (each edge over the ground storey),
+    /// corners (each run's first corner), frame_bays (points every `spacing` on each run)
+    pub anchor: String,
+    #[serde(default)]
+    pub spacing: f64,
+    /// [width (0: the edge's length), depth out, height (0: the anchor's span)]
+    pub size: [f64; 3],
+    /// on runs against a neighbour too (a parapet stands on a party wall)
+    #[serde(default)]
+    pub party: bool,
+    /// over the wall's top, inside its line (a parapet), not under it
+    #[serde(default)]
+    pub above: bool,
+}
+
+pub const ORNAMENT_ANCHORS: &[&str] = &["eave", "top", "floors", "ground", "corners", "frame_bays"];
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spec {
@@ -172,6 +256,12 @@ pub struct Spec {
     pub gutter: Gutter,
     pub dormer: Dormer,
     pub share: Vec<Share>,
+    pub separation: Vec<Separation>,
+    pub exits: Exits,
+    pub back_door: BackDoor,
+    pub industrial: Industrial,
+    pub vestibule: Vestibule,
+    pub ornament: Vec<Ornament>,
 }
 
 pub const ANCHORS: &[&str] = &["upper_windows", "windows", "doors", "street_run"];
@@ -193,6 +283,11 @@ impl Spec {
         ensure!(s.wall.contains_key("unknown"), "{f}: [wall] needs an unknown row (no source states the wall)");
         ensure!(s.door.contains_key("default") && s.added_door.contains_key("default"), "{f}: [door] and [added_door] need a default row");
         ensure!(s.frame.contains_key(&s.shopfront.frame), "{f}: the shop front's frame is not in [frame]");
+        for o in &s.ornament {
+            ensure!(ORNAMENT_ANCHORS.contains(&o.anchor.as_str()), "{f}: [[ornament]] {} anchor {} is not one of {ORNAMENT_ANCHORS:?}", o.kind, o.anchor);
+            ensure!(!matches!(o.anchor.as_str(), "eave" | "frame_bays") || o.spacing > 0.0, "{f}: [[ornament]] {} needs a spacing", o.kind);
+        }
+        ensure!(s.separation.last().is_some_and(|x| x.when.class.is_none()), "{f}: the last [[separation]] row matches every building");
         for sh in &s.share {
             if !ANCHORS.contains(&sh.anchor.as_str()) {
                 bail!("{f}: [[share]] {} anchor {} is not one of {ANCHORS:?}", sh.kind, sh.anchor);
@@ -210,16 +305,23 @@ impl Spec {
     /// the window row for a building (with the storeys laid)
     pub fn window(&self, b: &Building, material: &str, storeys: f64) -> &Window {
         let era = self.era(b.year);
-        let is = |list: &Option<String>, v: &str| list.as_ref().is_none_or(|l| l.split('|').any(|x| x == v));
         self.window
             .iter()
-            .find(|w| is(&w.when.class, &b.class) && is(&w.when.kind, &b.kind) && is(&w.when.era, era) && is(&w.when.material, material) && w.when.storeys.is_none_or(|[a, z]| storeys >= a && storeys <= z))
+            .find(|w| w.when.matches(b, era, material, &b.roof, storeys))
             .unwrap_or_else(|| self.window.last().expect("checked when loaded"))
     }
 
     /// how openings sit in a wall material (the unknown row for a material not listed)
     pub fn wall(&self, material: &str) -> &Wall {
         self.wall.get(material).unwrap_or(&self.wall["unknown"])
+    }
+
+    /// the share of a wall that may be openings at a fire separation distance (1: no limit), and
+    /// the distance past which there is no limit
+    pub fn opening_share(&self, b: &Building, dist: f64) -> (f64, f64) {
+        let row = self.separation.iter().find(|r| r.when.matches(b, self.era(b.year), &b.wall_material, &b.roof, b.levels)).expect("checked when loaded");
+        let reach = row.steps.last().map_or(0.0, |s| s[0]);
+        (row.steps.iter().find(|s| dist < s[0]).map_or(1.0, |s| s[1]), reach)
     }
 
     pub fn door(&self, kind: &str) -> &Door {

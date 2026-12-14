@@ -22,12 +22,6 @@ run_turn = 30.0
 # different mappers or sources leave gaps and overlaps of this order (orthophoto tracing at about
 # half a metre; BD TOPO's metric planimetric accuracy class)
 party = 0.5
-# a wall facing another building closer than this (m) gets no window: unprotected openings are not
-# permitted within 3 ft (0.914 m) of the fire separation line midway between two buildings (IBC 2021
-# table 705.8; IRC 2021 R302.1 for dwellings), i.e. where they stand under 2 x 0.914 m apart; the
-# French Code civil (art. 678) forbids a direct view within 1.9 m of the neighbour's land: the same
-# distance within 4%
-close = 1.83
 
 [storey]
 # a storey is measured: (eave - base - floor) / levels. Under this height the stated levels do not
@@ -293,10 +287,24 @@ colour = [92, 60, 44]
 leaf = "sectional"
 panels = [1, 4]
 colour = [226, 224, 218]
+# a garage's floor is the drive's
+sill = 0.0
 [door.shop]
 leaf = "glazed"
 panels = [1, 1]
 colour = [50, 52, 56]
+[door.back]
+leaf = "panelled"
+panels = [1, 3]
+colour = [232, 230, 222]
+[door.loading]
+# a dock door of 10 ft in 21 in sections (DASMA 2021): six sections
+leaf = "sectional"
+panels = [1, 6]
+colour = [176, 178, 182]
+# at the dock: 48 in (1.22 m) over the truck apron, the standard dock height for trailers
+# (Rite-Hite, Loading Dock Design Guide; NAIOP)
+sill = 1.22
 [door.service]
 leaf = "plank"
 panels = [1, 1]
@@ -322,6 +330,11 @@ default = { width = 0.914, height = 2.032, kind = "front" }
 [shopfront]
 # the door kinds (Building.doors) that open a shop front
 doors = ["shop"]
+# shops and stores light their sales floor from the front only: the DOE stand-alone retail
+# reference building has all its glazing on the entrance facade (Deru et al. 2011, NREL/TP-5500-
+# 46861, retail: window-to-wall ratio 7.1%, front facade only), the side and back walls carrying
+# shelving and stock rooms; a ground storey of these classes has windows only on runs holding a door
+front_only = ["commercial"]
 # stall riser (m)
 sill = 0.45
 # glass head over the floor, at most (m), less the fascia where the storey is lower
@@ -403,3 +416,155 @@ kind = "shutters"
 anchor = "windows"
 attr = "shutters"
 size = [0.0, 0.0, 0.0]
+
+# Window area by fire separation: the share of a wall's area (each storey's) that may be openings,
+# by its distance to the lot line (a lot's street frontage does not count: the distance there runs
+# to the street) or to the line midway to another building standing as high. Side and back walls
+# near a lot line get fewer windows, none under 3 ft; street fronts and open sides no limit.
+#   steps = [[under this distance (m), share], ...]; at or past the last, no limit
+[[separation]]
+# dwellings: IRC 2021 table R302.1(1): openings not permitted under 3 ft (0.914 m) of the lot line,
+# at most 25% of the wall under 5 ft (1.524 m), unlimited from 5 ft
+when = { class = "house|outbuilding" }
+steps = [[0.914, 0.0], [1.524, 0.25]]
+[[separation]]
+# other buildings: IBC 2021 table 705.8, unprotected openings in a building without sprinklers:
+# none under 3 ft, 15% under 5 ft, 25% under 10 ft, 45% under 15 ft, 75% under 20 ft, unlimited
+# from 20 ft (6.096 m)
+steps = [[0.914, 0.0], [1.524, 0.15], [3.048, 0.25], [4.572, 0.45], [6.096, 0.75]]
+
+# a second entrance: a building of these classes needs two exits where a single one is not allowed
+# (IBC 2021 table 1006.3.4(1), group R-2: one exit serves at most 4 dwelling units a storey, and
+# 3 storeys); its doors stand at least half the building's diagonal apart (IBC 1007.1.1, without
+# sprinklers). Where the map has only one entrance, the second is filled on the run that puts it
+# farthest from the first.
+[exits]
+classes = ["apartments"]
+single_units = 4.0
+single_storeys = 3.0
+apart = 0.5
+
+# back doors: houses get one on the wall facing away from the street where at least half the
+# place's houses with mapped entrances have a mapped one facing away from the street (the place's
+# own observed share, as the [[share]] kinds)
+[back_door]
+classes = ["house"]
+kind = "back"
+
+# industrial buildings: dock doors where none is mapped, one per 10,000 sq ft (929 m2) of floor
+# (the common warehouse planning ratio, NAIOP Industrial Real Estate: dock-high doors per square
+# foot), 12 ft (3.66 m) apart centre to centre (dock spacing in loading dock design guides, e.g.
+# Rite-Hite, Loading Dock Design), each 9 ft x 10 ft (2.74 x 3.05 m, the standard dock door) on the
+# longest run not against a neighbour ([door.loading] puts its sill at the dock), a pipe bollard either side (6 in = 0.168 m steel pipe,
+# 1.2 m high, the usual guard post)
+[industrial]
+classes = ["industrial"]
+door = { width = 2.74, height = 3.05, kind = "loading" }
+dock_area = 929.0
+dock_spacing = 3.66
+bollard = [0.168, 1.2]
+# laminated dock bumpers either side of each dock door, their top at the dock: 4.5 in out, 10 in
+# wide, 20 in high (0.114 x 0.254 x 0.508 m; Rite-Hite laminated bumpers, the common size)
+bumper = [0.254, 0.114, 0.508]
+
+# vestibules: an entrance to a space of 3,000 sq ft (279 m2) or more has one, its two sets of doors
+# at least 7 ft (2.13 m) apart (IECC 2021 C402.5.7; ASHRAE 90.1-2019 5.4.3.4); filled at each shop
+# or main door of these classes whose ground floor is that large, standing out from the wall
+[vestibule]
+classes = ["commercial", "civic"]
+area = 279.0
+depth = 2.13
+
+# Ornament and trim by what is observed of the building, each where its style guide puts it. Each
+# row gives an element `kind` at `anchor` (see crates/fill/src/facade/spec.rs) with `size` = [width
+# (0: the edge's length), depth out (m), height (0: the anchor's span)]; party = also on walls
+# against a neighbour; above = over the wall's top, inside its line. Every row that matches applies.
+[[ornament]]
+# Italianate and Second Empire buildings (the dominant styles of the 1850s-1880s, through to the
+# 1910s for commercial blocks): wide eaves on large decorative brackets, singly or in pairs
+# (McAlester, A Field Guide to American Houses, 2nd ed. 2013: Italianate); spaced about a window
+# bay apart (the brackets sit over the piers)
+kind = "bracket"
+when = { era = "pre1919", class = "house|commercial|apartments" }
+anchor = "eave"
+spacing = 1.3
+size = [0.15, 0.45, 0.45]
+[[ornament]]
+# Craftsman houses (1905-1930): exposed rafter tails under the eaves (McAlester 2013: Craftsman,
+# "roof rafters usually exposed"), at the rafter spacing, 16 in (0.406 m) on centre (IRC R802.5
+# rafter span tables are given for 12, 16, 19.2 and 24 in; 16 in is the commonest), 2x6 rafters
+# (38 x 140 mm)
+kind = "rafter_tail"
+when = { era = "interwar", class = "house" }
+anchor = "eave"
+spacing = 0.406
+size = [0.038, 0.45, 0.14]
+[[ornament]]
+# Pueblo Revival: flat roofs over adobe or stucco walls with projecting roof beams (vigas) about
+# 2 ft (0.61 m) apart (McAlester 2013: Pueblo Revival)
+kind = "viga"
+when = { material = "adobe", roof = "flat" }
+anchor = "eave"
+spacing = 0.61
+size = [0.2, 0.6, 0.2]
+[[ornament]]
+# a cornice crowning the facades of nineteenth- and early-twentieth-century masonry apartment and
+# commercial buildings: Parisian immeubles de rapport carry a moulded cornice at the eave (Loyer,
+# Paris XIXe siècle: l'immeuble et la rue, 1987), Italianate commercial blocks a bracketed one
+# (McAlester 2013); about 0.45 m high and 0.3 m out
+kind = "cornice"
+when = { era = "pre1919|interwar", class = "apartments|commercial|civic", material = "stone|brick|plaster|concrete|unknown" }
+anchor = "top"
+size = [0.0, 0.3, 0.45]
+[[ornament]]
+# string courses (bandeaux) at the floor lines of masonry facades of three storeys or more
+# (Loyer 1987: the Haussmannian facade's horizontal bands; Historic England, Stone: string courses
+# throwing water off the wall), 0.15 m high, 0.05 m out
+kind = "string_course"
+when = { era = "pre1919|interwar", class = "apartments|commercial", material = "stone|brick|plaster|unknown", storeys = [3, 1000] }
+anchor = "floors"
+size = [0.0, 0.05, 0.15]
+[[ornament]]
+# a rusticated (banded) ground storey under five or more storeys of stone or render (Loyer 1987:
+# the rez-de-chaussée à refends of the immeuble de rapport)
+kind = "rustication"
+when = { era = "pre1919", class = "apartments|commercial", material = "stone|plaster", storeys = [5, 1000] }
+anchor = "ground"
+size = [0.0, 0.02, 0.0]
+[[ornament]]
+# quoins: the dressed corner stones that bond a stone wall's corners (Historic England, Practical
+# Building Conservation: Stone, 2012), about 0.4 m long and shown 0.03 m proud
+kind = "quoins"
+when = { era = "pre1919|interwar", material = "stone" }
+anchor = "corners"
+size = [0.4, 0.03, 0.0]
+[[ornament]]
+# corner boards finishing lap siding at outside corners (James Hardie HardiePlank installation
+# instructions; Vinyl Siding Institute installation manual: corner posts), 3.5 in x 1 in
+kind = "corner_board"
+when = { material = "siding|wood" }
+anchor = "corners"
+size = [0.09, 0.025, 0.0]
+[[ornament]]
+# a concrete or block dado at the foot of clad portal-frame walls, resisting impact (SCI P399:
+# cladding over a masonry dado about 2.1 m high), and the frame's columns showing at each frame bay
+# (6 m: the window row's portal spacing)
+kind = "dado"
+when = { class = "industrial" }
+anchor = "ground"
+size = [0.0, 0.02, 2.1]
+[[ornament]]
+kind = "pilaster"
+when = { class = "industrial" }
+anchor = "frame_bays"
+spacing = 6.0
+size = [0.3, 0.05, 0.0]
+[[ornament]]
+# a parapet round a flat roof (IBC 2021 705.11.1: 30 in, 0.762 m, over the roof; party walls carry
+# them too), a masonry wall 0.2 m thick (one brick, 215 mm)
+kind = "parapet"
+when = { roof = "flat" }
+anchor = "top"
+size = [0.0, 0.2, 0.762]
+party = true
+above = true

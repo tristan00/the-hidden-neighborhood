@@ -1,0 +1,137 @@
+//! Entrances the map does not hold: the door of a building with none, a second exit where the
+//! building code allows only one for fewer dwellings or storeys than it has, a back door where the
+//! place's own mapped houses show one, and loading doors on an industrial building with none. Each
+//! goes on a run of the ground body's outline not against another building, and is marked filled.
+
+use super::spec::{AddedDoor, Spec};
+use super::walls::{self, add, dot, len, mul, sub, Body, Index, Run};
+use super::{centroid, door_target, unit, FILLED_BY};
+use map::schema::{Door, Map, Pt};
+
+/// where the doors go: the building's ground body, its runs, and which of them are open (long
+/// enough for a door and not against a neighbour at door height)
+pub struct Ground<'a> {
+    pub runs: Vec<Run<'a>>,
+    open: Vec<bool>,
+}
+
+impl<'a> Ground<'a> {
+    pub fn new(spec: &Spec, index: &Index, bi: usize, body: &Body<'a>, height: f64) -> Ground<'a> {
+        let runs = walls::runs(body, spec.run_turn);
+        let open = runs
+            .iter()
+            .map(|r| {
+                let (p, _, o, _, _) = r.at(r.len() / 2.0);
+                r.ring == 0 && !index.against(bi, body.part, add(p, mul(o, spec.neighbour.party)), body.base, body.base + height)
+            })
+            .collect();
+        Ground { runs, open }
+    }
+
+    fn fits(&self, k: usize, width: f64, spec: &Spec) -> bool {
+        self.open[k] && self.runs[k].len() >= width + 2.0 * spec.pier
+    }
+
+    fn door(&self, k: usize, s: f64, size: &AddedDoor) -> Door {
+        let (p, _, o, _, _) = self.runs[k].at(s);
+        Door { p, dir: o, width: size.width, height: size.height, kind: size.kind.clone(), inferred: true, filled_by: FILLED_BY.into() }
+    }
+
+    /// a door in the middle of the open run facing `target` most squarely
+    fn facing(&self, spec: &Spec, target: Pt, size: &AddedDoor, sign: f64) -> Option<Door> {
+        (0..self.runs.len())
+            .filter(|&k| self.fits(k, size.width, spec))
+            .map(|k| {
+                let r = &self.runs[k];
+                let (p, _, o, _, _) = r.at(r.len() / 2.0);
+                (k, sign * dot(o, unit(sub(target, p))))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(k, _)| self.door(k, self.runs[k].len() / 2.0, size))
+    }
+}
+
+/// the share of the place's houses with mapped entrances that have one facing away from their
+/// street (the side a back door is on)
+pub fn back_share(spec: &Spec, map: &Map) -> f64 {
+    let (mut with, mut back) = (0usize, 0usize);
+    for (bi, b) in map.buildings.iter().enumerate() {
+        let mapped: Vec<&Door> = b.doors.iter().filter(|d| d.filled_by.is_empty()).collect();
+        if !spec.back_door.classes.contains(&b.class) || mapped.is_empty() {
+            continue;
+        }
+        let Some(street) = door_target(map, bi) else { continue };
+        let toward = unit(sub(street, centroid(&b.rings)));
+        with += 1;
+        back += usize::from(mapped.iter().any(|d| dot(d.dir, toward) < 0.0));
+    }
+    if with == 0 { 0.0 } else { back as f64 / with as f64 }
+}
+
+/// the doors to add to building `bi`, whose doors (mapped or added) are `doors`
+pub fn added(spec: &Spec, map: &Map, bi: usize, g: &Ground, doors: &[Door], back_share: f64, ground_area: f64) -> Vec<Door> {
+    let b = &map.buildings[bi];
+    let mut out: Vec<Door> = vec![];
+    let target = door_target(map, bi);
+    // the door of a building with none
+    if doors.is_empty() {
+        let size = spec.added_door.get(&b.class).unwrap_or(&spec.added_door["default"]);
+        if let Some(d) = target.and_then(|t| g.facing(spec, t, size, 1.0)) {
+            out.push(d);
+        }
+    }
+    let all = |out: &[Door]| doors.iter().chain(out.iter()).cloned().collect::<Vec<Door>>();
+    // a second exit: more dwellings a storey, or more storeys, than one exit may serve
+    let ex = &spec.exits;
+    let entries: Vec<Door> = all(&out).into_iter().filter(|d| spec.door(&d.kind).leaf != "sectional").collect();
+    let per_storey = b.units.map(|u| f64::from(u) / b.levels.max(1.0));
+    if ex.classes.contains(&b.class) && entries.len() == 1 && (per_storey.is_some_and(|u| u > ex.single_units) || b.levels > ex.single_storeys) {
+        let first = entries[0].p;
+        // at least the stated share of the outline's diagonal from the first
+        let r = walls::open(&b.rings[0]);
+        let bb = walls::bbox(std::slice::from_ref(&b.rings[0]));
+        let apart = ex.apart * len([bb[2] - bb[0], bb[3] - bb[1]]);
+        let size = spec.added_door.get(&b.class).unwrap_or(&spec.added_door["default"]);
+        let best = (0..g.runs.len())
+            .filter(|&k| g.fits(k, size.width, spec))
+            .flat_map(|k| {
+                let l = g.runs[k].len();
+                let m = size.width / 2.0 + spec.pier;
+                [m, l / 2.0, l - m].map(|s| (k, s, len(sub(g.runs[k].at(s).0, first))))
+            })
+            .filter(|x| x.2 >= apart)
+            .max_by(|a, b| a.2.total_cmp(&b.2));
+        if let (Some((k, s, _)), false) = (best, r.is_empty()) {
+            out.push(g.door(k, s, size));
+        }
+    }
+    // a back door, facing away from the street, where the place's mapped houses show one
+    let bd = &spec.back_door;
+    if bd.classes.contains(&b.class) && back_share >= 0.5 {
+        let size = AddedDoor { kind: bd.kind.clone(), ..spec.added_door.get(&b.class).unwrap_or(&spec.added_door["default"]).clone() };
+        let c = centroid(&b.rings);
+        let has_back = |ds: &[Door], toward: Pt| ds.iter().any(|d| dot(d.dir, toward) < 0.0);
+        if let Some(t) = target {
+            let toward = unit(sub(t, c));
+            if !has_back(&all(&out), toward) {
+                out.extend(g.facing(spec, t, &size, -1.0).filter(|d| dot(d.dir, toward) < 0.0));
+            }
+        }
+    }
+    // loading doors on an industrial building with none: one a dock area of floor, a dock spacing
+    // apart, centred on the longest open run
+    let ind = &spec.industrial;
+    if ind.classes.contains(&b.class) && !all(&out).iter().any(|d| d.kind == ind.door.kind) {
+        let want = (ground_area / ind.dock_area).floor();
+        if let Some(k) = (0..g.runs.len()).filter(|&k| g.fits(k, ind.door.width, spec)).max_by(|&x, &y| g.runs[x].len().total_cmp(&g.runs[y].len())) {
+            let l = g.runs[k].len();
+            let fit = ((l - ind.door.width - 2.0 * spec.pier) / ind.dock_spacing).floor() + 1.0;
+            let n = want.min(fit);
+            for q in 0..n as usize {
+                let s = l / 2.0 + (q as f64 - (n - 1.0) / 2.0) * ind.dock_spacing;
+                out.push(g.door(k, s, &ind.door));
+            }
+        }
+    }
+    out
+}

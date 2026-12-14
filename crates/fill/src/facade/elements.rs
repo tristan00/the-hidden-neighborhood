@@ -7,7 +7,7 @@
 use super::spec::{hex, Spec, Window};
 use super::walls::{add, mul, Run};
 use super::FILLED_BY;
-use map::layers::Element;
+use map::layers::{Element, Opening};
 use map::schema::{Building, Pt};
 
 fn element(kind: &str, p: Pt, dir: Pt, z: f64, size: [f64; 3]) -> Element {
@@ -80,6 +80,31 @@ pub fn dormers(spec: &Spec, run: &Run, win: &Window, eave: f64, pitch: f64, fram
         e.attrs.insert("frame_colour".into(), hex(spec.frame[frame]));
         out.push(e);
     }
+}
+
+/// at a door opening: a vestibule standing out from a large shop's or hall's entrance, bollards
+/// and dock bumpers either side of a loading door
+pub fn at_door(spec: &Spec, b: &Building, p: Pt, out: Pt, o: &Opening, ground_area: f64) -> Vec<Element> {
+    let mut els = vec![];
+    let kind = o.attrs.get("door").map(String::as_str).unwrap_or("");
+    let v = &spec.vestibule;
+    if v.classes.contains(&b.class) && ground_area >= v.area && o.kind == "door" {
+        let width = o.width + 2.0 * spec.pier;
+        els.push(element("vestibule", add(p, mul(out, v.depth / 2.0)), out, o.sill, [width, v.depth, o.height + spec.storey.head_room]));
+    }
+    let ind = &spec.industrial;
+    if kind == ind.door.kind {
+        let across = [-out[1], out[0]];
+        for side in [-1.0, 1.0] {
+            let [w, d, h] = ind.bumper;
+            let edge = add(p, mul(across, side * (o.width / 2.0 + w / 2.0)));
+            els.push(element("dock_bumper", add(edge, mul(out, d / 2.0)), out, o.sill - h, [w, d, h]));
+            let [dia, high] = ind.bollard;
+            let post = add(p, mul(across, side * (o.width / 2.0 + w + dia)));
+            els.push(element("bollard", add(post, mul(out, dia)), out, 0.0, [dia, dia, high]));
+        }
+    }
+    els
 }
 
 /// an element of a kind filled at a measured share, at an anchor point on a wall

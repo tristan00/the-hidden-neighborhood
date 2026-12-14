@@ -238,14 +238,31 @@ impl Index {
         self.others(building, part, lo, hi).any(|v| p[0] >= v.bbox[0] && p[0] <= v.bbox[2] && p[1] >= v.bbox[1] && p[1] <= v.bbox[3] && inside(&v.rings, p))
     }
 
-    /// another volume's wall crosses the line from p to q, between heights lo and hi
-    pub fn faces(&self, building: usize, part: Option<usize>, p: Pt, q: Pt, lo: f64, hi: f64) -> bool {
+    /// how far along the line from p to q another volume's wall first crosses it, between heights
+    /// lo and hi
+    pub fn hit(&self, building: usize, part: Option<usize>, p: Pt, q: Pt, lo: f64, hi: f64) -> Option<f64> {
         let b = [p[0].min(q[0]), p[1].min(q[1]), p[0].max(q[0]), p[1].max(q[1])];
-        self.others(building, part, lo, hi).filter(|v| v.bbox[0] <= b[2] && v.bbox[2] >= b[0] && v.bbox[1] <= b[3] && v.bbox[3] >= b[1]).any(|v| {
-            v.rings.iter().any(|r| {
+        let l = len(sub(q, p));
+        self.others(building, part, lo, hi)
+            .filter(|v| v.bbox[0] <= b[2] && v.bbox[2] >= b[0] && v.bbox[1] <= b[3] && v.bbox[3] >= b[1])
+            .flat_map(|v| v.rings.iter().flat_map(|r| {
                 let r = open(r);
-                (0..r.len()).any(|i| crossing(p, q, r[i], r[(i + 1) % r.len()]).is_some())
-            })
-        })
+                (0..r.len()).filter_map(move |i| crossing(p, q, r[i], r[(i + 1) % r.len()]).map(|(t, _)| t * l))
+            }))
+            .fold(None, |m: Option<f64>, d| Some(m.map_or(d, |m| m.min(d))))
     }
+}
+
+/// how far along the line from p to q it first crosses a ring edge `keep` accepts
+pub fn ray(rings: &[Vec<Pt>], p: Pt, q: Pt, keep: &dyn Fn(Pt, Pt) -> bool) -> Option<f64> {
+    let l = len(sub(q, p));
+    rings
+        .iter()
+        .flat_map(|r| {
+            let r = open(r);
+            (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()]))
+        })
+        .filter(|(a, c)| keep(*a, *c))
+        .filter_map(|(a, c)| crossing(p, q, a, c).map(|(t, _)| t * l))
+        .fold(None, |m: Option<f64>, d| Some(m.map_or(d, |m| m.min(d))))
 }

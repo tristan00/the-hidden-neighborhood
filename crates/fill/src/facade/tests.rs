@@ -56,15 +56,14 @@ fn every_storey_of_every_wall_gets_its_bays() {
 }
 
 #[test]
-fn no_windows_on_party_walls_or_facing_a_close_neighbour() {
+fn no_windows_on_party_walls_or_within_the_fire_separation() {
     // two houses sharing the wall x = 12
     let m = fill(vec![house(0.0, 0.0, 12.0, 8.0), house(12.0, 0.0, 20.0, 8.0)]);
     assert_eq!(on_x(&m, 0, 12.0), 0);
     assert_eq!(on_x(&m, 1, 12.0), 0);
     assert!(on_x(&m, 0, 0.0) > 0 && on_x(&m, 1, 20.0) > 0);
-    // one metre apart: closer than the fire separation allows; four metres: windows
-    let s = spec();
-    let m = fill(vec![house(0.0, 0.0, 12.0, 8.0), house(12.0 + s.neighbour.close / 2.0, 0.0, 20.0, 8.0)]);
+    // one metre apart: half a metre each, closer than the fire separation allows; four metres: windows
+    let m = fill(vec![house(0.0, 0.0, 12.0, 8.0), house(13.0, 0.0, 20.0, 8.0)]);
     assert_eq!(on_x(&m, 0, 12.0), 0);
     let m = fill(vec![house(0.0, 0.0, 12.0, 8.0), house(16.0, 0.0, 24.0, 8.0)]);
     assert!(on_x(&m, 0, 12.0) > 0);
@@ -180,4 +179,141 @@ fn light_wells_and_courtyards() {
     assert_eq!(m.buildings[0].wells, vec![1]);
     // the courtyard's walls get windows facing into it
     assert!(windows(&m.buildings[0]).iter().any(|o| o.ring == 2));
+}
+
+#[test]
+fn side_and_back_walls_near_a_lot_line_get_the_share_the_code_allows() {
+    let s = spec();
+    // a hall 1.2 m from its lot's side line (x = 13.2), its street frontage along y = -6
+    let lot = |side: f64| Lot { rings: vec![rect(-6.0, -6.0, 12.0 + side, 26.0)], buildings: vec![0], frontage: vec![vec![[-6.0, -6.0], [12.0 + side, -6.0]]], ..Default::default() };
+    let with = |side: f64| {
+        let mut hall = house(0.0, 0.0, 12.0, 20.0);
+        (hall.class, hall.kind) = ("civic".into(), "civic".into());
+        let mut m = Map { buildings: vec![hall], lots: vec![lot(side)], ..Default::default() };
+        map::defs::init(&map::defs::test_root());
+        run(&mut m, &mut Ledger::default()).unwrap();
+        m
+    };
+    let m = with(1.2);
+    let b = &m.buildings[0];
+    let w = s.window(b, "brick", 2.0);
+    let (share, _) = s.opening_share(b, 1.2);
+    let st = (b.eave - b.floor.unwrap()) / 2.0;
+    let side = on_x(&m, 0, 12.0);
+    let (glass, wall) = (side as f64 * w.width * w.height.min(st - s.storey.head_room - w.sill), 2.0 * 20.0 * st);
+    assert!(side > 0 && glass <= share * wall + 1e-9, "{side} windows within {share} of the wall");
+    assert!(side < 2 * (20.0 / w.bay).floor() as usize, "fewer than a free wall's");
+    // the front, 6 m from the street line, keeps every bay; under 3 ft from the side line, none
+    assert_eq!(windows(b).iter().filter(|o| o.edge == 0).count(), 2 * (12.0 / w.bay).floor() as usize);
+    assert_eq!(on_x(&with(0.5), 0, 12.0), 0);
+}
+
+#[test]
+fn a_shop_has_no_ground_floor_windows_off_its_front() {
+    let mut shop = house(0.0, 0.0, 12.0, 8.0);
+    (shop.class, shop.kind, shop.roof, shop.ridge, shop.eave, shop.levels) = ("commercial".into(), "commercial".into(), "flat".into(), 8.0, 8.0, 2.0);
+    shop.doors.push(Door { p: [6.0, 0.0], dir: [0.0, -1.0], width: 1.0, height: 2.2, kind: "shop".into(), inferred: false, filled_by: String::new() });
+    let m = fill(vec![shop]);
+    let b = &m.buildings[0];
+    let st = (b.eave - b.floor.unwrap()) / 2.0;
+    assert!(windows(b).iter().filter(|o| o.edge != 0).all(|o| o.sill > st), "side and back: upper storey only");
+    assert!(windows(b).iter().any(|o| o.edge != 0));
+}
+
+#[test]
+fn apartments_past_the_single_exit_limit_get_a_second_entrance_far_from_the_first() {
+    let s = spec();
+    let mut a = house(0.0, 0.0, 30.0, 12.0);
+    (a.class, a.kind, a.levels, a.eave, a.ridge, a.roof) = ("apartments".into(), "apartments".into(), 5.0, 15.0, 15.0, "flat".into());
+    a.doors.push(Door { p: [3.0, 0.0], dir: [0.0, -1.0], width: 1.0, height: 2.2, kind: "front".into(), inferred: false, filled_by: String::new() });
+    let mut low = a.clone();
+    (low.levels, low.eave, low.ridge, low.units) = (2.0, 6.0, 6.0, Some(10));
+    low.rings = vec![rect(0.0, 40.0, 30.0, 52.0)];
+    low.doors[0].p = [3.0, 40.0];
+    let m = fill(vec![a, low]);
+    for b in &m.buildings {
+        assert_eq!(b.doors.len(), 2, "five storeys, or more than four dwellings a storey");
+        let d = len(sub(b.doors[0].p, b.doors[1].p));
+        assert!(b.doors[1].filled_by == FILLED_BY && d >= s.exits.apart * len([30.0, 12.0]));
+    }
+    // two storeys of four flats each: one exit serves them
+    let mut ok = m.buildings[1].clone();
+    (ok.units, ok.doors, ok.openings, ok.elements, ok.filled, ok.floor) = (Some(8), vec![ok.doors[0].clone()], vec![], vec![], vec![], None);
+    assert_eq!(fill(vec![ok]).buildings[0].doors.len(), 1);
+}
+
+#[test]
+fn a_back_door_where_most_mapped_houses_have_one() {
+    let door = |p: Pt, dir: Pt| Door { p, dir, width: 0.9, height: 2.0, kind: "front".into(), inferred: false, filled_by: String::new() };
+    let mut bs: Vec<Building> = (0..3).map(|k| house(k as f64 * 30.0, 0.0, k as f64 * 30.0 + 12.0, 8.0)).collect();
+    for b in bs.iter_mut() {
+        let x = b.rings[0][0][0] + 6.0;
+        b.doors.push(door([x, 0.0], [0.0, -1.0]));
+    }
+    bs[0].doors.push(door([6.0, 8.0], [0.0, 1.0]));
+    let street = Street { line: vec![[-50.0, -10.0], [150.0, -10.0]], ..Default::default() };
+    let with = |bs: Vec<Building>| {
+        let mut m = Map { buildings: bs, streets: vec![street.clone()], ..Default::default() };
+        map::defs::init(&map::defs::test_root());
+        run(&mut m, &mut Ledger::default()).unwrap();
+        m
+    };
+    // one in three: none filled
+    assert_eq!(with(bs.clone()).buildings[2].doors.len(), 1);
+    bs[1].doors.push(door([36.0, 8.0], [0.0, 1.0]));
+    let m = with(bs);
+    let b = &m.buildings[2];
+    assert_eq!(b.doors.len(), 2);
+    assert_eq!((b.doors[1].kind.as_str(), b.doors[1].dir, b.doors[1].filled_by.as_str()), ("back", [0.0, 1.0], FILLED_BY));
+}
+
+#[test]
+fn industrial_dock_doors_with_bumpers_and_bollards_and_its_dress() {
+    let s = spec();
+    let mut shed = house(0.0, 0.0, 60.0, 40.0);
+    (shed.class, shed.kind, shed.levels, shed.eave, shed.ridge, shed.roof, shed.wall_material) = ("industrial".into(), "industrial".into(), 1.0, 8.0, 8.0, "flat".into(), "metal".into());
+    let m = fill(vec![shed]);
+    let b = &m.buildings[0];
+    let docks: Vec<&Door> = b.doors.iter().filter(|d| d.kind == "loading").collect();
+    assert_eq!(docks.len(), (2400.0 / s.industrial.dock_area).floor() as usize);
+    let ops: Vec<&Opening> = b.openings.iter().filter(|o| o.attrs.get("door").is_some_and(|k| k == "loading")).collect();
+    assert!(ops.len() == docks.len() && ops.iter().all(|o| o.sill == s.door("loading").sill.unwrap()));
+    let count = |k: &str| b.elements.iter().filter(|e| e.kind == k).count();
+    assert_eq!((count("dock_bumper"), count("bollard")), (2 * docks.len(), 2 * docks.len()));
+    assert_eq!(count("dado"), 4);
+    assert!(count("pilaster") >= 4 * ((40.0 / 6.0) as usize - 1));
+    assert_eq!(count("parapet"), 4);
+}
+
+#[test]
+fn a_large_store_entrance_has_a_vestibule() {
+    let mut store = house(0.0, 0.0, 30.0, 30.0);
+    (store.class, store.kind, store.roof, store.ridge, store.eave, store.levels) = ("commercial".into(), "retail".into(), "flat".into(), 6.0, 6.0, 1.0);
+    store.doors.push(Door { p: [15.0, 0.0], dir: [0.0, -1.0], width: 2.0, height: 2.2, kind: "shop".into(), inferred: false, filled_by: String::new() });
+    let m = fill(vec![store]);
+    let v: Vec<&Element> = m.buildings[0].elements.iter().filter(|e| e.kind == "vestibule").collect();
+    assert_eq!(v.len(), 1);
+    assert!(v[0].p[1] < 0.0 && v[0].dir == [0.0, -1.0], "standing out from the front");
+}
+
+#[test]
+fn ornament_by_era_material_and_roof() {
+    // a stone apartment block of 1880, six storeys, flat roof
+    let mut a = house(0.0, 0.0, 20.0, 12.0);
+    (a.class, a.kind, a.levels, a.eave, a.ridge, a.roof, a.wall_material, a.year) = ("apartments".into(), "apartments".into(), 6.0, 19.0, 19.0, "flat".into(), "stone".into(), Some(1880));
+    // a sided Craftsman house of 1920
+    let mut h = house(40.0, 0.0, 52.0, 8.0);
+    (h.wall_material, h.year) = ("siding".into(), Some(1920));
+    let m = fill(vec![a, h]);
+    let count = |b: &Building, k: &str| b.elements.iter().filter(|e| e.kind == k).count();
+    let (a, h) = (&m.buildings[0], &m.buildings[1]);
+    assert_eq!((count(a, "cornice"), count(a, "parapet"), count(a, "rustication")), (4, 4, 4));
+    assert_eq!(count(a, "string_course"), 4 * 5, "at each upper floor line of each wall");
+    assert_eq!(count(a, "quoins"), 8, "a strip on each face at each corner");
+    assert!(a.elements.iter().filter(|e| e.kind == "cornice").all(|e| (e.z + e.size[2] - a.eave).abs() < 1e-9));
+    // rafter tails under the two eaves, not the gables; corner boards; no masonry ornament
+    let tails: Vec<&Element> = h.elements.iter().filter(|e| e.kind == "rafter_tail").collect();
+    assert!(tails.len() == 2 && tails.iter().all(|e| e.dir[0] == 0.0 && e.attrs.contains_key("spacing")));
+    assert_eq!((count(h, "corner_board"), count(h, "cornice"), count(h, "quoins")), (8, 0, 0));
+    assert!(h.elements.iter().all(|e| e.filled_by == FILLED_BY));
 }

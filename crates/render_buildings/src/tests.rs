@@ -168,3 +168,26 @@ fn a_map_with_terrain_says_what_ground_each_building_stands_on() {
     let wall = &p.iter().find(|x| x.material == "wall").unwrap().mesh;
     assert!((top(wall) - 11.0).abs() < 1e-4);
 }
+
+#[test]
+fn wall_dress_is_drawn_where_the_map_puts_it() {
+    use map::layers::Element;
+    map::defs::init(&map::defs::test_root());
+    let d = Defs::load().unwrap();
+    let mut b = Building { rings: vec![vec![[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0], [0.0, 0.0]]], eave: 6.0, ridge: 6.0, roof: "flat".into(), ..Default::default() };
+    let mut tails = Element { kind: "rafter_tail".into(), p: [5.0, -0.2], dir: [0.0, -1.0], z: 5.8, size: [10.0, 0.4, 0.2], ..Default::default() };
+    tails.attrs.insert("spacing".into(), "0.5".into());
+    tails.attrs.insert("piece".into(), "0.05".into());
+    b.elements.push(tails);
+    b.elements.push(Element { kind: "steps".into(), p: [5.0, -0.5], dir: [0.0, -1.0], size: [1.0, 1.0, 0.5], ..Default::default() });
+    let mut kit = Builder::new(None);
+    dress::draw(&mut kit, &b, &d);
+    let pieces = kit.finish();
+    let tris: usize = pieces.iter().map(|p| p.mesh.positions.len()).sum();
+    // twenty boxes of the trim colour along the eave, nothing for the steps (another module's)
+    let mut one = Builder::new(None);
+    one.boxy([0.0, 0.0], [1.0, 0.0], 1.0, 1.0, 0.0, 1.0, &render_kit::Paint::new("trim", [0, 0, 0]));
+    let per_box: usize = one.finish().iter().map(|p| p.mesh.positions.len()).sum();
+    assert_eq!(tris, 20 * per_box);
+    assert!(pieces.iter().all(|p| p.material == "trim"));
+}

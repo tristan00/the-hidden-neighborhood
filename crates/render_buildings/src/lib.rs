@@ -2,11 +2,12 @@
 //! walls cut by the map's openings and its roof in the form, overhang and material the map gives,
 //! standing on the ground the map says it stands on. Nothing here decides anything about the world:
 //! where openings go, how a building meets the ground, how far its eaves reach and which holes are
-//! light wells are the map's (fill/facade where nothing observes them). Facade elements
-//! (Building.elements) are drawn by their own module; each drawn thing has its values in
+//! light wells are the map's (fill/facade where nothing observes them). The wall and eave dress
+//! among the facade elements is drawn by dress.rs; the other elements by their own module; each drawn thing has its values in
 //! defs/render/<module>.toml.
 
 mod body;
+mod dress;
 mod forms;
 mod openings;
 mod roof;
@@ -34,13 +35,14 @@ pub struct Defs {
     pub walls: Walls,
     pub roofs: forms::Roofs,
     pub openings: openings::Def,
+    pub dress: dress::Dress,
 }
 
 impl Defs {
     pub fn load() -> Result<Defs> {
         let walls: Walls = map::defs::load("render/walls")?;
         ensure!(walls.colour.contains_key("unknown") && walls.plinth.contains_key("unknown"), "defs/render/walls.toml: [colour] and [plinth] need an unknown entry (no source states the material)");
-        Ok(Defs { walls, roofs: forms::Roofs::load()?, openings: map::defs::load("render/openings")? })
+        Ok(Defs { walls, roofs: forms::Roofs::load()?, openings: map::defs::load("render/openings")?, dress: dress::Dress::load()? })
     }
 }
 
@@ -71,6 +73,7 @@ pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
             _ => 0.0,
         };
         draw(&mut b, bl, &d, foot.min(0.0));
+        dress::draw(&mut b, bl, &d);
     }
     b.stand(None);
     Ok(b.finish())
