@@ -43,5 +43,8 @@
     "recorded_area": "kadastrale_grootte_waarde"
    }
   }
+ ],
+ "complete": [
+  "parcel"
  ]
 }

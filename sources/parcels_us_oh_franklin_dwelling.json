@@ -13,24 +13,65 @@
  "role": "facts",
  "adapter": "join",
  "priority": 45,
- "coverage": [[39.79, -83.27, 40.16, -82.75]],
- "countries": ["USA"],
- "sample": [40.049, -83.018],
+ "coverage": [
+  [
+   39.79,
+   -83.27,
+   40.16,
+   -82.75
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.049,
+  -83.018
+ ],
  "tile_zoom": 0,
  "params": {
   "joins": "parcels_us_oh_franklin",
   "key_attr": "parcel_id",
-  "key": {"form": "digits", "first": 9},
+  "key": {
+   "form": "digits",
+   "first": 9
+  },
   "table": {
    "protocol": "delimited",
-   "latest": {"listing": "https://apps.franklincountyauditor.com/Outside_User_Files/", "steps": ["^2", "appraisal$"], "file": "Tab-Delimited.zip"},
+   "latest": {
+    "listing": "https://apps.franklincountyauditor.com/Outside_User_Files/",
+    "steps": [
+     "^2",
+     "appraisal$"
+    ],
+    "file": "Tab-Delimited.zip"
+   },
    "member": "Dwelling.txt",
    "delimiter": "\t",
    "key_field": "PARCEL ID",
-   "columns": ["CARD", "RMTOT", "RMBED", "LIVUNITS", "STYLE", "STORIES", "EXTWALL", "CARSPACESATT", "CARPORTSPACES", "YRBLT", "SFLA", "ATTIC", "BSMT"],
+   "columns": [
+    "CARD",
+    "RMTOT",
+    "RMBED",
+    "LIVUNITS",
+    "STYLE",
+    "STORIES",
+    "EXTWALL",
+    "CARSPACESATT",
+    "CARPORTSPACES",
+    "YRBLT",
+    "SFLA",
+    "ATTIC",
+    "BSMT"
+   ],
    "max_bytes": 400000000
   },
-  "pick": [["CARD", "min"]],
+  "pick": [
+   [
+    "CARD",
+    "min"
+   ]
+  ],
   "combine": "first"
  },
  "rules": [
@@ -53,7 +94,11 @@
     "building_basement": "BSMT"
    },
    "derive": {
-    "building_living_area": ["*", "SFLA", 0.09290304]
+    "building_living_area": [
+     "*",
+     "SFLA",
+     0.09290304
+    ]
    },
    "words": {
     "building_rooms": "@count",
@@ -62,14 +107,249 @@
     "building_start_date": "@count",
     "building_living_area": "@count",
     "building_style": "@style_us_assessor",
-    "building_levels": [[1, ["^1 -", "^1.1 -"]], [1.5, ["^1.4 -", "^1.5 -", "^1.6 -"]], [2, ["^2 -"]], [2.5, ["^2.4 -", "^2.5 -", "^2.6 -"]], [3, ["^3 -"]], [4, ["^4 -"]]],
-    "building_wall_material": [[null, ["^93 -"]], ["siding", ["^1 -", "^91 -", "^92 -"]], ["masonry", ["^94 -", "^95 -"]], ["plaster", ["^2 -"]], ["tile", ["^3 -"]], ["concrete", ["^4 -", "^6 -"]], ["metal", ["^5 -"]], ["brick", ["^7 -"]], ["stone", ["^8 -"]]],
-    "building_garage": [["attached", ["car space"]]],
-    "building_garage_spaces": [[1, ["^1 -"]], [1.5, ["^1.5 -"]], [2, ["^2 -"]], [3, ["^3 -"]], [4, ["^4 -"]], [5, ["^5 -"]], [6, ["^6 -"]]],
-    "building_carport_spaces": [[1, ["^1 -"]], [1.5, ["^1.5 -"]], [2, ["^2 -"]], [3, ["^3 -"]], [4, ["^4 -"]]],
-    "building_attic": [["none", ["^0 -"]], ["unfinished", ["^1 -"]], ["finished", ["finish"]]],
-    "building_basement": [["none", ["^0 -"]], ["full", ["full basement"]], ["crawl", ["full crawl"]], ["partial", ["basement"]], ["crawl", ["crawl"]]]
+    "building_levels": [
+     [
+      1,
+      [
+       "^1 -",
+       "^1.1 -"
+      ]
+     ],
+     [
+      1.5,
+      [
+       "^1.4 -",
+       "^1.5 -",
+       "^1.6 -"
+      ]
+     ],
+     [
+      2,
+      [
+       "^2 -"
+      ]
+     ],
+     [
+      2.5,
+      [
+       "^2.4 -",
+       "^2.5 -",
+       "^2.6 -"
+      ]
+     ],
+     [
+      3,
+      [
+       "^3 -"
+      ]
+     ],
+     [
+      4,
+      [
+       "^4 -"
+      ]
+     ]
+    ],
+    "building_wall_material": [
+     [
+      null,
+      [
+       "^93 -"
+      ]
+     ],
+     [
+      "siding",
+      [
+       "^1 -",
+       "^91 -",
+       "^92 -"
+      ]
+     ],
+     [
+      "masonry",
+      [
+       "^94 -",
+       "^95 -"
+      ]
+     ],
+     [
+      "plaster",
+      [
+       "^2 -"
+      ]
+     ],
+     [
+      "tile",
+      [
+       "^3 -"
+      ]
+     ],
+     [
+      "concrete",
+      [
+       "^4 -",
+       "^6 -"
+      ]
+     ],
+     [
+      "metal",
+      [
+       "^5 -"
+      ]
+     ],
+     [
+      "brick",
+      [
+       "^7 -"
+      ]
+     ],
+     [
+      "stone",
+      [
+       "^8 -"
+      ]
+     ]
+    ],
+    "building_garage": [
+     [
+      "attached",
+      [
+       "car space"
+      ]
+     ]
+    ],
+    "building_garage_spaces": [
+     [
+      1,
+      [
+       "^1 -"
+      ]
+     ],
+     [
+      1.5,
+      [
+       "^1.5 -"
+      ]
+     ],
+     [
+      2,
+      [
+       "^2 -"
+      ]
+     ],
+     [
+      3,
+      [
+       "^3 -"
+      ]
+     ],
+     [
+      4,
+      [
+       "^4 -"
+      ]
+     ],
+     [
+      5,
+      [
+       "^5 -"
+      ]
+     ],
+     [
+      6,
+      [
+       "^6 -"
+      ]
+     ]
+    ],
+    "building_carport_spaces": [
+     [
+      1,
+      [
+       "^1 -"
+      ]
+     ],
+     [
+      1.5,
+      [
+       "^1.5 -"
+      ]
+     ],
+     [
+      2,
+      [
+       "^2 -"
+      ]
+     ],
+     [
+      3,
+      [
+       "^3 -"
+      ]
+     ],
+     [
+      4,
+      [
+       "^4 -"
+      ]
+     ]
+    ],
+    "building_attic": [
+     [
+      "none",
+      [
+       "^0 -"
+      ]
+     ],
+     [
+      "unfinished",
+      [
+       "^1 -"
+      ]
+     ],
+     [
+      "finished",
+      [
+       "finish"
+      ]
+     ]
+    ],
+    "building_basement": [
+     [
+      "none",
+      [
+       "^0 -"
+      ]
+     ],
+     [
+      "full",
+      [
+       "full basement"
+      ]
+     ],
+     [
+      "crawl",
+      [
+       "full crawl"
+      ]
+     ],
+     [
+      "partial",
+      [
+       "basement"
+      ]
+     ],
+     [
+      "crawl",
+      [
+       "crawl"
+      ]
+     ]
+    ]
    }
   }
+ ],
+ "complete": [
+  "parcel"
  ]
 }

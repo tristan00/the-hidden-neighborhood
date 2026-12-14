@@ -42,5 +42,8 @@
     "recorded_area": "GIS_AREA"
    }
   }
+ ],
+ "complete": [
+  "parcel"
  ]
 }

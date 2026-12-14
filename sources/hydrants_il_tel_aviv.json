@@ -43,5 +43,8 @@
     "hydrant_type": "pillar"
    }
   }
+ ],
+ "complete": [
+  "hydrant"
  ]
 }

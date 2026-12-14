@@ -43,5 +43,8 @@
     "parcel_id": "kiinteistotunnus"
    }
   }
+ ],
+ "complete": [
+  "parcel"
  ]
 }

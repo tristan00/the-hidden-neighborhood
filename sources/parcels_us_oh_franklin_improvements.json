@@ -9,31 +9,112 @@
  "role": "facts",
  "adapter": "join",
  "priority": 45,
- "coverage": [[39.79, -83.27, 40.16, -82.75]],
- "countries": ["USA"],
- "sample": [40.049, -83.018],
+ "coverage": [
+  [
+   39.79,
+   -83.27,
+   40.16,
+   -82.75
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.049,
+  -83.018
+ ],
  "tile_zoom": 0,
  "params": {
   "joins": "parcels_us_oh_franklin",
   "key_attr": "parcel_id",
-  "key": {"form": "digits", "first": 9},
+  "key": {
+   "form": "digits",
+   "first": 9
+  },
   "table": {
    "protocol": "delimited",
-   "latest": {"listing": "https://apps.franklincountyauditor.com/Outside_User_Files/", "steps": ["^2", "appraisal$"], "file": "Tab-Delimited.zip"},
+   "latest": {
+    "listing": "https://apps.franklincountyauditor.com/Outside_User_Files/",
+    "steps": [
+     "^2",
+     "appraisal$"
+    ],
+    "file": "Tab-Delimited.zip"
+   },
    "member": "Improvement.txt",
    "delimiter": "\t",
    "key_field": "PARCEL ID",
-   "columns": ["CODE"],
+   "columns": [
+    "CODE"
+   ],
    "max_bytes": 400000000
   },
   "combine": "sum"
  },
  "rules": [
-  {"match": {"CODE": "RG*"}, "kind": "parcel", "geom": "row", "set": {"garages_detached": 1}},
-  {"match": {"CODE": "RCP*|CPP*"}, "kind": "parcel", "geom": "row", "set": {"carports": 1}},
-  {"match": {"CODE": "RS1*|RS2*|RS3*|SHP*"}, "kind": "parcel", "geom": "row", "set": {"sheds": 1}},
-  {"match": {"CODE": "RP*|PPP*"}, "kind": "parcel", "geom": "row", "set": {"pools": 1}},
-  {"match": {"CODE": "WD1*|WD2*"}, "kind": "parcel", "geom": "row", "set": {"decks": 1}},
-  {"match": {"CODE": "OFP*|EFP*"}, "kind": "parcel", "geom": "row", "set": {"porches": 1}}
+  {
+   "match": {
+    "CODE": "RG*"
+   },
+   "kind": "parcel",
+   "geom": "row",
+   "set": {
+    "garages_detached": 1
+   }
+  },
+  {
+   "match": {
+    "CODE": "RCP*|CPP*"
+   },
+   "kind": "parcel",
+   "geom": "row",
+   "set": {
+    "carports": 1
+   }
+  },
+  {
+   "match": {
+    "CODE": "RS1*|RS2*|RS3*|SHP*"
+   },
+   "kind": "parcel",
+   "geom": "row",
+   "set": {
+    "sheds": 1
+   }
+  },
+  {
+   "match": {
+    "CODE": "RP*|PPP*"
+   },
+   "kind": "parcel",
+   "geom": "row",
+   "set": {
+    "pools": 1
+   }
+  },
+  {
+   "match": {
+    "CODE": "WD1*|WD2*"
+   },
+   "kind": "parcel",
+   "geom": "row",
+   "set": {
+    "decks": 1
+   }
+  },
+  {
+   "match": {
+    "CODE": "OFP*|EFP*"
+   },
+   "kind": "parcel",
+   "geom": "row",
+   "set": {
+    "porches": 1
+   }
+  }
+ ],
+ "complete": [
+  "parcel"
  ]
 }

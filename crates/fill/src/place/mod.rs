@@ -88,6 +88,10 @@ pub struct Row {
     /// sites it could not see are filled (none set: every site is unseen)
     #[serde(default)]
     pub seen_by: Option<Seen>,
+    /// claim kinds which, mapped completely by a source that answered (map meta known), make every
+    /// absent object of the row none: the row fills nothing there (SRC121, LOT163)
+    #[serde(default)]
+    pub known_by: Vec<String>,
     /// the synthesis rows the row serves
     pub why: String,
 }
@@ -175,6 +179,10 @@ fn sites_of(c: &Ctx, row: &Row, step: f64, placed: &BTreeMap<String, Vec<Site>>)
 
 pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, placed: &BTreeMap<String, Vec<Site>>) -> Result<Vec<Site>> {
     let label = format!("fill/place {}", row.name);
+    if let Some((k, by)) = row.known_by.iter().find_map(|k| c.map.meta.known.get(k).map(|b| (k, b))) {
+        c.ledger.observe(&format!("{label}: none filled, {k} mapped completely by {}", by.join(", ")), 1);
+        return Ok(vec![]);
+    }
     let blind = row.seen_by.as_ref().is_none_or(|s| s.gaps.iter().any(|g| c.ledger.gaps.contains_key(g)));
     let crowns = row.seen_by.as_ref().is_some_and(|s| s.crowns).then(|| crate::lot::Crowns::new(c.map));
     let unseen = |q: gx::P| blind || crowns.as_ref().is_some_and(|k| k.hides(q));

@@ -78,6 +78,10 @@ struct Catalogue {
     /// the raster's ground resolution, metres
     #[serde(default)]
     pixel_field: Option<String>,
+    /// or the resolution written in a name field: [field, '_'-separated part, metres per unit]
+    /// (NAIP tile names m_<quad>_<q>_<zone>_<cm>_<date>: part 4 in cm, 0.01)
+    #[serde(default)]
+    pixel_in_name: Option<(String, usize, f64)>,
 }
 
 pub fn decode(bytes: &[u8], nb: usize) -> Result<(usize, usize, Vec<Vec<f32>>)> {
@@ -115,7 +119,11 @@ fn newest(rows: &[Value], oid: &str, c: &Catalogue) -> Option<(Vec<i64>, Vec<Day
     if days.is_empty() {
         days.push(Day { y: top, m: None, d: None });
     }
-    let px = c.pixel_field.as_ref().and_then(|f| chosen.iter().filter_map(|a| a[f].as_f64()).reduce(f64::max));
+    let named = |a: &Value| -> Option<f64> {
+        let (f, part, unit) = c.pixel_in_name.as_ref()?;
+        Some(a[f.as_str()].as_str()?.split('_').nth(*part)?.parse::<f64>().ok()? * unit)
+    };
+    let px = c.pixel_field.as_ref().and_then(|f| chosen.iter().filter_map(|a| a[f].as_f64()).reduce(f64::max)).or_else(|| chosen.iter().filter_map(|a| named(a)).reduce(f64::max));
     Some((ids, days, px))
 }
 
@@ -194,7 +202,7 @@ mod tests {
         let mut rows: Vec<Value> = v["features"].as_array().unwrap().iter().map(|x| x["attributes"].clone()).collect();
         // an older flight of the same quarter-quad at its coarser pixel size is not taken
         rows.push(json!({"OBJECTID": 1, "Year": 2021, "acquisition_date": 1_625_097_600_000i64, "resolution_value": 0.6}));
-        let c = Catalogue { filter: String::new(), date_field: Some("acquisition_date".into()), year_field: Some("Year".into()), pixel_field: Some("resolution_value".into()) };
+        let c = Catalogue { filter: String::new(), date_field: Some("acquisition_date".into()), year_field: Some("Year".into()), pixel_field: Some("resolution_value".into()), pixel_in_name: None };
         let (ids, days, px) = newest(&rows, "OBJECTID", &c).unwrap();
         assert_eq!(ids, vec![147_801]);
         assert_eq!(flown::note(&days).unwrap(), "flown=2023-05-21");

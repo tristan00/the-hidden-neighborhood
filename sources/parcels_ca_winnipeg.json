@@ -48,5 +48,8 @@
     "assessed_land_area_sqft": "assessed_land_area"
    }
   }
+ ],
+ "complete": [
+  "parcel"
  ]
 }

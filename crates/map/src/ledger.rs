@@ -36,6 +36,13 @@ pub struct SourceRec {
     pub claims: usize,
     pub seconds: f64,
     pub note: String,
+    /// distinct attribute keys its claims carry (SRC116)
+    #[serde(skip_serializing_if = "is_zero")]
+    pub keys: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -57,12 +64,22 @@ pub struct Ledger {
     /// things no source covered here, with where the builder looked
     pub gaps: BTreeMap<String, String>,
     pub stages: Vec<(String, f64)>,
+    /// requests answered and bytes read per host (SRC116)
+    pub traffic: BTreeMap<String, (usize, usize)>,
+    /// the written map: its content hash and counts per layer (SRC184)
+    pub output: BTreeMap<String, serde_json::Value>,
 }
 
 impl Ledger {
     /// a source's outcome and how long fetching it took
     pub fn source(&mut self, id: &str, status: Status, claims: usize, took: std::time::Duration, note: impl Into<String>) {
-        self.sources.insert(id.into(), SourceRec { status, claims, seconds: took.as_secs_f64(), note: note.into() });
+        self.sources.insert(id.into(), SourceRec { status, claims, seconds: took.as_secs_f64(), note: note.into(), keys: 0 });
+    }
+    /// the distinct attribute keys a source's claims carry
+    pub fn keys(&mut self, id: &str, n: usize) {
+        if let Some(r) = self.sources.get_mut(id) {
+            r.keys = n;
+        }
     }
     pub fn param(&mut self, path: &str, value: serde_json::Value, measured: bool, samples: usize) {
         self.params.insert(path.into(), Param { value, how: if measured { "measured" } else { "default" }, samples });

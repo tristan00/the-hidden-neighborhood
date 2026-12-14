@@ -68,5 +68,8 @@
    }
   }
  ],
- "tile_zoom": 16
+ "tile_zoom": 16,
+ "complete": [
+  "hydrant"
+ ]
 }

@@ -42,5 +42,8 @@
     "zoning": "zoning_code"
    }
   }
+ ],
+ "complete": [
+  "parcel"
  ]
 }

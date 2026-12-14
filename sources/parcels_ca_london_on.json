@@ -42,5 +42,8 @@
     "recorded_area": "PARCELMAPPING.Parcels.Area"
    }
   }
+ ],
+ "complete": [
+  "parcel"
  ]
 }

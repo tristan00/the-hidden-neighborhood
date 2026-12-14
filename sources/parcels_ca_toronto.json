@@ -44,5 +44,8 @@
     "parcel_id": "PARCELID"
    }
   }
+ ],
+ "complete": [
+  "parcel"
  ]
 }

@@ -80,6 +80,7 @@ pub fn assemble_until(place: Place, fetched: sources::Fetched, mut ledger: Ledge
     crate::register::run(&mut w.rasters, w.half, &mut w.ledger)?;
     w.ledger.stage("registration", t);
     w.map.meta.attribution = fetched.attribution;
+    w.map.meta.known = fetched.complete;
     // a trained model's rates for the whole place (sources::trained site_rate claims)
     for c in w.facts.get("site_rate") {
         for (k, v) in c.attrs.iter().filter(|(k, _)| !k.ends_with(":inferred")) {

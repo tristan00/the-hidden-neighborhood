@@ -7,7 +7,7 @@ on_walk = 1.0
 height_valid = [0.3, 40.0]
 # claim attributes kept on the prop as stated, for the renderer to draw by (colour, material,
 # mounting, type) and for later concepts (direction, maxspeed)
-keep = ["colour", "material", "support", "lamp_mount", "lamp_type", "lamp_flames", "hydrant_type", "shelter", "bench", "utility", "transformer", "direction", "maxspeed", "type", "sport", "equipment", "inscription", "operator", "backrest", "covered", "capacity", "diameter", "circumference", "light_colour"]
+keep = ["colour", "material", "support", "lamp_mount", "lamp_type", "lamp_flames", "hydrant_type", "shelter", "bench", "utility", "transformer", "direction", "maxspeed", "type", "sport", "equipment", "inscription", "operator", "backrest", "covered", "capacity", "diameter", "circumference", "light_colour", "ref", "model", "size", "cables", "arm"]
 # claim attributes giving a prop's text, first stated (a sign's legend, a plaque, a stop's name)
 text = ["text", "legend", "inscription", "name"]
 

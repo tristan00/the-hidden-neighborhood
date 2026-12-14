@@ -49,5 +49,8 @@
     "zoning": "LAND_USE_POLICY_ZONES"
    }
   }
+ ],
+ "complete": [
+  "parcel"
  ]
 }

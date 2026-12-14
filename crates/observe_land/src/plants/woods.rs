@@ -177,7 +177,7 @@ pub fn run(w: &mut World) -> Result<()> {
                 m.v[j.min(ny - 1) * nx + i.min(nx - 1)] = true;
             }
             for poly in gx::clean(gx::inter(&m.polys(step / 2.0), &body)).0.into_iter().filter(|p| geo::Area::unsigned_area(p) >= d.understory_min_area) {
-                understory.push(Shrub { rings: gx::rings_of(&gx::mp(poly)), height: d.understory_top, source: d.lidar.clone(), inferred: true, filled_by: String::new() });
+                understory.push(Shrub { rings: gx::rings_of(&gx::mp(poly)), height: d.understory_top, source: d.lidar.clone(), inferred: true, ..Default::default() });
             }
         }
         crate::cover::surface_of_use(w, &d.surface.clone(), &body, None, source == "canopy", &source, &d.area_use);

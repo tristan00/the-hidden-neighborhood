@@ -65,5 +65,8 @@
     "building_units": "@count"
    }
   }
+ ],
+ "complete": [
+  "parcel"
  ]
 }

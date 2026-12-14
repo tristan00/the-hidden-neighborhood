@@ -76,5 +76,9 @@
     ]
    }
   }
+ ],
+ "complete": [
+  "hydrant",
+  "storm_inlet"
  ]
 }

@@ -56,7 +56,7 @@ fn genus_habits_and_stated_trunks() {
 fn shrubs_and_hedges_stand_on_the_ground() {
     let g = Grid { cell: 10.0, x0: -10.0, y0: -10.0, nx: 3, ny: 3, z: vec![7.0; 9] };
     let sq = vec![[5.0, 5.0], [9.0, 5.0], [9.0, 9.0], [5.0, 9.0], [5.0, 5.0]];
-    let p = draw(vec![], vec![Shrub { rings: vec![sq], height: 1.5, source: String::new(), inferred: false, filled_by: String::new() }], Some(&g), 1.0);
+    let p = draw(vec![], vec![Shrub { rings: vec![sq], height: 1.5, source: String::new(), inferred: false, ..Default::default() }], Some(&g), 1.0);
     let (lo, hi) = p["foliage"].bounds().unwrap();
     assert!((lo[2] - 7.0).abs() < 1e-4 && hi[2] <= 8.5 + 1e-4 && hi[2] > 8.0);
     let hedge = Barrier { kind: "hedge".into(), material: "plant".into(), line: vec![[0.0, 0.0], [10.0, 0.0]], height: 1.8, gates: vec![], lot: None, inferred: false, source: String::new(), form: "hedge".into(), base: None, thickness: Some(0.8), see_through: None, attr_src: Default::default(), filled_by: String::new(), ..Default::default() };

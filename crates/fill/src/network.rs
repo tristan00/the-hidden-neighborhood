@@ -163,7 +163,14 @@ fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
         let km: f64 = c.map.streets.iter().filter(|s| d.drain_classes.contains(&s.class)).map(|s| gx::length(&common::line(&s.line))).sum::<f64>() / M_PER_KM;
         defaults.push(Cited { value: toml::Value::Float((per_km * km / lows.len() as f64).min(1.0)), source: format!("{by}: {per_km:.1} inlets per km of draining street"), coverage: vec![] });
     }
-    let share = common::measured_or(c, "fill/network inlets/share_of_low_points", Some(with as f64 / lows.len() as f64), with, d.min_inlets, &defaults);
+    // a source that maps inlets completely answered here (map meta known): the low points without
+    // one have none (SRC121)
+    let share = if let Some(by) = c.map.meta.known.get(&d.inlet_kind) {
+        c.ledger.observe(&format!("fill/network inlets: none added, {} map them completely here", by.join(", ")), 1);
+        None
+    } else {
+        common::measured_or(c, "fill/network inlets/share_of_low_points", Some(with as f64 / lows.len() as f64), with, d.min_inlets, &defaults)
+    };
     let mut nodes: Vec<(P, &'static str, Option<usize>)> = vec![];
     let mut added = vec![];
     if let Some(share) = share {

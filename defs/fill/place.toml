@@ -47,6 +47,8 @@ anchor = "street_edge"
 at = { line = "kit", side = "alternate" }
 when = { walk = ["yes"] }
 observed = ["fire_hydrant"]
+# a municipal hydrant inventory that answered maps them all (sources/hydrants_*.json complete)
+known_by = ["hydrant"]
 size = [0.0, 0.0, 0.75]
 default = [{ value = 152.4, source = "IFC 2021 Appendix C table C102.1: 500 ft average hydrant spacing at fire-flow up to 1,750 gpm", coverage = ["USA"] }]
 why = "STR152"

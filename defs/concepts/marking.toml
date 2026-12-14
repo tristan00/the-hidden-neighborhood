@@ -32,6 +32,9 @@ no_markings = "no"
 [crossing]
 kind = "crossing"
 line_kind = "crossing_line"
+# what a crossing states about itself, kept on its marking (STR083; OSM crossing:island, kerb,
+# traffic_calming=table for a raised table, the crossing type)
+record = ["island", "kerb", "traffic_calming", "crossing"]
 marked = { crossing = "marked|zebra|traffic_signals|uncontrolled", markings = "*" }
 unmarked = { crossing = "unmarked|no", markings = "no" }
 signals = { crossing = "traffic_signals", signals = "yes" }

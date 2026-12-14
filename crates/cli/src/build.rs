@@ -46,8 +46,16 @@ pub fn build(args: &[String], root: &Path) -> Result<()> {
     let (map, layer) = made?;
     let faults = map::integrity::check(&map);
     anyhow::ensure!(faults.is_empty(), "the map fails its integrity check and is not written:\n{}", faults.join("\n"));
-    std::fs::write(out.join("map.json"), serde_json::to_vec(&map)?)?;
+    let bytes = serde_json::to_vec(&map)?;
+    std::fs::write(out.join("map.json"), &bytes)?;
     std::fs::write(out.join("game.json"), serde_json::to_vec(&layer)?)?;
+    // the written map's content hash and counts (SRC184): two builds that agree hash alike
+    let o = &mut ledger.output;
+    o.insert("map_hash".into(), serde_json::json!(sources::hash_bytes(&bytes)));
+    for (k, n) in [("streets", map.streets.len()), ("lots", map.lots.len()), ("buildings", map.buildings.len()), ("barriers", map.barriers.len()), ("trees", map.trees.len()), ("surfaces", map.surfaces.len()), ("props", map.props.len()), ("shrubs", map.shrubs.len())] {
+        o.insert(k.into(), serde_json::json!(n));
+    }
+    std::fs::write(out.join("ledger.json"), serde_json::to_vec_pretty(&ledger)?)?;
     eprintln!(
         "built {} in {:.1}s: {} streets, {} lots, {} buildings, {} barriers, {} trees, {} surfaces -> {}",
         map.meta.label,

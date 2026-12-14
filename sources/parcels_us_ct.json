@@ -80,5 +80,8 @@
     "building_living_area": "@count"
    }
   }
+ ],
+ "complete": [
+  "parcel"
  ]
 }

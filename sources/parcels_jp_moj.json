@@ -56,5 +56,8 @@
     "parcel_id": "LotNumber"
    }
   }
+ ],
+ "complete": [
+  "parcel"
  ]
 }

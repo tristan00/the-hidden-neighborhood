@@ -130,7 +130,8 @@
     "kerb": "kerb",
     "kerb_height": "kerb:height",
     "tactile_paving": "tactile_paving",
-    "tactile_colour": "tactile_paving:colour"
+    "tactile_colour": "tactile_paving:colour",
+    "traffic_calming": "traffic_calming"
    },
    "group": "hwnode"
   },
@@ -794,7 +795,12 @@
    "kind": "shrub",
    "geom": "point",
    "attrs": {
-    "height": "height"
+    "height": "height",
+    "species": "species",
+    "genus": "genus",
+    "form": "shrub:form",
+    "leaf_cycle": "leaf_cycle",
+    "crown": "diameter_crown"
    }
   },
   {

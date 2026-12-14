@@ -23,6 +23,10 @@ pub struct Meta {
     /// household size, storm inlets per km of street): name -> (value, the model); all inferred
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub rates: std::collections::BTreeMap<String, (f64, String)>,
+    /// claim kinds a source that answered here maps completely (its manifest's `complete`), with
+    /// the sources: there an absent object is none, not unknown (SRC121, LOT163, GAM319)
+    #[serde(default)]
+    pub known: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -412,12 +416,39 @@ pub struct Tree {
     pub filled_by: String,
 }
 
+/// a yard object (pool, hot tub, deck, raised bed, trampoline, play set, shed, ...): its outline,
+/// height (the detector's drawing value where none is measured, defs/concepts/detected.toml),
+/// colour and stated surface, lot, source and mark
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct YardObject {
+    pub kind: String,
+    pub rings: Rings,
+    pub height: f64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub surface: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub colour: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lot: Option<usize>,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inferred: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filled_by: String,
+}
+
 /// a body of low woody vegetation (bushes, shrub beds), its median height over the ground
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Shrub {
     pub rings: Rings,
     pub height: f64,
     pub source: String,
+    /// the species (or genus) a source states (VEG66)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub species: String,
+    /// its form as stated (OSM shrub:form: a hedge, a bush, topiary) or its leaf cycle
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub form: String,
     /// the outline or height is not observed (a mapped point given a size)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inferred: bool,
@@ -560,6 +591,10 @@ pub struct Map {
     /// outdoor steps
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Steps>,
+    /// every yard object found or filled, in one list (LOT106): what it is drawn as is in the
+    /// layer its emit names (props, surfaces, buildings)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub yard_objects: Vec<YardObject>,
     /// the ground's elevation; absent where no source measures it (the map is then flat)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terrain: Option<Terrain>,

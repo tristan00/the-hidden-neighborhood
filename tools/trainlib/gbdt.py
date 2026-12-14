@@ -6,6 +6,7 @@ the model file names one, the rule it would replace (EVL-102: a model ships only
 Export: the trees as JSON (every node: feature, threshold, which side a missing value takes, the
 children or the leaf value), small enough for a Rust consumer to evaluate without Python."""
 import json
+import sys
 import os
 
 import numpy as np
@@ -45,6 +46,11 @@ def augment(X, y, w, m):
         ys.append(y)
         ws.append(w * g["weight"])
     return np.vstack(Xs), np.concatenate(ys), np.concatenate(ws)
+
+
+# relative agreement of a regression's JSON trees with scikit-learn's own prediction: thresholds are
+# float64 in both, so only summation order differs (1e-9 relative, float64 rounding over 200 trees)
+PARITY_TOL = 1e-9
 
 
 def tree_json(model, classes, cols=None):
@@ -109,9 +115,18 @@ def train(m, o, log):
     base = np.full(len(yt), np.median(y) if kind == "number" else max(set(y.tolist()), key=y.tolist().count))
     sc = {"model": scores(yt, pt, kind, classes), "baseline": scores(yt, base, kind, classes)}
     better = sc["model"]["mae"] < sc["baseline"]["mae"] if kind == "number" else sc["model"]["accuracy"] > sc["baseline"]["accuracy"]
+    tj = {"model": m["name"], "features": names, "label": m["label"], **tree_json(est, classes, cols)}
+    # the build's runner (tools/infer.py predict) must give what scikit-learn gives on every test row
+    # (SRC130): a raw score within float32 rounding of the trees' thresholds, the same class
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from infer import predict
+    ours = [predict(tj, row) for row in Xt]
+    same = [abs(a - b) <= PARITY_TOL * max(1.0, abs(b)) if kind == "number" else str(a) == str(b) for a, b in zip(ours, pt)]
+    if not all(same):
+        raise SystemExit(f"{m['name']}: the JSON trees disagree with scikit-learn on {same.count(False)} of {len(same)} test rows")
     path = export.model_path(m["name"], "json")
     with open(path + ".part", "w") as f:
-        json.dump({"model": m["name"], "features": names, "label": m["label"], **tree_json(est, classes, cols)}, f)
+        json.dump(tj, f)
     os.replace(path + ".part", path)
     entry = {"file": os.path.basename(path), "kind": "gbdt", "tiny": bool(o.tiny), "test_scores": sc, "beats_baseline": bool(better),
              "rows": {"train": len(tr), "val": len(va), "test": len(te)}}

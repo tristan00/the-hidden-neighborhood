@@ -40,5 +40,8 @@
    "kind": "storm_inlet",
    "geom": "point"
   }
+ ],
+ "complete": [
+  "storm_inlet"
  ]
 }

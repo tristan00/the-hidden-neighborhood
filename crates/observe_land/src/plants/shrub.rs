@@ -125,7 +125,7 @@ pub fn run(w: &mut World) -> Result<()> {
             continue;
         }
         hs.sort_by(|a, b| a.total_cmp(b));
-        out.push(Shrub { rings: gx::rings_of(&gx::mp(poly)), height: hs[hs.len() / 2], source: d.raster.clone(), inferred: false, filled_by: String::new() });
+        out.push(Shrub { rings: gx::rings_of(&gx::mp(poly)), height: hs[hs.len() / 2], source: d.raster.clone(), inferred: false, ..Default::default() });
     }
     w.ledger.observe("shrub bodies seen in the lidar", out.len());
     w.ledger.gap("shrubs under tree crowns", "trunks and low limbs return at shrub height too");
@@ -151,7 +151,9 @@ fn mapped(w: &mut World, d: &Def, out: &mut Vec<Shrub>, median: Option<f64>) {
         let height = c.f("height").or(median).unwrap_or(d.default_height);
         let r = c.f("crown").unwrap_or(height) / 2.0;
         let disc = geo::Buffer::buffer(&geo::Point(p), r);
-        out.push(Shrub { rings: gx::rings_of(&disc), height, source: c.source.clone(), inferred: true, filled_by: String::new() });
+        let species = c.s("species").or(c.s("genus")).unwrap_or("").to_string();
+        let form = c.s("form").or(c.s("leaf_cycle")).unwrap_or("").to_string();
+        out.push(Shrub { rings: gx::rings_of(&disc), height, source: c.source.clone(), inferred: true, species, form, ..Default::default() });
         drawn += 1;
     }
     w.ledger.observe("mapped shrubs seen in the lidar", held);

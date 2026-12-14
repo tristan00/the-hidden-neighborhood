@@ -1,0 +1,56 @@
+{
+ "id": "naip_fpac",
+ "name": "USDA NAIP imagery, newest flight over the place (USDA FPAC geo-imagery service: often a cycle newer than the USGS copy)",
+ "license": "public domain",
+ "role": "raster",
+ "provides": "nir_ortho",
+ "adapter": "arcgis_image",
+ "priority": 1,
+ "coverage": [
+  [
+   18.0,
+   -180.0,
+   72.0,
+   -60.0
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer",
+  "format": "tiff",
+  "bands": [
+   "red",
+   "green",
+   "blue",
+   "nir"
+  ],
+  "band_ids": "",
+  "pixel_type": "U8",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.6,
+  "max_px": 4000,
+  "nodata": 0.0,
+  "max_nodata_share": 0.5,
+  "catalogue": {
+   "where": "Category = 1 AND year_ts IS NOT NULL",
+   "date_field": "QQDATE",
+   "year_field": "year_ts",
+   "pixel_in_name": [
+    "Name",
+    4,
+    0.01
+   ]
+  }
+ },
+ "notes": [
+  "SRC28: the USDA Farm Production and Conservation Business Center's NAIP service (the remote's USDA_NAIP, crates/area_describer/src/aerial.rs). Its catalogue (query, read 2026-12-13) lists each quarter-quad with Name (m_<quad>_<quarter>_<UTM zone>_<cm>_<flight date>, e.g. m_3408864_ne_16_030_20250829: 0.30 m), year_ts (the state's NAIP year, 2025 there) and QQDATE (the day it was flown, epoch ms); Category = 1 selects the quarter-quads. Service: 4 bands U8 (red, green, blue, near infrared). The newest year over the place is locked in the mosaic; its flight dates go into the ledger (flown=), which the D4 disjointness check reads (SRC34).",
+  "Provides nir_ortho like sources/naip.json (the USGS copy, priority 0): where both answer the finest pixels are kept, and at equal pixels this one (priority 1, newer cycle)."
+ ],
+ "sample": [
+  40.049,
+  -83.018
+ ]
+}

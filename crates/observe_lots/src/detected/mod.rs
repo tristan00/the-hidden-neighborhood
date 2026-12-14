@@ -181,6 +181,20 @@ fn write(w: &mut World, d: &Def, kept: Vec<Found>) -> Result<()> {
         if let Some(l) = lot {
             *w.lots[l].rec.facts.entry(f.kind.clone()).or_insert_with(|| "0".into()) = (w.lots[l].rec.facts.get(&f.kind).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0) + 1).to_string();
         }
+        // the yard object's record, whatever layer draws it; a model class's piece (seen_in) is sized
+        // by its detector's drawing values, so it is inferred
+        let measured = !f.attrs.contains_key("seen_in");
+        w.map.yard_objects.push(map::schema::YardObject {
+            kind: f.kind.clone(),
+            rings: gx::rings_of(&f.outline),
+            height: f.height,
+            surface: f.attrs.get("surface").cloned().unwrap_or_default(),
+            colour: f.attrs.get("colour").cloned().unwrap_or_default(),
+            lot,
+            source: f.source.clone(),
+            inferred: !measured,
+            filled_by: String::new(),
+        });
         match d.emit[&f.kind].as_str() {
             "surface" => w.surface(&f.kind, &f.outline, lot, false, &f.source),
             "prop" => {

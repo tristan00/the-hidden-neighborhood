@@ -107,6 +107,21 @@ fn gates() -> &'static (Mutex<HashMap<String, HostState>>, Condvar) {
     GATES.get_or_init(|| (Mutex::new(HashMap::new()), Condvar::new()))
 }
 
+/// requests answered and bytes read per host in this run (SRC116), for the ledger
+static TRAFFIC: OnceLock<Mutex<BTreeMap<String, (usize, usize)>>> = OnceLock::new();
+
+fn count(url: &str, bytes: usize) {
+    let mut t = TRAFFIC.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    let e = t.entry(host_of(url)).or_default();
+    e.0 += 1;
+    e.1 += bytes;
+}
+
+/// requests answered and bytes read per host so far in this run
+pub fn traffic() -> BTreeMap<String, (usize, usize)> {
+    TRAFFIC.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 pub fn host_of(url: &str) -> String {
     url.split("://").nth(1).unwrap_or(url).split(['/', '?']).next().unwrap_or("").to_lowercase()
 }
@@ -241,7 +256,10 @@ pub fn get_req(url: &str, rq: &Req) -> Result<Option<Vec<u8>>> {
                         }
                         let mut v = vec![];
                         match resp.body_mut().as_reader().take(d.max_body_bytes).read_to_end(&mut v) {
-                            Ok(_) => Ok(Answer::Body(v)),
+                            Ok(_) => {
+                                count(url, v.len());
+                                Ok(Answer::Body(v))
+                            }
                             Err(e) => Err((anyhow!("body stalled: {e}"), true)),
                         }
                     } else if code == TOO_MANY || code == UNAVAILABLE {
@@ -408,6 +426,7 @@ impl Session {
         let code = r.status().as_u16();
         let mut v = vec![];
         r.body_mut().as_reader().take(d.max_body_bytes).read_to_end(&mut v)?;
+        count(url, v.len());
         if !SUCCESS.contains(&code) {
             bail!("GET {url}: status {code}: {}", excerpt(&v));
         }
@@ -451,7 +470,10 @@ pub fn post_form(endpoints: &[String], first: usize, form: &[(&str, &str)], vali
                     match r.body_mut().as_reader().take(d.max_body_bytes).read_to_end(&mut b) {
                         Ok(_) if !SUCCESS.contains(&code) => errs.push(format!("{url}: status {code}: {}", excerpt(&b))),
                         Ok(_) => match valid(&b) {
-                            Ok(()) => return Ok(b),
+                            Ok(()) => {
+                                count(url, b.len());
+                                return Ok(b);
+                            }
                             Err(e) => errs.push(format!("{url}: {e}")),
                         },
                         Err(e) => errs.push(format!("{url}: {e}")),

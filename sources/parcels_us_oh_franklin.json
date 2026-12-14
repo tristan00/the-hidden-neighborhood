@@ -12,9 +12,21 @@
  "role": "facts",
  "adapter": "features",
  "priority": 45,
- "coverage": [[39.79, -83.27, 40.16, -82.75]],
- "countries": ["USA"],
- "sample": [40.049, -83.018],
+ "coverage": [
+  [
+   39.79,
+   -83.27,
+   40.16,
+   -82.75
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.049,
+  -83.018
+ ],
  "tile_zoom": 0,
  "params": {
   "protocol": "wfs",
@@ -37,14 +49,52 @@
     "building_bedrooms": "BEDRMS"
    },
    "derive": {
-    "building_living_area": ["*", "RESFLRAREA_AG", 0.09290304]
+    "building_living_area": [
+     "*",
+     "RESFLRAREA_AG",
+     0.09290304
+    ]
    },
    "words": {
-    "use": [["residential", ["=R"]], ["commercial", ["=C"]], ["industrial", ["=I"]], ["exempt", ["=E"]], ["agricultural", ["=A"]]],
+    "use": [
+     [
+      "residential",
+      [
+       "=R"
+      ]
+     ],
+     [
+      "commercial",
+      [
+       "=C"
+      ]
+     ],
+     [
+      "industrial",
+      [
+       "=I"
+      ]
+     ],
+     [
+      "exempt",
+      [
+       "=E"
+      ]
+     ],
+     [
+      "agricultural",
+      [
+       "=A"
+      ]
+     ]
+    ],
     "building_start_date": "@count",
     "building_bedrooms": "@count",
     "building_living_area": "@count"
    }
   }
+ ],
+ "complete": [
+  "parcel"
  ]
 }

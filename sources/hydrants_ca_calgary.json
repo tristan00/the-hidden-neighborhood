@@ -40,5 +40,8 @@
    "kind": "hydrant",
    "geom": "point"
   }
+ ],
+ "complete": [
+  "hydrant"
  ]
 }

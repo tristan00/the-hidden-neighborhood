@@ -151,3 +151,20 @@ white = "#ffffff"
 whitesmoke = "#f5f5f5"
 yellow = "#ffff00"
 yellowgreen = "#9acd32"
+
+# Colour words that name materials or paints (VIS-014), common in stated building and roof colours:
+# ecru #c2b280, terracotta #e2725b, charcoal #36454f, ochre #cc7722, cream #fffdd0 (the ISCC-NBS /
+# Maerz and Paul values as Wikipedia's colour articles give them); off-white #faf9f6 (the same
+# source's "off-white" family's common value); anthracite #383e42 (RAL 7016 Anthrazitgrau, RAL's own
+# sRGB rendering, the usual anthracite of window frames and roofs); sandstone #d6cab4 and limestone
+# #b4b4b4 (GSA Rock-Color Chart 1991 chips very pale orange 10YR 8/2 and light grey N7, through the
+# Munsell renotation to sRGB)
+ecru = "#c2b280"
+terracotta = "#e2725b"
+charcoal = "#36454f"
+ochre = "#cc7722"
+cream = "#fffdd0"
+offwhite = "#faf9f6"
+anthracite = "#383e42"
+sandstone = "#d6cab4"
+limestone = "#b4b4b4"
