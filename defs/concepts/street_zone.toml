@@ -22,3 +22,18 @@ sample = 2.0
 barriers = "wall|retaining_wall|fence|city_wall|hedge|guard_rail|railing|barrier"
 untyped = "barrier"
 reach = 3.0
+
+# right-of-way evidence beyond the walls (street_zone.rs): a row is at least 3 trunks (a row, not a
+# tree: three points make a line) within 3 m past the guessed outer edge; trunks stand in the middle
+# of the verge, so the verge is twice their median offset from the kerb, and at least 0.6 m (a tree
+# pit: DfT Manual for Streets 6.3.24, FHWA street-tree pits 4 ft min); the parcels' front line
+# counts where half the stations meet a parcel boundary; the street-wall descriptor looks 45 m past
+# the property line (a front yard plus a house depth, as street.toml fronting)
+[bounds]
+tree_kind = "tree"
+parcel_kind = "parcel"
+min_trunks = 3
+reach = 3.0
+min_verge = 0.6
+parcel_share = 0.5
+wall_reach = 45.0
