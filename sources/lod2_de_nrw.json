@@ -3,12 +3,12 @@
  "name": "Nordrhein-Westfalen 3D-Gebaeudemodell LoD2 (CityGML 1.0, 1 km tiles)",
  "license": "Datenlizenz Deutschland Zero 2.0 (dl-de/zero-2-0, Geobasis NRW)",
  "notes": [
-  "Tiles https://www.opengeodata.nrw.de/produkte/geobasis/3dg/lod2_gml/lod2_gml/ (directory listing; read 2026-12-14): LoD2_32_<e km>_<n km>_1_NW.gml, 1 km tiles of ETRS89/UTM32 (EPSG 25832), about 50 MB each in cities. Licence: Geobasis NRW open data (dl-de/zero-2-0), opengeodata.nrw.de.",
-  "Box: the state's extent, as buildings_de_nrw_alkis.",
-  "Read by the citygml adapter (crates/sources/src/citygml): one record per bldg:Building and bldg:BuildingPart with its properties as fields and measured_height (highest roof point above the lowest ground-surface point), measured_eave_height (lowest roof point above it) and measured_roof_shape (flat when every roof face slopes at most defs citygml.toml flat_slope_deg); one record per RoofSurface with slope_deg, aspect_deg (compass bearing it looks down to), z_min, z_max above its building's ground. roof_height = measured_height - measured_eave_height.",
-  "roofType codes: the AdV CityGML LoD2 profile's Dachform list (AdV, 'Modellierungshandbuch fuer 3D-Gebaeudemodelle', Codeliste Dachform, the ALKIS AX_Dachform values): 1000 Flachdach -> flat, 2100 Pultdach -> skillion, 2200 Versetztes Pultdach (no OSM shape: nothing), 3100 Satteldach -> gabled, 3200 Walmdach -> hipped, 3300 Kruppelwalmdach -> half-hipped, 3400 Mansardendach -> mansard, 3500 Zeltdach -> pyramidal, 3600 Kegeldach -> cone, 3700 Kuppeldach -> dome, 3800 Sheddach -> sawtooth, 3900 Bogendach -> round, 4000 Turmdach, 5000 Mischform, 9999 Sonstiges state no single shape (nothing). 'flat' is the adapter's measured value where no roofType is given (a building made of parts carries roofType on its parts).",
-  "function: AdV ALKIS Gebaeudefunktion as '31001_<code>' (AX_Gebaeude), the same code table as buildings_de_nrw_alkis (see its notes for where the meanings come from). storeysAboveGround / storeysBelowGround: AdV storey counts where the Land fills them. register_id: the ALKIS object id in externalReference (the gml:id where absent).",
-  "Coordinates: ETRS89 / UTM (EPSG 25832 or 25833) easting, northing with DHHN2016 heights (srsName urn:adv:crs:ETRS89_UTM3x*DE_DHHN2016_NH, AdV CRS registry); reprojected to WGS 84 by PROJ (ETRS89 and WGS 84 agree to well under a metre here)."
+  "Tiles https://www.opengeodata.nrw.de/produkte/geobasis/3dg/lod2_gml/lod2_gml/ (directory listing, read 2026-12-14): LoD2_32_<e km>_<n km>_1_NW.gml, 1 km tiles of ETRS89/UTM32 (EPSG 25832), about 50 MB each in a city. Licence: Geobasis NRW open data, dl-de/zero-2-0 (opengeodata.nrw.de). No storey counts; HoeheDach/HoeheGrund absent (heights are measured from the surfaces).",
+  "Box: the state's extent, as buildings_de_nrw_alkis. Priority 60, above the footprint registers (buildings_*, 55): measured roof heights, eaves and roof types win over their heights; the footprint is the ALKIS outline the model was built on.",
+  "Read by the citygml adapter (crates/sources/src/citygml): a record per bldg:Building and bldg:BuildingPart (its properties as fields) with measured_height (highest roof point above the lowest ground-surface point), measured_eave_height (lowest roof point above it) and measured_roof_shape (flat when every roof face slopes at most defs citygml.toml flat_slope_deg); a record per RoofSurface (slope_deg, aspect_deg = compass bearing it looks down to, z_min, z_max above its building's ground) as a roof_face claim. roof_height = measured_roof_height (highest minus lowest roof point). A roof_face's building is the fid of its building claim (the building's gml:id), part the part's.",
+  "roofType: the AdV CityGML LoD2 profile's Dachform code list (AdV 'Modellierungshandbuch fuer 3D-Gebaeudemodelle (LoD1/LoD2)', Codeliste Dachform = ALKIS AX_Dachform): 1000 Flachdach -> flat, 2100 Pultdach -> skillion, 2200 Versetztes Pultdach (no OSM shape: nothing), 3100 Satteldach -> gabled, 3200 Walmdach -> hipped, 3300 Krueppelwalmdach -> half-hipped, 3400 Mansardendach -> mansard, 3500 Zeltdach -> pyramidal, 3600 Kegeldach -> cone, 3700 Kuppeldach -> dome, 3800 Sheddach -> sawtooth, 3900 Bogendach -> round; 4000 Turmdach, 5000 Mischform and 9999 Sonstiges state no single shape (nothing). 'flat' is the adapter's measured value, used where a record has no roofType (a building of parts carries roofType on its parts).",
+  "function: AdV ALKIS Gebaeudefunktion written '31001_<code>' (object type AX_Gebaeude), the code table of buildings_de_nrw_alkis (its notes say where the meanings come from), plus 51009_1610 Ueberdachung -> roof and 51009_1611 Carport -> carport (AX_SonstigesBauwerkOderSonstigeEinrichtung). storeysAboveGround/storeysBelowGround: the AdV storey counts, where the Land fills them. register_id: the ALKIS object id in externalReference (else the gml:id).",
+  "Coordinates: ETRS89/UTM (EPSG 25832 or 25833), easting first, heights DHHN2016 (srsName urn:adv:crs:ETRS89_UTM3x*DE_DHHN2016_NH, AdV CRS registry); reprojected by PROJ."
  ],
  "role": "facts",
  "adapter": "citygml",
@@ -57,18 +57,12 @@
    "attrs": {
     "height": "measured_height",
     "eave_height": "measured_eave_height",
+    "roof_height": "measured_roof_height",
     "roof_shape": "roofType|measured_roof_shape",
     "levels": "storeysAboveGround",
     "levels_underground": "storeysBelowGround",
     "type": "function",
     "register_id": "externalReference.externalObject.name|object_id"
-   },
-   "derive": {
-    "roof_height": [
-     "-",
-     "measured_height",
-     "measured_eave_height"
-    ]
    },
    "codes": {
     "roof_shape": [
@@ -325,6 +319,14 @@
      [
       "31001_9998",
       null
+     ],
+     [
+      "51009_1610",
+      "roof"
+     ],
+     [
+      "51009_1611",
+      "carport"
      ]
     ]
    }
@@ -338,19 +340,13 @@
    "attrs": {
     "height": "measured_height",
     "eave_height": "measured_eave_height",
+    "roof_height": "measured_roof_height",
     "roof_shape": "roofType|measured_roof_shape",
     "levels": "storeysAboveGround",
     "levels_underground": "storeysBelowGround",
     "type": "function",
     "register_id": "object_id",
     "building": "building"
-   },
-   "derive": {
-    "roof_height": [
-     "-",
-     "measured_height",
-     "measured_eave_height"
-    ]
    },
    "codes": {
     "roof_shape": [
@@ -607,6 +603,14 @@
      [
       "31001_9998",
       null
+     ],
+     [
+      "51009_1610",
+      "roof"
+     ],
+     [
+      "51009_1611",
+      "carport"
      ]
     ]
    }
@@ -623,6 +627,7 @@
     "z_min": "z_min",
     "z_max": "z_max",
     "building": "building",
+    "part": "part",
     "register_id": "object_id"
    }
   }

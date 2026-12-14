@@ -1,0 +1,141 @@
+{
+ "id": "lod2_ch_swissbuildings3d",
+ "name": "swissBUILDINGS3D 3.0 (swisstopo; CityGML 2.0 per map sheet, STAC)",
+ "license": "Terms of use for free geodata and geoservices (OGD) of swisstopo: free use, source to be named ('(c) swisstopo')",
+ "notes": [
+  "STAC collection ch.swisstopo.swissbuildings3d_3_0 on https://data.geo.admin.ch/api/stac/v1 (read 2026-12-14): items per 1:25,000 map sheet part and edition (swissbuildings3d_3_0_<year>_<sheet>), the asset *.citygml.zip holding one CityGML 2.0 document swissBUILDINGS3D_3-0_<sheet>.gml in LV95 (EPSG 2056) with LN02 heights (EPSG 5728); national items carry only a geodatabase and are not read. The latest edition of each sheet is read. A sheet's ZIP is 0.1-0.3 GB and inflates to 1-2.5 GB: it is read as a stream, building by building.",
+  "Fields (swissBUILDINGS3D 3.0 Objektkatalog): building generic attributes OBJEKTART (object type, e.g. Gebaeude Einzelhaus, Offenes Gebaeude = roof on posts, Im Bau = under construction), EGID (federal building register id), GELAENDEPUNKT (the terrain altitude its heights are measured from: measuredHeight = DACH_MAX - GELAENDEPUNKT; the ground surfaces reach down to the lowest terrain point of a building on a slope, 5 m lower for a Winterthur building, so the manifest names GELAENDEPUNKT as the ground), DACH_MAX/DACH_MIN (roof altitudes); no roof type and no storeys. OBJEKTART values met over sheet 1072-14 (2026-12-14) and their types: Gebaeude Einzelhaus (a building), Hochhaus (high-rise), Unterirdisches Gebaeude (underground), Mauer gross (large wall) state no type; Offenes Gebaeude and Flugdach -> roof, Im Bau -> construction, Sakrales Gebaeude -> religious, Kapelle -> chapel, Sakraler Turm and Turm -> tower, Treibhaus -> greenhouse, Lagertank -> storage_tank, Hochkamin -> chimney; others are kept as type_unread. Without roof type: roof_shape is the adapter's measured flat (else nothing). 'Offenes Gebaeude' (type roof) has roof surfaces only and no GELAENDEPUNKT: its footprint is the roof outline and it gets no height (nothing measures its ground).",
+  "LV95 to WGS 84 by PROJ with the EPSG definitions (CHTRS95 = ETRS89-aligned): a corner of a Winterthur building lands within 2 cm of swisstopo's REFRAME answer (citygml::tests). The +towgs84 shift learnt in BLD79 (176 m at Winterthur) came from a hand-written proj string, not from EPSG codes.",
+  "Read by the citygml adapter (crates/sources/src/citygml): a record per bldg:Building and bldg:BuildingPart (its properties as fields) with measured_height (highest roof point above the lowest ground-surface point), measured_eave_height (lowest roof point above it) and measured_roof_shape (flat when every roof face slopes at most defs citygml.toml flat_slope_deg); a record per RoofSurface (slope_deg, aspect_deg = compass bearing it looks down to, z_min, z_max above its building's ground) as a roof_face claim. roof_height = measured_roof_height (highest minus lowest roof point). A roof_face's building is the fid of its building claim (the building's gml:id), part the part's.",
+  "Priority 60, above the footprint registers (buildings_ch_av_lcsf): measured heights win."
+ ],
+ "role": "facts",
+ "adapter": "citygml",
+ "priority": 60,
+ "coverage": [
+  [
+   45.81,
+   5.95,
+   47.81,
+   10.5
+  ]
+ ],
+ "countries": [
+  "CHE",
+  "LIE"
+ ],
+ "sample": [
+  47.4996,
+  8.7241
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "format": "citygml",
+  "access": "stac",
+  "url": "https://data.geo.admin.ch/api/stac/v1/collections/ch.swisstopo.swissbuildings3d_3_0/items?bbox={west},{south},{east},{north}&limit=100",
+  "crs": 2056,
+  "asset": "*.citygml.zip",
+  "member": "*.gml",
+  "ground": "GELAENDEPUNKT",
+  "max_pages": 4,
+  "answer_s": 900,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ },
+ "rules": [
+  {
+   "match": {
+    "object": "Building"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "height": "measured_height",
+    "eave_height": "measured_eave_height",
+    "roof_height": "measured_roof_height",
+    "roof_shape": "measured_roof_shape",
+    "register_id": "EGID|object_id",
+    "type": "OBJEKTART"
+   },
+   "codes": {
+    "type": [
+     [
+      "Gebaeude Einzelhaus|Hochhaus|Unterirdisches Gebaeude|Mauer gross",
+      null
+     ],
+     [
+      "Offenes Gebaeude|Flugdach",
+      "roof"
+     ],
+     [
+      "Im Bau",
+      "construction"
+     ],
+     [
+      "Sakrales Gebaeude",
+      "religious"
+     ],
+     [
+      "Kapelle",
+      "chapel"
+     ],
+     [
+      "Sakraler Turm|Turm",
+      "tower"
+     ],
+     [
+      "Treibhaus",
+      "greenhouse"
+     ],
+     [
+      "Lagertank",
+      "storage_tank"
+     ],
+     [
+      "Hochkamin",
+      "chimney"
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "object": "BuildingPart"
+   },
+   "kind": "building_part",
+   "geom": "area",
+   "attrs": {
+    "height": "measured_height",
+    "eave_height": "measured_eave_height",
+    "roof_height": "measured_roof_height",
+    "roof_shape": "measured_roof_shape",
+    "building": "building",
+    "register_id": "object_id"
+   }
+  },
+  {
+   "match": {
+    "object": "RoofSurface"
+   },
+   "kind": "roof_face",
+   "geom": "area",
+   "attrs": {
+    "slope_deg": "slope_deg",
+    "aspect_deg": "aspect_deg",
+    "z_min": "z_min",
+    "z_max": "z_max",
+    "building": "building",
+    "part": "part",
+    "register_id": "object_id"
+   }
+  }
+ ]
+}

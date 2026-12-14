@@ -5,6 +5,15 @@
 <bldg:Building gml:id="ID_53CE96B2-1B19-4128-B343-31D64BEAA7CD">
 <bldg:boundedBy>
 <bldg:RoofSurface gml:id="ID_8d0cbcdb-6695-4c01-8afc-50fe91c17aa7">
+<gen:stringAttribute name="OBJEKTART">
+<gen:value>Offenes Gebaeude</gen:value>
+</gen:stringAttribute>
+<gen:doubleAttribute name="DACH_MAX">
+<gen:value>489.37</gen:value>
+</gen:doubleAttribute>
+<gen:doubleAttribute name="DACH_MIN">
+<gen:value>489.37</gen:value>
+</gen:doubleAttribute>
 <bldg:lod2MultiSurface>
 <gml:MultiSurface srsName="EPSG:2056" srsDimension="3">
 <gml:surfaceMember>

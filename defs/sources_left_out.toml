@@ -94,3 +94,12 @@ reason = "HxGN Content Program orthophotos: subscription"
 reply = "subscription required"
 checked = "2026-12-13"
 written = false
+
+[[source]]
+id = "lod2_de_th"
+host = "geoportal.geoportal-th.de"
+kind = "refused"
+reason = "Thueringen LoD2 CityGML (2 km ZIP tiles LoD2_32_<e>_<n>_2_TH.zip, GDI-Th, SRC50/BLD79): every tile and the Atom feed answer 200 with an HTML outage page instead of the file; geoportal.thueringen.de is behind a CAPTCHA"
+reply = "200 text/html: 'Dieser Geodaten-Dienst ist im Moment leider noch nicht verfuegbar.'"
+checked = "2026-12-14"
+written = false

@@ -3,7 +3,8 @@
 //! WallSurface, GroundSurface ...) and their properties. Fields: each property by its local name
 //! (`function`, `roofType`, `measuredHeight`, `storeysAboveGround` ...; a repeated one `name[2]`;
 //! a nested one by its path, `externalReference.externalObject.name`), each generic attribute (gen:stringAttribute, intAttribute, doubleAttribute ...) by
-//! its `name`. Surfaces: every gml:Polygon (and polygon patch, triangle) under the surface.
+//! its `name` (a generic attribute the building states only on its surfaces, as swissBUILDINGS3D
+//! does for roofs on posts, is taken from the first surface stating it). Surfaces: every gml:Polygon (and polygon patch, triangle) under the surface.
 
 use super::model::{Kind, Model, Ring, Surface};
 use super::scan::CITYGML_DIM;
@@ -51,6 +52,8 @@ fn building(n: &Node, parent: Option<String>, out: &mut Vec<Model>) -> Result<()
     let mut fields = BTreeMap::new();
     let mut surfaces = vec![];
     let mut parts = vec![];
+    // generic attributes of the surfaces, for a building that states them only there
+    let mut lifted: BTreeMap<String, String> = BTreeMap::new();
     for k in &n.kids {
         if k.ns.starts_with(GEN_NS) && k.name.ends_with("Attribute") {
             if let (Some(name), Some(v)) = (k.attr("name"), k.kid("value")) {
@@ -61,6 +64,11 @@ fn building(n: &Node, parent: Option<String>, out: &mut Vec<Model>) -> Result<()
         match k.name.as_str() {
             "boundedBy" => {
                 for s in &k.kids {
+                    for a in s.kids.iter().filter(|a| a.ns.starts_with(GEN_NS) && a.name.ends_with("Attribute")) {
+                        if let (Some(name), Some(v)) = (a.attr("name"), a.kid("value")) {
+                            lifted.entry(name.to_string()).or_insert_with(|| v.text.trim().to_string());
+                        }
+                    }
                     let mut polys = vec![];
                     polygons(s, CITYGML_DIM, &mut polys).with_context(|| format!("{id}: {}", s.name))?;
                     surfaces.push(Surface { kind: Kind::of(&s.name), id: gml_id(s), polys });
@@ -71,6 +79,9 @@ fn building(n: &Node, parent: Option<String>, out: &mut Vec<Model>) -> Result<()
             g if g.starts_with("lod") => {}
             _ => flatten(k, &k.name, &mut fields),
         }
+    }
+    for (k, v) in lifted {
+        fields.entry(k).or_insert(Value::String(v));
     }
     out.push(Model { id: id.clone(), object: n.name.clone(), parent, fields, surfaces });
     for p in parts {

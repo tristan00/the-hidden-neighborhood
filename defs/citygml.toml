@@ -10,3 +10,7 @@ flat_slope_deg = 6.5
 # Bytes read from a document stream at a time: a member (one building, a few to a few hundred kB)
 # is gathered from as many reads as it needs; a megabyte keeps the reads few on gigabyte sheets.
 read_chunk_bytes = 1_048_576
+# Decimal places of measured heights, slopes and aspects: the providers publish coordinates to the
+# millimetre (AdV LoD2 tiles, swissBUILDINGS3D, 3D BAG's 0.001 transform scale), so a measure
+# carries no finer digits than that.
+decimals = 3

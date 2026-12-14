@@ -32,9 +32,17 @@ fn req(p: &Params) -> net::Req {
     net::Req { answer_s: p.answer_s, named: true, ..Default::default() }
 }
 
-/// GET through the cache; a 404 is cached as an empty answer
+/// GET through the cache; a 404, or the provider's own answer that it holds no such file, is
+/// cached as an empty answer
 fn get_cached(url: &str, p: &Params, cache: &Path, ext: &str) -> Result<(Vec<u8>, bool)> {
-    net::cached_bytes(&cache.join(format!("{}.{ext}", net::hash8(url))), || Ok(net::get_req(url, &req(p))?.unwrap_or_default()))
+    net::cached_bytes(&cache.join(format!("{}.{ext}", net::hash8(url))), || {
+        let b = net::get_req(url, &req(p))?.unwrap_or_default();
+        let head = &b[..b.len().min(net::def().soft_error_bytes)];
+        match &p.missing {
+            Some(m) if String::from_utf8_lossy(head).contains(m.as_str()) => Ok(vec![]),
+            _ => Ok(b),
+        }
+    })
 }
 
 fn box_value(pl: &Place, k: &str) -> Option<Value> {

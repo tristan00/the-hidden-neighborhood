@@ -1,0 +1,48 @@
+{
+ "id": "lod2_de_rp",
+ "name": "Rheinland-Pfalz 3D-Gebaeudemodell LoD2 (CityGML 1.0, 2 km tiles)",
+ "license": "Datenlizenz Deutschland - Namensnennung - Version 2.0 (dl-de/by-2-0, GeoBasis-DE/LVermGeoRP)",
+ "notes": [
+  "Tiles https://geobasis-rlp.de/data/geb3dlo/current/gml/LoD2_32_<e km>_<n km>_2_RP.gml (directory listing), 2 km tiles of ETRS89/UTM32 (EPSG 25832) at even kilometres, plain GML up to about 160 MB (LoD2_32_446_5538_2_RP.gml checked 2026-12-14; roofType and storeysAboveGround). Licence: dl-de/by-2-0 (GovData record of the dataset).",
+  "Box: the state's extent. Priority 60, above the footprint registers (buildings_*, 55): measured roof heights, eaves and roof types win over their heights; the footprint is the ALKIS outline the model was built on.",
+  "Rules from lod2_de_nrw (the AdV LoD2 profile, its roofType and function code tables, is common to the Laender): see its notes for the fields and the measured values."
+ ],
+ "role": "facts",
+ "adapter": "citygml",
+ "priority": 60,
+ "coverage": [
+  [
+   48.96,
+   6.11,
+   50.94,
+   8.51
+  ]
+ ],
+ "countries": [
+  "DEU"
+ ],
+ "sample": [
+  49.9987,
+  8.2733
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "format": "citygml",
+  "access": "grid",
+  "url": "https://geobasis-rlp.de/data/geb3dlo/current/gml/LoD2_32_{e/1000}_{n/1000}_2_RP.gml",
+  "crs": 25832,
+  "grid_m": 2000.0,
+  "answer_s": 600,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ },
+ "rules_from": "lod2_de_nrw"
+}

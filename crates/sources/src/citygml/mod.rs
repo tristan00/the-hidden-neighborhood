@@ -4,13 +4,16 @@
 //! read_gml, read_json) plus what its boundary surfaces measure, in map coordinates:
 //! - `object` (Building, BuildingPart), `object_id` (gml:id or object key), `building` (a part's
 //!   building);
-//! - `measured_height`: the highest roof point above the ground (the lowest point of the ground
-//!   surfaces, else of the walls); `measured_eave_height`: the lowest roof point above it;
+//! - `measured_height`: the highest roof point above the ground (the altitude in the manifest's
+//!   `ground` field where the provider states one, else the lowest point of the ground surfaces,
+//!   else of the walls); `measured_eave_height`: the lowest roof point above it;
+//!   `measured_roof_height`: the one minus the other;
 //! - `measured_roof_shape`: "flat" when every roof face slopes at most defs citygml.toml
 //!   flat_slope_deg (otherwise nothing: a shape is never guessed from the faces);
 //! and its geometry is its footprint (ground surfaces, else the outline of its roof). A building
 //! made of parts measures over its own and its parts' surfaces. Each RoofSurface is a record of
-//! its own (`object` RoofSurface, `object_id`, `building`, `slope_deg`, `aspect_deg` (compass
+//! its own (`object` RoofSurface, `object_id`, `building` (the building's id; `part`: the part's,
+//! for a part's face), `slope_deg`, `aspect_deg` (compass
 //! bearing it looks down to), `z_min`, `z_max` above the ground of its building or part), its
 //! geometry its outline. Records become claims through the manifest's rules (building,
 //! building_part, roof_face).
@@ -70,6 +73,15 @@ pub struct Params {
     /// to a few hundred MB)
     #[serde(default)]
     pub answer_s: Option<u64>,
+    /// the field holding the ground altitude the provider measures heights from, where it states
+    /// one (swissBUILDINGS3D's GELAENDEPUNKT: its ground surfaces reach down to the lowest terrain
+    /// point of a building on a slope); the surfaces' lowest ground point where absent
+    #[serde(default)]
+    pub ground: Option<String>,
+    /// text by which the provider answers that it holds no file for a tile (a page instead of a
+    /// 404): such an answer is no tile there
+    #[serde(default)]
+    pub missing: Option<String>,
     pub reproject: Runner,
 }
 
@@ -79,6 +91,7 @@ pub struct Params {
 struct Def {
     flat_slope_deg: f64,
     read_chunk_bytes: usize,
+    decimals: i32,
 }
 
 static D: std::sync::OnceLock<Def> = std::sync::OnceLock::new();
@@ -136,12 +149,13 @@ fn select(models: Vec<Model>, native: &[f64; 4]) -> Vec<Model> {
     models.into_iter().filter(|m| keep.contains(m.parent.as_deref().unwrap_or(&m.id))).collect()
 }
 
+/// a measured number, to the precision the providers publish coordinates in
 fn num(v: f64) -> Value {
-    Value::from(v)
+    Value::from(map::units::round_dp(v, def().decimals))
 }
 
 /// the records of the models (already in map coordinates) and their geometries
-fn records<'a>(models: &'a [Model], flat_deg: f64) -> Vec<(BTreeMap<String, Value>, geo::MultiPolygon)> {
+fn records<'a>(models: &'a [Model], flat_deg: f64, ground_field: Option<&str>) -> Vec<(BTreeMap<String, Value>, geo::MultiPolygon)> {
     let mut kids: BTreeMap<&'a str, Vec<&'a Model>> = BTreeMap::new();
     for m in models {
         if let Some(pa) = &m.parent {
@@ -149,7 +163,8 @@ fn records<'a>(models: &'a [Model], flat_deg: f64) -> Vec<(BTreeMap<String, Valu
         }
     }
     let surfaces = |m: &'a Model| -> Vec<&'a Surface> { m.surfaces.iter().chain(kids.get(m.id.as_str()).into_iter().flatten().flat_map(|k| k.surfaces.iter())).collect() };
-    let grounds: BTreeMap<&str, Option<f64>> = models.iter().map(|m| (m.id.as_str(), measure::ground(&surfaces(m)))).collect();
+    let stated = |m: &Model| ground_field.and_then(|g| m.fields.get(g)).and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|t| t.trim().parse().ok())));
+    let grounds: BTreeMap<&str, Option<f64>> = models.iter().map(|m| (m.id.as_str(), stated(m).or_else(|| measure::ground(&surfaces(m))))).collect();
     let mut out = vec![];
     for m in models {
         let ss = surfaces(m);
@@ -164,6 +179,7 @@ fn records<'a>(models: &'a [Model], flat_deg: f64) -> Vec<(BTreeMap<String, Valu
             if top >= g {
                 f.insert("measured_height".into(), num(top - g));
                 f.insert("measured_eave_height".into(), num(low - g));
+                f.insert("measured_roof_height".into(), num(top - low));
             }
         }
         let faces: Vec<measure::Face> = ss.iter().filter(|s| s.kind == Kind::Roof).filter_map(|s| measure::face(s)).collect();
@@ -176,9 +192,14 @@ fn records<'a>(models: &'a [Model], flat_deg: f64) -> Vec<(BTreeMap<String, Valu
             let mut r = BTreeMap::new();
             r.insert("object".into(), Value::from("RoofSurface"));
             r.insert("object_id".into(), Value::from(s.id.clone().unwrap_or_else(|| format!("{}#{k}", m.id))));
-            r.insert("building".into(), Value::from(m.id.clone()));
+            // the building claim's id; a part's faces also name the part
+            r.insert("building".into(), Value::from(m.parent.clone().unwrap_or_else(|| m.id.clone())));
+            if m.parent.is_some() {
+                r.insert("part".into(), Value::from(m.id.clone()));
+            }
             r.insert("slope_deg".into(), num(x.slope_deg));
-            if let Some(a) = x.aspect_deg {
+            // a face level to the published precision looks nowhere
+            if let Some(a) = x.aspect_deg.filter(|_| num(x.slope_deg).as_f64().is_some_and(|v| v > 0.0)) {
                 r.insert("aspect_deg".into(), num(a));
             }
             if let Some(g) = ground {
@@ -226,7 +247,7 @@ fn claims(m: &Manifest, proj: &Proj, p: &Params, mut models: Vec<Model>) -> Resu
         }
     }
     let mut out = vec![];
-    for (fields, area) in records(&models, def().flat_slope_deg) {
+    for (fields, area) in records(&models, def().flat_slope_deg, p.ground.as_deref()) {
         if area.0.is_empty() {
             continue;
         }
@@ -298,7 +319,8 @@ mod tests {
         let (h, e) = (b.f("height").unwrap(), b.f("eave_height").unwrap());
         let stated = school.fields["measuredHeight"].as_str().unwrap().parse::<f64>().unwrap();
         assert!((h - stated).abs() < 0.5 && e < h, "height {h} eave {e}, measuredHeight {stated}");
-        assert!((b.f("roof_height").unwrap() - (h - e)).abs() < 1e-9);
+        // each rounded to the millimetre
+        assert!((b.f("roof_height").unwrap() - (h - e)).abs() < 0.002);
         assert!(near(b, &proj, lat, lon) < 1.0, "the footprint is {} m from where ALKIS has it", near(b, &proj, lat, lon));
         let faces: Vec<&Claim> = cs.iter().filter(|c| c.kind == "roof_face" && c.s("building") == Some("DENW37AL1000qqQw")).collect();
         assert_eq!(faces.len(), 2);
@@ -311,5 +333,59 @@ mod tests {
         assert!(parts.iter().all(|p| p.s("building") == Some("DENW37AL1000quDW") && p.attrs["roof_shape"] == json!("flat")));
         let whole = cs.iter().find(|c| c.kind == "building" && c.fid == "DENW37AL1000quDW").unwrap();
         assert_eq!(whole.attrs["roof_shape"], json!("flat"), "measured over the parts' roofs: {:?}", whole.attrs);
+    }
+
+    /// two buildings trimmed from swissBUILDINGS3D 3.0 sheet 1072-14 (Winterthur, 2025 edition,
+    /// read 2026-12-14; surface attributes and the duplicate solid dropped): a roof on posts and a
+    /// building under construction. LV95 through PROJ lands a roof corner (2697698.9492,
+    /// 1262900.636) within a metre of swisstopo's REFRAME answer for it (8.735558609867134,
+    /// 47.50959059977642: geodesy.geo.admin.ch/reframe/lv95towgs84, 2026-12-14), where the old
+    /// +towgs84 string put buildings 176 m off (BLD79)
+    #[test]
+    fn citygml_swiss_measured_flat_roofs_and_lv95_position() {
+        map::defs::init(&map::defs::test_root());
+        let m = manifest("lod2_ch_swissbuildings3d");
+        let (lat, lon) = (47.50959059977642, 8.735558609867134);
+        let proj = Proj::new(lat, lon);
+        let cs = claims_at(&m, "lod2_swiss.gml", lat, lon);
+        let open = cs.iter().find(|c| c.kind == "building" && c.fid == "ID_53CE96B2-1B19-4128-B343-31D64BEAA7CD").unwrap();
+        assert_eq!(open.attrs["type"], json!("roof"));
+        assert_eq!(open.attrs["roof_shape"], json!("flat"));
+        assert!(open.attrs.get("height").is_none(), "a roof on posts has no ground to measure from: {:?}", open.attrs);
+        assert!(near(open, &proj, lat, lon) < 1.0, "the roof corner is {} m from REFRAME's", near(open, &proj, lat, lon));
+        let b = cs.iter().find(|c| c.kind == "building" && c.fid == "ID_4B00DA34-BBE6-407F-9F28-85020C04F142").unwrap();
+        // measuredHeight 2.15 = DACH_MAX 439.9 - GELAENDEPUNKT 437.75
+        assert!((b.f("height").unwrap() - 2.15).abs() < 0.2, "{:?}", b.attrs);
+        assert_eq!(b.attrs["roof_shape"], json!("flat"));
+        assert!(cs.iter().any(|c| c.kind == "roof_face" && c.s("building") == Some(b.fid.as_str()) && c.attrs.get("aspect_deg").is_none()));
+    }
+
+    /// one 3D BAG building (Delft, API page trimmed to its LoD 2.2 solid and a few attributes,
+    /// read 2026-12-14): the part's semantic roof planes are its faces, heights measured from the
+    /// solid, BAG attributes through the manifest
+    #[test]
+    fn cityjson_3dbag_roof_planes() {
+        map::defs::init(&map::defs::test_root());
+        let m = manifest("lod2_nl_3dbag");
+        let ms = read(&m, "lod2_3dbag.json");
+        assert_eq!(ms.len(), 2);
+        let (lat, lon) = (52.0116, 4.3571);
+        let cs = claims_at(&m, "lod2_3dbag.json", lat, lon);
+        let id = "NL.IMBAG.Pand.0503100000013043";
+        let b = cs.iter().find(|c| c.kind == "building" && c.fid == id).unwrap();
+        assert_eq!(b.attrs["start_date"], json!(1850));
+        assert_eq!(b.attrs["levels"], json!(2));
+        assert_eq!(b.attrs["register_id"], json!(id));
+        // the highest LoD 2.2 vertex (10.319) above the ground surface (0.056, = b3_h_maaiveld);
+        // the publisher's b3_h_dak_max (8.988) is a statistic of the lidar points, not a vertex
+        let h = b.f("height").unwrap();
+        assert!((h - 10.263).abs() < 0.002, "{:?}", b.attrs);
+        assert!(b.attrs.get("roof_shape").is_none(), "slanted states no shape");
+        let faces: Vec<&Claim> = cs.iter().filter(|c| c.kind == "roof_face").collect();
+        assert_eq!(faces.len(), 5);
+        assert!(faces.iter().all(|f| f.s("building") == Some(id) && f.s("part") == Some("NL.IMBAG.Pand.0503100000013043-0")));
+        // the steepest plane: b3_hellingshoek 63.08 in the publisher's semantics
+        let steep = faces.iter().map(|f| f.f("slope_deg").unwrap()).fold(0.0, f64::max);
+        assert!((steep - 63.08).abs() < 1.0, "steepest face {steep}");
     }
 }

@@ -1,0 +1,48 @@
+{
+ "id": "lod2_de_ni",
+ "name": "Niedersachsen 3D-Gebaeudemodell LoD2 (CityGML 1.0, 1 km tiles)",
+ "license": "CC BY 4.0 (LGLN, opengeodata.lgln.niedersachsen.de)",
+ "notes": [
+  "Tiles https://lod2.opengeodata.lgln.niedersachsen.de/LoD2_32_<e km>_<n km>_1_ni.gml, 1 km tiles of ETRS89/UTM32 (EPSG 25832), plain GML (LoD2_32_549_5803_1_ni.gml checked 2026-12-14: 37 MB; roofType yes, storeys no). Licence: CC BY 4.0, stated in each building's Lizenz attribute and on opengeodata.lgln.niedersachsen.de.",
+  "Box: the state's extent; tiles over Bremen or Hamburg answer 404 (nothing). Priority 60, above the footprint registers (buildings_*, 55): measured roof heights, eaves and roof types win over their heights; the footprint is the ALKIS outline the model was built on.",
+  "Rules from lod2_de_nrw (the AdV LoD2 profile, its roofType and function code tables, is common to the Laender): see its notes for the fields and the measured values."
+ ],
+ "role": "facts",
+ "adapter": "citygml",
+ "priority": 60,
+ "coverage": [
+  [
+   51.29,
+   6.65,
+   53.9,
+   11.6
+  ]
+ ],
+ "countries": [
+  "DEU"
+ ],
+ "sample": [
+  52.3759,
+  9.732
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "format": "citygml",
+  "access": "grid",
+  "url": "https://lod2.opengeodata.lgln.niedersachsen.de/LoD2_32_{e/1000}_{n/1000}_1_ni.gml",
+  "crs": 25832,
+  "grid_m": 1000.0,
+  "answer_s": 600,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ },
+ "rules_from": "lod2_de_nrw"
+}

@@ -1,0 +1,49 @@
+{
+ "id": "lod2_de_sn",
+ "name": "Sachsen 3D-Gebaeudemodell LoD2 (CityGML 1.0 in ZIPs, 2 km tiles)",
+ "license": "Datenlizenz Deutschland - Namensnennung - Version 2.0 (dl-de/by-2-0, GeoSN)",
+ "notes": [
+  "Tiles on GeoSN's public share https://geocloud.landesvermessung.sachsen.de/public.php/dav/files/AyJqXpJAZJXomCb/lod2_33<e km>_<n km>_2_sn_citygml.zip, 2 km tiles of ETRS89/UTM33 (EPSG 25833) at even kilometres (the remote describer's regional.rs; lod2_33410_5656_2_sn_citygml.zip checked 2026-12-14 with GET: 9.4 MB; HEAD answers 401, byte ranges are ignored). roofType yes, storeysAboveGround on part of the buildings. Licence: GeoSN open data, dl-de/by-2-0 (as listed by the ETHOS source register, Zenodo; the GeoSN page did not load from here).",
+  "Box: the state's extent. Priority 60, above the footprint registers (buildings_*, 55): measured roof heights, eaves and roof types win over their heights; the footprint is the ALKIS outline the model was built on.",
+  "Rules from lod2_de_nrw (the AdV LoD2 profile, its roofType and function code tables, is common to the Laender): see its notes for the fields and the measured values."
+ ],
+ "role": "facts",
+ "adapter": "citygml",
+ "priority": 60,
+ "coverage": [
+  [
+   50.17,
+   11.87,
+   51.69,
+   15.04
+  ]
+ ],
+ "countries": [
+  "DEU"
+ ],
+ "sample": [
+  51.0504,
+  13.7373
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "format": "citygml",
+  "access": "grid",
+  "url": "https://geocloud.landesvermessung.sachsen.de/public.php/dav/files/AyJqXpJAZJXomCb/lod2_33{e/1000}_{n/1000}_2_sn_citygml.zip",
+  "crs": 25833,
+  "grid_m": 2000.0,
+  "member": "*.gml",
+  "answer_s": 600,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ },
+ "rules_from": "lod2_de_nrw"
+}
