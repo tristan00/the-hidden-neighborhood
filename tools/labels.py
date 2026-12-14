@@ -75,7 +75,7 @@ def harvest(name, n_sites=None, only=None, budget_s=None, log=lambda x: print(x,
             raise SystemExit(f"not training sites (unknown or within the holdout guard): {sorted(missing)}")
     else:
         # a fixed order that mixes countries and area types (a hash of the id)
-        sites.sort(key=lambda s: hashlib.sha256(s["id"].encode()).hexdigest())
+        sites.sort(key=lambda s: hashlib.sha256(("order " + s["id"]).encode()).hexdigest())
     got = sum(1 for v in idx.values() if v.get("ok"))
     want = n_sites or hv["sites"]
     todo = [s for s in sites if s["id"] not in idx]

@@ -205,6 +205,7 @@ def train(m, train_s, val_s, run_dir, cfg, steps=None, crop_px=None, overfit=Fal
     T = m["train"]
     steps = steps or T["steps"]
     crop_px = crop_px or T["crop"]
+    torch.manual_seed(seed)  # the initial weights: a rerun from scratch is the same run
     model = unet.build(m).to(dev)
     crop_px = max(model.multiple, crop_px // model.multiple * model.multiple)
     groups = inp.groups(m["input"])
