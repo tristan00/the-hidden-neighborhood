@@ -1,0 +1,31 @@
+# How the map is drawn at interactive rates (crates/render/src/stream/): every piece is cut into
+# square chunks, each chunk drawn at full detail near the camera and simplified further out.
+# Offline frames (--shot, --poses) always draw every chunk at full detail: what they show never
+# depends on where the camera is.
+
+# chunk side (m): the v5 client's 64 m (LOST_WORK 3.8: 3,000 to 560 draw calls on the test place);
+# the collision grid uses the same cells
+chunk = 64.0
+
+# Distance tiers in the window: a chunk is drawn at full detail out to the first tier's `from`, then
+# with its vertices merged on a grid of `cell` m (vertex clustering, Rossignac & Borrel 1993) out to
+# the next. A cell of 1/1000 of the distance keeps a merged edge under about one pixel at 70
+# degrees over 1280 pixels (0.8 mm per m, the gpu-streaming branch's PIXEL); the tiers cross-fade
+# over `fade` m.
+fade = 10.0
+tiers = [
+    { from = 150.0, cell = 0.15 },
+    { from = 400.0, cell = 0.4 },
+    { from = 1000.0, cell = 1.0 },
+]
+
+# a frame's draw calls over this are reported (the v5 budget, LOST_WORK 3.8)
+draw_call_budget = 500
+# a benchmark (--bench N) renders N frames after settling and reports the frame times: the share of
+# frames at the p99 line (Bevy's FrameTimeDiagnostics records the rest)
+percentile = 0.99
+# exposure check on every offline frame: the share of pixels whose luma is over `clip_luma` (0-1) is
+# reported (blown-out roofs and skies); never compared with a photo
+clip_luma = 0.98
+# luma of an sRGB pixel (ITU-R BT.709-6, item 3.2)
+luma = [0.2126, 0.7152, 0.0722]

@@ -1,0 +1,27 @@
+# Homes (crates/game/src/homes.rs).
+# building kinds (OSM building=*) that are dwellings, and those that hold one household
+dwelling_kinds = ["house", "detached", "semidetached_house", "terrace", "bungalow", "apartments", "residential", "dormitory", "farm", "cabin", "static_caravan", "houseboat"]
+single_kinds = ["house", "detached", "semidetached_house", "terrace", "bungalow", "cabin", "farm", "static_caravan", "houseboat"]
+# kinds that are never dwellings, whatever their lot says
+non_dwelling_kinds = ["shed", "garage", "garages", "outbuilding", "roof", "carport", "church", "chapel", "commercial", "retail", "office", "school", "civic", "industrial", "warehouse", "greenhouse", "hut", "service", "kiosk", "parking", "transformer_tower"]
+# words in a building's stated use or its lot's stated use (lower-cased) that say people live there:
+# BD TOPO usage values, county auditor land use texts, OSM building:use
+residential_words = ["résidentiel", "residential", "dwelling", "apartment", "condominium", "family", "house"]
+# a building smaller than this (m2) is no dwelling: the smallest legal dwelling floor area of the
+# fixed places' rules - France 9 m2 (décret 2002-120, art. 4), US habitable rooms 70 sq ft = 6.5 m2
+# (ICC IRC 2021 R304.1) - the larger of the two
+min_footprint_m2 = 9.0
+# share of a multi-dwelling building's gross floor area that is dwellings (the rest stairs, walls,
+# corridors): net-to-gross of residential buildings 0.75-0.85 (RICS Code of Measuring Practice, 6th
+# ed., commentary); the middle
+usable_share = 0.8
+# door kinds a household goes in and out by (observe's door kinds)
+door_kinds = ["front", "main", "yes", "staircase", "home", "entrance"]
+garage_kinds = ["garage", "garages", "carport"]
+# the kerb point stands this far (m) beyond the carriageway's edge, on the sidewalk side (the old
+# home model's half width + 1 m, remote gamify/homes.rs)
+kerb_out = 1.0
+# street classes a kerb point is on (where cars stop)
+kerb_classes = ["primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service", "alley", "road", "link", "pedestrian"]
+# a driveway's axis stops this far (m) inside its ends (remote gamify/roads.rs: 1.2 m)
+drive_inset = 1.2

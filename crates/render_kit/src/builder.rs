@@ -13,11 +13,13 @@ pub struct Builder {
     ground: Option<Grid>,
     /// None: draped over the ground; Some(z): lifted whole by z
     lift: Option<f64>,
+    /// draped faces take the ground's smooth normal at each corner (the ground's own surface)
+    smooth: bool,
 }
 
 impl Builder {
     pub fn new(ground: Option<Grid>) -> Builder {
-        Builder { meshes: BTreeMap::new(), ground, lift: None }
+        Builder { meshes: BTreeMap::new(), ground, lift: None, smooth: false }
     }
 
     pub fn ground(&self) -> Option<&Grid> {
@@ -28,6 +30,12 @@ impl Builder {
     /// where the map has no terrain)
     pub fn stand(&mut self, lift: Option<f64>) {
         self.lift = lift;
+    }
+
+    /// whether draped faces that follow take the ground's smooth normals (a surface lying on the
+    /// ground) or their own (anything standing on it)
+    pub fn smooth(&mut self, on: bool) {
+        self.smooth = on;
     }
 
     /// the pieces built, one per material
@@ -42,6 +50,7 @@ impl Builder {
         match (&self.ground, self.lift) {
             (None, _) => mesh.push(a, b, c, col),
             (Some(_), Some(dz)) => mesh.push([a[0], a[1], a[2] + dz], [b[0], b[1], b[2] + dz], [c[0], c[1], c[2] + dz], col),
+            (Some(g), None) if self.smooth => g.drape(a, b, c, &mut |p, q, r| mesh.push_n(p, q, r, Some([g.normal([p[0], p[1]]), g.normal([q[0], q[1]]), g.normal([r[0], r[1]])]), col)),
             (Some(g), None) => g.drape(a, b, c, &mut |p, q, r| mesh.push(p, q, r, col)),
         }
     }

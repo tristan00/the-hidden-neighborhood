@@ -3,7 +3,8 @@ build = ["terrain", "canopy", "aerial_cover", "building", "building_check", "bui
 
 # fill modules in the order they run, after build (crates/fill)
 # attribute before facade: the walls the facade dresses take their material and colour from the place
-fill = ["attribute", "facade", "street", "lot", "network", "place"]
+# interiors after the facade (rooms behind its windows), before place (which furnishes the rooms)
+fill = ["attribute", "facade", "interior/levels", "interior/rooms", "interior/connect", "interior/furnish", "street", "lot", "network", "place"]
 
 # game modules in the order they run, on the filled map (crates/game)
-game = []
+game = ["grid", "route", "roads", "homes", "things", "schedule", "traffic", "wildlife", "plan"]

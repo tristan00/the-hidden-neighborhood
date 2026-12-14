@@ -1,0 +1,63 @@
+# Sound effects of the window (crates/render/src/audio.rs), synthesised at start from these recipes
+# (no sound files). Offline frames play nothing.
+# samples per second: CD audio (IEC 60908)
+sample_rate = 44100
+# the master gain on every sound (0-1)
+volume = 0.6
+
+# A sound is a sum of layers. Each layer: a wave (sine, square, saw or noise), its frequency gliding
+# from `freq[0]` to `freq[1]` Hz over the sound (for noise: the low-pass cutoff), `length` s, a
+# linear attack of `attack` s and an exponential decay with time constant `decay` s, and a gain.
+# The recipes are set by ear, as the remote client's 18 synthesised effects were (crates/client/
+# src/audio.rs); no recording is matched. The game's events play them by name.
+[sound.click]
+layer = [{ wave = "sine", freq = [1800.0, 1400.0], length = 0.04, attack = 0.002, decay = 0.012, gain = 0.4 }]
+
+[sound.shutter]
+layer = [
+    { wave = "noise", freq = [6000.0, 3000.0], length = 0.08, attack = 0.001, decay = 0.02, gain = 0.5 },
+    { wave = "noise", freq = [5000.0, 2500.0], length = 0.12, attack = 0.04, decay = 0.02, gain = 0.4 },
+]
+
+[sound.bin_crash]
+layer = [
+    { wave = "noise", freq = [3000.0, 800.0], length = 0.6, attack = 0.002, decay = 0.15, gain = 0.8 },
+    { wave = "square", freq = [180.0, 90.0], length = 0.4, attack = 0.001, decay = 0.08, gain = 0.25 },
+]
+
+[sound.lid_clank]
+layer = [
+    { wave = "sine", freq = [920.0, 900.0], length = 0.5, attack = 0.001, decay = 0.12, gain = 0.5 },
+    { wave = "sine", freq = [1530.0, 1500.0], length = 0.4, attack = 0.001, decay = 0.08, gain = 0.3 },
+    { wave = "noise", freq = [4000.0, 4000.0], length = 0.05, attack = 0.001, decay = 0.01, gain = 0.4 },
+]
+
+[sound.rummage]
+layer = [{ wave = "noise", freq = [2500.0, 1500.0], length = 0.7, attack = 0.1, decay = 0.3, gain = 0.4 }]
+
+[sound.eat]
+layer = [{ wave = "noise", freq = [1200.0, 900.0], length = 0.25, attack = 0.01, decay = 0.06, gain = 0.5 }]
+
+[sound.chatter]
+layer = [
+    { wave = "saw", freq = [220.0, 260.0], length = 0.5, attack = 0.05, decay = 0.25, gain = 0.15 },
+    { wave = "saw", freq = [330.0, 300.0], length = 0.5, attack = 0.08, decay = 0.2, gain = 0.1 },
+]
+
+[sound.hiss]
+layer = [{ wave = "noise", freq = [7000.0, 6000.0], length = 0.7, attack = 0.05, decay = 0.35, gain = 0.5 }]
+
+[sound.bark]
+layer = [
+    { wave = "saw", freq = [520.0, 300.0], length = 0.18, attack = 0.005, decay = 0.06, gain = 0.5 },
+    { wave = "noise", freq = [1500.0, 800.0], length = 0.15, attack = 0.005, decay = 0.05, gain = 0.3 },
+]
+
+[sound.swipe]
+layer = [{ wave = "noise", freq = [800.0, 5000.0], length = 0.2, attack = 0.05, decay = 0.08, gain = 0.5 }]
+
+[sound.spray]
+layer = [{ wave = "noise", freq = [9000.0, 8000.0], length = 0.6, attack = 0.02, decay = 0.4, gain = 0.4 }]
+
+[sound.step]
+layer = [{ wave = "noise", freq = [900.0, 400.0], length = 0.1, attack = 0.002, decay = 0.025, gain = 0.4 }]
