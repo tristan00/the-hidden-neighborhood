@@ -1,21 +1,25 @@
 # The material table: every piece the area crates return names one of these. All are matte for
-# now: the hand-written viewer this replaced lit every face by its colour, the sun and the sky alone,
-# with no highlight (no specular term), and no source yet says how glossy a facade or a road is.
-# Each: perceptual roughness 0-1 (1 fully rough), metallic 0-1, reflectance 0-1 (0: no specular).
+# now: the hand-written viewer this replaced lit every face by its colour, the sun and the sky alone
+# (Lambert's law, no highlight), and no source yet says how glossy a facade or a road is.
+# Each: perceptual roughness 0-1, metallic 0-1, reflectance 0-1 (0: no specular highlight at all).
+# Roughness 0.5: the engine's diffuse term (Burley's) brightens a fully rough face seen at a grazing
+# angle with the sun behind the eye up to 2.5 times; at 0.5 it stays within a few percent of
+# Lambert's over the views compared (side by side with the old viewer, 2026-12-13: mean difference
+# 0.3 of 255 on an oblique view, against 2.4 at roughness 1).
 [material]
-ground = { roughness = 1.0, metallic = 0.0, reflectance = 0.0 }
-curb = { roughness = 1.0, metallic = 0.0, reflectance = 0.0 }
-marking = { roughness = 1.0, metallic = 0.0, reflectance = 0.0 }
-rail = { roughness = 1.0, metallic = 0.0, reflectance = 0.0 }
-bridge = { roughness = 1.0, metallic = 0.0, reflectance = 0.0 }
-wall = { roughness = 1.0, metallic = 0.0, reflectance = 0.0 }
-roof = { roughness = 1.0, metallic = 0.0, reflectance = 0.0 }
-door = { roughness = 1.0, metallic = 0.0, reflectance = 0.0 }
-window = { roughness = 1.0, metallic = 0.0, reflectance = 0.0 }
-sign = { roughness = 1.0, metallic = 0.0, reflectance = 0.0 }
-bark = { roughness = 1.0, metallic = 0.0, reflectance = 0.0 }
-foliage = { roughness = 1.0, metallic = 0.0, reflectance = 0.0 }
-barrier = { roughness = 1.0, metallic = 0.0, reflectance = 0.0 }
-gate = { roughness = 1.0, metallic = 0.0, reflectance = 0.0 }
-prop = { roughness = 1.0, metallic = 0.0, reflectance = 0.0 }
-wire = { roughness = 1.0, metallic = 0.0, reflectance = 0.0 }
+ground = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+curb = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+marking = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+rail = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+bridge = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+wall = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+roof = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+door = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+window = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+sign = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+bark = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+foliage = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+barrier = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+gate = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+prop = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }
+wire = { roughness = 0.5, metallic = 0.0, reflectance = 0.0 }

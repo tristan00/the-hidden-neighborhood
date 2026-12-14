@@ -23,10 +23,10 @@ pub fn resources(app: &mut App, l: &LightDef) {
         .insert_resource(GlobalAmbientLight { color: Color::WHITE, brightness: (l.ambient / l.ambient_response) as f32 / exposure, ..default() });
 }
 
-/// fog for a view: linear from fog_start to fog_end, none in the top view
+/// fog for a view: linear from fog_start to fog_end, none in the top view (a fog of no opacity)
 pub fn fog(l: &LightDef, top: bool) -> DistanceFog {
-    let (start, end) = if top { (f32::MAX / 2.0, f32::MAX) } else { (l.fog_start as f32, l.fog_end as f32) };
-    DistanceFog { color: sky(l), falloff: FogFalloff::Linear { start, end }, directional_light_color: Color::NONE, ..default() }
+    let color = if top { Color::NONE } else { sky(l) };
+    DistanceFog { color, falloff: FogFalloff::Linear { start: l.fog_start as f32, end: l.fog_end as f32 }, directional_light_color: Color::NONE, ..default() }
 }
 
 pub fn spawn_sun(mut commands: Commands, defs: Res<Defs>) {
