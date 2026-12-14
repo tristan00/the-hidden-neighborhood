@@ -283,7 +283,7 @@ fn barriers(c: &mut Ctx, d: &Def) {
                 if pts.len() < 2 || check.line_fault(&pts, 0.0, d.sample).is_some_and(|f| f == crate::check::Fault::Building) {
                     continue;
                 }
-                c.map.barriers.push(Barrier { kind: rb.kind.clone(), material: rb.material.clone(), line: pts.iter().map(|q| common::pt(*q)).collect(), height: h, gates: vec![], lot: None, inferred: false, source: "fill".into(), form: rb.form.clone(), base: None, thickness: None, see_through: None, attr_src: Default::default(), filled_by: "street".into() });
+                c.map.barriers.push(Barrier { kind: rb.kind.clone(), material: rb.material.clone(), line: pts.iter().map(|q| common::pt(*q)).collect(), height: h, gates: vec![], lot: None, inferred: false, source: "fill".into(), form: rb.form.clone(), base: None, thickness: None, see_through: None, attr_src: Default::default(), filled_by: "street".into(), ..Default::default() });
                 added += 1;
             }
         }

@@ -76,7 +76,7 @@ pub fn put(m: &mut Map, row: &Row, size: [f64; 3], kind: &str, s: &Site) -> bool
             m.buildings[building].openings.push(Opening { kind: kind.into(), part: None, ring: 0, edge, along, sill: row.z, width: w, height: h, reveal: 0.0, attrs, filled_by: by(), source: String::new() });
         }
         "shrub" => m.shrubs.push(Shrub { rings: vec![rect(s.p, face, w, d.max(w))], height: h, source: "fill".into(), filled_by: by() }),
-        "surface" => m.surfaces.push(Surface { kind: kind.into(), rings: vec![rect(s.p, face, w, d.max(w))], lot: None, inferred: false, source: "fill".into(), lift: 0.0, filled_by: by() }),
+        "surface" => m.surfaces.push(Surface { kind: kind.into(), rings: vec![rect(s.p, face, w, d.max(w))], lot: None, inferred: false, source: "fill".into(), lift: 0.0, filled_by: by(), ..Default::default() }),
         "marking" => {
             let half = gx::mul(face, d.max(w) * 0.5);
             m.markings.push(Marking { kind: kind.into(), line: vec![pt(gx::sub(s.p, half)), pt(gx::add(s.p, half))], width: w, dash: [0.0, 0.0], color: row.attrs.get("colour").cloned().unwrap_or_default(), inferred: false, filled_by: by() });

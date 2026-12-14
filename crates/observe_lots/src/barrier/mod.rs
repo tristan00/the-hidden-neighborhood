@@ -362,7 +362,7 @@ pub fn run(w: &mut World) -> Result<()> {
 /// typed guard rail; the count
 /// a test of points against an area, rasterised once over the map (a point-in-polygon test per
 /// raster cell against every building is too slow)
-fn lookup(w: &World, cell: f64, m: &MultiPolygon) -> impl Fn(P) -> bool {
+fn lookup(w: &World, cell: f64, m: &geo::MultiPolygon) -> impl Fn(P) -> bool {
     let n = (2.0 * w.half / cell).ceil() as usize;
     let mut k = map::grid::Mask::empty(n, n, -w.half, -w.half, cell);
     k.fill(m, true);
