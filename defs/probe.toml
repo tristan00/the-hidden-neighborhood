@@ -1,0 +1,8 @@
+# `mapmaker probe`: one source at one place, summarised for writing and testing a manifest. A
+# reading aid only; the builder never reads this.
+
+# Percentiles of a raster band are taken over every this-many-th pixel: a few thousand samples of
+# a place's raster are enough for a summary, and a prime stride does not fall in step with rows.
+sample_stride = 97
+# Example values listed per attribute of a claim kind: a line's worth.
+examples = 8

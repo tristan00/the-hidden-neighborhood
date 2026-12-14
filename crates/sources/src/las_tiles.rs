@@ -163,7 +163,7 @@ fn field(spec: &str, get: &dyn Fn(&str) -> Option<Value>) -> Result<String> {
         text = match f.split_once(':') {
             None if f == "year" => match text.parse::<f64>() {
                 // epoch milliseconds: days since 1970-01-01 to a civil year (Hinnant's algorithm)
-                Ok(ms) => civil_year((ms / 86_400_000.0).floor() as i64).to_string(),
+                Ok(ms) => map::calendar::civil_year((ms / map::units::MS_PER_DAY).floor() as i64).to_string(),
                 Err(_) => text.get(..4).with_context(|| format!("{name} = {text} has no year"))?.to_string(),
             },
             Some(("after", sep)) => text.rsplit(sep).next().unwrap_or("").to_string(),
@@ -174,17 +174,6 @@ fn field(spec: &str, get: &dyn Fn(&str) -> Option<Value>) -> Result<String> {
         text = format!("{text:0>w$}");
     }
     Ok(text)
-}
-
-/// the proleptic Gregorian year of a day counted from 1970-01-01
-fn civil_year(days: i64) -> i64 {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    yoe + era * 400 + if mp < 10 { 0 } else { 1 }
 }
 
 fn letters(l: &Letters, x: f64, y: f64) -> Result<String> {

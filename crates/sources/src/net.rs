@@ -36,6 +36,16 @@ pub struct NetDef {
     pub per_host: usize,
 }
 
+/// HTTP status codes (RFC 9110, section 15): not found
+pub const NOT_FOUND: u16 = 404;
+/// partial content: the answer to a byte-range request (RFC 9110, 15.3.7)
+pub const PARTIAL_CONTENT: u16 = 206;
+/// the client-error class 4xx (RFC 9110, 15.5): the request was refused, asking again will not help
+pub const CLIENT_ERRORS: std::ops::Range<i64> = 400..500;
+/// FNV-1a 64-bit offset basis and prime (Fowler, Noll, Vo; IETF draft-eastlake-fnv, section 2.3)
+const FNV_OFFSET: u64 = 0xcbf29ce484222325;
+const FNV_PRIME: u64 = 0x100000001b3;
+
 /// a slot for one request to the url's host, held until dropped
 struct Slot(String);
 static GATES: OnceLock<(std::sync::Mutex<std::collections::HashMap<String, usize>>, std::sync::Condvar)> = OnceLock::new();
@@ -189,7 +199,7 @@ fn get_opt_with(url: &str, silent_rounds: usize) -> Result<Option<Vec<u8>>> {
                 }
                 last = e;
             }
-            Err(ureq::Error::StatusCode(404)) => return Ok(None),
+            Err(ureq::Error::StatusCode(NOT_FOUND)) => return Ok(None),
             Err(e @ ureq::Error::StatusCode(_)) => {
                 if round + 1 >= d.rounds + silences {
                     return Err(anyhow!("{e}").context(format!("GET {url}")));
@@ -236,7 +246,7 @@ pub fn get_range(url: &str, start: u64, len: u64) -> Result<Vec<u8>> {
         .header("Range", format!("bytes={}-{}", start, start + len - 1))
         .call()
         .with_context(|| format!("GET {url} range {start}+{len}"))?;
-    if r.status().as_u16() != 206 {
+    if r.status().as_u16() != PARTIAL_CONTENT {
         bail!("{url} ignored the byte range (status {})", r.status());
     }
     read_body(r)
@@ -304,10 +314,10 @@ pub fn hash8(s: &str) -> String {
 }
 
 pub fn hash_bytes(b: &[u8]) -> String {
-    let mut h: u64 = 0xcbf29ce484222325;
+    let mut h: u64 = FNV_OFFSET;
     for x in b {
         h ^= *x as u64;
-        h = h.wrapping_mul(0x100000001b3);
+        h = h.wrapping_mul(FNV_PRIME);
     }
     format!("{:016x}", h)
 }
