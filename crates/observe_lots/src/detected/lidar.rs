@@ -4,7 +4,10 @@
 //! to a house fit the table's entry. Decks are low flat slabs near the house (LOT113), sheds are
 //! small roofed boxes no footprint source maps that the segmentation sees as roof (a van or a
 //! trailer of a shed's height is not), trampolines are round mats at their frame's height
-//! (LOT114).
+//! (LOT114). Each must stand on the ground: the ring around it, off footprints, is mostly at
+//! ground height, and not mostly footprint (a box on a terrace roof or a building's unmapped part
+//! is neither a shed nor a deck), and the imagery must show it apart from its ring (the lidar and
+//! the photo were taken on different days: a van in the one is not in the other).
 
 use super::{rect, shape, Found};
 use map::gx::P;
@@ -46,6 +49,72 @@ pub struct Raised {
     #[serde(default)]
     near_house: f64,
     house_class: String,
+    /// it stands on the ground: of the cells in a ring this wide (m) around it and off footprints,
+    /// this share is at most this high above the ground (m); at most this share of the ring lies
+    /// in footprints (more, and it is part of a building or on its roof)
+    ring: f64,
+    ground_height: f64,
+    ground_share: f64,
+    max_ring_in_building: f64,
+    /// the imagery shows it: the median colour inside differs from the ring's by at least this
+    /// (8-bit RGB distance) in this raster (not checked where the raster is missing)
+    imagery: String,
+    min_colour_diff: f64,
+}
+
+/// the distance between the median colours of the imagery inside a piece and in its ring
+fn colour_diff(w: &World, cv: &observe::cover::Cover, outline: &geo::MultiPolygon, d: &Raised) -> Option<f64> {
+    let r = w.raster(&d.imagery)?;
+    let bands: Vec<usize> = ["red", "green", "blue"].iter().map(|b| r.band(b)).collect::<Option<_>>()?;
+    let ring = map::gx::minus(&geo::Buffer::buffer(outline, d.ring), outline);
+    let median = |m: &geo::MultiPolygon| -> Option<Vec<f64>> {
+        let rb = geo::BoundingRect::bounding_rect(m)?;
+        let mut per: Vec<Vec<f64>> = vec![vec![]; bands.len()];
+        let (nx, ny) = ((rb.width() / cv.cell).ceil() as usize, (rb.height() / cv.cell).ceil() as usize);
+        for k in 0..nx * ny {
+            let q = P { x: rb.min().x + ((k % nx) as f64 + 0.5) * cv.cell, y: rb.min().y + ((k / nx) as f64 + 0.5) * cv.cell };
+            if !m.contains(&geo::Point(q)) {
+                continue;
+            }
+            for (c, &b) in bands.iter().enumerate() {
+                if let Some(v) = r.at(b, q) {
+                    per[c].push(v as f64);
+                }
+            }
+        }
+        per.into_iter().map(|mut v| {
+            v.sort_by(f64::total_cmp);
+            v.get(v.len() / 2).copied()
+        }).collect()
+    };
+    let (a, b) = (median(outline)?, median(&ring)?);
+    Some(a.iter().zip(&b).map(|(x, y)| (x - y) * (x - y)).sum::<f64>().sqrt())
+}
+
+/// whether a piece stands on the ground: the ring around it is mostly ground, not roof
+fn on_ground(cv: &observe::cover::Cover, h: &[f32], bm: &Mask, outline: &geo::MultiPolygon, d: &Raised) -> bool {
+    let ring = map::gx::minus(&geo::Buffer::buffer(outline, d.ring), outline);
+    let Some(r) = geo::BoundingRect::bounding_rect(&ring) else { return false };
+    let (i0, i1) = (((r.min().x - cv.x0) / cv.cell).floor().max(0.0) as usize, (((r.max().x - cv.x0) / cv.cell).ceil().max(0.0) as usize).min(cv.nx));
+    let (j0, j1) = (((r.min().y - cv.y0) / cv.cell).floor().max(0.0) as usize, (((r.max().y - cv.y0) / cv.cell).ceil().max(0.0) as usize).min(cv.ny));
+    let (mut all, mut in_bld, mut free, mut ground) = (0usize, 0usize, 0usize, 0usize);
+    for j in j0..j1 {
+        for i in i0..i1 {
+            if !ring.contains(&geo::Point(cv.centre(i, j))) {
+                continue;
+            }
+            let k = j * cv.nx + i;
+            all += 1;
+            if bm.v[k] {
+                in_bld += 1;
+                continue;
+            }
+            free += 1;
+            let v = h[k] as f64;
+            ground += usize::from(v.is_finite() && v <= d.ground_height);
+        }
+    }
+    all > 0 && free > 0 && (in_bld as f64) <= d.max_ring_in_building * all as f64 && (ground as f64) >= d.ground_share * free as f64
 }
 
 pub(super) fn raised(w: &World, d: &Raised) -> Result<Vec<Found>, String> {
@@ -60,6 +129,8 @@ pub(super) fn raised(w: &World, d: &Raised) -> Result<Vec<Found>, String> {
     }
     let blds = map::gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
     lots.fill(&geo::Buffer::buffer(&blds, d.building_gap), false);
+    let mut bm = Mask::like(&lots);
+    bm.fill(&blds, true);
     let mut m = Mask::like(&lots);
     for k in 0..m.v.len() {
         let v = h[k] as f64;
@@ -97,6 +168,14 @@ pub(super) fn raised(w: &World, d: &Raised) -> Result<Vec<Found>, String> {
         }
         let outline = rect(&s);
         if blds.intersects(&outline) && blds.contains(&geo::Point(s.c)) {
+            continue;
+        }
+        if !on_ground(cv, h, &bm, &outline, d) {
+            continue;
+        }
+        // the lidar alone is not enough: a van parked when the lidar flew, or a shadowed corner,
+        // looks like a box there; the imagery must show something apart from its surroundings
+        if colour_diff(w, cv, &outline, d).is_some_and(|c| c < d.min_colour_diff) {
             continue;
         }
         let mut attrs = BTreeMap::new();

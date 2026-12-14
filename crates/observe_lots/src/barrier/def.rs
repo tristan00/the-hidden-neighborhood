@@ -60,6 +60,8 @@ pub struct Marks {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Measure {
+    /// a line the lidar sees the ground through and at most this thick (m) is no hedge
+    pub open_thickness: f64,
     pub raster: String,
     pub height_band: String,
     pub ground_band: String,
@@ -105,6 +107,9 @@ pub struct Profile {
 pub struct Imagery {
     pub classes: Vec<String>,
     pub hedge_min: f64,
+    /// the aerial cover's height layer and the least height (m) of foliage that stands
+    pub height_layer: String,
+    pub min_height: f64,
 }
 
 /// the line detector on lidar returns at fence height (`hough.rs`)
