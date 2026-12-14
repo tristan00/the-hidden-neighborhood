@@ -1,4 +1,6 @@
-# Top-down plan colours (RGB)
+# The palette (RGB) the top-down plan (crates/verify/src/plan.rs) and the 3D view share: ground
+# surfaces in surface_order, shrubs, trees, markings and gates are drawn in these colours in both
+# (crates/render_ground, render_plants, render_things); the rest is the plan's alone.
 px_per_m = 2.0
 background = [196, 214, 160]
 surface_order = ["water", "grass", "lawn", "vegetation", "mulch", "bare", "gravel", "turf", "track", "concrete", "asphalt", "sett", "paving", "parking_lane", "parking_bay", "cycle_track", "island", "driveway", "walk", "patio", "deck"]

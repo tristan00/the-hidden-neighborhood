@@ -1,0 +1,3 @@
+# Markings (crates/render_ground/src/markings.rs), coloured from the palette, dashed where the map
+# says; rails lie two lifts over the top layer.
+lift = 0.002

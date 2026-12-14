@@ -1,0 +1,7 @@
+[package]
+name = "render_kit"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+earcut = "0.4"

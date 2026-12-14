@@ -1,0 +1,3 @@
+# bridges carry an outline only (no deck height): drawn as a deck on the ground layers
+# (crates/render_ground/src/bridges.rs)
+colour = [160, 160, 155]

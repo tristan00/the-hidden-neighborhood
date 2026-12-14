@@ -1,0 +1,20 @@
+# Sky, sun and fog of the 3D view (crates/render/src/light.rs).
+# colours are sRGB 0-255
+sky = [170, 200, 230]
+fog_start = 200.0
+fog_end = 1200.0
+# direction toward the sun (x east, y north, z up)
+sun = [-0.45, -0.55, 0.70]
+# a surface lit by the sky alone shows `ambient` of its colour; one facing the sun adds `diffuse` of
+# it, times the cosine of the sun's angle to its normal
+ambient = 0.45
+diffuse = 0.65
+# shadow map texels across, and how far (texels) surfaces are pushed along their normal before the
+# test, against self-shadowing
+shadow_map = 4096
+shadow_offset = 1.5
+# the sun's shadow is drawn in cascades out to where the fog hides everything (fog_end); the first
+# reaches this far (m), so the street around the eye is sharp (one cascade per distance band: the
+# engine's directional shadows)
+cascades = 4
+first_cascade = 30.0

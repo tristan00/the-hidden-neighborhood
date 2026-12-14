@@ -1,0 +1,9 @@
+# Moving about the 3D view (crates/render/src/controls.rs): m, m/s, degrees per pixel.
+walk_speed = 1.5
+run_speed = 6.0
+fly_speed = 12.0
+fly_run = 45.0
+look = 0.15
+max_pitch = 89.0
+# seconds between two clicks of a double-click
+double_click = 0.3

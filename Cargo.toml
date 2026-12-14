@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/map", "crates/sources", "crates/observe", "crates/verify", "crates/cli", "crates/viewer", "crates/rules"]
+members = ["crates/map", "crates/sources", "crates/observe", "crates/verify", "crates/cli", "crates/rules", "crates/render_kit", "crates/render_ground", "crates/render_buildings", "crates/render_plants", "crates/render_things", "crates/render"]
 resolver = "2"
 
 [workspace.package]
@@ -21,6 +21,7 @@ map = { path = "crates/map" }
 sources = { path = "crates/sources" }
 observe = { path = "crates/observe" }
 verify = { path = "crates/verify" }
+render_kit = { path = "crates/render_kit" }
 
 [profile.release]
 debug = 1

@@ -1,0 +1,5 @@
+# Rails (crates/render_ground/src/rails.rs): two heads a gauge apart (inner faces), just above the
+# street's surface.
+# a rail's head is about 70 mm wide (UIC 60 and tram grooved rail 59R2 heads: 72 and 56 mm)
+width = 0.07
+colour = [150, 150, 155]

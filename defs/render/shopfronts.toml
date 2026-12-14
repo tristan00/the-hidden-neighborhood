@@ -1,0 +1,14 @@
+# Shop fronts (crates/render_buildings/src/shopfronts.rs, windows.rs): around a shop door, a window
+# either side and a sign board above.
+window = [60, 80, 95]
+window_width = 1.8
+sill = 0.5
+head = 2.4
+sign = [175, 45, 40]
+sign_height = 0.6
+sign_gap = 0.2
+sign_depth = 0.12
+# the ground storey of a wall holding a shop door is shop windows along its length (no source maps
+# shop windows): bays at least window_width + pier wide, this much wall (m, a typical masonry pier)
+# between two windows
+pier = 0.4

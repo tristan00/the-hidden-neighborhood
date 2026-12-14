@@ -1,5 +1,5 @@
 //! Top-down plan of a map as a PNG (for looking at a build next to imagery). Colours and widths are
-//! in `defs/render.toml`.
+//! in `defs/render/palette.toml`.
 
 use map::defs;
 use map::schema::{Map, Pt};
@@ -84,9 +84,9 @@ fn dim(c: [u8; 3], k: f64) -> [u8; 3] {
     [(c[0] as f64 * k) as u8, (c[1] as f64 * k) as u8, (c[2] as f64 * k) as u8]
 }
 
-/// render the map, or the window [x0, y0, x1, y1] of it at `px_per_m` (defaults from render.toml)
+/// render the map, or the window [x0, y0, x1, y1] of it at `px_per_m` (defaults from render/palette.toml)
 pub fn render(map: &Map, out: &std::path::Path, window: Option<[f64; 4]>, px_per_m: Option<f64>) -> Result<()> {
-    let mut d: Def = defs::load("render")?;
+    let mut d: Def = defs::load("render/palette")?;
     if let Some(k) = px_per_m {
         d.px_per_m = k;
     }
@@ -96,13 +96,13 @@ pub fn render(map: &Map, out: &std::path::Path, window: Option<[f64; 4]>, px_per
     let mut cv = Canvas { img: RgbImage::from_pixel(nx, ny, Rgb(d.background)), k: d.px_per_m, x0, y1 };
     for kind in &d.surface_order {
         for s in map.surfaces.iter().filter(|s| &s.kind == kind) {
-            let c = *d.surface.get(kind).with_context(|| format!("render.toml has no colour for surface {kind}"))?;
+            let c = *d.surface.get(kind).with_context(|| format!("render/palette.toml has no colour for surface {kind}"))?;
             cv.fill(&s.rings, if s.inferred { dim(c, d.inferred_dim) } else { c });
         }
     }
     for s in &map.surfaces {
         if !d.surface_order.contains(&s.kind) {
-            anyhow::bail!("render.toml surface_order lacks {}", s.kind);
+            anyhow::bail!("render/palette.toml surface_order lacks {}", s.kind);
         }
     }
     for l in &map.lots {

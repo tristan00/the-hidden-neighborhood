@@ -1,0 +1,13 @@
+# Building walls (crates/render_buildings/src/walls.rs): from the base, reaching down to the lowest
+# ground under the outline, up to the eave or the roof.
+# wall colours by material, where the map states no wall colour
+[colour]
+brick = [150, 85, 65]
+siding = [215, 210, 195]
+wood = [175, 140, 100]
+plaster = [225, 215, 190]
+stone = [160, 155, 145]
+concrete = [180, 180, 175]
+glass = [120, 150, 170]
+metal = [170, 175, 180]
+default = [200, 195, 185]

@@ -1,0 +1,16 @@
+[package]
+name = "render"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "mapview"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+map.workspace = true
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "png"] }

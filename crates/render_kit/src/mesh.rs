@@ -1,0 +1,73 @@
+//! A triangle list: every triangle its own three vertices with its face normal (flat shading),
+//! texture coordinates projected on the plane the face most nearly lies in, and a colour.
+
+use crate::{Rgb, P3};
+
+#[derive(Clone, Debug, Default)]
+pub struct Mesh {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    /// metres along the two axes the face is most nearly flat in (a box mapping)
+    pub uvs: Vec<[f32; 2]>,
+    pub colours: Vec<Rgb>,
+}
+
+fn sub(a: P3, b: P3) -> P3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+pub(crate) fn cross(a: P3, b: P3) -> P3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+impl Mesh {
+    /// a triangle with its face normal (counter-clockwise seen from the side it faces); a
+    /// triangle with no area is left out
+    pub fn push(&mut self, a: P3, b: P3, c: P3, col: Rgb) {
+        let n = cross(sub(b, a), sub(c, a));
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if !(l > 0.0) {
+            return;
+        }
+        let n = [n[0] / l, n[1] / l, n[2] / l];
+        // the axis the normal leans along most is dropped; the other two are the uv
+        let (ax, ay, az) = (n[0].abs(), n[1].abs(), n[2].abs());
+        let uv = |p: P3| -> [f32; 2] {
+            if az >= ax && az >= ay {
+                [p[0] as f32, p[1] as f32]
+            } else if ax >= ay {
+                [p[1] as f32, p[2] as f32]
+            } else {
+                [p[0] as f32, p[2] as f32]
+            }
+        };
+        let nf = [n[0] as f32, n[1] as f32, n[2] as f32];
+        for p in [a, b, c] {
+            self.positions.push([p[0] as f32, p[1] as f32, p[2] as f32]);
+            self.normals.push(nf);
+            self.uvs.push(uv(p));
+            self.colours.push(col);
+        }
+    }
+
+    pub fn append(&mut self, o: &mut Mesh) {
+        self.positions.append(&mut o.positions);
+        self.normals.append(&mut o.normals);
+        self.uvs.append(&mut o.uvs);
+        self.colours.append(&mut o.colours);
+    }
+
+    pub fn triangles(&self) -> usize {
+        self.positions.len() / 3
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.positions.is_empty()
+    }
+
+    /// the lowest and highest corner of the box holding every vertex
+    pub fn bounds(&self) -> Option<([f32; 3], [f32; 3])> {
+        let first = *self.positions.first()?;
+        Some(self.positions.iter().fold((first, first), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1]), lo[2].min(p[2])], [hi[0].max(p[0]), hi[1].max(p[1]), hi[2].max(p[2])])))
+    }
+}
