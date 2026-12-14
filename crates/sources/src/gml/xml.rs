@@ -43,7 +43,7 @@ impl Node {
 /// the document's characters, from its declared encoding
 fn decode(b: &[u8]) -> Result<String> {
     let b = b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(b);
-    let head = String::from_utf8_lossy(&b[..b.len().min(200)]).to_lowercase();
+    let head = String::from_utf8_lossy(&b[..b.len().min(super::def().declaration_bytes)]).to_lowercase();
     let enc = head
         .strip_prefix("<?xml")
         .and_then(|h| h.split("?>").next())
@@ -67,7 +67,7 @@ fn unescape(s: &str) -> Result<String> {
     let mut rest = s;
     while let Some(i) = rest.find('&') {
         o += &rest[..i];
-        let j = rest[i..].find(';').with_context(|| format!("unterminated entity in {}", &rest[i..rest.len().min(i + 20)]))?;
+        let j = rest[i..].find(';').with_context(|| format!("unterminated entity in {}", &rest[i..rest.len().min(i + super::def().entity_excerpt)]))?;
         let ent = &rest[i + 1..i + j];
         match ent {
             "amp" => o.push('&'),
@@ -75,7 +75,7 @@ fn unescape(s: &str) -> Result<String> {
             "gt" => o.push('>'),
             "quot" => o.push('"'),
             "apos" => o.push('\''),
-            _ if ent.starts_with("#x") || ent.starts_with("#X") => o.push(u32::from_str_radix(&ent[2..], 16).ok().and_then(char::from_u32).with_context(|| format!("bad character reference &{ent};"))?),
+            _ if ent.starts_with("#x") || ent.starts_with("#X") => o.push(u32::from_str_radix(&ent[2..], map::units::HEX_RADIX).ok().and_then(char::from_u32).with_context(|| format!("bad character reference &{ent};"))?),
             _ if ent.starts_with('#') => o.push(ent[1..].parse::<u32>().ok().and_then(char::from_u32).with_context(|| format!("bad character reference &{ent};"))?),
             _ => bail!("unknown entity &{ent};"),
         }
@@ -127,7 +127,7 @@ pub fn parse(bytes: &[u8]) -> Result<Node> {
         } else if r.starts_with("<![CDATA[") {
             let j = until(i, "]]>")?;
             if let Some(top) = stack.last_mut() {
-                top.node.text += &s[i + 9..j];
+                top.node.text += &s[i + "<![CDATA[".len()..j];
             }
             i = j + 3;
         } else if r.starts_with("<!") {
@@ -242,6 +242,7 @@ mod tests {
     use super::*;
     #[test]
     fn elements_namespaces_text_and_encodings() {
+        map::defs::init(&map::defs::test_root());
         let doc = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n<!-- c -->\n<a:R xmlns:a=\"urn:a\" xmlns=\"urn:d\"><x k='1 &gt; 0'>caf\u{e9} &amp; <![CDATA[<b>]]></x><a:y/><z xmlns=\"urn:z\" a:q=\"v\"/></a:R>";
         let bytes: Vec<u8> = doc.chars().map(|c| c as u32 as u8).collect();
         let r = parse(&bytes).unwrap();

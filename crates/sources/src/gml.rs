@@ -62,7 +62,24 @@ struct Params {
     reproject: Option<Runner>,
 }
 
-const GEOMETRIES: [&str; 18] = [
+/// how answers are read (`defs/gml.toml`)
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Def {
+    /// bytes of an answer's start searched for an HTML page (a service's error page)
+    page_sniff_bytes: usize,
+    /// bytes of a document's start searched for the encoding its XML declaration states
+    declaration_bytes: usize,
+    /// characters of the text after an unterminated entity shown in the error
+    entity_excerpt: usize,
+}
+
+static D: std::sync::OnceLock<Def> = std::sync::OnceLock::new();
+fn def() -> &'static Def {
+    map::defs::once(&D, "gml")
+}
+
+const GEOMETRIES: &[&str] = &[
     "Point", "MultiPoint", "LineString", "Curve", "CompositeCurve", "OrientableCurve", "MultiCurve", "MultiLineString", "Polygon", "Surface", "PolygonalSurface", "CompositeSurface", "OrientableSurface",
     "MultiSurface", "MultiPolygon", "Solid", "MultiSolid", "MultiGeometry",
 ];
@@ -138,7 +155,7 @@ fn get(url: &str, p: &Params) -> Result<Vec<u8>> {
                     Err(e) => last = anyhow!("{e}"),
                 }
             }
-            Err(ureq::Error::StatusCode(404)) => bail!("404 from {url}"),
+            Err(ureq::Error::StatusCode(net::NOT_FOUND)) => bail!("404 from {url}"),
             Err(e) => last = anyhow!("{e}"),
         }
     }
@@ -364,7 +381,7 @@ fn fetch_box(p: &Params, url0: &str, cache: &std::path::Path) -> Result<(Vec<Nod
         let url = url0.replace("{start}", &start.to_string());
         let (b, h) = net::cached_bytes(&cache.join(format!("{}.gml", net::hash8(&url))), || {
             let b = get(&url, p)?;
-            let head = String::from_utf8_lossy(&b[..b.len().min(400)]).to_lowercase();
+            let head = String::from_utf8_lossy(&b[..b.len().min(def().page_sniff_bytes)]).to_lowercase();
             if head.contains("<html") || head.contains("<!doctype html") {
                 bail!("service answered a web page: {}", net::excerpt(&b));
             }
@@ -412,7 +429,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let cache = net::cache_root().join(&m.id);
     let mut all: Vec<Node> = vec![];
     let mut hit = true;
-    let native = if box_crs == 4326 { boxes.iter().map(|&(s, w, n, e)| (w, s, e, n)).collect() } else { reproject::bboxes_to(runner()?, &boxes, box_crs)? };
+    let native = if box_crs == reproject::WGS84 { boxes.iter().map(|&(s, w, n, e)| (w, s, e, n)).collect() } else { reproject::bboxes_to(runner()?, &boxes, box_crs)? };
     let urls: Vec<String> = boxes
         .iter()
         .zip(&native)
@@ -493,7 +510,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             xy.push(y);
         });
     }
-    let ll = if p.crs == 4326 { xy } else { reproject::transform(runner()?, p.crs, 4326, &xy)? };
+    let ll = if p.crs == reproject::WGS84 { xy } else { reproject::transform(runner()?, p.crs, reproject::WGS84, &xy)? };
     let mut it = ll.chunks(2).map(|c| proj.fwd(c[1], c[0]));
     let mut claims = vec![];
     for (fid, fields, sh, kind) in &recs {
@@ -538,6 +555,7 @@ mod tests {
     use super::*;
     #[test]
     fn gml_features_fields_and_geometries() {
+        map::defs::init(&map::defs::test_root());
         let doc = r#"<?xml version="1.0" encoding="UTF-8"?>
 <wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:b="urn:b" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" numberMatched="2" numberReturned="2">
  <wfs:member><b:Building gml:id="B1">

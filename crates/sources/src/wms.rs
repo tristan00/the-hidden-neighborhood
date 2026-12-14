@@ -11,6 +11,17 @@ use map::raster::{Band, Raster};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
+/// how answers are read (`defs/wms.toml`)
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Def {
+    /// an rgb pixel at or above this in all three 8-bit bands is the blank white a service paints
+    /// where it has no image
+    blank_white_from: f64,
+}
+
+static D: std::sync::OnceLock<Def> = std::sync::OnceLock::new();
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
@@ -154,9 +165,10 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     }
     let mut names = if p.format == "rgb" { vec!["red".to_string(), "green".into(), "blue".into()] } else { p.bands.clone() };
     // no-data share as the service answered it, before any fill
+    let white = map::defs::once(&D, "wms").blank_white_from;
     let empty = (0..pw * ph)
         .filter(|&i| match p.format.as_str() {
-            "rgb" => (0..3).all(|b| data[b][i] >= 254.0) || (0..3).all(|b| data[b][i] <= 1.0),
+            "rgb" => (0..3).all(|b| data[b][i] as f64 >= white) || (0..3).all(|b| data[b][i] <= 1.0),
             _ => !data[0][i].is_finite(),
         })
         .count();
