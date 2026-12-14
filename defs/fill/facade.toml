@@ -1,0 +1,397 @@
+# Facade fill (crates/fill/src/facade/): every wall run of every building cut into bays and
+# openings (windows, doors, shop fronts, garage doors) with facade elements (steps, signs, gutters,
+# downpipes, dormers, and the kinds a place's observed buildings show), where nothing observes them.
+# Everything made here carries filled_by = "facade"; observed doors stay in Building.doors (each is
+# mirrored as an opening with source = "door": its place is observed, its leaf and frame filled).
+# The rows below are keyed on what is observed of a building (class, type, era from its year,
+# storeys, wall material); the first row that matches wins.
+
+# the least wall (m) left between two openings, and between an opening and a door: a masonry pier
+# of two bricks (2 x 215 mm + joint, BS EN 771-1), about what a window's or door's casing and the
+# wall holding it need
+pier = 0.45
+
+# a facade is a run of wall edges turning less than this at each corner (degrees): a curved wall
+# drawn as many short edges is one facade, a building's corner (a right angle) ends one. Mapped
+# curves turn a few degrees an edge and corners about 90; a third of a right angle lies between.
+run_turn = 30.0
+
+[neighbour]
+# another building's footprint within this distance (m) outside a wall, at an opening's head
+# height, stands against the wall: a party wall, no openings. Neighbours' footprints drawn by
+# different mappers or sources leave gaps and overlaps of this order (orthophoto tracing at about
+# half a metre; BD TOPO's metric planimetric accuracy class)
+party = 0.5
+# a wall facing another building closer than this (m) gets no window: unprotected openings are not
+# permitted within 3 ft (0.914 m) of the fire separation line midway between two buildings (IBC 2021
+# table 705.8; IRC 2021 R302.1 for dwellings), i.e. where they stand under 2 x 0.914 m apart; the
+# French Code civil (art. 678) forbids a direct view within 1.9 m of the neighbour's land: the same
+# distance within 4%
+close = 1.83
+
+[storey]
+# a storey is measured: (eave - base - floor) / levels. Under this height the stated levels do not
+# fit the measured height and fewer storeys are laid: a 2.13 m ceiling (IRC R305.1's least, 7 ft)
+# under a floor structure of about 0.25 m (a 200-250 mm joist or slab)
+least = 2.4
+# the wall kept above a window's head to the next floor: a lintel (150 mm, BS EN 845-2 standard
+# lintel heights) under the floor structure (0.25 m as above), less the ceiling void a head can rise
+# into; a window taller than its storey allows is cut down to this
+head_room = 0.3
+
+[floor]
+# the ground floor stands `plinth` over the ground (defs/concepts/building.toml [class], the same
+# plinth the storey count was measured with); the heights are over the ground the building stands
+# on: the mean of the terrain under its outline's corners (where the map has terrain)
+from = "concepts/building"
+
+[roof]
+# a pitched roof reaches this far past its walls (m): eaves of 300-600 mm are the usual range for
+# rafter roofs (Ching, Building Construction Illustrated, 5th ed., ch. 6: eave overhangs); the
+# middle of it
+overhang = 0.45
+# roof forms with gable walls at the ends of the ridge (the vocabulary of defs/concepts/roof.toml):
+# the other runs are eaves
+gable_forms = ["gabled", "gambrel", "saltbox", "round", "half-hipped"]
+# forms with no eaves to hang a gutter from or overhang (the dome family, flat roofs drain inward)
+no_eaves = ["flat", "dome", "onion", "cone", "round"]
+# a courtyard (a hole in an outline) narrower than this (m, as 4 area / perimeter: a square's side)
+# is a light well cut straight through the roof; a wider one has the roof slope down to it. About
+# a room's width: a light well serves the rooms around it, a courtyard is walked in
+courtyard_width = 4.0
+
+# eras by the year built, binned as the French census's "période d'achèvement" (INSEE recensement:
+# before 1919, 1919-1945, 1946-1970, 1971-1990, after 1990, the last two bins merged); a building
+# with no year is era "unknown"
+[[era]]
+name = "pre1919"
+to = 1918
+[[era]]
+name = "interwar"
+from = 1919
+to = 1945
+[[era]]
+name = "postwar"
+from = 1946
+to = 1970
+[[era]]
+name = "late"
+from = 1971
+to = 1990
+[[era]]
+name = "recent"
+from = 1991
+
+# Window rows: the first whose `when` matches wins. `when` keys: class, type (the building's own
+# kind), era, material (wall material), storeys = [least, most]; each a "|"-separated list.
+#   bay: the spacing of windows along a run (m): a run gets floor(length / bay) windows, centred in
+#     equal bays; width, height: the window (m); sill: over its storey's floor (m)
+#   panes = [across, high]; frame: the frame material key ([frame] below)
+#   strip: set high under the storey's ceiling (clerestory); full: the window fills its bay less
+#     the frame (a curtain wall)
+# Where a row cites a window-to-wall ratio (WWR), the bay is the one that gives it: window area /
+# (bay x a typical storey).
+[[window]]
+# a glass wall is a curtain wall: panels of the common unitised module (1.5 m; systems run 1.2 to
+# 1.8 m) between spandrels that hide the floor slabs, 0.9 m high (IBC 705.8.5 asks 3 ft of vertical
+# separation between openings of successive storeys)
+when = { material = "glass" }
+bay = 1.5
+width = 1.5
+height = 2.1
+sill = 0.9
+panes = [1, 1]
+frame = "aluminium"
+full = true
+[[window]]
+# sheds and warehouses: strip windows high under the eaves, one per frame bay: steel portal frames
+# are most economic at 6 m bay spacing (SCI P399, Design of steel portal frame buildings)
+when = { class = "industrial" }
+bay = 6.0
+width = 3.0
+height = 0.9
+sill = 0.0
+panes = [3, 1]
+frame = "aluminium"
+strip = true
+[[window]]
+# garages, sheds, huts: a small window to light the inside, no more than one a few metres; a
+# drawing value (no survey sizes outbuilding windows): two panes by two
+when = { class = "outbuilding" }
+bay = 5.0
+width = 0.6
+height = 0.6
+sill = 1.2
+panes = [2, 2]
+frame = "timber"
+[[window]]
+# places of worship: tall windows; a drawing value (no survey gives their size), placed at the
+# storey's middle by its sill
+when = { type = "church|chapel|cathedral|mosque|synagogue|temple" }
+bay = 4.0
+width = 1.4
+height = 3.6
+sill = 1.5
+panes = [2, 6]
+frame = "steel"
+[[window]]
+# offices and civic buildings: DOE medium office reference building WWR 33% (Deru et al. 2011,
+# NREL/TP-5500-46861, table 9) over 4 m storeys: 1.8 x 1.6 / (2.2 x 4)
+when = { class = "commercial|civic", storeys = [3, 1000] }
+bay = 2.2
+width = 1.8
+height = 1.6
+sill = 0.9
+panes = [2, 1]
+frame = "aluminium"
+# Homes, mixed-use and the rest by era. Before 1919: windows about twice as tall as wide in two
+# leaves or sashes of small panes (Historic England, Traditional Windows: their care, repair and
+# upgrading, 2017, ch. 2), one per bay of 2.6 m (WWR 23% over 3 m storeys)
+[[window]]
+when = { era = "pre1919" }
+bay = 2.6
+width = 1.0
+height = 1.8
+sill = 0.8
+panes = [2, 3]
+frame = "timber"
+# 1919-1945: larger panes, squarer windows (Historic England 2017, ch. 2: interwar casements);
+# WWR 20% over 3 m storeys
+[[window]]
+when = { era = "interwar" }
+bay = 3.0
+width = 1.2
+height = 1.5
+sill = 0.9
+panes = [2, 2]
+frame = "timber"
+# 1946-1970: wide windows (the modern movement's horizontal window, Le Corbusier's "fenêtre en
+# longueur", 1926), steel or aluminium frames; WWR 23% over 3 m storeys
+[[window]]
+when = { era = "postwar" }
+bay = 3.0
+width = 1.6
+height = 1.3
+sill = 0.9
+panes = [3, 1]
+frame = "steel"
+# 1971-1990: aluminium frames; WWR 21% over 3 m storeys
+[[window]]
+when = { era = "late" }
+bay = 3.0
+width = 1.4
+height = 1.35
+sill = 0.9
+panes = [2, 1]
+frame = "aluminium"
+# after 1990: PVC frames dominate new windows; WWR 22% over 3 m storeys
+[[window]]
+when = { era = "recent" }
+bay = 3.0
+width = 1.3
+height = 1.5
+sill = 0.9
+panes = [2, 1]
+frame = "pvc"
+# no year, homes: a double-hung window just above the egress minimum (IRC R310.2.1: 5.7 sq ft net
+# clear, 20 in wide, 24 in high, sill no higher than 44 in) with a bay giving the WWR most US homes
+# have (15%: ResStock's commonest window-area option, F15 B15 L15 R15): 0.9 x 1.4 / (2.8 x 3)
+[[window]]
+when = { class = "house" }
+bay = 2.8
+width = 0.9
+height = 1.4
+sill = 0.9
+panes = [1, 2]
+frame = "timber"
+# no year, the rest (apartments, small commercial): DOE mid-rise apartment reference building WWR
+# 20% (Deru et al. 2011): 1.2 x 1.5 / (3.0 x 3)
+[[window]]
+bay = 3.0
+width = 1.2
+height = 1.5
+sill = 0.9
+panes = [2, 1]
+frame = "timber"
+
+# how an opening sits in the wall, by wall material (the map's wall_material keys):
+#   reveal: how deep (m) the frame stands behind the wall face: about a third into solid masonry
+#     (0.4-0.6 m stone walls), a half brick in brick (BS EN 771-1 brick 102.5 mm + joint), flush in
+#     frame walls where the casing is proud, none in a curtain wall
+#   head: what spans the opening: lintel (a stone or concrete beam showing), soldier (a soldier
+#     course of bricks), none (rendered over)
+#   sill: ledge (a projecting sill that throws water clear of the wall below, as every masonry
+#     opening has), none
+#   trim: casing (boards round the opening on a clad frame wall), none
+[wall.stone]
+reveal = 0.2
+head = "lintel"
+sill = "ledge"
+trim = "none"
+[wall.brick]
+reveal = 0.11
+head = "soldier"
+sill = "ledge"
+trim = "none"
+[wall.concrete]
+reveal = 0.15
+head = "none"
+sill = "ledge"
+trim = "none"
+[wall.plaster]
+reveal = 0.12
+head = "none"
+sill = "ledge"
+trim = "none"
+[wall.siding]
+reveal = 0.03
+head = "none"
+sill = "none"
+trim = "casing"
+[wall.wood]
+reveal = 0.03
+head = "none"
+sill = "none"
+trim = "casing"
+[wall.metal]
+reveal = 0.05
+head = "none"
+sill = "none"
+trim = "none"
+[wall.glass]
+reveal = 0.0
+head = "none"
+sill = "none"
+trim = "none"
+# no source states the wall: a masonry-like setting between brick and render, no head shown
+[wall.unknown]
+reveal = 0.1
+head = "none"
+sill = "ledge"
+trim = "none"
+
+# frame colours by frame material: white paint is the usual finish of timber frames, white the
+# commonest PVC, mill or anodised aluminium a light grey, steel frames painted dark (drawing
+# values: no survey counts frame colours)
+[frame]
+timber = [232, 230, 222]
+pvc = [242, 242, 240]
+aluminium = [176, 178, 182]
+steel = [58, 60, 64]
+
+# doors by the kind the map gives (Building.doors kinds; "default" for kinds not listed):
+#   leaf: panelled, glazed, sectional (a garage door's horizontal panels), plank
+#   panels = [across, high]; colour: the leaf (a drawing value: no source counts door colours)
+#   reveal: the leaf stands behind the wall face like the windows' frames (the wall row's reveal)
+[door.front]
+leaf = "panelled"
+panels = [2, 3]
+colour = [92, 60, 44]
+[door.garage]
+# sectional doors of four panels high are the standard 7 ft door (DASMA 2021 sizes: 7 ft high in
+# 21 in sections)
+leaf = "sectional"
+panels = [1, 4]
+colour = [226, 224, 218]
+[door.shop]
+leaf = "glazed"
+panels = [1, 1]
+colour = [50, 52, 56]
+[door.service]
+leaf = "plank"
+panels = [1, 1]
+colour = [96, 98, 100]
+[door.default]
+leaf = "panelled"
+panels = [2, 3]
+colour = [92, 60, 44]
+
+# doors filled where a building has none (every building is entered: IRC R311.1 asks one egress
+# door): on the run facing the nearest street, an outbuilding's on the run facing its lot's house.
+# Sizes: a 36 x 80 in leaf (the standard US exterior door, over the 32 in clear of R311.2); a shed's
+# smaller (a drawing value)
+[added_door]
+house = { width = 0.914, height = 2.032, kind = "front" }
+outbuilding = { width = 0.9, height = 1.9, kind = "default" }
+default = { width = 0.914, height = 2.032, kind = "front" }
+
+# the ground storey of a run holding a shop door is glazed along its length: shop windows between
+# piers, a stall riser below, a fascia above. Shopfront design guides give a stall riser of
+# 0.3-0.6 m, a fascia no taller than a fifth of the shopfront and masonry piers (Historic England,
+# Traditional Shopfronts; Westminster City Council, Shopfronts, Blinds and Signs SPG)
+[shopfront]
+# the door kinds (Building.doors) that open a shop front
+doors = ["shop"]
+# stall riser (m)
+sill = 0.45
+# glass head over the floor, at most (m), less the fascia where the storey is lower
+head = 3.0
+# a shop window at least this wide (m), `pier` between two
+window = 1.8
+# panes no wider than this (m): float glass is made 3.21 m wide (EN 572-2 jumbo sheet 6000 x 3210),
+# shop panes are cut from it
+pane = 3.2
+frame = "aluminium"
+# the fascia sign above the glass: height (a fifth of 3 m), gap over the head, depth (m)
+fascia = 0.6
+fascia_gap = 0.1
+fascia_depth = 0.1
+
+# steps where a door's floor stands above the ground outside it: risers of at most 7 in (0.178 m)
+# on treads of 11 in (0.279 m) (IBC 2021 1011.5.2), a landing as deep as the door is wide, at
+# least 36 in (IRC R311.3.1); under one riser no step
+[steps]
+riser = 0.178
+tread = 0.279
+landing = 0.914
+
+# gutters along level eaves and a downpipe at an end of each: a 125 mm half-round gutter and a
+# 68 mm round pipe, the commonest domestic sizes (BS EN 612, BS EN 12056-3 sizing tables)
+[gutter]
+size = 0.125
+pipe = 0.068
+
+# dormers on the long sides of a pitched roof holding stated roof storeys (Building.roof_levels),
+# one per window bay of the storeys below; the window the storey's row gives, in cheeks this
+# thick (m: a 100 mm stud and its cladding) under a roof rising this far over the window's head
+[dormer]
+cheek = 0.15
+cap = 0.3
+
+# kinds filled at the share the place's own observed buildings show: among the buildings of a
+# class, the share holding an observed one (an element with no filled_by, or a window attribute a
+# source stated); where at least half do, the others of the class get one at `anchor`. No source
+# observed holds none yet, so none of these is filled until one does.
+#   anchor: upper_windows (each window above the ground storey), windows (each window), doors (each
+#     door), street_run (each storey of the run facing the street)
+#   size = [width over the anchor's, depth out, height] (m); attr: set on the window instead of an
+#     element (shutters)
+[[share]]
+kind = "balcony"
+anchor = "upper_windows"
+# a balcony 1.2 m deep: the least a table and chairs need (Neufert, 4th ed., balconies)
+size = [0.6, 1.2, 1.0]
+[[share]]
+kind = "porch"
+anchor = "doors"
+# a porch deep enough to stand in: 1.8 m (6 ft, the usual US porch depth in pattern books)
+size = [2.0, 1.8, 2.6]
+[[share]]
+kind = "awning"
+anchor = "street_run"
+# a shop blind reaching 1.5 m out, its lowest edge 2.3 m over the walk (UK Highways Act 1980
+# s.178 asks 2.3 m clear under projections over a footway)
+size = [0.0, 1.5, 2.3]
+[[share]]
+kind = "canopy"
+anchor = "doors"
+size = [0.6, 1.0, 0.2]
+[[share]]
+kind = "fire_escape"
+anchor = "street_run"
+size = [3.0, 1.2, 0.0]
+[[share]]
+kind = "shutters"
+anchor = "windows"
+attr = "shutters"
+size = [0.0, 0.0, 0.0]
