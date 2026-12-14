@@ -32,6 +32,12 @@ min_samples = 30
 ground_ring = [1.0, 3.0]
 # at least 4 ring cells (1 m2) with ground returns (the earlier version's minimum)
 ground_min = 4
+# samples under 2 m over the ground are not roof (building_check.toml: nothing lower stands as a
+# building)
+min_height = 2.0
+# a roof is told only when its samples cover 60% of the inset footprint: with less, a gable whose
+# one face is under a crown reads as a skillion (Clintonville garages under oaks)
+min_cover = 0.6
 
 [planes]
 # a sample within 0.15 m of a plane lies on it: 1.5 times the 10 cm vertical RMSE of USGS 3DEP QL2

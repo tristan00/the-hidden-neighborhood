@@ -97,6 +97,16 @@ pub fn class_material(d: &Def, class: &str) -> String {
     d.class.get(class).unwrap_or(&d.default).material.clone()
 }
 
+/// the place's pitch: the median of its measured or stated roof angles (roof_lidar writes the
+/// measured ones), when there are enough; else the def's (from the sources' stated angles)
+pub fn place_pitch(w: &mut World, d: &mut Def) {
+    let mut angles: Vec<f64> = w.bld.iter().filter_map(|b| b.claim.f("roof_angle")).filter(|a| *a > 0.0).collect();
+    if angles.len() >= d.learn_min {
+        d.pitch = crate::roof_lidar::sample::quantile(&mut angles, 0.5);
+        w.ledger.param("roof.pitch.place", serde_json::json!(d.pitch), true, angles.len());
+    }
+}
+
 pub fn run(w: &mut World) -> Result<()> {
     let mut d: Def = w.def("roof")?;
     let (mut stated, mut guessed, mut refined, mut across, mut words) = (0, 0, 0, 0, 0);
@@ -104,12 +114,7 @@ pub fn run(w: &mut World) -> Result<()> {
     for (class, shape) in &learnt {
         w.ledger.param(&format!("roof.class.{class}.shape"), serde_json::json!(shape), true, seen[class]);
     }
-    // the place's pitch: the median of its measured or stated roof angles, when enough
-    let mut angles: Vec<f64> = w.bld.iter().filter_map(|b| b.claim.f("roof_angle")).filter(|a| *a > 0.0).collect();
-    if angles.len() >= d.learn_min {
-        d.pitch = crate::roof_lidar::sample::quantile(&mut angles, 0.5);
-        w.ledger.param("roof.pitch", serde_json::json!(d.pitch), true, angles.len());
-    }
+    place_pitch(w, &mut d);
     // the place's most common sloped shape (for roofs stated only as sloped)
     let mut by: BTreeMap<String, usize> = BTreeMap::new();
     for s in w.bld.iter().filter_map(|b| b.claim.s("roof_shape")).map(|s| s.to_lowercase()).filter(|s| matches(Some(s), &d.sloped)) {

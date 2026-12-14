@@ -88,6 +88,9 @@ pub struct Read {
 
 /// a roof read from its samples; Err says why it could not be
 pub fn read(l: &Lidar, poly: &geo::MultiPolygon, roof: &sample::Roof, d: &Def) -> std::result::Result<Read, &'static str> {
+    if roof.cover < d.sample.min_cover {
+        return Err("crowns or open ground cover too much of the footprint");
+    }
     let f = planes::fit(&roof.pts, &d.planes);
     let corners: Vec<P> = poly.0.iter().flat_map(|p| p.exterior().0.iter().copied()).collect();
     let summary = |sides: usize| d.summary[sides.min(d.summary.len() - 1)].clone();

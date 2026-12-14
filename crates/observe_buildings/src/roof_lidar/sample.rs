@@ -37,6 +37,12 @@ pub struct SampleDef {
     pub ground_ring: [f64; 2],
     /// the ground is observed with at least this many ring cells holding ground returns
     pub ground_min: usize,
+    /// samples lower than this (m) over the ground are not roof (a footprint reaching past its
+    /// building, a court)
+    pub min_height: f64,
+    /// a roof is told from its samples only when they cover this share of the inset footprint
+    /// (crowns over the rest hide which way it slopes)
+    pub min_cover: f64,
 }
 
 pub struct Lidar {
@@ -56,6 +62,8 @@ pub struct Roof {
     pub ground: f64,
     /// the ground was seen around the walls (else the terrain model under the footprint)
     pub observed: bool,
+    /// the share of the inset footprint's cells holding a roof sample
+    pub cover: f64,
 }
 
 impl Lidar {
@@ -102,8 +110,10 @@ impl Lidar {
     pub fn roof(&self, poly: &geo::MultiPolygon, d: &SampleDef) -> Option<Roof> {
         let (ground, observed) = self.ground_of(poly, d)?;
         let inner = geo::Buffer::buffer(poly, -d.inset);
-        let pts: Vec<[f64; 3]> = grid(&inner, d.step).into_iter().filter_map(|p| self.surface(p).map(|z| [p.x, p.y, z - ground])).collect();
-        (pts.len() >= d.min_samples).then_some(Roof { pts, ground, observed })
+        let cells = grid(&inner, d.step);
+        let pts: Vec<[f64; 3]> = cells.iter().filter_map(|p| self.surface(*p).map(|z| [p.x, p.y, z - ground])).filter(|q| q[2] >= d.min_height).collect();
+        let cover = pts.len() as f64 / cells.len().max(1) as f64;
+        (pts.len() >= d.min_samples).then_some(Roof { pts, ground, observed, cover })
     }
 }
 

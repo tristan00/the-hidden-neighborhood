@@ -46,7 +46,8 @@ type Lidar = Option<building_height::Height>;
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("building_part")?;
     let bd: BDef = w.def("building")?;
-    let rd: roof::Def = w.def("roof")?;
+    let mut rd: roof::Def = w.def("roof")?;
+    roof::place_pitch(w, &mut rd);
     let hd: building_height::Def = w.def("building_height")?;
     let fd: observe::fuse::FuseDef = map::defs::load("fusion")?;
     let claims: Vec<Claim> = w.facts.get("building_part").to_vec();
