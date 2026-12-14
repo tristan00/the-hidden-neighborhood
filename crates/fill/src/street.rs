@@ -158,7 +158,7 @@ fn paint(c: &mut Ctx, d: &Def) {
                         let n = if side == 0 { gx::perp(*u) } else { gx::mul(gx::perp(*u), -1.0) };
                         common::pt(gx::add(*q, gx::mul(n, off)))
                     }).collect();
-                    c.map.markings.push(Marking { kind: kind.clone(), line: pts, width: parts.first().copied().unwrap_or(0.0), dash: [parts.get(1).copied().unwrap_or(0.0), parts.get(2).copied().unwrap_or(0.0)], color: colour.clone(), inferred: false, filled_by: "street".into() });
+                    c.map.markings.push(Marking { kind: kind.clone(), line: pts, width: parts.first().copied().unwrap_or(0.0), dash: [parts.get(1).copied().unwrap_or(0.0), parts.get(2).copied().unwrap_or(0.0)], color: colour.clone(), inferred: false, filled_by: "street".into(), attrs: Default::default() });
                     added += 1;
                 }
             }
@@ -252,7 +252,7 @@ fn stalls(c: &mut Ctx, d: &Def) {
         let v = gx::perp(u);
         for k in 0..=n {
             let a = gx::add(ctr, gx::mul(u, -hl + k as f64 * w));
-            c.map.markings.push(Marking { kind: "parking".into(), line: vec![common::pt(gx::sub(a, gx::mul(v, hw))), common::pt(gx::add(a, gx::mul(v, hw)))], width: lw, dash: [0.0, 0.0], color: String::new(), inferred: false, filled_by: "street".into() });
+            c.map.markings.push(Marking { kind: "parking".into(), line: vec![common::pt(gx::sub(a, gx::mul(v, hw))), common::pt(gx::add(a, gx::mul(v, hw)))], width: lw, dash: [0.0, 0.0], color: String::new(), inferred: false, filled_by: "street".into(), attrs: Default::default() });
             added += 1;
         }
     }
