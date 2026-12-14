@@ -14,6 +14,7 @@ and out/train/<model>/index.json: per site its split, what it gave and why a sit
 Stops cleanly when --budget-s runs out (exit 3) and resumes from what is on disk.
 """
 import argparse
+import glob
 import hashlib
 import json
 import os
@@ -57,6 +58,39 @@ def save_index(name, idx):
     os.replace(p + ".part", p)
 
 
+def kinds_in(v):
+    """every claim kind a manifest's rules name"""
+    if isinstance(v, dict):
+        return ({v["kind"]} if isinstance(v.get("kind"), str) else set()) | set().union(*map(kinds_in, v.values()))
+    if isinstance(v, list):
+        return set().union(*map(kinds_in, v))
+    return set()
+
+
+def covered(m, sites, half_m):
+    """the sites some manifest giving the model's label objects covers (by its coverage boxes); all
+    sites when the label kinds come from a manifest of global coverage or the model names none"""
+    want = {o if isinstance(o, str) else o.get("kind") for o in m.get("objects", [])} - {None}
+    if not want:
+        return sites
+    boxes = []
+    for f in glob.glob(os.path.join(defs.ROOT, "sources", "*.json")):
+        try:
+            mf = json.load(open(f, encoding="utf-8"))
+        except ValueError:
+            continue
+        if mf.get("role") in ("verification", "game") or not (kinds_in(mf.get("rules", [])) | kinds_in(mf.get("params", {}))) & want:
+            continue
+        cov = mf.get("coverage")
+        if cov == "global" or not isinstance(cov, list):
+            return sites
+        boxes += [b for b in cov if isinstance(b, list) and len(b) == 4]
+    if not boxes:
+        return sites
+    d = half_m / 111_000.0
+    return [s for s in sites if any(b[0] - d <= s["lat"] <= b[2] + d and b[1] - d <= s["lon"] <= b[3] + d for b in boxes)]
+
+
 def harvest(name, n_sites=None, only=None, budget_s=None, log=lambda x: print(x, flush=True)):
     """samples for up to n_sites sites; returns the index"""
     m = defs.model(name)
@@ -74,6 +108,10 @@ def harvest(name, n_sites=None, only=None, budget_s=None, log=lambda x: print(x,
         if missing:
             raise SystemExit(f"not training sites (unknown or within the holdout guard): {sorted(missing)}")
     else:
+        n_all = len(sites)
+        sites = covered(m, sites, hv["half_m"])
+        if len(sites) < n_all:
+            log(f"{name}: {len(sites)} of {n_all} sites lie where a source gives its labels")
         # a fixed order that mixes countries and area types (a hash of the id)
         sites.sort(key=lambda s: hashlib.sha256(("order " + s["id"]).encode()).hexdigest())
     got = sum(1 for v in idx.values() if v.get("ok"))
