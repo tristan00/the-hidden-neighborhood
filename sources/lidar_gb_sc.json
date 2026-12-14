@@ -136,7 +136,7 @@
    2.05,
    2.5
   ],
-  "script": "tools/ept_raster.py",
+  "script": "tools/raster.py",
   "python": "python",
   "packages": [
    [

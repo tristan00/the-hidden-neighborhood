@@ -1,0 +1,18 @@
+# Text files are stored with LF line ends whatever the checkout's platform; data that is not text
+# is marked binary so git never rewrites or diffs it.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.tif binary
+*.tiff binary
+*.las binary
+*.laz binary
+*.zip binary
+*.gz binary
+*.pbf binary
+*.bin binary
+*.onnx binary
+*.pt binary
+*.ckpt binary

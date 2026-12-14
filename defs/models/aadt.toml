@@ -1,0 +1,42 @@
+# Traffic volume (SRC166, STR021): log AADT of a road from its class, lanes, speed, junctions and
+# buildings near, for game/traffic where no count exists (marked filled, never drawn as map fact).
+# Labels: traffic counts of any counts manifest (kind traffic_count, attribute aadt). No such
+# manifest exists yet (2026-12-13), so this model has no rows: setup.py reports it and skips it.
+kind = "gbdt"
+sources = ["osm", "traffic", "buildings"]
+px = 1.0
+objects = [{kind = "traffic_count", aadt = "*"}]
+
+[label]
+attr = "aadt"
+type = "number"
+
+[[feature]]
+name = "lanes"
+fn = "attr"
+attr = "lanes"
+[[feature]]
+name = "maxspeed"
+fn = "attr"
+attr = "maxspeed"
+[[feature]]
+name = "buildings"
+fn = "near"
+rules = [{kind = "building"}]
+radius_m = 100.0
+stat = "count"
+[[feature]]
+name = "major_road_dist"
+fn = "dist"
+rules = [{kind = "road", class = "motorway|trunk|primary"}]
+[[feature]]
+name = "junctions"
+fn = "near"
+rules = [{kind = "road"}]
+radius_m = 30.0
+stat = "count"
+
+[gbdt]
+iterations = 200
+learning_rate = 0.05
+leaves = 31

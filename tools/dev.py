@@ -2,11 +2,14 @@
 
   python tools/dev.py pick [--seed N]          draw a working set (varied: different macro regions and area types)
   python tools/dev.py run [ids...] [--tag T]   build and score the working set (or the ids given), compare with the last run
-  python tools/dev.py sample [--seed N]        draw a quick-check sample of sites outside the working set, then run it
+  python tools/dev.py sample [--seed N]        a change is kept: draw a quick-check sample of sites outside the working
+                                               set and run it; the working set is replaced after plateau_changes kept
+                                               changes in a row with no gain on it
   python tools/dev.py show                     the working set and the history of its runs
 
 Settings in defs/dev.toml. Every run stops at budget_s (the user's limit on run length) and reports
-which sites it did not reach. Runs are kept in out/dev/runs/*.json.
+which sites it did not reach. Runs are kept in out/dev/runs/*.json. A run refuses to score with a
+binary older than the sources it is built from (and names them).
 """
 import json, os, random, subprocess, sys, time, tomllib
 from concurrent.futures import ThreadPoolExecutor
@@ -163,7 +166,23 @@ def compare(prev, cur):
     return lines
 
 
+def stale_sources():
+    """Source files newer than the binary, newest first: everything under crates/ and the workspace manifests. defs/
+    is not compared: the binary reads defs/ at run time (map::defs from the root), and cargo does not rebuild on a
+    defs change, so a newer def never makes the binary stale."""
+    if not EXE.exists():
+        return [EXE.as_posix() + " (missing)"]
+    built = EXE.stat().st_mtime
+    files = [p for p in (ROOT / "crates").rglob("*") if p.is_file()] + [ROOT / "Cargo.toml", ROOT / "Cargo.lock"]
+    newer = sorted((p for p in files if p.exists() and p.stat().st_mtime > built), key=lambda p: -p.stat().st_mtime)
+    return [p.relative_to(ROOT).as_posix() for p in newer]
+
+
 def run(ids, tag):
+    stale = stale_sources()
+    if stale:
+        sys.exit(f"refusing to score: {EXE.as_posix()} is older than {len(stale)} source file(s); "
+                 f"run cargo build --release --offline first. Newer: " + ", ".join(stale))
     st = state()
     S = sites()
     t0 = time.time()
@@ -181,7 +200,9 @@ def run(ids, tag):
         if set(h["ids"]) == set(ids):
             prev = load(runs / f"{h['run']}.json")["sites"]
             break
-    st["history"].append({"run": stamp, "ids": ids, "tag": tag})
+    # a run that changed no metric for the better on any site brought no gain (None: nothing to compare with)
+    gain = any(better for _, better, _ in compare(prev, cur)) if prev else None
+    st["history"].append({"run": stamp, "ids": ids, "tag": tag, "gain": gain})
     save_state(st)
     print(f"run {stamp} ({tag}) {out['seconds']} s of {D['budget_s']}")
     for sid, r in cur.items():
@@ -202,6 +223,39 @@ def run(ids, tag):
     return cur
 
 
+def pick(st, seed, reason):
+    """a new varied working set, from sites never in one while any are left"""
+    S = sites()
+    used = set(st["used"])
+    pool = [s for i, s in S.items() if i not in used] or list(S.values())
+    ws = varied_draw(pool, D["working_set"], random.Random(seed))
+    st["working_set"] = [s["id"] for s in ws]
+    st["used"] = sorted(used | set(st["working_set"]))
+    st.setdefault("picks", []).append({"seed": seed, "ids": st["working_set"], "reason": reason})
+    save_state(st)
+    for s in ws:
+        print(s["id"], s["type"], s["region"], s["country"], s["lat"], s["lon"])
+
+
+def keep(st, seed):
+    """`sample` is run on a kept change: the last working-set run is marked kept. When the last plateau_changes kept
+    changes brought no gain on the working set, the working set is replaced (defs/dev.toml plateau_changes)."""
+    ws = set(st["working_set"])
+    mine = [h for h in st["history"] if set(h["ids"]) == ws]
+    if not mine:
+        return
+    mine[-1]["kept"] = True
+    streak = 0
+    for h in reversed([h for h in mine if h.get("kept")]):
+        if h.get("gain") is not False:
+            break
+        streak += 1
+    save_state(st)
+    if streak >= D["plateau_changes"]:
+        print(f"the last {streak} kept changes brought no gain on the working set: replacing it")
+        pick(st, seed, f"plateau after {streak} kept changes")
+
+
 def main():
     a = sys.argv[1:]
     cmd = a[0] if a else "show"
@@ -209,16 +263,7 @@ def main():
     tag = a[a.index("--tag") + 1] if "--tag" in a else ""
     st = state()
     if cmd == "pick":
-        S = sites()
-        used = set(st["used"])
-        pool = [s for i, s in S.items() if i not in used] or list(S.values())
-        ws = varied_draw(pool, D["working_set"], random.Random(seed))
-        st["working_set"] = [s["id"] for s in ws]
-        st["used"] = sorted(used | set(st["working_set"]))
-        st.setdefault("picks", []).append({"seed": seed, "ids": st["working_set"], "reason": tag})
-        save_state(st)
-        for s in ws:
-            print(s["id"], s["type"], s["region"], s["country"], s["lat"], s["lon"])
+        pick(st, seed, tag)
     elif cmd == "run":
         ids = [x for x in a[1:] if not x.startswith("--") and x != tag] or st["working_set"]
         run(ids, tag or "working set")
@@ -228,6 +273,7 @@ def main():
         ids = [s["id"] for s in varied_draw(pool, D["sample"], random.Random(seed))]
         print("quick-check sample (seed %d): %s" % (seed, " ".join(ids)))
         run(ids, tag or f"sample {seed}")
+        keep(state(), seed)
     elif cmd == "show":
         print(json.dumps({"working_set": st["working_set"], "history": st["history"][-10:]}, indent=1))
 
