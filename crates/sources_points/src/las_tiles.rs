@@ -86,6 +86,8 @@ enum Tiles {
         /// where tiles are published, most wanted first: a tile is read from the first that lists it
         editions: Vec<Edition>,
     },
+    /// subtiles of map sheets listed in an index file (sheets.rs)
+    Sheets(crate::sheets::Sheets),
 }
 
 /// lettered squares of a grid: level i cuts the plane into squares of `sizes[i]`, lettered from
@@ -207,6 +209,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let (tiles, missing) = match &p.tiles {
         Tiles::Features { url, max_pages, key, edition, href, asset_suffix, member } => (from_features(&cache, url, *max_pages, key, edition, href, asset_suffix, member, ll)?, vec![]),
         Tiles::Grid { size, name, letters, editions } => from_grid(&cache, *size, name, letters, editions, b)?,
+        Tiles::Sheets(s) => (crate::sheets::tiles(s, b)?, vec![]),
     };
     if tiles.is_empty() {
         let why = if missing.is_empty() { "no lidar tile in the index covers the place".to_string() } else { format!("no lidar tile is published for {}", missing.join(", ")) };

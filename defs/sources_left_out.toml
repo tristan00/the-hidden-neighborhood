@@ -202,11 +202,3 @@ reply = "share only"
 checked = "2026-12-13"
 written = false
 
-[[source]]
-id = "lidar_nl_ahn5_geotiles"
-host = "geotiles.citg.tudelft.nl"
-kind = "refused"
-reason = "AHN5 point cloud tiles (TU Delft GeoTiles) for the Netherlands outside AHN6: the host does not answer (PL5; asked again 2026-12-13, no reply in 30 s)"
-reply = "no answer"
-checked = "2026-12-13"
-written = false

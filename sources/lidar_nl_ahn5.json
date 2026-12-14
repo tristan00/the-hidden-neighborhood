@@ -1,0 +1,119 @@
+{
+ "id": "lidar_nl_ahn5",
+ "name": "Netherlands lidar: AHN5 classified point clouds, GeoTiles 1 x 1.25 km subtiles (TU Delft), where AHN6 is not flown",
+ "license": "CC0 (AHN, Het Waterschapshuis); GeoTiles subtiling CC BY 4.0",
+ "notes": [
+  "SRC7: AHN5 (flown 2020-2022) cut by GeoTiles (geotiles.citg.tudelft.nl, answering again 2026-12-14) into 25 subtiles per AHN map sheet: https://geotiles.citg.tudelft.nl/AHN5_T/<sheet>_<nn>.LAZ (37EZ1_13: 174 MB, HEAD 2026-12-14). The sheet table (defs/index/ahn_sheets.json, 1950 sheets) is the one the GeoTiles map page draws: sheet x = -100000 + 5000 col, y = 200000 + 6250 row in RD New, subtiles 1 x 1.25 km numbered 01-25 row by row from the north-west.",
+  "Priority -1 under sources/lidar_nl.json (AHN6, priority 0): where AHN6 is flown it is kept (sources/lib.rs keeps the higher priority); AHN5 serves Zeeland, Brabant, Limburg and wherever AHN6 is not yet published.",
+  "Raster parameters, classes and bands as sources/lidar_nl.json (same AHN classification)."
+ ],
+ "role": "raster",
+ "adapter": "las_tiles",
+ "priority": -1,
+ "coverage": [
+  [
+   50.75,
+   3.2,
+   53.7,
+   7.35
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "sample": [
+  51.4416,
+  5.4697
+ ],
+ "provides": "lidar",
+ "tile_zoom": 0,
+ "params": {
+  "tiles": {
+   "kind": "sheets",
+   "index": "defs/index/ahn_sheets.json",
+   "origin": [
+    -100000.0,
+    200000.0
+   ],
+   "sheet": [
+    5000.0,
+    6250.0
+   ],
+   "split": 5,
+   "url": "https://geotiles.citg.tudelft.nl/AHN5_T/{sheet}_{sub}.LAZ",
+   "edition": "AHN5"
+  },
+  "crs": "EPSG:7415",
+  "cell": 0.5,
+  "fill": 1.0,
+  "ground": [
+   2
+  ],
+  "noise": [
+   7,
+   18
+  ],
+  "above": 2.0,
+  "low_min": 0.5,
+  "mid": [
+   0.8,
+   2.5
+  ],
+  "vegetation": [],
+  "profile": [
+   0.25,
+   0.55,
+   0.85,
+   1.15,
+   1.45,
+   1.75,
+   2.05,
+   2.5
+  ],
+  "script": "tools/raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "laspy",
+    "laspy"
+   ],
+   [
+    "lazrs",
+    "lazrs"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ],
+   [
+    "scipy",
+    "scipy"
+   ],
+   [
+    "pyproj",
+    "pyproj"
+   ]
+  ],
+  "bands": [
+   "dtm",
+   "dsm",
+   "height",
+   "multi",
+   "first",
+   "count",
+   "density",
+   "low",
+   "mid",
+   "ground",
+   "mid_veg",
+   "prof0",
+   "prof1",
+   "prof2",
+   "prof3",
+   "prof4",
+   "prof5",
+   "prof6",
+   "veg"
+  ]
+ }
+}

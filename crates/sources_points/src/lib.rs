@@ -4,6 +4,7 @@
 pub mod copc;
 pub mod ept;
 pub mod las_tiles;
+mod sheets;
 
 /// how far beyond the square the lidar is fetched (defs/raster.toml [fetch]), so what stands on the
 /// square's edge is measured whole (SRC4)
