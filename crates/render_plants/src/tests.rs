@@ -59,7 +59,7 @@ fn shrubs_and_hedges_stand_on_the_ground() {
     let p = draw(vec![], vec![Shrub { rings: vec![sq], height: 1.5, source: String::new(), filled_by: String::new() }], Some(&g), 1.0);
     let (lo, hi) = p["foliage"].bounds().unwrap();
     assert!((lo[2] - 7.0).abs() < 1e-4 && hi[2] <= 8.5 + 1e-4 && hi[2] > 8.0);
-    let hedge = Barrier { kind: "hedge".into(), material: "plant".into(), line: vec![[0.0, 0.0], [10.0, 0.0]], height: 1.8, gates: vec![], lot: None, inferred: false, source: String::new(), form: "hedge".into(), base: None, thickness: Some(0.8), see_through: None, attr_src: Default::default(), filled_by: String::new() };
+    let hedge = Barrier { kind: "hedge".into(), material: "plant".into(), line: vec![[0.0, 0.0], [10.0, 0.0]], height: 1.8, gates: vec![], lot: None, inferred: false, source: String::new(), form: "hedge".into(), base: None, thickness: Some(0.8), see_through: None, attr_src: Default::default(), filled_by: String::new(), ..Default::default() };
     map::defs::init(&map::defs::test_root());
     let p = pieces(&Map { barriers: vec![hedge], ..Default::default() }, None).unwrap();
     let (lo, hi) = p[0].mesh.bounds().unwrap();

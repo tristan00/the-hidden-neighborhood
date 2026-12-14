@@ -1,0 +1,217 @@
+# Traffic sign codes. A code names its catalogue by its own prefix (OSM traffic_sign=<prefix>:<code>,
+# OSM wiki Key:traffic_sign; a city layer's raw code field), never by where the place is: the
+# catalogue says which code system's faces it follows and what each code means. A bare code with no
+# prefix is matched by its shape (MUTCD codes are a letter group, a number, a dash, a number). A
+# sign whose catalogue is unknown takes the system most of this place's prefixed signs follow
+# (inferred).
+#
+# Sources: Vienna Convention on Road Signs and Signals (1968) and its national catalogues: DE StVO
+# Anlagen 1-3 (VzKat 2017); AT StVO 1960 §50-54; FR Arrete du 24 novembre 1967 / IISR 4e partie;
+# NL RVV 1990 bijlage 1; BE Code de la route art. 65-71; FI Tieliikennelaki 729/2018 liite 3; CH
+# SSV Anhang 2; IT Codice della strada (DPR 495/1992) fig. II; ES Reglamento General de
+# Circulacion anexo I; PL Rozporzadzenie 2019 zal. 1; CZ vyhlaska 294/2015; DK/SE/NO national
+# lists; GB Traffic Signs Regulations and General Directions 2016 (diagram numbers, Vienna faces).
+# US Manual on Uniform Traffic Control Devices, 11th ed. (2023).
+
+# a speed sign's legend: the number in the code's brackets (DE:274[30]), else the sign's own maxspeed,
+# else the maxspeed of the road it stands by within `road_reach` m (inferred); a unit only when the
+# value states one
+speed_attr = "maxspeed"
+road_reach = 15.0
+units = { mph = "mph", "km/h" = "km/h|kmh|kph", knots = "knots" }
+# a street-name plate reads the nearest named road within this reach whose name its legend begins,
+# else the nearest named road (inferred)
+name_reach = 30.0
+# a stop or give-way sign stating direction=forward|backward stands on the kerb of the side traffic
+# keeps to, before the node by its setback along the way (a stop sign stands at the stop line: MUTCD
+# 2B.05 and StVO VwV zu 206: at the stop line, 1-3 m before it)
+approach = "stop|give_way"
+before = 2.0
+
+# catalogue prefix -> code system
+[catalogue]
+DE = "vienna"
+AT = "vienna"
+FR = "vienna"
+NL = "vienna"
+BE = "vienna"
+FI = "vienna"
+CH = "vienna"
+IT = "vienna"
+ES = "vienna"
+PL = "vienna"
+CZ = "vienna"
+DK = "vienna"
+SE = "vienna"
+NO = "vienna"
+GB = "vienna"
+US = "mutcd"
+
+# bare codes by shape: A a capital letter, 9 one or more digits, other characters as written
+[shapes]
+mutcd = ["A9-9", "AA9-9"]
+
+# code (after the prefix; a trailing * matches any rest, as in claims patterns) -> meaning
+[code.DE]
+stop = "206"
+give_way = "205"
+speed_limit = "274*"
+no_entry = "267"
+one_way = "220*"
+parking = "314*|315*"
+school = "136*"
+pedestrian_crossing = "350*"
+warning = "1*"
+priority = "306|301"
+[code.AT]
+stop = "3b"
+give_way = "3a"
+speed_limit = "10a*|52.10a*"
+no_entry = "2|52.2"
+one_way = "53.10*"
+parking = "16a*"
+pedestrian_crossing = "53.2*"
+warning = "50*"
+[code.FR]
+stop = "AB4"
+give_way = "AB3a"
+speed_limit = "B14*"
+no_entry = "B1"
+one_way = "C12"
+parking = "C1a*|C1b*"
+pedestrian_crossing = "C20a"
+warning = "A*"
+priority = "AB6|AB1|AB2"
+[code.NL]
+stop = "B7"
+give_way = "B6"
+speed_limit = "A1*"
+no_entry = "C2"
+one_way = "C3|F*"
+parking = "E4*"
+pedestrian_crossing = "L2"
+warning = "J*"
+[code.BE]
+stop = "B5"
+give_way = "B1"
+speed_limit = "C43*"
+no_entry = "C1"
+one_way = "F19"
+parking = "E9*"
+pedestrian_crossing = "F49"
+warning = "A*"
+[code.FI]
+stop = "B6|231"
+give_way = "B5|232"
+speed_limit = "C32*|361*"
+no_entry = "C2|311"
+one_way = "E6|551"
+parking = "E1*|521*"
+pedestrian_crossing = "E1|511"
+warning = "A*|1*"
+[code.CH]
+stop = "3.01"
+give_way = "3.02"
+speed_limit = "2.30*"
+no_entry = "2.02"
+one_way = "4.08"
+parking = "4.17*"
+pedestrian_crossing = "4.11"
+warning = "1.*"
+[code.IT]
+stop = "fig.II.37|Stop"
+give_way = "fig.II.36"
+speed_limit = "fig.II.50*"
+no_entry = "fig.II.47"
+one_way = "fig.II.348*"
+warning = "fig.II.1*|fig.II.2*|fig.II.3*"
+street_name = "Nome strada*"
+[code.GB]
+stop = "601.1"
+give_way = "602"
+speed_limit = "670*"
+no_entry = "616"
+one_way = "652"
+pedestrian_crossing = "544*"
+warning = "5*"
+[code.US]
+stop = "R1-1"
+give_way = "R1-2"
+speed_limit = "R2-1*"
+no_entry = "R5-1*"
+one_way = "R6-1*|R6-2*"
+parking = "R7-*|R8-*"
+school = "S1-1*|S4-*|S5-*"
+pedestrian_crossing = "W11-2*|R1-5*|R1-6*"
+street_name = "D3-1*"
+warning = "W*"
+# bare MUTCD codes (a city layer's raw MUTCD field) read as the US catalogue
+[code.mutcd]
+stop = "R1-1"
+give_way = "R1-2"
+speed_limit = "R2-1*"
+no_entry = "R5-1*"
+one_way = "R6-1*|R6-2*"
+parking = "R7-*|R8-*"
+school = "S1-1*|S4-*|S5-*"
+pedestrian_crossing = "W11-2*|R1-5*|R1-6*"
+street_name = "D3-1*"
+warning = "W*"
+# human-readable values (OSM traffic_sign=stop, maxspeed, city_limit, ...; a source's sign words)
+[code.words]
+stop = "stop"
+give_way = "give_way|yield"
+speed_limit = "maxspeed|speed_limit"
+no_entry = "no_entry"
+one_way = "one_way|oneway"
+parking = "parking"
+school = "school"
+pedestrian_crossing = "pedestrian_crossing|crossing"
+street_name = "street_name|street_sign"
+warning = "warning|hazard"
+city_limit = "city_limit"
+
+# the face a system gives each meaning: shape and colours, for the renderer to draw by
+[face.vienna]
+stop = "octagon_red_stop"
+give_way = "triangle_down_red_rim"
+speed_limit = "disc_red_ring"
+no_entry = "disc_red_bar"
+one_way = "rect_blue_arrow"
+parking = "square_blue_p"
+school = "triangle_red_rim"
+pedestrian_crossing = "square_blue_walker"
+warning = "triangle_red_rim"
+priority = "diamond_yellow_white"
+street_name = "rect_plate"
+city_limit = "rect_yellow_text"
+sign = "disc_red_ring"
+[face.mutcd]
+stop = "octagon_red_stop"
+give_way = "triangle_down_red_white"
+speed_limit = "rect_white_speed_limit"
+no_entry = "disc_red_bar"
+one_way = "rect_black_arrow"
+parking = "rect_white_red"
+school = "pentagon_yellow_green"
+pedestrian_crossing = "diamond_yellow_green"
+warning = "diamond_yellow"
+street_name = "rect_green_white"
+city_limit = "rect_green_white"
+sign = "rect_white"
+
+# meaning -> prop kind in the map (prop.toml rule kinds)
+[kind]
+stop = "stop_sign"
+give_way = "yield_sign"
+speed_limit = "speed_limit_sign"
+no_entry = "no_entry_sign"
+one_way = "one_way_sign"
+parking = "parking_sign"
+school = "school_sign"
+pedestrian_crossing = "crossing_sign"
+warning = "warning_sign"
+street_name = "street_name_sign"
+priority = "sign"
+city_limit = "sign"
+
