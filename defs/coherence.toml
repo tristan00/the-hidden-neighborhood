@@ -1,20 +1,186 @@
-# surface kinds a carriageway is drawn with
-carriageway_surfaces = "asphalt|concrete|paving|gravel|unpaved|sett|cobblestone|brick"
-# spacing of samples along lines (m)
-sample = 1.0
-# a centreline may leave its carriageway surface for this long (m): junction corners, the map edge
-max_gap = 4.0
-# a lot must come this close to a street's property line (m)
-lot_reach = 2.0
-# cell of the walk from the carriageway to lots behind others (m)
-flood_cell = 0.5
-drive_through = "driveway|asphalt|gravel"
-drivable_surfaces = "asphalt|concrete|paving|driveway|gravel"
-drive_reach = 0.5
-overlap_area = 0.5
-overlap_len = 0.5
-props_on_carriageway = "!*"
-marking_slack = 0.3
-stand_slack = 0.5
-edge_m = 1.0
+# Coherence checks (crates/verify/src/coherence): bounds and kinds, one section per family. A check
+# reports what it tested, what fails its hard bound and what passes its soft bound, with names;
+# nothing is ever combined into a score or judged by a pass rate (EVL-125, SRC187). A change to a
+# bound is logged with its before/after counts and the failing cases looked at first (EVL-031).
+
+[run]
+# failures printed per check on the console; check.json lists every one (a display choice)
 examples = 4
+
+[common]
+# the ground grid: the aerial cover's cell (defs/concepts/aerial_cover.toml cell = 0.25 m), the
+# finest grid any surface is traced on; the narrowest gate (defs/concepts/gate.toml width valid
+# 0.6 m) spans two cells, so a 4-connected walk passes every gate the map draws
+cell = 0.25
+# samples along street centrelines, markings and barriers: a quarter of streets.max_gap, so a gap
+# is measured to within a quarter of the bound (resolution of the check, not a world value)
+sample = 1.0
+# surface kinds a carriageway is drawn with: defs/concepts/street_surface.toml carriage_by_surface
+# results (asphalt, sett, paving, concrete, gravel, bare as "unpaved") and the brick/cobblestone the
+# imagery classes name
+carriageway_surfaces = "asphalt|concrete|paving|gravel|unpaved|sett|cobblestone|brick"
+# surface kinds one walks on: front walks (defs/concepts/walk.toml walk_surface, patio_surface),
+# paved ground (defs/concepts/ground.toml surface.paved, surface.concrete: sidewalks and paved
+# verges, street_surface.toml sidewalk, verge_paved), setts, refuge islands
+# (street_surface.toml crossing.island_surface)
+walk_surfaces = "walk|patio|paving|concrete|sett|island"
+# street classes that are walking surface: OSM highway=pedestrian, living_street (shared space, OSM
+# wiki), footway, path, steps (defs/concepts/walk.toml path_classes)
+walk_classes = "pedestrian|living_street|footway|path|steps"
+# surface kinds a vehicle drives on (defs/concepts/drive.toml drives, ground.toml paved surfaces)
+drivable_surfaces = "asphalt|concrete|paving|driveway|gravel|parking_bay|parking_lane"
+# surfaces a walk may take across a built lot: shared drives (an OSM shared drive, LOT31)
+drive_through = "driveway|asphalt|gravel"
+water_surfaces = "water"
+# building classes people live in (defs/concepts/building.toml classes)
+home_classes = "house|apartments"
+# door kinds of a garage (defs/concepts/door.toml size.garage)
+garage_doors = "garage"
+# two things this close touch: the lidar raster cell (sources/lidar_*.json "cell": 0.5 m) the
+# barriers, poles and roofs are traced on; positions finer than a cell are not measured
+touch = 0.5
+# a footprint over a carriageway, a shrub over a building, two lots or buildings overlapping: a
+# strip one lidar cell (0.5 m) wide and 1 m long is below what the lidar and imagery resolve
+overlap_area = 0.5
+# a line on a surface it must stay off, for one lidar cell (0.5 m): below what is resolved
+overlap_len = 0.5
+# a thing standing within one lidar cell (0.5 m) of a kerb is within the error of both positions
+stand_slack = 0.5
+
+[streets]
+# a centreline crosses the corner where the kerb returns at a junction: NACTO Urban Street Design
+# Guide (2013), "Corner Radii": 10-15 ft (3.0-4.6 m) common on urban streets; 4 m lies in that range
+max_gap = 4.0
+# a marking line is found on 0.25 m aerial cells (aerial_cover.toml cell): a line traced at a
+# cell's edge lies up to one cell plus half its narrowest paint (MUTCD 2009 3A.06: normal line
+# 4-6 in, 0.1 m) off its true place: 0.25 + 0.05
+marking_slack = 0.3
+# marking kinds that are pedestrian crossings (defs/concepts/marking.toml crossing)
+crossings = "crosswalk"
+# the landing past a crossing's end: ADA 2010 Standards 406.4, a landing at the top of a curb ramp
+# is at least 36 in (0.915 m) long
+landing = 0.915
+# pedestrians are prohibited on motorways (Vienna Convention on Road Traffic 1968, art. 25(1)(a);
+# OSM wiki highway=motorway: foot=no)
+no_walk_classes = "motorway|motorway_link"
+# OSM wiki highway=service: access ways to buildings, parking and alleys, which seldom carry a
+# sidewalk; an inferred one there is worth a look
+rare_walk_classes = "service"
+# the names concepts street_profile write into a street's `inferred` (left, right)
+sidewalk_inferred = ["sidewalk_left", "sidewalk_right"]
+# a private drive (defs/concepts/drive.toml)
+driveway = "driveway"
+
+[signs]
+# defs/concepts/prop.toml rules
+name_signs = "street_name_sign"
+junction_signs = "stop_sign|yield_sign"
+# MUTCD 2009 2B.10: a STOP or YIELD sign stands no more than 50 ft (15.24 m) from the edge of the
+# intersected traveled way; a street-name sign stands at the junction of the street it names
+# (MUTCD 2D.43): held to the same reach
+junction_reach = 15.24
+signals = "traffic_signal"
+# regulatory signs mounted facing the traffic they govern (MUTCD 2009 2A.20)
+facing_signs = "stop_sign|yield_sign|speed_limit_sign|no_entry_sign|one_way_sign"
+
+[lots]
+# parcel lines and street lines are each placed to about 1 m (traced on orthophotos with about 1 m
+# planimetric error: IGN BD ORTHO 20 cm product, RMSE <= 1 m; NAIP 1 m GSD): two such lines differ by
+# up to 2 m
+lot_reach = 2.0
+# two drivable surfaces closer than one lidar cell (0.5 m, sources/lidar_*.json) touch
+drive_reach = 0.5
+# lot sources that are a land register's parcels (defs/concepts/lot.toml): a register parcel over a
+# carriageway points at the carriageway's width
+register = "parcel"
+
+[buildings]
+# OSM roof:shape values (OSM wiki Key:roof:shape): flat has no slope
+flat_roofs = "flat"
+# forms whose ridge runs one way (OSM wiki Key:roof:direction applies to them)
+ridge_roofs = "gabled|hipped|half-hipped|gambrel|mansard|skillion|saltbox"
+# tiles and slates shed water only on a slope: BS 5534:2014 minimum rafter pitches, interlocking
+# tiles 12.5 deg and more, slates 20 deg and more; a flat roof has none
+slope_materials = "tile|slate"
+# International Residential Code (2018) R305.1: habitable space has a ceiling height of at least
+# 7 ft (2.134 m); a storey is no lower than its ceiling
+min_storey = 2.134
+
+[barriers]
+# barrier kinds that may stand across a carriageway (defs/concepts/barrier.toml on_road)
+on_road = "jersey_barrier|chain"
+# planted barriers: a hedge row standing alone is no fault (defs/concepts/barrier.toml kind_form)
+planted = "hedge"
+# a car stands in front of its garage: one parking stall's length, NF P91-100 (5.00 m; the US 18 ft
+# stall is longer)
+apron = 5.0
+# the builder drops clipped pieces shorter than defs/concepts/barrier.toml clip_min (1.0 m): a
+# shorter barrier with a free end is a stub left by something else
+stub = 1.0
+# a parcel line is drawn within this of the fence it bounds (defs/concepts/barrier.toml
+# lot_lidar.reach = 1.0 m)
+lot_line_reach = 1.0
+# lanes behind lots: LATE-2 L2-43 made alleys explain fence gaps to pass the audit (rejected,
+# EVL-043); an open side onto an alley stays a gap
+rear_classes = "alley"
+# what people and vehicles cross lot lines on (defs/concepts/walk.toml walk_surface, drive.toml)
+walks = "walk"
+drives = "driveway"
+# ADA 2010 Standards 403.5.1: the clear width of a walking surface is at least 36 in (0.915 m)
+walk_clear = 0.915
+
+[doors]
+# a door's manoeuvring clearance: ADA 2010 Standards 404.2.4.1, front approach on the pull side,
+# 60 in (1.525 m) deep
+clearance = 1.525
+
+[heights]
+# AASHTO A Policy on Geometric Design of Highways and Streets (2018), 4.7.1: vertical curbs 6-8 in
+# (0.15-0.20 m)
+kerb_max = 0.2
+# hard: the steepest street on record, Ffordd Pen Llech, 37.45 % (Guinness World Records, 2019);
+# soft: AASHTO Green Book (2018) 5.2.1: grades of local residential streets less than 15 %
+grade = [0.3745, 0.15]
+# hard: the highest superelevation in use, AASHTO Green Book (2018) 3.3.3, e_max 12 %; soft: the
+# e_max of low-speed urban streets, 6 % (Green Book 3.3.3)
+cross_fall = [0.12, 0.06]
+# International Fire Code (2018) D103.4: a dead-end access road over 150 ft (45.72 m) needs a
+# turnaround
+turnaround_after = 45.72
+# OSM highway=turning_circle / turning_loop nodes, as props
+turning = "turning_circle|turning_loop"
+# hard: a wall buried (or clear of the ground) by a whole storey of the building's own height is a
+# storey under ground the map does not state; soft: half a storey, the offset of a split-level
+# house's floors
+storeys = [1.0, 0.5]
+# OSHA 29 CFR 1926 Subpart P, Appendix B, Table B-1, steepest unsupported slopes: hard, type A soil
+# 3/4 H : 1 V (rise over run 1.333, 53 deg); soft, type C soil 1.5 H : 1 V (0.667, 34 deg)
+garden_slope = [1.333, 0.667]
+# barrier kinds that hold a slope (defs/concepts/barrier.toml types)
+retaining = "wall|retaining_wall|city_wall"
+
+[objects]
+# no prop may stand on a carriageway (cars are the game layer's)
+props_on_carriageway = "!*"
+# tree pits and grates as props (none is observed yet; the fill stage names the ones it places)
+pits = "tree_grate|tree_pit"
+# yard surfaces: patios (defs/concepts/walk.toml patio_surface) and planted beds
+yard_surfaces = "patio|bed|flowerbed"
+# defs/concepts/prop.toml storm_inlet; storm drains as map networks (crates/map layers.rs)
+inlet_props = "storm_inlet"
+drain_network = "storm_drain"
+inlet_nodes = "inlet"
+# FHWA HEC-22, Urban Drainage Design Manual (3rd ed., 2009), 4.3: gutter widths 0.3-1.0 m, the
+# common composite gutter 0.6 m (2 ft); an inlet sits in it
+gutter = 0.6
+
+[interiors]
+# level and room kinds of crates/map layers.rs
+storeys = "storey"
+below = "basement"
+garage_rooms = "garage"
+garage_openings = "garage_door"
+
+[explore]
+# a body's clear floor space: ADA 2010 Standards 305.3, 30 x 48 in (0.76 x 1.22 m = 0.93 m2)
+body_area = 0.93
