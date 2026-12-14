@@ -1,5 +1,5 @@
 # Tree botany: what a tree's botanical name says about it, keyed by genus (never by region).
-# Read by the tree concept (crates/observe/src/concepts/tree.rs, tree_name.rs). A tree's genus comes
+# Read by the tree concept (crates/observe_land/src/tree.rs, tree_name.rs). A tree's genus comes
 # from its source (OSM genus/species/taxon tags, a city inventory's botanical or common name); the
 # tables below then give its leaf type, leaf cycle and crown form. Stated tags (leaf_type,
 # leaf_cycle) always win over these tables.

@@ -187,6 +187,17 @@ pub struct Building {
     /// what is built onto the walls and roof: balconies, canopies, dormers, porches, steps, signs
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub elements: Vec<crate::layers::Element>,
+    /// elevation (m, over the terrain's datum) of the ground the building's heights stand on
+    /// (absent on a map without terrain)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ground: Option<f64>,
+    /// how far (m) a pitched roof reaches past the walls at its eaves (its parts' roofs too)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overhang: Option<f64>,
+    /// rings (indices into `rings`) that are light wells: holes cut straight through the roof; the
+    /// other holes are courtyards a pitched roof slopes down to
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wells: Vec<usize>,
 }
 
 /// a part of a building: heights over the ground like the building's

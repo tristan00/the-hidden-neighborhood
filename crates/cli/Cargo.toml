@@ -11,6 +11,7 @@ path = "src/main.rs"
 map.workspace = true
 sources.workspace = true
 observe.workspace = true
+concepts.workspace = true
 verify.workspace = true
 fill.workspace = true
 game.workspace = true

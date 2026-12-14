@@ -49,7 +49,7 @@ fn synthetic_block_is_coherent_and_assumes_nothing() {
     }
     let fetched = sources::Fetched { facts: facts.clone(), evidence: vec![], rasters: vec![], attribution: vec![] };
     let place = Place { lat: 40.0, lon: -83.0, half: 100.0, label: "synthetic".into() };
-    let w = assemble(place, fetched, Ledger::default()).expect("the synthetic block builds");
+    let w = assemble(place, fetched, Ledger::default(), &concepts::run).expect("the synthetic block builds");
     let m = &w.map;
     assert!(m.streets.len() >= 2, "streets: {}", m.streets.len());
     assert_eq!(m.buildings.len(), 6);
@@ -74,7 +74,7 @@ fn synthetic_block_is_coherent_and_assumes_nothing() {
     facts.push(claim("barrier", "f_cross", line(&[(70.0, 30.0), (70.0, -30.0)]), &[("type", json!("fence"))]));
     let fetched = sources::Fetched { facts, evidence: vec![], rasters: vec![], attribution: vec![] };
     let place = Place { lat: 40.0, lon: -83.0, half: 100.0, label: "synthetic".into() };
-    let w = assemble(place, fetched, Ledger::default()).expect("the block with conflicts builds");
+    let w = assemble(place, fetched, Ledger::default(), &concepts::run).expect("the block with conflicts builds");
     let m = &w.map;
     assert_eq!(m.trees.len(), 1, "trees: {:?}", m.trees.iter().map(|t| t.p).collect::<Vec<_>>());
     assert!((m.trees[0].p[1] - 40.0).abs() < 0.01);

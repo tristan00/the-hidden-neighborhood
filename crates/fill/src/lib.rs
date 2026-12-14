@@ -3,6 +3,8 @@
 //! its values in `defs/fill/<module>.toml`. Everything a module adds carries `filled_by` (whole
 //! objects) or is listed in its object's `filled` (attributes); nothing observed is changed.
 
+pub mod facade;
+
 use anyhow::{bail, Result};
 use map::defs;
 use map::ledger::Ledger;
@@ -34,8 +36,9 @@ pub fn run(map: &mut Map, ledger: &mut Ledger) -> Result<()> {
     Ok(())
 }
 
-fn step(name: &str, _c: &mut Ctx) -> Result<()> {
+fn step(name: &str, c: &mut Ctx) -> Result<()> {
     match name {
+        "facade" => facade::run(c.map, c.ledger),
         other => bail!("no fill module {other} (defs/pipeline.toml)"),
     }
 }
