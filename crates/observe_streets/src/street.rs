@@ -5,8 +5,16 @@
 //! (imagery profiles, walls) to replace. A way drawn against its traffic (`oneway=-1`) is turned
 //! round, its side tags with it, so left and right follow the traffic. Stated kerbside parking and
 //! cycleways are kept per side; parking lanes widen a carriageway whose width comes from its lane
-//! count (OSM `lanes` counts travel lanes only).
+//! count (OSM `lanes` counts travel lanes only), and so do cycle lanes.
+//!
+//! Before that, a register's road lines lend the facts they state to the ways they run along
+//! (`street_tags`); after it, sidewalk tags are carried along a named street to its pieces that
+//! state none (when every piece stating them agrees), bends are rounded between unshared vertices,
+//! the stated attributes are kept on the record, and the side traffic keeps to is measured from the
+//! place's roundabouts and divided roads. Roads beyond the map square are kept as a context ring
+//! (drawn, never built on).
 
+use crate::street_tags::{self as tags, Bends, Register, Side};
 use map::claims::{matches, Claim, Geom};
 use map::gx::{self, P};
 use map::schema::{SideParking, Street};
@@ -69,11 +77,36 @@ pub struct Def {
     walk_width_valid: [f64; 2],
     yes: String,
     no: String,
-    /// a street without sidewalk data gets them when its class's measured share reaches this
+    /// a street without sidewalk data gets them when its class's measured share reaches this (where
+    /// the place's stated sides give no fronting relation)
     presence_share: f64,
+    fronting: tags::Fronting,
     absorb: Absorb,
     node_snap: f64,
     dual: Dual,
+    register: Register,
+    /// attributes kept on the street record as stated
+    attrs: Vec<String>,
+    bends: Bends,
+    side: Side,
+    cycle_lane: CycleLane,
+    context: Context,
+}
+
+/// a cycle lane inside the carriageway widens one sized from its lane count
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CycleLane {
+    values: String,
+    width: f64,
+    width_valid: [f64; 2],
+}
+
+/// roads beyond the map square within `ring` m of it, kept for views down a street
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Context {
+    ring: f64,
 }
 
 /// one carriageway of a divided road: a one-way way with a twin of the same name (or unnamed) running
@@ -181,6 +214,11 @@ pub fn run(w: &mut World) -> Result<()> {
         })
         .collect();
     w.ledger.observe("ways mapped against their one-way traffic (turned round)", reversed.iter().filter(|r| **r).count());
+    let mut roads = roads;
+    let register_lines = w.evidence.get(&d.register.kind).to_vec();
+    let lent = tags::register(&mut roads, &register_lines, &d.register);
+    w.ledger.observe("ways given facts by a register line running along them", lent);
+    let (rb_right, rb_left) = tags::roundabout_votes(&roads, &d.side);
     // classes after renaming rules; only drivable ways form the network
     let class_of = |c: &Claim| -> String {
         let raw = c.s("class").unwrap_or("").to_string();
@@ -234,13 +272,19 @@ pub fn run(w: &mut World) -> Result<()> {
     // stated widths of the sidewalk lines absorbed into each side
     let mut absorbed_w: BTreeMap<(usize, usize), Vec<f64>> = BTreeMap::new();
     let mut used_walk = vec![false; walks.len()];
+    let piece_bridge: Vec<bool> = pieces.iter().map(|(wi, _)| ways[*wi].0.s("bridge").is_some_and(|b| !matches(Some(b), &d.no))).collect();
     for (wk, wl) in walks.iter().enumerate() {
+        // a sidewalk line stating its bridge state joins only a street of the same state
+        let walk_bridge = walk_claims[wk].s("bridge").map(|b| !matches(Some(b), &d.no));
         let samples: Vec<P> = (0..=((gx::length(wl) / d.absorb.sample) as usize)).map(|k| gx::along(wl, k as f64 * d.absorb.sample).0).collect();
         // the piece most of this sidewalk runs beside
         let mut best: BTreeMap<(usize, usize), Vec<f64>> = BTreeMap::new();
         for s in &samples {
             let mut near: Option<(f64, usize, usize, f64)> = None;
             for (pi, (_, l)) in pieces.iter().enumerate() {
+                if walk_bridge.is_some_and(|b| b != piece_bridge[pi]) {
+                    continue;
+                }
                 let (q, _, si) = gx::line_closest(*s, l);
                 let dd = gx::dist(*s, q);
                 if dd > d.absorb.max_offset {
@@ -281,28 +325,35 @@ pub fn run(w: &mut World) -> Result<()> {
     let dir_near = |l: &[P], p: P| -> Option<P> {
         l.windows(2).min_by(|a, b| gx::seg_dist(p, a[0], a[1]).total_cmp(&gx::seg_dist(p, b[0], b[1]))).map(|w| gx::norm(gx::sub(w[1], w[0])))
     };
-    let dual_of = |pi: usize| -> bool {
+    // (a divided road's carriageway, the twin on its left: votes for right-hand traffic)
+    let dual_of = |pi: usize| -> (bool, Option<bool>) {
         let (wi, l) = &pieces[pi];
         let (c, class) = &ways[*wi];
         let name = c.s("name").unwrap_or("");
         if !is_oneway(c) {
-            return false;
+            return (false, None);
         }
         // names agree, or one side is unnamed
         let same_name = |o: &Claim| o.s("name").unwrap_or("").is_empty() || name.is_empty() || o.s("name") == Some(name);
         let total = gx::length(l);
         let n = (total / d.dual.sample).ceil().max(1.0) as usize;
-        let mut hit = 0;
+        let (mut hit, mut left) = (0, 0);
         for i in 0..=n {
             let (p, t) = gx::along(l, total * i as f64 / n as f64);
-            let twin = pieces.iter().enumerate().any(|(qi, (wj, m))| {
+            let twin = pieces.iter().enumerate().find(|(qi, (wj, m))| {
                 let (o, oc) = &ways[*wj];
-                qi != pi && *wj != *wi && oc == class && same_name(o) && is_oneway(o) && gx::line_dist(p, m) <= d.dual.max_gap && dir_near(m, p).is_some_and(|u| gx::dot(u, t) <= -d.dual.parallel_cos)
+                *qi != pi && *wj != *wi && oc == class && same_name(o) && is_oneway(o) && gx::line_dist(p, m) <= d.dual.max_gap && dir_near(m, p).is_some_and(|u| gx::dot(u, t) <= -d.dual.parallel_cos)
             });
-            hit += twin as usize;
+            if let Some((_, (_, m))) = twin {
+                hit += 1;
+                let q = gx::line_closest(p, m).0;
+                left += (gx::cross(t, gx::sub(q, p)) > 0.0) as usize;
+            }
         }
-        hit as f64 >= d.dual.share * (n + 1) as f64
+        let dual = hit as f64 >= d.dual.share * (n + 1) as f64;
+        (dual, dual.then_some(2 * left >= hit))
     };
+    let (mut dual_right, mut dual_left) = (0, 0);
     let mut duals = 0;
     let mut oneways = 0;
     for (pi, (wi, _)) in pieces.iter().enumerate() {
@@ -318,8 +369,13 @@ pub fn run(w: &mut World) -> Result<()> {
         // a carriageway of a divided road carries half the class's lanes and width; so does an
         // untold one-way street of a class whose lanes run both ways (a lane or more each way): it
         // carries one direction's
-        let dual = dual_of(pi);
+        let (dual, twin_left) = dual_of(pi);
         duals += dual as usize;
+        match twin_left {
+            Some(true) => dual_right += 1,
+            Some(false) => dual_left += 1,
+            None => {}
+        }
         let one_dir = !dual && is_oneway(c) && k.lanes >= 2.0 && c.f("lanes").is_none() && c.f("width").is_none();
         oneways += one_dir as usize;
         let part = if dual || one_dir { 0.5 } else { 1.0 };
@@ -329,9 +385,18 @@ pub fn run(w: &mut World) -> Result<()> {
         let width = c.f("width").filter(|x| *x >= d.width_valid[0] && *x <= d.width_valid[1]);
         // a parking lane inside the carriageway widens one sized from its travel lanes
         let lane_park = |s: usize| if matches(Some(&parking[s].position), &d.parking.in_carriageway) { parking[s].depth } else { 0.0 };
+        // a cycle lane inside the carriageway widens it too: its stated width, else the place's
+        let tag_side0 = |s: usize| if (s == 0) != rev { "left" } else { "right" };
+        let lane_cycle = |s: usize| -> f64 {
+            let v = c.s(&format!("cycleway_{}", tag_side0(s))).or(c.s("cycleway_both")).or(c.s("cycleway"));
+            if !matches(v, &d.cycle_lane.values) {
+                return 0.0;
+            }
+            c.f(&format!("cycleway_{}_width", tag_side0(s))).or(c.f("cycleway_both_width")).filter(|x| *x >= d.cycle_lane.width_valid[0] && *x <= d.cycle_lane.width_valid[1]).unwrap_or(d.cycle_lane.width)
+        };
         let (hw, width_inferred) = match (width, lanes) {
             (Some(wd), _) => ([wd / 2.0, wd / 2.0], false),
-            (None, Some(n)) => ([n as f64 * lw / 2.0 + lane_park(0), n as f64 * lw / 2.0 + lane_park(1)], false),
+            (None, Some(n)) => ([n as f64 * lw / 2.0 + lane_park(0) + lane_cycle(0), n as f64 * lw / 2.0 + lane_park(1) + lane_cycle(1)], false),
             (None, None) => {
                 inferred.push("width".to_string());
                 ([part * k.width / 2.0, part * k.width / 2.0], true)
@@ -370,6 +435,18 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     w.ledger.infer("street pieces read as one carriageway of a divided road (half lanes and width)", duals);
     w.ledger.infer("untold one-way street pieces given one direction's lanes and width (half their class's)", oneways);
+    // sidewalk tags carried along a named street to its pieces that state none
+    let keys: Vec<(String, String)> = tmp.iter().map(|t| { let (c, k) = &ways[pieces[t.0].0]; (c.s("name").unwrap_or("").to_string(), k.clone()) }).collect();
+    let carried = tags::carried_sidewalks(&keys, &tmp.iter().map(|t| t.4).collect::<Vec<_>>());
+    let mut carried_n = 0;
+    for (t, c) in tmp.iter_mut().zip(&carried) {
+        if let Some(b) = c {
+            t.4 = [Some(*b), Some(*b)];
+            t.7.push("sidewalk_from_continuing_street".into());
+            carried_n += 1;
+        }
+    }
+    w.ledger.infer("street pieces given the sidewalk tags of the same named street (all stating pieces agree)", carried_n);
     let mut verge_med: BTreeMap<String, f64> = BTreeMap::new();
     for (k, mut v) in verge_obs {
         v.sort_by(|a, b| a.total_cmp(b));
@@ -377,7 +454,22 @@ pub fn run(w: &mut World) -> Result<()> {
         w.ledger.param(&format!("street.observed_verge.{k}"), serde_json::json!(m), true, v.len());
         verge_med.insert(k, m);
     }
-    for (pi, hw, (min_hw, floor_hw), width_inferred, tags, walk_off, lanes_n, mut inferred, parking) in tmp {
+    // sidewalk presence from how built up each side is, fitted on the sides that state theirs
+    let blds: Vec<(P, f64)> = w.bld.iter().filter_map(|b| Some((geo::Centroid::centroid(&b.poly)?.0, geo::Area::unsigned_area(&b.poly)))).collect();
+    let lines: Vec<&[P]> = tmp.iter().map(|t| pieces[t.0].1.as_slice()).collect();
+    let front = tags::fronting(&lines, &blds, d.fronting.reach);
+    let stated: Vec<(f64, bool)> = tmp.iter().zip(&front).flat_map(|(t, f)| (0..2).filter_map(move |s| match (t.5[s], t.4[s]) {
+        (Some(_), _) => Some((f[s], true)),
+        (None, Some(b)) if t.6 > 0 => Some((f[s], b)),
+        _ => None,
+    })).collect();
+    let threshold = tags::fit_threshold(&stated, d.fronting.min_samples);
+    match threshold {
+        Some(t) => w.ledger.param("street.fronting_threshold", serde_json::json!(t), true, stated.len()),
+        None => w.ledger.gap("sidewalks from fronting buildings", format!("{} stated sides: too few of each answer to fit (the class share is used)", stated.len())),
+    }
+    let mut by_front = 0;
+    for ((pi, hw, (min_hw, floor_hw), width_inferred, tags, walk_off, lanes_n, mut inferred, parking), front) in tmp.into_iter().zip(front) {
         let (wi, pts) = &pieces[pi];
         let (c, class) = &ways[*wi];
         let rev = way_rev[*wi];
@@ -394,7 +486,13 @@ pub fn run(w: &mut World) -> Result<()> {
                 (None, None) if lanes_n == 0 => false,
                 (None, None) => {
                     inferred.push(format!("sidewalk_{}", if s == 0 { "left" } else { "right" }));
-                    k.sidewalk_share >= d.presence_share
+                    match threshold {
+                        Some(t) => {
+                            by_front += 1;
+                            front[s] >= t
+                        }
+                        None => k.sidewalk_share >= d.presence_share,
+                    }
                 }
             };
             if has {
@@ -404,7 +502,8 @@ pub fn run(w: &mut World) -> Result<()> {
                     v.sort_by(|a, b| a.total_cmp(b));
                     v[v.len() / 2]
                 });
-                let ww = c.f(&format!("sidewalk_{}_width", tag_side(s))).or(c.f("sidewalk_width")).or(line_w).unwrap_or(d.sidewalk_width);
+                let valid = |x: &f64| *x >= d.walk_width_valid[0] && *x <= d.walk_width_valid[1];
+                let ww = c.f(&format!("sidewalk_{}_width", tag_side(s))).filter(valid).or(c.f("sidewalk_width").filter(valid)).or(line_w).unwrap_or(d.sidewalk_width);
                 walk[s] = ww;
                 verge[s] = match walk_off[s] {
                     Some(o) => (o - hw[s] - ww / 2.0).max(0.0),
@@ -416,6 +515,7 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         }
         let si = streets.len();
+        let pts = &tags::round_bends(pts, &d.bends);
         let oneway = matches(c.s("oneway"), &d.oneway_yes) || matches(c.s("class"), &d.oneway_classes) || c.s("junction") == Some("roundabout");
         streets.push(Street {
             id: si,
@@ -439,12 +539,36 @@ pub fn run(w: &mut World) -> Result<()> {
             parking,
             inferred,
             filled: Vec::new(),
-            attrs: Default::default(),
+            attrs: tags::attrs_of(c, &d.attrs),
+            context: false,
         });
         edges.push(Edge { street: si, pts: pts.clone(), hw, min_hw, floor_hw, verge, walk, bridge: streets[si].bridge, width_inferred, width_stated: !width_inferred, kerb_seen: [false; 2], curbed: k.curbed, shared: lanes_n == 0, walk_line: walk_off });
     }
     w.ledger.observe("sidewalk lines merged into the street beside them", used_walk.iter().filter(|x| **x).count());
     w.ledger.observe("street edges", edges.len());
+    w.ledger.infer("street sides given sidewalks or none by how built up they are (fitted on stated sides)", by_front);
+    // the side traffic keeps to
+    let (right, left) = (rb_right + dual_right, rb_left + dual_left);
+    w.ledger.observe("roundabout ways and divided-road carriageways showing right-hand traffic", right);
+    w.ledger.observe("roundabout ways and divided-road carriageways showing left-hand traffic", left);
+    match tags::side_of(right, left, &d.side) {
+        Some(s) => w.map.meta.driving_side = s.to_string(),
+        None => w.ledger.gap("driving side", format!("{right} ways show right-hand traffic, {left} left-hand: too few or too mixed")),
+    }
+    // roads beyond the map square: a context ring, drawn and never built on
+    let ring = gx::minus(&gx::mp(gx::rect_poly(-w.half - d.context.ring, -w.half - d.context.ring, w.half + d.context.ring, w.half + d.context.ring)), &w.bounds);
+    for (c, class) in &ways {
+        let l = geo::LineString::new(c.line().unwrap().clone());
+        for piece in geo::BooleanOps::clip(&ring, &geo::MultiLineString::new(vec![l]), false).0 {
+            if piece.0.len() < 2 || gx::length(&piece.0) <= gx::gd().eps_len {
+                continue;
+            }
+            let k = d.class.get(class).or_else(|| d.class.get("default")).unwrap();
+            let hw = c.f("width").filter(|x| *x >= d.width_valid[0] && *x <= d.width_valid[1]).unwrap_or(k.width) / 2.0;
+            streets.push(Street { id: streets.len(), name: c.s("name").unwrap_or("").into(), class: class.clone(), line: gx::line_of(&piece.0), half: [hw, hw], lanes: k.lanes as u32, surface: c.s("surface").unwrap_or("").into(), context: true, ..Default::default() });
+        }
+    }
+    w.ledger.observe("street pieces in the context ring beyond the map square", streets.iter().filter(|s| s.context).count());
     w.net = Net { edges, carriage: gx::empty(), shared: gx::empty(), kerbside: gx::empty(), outer: gx::empty() };
     w.map.streets = streets;
     Ok(())

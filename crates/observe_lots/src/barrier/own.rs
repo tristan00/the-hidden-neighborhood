@@ -6,7 +6,8 @@ use map::claims::matches;
 use map::gx::{self, P};
 use map::schema::BarrierBase;
 use observe::world::World;
-use super::{Def, Draft, Imagery, Measure, Tally};
+use super::def::{Def, Imagery, Measure, Profile};
+use super::{Draft, Tally};
 
 /// what a barrier's own lidar shows
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -179,9 +180,61 @@ pub(super) fn stated<'a>(c: &map::claims::Claim, attrs: &[String], table: &'a [(
     attrs.iter().find_map(|a| c.s(a).and_then(|t| word_match(t, table)).map(|v| (v, a.clone())))
 }
 
+/// what the surface-height profile across a line shows (LOT49): at samples every `step` m, the
+/// highest cell near the line stands between the ridge heights over the ground on either side; it
+/// is narrow at half its height (a fence or wall) or green at its top and wider (a hedge). Some
+/// ("fence_or_wall" | "hedge", median height) when that share of samples agree, Some(("none", 0))
+/// when they do not, None without the raster
+pub(super) fn profile(w: &World, d: &Profile, line: &[P]) -> Option<(&'static str, f64)> {
+    let r = w.raster(&d.raster)?;
+    let b = r.band(&d.band)?;
+    let cov = w.cover.as_ref();
+    let pm = r.pixel_m();
+    let k = (d.across / pm).round() as i64;
+    let kc = (d.core / pm).round() as i64;
+    let ss = samples(line, d.step);
+    if ss.is_empty() {
+        return None;
+    }
+    let (mut fence, mut hedge) = (vec![], vec![]);
+    for &(p, n) in &ss {
+        let h: Vec<Option<f64>> = (-k..=k).map(|j| r.at(b, gx::add(p, gx::mul(n, j as f64 * pm))).map(|v| v as f64)).collect();
+        if h.iter().any(|x| x.is_none()) {
+            continue;
+        }
+        let h: Vec<f64> = h.into_iter().flatten().collect();
+        let med = |v: &[f64]| {
+            let mut v = v.to_vec();
+            v.sort_by(|a, b| a.total_cmp(b));
+            v[v.len() / 2]
+        };
+        let sc = d.side_cells.min(h.len() / 2).max(1);
+        let ground = med(&h[..sc]).min(med(&h[h.len() - sc..]));
+        let (jk, top) = (-kc..=kc).map(|j| (j, h[(j + k) as usize])).fold((0, f64::MIN), |m, x| if x.1 > m.1 { x } else { m });
+        let rel = top - ground;
+        if rel < d.ridge[0] || rel > d.ridge[1] {
+            continue;
+        }
+        let width = h.iter().filter(|v| **v > ground + rel / 2.0).count() as f64 * pm;
+        let green = cov.and_then(|c| c.at(gx::add(p, gx::mul(n, jk as f64 * pm)))).is_some_and(|c| d.green.iter().any(|g| g == c));
+        if green && width >= d.hedge_width {
+            hedge.push(rel);
+        } else if !green && width <= d.narrow {
+            fence.push(rel);
+        }
+    }
+    let (fs, hs) = (fence.len() as f64 / ss.len() as f64, hedge.len() as f64 / ss.len() as f64);
+    if fs.max(hs) < d.min_share {
+        return Some(("none", 0.0));
+    }
+    let (kind, mut v) = if fs >= hs { ("fence_or_wall", fence) } else { ("hedge", hedge) };
+    v.sort_by(|a, b| a.total_cmp(b));
+    Some((kind, v[v.len() / 2]))
+}
+
 /// a barrier's kind, form, material, base and height, fused over what its source states, what its
 /// own lidar shows and what the imagery shows
-pub(super) fn fuse(w: &World, d: &Def, dr: &mut Draft, t: &mut Tally) {
+pub(super) fn attributes(w: &World, d: &Def, dr: &mut Draft, t: &mut Tally) {
     let line: Vec<P> = dr.b.line.iter().map(|q| P { x: q[0], y: q[1] }).collect();
     let seen = measure(w, &d.own_lidar, &line);
     let lf = seen.as_ref().and_then(|s| s.form(&d.own_lidar));
@@ -192,6 +245,8 @@ pub(super) fn fuse(w: &World, d: &Def, dr: &mut Draft, t: &mut Tally) {
     let classed = seen.as_ref().is_some_and(|s| s.seen >= d.own_lidar.min_seen && s.veg.is_some());
     let img_hedge = !classed && green(w, &d.imagery, &line, d.own_lidar.sample).is_some_and(|g| g >= d.imagery.hedge_min);
     let (lf, fsrc, fhow) = if img_hedge { (Some("hedge"), isrc, "imagery") } else { (lf, lsrc, "lidar") };
+    // the surface profile across the line tells a hedge where the returns did not
+    let (lf, fhow) = if lf.is_none() && dr.prof.is_some_and(|p| p.0 == "hedge") { (Some("hedge"), "the lidar's surface profile") } else { (lf, fhow) };
     let b = &mut dr.b;
     let at = format!("({:.0}, {:.0})", b.line[0][0], b.line[0][1]);
     let untyped = b.kind == d.untyped;

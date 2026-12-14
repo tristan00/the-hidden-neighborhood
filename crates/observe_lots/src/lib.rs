@@ -1,8 +1,10 @@
-//! Observed lots: blocks, lots, frontages, drives, walks, barriers, gates.
+//! Observed lots: blocks, lots, frontages, drives, walks, barriers, gates, yards, and what detectors
+//! find in lots (pools, decks, sheds, parking bays, parked cars).
 //! Each concept is a module plus `defs/concepts/<name>.toml`, run in the order of
 //! `defs/pipeline.toml` against the shared world.
 
 pub mod block;
+pub mod detected;
 pub mod lot;
 pub mod frontage;
 pub mod drive;
@@ -23,6 +25,18 @@ pub fn run(name: &str, w: &mut World) -> Option<Result<()>> {
         "walk" => walk::run(w),
         "barrier" => barrier::run(w),
         "gate" => gate::run(w),
+        "yard" => lot::yard::run(w),
+        "detected" => detected::run(w),
         _ => return None,
     })
+}
+
+/// a concept's definition as a test reads it: measured values at their defaults (no evidence)
+#[cfg(test)]
+pub(crate) fn test_def<T: serde::de::DeserializeOwned>(name: &str) -> T {
+    map::defs::init(&map::defs::test_root());
+    let key = format!("concepts/{name}");
+    let mut v = map::defs::raw(&key).unwrap();
+    observe::est::resolve(&mut v, name, &Default::default(), &mut Default::default()).unwrap();
+    map::defs::typed(v, &key).unwrap()
 }

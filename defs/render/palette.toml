@@ -3,7 +3,7 @@
 # (crates/render_ground, render_plants, render_things); the rest is the plan's alone.
 px_per_m = 2.0
 background = [196, 214, 160]
-surface_order = ["water", "pool", "grass", "lawn", "vegetation", "mulch", "bare", "gravel", "turf", "track", "concrete", "asphalt", "sett", "paving", "parking_lane", "parking_bay", "cycle_track", "island", "driveway", "walk", "patio", "deck"]
+surface_order = ["water", "pool", "grass", "lawn", "vegetation", "mulch", "bare", "gravel", "turf", "track", "concrete", "asphalt", "sett", "paving", "parking_lane", "parking_bay", "cycle_track", "island", "driveway", "walk", "patio", "deck", "hot_tub"]
 building_default = [150, 150, 150]
 lot_outline = [120, 140, 100]
 curb = [240, 240, 240]
@@ -38,6 +38,8 @@ driveway = [170, 170, 165]
 walk = [215, 210, 200]
 patio = [200, 180, 160]
 deck = [160, 120, 80]
+# a hot tub: a pool's water, darker (a smaller, deeper, shaded shell)
+hot_tub = [60, 130, 170]
 turf = [70, 150, 70]
 track = [170, 80, 60]
 mulch = [120, 90, 60]
