@@ -10,12 +10,14 @@
 //! mapmaker floorplan <map dir> <building id> <out.png> [--json cams.json]  (floorplan.rs)
 //! mapmaker den_map <map dir> <out.png> [--json dens.json] [--shots shots.json]  (den_map.rs)
 //! mapmaker kingdom_map <map dir> <out.png>                           (kingdom_map.rs)
+//! mapmaker game <map dir> | game-check <map dir>                   (game_cmd.rs: the game layer again, its check)
 //! mapmaker check <map dir> | photos <map dir> [--fitted] | places | dump ...
 
 mod build;
 mod den_map;
 mod dump;
 mod floorplan;
+mod game_cmd;
 mod kingdom_map;
 mod map_probe;
 mod plan;
@@ -25,7 +27,7 @@ mod sheet;
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | probe <map dir> <x> <y> [--r M] [--png OUT] | check <map dir> | photos <map dir> [--fitted] | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID | verify --site ID | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K] | floorplan <map dir> <building id> <out.png> [--json cams.json] | den_map <map dir> <out.png> [--json dens.json] [--shots shots.json] | kingdom_map <map dir> <out.png> | dump ...";
+const USAGE: &str = "usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | probe <map dir> <x> <y> [--r M] [--png OUT] | check <map dir> | game <map dir> | game-check <map dir> | photos <map dir> [--fitted] | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID | verify --site ID | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K] | floorplan <map dir> <building id> <out.png> [--json cams.json] | den_map <map dir> <out.png> [--json dens.json] [--shots shots.json] | kingdom_map <map dir> <out.png> | dump ...";
 
 /// the value after the flag `k`
 pub(crate) fn arg(args: &[String], k: &str) -> Option<String> {
@@ -73,6 +75,8 @@ fn main() -> Result<()> {
         "den_map" => den_map::run(&args),
         "kingdom_map" => kingdom_map::run(&args),
         "dump" => dump::run(&args, &root),
+        "game" => game_cmd::game(&args),
+        "game-check" => game_cmd::check(&args),
         "places" => {
             print!("{}", map::places::table()?);
             Ok(())

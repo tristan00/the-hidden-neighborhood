@@ -22,7 +22,16 @@ no_lane_classes = "pedestrian"
 lane_width_valid = [2.4, 4.6]
 width_valid = [2.5, 60.0]
 presence_share = 0.5
+# sides no source describes: sidewalk presence from the building footprint within 40 m per metre of
+# street (a street-facing plot's depth: urban plots run 20-40 m deep, Panerai, Castex & Depaule,
+# Urban Forms 2004 ch. 7; Conzen 1960 burgage plots), the threshold fitted on
+# the place's sides that state theirs; at least 10 stated sides of each answer
+fronting = { reach = 40.0, min_samples = 10 }
 node_snap = 0.05
+
+# attributes kept on the street record as stated (claim attribute names: sources/osm.json `road`):
+# lamps read lit, signs maxspeed, wear smoothness, markings lane_markings and turn_lanes, decks layer
+attrs = ["lit", "maxspeed", "smoothness", "foot", "sidewalk_surface", "lane_markings", "turn_lanes", "layer", "handrail", "tracktype", "access", "service"]
 
 # renamed classes (first match wins); a way matching none keeps its own class
 # a road in a tunnel runs under the ground: not part of the surface network
@@ -96,3 +105,45 @@ default_orientation = "parallel"
 # of a 60-degree stall (4.8 m, ITE Parking Generation / Cerema) and a 90-degree stall (5.0 m, the
 # common European and US stall length)
 depth = { parallel = 2.0, diagonal = 4.8, perpendicular = 5.0 }
+
+
+# a register's road lines (evidence claims of kind `road` from a road database such as BD TOPO
+# troncon_de_route) lend what they state to the mapped way they run along, where the way states
+# nothing; a line runs along a way when half the way's samples lie within half a lane (1.5 m: the
+# registers' stated positional accuracy is about a metre) of it
+[register]
+kind = "road"
+attrs = ["width", "lanes", "maxspeed", "name", "surface", "cycleway", "oneway", "bridge", "layer"]
+share = 0.5
+reach = 1.5
+sample = 4.0
+
+# bends between unshared vertices are rounded: the curve's middle at most 0.6 m from the vertex (a
+# mapped vertex samples the road's centre within its tracing accuracy, about half a metre at
+# zoom 19 imagery), sampled every 10 degrees of turn; corners under 5 degrees are left as mapped
+[bends]
+max_offset = 0.6
+step_deg = 10.0
+min_turn = 5.0
+
+# the side traffic keeps to: roundabouts turn left under right-hand traffic (OSM wiki
+# Tag:junction=roundabout: ways drawn in the traffic's direction), the other carriageway of a
+# divided road lies on the left; at least 3 ways voting, 80 % agreeing
+[side]
+roundabout = "roundabout|circular"
+min_votes = 3
+share = 0.8
+
+# a cycle lane inside the carriageway (OSM cycleway[:side]=lane|shared_lane is not a lane of its own)
+# widens a carriageway sized from its lanes by its stated width, else 1.5 m (CROW 2016 cycle lane
+# 1.5-2.0 m; Cerema bande cyclable 1.5 m; NACTO bike lane 1.5 m / 5 ft minimum)
+[cycle_lane]
+values = "lane|opposite_lane"
+width = 1.5
+width_valid = [0.8, 3.0]
+
+# roads beyond the map square within this ring are kept for views down a street (a street seen
+# from the square's edge recedes about 100 m before buildings close the view at typical block
+# lengths of 80-120 m)
+[context]
+ring = 100.0

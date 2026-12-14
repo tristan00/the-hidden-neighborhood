@@ -1,0 +1,505 @@
+# Furniture and fittings in the rooms of interiors (crates/fill/src/interior/furnish.rs), placed by
+# fill/place's rows at the room anchors (crates/fill/src/anchor/room.rs). Nothing observes
+# furniture, so each row stands on its default: the share of its sites that get one. Shared values:
+# - emit = "furniture": a prop in the level's furniture list, its height the row's size[2];
+# - reach = 0.3, probe = 1.0, min_samples = 10: place's counting rule (defs/fill/place.toml); no
+#   furniture is observed, so the default always applies;
+# - clear = 0.9 m kept free beside each door: the 36 in (0.914 m) clear width of a door's way in
+#   (ICC A117.1-2017 section 403.5.1 clear width of walking surfaces);
+# - offset = half the piece's depth: it stands against the wall, its back on the wall line.
+# Sizes are the usual ones of Neufert, Architects' Data (4th ed., 2012), "Dwellings: furniture",
+# unless the row cites another. A share of 1.0 is a piece the room is named for (a bedroom's bed, a
+# bathroom's WC and basin, a kitchen's counter, sink and cooker): the corpus's room kinds
+# (defs/fill/floor_plans.toml, Modified Swiss Dwellings) are labelled by those fittings.
+
+# --- bedrooms ---------------------------------------------------------------------------------
+# A double bed in a bedroom of at least 11.5 m2 (the double bedroom of the Nationally Described
+# Space Standard, MHCLG 2015, table 1 note 7), a single bed in a smaller one (7.5 m2 single).
+[[row]]
+name = "bed_double"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9, large = 11.5 }
+when = { kind = ["bedroom"], large = ["yes"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.5, 2.0, 0.5]
+offset = 1.0
+default = [{ value = 1.0, source = "NDSS 2015 table 1 note 7: a double bedroom is at least 11.5 m2 and holds a double bed" }]
+why = "GAM56 GAM59 GAM60 GAM63"
+[[row]]
+name = "bed_single"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9, large = 11.5 }
+when = { kind = ["bedroom"], large = ["no"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.9, 2.0, 0.5]
+offset = 1.0
+default = [{ value = 1.0, source = "NDSS 2015 table 1 note 7: a single bedroom is at least 7.5 m2 and holds a single bed" }]
+why = "GAM56 GAM59 GAM60"
+# Nightstands either side of a double bed's head: 0.45 m wide, beside the 1.5 m bed with 0.05 m
+# between (0.75 + 0.05 + 0.225 = 1.0 along), their backs on the wall (1.0 - 0.2 = 0.8 back).
+[[row]]
+name = "nightstand"
+emit = "furniture"
+anchor = "room_wall"
+with = "bed_double"
+beside = [1.0, -0.8]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.45, 0.4, 0.55]
+default = [{ value = 1.0, source = "Neufert 4th ed. bedrooms: a double bed with a bedside table each side" }]
+why = "GAM56"
+[[row]]
+name = "nightstand"
+emit = "furniture"
+anchor = "room_wall"
+with = "bed_double"
+beside = [-1.0, -0.8]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.45, 0.4, 0.55]
+default = [{ value = 1.0, source = "Neufert 4th ed. bedrooms: a double bed with a bedside table each side" }]
+why = "GAM56"
+# A wardrobe on the wall across from the bed: 0.6 m deep (a hanger's width), 1.0 m wide, 2.0 m high.
+[[row]]
+name = "wardrobe"
+emit = "furniture"
+anchor = "room_opposite"
+at = { clear = 0.9 }
+when = { kind = ["bedroom"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.0, 0.6, 2.0]
+offset = 0.3
+default = [{ value = 1.0, source = "NDSS 2015 clause 10(h): each double or twin bedroom has 0.72 m2 of built-in storage (a 1.2 x 0.6 m wardrobe)" }]
+why = "GAM54 GAM59"
+
+# --- living rooms -----------------------------------------------------------------------------
+# Sofa against the longest free wall, a coffee table 0.4 m in front of it, the television across
+# the room facing it, a rug under the coffee table.
+[[row]]
+name = "sofa"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9 }
+when = { kind = ["living"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [2.0, 0.9, 0.85]
+offset = 0.45
+default = [{ value = 1.0, source = "Neufert 4th ed. living rooms: a three-seat sofa 2.0 x 0.9 m" }]
+why = "GAM56 GAM59 GAM60"
+[[row]]
+name = "coffee_table"
+emit = "furniture"
+anchor = "room_wall"
+with = "sofa"
+beside = [0.0, 0.9]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.0, 0.5, 0.45]
+default = [{ value = 1.0, source = "Neufert 4th ed. living rooms: a low table 0.3-0.45 m in front of the seats" }]
+why = "GAM56"
+[[row]]
+name = "rug"
+emit = "furniture"
+anchor = "room_wall"
+with = "sofa"
+beside = [0.0, 0.9]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [2.0, 1.4, 0.01]
+default = [{ value = 1.0, source = "Neufert 4th ed. living rooms: a 2.0 x 1.4 m rug under the seating group's table" }]
+why = "GAM63"
+[[row]]
+name = "tv"
+emit = "furniture"
+anchor = "room_opposite"
+at = { clear = 0.9 }
+when = { kind = ["living"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.2, 0.4, 0.6]
+offset = 0.2
+default = [{ value = 1.0, source = "US EIA Residential Energy Consumption Survey 2020 (televisions): nearly every home has one; one a living room" }]
+why = "GAM56"
+
+# --- dining -----------------------------------------------------------------------------------
+# A table for six in the middle of a dining room, a chair at each long side's middle.
+[[row]]
+name = "dining_table"
+emit = "furniture"
+anchor = "room_centre"
+at = { clear = 0.9 }
+when = { kind = ["dining"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.6, 0.9, 0.75]
+default = [{ value = 1.0, source = "Neufert 4th ed. dining: a table for six 1.6 x 0.9 m" }]
+why = "GAM56 GAM59"
+[[row]]
+name = "chair"
+emit = "furniture"
+anchor = "room_centre"
+with = "dining_table"
+beside = [0.0, 0.7]
+yaw = "face"
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.45, 0.45, 0.9]
+default = [{ value = 1.0, source = "Neufert 4th ed. dining: 0.6 m of table edge and a 0.45 m chair per diner" }]
+why = "GAM56 GAM63"
+[[row]]
+name = "chair"
+emit = "furniture"
+anchor = "room_centre"
+with = "dining_table"
+beside = [0.0, -0.7]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.45, 0.45, 0.9]
+default = [{ value = 1.0, source = "Neufert 4th ed. dining: 0.6 m of table edge and a 0.45 m chair per diner" }]
+why = "GAM56 GAM63"
+
+# --- kitchens ---------------------------------------------------------------------------------
+# The counter run on the longest free wall: 0.6 m deep, 0.9 m high. Where the wall holds 3.7 m the
+# run is a 2.4 m counter with the sink, a 0.6 m cooker at one end and a 0.7 m fridge at the other;
+# a shorter wall holds a 1.8 m counter with sink and cooker in it (NKBA Kitchen Planning Guidelines
+# 2012, guidelines 13-16: 36 in of preparation counter, 24 in beside the sink, 15 in beside the
+# fridge and cooker).
+[[row]]
+name = "kitchen_counter"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9, run = 3.7 }
+when = { kind = ["kitchen"], fits = ["yes"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [2.4, 0.6, 0.9]
+offset = 0.3
+default = [{ value = 1.0, source = "NKBA Kitchen Planning Guidelines 2012, guideline 13: preparation counter beside the sink" }]
+why = "GAM57 GAM59 GAM60"
+[[row]]
+name = "cooker"
+emit = "furniture"
+anchor = "room_wall"
+with = "kitchen_counter"
+beside = [-1.5, 0.0]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.6, 0.6, 0.9]
+default = [{ value = 1.0, source = "NKBA Kitchen Planning Guidelines 2012, guideline 16: the cooking surface with counter beside it" }]
+why = "GAM57"
+[[row]]
+name = "fridge"
+emit = "furniture"
+anchor = "room_wall"
+with = "kitchen_counter"
+beside = [1.55, 0.0]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.7, 0.65, 1.8]
+default = [{ value = 1.0, source = "US EIA RECS 2020 (refrigerators): virtually every home has one" }]
+why = "GAM57 GAM60"
+[[row]]
+name = "kitchen_counter_short"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9, run = 3.7 }
+when = { kind = ["kitchen"], fits = ["no"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.8, 0.6, 0.9]
+offset = 0.3
+default = [{ value = 1.0, source = "NKBA Kitchen Planning Guidelines 2012, guidelines 13-16 (minimum counter with sink and cooking surface)" }]
+why = "GAM57 GAM60"
+# An island in a kitchen of at least 14 m2: 1.8 x 0.9 m in the middle, leaving the 42 in (1.07 m)
+# work aisle of NKBA guideline 6 to the counter run.
+[[row]]
+name = "kitchen_island"
+emit = "furniture"
+anchor = "room_centre"
+at = { clear = 0.9, large = 14.0 }
+when = { kind = ["kitchen"], large = ["yes"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.8, 0.9, 0.9]
+default = [{ value = 1.0, source = "NKBA Kitchen Planning Guidelines 2012, guidelines 6-7: an island where 42 in work aisles remain; every kitchen that fits one gets one (no share measured)" }]
+why = "GAM58"
+
+# --- bathrooms --------------------------------------------------------------------------------
+# WC on the longest free wall, basin beside it; a bath across the room in a bathroom of at least
+# 4.4 m2 (BS 6465-2:2017 annex A: a bath 1.7 x 0.7 m, a WC and a basin with their activity spaces
+# need about 1.7 x 2.6 m), else a 0.9 m shower tray there.
+[[row]]
+name = "toilet"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9 }
+when = { kind = ["bathroom"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.4, 0.7, 0.8]
+offset = 0.35
+default = [{ value = 1.0, source = "IRC 2021 R306.1: every dwelling unit has a water closet, lavatory and bathtub or shower" }]
+why = "GAM59 GAM60"
+[[row]]
+name = "basin"
+emit = "furniture"
+anchor = "room_wall"
+with = "toilet"
+beside = [0.75, -0.1]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.6, 0.45, 0.85]
+default = [{ value = 1.0, source = "IRC 2021 R306.1; R307.1 figure: 15 in from a WC's centre to a fixture beside it" }]
+why = "GAM59 GAM60"
+[[row]]
+name = "bathtub"
+emit = "furniture"
+anchor = "room_opposite"
+at = { clear = 0.9, large = 4.4 }
+when = { kind = ["bathroom"], large = ["yes"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.7, 0.7, 0.55]
+offset = 0.35
+default = [{ value = 1.0, source = "BS 6465-2:2017 annex A: a bath fits beside the WC and basin from about 4.4 m2" }]
+why = "GAM59"
+[[row]]
+name = "shower"
+emit = "furniture"
+anchor = "room_opposite"
+at = { clear = 0.9, large = 4.4 }
+when = { kind = ["bathroom"], large = ["no"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.9, 0.9, 2.0]
+offset = 0.45
+default = [{ value = 1.0, source = "IRC 2021 P2708.1: a shower compartment at least 30 x 30 in, here a 900 mm tray" }]
+why = "GAM59"
+
+# --- work rooms -------------------------------------------------------------------------------
+[[row]]
+name = "desk"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9 }
+when = { kind = ["office"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.6, 0.8, 0.75]
+offset = 0.4
+default = [{ value = 1.0, source = "BS EN 527-1:2011: office work desk 1.6 x 0.8 m, 0.74 m high" }]
+why = "GAM59 GAM60"
+[[row]]
+name = "office_chair"
+emit = "furniture"
+anchor = "room_wall"
+with = "desk"
+beside = [0.0, 0.7]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.6, 0.6, 1.0]
+default = [{ value = 1.0, source = "BS EN 1335-1:2020: office work chair at a desk" }]
+why = "GAM63"
+# Classroom desks on a 1.4 x 1.6 m grid, 1.2 m in from the walls (a pupil's desk and chair with
+# the gangway behind: DfE Building Bulletin 103, 2014, classroom layouts), the teacher's desk on
+# the longest free wall.
+[[row]]
+name = "school_desk"
+emit = "furniture"
+anchor = "room_grid"
+at = { dx = 1.4, dy = 1.6, margin = 1.2, clear = 0.9 }
+when = { kind = ["classroom"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.2, 0.6, 0.71]
+default = [{ value = 1.0, source = "DfE Building Bulletin 103 (2014): 1.8-2.1 m2 a pupil in a general classroom; BS EN 1729-1:2015 size 6 desk 0.71 m high" }]
+why = "GAM33"
+[[row]]
+name = "desk"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9 }
+when = { kind = ["classroom"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.6, 0.8, 0.75]
+offset = 0.4
+default = [{ value = 1.0, source = "DfE Building Bulletin 103 (2014): a teaching wall with the teacher's desk" }]
+why = "GAM33"
+
+# --- shops and eating places ------------------------------------------------------------------
+# Shelving along the longest free wall of a selling floor, the counter with the till across from
+# it; tables for four on a 2.0 m grid in places that serve food (a 0.8 m table, chairs and a 0.6 m
+# gangway each way: Neufert 4th ed., restaurants, 1.6-2.0 m2 a seat).
+[[row]]
+name = "shop_shelf"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9 }
+when = { kind = ["shop"], category = ["!restaurant", "!fast_food", "!cafe", "!bar", "!fast_food_restaurant", "!casual_eatery"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [2.0, 0.5, 2.0]
+offset = 0.25
+default = [{ value = 1.0, source = "Neufert 4th ed. shops: wall shelving 0.3-0.6 m deep along the selling floor" }]
+why = "GAM31"
+[[row]]
+name = "shop_counter"
+emit = "furniture"
+anchor = "room_opposite"
+at = { clear = 0.9 }
+when = { kind = ["shop"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.8, 0.6, 1.0]
+offset = 0.9
+default = [{ value = 1.0, source = "Neufert 4th ed. shops: a counter with the till, the cashier's 0.6 m behind it" }]
+why = "GAM31"
+[[row]]
+name = "table"
+emit = "furniture"
+anchor = "room_grid"
+at = { dx = 2.0, dy = 2.0, margin = 1.0, clear = 0.9 }
+when = { kind = ["shop"], category = ["restaurant", "fast_food", "cafe", "bar", "fast_food_restaurant", "casual_eatery"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.8, 0.8, 0.75]
+default = [{ value = 1.0, source = "Neufert 4th ed. restaurants: 1.6-2.0 m2 a seat, tables for four on about a 2 m grid" }]
+why = "GAM31"
+# The back room of a place that serves food is its kitchen: a counter run along its longest wall.
+[[row]]
+name = "kitchen_counter"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9 }
+when = { kind = ["store"], unit = ["no"], category = ["restaurant", "fast_food", "cafe", "fast_food_restaurant", "casual_eatery"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [2.4, 0.7, 0.9]
+offset = 0.35
+default = [{ value = 1.0, source = "FDA Food Code 2022 4-301.12: a food establishment has a handwashing and preparation sink in its kitchen" }]
+why = "GAM32"
+
+# --- garages, sheds, basements ----------------------------------------------------------------
+# A garage's workbench on its longest free wall and shelving across from it (no car: no vehicle is
+# made up); a shed's shelving on its longest free wall.
+[[row]]
+name = "workbench"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9 }
+when = { kind = ["garage"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.8, 0.6, 0.9]
+offset = 0.3
+default = [{ value = 1.0, source = "Neufert 4th ed. garages: a 0.6 m deep bench along a wall clear of the car's 5.0 x 2.5 m bay" }]
+why = "GAM35"
+[[row]]
+name = "shelving"
+emit = "furniture"
+anchor = "room_opposite"
+at = { clear = 0.9 }
+when = { kind = ["garage"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.8, 0.45, 1.8]
+offset = 0.225
+default = [{ value = 1.0, source = "Neufert 4th ed. garages: storage shelving 0.4-0.5 m deep" }]
+why = "GAM35"
+[[row]]
+name = "shelving"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9 }
+when = { kind = ["store"], class = ["outbuilding"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.8, 0.45, 1.8]
+offset = 0.225
+default = [{ value = 1.0, source = "Neufert 4th ed. sheds and stores: shelving 0.4-0.5 m deep along a wall" }]
+why = "GAM34"
+# A basement holds the heating appliance and the water heater (IRC 2021 R303.10: every dwelling has
+# heating; R306.4: hot water to its fixtures; M1305.1.4: appliances in basements with a 30 x 30 in
+# working space in front), side by side on its longest free wall.
+[[row]]
+name = "furnace"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9 }
+when = { kind = ["basement"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.6, 0.75, 1.2]
+offset = 0.375
+default = [{ value = 1.0, source = "IRC 2021 R303.10 heating facilities; M1305.1.4 appliances in basements" }]
+why = "GAM61"
+[[row]]
+name = "water_heater"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9 }
+when = { kind = ["basement"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.55, 0.55, 1.5]
+offset = 1.0
+default = [{ value = 1.0, source = "IRC 2021 R306.4 hot water supply to fixtures; M1305.1.4 appliances in basements" }]
+why = "GAM61"
+
+# --- lights -----------------------------------------------------------------------------------
+# A ceiling light in the middle of every room of a storey or basement (NFPA 70 National Electrical
+# Code 2020, 210.70(A): a wall-switched lighting outlet in every habitable room, bathroom, hallway,
+# stairway and garage). Its height is the fitting's drop from the ceiling.
+[[row]]
+name = "ceiling_light"
+emit = "furniture"
+anchor = "room_centre"
+when = { level = ["storey", "basement"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.3, 0.3, 0.15]
+attrs = { mount = "ceiling" }
+default = [{ value = 1.0, source = "NFPA 70 (NEC) 2020 210.70(A)(1)-(2): a lighting outlet in every habitable room, bathroom, hallway, stairway and garage" }]
+why = "EVL-064"

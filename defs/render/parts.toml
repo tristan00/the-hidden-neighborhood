@@ -1122,6 +1122,68 @@ parts = [
   { shape = "box", at = [0, "d/2", 0.3], size = ["w", "d", "h - 0.6"], colour = [190, 185, 175], tint = true },
   { shape = "box", at = [0, "d/2", "h - 0.3"], size = ["w + 0.1", "d + 0.04", 0.3], colour = [190, 185, 175], tint = true },
 ]
+# wall and eave dress fill/facade lays (defs/fill/facade.toml [[ornament]], [industrial],
+# [vestibule]), each at its point on the wall line, its size the element's:
+# a rusticated ground storey: courses of dressed blocks with sunk joints, a course 0.5 m high (the
+# refends of the Parisian immeuble, Loyer 1987: courses about half a metre) and a 0.04 m joint
+[kind.rustication]
+size = [10.0, 0.02, 3.5]
+material = "wall"
+parts = [{ shape = "box", at = [0, "d/2", "0.5 * i"], size = ["w", "d", 0.46], colour = [190, 185, 175], tint = true, repeat = { n = "floor(h / 0.5)" } }]
+# a parapet on a flat roof's edge: a wall standing on the wall's top inside its line, a coping
+# 0.05 m proud either side and 0.05 m thick on it
+[kind.parapet]
+size = [10.0, 0.2, 0.76]
+material = "wall"
+parts = [
+  { shape = "box", at = [0, "-d/2", 0], size = ["w", "d", "h"], colour = [190, 185, 175], tint = true },
+  { shape = "box", at = [0, "-d/2", "h"], size = ["w", "d + 0.1", 0.05], colour = [175, 172, 165] },
+]
+# eave brackets, rafter tails and vigas: one piece (`piece` wide) every `spacing` along the eave,
+# under it, reaching `d` out (vars: the facade table's spacing and piece, where the element does
+# not state them); a bracket steps down to the wall
+[kind.bracket]
+size = [10.0, 0.45, 0.45]
+vars = { spacing = 1.3, piece = 0.15 }
+material = "trim"
+parts = [
+  { shape = "box", at = ["-w/2 + spacing * (i + 0.5)", "d/2", "h/2"], size = ["piece", "d", "h/2"], colour = [190, 185, 175], tint = true, repeat = { n = "floor(w / spacing)" } },
+  { shape = "box", at = ["-w/2 + spacing * (i + 0.5)", "d/4", 0], size = ["piece", "d/2", "h/2"], colour = [190, 185, 175], tint = true, repeat = { n = "floor(w / spacing)" } },
+]
+[kind.rafter_tail]
+size = [10.0, 0.45, 0.14]
+vars = { spacing = 0.406, piece = 0.038 }
+material = "trim"
+parts = [{ shape = "box", at = ["-w/2 + spacing * (i + 0.5)", "d/2", 0], size = ["piece", "d", "h"], colour = [236, 234, 228], tint = true, repeat = { n = "floor(w / spacing)" } }]
+[kind.viga]
+size = [10.0, 0.6, 0.2]
+vars = { spacing = 0.61, piece = 0.2 }
+material = "trim"
+parts = [{ shape = "box", at = ["-w/2 + spacing * (i + 0.5)", "d/2", 0], size = ["piece", "d", "h"], colour = [140, 105, 70], tint = true, repeat = { n = "floor(w / spacing)" } }]
+# corner boards finishing siding at a corner: painted timber, white (the commonest trim colour)
+[kind.corner_board]
+size = [0.09, 0.025, 6.0]
+material = "trim"
+parts = [{ shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [236, 234, 228], tint = true }]
+# a concrete dado at the foot of a clad wall
+[kind.dado]
+size = [10.0, 0.02, 2.1]
+material = "wall"
+parts = [{ shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [180, 178, 170], tint = true }]
+# a dock bumper of black rubber, its top at the dock (its bollards are the bollard row, in the
+# colour fill/facade states)
+[kind.dock_bumper]
+size = [0.25, 0.11, 0.51]
+material = "prop"
+parts = [{ shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [30, 30, 30] }]
+# a vestibule standing out from an entrance: glazed walls and front on a frame, a flat roof
+[kind.vestibule]
+size = [2.0, 2.1, 2.4]
+material = "glass"
+parts = [
+  { shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [170, 195, 205] },
+  { shape = "box", at = [0, "d/2", "h"], size = ["w + 0.1", "d + 0.1", 0.15], material = "trim", colour = [56, 62, 66] },
+]
 # wall fittings: an air-conditioning condenser 0.9 x 0.35 x 0.6 m on brackets with its fan; a meter
 # box 0.4 x 0.2 x 0.6 m; a hose reel; a wall lantern; ivy as a sheet of leaves on the wall
 [kind.condenser]

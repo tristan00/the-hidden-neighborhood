@@ -63,7 +63,8 @@ pub struct Manifest {
     #[serde(default)]
     #[allow(dead_code)]
     pub notes: Vec<String>,
-    /// facts (fused into the map), evidence (only measures values), raster, verification
+    /// facts (fused into the map), evidence (only measures values), raster, verification, game
+    /// (read by the game layer only, never by the map builder)
     pub role: String,
     pub adapter: String,
     pub priority: i64,
@@ -94,7 +95,7 @@ pub struct Manifest {
     pub rules: Vec<Rule>,
 }
 
-pub const ROLES: [&str; 4] = ["facts", "evidence", "raster", "verification"];
+pub const ROLES: &[&str] = &["facts", "evidence", "raster", "verification", "game"];
 
 impl Manifest {
     /// the boxes reach the square and, where the manifest names countries, the place (`country`,

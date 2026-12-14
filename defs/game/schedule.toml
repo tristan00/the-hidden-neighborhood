@@ -1,0 +1,94 @@
+# Schedules (crates/game/src/schedule.rs): a weekday and a weekend day for every resident and
+# visitor, in local solar hours. The templates are game rules shaped on time-use surveys: the
+# American Time Use Survey 2022 (BLS: employed people leave for work around 07:00-08:30 and are home
+# by 17:30-18:30 on weekdays; sleep about 9 h a day across all ages, from about 22:30-23:30) and
+# INSEE enquête Emploi du temps 2010 (similar hours, meals later). The templates are not measured
+# at any place; what is drawn per person is the shift below.
+
+# each person's chronotype shifts all their acts by a normal draw of this SD (h): the spread of
+# mid-sleep on free days in the Munich ChronoType Questionnaire population is about 1 h SD
+# (Roenneberg et al. 2007, Sleep Medicine Reviews 11:429); work days constrain it, so 0.75 h
+chronotype_sd = 0.75
+# and each act moves by up to this much (h) either way: a game rule
+jitter = 0.25
+# a gardener (trait gardener above this) gardens on days the sun is up for at least garden_daylight
+# hours: game rules
+gardener = 0.6
+garden_daylight = 12.0
+# on the weekend, for garden_h hours starting garden_before_sunset hours before sunset (ATUS 2022:
+# lawn and garden care peaks in the late afternoon; those who garden spend about 2 h - a game rule)
+garden_before_sunset = 4.0
+garden_h = 1.5
+# bins go out the evening before the waste day at this hour, and come in on the day at this hour
+bins_out = 20.0
+bins_in = 18.0
+# daylight hours above which the day dresses light, below which warm: game rules on day length
+light_above_h = 14.0
+warm_below_h = 10.0
+
+# a cat's roaming among the neighbours stays within this many metres of home: urban cats' home
+# ranges average about 1-2 ha (Kays et al. 2020, Animal Conservation 23:516), a radius of 45-80 m
+cat_range_m = 45.0
+# the share of roaming a cat spends in its own garden (the old pet week, remote gamify/week.rs: 55 %)
+cat_own_share = 0.55
+
+# tendencies drawn per resident, evenly in [0, 1], plus these shifts by role (game rules)
+tendencies = ["watchful", "gardener", "territorial", "curious", "tidy"]
+# templates: [hour, what, place]; "place" is home, garden, kerb, away, street, store
+# (a store of the place, drawn), yard (a cat's own garden), neighbours (a neighbour's garden)
+[role.commuter]
+weekday = [[0.0, "sleep", "home"], [6.5, "home", "home"], [7.75, "work", "away"], [17.75, "home", "home"], [23.0, "sleep", "home"]]
+weekend = [[0.0, "sleep", "home"], [8.0, "home", "home"], [10.5, "shop", "store"], [12.0, "home", "home"], [15.0, "out", "street"], [17.0, "home", "home"], [23.5, "sleep", "home"]]
+[role.home_worker]
+weekday = [[0.0, "sleep", "home"], [7.0, "home", "home"], [8.5, "work", "home"], [12.5, "shop", "store"], [13.25, "work", "home"], [18.0, "home", "home"], [23.0, "sleep", "home"]]
+weekend = [[0.0, "sleep", "home"], [8.0, "home", "home"], [10.5, "shop", "store"], [12.0, "home", "home"], [15.0, "out", "street"], [17.0, "home", "home"], [23.5, "sleep", "home"]]
+[role.shift]
+weekday = [[0.0, "work", "away"], [6.5, "home", "home"], [7.5, "sleep", "home"], [14.5, "home", "home"], [16.0, "shop", "store"], [17.0, "home", "home"], [21.5, "work", "away"]]
+weekend = [[0.0, "sleep", "home"], [9.0, "home", "home"], [11.0, "shop", "store"], [12.5, "home", "home"], [16.0, "out", "street"], [18.0, "home", "home"], [23.5, "sleep", "home"]]
+[role.at_home]
+weekday = [[0.0, "sleep", "home"], [7.5, "home", "home"], [10.0, "shop", "store"], [11.0, "home", "home"], [15.0, "out", "street"], [16.5, "home", "home"], [23.0, "sleep", "home"]]
+weekend = [[0.0, "sleep", "home"], [8.0, "home", "home"], [10.5, "shop", "store"], [12.0, "home", "home"], [15.0, "out", "street"], [17.0, "home", "home"], [23.0, "sleep", "home"]]
+[role.student]
+weekday = [[0.0, "sleep", "home"], [7.5, "home", "home"], [8.5, "study", "away"], [17.0, "home", "home"], [20.0, "out", "street"], [22.5, "home", "home"], [24.0, "sleep", "home"]]
+weekend = [[0.0, "sleep", "home"], [10.0, "home", "home"], [13.0, "out", "street"], [18.0, "home", "home"], [21.0, "out", "street"], [23.5, "home", "home"]]
+# the child's "school" act starts at the place's school start and the act after it at the school
+# end (defs/game/census.toml)
+[role.child]
+weekday = [[0.0, "sleep", "home"], [7.0, "home", "home"], [8.0, "school", "away"], [15.0, "home", "home"], [16.0, "garden", "garden"], [17.5, "home", "home"], [20.5, "sleep", "home"]]
+weekend = [[0.0, "sleep", "home"], [7.5, "home", "home"], [10.0, "garden", "garden"], [12.0, "home", "home"], [15.0, "out", "street"], [17.0, "home", "home"], [20.5, "sleep", "home"]]
+[role.senior]
+weekday = [[0.0, "sleep", "home"], [7.0, "home", "home"], [9.5, "shop", "store"], [10.5, "out", "street"], [11.5, "home", "home"], [22.0, "sleep", "home"]]
+weekend = [[0.0, "sleep", "home"], [7.5, "home", "home"], [10.0, "out", "street"], [11.5, "home", "home"], [22.0, "sleep", "home"]]
+# dogs are let out early and late (the old pet week: 06:42 and 21:48, remote gamify/week.rs) and
+# walked once by an adult; cats roam their own garden or the neighbours' until after dark
+[role.dog]
+weekday = [[0.0, "sleep", "home"], [6.7, "let_out", "garden"], [7.0, "home", "home"], [18.5, "walk_dog", "street"], [19.25, "home", "home"], [21.8, "let_out", "garden"], [22.0, "sleep", "home"]]
+weekend = [[0.0, "sleep", "home"], [7.5, "let_out", "garden"], [8.0, "home", "home"], [10.0, "walk_dog", "street"], [11.0, "home", "home"], [21.8, "let_out", "garden"], [22.0, "sleep", "home"]]
+[role.cat]
+weekday = [[0.0, "roam", "yard"], [6.0, "home", "home"], [9.0, "roam", "yard"], [13.0, "home", "home"], [17.0, "roam", "neighbours"], [23.0, "home", "home"]]
+weekend = [[0.0, "roam", "yard"], [6.0, "home", "home"], [9.0, "roam", "yard"], [13.0, "home", "home"], [17.0, "roam", "neighbours"], [23.0, "home", "home"]]
+[shift]
+senior = { gardener = 0.2, watchful = 0.2 }
+child = { curious = 0.3, tidy = -0.3 }
+dog = { territorial = 0.3, watchful = 0.3 }
+cat = { curious = 0.3 }
+
+# reflexes the sim reads (game rules from the old reflexes, remote gamify/reflexes.rs): an alert
+# person investigates a noise within investigate_m; a resident chases an animal when territorial
+# above chase_territorial; dogs always chase; cats chase animals up to cat_chase_length times their
+# own length
+[reflex]
+investigate_m = 30.0
+chase_territorial = 0.35
+dogs_chase = true
+cat_chase_length = 1.1
+
+# street visitors (game rules; counts from the old street visitors, remote gamify.rs): each store
+# has `staff` people working its hours and `shoppers` visits a day of `visit_h` hours each; each
+# walkway carries `passers` walks a day between 07:00 and 22:00
+[visitors]
+staff = 1
+shoppers = 3
+visit_h = 0.25
+passers = 8
+passer_hours = [7.0, 22.0]

@@ -1,0 +1,9 @@
+# Yards around a lot's main building (LOT33): the open land at 0.5 m cells, by its place in the
+# building's frame (front, back, side), outlines simplified within 0.25 m; yards under 4 m2 (a strip
+# a cell or two wide along the building) are not recorded.
+cell = 0.5
+min_area = 4.0
+smooth = 0.25
+# building classes standing apart from the house (defs/concepts/building.toml: garages and sheds are
+# outbuildings)
+outbuilding_classes = "outbuilding"

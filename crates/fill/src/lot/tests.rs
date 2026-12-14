@@ -19,7 +19,7 @@ fn lots(n: usize) -> Map {
 }
 
 fn fence(a: [f64; 2], b: [f64; 2]) -> Barrier {
-    Barrier { kind: "fence".into(), material: "wood".into(), line: vec![a, b], height: 1.8, gates: vec![], lot: None, inferred: false, source: "lidar".into(), form: "panel".into(), base: None, thickness: None, see_through: None, attr_src: Default::default(), filled_by: String::new() }
+    Barrier { kind: "fence".into(), material: "wood".into(), line: vec![a, b], height: 1.8, gates: vec![], lot: None, inferred: false, source: "lidar".into(), form: "panel".into(), base: None, thickness: None, see_through: None, attr_src: Default::default(), filled_by: String::new(), ..Default::default() }
 }
 
 #[test]

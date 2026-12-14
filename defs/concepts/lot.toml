@@ -1,9 +1,15 @@
 # Lots from parcels; derived lots only around houses no parcel covers.
 # Parcel land-use values are matched by word (codes differ by publisher): non-house words win.
-residential_use = "RESIDEN|DWELL|DWLG|FAMILY|FAM |SINGLE|DUPLEX|TRIPLEX|CONDO|TOWNHOUSE|MOBILE HOME|R-1|R1 "
-non_house_use = "COMMERC|INDUSTR|EXEMPT|VACANT|RESTAURANT|OFFICE|RETAIL|CHURCH|SCHOOL|PARK|UTILIT|RAILROAD|AGRIC|APARTMENT|GOVERN|PARKING|WAREHOUSE"
+# The same words read a building's stated use where the parcel states none (LOT7): OSM building:use
+# values (residential, commercial, ...) and register usage text (BD TOPO usage_1 Résidentiel,
+# Commercial et services, Industriel, Agricole, Religieux, Sportif; ALKIS Wohnhaus).
+residential_use = "RESIDEN|RÉSIDEN|WOHN|DWELL|DWLG|FAMILY|FAM |SINGLE|DUPLEX|TRIPLEX|CONDO|TOWNHOUSE|MOBILE HOME|R-1|R1 "
+non_house_use = "COMMERC|INDUSTR|EXEMPT|VACANT|RESTAURANT|OFFICE|RETAIL|CHURCH|SCHOOL|PARK|UTILIT|RAILROAD|AGRIC|APARTMENT|GOVERN|PARKING|WAREHOUSE|RELIGI|SPORT"
 house_class = "house"
 accessory_class = "outbuilding"
+# a building whose source states only that it is a building (OSM building=yes): the parcel's
+# dwelling use may make it a house
+untyped_types = "yes"
 public_use = "park|school|recreation_ground|cemetery|playground|pitch|religious|hospital|university|college|railway"
 edge_tol = 0.5
 
@@ -17,3 +23,77 @@ unit_on_building = 0.5
 cell = 1.0
 max_dist = 40.0
 min_area = 60.0
+
+# A parcel holding a row of houses whose footprints share party walls (outlines within 0.2 m along
+# more than 0.2 x 0.2 m, so a corner touch is not a wall) is split per unit by nearest footprint at
+# 0.5 m cells (LOT34); a piece under 20 m2 keeps the parcel whole.
+[terrace]
+touch = 0.2
+cell = 0.5
+min_area = 20.0
+
+# What a parcel states of its lot (LOT10, BLD86, LOT12): claim attribute -> lot fact (the parcel
+# manifests' field_words name the claim attributes)
+[facts]
+attrs = { year_built = "year", stories = "storeys", units = "units", garage = "garage", garage_area = "garage_area", wall = "wall", roof_cover = "roof_cover" }
+# a year built before the oldest standing buildings recorded in a parcel register or after this
+# year is a placeholder (0, 9999), not a year
+year_valid = [1000.0, 2030.0]
+storeys_valid = [1.0, 100.0]
+units_valid = [1.0, 5000.0]
+# wall and roof cover words (county CAMA exterior wall and roof cover fields) -> materials
+material_words = [
+  ["brick", ["brick"]],
+  ["stone", ["stone"]],
+  ["stucco", ["stucco", "plaster"]],
+  ["wood", ["wood", "frame", "clapboard", "shingle_siding", "cedar"]],
+  ["vinyl", ["vinyl", "aluminum_siding", "aluminium_siding"]],
+  ["concrete", ["concrete", "block", "cinder"]],
+  ["asphalt_shingle", ["asphalt", "composition", "comp_sh"]],
+  ["metal", ["metal", "steel", "tin"]],
+  ["slate", ["slate"]],
+  ["tile", ["tile", "clay"]],
+]
+
+[facts.garage]
+words = [
+  ["absent", ["none", "no_garage"]],
+  ["carport", ["carport"]],
+  ["detached", ["detached", "det_"]],
+  ["attached", ["attached", "att_", "built_in", "basement"]],
+]
+car_words = ["car", "stall"]
+# a garage's floor area per car: 230 sq ft (21.4 m2), the county assessors' garage size convention
+# ORIGIN catalogue.rs read (Franklin County, Ohio CAMA); a 2-car garage of 24 x 24 ft is 576 sq ft
+area_per_car = 21.4
+cars_valid = [1.0, 6.0]
+
+# The lot model (LOT22-26): a network trained by tools/setup.py (defs/models/lot) on parcels as
+# truth, run on the orthophoto, the surface height and the map's planes; its raster gives per cell
+# the chance of lying inside a lot, on a lot boundary, and the closeness to a lot's centre.
+# ORIGIN area_describer partition.rs values: cells inside where the chance is over 0.5; the basin
+# level is the centre map less half the boundary map, blurred twice by 1/4-1/2-1/4; basins whose peak
+# rises less than 0.06 over the saddle merge; borders weaker than 0.3 on average join basins; a home
+# holds 80 cells of a basin (20 m2 at 0.5 m), a footprint of at most 1600 cells is joined whole when
+# a piece holds an eighth of its main part; basins under 160 cells (40 m2) or homeless drop; 4 rounds;
+# a 3 x 3 majority twice; outlines simplified within 1.1 m (1.6 m where two lots share the line); lots
+# under 30 m2 drop. A parcel holding 3 homes and no flats is split by it (lot_net.rs shared_lots).
+[model]
+raster = "lot_model"
+bands = ["inside", "boundary", "centre"]
+mask = 0.5
+boundary_weight = 0.5
+blur_passes = 2
+persist = 0.06
+weak = 0.3
+home_cells = 80
+whole_cells = 1600
+min_cells = 160
+share_of_main = 0.125
+rounds = 4
+window = 1
+passes = 2
+tol = 1.1
+tol_shared = 1.6
+min_area = 30.0
+split_homes = 3

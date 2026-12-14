@@ -1,35 +1,43 @@
 //! mapview: a mapmaker map in 3D, in a window or rendered to image files.
 //!
-//! mapview <map> [--fov DEG] [--cam x,y,yaw,pitch[,z]] [--top [--span M]]
-//! mapview <map> --shot file.png [--size WxH] [same view options]
-//! mapview <map> --poses list.json [--size WxH]
+//! mapview <map> [--fov DEG] [--cam x,y,yaw,pitch[,z]] [--abs] [--top [--span M]]
+//! mapview <map> --shot file.png [--size WxH] [same view options] [time options]
+//! mapview <map> --poses list.json [--size WxH] [--bench N] [time options]
+//! time options: --hour H (local solar), --day-of-year D, --when 'YYYY-MM-DD hh:mm:ss+hh:mm',
+//! --weather NAME (defs/render/weather.toml); --materials draws the material sheet instead.
 //!
 //! <map> is a build directory (holding map.json), a map.json, or a build name under out/.
-//! A poses list is JSON: [{"out": "a.png", "cam": [x, y, yaw, pitch, z?], "top": span?, "fov": deg?}].
+//! A poses list is JSON: [{"out": "a.png", "cam": [x, y, yaw, pitch, z?], "top": span?, "fov": deg?,
+//! "absolute": bool?, "hour": h?, "day": d?, "when": "...", "weather": "..."}].
 //!
 //! The area crates (render_ground, render_buildings, render_plants, render_things) turn the map
-//! into pieces; this crate draws them with the engine: window, camera and controls, sun and sky,
-//! the material table, and the offline frames.
+//! into pieces; this crate draws them with the engine: camera and controls, sun, sky and lamps,
+//! the material table, chunks and detail, the offline frames, the window's interface and sounds.
 
-mod args;
-mod cam;
-mod controls;
+mod audio;
+mod camera;
 mod defs;
 mod light;
-mod scene;
+mod material;
 mod shots;
+mod stream;
+mod ui;
 
 use anyhow::Result;
 use bevy::app::ScheduleRunnerPlugin;
-use bevy::camera::{Exposure, RenderTarget};
+use bevy::camera::RenderTarget;
 use bevy::log::{Level, LogPlugin};
 use bevy::prelude::*;
-use bevy::render::render_resource::TextureFormat;
-use bevy::render::view::{DebandDither, Msaa, Tonemapping};
+use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::window::{ExitCondition, WindowResolution};
 use bevy::winit::WinitPlugin;
+use camera::controls::{View, Walls};
+use camera::{collide::Solids, Cam, Mode};
 use defs::Defs;
+use light::Conditions;
 use std::path::PathBuf;
+use std::time::Instant;
+use stream::{stats::Stats, Chunks, Detail};
 
 /// the map being shown
 #[derive(Resource)]
@@ -47,53 +55,82 @@ fn main() -> Result<()> {
     let root = std::env::var_os("MAPMAKER_ROOT").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
     map::defs::init(&root);
     let defs = Defs::load()?;
-    let a = args::parse(&argv, &root, &defs)?;
-    let map = args::read_map(&a.map)?;
-    let ground = |c: &mut cam::Cam| c.ground = map.terrain.as_ref().map_or(0.0, |t| t.at([c.x, c.y]));
-    let pieces = scene::pieces(&map, &defs)?;
-    let lens = Lens { fov: a.fov, far: scene::reach(&pieces) };
+    defs.materials.check()?;
+    let mut a = shots::args::parse(&argv, &root, &defs)?;
+    let map = shots::args::read_map(&a.map)?;
+    let ground = |c: &mut Cam| c.ground = map.terrain.as_ref().map_or(0.0, |t| t.at([c.x, c.y]));
+    let sheet = &defs.materials.sheet;
+    let pieces = if a.sheet { shots::sheet::pieces(&defs.materials, sheet) } else { stream::pieces(&map, &defs)? };
+    if a.sheet && !argv.iter().any(|x| x == "--cam" || x == "--poses") {
+        // the sheet's own camera, unless one is given; the sheet stands on the zero plane, wherever
+        // the map's ground is
+        let mut c = shots::sheet::camera(&defs.materials, sheet, a.fov, defs.camera.eye);
+        c.absolute = true;
+        a.cam = c.clone();
+        for s in a.shots.iter_mut().flatten() {
+            s.cam = c.clone();
+        }
+    }
+    let lens = Lens { fov: a.fov, far: stream::reach(&pieces) };
+    let started = Instant::now();
+    let chunks = stream::chunks(&pieces, &defs)?;
+    let stats = Stats { build_s: started.elapsed().as_secs_f64(), ..default() };
+    let conditions = light::conditions(&defs, &map.meta, a.when.day, a.when.hour, a.when.utc.as_deref(), a.when.weather.as_deref())?;
     let mut app = App::new();
     let log = LogPlugin { level: Level::WARN, ..default() };
-    match a.shots {
+    match a.shots.take() {
         Some(mut list) => {
             for s in &mut list {
                 ground(&mut s.cam);
             }
-            app.add_plugins((DefaultPlugins.set(log).set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() }).disable::<WinitPlugin>(), ScheduleRunnerPlugin::run_loop(std::time::Duration::ZERO)));
+            // offline: no window, no input, no sound, none of the interface
+            let plugins = DefaultPlugins.set(log).set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() }).disable::<WinitPlugin>().disable::<bevy::audio::AudioPlugin>();
+            app.add_plugins((plugins, ScheduleRunnerPlugin::run_loop(std::time::Duration::ZERO)));
             shots::plugin(&mut app);
-            app.insert_resource(shots::Shots::new(list));
+            app.insert_resource(shots::Shots::new(list, a.bench)).insert_resource(Detail { tiers: false });
             let size = a.size;
             app.add_systems(Startup, move |mut commands: Commands, mut images: ResMut<Assets<Image>>, defs: Res<Defs>| {
                 let mut img = Image::new_target_texture(size.0, size.1, TextureFormat::Rgba8UnormSrgb, None);
-                img.texture_descriptor.usage |= bevy::render::render_resource::TextureUsages::COPY_SRC;
+                img.texture_descriptor.usage |= TextureUsages::COPY_SRC;
                 let h = images.add(img);
                 commands.insert_resource(shots::Target(h.clone()));
-                commands.spawn((camera(&defs), RenderTarget::Image(h.into())));
+                commands.spawn((Camera3d::default(), light::camera(&defs.light), Transform::default(), RenderTarget::Image(h.into())));
             });
         }
         None => {
-            let mut c = a.cam;
+            let mut c = a.cam.clone();
             ground(&mut c);
-            let window = Window { title: "mapview".into(), resolution: WindowResolution::new(a.size.0, a.size.1).with_scale_factor_override(1.0), ..default() };
+            let settings = ui::load_settings(&defs)?;
+            let window = Window { title: map.meta.label.clone(), resolution: WindowResolution::new(a.size.0, a.size.1), ..default() };
             app.add_plugins(DefaultPlugins.set(log).set(WindowPlugin { primary_window: Some(window), ..default() }));
-            app.insert_resource(controls::View { cam: c, walk: true, captured: false, last_click: None, title: String::new() });
-            app.add_systems(Startup, |mut commands: Commands, defs: Res<Defs>| {
-                commands.spawn(camera(&defs));
+            let solid: Vec<&render_kit::Mesh> = pieces.iter().filter(|p| defs.materials.row(&p.material).is_ok_and(|(_, r)| r.solid)).map(|p| &p.mesh).collect();
+            app.insert_resource(Walls(Solids::new(&solid, defs.stream.chunk)))
+                .insert_resource(View { cam: c, mode: Mode::Walk, captured: false, last_click: None })
+                .insert_resource(ui::marks::MapDir(a.map.parent().map(PathBuf::from).unwrap_or_default()))
+                .insert_resource(Detail { tiers: true })
+                .insert_resource(settings);
+            app.add_systems(Startup, |mut commands: Commands, defs: Res<Defs>, settings: Res<ui::settings::Settings>, mut windows: Query<&mut Window>| {
+                commands.spawn((Camera3d::default(), light::camera(&defs.light), Transform::default()));
+                for mut w in &mut windows {
+                    ui::settings::apply(&settings, &mut w);
+                }
             });
-            app.add_systems(Update, (controls::steer, controls::place).chain());
+            app.add_systems(Update, (camera::controls::steer, camera::controls::place).chain());
+            ui::plugin(&mut app);
+            audio::plugin(&mut app);
         }
     }
-    light::resources(&mut app, &defs.light);
-    app.insert_resource(TheMap(map)).insert_resource(scene::Pieces(pieces)).insert_resource(lens).insert_resource(defs);
-    app.add_systems(Startup, (scene::spawn, light::spawn_sun));
+    material::plugin(&mut app);
+    light::plugin(&mut app, &defs.light);
+    app.insert_resource(TheMap(map)).insert_resource(Chunks(chunks)).insert_resource(lens).insert_resource(stats).insert_resource(conditions).insert_resource(defs);
+    app.add_systems(Startup, (table, stream::spawn).chain());
     match app.run() {
         AppExit::Success => Ok(()),
         AppExit::Error(_) => anyhow::bail!("some frames were not written"),
     }
 }
 
-/// the camera: no tone mapping or dithering (colours as the definitions give them), multisampled,
-/// the engine's default exposure (the light is set for it), fog fading into the sky
-fn camera(defs: &Defs) -> impl Bundle {
-    (Camera3d::default(), Msaa::from_samples(defs.window.msaa), Tonemapping::None, DebandDither::Disabled, Exposure::default(), light::fog(&defs.light, false), Transform::default())
+/// the material table, painted and baked once at start for the starting conditions
+fn table(mut commands: Commands, defs: Res<Defs>, conditions: Res<Conditions>, mut images: ResMut<Assets<Image>>, mut materials: ResMut<Assets<material::World>>) {
+    commands.insert_resource(material::build(&defs.materials, &conditions.weather, &defs.weather, &mut images, &mut materials));
 }

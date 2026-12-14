@@ -7,7 +7,7 @@ use map::schema::{Barrier, BarrierBase, Gate, Prop, Wire};
 use std::collections::BTreeMap;
 
 fn barrier(form: &str, kind: &str) -> Barrier {
-    Barrier { kind: kind.into(), material: "wood".into(), line: vec![[0.0, 0.0], [10.0, 0.0]], height: 1.2, gates: vec![], lot: None, inferred: false, source: String::new(), form: form.into(), base: None, thickness: None, see_through: None, attr_src: BTreeMap::new(), filled_by: String::new() }
+    Barrier { kind: kind.into(), material: "wood".into(), line: vec![[0.0, 0.0], [10.0, 0.0]], height: 1.2, gates: vec![], lot: None, inferred: false, source: String::new(), form: form.into(), base: None, thickness: None, see_through: None, attr_src: BTreeMap::new(), filled_by: String::new(), ..Default::default() }
 }
 
 fn prop(kind: &str, text: &str, p: [f64; 2], h: f64) -> Prop {
@@ -82,7 +82,7 @@ fn every_row_draws_and_dens_show() {
     map::defs::init(&map::defs::test_root());
     let kit = kit::load().unwrap();
     assert!(kit.table.kind.len() > 100);
-    let game = GameLayer { dens: vec![Den { species: "squirrel".into(), kind: "drey".into(), p: [0.0, 0.0], z: 8.0, from: String::new() }], ..Default::default() };
+    let game = GameLayer { dens: vec![Den { species: "squirrel".into(), kind: "drey".into(), p: [0.0, 0.0], z: 8.0, ..Default::default() }], ..Default::default() };
     let p = game_pieces(&game, None).unwrap();
     let (lo, _) = p[0].mesh.bounds().unwrap();
     assert!((lo[2] - 8.0).abs() < 1e-5, "a drey up in its tree");
