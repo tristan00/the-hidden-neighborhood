@@ -6,8 +6,8 @@
 //!   wall material where its own is only guessed and the main building's is stated.
 //! - A terrace: houses in a row of at least `min_row` touching houses are terraced (their record's
 //!   `form`, marked inferred).
-//! - Heights nothing states or measures: the median top of the measured buildings of the same class
-//!   in the building's attached group, else within `radius` m; marked inferred (more local than the
+//! - Heights nothing states or measures, of main buildings: the median top of the measured buildings
+//!   of the same class in the building's attached group, else within `radius` m; marked inferred (more local than the
 //!   class's place-wide storey count).
 
 use crate::building::Def as BDef;
@@ -89,7 +89,9 @@ pub fn run(w: &mut World) -> Result<()> {
     let centre: Vec<Option<map::gx::P>> = w.bld.iter().map(|b| b.poly.centroid().map(|p| p.0)).collect();
     let (mut by_group, mut by_near) = (0, 0);
     for i in 0..w.bld.len() {
-        if measured[i] {
+        // outbuildings keep their class's guess: their few lidar cells mix in the walls and crowns
+        // beside them, so their measured tops are no guide to each other's
+        if measured[i] || !main(i, w) {
             continue;
         }
         let class = w.bld[i].b.class.clone();
