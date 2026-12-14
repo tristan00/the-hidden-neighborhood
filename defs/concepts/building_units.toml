@@ -1,0 +1,18 @@
+# Rows split into units (crates/observe_buildings/src/building_units.rs). Touching and terrace
+# settings are building_attach.toml's.
+# house footprints over several parcels are split at the parcel lines (the earlier version's rule,
+# area_describer roof_homes.rs:12-18, real.rs:1404-1537: lot lines first)
+classes = "house"
+parcel_kind = "parcel"
+# a unit is at least 25 m2 and 2.5 m wide: the smallest dwelling the French and English space
+# standards allow is about that (Décret 2002-120 logement décent: 9 m2 a room and 20 m3; England's
+# Nationally Described Space Standard: 37 m2 a one-storey flat), and the narrowest terraced houses
+# built (back-to-backs, Paris faubourg plots) are about 3 m wide; a piece smaller or narrower is a
+# parcel line straying across a wall, and goes to the unit beside it
+min_unit_area = 25.0
+min_unit_width = 2.5
+# a footprint typed as a whole row (OSM building=terrace "a linear row of residential dwellings")
+# that no parcel splits is cut by the median width of the place's terraced houses mapped one by one,
+# from at least 10 of them
+row_types = "terrace"
+min_samples = 10

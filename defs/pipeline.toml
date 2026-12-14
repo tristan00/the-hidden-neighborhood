@@ -1,5 +1,5 @@
 # concepts in the order they run
-build = ["terrain", "canopy", "aerial_cover", "building", "building_check", "building_seen", "building_height", "roof_lidar", "roof", "storeys", "building_part", "street", "street_profile", "street_zone", "bridge", "block", "lot", "frontage", "mapped_area", "drive", "walk", "door", "barrier", "gate", "street_surface", "ground", "tree", "shrub", "prop", "marking", "cycle_lane", "rail"]
+build = ["terrain", "canopy", "aerial_cover", "building", "building_check", "building_seen", "building_units", "building_height", "building_attach", "roof_lidar", "roof", "storeys", "building_part", "street", "street_profile", "street_zone", "bridge", "block", "lot", "frontage", "mapped_area", "drive", "walk", "door", "barrier", "gate", "street_surface", "ground", "tree", "shrub", "prop", "marking", "cycle_lane", "rail"]
 
 # fill modules in the order they run, after build (crates/fill)
 fill = []

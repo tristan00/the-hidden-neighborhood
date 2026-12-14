@@ -1,0 +1,28 @@
+# Attached buildings (crates/observe_buildings/src/building_attach.rs, touch.rs).
+
+# an extension (lean-to, attached garage, rear wing) is at most 60 % of the main building's area
+# (the earlier version's 0.6 ratio, build.rs:837): two semi-detached halves or terraced houses are
+# alike in size and are not each other's extensions
+extension_ratio = 0.6
+
+# a terrace is a row of three or more houses (OSM building=terrace "a linear row of residential
+# dwellings"; the English Housing Survey and the INSEE census both call two a semi-detached pair and
+# three or more a row)
+house_class = "house"
+min_row = 3
+terrace_form = "terrace"
+
+# heights nothing states or measures: the median top of the attached group's measured buildings of
+# the same class, else of those within 120 m (the earlier version's radius, mapgen priors.rs:86-119),
+# from at least 5 of them (fewer is a guess no better than the class's place-wide storey count)
+radius = 120.0
+min_samples = 5
+
+# Walls sampled every 0.5 m; a sample within 0.3 m of another outline lies on it (the earlier
+# version's shared-wall test, area_describer build.rs:733-782: 0.5 m step, 0.3 m gap); two buildings
+# touch when they share at least 2 m of wall (its 4 samples of 0.5 m), more than two outlines meeting
+# at a corner or a mapping error along a fence line.
+[touch]
+step = 0.5
+gap = 0.3
+min_shared = 2.0

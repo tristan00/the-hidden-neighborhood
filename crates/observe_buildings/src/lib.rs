@@ -6,6 +6,9 @@ pub mod building;
 pub mod building_check;
 pub mod building_seen;
 pub mod building_height;
+pub mod building_attach;
+pub mod building_units;
+pub mod touch;
 pub mod roof_lidar;
 pub mod roof;
 pub mod storeys;
@@ -23,7 +26,9 @@ pub fn run(name: &str, w: &mut World) -> Option<Result<()>> {
         "building" => building::run(w),
         "building_check" => building_check::run(w),
         "building_seen" => building_seen::run(w),
+        "building_units" => building_units::run(w),
         "building_height" => building_height::run(w),
+        "building_attach" => building_attach::run(w),
         "roof_lidar" => roof_lidar::run(w),
         "roof" => roof::run(w),
         "storeys" => storeys::run(w),
