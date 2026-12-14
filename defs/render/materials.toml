@@ -1,7 +1,7 @@
 # The material table (crates/render/src/material/). Every piece an area crate returns names a key:
-# a role ("wall", "roof", "ground", ...) or a role and the map's material name ("wall/brick",
-# "roof/slate", "ground/asphalt": the wall_material, roof_material or surface kind map.json
-# gives). A key "role/name" is drawn with its own row when the table has one, else with the role's.
+# a role ("wall", "roof", "ground", ...), a role and the map's material name ("wall/brick",
+# "roof/slate": the wall_material or roof_material map.json gives), or a ground surface's material
+# ("asphalt", "sett"). Every key drawn needs its own row: a missing one is an error.
 # The colour is the piece's own (per vertex, from the area crates' palettes); a row gives how the
 # surface answers light and the texture that varies it.
 #
@@ -40,8 +40,8 @@ plinth = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "grain
 frame = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
 trim = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
 glass = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
-# keys the area crates draw with directly (render_ground, render_things): the same looks as the
-# matching "ground/..." rows above, measured values as cited there; water and glass smooth (under 0.1),
+# keys the area crates draw with directly (render_ground, render_things): measured values as cited
+# at the top (asphalt, concrete 0.8-0.95, setts and flags 0.7-0.8, grass 0.8); water and glass smooth (under 0.1),
 # painted vehicle bodies and fabric as painted metal and cloth (0.3-0.6 and 0.8-0.9, Physically Based
 # database), steel rail metallic, timber deck and sleepers as wood
 asphalt = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "asphalt", wet = true, snow = true, solid = false }
@@ -68,22 +68,19 @@ stair = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, wet = false, snow 
 "wall/concrete" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = false, solid = true }
 "wall/plaster" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "render", wet = true, snow = false, solid = true }
 "wall/wood" = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "weatherboard", wet = true, snow = false, solid = true }
+"wall/siding" = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "weatherboard", wet = true, snow = false, solid = true }
+"wall/glass" = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
+"wall/metal" = { roughness = 0.45, metallic = 1.0, reflectance = 0.5, texture = "standing_seam", wet = false, snow = false, solid = true }
+# unknown: neither observed nor filled; drawn plain, as the role
+"wall/unknown" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = false, solid = true }
 # roofs by the map's roof_material
 "roof/tile" = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "roof_tile", wet = true, snow = true, solid = true }
 "roof/slate" = { roughness = 0.55, metallic = 0.0, reflectance = 0.5, texture = "slate", wet = true, snow = true, solid = true }
 "roof/asphalt" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "shingle", wet = true, snow = true, solid = true }
 "roof/metal" = { roughness = 0.45, metallic = 1.0, reflectance = 0.5, texture = "standing_seam", wet = false, snow = true, solid = true }
 "roof/concrete" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = true }
-# ground by the map's surface kind
-"ground/asphalt" = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "asphalt", wet = true, snow = true, solid = false }
-"ground/concrete" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "sidewalk", wet = true, snow = true, solid = false }
-"ground/paving" = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "flags", wet = true, snow = true, solid = false }
-"ground/sett" = { roughness = 0.75, metallic = 0.0, reflectance = 0.5, texture = "setts", wet = true, snow = true, solid = false }
-"ground/grass" = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grass", wet = false, snow = true, solid = false }
-"ground/lawn" = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grass", wet = false, snow = true, solid = false }
-"ground/gravel" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "gravel", wet = true, snow = true, solid = false }
-"ground/bare" = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "soil", wet = true, snow = true, solid = false }
-"ground/water" = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = false }
+"roof/gravel" = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "gravel", wet = true, snow = true, solid = true }
+"roof/unknown" = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = true }
 
 # How a painted texture is baked (crates/render/src/material/bake.rs):
 [bake]
