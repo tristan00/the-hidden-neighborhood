@@ -138,7 +138,16 @@ struct Def {
     scene: SceneDef,
     ground: Ground,
     colour: BTreeMap<String, [u8; 3]>,
+    /// the colour of a group with none in `colour`
+    unknown_colour: [u8; 3],
+    /// a photo whose field of view is at least this (degrees) is a panorama
+    pano_min_fov: f64,
+    /// lines of the street model's error output quoted when it fails
+    error_lines: usize,
 }
+
+/// group ids are bytes: a table over every group id has this many entries
+const GROUP_IDS: usize = u8::MAX as usize + 1;
 
 /// the direction of travel at a photo: the main axis of the drive's positions around it
 #[derive(Deserialize)]
@@ -186,7 +195,7 @@ fn travel_axis(pos: &[[f64; 2]], i: usize, t: &Track) -> Option<f64> {
     }
     // the drive's order says which way along the axis it went
     let sign = (along.last()? - along.first()?).signum();
-    Some((sign * axis[0]).atan2(sign * axis[1]).to_degrees().rem_euclid(360.0))
+    Some((sign * axis[0]).atan2(sign * axis[1]).to_degrees().rem_euclid(map::units::DEG_TURN))
 }
 
 /// the ground seen in the photos, projected onto the plan
@@ -453,7 +462,7 @@ fn segment(d: &Def, imgs: &[(PathBuf, PathBuf)], dir: &Path) -> Result<Vec<Strin
         .output()
         .with_context(|| format!("running {}", script.display()))?;
     if !o.status.success() {
-        bail!("{} failed: {}", d.model.script, String::from_utf8_lossy(&o.stderr).lines().rev().take(5).collect::<Vec<_>>().join(" | "));
+        bail!("{} failed: {}", d.model.script, String::from_utf8_lossy(&o.stderr).lines().rev().take(d.error_lines).collect::<Vec<_>>().join(" | "));
     }
     let out = String::from_utf8_lossy(&o.stdout);
     let names: Vec<String> = serde_json::from_str(out.lines().last().context("street model printed no class names")?)?;
@@ -617,13 +626,13 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
             let inside = q[0].abs() <= half && q[1].abs() <= half;
             if inside {
                 match (travel, p.heading) {
-                    (Some(t), Some(h)) => stated_off.push(((h - t + 540.0).rem_euclid(360.0) - 180.0).abs()),
+                    (Some(t), Some(h)) => stated_off.push(map::units::bearing_gap(h, t)),
                     (None, _) => no_track += 1,
                     _ => {}
                 }
             }
             if let Some(t) = travel {
-                let off = p.heading.map(|h| ((h - t + 540.0).rem_euclid(360.0) - 180.0).abs());
+                let off = p.heading.map(|h| map::units::bearing_gap(h, t));
                 if off.is_none_or(|o| o > d.heading_agree) {
                     p.heading = Some(t);
                     replaced = true;
@@ -693,7 +702,7 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
             let got = net::cached_bytes(&path, || net::get(&p.url)).map(|_| path.clone()).map_err(|e| format!("{}: {:#}", p.id, e))?;
             // a panorama is cut to the view along the photo's heading (its centre column looks
             // along the stated azimuth)
-            match (&svc.crop, p.fov >= 359.0) {
+            match (&svc.crop, p.fov >= d.pano_min_fov) {
                 (Some(c), true) => {
                     let out = cache.join("img").join(format!("{}_crop_{}.jpg", p.id, net::hash8(&format!("{} {:?} {:?} {:?}", c.hfov, c.size, p.heading, p.tilt))));
                     if !out.exists() {
@@ -721,7 +730,7 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
         bail!("{} served none of the photos inside this map square: {}", svc.id, not_served.join("; "));
     }
     // photos whose camera is known (cut from a panorama): level, at the crop's width
-    let known_cam = |p: &Photo| -> Option<f64> { svc.crop.as_ref().filter(|_| p.fov >= 359.0).map(|c| c.hfov) };
+    let known_cam = |p: &Photo| -> Option<f64> { svc.crop.as_ref().filter(|_| p.fov >= d.pano_min_fov).map(|c| c.hfov) };
     let seg_dir = cache.join(format!("seg_{}", net::hash8(&d.model.params.to_string())));
     std::fs::create_dir_all(&seg_dir)?;
     let pairs: Vec<(PathBuf, PathBuf)> = chosen.iter().zip(&img_paths).map(|((p, _), i)| (i.clone(), seg_dir.join(format!("{}.seg", i.file_stem().and_then(|x| x.to_str()).unwrap_or(&p.id))))).collect();
@@ -745,7 +754,7 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
         class_group.push(id);
     }
     let gi = |g: &str| groups.iter().position(|x| x == g).map(|i| i as u8);
-    let mut ignore = vec![false; 256];
+    let mut ignore = vec![false; GROUP_IDS];
     for g in [ignore_g, "photo only"] {
         if let Some(i) = gi(g) {
             ignore[i as usize] = true;
@@ -870,16 +879,16 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
     let mut per_photo = vec![];
     let mut thin: BTreeMap<String, [u64; 4]> = BTreeMap::new();
     // ground cells seen in photos: (photo label counts, map label counts)
-    let ground_g: Vec<bool> = (0..256).map(|g| g < ng && d.ground.groups.contains(&groups[g])).collect();
+    let ground_g: Vec<bool> = (0..GROUP_IDS).map(|g| g < ng && d.ground.groups.contains(&groups[g])).collect();
     let mut seen: BTreeMap<(i64, i64), (Vec<u32>, Vec<u32>)> = BTreeMap::new();
-    let stand_g: Vec<bool> = (0..256).map(|g| g < ng && d.ground.standing.iter().any(|(x, _)| x == &groups[g])).collect();
+    let stand_g: Vec<bool> = (0..GROUP_IDS).map(|g| g < ng && d.ground.standing.iter().any(|(x, _)| x == &groups[g])).collect();
     // per standing group, per cell: pixels placing a base there, and the farthest camera distance
     let mut bases: BTreeMap<u8, BTreeMap<(i64, i64), (u32, f64)>> = BTreeMap::new();
     let colour = |g: u8| -> [u8; 3] {
         if g == UNKNOWN {
             return [0, 0, 0];
         }
-        *d.colour.get(&groups[g as usize]).unwrap_or(&[255, 0, 255])
+        *d.colour.get(&groups[g as usize]).unwrap_or(&d.unknown_colour)
     };
     for (k, s) in shots.iter().enumerate() {
         let Some((cam, fit, shift)) = cams[k] else { continue };
@@ -978,7 +987,7 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
                 shares.insert(groups[g].clone(), json!({"map_px": mp, "photo_px": ph, "both": both}));
             }
         }
-        per_photo.push(json!({"id": s.p.id, "drive": s.p.seq, "time": s.p.time, "x": s.eye[0], "y": s.eye[1], "stated_heading_deg": s.heading, "yaw_deg": cam.yaw.to_degrees().rem_euclid(360.0), "sideways_shift_m": shift, "pitch_deg": cam.pitch.to_degrees(), "hfov_deg": cam.hfov.to_degrees(), "sun_elevation_deg": map::sun::elevation(&s.p.time, s.p.lat, s.p.lon), "pose_agreement": fit, "groups": shares}));
+        per_photo.push(json!({"id": s.p.id, "drive": s.p.seq, "time": s.p.time, "x": s.eye[0], "y": s.eye[1], "stated_heading_deg": s.heading, "yaw_deg": cam.yaw.to_degrees().rem_euclid(map::units::DEG_TURN), "sideways_shift_m": shift, "pitch_deg": cam.pitch.to_degrees(), "hfov_deg": cam.hfov.to_degrees(), "sun_elevation_deg": map::sun::elevation(&s.p.time, s.p.lat, s.p.lon), "pose_agreement": fit, "groups": shares}));
     }
     let thin_report: serde_json::Map<String, Value> = thin
         .iter()
@@ -1097,7 +1106,7 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
         "drives_near": drives.len(), "night_by_sun_elevation": night, "without_a_readable_time": no_time, "min_sun_elev_deg": d.min_sun_elev_deg,
         "stated_heading_vs_travel_deg": {
             "photos_inside": stated_off.len(), "drive_bends_or_stands_there": no_track, "drives_stating_one_heading_for_all_photos": constant_heading_drives,
-            "median": quantile(&stated_off, 0.5), "p90": quantile(&stated_off, 0.9),
+            "median": quantile(&stated_off, 0.5), "p90": quantile(&stated_off, crate::P90),
             "within_heading_agree": stated_off.iter().filter(|o| **o <= d.heading_agree).count(),
         },
         "photos_inside_at_spacing": at_spacing, "photos_kept": at_kept, "on_a_bridge_deck_the_map_gives_no_height_for": on_bridge, "photos_deferred_to_next_run": deferred, "without_heading": no_heading, "headings_taken_from_travel": from_travel, "not_served": not_served,

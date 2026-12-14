@@ -8,6 +8,10 @@ sample = 1.0
 # a map building covering more than half a withheld footprint stands on it (more than half: at most
 # one map building can)
 building_match = 0.5
+# decimals kept in the report's shares and distances (a thousandth: a tenth of a percent, a
+# millimetre), and in its timings (a tenth of a second)
+decimals = 3
+seconds_decimals = 1
 
 [[holdout]]
 name = "city tree inventory"
