@@ -11,6 +11,8 @@ pub mod roof;
 pub mod storeys;
 pub mod building_part;
 pub mod door;
+pub mod fit;
+pub mod lidar_grid;
 
 use anyhow::Result;
 use observe::world::World;
