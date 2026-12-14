@@ -99,9 +99,10 @@ pub fn run(w: &mut World) -> Result<()> {
         }
     };
     w.ledger.param("building_height.raster", json!(h.src), true, 1);
-    let (mut measured, mut conflicts) = (0, 0);
+    let (mut measured, mut conflicts, mut small) = (0, 0, 0);
     for b in w.bld.iter_mut() {
-        let Some(top) = top_in(&h, &b.poly, &d) else { continue };
+        let Some((top, median)) = top_of(&h, &b.poly, &d) else { continue };
+        small += usize::from(median);
         if let Some(stated) = b.claim.f("height") {
             if (stated - top).abs() > d.conflict_m {
                 w.ledger.conflicts.push(format!("building {}: height {:.1} m stated, {:.1} m measured in {} (measured kept)", b.claim.key(), stated, top, h.name));
@@ -116,12 +117,18 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     w.ledger.observe(&format!("building heights measured in {}", h.src), measured);
     w.ledger.observe(&format!("stated building heights {} disagrees with", h.name), conflicts);
+    w.ledger.observe("small buildings topped at their median (a crown or chimney over the top)", small);
     Ok(())
 }
 
 /// the top of an outline in the height raster: a high quantile of the roof samples inside it, crown
 /// cells left out where the raster tells them; none when too few samples stand
 pub fn top_in(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<f64> {
+    top_of(h, poly, d).map(|(t, _)| t)
+}
+
+/// the top, and whether it is a small building's median (see the module note)
+fn top_of(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<(f64, bool)> {
     let inner = geo::Buffer::buffer(poly, -d.inset);
     let bb = geo::BoundingRect::bounding_rect(&inner)?;
     let mut hs: Vec<f64> = vec![];
@@ -151,7 +158,7 @@ pub fn top_in(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<f64> {
     // a small building's high quantile well above its median is a crown or a chimney over a flat
     // top: the median is the top
     if geo::Area::unsigned_area(poly) < d.small_area && top - median > d.small_drop {
-        return Some(median);
+        return Some((median, true));
     }
-    Some(top)
+    Some((top, false))
 }

@@ -121,7 +121,7 @@ pub fn run(w: &mut World) -> Result<()> {
             let pg = geo::Orient::orient(pg, geo::orient::Direction::Default);
             for (p, o, width, depth, splayed) in bays(&pg.exterior().0, &d.bay) {
                 let attrs: BTreeMap<String, String> = [("form".to_string(), if splayed { "splayed" } else { "box" }.to_string())].into();
-                new.push((bi, Element { kind: "bay".into(), p: gx::round_pt(p), dir: [o.x, o.y], z: 0.0, size: [width, depth, b.b.eave - b.b.base], attrs, source: "outline".into(), ..Default::default() }));
+                new.push((bi, Element { kind: "bay_window".into(), p: gx::round_pt(p), dir: [o.x, o.y], z: 0.0, size: [width, depth, b.b.eave - b.b.base], attrs, source: "outline".into(), ..Default::default() }));
                 n_bays += 1;
             }
         }
