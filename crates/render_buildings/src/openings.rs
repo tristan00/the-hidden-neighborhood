@@ -139,6 +139,8 @@ pub fn draw(b: &mut Builder, o: &Opening, p: &Place, d: &Defs) {
     let glass = Paint::new("glass", def.glass);
     match o.kind.as_str() {
         "door" | "garage_door" => door(&mut at, o, def, w, z0, z1, r),
+        // an open bay (a parking deck's): the cut only
+        "open" => {}
         _ => {
             if let Some(c) = colour(o.attrs.get("frame_colour")) {
                 at.glazed(&def.frame, &glass, &Paint::new("frame", c), w, z0, z1, -r, grid(o.attrs.get("panes")));

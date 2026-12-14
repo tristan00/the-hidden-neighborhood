@@ -85,6 +85,9 @@ pub struct Window {
     pub strip: bool,
     #[serde(default)]
     pub full: bool,
+    /// open bays, not glazed (a parking deck's)
+    #[serde(default)]
+    pub open: bool,
 }
 
 #[derive(Deserialize)]
@@ -240,6 +243,22 @@ pub const ORNAMENT_ANCHORS: &[&str] = &["eave", "top", "floors", "ground", "corn
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Sash {
+    pub width: f64,
+    pub height: f64,
+}
+
+/// windows by the rooms behind them
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rooms {
+    pub probe: f64,
+    pub blank: Vec<String>,
+    pub small: BTreeMap<String, Sash>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Spec {
     pub pier: f64,
     pub run_turn: f64,
@@ -264,6 +283,7 @@ pub struct Spec {
     pub industrial: Industrial,
     pub vestibule: Vestibule,
     pub ornament: Vec<Ornament>,
+    pub rooms: Rooms,
 }
 
 pub const ANCHORS: &[&str] = &["upper_windows", "windows", "doors", "street_run"];
