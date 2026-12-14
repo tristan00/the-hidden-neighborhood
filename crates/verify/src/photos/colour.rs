@@ -53,7 +53,7 @@ fn mean(img: &RgbImage, mask: &[bool]) -> Option<[f64; 3]> {
 
 /// a colour with its road made neutral: each channel scaled by the road's grey over its own
 fn balance(c: [f64; 3], road: [f64; 3]) -> [f64; 3] {
-    let grey = (road[0] + road[1] + road[2]) / 3.0;
+    let grey = road.iter().sum::<f64>() / road.len() as f64;
     [0, 1, 2].map(|k| if road[k] > 0.0 { c[k] * grey / road[k] } else { c[k] })
 }
 
