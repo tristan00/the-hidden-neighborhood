@@ -1,0 +1,62 @@
+{
+ "id": "parcels_gb_hmlr_inspire",
+ "name": "HM Land Registry INSPIRE Index Polygons (England and Wales)",
+ "license": "Open Government Licence v3 with HM Land Registry's INSPIRE conditions (Crown copyright and database rights; attribution: © Crown copyright and database rights, HM Land Registry, with the edition, the month the archive was published)",
+ "notes": [
+  "LOT15, SRC54: the freehold registered titles' index polygons, published monthly as one zip per local authority (use-land-property-data.service.gov.uk/datasets/inspire/download/<Authority>.zip, keyless), each holding Land_Registry_Cadastral_Parcels.gml in British National Grid (EPSG:27700, OSGB36). The authority is found from the place's names (the reverse geocoder's: city, county), spaces as underscores (crates/sources/src/ogr.rs Areas); the GML is read through GDAL (/vsizip//vsicurl/, tools/ogr_features.py), which carries it to lon/lat.",
+  "INSPIREID -> parcel_id; the polygons are indicative of a title's general position (HMLR: the index map is not a boundary survey), so priority 40, under surveyed cadastres; duplicates across a boundary between authorities' archives share an INSPIREID and are kept once by the parcel concept's id.",
+  "Coverage: England and Wales (registered freehold land only: unregistered land and leaseholds have no polygon)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 40,
+ "coverage": [
+  [
+   49.85,
+   -6.45,
+   55.85,
+   1.8
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "sample": [
+  52.205,
+  0.119
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "ogr",
+  "url": "",
+  "axis": "lonlat",
+  "ogr": {
+   "script": "tools/ogr_features.py",
+   "python": "python",
+   "packages": [
+    [
+     "fiona",
+     "fiona==1.10.1"
+    ]
+   ]
+  },
+  "areas": {
+   "url": "https://use-land-property-data.service.gov.uk/datasets/inspire/download/{area}.zip",
+   "space": "_",
+   "member": "Land_Registry_Cadastral_Parcels.gml"
+  }
+ },
+ "rules": [
+  {
+   "match": {
+    "INSPIREID": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "INSPIREID"
+   }
+  }
+ ],
+ "complete": []
+}

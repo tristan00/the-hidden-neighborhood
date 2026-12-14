@@ -58,10 +58,28 @@ struct Params {
     /// where the flight date is read
     #[serde(default)]
     flown: Option<Flown>,
+    /// the finest ground metres per pixel the service renders, for crops asked on demand round
+    /// small objects (`crop`); none: no crops finer than `pixel_m`
+    #[serde(default)]
+    crop_m: Option<f64>,
 }
 
 pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let p: Params = serde_json::from_value(m.params.clone()).with_context(|| format!("{} params", m.id))?;
+    ask(m, proj, half, p, None)
+}
+
+/// a finer image of a small square round `at` (the place's local metres), half `half_m` a side,
+/// at the manifest's `crop_m`: for a small object (a solar panel, a hydrant) the place's own
+/// raster is too coarse to show. The crop is in its own local frame, centred on `at`.
+pub fn crop(m: &Manifest, proj: &Proj, at: [f64; 2], half_m: f64) -> Result<Got> {
+    let p: Params = serde_json::from_value(m.params.clone()).with_context(|| format!("{} params", m.id))?;
+    let fine = p.crop_m.with_context(|| format!("{}: no crop_m: the service gives no finer crops", m.id))?;
+    let (lat, lon) = proj.inv(geo::Coord { x: at[0], y: at[1] });
+    ask(m, &Proj::new(lat, lon), half_m, p, Some(fine))
+}
+
+fn ask(m: &Manifest, proj: &Proj, half: f64, p: Params, pixel_m: Option<f64>) -> Result<Got> {
     let rgb = match p.format.as_str() {
         "rgb" => true,
         "tiff" => false,
@@ -73,7 +91,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     if !p.urls.is_empty() && p.urls.len() != p.bands.len() {
         bail!("{}: {} urls for {} bands", m.id, p.urls.len(), p.bands.len());
     }
-    let ask = Ask { requests, rgb, bands: p.bands, pixel_m: p.pixel_m, max_px: p.max_px, nodata: p.nodata, max_nodata_share: p.max_nodata_share, fill_nearest: p.fill_nearest, fill_max_m: p.fill_max_m, difference: p.difference, legend: p.legend };
+    let ask = Ask { requests, rgb, bands: p.bands, pixel_m: pixel_m.unwrap_or(p.pixel_m), max_px: p.max_px, nodata: p.nodata, max_nodata_share: p.max_nodata_share, fill_nearest: p.fill_nearest, fill_max_m: p.fill_max_m, difference: p.difference, legend: p.legend };
     with_flown(m, proj, window::fetch(m, proj, half, &ask)?, p.flown.as_ref())
 }
 

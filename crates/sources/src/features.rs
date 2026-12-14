@@ -28,6 +28,9 @@ struct Params {
     /// an "ogr" product published by grid square (`url` unused): crates/sources/src/ogr.rs Tiles
     #[serde(default)]
     tiles: Option<crate::ogr::Tiles>,
+    /// an "ogr" product published by administrative area (`url` unused): crates/sources/src/ogr.rs Areas
+    #[serde(default)]
+    areas: Option<crate::ogr::Areas>,
     /// request for one page over the box: {s} {w} {n} {e} (degrees); for WFS also {count} {start}
     url: String,
     /// features per page (WFS)
@@ -105,6 +108,10 @@ pub(crate) fn flatten(prefix: &str, v: &Value, out: &mut BTreeMap<String, Value>
 fn fetch_box(p: &Params, (s, w, n, e): (f64, f64, f64, f64), cache: &std::path::Path) -> Result<(Value, bool)> {
     if p.protocol == "ogr" {
         let r = p.ogr.as_ref().context("protocol ogr needs `ogr` (the runner script and its packages)")?;
+        if let Some(a) = &p.areas {
+            let path = crate::ogr::area_path(a, (s + n) / 2.0, (w + e) / 2.0, cache)?;
+            return crate::ogr::features(r, &path, p.layer.as_deref(), (s, w, n, e), cache);
+        }
         let Some(t) = &p.tiles else {
             return crate::ogr::features(r, &p.url, p.layer.as_deref(), (s, w, n, e), cache);
         };

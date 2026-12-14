@@ -20,6 +20,12 @@ struct Params {
     input: String,
     /// bands of the input passed to the model, in order
     input_bands: Vec<String>,
+    /// more planes after them, each another source's band sampled at the input's pixel centres
+    /// (near infrared, a height model): its values from lo to hi scaled to 0-255, and where
+    /// `presence` a plane after it, 255 where that source has a value and 0 where it has none (so
+    /// the model can tell a missing raster from a zero)
+    #[serde(default)]
+    planes: Vec<Plane>,
     /// runner script, relative to the repository
     script: String,
     /// model id on the hub and anything else the runner needs
@@ -31,7 +37,43 @@ struct Params {
     python: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Plane {
+    source: String,
+    band: String,
+    range: [f32; 2],
+    #[serde(default)]
+    presence: bool,
+}
+
 pub use sources_core::python::ensure;
+
+/// the bytes of each extra plane at the input's pixels (and its presence plane), in order
+fn planes(inp: &Raster, planes: &[Plane], rasters: &[Raster]) -> Vec<Vec<u8>> {
+    let mut out = vec![];
+    for pl in planes {
+        let r = rasters.iter().find(|r| r.source == pl.source);
+        let b = r.and_then(|r| r.band(&pl.band).map(|b| (r, b)));
+        let (mut v, mut has) = (vec![0u8; inp.w * inp.h], vec![0u8; inp.w * inp.h]);
+        if let Some((r, b)) = b {
+            for y in 0..inp.h {
+                for x in 0..inp.w {
+                    if let Some(z) = r.at(b, inp.at_px(x as f64 + 0.5, y as f64 + 0.5)).filter(|z| z.is_finite()) {
+                        let t = ((z - pl.range[0]) / (pl.range[1] - pl.range[0])).clamp(0.0, 1.0);
+                        v[y * inp.w + x] = (t * f32::from(u8::MAX)).round() as u8;
+                        has[y * inp.w + x] = u8::MAX;
+                    }
+                }
+            }
+        }
+        out.push(v);
+        if pl.presence {
+            out.push(has);
+        }
+    }
+    out
+}
 
 
 pub fn fetch(m: &Manifest, _proj: &Proj, _half: f64, rasters: &[Raster]) -> Result<Got> {
@@ -41,11 +83,13 @@ pub fn fetch(m: &Manifest, _proj: &Proj, _half: f64, rasters: &[Raster]) -> Resu
     };
     let idx: Vec<usize> = p.input_bands.iter().map(|b| inp.band(b).with_context(|| format!("input band {b}"))).collect::<Result<_>>()?;
     // the input's contents name the output
-    let mut bytes = Vec::with_capacity(inp.w * inp.h * idx.len());
+    let extra = planes(inp, &p.planes, rasters);
+    let mut bytes = Vec::with_capacity(inp.w * inp.h * (idx.len() + extra.len()));
     for i in 0..inp.w * inp.h {
         for &b in &idx {
             bytes.push(inp.data[b].get(i).clamp(0.0, f32::from(u8::MAX)) as u8);
         }
+        bytes.extend(extra.iter().map(|e| e[i]));
     }
     let h = net::hash8(&format!("{}x{} {} {}", inp.w, inp.h, serde_json::to_string(&p.model)?, net::hash_bytes(&bytes)));
     let dir = net::cache_root().join(&m.id);

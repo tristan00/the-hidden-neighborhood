@@ -1,4 +1,11 @@
-url = "https://nominatim.openstreetmap.org/search"
+# forward lookups (address to coordinates), keyless, asked in this order: each asked for `hits` hits,
+# the first carrying the address's house number (and its compass side, where the address names one)
+# taken; when none does, the next geocoder is asked, and failing all, the first geocoder's first hit.
+# Nominatim's limit is at most 40 (its search API docs); 10 keeps one answer small.
+hits = 10
+# compass words before or after a street name (US street suffix and directional abbreviations,
+# USPS Publication 28 appendix B; the same words in full)
+compass = [["north", "n"], ["south", "s"], ["east", "e"], ["west", "w"], ["northeast", "ne"], ["northwest", "nw"], ["southeast", "se"], ["southwest", "sw"]]
 # reverse lookups (the names of the town, county and state a place lies in, which catalogue searches
 # use), keyless, OpenStreetMap data, asked in this order; a cached answer from any of them serves.
 # Photon first: Nominatim refused this machine (HTTP 629 from its cache servers, 2026-12-13) once
@@ -15,3 +22,24 @@ at = "/features/0/properties"
 name = "nominatim"
 url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={lat}&lon={lon}"
 at = "/address"
+
+[[forward]]
+name = "nominatim"
+url = "https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit={n}&q={q}"
+hits = ""
+lat = "/lat"
+lon = "/lon"
+number = "/address/house_number"
+street = "/address/road"
+display = "/display_name"
+
+# Photon (komoot), OpenStreetMap data, a second index
+[[forward]]
+name = "photon"
+url = "https://photon.komoot.io/api/?limit={n}&q={q}"
+hits = "/features"
+lat = "/geometry/coordinates/1"
+lon = "/geometry/coordinates/0"
+number = "/properties/housenumber"
+street = "/properties/street"
+display = "/properties/name"

@@ -65,6 +65,41 @@ pub fn tile_paths(t: &Tiles, r: &Runner, bbox: (f64, f64, f64, f64), cache: &std
     Ok(out)
 }
 
+/// an "ogr" product published as one archive per administrative area (a land registry's index
+/// polygons by local authority): the archive named by the place's names (the reverse geocoder's,
+/// smallest first), the first that opens
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Areas {
+    /// the archive's URL, `{area}` the area's name
+    pub url: String,
+    /// what spaces in a name become in the URL
+    pub space: String,
+    /// the member read, by the end of its path in the archive
+    pub member: String,
+}
+
+/// the GDAL path of the member of the first area's archive that opens, over the point (lat, lon)
+pub fn area_path(a: &Areas, lat: f64, lon: f64, cache: &std::path::Path) -> Result<String> {
+    let names = sources_core::geocode::place_names(lat, lon)?;
+    let mut tried = vec![];
+    for n in &names {
+        let url = a.url.replace("{area}", &n.replace(' ', &a.space));
+        let found = net::cached_json_index(&cache.join(format!("members_{}.json", net::hash8(&url))), || {
+            let src = sources_core::zip::remote(&url)?;
+            Ok(Value::Array(sources_core::zip::members(&src)?.into_iter().map(|m| Value::String(m.name)).collect()))
+        });
+        match found {
+            Ok((names, _)) => {
+                let m = names.as_array().into_iter().flatten().filter_map(|n| n.as_str()).find(|n| n.ends_with(a.member.as_str())).with_context(|| format!("no member ending {} in {url}", a.member))?;
+                return Ok(format!("/vsizip//vsicurl/{url}/{m}"));
+            }
+            Err(e) => tried.push(format!("{n}: {e:#}")),
+        }
+    }
+    bail!("no area archive opens for the place's names: {}", tried.join("; "))
+}
+
 /// the features of `path` (its `layer`, or the first) whose bounds meet the box (s, w, n, e)
 pub fn features(r: &Runner, path: &str, layer: Option<&str>, (s, w, n, e): (f64, f64, f64, f64), cache: &std::path::Path) -> Result<(Value, bool)> {
     let arg = serde_json::json!({"path": path, "layer": layer, "box": [w, s, e, n]}).to_string();

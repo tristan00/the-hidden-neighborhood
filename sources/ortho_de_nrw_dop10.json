@@ -5,7 +5,8 @@
  "notes": [
   "Layer nw_dop_rgb of https://www.wms.nrw.de/geobasis/wms_nw_dop (GetCapabilities read 2026-12-13): the latest 10 cm colour orthophotos of NRW. Asked at 0.15 m, the finest the concepts use (as ortho_nl).",
   "GetCapabilities MaxWidth 5000; pieces of 4000. Flight date per tile: GetFeatureInfo on layer nw_dop_utm_info, field Bildflugdatum (not read here). CIR is layer nw_dop_cir, not read.",
-  "flown: layer nw_dop_utm_info answers GetFeatureInfo with the tile's Bildflugdatum (dd.mm.yyyy) (read 2026-12-13)."
+  "flown: layer nw_dop_utm_info answers GetFeatureInfo with the tile's Bildflugdatum (dd.mm.yyyy) (read 2026-12-13).",
+  "crop_m 0.1: crops round small objects asked on demand (sources_raster wms::crop) at the 10 cm the layer is flown at (its name, DOP10)."
  ],
  "role": "raster",
  "adapter": "wms",
@@ -43,7 +44,8 @@
    "box_m": 50.0,
    "field": "Bildflugdatum",
    "order": "dmy"
-  }
+  },
+  "crop_m": 0.1
  },
  "radius_m": 260.0
 }
