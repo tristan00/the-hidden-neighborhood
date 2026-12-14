@@ -116,7 +116,6 @@ impl Koppen {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
 
     /// monthly normals of three NASA POWER climatologies (2001-2025) and their classes on the
     /// Peel et al. world map: Columbus OH (Dfa), Montpellier (Csa), Sydney (Cfa)

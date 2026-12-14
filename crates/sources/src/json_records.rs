@@ -34,7 +34,8 @@ struct Params {
     /// keep only records whose coordinates lie in the square
     #[serde(default)]
     in_box: bool,
-    /// one page: {lat} {lon} {s} {w} {n} {e} (degrees), {radius_km} (the square's half-size), {page} (from 1)
+    /// one page: {lat} {lon} {s} {w} {n} {e} (degrees), {radius} (the square's half-size in
+    /// `radius_unit_m` metres), {page} (from 1)
     url: String,
     /// JSON pointer to the records in an answer
     records: String,
@@ -47,6 +48,13 @@ struct Params {
     lat_field: Option<String>,
     #[serde(default)]
     lon_field: Option<String>,
+    /// metres in the unit the service takes {radius} in (1 when it takes metres)
+    #[serde(default = "one")]
+    radius_unit_m: f64,
+}
+
+fn one() -> f64 {
+    1.0
 }
 
 /// the lookups' values in order (name, value), each URL filled with the point and the values
@@ -111,7 +119,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         Ok(f) => f,
         Err(why) => return Ok(Got::Nothing(why)),
     };
-    let first = fill(&p.url, &found).replace("{lat}", &f(lat)).replace("{lon}", &f(lon)).replace("{s}", &f(s)).replace("{w}", &f(w)).replace("{n}", &f(n)).replace("{e}", &f(e)).replace("{radius_km}", &format!("{:.3}", half / 1000.0));
+    let first = fill(&p.url, &found).replace("{lat}", &f(lat)).replace("{lon}", &f(lon)).replace("{s}", &f(s)).replace("{w}", &f(w)).replace("{n}", &f(n)).replace("{e}", &f(e)).replace("{radius}", &format!("{:.3}", half / p.radius_unit_m));
     let (recs, hit) = pages(&p, &first, &dir)?;
     let mut claims = vec![];
     for (i, r) in recs.iter().enumerate() {
