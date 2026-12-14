@@ -439,6 +439,7 @@ pub fn run(w: &mut World) -> Result<()> {
             parking,
             inferred,
             filled: Vec::new(),
+            attrs: Default::default(),
         });
         edges.push(Edge { street: si, pts: pts.clone(), hw, min_hw, floor_hw, verge, walk, bridge: streets[si].bridge, width_inferred, width_stated: !width_inferred, kerb_seen: [false; 2], curbed: k.curbed, shared: lanes_n == 0, walk_line: walk_off });
     }

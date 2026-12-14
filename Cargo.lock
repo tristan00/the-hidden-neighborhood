@@ -2741,6 +2741,7 @@ dependencies = [
  "map",
  "serde",
  "serde_json",
+ "sources",
  "toml 0.8.23",
 ]
 
