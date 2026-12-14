@@ -94,3 +94,84 @@ reason = "HxGN Content Program orthophotos: subscription"
 reply = "subscription required"
 checked = "2026-12-13"
 written = false
+
+[[source]]
+id = "ortho_ca_bc_west_kelowna_2017"
+host = "gis.westkelownacity.ca"
+kind = "refused"
+reason = "West Kelowna 2017 orthophoto ImageServer: the host does not accept connections from here (service info and exportImage, 2026-12-13)"
+reply = "connect timeout (WinError 10060)"
+checked = "2026-12-13"
+written = true
+
+[[source]]
+id = "ortho_us_va_franklin_2017"
+host = "gis.franklincountyva.gov"
+kind = "refused"
+reason = "Franklin County (Virginia) 2017 9-inch MapServer: service info answered HTTP 500 and every export timed out (2026-12-13)"
+reply = "{\"code\":500,\"message\":\"Error handling service request :Wait timeout for the request exceeded\"}; export: timeout receiving the response"
+checked = "2026-12-13"
+written = true
+
+[[source]]
+id = "ortho_us_nc_raleigh_2021"
+host = "maps.raleighnc.gov"
+kind = "refused"
+reason = "Raleigh 2021 orthophoto ImageServer: exportImage refused from here"
+reply = "HTTP 403 (HTML error page)"
+checked = "2026-12-13"
+written = true
+
+[[source]]
+id = "ortho_us_ms_desoto_2025"
+host = "DeSoto County ArcGIS host"
+kind = "refused"
+reason = "DeSoto County (Mississippi) 2025 orthophoto: the host serves a maintenance page instead of the service (2026-12-13)"
+reply = "HTTP 200 text/html '<title>Website Maintenance</title>'"
+checked = "2026-12-13"
+written = true
+
+[[source]]
+id = "ortho_us_oh_champaign_2025"
+host = "tiles.arcgis.com"
+kind = "keyed"
+reason = "Champaign County (Ohio) 2025 aerial tile layer: an ArcGIS token is required"
+reply = "{\"code\":499,\"message\":\"Token Required.\"}"
+checked = "2026-12-13"
+written = true
+
+[[source]]
+id = "ortho_us_mn_otter_tail_2024"
+host = "tiles.arcgis.com"
+kind = "refused"
+reason = "Otter Tail County (Minnesota) photo 2024 tile layer: every tile inside its full extent answers 404, zooms 8-20 (2026-12-13)"
+reply = "HTTP 404 for every tile; tilemap: {\"code\":422,\"message\":\"No tile available for the specified boundary.\"}"
+checked = "2026-12-13"
+written = true
+
+[[source]]
+id = "ortho_us_md_sixinch"
+host = "mdgeodata.md.gov"
+kind = "refused"
+reason = "Maryland six-inch imagery ImageServer: exportImage answers 'General function failure' or a blank 130-byte JPEG, and the raster catalogue query returns no rasters (2026-12-13)"
+reply = "{\"code\":400,\"message\":\"Unable to complete operation.\",\"details\":[\"General function failure\"]}"
+checked = "2026-12-13"
+written = true
+
+[[source]]
+id = "ortho_us_ut_utah_county"
+host = "gisaerials.utahcounty.gov"
+kind = "refused"
+reason = "Utah County newest imagery ImageServer: exportImage answers 'General function failure' or a blank 130-byte JPEG, and the raster catalogue query returns no rasters (2026-12-13)"
+reply = "{\"code\":400,\"message\":\"Unable to complete operation.\",\"details\":[\"General function failure\"]}"
+checked = "2026-12-13"
+written = true
+
+[[source]]
+id = "naip_usda_fpac"
+host = "apps.fpac.usda.gov"
+kind = "refused"
+reason = "USDA FPAC NAIP ImageServer (conus_naip, newest NAIP per state with year_ts and QQDATE): the host name does not resolve from here; it answered its service description once, then DNS failed on every later try (2026-12-13)"
+reply = "Could not resolve host: apps.fpac.usda.gov (DNS request timed out)"
+checked = "2026-12-13"
+written = true

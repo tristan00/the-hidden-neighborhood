@@ -4,12 +4,11 @@
  "license": "none stated by the publisher (public ArcGIS service)",
  "notes": [
   "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'Potter_Aerial_Photos_2015', box [41.455, -78.3702, 42.03295, -77.56044]); service https://tiles.arcgis.com/tiles/vqFmmrJngO1NzsuX/arcgis/rest/services/Potter_Aerial_Photos_2015/MapServer read 2026-12-13.",
-  "A map service drawn on request (export), asked in Web Mercator.",
-  "Asked at 0.2 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
-  "flown: the year 2015 the publisher gives in the layer's name; the service holds no date per raster."
+  "flown: the year 2015 the publisher gives in the layer's name; the service holds no date per raster.",
+  "A Web Mercator tile cache: zoom 18 (0.446 m/px at the sample), the deepest zoom with tiles at the sample (checked 2026-12-13)."
  ],
  "role": "raster",
- "adapter": "arcgis_image",
+ "adapter": "xyz",
  "priority": 0,
  "provides": "ortho",
  "coverage": [
@@ -29,16 +28,15 @@
  ],
  "tile_zoom": 0,
  "params": {
-  "url": "https://tiles.arcgis.com/tiles/vqFmmrJngO1NzsuX/arcgis/rest/services/Potter_Aerial_Photos_2015/MapServer",
-  "format": "jpg",
+  "url": "https://tiles.arcgis.com/tiles/vqFmmrJngO1NzsuX/arcgis/rest/services/Potter_Aerial_Photos_2015/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 18,
+  "tile_px": 256,
   "bands": [
    "red",
    "green",
    "blue"
   ],
-  "pixel_m": 0.2,
-  "max_px": 2048,
-  "max_nodata_share": 0.5,
+  "max_tiles": 1100,
   "flown": {
    "stated": "2015",
    "order": "year"

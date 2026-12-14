@@ -1,0 +1,92 @@
+{
+ "id": "ortho_nz_linz",
+ "name": "New Zealand LINZ aerial imagery, urban and district 0.04-0.15 m COG (nz-imagery static STAC catalogue)",
+ "license": "CC BY 4.0 (Toitu Te Whenua Land Information New Zealand)",
+ "notes": [
+  "Static STAC catalogue https://nz-imagery.s3.ap-southeast-2.amazonaws.com/catalog.json (AWS open data 'New Zealand Imagery'; read 2026-12-13): one collection per region, flight and product (<region>/<flight>_<gsd>m/rgb/2193/collection.json), each listing its items without their boxes.",
+  "Items are cells of the NZTM2000 Topo50 map-sheet grid, named <sheet>_<scale>_<row><col> (e.g. BP32_1000_4921): sheets 24 x 36 km, the first row 'AS' with its top at 6 234 000 N, column 0's left edge at 988 000 E, row letters skipping I and O (LINZ topo-imagery tile index; checked against item BP32_1000_4921 of hutt-city_2025_0.075m, whose corners reproject to 1 765 600..1 766 080 E, 5 442 720..5 443 440 N); a sheet at scale 1:s is cut into 50 000/s cells a side. So the cells over the place come from the item names in the collection documents, and no item document is fetched; each cell's file is the item's name with .tiff (asset 'visual').",
+  "Collections reaching the place are read newest first (end of their temporal extent); older ones fill only what newer ones lack. Only the fine collections are listed (child: ground sample 0.04-0.15 m, the urban and district flights); the regional 0.2-0.4 m mosaics and historical scans are left out, so rural places get Nothing here and fall to the other ortho sources. The first use reads about 80 MB of collection documents (cached).",
+  "Asked at 0.15 m, the pixel size the concepts use (sources/ortho.json target_m); GDAL reads the COG overviews nearest to it and warps them to the map's Web Mercator grid (tools/cog_raster.py), bilinear."
+ ],
+ "role": "raster",
+ "adapter": "stac_cog",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   -47.4,
+   166.3,
+   -34.3,
+   178.6
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "sample": [
+  -41.2105,
+  174.9081
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "layers": [
+   {
+    "items": {
+     "kind": "static",
+     "catalog": "https://nz-imagery.s3.ap-southeast-2.amazonaws.com/catalog.json",
+     "child": "*_0.04m/rgb/2193/collection.json|*_0.05m/rgb/2193/collection.json|*_0.06m/rgb/2193/collection.json|*_0.075m/rgb/2193/collection.json|*_0.08m/rgb/2193/collection.json|*_0.085m/rgb/2193/collection.json|*_0.1m/rgb/2193/collection.json|*_0.12m/rgb/2193/collection.json|*_0.125m/rgb/2193/collection.json|*_0.15m/rgb/2193/collection.json",
+     "max_items": 100000,
+     "sheets": {
+      "crs": 2193,
+      "left": 988000.0,
+      "top": 6234000.0,
+      "width": 24000.0,
+      "height": 36000.0,
+      "letters": "ABCDEFGHJKLMNPQRSTUVWXYZ",
+      "first_row": "AS",
+      "whole": 50000.0,
+      "asset_ext": ".tiff"
+     }
+    },
+    "bands": [
+     "red",
+     "green",
+     "blue"
+    ],
+    "source_bands": [
+     1,
+     2,
+     3
+    ],
+    "resampling": "bilinear",
+    "max_files": 80
+   }
+  ],
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "script": "tools/cog_raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "rasterio",
+    "rasterio"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ]
+  ],
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ },
+ "radius_m": 260.0
+}

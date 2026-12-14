@@ -5,12 +5,11 @@
  "notes": [
   "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: '2022_SURDEX_TILE_PACK', box [38.1922, -91.37391, 38.71257, -90.72635]); service https://tiles.arcgis.com/tiles/HM4C7tGF5KT34U6h/arcgis/rest/services/2022_SURDEX_TILE_PACK/MapServer read 2026-12-13.",
   "Service description: March 2022 Aerail Photoagraphy",
-  "A map service drawn on request (export), asked in Web Mercator.",
-  "Asked at 0.2 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
-  "flown: the year 2022 the publisher gives in the layer's name; the service holds no date per raster."
+  "flown: the year 2022 the publisher gives in the layer's name; the service holds no date per raster.",
+  "A Web Mercator tile cache: zoom 19 (0.234 m/px at the sample), the deepest zoom with tiles at the sample (checked 2026-12-13)."
  ],
  "role": "raster",
- "adapter": "arcgis_image",
+ "adapter": "xyz",
  "priority": 0,
  "provides": "ortho",
  "coverage": [
@@ -30,16 +29,15 @@
  ],
  "tile_zoom": 0,
  "params": {
-  "url": "https://tiles.arcgis.com/tiles/HM4C7tGF5KT34U6h/arcgis/rest/services/2022_SURDEX_TILE_PACK/MapServer",
-  "format": "jpg",
+  "url": "https://tiles.arcgis.com/tiles/HM4C7tGF5KT34U6h/arcgis/rest/services/2022_SURDEX_TILE_PACK/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 19,
+  "tile_px": 256,
   "bands": [
    "red",
    "green",
    "blue"
   ],
-  "pixel_m": 0.2,
-  "max_px": 2048,
-  "max_nodata_share": 0.5,
+  "max_tiles": 1100,
   "flown": {
    "stated": "2022",
    "order": "year"

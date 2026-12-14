@@ -36,6 +36,10 @@ struct Params {
     /// ImageServer: the resampling the server applies
     #[serde(default)]
     interpolation: String,
+    /// ImageServer: the raster function applied (JSON), e.g. {"rasterFunction":"None"} for the
+    /// raw pixel values of a service that draws its classes in colours by default
+    #[serde(default)]
+    rendering_rule: Option<Value>,
     /// MapServer: the layers drawn ("show:0"); all when empty
     #[serde(default)]
     layers: String,
@@ -161,7 +165,8 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let box_ = "bbox={minx},{miny},{maxx},{maxy}&bboxSR=3857&imageSR=3857&size={width},{height}";
     let tpl = if image {
         let fmt = if rgb { p.format.as_str() } else { "tiff" };
-        format!("{}/exportImage?{box_}&format={fmt}&pixelType={}&bandIds={}&interpolation={}{mosaic}&f=image", p.url, p.pixel_type, p.band_ids, p.interpolation)
+        let rule = p.rendering_rule.as_ref().map(|r| format!("&renderingRule={}", net::urlenc(&r.to_string()))).unwrap_or_default();
+        format!("{}/exportImage?{box_}&format={fmt}&pixelType={}&bandIds={}&interpolation={}{mosaic}{rule}&f=image", p.url, p.pixel_type, p.band_ids, p.interpolation)
     } else {
         format!("{}/export?{box_}&format={}&transparent=false&layers={}&f=image", p.url, p.format, p.layers)
     };
