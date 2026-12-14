@@ -80,6 +80,8 @@ fn zone_of(w: &World, b: &geo::MultiPolygon) -> Option<String> {
 
 pub fn apply_class(b: &mut Bld, d: &Def, class: &str, why: &str) {
     let k = d.class.get(class).cloned().unwrap_or_else(|| d.class["other"].clone());
+    // a roof already set (a class changed later, by the lot) keeps its height
+    let rise = b.b.ridge - b.b.eave;
     let c = &b.claim;
     b.b.class = class.to_string();
     b.b.inferred.retain(|x| x != "levels" && x != "height" && x != "wall_material");
@@ -101,8 +103,8 @@ pub fn apply_class(b: &mut Bld, d: &Def, class: &str, why: &str) {
             b.b.base + k.plinth + lv * k.floor_height
         }
     };
-    b.b.eave = eave;
-    b.b.ridge = eave;
+    // a stated height is the roof's top, else the walls'
+    (b.b.eave, b.b.ridge) = if c.f("height").filter(valid).is_some() { ((eave - rise).max(b.b.base), eave) } else { (eave, eave + rise) };
     b.b.wall_material = match c.s("wall_material") {
         Some(m) => m.to_lowercase(),
         None => {
