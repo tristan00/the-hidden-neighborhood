@@ -112,12 +112,20 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             vec![]
         }
     };
+    c.grid()?;
+    let g = c.grid.as_ref().expect("checked above");
+    // a car stands only on ground cars drive on (carriageway, driveway, bay, garage)
+    let drivable = |q: P| g.f.at([q.x, q.y]).is_some_and(|k| g.drive[k] || g.road[k]);
+    kerb.retain(|(q, _)| drivable(p(*q)));
     let mut bays: Vec<(Pt, Pt)> = vec![];
     for s in map.surfaces.iter().filter(|s| s.kind == "parking_bay" || s.kind == "parking") {
         let Some((ctr, ax, hl, _)) = gx::obb(&gx::poly_of(&s.rings)) else { continue };
         let n = (2.0 * hl / t.bay_stall).floor() as usize;
         for i in 0..n {
             let q = gx::add(ctr, gx::mul(ax, -hl + (i as f64 + 0.5) * t.bay_stall));
+            if !drivable(q) || !crate::route::inside([q.x, q.y], &s.rings) {
+                continue;
+            }
             let h = gx::perp(ax);
             bays.push(([q.x, q.y], [h.x, h.y]));
         }
@@ -145,8 +153,10 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             let mut along = t.car[0] * 0.5 + t.drive_gap;
             while left > 0 && along + t.car[0] * 0.5 <= len {
                 let q = gx::add(p(house_end), gx::mul(ax, along));
-                put([q.x, q.y], [ax.x, ax.y], "drive", &mut cars);
-                left -= 1;
+                if drivable(q) {
+                    put([q.x, q.y], [ax.x, ax.y], "drive", &mut cars);
+                    left -= 1;
+                }
                 along += t.kerb_stall;
             }
         }

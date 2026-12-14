@@ -117,6 +117,8 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let mut out: Vec<Thing> = vec![];
     let mk = |kind: &str, k: &KindDef, p: Pt, z: f64, from: String, home: Option<usize>, facing: Option<Pt>, st: String| Thing { kind: kind.into(), p, z, facing, home, from, state: st, stock: k.food.max(k.water) };
     let mut unknown_genus = 0;
+    c.grid()?;
+    let g = c.grid.as_ref().expect("checked above");
     let cal = crate::plan::calendar(map, c.layer.seed)?;
     for (name, k) in &d.kind {
         for (i, p) in map.props.iter().enumerate().filter(|(_, p)| k.props.contains(&p.kind)) {
@@ -201,6 +203,10 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                     let n = (gx::length(&line) / d.water_every_m).floor() as usize;
                     for i in 0..n {
                         let (q, _) = gx::along(&line, (i as f64 + 0.5) * d.water_every_m);
+                        // not where the water runs under a building
+                        if g.f.at([q.x, q.y]).is_none_or(|k| g.bld[k] != 0) {
+                            continue;
+                        }
                         out.push(mk(name, k, [q.x, q.y], ground([q.x, q.y]), format!("surface:{si}"), None, None, String::new()));
                     }
                 }

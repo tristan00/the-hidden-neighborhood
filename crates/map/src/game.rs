@@ -181,6 +181,9 @@ pub struct Home {
     /// where the household's car stands in its garage, when it has one
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub garage: Option<Pt>,
+    /// a door to the garden where the front door does not reach it (filled)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back_door: Option<Pt>,
     /// the driveway's axis from the street end to the house end, when the lot has a driveway
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drive: Option<[Pt; 2]>,

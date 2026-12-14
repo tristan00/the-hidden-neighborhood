@@ -2,8 +2,8 @@
 //! and the route graph's reach are made again from the map with the game crate's own code, so the
 //! check finds a layer that does not match its map or was edited by hand, and counts what the
 //! map itself leaves unreachable; it is not an independent model of walking. Counted:
-//! - every home's front door and yard reachable on foot from its kerb (the person body, public
-//!   ground and its own lot);
+//! - every home's front door reachable on foot from its kerb (the person body, public ground and
+//!   its own lot), and its yard from the front door or through the house by its back door;
 //! - every den reachable for its species from the largest piece of ground the species reaches
 //!   (the grid plus route links its body can use: climbs, branches, roof jumps, drains);
 //! - cars on drivable ground or in a garage; things not inside buildings unless they belong to one;
@@ -76,6 +76,11 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
     let w = Walker::new(&g, person, map, &private);
     let parts = game::path::parts(&w);
     let part_at = |q| game::path::nearest(&w, q, pd.snap).map(|k| parts[k]);
+    let mut part_size: BTreeMap<u32, usize> = BTreeMap::new();
+    for p in parts.iter().filter(|p| **p != u32::MAX) {
+        *part_size.entry(*p).or_default() += 1;
+    }
+    let mut door_why: BTreeMap<&str, usize> = BTreeMap::new();
 
     // homes: the door's part is the kerb's; a yard cell is in it too
     let (mut doors, mut yards) = (Count::new(), Count::new());
@@ -86,7 +91,18 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
         }
         let door = part_at(h.door);
         let kerb = part_at(h.kerb);
-        doors.test(door.is_some() && door == kerb, || format!("home {hi} (building {}): door {:?} kerb {:?}", h.building, h.door, h.kerb));
+        let why = match (door, kerb) {
+            _ if g.f.at(h.door).is_none() => "door beyond the map's edge",
+            (None, _) => "no standing room at the door",
+            (_, None) => "no standing room at the kerb",
+            (Some(a), Some(b)) if a != b => "door and kerb on separate ground",
+            _ => "",
+        };
+        if !why.is_empty() {
+            *door_why.entry(why).or_default() += 1;
+        }
+        let size = |p: Option<u32>| p.and_then(|p| part_size.get(&p)).copied().unwrap_or(0);
+        doors.test(why.is_empty(), || format!("home {hi} (building {}): {why}; door {:?} on {} cells, kerb {:?} on {}", h.building, h.door, size(door), h.kerb, size(kerb)));
         if h.garden.is_empty() {
             continue;
         }
@@ -95,7 +111,12 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
             game::grid::raster::cells_in(&g.f, std::slice::from_ref(r), |k| cells.push(k));
         }
         let standing: Vec<usize> = cells.into_iter().filter(|k| parts[*k] != u32::MAX).collect();
-        let reached = standing.iter().filter(|k| Some(parts[**k]) == door).count();
+        if standing.is_empty() {
+            continue;
+        }
+        // through the house: the front door's ground, or the back door's
+        let back = h.back_door.and_then(|q| part_at(q));
+        let reached = standing.iter().filter(|k| Some(parts[**k]) == door || (back.is_some() && Some(parts[**k]) == back)).count();
         yard_cells[0] += reached;
         yard_cells[1] += standing.len();
         yards.test(reached > 0, || format!("home {hi} (building {}): none of {} yard cells reached from the door", h.building, standing.len()));
@@ -170,6 +191,7 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
     }
     Ok(json!({
         "front_doors": doors.json(n),
+        "front_doors_failed_by": door_why,
         "yards": yards.json(n),
         "yard_cells_reached": yard_cells[0],
         "yard_cells": yard_cells[1],

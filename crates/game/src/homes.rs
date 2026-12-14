@@ -14,6 +14,7 @@ use map::game::{Home, Link, Node};
 use map::gx::{self, P};
 use map::schema::{Building, Map, Pt};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -129,26 +130,31 @@ fn kerb(map: &Map, d: &HomesDef, q: Pt) -> Option<(Pt, usize)> {
         let left = gx::cross(dir, gx::sub(p(q), c)) > 0.0;
         let (half, n) = if left { (s.half[0], gx::perp(dir)) } else { (s.half[1], gx::mul(gx::perp(dir), -1.0)) };
         let k = gx::add(c, gx::mul(n, half + d.kerb_out));
+        if k.x.abs().max(k.y.abs()) > map.meta.half_size {
+            continue;
+        }
         best = Some((dist, [k.x, k.y], si));
     }
     best.map(|b| (b.1, b.2))
 }
 
-/// the wall point of a building nearest a point, with the wall's outward normal
-fn wall_toward(b: &Building, q: Pt) -> Option<(Pt, Pt)> {
-    let r = b.rings.first()?;
+/// points along a building's outer walls a cell apart, each with the wall's outward normal
+fn wall_points(b: &Building, step: f64) -> Vec<(Pt, Pt)> {
+    let Some(r) = b.rings.first() else { return vec![] };
     let area: f64 = r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum();
-    let mut best: Option<(f64, Pt, Pt)> = None;
+    let mut out = vec![];
     for w in r.windows(2) {
-        let (c, _) = gx::seg_closest(p(q), p(w[0]), p(w[1]));
-        let dd = gx::dist(c, p(q));
-        if best.as_ref().is_none_or(|x| dd < x.0) {
-            let dir = gx::norm(gx::sub(p(w[1]), p(w[0])));
-            let out = if area > 0.0 { gx::mul(gx::perp(dir), -1.0) } else { gx::perp(dir) };
-            best = Some((dd, [c.x, c.y], [out.x, out.y]));
+        let (a, z) = (p(w[0]), p(w[1]));
+        let len = gx::dist(a, z);
+        let dir = gx::norm(gx::sub(z, a));
+        let n = if area > 0.0 { gx::mul(gx::perp(dir), -1.0) } else { gx::perp(dir) };
+        let k = (len / step).floor() as usize;
+        for i in 0..k {
+            let q = gx::lerp(a, z, (i as f64 + 0.5) / k as f64);
+            out.push(([q.x, q.y], [n.x, n.y]));
         }
     }
-    best.map(|b| (b.1, b.2))
+    out
 }
 
 pub fn run(c: &mut Ctx) -> Result<()> {
@@ -164,7 +170,9 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let reach = crate::route::rd()?.entry_reach;
     let mut homes = vec![];
     let mut new_doors: Vec<(usize, Pt, Pt)> = vec![];
-    let (mut no_lot, mut no_path, mut filled_doors) = (0, 0, 0);
+    let (mut no_lot, mut no_path, mut filled_doors, mut back_doors) = (0, 0, 0, 0);
+    let w0 = Walker::new(g, &person, map, &private);
+    let parts = path::parts(&w0);
     for (bi, b) in map.buildings.iter().enumerate() {
         if units[bi] == 0 {
             continue;
@@ -191,11 +199,22 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         };
         let mapped = b.doors.iter().enumerate().find(|(_, dr)| d.door_kinds.contains(&dr.kind));
         let street = kerb(map, &d, bc);
+        // a wall point whose outside a person stands on, in the map, nearest a target; on the
+        // ground of `part` when one is
+        let walls = wall_points(b, g.f.cell);
+        let out_cell = |q: Pt, n: Pt| g.f.at([q[0] + n[0] * reach, q[1] + n[1] * reach]).filter(|k| parts[*k] != u32::MAX);
+        let wall_near = |to: Pt, part: Option<u32>| {
+            let open: Vec<(Pt, Pt, usize)> = walls.iter().filter_map(|(q, n)| out_cell(*q, *n).map(|k| (*q, *n, k))).collect();
+            let on: Vec<&(Pt, Pt, usize)> = open.iter().filter(|x| part.is_none_or(|pt| parts[x.2] == pt)).collect();
+            let pool = if on.is_empty() { open.iter().collect() } else { on };
+            pool.into_iter().min_by(|x, y| gx::dist(p(x.0), p(to)).total_cmp(&gx::dist(p(y.0), p(to)))).map(|x| (x.0, x.1))
+        };
+        let kerb_part = street.and_then(|s| path::nearest(&w0, s.0, pd.snap)).map(|k| parts[k]);
         let (door, dir, door_from) = match mapped {
             Some((di, dr)) => (dr.p, dr.dir, format!("building:{bi}/door:{di}")),
             None => {
                 let toward = street.map(|s| s.0).unwrap_or(bc);
-                let Some((q, n)) = wall_toward(b, toward) else { continue };
+                let Some((q, n)) = wall_near(toward, kerb_part) else { continue };
                 filled_doors += 1;
                 new_doors.push((bi, q, n));
                 (q, n, String::new())
@@ -209,10 +228,28 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         if path.is_empty() {
             no_path += 1;
         }
+        // the kerb point is where the walk ends: standing room beside the carriageway
+        let kp = path.last().copied().unwrap_or(kp);
         // the garden: the share behind the building, away from the kerb
         let away = [bc[0] - kp[0], bc[1] - kp[1]];
         let garden = if share.is_empty() { vec![] } else { clip(&share, bc, away) };
         let garden_rings = if garden.is_empty() { vec![] } else { gx::rings_of(&gx::minus(&gx::poly_of(&vec![garden]), &gx::poly_of(&b.rings))) };
+        // a back door where the garden is ground the front door does not reach (a courtyard or a
+        // fenced back garden): on the wall nearest the garden's largest such piece, marked filled
+        let front = path::nearest(&w0, outside, pd.snap).map(|k| parts[k]);
+        let mut pieces: BTreeMap<u32, (usize, f64, f64)> = BTreeMap::new();
+        crate::grid::raster::cells_in(&g.f, &garden_rings, |k| {
+            if parts[k] != u32::MAX && Some(parts[k]) != front {
+                let c = g.f.centre(k);
+                let e = pieces.entry(parts[k]).or_default();
+                *e = (e.0 + 1, e.1 + c[0], e.2 + c[1]);
+            }
+        });
+        let back = pieces.iter().max_by(|a, b| a.1 .0.cmp(&b.1 .0).then(b.0.cmp(a.0))).and_then(|(pt, (n, x, y))| wall_near([x / *n as f64, y / *n as f64], Some(*pt)).filter(|(q, nn)| out_cell(*q, *nn).is_some_and(|k| parts[k] == *pt)));
+        if let Some((q, n)) = back {
+            back_doors += 1;
+            new_doors.push((bi, q, n));
+        }
         // the garage bay: half a car inside a garage door of the building, else in a garage on
         // the share
         let car_half = crate::traffic::td()?.car[0] * 0.5;
@@ -233,6 +270,9 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             if door_from.is_empty() {
                 filled.push("door".to_string());
             }
+            if back.is_some() {
+                filled.push("back_door".to_string());
+            }
             homes.push(Home {
                 building: bi,
                 unit: u,
@@ -243,6 +283,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 kerb: gx::round_pt(p(kp)),
                 path: path.clone(),
                 garden: garden_rings.clone(),
+                back_door: back.map(|b| b.0),
                 garage,
                 drive,
                 yard: Default::default(),
@@ -267,7 +308,10 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         c.note("homes", "shares", format!("{no_lot} dwelling buildings stand in no mapped lot: their homes have no share and no garden"));
     }
     if filled_doors > 0 {
-        c.note("homes", "doors", format!("{filled_doors} dwelling buildings have no mapped door: the wall point nearest the street is used, marked filled"));
+        c.note("homes", "doors", format!("{filled_doors} dwelling buildings have no mapped door: the wall point nearest the street with standing room outside it, marked filled"));
+    }
+    if back_doors > 0 {
+        c.note("homes", "back doors", format!("{back_doors} dwelling buildings have garden ground the front door does not reach and no mapped door to it: a back door on the wall nearest it, marked filled"));
     }
     if no_path > 0 {
         c.note("homes", "front paths", format!("{no_path} dwelling buildings have no walk from the door to the kerb on the walk grid (left empty, not drawn straight)"));
