@@ -128,7 +128,6 @@ const ALLOW: &[Allow] = &[
     // definitions of reported statistics
     ("sources/src/lib.rs", "*", "const PERCENTILES", "the percentiles probe prints, each fixed by its label (p5, p50, p95)"),
     ("verify/src/lib.rs", "0.9", "const P90", "the 90th percentile, as the report key p90 names it"),
-    ("verify/src/scores.rs", "1.5", "const WITHIN_ONE", "\"within one\" level: levels are whole numbers, so under one and a half differs by at most one"),
     // geometry formulas
     ("fill/src/facade/mod.rs", "4.0", "4.0 * a / p", "hydraulic width of a courtyard ring: 4 x area / perimeter"),
 ];

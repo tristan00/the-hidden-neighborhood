@@ -4,7 +4,6 @@ pub mod coherence;
 pub mod heldout;
 pub mod photos;
 pub mod plan;
-pub mod scores;
 pub mod view;
 
 /// the 90th percentile, as the reports' `p90` keys name it

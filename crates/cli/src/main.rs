@@ -88,7 +88,8 @@ fn main() -> Result<()> {
         }
         "verify" => {
             let (place, out) = place_of(&args, &root)?;
-            verify::heldout::run(place, &out)
+            // --regime NAME: every build of the run withholds that regime's source families (defs/verify.toml)
+            verify::heldout::run(place, &out, arg(&args, "--regime").as_deref())
         }
         "probe" => {
             // mapmaker probe <source id> <lat> <lon> [--half M]
@@ -108,6 +109,6 @@ fn main() -> Result<()> {
         }
         "check" => verify::coherence::run(std::path::Path::new(args.get(1).context("map directory")?)),
         "photos" => verify::photos::run(std::path::Path::new(args.get(1).context("map directory")?), args.iter().any(|a| a == "--fitted")),
-        _ => bail!("usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | check <map dir> | photos <map dir> [--fitted] | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID | verify --site ID | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K]"),
+        _ => bail!("usage: mapmaker places | probe <source id> <lat> <lon> [--half M] [--sources DIR] | check <map dir> | photos <map dir> [--fitted] | build <lat> <lon> [--half M] [--out DIR] | build --address TEXT | build --place ID | build --site ID | verify --place ID [--regime NAME] | verify --site ID [--regime NAME] | plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K]"),
     }
 }
