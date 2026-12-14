@@ -1,6 +1,6 @@
 # Streets: classes, cross-sections, sidewalk merging, zones.
 # street classes: the network (a pedestrian street is a street with no traffic lanes)
-drivable = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|pedestrian|service|alley|road|busway|link"
+drivable = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|pedestrian|service|alley|road|busway|link|parking_aisle"
 yes = "yes|both|separate|left|right"
 no = "no|none"
 # classes one-way without a tag (each carriageway is mapped on its own)
@@ -93,6 +93,10 @@ motorway = { lanes = 4.0, width = { measure = "median", kind = "road", attr = "w
 link = { lanes = 1.0, width = { measure = "median", kind = "road", attr = "width", where = { class = "link" }, valid = [3.0, 15.0], min_samples = 5, default = 6.0 }, sidewalk_share = { measure = "share", kind = "road", attr = "sidewalk|sidewalk_both", where = { class = "link" }, yes = "both|left|right|separate|yes", min_samples = 10, default = 0.0 }, verge = 1.0, curbed = true }
 service = { lanes = 1.0, width = { measure = "median", kind = "road", attr = "width", where = { class = "service" }, valid = [2.5, 12.0], min_samples = 5, default = 5.0 }, sidewalk_share = { measure = "share", kind = "road", attr = "sidewalk|sidewalk_both", where = { class = "service" }, yes = "both|left|right|separate|yes", min_samples = 10, default = 0.0 }, verge = 0.0, curbed = false }
 alley = { lanes = 1.0, width = { measure = "median", kind = "road", attr = "width", where = { class = "service", service = "alley" }, valid = [2.5, 10.0], min_samples = 5, default = 4.5 }, sidewalk_share = { measure = "share", kind = "road", attr = "sidewalk|sidewalk_both", where = { class = "service", service = "alley" }, yes = "both|left|right|separate|yes", min_samples = 10, default = 0.0 }, verge = 0.0, curbed = false }
+# a car park's aisle (OSM service=parking_aisle): drivable surface inside the car park, no sidewalk or
+# curb; two-way aisles for 90-degree stalls are 6.0-7.3 m (ITE Parking Generation / Neufert:
+# 6.0 m min; UK IStructE car park design 6.0 m), the median the place states, else 6.0 m
+parking_aisle = { lanes = 1.0, width = { measure = "median", kind = "road", attr = "width", where = { class = "service", service = "parking_aisle" }, valid = [3.0, 9.0], min_samples = 5, default = 6.0 }, sidewalk_share = 0.0, verge = 0.0, curbed = false }
 road = { lanes = 2.0, width = { measure = "median", kind = "road", attr = "width", where = { class = "road" }, valid = [3.0, 20.0], min_samples = 5, default = 8.0 }, sidewalk_share = { measure = "share", kind = "road", attr = "sidewalk|sidewalk_both", where = { class = "road" }, yes = "both|left|right|separate|yes", min_samples = 10, default = 0.0 }, verge = 1.0, curbed = false }
 busway = { lanes = 1.0, width = { measure = "median", kind = "road", attr = "width", where = { class = "busway" }, valid = [3.0, 12.0], min_samples = 5, default = 4.0 }, sidewalk_share = { measure = "share", kind = "road", attr = "sidewalk|sidewalk_both", where = { class = "busway" }, yes = "both|left|right|separate|yes", min_samples = 10, default = 0.0 }, verge = 0.0, curbed = true }
 

@@ -106,3 +106,31 @@ image = "ortho"
 step = 0.5
 hidden = "tree|roof"
 min_cells = 20
+
+# areas and crossings on and beside the carriageway (crates/observe_streets/src/street_areas.rs).
+# OSM area:highway=* (claims "road_area", type = its value): carriageway types drawn in their stated
+# surface; traffic_island areas stand on the curb. Divided roads: one-way pieces of one name within
+# 40 m of each other (a boulevard's two carriageways and its central reservation: Cerema boulevard
+# profiles 30-40 m), a median of at least 1.2 m between them is raised (DfT TD 9/93 / CD 127: a
+# central reserve of 1.2 m min; MUTCD 3I raised medians 4 ft); narrower is a painted gap.
+# Continuous footways: a separately mapped sidewalk (claims "sidewalk") over the carriageway of a
+# side street (service, driveway, alley, parking aisle) with no crossing mapped within 3 m, at the
+# place's sidewalk width when the line states none. Shopfronts: commercial building kinds whose
+# wall stands within 3 m of the sidewalk's outer edge (a shop's forecourt: Manual for Streets 7.3),
+# read every 2 m; paved or hidden cover over plants
+[areas]
+area_kind = "road_area"
+carriage_types = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|road|busway|bus|cycleway"
+island_types = "traffic_island"
+median_max = 40.0
+median_min = 1.2
+sidewalk_kind = "sidewalk"
+side_classes = "service|driveway|alley|parking_aisle"
+crossing_kinds = ["crossing", "crossing_line"]
+crossing_reach = 3.0
+sidewalk_width = { measure = "median", kind = "road", attr = "sidewalk:width|sidewalk_width", valid = [0.8, 6.0], min_samples = 5, default = 1.5 }
+shop_kinds = "commercial|retail|shop|supermarket|office|kiosk|mixed"
+shop_gap = 3.0
+shop_step = 2.0
+paved_cover = "paved|concrete|tree|roof|unknown"
+plants_cover = "vegetation|bare"

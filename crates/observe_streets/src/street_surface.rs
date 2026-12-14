@@ -57,6 +57,7 @@ struct Def {
     parking: ParkingDef,
     track: TrackDef,
     tone: crate::street_tone::Tone,
+    areas: crate::street_areas::Areas,
 }
 
 #[derive(Deserialize)]
@@ -208,6 +209,12 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.infer("carriageways stating no surface and unseen, given the place's usual one", by_usual);
     if !unread.is_empty() {
         w.ledger.gap("street surfaces no pattern names (street_surface.carriage_by_surface)", format!("{unread:?}"));
+    }
+    // mapped carriageway areas stating a surface
+    let mapped = crate::street_areas::area_surfaces(w, &d.areas, &carriage, &kind_of);
+    w.ledger.observe("mapped carriageway areas drawn in their stated surface", mapped.len());
+    for (k, m) in mapped {
+        by_kind.entry(k).or_default().push(m);
     }
     let mut rest = carriage.clone();
     for (k, parts) in by_kind {
@@ -434,6 +441,10 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     let islands = gx::clean(gx::inter(&gx::union_all(&islands), &carriage));
     w.ledger.infer("refuge islands where a crossing states one (size inferred)", islands.0.len());
+    let (more, n_mapped, n_medians) = crate::street_areas::islands(w, &d.areas);
+    w.ledger.observe("traffic islands mapped as areas", n_mapped);
+    w.ledger.observe("medians between the carriageways of divided roads", n_medians);
+    let islands = gx::clean(gx::union_all(&[islands, gx::inter(&gx::union_all(&more), &w.net.outer)]));
     if island_oneway + island_narrow > 0 {
         w.ledger.gap("crossing islands", format!("{island_oneway} on one-way carriageways (the island lies beside them), {island_narrow} on carriageways too narrow to pass it: not drawn"));
     }
@@ -641,6 +652,13 @@ pub fn run(w: &mut World) -> Result<()> {
     push(w, &d.parking.bay_surface, &gx::union_all(&[bays, gx::union_all(&spaces)]), 0.0, false, "street");
     push(w, &d.crossing.island_surface, &islands, curb_h, true, "street");
     w.map.curbs = curbs;
+    // sidewalks carried across side streets, and shopfront paving to the wall
+    let cont = crate::street_areas::continuous(w, &d.areas);
+    w.ledger.observe("continuous footways: mapped sidewalks carried across a side street's mouth", cont.0.len());
+    push(w, &usual_walk, &cont, curb_h, false, "street");
+    let shop = crate::street_areas::shopfront(w, &d.areas);
+    w.ledger.infer("shopfront paving between the sidewalk and the wall (imagery paved or hidden)", shop.0.len());
+    push(w, &usual_walk, &shop, 0.0, true, "street");
     // the colour each street surface shows in the orthophoto
     let mut coloured = 0;
     for i in n0..w.map.surfaces.len() {
