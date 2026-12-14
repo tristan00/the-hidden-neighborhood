@@ -3,10 +3,10 @@
  "name": "IGN BD TOPO bâtiments (France)",
  "license": "Licence Ouverte Etalab 2.0 (IGN BD TOPO)",
  "notes": [
-  "Fields: BD TOPO V3 batiment (IGN, Descriptif de contenu BD TOPO 3.x, table BATIMENT). hauteur = lowest roof altitude minus lowest ground altitude, i.e. the eave height; nombre_d_etages = storeys; nombre_de_logements = dwellings; date_d_apparition = first known date.",
+  "Fields: BD TOPO V3 batiment (IGN, Descriptif de contenu BD TOPO 3.x, table BATIMENT). hauteur = lowest roof altitude minus lowest ground altitude, i.e. the eave height; nombre_d_etages = storeys; nombre_de_logements = dwellings; date_d_apparition is the date the object first appeared in the IGN's survey, not the year it was built, so it is not read as start_date (synthesis BLD75; the construction year comes from the BDNB or the Fichiers fonciers).",
   "Wall codes (materiaux_des_murs) are MAJIC dmatgm codes from the Fichiers fonciers: two characters, the main material first, '0x' meaning x alone: 0 undetermined, 1 stone, 2 millstone grit (meulière, a stone), 3 concrete, 4 brick, 5 concrete block (aggloméré), 6 wood, 9 other.",
   "Roof codes (materiaux_de_la_toiture) are MAJIC dmatto codes: 0 undetermined, 1 tiles, 2 slate, 3 zinc or aluminium, 4 concrete, 9 other. Undetermined and other state nothing (null).",
-  "usage_1 values: Résidentiel, Annexe, Commercial et services, Industriel, Agricole, Religieux, Sportif, Indifférencié; a residence with one dwelling is a house, with more an apartment building."
+  "usage_1 values: Résidentiel, Annexe, Commercial et services, Industriel, Agricole, Religieux, Sportif, Indifférencié; a residence with one dwelling is a house, with more an apartment building. usage_2 (same values, the secondary use of a mixed building, e.g. shops below dwellings) is kept as use_secondary."
  ],
  "role": "facts",
  "adapter": "features",
@@ -42,12 +42,12 @@
    "attrs": {
     "levels": "nombre_d_etages",
     "eave_height": "hauteur",
-    "start_date": "date_d_apparition",
     "units": "nombre_de_logements",
     "wall_material": "materiaux_des_murs",
     "roof_material": "materiaux_de_la_toiture",
     "register_id": "cleabs",
-    "use": "usage_1"
+    "use": "usage_1",
+    "use_secondary": "usage_2"
    },
    "set": {
     "type": "shed"
@@ -127,12 +127,12 @@
    "attrs": {
     "levels": "nombre_d_etages",
     "eave_height": "hauteur",
-    "start_date": "date_d_apparition",
     "units": "nombre_de_logements",
     "wall_material": "materiaux_des_murs",
     "roof_material": "materiaux_de_la_toiture",
     "register_id": "cleabs",
-    "use": "usage_1"
+    "use": "usage_1",
+    "use_secondary": "usage_2"
    },
    "set": {
     "type": "house"
@@ -212,12 +212,12 @@
    "attrs": {
     "levels": "nombre_d_etages",
     "eave_height": "hauteur",
-    "start_date": "date_d_apparition",
     "units": "nombre_de_logements",
     "wall_material": "materiaux_des_murs",
     "roof_material": "materiaux_de_la_toiture",
     "register_id": "cleabs",
-    "use": "usage_1"
+    "use": "usage_1",
+    "use_secondary": "usage_2"
    },
    "set": {
     "type": "apartments"
@@ -296,12 +296,12 @@
    "attrs": {
     "levels": "nombre_d_etages",
     "eave_height": "hauteur",
-    "start_date": "date_d_apparition",
     "units": "nombre_de_logements",
     "wall_material": "materiaux_des_murs",
     "roof_material": "materiaux_de_la_toiture",
     "register_id": "cleabs",
-    "use": "usage_1"
+    "use": "usage_1",
+    "use_secondary": "usage_2"
    },
    "set": {
     "type": "residential"
@@ -380,12 +380,12 @@
    "attrs": {
     "levels": "nombre_d_etages",
     "eave_height": "hauteur",
-    "start_date": "date_d_apparition",
     "units": "nombre_de_logements",
     "wall_material": "materiaux_des_murs",
     "roof_material": "materiaux_de_la_toiture",
     "register_id": "cleabs",
-    "use": "usage_1"
+    "use": "usage_1",
+    "use_secondary": "usage_2"
    },
    "set": {
     "type": "outbuilding"
@@ -464,12 +464,12 @@
    "attrs": {
     "levels": "nombre_d_etages",
     "eave_height": "hauteur",
-    "start_date": "date_d_apparition",
     "units": "nombre_de_logements",
     "wall_material": "materiaux_des_murs",
     "roof_material": "materiaux_de_la_toiture",
     "register_id": "cleabs",
-    "use": "usage_1"
+    "use": "usage_1",
+    "use_secondary": "usage_2"
    },
    "set": {
     "type": "commercial"
@@ -548,12 +548,12 @@
    "attrs": {
     "levels": "nombre_d_etages",
     "eave_height": "hauteur",
-    "start_date": "date_d_apparition",
     "units": "nombre_de_logements",
     "wall_material": "materiaux_des_murs",
     "roof_material": "materiaux_de_la_toiture",
     "register_id": "cleabs",
-    "use": "usage_1"
+    "use": "usage_1",
+    "use_secondary": "usage_2"
    },
    "set": {
     "type": "industrial"
@@ -632,12 +632,12 @@
    "attrs": {
     "levels": "nombre_d_etages",
     "eave_height": "hauteur",
-    "start_date": "date_d_apparition",
     "units": "nombre_de_logements",
     "wall_material": "materiaux_des_murs",
     "roof_material": "materiaux_de_la_toiture",
     "register_id": "cleabs",
-    "use": "usage_1"
+    "use": "usage_1",
+    "use_secondary": "usage_2"
    },
    "set": {
     "type": "barn"
@@ -716,12 +716,12 @@
    "attrs": {
     "levels": "nombre_d_etages",
     "eave_height": "hauteur",
-    "start_date": "date_d_apparition",
     "units": "nombre_de_logements",
     "wall_material": "materiaux_des_murs",
     "roof_material": "materiaux_de_la_toiture",
     "register_id": "cleabs",
-    "use": "usage_1"
+    "use": "usage_1",
+    "use_secondary": "usage_2"
    },
    "set": {
     "type": "church"
@@ -800,12 +800,12 @@
    "attrs": {
     "levels": "nombre_d_etages",
     "eave_height": "hauteur",
-    "start_date": "date_d_apparition",
     "units": "nombre_de_logements",
     "wall_material": "materiaux_des_murs",
     "roof_material": "materiaux_de_la_toiture",
     "register_id": "cleabs",
-    "use": "usage_1"
+    "use": "usage_1",
+    "use_secondary": "usage_2"
    },
    "set": {
     "type": "civic"
@@ -884,12 +884,12 @@
    "attrs": {
     "levels": "nombre_d_etages",
     "eave_height": "hauteur",
-    "start_date": "date_d_apparition",
     "units": "nombre_de_logements",
     "wall_material": "materiaux_des_murs",
     "roof_material": "materiaux_de_la_toiture",
     "register_id": "cleabs",
-    "use": "usage_1"
+    "use": "usage_1",
+    "use_secondary": "usage_2"
    },
    "set": {
     "type": "yes"

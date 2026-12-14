@@ -5,7 +5,9 @@
  "notes": [
   "sources/index/cama_us.json: 119 US county parcel layers with assessor building fields, harvested by the remote (crates/area_describer/models/counties.json, kept in v13): per layer its URL, title, box and the fields for wall (5 layers), roof cover (3), garage (12), year built (110) and storeys (29), mapped to building_wall_material, building_roof_material, building_garage / building_garage_spaces / building_garage_area_sqft / garages, building_start_date and building_levels on the parcel (observe moves them onto the parcel's main building).",
   "Garage fields differ by county (the index entry carries its own word table): attached garage areas (Broomfield SUBAREA_GARATT, James City AttGarSF: > 0 is an attached garage, 0 none), garage areas of unstated type (square feet, kept as building_garage_area_sqft), capacities (building_garage_spaces), garage counts (garages), type words (@garage_us_assessor).",
-  "Wall, roof and storey words go through the shared US assessor lexicons (sources/lexicons/); an unlisted value is kept as <attribute>_unread. Layers that no longer answer at their own box are listed by `mapmaker probe --index cama_us` (see the dead list below once checked)."
+  "Wall, roof and storey words go through the shared US assessor lexicons (sources/lexicons/); an unlisted value is kept as <attribute>_unread. Layers that no longer answer at their own box are listed by `mapmaker probe --index cama_us` (see the dead list below once checked).",
+  "Checked 2026-12-13 with `mapmaker probe --index cama_us` (each layer at its own box centre): 98 answered with features; 14 answered but held no feature within 100 m of their box centre (unverified, not counted as working: Broomfield parcels (CO), Rock Island parcels (IL), Juniata parcels (PA), City Of Valdez parcels (AK), City Of Palo Alto parcels (CA), Nevada parcels (CA), Santa Barbara parcels (CA), Pitkin parcels (CO), Cecil parcels (MD), Iron parcels (MO), Multnomah parcels (OR), Beaufort parcels (SC), Hilton Head Island parcels (SC), Whatcom parcels (WA)); 7 failed and were moved to sources/index/cama_us_dead.json with the host's reply (not read: Bullitt parcels (KY), Kalamazoo parcels (MI), Rockingham parcels (NC), Rogers parcels (OK), City Of Portland parcels (OR), Westmoreland parcels (PA), Jefferson parcels (WV)).",
+  "Sample: Lake County IL (the box centre of its layer, which carries wall, roof, year, storeys and garage count)."
  ],
  "role": "facts",
  "adapter": "arcgis_discover",
@@ -53,5 +55,9 @@
    "PAGE"
   ],
   "attrs_from_others": false
- }
+ },
+ "sample": [
+  42.324,
+  -87.9795
+ ]
 }

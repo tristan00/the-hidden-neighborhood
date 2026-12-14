@@ -85,6 +85,25 @@ fn to_row(v: &Value) -> Row {
     v.as_object().map(|o| o.iter().map(|(k, x)| (k.clone(), x.clone())).collect()).unwrap_or_default()
 }
 
+/// rows as (key in normal form, fields): the fields of each row are the object at the pointer
+/// `fields` ("" = the row); a row without the key is no row
+pub fn keyed(rows: Vec<Value>, key_field: &str, fields: &str, key: &Key) -> Vec<(String, Row)> {
+    rows.iter()
+        .filter_map(|r| ptr(r, fields))
+        .map(to_row)
+        .filter_map(|row| Some((row.get(key_field).and_then(|v| key.norm(v))?, row)))
+        .collect()
+}
+
+/// a SODA condition for a batch of keys: `in` the list, or `prefix` (the table's keys extend them)
+fn soda_where(how: &str, key_field: &str, chunk: &[String]) -> Result<String> {
+    Ok(match how {
+        "in" => format!("{key_field} in ({})", chunk.iter().map(|k| quote(k)).collect::<Vec<_>>().join(",")),
+        "prefix" => chunk.iter().map(|k| format!("starts_with({key_field},{})", quote(k))).collect::<Vec<_>>().join(" OR "),
+        x => bail!("soda match must be in or prefix, not {x}"),
+    })
+}
+
 /// The table's rows for the wanted keys: (key in normal form, row), and whether all came from the
 /// cache. `raw` are the keys as the claims write them (sent to services asked by key); `read` the
 /// columns asked of them besides the key.
@@ -92,15 +111,7 @@ pub fn rows(id: &str, t: &Table, raw: &[String], wanted: &BTreeSet<String>, key:
     let cache = net::cache_root().join(id);
     let mut hit = true;
     let mut out = vec![];
-    let keep = |rows: Vec<Value>, key_field: &str, fields: &str, out: &mut Vec<(String, Row)>| {
-        for r in rows {
-            let Some(f) = ptr(&r, fields) else { continue };
-            let row = to_row(f);
-            if let Some(k) = row.get(key_field).and_then(|v| key.norm(v)) {
-                out.push((k, row));
-            }
-        }
-    };
+    let keep = |rows: Vec<Value>, key_field: &str, fields: &str, out: &mut Vec<(String, Row)>| out.extend(keyed(rows, key_field, fields, key));
     let columns = |key_field: &str| {
         let mut c: Vec<&str> = vec![key_field];
         c.extend(read.iter().map(String::as_str).filter(|x| *x != key_field));
@@ -109,11 +120,7 @@ pub fn rows(id: &str, t: &Table, raw: &[String], wanted: &BTreeSet<String>, key:
     match t {
         Table::Soda { url, key_field, batch, how, filter, page, max_pages } => {
             for chunk in raw.chunks((*batch).max(1)) {
-                let any = match how.as_str() {
-                    "in" => format!("{key_field} in ({})", chunk.iter().map(|k| quote(k)).collect::<Vec<_>>().join(",")),
-                    "prefix" => chunk.iter().map(|k| format!("starts_with({key_field},{})", quote(k))).collect::<Vec<_>>().join(" OR "),
-                    x => bail!("{id}: soda match must be in or prefix, not {x}"),
-                };
+                let any = soda_where(how, key_field, chunk).with_context(|| id.to_string())?;
                 let cond = match filter {
                     Some(f) => format!("({f}) AND ({any})"),
                     None => any,
@@ -170,4 +177,34 @@ pub fn rows(id: &str, t: &Table, raw: &[String], wanted: &BTreeSet<String>, key:
         }
     }
     Ok((out, hit))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// recorded answers: a geo.admin.ch identify page (GWR, rows under /results, fields under
+    /// /attributes) and an NSI FeatureCollection (fields under /properties); the key is read in
+    /// normal form and a row without it is dropped
+    #[test]
+    fn rows_keyed_from_recorded_answers() {
+        let k = Key { form: "text".into(), first: None };
+        let gwr: Value = serde_json::from_str(r#"{"results":[{"layerBodId":"ch.bfs.gebaeude_wohnungs_register","featureId":"302036340_0","attributes":{"egid":302036340,"gbauj":1931,"gastw":5,"ganzwhg":12,"gklas":1122}},{"layerBodId":"ch.bfs.gebaeude_wohnungs_register","attributes":{"gbauj":1900}}]}"#).unwrap();
+        let rows = keyed(gwr["results"].as_array().cloned().unwrap(), "egid", "/attributes", &k);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "302036340");
+        assert_eq!(rows[0].1["gklas"], serde_json::json!(1122));
+        let nsi: Value = serde_json::from_str(r#"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[-83.019,40.049]},"properties":{"fd_id":1,"usastrucid":"9866162","num_story":2,"occtype":"RES3B-2SWB"}}]}"#).unwrap();
+        let rows = keyed(nsi["features"].as_array().cloned().unwrap(), "usastrucid", "/properties", &k);
+        assert_eq!((rows[0].0.as_str(), &rows[0].1["num_story"]), ("9866162", &serde_json::json!(2)));
+    }
+
+    /// SODA conditions quote keys (an apostrophe doubled) and a prefix match ORs starts_with
+    #[test]
+    fn soda_conditions() {
+        let keys = vec!["0101".to_string(), "O'B".to_string()];
+        assert_eq!(soda_where("in", "pin", &keys).unwrap(), "pin in ('0101','O''B')");
+        assert_eq!(soda_where("prefix", "pin", &keys[..1]).unwrap(), "starts_with(pin,'0101')");
+        assert!(soda_where("like", "pin", &keys).is_err());
+    }
 }

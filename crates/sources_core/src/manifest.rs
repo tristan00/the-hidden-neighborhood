@@ -298,4 +298,30 @@ mod tests {
         let b = rec(&[("b3_h_70p", json!(14.5)), ("b3_h_maaiveld", Value::Null), ("eave_cm", json!("n/a"))]);
         assert!(b.get("height").is_none() && b.get("eave_height").is_none());
     }
+
+    /// words after codes: a word table names the map's word, a value it does not name is kept
+    /// as `<attr>_unread`; a derive reads an attribute derived before it (feet to metres from a
+    /// working difference), and working attributes (leading `_`) are dropped
+    #[test]
+    fn words_derived_chains_and_working_values() {
+        let m: Manifest = serde_json::from_value(json!({
+            "id": "t", "name": "t", "license": "t", "role": "facts", "adapter": "features", "priority": 0, "coverage": "global", "tile_zoom": 0,
+            "rules": [{"match": {}, "kind": "building", "geom": "area", "attrs": {"wall_material": "EXTWALL|WALL", "type": "TYPE"},
+                       "derive": {"_h_ft": ["-", "TOP", "GROUND"], "height": ["*", "_h_ft", 0.3048]},
+                       "words": {"wall_material": [[null, ["half "]], ["brick", ["^brick"]], ["siding", ["vinyl"]]], "type": [["house", ["=SFR"]]]}}]
+        }))
+        .unwrap();
+        let rec = |pairs: &[(&str, Value)]| {
+            let f: BTreeMap<String, Value> = pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+            m.apply(&f, "area").remove(0).1
+        };
+        let a = rec(&[("EXTWALL", json!("Brick w/some vinyl")), ("TYPE", json!("SFR")), ("TOP", json!(450.0)), ("GROUND", json!(420.0))]);
+        assert_eq!(a["wall_material"], json!("brick"));
+        assert_eq!(a["type"], json!("house"));
+        assert!((a["height"].as_f64().unwrap() - 30.0 * 0.3048).abs() < 1e-9);
+        assert!(a.keys().all(|k| !k.starts_with('_')));
+        let b = rec(&[("WALL", json!("Half vinyl/half brick")), ("TYPE", json!("XX"))]);
+        assert!(b.get("wall_material").is_none() && b.get("wall_material_unread").is_none());
+        assert_eq!(b["type_unread"], json!("XX"));
+    }
 }

@@ -1,0 +1,129 @@
+[
+ {
+  "url": "https://wfs.schneidercorp.com/arcgis/rest/services/BullittCountyKY_WFS/MapServer/0",
+  "title": "Bullitt parcels (KY)",
+  "bbox": [
+   37.803,
+   -85.941,
+   38.125,
+   -85.41
+  ],
+  "kind": "parcel",
+  "fields": {
+   "building_start_date": "YearBuilt"
+  },
+  "dead": {
+   "checked": "2026-12-13",
+   "reply": "reading candidate layer https://wfs.schneidercorp.com/arcgis/rest/services/BullittCountyKY_WFS/MapServer/0: GET https://wfs.schneidercorp.com/arcgis/rest/services/BullittCountyKY_WFS/MapServer/0?f=json: io: An existing connection was forcibly closed by the remote host. (os error 10054)"
+  }
+ },
+ {
+  "url": "https://gis.kalamazoocity.org/hosting/rest/services/General_Items/Parcels_Spatial_View/FeatureServer/0",
+  "title": "Kalamazoo parcels (MI)",
+  "bbox": [
+   42.216,
+   -85.663,
+   42.333,
+   -85.531
+  ],
+  "kind": "parcel",
+  "fields": {
+   "building_start_date": "Year_Built"
+  },
+  "dead": {
+   "checked": "2026-12-13",
+   "reply": "reading candidate layer https://gis.kalamazoocity.org/hosting/rest/services/General_Items/Parcels_Spatial_View/FeatureServer/0: GET https://gis.kalamazoocity.org/hosting/rest/services/General_Items/Parcels_Spatial_View/FeatureServer/0?f=json: io: An existing connection was forcibly closed by the remote host. (os error 10054)"
+  }
+ },
+ {
+  "url": "https://www.webgis.net/arcgis/rest/services/NC/Rockingham/MapServer/8",
+  "title": "Rockingham parcels (NC)",
+  "bbox": [
+   36.238,
+   -80.035,
+   36.543,
+   -79.511
+  ],
+  "kind": "parcel",
+  "fields": {
+   "building_start_date": "YearBuilt"
+  },
+  "dead": {
+   "checked": "2026-12-13",
+   "reply": "count of https://www.webgis.net/arcgis/rest/services/NC/Rockingham/MapServer/8: {\"code\":400,\"details\":[\"Failure to access the DBMS server\"],\"message\":\"Unable to complete operation.\"}"
+  }
+ },
+ {
+  "url": "https://map11.incog.org/arcgis11wa/rest/services/Parcels_RogersCo/FeatureServer/0",
+  "title": "Rogers parcels (OK)",
+  "bbox": [
+   36.075,
+   -95.815,
+   36.598,
+   -95.328
+  ],
+  "kind": "parcel",
+  "fields": {
+   "building_start_date": "YEARBUILT"
+  },
+  "dead": {
+   "checked": "2026-12-13",
+   "reply": "reading candidate layer https://map11.incog.org/arcgis11wa/rest/services/Parcels_RogersCo/FeatureServer/0: GET https://map11.incog.org/arcgis11wa/rest/services/Parcels_RogersCo/FeatureServer/0?f=json: timeout: connect"
+  }
+ },
+ {
+  "url": "https://www.portlandmaps.com/arcgis/rest/services/Public/Taxlots/MapServer/0",
+  "title": "City Of Portland parcels (OR)",
+  "bbox": [
+   44.886,
+   -123.486,
+   45.78,
+   -121.651
+  ],
+  "kind": "parcel",
+  "fields": {
+   "building_start_date": "YEARBUILT"
+  },
+  "dead": {
+   "checked": "2026-12-13",
+   "reply": "reading candidate layer https://www.portlandmaps.com/arcgis/rest/services/Public/Taxlots/MapServer/0: GET https://www.portlandmaps.com/arcgis/rest/services/Public/Taxlots/MapServer/0?f=json: io: An existing connection was forcibly closed by the remote host. (os error 10054)"
+  }
+ },
+ {
+  "url": "https://gis.westmorelandcountypa.gov/arcgis/rest/services/Upgrade/Parcels_AS400_VIEW_Upgrade/MapServer/2",
+  "title": "Westmoreland parcels (PA)",
+  "bbox": [
+   40.028,
+   -79.92,
+   40.688,
+   -78.969
+  ],
+  "kind": "parcel",
+  "fields": {
+   "building_start_date": "YRBLT"
+  },
+  "dead": {
+   "checked": "2026-12-13",
+   "reply": "count of https://gis.westmorelandcountypa.gov/arcgis/rest/services/Upgrade/Parcels_AS400_VIEW_Upgrade/MapServer/2: {\"code\":400,\"details\":[],\"extendedCode\":-2147216072,\"message\":\"Unable to complete operation.\"}"
+  }
+ },
+ {
+  "url": "https://gisarcweb.jeffersoncountywv.org/gisarcweb/rest/services/Base/Base_Parcels/MapServer/0",
+  "title": "Jefferson parcels (WV)",
+  "bbox": [
+   39.132,
+   -78.036,
+   39.499,
+   -77.72
+  ],
+  "kind": "parcel",
+  "fields": {
+   "building_start_date": "YEAR_BUILT",
+   "building_levels": "STORIES"
+  },
+  "dead": {
+   "checked": "2026-12-13",
+   "reply": "reading candidate layer https://gisarcweb.jeffersoncountywv.org/gisarcweb/rest/services/Base/Base_Parcels/MapServer/0: GET https://gisarcweb.jeffersoncountywv.org/gisarcweb/rest/services/Base/Base_Parcels/MapServer/0?f=json: io: An existing connection was forcibly closed by the remote host. (os error 10054)"
+  }
+ }
+]
