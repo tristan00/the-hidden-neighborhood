@@ -1,0 +1,79 @@
+# Cars and traffic (crates/game/src/traffic.rs): only in game.json, never in the map.
+# vehicle sizes (length, width m): a passenger car - the average new car in Europe is 4.4 x 1.8 m
+# (ICCT European Vehicle Market Statistics 2022), in the US about 4.9 x 1.9 (EPA Automotive Trends
+# 2022): 4.5 x 1.8; a bus - 12 m single-deck, 2.55 m the EU and US maximum width (Directive
+# 96/53/EC; 23 CFR 658.15); a tram - Alstom Citadis 302, 32.4 x 2.4 m, one of the commonest low-floor
+# trams; a delivery van - medium-wheelbase Sprinter/Transit class 5.9 x 2.0 m (maker data); a
+# bicycle - 1.8 x 0.65 m (CROW, Design manual for bicycle traffic, 2016)
+car = [4.5, 1.8]
+bus = [12.0, 2.55]
+tram = [32.4, 2.4]
+van = [5.9, 2.0]
+bicycle = [1.8, 0.65]
+# a parallel kerb space is 6.1 m long (20 ft: MUTCD 2009 fig. 3B-21; the French norm NF P 91-100
+# gives 5.0-6.0 m) and a parking-lot bay's spacing is 2.5 m (EN/ITE stall widths 2.4-2.7 m)
+kerb_stall = 6.1
+# where a street states no kerb parking, local streets park on a side whose half carriageway holds a
+# travel lane and a parking lane: AASHTO 2018 (Green Book) 5.3.3: local residential streets 10-12 ft
+# (3.0-3.6 m) lanes, parking lanes 7-8 ft (2.1-2.4 m) where parking is allowed; CEREMA (Guide des
+# aménagements urbains, voirie) gives 2.0 m parking strips and 3.0 m lanes - the narrower of each
+kerb_default_classes = ["residential", "living_street", "unclassified", "tertiary"]
+travel_lane = 3.0
+parking_lane = 2.0
+bay_stall = 2.5
+# a household parks at the kerb or in a parking bay at most this far (m) from its door (the old car
+# assignment: kerb 72 m, car park 120 m, remote gamify.rs)
+kerb_max = 72.0
+bay_max = 120.0
+# a car on a driveway stands its first slot half a car in from the house end, the next slots a
+# stall further along (remote gamify.rs: 1.3 m and 3.2 m back, the second at 5.6 m)
+drive_gap = 0.5
+
+# vehicles run between these hours (the day's traffic outside the small hours: the old flows,
+# remote gamify.rs) and their headway is the day's spacing kept within this range (s)
+active = [5.5, 23.5]
+headway = [12.0, 240.0]
+# lanes of passing traffic sit on the lane centre lines of defs/game/roads.toml
+# a tram line runs every this many seconds where no timetable source is read: 10 minutes, the
+# boundary of level of service B/C for frequency (TCQSM 3rd ed., TCRP Report 165, exhibit 5-2)
+tram_headway = 600.0
+tram_active = [5.0, 24.0]
+rail_kinds = ["tram", "light_rail"]
+# delivery vans call at the streets of shops that sell food (the old flows: every 420 s, 06:30-18:30,
+# remote gamify.rs - a game rule)
+van_headway = 420.0
+van_active = [6.5, 18.5]
+# bicycles: one on every second mapped stand at the start (a game rule; no occupancy source)
+bike_stands = ["bicycle_parking"]
+bike_share = 0.5
+
+# no parking within these distances (m) of a junction, a pedestrian crossing, a fire hydrant, by the
+# law of the place's country (ADM0_A3); a country with no row parks nowhere at the kerb (the game
+# notes it). USA: Uniform Vehicle Code 11-1003 (20 ft of a crosswalk at an intersection, 15 ft of a
+# hydrant); FRA: Code de la route R417-11 (5 m before a pedestrian crossing, loi LOM 2019 art. 52)
+# and R417-10 (in front of hydrant access, taken as the hydrant's own clear width, 1 m)
+[no_parking.USA]
+junction = 6.1
+crossing = 6.1
+hydrant = 4.6
+[no_parking.FRA]
+junction = 5.0
+crossing = 5.0
+hydrant = 1.0
+
+# passing traffic: daily vehicles both ways by class where no count is in the map: the middle of
+# the urban AADT ranges of FHWA Highway Functional Classification Concepts, Criteria and Procedures
+# (2013), table 3-5 (principal arterial 7,000-27,000; minor arterial 3,000-14,000; major collector
+# 1,100-6,300; minor collector 1,100-6,300; local 80-700); marked "class default" on each flow
+[aadt]
+motorway = 50000.0
+trunk = 27000.0
+primary = 17000.0
+secondary = 8500.0
+tertiary = 3700.0
+unclassified = 400.0
+residential = 400.0
+living_street = 80.0
+service = 80.0
+alley = 80.0
+link = 3700.0

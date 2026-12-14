@@ -8,6 +8,7 @@ map.workspace = true
 sources.workspace = true
 observe.workspace = true
 concepts.workspace = true
+game.workspace = true
 anyhow.workspace = true
 geo.workspace = true
 image.workspace = true

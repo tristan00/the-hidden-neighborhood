@@ -1,0 +1,470 @@
+# Wildlife (crates/game/src/wildlife): which species live at the place, their dens, how many
+# animals, and the starting kingdoms.
+#
+# Den rules are the den research of the dens branch, each figure with its study there:
+#   [DR1] D:/urban_life_wt/dens/reports/Urban wildlife dens and social behaviour.md
+#   [DR2] D:/urban_life_wt/dens/reports/Hedgehog rat ringtail red squirrel dens.md
+#   [DR3] D:/urban_life_wt/dens/reports/Dens and starting kingdoms.md (sections 2, 7, 8, 9)
+# Body columns: squeeze from the old species table (assets/data/species.ron, uncited there),
+# heights from Animal Diversity Web species accounts (shoulder height), climbing and jumping from
+# the accounts cited in DR1/DR2 and, for rats, CDC "Rodent control: seal up" (a rat passes a 1/2 in
+# gap... a 2.5 cm hole; jumps 3 ft up, 4 ft across). Where no account gives a number the value is the
+# game's (marked "game rule").
+#
+# Which species: presence is measured from GBIF occurrence records around the place (source
+# gbif_fauna); a species with fewer than `least_records` records there has no dens. 50 is the dens
+# branch's gate (DR3 section 2): it kept out a city's single raccoon record and its 34 red squirrel
+# records; it is a judgement about noise in citizen records, not a measured threshold.
+least_records = 50
+
+# the steepest ground slope animals walk (rise over run): 1, i.e. 45 degrees - a game rule
+grade = 1.0
+
+# den sites never stand closer than this (m) to another species' den in the same host (DR3)
+host_clear_m = 1.0
+# the area of a den site's kind is the map's own (its square, in hectares); a species' wanted count of
+# a kind = hectares x sites_per_hectare x share, apportioned by largest remainder
+# cells sampled for ground dens: every n-th cell each way (a 0.5 m grid sampled every 4 cells is a
+# candidate every 2 m - finer than any keep-apart distance below)
+ground_stride = 4
+# a den's candidates beyond this many per kind are not looked at (they are shuffled first)
+max_candidates = 4000
+# dens an animal uses besides its core den, nearest first, within its species' range (DR1 section 7:
+# a den is a site, not a home; opossums averaged 16 dens in three months, foxes and raccoons several)
+dens_per_animal = 3
+
+# the den kinds: what hosts them and how they sit there
+[kind.roof]
+host = "eave"
+# a building whose eave is under this (m) has no roof void a den sits in: one storey (DR3, dens.toml)
+min_eave_m = 2.4
+# the hole is on the wall this far (m) under the eave (DR3: "the hole sits on the wall under the
+# eave, not cut into the soffit")
+below_eave_m = 0.3
+[kind.chimney]
+host = "chimney"
+[kind.hollow]
+host = "trunk"
+# hollows in trees at least this tall (m) (DR1: Kassel raccoon tree dens; dens.toml)
+min_tree_height_m = 9.0
+# the band of heights a hollow sits in: from the larger of low_min_m and low_of_branch x crown base,
+# to the smaller of crown base + high_above_branch_m and high_of_height x tree height (dens.toml)
+low_of_branch = 0.72
+low_min_m = 1.2
+high_above_branch_m = 1.1
+high_of_height = 0.55
+# a hollow at the base of the trunk (opossum: between roots), this high (m)
+base_m = 0.15
+[kind.drey]
+host = "crown"
+[kind.under]
+host = "under"
+# raised outbuildings and yard structures a den sits under (DR1: sheds, decks, porches)
+buildings = ["shed", "outbuilding", "garage", "garages", "carport", "greenhouse", "hut"]
+elements = ["porch", "deck", "steps", "veranda"]
+[kind.bed]
+host = "shrub"
+# shrubs lower than this (m) hide no lying animal: a game rule (a fox lying is 0.3 m high)
+min_height_m = 0.5
+[kind.earth]
+host = "ground"
+# within this distance (m) of cover (shrubs, hedges) (DR1: fox earths within 3 m of cover)
+cover_reach_m = 3.0
+# clearances (m) from buildings, carriageways, barriers and solids (dens branch dens.toml [earth])
+building_clear_m = 1.8
+way_clear_m = 1.4
+fence_clear_m = 0.6
+prop_clear_m = 1.2
+[kind.sett]
+host = "ground"
+cover_reach_m = 3.0
+building_clear_m = 1.8
+way_clear_m = 1.4
+fence_clear_m = 0.6
+prop_clear_m = 1.2
+# a sett needs this much open ground (m2) in one piece and has 3 to 6 holes 2.5 to 5 m apart,
+# sleeping about 4 adults (DR1: Brighton setts)
+min_ground_m2 = 400.0
+holes = [3, 6]
+hole_spacing_m = [2.5, 5.0]
+sleeps = 4
+[kind.burrow]
+host = "wall_foot"
+# rat burrows beside a wall (DR2: brown rats burrow along foundations), this far (m) out from it,
+# within food_reach_m of food, with 1 to 3 holes 0.4 to 1 m apart (dens.toml [burrow])
+wall_out_m = 0.15
+food_reach_m = 40.0
+holes = [1, 3]
+hole_spacing_m = [0.4, 1.0]
+[kind.nest]
+host = "hedge_foot"
+# hedgehog nests at the foot of hedges, this far (m) in from the line (DR2)
+hedge_out_m = 0.5
+# along a hedge a candidate every this many metres
+every_m = 2.0
+
+# the starting kingdoms (DR3 sections 8, 9): road wards - the ground between through roads - had the
+# fewest members cut off by a road (20-27 % against 35-89 % for the other ways). One kingdom per
+# ha_per_kingdom hectares: the game direction asks for 6-8 kingdoms on a 600 m map (36 ha), about
+# 5 ha each (D:/urban_life_wt/dens/GAME_DIRECTION.md)
+[kingdom]
+method = "road_wards"
+ha_per_kingdom = 5.0
+# street classes whose carriageways bound a ward (defs/concepts/street.toml classes with through
+# traffic; residential streets bound wards too, or a ward is a whole district)
+ward_roads = ["motorway", "trunk", "primary", "secondary", "tertiary", "residential", "unclassified", "living_street", "link"]
+# wards smaller than this (m2) are road islands, not ground a kingdom holds
+min_ward_m2 = 400.0
+# k-means rounds when method = "neighbourhoods" (dens branch kingdoms.toml)
+rounds = 40
+# kingdom outlines simplified within this (m): one grid cell
+simplify_m = 0.5
+
+# --- species ------------------------------------------------------------------------------------
+# name: the game's id; taxon: the scientific name GBIF matches. Den columns from DR1-DR3:
+# sites_per_hectare, animals_per_hectare, keep_apart_m, entrance_cm (width, height), sleeps,
+# nursery_share, latrine_m (distance band from the den, when it keeps one), kinds (share of its dens
+# by kind), roof_on (building kinds its roof dens are in), ground (walk classes of its earths),
+# needs_cover (earths only within cover_reach of cover), drey, hollow_at_base, burrow_by.
+# Region overrides of the dens branch (europe_central, au_east...) are gone: a geography lock; the
+# base row is used everywhere and what differs is which species GBIF finds. Cold-winter den sharing
+# is gone too: no climate source is read (game notes say so).
+# active: hours the species is about (start, end; end before start runs past midnight), from the
+# old species table; walk and run speeds (m/s) from there.
+
+[[species]]
+name = "raccoon"
+taxon = "Procyon lotor"
+sites_per_hectare = 0.9
+animals_per_hectare = 0.55
+keep_apart_m = 12.0
+entrance_cm = [15.0, 11.0]
+sleeps = 1
+nursery_share = 0.25
+latrine_m = [0.6, 1.8]
+roof_on = ["yes", "house", "detached", "semidetached_house", "terrace", "apartments", "residential", "commercial", "retail", "school", "garage", "church"]
+kinds = { roof = 0.35, chimney = 0.08, hollow = 0.39, under = 0.11, bed = 0.07 }
+active = [19.0, 5.0]
+walk = 1.1
+run = 5.2
+squeeze_cm = 11.5
+height_cm = 30.0
+step_m = 0.4
+drop_m = 3.0
+hop_m = 0.6
+jump_m = 1.0
+climbs = ["tree", "pipe", "fence", "wall"]
+wade_m = 0.3
+swims = true
+roof_pitch_deg = 45.0
+
+[[species]]
+name = "opossum"
+taxon = "Didelphis virginiana"
+sites_per_hectare = 0.8
+animals_per_hectare = 0.3
+keep_apart_m = 10.0
+entrance_cm = [12.0, 10.0]
+sleeps = 1
+nursery_share = 0.1
+hollow_at_base = true
+kinds = { under = 0.45, bed = 0.33, hollow = 0.22 }
+active = [20.0, 5.0]
+walk = 0.7
+run = 2.4
+squeeze_cm = 9.0
+height_cm = 20.0
+step_m = 0.3
+drop_m = 1.5
+hop_m = 0.4
+jump_m = 0.5
+climbs = ["tree", "pipe", "fence"]
+wade_m = 0.15
+swims = true
+roof_pitch_deg = 40.0
+
+[[species]]
+name = "skunk"
+taxon = "Mephitis mephitis"
+sites_per_hectare = 0.4
+animals_per_hectare = 0.15
+keep_apart_m = 15.0
+entrance_cm = [11.0, 11.0]
+sleeps = 1
+nursery_share = 0.2
+ground = ["soft", "ground"]
+kinds = { earth = 0.6, under = 0.4 }
+active = [20.0, 5.0]
+walk = 0.7
+run = 3.0
+squeeze_cm = 9.5
+height_cm = 20.0
+step_m = 0.2
+drop_m = 0.5
+hop_m = 0.3
+jump_m = 0.3
+climbs = []
+wade_m = 0.1
+swims = true
+roof_pitch_deg = 0.0
+
+[[species]]
+name = "fox"
+taxon = "Vulpes vulpes"
+sites_per_hectare = 0.25
+animals_per_hectare = 0.12
+keep_apart_m = 25.0
+entrance_cm = [20.0, 26.0]
+sleeps = 1
+nursery_share = 0.3
+needs_cover = true
+ground = ["soft", "ground"]
+kinds = { under = 0.3, earth = 0.4, bed = 0.3 }
+active = [20.0, 6.0]
+walk = 1.4
+run = 11.0
+squeeze_cm = 10.5
+height_cm = 40.0
+step_m = 0.5
+drop_m = 2.0
+# urban foxes clear garden fences of 1.8-2 m (Harris and Baker, Urban Foxes, 2nd ed. 2001)
+hop_m = 1.8
+jump_m = 2.0
+climbs = ["fence"]
+wade_m = 0.3
+swims = true
+roof_pitch_deg = 30.0
+
+[[species]]
+name = "badger"
+taxon = "Meles meles"
+sites_per_hectare = 0.09
+animals_per_hectare = 0.32
+keep_apart_m = 50.0
+entrance_cm = [28.0, 20.0]
+sleeps = 1
+nursery_share = 0.0
+latrine_m = [10.0, 20.0]
+needs_cover = true
+ground = ["soft", "ground"]
+kinds = { sett = 0.34, earth = 0.66 }
+active = [20.0, 5.0]
+walk = 1.1
+run = 5.2
+squeeze_cm = 15.0
+height_cm = 30.0
+step_m = 0.3
+drop_m = 1.0
+hop_m = 0.5
+jump_m = 0.5
+climbs = []
+wade_m = 0.2
+swims = true
+roof_pitch_deg = 0.0
+
+[[species]]
+name = "marten"
+taxon = "Martes foina"
+sites_per_hectare = 0.35
+animals_per_hectare = 0.02
+keep_apart_m = 20.0
+entrance_cm = [8.0, 8.0]
+sleeps = 1
+nursery_share = 0.1
+roof_on = ["yes", "house", "detached", "semidetached_house", "terrace", "apartments", "residential", "commercial", "retail", "garage", "shed", "church"]
+kinds = { roof = 1.0 }
+active = [21.0, 5.0]
+walk = 1.1
+run = 5.6
+squeeze_cm = 6.0
+height_cm = 15.0
+step_m = 0.5
+drop_m = 4.0
+hop_m = 1.5
+jump_m = 2.0
+climbs = ["tree", "pipe", "fence", "wall"]
+wade_m = 0.1
+swims = true
+roof_pitch_deg = 60.0
+
+[[species]]
+name = "grey_squirrel"
+taxon = "Sciurus carolinensis"
+sites_per_hectare = 2.5
+animals_per_hectare = 2.0
+keep_apart_m = 6.0
+entrance_cm = [8.0, 8.0]
+sleeps = 1
+nursery_share = 0.15
+roof_on = ["yes", "house", "detached", "semidetached_house", "terrace", "garage", "school"]
+# Glasgow dreys at about 63 % of tree height, about 5 m up (Kyle 2009, DR1); 35 cm across
+drey = { min_tree_height_m = 6.5, height_of_tree = 0.63, highest_m = 30.0, ball_cm = 35.0 }
+kinds = { drey = 0.6, hollow = 0.25, roof = 0.15 }
+active = [7.0, 18.0]
+walk = 0.75
+run = 6.0
+squeeze_cm = 5.0
+height_cm = 12.0
+step_m = 0.5
+drop_m = 3.0
+hop_m = 1.5
+# squirrels leap 2.4-3 m between branches (Penn State Extension, "Tree squirrels")
+jump_m = 2.5
+climbs = ["tree", "pipe", "fence", "wall"]
+wade_m = 0.05
+swims = true
+roof_pitch_deg = 60.0
+
+[[species]]
+name = "fox_squirrel"
+taxon = "Sciurus niger"
+sites_per_hectare = 2.0
+animals_per_hectare = 2.0
+keep_apart_m = 6.0
+entrance_cm = [9.0, 9.0]
+sleeps = 1
+nursery_share = 0.15
+roof_on = ["yes", "house", "detached", "semidetached_house", "terrace", "garage", "school", "commercial"]
+# fox squirrels rest in large trees and move into buildings in winter (McCleery et al. 2007, DR1);
+# dreys as the grey squirrel's (no urban drey survey of fox squirrels)
+drey = { min_tree_height_m = 6.5, height_of_tree = 0.63, highest_m = 30.0, ball_cm = 40.0 }
+kinds = { drey = 0.6, hollow = 0.25, roof = 0.15 }
+active = [7.0, 18.0]
+walk = 0.75
+run = 6.0
+squeeze_cm = 6.0
+height_cm = 14.0
+step_m = 0.5
+drop_m = 3.0
+hop_m = 1.5
+jump_m = 2.5
+climbs = ["tree", "pipe", "fence", "wall"]
+wade_m = 0.05
+swims = true
+roof_pitch_deg = 60.0
+
+[[species]]
+name = "red_squirrel"
+taxon = "Sciurus vulgaris"
+sites_per_hectare = 2.5
+animals_per_hectare = 1.0
+keep_apart_m = 6.0
+entrance_cm = [6.0, 6.0]
+sleeps = 1
+nursery_share = 0.15
+drey = { min_tree_height_m = 10.0, height_of_tree = 0.8, highest_m = 25.0, ball_cm = 30.0 }
+kinds = { drey = 0.9, hollow = 0.1 }
+active = [6.0, 18.0]
+walk = 0.75
+run = 6.0
+squeeze_cm = 4.5
+height_cm = 10.0
+step_m = 0.5
+drop_m = 3.0
+hop_m = 1.2
+jump_m = 2.0
+climbs = ["tree", "pipe", "fence", "wall"]
+wade_m = 0.05
+swims = true
+roof_pitch_deg = 60.0
+
+[[species]]
+name = "brushtail_possum"
+taxon = "Trichosurus vulpecula"
+sites_per_hectare = 0.8
+animals_per_hectare = 1.0
+keep_apart_m = 12.0
+entrance_cm = [11.0, 11.0]
+sleeps = 1
+nursery_share = 0.2
+roof_on = ["yes", "house", "detached", "semidetached_house", "terrace", "apartments", "residential", "commercial", "retail", "school", "garage"]
+kinds = { roof = 0.6, hollow = 0.27, chimney = 0.05, under = 0.08 }
+active = [20.0, 5.0]
+walk = 0.8
+run = 3.6
+squeeze_cm = 9.5
+height_cm = 20.0
+step_m = 0.4
+drop_m = 3.0
+hop_m = 1.0
+jump_m = 2.0
+climbs = ["tree", "pipe", "fence", "wall"]
+wade_m = 0.1
+swims = false
+roof_pitch_deg = 50.0
+
+[[species]]
+name = "ringtail_possum"
+taxon = "Pseudocheirus peregrinus"
+sites_per_hectare = 1.5
+animals_per_hectare = 1.5
+keep_apart_m = 8.0
+entrance_cm = [9.0, 9.0]
+sleeps = 2
+nursery_share = 0.3
+roof_on = ["yes", "house", "detached", "terrace", "garage", "shed"]
+drey = { min_tree_height_m = 4.0, height_of_tree = 0.45, highest_m = 5.0, ball_cm = 28.0 }
+kinds = { drey = 0.63, hollow = 0.28, bed = 0.07, roof = 0.02 }
+active = [20.0, 5.0]
+walk = 0.7
+run = 2.8
+squeeze_cm = 6.0
+height_cm = 15.0
+step_m = 0.3
+drop_m = 2.0
+hop_m = 0.8
+jump_m = 1.5
+climbs = ["tree", "pipe", "fence"]
+wade_m = 0.05
+swims = false
+roof_pitch_deg = 45.0
+
+[[species]]
+name = "hedgehog"
+taxon = "Erinaceus europaeus"
+sites_per_hectare = 1.2
+animals_per_hectare = 0.32
+keep_apart_m = 8.0
+entrance_cm = [12.0, 10.0]
+sleeps = 1
+nursery_share = 0.15
+kinds = { nest = 0.67, under = 0.33 }
+active = [21.0, 5.0]
+walk = 0.45
+run = 1.8
+# a hedgehog needs a 13 x 13 cm hole (PTES Hedgehog Street) - its body is about 12 cm across
+squeeze_cm = 12.0
+height_cm = 12.0
+step_m = 0.15
+drop_m = 0.5
+hop_m = 0.1
+jump_m = 0.0
+climbs = []
+wade_m = 0.03
+swims = true
+roof_pitch_deg = 0.0
+
+[[species]]
+name = "brown_rat"
+taxon = "Rattus norvegicus"
+sites_per_hectare = 0.2
+animals_per_hectare = 1.0
+keep_apart_m = 30.0
+entrance_cm = [7.0, 7.0]
+sleeps = 12
+nursery_share = 0.5
+burrow_by = ["yes", "house", "detached", "semidetached_house", "terrace", "apartments", "residential", "commercial", "retail", "garage", "shed"]
+kinds = { burrow = 0.85, under = 0.15 }
+active = [21.0, 6.0]
+walk = 0.6
+run = 3.2
+squeeze_cm = 2.5
+height_cm = 8.0
+step_m = 0.3
+drop_m = 5.0
+hop_m = 0.9
+jump_m = 1.2
+climbs = ["pipe", "wall", "tree", "fence"]
+wade_m = 0.05
+swims = true
+roof_pitch_deg = 60.0

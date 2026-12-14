@@ -6,4 +6,4 @@ build = ["terrain", "canopy", "aerial_cover", "building", "building_check", "bui
 fill = ["attribute", "facade", "street", "lot", "network", "place"]
 
 # game modules in the order they run, on the filled map (crates/game)
-game = []
+game = ["grid", "route", "roads", "homes", "things", "schedule", "traffic", "wildlife", "plan"]

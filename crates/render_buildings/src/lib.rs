@@ -7,6 +7,7 @@
 //! defs/render/<module>.toml.
 
 mod body;
+mod element;
 mod forms;
 mod openings;
 mod roof;
@@ -19,7 +20,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 
 /// material keys (defs/render/materials.toml)
-pub const MATERIALS: &[&str] = &["wall", "plinth", "roof", "door", "glass", "frame", "trim"];
+pub const MATERIALS: &[&str] = &["wall", "plinth", "roof", "door", "glass", "frame", "trim", "sign", "prop", "fabric", "foliage"];
 
 /// wall and plinth looks by wall material (defs/render/walls.toml)
 #[derive(Deserialize)]
@@ -58,6 +59,8 @@ pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
     let d = Defs::load()?;
     let mut b = Builder::new(ground.cloned());
     unknown(map, &d);
+    let kit = element::load()?;
+    let mut unknown_elements = BTreeMap::new();
     for bl in &map.buildings {
         // the map says what ground the building's heights stand on; its walls reach down to the
         // lowest ground under its outline
@@ -71,6 +74,10 @@ pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
             _ => 0.0,
         };
         draw(&mut b, bl, &d, foot.min(0.0));
+        element::draw(&mut b, bl, &kit, &mut unknown_elements)?;
+    }
+    if !unknown_elements.is_empty() {
+        eprintln!("building elements with no row in defs/render/parts.toml, drawn as its unknown marker: {unknown_elements:?}");
     }
     b.stand(None);
     Ok(b.finish())
