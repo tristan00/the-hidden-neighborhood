@@ -61,20 +61,34 @@ pub fn gutters(spec: &Spec, run: &Run, eave: f64, overhang: f64, out: &mut Vec<E
 }
 
 /// dormers along an eave run over stated roof storeys, one per bay of the storeys' window row:
-/// the row's window in cheeks, standing at the eave line and reaching back into the roof until
-/// the roof (rising `pitch` metres a metre) meets its cap
-pub fn dormers(spec: &Spec, run: &Run, win: &Window, eave: f64, pitch: f64, frame: &str, out: &mut Vec<Element>) {
+/// the row's window in cheeks, its face on the wall line at the eave, reaching back into the roof
+/// (rising `pitch` metres a metre) until the roof meets its cap. The element stands at its back,
+/// facing out (an element's depth runs out from its point), so it sits on the slope. None taller
+/// than the roof's `rise`, none whose back would stand outside the outline (`rings`); on a roof hipped at the run's ends (`hipped`), none where the hips
+/// (at the same pitch, so as far in from the ends as in from the eave) cut the slope short.
+#[allow(clippy::too_many_arguments)]
+pub fn dormers(spec: &Spec, run: &Run, rings: &[Vec<Pt>], win: &Window, eave: f64, pitch: f64, rise: f64, hipped: bool, frame: &str, out: &mut Vec<Element>) {
     let d = &spec.dormer;
-    let len = run.len();
-    let n = (len / win.bay).floor();
+    let height = win.height + d.cap;
     let width = win.width + 2.0 * d.cheek;
-    if n < 1.0 || pitch <= 0.0 || width >= len / n {
+    if pitch <= 0.0 || height > rise {
         return;
     }
-    let height = win.height + d.cap;
+    let depth = height / pitch;
+    let margin = if hipped { depth } else { spec.pier };
+    let span = run.len() - 2.0 * margin;
+    let n = (span / win.bay).floor();
+    if n < 1.0 || width >= span / n {
+        return;
+    }
     for q in 0..n as usize {
-        let (p, _, o, _, _) = run.at((q as f64 + 0.5) * len / n);
-        let mut e = element("dormer", p, o, eave, [width, height / pitch, height]);
+        let (p, _, o, _, _) = run.at(margin + (q as f64 + 0.5) * span / n);
+        // its back on the roof over the floor (not past a re-entrant corner of the outline)
+        let back = add(p, mul(o, -depth));
+        if !super::walls::inside(rings, back) {
+            continue;
+        }
+        let mut e = element("dormer", back, o, eave, [width, depth, height]);
         e.attrs.insert("window".into(), format!("{}x{}", win.width, win.height));
         e.attrs.insert("panes".into(), format!("{}x{}", win.panes[0], win.panes[1]));
         e.attrs.insert("frame_colour".into(), hex(spec.frame[frame]));

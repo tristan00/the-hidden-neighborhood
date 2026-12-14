@@ -1,0 +1,8 @@
+# Culvert ends (crates/observe_land/src/terrain/culvert.rs): portals of mapped culverted waterways
+kind = "waterway"
+when = { tunnel = "culvert|yes" }
+width_attr = "width"
+prop = "culvert_end"
+form = "headwall"
+# the open water is measured one lidar cell pair (1 m) beyond the portal
+step = 1.0

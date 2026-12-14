@@ -7,8 +7,17 @@ line_width = { measure = "median", kind = "road", attr = "width", where = { clas
 smooth = 0.35
 apron_share = 0.5
 pad_surface = "paving"
-house_surface = "driveway"
-other_surface = "asphalt"
+surface = "driveway"
+# OSM Key:surface values on driveway lines -> material
+tag_material = { asphalt = "asphalt", concrete = "concrete", "concrete:plates" = "concrete", paving_stones = "paving", sett = "paving", bricks = "paving", gravel = "gravel", fine_gravel = "gravel", compacted = "gravel", paved = "asphalt" }
+# the aerial cover's classes (defs/concepts/aerial_cover.toml): concrete is the brighter pavement,
+# paved the darker (asphalt), split at the place's own brightness histogram
+cover_material = { concrete = "concrete", paved = "asphalt", bare = "gravel" }
+# a material is the drive's when it holds a clear majority of the drive's pavement cells
+material_share = 0.6
+# a traced outline filling 80 % of its oriented rectangle is that rectangle (v12 driveways rectified,
+# LOST_WORK 3.2; a drive is laid as a rectangle, the trace's ragged edge is the imagery's cells)
+rect_fill = 0.8
 max_reach = 20.0
 hidden = ["tree"]
 max_hidden = 8.0

@@ -6,7 +6,8 @@ use map::claims::matches;
 use map::gx::{self, P};
 use map::schema::BarrierBase;
 use observe::world::World;
-use super::{Def, Draft, Imagery, Measure, Tally};
+use super::def::{Def, Imagery, Measure, Profile};
+use super::{Draft, Tally};
 
 /// what a barrier's own lidar shows
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -113,11 +114,22 @@ pub(super) fn measure(w: &World, d: &Measure, line: &[P]) -> Option<Seen> {
 }
 
 impl Seen {
+    /// the lidar sees the ground through it and it is thin: a fence of wire or mesh, whatever class
+    /// the survey gave its returns (a leaf-off hedge lets the ground through too, but it is wide)
+    fn open(&self, d: &Measure) -> bool {
+        self.seen >= d.min_seen && self.see_through.is_some_and(|t| t >= d.open_min) && self.thickness <= d.open_thickness
+    }
+
     /// what the lidar tells of the form: hedge (vegetation-class returns), open or solid (None when
     /// it did not see it or cannot tell)
     fn form(&self, d: &Measure) -> Option<&'static str> {
         if self.seen < d.min_seen {
             return None;
+        }
+        // thin and the ground seen through it: open, whatever class the survey gave its returns
+        // (surveys class wire and chain-link fences as vegetation too)
+        if self.open(d) {
+            return Some("open");
         }
         if self.veg.is_some_and(|v| v >= d.veg_min) {
             return Some("hedge");
@@ -151,7 +163,10 @@ impl Seen {
 pub(super) fn green(w: &World, d: &Imagery, line: &[P], step: f64) -> Option<f64> {
     let cov = w.cover.as_ref()?;
     let ss = samples(line, step);
-    let seen: Vec<bool> = ss.iter().filter_map(|(p, _)| cov.at(*p)).map(|c| d.classes.iter().any(|k| k == c)).collect();
+    // green that stands: lawn and turf beside a fence are green too; where no height was measured
+    // the colour alone tells
+    let stands = |p: P| cov.layer(&d.height_layer, p).is_none_or(|h| h as f64 >= d.min_height);
+    let seen: Vec<bool> = ss.iter().filter_map(|(p, _)| Some((*p, cov.at(*p)?))).map(|(p, c)| d.classes.iter().any(|k| k == c) && stands(p)).collect();
     (!seen.is_empty()).then(|| seen.iter().filter(|x| **x).count() as f64 / seen.len() as f64)
 }
 
@@ -179,9 +194,61 @@ pub(super) fn stated<'a>(c: &map::claims::Claim, attrs: &[String], table: &'a [(
     attrs.iter().find_map(|a| c.s(a).and_then(|t| word_match(t, table)).map(|v| (v, a.clone())))
 }
 
+/// what the surface-height profile across a line shows (LOT49): at samples every `step` m, the
+/// highest cell near the line stands between the ridge heights over the ground on either side; it
+/// is narrow at half its height (a fence or wall) or green at its top and wider (a hedge). Some
+/// ("fence_or_wall" | "hedge", median height) when that share of samples agree, Some(("none", 0))
+/// when they do not, None without the raster
+pub(super) fn profile(w: &World, d: &Profile, line: &[P]) -> Option<(&'static str, f64)> {
+    let r = w.raster(&d.raster)?;
+    let b = r.band(&d.band)?;
+    let cov = w.cover.as_ref();
+    let pm = r.pixel_m();
+    let k = (d.across / pm).round() as i64;
+    let kc = (d.core / pm).round() as i64;
+    let ss = samples(line, d.step);
+    if ss.is_empty() {
+        return None;
+    }
+    let (mut fence, mut hedge) = (vec![], vec![]);
+    for &(p, n) in &ss {
+        let h: Vec<Option<f64>> = (-k..=k).map(|j| r.at(b, gx::add(p, gx::mul(n, j as f64 * pm))).map(|v| v as f64)).collect();
+        if h.iter().any(|x| x.is_none()) {
+            continue;
+        }
+        let h: Vec<f64> = h.into_iter().flatten().collect();
+        let med = |v: &[f64]| {
+            let mut v = v.to_vec();
+            v.sort_by(|a, b| a.total_cmp(b));
+            v[v.len() / 2]
+        };
+        let sc = d.side_cells.min(h.len() / 2).max(1);
+        let ground = med(&h[..sc]).min(med(&h[h.len() - sc..]));
+        let (jk, top) = (-kc..=kc).map(|j| (j, h[(j + k) as usize])).fold((0, f64::MIN), |m, x| if x.1 > m.1 { x } else { m });
+        let rel = top - ground;
+        if rel < d.ridge[0] || rel > d.ridge[1] {
+            continue;
+        }
+        let width = h.iter().filter(|v| **v > ground + rel / 2.0).count() as f64 * pm;
+        let green = cov.and_then(|c| c.at(gx::add(p, gx::mul(n, jk as f64 * pm)))).is_some_and(|c| d.green.iter().any(|g| g == c));
+        if green && width >= d.hedge_width {
+            hedge.push(rel);
+        } else if !green && width <= d.narrow {
+            fence.push(rel);
+        }
+    }
+    let (fs, hs) = (fence.len() as f64 / ss.len() as f64, hedge.len() as f64 / ss.len() as f64);
+    if fs.max(hs) < d.min_share {
+        return Some(("none", 0.0));
+    }
+    let (kind, mut v) = if fs >= hs { ("fence_or_wall", fence) } else { ("hedge", hedge) };
+    v.sort_by(|a, b| a.total_cmp(b));
+    Some((kind, v[v.len() / 2]))
+}
+
 /// a barrier's kind, form, material, base and height, fused over what its source states, what its
 /// own lidar shows and what the imagery shows
-pub(super) fn fuse(w: &World, d: &Def, dr: &mut Draft, t: &mut Tally) {
+pub(super) fn attributes(w: &World, d: &Def, dr: &mut Draft, t: &mut Tally) {
     let line: Vec<P> = dr.b.line.iter().map(|q| P { x: q[0], y: q[1] }).collect();
     let seen = measure(w, &d.own_lidar, &line);
     let lf = seen.as_ref().and_then(|s| s.form(&d.own_lidar));
@@ -190,9 +257,22 @@ pub(super) fn fuse(w: &World, d: &Def, dr: &mut Draft, t: &mut Tally) {
     let (lsrc, isrc) = (d.own_lidar.raster.as_str(), "aerial_cover");
     // the imagery tells a hedge where the lidar does not classify vegetation or did not see the barrier
     let classed = seen.as_ref().is_some_and(|s| s.seen >= d.own_lidar.min_seen && s.veg.is_some());
-    let img_hedge = !classed && green(w, &d.imagery, &line, d.own_lidar.sample).is_some_and(|g| g >= d.imagery.hedge_min);
+    // nothing the lidar sees the ground through is a hedge
+    let open = seen.as_ref().is_some_and(|s| s.open(&d.own_lidar));
+    let img_hedge = !classed && !open && green(w, &d.imagery, &line, d.own_lidar.sample).is_some_and(|g| g >= d.imagery.hedge_min);
     let (lf, fsrc, fhow) = if img_hedge { (Some("hedge"), isrc, "imagery") } else { (lf, lsrc, "lidar") };
+    // the surface profile across the line tells a hedge where the returns did not
+    let (lf, fhow) = if lf.is_none() && !open && dr.prof.is_some_and(|p| p.0 == "hedge") { (Some("hedge"), "the lidar's surface profile") } else { (lf, fhow) };
+    // a hedge a detector found (not a source's) that the lidar sees the ground through is a fence
+    let found = d.fusion.tiers.first().is_some_and(|t0| d.fusion.tiers.get(dr.tier) != Some(t0));
     let b = &mut dr.b;
+    if open && found && b.kind == "hedge" {
+        b.kind = d.untyped.clone();
+        b.form = d.unknown.clone();
+        b.attr_src.remove("kind");
+        b.attr_src.remove("form");
+        t.conflicts.push(format!("hedge from {} near ({:.0}, {:.0}): the lidar sees the ground through it, a fence", b.source, b.line[0][0], b.line[0][1]));
+    }
     let at = format!("({:.0}, {:.0})", b.line[0][0], b.line[0][1]);
     let untyped = b.kind == d.untyped;
     let walled = matches(Some(&b.kind), &d.wall_kinds);
@@ -313,6 +393,7 @@ mod tests {
 
     fn mdef() -> Measure {
         Measure {
+            open_thickness: 1.0,
             raster: "lidar".into(),
             height_band: "height".into(),
             ground_band: "ground".into(),
@@ -341,6 +422,10 @@ mod tests {
         let d = mdef();
         let s = |veg: f64, st: f64, height: f64, profile: Vec<f64>| Seen { seen: 0.9, height, thickness: 0.5, see_through: Some(st), veg: Some(veg), profile };
         assert_eq!(s(0.6, 0.2, 1.5, vec![0.0; 7]).form(&d), Some("hedge"));
+        // a chain-link fence the survey classed as vegetation: the ground shows through it
+        assert_eq!(s(0.6, 0.93, 2.4, vec![0.0; 7]).form(&d), Some("open"));
+        // a leaf-off hedge lets the ground through too, but it is wide
+        assert_eq!(Seen { thickness: 3.0, ..s(0.6, 0.93, 2.4, vec![0.0; 7]) }.form(&d), Some("hedge"));
         assert_eq!(s(0.05, 0.9, 1.5, vec![0.0; 7]).form(&d), Some("open"));
         assert_eq!(s(0.05, 0.3, 1.8, vec![0.0; 7]).form(&d), Some("solid"));
         assert_eq!(s(0.05, 0.5, 1.8, vec![0.0; 7]).form(&d), None);

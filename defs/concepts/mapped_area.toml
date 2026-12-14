@@ -1,58 +1,93 @@
-# kind + tag patterns -> surface; earlier rules draw first and win overlaps
-[[rule]]
-kind = "pool"
-surface = "water"
-[[rule]]
-kind = "water"
-surface = "water"
+# Mapped areas (crates/observe_land/src/cover/mapped_area.rs): kind + tag patterns -> surface;
+# earlier rules draw first and win overlaps. Water and pools are the water concept's (water.toml).
+# A pitch or playground takes the surface its own `surface` tag states (OSM Key:surface values),
+# never one guessed from its sport: one with no surface tag is left to the imagery.
+
+# an area left with less than half of itself after the areas drawn before it ("mostly covered") is
+# not drawn and is logged as a conflict
+covered_share = 0.5
+
+# sport and play surfaces, by their surface tag
 [[rule]]
 kind = "leisure_area"
-when = { type = "pitch|track", surface = "artificial_turf" }
+when = { type = "pitch|track|playground", surface = "artificial_turf" }
 surface = "turf"
+[[rule]]
+kind = "leisure_area"
+when = { type = "pitch|track|playground", surface = "tartan|rubber" }
+surface = "rubber"
 [[rule]]
 kind = "leisure_area"
 when = { type = "track" }
 surface = "track"
 [[rule]]
 kind = "leisure_area"
-when = { type = "pitch", surface = "asphalt|concrete|paved" }
+when = { type = "pitch|playground", surface = "acrylic|hard" }
+surface = "acrylic"
+[[rule]]
+kind = "leisure_area"
+when = { type = "pitch|playground", surface = "asphalt|concrete|paved" }
 surface = "asphalt"
 [[rule]]
 kind = "leisure_area"
-when = { type = "pitch", surface = "clay|dirt|sand|fine_gravel" }
+when = { type = "pitch|playground", surface = "clay" }
+surface = "clay"
+[[rule]]
+kind = "leisure_area"
+when = { type = "pitch|playground", surface = "sand" }
+surface = "sand"
+[[rule]]
+kind = "leisure_area"
+when = { type = "pitch|playground", surface = "dirt|fine_gravel|gravel|ground" }
 surface = "bare"
 [[rule]]
 kind = "leisure_area"
-when = { type = "pitch" }
+when = { type = "pitch|playground", surface = "grass" }
 surface = "grass"
 [[rule]]
 kind = "leisure_area"
 when = { type = "playground", surface = "woodchips|bark_mulch|mulch" }
 surface = "mulch"
+# car parks at ground level, and mapped parking spaces (any size: each is a bay)
 [[rule]]
 kind = "parking"
 when = { parking = "!underground|multi-storey|rooftop" }
 surface = "asphalt"
+[[rule]]
+kind = "parking_space"
+surface = "parking_bay"
 [[rule]]
 kind = "road_area"
 surface = "asphalt"
 [[rule]]
 kind = "paved_area"
 surface = "concrete"
-
-# mapped lines drawn as strips, after every area and off the carriageways; a culverted or
-# tunnelled stretch is not seen. When no width is stated (drawn as inferred): OSM maps as a stream
-# a channel a person can jump across, a ditch or drain as a channel of about that; a river or canal
-# is wider, taken at the width of a narrow one
-[[line]]
-kind = "waterway"
-when = { type = "stream|ditch|drain", tunnel = "!culvert|yes|flooded" }
-surface = "water"
-width_attr = "width"
-width = 2.0
-[[line]]
-kind = "waterway"
-when = { type = "river|canal", tunnel = "!culvert|yes|flooded" }
-surface = "water"
-width_attr = "width"
-width = 10.0
+# natural covers and planted land (sources/osm.json landuse/natural/leisure -> kind landuse, `use`)
+[[rule]]
+kind = "landuse"
+when = { use = "wetland" }
+surface = "wetland"
+[[rule]]
+kind = "landuse"
+when = { use = "beach|sand" }
+surface = "sand"
+[[rule]]
+kind = "landuse"
+when = { use = "bare_rock" }
+surface = "rock"
+[[rule]]
+kind = "scrub"
+surface = "scrub"
+# long grass: meadows and grassland are not mown (OSM landuse=meadow, natural=grassland)
+[[rule]]
+kind = "landuse"
+when = { use = "meadow|grassland" }
+surface = "long_grass"
+[[rule]]
+kind = "landuse"
+when = { use = "flowerbed" }
+surface = "bed"
+[[rule]]
+kind = "landuse"
+when = { use = "allotments" }
+surface = "allotment"

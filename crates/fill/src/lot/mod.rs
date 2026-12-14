@@ -194,6 +194,7 @@ fn fences(c: &mut Ctx, d: &Def) -> Result<()> {
                 see_through: None,
                 attr_src: Default::default(),
                 filled_by: "lot".into(),
+                ..Default::default()
             });
             c.map.lots[e.lot].barriers.push(c.map.barriers.len() - 1);
             added += 1;

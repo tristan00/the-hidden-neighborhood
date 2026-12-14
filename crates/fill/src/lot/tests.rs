@@ -19,7 +19,7 @@ fn lots(n: usize) -> Map {
 }
 
 fn fence(a: [f64; 2], b: [f64; 2]) -> Barrier {
-    Barrier { kind: "fence".into(), material: "wood".into(), line: vec![a, b], height: 1.8, gates: vec![], lot: None, inferred: false, source: "lidar".into(), form: "panel".into(), base: None, thickness: None, see_through: None, attr_src: Default::default(), filled_by: String::new() }
+    Barrier { kind: "fence".into(), material: "wood".into(), line: vec![a, b], height: 1.8, gates: vec![], lot: None, inferred: false, source: "lidar".into(), form: "panel".into(), base: None, thickness: None, see_through: None, attr_src: Default::default(), filled_by: String::new(), ..Default::default() }
 }
 
 #[test]
@@ -33,7 +33,7 @@ fn lot_fences_hidden_edges_at_the_seen_share_and_style() {
     }
     // the last four back edges lie under crowns
     for i in 12..16 {
-        m.trees.push(Tree { p: [i as f64 * 20.0 + 10.0, 40.0], height: 12.0, crown: 12.0, crown_base: 3.0, leaf: String::new(), species: String::new(), genus: String::new(), leaf_cycle: String::new(), trunk: 0.0, form: String::new(), form_from: String::new(), source: String::new(), inferred: false, filled_by: String::new() });
+        m.trees.push(Tree { p: [i as f64 * 20.0 + 10.0, 40.0], height: 12.0, crown: 12.0, crown_base: 3.0, leaf: String::new(), species: String::new(), genus: String::new(), leaf_cycle: String::new(), trunk: 0.0, form: String::new(), form_from: String::new(), profile: vec![], source: String::new(), inferred: false, filled_by: String::new() });
     }
     let d: Def = defs::load("fill/lot").unwrap();
     let mut l = Ledger::default();

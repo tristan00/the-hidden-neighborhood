@@ -1,22 +1,15 @@
+# Trees (crates/observe_land/src/plants/tree.rs, crowns.rs, habit.rs, trunk.rs, forms.rs)
 canopy = "canopy"
 canopy_band = "height"
-min_height = 3.0
-crown_share = 0.2
-min_spacing = 3.0
-max_crown = 24.0
-smooth = 1.0
-spacing_per_height = 0.3
+# crown diameter per height when the place has fewer than min_crowns measured crowns
 crown_per_height = 0.6
 default_height = { measure = "median", kind = "tree", attr = "height", valid = [2.0, 45.0], min_samples = 10, default = 10.0 }
 leafoff_image = "ortho"
 green_exg = 0.08
 leafoff_share = 0.3
 min_crowns_for_season = 30
-base = ["lidar", "low"]
 crown_base_share = 0.25
 crown_base_min = 2.0
-
-min_crown = 1.5
 min_crowns = 30
 seen_radius = 2.0
 small_min = 1.5
@@ -26,6 +19,53 @@ wall_clear = 0.1
 # and type needed before their commonest form fills it (as min_samples elsewhere: 30, the usual
 # sample size for a stable mode/proportion)
 form_min_named = 30
-# stated trunk circumference (m; OSM Key:circumference is in metres at breast height). 15 m is a
-# 4.8 m trunk, beyond street and park trees; larger values are centimetres written as metres
-circumference_valid = [0.05, 15.0]
+# a crown's radius is measured at 5 heights, base to top: at the lidar's 0.5 m cells a street tree's
+# crown of 4-8 m depth gives a level every 1-2 m, coarser than the cells and finer than the forms
+profile_levels = 5
+# measured trees of a genus needed for its habit at the place, and named measured trees of a form for
+# the profile rule to know it (the sample size used for measured values elsewhere)
+habit_min = 30
+rule_min = 30
+
+[crowns]
+min_height = 3.0
+crown_share = 0.2
+min_spacing = 3.0
+max_crown = 24.0
+smooth = 1.0
+spacing_per_height = 0.3
+min_crown = 1.5
+# lowest return above the ground, and ground returns, per cell (tools/ept_raster.py bands)
+base = ["lidar", "low", "ground"]
+# a base is measured when at least half of the crown's cells have pulses reaching the ground: else
+# the lowest returns say how far the pulses got, not where the foliage starts
+base_min_share = 0.5
+
+[trunk]
+# OSM Key:circumference is in metres; inventories' girths in centimetres when a manifest maps them so
+circumference = { circumference = 1.0, circumference_cm = 0.01 }
+# inventories' diameters at breast height: the manifests map `dbh` in centimetres (their notes),
+# `dbh_in` in inches (1 in = 0.0254 m exactly, the international inch of 1959)
+diameter = { dbh = 0.01, dbh_in = 0.0254 }
+# heights: metres, or feet (1 ft = 0.3048 m exactly)
+height = { height = 1.0, height_ft = 0.3048 }
+# a stated circumference of 0.05-15 m (OSM) is a trunk of 0.016-4.8 m: wider is centimetres
+# written as metres, narrower no tree
+diameter_valid = [0.016, 4.8]
+# the tallest trees measured are under 120 m (Hyperion, Sequoia sempervirens, 115.9 m)
+height_valid = [1.0, 120.0]
+
+[row]
+# a crown is in a mapped row when its trunk is within the crowns' min_spacing of the row's line
+# (tops closer than that are one crown)
+reach = 3.0
+min_samples = 30
+
+[pit]
+on = "walk|concrete|paving|sett"
+width_attr = "pit_width"
+length_attr = "pit_length"
+# NYC Parks Tree Planting Standards: a street tree bed of 5 ft by 10 ft (1.5 m by 3.0 m) (not
+# re-read during this port: check against the standard before relying on it); clipped to the walk
+# the trunk stands in, marked inferred
+size = [1.5, 3.0]
