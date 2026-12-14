@@ -1,0 +1,46 @@
+{
+ "id": "ortho_us_mn_washington_2024",
+ "name": "WashingtonCountyAerials2024",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/photos.json: 'WashingtonCountyAerials2024', box [44.694, -93.075, 45.352, -92.688]); service https://maps.co.washington.mn.us/arcgis/rest/services/Aerials/Aerials2024/MapServer read 2026-12-13.",
+  "A Web Mercator tile cache: zoom 20 (0.106 m/px at the sample), the deepest the service draws (maxScale 70.5310735) and no finer than 0.15 m.",
+  "flown: the year 2024 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   44.694,
+   -93.075,
+   45.352,
+   -92.688
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  45.02321,
+  -92.88157
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://maps.co.washington.mn.us/arcgis/rest/services/Aerials/Aerials2024/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 20,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 1100,
+  "flown": {
+   "stated": "2024",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

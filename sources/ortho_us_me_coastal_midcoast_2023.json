@@ -1,0 +1,51 @@
+{
+ "id": "ortho_us_me_coastal_midcoast_2023",
+ "name": "CoastalorthoCoastalMidcoast2023",
+ "license": "none stated by the publisher; service copyright: Orthophotos were produced for the State of Maine Department of Environmental Protection. James W. Sewall was the primary contractor and Bluesky Geospatial was subcontracted for aerial imagery acquisition and orthophotography development.",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/photos.json: 'CoastalorthoCoastalMidcoast2023', box [43.7, -70.0, 44.4, -69.1]); service https://gis.maine.gov/image/rest/services/Coastal/orthoCoastalMidcoast2023/ImageServer read 2026-12-13.",
+  "Service description: This dataset consists of true color aerial imagery of Midcoast coastal region between Small Point in Phippsburg, ME and Marshall Point in Port Clyde, ME and was captured at 14.5-cm GSD and used to produce high resolution 6” orthorectified imagery with a one-foot accuracy. Imagery was collected over ",
+  "4 bands: 0, 1, 2 are red, green, blue (the service's default rendering).",
+  "The raster catalogue's date field DateBegin dates each raster: the newest year's rasters over the place are locked in the mosaic and their dates noted (flown=).",
+  "Asked at 0.15 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m)."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   43.7,
+   -70.0,
+   44.4,
+   -69.1
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  44.05,
+  -69.55
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://gis.maine.gov/image/rest/services/Coastal/orthoCoastalMidcoast2023/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "0,1,2",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "catalogue": {
+   "where": "Category = 1",
+   "date_field": "DateBegin"
+  }
+ },
+ "radius_m": 260.0
+}

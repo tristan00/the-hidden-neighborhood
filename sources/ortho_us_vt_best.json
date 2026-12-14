@@ -1,0 +1,46 @@
+{
+ "id": "ortho_us_vt_best",
+ "name": "VT Service - Best of Color Imagery",
+ "license": "none stated by the publisher; service copyright: VCGI",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'VT Service - Best of Color Imagery', box [42.71151, -73.47076, 45.03277, -71.4379]); service https://maps.vcgi.vermont.gov/arcgis/rest/services/EGC_services/IMG_VCGI_CLR_WM_CACHE/ImageServer read 2026-12-13.",
+  "Service description: Best of Color Web Mercator",
+  "4 bands: 0, 1, 2 are red, green, blue (the service's default rendering).",
+  "Asked at 0.2 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m)."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   42.71151,
+   -73.47076,
+   45.03277,
+   -71.4379
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  43.87214,
+  -72.45433
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://maps.vcgi.vermont.gov/arcgis/rest/services/EGC_services/IMG_VCGI_CLR_WM_CACHE/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "0,1,2",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.2,
+  "max_px": 4000,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

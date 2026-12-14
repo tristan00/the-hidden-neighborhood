@@ -1,0 +1,46 @@
+{
+ "id": "ortho_us_va_franklin_2017",
+ "name": "Aerial Imagery 2017 - 9in cache",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'Aerial Imagery 2017 - 9in cache', box [36.76801, -80.24456, 37.23806, -79.58505]); service https://gis.franklincountyva.gov/arcgis/rest/services/PublicServices/AerialImagery_2017_9in/MapServer read 2026-12-13.",
+  "flown: the year 2017 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   36.76801,
+   -80.24456,
+   37.23806,
+   -79.58505
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  37.00303,
+  -79.91481
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://gis.franklincountyva.gov/arcgis/rest/services/PublicServices/AerialImagery_2017_9in/MapServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.2,
+  "max_px": 2048,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2017",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

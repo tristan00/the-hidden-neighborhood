@@ -1,0 +1,49 @@
+{
+ "id": "nir_ortho_us_wi_dane_2024",
+ "name": "Dane County 2024 colour infrared (FlyDane/WROC)",
+ "license": "none stated by the publisher; service copyright: Dane County Land Information Office (LIO), Fly Dane Partnership, Ayres Associates, Wisconsin Regional Orthoimagery Consortium (WROC)",
+ "notes": [
+  "ArcGIS ImageServer https://dcimapapps.danecounty.gov/arcgisimg/rest/services/ColorOrtho3Inch2024Web/ImageServer (read 2026-12-13): four bands red, green, blue, near infrared; bandIds 3,0,1 give near infrared, red, green.",
+  "Flown March 6-28, 2024 (service description), before leaf-out.",
+  "Colour infrared: near infrared shown as red, red as green, green as blue (the false-colour convention of CIR orthophotos), so the image's three channels are named nir, red, green. Provides \"nir_ortho\", read with the orthophoto (defs/registration.toml registers it onto \"ortho\" by its red band) for a vegetation index at the orthophoto's pixel size; asked at the pixel size of the same publisher's colour manifest."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "nir_ortho",
+ "coverage": [
+  [
+   42.84,
+   -89.84,
+   43.3,
+   -89.0
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  43.07322,
+  -89.40118
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://dcimapapps.danecounty.gov/arcgisimg/rest/services/ColorOrtho3Inch2024Web/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "nir",
+   "red",
+   "green"
+  ],
+  "band_ids": "3,0,1",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2024",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

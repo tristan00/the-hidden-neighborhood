@@ -4,7 +4,8 @@
  "license": "Datenlizenz Deutschland Zero 2.0 (Geobasis NRW)",
  "notes": [
   "Layer nw_dop_rgb of https://www.wms.nrw.de/geobasis/wms_nw_dop (GetCapabilities read 2026-12-13): the latest 10 cm colour orthophotos of NRW. Asked at 0.15 m, the finest the concepts use (as ortho_nl).",
-  "GetCapabilities MaxWidth 5000; pieces of 4000. Flight date per tile: GetFeatureInfo on layer nw_dop_utm_info, field Bildflugdatum (not read here). CIR is layer nw_dop_cir, not read."
+  "GetCapabilities MaxWidth 5000; pieces of 4000. Flight date per tile: GetFeatureInfo on layer nw_dop_utm_info, field Bildflugdatum (not read here). CIR is layer nw_dop_cir, not read.",
+  "flown: layer nw_dop_utm_info answers GetFeatureInfo with the tile's Bildflugdatum (dd.mm.yyyy) (read 2026-12-13)."
  ],
  "role": "raster",
  "adapter": "wms",
@@ -32,7 +33,13 @@
   ],
   "pixel_m": 0.15,
   "max_px": 4000,
-  "max_nodata_share": 0.5
+  "max_nodata_share": 0.5,
+  "flown": {
+   "url": "https://www.wms.nrw.de/geobasis/wms_nw_dop?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=nw_dop_utm_info&QUERY_LAYERS=nw_dop_utm_info&STYLES=&CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH=101&HEIGHT=101&I=50&J=50&INFO_FORMAT=text/plain",
+   "box_m": 50.0,
+   "field": "Bildflugdatum",
+   "order": "dmy"
+  }
  },
  "radius_m": 260.0
 }

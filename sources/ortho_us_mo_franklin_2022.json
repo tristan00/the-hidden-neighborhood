@@ -1,0 +1,49 @@
+{
+ "id": "ortho_us_mo_franklin_2022",
+ "name": "2022_SURDEX_TILE_PACK",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: '2022_SURDEX_TILE_PACK', box [38.1922, -91.37391, 38.71257, -90.72635]); service https://tiles.arcgis.com/tiles/HM4C7tGF5KT34U6h/arcgis/rest/services/2022_SURDEX_TILE_PACK/MapServer read 2026-12-13.",
+  "Service description: March 2022 Aerail Photoagraphy",
+  "A map service drawn on request (export), asked in Web Mercator.",
+  "Asked at 0.2 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
+  "flown: the year 2022 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   38.1922,
+   -91.37391,
+   38.71257,
+   -90.72635
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  38.45238,
+  -91.05013
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://tiles.arcgis.com/tiles/HM4C7tGF5KT34U6h/arcgis/rest/services/2022_SURDEX_TILE_PACK/MapServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.2,
+  "max_px": 2048,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2022",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

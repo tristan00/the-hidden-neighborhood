@@ -1,0 +1,41 @@
+{
+ "id": "ortho_us_ky_phase3",
+ "name": "Kentucky FromAbove Phase 3 3 inch",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'Kentucky FromAbove Phase 3 3 inch', box [36.49, -89.57, 39.15, -81.96]); service https://kygisserver.ky.gov/arcgis/rest/services/WGS84WM_Services/Ky_Imagery_Phase3_3IN_WGS84WM/MapServer read 2026-12-13.",
+  "A Web Mercator tile cache: zoom 20 (0.118 m/px at the sample), the deepest the service draws (maxScale 282.124294) and no finer than 0.15 m."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   36.49,
+   -89.57,
+   39.15,
+   -81.96
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  37.82,
+  -85.765
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://kygisserver.ky.gov/arcgis/rest/services/WGS84WM_Services/Ky_Imagery_Phase3_3IN_WGS84WM/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 20,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 1100
+ },
+ "radius_m": 260.0
+}

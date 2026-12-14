@@ -1,0 +1,48 @@
+{
+ "id": "ortho_us_nc_wilson_2021",
+ "name": "Orthos 2021",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/photos.json: 'Orthos 2021', box [35.5, -78.3, 36.0, -77.5]); service https://gis.wilson-co.com/arcgis/rest/services/Basemaps/Orthos2021/MapServer read 2026-12-13.",
+  "A map service drawn on request (export), asked in Web Mercator.",
+  "Asked at 0.15 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
+  "flown: the year 2021 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   35.5,
+   -78.3,
+   36.0,
+   -77.5
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  35.75,
+  -77.9
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://gis.wilson-co.com/arcgis/rest/services/Basemaps/Orthos2021/MapServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2021",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

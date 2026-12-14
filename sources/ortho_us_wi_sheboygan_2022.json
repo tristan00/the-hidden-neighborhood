@@ -1,0 +1,51 @@
+{
+ "id": "ortho_us_wi_sheboygan_2022",
+ "name": "Ortho2022",
+ "license": "none stated by the publisher; service copyright: Sheboygan County",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'Ortho2022', box [43.53934, -88.17024, 43.89755, -87.68576]); service https://gis2.sheboygancounty.com/publicgis1/rest/services/Imagery/Ortho2022/ImageServer read 2026-12-13.",
+  "Service description: Aerial imagery collected spring 2022. Includes 3\" and 6\" resolution.",
+  "4 bands: 0, 1, 2 are red, green, blue (the service's default rendering).",
+  "Asked at 0.2 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
+  "flown: the year 2022 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   43.53934,
+   -88.17024,
+   43.89755,
+   -87.68576
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  43.71845,
+  -87.928
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://gis2.sheboygancounty.com/publicgis1/rest/services/Imagery/Ortho2022/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "0,1,2",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.2,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2022",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

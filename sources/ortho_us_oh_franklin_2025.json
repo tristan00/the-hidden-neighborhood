@@ -1,0 +1,48 @@
+{
+ "id": "ortho_us_oh_franklin_2025",
+ "name": "Franklin County (Ohio) 2025 leaf-on orthophoto (County Auditor)",
+ "license": "none stated by the publisher (Franklin County Auditor public tile layer; its terms are a disclaimer of accuracy only)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'Franklin County 3 inch 2025', box [39.79, -83.27, 40.16, -82.75]); service https://tiles.arcgis.com/tiles/7r2Wl09a1Apy459r/arcgis/rest/services/2025_Leaf_On_Imagery_RGB_Tile_Package/MapServer read 2026-12-13.",
+  "Service description: In the Summer of 2025, Franklin County obtained new orthoimagery covering the entire county (+/- 544 sq. mi). The aerial imagery was collected during leaf-on conditions with a 12-inch pixel resolution. Imagery was collected with the Leica ADS100 Airborne Digital Sensor. This imagery was generated fr",
+  "A Web Mercator tile cache: zoom 19 (0.229 m/px at the sample), the deepest the service draws (maxScale 1128.497176) and no finer than 0.15 m.",
+  "flown: the year 2025 the publisher gives in the layer's name; the service holds no date per raster.",
+  "12-inch leaf-on colour orthophotos flown in July 2025 (item 6e71ca54a3b84553bc79aaee436b7e85 description); the v13 catalogue's '3 inch' was wrong. Zoom 19, the deepest the tile layer holds, is 0.229 m/px at Clintonville (40.05 N)."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   39.79,
+   -83.27,
+   40.16,
+   -82.75
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  39.97249,
+  -83.00688
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://tiles.arcgis.com/tiles/7r2Wl09a1Apy459r/arcgis/rest/services/2025_Leaf_On_Imagery_RGB_Tile_Package/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 19,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 1100,
+  "flown": {
+   "stated": "2025",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

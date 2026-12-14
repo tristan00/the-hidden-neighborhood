@@ -1,0 +1,44 @@
+{
+ "id": "ortho_us_az_maricopa",
+ "name": "County Aerial Photography",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/photos.json: 'County Aerial Photography', box [32.1, -113.8, 34.4, -110.6]); service https://gis.maricopa.gov/imagery/rest/services/AerialComposite/MapServer read 2026-12-13.",
+  "Service description: This raster dataset consists of color orthophotos. A digital orthophoto is a raster image processed from vertical aerial photographs in which displacement in the image due to sensor orientation and terrain relief have been removed. Orthophotos combine the image characteristics of a photograph with t",
+  "A map service drawn on request (export), asked in Web Mercator.",
+  "Asked at 0.15 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m)."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   32.1,
+   -113.8,
+   34.4,
+   -110.6
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  33.2576,
+  -112.18771
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://gis.maricopa.gov/imagery/rest/services/AerialComposite/MapServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

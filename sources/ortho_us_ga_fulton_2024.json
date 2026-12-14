@@ -1,0 +1,50 @@
+{
+ "id": "ortho_us_ga_fulton_2024",
+ "name": "Aerial Imagery 2024 (Fulton County, State Plane)",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/photos.json: 'Aerial Imagery 2024 (Fulton County, State Plane)', box [33.5, -84.9, 34.2, -84.1]); service https://alphagis.alpharetta.ga.us/imagery/rest/services/am2024/am2024/ImageServer read 2026-12-13.",
+  "Service description: RGB aerial photography at a 3-inch resolution covering the extent of Fulton County.  Photos were acquired as part of the 2024 EagleView photo collection project coordinated by Fulton County.",
+  "Asked at 0.15 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
+  "flown: the year 2024 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   33.5,
+   -84.9,
+   34.2,
+   -84.1
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  33.85,
+  -84.5
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://alphagis.alpharetta.ga.us/imagery/rest/services/am2024/am2024/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2024",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

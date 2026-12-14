@@ -1,0 +1,46 @@
+{
+ "id": "ortho_us_md_sixinch",
+ "name": "Maryland Imagery - Scale Dependent",
+ "license": "none stated by the publisher; service copyright: MD iMAP",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/photos.json: 'Maryland Imagery - Scale Dependent', box [37.857, -79.508, 39.744, -75.02]); service https://mdgeodata.md.gov/imagery/rest/services/SixInch/SixInchImagery/ImageServer read 2026-12-13.",
+  "Service description: This service provides six inch resolution aerial imagery for the State of Maryland. The imagery for this service is composed of imagery flown in 2023 (Southern Western Shore: Anne Arundel, Calvert, Charles, Howard, Montgomery, Prince George's St. Mary's), 2024 (Eastern Shore), and 2025 (Northern Wes",
+  "5 bands: 0, 1, 2 are red, green, blue (the service's default rendering).",
+  "Asked at 0.15 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m)."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   37.857,
+   -79.508,
+   39.744,
+   -75.02
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  38.8091,
+  -77.2694
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://mdgeodata.md.gov/imagery/rest/services/SixInch/SixInchImagery/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "0,1,2",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

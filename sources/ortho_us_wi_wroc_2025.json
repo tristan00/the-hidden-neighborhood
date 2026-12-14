@@ -1,0 +1,49 @@
+{
+ "id": "ortho_us_wi_wroc_2025",
+ "name": "Wisconsin WROC 2025",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'Wisconsin WROC 2025', box [42.49, -92.89, 47.31, -86.25]); service https://dotmaps.wi.gov/arcgis/rest/services/cache/dbmWROCCYmsC/MapServer read 2026-12-13.",
+  "Service description: dbmWROCCYmsC",
+  "A map service drawn on request (export), asked in Web Mercator.",
+  "Asked at 0.15 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
+  "flown: the year 2025 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   42.49,
+   -92.89,
+   47.31,
+   -86.25
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  44.9,
+  -89.57
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://dotmaps.wi.gov/arcgis/rest/services/cache/dbmWROCCYmsC/MapServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2025",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

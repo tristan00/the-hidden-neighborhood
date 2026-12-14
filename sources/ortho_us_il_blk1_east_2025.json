@@ -1,0 +1,51 @@
+{
+ "id": "ortho_us_il_blk1_east_2025",
+ "name": "ImageryIL_Blk1_East_2025",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/photos.json: 'ImageryIL_Blk1_East_2025', box [40.9, -89.2, 42.5, -87.5]); service https://data.isgs.illinois.edu/arcgis/rest/services/Imagery/IL_Blk1_East_2025/ImageServer read 2026-12-13.",
+  "Service description: Imagery/IL_Blk1_East_2025",
+  "4 bands: 0, 1, 2 are red, green, blue (the service's default rendering).",
+  "Asked at 0.15 m: the service's own resolution as the catalogue gives it, and no finer than the 0.15 m the concepts use (sources/ortho.json target_m).",
+  "flown: the year 2025 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   40.9,
+   -89.2,
+   42.5,
+   -87.5
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  41.71668,
+  -88.35079
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://data.isgs.illinois.edu/arcgis/rest/services/Imagery/IL_Blk1_East_2025/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "0,1,2",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2025",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

@@ -1,0 +1,47 @@
+{
+ "id": "ortho_us_nj_2020",
+ "name": "New Jersey orthos 2020",
+ "license": "none stated by the publisher; service copyright: Project definition, funding requests, and data distribution by NJ Office of Information Technology, Office of GIS.Funding provided by: -NJ Department of Environmental Protection-NJ Office of Information Technology-NJ Department of Military and Veterans Affairs-NJ Office of Homeland Security and Preparedness-NJ Department of TransportationProject administration support provided by NJ Department of",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'New Jersey orthos 2020', box [38.92, -75.57, 41.36, -73.89]); service https://maps.nj.gov/arcgis/rest/services/Basemap/Orthos_Natural_2020_NJ_WM/MapServer read 2026-12-13.",
+  "Service description: Digital orthophotography of New Jersey, distributed as an ArcGIS REST cached tile service [https://maps.nj.gov/arcgis/rest/services/Basemap/Orthos_Natural_2020_NJ/MapServer/] and as a Tiled Web Map Service (WMTS) [https://maps.nj.gov/arcgis/rest/services/Basemap/Orthos_Natural_2020_NJ_WM/MapServer/W",
+  "A Web Mercator tile cache: zoom 20 (0.114 m/px at the sample), the deepest the service draws (maxScale 70.5310735) and no finer than 0.15 m.",
+  "flown: the year 2020 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   38.92,
+   -75.57,
+   41.36,
+   -73.89
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.14,
+  -74.73
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://maps.nj.gov/arcgis/rest/services/Basemap/Orthos_Natural_2020_NJ_WM/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 20,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 1100,
+  "flown": {
+   "stated": "2020",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

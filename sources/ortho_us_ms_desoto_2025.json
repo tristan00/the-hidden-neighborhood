@@ -1,0 +1,46 @@
+{
+ "id": "ortho_us_ms_desoto_2025",
+ "name": "Photos2025",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'Photos2025', box [34.70676, -90.31358, 34.99632, -89.72193]); service https://gis.desotocountyms.gov/arcgis/rest/services/Photos2025/MapServer read 2026-12-13.",
+  "flown: the year 2025 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   34.70676,
+   -90.31358,
+   34.99632,
+   -89.72193
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  34.85154,
+  -90.01775
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://gis.desotocountyms.gov/arcgis/rest/services/Photos2025/MapServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.2,
+  "max_px": 2048,
+  "max_nodata_share": 0.5,
+  "flown": {
+   "stated": "2025",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}

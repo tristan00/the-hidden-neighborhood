@@ -1,0 +1,46 @@
+{
+ "id": "ortho_us_pa_lycoming_2022",
+ "name": "Aerial Photo 2022",
+ "license": "none stated by the publisher (public ArcGIS service)",
+ "notes": [
+  "Pinned from the remote's sharp-orthophoto catalogue (crates/area_describer/models/imagery.json sharp: 'Aerial Photo 2022', box [41.05996, -77.60969, 41.60342, -76.44061]); service https://tiles.arcgis.com/tiles/Q7XcgLda0NfPhQdI/arcgis/rest/services/Aerial_Photo_2022_Web_Mercator/MapServer read 2026-12-13.",
+  "A Web Mercator tile cache: zoom 20 (0.112 m/px at the sample), the deepest the service draws (maxScale 564.248588) and no finer than 0.2 m.",
+  "flown: the year 2022 the publisher gives in the layer's name; the service holds no date per raster."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   41.05996,
+   -77.60969,
+   41.60342,
+   -76.44061
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  41.33169,
+  -77.02515
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://tiles.arcgis.com/tiles/Q7XcgLda0NfPhQdI/arcgis/rest/services/Aerial_Photo_2022_Web_Mercator/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 20,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 1100,
+  "flown": {
+   "stated": "2022",
+   "order": "year"
+  }
+ },
+ "radius_m": 260.0
+}
