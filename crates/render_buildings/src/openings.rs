@@ -14,6 +14,9 @@ pub struct Frame {
     pub width: f64,
     pub depth: f64,
     pub bar: f64,
+    /// a window stated ajar (attr ajar: the share of its height its lower sash is raised): the gap
+    /// under the sash shows the dark room
+    pub ajar_colour: Rgb,
 }
 
 #[derive(Deserialize)]
@@ -176,6 +179,15 @@ pub fn draw(b: &mut Builder, o: &Opening, p: &Place, d: &Defs) {
         // a vent through the wall: a grille of slats in its reveal, a pipe hole dark
         "wall_vent" | "air_brick" | "pipe_hole" => vent(&mut at, o, &def.vent, w, z0, z1, r),
         _ => {
+            // a sash raised (VIS-034): the gap under it dark, the window drawn over the rest
+            let ajar = o.attrs.get("ajar").and_then(|v| v.parse::<f64>().ok()).map_or(0.0, |a| a.clamp(0.0, 1.0));
+            let z0 = if ajar > 0.0 {
+                let top = z0 + (z1 - z0) * ajar / 2.0;
+                at.block(-w / 2.0, w / 2.0, -r - def.frame.depth, -r - def.frame.bar, z0, top, &Paint::new("prop", def.frame.ajar_colour));
+                top
+            } else {
+                z0
+            };
             if let Some(c) = colour(o.attrs.get("frame_colour")) {
                 at.glazed(&def.frame, &glass, &Paint::new("frame", c), w, z0, z1, -r, grid(o.attrs.get("panes")));
             } else {

@@ -86,6 +86,10 @@ stair = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, wet = false, snow 
 # walls by the map's wall_material
 "wall/brick" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "brick", wet = true, snow = false, solid = true }
 "wall/stone" = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "ashlar", wet = true, snow = false, solid = true }
+# wall finishes (Building attrs wall_finish, VIS-108): a solid brick wall in English bond, a stone
+# wall of random rubble
+"wall/brick/english" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "brick_english", wet = true, snow = false, solid = true }
+"wall/stone/rubble" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "rubble", wet = true, snow = false, solid = true }
 "wall/concrete" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = false, solid = true }
 "wall/plaster" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "render", wet = true, snow = false, solid = true }
 "wall/wood" = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "weatherboard", wet = true, snow = false, solid = true }
@@ -173,6 +177,26 @@ pixels = 512
 layer = [
     { kind = "courses", unit = [0.225, 0.075], joint = [0.01, 0.01], offset = 0.5, spread = 0.12, joint_tone = 0.85, relief = 0.004, bevel = 0.002, rough = [0.85, 0.95] },
     { kind = "noise", size = 0.05, octaves = 3, tone = 0.1, relief = 0.0005, rough = 0.05 },
+]
+
+[texture.brick_english]
+# English bond: courses of stretchers (215 mm) and of headers (102.5 mm), 65 mm high, 10 mm joints
+# (BS EN 771-1 work size; Brick Development Association, Brick Bonding)
+tile = [0.9, 0.9]
+pixels = 512
+layer = [
+    { kind = "courses", unit = [0.225, 0.075], joint = [0.01, 0.01], offset = 0.0, odd = 0.1125, spread = 0.12, joint_tone = 0.85, relief = 0.004, bevel = 0.002, rough = [0.85, 0.95] },
+    { kind = "noise", size = 0.05, octaves = 3, tone = 0.1, relief = 0.0005, rough = 0.05 },
+]
+
+[texture.rubble]
+# random rubble: irregular stones 150-400 mm across in thick lime joints (Historic England,
+# Practical Building Conservation: Stone, rubble walling): about 4 stones a metre, 25 mm joints
+tile = [1.5, 1.5]
+pixels = 512
+layer = [
+    { kind = "cells", per_m = 4.0, jitter = 0.9, joint = 0.025, share = 1.0, spread = 0.18, joint_tone = 0.75, relief = 0.012, rough = [0.8, 0.95] },
+    { kind = "noise", size = 0.1, octaves = 4, tone = 0.1, relief = 0.001, rough = 0.06 },
 ]
 
 [texture.ashlar]

@@ -31,6 +31,8 @@ pub const MATERIALS: &[&str] = &["wall", "plinth", "roof", "door", "glass", "gla
 pub struct Walls {
     pub colour: BTreeMap<String, Rgb>,
     pub plinth: BTreeMap<String, Rgb>,
+    /// wall finishes drawn as their own material ("material/finish": a wall_finish attr)
+    pub finishes: Vec<String>,
     pub wear: Wear,
     pub structure: structure::Def,
 }
@@ -126,9 +128,10 @@ fn draw(b: &mut Builder, bl: &Building, d: &Defs, foot: f64, wear: f64, inside: 
     let structure = structure::Kind::of(bl, &d.walls.structure);
     let floor = bl.floor.unwrap_or(0.0);
     let piers = bl.attrs.get("foundation").is_some_and(|f| f == "piers");
+    let finish = bl.attrs.get("wall_finish").map_or("", String::as_str);
     if bl.parts.is_empty() {
         let ops: Vec<_> = bl.openings.iter().filter(|o| o.part.is_none()).collect();
-        let body = body::Body { rings: &bl.rings, base: bl.base, eave: bl.eave, ridge: bl.ridge, roof: &bl.roof, roof_dir: bl.roof_dir, roof_material: &bl.roof_material, roof_colour: &bl.roof_colour, wall_material: &bl.wall_material, wall_colour: &bl.wall_colour, wells: &bl.wells, overhang, floor, foot, wear, inside, structure, piers };
+        let body = body::Body { rings: &bl.rings, base: bl.base, eave: bl.eave, ridge: bl.ridge, roof: &bl.roof, roof_dir: bl.roof_dir, roof_material: &bl.roof_material, roof_colour: &bl.roof_colour, wall_material: &bl.wall_material, wall_colour: &bl.wall_colour, wells: &bl.wells, overhang, floor, foot, wear, inside, structure, piers, finish };
         body::draw(b, &body, &ops, d);
         return;
     }
@@ -157,6 +160,7 @@ fn draw(b: &mut Builder, bl: &Building, d: &Defs, foot: f64, wear: f64, inside: 
             inside,
             structure,
             piers: piers && grounded,
+            finish,
         };
         body::draw(b, &body, &ops, d);
     }

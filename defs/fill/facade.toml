@@ -346,6 +346,19 @@ default = { width = 0.914, height = 2.032, kind = "front" }
 # piers, a stall riser below, a fascia above. Shopfront design guides give a stall riser of
 # 0.3-0.6 m, a fascia no taller than a fifth of the shopfront and masonry piers (Historic England,
 # Traditional Shopfronts; Westminster City Council, Shopfronts, Blinds and Signs SPG)
+# a wall's finish where no source states it (VIS-108): a brick wall built before 1920 is solid,
+# bonded with headers through its thickness, and English bond is the strongest of those bonds; after
+# it brick is a veneer or cavity leaf in stretcher bond, the material's own texture (Brunskill,
+# Brick Building in Britain, 1990: cavity walls general from the 1920s; BDA Brick Bonding). A
+# stone wall of two or more storeys is drawn dressed (ashlar), a lower one of random rubble, as the
+# remote did (BLD rows: rubble for low walls, ashlar for taller and civic ones); the year must be
+# stated, else the brick keeps its texture
+[finish]
+solid_brick_before = 1920
+solid_bond = "english"
+ashlar_levels = 2.0
+rubble = "rubble"
+
 [shopfront]
 # the door kinds (Building.doors) that open a shop front
 doors = ["shop"]

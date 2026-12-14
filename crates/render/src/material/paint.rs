@@ -38,6 +38,10 @@ pub enum Layer {
         profile: Profile,
         /// roughness of the face and of the joint
         rough: [f32; 2],
+        /// every other course laid of units this long instead (headers in English bond), unshifted;
+        /// 0: every course alike
+        #[serde(default)]
+        odd: f32,
     },
     /// Worley cells, `per_m` across a metre, of which `share` are drawn
     Cells { per_m: f32, jitter: f32, joint: f32, share: f32, spread: f32, joint_tone: f32, relief: f32, rough: [f32; 2] },
@@ -166,12 +170,16 @@ enum Rough {
 }
 
 fn courses(l: &Layer, u: f32, v: f32, tile: [f32; 2], seed: u32) -> Mark {
-    let Layer::Courses { unit, joint, offset, spread, joint_tone, relief, bevel, profile, rough } = l else { unreachable!() };
-    let (cols, rows) = (count(tile[0], unit[0], false), count(tile[1], unit[1], *offset != 0.0));
-    let (w, h) = (tile[0] / cols as f32, tile[1] / rows as f32);
+    let Layer::Courses { unit, joint, offset, spread, joint_tone, relief, bevel, profile, rough, odd } = l else { unreachable!() };
+    let rows = count(tile[1], unit[1], *offset != 0.0 || *odd > 0.0);
     let y = v * rows as f32;
     let row = y.floor() as i32;
-    let x = u * cols as f32 + offset * row.rem_euclid(2) as f32;
+    // an odd course of other units (English bond's headers) lies unshifted
+    let alt = *odd > 0.0 && row.rem_euclid(2) == 1;
+    let cols = count(tile[0], if alt { *odd } else { unit[0] }, false);
+    let (w, h) = (tile[0] / cols as f32, tile[1] / rows as f32);
+    let shift = if alt || *odd > 0.0 { 0.0 } else { offset * row.rem_euclid(2) as f32 };
+    let x = u * cols as f32 + shift;
     let col = x.floor() as i32;
     let (fx, fy) = (x - col as f32, y - row as f32);
     let id = hash(col.rem_euclid(cols), row.rem_euclid(rows), seed);
@@ -249,7 +257,7 @@ mod tests {
 
     #[test]
     fn courses_have_sunk_joints_and_textures_tile() {
-        let brick = Layer::Courses { unit: [0.225, 0.075], joint: [0.01, 0.01], offset: 0.5, spread: 0.1, joint_tone: 0.8, relief: 0.004, bevel: 0.001, profile: Profile::Flat, rough: [0.8, 0.95] };
+        let brick = Layer::Courses { unit: [0.225, 0.075], joint: [0.01, 0.01], offset: 0.5, spread: 0.1, joint_tone: 0.8, relief: 0.004, bevel: 0.001, profile: Profile::Flat, rough: [0.8, 0.95], odd: 0.0 };
         let t = TextureDef { tile: [0.9, 0.9], pixels: 90, layer: vec![brick], cut: false };
         let c = paint(&t, 0.5);
         // the bottom row of texels is in a bed joint, the middle of a course is face

@@ -12,6 +12,9 @@ glass = [46, 56, 68]
 width = 0.06
 depth = 0.07
 bar = 0.03
+# a raised sash's gap: the unlit room behind, a near-black (the interior seen by day through an
+# opening reflects a few per cent: CIE 171 daylight factors of 2-5 % in a lit room's depth)
+ajar_colour = [24, 22, 20]
 
 # a projecting sill: about 60 mm thick, throwing water 40-50 mm clear of the wall face, its ends
 # 50 mm past the opening (BS 5642-1:1978 sills; the stooled ends of a stone sill)

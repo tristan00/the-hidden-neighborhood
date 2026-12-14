@@ -32,6 +32,19 @@ pub struct Floor {
     pub piers_over: f64,
 }
 
+/// a wall's finish where no source states it (VIS-108, facade.toml [finish])
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Finish {
+    /// brick walls built before this year are solid, laid in this bond
+    pub solid_brick_before: i32,
+    pub solid_bond: String,
+    /// stone walls of at least this many storeys are dressed (ashlar, the stone material's own
+    /// texture); lower ones of rubble
+    pub ashlar_levels: f64,
+    pub rubble: String,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Roof {
@@ -280,6 +293,7 @@ pub struct Spec {
     pub door: BTreeMap<String, Door>,
     pub added_door: BTreeMap<String, AddedDoor>,
     pub shopfront: Shopfront,
+    pub finish: Finish,
     pub steps: Steps,
     pub gutter: Gutter,
     pub dormer: Dormer,

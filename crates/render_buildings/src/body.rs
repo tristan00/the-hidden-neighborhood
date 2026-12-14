@@ -40,6 +40,8 @@ pub struct Body<'a> {
     pub structure: Kind,
     /// the floor stands on piers (foundation=piers): no plinth wall under it
     pub piers: bool,
+    /// the wall's finish (wall_finish: a brick bond, rubble), drawn where walls.toml lists it
+    pub finish: &'a str,
 }
 
 /// a ring's walls as the building's structure draws them
@@ -88,7 +90,11 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
     let s = &d.walls.structure;
     let glasshouse = body.structure == Kind::Glass;
     let clear = Paint::new("glass/clear", d.openings.glass);
-    let wall = if glasshouse { clear.clone() } else { Paint::new(&key("wall", body.wall_material), wall_c).worn(body.wear, body.base + body.foot) };
+    let mut wall_key = key("wall", body.wall_material);
+    if d.walls.finishes.iter().any(|f| *f == format!("{}/{}", body.wall_material, body.finish)) {
+        wall_key = format!("{wall_key}/{}", body.finish);
+    }
+    let wall = if glasshouse { clear.clone() } else { Paint::new(&wall_key, wall_c).worn(body.wear, body.base + body.foot) };
     // over the map's own rooms the glazing is clear (a tint); else a pane with rooms behind it in
     // the colour of the interior's walls (world.wesl draws them)
     let glass = if body.inside { clear.clone() } else { Paint::new("glass", d.interior.wall) };

@@ -89,6 +89,19 @@ pub fn run(map: &mut Map, ledger: &mut Ledger) -> Result<()> {
     for (bi, mut f) in all.into_iter().enumerate() {
         let b = &mut map.buildings[bi];
         apply_shares(&spec, &shares, b, &mut f);
+        // the wall's finish (VIS-108)
+        if !b.attrs.contains_key("wall_finish") {
+            let fin = &spec.finish;
+            let finish = match b.wall_material.as_str() {
+                "brick" if b.year.is_some_and(|y| y < fin.solid_brick_before) => Some(&fin.solid_bond),
+                "stone" if b.levels < fin.ashlar_levels => Some(&fin.rubble),
+                _ => None,
+            };
+            if let Some(x) = finish {
+                b.attrs.insert("wall_finish".into(), x.clone());
+                b.filled.push("wall_finish".into());
+            }
+        }
         let mut mark = |what: &str| b.filled.push(what.into());
         if b.floor.is_none() {
             mark("floor");

@@ -25,6 +25,9 @@ unknown = [200, 195, 185]
 # rising damp, grime at the foot, frost chalk; crates/render/src/material/world.wesl): a wall's
 # wear grows with the years since its stated year and with the place's yearly rain; a wall with no
 # stated year, or a place with no climate normals, shows none (nothing is invented).
+# wall finishes with their own material row (materials.toml "wall/<material>/<finish>")
+finishes = ["brick/english", "stone/rubble"]
+
 [wear]
 # full wear after this many years at the reference rain: set by eye on the material sheet
 # (mapview --materials), as the texture amplitudes are (defs/render/materials.toml)
