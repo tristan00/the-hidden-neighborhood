@@ -8,3 +8,9 @@ floor_valid = [2.2, 5.0]
 # dwelling-age bands (pre-1919, 1919-44) and the earlier versions' eras (sim fronts.rs:41-47). Only the
 # breaks are taken; each period's storey height is measured here.
 era_starts = [1919, 1946, 1971, 1991, 2006]
+
+# a habitable roof storey: the International Residential Code asks a habitable room 7 ft (2.13 m) of
+# ceiling height over at least half its floor (IRC 2021 R305.1, sloped ceilings); the French habitable
+# floor area counts from 1.80 m (Code de la construction R156-1), a lower bar: the stricter is taken
+head = 2.13
+head_share = 0.5

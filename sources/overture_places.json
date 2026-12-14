@@ -59,7 +59,8 @@
     "type": "basic_category",
     "name": "names.primary|@name",
     "group": "taxonomy.hierarchy.0",
-    "brand": "brand.names.primary"
+    "brand": "brand.names.primary",
+    "brand_wikidata": "brand.wikidata"
    },
    "group": "place"
   }

@@ -3,7 +3,8 @@
 //! with crown cells left out (a branch over a roof is not the roof). The raster is the first of an
 //! ordered list the place has (lidar, then a published surface-minus-terrain model); the ledger
 //! names it. A measured top replaces a stated or guessed one; a stated one that differs by more than
-//! `conflict_m` is logged. The roof concept then takes its own height off the top.
+//! `conflict_m` is logged. A small building whose top quantile stands well above its median (a
+//! branch or a chimney over a shed's flat top) takes the median. The roof concept then takes its own height off the top.
 
 use map::gx::P;
 use map::raster::Raster;
@@ -42,6 +43,10 @@ pub struct Def {
     standing_share: f64,
     /// a stated height this far (m) from the measured one is logged
     pub conflict_m: f64,
+    /// footprints under this area (m2) whose top quantile stands more than `small_drop` (m) over
+    /// their median take the median
+    small_area: f64,
+    small_drop: f64,
 }
 
 /// the height raster measured in, with its bands
@@ -94,9 +99,10 @@ pub fn run(w: &mut World) -> Result<()> {
         }
     };
     w.ledger.param("building_height.raster", json!(h.src), true, 1);
-    let (mut measured, mut conflicts) = (0, 0);
+    let (mut measured, mut conflicts, mut small) = (0, 0, 0);
     for b in w.bld.iter_mut() {
-        let Some(top) = top_in(&h, &b.poly, &d) else { continue };
+        let Some((top, median)) = top_of(&h, &b.poly, &d) else { continue };
+        small += usize::from(median);
         if let Some(stated) = b.claim.f("height") {
             if (stated - top).abs() > d.conflict_m {
                 w.ledger.conflicts.push(format!("building {}: height {:.1} m stated, {:.1} m measured in {} (measured kept)", b.claim.key(), stated, top, h.name));
@@ -111,12 +117,18 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     w.ledger.observe(&format!("building heights measured in {}", h.src), measured);
     w.ledger.observe(&format!("stated building heights {} disagrees with", h.name), conflicts);
+    w.ledger.observe("small buildings topped at their median (a crown or chimney over the top)", small);
     Ok(())
 }
 
 /// the top of an outline in the height raster: a high quantile of the roof samples inside it, crown
 /// cells left out where the raster tells them; none when too few samples stand
 pub fn top_in(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<f64> {
+    top_of(h, poly, d).map(|(t, _)| t)
+}
+
+/// the top, and whether it is a small building's median (see the module note)
+fn top_of(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<(f64, bool)> {
     let inner = geo::Buffer::buffer(poly, -d.inset);
     let bb = geo::BoundingRect::bounding_rect(&inner)?;
     let mut hs: Vec<f64> = vec![];
@@ -141,5 +153,12 @@ pub fn top_in(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<f64> {
         return None;
     }
     hs.sort_by(|a, b| a.total_cmp(b));
-    Some(hs[((hs.len() - 1) as f64 * d.quantile).round() as usize])
+    let top = hs[((hs.len() - 1) as f64 * d.quantile).round() as usize];
+    let median = hs[hs.len() / 2];
+    // a small building's high quantile well above its median is a crown or a chimney over a flat
+    // top: the median is the top
+    if geo::Area::unsigned_area(poly) < d.small_area && top - median > d.small_drop {
+        return Some((median, true));
+    }
+    Some((top, false))
 }

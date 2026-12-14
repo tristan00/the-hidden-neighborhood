@@ -301,7 +301,14 @@
     "roof_angle": "roof:angle",
     "use": "building:use",
     "units": "building:flats",
-    "levels_underground": "building:levels:underground"
+    "levels_underground": "building:levels:underground",
+    "bridge": "bridge",
+    "man_made": "man_made",
+    "location": "location",
+    "architecture": "building:architecture",
+    "historic": "historic",
+    "disused": "disused|abandoned",
+    "ruins": "ruins"
    }
   },
   {
@@ -324,6 +331,16 @@
     "roof_direction": "roof:direction",
     "wall_material": "building:material",
     "colour": "building:colour"
+   }
+  },
+  {
+   "match": {
+    "generator:source": "solar"
+   },
+   "kind": "solar",
+   "geom": "area",
+   "attrs": {
+    "method": "generator:method"
    }
   },
   {
@@ -638,7 +655,16 @@
    "geom": "point",
    "attrs": {
     "type": "shop",
-    "name": "name"
+    "name": "name",
+    "brand": "brand",
+    "brand_wikidata": "brand:wikidata",
+    "opening_hours": "opening_hours",
+    "cuisine": "cuisine",
+    "drive_through": "drive_through",
+    "outdoor_seating": "outdoor_seating",
+    "takeaway": "takeaway",
+    "entrance": "entrance",
+    "colour": "brand:colour|colour"
    },
    "group": "biz"
   },
@@ -650,7 +676,16 @@
    "geom": "point",
    "attrs": {
     "type": "office",
-    "name": "name"
+    "name": "name",
+    "brand": "brand",
+    "brand_wikidata": "brand:wikidata",
+    "opening_hours": "opening_hours",
+    "cuisine": "cuisine",
+    "drive_through": "drive_through",
+    "outdoor_seating": "outdoor_seating",
+    "takeaway": "takeaway",
+    "entrance": "entrance",
+    "colour": "brand:colour|colour"
    },
    "group": "biz"
   },
@@ -662,7 +697,16 @@
    "geom": "point",
    "attrs": {
     "type": "craft",
-    "name": "name"
+    "name": "name",
+    "brand": "brand",
+    "brand_wikidata": "brand:wikidata",
+    "opening_hours": "opening_hours",
+    "cuisine": "cuisine",
+    "drive_through": "drive_through",
+    "outdoor_seating": "outdoor_seating",
+    "takeaway": "takeaway",
+    "entrance": "entrance",
+    "colour": "brand:colour|colour"
    },
    "group": "biz"
   },
@@ -674,7 +718,16 @@
    "geom": "point",
    "attrs": {
     "type": "amenity",
-    "name": "name"
+    "name": "name",
+    "brand": "brand",
+    "brand_wikidata": "brand:wikidata",
+    "opening_hours": "opening_hours",
+    "cuisine": "cuisine",
+    "drive_through": "drive_through",
+    "outdoor_seating": "outdoor_seating",
+    "takeaway": "takeaway",
+    "entrance": "entrance",
+    "colour": "brand:colour|colour"
    },
    "group": "biz"
   },

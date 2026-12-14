@@ -115,6 +115,10 @@ fn finish(w: &mut World) {
         }
     }
     let keep = |i: &usize| (remap[*i] != usize::MAX).then(|| remap[*i]);
+    // a building attached to another refers to it by its index while the map is built
+    for b in w.map.buildings.iter_mut() {
+        b.attached_to = b.attached_to.and_then(|i| keep(&i));
+    }
     w.map.lots = w
         .lots
         .iter()

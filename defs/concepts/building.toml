@@ -9,6 +9,44 @@ shop_kinds = "shop"
 # medieval, and no source dates a building past the end of this century.
 year_valid = [1000, 2100]
 
+# Mapped buildings that do not stand on the ground here (OSM: building=* with bridge=yes or
+# man_made=bridge is a building on a bridge, a covered bridge or a skyway, drawn over a road;
+# location=underground is below the ground, e.g. an underground car park). The earlier version left
+# them out the same way (area_describer build.rs:1072-1073; v13 LOST_WORK 3.3: 3,860 -> 3,491 over
+# its areas).
+not_building = [{ bridge = "yes" }, { man_made = "bridge" }, { location = "underground" }]
+
+# a roof on posts with no walls: OSM building=roof ("a structure that consists of a roof with open
+# sides, such as a rain shelter or a fuel station canopy", wiki Tag:building=roof) and
+# building=carport ("a covered structure used to offer limited protection to vehicles", wiki
+# Tag:building=carport); register codes map to these types in their manifests (ALKIS 51009_1610
+# Ueberdachung -> roof, 51009_1611 Carport -> carport).
+# building=porch: a roofed entrance, open at the front (wiki Tag:building=porch)
+open_types = "roof|carport|porch"
+
+# what a stated type says by its definition, when the source states nothing more specific:
+# OSM building=bungalow is "a single-storey detached small house" (wiki Tag:building=bungalow);
+# building=greenhouse is "a building whose roof and walls are made mainly of a transparent material
+# such as glass" (wiki Tag:building=greenhouse).
+[[type_fact]]
+when = "bungalow"
+levels = 1.0
+[[type_fact]]
+when = "greenhouse"
+wall_material = "glass"
+
+# untyped footprints that no land use classes take the class most of their nearest typed neighbours
+# have. The vote's size and share are the earlier version's (mapgen import.rs:410-427: the 6 nearest
+# typed buildings within 70 m, 80 % agreeing): a street's buildings are built alike, and a typed
+# block face a few lots long decides. The size cap is measured: a footprint bigger than 90 % of the
+# place's typed footprints of that class is not taken to be one.
+[neighbours]
+k = 6
+radius = 70.0
+share = 0.8
+area_q = 0.9
+min_samples = 10
+
 [[rule]]
 when = { type = "house|detached|semidetached_house|bungalow|terrace|cabin|farm" }
 class = "house"
@@ -35,7 +73,26 @@ class = "industrial"
 [[rule]]
 when = { type = "church|chapel|cathedral|mosque|synagogue|temple|school|university|college|kindergarten|hospital|public|civic|government|fire_station|library" }
 class = "civic"
+# untyped footprints a building-role classifier names (an attribute-only source adding `role` to
+# the footprints: home, garage, shed, carport, other; synthesis BLD25). No such source is in the
+# tree yet (its trainer, tools/train_roles.py, and manifest are to come): these rules read its
+# claims when it is.
+[[rule]]
+when = { role = "garage|shed|carport" }
+class = "outbuilding"
+[[rule]]
+when = { role = "home" }
+class = "house"
 # untyped footprints: by the land use under them, then by size
+# small buildings on allotment gardens are their sheds (OSM landuse=allotments: "a piece of land
+# given over to small-scale growing", whose plots hold garden sheds); a footprint up to the size
+# of the place's mapped sheds and huts (90 % quantile; the earlier version cut at 60 m2,
+# build.rs:254-273, kept as the default where too few sheds are mapped)
+[[rule]]
+zone = "allotments"
+area = [0.0, { measure = "quantile", q = 0.9, kind = "building", attr = "@area", where = { type = "shed|hut" }, valid = [2.0, 200.0], min_samples = 10, default = 60.0 }]
+class = "outbuilding"
+kind = "shed"
 [[rule]]
 zone = "residential"
 area = [0.0, { measure = "quantile", q = 0.1, kind = "building", attr = "@area", where = { type = "house|detached" }, valid = [10.0, 80.0], min_samples = 10, default = 40.0 }]
