@@ -23,6 +23,9 @@ arm_recover_s = 0.18
 # above which the camera snaps immediately (m)
 follow_smooth_s = 0.06
 snap_m = 5.0
+# free-camera velocity easing time constant (s), and viewpoint glide duration (s)
+move_smooth_s = 0.07
+glide_s = 0.45
 
 # Named viewpoints and route markers (crates/render/src/camera/views.rs). The eye stands off from
 # each kind of target by [distance, height over it] (m): close enough that the thing fills a good

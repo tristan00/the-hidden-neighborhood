@@ -6,9 +6,13 @@
 
 use crate::def::MenuDef;
 use crate::launch::{self, Run};
-use crate::widgets::{button, choice, text, Icon};
+use crate::widgets::{button, choice, muted_text, primary_button, text, Icon};
 use crate::{Menu, Root, Screen};
 use bevy::prelude::*;
+
+/// live status text on the title screen
+#[derive(Component)]
+pub struct TitleStatus;
 
 /// the hours and minutes of a play time
 fn clock(s: f64) -> String {
@@ -23,10 +27,22 @@ pub fn whole() -> Node {
     Node { position_type: PositionType::Absolute, left: z, right: z, top: z, bottom: z, ..default() }
 }
 
-fn panel(d: &MenuDef) -> (Node, BackgroundColor) {
+fn panel(d: &MenuDef) -> (Node, BackgroundColor, BorderColor) {
     let m = Val::Px(d.margin as f32);
-    let n = Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(d.gap as f32), padding: UiRect::all(m), margin: UiRect::all(m), align_self: AlignSelf::FlexStart, ..default() };
-    (n, BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], d.panel[3])))
+    let n = Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: Val::Px(d.gap as f32),
+        padding: UiRect::all(m),
+        margin: UiRect::all(m),
+        border: UiRect::all(Val::Px(d.border_px as f32)),
+        align_self: AlignSelf::FlexStart,
+        ..default()
+    };
+    (
+        n,
+        BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], d.panel[3])),
+        BorderColor::all(Color::srgb_u8(d.panel_border[0], d.panel_border[1], d.panel_border[2])),
+    )
 }
 
 pub fn title(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, menu: &Menu, skyline: Handle<Image>) {
@@ -39,25 +55,33 @@ pub fn title(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, m
                 order
             };
             if menu.builds.is_empty() {
-                c.spawn(text(d, "no place built yet: pick one"));
+                c.spawn(muted_text(d, "no place built yet — pick a location to build"));
             } else {
+                c.spawn(muted_text(d, "PLAY"));
                 let names = menu.builds.iter().map(|b| b.name.clone()).collect();
                 choice(c, d, images, "place", "place", names, menu.place, next());
                 choice(c, d, images, "as", "play as", menu.species.clone(), menu.kind, next());
-                button(c, d, images, "play", "play", Icon::Play, next());
-                for (slot, secs) in &menu.saves {
-                    button(c, d, images, &format!("load:{slot}"), &format!("load {slot} ({} played)", clock(*secs)), Icon::Load, next());
+                primary_button(c, d, images, "play", "play", Icon::Play, next());
+                if !menu.saves.is_empty() {
+                    c.spawn(muted_text(d, "SAVES"));
+                    for (slot, secs) in &menu.saves {
+                        button(c, d, images, &format!("load:{slot}"), &format!("load {slot} ({} played)", clock(*secs)), Icon::Load, next());
+                    }
                 }
+                c.spawn(muted_text(d, "SCENARIOS"));
                 let all = sim::replay::scenario::ALL.iter().map(|s| s.to_string()).collect();
                 choice(c, d, images, "scenario", "scenario", all, menu.scenario, next());
                 button(c, d, images, "run", "run the scenario", Icon::Play, next());
             }
-            button(c, d, images, "new", "a new place", Icon::Pin, next());
-            button(c, d, images, "quit", "quit", Icon::Quit, next());
-            c.spawn(text(d, "Arrows/Tab move · Left/Right cycle · Enter select"));
-            if !menu.status.is_empty() {
-                c.spawn(text(d, &menu.status));
+            c.spawn(muted_text(d, "PLACES"));
+            if menu.builds.is_empty() {
+                primary_button(c, d, images, "new", "a new place", Icon::Pin, next());
+            } else {
+                button(c, d, images, "new", "a new place", Icon::Pin, next());
             }
+            button(c, d, images, "quit", "quit", Icon::Quit, next());
+            c.spawn(muted_text(d, "Arrows/Tab move · Left/Right/Wheel cycle · Enter/Space select"));
+            c.spawn((text(d, &menu.status), TitleStatus));
         });
     });
 }
@@ -83,16 +107,33 @@ pub fn run(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, men
     commands.spawn((whole(), ImageNode::new(skyline), Root)).with_children(|r| {
         r.spawn(panel(d)).with_children(|c| {
             c.spawn((text(d, ""), RunText));
+            let running = menu.run.as_ref().is_some_and(|r| r.done.is_none());
             if menu.run.as_ref().is_some_and(|r| r.done == Some(true) && r.out.is_some()) {
-                button(c, d, images, "play_built", "play there", Icon::Play, 1);
+                primary_button(c, d, images, "play_built", "play there", Icon::Play, 1);
             }
-            button(c, d, images, "back", "back (Esc)", Icon::Back, 2);
+            if running {
+                button(c, d, images, "cancel", "cancel", Icon::Quit, 2);
+            }
+            button(c, d, images, "back", if running { "cancel & back (Esc)" } else { "back (Esc)" }, Icon::Back, 3);
         });
     });
 }
 
-/// the run screen follows its run; when the run ends the screen is drawn again (its play button)
-pub fn follow(d: Res<MenuDef>, mut menu: ResMut<Menu>, mut texts: Query<&mut Text, With<RunText>>) {
+/// keeps live status text updated on the title screen and follows background runs on the run screen
+pub fn follow(
+    d: Res<MenuDef>,
+    mut menu: ResMut<Menu>,
+    mut run_texts: Query<&mut Text, (With<RunText>, Without<TitleStatus>)>,
+    mut status_texts: Query<&mut Text, (With<TitleStatus>, Without<RunText>)>,
+) {
+    if menu.screen == Screen::Title {
+        for mut t in &mut status_texts {
+            if t.0 != menu.status {
+                t.0 = menu.status.clone();
+            }
+        }
+        return;
+    }
     if menu.screen != Screen::Run {
         return;
     }
@@ -103,7 +144,9 @@ pub fn follow(d: Res<MenuDef>, mut menu: ResMut<Menu>, mut texts: Query<&mut Tex
         menu.dirty = true;
     }
     let s = run_lines(r, &d);
-    for mut t in &mut texts {
-        t.0 = s.clone();
+    for mut t in &mut run_texts {
+        if t.0 != s {
+            t.0 = s.clone();
+        }
     }
 }

@@ -25,8 +25,13 @@ fn slot_command(offered: &[(&'static str, Command, String)], slot: &str) -> Opti
 fn action_sound(c: &Command) -> Option<&'static str> {
     match c {
         Command::Eat | Command::Drink => Some("eat"),
+        Command::Carry | Command::Stash => Some("rummage"),
+        Command::Mark => Some("spray"),
         Command::Swipe => Some("swipe"),
         Command::Greet => Some("chatter"),
+        Command::Jump => Some("jump"),
+        Command::Drop => Some("step"),
+        Command::Skip => Some("click"),
         _ => None,
     }
 }
@@ -40,6 +45,7 @@ pub fn saves(dir: &MapDir, defs: &Defs) -> std::path::PathBuf {
 pub fn keys(
     input: Res<ButtonInput<KeyCode>>,
     settings: Res<Settings>,
+    help: Option<Res<crate::ui::hud::Help>>,
     defs: Res<Defs>,
     dir: Res<MapDir>,
     time: Res<Time<Real>>,
@@ -48,7 +54,7 @@ pub fn keys(
     mut notice: ResMut<Notice>,
     mut sound: MessageWriter<audio::Play>,
 ) {
-    if settings.open {
+    if settings.open || help.is_some_and(|h| h.0) {
         return;
     }
     let pressed = |a: &str| settings.keys.get(a).is_some_and(|k| input.just_pressed(*k));
@@ -71,7 +77,7 @@ pub fn keys(
                 match slot_command(&offered, slot) {
                     Some(c) => {
                         if let Some(cue) = action_sound(&c) {
-                            sound.write(audio::Play::ui(cue));
+                            sound.write(audio::Play::world(cue, 0.85));
                         }
                         play.pending.push(c);
                     }
@@ -81,6 +87,9 @@ pub fn keys(
         }
         for (key, c) in [("jump", Command::Jump), ("drop", Command::Drop), ("skip", Command::Skip)] {
             if pressed(key) {
+                if let Some(cue) = action_sound(&c) {
+                    sound.write(audio::Play::world(cue, 0.8));
+                }
                 play.pending.push(c);
             }
         }

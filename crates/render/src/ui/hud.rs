@@ -65,6 +65,12 @@ pub fn compass(yaw: f64) -> &'static str {
     DIRS[idx]
 }
 
+/// formats decimal hours (0..24) cleanly as HH:MM
+pub fn format_hour(h: f64) -> String {
+    let total_min = (h.rem_euclid(24.0) * 60.0).floor() as u32 % (24 * 60);
+    format!("{:02}:{:02}", total_min / 60, total_min % 60)
+}
+
 /// a line shown for a while (saved screenshots and marks)
 #[derive(Resource, Default)]
 pub struct Notice {
@@ -105,12 +111,12 @@ pub fn help_text(s: &Settings, play_mode: bool) -> String {
     let mut lines = vec![
         "controls (Esc or F1 closes)".to_string(),
         format!("move: {}/{}/{}/{} · run: {} · fly up/down: {}/{}", k("forward"), k("left"), k("back"), k("right"), k("run"), k("up"), k("down")),
-        format!("look: drag mouse (L/R) or double-click · turn: {}/{} · zoom: wheel", k("turn_left"), k("turn_right")),
-        format!("camera: {} cycle · {} fly · {} top · {} cutaway · {} viewpoint · {} markers", k("mode"), k("fly"), k("top"), k("cutaway"), k("view"), k("markers")),
-        format!("interface: {} map · {} settings · {} fullscreen · {} debug · {} shot · {} mark · {} record", k("map"), k("settings"), k("fullscreen"), k("debug"), k("screenshot"), k("mark"), k("record")),
+        format!("look: drag mouse (L/R) or double-click · turn: {}/{} · zoom: wheel (middle-click reset)", k("turn_left"), k("turn_right")),
+        format!("camera: {} cycle · {} fly · {} top · {} cutaway · {}/Shift+{} viewpoints · {} markers", k("mode"), k("fly"), k("top"), k("cutaway"), k("view"), k("view"), k("markers")),
+        format!("interface: {} or click map · {} settings · {} fullscreen · {} debug · {} shot · {} mark · {} record", k("map"), k("settings"), k("fullscreen"), k("debug"), k("screenshot"), k("mark"), k("record")),
     ];
     if play_mode {
-        lines.push(format!("play: click ground move · 0-4 speed · Tab follow · {} pause · {}/{} save/load", k("pause"), k("save"), k("load")));
+        lines.push(format!("play: click ground/map move · 0-4 speed · Tab follow · {} pause · {}/{} save/load", k("pause"), k("save"), k("load")));
         lines.push(format!("actions: {} use · {} knock · {} carry · {} scent · {} call · {} swipe · {} greet · {} jump · {} sneak ({})", k("use"), k("knock"), k("carry"), k("scent"), k("call"), k("swipe"), k("greet"), k("jump"), k("sneak"), k("sneak_toggle")));
         lines.push(format!("world: {} drop · {} skip time · {} reach overlay", k("drop"), k("skip"), k("reach")));
     }
@@ -151,13 +157,18 @@ pub struct HudState<'w> {
 
 pub fn update(
     s: HudState,
+    mut cached_here: Local<Option<(f64, f64, Here)>>,
     mut readout: Query<&mut Text, (With<Readout>, Without<ScreenText>)>,
     mut screen: Query<&mut Node, With<Screen>>,
     mut screen_text: Query<&mut Text, (With<ScreenText>, Without<Readout>)>,
     mut window: Query<&mut Window>,
 ) {
     let c = &s.view.cam;
-    let h = here(&s.map.0, c.x, c.y);
+    let refresh = cached_here.as_ref().is_none_or(|(hx, hy, _)| (c.x - hx).hypot(c.y - hy) >= 0.25);
+    if refresh {
+        *cached_here = Some((c.x, c.y, here(&s.map.0, c.x, c.y)));
+    }
+    let h = &cached_here.as_ref().unwrap().2;
     let eye = c.eye(s.defs.camera.top_height);
     let fps = s.diag.get(&FrameTimeDiagnosticsPlugin::FPS).and_then(|f| f.smoothed()).unwrap_or(0.0);
     let mut badges: Vec<String> = vec![s.map.0.meta.label.clone(), mode_name(c, s.view.mode).to_string(), format!("{} {:.0}°", compass(c.yaw), c.yaw)];
@@ -166,6 +177,9 @@ pub fn update(
     }
     if s.cut.on && s.view.mode == Mode::Third && c.top.is_none() {
         badges.push("cutaway".into());
+    }
+    if s.settings.volume <= 0.001 {
+        badges.push("muted".into());
     }
     if s.view.captured {
         badges.push("mouse locked".into());
@@ -179,7 +193,7 @@ pub fn update(
         lines.push(place.join(" · "));
     }
     let l = &*s.lighting;
-    lines.push(format!("day {} · {:.2} h solar · {} · {:.0} fps", s.conditions.time.day, s.conditions.time.hour(s.map.0.meta.lon), s.conditions.weather.name, fps));
+    lines.push(format!("day {} · {} · {} · {:.0} fps", s.conditions.time.day, format_hour(s.conditions.time.hour(s.map.0.meta.lon)), s.conditions.weather.name, fps));
     if s.debug.0 {
         lines.push(format!("x {:.1} y {:.1} z {:.1} m · {:.6}, {:.6} · sun {:.1}°", c.x, c.y, eye[2], h.lat, h.lon, l.elevation));
         lines.push(s.stats.line(&s.defs.stream));
@@ -189,8 +203,11 @@ pub fn update(
         lines.push(s.notice.text.clone());
     }
     lines.push(format!("{} controls · {} settings · {} map", s.settings.label("help"), s.settings.label("settings"), s.settings.label("map")));
+    let readout_str = lines.join("\n");
     for mut t in &mut readout {
-        t.0 = lines.join("\n");
+        if t.0 != readout_str {
+            t.0 = readout_str.clone();
+        }
     }
     if let Ok(mut w) = window.single_mut() {
         let title = [s.map.0.meta.label.as_str(), &h.street, &h.lot, mode_name(c, s.view.mode)].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
@@ -207,7 +224,7 @@ pub fn update(
         let vis = s.defs.ui.settings_visible.max(1).min(all.len().max(1));
         let top = s.settings.scroll.min(all.len().saturating_sub(vis));
         let end = (top + vis).min(all.len());
-        let mut out = vec![format!("settings ({}/{} · arrows/wheel change · Enter rebind · Esc close)", s.settings.line + 1, all.len())];
+        let mut out = vec![format!("settings ({}/{} · arrows/wheel move · left/right adjust · Enter rebind · Del reset key · Esc close)", s.settings.line + 1, all.len())];
         if top > 0 {
             out.push(format!("  ↑ {} more", top));
         }
@@ -217,13 +234,18 @@ pub fn update(
         if end < all.len() {
             out.push(format!("  ↓ {} more", all.len() - end));
         }
+        let body = out.join("\n");
         for mut t in &mut screen_text {
-            t.0 = out.join("\n");
+            if t.0 != body {
+                t.0 = body.clone();
+            }
         }
     } else if s.help.0 {
         let txt = help_text(&s.settings, s.play.is_some());
         for mut t in &mut screen_text {
-            t.0 = txt.clone();
+            if t.0 != txt {
+                t.0 = txt.clone();
+            }
         }
     }
 }

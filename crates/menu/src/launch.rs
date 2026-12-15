@@ -55,8 +55,28 @@ impl Run {
         }
         self.done
     }
+    /// stops a running background process cleanly
+    pub fn cancel(&mut self) {
+        if self.done.is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            self.done = Some(false);
+            if let Ok(mut v) = self.lines.lock() {
+                v.push("cancelled".into());
+            }
+        }
+    }
     pub fn text(&self) -> Vec<String> {
         self.lines.lock().map(|v| v.clone()).unwrap_or_default()
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        if self.done.is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
     }
 }
 

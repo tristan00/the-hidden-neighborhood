@@ -6,7 +6,7 @@
 
 use crate::def::MenuDef;
 use crate::tiles::{self, Fetcher, Key};
-use crate::widgets::{button, choice, field, text, Icon};
+use crate::widgets::{button, choice, field, muted_text, primary_button, text, Field, Icon, Widget};
 use crate::{Menu, Root};
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
@@ -79,25 +79,39 @@ pub struct TileImages {
 pub fn spawn(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, menu: &Menu) {
     let p = &menu.pick;
     let m = Val::Px(d.margin as f32);
+    let border_col = Color::srgb_u8(d.panel_border[0], d.panel_border[1], d.panel_border[2]);
+    let b = UiRect::all(Val::Px(d.border_px as f32));
     commands.spawn((crate::screens::whole(), Root)).with_children(|r| {
         r.spawn(Node { flex_direction: FlexDirection::Row, column_gap: m, padding: UiRect::all(m), ..default() }).with_children(|row| {
-            row.spawn((Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(d.gap as f32), ..default() }, BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], d.panel[3])))).with_children(|c| {
+            row.spawn((
+                Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(d.gap as f32), padding: UiRect::all(m), border: b, align_self: AlignSelf::FlexStart, ..default() },
+                BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], d.panel[3])),
+                BorderColor::all(border_col),
+            ))
+            .with_children(|c| {
                 let mut order = 0;
                 let mut next = || {
                     order += 1;
                     order
                 };
+                c.spawn(muted_text(d, "LOCATION"));
                 field(c, d, images, "address", &p.asked, next());
                 button(c, d, images, "search", "search the address", Icon::Search, next());
                 choice(c, d, images, "preset", "preset", p.presets.iter().map(|x| x.0.clone()).collect(), p.preset, next());
                 choice(c, d, images, "size", "half side (m)", d.halves.iter().map(|h| format!("{h:.0}")).collect(), p.half, next());
-                button(c, d, images, "build", "build this square", Icon::Build, next());
+                primary_button(c, d, images, "build", "build this square", Icon::Build, next());
                 button(c, d, images, "back", "back (Esc)", Icon::Back, next());
-                c.spawn((text(d, ""), Coords));
+                c.spawn((muted_text(d, ""), Coords));
                 c.spawn((text(d, &menu.status), Said));
             });
             let [w, h] = d.map_px;
-            row.spawn((Node { width: Val::Px(w as f32), height: Val::Px(h as f32), overflow: Overflow::clip(), ..default() }, BackgroundColor(Color::srgb_u8(d.button[0], d.button[1], d.button[2])), MapPanel)).with_children(|mp| {
+            row.spawn((
+                Node { width: Val::Px(w as f32), height: Val::Px(h as f32), overflow: Overflow::clip(), border: b, ..default() },
+                BackgroundColor(Color::srgb_u8(d.button[0], d.button[1], d.button[2])),
+                BorderColor::all(border_col),
+                MapPanel,
+            ))
+            .with_children(|mp| {
                 let b = d.box_colour;
                 let col = Color::srgb_u8(b[0], b[1], b[2]);
                 let bar = Val::Px(d.border_px as f32);
@@ -133,6 +147,7 @@ pub fn update(
     scroll: Res<AccumulatedMouseScroll>,
     windows: Query<&Window, With<PrimaryWindow>>,
     panel: Query<(Entity, &ComputedNode, &UiGlobalTransform), With<MapPanel>>,
+    fields: Query<(&Widget, &Field)>,
     mut boxes: Query<&mut Node, (With<BoxNode>, Without<Tile>)>,
     mut placed: Query<(Entity, &Tile, &mut Node), Without<BoxNode>>,
     mut said: Query<&mut Text, (With<Said>, Without<Coords>)>,
@@ -141,6 +156,11 @@ pub fn update(
     let (Ok(win), Ok((panel_e, node, at))) = (windows.single(), panel.single()) else { return };
     let menu = &mut *menu;
     let p = &mut menu.pick;
+    if let Some((_, f)) = fields.iter().find(|(w, _)| w.id == "address") {
+        if p.asked != f.text {
+            p.asked = f.text.clone();
+        }
+    }
     let mut k = p.m_per_px(&d);
     let (lat, _) = p.latlon();
     // the box's half side in Mercator m: ground metres stretched by 1 / cos(latitude)
@@ -151,6 +171,9 @@ pub fn update(
         if buttons.just_pressed(MouseButton::Left) {
             let on_box = (m[0] - p.pin[0]).abs() <= half_m && (m[1] - p.pin[1]).abs() <= half_m;
             p.drag = Some((on_box, c));
+        }
+        if buttons.just_pressed(MouseButton::Right) {
+            p.pin = m;
         }
         if scroll.delta.y != 0.0 {
             let z = (p.z as i64 + scroll.delta.y.signum() as i64).clamp(d.zoom_range[0] as i64, d.zoom_range[1] as i64) as u32;
@@ -203,7 +226,7 @@ pub fn update(
     }
     let (plat, plon) = p.latlon();
     let side_m = d.halves.get(p.half).copied().unwrap_or_default() * 2.0;
-    let info = format!("{plat:.5}, {plon:.5} · {side_m:.0}x{side_m:.0} m · zoom {}\ndrag map pan · drag box move · Shift+arrows nudge", p.z);
+    let info = format!("{plat:.5}, {plon:.5} · {side_m:.0}x{side_m:.0} m · zoom {}\ndrag map pan · drag box / right-click place · Shift+arrows nudge", p.z);
     for mut t in &mut coords {
         if t.0 != info {
             t.0 = info.clone();
@@ -281,6 +304,9 @@ mod tests {
         map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
         let d = crate::def::load().expect("menu.toml loads");
         assert!(d.border_focus != d.button_focus);
+        assert!(d.button_primary != d.button);
+        assert_eq!(crate::widgets::format_choice("place", &["a".into(), "b".into()], 1), "place: < b > (2/2)");
+        assert_eq!(crate::widgets::format_choice("place", &["only".into()], 0), "place: only");
         let centre = [1000.0, 2000.0];
         let cursor = Vec2::new(120.0, -80.0);
         let old_k = 2.0;

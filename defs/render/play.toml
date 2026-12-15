@@ -27,9 +27,6 @@ ring_inner = 0.8
 ring_lift = 0.02
 ring_period = 1.0
 ring_pulse = 0.2
-# moving the camera faster than 1.2 times the walking speed is a run (between the walking and
-# running speeds of defs/render/controls.toml)
-run_share = 1.2
 
 # the lit windows are read from the sim every 2 sim seconds (people switch lights by the minute)
 lights_s = 2.0
