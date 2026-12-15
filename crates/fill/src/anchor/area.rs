@@ -4,27 +4,28 @@
 //! axis), `barrier` (along fences, walls and hedges).
 
 use super::{Args, Host, Shape, Site, Sites};
-use crate::common::{inside, line, p, ring_walk};
+use crate::common::{inside, line, p, ring_walk, scan_ring};
 use map::gx::{self, P};
 use map::schema::Map;
 
 fn grid(r: &[P], step: f64, inset: f64, mut f: impl FnMut(P)) {
-    if r.len() < 4 {
-        return;
-    }
-    let (lo, hi) = r.iter().fold((r[0], r[0]), |(lo, hi), q| (P { x: lo.x.min(q.x), y: lo.y.min(q.y) }, P { x: hi.x.max(q.x), y: hi.y.max(q.y) }));
-    let mut y = lo.y + step * 0.5;
-    while y < hi.y {
-        let mut x = lo.x + step * 0.5;
-        while x < hi.x {
-            let q = P { x, y };
-            if inside(q, r) && gx::line_dist(q, r) >= inset {
-                f(q);
-            }
-            x += step;
+    let seg_idx = (inset > 0.0 && r.len() > 32).then(|| {
+        let mut idx = gx::SegIndex::new();
+        idx.add_line(r, 0);
+        idx
+    });
+    scan_ring(r, step, |q| {
+        let clear = if inset <= 0.0 {
+            true
+        } else if let Some(idx) = &seg_idx {
+            idx.near(q, inset).is_none_or(|(_, d, _)| d >= inset)
+        } else {
+            gx::line_dist(q, r) >= inset
+        };
+        if clear {
+            f(q);
         }
-        y += step;
-    }
+    });
 }
 
 fn listed(list: Option<&str>, v: &str) -> bool {
@@ -62,11 +63,34 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
             Shape::Line
         }
         "tree" => {
+            let bbox = |r: &[P]| r.iter().fold((r[0], r[0]), |(lo, hi), q| (P { x: lo.x.min(q.x), y: lo.y.min(q.y) }, P { x: hi.x.max(q.x), y: hi.y.max(q.y) }));
+            let in_bb = |q: P, lo: P, hi: P| q.x >= lo.x && q.x <= hi.x && q.y >= lo.y && q.y <= hi.y;
+            let lot_rings: Vec<(P, P, Vec<P>)> = m
+                .lots
+                .iter()
+                .filter_map(|l| l.rings.first().map(|r| line(r)))
+                .filter(|r| !r.is_empty())
+                .map(|r| {
+                    let (lo, hi) = bbox(&r);
+                    (lo, hi, r)
+                })
+                .collect();
+            let surf_rings: Vec<(P, P, Vec<P>, &str)> = m
+                .surfaces
+                .iter()
+                .filter_map(|s| s.rings.first().map(|r| (line(r), s.kind.as_str())))
+                .filter(|(r, _)| !r.is_empty())
+                .map(|(r, k)| {
+                    let (lo, hi) = bbox(&r);
+                    (lo, hi, r, k)
+                })
+                .collect();
             for (i, t) in m.trees.iter().enumerate() {
-                let on_lot = m.lots.iter().any(|l| l.rings.first().is_some_and(|r| inside(p(t.p), &line(r))));
-                let ground = m.surfaces.iter().rev().find(|s| s.rings.first().is_some_and(|r| inside(p(t.p), &line(r)))).map(|s| s.kind.clone()).unwrap_or_default();
+                let q = p(t.p);
+                let on_lot = lot_rings.iter().any(|(lo, hi, r)| in_bb(q, *lo, *hi) && inside(q, r));
+                let ground = surf_rings.iter().rev().find(|(lo, hi, r, _)| in_bb(q, *lo, *hi) && inside(q, r)).map(|(_, _, _, k)| (*k).to_string()).unwrap_or_default();
                 list.push(
-                    Site::new(p(t.p), P { x: 0.0, y: 1.0 }, i, 1.0)
+                    Site::new(q, P { x: 0.0, y: 1.0 }, i, 1.0)
                         .tag("leaf_cycle", t.leaf_cycle.clone())
                         .tag("leaf", t.leaf.clone())
                         .tag("genus", t.genus.clone())

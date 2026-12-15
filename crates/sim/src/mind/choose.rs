@@ -175,7 +175,7 @@ pub fn go_inside(sim: &mut Sim, i: usize, b: usize) {
     let Some((door, dir)) = door_of(sim, b) else { return };
     let step = sim.agents[i].body.t.radius * 2.0 + crate::body::def().nav.cell_m;
     let p = spot_inside(sim, i, b, door).unwrap_or(geom::sub(door, geom::mul(dir, step)));
-    let base = sim.solids.list.iter().find(|s| s.owner == crate::body::solids::Owner::Building(b)).map_or(sim.solids.ground(p), |s| s.base);
+    let base = sim.solids.building(b).map_or_else(|| sim.solids.ground(p), |idx| sim.solids.list[idx].base);
     let body = &mut sim.agents[i].body;
     body.p = p;
     body.z = base;
@@ -194,27 +194,6 @@ fn go_outside(sim: &mut Sim, i: usize) {
     body.p = p;
     body.z = z;
     body.indoor = None;
-}
-
-/// the points light shows at a building's windows at night: its window openings, else its door
-pub fn windows(sim: &Sim, b: usize) -> Vec<(Pt, f64)> {
-    let Some(bl) = sim.map.buildings.get(b) else { return vec![] };
-    let ground = sim.solids.ground(bl.doors.first().map_or([0.0, 0.0], |d| d.p));
-    let ring = bl.rings.first().map(|r| geom::open_ring(r)).unwrap_or_default();
-    let v: Vec<(Pt, f64)> = bl
-        .openings
-        .iter()
-        .filter(|o| o.kind == "window" && o.edge < ring.len())
-        .map(|o| {
-            let (a, c) = (ring[o.edge], ring[(o.edge + 1) % ring.len()]);
-            (geom::add(a, geom::mul(geom::norm(geom::sub(c, a)), o.along)), ground + bl.base + o.sill + o.height * 0.5)
-        })
-        .collect();
-    if v.is_empty() {
-        bl.doors.iter().map(|d| (d.p, ground + d.height * 0.5)).collect()
-    } else {
-        v
-    }
 }
 
 /// pick what body i does now: the first row of the table that holds and has somewhere to go, unless

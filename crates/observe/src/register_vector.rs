@@ -6,13 +6,14 @@
 //! source and kind before fusion, and recorded in the ledger with the correlations either side.
 //! Settings in defs/registration.toml [[vectors]].
 
-use crate::register::{corr, read, RegDef};
+use crate::register::{Corr, Expr, RegDef};
 use anyhow::Result;
-use geo::{BoundingRect, Contains, MultiPolygon};
+use geo::MultiPolygon;
 use map::claims::{Claim, Geom};
 use map::gx::{SegIndex, P};
 use map::ledger::Ledger;
 use map::raster::Raster;
+use rayon::prelude::*;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -33,6 +34,7 @@ pub struct VectorPair {
 }
 
 /// a grid of cells `step` apart, centred on the place, `n` cells either side
+#[derive(Clone, Copy)]
 struct Grid {
     n: i64,
     step: f64,
@@ -44,9 +46,6 @@ impl Grid {
     }
     fn side(&self) -> usize {
         (2 * self.n + 1) as usize
-    }
-    fn idx(&self, i: i64, j: i64) -> Option<usize> {
-        (i.abs() <= self.n && j.abs() <= self.n).then(|| ((j + self.n) as usize) * self.side() + (i + self.n) as usize)
     }
 }
 
@@ -72,13 +71,16 @@ fn mask(claims: &[&Claim], how: &str, g: &Grid, edge_m: f64) -> Vec<f64> {
                     Geom::Point(_) => {}
                 }
             }
-            for j in -g.n..=g.n {
-                for i in -g.n..=g.n {
+            let side = g.side();
+            m.par_chunks_mut(side).enumerate().for_each(|(row_i, row)| {
+                let j = row_i as i64 - g.n;
+                for (col_i, dst) in row.iter_mut().enumerate() {
+                    let i = col_i as i64 - g.n;
                     if idx.near(g.p(i, j), edge_m).is_some() {
-                        m[g.idx(i, j).expect("on the grid")] = 1.0;
+                        *dst = 1.0;
                     }
                 }
-            }
+            });
         }
     }
     m
@@ -86,15 +88,11 @@ fn mask(claims: &[&Claim], how: &str, g: &Grid, edge_m: f64) -> Vec<f64> {
 
 /// set the cells inside an outline to 1
 fn fill(m: &mut [f64], mp: &MultiPolygon, g: &Grid) {
-    let Some(b) = mp.bounding_rect() else { return };
-    let cell = |v: f64| (v / g.step).round() as i64;
-    for j in cell(b.min().y).max(-g.n)..=cell(b.max().y).min(g.n) {
-        for i in cell(b.min().x).max(-g.n)..=cell(b.max().x).min(g.n) {
-            if mp.contains(&geo::Point(g.p(i, j))) {
-                m[g.idx(i, j).expect("clamped to the grid")] = 1.0;
-            }
-        }
-    }
+    let side = g.side();
+    let x0 = (-g.n as f64 - 0.5) * g.step;
+    map::scan::scan_mp(mp, x0, x0, g.step, side, side, |i, j| {
+        m[j * side + i] = 1.0;
+    });
 }
 
 fn translate(c: &mut Claim, s: P) {
@@ -119,20 +117,40 @@ pub fn run(facts: &mut [Claim], rasters: &[Raster], half: f64, ledger: &mut Ledg
     let inner = Grid { n: (half / d.step_m).floor() as i64, step: d.step_m };
     let outer = Grid { n: inner.n + k, step: d.step_m };
     for pair in &d.vectors {
-        // the reference on the inner grid
-        let reference: Vec<Option<f64>> = match pair.reference.strip_prefix("claims:") {
+        // the reference on the inner grid: finite (i, j, value) samples
+        let ref_pts: Vec<(i64, i64, f64)> = match pair.reference.strip_prefix("claims:") {
             Some(kind) => {
                 let refs: Vec<&Claim> = facts.iter().filter(|c| c.kind == kind).collect();
                 if refs.is_empty() {
                     continue;
                 }
-                mask(&refs, &pair.reference_expr, &inner, pair.edge_m).into_iter().map(Some).collect()
+                let raw = mask(&refs, &pair.reference_expr, &inner, pair.edge_m);
+                let side = inner.side();
+                (-inner.n..=inner.n)
+                    .flat_map(|j| {
+                        let base = (j + inner.n) as usize * side;
+                        let raw = &raw;
+                        (-inner.n..=inner.n).map(move |i| (i, j, raw[base + (i + inner.n) as usize]))
+                    })
+                    .collect()
             }
             None => {
                 let Some(r) = rasters.iter().find(|r| r.source == pair.reference) else { continue };
-                (-inner.n..=inner.n).flat_map(|j| (-inner.n..=inner.n).map(move |i| (i, j))).map(|(i, j)| read(r, &pair.reference_expr, inner.p(i, j))).collect()
+                let ex = Expr::resolve(r, &pair.reference_expr);
+                (-inner.n..=inner.n)
+                    .into_par_iter()
+                    .flat_map_iter(|j| {
+                        let ex = &ex;
+                        (-inner.n..=inner.n).filter_map(move |i| {
+                            ex.as_ref().and_then(|e| e.eval(r, inner.p(i, j))).map(|v| (i, j, v))
+                        })
+                    })
+                    .collect()
             }
         };
+        let stride = ((d.coarse_sample_m / d.step_m).round() as i64).max(1);
+        let ref_coarse: Vec<(i64, i64, f64)> = ref_pts.iter().copied().filter(|(i, j, _)| i.rem_euclid(stride) == 0 && j.rem_euclid(stride) == 0).collect();
+        let outer_side = outer.side();
         let mut by_source: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (i, c) in facts.iter().enumerate().filter(|(_, c)| c.kind == pair.kind) {
             by_source.entry(c.source.clone()).or_default().push(i);
@@ -140,30 +158,35 @@ pub fn run(facts: &mut [Claim], rasters: &[Raster], half: f64, ledger: &mut Ledg
         for (source, ids) in by_source.into_iter().filter(|(_, ids)| ids.len() >= pair.min_claims) {
             let claims: Vec<&Claim> = ids.iter().map(|&i| &facts[i]).collect();
             let mv = mask(&claims, &pair.moving, &outer, pair.edge_m);
-            let score = |sx: i64, sy: i64| {
-                let (mut a, mut b) = (vec![], vec![]);
-                for j in -inner.n..=inner.n {
-                    for i in -inner.n..=inner.n {
-                        let Some(rv) = reference[inner.idx(i, j).expect("inner")] else { continue };
-                        // the mask shifted by s reads its unshifted value at p - s
-                        if let Some(m) = outer.idx(i - sx, j - sy) {
-                            a.push(mv[m]);
-                            b.push(rv);
-                        }
-                    }
+            let score = |sx: i64, sy: i64, coarse: bool| {
+                let mut c = Corr::default();
+                let pts = if coarse && stride > 1 { &ref_coarse } else { &ref_pts };
+                for &(i, j, rv) in pts {
+                    // the mask shifted by s reads its unshifted value at p - s
+                    let mi = (i - sx + outer.n) as usize;
+                    let mj = (j - sy + outer.n) as usize;
+                    c.push(mv[mj * outer_side + mi], rv);
                 }
-                corr(&a, &b)
+                c.finish()
             };
-            use rayon::prelude::*;
-            let cands: Vec<(i64, i64)> = (-k..=k).flat_map(|sy| (-k..=k).map(move |sx| (sx, sy))).collect();
-            let best = cands.par_iter().map(|&(sx, sy)| (score(sx, sy), sx, sy)).collect::<Vec<_>>().into_iter().fold((f64::NEG_INFINITY, 0i64, 0i64), |b, c| {
-                if c.0 > b.0 + f64::EPSILON || (c.0 == b.0 && c.1.abs() + c.2.abs() < b.1.abs() + b.2.abs()) {
-                    c
-                } else {
-                    b
-                }
-            });
-            let c0 = score(0, 0);
+            let search = |cands: Vec<(i64, i64)>, coarse: bool| {
+                cands
+                    .par_iter()
+                    .map(|&(sx, sy)| (score(sx, sy, coarse), sx, sy))
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .fold((f64::NEG_INFINITY, 0i64, 0i64), |b, c| {
+                        if c.0 > b.0 + f64::EPSILON || (c.0 == b.0 && (c.1.abs() + c.2.abs()) < (b.1.abs() + b.2.abs())) {
+                            c
+                        } else {
+                            b
+                        }
+                    })
+            };
+            let coarse = search((-k..=k).flat_map(|sy| (-k..=k).map(move |sx| (sx, sy))).collect(), true);
+            let r = d.refine_steps;
+            let best = search((-r..=r).flat_map(|dy| (-r..=r).map(move |dx| (coarse.1 + dx, coarse.2 + dy))).filter(|(x, y)| x.abs() <= k && y.abs() <= k).collect(), false);
+            let c0 = score(0, 0, false);
             let apply = best.0 - c0 >= d.min_gain;
             let shift = if apply { P { x: best.1 as f64 * d.step_m, y: best.2 as f64 * d.step_m } } else { P { x: 0.0, y: 0.0 } };
             if apply {

@@ -84,12 +84,15 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, mut imag
         });
 }
 
-/// the plan camera stops once the image has settled
-pub fn settle(mut plan: ResMut<Plan>, defs: Res<Defs>, mut cams: Query<&mut Camera, With<PlanCamera>>) {
+/// the plan camera is despawned once the minimap image has settled, freeing its GPU targets
+pub fn settle(mut commands: Commands, mut plan: ResMut<Plan>, defs: Res<Defs>, cams: Query<Entity, With<PlanCamera>>) {
+    if cams.is_empty() {
+        return;
+    }
     plan.frames += 1;
     if plan.frames > defs.window.settle_frames {
-        for mut c in &mut cams {
-            c.is_active = false;
+        for e in &cams {
+            commands.entity(e).despawn();
         }
     }
 }

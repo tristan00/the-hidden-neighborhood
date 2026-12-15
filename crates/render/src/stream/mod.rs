@@ -176,11 +176,15 @@ fn tangents(m: &Tris) -> Vec<[f32; 4]> {
 }
 
 /// a chunk's triangles as an engine mesh: positions and vectors in the engine's axes, the colour
-/// linear with the sky seen in its alpha, a wall's wear and foot in the second uv set; packed for
-/// the GPU (pack.rs). The CPU copy is dropped once uploaded (RENDER_WORLD only)
-pub fn mesh(m: &Tris, sky: &[f32]) -> Mesh {
+/// linear with the sky seen in its alpha (`None` treats every vertex's sky as 1.0), a wall's wear
+/// and foot in the second uv set; packed for the GPU (pack.rs). The CPU copy is dropped once
+/// uploaded (RENDER_WORLD only)
+pub fn mesh(m: &Tris, sky: Option<&[f32]>) -> Mesh {
     let at = |v: &[f32; 3]| to_bevy([v[0] as f64, v[1] as f64, v[2] as f64]).to_array();
-    let colours: Vec<[f32; 4]> = m.colours.iter().zip(sky).map(|(c, s)| LinearRgba::from(Color::srgb_u8(c[0], c[1], c[2])).with_alpha(*s).to_f32_array()).collect();
+    let colours: Vec<[f32; 4]> = match sky {
+        Some(s) => m.colours.iter().zip(s).map(|(c, a)| LinearRgba::from(Color::srgb_u8(c[0], c[1], c[2])).with_alpha(*a).to_f32_array()).collect(),
+        None => m.colours.iter().map(|c| LinearRgba::from(Color::srgb_u8(c[0], c[1], c[2])).with_alpha(1.0).to_f32_array()).collect(),
+    };
     let v = pack::Vertices { positions: m.positions.iter().map(at).collect(), normals: m.normals.iter().map(at).collect(), uvs: m.uvs.clone(), tangents: tangents(m), colours, wear: m.wear.clone() };
     pack::indexed(&v).compressed()
 }
@@ -201,11 +205,11 @@ pub fn spawn(mut commands: Commands, mut chunks: ResMut<Chunks>, defs: Res<Defs>
         .map(|c| {
             let mut entries = Vec::with_capacity(1 + if use_tiers { s.tiers.len() } else { 0 });
             if !use_tiers {
-                entries.push((mesh(&c.tris, &c.sky), None));
+                entries.push((mesh(&c.tris, Some(&c.sky)), None));
             } else {
                 let near = s.tiers[0].from as f32;
                 let fade = s.fade as f32;
-                entries.push((mesh(&c.tris, &c.sky), Some(VisibilityRange { start_margin: 0.0..0.0, end_margin: near..near + fade, use_aabb: false })));
+                entries.push((mesh(&c.tris, Some(&c.sky)), Some(VisibilityRange { start_margin: 0.0..0.0, end_margin: near..near + fade, use_aabb: false })));
                 for (k, t) in s.tiers.iter().enumerate() {
                     let (m, sky) = lod::cluster(&c.tris, &c.sky, t.cell);
                     if m.is_empty() {
@@ -213,7 +217,7 @@ pub fn spawn(mut commands: Commands, mut chunks: ResMut<Chunks>, defs: Res<Defs>
                     }
                     let from = t.from as f32;
                     let end = s.tiers.get(k + 1).map_or(f32::INFINITY, |n| n.from as f32);
-                    entries.push((mesh(&m, &sky), Some(VisibilityRange { start_margin: from..from + fade, end_margin: end..end + fade, use_aabb: false })));
+                    entries.push((mesh(&m, Some(&sky)), Some(VisibilityRange { start_margin: from..from + fade, end_margin: end..end + fade, use_aabb: false })));
                 }
             }
             (c.row.clone(), c.centre, c.tris.triangles(), entries)

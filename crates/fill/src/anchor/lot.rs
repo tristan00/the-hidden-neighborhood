@@ -4,7 +4,7 @@
 //! (along the lot's edges, inside), `lot_corner` (the back corners).
 
 use super::{Args, Shape, Site, Sites};
-use crate::common::{centroid, inside, line, outer};
+use crate::common::{centroid, inside, line, outer, scan_ring};
 use map::gx::{self, P};
 use map::schema::{Lot, Map};
 
@@ -50,27 +50,23 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
             let step = a.step.max(gx::gd().eps_len);
             for (i, l) in m.lots.iter().enumerate() {
                 let Some(r) = l.rings.first().map(|r| line(r)) else { continue };
-                let behind = match (front(l), house(m, l)) {
-                    (Some((_, dir)), Some(h)) => Some((centroid(&outer(&m.buildings[h])), dir)),
+                let h_idx = house(m, l);
+                let h_ring = h_idx.map(|h| outer(&m.buildings[h]));
+                let h_class = h_idx.map(|h| m.buildings[h].class.clone()).unwrap_or_default();
+                let behind = match (front(l), h_ring.as_ref()) {
+                    (Some((_, dir)), Some(hr)) => Some((centroid(hr), dir)),
                     _ => None,
                 };
-                let (lo, hi) = r.iter().fold((r[0], r[0]), |(lo, hi), q| (P { x: lo.x.min(q.x), y: lo.y.min(q.y) }, P { x: hi.x.max(q.x), y: hi.y.max(q.y) }));
+                let dir = behind.map(|(_, d)| gx::mul(d, -1.0)).unwrap_or(P { x: 0.0, y: 1.0 });
+                let has_house = if l.house.is_some() { "yes" } else { "no" };
                 let mut mine = vec![];
-                let mut y = lo.y + step * 0.5;
-                while y < hi.y {
-                    let mut x = lo.x + step * 0.5;
-                    while x < hi.x {
-                        let q = P { x, y };
-                        let back = behind.is_none_or(|(c, dir)| gx::dot(gx::sub(q, c), dir) < 0.0);
-                        let in_house = house(m, l).is_some_and(|h| inside(q, &outer(&m.buildings[h])));
-                        if back && !in_house && inside(q, &r) && gx::line_dist(q, &r) >= a.offset {
-                            let dir = behind.map(|(_, d)| gx::mul(d, -1.0)).unwrap_or(P { x: 0.0, y: 1.0 });
-                            mine.push(tags(Site::new(q, dir, i, step * step), m, l));
-                        }
-                        x += step;
+                scan_ring(&r, step, |q| {
+                    let back = behind.is_none_or(|(c, d)| gx::dot(gx::sub(q, c), d) < 0.0);
+                    if !back || h_ring.as_ref().is_some_and(|hr| inside(q, hr)) || (a.offset > 0.0 && gx::line_dist(q, &r) < a.offset) {
+                        return;
                     }
-                    y += step;
-                }
+                    mine.push(Site::new(q, dir, i, step * step).tag("use", l.land_use.clone()).tag("class", h_class.clone()).tag("house", has_house));
+                });
                 // `nth`: one site a lot, the nth from the house (from the far end when negative)
                 match a.f("nth") {
                     Some(k) if !mine.is_empty() => {

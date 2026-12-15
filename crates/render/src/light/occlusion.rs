@@ -8,6 +8,7 @@ use render_kit::Mesh;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -54,53 +55,86 @@ pub fn raster(solids: &[&Mesh], cell: f64) -> Option<Raster> {
         return None;
     }
     let (nx, ny) = (((hi[0] - lo[0]) / cell).ceil() as usize + 1, ((hi[1] - lo[1]) / cell).ceil() as usize + 1);
-    let mut r = Raster { x0: lo[0], y0: lo[1], cell, nx, ny, z: vec![f32::MIN; nx * ny], top };
     let step = cell * 0.5;
-    for m in solids {
-        for t in m.positions.chunks(3) {
+    let inv_cell = 1.0 / cell;
+    let (x0, y0) = (lo[0], lo[1]);
+    // order-preserving f32 <-> u32 encoding for lock-free atomic max into one shared raster
+    let to_ord = |v: f32| -> u32 {
+        let b = v.to_bits();
+        if b & 0x8000_0000 != 0 { !b } else { b ^ 0x8000_0000 }
+    };
+    let from_ord = |u: u32| -> f32 {
+        let b = if u & 0x8000_0000 != 0 { u ^ 0x8000_0000 } else { !u };
+        f32::from_bits(b)
+    };
+    let min_ord = to_ord(f32::MIN);
+    let atomic_z: Vec<AtomicU32> = (0..nx * ny).map(|_| AtomicU32::new(min_ord)).collect();
+    solids.par_iter().for_each(|m| {
+        for t in m.positions.chunks_exact(3) {
             let [a, b, c] = [t[0], t[1], t[2]].map(|p| p.map(|v| v as f64));
-            let len = |p: [f64; 3], q: [f64; 3]| ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
-            let n = (len(a, b).max(len(a, c)).max(len(b, c)) / step).ceil().max(1.0) as usize;
+            let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let bc = [c[0] - b[0], c[1] - b[1], c[2] - b[2]];
+            let max_len2 = (ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2])
+                .max(ac[0] * ac[0] + ac[1] * ac[1] + ac[2] * ac[2])
+                .max(bc[0] * bc[0] + bc[1] * bc[1] + bc[2] * bc[2]);
+            let n = (max_len2.sqrt() / step).ceil().max(1.0) as usize;
+            let inv_n = 1.0 / n as f64;
+            let dab = [ab[0] * inv_n, ab[1] * inv_n, ab[2] * inv_n];
+            let dac = [ac[0] * inv_n, ac[1] * inv_n, ac[2] * inv_n];
             for i in 0..=n {
+                let bx = a[0] + i as f64 * dab[0];
+                let by = a[1] + i as f64 * dab[1];
+                let bz = a[2] + i as f64 * dab[2];
                 for j in 0..=n - i {
-                    let (s, u) = (i as f64 / n as f64, j as f64 / n as f64);
-                    let p = [a[0] + s * (b[0] - a[0]) + u * (c[0] - a[0]), a[1] + s * (b[1] - a[1]) + u * (c[1] - a[1]), a[2] + s * (b[2] - a[2]) + u * (c[2] - a[2])];
-                    let (ci, cj) = (((p[0] - r.x0) / cell) as usize, ((p[1] - r.y0) / cell) as usize);
-                    let at = cj.min(ny - 1) * nx + ci.min(nx - 1);
-                    r.z[at] = r.z[at].max(p[2] as f32);
+                    let px = bx + j as f64 * dac[0];
+                    let py = by + j as f64 * dac[1];
+                    let ord = to_ord((bz + j as f64 * dac[2]) as f32);
+                    let ci = (((px - x0) * inv_cell) as usize).min(nx - 1);
+                    let cj = (((py - y0) * inv_cell) as usize).min(ny - 1);
+                    let slot = &atomic_z[cj * nx + ci];
+                    if ord > slot.load(Ordering::Relaxed) {
+                        slot.fetch_max(ord, Ordering::Relaxed);
+                    }
                 }
             }
         }
-    }
-    Some(r)
+    });
+    let z: Vec<f32> = atomic_z.into_iter().map(|a| from_ord(a.into_inner())).collect();
+    Some(Raster { x0, y0, cell, nx, ny, z, top })
 }
 
-/// the share of the sky seen from `p` (facing `n`): cosine-weighted rays over the hemisphere around
-/// the normal; a ray below the horizon sees the ground the sky light already leaves out
-pub fn sky_seen(r: &Raster, p: [f64; 3], n: [f64; 3], d: &OcclusionDef) -> f64 {
-    let t = if n[2].abs() < 1.0 - f64::EPSILON { normalize(cross(n, [0.0, 0.0, 1.0])) } else { [1.0, 0.0, 0.0] };
-    let b = cross(n, t);
-    let start = [p[0] + n[0] * d.cell, p[1] + n[1] * d.cell, p[2] + n[2] * d.cell];
-    let (mut open, mut all) = (0.0, 0.0);
+/// precomputed cosine-weighted hemisphere directions in local (t, b, n) basis
+fn hemisphere_rays(d: &OcclusionDef) -> Vec<[f64; 3]> {
+    let mut rays = Vec::with_capacity(d.rings * d.bearings);
     for ring in 0..d.rings {
-        // cosine-weighted rings: equal shares of the projected solid angle
         let sin_off = ((ring as f64 + 0.5) / d.rings as f64).sqrt();
         let cos_off = (1.0 - sin_off * sin_off).sqrt();
         for k in 0..d.bearings {
             let a = TAU * (k as f64 + 0.5) / d.bearings as f64;
-            let (sa, ca) = (sin_off * a.sin(), sin_off * a.cos());
-            let dir = [t[0] * ca + b[0] * sa + n[0] * cos_off, t[1] * ca + b[1] * sa + n[1] * cos_off, t[2] * ca + b[2] * sa + n[2] * cos_off];
-            all += 1.0;
-            if dir[2] <= 0.0 || !blocked(r, start, dir, d) {
-                open += 1.0;
-            }
+            rays.push([sin_off * a.cos(), sin_off * a.sin(), cos_off]);
         }
     }
-    if all > 0.0 {
-        open / all
-    } else {
-        1.0
+    rays
+}
+
+/// the share of the sky seen from `p` (facing `n`): cosine-weighted rays over the hemisphere around
+/// the normal; a ray below the horizon sees the ground the sky light already leaves out
+fn sky_seen(r: &Raster, p: [f64; 3], n: [f64; 3], d: &OcclusionDef, rays: &[[f64; 3]]) -> f64 {
+    if rays.is_empty() {
+        return 1.0;
     }
+    let t = if n[2].abs() < 1.0 - f64::EPSILON { normalize(cross(n, [0.0, 0.0, 1.0])) } else { [1.0, 0.0, 0.0] };
+    let b = cross(n, t);
+    let start = [p[0] + n[0] * d.cell, p[1] + n[1] * d.cell, p[2] + n[2] * d.cell];
+    let mut open = 0usize;
+    for &[ca, sa, cos_off] in rays {
+        let dir = [t[0] * ca + b[0] * sa + n[0] * cos_off, t[1] * ca + b[1] * sa + n[1] * cos_off, t[2] * ca + b[2] * sa + n[2] * cos_off];
+        if dir[2] <= 0.0 || !blocked(r, start, dir, d) {
+            open += 1;
+        }
+    }
+    open as f64 / rays.len() as f64
 }
 
 fn blocked(r: &Raster, s: [f64; 3], dir: [f64; 3], d: &OcclusionDef) -> bool {
@@ -148,7 +182,8 @@ pub fn bake(meshes: &[&Mesh], solid: &[bool], d: &OcclusionDef) -> Vec<Vec<f32>>
             keys.entry(key(p, n)).or_insert_with(|| (p.map(|v| v as f64), n.map(|v| v as f64)));
         }
     }
+    let rays = hemisphere_rays(d);
     let list: Vec<(Key, ([f64; 3], [f64; 3]))> = keys.into_iter().collect();
-    let seen: HashMap<Key, f32> = list.par_iter().map(|(k, (p, n))| (*k, sky_seen(&r, *p, *n, d) as f32)).collect();
+    let seen: HashMap<Key, f32> = list.par_iter().map(|(k, (p, n))| (*k, sky_seen(&r, *p, *n, d, &rays) as f32)).collect();
     meshes.iter().map(|m| m.positions.iter().zip(&m.normals).map(|(p, n)| seen[&key(p, n)]).collect()).collect()
 }

@@ -175,33 +175,60 @@ pub fn run(w: &mut World) -> Result<()> {
     // a street stating its surface has its own carriageway drawn in it (junctions keep `carriage`)
     let mut by_kind: std::collections::BTreeMap<String, Vec<geo::MultiPolygon>> = Default::default();
     let mut unread: std::collections::BTreeSet<String> = Default::default();
-    for e in &w.net.edges {
-        let stated = w.map.streets.get(e.street).map(|s| s.surface.clone()).unwrap_or_default();
-        if e.shared {
-            continue;
-        }
-        if stated.is_empty() {
-            let piece = gx::inter(&gx::strip(&e.pts, e.hw[0], e.hw[1]), &carriage);
-            let k = match crate::street_tone::seen_material(w, &d.tone, &piece).and_then(|m| kind_of(&m)) {
-                Some(k) => {
-                    by_seen += 1;
-                    k
+    enum EdgeSurf {
+        Skip,
+        Seen(String, MultiPolygon),
+        Usual(String, MultiPolygon),
+        Stated(String, MultiPolygon),
+        DefaultCarriage,
+        Unread(String),
+    }
+    let edge_res: Vec<EdgeSurf> = {
+        use rayon::prelude::*;
+        w.net
+            .edges
+            .par_iter()
+            .map(|e| {
+                if e.shared {
+                    return EdgeSurf::Skip;
                 }
-                None => {
-                    by_usual += 1;
-                    usual.clone()
+                let stated = w.map.streets.get(e.street).map(|s| s.surface.as_str()).unwrap_or("");
+                if stated.is_empty() {
+                    let piece = gx::inter(&gx::strip(&e.pts, e.hw[0], e.hw[1]), &carriage);
+                    match crate::street_tone::seen_material(w, &d.tone, &piece).and_then(|m| kind_of(&m)) {
+                        Some(k) => EdgeSurf::Seen(k, piece),
+                        None => EdgeSurf::Usual(usual.clone(), piece),
+                    }
+                } else {
+                    match d.carriage_by_surface.iter().find(|(p, _)| matches(Some(stated), p)) {
+                        Some((_, k)) if *k != d.carriage => EdgeSurf::Stated(k.clone(), gx::inter(&gx::strip(&e.pts, e.hw[0], e.hw[1]), &carriage)),
+                        Some(_) => EdgeSurf::DefaultCarriage,
+                        None => EdgeSurf::Unread(stated.to_string()),
+                    }
                 }
-            };
-            if k != d.carriage {
+            })
+            .collect()
+    };
+    for res in edge_res {
+        match res {
+            EdgeSurf::Skip | EdgeSurf::DefaultCarriage => {}
+            EdgeSurf::Seen(k, piece) => {
+                by_seen += 1;
+                if k != d.carriage {
+                    by_kind.entry(k).or_default().push(piece);
+                }
+            }
+            EdgeSurf::Usual(k, piece) => {
+                by_usual += 1;
+                if k != d.carriage {
+                    by_kind.entry(k).or_default().push(piece);
+                }
+            }
+            EdgeSurf::Stated(k, piece) => {
                 by_kind.entry(k).or_default().push(piece);
             }
-            continue;
-        }
-        match d.carriage_by_surface.iter().find(|(p, _)| matches(Some(&stated), p)) {
-            Some((_, k)) if *k != d.carriage => by_kind.entry(k.clone()).or_default().push(gx::inter(&gx::strip(&e.pts, e.hw[0], e.hw[1]), &carriage)),
-            Some(_) => {}
-            None => {
-                unread.insert(stated);
+            EdgeSurf::Unread(s) => {
+                unread.insert(s);
             }
         }
     }
@@ -610,6 +637,7 @@ pub fn run(w: &mut World) -> Result<()> {
     };
     let meets = |a: &geo::Rect, b: &geo::Rect| a.min().x <= b.max().x && b.min().x <= a.max().x && a.min().y <= b.max().y && b.min().y <= a.max().y;
     let mut taken: Vec<(geo::Rect, MultiPolygon)> = vec![];
+    let mut side_pieces: Vec<(usize, MultiPolygon)> = vec![];
     for (&(ei, _), raw) in sides.iter().zip(cut) {
         let Some(bb) = geo::BoundingRect::bounding_rect(&raw) else { continue };
         let near: Vec<MultiPolygon> = taken.iter().filter(|(r, _)| meets(r, &bb)).map(|(_, m)| m.clone()).collect();
@@ -620,37 +648,55 @@ pub fn run(w: &mut World) -> Result<()> {
         if let Some(r) = geo::BoundingRect::bounding_rect(&piece) {
             taken.push((r, piece.clone()));
         }
-        let e = &w.net.edges[ei];
-        let stated = w.map.streets[e.street].attrs.get("sidewalk_surface").and_then(|v| kind_of(v));
-        let key = match stated {
-            Some(k) => {
-                w_stated += 1;
-                (k, false)
-            }
-            None => match crate::street_tone::seen_material(w, &d.tone, &piece).and_then(|m| kind_of(&m)) {
-                Some(k) => {
-                    w_seen += 1;
-                    (k, false)
+        side_pieces.push((ei, piece));
+    }
+    let side_keys: Vec<(String, bool, u8)> = {
+        use rayon::prelude::*;
+        side_pieces
+            .par_iter()
+            .map(|(ei, piece)| {
+                let e = &w.net.edges[*ei];
+                let stated = w.map.streets[e.street].attrs.get("sidewalk_surface").and_then(|v| kind_of(v));
+                match stated {
+                    Some(k) => (k, false, 0),
+                    None => match crate::street_tone::seen_material(w, &d.tone, piece).and_then(|m| kind_of(&m)) {
+                        Some(k) => (k, false, 1),
+                        None => (usual_walk.clone(), true, 2),
+                    },
                 }
-                None => {
-                    w_usual += 1;
-                    (usual_walk.clone(), true)
-                }
-            },
-        };
-        walk_by.entry(key).or_default().push(piece);
+            })
+            .collect()
+    };
+    for ((_, piece), (k, inf, tag)) in side_pieces.into_iter().zip(side_keys) {
+        match tag {
+            0 => w_stated += 1,
+            1 => w_seen += 1,
+            _ => w_usual += 1,
+        }
+        walk_by.entry((k, inf)).or_default().push(piece);
     }
     let walk_left = gx::minus(&walk, &gx::union_all(&taken.into_iter().map(|(_, m)| m).collect::<Vec<_>>()));
     walk_by.entry((usual_walk.clone(), true)).or_default().push(walk_left);
     w.ledger.observe("sidewalk sides drawn in their stated surface", w_stated);
     w.ledger.observe("sidewalk sides drawn in the surface the imagery shows", w_seen);
     w.ledger.infer("sidewalk sides given the place's usual sidewalk surface", w_usual);
+    let verge_parts: Vec<(MultiPolygon, bool)> = {
+        use rayon::prelude::*;
+        verge
+            .0
+            .into_par_iter()
+            .map(|part| {
+                let part = geo::MultiPolygon::new(vec![part]);
+                let seen = w.cover.as_ref().map(|c| c.shares(&part).0).unwrap_or_default();
+                let share = |pat: &str| seen.iter().filter(|(k, _)| matches(Some(k), pat)).map(|(_, v)| v).sum::<f64>();
+                let is_paved = share(&d.paved_cover) > share(&d.open_cover);
+                (part, is_paved)
+            })
+            .collect()
+    };
     let (mut planted, mut paved) = (vec![], vec![]);
-    for part in verge.0 {
-        let part = geo::MultiPolygon::new(vec![part]);
-        let seen = w.cover.as_ref().map(|c| c.shares(&part).0).unwrap_or_default();
-        let share = |pat: &str| seen.iter().filter(|(k, _)| matches(Some(k), pat)).map(|(_, v)| v).sum::<f64>();
-        if share(&d.paved_cover) > share(&d.open_cover) {
+    for (part, is_paved) in verge_parts {
+        if is_paved {
             paved.push(part);
         } else {
             planted.push(part);

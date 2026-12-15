@@ -10,7 +10,15 @@ use crate::material::Table;
 use crate::stream;
 use bevy::prelude::*;
 use render_figures::{lod, Animator, Figure, Motion, Track};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
+
+/// streaming radii (m) with hysteresis for live bodies and interactive props
+const BODY_OUTDOOR_SPAWN_M: f64 = 220.0;
+const BODY_OUTDOOR_KEEP_M: f64 = 250.0;
+const BODY_INDOOR_SPAWN_M: f64 = 55.0;
+const BODY_INDOOR_KEEP_M: f64 = 70.0;
+const THING_SPAWN_M: f64 = 140.0;
+const THING_KEEP_M: f64 = 175.0;
 
 /// one body as shown
 struct Body {
@@ -22,15 +30,18 @@ struct Body {
     posed: f64,
     /// when it went into the water, while it swims
     swam: Option<f64>,
+    /// frame stamp for zero-alloc eviction of gone or distant bodies
+    seen_frame: u64,
     /// an entity and its mesh per piece
     parts: Vec<(Entity, Handle<Mesh>)>,
 }
 
 #[derive(Resource, Default)]
 pub struct Shown {
+    frame: u64,
     bodies: BTreeMap<u32, Body>,
     traffic: Vec<(Entity, Handle<Mesh>)>,
-    /// each game thing drawn (by its index): the state it was drawn in, its entities
+    /// each live game thing drawn (by its index): the state it was drawn in, its entities
     things: BTreeMap<usize, (Option<(bool, bool)>, Vec<(Entity, Handle<Mesh>)>)>,
 }
 
@@ -41,7 +52,7 @@ fn show(commands: &mut Commands, meshes: &mut Assets<Mesh>, table: &Table, defs:
     for p in pieces {
         let Ok((row, _)) = defs.materials.row(&p.material) else { continue };
         let Some(material) = table.handles.get(row) else { continue };
-        let mesh = stream::mesh(&p.mesh, &vec![1.0; p.mesh.positions.len()]);
+        let mesh = stream::mesh(&p.mesh, None);
         if let Some((e, h)) = parts.get(k) {
             let _ = meshes.insert(h.id(), mesh);
             commands.entity(*e).insert(MeshMaterial3d(material.clone()));
@@ -78,13 +89,84 @@ fn rings(at: [f64; 3], entered: f64, now: f64, d: &super::PlayDef) -> Vec<render
 #[allow(clippy::too_many_arguments)]
 pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<Time<Real>>, defs: Res<crate::defs::Defs>, table: Res<Table>, mut meshes: ResMut<Assets<Mesh>>, mut shown: ResMut<Shown>) {
     let dt = time.delta_secs_f64();
-    let now = play.rec.sim.now();
-    let ground = |p: [f64; 2]| play.rec.sim.map.terrain.as_ref().map_or(0.0, |t| t.at(p));
-    let views = play.rec.sim.views();
-    let live_ids: HashSet<u32> = views.iter().map(|v| v.id).collect();
+    let sim = &play.rec.sim;
+    let now = sim.now();
+    let ground = |p: [f64; 2]| sim.map.terrain.as_ref().map_or(0.0, |t| t.at(p));
+    let player_id = sim.player.map(|i| sim.agents[i].id);
+    let cam = [view.cam.x, view.cam.y];
     let shown = &mut *shown;
-    shown.bodies.retain(|id, b| {
-        let keep = live_ids.contains(id);
+    shown.frame = shown.frame.wrapping_add(1);
+    let frame = shown.frame;
+    for a in &sim.agents {
+        if !a.present {
+            continue;
+        }
+        let ab = &a.body;
+        let dx = ab.p[0] - cam[0];
+        let dy = ab.p[1] - cam[1];
+        let d2 = dx * dx + dy * dy;
+        let pinned = Some(a.id) == player_id || Some(a.id) == play.follow;
+        let already = shown.bodies.contains_key(&a.id);
+        if !pinned {
+            let lim = match (ab.indoor.is_some(), already) {
+                (true, false) => BODY_INDOOR_SPAWN_M,
+                (true, true) => BODY_INDOOR_KEEP_M,
+                (false, false) => BODY_OUTDOOR_SPAWN_M,
+                (false, true) => BODY_OUTDOOR_KEEP_M,
+            };
+            if d2 > lim * lim {
+                continue;
+            }
+        }
+        let dist = d2.sqrt();
+        let level = lod::level(dist);
+        let pos = [ab.p[0], ab.p[1], ab.z];
+        let rebuild = shown.bodies.get(&a.id).is_none_or(|b| b.reach != level.distance);
+        let due = rebuild || shown.bodies.get(&a.id).is_some_and(|b| lod::due(level, b.posed, now));
+        if !due {
+            if let Some(b) = shown.bodies.get_mut(&a.id) {
+                b.seen_frame = frame;
+                let _ = b.track.follow(pos, ab.yaw, dt);
+            }
+            continue;
+        }
+        let (pose_str, prop_str) = if now < a.mind.defence_until { (ab.t.defence.as_str(), "") } else { a.mind.pose(now) };
+        let mut m = Motion {
+            kind: ab.t.kind.clone(),
+            seed: a.seed,
+            age_years: ab.t.age,
+            height_m: ab.t.height,
+            mass_kg: ab.t.mass,
+            position: pos,
+            yaw: ab.yaw,
+            speed: ab.speed,
+            gait: ab.gait.name().into(),
+            mode: ab.mode.name().into(),
+            pose: pose_str.into(),
+            prop: prop_str.into(),
+            time: now,
+        };
+        if rebuild {
+            let Ok(fig) = Figure::new(&m.spec(), &play.weather, level) else { continue };
+            let old = shown.bodies.remove(&a.id);
+            let (anim, track, parts) = old.map_or_else(|| (Animator::default(), Track::default(), vec![]), |b| (b.anim, b.track, b.parts));
+            shown.bodies.insert(a.id, Body { fig, reach: level.distance, anim, track, posed: f64::MIN, swam: None, seen_frame: frame, parts });
+        }
+        let Some(b) = shown.bodies.get_mut(&a.id) else { continue };
+        b.seen_frame = frame;
+        let (at, yaw) = b.track.follow(pos, ab.yaw, dt);
+        (m.position, m.yaw) = (at, yaw);
+        b.posed = now;
+        let Ok(pose) = b.anim.step(&b.fig, &m, &ground) else { continue };
+        let Ok(mut pieces) = b.fig.draw(&pose) else { continue };
+        b.swam = if ab.mode == sim::body::Mode::Swim { Some(b.swam.unwrap_or(now)) } else { None };
+        if let Some(entered) = b.swam {
+            pieces.extend(rings(at, entered, now, &defs.play));
+        }
+        show(&mut commands, &mut meshes, &table, &defs, &mut b.parts, &pieces);
+    }
+    shown.bodies.retain(|_, b| {
+        let keep = b.seen_frame == frame;
         if !keep {
             for (e, _) in b.parts.drain(..) {
                 commands.entity(e).despawn();
@@ -92,32 +174,6 @@ pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<
         }
         keep
     });
-    for v in &views {
-        let dist = (v.p[0] - view.cam.x).hypot(v.p[1] - view.cam.y);
-        let level = lod::level(dist);
-        let mut m = Motion { kind: v.kind.clone(), seed: v.seed, age_years: v.age_years, height_m: v.height_m, mass_kg: v.mass_kg, position: v.p, yaw: v.yaw, speed: v.speed, gait: v.gait.clone(), mode: v.mode.clone(), pose: v.pose.clone(), prop: v.prop.clone(), time: now };
-        let rebuild = shown.bodies.get(&v.id).is_none_or(|b| b.reach != level.distance);
-        if rebuild {
-            let Ok(fig) = Figure::new(&m.spec(), &play.weather, level) else { continue };
-            let old = shown.bodies.remove(&v.id);
-            let (anim, track, parts) = old.map_or_else(|| (Animator::default(), Track::default(), vec![]), |b| (b.anim, b.track, b.parts));
-            shown.bodies.insert(v.id, Body { fig, reach: level.distance, anim, track, posed: f64::MIN, swam: None, parts });
-        }
-        let Some(b) = shown.bodies.get_mut(&v.id) else { continue };
-        let (at, yaw) = b.track.follow(v.p, v.yaw, dt);
-        (m.position, m.yaw) = (at, yaw);
-        if !rebuild && !lod::due(level, b.posed, now) {
-            continue;
-        }
-        b.posed = now;
-        let Ok(pose) = b.anim.step(&b.fig, &m, &ground) else { continue };
-        let Ok(mut pieces) = b.fig.draw(&pose) else { continue };
-        b.swam = if v.mode == "swim" { Some(b.swam.unwrap_or(now)) } else { None };
-        if let Some(entered) = b.swam {
-            pieces.extend(rings(at, entered, now, &defs.play));
-        }
-        show(&mut commands, &mut meshes, &table, &defs, &mut b.parts, &pieces);
-    }
 }
 
 /// the traffic's vehicles where the sim has them, redrawn when sim time advances
@@ -163,12 +219,13 @@ pub fn traffic(mut commands: Commands, play: Res<Play>, defs: Res<crate::defs::D
     *last_t = Some(now);
 }
 
-/// the game's things that stand for map props, drawn in their state (lid open, knocked over) and
-/// redrawn when it changes (the static pieces leave these props out: stream::pieces `live`)
+/// the game's things that stand for map props, streamed around the camera in their state (lid open,
+/// knocked over) and redrawn when it changes (the static pieces leave these props out: stream::pieces `live`)
 #[allow(clippy::too_many_arguments)]
 pub fn things(
     mut commands: Commands,
     play: Res<Play>,
+    view: Res<View>,
     defs: Res<crate::defs::Defs>,
     table: Res<Table>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -205,10 +262,29 @@ pub fn things(
             })
             .collect()
     });
+    let cam = [view.cam.x, view.cam.y];
+    let spawn2 = THING_SPAWN_M * THING_SPAWN_M;
+    let keep2 = THING_KEEP_M * THING_KEEP_M;
     let shown = &mut *shown;
     for (n, prop, row) in watch.iter() {
         let Some(t) = play.rec.sim.layer.things.get(*n) else { continue };
         let Some(state) = play.rec.sim.things.get(*n) else { continue };
+        let dx = state.p[0] - cam[0];
+        let dy = state.p[1] - cam[1];
+        let d2 = dx * dx + dy * dy;
+        let live = shown.things.contains_key(n);
+        if live {
+            if d2 > keep2 {
+                if let Some((_, mut parts)) = shown.things.remove(n) {
+                    for (e, _) in parts.drain(..) {
+                        commands.entity(e).despawn();
+                    }
+                }
+                continue;
+            }
+        } else if d2 > spawn2 {
+            continue;
+        }
         let now = (state.lid > 0, state.tipped);
         let entry = shown.things.entry(*n).or_insert((None, vec![]));
         if entry.0 == Some(now) {

@@ -6,39 +6,148 @@
 //! what they notice by the unified reactions table (look, shoo, chase, stalk, greet).
 
 use super::{def, names, Reaction, Target};
-use crate::geom;
+use crate::geom::{self, Pt};
 use crate::kingdom;
 use crate::mind::traits::PERSON;
-use crate::senses::{self, Light, Seen, Senses};
-use crate::world::{Noise, NoiseKind, Sim};
+use crate::senses::{self, LightGrid, Seen, Senses};
+use crate::world::{Agent, Noise, NoiseKind, Sim};
+use std::collections::HashMap;
 
-pub fn think(sim: &mut Sim, i: usize, extra: &[Light]) {
+/// spatial index of present agents partitioned by indoor building and outdoor grid cells
+pub struct AgentIndex {
+    cell: f64,
+    indoor: HashMap<usize, Vec<usize>>,
+    outdoor: HashMap<(i64, i64), Vec<usize>>,
+}
+
+impl AgentIndex {
+    pub fn build(agents: &[Agent], cell: f64) -> AgentIndex {
+        let cell = cell.max(1.0);
+        let mut idx = AgentIndex { cell, indoor: HashMap::new(), outdoor: HashMap::new() };
+        for (i, a) in agents.iter().enumerate() {
+            if !a.present {
+                continue;
+            }
+            idx.insert(i, a.body.p, a.body.indoor);
+        }
+        idx
+    }
+
+    #[inline]
+    fn key(&self, p: Pt) -> (i64, i64) {
+        ((p[0] / self.cell).floor() as i64, (p[1] / self.cell).floor() as i64)
+    }
+
+    fn insert(&mut self, i: usize, p: Pt, indoor: Option<usize>) {
+        match indoor {
+            Some(b) => self.indoor.entry(b).or_default().push(i),
+            None => self.outdoor.entry(self.key(p)).or_default().push(i),
+        }
+    }
+
+    fn remove(&mut self, i: usize, p: Pt, indoor: Option<usize>) {
+        let list = match indoor {
+            Some(b) => self.indoor.get_mut(&b),
+            None => self.outdoor.get_mut(&self.key(p)),
+        };
+        if let Some(v) = list {
+            if let Some(pos) = v.iter().position(|&x| x == i) {
+                v.swap_remove(pos);
+            }
+        }
+    }
+
+    /// update agent `i` after its turn if its presence, building, or outdoor grid cell changed
+    pub fn sync(&mut self, i: usize, was_present: bool, was_p: Pt, was_indoor: Option<usize>, a: &Agent) {
+        let same_bucket = was_present == a.present
+            && was_indoor == a.body.indoor
+            && (was_indoor.is_some() || !was_present || self.key(was_p) == self.key(a.body.p));
+        if same_bucket {
+            return;
+        }
+        if was_present {
+            self.remove(i, was_p, was_indoor);
+        }
+        if a.present {
+            self.insert(i, a.body.p, a.body.indoor);
+        }
+    }
+
+    #[inline]
+    fn for_each_near(&self, p: Pt, indoor: Option<usize>, mut f: impl FnMut(usize)) {
+        match indoor {
+            Some(b) => {
+                if let Some(list) = self.indoor.get(&b) {
+                    for &j in list {
+                        f(j);
+                    }
+                }
+            }
+            None => {
+                let (cx, cy) = self.key(p);
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        if let Some(list) = self.outdoor.get(&(cx + dx, cy + dy)) {
+                            for &j in list {
+                                f(j);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex) {
     let sd = &senses::def().sight;
     let kd = kingdom::def();
     let now = sim.now();
     let dark = sim.clock.dark();
     let sun = sim.clock.sun();
+    let mut aware = std::mem::take(&mut sim.agents[i].mind.aware);
     let me = &sim.agents[i];
     let (eye, eye_z, yaw, indoor, my_kingdom) = (me.body.p, me.body.z + me.body.eye(), me.body.yaw, me.body.indoor, me.kingdom);
     let wild = me.role.is_empty() && me.body.t.kind != PERSON;
-    let mut aware = me.mind.aware.clone();
     let mut rally = me.mind.rally.filter(|(_, u)| now < *u);
     let mut rallied = false;
-    for (j, o) in sim.agents.iter().enumerate() {
-        if j == i || !o.present || o.body.indoor != indoor {
+    let reach2 = sd.reach_m * sd.reach_m;
+    let indoor_m2 = sd.indoor_m * sd.indoor_m;
+    let mut seen_list: Vec<(u32, f64)> = Vec::new();
+    idx.for_each_near(eye, indoor, |j| {
+        if j == i {
+            return;
+        }
+        let o = &sim.agents[j];
+        let dx = eye[0] - o.body.p[0];
+        let dy = eye[1] - o.body.p[1];
+        let d2 = dx * dx + dy * dy;
+        if d2 > reach2 {
+            return;
+        }
+        if let Some(b) = indoor {
+            if d2 > indoor_m2 || !senses::indoor_clear(&sim.map, b, eye, o.body.p) {
+                return;
+            }
+        }
+        let lux = sim.senses.light_grid(o.body.p, o.body.z, sun, extra);
+        let s = Seen { p: o.body.p, z: o.body.z, height: o.body.t.height, size: o.body.t.height.min(o.body.t.length), gait: o.body.gait, indoor: o.body.indoor };
+        let seen = sim.senses.sight(&sim.solids, eye, eye_z, yaw, &me.body.t, &s, lux);
+        if seen > 0.0 {
+            seen_list.push((o.id, seen));
+        }
+    });
+    for (&id, val) in &mut aware {
+        if seen_list.iter().any(|&(sid, _)| sid == id) {
             continue;
         }
-        let d = geom::dist(eye, o.body.p);
-        let entry = aware.entry(o.id).or_insert(0.0);
-        let inside_ok = indoor.is_none_or(|b| d <= sd.indoor_m && senses::indoor_clear(&sim.map, b, eye, o.body.p));
-        let seen = if d <= sd.reach_m && inside_ok {
-            let lux = sim.senses.light(o.body.p, o.body.z, sun, extra);
-            let s = Seen { p: o.body.p, z: o.body.z, height: o.body.t.height, size: o.body.t.height.min(o.body.t.length), gait: o.body.gait, indoor: o.body.indoor };
-            sim.senses.sight(&sim.solids, eye, eye_z, yaw, &me.body.t, &s, lux)
-        } else {
-            0.0
-        };
-        *entry = if seen > 0.0 { *entry + seen * sd.rate * sd.think_s } else { (*entry - sd.forget * sd.think_s).max(0.0) };
+        let j = id as usize;
+        if j != i && sim.agents.get(j).is_some_and(|o| o.present && o.body.indoor == indoor) {
+            *val = (*val - sd.forget * sd.think_s).max(0.0);
+        }
+    }
+    for &(id, seen) in &seen_list {
+        *aware.entry(id).or_insert(0.0) += seen * sd.rate * sd.think_s;
     }
     for n in &sim.noises {
         if n.by == me.id {

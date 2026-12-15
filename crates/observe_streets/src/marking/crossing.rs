@@ -74,7 +74,7 @@ struct Cand {
     record: BTreeMap<String, String>,
 }
 
-pub fn run(w: &mut World, md: &MDef, rgb: &dyn Fn(P) -> Option<[f64; 3]>, out: &mut Vec<Marking>) {
+pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync), out: &mut Vec<Marking>) {
     let d = &md.crossing;
     let any = |c: &Claim, m: &BTreeMap<String, String>| m.iter().any(|(k, pat)| matches(c.s(k), pat));
     let style_of = |c: &Claim| c.s("markings").and_then(|v| d.styles.iter().find(|(pat, _)| matches(Some(v), pat)).map(|(_, s)| s.clone()));
@@ -164,15 +164,26 @@ pub fn run(w: &mut World, md: &MDef, rgb: &dyn Fn(P) -> Option<[f64; 3]>, out: &
         let yellow = seen && py >= by[by.len() / 2] + md.lines.yellow_step;
         (seen, striped, yellow, a, b, t)
     };
+    let arm_hits: Vec<Option<f64>> = {
+        use rayon::prelude::*;
+        arms.par_iter()
+            .map(|(ei, ss)| {
+                if cands.iter().any(|c| gx::line_dist(c.p, &edges[*ei].pts) <= reach && ss.iter().any(|s| gx::dist(gx::along(&edges[*ei].pts, *s).0, c.p) <= d.search)) {
+                    return None;
+                }
+                ss.iter().copied().find(|s| read(*ei, *s).1)
+            })
+            .collect()
+    };
     let mut found = 0;
-    for (ei, ss) in &arms {
-        if cands.iter().any(|c| gx::line_dist(c.p, &edges[*ei].pts) <= reach && ss.iter().any(|s| gx::dist(gx::along(&edges[*ei].pts, *s).0, c.p) <= d.search)) {
+    let init_cands = cands.len();
+    for ((ei, ss), hit) in arms.iter().zip(arm_hits) {
+        let Some(s) = hit else { continue };
+        if cands[init_cands..].iter().any(|c| gx::line_dist(c.p, &edges[*ei].pts) <= reach && ss.iter().any(|x| gx::dist(gx::along(&edges[*ei].pts, *x).0, c.p) <= d.search)) {
             continue;
         }
-        if let Some(s) = ss.iter().find(|s| read(*ei, **s).1) {
-            cands.push(Cand { p: gx::along(&edges[*ei].pts, *s).0, marked: Some(true), style: None, signals: false, tactile: false, source: false, record: BTreeMap::new() });
-            found += 1;
-        }
+        cands.push(Cand { p: gx::along(&edges[*ei].pts, s).0, marked: Some(true), style: None, signals: false, tactile: false, source: false, record: BTreeMap::new() });
+        found += 1;
     }
     // (line ends, a, b, t, seen, style known, signals, yellow, observed, tactile)
     let mut drawn: Vec<(P, P, P, bool, Option<String>, bool, bool, bool, bool, BTreeMap<String, String>)> = vec![];

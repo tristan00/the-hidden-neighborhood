@@ -448,7 +448,7 @@ pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
 /// the nearest water for body i: a water thing or the edge of a pond or stream
 pub fn find_water(sim: &Sim, i: usize) -> Option<Target> {
     let p = sim.agents[i].body.p;
-    let thing = (0..sim.things.len()).filter(|k| def().thing[&sim.things[*k].kind].water).map(|k| (geom::dist(p, sim.things[k].p), Target::Thing(k)));
+    let thing = sim.water_things.iter().map(|&k| (geom::dist(p, sim.things[k].p), Target::Thing(k)));
     let edge = sim.solids.water.iter().map(|r| {
         let (q, d, _) = geom::ring_closest(p, r);
         (d, Target::Point(q))
@@ -499,8 +499,9 @@ fn get_at(sim: &mut Sim, i: usize, k: usize) -> bool {
         noise(sim, i, s.dig, "rummage");
     }
     let wild = sim.agents[i].role.is_empty() && !sim.agents[i].body.t.person;
-    if wild && sim.things[k].home.is_some() {
+    if wild && sim.things[k].home.is_some() && !sim.things[k].mess {
         sim.things[k].mess = true;
+        sim.mess_count += 1;
     }
     // a trap by the home's things holds a wild feeder
     let trap = sim.things[k].home.filter(|_| wild).and_then(|h| def().defence.iter().filter(|d| sim.homes[h].defences.contains(&d.name)).find_map(|d| d.trap_s));
@@ -574,12 +575,34 @@ pub fn eat(sim: &mut Sim, i: usize, k: usize) -> bool {
 /// a household's person who comes within mess_m of a mess at one of its things finds it: the raid
 /// counts against the home and the mess is cleared
 pub fn find_mess(sim: &mut Sim, i: usize) {
+    if sim.mess_count == 0 {
+        return;
+    }
     let a = &sim.agents[i];
     let (Some(h), true) = (a.home, a.body.t.person) else { return };
     let p = a.body.p;
-    let found: Vec<usize> = (0..sim.things.len()).filter(|k| sim.things[*k].mess && sim.things[*k].home == Some(h) && geom::dist(sim.things[*k].p, p) <= def().mess_m).collect();
+    let lim2 = def().mess_m * def().mess_m;
+    let found: Vec<usize> = sim
+        .home_things
+        .get(h)
+        .into_iter()
+        .flatten()
+        .copied()
+        .filter(|&k| {
+            let t = &sim.things[k];
+            if !t.mess {
+                return false;
+            }
+            let dx = t.p[0] - p[0];
+            let dy = t.p[1] - p[1];
+            dx * dx + dy * dy <= lim2
+        })
+        .collect();
     for k in found {
-        sim.things[k].mess = false;
+        if sim.things[k].mess {
+            sim.things[k].mess = false;
+            sim.mess_count = sim.mess_count.saturating_sub(1);
+        }
         let s = format!("{} finds a mess at {} {k}", sim.agents[i].name, sim.things[k].kind);
         sim.note(s);
         raid(sim, h);
@@ -594,9 +617,16 @@ fn raid(sim: &mut Sim, h: usize) {
     for d in &def().defence {
         if raids >= d.after && !sim.homes[h].defences.contains(&d.name) {
             sim.homes[h].defences.push(d.name.clone());
+            if d.name == "motion_light" && !sim.motion_light_homes.contains(&h) {
+                sim.motion_light_homes.push(h);
+            }
             if let Some(l) = d.lid {
-                for t in sim.things.iter_mut().filter(|t| t.home == Some(h) && t.lid > 0) {
-                    t.lid = t.lid.max(l);
+                if let Some(indices) = sim.home_things.get(h) {
+                    for &k in indices {
+                        if sim.things[k].lid > 0 {
+                            sim.things[k].lid = sim.things[k].lid.max(l);
+                        }
+                    }
                 }
             }
             let share: Vec<Vec<Pt>> = sim.layer.homes.get(h).map(|x| x.share.iter().map(|r| geom::open_ring(r)).collect()).unwrap_or_default();
@@ -626,9 +656,10 @@ fn raid(sim: &mut Sim, h: usize) {
 /// food put out again each day at the restock hour, and tipped bins stood up
 pub fn restock(sim: &mut Sim) {
     let day = sim.clock.day();
-    if sim.clock.hour() < def().restock_hour {
+    if sim.last_restock_day == day || sim.clock.hour() < def().restock_hour {
         return;
     }
+    sim.last_restock_day = day;
     for t in &mut sim.things {
         if t.last_restock == day {
             continue;

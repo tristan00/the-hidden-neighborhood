@@ -14,7 +14,7 @@ use crate::geom::{self, Pt};
 use crate::mind::traits::{interp, Traits};
 use map::schema::Map;
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
 #[derive(Deserialize)]
@@ -112,8 +112,82 @@ pub struct Seen {
     pub indoor: Option<usize>,
 }
 
+/// spatial grid of light sources for O(1) illuminance queries
+#[derive(Default)]
+pub struct LightGrid {
+    cell: f64,
+    cells: HashMap<(i64, i64), Vec<Light>>,
+}
+
+impl LightGrid {
+    pub fn new(lights: &[Light], cell: f64) -> LightGrid {
+        let cell = cell.max(1.0);
+        let mut cells: HashMap<(i64, i64), Vec<Light>> = HashMap::new();
+        for &l in lights {
+            let p = match l {
+                Light::Point { p, .. } | Light::Window { p, .. } => p,
+            };
+            cells.entry(((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64)).or_default().push(l);
+        }
+        LightGrid { cell, cells }
+    }
+
+    #[inline]
+    pub fn contrib(&self, p: Pt, z: f64, d: &LightDef) -> f64 {
+        if self.cells.is_empty() {
+            return 0.0;
+        }
+        let cx = (p[0] / self.cell).floor() as i64;
+        let cy = (p[1] / self.cell).floor() as i64;
+        let mut lux = 0.0;
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                if let Some(list) = self.cells.get(&(cx + dx, cy + dy)) {
+                    for &l in list {
+                        lux += light_contrib(l, p, z, d);
+                    }
+                }
+            }
+        }
+        lux
+    }
+}
+
+#[inline]
+fn light_contrib(l: Light, p: Pt, z: f64, d: &LightDef) -> f64 {
+    match l {
+        Light::Point { p: q, z: lz, cd } => {
+            let dx = p[0] - q[0];
+            let dy = p[1] - q[1];
+            let h2 = dx * dx + dy * dy;
+            if h2 > d.lamp_reach_m * d.lamp_reach_m {
+                return 0.0;
+            }
+            let up = (lz - z).max(0.0);
+            let r2 = h2 + up * up;
+            if r2 > 0.0 {
+                cd * up / r2.sqrt() / r2
+            } else {
+                0.0
+            }
+        }
+        Light::Window { p: q, z: wz } => {
+            let dx = p[0] - q[0];
+            let dy = p[1] - q[1];
+            let dz = wz - z;
+            let r2 = dx * dx + dy * dy + dz * dz;
+            if r2 > d.window_reach_m * d.window_reach_m {
+                return 0.0;
+            }
+            let behind = d.room_lux * d.glazing;
+            (behind * d.window_m2 / (std::f64::consts::PI * r2)).min(behind)
+        }
+    }
+}
+
 pub struct Senses {
     pub lamps: Vec<Light>,
+    lamp_grid: LightGrid,
     pub surfaces: Surfaces,
     shrubs: Vec<(Vec<Pt>, f64)>,
 }
@@ -130,47 +204,31 @@ pub fn daylight(sun: f64) -> f64 {
 impl Senses {
     pub fn new(map: &Map, solids: &Solids) -> Senses {
         let d = &def().light;
-        let lamps = map
+        let lamps: Vec<Light> = map
             .props
             .iter()
             .filter(|p| d.lamp_kinds.iter().any(|k| *k == p.kind))
             .map(|p| Light::Point { p: p.p, z: solids.ground(p.p) + if p.height > 0.0 { p.height } else { d.lamp_height_m }, cd: d.lamp_cd })
             .collect();
+        let lamp_grid = LightGrid::new(&lamps, d.lamp_reach_m.max(d.window_reach_m));
         let shrubs = map.shrubs.iter().filter_map(|s| s.rings.first().map(|r| (geom::open_ring(r), s.height))).collect();
-        Senses { lamps, surfaces: Surfaces::new(map), shrubs }
+        Senses { lamps, lamp_grid, surfaces: Surfaces::new(map), shrubs }
     }
 
     /// illuminance (lux) at a point and height from the sun and every light given
     pub fn light(&self, p: Pt, z: f64, sun: f64, extra: &[Light]) -> f64 {
         let d = &def().light;
-        let mut lux = daylight(sun);
-        for l in self.lamps.iter().chain(extra) {
-            lux += match *l {
-                Light::Point { p: q, z: lz, cd } => {
-                    let h = geom::dist(p, q);
-                    if h > d.lamp_reach_m {
-                        continue;
-                    }
-                    let up = (lz - z).max(0.0);
-                    let r2 = h * h + up * up;
-                    // inverse square, and the cosine of the angle to the vertical on a level ground
-                    if r2 > 0.0 {
-                        cd * up / r2.sqrt() / r2
-                    } else {
-                        0.0
-                    }
-                }
-                Light::Window { p: q, z: wz } => {
-                    let r = geom::dist(p, q).hypot(wz - z);
-                    if r > d.window_reach_m {
-                        continue;
-                    }
-                    let behind = d.room_lux * d.glazing;
-                    (behind * d.window_m2 / (std::f64::consts::PI * r * r)).min(behind)
-                }
-            };
+        let mut lux = daylight(sun) + self.lamp_grid.contrib(p, z, d);
+        for &l in extra {
+            lux += light_contrib(l, p, z, d);
         }
         lux
+    }
+
+    /// illuminance (lux) at a point and height using a pre-indexed grid of extra lights
+    pub fn light_grid(&self, p: Pt, z: f64, sun: f64, extra: &LightGrid) -> f64 {
+        let d = &def().light;
+        daylight(sun) + self.lamp_grid.contrib(p, z, d) + extra.contrib(p, z, d)
     }
 
     /// how surely an eye at (eye, eye_z) looking along `yaw` sees a target lit by `lux`: 0 not at

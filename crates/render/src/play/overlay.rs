@@ -89,10 +89,18 @@ pub fn update(
         n.width = Val::Px((v[*k].1.clamp(0.0, 1.0) * d.bar_px[0]) as f32);
     }
     for (mut n, children) in &mut cargo {
-        n.display = if a.cargo > 0 { Display::Flex } else { Display::None };
-        for c in children.iter() {
-            if let Ok(mut t) = texts.get_mut(c) {
-                t.0 = format!("carrying {}", a.cargo);
+        let want = if a.cargo > 0 { Display::Flex } else { Display::None };
+        if n.display != want {
+            n.display = want;
+        }
+        if a.cargo > 0 {
+            let label = format!("carrying {}", a.cargo);
+            for c in children.iter() {
+                if let Ok(mut t) = texts.get_mut(c) {
+                    if t.0 != label {
+                        t.0 = label.clone();
+                    }
+                }
             }
         }
     }
@@ -114,10 +122,16 @@ pub fn update(
         None
     };
     for (mut n, children) in &mut screen {
-        n.display = if says.is_some() { Display::Flex } else { Display::None };
+        let want = if says.is_some() { Display::Flex } else { Display::None };
+        if n.display != want {
+            n.display = want;
+        }
+        let next = says.as_deref().unwrap_or("");
         for c in children.iter() {
             if let Ok(mut t) = texts.get_mut(c) {
-                t.0 = says.clone().unwrap_or_default();
+                if t.0 != next {
+                    t.0 = next.to_string();
+                }
             }
         }
     }
@@ -137,10 +151,16 @@ pub fn update(
         out.push(format!("{who} has noticed you: {does}"));
     }
     out.extend(play.feed.iter().map(|(_, l)| l.clone()));
+    let joined = out.join("\n");
+    let want_disp = if out.is_empty() { Display::None } else { Display::Flex };
     for (e, mut n) in &mut lines {
-        n.display = if out.is_empty() { Display::None } else { Display::Flex };
+        if n.display != want_disp {
+            n.display = want_disp;
+        }
         if let Ok(mut t) = texts.get_mut(e) {
-            t.0 = out.join("\n");
+            if t.0 != joined {
+                t.0 = joined.clone();
+            }
         }
     }
 }
@@ -157,12 +177,17 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
     let ring = |g: &mut Gizmos, p: [f64; 2], z: f64, r: f64, c: [u8; 3]| {
         g.circle(Isometry3d::new(to_bevy([p[0], p[1], z + d.cue_lift]), flat), r as f32, Color::srgb_u8(c[0], c[1], c[2]));
     };
+    let reach2 = d.cue_reach * d.cue_reach;
+    let mark_reach2 = d.mark_reach * d.mark_reach;
     for t in &s.things {
-        let near = (t.p[0] - me.body.p[0]).hypot(t.p[1] - me.body.p[1]) <= d.cue_reach;
         if t.tipped && t.food > 0 {
             ring(&mut gizmos, t.p, t.z.max(ground(t.p)), d.cue_ring, d.cue_dropped);
-        } else if near && (t.food > 0 || t.tipped) {
-            ring(&mut gizmos, t.p, t.z.max(ground(t.p)), d.cue_ring, d.cue_use);
+        } else if t.food > 0 || t.tipped {
+            let dx = t.p[0] - me.body.p[0];
+            let dy = t.p[1] - me.body.p[1];
+            if dx * dx + dy * dy <= reach2 {
+                ring(&mut gizmos, t.p, t.z.max(ground(t.p)), d.cue_ring, d.cue_use);
+            }
         }
     }
     for dr in &s.drops {
@@ -171,7 +196,9 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
     let now = s.now();
     for m in &s.marks {
         let strength = m.strength(now);
-        if strength <= 0.0 || (m.p[0] - me.body.p[0]).hypot(m.p[1] - me.body.p[1]) > d.mark_reach {
+        let dx = m.p[0] - me.body.p[0];
+        let dy = m.p[1] - me.body.p[1];
+        if strength <= 0.0 || dx * dx + dy * dy > mark_reach2 {
             continue;
         }
         let colour = if me.kingdom == Some(m.kingdom) { d.cue_mark_ally } else { d.cue_mark_rival };

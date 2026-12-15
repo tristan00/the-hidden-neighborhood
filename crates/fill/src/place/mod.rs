@@ -240,7 +240,7 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, placed: &BTre
         groups.entry(s.group).or_insert_with(|| groups_with.contains(&s.group) || gq.yes(group_share));
     }
     // at points: the share of the free sites that makes the place's total reach the rate
-    let free: Vec<bool> = sites.list.iter().map(|s| any.within(s.p, row.reach).is_empty()).collect();
+    let free: Vec<bool> = sites.list.iter().map(|s| !any.has_within(s.p, row.reach)).collect();
     let point_share = if sites.shape == Shape::Point {
         let n = sites.list.len() as f64;
         let nfree = free.iter().filter(|x| **x).count() as f64;
@@ -260,7 +260,7 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, placed: &BTre
         if !groups.get(&s.group).copied().unwrap_or(false) || !*f || !unseen(s.p) {
             continue;
         }
-        if sites.shape != Shape::Point && (!any.within(s.p, spacing * 0.5).is_empty() || !mine.within(s.p, spacing * 0.5).is_empty()) {
+        if sites.shape != Shape::Point && (any.has_within(s.p, spacing * 0.5) || mine.has_within(s.p, spacing * 0.5)) {
             continue;
         }
         if sites.shape == Shape::Point && !q.yes(point_share) {

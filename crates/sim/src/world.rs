@@ -14,7 +14,7 @@ use crate::mind::traits::{size_factor, Traits, PERSON};
 use crate::mind::{self, choose, perceive, Mind};
 use crate::replay::hash::Hasher;
 use crate::replay::rng::Rng;
-use crate::senses::{Light, Senses};
+use crate::senses::{Light, LightGrid, Senses};
 use crate::traffic::{Route, Traffic};
 use anyhow::{bail, Result};
 use map::game::GameLayer;
@@ -218,6 +218,18 @@ pub struct Sim {
     pub watch: bool,
     /// barrier crossings by how: over (climbed or jumped), gate, through (a gap it fits) (GAM126)
     pub fence_use: BTreeMap<String, u32>,
+    /// cached window light coordinates per building
+    pub(crate) building_windows: Vec<Vec<(Pt, f64)>>,
+    /// thing indices owned by each home
+    pub(crate) home_things: Vec<Vec<usize>>,
+    /// thing indices providing water
+    pub(crate) water_things: Vec<usize>,
+    /// homes with an active motion_light defence
+    pub(crate) motion_light_homes: Vec<usize>,
+    /// number of things currently flagged with a wild-animal mess
+    pub(crate) mess_count: usize,
+    /// last calendar day on which daily restocking ran
+    pub(crate) last_restock_day: i64,
 }
 
 impl Sim {
@@ -226,12 +238,42 @@ impl Sim {
         let clock = Clock::new(&spec.start, map.meta.lat, map.meta.lon)?;
         let mut things = vec![];
         let mut sizes = vec![];
-        for t in &layer.things {
+        let mut home_things = vec![vec![]; layer.homes.len()];
+        let mut water_things = vec![];
+        for (idx, t) in layer.things.iter().enumerate() {
             let Some(k) = act::def().thing.get(&t.kind) else { bail!("game layer thing kind {:?} is not in defs/sim/act.toml", t.kind) };
             sizes.push((t.p, k.radius, k.height));
+            if let Some(h) = t.home.filter(|&h| h < home_things.len()) {
+                home_things[h].push(idx);
+            }
+            if k.water {
+                water_things.push(idx);
+            }
             things.push(ThingState { kind: t.kind.clone(), p: t.p, z: t.z, home: t.home, food: k.portions, lid: k.lid, tipped: false, mess: false, last_restock: i64::MIN });
         }
         let solids = Solids::from_map(&map, &layer, &sizes, body::def());
+        let building_windows: Vec<Vec<(Pt, f64)>> = map
+            .buildings
+            .iter()
+            .map(|bl| {
+                let ground = solids.ground(bl.doors.first().map_or([0.0, 0.0], |d| d.p));
+                let ring = bl.rings.first().map(|r| geom::open_ring(r)).unwrap_or_default();
+                let v: Vec<(Pt, f64)> = bl
+                    .openings
+                    .iter()
+                    .filter(|o| o.kind == "window" && o.edge < ring.len())
+                    .map(|o| {
+                        let (a, c) = (ring[o.edge], ring[(o.edge + 1) % ring.len()]);
+                        (geom::add(a, geom::mul(geom::norm(geom::sub(c, a)), o.along)), ground + bl.base + o.sill + o.height * 0.5)
+                    })
+                    .collect();
+                if v.is_empty() {
+                    bl.doors.iter().map(|d| (d.p, ground + d.height * 0.5)).collect()
+                } else {
+                    v
+                }
+            })
+            .collect();
         let cameras = layer.things.iter().filter_map(|t| Some(Camera { p: t.p, z: solids.ground(t.p) + t.z + act::def().thing.get(&t.kind)?.height, facing: t.facing?, range: t.range, cone: t.cone.to_radians(), home: t.home.or_else(|| layer.homes.iter().position(|h| h.share.iter().any(|r| geom::inside(t.p, &geom::open_ring(r))))) })).filter(|c| c.range > 0.0).collect();
         let senses = Senses::new(&map, &solids);
         let nav = Some(Nav::new(&solids, map.meta.half_size));
@@ -239,7 +281,36 @@ impl Sim {
         let homes = vec![HomeState::default(); layer.homes.len()];
         let kingdoms = vec![KingdomState::default(); layer.kingdoms.len()];
         let traffic = Traffic::new(&spec.routes);
-        let mut sim = Sim { map, layer, spec, clock, solids, senses, nav, agents: vec![], things, cameras, homes, kingdoms, marks: vec![], drops: vec![], noises: vec![], traffic, rng, controls: Controls::default(), player: None, journal: vec![], watch: false, fence_use: BTreeMap::new() };
+        let mut sim = Sim {
+            map,
+            layer,
+            spec,
+            clock,
+            solids,
+            senses,
+            nav,
+            agents: vec![],
+            things,
+            cameras,
+            homes,
+            kingdoms,
+            marks: vec![],
+            drops: vec![],
+            noises: vec![],
+            traffic,
+            rng,
+            controls: Controls::default(),
+            player: None,
+            journal: vec![],
+            watch: false,
+            fence_use: BTreeMap::new(),
+            building_windows,
+            home_things,
+            water_things,
+            motion_light_homes: vec![],
+            mess_count: 0,
+            last_restock_day: i64::MIN,
+        };
         sim.populate()?;
         Ok(sim)
     }
@@ -352,13 +423,25 @@ impl Sim {
         if !self.clock.dark() {
             return v;
         }
-        for (h, home) in self.layer.homes.iter().enumerate() {
-            let awake = self.agents.iter().any(|a| a.home == Some(h) && a.present && a.body.indoor.is_some() && a.mind.activity().is_none_or(|x| x.pose != "sleep"));
-            if awake {
-                v.extend(choose::windows(self, home.building).into_iter().map(|(p, z)| Light::Window { p, z }));
+        let now = self.now();
+        let mut awake = vec![false; self.layer.homes.len()];
+        for a in &self.agents {
+            if let Some(h) = a.home {
+                if a.present && a.body.indoor.is_some() && a.mind.activity().is_none_or(|x| x.pose != "sleep") {
+                    if let Some(slot) = awake.get_mut(h) {
+                        *slot = true;
+                    }
+                }
             }
-            if self.homes[h].light.is_some_and(|t| t > self.now()) {
-                let l = &crate::senses::def().light;
+        }
+        let l = &crate::senses::def().light;
+        for (h, home) in self.layer.homes.iter().enumerate() {
+            if awake[h] {
+                if let Some(wins) = self.building_windows.get(home.building) {
+                    v.extend(wins.iter().map(|&(p, z)| Light::Window { p, z }));
+                }
+            }
+            if self.homes[h].light.is_some_and(|t| t > now) {
                 v.push(Light::Point { p: home.door, z: self.solids.ground(home.door) + l.motion_height_m, cd: l.motion_cd });
             }
         }
@@ -369,16 +452,21 @@ impl Sim {
     pub fn step(&mut self, cmds: &[Command]) {
         let dt = self.clock.dt;
         let now = self.now();
-        let extra = self.lights();
         for c in cmds {
             act::command(self, c);
         }
         self.noises.retain(|n| now - n.t <= crate::senses::def().sight.think_s);
+        let mut extra_grid: Option<LightGrid> = None;
+        let mut agent_index: Option<perceive::AgentIndex> = None;
         let mut nav = self.nav.take();
         for i in 0..self.agents.len() {
-            if !self.agents[i].present {
+            let (was_present, was_p, was_indoor) = (self.agents[i].present, self.agents[i].body.p, self.agents[i].body.indoor);
+            if !was_present {
                 if self.agents[i].has_mind {
                     choose::away(self, i);
+                }
+                if let Some(idx) = agent_index.as_mut() {
+                    idx.sync(i, was_present, was_p, was_indoor, &self.agents[i]);
                 }
                 continue;
             }
@@ -391,7 +479,13 @@ impl Sim {
                 it
             } else if self.agents[i].has_mind {
                 if now >= self.agents[i].mind.next_think {
-                    perceive::think(self, i, &extra);
+                    let ld = &crate::senses::def().light;
+                    let extra = extra_grid.get_or_insert_with(|| {
+                        let list = self.lights();
+                        LightGrid::new(&list, ld.lamp_reach_m.max(ld.window_reach_m))
+                    });
+                    let idx = agent_index.get_or_insert_with(|| perceive::AgentIndex::build(&self.agents, crate::senses::def().sight.reach_m));
+                    perceive::think(self, i, extra, idx);
                     // choosing a place looks at the grid (where a body can stand)
                     self.nav = nav.take();
                     choose::think(self, i);
@@ -415,6 +509,9 @@ impl Sim {
             let ev = if still && quiet { vec![] } else { body::step(&mut self.agents[i].body, &intent, &self.solids, dt) };
             self.fence_crossed(before, i, &ev);
             self.after_step(i, &ev);
+            if let Some(idx) = agent_index.as_mut() {
+                idx.sync(i, was_present, was_p, was_indoor, &self.agents[i]);
+            }
         }
         self.nav = nav;
         self.traffic.step(&mut self.solids, &self.agents, self.clock.hour(), dt, now);
@@ -466,9 +563,15 @@ impl Sim {
             let at = if under { self.things.iter().filter(|t| t.kind == DRAIN_PORTAL).map(|t| t.p).min_by(|x, y| geom::dist(*x, a.body.p).total_cmp(&geom::dist(*y, a.body.p))).unwrap_or(a.body.p) } else { a.body.p };
             let n = Noise { p: at, indoor: a.body.indoor, db, t: self.now(), by: a.id, kind: NoiseKind::Step, kingdom: a.kingdom, threat: None, cue: "step" };
             // motion lights see what moves near the door
-            let l = &crate::senses::def().light;
-            if let Some(h) = self.layer.homes.iter().position(|h| geom::dist(h.door, n.p) <= l.motion_detect_m) {
-                if self.homes[h].defences.iter().any(|d| d == "motion_light") {
+            if !self.motion_light_homes.is_empty() {
+                let l = &crate::senses::def().light;
+                let lim2 = l.motion_detect_m * l.motion_detect_m;
+                if let Some(&h) = self.motion_light_homes.iter().find(|&&h| {
+                    let d = self.layer.homes[h].door;
+                    let dx = d[0] - n.p[0];
+                    let dy = d[1] - n.p[1];
+                    dx * dx + dy * dy <= lim2
+                }) {
                     self.homes[h].light = Some(self.now() + l.motion_on_s);
                 }
             }
