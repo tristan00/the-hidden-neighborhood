@@ -61,15 +61,22 @@ pub fn locate(root: &Path, t: &str) -> Result<PathBuf> {
 }
 
 pub fn read_map(p: &Path, keep_text: bool) -> Result<(map::schema::Map, Option<String>)> {
-    if keep_text {
+    let (mut m, text): (map::schema::Map, Option<String>) = if keep_text {
         let s = std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?;
         let m = serde_json::from_str(&s).with_context(|| format!("parsing {}", p.display()))?;
-        Ok((m, Some(s)))
+        (m, Some(s))
     } else {
         let bytes = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;
         let m = serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", p.display()))?;
-        Ok((m, None))
+        (m, None)
+    };
+    if let Some(t) = m.terrain.as_mut() {
+        t.sanitize();
     }
+    if let Some(t) = m.backdrop.as_mut().and_then(|b| b.terrain.as_mut()) {
+        t.sanitize();
+    }
+    Ok((m, text))
 }
 
 #[derive(Deserialize)]

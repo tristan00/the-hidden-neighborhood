@@ -126,19 +126,24 @@ fn tube(a: V3, b: V3, r: [f64; 2], aspect: f64, n: f64, cap: [f64; 2], lv: &Leve
     let d = if l > 0.0 { mul(axis, 1.0 / l) } else { [0.0, 0.0, 1.0] };
     let (u, v) = section_axes(d);
     let caps = (lv.rings / 2).max(2);
-    // (offset along the axis, radius) of each ring
+    // (offset along the axis, radius) of each ring; cap < 0 leaves that end open so meeting tubes
+    // at an internal joint keep outward normals without a pinched crease ring
     let mut rows: Vec<(f64, f64)> = vec![];
-    for k in 0..caps {
-        let th = -FRAC_PI_2 + FRAC_PI_2 * k as f64 / caps as f64;
-        rows.push((r[0] * cap[0] * th.sin(), r[0] * th.cos()));
+    if cap[0] >= 0.0 {
+        for k in 0..caps {
+            let th = -FRAC_PI_2 + FRAC_PI_2 * k as f64 / caps as f64;
+            rows.push((r[0] * cap[0] * th.sin(), r[0] * th.cos()));
+        }
     }
     for k in 0..=lv.rings {
         let t = k as f64 / lv.rings as f64;
         rows.push((t * l, lerp(r[0], r[1], t)));
     }
-    for k in 1..=caps {
-        let th = FRAC_PI_2 * k as f64 / caps as f64;
-        rows.push((l + r[1] * cap[1] * th.sin(), r[1] * th.cos()));
+    if cap[1] >= 0.0 {
+        for k in 1..=caps {
+            let th = FRAC_PI_2 * k as f64 / caps as f64;
+            rows.push((l + r[1] * cap[1] * th.sin(), r[1] * th.cos()));
+        }
     }
     let mean_circum = 2.0 * PI * 0.5 * (r[0] + r[1]) * (0.5 + 0.5 * aspect);
     let mut raw = Raw::default();
@@ -343,6 +348,46 @@ pub fn build(parts: &[Part], lv: &Level, blend: f64) -> Vec<SkinPiece> {
             }
         }
     }
+    // weld smooth normals and vertex colours across coincident open-joint rings meeting between
+    // adjacent parts of the same material (e.g. waist/belly/chest, upperarm/forearm, tail segments)
+    // while keeping hard block corners intact (dot > 0.35)
+    for sp in out.values_mut() {
+        let mut buckets: std::collections::HashMap<[i64; 3], Vec<usize>> = std::collections::HashMap::with_capacity(sp.positions.len());
+        for (i, p) in sp.positions.iter().enumerate() {
+            let key = [(p[0] * 2e4).round() as i64, (p[1] * 2e4).round() as i64, (p[2] * 2e4).round() as i64];
+            buckets.entry(key).or_default().push(i);
+        }
+        for group in buckets.values() {
+            if group.len() < 2 {
+                continue;
+            }
+            let base_n = sp.normals[group[0]];
+            if !group.iter().skip(1).all(|&i| dot(sp.normals[i], base_n) > 0.35) {
+                continue;
+            }
+            let mut nsum = [0.0; 3];
+            let mut csum = [0.0; 3];
+            for &i in group {
+                nsum = add(nsum, sp.normals[i]);
+                csum[0] += sp.colours[i][0] as f64;
+                csum[1] += sp.colours[i][1] as f64;
+                csum[2] += sp.colours[i][2] as f64;
+            }
+            if len(nsum) > 1e-6 {
+                let n = unit(nsum);
+                let inv = 1.0 / group.len() as f64;
+                let col = [
+                    (csum[0] * inv).round().clamp(0.0, 255.0) as u8,
+                    (csum[1] * inv).round().clamp(0.0, 255.0) as u8,
+                    (csum[2] * inv).round().clamp(0.0, 255.0) as u8,
+                ];
+                for &i in group {
+                    sp.normals[i] = n;
+                    sp.colours[i] = col;
+                }
+            }
+        }
+    }
     out.into_values().collect()
 }
 
@@ -436,5 +481,14 @@ mod tests {
         let tip_edge = paint(&part, [0.0, 1.0, 0.0], 0.74);
         let tip_end = paint(&part, [0.0, 1.0, 0.0], 0.95);
         assert!(tip_edge[2] > base_tail[2] && tip_edge[2] < tip_end[2], "expected smooth tip blend, got base={base_tail:?} edge={tip_edge:?} end={tip_end:?}");
+    }
+
+    #[test]
+    fn open_tube_joint_keeps_pure_outward_normals_without_end_caps() {
+        let lv = Level { distance: 0.0, ring: 8, rings: 2, sphere: 8, tufts: false, gait: String::new(), rate: 60.0 };
+        let open = tube([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.2, 0.2], 1.0, 2.0, [-1.0, -1.0], &lv);
+        let nrm = normals(&open, [0.0, 0.0, 1.0]);
+        assert_eq!(open.p.len(), (lv.rings + 1) * (lv.ring + 1));
+        assert!(nrm.iter().all(|n| n[2].abs() < 1e-6), "open cylinder wall normals must stay purely radial: {nrm:?}");
     }
 }
