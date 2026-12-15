@@ -172,20 +172,22 @@ fn kept(l: &Level, cutoff: f32) -> f32 {
 
 /// scales a smaller level's coverage so as many of its texels pass the cutoff as in the largest
 /// level: averaged coverage thins cut-out foliage with distance (Castano 2010, "Computing alpha
-/// mipmaps"); the scale is found by bisection
+/// mipmaps"); the scale is found by zero-allocation bisection
 fn keep_coverage(l: &mut Level, target: f32, cutoff: f32) {
     let (mut lo, mut hi) = (0.0f32, 1.0 / cutoff.max(f32::EPSILON));
-    let raw = l.cover.clone();
+    let inv_len = 1.0 / l.cover.len() as f32;
     for _ in 0..16 {
         let s = 0.5 * (lo + hi);
-        l.cover = raw.iter().map(|a| (a * s).min(1.0)).collect();
-        if kept(l, cutoff) < target {
+        let kept = l.cover.iter().filter(|&&a| (a * s).min(1.0) >= cutoff).count() as f32 * inv_len;
+        if kept < target {
             lo = s;
         } else {
             hi = s;
         }
     }
-    l.cover = raw.iter().map(|a| (a * hi).min(1.0)).collect();
+    for a in &mut l.cover {
+        *a = (*a * hi).min(1.0);
+    }
 }
 
 /// the textures of a painted canvas, for a metallic material or not

@@ -64,12 +64,12 @@ impl Shown {
 
 /// the pieces handed to entities: an entity per piece kept from frame to frame, its mesh replaced
 /// without vertex-dedup hashing or compression; material only re-inserted when it actually changes
-fn show(commands: &mut Commands, meshes: &mut Assets<Mesh>, table: &Table, defs: &crate::defs::Defs, parts: &mut Vec<(Entity, Handle<Mesh>, Handle<crate::material::World>)>, pieces: &[render_kit::Piece]) {
+fn show(commands: &mut Commands, meshes: &mut Assets<Mesh>, table: &Table, defs: &crate::defs::Defs, parts: &mut Vec<(Entity, Handle<Mesh>, Handle<crate::material::World>)>, pieces: Vec<render_kit::Piece>) {
     let mut k = 0;
     for p in pieces {
         let Ok((row, _)) = defs.materials.row(&p.material) else { continue };
         let Some(material) = table.handles.get(row) else { continue };
-        let mesh = stream::dynamic_mesh(&p.mesh, None);
+        let mesh = stream::dynamic_mesh(p.mesh, None);
         if let Some((e, h, cur_mat)) = parts.get_mut(k) {
             let _ = meshes.insert(h.id(), mesh);
             if *cur_mat != *material {
@@ -202,7 +202,7 @@ pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<
         if let Some(entered) = b.swam {
             pieces.extend(rings(at, entered, now, &defs.play));
         }
-        show(&mut commands, &mut meshes, &table, &defs, &mut b.parts, &pieces);
+        show(&mut commands, &mut meshes, &table, &defs, &mut b.parts, pieces);
     }
     shown.bodies.retain(|_, b| {
         let keep = b.seen_frame == frame;
@@ -281,7 +281,7 @@ pub fn traffic(
                 .filter_map(|p| {
                     let (row, _) = defs.materials.row(&p.material).ok()?;
                     let mat = table.handles.get(row)?.clone();
-                    Some((meshes.add(stream::mesh(&p.mesh, None)), mat))
+                    Some((meshes.add(stream::mesh(p.mesh, None)), mat))
                 })
                 .collect()
         });
@@ -375,6 +375,6 @@ pub fn things(
         };
         let Ok(pieces) = drawn else { continue };
         entry.0 = Some(now);
-        show(&mut commands, &mut meshes, &table, &defs, &mut entry.1, &pieces);
+        show(&mut commands, &mut meshes, &table, &defs, &mut entry.1, pieces);
     }
 }

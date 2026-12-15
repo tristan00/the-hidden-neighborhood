@@ -194,14 +194,18 @@ pub fn run(w: &mut World) -> Result<()> {
                 }
                 let stated = w.map.streets.get(e.street).map(|s| s.surface.as_str()).unwrap_or("");
                 if stated.is_empty() {
-                    let piece = gx::inter(&gx::strip(&e.pts, e.hw[0], e.hw[1]), &carriage);
+                    let strip = gx::strip(&e.pts, e.hw[0], e.hw[1]);
+                    let piece = gx::inter(&strip, &gx::parts_near(&carriage, &strip));
                     match crate::street_tone::seen_material(w, &d.tone, &piece).and_then(|m| kind_of(&m)) {
                         Some(k) => EdgeSurf::Seen(k, piece),
                         None => EdgeSurf::Usual(usual.clone(), piece),
                     }
                 } else {
                     match d.carriage_by_surface.iter().find(|(p, _)| matches(Some(stated), p)) {
-                        Some((_, k)) if *k != d.carriage => EdgeSurf::Stated(k.clone(), gx::inter(&gx::strip(&e.pts, e.hw[0], e.hw[1]), &carriage)),
+                        Some((_, k)) if *k != d.carriage => {
+                            let strip = gx::strip(&e.pts, e.hw[0], e.hw[1]);
+                            EdgeSurf::Stated(k.clone(), gx::inter(&strip, &gx::parts_near(&carriage, &strip)))
+                        }
                         Some(_) => EdgeSurf::DefaultCarriage,
                         None => EdgeSurf::Unread(stated.to_string()),
                     }
@@ -644,7 +648,8 @@ pub fn run(w: &mut World) -> Result<()> {
         let edges = &w.net.edges;
         sides.par_iter().map(|&(ei, s)| {
             let e = &edges[ei];
-            gx::inter(&band(&e.pts, s, e.hw[s] + e.verge[s], e.outer(s)), &walk)
+            let b = band(&e.pts, s, e.hw[s] + e.verge[s], e.outer(s));
+            gx::inter(&b, &gx::parts_near(&walk, &b))
         }).collect()
     };
     let meets = |a: &geo::Rect, b: &geo::Rect| a.min().x <= b.max().x && b.min().x <= a.max().x && a.min().y <= b.max().y && b.min().y <= a.max().y;
@@ -719,8 +724,17 @@ pub fn run(w: &mut World) -> Result<()> {
     let mut layers = vec![(d.verge.clone(), gx::union_all(&planted), false), (d.verge_paved.clone(), gx::union_all(&paved), false)];
     layers.extend(walk_by.into_iter().map(|((k, inf), v)| (k, gx::clean(gx::union_all(&v)), inf)));
     layers.push((d.track.surface.clone(), tracks, false));
-    for (kind, m, inferred) in layers {
-        let (up, down) = lift(&m);
+    let lifted: Vec<(String, MultiPolygon, MultiPolygon, bool)> = {
+        use rayon::prelude::*;
+        layers
+            .into_par_iter()
+            .map(|(kind, m, inferred)| {
+                let (up, down) = lift(&m);
+                (kind, up, down, inferred)
+            })
+            .collect()
+    };
+    for (kind, up, down, inferred) in lifted {
         raised_area += geo::Area::unsigned_area(&up);
         push(w, &kind, &up, curb_h, inferred, "street");
         push(w, &kind, &down, 0.0, inferred, "street");

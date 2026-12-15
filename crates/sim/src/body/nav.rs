@@ -35,23 +35,34 @@ const DOOR: u8 = 1 << 1;
 const GATE: u8 = 1 << 2;
 const WATER: u8 = 1 << 3;
 
+#[derive(Clone, Copy)]
+struct Cell {
+    top: f32,
+    gap: f32,
+    flags: u8,
+    grip: u8,
+}
+
+#[derive(Clone, Copy)]
+struct SearchNode {
+    g: f32,
+    parent: u32,
+    stamp: u32,
+}
+
 pub struct Nav {
     cell: f64,
+    inv_cell: f64,
     origin: Pt,
     n: [usize; 2],
-    /// tallest solid top over the ground in the cell (m)
-    top: Vec<f32>,
-    grip: Vec<u8>,
-    /// smallest gap of the solids in the cell (a body narrower passes)
-    gap: Vec<f32>,
-    flags: Vec<u8>,
+    /// packed per-cell geometry (12 B, single cache line per cell)
+    cells: Vec<Cell>,
     grips: Vec<String>,
-    // search scratch, reused
-    g: Vec<f32>,
-    parent: Vec<u32>,
-    stamp: Vec<u32>,
+    // search scratch, reused (12 B per cell, single cache line per probe)
+    search: Vec<SearchNode>,
     gen: u32,
     open: BinaryHeap<Open>,
+    rev_queue: Vec<usize>,
 }
 
 #[derive(PartialEq)]
@@ -75,7 +86,18 @@ impl Nav {
         let side = ((half * 2.0) / cell).ceil() as usize;
         let n = [side, side];
         let len = side * side;
-        let mut nav = Nav { cell, origin, n, top: vec![0.0; len], grip: vec![0; len], gap: vec![f32::INFINITY; len], flags: vec![0; len], grips: vec!["none".into()], g: vec![0.0; len], parent: vec![0; len], stamp: vec![0; len], gen: 0, open: BinaryHeap::new() };
+        let mut nav = Nav {
+            cell,
+            inv_cell: 1.0 / cell,
+            origin,
+            n,
+            cells: vec![Cell { top: 0.0, gap: f32::INFINITY, flags: 0, grip: 0 }; len],
+            grips: vec!["none".into()],
+            search: vec![SearchNode { g: 0.0, parent: 0, stamp: 0 }; len],
+            gen: 0,
+            open: BinaryHeap::new(),
+            rev_queue: Vec::new(),
+        };
         for s in &w.list {
             let gi = match nav.grips.iter().position(|g| *g == s.grip) {
                 Some(i) => i,
@@ -114,26 +136,32 @@ impl Nav {
                 }
                 Form::Disc { c, r } => nav.each_cell([c[0] - r, c[1] - r], [c[0] + r, c[1] + r], |k, _| cells.push(k)),
             }
+            let mut last_c = usize::MAX;
             for c in cells {
+                if c == last_c {
+                    continue;
+                }
+                last_c = c;
                 let ground = w.ground(nav.centre(c)) as f32;
                 let top = (s.top as f32 - ground).max(0.0);
-                if top >= nav.top[c] {
-                    nav.top[c] = top;
-                    nav.grip[c] = gi;
+                let cell_ref = &mut nav.cells[c];
+                if top >= cell_ref.top {
+                    cell_ref.top = top;
+                    cell_ref.grip = gi;
                 }
                 if matches!(s.owner, Owner::Building(_)) {
-                    nav.flags[c] |= BUILDING;
-                    nav.gap[c] = 0.0;
+                    cell_ref.flags |= BUILDING;
+                    cell_ref.gap = 0.0;
                 } else {
-                    nav.gap[c] = nav.gap[c].min(s.gap as f32);
+                    cell_ref.gap = cell_ref.gap.min(s.gap as f32);
                 }
                 if matches!(s.owner, Owner::Gate(_)) {
-                    nav.flags[c] |= GATE;
+                    cell_ref.flags |= GATE;
                 }
             }
             for (d, _) in &s.doors {
                 if let Some(c) = nav.cell_at(*d) {
-                    nav.flags[c] |= DOOR;
+                    nav.cells[c].flags |= DOOR;
                 }
             }
         }
@@ -146,33 +174,37 @@ impl Nav {
                 }
             });
             for c in cells {
-                nav.flags[c] |= WATER;
+                nav.cells[c].flags |= WATER;
             }
         }
         nav
     }
 
     fn each_cell(&self, lo: Pt, hi: Pt, mut f: impl FnMut(usize, Pt)) {
-        let i0 = ((lo[0] - self.origin[0]) / self.cell).floor().max(0.0) as usize;
-        let j0 = ((lo[1] - self.origin[1]) / self.cell).floor().max(0.0) as usize;
-        let i1 = (((hi[0] - self.origin[0]) / self.cell).floor().max(0.0) as usize).min(self.n[0] - 1);
-        let j1 = (((hi[1] - self.origin[1]) / self.cell).floor().max(0.0) as usize).min(self.n[1] - 1);
+        let i0 = ((lo[0] - self.origin[0]) * self.inv_cell).floor().max(0.0) as usize;
+        let j0 = ((lo[1] - self.origin[1]) * self.inv_cell).floor().max(0.0) as usize;
+        let i1 = (((hi[0] - self.origin[0]) * self.inv_cell).floor().max(0.0) as usize).min(self.n[0] - 1);
+        let j1 = (((hi[1] - self.origin[1]) * self.inv_cell).floor().max(0.0) as usize).min(self.n[1] - 1);
         for j in j0..=j1 {
+            let y = self.origin[1] + (j as f64 + 0.5) * self.cell;
+            let row = j * self.n[0];
             for i in i0..=i1 {
-                let c = j * self.n[0] + i;
-                f(c, self.centre(c));
+                f(row + i, [self.origin[0] + (i as f64 + 0.5) * self.cell, y]);
             }
         }
     }
 
+    #[inline]
     pub fn cell_at(&self, p: Pt) -> Option<usize> {
-        let i = ((p[0] - self.origin[0]) / self.cell).floor();
-        let j = ((p[1] - self.origin[1]) / self.cell).floor();
+        let i = ((p[0] - self.origin[0]) * self.inv_cell).floor();
+        let j = ((p[1] - self.origin[1]) * self.inv_cell).floor();
         (i >= 0.0 && j >= 0.0 && (i as usize) < self.n[0] && (j as usize) < self.n[1]).then(|| j as usize * self.n[0] + i as usize)
     }
 
+    #[inline]
     pub fn centre(&self, c: usize) -> Pt {
-        let (i, j) = (c % self.n[0], c / self.n[0]);
+        let j = c / self.n[0];
+        let i = c - j * self.n[0];
         [self.origin[0] + (i as f64 + 0.5) * self.cell, self.origin[1] + (j as f64 + 0.5) * self.cell]
     }
 
@@ -190,9 +222,14 @@ impl Nav {
 
     #[inline]
     fn cost_masked(&self, b: &Body, gmask: u32, d: &NavDef, c: usize) -> Option<f32> {
-        let f = self.flags[c];
+        let cell = self.cells[c];
+        // fast path: ~95%+ of map cells are plain open ground
+        if cell.flags == 0 && cell.top == 0.0 {
+            return Some(1.0);
+        }
+        let f = cell.flags;
         let t = &b.t;
-        let can_grip = (gmask & (1u32 << (self.grip[c] & 31))) != 0;
+        let can_grip = (gmask & (1u32 << (cell.grip & 31))) != 0;
         if f & WATER != 0 {
             return t.swim.then_some(d.swim as f32);
         }
@@ -200,13 +237,13 @@ impl Nav {
             if t.person && f & DOOR != 0 {
                 return Some(1.0);
             }
-            return can_grip.then_some(d.roof as f32 + d.climb_per_m as f32 * self.top[c]);
+            return can_grip.then_some(d.roof as f32 + d.climb_per_m as f32 * cell.top);
         }
-        let top = self.top[c] as f64;
+        let top = cell.top as f64;
         if top <= t.step_up || (t.person && f & GATE != 0) {
             return Some(1.0);
         }
-        if (self.gap[c] as f64) >= t.squeeze {
+        if (cell.gap as f64) >= t.squeeze {
             return Some(d.squeeze as f32);
         }
         if can_grip {
@@ -222,13 +259,14 @@ impl Nav {
 
     /// whether crossing cell c needs a jump or a climb
     pub fn obstacle(&self, b: &Body, c: usize) -> bool {
-        (self.top[c] as f64) > b.t.step_up && (self.gap[c] as f64) < b.t.squeeze && !(b.t.person && self.flags[c] & (GATE | DOOR) != 0)
+        let cell = self.cells[c];
+        (cell.top as f64) > b.t.step_up && (cell.gap as f64) < b.t.squeeze && !(b.t.person && cell.flags & (GATE | DOOR) != 0)
     }
 
     /// the cheapest path from a to goal for body b, as cell centres (the goal last), or None
     /// the cells body b can walk to from `from` (on the ground), as a mask over the grid
     pub fn reach(&self, b: &Body, from: Pt) -> Vec<bool> {
-        let mut seen = vec![false; self.flags.len()];
+        let mut seen = vec![false; self.cells.len()];
         for c in self.reach_within(b, from, f64::INFINITY) {
             seen[c] = true;
         }
@@ -242,13 +280,15 @@ impl Nav {
         let Some(s) = self.cell_at(from).and_then(|c| self.open_near_masked(b, gmask, d, c)) else { return vec![] };
         let nx = self.n[0] as i64;
         let ny = self.n[1] as i64;
+        let nx_u = self.n[0];
         // compact local bitset covering only the bounding window of `radius` around `from`
         let (x0, y0, bw, bh) = if radius.is_finite() {
-            let i0 = (((from[0] - radius - self.origin[0]) / self.cell).floor().max(0.0) as i64).min(nx - 1);
-            let j0 = (((from[1] - radius - self.origin[1]) / self.cell).floor().max(0.0) as i64).min(ny - 1);
-            let i1 = (((from[0] + radius - self.origin[0]) / self.cell).floor().max(0.0) as i64).min(nx - 1);
-            let j1 = (((from[1] + radius - self.origin[1]) / self.cell).floor().max(0.0) as i64).min(ny - 1);
-            let (si, sj) = ((s % self.n[0]) as i64, (s / self.n[0]) as i64);
+            let i0 = (((from[0] - radius - self.origin[0]) * self.inv_cell).floor().max(0.0) as i64).min(nx - 1);
+            let j0 = (((from[1] - radius - self.origin[1]) * self.inv_cell).floor().max(0.0) as i64).min(ny - 1);
+            let i1 = (((from[0] + radius - self.origin[0]) * self.inv_cell).floor().max(0.0) as i64).min(nx - 1);
+            let j1 = (((from[1] + radius - self.origin[1]) * self.inv_cell).floor().max(0.0) as i64).min(ny - 1);
+            let sj = (s / nx_u) as i64;
+            let si = (s - sj as usize * nx_u) as i64;
             let (x0, y0) = (i0.min(si), j0.min(sj));
             let (x1, y1) = (i1.max(si), j1.max(sj));
             (x0, y0, (x1 - x0 + 1) as usize, (y1 - y0 + 1) as usize)
@@ -266,15 +306,20 @@ impl Nav {
             *word |= mask;
             true
         };
-        mark(&mut seen, (s % self.n[0]) as i64, (s / self.n[0]) as i64);
+        let sj = (s / nx_u) as i64;
+        let si = (s - sj as usize * nx_u) as i64;
+        mark(&mut seen, si, sj);
         let r2 = radius * radius;
         let mut todo = vec![s];
         let mut out = vec![s];
+        let x1 = x0 + bw as i64;
+        let y1 = y0 + bh as i64;
         while let Some(c) = todo.pop() {
-            let (ci, cj) = ((c % self.n[0]) as i64, (c / self.n[0]) as i64);
+            let cj = (c / nx_u) as i64;
+            let ci = (c - cj as usize * nx_u) as i64;
             for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let (i, j) = (ci + di, cj + dj);
-                if i < x0 || j < y0 || i >= x0 + bw as i64 || j >= y0 + bh as i64 {
+                if i < x0 || j < y0 || i >= x1 || j >= y1 {
                     continue;
                 }
                 let k = (j * nx + i) as usize;
@@ -283,9 +328,8 @@ impl Nav {
                     continue;
                 }
                 if self.cost_masked(b, gmask, d, k).is_some() {
-                    let q = self.centre(k);
-                    let dx = q[0] - from[0];
-                    let dy = q[1] - from[1];
+                    let dx = self.origin[0] + (i as f64 + 0.5) * self.cell - from[0];
+                    let dy = self.origin[1] + (j as f64 + 0.5) * self.cell - from[1];
                     if dx * dx + dy * dy <= r2 {
                         seen[bit >> 6] |= 1u64 << (bit & 63);
                         todo.push(k);
@@ -304,7 +348,7 @@ impl Nav {
         if !on_top {
             return None;
         }
-        let blocked = |x: usize| self.cost_masked(b, gmask, d, x).is_none() && self.flags[x] & WATER == 0;
+        let blocked = |x: usize| self.cost_masked(b, gmask, d, x).is_none() && self.cells[x].flags & WATER == 0;
         (blocked(c) && blocked(k)).then_some(d.roof as f32)
     }
 
@@ -333,6 +377,54 @@ impl Nav {
         best.map(|(_, k)| k)
     }
 
+    /// bounded reverse BFS from goal cell `t` using stamp `rev_gen` without disturbing `gen` cells;
+    /// returns `true` if `t` is proven disconnected from every `gen`-stamped cell (unreachable)
+    fn goal_isolated(&mut self, b: &Body, gmask: u32, d: &NavDef, t: usize, gen: u32, rev_gen: u32, budget: usize) -> bool {
+        let nx_u = self.n[0];
+        let nx = nx_u as i64;
+        let ny = self.n[1] as i64;
+        let mut q = std::mem::take(&mut self.rev_queue);
+        q.clear();
+        q.push(t);
+        self.search[t].stamp = rev_gen;
+        let mut head = 0usize;
+        let mut isolated = true;
+        while head < q.len() {
+            if head >= budget {
+                isolated = false;
+                break;
+            }
+            let c = q[head];
+            head += 1;
+            let cj = (c / nx_u) as i64;
+            let ci = (c - cj as usize * nx_u) as i64;
+            for (di, dj) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)] {
+                let (i, j) = (ci + di, cj + dj);
+                if i < 0 || j < 0 || i >= nx || j >= ny {
+                    continue;
+                }
+                let k = (j * nx + i) as usize;
+                let st = self.search[k].stamp;
+                if st == gen {
+                    isolated = false;
+                    break;
+                }
+                if st == rev_gen {
+                    continue;
+                }
+                if self.cost_masked(b, gmask, d, k).is_some() {
+                    self.search[k].stamp = rev_gen;
+                    q.push(k);
+                }
+            }
+            if !isolated {
+                break;
+            }
+        }
+        self.rev_queue = q;
+        isolated
+    }
+
     pub fn path(&mut self, b: &Body, a: Pt, goal: Pt) -> Option<Vec<Pt>> {
         let d = nd();
         let gmask = self.grip_mask(b);
@@ -340,12 +432,17 @@ impl Nav {
         let t = self.open_near_masked(b, gmask, d, self.cell_at(goal)?)?;
         // a body standing on what it could not walk onto (a roof, a wall top) walks along it to an edge
         let on_top = self.cost_masked(b, gmask, d, s).is_none();
-        self.gen = self.gen.wrapping_add(1);
-        if self.gen == 0 {
-            self.stamp.fill(0);
+        // reserve 2 generation ids (`gen` for forward A*, `gen + 1` for optional reverse isolation proof)
+        if self.gen >= u32::MAX - 2 {
+            for sn in &mut self.search {
+                sn.stamp = 0;
+            }
             self.gen = 1;
+        } else {
+            self.gen += 2;
         }
         let gen = self.gen;
+        let rev_gen = gen + 1;
         let mut open = std::mem::take(&mut self.open);
         open.clear();
         let nx_u = self.n[0];
@@ -356,14 +453,12 @@ impl Nav {
             let (dx, dy) = ((x - tx).abs(), (y - ty).abs());
             dx.max(dy) + (std::f32::consts::SQRT_2 - 1.0) * dx.min(dy)
         };
-        self.stamp[s] = gen;
-        self.g[s] = 0.0;
-        self.parent[s] = s as u32;
+        self.search[s] = SearchNode { g: 0.0, parent: s as u32, stamp: gen };
         open.push(Open(h_xy((s % nx_u) as f32, (s / nx_u) as f32), 0.0, s as u32));
         let mut expanded = 0;
         while let Some(Open(_, cur_g, c)) = open.pop() {
             let c = c as usize;
-            if cur_g > self.g[c] {
+            if cur_g > self.search[c].g {
                 continue;
             }
             if c == t {
@@ -374,7 +469,14 @@ impl Nav {
                 self.open = open;
                 return None;
             }
-            let (ci, cj) = ((c % nx_u) as i64, (c / nx_u) as i64);
+            // if forward A* is bogging down on a long/failed search, prove whether `t` is trapped
+            // in a disconnected pocket (e.g. a fenced yard) before spending 300k expansions
+            if expanded == 4096 && !on_top && self.search[t].stamp != gen && self.goal_isolated(b, gmask, d, t, gen, rev_gen, 32_768) {
+                self.open = open;
+                return None;
+            }
+            let cj = (c / nx_u) as i64;
+            let ci = (c - cj as usize * nx_u) as i64;
             // evaluate the 4 cardinal neighbours once and reuse passability for diagonal corner checks
             let mut card_ok = [false; 4];
             let cardinals = [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)];
@@ -387,10 +489,11 @@ impl Nav {
                 let Some(cost) = self.cost_masked(b, gmask, d, k).or_else(|| self.on_top_masked(b, gmask, d, on_top, c, k)) else { continue };
                 card_ok[idx] = true;
                 let g = cur_g + cost;
-                if self.stamp[k] != gen || g < self.g[k] {
-                    self.stamp[k] = gen;
-                    self.g[k] = g;
-                    self.parent[k] = c as u32;
+                let sn = &mut self.search[k];
+                if sn.stamp != gen || g < sn.g {
+                    sn.stamp = gen;
+                    sn.g = g;
+                    sn.parent = c as u32;
                     open.push(Open(g + h_xy(i as f32, j as f32), g, k as u32));
                 }
             }
@@ -403,22 +506,23 @@ impl Nav {
                 let k = (j * nx + i) as usize;
                 let Some(cost) = self.cost_masked(b, gmask, d, k).or_else(|| self.on_top_masked(b, gmask, d, on_top, c, k)) else { continue };
                 let g = cur_g + std::f32::consts::SQRT_2 * cost;
-                if self.stamp[k] != gen || g < self.g[k] {
-                    self.stamp[k] = gen;
-                    self.g[k] = g;
-                    self.parent[k] = c as u32;
+                let sn = &mut self.search[k];
+                if sn.stamp != gen || g < sn.g {
+                    sn.stamp = gen;
+                    sn.g = g;
+                    sn.parent = c as u32;
                     open.push(Open(g + h_xy(i as f32, j as f32), g, k as u32));
                 }
             }
         }
         self.open = open;
-        if self.stamp[t] != gen {
+        if self.search[t].stamp != gen {
             return None;
         }
         let mut cells = vec![t];
         let mut c = t;
         while c != s {
-            c = self.parent[c] as usize;
+            c = self.search[c].parent as usize;
             cells.push(c);
         }
         cells.reverse();
@@ -455,7 +559,7 @@ impl Nav {
         let k = (dist / (self.cell * 0.5)).ceil().max(1.0) as usize;
         let inv_k = 1.0 / k as f64;
         let (sx, sy) = if dist > 0.0 { (-dy / dist * b.t.radius, dx / dist * b.t.radius) } else { (0.0, 0.0) };
-        let inv_cell = 1.0 / self.cell;
+        let inv_cell = self.inv_cell;
         let (ox, oy) = (self.origin[0], self.origin[1]);
         let (nx, ny) = (self.n[0], self.n[1]);
         let plain_pt = |px: f64, py: f64| -> bool {
@@ -530,7 +634,7 @@ impl Walker {
                     return None;
                 };
                 // a person going indoors walks the last steps through the door to the goal itself
-                if b.t.person && nav.cell_at(self.goal).is_some_and(|c| nav.flags[c] & BUILDING != 0) {
+                if b.t.person && nav.cell_at(self.goal).is_some_and(|c| nav.cells[c].flags & BUILDING != 0) {
                     p.push(self.goal);
                 }
                 self.path = p;

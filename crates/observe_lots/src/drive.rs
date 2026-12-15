@@ -116,118 +116,151 @@ pub fn run(w: &mut World) -> Result<()> {
     let mut unknown_material: Vec<(usize, usize)> = vec![];
     let mut materials: BTreeMap<String, usize> = BTreeMap::new();
     let (mut by_tag, mut by_cover) = (0, 0);
-    for li in 0..w.lots.len() {
-        if w.lots[li].front.is_empty() {
-            continue;
-        }
-        let lot_poly = w.lots[li].poly.clone();
-        let win = cov.mask(&paved_classes, &lot_poly, d.touch + d.min_width);
-        let inside = Mask::of(&win, &gx::minus(&gx::minus(&lot_poly, &blds), &gx::parts_near(&w.mapped, &lot_poly)));
-        let paved = win.and(&inside);
-        let front_strips: Vec<MultiPolygon> = w.lots[li].front.iter().map(|(a, b)| gx::strip(&[*a, *b], d.touch, d.touch)).collect();
-        let front = Mask::of(&win, &gx::union_all(&front_strips));
-        // cells a drive may run on toward its frontage: hidden under crowns, or pavement too thin to be a drive alone
-        let hidden = cov.mask(&hidden_classes, &lot_poly, d.touch + d.min_width).and(&inside).or(&paved);
-        let mut drive = Mask::like(&win);
-        let mut src = "";
-        for part in paved.open(d.min_width / 2.0).parts() {
-            if (part.len() as f64 * win.cell * win.cell) < d.min_area {
-                continue;
-            }
-            let mut mine = Mask::from_cells(&win, &part);
-            let added = under_crowns(&mut mine, &hidden, &w.lots[li].front, &front_strips, d.max_hidden);
-            if mine.v.iter().zip(&front.v).any(|(a, b)| *a && *b) {
-                for (k, on) in mine.v.iter().enumerate() {
-                    drive.v[k] |= *on;
+    struct LotDrive {
+        li: usize,
+        src: &'static str,
+        poly: MultiPolygon,
+        material: Option<String>,
+        links: Vec<(Option<(MultiPolygon, bool)>, MultiPolygon)>,
+        bridged: usize,
+        rects: usize,
+        by_tag: usize,
+        by_cover: usize,
+    }
+    let lot_results: Vec<Option<LotDrive>> = {
+        use rayon::prelude::*;
+        (0..w.lots.len())
+            .into_par_iter()
+            .map(|li| {
+                if w.lots[li].front.is_empty() {
+                    return None;
                 }
-                src = "imagery";
-                bridged += added as usize;
-            }
-        }
-        let mut poly = drive.polys(d.smooth);
-        let within = gx::minus(&lot_poly, &blds);
-        if !poly.0.is_empty() {
-            let (p, rect) = fitted(&d, &poly, &within);
-            rects += usize::from(rect);
-            poly = p;
-        }
-        let mine: Vec<&(Vec<P>, Option<String>)> = lines.iter().filter(|l| geo::LineString::new(l.0.to_vec()).intersects(&lot_poly)).collect();
-        let mut material = None;
-        if !mine.is_empty() {
-            poly = gx::union_all(&[poly, gx::union_all(&mine.iter().map(|l| gx::strip(&l.0, d.line_width / 2.0, d.line_width / 2.0)).collect::<Vec<_>>())]);
-            src = "mapped line";
-            material = mine.iter().find_map(|l| l.1.clone());
-            by_tag += usize::from(material.is_some());
-        }
-        let poly = gx::clean(gx::inter(&poly, &within));
-        if material.is_none() {
-            material = cover_material(&d, &cov, &poly);
-            by_cover += usize::from(material.is_some());
-        }
-        if poly.0.is_empty() {
+                let lot_poly = &w.lots[li].poly;
+                let near_blds = gx::parts_near(&blds, lot_poly);
+                let within = gx::minus(lot_poly, &near_blds);
+                let win = cov.mask(&paved_classes, lot_poly, d.touch + d.min_width);
+                let inside = Mask::of(&win, &gx::minus(&within, &gx::parts_near(&w.mapped, lot_poly)));
+                let paved = win.and(&inside);
+                let front_strips: Vec<MultiPolygon> = w.lots[li].front.iter().map(|(a, b)| gx::strip(&[*a, *b], d.touch, d.touch)).collect();
+                let front = Mask::of(&win, &gx::union_all(&front_strips));
+                // cells a drive may run on toward its frontage: hidden under crowns, or pavement too thin to be a drive alone
+                let hidden = cov.mask(&hidden_classes, lot_poly, d.touch + d.min_width).and(&inside).or(&paved);
+                let mut drive = Mask::like(&win);
+                let mut src = "";
+                let mut bridged = 0usize;
+                for part in paved.open(d.min_width / 2.0).parts() {
+                    if (part.len() as f64 * win.cell * win.cell) < d.min_area {
+                        continue;
+                    }
+                    let mut mine = Mask::from_cells(&win, &part);
+                    let added = under_crowns(&mut mine, &hidden, &w.lots[li].front, &front_strips, d.max_hidden);
+                    if mine.v.iter().zip(&front.v).any(|(a, b)| *a && *b) {
+                        for (k, on) in mine.v.iter().enumerate() {
+                            drive.v[k] |= *on;
+                        }
+                        src = "imagery";
+                        bridged += added as usize;
+                    }
+                }
+                let mut poly = drive.polys(d.smooth);
+                let mut rects = 0usize;
+                if !poly.0.is_empty() {
+                    let (p, rect) = fitted(&d, &poly, &within);
+                    rects += usize::from(rect);
+                    poly = p;
+                }
+                let mine: Vec<&(Vec<P>, Option<String>)> = lines.iter().filter(|l| geo::LineString::new(l.0.to_vec()).intersects(lot_poly)).collect();
+                let mut material = None;
+                let mut by_tag = 0usize;
+                if !mine.is_empty() {
+                    poly = gx::union_all(&[poly, gx::union_all(&mine.iter().map(|l| gx::strip(&l.0, d.line_width / 2.0, d.line_width / 2.0)).collect::<Vec<_>>())]);
+                    src = "mapped line";
+                    material = mine.iter().find_map(|l| l.1.clone());
+                    by_tag += usize::from(material.is_some());
+                }
+                let poly = gx::clean(gx::inter(&poly, &within));
+                let mut by_cover = 0usize;
+                if material.is_none() {
+                    material = cover_material(&d, &cov, &poly);
+                    by_cover += usize::from(material.is_some());
+                }
+                if poly.0.is_empty() {
+                    return Some(LotDrive { li, src, poly, material, links: vec![], bridged, rects, by_tag, by_cover });
+                }
+                // a drive is connected: it meets the curb or the sidewalk, or an apron crosses to it
+                let mut links: Vec<(Option<(MultiPolygon, bool)>, MultiPolygon)> = vec![];
+                // apron across the verge where the drive meets the frontage
+                // each straight piece of a frontage run (a corner lot's run bends round the corner)
+                let runs: Vec<Vec<P>> = w.lots[li].rec.frontage.iter().flat_map(|r| straight_pieces(&r.iter().map(|q| P { x: q[0], y: q[1] }).collect::<Vec<_>>(), d.bend_deg)).collect();
+                for run in runs {
+                    let contact = gx::inter(&gx::strip(&run, d.touch, d.touch), &poly);
+                    if contact.0.is_empty() {
+                        continue;
+                    }
+                    // the contact's extent along the frontage run
+                    let ss: Vec<f64> = contact.0.iter().flat_map(|p| p.exterior().0.iter().map(|q| gx::line_closest(*q, &run).1)).collect();
+                    let (s0, s1) = (ss.iter().cloned().fold(f64::MAX, f64::min), ss.iter().cloned().fold(f64::MIN, f64::max));
+                    if s1 - s0 < d.min_width {
+                        continue;
+                    }
+                    let (p0, p1) = (gx::along(&run, s0).0, gx::along(&run, s1).0);
+                    let t = gx::norm(gx::sub(p1, p0));
+                    let n = gx::perp(t);
+                    // the street side is the side away from the lot
+                    let probe = gx::add(gx::lerp(p0, p1, 0.5), gx::mul(n, d.touch));
+                    let out = if lot_poly.intersects(&geo::Point(probe)) { gx::mul(n, -1.0) } else { n };
+                    // the land crossed on the way to the carriageway (right-of-way lawn, verge; not the sidewalk)
+                    let mid = gx::lerp(p0, p1, 0.5);
+                    let Some((reach, _)) = carriage_edge.ray(mid, out, d.max_reach) else { continue };
+                    let band = gx::mp(gx::poly(vec![p0, p1, gx::add(p1, gx::mul(out, reach)), gx::add(p0, gx::mul(out, reach)), p0]));
+                    let across = gx::clean(gx::inter(&band, &gx::parts_near(&crossable, &band)));
+                    let grown = geo::Buffer::buffer(&band, d.touch);
+                    let cut = gx::inter(&grown, &gx::parts_near(&w.net.carriage, &grown));
+                    if across.0.is_empty() {
+                        // the drive meets the sidewalk or the curb directly
+                        links.push((None, cut));
+                        continue;
+                    }
+                    // the share of the land seen: cells under crowns are neither paved nor not; a drive that
+                    // reaches its frontage with the land beyond all hidden continues across it
+                    let wa = cov.mask(&paved_classes, &across, 0.0);
+                    let am = Mask::of(&wa, &across);
+                    let hid = am.and(&cov.mask(&hidden_classes, &across, 0.0)).count();
+                    let visible = am.count().saturating_sub(hid);
+                    let share = if visible == 0 { 1.0 } else { wa.and(&am).count() as f64 / visible as f64 };
+                    if share >= d.apron_share {
+                        links.push((Some((across, visible == 0)), cut));
+                    }
+                }
+                Some(LotDrive { li, src, poly, material, links, bridged, rects, by_tag, by_cover })
+            })
+            .collect()
+    };
+    for res in lot_results.into_iter().flatten() {
+        bridged += res.bridged;
+        rects += res.rects;
+        by_tag += res.by_tag;
+        by_cover += res.by_cover;
+        if res.poly.0.is_empty() {
             continue;
         }
-        // a drive is connected: it meets the curb or the sidewalk, or an apron crosses to it
-        let mut links: Vec<(Option<(MultiPolygon, bool)>, MultiPolygon)> = vec![];
-        // apron across the verge where the drive meets the frontage
-        // each straight piece of a frontage run (a corner lot's run bends round the corner)
-        let runs: Vec<Vec<P>> = w.lots[li].rec.frontage.iter().flat_map(|r| straight_pieces(&r.iter().map(|q| P { x: q[0], y: q[1] }).collect::<Vec<_>>(), d.bend_deg)).collect();
-        for run in runs {
-            let contact = gx::inter(&gx::strip(&run, d.touch, d.touch), &poly);
-            if contact.0.is_empty() {
-                continue;
-            }
-            // the contact's extent along the frontage run
-            let ss: Vec<f64> = contact.0.iter().flat_map(|p| p.exterior().0.iter().map(|q| gx::line_closest(*q, &run).1)).collect();
-            let (s0, s1) = (ss.iter().cloned().fold(f64::MAX, f64::min), ss.iter().cloned().fold(f64::MIN, f64::max));
-            if s1 - s0 < d.min_width {
-                continue;
-            }
-            let (p0, p1) = (gx::along(&run, s0).0, gx::along(&run, s1).0);
-            let t = gx::norm(gx::sub(p1, p0));
-            let n = gx::perp(t);
-            // the street side is the side away from the lot
-            let probe = gx::add(gx::lerp(p0, p1, 0.5), gx::mul(n, d.touch));
-            let out = if lot_poly.intersects(&geo::Point(probe)) { gx::mul(n, -1.0) } else { n };
-            // the land crossed on the way to the carriageway (right-of-way lawn, verge; not the sidewalk)
-            let mid = gx::lerp(p0, p1, 0.5);
-            let Some((reach, _)) = carriage_edge.ray(mid, out, d.max_reach) else { continue };
-            let band = gx::mp(gx::poly(vec![p0, p1, gx::add(p1, gx::mul(out, reach)), gx::add(p0, gx::mul(out, reach)), p0]));
-            let across = gx::clean(gx::inter(&band, &gx::parts_near(&crossable, &band)));
-            let grown = geo::Buffer::buffer(&band, d.touch);
-            let cut = gx::inter(&grown, &gx::parts_near(&w.net.carriage, &grown));
-            if across.0.is_empty() {
-                // the drive meets the sidewalk or the curb directly
-                links.push((None, cut));
-                continue;
-            }
-            // the share of the land seen: cells under crowns are neither paved nor not; a drive that
-            // reaches its frontage with the land beyond all hidden continues across it
-            let wa = cov.mask(&paved_classes, &across, 0.0);
-            let am = Mask::of(&wa, &across);
-            let hid = am.and(&cov.mask(&hidden_classes, &across, 0.0)).count();
-            let visible = am.count().saturating_sub(hid);
-            let share = if visible == 0 { 1.0 } else { wa.and(&am).count() as f64 / visible as f64 };
-            if share >= d.apron_share {
-                links.push((Some((across, visible == 0)), cut));
-            }
-        }
+        let li = res.li;
         // pavement with no way onto the street: a forecourt behind another drive, or a pad
-        if links.is_empty() && src != "mapped line" {
-            no_way.push((li, poly, material));
+        if res.links.is_empty() && res.src != "mapped line" {
+            no_way.push((li, res.poly, res.material));
             continue;
         }
-        match src {
+        match res.src {
             "mapped line" => from_line += 1,
             _ => from_air += 1,
         }
         let lot = &mut w.lots[li];
         lot.rec.driveway = true;
-        lot.drive = Some(poly.clone());
+        lot.drive = Some(res.poly.clone());
         let surf = d.surface.clone();
         let first = w.map.surfaces.len();
-        w.surface(&surf, &poly, Some(li), false, src);
-        for (apron, cut) in links {
+        w.surface(&surf, &res.poly, Some(li), false, res.src);
+        for (apron, cut) in res.links {
             if let Some((across, hidden)) = apron {
                 if hidden {
                     under += 1;
@@ -238,11 +271,11 @@ pub fn run(w: &mut World) -> Result<()> {
             }
             cuts.push(cut);
         }
-        match &material {
+        match &res.material {
             Some(m) => *materials.entry(m.clone()).or_default() += 1,
             None => unknown_material.push((first, w.map.surfaces.len())),
         }
-        set_material(w, first, &material);
+        set_material(w, first, &res.material);
     }
     // pavement reaching another lot's drive is a drive through that drive's curb cut
     let drives: Vec<(usize, MultiPolygon)> = w.lots.iter().enumerate().filter_map(|(i, l)| Some((i, l.drive.clone()?))).collect();

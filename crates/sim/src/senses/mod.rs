@@ -192,6 +192,9 @@ pub struct Senses {
     shrubs: Vec<(Vec<Pt>, [f64; 4], f64)>,
     shrub_cell: f64,
     shrub_grid: HashMap<(i64, i64), Vec<usize>>,
+    gait_step_db: [f64; 4],
+    gait_motion: [f64; 4],
+    roof_step_db: f64,
 }
 
 /// horizontal illuminance (lux) of the sun and sky at this sun elevation
@@ -233,7 +236,23 @@ impl Senses {
                 }
             }
         }
-        Senses { lamps, lamp_grid, surfaces: Surfaces::new(map), shrubs, shrub_cell, shrub_grid }
+        let snd = &def().sound;
+        let still_db = snd.step["still"];
+        let gait_step_db = [
+            still_db,
+            snd.step.get("sneak").copied().unwrap_or(still_db),
+            snd.step.get("walk").copied().unwrap_or(still_db),
+            snd.step.get("run").copied().unwrap_or(still_db),
+        ];
+        let m = &def().sight.motion;
+        let gait_motion = [
+            m.get("still").copied().unwrap_or(1.0),
+            m.get("sneak").copied().unwrap_or(1.0),
+            m.get("walk").copied().unwrap_or(1.0),
+            m.get("run").copied().unwrap_or(1.0),
+        ];
+        let roof_step_db = snd.surface.get("roof").copied().unwrap_or(0.0);
+        Senses { lamps, lamp_grid, surfaces: Surfaces::new(map), shrubs, shrub_cell, shrub_grid, gait_step_db, gait_motion, roof_step_db }
     }
 
     /// illuminance (lux) at a point and height from the sun and every light given
@@ -275,7 +294,7 @@ impl Senses {
         }
         let rel = interp(&s.acuity_by_lux, (lux * who.night_gain).max(f64::MIN_POSITIVE).log10());
         let acuity = who.acuity * rel / (1.0 + off.to_degrees() / s.e2_deg);
-        let motion = *s.motion.get(t.gait.name()).unwrap_or(&1.0);
+        let motion = self.gait_motion[t.gait as usize];
         let needed = s.detect_cycles / acuity;
         let seen = (t.size * motion / dist).atan().to_degrees();
         let strength = (seen / needed - 1.0).clamp(0.0, 1.0);
@@ -287,10 +306,11 @@ impl Senses {
         strength * clear
     }
 
-    /// footsteps of a body at 1 m (dB) on the surface under it
-    pub fn steps(&self, t: &Traits, gait: Gait, surface: &str) -> f64 {
-        let s = &def().sound;
-        s.step.get(gait.name()).copied().unwrap_or(s.step["still"]) + DB_POWER * (t.mass / s.person_kg).log10() + s.surface.get(surface).copied().unwrap_or(0.0)
+    /// footsteps of a body at 1 m (dB) on the surface under it, using precomputed mass dB and indexed surface dB
+    #[inline]
+    pub fn steps(&self, mass_step_db: f64, gait: Gait, p: Pt, on_roof: bool) -> f64 {
+        let surf_db = if on_roof { self.roof_step_db } else { self.surfaces.step_db_at(p) };
+        self.gait_step_db[gait as usize] + mass_step_db + surf_db
     }
 
     /// the level (dB) of a source of `db` at 1 m heard at `ear`, through a facade when one of

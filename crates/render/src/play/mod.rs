@@ -557,6 +557,8 @@ fn step(
     // world noises emitted by the sim since last frame: loudness-scaled 3D attenuation,
     // indoor/outdoor muffling, stereo pan, and nearby non-tracked body footsteps
     let eye = view.cam.eye(ce.top_height);
+    let max_world_hearing = defs.audio.hearing_m * 1.65;
+    let max_world_hearing2 = max_world_hearing * max_world_hearing;
     let mut latest = play.noise_at;
     for noise in &play.rec.sim.noises {
         if noise.t <= play.noise_at || noise.cue.is_empty() {
@@ -567,8 +569,16 @@ fn step(
         if is_step && target == Some(noise.by) {
             continue;
         }
+        let dx = noise.p[0] - eye[0];
+        let dy = noise.p[1] - eye[1];
+        let h2 = dx * dx + dy * dy;
+        let max_h2 = if is_step { 14.0 * 14.0 } else { max_world_hearing2 };
+        if h2 >= max_h2 {
+            continue;
+        }
         let nz = play.rec.sim.map.terrain.as_ref().map_or(0.0, |t| t.at(noise.p));
-        let dist = ((noise.p[0] - eye[0]).powi(2) + (noise.p[1] - eye[1]).powi(2) + (nz - eye[2]).powi(2)).sqrt();
+        let dz = nz - eye[2];
+        let dist = (h2 + dz * dz).sqrt();
         let db_k = audio::db_scale(noise.db);
         let hearing = if is_step { 14.0 } else { defs.audio.hearing_m * db_k };
         let muffle = if noise.indoor != listener_indoor { defs.audio.ambient.indoor_gain } else { 1.0 };

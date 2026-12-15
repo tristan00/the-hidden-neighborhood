@@ -20,21 +20,66 @@ fn range(from: f64, to: f64, fade: f64) -> VisibilityRange {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn stream(mut commands: Commands, view: Res<View>, defs: Res<Defs>, table: Res<Table>, map: Res<TheMap>, mut meshes: ResMut<Assets<Mesh>>, flora: Option<ResMut<Flora>>) {
+pub fn stream(
+    mut commands: Commands,
+    view: Res<View>,
+    defs: Res<Defs>,
+    table: Res<Table>,
+    map: Res<TheMap>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    flora: Option<ResMut<Flora>>,
+    mut last_cam: Local<Option<[f64; 2]>>,
+) {
     let Some(mut flora) = flora else { return };
     let f = &mut *flora;
     let d = &defs.flora;
     let cam = [view.cam.x, view.cam.y];
-    let centre = |c: &(i64, i64)| [(c.0 as f64 + 0.5) * d.cell, (c.1 as f64 + 0.5) * d.cell];
-    let dist = |c: &(i64, i64)| {
-        let p = centre(c);
-        (p[0] - cam[0]).hypot(p[1] - cam[1])
+    // drain completed models and reap finished worker channels so builders never accumulate
+    let mut got_new = false;
+    f.builders.retain(|b| {
+        let Ok(r) = b.ready.lock() else { return false };
+        loop {
+            match r.try_recv() {
+                Ok(m) => {
+                    f.waiting.push_back(m);
+                    got_new = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return true,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return false,
+            }
+        }
+    });
+    let mut uploaded = false;
+    for _ in 0..d.builds_per_frame {
+        let Some(m) = f.waiting.pop_front() else { break };
+        let (k, parts) = upload(m, &table, &mut meshes);
+        f.models.insert(k, parts);
+        uploaded = true;
+    }
+    // skip cell scans and allocations on steady frames when nothing changed and camera barely moved
+    let moved = last_cam.is_none_or(|p| {
+        let dx = p[0] - cam[0];
+        let dy = p[1] - cam[1];
+        dx * dx + dy * dy >= 1.0
+    });
+    if !moved && !uploaded && !got_new {
+        return;
+    }
+    *last_cam = Some(cam);
+    let dist2 = |c: &(i64, i64)| {
+        let dx = (c.0 as f64 + 0.5) * d.cell - cam[0];
+        let dy = (c.1 as f64 + 0.5) * d.cell - cam[1];
+        dx * dx + dy * dy
     };
     let reach = d.mid + d.cell * std::f64::consts::SQRT_2;
-    let want: Vec<(i64, i64)> = f.cells.keys().filter(|c| dist(c) <= reach).copied().collect();
+    let reach2 = reach * reach;
+    let want: Vec<(i64, i64)> = f.cells.keys().filter(|c| dist2(c) <= reach2).copied().collect();
     // ask for the models the wanted cells lack
     let mut jobs = vec![];
     for c in &want {
+        if f.live.contains_key(c) {
+            continue;
+        }
         for &n in &f.cells[c] {
             let i = &f.insts[n];
             for det in [Detail::Near, Detail::Mid] {
@@ -47,22 +92,6 @@ pub fn stream(mut commands: Commands, view: Res<View>, defs: Res<Defs>, table: R
     }
     if !jobs.is_empty() {
         f.builders.push(super::models::spawn(defs.clone(), d.clone(), f.season, jobs));
-    }
-    // drain completed models and reap finished worker channels so builders never accumulate
-    f.builders.retain(|b| {
-        let Ok(r) = b.ready.lock() else { return false };
-        loop {
-            match r.try_recv() {
-                Ok(m) => f.waiting.push_back(m),
-                Err(std::sync::mpsc::TryRecvError::Empty) => return true,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => return false,
-            }
-        }
-    });
-    for _ in 0..d.builds_per_frame {
-        let Some(m) = f.waiting.pop_front() else { break };
-        let (k, parts) = upload(m, &table, &mut meshes);
-        f.models.insert(k, parts);
     }
     // cells whose models are all ready take their near and mid levels
     for c in &want {
@@ -85,7 +114,9 @@ pub fn stream(mut commands: Commands, view: Res<View>, defs: Res<Defs>, table: R
         f.live.insert(*c, ents);
     }
     // cells well beyond go back to their far level alone
-    let gone: Vec<(i64, i64)> = f.live.keys().filter(|c| dist(c) > reach * d.keep).copied().collect();
+    let keep_reach = reach * d.keep;
+    let keep_reach2 = keep_reach * keep_reach;
+    let gone: Vec<(i64, i64)> = f.live.keys().filter(|c| dist2(c) > keep_reach2).copied().collect();
     if !gone.is_empty() {
         for c in gone {
             for e in f.live.remove(&c).unwrap_or_default() {

@@ -189,12 +189,25 @@ fn uniform(row: &Row, w: &Weather, d: &WeatherDef, l: &look::LookDef, place: loo
 
 /// paints and bakes every unique texture combination the table uses, then makes one engine material
 /// per row sharing GPU texture handles across identical (texture, roughness, metallic) rows
-/// (`compress`: the GPU reads block-compressed textures, bc.rs)
-pub fn build(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, place: look::Place, compress: bool, images: &mut Assets<Image>, materials: &mut Assets<World>) -> Table {
+/// (`compress`: the GPU reads block-compressed textures, bc.rs; `only`: restrict to used rows)
+#[allow(clippy::too_many_arguments)]
+pub fn build(
+    defs: &MaterialsDef,
+    weather: &Weather,
+    wd: &WeatherDef,
+    place: look::Place,
+    compress: bool,
+    only: Option<&std::collections::BTreeSet<&str>>,
+    images: &mut Assets<Image>,
+    materials: &mut Assets<World>,
+) -> Table {
     type TexKey<'a> = (&'a str, u32, bool);
     let mut unique: Vec<TexKey<'_>> = Vec::new();
     let mut seen: BTreeMap<TexKey<'_>, usize> = BTreeMap::new();
-    for r in defs.material.values() {
+    for (k, r) in &defs.material {
+        if only.is_some_and(|set| !set.contains(k.as_str())) {
+            continue;
+        }
         if let Some(t) = &r.texture {
             let key = (t.as_str(), r.roughness.to_bits(), r.metallic > 0.0);
             if !seen.contains_key(&key) {
@@ -235,6 +248,9 @@ pub fn build(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, place: loo
         .collect();
     let mut table = Table { lit: images.add(look::lit_image(&[])), ..default() };
     for (key, row) in &defs.material {
+        if only.is_some_and(|set| !set.contains(key.as_str())) {
+            continue;
+        }
         let mut base = StandardMaterial { base_color: Color::WHITE, perceptual_roughness: row.roughness, metallic: row.metallic, reflectance: row.reflectance, double_sided: true, cull_mode: None, fog_enabled: row.fog, unlit: row.look == look::Look::Unlit, ..default() };
         if let Some(a) = row.alpha {
             // premultiplied alpha so specular Fresnel reflections on clear glazing are not

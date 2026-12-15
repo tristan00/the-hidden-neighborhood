@@ -187,8 +187,20 @@ fn main() -> Result<()> {
 }
 
 /// the material table, painted and baked once at start for the starting conditions
-fn table(mut commands: Commands, defs: Res<Defs>, conditions: Res<Conditions>, map: Res<TheMap>, device: Res<bevy::render::renderer::RenderDevice>, mut images: ResMut<Assets<Image>>, mut materials: ResMut<Assets<material::World>>) {
+#[allow(clippy::too_many_arguments)]
+fn table(
+    mut commands: Commands,
+    defs: Res<Defs>,
+    conditions: Res<Conditions>,
+    map: Res<TheMap>,
+    chunks: Res<Chunks>,
+    detail: Res<Detail>,
+    device: Res<bevy::render::renderer::RenderDevice>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<material::World>>,
+) {
     let place = light::place(&map.0, &light::lighting(&conditions, &map.0.meta, &defs.light), &defs.light);
     let bc = device.features().contains(bevy::render::settings::WgpuFeatures::TEXTURE_COMPRESSION_BC);
-    commands.insert_resource(material::build(&defs.materials, &conditions.weather, &defs.weather, place, bc, &mut images, &mut materials));
+    let used: Option<std::collections::BTreeSet<&str>> = (!detail.tiers).then(|| chunks.0.iter().map(|c| c.row.as_str()).collect());
+    commands.insert_resource(material::build(&defs.materials, &conditions.weather, &defs.weather, place, bc, used.as_ref(), &mut images, &mut materials));
 }

@@ -165,18 +165,25 @@ pub fn synth(r: &Recipe, rate: u32, fade_out_s: f32) -> Vec<f32> {
     let len = r.layer.iter().map(|l| l.delay.max(0.0) + l.length.max(0.0)).fold(0.0, f32::max);
     let n = (len * rate as f32).ceil() as usize;
     let mut out = vec![0.0f32; n];
+    let inv_rate = 1.0 / rate.max(1) as f32;
     for (k, l) in r.layer.iter().enumerate() {
         let (mut phase, mut low) = (0.0f32, 0.0f32);
         let start = (l.delay.max(0.0) * rate as f32).round() as usize;
         let steps = (l.length.max(0.0) * rate as f32) as usize;
+        let inv_len = 1.0 / l.length.max(f32::EPSILON);
+        let inv_attack = 1.0 / l.attack.max(f32::EPSILON);
+        let inv_decay = 1.0 / l.decay.max(f32::EPSILON);
+        let inv_fade = if fade_out_s > 0.0 { 1.0 / fade_out_s } else { 0.0 };
+        let const_freq = l.freq[0] == l.freq[1];
+        let const_a = if const_freq && l.wave == Wave::Noise { 1.0 - (-TAU * l.freq[0] * inv_rate).exp() } else { 0.0 };
         for i in 0..steps {
             let idx = start + i;
             if idx >= n {
                 break;
             }
-            let t = i as f32 / rate as f32;
-            let f = l.freq[0] + (l.freq[1] - l.freq[0]) * t / l.length.max(f32::EPSILON);
-            phase = (phase + f / rate as f32).fract();
+            let t = i as f32 * inv_rate;
+            let f = if const_freq { l.freq[0] } else { l.freq[0] + (l.freq[1] - l.freq[0]) * t * inv_len };
+            phase = (phase + f * inv_rate).fract();
             let v = match l.wave {
                 Wave::Sine => (TAU * phase).sin(),
                 Wave::Square => {
@@ -190,13 +197,13 @@ pub fn synth(r: &Recipe, rate: u32, fade_out_s: f32) -> Vec<f32> {
                 Wave::Noise => {
                     // white noise through a one-pole low-pass at f
                     let white = crate::material::noise_sample(i as i32, k as i32) * 2.0 - 1.0;
-                    let a = 1.0 - (-TAU * f / rate as f32).exp();
+                    let a = if const_freq { const_a } else { 1.0 - (-TAU * f * inv_rate).exp() };
                     low += a * (white - low);
                     low
                 }
             };
-            let tail = if fade_out_s > 0.0 { ((l.length - t) / fade_out_s).clamp(0.0, 1.0) } else { 1.0 };
-            let env = (t / l.attack.max(f32::EPSILON)).min(1.0) * (-t / l.decay.max(f32::EPSILON)).exp() * tail;
+            let tail = if inv_fade > 0.0 { ((l.length - t) * inv_fade).clamp(0.0, 1.0) } else { 1.0 };
+            let env = (t * inv_attack).min(1.0) * (-t * inv_decay).exp() * tail;
             out[idx] += v * env * l.gain;
         }
     }
@@ -221,19 +228,19 @@ pub fn synth_loop(cutoff_hz: f32, length_s: f32, fade_s: f32, rate: u32, seed: i
         l2 += a * (l1 - l2);
         *slot = l2;
     }
-    let mut out = raw[..n].to_vec();
     for i in 0..fade {
         let t = i as f32 / fade.max(1) as f32;
-        out[i] = out[i] * t + raw[n + i] * (1.0 - t);
+        raw[i] = raw[i] * t + raw[n + i] * (1.0 - t);
     }
-    let peak = out.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+    raw.truncate(n);
+    let peak = raw.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
     if peak > 1e-4 {
         let norm = 0.8 / peak;
-        for s in &mut out {
+        for s in &mut raw {
             *s = (*s * norm).clamp(-1.0, 1.0);
         }
     }
-    out
+    raw
 }
 
 /// gentle organic wind gust multiplier around 1.0
@@ -362,6 +369,8 @@ struct AmbientState {
     seq: u32,
     cached_pos: Option<[f64; 2]>,
     cached_street_dist: f64,
+    cached_indoor_eye: Option<[f64; 3]>,
+    cached_indoor: bool,
 }
 
 /// synthesised sound sample buffers and lazily cached pan-bucketed Bevy handles
@@ -494,7 +503,16 @@ fn update_ambient(
     let eye = view.cam.eye(defs.camera.top_height);
     let indoor = match play_res.as_ref() {
         Some(p) => p.indoor(),
-        None => is_indoor(&map.0, eye),
+        None => {
+            if state.cached_indoor_eye.is_none_or(|p| {
+                let (dx, dy, dz) = (eye[0] - p[0], eye[1] - p[1], eye[2] - p[2]);
+                dx * dx + dy * dy + dz * dz >= 0.25
+            }) {
+                state.cached_indoor_eye = Some(eye);
+                state.cached_indoor = is_indoor(&map.0, eye);
+            }
+            state.cached_indoor
+        }
     };
     let alt = (eye[2] - view.cam.ground).max(0.0);
     let now = time.elapsed_secs_f64();

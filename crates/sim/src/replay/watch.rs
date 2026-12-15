@@ -69,15 +69,17 @@ pub fn kingdoms(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result
 /// week_live_s, and count who is home, out of the neighbourhood and abroad
 pub fn week(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> {
     let sc = &def().scenario;
+    let map = std::sync::Arc::new(map.clone());
     let runs: Vec<Result<Vec<String>>> = std::thread::scope(|s| {
         let hs: Vec<_> = (0..sc.week_runs)
             .map(|seed| {
+                let map = std::sync::Arc::clone(&map);
                 s.spawn(move || -> Result<Vec<String>> {
-                    let mut sp = spec(map, false, vec![]);
+                    let mut sp = spec(&map, false, vec![]);
                     sp.bare = false;
                     sp.seed = seed;
-                    sp.start = start_at(map, map::units::NOON_HOUR);
-                    let mut sim = Sim::new(map.clone(), layer.clone(), sp)?;
+                    sp.start = start_at(&map, map::units::NOON_HOUR);
+                    let mut sim = Sim::new(map, layer.clone(), sp)?;
                     let mut out = vec![];
                     for day in 0..sc.week_days {
                         let target = day as f64 * crate::clock::Clock::day_secs() + sc.week_hour * crate::clock::Clock::hour_secs();

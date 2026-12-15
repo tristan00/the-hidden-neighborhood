@@ -506,7 +506,8 @@ pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
     let can_tip_mass = a.body.t.mass >= def().tip_kg;
     let shunned = |k: usize| a.kingdom.is_some_and(|g| kingdom::is_shunned(sim, g, k));
     let mut best_thing: Option<(f64, usize)> = None;
-    for (k, t) in sim.things.iter().enumerate() {
+    for &k in &sim.food_things {
+        let t = &sim.things[k];
         if t.food == 0 {
             continue;
         }

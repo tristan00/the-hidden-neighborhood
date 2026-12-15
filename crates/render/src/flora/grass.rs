@@ -67,7 +67,12 @@ struct Near<'a> {
 
 impl Near<'_> {
     fn clear(&self, p: [f64; 2], c: f64) -> bool {
-        !self.footprints.iter().any(|r| inside(r, p)) && !self.lines.iter().any(|(a, b)| seg_dist(p, *a, *b) < c) && !self.points.iter().any(|(q, r)| (q[0] - p[0]).hypot(q[1] - p[1]) < c + r)
+        !self.footprints.iter().any(|r| inside(r, p))
+            && !self.lines.iter().any(|(a, b)| seg_dist(p, *a, *b) < c)
+            && !self.points.iter().any(|(q, r)| {
+                let (dx, dy, lim) = (q[0] - p[0], q[1] - p[1], c + r);
+                dx * dx + dy * dy < lim * lim
+            })
     }
 }
 
@@ -187,6 +192,22 @@ pub fn patch(map: &Map, index: &Index, d: &GrassDef, at: [f64; 2], density: f64,
     if here.is_empty() {
         return (m, sky);
     }
+    // pre-filter lawn boundary segments to the patch's edge-padded AABB once per patch
+    let edge_box: Box2 = [area[0] - d.edge, area[1] - d.edge, area[2] + d.edge, area[3] + d.edge];
+    let lawn_edges: Vec<Vec<([f64; 2], [f64; 2])>> = here
+        .iter()
+        .map(|rings| {
+            rings
+                .iter()
+                .flat_map(|r| r.windows(2))
+                .filter_map(|w| {
+                    let sb = [w[0][0].min(w[1][0]), w[0][1].min(w[1][1]), w[0][0].max(w[1][0]), w[0][1].max(w[1][1])];
+                    meets(sb, edge_box).then_some((w[0], w[1]))
+                })
+                .collect()
+        })
+        .collect();
+    let hole_r2 = hole.map(|(q, r)| (q, r * r));
     let grown = [area[0] - d.clear, area[1] - d.clear, area[2] + d.clear, area[3] + d.clear];
     let keep_off = index.near(map, grown);
     let step = density.max(f64::EPSILON).sqrt().recip();
@@ -200,11 +221,14 @@ pub fn patch(map: &Map, index: &Index, d: &GrassDef, at: [f64; 2], density: f64,
             let mut r = sim::replay::rng::Rng::new((slot.0 as u64).rotate_left(u32::BITS) ^ slot.1 as u64);
             let p = [base[0] + r.f() * step, base[1] + r.f() * step];
             let (tall, turn, tone) = (r.f(), r.f(), r.f());
-            let Some(lawn) = here.iter().find(|x| inside(x, p)) else { continue };
-            if !keep_off.clear(p, d.clear) || hole.is_some_and(|(q, r)| (q[0] - p[0]).hypot(q[1] - p[1]) < r) {
+            let Some(li) = here.iter().position(|x| inside(x, p)) else { continue };
+            if !keep_off.clear(p, d.clear) || hole_r2.is_some_and(|(q, r2)| {
+                let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+                dx * dx + dy * dy < r2
+            }) {
                 continue;
             }
-            let edge = lawn.iter().flat_map(|x| x.windows(2)).map(|w| seg_dist(p, w[0], w[1])).fold(f64::MAX, f64::min);
+            let edge = lawn_edges[li].iter().map(|&(a, b)| seg_dist(p, a, b)).fold(f64::MAX, f64::min);
             let h = d.blade[1] * (1.0 + if edge < d.edge { d.edge_gain * (1.0 - edge / d.edge) } else { 0.0 }) * (1.0 + d.tint * (tall - 0.5));
             let z = ground(p);
             // the slope: the ground's rise across a blade's width either way
@@ -320,7 +344,7 @@ pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<T
             None
         } else {
             built += 1;
-            Some(commands.spawn((Mesh3d(meshes.add(crate::stream::dynamic_mesh(&m, Some(&sky)))), MeshMaterial3d(material.clone()), Transform::default())).id())
+            Some(commands.spawn((Mesh3d(meshes.add(crate::stream::dynamic_mesh(m, Some(&sky)))), MeshMaterial3d(material.clone()), Transform::default())).id())
         };
         sward.shown.insert((i, j), (ring, tramp, e));
     }

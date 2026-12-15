@@ -40,6 +40,8 @@ pub enum Owner {
 #[derive(Clone, Debug)]
 pub struct Solid {
     pub form: Form,
+    /// precomputed 2D AABB `[min_x, min_y, max_x, max_y]` for O(1) rejection in hit/floor/clear
+    pub bb: [f64; 4],
     /// absolute heights (m, the terrain's datum) of the bottom and top; for a building the top is
     /// the eave and `ridge` the roof's highest line
     pub base: f64,
@@ -86,6 +88,7 @@ pub struct Solids {
     pub dynamic: Vec<Solid>,
     /// water outlines (map surfaces of the water kinds)
     pub water: Vec<Vec<Pt>>,
+    water_bb: Vec<[f64; 4]>,
     terrain: Option<map::ground::Ground>,
     cell: f64,
     origin: Pt,
@@ -127,9 +130,17 @@ fn table<'a>(t: &'a std::collections::BTreeMap<String, String>, k: &str) -> &'a 
     t.get(k).or_else(|| t.get("unknown")).map(String::as_str).unwrap_or("none")
 }
 
+pub(crate) fn form_bb(f: &Form) -> [f64; 4] {
+    let (lo, hi) = bounds(f);
+    [lo[0], lo[1], hi[0], hi[1]]
+}
+
 impl Solids {
     pub fn in_water(&self, p: Pt) -> bool {
-        self.water.iter().any(|r| geom::inside(p, r))
+        self.water
+            .iter()
+            .zip(&self.water_bb)
+            .any(|(r, bb)| p[0] >= bb[0] && p[0] <= bb[2] && p[1] >= bb[1] && p[1] <= bb[3] && geom::inside(p, r))
     }
 
     pub fn ground(&self, p: Pt) -> f64 {
@@ -140,7 +151,10 @@ impl Solids {
         let terrain = map::ground::Ground::new(map);
         let g = |p: Pt| terrain.as_ref().map_or(0.0, |t| t.at(p));
         let mut list = vec![];
-        let solid = |form, base: f64, top: f64, grip: &str, owner| Solid { form, base, top, ridge: top, grip: grip.to_string(), gap: 0.0, width: 0.0, perch: 0.0, doors: vec![], owner, see_through: 0.0 };
+        let solid = |form: Form, base: f64, top: f64, grip: &str, owner| {
+            let bb = form_bb(&form);
+            Solid { form, bb, base, top, ridge: top, grip: grip.to_string(), gap: 0.0, width: 0.0, perch: 0.0, doors: vec![], owner, see_through: 0.0 }
+        };
         let mut building_solid = vec![None; map.buildings.len()];
         for (i, b) in map.buildings.iter().enumerate() {
             let Some(outer) = b.rings.first() else { continue };
@@ -149,8 +163,8 @@ impl Solids {
                 continue;
             }
             let z = g(ring[0]) + b.base;
-            let flat = d.flat_roofs.iter().any(|f| *f == b.roof);
-            let inner = inner_reach(&ring, d.roof_step_m);
+            let flat = d.flat_roofs.iter().any(|f| *f == b.roof) || b.ridge <= b.eave;
+            let inner = if flat { 0.0 } else { inner_reach(&ring, d.roof_step_m) };
             let mut s = solid(Form::Ring { ring, inner }, z, z + b.eave, table(&d.grip.wall_material, &b.wall_material), Owner::Building(i));
             s.ridge = if flat { s.top } else { z + b.ridge.max(b.eave) };
             s.doors = b.doors.iter().map(|dr| (dr.p, dr.width)).collect();
@@ -268,17 +282,23 @@ impl Solids {
             list.push(s);
         }
         let (lo, hi) = list.iter().fold(([-map.meta.half_size; 2], [map.meta.half_size; 2]), |(lo, hi), s| {
-            let (a, b) = bounds(&s.form);
-            ([lo[0].min(a[0]), lo[1].min(a[1])], [hi[0].max(b[0]), hi[1].max(b[1])])
+            ([lo[0].min(s.bb[0]), lo[1].min(s.bb[1])], [hi[0].max(s.bb[2]), hi[1].max(s.bb[3])])
         });
         let cell = d.cell_m;
         let n = [((hi[0] - lo[0]) / cell).ceil() as usize + 1, ((hi[1] - lo[1]) / cell).ceil() as usize + 1];
-        let water = map.surfaces.iter().filter(|s| d.water_kinds.iter().any(|k| *k == s.kind)).filter_map(|s| s.rings.first().map(|r| geom::open_ring(r))).collect();
-        let mut s = Solids { list, dynamic: vec![], water, terrain, cell, origin: lo, n, cells: vec![vec![]; n[0] * n[1]], building_solid };
+        let water: Vec<Vec<Pt>> = map.surfaces.iter().filter(|s| d.water_kinds.iter().any(|k| *k == s.kind)).filter_map(|s| s.rings.first().map(|r| geom::open_ring(r))).collect();
+        let water_bb: Vec<[f64; 4]> = water
+            .iter()
+            .map(|r| {
+                let (wlo, whi) = geom::bbox(r.iter());
+                [wlo[0], wlo[1], whi[0], whi[1]]
+            })
+            .collect();
+        let mut s = Solids { list, dynamic: vec![], water, water_bb, terrain, cell, origin: lo, n, cells: vec![vec![]; n[0] * n[1]], building_solid };
         for i in 0..s.list.len() {
-            let (a, b) = bounds(&s.list[i].form);
-            let (i0, j0) = s.cell_of(a);
-            let (i1, j1) = s.cell_of(b);
+            let bb = s.list[i].bb;
+            let (i0, j0) = s.cell_of([bb[0], bb[1]]);
+            let (i1, j1) = s.cell_of([bb[2], bb[3]]);
             for j in j0..=j1 {
                 for k in i0..=i1 {
                     s.cells[j * n[0] + k].push(i as u32);
@@ -344,8 +364,9 @@ impl Solids {
             }
             Form::Line { a, b, half } => {
                 // a wall with square ends: the closest point of the box along a-b, `half` either side
-                let l = geom::dist(*a, *b);
-                let along = geom::norm(geom::sub(*b, *a));
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let l = dx.hypot(dy);
+                let along = if l > 0.0 { [dx / l, dy / l] } else { [0.0, 0.0] };
                 let across = geom::perp(along);
                 let rel = geom::sub(p, *a);
                 let (u, v) = (geom::dot(rel, along), geom::dot(rel, across));
@@ -356,8 +377,10 @@ impl Solids {
                 (q, if inside { -((half - v.abs()).min(u).min(l - u)) } else { d })
             }
             Form::Disc { c, r } => {
-                let d = geom::dist(p, *c);
-                (geom::add(*c, geom::mul(geom::norm(geom::sub(p, *c)), *r)), d - r)
+                let (dx, dy) = (p[0] - c[0], p[1] - c[1]);
+                let d = dx.hypot(dy);
+                let q = if d > 0.0 { [c[0] + dx / d * r, c[1] + dy / d * r] } else { *c };
+                (q, d - r)
             }
         }
     }
@@ -376,6 +399,10 @@ impl Solids {
                 return;
             }
             if matches!(s.owner, Owner::Gate(_)) && b.opens {
+                return;
+            }
+            let bb = s.bb;
+            if p[0] + b.r < bb[0] || p[0] - b.r > bb[2] || p[1] + b.r < bb[1] || p[1] - b.r > bb[3] {
                 return;
             }
             let (q, d) = Self::closest(s, p);
@@ -420,6 +447,14 @@ impl Solids {
         }
         self.for_each_near(p, r, |i| {
             let s = self.get(i);
+            let pad = s.perch;
+            let bb = s.bb;
+            if p[0] + pad < bb[0] || p[0] - pad > bb[2] || p[1] + pad < bb[1] || p[1] - pad > bb[3] {
+                return;
+            }
+            if s.top > limit && !matches!(s.owner, Owner::Building(_)) {
+                return;
+            }
             let z = match &s.form {
                 Form::Ring { ring, .. } if geom::inside(p, ring) => Self::roof_z(s, p),
                 Form::Disc { c, r: dr } if s.perch > 0.0 && geom::dist(p, *c) <= s.perch.max(*dr) => s.top,
@@ -440,9 +475,20 @@ impl Solids {
     pub fn clear(&self, a: Pt, za: f64, b: Pt, zb: f64, ignore: Option<usize>) -> f64 {
         let mut left = 1.0;
         let mut seen_partial: Vec<usize> = Vec::new();
+        let (ax0, ax1) = (a[0].min(b[0]), a[0].max(b[0]));
+        let (ay0, ay1) = (a[1].min(b[1]), a[1].max(b[1]));
+        let (z_lo, z_hi) = (za.min(zb), za.max(zb));
         let test = |i: usize, left: &mut f64, seen_partial: &mut Vec<usize>| -> bool {
             let s = self.get(i);
             if Some(i) == ignore || s.see_through >= 1.0 {
+                return false;
+            }
+            let top = if matches!(s.owner, Owner::Building(_)) { s.ridge } else { s.top };
+            if z_lo >= top || z_hi <= s.base {
+                return false;
+            }
+            let bb = s.bb;
+            if bb[2] < ax0 || bb[0] > ax1 || bb[3] < ay0 || bb[1] > ay1 {
                 return false;
             }
             let cross = match &s.form {
