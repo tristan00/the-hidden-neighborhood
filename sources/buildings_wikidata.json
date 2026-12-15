@@ -41,6 +41,15 @@
    {
     "var": "basement",
     "prop": "P1139"
+   },
+   {
+    "var": "height",
+    "prop": "P2048",
+    "unit": "Q11573"
+   },
+   {
+    "var": "style",
+    "prop": "P149"
    }
   ],
   "chunk": 50,
@@ -59,9 +68,27 @@
     "wall_material": "material",
     "levels": "floors",
     "levels_underground": "basement",
+    "height": "height",
+    "architecture": "style",
     "register_id": "item"
    },
    "codes": {
+    "architecture": [
+     ["Q176483", "gothic"],
+     ["Q37853", "baroque"],
+     ["Q236122", "renaissance"],
+     ["Q54111", "neoclassical"],
+     ["Q46261", "romanesque"],
+     ["Q34636", "art_nouveau"],
+     ["Q173782", "art_deco"],
+     ["Q245188", "modern"],
+     ["Q994776", "brutalist"],
+     ["Q186363", "neo_gothic"],
+     ["Q47824", "plateresque"],
+     ["Q15011985", "mudejar"],
+     ["Q747198", "herrerian"],
+     ["Q1295040", "eclectic"]
+    ],
     "wall_material": [
      [
       "Q40089",

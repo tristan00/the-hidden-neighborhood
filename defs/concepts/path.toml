@@ -119,3 +119,12 @@ box_ = [0.0, 0.0]
 arc = 0.0
 equipment = ""
 height = 0.0
+# multi-sport court (OSM sport=multi): futsal / handball / multi-use games area, 40 x 20 m (FIFA Futsal Laws of the Game Law 1: 38-42 x 20-25 m, goals 2 m high)
+[pitch.sport.multi]
+size = [40.0, 20.0]
+halfway = true
+circle = 3.0
+box_ = [0.0, 0.0]
+arc = 0.0
+equipment = "goal"
+height = 2.0

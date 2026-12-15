@@ -12,6 +12,10 @@
  "role": "facts",
  "adapter": "gml_wfs",
  "priority": 55,
+ "authority": {
+  "type": 45,
+  "use": 35
+ },
  "coverage": [
   [
    35.9,
@@ -64,6 +68,7 @@
     "units": "numberOfDwellings",
     "levels": "numberOfFloorsAboveGround",
     "register_id": "inspireId.Identifier.localId",
+    "floor_area": "officialArea.OfficialArea.value",
     "use": "currentUse"
    },
    "codes": {
@@ -112,6 +117,7 @@
     "units": "numberOfDwellings",
     "levels": "numberOfFloorsAboveGround",
     "register_id": "inspireId.Identifier.localId",
+    "floor_area": "officialArea.OfficialArea.value",
     "use": "currentUse"
    },
    "codes": {
@@ -159,6 +165,7 @@
     "units": "numberOfDwellings",
     "levels": "numberOfFloorsAboveGround",
     "register_id": "inspireId.Identifier.localId",
+    "floor_area": "officialArea.OfficialArea.value",
     "use": "currentUse"
    },
    "codes": {
@@ -206,6 +213,7 @@
     "units": "numberOfDwellings",
     "levels": "numberOfFloorsAboveGround",
     "register_id": "inspireId.Identifier.localId",
+    "floor_area": "officialArea.OfficialArea.value",
     "use": "currentUse"
    },
    "codes": {
@@ -253,6 +261,7 @@
     "units": "numberOfDwellings",
     "levels": "numberOfFloorsAboveGround",
     "register_id": "inspireId.Identifier.localId",
+    "floor_area": "officialArea.OfficialArea.value",
     "use": "currentUse"
    },
    "codes": {
@@ -300,6 +309,7 @@
     "units": "numberOfDwellings",
     "levels": "numberOfFloorsAboveGround",
     "register_id": "inspireId.Identifier.localId",
+    "floor_area": "officialArea.OfficialArea.value",
     "use": "currentUse"
    },
    "codes": {
@@ -347,6 +357,7 @@
     "units": "numberOfDwellings",
     "levels": "numberOfFloorsAboveGround",
     "register_id": "inspireId.Identifier.localId",
+    "floor_area": "officialArea.OfficialArea.value",
     "use": "currentUse"
    },
    "codes": {
@@ -393,6 +404,7 @@
     "units": "numberOfDwellings",
     "levels": "numberOfFloorsAboveGround",
     "register_id": "inspireId.Identifier.localId",
+    "floor_area": "officialArea.OfficialArea.value",
     "use": "currentUse"
    },
    "codes": {

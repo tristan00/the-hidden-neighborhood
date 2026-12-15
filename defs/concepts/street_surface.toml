@@ -3,7 +3,7 @@ carriage = "asphalt"
 # a street's stated surface (OSM surface=*) -> the carriageway surface drawn; the first matching
 # pattern wins; a stated surface no pattern names keeps `carriage` and is reported
 carriage_by_surface = [
-  ["asphalt|chipseal", "asphalt"],
+  ["asphalt|chipseal|paved", "asphalt"],
   ["sett|cobblestone|unhewn_cobblestone|cobblestone:flattened|stone", "sett"],
   ["paving_stones|paving_stones:*|bricks|brick|pavers|interlock", "paving"],
   ["concrete|concrete:*", "concrete"],

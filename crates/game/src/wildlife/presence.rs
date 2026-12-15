@@ -27,6 +27,8 @@ pub fn run(c: &mut Ctx, w: &WildlifeDef) -> Result<()> {
     if c.layer.species.iter().all(|p| !p.present) {
         c.note("wildlife", "species", "no species of defs/game/wildlife.toml has enough occurrence records here: no dens, no animals");
     }
-    c.note("wildlife", "cold-winter den sharing", "no climate source is read: dens sleep their warm-season number all year");
+    if c.map.season.is_none() {
+        c.note("wildlife", "cold-winter den sharing", "no climate source is read: dens sleep their warm-season number all year");
+    }
     Ok(())
 }

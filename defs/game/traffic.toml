@@ -81,6 +81,12 @@ hydrant = 4.6
 junction = 5.0
 crossing = 5.0
 hydrant = 1.0
+# ESP: Reglamento General de Circulación (RD 1428/2003), art. 91 y 94 (no estacionar en
+# intersecciones/proximidades ni pasos para peatones: 5 m; acceso a hidrantes: 1 m)
+[no_parking.ESP]
+junction = 5.0
+crossing = 5.0
+hydrant = 1.0
 
 # passing traffic: daily vehicles both ways by class where no count is in the map: the middle of
 # the urban AADT ranges of FHWA Highway Functional Classification Concepts, Criteria and Procedures

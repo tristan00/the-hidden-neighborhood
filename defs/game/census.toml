@@ -116,6 +116,37 @@ names = [
 dog_names = ["Bella", "Luna", "Balu", "Milo", "Buddy", "Nala", "Rocky", "Bruno"]
 cat_names = ["Luna", "Leo", "Milo", "Nala", "Simba", "Lilly", "Findus", "Mimi"]
 
+[country.ESP]
+# INE Censo de Población y Viviendas 2021 (18,539,223 hogares familiares, media 2.54 personas:
+# 1 persona 27.0 %, 2: 28.1 %, 3: 20.7 %, 4: 16.8 %, 5+: 7.4 %); INE Censo 2021 (menores de 18:
+# 17.2 %, 65+: 20.1 %); FEDIAF European Facts & Figures 2022 (Spain: dogs 27 %, cats 17 % of
+# households); INE Censo 2021 / movilidad (20 % without a car, 34 % with two or more); INE EPA
+# 2022 (employment rate 15-64 ~64.4 %, remote ~8 %, shift ~11 %); Ministerio de Educación (jornada
+# escolar habitual 09:00-14:30); INE Censo 2021 viviendas principales (75.3 % in 45-105 m2, mean
+# flat ~82 m2)
+size = [0.270, 0.281, 0.207, 0.168, 0.074]
+size5 = 5.5
+children = 0.172
+seniors = 0.201
+dogs = 0.27
+cats = 0.17
+cars = [0.20, 0.34]
+roles = { commuter = 0.45, home_worker = 0.08, shift = 0.11, at_home = 0.36 }
+students = 0.45
+student_age = 25
+school = [9.0, 14.5]
+weekend = [6, 7]
+apartment_m2 = 82.0
+# INE Estadística del Padrón Continuo (nombres más frecuentes por década: 1960, 1990, 2020)
+names = [
+  { from = 1900, male = ["Antonio", "José", "Manuel", "Francisco", "Juan", "Carlos", "Javier", "Miguel"], female = ["María", "Carmen", "Ana", "Isabel", "Dolores", "Pilar", "Teresa", "Rosa"] },
+  { from = 1980, male = ["David", "Daniel", "Javier", "Alejandro", "Sergio", "Pablo", "Carlos", "Adrián"], female = ["Laura", "Marta", "Cristina", "Sara", "Andrea", "Alba", "Paula", "Elena"] },
+  { from = 2010, male = ["Martín", "Mateo", "Hugo", "Leo", "Lucas", "Manuel", "Daniel", "Pablo"], female = ["Lucía", "Sofía", "Martina", "Valeria", "María", "Julia", "Paula", "Emma"] },
+]
+# nombres más frecuentes de mascotas en España (RIAC / REIAC)
+dog_names = ["Luna", "Kira", "Nala", "Lola", "Coco", "Thor", "Toby", "Max"]
+cat_names = ["Luna", "Simba", "Nala", "Milo", "Lola", "Leo", "Coco", "Mia"]
+
 # ages and bodies, the same everywhere
 [ages]
 # adults 18-64, seniors 65 up to `oldest`, children 0-17: drawn evenly within each band (the

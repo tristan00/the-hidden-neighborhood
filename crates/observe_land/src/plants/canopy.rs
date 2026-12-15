@@ -49,9 +49,21 @@ struct From {
     /// claims of this kind are roofs whose outline cells at roof height are not foliage
     #[serde(default)]
     rims: Option<String>,
+    /// cells where another raster has one of these classes (e.g. an orthophoto model's building
+    /// class) are structures, not foliage
+    #[serde(default)]
+    exclude: Option<Exclude>,
     /// heights only where another raster's class is a tree
     #[serde(default)]
     mask: Option<MaskSrc>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Exclude {
+    raster: String,
+    band: String,
+    values: Vec<f64>,
 }
 
 #[derive(Deserialize)]
@@ -73,6 +85,12 @@ struct Classes {
     band: String,
     roofs: String,
     min_cells: usize,
+    /// lowest vegetation return share accepted even when the learnt split falls below it
+    #[serde(default)]
+    min_share: f64,
+    /// highest balanced error against multi-return foliage/roofs allowed to trust the classes
+    #[serde(default)]
+    max_err: f64,
 }
 
 #[derive(Deserialize)]
@@ -168,6 +186,46 @@ fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Resul
         }
         roof
     };
+    if let Some(c) = &f.classes {
+        match r.band(&c.band) {
+            None => w.ledger.gap("canopy from the survey's vegetation classes", format!("{} has no {} band (share of the returns above the ground classed vegetation)", f.raster, c.band)),
+            Some(cb) => {
+                let roof = roof_cells(get_fps(&mut fp_cache, w, r, &c.roofs));
+                let share = |i: usize| r.data[cb].get(i) as f64;
+                let (mut fol, mut rf) = (vec![], vec![]);
+                for i in (0..n).filter(|i| v[*i] > 0.0) {
+                    if roof[i] && !mask[i] {
+                        rf.push(share(i));
+                    } else if mask[i] && !roof[i] {
+                        fol.push(share(i));
+                    }
+                }
+                // the pulse test's own error on roofs: the share of standing roof cells it calls
+                // foliage; when the survey's own vegetation classes split foliage from roofs at
+                // least as cleanly (and agree with multi-return foliage within max_err), they
+                // replace the pulse mask so multi-return returns on classed building roofs/eaves
+                // are not kept as foliage
+                let roofs: Vec<usize> = (0..n).filter(|i| roof[*i] && v[*i] > 0.0).collect();
+                let on_roofs = |f: &dyn Fn(usize) -> bool| roofs.iter().filter(|i| f(**i)).count() as f64 / roofs.len().max(1) as f64;
+                let pulse_err = on_roofs(&|i| mask[i]);
+                match split(&fol, &rf).filter(|_| fol.len() >= c.min_cells && rf.len() >= c.min_cells).map(|(cut, err)| (cut.max(c.min_share), err)) {
+                    Some((cut, err)) if on_roofs(&|i| share(i) >= cut) <= pulse_err && (c.max_err == 0.0 || err <= c.max_err) => {
+                        let cls_err = on_roofs(&|i| share(i) >= cut);
+                        let mut k = 0;
+                        for (i, m) in mask.iter_mut().enumerate() {
+                            *m = v[i] > 0.0 && share(i) >= cut;
+                            k += *m as usize;
+                        }
+                        note = format!(" classed vegetation by the survey (share >= {cut:.2}, balanced error {err:.2}; on roofs {cls_err:.2} vs pulse test's {pulse_err:.2}; {k} cells)");
+                    }
+                    other => {
+                        let e = other.map(|x| format!("{:.2}", x.1)).unwrap_or_else(|| "unmeasured".into());
+                        w.ledger.gap("canopy from the survey's vegetation classes", format!("not trusted in this cloud: balanced error {e}, calling more roof cells foliage than the pulse test ({pulse_err:.2})"));
+                    }
+                }
+            }
+        }
+    }
     if let Some(g) = &f.green {
         if let Some(img) = w.raster(&g.raster) {
             let (ni, ri) = (img.band(&g.nir).with_context(|| format!("{} has no band {}", g.raster, g.nir))?, img.band(&g.red).with_context(|| format!("{} has no band {}", g.raster, g.red))?);
@@ -214,48 +272,24 @@ fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Resul
             }
         }
     }
-    if let Some(c) = &f.classes {
-        match r.band(&c.band) {
-            None => w.ledger.gap("canopy from the survey's vegetation classes", format!("{} has no {} band (share of the returns above the ground classed vegetation)", f.raster, c.band)),
-            Some(cb) => {
-                let roof = roof_cells(get_fps(&mut fp_cache, w, r, &c.roofs));
-                let share = |i: usize| r.data[cb].get(i) as f64;
-                let (mut fol, mut rf) = (vec![], vec![]);
-                for i in (0..n).filter(|i| v[*i] > 0.0) {
-                    if roof[i] && !mask[i] {
-                        rf.push(share(i));
-                    } else if mask[i] && !roof[i] {
-                        fol.push(share(i));
-                    }
-                }
-                // the pulse test's own error on roofs: the share of standing roof cells it calls
-                // foliage; the classes are used when they call no more of them foliage
-                let roofs: Vec<usize> = (0..n).filter(|i| roof[*i] && v[*i] > 0.0).collect();
-                let on_roofs = |f: &dyn Fn(usize) -> bool| roofs.iter().filter(|i| f(**i)).count() as f64 / roofs.len().max(1) as f64;
-                let pulse_err = on_roofs(&|i| mask[i]);
-                match split(&fol, &rf).filter(|_| fol.len() >= c.min_cells && rf.len() >= c.min_cells) {
-                    Some((cut, err)) if on_roofs(&|i| share(i) >= cut) <= pulse_err => {
-                        let mut k = 0;
-                        for (i, m) in mask.iter_mut().enumerate() {
-                            if !*m && v[i] > 0.0 && share(i) >= cut {
-                                *m = true;
-                                k += 1;
-                            }
-                        }
-                        note += &format!(" or classed vegetation by the survey (share >= {cut:.2}, balanced error {err:.2}; on roofs no more than the pulse test's {pulse_err:.2}; {k} cells)");
-                    }
-                    other => {
-                        let e = other.map(|x| format!("{:.2}", x.1)).unwrap_or_else(|| "unmeasured".into());
-                        w.ledger.gap("canopy from the survey's vegetation classes", format!("not trusted in this cloud: balanced error {e}, calling more roof cells foliage than the pulse test ({pulse_err:.2})"));
-                    }
+    if let Some(ex) = &f.exclude {
+        if let Some(er) = w.raster(&ex.raster) {
+            let eb = er.band(&ex.band).with_context(|| format!("{} has no band {}", ex.raster, ex.band))?;
+            let mut dropped = 0;
+            for (i, m) in mask.iter_mut().enumerate() {
+                if *m && er.at(eb, r.at_px((i % r.w) as f64, (i / r.w) as f64)).is_some_and(|val| ex.values.iter().any(|&t| val == t as f32)) {
+                    *m = false;
+                    dropped += 1;
                 }
             }
+            note += &format!(", {dropped} cells excluded by {}.{}", ex.raster, ex.band);
         }
     }
     // the opening drops one-cell rims where pulses split on roof edges; a part it removes that
     // stands free of any structure and is compact (a narrow columnar crown) is kept
     let opened = morph(&morph(&mask, r.w, r.h, f.open_cells, false), r.w, r.h, f.open_cells, true);
-    let structure: Vec<bool> = (0..n).map(|i| !mask[i] && v[i] as f64 >= f.structure_min).collect();
+    let roof = f.rims.as_deref().map(|k| roof_cells(get_fps(&mut fp_cache, w, r, k)));
+    let structure: Vec<bool> = (0..n).map(|i| (!mask[i] && v[i] as f64 >= f.structure_min) || roof.as_ref().is_some_and(|rf| rf[i])).collect();
     let near = morph(&structure, r.w, r.h, f.open_cells + 1, true);
     let removed: Vec<bool> = (0..n).map(|i| mask[i] && !opened[i]).collect();
     let mut kept = opened;
@@ -280,8 +314,8 @@ fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Resul
                 continue;
             }
             hs.sort_by(|a, b| a.total_cmp(b));
-            // the roof's own spread: its middle half of heights
-            let (lo, hi) = (hs[hs.len() / 4], hs[hs.len() - 1 - hs.len() / 4]);
+            // grazing wall and tower returns span from structure_min up to the roof's highest non-foliage cell
+            let (lo, hi) = (f.structure_min, *hs.last().unwrap());
             gen += 1;
             for &k in cells {
                 stamp[k] = gen;

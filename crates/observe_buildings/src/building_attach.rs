@@ -90,8 +90,10 @@ pub fn run(w: &mut World) -> Result<()> {
     let (mut by_group, mut by_near) = (0, 0);
     for i in 0..w.bld.len() {
         // outbuildings keep their class's guess: their few lidar cells mix in the walls and crowns
-        // beside them, so their measured tops are no guide to each other's
-        if measured[i] || !main(i, w) {
+        // beside them, so their measured tops are no guide to each other's; buildings with a stated
+        // storey count keep their own height from storeys rather than a class neighbour median
+        let stated_levels = !w.bld[i].b.inferred.iter().any(|x| x == "levels");
+        if measured[i] || stated_levels || !main(i, w) {
             continue;
         }
         let class = w.bld[i].b.class.clone();

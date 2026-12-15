@@ -28,6 +28,9 @@ pub struct CrownDef {
     pub smooth: f64,
     /// crowns narrower than this (m) are not trees (poles, posts)
     pub min_crown: f64,
+    /// crowns narrower than this share of their height are not trees (spires, cranes, wall slivers)
+    #[serde(default)]
+    pub min_crown_per_height: f64,
     /// raster, band of each cell's lowest return over the ground, and band of its ground returns
     #[serde(default)]
     pub base: Option<(String, String, String)>,
@@ -224,5 +227,5 @@ pub fn find(r: &Raster, band: usize, d: &CrownDef, w: &World) -> Vec<Crown> {
             out.push(Crown { p: r.at_px(at.0 as f64, at.1 as f64), height: raw(hi.0, hi.1), crown: crown.min(d.max_crown), base: b, cells: heights, cell_m: pm });
         }
     }
-    out.into_iter().filter(|c| c.crown >= d.min_crown).filter(|c| w.in_bounds(c.p)).collect()
+    out.into_iter().filter(|c| c.crown >= d.min_crown && c.crown >= d.min_crown_per_height * c.height).filter(|c| w.in_bounds(c.p)).collect()
 }

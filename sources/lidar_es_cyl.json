@@ -1,0 +1,131 @@
+{
+ "id": "lidar_es_cyl",
+ "name": "Spain, Castilla y Leon lidar: PNOA-LiDAR 3rd coverage 2025 via ITACyL (classified LAZ, 1 km tiles)",
+ "license": "CC BY 4.0 (IGN-CNIG PNOA-LiDAR / ITACyL Junta de Castilla y Leon)",
+ "notes": [
+  "ITACyL (Instituto Tecnologico Agrario de Castilla y Leon, https://ftp.itacyl.es/cartografia/02_Altimetria/023_LIDAR/2025/) publishes the region's 3rd-coverage PNOA-LiDAR 2025 classified LAS 1.4 / LAZ 1 x 1 km tiles grouped by MTN50 sheet folder H50_<sheet>/.",
+  "Tile file names follow PNOA-LIDAR-2025-CyL_H05-<sheet>_<subsheet>_<east_km>-<north_km>_NPC01.laz where east_km and north_km are the north-west corner (x / 1000, y1 / 1000) in ETRS89 / UTM 30N (EPSG:25830), heights EGM08 Alicante (metres). Verified on 0372 Valladolid (tile 356-4613: 8.63 pts/m2, bounds 356000..357000 x 4612000..4613000).",
+  "Sheet lookup uses defs/index/es_cyl_mtn50.json (239 published H50_* sheet boxes from ITACyL's official Hojas_CyL_MTN-50k_ETRS89_ hu30 shapefile).",
+  "ASPRS LAS 1.4 classification verified on tile 356-4613: 1 unclassified, 2 ground, 3 low vegetation, 4 medium vegetation, 5 high vegetation, 6 building, 7 low noise, 12 overlap. Ground = [2], noise = [7, 18], vegetation = [3, 4, 5].",
+  "Raster parameters and barrier/vegetation bands match sources/lidar_fr.json (0.5 m cells)."
+ ],
+ "role": "raster",
+ "adapter": "las_tiles",
+ "priority": 0,
+ "coverage": [
+  [
+   40.05,
+   -7.1,
+   43.25,
+   -1.75
+  ]
+ ],
+ "countries": [
+  "ESP"
+ ],
+ "sample": [
+  41.65468,
+  -4.72128
+ ],
+ "provides": "lidar",
+ "tile_zoom": 0,
+ "params": {
+  "tiles": {
+   "kind": "grid",
+   "size": [
+    1000.0,
+    1000.0
+   ],
+   "name": "{x/1000}-{y1/1000}",
+   "sheet_boxes": "defs/index/es_cyl_mtn50.json",
+   "editions": [
+    {
+     "label": "PNOA-LiDAR 2025",
+     "list": "https://ftp.itacyl.es/cartografia/02_Altimetria/023_LIDAR/2025/H50_{sheet}/",
+     "open": "href=\"",
+     "close": "\"",
+     "prefix": "PNOA-LIDAR-2025-CyL_H05-{sheet}_",
+     "contains": "_{x/1000}-{y1/1000}_",
+     "suffix": ".laz",
+     "url": "https://ftp.itacyl.es/cartografia/02_Altimetria/023_LIDAR/2025/H50_{sheet}/{key}"
+    }
+   ]
+  },
+  "crs": "EPSG:25830",
+  "cell": 0.5,
+  "fill": 1.0,
+  "ground": [
+   2
+  ],
+  "noise": [
+   7,
+   18
+  ],
+  "above": 2.0,
+  "low_min": 0.5,
+  "mid": [
+   0.8,
+   2.5
+  ],
+  "vegetation": [
+   3,
+   4,
+   5
+  ],
+  "profile": [
+   0.25,
+   0.55,
+   0.85,
+   1.15,
+   1.45,
+   1.75,
+   2.05,
+   2.5
+  ],
+  "script": "tools/raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "laspy",
+    "laspy"
+   ],
+   [
+    "lazrs",
+    "lazrs"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ],
+   [
+    "scipy",
+    "scipy"
+   ],
+   [
+    "pyproj",
+    "pyproj"
+   ]
+  ],
+  "bands": [
+   "dtm",
+   "dsm",
+   "height",
+   "multi",
+   "first",
+   "count",
+   "density",
+   "low",
+   "mid",
+   "ground",
+   "mid_veg",
+   "prof0",
+   "prof1",
+   "prof2",
+   "prof3",
+   "prof4",
+   "prof5",
+   "prof6",
+   "veg"
+  ]
+ }
+}
