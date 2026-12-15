@@ -54,6 +54,7 @@ ease = 0.12
 froude = 0.5
 duty = 0.62
 phases = { l = 0.0, r = 0.5, lh = 0.0, lf = 0.25, rh = 0.5, rf = 0.75 }
+pose = "walk"
 # running: the swinging foot rises to about a third of leg height (knee flexed past 90 degrees in
 # swing) and the elbows are held bent near 90 degrees (Novacheck, T. F. (1998) "The biomechanics
 # of running", Gait & Posture 7: 77-95)

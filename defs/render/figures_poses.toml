@@ -15,6 +15,10 @@
 # swim, squeeze. A key a template does not list is shown as its rest pose.
 
 [pose.biped.stand]
+# natural relaxed elbow bend while walking (prevents stiff mannequin arms during stride)
+[pose.biped.walk]
+bones = { spine = [0.0, 2.0, 0.0], forearm_l = [0.0, -16.0, 0.0] }
+sym = true
 # held while running (Novacheck 1998, see figures_motion.toml): the trunk leant forward a few
 # degrees, the elbows bent
 [pose.biped.run]
@@ -216,11 +220,21 @@ ik = []
 bones = { wing_l = [90.0, 0.0, -90.0], thigh_l = [0.0, 60.0, 0.0] }
 sym = true
 ik = []
-cycle = [{ bone = "wing_l", axis = 1, amp = 40.0, rate = 6.0 }, { bone = "wing_r", axis = 1, amp = 40.0, rate = 6.0 }]
+cycle = [
+  { bone = "wing_l", axis = 1, amp = 40.0, rate = 6.0 },
+  { bone = "wing_r", axis = 1, amp = 40.0, rate = 6.0 },
+  { bone = "wingtip_l", axis = 1, amp = 22.0, rate = 6.0, phase = 0.22 },
+  { bone = "wingtip_r", axis = 1, amp = 22.0, rate = 6.0, phase = 0.22 },
+]
 [pose.bird.flee]
 bones = { wing_l = [90.0, 0.0, -90.0] }
 sym = true
-cycle = [{ bone = "wing_l", axis = 1, amp = 40.0, rate = 6.0 }, { bone = "wing_r", axis = 1, amp = 40.0, rate = 6.0 }]
+cycle = [
+  { bone = "wing_l", axis = 1, amp = 40.0, rate = 6.0 },
+  { bone = "wing_r", axis = 1, amp = 40.0, rate = 6.0 },
+  { bone = "wingtip_l", axis = 1, amp = 22.0, rate = 6.0, phase = 0.22 },
+  { bone = "wingtip_r", axis = 1, amp = 22.0, rate = 6.0, phase = 0.22 },
+]
 
 # Props, in metres from the head of the bone that holds them, in the body's rest frame (a hand's
 # head is the wrist; at rest the hand hangs down -z). Sizes of the everyday objects: a phone

@@ -373,18 +373,40 @@ fn one(b: &mut Builder, v: &Vehicle, d: &Def) {
     }
     if rs1 > rs0 {
         let rh = rs1 - rs0;
+        // 3D rear bumper + dark lower diffuser apron
         let rc = at(-0.025 * inv_len, 0.0, 0.0);
         b.boxy([rc[0], rc[1]], side, hw_r * 1.88, 0.06, rs0, rs0 + rh * 0.30, &trim);
-        let ts = -0.014 * inv_len;
+        let diff_c = at(-0.032 * inv_len, 0.0, 0.0);
+        b.boxy([diff_c[0], diff_c[1]], side, hw_r * 1.32, 0.02, rs0 + 0.01, rs0 + rh * 0.14, &well_dark);
+        // recessed dark taillight housings framing ruby lamps, outer amber indicators & reverse strips
+        let tb = -0.011 * inv_len;
+        let ts = -0.017 * inv_len;
         for x in [-1.0, 1.0] {
-            let (xa, xb) = (x * hw_r * 0.54, x * hw_r * 0.91);
+            let (xa, xb) = (x * hw_r * 0.50, x * hw_r * 0.92);
             let (lo_x, hi_x) = (xa.min(xb), xa.max(xb));
-            b.quad(at(ts, hi_x, rs0 + rh * 0.52), at(ts, lo_x, rs0 + rh * 0.52), at(ts, lo_x, rs0 + rh * 0.82), at(ts, hi_x, rs0 + rh * 0.82), &tail);
-            // crisp white reverse-light accent band along lower edge of taillight
-            b.quad(at(ts, hi_x, rs0 + rh * 0.44), at(ts, lo_x, rs0 + rh * 0.44), at(ts, lo_x, rs0 + rh * 0.52), at(ts, hi_x, rs0 + rh * 0.52), &plate_paint);
+            b.quad(at(tb, hi_x, rs0 + rh * 0.42), at(tb, lo_x, rs0 + rh * 0.42), at(tb, lo_x, rs0 + rh * 0.85), at(tb, hi_x, rs0 + rh * 0.85), &well_dark);
+            let inset = (hi_x - lo_x) * 0.06;
+            let (lx, hx) = (lo_x + inset, hi_x - inset);
+            let split = if x > 0.0 { lx + (hx - lx) * 0.74 } else { lx + (hx - lx) * 0.26 };
+            let (m0, m1, a0, a1) = if x > 0.0 { (lx, split, split, hx) } else { (split, hx, lx, split) };
+            b.quad(at(ts, m1, rs0 + rh * 0.54), at(ts, m0, rs0 + rh * 0.54), at(ts, m0, rs0 + rh * 0.81), at(ts, m1, rs0 + rh * 0.81), &tail);
+            b.quad(at(ts, a1, rs0 + rh * 0.54), at(ts, a0, rs0 + rh * 0.54), at(ts, a0, rs0 + rh * 0.81), at(ts, a1, rs0 + rh * 0.81), &amber);
+            b.quad(at(ts, hx, rs0 + rh * 0.45), at(ts, lx, rs0 + rh * 0.45), at(ts, lx, rs0 + rh * 0.53), at(ts, hx, rs0 + rh * 0.53), &plate_paint);
         }
-        let rps = -0.014 * inv_len;
-        b.quad(at(rps, 0.22, rs0 + rh * 0.34), at(rps, -0.22, rs0 + rh * 0.34), at(rps, -0.22, rs0 + rh * 0.50), at(rps, 0.22, rs0 + rh * 0.50), &plate_paint);
+        // recessed licence plate surround + crisp European plate + subtle central badge
+        b.quad(at(tb, 0.26, rs0 + rh * 0.32), at(tb, -0.26, rs0 + rh * 0.32), at(tb, -0.26, rs0 + rh * 0.53), at(tb, 0.26, rs0 + rh * 0.53), &well_dark);
+        let rps = -0.017 * inv_len;
+        b.quad(at(rps, 0.23, rs0 + rh * 0.34), at(rps, -0.23, rs0 + rh * 0.34), at(rps, -0.23, rs0 + rh * 0.50), at(rps, 0.23, rs0 + rh * 0.50), &plate_paint);
+        // subtle tailpipe tip on passenger bodies
+        if !is_boxy {
+            let ex = at(-0.03 * inv_len, -hw_r * 0.62, rs0 + 0.03);
+            b.boxy([ex[0], ex[1]], fwd, 0.08, 0.06, ex[2] - 0.025, ex[2] + 0.025, &Paint::new("rail", d.rim));
+        }
+    }
+    // subtle roof shark-fin antenna on passenger cars
+    if matches!(v.body.as_str(), "saloon" | "hatchback" | "suv") {
+        let fin = at(0.32, 0.0, v.height + roof_crown);
+        b.boxy([fin[0], fin[1]], fwd, 0.14, 0.028, fin[2] - 0.01, fin[2] + 0.055, &trim);
     }
     // side mirrors on stalks + subtle side door handles on passenger bodies
     if matches!(v.body.as_str(), "saloon" | "hatchback" | "suv" | "pickup" | "van") {

@@ -12,6 +12,19 @@ use anyhow::Result;
 use map::schema::Map;
 use render_kit::{Builder, Grid, Piece};
 
+/// 8 symmetry orientations (4 rotations x mirror) of the 0.5 m x 0.5 m sprig-cluster tile so
+/// repeated leaf cards on trees, shrubs, and hedges never form visible wallpaper stamps
+pub(crate) fn sprig_uv(variant: usize) -> [[f32; 2]; 4] {
+    const BASE: [[f32; 2]; 4] = [[0.0, 0.0], [0.5, 0.0], [0.5, 0.5], [0.0, 0.5]];
+    let r = variant & 3;
+    let u = [BASE[r], BASE[(r + 1) & 3], BASE[(r + 2) & 3], BASE[(r + 3) & 3]];
+    if (variant & 4) != 0 {
+        [u[1], u[0], u[3], u[2]]
+    } else {
+        u
+    }
+}
+
 /// material keys (defs/render/materials.toml)
 pub const MATERIALS: &[&str] = &["bark", "foliage", "foliage/oval", "foliage/lobed", "foliage/heart", "foliage/palmate", "foliage/wedge", "foliage/needle"];
 

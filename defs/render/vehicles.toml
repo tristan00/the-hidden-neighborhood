@@ -7,7 +7,7 @@
 # the form drawn for a vehicle whose body no row names (a plain box-like body)
 unstated = "box"
 # glazing and tyres
-glass = [36, 46, 54]
+glass = [22, 30, 38]
 tyre = [28, 29, 31]
 rim = [195, 200, 208]
 trim = [38, 40, 44]

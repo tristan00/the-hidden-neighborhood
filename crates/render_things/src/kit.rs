@@ -90,7 +90,17 @@ pub fn draw(b: &mut Builder, map: &Map, kit: &Kit, vehicles: &[String], skip: &s
                 }
                 let colour = p.attrs.get("colour").and_then(|c| map::colour::parse(c));
                 let sign_text = if kind.as_ref() == "street_name_sign" { p.text.split('|').next().unwrap_or("") } else { "" };
-                let t = Thing { p: p.p, out, z: 0.0, size, nums, attrs: &p.attrs, colour, text: sign_text };
+                // assign perpendicular traffic-signal aspects contrasting red/green phases when unstated
+                let mut signal_attrs;
+                let attrs = if kind.as_ref() == "traffic_signal" && !p.attrs.contains_key("phase") {
+                    signal_attrs = p.attrs.clone();
+                    let ns = out[1].abs() >= out[0].abs();
+                    signal_attrs.insert("phase".into(), if ns { "green" } else { "red" }.into());
+                    &signal_attrs
+                } else {
+                    &p.attrs
+                };
+                let t = Thing { p: p.p, out, z: 0.0, size, nums, attrs, colour, text: sign_text };
                 if !kit.draw(&mut local, &kind, &t).map_err(|e| anyhow!("defs/render/parts.toml {e}"))? {
                     *unknown.entry(kind.into_owned()).or_default() += 1;
                 }

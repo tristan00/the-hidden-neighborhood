@@ -350,8 +350,8 @@ fn swell(p: vec3<f32>, t: f32, footprint: f32) -> vec3<f32> {
         slope += g_world * (rms * weights[k] * 0.72) * keep;
     }
     // subtle phase-warped directional wind trains so swell carries directional rhythm without grid stripes
-    let warp = (vnoise(p.xz * 0.22 + vec2<f32>(t * 0.08, -t * 0.05)) - 0.5) * 2.2;
-    let train_share = rms * 0.16;
+    let warp = (vnoise(p.xz * 0.22 + vec2<f32>(t * 0.08, -t * 0.05)) - 0.5) * 3.2;
+    let train_share = rms * 0.10;
     for (var k = 0u; k < 3u; k++) {
         let w = surface.waves[k];
         let kk = TAU / w.x;
@@ -466,7 +466,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let slick = (vnoise(p.xz * 0.055) * 0.65 + vnoise(p.xz * 0.16 + vec2<f32>(7.1, 13.4)) * 0.35 - 0.5) * 0.045;
         rough = clamp(mix(rough, min(sqrt(surface.water.x * 0.28), 0.16), blend) + slick, 0.025, 0.24);
         let facing = clamp(dot(pbr_input.N, view_dir), 0.0, 1.0);
-        colour = colour * (0.22 + 0.78 * pow(facing, 0.75)) * select(1.0, surface.water.z, kind > 2.5);
+        // real horizon sky is dimmer than overhead mean sky under overcast and at night;
+        // damp grazing occlusion (both specular IBL and ambient reflection) so rivers stay deep
+        // glossy dark-blue at night and cool steel-grey in rain instead of glowing brighter than sky
+        let night_k = 1.0 - smoothstep(0.0, max(surface.place.w, 1.0), surface.place.x);
+        let horizon_damp = mix(0.32, 0.92, smoothstep(0.03, 0.38, facing));
+        let water_occ = mix(horizon_damp, horizon_damp * 0.44, night_k);
+        pbr_input.specular_occlusion = pbr_input.specular_occlusion * water_occ;
+        pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * water_occ;
+        colour = colour * (0.18 + 0.82 * pow(facing, 0.80)) * select(1.0, surface.water.z, kind > 2.5);
     } else if (kind > 3.5 && kind < 4.5) {
         // canopy internal multiple scattering: green leaves transmit ~45% of scattered sunlight
         // with a warm chlorophyll shift, keeping shaded crowns lush instead of crushed black

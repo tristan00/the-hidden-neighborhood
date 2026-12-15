@@ -266,14 +266,23 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
                 }
             }
             b.cap(&poly, &|_| body.eave, &roof);
-            // architectural parapet coping rim around flat-roofed walled buildings
+            // architectural parapet wall + overhanging coping cap around flat-roofed walled buildings,
+            // plus a subtle projecting plinth cap / cornice band along exterior walls
             if body.structure == Kind::Walled && !glasshouse {
+                let tall = (body.eave - floor) > 4.2;
+                let para_h = if tall { 0.34 } else { 0.18 };
                 let coping = Paint::new("trim", render_kit::scale(d.openings.sill.colour, 0.92));
                 let outer = open_ring(poly[0]);
                 for i in 0..outer.len() {
                     let (a, c) = (outer[i], outer[(i + 1) % outer.len()]);
                     if (c[0] - a[0]).hypot(c[1] - a[1]) > 0.05 {
-                        b.bar(a, c, 0.22, body.eave - 0.04, body.eave + 0.14, &coping);
+                        // parapet upstand in wall finish topped by overhanging stone/metal coping
+                        b.bar(a, c, 0.20, body.eave - 0.04, body.eave + para_h - 0.07, &wall);
+                        b.bar(a, c, 0.28, body.eave + para_h - 0.07, body.eave + para_h, &coping);
+                        // plinth water-table string course separating foundation plinth from facade
+                        if !body.piers && floor > z0 + 0.15 && floor < body.eave - 0.8 {
+                            b.bar(a, c, 0.09, floor - 0.06, floor + 0.04, &coping);
+                        }
                     }
                 }
             }
