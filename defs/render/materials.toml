@@ -79,7 +79,7 @@ deck = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "weatherb
 track = { roughness = 0.35, metallic = 1.0, reflectance = 0.5, wet = false, snow = false, solid = false }
 sleeper = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false }
 ballast = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, triplanar = true }
-vehicle = { roughness = 0.4, metallic = 0.0, reflectance = 0.5, wet = true, snow = true, solid = true }
+vehicle = { roughness = 0.22, metallic = 0.2, reflectance = 0.6, wet = true, snow = true, solid = true }
 fabric = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, wet = true, snow = false, solid = true }
 # interiors (render_buildings interior.rs): room floors, inner walls (plaster), stairs (timber)
 floor = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
@@ -341,12 +341,13 @@ layer = [
 ]
 
 [texture.flags]
-# concrete or stone flags 450 x 450 mm with 5 mm joints (BS 7263-1 / EN 1339 type 450 x 450)
-tile = [0.9, 0.9]
+# concrete or stone flags 450 x 450 mm with 5 mm joints (BS 7263-1 / EN 1339 type 450 x 450),
+# 4 x 4 flags per tile so large plazas vary naturally without a 2x2 checker repeat
+tile = [1.8, 1.8]
 pixels = 512
 layer = [
-    { kind = "courses", unit = [0.45, 0.45], joint = [0.005, 0.005], offset = 0.0, spread = 0.08, joint_tone = 0.7, relief = 0.004, bevel = 0.002, rough = [0.8, 0.9] },
-    { kind = "noise", size = 0.15, octaves = 3, tone = 0.06, relief = 0.0003, rough = 0.05 },
+    { kind = "courses", unit = [0.45, 0.45], joint = [0.005, 0.005], offset = 0.0, spread = 0.10, joint_tone = 0.76, relief = 0.004, bevel = 0.002, rough = [0.8, 0.9] },
+    { kind = "noise", size = 0.3, octaves = 3, tone = 0.07, relief = 0.0004, rough = 0.05 },
 ]
 
 [texture.setts]
@@ -478,8 +479,8 @@ anti_tile_m = 7.0
 # large-scale tonal and roughness variation across matte walls, roofs and ground (m, tone share,
 # roughness delta), breaking up flat expanses and creating patchy wet sheen in rain
 macro_m = 11.0
-macro_tone = 0.08
-macro_rough = 0.08
+macro_tone = 0.11
+macro_rough = 0.10
 
 [look.rooms]
 # a room 4 m along the pane and 5 m deep (a living room of 16-20 m2: Neufert, Architects' Data, 4th

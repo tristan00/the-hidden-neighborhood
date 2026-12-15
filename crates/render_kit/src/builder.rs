@@ -53,14 +53,19 @@ impl Builder {
 
     /// a triangle, set on the ground
     pub fn tri(&mut self, a: P3, b: P3, c: P3, paint: &Paint) {
+        self.tri_n(a, b, c, None, paint);
+    }
+
+    /// a triangle with explicit per-corner normals (smooth shading), set on the ground
+    pub fn tri_n(&mut self, a: P3, b: P3, c: P3, normals: Option<[P3; 3]>, paint: &Paint) {
         let mesh = self.meshes.entry(paint.material.clone()).or_default();
         let col = paint.colour;
         let from = mesh.wear.len();
         match (&self.ground, self.lift) {
-            (None, _) => mesh.push(a, b, c, col),
-            (Some(_), Some(dz)) => mesh.push([a[0], a[1], a[2] + dz], [b[0], b[1], b[2] + dz], [c[0], c[1], c[2] + dz], col),
+            (None, _) => mesh.push_n(a, b, c, normals, col),
+            (Some(_), Some(dz)) => mesh.push_n([a[0], a[1], a[2] + dz], [b[0], b[1], b[2] + dz], [c[0], c[1], c[2] + dz], normals, col),
             (Some(g), None) if self.smooth => g.drape(a, b, c, &mut |p, q, r| mesh.push_n(p, q, r, Some([g.normal([p[0], p[1]]), g.normal([q[0], q[1]]), g.normal([r[0], r[1]])]), col)),
-            (Some(g), None) => g.drape(a, b, c, &mut |p, q, r| mesh.push(p, q, r, col)),
+            (Some(g), None) => g.drape(a, b, c, &mut |p, q, r| mesh.push_n(p, q, r, normals, col)),
         }
         if let Some(g) = paint.grain {
             // level faces' surface coordinates turned to run along the grain
@@ -84,6 +89,11 @@ impl Builder {
     pub fn quad(&mut self, a: P3, b: P3, c: P3, d: P3, paint: &Paint) {
         self.tri(a, b, c, paint);
         self.tri(a, c, d, paint);
+    }
+
+    pub fn quad_n(&mut self, a: P3, b: P3, c: P3, d: P3, normals: [P3; 4], paint: &Paint) {
+        self.tri_n(a, b, c, Some([normals[0], normals[1], normals[2]]), paint);
+        self.tri_n(a, c, d, Some([normals[0], normals[2], normals[3]]), paint);
     }
 
     /// a flat polygon (outline and holes) at heights given per point
@@ -144,40 +154,80 @@ impl Builder {
         self.quad([a[0] - v[0], a[1] - v[1], z], [b[0] - v[0], b[1] - v[1], z], [b[0] + v[0], b[1] + v[1], z], [a[0] + v[0], a[1] + v[1], z], paint);
     }
 
-    /// an upright prism of `sides` sides round c, closed at the top
+    /// an upright prism of `sides` sides round c, smooth radial walls, closed flat at the top
     pub fn cylinder(&mut self, c: Pt, r: f64, z0: f64, z1: f64, sides: usize, paint: &Paint) {
-        let ring: Vec<Pt> = (0..sides)
-            .map(|k| {
-                let a = std::f64::consts::TAU * k as f64 / sides as f64;
-                [c[0] + r * a.cos(), c[1] + r * a.sin()]
-            })
-            .collect();
-        self.walls(&ring, z0, &|_| z1, paint);
+        let mut ring = Vec::with_capacity(sides);
+        let mut dirs = Vec::with_capacity(sides);
+        for k in 0..sides {
+            let a = std::f64::consts::TAU * k as f64 / sides as f64;
+            let (sa, ca) = a.sin_cos();
+            ring.push([c[0] + r * ca, c[1] + r * sa]);
+            dirs.push([ca, sa, 0.0]);
+        }
+        for k in 0..sides {
+            let j = (k + 1) % sides;
+            let (a, b) = (ring[k], ring[j]);
+            self.quad_n([a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [a[0], a[1], z1], [dirs[k], dirs[j], dirs[j], dirs[k]], paint);
+        }
         for k in 1..sides.saturating_sub(1) {
             self.tri([ring[0][0], ring[0][1], z1], [ring[k][0], ring[k][1], z1], [ring[k + 1][0], ring[k + 1][1], z1], paint);
         }
     }
 
     /// a solid of revolution about the vertical through c from z0 to z1: outline points [t, share]
-    /// give the radius r * share at height z0 + t (z1 - z0); open ends are closed flat
+    /// give the radius r * share at height z0 + t (z1 - z0); smooth radial normals along the curved
+    /// sides, flat caps where open ends close
     #[allow(clippy::too_many_arguments)]
     pub fn revolve(&mut self, c: Pt, r: f64, z0: f64, z1: f64, outline: &[[f64; 2]], seg: usize, paint: &Paint) {
         if outline.len() < 2 {
             return;
         }
+        let h = z1 - z0;
+        let seg_n: Vec<[f64; 2]> = outline
+            .windows(2)
+            .map(|w| {
+                let (dr, dz) = (r * (w[1][1] - w[0][1]), h * (w[1][0] - w[0][0]));
+                let l = dz.hypot(dr).max(f64::EPSILON);
+                [dz / l, -dr / l]
+            })
+            .collect();
+        let ring_n: Vec<[f64; 2]> = (0..outline.len())
+            .map(|k| {
+                let (mut nr, mut nz) = (0.0, 0.0);
+                if k > 0 {
+                    nr += seg_n[k - 1][0];
+                    nz += seg_n[k - 1][1];
+                }
+                if k < seg_n.len() {
+                    nr += seg_n[k][0];
+                    nz += seg_n[k][1];
+                }
+                let l = nr.hypot(nz).max(f64::EPSILON);
+                [nr / l, nz / l]
+            })
+            .collect();
         let at = |k: usize, i: usize| -> P3 {
             let a = std::f64::consts::TAU * i as f64 / seg as f64;
             let [t, s] = outline[k];
-            [c[0] + r * s * a.cos(), c[1] + r * s * a.sin(), z0 + t * (z1 - z0)]
+            [c[0] + r * s * a.cos(), c[1] + r * s * a.sin(), z0 + t * h]
+        };
+        let nrm = |k: usize, i: usize| -> P3 {
+            let [nr, nz] = ring_n[k];
+            if outline[k][1] <= 0.0 && nz.abs() > 0.7 {
+                return [0.0, 0.0, nz.signum()];
+            }
+            let a = std::f64::consts::TAU * i as f64 / seg as f64;
+            [nr * a.cos(), nr * a.sin(), nz]
         };
         for k in 0..outline.len() - 1 {
             for i in 0..seg {
                 let (a, b, cc, d) = (at(k, i), at(k, i + 1), at(k + 1, i + 1), at(k + 1, i));
+                let (na, nb, nc, nd) = (nrm(k, i), nrm(k, i + 1), nrm(k + 1, i + 1), nrm(k + 1, i));
                 if outline[k][1] > 0.0 {
-                    self.tri(a, b, cc, paint);
+                    self.tri_n(a, b, cc, Some([na, nb, nc]), paint);
                 }
                 if outline[k + 1][1] > 0.0 {
-                    self.tri(a, cc, d, paint);
+                    self.tri_n(a, cc, d, Some([na, nc, nd]), paint);
                 }
             }
         }
@@ -186,7 +236,7 @@ impl Builder {
             if outline[k][1] <= 0.0 {
                 continue;
             }
-            let z = z0 + outline[k][0] * (z1 - z0);
+            let z = z0 + outline[k][0] * h;
             for i in 0..seg {
                 let (p, q) = (at(k, i), at(k, i + 1));
                 if up {
@@ -240,5 +290,18 @@ mod tests {
         assert_eq!(pieces.len(), 1);
         assert_eq!(pieces[0].mesh.positions.len(), 6);
         assert!(pieces[0].mesh.normals.iter().all(|n| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1.0).abs() < 1e-4));
+    }
+
+    #[test]
+    fn cylinder_and_revolve_emit_smooth_unit_radial_normals() {
+        let mut b = Builder::new(None);
+        let paint = Paint::new("bark", [95, 75, 55]);
+        b.cylinder([0.0, 0.0], 1.0, 0.0, 2.0, 8, &paint);
+        b.revolve([5.0, 0.0], 1.0, 0.0, 2.0, &[[0.0, 0.0], [0.5, 1.0], [1.0, 0.0]], 8, &paint);
+        b.tube([0.0, 5.0, 0.0], [0.0, 5.0, 2.0], 0.5, 8, &paint);
+        let m = &b.finish()[0].mesh;
+        assert!(m.normals.iter().all(|n| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1.0).abs() < 1e-3));
+        // first side triangle of the cylinder has distinct radial corner normals
+        assert_ne!(m.normals[0], m.normals[1]);
     }
 }

@@ -31,6 +31,11 @@ impl Mesh {
 
     /// a triangle with a normal of its own at each corner (a smooth surface), else its face's
     pub fn push_n(&mut self, a: P3, b: P3, c: P3, normals: Option<[P3; 3]>, col: Rgb) {
+        self.push_nc(a, b, c, normals, [col; 3]);
+    }
+
+    /// a triangle with optional per-corner normals and per-corner colours
+    pub fn push_nc(&mut self, a: P3, b: P3, c: P3, normals: Option<[P3; 3]>, cols: [Rgb; 3]) {
         let n = cross(sub(b, a), sub(c, a));
         let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
         if !(l > 0.0) {
@@ -50,7 +55,7 @@ impl Mesh {
         };
         let f = |n: P3| [n[0] as f32, n[1] as f32, n[2] as f32];
         let ns = normals.map(|v| v.map(f)).unwrap_or([f(n); 3]);
-        for (p, nv) in [a, b, c].into_iter().zip(ns) {
+        for ((p, nv), col) in [a, b, c].into_iter().zip(ns).zip(cols) {
             self.positions.push([p[0] as f32, p[1] as f32, p[2] as f32]);
             self.normals.push(nv);
             self.uvs.push(uv(p));

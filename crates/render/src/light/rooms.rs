@@ -51,6 +51,11 @@ pub fn fixtures(map: &Map, d: &RoomsDef) -> Vec<([f64; 3], f64, f64)> {
     for it in &map.interiors {
         let Some(bl) = map.buildings.get(it.building) else { continue };
         for lvl in &it.levels {
+            // skip unlit utility spaces (crawlspaces, basements, bare rafter attics) so unshadowed
+            // fixtures never punch glowing hotspots out through pitched roofs or foundations
+            if matches!(lvl.kind.as_str(), "crawlspace" | "attic" | "basement") {
+                continue;
+            }
             for room in &lvl.rooms {
                 let Some(ring) = room.rings.first() else { continue };
                 let area = render_kit::plane::signed_area(render_kit::plane::open_ring(ring)).abs();
@@ -65,7 +70,10 @@ pub fn fixtures(map: &Map, d: &RoomsDef) -> Vec<([f64; 3], f64, f64)> {
                 let aspect = dx.max(dy) / dx.min(dy).max(1.0);
                 let n = ((area / d.area_per_fixture).max(aspect).ceil() as usize).clamp(1, d.max);
                 let flux = lux * area / (d.utilisation * d.maintenance) / n as f64;
-                let z = bl.base + lvl.z + (lvl.height - d.drop).max(lvl.height * 0.5);
+                let mut z = bl.base + lvl.z + (lvl.height - d.drop).max(lvl.height * 0.5);
+                if bl.ridge > bl.eave {
+                    z = z.min((bl.base + bl.eave - 0.35).max(bl.base + lvl.z + 0.4));
+                }
                 for k in 0..n {
                     let f = (k as f64 + 0.5) / n as f64;
                     let p = if along_x { [lo[0] + (hi[0] - lo[0]) * f, (lo[1] + hi[1]) / 2.0] } else { [(lo[0] + hi[0]) / 2.0, lo[1] + (hi[1] - lo[1]) * f] };

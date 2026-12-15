@@ -31,7 +31,7 @@ pub struct Trim {
     ao_shades: Vec<f64>,
     ceiling: Rgb,
     /// the ceiling stands this far (m) under the roof's surface (the roof's build-up)
-    roof_depth: f64,
+    pub roof_depth: f64,
     /// rafters: width, depth, spacing (m); a knee wall is this high (m)
     rafter: [f64; 3],
     rafter_colour: Rgb,
@@ -100,9 +100,85 @@ impl Under {
         Some(Under { parts, eave: bl.base + bl.eave, rise })
     }
 
-    /// the roof's surface over p, if p is under it
+    /// the roof's surface over p, if p is under (or on the boundary of) a roof part
     pub fn z(&self, p: Pt) -> Option<f64> {
-        self.parts.iter().find(|(rings, _, _)| inside(rings, p)).map(|(_, pl, top)| self.eave + self.rise * pl.share(p) / top)
+        let eval = |pl: &Planes, top: f64| self.eave + self.rise * pl.share(p) / top;
+        if let Some((_, pl, top)) = self.parts.iter().find(|(rings, _, _)| inside(rings, p)) {
+            return Some(eval(pl, *top));
+        }
+        self.parts
+            .iter()
+            .find(|(rings, _, _)| rings.iter().any(|r| open_ring(r).windows(2).any(|w| seg_dist(p, w[0], w[1]) <= 1e-4) || r.len() >= 2 && seg_dist(p, r[r.len() - 1], r[0]) <= 1e-4))
+            .map(|(_, pl, top)| eval(pl, *top))
+    }
+
+    pub fn eave(&self) -> f64 {
+        self.eave
+    }
+
+    /// splits a triangle along the roof's ridge/hip planes and clips it to where the roof underside
+    /// (`roof - roof_depth`) is at or above `min_z`
+    pub fn clip_tri(&self, tri: [Pt; 3], min_z: f64, roof_depth: f64) -> Vec<[Pt; 3]> {
+        let mut out = vec![];
+        for (rings, planes, top) in &self.parts {
+            let mut pieces = vec![];
+            planes.pieces(tri, &mut pieces);
+            for piece in pieces {
+                let mid = [(piece[0][0] + piece[1][0] + piece[2][0]) / 3.0, (piece[0][1] + piece[1][1] + piece[2][1]) / 3.0];
+                if !inside(rings, mid) {
+                    continue;
+                }
+                let kept = render_kit::plane::clip(&piece, &|p| self.eave + self.rise * planes.share(p) / top - roof_depth - min_z);
+                for k in 1..kept.len().saturating_sub(1) {
+                    out.push([kept[0], kept[k], kept[k + 1]]);
+                }
+            }
+        }
+        out
+    }
+
+    /// splits wall segment `a..c` (height `z0..z1`) at roof bends and height crossings so no part
+    /// rises above the roof underside (`roof - roof_depth`)
+    pub fn wall_spans(&self, a: Pt, c: Pt, z0: f64, z1: f64, roof_depth: f64) -> Vec<(Pt, Pt, f64, f64)> {
+        let Some((u, len)) = dir(a, c) else { return vec![] };
+        let mut us = vec![0.0, len];
+        let mut bends = vec![];
+        for (_, planes, _) in &self.parts {
+            planes.edge(a, c, &mut bends);
+        }
+        for p in bends {
+            let s = (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1];
+            if s > 0.0 && s < len {
+                us.push(s);
+            }
+        }
+        us.sort_by(f64::total_cmp);
+        us.dedup_by(|x, y| (*x - *y).abs() <= 1e-4);
+        let pt = |s: f64| -> Pt { [a[0] + u[0] * s, a[1] + u[1] * s] };
+        let cap_at = |p: Pt| self.z(p).map_or(z1, |r| r - roof_depth);
+        let mut out = vec![];
+        for w in us.windows(2) {
+            let (s0, s1) = (w[0], w[1]);
+            let (r0, r1) = (cap_at(pt(s0)), cap_at(pt(s1)));
+            let mut cuts = vec![s0, s1];
+            if (r1 - r0).abs() > 1e-6 {
+                for target in [z0, z1] {
+                    let t = (target - r0) / (r1 - r0);
+                    if t > 1e-4 && t < 1.0 - 1e-4 {
+                        cuts.push(s0 + (s1 - s0) * t);
+                    }
+                }
+            }
+            cuts.sort_by(f64::total_cmp);
+            for k in cuts.windows(2) {
+                let (pa, pb) = (pt(k[0]), pt(k[1]));
+                let (ta, tb) = (cap_at(pa).min(z1), cap_at(pb).min(z1));
+                if ta > z0 + 1e-4 || tb > z0 + 1e-4 {
+                    out.push((pa, pb, ta.max(z0), tb.max(z0)));
+                }
+            }
+        }
+        out
     }
 }
 
@@ -151,10 +227,21 @@ fn free(len: f64, mut spans: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
 pub fn rooms(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, wall: Rgb, t: &Trim) {
     let top = z + lvl.height;
     let ceiling = |p: Pt| under.and_then(|u| u.z(p)).map_or(top, |r| (r - t.roof_depth).min(top));
+    let ceil_paint = Paint::new("inner_wall", t.ceiling);
     for r in &lvl.rooms {
         let tiled = t.tile_rooms.contains(&r.kind);
         for poly in polygons(&r.rings) {
-            b.cap(&poly, &|p| ceiling(p), &Paint::new("inner_wall", t.ceiling));
+            if let Some(u) = under.filter(|u| top > u.eave() - t.roof_depth) {
+                let (pts, tris) = triangulate(&poly);
+                for tri in tris.chunks(3) {
+                    let raw = [pts[tri[0] as usize], pts[tri[1] as usize], pts[tri[2] as usize]];
+                    for [p0, p1, p2] in u.clip_tri(raw, z, t.roof_depth) {
+                        b.tri([p0[0], p0[1], ceiling(p0)], [p1[0], p1[1], ceiling(p1)], [p2[0], p2[1], ceiling(p2)], &ceil_paint);
+                    }
+                }
+            } else {
+                b.cap(&poly, &|p| ceiling(p), &ceil_paint);
+            }
             for ring in &poly {
                 let pts = open_ring(ring);
                 for i in 0..pts.len() {
@@ -163,8 +250,15 @@ pub fn rooms(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, wall: 
                     let n = inward(&r.rings, a, u);
                     let off = |s: f64, k: f64| -> Pt { [a[0] + u[0] * s + n[0] * k, a[1] + u[1] * s + n[1] * k] };
                     for (s0, s1) in free(len, door_spans(lvl, a, c, u, t.frame[0] + t.wall_depth)) {
+                        let cz = ceiling(off(s0, 0.0)).min(ceiling(off(s1, 0.0)));
+                        if cz <= z {
+                            continue;
+                        }
                         let band = |b: &mut Builder, depth: f64, z0: f64, z1: f64, colour: Rgb, material: &str| {
-                            b.bar(off(s0, depth / 2.0), off(s1, depth / 2.0), depth, z0, z1, &Paint::new(material, colour));
+                            let hi = z1.min(cz);
+                            if hi > z0 {
+                                b.bar(off(s0, depth / 2.0), off(s1, depth / 2.0), depth, z0, hi, &Paint::new(material, colour));
+                            }
                         };
                         // the corner's darkening, step by step up from the floor, under the bands
                         for (k, shade) in t.ao_shades.iter().enumerate() {
@@ -175,7 +269,6 @@ pub fn rooms(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, wall: 
                             band(b, t.tile_depth, z, z + t.tile_height, t.tile_colour, "inner_wall/tile");
                         }
                         band(b, t.skirting[1], z, z + t.skirting[0], t.skirting_colour, "trim");
-                        let cz = ceiling(off((s0 + s1) / 2.0, 0.0));
                         if cz >= top - f64::EPSILON {
                             band(b, t.crown[1], top - t.crown[0], top, t.skirting_colour, "trim");
                         }
@@ -255,7 +348,7 @@ pub fn attic(b: &mut Builder, bl: &Building, lvl: &Level, z: f64, under: &Under,
 }
 
 /// interior doors: frames, leaves standing ajar, knobs (GAM70)
-pub fn doors(b: &mut Builder, lvl: &Level, z: f64, t: &Trim) {
+pub fn doors(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, t: &Trim) {
     let frame = Paint::new("trim", t.skirting_colour);
     let leaf = Paint::new("door", t.door_colour);
     let knob = Paint::new("frame", t.knob_colour);
@@ -264,7 +357,11 @@ pub fn doors(b: &mut Builder, lvl: &Level, z: f64, t: &Trim) {
         let across = dr.dir;
         let along = [-across[1], across[0]];
         let thick = lvl.walls.iter().map(|w| w.thickness).fold(0.0, f64::max) + 2.0 * fd;
-        let h = if dr.height > 0.0 { dr.height } else { lvl.height };
+        let max_h = under.and_then(|u| u.z(dr.p)).map_or(lvl.height, |r| (r - t.roof_depth - z - fw).max(0.0));
+        let h = (if dr.height > 0.0 { dr.height } else { lvl.height }).min(max_h);
+        if h <= dr.gap + 0.1 {
+            continue;
+        }
         let at = |s: f64| -> Pt { [dr.p[0] + along[0] * s, dr.p[1] + along[1] * s] };
         // jambs and head
         b.boxy(at(-dr.width / 2.0 - fw / 2.0), across, thick, fw, z, z + h + fw, &frame);
@@ -381,6 +478,37 @@ pub fn linings(b: &mut Builder, bl: &Building, t: &Trim) {
         b.boxy(at(0.0, k), u, w + 2.0 * t.casing, depth, z1, z1 + t.casing, &paint);
         if o.kind == "window" {
             b.boxy(at(0.0, t.wall_depth + t.sill[0] / 2.0 - depth), u, w + 2.0 * t.casing, t.sill[0], z0 - t.sill[1], z0, &paint);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn under_clips_attic_floor_and_walls_inside_gabled_roof() {
+        let form = crate::forms::RoofForm { kind: "ridge".into(), profile: vec![[0.0, 0.0], [1.0, 1.0]], curve: None, segments: 1, ridge: 0.5, hip_from: 1.0, apex: false };
+        let ring = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0], [0.0, 0.0]];
+        let poly = vec![&ring];
+        let planes = Planes::of([1.0, 0.0], &form, &poly, &[], 1e-7);
+        let under = Under { parts: vec![(vec![ring], planes, 1.0)], eave: 2.0, rise: 3.0 };
+        let roof_depth = 0.25;
+        // attic floor at z = 3.0 only fits near the ridge (y in ~[1.67, 6.33]), not at the eaves y=0 or y=8
+        let clipped = under.clip_tri([[0.0, 0.0], [10.0, 0.0], [5.0, 8.0]], 3.0, roof_depth);
+        assert!(!clipped.is_empty());
+        for tri in &clipped {
+            for p in tri {
+                let cap = under.z(*p).unwrap() - roof_depth;
+                assert!(cap >= 3.0 - 1e-5, "clipped floor vertex at {p:?} exceeds roof cap {cap}");
+            }
+        }
+        // wall across the gable from eave y=0 to eave y=8 (z0=0.5..z1=3.5) stays under roof cap everywhere
+        let spans = under.wall_spans([5.0, 0.0], [5.0, 8.0], 0.5, 3.5, roof_depth);
+        assert!(!spans.is_empty());
+        for (a, b, ta, tb) in spans {
+            assert!(ta <= under.z(a).unwrap() - roof_depth + 1e-5);
+            assert!(tb <= under.z(b).unwrap() - roof_depth + 1e-5);
         }
     }
 }

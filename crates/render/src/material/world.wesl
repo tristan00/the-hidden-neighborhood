@@ -110,7 +110,10 @@ fn card_edge_faded(p: vec3<f32>, n: vec3<f32>, screen: vec2<f32>) -> bool {
     if (surface.look.x != 4.0 || surface.shiver.w <= 0.0) {
         return false;
     }
-    let facing = abs(dot(normalize(n), normalize(view.world_position - p)));
+    let g = cross(dpdx(p), dpdy(p));
+    let gl = length(g);
+    let gn = select(normalize(n), g / gl, gl > 1e-8);
+    let facing = abs(dot(gn, normalize(view.world_position - p)));
     return clamp(facing / surface.shiver.w, 0.0, 1.0) < fract(sin(dot(floor(screen), vec2<f32>(39.3468, 11.1353))) * 24634.6345);
 }
 
@@ -323,6 +326,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     let p = in.world_position.xyz;
     let kind = surface.look.x;
+    // preserve outward smooth crown/ground normals on double-sided foliage when the authored
+    // vertex normal already faces the viewer (avoids flipping radial tree cards or grass downward)
+    if (kind > 3.5 && kind < 4.5 && !is_front && dot(in.world_normal, pbr_input.V) > 0.0) {
+        pbr_input.world_normal = -pbr_input.world_normal;
+        pbr_input.N = -pbr_input.N;
+    }
     let up = normalize(pbr_input.world_normal).y;
     var colour = pbr_input.material.base_color.rgb;
     var rough = pbr_input.material.perceptual_roughness;
@@ -357,11 +366,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         rough = mix(rough, sqrt(surface.water.x * sqrt(2.0)), blend);
         let facing = clamp(dot(pbr_input.N, normalize(view.world_position - p)), 0.0, 1.0);
         colour = colour * facing * select(1.0, surface.water.z, kind > 2.5);
+    } else if (kind > 3.5 && kind < 4.5) {
+        // canopy internal multiple scattering: green leaves transmit ~45% of scattered sunlight
+        // with a warm chlorophyll shift, keeping shaded crowns lush instead of crushed black
+        let hemi = 0.45 + 0.55 * clamp(up * 0.5 + 0.5, 0.0, 1.0);
+        emit = colour * vec3<f32>(1.15, 1.12, 0.65) * (surface.place.x / PI) * 0.08 * hemi * sky;
     }
 
-    let wet = surface.weather.x * surface.answer.x * clamp(0.75 + 0.5 * macro01, 0.0, 1.0);
-    colour = mix(colour, colour * surface.weather.w, wet);
-    rough = mix(rough, min(rough, surface.answer.z), wet);
+    // spatially-varying rain wetness: smooth dark standing puddles on horizontal ground contrast
+    // with damp textured aggregate so wet roads gleam naturally instead of washing out flat grey
+    let puddle_n = vnoise(p.xz / 4.5) * 0.6 + vnoise((p.xz * 2.3 + vec2<f32>(11.7, 23.1)) / 4.5) * 0.4;
+    let puddle = smoothstep(0.50, 0.72, puddle_n) * smoothstep(0.7, 0.95, up);
+    let wet = surface.weather.x * surface.answer.x * clamp(0.68 + 0.55 * macro01, 0.0, 1.0);
+    let wet_albedo = mix(surface.weather.w, surface.weather.w * 0.72, puddle);
+    let wet_rough = mix(max(surface.answer.z * 2.6, 0.26), surface.answer.z * 0.6, puddle);
+    colour = mix(colour, colour * wet_albedo, wet);
+    rough = mix(rough, min(rough, wet_rough), wet);
     let snow = surface.weather.y * surface.answer.y * step(surface.weather.z, up);
     colour = mix(colour, surface.snow.rgb, snow);
     rough = mix(rough, surface.answer.w, snow);
@@ -371,9 +391,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let diffuse_rgb = select(colour, colour * alpha, clear_glass);
     pbr_input.material.base_color = vec4<f32>(diffuse_rgb, alpha);
     // one bounce from the surroundings over the share of the hemisphere that sees no sky; diffuse
-    // only (a metal reflects, it does not scatter), exposed like the rest of the light (alpha 1)
+    // only (a metal reflects, it does not scatter), exposed like the rest of the light (alpha 1);
+    // material glow (signs, lamps, signals) is tinted by the piece's own surface colour so red
+    // taillights, traffic signals and coloured signs keep their hue at night instead of washing white
     let bounce = diffuse_rgb * (1.0 - pbr_input.material.metallic) * (1.0 - sky) * surface.bounce.x;
-    pbr_input.material.emissive = vec4<f32>(pbr_input.material.emissive.rgb + bounce + emit, 1.0);
+    let glow = pbr_input.material.emissive.rgb * select(colour, vec3<f32>(1.0), kind > 0.5 && kind < 1.5);
+    pbr_input.material.emissive = vec4<f32>(glow + bounce + emit, 1.0);
     pbr_input.material.perceptual_roughness = rough;
 
     var out: FragmentOutput;
