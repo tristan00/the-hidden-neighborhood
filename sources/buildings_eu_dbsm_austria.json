@@ -51,13 +51,51 @@
    "attrs": {
     "register_id": "unique_id",
     "eave_height": "height",
-    "epoch_code": "epoch",
-    "use_code": "use",
-    "floor_area": "floor_area_m2"
+    "floor_area": "floor_area_m2",
+    "epoch": "epoch",
+    "use": "use"
    },
    "set": {
     "estimated": [
      "eave_height"
+    ]
+   },
+   "codes": {
+    "epoch": [
+     [
+      "0",
+      null
+     ],
+     [
+      "1",
+      "<=1980"
+     ],
+     [
+      "2",
+      "1980-1990"
+     ],
+     [
+      "3",
+      "1990-2000"
+     ],
+     [
+      "4",
+      "2000-2010"
+     ],
+     [
+      "5",
+      "2010-2020"
+     ]
+    ],
+    "use": [
+     [
+      "1",
+      "residential"
+     ],
+     [
+      "2",
+      "non_residential"
+     ]
     ]
    }
   }

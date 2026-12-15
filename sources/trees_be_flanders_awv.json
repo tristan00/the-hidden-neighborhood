@@ -1,0 +1,51 @@
+{
+ "id": "trees_be_flanders_awv",
+ "name": "AWV Bomen (Flanders): roadside trees along numbered roads",
+ "license": "Modellicentie Gratis Hergebruik / CC0-compatible open data (Agentschap Wegen en Verkeer / Departement MOW Vlaanderen)",
+ "notes": [
+  "WFS https://opendata.apps.mow.vlaanderen.be/opendata-geoserver/awv/wfs, typeNames awv:Bomen, GeoJSON in EPSG:4326.",
+  "Excludes felled trees (Is_geveld='true') and strips placeholder values ('-- Ongekend --', 'ongekend').",
+  "Carries Wetenschappelijke_naam (species), Nederlandse_naam (common), and Stamomtrek (trunk circumference in cm -> circumference_cm)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.68,
+   2.54,
+   51.51,
+   5.92
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "sample": [
+  51.09351,
+  4.51588
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.apps.mow.vlaanderen.be/opendata-geoserver/awv/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=awv:Bomen&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "Is_geveld": "!true"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "missing": "-- Ongekend --|ongekend|Ongekend|-- Onbekend --|onbekend",
+   "attrs": {
+    "species": "Wetenschappelijke_naam",
+    "common": "Nederlandse_naam",
+    "circumference_cm": "Stamomtrek"
+   }
+  }
+ ]
+}

@@ -120,11 +120,19 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         }
     }
     let all_hit = todo.is_empty();
+    let mut dl_failed = 0usize;
+    let mut first_err = None;
     if !to_dl.is_empty() {
         for res in to_dl.net_map(|(url, img)| net::download(url, img)) {
-            res?;
+            if let Err(e) = res {
+                dl_failed += 1;
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+            }
         }
     }
+    todo.retain(|(img, _)| img.exists());
     if !todo.is_empty() {
         sources_core::python::ensure(&p.python, &p.packages)?;
         let list: Vec<[String; 2]> = todo.iter().map(|(i, o)| [i.display().to_string(), o.display().to_string()]).collect();
@@ -138,13 +146,28 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     }
     let mut claims = vec![];
     for (Pic { id, drive, day, .. }, q) in kept {
-        let r: Value = serde_json::from_slice(&std::fs::read(cache.join(format!("{}.json", net::hash8(&id))))?)?;
+        let rp = cache.join(format!("{}.json", net::hash8(&id)));
+        if !rp.exists() {
+            continue;
+        }
+        let r: Value = serde_json::from_slice(&std::fs::read(&rp)?)?;
         let Value::Object(read) = r else { continue };
         let mut attrs: BTreeMap<String, Value> = read.into_iter().collect();
         attrs.insert("day".into(), json!(day));
         attrs.insert("drive".into(), json!(drive));
         claims.push(Claim { source: m.id.clone(), unit: m.id.clone(), fid: id, kind: "street_photo".into(), geom: Geom::Point(geo::Coord { x: q[0], y: q[1] }), attrs, priority: m.priority, attrs_only: false });
     }
+    if claims.is_empty() {
+        if let Some(e) = first_err {
+            return Err(e);
+        }
+        return Ok(Got::Nothing("no picture could be read".into()));
+    }
     let n = claims.len();
-    Ok(Got::Claims(claims, all_hit, format!("{n} pictures read outside the check's box, on days apart from its photos")))
+    let note = if dl_failed > 0 {
+        format!("{n} pictures read outside the check's box, on days apart from its photos ({dl_failed} download(s) skipped)")
+    } else {
+        format!("{n} pictures read outside the check's box, on days apart from its photos")
+    };
+    Ok(Got::Claims(claims, all_hit, note))
 }

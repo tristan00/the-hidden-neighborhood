@@ -42,24 +42,5 @@
    ]
   }
  },
- "rules": [
-  {
-   "match": {},
-   "kind": "building",
-   "geom": "area",
-   "group": "building",
-   "attrs": {
-    "register_id": "unique_id",
-    "eave_height": "height",
-    "epoch_code": "epoch",
-    "use_code": "use",
-    "floor_area": "floor_area_m2"
-   },
-   "set": {
-    "estimated": [
-     "eave_height"
-    ]
-   }
-  }
- ]
+ "rules_from": "buildings_eu_dbsm_austria"
 }

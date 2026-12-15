@@ -128,16 +128,26 @@ fn census_rates(w: &mut World) {
     if cells.is_empty() {
         return;
     }
+    // Prefer highest-priority census claims per metric so finer municipal/tract sources beat
+    // coarser regional (e.g. NUTS-3) sources while still filling metrics the finer source omits.
     let wmean = |pick: &dyn Fn(&map::claims::Claim) -> Option<(f64, f64)>| -> Option<(f64, String)> {
+        let mut best_prio = i64::MIN;
         let (mut num, mut den) = (0.0, 0.0);
         let mut src = String::new();
         for c in &cells {
             if let Some((v, wt)) = pick(c) {
                 if v.is_finite() && wt.is_finite() && wt > 0.0 {
-                    num += v * wt;
-                    den += wt;
-                    if src.is_empty() {
+                    if c.priority > best_prio {
+                        best_prio = c.priority;
+                        num = v * wt;
+                        den = wt;
                         src = c.source.clone();
+                    } else if c.priority == best_prio {
+                        num += v * wt;
+                        den += wt;
+                        if src.is_empty() {
+                            src = c.source.clone();
+                        }
                     }
                 }
             }
@@ -158,9 +168,11 @@ fn census_rates(w: &mut World) {
             ("households_5_plus_persons", 5.4),
             ("households_6_persons", 6.0),
             ("households_6_plus_persons", 6.3),
+            ("households_6_10_persons", 6.8),
             ("households_7_persons", 7.0),
             ("households_7_plus_persons", 7.3),
             ("households_8_plus_persons", 8.5),
+            ("households_11_plus_persons", 12.0),
         ];
         let (mut people, mut total, mut hits) = (0.0, 0.0, 0usize);
         for (k, mult) in BUCKETS {
@@ -259,7 +271,15 @@ fn census_rates(w: &mut World) {
         ),
         ("children_share", wmean(&|c| c.f("share_age_0_17").map(|v| (v.clamp(0.0, 1.0), pop(c).unwrap_or(1.0))).or_else(|| children_from_counts(c)))),
         ("seniors_share", wmean(&|c| c.f("share_age_65_plus").map(|v| (v.clamp(0.0, 1.0), pop(c).unwrap_or(1.0))).or_else(|| seniors_from_counts(c)))),
-        ("owner_share", wmean(&|c| c.f("owner_share").map(|v| (v.clamp(0.0, 1.0), hh(c).unwrap_or(1.0))).or_else(|| owner_from_counts(c)))),
+        (
+            "owner_share",
+            wmean(&|c| {
+                c.f("owner_share")
+                    .map(|v| (v.clamp(0.0, 1.0), hh(c).unwrap_or(1.0)))
+                    .or_else(|| c.f("owner_pct").map(|v| ((v / 100.0).clamp(0.0, 1.0), hh(c).unwrap_or(1.0))))
+                    .or_else(|| owner_from_counts(c))
+            }),
+        ),
         ("dwelling_m2", wmean(&|c| c.f("dwelling_m2").filter(|x| *x > 0.0).map(|v| (v, hh(c).unwrap_or(1.0))).or_else(|| area_from_buckets(c)))),
         ("no_car_share", wmean(&|c| c.f("no_car_share").map(|v| (v.clamp(0.0, 1.0), hh(c).unwrap_or(1.0))).or_else(|| no_car_from_counts(c)))),
         ("two_cars_share", wmean(&|c| c.f("two_cars_share").map(|v| (v.clamp(0.0, 1.0), hh(c).unwrap_or(1.0))).or_else(|| two_cars_from_counts(c)))),
@@ -368,6 +388,43 @@ mod tests {
         assert!((ch - 0.20).abs() < 1e-6, "expected 0.20 got {ch}");
         assert!((sr - 0.15).abs() < 1e-6, "expected 0.15 got {sr}");
         assert!((m2 - 66.25).abs() < 1e-6, "expected 66.25 got {m2}");
+    }
+
+    #[test]
+    fn census_rates_prefers_higher_priority_and_reads_eurostat_and_owner_pct() {
+        let place = Place { lat: 51.09, lon: 4.52, half: 250.0, label: "test".into() };
+        let claim = |src: &str, prio: i64, attrs: &[(&str, f64)]| Claim {
+            source: src.into(),
+            unit: src.into(),
+            fid: "1".into(),
+            kind: "census_area".into(),
+            geom: Geom::Point(geo::Coord { x: 0.0, y: 0.0 }),
+            attrs: attrs.iter().map(|(k, v)| ((*k).to_string(), json!(v))).collect(),
+            priority: prio,
+            attrs_only: false,
+        };
+        let ev = vec![
+            claim("eurostat_nuts3", -10, &[
+                ("households", 100000.0),
+                ("households_1_person", 30000.0),
+                ("households_2_persons", 40000.0),
+                ("households_3_persons", 15000.0),
+                ("households_4_persons", 10000.0),
+                ("households_5_persons", 3000.0),
+                ("households_6_10_persons", 1900.0),
+                ("households_11_plus_persons", 100.0),
+                ("owner_pct", 68.0),
+            ]),
+            claim("local_muni", 0, &[("households", 5000.0), ("household_size", 2.8)]),
+        ];
+        let mut w = World::new(place, ByKind::new(vec![]), ev, Ledger::default());
+        census_rates(&mut w);
+        let (hh, src) = &w.map.meta.rates["household_size"];
+        assert_eq!(src, "local_muni");
+        assert!((*hh - 2.8).abs() < 1e-6);
+        let (own, osrc) = &w.map.meta.rates["owner_share"];
+        assert_eq!(osrc, "eurostat_nuts3");
+        assert!((*own - 0.68).abs() < 1e-6);
     }
 }
 

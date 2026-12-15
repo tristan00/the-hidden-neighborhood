@@ -5,7 +5,7 @@
 # building:architecture), structure frame (USACE National Structure Inventory bldgtype, assessor
 # construction class), garage (assessor garage type, cars, attached), historic, disused, ruins,
 # basement, solar, floor area (Swiss GWR garea)
-record_attrs = ["style", "architecture", "frame", "garage", "garage_cars", "garage_attached", "historic", "disused", "ruins", "basement", "solar", "floor_area"]
+record_attrs = ["style", "architecture", "frame", "garage", "garage_cars", "garage_attached", "historic", "disused", "ruins", "basement", "solar", "floor_area", "bedrooms", "epoch"]
 
 # parcels carry the assessor's (CAMA) or cadastre's record joined to the parcel polygon
 parcel_kind = "parcel"

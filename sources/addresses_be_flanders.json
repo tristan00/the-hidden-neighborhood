@@ -1,0 +1,51 @@
+{
+ "id": "addresses_be_flanders",
+ "name": "Adressenregister (Flanders): official address points with house and unit numbers",
+ "license": "Modellicentie Gratis Hergebruik / CC0-compatible open data (Digitaal Vlaanderen, Adressenregister)",
+ "notes": [
+  "WFS https://geo.api.vlaanderen.be/Adressenregister/wfs, typeName Adressenregister:Adres, GeoJSON in EPSG:4326.",
+  "Filtered to AdresStatus='InGebruik' (excluding Gehistoreerd, Voorgesteld, Afgekeurd).",
+  "Carries Straatnaam (street), Huisnummer (housenumber) and Busnummer (unit / apartment box number) for row-house splitting and multi-dwelling unit counts."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.68,
+   2.54,
+   51.51,
+   5.92
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "sample": [
+  51.09351,
+  4.51588
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geo.api.vlaanderen.be/Adressenregister/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=Adressenregister:Adres&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "AdresStatus": "InGebruik",
+    "Huisnummer": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "Huisnummer",
+    "street": "Straatnaam",
+    "unit": "Busnummer"
+   }
+  }
+ ]
+}

@@ -6,7 +6,7 @@
   "catalogue: https://files.mobilitydatabase.org/feeds_v2.csv (keyless, the Mobility Database's published export, https://mobilitydatabase.org); columns as in its header (id, data_type, urls.authentication_type, status, provider, urls.latest, urls.direct_download, location.bounding_box.*)",
   "a feed is read when its data_type is gtfs, it needs no authentication (type 0 or empty), it is not deprecated or inactive, and its box holds the place and spans at most 8 degrees either way (the earlier version's limit: national and continental feeds such as Amtrak or intercity coaches hold every place in a country); the 3 smallest boxes first",
   "urls.latest is the catalogue's own mirror of the feed (files.mobilitydatabase.org), direct_download the agency's URL",
-  "feed size cap 32 MB (the earlier version's): larger feeds are noted, not read; tables up to 400 MB inflated; stops count within 60 m outside the square (the earlier version's pad: a stop across the edge street serves the place)",
+  "feed size cap 150 MB packed (checked only after stops.txt confirms local stops; stop_times.txt is stream-filtered to local stops without inflating whole tables into RAM); other tables up to 400 MB inflated; stops count within 60 m outside the square (the earlier version's pad: a stop across the edge street serves the place)",
   "route_type codes: GTFS Schedule reference routes.txt (0 tram, 1 subway, 2 rail, 3 bus, 4 ferry, 5 cable tram, 6 aerial lift, 7 funicular, 11 trolleybus, 12 monorail) and the extended route types of the Google Transit reference (1xx rail, 2xx coach, 4xx urban rail, 7xx bus, 8xx trolleybus, 9xx tram, 1000/1200 ferry, 1300 aerial lift, 1400 funicular)",
   "headway_s: seconds between departures at the stop (all its routes) in each period of defs/transit.toml, on the feed's busiest service day (service_date)"
  ],
@@ -48,7 +48,7 @@
   ],
   "max_span_deg": 8.0,
   "max_feeds": 3,
-  "max_feed_bytes": 33554432,
+  "max_feed_bytes": 157286400,
   "max_table_bytes": 400000000,
   "pad_m": 60.0
  },

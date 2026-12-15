@@ -49,7 +49,7 @@ base_min_share = 0.5
 circumference = { circumference = 1.0, circumference_cm = 0.01 }
 # inventories' diameters at breast height: the manifests map `dbh` in centimetres (their notes),
 # `dbh_in` in inches (1 in = 0.0254 m exactly, the international inch of 1959)
-diameter = { dbh = 0.01, dbh_in = 0.0254 }
+diameter = { dbh = 0.01, dbh_in = 0.0254, dbh_m = 1.0 }
 # heights: metres, or feet (1 ft = 0.3048 m exactly)
 height = { height = 1.0, height_ft = 0.3048 }
 # a stated circumference of 0.05-15 m (OSM) is a trunk of 0.016-4.8 m: wider is centimetres
