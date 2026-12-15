@@ -40,13 +40,17 @@ pub fn kingdoms(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result
         }
     }
     let moved = sim.agents.iter().zip(&starts).filter(|(a, s)| a.den.is_some() && crate::geom::dist(a.body.p, **s) > 1.0).count();
-    lines.push(format!("{animals} animals of {} kingdoms from their dens: {moved} went out ({} active marks, {} drops)", layer.kingdoms.len(), sim.marks.len(), sim.drops.len()));
+    let sheltered = sim.agents.iter().filter(|a| a.den.is_some() && a.sheltered).count();
+    lines.push(format!("{animals} animals of {} kingdoms from their dens: {moved} went out, {sheltered} sheltered in dens ({} active marks, {} drops)", layer.kingdoms.len(), sim.marks.len(), sim.drops.len()));
     for (k, (kg, st)) in layer.kingdoms.iter().zip(&sim.kingdoms).enumerate() {
         let contested = crate::kingdom::seat_contested(&sim, k)
             .map(|rk| format!(" [seat contested by {}]", crate::kingdom::name_of(&sim.layer, rk)))
             .unwrap_or_default();
+        let ruler = crate::kingdom::ruler_of(&sim, k)
+            .map(|r| format!("{} ({})", r.name, r.body.t.kind))
+            .unwrap_or_else(|| "none".into());
         lines.push(format!(
-            "  #{} kingdom {}: {} members, influence {}, stash {}, marks {} ({} active, {} overmarks), skirmishes {}, rallies {}, raids {}, seats_claimed {}{contested}",
+            "  #{} kingdom {} (ruler: {ruler}): {} members, influence {}, stash {}, marks {} ({} active, {} overmarks), standoffs {}, skirmishes {}, rallies {}, raids {}, gatherings {}, seats_claimed {}, dangers {}{contested}",
             crate::kingdom::rank_of(&sim, k),
             kg.name,
             kg.members,
@@ -55,11 +59,20 @@ pub fn kingdoms(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result
             st.marks_placed,
             crate::kingdom::active_marks_of(&sim, k),
             st.overmarks,
+            st.standoffs,
             st.skirmishes,
             st.rallies,
             st.raids,
+            st.gatherings,
             st.seats_claimed,
+            st.dangers.len(),
         ));
+    }
+    if !sim.chronicle.is_empty() {
+        lines.push(format!("chronicle ({} events):", sim.chronicle.len()));
+        for e in &sim.chronicle {
+            lines.push(format!("  {} [{}] {}", e.utc, e.kind, e.text));
+        }
     }
     lines.extend(sim.journal.iter().cloned());
     Ok(animals > 0 && moved > 0)

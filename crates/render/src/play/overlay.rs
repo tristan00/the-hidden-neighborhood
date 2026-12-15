@@ -201,7 +201,8 @@ pub fn update(
             }
         }
     }
-    // the feed: drain the sim's journal so it stays bounded during long play sessions
+    // the feed: drain the sim's journal so it stays bounded during long play sessions;
+    // animal players see personal/kingdom news, while observers (people / no kingdom) see the live wildlife chronicle
     let me = if a.name.is_empty() { a.body.t.kind.clone() } else { a.name.clone() };
     let my_kingdom = a.kingdom.map(|k| sim::kingdom::name_of(&s.layer, k).to_string());
     let mut fresh = Vec::new();
@@ -217,13 +218,25 @@ pub fn update(
     let s = &play.rec.sim;
     let a = &s.agents[i];
     let mut out: Vec<String> = sim::act::actions(s, i).into_iter().map(|(slot, _, hint)| format!("[{}] {hint}", settings.label(slot))).collect();
-    // who has noticed the player, and what they do about it
-    for o in s.agents.iter().filter(|o| o.present && o.id != a.id && o.mind.aware.get(&a.id).is_some_and(|w| *w >= d.noticed)) {
+    // who has noticed the player, their personal attitude, and what they do about it
+    for (j, o) in s.agents.iter().enumerate().filter(|(_, o)| o.present && !o.sheltered && o.id != a.id && o.mind.aware.get(&a.id).is_some_and(|w| *w >= d.noticed)) {
         let does = o.mind.react.as_ref().filter(|r| r.at == a.id).map_or_else(|| o.mind.activity().map_or(String::new(), |x| x.name.clone()), |r| r.does.clone());
         let who = if o.name.is_empty() { o.body.t.kind.clone() } else { format!("{} ({})", o.name, o.body.t.kind) };
-        out.push(format!("{who} has noticed you: {does}"));
+        let att = if o.role.is_empty() && !o.body.t.person && !(a.kingdom.is_some() && a.kingdom == o.kingdom) {
+            format!(" [{}]", sim::kingdom::attitude(s, j, a.id).label())
+        } else {
+            String::new()
+        };
+        out.push(format!("{who}{att} has noticed you: {does}"));
     }
-    out.extend(play.feed.iter().map(|(_, l)| l.clone()));
+    if a.kingdom.is_none() && !s.chronicle.is_empty() {
+        let start = s.chronicle.len().saturating_sub(d.feed_lines);
+        for e in &s.chronicle[start..] {
+            out.push(format!("[{}] {}", e.kind, e.text));
+        }
+    } else {
+        out.extend(play.feed.iter().map(|(_, l)| l.clone()));
+    }
     let joined = out.join("\n");
     let want_disp = if !hud_on || out.is_empty() { Display::None } else { Display::Flex };
     for (e, mut n) in &mut lines {
@@ -331,8 +344,8 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
             ring(&mut gizmos, seat, z, d.seat_ring * 1.35, colour);
         }
     }
-    for o in s.agents.iter().filter(|o| o.present && o.id != me.id) {
-        if o.mind.react.as_ref().is_some_and(|r| r.at == me.id && d.strike_does.contains(&r.does)) {
+    for o in s.agents.iter().filter(|o| o.present && !o.sheltered && o.id != me.id) {
+        if o.mind.react.as_ref().is_some_and(|r| r.at == me.id && (d.strike_does.contains(&r.does) || r.does == "warn")) {
             ring(&mut gizmos, o.body.p, o.body.z, o.body.t.radius + d.cue_ring, d.cue_strike);
         }
     }

@@ -18,6 +18,7 @@ use std::sync::OnceLock;
 pub struct Def {
     pub reach_m: f64,
     pub restock_hour: f64,
+    pub restock_share: f64,
     pub opens: BTreeMap<String, u8>,
     pub tip_kg: f64,
     pub mess_m: f64,
@@ -364,23 +365,33 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
         .agents
         .iter()
         .enumerate()
-        .find(|(j, o)| *j != i && o.present && !o.body.t.person && geom::dist(o.body.p, a.body.p) <= bl.threaten_m + o.body.t.radius);
-    if let Some((_, o)) = near_other {
+        .find(|(j, o)| *j != i && o.present && !o.sheltered && !o.body.t.person && geom::dist(o.body.p, a.body.p) <= bl.threaten_m + o.body.t.radius);
+    if let Some((j, o)) = near_other {
         let same_kingdom = a.kingdom.is_some() && a.kingdom == o.kingdom;
+        let who = if o.role.is_empty() {
+            let role_tag = if o.society_role == kingdom::SocietyRole::Ruler { ", ruler" } else { "" };
+            format!("{} ({}{role_tag})", o.name, o.body.t.kind)
+        } else {
+            o.role.clone()
+        };
         if same_kingdom {
-            v.push(("greet", Command::Greet, format!("greet kin ({})", o.body.t.kind)));
+            v.push(("greet", Command::Greet, format!("greet kin {who}")));
             if let Some(dh) = defence_hint {
                 v.push(("swipe", Command::Threaten, dh.into()));
             }
         } else {
-            let label = if o.role.is_empty() { o.body.t.kind.as_str() } else { o.role.as_str() };
-            let hostile = o.mind.react.as_ref().is_some_and(|r| r.at == a.id && (r.does == "chase" || r.does == "stalk"));
-            if let Some(dh) = defence_hint.filter(|_| hostile || o.body.t.mass > a.body.t.mass) {
-                v.push(("swipe", Command::Threaten, format!("{dh} at the {label}")));
+            let att = if o.role.is_empty() {
+                format!(" [{}]", kingdom::attitude(sim, j, a.id).label())
             } else {
-                v.push(("swipe", Command::Swipe, format!("swipe at the {label}")));
+                String::new()
+            };
+            let hostile = o.mind.react.as_ref().is_some_and(|r| r.at == a.id && matches!(r.does.as_str(), "chase" | "stalk" | "warn"));
+            if let Some(dh) = defence_hint.filter(|_| hostile || o.body.t.mass > a.body.t.mass) {
+                v.push(("swipe", Command::Threaten, format!("{dh} at {who}{att}")));
+            } else {
+                v.push(("swipe", Command::Swipe, format!("swipe at {who}{att}")));
             }
-            v.push(("greet", Command::Greet, format!("sniff and greet the {label}")));
+            v.push(("greet", Command::Greet, format!("sniff and greet {who}{att}")));
         }
     } else {
         v.push(("swipe", Command::Threaten, defence_hint.unwrap_or("threaten").into()));
@@ -493,58 +504,71 @@ fn nearest_drop(sim: &Sim, i: usize) -> Option<usize> {
         .map(|(d, _)| d)
 }
 
-/// the nearest food target for body i: a thing it smells and can get into, a dropped morsel, or
-/// its kingdom's seat cache
+/// the best safe food target for body i: evaluates risk (remembered danger spots + nearby threats),
+/// prefers home turf first, and expands across borders when local safe food is scarce; falls back
+/// to the kingdom's seat cache
 pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
     let a = &sim.agents[i];
     let p = a.body.p;
+    let kd = kingdom::def();
+    let desperate = a.vitals.hunger >= kd.hungry_forage_at;
     let open_lim = a.body.t.smell;
-    let open_lim2 = open_lim * open_lim;
-    let closed_lim = open_lim * crate::senses::def().smell.indoor_share;
-    let closed_lim2 = closed_lim * closed_lim;
+    let wide_open_lim = open_lim * kd.cross_border_smell_mult;
+    let closed_share = crate::senses::def().smell.indoor_share;
     let open_cap = opens(&a.body.t.kind);
     let can_tip_mass = a.body.t.mass >= def().tip_kg;
-    let shunned = |k: usize| a.kingdom.is_some_and(|g| kingdom::is_shunned(sim, g, k));
-    let mut best_thing: Option<(f64, usize)> = None;
+
+    let mut best_local: Option<(f64, Target)> = None;
+    let mut best_wide: Option<(f64, Target)> = None;
+    let mut consider = |q: Pt, muffled: bool, tgt: Target| {
+        let dist = geom::dist(p, q);
+        let local_lim = if muffled { open_lim * closed_share } else { open_lim };
+        let wide_lim = if muffled { wide_open_lim * closed_share } else { wide_open_lim };
+        if dist > wide_lim {
+            return;
+        }
+        let wide = dist > local_lim;
+        let risk = kingdom::spot_risk(sim, i, q);
+        if risk >= 0.75 && !desperate {
+            return;
+        }
+        let turf_pen = match (a.kingdom, kingdom::controller_at(sim, q)) {
+            (Some(my), Some(ctrl)) if ctrl != my => kd.rival_turf_penalty_m,
+            _ => 0.0,
+        };
+        let sc = dist + risk * kd.risk_weight_m + turf_pen + if wide { kd.rival_turf_penalty_m * 0.5 } else { 0.0 };
+        let slot = if wide { &mut best_wide } else { &mut best_local };
+        if slot.as_ref().is_none_or(|(bs, _)| sc < *bs) {
+            *slot = Some((sc, tgt));
+        }
+    };
     for (k, t) in sim.things.iter().enumerate() {
         if t.food == 0 {
-            continue;
-        }
-        let dx = p[0] - t.p[0];
-        let dy = p[1] - t.p[1];
-        let d2 = dx * dx + dy * dy;
-        let lim2 = if t.lid > 0 && !t.tipped { closed_lim2 } else { open_lim2 };
-        if d2 > lim2 || best_thing.is_some_and(|(bd2, _)| d2 >= bd2) {
             continue;
         }
         let d = sim.thing_defs[k];
         if (t.tipped || t.lid <= open_cap || (d.tips && can_tip_mass))
             && a.body.t.diet.iter().any(|x| *x == d.food)
             && reaches_height(&a.body, t, d)
-            && !shunned(k)
         {
-            best_thing = Some((d2, k));
+            consider(t.p, t.lid > 0 && !t.tipped, Target::Thing(k));
         }
     }
-    let mut best_drop: Option<(f64, usize)> = None;
     for (idx, dr) in sim.drops.iter().enumerate() {
-        let dx = p[0] - dr.p[0];
-        let dy = p[1] - dr.p[1];
-        let d2 = dx * dx + dy * dy;
-        let lim2 = if dr.muffled_for(a.kingdom) { closed_lim2 } else { open_lim2 };
-        if d2 > lim2 || best_drop.is_some_and(|(bd2, _)| d2 >= bd2) {
-            continue;
-        }
         if a.body.t.diet.iter().any(|x| *x == dr.food) {
-            best_drop = Some((d2, idx));
+            consider(dr.p, dr.muffled_for(a.kingdom), Target::Drop(idx));
         }
     }
-    match (best_thing, best_drop) {
-        (Some((td2, tk)), Some((dd2, dk))) => Some(if dd2 < td2 { Target::Drop(dk) } else { Target::Thing(tk) }),
-        (Some((_, tk)), None) => Some(Target::Thing(tk)),
-        (None, Some((_, dk))) => Some(Target::Drop(dk)),
-        (None, None) => a.kingdom.and_then(|k| sim.kingdoms.get(k)).filter(|s| s.stash > 0).map(|_| Target::Stash),
+    if let Some((_, tgt)) = best_local {
+        return Some(tgt);
     }
+    // when local safe food is scarce, draw from the kingdom seat cache before venturing across borders
+    if let Some(k) = a.kingdom {
+        if sim.kingdoms.get(k).is_some_and(|s| s.stash > 0) {
+            return Some(Target::Stash);
+        }
+    }
+    best_wide.map(|(_, tgt)| tgt)
 }
 
 /// the nearest water for body i: a water thing or the edge of a pond or stream
@@ -610,8 +634,12 @@ fn get_at(sim: &mut Sim, i: usize, k: usize, check_eat_cd: bool) -> bool {
     if let Some(t) = trap {
         let now = sim.now();
         sim.agents[i].mind.defence_until = now + t;
+        if let Some(kg) = sim.agents[i].kingdom {
+            let until = now + crate::mind::def().threat.shun_h * 2.0 * crate::clock::Clock::hour_secs();
+            kingdom::record_danger(sim, kg, sim.things[k].p, until, 1.8);
+        }
         let s = format!("{} is caught in a trap at {} {k}", sim.agents[i].name, sim.things[k].kind);
-        sim.note(s);
+        kingdom::chronicle(sim, "trap", s);
     }
     true
 }
@@ -670,6 +698,11 @@ pub fn eat_drop(sim: &mut Sim, i: usize, d: usize) -> bool {
     }
     let dr = sim.drops.remove(d);
     unearth(sim, i, &dr);
+    if !dr.buried {
+        if let Some(giver) = dr.by.filter(|&id| id != sim.agents[i].id) {
+            kingdom::adjust_trust(sim, i, giver, kingdom::def().gift_trust_gain);
+        }
+    }
     let t = sim.agents[i].body.t.clone();
     sim.agents[i].vitals.eat(&t, dr.kcal);
     sim.agents[i].next_eat = sim.now() + def().eat_cooldown_s;
@@ -776,20 +809,32 @@ fn raid(sim: &mut Sim, h: usize) {
     }
 }
 
-/// food put out again each day at the restock hour, and tipped bins stood up
+/// food replenished gradually each day at the restock hour (keeping scarcity meaningful),
+/// tipped bins stood up, and stale personal memories gently decayed
 pub fn restock(sim: &mut Sim) {
     let day = sim.clock.day();
     if sim.last_restock_day == day || sim.clock.hour() < def().restock_hour {
         return;
     }
+    let first = sim.last_restock_day == i64::MIN;
     sim.last_restock_day = day;
+    let share = def().restock_share;
     for t in &mut sim.things {
         if t.last_restock == day {
             continue;
         }
         t.last_restock = day;
-        t.food = def().thing[&t.kind].portions;
+        let max = def().thing[&t.kind].portions;
+        if first {
+            t.food = max;
+        } else if max > 0 {
+            let add = ((max as f64) * share).ceil() as u32;
+            t.food = (t.food + add).min(max);
+        }
         t.tipped = false;
+    }
+    if !first {
+        kingdom::decay_memories(sim);
     }
 }
 
@@ -805,7 +850,7 @@ fn blow(sim: &mut Sim, i: usize, c: &Command) {
         noise(sim, i, db, "hiss");
     }
     let near: Vec<usize> = (0..sim.agents.len())
-        .filter(|j| *j != i && sim.agents[*j].present && !sim.agents[*j].body.t.person)
+        .filter(|j| *j != i && sim.agents[*j].present && !sim.agents[*j].sheltered && !sim.agents[*j].body.t.person)
         .filter(|j| {
             let o = &sim.agents[*j].body;
             let to = geom::sub(o.p, me.p);
@@ -814,12 +859,14 @@ fn blow(sim: &mut Sim, i: usize, c: &Command) {
         .collect();
     for j in near {
         let same_kingdom = my_kingdom.is_some() && my_kingdom == sim.agents[j].kingdom;
-        if *c == Command::Greet && same_kingdom {
-            kingdom::greet_kin(sim, i, j);
-            sim.agents[j].mind.react = None;
-            let s = format!("{} greets {}", sim.agents[i].name, sim.agents[j].name);
-            sim.note(s);
-            continue;
+        if *c == Command::Greet {
+            if same_kingdom || sim.agents[j].role.is_empty() {
+                kingdom::greet_kin(sim, i, j);
+                sim.agents[j].mind.react = None;
+                let s = format!("{} greets {}", sim.agents[i].name, sim.agents[j].name);
+                sim.note(s);
+                continue;
+            }
         }
         let hit = match c {
             Command::Swipe => bl.swipe_nerve * kingdom::effective_mass(sim, i) / kingdom::effective_mass(sim, j).max(f64::EPSILON),
@@ -828,6 +875,8 @@ fn blow(sim: &mut Sim, i: usize, c: &Command) {
         };
         if *c == Command::Swipe {
             kingdom::drop_food(sim, j, "knocked loose");
+            let attacker_id = sim.agents[i].id;
+            kingdom::adjust_trust(sim, j, attacker_id, -kingdom::def().grudge_trust_loss);
         }
         let o = &mut sim.agents[j];
         o.mind.nerve = (o.mind.nerve - hit).min(1.0);

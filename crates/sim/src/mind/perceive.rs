@@ -25,7 +25,7 @@ impl AgentIndex {
         let cell = cell.max(1.0);
         let mut idx = AgentIndex { cell, indoor: HashMap::new(), outdoor: HashMap::new() };
         for (i, a) in agents.iter().enumerate() {
-            if !a.present {
+            if !a.present || a.sheltered {
                 continue;
             }
             idx.insert(i, a.body.p, a.body.indoor);
@@ -57,18 +57,19 @@ impl AgentIndex {
         }
     }
 
-    /// update agent `i` after its turn if its presence, building, or outdoor grid cell changed
-    pub fn sync(&mut self, i: usize, was_present: bool, was_p: Pt, was_indoor: Option<usize>, a: &Agent) {
-        let same_bucket = was_present == a.present
+    /// update agent `i` after its turn if its visibility, building, or outdoor grid cell changed
+    pub fn sync(&mut self, i: usize, was_visible: bool, was_p: Pt, was_indoor: Option<usize>, a: &Agent) {
+        let visible = a.present && !a.sheltered;
+        let same_bucket = was_visible == visible
             && was_indoor == a.body.indoor
-            && (was_indoor.is_some() || !was_present || self.key(was_p) == self.key(a.body.p));
+            && (was_indoor.is_some() || !visible || self.key(was_p) == self.key(a.body.p));
         if same_bucket {
             return;
         }
-        if was_present {
+        if was_visible {
             self.remove(i, was_p, was_indoor);
         }
-        if a.present {
+        if visible {
             self.insert(i, a.body.p, a.body.indoor);
         }
     }
@@ -109,10 +110,12 @@ pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex) {
     let me = &sim.agents[i];
     let (eye, eye_z, yaw, indoor, my_kingdom) = (me.body.p, me.body.z + me.body.eye(), me.body.yaw, me.body.indoor, me.kingdom);
     let wild = me.role.is_empty() && me.body.t.kind != PERSON;
+    let asleep = wild && kingdom::is_asleep(sim, i);
     let mut rally = me.mind.rally.filter(|(_, u)| now < *u);
     let mut rallied = false;
     let reach2 = sd.reach_m * sd.reach_m;
     let indoor_m2 = sd.indoor_m * sd.indoor_m;
+    let wake_m2 = def().threat.corner_m * def().threat.corner_m;
     let mut seen_list: Vec<(u32, f64)> = Vec::new();
     idx.for_each_near(eye, indoor, |j| {
         if j == i {
@@ -122,6 +125,9 @@ pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex) {
         let dx = eye[0] - o.body.p[0];
         let dy = eye[1] - o.body.p[1];
         let d2 = dx * dx + dy * dy;
+        if asleep && d2 > wake_m2 {
+            return;
+        }
         if d2 > reach2 {
             return;
         }
@@ -190,14 +196,18 @@ pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex) {
                             *e = e.max(kd.alarm_aware);
                         }
                     }
-                    NoiseKind::Call if d2 <= rally_m2 && me.mind.threat.is_none() && now >= me.mind.hide_until => {
-                        if rally.is_none() {
-                            rallied = true;
-                        }
-                        rally = Some((n.p, now + kd.rally_s));
-                        if let Some(tid) = n.threat.filter(|&tid| tid != me.id) {
-                            let e = aware.entry(tid).or_insert(0.0);
-                            *e = e.max(kd.alarm_aware);
+                    NoiseKind::Call if !asleep && me.mind.threat.is_none() && now >= me.mind.hide_until => {
+                        let caller_ruler = sim.agents.get(n.by as usize).is_some_and(|c| c.society_role == kingdom::SocietyRole::Ruler);
+                        let lim2 = if caller_ruler { rally_m2 * kd.ruler_rally_mult * kd.ruler_rally_mult } else { rally_m2 };
+                        if d2 <= lim2 {
+                            if rally.is_none() {
+                                rallied = true;
+                            }
+                            rally = Some((n.p, now + kd.rally_s));
+                            if let Some(tid) = n.threat.filter(|&tid| tid != me.id) {
+                                let e = aware.entry(tid).or_insert(0.0);
+                                *e = e.max(kd.alarm_aware);
+                            }
                         }
                     }
                     _ => {}
@@ -224,19 +234,52 @@ pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex) {
     }
     if wild {
         fear(sim, i, now, idx);
+        // peaceful proximity builds familiarity so repeat neighbors shift naturally from warning -> ignoring
+        if !asleep && sim.agents[i].mind.threat.is_none() && now >= sim.agents[i].mind.hide_until && !sim.agents[i].mind.react.as_ref().is_some_and(|r| matches!(r.does.as_str(), "chase" | "stalk")) {
+            let p = sim.agents[i].body.p;
+            let pack2 = kd.pack_m * kd.pack_m;
+            let cap = kd.ignore_trust + 0.05;
+            let step_gain = kd.familiar_per_s * sd.think_s;
+            let nearby_peaceful: Vec<u32> = seen_list
+                .iter()
+                .filter_map(|&(oid, _)| {
+                    let o = sim.agents.get(oid as usize)?;
+                    if !o.present || o.sheltered || o.body.t.person || !o.role.is_empty() {
+                        return None;
+                    }
+                    if o.mind.react.as_ref().is_some_and(|r| r.at == sim.agents[i].id && matches!(r.does.as_str(), "chase" | "stalk" | "warn")) {
+                        return None;
+                    }
+                    let dx = p[0] - o.body.p[0];
+                    let dy = p[1] - o.body.p[1];
+                    let t = kingdom::trust_of(&sim.agents[i], oid);
+                    (dx * dx + dy * dy <= pack2 && t > kd.grudge_trust && t < cap).then_some(oid)
+                })
+                .collect();
+            for oid in nearby_peaceful {
+                let t = kingdom::trust_of(&sim.agents[i], oid);
+                let delta = (cap - t).min(step_gain);
+                if delta > 0.0 {
+                    kingdom::adjust_trust(sim, i, oid, delta);
+                }
+            }
+        }
     }
-    if sim.agents[i].mind.threat.is_none() && now >= sim.agents[i].mind.hide_until {
+    if !asleep && sim.agents[i].mind.threat.is_none() && now >= sim.agents[i].mind.hide_until {
         reaction(sim, i, now, idx);
     } else if wild {
         sim.agents[i].mind.react = None;
     }
 }
 
-/// whether body `other` is a natural predator of `me` in the reactions table
+/// whether body `other` is a natural predator of `me` in the reactions table (never within the same kingdom)
 fn is_predator(other: &crate::world::Agent, me: &crate::world::Agent) -> bool {
+    if other.kingdom.is_some() && other.kingdom == me.kingdom {
+        return false;
+    }
     crate::world::reacts()
         .iter()
-        .any(|r| r.does == "stalk" && r.relation.is_none() && names(&r.who, &other.body.t.kind, &other.role) && names(&r.to, &me.body.t.kind, &me.role))
+        .any(|r| r.does == "stalk" && names(&r.who, &other.body.t.kind, &other.role) && names(&r.to, &me.body.t.kind, &me.role))
 }
 
 /// the body this one knows of (awareness at 1 or more) that it fears most closely, and how far
@@ -256,7 +299,7 @@ fn feared(sim: &Sim, i: usize, idx: &AgentIndex) -> Option<(usize, f64)> {
                 return None;
             }
             let o = sim.agents.get(j)?;
-            if !o.present || o.vitals.health <= 0.0 || o.body.indoor != me.body.indoor {
+            if !o.present || o.sheltered || o.vitals.health <= 0.0 || o.body.indoor != me.body.indoor {
                 return None;
             }
             let d = geom::dist(me.body.p, o.body.p);
@@ -264,7 +307,9 @@ fn feared(sim: &Sim, i: usize, idx: &AgentIndex) -> Option<(usize, f64)> {
             let pet = o.role == "dog" || o.role == "cat";
             let pet_scary = pet && d <= th.pet_m && eff(&mut my_eff) < o.body.t.mass * kd.bold_mass_ratio;
             let predator = d <= kd.predator_m && is_predator(o, me);
-            let rival_scary = d <= kd.predator_m
+            let friendly = kingdom::attitude(sim, i, o.id) == kingdom::Attitude::Greeting;
+            let rival_scary = !friendly
+                && d <= kd.predator_m
                 && me.kingdom.is_some()
                 && o.kingdom.is_some()
                 && me.kingdom != o.kingdom
@@ -290,10 +335,15 @@ fn fear(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
                     sim.agents[i].mind.defence_until = now + th.defence_s;
                 }
             }
-            // the kingdom remembers where it was frightened
-            let (ak, atarget) = (sim.agents[i].kingdom, sim.agents[i].mind.target.clone());
-            if let (Some(k), Some(Target::Thing(t))) = (ak, atarget) {
-                kingdom::shun(sim, k, t, now + th.shun_h * crate::clock::Clock::hour_secs());
+            // the kingdom remembers the dangerous spot where it was frightened
+            let (ak, atarget, me_p) = (sim.agents[i].kingdom, sim.agents[i].mind.target.clone(), sim.agents[i].body.p);
+            if let Some(k) = ak {
+                let spot = match atarget {
+                    Some(Target::Thing(t)) => sim.things.get(t).map_or(me_p, |x| x.p),
+                    Some(Target::Drop(dr)) => sim.drops.get(dr).map_or(me_p, |x| x.p),
+                    _ => me_p,
+                };
+                kingdom::record_danger(sim, k, spot, now + th.shun_h * crate::clock::Clock::hour_secs(), 1.0);
             }
             if was.is_none() {
                 // sound an alarm call so nearby same-kingdom kin learn of the danger
@@ -315,11 +365,14 @@ fn fear(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
     }
 }
 
-fn relation_holds(rel: Option<&str>, me: Option<usize>, other: Option<usize>) -> bool {
+fn relation_holds(rel: Option<&str>, sim: &Sim, i: usize, j: usize) -> bool {
+    let (me, other) = (sim.agents[i].kingdom, sim.agents[j].kingdom);
     match rel {
         None => true,
         Some("same_kingdom") => me.is_some() && me == other,
         Some("rival_kingdom") => me.is_some() && other.is_some() && me != other,
+        Some("not_same_kingdom") => !(me.is_some() && me == other),
+        Some("familiar") => !(me.is_some() && me == other) && kingdom::attitude(sim, i, sim.agents[j].id) == kingdom::Attitude::Greeting,
         _ => false,
     }
 }
@@ -337,6 +390,7 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
         }
     }
     let home = me.home.map(|h| sim.layer.homes[h].door);
+    let my_seat = me.kingdom.and_then(|k| sim.kingdom_seats.get(k).copied().flatten());
     let mut rally_threat: Option<u32> = None;
     let pick = me.mind.aware.iter().filter(|(_, a)| **a >= 1.0).find_map(|(id, _)| {
         let j = *id as usize;
@@ -344,13 +398,13 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
             return None;
         }
         let o = sim.agents.get(j)?;
-        if !o.present || o.vitals.health <= 0.0 || o.body.indoor != me.body.indoor {
+        if !o.present || o.sheltered || o.vitals.health <= 0.0 || o.body.indoor != me.body.indoor || kingdom::is_asleep(sim, j) {
             return None;
         }
         let row = crate::world::reacts().iter().find(|r| {
             if !names(&r.who, &me.body.t.kind, &me.role)
                 || !names(&r.to, &o.body.t.kind, &o.role)
-                || !relation_holds(r.relation.as_deref(), me.kingdom, o.kingdom)
+                || !relation_holds(r.relation.as_deref(), sim, i, j)
                 || !r.own_m.is_none_or(|m| home.is_some_and(|h| geom::dist(h, o.body.p) <= m))
             {
                 return false;
@@ -358,10 +412,15 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
             if r.own_turf && (me.kingdom.is_none() || kingdom::controller_at(sim, o.body.p) != me.kingdom) {
                 return false;
             }
-            if r.does == "chase" && r.relation.as_deref() == Some("rival_kingdom") {
+            if matches!(r.does.as_str(), "warn" | "chase") && r.relation.as_deref() == Some("rival_kingdom") {
                 // do not farm a rival who is already beaten/fleeing, sheltering in its own den, or dead
-                let j = *id as usize;
                 if o.vitals.health <= 0.0 || o.mind.threat.is_some() || now < o.mind.hide_until || kingdom::at_friendly_den(sim, j) {
+                    return false;
+                }
+                let at_my_seat = my_seat.is_some_and(|s| geom::dist(s, o.body.p) <= kd.contest_m * 1.5);
+                let att = kingdom::attitude(sim, i, *id);
+                // remembered tolerant or friendly neighbors are ignored unless raiding our seat
+                if matches!(att, kingdom::Attitude::Ignoring | kingdom::Attitude::Greeting) && !at_my_seat {
                     return false;
                 }
                 let my_eff = kingdom::effective_mass_indexed(sim, i, idx);
@@ -373,18 +432,41 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
                 if my_eff < other_eff * kd.challenge_mass_ratio || me.mind.nerve < kd.flee_nerve {
                     return false;
                 }
+                let already_warned = me.mind.warned.is_some_and(|(wid, u)| wid == *id && now < u);
+                let escalate = att == kingdom::Attitude::Grudge || already_warned || at_my_seat || o.cargo > 0;
+                if r.does == "warn" && escalate {
+                    return false;
+                }
+                if r.does == "chase" && !escalate {
+                    return false;
+                }
             }
-            if r.does == "greet" && r.relation.as_deref() == Some("same_kingdom") && (now < me.mind.greet_until || now < o.mind.greet_until) {
+            if r.does == "greet" && (now < me.mind.greet_until || now < o.mind.greet_until) {
                 return false;
             }
             true
         })?;
-        Some(Reaction { does: row.does.clone(), at: *id, until: now + th.react_s })
+        let dur = if row.does == "warn" { kd.warn_s } else { th.react_s };
+        Some(Reaction { does: row.does.clone(), at: *id, until: now + dur })
     });
     if let Some(r) = &pick {
-        if me.mind.react.as_ref().is_none_or(|x| x.at != r.at || x.does != r.does) {
-            let s = format!("{} {}s {}", me.name, r.does, sim.agents[r.at as usize].name);
-            sim.note(s);
+        let changed = me.mind.react.as_ref().is_none_or(|x| x.at != r.at || x.does != r.does);
+        if changed {
+            if r.does == "warn" {
+                sim.agents[i].mind.warned = Some((r.at, now + kd.warn_s * 3.0));
+                if let Some(k) = sim.agents[i].kingdom.filter(|&k| k < sim.kingdoms.len()) {
+                    sim.kingdoms[k].standoffs += 1;
+                }
+                let s = &senses::def().sound;
+                let db = s.vocal.get(&sim.agents[i].body.t.kind).copied().unwrap_or(s.vocal["default"]);
+                sim.noises.push(Noise { p: sim.agents[i].body.p, indoor: sim.agents[i].body.indoor, db, t: now, by: sim.agents[i].id, kind: NoiseKind::Action, kingdom: sim.agents[i].kingdom, threat: Some(r.at), cue: "hiss" });
+                let kname = sim.agents[i].kingdom.map_or("turf", |k| kingdom::name_of(&sim.layer, k)).to_string();
+                let (mname, tname) = (sim.agents[i].name.clone(), sim.agents[r.at as usize].name.clone());
+                kingdom::chronicle(sim, "standoff", format!("{mname} warns {tname} off {kname}'s border"));
+            } else if r.does != "greet" {
+                let s = format!("{} {}s {}", sim.agents[i].name, r.does, sim.agents[r.at as usize].name);
+                sim.note(s);
+            }
         }
     }
     sim.agents[i].mind.react = pick;

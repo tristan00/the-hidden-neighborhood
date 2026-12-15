@@ -362,7 +362,7 @@ fn keys(
     if input.just_pressed(KeyCode::Tab) {
         let shift = input.pressed(KeyCode::ShiftLeft) || input.pressed(KeyCode::ShiftRight);
         let player = play.rec.sim.player.map(|i| play.rec.sim.agents[i].id);
-        let animals: Vec<u32> = play.rec.sim.agents.iter().filter(|a| a.present && a.body.t.kind != defs.play.player_kind && Some(a.id) != player).map(|a| a.id).collect();
+        let animals: Vec<u32> = play.rec.sim.agents.iter().filter(|a| a.present && !a.sheltered && a.body.t.kind != defs.play.player_kind && Some(a.id) != player).map(|a| a.id).collect();
         play.follow = match (play.follow, shift) {
             (None, false) => animals.first().copied(),
             (None, true) => animals.last().copied(),
@@ -649,6 +649,7 @@ fn readout(
             let rank = sim::kingdom::rank_of(s, k);
             let marks = sim::kingdom::active_marks_of(s, k);
             let pack = sim::kingdom::pack_allies(s, i);
+            let ruler = sim::kingdom::ruler_of(s, k).map(|r| format!(" · led by {}", r.name)).unwrap_or_default();
             let mut extra = String::new();
             if pack > 0 {
                 extra.push_str(&format!(" · pack +{pack}"));
@@ -656,7 +657,18 @@ fn readout(
             if let Some(rk) = sim::kingdom::seat_contested(s, k) {
                 extra.push_str(&format!(" · SEAT CONTESTED ({})", sim::kingdom::name_of(&s.layer, rk)));
             }
-            lines.push(format!("kingdom {} · #{rank}/{} (standing {}) · stash {} · marks {marks}{extra}", sim::kingdom::name_of(&s.layer, k), s.kingdoms.len(), st.influence, st.stash));
+            lines.push(format!("kingdom {} ({}) · #{rank}/{} (standing {}){ruler} · stash {} · marks {marks}{extra}", sim::kingdom::name_of(&s.layer, k), a.society_role.name(), s.kingdoms.len(), st.influence, st.stash));
+        } else if !s.kingdoms.is_empty() {
+            let awake = s.agents.iter().filter(|x| x.den.is_some() && x.present && !x.sheltered && x.vitals.health > 0.0).count();
+            let asleep = s.agents.iter().filter(|x| x.den.is_some() && x.sheltered && x.vitals.health > 0.0).count();
+            let leader = (0..s.kingdoms.len())
+                .min_by_key(|&k| sim::kingdom::rank_of(s, k))
+                .map(|k| {
+                    let r = sim::kingdom::ruler_of(s, k).map(|r| format!(" ({})", r.name)).unwrap_or_default();
+                    format!(" · #1 {}{r}", sim::kingdom::name_of(&s.layer, k))
+                })
+                .unwrap_or_default();
+            lines.push(format!("{} kingdoms · {awake} awake, {asleep} in dens{leader}", s.kingdoms.len()));
         }
         if matches!(a.body.t.defence.as_str(), "spray" | "play_dead" | "curl") {
             let now = s.now();
@@ -669,10 +681,15 @@ fn readout(
         }
     }
     if let Some(a) = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f)) {
-        let act = a.mind.activity().map_or("", |x| x.name.as_str());
+        let act = a.mind.react.as_ref().map_or_else(|| a.mind.activity().map_or("", |x| x.name.as_str()), |r| r.does.as_str());
         let who = if a.name.is_empty() { &a.body.t.kind } else { &a.name };
-        let kg = a.kingdom.map(|k| format!(" [{}]", sim::kingdom::name_of(&s.layer, k))).unwrap_or_default();
-        lines.push(if act.is_empty() { format!("following {who} ({}){kg}", a.body.t.kind) } else { format!("following {who} ({}){kg} · {act}", a.body.t.kind) });
+        let kg = a.kingdom.map(|k| format!(" [{} · {}]", sim::kingdom::name_of(&s.layer, k), a.society_role.name())).unwrap_or_default();
+        let fed = ((1.0 - a.vitals.hunger) * 100.0).round() as u32;
+        lines.push(if act.is_empty() {
+            format!("following {who} ({}){kg} · fed {fed}%", a.body.t.kind)
+        } else {
+            format!("following {who} ({}){kg} · {act} · fed {fed}%", a.body.t.kind)
+        });
     }
     if play.goal.is_some() {
         lines.push("walking to mark".into());

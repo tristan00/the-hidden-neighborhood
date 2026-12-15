@@ -51,8 +51,25 @@ fn holds(sim: &Sim, i: usize, k: usize, a: &Activity) -> bool {
         "rally" => ag.mind.rally.is_some_and(|(_, u)| now < u),
         _ => true,
     };
+    let role = ag.society_role;
+    let contested = ag.kingdom.is_some_and(|ki| kingdom::seat_contested(sim, ki).is_some());
+    let share_ok = match a.name.as_str() {
+        "border_walk" => {
+            if now < ag.next_mark && !contested && kingdom::rival_mark_near(sim, i).is_none() {
+                false
+            } else if role == kingdom::SocietyRole::Warden || (role == kingdom::SocietyRole::Ruler && contested) {
+                true
+            } else {
+                a.share.is_none_or(|s| todays(sim, i, k) < s)
+            }
+        }
+        "latrine" if role == kingdom::SocietyRole::Warden => true,
+        "gather" if role == kingdom::SocietyRole::Ruler => true,
+        "raid" if role == kingdom::SocietyRole::Forager && ag.vitals.hunger < 0.45 => false,
+        _ => a.share.is_none_or(|s| todays(sim, i, k) < s),
+    };
     ok && a.days.as_ref().is_none_or(|d| d.contains(&sim.clock.weekday()))
-        && a.share.is_none_or(|s| todays(sim, i, k) < s)
+        && share_ok
         && !(a.dry && sim.spec.weather.is_some_and(|w| w.rain))
 }
 
@@ -88,11 +105,17 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
             })
         }
         "roam" => {
-            // a cell it can walk to, around its den or where it is when it has none
+            // a safe cell it can walk to, around its den or where it is when it has none
             let centre = ag.den.map_or(ag.body.p, |d| sim.layer.dens[d].p);
             let nav = sim.nav.as_ref()?;
             let cells = nav.reach_within(&ag.body, centre, r.radius_m);
-            (!cells.is_empty()).then(|| Target::Point(nav.centre(cells[rng.below(cells.len())])))
+            if cells.is_empty() {
+                return None;
+            }
+            let best = (0..3)
+                .map(|_| nav.centre(cells[rng.below(cells.len())]))
+                .min_by(|a, b| kingdom::spot_risk(sim, i, *a).total_cmp(&kingdom::spot_risk(sim, i, *b)))?;
+            Some(Target::Point(best))
         }
         "meet" => kingdom::seat_of(&sim.layer, ag.kingdom?).map(Target::Point),
         "stash" => {
@@ -109,8 +132,9 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
         "rival_stash" => (ag.cargo == 0).then(|| kingdom::find_rival_stash(sim, i)).flatten().map(Target::Point),
         "rally" => ag.mind.rally.filter(|(_, u)| sim.now() < *u).map(|(p, _)| Target::Point(p)),
         "border" => {
-            // defend contested seat or overmark a smelled rival mark; else patrol an unmarked border vertex
-            if let Some(p) = kingdom::rival_mark_near(sim, i) {
+            let nav = sim.nav.as_ref()?;
+            // defend contested seat or overmark a smelled rival mark; else patrol a reachable border point
+            if let Some(p) = kingdom::rival_mark_near(sim, i).and_then(|p| nav.snap(&ag.body, p)) {
                 return Some(Target::Point(p));
             }
             let ki = ag.kingdom?;
@@ -120,23 +144,47 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
                 return None;
             }
             let now = sim.now();
-            let rad2 = kingdom::def().claim_radius_m * kingdom::def().claim_radius_m;
-            let fresh: Vec<Pt> = ring
-                .iter()
-                .copied()
-                .filter(|p| {
-                    !sim.marks.iter().any(|m| {
-                        if m.kingdom != ki {
-                            return false;
-                        }
-                        let dx = m.p[0] - p[0];
-                        let dy = m.p[1] - p[1];
-                        dx * dx + dy * dy <= rad2 && m.strength(now) > 0.0
-                    })
-                })
-                .collect();
-            let pool = if fresh.is_empty() { ring } else { &fresh };
-            Some(Target::Point(pool[rng.below(pool.len())]))
+            let kd = kingdom::def();
+            let rad2 = kd.claim_radius_m * kd.claim_radius_m;
+            let lim = sim.map.meta.half_size - 2.0;
+            let anchor = ag.den.and_then(|d| sim.layer.dens.get(d)).map_or(ag.body.p, |d| d.p);
+            let patrol2 = kd.patrol_m * kd.patrol_m;
+            let mut near_fresh: Vec<Pt> = vec![];
+            let mut near_any: Vec<Pt> = vec![];
+            let mut all_snapped: Vec<(f64, Pt)> = vec![];
+            for &v in ring {
+                if v[0].abs() >= lim || v[1].abs() >= lim {
+                    continue;
+                }
+                let Some(sp) = nav.snap(&ag.body, v) else { continue };
+                let dx = sp[0] - anchor[0];
+                let dy = sp[1] - anchor[1];
+                let d2 = dx * dx + dy * dy;
+                let marked = sim.marks.iter().any(|m| {
+                    if m.kingdom != ki {
+                        return false;
+                    }
+                    let mx = m.p[0] - sp[0];
+                    let my = m.p[1] - sp[1];
+                    mx * mx + my * my <= rad2 && m.strength(now) > 0.0
+                });
+                if d2 <= patrol2 {
+                    if !marked && kingdom::spot_risk(sim, i, sp) < 0.75 {
+                        near_fresh.push(sp);
+                    }
+                    near_any.push(sp);
+                }
+                all_snapped.push((d2, sp));
+            }
+            if !near_fresh.is_empty() {
+                return Some(Target::Point(near_fresh[rng.below(near_fresh.len())]));
+            }
+            if !near_any.is_empty() {
+                return Some(Target::Point(near_any[rng.below(near_any.len())]));
+            }
+            all_snapped.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let take = all_snapped.len().min(6);
+            (take > 0).then(|| Target::Point(all_snapped[rng.below(take)].1))
         }
         "food" => act::find_food(sim, i),
         "water" => act::find_water(sim, i),
@@ -254,6 +302,7 @@ pub fn think(sim: &mut Sim, i: usize) {
 
 fn start(sim: &mut Sim, i: usize, k: usize, t: Target) {
     let a = &def().activity[k];
+    sim.agents[i].sheltered = false;
     let inside_now = matches!(t, Target::Inside(b) if sim.agents[i].body.indoor == Some(b));
     if !inside_now && sim.agents[i].body.indoor.is_some() {
         go_outside(sim, i);
@@ -327,9 +376,29 @@ fn arrive(sim: &mut Sim, i: usize) {
             let s = format!("{} drinks", sim.agents[i].name);
             sim.note(s);
         }
-        ("den", _) if a.name == "flee" => {
-            // lay low inside/beside the den until fear passes instead of restarting flee every tick
-            stay = (sim.agents[i].mind.hide_until - now).max(stay);
+        ("den", _) if matches!(a.name.as_str(), "flee" | "sleep") => {
+            if a.name == "flee" {
+                // lay low inside/beside the den until fear passes instead of restarting flee every tick
+                stay = (sim.agents[i].mind.hide_until - now).max(stay);
+            }
+            // concealed dens shelter animals out of sight; open shelters (under/bed) remain visible
+            sim.agents[i].sheltered = kingdom::at_concealed_den(sim, i);
+        }
+        ("meet", _) => {
+            if let Some(k) = sim.agents[i].kingdom.filter(|&k| k < sim.kingdoms.len()) {
+                if kingdom::ruler_nearby(sim, i) {
+                    sim.agents[i].mind.nerve = (sim.agents[i].mind.nerve + kingdom::def().greet_nerve).min(1.0);
+                }
+                let kin_here = kingdom::pack_allies(sim, i) >= 1;
+                let fresh = sim.kingdoms[k].last_gather_at.is_none_or(|t| now - t >= 1800.0);
+                if kin_here && fresh && (sim.agents[i].society_role == kingdom::SocietyRole::Ruler || kingdom::ruler_nearby(sim, i)) {
+                    sim.kingdoms[k].gatherings += 1;
+                    sim.kingdoms[k].last_gather_at = Some(now);
+                    let rname = kingdom::ruler_of(sim, k).map_or_else(|| sim.agents[i].name.clone(), |r| r.name.clone());
+                    let kname = kingdom::name_of(&sim.layer, k).to_string();
+                    kingdom::chronicle(sim, "gather", format!("{rname} gathers {kname} at the seat"));
+                }
+            }
         }
         (_, Some(Target::Inside(b))) => go_inside(sim, i, b),
         _ => {}
@@ -399,13 +468,36 @@ pub fn intent(sim: &mut Sim, i: usize, nav: &mut Nav, dt: f64) -> Intent {
 /// carry out a reaction: watch, or go at the other body (shoo, chase, stalk, greet)
 fn react(sim: &mut Sim, i: usize, r: &Reaction, nav: &mut Nav, dt: f64) -> Option<Intent> {
     let j = r.at as usize;
-    if sim.now() > r.until || !sim.agents.get(j)?.present {
+    if sim.now() > r.until || !sim.agents.get(j).is_some_and(|o| o.present && !o.sheltered) {
         return None;
     }
     let (me, them) = (sim.agents[i].body.p, sim.agents[j].body.p);
     let to = geom::sub(them, me);
     if r.does == "look" {
         sim.agents[i].body.yaw = geom::yaw_of(to);
+        return Some(Intent::default());
+    }
+    if r.does == "warn" {
+        let kd = kingdom::def();
+        // stand-off ends peacefully if the rival steps off our turf
+        if sim.agents[i].kingdom.is_some() && kingdom::controller_at(sim, them) != sim.agents[i].kingdom {
+            return None;
+        }
+        let dist = geom::len(to);
+        // if the intruder pushes right into our face, drop warn so perceive escalates to chase
+        if dist <= kd.warn_close_m {
+            return None;
+        }
+        sim.agents[i].body.yaw = geom::yaw_of(to);
+        sim.agents[j].mind.nerve = (sim.agents[j].mind.nerve - kd.warn_nerve_per_s * dt).max(0.0);
+        if sim.agents[j].mind.nerve < kd.flee_nerve && sim.agents[j].has_mind {
+            // rival backs down cleanly from the warning without a violent skirmish
+            let me_id = sim.agents[i].id;
+            let now = sim.now();
+            sim.agents[j].mind.threat = Some(me_id);
+            sim.agents[j].mind.hide_until = now + def().threat.hide_s * 0.5;
+            return None;
+        }
         return Some(Intent::default());
     }
     if geom::len(to) <= def().threat.reach_m {
@@ -458,19 +550,25 @@ fn resolve_contact(sim: &mut Sim, i: usize, j: usize, does: &str) {
             let (me_id, them_id) = (sim.agents[i].id, sim.agents[j].id);
             let (me_name, them_name) = (sim.agents[i].name.clone(), sim.agents[j].name.clone());
             let already_fleeing = sim.agents[j].mind.threat.is_some();
+            let victim_p = sim.agents[j].body.p;
+            let victim_k = sim.agents[j].kingdom;
             sim.agents[j].mind.nerve = (sim.agents[j].mind.nerve - kd.contact_nerve * ratio * nerve_mult).max(0.0);
             sim.agents[j].vitals.hurt(kd.contact_hurt * ratio.min(1.0) * dmg_mult);
             sim.agents[j].mind.threat = Some(me_id);
             sim.agents[j].mind.hide_until = now + th.hide_s;
             sim.agents[i].mind.aware.remove(&them_id);
+            if let Some(vk) = victim_k {
+                kingdom::record_danger(sim, vk, victim_p, now + th.shun_h * Clock::hour_secs(), 1.1);
+            }
+            kingdom::adjust_trust(sim, j, me_id, -kd.grudge_trust_loss);
             let dropped = kingdom::drop_food(sim, j, "knocked loose");
             if !already_fleeing {
                 kingdom::record_skirmish(sim, i, j);
             }
             if dropped {
-                sim.note(format!("{me_name} strikes {them_name} and knocks food loose"));
+                kingdom::chronicle(sim, "skirmish", format!("{me_name} strikes {them_name} and knocks food loose"));
             } else {
-                sim.note(format!("{me_name} strikes {them_name}"));
+                kingdom::chronicle(sim, "skirmish", format!("{me_name} strikes {them_name}"));
             }
         }
         "shoo" => {
@@ -481,9 +579,15 @@ fn resolve_contact(sim: &mut Sim, i: usize, j: usize, does: &str) {
             sim.agents[j].mind.threat = Some(me_id);
             sim.agents[j].mind.hide_until = now + th.hide_s;
             sim.agents[j].mind.nerve = (sim.agents[j].mind.nerve - kd.contact_nerve).max(0.0);
+            if let Some(vk) = sim.agents[j].kingdom {
+                let vp = sim.agents[j].body.p;
+                kingdom::record_danger(sim, vk, vp, now + th.shun_h * Clock::hour_secs(), 1.0);
+            }
         }
         "greet" => {
-            if sim.agents[i].kingdom.is_some() && sim.agents[i].kingdom == sim.agents[j].kingdom {
+            let same_k = sim.agents[i].kingdom.is_some() && sim.agents[i].kingdom == sim.agents[j].kingdom;
+            let friendly = kingdom::attitude(sim, i, sim.agents[j].id) == kingdom::Attitude::Greeting;
+            if same_k || friendly {
                 kingdom::greet_kin(sim, i, j);
                 let (me_name, them_name) = (sim.agents[i].name.clone(), sim.agents[j].name.clone());
                 sim.note(format!("{me_name} greets {them_name}"));

@@ -84,3 +84,51 @@ curl_recoil_nerve = 0.9
 stand_nerve_mult = 0.5
 stand_counter_nerve = 0.45
 stand_counter_hurt = 0.05
+
+# respected kingdom rulers & organic roles (Watership Down tone: expressed through behavior, no formal courts)
+ruler_bonus = 0.35
+ruler_rally_mult = 1.4
+ruler_nerve_mult = 1.4
+warden_share = 0.33
+succession_margin = 6
+
+# personal memory of individuals: trust in [-1, 1] shifts encounters from warning -> ignoring -> greeting
+ignore_trust = 0.15
+greet_trust = 0.55
+grudge_trust = -0.35
+familiar_per_s = 0.008
+greet_trust_gain = 0.22
+gift_trust_gain = 0.35
+grudge_trust_loss = 0.45
+memory_decay_per_day = 0.12
+max_memory = 16
+# border stand-off (warning) before escalating to chase/skirmish
+warn_s = 8.0
+warn_nerve_per_s = 0.09
+warn_close_m = 3.0
+
+# elementary risk assessment & spatial danger memory (replaces narrow thing-only shun table)
+danger_radius_m = 16.0
+danger_merge_m = 10.0
+max_dangers = 16
+risk_weight_m = 45.0
+rival_turf_penalty_m = 28.0
+hungry_forage_at = 0.65
+cross_border_smell_mult = 2.0
+patrol_m = 95.0
+
+# concealed dens where off-hours sleepers tuck out of sight (open shelters like "under"/"bed" stay visible)
+concealed_dens = ["hollow", "roof", "chimney", "burrow", "earth", "sett", "drey", "nest"]
+
+# chronicle capacity (bounded narrative log of meaningful kingdom/individual events)
+max_chronicle = 64
+
+# naturalistic individual names (deterministic per animal, Watership Down tone)
+names = [
+  "Bramble", "Cinder", "Moss", "Thistle", "Rowan", "Hazel", "Clover", "Pip",
+  "Sorrel", "Briar", "Wren", "Sedge", "Ash", "Fern", "Burdock", "Alder",
+  "Gorse", "Slate", "Birch", "Nettle", "Dusk", "Pebble", "Willow", "Reed",
+  "Chestnut", "Frost", "Amber", "Sage", "Pine", "Russet", "Meadow", "Flint",
+  "Ivy", "Heather", "Maple", "Oak", "Cedar", "Rook", "Juniper", "Sparrow",
+  "Lichen", "Mallow", "Bracken", "Teasel", "Yarrow", "Tansy", "Lark", "Acorn",
+]

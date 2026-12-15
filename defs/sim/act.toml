@@ -5,9 +5,10 @@
 # a body uses a thing whose edge is within this reach (m) of its own edge, and whose top is no
 # higher than the body can get onto (v13 humans/run/things.rs reach 0.6 m + radius)
 reach_m = 0.6
-# food is put out again at this local solar hour each day (bins filled, bowls refilled: game design,
-# v13 mechanics/survival.rs daily restock)
+# food is put out again gradually each day at the restock hour (scarcity keeps foraging and
+# cross-border competition alive rather than refilling every source to full overnight)
 restock_hour = 18.0
+restock_share = 0.5
 # a raid on a thing counts against the home whose thing it is (v13 defence.rs: attributed within
 # 2.5 m of the home's thing; here the thing's own home)
 # a body at least this heavy (kg) tips a wheeled bin over by pushing it: an empty 240 l bin weighs
@@ -79,7 +80,7 @@ dig = true
 radius = 0.33
 height = 1.07
 food = "scraps"
-portions = 6
+portions = 4
 kcal = 300.0
 lid = 1
 tips = true
@@ -116,7 +117,7 @@ dig = true
 radius = 1.0
 height = 0.3
 food = "invertebrates"
-portions = 2
+portions = 1
 kcal = 20.0
 lid = 0
 tips = false

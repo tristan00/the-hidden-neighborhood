@@ -96,6 +96,12 @@ pub struct Agent {
     pub next_call: f64,
     pub next_contact: f64,
     pub next_defence: f64,
+    /// organic behavioral role within its kingdom (forager, warden, ruler)
+    pub society_role: kingdom::SocietyRole,
+    /// personal standing earned through defending borders, caching food, and winning contests
+    pub prestige: i32,
+    /// tucked out of sight inside a concealed den during off-hours sleep or hiding
+    pub sheltered: bool,
 }
 
 impl Agent {
@@ -230,6 +236,8 @@ pub struct Sim {
     pub player: Option<usize>,
     /// activity changes and what happened, when `watch` is on
     pub journal: Vec<String>,
+    /// bounded narrative chronicle of meaningful kingdom and individual events
+    pub chronicle: Vec<kingdom::ChronicleEntry>,
     pub watch: bool,
     /// barrier crossings by how: over (climbed or jumped), gate, through (a gap it fits) (GAM126)
     pub fence_use: BTreeMap<String, u32>,
@@ -361,6 +369,7 @@ impl Sim {
             controls: Controls::default(),
             player: None,
             journal: vec![],
+            chronicle: vec![],
             watch: false,
             fence_use: BTreeMap::new(),
             building_windows,
@@ -394,7 +403,7 @@ impl Sim {
         let mut b = Body::new(t, at, z);
         b.yaw = r.range(-std::f64::consts::PI, std::f64::consts::PI);
         let vit = Vitals::start(r.f(), r.f());
-        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_mark: 0.0, next_call: 0.0, next_contact: 0.0, next_defence: 0.0 });
+        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_mark: 0.0, next_call: 0.0, next_contact: 0.0, next_defence: 0.0, society_role: kingdom::SocietyRole::Forager, prestige: 0, sheltered: false });
         Ok(id as usize)
     }
 
@@ -448,7 +457,8 @@ impl Sim {
                 // deterministic age across young, prime adult, and elder life stages; keep add()'s
                 // grounded free_spot elevation (den.z is already absolute elevation, not a ground offset)
                 let age = self.rng.range(0.6, 5.4);
-                let i = self.add(&kind, "", age, den.p, format!("{species}-{idx}"))?;
+                let name = kingdom::wild_name(&species, idx, self.spec.seed);
+                let i = self.add(&kind, "", age, den.p, name)?;
                 self.agents[i].den = Some(core);
                 self.agents[i].dens = dens;
                 self.agents[i].kingdom = kingdom.or_else(|| kingdom::kingdom_at(&self.layer, den.p));
@@ -484,6 +494,7 @@ impl Sim {
             }
             self.player = Some(i);
         }
+        kingdom::init_societies(self);
         Ok(())
     }
 
@@ -559,15 +570,31 @@ impl Sim {
         let mut agent_index = self.agent_index.take().unwrap_or_else(|| perceive::AgentIndex::build(&self.agents, crate::senses::def().sight.reach_m));
         let mut nav = self.nav.take();
         for i in 0..self.agents.len() {
-            let (was_present, was_p, was_indoor) = (self.agents[i].present, self.agents[i].body.p, self.agents[i].body.indoor);
-            if !was_present {
+            let (was_visible, was_p, was_indoor) = (self.agents[i].present && !self.agents[i].sheltered, self.agents[i].body.p, self.agents[i].body.indoor);
+            if !self.agents[i].present {
                 if self.agents[i].has_mind {
                     choose::away(self, i);
                 }
-                agent_index.sync(i, was_present, was_p, was_indoor, &self.agents[i]);
+                agent_index.sync(i, was_visible, was_p, was_indoor, &self.agents[i]);
+                continue;
+            }
+            if self.agents[i].sheltered {
+                if self.agents[i].vitals.health > 0.0 && self.agents[i].has_mind && now >= self.agents[i].mind.next_think {
+                    self.nav = nav.take();
+                    choose::think(self, i);
+                    nav = self.nav.take();
+                    self.agents[i].mind.next_think = now + crate::senses::def().sight.think_s;
+                }
+                self.after_step(i, &[]);
+                agent_index.sync(i, was_visible, was_p, was_indoor, &self.agents[i]);
                 continue;
             }
             let intent = if self.agents[i].vitals.health <= 0.0 {
+                if self.agents[i].society_role == kingdom::SocietyRole::Ruler {
+                    if let Some(k) = self.agents[i].kingdom {
+                        kingdom::check_succession(self, k);
+                    }
+                }
                 self.agents[i].mind.react = None;
                 self.agents[i].mind.walker = None;
                 Intent::default()
@@ -613,7 +640,7 @@ impl Sim {
             let ev = if still && quiet { vec![] } else { body::step(&mut self.agents[i].body, &intent, &self.solids, dt) };
             self.fence_crossed(before, i, &ev);
             self.after_step(i, &ev);
-            agent_index.sync(i, was_present, was_p, was_indoor, &self.agents[i]);
+            agent_index.sync(i, was_visible, was_p, was_indoor, &self.agents[i]);
         }
         self.agent_index = Some(agent_index);
         self.nav = nav;
@@ -623,8 +650,8 @@ impl Sim {
     }
 
     fn after_step(&mut self, i: usize, ev: &[Event]) {
-        let at_den = !self.agents[i].body.t.person && self.agents[i].body.speed == 0.0 && kingdom::at_friendly_den(self, i);
-        let nerve_mult = if self.agents[i].mind.nerve >= 1.0 {
+        let at_den = self.agents[i].sheltered || (!self.agents[i].body.t.person && self.agents[i].body.speed == 0.0 && kingdom::at_friendly_den(self, i));
+        let mut nerve_mult = if self.agents[i].mind.nerve >= 1.0 {
             1.0
         } else if at_den {
             crate::mind::def().needs.den_nerve_mult
@@ -633,6 +660,9 @@ impl Sim {
         } else {
             1.0
         };
+        if !self.agents[i].body.t.person && self.agents[i].mind.nerve < 1.0 && kingdom::ruler_nearby(self, i) {
+            nerve_mult *= kingdom::def().ruler_nerve_mult;
+        }
         let a = &mut self.agents[i];
         a.vitals.step(self.clock.dt, a.body.gait, at_den, true);
         a.mind.nerve = (a.mind.nerve + act::def().blow.regain * nerve_mult * self.clock.dt).min(1.0);
@@ -734,7 +764,7 @@ impl Sim {
             return;
         }
         let a = &self.agents[i];
-        if !a.role.is_empty() || a.body.t.person || a.body.indoor.is_some() {
+        if !a.role.is_empty() || a.body.t.person || a.body.indoor.is_some() || a.sheltered {
             return;
         }
         let (p, z) = (a.body.p, a.body.z + a.body.t.height * 0.5);
@@ -756,7 +786,7 @@ impl Sim {
         let now = self.now();
         self.agents
             .iter()
-            .filter(|a| a.present)
+            .filter(|a| a.present && !a.sheltered)
             .map(|a| {
                 let b = &a.body;
                 let (pose, prop) = a.pose(now);
@@ -797,6 +827,8 @@ impl Sim {
             h.str(b.mode.name());
             h.u64(a.mind.act.map_or(u64::MAX, |x| x as u64));
             h.u64(u64::from(a.present));
+            h.u64(u64::from(a.sheltered));
+            h.u64(a.prestige as u64);
             h.u64(a.cargo as u64);
         }
         for t in &self.things {

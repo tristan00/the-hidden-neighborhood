@@ -333,6 +333,14 @@ impl Nav {
         best.map(|(_, k)| k)
     }
 
+    /// snap `p` to the nearest cell centre body `b` can stand on within `snap_m`, if any
+    pub fn snap(&self, b: &Body, p: Pt) -> Option<Pt> {
+        let d = nd();
+        let gmask = self.grip_mask(b);
+        let c = self.cell_at(p)?;
+        self.open_near_masked(b, gmask, d, c).map(|k| self.centre(k))
+    }
+
     pub fn path(&mut self, b: &Body, a: Pt, goal: Pt) -> Option<Vec<Pt>> {
         let d = nd();
         let gmask = self.grip_mask(b);
