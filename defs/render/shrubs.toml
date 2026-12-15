@@ -1,38 +1,19 @@
-# Shrubs and hedges (crates/render_plants/src/shrub.rs), in the palette's shrub colour
-# (palette.toml `shrub`).
-# puffs 1.2 m apart (the spread of a mature garden shrub, 1-1.5 m: RHS plant profiles' "spread"
-# class 0.5-1.5 m), at most 400 a shrub body (beyond, wider apart: a drawing budget)
 pitch = 1.2
 most = 400
-# a puff's radius as a share of the pitch: 0.65 overlaps neighbours so the body reads closed
 overlap = 0.65
-# puff heights vary by up to a fifth of the measured height (the lidar median is the body's middle)
 vary = 0.2
 sides = 8
-# the R2 low-discrepancy sequence's steps (Roberts 2018: 1/p and 1/p^2, p the plastic number)
 r2 = [0.7548776662466927, 0.5698402909980532]
-# a hedge: top corners rounded 0.25 m (a clipped hedge's batter), puffs every 0.7 m along it (the
-# planting distance of hedging, 3 plants a metre in a double row to 2 in a single: RHS hedge
-# planting), reaching 0.2 m past its mapped ends; drawn 0.3 m thick where the map states no
-# thickness (a marker width, not a measurement)
 round = 0.25
 hedge_pitch = 0.7
 reach = 0.2
 unstated_thickness = 0.3
 
-# hedges in winter (VEG78), by the genus the source states: beech, hornbeam and young oak hedges
-# keep their dead leaves through winter when clipped (marcescence: RHS, "Beech and hornbeam
-# hedges"), drawn turning to a dry-leaf brown; hawthorn, blackthorn, field maple, dogwood,
-# guelder rose and rose hedges drop theirs, drawn turning to their twigs' grey-brown
 marcescent = ["Fagus", "Carpinus", "Quercus"]
 marcescent_colour = [140, 95, 50]
 deciduous = ["Crataegus", "Prunus", "Acer", "Cornus", "Viburnum", "Rosa"]
 bare_colour = [105, 90, 75]
 
-# flower clumps (VEG68) on the bed surfaces the map holds: a clump every 0.4 m (bedding plants are
-# set 20-45 cm apart: RHS bedding guidance), 0.35 m tall and 0.3 m across (a bedding plant's
-# height and spread); in bloom while the season is in leaf. No species is known, so one bloom
-# colour (a mid magenta, the commonest bedding colour class) stands for all, honest as unstated
 flower_beds = ["flowerbed"]
 flower_pitch = 0.4
 flower_height = 0.35

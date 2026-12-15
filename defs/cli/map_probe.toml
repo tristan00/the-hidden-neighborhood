@@ -1,24 +1,12 @@
-# `mapmaker probe <map dir> <x> <y>` (crates/cli/src/map_probe.rs): what the built map holds at a
-# point, for diagnosing a mismatch with a street photo. A reading aid: nothing the builder reads.
-
-# metres round the point that are listed and drawn when --r is not given: one lot and the near
-# edges of its neighbours (lots in the fixed places run about 15-40 m deep; see their lot tables
-# in map.json)
 radius = 15.0
-# scale (px per m) of the --png crop: a 30 m crop at 12 px/m is 360 px, a fence a few pixels wide
 px_per_m = 12.0
-# provenance colours: observed (a source saw it), inferred (from observation, some attribute not
-# stated), filled (a fill module made it; nothing observes it); chosen to read apart on the plan's
-# greens and greys
 observed = [20, 110, 230]
 inferred = [240, 150, 0]
 filled = [220, 30, 160]
-# the probed point (a cross) and the lot it falls in (outline)
 point = [0, 0, 0]
 point_px = 9.0
 lot = [210, 0, 0]
 lot_px = 3.0
-# widths (px) of probed barriers, radius (px) of prop marks, outline width (px) of tree crowns
 barrier_px = 4.0
 prop_px = 4.0
 tree_px = 2.0

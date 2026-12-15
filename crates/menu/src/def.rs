@@ -1,5 +1,3 @@
-//! The menu's values (defs/menu.toml).
-
 use bevy::prelude::Resource;
 use serde::Deserialize;
 use std::collections::BTreeMap;

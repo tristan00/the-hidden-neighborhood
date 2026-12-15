@@ -1,7 +1,3 @@
-//! Barriers: off carriageways, sidewalks and water; not across garage aprons; ends that hold on
-//! something; no stubs; fenced lots without unexplained gaps; a gate wherever one crosses a walk or
-//! a drive.
-
 use super::grid::{DRIVE, WALK};
 use super::scene::{at, at_poly, pt, pts, Scene};
 use super::{Check, Def};
@@ -15,22 +11,14 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BarriersDef {
-    /// barrier kinds that may stand across a carriageway
     pub on_road: String,
-    /// barrier kinds that are planted (a row standing alone is no fault)
     pub planted: String,
-    /// the depth (m) in front of a garage door a car stands on
     pub apron: f64,
-    /// a barrier with a free end shorter than this (m) is a stub
     pub stub: f64,
-    /// a barrier this close (m) to a lot line runs along it
     pub lot_line_reach: f64,
-    /// street classes behind lots: an open lot side onto one is not explained by it
     pub rear_classes: String,
-    /// surface kinds people walk across lot lines on, and those vehicles drive across them on
     pub walks: String,
     pub drives: String,
-    /// clear width (m) of a walk: a part of a walk or drive narrower than this is no way through
     pub walk_clear: f64,
 }
 
@@ -38,7 +26,6 @@ pub(crate) fn checks(s: &Scene, d: &Def) -> Vec<Check> {
     vec![off_carriageways(s, d), off_sidewalks_and_water(s, d), aprons(s, d), ends(s, d), lot_gaps(s, d), gates(s, d)]
 }
 
-/// points along a barrier every `step` m, outside its gates: (distance along, point)
 fn samples(b: &Barrier, step: f64) -> Vec<(f64, P)> {
     let l = pts(&b.line);
     let len = gx::length(&l);
@@ -46,13 +33,10 @@ fn samples(b: &Barrier, step: f64) -> Vec<(f64, P)> {
     (0..n).map(|k| len * (k as f64 + 0.5) / n as f64).filter(|at| !b.gates.iter().any(|g| *at >= g.from && *at <= g.to)).map(|at| (at, gx::along(&l, at).0)).collect()
 }
 
-/// a barrier stated or seen stands (its `inferred` marks attributes, not the barrier): its flag
-/// points at the surface it disagrees with
 fn observed(b: &Barrier) -> bool {
     b.filled_by.is_empty()
 }
 
-/// barriers off carriageways, gates and bridge decks aside
 fn off_carriageways(s: &Scene, d: &Def) -> Check {
     let c = &d.common;
     let mut k = Check::new("barriers off carriageways", format!("hard: more than {} m outside its gates deeper than {} m inside a carriageway", c.overlap_len, c.stand_slack));
@@ -71,7 +55,6 @@ fn off_carriageways(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// barriers off sidewalks and out of water (beyond the standing slack inside their edge)
 fn off_sidewalks_and_water(s: &Scene, d: &Def) -> Check {
     let c = &d.common;
     let mut k = Check::new("barriers off sidewalks and water", format!("hard (filled) / soft (stated or seen): more than {} m deeper than {} m inside a sidewalk band or water", c.overlap_len, c.stand_slack));
@@ -94,7 +77,6 @@ fn off_sidewalks_and_water(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// no barrier across the apron in front of a garage door (a vehicle gate aside)
 fn aprons(s: &Scene, d: &Def) -> Check {
     let (c, bd) = (&d.common, &d.barriers);
     let mut k = Check::new("barriers clear of garage aprons", format!("hard (inferred doors) / soft (stated doors): a barrier crosses the {} m in front of a garage door outside its vehicle gates", bd.apron));
@@ -125,9 +107,6 @@ fn aprons(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// each barrier end holds on something: another barrier, a building, a street's land, a drive or
-/// walk, water, a lot corner or the map's edge. A short barrier with a free end is a stub (fails);
-/// other free ends, and barriers free at both ends, are flagged (a planted row standing alone aside)
 fn ends(s: &Scene, d: &Def) -> Check {
     let (c, bd) = (&d.common, &d.barriers);
     let mut k = Check::new("barrier ends hold on something", format!("hard: a free-ended barrier shorter than {} m; soft: a free end ({} m reach)", bd.stub, c.touch));
@@ -172,16 +151,12 @@ fn ends(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// whether any grid cell within `r` of `p` carries one of `bits`
 fn near_bits(s: &Scene, p: P, r: f64, bits: u16) -> bool {
     let g = &s.grid;
     let n = (r / g.cell).ceil() as i64;
     (-n..=n).any(|dx| (-n..=n).any(|dy| g.at(P { x: p.x + dx as f64 * g.cell, y: p.y + dy as f64 * g.cell }).is_some_and(|k| g.bits[k] & bits != 0)))
 }
 
-/// a fenced lot with a house: along its line, every stretch between two fenced stretches is
-/// explained (a building, a street other than a rear lane, a drive or walk crossing, water, the
-/// map's edge). The open side of a fenced garden can be the truth: flagged, never failed
 fn lot_gaps(s: &Scene, d: &Def) -> Check {
     let (c, bd) = (&d.common, &d.barriers);
     let mut k = Check::new("fenced lots have no unexplained gap", format!("soft: an open stretch between two barriers along a house lot's line ({} m reach), explained by nothing", bd.lot_line_reach));
@@ -220,7 +195,6 @@ fn lot_gaps(s: &Scene, d: &Def) -> Check {
         if !marks.contains(&b'O') {
             continue;
         }
-        // runs around the ring, starting at a fenced sample
         let s0 = marks.iter().position(|m| *m == b'F').unwrap_or(0);
         let mut runs: Vec<(u8, usize, usize)> = vec![];
         for j in 0..n {
@@ -239,9 +213,6 @@ fn lot_gaps(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// a barrier never cuts a walk or a drive in two without a gate: the surface less the barrier's
-/// line (outside its gates; for a drive, outside its vehicle gates) falls into two parts each at
-/// least a clear walk wide
 fn gates(s: &Scene, d: &Def) -> Check {
     let bd = &d.barriers;
     let mut k = Check::new("barriers across walks and drives have a gate", format!("hard: a barrier splits a {} or {} surface into parts at least {} m wide", bd.walks, bd.drives, bd.walk_clear));

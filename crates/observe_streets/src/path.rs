@@ -1,15 +1,3 @@
-//! Public paths, steps and pitches: what a source maps for walking and play outside the streets and
-//! the lots. Footpaths (park paths, footway links, the parts of separately mapped sidewalk lines
-//! that leave the street's band at corners and plazas) are drawn as strips: the width a path
-//! states, else the width of the footway area it runs in, else the median this place's paths of its
-//! class state; the surface it states, else the one this place's paths of its class most often
-//! state. Parts inside lots (walks are the lot's), buildings, street bands and mapped areas are not
-//! drawn again. Steps are kept as steps: the count stated, else the rise the terrain shows over a
-//! cited riser height; handrails where a mapped handrail runs along them, else where a building
-//! code requires them (inferred). A sports pitch whose sport is stated gets that sport's lines,
-//! scaled from its rulebook to the pitch's own outline (inferred: paint is not read), and its
-//! goals or hoops at the short ends unless a source maps them.
-
 use map::claims::{matches, Claim};
 use map::gx::{self, P};
 use map::schema::{Barrier, Marking, Prop, Steps};
@@ -23,26 +11,18 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields)]
 struct Def {
     kind: String,
-    /// separately mapped sidewalk lines (their parts beyond the street's band are paths)
     sidewalk_kind: String,
-    /// classes drawn, and the class meaning steps
     classes: String,
     steps_class: String,
-    /// width by class (measured: the place's median stated width), and the bounds a stated width is read in
     width: BTreeMap<String, f64>,
     width_valid: [f64; 2],
-    /// the place's most common stated surface by class
     usual: BTreeMap<String, String>,
-    /// stated surface -> drawn surface kind (first match); `default` when nothing matches
     surface: Vec<(String, String)>,
     default_surface: String,
-    /// footway areas: claim kind, class pattern, and the most width (m) read from one
     area_kind: String,
     area_class: String,
     area_max: f64,
-    /// a path is inside an area when this share of its length is
     area_share: f64,
-    /// parts beyond the street band by this slack (m) count; pieces shorter than `min_len` are dropped
     slack: f64,
     min_len: f64,
     sample: f64,
@@ -56,11 +36,9 @@ struct StepsDef {
     riser: f64,
     going: f64,
     riser_valid: [f64; 2],
-    /// mapped handrails (claim kind and type) within this (m) of a side count
     rail_kind: String,
     rail_type: String,
     reach: f64,
-    /// a stair rising more than this (m) needs a handrail on each side wider than `both_width`, else one
     rail_rise: f64,
     both_width: f64,
     rail_height: f64,
@@ -71,12 +49,9 @@ struct StepsDef {
 struct Pitch {
     kind: String,
     type_pat: String,
-    /// sport -> its rulebook's field (length, width), lines and equipment
     sport: BTreeMap<String, Sport>,
     line_width: f64,
-    /// props a source maps (kinds) within the pitch: no equipment is added
     mapped: Vec<String>,
-    /// circle outlines: sides
     sides: usize,
 }
 
@@ -84,12 +59,10 @@ struct Pitch {
 #[serde(deny_unknown_fields)]
 struct Sport {
     size: [f64; 2],
-    /// half-way line, centre circle radius (0: none), end areas (depth, width; 0: none), end arcs radius
     halfway: bool,
     circle: f64,
     box_: [f64; 2],
     arc: f64,
-    /// prop at each short end (empty: none), its height
     equipment: String,
     height: f64,
 }
@@ -99,8 +72,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let mut claims: Vec<Claim> = w.facts.get(&d.kind).iter().filter(|c| matches(c.s("class"), &d.classes)).cloned().collect();
     let have: std::collections::BTreeSet<String> = claims.iter().map(|c| c.fid.clone()).collect();
     claims.extend(w.facts.get(&d.sidewalk_kind).iter().filter(|c| !have.contains(&c.fid)).cloned());
-    // keep keep-out obstacles as individual bbox-indexed polygons so each path strip only unions
-    // the few obstacles whose AABB intersects it instead of differencing against one global union
     let band = if claims.is_empty() { gx::empty() } else { geo::Buffer::buffer(&w.net.outer, d.slack) };
     let mut obstacles: Vec<(geo::Rect, &geo::Polygon)> = Vec::new();
     if !claims.is_empty() {
@@ -227,12 +198,10 @@ pub fn run(w: &mut World) -> Result<()> {
     Ok(())
 }
 
-/// one flight: count stated, else from the terrain's rise; handrails mapped beside it, else by code
 fn steps_of(w: &mut World, d: &StepsDef, c: &Claim, l: &[P], width: f64, rail_lines: &[Vec<P>], rails: &mut Vec<Barrier>) -> Steps {
     let mut inferred = vec![];
     let going_count = (gx::length(l) / d.going).round().max(1.0);
     let rise = w.map.terrain.as_ref().map(|t| t.at(gx::round_pt(l[l.len() - 1])) - t.at(gx::round_pt(l[0])));
-    // going up: the line drawn upward
     let (line, rise) = match rise {
         Some(r) if r < 0.0 => (l.iter().rev().copied().collect::<Vec<P>>(), Some(-r)),
         r => (l.to_vec(), r),
@@ -254,7 +223,6 @@ fn steps_of(w: &mut World, d: &StepsDef, c: &Claim, l: &[P], width: f64, rail_li
             (going_count, d.riser)
         }
     };
-    // handrails: a mapped one along a side, else by code
     let mut handrail = [false; 2];
     for (s, sg) in [(0, 1.0), (1, -1.0)] {
         let side: Vec<P> = line.windows(2).flat_map(|p| {
@@ -281,7 +249,6 @@ fn steps_of(w: &mut World, d: &StepsDef, c: &Claim, l: &[P], width: f64, rail_li
     Steps { line: gx::line_of(&line), width, count: count as u32, riser, handrail, source: c.source.clone(), inferred }
 }
 
-/// lines and equipment of pitches whose sport is stated
 fn pitches(w: &mut World, d: &Pitch) {
     let (mut lined, mut equipped, mut unknown) = (0, 0, BTreeMap::<String, usize>::new());
     let claims: Vec<Claim> = w.facts.get(&d.kind).iter().filter(|c| matches(c.s("type"), &d.type_pat)).cloned().collect();
@@ -298,7 +265,6 @@ fn pitches(w: &mut World, d: &Pitch) {
             }
             continue;
         };
-        // the rulebook's field scaled to the outline (a smaller court keeps its proportions)
         let k = (hl * 2.0 / sp.size[0]).min(hw * 2.0 / sp.size[1]).min(1.0);
         let (l2, w2) = (sp.size[0] * k / 2.0, sp.size[1] * k / 2.0);
         let across = gx::perp(axis);
@@ -334,7 +300,6 @@ fn pitches(w: &mut World, d: &Pitch) {
             w.map.markings.push(Marking { kind: "pitch_line".into(), line: gx::line_of(&l), width: d.line_width, dash: [0.0, 0.0], color: "white".into(), inferred: true, filled_by: String::new(), attrs: attrs.clone() });
         }
         lined += 1;
-        // equipment at the short ends unless a source maps some inside
         if sp.equipment.is_empty() || w.map.props.iter().any(|o| d.mapped.contains(&o.kind) && a.contains(&geo::Point(P { x: o.p[0], y: o.p[1] }))) {
             continue;
         }

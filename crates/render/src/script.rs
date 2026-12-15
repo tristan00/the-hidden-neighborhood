@@ -1,11 +1,3 @@
-//! A scripted window run (SRC182, VIS-157): keys pressed at set times on the script's clock (the
-//! seconds since the first frame), the camera put in a mode at set times, screenshots taken at set
-//! times, the camera's trail written as CSV each frame, and the window closed after the last event.
-//! The same window, input and interface as a person's run: the script only presses keys.
-//!
-//! mapview <map> --press SECS:KEY[:HOLD] ... --cam-at SECS:walk|third|fly ... --shot FILE@SECS ...
-//! [--trail FILE.csv] [--quit-at SECS]
-
 use crate::camera::controls::View;
 use crate::camera::Mode;
 use crate::defs::Defs;
@@ -20,7 +12,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// one scripted event, at `at` seconds on the script's clock
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Press { key: KeyCode, hold: f64 },
@@ -31,25 +22,19 @@ pub enum Event {
 
 #[derive(Resource, Default)]
 pub struct Script {
-    /// (at, event, done)
     events: Vec<(f64, Event, bool)>,
-    /// keys held, and when each is let go
     held: Vec<(KeyCode, f64)>,
     start: Option<f64>,
     trail: Option<std::fs::File>,
-    /// in-flight headless screenshots (Quit waits until every shot has finished writing)
     pending: Arc<AtomicUsize>,
     failures: Arc<Mutex<Vec<String>>>,
     quitting: bool,
 }
 
-/// every value of a repeated option
 fn all<'a>(args: &'a [String], k: &str) -> Vec<&'a str> {
     args.windows(2).filter(|w| w[0] == k).map(|w| w[1].as_str()).collect()
 }
 
-/// the script the command line gives, if any (the options above; a --shot value without @SECS is
-/// the offline frame of shots/args.rs, not a scripted one)
 pub fn parse(args: &[String]) -> Result<Option<Script>> {
     let mut events = vec![];
     for p in all(args, "--press") {
@@ -82,7 +67,6 @@ pub fn parse(args: &[String]) -> Result<Option<Script>> {
     if events.is_empty() && trail.is_none() {
         return Ok(None);
     }
-    // the window closes after the last event, or when told
     let last = events.iter().map(|e| e.0 + if let Event::Press { hold, .. } = e.1 { hold } else { 0.0 }).fold(0.0, f64::max);
     let quit = all(args, "--quit-at").first().map(|q| q.parse::<f64>()).transpose().context("--quit-at SECS")?;
     if quit.is_some() || !events.is_empty() {
@@ -92,7 +76,6 @@ pub fn parse(args: &[String]) -> Result<Option<Script>> {
     Ok(Some(Script { events, held: vec![], start: None, trail, pending: Arc::new(AtomicUsize::new(0)), failures: Arc::new(Mutex::new(vec![])), quitting: false }))
 }
 
-/// the script's events due this frame, run before the camera and the interface read the keys
 #[allow(clippy::too_many_arguments)]
 pub fn run(
     time: Res<Time<Real>>,
@@ -140,8 +123,6 @@ pub fn run(
         if *at > t || shot_this_frame {
             break;
         }
-        // Bevy drops duplicate Screenshot requests targeting the same image in one frame, and
-        // switching projections (e.g. KeyT top view) compiles specialized pipelines asynchronously
         let pipelines_ok = ready.as_deref().is_none_or(|r| r.0.load(Ordering::Relaxed));
         if matches!(e, Event::Shot(_)) && target.is_some() && (pending.load(Ordering::Acquire) > 0 || !pipelines_ok) {
             break;

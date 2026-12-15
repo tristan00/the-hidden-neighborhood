@@ -1,8 +1,3 @@
-//! Long watches over the game layer's own bodies (its households and its kingdoms' animals), headless:
-//! the kingdom watch logs every animal's activity changes with periodic summaries (GAM244); the
-//! week runs several seeds in parallel, each fast-forwarded to the hour it watches every day and
-//! run live for a while there (GAM194).
-
 use super::def;
 use super::scenario::{spec, start_at};
 use crate::world::Sim;
@@ -12,7 +7,6 @@ use map::schema::Map;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// what the bodies present are doing: activity name -> count
 fn doing(sim: &Sim, wild: bool) -> BTreeMap<String, usize> {
     let mut m = BTreeMap::new();
     for a in sim.agents.iter().filter(|a| a.present && (a.den.is_some() == wild)) {
@@ -21,8 +15,6 @@ fn doing(sim: &Sim, wild: bool) -> BTreeMap<String, usize> {
     m
 }
 
-/// the kingdoms' animals from their dens, from local midnight: every activity change logged, a
-/// summary each summary_s
 pub fn kingdoms(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Result<bool> {
     let sc = &def().scenario;
     let mut sp = spec(map, true, vec![]);
@@ -79,8 +71,6 @@ pub fn kingdoms(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>)
     Ok(animals > 0 && moved > 0)
 }
 
-/// week_runs seeds in parallel, each over week_days days: fast-forward to week_hour, run live for
-/// week_live_s, and count who is home, out of the neighbourhood and abroad
 pub fn week(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Result<bool> {
     let sc = &def().scenario;
     let runs: Vec<Result<Vec<String>>> = std::thread::scope(|s| {

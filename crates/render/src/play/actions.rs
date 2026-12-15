@@ -1,9 +1,3 @@
-//! The player's keys in a play run (GAM300, GAM303): the action slots (use, knock, carry, call,
-//! swipe) and jump, drop and skip become sim commands for the next tick; sneak is held or toggled;
-//! pause opens the interactive Pause/Death modal (keyboard or mouse); save writes the run's log
-//! (a save is the log: loading replays it, sim/replay/log.rs) and the explored map to a slot beside
-//! the map; load resumes the newest save. Every key is a binding of defs/render/controls.toml.
-
 use super::explore::Explored;
 use super::overlay::{ActionRow, PauseCard, PauseClose, PauseRow};
 use super::{pause_items, PauseItem, Play};
@@ -21,13 +15,10 @@ use bevy::window::PrimaryWindow;
 use sim::act::Command;
 use sim::replay::log;
 
-/// the commands an action slot gives, from what the sim offers the player there (act::actions):
-/// the slot's offered command, or its plain one where nothing is offered
 fn slot_command(offered: &[(&'static str, Command, String)], slot: &str) -> Option<Command> {
     offered.iter().find(|(s, _, _)| *s == slot).map(|(_, c, _)| c.clone())
 }
 
-/// immediate feedback sound for a player command (sim noises also play bin/lid/vocal/threaten sounds)
 fn action_sound(c: &Command) -> Option<&'static str> {
     match c {
         Command::Eat => Some("eat"),
@@ -48,7 +39,6 @@ fn action_sound(c: &Command) -> Option<&'static str> {
     }
 }
 
-/// the saves folder of a map
 pub fn saves(dir: &MapDir, defs: &Defs) -> std::path::PathBuf {
     dir.0.join(&defs.play.saves)
 }
@@ -282,7 +272,6 @@ pub fn keys(
     }
 }
 
-/// resume a save (the named slot, or the newest) in place of the run
 pub fn load(play: &mut Play, explored: &mut Explored, folder: &std::path::Path, name: Option<&str>, fog_ext: &str) -> anyhow::Result<String> {
     let slots = log::slots(folder)?;
     let (slot, path, _) = match name {

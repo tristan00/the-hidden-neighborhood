@@ -1,42 +1,24 @@
-# Canopy height: the first source the place has, in this order (crates/observe_land/src/plants/canopy.rs).
 out = "canopy"
 
-# 1. lidar: height over the ground where the returns say foliage
 [[from]]
 raster = "lidar"
 band = "height"
 veg_band = "multi"
 veg_min = 0.3
 open_cells = 1
-# a standing cell that is not foliage and at least this tall is a structure: the lidar manifests'
-# `above` (2.0 m), the height over which the multi-return share is measured
 structure_min = 2.0
-# lidar returns from young street trees too
 sees_small_trees = true
-# dense evergreen crowns and palms return single pulses: green in the near infrared counts too
 green = { raster = "nir_ortho", nir = "nir", red = "red", roofs = "building", min_cells = 1000 }
-# the survey's own vegetation classes (ASPRS 3-5) as a share of the returns above the ground: used
-# where they call no more roof cells foliage than the pulse test does (measured per cloud), agree
-# with multi-return foliage (balanced error <= max_err), and at least half the returns in a cell
-# are classed vegetation; the band is named `veg`
 classes = { band = "veg", roofs = "building", min_cells = 1000, min_share = 0.5, max_err = 0.25 }
-# cells the orthophoto land-cover model classifies as a building (roofs, cornices, facades, towers)
-# are structures, not foliage (class 0 in sources/land_cover_flair.json)
 exclude = { raster = "land_cover_flair", band = "class", values = [0.0] }
-# cells on a mapped footprint's outline at that roof's own height are its rim, not a crown
 rims = "building"
 
-# 2. where the place has no lidar: a tree-cover model run on the orthophoto (sources/tcd_trees.json,
-# the TCD SegFormer: CC BY-NC 4.0) says where trees are; the heights are a
-# canopy-height model's. Crowns are parted by the distance to the mask's edge.
 [[from]]
 raster = "meta_canopy"
 band = "height"
 mask = { raster = "tcd_trees", band = "class", value = 1.0 }
-# the model sees crowns of young trees in imagery of a few decimetres
 sees_small_trees = true
 
-# 3. a canopy-height model of satellite imagery alone: young trees under a few metres do not show
 [[from]]
 raster = "meta_canopy"
 band = "height"

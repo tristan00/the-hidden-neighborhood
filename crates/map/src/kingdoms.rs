@@ -1,8 +1,3 @@
-//! Compact neighborhood kingdoms: deterministic density-aware clustering (PAM BUILD + Lloyd
-//! k-means) over animal core dens, clipped into exact non-overlapping convex Voronoi wards over
-//! the map square, named from intersecting streets, and seated at a central accessible den.
-//! Shared by both `game` (at map build time) and `sim` (to normalize lopsided legacy game layers).
-
 use crate::game::{GameLayer, Kingdom};
 use crate::schema::{Map, Pt};
 use std::collections::BTreeMap;
@@ -21,7 +16,6 @@ fn d2(a: Pt, b: Pt) -> f64 {
     dx * dx + dy * dy
 }
 
-/// Sutherland-Hodgman clip of convex polygon `poly` against half-plane `(p - mid) · n <= 0`
 fn clip_half_plane(poly: &[Pt], mid: Pt, n: Pt) -> Vec<Pt> {
     if poly.is_empty() {
         return vec![];
@@ -48,7 +42,6 @@ fn clip_half_plane(poly: &[Pt], mid: Pt, n: Pt) -> Vec<Pt> {
     out
 }
 
-/// point-in-polygon ray cast for an open ring
 fn point_in_poly(p: Pt, poly: &[Pt]) -> bool {
     let mut inside = false;
     let n = poly.len();
@@ -64,8 +57,6 @@ fn point_in_poly(p: Pt, poly: &[Pt]) -> bool {
     inside
 }
 
-/// whether a loaded game layer's kingdoms are severely lopsided or incomplete and should be
-/// re-partitioned into compact den-cluster neighborhoods
 pub fn needs_rebalance(layer: &GameLayer) -> bool {
     let n = layer.animals.len();
     if n < MIN_ANIMALS_FOR_REBALANCE || layer.dens.is_empty() {
@@ -82,8 +73,6 @@ pub fn needs_rebalance(layer: &GameLayer) -> bool {
     dominant || missing_seat || empty_wards > 0 || tiny_wards
 }
 
-/// partition `layer.animals` into compact, non-overlapping mixed-species neighborhood kingdoms
-/// anchored on their core den clusters, updating `layer.kingdoms` and each animal's `kingdom`
 pub fn partition(map: &Map, layer: &mut GameLayer, ha_per_kingdom: f64, rounds: usize) {
     if layer.animals.is_empty() || layer.dens.is_empty() {
         layer.kingdoms.clear();
@@ -105,7 +94,6 @@ pub fn partition(map: &Map, layer: &mut GameLayer, ha_per_kingdom: f64, rounds: 
         target = target.min(pts.len());
     }
 
-    // deduplicate candidate seed positions for deterministic PAM BUILD initialization
     let mut uniq: Vec<Pt> = Vec::new();
     for &p in &pts {
         if !uniq.iter().any(|&q| d2(p, q) < 1e-6) {
@@ -114,7 +102,6 @@ pub fn partition(map: &Map, layer: &mut GameLayer, ha_per_kingdom: f64, rounds: 
     }
     let k_count = target.min(uniq.len()).max(1);
 
-    // 1st seed: medoid minimizing total squared distance across all animals
     let first = uniq
         .iter()
         .copied()
@@ -126,8 +113,6 @@ pub fn partition(map: &Map, layer: &mut GameLayer, ha_per_kingdom: f64, rounds: 
         .unwrap_or(pts[0]);
     let mut centres: Vec<Pt> = vec![first];
 
-    // subsequent seeds: pick the candidate giving the largest reduction in total squared distance
-    // (density-aware: anchors on genuine den clusters rather than lone map-corner outliers)
     while centres.len() < k_count {
         let cur: Vec<f64> = pts
             .iter()
@@ -145,7 +130,6 @@ pub fn partition(map: &Map, layer: &mut GameLayer, ha_per_kingdom: f64, rounds: 
         centres.push(next);
     }
 
-    // Lloyd's k-means refinement over animal core den positions
     for _ in 0..rounds {
         let mut sums = vec![[0.0, 0.0]; centres.len()];
         let mut counts = vec![0usize; centres.len()];
@@ -170,8 +154,6 @@ pub fn partition(map: &Map, layer: &mut GameLayer, ha_per_kingdom: f64, rounds: 
         }
     }
 
-    // drop any empty cluster, dissolve tiny outlier wards (< MIN_VIABLE_KINGDOM) into their
-    // nearest neighbor on populated maps, and sort deterministically (south->north, west->east)
     let mut active_centres: Vec<Pt> = centres
         .iter()
         .enumerate()
@@ -195,7 +177,6 @@ pub fn partition(map: &Map, layer: &mut GameLayer, ha_per_kingdom: f64, rounds: 
                 .map(|(i, _)| i);
             let Some(drop_idx) = smallest else { break };
             active_centres.remove(drop_idx);
-            // re-center surviving clusters around their merged members
             let mut sums = vec![[0.0, 0.0]; active_centres.len()];
             let mut merged = vec![0usize; active_centres.len()];
             for &p in &pts {
@@ -240,7 +221,6 @@ pub fn partition(map: &Map, layer: &mut GameLayer, ha_per_kingdom: f64, rounds: 
         open_polys.push(poly);
     }
 
-    // assign animals to their cluster kingdom
     for a in layer.animals.iter_mut() {
         let Some(den) = layer.dens.get(a.core) else {
             a.kingdom = None;
@@ -252,7 +232,6 @@ pub fn partition(map: &Map, layer: &mut GameLayer, ha_per_kingdom: f64, rounds: 
         *kingdoms[k].makeup.entry(a.species.clone()).or_default() += 1;
     }
 
-    // name each kingdom from the longest untaken named street inside it (else nearest untaken street)
     let mut taken: Vec<String> = Vec::with_capacity(kingdoms.len());
     for (ki, kg) in kingdoms.iter_mut().enumerate() {
         let poly = &open_polys[ki];
@@ -290,8 +269,6 @@ pub fn partition(map: &Map, layer: &mut GameLayer, ha_per_kingdom: f64, rounds: 
         kg.name = picked.map(str::to_string).unwrap_or_else(|| format!("ward {}", ki + 1));
         taken.push(kg.name.clone());
 
-        // pick a central accessible den as the kingdom's gathering seat:
-        // prefer dens inset from the map edge, ground-level shelters, and nurseries near center
         let inner_lim = (h - SEAT_EDGE_MARGIN_M).max(0.0);
         let mut cand_dens: Vec<usize> = layer
             .dens
@@ -367,7 +344,6 @@ mod tests {
             }
             let _ = ci;
         }
-        // Start with 1 degenerate mega-kingdom holding all 18 animals
         layer.kingdoms.push(Kingdom { name: "Giant".into(), members: 18, ..Kingdom::default() });
         assert!(needs_rebalance(&layer));
 
@@ -380,7 +356,6 @@ mod tests {
             assert!(!k.rings.is_empty());
         }
 
-        // Adding a lone outlier den must be detected by needs_rebalance and dissolved into its nearest neighbor
         let di = layer.dens.len();
         layer.dens.push(Den { species: "hedgehog".into(), kind: "under".into(), p: [10.0, 0.0], sleeps: 1, ..Den::default() });
         layer.animals.push(Animal { species: "hedgehog".into(), core: di, dens: vec![di], kingdom: Some(3), ..Animal::default() });

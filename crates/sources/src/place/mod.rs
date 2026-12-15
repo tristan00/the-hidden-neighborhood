@@ -1,12 +1,3 @@
-//! Place facts: one `place` claim at the centre with the side of the road traffic keeps, the unit
-//! speed limits are posted in, and the time zone with its UTC offsets and the year's daylight
-//! saving transitions. Each fact comes from a source the manifest names, and the claim names it
-//! (`<fact>_source`): the zone from a point service and its rules from the tz database (`tz`), the
-//! driving side from Wikidata's statement on the country the place lies in (by its ISO 3166-1
-//! alpha-3 code, from the country outlines of `countries`), the speed unit measured from the
-//! place's own mapped limits (`speed`). A fact no source states is left out, never assumed; a
-//! source that fails fails this source.
-
 pub mod speed;
 pub mod tz;
 
@@ -23,13 +14,9 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SideParams {
-    /// equivalent SPARQL endpoints, asked in turn
     endpoints: Vec<String>,
-    /// the query; {country} becomes the place's ISO 3166-1 alpha-3 code
     query: String,
-    /// the answer variable holding the side's label
     var: String,
-    /// label -> left | right
     values: BTreeMap<String, String>,
     name: String,
 }
@@ -37,14 +24,12 @@ struct SideParams {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// equivalent services, asked in turn
     time_zone: Vec<tz::ZoneParams>,
     tz_rules: tz::RulesParams,
     driving_side: SideParams,
     speed_unit: speed::SpeedParams,
 }
 
-/// the side named by the answer rows: one side all current statements agree on, else none
 fn side_of(p: &SideParams, rows: &[BTreeMap<String, Value>]) -> Option<String> {
     let mut sides: Vec<String> = rows.iter().filter_map(|r| r.get(&p.var)?.as_str()).filter_map(|l| p.values.get(l).cloned()).collect();
     sides.sort();
@@ -62,7 +47,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, _half: f64, given: &[Claim]) -> Result<G
         a.insert(k.to_string(), v);
         a.insert(format!("{k}_source"), json!(src));
     };
-    // fetch time zone + TZif rules and Wikidata driving side in parallel
     let (tz_res, side_res) = std::thread::scope(|s| {
         let tz_h = s.spawn(|| -> Result<(String, bool, &tz::ZoneParams, Vec<u8>, bool)> {
             let (zone, hit, by) = tz::zone_at(&p.time_zone, lat, lon, &dir)?;
@@ -70,7 +54,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, _half: f64, given: &[Claim]) -> Result<G
             Ok((zone, hit, by, bytes, hit2))
         });
         let side_h = s.spawn(|| -> Result<Option<(String, Vec<BTreeMap<String, Value>>, bool)>> {
-            // the ISO 3166-1 alpha-3 code the Wikidata query is asked with (no branch on which it is)
             match countries::at(lat, lon)? {
                 Some(c) => {
                     let (rows, h) = wikidata::sparql(&p.driving_side.endpoints, &p.driving_side.query.replace("{country}", &c), &dir)?;

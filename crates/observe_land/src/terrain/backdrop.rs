@@ -1,11 +1,3 @@
-//! The land beyond the map square, from real data, at reduced detail, out to where the sources
-//! were fetched (the square plus the build's margin): the ground on a coarse grid from the terrain's
-//! raster (relative to the map's datum), building footprints with their stated or lidar-measured
-//! heights (else the place's median, marked inferred), canopy as one tree per block where the canopy
-//! is a tree tall (at the block's highest cell, as wide as the canopy in it), and roads at their
-//! stated width, else the median width of the map's streets of their class, else of all. Beyond it,
-//! out to the horizon, the ground in rings from a coarse wide elevation raster (`horizon`).
-
 use map::gx::{self, P};
 use map::land::{Backdrop, FarBuilding, FarRoad, FarTree, Horizon};
 use map::schema::Terrain;
@@ -19,31 +11,22 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// terrain rasters, finest first (as the terrain concept's), and the backdrop's node spacing (m)
     terrain: Vec<(String, String)>,
     cell: f64,
-    /// the lidar raster and its band of height over the ground (buildings' heights)
     lidar: String,
     height_band: String,
-    /// stated building height attribute (m)
     height_attr: String,
-    /// canopy raster, block side (m) and the height (m) a tree reaches
     canopy: String,
     tree_block: f64,
     tree_min: f64,
-    /// road claims and their stated width attribute
     road: String,
     width_attr: String,
-    /// the wide coarse elevation raster and band, its rings' count and the farthest (m), and the
-    /// bearings per ring
     horizon: (String, String),
     rings: usize,
     far: f64,
     bins: usize,
 }
 
-/// the ground on rings from the backdrop's corner out to `far`, spaced evenly in the log of the
-/// distance (a ring's spacing grows with its distance, as its detail shrinks in a view from the map)
 fn horizon(w: &mut World, d: &Def, reach: f64, datum: f64) -> Option<Horizon> {
     let Some((r, bi)) = w.raster(&d.horizon.0).and_then(|r| Some((r, r.band(&d.horizon.1)?))) else {
         w.ledger.gap("horizon", "no wide elevation raster here");
@@ -69,7 +52,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let b: observe::build::BuildDef = map::defs::load("build")?;
     let reach = w.half + b.margin;
     let mut back = Backdrop { reach, ..Default::default() };
-    // ground: the first terrain raster present, over the backdrop square
     let datum = w.map.terrain.as_ref().map(|t| t.datum);
     if let (Some(datum), Some((r, bi))) = (datum, d.terrain.iter().find_map(|(rs, band)| w.raster(rs).and_then(|r| Some((r, r.band(band)?))))) {
         let n = (2.0 * reach / d.cell).round() as usize + 1;
@@ -91,7 +73,6 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     let outside = |m: &geo::MultiPolygon| m.difference(&w.bounds).unsigned_area() > 0.5 * m.unsigned_area();
     let ring = gx::mp(gx::rect_poly(-reach, -reach, reach, reach));
-    // buildings beyond the square
     let lidar = w.raster(&d.lidar).and_then(|r| Some((r, r.band(&d.height_band)?)));
     let mut map_h: Vec<f64> = w.map.buildings.iter().map(|b| b.ridge).filter(|h| *h > 0.0).collect();
     let place_h = crate::plants::median(&mut map_h).unwrap_or(0.0);
@@ -127,7 +108,6 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("backdrop buildings with a stated height", stated);
     w.ledger.observe("backdrop buildings with a lidar height", measured);
     w.ledger.infer("backdrop buildings given the place's median height", guessed);
-    // canopy beyond the square, one tree per block
     if let Some(r) = w.raster(&d.canopy) {
         let hb = r.band("height").unwrap_or(0);
         let k = (2.0 * reach / d.tree_block).ceil() as usize;
@@ -160,7 +140,6 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         }
     }
-    // roads beyond the square
     let mut by_class: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     for s in &w.map.streets {
         by_class.entry(s.class.clone()).or_default().push(s.half[0] + s.half[1]);

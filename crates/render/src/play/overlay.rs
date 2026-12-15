@@ -1,8 +1,3 @@
-//! The redesigned play HUD: a compact 2x2 vitals dock (health, stamina, fed, watered + cargo),
-//! an acute-only perimeter hurt flash, structured pause/death modal, keycap action prompts cleanly
-//! separated from wildlife impressions/feed, a non-overlapping big-map kingdoms sidebar, and 3D
-//! world cues (reach rings, scent food, seats, campaigns, paw tracks).
-
 use super::{pause_items, PauseItem, Play};
 use crate::audio;
 use crate::camera::to_bevy;
@@ -25,31 +20,24 @@ const MAX_PAUSE_ROWS: usize = 6;
 const MAX_KINGDOM_SLOTS: usize = 12;
 const MAX_CARD_ACTIONS: usize = 5;
 
-/// marker on the Pause/Death modal card so clicking outside it on the scrim can resume
 #[derive(Component)]
 pub struct PauseCard;
 
-/// clickable header close (`×`) button on the Pause modal
 #[derive(Component)]
 pub struct PauseClose;
 
-/// clickable/hoverable option row inside the Pause/Death modal
 #[derive(Component, Clone, Copy)]
 pub struct PauseRow(pub usize);
 
-/// clickable action prompt row inside the bottom-right play prompts card
 #[derive(Component, Clone, Copy)]
 pub struct ActionRow(pub usize);
 
-/// clickable kingdom overview card inside the expanded-map Living Kingdoms sidebar
 #[derive(Component, Clone, Copy)]
 pub struct KingdomCard(pub usize);
 
-/// clickable command chip inside a kingdom card (Join, Leave, Join Campaign, Skirmish, Raid, Diplomacy)
 #[derive(Component, Clone, Copy)]
 pub struct KingdomActionBtn(pub usize, pub usize);
 
-/// single source of truth for contextual action chips on kingdom `k`'s Big Map card
 pub fn card_actions(s: &sim::Sim, k: usize) -> Vec<(String, sim::act::Command, Color)> {
     use sim::act::Command;
     use sim::kingdom::{self, CampaignKind, Diplomacy, Rank};
@@ -92,7 +80,6 @@ pub fn card_actions(s: &sim::Sim, k: usize) -> Vec<(String, sim::act::Command, C
     out
 }
 
-/// formats a feed/impression line with clean sentence-case start and capitalized parenthesized species names
 pub fn format_feed_line(raw: &str) -> String {
     let sp = crate::ui::format_species_parens(raw).replace('_', " ");
     let mut chars = sp.chars();
@@ -116,7 +103,6 @@ struct KingdomSlotEntities {
     action_btns: [(Entity, Entity); MAX_CARD_ACTIONS],
 }
 
-/// direct entity handles for play HUD nodes spawned at startup
 #[derive(Resource)]
 pub struct OverlayHandles {
     vitals_root: Entity,
@@ -146,13 +132,10 @@ pub struct OverlayHandles {
     chronicle_text: Entity,
 }
 
-/// the vitals the bars show: name and share full (hunger and thirst shown as how fed and watered)
 pub fn vitals(v: &sim::mind::needs::Vitals) -> [(&'static str, f64); 4] {
     [("Health", v.health), ("Stamina", v.stamina), ("Fed", 1.0 - v.hunger), ("Watered", 1.0 - v.thirst)]
 }
 
-/// classifies a per-frame health drop into `(flash_strength, sound_gain)` so slow starvation or
-/// dehydration attrition never permanently tints the screen red or spams hurt audio
 pub fn classify_damage(
     drop: f64,
     now: f64,
@@ -191,7 +174,6 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
     let bar_w = d.bar_px[0] as f32;
     let bar_h = d.bar_px[1] as f32;
 
-    // 1. Bottom-center compact 2x2 vitals dock + optional cargo badge
     let vitals_root = commands
         .spawn((
             Node {
@@ -298,7 +280,6 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         })
         .id();
 
-    // 2. Non-blinding perimeter hurt flash & structured Pause / Death modal
     let whole = || Node {
         position_type: PositionType::Absolute,
         left: Val::Px(0.0),
@@ -412,7 +393,6 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         })
         .id();
 
-    // 3. Bottom-right dock: keycap action prompts cleanly separated from impressions & feed
     let mut feed_card = Entity::PLACEHOLDER;
     let mut feed_text = Entity::PLACEHOLDER;
     let mut prompts_card = Entity::PLACEHOLDER;
@@ -496,7 +476,6 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         })
         .id();
 
-    // 4. Non-overlapping big-map kingdoms & chronicle sidebar (color-coded to match big-map markers)
     let mut kingdom_sub = Entity::PLACEHOLDER;
     let mut player_banner = Entity::PLACEHOLDER;
     let mut player_banner_text = Entity::PLACEHOLDER;
@@ -748,7 +727,6 @@ pub fn update(
     let dead = a.vitals.health <= 0.0;
     let show_screen = !modal && (dead || play.paused);
 
-    // keep Pause / Death modal selection & hover highlights responsive every frame while open
     let cursor = windows.iter().next().and_then(|w| w.physical_cursor_position());
     set_disp(&mut nodes, handles.screen, if show_screen { Display::Flex } else { Display::None });
     if show_screen {
@@ -817,7 +795,6 @@ pub fn update(
         }
     }
 
-    // responsive hover highlight on clickable action prompt rows
     if !suppressed {
         for &(row_e, _, _) in &handles.actions {
             let hovered = row_geo.get(row_e).is_ok_and(|(cn, at)| cn.size.y > 0.0 && node_hovered(cursor, cn, at));
@@ -831,7 +808,6 @@ pub fn update(
     let v = vitals(&shown_agent.vitals);
     let any_low = v.iter().any(|(_, share)| *share < 0.25);
 
-    // 1. Non-blinding acute hurt flash (active survival players only, not detached observers)
     let drop = (play.last_health - a.vitals.health).max(0.0);
     play.last_health = a.vitals.health;
     if !observer {
@@ -852,7 +828,6 @@ pub fn update(
     set_bg(&mut bgs, handles.flash, flash_bg);
     set_bc(&mut borders, handles.flash, flash_border);
 
-    // 2. Vitals bars (pulse smoothly when low; otherwise skip idle-frame rebuilds)
     let show_vitals = !suppressed && (!observer || followed.is_some());
     if (show_vitals && any_low) || hud_changed {
         let pulse = (0.5 + 0.5 * (now * 5.0).sin()) as f32;
@@ -909,14 +884,11 @@ pub fn update(
         set_text(&mut texts, handles.cargo_text, &format!("Carrying {}", shown_agent.cargo));
     }
 
-    // 3. Bottom-right dock: keycap action prompts cleanly separated from impressions & feed
-    // strip raw UTC date prefixes from drained journal lines so HUD lines read naturalistically
     let me = if a.name.is_empty() { a.body.t.kind.clone() } else { a.name.clone() };
     let my_kingdom = a.kingdom.map(|k| sim::kingdom::name_of(&play.rec.sim.layer, k).to_string());
     let mut fresh = Vec::new();
     for l in play.rec.sim.drain_journal() {
         if l.contains(&me) || my_kingdom.as_deref().is_some_and(|kn| l.contains(kn)) {
-            // journal entries start with "YYYY-MM-DD HH:MM:SS " (20 chars)
             let clean = l.get(20..).unwrap_or(&l).to_string();
             fresh.push((now, clean));
         }
@@ -928,7 +900,6 @@ pub fn update(
 
     let s = &play.rec.sim;
     let followed_idx = play.follow.and_then(|f| s.agents.iter().position(|o| o.id == f && o.present));
-    // when following another animal with Tab, show its senses/impressions instead of the player's distant prompts
     let actions: Vec<(String, String)> = if followed_idx.is_some() {
         vec![]
     } else {
@@ -940,13 +911,9 @@ pub fn update(
     };
     let mut feed_lines: Vec<String> = Vec::new();
     let sense_idx = followed_idx.unwrap_or(i);
-    // naturalistic nose/track impression for a wild animal player (or the followed wild animal)
     if let Some(scent) = sim::kingdom::scent_impression(s, sense_idx) {
         feed_lines.push(scent);
     }
-    // species-grounded unspoken body-language impressions (skip for detached observers not following):
-    // prioritize active reactions and non-kin notices, and cap calm kin to 1 (ruler first) so
-    // resting kin never crowd out meaningful sensory or territorial cues
     if !observer || followed_idx.is_some() {
         let sub = &s.agents[sense_idx];
         let mut noticed: Vec<(u8, f64, usize, bool)> = s
@@ -1015,7 +982,6 @@ pub fn update(
     }
 }
 
-/// active kingdoms ordered by standing (single source of truth for sidebar rendering and clicking)
 pub fn ordered_kingdoms(s: &sim::Sim) -> Vec<usize> {
     let mut order: Vec<usize> = (0..s.kingdoms.len()).filter(|&k| s.layer.kingdoms[k].members > 0).collect();
     order.sort_by_key(|&k| sim::kingdom::rank_of(s, k));
@@ -1038,7 +1004,6 @@ pub struct KingdomCtx<'w, 's> {
     panel_geo: Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform)>,
 }
 
-/// big-map kingdom overview & live chronicle sidebar, color-coded to match the map and scrollable
 #[allow(clippy::too_many_arguments)]
 pub fn kingdom_panel(
     ctx: KingdomCtx,
@@ -1077,7 +1042,6 @@ pub fn kingdom_panel(
             }
         }
         let order = order_cache.insert(ordered_kingdoms(s));
-        // keep hover highlights on kingdom cards responsive every frame while the big map is open
         for (idx, slot) in handles.kingdom_slots.iter().enumerate() {
             let Some(&k) = order.get(idx) else { continue };
             let is_mine = my_k == Some(k);
@@ -1123,7 +1087,6 @@ pub fn kingdom_panel(
             (false, false) => "Click a discovered kingdom to walk to its seat",
         },
     );
-    // player standing, active quest, and active campaigns summary banner
     if !observer {
         if let Some(p) = s.player {
             let pa = &s.agents[p];
@@ -1171,7 +1134,6 @@ pub fn kingdom_panel(
                     .map_or_else(|| "Unled".into(), |r| format!("Led by {} ({})", r.name, title_case(&r.body.t.kind)));
                 let is_mine = my_k == Some(k);
                 let known = seat_known(k);
-                // diplomacy pill: relative to player's kingdom, or highest active frontier posture
                 let shown_dip = if let Some(mk) = my_k.filter(|&mk| mk != k) {
                     Some(sim::kingdom::diplomacy_of(s, mk, k))
                 } else {
@@ -1255,9 +1217,6 @@ pub struct CueCache {
     lines: Vec<(Vec3, Vec3, Color)>,
 }
 
-/// rings in the world: what the tracked body (player or followed animal) can use within reach,
-/// food lying dropped, smelled food, seats, active campaign beacons, paw tracks, and readying reactions.
-/// Recomputed only when the sim tick or focus changes and replayed cheaply between ticks.
 pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos, mut cache: Local<CueCache>) {
     let d = &defs.play;
     let s = &play.rec.sim;
@@ -1333,7 +1292,6 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos, mut cache: Loc
             let colour = if is_mine { d.cue_seat_ally } else { d.cue_seat_rival };
             push_ring(seat, ground(seat), d.seat_ring, colour);
         }
-        // campaign objective beacon when tracking a member of an active campaign
         if let Some(c) = sim::kingdom::active_for_agent(s, me.id) {
             let col = match c.kind {
                 sim::kingdom::CampaignKind::Skirmish => d.cue_campaign_skirmish,

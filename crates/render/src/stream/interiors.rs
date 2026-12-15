@@ -1,8 +1,3 @@
-//! Live building-interior streaming: in live play, building interiors are built on background
-//! worker threads only for buildings near the camera and despawned with their GPU meshes when the
-//! camera moves away, matching indoor light streaming (`light/rooms.rs`) and freeing tens of
-//! millions of static interior triangles on dense urban maps.
-
 use crate::camera::controls::View;
 use crate::camera::to_bevy;
 use crate::defs::Defs;
@@ -18,16 +13,12 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// distance (m) from camera to building AABB to stream in / keep resident
 const SPAWN_M: f64 = 52.0;
 const KEEP_M: f64 = 68.0;
-/// buildings within this distance at startup are built synchronously so frame 0 indoors is ready
 const IMMEDIATE_M: f64 = 20.0;
-/// cap per-frame GPU uploads so streaming never causes frame hitches
 const UPLOADS_PER_FRAME: usize = 2;
 
 struct Entry {
-    /// index into `map.interiors`
     idx: usize,
     bb: [f64; 4],
     centre: [f64; 3],
@@ -99,7 +90,6 @@ fn build_one(map: &Map, ground: Option<&Grid>, defs: &Defs, idx: usize, centre: 
         dst.colours.extend_from_slice(&p.mesh.colours);
         dst.wear.extend_from_slice(&p.mesh.wear);
     }
-    // interior surfaces sit beneath a roofed envelope so ambient sky occlusion is 0.0
     let meshes = by_row
         .into_iter()
         .filter(|(_, m)| !m.is_empty())
@@ -193,7 +183,6 @@ pub fn start_system(
             asked.insert(e.idx);
         }
     }
-    // build immediately-adjacent building(s) in parallel before first frame
     let built_now: Vec<Built> = immediate
         .into_par_iter()
         .filter_map(|(idx, centre)| build_one(&map.0, ground.as_ref(), &defs, idx, centre))

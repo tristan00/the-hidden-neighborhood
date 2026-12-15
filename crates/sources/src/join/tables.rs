@@ -1,7 +1,3 @@
-//! Where a joined table's rows come from: asked by batches of keys (Socrata SODA, an ArcGIS table or
-//! layer), asked over the place's box (a register's point service), or read from a published file.
-//! Every answer is paged to its end or fails; nothing is cut.
-
 use super::{delimited, Key, Row};
 use anyhow::{bail, Context, Result};
 use map::proj::Proj;
@@ -13,9 +9,6 @@ use std::collections::BTreeSet;
 #[derive(Deserialize, Clone, Debug)]
 #[serde(tag = "protocol", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Table {
-    /// Socrata SODA 2.1 (`<url>.json`): rows for a batch of keys, `$where=<key_field> in ('a',...)`
-    /// (`match` = "in") or `starts_with(<key_field>,'a') OR ...` (`match` = "prefix": the table's
-    /// keys extend the claims' keys), with an optional extra condition; paged by $limit/$offset
     Soda {
         url: String,
         key_field: String,
@@ -27,20 +20,11 @@ pub enum Table {
         page: usize,
         max_pages: usize,
     },
-    /// an ArcGIS table or layer (`<url>/query`): rows for a batch of keys, `<key_field> IN (...)`,
-    /// keys quoted when the field is text; paged by resultOffset
     Arcgis { url: String, key_field: String, batch: usize, quoted: bool, page: usize, max_pages: usize },
-    /// rows answered over the place's box: `url` with {s} {w} {n} {e} (degrees) and {offset}
-    /// {limit}; the rows are the array at the JSON pointer `rows`, each row's fields the object at
-    /// the pointer `fields` within it ("" = the row itself); paged by offset while a page is full
-    /// (`page` = 0: one answer holds them all)
     Box { url: String, page: usize, max_pages: usize, rows: String, fields: String, key_field: String },
-    /// a delimited text file published whole (or one member of a ZIP archive), read and kept for
-    /// the place's keys (see `delimited`)
     Delimited(delimited::File),
 }
 
-/// the text a key value is written as (numbers as the integers they hold)
 pub fn text(v: &Value) -> Option<String> {
     match v {
         Value::String(s) => Some(s.trim().to_string()),
@@ -64,7 +48,6 @@ fn ptr<'a>(v: &'a Value, p: &str) -> Option<&'a Value> {
     }
 }
 
-/// every page of one request: `ask(offset)` gives a page's rows; full pages ask for the next
 fn paged(page: usize, max_pages: usize, mut ask: impl FnMut(usize) -> Result<Vec<Value>>) -> Result<Vec<Value>> {
     let mut all = vec![];
     for n in 0..max_pages.max(1) {
@@ -85,8 +68,6 @@ fn to_row(v: &Value) -> Row {
     v.as_object().map(|o| o.iter().map(|(k, x)| (k.clone(), x.clone())).collect()).unwrap_or_default()
 }
 
-/// rows as (key in normal form, fields): the fields of each row are the object at the pointer
-/// `fields` ("" = the row); a row without the key is no row
 pub fn keyed(rows: Vec<Value>, key_field: &str, fields: &str, key: &Key) -> Vec<(String, Row)> {
     rows.iter()
         .filter_map(|r| ptr(r, fields))
@@ -95,7 +76,6 @@ pub fn keyed(rows: Vec<Value>, key_field: &str, fields: &str, key: &Key) -> Vec<
         .collect()
 }
 
-/// a SODA condition for a batch of keys: `in` the list, or `prefix` (the table's keys extend them)
 fn soda_where(how: &str, key_field: &str, chunk: &[String]) -> Result<String> {
     Ok(match how {
         "in" => format!("{key_field} in ({})", chunk.iter().map(|k| quote(k)).collect::<Vec<_>>().join(",")),
@@ -104,9 +84,6 @@ fn soda_where(how: &str, key_field: &str, chunk: &[String]) -> Result<String> {
     })
 }
 
-/// The table's rows for the wanted keys: (key in normal form, row), and whether all came from the
-/// cache. `raw` are the keys as the claims write them (sent to services asked by key); `read` the
-/// columns asked of them besides the key.
 pub fn rows(id: &str, t: &Table, raw: &[String], wanted: &BTreeSet<String>, key: &Key, read: &[String], proj: &Proj, half: f64) -> Result<(Vec<(String, Row)>, bool)> {
     let cache = net::cache_root().join(id);
     let mut hit = true;

@@ -1,18 +1,3 @@
-//! Footprints the evidence contradicts.
-//!
-//! The current imagery: a footprint whose ground the newest imagery shows as open (paved,
-//! vegetation, bare) and almost never as roof is a stale record (a demolished building, or one never
-//! built) and is left out; each one is logged. Footprints under tree crowns are kept: a crown hides
-//! a roof, it does not contradict it. An aerial photo shows a roof shifted away from its footprint by
-//! relief displacement (the roof leans out from the photo's centre by height x tan(off-nadir angle)),
-//! so before judging, the footprint is moved by up to that much in every direction and judged where
-//! it finds the most roof. Where a height raster (lidar) covers the place, a footprint it shows
-//! standing is kept whatever the cover says: a height is measured, a roof colour is classified.
-//!
-//! The mapped roads: a footprint traced by a model from imagery (machine-learning footprints) that
-//! several points of a mapped road run through is a ghost (a road's paving or a row of parked cars
-//! traced as a roof) and is left out; roads in tunnels or under cover pass beneath buildings.
-
 use observe::world::{Bld, World};
 use map::claims::matches;
 use map::gx::{self, P};
@@ -25,11 +10,8 @@ use serde::Deserialize;
 struct Def {
     roof: String,
     open: Vec<String>,
-    /// contradicted: roof share below this ...
     max_roof: f64,
-    /// ... and open share above this
     min_open: f64,
-    /// footprints with fewer cover cells than this are not judged
     min_cells: usize,
     #[serde(default)]
     height: Option<Height>,
@@ -37,7 +19,6 @@ struct Def {
     ghost: Ghost,
 }
 
-/// a footprint stands when this share of it is at least `min` high in the raster
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Height {
@@ -45,35 +26,26 @@ struct Height {
     band: String,
     min: f64,
     share: f64,
-    /// sample spacing over the footprint (m)
     sample: f64,
 }
 
-/// relief displacement allowed for
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Lean {
-    /// the largest angle (degrees) off the vertical at which the orthophoto sees a roof
     max_off_nadir: f64,
-    /// shifts tried this far apart (m)
     step: f64,
 }
 
-/// machine-learning footprints crossed by mapped roads
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Ghost {
-    /// the sources whose footprints a model traced
     sources: String,
-    /// the road lines, sampled every `step` m; a footprint holding at least `min_points` of them goes
     road_kind: String,
     step: f64,
     min_points: usize,
-    /// roads with any of these attributes set to yes run beneath buildings
     under: Vec<String>,
 }
 
-/// shifts to try: a square grid of the cover's cell over the disc of radius `cap`, nearest first
 fn shifts(cap: f64, cell: f64) -> Vec<P> {
     let n = (cap / cell).floor() as i64;
     let mut v: Vec<P> = (-n..=n).flat_map(|i| (-n..=n).map(move |j| P { x: i as f64 * cell, y: j as f64 * cell })).filter(|p| gx::len(*p) <= cap).collect();
@@ -89,7 +61,6 @@ pub fn run(w: &mut World) -> Result<()> {
         return Ok(());
     };
     let height = d.height.as_ref().and_then(|h| w.raster(&h.raster).and_then(|r| r.band(&h.band).map(|b| (h, r.clone(), b))));
-    // share of the footprint the height raster shows standing
     let standing = |poly: &geo::MultiPolygon| -> Option<f64> {
         let (h, r, b) = height.as_ref()?;
         let bb = poly.bounding_rect()?;
@@ -122,7 +93,6 @@ pub fn run(w: &mut World) -> Result<()> {
     for b in std::mem::take(&mut w.bld) {
         let (roof, open, n) = judge(&b.poly);
         if contradicted(roof, open, n) {
-            // the roof may lean off the footprint in the photo: judge where it finds the most roof
             let top = b.claim.f("height").unwrap_or(b.b.eave - b.b.base).max(0.0);
             let best = shifts(top * tan, d.lean.step)
                 .into_iter()
@@ -156,7 +126,6 @@ pub fn run(w: &mut World) -> Result<()> {
     Ok(())
 }
 
-/// machine-learning footprints a mapped road runs through are left out
 fn ghosts(w: &mut World, g: &Ghost) {
     let roads: Vec<Vec<P>> = w
         .facts
@@ -165,7 +134,6 @@ fn ghosts(w: &mut World, g: &Ghost) {
         .filter(|c| !g.under.iter().any(|k| c.s(k).is_some_and(|v| !v.eq_ignore_ascii_case("no"))))
         .filter_map(|c| c.line().cloned())
         .collect();
-    // road samples
     let mut pts: Vec<P> = vec![];
     for l in &roads {
         let n = (gx::length(l) / g.step).floor() as usize;

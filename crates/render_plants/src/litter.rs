@@ -1,8 +1,3 @@
-//! Fallen leaves (VEG72): under each leaf-litter prop fill places at a deciduous tree, leaves lie
-//! flat on the ground in a disc its crown wide, as many as the season has shed (the share of the
-//! tree's leaves no longer on it), each a small card in one of the litter's colours, turned at
-//! random. Values in defs/render/litter.toml.
-
 use crate::tree::Season;
 use anyhow::Result;
 use map::schema::Map;
@@ -12,14 +7,11 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// the prop kind fill places (defs/fill/place.toml leaf_litter)
     kind: String,
     material: String,
-    /// leaves a m2 when all are down, a leaf's length and width (m), its lift off the ground (m)
     per_m2: f64,
     leaf: [f64; 2],
     lift: f64,
-    /// the crown width used where the prop states none (m)
     crown: f64,
     colours: Vec<[u8; 3]>,
 }
@@ -36,7 +28,6 @@ pub fn draw(b: &mut Builder, map: &Map, season: Season) -> Result<()> {
         let n = (d.per_m2 * shed * std::f64::consts::PI * r * r).round() as usize;
         let mut rng = sim::replay::rng::Rng::new(i as u64);
         for _ in 0..n {
-            // uniform over the disc
             let (a, s) = (rng.f() * std::f64::consts::TAU, r * rng.f().sqrt());
             let c = [p.p[0] + a.cos() * s, p.p[1] + a.sin() * s];
             let z = b.ground().map_or(0.0, |g| g.at(c)) + d.lift;

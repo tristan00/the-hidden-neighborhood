@@ -1,15 +1,3 @@
-//! Attached buildings (after heights are measured): which buildings share walls, and what that says.
-//!
-//! - An extension: a building sharing a wall with a main building much larger than itself (a lean-to,
-//!   an attached garage, a rear wing mapped apart), and not itself of a main class by a stated type,
-//!   is attached to it (`attached_to`), and takes its
-//!   wall material where its own is only guessed and the main building's is stated.
-//! - A terrace: houses in a row of at least `min_row` touching houses are terraced (their record's
-//!   `form`, marked inferred).
-//! - Heights nothing states or measures, of main buildings: the median top of the measured buildings
-//!   of the same class in the building's attached group, else within `radius` m; marked inferred (more local than the
-//!   class's place-wide storey count).
-
 use crate::building::Def as BDef;
 use crate::touch::{self, Touch};
 use observe::world::World;
@@ -22,14 +10,10 @@ use serde_json::json;
 #[serde(deny_unknown_fields)]
 pub struct Def {
     pub touch: Touch,
-    /// an extension is at most this share of the area of the main building it touches
     extension_ratio: f64,
-    /// classes a row of touching houses is made of, and the fewest houses a terrace has
     pub house_class: String,
     pub min_row: usize,
     terrace_form: String,
-    /// guessed heights: from measured buildings of the class within this distance (m, centre to
-    /// centre) when the attached group has none, at least `min_samples` of them
     radius: f64,
     min_samples: usize,
 }
@@ -46,11 +30,8 @@ pub fn run(w: &mut World) -> Result<()> {
     let g = touch::groups(&t);
     let area: Vec<f64> = w.bld.iter().map(|b| b.poly.unsigned_area()).collect();
     let main = |i: usize, w: &World| bd.class.get(&w.bld[i].b.class).is_some_and(|k| k.main);
-    // extensions
     let (mut ext, mut walls) = (0, 0);
     for i in 0..w.bld.len() {
-        // a building of a main class with a stated type is a building of its own (two blocks of
-        // flats touching in a street are not one's extension)
         if main(i, w) && !crate::building::untyped(&w.bld[i].claim) {
             continue;
         }
@@ -65,7 +46,6 @@ pub fn run(w: &mut World) -> Result<()> {
             walls += 1;
         }
     }
-    // terraces: groups holding a row of touching houses
     let is_house = |i: usize, w: &World| map::claims::matches(Some(&w.bld[i].b.class), &d.house_class);
     let mut houses_in: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
     for i in 0..w.bld.len() {
@@ -83,15 +63,11 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         }
     }
-    // guessed heights from the attached group, else from the measured buildings around
     let measured: Vec<bool> = w.bld.iter().map(|b| !b.b.inferred.iter().any(|x| x == "height")).collect();
     let tops: Vec<f64> = w.bld.iter().map(|b| b.b.eave - b.b.base).collect();
     let centre: Vec<Option<map::gx::P>> = w.bld.iter().map(|b| b.poly.centroid().map(|p| p.0)).collect();
     let (mut by_group, mut by_near) = (0, 0);
     for i in 0..w.bld.len() {
-        // outbuildings keep their class's guess: their few lidar cells mix in the walls and crowns
-        // beside them, so their measured tops are no guide to each other's; buildings with a stated
-        // storey count keep their own height from storeys rather than a class neighbour median
         let stated_levels = !w.bld[i].b.inferred.iter().any(|x| x == "levels");
         if measured[i] || stated_levels || !main(i, w) {
             continue;

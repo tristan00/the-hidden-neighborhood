@@ -1,6 +1,3 @@
-//! The test places (`defs/places.toml`): the one list every command, report and document uses.
-//! PLAN.md carries the table `table()` prints, between the `places` markers; a test keeps them equal.
-
 use crate::defs;
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -8,19 +5,14 @@ use serde::Deserialize;
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct TestPlace {
-    /// folder name under out/ and the name given to `--place`
     pub id: String,
-    /// the neighbourhood, as the reverse geocoder names it
     pub name: String,
     pub city: String,
     pub country: String,
-    /// what kind of place it is (what it tests)
     pub kind: String,
     pub lat: f64,
     pub lon: f64,
-    /// street-photo services with daylight photos in the square (see verify/*.json), or empty
     pub photos: Vec<String>,
-    /// why this square was chosen
     pub chosen: String,
 }
 
@@ -40,13 +32,11 @@ pub fn get(id: &str) -> Result<TestPlace> {
     all.into_iter().find(|p| p.id == id).with_context(|| format!("no place {id} in defs/places.toml (places: {})", ids.join(", ")))
 }
 
-/// one of the 1,000 development sites (`defs/site_list.toml`, written by `tools/sample_sites.py`)
 #[derive(Deserialize, Clone, Debug)]
 pub struct Site {
     pub id: String,
     pub country: String,
     pub region: String,
-    /// the area type it was drawn for
     #[serde(rename = "type")]
     pub kind: String,
     pub lat: f64,
@@ -66,7 +56,6 @@ pub fn site(id: &str) -> Result<Site> {
     sites()?.into_iter().find(|p| p.id == id).with_context(|| format!("no site {id} in defs/site_list.toml"))
 }
 
-/// the places as a markdown table
 pub fn table() -> Result<String> {
     let mut s = String::from("| id | neighbourhood | city | country | kind | centre | street photos | chosen |\n|---|---|---|---|---|---|---|---|\n");
     for p in all()? {

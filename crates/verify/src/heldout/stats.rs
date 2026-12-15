@@ -1,12 +1,7 @@
-//! What every comparison reports with: shares, quantiles, a confusion of classes and errors of
-//! numbers, each with its trivial baseline (always the commonest stated class, always the median
-//! stated value) beside it. No number here is combined with another into a score.
-
 use super::round;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-/// k of n as a share (null when nothing was compared)
 pub(crate) fn share(k: usize, n: usize) -> Value {
     if n == 0 {
         Value::Null
@@ -15,7 +10,6 @@ pub(crate) fn share(k: usize, n: usize) -> Value {
     }
 }
 
-/// a ratio of two measures (null when the second is zero)
 pub(crate) fn ratio(a: f64, b: f64) -> Value {
     if b > 0.0 {
         json!(round(a / b))
@@ -50,7 +44,6 @@ pub(crate) fn commonest(n: &BTreeMap<String, usize>) -> Option<(&String, usize)>
     n.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))).map(|(k, v)| (k, *v))
 }
 
-/// F1 of a precision and a recall (null when either is unknown)
 pub(crate) fn f1(p: Option<f64>, r: Option<f64>) -> Option<f64> {
     match (p, r) {
         (Some(p), Some(r)) if p + r > 0.0 => Some(2.0 * p * r / (p + r)),
@@ -59,7 +52,6 @@ pub(crate) fn f1(p: Option<f64>, r: Option<f64>) -> Option<f64> {
     }
 }
 
-/// stated classes against the map's, with how the map got each value
 #[derive(Default)]
 pub(crate) struct Cat {
     pub(crate) stated: BTreeMap<String, usize>,
@@ -97,7 +89,6 @@ impl Cat {
     }
 }
 
-/// stated numbers against the map's, with how the map got each value
 #[derive(Default)]
 pub(crate) struct Num {
     pub(crate) v: Vec<(f64, f64, String)>,

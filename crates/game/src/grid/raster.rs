@@ -1,9 +1,5 @@
-//! Cells under shapes: the cells whose centres lie inside rings (even-odd scanline), and the cells a
-//! line passes through, 4-connected so that no diagonal step slips between two of them.
-
 use map::schema::Pt;
 
-/// the grid's frame
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
     pub x0: f64,
@@ -37,7 +33,6 @@ impl Frame {
     }
 }
 
-/// every cell whose centre lies inside the rings (holes by the even-odd rule)
 pub fn cells_in(f: &Frame, rings: &[Vec<Pt>], mut each: impl FnMut(usize)) {
     let ring_bounds: Vec<(f64, f64, usize)> = rings
         .iter()
@@ -91,8 +86,6 @@ pub fn cells_in(f: &Frame, rings: &[Vec<Pt>], mut each: impl FnMut(usize)) {
     }
 }
 
-/// the cells a polyline passes through, with the corner cell added wherever it steps diagonally,
-/// so the run of cells is 4-connected; each cell is given with its distance along the line
 pub fn cells_on(f: &Frame, line: &[Pt], mut each: impl FnMut(usize, f64)) {
     let step = f.cell * 0.5 * 0.5;
     let mut last: Option<(i64, i64)> = None;
@@ -123,7 +116,6 @@ pub fn cells_on(f: &Frame, line: &[Pt], mut each: impl FnMut(usize, f64)) {
     }
 }
 
-/// cells within r of a point
 pub fn cells_near(f: &Frame, p: Pt, r: f64, mut each: impl FnMut(usize)) {
     let n = (r / f.cell).ceil() as i64;
     let Some(c) = f.at(p) else { return };

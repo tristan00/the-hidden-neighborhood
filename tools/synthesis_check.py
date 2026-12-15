@@ -1,9 +1,3 @@
-"""Check synthesis.tsv: every row's outcome is `here <crate>/<module>`, `build <crate>/<module>` or
-`rejected <reason>`; every `here` module exists, and a concept module is in defs/pipeline.toml.
-Prints what is left to build per crate. With --done, fails while any row is still `build`.
-
-    python tools/synthesis_check.py [--done]
-"""
 import csv
 import pathlib
 import re
@@ -11,7 +5,6 @@ import sys
 from collections import Counter
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-
 
 def candidates(path):
     crate, _, module = path.partition('/')
@@ -27,7 +20,6 @@ def candidates(path):
         yield base / module / 'mod.rs'
         yield base / module
     yield ROOT / 'sources' / (module + '.json')
-
 
 def main():
     done = '--done' in sys.argv
@@ -61,7 +53,6 @@ def main():
     for crate, n in left.most_common():
         print(f'  build {crate}: {n}')
     sys.exit(1 if bad or (done and left) else 0)
-
 
 if __name__ == '__main__':
     main()

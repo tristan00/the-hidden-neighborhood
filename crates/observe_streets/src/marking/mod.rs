@@ -1,8 +1,3 @@
-//! Road markings: lines read in the orthophoto (`lines`), crosswalks (`crossing`), stop and
-//! give-way lines and turn arrows on approaches (`approach`), kerbside parking and its paint
-//! (`parking`), car-park bays (`bays`), traffic calming and mini roundabouts (`calming`). One concept,
-//! `defs/concepts/marking.toml`.
-
 mod approach;
 mod bays;
 mod calming;
@@ -46,7 +41,6 @@ struct ParkingDepth {
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("marking")?;
     let mut out = vec![];
-    // traffic calming and mini roundabouts need no imagery
     calming::run(w, &d, &mut out);
     let Some(img) = w.raster(&d.lines.image).cloned() else {
         w.ledger.gap("road markings", format!("no {} raster here", d.lines.image));
@@ -65,7 +59,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let props = w.map.props.clone();
     approach::run(w, &d, &props, &rgb, &cross, &mut out);
     out.extend(cross);
-    // parking rows are as deep as the street concept reads them
     let sp: StreetParking = map::defs::load("concepts/street")?;
     parking::run(w, &d, &sp.parking.depth, &rgb, &mut out);
     bays::run(w, &d, &rgb, &mut out);
@@ -73,7 +66,6 @@ pub fn run(w: &mut World) -> Result<()> {
     Ok(())
 }
 
-/// brightness: the mean of the three colour channels
 pub fn luma(c: &[f64; 3]) -> f64 {
     (c[0] + c[1] + c[2]) / 3.0
 }

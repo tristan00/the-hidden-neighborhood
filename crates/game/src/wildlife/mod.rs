@@ -1,7 +1,3 @@
-//! Wildlife: which species live at the place (measured from occurrence records there), their den
-//! sites (from the den rules of `defs/game/wildlife.toml` on the hosts the map has), how many
-//! animals and which dens each uses, and the starting kingdoms. Nothing here is in the map.
-
 pub mod dens;
 pub mod kingdoms;
 pub mod population;
@@ -22,7 +18,6 @@ pub struct Drey {
     pub ball_cm: f64,
 }
 
-/// (no deny_unknown_fields: serde does not support it with the flattened body)
 #[derive(Deserialize, Clone, Debug)]
 pub struct SpeciesDef {
     pub name: String,
@@ -57,7 +52,6 @@ pub struct SpeciesDef {
     pub body: SpeciesBody,
 }
 
-/// a den kind: its host and how it sits there (only the fields its host reads are given)
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields, default)]
 pub struct KindDef {
@@ -113,7 +107,6 @@ pub fn wd() -> Result<WildlifeDef> {
     def("wildlife")
 }
 
-/// square metres in a hectare (SI Brochure, table 8)
 pub const M2_PER_HA: f64 = 10_000.0;
 
 pub fn run(c: &mut Ctx) -> Result<()> {

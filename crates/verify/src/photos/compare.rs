@@ -1,10 +1,3 @@
-//! What the map shows against what each photo shows, from the photo-only camera: a confusion
-//! between map and photo groups, thin things within the measured heading error, the ground the
-//! photos see projected onto a level plane under the camera (and, labelled as using the map's
-//! terrain input, onto the map's terrain), the bases of standing things, per-column boundaries
-//! within the measured pose error, and cameras that stand inside the map's geometry. Every share is
-//! also given per pose source, per band of sun elevation and per month; no score is made of them.
-
 use crate::view::{self, Cam, Scene, UNKNOWN};
 use map::schema::Map;
 use anyhow::Result;
@@ -16,18 +9,14 @@ use super::check::Posed;
 use super::pose::{inside_rings, seg_dist, FovFrom};
 use super::{quantile, Def, Service, GROUP_IDS};
 
-/// boundaries compared per image column
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BoundaryDef {
-    /// the sky group, and groups standing on the ground whose base is a boundary
     sky: String,
     base: Vec<String>,
-    /// the top of the road (its far edge in each column)
     road: Vec<String>,
 }
 
-/// map label x photo label pixel counts
 type Conf = Vec<Vec<u64>>;
 
 fn add(c: &mut Conf, mv: &[u8], ph: &[u8], ignore: &[bool]) {
@@ -58,8 +47,6 @@ fn summary(c: &Conf, groups: &[String]) -> Value {
     Value::Object(out)
 }
 
-/// per column, the row (from the top) of a boundary, or None: the first non-sky row below sky at the
-/// top (skyline), the lowest row of a standing group with ground under it (base), the topmost road row
 fn boundary_rows(lab: &[u8], w: usize, h: usize, sky: u8, base: &[bool], ground: &[bool], road: &[bool]) -> [Vec<Option<usize>>; 3] {
     let mut out = [vec![None; w], vec![None; w], vec![None; w]];
     for u in 0..w {
@@ -73,7 +60,6 @@ fn boundary_rows(lab: &[u8], w: usize, h: usize, sky: u8, base: &[bool], ground:
     out
 }
 
-/// columns where `a` has the boundary, and of those, where `b` has it within `dc` columns and `dr` rows
 fn matched(a: &[Option<usize>], b: &[Option<usize>], dc: usize, dr: usize) -> (u64, u64) {
     let (mut n, mut hit) = (0, 0);
     for (u, ra) in a.iter().enumerate() {
@@ -86,8 +72,6 @@ fn matched(a: &[Option<usize>], b: &[Option<usize>], dc: usize, dr: usize) -> (u
     (n, hit)
 }
 
-/// where a camera stands inside the map's geometry: inside a building, nearer a wall than the
-/// renderer's near plane, inside a barrier's width or a tree's crown (reported, never moved)
 fn inside(map: &Map, d: &Def, eye: [f64; 3], ground: f64, near: f64) -> Vec<&'static str> {
     let q = [eye[0], eye[1]];
     let mut why = vec![];
@@ -108,7 +92,6 @@ fn inside(map: &Map, d: &Def, eye: [f64; 3], ground: f64, near: f64) -> Vec<&'st
     why
 }
 
-/// a band label for a value against sorted edges
 fn band(v: f64, edges: &[f64]) -> String {
     match edges.iter().position(|&e| v < e) {
         Some(0) => format!("below {}", edges[0]),
@@ -143,15 +126,11 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
     let near = map::defs::load::<RenderCamera>("render/camera")?.near;
     let colour = |g: u8| -> [u8; 3] { if g == UNKNOWN { [0, 0, 0] } else { *d.colour.get(&groups[g as usize]).unwrap_or(&d.unknown_colour) } };
     let new_conf = || vec![vec![0u64; ng]; ng];
-    // the confusion at the camera's field of view (at the range's lower end where it is not
-    // known) and at the upper end (the same where it is known)
     let (mut conf, mut conf_hi) = (new_conf(), new_conf());
     let mut by: BTreeMap<String, Conf> = BTreeMap::new();
     let mut photo_only = vec![0u64; names.len()];
     let mut thin: BTreeMap<String, [u64; 4]> = BTreeMap::new();
-    // per boundary, at the median and the 90th percentile pose error
     let mut bound = [[[0u64; 4]; 3]; 2];
-    // ground cells: (photo label counts, map label counts), on the plane and on the map's terrain
     let mut seen: [BTreeMap<(i64, i64), (Vec<u32>, Vec<u32>)>; 2] = [BTreeMap::new(), BTreeMap::new()];
     let mut bases: BTreeMap<u8, BTreeMap<(i64, i64), (u32, f64)>> = BTreeMap::new();
     let mut per_photo = vec![];
@@ -167,7 +146,6 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
         let mv_hi = if s.pose.fov_from == FovFrom::Unknown { view::render(scene, &cam(s.pose.hfov_hi), ow, oh) } else { mv.clone() };
         add(&mut conf_hi, &mv_hi, &s.full, &ignore);
         let sun = map::sun::elevation(&s.p.time, s.p.lat, s.p.lon);
-        // the month of "YYYY-MM-DD ..." (the services' time stamps)
         let month = s.p.time.split(['-', ' ', 'T']).nth(1).unwrap_or("unknown").to_string();
         for key in [format!("pose heading from {:?}", s.pose.heading_from), format!("pose pitch from {:?}", s.pose.pitch_from), format!("field of view from {:?}", s.pose.fov_from), format!("sun elevation {}", band(sun.unwrap_or(f64::NAN), &d.sun_bands)), format!("month {month}")] {
             add(by.entry(key).or_insert_with(new_conf), &mv, &s.full, &ignore);
@@ -176,7 +154,6 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
         if !why.is_empty() {
             inside_list.push(json!({"id": s.p.id, "x": eye[0], "y": eye[1], "why": why}));
         }
-        // the ground: each pixel both sides call ground, placed on the plan
         for (i, (&m, &p)) in mv.iter().zip(&s.full).enumerate() {
             if m == UNKNOWN || p == UNKNOWN || !ground_g[m as usize] || !ground_g[p as usize] {
                 continue;
@@ -193,7 +170,6 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
                 e.1[m as usize] += 1;
             }
         }
-        // where standing things meet the ground in the photo, placed on the level plane
         for u in 0..ow {
             for v in (1..oh).rev() {
                 let (below, here) = (s.full[v * ow + u], s.full[(v - 1) * ow + u]);
@@ -214,10 +190,8 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
                 e.1 = e.1.max(dist);
             }
         }
-        // tolerances in pixels from the measured pose errors
         let px_deg = ow as f64 / s.pose.hfov;
         let (dc, dr) = ((d.measured.yaw_p90_deg * px_deg).ceil() as usize, (d.measured.pitch_p90_deg * px_deg).ceil() as usize);
-        // thin things: found when the other side shows the group within the heading error on the row
         for tg in &d.thin {
             let Some(g) = gi(tg) else { continue };
             let st = thin.entry(tg.clone()).or_insert([0u64; 4]);
@@ -247,7 +221,6 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
                 }
             }
         }
-        // per-column boundaries within the pose error
         let bp = boundary_rows(&s.full, ow, oh, sky, &base_g, &ground_g, &road_g);
         let bm = boundary_rows(&mv, ow, oh, sky, &base_g, &ground_g, &road_g);
         let med = ((d.measured.yaw_median_deg * px_deg).ceil() as usize, (d.measured.pitch_median_deg * px_deg).ceil() as usize);
@@ -268,7 +241,6 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
                 }
             }
         }
-        // three panels: photo, what the photo shows, what the map shows
         let mut img = image::RgbImage::new(ow as u32, 3 * oh as u32);
         image::imageops::replace(&mut img, &s.rgb, 0, 0);
         for i in 0..ow * oh {
@@ -279,7 +251,6 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
         img.save(out.join(format!("{}.png", s.p.id)))?;
         per_photo.push(json!({"id": s.p.id, "drive": s.p.seq, "time": s.p.time, "x": eye[0], "y": eye[1], "pose": s.pose, "sun_elevation_deg": sun, "across_track_m": s.across, "inside": why, "img": s.img}));
     }
-    // the ground as the photos saw it, drawn over the plan where it differs from the map (plane)
     let base = out.join("ground_base.png");
     crate::plan::render(map, &base, None, Some(d.ground.px_per_m))?;
     let mut plan = image::open(&base)?.to_rgb8();
@@ -326,8 +297,6 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
             }
         }
     }
-    // bases seen in the photos against the map's things of the same group; a base placed from far
-    // away is placed loosely: a pitch error moves it by about pitch error * distance^2 / camera height
     let mut base_report = serde_json::Map::new();
     for (g, cells) in &bases {
         let gname = groups[*g as usize].clone();
@@ -348,7 +317,6 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
             n += 1;
             hit += ok as usize;
             listed.push(json!([q[0], q[1], *dist, ok]));
-            // drawn as a ring when the map has it, a filled square when it does not
             put(&mut plan, *i, *j, ok, colour(*g));
         }
         base_report.insert(gname, json!({"cells_seen": n, "with_the_map_within_m": tol, "share_the_map_has": if n > 0 { hit as f64 / n as f64 } else { f64::NAN }, "cells_x_y_dist_has": listed}));

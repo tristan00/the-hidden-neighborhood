@@ -1,8 +1,3 @@
-//! Elevation published as Web Mercator PNG tiles whose colour channels encode a height (Mapzen's
-//! "Terrarium" encoding, served keyless by AWS Terrain Tiles): h = R*r + G*g + B*b + offset, the
-//! coefficients from the manifest. A tile that cannot be had fails the source: the encoding covers
-//! the whole globe, so no tile is never "not covered here".
-
 use sources_core::Got;
 use sources_core::manifest::Manifest;
 use sources_core::net;
@@ -14,18 +9,12 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// one tile: {z} {x} {y}
     url: String,
-    /// the zoom read (the deepest the service serves)
     zoom: u32,
     tile_px: u32,
-    /// the band the decoded elevation is given as
     band: String,
-    /// metres per unit of the red, green and blue channel
     rgb_m: [f64; 3],
-    /// metres added after the channels are summed
     offset_m: f64,
-    /// RGB triple marking nodata (e.g. [128, 0, 0] for GSI DEM PNG, where values >= 2^23 are negative)
     #[serde(default)]
     nodata_rgb: Option<[u8; 3]>,
     max_tiles: usize,
@@ -37,7 +26,6 @@ fn decode_pixel(r: f64, g: f64, b: f64, rgb_m: [f64; 3], offset_m: f64, nodata_r
         if ru == nr && gu == ng && bu == nb {
             return f32::NAN;
         }
-        // GSI 24-bit signed DEM PNG: values above 2^23 wrap to negative elevations
         if [nr, ng, nb] == [128, 0, 0] && ru >= 128 {
             return ((r * rgb_m[0] + g * rgb_m[1] + b * rgb_m[2] - 256.0 * rgb_m[0]) + offset_m) as f32;
         }

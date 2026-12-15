@@ -1,8 +1,3 @@
-//! Walks and patios on lots, only where a source shows them. Pavement in the imagery that is not
-//! the drive: a part touching the house and reaching the frontage, the drive or the sidewalk is a
-//! walk; a part touching the house and nothing else is a patio. Mapped footpaths inside a lot are
-//! walks too.
-
 use map::claims::matches;
 use map::grid::Mask;
 use map::gx::{self, P};
@@ -15,11 +10,8 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 struct Def {
     paved: Vec<String>,
-    /// specks smaller than this are noise
     min_area: f64,
-    /// parts this close to the house touch it
     touch: f64,
-    /// opening radius that removes one-cell slivers along roof edges
     open: f64,
     smooth: f64,
     path_classes: String,
@@ -27,7 +19,6 @@ struct Def {
     walk_surface: String,
     patio_surface: String,
 }
-
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("walk")?;

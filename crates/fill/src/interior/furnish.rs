@@ -1,8 +1,3 @@
-//! Furnish: furniture and fittings in the rooms `interior/rooms` made, by `place`'s rows at the
-//! room anchors (`crates/fill/src/anchor/room.rs`), from the table `defs/fill/furnish.toml`. No
-//! furniture is ever observed, so every row stands on its cited default share; each piece is a
-//! prop in its level's `furniture`, marked `filled_by = "place"`.
-
 use crate::check::Check;
 use crate::place::{self, Row};
 use crate::Ctx;

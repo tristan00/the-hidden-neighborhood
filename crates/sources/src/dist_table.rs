@@ -1,10 +1,3 @@
-//! A housing-characteristics distribution table (NREL ResStock's TSVs): rows of option shares
-//! conditioned on dependency columns. The rows matching the place (fixed dependencies filled from
-//! lookups at the point, as `json_records`: the state) are pooled by their sample weight within
-//! each bin of the binning column (the vintage), the options mapped to the map's values; out comes
-//! one `site_rate` claim whose rates `prior:<name>:<lo>:<hi>:<value>` are each value's share among
-//! objects built in years lo-hi. fill/attribute draws from them where the place observes too few.
-
 use crate::json_records::{resolve, Lookup};
 use anyhow::{Context, Result};
 use map::claims::{Claim, Geom};
@@ -19,24 +12,14 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields)]
 struct Params {
     lookups: Vec<Lookup>,
-    /// values read from other tables of the same kind after the lookups: the option most of the
-    /// row whose `key` column holds `equals` (filled from the lookups) falls in, as {name}
-    /// (ResStock's State -> Census Division RECS)
     #[serde(default)]
     via: Vec<Via>,
-    /// the table (TSV, `#` lines are comments)
     url: String,
-    /// the prior's name in the rates
     name: String,
-    /// dependency columns that must equal a lookup's value: column -> {name}
     fixed: BTreeMap<String, String>,
-    /// the binning column and each of its values' years [first, last]
     bin_column: String,
     bins: BTreeMap<String, [i32; 2]>,
-    /// the column weighting a row in the pool
     weight_column: String,
-    /// option columns -> the map's value; "@<column>" takes the row's value of that column
-    /// through `values`
     options: BTreeMap<String, String>,
     #[serde(default)]
     values: BTreeMap<String, String>,
@@ -51,14 +34,10 @@ struct Via {
     equals: String,
 }
 
-/// a value template filled from the lookups as written (not URL-encoded: it is compared with a
-/// table's cells)
 fn subst(t: &str, found: &[(String, String)]) -> String {
     found.iter().fold(t.to_string(), |u, (k, v)| u.replace(&format!("{{{k}}}"), v))
 }
 
-/// the option column (its name after "Option=") holding the largest share in the row whose `key`
-/// column equals `want`
 fn via_value(text: &str, key: &str, want: &str) -> Result<String> {
     let mut lines = text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty());
     let head: Vec<&str> = lines.next().context("an empty table")?.split('\t').collect();
@@ -72,7 +51,6 @@ fn via_value(text: &str, key: &str, want: &str) -> Result<String> {
         .context("no option columns")
 }
 
-/// value shares per bin, pooled over the matching rows by weight
 fn pool(text: &str, p: &Params, found: &[(String, String)]) -> Result<BTreeMap<String, BTreeMap<String, f64>>> {
     let mut lines = text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty());
     let head: Vec<&str> = lines.next().context("an empty table")?.split('\t').collect();
@@ -124,7 +102,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, _half: f64) -> Result<Got> {
         let total: f64 = shares.values().sum();
         for (v, s) in shares.iter().filter(|_| total > 0.0) {
             let k = format!("prior:{}:{lo}:{hi}:{v}", p.name);
-            // the source named with each rate, so a merge with another site_rate claim keeps it
             attrs.insert(format!("{k}:inferred"), Value::from(m.id.clone()));
             attrs.insert(k, Value::from(s / total));
         }

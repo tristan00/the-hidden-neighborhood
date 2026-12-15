@@ -1,12 +1,6 @@
-//! URL and name templates filled from a record's or a tile's values.
-
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
-/// a template: `{v}` is the value `v`, `{v/1000}` its quotient by 1000 rounded down, `{v%100}`
-/// the remainder, `{v:03}` zero-padded to 3 digits (in that order, each optional); filters after
-/// `|`: `year` (the year of an epoch-milliseconds number or of an ISO date), `lower` (lower case)
-/// and `after:X` (the text after the last X). A value the template names that is missing is an error.
 pub fn fill(t: &str, get: &dyn Fn(&str) -> Option<Value>) -> Result<String> {
     let mut out = String::new();
     let mut rest = t;
@@ -54,7 +48,6 @@ fn field(spec: &str, get: &dyn Fn(&str) -> Option<Value>) -> Result<String> {
     for f in filters {
         text = match f.split_once(':') {
             None if f == "year" => match text.parse::<f64>() {
-                // epoch milliseconds: days since 1970-01-01 to a civil year (Hinnant's algorithm)
                 Ok(ms) => map::calendar::civil_year((ms / map::units::MS_PER_DAY).floor() as i64).to_string(),
                 Err(_) => text.get(..4).with_context(|| format!("{name} = {text} has no year"))?.to_string(),
             },

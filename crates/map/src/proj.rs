@@ -1,5 +1,3 @@
-//! Local tangent-plane projection (x east, y north, metres) around the place, and Web Mercator.
-
 use crate::defs;
 use crate::units::{DEG_HALF_TURN, DEG_TURN};
 use geo::Coord;
@@ -9,9 +7,7 @@ use std::sync::OnceLock;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Geodesy {
-    /// metres per degree of latitude: a + b cos 2φ + c cos 4φ
     pub lat: [f64; 3],
-    /// metres per degree of longitude: (a cos φ + b cos 3φ + c cos 5φ)
     pub lon: [f64; 3],
     pub mercator_radius: f64,
 }
@@ -61,7 +57,6 @@ impl Proj {
     pub fn inv(&self, c: Coord) -> (f64, f64) {
         (self.inv_y(c.y), self.inv_x(c.x))
     }
-    /// (south, west, north, east) of the square of half-size `half` metres
     pub fn bbox(&self, half: f64) -> (f64, f64, f64, f64) {
         let (s, w) = self.inv(Coord { x: -half, y: -half });
         let (n, e) = self.inv(Coord { x: half, y: half });
@@ -99,7 +94,6 @@ pub fn from_merc(x: f64, y: f64) -> (f64, f64) {
     (from_merc_y(y), from_merc_x(x))
 }
 
-/// slippy tile of a point
 pub fn tile_of(lat: f64, lon: f64, z: u32) -> (u32, u32) {
     let n = (1u64 << z) as f64;
     let x = ((lon + DEG_HALF_TURN) / DEG_TURN * n).floor();
@@ -108,7 +102,6 @@ pub fn tile_of(lat: f64, lon: f64, z: u32) -> (u32, u32) {
     (x as u32, y as u32)
 }
 
-/// (south, west, north, east) of a slippy tile
 pub fn tile_bbox(x: u32, y: u32, z: u32) -> (f64, f64, f64, f64) {
     let n = (1u64 << z) as f64;
     let lon = |x: f64| x / n * DEG_TURN - DEG_HALF_TURN;

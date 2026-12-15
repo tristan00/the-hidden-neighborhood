@@ -1,27 +1,17 @@
-//! Photos left out on what the photo itself shows, before anything is compared: too small for the
-//! comparison's size, mostly clipped to black or white, or too blurred for the street model to
-//! label stably. Each reason is counted in the report; nothing here looks at the map.
-
 use serde::Deserialize;
 use std::path::Path;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct QualityDef {
-    /// the photo's short side must reach the comparison's short side (px)
     pub min_side: u32,
-    /// a pixel at or below `black` or at or above `white` (luma) is clipped; a photo with more than
-    /// `max_clipped` of its pixels clipped shows too little to label
     pub black: u8,
     pub white: u8,
     pub max_clipped: f64,
-    /// variance of the 4-neighbour Laplacian of the luma at `sharp_width` px wide below which the
-    /// street model's labels stop being stable
     pub min_sharpness: f64,
     pub sharp_width: u32,
 }
 
-/// variance of the 4-neighbour Laplacian of a grey image
 pub(crate) fn sharpness(g: &image::GrayImage) -> f64 {
     let (w, h) = (g.width() as i64, g.height() as i64);
     let p = |x: i64, y: i64| g.get_pixel(x as u32, y as u32).0[0] as f64;
@@ -38,13 +28,11 @@ pub(crate) fn sharpness(g: &image::GrayImage) -> f64 {
     if n == 0.0 { 0.0 } else { ss / n - (s / n).powi(2) }
 }
 
-/// the luma image at the width sharpness is read at
 pub(crate) fn grey_at(rgb: &image::RgbImage, width: u32) -> image::GrayImage {
     let h = (rgb.height() as u64 * width as u64 / rgb.width().max(1) as u64).max(1) as u32;
     image::imageops::grayscale(&image::imageops::resize(rgb, width, h, image::imageops::FilterType::Triangle))
 }
 
-/// Ok, or why the photo is left out
 pub(super) fn gate(q: &QualityDef, path: &Path) -> Result<(), String> {
     let rgb = image::open(path).map_err(|_| "unreadable".to_string())?.to_rgb8();
     if rgb.width().min(rgb.height()) < q.min_side {

@@ -1,6 +1,3 @@
-//! Solids in any direction: a tube between two points, and a flat outline extruded across its plane
-//! (a sign plate, a disc, a wheel, a pane).
-
 use crate::{Builder, Paint, Pt, P3};
 
 fn sub(a: P3, b: P3) -> P3 {
@@ -21,10 +18,8 @@ fn cross(a: P3, b: P3) -> P3 {
 }
 
 impl Builder {
-    /// a tube of `sides` sides and radius r from a to e, its ends closed
     pub fn tube(&mut self, a: P3, e: P3, r: f64, sides: usize, paint: &Paint) {
         let Some(t) = norm(sub(e, a)) else { return };
-        // any axis not along the tube gives the ring's frame
         let other = if t[2].abs() < t[0].abs().max(t[1].abs()) { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
         let Some(u) = norm(cross(t, other)) else { return };
         let v = cross(t, u);
@@ -46,8 +41,6 @@ impl Builder {
         }
     }
 
-    /// an outline drawn in the plane through c spanned by u and v (unit, square to each other),
-    /// extruded `thick` across it (half each side); the face toward u x v is the front
     pub fn plate(&mut self, c: P3, u: P3, v: P3, outline: &[Pt], thick: f64, paint: &Paint) {
         let n = cross(u, v);
         let at = |q: Pt, s: f64| add(add(add(c, u, q[0]), v, q[1]), n, s * thick / 2.0);
@@ -71,8 +64,6 @@ impl Builder {
     }
 }
 
-/// a regular polygon of `sides` corners inscribed in the ellipse of width w and height h, the first
-/// corner `start` of a turn round from the right (counter-clockwise); a rectangle when sides < 3
 pub fn polygon(w: f64, h: f64, sides: usize, start: f64) -> Vec<Pt> {
     if sides < 3 {
         return vec![[-w / 2.0, -h / 2.0], [w / 2.0, -h / 2.0], [w / 2.0, h / 2.0], [-w / 2.0, h / 2.0]];

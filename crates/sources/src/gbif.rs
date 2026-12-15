@@ -1,8 +1,3 @@
-//! GBIF occurrence counts of plant genera around the place (keyless API): one evidence claim per
-//! genus of `defs/flora.toml` with its number of occurrence records in the square. A measured local
-//! genus mix, for trees whose name no source gives. Genus names become GBIF keys through the
-//! species-match API (each cached once, independent of place).
-
 use sources_core::Got;
 use map::claims::{Claim, Geom};
 use sources_core::manifest::Manifest;
@@ -16,11 +11,8 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// genus name -> key: {name}
     match_url: String,
-    /// facet counts over the box: {s} {w} {n} {e} (degrees), {taxa} (taxonKey=k&... for each genus)
     count_url: String,
-    /// a match below this confidence (GBIF's own 0-100) is not the genus
     min_confidence: i64,
 }
 
@@ -38,8 +30,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let mut unmatched = vec![];
     for (g, r) in genera.iter().zip(matched) {
         let v = r?;
-        // an exact accepted genus of that name: the match itself, or (a name several kingdoms or
-        // ranks share is no single match) the one accepted exact genus among its alternatives
         let exact = |x: &Value| x["rank"] == "GENUS" && x["matchType"] == "EXACT" && x["canonicalName"] == g.as_str() && x["kingdom"] == "Plantae" && x["status"] == "ACCEPTED" && x["confidence"].as_i64().unwrap_or(0) >= p.min_confidence;
         let alts: Vec<&Value> = v["alternatives"].as_array().map(|a| a.iter().filter(|x| exact(x)).collect()).unwrap_or_default();
         let hit = if exact(&v) { Some(&v) } else if alts.len() == 1 { Some(alts[0]) } else { None };
@@ -77,26 +67,17 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SpeciesParams {
-    /// the definition file and its array of tables naming the species: each row's `name` (the
-    /// game's id) and `taxon` (the scientific name GBIF matches)
     names_def: String,
     names_table: String,
-    /// scientific name -> key: {name}
     match_url: String,
-    /// facet counts of species keys over the box: {s} {w} {n} {e}, {taxa}
     count_url: String,
     min_confidence: i64,
-    /// widen the search square through `widen_m` (m) when the local box has fewer total records
-    /// than `min_total_records` (sparse citizen-science coverage in smaller towns)
     #[serde(default)]
     min_total_records: u64,
     #[serde(default)]
     widen_m: Vec<f64>,
 }
 
-/// GBIF occurrence counts of the species a definition table names, in the square: one claim per
-/// species with records (`animal_records`: name, taxon, records). Species with no records here make
-/// no claim; a name GBIF does not match exactly is an error (the table is wrong, not the place).
 pub fn fetch_species(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let p: SpeciesParams = serde_json::from_value(m.params.clone()).with_context(|| format!("{} params", m.id))?;
     let def = map::defs::raw(&p.names_def)?;

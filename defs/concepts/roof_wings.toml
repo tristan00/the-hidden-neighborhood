@@ -1,15 +1,7 @@
-# Wing roofs over L, T and U footprints (crates/observe_buildings/src/roof_wings.rs; L103, the
-# lost week's wings.rs, constants taken from it)
 ridged = "gabled|hipped|half-hipped|gambrel|mansard|saltbox|round"
-# a footprint filling 90% of its oriented rectangle is a rectangle with small offsets (a bay, a
-# chimney breast): one roof
 rect_fill = 0.9
-# walls within cos 10 degrees of an axis run along it (wings.rs ALIGNED 0.985), unless shorter than
-# 2.5 m (CANT_M: a cant or a chamfered corner)
 aligned = 0.985
 cant = 2.5
-# wall lines within 0.4 m are one (SNAP_M: outline error of mapped footprints)
 snap = 0.4
-# at most 16 wall lines along an axis (MAX_LINES) and 6 wings (a U with two stubs)
 max_lines = 16
 max_wings = 6

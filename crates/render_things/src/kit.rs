@@ -1,12 +1,3 @@
-//! Every prop, piece of street and yard furniture and playground or yard object the map holds,
-//! drawn from its row in the part table (defs/render/parts.toml, render_kit::parts): as tall as the
-//! map says, facing the way it faces, in its stated colour; numeric attributes
-//! (width, depth, capacity, ...) as its measures, `form` choosing the row's form. The row is the
-//! one for `kind/text` where the table has it (the prop rules write a source's type into the text:
-//! furniture/bench), else `kind`, else the table's marker for a thing nothing here draws (counted
-//! and reported). Since a prop's text is its source's type, not words on it, plates carry only the
-//! row's own lettering (STOP). Each stands on the ground at its foot.
-
 use anyhow::{anyhow, Result};
 use map::game::GameLayer;
 use map::schema::{Map, Prop};
@@ -23,7 +14,6 @@ pub fn load() -> Result<&'static Kit> {
     .map_err(|e| anyhow!(e))
 }
 
-/// the row a prop is drawn by: `kind/text` where present, else `kind`, else `furniture/<kind>`
 fn key<'a>(kit: &Kit, p: &'a Prop) -> std::borrow::Cow<'a, str> {
     if !p.text.is_empty() {
         let typed = format!("{}/{}", p.kind, p.text);
@@ -40,7 +30,6 @@ fn key<'a>(kit: &Kit, p: &'a Prop) -> std::borrow::Cow<'a, str> {
     std::borrow::Cow::Borrowed(p.kind.as_str())
 }
 
-/// a thing's measures: direct `[w, d, h]` plus any extra numeric attributes (empty BTreeMap when none)
 fn measures_parts(h: f64, attrs: &BTreeMap<String, String>) -> ([f64; 3], BTreeMap<String, f64>) {
     let mut size = [0.0, 0.0, h];
     let mut nums = BTreeMap::new();
@@ -79,7 +68,6 @@ pub fn draw(b: &mut Builder, map: &Map, kit: &Kit, vehicles: &[String], skip: &s
                 let foot = local.ground().map(|g| g.at(p.p));
                 local.stand(foot);
                 let kind = key(kit, p);
-                // yaw is the compass bearing the prop faces
                 let out = [p.yaw.sin(), p.yaw.cos()];
                 let (size, mut nums) = measures_parts(p.height, &p.attrs);
                 if let (Some(g), Some(z0)) = (local.ground(), foot) {
@@ -90,7 +78,6 @@ pub fn draw(b: &mut Builder, map: &Map, kit: &Kit, vehicles: &[String], skip: &s
                 }
                 let colour = p.attrs.get("colour").and_then(|c| map::colour::parse(c));
                 let sign_text = if kind.as_ref() == "street_name_sign" { p.text.split('|').next().unwrap_or("") } else { "" };
-                // assign perpendicular traffic-signal aspects contrasting red/green phases when unstated
                 let mut signal_attrs;
                 let attrs = if kind.as_ref() == "traffic_signal" && !p.attrs.contains_key("phase") {
                     signal_attrs = p.attrs.clone();
@@ -122,12 +109,9 @@ pub fn draw(b: &mut Builder, map: &Map, kit: &Kit, vehicles: &[String], skip: &s
     Ok(())
 }
 
-/// one prop in a state the game gives it: its lid open (drawn by its row's `open` form, where the
-/// row has one) or knocked over (turned onto its side about its foot, away from where it faces)
 pub fn one(b: &mut Builder, p: &Prop, kit: &Kit, open: bool, tipped: bool) -> Result<()> {
     let mut attrs = p.attrs.clone();
     if open {
-        // its row's `open` form draws the lid raised; parts `when = "!open"` (the shut lid) drop
         attrs.insert("form".into(), "open".into());
         attrs.insert("open".into(), "1".into());
     }
@@ -138,8 +122,6 @@ pub fn one(b: &mut Builder, p: &Prop, kit: &Kit, open: bool, tipped: bool) -> Re
     let (size, nums) = measures_parts(p.height, &attrs);
     let t = Thing { p: [0.0, 0.0], out, z: 0.0, size, nums, attrs: &attrs, colour: attrs.get("colour").and_then(|c| map::colour::parse(c)), text: "" };
     kit.draw(&mut own, &kind, &t).map_err(|e| anyhow!("defs/render/parts.toml {e}"))?;
-    // turned a quarter about the horizontal axis across its facing, its top falling back: what
-    // pointed up points back, what pointed out points up; then set down on its lowest point
     let o = [out[0] as f32, out[1] as f32];
     let turn = |v: [f32; 3]| -> [f32; 3] {
         if !tipped {
@@ -166,7 +148,6 @@ pub fn one(b: &mut Builder, p: &Prop, kit: &Kit, open: bool, tipped: bool) -> Re
     Ok(())
 }
 
-/// the game layer's dens, each drawn as the mark it leaves (`den/<kind>` rows) where it is
 pub fn dens(b: &mut Builder, game: &GameLayer, kit: &Kit) -> Result<()> {
     let none = BTreeMap::new();
     let mut unknown = BTreeMap::<String, usize>::new();
@@ -187,7 +168,6 @@ pub fn dens(b: &mut Builder, game: &GameLayer, kit: &Kit) -> Result<()> {
     Ok(())
 }
 
-/// kinds drawn as the marker: say which
 pub fn report(unknown: &BTreeMap<String, usize>, what: &str) {
     if !unknown.is_empty() {
         eprintln!("{what} with no row in defs/render/parts.toml, drawn as its unknown marker: {unknown:?}");
@@ -208,7 +188,6 @@ mod tests {
             let resolved = key(&kit, &prop);
             assert!(kit.table.kind.contains_key(resolved.as_ref()), "{kind} resolved to missing row {resolved}");
         }
-        // bus_stop draws shelter glazing and timber bench directly from OSM shelter=yes / bench=yes attrs
         let mut attrs = BTreeMap::new();
         attrs.insert("shelter".into(), "yes".into());
         attrs.insert("bench".into(), "yes".into());

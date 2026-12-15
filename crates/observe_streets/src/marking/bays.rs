@@ -1,10 +1,3 @@
-//! Car-park bays (LOT105). A mapped parking space (OSM amenity=parking_space) is a bay: its
-//! outline is a bay line where the orthophoto shows paint along most of it (else it is left
-//! unpainted), and the bay keeps its stated type (loading, disabled, charging, ...). Along each car
-//! park aisle (OSM service=parking_aisle) inside a mapped car park, on each side where stall lines
-//! were not read, a row of bays of the standard size is laid out, inferred: its bay lines run
-//! across the row's depth, each bay's width apart, kept where the whole bay lies in the car park.
-
 use super::Def as MDef;
 use map::gx::{self, P};
 use map::schema::Marking;
@@ -16,25 +9,19 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Def {
-    /// the claim kind of mapped spaces and car parks
     space_kind: String,
     park_kind: String,
-    /// the street class of aisles
     aisle_class: String,
-    /// stations along an outline every this (m); paint on this share of them makes it painted
     step: f64,
     paint_share: f64,
-    /// the standard bay (width, depth m) and its line width (m)
     bay: [f64; 2],
     line_width: f64,
-    /// a stall line read within this (m) of a laid bay's line means the row was read: lay none
     read_reach: f64,
 }
 
 pub fn run(w: &mut World, md: &MDef, rgb: &dyn Fn(P) -> Option<[f64; 3]>, out: &mut Vec<Marking>) {
     let d = &md.bays;
     let lum = |q: P| rgb(q).map(|c| super::luma(&c));
-    // the paint test of the carriageway lines: brighter than the surface a run's width away
     let painted = |q: P, n: P| -> bool {
         let off = md.lines.run_width[1] * 2.0;
         match (lum(q), lum(gx::add(q, gx::mul(n, off))), lum(gx::sub(q, gx::mul(n, off)))) {
@@ -79,7 +66,6 @@ pub fn run(w: &mut World, md: &MDef, rgb: &dyn Fn(P) -> Option<[f64; 3]>, out: &
     if bare > 0 {
         w.ledger.gap("parking bay lines", format!("{bare} mapped spaces show no paint along their outline"));
     }
-    // rows of standard bays along the aisles inside car parks
     let parks: Vec<geo::MultiPolygon> = w.facts.get(&d.park_kind).iter().filter_map(|c| c.area().cloned()).collect();
     let read: Vec<P> = out.iter().filter(|m| m.kind == "stall").flat_map(|m| m.line.iter().map(|q| P { x: q[0], y: q[1] })).collect();
     let [bw, bd] = d.bay;
@@ -98,14 +84,12 @@ pub fn run(w: &mut World, md: &MDef, rgb: &dyn Fn(P) -> Option<[f64; 3]>, out: &
                 let n = gx::mul(gx::perp(t), sg);
                 let inner = gx::add(p, gx::mul(n, e.hw[s]));
                 let outer = gx::add(inner, gx::mul(n, bd));
-                // the whole bay in a car park
                 let corners = [gx::sub(inner, gx::mul(t, bw / 2.0)), gx::add(inner, gx::mul(t, bw / 2.0)), gx::sub(outer, gx::mul(t, bw / 2.0)), gx::add(outer, gx::mul(t, bw / 2.0))];
                 if corners.iter().all(|c| parks.iter().any(|pk| pk.contains(&geo::Point::new(c.x, c.y)))) {
                     lines.push((gx::sub(inner, gx::mul(t, bw / 2.0)), gx::sub(outer, gx::mul(t, bw / 2.0))));
                 }
                 a += bw;
             }
-            // a row whose stall lines were read keeps those
             if lines.iter().any(|(i, o)| read.iter().any(|q| gx::dist(*q, *i) <= d.read_reach || gx::dist(*q, *o) <= d.read_reach)) {
                 continue;
             }

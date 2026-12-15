@@ -1,11 +1,3 @@
-//! Held-out lot partition (EVL-077): every parcel source withheld, the map's lots against the
-//! parcels. Panoptic quality (lots matched one to one above the match IoU, Kirillov et al. 2019),
-//! boundary precision, recall and F1 within a tolerance, the same for shared boundaries only (lines
-//! between two lots, not block edges), merged and split rates, the share of parcels fitted well,
-//! the area error of matched lots, and parcels holding a map house that are matched; beside each,
-//! the same for the trivial partition (each block one lot). Ported from `tools/lots/score.py` and
-//! `tools/lots/metrics.py`; their composite `lot_score` is not: each number stands alone.
-
 use super::matching::{self, boundary, boundary_f1};
 use super::stats::{opt, share};
 use super::{need, Def, Holdout};
@@ -21,13 +13,9 @@ fn in_box(r: &Option<Rect>, p: P) -> bool {
     r.is_some_and(|r| r.min().x <= p.x && p.x <= r.max().x && r.min().y <= p.y && p.y <= r.max().y)
 }
 
-/// what a partition `pred` (all its parts; `compared` says which count as lots here) gives against
-/// the parcels `all` (`truth`: the compared ones)
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn partition(d: &Def, all: &[MultiPolygon], truth: &[MultiPolygon], pred: &[MultiPolygon], compared: &dyn Fn(&MultiPolygon) -> bool, tol: f64, win: f64, houses: &[P]) -> Value {
     let ab: Vec<Option<Rect>> = all.iter().map(|m| m.bounding_rect()).collect();
-    // a predicted lot counts (as a false one when unmatched) where it stands on withheld parcels:
-    // elsewhere the withheld source says nothing
     let on_parcels = |p: P| all.iter().zip(&ab).any(|(a, r)| in_box(r, p) && a.intersects(&geo::Point(p)));
     let m = matching::areas(truth, pred, d);
     let mut used = vec![false; pred.len()];
@@ -43,7 +31,6 @@ pub(crate) fn partition(d: &Def, all: &[MultiPolygon], truth: &[MultiPolygon], p
     let keep = |p: P| p.x.abs() <= win && p.y.abs() <= win;
     let step = tol / 2.0;
     let b = boundary_f1(&boundary(all, step, tol, &keep), &boundary(pred, step, tol, &keep), tol, &on_parcels);
-    // parcels holding a map house: does a map lot match them
     let (mut hn, mut hk) = (0, 0);
     for (k, t) in truth.iter().enumerate() {
         if houses.iter().any(|q| t.contains(&geo::Point(*q))) {
@@ -62,7 +49,6 @@ pub(crate) fn partition(d: &Def, all: &[MultiPolygon], truth: &[MultiPolygon], p
     r
 }
 
-/// withheld parcels against the map's lots, beside each block as one lot
 pub(crate) fn compare(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Result<Value> {
     let (tol, edge, [amin, amax]) = (need(h.tolerance, h, "tolerance")?, need(h.edge, h, "edge")?, need(h.area, h, "area")?);
     let win = w.half - edge;
@@ -71,7 +57,6 @@ pub(crate) fn compare(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Re
         a >= amin && a <= amax && m.interior_point().is_some_and(|p| p.x().abs() <= win && p.y().abs() <= win)
     };
     let mut all: Vec<MultiPolygon> = withheld.iter().filter_map(|c| c.area().cloned()).collect();
-    // a parcel stacked on a larger one (a condominium unit) is part of it
     all.sort_by(|a, b| b.unsigned_area().total_cmp(&a.unsigned_area()));
     let boxes: Vec<Option<Rect>> = all.iter().map(|m| m.bounding_rect()).collect();
     let stacked: Vec<bool> = (0..all.len())

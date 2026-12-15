@@ -1,9 +1,3 @@
-//! The sim's bodies and traffic as drawn each frame. A body's figure is built once at the detail
-//! its distance from the camera calls for and rebuilt when that detail changes; its shown place
-//! follows the sim's (render_figures Track), its pose is stepped (Animator) as often as its detail
-//! says, and the posed figure is skinned into meshes kept on its entities. Vehicles of the traffic
-//! are drawn where the sim has them on their routes.
-
 use super::Play;
 use crate::camera::controls::View;
 use crate::material::Table;
@@ -12,7 +6,6 @@ use bevy::prelude::*;
 use render_figures::{lod, Animator, Figure, Motion, Track};
 use std::collections::BTreeMap;
 
-/// streaming radii (m) with hysteresis for live bodies and interactive props
 const BODY_OUTDOOR_SPAWN_M: f64 = 220.0;
 const BODY_OUTDOOR_KEEP_M: f64 = 250.0;
 const BODY_INDOOR_SPAWN_M: f64 = 55.0;
@@ -20,38 +13,27 @@ const BODY_INDOOR_KEEP_M: f64 = 70.0;
 const THING_SPAWN_M: f64 = 140.0;
 const THING_KEEP_M: f64 = 175.0;
 
-/// one body as shown
 struct Body {
     fig: Figure,
-    /// the reach of the detail it was built at (m)
     reach: f64,
     anim: Animator,
     track: Track,
     posed: f64,
-    /// when it went into the water, while it swims
     swam: Option<f64>,
-    /// frame stamp for zero-alloc eviction of gone or distant bodies
     seen_frame: u64,
-    /// last static state skinned so stationary bodies skip redundant re-skinning and GPU uploads
     last_static: Option<([f64; 3], f64, String, String)>,
-    /// an entity, its mesh, and its active material handle per piece
     parts: Vec<(Entity, Handle<Mesh>, Handle<crate::material::World>)>,
 }
 
 #[derive(Resource, Default)]
 pub struct Shown {
     frame: u64,
-    /// shared terrain height grid (built once, reused by traffic and things without duplicating DEM RAM)
     grid: Option<render_kit::Grid>,
     bodies: BTreeMap<u32, Body>,
-    /// cached compressed GPU meshes per `(vehicle kind, palette slot)` for zero-rebuild instanced traffic
     traffic_models: BTreeMap<(String, usize), Vec<(Handle<Mesh>, Handle<crate::material::World>)>>,
-    /// active moving traffic vehicle part entities keyed by vehicle id with last-seen stamp
     traffic_ents: BTreeMap<u32, (u64, Vec<Entity>)>,
     traffic_frame: u64,
-    /// cached compressed GPU meshes per `(row_name, open, tipped)` for instanced game things (e.g. home bins)
     thing_models: BTreeMap<(String, bool, bool), Vec<(Handle<Mesh>, Handle<crate::material::World>)>>,
-    /// each live game thing drawn (by its index): `(state, entities)`
     things: BTreeMap<usize, ((bool, bool), Vec<Entity>)>,
 }
 
@@ -64,8 +46,6 @@ impl Shown {
     }
 }
 
-/// the built GPU meshes handed to entities: an entity per piece kept from frame to frame, its mesh
-/// replaced in place; material only re-inserted when it actually changes
 #[allow(clippy::too_many_arguments)]
 fn show(
     commands: &mut Commands,
@@ -106,7 +86,6 @@ fn show(
     }
 }
 
-/// the water rings round a swimming body (render_figures splash), flat on the water at its place
 fn rings(at: [f64; 3], entered: f64, now: f64, d: &super::PlayDef) -> Vec<render_kit::Piece> {
     let mut b = render_kit::Builder::new(None);
     let sides = d.splash_sides;
@@ -142,8 +121,6 @@ pub fn draw(
     let now = sim.now();
     let ground = |p: [f64; 2]| sim.map.terrain.as_ref().map_or(0.0, |t| t.at(p));
     let player_id = sim.player.map(|i| sim.agents[i].id);
-    // hide the tracked body in first-person walk view (and the detached observer body while flying)
-    // so heads/snouts never clip into the camera
     let hide_id = if view.mode == crate::camera::Mode::Walk && view.cam.top.is_none() {
         play.follow.or(player_id)
     } else if play.is_observer() && view.mode == crate::camera::Mode::Fly {
@@ -203,8 +180,6 @@ pub fn draw(
         }
         let (pose_str, prop_str) = a.pose(now);
         let swimming = ab.mode == sim::body::Mode::Swim;
-        // keep nearby figures (<35 m) and figures mid-transition alive with breathing, idle look,
-        // tail/ear cycles and smooth pose blending; skip redundant static re-skinning beyond 35 m
         let anim_settled = shown.bodies.get(&a.id).is_some_and(|b| b.anim.state.mix.len() <= 1 && b.anim.state.speed <= 0.02);
         let is_still = dist >= 35.0 && anim_settled && ab.speed == 0.0 && !swimming && !rebuild && ab.mode == sim::body::Mode::Ground;
         let followed = if is_still {
@@ -265,8 +240,6 @@ pub fn draw(
         job.body.seen_frame = frame;
         let (at, yaw) = job.followed.unwrap_or_else(|| job.body.track.follow(job.motion.position, job.motion.yaw, dt));
         (job.motion.position, job.motion.yaw) = (at, yaw);
-        // stagger initial pose phase by agent id so bodies at the same LOD tier spread across frames
-        // instead of thundering-herding on synchronized ticks
         let phase = if job.first_pose && job.rate > 0.0 {
             ((job.id as f64 * 0.618_033_988_749_895).fract()) / job.rate
         } else {
@@ -309,8 +282,6 @@ pub fn draw(
     });
 }
 
-/// the traffic's vehicles where the sim has them, instanced from cached compressed GPU meshes and
-/// updated via entity Transforms when sim time advances
 #[allow(clippy::too_many_arguments)]
 pub fn traffic(
     mut commands: Commands,
@@ -404,7 +375,6 @@ pub fn traffic(
     *last_t = Some(now);
 }
 
-/// spatial index of watched interactive things for O(nearby) streaming around the camera
 pub struct ThingWatch {
     cell: f64,
     items: Vec<(usize, Option<usize>, Option<String>)>,
@@ -440,8 +410,6 @@ impl ThingWatch {
     }
 }
 
-/// the game's things that stand for map props, streamed around the camera in their state (lid open,
-/// knocked over) and redrawn when it changes (the static pieces leave these props out: stream::pieces `live`)
 #[allow(clippy::too_many_arguments)]
 pub fn things(
     mut commands: Commands,
@@ -481,7 +449,6 @@ pub fn things(
     let shown = &mut *shown;
     let grid = shown.terrain_grid(map).cloned();
 
-    // evict live things that moved beyond keep radius or became inactive
     shown.things.retain(|n, (_, ents)| {
         let keep = sim.things.get(*n).is_some_and(|st| {
             st.active && {
@@ -497,7 +464,6 @@ pub fn things(
         keep
     });
 
-    // visit only cells overlapping the spawn radius around the camera
     let inv = 1.0 / watch.cell;
     let rad = (THING_SPAWN_M * inv).ceil() as i64;
     let cx = (cam[0] * inv).floor() as i64;

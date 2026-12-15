@@ -1,7 +1,3 @@
-//! Observed buildings: footprints, checks, records, businesses, walls, heights, roofs, storeys, parts, doors.
-//! Each concept is a module plus `defs/concepts/<name>.toml`, run in the order of
-//! `defs/pipeline.toml` against the shared world.
-
 pub mod building;
 pub mod building_check;
 pub mod building_seen;
@@ -30,7 +26,6 @@ pub mod lidar_grid;
 use anyhow::Result;
 use observe::world::World;
 
-/// Run the concept `name` if this area owns it; None if it does not.
 pub fn run(name: &str, w: &mut World) -> Option<Result<()>> {
     Some(match name {
         "building" => building::run(w),

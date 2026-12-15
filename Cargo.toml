@@ -34,8 +34,6 @@ fill = { path = "crates/fill" }
 game = { path = "crates/game" }
 render_kit = { path = "crates/render_kit" }
 
-# A debug build is quick to compile and not too slow to run a place: the workspace's own crates at
-# opt-level 1, every dependency (geo, image, tiff, bevy, ...) at 3, since they are compiled once.
 [profile.dev]
 opt-level = 1
 

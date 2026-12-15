@@ -1,19 +1,10 @@
-//! The protobuf wire format (Protocol Buffers, "Encoding", protobuf.dev/programming-guides/encoding):
-//! base-128 varints and (field number, wire type) keys. Read by Mapbox vector tiles; PMTiles
-//! directories use the same varints.
-
 use anyhow::{bail, Result};
 
-/// the 7 payload bits of each varint byte
 pub const VARINT_PAYLOAD: u8 = 0x7f;
-/// a varint byte at or above this has the continuation bit set: more bytes follow
 pub const VARINT_MORE: u8 = 0x80;
-/// payload bits per varint byte
 pub const VARINT_BITS: u32 = 7;
-/// a key is (field number << 3) | wire type
 pub const WIRE_TYPE_BITS: u32 = 3;
 pub const WIRE_TYPE_MASK: u64 = 7;
-/// wire types: varint, 64-bit, length-delimited, 32-bit
 pub const VARINT: u64 = 0;
 pub const I64: u64 = 1;
 pub const LEN: u64 = 2;
@@ -55,7 +46,6 @@ impl<'a> Pb<'a> {
     pub fn more(&self) -> bool {
         self.i < self.b.len()
     }
-    /// (field number, wire type)
     pub fn key(&mut self) -> Result<(u64, u64)> {
         let k = self.varint()?;
         Ok((k >> WIRE_TYPE_BITS, k & WIRE_TYPE_MASK))

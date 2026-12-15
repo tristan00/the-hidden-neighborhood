@@ -1,25 +1,3 @@
-//! Walls: the material of walls no source states, from the evidence nearest the building first, and
-//! what is mapped on the walls (balconies).
-//!
-//! A building whose wall material is stated (its own source, or its parcel's record) keeps it. For
-//! the others, in order:
-//! 1. street photos: the majority of the facade observations (claims of `facade_kind`) within
-//!    `photo_reach` of its walls, and their median colour where none is stated;
-//! 2. an imagery or photo model's per-building claim (`model_kind`), only where the model, checked
-//!    against this place's stated walls, beats always answering the class's commonest material;
-//! 3. its attached group (footprints sharing a wall): the material most of the group's stated walls
-//!    have, when more than half of them agree (a terrace is built of one material); where enough
-//!    stated walls allow the check (each against the rest of its group), only if that beats the
-//!    class's commonest material (a whole attached city block is not one terrace);
-//! 4. its neighbours of the same class within `radius`: the material more than half of at least
-//!    `min_votes` of them state, only where that vote, checked leaving each stated wall out in turn,
-//!    beats the class's commonest material;
-//! 5. else the class's commonest material as the building concept set it.
-//! A structure frame a record states (masonry) rules out the materials it cannot carry (timber
-//! siding, metal sheet) from every candidate. Every taken value is marked inferred with its reason.
-//! Stated wall colours far from the others of their material (a modified z-score over the colour
-//! distances, Iglewicz and Hoaglin) are reported, never changed.
-
 use crate::door::on_wall;
 use map::claims::{matches, Claim};
 use map::gx::{self, P};
@@ -33,9 +11,7 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Frame {
-    /// a frame matching this pattern ...
     frame: String,
-    /// ... rules out these wall materials
     excludes: String,
 }
 
@@ -45,41 +21,32 @@ struct Def {
     facade_kind: String,
     photo_reach: f64,
     model_kind: String,
-    /// footprints this close (m) share a wall ...
     touch_m: f64,
-    /// ... along at least this length (m)
     shared_min: f64,
     radius: f64,
     min_votes: usize,
-    /// a model or a vote is checked on at least this many stated walls before it is used
     min_check: usize,
     frames: Vec<Frame>,
-    /// modified z-score: the scale (0.6745: the normal quantile turning a MAD into a standard
-    /// deviation) and the outlier cut
     mad_scale: f64,
     outlier_z: f64,
-    /// stated colours of a material are checked when at least this many state one
     colour_min: usize,
     balcony_types: String,
     balcony_reach: f64,
     guard_height: f64,
 }
 
-/// the commonest value and its share
 fn top(votes: &BTreeMap<String, usize>) -> Option<(String, f64)> {
     let n: usize = votes.values().sum();
     let (m, c) = votes.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))?;
     (n > 0).then(|| (m.clone(), *c as f64 / n as f64))
 }
 
-/// the majority (more than half) of the votes, the excluded materials left out
 fn majority(votes: &BTreeMap<String, usize>, excl: &str, min: usize) -> Option<String> {
     let v: BTreeMap<String, usize> = votes.iter().filter(|(m, _)| excl.is_empty() || !matches(Some(m), excl)).map(|(m, c)| (m.clone(), *c)).collect();
     let n: usize = v.values().sum();
     top(&v).filter(|(_, s)| n >= min && *s > 0.5).map(|(m, _)| m)
 }
 
-/// groups of footprints sharing a wall (union-find)
 pub fn attached_groups(polys: &[geo::MultiPolygon], touch: f64, shared_min: f64) -> Vec<usize> {
     let n = polys.len();
     let mut parent: Vec<usize> = (0..n).collect();
@@ -118,7 +85,6 @@ pub fn attached_groups(polys: &[geo::MultiPolygon], touch: f64, shared_min: f64)
         return parent;
     }
     use rayon::prelude::*;
-    // only buffer buildings that have at least one neighbour within 2 * touch
     let grown: Vec<Option<geo::MultiPolygon>> = polys
         .par_iter()
         .enumerate()
@@ -139,8 +105,6 @@ pub fn attached_groups(polys: &[geo::MultiPolygon], touch: f64, shared_min: f64)
     (0..n).map(|i| find(&mut parent, i)).collect()
 }
 
-/// claims of a kind on a building: points inside it or within `reach` of its walls, areas over its
-/// centre
 fn on_building<'a>(claims: &'a [Claim], poly: &geo::MultiPolygon, c: P, reach: f64) -> Vec<&'a Claim> {
     claims
         .iter()
@@ -168,7 +132,6 @@ pub fn run(w: &mut World) -> Result<()> {
             f.map(|f| d.frames.iter().filter(|r| matches(Some(&f), &r.frame)).map(|r| r.excludes.clone()).collect::<Vec<_>>().join("|")).unwrap_or_default()
         })
         .collect();
-    // the class's commonest stated material, with one building's own wall left out
     let mut by_class: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
     for i in 0..n {
         if let Some(m) = &stated[i] {
@@ -195,8 +158,6 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         majority(&v, &excl[i], d.min_votes)
     };
-    // the neighbour vote checked on the stated walls, each left out in turn, against the class's
-    // commonest material
     let (mut checked, mut vote_ok, mut base_ok) = (0usize, 0usize, 0usize);
     for i in (0..n).filter(|&i| stated[i].is_some()) {
         if let Some(p) = vote(i) {
@@ -210,7 +171,6 @@ pub fn run(w: &mut World) -> Result<()> {
         w.ledger.param("walls.neighbour_vote.accuracy", serde_json::json!(vote_ok as f64 / checked as f64), true, checked);
         w.ledger.param("walls.neighbour_vote.class_mode_accuracy", serde_json::json!(base_ok as f64 / checked as f64), true, checked);
     }
-    // the model, checked the same way
     let model: Vec<Claim> = w.facts.get(&d.model_kind).iter().filter(|c| c.s("wall_material").is_some()).cloned().collect();
     let model_of: Vec<Option<String>> = (0..n).map(|i| on_building(&model, &w.bld[i].poly, centre[i], 0.0).first().and_then(|c| c.s("wall_material")).map(|s| s.to_lowercase())).collect();
     let (mut m_checked, mut m_ok, mut m_base) = (0usize, 0usize, 0usize);
@@ -224,7 +184,6 @@ pub fn run(w: &mut World) -> Result<()> {
         w.ledger.param("walls.model.accuracy", serde_json::json!(m_ok as f64 / m_checked as f64), true, m_checked);
         w.ledger.param("walls.model.class_mode_accuracy", serde_json::json!(m_base as f64 / m_checked as f64), true, m_checked);
     }
-    // attached groups and their stated walls
     let polys: Vec<geo::MultiPolygon> = w.bld.iter().map(|b| b.poly.clone()).collect();
     let group = attached_groups(&polys, d.touch_m, d.shared_min);
     let mut group_votes: BTreeMap<usize, BTreeMap<String, usize>> = BTreeMap::new();
@@ -233,7 +192,6 @@ pub fn run(w: &mut World) -> Result<()> {
             *group_votes.entry(group[i]).or_default().entry(m.clone()).or_default() += 1;
         }
     }
-    // the group's walls checked the same way: each stated wall against the rest of its group's
     let (mut g_checked, mut g_ok, mut g_base) = (0usize, 0usize, 0usize);
     for i in (0..n).filter(|&i| stated[i].is_some()) {
         let mut v = group_votes.get(&group[i]).cloned().unwrap_or_default();
@@ -260,7 +218,6 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         let ex = excl[i].as_str();
         let ok = |m: &str| ex.is_empty() || !matches(Some(m), ex);
-        // 1. street photos
         let seen = on_building(&facades, &w.bld[i].poly, centre[i], d.photo_reach);
         let mut pv: BTreeMap<String, usize> = BTreeMap::new();
         for c in &seen {
@@ -318,7 +275,6 @@ pub fn run(w: &mut World) -> Result<()> {
     Ok(())
 }
 
-/// stated wall colours far from the others of their material: reported, never changed
 fn colour_outliers(w: &mut World, d: &Def) {
     let mut by: BTreeMap<String, Vec<(usize, [f64; 3])>> = BTreeMap::new();
     for (i, b) in w.bld.iter().enumerate() {
@@ -352,8 +308,6 @@ fn colour_outliers(w: &mut World, d: &Def) {
     }
 }
 
-/// mapped balconies (building parts typed balcony) as elements on the wall they hang from; taken
-/// out of the parts so they are not drawn as volumes
 fn balconies(w: &mut World, d: &Def) -> Result<()> {
     let bd: crate::building::Def = w.def("building")?;
     let Some(parts) = w.facts.0.get_mut("building_part") else { return Ok(()) };

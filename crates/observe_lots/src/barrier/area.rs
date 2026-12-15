@@ -1,15 +1,9 @@
-//! Barriers a source draws as polygons (a wall's footprint, a hedge's outline): their centreline
-//! (LOT61). The polygon is rasterised finely enough that its narrowest width spans several cells,
-//! thinned to its medial axis, and the longest path through it simplified; the barrier's thickness
-//! is its area over that length. A polygon too large for that is an error of the source, reported.
-
 use super::def::Areas;
 use observe::trace;
 use map::grid::Mask;
 use map::gx::{self, P};
 use geo::{Area, BoundingRect, MultiPolygon};
 
-/// (centreline, thickness) of a barrier polygon, or why it has none
 pub(super) fn centreline(d: &Areas, m: &MultiPolygon, max_thickness: f64) -> Result<Option<(Vec<P>, f64)>, String> {
     let area = m.unsigned_area();
     let Some(r) = m.bounding_rect() else { return Ok(None) };
@@ -17,7 +11,6 @@ pub(super) fn centreline(d: &Areas, m: &MultiPolygon, max_thickness: f64) -> Res
     if hl <= 0.0 || hw <= 0.0 {
         return Ok(None);
     }
-    // the mean width spans `cells_across` cells
     let width = area / (2.0 * hl);
     if width > max_thickness {
         return Ok(None);

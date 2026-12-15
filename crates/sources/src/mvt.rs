@@ -1,27 +1,17 @@
-//! Mapbox vector tiles (protobuf) decoded to features in tile units: a point (gx, gy) at zoom z
-//! lies in tile (floor gx, floor gy), so tile edges fall on whole numbers (where `mvt_stitch` joins
-//! the pieces a feature was cut into); `lonlat` turns tile units into longitude/latitude.
-
 use crate::protobuf::{Pb, I32, I64, LEN, VARINT};
 use anyhow::{bail, Result};
 use map::units::{DEG_HALF_TURN, DEG_TURN};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// Field numbers and codes of the Mapbox Vector Tile Specification 2.1 (vector_tile.proto and
-/// section 4.3, "Geometry Encoding")
 mod spec {
-    /// Tile.layers
     pub const TILE_LAYERS: u64 = 3;
-    /// Layer fields
     pub const LAYER_NAME: u64 = 1;
     pub const LAYER_FEATURES: u64 = 2;
     pub const LAYER_KEYS: u64 = 3;
     pub const LAYER_VALUES: u64 = 4;
     pub const LAYER_EXTENT: u64 = 5;
-    /// Layer.extent when the layer does not state it
     pub const DEFAULT_EXTENT: u64 = 4096;
-    /// Value fields: string, float, double, int, uint, sint, bool
     pub const VALUE_STRING: u64 = 1;
     pub const VALUE_FLOAT: u64 = 2;
     pub const VALUE_DOUBLE: u64 = 3;
@@ -29,16 +19,13 @@ mod spec {
     pub const VALUE_UINT: u64 = 5;
     pub const VALUE_SINT: u64 = 6;
     pub const VALUE_BOOL: u64 = 7;
-    /// Feature fields
     pub const FEATURE_ID: u64 = 1;
     pub const FEATURE_TAGS: u64 = 2;
     pub const FEATURE_TYPE: u64 = 3;
     pub const FEATURE_GEOMETRY: u64 = 4;
-    /// GeomType
     pub const POINT: u64 = 1;
     pub const LINESTRING: u64 = 2;
     pub const POLYGON: u64 = 3;
-    /// geometry commands: MoveTo, LineTo, ClosePath; a command integer is (count << 3) | id
     pub const MOVE_TO: u32 = 1;
     pub const LINE_TO: u32 = 2;
     pub const CLOSE_PATH: u32 = 7;
@@ -47,15 +34,12 @@ mod spec {
 }
 use spec::*;
 
-/// shapes in tile units at the tile's zoom
 pub enum Shape {
     Points(Vec<(f64, f64)>),
     Lines(Vec<Vec<(f64, f64)>>),
-    /// polygons: each an exterior ring (positive signed area, y down) then its holes
     Polygons(Vec<Vec<Vec<(f64, f64)>>>),
 }
 
-/// (lon, lat) of a point in tile units at zoom z (Web Mercator, as the tile grid)
 pub fn lonlat(z: u32, p: (f64, f64)) -> (f64, f64) {
     let n = (1u64 << z) as f64;
     let (fx, fy) = (p.0 / n, p.1 / n);
@@ -116,7 +100,6 @@ pub fn signed_area(r: &[(f64, f64)]) -> f64 {
     a / 2.0
 }
 
-/// decode one layer of a tile at (z, x, y)
 pub fn decode(tile: &[u8], layer: &str, x: u32, y: u32) -> Result<Vec<Feature>> {
     let mut t = Pb { b: tile, i: 0 };
     let mut out = vec![];
@@ -163,7 +146,6 @@ pub fn decode(tile: &[u8], layer: &str, x: u32, y: u32) -> Result<Vec<Feature>> 
                     fields.insert(k.clone(), v.clone());
                 }
             }
-            // geometry commands in tile pixels, as rings or point lists
             let (mut cx, mut cy) = (0i64, 0i64);
             let mut parts: Vec<Vec<(i64, i64)>> = vec![];
             let mut i = 0;
@@ -178,7 +160,6 @@ pub fn decode(tile: &[u8], layer: &str, x: u32, y: u32) -> Result<Vec<Feature>> 
                             i += 2;
                             cx += zigzag(dx);
                             cy += zigzag(dy);
-                            // points are one list; each move-to of a line or polygon starts a part
                             if cmd == MOVE_TO && (ty != POINT || parts.is_empty()) {
                                 parts.push(vec![]);
                             }
@@ -193,7 +174,6 @@ pub fn decode(tile: &[u8], layer: &str, x: u32, y: u32) -> Result<Vec<Feature>> 
                 POINT => Shape::Points(parts.into_iter().flatten().map(|(a, b)| to_units(a, b)).collect()),
                 LINESTRING => Shape::Lines(parts.into_iter().map(|r| r.into_iter().map(|(a, b)| to_units(a, b)).collect()).collect()),
                 POLYGON => {
-                    // an exterior ring has positive area in tile pixels (y down); holes follow it
                     let mut polys: Vec<Vec<Vec<(f64, f64)>>> = vec![];
                     for r in parts {
                         let px: Vec<(f64, f64)> = r.iter().map(|(a, b)| (*a as f64, *b as f64)).collect();

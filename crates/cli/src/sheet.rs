@@ -1,8 +1,3 @@
-//! The review sheet the cli draws on: the top-down plan (crates/verify/src/plan.rs) or a blank
-//! panel, washed out so marks stand out, a legend column, and the shapes and text the probe,
-//! floor-plan, den and kingdom maps draw over it. Sizes and colours are in `defs/cli/sheet.toml`,
-//! the face in `defs/cli/font.toml`.
-
 use anyhow::{Context, Result};
 use image::{Rgb, RgbImage};
 use map::defs;
@@ -13,7 +8,6 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub type Rgb3 = [u8; 3];
-/// a point on the sheet, pixels from its top-left corner
 pub type Px = (f64, f64);
 
 #[derive(Deserialize)]
@@ -39,8 +33,6 @@ struct Font {
     glyph: BTreeMap<String, Vec<String>>,
 }
 
-/// how map metres land on the sheet: `k` px per m, the window's west and north edges, and the
-/// corner of the panel on the sheet
 #[derive(Clone, Copy, Debug)]
 pub struct View {
     pub k: f64,
@@ -66,22 +58,18 @@ pub struct Sheet {
     pub img: RgbImage,
     pub d: Def,
     font: Font,
-    /// dots across and down one glyph
     cols: u32,
     rows: u32,
 }
 
-/// plans rendered at once (tests run in parallel) each get their own scratch file
 static PLANS: AtomicUsize = AtomicUsize::new(0);
 
-/// `c` moved toward `to` by `share` (0 keeps `c`, 1 gives `to`)
 pub fn mix(c: Rgb3, to: Rgb3, share: f64) -> Rgb3 {
     let m = |a: u8, b: u8| (a as f64 + (b as f64 - a as f64) * share).round() as u8;
     [m(c[0], to[0]), m(c[1], to[1]), m(c[2], to[2])]
 }
 
 impl Sheet {
-    /// a sheet of paper `w` x `h` px
     pub fn blank(w: u32, h: u32) -> Result<Sheet> {
         let d: Def = defs::load("cli/sheet")?;
         let font: Font = defs::load("cli/font")?;
@@ -90,8 +78,6 @@ impl Sheet {
         Ok(Sheet { img: RgbImage::from_pixel(w, h, Rgb(d.paper)), d, font, cols, rows })
     }
 
-    /// the plan of `m` over `window` [x0, y0, x1, y1] at `k` px per m (the plan's own scale when
-    /// None), and how map points land on it
     pub fn plan(m: &Map, window: [f64; 4], k: Option<f64>) -> Result<(Sheet, View)> {
         let tmp = std::env::temp_dir().join(format!("mapmaker_sheet_{}_{}.png", std::process::id(), PLANS.fetch_add(1, Ordering::Relaxed)));
         verify::plan::render(m, &tmp, Some(window), k)?;
@@ -104,7 +90,6 @@ impl Sheet {
         Ok((s, View { k: kk, x0, y1, ox: 0.0, oy: 0.0 }))
     }
 
-    /// wash the sheet toward paper so the marks drawn next stand out
     pub fn fade(&mut self) {
         let (keep, paper) = (self.d.fade_keep, self.d.paper);
         for p in self.img.pixels_mut() {
@@ -112,7 +97,6 @@ impl Sheet {
         }
     }
 
-    /// add the legend column on the right; returns the top-left corner of its first row
     pub fn add_legend(&mut self) -> Px {
         let w = self.img.width();
         let mut img = RgbImage::from_pixel(w + self.d.legend_px, self.img.height(), Rgb(self.d.paper));
@@ -121,17 +105,14 @@ impl Sheet {
         ((w + self.d.legend_left) as f64, self.d.legend_top as f64)
     }
 
-    /// pixels from one legend row to the next
     pub fn row_h(&self) -> f64 {
         (self.rows * self.d.text_scale + self.d.row_gap) as f64
     }
 
-    /// height (px) of a line of text at `scale`
     pub fn text_h(&self, scale: u32) -> f64 {
         (self.rows * scale) as f64
     }
 
-    /// width (px) of `s` written at `scale`
     pub fn text_w(&self, s: &str, scale: u32) -> f64 {
         (s.chars().count() as u32 * (self.cols + self.d.glyph_gap) * scale) as f64
     }
@@ -142,14 +123,12 @@ impl Sheet {
         }
     }
 
-    /// even-odd fill of rings
     pub fn fill(&mut self, rings: &[Vec<Px>], c: Rgb3) {
         let (w, h) = (self.img.width() as i64, self.img.height() as i64);
         let img = &mut self.img;
         map::scan::scan_fill(rings, w, h, |x, y| img.put_pixel(x as u32, y as u32, Rgb(c)));
     }
 
-    /// rings tinted: each pixel inside moved toward `c` by `share`
     pub fn tint(&mut self, rings: &[Vec<Px>], c: Rgb3, share: f64) {
         let (w, h) = (self.img.width() as i64, self.img.height() as i64);
         let img = &mut self.img;
@@ -159,7 +138,6 @@ impl Sheet {
         });
     }
 
-    /// a disc of radius `r` px
     pub fn dot(&mut self, p: Px, r: f64, c: Rgb3) {
         for y in (p.1 - r).floor() as i64..=(p.1 + r).ceil() as i64 {
             for x in (p.0 - r).floor() as i64..=(p.0 + r).ceil() as i64 {
@@ -170,7 +148,6 @@ impl Sheet {
         }
     }
 
-    /// a polyline `w` px wide
     pub fn line(&mut self, l: &[Px], w: f64, c: Rgb3) {
         for s in l.windows(2) {
             let (a, b) = (s[0], s[1]);
@@ -182,28 +159,23 @@ impl Sheet {
         }
     }
 
-    /// a circle of radius `r` px drawn `w` px wide
     pub fn circle(&mut self, at: Px, r: f64, w: f64, c: Rgb3) {
         let n = (std::f64::consts::TAU * r).ceil().max(1.0) as usize;
         let ring: Vec<Px> = (0..=n).map(|i| i as f64 / n as f64 * std::f64::consts::TAU).map(|a| (at.0 + a.cos() * r, at.1 + a.sin() * r)).collect();
         self.line(&ring, w, c);
     }
 
-    /// a short horizontal stroke centred on `at`, a line's swatch in a legend
     pub fn dash(&mut self, at: Px, w: f64, c: Rgb3) {
         let h = self.text_h(self.d.text_scale) / 2.0;
         self.line(&[(at.0 - h, at.1), (at.0 + h, at.1)], w, c);
     }
 
-    /// the outlines of rings
     pub fn outline(&mut self, rings: &[Vec<Px>], w: f64, c: Rgb3) {
         for r in rings {
             self.line(r, w, c);
         }
     }
 
-    /// a mark: `shape` (unit points, y up as on the map) at `at`, `r` px to a unit, filled with `c`
-    /// and outlined in ink
     pub fn mark(&mut self, shape: &[[f64; 2]], at: Px, r: f64, c: Rgb3) {
         let ring = |rr: f64| vec![shape.iter().chain(shape.first()).map(|q| (at.0 + q[0] * rr, at.1 - q[1] * rr)).collect::<Vec<Px>>()];
         let ink = self.d.ink;
@@ -211,7 +183,6 @@ impl Sheet {
         self.fill(&ring(r), c);
     }
 
-    /// `s` written from its top-left corner `at`, `scale` px a dot; returns its width (px)
     pub fn text(&mut self, at: Px, s: &str, scale: u32, c: Rgb3) -> f64 {
         let step = (self.cols + self.d.glyph_gap) * scale;
         let mut x = at.0.round() as i64;
@@ -239,7 +210,6 @@ impl Sheet {
         self.text_w(s, scale)
     }
 
-    /// a legend row: a swatch drawn by `swatch` at the row's left, then `s`; moves `at` down a row
     pub fn legend_row(&mut self, at: &mut Px, s: &str, swatch: impl FnOnce(&mut Sheet, Px)) {
         let half = self.text_h(self.d.text_scale) / 2.0;
         swatch(self, (at.0 + half, at.1 + half));
@@ -252,8 +222,6 @@ impl Sheet {
         }
     }
 
-    /// `s` broken at spaces into lines that fit the legend column after `indent` px (a word longer
-    /// than the column keeps a line of its own)
     fn wrap(&self, s: &str, indent: f64) -> Vec<String> {
         let room = (self.d.legend_px - self.d.legend_left) as f64 - indent;
         let mut lines: Vec<String> = vec![];
@@ -269,7 +237,6 @@ impl Sheet {
         lines
     }
 
-    /// a legend row of text alone
     pub fn legend_text(&mut self, at: &mut Px, s: &str) {
         let (ink, scale) = (self.d.ink, self.d.text_scale);
         for line in self.wrap(s, 0.0) {
@@ -283,7 +250,6 @@ impl Sheet {
     }
 }
 
-/// even-odd: is `p` inside the rings
 pub fn inside(rings: &Rings, p: Pt) -> bool {
     let mut odd = false;
     for r in rings {
@@ -297,7 +263,6 @@ pub fn inside(rings: &Rings, p: Pt) -> bool {
     odd
 }
 
-/// distance (m) from `p` to a polyline
 pub fn line_dist(l: &[Pt], p: Pt) -> f64 {
     let c = |q: Pt| map::gx::P { x: q[0], y: q[1] };
     match l {
@@ -307,7 +272,6 @@ pub fn line_dist(l: &[Pt], p: Pt) -> f64 {
     }
 }
 
-/// distance (m) from `p` to an area: 0 inside, else to its nearest edge
 pub fn rings_dist(rings: &Rings, p: Pt) -> f64 {
     if inside(rings, p) {
         return 0.0;
@@ -315,7 +279,6 @@ pub fn rings_dist(rings: &Rings, p: Pt) -> f64 {
     rings.iter().map(|r| line_dist(r, p)).fold(f64::INFINITY, f64::min)
 }
 
-/// the point halfway along a polyline
 pub fn midpoint(l: &[Pt]) -> Pt {
     if l.len() < 2 {
         return l.first().copied().unwrap_or_default();
@@ -325,7 +288,6 @@ pub fn midpoint(l: &[Pt]) -> Pt {
     [p.x, p.y]
 }
 
-/// the box round rings: [x0, y0, x1, y1]
 pub fn bounds(rings: &Rings) -> [f64; 4] {
     let pts = rings.iter().flatten();
     let (mut b0, mut b1) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
@@ -336,7 +298,6 @@ pub fn bounds(rings: &Rings) -> [f64; 4] {
     [b0[0], b0[1], b1[0], b1[1]]
 }
 
-/// a point of the area to stand on: its centroid when that is inside, else a point surely inside
 pub fn centre(rings: &Rings) -> Option<Pt> {
     use geo::{Centroid, InteriorPoint};
     let mp = map::gx::poly_of(rings);
@@ -347,12 +308,10 @@ pub fn centre(rings: &Rings) -> Option<Pt> {
     }
 }
 
-/// compass bearing (degrees, 0 north, 90 east, within one turn) of a direction
 pub fn bearing(d: Pt) -> f64 {
     d[0].atan2(d[1]).to_degrees().rem_euclid(map::units::DEG_TURN)
 }
 
-/// the unit direction of a compass bearing
 pub fn heading(deg: f64) -> Pt {
     let r = deg.to_radians();
     [r.sin(), r.cos()]

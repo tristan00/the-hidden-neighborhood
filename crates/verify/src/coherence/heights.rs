@@ -1,7 +1,3 @@
-//! Heights and the ground in 3D: kerb heights, drives meeting the carriageway at a lowered kerb,
-//! kerbs stopping at junctions, street grades and cross-falls, dead ends with a turning head,
-//! buildings sitting on their ground, garden slopes held by a wall.
-
 use super::scene::{at, at_poly, pt, pts, Scene};
 use super::{Check, Def};
 use map::claims::matches;
@@ -13,22 +9,13 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct HeightsDef {
-    /// a kerb's upstand above this (m) fails
     pub kerb_max: f64,
-    /// street grade along the centreline: hard and soft bounds (rise over run)
     pub grade: [f64; 2],
-    /// street cross-fall from one carriageway edge to the other: hard and soft bounds
     pub cross_fall: [f64; 2],
-    /// a dead end longer than this (m) needs a turning head
     pub turnaround_after: f64,
-    /// prop kinds that are turning heads
     pub turning: String,
-    /// a building's wall buried or standing clear of the ground by more than this share of a storey:
-    /// hard and soft bounds
     pub storeys: [f64; 2],
-    /// garden slope (rise over run) no wall holds: hard and soft bounds
     pub garden_slope: [f64; 2],
-    /// barrier kinds that hold a slope
     pub retaining: String,
 }
 
@@ -40,15 +27,12 @@ pub(crate) fn checks(s: &Scene, d: &Def) -> Vec<Check> {
     out
 }
 
-/// points along a line every `step` m (both ends included)
 fn along(l: &[P], step: f64) -> Vec<(P, P)> {
     let len = gx::length(l);
     let n = (len / step).ceil().max(1.0) as usize;
     (0..=n).map(|i| gx::along(l, len * i as f64 / n as f64)).collect()
 }
 
-/// kerbs stand between the carriageway and the verge: never below the carriageway, never taller
-/// than the bound; a raised surface never below the ground
 fn kerbs(s: &Scene, d: &Def) -> Check {
     let h = &d.heights;
     let mut k = Check::new("kerbs within height bounds", format!("hard: a kerb below the carriageway or taller than {} m; a surface lifted below the ground", h.kerb_max));
@@ -64,8 +48,6 @@ fn kerbs(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// a drive meets the carriageway where the kerb is lowered: a kerb point is at a drive's mouth when
-/// the drive lies straight across from it, within the verge and sidewalk of the street beside it
 fn drive_kerbs(s: &Scene, d: &Def) -> Check {
     let (c, st) = (&d.common, &d.streets);
     let mut k = Check::new("drives meet the carriageway at a lowered kerb", format!("hard (inferred kerbs) / soft (stated): more than {} m of raised kerb straight across the verge and sidewalk (plus {} m) from a driveway", c.overlap_len, c.touch));
@@ -75,7 +57,6 @@ fn drive_kerbs(s: &Scene, d: &Def) -> Check {
     for (j, &i) in drives.iter().enumerate() {
         g.cells(&s.map.surfaces[i].rings, |x| drive[x] = j as u32);
     }
-    // the widest verge and sidewalk of any street: how far a drive's mouth may lie from its kerb
     let reach = s.map.streets.iter().flat_map(|t| [t.verge[0] + t.sidewalk[0], t.verge[1] + t.sidewalk[1]]).fold(0.0, f64::max) + c.touch;
     let n = (reach / g.cell).ceil() as usize;
     let mut raised = vec![(0usize, false); drives.len()];
@@ -100,7 +81,6 @@ fn drive_kerbs(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// no raised kerb runs across a carriageway (a junction's mouth)
 fn kerbs_at_junctions(s: &Scene, d: &Def) -> Check {
     let c = &d.common;
     let mut k = Check::new("kerbs stay off carriageways", format!("hard: more than {} m of raised kerb deeper than {} m inside a carriageway", c.overlap_len, c.stand_slack));
@@ -115,7 +95,6 @@ fn kerbs_at_junctions(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// a dead end longer than the bound has a turning head (flagged: the map may not model them)
 fn dead_ends(s: &Scene, d: &Def) -> Check {
     let (c, h) = (&d.common, &d.heights);
     let mut k = Check::new("long dead ends have a turning head", format!("soft: a dead end of a street over {} m long with no {} at its end", h.turnaround_after, h.turning));
@@ -144,8 +123,6 @@ fn dead_ends(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// grades along and across each street with traffic lanes, from the map's terrain, measured over
-/// one terrain cell (the terrain is flat on each cell's triangles: its own slope)
 fn grades(s: &Scene, d: &Def) -> Vec<Check> {
     let h = &d.heights;
     let mut along_k = Check::new("streets within grade bounds", format!("hard: steeper than {} along; soft: steeper than {}", h.grade[0], h.grade[1]));
@@ -198,14 +175,10 @@ fn grades(s: &Scene, d: &Def) -> Vec<Check> {
     vec![along_k, across_k]
 }
 
-/// the ground under a building's walls, sampled one terrain cell apart
 fn wall_ground(tr: &Terrain, rings: &[Vec<[f64; 2]>]) -> Vec<f64> {
     rings.iter().flat_map(|r| along(&pts(r), tr.cell)).map(|(p, _)| tr.at([p.x, p.y])).collect()
 }
 
-/// a building stands on the mean ground under its walls: no wall is buried, nor stands clear of the
-/// ground, by more than the bound share of one of its storeys (unless storeys below ground are
-/// stated, which a buried wall then shows)
 fn building_ground(s: &Scene, d: &Def) -> Check {
     let h = &d.heights;
     let mut k = Check::new("buildings sit on their ground", format!("hard: a wall buried or clear of the ground by more than {} storey; soft: more than {}", h.storeys[0], h.storeys[1]));
@@ -244,9 +217,6 @@ fn building_ground(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// the ground of a house lot is no steeper than the bound where no wall or building holds it: per
-/// terrain cell, the slope of the cell's ground, held when a retaining barrier or a building lies
-/// within one cell
 fn garden_slopes(s: &Scene, d: &Def) -> Check {
     let h = &d.heights;
     let mut k = Check::new("garden slopes are held by a wall", format!("hard: ground steeper than {} with no wall or building within a terrain cell; soft: steeper than {}", h.garden_slope[0], h.garden_slope[1]));

@@ -1,9 +1,3 @@
-//! Sound effects synthesised at start from the recipes in defs/render/audio.toml (no sound files):
-//! each a sum of layers of a gliding wave or filtered noise under an attack and an exponential
-//! decay. World sounds use equal-power stereo panning, distance attenuation, and indoor/outdoor
-//! muffling; outdoor ambient beds include gusting wind, rain, and time-of-day birds/crickets.
-//! Offline frames have no audio at all.
-
 use crate::camera::controls::{smooth, View};
 use crate::defs::Defs;
 use crate::light::{Conditions, Lighting};
@@ -88,14 +82,11 @@ pub struct AudioDef {
     pub sound: BTreeMap<String, Recipe>,
 }
 
-/// equal-power stereo gains `(left, right)` for pan in `-1.0..=1.0` (0 = centred)
 pub fn pan_gains(pan: f32) -> (f32, f32) {
     let angle = (pan.clamp(-1.0, 1.0) + 1.0) * FRAC_PI_4;
     (angle.cos(), angle.sin())
 }
 
-/// a synthesised sound: either mono samples panned with equal-power gains (`right: None`),
-/// or decorrelated stereo channels (`right: Some(...)`) for wide ambient beds
 #[derive(Asset, TypePath, Clone)]
 pub struct Synth {
     pub samples: Arc<[f32]>,
@@ -162,8 +153,6 @@ impl bevy::audio::Decodable for Synth {
     }
 }
 
-/// a sound's samples from its recipe at unit master gain, supporting per-layer onset delays
-/// and a short fade-out to avoid end pops
 pub fn synth(r: &Recipe, rate: u32, fade_out_s: f32) -> Vec<f32> {
     let len = r.layer.iter().map(|l| l.delay.max(0.0) + l.length.max(0.0)).fold(0.0, f32::max);
     let n = (len * rate as f32).ceil() as usize;
@@ -191,7 +180,6 @@ pub fn synth(r: &Recipe, rate: u32, fade_out_s: f32) -> Vec<f32> {
             let v = match l.wave {
                 Wave::Sine => (TAU * phase).sin(),
                 Wave::Square => {
-                    // soften raw step discontinuities with a warm 2.8 kHz one-pole filter
                     let raw = if phase < 0.5 { 1.0 } else { -1.0 };
                     low += soft_a * (raw - low);
                     low
@@ -202,7 +190,6 @@ pub fn synth(r: &Recipe, rate: u32, fade_out_s: f32) -> Vec<f32> {
                     low
                 }
                 Wave::Noise => {
-                    // white noise through a one-pole low-pass at f
                     let white = crate::material::noise_sample(i as i32, k as i32) * 2.0 - 1.0;
                     let a = if const_freq { const_a } else { 1.0 - (-TAU * f * inv_rate).exp() };
                     low += a * (white - low);
@@ -220,8 +207,6 @@ pub fn synth(r: &Recipe, rate: u32, fade_out_s: f32) -> Vec<f32> {
     out
 }
 
-/// a seamless loopable low-pass filtered noise bed: two-pole smoothed white noise cross-faded
-/// across the loop boundary so repeating it produces no clicks
 pub fn synth_loop(cutoff_hz: f32, length_s: f32, fade_s: f32, rate: u32, seed: i32) -> Vec<f32> {
     let n = (length_s * rate as f32).ceil().max(1.0) as usize;
     let fade = ((fade_s * rate as f32).round() as usize).min(n / 2);
@@ -250,13 +235,10 @@ pub fn synth_loop(cutoff_hz: f32, length_s: f32, fade_s: f32, rate: u32, seed: i
     raw
 }
 
-/// gentle organic wind gust multiplier around 1.0
 pub fn wind_gust(t: f64, depth: f64) -> f64 {
     1.0 + depth.clamp(0.0, 0.5) * (0.6 * (t * 0.23).sin() + 0.4 * (t * 0.61 + 1.3).sin())
 }
 
-/// effective listener altitude above ground (m): orthographic top view uses a calm overview height
-/// instead of the 600 m render plane so toggling top view never blasts howling high-altitude wind
 pub fn listener_altitude(cam: &crate::camera::Cam, eye_z: f64) -> f64 {
     if cam.top.is_some() {
         15.0
@@ -265,7 +247,6 @@ pub fn listener_altitude(cam: &crate::camera::Cam, eye_z: f64) -> f64 {
     }
 }
 
-/// apparent wind speed (m/s) contributed by camera airspeed in free-flight mode
 pub fn airspeed_wind(vel: [f64; 3], mode: crate::camera::Mode, top: bool) -> f64 {
     if mode != crate::camera::Mode::Fly || top {
         return 0.0;
@@ -274,7 +255,6 @@ pub fn airspeed_wind(vel: [f64; 3], mode: crate::camera::Mode, top: bool) -> f64
     (speed * 0.28).clamp(0.0, 12.0)
 }
 
-/// target (wind, rain) ambient bed gains (0..=1) from weather, height over ground, and indoor state
 pub fn ambient_gains(wind_ms: f64, wet: f64, altitude_m: f64, indoor: bool, a: &AmbientDef) -> (f32, f32) {
     let wind_share = (wind_ms.max(0.0) / a.wind_ref_ms.max(f64::EPSILON)).clamp(0.0, 1.0);
     let alt_boost = (altitude_m.max(0.0) / a.wind_alt_m.max(f64::EPSILON)).clamp(0.0, 1.0) * 0.45;
@@ -284,8 +264,6 @@ pub fn ambient_gains(wind_ms: f64, wet: f64, altitude_m: f64, indoor: bool, a: &
     ((wind_level * muffle).clamp(0.0, 1.0), (rain_level * muffle).clamp(0.0, 1.0))
 }
 
-/// outdoor daytime birdsong or evening/night crickets: cue prefix, attenuated gain, and interval range,
-/// subtly boosted near mapped trees/green cover
 pub fn wildlife_ambient(sun_elev: f64, wet: f64, altitude_m: f64, indoor: bool, tree_dist_m: f64, a: &AmbientDef) -> Option<(&'static str, f32, [f64; 2])> {
     let ceiling = (a.wind_alt_m * 0.6).max(1.0);
     if wet > 0.35 || altitude_m >= ceiling {
@@ -299,7 +277,6 @@ pub fn wildlife_ambient(sun_elev: f64, wet: f64, altitude_m: f64, indoor: bool, 
         0.0
     };
     if sun_elev > -2.0 {
-        // dawn/early morning chorus and nearby trees/parks are subtly livelier than bare midday avenues
         let chorus = if sun_elev < 25.0 { 0.78 } else { 1.0 };
         let pace = chorus * (1.15 - 0.35 * canopy);
         let gain_k = (0.70 + 0.45 * canopy) as f32;
@@ -311,7 +288,6 @@ pub fn wildlife_ambient(sun_elev: f64, wet: f64, altitude_m: f64, indoor: bool, 
     }
 }
 
-/// stereo pan (-1 left .. +1 right) for a world sound relative to the camera eye and compass yaw (deg)
 pub fn stereo_pan(source: [f64; 3], eye: [f64; 3], yaw_deg: f64) -> f32 {
     let dx = source[0] - eye[0];
     let dy = source[1] - eye[1];
@@ -320,13 +296,11 @@ pub fn stereo_pan(source: [f64; 3], eye: [f64; 3], yaw_deg: f64) -> f32 {
         return 0.0;
     }
     let y = yaw_deg.to_radians();
-    // compass bearing 0 = north [0, 1], 90 = east [1, 0], so right is [cos(yaw), -sin(yaw)]
     let dot_right = (dx * y.cos() - dy * y.sin()) / dist;
     let ramp = (dist / 1.5).min(1.0);
     (dot_right * ramp * 0.85).clamp(-1.0, 1.0) as f32
 }
 
-/// surface- and locomotion-aware footstep cue name for a moving body (surface from `sim.senses.surfaces.at`)
 pub fn step_cue(surface: &str, indoor: bool, mode: sim::body::Mode, wet: f64) -> &'static str {
     match mode {
         sim::body::Mode::Swim => return "splash",
@@ -346,8 +320,6 @@ pub fn step_cue(surface: &str, indoor: bool, mode: sim::body::Mode, wet: f64) ->
     if soft { "step_soft" } else { "step" }
 }
 
-/// urban street / traffic hum gain from nearest street distance, nearby live vehicles, solar
-/// elevation (quieter at night), height, and indoor state
 pub fn city_ambient(street_dist_m: f64, near_vehicles: usize, sun_elev: f64, altitude_m: f64, indoor: bool, a: &AmbientDef) -> f32 {
     if a.city_gain <= 0.0 || a.city_dist_m <= 0.0 {
         return 0.0;
@@ -361,7 +333,6 @@ pub fn city_ambient(street_dist_m: f64, near_vehicles: usize, sun_elev: f64, alt
     ((0.35 * prox * diurnal + traffic_boost * (0.35 + 0.65 * prox)) * alt_fade * muffle * a.city_gain as f64).clamp(0.0, 1.0) as f32
 }
 
-/// distance (m) from map point `p` to the nearest mapped tree trunk
 pub fn nearest_tree_dist(map: &map::schema::Map, p: [f64; 2]) -> f64 {
     map.trees
         .iter()
@@ -369,7 +340,6 @@ pub fn nearest_tree_dist(map: &map::schema::Map, p: [f64; 2]) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
-/// waterfront / river / harbor lapping ambience gain from nearest water distance, height, and indoor state
 pub fn water_ambient(water_dist_m: f64, altitude_m: f64, indoor: bool, a: &AmbientDef) -> f32 {
     if a.water_gain <= 0.0 || a.water_dist_m <= 0.0 || !water_dist_m.is_finite() {
         return 0.0;
@@ -381,7 +351,6 @@ pub fn water_ambient(water_dist_m: f64, altitude_m: f64, indoor: bool, a: &Ambie
     (prox * alt_fade * muffle * a.water_gain as f64).clamp(0.0, 1.0) as f32
 }
 
-/// distance (m) from map point `p` to the nearest mapped water body (0 when over/inside water)
 pub fn nearest_water_dist(map: &map::schema::Map, p: [f64; 2]) -> f64 {
     let mut best = f64::INFINITY;
     for w in &map.water {
@@ -397,7 +366,6 @@ pub fn nearest_water_dist(map: &map::schema::Map, p: [f64; 2]) -> f64 {
     best
 }
 
-/// gentle low-pass filter used to spectrally muffle sounds across indoor/outdoor boundaries or distance
 pub fn low_pass(samples: &[f32], cutoff_hz: f32, rate: u32) -> Vec<f32> {
     let a = (1.0 - (-TAU * cutoff_hz / rate.max(1) as f32).exp()).clamp(0.0, 1.0);
     let mut low = 0.0f32;
@@ -410,7 +378,6 @@ pub fn low_pass(samples: &[f32], cutoff_hz: f32, rate: u32) -> Vec<f32> {
         .collect()
 }
 
-/// advances a footstep cadence clock over `dt` (s) while moving; returns true whenever a step falls due
 pub fn step_cadence(clock: &mut f64, dt: f64, interval: f64, active: bool) -> bool {
     if !active || interval <= 0.0 {
         *clock = 0.0;
@@ -425,18 +392,15 @@ pub fn step_cadence(clock: &mut f64, dt: f64, interval: f64, active: bool) -> bo
     }
 }
 
-/// index of the building envelope containing a 3D camera eye point, if any
 pub fn building_at(map: &map::schema::Map, eye: [f64; 3]) -> Option<usize> {
     let p = [eye[0], eye[1]];
     map.buildings.iter().position(|b| eye[2] >= b.base - 0.5 && eye[2] <= b.base + b.eave + 0.5 && inside(&b.rings, p))
 }
 
-/// whether a 3D camera eye point sits inside a building envelope (used in viewer mode where sim indoor state is absent)
 pub fn is_indoor(map: &map::schema::Map, eye: [f64; 3]) -> bool {
     building_at(map, eye).is_some()
 }
 
-/// loudness scaling factor relative to a 65 dB reference sound (used to scale hearing range and gain from sim `noise.db`)
 pub fn db_scale(db: f64) -> f64 {
     if !db.is_finite() {
         return 1.0;
@@ -444,7 +408,6 @@ pub fn db_scale(db: f64) -> f64 {
     10.0f64.powf((db - 65.0) / 40.0).clamp(0.35, 1.65)
 }
 
-/// distance attenuation (0..=1) for a world sound `dist` m from the camera
 pub fn attenuation(dist: f64, ref_dist: f64, hearing: f64) -> f32 {
     if dist >= hearing || hearing <= 0.0 {
         return 0.0;
@@ -453,7 +416,6 @@ pub fn attenuation(dist: f64, ref_dist: f64, hearing: f64) -> f32 {
     ((ref_d / dist.max(ref_d)) * (1.0 - dist / hearing)).clamp(0.0, 1.0) as f32
 }
 
-/// deterministic slight playback speed variation for world sounds
 pub fn pitch_speed(step: u32, jitter: f32) -> f32 {
     if jitter <= 0.0 {
         return 1.0;
@@ -462,8 +424,6 @@ pub fn pitch_speed(step: u32, jitter: f32) -> f32 {
     (1.0 + u * jitter).clamp(0.5, 2.0)
 }
 
-/// natural playback pitch multiplier from a body's height (m) and urgency (`alarm`),
-/// giving smaller wildlife crisper higher voices/steps and larger bodies deeper tones
 pub fn species_pitch(height_m: f64, alarm: bool) -> f32 {
     let base = (0.52 / height_m.clamp(0.15, 1.8)).powf(0.26) as f32;
     let urgency = if alarm { 1.12 } else { 1.0 };
@@ -496,10 +456,8 @@ struct AmbientState {
     cached_indoor: bool,
 }
 
-/// low-pass cutoff (Hz) applied to sounds muffled through walls or at long distance
 const MUFFLE_HZ: f32 = 650.0;
 
-/// synthesised sound sample buffers and lazily cached pan/muffle-bucketed Bevy handles
 #[derive(Resource, Default)]
 pub struct Sounds {
     pub rate: u32,
@@ -533,14 +491,12 @@ impl Sounds {
     }
 }
 
-/// last play time per `(sound name, is_ui)`, to prevent burst clipping, plus a counter for pitch variation
 #[derive(Resource, Default)]
 struct Cooldowns {
     last: BTreeMap<(String, bool), f64>,
     counter: u32,
 }
 
-/// play a sound by name with a relative gain (0..=1), stereo pan (-1..=1), optional muffling, and pitch multiplier
 #[derive(Message, Clone, Debug)]
 pub struct Play {
     pub name: String,
@@ -572,14 +528,11 @@ impl Play {
     }
 }
 
-/// marker for active one-shot world sound entities so simultaneous voices stay bounded
 #[derive(Component)]
 struct WorldVoice;
 
 const MAX_WORLD_VOICES: usize = 14;
 
-/// coalesces same-frame sound triggers by `(name, is_ui)`, keeping the loudest instance and sorting
-/// loudest-first so quiet distant sounds never starve loud nearby cues under the voice cap
 pub fn coalesce_plays(msgs: impl IntoIterator<Item = Play>) -> Vec<Play> {
     let mut best: BTreeMap<(String, bool), Play> = BTreeMap::new();
     for msg in msgs {
@@ -652,7 +605,6 @@ fn play(
         if !is_ui && active_world >= MAX_WORLD_VOICES {
             continue;
         }
-        // UI feedback uses a tighter cooldown so held-key navigation repeat never stutters
         let gap = if is_ui { defs.audio.cooldown_s * 0.5 } else { defs.audio.cooldown_s };
         let cd_key = (msg.name.clone(), is_ui);
         if cd.last.get(&cd_key).is_some_and(|t| now - *t < gap) {
@@ -692,7 +644,6 @@ fn update_ambient(
     let master = settings.volume.clamp(0.0, 1.0) as f32;
     let amb_vol = settings.ambient_volume.clamp(0.0, 1.0) as f32;
     let level = master * amb_vol;
-    // keep ambient audible while Settings is open so tuning the ambient slider gives live feedback
     let stopped = play_res.as_ref().is_some_and(|p| p.is_stopped()) && !settings.open;
     let eye = view.cam.eye(defs.camera.top_height);
     let wet = play_res.as_ref().map_or(conditions.weather.wet, |p| p.wet(conditions.weather.wet));
@@ -711,7 +662,6 @@ fn update_ambient(
     };
     let alt = listener_altitude(&view.cam, eye[2]);
     let now = time.elapsed_secs_f64();
-    // duck ambient beds smoothly while paused/stopped instead of cutting to jarring dead silence
     let duck = if stopped { 0.25f32 } else { 1.0 };
     let eff_level = level * duck;
     let sun_elev = play_res.as_ref().map_or(lighting.elevation, |p| p.sim_sun());
@@ -764,7 +714,6 @@ fn update_ambient(
         };
         sink.set_volume(Volume::Linear(v.clamp(0.0, 1.0)));
     }
-    // sparse outdoor wildlife ambience (daytime birds, evening/night crickets)
     if stopped || level <= 0.0 {
         return;
     }
@@ -821,7 +770,6 @@ mod tests {
         assert_eq!(s.len(), 4410);
         assert!(s.iter().all(|v| v.is_finite() && (-1.0..=1.0).contains(v)));
         assert!(s.last().copied().unwrap().abs() < 0.02);
-        // delayed layer stays silent until its onset and reaches full amplitude afterward
         let delayed = Recipe { layer: vec![Layer { wave: Wave::Sine, freq: [440.0, 440.0], delay: 0.05, length: 0.05, attack: 0.002, decay: 0.1, gain: 0.8 }] };
         let ds = synth(&delayed, 44100, 0.005);
         assert_eq!(ds.len(), 4410);
@@ -890,13 +838,11 @@ mod tests {
 
     #[test]
     fn stereo_panning_and_equal_power_decoder() {
-        // facing north (yaw = 0): east (+x) pans right (+), west (-x) pans left (-), straight ahead = 0
         let eye = [0.0, 0.0, 1.6];
         assert!(stereo_pan([10.0, 0.0, 1.6], eye, 0.0) > 0.7);
         assert!(stereo_pan([-10.0, 0.0, 1.6], eye, 0.0) < -0.7);
         assert!(stereo_pan([0.0, 10.0, 1.6], eye, 0.0).abs() < 1e-5);
         assert_eq!(stereo_pan([0.0, 0.0, 1.6], eye, 0.0), 0.0);
-        // facing east (yaw = 90): south (-y) is to the right (+)
         assert!(stereo_pan([0.0, -10.0, 1.6], eye, 90.0) > 0.7);
 
         let (lc, rc) = pan_gains(0.0);
@@ -909,7 +855,6 @@ mod tests {
         let out: Vec<f32> = dec.collect();
         assert_eq!(out.len(), 4);
         assert!(out[0].abs() < 1e-5 && (out[1] - 1.0).abs() < 1e-5);
-        // decorrelated stereo ambient bed outputs independent L/R channels
         let st = Synth { samples: vec![0.25, -0.75].into(), right: Some(vec![-0.5, 0.5].into()), rate: 44100, pan: 0.0 };
         let st_out: Vec<f32> = bevy::audio::Decodable::decoder(&st).collect();
         assert_eq!(st_out, vec![0.25, -0.5, -0.75, 0.5]);
@@ -938,14 +883,12 @@ mod tests {
         assert!(!is_indoor(&m, [5.0, 5.0, 15.0]));
         assert!(!is_indoor(&m, [20.0, 20.0, 2.0]));
 
-        // spectral low-pass attenuates high-frequency energy far more than low-frequency energy
         let hi_tone: Vec<f32> = (0..4410).map(|i| (TAU * 5000.0 * i as f32 / 44100.0).sin()).collect();
         let lo_tone: Vec<f32> = (0..4410).map(|i| (TAU * 120.0 * i as f32 / 44100.0).sin()).collect();
         let rms = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>() / v.len().max(1) as f32).sqrt();
         assert!(rms(&low_pass(&hi_tone, MUFFLE_HZ, 44100)) < rms(&hi_tone) * 0.25);
         assert!(rms(&low_pass(&lo_tone, MUFFLE_HZ, 44100)) > rms(&lo_tone) * 0.85);
 
-        // step cadence fires reliably at 60+ FPS (small dt frames) and resets cleanly when idle
         let mut clock = 0.0;
         let mut fires = 0;
         for _ in 0..60 {
@@ -1020,14 +963,12 @@ mod tests {
             Play::ui("click"),
         ]);
         assert_eq!(out.len(), 3);
-        // loudest-first ordering ensures loud cues are never starved under the active voice cap
         assert!(out[0].gain >= out[1].gain && out[1].gain >= out[2].gain);
         let bark = out.iter().find(|p| p.name == "bark").unwrap();
         assert!((bark.gain - 0.85).abs() < 1e-6);
         assert!(!bark.muffled);
         assert!(out.iter().any(|p| p.name == "click" && !p.jitter && (p.gain - 1.0).abs() < 1e-6));
         assert!(out.iter().any(|p| p.name == "click" && p.jitter && (p.gain - 0.4).abs() < 1e-6));
-        // fly airspeed wind rush activates only in free flight
         assert_eq!(airspeed_wind([40.0, 0.0, 0.0], crate::camera::Mode::Walk, false), 0.0);
         assert_eq!(airspeed_wind([40.0, 0.0, 0.0], crate::camera::Mode::Fly, true), 0.0);
         assert!(airspeed_wind([40.0, 0.0, 0.0], crate::camera::Mode::Fly, false) > 8.0);

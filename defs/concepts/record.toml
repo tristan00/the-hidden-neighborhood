@@ -1,25 +1,8 @@
-# Building records (crates/observe_buildings/src/record.rs): what sources state beyond the shape.
-
-# record facts with no field of their own, copied to Building.record as the source states them
-# (manifests map their fields to these names): house style (assessor STYLE, OSM
-# building:architecture), structure frame (USACE National Structure Inventory bldgtype, assessor
-# construction class), garage (assessor garage type, cars, attached), historic, disused, ruins,
-# basement, solar, floor area (Swiss GWR garea)
 record_attrs = ["style", "architecture", "frame", "garage", "garage_cars", "garage_attached", "historic", "disused", "ruins", "basement", "solar", "floor_area", "bedrooms", "epoch"]
 
-# parcels carry the assessor's (CAMA) or cadastre's record joined to the parcel polygon
 parcel_kind = "parcel"
-# a building is on a parcel when most of its footprint lies in it (half: a building straddling two
-# parcels belongs to the one holding more of it)
 on_parcel = 0.5
 
-# Free-text wall fields (assessor EXT_WALL, char_ext_wall) read as the renderer's wall materials
-# (defs/render/walls.toml). The first word found names the material, so the more specific words
-# come first ("brick veneer on frame" is brick). Word lists from the earlier versions' code tables
-# (remote tools/yard/records.py:14-44 and catalogue.rs: vinyl, clapboard, aluminium, shingle,
-# cedar and frame houses are sided; LATE-3 parcels.rs wall_word), with fibre cement and asbestos
-# board as siding products (sold as lap siding). "masonry" alone is not read: it names no one
-# material.
 wall_words = [
   ["brick", "brick"],
   ["stone", "stone"],
@@ -47,8 +30,6 @@ wall_words = [
   ["frame", "siding"],
 ]
 
-# free-text roof cover fields (assessor ROOF_COVER, char_roof_cnst) read as the renderer's roof
-# materials (defs/render/roofs.toml [colour]); asphalt shingle is sold as "composition"
 roof_words = [
   ["slate", "slate"],
   ["tile", "tile"],

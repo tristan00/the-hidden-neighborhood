@@ -1,24 +1,3 @@
-# Body templates (crates/render_figures: skeleton, body, mesh). A template is a skeleton and the
-# parts on it with every length a term in the body's proportions: shares of a person's height or
-# of an animal's head-body length. A kind (figures_kinds.toml) names its template and gives the
-# proportions; `derive` works out the rest, in order. Frame: x forward, y left, z up, origin on
-# the ground under the body. A bone `_l` gets a mirrored `_r` twin, and so do parts on it.
-# Parts: tube (a tapered capsule, `r` its radii at each end: the radius square to the side, the
-# side one times `aspect`) or ellipsoid (`at`, semi-axes `radii`); `colour` a key of the figure's
-# colours; `tag` what clothing may cover; `when` the look flag it needs; `paint` colours by facing
-# (`over`/`under` with a cut on the surface normal's z), a tip and bands; `tuft` strands.
-
-# ---------------------------------------------------------------------------------------------
-# People. Segment lengths as shares of stature from Drillis, R. & Contini, R. (1966) "Body segment
-# parameters", report 1166-03, New York University (knee height 0.285, hip 0.530, ankle 0.039,
-# foot 0.152, upper arm 0.186, forearm 0.146, hand 0.108 of height); arm length given by age
-# (figures_people.toml), split in Drillis and Contini's shares (0.186 : 0.146 : 0.108 of 0.44).
-# Girths from ANSUR II (Gordon et al. (2014) "2012 Anthropometric survey of U.S. Army personnel",
-# NATICK/TR-15/007), circumferences of the 50th percentile over 2 pi, as shares of the mean
-# stature (male 1.756 m): mid-thigh 52 cm, knee 38, calf 38, ankle 23, biceps 32, elbow 27,
-# forearm 29, wrist 17, neck 38 cm; scaled by `girth` (the build). Head proportions from Farkas,
-# L. G. (1994) "Anthropometry of the head and face": head length 0.86 and breadth 0.68 of the
-# vertex-chin height, eyes at mid-height, ears level with the eyes.
 [template.biped]
 gaits = ["walk", "run"]
 derive = [
@@ -62,9 +41,6 @@ legs = [
   { upper = "thigh_l", lower = "shin_l", foot = "foot_l", key = "l", bend = 1.0 },
   { upper = "thigh_r", lower = "shin_r", foot = "foot_r", key = "r", bend = 1.0 },
 ]
-# arms swing against the legs: the left arm forward with the right leg; about 12 degrees per unit
-# of stride over leg height gives the 15-20 degree shoulder swing of normal walking (Murray, M. P.
-# et al. (1967) "Walking patterns of normal men", J. Bone Joint Surg. 46A: 335-360)
 swing = [
   { bone = "upperarm_l", leg = "r", axis = 1, amp = -13.0 },
   { bone = "upperarm_r", leg = "l", axis = 1, amp = -13.0 },
@@ -74,7 +50,6 @@ swing = [
   { bone = "root", leg = "l", axis = 2, amp = 3.5 },
   { bone = "root", leg = "l", axis = 0, amp = -2.2 },
 ]
-# gentle idle weight shift and relaxed arm settle so standing people feel alive
 idle = [
   { bone = "spine", axis = 0, amp = 1.4, rate = 0.16 },
   { bone = "upperarm_l", axis = 0, amp = 1.2, rate = 0.22 },
@@ -85,7 +60,6 @@ look = [{ bone = "neck", share = 0.4 }, { bone = "head", share = 0.6 }]
 stoop = [{ bone = "spine", share = 0.3 }, { bone = "chest", share = 0.5 }, { bone = "neck", share = 0.2 }]
 parts = [
   { bone = "root", shape = "ellipsoid", at = [0, 0, "-trunk*0.03"], radii = ["hips*0.92", "hips*hips_aspect*0.90", "trunk*0.14"], colour = "skin", material = "figure_skin", tag = "hips" },
-  # smooth continuous trunk: flat hem at waist (0.0) meets trouser waistband cleanly; open internal joints (-1) weld waist/belly/chest
   { bone = "root", r = ["hips*0.95", "waist*1.02"], aspect = "chest_aspect", cap = [0.0, -1.0], colour = "skin", material = "figure_skin", tag = "waist" },
   { bone = "spine", r = ["waist*1.02", "chest*0.98"], aspect = "chest_aspect", cap = [-1.0, -1.0], colour = "skin", material = "figure_skin", tag = "belly" },
   { bone = "chest", r = ["chest*0.98", "chest*0.84"], aspect = "chest_aspect", cap = [-1.0, 0.30], colour = "skin", material = "figure_skin", tag = "chest" },
@@ -110,7 +84,6 @@ parts = [
   { bone = "head", shape = "ellipsoid", when = "beard", at = ["head*0.27", 0, "head*0.2"], radii = ["head*0.2", "head*0.29", "head*0.19"], colour = "hair", material = "figure_hair" },
   { bone = "head", shape = "ellipsoid", when = "glasses", at = ["head*0.47", "head*0.14", "head*0.55"], radii = ["head*0.008", "head*0.075", "head*0.050"], colour = "frame", material = "glass/clear", mirror = true },
   { bone = "head", when = "glasses", from = ["head*0.47", "head*0.06", "head*0.57"], to = ["head*0.47", "-head*0.06", "head*0.57"], r = ["head*0.010", "head*0.010"], colour = "frame", material = "figure_prop" },
-  # rounded deltoid shoulder cap and open internal elbow/knee joints for seamless sleeves and trousers
   { bone = "upperarm_l", r = ["upperarm_r", "elbow_r"], cap = [0.95, -1.0], colour = "skin", material = "figure_skin", tag = "upperarm" },
   { bone = "forearm_l", r = ["elbow_r", "wrist_r"], cap = [-1.0, 0.5], colour = "skin", material = "figure_skin", tag = "forearm" },
   { bone = "hand_l", shape = "ellipsoid", at = [0, 0, "-hand*0.38"], radii = ["hand*0.18", "hand*0.11", "hand*0.38"], colour = "skin", material = "figure_skin", tag = "hand" },
@@ -119,24 +92,8 @@ parts = [
   { bone = "foot_l", from = ["-foot*0.06", 0, "-ankle*0.38"], to = ["foot*0.62", 0, "-ankle*0.54"], r = ["ankle*0.48", "ankle*0.32"], aspect = 1.25, cap = [0.50, 0.65], colour = "skin", material = "figure_skin", tag = "foot" },
 ]
 
-# ---------------------------------------------------------------------------------------------
-# Four-legged mammals. Shares of head-body length; the kind gives shoulder and hip height, torso
-# girth (half the chest depth) and its width over its depth, neck, head, snout, ears, tail, legs,
-# how high the hock stands (plantigrade low, digitigrade high), and how far apart the legs are.
-# Shoulder and hip heights are to the top of the back. The tail's first two thirds point back by
-# `tail_back` and up by `tail_lift` (the cosine and sine of their rise), its last third by
-# `tip_back` and `tip_lift`.
-# Proportions by species are in figures_kinds.toml with their sources. A front leg swings from
-# the top of the shoulder blade (half the girth above the chest's line), a hind leg from the hip
-# joint (three tenths of the girth above the pelvis's line), so their reach is the leg's own; a
-# standing animal's joints are flexed (the elbow back, the knee forward, the hock back), leaving
-# about a tenth of its leg's length to reach with (Fischer & Blickhan (2006) "The tri-segmented
-# limbs of therian mammals: kinematics, dynamics, and self-stabilization", J. Exp. Zool. 305A:
-# 935-952, joint angles at mid-stance).
 [template.quadruped]
 gaits = ["walk", "trot", "gallop"]
-# unless the kind says otherwise: no strands, no tail bands or tip, a digitigrade hock, a torso a
-# little narrower than deep
 defaults = { fur = 0.0, tail_fur = 0.0, spines = 0.0, tail_bands = 0.0, tail_tip = 0.0, hock = 0.3, aspect = 0.9, back_cut = 0.75, mask_l = 0.0, mask_w = 0.0 }
 derive = [
   ["fl", "shoulder - girth*0.65"],
@@ -169,7 +126,6 @@ legs = [
   { upper = "hind_thigh_l", lower = "hind_shin_l", foot = "hind_foot_l", key = "lh", bend = 1.0 },
   { upper = "hind_thigh_r", lower = "hind_shin_r", foot = "hind_foot_r", key = "rh", bend = 1.0 },
 ]
-# subtle spine pitch, neck stabilization, head counter-nod and tail balance coupled to quadruped strides
 swing = [
   { bone = "spine", leg = "lf", axis = 1, amp = 4.0 },
   { bone = "chest", leg = "lh", axis = 1, amp = -3.0 },
@@ -179,8 +135,6 @@ swing = [
   { bone = "tail_b", leg = "lf", axis = 1, amp = 5.0 },
   { bone = "tail_c", leg = "rf", axis = 2, amp = 4.5 },
 ]
-# a resting tail sways and the ears flick now and then (rates chosen to read as idle, no measured
-# source; a tail swings slower than the stride and its tip lags its base)
 idle = [
   { bone = "tail_a", axis = 2, amp = 6.0, rate = 0.35 },
   { bone = "tail_b", axis = 2, amp = 8.0, rate = 0.35, phase = 0.12 },
@@ -191,14 +145,11 @@ idle = [
 breathe = [{ bone = "spine", share = 0.5 }, { bone = "chest", share = 0.5 }]
 look = [{ bone = "neck", share = 0.5 }, { bone = "head", share = 0.5 }]
 parts = [
-  # anatomical quadruped trunk: seamless open waist/tail/limb joints eliminate segmented creases
   { bone = "root", r = ["girth*0.84", "girth*0.78"], aspect = "aspect", cap = [0.75, -1.0], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.35, over = "back", over_cut = "back_cut" }, tuft = { len = "spines", width = 0.3, lean = 0.8, cut = -0.2, colour = "back" } },
   { bone = "spine", r = ["girth*0.78", "girth*0.96"], aspect = "aspect", cap = [-1.0, 0.72], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.35, over = "back", over_cut = "back_cut" }, tuft = { len = "spines", width = 0.3, lean = 0.8, cut = -0.2, colour = "back" } },
   { bone = "root", shape = "ellipsoid", at = ["-girth*0.14", 0, "girth*0.02"], radii = ["girth*0.84", "girth*aspect*0.84", "girth*0.80"], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.45, over = "back", over_cut = "back_cut*1.07" }, tuft = { len = "spines", width = 0.3, lean = 0.8, cut = -0.2, colour = "back" } },
   { bone = "chest", shape = "ellipsoid", at = ["girth*0.08", 0, "girth*0.02"], radii = ["girth*0.90", "girth*aspect*0.88", "girth*0.90"], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.35, over = "back", over_cut = "back_cut*1.07" }, tuft = { len = "spines", width = 0.3, lean = 0.8, cut = -0.2, colour = "back" } },
-  # smooth ruff/neck transition from chest into cranium
   { bone = "neck", from = ["-girth*0.26", 0, "-girth*0.16"], to = ["neck_x*1.12", 0, "neck_z*1.05"], r = ["neck_r*1.24", "head_r*0.92"], aspect = 0.92, cap = [0.75, 0.85], colour = "coat", material = "figure_fur", paint = { under = "throat", under_cut = -0.25 } },
-  # sculpted skull, cheek/jaw fullness, optional species eye-mask stripes, and tapered muzzle
   { bone = "head", shape = "ellipsoid", at = ["head*0.26", 0, "head_r*0.08"], radii = ["head*0.39", "head_r*1.05", "head_r*0.92"], colour = "coat", material = "figure_fur", paint = { under = "muzzle", under_cut = -0.30 } },
   { bone = "head", shape = "ellipsoid", at = ["head*0.44", "head_r*0.66", "head_r*0.22"], radii = ["mask_l*1.08", "mask_w*1.15", "mask_w*1.08"], colour = "dark", material = "figure_fur", mirror = true },
   { bone = "head", from = ["head*0.32", 0, "head_r*0.05"], to = ["head*0.96", 0, "-head_r*0.24"], r = ["head_r*0.64", "snout_r*0.62"], aspect = 0.95, cap = [0.6, 0.8], colour = "coat", material = "figure_fur", paint = { under = "muzzle", under_cut = -0.05 } },
@@ -217,10 +168,6 @@ parts = [
   { bone = "hind_foot_l", r = ["leg_r*0.86", "leg_r*0.76"], aspect = 1.28, cap = [0.72, 0.68], colour = "dark", material = "figure_fur" },
 ]
 
-# ---------------------------------------------------------------------------------------------
-# Birds. Shares of total length (bill tip to tail tip); the kind gives leg height, body half
-# length and radius, neck, head, bill, folded wing and tail. Feathers lie flat, so the folded
-# wing is a flat blade along the body's side and the tail a flat fan.
 [template.bird]
 gaits = ["walk", "run"]
 defaults = { crest = 0.0 }
@@ -240,12 +187,10 @@ legs = [
   { upper = "thigh_l", lower = "shank_l", foot = "foot_l", key = "l", bend = 1.0 },
   { upper = "thigh_r", lower = "shank_r", foot = "foot_r", key = "r", bend = 1.0 },
 ]
-# walking birds bob their head and neck gently with each step
 swing = [
   { bone = "neck", leg = "l", axis = 1, amp = 8.0 },
   { bone = "head", leg = "l", axis = 1, amp = -6.0 },
 ]
-# a standing bird bobs its head and flicks its tail now and then (rates chosen to read as idle)
 idle = [
   { bone = "head", axis = 2, amp = 15.0, rate = 0.4 },
   { bone = "tail_a", axis = 1, amp = -6.0, rate = 0.27 },
@@ -253,7 +198,6 @@ idle = [
 breathe = [{ bone = "neck", share = 0.5 }]
 look = [{ bone = "head", share = 1.0 }]
 parts = [
-  # alert angled avian silhouette: proud sloped breast tapering smoothly into rump and tail
   { bone = "root", from = ["-body_l*0.82", 0, "body_r*0.22"], to = ["body_l*0.66", 0, "body_r*1.02"], r = ["body_r*0.40", "body_r*0.92"], aspect = 0.88, cap = [0.65, 0.90], colour = "coat", material = "figure_feather", paint = { under = "under", under_cut = -0.25, over = "back", over_cut = 0.55 } },
   { bone = "neck", from = ["-body_r*0.18", 0, "-body_r*0.18"], to = ["neck_x", 0, "neck_z"], r = ["body_r*0.62", "head_r*0.86"], cap = [0.7, 0.8], colour = "coat", material = "figure_feather", paint = { under = "under", under_cut = -0.2 } },
   { bone = "head", shape = "ellipsoid", at = ["head_r*0.25", 0, 0], radii = ["head_r*1.12", "head_r*0.96", "head_r*0.96"], colour = "muzzle", material = "figure_feather", tuft = { len = "crest", width = 0.6, lean = 1.0, cut = 0.7 } },

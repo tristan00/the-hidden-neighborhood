@@ -1,12 +1,9 @@
-"""The traits step: per chosen site, relief (Terrarium), distance to the ocean coast (Natural Earth) and Koppen
-class; cached in traits.json."""
 import os, json, math, zipfile
 import numpy as np
 
 from .common import D, check_time, cpath, http_get, bulk_path
 from .geo import m_per_deg, square_bounds, read_shapes, project
 from .draw import draw_result
-
 
 def terrarium_tile(z, x, y):
     p = cpath("terrarium", str(z), f"{x}_{y}.png")
@@ -20,9 +17,7 @@ def terrarium_tile(z, x, y):
     a = np.asarray(Image.open(p).convert("RGB")).astype(np.float64)
     return a[..., 0] * 256 + a[..., 1] + a[..., 2] / 256 - D["sources"]["terrarium"]["offset_m"]
 
-
 def relief(lat, lon, half):
-    """Elevation range (max - min) and mean of the Terrarium pixels whose centres lie in the square."""
     S = D["sources"]["terrarium"]
     z, px = S["zoom"], S["tile_px"]
     s, w, n, e = square_bounds(lat, lon, half)
@@ -47,13 +42,9 @@ def relief(lat, lon, half):
     v = np.concatenate(vals)
     return float(v.max() - v.min()), float(v.mean()), int(v.size)
 
-
 _COAST = {}
 
-
 def coast_distance(lat, lon):
-    """Distance (m, azimuthal equidistant around the site) to the nearest Natural Earth ocean coastline. Boxes of
-    growing size are searched; a hit is accepted once it is nearer than the box edge, so nothing outside is nearer."""
     from pyproj import CRS, Transformer
     from shapely.geometry import box as sbox, Point
     import shapely
@@ -75,9 +66,7 @@ def coast_distance(lat, lon):
             return float(best)
     return math.inf
 
-
 _KG = {}
-
 
 def koppen(lat, lon):
     if "grid" not in _KG:
@@ -102,7 +91,6 @@ def koppen(lat, lon):
     if d[i] > S["search_deg"]:
         return ""
     return _KG["vals"][i]
-
 
 def step_traits(args):
     state = draw_result()

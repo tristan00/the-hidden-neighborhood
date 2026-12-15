@@ -1,7 +1,3 @@
-//! Vectors and rotations in the figure's frame: x forward, y left, z up (right-handed). Angles in
-//! the tables are degrees about those axes: roll about x, pitch about y, yaw about z; a positive
-//! pitch tips a forward-pointing bone down, an upward bone forward and a hanging bone back.
-
 pub type V3 = [f64; 3];
 
 pub fn add(a: V3, b: V3) -> V3 {
@@ -28,7 +24,6 @@ pub fn len(a: V3) -> f64 {
     dot(a, a).sqrt()
 }
 
-/// the unit vector along `a`, or `a` itself when it has no length
 pub fn unit(a: V3) -> V3 {
     let l = len(a);
     if l > 0.0 {
@@ -42,7 +37,6 @@ pub fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
-/// `x` mapped through a table of (x, y) points, linear between them, held at its ends
 pub fn interp(table: &[[f64; 2]], x: f64) -> f64 {
     let Some(first) = table.first() else { return 0.0 };
     if x <= first[0] {
@@ -57,7 +51,6 @@ pub fn interp(table: &[[f64; 2]], x: f64) -> f64 {
     table[table.len() - 1][1]
 }
 
-/// a unit quaternion
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quat {
     pub w: f64,
@@ -81,7 +74,6 @@ impl Quat {
         Quat { w: c, x: a[0] * s, y: a[1] * s, z: a[2] * s }
     }
 
-    /// roll, pitch, yaw in radians, applied roll first: Rz(yaw) Ry(pitch) Rx(roll)
     pub fn euler(e: V3) -> Quat {
         Quat::axis_angle([0.0, 0.0, 1.0], e[2]).mul(Quat::axis_angle([0.0, 1.0, 0.0], e[1])).mul(Quat::axis_angle([1.0, 0.0, 0.0], e[0]))
     }
@@ -105,13 +97,11 @@ impl Quat {
         add(add(v, mul(t, self.w)), cross(q, t))
     }
 
-    /// the shortest rotation taking direction `a` to direction `b`
     pub fn between(a: V3, b: V3) -> Quat {
         let (a, b) = (unit(a), unit(b));
         let c = cross(a, b);
         let d = dot(a, b);
         if d < -1.0 + f64::EPSILON.sqrt() {
-            // opposite: half a turn about any axis square to `a`
             let side = if a[0].abs() < 0.5 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
             return Quat::axis_angle(cross(a, side), std::f64::consts::PI);
         }
@@ -120,7 +110,6 @@ impl Quat {
         Quat { w: q.w / n, x: q.x / n, y: q.y / n, z: q.z / n }
     }
 
-    /// the 3x3 rotation matrix, rows
     pub fn matrix(self) -> [V3; 3] {
         let (w, x, y, z) = (self.w, self.x, self.y, self.z);
         [
@@ -131,7 +120,6 @@ impl Quat {
     }
 }
 
-/// a rigid placement: rotate, then move
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Frame {
     pub at: V3,
@@ -147,7 +135,6 @@ impl Frame {
         Frame { at: self.apply(inner.at), rot: self.rot.mul(inner.rot) }
     }
 
-    /// as a column-major 4x4 matrix (the layout GPU skinning reads)
     pub fn matrix(&self) -> [[f32; 4]; 4] {
         let m = self.rot.matrix();
         let mut out = [[0.0f32; 4]; 4];

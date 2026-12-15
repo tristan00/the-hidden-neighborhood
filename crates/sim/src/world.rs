@@ -1,7 +1,3 @@
-//! The running game: the map and the game layer read once, every body with its mind and needs, the
-//! things' state, households, kingdoms' memory, sounds, vehicles and the clock, stepped one tick at
-//! a time. Deterministic for a seed and the commands given, so a run can be replayed and checked.
-
 use crate::act::{self, Command, Controls};
 use crate::body::nav::{Nav, Walker};
 use crate::body::solids::Solids;
@@ -23,23 +19,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-/// what a run starts from (besides the map and the game layer)
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Spec {
-    /// UTC start, "YYYY-MM-DD hh:mm:ss"
     pub start: String,
     pub seed: u64,
     #[serde(default)]
     pub player: Option<Spawn>,
-    /// bodies a scenario puts down besides the game layer's
     #[serde(default)]
     pub spawns: Vec<Spawn>,
-    /// vehicle routes a scenario runs besides the game layer's
     #[serde(default)]
     pub routes: Vec<Route>,
     #[serde(default)]
     pub weather: Option<Weather>,
-    /// leave out the game layer's residents and dens (a scenario of its own bodies)
     #[serde(default)]
     pub bare: bool,
 }
@@ -52,15 +43,12 @@ pub struct Spawn {
     pub age: f64,
     #[serde(default)]
     pub name: String,
-    /// walk there and stop (a scripted course), instead of having a mind
     #[serde(default)]
     pub goal: Option<Pt>,
     #[serde(default)]
     pub gait: Option<String>,
 }
 
-/// the weather the run is in: air temperature and rain (from the game spec; a climate source
-/// fills it when one is wired)
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
 pub struct Weather {
     pub air_c: f64,
@@ -71,24 +59,19 @@ pub struct Weather {
 pub struct Agent {
     pub id: u32,
     pub name: String,
-    /// adult, child, senior, dog, cat for residents; empty for wild animals
     pub role: String,
     pub body: Body,
     pub mind: Mind,
     pub vitals: Vitals,
     pub home: Option<usize>,
     pub den: Option<usize>,
-    /// all dens this wild animal uses (core first)
     pub dens: Vec<usize>,
     pub kingdom: Option<usize>,
-    /// out of the neighbourhood (at work, at school)
     pub present: bool,
     pub seed: u64,
     pub script: Option<Walker>,
     pub has_mind: bool,
-    /// where it started: the centre of its wanderings when it has no den
     pub base: Pt,
-    /// portions it carries, their energy each (kcal), and when it may eat, call, strike, or defend again
     pub cargo: u32,
     pub cargo_kcal: f64,
     pub next_eat: f64,
@@ -96,22 +79,15 @@ pub struct Agent {
     pub next_contact: f64,
     pub next_defence: f64,
     pub next_gather: f64,
-    /// rank within its kingdom (Independent, Member, Warden, Ruler)
     pub rank: Rank,
-    /// personal standing earned through defending borders, caching food, and winning contests
     pub prestige: i32,
-    /// tucked out of sight inside a concealed den during off-hours sleep or hiding
     pub sheltered: bool,
-    /// last ground point where this body left a fading paw track
     pub last_track: Option<Pt>,
-    /// precomputed `10 * log10(mass / person_kg)` for O(1) footstep dB
     pub(crate) mass_step_db: f64,
-    /// precomputed bitmask of `defs/sim/mind.toml` activity rows whose `who` matches this agent
     pub(crate) activity_mask: u64,
 }
 
 impl Agent {
-    /// visual pose and prop keys for this body at sim time `now` (shared by `Sim::views` and `render`)
     pub fn pose(&self, now: f64) -> (&str, &str) {
         if self.vitals.health <= 0.0 {
             ("play_dead", "")
@@ -129,15 +105,12 @@ pub struct ThingState {
     pub p: Pt,
     pub z: f64,
     pub home: Option<usize>,
-    /// building index when this thing sits inside an interior (None outdoors)
     pub indoor: Option<usize>,
     pub food: u32,
     pub lid: u8,
     pub tipped: bool,
-    /// a wild animal fed here and its household has not found the mess yet
     pub mess: bool,
     pub last_restock: i64,
-    /// false when folded into a co-located duplicate (e.g. multi-unit apartment home_bins sharing one doorway)
     pub active: bool,
 }
 
@@ -145,13 +118,10 @@ pub struct ThingState {
 pub struct HomeState {
     pub raids: u32,
     pub defences: Vec<String>,
-    /// a motion light at the door, on until this time
     pub light: Option<f64>,
-    /// animals its cameras saw since its people last thought, by id
     pub seen: Vec<u32>,
 }
 
-/// a camera of the game layer: where its lens is, which way it faces, its reach and half field
 #[derive(Clone, Debug)]
 pub struct Camera {
     pub p: Pt,
@@ -162,10 +132,8 @@ pub struct Camera {
     pub home: Option<usize>,
 }
 
-/// the game layer's thing kind where sounds from under the ground come out (defs/game/things.toml)
 const DRAIN_PORTAL: &str = "drain_inlet";
 
-/// what kind of sound was made (steps, actions, kin alarm, kin rally call)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoiseKind {
     Step,
@@ -174,7 +142,6 @@ pub enum NoiseKind {
     Call,
 }
 
-/// audio cue name for a species' vocalization (dog bark, cat hiss, otherwise chatter)
 pub fn vocal_cue(kind: &str) -> &'static str {
     match kind {
         "dog" => "bark",
@@ -183,13 +150,11 @@ pub fn vocal_cue(kind: &str) -> &'static str {
     }
 }
 
-/// a sound made: where, how loud at 1 m, when, by whom, any kingdom signal, and its audio cue name
 #[derive(Clone, Debug)]
 pub struct Noise {
     pub p: Pt,
     pub indoor: Option<usize>,
     pub db: f64,
-    /// precomputed `10^(db / 10)` for fast squared-distance hearing checks without `sqrt`/`log10`
     pub(crate) power: f64,
     pub t: f64,
     pub by: u32,
@@ -206,7 +171,6 @@ impl Noise {
     }
 }
 
-/// a body as the renderer needs it each frame (crates/render_figures Motion)
 #[derive(Clone, Debug, Serialize)]
 pub struct View {
     pub id: u32,
@@ -225,7 +189,6 @@ pub struct View {
     pub pose: String,
     pub prop: String,
     pub indoor: Option<usize>,
-    /// young, adult, old; body condition 1-9
     pub stage: String,
     pub condition: f64,
 }
@@ -242,82 +205,48 @@ pub struct Sim {
     pub things: Vec<ThingState>,
     pub cameras: Vec<Camera>,
     pub homes: Vec<HomeState>,
-    /// per kingdom: remembered danger spots, respected ruler, seat food larder, and activity counts
     pub kingdoms: Vec<KingdomState>,
-    /// king-set diplomatic posture between neighboring kingdom pairs `(min(a,b), max(a,b))`
     pub diplomacy: BTreeMap<(usize, usize), Diplomacy>,
-    /// active physical military campaigns (Border Skirmish, Stash Raid, Defence)
     pub campaigns: Vec<Campaign>,
-    /// border strips won in physical Border Skirmishes
     pub border_shifts: Vec<BorderShift>,
-    /// current owner kingdom per den index (reflecting Border Skirmish den transfers)
     pub den_owners: Vec<Option<usize>>,
-    /// player's per-kingdom cred
     pub cred: Vec<i32>,
-    /// sim time (s) until which the player is exiled from each kingdom
     pub exiled_until: Vec<f64>,
-    /// player's current active starter quest, if any
     pub active_quest: Option<Quest>,
-    /// total starter quests completed by the player
     pub quests_completed: u32,
-    /// increments whenever territory borders shift (triggers big-map overlay redraw)
     pub territory_rev: u64,
     pub(crate) next_campaign_id: u32,
     pub(crate) next_diplomacy: f64,
     pub(crate) next_campaign_tick: f64,
-    /// food portions lying dropped on the ground
     pub drops: Vec<DroppedFood>,
-    /// fading paw-track traces left outdoors by moving wildlife
     pub tracks: Vec<TrackMark>,
     pub noises: VecDeque<Noise>,
     pub traffic: Traffic,
     pub rng: Rng,
     pub controls: Controls,
     pub player: Option<usize>,
-    /// activity changes and what happened, when `watch` is on
     pub journal: Vec<String>,
-    /// bounded narrative chronicle of meaningful kingdom and individual events
     pub chronicle: Vec<kingdom::ChronicleEntry>,
     pub watch: bool,
-    /// barrier crossings by how: over (climbed or jumped), gate, through (a gap it fits) (GAM126)
     pub fence_use: BTreeMap<String, u32>,
-    /// cached window light coordinates per building
     pub(crate) building_windows: Vec<Vec<(Pt, f64)>>,
-    /// thing indices owned by each home
     pub(crate) home_things: Vec<Vec<usize>>,
-    /// thing indices providing water
     pub(crate) water_things: Vec<usize>,
-    /// thing indices that can hold food (avoids scanning non-food props/doors in `find_food`)
     pub(crate) food_things: Vec<usize>,
-    /// homes with an active motion_light defence
     pub(crate) motion_light_homes: Vec<usize>,
-    /// number of things currently flagged with a wild-animal mess
     pub(crate) mess_count: usize,
-    /// last calendar day on which daily restocking ran
     pub(crate) last_restock_day: i64,
-    /// persistent spatial index of present agents, kept incrementally synced across ticks
     pub(crate) agent_index: Option<perceive::AgentIndex>,
-    /// O(1) lookup from building index to its ground-storey interior index in `map.interiors`
     pub(crate) building_interior: Vec<Option<usize>>,
-    /// cached indoor floor grids keyed by `(building, radius_mm, height_mm)`
     pub(crate) floor_cache: std::collections::HashMap<(usize, u32, u32), Option<crate::body::indoor::Floor>>,
-    /// precomputed building doors and barrier gate midpoints for steering assist
     pub(crate) assist_pts: Vec<Pt>,
-    /// O(1) resolved ThingDef reference per thing index (eliminates repeated BTreeMap string lookups)
     pub(crate) thing_defs: Vec<&'static act::ThingDef>,
-    /// precomputed seat point per kingdom (resolved onto open main-component ground)
     kingdom_seats: Vec<Option<Pt>>,
-    /// precomputed reachable ground entrance point per den (resolved onto open main-component ground)
     den_spots: Vec<Pt>,
-    /// precomputed outer-ring bounding box `[min_x, min_y, max_x, max_y]` per kingdom
     pub(crate) kingdom_bb: Vec<[f64; 4]>,
-    /// precomputed dry-land border perimeter samples per kingdom (avoids rescanning rings on patrol)
     pub(crate) kingdom_borders: Vec<Vec<Pt>>,
-    /// precomputed outdoor walkway targets (10 m margin) for resident strolls
     pub(crate) walkway_spots: Vec<Pt>,
-    /// cached night extra-light grid keyed by exact awake-home + motion-light bitmask
     extra_lights_cache: Option<(Vec<u64>, LightGrid)>,
-    /// reusable per-tick target illuminance cache (`f64::NAN` = uncomputed)
     target_lux_scratch: Vec<f64>,
 }
 
@@ -349,7 +278,6 @@ impl Sim {
             } else {
                 None
             };
-            // fold co-located multi-unit apartment home_bins into one physical bin per doorway
             let duplicate_bin = !spec.bare && indoor.is_none() && t.kind == "home_bin" && kept_bins.iter().any(|&q| geom::dist(q, t.p) < 2.5);
             if duplicate_bin {
                 sizes.push((t.p, 0.0, 0.0));
@@ -373,10 +301,6 @@ impl Sim {
             thing_defs.push(k);
             things.push(ThingState { kind: t.kind.clone(), p: t.p, z: t.z, home: t.home, indoor, food: k.portions, lid: k.lid, tipped: false, mess: false, last_restock: i64::MIN, active: true });
         }
-        // ecological scarcity & balanced urban food web on full places:
-        // 1) thin ubiquitous ground forage and residential home_bins so home turf is finite and drives cross-border friction
-        // 2) seed sparse tree_mast & shrub_forage under mature trees (and grass/fern margins when trees are clustered)
-        // 3) seed sparse street_bin hotspots beside stores and non-residential building doors so no ward is a food desert
         if !spec.bare {
             let terrain_g = map::ground::Ground::new(&map);
             let ground_at = |p: Pt| terrain_g.as_ref().map_or(0.0, |g| g.at(p));
@@ -459,8 +383,6 @@ impl Sim {
                     }
                 }
             };
-            // natural ground invertebrate forage: trees first, then grass/forest/fern margins so
-            // non-forested industrial/commercial wards still have finite, depletable ground forage
             if invert_pts.len() < 18 {
                 let mut cands: Vec<Pt> = map
                     .trees
@@ -483,7 +405,6 @@ impl Sim {
                 );
                 seed_scarce("shrub_forage", &mut invert_pts, &cands, 18, 34.0, 55.0);
             }
-            // outdoor scrap bins: stores first, then non-residential building doors (scarce & distributed)
             let ha = (2.0 * map.meta.half_size).powi(2) / 10_000.0;
             let bin_target = (ha * 0.48).round().clamp(6.0, 14.0) as usize;
             if bin_pts.len() < bin_target {
@@ -511,8 +432,6 @@ impl Sim {
                 }
                 seed_scarce("street_bin", &mut bin_pts, &cands, bin_target, 42.0, 58.0);
             }
-            // runtime fallback only for pre-built read-only game.json sites that predate
-            // `game/src/things.rs` urban water synthesis and have zero water access
             if water_things.is_empty() && map.water.is_empty() {
                 let mut water_pts: Vec<Pt> = vec![];
                 let mut added = false;
@@ -715,8 +634,6 @@ impl Sim {
             extra_lights_cache: None,
             target_lux_scratch: Vec::new(),
         };
-        // resolve every den's ground entrance and every kingdom's gathering seat onto an open,
-        // main-component walkable cell so roof/chimney/burrow/courtyard dens never trap animals
         let den_raw: Vec<(String, Pt)> = sim.layer.dens.iter().map(|d| (d.species.clone(), d.p)).collect();
         let mut den_spots = Vec::with_capacity(den_raw.len());
         let fallback_t = Traits::of("eurasian_badger", 2.0, 1.0).ok();
@@ -755,11 +672,8 @@ impl Sim {
     fn add(&mut self, kind: &str, role: &str, age: f64, at: Pt, name: String) -> Result<usize> {
         let id = self.agents.len() as u32;
         let mut r = self.rng.fork(id as u64);
-        // a standard normal draw (Box-Muller) for the body condition
         let normal = (-2.0 * r.f().max(f64::MIN_POSITIVE).ln()).sqrt() * (std::f64::consts::TAU * r.f()).cos();
         let t = Traits::of(kind, age, size_factor(r.f()))?.with_condition(crate::mind::traits::condition_score(normal));
-        // on the ground, out of anything solid (keep explicit spawn coordinates local; dens & seats
-        // already resolve onto the main open nav component in `Sim::new`)
         let at = self.free_spot(at, &t, self.solids.ground(at), false);
         let z = self.solids.floor(at, t.radius, self.solids.ground(at) + t.step_up, None).0.max(self.solids.ground(at));
         let mut b = Body::new(t, at, z);
@@ -776,9 +690,6 @@ impl Sim {
         Ok(id as usize)
     }
 
-    /// the nearest spot to `at`, on rings around it, where the body touches nothing and stands on a
-    /// walkable nav cell. When `prefer_main` is true (dens and kingdom seats), prefers the
-    /// neighborhood's main connected nav component so enclosed courtyards and roofs never trap bodies.
     fn free_spot(&mut self, at: Pt, t: &Traits, z: f64, prefer_main: bool) -> Pt {
         let nav_body = Body::new(t.clone(), at, z);
         let clear = |solids: &Solids, p: Pt| {
@@ -825,7 +736,6 @@ impl Sim {
         fallback.unwrap_or(at)
     }
 
-    /// the game layer's residents (indoors at home) and an animal at each den, and the spec's bodies
     fn populate(&mut self) -> Result<()> {
         if !self.spec.bare {
             for h in 0..self.layer.homes.len() {
@@ -847,9 +757,6 @@ impl Sim {
                     choose::go_inside(self, i, home.building);
                 }
             }
-            // when the game layer populated no household residents (e.g. commercial districts or cities
-            // without census resident counts), seed a compact living neighborhood of households, pets,
-            // and/or daytime passersby so humans, dogs, and prowling cats remain part of the ecosystem
             let has_residents = self.agents.iter().any(|a| a.home.is_some());
             if !has_residents {
                 if !self.layer.homes.is_empty() {
@@ -876,7 +783,6 @@ impl Sim {
                         self.agents[i].home = Some(h);
                         choose::go_inside(self, i, building);
                         if idx < 3 {
-                            // outdoor neighborhood cats prowl day and night as natural urban hazards
                             let cat_age = self.rng.range(2.0, 7.0);
                             let cname = kingdom::pet_name("cat", h + idx, self.spec.seed);
                             let ci = self.add("cat", "cat", cat_age, door, cname)?;
@@ -932,8 +838,6 @@ impl Sim {
                     }
                     continue;
                 };
-                // deterministic age across young, prime adult, and elder life stages; keep add()'s
-                // grounded free_spot elevation (den.z is already absolute elevation, not a ground offset)
                 let age = self.rng.range(0.6, 5.4);
                 let name = kingdom::wild_name(&species, idx, self.spec.seed);
                 let spawn_p = self.den_spot(core).unwrap_or(den.p);
@@ -957,7 +861,6 @@ impl Sim {
         if let Some(p) = self.spec.player.clone() {
             let i = self.add(&p.kind, "", p.age, p.at, if p.name.is_empty() { "player".into() } else { p.name.clone() })?;
             self.agents[i].has_mind = false;
-            // start the player comfortably fed and watered, and arrive as an Independent outsider
             self.agents[i].vitals = Vitals::start(0.25, 0.20);
             self.agents[i].kingdom = None;
             self.agents[i].rank = Rank::Independent;
@@ -977,24 +880,20 @@ impl Sim {
         }
     }
 
-    /// drain pending journal lines (used by live play HUD so `journal` stays bounded in RAM)
     pub fn drain_journal(&mut self) -> std::vec::Drain<'_, String> {
         self.journal.drain(..)
     }
 
-    /// O(1) ground-storey level lookup for building `b`
     pub(crate) fn interior_level(&self, building: usize) -> Option<&map::layers::Level> {
         let ii = (*self.building_interior.get(building)?)?;
         self.map.interiors[ii].levels.iter().filter(|l| l.z >= 0.0).min_by(|p, q| p.z.total_cmp(&q.z))
     }
 
-    /// O(1)-indexed indoor sight check for building `b`
     pub(crate) fn indoor_clear(&self, building: usize, a: Pt, b: Pt) -> bool {
         let Some(level) = self.interior_level(building) else { return true };
         crate::senses::indoor_clear(level, a, b)
     }
 
-    /// lights beyond the street lamps: lit windows of awake households at home and motion lights
     pub fn lights(&self) -> Vec<Light> {
         let mut v = vec![];
         if !self.clock.dark() {
@@ -1025,7 +924,6 @@ impl Sim {
         v
     }
 
-    /// exact bitmask of awake indoor homes + active motion-light homes for caching `extra_lights`
     fn extra_lights_key(&self, now: f64) -> Vec<u64> {
         let nh = self.layer.homes.len();
         let mut bits = vec![0u64; (nh * 2).div_ceil(64)];
@@ -1045,7 +943,6 @@ impl Sim {
         bits
     }
 
-    /// one tick: the player's commands, then every body, the vehicles and the clock
     pub fn step(&mut self, cmds: &[Command]) {
         let dt = self.clock.dt;
         let now = self.now();
@@ -1076,7 +973,6 @@ impl Sim {
             }
             if self.agents[i].sheltered {
                 if self.agents[i].vitals.health > 0.0 && self.agents[i].has_mind && now >= self.agents[i].mind.next_think {
-                    // expire fear while tucked in a concealed den (perceive::think is skipped while sheltered)
                     if self.agents[i].mind.threat.is_some() && now >= self.agents[i].mind.hide_until {
                         self.agents[i].mind.threat = None;
                     }
@@ -1150,7 +1046,6 @@ impl Sim {
                         }
                     };
                     perceive::think(self, i, extra, &agent_index, max_out_db, max_in_db, &mut target_lux);
-                    // choosing a place looks at the grid (where a body can stand)
                     self.nav = nav.take();
                     choose::think(self, i);
                     nav = self.nav.take();
@@ -1161,8 +1056,6 @@ impl Sim {
                 Intent::default()
             };
             let intent = if !self.agents[i].vitals.can_run() && intent.gait == Some(Gait::Run) { Intent { gait: Some(Gait::Walk), ..intent } } else { intent };
-            // a body at rest on the ground with nothing moving near it keeps its place without a
-            // physics step (GAM118)
             let before = self.agents[i].body.p;
             let b = &self.agents[i].body;
             let still = geom::len(intent.dir) == 0.0 && !intent.jump && b.mode == body::Mode::Ground && b.speed == 0.0 && b.vz == 0.0;
@@ -1261,8 +1154,6 @@ impl Sim {
                 self.note(n);
             }
         }
-        // the player pressing against something: auto-mount's clock, and a refusal when a jump at
-        // it cannot get on
         if Some(i) == self.player {
             let blocked = ev.iter().find_map(|e| if let Event::Blocked { solid } = e { Some(*solid) } else { None });
             match blocked {
@@ -1271,7 +1162,6 @@ impl Sim {
                     self.controls.blocked_at.get_or_insert(now);
                     let (s, b) = (self.solids.get(k), &self.agents[i].body);
                     let rise = s.top - b.z;
-                    // only hint on plausibly jumpable obstacles (fences, bins, low walls), never spam on 20 m facades
                     if self.controls.blocked_at.is_some_and(|t| now - t >= act::def().controls.mount_s) && rise > b.t.reach_top && rise <= b.t.reach_top * 2.5 && !b.t.can_grip(&s.grip) {
                         let msg = format!("{} cannot get onto that: {:.1} m up, out of reach", self.agents[i].name, rise);
                         self.note(msg);
@@ -1287,13 +1177,11 @@ impl Sim {
             kingdom::record_track(self, i);
             let a = &self.agents[i];
             let db = self.senses.steps(a.mass_step_db, a.body.gait, a.body.p, a.body.on.is_some());
-            // a body under the ground (in a drain or burrow) is heard at the nearest drain inlet
             let under = a.body.indoor.is_none()
                 && !(a.body.mode == body::Mode::Ground && a.body.on.is_none())
                 && a.body.z < self.solids.ground(a.body.p) - a.body.t.height;
             let at = if under { self.things.iter().filter(|t| t.kind == DRAIN_PORTAL).map(|t| t.p).min_by(|x, y| geom::dist(*x, a.body.p).total_cmp(&geom::dist(*y, a.body.p))).unwrap_or(a.body.p) } else { a.body.p };
             let n = Noise::new(at, a.body.indoor, db, self.now(), a.id, NoiseKind::Step, a.kingdom, None, "step");
-            // motion lights see what moves near the door
             if !self.motion_light_homes.is_empty() {
                 let l = &crate::senses::def().light;
                 let lim2 = l.motion_detect_m * l.motion_detect_m;
@@ -1310,7 +1198,6 @@ impl Sim {
         }
     }
 
-    /// count a barrier body i crossed this step, by how (using the solids spatial grid)
     fn fence_crossed(&mut self, before: Pt, i: usize, ev: &[Event]) {
         use body::solids::{Form, Owner};
         let after = self.agents[i].body.p;
@@ -1357,8 +1244,6 @@ impl Sim {
         }
     }
 
-    /// the cameras that see wild body i (in reach, inside the field, a clear line from the lens)
-    /// tell their households (GAM261)
     fn cameras_see(&mut self, i: usize) {
         if self.cameras.is_empty() {
             return;
@@ -1382,7 +1267,6 @@ impl Sim {
         }
     }
 
-    /// what the renderer draws for each body present
     pub fn views(&self) -> Vec<View> {
         let now = self.now();
         self.agents
@@ -1415,7 +1299,6 @@ impl Sim {
             .collect()
     }
 
-    /// the state hash: clock, every body, mind and need, things, homes and vehicles
     pub fn hash(&self) -> u64 {
         let mut h = Hasher::default();
         h.u64(self.clock.tick);
@@ -1486,8 +1369,6 @@ impl Sim {
         h.finish()
     }
 
-    /// run without bodies moving until the predicate holds or `max_s` passes (skip to when a
-    /// kind is active; settle a town); needs advance, minds re-plan on the next step
     pub fn skip(&mut self, max_s: f64, until: impl Fn(&Sim) -> bool) {
         let step = (crate::clock::def().skip_step_s / self.clock.dt).max(1.0) as u64;
         let end = self.now() + max_s;
@@ -1501,7 +1382,6 @@ impl Sim {
                     a.mind.nerve = 1.0;
                 }
                 if !a.present {
-                    // bring away residents/workers back on time instead of wiping their return clock
                     if a.mind.until.is_none_or(|u| now >= u) {
                         a.present = true;
                         a.mind.act = None;
@@ -1516,7 +1396,6 @@ impl Sim {
             act::restock(self);
         }
         kingdom::prune(self);
-        // settle wildlife onto the new shift's active/sleeping state after a multi-minute time skip
         let sun = self.clock.sun();
         let den_spots = self.den_spots.clone();
         for i in 0..self.agents.len() {
@@ -1547,37 +1426,31 @@ impl Sim {
         self.agents.iter().position(|a| a.name == name)
     }
 
-    /// the mind table's row named `name` for this body, if any
     pub fn activity_named(&self, i: usize) -> &str {
         self.agents[i].mind.activity().map_or("", |a| a.name.as_str())
     }
 
-    /// precomputed seat point of kingdom `k`, if any (O(1))
     #[inline]
     pub fn kingdom_seat(&self, k: usize) -> Option<Pt> {
         self.kingdom_seats.get(k).copied().flatten()
     }
 
-    /// precomputed reachable ground entrance of den `d` (falls back to raw den position if unbuilt)
     #[inline]
     pub fn den_spot(&self, d: usize) -> Option<Pt> {
         self.den_spots.get(d).copied().or_else(|| self.layer.dens.get(d).map(|dn| dn.p))
     }
 
-    /// precomputed indices of things that can hold food or be tipped (skips doors/static props)
     #[inline]
     pub fn food_things(&self) -> &[usize] {
         &self.food_things
     }
 
-    /// O(1) resolved ThingDef for thing index `i`
     #[inline]
     pub fn thing_def(&self, i: usize) -> &'static act::ThingDef {
         self.thing_defs[i]
     }
 }
 
-/// the reactions table, for minds
 pub fn reacts() -> &'static [mind::React] {
     &mind::def().react
 }

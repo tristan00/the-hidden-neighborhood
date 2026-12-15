@@ -1,10 +1,3 @@
-//! Street: the layout nothing observed. Paint runs on under the crowns that hide it from the
-//! imagery (on streets seen painted elsewhere, or at the place's measured share of painted streets
-//! of the class), in the style the place's observed paint has; kerbside parking where no source
-//! states it, at the share measured on streets of the same class and width that state it; kerb
-//! ramps at corners at the measured share of corners with a lowered kerb; stall lines in parking
-//! bays; guard rails where nothing could see them. Values in `defs/fill/street.toml`.
-
 use crate::anchor::{self, Args};
 use crate::check::Check;
 use crate::common::{self, line, median, Cited, Dist, Quota};
@@ -20,30 +13,19 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// samples along a street this far apart (m)
     sample: f64,
-    /// observing gaps that leave all paint unseen
     paint_unseen_if_gap: Vec<String>,
-    /// the marking kinds that run along a street: "centre" on the centre line, "edge" in from each
-    /// carriageway edge by the observed lines' median set-in
     lines: BTreeMap<String, String>,
-    /// fewer seen streets of a class than this and its share is not measured
     min_streets: usize,
-    /// kerbside parking: carriageway width bins (m) the shares are measured in
     parking_bins: Vec<f64>,
     min_parking: usize,
-    /// kerb ramps: a lowered kerb within this distance (m) of a corner is its ramp
     ramp_reach: f64,
     min_corners: usize,
-    /// share of walked corners with ramps when too few are observed
     ramp_share: Vec<Cited>,
-    /// a ramp's length along the kerb (m) when too few lowered kerbs are observed
     ramp_length: Vec<Cited>,
-    /// parking bays: surface kinds, and the stall width (m)
     bay_kinds: Vec<String>,
     stall_width: Vec<Cited>,
     stall_line_width: Vec<Cited>,
-    /// road barriers by street class
     barrier: Vec<RoadBarrier>,
 }
 
@@ -55,7 +37,6 @@ struct RoadBarrier {
     form: String,
     material: String,
     height: Vec<Cited>,
-    /// out from the carriageway edge (m)
     offset: f64,
     only_if_gap: Vec<String>,
 }
@@ -70,14 +51,12 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     Ok(())
 }
 
-/// points evenly along a line, about `step` apart, with the line's direction there
 fn walk(l: &[P], step: f64) -> Vec<(P, P)> {
     let len = gx::length(l);
     let n = (len / step.max(gx::gd().eps_len)).ceil().max(1.0) as usize;
     (0..=n).map(|k| gx::along(l, len * k as f64 / n as f64)).collect()
 }
 
-/// for each street, which samples the imagery could not see
 fn hidden_samples(c: &Ctx, d: &Def) -> Vec<Vec<(P, P, bool)>> {
     let unseen = d.paint_unseen_if_gap.iter().any(|g| c.ledger.gaps.contains_key(g));
     let crowns = Crowns::new(c.map);
@@ -93,7 +72,6 @@ fn hidden_samples(c: &Ctx, d: &Def) -> Vec<Vec<(P, P, bool)>> {
 
 fn paint(c: &mut Ctx, d: &Def) {
     let hidden = hidden_samples(c, d);
-    // observed paint by street and kind, and its style
     let mut on: BTreeMap<(usize, String), usize> = BTreeMap::new();
     let mut style: BTreeMap<String, Dist> = BTreeMap::new();
     let mut setin: BTreeMap<String, Vec<f64>> = BTreeMap::new();
@@ -121,7 +99,6 @@ fn paint(c: &mut Ctx, d: &Def) {
             c.ledger.gap(&format!("fill/street {kind} paint"), "no observed paint of the kind gives its style");
             continue;
         };
-        // the share of fully seen streets of each class carrying the kind
         let mut share: BTreeMap<String, (usize, usize)> = BTreeMap::new();
         for (i, s) in c.map.streets.iter().enumerate() {
             if hidden[i].iter().all(|x| !x.2) {
@@ -215,7 +192,6 @@ fn ramps(c: &mut Ctx, d: &Def) -> Result<()> {
     let n = corners.len();
     let k = corners.iter().filter(|s| has(s.p)).count();
     let share = common::measured_or(c, "fill/street ramps/share", (n > 0).then(|| k as f64 / n as f64), n, d.min_corners, &d.ramp_share);
-    // a ramp's length from the lowered kerbs at corners (the others are drive crossings)
     let at_corner: Vec<f64> = lowered.iter().filter(|(l, _)| corners.iter().any(|s| gx::line_dist(s.p, l) <= d.ramp_reach)).map(|x| x.1).collect();
     let len = common::measured_or(c, "fill/street ramps/length", median(at_corner.clone()), at_corner.len(), d.min_corners, &d.ramp_length);
     let (Some(share), Some(len)) = (share, len) else {
@@ -247,7 +223,6 @@ fn stalls(c: &mut Ctx, d: &Def) {
     let mut added = 0;
     let bays: Vec<(P, P, f64, f64)> = c.map.surfaces.iter().filter(|s| d.bay_kinds.contains(&s.kind)).filter(|s| !painted.iter().any(|q| s.rings.first().is_some_and(|r| common::inside(*q, &line(r))))).filter_map(|s| gx::obb(&gx::poly_of(&s.rings))).collect();
     for (ctr, u, hl, hw) in bays {
-        // stalls stand across the bay's long side, their lines from one long side in
         let n = (hl * 2.0 / w).floor() as usize;
         let v = gx::perp(u);
         for k in 0..=n {

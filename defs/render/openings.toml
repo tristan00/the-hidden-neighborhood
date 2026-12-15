@@ -1,32 +1,17 @@
-# Openings (crates/render_buildings/src/openings.rs): how the map's windows, shop fronts and doors
-# are built. Where they are, how big, how deep in the wall, their panes, frame colour, sill, head,
-# casing and door leaf are the map's (fill/facade where nothing observes them); these are the sizes
-# of the members they are built of.
-# glass seen from outside by day: deep architectural blue-charcoal tint so clear glazing reflects sky cleanly
 glass = [18, 26, 36]
 
-# a window frame's outer members (m): timber casement and sash frames are 45-70 mm wide and about
-# 70 mm deep (BS 644:2012 frame sections); glazing bars and mullions 25-35 mm (Historic England,
-# Traditional Windows, 2017: sash bars)
 [frame]
 width = 0.06
 depth = 0.07
 bar = 0.03
-# a raised sash's gap: the unlit room behind, a near-black (the interior seen by day through an
-# opening reflects a few per cent: CIE 171 daylight factors of 2-5 % in a lit room's depth)
 ajar_colour = [24, 22, 20]
 
-# a projecting sill: about 60 mm thick, throwing water 40-50 mm clear of the wall face, its ends
-# 50 mm past the opening (BS 5642-1:1978 sills; the stooled ends of a stone sill)
 [sill]
 height = 0.06
 out = 0.045
 past = 0.05
 colour = [205, 200, 188]
 
-# a lintel showing over the opening: 150 mm deep (BS EN 845-2 standard lintel heights), bearing at
-# least 100 mm each side (BS 5977-1); a soldier course a brick's length high (215 mm, BS EN 771-1)
-# in the wall's brick, drawn a shade darker (the bricks stand on end: their headers' darker faces)
 [head]
 height = 0.15
 past = 0.1
@@ -34,13 +19,6 @@ lintel = [205, 200, 188]
 soldier_height = 0.215
 soldier_shade = 0.85
 
-# casing boards round an opening in a clad wall: 3.5 in wide, 3/4 in proud (common US door and
-# window casing)
-# Curtains and blinds behind the glass, where the map's window states them (attrs curtains and
-# blinds "yes", fill/facade shares them from observed ones; none is drawn otherwise): a pair drawn
-# back covering a sixth of the width each side, a blind down a third of the height, hanging 5 cm
-# behind the glass, 1 cm thick; a linen curtain and a white roller blind where no colour is stated
-# (by eye)
 [covering]
 curtain = [205, 195, 175]
 curtain_share = 0.17
@@ -49,28 +27,18 @@ blind_share = 0.33
 behind = 0.05
 depth = 0.01
 
-# Wall vents and air bricks (fill/place.toml wall_vent row): a grille of slats 25 mm apart (the
-# 215 x 65 mm terracotta air brick's louvres, BS 493) 50 mm deep, white plastic where no colour is
-# stated; a pipe hole's depth dark
 [vent]
 colour = [235, 235, 230]
 hole = [25, 25, 25]
 slat = 0.025
 depth = 0.05
-# blades half the pitch thick (a louvred air brick's open half)
 blade = 0.0125
 
 [casing]
 width = 0.09
 depth = 0.02
 
-# door leaves: 44 mm thick (1 3/4 in exterior doors, ANSI/SDI A250.8 and BS EN 14351-1 leaves);
-# stiles and rails of a panelled leaf about 110 mm (BS 4787-1); raised panels 12 mm proud, drawn a
-# shade darker (a drawing value: the shadow line round a fielded panel); a planked leaf of 120 mm
-# boards; grooves 10 mm, drawn darker still (a drawing value)
 [door]
-# a door stated open stands 15 degrees ajar (GAM81, the remote's swung leaf); behind an open door or
-# under a raised garage door, the unlit room (as a raised sash's gap)
 ajar_deg = 15.0
 dark = [24, 22, 20]
 depth = 0.045
@@ -80,15 +48,8 @@ shade = 0.85
 plank = 0.12
 groove = 0.01
 groove_shade = 0.6
-# the unlit room's face 20 mm behind the leaf (just off it, so it draws behind)
 dark_depth = 0.02
 
-# A drive-through (crates/render_buildings/src/drive.rs), where a business states drive_through=yes.
-# The serving window 1.2 m wide, its sill 1.0 m up (a car window's height: the remote's hatch), 1.0 m
-# high, in a 60 mm frame; a canopy 1.0 m deep, 0.15 m thick, 0.3 m over the window's head; a menu
-# board 1.5 x 1.2 m on a post, its foot 0.9 m up, 8 m before the window (one car length and a gap,
-# the order point ahead of the pay window) and 1.5 m out from the wall (the lane's near edge, a
-# 3.0-3.6 m lane passing the wall)
 [drive]
 window = [1.2, 1.0, 1.0]
 frame = 0.06

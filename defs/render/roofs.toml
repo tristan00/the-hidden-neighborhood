@@ -1,22 +1,7 @@
-# Roofs (crates/render_buildings/src/roof.rs, forms.rs). The overhang at the eaves and which holes
-# are light wells are the map's (Building.overhang, Building.wells: fill/facade).
-# roof heights (as shares of the rise) closer than this count as one plane: floating-point noise,
-# far below a millimetre on any roof
 plane_tolerance = 1e-7
-# where a roof reaches past its walls its edge shows its thickness: a fascia board in front of
-# rafters 150-200 mm deep under battens and tiles (fascia boards are sold 150-225 mm deep); the
-# soffit closes it underneath
 thickness = 0.2
-# a roof the map gives as faces (crates/render_buildings/src/faces.rs): a step between neighbouring
-# faces over 0.15 m is drawn as a vertical drop face; under that it is the faces' fitting noise
-# (airborne lidar's vertical accuracy, 10 cm RMSE for USGS 3DEP QL2, and a plane fitted to it);
-# neighbours are sought 0.05 m past an edge (the faces' corners are rounded to the centimetre)
 faces = { step = 0.15, seek = 0.05 }
 
-# roof colours by material, where the imagery gave no roof colour
-# measured albedos made sRGB (Oke 1987, Boundary Layer Climates, 2nd ed.: tile 0.10-0.35, slate
-# 0.10, asphalt shingles and gravel as their pavements 0.12 and 0.15, concrete 0.30): clay tile
-# 0.30 / 0.15 / 0.09 by channel, slate 0.09
 [colour]
 asphalt = [97, 97, 97]
 metal = [140, 145, 150]
@@ -24,41 +9,17 @@ tile = [149, 108, 85]
 slate = [85, 85, 89]
 concrete = [149, 149, 147]
 gravel = [115, 113, 109]
-# no source states the material: a neutral grey that reads as unknown
 unknown = [110, 110, 115]
 
-# Roof forms, by the name the map states (buildings[].roof; the vocabulary is defs/concepts/roof.toml's
-# `sloped` list plus "flat"). Each is drawn over the footprint's bounding rectangle along roof_dir,
-# rising from the eave to the ridge height the map states (where courtyards or the outline keep the
-# planes from reaching the top, they are steepened until they do). No source gives the proportions within a
-# form (where a gambrel breaks, how far a half-hip clips): these are each form's textbook shape.
-#   kind = "ridge": across the ridge a half profile rises from each long side; ridge = where the
-#     ridge stands across the width (share from the eave on the right of roof_dir); hip_from = the
-#     share of the rise where the ends start sloping too (1: gable walls to the ridge, 0: hipped from
-#     the eaves); apex = the end slopes rise over the half length to one point (pyramidal)
-#   kind = "shed": one slope along roof_dir, high at its back, falling the way roof_dir points (OSM's
-#     roof:direction for a skillion is the way the slope faces)
-#   kind = "radial": rising from every wall of the outline to its middle (a round outline makes a
-#     round dome)
-#   profile = [in, rise] shares from [0, 0] at the eave to [1, 1] at the top, concave (each segment
-#     no steeper than the one before); or curve = [a, b]: rise = (1 - (1 - in)^a)^b in `segments`
-#     pieces ([2, 0.5] a circle's quarter, [1, 0.5] a bulb drawn to a point, [1, 1] straight)
 [form]
 flat = { kind = "flat" }
 gabled = { kind = "ridge", profile = [[0.0, 0.0], [1.0, 1.0]], ridge = 0.5, hip_from = 1.0 }
 hipped = { kind = "ridge", profile = [[0.0, 0.0], [1.0, 1.0]], ridge = 0.5, hip_from = 0.0 }
-# every side rising to one point
 pyramidal = { kind = "ridge", profile = [[0.0, 0.0], [1.0, 1.0]], ridge = 0.5, hip_from = 0.0, apex = true }
-# jerkinhead: gable ends clipped by a hip over their upper half
 half-hipped = { kind = "ridge", profile = [[0.0, 0.0], [1.0, 1.0]], ridge = 0.5, hip_from = 0.5 }
-# barn roof: a steep lower slope over the outer third of each side, a shallow upper one; gable ends
 gambrel = { kind = "ridge", profile = [[0.0, 0.0], [0.3, 0.6], [1.0, 1.0]], ridge = 0.5, hip_from = 1.0 }
-# a steep lower slope rising most of the height on all four sides, a low hipped top above it
 mansard = { kind = "ridge", profile = [[0.0, 0.0], [0.2, 0.75], [1.0, 1.0]], ridge = 0.5, hip_from = 0.0 }
-# a gable whose ridge stands off-centre: a short steep slope on the right of roof_dir, a long
-# shallow one on the left (the map does not say which side is the front)
 saltbox = { kind = "ridge", profile = [[0.0, 0.0], [1.0, 1.0]], ridge = 0.35, hip_from = 1.0 }
-# a barrel: a circle's arc across the ridge, gable ends
 round = { kind = "ridge", curve = [2.0, 0.5], segments = 8, ridge = 0.5, hip_from = 1.0 }
 skillion = { kind = "shed", profile = [[0.0, 0.0], [1.0, 1.0]] }
 dome = { kind = "radial", curve = [2.0, 0.5], segments = 8 }

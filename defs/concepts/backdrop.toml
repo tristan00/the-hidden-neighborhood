@@ -1,22 +1,13 @@
-# The land beyond the map square (crates/observe_land/src/terrain/backdrop.rs), out to the build's
-# margin (defs/build.toml), where the sources were fetched
 terrain = [["lidar", "dtm"], ["dem", "dtm"]]
-# a node every 10 m: the reduced detail of land seen only from inside the map
 cell = 10.0
 lidar = "lidar"
 height_band = "height"
 height_attr = "height"
 canopy = "canopy"
-# one tree per 6 m block (about one street tree crown) where the canopy is a tree tall (the tree
-# concept's crowns.min_height)
 tree_block = 6.0
 tree_min = 3.0
 road = "road"
 width_attr = "width"
-# the land to the horizon: the wide coarse elevation raster (sources/horizon_terrarium.json, zoom 10,
-# about 150 m a pixel), sampled on 12 rings from the backdrop's corner out to 35 km, where a 100 m
-# hill still stands 0.16 degrees over the eye, about a pixel of a 60-degree view 640 px wide; 64
-# bearings (v13: no fewer than 16 for a silhouette that reads)
 horizon = ["horizon", "dtm"]
 rings = 12
 far = 35000.0

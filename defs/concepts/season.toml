@@ -1,17 +1,7 @@
-# The season (crates/observe_land/src/plants/season.rs), from the place's climate normals
-# (sources/climate_nasa_power.json: fact claim of kind "climate", monthly arrays January first).
 kind = "climate"
 temp_attr = "t_mean_monthly_c"
 precip_attr = "precip_monthly_mm"
-# the thermal growing season: mean daily temperature above 5 C (ETCCDI index GSL, Frich et al. 2002,
-# Climate Research 19: 193-212)
 growing_base = 5.0
-# deciduous leaves colour as the active growing period ends: mean daily temperature below 10 C (the
-# agroclimatic threshold of active vegetation, as in Selyaninov's hydrothermal coefficient)
 active_base = 10.0
-# a month is dry when its precipitation (mm) is under twice its mean temperature (C): the
-# ombrothermic rule of Walter-Lieth climate diagrams (Bagnouls & Gaussen 1957)
 dry_factor = 2.0
-# a month whose mean temperature is at or under 0 C, water's freezing point, is a freezing month
-# (frost weathers walls: render_buildings draws its chalk)
 freezing_c = 0.0

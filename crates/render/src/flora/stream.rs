@@ -1,10 +1,3 @@
-//! Streaming trees by plot cells (VIS-192): the cells within the mid distance of the camera (and a
-//! cell's diagonal) have their trees' near and mid models asked of the worker threads; ready models
-//! are placed in the engine a few a frame; a cell whose every tree has both levels gets them,
-//! each with its distance range, and its far level then stands only beyond the mid distance; a cell
-//! well beyond is given back to its far level alone. Tiny cards are thereby drawn near only (the
-//! near level within the near distance), the mid level's merged cards out to the mid distance.
-
 use super::{place, upload, Flora};
 use crate::camera::controls::View;
 use crate::defs::Defs;
@@ -36,7 +29,6 @@ pub fn stream(
     let f = &mut *flora;
     let d = &defs.flora;
     let cam = [view.cam.x, view.cam.y];
-    // drain completed models and reap finished worker channels so builders never accumulate
     let mut got_new = false;
     f.builders.retain(|b| {
         let Ok(r) = b.ready.lock() else { return false };
@@ -55,7 +47,6 @@ pub fn stream(
     let mut built_this_frame = 0usize;
     while built_this_frame < d.builds_per_frame {
         let Some(m) = f.waiting.pop_front() else { break };
-        // drop stale models whose cells were evicted while background workers were building them
         if !f.asked.contains(&(m.key.clone(), m.detail)) {
             continue;
         }
@@ -64,7 +55,6 @@ pub fn stream(
         built_this_frame += 1;
         uploaded = true;
     }
-    // skip cell scans and allocations on steady frames when nothing changed and camera barely moved
     let moved = last_cam.is_none_or(|p| {
         let dx = p[0] - cam[0];
         let dy = p[1] - cam[1];
@@ -82,7 +72,6 @@ pub fn stream(
     let reach = d.mid + d.cell * std::f64::consts::SQRT_2;
     let reach2 = reach * reach;
     let want: Vec<(i64, i64)> = f.cells.keys().filter(|c| dist2(c) <= reach2).copied().collect();
-    // ask for the models the wanted cells lack
     let mut jobs = vec![];
     for c in &want {
         if f.live.contains_key(c) {
@@ -101,7 +90,6 @@ pub fn stream(
     if !jobs.is_empty() {
         f.builders.push(super::models::spawn(defs.clone(), d.clone(), f.season, jobs));
     }
-    // cells whose models are all ready take their near and mid levels
     let far_start = (d.mid - d.cell * std::f64::consts::FRAC_1_SQRT_2).max(d.near);
     for c in &want {
         if f.live.contains_key(c) {
@@ -124,7 +112,6 @@ pub fn stream(
         }
         f.live.insert(*c, ents);
     }
-    // cells well beyond go back to their far level alone
     let keep_reach = reach * d.keep;
     let keep_reach2 = keep_reach * keep_reach;
     let gone: Vec<(i64, i64)> = f.live.keys().filter(|c| dist2(c) > keep_reach2).copied().collect();
@@ -139,7 +126,6 @@ pub fn stream(
                 }
             }
         }
-        // evict near/mid GPU meshes no active or wanted cell still references (far stays cell-batched)
         let mut used: std::collections::BTreeSet<super::models::Key> = std::collections::BTreeSet::new();
         for c in f.live.keys().chain(&want) {
             if let Some(list) = f.cells.get(c) {

@@ -1,53 +1,34 @@
-//! The map seen from a street-level camera: a coarse 3D scene built from map.json (ground surfaces
-//! on the map's terrain, buildings with their roofs, tree trunks and crowns, barriers) and ray cast
-//! into a label image.
-//! Labels are the comparison groups named in `defs/photos.toml`; the scene only reads the map.
-
 use map::schema::{Map, Pt, Terrain};
 use map::scan::scan_fill;
 use rayon::prelude::*;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-/// label of "nothing in the map here" (beyond the map, or no surface): never compared
 pub const UNKNOWN: u8 = u8::MAX;
 
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct SceneDef {
-    /// grid cell, metres
     pub cell: f64,
-    /// rays stop here, metres
     pub reach: f64,
-    /// group of each map surface kind (a kind not listed is an error)
     pub surface: BTreeMap<String, String>,
-    /// group of each barrier kind
     pub barrier: BTreeMap<String, String>,
-    /// group of each barrier form (how it is built), taken before the kind: an untyped barrier
-    /// the lidar found is drawn by its form
     pub barrier_form: BTreeMap<String, String>,
     pub building: String,
     pub tree: String,
-    /// group of shrub bodies
     pub shrub: String,
-    /// group of road markings, painted on the ground
     pub marking: String,
     pub sky: String,
     pub trunk_radius: f64,
-    /// thickness of a barrier, by kind (others one cell)
     pub barrier_width: BTreeMap<String, f64>,
-    /// roof shapes that slope on all sides (others slope across the ridge only)
     pub hipped: String,
-    /// group and radius (m) of each prop kind, drawn as a column to its height (a kind not listed is an error)
     pub prop: BTreeMap<String, (String, f64)>,
 }
 
-/// the comparison group of a barrier: by its form, else its kind; None when neither is listed
 pub fn barrier_group<'a>(d: &'a SceneDef, b: &map::schema::Barrier) -> Option<&'a str> {
     d.barrier_form.get(&b.form).or_else(|| d.barrier.get(&b.kind)).map(String::as_str)
 }
 
-/// one solid interval per cell from the ground (buildings, barriers, trunks) and one floating (crowns)
 pub struct Scene {
     pub groups: Vec<String>,
     nx: usize,
@@ -57,7 +38,6 @@ pub struct Scene {
     cell: f64,
     reach: f64,
     ground: Vec<u8>,
-    /// the ground's height at each cell's centre
     gz: Vec<f32>,
     terrain: Option<Terrain>,
     solid_top: Vec<f32>,
@@ -101,7 +81,6 @@ impl Scene {
             sky: gid(groups, &d.sky),
             tree: UNKNOWN,
         };
-        // grid rows run north to south like an image
         let px = |p: &Pt| ((p[0] - x0) / d.cell, (y0 + n as f64 * d.cell - p[1]) / d.cell);
         let idx = |x: i64, y: i64| y as usize * n + x as usize;
         let ni = n as i64;
@@ -113,14 +92,12 @@ impl Scene {
             }
         }
         let ground_at = |p: Pt| map.terrain.as_ref().map_or(0.0, |t| t.at(p));
-        // ground: surfaces in map order (later ones are drawn over earlier ones)
         for sf in &map.surfaces {
             let g = d.surface.get(&sf.kind).ok_or_else(|| anyhow::anyhow!("photos.toml [scene.surface] has no group for surface {}", sf.kind))?;
             let g = if g == "ignore" { UNKNOWN } else { gid(groups, g) };
             let rs: Vec<Vec<(f64, f64)>> = sf.rings.iter().map(|r| r.iter().map(px).collect()).collect();
             scan_fill(&rs, ni, ni, |x, y| s.ground[idx(x, y)] = g);
         }
-        // road markings: paint over the surfaces, a dashed line's gaps left bare
         let mg = gid(groups, &d.marking);
         for mk in &map.markings {
             let r = (mk.width / 2.0 / d.cell).max(0.5);
@@ -146,7 +123,6 @@ impl Scene {
                 start += len;
             }
         }
-        // buildings with their roofs
         let bg = gid(groups, &d.building);
         for b in &map.buildings {
             let pts: Vec<Pt> = b.rings.iter().flatten().copied().collect();
@@ -160,8 +136,6 @@ impl Scene {
             let hl = pts.iter().map(|p| ((p[0] - c[0]) * dir[0] + (p[1] - c[1]) * dir[1]).abs()).fold(0.0, f64::max).max(d.cell);
             let hipped = map::claims::matches(Some(&b.roof), &d.hipped);
             let rise = (b.ridge - b.eave).max(0.0);
-            // heights are measured over the ground under a building: its roof stands on the mean
-            // ground under its outline (its walls reach down to the ground on every side)
             let g0 = pts.iter().map(|p| ground_at(*p)).sum::<f64>() / pts.len() as f64;
             let rs: Vec<Vec<(f64, f64)>> = b.rings.iter().map(|r| r.iter().map(px).collect()).collect();
             let (cell, sx0, sy1) = (d.cell, x0, y0 + n as f64 * d.cell);
@@ -180,7 +154,6 @@ impl Scene {
             });
             s.max_top = s.max_top.max(g0 + b.ridge);
         }
-        // barriers as thin walls
         for br in &map.barriers {
             let g = barrier_group(d, br).unwrap_or("ignore");
             if g == "ignore" {
@@ -196,7 +169,6 @@ impl Scene {
                 let steps = (len / (d.cell * 0.5)).ceil().max(1.0) as usize;
                 for k in 0..=steps {
                     let t = k as f64 / steps as f64;
-                    // gates are openings
                     let at = seg_start + t * len;
                     if br.gates.iter().any(|gt| at >= gt.from && at <= gt.to) {
                         continue;
@@ -221,7 +193,6 @@ impl Scene {
                 }
             }
         }
-        // shrubs: solid vegetation to their height
         for sh in &map.shrubs {
             let rs: Vec<Vec<(f64, f64)>> = sh.rings.iter().map(|r| r.iter().map(px).collect()).collect();
             let sg = gid(groups, &d.shrub);
@@ -235,7 +206,6 @@ impl Scene {
                 }
             });
         }
-        // trees: a trunk and an ellipsoid crown
         let tg = gid(groups, &d.tree);
         for t in &map.trees {
             let r = (t.crown / 2.0).max(d.cell);
@@ -271,7 +241,6 @@ impl Scene {
             }
             s.max_top = s.max_top.max(g0 + t.height);
         }
-        // props: columns
         for pr in &map.props {
             let Some((g, rad)) = d.prop.get(&pr.kind) else { anyhow::bail!("prop kind {:?} has no group in [scene.prop]", pr.kind) };
             let g = gid(groups, g);
@@ -298,22 +267,16 @@ impl Scene {
         Ok(s)
     }
 
-    /// the ground's height under a point (0 where the map has no terrain)
     pub fn ground_at(&self, p: Pt) -> f64 {
         self.terrain.as_ref().map_or(0.0, |t| t.at(p))
     }
 
-    /// the cell a point is in, if in the map
     fn cell_of(&self, x: f64, y: f64) -> Option<usize> {
         let side = self.nx as f64 * self.cell;
         let (gx, gy) = ((x - self.x0) / self.cell, (self.y0 + side - y) / self.cell);
         (gx >= 0.0 && gy >= 0.0 && gx < self.nx as f64 && gy < self.ny as f64).then(|| gy as usize * self.nx + gx as usize)
     }
 
-    /// march a ray from `eye` until it meets the ground or a standing thing (`stop` says which
-    /// cell contents end it); returns where (distance along the ground and cell) or None past reach
-    /// or out of the map. A ray that falls under a cell's ground meets it where it crossed that
-    /// cell's height.
     fn march(&self, eye: [f64; 3], az: f64, el: f64, stop: &dyn Fn(usize, f64) -> bool) -> Result<(f64, usize), bool> {
         let (dx, dy) = (az.sin(), az.cos());
         let tz = el.tan();
@@ -338,7 +301,6 @@ impl Scene {
         Err(tz >= 0.0 && eye[2] + self.reach * tz > self.max_top)
     }
 
-    /// label seen along a ray from `eye` (x, y, z) with azimuth (compass, radians) and elevation
     pub fn cast(&self, eye: [f64; 3], az: f64, el: f64, tree: u8) -> u8 {
         let stop = |i: usize, z: f64| (self.solid[i] != UNKNOWN && z <= self.solid_top[i] as f64) || (self.crown_hi[i] > self.crown_lo[i] && z >= self.crown_lo[i] as f64 && z <= self.crown_hi[i] as f64);
         match self.march(eye, az, el, &stop) {
@@ -352,13 +314,11 @@ impl Scene {
                     self.ground[i]
                 }
             }
-            // past the tallest thing in the map going up: sky; else what is there is not known
             Err(true) => self.sky,
             Err(false) => UNKNOWN,
         }
     }
 
-    /// where a ray meets the ground, standing things ignored (within reach and the map)
     pub fn ground_hit(&self, eye: [f64; 3], az: f64, el: f64) -> Option<[f64; 2]> {
         let (s, _) = self.march(eye, az, el, &|_, _| false).ok()?;
         Some([eye[0] + az.sin() * s, eye[1] + az.cos() * s])
@@ -369,7 +329,6 @@ impl Scene {
     }
 }
 
-/// a camera: position, compass yaw, pitch (radians), horizontal field of view (radians)
 #[derive(Clone, Copy, Debug)]
 pub struct Cam {
     pub eye: [f64; 3],
@@ -378,7 +337,6 @@ pub struct Cam {
     pub hfov: f64,
 }
 
-/// azimuth and elevation of pixel (u, v) of a w x h image
 pub fn ray(c: &Cam, w: usize, h: usize, u: f64, v: f64) -> (f64, f64) {
     let f = (w as f64 / 2.0) / (c.hfov / 2.0).tan();
     let (x, y) = ((u - w as f64 / 2.0) / f, -(v - h as f64 / 2.0) / f);
@@ -390,7 +348,6 @@ pub fn ray(c: &Cam, w: usize, h: usize, u: f64, v: f64) -> (f64, f64) {
     (d[0].atan2(d[1]), d[2].atan2(d[0].hypot(d[1])))
 }
 
-/// the map seen through camera `c` as a w x h label image (rows top to bottom)
 pub fn render(sc: &Scene, c: &Cam, w: usize, h: usize) -> Vec<u8> {
     let tree = sc.tree_group();
     (0..w * h)

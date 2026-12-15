@@ -1,10 +1,3 @@
-//! Bridges: road and rail decks where a source says a way is on a bridge, or where most of a way
-//! lies inside a mapped bridge outline (`man_made=bridge`). Each deck carries its height over the
-//! ground along its centreline: measured in the lidar (the height over the terrain model along the
-//! deck's middle), else from the way's layer at a cited clearance, ramping to the banks at a cited
-//! grade. Things under a deck are not at the deck's level. Along a deck's edges stands a parapet
-//! (road bridges) or a railing, unless a mapped barrier runs there (inferred, counted).
-
 use super::Def;
 use map::claims::matches;
 use map::gx::{self, P};
@@ -12,8 +5,6 @@ use map::schema::Bridge;
 use observe::world::World;
 use geo::Contains;
 
-/// a deck's height over the ground at stations along it, from the lidar: the median across its
-/// middle half at each station, then a running median along it (vehicles on the deck)
 fn lidar_deck(w: &World, d: &Def, pts: &[P], hw: f64) -> Option<Vec<f64>> {
     let r = w.raster(&d.deck.raster)?;
     let b = r.band(&d.deck.band)?;
@@ -41,8 +32,6 @@ fn lidar_deck(w: &World, d: &Def, pts: &[P], hw: f64) -> Option<Vec<f64>> {
     }).collect())
 }
 
-/// a deck's height from its layer: the clearance a layer above the ground needs, ramping from the
-/// banks at the steepest grade an approach takes
 fn layer_deck(d: &Def, pts: &[P], layer: f64) -> Vec<f64> {
     let total = gx::length(pts);
     let n = (total / d.deck.step).ceil().max(1.0) as usize;
@@ -60,7 +49,6 @@ fn stations(pts: &[P], step: f64) -> Vec<[f64; 2]> {
 }
 
 pub fn run(w: &mut World, d: &Def) {
-    // ways lying mostly inside a mapped bridge outline are on it
     let outlines: Vec<geo::MultiPolygon> = w.facts.get(&d.bridge_area).iter().filter_map(|c| c.area().cloned()).collect();
     let mut by_outline = 0;
     for ei in 0..w.net.edges.len() {
@@ -84,7 +72,6 @@ pub fn run(w: &mut World, d: &Def) {
     for (i, l) in barriers.iter().enumerate() {
         bidx.add_line(l, i);
     }
-    // (kind, centreline, half width, layer)
     let mut ways: Vec<(String, Vec<P>, f64, f64)> = vec![];
     for e in w.net.edges.iter().filter(|e| e.bridge) {
         let layer = w.map.streets[e.street].attrs.get("layer").and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(d.deck.default_layer);
@@ -120,7 +107,6 @@ pub fn run(w: &mut World, d: &Def) {
                 (layer_deck(d, &pts, layer), "layer")
             }
         };
-        // a mapped barrier along either edge: the source says what stands there
         let total = gx::length(&pts);
         let n = (total / d.deck.step).ceil().max(1.0) as usize;
         let edged = (0..=n).filter(|k| {

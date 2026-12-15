@@ -1,7 +1,3 @@
-//! Which species live at the place: occurrence records counted around it by the game's sources
-//! (`sources/` manifests of role "game", e.g. GBIF), never a region list. A species with fewer
-//! records than the gate has no dens and no animals.
-
 use super::WildlifeDef;
 use crate::Ctx;
 use anyhow::Result;

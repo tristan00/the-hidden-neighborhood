@@ -1,11 +1,3 @@
-//! fill/interior/rooms: each level of each interior cut into rooms, in the building's plan frame
-//! (its front door's wall). The programme comes from the building's layout (defs/fill/interior/
-//! rooms.toml): a house is one dwelling over its storeys, sized from the floor-plan corpus by its
-//! floor area; flats are dwellings off a shared corridor, each then cut like a small house; shops,
-//! offices, schools and halls get the rooms their layout lists. Basements, crawlspaces and attics
-//! are one open room. A stair hall is kept at the same place on every storey of a building with a
-//! stair; inner walls are the lines where rooms meet away from the outer walls.
-
 use super::access;
 use super::partition::{self, Params, Piece, Skeleton};
 use super::programme::{self, Def, Want};
@@ -21,12 +13,10 @@ use std::collections::BTreeSet;
 
 pub const NAME: &str = "interior/rooms";
 
-/// the sizes plans are cut to, from the corpus
 pub fn params(d: &Def, fp: &FloorPlans) -> Result<Params> {
     Ok(Params { corridor: fp.kind(&d.corridor_kind)?.width_p50, depth: fp.kind(&d.depth_kind)?.short_p10, entry: fp.door.inner_p50 + 2.0 * d.door_side, sliver: fp.kind(&d.sliver_kind)?.short_p10, max_depth: f64::INFINITY, rect_fill: d.rect_fill })
 }
 
-/// counts for the ledger
 #[derive(Default)]
 struct Tally {
     rooms: usize,
@@ -51,7 +41,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             let mut t = Tally::default();
             let b = &buildings[it.building];
             let Some(f) = Frame::of(b) else { return Ok(t) };
-            // single source of truth for an integral/detached garage: a garage door on the shell
             let drive = garage_door_at(b).map(|(q, n)| (f.local(q), [n[0] * f.u[0] + n[1] * f.u[1], n[0] * f.v[0] + n[1] * f.v[1]]));
             plan_building(it, b, &f, drive, &d, &fp, &sd, &levels_def, &p, &mut t)?;
             Ok(t)
@@ -87,7 +76,6 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
         let fb = d.layout_of_class.get(&b.class).map_or("rooms", String::as_str);
         layout = &d.layout[fb];
     }
-    // rooms lit from one side are kept within a multiple of the storey's clear height deep
     let tall = it.levels.iter().filter(|l| l.kind == "storey").map(|l| l.height).fold(0.0, f64::max);
     let p = &Params { max_depth: d.max_depth_per_height * tall, ..*p };
     let floors: Vec<MultiPolygon> = it.levels.iter().map(|l| f.to_local(&gx::poly_of(&l.outline))).collect();
@@ -99,7 +87,6 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
     let flats = layout.dwelling.as_deref() == Some("storey");
     let business = !b.business.is_empty() || b.shop;
     let depth_row = layout.row.as_deref() == Some("depth");
-    // what each storey asks for
     let caps: Vec<f64> = storeys.iter().map(|i| geom::area(&floors[*i]) * (1.0 - hall_share)).collect();
     let mut wants: Vec<Vec<Want>> = if house {
         t.dwellings += 1;
@@ -111,7 +98,6 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
             let entrance = *i == first;
             let shop_below = entrance && business && layout.ground_with_business.is_some();
             if flats && !shop_below {
-                // with no corridor only one dwelling a storey can reach the stair hall
                 let n = if partition::skeleton(&floors[first], entry, usize::MAX, p, depth_row).mode == partition::Mode::Row { 1 } else { units_on(b, storeys.len(), caps[k], fp) };
                 v.push((0..n).map(|u| Want { kind: "unit".into(), area: caps[k] / n as f64, side: programme::Side::Any, unit: Some(next_unit + u), min_side: 0.0 }).collect());
                 next_unit += n;
@@ -126,8 +112,6 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
         }
         v
     };
-    // the stair hall: beside the entry hall on the entrance storey, the same place on every storey;
-    // a multi-part floor (e.g. a two-wing multipolygon building) gets one stair core per part
     let climbs = storeys.len() > 1 || it.levels.iter().any(|l| l.kind == "basement");
     let ground_sk = partition::skeleton(&floors[first], entry, wants[0].len(), p, depth_row);
     let cores: Vec<MultiPolygon> = if climbs {
@@ -160,10 +144,8 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
     };
     t.cores += cores.len();
     let core_unit = house.then_some(0);
-    // an integral or detached garage directly behind a shell's garage door
     let garage = drive.and_then(|(c, n)| {
         if !house {
-            // a detached garage / outbuilding with a garage door: its ground floor is a garage
             return (!floors[first].0.is_empty()).then(|| floors[first].clone());
         }
         let a = [-n[1], n[0]];
@@ -172,7 +154,6 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
         let quad = |s0: f64, s1: f64, dep: f64| gx::mp(geo::Polygon::new(geo::LineString(vec![corner(s0, 0.0), corner(s1, 0.0), corner(s1, dep), corner(s0, dep), corner(s0, 0.0)]), vec![]));
         let far = floors[first].0.iter().flat_map(|q| q.exterior().0.iter()).map(|q| gx::dist(*q, corner(0.0, 0.0))).fold(0.0, f64::max);
         let s_of = |q: &geo::Coord| (q.x - c[0]) * a[0] + (q.y - c[1]) * a[1];
-        // try full depth, then half depth for shallow wings so a building with a garage door gets a garage room
         for dep in [g.depth, (g.depth * 0.5).max(p.sliver * 2.0)] {
             let band = gx::inter(&quad(-far, far, dep), &floors[first]);
             if band.0.is_empty() {
@@ -211,8 +192,6 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
             let (mut pieces, left) = partition::plan(&floors[li], sk, e, e.is_some() && !depth_row, fixed, w, p, d, &d.corridor_kind);
             t.left += left.len();
             if flats {
-                // split multi-polygon pieces into single polygons before access::join so adjacency
-                // reflects true geometric connectivity (never bridging disconnected wings/islands)
                 pieces = pieces
                     .into_iter()
                     .flat_map(|pc| {
@@ -228,8 +207,6 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
                         })
                     })
                     .collect();
-                // one shared-hall root per disconnected floor polygon (preferring its stair core,
-                // else the largest shared hall in that polygon)
                 let shared_in = |q: &MultiPolygon| {
                     pieces
                         .iter()
@@ -263,9 +240,6 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
             pieces
         };
         let lvl = &mut it.levels[li];
-        // explode multi-polygon pieces into single-polygon rooms and merge ultra-thin boolean
-        // slivers (narrower than twice a wall's thickness) into their adjacent room so no 5 cm
-        // sliver becomes an unreachable phantom room
         let mut flat: Vec<Piece> = pieces
             .into_iter()
             .flat_map(|pc| {
@@ -288,8 +262,6 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
     Ok(())
 }
 
-/// merge degenerate thin sliver polygons (width < `min_thick`, where width ≈ 2 * area / perimeter)
-/// into their touching neighbor (preferring the same dwelling), dropping any unmergeable sliver
 fn merge_thin_slivers(pieces: &mut Vec<Piece>, min_thick: f64) {
     use geo::{Distance, Euclidean, Length};
     if pieces.len() < 2 {
@@ -339,15 +311,12 @@ fn merge_thin_slivers(pieces: &mut Vec<Piece>, min_thick: f64) {
                 continue;
             }
         }
-        // drop any remaining degenerate thin sliver that could not merge cleanly (a 1-20 cm
-        // strip can never hold a room or door)
         pieces[i].poly = MultiPolygon(vec![]);
         slivers[i] = false;
     }
     pieces.retain(|pc| !pc.poly.0.is_empty());
 }
 
-/// position and inward normal of a building's garage door (from `b.doors` or `b.openings`)
 fn garage_door_at(b: &Building) -> Option<(Pt, Pt)> {
     if let Some(dr) = b.doors.iter().find(|x| x.kind == "garage") {
         return Some((dr.p, [-dr.dir[0], -dr.dir[1]]));
@@ -358,12 +327,10 @@ fn garage_door_at(b: &Building) -> Option<(Pt, Pt)> {
     let u = gx::norm(gx::sub(z, a));
     let on = gx::add(a, gx::mul(u, op.along));
     let area: f64 = r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum();
-    // inward normal: left of CCW edge, right of CW edge
     let nrm = if area > 0.0 { gx::perp(u) } else { gx::mul(gx::perp(u), -1.0) };
     Some(([on.x, on.y], [nrm.x, nrm.y]))
 }
 
-/// whether the ground storey's corridor band crosses this floor (else it is laid out on its own)
 fn crosses(floor: &MultiPolygon, sk: &Skeleton) -> bool {
     match sk.corridor {
         None => true,
@@ -371,8 +338,6 @@ fn crosses(floor: &MultiPolygon, sk: &Skeleton) -> bool {
     }
 }
 
-/// dwellings on a storey of flats: the stated count shared over the storeys, else as many as the
-/// corpus's median dwelling fits
 fn units_on(b: &Building, storeys: usize, cap: f64, fp: &FloorPlans) -> usize {
     match b.units {
         Some(u) if u > 0 => (u as usize).div_ceil(storeys).max(1),
@@ -380,7 +345,6 @@ fn units_on(b: &Building, storeys: usize, cap: f64, fp: &FloorPlans) -> usize {
     }
 }
 
-/// where a dwelling's door is: the middle of the longest stretch of its edge along the pre-buffered shared halls
 fn door_of(unit: &MultiPolygon, shared_near: &MultiPolygon) -> Option<Pt> {
     use geo::{BooleanOps, Euclidean, InterpolatableLine, Length, MultiLineString};
     if shared_near.0.is_empty() {
@@ -393,7 +357,6 @@ fn door_of(unit: &MultiPolygon, shared_near: &MultiPolygon) -> Option<Pt> {
     Some([m.x(), m.y()])
 }
 
-/// each dwelling piece of a storey of flats cut into its rooms, entered from the shared halls
 fn units(pieces: Vec<Piece>, b: &Building, d: &Def, fp: &FloorPlans, p: &Params, t: &mut Tally) -> Result<Vec<Piece>> {
     use geo::algorithm::buffer::{BufferStyle, LineJoin};
     use geo::Buffer;
@@ -404,7 +367,6 @@ fn units(pieces: Vec<Piece>, b: &Building, d: &Def, fp: &FloorPlans, p: &Params,
         shared.buffer_with_style(BufferStyle::new(p.sliver / 2.0).line_join(LineJoin::Bevel))
     };
     let mut out = vec![];
-    // cut dwellings in parallel so multi-unit mega-blocks work-steal across cores instead of straggling
     let hall_share = fp.kind(&d.corridor_kind)?.area_p50 / fp.dwelling.median_area;
     let res: Vec<(Vec<Piece>, usize, usize)> = pieces
         .into_par_iter()
@@ -431,8 +393,6 @@ fn units(pieces: Vec<Piece>, b: &Building, d: &Def, fp: &FloorPlans, p: &Params,
     Ok(out)
 }
 
-/// the lines where rooms meet away from the outer walls: every room edge split at every room
-/// corner lying on it, each piece kept once, those along the level's outline dropped
 pub(super) fn walls(rooms: &[Room], outline: &MultiPolygon) -> Vec<[Pt; 2]> {
     let tol = 1.0 / map::units::decimal_scale(gx::gd().decimals);
     let rings: Vec<&Vec<Pt>> = rooms.iter().flat_map(|r| r.rings.iter()).collect();

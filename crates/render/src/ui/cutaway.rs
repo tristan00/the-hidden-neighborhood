@@ -1,9 +1,3 @@
-//! The cutaway of the game view: with the cutaway key on and the camera in third person, solid
-//! surfaces near the line from the camera to the walker's eye are cut (the shader discards them in
-//! the prepass and the main pass), so the walker stays in sight behind walls and indoors. It is a
-//! window-only aid: offline frames never add this system, so no verification render hides
-//! anything for the camera.
-
 use super::settings::Settings;
 use crate::camera::controls::View;
 use crate::camera::{to_bevy, Mode};
@@ -14,11 +8,9 @@ use bevy::prelude::*;
 #[derive(Resource, Default)]
 pub struct Cutaway {
     pub on: bool,
-    /// whether the materials currently cut anything
     cutting: bool,
 }
 
-/// the radius to cut with: the def's in third person with the cutaway on, else none
 pub fn radius(on: bool, mode: Mode, top: bool, r: f64) -> f32 {
     if on && mode == Mode::Third && !top {
         r as f32

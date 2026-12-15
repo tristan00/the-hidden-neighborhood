@@ -1,10 +1,5 @@
-//! Simplified tiers of a chunk: vertex clustering (Rossignac & Borrel 1993). Every vertex moves to
-//! the centre of its cell on a grid of `cell` m and a triangle left with no area is dropped. The
-//! triangles keep their own vertices, so material and colour seams stay where they are.
-
 use render_kit::Mesh;
 
-/// the chunk's triangles with their vertices merged on a `cell` m grid, and the sky each keeps
 pub fn cluster(m: &Mesh, sky: &[f32], cell: f64) -> (Mesh, Vec<f32>) {
     let inv_cell = 1.0 / cell;
     let snap = |p: [f32; 3]| p.map(|v| (((v as f64 * inv_cell).floor() + 0.5) * cell) as f32);

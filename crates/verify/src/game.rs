@@ -1,16 +1,3 @@
-//! The game check: what a game layer must hold, read from map.json and game.json. The walk grid
-//! and the route graph's reach are made again from the map with the game crate's own code, so the
-//! check finds a layer that does not match its map or was edited by hand, and counts what the
-//! map itself leaves unreachable; it is not an independent model of walking. Counted:
-//! - every home's front door reachable on foot from its kerb (the person body, public ground and
-//!   its own lot), and its yard from the front door or through the house by its back door;
-//! - every den reachable for its species from the largest piece of ground the species reaches
-//!   (the grid plus route links its body can use: climbs, branches, roof jumps, drains);
-//! - cars on drivable ground or in a garage; things not inside buildings unless they belong to one;
-//! - references resolve, the layer's map hash matches the map, and building the layer again from
-//!   the map gives the same bytes.
-//! Writes `game_check.json` beside the layer. Values: `defs/game_check.toml`.
-
 use anyhow::{Context, Result};
 use game::grid::pass::Walker;
 use game::grid::Grid;
@@ -27,15 +14,11 @@ use std::path::Path;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// failures named per check
     examples: usize,
-    /// walk classes (defs/game/grid.toml) that are lawn and planting, measured on routes
     lawn_classes: Vec<String>,
     draw: Draw,
 }
 
-/// what a route crosses: metres on lawn, through buildings and off drivable ground, and barriers
-/// crossed where no gate is
 #[derive(Default)]
 struct Crossed {
     lawn: f64,
@@ -80,8 +63,6 @@ struct Draw {
     kingdom_px: f64,
 }
 
-/// the map's plan with the game layer over it: front paths, doors, back doors, kerb points, cars,
-/// dens, kingdom borders and the spawn point
 fn draw(map: &Map, layer: &GameLayer, d: &Draw, out: &Path) -> Result<()> {
     crate::plan::render(map, out, None, None)?;
     let mut img = image::open(out)?.to_rgb8();
@@ -155,7 +136,6 @@ impl Count {
     }
 }
 
-/// the largest set of a reach by standable cells
 fn main_set(r: &mut Reach, cells: usize) -> (Option<usize>, usize, usize) {
     let mut size: BTreeMap<usize, usize> = BTreeMap::new();
     let mut standable = 0;
@@ -184,13 +164,11 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
     for p in parts.iter().filter(|p| **p != u32::MAX) {
         *part_size.entry(*p).or_default() += 1;
     }
-    // the parts that hold some street (any carriageway cell): a door on none is in an enclosed court
     let on_street: std::collections::BTreeSet<u32> = parts.iter().enumerate().filter(|(k, p)| **p != u32::MAX && g.road[*k]).map(|x| *x.1).collect();
     let mut door_why: BTreeMap<&str, usize> = BTreeMap::new();
     let mut person_reach = Reach::new(&w, &layer.route, pd.snap);
     let mut through_building = 0;
 
-    // homes: the door's part is the kerb's; a yard cell is in it too
     let (mut doors, mut yards) = (Count::new(), Count::new());
     let mut yard_cells = [0usize; 2];
     for (hi, h) in layer.homes.iter().enumerate() {
@@ -199,7 +177,6 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
         }
         let door = part_at(h.door);
         let kerb = part_at(h.kerb);
-        // separate ground may still be joined through a building (its doors, rooms and stairs)
         let mut set = |q| game::path::nearest(&w, q, pd.snap).and_then(|k| person_reach.of_cell(k));
         let joined = door.is_some() && kerb.is_some() && set(h.door) == set(h.kerb);
         let why = match (door, kerb) {
@@ -230,7 +207,6 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
         if standing.is_empty() {
             continue;
         }
-        // through the house: the front door's ground, or the back door's
         let back = h.back_door.and_then(|q| part_at(q));
         let reached = standing.iter().filter(|k| Some(parts[**k]) == door || (back.is_some() && Some(parts[**k]) == back)).count();
         yard_cells[0] += reached;
@@ -238,7 +214,6 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
         yards.test(reached > 0, || format!("home {hi} (building {}): none of {} yard cells reached from the door", h.building, standing.len()));
     }
 
-    // open ground: the person's largest piece, and what share of standing room it holds
     let person_main = part_size.values().copied().max().unwrap_or(0);
     let person_standable: usize = part_size.values().sum();
     let gardens: Vec<Vec<usize>> = layer
@@ -255,7 +230,6 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
         .collect();
     let mut garden_by_animal = vec![false; gardens.len()];
 
-    // dens: each in its species' largest reach set
     let wd = game::wildlife::wd()?;
     let mut dens: BTreeMap<String, Count> = BTreeMap::new();
     let mut ground: BTreeMap<String, Value> = BTreeMap::new();
@@ -284,7 +258,6 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
         }
     }
 
-    // cars and things
     let mut cars = Count::new();
     for (ci, car) in layer.cars.iter().enumerate() {
         let ok = g.f.at(car.p).is_some_and(|k| g.drive[k] || g.road[k] || g.bld[k] != 0 || car.spot == "stand");
@@ -296,7 +269,6 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
         things.test(!inside || t.from.starts_with("building:") || t.from.starts_with("interior:") || t.home.is_some(), || format!("thing {ti} ({}) from {}", t.kind, t.from));
     }
 
-    // references and determinism
     let mut refs = Count::new();
     for (hi, h) in layer.homes.iter().enumerate() {
         refs.test(h.building < map.buildings.len() && h.lot.is_none_or(|l| l < map.lots.len()), || format!("home {hi}"));
@@ -309,13 +281,11 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
     }
     let id = game::map_id(map)?;
     let again = game::build(map, &mut Ledger::default())?;
-    // compared as written (the game crate reads floats back exactly: serde_json float_roundtrip)
     let (built, written) = (serde_json::to_vec(&again)?, std::fs::read(dir.join("game.json"))?);
     let same = built == written;
     let (a, b): (Value, Value) = (serde_json::from_slice(&built)?, serde_json::from_slice(&written)?);
     let differ: Vec<String> = a.as_object().into_iter().flatten().filter(|(k, v)| b.get(k.as_str()) != Some(v)).map(|(k, _)| k.clone()).collect();
 
-    // what the households came to
     let mut sizes: BTreeMap<usize, usize> = BTreeMap::new();
     let mut people = 0;
     for h in &layer.homes {
@@ -339,7 +309,6 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
     for (s, c) in &dens {
         den_json.insert(s.clone(), c.json(n));
     }
-    // the routes: front paths (door to kerb) and cars' drives out (GAM112)
     let (mut walk, mut drive) = (Crossed::default(), Crossed::default());
     for h in layer.homes.iter().filter(|h| h.unit == 0) {
         measure(&g, &d.lawn_classes, &h.path, &mut walk);
@@ -347,7 +316,6 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
     for c in &layer.cars {
         measure(&g, &d.lawn_classes, &c.out, &mut drive);
     }
-    // to the decimetre
     let dm = |x: f64| map::units::round_dp(x, 1);
     Ok(json!({
         "front_paths_m_on_lawn": dm(walk.lawn),

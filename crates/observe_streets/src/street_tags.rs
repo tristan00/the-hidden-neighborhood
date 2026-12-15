@@ -1,51 +1,34 @@
-//! What the street concept reads from tags beyond the cross-section: register lines lending their
-//! facts to the ways they run along, the stated attributes kept on the record, sidewalk tags carried
-//! along a named street, bends rounded between unshared vertices, and the side traffic keeps to.
-
 use map::claims::{matches, Claim, Geom};
 use map::gx::{self, P};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-/// a register's road lines (a national road database) lend the facts they state to the mapped way
-/// they run along, where the way states none
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Register {
-    /// evidence claim kind of register lines (claims of mapped ways themselves are skipped)
     pub kind: String,
-    /// attributes lent
     pub attrs: Vec<String>,
-    /// a register line runs along a way when this share of the way's samples lie within `reach` m
     pub share: f64,
     pub reach: f64,
     pub sample: f64,
 }
 
-/// round the bends of a line between its unshared vertices: each corner becomes a quadratic curve
-/// whose middle is at most `max_offset` from the vertex, sampled every `step_deg` of turn
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bends {
     pub max_offset: f64,
     pub step_deg: f64,
-    /// corners turning less than this (degrees) are left
     pub min_turn: f64,
 }
 
-/// the side traffic keeps to, from mapped roundabouts (they turn left under right-hand traffic) and
-/// divided roads (the other carriageway lies on the left under right-hand traffic)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Side {
-    /// junction tag value of a roundabout
     pub roundabout: String,
-    /// a side is taken when this many ways vote and this share of them agree
     pub min_votes: usize,
     pub share: f64,
 }
 
-/// lend register facts to the roads: the count of ways lent something
 pub fn register(roads: &mut [Claim], evidence: &[Claim], r: &Register) -> usize {
     let own: std::collections::BTreeSet<String> = roads.iter().map(|c| c.fid.clone()).collect();
     let mut by_source: BTreeMap<&str, Vec<&Claim>> = BTreeMap::new();
@@ -78,8 +61,6 @@ pub fn register(roads: &mut [Claim], evidence: &[Claim], r: &Register) -> usize 
             if (samples.len() as f64) < need {
                 continue;
             }
-            // Vote per attribute value across matched register segments so bidirectional overlapping
-            // segments and multi-segment road registers agree when they carry the same value.
             for a in &r.attrs {
                 if c.attrs.contains_key(a) {
                     continue;
@@ -106,8 +87,6 @@ pub fn register(roads: &mut [Claim], evidence: &[Claim], r: &Register) -> usize 
     lent_roads.into_iter().filter(|x| *x).count()
 }
 
-/// the attributes kept on the street record, as stated (preserving `maxspeed_unit` such as mph
-/// from Overture segments when `maxspeed` carries only a bare number)
 pub fn attrs_of(c: &Claim, keys: &[String]) -> BTreeMap<String, String> {
     keys.iter()
         .filter_map(|k| {
@@ -127,7 +106,6 @@ pub fn attrs_of(c: &Claim, keys: &[String]) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// a line with its interior corners rounded
 pub fn round_bends(l: &[P], b: &Bends) -> Vec<P> {
     if l.len() < 3 {
         return l.to_vec();
@@ -141,7 +119,6 @@ pub fn round_bends(l: &[P], b: &Bends) -> Vec<P> {
             out.push(v);
             continue;
         }
-        // the curve's middle lies a quarter of |u2 - u1| times the tangent length from the vertex
         let k = gx::len(gx::sub(u2, u1));
         let t = (b.max_offset / (0.5 * 0.5 * k)).min(gx::dist(a, v) / 2.0).min(gx::dist(v, c) / 2.0);
         let (p0, p2) = (gx::sub(v, gx::mul(u1, t)), gx::add(v, gx::mul(u2, t)));
@@ -156,7 +133,6 @@ pub fn round_bends(l: &[P], b: &Bends) -> Vec<P> {
     out
 }
 
-/// signed turn (radians, left positive) along a line
 fn turning(l: &[P]) -> f64 {
     l.windows(3)
         .map(|w| {
@@ -166,7 +142,6 @@ fn turning(l: &[P]) -> f64 {
         .sum()
 }
 
-/// votes for right-hand traffic from roundabout ways: (right, left)
 pub fn roundabout_votes(roads: &[Claim], s: &Side) -> (usize, usize) {
     let (mut r, mut l) = (0, 0);
     for c in roads.iter().filter(|c| matches(c.s("junction"), &s.roundabout)) {
@@ -182,7 +157,6 @@ pub fn roundabout_votes(roads: &[Claim], s: &Side) -> (usize, usize) {
     (r, l)
 }
 
-/// the side from votes: Some("right" | "left") when enough agree
 pub fn side_of(right: usize, left: usize, s: &Side) -> Option<&'static str> {
     let n = right + left;
     if n < s.min_votes {
@@ -197,8 +171,6 @@ pub fn side_of(right: usize, left: usize, s: &Side) -> Option<&'static str> {
     }
 }
 
-/// sidewalk tags of a named street carried to its pieces that state none, when every piece of the
-/// same name and class that states them agrees (both sides alike); index -> (has, inferred)
 pub fn carried_sidewalks(names: &[(String, String)], tags: &[[Option<bool>; 2]]) -> Vec<Option<bool>> {
     let mut seen: BTreeMap<(String, String), Option<Option<bool>>> = BTreeMap::new();
     for (k, t) in names.iter().zip(tags) {
@@ -218,11 +190,6 @@ pub fn carried_sidewalks(names: &[(String, String)], tags: &[[Option<bool>; 2]])
     names.iter().zip(tags).map(|(k, t)| if *t == [None, None] { seen.get(k).copied().flatten().flatten() } else { None }).collect()
 }
 
-/// Sidewalk presence on street sides no source describes, from how built up each side is: the
-/// building footprint (m^2) standing within `reach` of the side, per metre of street. The relation
-/// is fitted on this place's sides that state their sidewalks: the density above which a side has
-/// one is the threshold that classifies most of them right (fitted only with `min_samples` sides
-/// stating each answer).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fronting {
@@ -230,7 +197,6 @@ pub struct Fronting {
     pub min_samples: usize,
 }
 
-/// footprint per metre on each side (left, right) of each line
 pub fn fronting(lines: &[&[P]], blds: &[(P, f64)], reach: f64) -> Vec<[f64; 2]> {
     lines.iter().map(|l| {
         let len = gx::length(l).max(reach);
@@ -242,14 +208,12 @@ pub fn fronting(lines: &[&[P]], blds: &[(P, f64)], reach: f64) -> Vec<[f64; 2]> 
             }
             let i = i.min(l.len() - 2);
             let t = gx::sub(l[i + 1], l[i]);
-            // left of travel is the positive cross product
             a[if gx::cross(t, gx::sub(*c, q)) > 0.0 { 0 } else { 1 }] += area;
         }
         [a[0] / len, a[1] / len]
     }).collect()
 }
 
-/// the density threshold that best separates sides with a sidewalk from sides without
 pub fn fit_threshold(samples: &[(f64, bool)], min_samples: usize) -> Option<f64> {
     let yes = samples.iter().filter(|s| s.1).count();
     if yes < min_samples || samples.len() - yes < min_samples {
@@ -257,7 +221,6 @@ pub fn fit_threshold(samples: &[(f64, bool)], min_samples: usize) -> Option<f64>
     }
     let mut v = samples.to_vec();
     v.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // right answers with the threshold just below v[i]: the "no"s before it and the "yes"s from it
     let mut best = (0, v[0].0);
     let mut no_before = 0;
     let mut yes_before = 0;
@@ -271,8 +234,6 @@ pub fn fit_threshold(samples: &[(f64, bool)], min_samples: usize) -> Option<f64>
     Some(best.1)
 }
 
-/// whether each class is curbed, from mapped kerbs beside its ways: a class with at least
-/// `min_samples` kerbs stating curb or none takes the majority
 pub fn curbed_by_class(ways: &[(&[P], &str)], kerbs: &[(Vec<P>, bool)], reach: f64, min_samples: usize) -> BTreeMap<String, bool> {
     let mut idx = gx::SegIndex::new();
     for (i, (l, _)) in ways.iter().enumerate() {

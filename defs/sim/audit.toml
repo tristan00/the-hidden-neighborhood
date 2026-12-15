@@ -1,24 +1,10 @@
-# The body audits (crates/sim/src/body/audit.rs): the collision audit (GAM309) and the locomotion
-# trace (GAM311).
-
-# at most 6 solids of each owner kind (buildings, barriers, trees, ...): enough to meet each form
-# (rings, lines, discs) at several sizes without auditing a whole town
 per_kind = 6
-# the test body starts 2 m outside the solid's edge (past a person's stride, 0.7-0.8 m: Pachi &
-# Ji 2005, so it is moving at its gait when it reaches the solid), its goal as far past the far side
 stand_off = 2.0
-# eight compass directions
 directions = 8
 gaits = ["walk", "run"]
-# a red fox (a mid-sized playable kind: it climbs fences and squeezes through gaps), adult
 kind = "red_fox"
 age = 3.0
-# 12 s: long enough to meet the solid and act at it (climb, squeeze, turn) from 2 m off at a walk;
-# a stuck body shows in its last second well before
 run_s = 12.0
-# under 0.05 m in its last second short of its goal: not moving (a walking fox covers about 1 m)
 stuck_m = 0.05
-# the ground is read 0.25 m either side of the feet (a fox's half length), and feet more than
-# 0.05 m under the drawn surface are a fault (half the terrain grid's 0.1 m height rounding)
 probe_m = 0.25
 below_m = 0.05

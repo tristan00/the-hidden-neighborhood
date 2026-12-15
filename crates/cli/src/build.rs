@@ -1,17 +1,12 @@
-//! mapmaker build / verify: the place a command names, built (observe, fill, game) or checked
-//! against held-out sources.
-
 use crate::arg;
 use anyhow::{Context, Result};
 use map::{defs, ledger::Ledger};
 use observe::{build, world::Place};
 use std::path::{Path, PathBuf};
 
-/// the place a command names (lat lon, or --address), with --half and --label, and its output folder
 pub(crate) fn place_of(args: &[String], root: &Path) -> Result<(Place, PathBuf)> {
     let bd: build::BuildDef = defs::load("build")?;
     let half = arg(args, "--half").map(|s| s.parse()).transpose()?.unwrap_or(bd.half);
-    // a named test place (out/<id>) or a development site (out/sites/<id>)
     let named = match (arg(args, "--place"), arg(args, "--site")) {
         (Some(id), _) => Some(map::places::get(&id).map(|p| (p.lat, p.lon, format!("{}, {}, {}", p.name, p.city, p.country), PathBuf::from(&p.id)))?),
         (None, Some(id)) => Some(map::places::site(&id).map(|p| (p.lat, p.lon, format!("{} ({}), {}, {}", p.id, p.kind, p.region, p.country), PathBuf::from("sites").join(&p.id)))?),
@@ -36,7 +31,6 @@ pub(crate) fn place_of(args: &[String], root: &Path) -> Result<(Place, PathBuf)>
     Ok((Place { lat, lon, half, label }, out))
 }
 
-/// observe, fill and game; map.json, game.json and ledger.json in the output folder
 pub fn build(args: &[String], root: &Path) -> Result<()> {
     let (place, out) = place_of(args, root)?;
     let t = std::time::Instant::now();
@@ -50,7 +44,6 @@ pub fn build(args: &[String], root: &Path) -> Result<()> {
     let bytes = serde_json::to_vec(&map)?;
     std::fs::write(out.join("map.json"), &bytes)?;
     std::fs::write(out.join("game.json"), serde_json::to_vec(&layer)?)?;
-    // the written map's content hash and counts (SRC184): two builds that agree hash alike
     let o = &mut ledger.output;
     o.insert("map_hash".into(), serde_json::json!(sources::hash_bytes(&bytes)));
     for (k, n) in [("streets", map.streets.len()), ("lots", map.lots.len()), ("buildings", map.buildings.len()), ("barriers", map.barriers.len()), ("trees", map.trees.len()), ("surfaces", map.surfaces.len()), ("props", map.props.len()), ("shrubs", map.shrubs.len())] {
@@ -74,6 +67,5 @@ pub fn build(args: &[String], root: &Path) -> Result<()> {
 
 pub fn verify(args: &[String], root: &Path) -> Result<()> {
     let (place, out) = place_of(args, root)?;
-    // --regime NAME: every build of the run withholds that regime's source families (defs/verify.toml)
     verify::heldout::run(place, &out, arg(args, "--regime").as_deref())
 }

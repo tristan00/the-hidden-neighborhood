@@ -1,19 +1,3 @@
-//! Building parts (OSM `building:part`, Simple 3D Buildings): towers, wings, spires and setbacks
-//! mapped inside a building's outline, each with its own base (`min_height`, `building:min_level`),
-//! top (`height`, `building:levels`), roof shape and materials. A part belongs to the building whose
-//! outline holds it. When a building has parts they are its volume and its own outline is not
-//! (Simple 3D Buildings: "When a building has any building:part=* areas, the building outline is not
-//! considered for 3D rendering"); the outline that no part covers (the scheme asks parts to fill the
-//! outline, mappers often leave the low main body unmapped) stays a part with the building's own
-//! heights, so no mapped volume is lost.
-//!
-//! A part's top is its stated height first: parts are small and share walls with taller parts, and
-//! the lidar's cells along a shared wall mix both roofs (a 4 m wing beside a 20 m block measures 18 m
-//! in San Jose), so a measured top only stands in where no height is stated, and a disagreement is
-//! logged. The lidar samples leave out the smaller parts overlapping the measured one (a tower on or
-//! through its podium). Then the stated storeys at the building class's storey height; else the building's own
-//! heights, marked inferred.
-
 use crate::building::Def as BDef;
 use crate::{building_height, roof};
 use map::claims::{matches, Claim};
@@ -27,20 +11,14 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// a part's roof shape when none is stated
     unstated_roof: String,
-    /// the outline's uncovered remainder: strips narrower than twice this (m) are where two sources'
-    /// outlines disagree, not building
     remainder_open: f64,
 }
 
-/// whether a part claim is the same element as a building claim (directly or merged into it)
 fn own_element(b: &Claim, c: &Claim) -> bool {
     b.key() == c.key() || b.attrs.get("also_from").and_then(|v| v.as_array()).is_some_and(|v| v.iter().any(|k| k.as_str() == Some(&c.key())))
 }
 
-/// the height raster building_height measures in (lidar, else a surface-minus-terrain model), when
-/// the place has one
 type Lidar = Option<building_height::Height>;
 
 pub fn run(w: &mut World) -> Result<()> {
@@ -55,8 +33,6 @@ pub fn run(w: &mut World) -> Result<()> {
         return Ok(());
     }
     let lidar: Lidar = building_height::height_raster(w, &hd).ok();
-    // each part to the building whose outline it overlaps most (a raised part may overhang the
-    // outline: a balcony, an upper floor over the street)
     use rayon::prelude::*;
     let boxes: Vec<Option<geo::Rect>> = w.bld.iter().map(|b| b.poly.bounding_rect()).collect();
     enum Match {

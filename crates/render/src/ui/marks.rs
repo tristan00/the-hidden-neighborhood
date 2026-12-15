@@ -1,9 +1,3 @@
-//! Screenshots and marks in the window. The screenshot key saves the window to the captures folder
-//! (defs/render/window.toml) under the map's build directory; the mark key adds a numbered note to
-//! the marks file there (time, position, latitude and longitude, street, lot, building) with a
-//! screenshot of its own: the quickest way to flag what looks wrong. A failed save is shown, never
-//! dropped.
-
 use super::hud::{here, Notice};
 use super::settings::Settings;
 use crate::camera::controls::View;
@@ -13,16 +7,13 @@ use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use std::path::{Path, PathBuf};
 
-/// the build directory the map was read from
 #[derive(Resource)]
 pub struct MapDir(pub PathBuf);
 
-/// the next free number for a file `stem-N.png` in `dir`
 pub fn next(dir: &Path, stem: &str) -> usize {
     (1..).find(|n| !dir.join(format!("{stem}-{n}.png")).exists()).unwrap_or(1)
 }
 
-/// a mark's note, numbered
 pub fn note(n: usize, map: &map::schema::Map, x: f64, y: f64, when: &str) -> String {
     let h = here(map, x, y);
     let mut s = format!("## {n}\n- {when}\n- x {x:.1}, y {y:.1} ({:.6}, {:.6})\n", h.lat, h.lon);

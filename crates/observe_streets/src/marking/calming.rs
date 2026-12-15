@@ -1,9 +1,3 @@
-//! What a source maps on the carriageway beyond paint: traffic calming (humps, tables, cushions,
-//! raised crossings, chicanes) across the carriageway of the street it lies on, with the profile
-//! its type has in the cited design guides; mini roundabouts as a painted disc of the stated
-//! diameter (else the guides'), its arrows turning the way traffic goes round (anticlockwise where
-//! traffic keeps right).
-
 use super::Def as MDef;
 use map::claims::matches;
 use map::gx::{self, P};
@@ -16,16 +10,13 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields)]
 pub struct Def {
     kind: String,
-    /// type -> [length along the street, height] (m)
     profile: BTreeMap<String, [f64; 2]>,
-    /// types not across the whole carriageway (a cushion leaves room for wide wheelbases): share of its width
     partial: BTreeMap<String, f64>,
     reach: f64,
     mini_kind: String,
     mini_type: String,
     mini_diameter: f64,
     diameter_valid: [f64; 2],
-    /// sides of the disc's outline
     sides: usize,
     ring_width: f64,
 }
@@ -61,7 +52,6 @@ pub fn run(w: &mut World, md: &MDef, out: &mut Vec<Marking>) {
     if unknown > 0 {
         w.ledger.gap("traffic calming", format!("{unknown} mapped of a type with no profile in marking.calming.profile"));
     }
-    // mini roundabouts
     let side = w.map.meta.driving_side.clone();
     let mut minis = 0;
     for c in w.facts.get(&d.mini_kind).iter().filter(|c| matches(c.s("type"), &d.mini_type)) {

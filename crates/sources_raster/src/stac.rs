@@ -1,10 +1,3 @@
-//! Rasters published as cloud-optimised GeoTIFFs (COG), found through a STAC API search, a static
-//! STAC catalogue, or their place on a fixed grid, read by HTTP range over the place only (a window
-//! of each file, not the file) and reprojected to the map's Web Mercator grid by the runner script
-//! (tools/cog_raster.py, GDAL through rasterio). Elevation models (surface and terrain), imagery.
-//! Several files over the place make one mosaic, newest first; older ones fill only what newer ones
-//! leave empty.
-
 use sources_core::reproject::{self, Runner};
 use sources_core::template::fill;
 use sources_core::Got;
@@ -24,21 +17,15 @@ use std::process::Command;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// each layer: files of one product, giving one or more bands
     layers: Vec<Layer>,
-    /// a band computed as the difference of two others: [name, a, b] gives name = a - b
     #[serde(default)]
     difference: Option<[String; 3]>,
-    /// ground metres per pixel asked for (the product's own resolution)
     pixel_m: f64,
-    /// the largest grid side (px) read at once; a larger square is an error, not a silent cut
     max_px: usize,
-    /// more no-data in the first band than this share: no coverage here
     max_nodata_share: f64,
     script: String,
     python: String,
     packages: Vec<(String, String)>,
-    /// how box corners are reprojected (grid items only)
     #[serde(default)]
     reproject: Option<Runner>,
 }
@@ -47,66 +34,39 @@ struct Params {
 #[serde(deny_unknown_fields)]
 struct Layer {
     items: Items,
-    /// the item's asset to read: a pattern on asset keys (see `claims::matches`: `*_0.5_2056_5728.tif`)
     #[serde(default)]
     asset: Option<String>,
-    /// names of the bands read, in order
     bands: Vec<String>,
-    /// the file's band numbers they come from (1-based); 1, 2, ... when absent
     #[serde(default)]
     source_bands: Vec<usize>,
-    /// GDAL resampling: bilinear for continuous values (elevation), nearest for classes
     resampling: String,
-    /// a value in the file meaning no data, besides the file's own nodata tag
     #[serde(default)]
     nodata: Option<f64>,
-    /// files read at most over a place; more is an error
     max_files: usize,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 enum Items {
-    /// a STAC API answering items over a lon/lat box: `url` with {s} {w} {n} {e}, followed through
-    /// `rel: next` links for at most `max_pages` pages
     Api {
         url: String,
         max_pages: usize,
-        /// a tile's identity (template on the item's properties and `id`, see las_tiles `fill`):
-        /// editions of one tile share it and only the greatest `edition` is read; absent: every item
         #[serde(default)]
         key: Option<String>,
-        /// orders items: the greatest is read first
         edition: String,
     },
-    /// a static STAC catalogue: its child collections whose href matches `child`, those whose
-    /// spatial extent reaches the place, newest (end of temporal extent) first; their items whose
-    /// bbox reaches the place
     Static {
         catalog: String,
         child: String,
-        /// item documents fetched at most (each collection's item links are fetched to read their
-        /// boxes): more is an error
         max_items: usize,
-        /// items named by their map sheet: their boxes come from their names, no item is fetched
         #[serde(default)]
         sheets: Option<Sheets>,
     },
-    /// files named by their place on a square grid in EPSG `crs`: `url` with {x} {y}, the cell's
-    /// south-west corner (a multiple of `size`), or {xi} {yi}, the same corner counted in cells
     Grid { crs: u32, size: f64, url: String },
-    /// a tile catalogue answering GeoJSON features over a lon/lat box (a WFS GetFeature): `url` with
-    /// {s} {w} {n} {e}; each feature's `link` property is its file (`prefix` put before a link
-    /// written without a scheme), newest `edition` first
     Catalogue { url: String, link: String, #[serde(default)] prefix: String, edition: String },
-    /// files listed in a public bucket under prefixes named by the place's UTM cell (listing.rs)
     Listing(crate::listing::Listing),
 }
 
-/// A national map-sheet grid as data: sheets `width` x `height` in EPSG `crs`, the first row's top
-/// at `top` and column 0's left edge at `left`; a sheet is named by two row letters (from `letters`,
-/// counted from `first_row`) and its column number. An item `<sheet>_<scale>_<row><col>` is one cell
-/// of the sheet cut into `whole / scale` cells a side, rows and columns counted from 1 (north-west).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Sheets {
@@ -118,12 +78,10 @@ struct Sheets {
     letters: String,
     first_row: String,
     whole: f64,
-    /// the file beside the item document: the item's href with `.json` replaced by this
     asset_ext: String,
 }
 
 impl Sheets {
-    /// the item's box [minx, miny, maxx, maxy] in `crs`, from its name
     fn cell(&self, name: &str) -> Option<[f64; 4]> {
         let mut it = name.split('_');
         let (sheet, scale, rc) = (it.next()?, it.next()?.parse::<f64>().ok()?, it.next()?);
@@ -152,7 +110,6 @@ fn bbox_of(v: &Value) -> Vec<f64> {
     v.as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).collect()).unwrap_or_default()
 }
 
-/// an href relative to the document it was read from
 fn join(base: &str, href: &str) -> String {
     if href.contains("://") {
         return href.to_string();
@@ -171,14 +128,12 @@ fn join(base: &str, href: &str) -> String {
     parts.join("/")
 }
 
-/// the item's asset url for the layer
 fn asset(item: &Value, base: &str, pat: &str) -> Result<String> {
     let assets = item["assets"].as_object().context("item without assets")?;
     let (_, a) = assets.iter().find(|(k, _)| matches(Some(k), pat)).with_context(|| format!("item {} has no asset {pat} (has {:?})", item["id"], assets.keys().collect::<Vec<_>>()))?;
     Ok(join(base, a["href"].as_str().context("asset without href")?))
 }
 
-/// the files of a layer over the box, in order of preference
 fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache: &std::path::Path) -> Result<(Vec<String>, String)> {
     let (s, w, n, e) = bbox;
     let pat = || l.asset.as_deref().with_context(|| format!("{}: a STAC layer needs `asset`", m.id));
@@ -205,7 +160,6 @@ fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache:
                 let it = it.clone();
                 move |k: &str| if k == "id" { Some(it["id"].clone()) } else { it["properties"].get(k).cloned() }
             };
-            // (edition, key, url): the greatest edition per key
             let mut best: BTreeMap<String, (String, String)> = BTreeMap::new();
             for (i, it) in items.as_array().cloned().unwrap_or_default().iter().enumerate() {
                 let g = get(it);
@@ -231,7 +185,6 @@ fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache:
                 .net_map(|u| Ok((u.clone(), net::cached_json(&cache.join(format!("col_{}.json", net::hash8(u))), || net::get_json_named(u))?.0)))
                 .into_iter()
                 .collect::<Result<_>>()?;
-            // collections reaching the place, newest first (the end of their temporal extent)
             let mut hits: Vec<(String, String, Vec<String>)> = cols
                 .iter()
                 .filter(|(_, c)| c["extent"]["spatial"]["bbox"].as_array().is_some_and(|bs| bs.iter().any(|b| intersects(&bbox_of(b), bbox))))
@@ -245,7 +198,6 @@ fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache:
             if let Some(g) = sheets {
                 return by_sheet(p, g, &hits, bbox);
             }
-            // the newest collections first, up to max_items items (at least one collection)
             let mut n_items = 0;
             let n_all: usize = hits.iter().map(|h| h.2.len()).sum();
             hits.retain(|h| {
@@ -302,9 +254,6 @@ fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache:
     }
 }
 
-/// the files of collections whose items are map-sheet cells: the cells over the place, read from
-/// the item names, newest collection first; the note names the collections that gave files and the
-/// newest one's end date (flown=, the end of its capture)
 fn by_sheet(p: &Params, g: &Sheets, hits: &[(String, String, Vec<String>)], bbox: (f64, f64, f64, f64)) -> Result<(Vec<String>, String)> {
     let r = p.reproject.as_ref().context("sheet items need `reproject`")?;
     let (x0, y0, x1, y1) = reproject::bboxes_to(r, &[bbox], g.crs)?[0];
@@ -326,7 +275,6 @@ fn by_sheet(p: &Params, g: &Sheets, hits: &[(String, String, Vec<String>)], bbox
     Ok((out, format!("{flown}{} collection(s) give files: {}", used.len(), used.iter().map(|u| u.1.as_str()).collect::<Vec<_>>().join(", "))))
 }
 
-/// editions compare as numbers when both are, else as text (ISO dates order as text)
 fn cmp_edition(a: &str, b: &str) -> std::cmp::Ordering {
     match (a.parse::<f64>(), b.parse::<f64>()) {
         (Ok(x), Ok(y)) => x.total_cmp(&y),
@@ -340,9 +288,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let (s, w, n, e) = bbox;
     let (mw, ms) = merc(s, w);
     let (me, mn) = merc(n, e);
-    // the map's grid, as the wms adapter makes it: Mercator metres per ground metre here
     let k = 1.0 / proj.lat0.to_radians().cos();
-    // coarser than pixel_m where the place would take more than max_px a side
     let res = (p.pixel_m * k).max((me - mw).max(mn - ms) / p.max_px as f64);
     let (pw, ph) = (((me - mw) / res).ceil() as usize, ((mn - ms) / res).ceil() as usize);
     let gbox = [mw, mn - ph as f64 * res, mw + pw as f64 * res, mn];

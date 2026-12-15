@@ -1,5 +1,3 @@
-//! Building a map: sources -> claims -> facts and evidence -> concepts in pipeline order -> map.
-
 use map::defs;
 use crate::fuse;
 use map::ledger::Ledger;
@@ -14,9 +12,7 @@ use std::time::Instant;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuildDef {
-    /// default half-size of the map square, metres
     pub half: f64,
-    /// data is fetched this far beyond the square, so edges are built from real context
     pub margin: f64,
 }
 
@@ -24,22 +20,18 @@ pub struct BuildDef {
 #[serde(deny_unknown_fields)]
 pub struct Pipeline {
     pub build: Vec<String>,
-    /// run by crates/fill and crates/game
     #[serde(default)]
     pub fill: Vec<String>,
     #[serde(default)]
     pub game: Vec<String>,
 }
 
-/// Runs the concept a pipeline names, or None if no concept has that name (crates/concepts).
 pub type Concepts = dyn Fn(&str, &mut World) -> Option<Result<()>> + Sync;
 
 pub fn build(place: Place, ledger: Ledger, concepts: &Concepts) -> (Result<map::schema::Map>, Ledger) {
     build_with(place, ledger, concepts, |_| {})
 }
 
-/// Build, letting `adjust` change what the sources delivered before anything uses it (held-out
-/// verification withholds data this way).
 pub fn build_with(place: Place, ledger: Ledger, concepts: &Concepts, adjust: impl FnOnce(&mut sources::Fetched)) -> (Result<map::schema::Map>, Ledger) {
     let mut ledger = ledger;
     let res = (|| -> Result<World> {
@@ -60,16 +52,11 @@ pub fn build_with(place: Place, ledger: Ledger, concepts: &Concepts, adjust: imp
     }
 }
 
-/// Fuse what the sources delivered and run every concept in pipeline order.
 pub fn assemble(place: Place, fetched: sources::Fetched, ledger: Ledger, concepts: &Concepts) -> Result<World> {
     assemble_until(place, fetched, ledger, None, concepts)
 }
 
-/// As `assemble`, stopping after the concept `until` (held-out checks of what earlier concepts make
-/// need not run the rest).
 pub fn assemble_until(place: Place, mut fetched: sources::Fetched, mut ledger: Ledger, until: Option<&str>, concepts: &Concepts) -> Result<World> {
-    // registration first: rasters onto their references, then each vector source as a whole onto
-    // the lidar or another kind, so fusion and every concept read registered data
     let t = Instant::now();
     crate::register::run(&mut fetched.rasters, place.half, &mut ledger)?;
     crate::register_vector::run(&mut fetched.facts, &fetched.rasters, place.half, &mut ledger)?;
@@ -82,7 +69,6 @@ pub fn assemble_until(place: Place, mut fetched: sources::Fetched, mut ledger: L
     w.map.meta.attribution = fetched.attribution;
     w.map.meta.known = fetched.complete;
     transit(&mut w)?;
-    // a trained model's rates for the whole place (sources::trained site_rate claims)
     for c in w.facts.get("site_rate") {
         for (k, v) in c.attrs.iter().filter(|(k, _)| !k.ends_with(":inferred")) {
             if let Some(x) = v.as_f64() {
@@ -118,8 +104,6 @@ pub fn assemble_until(place: Place, mut fetched: sources::Fetched, mut ledger: L
     Ok(w)
 }
 
-/// Aggregate local census claims (`census_cell` preferred over `census_area`, then by priority)
-/// into `map.meta.rates` so households and traffic use real local demographics instead of national averages.
 fn census_rates(w: &mut World) {
     let cells: Vec<(bool, &map::claims::Claim)> = w
         .facts
@@ -132,9 +116,6 @@ fn census_rates(w: &mut World) {
     if cells.is_empty() {
         return;
     }
-    // Prefer finer grid cells over area aggregates, and higher-priority claims within each tier,
-    // per metric so a fine grid (e.g. Filosofi) wins where it publishes while a commune/region
-    // table (e.g. INSEE RP vehicles) still fills metrics the grid omits.
     let wmean = |pick: &dyn Fn(&map::claims::Claim) -> Option<(f64, f64)>| -> Option<(f64, String)> {
         let mut best_rank: Option<(bool, i64)> = None;
         let (mut num, mut den) = (0.0, 0.0);
@@ -163,7 +144,6 @@ fn census_rates(w: &mut World) {
     let pos = |c: &map::claims::Claim, k: &str| c.f(k).filter(|x| *x >= 0.0);
     let pop = |c: &map::claims::Claim| c.f("population").filter(|x| *x > 0.0);
     let hh = |c: &map::claims::Claim| c.f("households").filter(|x| *x > 0.0).or_else(|| pop(c));
-    // mean household size from 1..8+ person household buckets when no direct mean is published
     let hh_from_buckets = |c: &map::claims::Claim| -> Option<(f64, f64)> {
         const BUCKETS: &[(&str, f64)] = &[
             ("households_1_person", 1.0),
@@ -225,7 +205,6 @@ fn census_rates(w: &mut World) {
         if let Some(u18) = pos(c, "persons_0_17") {
             return Some(((u18 / tot).clamp(0.0, 1.0), tot));
         }
-        // 5-year census age bands (e.g. UK ONS TS007A): 0-14 + 3/5 of 15-19 = ages 0-17
         let u18 = pos(c, "persons_0_4")? + pos(c, "persons_5_9")? + pos(c, "persons_10_14")? + 0.6 * pos(c, "persons_15_19")?;
         Some(((u18 / tot).clamp(0.0, 1.0), tot))
     };
@@ -237,7 +216,6 @@ fn census_rates(w: &mut World) {
         let s65 = pos(c, "persons_65_69")? + pos(c, "persons_70_74")? + pos(c, "persons_75_79")? + pos(c, "persons_80_84")? + pos(c, "persons_85_plus")?;
         Some(((s65 / tot).clamp(0.0, 1.0), tot))
     };
-    // mean dwelling floor area (m2) from bracketed utility-area counts (e.g. SSB 06513)
     let area_from_buckets = |c: &map::claims::Claim| -> Option<(f64, f64)> {
         const BUCKETS: &[(&str, f64)] = &[
             ("dwellings_lt_30", 24.0),
@@ -304,7 +282,6 @@ fn census_rates(w: &mut World) {
 fn finish(w: &mut World) {
     let mut remap = vec![usize::MAX; w.bld.len()];
     for (i, b) in w.bld.iter().enumerate() {
-        // a building reaching into the square is in the map whole (a share rule would drop a large one on the edge)
         if b.poly.intersection(&w.bounds).unsigned_area() > map::gx::gd().sliver_area {
             remap[i] = w.map.buildings.len();
             let mut rec = b.b.clone();
@@ -313,7 +290,6 @@ fn finish(w: &mut World) {
         }
     }
     let keep = |i: &usize| (remap[*i] != usize::MAX).then(|| remap[*i]);
-    // a building attached to another refers to it by its index while the map is built
     for b in w.map.buildings.iter_mut() {
         b.attached_to = b.attached_to.and_then(|i| keep(&i));
     }
@@ -347,7 +323,6 @@ struct Period {
     to_h: f64,
 }
 
-/// the timetable sources' stops on the map, with their headways per period (defs/transit.toml)
 fn transit(w: &mut World) -> anyhow::Result<()> {
     let d: Periods = map::defs::load("transit")?;
     let mut out = vec![];
@@ -461,4 +436,3 @@ mod tests {
         assert!((w.map.meta.rates["two_cars_share"].0 - 0.09).abs() < 1e-6);
     }
 }
-

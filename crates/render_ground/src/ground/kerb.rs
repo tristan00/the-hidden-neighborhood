@@ -1,9 +1,3 @@
-//! Kerbs: a kerb stone chained along each kerb line (a profile with its top edges chamfered, drawn
-//! along every segment, its bed on the ground), as high as the map says; a kerb line with no height
-//! is drawn flush, a stripe that shows where the kerb runs. Where a raised kerb ends against a
-//! lowered one (a dropped kerb at a crossing or a drive) it slopes down to it over the flare length
-//! (defs/render/curbs.toml).
-
 use anyhow::Result;
 use map::schema::{Curb, Map};
 use render_kit::plane::dir;
@@ -15,14 +9,11 @@ use serde::Deserialize;
 struct Def {
     width: f64,
     chamfer: f64,
-    /// a raised kerb's end within this of a lowered kerb's end meets it (m)
     join: f64,
     flare: f64,
     colour: Rgb,
 }
 
-/// the kerb's height at a distance along it: its own, sloping over the flare to a lowered kerb
-/// that meets an end
 fn height_at(s: f64, len: f64, h: f64, ends: [Option<f64>; 2], flare: f64) -> f64 {
     let mut z = h;
     for (k, low) in ends.iter().enumerate() {
@@ -36,8 +27,6 @@ fn height_at(s: f64, len: f64, h: f64, ends: [Option<f64>; 2], flare: f64) -> f6
     z
 }
 
-/// Douglas-Peucker simplification of a curb polyline, collapsing dense nearly-collinear
-/// raster-traced vertices while preserving endpoints and curves within `tol` metres
 fn simplify_line(pts: &[Pt], tol: f64) -> Vec<Pt> {
     if pts.len() <= 2 {
         return pts.to_vec();
@@ -86,7 +75,6 @@ pub fn draw(b: &mut Builder, map: &Map) -> Result<()> {
         let ends = [meets(*first), meets(*last)];
         let len: f64 = line.windows(2).filter_map(|s| dir(s[0], s[1])).map(|x| x.1).sum();
         let n_segs = line.len().saturating_sub(1);
-        // the line cut where a flare starts, so each piece slopes evenly
         let mut along = 0.0;
         for (si, s) in line.windows(2).enumerate() {
             let Some((u, l)) = dir(s[0], s[1]) else { continue };
@@ -111,8 +99,6 @@ pub fn draw(b: &mut Builder, map: &Map) -> Result<()> {
     Ok(())
 }
 
-/// a kerb stone from a to e, its top rising from ha to he, its top edges chamfered; skips the
-/// buried bottom face and internal joint caps between consecutive segments
 #[allow(clippy::too_many_arguments)]
 fn stone(b: &mut Builder, a: Pt, e: Pt, ha: f64, he: f64, cap_start: bool, cap_end: bool, d: &Def, paint: &Paint) {
     let Some((u, _)) = dir(a, e) else { return };
@@ -125,7 +111,6 @@ fn stone(b: &mut Builder, a: Pt, e: Pt, ha: f64, he: f64, cap_start: bool, cap_e
     };
     let (sa, se) = (section(a, ha), section(e, he));
     let k = sa.len();
-    // skip i = 0 (buried bottom face resting on the ground)
     for i in 1..k {
         let j = (i + 1) % k;
         b.quad(sa[i], sa[j], se[j], se[i], paint);

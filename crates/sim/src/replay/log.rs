@@ -1,7 +1,3 @@
-//! The action log: the run's spec, the map and game files it was made from (by hash), every command
-//! with its tick, and the state hash every so often. A log is a save: loading replays it and checks
-//! every hash on the way, so a save from another build or another map is refused, not misread.
-
 use super::def;
 use super::hash::of_bytes;
 use crate::act::Command;
@@ -13,25 +9,20 @@ use std::sync::Arc;
 
 const HEADER: &str = "# sim log v1";
 
-/// a save slot's file extension
 pub const SAVE_EXT: &str = "simlog";
 
-/// a run that writes its log as it goes
 pub struct Recorder {
     pub sim: Sim,
     pub lines: Vec<String>,
 }
 
 impl Recorder {
-    /// start a run from the map and game files' text
     pub fn new(map_json: &str, game_json: &str, spec: Spec) -> Result<Recorder> {
         let map: Map = serde_json::from_str(map_json).context("map.json")?;
         let layer: GameLayer = serde_json::from_str(game_json).context("game.json")?;
         Recorder::of(map, layer, files(map_json, game_json), spec)
     }
 
-    /// start a run from the map and game layer already read, `files` naming their files' bytes
-    /// (`files`)
     pub fn of(map: impl Into<Arc<Map>>, layer: impl Into<Arc<GameLayer>>, files: String, spec: Spec) -> Result<Recorder> {
         let lines = vec![HEADER.to_string(), format!("spec {}", serde_json::to_string(&spec)?), format!("files {files}")];
         Ok(Recorder { sim: Sim::new(map, layer, spec)?, lines })
@@ -58,12 +49,10 @@ impl Recorder {
     }
 }
 
-/// the save slot `name` in a saves folder: one log file a slot
 pub fn slot(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     dir.join(format!("{name}.{SAVE_EXT}"))
 }
 
-/// the saves in a folder: (slot name, path, last written), newest first
 pub fn slots(dir: &std::path::Path) -> Result<Vec<(String, std::path::PathBuf, std::time::SystemTime)>> {
     let mut v = vec![];
     let Ok(rd) = std::fs::read_dir(dir) else { return Ok(v) };
@@ -79,20 +68,16 @@ pub fn slots(dir: &std::path::Path) -> Result<Vec<(String, std::path::PathBuf, s
     Ok(v)
 }
 
-/// the map and game files a log was made from, by the hashes of their bytes
 pub fn files(map_json: &str, game_json: &str) -> String {
     format!("{:016x} {:016x}", of_bytes(map_json.as_bytes()), of_bytes(game_json.as_bytes()))
 }
 
-/// replay a log against the map and game files, checking every hash; the run at its end
 pub fn replay(map_json: &str, game_json: &str, log: &str) -> Result<Sim> {
     let map: Map = serde_json::from_str(map_json).context("map.json")?;
     let layer: GameLayer = serde_json::from_str(game_json).context("game.json")?;
     Ok(resume(map, layer, &files(map_json, game_json), log)?.sim)
 }
 
-/// a log replayed against the map and game layer already read (`files` naming their files' bytes),
-/// checking every hash: the run at the log's end, still recording (a loaded save goes on)
 pub fn resume(map: impl Into<Arc<Map>>, layer: impl Into<Arc<GameLayer>>, files: &str, log: &str) -> Result<Recorder> {
     let mut lines = log.lines();
     if lines.next() != Some(HEADER) {

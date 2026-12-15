@@ -1,9 +1,3 @@
-//! Lot: what the sources could not see on lots. Lot edges hidden from the observing sources (under
-//! tree crowns, or everywhere when no lidar looked for fences) get fences at the place's measured
-//! share of fenced edges by side (front, side, back), in the measured mix of kinds, forms and
-//! heights; filled fences get gates at the measured rate and every fenced-in lot one way out;
-//! `access` adds drives, walks and patios. Values in `defs/fill/lot.toml`.
-
 mod access;
 
 use crate::check::Check;
@@ -19,26 +13,17 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Def {
-    /// samples along a lot edge this far apart (m)
     pub sample: f64,
-    /// a barrier within this distance (m) of a sample runs on the edge
     pub reach: f64,
-    /// observing gaps that leave every lot edge unseen (the fence detectors did not run)
     pub unseen_if_gap: Vec<String>,
-    /// fewer observed edges of a side than this and the share is not measured (nothing is filled)
     pub min_edges: usize,
-    /// fewer observed gates than this and the gate rate and width are not measured
     pub min_gates: usize,
-    /// gate width (m) when too few gates are observed
     pub gate_width: Vec<Cited>,
-    /// a filled fence shorter than this (m) is left out
     pub min_length: f64,
-    /// lots of these uses (regex-free: exact values, `*` for any) get fences
     pub uses: Vec<String>,
     pub access: access::Def,
 }
 
-/// a sample is hidden from above when it lies under a tree's crown
 pub struct Crowns {
     near: Near,
     r: Vec<f64>,
@@ -62,7 +47,6 @@ impl Crowns {
         }
         self.near.any_within(q, self.max, |i, d2| d2 <= self.r[i] * self.r[i])
     }
-    /// whether most of a line lies under crowns
     pub fn hides_line(&self, l: &[P], step: f64) -> bool {
         let pts = samples(l, step);
         pts.iter().filter(|q| self.hides(**q)).count() * 2 > pts.len()
@@ -97,7 +81,6 @@ struct Edge {
     lot: usize,
     line: Vec<P>,
     side: &'static str,
-    /// observed barriers on it
     on: Vec<usize>,
     hidden: bool,
 }
@@ -120,7 +103,6 @@ fn edges(c: &Ctx, d: &Def) -> Vec<Edge> {
         let front = crate::anchor::lot::front(l).map(|x| x.1);
         let ccw = r.windows(2).map(|w| gx::cross(w[0], w[1])).sum::<f64>() > 0.0;
         for w in r.windows(2) {
-            // an edge two lots share is one fence
             let key = if (w[0].x, w[0].y) < (w[1].x, w[1].y) { format!("{:?}{:?}", w[0], w[1]) } else { format!("{:?}{:?}", w[1], w[0]) };
             if !seen_keys.insert(key) || gx::dist(w[0], w[1]) < d.min_length {
                 continue;
@@ -145,7 +127,6 @@ fn edges(c: &Ctx, d: &Def) -> Vec<Edge> {
 
 fn fences(c: &mut Ctx, d: &Def) -> Result<()> {
     let es = edges(c, d);
-    // measured on the edges the sources could see
     let mut share: BTreeMap<&str, (f64, f64, usize)> = BTreeMap::new();
     let mut mix: BTreeMap<&str, Dist> = BTreeMap::new();
     let mut heights: BTreeMap<String, Vec<f64>> = BTreeMap::new();
@@ -213,12 +194,10 @@ fn fences(c: &mut Ctx, d: &Def) -> Result<()> {
     Ok(())
 }
 
-/// gates on filled fences at the observed rate per length, and one on every lot fenced all round
 fn gates(c: &mut Ctx, d: &Def) {
     let m = &*c.map;
     let fenced: Vec<&Barrier> = m.barriers.iter().filter(|b| b.filled_by.is_empty() && matches!(b.kind.as_str(), "fence" | "wall" | "hedge")).collect();
     let length: f64 = fenced.iter().map(|b| gx::length(&line(&b.line))).sum();
-    // gates people walk through: vehicle gates are the drives' (lot access), not a fence's
     let observed: Vec<f64> = fenced.iter().flat_map(|b| b.gates.iter().filter(|g| g.filled_by.is_empty() && !g.vehicle).map(|g| g.to - g.from)).collect();
     let n = observed.len();
     let per = (n > 0).then(|| length / n as f64);
@@ -239,7 +218,6 @@ fn gates(c: &mut Ctx, d: &Def) {
             by_rate += 1;
         }
     }
-    // a lot whose edges are all fenced, with no gate, gets one on its longest filled front or side fence
     let m = &*c.map;
     let mut need = vec![];
     for (li, l) in m.lots.iter().enumerate() {
@@ -250,7 +228,6 @@ fn gates(c: &mut Ctx, d: &Def) {
         let Some(r) = l.rings.first().map(|r| line(r)) else { continue };
         let ring_len = gx::length(&r);
         let fenced_len: f64 = mine.iter().map(|&i| gx::length(&line(&m.barriers[i].line))).sum();
-        // fenced all round: the barriers cover the ring (overlaps aside)
         if fenced_len < ring_len - d.sample * r.len() as f64 {
             continue;
         }
@@ -269,7 +246,6 @@ fn gates(c: &mut Ctx, d: &Def) {
     c.ledger.infer("fill/lot: gates giving a fenced-in lot a way out", way_out);
 }
 
-/// 5.2 m garage access aprons `(door_pt, outer_pt, width)` across all buildings
 fn garage_aprons(buildings: &[map::schema::Building]) -> Vec<(P, P, f64)> {
     buildings
         .iter()
@@ -282,7 +258,6 @@ fn garage_aprons(buildings: &[map::schema::Building]) -> Vec<(P, P, f64)> {
         .collect()
 }
 
-/// open any barrier (observed or filled) where a garage apron, driveway, or front walk crosses it
 fn open_crossings(c: &mut Ctx, d: &Def) {
     let aprons = garage_aprons(&c.map.buildings);
     let mut ways: Vec<(geo::MultiPolygon, geo::Rect, bool)> = vec![];

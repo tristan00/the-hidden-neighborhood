@@ -1,11 +1,3 @@
-//! Ground surfaces, each kind in its layer, its palette colour and its material (asphalt, paving,
-//! grass, water, ...: defs/render/surfaces.toml, so the material table can give each its look), in
-//! the unstated colour where neither table has the kind. A raised surface (a sidewalk behind a
-//! kerb) shows its edge down to the ground. Every surface lies on the ground with its smooth normals
-//! (water at the level the terrain gives over it); one the table sinks lies `sunk` under the ground
-//! with a `rim` round it where the table gives one (a pool's coping). Asphalt near a street whose
-//! source states its smoothness is drawn worn by it.
-
 use super::layers::Layers;
 use super::palette::Palette;
 use anyhow::Result;
@@ -20,7 +12,6 @@ use std::collections::BTreeMap;
 struct Kind {
     material: String,
     sunk: f64,
-    /// a rim this wide, this high over the ground, in this colour
     rim: [f64; 2],
     rim_colour: Rgb,
 }
@@ -33,8 +24,6 @@ struct Def {
     wear: Wear,
 }
 
-/// road wear by the smoothness a street's source states (VIS-122, STR099): a surface of `kinds`
-/// takes the nearest street within `reach` (m) and is drawn `share[smoothness]` of the way to `worn`
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Wear {
@@ -44,7 +33,6 @@ struct Wear {
     share: BTreeMap<String, f64>,
 }
 
-/// the smoothness of the nearest street within reach of p that states one
 fn smoothness(map: &Map, p: [f64; 2], reach: f64) -> Option<&str> {
     let seg = |a: [f64; 2], b: [f64; 2]| {
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
@@ -65,8 +53,6 @@ fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
     [c(a[0], b[0]), c(a[1], b[1]), c(a[2], b[2])]
 }
 
-/// triangulates `poly` and subdivides any triangle that spans terrain curvature so ground surfaces
-/// conform tightly to the underlying terrain grid instead of letting terrain humps poke through
 fn cap_on_ground(b: &mut Builder, poly: &[&Vec<Pt>], dz: f64, paint: &Paint) {
     let Some(g) = b.ground().cloned() else {
         b.cap(poly, &|_| dz, paint);
@@ -117,7 +103,6 @@ fn cap_on_ground(b: &mut Builder, poly: &[&Vec<Pt>], dz: f64, paint: &Paint) {
     }
 }
 
-/// subdivides long ring edges to follow terrain curvature on raised-surface side walls
 fn densify_ring(ring: &[Pt], max_step: f64) -> Vec<Pt> {
     let n = ring.len();
     let mut out = Vec::with_capacity(n);
@@ -190,7 +175,6 @@ mod tests {
 
     #[test]
     fn road_cap_subdivides_over_convex_terrain_hump() {
-        // 40 m x 10 m road strip over a 2 m terrain grid with a +0.15 m convex crown in the middle
         let (nx, ny, cell) = (25, 11, 2.0);
         let mut z = vec![0.0f32; nx * ny];
         for j in 0..ny {
@@ -207,7 +191,6 @@ mod tests {
         let pieces = b.finish();
         let mesh = &pieces[0].mesh;
         assert!(mesh.positions.len() > 20, "expected subdivided road triangles, got {} verts", mesh.positions.len());
-        // every vertex near x=0 must sit above the 0.15 m hump, not at z=0.015
         let mid_max_z = mesh.positions.iter().filter(|p| p[0].abs() < 2.5).map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
         assert!(mid_max_z > 0.15, "expected road mesh to rise over terrain crown (>0.15 m), got {mid_max_z}");
     }

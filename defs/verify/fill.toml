@@ -1,28 +1,9 @@
-# Checks of filled things (crates/verify/src/fill.rs).
-
-# A crawlspace is entered by an access panel (IRC 2021 R408.4: an 18 x 24 in opening through the
-# floor or the foundation wall), not by a door or stair: nothing needs to reach it.
 unreached_ok = ["crawlspace"]
-# A stair's foot or head lies in its hall; fill/interior/connect puts them 0.5 of a stair width in
-# from the hall's edge, so a room within one stair width (36 in = 0.914 m, IRC 2021 R311.7.1) holds it.
 stair_reach = 0.914
-# The share at or above which fill/interior/connect makes a room kind a dead end (the same value as
-# defs/fill/interior/connect.toml dead_end_share, from the corpus's one-door shares).
 dead_end_share = 0.85
-# A window's inside point: through the thickest outer wall of defs/fill/interior/levels.toml (stone,
-# 0.45 m) and half a door's side clearance (0.305 m / 2) into the room.
 window_depth = 0.6
-# What a window may open onto: a storey or a basement (a window well) or a room in the roof.
 window_levels = ["storey", "basement", "roof"]
-# A kind's median filled room may be up to twice or half the corpus median: the corpus's own
-# p10-p50 spread for bedrooms and living rooms is about 1.4 (defs/fill/floor_plans.toml), and the
-# corpus's dwellings are Swiss flats while the fixed places hold houses as well.
 size_factor = 2.0
-# fewest filled rooms of a kind compared: place's min_samples (defs/fill/place.toml)
 min_rooms = 10
-# a lot is lived in when its house is of one of these classes (defs/concepts/building.toml classes)
 lived_in = ["house", "apartments"]
-# Filled fences may be up to 1.5 times as common as observed ones: fill/lot measures its rate where
-# barriers are observed; a whole map's rate differs from the lots measured by up to a half when a
-# quarter of the lots are observed (binomial spread at the fixed places' ~150 lots).
 fence_factor = 1.5

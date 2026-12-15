@@ -1,17 +1,8 @@
-"""Features of any file GDAL reads (GeoPackage, shapefile, GML, FlatGeobuf), local or remote, over a
-lon/lat box: `python ogr_features.py '<json>' <out.json>` with {"path", "layer", "box": [w, s, e, n]}.
-
-A remote file is read through GDAL's virtual file systems (/vsicurl/ by HTTP range, /vsizip/ for a
-member of a zip), so a national GeoPackage costs only the pages its spatial index points to. The box
-is carried into the file's own coordinate system (corners and edge midpoints), the features whose
-bounds meet it are read (pyogrio), and each is written back in lon/lat (EPSG:4326) as GeoJSON."""
 import json
 import math
 import os
 import sys
 
-# remote reads: no listing of the file's folder; 64 kB range chunks fit SQLite/R-tree B-tree page
-# probes without downloading 1 MB per scattered page miss, while keeping a large in-memory cache
 os.environ.setdefault("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
 os.environ.setdefault("CPL_VSIL_CURL_CHUNK_SIZE", str(64 << 10))
 os.environ.setdefault("CPL_VSIL_CURL_CACHE_SIZE", str(256 << 20))
@@ -26,12 +17,9 @@ import pyogrio
 import shapely
 from pyproj import CRS, Transformer
 
-# corners and edge midpoints of the box, so a box carried into a projected system keeps its extent
 STEPS = (0.0, 0.5, 1.0)
 
-
 def clean_val(v):
-    """convert numpy scalars and non-finite floats (NaN/Inf) to strict JSON values"""
     if v is None:
         return None
     if hasattr(v, "item"):
@@ -40,11 +28,7 @@ def clean_val(v):
         return None
     return v
 
-
 def misnamed_rtree(path, layer):
-    """a GeoPackage whose spatial index is not named after its table (a table renamed after the
-    index was built: GDAL then finds no index and reads the whole file): (table, fid column, index
-    table), else None"""
     if ".gpkg" not in path.lower():
         return None
     try:
@@ -67,7 +51,6 @@ def misnamed_rtree(path, layer):
     _, _, _, k = pyogrio.raw.read(path, sql="SELECT name FROM pragma_table_info('" + table.replace("'", "''") + "') WHERE pk = 1", read_geometry=False)
     fid = k[0][0] if len(k[0]) and k[0][0] else "fid"
     return table, fid, idx[0]
-
 
 def main(arg, out):
     a = json.loads(arg)
@@ -103,7 +86,6 @@ def main(arg, out):
     with open(out, "w", encoding="utf-8") as fh:
         json.dump(feats, fh, default=str, allow_nan=False)
     print(len(feats))
-
 
 if __name__ == "__main__":
     main(sys.argv[1], sys.argv[2])

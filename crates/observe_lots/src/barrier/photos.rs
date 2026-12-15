@@ -1,11 +1,3 @@
-//! Garden barriers from the builder's street photos (LOT81; sources/street_photos.json, apart from
-//! the verification photos by area and date). The photos' wall, fence and hedge
-//! column shares around the place give the place's commonest barrier form; a barrier whose form
-//! nothing told takes it where it holds `share` of the barrier columns (a fence says only "a
-//! fence": it leaves the form untold), and a barrier with no colour takes the photos' median wall
-//! or fence colour by its form. What the photos add is marked as theirs (`attr_src`) and inferred;
-//! the shares, and the share of columns with no garden barrier, go to the ledger output.
-
 use anyhow::Result;
 use observe::world::World;
 use serde::Deserialize;
@@ -15,14 +7,10 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// the evidence kind, the photo classes read (attribute names) and the form each stands for
-    /// (empty: says no form)
     kind: String,
     classes: BTreeMap<String, String>,
-    /// the column share with no barrier, and a form's least share of the barrier columns
     open: String,
     share: f64,
-    /// the untold form and the forms whose colour is a wall's (the rest take the fence colour)
     unknown: String,
     wall_forms: Vec<String>,
     wall_colour: String,

@@ -1,17 +1,3 @@
-"""Pools in the Sentinel-2 summer water index (LOT110; run by crates/sources_raster/src/model.rs).
-
-args: in_path out_path w h pixel_m model_json merc_json
-The input's pixels are not read: only its grid (w x h over the Web Mercator bounds merc_json =
-[minx, miny, maxx, maxy]). model_json: {"stac": search URL, "collection", "green", "nir" (asset
-keys), "years": [...], "summer_north": [months], "summer_south": [months], "max_cloud": %,
-"background_px": side of the median window (pixels of 10 m), "delta": the water index over its
-surroundings a pool cell needs, "max_scenes": per year, "workers": requests at once}.
-Per year, the median McFeeters water index (green - nir) / (green + nir) of that year's summer
-scenes under max_cloud (summer months by the hemisphere of the bounds' centre); a cell is a pool in
-a year where it exceeds the median of the window around it by delta. Written: one byte a pixel of
-the input's grid, 0 none, else 1 + the index in years of the first year of the run of pool years
-that reaches the last year read (a pool still there, since that year).
-"""
 import json
 import math
 import os
@@ -25,31 +11,23 @@ from rasterio.warp import Resampling, reproject
 from scipy import ndimage
 
 MERC = "EPSG:3857"
-# a COG is read by ranges: no directory listing beside it; Element 84 Sentinel-2 COGs are public on S3
 os.environ.setdefault("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
 os.environ.setdefault("AWS_NO_SIGN_REQUEST", "YES")
-
 
 def lat_of(y):
     return math.degrees(2 * math.atan(math.exp(y / 6378137.0)) - math.pi / 2)
 
-
 def lon_of(x):
     return math.degrees(x / 6378137.0)
-
 
 def main():
     out_path, w, h = sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
     cfg, merc = json.loads(sys.argv[6]), json.loads(sys.argv[7])
     bbox = [lon_of(merc[0]), lat_of(merc[1]), lon_of(merc[2]), lat_of(merc[3])]
     months = cfg["summer_north"] if bbox[1] + bbox[3] > 0 else cfg["summer_south"]
-    # the 10 m working grid over the bounds
     cell = cfg["cell_m"]
     nx, ny = max(1, int((merc[2] - merc[0]) / cell)), max(1, int((merc[3] - merc[1]) / cell))
     grid = rasterio.transform.from_bounds(*merc, nx, ny)
-    # every year's summer searches, then every scene's two bands, read side by side (cfg "workers"
-    # requests at once); the scenes are stacked in search order, so the result is the one a read in
-    # turn gives
     searches = []
     for year in cfg["years"]:
         for m in months:
@@ -94,11 +72,9 @@ def main():
     read = [i for i, p in enumerate(pool_years) if p is not None]
     if read:
         out = np.where(run_start >= 0, run_start + 1, 0).astype(np.uint8)
-    # onto the input's grid, nearest
     full = np.zeros((h, w), dtype=np.uint8)
     reproject(out, full, src_transform=grid, src_crs=MERC, dst_transform=rasterio.transform.from_bounds(*merc, w, h), dst_crs=MERC, resampling=Resampling.nearest)
     full.tofile(out_path)
-
 
 if __name__ == "__main__":
     main()

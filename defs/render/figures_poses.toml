@@ -1,26 +1,7 @@
-# Poses and props (crates/render_figures: pose, body). A pose, per template, turns bones from rest
-# (roll, pitch, yaw in degrees about the figure's x forward, y left, z up: a positive pitch tips a
-# forward bone down, an upward bone forward, a hanging bone back), lowers the root by `drop` (a
-# share of its rest height), keeps the legs named in `ik` on the ground (absent: all; [] none) and
-# rocks bones in `cycle`s (`rate` Hz, or 0 to follow the stride or the mode's own cycle). With
-# `sym`, a `_l` bone's turn is also given, mirrored, to its `_r` twin. The angles are set by hand
-# so each activity reads as itself (no motion capture stands behind them) and kept within the
-# joint ranges of Luttgens & Hamilton (1997) "Kinesiology", 9th ed., appendix (hip flexion to 120,
-# knee to 140, shoulder flexion to 180, elbow to 145 degrees); the seated drop puts the hip at an
-# ISO 5970 chair seat (0.43-0.46 m); rocking rates are chosen to read as idle motion. Animal
-# poses follow the photographs and descriptions of the species accounts cited in
-# figures_kinds.toml (a raccoon rearing, a hedgehog rolled up, an opossum playing dead on its
-# side). Keys the game uses: stand, sit, lie, sleep, chat, phone, water, rake, mow, shoo, eat,
-# drink, rear, hiss, flee, play_dead, curl, dig, sniff, groom, look, and the modes climb, air,
-# swim, squeeze. A key a template does not list is shown as its rest pose.
-
 [pose.biped.stand]
-# natural relaxed elbow bend while walking (prevents stiff mannequin arms during stride)
 [pose.biped.walk]
 bones = { spine = [0.0, 2.0, 0.0], forearm_l = [0.0, -16.0, 0.0] }
 sym = true
-# held while running (Novacheck 1998, see figures_motion.toml): the trunk leant forward a few
-# degrees, the elbows bent
 [pose.biped.run]
 bones = { spine = [0.0, 6.0, 0.0], forearm_l = [0.0, -80.0, 0.0] }
 sym = true
@@ -36,7 +17,6 @@ bones = { root = [0.0, -90.0, 0.0], upperarm_l = [8.0, 0.0, 0.0] }
 sym = true
 drop = 0.88
 ik = []
-# asleep on the right side, knees and arms drawn up, the hip about its half-width (0.17 m) up
 [pose.biped.sleep]
 bones = { root = [90.0, 0.0, 0.0], spine = [0.0, 10.0, 0.0], thigh_l = [0.0, -50.0, 0.0], shin_l = [0.0, 80.0, 0.0], upperarm_l = [0.0, -60.0, 0.0], forearm_l = [0.0, -50.0, 0.0] }
 sym = true
@@ -113,7 +93,6 @@ bones = { spine = [0.0, 30.0, 0.0], head = [0.0, -15.0, 0.0] }
 drop = 0.3
 
 [pose.quadruped.stand]
-# human activities: an animal doing them just stands
 [pose.quadruped.chat]
 cycle = [{ bone = "head", axis = 1, amp = 5.0, rate = 2.0 }]
 [pose.quadruped.phone]
@@ -125,7 +104,6 @@ bones = { neck = [0.0, -20.0, 0.0], head = [0.0, -10.0, 0.0] }
 [pose.quadruped.sit]
 bones = { root = [0.0, -40.0, 0.0], hind_thigh_l = [0.0, -55.0, 0.0], hind_shin_l = [0.0, 100.0, 0.0], neck = [0.0, 25.0, 0.0], tail_a = [0.0, 45.0, 0.0] }
 sym = true
-# the rump on the ground
 drop = 0.7
 ik = ["lf", "rf"]
 [pose.quadruped.lie]
@@ -213,9 +191,6 @@ ik = []
 bones = { neck = [0.0, 0.0, 150.0], head = [0.0, 20.0, 20.0] }
 drop = 0.8
 ik = []
-# wings spread (each yawed square to the body and rolled flat) beating at about 6 a second, the
-# feral pigeon's cruising rate (Pennycuick, C. J. (1990) "Predicting wingbeat frequency and
-# wavelength of birds", J. Exp. Biol. 150: 171-185); legs tucked back
 [pose.bird.air]
 bones = { wing_l = [90.0, 0.0, -90.0], thigh_l = [0.0, 60.0, 0.0] }
 sym = true
@@ -236,13 +211,6 @@ cycle = [
   { bone = "wingtip_r", axis = 1, amp = 22.0, rate = 6.0, phase = 0.22 },
 ]
 
-# Props, in metres from the head of the bone that holds them, in the body's rest frame (a hand's
-# head is the wrist; at rest the hand hangs down -z). Sizes of the everyday objects: a phone
-# 0.15 x 0.075 x 0.008 m; a 7 l watering can about 0.3 m long; a garden rake 1.6 m with a 0.45 m
-# head; a push mower deck 0.5 m; a tote bag 0.35 m; a walking cane 0.9 m (cane length is wrist
-# height, ISO 11334-4); an umbrella of 1 m span on a 0.85 m shaft. Colours by eye. An `upright`
-# prop keeps the body's turn at the hand (a mower on its wheels, a can or bag hanging); `hold`
-# turns the holder's bones while carrying it, unless the pose moves them.
 [prop.phone]
 bone = "hand_r"
 parts = [{ shape = "box", at = [0.02, 0.0, -0.07], size = [0.008, 0.075, 0.15], colour = [25, 25, 30], material = "figure_prop" }]
@@ -282,9 +250,6 @@ parts = [
 ]
 [prop.umbrella]
 bone = "hand_r"
-# held with the elbow bent a right angle, the forearm forward, the wrist turned back so the shaft
-# stands upright; the canopy a
-# shallow cone (its rim not rounded, `cap` 0)
 hold = { upperarm_r = [0.0, -10.0, 0.0], forearm_r = [0.0, -85.0, 0.0], hand_r = [0.0, 95.0, 0.0] }
 parts = [
   { shape = "tube", at = [0.0, 0.0, -0.04], to = [0.0, 0.0, 0.8], r = [0.008, 0.008], colour = [60, 60, 60], material = "figure_prop" },

@@ -1,40 +1,22 @@
 sloped = "gabled|hipped|pyramidal|half-hipped|gambrel|mansard|skillion|saltbox|round|dome|onion|cone"
-# forms the lidar tells apart only by measuring them (faces, the way a skillion falls, the side of a
-# saltbox ridge, the break of a gambrel or mansard, the apex of a pyramid, the clip of a half-hip)
-# are never given to roofs nobody measured, as a class's most common shape
 not_learnt = "complex|skillion|saltbox|gambrel|mansard|pyramidal|half-hipped"
 pitch = { measure = "median", kind = "building", attr = "roof_angle", valid = [10.0, 60.0], min_samples = 10, default = 30.0 }
 level_height = 2.5
-# International Residential Code (2018) R305.1: 7 ft (2.134 m) minimum ceiling height; an inferred
-# roof height taken off a stated total height never pushes the eave below a room's height (leaving
-# at least min_rise for the slope when the total height allows)
 min_storey_eave = 2.134
 min_rise = 0.25
 max_pitched_width = 20.0
-# the wings' width (half of it: ridge to nearest wall) is read on a grid of the lidar's cell
-# (sources/lidar_*.json cell = 0.5), coarsened past this many cells (a 30 m square at 0.5 m)
 width_step = 0.5
 width_cells = 4000
 flat = "flat"
-# materials that shed water only on a slope (BS 5534:2014 minimum rafter pitches: tiles 12.5 deg+,
-# slates 20 deg+): an inferred flat roof never takes one, falling back to default.material
 slope_materials = "tile|slate"
-# stated shapes that only say the roof is pitched (as roof_lidar.toml generic)
 generic = "sloped|slanted|pitched"
-# OSM roof:direction may be a 16-point compass word (https://wiki.openstreetmap.org/wiki/Key:roof:direction)
 compass = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
-# OSM roof:orientation=across: the ridge across the long side (https://wiki.openstreetmap.org/wiki/Key:roof:orientation)
 across = "across"
 learn_min = 10
-# ... and the class's most common shape is taken only when it holds half of them: a plurality of a
-# split vote is no rule: it would give every untold shed the shape of a third of the told ones
 learn_share = 0.5
 default = { shape = "flat", material = "asphalt" }
 
 [class]
-# pitched-roof classes take the material most of this area's homes state (a region roofs alike:
-# clay tile around the Mediterranean, slate in Brittany, asphalt shingle in US suburbs); the
-# default holds only where no source states roof materials nearby
 house = { shape = { measure = "mode", kind = "building", attr = "roof_shape", where = { type = "house|detached" }, min_samples = 10, default = "gabled" }, material = { measure = "mode", kind = "building", attr = "roof_material", where = { type = "house|detached|semidetached_house|terrace|residential|apartments" }, min_samples = 10, default = "unknown" } }
 outbuilding = { shape = "gabled", material = { measure = "mode", kind = "building", attr = "roof_material", where = { type = "house|detached|semidetached_house|terrace|residential|apartments" }, min_samples = 10, default = "unknown" } }
 apartments = { shape = { measure = "mode", kind = "building", attr = "roof_shape", where = { type = "apartments" }, min_samples = 10, default = "flat" }, material = { measure = "mode", kind = "building", attr = "roof_material", where = { type = "house|detached|semidetached_house|terrace|residential|apartments" }, min_samples = 10, default = "unknown" } }
@@ -42,13 +24,9 @@ commercial = { shape = "flat", material = "asphalt" }
 industrial = { shape = "flat", material = "metal" }
 civic = { shape = "flat", material = "asphalt" }
 
-# ridges from the orthophoto's light and shade (crates/observe_buildings/src/ridge_aerial.rs, L97):
-# used only where it finds the place's known ridges more often than the long axis does
 [aerial]
 image = "ortho"
 inset = 0.5
-# one axis's halves differ 1.5 times more than the other's (the earlier version's threshold, LATE-1
-# C31 priors.rs ridges; checked here against the place's known ridges before use)
 min_ratio = 1.5
 min_pixels = 20
 min_checked = 20

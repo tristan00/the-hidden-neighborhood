@@ -1,11 +1,3 @@
-//! Grass blades (VEG83, GAM298): on the map's grass surfaces, blades grow in square patches round
-//! the camera, denser in the inner rings; each blade stands on the ground's height, leaning with its
-//! slope, lit by the ground's normal, darker at its foot (the ground occlusion of a sward), tinted
-//! blade by blade; none grows on or by a building, a barrier, a prop or a trunk; blades are longer
-//! along a lawn's edge (unmown). The player pushes the blades round it away (trampling). A patch is
-//! drawn again when it changes ring or the player walks through it. Values in defs/render/flora.toml
-//! [grass].
-
 use crate::camera::controls::View;
 use crate::defs::Defs;
 use crate::material::Table;
@@ -20,29 +12,21 @@ use std::collections::BTreeMap;
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct GrassDef {
-    /// the material row the blades are drawn with
     pub material: String,
-    /// patches (m) and rings round the camera: [outer radius (m), blades per m2, width scale]
     pub patch: f64,
     pub rings: Vec<[f64; 3]>,
-    /// a blade's width and height (m), the tint's spread (share), the foot's sky share (occlusion)
     pub blade: [f64; 2],
     pub colour: [u8; 3],
     pub tint: f64,
     pub foot_sky: f64,
-    /// kept clear of buildings, barriers, props and trunks (m)
     pub clear: f64,
-    /// within this of a lawn's edge (m) blades are longer by this share
     pub edge: f64,
     pub edge_gain: f64,
-    /// trampling: blades within this radius of the player (m) lean away by this share of their
-    /// height; a patch is drawn again when the player has moved this far (m)
     pub trample: f64,
     pub push: f64,
     pub trample_step: f64,
 }
 
-/// the indices of the grass surfaces (kinds drawn with the grass material, defs/render/surfaces.toml)
 fn lawns(map: &Map) -> Vec<usize> {
     let kinds = map::defs::raw("render/surfaces").ok();
     let is_grass = |k: &str| kinds.as_ref().and_then(|v| v.get("kind")).and_then(|t| t.get(k)).and_then(|r| r.get("material")).and_then(|m| m.as_str()) == Some("grass");
@@ -59,7 +43,6 @@ fn meets(a: Box2, b: Box2) -> bool {
     a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
 }
 
-/// what blades keep clear of near a patch: footprints, barrier segments, points with their radius
 struct Near<'a> {
     footprints: Vec<&'a Vec<Vec<[f64; 2]>>>,
     lines: Vec<([f64; 2], [f64; 2])>,
@@ -77,8 +60,6 @@ impl Near<'_> {
     }
 }
 
-/// static obstacle index built once per map so grass patch rebuilds and trampling never scan every
-/// building, barrier, and prop linearly
 pub struct Index {
     inv_cell: f64,
     lawns: Vec<(Box2, usize)>,
@@ -225,8 +206,6 @@ impl Index {
     }
 }
 
-/// exact terrain height and analytical gradient `(z, dz/dx, dz/dy)` in one cell lookup
-/// (replaces 5 separate `Terrain::at` calls per grass blade)
 #[inline]
 fn terrain_height_and_grad(t: &Terrain, p: [f64; 2]) -> (f64, f64, f64) {
     let inv_cell = 1.0 / t.cell;
@@ -249,12 +228,8 @@ fn terrain_height_and_grad(t: &Terrain, p: [f64; 2]) -> (f64, f64, f64) {
     }
 }
 
-/// per-patch filtered lawn containment test, mathematically identical to `plane::inside` on `area`
 enum PatchLawn {
-    /// patch lies wholly inside the lawn (no lawn edge touches `area`)
     All,
-    /// horizontal +X ray edges overlapping `area`'s Y-band with `max_x > area[0]`:
-    /// `(ax, ay, by, (bx - ax) / (by - ay))`
     Edges(Vec<(f64, f64, f64, f64)>),
 }
 
@@ -314,8 +289,6 @@ impl PatchLawn {
     }
 }
 
-/// the blades of one patch (its south-west corner and side), at a density and width scale, leaning
-/// away from the player where it stands within the trampling radius
 #[allow(clippy::too_many_arguments)]
 pub fn patch(map: &Map, index: &Index, d: &GrassDef, at: [f64; 2], density: f64, wide: f64, player: Option<[f64; 2]>, hole: Option<([f64; 2], f64)>) -> (render_kit::Mesh, Vec<f32>) {
     let mut m = render_kit::Mesh::default();
@@ -351,7 +324,6 @@ pub fn patch(map: &Map, index: &Index, d: &GrassDef, at: [f64; 2], density: f64,
     for j in 0..n {
         for i in 0..n {
             let base = [at[0] + i as f64 * step, at[1] + j as f64 * step];
-            // a blade's draws come from its slot on the map, the same every time it is drawn
             let slot = ((base[0] / step).floor() as i64, (base[1] / step).floor() as i64);
             let mut r = sim::replay::rng::Rng::new((slot.0 as u64).rotate_left(u32::BITS) ^ slot.1 as u64);
             let p = [base[0] + r.f() * step, base[1] + r.f() * step];
@@ -371,7 +343,6 @@ pub fn patch(map: &Map, index: &Index, d: &GrassDef, at: [f64; 2], density: f64,
             let a = turn * std::f64::consts::TAU;
             let w = d.blade[0] * wide / 2.0;
             let side = [a.cos() * w, a.sin() * w];
-            // trampled: the tip pushed away from the player
             let lean = player.map_or([0.0, 0.0], |q| {
                 let (dx, dy) = (p[0] - q[0], p[1] - q[1]);
                 let r = dx.hypot(dy);
@@ -397,8 +368,6 @@ pub fn patch(map: &Map, index: &Index, d: &GrassDef, at: [f64; 2], density: f64,
     (m, sky)
 }
 
-/// the patches shown: by patch cell, the ring they were drawn for, whether trampled, and their
-/// reusable `(Entity, Handle<Mesh>)` (`None` for empty patches with no blades)
 #[derive(Resource, Default)]
 pub struct Sward {
     pub shown: BTreeMap<(i64, i64), (usize, Option<[i64; 2]>, Option<(Entity, Handle<Mesh>)>)>,
@@ -423,7 +392,6 @@ pub fn grow(
 ) {
     let d = &defs.flora.grass;
     let map = &map.0;
-    // the lawns and obstacle index, built once
     let index = index.get_or_insert_with(|| Index::new(map, d.patch * 4.0));
     if index.lawns.is_empty() {
         return;
@@ -433,7 +401,6 @@ pub fn grow(
     let Some(material) = table.handles.get(row).cloned() else { return };
     let cam = [view.cam.x, view.cam.y];
     let player = play.as_ref().and_then(|p| p.player_at());
-    // the hole over a body below the ground (play/below.rs) grows no grass
     let hole = play.as_ref().and_then(|p| crate::play::below::below(p, &defs.below)).filter(|b| b.2).map(|b| (b.0, defs.below.hole));
     let cam_q = [(cam[0] / d.trample_step).round() as i64, (cam[1] / d.trample_step).round() as i64];
     let player_q = player.map(|q| [(q[0] / d.trample_step).round() as i64, (q[1] / d.trample_step).round() as i64]);
@@ -453,7 +420,6 @@ pub fn grow(
             let mid = [at[0] + d.patch / 2.0, at[1] + d.patch / 2.0];
             let r = (mid[0] - cam[0]).hypot(mid[1] - cam[1]);
             let Some(ring) = d.rings.iter().position(|x| r <= x[0]) else { continue };
-            // trampled: the player within the patch or its trampling reach, at its step
             let near = player.filter(|q| (q[0] - mid[0]).abs() <= d.patch / 2.0 + d.trample && (q[1] - mid[1]).abs() <= d.patch / 2.0 + d.trample);
             let dug = hole.filter(|(q, r)| (q[0] - mid[0]).abs() <= d.patch / 2.0 + r && (q[1] - mid[1]).abs() <= d.patch / 2.0 + r);
             let tramp = near.or(dug.map(|h| h.0)).map(|q| [(q[0] / d.trample_step).round() as i64, (q[1] / d.trample_step).round() as i64]);
@@ -474,14 +440,12 @@ pub fn grow(
             dirty.push((r, i, j, ring, tramp, near, dug));
         }
     }
-    // evict out-of-range patches first so memory stays bounded immediately
     let gone: Vec<(i64, i64)> = sward.shown.keys().filter(|k| !keep.contains_key(k)).copied().collect();
     for k in gone {
         if let Some((_, _, Some((e, _)))) = sward.shown.remove(&k) {
             commands.entity(e).despawn();
         }
     }
-    // build nearest dirty patches in parallel within a per-frame budget to eliminate frame hitches
     dirty.sort_by(|a, b| a.0.total_cmp(&b.0));
     let has_more = dirty.len() > MAX_PATCHES_PER_FRAME;
     let batch = &dirty[..dirty.len().min(MAX_PATCHES_PER_FRAME)];
@@ -500,7 +464,6 @@ pub fn grow(
         let existing = sward.shown.remove(&(i, j)).and_then(|(_, _, eh)| eh);
         let slot = match (existing, mesh) {
             (Some((e, h)), Some(m)) => {
-                // reuse entity and mesh asset id in place on trample/ring changes
                 let _ = meshes.insert(h.id(), m);
                 Some((e, h))
             }

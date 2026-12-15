@@ -1,8 +1,3 @@
-# Coordinates from one coordinate system to another (PROJ, through pyproj).
-# usage: reproject.py   with stdin line(s) {"from": crs, "to": crs, "xy": [x0, y0, x1, y1, ...]}
-#        (crs: anything pyproj reads, e.g. "EPSG:25830"; coordinates easting/longitude first)
-# out (stdout): one JSON line {"xy": [...]} per request in the same order, easting/longitude first
-# A point PROJ cannot transform comes back as null (the caller fails on it: no silent fallback).
 import sys, json, math
 from pyproj import Transformer
 

@@ -1,12 +1,3 @@
-//! Named viewpoints (VIS-175, VIS-178) and route markers (GAM313): places worth looking at, found
-//! in the map and its game layer: a gate in a barrier (gap), a way through narrower than a person
-//! (hole), a drainpipe climbed (pipe), a jump between roofs (roof_gap), a back garden, a street, a
-//! shop front, and each furnished room from inside. A viewpoint is a target and an eye standing off
-//! from it at its kind's distance and height, facing it; a room's eye stands inside the room, clear
-//! of its walls, at the distance range from its tallest piece of furniture. The view key steps
-//! through them (the camera flies there); the markers key draws a marker over each target.
-//! Values in defs/render/camera.toml [views].
-
 use super::controls::View;
 use super::Mode;
 use crate::defs::Defs;
@@ -20,20 +11,14 @@ use std::collections::BTreeMap;
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ViewsDef {
-    /// per kind: the eye's distance from the target and its height over the target (m)
     pub stand_off: BTreeMap<String, [f64; 2]>,
-    /// route links narrower than this (m) are holes
     pub hole_width: f64,
-    /// a room's eye: distance range from the anchor, clearance from the walls, height, step (m)
     pub room: [f64; 2],
     pub room_clear: f64,
     pub room_eye: f64,
     pub room_step: f64,
-    /// bearings tried on each ring round the anchor
     pub room_bearings: usize,
-    /// the markers' colour (sRGB 0-1)
     pub marker_colour: [f32; 3],
-    /// a marker's radius and height over its target (m)
     pub marker: [f64; 2],
 }
 
@@ -53,12 +38,10 @@ pub struct Glide {
     pub keep_absolute: bool,
 }
 
-/// shortest signed angular delta (degrees, -180..=180) from `a` to `b`
 pub fn angle_delta(a: f64, b: f64) -> f64 {
     (b - a + 180.0).rem_euclid(360.0) - 180.0
 }
 
-/// smoothstep S-curve interpolation factor for progress `u` in 0..=1 (zero velocity at both ends)
 pub fn ease_glide(u: f64) -> f64 {
     let t = u.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -81,7 +64,6 @@ impl Views {
         self.markers
     }
 
-    /// smoothly glides the camera from its current pose to `[x, y, z, yaw, pitch]`
     pub fn start_glide(&mut self, view: &mut View, to: [f64; 5], dur: f64, top_height: f64, absolute: bool) {
         let start = if absolute { view.cam.eye(top_height) } else { [view.cam.x, view.cam.y, view.cam.z] };
         view.cam.absolute = absolute;
@@ -106,7 +88,6 @@ fn ground(map: &Map, p: [f64; 2]) -> f64 {
     map.terrain.as_ref().map_or(0.0, |t| t.at(p))
 }
 
-/// an eye standing off from a target along `away` (a unit plan direction)
 fn stand(d: &ViewsDef, kind: &str, target: [f64; 3], away: [f64; 2]) -> Option<[f64; 3]> {
     let [dist, up] = *d.stand_off.get(kind)?;
     Some([target[0] + away[0] * dist, target[1] + away[1] * dist, target[2] + up])
@@ -121,7 +102,6 @@ fn unit(v: [f64; 2]) -> [f64; 2] {
     }
 }
 
-/// the point `s` m along a line
 fn along(line: &[[f64; 2]], s: f64) -> Option<([f64; 2], [f64; 2])> {
     let mut left = s;
     for w in line.windows(2) {
@@ -170,7 +150,6 @@ pub fn find(map: &Map, layer: Option<&GameLayer>, d: &ViewsDef) -> Vec<Viewpoint
         let Some(house) = map.buildings.get(h) else { continue };
         let c = centroid(ring);
         let hc = house.rings.first().map(|r| centroid(r)).unwrap_or(c);
-        // the garden: the lot's middle away from the house, looked at from the house's side
         push(format!("garden {i}"), "garden", [c[0], c[1], ground(map, c)], [hc[0] - c[0], hc[1] - c[1]]);
     }
     for (i, s) in map.streets.iter().enumerate() {
@@ -185,7 +164,6 @@ pub fn find(map: &Map, layer: Option<&GameLayer>, d: &ViewsDef) -> Vec<Viewpoint
         let (Some(a), Some(c)) = (r.get(o.edge), r.get(o.edge + 1)) else { continue };
         let u = unit([c[0] - a[0], c[1] - a[1]]);
         let p = [a[0] + u[0] * o.along, a[1] + u[1] * o.along];
-        // outward: the edge's normal pointing away from the footprint's middle
         let c = centroid(r);
         let n = [-u[1], u[0]];
         let out_dir = if n[0] * (p[0] - c[0]) + n[1] * (p[1] - c[1]) >= 0.0 { n } else { [-n[0], -n[1]] };
@@ -210,8 +188,6 @@ fn centroid(r: &[[f64; 2]]) -> [f64; 2] {
     [s[0] / n, s[1] / n]
 }
 
-/// a room seen from inside: the eye on a ring round the tallest piece in it, within the distance
-/// range, inside the room and clear of its walls, the farthest such
 fn room_view(d: &ViewsDef, z: f64, room: &map::layers::Room, furniture: &[map::schema::Prop]) -> Option<Viewpoint> {
     let anchor = furniture.iter().filter(|f| render_kit::plane::inside(&room.rings, f.p)).max_by(|a, b| a.height.total_cmp(&b.height))?;
     let clear = |p: [f64; 2]| {
@@ -233,8 +209,6 @@ fn room_view(d: &ViewsDef, z: f64, room: &map::layers::Room, furniture: &[map::s
     Some(Viewpoint { name: String::new(), target: [anchor.p[0], anchor.p[1], z + anchor.height / 2.0], eye: [p[0], p[1], z + d.room_eye] })
 }
 
-/// the view key: glides smoothly to the next (or Shift+view: previous) viewpoint and faces its target;
-/// the markers key shows or hides the markers
 #[allow(clippy::too_many_arguments)]
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
@@ -282,7 +256,6 @@ pub fn keys(
     views.start_glide(&mut view, [v.eye[0], v.eye[1], v.eye[2], to_yaw, to_pitch], defs.camera.glide_s, defs.camera.top_height, true);
 }
 
-/// advances an active camera glide; cancelled immediately if the user steers or looks
 pub fn glide(time: Res<Time<Real>>, map: Res<crate::TheMap>, mut views: ResMut<Views>, mut view: ResMut<View>) {
     let Some(mut g) = views.glide else { return };
     if view.user_moved || view.cam.top.is_some() {
@@ -308,7 +281,6 @@ pub fn markers(views: Res<Views>, defs: Res<Defs>, mut gizmos: Gizmos) {
     }
     let [r, up] = defs.camera.views.marker;
     for v in &views.list {
-        // the map's x east, y north, z up as the engine's x, -z, y (camera/mod.rs)
         let p = Vec3::new(v.target[0] as f32, (v.target[2] + up) as f32, -v.target[1] as f32);
         let c = defs.camera.views.marker_colour;
         gizmos.sphere(Isometry3d::from_translation(p), r as f32, Color::srgb(c[0], c[1], c[2]));

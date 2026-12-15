@@ -1,7 +1,3 @@
-//! Feature services that answer GeoJSON over a lon/lat box: OGC WFS 2.0 (paged by startIndex) and
-//! OGC API Features (paged by the `next` link). Records become claims through the manifest's rules,
-//! like OSM's. National registers (cadastres, building registers) publish this way.
-
 use sources_core::Got;
 use map::claims::{Claim, Geom};
 use sources_core::manifest::Manifest;
@@ -17,44 +13,29 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// "wfs", "ogc_api", or "ogr" (a file GDAL reads, `url` its GDAL path: crates/sources/src/ogr.rs)
     protocol: String,
-    /// the layer of an "ogr" file (its first when not named)
     #[serde(default)]
     layer: Option<String>,
-    /// the runner of an "ogr" file (tools/ogr_features.py and its pinned packages)
     #[serde(default)]
     ogr: Option<Runner>,
-    /// an "ogr" product published by grid square (`url` unused): crates/sources/src/ogr.rs Tiles
     #[serde(default)]
     tiles: Option<crate::ogr::Tiles>,
-    /// an "ogr" product published by administrative area (`url` unused): crates/sources/src/ogr.rs Areas
     #[serde(default)]
     areas: Option<crate::ogr::Areas>,
-    /// request for one page over the box: {s} {w} {n} {e} (degrees); for WFS also {count} {start}
     url: String,
-    /// features per page (WFS)
     #[serde(default)]
     page: usize,
-    /// pages read at most; more than that is an error, not a silent cut
     #[serde(default)]
     max_pages: usize,
-    /// coordinate order of the answer's positions: "lonlat" or "latlon"
     axis: String,
-    /// EPSG code of a projected system the service asks and answers in: {s} {w} {n} {e} are then
-    /// the box's bounds in it (south and west the least northing and easting) and the answer's
-    /// positions are easting, northing, reprojected through `reproject`
     #[serde(default)]
     crs: Option<u32>,
     #[serde(default)]
     reproject: Option<Runner>,
-    /// extra request headers (a PostgREST service answers GeoJSON for Accept: application/geo+json)
     #[serde(default)]
     headers: BTreeMap<String, String>,
-    /// JSON pointer to the features in an answer (GeoJSON's /features unless a service nests them)
     #[serde(default = "features_pointer")]
     features: String,
-    /// seconds a slow service is given to answer (defs/net.toml's request_s when absent)
     #[serde(default)]
     answer_s: Option<u64>,
 }
@@ -63,7 +44,6 @@ fn features_pointer() -> String {
     "/features".into()
 }
 
-/// the features' positions from EPSG `from` to lon/lat, in one transformation
 fn to_lonlat(feats: &mut [Value], from: u32, r: &Runner) -> Result<()> {
     let mut xy = vec![];
     let mut at: Vec<&mut Value> = vec![];
@@ -80,7 +60,6 @@ fn to_lonlat(feats: &mut [Value], from: u32, r: &Runner) -> Result<()> {
     Ok(())
 }
 
-/// the positions of a coordinates tree, as mutable references
 fn collect<'a>(v: &'a mut Value, out: &mut Vec<&'a mut Value>) {
     let leaf = matches!(v, Value::Array(a) if a.len() >= 2 && a.iter().all(Value::is_number));
     if leaf {
@@ -92,7 +71,6 @@ fn collect<'a>(v: &'a mut Value, out: &mut Vec<&'a mut Value>) {
     }
 }
 
-/// nested properties flattened to dotted names (a.b.c), as the rules name them
 pub(crate) fn flatten(prefix: &str, v: &Value, out: &mut BTreeMap<String, Value>) {
     match v {
         Value::Object(o) => {
@@ -107,7 +85,6 @@ pub(crate) fn flatten(prefix: &str, v: &Value, out: &mut BTreeMap<String, Value>
     }
 }
 
-/// every feature over one box, page by page, cached as one answer
 fn fetch_box(p: &Params, (s, w, n, e): (f64, f64, f64, f64), cache: &std::path::Path) -> Result<(Value, bool)> {
     if p.protocol == "ogr" {
         let r = p.ogr.as_ref().context("protocol ogr needs `ogr` (the runner script and its packages)")?;
@@ -123,7 +100,6 @@ fn fetch_box(p: &Params, (s, w, n, e): (f64, f64, f64, f64), cache: &std::path::
         for path in crate::ogr::tile_paths(t, reproject, (s, w, n, e), cache)? {
             let (v, h) = crate::ogr::features(r, &path, None, (s, w, n, e), cache)?;
             hit &= h;
-            // the member's name goes with each feature, so rules can tell the layers apart
             let layer = path.rsplit('/').next().unwrap_or("").to_string();
             for mut f in v.as_array().cloned().unwrap_or_default() {
                 f["properties"]["layer"] = Value::String(layer.clone());
@@ -169,8 +145,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         "latlon" => false,
         a => bail!("{}: axis must be lonlat or latlon, not {a}", m.id),
     };
-    // asked tile by tile when the manifest names a tile zoom (small answers, each cached once and
-    // shared by neighbouring places; servers answer deep pages slowly), else over the box
     let bbox = proj.bbox(half);
     let boxes: Vec<(f64, f64, f64, f64)> = if m.tile_zoom > 0 {
         map::proj::tiles_covering(bbox, m.tile_zoom).into_iter().map(|(x, y)| map::proj::tile_bbox(x, y, m.tile_zoom)).collect()
@@ -178,7 +152,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         vec![bbox]
     };
     let runner = || p.reproject.as_ref().with_context(|| format!("{}: coordinates in EPSG {:?} need `reproject`", m.id, p.crs));
-    // a projected service's box: (least northing, least easting, greatest northing, greatest easting)
     let boxes = match p.crs {
         Some(c) => reproject::bboxes_to(runner()?, &boxes, c)?.into_iter().map(|(x0, y0, x1, y1)| (y0, x0, y1, x1)).collect(),
         None => boxes,
@@ -192,7 +165,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         let (got, h) = res?;
         hit &= h;
         for f in got.as_array().cloned().unwrap_or_default() {
-            // a feature crossing tiles comes once per tile
             let id = f["id"].to_string();
             if f["id"].is_null() || seen.insert(id) {
                 all.push(f);

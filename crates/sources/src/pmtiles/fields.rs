@@ -1,23 +1,9 @@
-//! A feature's fields as the rules read them: JSON text read into dotted fields, and ranged rules
-//! read for one stretch of a line. A ranged field holds a list of rules, each with an optional range
-//! (from-to fractions of the line's length: Overture's `between`) and an optional condition (when it
-//! holds: a heading, a mode, an hour: Overture's `when`). A rule without a range holds over the
-//! whole line; one with a range only over its stretch, so the line is cut at every range end and
-//! each stretch is read alone. A bridge flag over 20-40 % of a segment marks that fifth, not the
-//! street.
-//!
-//! A rule read for a stretch becomes dotted fields under the field's name, or under
-//! `name[condition]` when it has a condition (`access_restrictions[heading=backward].access_type`):
-//! objects nest with dots, a list of words becomes one field per word set to true
-//! (`road_flags.values.is_bridge`), and of two rules stating one field the first holds.
-
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub type Fields = BTreeMap<String, Value>;
 
-/// a JSON value as dotted fields ("taxonomy.hierarchy.0")
 pub fn flatten(prefix: &str, v: &Value, out: &mut Fields) {
     match v {
         Value::Object(o) => o.iter().for_each(|(k, x)| flatten(&format!("{prefix}.{k}"), x, out)),
@@ -28,7 +14,6 @@ pub fn flatten(prefix: &str, v: &Value, out: &mut Fields) {
     }
 }
 
-/// a field's value as JSON: JSON text parsed, a JSON value as it is
 fn json_of(v: &Value) -> Option<Value> {
     match v {
         Value::String(t) => serde_json::from_str(t).ok(),
@@ -37,14 +22,11 @@ fn json_of(v: &Value) -> Option<Value> {
     }
 }
 
-/// fields holding ranged rules (manifest `params.ranged`)
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Ranged {
     pub fields: Vec<String>,
-    /// the key of a rule's [from, to] fractions
     pub range_key: String,
-    /// the key of a rule's condition
     pub condition_key: String,
 }
 
@@ -72,7 +54,6 @@ impl Ranged {
         Some((r.first()?.as_f64()?, r.get(1)?.as_f64()?))
     }
 
-    /// the fractions where some rule's range starts or ends, with 0 and 1, in order
     pub fn breaks(&self, fields: &Fields) -> Vec<f64> {
         let mut b = vec![0.0, 1.0];
         for (_, rules) in self.rules(fields) {
@@ -85,14 +66,10 @@ impl Ranged {
         b
     }
 
-    /// whether any rule holds over a stretch only
     pub fn has_ranges(&self, fields: &Fields) -> bool {
         self.rules(fields).iter().any(|(_, rs)| rs.iter().any(|r| self.range(r).is_some()))
     }
 
-    /// The fields as they hold at fraction `at` of the line; with `at` None (the line read here is
-    /// not the whole feature, so fractions cannot be placed) only rules without a range are read.
-    /// The ranged fields themselves are replaced by what they state there.
     pub fn read(&self, fields: &Fields, at: Option<f64>) -> Fields {
         let mut out = fields.clone();
         for (name, rules) in self.rules(fields) {
@@ -110,7 +87,6 @@ impl Ranged {
                     Some(c) => {
                         let mut pairs = Fields::new();
                         flatten("", c, &mut pairs);
-                        // a list in a condition (several modes) is one value
                         let mut joined: BTreeMap<String, Vec<String>> = BTreeMap::new();
                         for (k, v) in pairs {
                             let k = k.trim_start_matches('.');
@@ -132,7 +108,6 @@ impl Ranged {
     }
 }
 
-/// one stated value into dotted fields: the first rule stating a field holds
 fn put(key: &str, v: &Value, out: &mut Fields) {
     match v {
         Value::Object(o) => o.iter().for_each(|(k, x)| put(&format!("{key}.{k}"), x, out)),

@@ -1,9 +1,3 @@
-//! The lidar read onto a local square grid over the place (one read per cell instead of one per
-//! query): height over the ground, the surface's elevation, the share of multi-return pulses, and
-//! for each cell how well a plane fits the surface around it. A building's roof is standing, planar
-//! and gives few multi-return pulses; a crown is rough and gives many; a wall's top or a fence is
-//! too thin to survive an opening of the mask.
-
 use map::gx::P;
 use map::raster::Raster;
 
@@ -13,13 +7,11 @@ pub struct LidarGrid {
     pub x0: f64,
     pub y0: f64,
     pub cell: f64,
-    /// height over the ground, surface elevation, multi-return share (NaN where the raster has none)
     pub height: Vec<f32>,
     pub dsm: Vec<f32>,
     pub multi: Vec<f32>,
 }
 
-/// the bands read
 pub struct Bands<'a> {
     pub height: &'a str,
     pub dsm: &'a str,
@@ -27,7 +19,6 @@ pub struct Bands<'a> {
 }
 
 impl LidarGrid {
-    /// the raster over the square of half side `half`, at the raster's own pixel size
     pub fn read(r: &Raster, b: &Bands, half: f64) -> Option<LidarGrid> {
         use rayon::prelude::*;
         let (hb, db, mb) = (r.band(b.height)?, r.band(b.dsm)?, r.band(b.multi)?);
@@ -57,20 +48,16 @@ impl LidarGrid {
     pub fn centre(&self, i: usize, j: usize) -> P {
         P { x: self.x0 + (i as f64 + 0.5) * self.cell, y: self.y0 + (j as f64 + 0.5) * self.cell }
     }
-    /// the cell holding a point
     pub fn idx(&self, p: P) -> Option<usize> {
         let i = ((p.x - self.x0) / self.cell).floor();
         let j = ((p.y - self.y0) / self.cell).floor();
         (i >= 0.0 && j >= 0.0 && (i as usize) < self.nx && (j as usize) < self.ny).then(|| j as usize * self.nx + i as usize)
     }
-    /// RMS residual of the least-squares plane through the surface at a cell and its eight
-    /// neighbours; None at the edge or where a value is missing
     pub fn roughness(&self, k: usize) -> Option<f64> {
         let (i, j) = (k % self.nx, k / self.nx);
         if i == 0 || j == 0 || i + 1 >= self.nx || j + 1 >= self.ny {
             return None;
         }
-        // on the 3x3 stencil the plane's slopes are the x and y moments over their sums of squares
         let mut z = [[0f64; 3]; 3];
         for (a, row) in z.iter_mut().enumerate() {
             for (b, v) in row.iter_mut().enumerate() {
@@ -86,7 +73,6 @@ impl LidarGrid {
         let off = |t: usize| t as f64 - 1.0;
         let sx: f64 = (0..3).flat_map(|a| (0..3).map(move |b| (a, b))).map(|(a, b)| off(b) * z[a][b]).sum();
         let sy: f64 = (0..3).flat_map(|a| (0..3).map(move |b| (a, b))).map(|(a, b)| off(a) * z[a][b]).sum();
-        // each offset's square sums to 6 over the stencil (three rows of -1, 0, 1)
         let ss = (2 * 3) as f64;
         let (gx, gy) = (sx / ss, sy / ss);
         let r2: f64 = (0..3).flat_map(|a| (0..3).map(move |b| (a, b))).map(|(a, b)| (z[a][b] - mean - gx * off(b) - gy * off(a)).powi(2)).sum();

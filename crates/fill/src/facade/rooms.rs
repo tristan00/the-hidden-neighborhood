@@ -1,8 +1,3 @@
-//! Windows that agree with the rooms behind them (run after fill/interior has laid the rooms): a
-//! filled window whose room needs none (defs/fill/facade.toml [rooms] blank: rooms that are not
-//! habitable and need no glazing) is left out, and one lighting a room the table gives a small
-//! window (a bathroom's) is cut down to that size under the same head. Observed openings stay.
-
 use super::spec::Spec;
 use super::walls::{self, add, len, mul, open, sub};
 use super::FILLED_BY;
@@ -13,7 +8,6 @@ use map::schema::{Building, Map, Pt};
 
 pub const NAME: &str = "facade/rooms";
 
-/// the opening's point on its wall and the unit direction into the building
 fn place(b: &Building, o: &Opening, probe: f64) -> Option<(Pt, Pt, f64)> {
     let (rings, base) = match o.part {
         Some(k) => (&b.parts.get(k)?.rings, b.parts[k].base),
@@ -28,7 +22,6 @@ fn place(b: &Building, o: &Opening, probe: f64) -> Option<(Pt, Pt, f64)> {
     let u = mul(sub(c, a), 1.0 / l);
     let p = add(a, mul(u, o.along));
     let n = [-u[1], u[0]];
-    // into the building: the side whose point lies inside the outline
     let inward = if walls::inside(rings, add(p, mul(n, probe))) { n } else { mul(n, -1.0) };
     Some((p, inward, base - b.base))
 }
@@ -63,7 +56,6 @@ pub fn run(map: &mut Map, ledger: &mut Ledger) -> Result<()> {
                         Some(s) if s.width < o.width || s.height < o.height => Act::Resize(s.width.min(o.width), s.height.min(o.height)),
                         _ => Act::Keep,
                     },
-                    // filled window on a solid narrow stub with no interior room behind it
                     (Some(l), None) if l.kind == "storey" => Act::Drop,
                     _ => Act::Keep,
                 }
@@ -71,7 +63,6 @@ pub fn run(map: &mut Map, ledger: &mut Ledger) -> Result<()> {
             .collect();
         for (o, a) in b.openings.iter_mut().zip(&acts) {
             if let Act::Resize(w, h) = a {
-                // the same head, a smaller sash
                 o.sill += o.height - h;
                 (o.width, o.height) = (*w, *h);
                 small += 1;

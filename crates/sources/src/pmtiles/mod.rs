@@ -1,10 +1,3 @@
-//! Vector tiles in a PMTiles (v3) archive, read by byte ranges (the Overture Maps releases, the
-//! AllThePlaces weekly runs). The release is read from the publisher's own listing (a JSON index
-//! asked again daily); the manifest's rules turn each feature's fields into claims, as for
-//! OpenStreetMap tags. Polygons and lines cut by tile edges are joined again (`mvt_stitch`), lines
-//! with ranged rules are cut where the rules change (`fields`), and points piled on one spot (a
-//! geocoder's pile-up at a parcel centroid) can be dropped as a source-side filter.
-
 mod archive;
 pub mod fields;
 
@@ -26,36 +19,24 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// the publisher's listing of releases (JSON), and the JSON pointer of the current release in it
     index: String,
     release_at: String,
-    /// archive URL; {release} is replaced by the release
     url: String,
-    /// the vector layer read
     layer: String,
-    /// zoom at which the layer holds every feature
     zoom: u32,
-    /// the field naming a feature, shared by its pieces in several tiles (the MVT feature id when absent)
     #[serde(default)]
     id_field: Option<String>,
-    /// fields never read (contact details)
     #[serde(default)]
     drop_fields: Vec<String>,
-    /// fields holding JSON text, read into dotted fields ("taxonomy.hierarchy.0")
     #[serde(default)]
     json_fields: Vec<String>,
-    /// numeric fields a feature must reach to be read
     #[serde(default)]
     at_least: BTreeMap<String, f64>,
-    /// bytes read first: the header and the root directory
     head_bytes: u64,
-    /// how pieces of polygons and lines are matched across tile edges (needed for those layers)
     #[serde(default)]
     stitch: Option<Stitch>,
-    /// fields of rules holding over stretches of a line
     #[serde(default)]
     ranged: Option<Ranged>,
-    /// points this many or more in one cell are dropped (a geocoder's pile-up, not places)
     #[serde(default)]
     stack: Option<Stack>,
 }
@@ -63,12 +44,10 @@ struct Params {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Stack {
-    /// cell side (m)
     cell_m: f64,
     count: usize,
 }
 
-/// one feature, gathered from every tile holding a piece of it
 #[derive(Default)]
 struct Gathered {
     fields: Fields,
@@ -77,7 +56,6 @@ struct Gathered {
     polygons: Vec<Piece>,
 }
 
-/// the current release named by the publisher's listing (asked again daily)
 fn release(m: &Manifest, p: &Params) -> Result<String> {
     let (idx, _) = net::cached_json_index(&net::cache_root().join(&m.id).join("release.json"), || net::get_json(&p.index))?;
     let r = idx.pointer(&p.release_at).and_then(|v| v.as_str()).with_context(|| format!("{} has no {}", p.index, p.release_at))?;
@@ -87,7 +65,6 @@ fn release(m: &Manifest, p: &Params) -> Result<String> {
     Ok(r.to_string())
 }
 
-/// a line in metres cut at fractions of its length: (the fraction at the middle of each stretch, the stretch)
 fn cut(line: &[Coord], breaks: &[f64]) -> Vec<(f64, Vec<Coord>)> {
     let mut acc = vec![0.0];
     for w in line.windows(2) {
@@ -128,7 +105,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         let (lo, la) = mvt::lonlat(z, *q);
         proj.fwd(la, lo)
     };
-    // every feature's pieces, by the name its pieces share
     let mut feats: BTreeMap<String, Gathered> = BTreeMap::new();
     let mut tiles = 0;
     for (x, y) in tiles_covering((s, w, n, e), z) {
@@ -144,7 +120,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                 g.fields = fields;
             }
             match f.shape {
-                // a point in a tile's buffer belongs to the next tile, which holds it too
                 Shape::Points(ps) => g.points.extend(ps.into_iter().filter(|q| q.0.floor() == x as f64 && q.1.floor() == y as f64)),
                 Shape::Lines(ls) => g.lines.push(Piece { tile: (x, y), parts: ls }),
                 Shape::Polygons(ps) => g.polygons.push(Piece { tile: (x, y), parts: ps.into_iter().flatten().collect() }),
@@ -158,7 +133,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let want_area = m.rules.iter().any(|r| r.geom == "area" || r.geom.is_empty());
     let want_line = m.rules.iter().any(|r| r.geom == "line" || r.geom.is_empty());
     let stitch = || -> Result<Stitch> { p.stitch.with_context(|| format!("{}: layer {} has lines or polygons: params.stitch is needed", m.id, p.layer)) };
-    // (name, fields, geometry kind, geometries)
     let mut out: Vec<(String, Fields, &str, Vec<Geom>)> = vec![];
     let (mut weak, mut unplaced, mut stretches) = (0, 0, 0);
     let mut points: Vec<(String, Fields, Coord)> = vec![];
@@ -175,8 +149,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         for q in g.points.iter().filter(|q| inside(mvt::lonlat(z, **q))) {
             points.push((key.clone(), g.fields.clone(), to_m(q)));
         }
-        // A point-only manifest (e.g. AllThePlaces) may receive polygon brand footprints:
-        // emit the exterior ring centroid as a point rather than dropping the feature or requiring stitch.
         if want_point && !want_area && g.points.is_empty() && !g.polygons.is_empty() {
             if let Some(q) = polygon_centroid(&g.polygons) {
                 if inside(mvt::lonlat(z, q)) {
@@ -218,7 +190,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             }
         }
     }
-    // points piled on one spot: every point of a cell holding `count` or more is dropped
     let mut piled = 0;
     if let Some(st) = &p.stack {
         let cell = |c: &Coord| ((c.x / st.cell_m).floor() as i64, (c.y / st.cell_m).floor() as i64);
@@ -247,8 +218,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     Ok(Got::Claims(claims, !ar.fetched.get(), note))
 }
 
-/// Centroid of the largest polygon ring in tile coordinates (for point-only PMTiles manifests
-/// that receive polygon features, e.g. AllThePlaces building-footprint brand entries).
 fn polygon_centroid(pieces: &[Piece]) -> Option<(f64, f64)> {
     let mut best: Option<(f64, (f64, f64))> = None;
     for pc in pieces {

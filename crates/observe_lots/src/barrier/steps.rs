@@ -1,15 +1,7 @@
-//! Retaining walls no source maps, where the lidar's ground steps (LOT56, VEG119): cells where the
-//! ground rises steeply between two flat terraces, thinned to the steepest cell across the step,
-//! chained along it, fitted with a straight line. The wall's height is the median drop; its high
-//! side is recorded. Only where the survey is dense enough that the ground between returns is not
-//! interpolated over the step.
-
 use super::def::Steps;
 use map::gx::{self, P};
 use observe::world::World;
 
-/// a retaining wall seen in the ground: its line, height and whether the high ground is on the left
-/// of the line's direction
 #[derive(Debug, Clone)]
 pub(super) struct Step {
     pub line: Vec<P>,
@@ -17,7 +9,6 @@ pub(super) struct Step {
     pub high_left: bool,
 }
 
-/// the ground grid the detector reads: elevation where a ground return fell (None elsewhere)
 pub(super) struct Ground<'a> {
     pub nx: usize,
     pub ny: usize,
@@ -26,7 +17,6 @@ pub(super) struct Ground<'a> {
     pub centre: &'a dyn Fn(usize, usize) -> P,
 }
 
-/// the steps in a ground grid
 pub(super) fn find(d: &Steps, g: &Ground) -> Vec<Step> {
     let (w, h) = (g.nx, g.ny);
     let at = |x: f64, y: f64| -> Option<f64> {
@@ -44,7 +34,6 @@ pub(super) fn find(d: &Steps, g: &Ground) -> Vec<Step> {
         for i in 0..w {
             let (x, y) = (i as f64, j as f64);
             let (Some(xm), Some(xp), Some(ym), Some(yp)) = (at(x - 1.0, y), at(x + 1.0, y), at(x, y - 1.0), at(x, y + 1.0)) else { continue };
-            // rise per metre across the cell
             let (gx_, gy_) = ((xp - xm) / (2.0 * g.cell), (yp - ym) / (2.0 * g.cell));
             let mag = gx_.hypot(gy_);
             if mag < d.grad[0] || mag > d.grad[1] {
@@ -53,7 +42,6 @@ pub(super) fn find(d: &Steps, g: &Ground) -> Vec<Step> {
             let u = P { x: gx_ / mag, y: gy_ / mag };
             let (Some(hi1), Some(hi2), Some(lo1), Some(lo2)) = (at(x + u.x * near, y + u.y * near), at(x + u.x * far, y + u.y * far), at(x - u.x * near, y - u.y * near), at(x - u.x * far, y - u.y * far)) else { continue };
             let dz = hi1 - lo1;
-            // a step between two flat terraces, not a slope
             if dz >= d.drop[0] && dz <= d.drop[1] && (hi2 - hi1).abs() < d.flat * dz && (lo1 - lo2).abs() < d.flat * dz {
                 grad[j * w + i] = mag;
                 drop[j * w + i] = dz;
@@ -61,7 +49,6 @@ pub(super) fn find(d: &Steps, g: &Ground) -> Vec<Step> {
             }
         }
     }
-    // the steepest cell across the step
     let mut ridge = vec![false; w * h];
     for j in 1..h.saturating_sub(1) {
         for i in 1..w.saturating_sub(1) {
@@ -123,14 +110,12 @@ pub(super) fn find(d: &Steps, g: &Ground) -> Vec<Step> {
         let mut hs: Vec<f64> = comp.iter().map(|&c| drop[c]).collect();
         hs.sort_by(|a, b| a.total_cmp(b));
         let up = comp.iter().fold(P { x: 0.0, y: 0.0 }, |a, &c| gx::add(a, dir[c]));
-        // the raster's rows may run south: the uphill direction is taken in map coordinates
         let (a, b) = (gx::add(mean, gx::mul(u, t0)), gx::add(mean, gx::mul(u, t1)));
         out.push(Step { line: vec![a, b], height: hs[hs.len() / 2], high_left: gx::cross(u, up) > 0.0 });
     }
     out
 }
 
-/// the steps in a place's lidar; Err(why) where the survey cannot show them
 pub(super) fn retaining_walls(w: &World, d: &Steps, blocked: &(dyn Fn(P) -> bool + Sync)) -> Result<Vec<Step>, String> {
     use rayon::prelude::*;
     let r = w.raster(&d.raster).ok_or(format!("no {} raster here", d.raster))?;
@@ -151,7 +136,6 @@ pub(super) fn retaining_walls(w: &World, d: &Steps, blocked: &(dyn Fn(P) -> bool
     if density < d.min_density {
         return Err(format!("the survey has {density:.1} returns/m2, under {} (the ground between returns is interpolated over steps)", d.min_density));
     }
-    // map coordinates, south row first, so the uphill direction is the map's; precompute separable coords and valid z grid once
     let xs: Vec<f64> = (0..r.w).map(|i| r.at_px_x(i as f64)).collect();
     let ys: Vec<f64> = (0..r.h).map(|j| r.at_px_y((r.h - 1 - j) as f64)).collect();
     let mut z_grid = vec![f64::NAN; r.w * r.h];

@@ -1,10 +1,3 @@
-//! Perceiving: a mind looks at the bodies near it and listens to the sounds made since it last
-//! thought, and its awareness of each grows or fades. A wild animal aware of a threat (a person
-//! inside its flight distance, a larger pet, a predator, or a stronger rival when low on nerve)
-//! flees to its nearest den, sounds an alarm call for its kingdom, and its kingdom shuns the
-//! place it was frightened at. Unthreatened minds (people, pets, and wild animals alike) react to
-//! what they notice by the unified reactions table (look, shoo, chase, stalk, greet).
-
 use super::{def, names, Reaction, Target};
 use crate::geom::{self, Pt};
 use crate::kingdom;
@@ -13,7 +6,6 @@ use crate::senses::{self, LightGrid, Seen};
 use crate::world::{Agent, Noise, NoiseKind, Sim};
 use map::gx::GridMap;
 
-/// spatial index of present agents partitioned by indoor building and outdoor grid cells
 pub struct AgentIndex {
     inv_cell: f64,
     indoor: GridMap<usize, Vec<usize>>,
@@ -71,7 +63,6 @@ impl AgentIndex {
         }
     }
 
-    /// update agent `i` after its turn if its visibility, building, or outdoor grid cell changed
     pub fn sync(&mut self, i: usize, was_visible: bool, was_p: Pt, was_indoor: Option<usize>, a: &Agent) {
         let visible = a.present && !a.sheltered;
         let same_bucket = was_visible == visible
@@ -243,7 +234,6 @@ pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentInde
             let dx = n.p[0] - eye[0];
             let dy = n.p[1] - eye[1];
             let d2 = dx * dx + dy * dy;
-            // exact equivalence to `n.db - 20*log10(d) - facade > hear_thresh`: `10^(n.db/10) > d^2 * 10^((hear_thresh+facade)/10)`
             if n.power > d2.max(1.0) * thresh {
                 *aware.entry(n.by).or_insert(0.0) += def().threat.heard;
                 if wild && my_kingdom.is_some() && n.kingdom == my_kingdom {
@@ -274,7 +264,6 @@ pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentInde
             }
         }
     }
-    // what the home's cameras saw since its people last thought
     if let Some(h) = me.home.filter(|_| me.body.t.person) {
         for id in &sim.homes[h].seen {
             *aware.entry(*id).or_insert(0.0) += def().threat.camera;
@@ -293,7 +282,6 @@ pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentInde
     }
     if wild {
         fear(sim, i, now, idx);
-        // peaceful proximity builds familiarity so repeat neighbors shift naturally from warning -> ignoring
         if !asleep && sim.agents[i].mind.threat.is_none() && now >= sim.agents[i].mind.hide_until && !sim.agents[i].mind.react.as_ref().is_some_and(|r| matches!(r.does.as_str(), "chase" | "stalk")) {
             let p = sim.agents[i].body.p;
             let pack2 = kd.pack_m * kd.pack_m;
@@ -331,7 +319,6 @@ pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentInde
     }
 }
 
-/// whether body `other` is a natural predator of `me` in the reactions table (never within the same kingdom)
 fn is_predator(other: &crate::world::Agent, me: &crate::world::Agent) -> bool {
     if other.kingdom.is_some() && other.kingdom == me.kingdom {
         return false;
@@ -341,7 +328,6 @@ fn is_predator(other: &crate::world::Agent, me: &crate::world::Agent) -> bool {
         .any(|r| r.does == "stalk" && names(&r.who, &other.body.t.kind, &other.role) && names(&r.to, &me.body.t.kind, &me.role))
 }
 
-/// the body this one knows of (awareness at 1 or more) that it fears most closely, and how far
 fn feared(sim: &Sim, i: usize, idx: &AgentIndex) -> Option<(usize, f64)> {
     let me = &sim.agents[i];
     let th = &def().threat;
@@ -394,7 +380,6 @@ fn fear(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
                     sim.agents[i].mind.defence_until = now + th.defence_s;
                 }
             }
-            // the kingdom remembers the dangerous spot where it was frightened
             let (ak, atarget, me_p) = (sim.agents[i].kingdom, sim.agents[i].mind.target.clone(), sim.agents[i].body.p);
             if let Some(k) = ak {
                 let spot = match atarget {
@@ -405,7 +390,6 @@ fn fear(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
                 kingdom::record_danger(sim, k, spot, now + th.shun_h * crate::clock::Clock::hour_secs(), 1.0);
             }
             if was.is_none() {
-                // sound an alarm call so nearby same-kingdom kin learn of the danger
                 let s = &senses::def().sound;
                 let a = &sim.agents[i];
                 let db = s.vocal.get(&a.body.t.kind).copied().unwrap_or(s.vocal["default"]);
@@ -482,29 +466,22 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
                 return false;
             }
             if r.does == "stalk" || (r.does == "chase" && (me.role == "dog" || me.role == "cat")) {
-                // do not farm a wild animal that is already beaten/fleeing or sheltering in its den
                 if o.vitals.health <= 0.0 || o.mind.threat.is_some() || now < o.mind.hide_until || kingdom::at_friendly_den(sim, j) {
                     return false;
                 }
             }
             if matches!(r.does.as_str(), "warn" | "chase") && r.relation.as_deref() == Some("rival_kingdom") {
-                // do not interrupt eating a dropped peace offering/bait with a fresh border warning
                 if r.does == "warn" && matches!(me.mind.target, Some(Target::Drop(_))) {
                     return false;
                 }
-                // do not farm a rival who is already beaten/fleeing, sheltering in its own den, or dead
                 if o.vitals.health <= 0.0 || o.mind.threat.is_some() || now < o.mind.hide_until || kingdom::at_friendly_den(sim, j) {
                     return false;
                 }
                 let at_my_seat = my_seat.is_some_and(|s| geom::dist(s, o.body.p) <= kd.seat_alert_m);
                 let att = kingdom::attitude(sim, i, *id);
-                // remembered tolerant or friendly neighbors are ignored unless raiding our seat or in a campaign clash
                 if matches!(att, kingdom::Attitude::Ignoring | kingdom::Attitude::Greeting) && !at_my_seat && !in_campaign_clash {
                     return false;
                 }
-                // defensive/non-aggressive species (hedgehogs, opossums) warn or curl rather than
-                // initiating offensive chases against rivals; also keep a raw body-mass sanity floor
-                // so pack multipliers never send a tiny rodent charging into a large carnivore
                 if r.does == "chase"
                     && (matches!(me.body.t.defence.as_str(), "curl" | "play_dead")
                         || me.body.t.mass < o.body.t.mass * kd.min_challenge_raw_ratio)
@@ -518,7 +495,6 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
                     && me.body.t.mass >= o.body.t.mass * kd.min_challenge_raw_ratio
                     && my_eff >= other_eff * kd.challenge_mass_ratio * 0.5
                 {
-                    // evenly matched or slightly outmatched defender on home turf: summon nearby kin for pack backup
                     rally_threat = Some(*id);
                 }
                 if my_eff < other_eff * kd.challenge_mass_ratio || me.mind.nerve < kd.flee_nerve {

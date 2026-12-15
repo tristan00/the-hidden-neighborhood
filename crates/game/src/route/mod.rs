@@ -1,10 +1,3 @@
-//! The route graph: one graph of every way the walk grid does not hold. Doors join the ground to a
-//! building's inside, inner doors and stairs join its rooms, walls, downpipes and branches lead to
-//! roofs, roofs close enough are jumped between, trunks lead into crowns and crowns touch, fence
-//! tops are walked, drains run under the street and bridge decks cross over what runs below.
-//! Every node on the ground stands on a grid cell; `reach` joins grid parts through the links a
-//! body can use. Values: `defs/game/route.toml`.
-
 pub mod reach;
 
 use crate::{def, Ctx};
@@ -18,24 +11,15 @@ use serde::Deserialize;
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct RouteDef {
-    /// how far (m) outside a door a walker stands to go in
     pub entry_reach: f64,
-    /// how far (m) a branch reaches from the crown's edge onto a roof
     pub branch_reach: f64,
-    /// the widest gap (m) between two roofs or two crowns worth a link (wider is no jump any body
-    /// makes), and the largest height difference (m) across it
     pub jump_gap: f64,
     pub jump_drop: f64,
-    /// facade elements climbed like a pipe
     pub pipe_elements: Vec<String>,
-    /// network kinds that are drains a body may walk, and the node kinds that open to the street
     pub drain_networks: Vec<String>,
     pub portals: Vec<String>,
-    /// barrier forms whose top a climber walks along
     pub top_forms: Vec<String>,
-    /// how far (m) out from a wall or trunk a ground node stands
     pub foot: f64,
-    /// props climbed to their top like a pole (utility poles, lamps, flagpoles, masts)
     pub pole_props: Vec<String>,
 }
 
@@ -50,7 +34,6 @@ fn p(q: Pt) -> P {
     P { x: q[0], y: q[1] }
 }
 
-/// a point inside rings, by the even-odd rule
 pub fn inside(q: Pt, rings: &[Vec<Pt>]) -> bool {
     let mut c = false;
     for r in rings {
@@ -67,7 +50,6 @@ pub fn centroid(rings: &[Vec<Pt>]) -> Pt {
     gx::poly_of(&rings.to_vec()).centroid().map(|c| [c.x(), c.y()]).unwrap_or_else(|| rings.first().and_then(|r| r.first()).copied().unwrap_or([0.0, 0.0]))
 }
 
-/// a roof's pitch (degrees): the rise from eave to ridge over the half width of its footprint
 pub fn pitch(b: &Building) -> f64 {
     let rise = (b.ridge - b.eave).max(0.0);
     if rise <= 0.0 {
@@ -79,8 +61,6 @@ pub fn pitch(b: &Building) -> f64 {
     }
 }
 
-/// the height (m over the datum) of a building's roof at a point of its footprint: level at the
-/// eave for a flat roof, else rising from the eave at the long sides to the ridge on the long axis
 pub fn roof_height(map: &Map, b: &Building, q: Pt) -> f64 {
     let ground = map.terrain.as_ref().map(|t| t.at(q)).unwrap_or(0.0);
     let rise = (b.ridge - b.eave).max(0.0);
@@ -113,7 +93,6 @@ impl G<'_> {
     }
 }
 
-/// the graph for a map (the grid is not needed: ground nodes are points, resolved to cells per body)
 pub fn build(map: &Map, d: &RouteDef) -> Route {
     let mut g = G { map, r: Route::default() };
     let mut roof_of: Vec<Option<usize>> = vec![None; map.buildings.len()];
@@ -133,7 +112,6 @@ pub fn build(map: &Map, d: &RouteDef) -> Route {
         let roof = g.node("roof", c, rh, format!("building:{bi}"));
         g.r.nodes[roof].slope = pitch(b);
         roof_of[bi] = Some(roof);
-        // a wall climbed from the ground beside its longest side
         if let Some((q, out)) = longest_wall(b) {
             let foot = [q[0] + out[0] * d.foot, q[1] + out[1] * d.foot];
             let n = g.node("ground", foot, g.ground(foot), format!("building:{bi}"));
@@ -151,7 +129,6 @@ pub fn build(map: &Map, d: &RouteDef) -> Route {
     interiors(&mut g, d);
     poles(&mut g, d);
     let trees = trees(&mut g, d);
-    // roofs to roofs, and crowns to roofs
     let polys: Vec<_> = map.buildings.iter().map(|b| gx::poly_of(&b.rings)).collect();
     let mut idx = gx::SegIndex::new();
     for (bi, pl) in polys.iter().enumerate() {
@@ -199,18 +176,15 @@ pub fn build(map: &Map, d: &RouteDef) -> Route {
     g.r
 }
 
-/// the midpoint of a building's longest outer wall and the wall's outward normal
 fn longest_wall(b: &Building) -> Option<(Pt, Pt)> {
     let r = b.rings.first()?;
     let area: f64 = r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum();
     let w = r.windows(2).max_by(|a, c| gx::dist(p(a[0]), p(a[1])).total_cmp(&gx::dist(p(c[0]), p(c[1]))))?;
     let dir = gx::norm(gx::sub(p(w[1]), p(w[0])));
-    // counter-clockwise rings have the outside on the right of each edge
     let out = if area > 0.0 { gx::mul(gx::perp(dir), -1.0) } else { gx::perp(dir) };
     Some((pt(gx::lerp(p(w[0]), p(w[1]), 0.5)), pt(out)))
 }
 
-/// the least distance between two ring lists' vertices and edges
 fn ring_gap(a: &[Vec<Pt>], b: &[Vec<Pt>]) -> f64 {
     let mut best = f64::INFINITY;
     for (x, y) in [(a, b), (b, a)] {
@@ -238,9 +212,7 @@ fn trees(g: &mut G, d: &RouteDef) -> Vec<(usize, usize)> {
         g.link(n, crown, "climb_tree", 0.0, true);
         out.push((ti, crown));
     }
-    // crowns that touch or nearly touch
     let mut cells: std::collections::BTreeMap<(i64, i64), Vec<usize>> = Default::default();
-    // a bucket as wide as the farthest two crowns may stand apart and still be linked
     let widest = out.iter().map(|(ti, _)| g.map.trees[*ti].crown).fold(0.0, f64::max);
     let size = (widest + d.jump_gap).max(f64::MIN_POSITIVE);
     for (i, (ti, _)) in out.iter().enumerate() {
@@ -307,7 +279,6 @@ fn interiors(g: &mut G, d: &RouteDef) {
                 }
             }
         }
-        // the building's way in reaches the ground-level room under each outer door
         if let Some(ind) = indoor {
             let ground_level = int.levels.iter().position(|l| l.z >= 0.0).unwrap_or(0);
             for dr in &b.doors {
@@ -323,8 +294,6 @@ fn interiors(g: &mut G, d: &RouteDef) {
     }
 }
 
-/// poles climbed from the ground to their top, and the overhead wires that run between pole tops:
-/// a wire end within a jump of a pole's top is strung from it
 fn poles(g: &mut G, d: &RouteDef) {
     let mut tops: Vec<(Pt, f64, usize)> = vec![];
     for (pi, q) in g.map.props.iter().enumerate().filter(|(_, q)| d.pole_props.contains(&q.kind) && q.height > 0.0) {
@@ -389,8 +358,6 @@ fn drains(g: &mut G, d: &RouteDef) {
     }
 }
 
-/// a street on a bridge crosses over what runs below: its deck joins the ground at the bridge's
-/// ends, at the ground's height there
 fn decks(g: &mut G) {
     for (si, s) in g.map.streets.iter().enumerate() {
         if !s.bridge || s.line.len() < 2 {

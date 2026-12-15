@@ -1,7 +1,3 @@
-//! mapmaker probe <source id> <lat> <lon> [--half M] [--sources DIR]: one source alone at a point,
-//! summarised for writing and testing a manifest. (A first argument that is a built map's
-//! directory goes to map_probe.rs instead.)
-
 use crate::{arg, num, pos};
 use anyhow::{Context, Result};
 use map::defs;
@@ -14,13 +10,11 @@ pub fn run(args: &[String], root: &Path) -> Result<()> {
     let lon = num(args, 3, "lon")?;
     let bd: build::BuildDef = defs::load("build")?;
     let half = arg(args, "--half").map(|s| s.parse()).transpose()?.unwrap_or(bd.half);
-    // --sources DIR: draft manifests (with any they take rules from), not the live ones
     let dir = arg(args, "--sources").map(PathBuf::from).unwrap_or_else(|| root.join("sources"));
     println!("{}", sources::probe(&dir, id, &map::proj::Proj::new(lat, lon), half)?);
     Ok(())
 }
 
-/// mapmaker probe --all [--only PREFIX,PREFIX] [--blocked]: every source at its sample point
 pub fn all(args: &[String], root: &Path) -> Result<()> {
     let only: Vec<String> = arg(args, "--only").map(|s| s.split(',').map(String::from).collect()).unwrap_or_default();
     let blocked = args.iter().any(|a| a == "--blocked");
@@ -44,7 +38,6 @@ pub fn all(args: &[String], root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// mapmaker probe --index <manifest id>: each pinned layer of an arcgis_discover manifest at its own box centre
 pub fn index(args: &[String], root: &Path) -> Result<()> {
     let id = args.get(2).context("manifest id")?;
     let ms = sources::manifest::load_all(&root.join("sources"))?;

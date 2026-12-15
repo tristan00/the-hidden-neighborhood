@@ -1,9 +1,3 @@
-//! Barriers from every source fused into one set (LOT41). Sources come in tiers (`fusion.tiers`:
-//! mapped lines first, then what the imagery shows, then what the lidar shows). A line is kept
-//! where nothing of its own or a higher tier already runs along it (sampled, by direction and
-//! distance); the parts of it that run along one are the same barrier seen again, and give that
-//! barrier what it lacks: a height, a form, a material, a colour, a kind. No line is moved.
-
 use super::def::Fusion;
 use super::Draft;
 use map::gx::{self, P};
@@ -13,7 +7,6 @@ fn pts(b: &map::schema::Barrier) -> Vec<P> {
     b.line.iter().map(|q| P { x: q[0], y: q[1] }).collect()
 }
 
-/// p lies along the line, heading its way
 fn along(p: P, dir: P, line: &[P], tol: f64, cos: f64) -> bool {
     line.windows(2).any(|w| {
         let l = gx::dist(w[0], w[1]);
@@ -26,7 +19,6 @@ fn along(p: P, dir: P, line: &[P], tol: f64, cos: f64) -> bool {
     })
 }
 
-/// the runs of a line not covered (sampled every `step`), each at least `least` long
 pub(super) fn uncovered(line: &[P], step: f64, least: f64, covered: impl Fn(P, P) -> bool) -> Vec<Vec<P>> {
     let (mut runs, mut cur): (Vec<Vec<P>>, Vec<P>) = (vec![], vec![]);
     for w in line.windows(2) {
@@ -49,7 +41,6 @@ pub(super) fn uncovered(line: &[P], step: f64, least: f64, covered: impl Fn(P, P
                 cur.push(at(k as f64 / n as f64));
             }
             let end = at((k + 1) as f64 / n as f64);
-            // straight within a segment: only its corners stay
             if k > 0 && cur.len() > 1 {
                 *cur.last_mut().unwrap() = end;
             } else {
@@ -70,7 +61,6 @@ fn bbox(l: &[P]) -> (P, P) {
     (lo, hi)
 }
 
-/// lines bucketed by the cells their boxes touch
 struct Grid {
     cell: f64,
     m: BTreeMap<(i64, i64), Vec<usize>>,
@@ -95,7 +85,6 @@ impl Grid {
     }
 }
 
-/// what one barrier can give another that lacks it; the counts by attribute
 fn donate(to: &mut Draft, from: &Draft, unknown: &str, untyped: &str, n: &mut BTreeMap<String, usize>) {
     let src = |a: &str| from.b.attr_src.get(a).cloned().unwrap_or_else(|| from.b.source.clone());
     let mut got = |to: &mut Draft, a: &str| {
@@ -127,7 +116,6 @@ fn donate(to: &mut Draft, from: &Draft, unknown: &str, untyped: &str, n: &mut BT
     }
 }
 
-/// the drafts of every tier fused; the attributes given across, counted by attribute
 pub(super) fn fuse(drafts: Vec<Draft>, d: &Fusion, unknown: &str, untyped: &str) -> (Vec<Draft>, BTreeMap<String, usize>, usize) {
     let mut by_tier: Vec<Vec<Draft>> = (0..d.tiers.len()).map(|_| vec![]).collect();
     for dr in drafts {
@@ -153,14 +141,12 @@ pub(super) fn fuse(drafts: Vec<Draft>, d: &Fusion, unknown: &str, untyped: &str)
                 let o = &out[i];
                 let same_tier = o.tier == tier;
                 let tol = if same_tier { d.tol_same } else { d.tol_lower };
-                // the last tier's lines (the lidar's) are covered by any barrier; others by one of their kind
                 (((o.b.kind == "hedge") == hedge) || (tier == last && !same_tier)) && along(p, dir, &pts(&o.b), tol, d.cos)
             };
             let least = if total < d.short { d.least_short } else { d.least };
             let runs = uncovered(&line, d.sample, least, |p, dir| near.iter().any(|&i| covers(i, p, dir)));
             let kept: f64 = runs.iter().map(|r| gx::length(r)).sum();
             if kept < total - d.sample {
-                // the parts seen again give the barriers they run along what those lack
                 for &i in &near {
                     let ol = pts(&out[i].b);
                     let free: f64 = uncovered(&ol, d.sample, 0.0, |p, dir| along(p, dir, &line, d.tol_donate, d.cos)).iter().map(|r| gx::length(r)).sum();

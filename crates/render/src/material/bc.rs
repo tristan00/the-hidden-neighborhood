@@ -1,10 +1,3 @@
-//! Block compression of the baked textures (VIS-111): each block of texels of every mip level in
-//! BC3 (also called DXT5): the alpha as two end values and steps between them, the colour as two
-//! end colours on the block's principal axis and steps along it (the principal axis by power
-//! iteration on the block's colour covariance). A quarter of the memory of RGBA8. Used where the GPU
-//! reads BC textures (desktop GPUs do); elsewhere the textures stay RGBA8. The format's layout is in
-//! defs/render/bc.toml.
-
 use bevy::image::Image;
 use bevy::render::render_resource::TextureFormat;
 use serde::Deserialize;
@@ -29,12 +22,10 @@ fn def() -> &'static Def {
     map::defs::once(&D, "render/bc")
 }
 
-/// the largest value of a channel of `bits` bits
 fn top(bits: u32) -> f32 {
     ((1u32 << bits) - 1) as f32
 }
 
-/// a colour packed in the end-colour bits (red highest)
 fn pack(c: [f32; 3], d: &Def) -> u16 {
     let byte = f32::from(u8::MAX);
     let [r, g, b] = d.rgb_bits;
@@ -49,8 +40,6 @@ fn unpack(c: u16, d: &Def) -> [f32; 3] {
     [e(c >> (g + b), r), e(c >> b, g), e(c, b)]
 }
 
-/// entry k of a palette of `steps` between ends a and b: the ends first, then the mixes from a
-/// towards b in equal steps (the BC3 order)
 fn step(a: f32, b: f32, k: usize, steps: usize) -> f32 {
     match k {
         0 => a,
@@ -65,7 +54,6 @@ fn dist2(a: [f32; 3], b: [f32; 3]) -> f32 {
     d0 * d0 + d1 * d1 + d2 * d2
 }
 
-/// the colour half of a block: two end colours and an index a texel, appended into `out`
 fn colour_block(px: &[[u8; 4]], d: &Def, c: &mut [[f32; 3]], pal: &mut [[f32; 3]], out: &mut Vec<u8>) {
     let inv_n = 1.0 / px.len() as f32;
     let (mut m0, mut m1, mut m2) = (0.0f32, 0.0f32, 0.0f32);
@@ -122,7 +110,6 @@ fn colour_block(px: &[[u8; 4]], d: &Def, c: &mut [[f32; 3]], pal: &mut [[f32; 3]
     let mut bits = 0u64;
     if a != b {
         let (ca, cb) = (unpack(a, d), unpack(b, d));
-        // a > b: the ends and the mixes between
         for (s, dst) in pal.iter_mut().enumerate() {
             *dst = [step(ca[0], cb[0], s, d.colour_steps), step(ca[1], cb[1], s, d.colour_steps), step(ca[2], cb[2], s, d.colour_steps)];
         }
@@ -145,7 +132,6 @@ fn colour_block(px: &[[u8; 4]], d: &Def, c: &mut [[f32; 3]], pal: &mut [[f32; 3]
     out.extend_from_slice(&bits.to_le_bytes()[..d.half_bytes - 4]);
 }
 
-/// the alpha half of a block: two end values and an index a texel, appended into `out`
 fn alpha_block(px: &[[u8; 4]], d: &Def, a_pal: &mut [f32], out: &mut Vec<u8>) {
     let (mut lo, mut hi) = (u8::MAX, u8::MIN);
     for p in px {
@@ -160,7 +146,6 @@ fn alpha_block(px: &[[u8; 4]], d: &Def, a_pal: &mut [f32], out: &mut Vec<u8>) {
     let (a0, a1) = (hi, lo);
     let mut bits = 0u64;
     if a0 != a1 {
-        // a0 > a1: the ends and the mixes between
         let (f0, f1) = (f32::from(a0), f32::from(a1));
         for (k, dst) in a_pal.iter_mut().enumerate() {
             *dst = step(f0, f1, k, d.alpha_steps);
@@ -185,7 +170,6 @@ fn alpha_block(px: &[[u8; 4]], d: &Def, a_pal: &mut [f32], out: &mut Vec<u8>) {
     out.extend_from_slice(&bits.to_le_bytes()[..d.half_bytes - 2]);
 }
 
-/// one mip level (w x h RGBA8 texels) as BC3 blocks; a level smaller than a block repeats its edge
 fn level(data: &[u8], w: usize, h: usize, d: &Def, out: &mut Vec<u8>) {
     let s = d.block;
     let (bw, bh) = (w.div_ceil(s), h.div_ceil(s));
@@ -212,8 +196,6 @@ fn level(data: &[u8], w: usize, h: usize, d: &Def, out: &mut Vec<u8>) {
     }
 }
 
-/// an RGBA8 image with its full mip chain made BC3, in place; an image of another format or without
-/// its data is left as it is
 pub fn compress(img: &mut Image) {
     if img.texture_descriptor.format != TextureFormat::Rgba8Unorm {
         return;
@@ -221,7 +203,6 @@ pub fn compress(img: &mut Image) {
     let d = def();
     let Some(data) = img.data.as_ref() else { return };
     let (mut w, mut h) = (img.texture_descriptor.size.width as usize, img.texture_descriptor.size.height as usize);
-    // the largest level must be whole blocks
     if w % d.block != 0 || h % d.block != 0 {
         return;
     }

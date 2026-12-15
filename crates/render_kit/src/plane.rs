@@ -1,10 +1,5 @@
-//! Flat geometry the drawn things share: rings grouped into polygons, areas, point in rings,
-//! distances to lines, convex clipping, a ring grown outward, a convex hull, triangulation.
-
 use crate::Pt;
 
-/// rings of a multipolygon grouped into polygons: each outline (counter-clockwise) with the holes
-/// that follow it (clockwise)
 pub fn polygons(r: &[Vec<Pt>]) -> Vec<Vec<&Vec<Pt>>> {
     let mut out: Vec<Vec<&Vec<Pt>>> = vec![];
     for ring in r {
@@ -25,7 +20,6 @@ pub fn signed_area(r: &[Pt]) -> f64 {
     (0..n).map(|i| r[i][0] * r[(i + 1) % n][1] - r[(i + 1) % n][0] * r[i][1]).sum::<f64>() / 2.0
 }
 
-/// a ring without its closing repeat
 pub fn open_ring(r: &[Pt]) -> &[Pt] {
     if r.len() > 1 && r.first() == r.last() {
         &r[..r.len() - 1]
@@ -34,7 +28,6 @@ pub fn open_ring(r: &[Pt]) -> &[Pt] {
     }
 }
 
-/// even-odd point in rings
 pub fn inside(r: &[Vec<Pt>], p: Pt) -> bool {
     let mut c = false;
     for ring in r {
@@ -49,7 +42,6 @@ pub fn inside(r: &[Vec<Pt>], p: Pt) -> bool {
     c
 }
 
-/// distance from a point to a segment
 pub fn seg_dist(p: Pt, a: Pt, c: Pt) -> f64 {
     let d = [c[0] - a[0], c[1] - a[1]];
     let l2 = d[0] * d[0] + d[1] * d[1];
@@ -57,8 +49,6 @@ pub fn seg_dist(p: Pt, a: Pt, c: Pt) -> f64 {
     ((p[0] - a[0] - d[0] * u).powi(2) + (p[1] - a[1] - d[1] * u).powi(2)).sqrt()
 }
 
-/// distance from a point to a polyline, the nearest point on it and the unit direction of the
-/// nearest segment
 pub fn line_near(l: &[Pt], p: Pt) -> Option<(f64, Pt, Pt)> {
     let mut best: Option<(f64, Pt, Pt)> = None;
     for s in l.windows(2) {
@@ -79,13 +69,11 @@ pub fn line_near(l: &[Pt], p: Pt) -> Option<(f64, Pt, Pt)> {
     best
 }
 
-/// unit direction and length of a segment (none when it has no length)
 pub fn dir(a: Pt, e: Pt) -> Option<(Pt, f64)> {
     let len = ((e[0] - a[0]).powi(2) + (e[1] - a[1]).powi(2)).sqrt();
     (len > 0.0).then(|| ([(e[0] - a[0]) / len, (e[1] - a[1]) / len], len))
 }
 
-/// the part of a convex polygon where f >= 0
 pub fn clip(poly: &[Pt], f: &dyn Fn(Pt) -> f64) -> Vec<Pt> {
     let mut out = vec![];
     for k in 0..poly.len() {
@@ -102,8 +90,6 @@ pub fn clip(poly: &[Pt], f: &dyn Fn(Pt) -> f64) -> Vec<Pt> {
     out
 }
 
-/// a ring moved out by `d` (each edge along its outward normal, corners mitred; a corner sharper
-/// than a right angle's mitre keeps the right angle's length); closed
 pub fn grow(r: &[Pt], d: f64) -> Vec<Pt> {
     let n = r.len();
     let area: f64 = (0..n).map(|i| r[i][0] * r[(i + 1) % n][1] - r[(i + 1) % n][0] * r[i][1]).sum();
@@ -126,7 +112,6 @@ pub fn grow(r: &[Pt], d: f64) -> Vec<Pt> {
     out
 }
 
-/// a ring's convex hull, counter-clockwise (monotone chain)
 pub fn hull(r: &[Pt]) -> Vec<Pt> {
     let mut p = r.to_vec();
     p.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
@@ -147,13 +132,10 @@ pub fn hull(r: &[Pt]) -> Vec<Pt> {
     h
 }
 
-/// the box holding every point of the rings: [x0, y0, x1, y1]
 pub fn bbox(rings: &[Vec<Pt>]) -> [f64; 4] {
     rings.iter().flatten().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])])
 }
 
-/// an outline with holes as triangles (earcut): the points without closing repeats, and indices
-/// oriented counter-clockwise (+Z normal) so double-sided shaders never flip surface normals
 pub fn triangulate(poly: &[&Vec<Pt>]) -> (Vec<Pt>, Vec<u32>) {
     let mut pts: Vec<Pt> = vec![];
     let mut holes: Vec<u32> = vec![];
@@ -174,7 +156,6 @@ pub fn triangulate(poly: &[&Vec<Pt>]) -> (Vec<Pt>, Vec<u32>) {
     (pts, tris)
 }
 
-/// cuts a polyline at arc-length `gaps` `(from, to)`, returning the solid runs between gaps and the gap spans
 pub fn split_gaps(line: &[Pt], gaps: &[(f64, f64)]) -> (Vec<Vec<Pt>>, Vec<(Pt, Pt)>) {
     if gaps.is_empty() {
         return (if line.len() >= 2 { vec![line.to_vec()] } else { vec![] }, vec![]);

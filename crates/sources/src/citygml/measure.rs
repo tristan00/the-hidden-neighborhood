@@ -1,15 +1,9 @@
-//! What the boundary surfaces measure, in map coordinates (x east, y north, metres; z as the source
-//! gives it): the ground under a building, its highest and lowest roof points, each roof face's
-//! slope and aspect, and its footprint.
-
 use super::model::{Kind, Ring, Surface};
 use geo::{Coord, LineString, MultiPolygon, Polygon};
 use map::units::DEG_TURN;
 
-/// one roof face: slope and aspect from its polygons' summed normal, its altitudes, its outline
 pub struct Face {
     pub slope_deg: f64,
-    /// compass bearing (clockwise from north) the face looks down to; none for a level face
     pub aspect_deg: Option<f64>,
     pub z_min: f64,
     pub z_max: f64,
@@ -28,16 +22,10 @@ fn max(v: impl Iterator<Item = f64>) -> Option<f64> {
     v.fold(None, |m: Option<f64>, z| Some(m.map_or(z, |m| m.max(z))))
 }
 
-/// the ground altitude: the lowest point of the ground surfaces, else of the walls (a building
-/// modelled without its floor stands where its walls end)
 pub fn ground(s: &[&Surface]) -> Option<f64> {
     min(zs(s.iter().copied().filter(|s| s.kind == Kind::Ground))).or_else(|| min(zs(s.iter().copied().filter(|s| s.kind == Kind::Wall))))
 }
 
-/// the highest roof point and the main roof's eave altitude. When every roof face is flat, the
-/// eave equals the top (zero roof rise, even if a lower wing sits beside it). When sloped faces
-/// exist, the eave is the bottom of the sloped faces vertically connected to the highest sloped
-/// face, so a 1-storey flat extension or porch does not drag a multi-storey building's eave down.
 pub fn roof_span(s: &[&Surface], faces: &[Face], flat_deg: f64) -> Option<(f64, f64)> {
     let roof = || s.iter().copied().filter(|s| s.kind == Kind::Roof);
     let top = max(zs(roof()))?;
@@ -60,7 +48,6 @@ pub fn roof_span(s: &[&Surface], faces: &[Face], flat_deg: f64) -> Option<(f64, 
     Some((top.max(peak.z_max), band_lo))
 }
 
-/// Newell's normal of a ring (twice its vector area), turned to face up
 fn normal(r: &Ring) -> [f64; 3] {
     let mut n = [0.0; 3];
     for (a, b) in r.iter().zip(r.iter().cycle().skip(1)) {
@@ -80,13 +67,11 @@ fn polygon(rings: &[Ring]) -> Option<Polygon> {
     (geo::Area::unsigned_area(&p) > 0.0).then_some(p)
 }
 
-/// the union of the surfaces' polygons seen from above
 pub fn outline<'a>(s: impl Iterator<Item = &'a Surface>) -> MultiPolygon {
     let ps: Vec<Polygon> = s.flat_map(|s| s.polys.iter()).filter_map(|r| polygon(r)).collect();
     map::gx::union_polys(&ps)
 }
 
-/// a building's footprint: its ground surfaces, else the outline of its roof
 pub fn footprint(s: &[&Surface]) -> MultiPolygon {
     let g = outline(s.iter().copied().filter(|s| s.kind == Kind::Ground));
     if g.0.is_empty() {
@@ -96,7 +81,6 @@ pub fn footprint(s: &[&Surface]) -> MultiPolygon {
     }
 }
 
-/// a roof surface as a face; none when it holds no area
 pub fn face(s: &Surface) -> Option<Face> {
     let mut n = [0.0; 3];
     for p in &s.polys {
@@ -135,8 +119,8 @@ mod tests {
         let faces = vec![
             mk_face(40.0, 6.5, 10.0),
             mk_face(40.0, 6.5, 10.0),
-            mk_face(0.0, 2.8, 2.8),   // 1-storey flat extension
-            mk_face(25.0, 2.6, 3.5),  // low disjoint porch roof
+            mk_face(0.0, 2.8, 2.8),
+            mk_face(25.0, 2.6, 3.5),
         ];
         let (top, low) = roof_span(&[&s], &faces, 6.5).unwrap();
         assert_eq!((top, low), (10.0, 6.5));

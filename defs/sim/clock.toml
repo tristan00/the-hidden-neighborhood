@@ -1,24 +1,10 @@
-# The running game's clock (crates/sim/src/clock.rs).
-
-# ticks a second: the step every body, mind and vehicle advances by. 20 Hz as the v13 clock
-# (sim/src/clock.rs:5) and the remote's; bodies take finer substeps inside a tick (defs/sim/body.toml)
 ticks_per_s = 20.0
 
-# the sun's elevation (degrees) below which it is dark: the end of civil twilight, when the centre
-# of the sun is 6 degrees below the horizon (US Naval Observatory, "Rise, Set, and Twilight
-# Definitions"); night is from the sun at the place, never from fixed hours
 dark_below_deg = -6.0
 
-# how often (seconds of game time) the sun's elevation is worked out again; it moves a quarter of a
-# degree a minute at most (360 degrees a day), well inside the twilight band
 sun_every_s = 60.0
 
-# ISO 8601-1:2019 calendar week: seven days, Monday first; 1970-01-01 (the day count's origin) was a
-# Thursday, the fourth day counted from Monday as 1, so 3 counted from Monday as 0
 week_days = 7
 epoch_weekday = 3
 
-# fast-forward ("skip to when my animal is active", settle a town): the largest jump of game time
-# taken in one go (seconds), so routines and needs see every hour pass. One game minute: needs and
-# the activity table change on the scale of minutes (defs/sim/mind.toml)
 skip_step_s = 60.0

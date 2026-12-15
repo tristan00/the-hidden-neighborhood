@@ -1,9 +1,3 @@
-//! Headways at the place's stops from one GTFS feed's tables (GTFS Schedule reference,
-//! https://gtfs.org/schedule/reference/): the stops near the place (stops.txt), their departures
-//! (stop_times.txt) with each trip's route and service (trips.txt, routes.txt), the service day
-//! measured (the date of calendar.txt / calendar_dates.txt with the most departures at these
-//! stops, `defs/transit.toml`), and per stop the departures in each period of that day.
-
 use super::csv::{at, Table};
 use anyhow::{Context, Result};
 use jiff::civil::Date;
@@ -27,28 +21,22 @@ pub struct TransitDef {
     pub period: Vec<Period>,
 }
 
-/// the calendar.txt columns of the days of the week, Monday first (GTFS reference, calendar.txt)
 const WEEKDAYS: &[&str] = &["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-/// calendar_dates.txt exception_type: service added, service removed on the date
 const ADDED: &str = "1";
 const REMOVED: &str = "2";
 
-/// a GTFS date (YYYYMMDD)
 fn date(s: &str) -> Option<Date> {
     Date::strptime("%Y%m%d", s.trim()).ok()
 }
 
-/// a GTFS time (H:MM:SS, hours may pass 24) in seconds of the service day
 fn secs(s: &str) -> Option<f64> {
     let mut it = s.trim().split(':').map(|x| x.parse::<f64>().ok());
     let (h, m, s) = (it.next()??, it.next()??, it.next()??);
     Some((h * MIN_PER_HOUR + m) * MIN_PER_HOUR + s)
 }
 
-/// the feed's tables by file name
 pub type Files = BTreeMap<String, String>;
 
-/// one stop near the place: id, name, position (degrees)
 pub struct Stop {
     pub id: String,
     pub name: String,
@@ -56,14 +44,12 @@ pub struct Stop {
     pub lon: f64,
 }
 
-/// the stops for which `near(lat, lon)` holds
 pub fn stops(files: &Files, near: &dyn Fn(f64, f64) -> bool) -> Result<Vec<Stop>> {
     let t = Table::new(files.get("stops.txt").context("no stops.txt")?)?;
     let (id, name, la, lo) = (t.need("stop_id")?, t.col("stop_name"), t.need("stop_lat")?, t.need("stop_lon")?);
     let kind = t.col("location_type");
     let mut out = vec![];
     for r in t {
-        // stops and platforms (location_type empty or 0); stations, entrances and nodes have no departures
         if kind.is_some_and(|k| !matches!(at(&r, k), "" | "0")) {
             continue;
         }
@@ -75,7 +61,6 @@ pub fn stops(files: &Files, near: &dyn Fn(f64, f64) -> bool) -> Result<Vec<Stop>
     Ok(out)
 }
 
-/// the services running on each date: (date, services)
 fn service_days(files: &Files, max_days: i64) -> Result<BTreeMap<Date, BTreeSet<String>>> {
     let mut days: BTreeMap<Date, BTreeSet<String>> = BTreeMap::new();
     if let Some(cal) = files.get("calendar.txt") {
@@ -111,9 +96,6 @@ fn service_days(files: &Files, max_days: i64) -> Result<BTreeMap<Date, BTreeSet<
     Ok(days)
 }
 
-/// per stop near the place, its fields for the manifest's rules: stop_id, stop_name, routes (the
-/// route names with departures that day), route_type (the most frequent), departures (that day),
-/// headway_s (period -> seconds between departures, for periods with any), service_date
 pub fn headways(files: &Files, near: &[Stop], d: &TransitDef) -> Result<Vec<(usize, BTreeMap<String, Value>)>> {
     let idx: HashMap<&str, usize> = near.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect();
     let t = Table::new(files.get("stop_times.txt").context("no stop_times.txt")?)?;

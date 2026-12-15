@@ -1,11 +1,3 @@
-"""Measure room programmes, room sizes and door links from an open floor-plan corpus.
-
-Settings: defs/fill/corpus.toml (the corpus, its licence and coverage, the kind mapping).
-Output: defs/fill/floor_plans.toml, read by crates/fill/src/interior (rooms and connect).
-Cache: the corpus file under the settings' cache directory; a failed fetch fails the run.
-
-    python tools/floor_plans.py
-"""
 import collections
 import math
 import pathlib
@@ -21,7 +13,6 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 S = tomllib.loads((ROOT / "defs" / "fill" / "corpus.toml").read_text(encoding="utf-8"))
 OUT = ROOT / "defs" / "fill" / "floor_plans.toml"
 
-
 def fetch():
     cache = ROOT / S["cache"]
     cache.mkdir(parents=True, exist_ok=True)
@@ -34,21 +25,16 @@ def fetch():
         tmp.rename(p)
     return p
 
-
 def quantile(v, q):
     v = sorted(v)
     return v[int(q * (len(v) - 1))]
 
-
 def width(g):
-    """the width of a room's shape: twice its area over its perimeter (a long strip's width)"""
     return 2 * g.area / g.length
-
 
 def short_side(g):
     r = list(g.minimum_rotated_rectangle.exterior.coords)
     return min(math.dist(r[0], r[1]), math.dist(r[1], r[2]))
-
 
 def main():
     rows = pq.read_table(fetch(), columns=["floor_id", "unit_id", "unit_usage", "entity_type", "entity_subtype", "roomtype", "geom"]).to_pylist()
@@ -158,7 +144,6 @@ def main():
     w(f"entrance_p50 = {quantile(entrance_w, 0.5):.2f}")
     OUT.write_text("\n".join(out) + "\n", encoding="utf-8")
     print(f"wrote {OUT.relative_to(ROOT)}: {len(units)} dwellings, {len(door_w)} doors", file=sys.stderr)
-
 
 if __name__ == "__main__":
     main()

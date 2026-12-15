@@ -1,7 +1,3 @@
-//! Paths on the walk grid for one body: connected parts (so "can a get to b" is a lookup), the
-//! nearest cell a body stands in, and A* (8 directions, octile distance, a node budget) whose path
-//! is pulled straight wherever the straight line is walkable. Costs: `defs/game/path.toml`.
-
 use crate::def;
 use crate::grid::pass::{walk_clear, Cross, Walker};
 use crate::grid::raster::cells_on;
@@ -14,13 +10,10 @@ use std::collections::BinaryHeap;
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct PathDef {
-    /// extra cost (m of walking) of getting past a barrier each way, beyond the walk itself
     pub gap_cost: f64,
     pub hop_cost: f64,
     pub climb_cost: f64,
-    /// most cells A* opens before it gives up
     pub budget: usize,
-    /// farthest (m) to look for a cell a body can stand in
     pub snap: f64,
 }
 
@@ -28,9 +21,6 @@ pub fn pd() -> Result<PathDef> {
     def("path")
 }
 
-/// connected parts of the grid for one walker: part id per cell (u32::MAX where it cannot stand).
-/// Parts are joined where a step is possible either way, so a one-way drop joins too: the part
-/// says "can get there by some way", A* says how.
 pub fn parts(w: &Walker) -> Vec<u32> {
     let n = w.g.f.len();
     let mut part = vec![u32::MAX; n];
@@ -56,7 +46,6 @@ pub fn parts(w: &Walker) -> Vec<u32> {
     part
 }
 
-/// the nearest cell to p the walker stands in, within `snap` metres
 pub fn nearest(w: &Walker, p: Pt, snap: f64) -> Option<usize> {
     let f = &w.g.f;
     let k0 = f.at(p)?;
@@ -96,7 +85,6 @@ impl PartialOrd for Open {
     }
 }
 
-/// the cheapest path of cells from a to b, or None (no way, or over the budget)
 pub fn astar(w: &Walker, d: &PathDef, a: usize, b: usize) -> Option<Vec<usize>> {
     let f = &w.g.f;
     let (bi, bj) = f.ij(b);
@@ -108,7 +96,6 @@ pub fn astar(w: &Walker, d: &PathDef, a: usize, b: usize) -> Option<Vec<usize>> 
     search(w, d, a, |k| k == b, h)
 }
 
-/// the cheapest path of cells from a to the nearest cell (by walking cost) that meets `goal`
 pub fn to_nearest(w: &Walker, d: &PathDef, a: usize, goal: impl Fn(usize) -> bool) -> Option<Vec<usize>> {
     search(w, d, a, goal, |_| 0.0)
 }
@@ -154,9 +141,6 @@ fn search(w: &Walker, d: &PathDef, a: usize, goal: impl Fn(usize) -> bool, h: im
     None
 }
 
-/// a path of cells as points, pulled straight: from the last kept point the line is stretched
-/// along the path while it stays walkable and crosses no ground dearer to walk than the stretch
-/// of path it replaces (a path along paving is not pulled across a lawn)
 pub fn pull(w: &Walker, cells: &[usize]) -> Vec<Pt> {
     let pts: Vec<Pt> = cells.iter().map(|k| w.g.f.centre(*k)).collect();
     if pts.len() < 3 {
@@ -186,8 +170,6 @@ pub fn pull(w: &Walker, cells: &[usize]) -> Vec<Pt> {
     out
 }
 
-/// a walk from point to point for the walker: None when either end has no cell to stand in near
-/// it or no way joins them
 pub fn walk(w: &Walker, d: &PathDef, a: Pt, b: Pt) -> Option<Vec<Pt>> {
     let ka = nearest(w, a, d.snap)?;
     let kb = nearest(w, b, d.snap)?;

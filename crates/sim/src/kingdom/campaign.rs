@@ -1,12 +1,3 @@
-//! Physical military campaigns led across the neighborhood by a Ruler or Warden with 2–5 awake
-//! kin:
-//! 1. **Border Skirmish** (`War` required): contests a border strip; victor shifts the border
-//!    slightly and transfers dens in that strip.
-//! 2. **Stash Raid** (`Tense` or `War`): sneaks to a rival seat larder, grabs portions, and
-//!    carries them home.
-//! 3. **Defence** (automatic): raised when a rival Skirmish or Raid targets a kingdom; rallies
-//!    defenders to intercept and repel the incoming band.
-
 use super::diplomacy::{self, Diplomacy};
 use super::social::{self, Rank};
 use super::{border_samples, chronicle, def, effective_mass, is_asleep, name_of, ruler_of};
@@ -15,7 +6,6 @@ use crate::replay::rng::Rng;
 use crate::world::Sim;
 use serde::{Deserialize, Serialize};
 
-/// the 3 simple physical military campaign types
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CampaignKind {
@@ -59,14 +49,11 @@ pub enum CampaignPhase {
     Returning,
 }
 
-/// a physical band of 2–5 awake kin marching to contest a border, raid a larder, or defend turf
 #[derive(Clone, Debug, Serialize)]
 pub struct Campaign {
     pub id: u32,
     pub kind: CampaignKind,
-    /// kingdom running this band (for Defence, the defending kingdom)
     pub attacker: usize,
-    /// rival kingdom targeted (for Defence, the invading kingdom)
     pub target_kingdom: usize,
     pub leader: u32,
     pub members: Vec<u32>,
@@ -74,13 +61,11 @@ pub struct Campaign {
     pub phase: CampaignPhase,
     pub started_at: f64,
     pub expires_at: f64,
-    /// skirmish contest progress in [-1.0, 1.0]: +1 attacker wins, -1 defender repels
     pub progress: f64,
     pub loot: u32,
     pub player_joined: bool,
 }
 
-/// a border strip won in a physical Border Skirmish, shifting local territory control from `loser` to `winner`
 #[derive(Clone, Debug, Serialize)]
 pub struct BorderShift {
     pub winner: usize,
@@ -89,12 +74,10 @@ pub struct BorderShift {
     pub radius: f64,
 }
 
-/// active campaign that agent `agent_id` is currently marching in, if any
 pub fn active_for_agent(sim: &Sim, agent_id: u32) -> Option<&Campaign> {
     sim.campaigns.iter().find(|c| c.members.contains(&agent_id))
 }
 
-/// movement target for an AI member of an active campaign
 pub fn campaign_target_for(sim: &Sim, i: usize) -> Option<Pt> {
     let a = &sim.agents[i];
     let c = active_for_agent(sim, a.id)?;
@@ -105,7 +88,6 @@ pub fn campaign_target_for(sim: &Sim, i: usize) -> Option<Pt> {
     }
 }
 
-/// whether agent `i` can start an offensive `Skirmish` or `Raid` campaign against `target`
 pub fn can_start(sim: &Sim, i: usize, kind: CampaignKind, target: usize) -> bool {
     if kind == CampaignKind::Defence {
         return false;
@@ -130,15 +112,12 @@ pub fn can_start(sim: &Sim, i: usize, kind: CampaignKind, target: usize) -> bool
     if kind == CampaignKind::Raid && sim.kingdoms[target].stash == 0 {
         return false;
     }
-    // at most one active offensive campaign per kingdom at a time
     !sim.campaigns.iter().any(|c| c.attacker == k && c.kind != CampaignKind::Defence)
 }
 
-/// pick a reachable border strip midpoint between kingdoms `a` and `b` for a Border Skirmish
 pub fn skirmish_point(sim: &Sim, a: usize, b: usize, body: &crate::body::Body) -> Option<Pt> {
     let sb = sim.kingdom_seat(b)?;
     let samples = border_samples(sim, a, body);
-    // prefer frontier sample closest to `b`'s seat
     if let Some((_, pt)) = samples
         .iter()
         .filter(|(faces, _)| *faces)
@@ -157,7 +136,6 @@ pub fn skirmish_point(sim: &Sim, a: usize, b: usize, body: &crate::body::Body) -
     Some(sim.nav.as_ref().and_then(|n| n.snap(body, mid)).unwrap_or(mid))
 }
 
-/// recruit 2–5 awake kin from kingdom `k` (always including `leader_idx` if present)
 fn recruit_band(sim: &Sim, k: usize, leader_idx: usize, objective: Pt) -> Vec<u32> {
     let d = def();
     let mut members = vec![sim.agents[leader_idx].id];
@@ -191,7 +169,6 @@ fn recruit_band(sim: &Sim, k: usize, leader_idx: usize, objective: Pt) -> Vec<u3
     members
 }
 
-/// launch a Border Skirmish or Stash Raid led by `leader_idx` against `target`
 pub fn start_campaign(sim: &mut Sim, leader_idx: usize, kind: CampaignKind, target: usize) -> Option<u32> {
     if !can_start(sim, leader_idx, kind, target) {
         return None;
@@ -244,14 +221,12 @@ pub fn start_campaign(sim: &mut Sim, leader_idx: usize, kind: CampaignKind, targ
         CampaignKind::Defence => String::new(),
     };
     chronicle(sim, "campaign", msg);
-    // alert defending kingdom immediately if the skirmish is on its border
     if kind == CampaignKind::Skirmish {
         raise_defence(sim, target, attacker, objective);
     }
     Some(id)
 }
 
-/// automatically rally a Defence band for `defender_k` against an incoming `invading_k` Skirmish or Raid
 pub fn raise_defence(sim: &mut Sim, defender_k: usize, invading_k: usize, objective: Pt) -> Option<u32> {
     if defender_k >= sim.kingdoms.len() || invading_k >= sim.kingdoms.len() {
         return None;
@@ -263,7 +238,6 @@ pub fn raise_defence(sim: &mut Sim, defender_k: usize, invading_k: usize, object
     {
         return None;
     }
-    // pick an awake ruler, warden, or healthy member of `defender_k` to rally the defence
     let leader_idx = ruler_of(sim, defender_k)
         .filter(|r| r.present && !r.sheltered && !is_asleep(sim, r.id as usize) && Some(r.id as usize) != sim.player)
         .map(|r| r.id as usize)
@@ -314,7 +288,6 @@ pub fn raise_defence(sim: &mut Sim, defender_k: usize, invading_k: usize, object
     Some(id)
 }
 
-/// whether agent `i` (the player) can join campaign `campaign_id`
 pub fn can_join_campaign(sim: &Sim, i: usize, campaign_id: u32) -> bool {
     let a = &sim.agents[i];
     if a.body.t.person {
@@ -329,11 +302,10 @@ pub fn can_join_campaign(sim: &Sim, i: usize, campaign_id: u32) -> bool {
     }
     match a.kingdom {
         Some(k) => k == c.attacker,
-        None => true, // Independents can aid any non-exiled kingdom's campaign to earn cred & trust!
+        None => true,
     }
 }
 
-/// player joins an active campaign (Skirmish, Raid, or Defence)
 pub fn join_campaign(sim: &mut Sim, i: usize, campaign_id: u32) -> bool {
     if !can_join_campaign(sim, i, campaign_id) {
         return false;
@@ -361,8 +333,6 @@ pub fn join_campaign(sim: &mut Sim, i: usize, campaign_id: u32) -> bool {
     true
 }
 
-/// apply a won Border Skirmish: shift the border around `center` from `loser` to `winner` and
-/// transfer non-seat dens inside the captured strip to `winner`
 pub fn apply_border_shift(sim: &mut Sim, winner: usize, loser: usize, center: Pt) -> usize {
     let radius = def().skirmish_strip_m;
     sim.border_shifts.push(BorderShift { winner, loser, center, radius });
@@ -385,7 +355,6 @@ pub fn apply_border_shift(sim: &mut Sim, winner: usize, loser: usize, center: Pt
                 *slot = Some(winner);
             }
             transferred += 1;
-            // re-home any loser agent that relied on this transferred den onto another remaining den
             let fallback_den = loser_seat.or_else(|| {
                 (0..sim.layer.dens.len()).find(|&di| sim.den_owners.get(di).copied().flatten() == Some(loser))
             });
@@ -413,7 +382,6 @@ pub fn apply_border_shift(sim: &mut Sim, winner: usize, loser: usize, center: Pt
     transferred
 }
 
-/// notify active Raid campaign when an agent grabs loot from `rival`'s seat larder
 pub fn on_raid_loot(sim: &mut Sim, agent_idx: usize, rival: usize) {
     let aid = sim.agents[agent_idx].id;
     let mut hit: Option<(usize, Pt)> = None;
@@ -434,7 +402,6 @@ fn close_defence(sim: &mut Sim, defender_k: usize, invading_k: usize) {
         .retain(|d| !(d.kind == CampaignKind::Defence && d.attacker == defender_k && d.target_kingdom == invading_k));
 }
 
-/// notify active Raid campaign when a raider delivers loot back to their own kingdom's seat larder
 pub fn on_raid_delivered(sim: &mut Sim, agent_idx: usize, k: usize) {
     let aid = sim.agents[agent_idx].id;
     let won = sim
@@ -481,7 +448,6 @@ fn finish_campaign_victory(sim: &mut Sim, c: &Campaign) {
     }
 }
 
-/// step all active campaigns (contesting, defence alerts, resolutions) and launch autonomous AI campaigns
 pub fn step_campaigns(sim: &mut Sim) {
     let now = sim.now();
     let d = def();
@@ -492,7 +458,7 @@ pub fn step_campaigns(sim: &mut Sim) {
     sim.next_campaign_tick = now + dt;
 
     let obj_r2 = d.campaign_objective_m * d.campaign_objective_m;
-    let mut to_resolve: Vec<(usize, bool)> = Vec::new(); // (idx, attacker_won)
+    let mut to_resolve: Vec<(usize, bool)> = Vec::new();
     let mut need_defence: Vec<(usize, usize, Pt)> = Vec::new();
 
     let mut campaigns = std::mem::take(&mut sim.campaigns);
@@ -502,7 +468,6 @@ pub fn step_campaigns(sim: &mut Sim) {
         .map(|c| (c.attacker, c.target_kingdom))
         .collect();
     for (idx, c) in campaigns.iter_mut().enumerate() {
-        // prune fallen or absent members
         c.members.retain(|&id| {
             sim.agents
                 .get(id as usize)
@@ -584,7 +549,6 @@ pub fn step_campaigns(sim: &mut Sim) {
         raise_defence(sim, def_k, inv_k, obj);
     }
 
-    // resolve finished campaigns in reverse index order
     to_resolve.sort_by(|a, b| b.0.cmp(&a.0));
     to_resolve.dedup_by_key(|x| x.0);
     for (idx, won) in to_resolve {
@@ -598,7 +562,6 @@ pub fn step_campaigns(sim: &mut Sim) {
                 close_defence(sim, c.target_kingdom, c.attacker);
             }
         } else if c.kind != CampaignKind::Defence {
-            // attackers repelled -> defender wins!
             if let Some(def_pos) = sim
                 .campaigns
                 .iter()
@@ -614,7 +577,6 @@ pub fn step_campaigns(sim: &mut Sim) {
         }
     }
 
-    // autonomous AI campaign launcher on populated neighborhoods (War -> Skirmish/Raid, Tense -> Raid)
     if sim.spec.bare || sim.kingdoms.len() < 2 || sim.campaigns.len() >= 4 {
         return;
     }
@@ -630,7 +592,6 @@ pub fn step_campaigns(sim: &mut Sim) {
         if sim.campaigns.iter().any(|c| c.attacker == k && c.kind != CampaignKind::Defence) {
             continue;
         }
-        // pick an awake AI ruler or warden in kingdom `k`
         let leader = sim
             .agents
             .iter()

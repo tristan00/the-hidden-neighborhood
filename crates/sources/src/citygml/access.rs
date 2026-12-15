@@ -1,28 +1,14 @@
-//! How a provider's files are reached, each answer handed on as it arrives:
-//! - `grid`: one file per tile of a grid in the provider's coordinates (Bavaria's 2 km
-//!   `{e}_{n}.gml`, North Rhine-Westphalia's 1 km tiles), named by `template::fill` from the tile's
-//!   lower-left corner `{e}`, `{n}` in metres; a tile the server answers 404 for holds nothing (it is
-//!   cached empty: the grid has no file there);
-//! - `archive`: one remote ZIP of the whole region, the member of each tile read by byte range;
-//! - `stac`: STAC items over the place (`{west}` `{south}` `{east}` `{north}` in degrees), their
-//!   assets whose key matches `asset` (ZIPs), the latest item of each footprint;
-//! - `box`: one request over the place's box (`{minx}` `{miny}` `{maxx}` `{maxy}` in the provider's
-//!   coordinates, or the degrees above), e.g. a WFS answering CityGML;
-//! - `pages`: the same request, its answer's `next` link followed (an OGC API of CityJSONFeatures).
-
 use super::Params;
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use sources_core::{net, template, zip};
 use std::path::Path;
 
-/// what one answer holds: the bytes, and the ZIP members to read when they are an archive
 pub struct Body {
     pub bytes: Vec<u8>,
     pub member: Option<String>,
 }
 
-/// the place in the provider's coordinates (min x, min y, max x, max y) and in degrees (s, w, n, e)
 pub struct Place {
     pub native: [f64; 4],
     pub degrees: (f64, f64, f64, f64),
@@ -32,8 +18,6 @@ fn req(p: &Params) -> net::Req {
     net::Req { answer_s: p.answer_s, named: true, ..Default::default() }
 }
 
-/// GET through the cache; a 404, or the provider's own answer that it holds no such file, is
-/// cached as an empty answer
 fn get_cached(url: &str, p: &Params, cache: &Path, ext: &str) -> Result<(Vec<u8>, bool)> {
     net::cached_bytes(&cache.join(format!("{}.{ext}", net::hash8(url))), || {
         let b = net::get_req(url, &req(p))?.unwrap_or_default();
@@ -61,7 +45,6 @@ fn box_value(pl: &Place, k: &str) -> Option<Value> {
     Some(Value::from(v))
 }
 
-/// the lower-left corners of the grid tiles over the place
 fn tiles(p: &Params, pl: &Place) -> Result<Vec<(i64, i64)>> {
     let g = p.grid_m.context("access grid/archive needs grid_m")?;
     let [oe, on] = p.grid_origin;
@@ -83,8 +66,6 @@ fn tile_fill(t: &str, e: i64, n: i64) -> Result<String> {
     })
 }
 
-/// every answer over the place, each to `each` as it arrives (grid tiles fetched in parallel, as
-/// many as one host is asked at once); returns whether all came from the cache
 pub fn bodies(p: &Params, pl: &Place, cache: &Path, each: &(dyn Fn(Body) -> Result<()> + Sync)) -> Result<bool> {
     match p.access.as_str() {
         "grid" => {
@@ -118,7 +99,6 @@ pub fn bodies(p: &Params, pl: &Place, cache: &Path, each: &(dyn Fn(Body) -> Resu
             for (e, n) in tiles(p, pl)? {
                 let want = tile_fill(pat, e, n)?;
                 let key = cache.join(format!("{}.member", net::hash8(&format!("{} {want}", p.url))));
-                // a member the archive does not hold is cached empty: no tile there
                 let (bytes, h) = net::cached_bytes(&key, || {
                     let src = zip::remote(&p.url)?;
                     let ms = zip::members(&src)?;
@@ -150,7 +130,6 @@ pub fn bodies(p: &Params, pl: &Place, cache: &Path, each: &(dyn Fn(Body) -> Resu
                 items.extend(j["features"].as_array().cloned().unwrap_or_default());
                 next = link(&j, "next");
             }
-            // items of one footprint are editions: the latest that holds the asset is read
             let with: Vec<(String, &Value)> = items.iter().filter_map(|it| it["assets"].as_object()?.iter().find(|(k, _)| map::claims::matches(Some(k), pat)).and_then(|(_, a)| Some((a["href"].as_str()?.to_string(), it)))).collect();
             let mut latest: Vec<(String, &Value)> = vec![];
             for (href, it) in with {
@@ -195,7 +174,6 @@ pub fn bodies(p: &Params, pl: &Place, cache: &Path, each: &(dyn Fn(Body) -> Resu
     }
 }
 
-/// the href of an answer's link of relation `rel`
 fn link(j: &Value, rel: &str) -> Option<String> {
     j["links"].as_array()?.iter().find(|l| l["rel"].as_str() == Some(rel))?["href"].as_str().map(String::from)
 }

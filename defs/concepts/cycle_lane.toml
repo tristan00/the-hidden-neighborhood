@@ -1,4 +1,3 @@
-# painted cycle lanes from cycleway tags
 lane = "lane|exclusive_lane"
 width = 1.5
 line_width = 0.15
@@ -6,11 +5,6 @@ colour = "white"
 end_skip = 10.0
 step = 1.0
 
-# measured lanes (STR038): street-surface areas of cycleway type (claims road_area, type cycleway:
-# BGT wegdeel fietspad and the like) probed 3 m in from the carriageway edge every 0.25 m; a lane
-# where at least 1 m of that band is cycleway on more than half the stations (a painted lane is
-# 1.25-2 m: CROW fietsberaad, DfT LTN 1/20 table 5-2 minimum 1.5 m, absolute 1.2 m; 1 m keeps
-# out kerbside slivers of a cycle track's outline)
 surface_kind = "road_area"
 surface_type = "cycleway"
 band = 3.0

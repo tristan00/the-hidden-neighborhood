@@ -1,6 +1,3 @@
-//! Streets: centrelines on their carriageway, markings on it, crossings landing on a walk, and the
-//! sidewalks' integrity.
-
 use super::grid::{BLD, CARR, WALK};
 use super::scene::{at, pt, pts, Scene};
 use super::{Check, Def};
@@ -13,21 +10,13 @@ use std::collections::BTreeSet;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StreetsDef {
-    /// a street's centreline may run off its carriageway surface for at most this (m)
     pub max_gap: f64,
-    /// a marking may leave the carriageway by this much (m)
     pub marking_slack: f64,
-    /// marking kinds that are pedestrian crossings
     pub crossings: String,
-    /// past each end of a crossing, this far (m) must be walking surface: the landing
     pub landing: f64,
-    /// street classes no one walks along: a sidewalk on one fails
     pub no_walk_classes: String,
-    /// street classes that seldom have a sidewalk: an inferred one is flagged
     pub rare_walk_classes: String,
-    /// the attribute names a street lists in `inferred` when its sidewalk width on a side was not stated
     pub sidewalk_inferred: [String; 2],
-    /// surface kinds of a private drive
     pub driveway: String,
 }
 
@@ -35,7 +24,6 @@ pub(crate) fn checks(s: &Scene, d: &Def) -> Vec<Check> {
     vec![on_carriageway(s, d), markings(s, d), crossings(s, d), sidewalk_over(s, d), sidewalk_classes(s, d), driveway_over_sidewalk(s, d), fronted_sides(s, d)]
 }
 
-/// one street gives one road: its centreline runs on carriageway surface, short gaps aside
 fn on_carriageway(s: &Scene, d: &Def) -> Check {
     let (c, st) = (&d.common, &d.streets);
     let mut k = Check::new("streets run on their carriageway", format!("hard: off its surface for more than {} m", st.max_gap));
@@ -65,7 +53,6 @@ fn on_carriageway(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// markings lie on the carriageway
 fn markings(s: &Scene, d: &Def) -> Check {
     let (c, st) = (&d.common, &d.streets);
     let mut k = Check::new("markings on the carriageway", format!("hard: any sample more than {} m off a street's carriageway", st.marking_slack));
@@ -84,9 +71,6 @@ fn markings(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// each end of a crossing lands on a walking surface: a sidewalk, a walk, paving, a refuge or a
-/// pedestrian street (a crossing seen in the imagery or stated stands; then the flag points at the
-/// walk model beside it)
 fn crossings(s: &Scene, d: &Def) -> Check {
     let st = &d.streets;
     let mut k = Check::new("crossings land on a walk", format!("hard (inferred crossings) / soft (seen or stated): the {} m landing past an end is not walking surface", st.landing));
@@ -117,7 +101,6 @@ fn crossings(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// the points `off` m to one side of a street's line, every `step` m
 fn offset_line(t: &map::schema::Street, side: usize, off: f64, step: f64) -> Vec<P> {
     let l = pts(&t.line);
     let len = gx::length(&l);
@@ -126,8 +109,6 @@ fn offset_line(t: &map::schema::Street, side: usize, off: f64, step: f64) -> Vec
     (0..=n).map(|i| gx::along(&l, len * i as f64 / n as f64)).map(|(p, u)| gx::add(p, gx::mul(gx::perp(u), sign * off))).collect()
 }
 
-/// a sidewalk runs beside its street, not over another street's carriageway (beyond the crossing
-/// street's own width at a junction) nor through buildings
 fn sidewalk_over(s: &Scene, d: &Def) -> Check {
     let (c, st) = (&d.common, &d.streets);
     let mut k = Check::new("sidewalks clear of carriageways and buildings", format!("hard (inferred width) / soft (stated): inside another street's carriageway longer than that carriageway's width, or under a building longer than {} m", c.overlap_len));
@@ -183,7 +164,6 @@ fn sidewalk_over(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// no sidewalk where pedestrians may not go; an inferred one where they seldom go is flagged
 fn sidewalk_classes(s: &Scene, d: &Def) -> Check {
     let st = &d.streets;
     let mut k = Check::new("sidewalks only where people walk", format!("hard: a sidewalk on {}; soft: an inferred sidewalk on {}", st.no_walk_classes, st.rare_walk_classes));
@@ -205,7 +185,6 @@ fn sidewalk_classes(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// a drive crosses the sidewalk; it does not replace it
 fn driveway_over_sidewalk(s: &Scene, d: &Def) -> Check {
     let (c, st) = (&d.common, &d.streets);
     let mut k = Check::new("driveways leave the sidewalk whole", format!("hard: a driveway surface covers more than {} m² of a sidewalk band", c.overlap_area));
@@ -221,8 +200,6 @@ fn driveway_over_sidewalk(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// a side of a street that homes front: is there a sidewalk? (a side with none may be the truth:
-/// flagged, never failed)
 fn fronted_sides(s: &Scene, d: &Def) -> Check {
     let st = &d.streets;
     let mut k = Check::new("street sides fronted by homes have a sidewalk", "soft: a side homes front with no sidewalk".into());

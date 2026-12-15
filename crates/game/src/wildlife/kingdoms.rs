@@ -1,6 +1,3 @@
-//! Starting kingdoms: compact, non-overlapping mixed-species neighborhood wards anchored on animal
-//! core den clusters, built through the shared Voronoi partitioning path (`map::kingdoms`).
-
 use super::WildlifeDef;
 use crate::Ctx;
 use anyhow::Result;

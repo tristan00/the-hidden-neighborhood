@@ -1,7 +1,3 @@
-//! A value in a body table: a number, or a sum of products of numbers and named proportions
-//! ("leg*0.538", "1 - head*1.4"), so one template serves every body of its plan and the
-//! proportions come from the kind's row.
-
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -58,7 +54,6 @@ fn expr(s: &str, p: &Params) -> Result<f64> {
         Ok(())
     };
     for (i, c) in s.char_indices() {
-        // a sign starts a new term unless it begins the expression or follows an exponent
         let after_exp = s[..i].ends_with(['e', 'E']) && s[..i].trim_end_matches(['e', 'E']).chars().last().is_some_and(|d| d.is_ascii_digit());
         if (c == '+' || c == '-') && !term.trim().is_empty() && !after_exp {
             flush(&mut term, sign)?;

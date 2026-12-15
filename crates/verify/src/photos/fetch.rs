@@ -1,6 +1,3 @@
-//! Photo listings per service (every drive near the map, each drive's photos in order) and
-//! perspective views cut from panoramas.
-
 use map::schema::Map;
 use sources::net;
 use map::proj::Proj;
@@ -25,15 +22,12 @@ pub(super) fn rec(v: &Value, svc: &Service) -> Option<Photo> {
         time: s("shotDate").unwrap_or_default(),
         url: s(image)?,
         heading: s("heading").and_then(|h| h.parse().ok()),
-        // the service's camera fields, where the uploader's app filled them (0 when not)
         fov: v.pointer("/cameraParameters/hFoV").and_then(|x| x.as_f64()).filter(|x| *x > 0.0).or_else(|| f("fieldOfView")).unwrap_or(0.0),
         azimuth: None,
         tilt: None,
     })
 }
 
-/// panoramax: every picture over the square (with a margin for the drive's track), grouped by
-/// collection (one drive), in the collection's order
 pub(crate) fn list_panoramax(svc: &Service, lat: f64, lon: f64, half: f64, cache: &Path) -> Result<BTreeMap<String, Vec<Photo>>> {
     let proj = Proj::new(lat, lon);
     let (s, w, n, e) = proj.bbox(half * super::LISTING_WIDEN);
@@ -90,9 +84,6 @@ pub(crate) fn list_panoramax(svc: &Service, lat: f64, lon: f64, half: f64, cache
     Ok(res)
 }
 
-/// a perspective view cut from an equirectangular panorama: `yaw` degrees clockwise from the
-/// panorama's centre column, level (the camera's stated `tilt` [pitch up, roll right] undone), then
-/// pitched up by `pitch` degrees, `hfov` wide; bilinear
 pub(crate) fn crop_pano(pano: &image::RgbImage, yaw: f64, tilt: [f64; 2], pitch: f64, hfov: f64, w: u32, h: u32) -> image::RgbImage {
     let (sq, cq) = pitch.to_radians().sin_cos();
     let (sp, cp) = tilt[0].to_radians().sin_cos();
@@ -106,13 +97,9 @@ pub(crate) fn crop_pano(pano: &image::RgbImage, yaw: f64, tilt: [f64; 2], pitch:
         pano.get_pixel(xi, yi).0
     };
     image::RgbImage::from_fn(w, h, |i, j| {
-        // the direction in a level frame (x right, y up, z along the centre column)...
         let (x, y) = ((i as f64 + 0.5 - w as f64 / 2.0) / f, -(j as f64 + 0.5 - h as f64 / 2.0) / f);
-        // the view's own pitch, about its x axis
         let (y, z) = (y * cq + sq, -y * sq + cq);
         let (x, z) = (x * cy + z * sy, -x * sy + z * cy);
-        // ...in the tilted camera's frame: pitch undone about x, then roll about z (sign checked on
-        // a GoPro Max panorama stated pitch 15.6, roll -10.4: the street's horizon comes level)
         let (y, z) = (y * cp - z * sp, y * sp + z * cp);
         let (x, y) = (x * cr + y * sr, -x * sr + y * cr);
         let lon = x.atan2(z);
@@ -135,14 +122,11 @@ pub(super) fn data(v: &Value) -> Result<Vec<Value>> {
     v.pointer("/result/data").and_then(|d| d.as_array()).cloned().with_context(|| format!("photo service answered without result.data: {}", net::excerpt(v.to_string().as_bytes())))
 }
 
-/// every drive near the map and all of each drive's photos
 pub(super) fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<String, Vec<Photo>>> {
     let m = &map.meta;
-    // the key names what each record keeps (the camera's field of view since the photo-only pose)
     let path = cache.join(format!("list_{}_{:.4}_{:.4}_{}.json", net::hash8(&format!("{:?}{}{}{} fov", svc.position, svc.image, svc.window, svc.max_drives)), m.lat, m.lon, m.half_size));
     let (v, _) = net::cached_json(&path, || {
         let radius = m.half_size * super::LISTING_WIDEN;
-        // each drive once, with the index of its photo nearest the place
         let mut seqs: Vec<(String, i64)> = vec![];
         for page in 1..=svc.max_pages {
             if seqs.len() >= svc.max_drives {
@@ -164,7 +148,6 @@ pub(super) fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<St
         if left_out > 0 {
             eprintln!("{}: {} drives near the square beyond the nearest {} left out", svc.id, left_out, svc.max_drives);
         }
-        // drives fetched in parallel (the per-host gate in net keeps the service's load polite)
         let got: Vec<(String, Vec<Value>)> = seqs
             .into_par_iter()
             .map(|(s, idx)| -> Result<(String, Vec<Value>)> {

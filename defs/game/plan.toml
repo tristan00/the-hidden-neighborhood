@@ -1,23 +1,10 @@
-# The game plan (crates/game/src/plan.rs): when it starts and what can be done.
-# the seed every draw of the layer comes from: any number; the same map and seed give the same layer
 seed = 20261213
-# the local solar date and hour the game starts, and how many days the schedules cover. Mid-May:
-# the old game's start (it was hardcoded, remote gamify.rs); hours are local solar time, measured
-# from the place's longitude, not a time zone (a time zone is a political boundary)
 start = "2026-05-16T07:00"
 days = 7
-# 1 January 2026 is a Thursday, ISO weekday 4 (ISO 8601 calendar): every date's weekday is counted
-# from it
 weekday_anchor = ["2026-01-01", 4]
-# the sun is up while its centre is above this elevation (degrees): refraction and the sun's
-# semi-diameter put sunrise at -0.833 degrees (NOAA, General Solar Position Calculations)
 horizon_deg = -0.833
-# steps of the sunrise search (minutes)
 search_min = 1.0
 
-# operations: what a crew can do to the neighbourhood (the old game's operations, remote
-# assets/data/operations.ron - game rules, no origin cited there). An operation is offered where
-# the place has its targets (defs/game/things.toml kinds).
 [[operation]]
 name = "bin_run"
 targets = ["street_bin", "home_bin"]

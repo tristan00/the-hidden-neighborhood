@@ -1,7 +1,3 @@
-//! Determinism: one random source, a state hash, the action log (which is also the save), and the
-//! scenarios that check the game headless on a place or the test course. Values in
-//! `defs/sim/replay.toml`.
-
 pub mod api;
 pub mod course;
 pub mod hash;
@@ -17,7 +13,6 @@ use std::sync::OnceLock;
 #[serde(deny_unknown_fields)]
 pub struct Def {
     pub hash_every: u64,
-    /// journal lines a debug answer carries, newest first
     pub journal_tail: usize,
     pub scenario: ScenarioDef,
     pub course: CourseDef,

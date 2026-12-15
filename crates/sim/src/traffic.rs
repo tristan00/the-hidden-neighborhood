@@ -1,8 +1,3 @@
-//! Moving vehicles: each route (from the game layer, or a scenario) sends vehicles of its kind along
-//! its line at the rate it gives for the local hour, spawned on the headway's boundaries, driven by
-//! the Intelligent Driver Model behind the vehicle ahead and braking for bodies on the carriageway.
-//! Vehicles are solids while they move (bodies collide with them). Values in `defs/sim/traffic.toml`.
-
 use crate::body::solids::{Form, Owner, Solid, Solids};
 use crate::geom::{self, Pt};
 use crate::replay::hash::Hasher;
@@ -34,7 +29,6 @@ pub fn def() -> &'static Def {
     map::defs::once(&D, "sim/traffic")
 }
 
-/// a line vehicles drive along, of one kind, so many an hour by local solar hour (24 values)
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Route {
     pub kind: String,
@@ -46,7 +40,6 @@ pub struct Route {
 pub struct Vehicle {
     pub id: u32,
     pub route: usize,
-    /// distance along the route's line of the vehicle's front (m)
     pub s: f64,
     pub v: f64,
 }
@@ -58,19 +51,14 @@ pub struct Traffic {
     next: Vec<f64>,
     route_bb: Vec<[f64; 4]>,
     route_len: Vec<f64>,
-    /// precomputed cumulative arc-length per route vertex for O(log L) `place` and single-pass `closest_with_s`
     route_cum: Vec<Vec<f64>>,
-    /// O(1) resolved Kind definition per route (eliminates per-tick BTreeMap string lookups)
     route_kind: Vec<&'static Kind>,
 }
 
-/// interaction between a moving vehicle and an outdoor body
 #[derive(Clone, Copy, Debug)]
 pub struct TrafficEvent {
     pub agent: usize,
-    /// lateral unit push off the lane
     pub push: Pt,
-    /// true when the moving vehicle actually struck the body; false when it startled it ahead
     pub struck: bool,
 }
 
@@ -105,7 +93,6 @@ impl Traffic {
         Traffic { routes: routes.to_vec(), vehicles: vec![], next_id: 0, next: vec![0.0; routes.len()], route_bb, route_len, route_cum, route_kind }
     }
 
-    /// build traffic from scenario routes plus (when not bare) the busiest in-bounds game-layer flows
     pub fn from_layer(half_size: f64, layer: &map::game::GameLayer, extra: &[Route], bare: bool) -> Traffic {
         let mut routes = extra.to_vec();
         if !bare {
@@ -126,7 +113,6 @@ impl Traffic {
                 .collect();
             cands.sort_by(|a, b| b.0.total_cmp(&a.0));
             for (rank, (_, kind, line, active, rate)) in cands.into_iter().take(24).enumerate() {
-                // keep sparse late-night vehicles on the top arterial routes so night crossings carry real hazard
                 let night_rate = if rank < 8 { (rate * 0.15).clamp(2.0, 8.0) } else { 0.0 };
                 let per_hour: Vec<f64> = (0..24)
                     .map(|h| if crate::mind::choose::in_hours(h as f64 + 0.5, active) { rate } else { night_rate })
@@ -137,7 +123,6 @@ impl Traffic {
         Self::new(&routes)
     }
 
-    /// where a vehicle is: front point, direction (O(log L) via precomputed cumulative lengths)
     pub fn place(&self, v: &Vehicle) -> (Pt, Pt) {
         let line = &self.routes[v.route].line;
         let cum = &self.route_cum[v.route];
@@ -162,7 +147,6 @@ impl Traffic {
         (geom::lerp(line[prev], line[idx], t), d)
     }
 
-    /// one tick at local solar `hour`, `now` seconds into the run; returns startle / strike events
     pub fn step(
         &mut self,
         solids: &mut Solids,
@@ -177,7 +161,6 @@ impl Traffic {
             return events;
         }
         let d = def();
-        // spawn on the headway's boundaries
         for r in 0..self.routes.len() {
             let rate = self.routes[r].per_hour.get(hour as usize).copied().unwrap_or(0.0);
             if rate <= 0.0 || now < self.next[r] {
@@ -196,7 +179,6 @@ impl Traffic {
             solids.dynamic.clear();
             return events;
         }
-        // the Intelligent Driver Model, behind the next vehicle on the route or a large body / person
         let n = self.vehicles.len();
         let mut acc = vec![0.0; n];
         for (i, a) in acc.iter_mut().enumerate() {
@@ -219,7 +201,6 @@ impl Traffic {
                 let bb = self.route_bb[v.route];
                 let half_w = k.size[1] * 0.5;
                 let (vfront, vdir) = self.place(v);
-                // query only outdoor agents in the vehicle's spatial neighborhood (zero per-tick allocation)
                 let max_reach = d.look_m.max(k.size[0]) + half_w + 2.0;
                 let max_reach2 = max_reach * max_reach;
                 agent_index.for_each_within(vfront, max_reach, None, |bi| {
@@ -244,8 +225,6 @@ impl Traffic {
                     }
                     let g = s - v.s - radius;
                     let is_large = b.body.t.person || b.body.t.mass >= 10.0;
-                    // drivers brake cleanly for people and large animals (dogs, badgers); smaller wild
-                    // animals darting into traffic are startled and risk being clipped
                     if is_large {
                         if g > 0.0 && g < d.look_m && g < gap {
                             gap = g;
@@ -270,8 +249,6 @@ impl Traffic {
         }
         for (v, a) in self.vehicles.iter_mut().zip(acc) {
             let k = self.route_kind[v.route];
-            // hard braking is about twice the comfortable rate (IDM's comfortable 1.7-4 m/s2 against
-            // the 8 m/s2 a car stops with on a dry road)
             let a = a.max(-k.brake * 2.0);
             v.v = (v.v + a * dt).max(0.0);
             v.s += v.v * dt;
@@ -301,7 +278,6 @@ impl Traffic {
     }
 }
 
-/// closest point on `line` to `p`, its squared distance, and arc-length `s` along `line` in one pass
 fn closest_with_s(line: &[Pt], cum: &[f64], p: Pt) -> (Pt, f64, f64) {
     let mut best_q = line.first().copied().unwrap_or([0.0, 0.0]);
     let mut best_d2 = f64::INFINITY;

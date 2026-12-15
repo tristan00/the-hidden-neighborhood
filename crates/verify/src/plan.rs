@@ -1,6 +1,3 @@
-//! Top-down plan of a map as a PNG (for looking at a build next to imagery). Colours and widths are
-//! in `defs/render/palette.toml`.
-
 use map::defs;
 use map::schema::{Map, Pt};
 use anyhow::{Context, Result};
@@ -14,9 +11,7 @@ struct Def {
     px_per_m: f64,
     background: [u8; 3],
     surface: BTreeMap<String, [u8; 3]>,
-    /// surface kinds drawn first to last
     surface_order: Vec<String>,
-    /// surface colours in a dry month (the 3D view's; the plan draws the map's own surfaces)
     #[serde(default, rename = "dry")]
     _dry: BTreeMap<String, [u8; 3]>,
     building: BTreeMap<String, [u8; 3]>,
@@ -40,7 +35,6 @@ struct Def {
 struct Canvas {
     img: RgbImage,
     k: f64,
-    /// west and north edges of the window, map metres
     x0: f64,
     y1: f64,
 }
@@ -49,7 +43,6 @@ impl Canvas {
     fn px(&self, p: Pt) -> (f64, f64) {
         ((p[0] - self.x0) * self.k, (self.y1 - p[1]) * self.k)
     }
-    /// even-odd scanline fill of rings
     fn fill(&mut self, rings: &[Vec<Pt>], c: [u8; 3]) {
         let rs: Vec<Vec<(f64, f64)>> = rings.iter().map(|r| r.iter().map(|p| self.px(*p)).collect()).collect();
         let (w, h) = (self.img.width() as i64, self.img.height() as i64);
@@ -87,7 +80,6 @@ fn dim(c: [u8; 3], k: f64) -> [u8; 3] {
     [(c[0] as f64 * k) as u8, (c[1] as f64 * k) as u8, (c[2] as f64 * k) as u8]
 }
 
-/// render the map, or the window [x0, y0, x1, y1] of it at `px_per_m` (defaults from render/palette.toml)
 pub fn render(map: &Map, out: &std::path::Path, window: Option<[f64; 4]>, px_per_m: Option<f64>) -> Result<()> {
     let mut d: Def = defs::load("render/palette")?;
     if let Some(k) = px_per_m {

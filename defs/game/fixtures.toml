@@ -1,18 +1,7 @@
-# Traversal fixtures for the game layer (crates/game/tests/traversal.rs, EVL-099): a synthetic map
-# in a local frame (metres from its centre; no place), sloped, holding a drain under a dividing
-# wall, a hedge, two garages, a tall tree, a bridge and an underpass. Values chosen to sit either
-# side of the bodies' own limits (defs/game/wildlife.toml squeeze_cm, defs/game/grid.toml
-# form_gap), so a change to a body or a gap shows here.
-
 half = 30.0
-# a 1:50 fall from west to east (a street's longitudinal fall is 1:40-1:200, Manual for Streets
-# 7.4); terrain cells of 2 m
 slope = 0.02
 cell = 2.0
 
-# a solid wall across the map at x = -10, 2 m high; the drain runs under it from an inlet west of
-# it to an outfall east of it, 1 m down, its bore 0.13 m: a hedgehog (12 cm squeeze) goes through,
-# a badger (15 cm) does not; a second run of 0.3 m bore takes both
 wall_x = -10.0
 wall_height = 2.0
 inlet = [-15.0, 0.0]
@@ -21,27 +10,21 @@ drain_depth = -1.0
 narrow_bore = 0.13
 wide_bore = 0.3
 
-# a hedge across the map at x = 10, 1.5 m high (its base lets a 13 cm body through, grid.toml)
 hedge_x = 10.0
 hedge_height = 1.5
 
-# two garages 6 m deep, 2.3 m apart across y = 0, from x = 16 to 22, 2.4 m high
 garage = [16.0, 22.0]
 garage_gap = 2.3
 garage_depth = 6.0
 garage_height = 2.4
 
-# a tall tree (15 m, crown 8 m, its lowest branches at 3 m)
 tree = [25.0, 15.0]
 tree_height = 15.0
 tree_crown = 8.0
 tree_crown_base = 3.0
 
-# a street over a bridge along y = -20 from x = 12 to 28, and an underpass along y = 20 from x = 12
-# to 28, 4 m wide, open at both ends
 bridge_y = -20.0
 underpass_y = 20.0
 span = [12.0, 28.0]
 underpass_width = 4.0
-# probes either side of a divider this far (m) from it
 probe = 4.0

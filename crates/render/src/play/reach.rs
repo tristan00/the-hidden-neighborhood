@@ -1,9 +1,3 @@
-//! The reach overlay and roster ledger (GAM312), on the reach key: where the player's body can get
-//! from where it stands, by the game's own rules (game/route/reach.rs: the walk grid's parts joined
-//! by the route links the body can use), each route node marked reached or not by what it stands
-//! on (ground, roof, fence top, tree); and a structured reachability ledger of the game's bodies.
-//! Built when the key is first pressed.
-
 use super::Play;
 use crate::camera::to_bevy;
 use crate::defs::Defs;
@@ -39,12 +33,10 @@ pub struct ReachEntry {
 #[derive(Resource, Default)]
 pub struct Overlay {
     pub on: bool,
-    /// per route node: reached by the player's body
     pub nodes: Vec<(Vec3, String, bool)>,
     pub entries: Vec<ReachEntry>,
 }
 
-/// clickable header close (`×`) button on the Reachability overlay
 #[derive(Component)]
 pub struct ReachClose;
 
@@ -57,7 +49,6 @@ pub struct LedgerHandles {
     rows: [(Entity, Entity, Entity, Entity); MAX_REACH_ROWS],
 }
 
-/// one body's reach from a point: the route nodes it reaches, the ground cells, the roofs
 pub struct Reached {
     pub nodes: Vec<bool>,
     pub cells: usize,
@@ -120,7 +111,6 @@ fn build(play: &Play, kind: &str) -> Result<Overlay> {
             mine = Some(r);
         }
     }
-    // sort player first, then local species present on this map, then other global species
     entries.sort_by(|a, b| (!a.is_player, !a.is_local, &a.name).cmp(&(!b.is_player, !b.is_local, &b.name)));
     let mine = mine.ok_or_else(|| anyhow::anyhow!("no body {kind} in defs/game"))?;
     let nodes = layer.route.nodes.iter().zip(mine.nodes).map(|(n, on)| (to_bevy([n.p[0], n.p[1], n.z]), n.kind.clone(), on)).collect();
@@ -179,7 +169,6 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFo
                         spawn_close_btn(rhs, &fonts, fs, ReachClose);
                     });
             });
-            // 3D route plate colour legend
             card.spawn(Node {
                 flex_direction: FlexDirection::Row,
                 flex_wrap: FlexWrap::Wrap,
@@ -395,7 +384,6 @@ pub fn keys(
     }
 }
 
-/// a plate over each route node: reached or not, coloured by what it stands on
 pub fn draw(overlay: Res<Overlay>, defs: Res<Defs>, mut gizmos: Gizmos) {
     if !overlay.on {
         return;

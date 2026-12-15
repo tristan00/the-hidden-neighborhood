@@ -1,17 +1,7 @@
-# Fallen leaves under deciduous trees (crates/render_plants/src/litter.rs), on the leaf_litter props
-# fill places (defs/fill/place.toml).
 kind = "leaf_litter"
 material = "litter"
-# 150 leaves a m2 when all are down: an urban street tree's crown sheds 2-4 kg dry leaf a year over
-# its crown (about 0.3 kg m-2 a year, McPherson et al. 2016, Urban For. Urban Green.), a broadleaf
-# leaf weighs about 0.5-1 g dry, so several hundred a m2 fall; about half lie at once, the rest
-# blown away or swept (by eye), so 150
 per_m2 = 150.0
-# a leaf 8 cm long and 5 cm wide (a lime or maple leaf), 5 mm off the ground (so it does not fight
-# the ground's surface)
 leaf = [0.08, 0.05]
 lift = 0.005
-# 8 m where the prop states no crown (a street tree's crown: defs/render/trees.toml)
 crown = 8.0
-# browns and yellows of fallen leaves (by eye, from autumn street photos)
 colours = [[150, 100, 45], [180, 130, 50], [120, 80, 40], [200, 160, 60]]

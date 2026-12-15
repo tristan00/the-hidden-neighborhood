@@ -1,8 +1,3 @@
-//! A small XML reader for service answers (WFS GML, STAC-adjacent XML): elements with resolved
-//! namespaces, attributes and text, as a tree. No DTDs or external entities (services do not send
-//! them); the declared encoding is honoured for UTF-8 and ISO-8859-1 (Spain's Catastro answers in
-//! ISO-8859-1), any other is an error, not a guess.
-
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 
@@ -10,12 +5,9 @@ pub const XSI: &str = "http://www.w3.org/2001/XMLSchema-instance";
 
 #[derive(Debug, Default, Clone)]
 pub struct Node {
-    /// namespace URI ("" for none) and local name
     pub ns: String,
     pub name: String,
-    /// (namespace URI, local name, value); namespace declarations are not attributes
     pub attrs: Vec<(String, String, String)>,
-    /// the element's own text (CDATA included), as written
     pub text: String,
     pub kids: Vec<Node>,
 }
@@ -30,7 +22,6 @@ impl Node {
     pub fn kid(&self, local: &str) -> Option<&Node> {
         self.kids.iter().find(|k| k.name == local)
     }
-    /// all text under the element
     pub fn all_text(&self) -> String {
         let mut s = self.text.clone();
         for k in &self.kids {
@@ -40,7 +31,6 @@ impl Node {
     }
 }
 
-/// the document's characters, from its declared encoding
 fn decode(b: &[u8]) -> Result<String> {
     let b = b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(b);
     let head = String::from_utf8_lossy(&b[..b.len().min(super::def().declaration_bytes)]).to_lowercase();
@@ -53,7 +43,6 @@ fn decode(b: &[u8]) -> Result<String> {
         .unwrap_or_else(|| "utf-8".into());
     match enc.as_str() {
         "utf-8" | "utf8" => String::from_utf8(b.to_vec()).context("document declared UTF-8 is not"),
-        // ISO-8859-1 maps each byte to the code point of the same number
         "iso-8859-1" | "latin1" | "iso8859-1" | "latin-1" => Ok(b.iter().map(|&c| c as char).collect()),
         e => bail!("XML encoding {e} is not read"),
     }
@@ -87,9 +76,7 @@ fn unescape(s: &str) -> Result<String> {
 
 struct Open {
     node: Node,
-    /// the qualified name as written, to check the end tag
     qname: String,
-    /// prefix -> URI declared on this element
     decl: BTreeMap<String, String>,
 }
 
@@ -100,7 +87,6 @@ fn resolve(stack: &[Open], own: &BTreeMap<String, String>, prefix: &str) -> Opti
     own.get(prefix).cloned().or_else(|| stack.iter().rev().find_map(|o| o.decl.get(prefix).cloned()))
 }
 
-/// the root element of an XML document
 pub fn parse(bytes: &[u8]) -> Result<Node> {
     let s = decode(bytes)?;
     let mut stack: Vec<Open> = vec![];
@@ -148,7 +134,6 @@ pub fn parse(bytes: &[u8]) -> Result<Node> {
             }
             i = j + 1;
         } else {
-            // a start tag: name, attributes (quoted values may hold '>'), then '>' or '/>'
             let mut j = i + 1;
             while j < b.len() && !b[j].is_ascii_whitespace() && b[j] != b'>' && b[j] != b'/' {
                 j += 1;
@@ -212,7 +197,6 @@ pub fn parse(bytes: &[u8]) -> Result<Node> {
                     continue;
                 }
                 let (ap, al) = split(&k);
-                // an unprefixed attribute is in no namespace
                 let ans = if ap.is_empty() { String::new() } else { resolve(&stack, &decl, &ap).with_context(|| format!("undeclared namespace prefix {ap} on attribute {k}"))? };
                 attrs.push((ans, al, v));
             }

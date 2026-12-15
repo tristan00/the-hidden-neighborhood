@@ -1,14 +1,3 @@
-"""Read facade crops of street photos (EVL-021, EVL-022; called by crates/verify/src/photos/facade.rs).
-
-args: list_json config_json
-list_json: [crop_path, ...]. config_json: {"parser": hub id of a facade segmentation model,
-"clip": hub id of an image-text model, "classes": {"windows": [class names], "doors": [...],
-"balconies": [...]}, "min_blob_px": n, "texts": {group: [label text, ...]}}.
-Prints, on the last line, a JSON list with one object per crop: the number of window, door and
-balcony blobs of at least min_blob_px pixels (4-connected), the median gap between neighbouring
-window centres as a share of the crop's width (null under two windows), and per text group the
-zero-shot probabilities of its labels in order. Everything is fetched from the hub (HF_HOME).
-"""
 import json
 import sys
 
@@ -17,7 +6,6 @@ import torch
 from PIL import Image
 from scipy import ndimage
 from transformers import AutoImageProcessor, AutoModelForSemanticSegmentation, CLIPModel, CLIPProcessor
-
 
 def main():
     crops = json.load(open(sys.argv[1]))
@@ -52,7 +40,6 @@ def main():
             row[group] = p
         out.append(row)
     print(json.dumps(out))
-
 
 if __name__ == "__main__":
     main()

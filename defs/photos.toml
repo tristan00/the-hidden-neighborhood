@@ -1,35 +1,15 @@
-# Street-level check (mapmaker photos <map dir>). The builder never reads any of this.
-# Every camera comes from the photo alone: see [pose] and crates/verify/src/photos/pose.rs.
-# photo services, each checked on its own (photos/<service>/report.json); camera height per service
 services = ["verify/kartaview.json", "verify/panoramax.json", "verify/commons.json"]
 spacing = 15.0
-# most photos one service compares per run, thinned by an even stride over the drives in listing
-# order: the first download of a new site's photos must fit a check of a few minutes (about 1-3 s a
-# photo from the services, 6 at once per host), and 200 photos already give share estimates good
-# to a few points; the report states how many were at spacing and how many kept
 max_photos = 200
-# seconds a run spends starting image downloads (KartaView's CDN takes 17-60 s a photo): the rest
-# wait for the next run, which finds the fetched ones cached; the report counts them
 fetch_budget_s = 60.0
-# daylight: the sun no lower than civil twilight (6 degrees below the horizon) at the photo's UTC
-# time and position (defs/sun.toml)
 min_sun_elev_deg = -6.0
-# shares are also reported per band of sun elevation: civil twilight (-6 to 0), low sun with long
-# shadows (0 to 6: the photographers' "golden hour" ends when the sun is 6 degrees up, and shadows
-# are then more than 9.5 times as long as what casts them), and the sun higher
 sun_bands = [-6.0, 0.0, 6.0]
 out_size = [640, 360]
-# thin groups: found when the other side shows them on the same row within the measured heading error
 thin = ["pole", "sign", "marking"]
-# a panorama states a field of view of 360 degrees; at least this counts as one (a service may
-# round or state 359.x for a full turn)
 pano_min_fov = 359.0
-# lines of the street model's error output quoted when it fails: the end of a Python traceback
 error_lines = 5
-# drawn colour of a group with no entry in [colour]: magenta, which no group uses, so it stands out
 unknown_colour = [255, 0, 255]
 
-# photo classes (Mapillary Vistas names) -> group; first match wins
 photo = [
   ["Lane Marking*", "marking"],
   ["Road|Crosswalk*|Service Lane|Bike Lane|Manhole|Pothole|Catch Basin|Parking", "road"],
@@ -46,57 +26,28 @@ photo = [
   ["Car|Truck|Bus|Caravan|Trailer|Motorcycle|Bicycle|Other Vehicle|Wheeled Slow|On Rails|Boat|Person|*Rider|Ego Vehicle|Car Mount|Bird|Ground Animal", "ignore"],
 ]
 
-# direction of travel: the main axis of up to `photos` positions on each side within `radius`;
-# v13 tools/visual_eval/sources.py used 12 photos, 30 m, a bend at 0.2 and a 10 m span (to be re-measured)
 [track]
 photos = 12
 radius = 30.0
 bend = 0.2
 min_span = 10.0
 
-# the photo-only pose (crates/verify/src/photos/pose.rs)
 [pose]
 road_groups = ["road", "marking"]
-# the road's vanishing direction: the far end of the largest road part, per 2-degree bin of
-# azimuth; a single far end stands out when the bins within 1.5 degrees of the farthest form one run
-# at most 40 degrees wide, at least 10 degrees inside the image's side, with the road 10 degrees
-# to either side at least 3 degrees lower. Values of v13 tools/visual_eval/align.py (BIN, PLATEAU,
-# NARROW, SIDE, DROP), kept as written there and not tuned here; their effect is in the accuracy
-# measured on views of known pose (`mapmaker photos-pose`)
 bin_deg = 2.0
 plateau_deg = 1.5
 narrow_deg = 40.0
 side_deg = 10.0
 drop_deg = 3.0
-# elevation of the road's far end seen by a level camera (degrees): the median measured on the
-# development sites' panoramas (`mapmaker photos-pose --calibrate`, [accuracy] below), never on a
-# test place: 200 views on fr_0009, fr_0012 and fr_0017, 2026-12-13, median -2.46 (the far end is
-# a few tens of metres off, below the horizon by the camera's height over that distance). Used only
-# where the photo shows no lines to find the road's vanishing point from
 horizon_deg = -2.46
-# an edge pixel counts toward a vertical within this angle of it (degrees)
 edge_tol_deg = 2.0
-# search ranges: lo, hi, step (degrees). Pitch: a phone on a dashboard or a hand-held camera is
-# within 15 degrees of level when filming the street (the draws below stay inside it); roll within
-# 6. A phone camera filming 16:9 video sees 50-85 degrees across.
 pitch_range = [-15.0, 15.0, 0.5]
 roll_range = [-6.0, 6.0, 1.0]
 hfov_range = [50.0, 85.0, 1.0]
-# the field of view is taken from the photo only when the vertical edges' fit across the range
-# differs by at least this share of the best (else every focal length explains the photo)
 hfov_contrast = 0.1
-# a stated heading within half a right angle of the direction of travel looks along the drive
-# rather than across it
 heading_agree = 45.0
-# the grey image the vertical edges and the road's end are read from is the comparison's width
 edge_width = 640
 
-# the photo-only pose's errors (90th percentiles) measured on views of known pose cut from the
-# development sites' panoramas (`mapmaker photos-pose --calibrate`: 297 views on fr_0009, fr_0012,
-# fr_0017, 2026-12-13, field of view from metadata): the tolerance of every comparison (thin things,
-# boundaries, bases). Not chosen: measured, then written here. Heading median 7.4, p90 26.9; pitch
-# median 1.7, p90 7.3; the drive's position across its straight runs median 0.24, p90 1.11 m. The
-# test places' own figures are in their photos/pose_accuracy.json.
 [measured]
 yaw_median_deg = 7.4
 pitch_median_deg = 1.7
@@ -104,23 +55,14 @@ yaw_p90_deg = 26.9
 pitch_p90_deg = 7.3
 position_p90_m = 1.11
 
-# photos left out on what the photo shows (crates/verify/src/photos/quality.rs)
 [quality]
-# the comparison's short side (out_size)
 min_side = 360
-# the 8-bit floor and ceiling, and more than half the pixels clipped there
 black = 0
 white = 255
 max_clipped = 0.5
-# blur: the sharpness (variance of the 4-neighbour Laplacian at sharp_width wide) below which the
-# segmenter's labels stop being stable. Measured by tools/blur_stability.py on 40 development-site
-# views (fr_0009, fr_0012, fr_0017; seed [sample]), 2026-12-13: blurred by a Gaussian of radius 1.5
-# px, 83% of views change more labels than a one-pixel shift of the sharp view does (the
-# segmenter's own jitter, median 1.6%); at radius 1.0 px 38% do. The median sharpness at 1.5 px:
 min_sharpness = 18.5
 sharp_width = 640
 
-# side-by-side sheets (`mapmaker photos-sheet`): a seeded draw across drives
 [sample]
 photos = 12
 seed = 20261213
@@ -128,23 +70,14 @@ panel_width = 640
 gap = 4
 gap_grey = 32
 
-# known-pose accuracy (`mapmaker photos-pose`): views cut from panoramas at a random heading within
-# 25 degrees of the rig's (the road ahead stays in a 50-85 degree view), a pitch within 8 degrees
-# (inside the pitch range, and phones on dashboards rarely tilt more) and a field of view anywhere
-# in [pose] hfov_range
 [accuracy]
 service = "panoramax"
 photos = 120
 seed = 20261213
 yaw_offset = 25.0
 pitch_offset = 8.0
-# development sites with Panoramax panoramas that state their tilt, more than 10 km from every test
-# place (defs/verify.toml min_distance_m); fr_0002 was tried and has none
 calibration_sites = ["fr_0009", "fr_0012", "fr_0017"]
 
-# named viewpoints of a built map (`mapmaker views`): 16:9 like the street photos (KartaView 1280x720,
-# cut panoramas 960x540) and the middle of
-# a phone's field of view range, so the views read like the street photos
 [views]
 per_kind = 4
 size = [960, 540]
@@ -188,11 +121,6 @@ track = "ignore"
 water = "ignore"
 gravel = "terrain"
 deck = "ignore"
-# street surfaces by what they are stated to be paved with, and what is drawn across the street:
-# the model's "Bike Lane" and "Parking" are road classes (groups above); setts and cobbles laid in
-# a carriageway are road to it too. A street of no traffic lanes is drawn by its material like any
-# other: the model labels pavement by its look, not its use (Montpellier, 197 Panoramax photos,
-# 2026-12-13: on lane-less streets' pixels it said road 1.34 M px, sidewalk 0.74 M)
 sett = "road"
 cycle_track = "road"
 parking_bay = "road"
@@ -214,7 +142,6 @@ school_sign = ["sign", 0.3]
 crossing_sign = ["sign", 0.3]
 warning_sign = ["sign", 0.3]
 storm_inlet = ["ignore", 0.0]
-# a manhole cover lies flush in the road: the photos label it road (Mapillary "Manhole" is a road class above)
 manhole = ["ignore", 0.0]
 yield_sign = ["sign", 0.3]
 sign = ["sign", 0.3]
@@ -235,9 +162,6 @@ wall = "wall"
 retaining_wall = "wall"
 city_wall = "wall"
 hedge = "vegetation"
-# by form first (defs/concepts/barrier.toml forms): what a source states or the lidar measured of
-# how a barrier is built; an untyped barrier the lidar found is drawn by it. "solid" (lidar: closed,
-# construction unknown) may be a board fence or a wall: its own group, so the photos say which
 [scene.barrier_form]
 hedge = "vegetation"
 picket = "fence"
@@ -280,39 +204,23 @@ standing = [["fence", 1.5], ["wall", 1.5], ["building", 1.5]]
 min_base_px = 3
 base_reach = 15.0
 
-# The facade colour difference on the side-by-side sheet (crates/verify/src/photos/colour.rs): where
-# both sides label a building, the photo's and the render's mean colour, each white-balanced on its
-# own road, compared in CIELAB (CIE76 delta E). A finding only: never tune render colours on it.
-# Rows with fewer than 200 building or road pixels on a side (0.1 % of a 640 x 360 view) give none.
 [difference]
 building = "building"
 road = "road"
 min_px = 200
-# sRGB decoding, IEC 61966-2-1:1999: V/12.92 up to 0.04045, else ((V + 0.055)/1.055)^2.4
 full = 255.0
 knee = 0.04045
 slope = 12.92
 offset = 0.055
 gamma = 2.4
-# linear sRGB to XYZ (IEC 61966-2-1, D65) and the D65 white (CIE 15:2004)
 to_xyz = [[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]]
 white = [0.95047, 1.0, 1.08883]
-# CIELAB (CIE 15:2004 8.2.1): f(t) = t^(1/3) above (6/29)^3, else t / (3 (6/29)^2) + 4/29;
-# L = 116 f(Y) - 16, a = 500 (f(X) - f(Y)), b = 200 (f(Y) - f(Z))
 epsilon = 0.008856
 kappa = 0.128419
 lab_offset = 0.137931
 scale = [116.0, 500.0, 200.0]
 l_offset = 16.0
 
-# Facades read in the photos (crates/verify/src/photos/facade.rs, tools/facade_read.py; EVL-021,
-# EVL-022). A check only: the builder never reads it, no fill rate or render is tuned on it.
-# The facade parser: SegFormer fine-tuned on the CMP Facade database (Tylecek and Sara 2013; the
-# fine-tune LOST_WORK 4.1 swapped in for a degenerate one), its window, door and balcony classes;
-# blobs under 30 px (a 5 x 6 px speck) are noise. The material model: CLIP ViT-L/14 (Radford et al.
-# 2021) zero-shot over material label groups only (no aesthetic groups). Photos sharing under 2000
-# building pixels with the map (about 1 % of a 640 x 360 view) are not read; the building is found
-# 1 m at a time out to 80 m along the middle of the shared pixels.
 [facade]
 script = "tools/facade_read.py"
 python = "python"
@@ -328,7 +236,6 @@ reach = 80.0
 windows = ["window"]
 doors = ["door"]
 balconies = ["balcony"]
-# label texts and the map materials each stands for (OSM building:material / roof:material values)
 [facade.labels.wall]
 brick = { text = "a photo of a brick wall", map = ["brick"] }
 stone = { text = "a photo of a stone wall", map = ["stone", "sandstone", "limestone"] }

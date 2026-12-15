@@ -1,57 +1,36 @@
-# Sound effects of the window (crates/render/src/audio.rs), synthesised at start from these recipes
-# (no sound files). Offline frames play nothing.
-# samples per second: CD audio (IEC 60908)
 sample_rate = 44100
-# default master gain on every sound (0-1) and ambient multiplier (0-1); changed live in settings
 volume = 0.6
 ambient_volume = 0.75
-# short tail fade-out on each layer (s) so buffers never pop at the end
 fade_out_s = 0.008
-# distance attenuation for world sounds: full gain within ref_dist_m, silent beyond hearing_m (m)
 ref_dist_m = 3.0
 hearing_m = 45.0
-# shortest gap (s) between repeated triggers of the same sound
 cooldown_s = 0.08
-# subtle +/- pitch variation for world sounds so repeated steps/calls feel natural
 pitch_jitter = 0.08
-# player/followed footsteps: cadence (s) and gain by gait
 step_interval_s = { sneak = 0.65, walk = 0.45, run = 0.28 }
 step_gain = { sneak = 0.25, walk = 0.55, run = 0.9 }
 
 [ambient]
-# seamless loopable outdoor beds (s), cross-fade length (s), indoor muffling multiplier
 length_s = 4.0
 fade_s = 0.4
 indoor_gain = 0.28
-# wind bed: low-pass cutoff (Hz), reference wind speed (m/s), altitude swell height (m), max gain, gust depth
 wind_hz = 320.0
 wind_ref_ms = 12.0
 wind_alt_m = 60.0
 wind_gain = 0.22
 gust_depth = 0.28
-# rain bed: low-pass cutoff (Hz), max gain at wet = 1
 rain_hz = 2400.0
 rain_gain = 0.24
-# urban street / traffic hum bed: low-pass cutoff (Hz), max gain at street level, fade distance (m)
 city_hz = 165.0
 city_gain = 0.12
 city_dist_m = 45.0
-# waterfront / river / harbor lapping bed: low-pass cutoff (Hz), max gain at shore, fade distance (m)
 water_hz = 520.0
 water_gain = 0.16
 water_dist_m = 55.0
-# outdoor wildlife ambience: interval range (s) and base gain for daytime birds and evening crickets
 bird_interval_s = [4.5, 11.5]
 bird_gain = 0.22
 cricket_interval_s = [1.8, 4.2]
 cricket_gain = 0.14
 
-# A sound is a sum of layers. Each layer: a wave (sine, square, saw or noise), its frequency gliding
-# from `freq[0]` to `freq[1]` Hz over the sound (for noise: the low-pass cutoff), optional `delay` s
-# before the layer starts, `length` s, a linear attack of `attack` s and an exponential decay with
-# time constant `decay` s, and a gain.
-# The recipes are set by ear, as the remote client's 18 synthesised effects were (crates/client/
-# src/audio.rs); no recording is matched. The game's events play them by name.
 [sound.click]
 layer = [
     { wave = "sine", freq = [1650.0, 1280.0], length = 0.038, attack = 0.002, decay = 0.011, gain = 0.34 },

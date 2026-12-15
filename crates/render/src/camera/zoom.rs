@@ -1,8 +1,3 @@
-//! Zoom (GAM303): the mouse wheel narrows the view on foot and in flight (the field of view divided
-//! by the zoom), in third person brings the camera nearer the walker (its follow distance divided
-//! by it), and in top view scales the orthographic span. Zoom eases smoothly toward its target.
-//! Values in defs/render/camera.toml [zoom].
-
 use super::controls::{smooth, View};
 use crate::audio;
 use crate::defs::Defs;
@@ -19,7 +14,6 @@ use serde::Deserialize;
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ZoomDef {
-    /// least and most zoom, the factor one wheel step changes it by, and smoothing time constant (s)
     pub range: [f64; 2],
     pub step: f64,
     pub smooth_s: f64,
@@ -30,7 +24,6 @@ pub struct Zoom {
     pub current: f64,
     pub target: f64,
     pub top_target: Option<f64>,
-    /// latched cursor offset from window centre (px) while easing top-view zoom, so moving the mouse mid-ease does not drift the anchor
     pub top_anchor: Option<[f64; 2]>,
 }
 
@@ -40,28 +33,22 @@ impl Default for Zoom {
     }
 }
 
-/// the zoom after `steps` wheel steps (up zooms in)
 pub fn after(z: f64, steps: f64, d: &ZoomDef) -> f64 {
     (z * d.step.powf(steps)).clamp(d.range[0], d.range[1])
 }
 
-/// the top-view orthographic span after `steps` wheel steps (up zooms in -> smaller span)
 pub fn top_after(span: f64, steps: f64, d: &ZoomDef, range: [f64; 2]) -> f64 {
     (span / d.step.powf(steps)).clamp(range[0], range[1])
 }
 
-/// top-view camera centre after zooming from `old_span` to `new_span` while keeping the map point
-/// under `cursor_offset_px` (screen px from window centre, +x right, +y down) anchored on screen
 pub fn top_zoom_at(cam_xy: [f64; 2], cursor_offset_px: [f64; 2], old_span: f64, new_span: f64, win_h: f64, yaw_deg: f64) -> [f64; 2] {
     let dk = (old_span - new_span) / win_h.max(1.0);
     let y = yaw_deg.to_radians();
-    // right = [cos(yaw), -sin(yaw)], forward = [sin(yaw), cos(yaw)]
     let mx = cursor_offset_px[0] * dk;
     let my = -cursor_offset_px[1] * dk;
     [cam_xy[0] + y.cos() * mx + y.sin() * my, cam_xy[1] - y.sin() * mx + y.cos() * my]
 }
 
-/// converts raw accumulated scroll into proportional zoom steps for both notched wheels and precision touchpads
 pub fn scroll_steps(scroll: &AccumulatedMouseScroll) -> f64 {
     if scroll.delta.y == 0.0 {
         return 0.0;

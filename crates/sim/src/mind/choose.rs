@@ -1,8 +1,3 @@
-//! Choosing what to do: the first row of the activity table whose conditions hold for this body,
-//! where it takes the body (home, bed, den, food, water, a walk, the yard, the kerb, the kingdom's
-//! meeting place), going there with the walker, and what happens on arrival (eating, drinking,
-//! going indoors, going out of the neighbourhood).
-
 use super::{def, names, Activity, Reaction, Target};
 use crate::act;
 use crate::body::nav::{Nav, Walker};
@@ -13,7 +8,6 @@ use crate::kingdom;
 use crate::replay::rng::Rng;
 use crate::world::{Noise, NoiseKind, Sim};
 
-/// whether the local hour is inside [from, to), wrapping past midnight
 pub fn in_hours(h: f64, w: [f64; 2]) -> bool {
     if w[0] <= w[1] {
         h >= w[0] && h < w[1]
@@ -22,12 +16,10 @@ pub fn in_hours(h: f64, w: [f64; 2]) -> bool {
     }
 }
 
-/// seconds from now until the local hour reaches `h`
 fn secs_until_hour(sim: &Sim, h: f64) -> f64 {
     (h - sim.clock.hour()).rem_euclid(Clock::day_secs() / Clock::hour_secs()) * Clock::hour_secs()
 }
 
-/// the day's draw for a routine with a share: the same all day for this body and row
 fn todays(sim: &Sim, i: usize, row: usize) -> f64 {
     Rng::new(sim.agents[i].seed).fork(sim.clock.day() as u64).fork(row as u64).f()
 }
@@ -91,7 +83,6 @@ fn holds(sim: &Sim, i: usize, k: usize, a: &Activity) -> bool {
     }
 }
 
-/// in-bounds sidewalk / storefront / building-door spots for commercial & industrial pedestrians
 pub fn walkway_spots(map: &map::schema::Map, layer: &map::game::GameLayer, half_size: f64, margin: f64) -> Vec<Pt> {
     let lim = half_size - margin;
     let mut pts: Vec<Pt> = layer
@@ -118,7 +109,6 @@ pub fn walkway_spots(map: &map::schema::Map, layer: &map::game::GameLayer, half_
     pts
 }
 
-/// snap `p` onto a reachable walkable point for `body`, or None when unreachable
 fn reachable_point(sim: &mut Sim, body: &crate::body::Body, p: Pt) -> Option<(Target, Option<Vec<Pt>>)> {
     if let Some(nav) = sim.nav.as_mut() {
         if !nav.can_reach(body, body.p, p) {
@@ -129,7 +119,6 @@ fn reachable_point(sim: &mut Sim, body: &crate::body::Body, p: Pt) -> Option<(Ta
     Some((Target::Point(p), None))
 }
 
-/// the place an activity takes body i to (plus an optional precomputed path), or None when there is none
 fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<(Target, Option<Vec<Pt>>)> {
     let just = |t: Target| Some((t, None));
     let ag = &sim.agents[i];
@@ -140,7 +129,6 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<(Target, Option<Vec<P
     match a.target.as_str() {
         "home" | "bed" => home.and_then(|h| just(Target::Inside(h.building))),
         "den" => {
-            // nearest reachable of this animal's resolved den entrances (core + secondary)
             let body = ag.body.clone();
             let mut cands: Vec<Pt> = ag.dens.iter().copied().chain(ag.den).filter_map(|d| sim.den_spot(d)).collect();
             if cands.is_empty() {
@@ -169,7 +157,6 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<(Target, Option<Vec<P
             })
         }
         "roam" => {
-            // a safe cell reachable from where it stands, biased gently toward its den
             let den_p = ag.den.and_then(|d| sim.den_spot(d)).unwrap_or(ag.body.p);
             let body = ag.body.clone();
             let cands = sim.nav.as_mut()?.sample_reachable(&body, body.p, r.radius_m, 4, &mut rng);
@@ -273,7 +260,6 @@ fn point_of(sim: &Sim, i: usize, t: &Target) -> Option<Pt> {
     }
 }
 
-/// a building's door the run's homes use (else its first mapped door): point and outward direction
 fn door_of(sim: &Sim, b: usize) -> Option<(Pt, Pt)> {
     let home = sim.layer.homes.iter().find(|h| h.building == b);
     let doors = &sim.map.buildings.get(b)?.doors;
@@ -286,10 +272,6 @@ fn door_of(sim: &Sim, b: usize) -> Option<(Pt, Pt)> {
     }
 }
 
-/// where body i stands inside building b (GAM263): a sleeper on the nearest bed no one else lies
-/// on, others at the free spot of a room nearest the door; either reached from the door over the
-/// ground storey's floor (crates/sim/src/body/indoor.rs). None when the building has no interior or
-/// nothing is reachable.
 fn spot_inside(sim: &mut Sim, i: usize, b: usize, door: Pt) -> Option<Pt> {
     let radius = sim.agents[i].body.t.radius;
     let height = sim.agents[i].body.t.height;
@@ -307,7 +289,6 @@ fn spot_inside(sim: &mut Sim, i: usize, b: usize, door: Pt) -> Option<Pt> {
     let mut spots: Vec<Pt> = if sleeping { level.furniture.iter().filter(|f| f.kind == "bed").map(|f| f.p).collect() } else { vec![] };
     spots.sort_by(|x, y| geom::dist(*x, door).total_cmp(&geom::dist(*y, door)));
     for p in spots.into_iter().filter(|p| !taken(*p)) {
-        // a bed is lain on from beside it: the free floor next to it must be reachable
         if floor.snap(p, reach + crate::body::def().indoor.furniture_radius).is_some_and(|q| floor.path(from, q).is_some()) {
             return Some(p);
         }
@@ -321,8 +302,6 @@ fn spot_inside(sim: &mut Sim, i: usize, b: usize, door: Pt) -> Option<Pt> {
     rooms.into_iter().filter_map(|c| floor.snap(c, f64::INFINITY)).find(|q| !taken(*q) && floor.path(from, *q).is_some())
 }
 
-/// put body i inside building b: at its spot inside (a free bed for a sleeper, a room otherwise),
-/// else just inside its door
 pub fn go_inside(sim: &mut Sim, i: usize, b: usize) {
     let Some((door, dir)) = door_of(sim, b) else { return };
     let step = sim.agents[i].body.t.radius * 2.0 + crate::body::def().nav.cell_m;
@@ -335,7 +314,6 @@ pub fn go_inside(sim: &mut Sim, i: usize, b: usize) {
     body.on = None;
 }
 
-/// take body i out of the building it is in, onto its door step
 fn go_outside(sim: &mut Sim, i: usize) {
     let Some(b) = sim.agents[i].body.indoor else { return };
     let Some((door, dir)) = door_of(sim, b) else { return };
@@ -348,13 +326,10 @@ fn go_outside(sim: &mut Sim, i: usize) {
     body.indoor = None;
 }
 
-/// pick what body i does now: the first row of the table that holds and has somewhere to go, unless
-/// the body reaches its current activity first and is still at it
 pub fn think(sim: &mut Sim, i: usize) {
     let now = sim.now();
     let table = &def().activity;
     let m = &sim.agents[i].mind;
-    // let an unthreatened animal finish walking to a dropped bait / peace-offering morsel
     if matches!(m.target, Some(Target::Drop(_))) && m.walker.is_some() && m.threat.is_none() && now >= m.hide_until {
         return;
     }
@@ -370,7 +345,6 @@ pub fn think(sim: &mut Sim, i: usize) {
             start(sim, i, k, t, path);
             return;
         }
-        // back off briefly when a border patrol or raid search has no reachable target
         if matches!(table[k].target.as_str(), "border" | "rival_stash") {
             sim.agents[i].mind.gave_up.insert(k, now + 60.0);
         }
@@ -411,7 +385,6 @@ fn start(sim: &mut Sim, i: usize, k: usize, t: Target, path: Option<Vec<Pt>>) {
     }
 }
 
-/// what happens when body i reaches the target of its activity
 fn arrive(sim: &mut Sim, i: usize) {
     let now = sim.now();
     let Some(a) = sim.agents[i].mind.activity() else { return };
@@ -423,7 +396,6 @@ fn arrive(sim: &mut Sim, i: usize) {
             if !act::eat(sim, i, k) {
                 stay = 0.0;
             } else if sim.agents[i].kingdom.is_some() && sim.things[k].food > 0 && sim.agents[i].vitals.hunger < 0.72 {
-                // nourished kingdom member carries a spare portion home to stash at the seat or bury
                 let _ = act::carry_from_thing(sim, i, k);
             }
         }
@@ -450,7 +422,6 @@ fn arrive(sim: &mut Sim, i: usize) {
         ("rival_stash", _) => {
             if let Some(rival) = kingdom::rival_stash_near(sim, i) {
                 if kingdom::raid_stash(sim, i, rival, true) {
-                    // cool down raiding briefly so a single raider carries loot home instead of emptying a larder in seconds
                     if let Some(act_idx) = sim.agents[i].mind.act {
                         sim.agents[i].mind.gave_up.insert(act_idx, now + def().roam.retry_s);
                     }
@@ -470,14 +441,11 @@ fn arrive(sim: &mut Sim, i: usize) {
         }
         ("den", _) if matches!(a.name.as_str(), "flee" | "sleep") => {
             if a.name == "flee" {
-                // lay low inside/beside the den until fear passes instead of restarting flee every tick
                 stay = (sim.agents[i].mind.hide_until - now).max(stay);
             }
-            // concealed dens shelter animals out of sight; open shelters (under/bed) remain visible
             sim.agents[i].sheltered = kingdom::at_concealed_den(sim, i);
         }
         ("meet", _) => {
-            // attend one gathering per active shift so kin socialize briefly and then disperse
             sim.agents[i].next_gather = now + 6.0 * Clock::hour_secs();
             if let Some(k) = sim.agents[i].kingdom.filter(|&k| k < sim.kingdoms.len()) {
                 let mult = if kingdom::ruler_nearby(sim, i) { 1.4 } else { 1.0 };
@@ -526,7 +494,6 @@ fn arrive(sim: &mut Sim, i: usize) {
     m.until = Some(now + stay);
 }
 
-/// a body out of the neighbourhood comes back to its kerb when its time away is up
 pub fn away(sim: &mut Sim, i: usize) {
     if sim.agents[i].mind.until.is_some_and(|u| sim.now() >= u) {
         let a = &mut sim.agents[i];
@@ -537,7 +504,6 @@ pub fn away(sim: &mut Sim, i: usize) {
     }
 }
 
-/// the intent of body i this tick: its kind's defence, a reaction, the walk to its target, or rest
 pub fn intent(sim: &mut Sim, i: usize, nav: &mut Nav, dt: f64) -> Intent {
     let now = sim.now();
     if now < sim.agents[i].mind.defence_until {
@@ -578,7 +544,6 @@ pub fn intent(sim: &mut Sim, i: usize, nav: &mut Nav, dt: f64) -> Intent {
     }
 }
 
-/// carry out a reaction: watch, or go at the other body (shoo, chase, stalk, greet)
 fn react(sim: &mut Sim, i: usize, r: &Reaction, nav: &mut Nav, dt: f64) -> Option<Intent> {
     let j = r.at as usize;
     if sim.now() > r.until || !sim.agents.get(j).is_some_and(|o| o.present && !o.sheltered) {
@@ -592,19 +557,16 @@ fn react(sim: &mut Sim, i: usize, r: &Reaction, nav: &mut Nav, dt: f64) -> Optio
     }
     if r.does == "warn" {
         let kd = kingdom::def();
-        // stand-off ends peacefully if the rival steps off our ward/claimed turf
         if sim.agents[i].kingdom.is_some_and(|k| !kingdom::defends_at(sim, k, them)) {
             return None;
         }
         let dist = geom::len(to);
-        // if the intruder pushes right into our face, drop warn so perceive escalates to chase
         if dist <= kd.warn_close_m {
             return None;
         }
         sim.agents[i].body.yaw = geom::yaw_of(to);
         sim.agents[j].mind.nerve = (sim.agents[j].mind.nerve - kd.warn_nerve_per_s * dt).max(0.0);
         if sim.agents[j].mind.nerve < kd.flee_nerve && sim.agents[j].has_mind {
-            // rival backs down cleanly from the warning without a violent skirmish
             let me_id = sim.agents[i].id;
             let now = sim.now();
             sim.agents[j].mind.threat = Some(me_id);
@@ -644,7 +606,6 @@ fn react(sim: &mut Sim, i: usize, r: &Reaction, nav: &mut Nav, dt: f64) -> Optio
     it
 }
 
-/// what happens when a reacting body catches up within reach_m of its target
 fn resolve_contact(sim: &mut Sim, i: usize, j: usize, does: &str) {
     let now = sim.now();
     let kd = kingdom::def();

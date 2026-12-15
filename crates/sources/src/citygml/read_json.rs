@@ -1,10 +1,3 @@
-//! CityJSON 1.1/2.0 buildings (cityjson.org/specs/2.0.1): a CityJSON document, or an OGC API
-//! answer holding CityJSONFeatures (3D BAG: `features`, with the transform in `metadata`).
-//! Building and BuildingPart objects become models; their fields are the object's `attributes`;
-//! surfaces come from the geometry of the level of detail the manifest names, typed by its
-//! semantics (RoofSurface, WallSurface, GroundSurface). Vertices are integers scaled and
-//! translated by the transform (spec 2.0.1, "Transform object").
-
 use super::model::{Kind, Model, Ring, Surface};
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
@@ -18,7 +11,6 @@ fn triple(v: &Value) -> Option<[f64; 3]> {
     Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?])
 }
 
-/// a geometry's level of detail as written ("2.2" or 2)
 fn lod_of(g: &Value) -> String {
     match &g["lod"] {
         Value::String(s) => s.clone(),
@@ -26,7 +18,6 @@ fn lod_of(g: &Value) -> String {
     }
 }
 
-/// the models of one document (CityJSON, or a page of CityJSONFeatures); `lod` picks the geometry
 pub fn models(doc: &Value, lod: &str, out: &mut Vec<Model>) -> Result<()> {
     let tr = doc.get("transform").or_else(|| doc.get("metadata").and_then(|m| m.get("transform")));
     let (scale, shift) = match tr {
@@ -54,7 +45,6 @@ pub fn models(doc: &Value, lod: &str, out: &mut Vec<Model>) -> Result<()> {
     Ok(())
 }
 
-/// one geometry's surfaces: a MultiSurface/CompositeSurface lists surfaces, a Solid shells of them
 fn geometry(g: &Value, verts: &[[f64; 3]], out: &mut Vec<Surface>) -> Result<()> {
     let sem = &g["semantics"];
     let types: Vec<Kind> = arr(&sem["surfaces"]).iter().map(|s| Kind::of(s["type"].as_str().unwrap_or(""))).collect();
@@ -63,7 +53,6 @@ fn geometry(g: &Value, verts: &[[f64; 3]], out: &mut Vec<Surface>) -> Result<()>
         "Solid" => (arr(&g["boundaries"]).iter().flat_map(arr).collect(), arr(&sem["values"]).iter().flat_map(arr).collect()),
         t => bail!("geometry type {t} is not read"),
     };
-    // polygons sharing a semantic object are one surface (3D BAG: one roof plane, several polygons)
     let mut by_sem: Vec<Option<usize>> = vec![None; types.len()];
     for (i, s) in surfs.iter().enumerate() {
         let k = vals.get(i).and_then(|v| v.as_u64()).map(|k| k as usize).filter(|k| *k < types.len());

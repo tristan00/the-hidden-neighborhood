@@ -1,10 +1,3 @@
-//! A Web Mercator window over the place asked of a service that renders any box on request (OGC
-//! WMS GetMap in EPSG:3857, ArcGIS image and map service exports, a WCS taking a 3857 box): the
-//! map's grid at the source's own pixel size, asked for in pieces no larger than the service
-//! renders at once, read as a colour image (three 8-bit bands named by the manifest: red, green,
-//! blue for an orthophoto; nir, red, green for a colour-infrared one) or a TIFF of float bands,
-//! and a land-cover legend decoded to classes where the manifest gives one.
-
 use crate::classes::{self, Legend};
 use anyhow::{bail, Context, Result};
 use map::gx::P;
@@ -15,23 +8,16 @@ use sources_core::manifest::Manifest;
 use sources_core::net::{self, NetMap};
 use sources_core::Got;
 
-/// how answers are read (`defs/wms.toml`)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// an rgb pixel at or above this in all three 8-bit bands is the blank white a service paints
-    /// where it has no image
     blank_white_from: f64,
 }
 
 static D: std::sync::OnceLock<Def> = std::sync::OnceLock::new();
 
-/// what to ask and how to read it
 pub struct Ask {
-    /// (template, first band it fills, bands it holds); a template has {minx} {miny} {maxx}
-    /// {maxy} (EPSG:3857 metres) and {width} {height} (px)
     pub requests: Vec<(String, usize, usize)>,
-    /// a colour image (PNG/JPEG, three 8-bit bands) or a TIFF of `bands.len()` bands
     pub rgb: bool,
     pub bands: Vec<String>,
     pub pixel_m: f64,
@@ -41,13 +27,9 @@ pub struct Ask {
     pub fill_nearest: Vec<String>,
     pub fill_max_m: f64,
     pub difference: Option<[String; 3]>,
-    /// decode the image's legend to one band "class" (defs/land_cover.toml)
     pub legend: Option<Legend>,
 }
 
-/// no-data (NaN) pixels of a w x h band within `max` pixels of a pixel with data take the value of
-/// the nearest one (breadth first over the 8 neighbours, so distance in pixels by the chessboard
-/// metric); the count filled
 fn fill_nearest(v: &mut [f32], w: usize, h: usize, max: usize) -> usize {
     let mut dist = vec![0usize; v.len()];
     let mut q: std::collections::VecDeque<usize> = (0..v.len()).filter(|&i| v[i].is_finite()).collect();
@@ -77,19 +59,15 @@ fn fill_nearest(v: &mut [f32], w: usize, h: usize, max: usize) -> usize {
     n
 }
 
-/// a colour image's three channels, in the order the image holds them (red, green, blue; or near
-/// infrared, red, green in a colour-infrared image), as width, height and bands
 pub fn colour(b: &[u8]) -> Result<(usize, usize, Vec<Vec<f32>>)> {
     let img = image::load_from_memory(b)?.to_rgb8();
     Ok((img.width() as usize, img.height() as usize, (0..3).map(|i| img.pixels().map(|px| px[i] as f32).collect()).collect()))
 }
 
-/// the raster over the place, or nothing where the service has no image here
 pub fn fetch(m: &Manifest, proj: &Proj, half: f64, a: &Ask) -> Result<Got> {
     let (s, w, n, e) = proj.bbox(half);
     let (mw, ms) = merc(s, w);
     let (me, mn) = merc(n, e);
-    // Mercator metres per ground metre here
     let k = 1.0 / proj.lat0.to_radians().cos();
     let res = a.pixel_m * k;
     let (pw, ph) = (((me - mw) / res).ceil() as usize, ((mn - ms) / res).ceil() as usize);
@@ -106,7 +84,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64, a: &Ask) -> Result<Got> {
             for c in 0..cols {
                 let (x0, y0) = (c * a.max_px, r * a.max_px);
                 let (cw, chh) = (a.max_px.min(pw - x0), a.max_px.min(ph - y0));
-                // piece box: rows run from the north
                 let (bx0, bx1) = (mw + x0 as f64 * res, mw + (x0 + cw) as f64 * res);
                 let (by1, by0) = (mn - y0 as f64 * res, mn - (y0 + chh) as f64 * res);
                 let ((south, west), (north, east)) = (from_merc(bx0, by0), from_merc(bx1, by1));
@@ -150,7 +127,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64, a: &Ask) -> Result<Got> {
         }
     }
     let mut names = a.bands.clone();
-    // no-data share as the service answered it, before any fill
     let white = map::defs::once(&D, "wms").blank_white_from;
     let empty = (0..pw * ph)
         .filter(|&i| match a.rgb {

@@ -1,19 +1,13 @@
-# Moving about the 3D view (crates/render/src/controls.rs): m, m/s, degrees per pixel.
 walk_speed = 1.5
 run_speed = 6.0
 fly_speed = 12.0
 fly_run = 45.0
 look = 0.15
 max_pitch = 89.0
-# seconds between two clicks of a double-click
 double_click = 0.3
-# mouse travel (px) separating a click-to-move from a look-drag
 drag_px = 6.0
-# turning with the turn keys (degrees per second)
 turn_speed = 90.0
 
-# The keys of each action (the engine's key names: KeyW, ArrowUp, ShiftLeft, F12, ...); the settings
-# screen rebinds them and saves its choice beside the builds (out/mapview_settings.toml).
 [keys]
 forward = "KeyW"
 back = "KeyS"
@@ -39,8 +33,6 @@ screenshot = "F12"
 record = "F9"
 view = "KeyN"
 markers = "KeyB"
-# a play run (crates/render/src/play): the action slots, jump, let go, skip to when the player's
-# kind is out, sneak held or toggled, pause, quick save and load, the reach overlay
 use = "KeyR"
 knock = "KeyK"
 carry = "KeyG"
@@ -57,4 +49,3 @@ pause = "KeyP"
 save = "F5"
 load = "F8"
 reach = "F6"
-

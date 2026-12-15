@@ -1,4 +1,3 @@
-"""Geometry: metres per degree, square bounds around a point, Natural Earth shapes, projections."""
 import os, io, zipfile, tomllib
 import numpy as np
 
@@ -7,26 +6,20 @@ from .common import ROOT
 with open(os.path.join(ROOT, "defs", "geodesy.toml"), "rb") as _f:
     GEO = tomllib.load(_f)
 
-
 def m_per_deg(lat):
-    """WGS84 metres per degree of latitude and of longitude (series of defs/geodesy.toml)."""
     p = np.radians(lat)
     a, b = GEO["lat"], GEO["lon"]
     mlat = a[0] + a[1] * np.cos(2 * p) + a[2] * np.cos(4 * p)
     mlon = b[0] * np.cos(p) + b[1] * np.cos(3 * p) + b[2] * np.cos(5 * p)
     return mlat, mlon
 
-
 def square_bounds(lat, lon, half):
-    """(s, w, n, e) of the square of half-side `half` metres centred on lat, lon."""
     mlat, mlon = m_per_deg(lat)
     return lat - half / mlat, lon - half / mlon, lat + half / mlat, lon + half / mlon
-
 
 def offset(lat, lon, dx, dy):
     mlat, mlon = m_per_deg(lat)
     return lat + dy / mlat, lon + dx / mlon
-
 
 def read_shapes(zpath):
     import shapefile
@@ -43,13 +36,11 @@ def read_shapes(zpath):
             out.append((rec, shape(g) if g.get("coordinates") else None))
     return out
 
-
 def moll_transformer(crs, inverse=False):
     from pyproj import Transformer
     if inverse:
         return Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
     return Transformer.from_crs("EPSG:4326", crs, always_xy=True)
-
 
 def project(geom, tr):
     import shapely

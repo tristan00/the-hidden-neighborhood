@@ -1,25 +1,10 @@
-# The route graph (crates/game/src/route). Each value: where it comes from.
-
-# a walker goes in at a door from this far (m) outside it: an arm's reach, the old sim's ENTRY_REACH
-# (remote sim/motion/body.rs)
 entry_reach = 0.6
-# a branch reaches this far (m) beyond a crown's mapped edge onto a roof: the dens branch's
-# branch_reach (D:/urban_life_wt/dens crates/gamify/settings/dens.toml [roof])
 branch_reach = 1.5
-# roofs and crowns closer than this (m) are linked: the longest jump in defs/game/wildlife.toml
-# (squirrels, 2.5 m) - wider gaps no body crosses; height difference across a jump at most 3 m
-# (the old roof-to-roof links, remote sim/map/roofs.rs)
 jump_gap = 2.5
 jump_drop = 3.0
-# facade elements a climber goes up like a pipe (fill's facade element kinds)
 pipe_elements = ["drainpipe", "downpipe"]
-# network kinds that are drains, and the node kinds that open onto the street
 drain_networks = ["storm_drain", "sewer", "culvert"]
 portals = ["inlet", "outfall", "manhole"]
-# barrier forms whose top a climber walks: built fences and walls (a hedge has no top to walk)
 top_forms = ["wall", "panel", "picket", "rail", "railing", "solid"]
-# a ground node beside a wall or trunk stands this far (m) out from it: one grid cell
 foot = 0.5
-# props climbed to their top like a pole: utility and lamp poles, flagpoles, masts (observe's prop
-# kinds); overhead wires whose end lies within jump_gap of a pole's top are strung between them
 pole_props = ["pole", "utility_pole", "street_lamp", "flagpole", "mast"]

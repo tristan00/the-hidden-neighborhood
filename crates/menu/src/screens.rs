@@ -1,27 +1,18 @@
-//! The title screen (GAM314) and the run screen (GAM315). The title screen stands over the night
-//! skyline: the places built (a choice), who to play there (the species of its region, a choice),
-//! play, the place's saves with their play time (each loads), the scenarios (a choice) and run,
-//! a new place (the picker) and quit. The run screen follows a build or a scenario: its stages,
-//! its sources by state and its last lines; once a build has ended well it can be played.
-
 use crate::def::MenuDef;
 use crate::launch::{self, Run};
 use crate::widgets::{button, choice, muted_text, primary_button, section_heading, status_color, text, Icon, Icons, MenuFonts, ScrollPanel};
 use crate::{Menu, Root, Screen};
 use bevy::prelude::*;
 
-/// live status text on the title and run screens
 #[derive(Component)]
 pub struct StatusText;
 
-/// the hours and minutes of a play time
 fn clock(s: f64) -> String {
     let m = (s / map::units::MIN_PER_HOUR) as u64;
     let per_hour = map::units::MIN_PER_HOUR as u64;
     format!("{}:{:02}", m / per_hour, m % per_hour)
 }
 
-/// a node over the whole window
 pub fn whole() -> Node {
     let z = Val::Px(0.0);
     Node { position_type: PositionType::Absolute, left: z, right: z, top: z, bottom: z, ..default() }
@@ -135,7 +126,6 @@ pub fn title(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
     });
 }
 
-/// the run screen's lines: a build's progress and last lines, or a scenario's last lines
 pub fn run_lines(run: &Run, d: &MenuDef) -> String {
     let all = run.text();
     let mut out = vec![run.title.clone()];
@@ -216,7 +206,6 @@ pub fn run(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Icon
     });
 }
 
-/// keeps live status text updated on the title and run screens and follows background runs
 #[allow(clippy::type_complexity)]
 pub fn follow(
     d: Res<MenuDef>,

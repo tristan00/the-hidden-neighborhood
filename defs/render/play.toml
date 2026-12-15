@@ -1,82 +1,48 @@
-# The play layer (crates/render/src/play): the game's sim run live in the window when the map has a
-# game layer. Nothing here is used by offline frames.
-
-# the player: an adult person of the median age of adults (UN World Population Prospects 2022: the
-# world's median age 30.5; 35 for an adult population of 18 and over in the OECD)
 player_kind = "person"
 player_age = 35.0
-# adult wild animal age when playing as a non-person species (defs/sim/body.toml adult_age 1, old_age 5)
 player_animal_age = 2.0
 seed = 1
 
-# sim seconds per real second on the keys 0, 1, 2, 3, 4 (paused, real time, then 4x, 16x and 60x:
-# a minute of the sim in a second at the fastest), starting at real time
 speeds = [0.0, 1.0, 4.0, 16.0, 60.0]
 start_speed = 1
-# at most 240 sim ticks in one frame: at 60x and 20 ticks a second (defs/sim/clock.toml) a frame of
-# 0.2 s still keeps up; a slower frame drops the rest, slowing the clock rather than the window
 max_ticks = 240
 
-# click-to-move: arrived within an arm's reach (0.4 m), given up after 2 s without getting 0.1 m
-# closer (a stall, not a slow walk: 0.1 m is a twentieth of a second at walking pace); the goal's
-# ring 0.5 m across its outside, pulsing by a fifth once a second
 arrive = 0.4
 stuck_s = 2.0
 stuck_m = 0.1
 ring = 0.25
-# the ring a fifth of its radius wide, 2 cm over the ground so it does not fight the ground's face
 ring_inner = 0.8
 ring_lift = 0.02
 ring_period = 1.0
 ring_pulse = 0.2
 
-# the lit windows are read from the sim every 2 sim seconds (people switch lights by the minute)
 lights_s = 2.0
 
-# where the map holds no climate normals, people are dressed for 14 C, the global mean surface air
-# temperature over land and sea (NOAA NCEI Global Climate Report: the 20th-century mean 13.9 C)
 unstated_air_c = 14.0
 
-# a swimmer's water rings (render_figures splash gives their radius and strength): 24 sides, 3 cm
-# wide, 1 cm over the water so they do not fight its face, in the white of breaking foam (foam
-# reflectance 0.5-0.6, Koepke 1984, Applied Optics 23: 1816) fading with their strength
 splash_sides = 24
 splash_width = 0.03
 splash_lift = 0.01
 splash_colour = [190, 195, 195]
 
-# the part rows the things the game makes are drawn by (defs/game/things.toml kinds placed per home
-# or per pet, not from a map prop): a home's bin is a 240 L wheeled bin
-# the player's name in the sim: its journal lines about the player feed the HUD
 player_name = "you"
 
-# saves: a folder beside the map; the quick save's slot; the explored map beside each save
 saves = "saves"
 quick_slot = "quick"
 fog_ext = "fog"
 
-# The HUD (play/overlay.rs). 2x2 vitals bars: [w, h] (px), row gap (px), dark track, and fills
-# (health red, stamina yellow, fed orange, watered blue)
 bar_px = [148.0, 6.0]
 bar_gap = 7.0
 bar_back = [46, 52, 64]
 bar_colours = [[214, 69, 65], [232, 196, 64], [224, 138, 52], [72, 140, 214]]
-# the cargo dot: 8 px, food orange
 cargo_px = 8.0
 cargo_colour = [224, 138, 52]
-# the hurt flash: red at 40% opacity fading over 0.6 s (a flash long enough to see, the length of a
-# saccade-and-fixation, about 0.25-0.6 s)
 flash_colour = [200, 0, 0]
 flash_alpha = 0.4
 flash_s = 0.6
-# the feed: a line stays 8 s, at most 5 shown
 feed_s = 8.0
 feed_lines = 5
-# a body has noticed the player once its awareness of it is past half (sim mind awareness 0-1)
 noticed = 0.5
-# world cues: rings 0.4 m across their radius, 5 cm over what they mark, round things within 1.5 m
-# (the player's reach and a step); use in white, dropped food in orange, a strike readying in red;
-# a reaction of chase, stalk or shoo at the player readies a strike (sim mind reactions)
 cue_ring = 0.4
 cue_lift = 0.05
 cue_reach = 1.5
@@ -87,20 +53,15 @@ cue_strike = [214, 40, 40]
 cue_track_ally = [92, 206, 128]
 cue_track_rival = [166, 134, 86]
 track_reach = 25.0
-# kingdom seat beacons: gold for your kingdom's seat/larder, amber-red for raidable rival larders
 cue_seat_ally = [240, 206, 86]
 cue_seat_rival = [230, 102, 72]
 seat_ring = 0.85
 seat_reach = 45.0
-# active campaign markers (Border Skirmish, Stash Raid, Defence)
 cue_campaign_skirmish = [236, 76, 76]
 cue_campaign_raid = [238, 178, 86]
 cue_campaign_defence = [110, 210, 255]
-# maximum nearby food sources highlighted by an animal player's species smell sense
 scent_food_max = 5
 strike_does = ["chase", "stalk", "shoo"]
-# the explored map: 25 m round the player is explored (a street's width and the fronts across it),
-# in 5 m cells; the rest under 70% grey; at most 128 icons
 explore_m = 25.0
 explore_cell = 5.0
 fog_grey = [20, 22, 26, 180]
@@ -113,8 +74,6 @@ icon_rival_seat = "!"
 icon_skirmish = "S"
 icon_raid = "R"
 icon_defence = "D"
-# the reach overlay: plates 0.3 m across their radius, 0.1 m over their node; what is not reached at
-# a third of its colour and crossed
 reach_plate = 0.3
 reach_lift = 0.1
 reach_dim = 0.33

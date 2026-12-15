@@ -1,9 +1,3 @@
-//! mapmaker probe <map dir> <x> <y> [--r M] [--png OUT]: what the built map holds at a point
-//! (local metres as in map.json): the lot there, its buildings, the barriers near with where each
-//! came from (observed by a source, inferred from observation, or made by a fill module), the
-//! lot's yard surfaces, props and trees near; with --png a top-down crop marking them, each object
-//! coloured by its provenance. Values in `defs/cli/map_probe.toml`.
-
 use crate::sheet::{inside, line_dist, rings_dist, Rgb3, Sheet};
 use crate::{arg, num, pos, read_map};
 use anyhow::Result;
@@ -30,7 +24,6 @@ struct Def {
     tree_px: f64,
 }
 
-/// where an object came from
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Prov {
     Observed,
@@ -46,7 +39,6 @@ fn prov(inferred: bool, filled_by: &str) -> Prov {
     }
 }
 
-/// provenance as the report writes it: observed (source), inferred (source), filled_by module
 fn says(inferred: bool, filled_by: &str, source: &str) -> String {
     match prov(inferred, filled_by) {
         Prov::Filled => format!("filled_by {filled_by}"),
@@ -63,13 +55,11 @@ fn colour(d: &Def, p: Prov) -> Rgb3 {
     }
 }
 
-/// the map's objects at and near a point: indices with their distance (m)
 #[derive(Debug, Default)]
 pub struct Near {
     pub lot: Option<usize>,
     pub buildings: Vec<(usize, f64)>,
     pub barriers: Vec<(usize, f64)>,
-    /// surfaces of the lot (lawns, patios, drives, decks): its yard
     pub yard: Vec<usize>,
     pub props: Vec<(usize, f64)>,
     pub trees: Vec<(usize, f64)>,
@@ -86,9 +76,7 @@ pub fn near(m: &Map, p: Pt, r: f64) -> Near {
     let in_lot = |i: usize| lot.is_some_and(|l| m.lots[l].buildings.contains(&i));
     Near {
         lot,
-        // the lot's buildings at any distance, others within r
         buildings: sorted(m.buildings.iter().enumerate().map(|(i, b)| (i, rings_dist(&b.rings, p))).map(|(i, d)| (i, if in_lot(i) { d.min(r) } else { d })).collect(), r),
-        // the lot's barriers at any distance, others within r
         barriers: sorted(m.barriers.iter().enumerate().map(|(i, b)| (i, line_dist(&b.line, p))).map(|(i, d)| (i, if lot.is_some_and(|l| m.lots[l].barriers.contains(&i)) { d.min(r) } else { d })).collect(), r),
         yard: lot.map(|l| m.surfaces.iter().enumerate().filter(|(_, s)| s.lot == Some(m.lots[l].id)).map(|(i, _)| i).collect()).unwrap_or_default(),
         props: sorted(m.props.iter().enumerate().map(|(i, q)| (i, line_dist(&[q.p], p))).collect(), r),
@@ -108,7 +96,6 @@ fn list(v: &[String]) -> String {
     }
 }
 
-/// the report printed for a probe
 pub fn report(m: &Map, p: Pt, r: f64, n: &Near) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "{} at ({:.1}, {:.1}), {:.0} m round", m.meta.label, p[0], p[1], r);
@@ -188,7 +175,6 @@ pub fn report(m: &Map, p: Pt, r: f64, n: &Near) -> String {
     s
 }
 
-/// the crop round the point with the probed objects marked by provenance
 fn draw(m: &Map, p: Pt, r: f64, n: &Near, d: &Def, out: &Path) -> Result<()> {
     let (mut sh, v) = Sheet::plan(m, [p[0] - r, p[1] - r, p[0] + r, p[1] + r], Some(d.px_per_m))?;
     sh.fade();

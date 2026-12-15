@@ -1,13 +1,3 @@
-//! Wikidata facts of items, read from the entity API (wbgetentities: the items' statements, 50 at a
-//! time, with no query budget) where the manifest names `api` and `props`, else over SPARQL GET
-//! (the endpoints the manifest names, each host as defs/net.toml limits it). The
-//! items asked are the QIDs other sources' claims carry (`wikidata=` on OSM buildings,
-//! `brand:wikidata=` on shops), named by the manifest's `reads` and `qid_attr`; they are asked in
-//! chunks. Each answer row becomes fields (variable -> value, an entity URI shortened to its QID),
-//! the manifest's rules turn those into attributes, and each claim that carried the QID gets them
-//! as an attributes-only claim of the rule's kind over its own geometry (so the facts attach to
-//! the object the QID was tagged on, never make one). `sparql` is also used by `place`.
-
 use anyhow::{bail, Context, Result};
 use map::claims::{Claim, Geom};
 use map::proj::Proj;
@@ -20,51 +10,35 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// the entity API (wbgetentities); with `props`, read instead of SPARQL
     #[serde(default)]
     api: Option<String>,
-    /// the answer variables read from the entity API: each from the item's first statement of a
-    /// property (preferred rank first), or its label
     #[serde(default)]
     props: Vec<Prop>,
-    /// equivalent SPARQL endpoints (GET ?query=), asked in turn until one answers
     #[serde(default)]
     endpoints: Vec<String>,
-    /// the query; {values} becomes the chunk's items as `wd:Q1 wd:Q2 ...`
     #[serde(default)]
     query: String,
-    /// items per query
     chunk: usize,
-    /// the answer variable that holds the item
     key: String,
-    /// the claim attribute (of the sources this one `reads`) holding QIDs ("Q1" or "Q1;Q2")
     qid_attr: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Prop {
-    /// the answer variable
     var: String,
-    /// the property (P...), or none for the label
     #[serde(default)]
     prop: Option<String>,
-    /// the label's language (with no property)
     #[serde(default)]
     lang: Option<String>,
-    /// "year": the year of a point in time; else the value itself
     #[serde(default)]
     take: Option<String>,
-    /// required Wikidata unit QID for a quantity (e.g. "Q11573" for metres); others are skipped
     #[serde(default)]
     unit: Option<String>,
-    /// put before a text value (e.g. "#" before a hex colour)
     #[serde(default)]
     prefix: String,
 }
 
-/// one statement's value as an answer value: an item as its QID, a quantity as its amount, a time
-/// as its year (take = "year") or its text, a text as itself
 fn statement_value(dv: &Value, pr: &Prop) -> Option<Value> {
     let v = &dv["value"];
     match dv["type"].as_str()? {
@@ -94,7 +68,6 @@ fn statement_value(dv: &Value, pr: &Prop) -> Option<Value> {
     }
 }
 
-/// the items' rows from the entity API, cached under `dir` by the chunk's ids
 fn entities(api: &str, ids: &[&String], props: &[Prop], key: &str, dir: &std::path::Path) -> Result<(Vec<BTreeMap<String, Value>>, bool)> {
     let joined = ids.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("|");
     let url = format!("{api}?action=wbgetentities&format=json&props=claims%7Clabels&ids={}", net::urlenc(&joined));
@@ -128,13 +101,9 @@ fn entities(api: &str, ids: &[&String], props: &[Prop], key: &str, dir: &std::pa
     Ok((rows, hit))
 }
 
-/// the prefix of an entity's URI in an answer (Wikidata's concept URIs, wikidata.org/wiki/Wikidata:Identifiers)
 const ENTITY_PREFIX: &str = "http://www.wikidata.org/entity/";
-/// XML Schema numeric datatypes, whose literals are numbers (SPARQL 1.1 Query Results JSON, W3C)
 const NUMERIC: [&str; 4] = ["http://www.w3.org/2001/XMLSchema#integer", "http://www.w3.org/2001/XMLSchema#decimal", "http://www.w3.org/2001/XMLSchema#double", "http://www.w3.org/2001/XMLSchema#float"];
 
-/// a binding of a SPARQL JSON answer as a value: an entity URI as its QID, a numeric literal as a
-/// number, anything else as text
 fn binding(b: &Value) -> Option<Value> {
     let v = b["value"].as_str()?;
     if b["type"] == "uri" {
@@ -148,14 +117,11 @@ fn binding(b: &Value) -> Option<Value> {
     Some(Value::String(v.to_string()))
 }
 
-/// the rows of a SPARQL JSON answer
 pub fn rows(answer: &Value) -> Result<Vec<BTreeMap<String, Value>>> {
     let bs = answer["results"]["bindings"].as_array().with_context(|| format!("not a SPARQL JSON answer: {}", net::excerpt(answer.to_string().as_bytes())))?;
     Ok(bs.iter().map(|r| r.as_object().map(|o| o.iter().filter_map(|(k, b)| Some((k.clone(), binding(b)?))).collect()).unwrap_or_default()).collect())
 }
 
-/// one query's answer rows from the first endpoint that answers, cached under `dir` by the query
-/// text (the endpoints serve the same data, so the answer is the query's whichever gave it)
 pub fn sparql(endpoints: &[String], query: &str, dir: &std::path::Path) -> Result<(Vec<BTreeMap<String, Value>>, bool)> {
     let path = dir.join(format!("{}.json", net::hash8(query)));
     let (v, hit) = net::cached_json(&path, || {
@@ -177,7 +143,6 @@ pub fn sparql(endpoints: &[String], query: &str, dir: &std::path::Path) -> Resul
     Ok((rows(&v)?, hit))
 }
 
-/// the QIDs in an attribute value: "Q1", "Q1;Q2" (OSM's multi-value separator)
 fn qids(v: &Value) -> Vec<String> {
     let s = match v {
         Value::String(s) => s.as_str(),
@@ -186,7 +151,6 @@ fn qids(v: &Value) -> Vec<String> {
     s.split(';').map(str::trim).filter(|q| q.len() > 1 && q.starts_with('Q') && q[1..].chars().all(|c| c.is_ascii_digit())).map(String::from).collect()
 }
 
-/// the rows of one item merged: for each variable the first row that binds it
 fn merge(rows: &[BTreeMap<String, Value>], key: &str) -> BTreeMap<String, BTreeMap<String, Value>> {
     let mut by: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
     for r in rows {
@@ -207,7 +171,6 @@ fn geom_kind(g: &Geom) -> &'static str {
     }
 }
 
-/// the attribute claims for the read claims, given each item's merged fields
 fn attach(m: &Manifest, p: &Params, given: &[Claim], facts: &BTreeMap<String, BTreeMap<String, Value>>) -> Vec<Claim> {
     let mut out = vec![];
     for c in given {

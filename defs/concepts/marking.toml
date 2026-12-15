@@ -9,75 +9,46 @@ run_width = [0.08, 0.45]
 yellow_step = 10.0
 white_step = 45.0
 white_spread = 40.0
-# a mapped centreline runs within a few degrees of the road it follows (0.05 m per m is 3 degrees)
 drift = 0.05
-# longer than a broken line's gap (9 m in the US 3:1 pattern of 3 m lines; shorter elsewhere)
 max_gap = 10.0
 min_share = 0.25
 min_stations = 8
 solid_share = 0.7
 edge_reach = 1.2
-# a centre line runs on the carriageway's middle; lane lines lie a lane (about 3 m or more) from it, so
-# 1 m takes in a mapped centreline that is off the true middle without taking a lane line
 centre_reach = 1.0
 min_cycles = 3
 max_cv = 0.35
-# a station is under crowns when most of the points read across it are (aerial_cover class tree):
-# 5 points across
 hidden = "tree"
 probes = 4
-# OSM lane_markings=no: the street has no lane markings
 no_markings = "no"
 
 [crossing]
 kind = "crossing"
 line_kind = "crossing_line"
-# what a crossing states about itself, kept on its marking (STR083; OSM crossing:island, kerb,
-# traffic_calming=table for a raised table, the crossing type)
 record = ["island", "kerb", "traffic_calming", "crossing"]
 marked = { crossing = "marked|zebra|traffic_signals|uncontrolled", markings = "*" }
 unmarked = { crossing = "unmarked|no", markings = "no" }
 signals = { crossing = "traffic_signals", signals = "yes" }
-# OSM crossing:markings values (OSM wiki Key:crossing:markings) -> drawn style
 styles = [["zebra|zebra:*", "zebra"], ["ladder|ladder:*", "ladder"], ["lines|lines:*", "lines"], ["dashes|dashes:*", "dashes"], ["dots|dots:*", "dots"], ["surface|pictograms", "surface"], ["yes", "zebra"]]
 width = 3.0
 stripe = [0.6, 0.6]
 line_width = 0.3
-# broken crossing lines: 0.5 m dashes and gaps (Cerema / IISR 7e partie: passage pour cyclistes
-# 0.5 m x 0.5 m); dotted: 0.2 m squares 0.2 m apart (UK TSRGD diagram 1055.1 studs, 0.1-0.2 m)
 dashes = [0.5, 0.5]
 dots = [0.2, 0.2]
 merge = 4.0
 paint_share = 0.25
 beside_quantile = 0.9
-# the street beside a crossing is read in a band as wide as the crossing, centred this many crossing widths
-# from the crossing's middle on each side: 1.5 leaves half a crossing width of road between the band and the
-# crossing's edge (judgment: keeps the crossing's own edge lines and stop lines out of the street sample)
 beside_offset = 1.5
-# stripes 0.5-0.6 m wide with equal gaps (zebra, ladder): a two-lane street (6-7 m) crosses about
-# 5 stripes, 10 changes; two edge lines give 2 at most at the middle. 4 needs two stripes seen.
 stripe_changes = 4
-# a junction's arms are searched up to 6 m past the crossing street's edge (a crosswalk is set back
-# from the junction by at most a car length, about 5 m: MUTCD 3B.18 4 ft min, Cerema 5 m) every 0.5 m;
-# a junction is three or more street ends
 search = 6.0
 search_step = 0.5
 junction_ends = 3
 node_snap = 0.05
-# tactile paving (OSM tactile_paving=yes|contrasted|incorrect...): pads 0.8 m deep at the kerb (UK
-# DfT Guidance on the Use of Tactile Paving Surfaces 2021: blister 0.8-1.2 m; ADA 2010 705.1 24 in =
-# 0.61 m; NF P98-351 0.4-0.6 m) on crossings and kerb nodes stating them
 tactile = "yes|contrasted|primitive"
 tactile_depth = 0.8
 kerb_kind = "furniture"
 kerb_type = "kerb"
 
-# stop and give-way lines (MUTCD 3B.16: stop line 12-24 in = 0.3-0.6 m wide, 4-30 ft before the
-# nearest crossing; Vienna / IISR 7e partie art. 116: stop line 0.5 m, give-way broken line 0.5 m x
-# 0.5 m dashes on 0.5 m gaps... DE RMS: 0.5 m / 0.5-0.25-0.5); set back 1 m from the junction's edge
-# (MUTCD: at least 4 ft = 1.2 m before a crosswalk); a bar is looked for within 3 m of that place in
-# 0.25 m steps over 60 % of the lanes' width. Turn arrows 5 m long, 1.0 m wide (IISR 7e partie art.
-# 118-5: fleches 5 m; MUTCD 3B.20: 7.5 ft), 10 m before the line (IISR: first arrow 10-15 m before)
 [approach]
 stop = ["stop_sign", "traffic_signal"]
 give_way = ["yield_sign"]
@@ -93,10 +64,6 @@ arrow_back = 10.0
 arrow_length = 5.0
 arrow_width = 1.0
 
-# kerbside parking from mapped parking areas along the kerb (city street-surface layers: claims
-# "parking", "parking_space") and from cars the segmentation shows; a row of cars is at most 6 m
-# deep (a perpendicular stall, street.parking.depth); read every 4 m clear of junctions by the
-# parking end_skip (5 m), probed every 0.25 m across; parked when 60 % of the side shows it
 [parking]
 area_kinds = ["parking", "parking_space"]
 max_depth = 6.0
@@ -105,21 +72,9 @@ step = 4.0
 end_skip = 5.0
 share = 0.6
 in_carriageway = "lane|yes"
-# a parking lane's edge line 0.1 m wide (IISR 7e partie: ligne de stationnement T'3 0.10 m;
-# MUTCD 3B.19: 4-6 in), observed when paint shows on 30 % of its stations
 line_width = 0.1
 paint_share = 0.3
-# Potsdam segmentation classes as sources/seg_ortho.json lists them
 cars = { raster = "seg_ortho", band = "class", classes = ["impervious", "building", "low_vegetation", "tree", "car", "clutter"], car = "car" }
-# stall lines: bright runs 0.05-0.3 m wide (painted lines 0.1-0.15 m: IISR, MUTCD 3B.19) at one
-# place (0.3 m bins) on scan lines 0.5 m apart spanning at least 3 m (a stall is 4.8-5.5 m deep);
-# a gap of more than 1 m breaks one; car parks over 20000 m^2 are not read
-# car-park bays (marking/bays.rs): mapped spaces (OSM amenity=parking_space, claims
-# "parking_space", type = its parking_space value) painted where the outline shows paint on half
-# its stations 0.5 m apart; along car park aisles (street class parking_aisle) in mapped car parks
-# ("parking"), where no stall line was read within 1 m, a row of 2.4 x 4.8 m bays (the standard bay:
-# IStructE Design recommendations for multi-storey and underground car parks, 4th ed. 2011, 2.4 m x
-# 4.8 m), lines 0.1 m wide
 [bays]
 space_kind = "parking_space"
 park_kind = "parking"
@@ -140,20 +95,11 @@ gap = 1.0
 width = 0.1
 max_area = 20000.0
 
-# traffic calming (OSM traffic_calming=*, claims "traffic_calming", type = its value): profile
-# [length along, height] from the design guides: road hump 3.7 m x 0.075 m (DfT LTN 1/07 and TAL
-# 7/96: 3.7 m round-top, 75 mm; ITE Guidelines speed hump 12 ft x 3-3.5 in), speed table / raised
-# crossing 7 m x 0.075 m (Cerema plateau 4-10 m ramps 1:10, 0.10 m; LTN 1/07 6 m plateau), cushion
-# 1.9 m wide of a lane 3.7 m long x 0.075 m (LTN 1/07: 1.6-1.9 m wide), bump 0.6 m x 0.1 m (ITE),
-# rumble strip 0.3 m x 0.015 m, chicane and choker have no height
 [calming]
 kind = "traffic_calming"
 profile = { hump = [3.7, 0.075], "table|raised_table|plateau" = [7.0, 0.075], cushion = [3.7, 0.075], bump = [0.6, 0.1], rumble_strip = [0.3, 0.015], "chicane|choker|island|painted_table" = [0.0, 0.0] }
 partial = { cushion = 0.5 }
 reach = 15.0
-# OSM highway=mini_roundabout (claims "furniture", type = highway): central disc 4 m across where
-# no diameter is stated (DfT CD 116 Geometric design of roundabouts: mini-roundabout central island
-# 1-4 m; FHWA 2010 mini-roundabouts 13-50 ft inscribed)
 mini_kind = "furniture"
 mini_type = "mini_roundabout"
 mini_diameter = 4.0

@@ -1,21 +1,16 @@
-"""Square checks from ESA WorldCover: share of water, built-up and no-data pixels, read block by block from the
-Cloud-Optimised GeoTIFFs; every block and every answer cached."""
 import os, json, math, hashlib
 import numpy as np
 
 from .common import D, FetchError, check_time, cpath, ledger_add
 from .geo import square_bounds
 
-
 _WC = {}
-
 
 def wc_tile_name(lat, lon):
     s = D["sources"]["worldcover"]["tile_deg"]
     la = int(math.floor(lat / s) * s)
     lo = int(math.floor(lon / s) * s)
     return f"{'N' if la >= 0 else 'S'}{abs(la):02d}{'E' if lo >= 0 else 'W'}{abs(lo):03d}", la, lo
-
 
 def wc_dataset(tile):
     import rasterio
@@ -31,7 +26,6 @@ def wc_dataset(tile):
             raise FetchError(f"{url}: {e}")
         _WC[tile] = ds
     return _WC[tile]
-
 
 def wc_block(tile, bx, by):
     p = cpath("worldcover", f"{tile}_{D['sources']['worldcover']['overview_level']}_{bx}_{by}.npz")
@@ -52,12 +46,9 @@ def wc_block(tile, bx, by):
     os.replace(p + ".tmp.npz", p)
     return a
 
-
 def wc_window(s, w, n, e):
-    """Class array (row 0 north) covering the lat/lon box, with its pixel-centre latitudes and longitudes."""
     tile, la, lo = wc_tile_name((s + n) / 2, (w + e) / 2)
     st = D["sources"]["worldcover"]["tile_deg"]
-    # pixel size from the tile's own grid: open (cached) the dataset only if a block is missing
     meta_p = cpath("worldcover", f"{tile}_{D['sources']['worldcover']['overview_level']}_meta.json")
     if os.path.exists(meta_p):
         meta = json.load(open(meta_p))
@@ -67,7 +58,6 @@ def wc_window(s, w, n, e):
                 "west": ds.transform.c, "north": ds.transform.f, "px": ds.transform.a, "py": -ds.transform.e}
         json.dump(meta, open(meta_p, "w"))
     if s < la or n > la + st or w < lo or e > lo + st:
-        # the box crosses a tile edge: split it (rare; at most four tiles)
         raise CrossTile()
     c0 = int(math.floor((w - meta["west"]) / meta["px"])); c1 = int(math.ceil((e - meta["west"]) / meta["px"]))
     r0 = int(math.floor((meta["north"] - n) / meta["py"])); r1 = int(math.ceil((meta["north"] - s) / meta["py"]))
@@ -85,13 +75,10 @@ def wc_window(s, w, n, e):
     lons = meta["west"] + (np.arange(c0, c1) + 0.5) * meta["px"]
     return out, lats, lons
 
-
 class CrossTile(Exception):
     pass
 
-
 def wc_shares(lat, lon, positions, half):
-    """Per position (lat, lon): share of water, of built-up and of no-data pixels in the square."""
     key = hashlib.sha1(json.dumps([round(lat, 6), round(lon, 6), positions, half,
                                    D["sources"]["worldcover"]]).encode()).hexdigest()[:20]
     p = cpath("wc_shares", key[:2], key + ".json")

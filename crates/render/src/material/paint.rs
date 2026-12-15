@@ -1,14 +1,8 @@
-//! The texture painter: a texture's layers (defs/render/materials.toml [texture.*]) painted into a
-//! canvas of tone (a factor on the piece's colour), relief (m) and roughness, one texel at a time.
-//! Four kinds of layer make every texture: units laid in courses, irregular cells, noise, and
-//! leaves of a painted shape, outside which the texture is cut away (its coverage).
-
 use super::noise::{cells, fbm, hash, smooth};
 use serde::Deserialize;
 use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
 
-/// leaf outline proportions (defs/render/leaves.toml)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LeafDef {
@@ -69,86 +63,60 @@ fn leaf_def() -> &'static LeafDef {
     map::defs::once(&LEAF, "render/leaves")
 }
 
-/// how a course's face rises across it
 #[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Profile {
-    /// flat face, joints sunk by the relief
     #[default]
     Flat,
-    /// lapped boards, slates and shingles: thickest at the lower edge of each course
     Lap,
-    /// channel tiles: a half round across each unit
     Barrel,
 }
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Layer {
-    /// units of `unit` m (along, up) with `joint` m between them, every other course shifted by
-    /// `offset` of a unit
     Courses {
         unit: [f32; 2],
         joint: [f32; 2],
         offset: f32,
-        /// each unit's tone varies by up to this share either way
         spread: f32,
         joint_tone: f32,
         relief: f32,
         bevel: f32,
         #[serde(default)]
         profile: Profile,
-        /// roughness of the face and of the joint
         rough: [f32; 2],
-        /// every other course laid of units this long instead (headers in English bond), unshifted;
-        /// 0: every course alike
         #[serde(default)]
         odd: f32,
     },
-    /// Worley cells, `per_m` across a metre, of which `share` are drawn
     Cells { per_m: f32, jitter: f32, joint: f32, share: f32, spread: f32, joint_tone: f32, relief: f32, rough: [f32; 2] },
-    /// fractal noise whose coarsest feature is `size` m
     Noise { size: f32, octaves: u32, tone: f32, relief: f32, rough: f32 },
-    /// leaves of `shape`, `size` m long, one per cell of a grid `per_m` across a metre, turned and
-    /// shifted at random; `vein` darkens the midrib (share of the leaf's width), `curl` shades a
-    /// leaf across from its midrib to its edge; each leaf's tone varies by `spread`
     Leaves { shape: Shape, per_m: f32, size: f32, spread: f32, vein: f32, curl: f32, teeth: f32, relief: f32, rough: f32 },
 }
 
-/// a leaf's outline (VEG46): the commonest blades of urban trees
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Shape {
-    /// elliptic with a toothed margin (elms, hornbeams, cherries)
     Oval,
-    /// deep rounded lobes along the midrib (oaks)
     Lobed,
-    /// broad and heart-shaped at the base (lindens)
     Heart,
-    /// five lobes spread from the base (maples, planes, sweetgums)
     Palmate,
-    /// a fan notched at its edge (ginkgos)
     Wedge,
-    /// a narrow needle (conifers)
     Needle,
 }
 
-/// whether a point (x along the midrib from the base, 0-1; y across, in leaf lengths) is on the
-/// leaf, and how far from its midrib towards its edge (0-1)
 #[inline]
 fn on_leaf(shape: Shape, x: f32, y: f32, teeth: f32, d: &LeafDef) -> Option<f32> {
     if !(0.0..=1.0).contains(&x) {
         return None;
     }
     let ay = y.abs();
-    // half width at x along the blade, as a share of the length
     let half = match shape {
         Shape::Oval => d.oval.width * (PI * x).sin() * (1.0 - teeth * (x * d.oval.teeth).fract()),
         Shape::Lobed => d.lobed.width * (PI * x).sin() * (d.lobed.base + d.lobed.lobe * (x * d.lobed.lobes * PI).cos().abs()),
         Shape::Heart => d.heart.width * (PI * x).sin().powf(d.heart.power) * (1.0 - d.heart.cut * (1.0 - (x / d.heart.notch).min(1.0))),
         Shape::Needle => d.needle.width,
         Shape::Palmate | Shape::Wedge => {
-            // polar from the base: lobes (palmate) or a fan with a notch (wedge)
             let (r, a) = ((x * x + y * y).sqrt(), y.atan2(x));
             let reach = match shape {
                 Shape::Palmate => (d.palmate.base + d.palmate.lobe * (d.palmate.lobes * a).cos().abs()) * f32::from(a.abs() < d.palmate.fan * PI),
@@ -163,27 +131,22 @@ fn on_leaf(shape: Shape, x: f32, y: f32, teeth: f32, d: &LeafDef) -> Option<f32>
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct TextureDef {
-    /// metres the texture covers along u and v
     pub tile: [f32; 2],
     pub pixels: usize,
     pub layer: Vec<Layer>,
-    /// cut away where no leaf layer covers it (leaf cards); else leaves only paint the tone
     #[serde(default)]
     pub cut: bool,
 }
 
-/// a painted texture: per texel, tone, relief (m) and roughness, rows along v
 pub struct Canvas {
     pub n: usize,
     pub tile: [f32; 2],
     pub tone: Vec<f32>,
     pub height: Vec<f32>,
     pub rough: Vec<f32>,
-    /// share of each texel covered (a leaf layer's): None, all covered
     pub cover: Option<Vec<f32>>,
 }
 
-/// units across a tile: at least one, and an even number of courses when every other is shifted
 fn count(tile: f32, unit: f32, even: bool) -> i32 {
     let n = ((tile / unit).round() as i32).max(1);
     if even && n % 2 == 1 {
@@ -198,7 +161,6 @@ enum Rough {
     Add(f32),
 }
 
-/// paints a texture, starting from the material's own roughness
 pub fn paint(t: &TextureDef, roughness: f32) -> Canvas {
     let n = t.pixels.max(1);
     let inv_n = 1.0 / n as f32;
@@ -290,11 +252,7 @@ pub fn paint(t: &TextureDef, roughness: f32) -> Canvas {
                 let (cw, ch) = (t.tile[0] / cols as f32, t.tile[1] / rows as f32);
                 let inv_size = 1.0 / *size;
                 let seed_base = seed * ld.seed_stride;
-                // precompute per-cell leaf offset, orientation (cos/sin) and tone id once per layer;
-                // for cut-out leaf cards (`t.cut`), shape leaves into an organic card-centred sprig
-                // with radiating outer leaf tips so no leaf is ever sliced flat at the quad border
                 let mut grid = Vec::with_capacity((cols * rows) as usize);
-                // keep outer leaf tips cleanly inside the card margin for every blade length
                 let tip_reach = (*size / t.tile[0].min(t.tile[1]).max(f32::EPSILON)) * 0.90;
                 let max_r = (0.47 - tip_reach).clamp(0.18, 0.34);
                 for rj in 0..rows {
@@ -308,7 +266,6 @@ pub fn paint(t: &TextureDef, roughness: f32) -> Canvas {
                         let rad = du.hypot(dv);
                         let keep = !t.cut || rad < max_r;
                         let ang = if t.cut && rad > max_r * 0.42 {
-                            // bias outer blades radially outward so card silhouettes end in natural leaf tips
                             dv.atan2(du) + (hash(ri, rj, seed_base + 3) - 0.5) * 1.0
                         } else {
                             hash(ri, rj, seed_base + 3) * TAU
@@ -326,7 +283,6 @@ pub fn paint(t: &TextureDef, roughness: f32) -> Canvas {
                     let base_at = j * n;
                     for i in 0..n {
                         let u = (i as f32 + 0.5) * inv_n;
-                        // keep a 2% transparent margin at cut-card borders so mips never bleed flat edges
                         if t.cut && (u < 0.02 || u > 0.98 || v < 0.02 || v > 0.98) {
                             continue;
                         }
@@ -334,7 +290,6 @@ pub fn paint(t: &TextureDef, roughness: f32) -> Canvas {
                         let ci = x.floor() as i32;
                         let px = x * cw;
                         let mut best: Option<(f32, f32)> = None;
-                        // a leaf can reach over from neighbouring cells; 5x5 radius keeps large dense leaves unclipped
                         for dj in -2..=2 {
                             let gj = cj + dj;
                             if t.cut && (gj < 0 || gj >= rows) {

@@ -1,9 +1,3 @@
-//! A tree's stated trunk and height, in metres: the trunk's diameter at breast height from a stated
-//! circumference (OSM Key:circumference, metres) or a stated diameter (inventories), the unit told by
-//! the attribute's name (the source manifests name each field's unit: `dbh` in centimetres as their
-//! notes say, `dbh_in` in inches, ...), never by where the place is. A value outside the plausible
-//! range of trunks is not one (a field in another unit than its name says) and is logged.
-
 use map::claims::Claim;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -11,19 +5,13 @@ use std::collections::BTreeMap;
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct TrunkDef {
-    /// attributes stating a trunk's circumference, metres per unit of each
     pub circumference: BTreeMap<String, f64>,
-    /// attributes stating a trunk's diameter, metres per unit of each
     pub diameter: BTreeMap<String, f64>,
-    /// attributes stating a tree's height, metres per unit of each
     pub height: BTreeMap<String, f64>,
-    /// a trunk diameter (m) outside this range is not one
     pub diameter_valid: [f64; 2],
-    /// a tree height (m) outside this range is not one
     pub height_valid: [f64; 2],
 }
 
-/// what a claim states, in metres; Err names a value that is not plausible
 pub struct Stated {
     pub trunk: Option<f64>,
     pub height: Option<f64>,

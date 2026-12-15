@@ -1,10 +1,3 @@
-//! Model features of each footprint, computed by the builder itself and dumped for training (SRC168),
-//! so a model trained on them sees at train time what it is given at run time. Per footprint: its
-//! shape (area, compactness, elongation), the walls it shares with neighbours, the row it stands in,
-//! how many neighbours stand near, how far the nearest street is, the medians and shares of its
-//! neighbourhood, and its lidar heights. Written as TSV to $MAPMAKER_DUMP_FEATURES/features.tsv
-//! after the build; settings in defs/features.toml.
-
 use crate::world::World;
 use anyhow::Result;
 use geo::{Area, BoundingRect, Centroid, Contains, Euclidean, Length};
@@ -15,15 +8,10 @@ use std::fmt::Write;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// walls within this (m) of another footprint's are shared
     shared_m: f64,
-    /// neighbours counted within this (m) of the centroid
     neighbours_m: f64,
-    /// neighbourhood medians and shares over this radius (m)
     context_m: f64,
-    /// the street searched for this far (m)
     road_reach: f64,
-    /// lidar heights read on a grid this fine (m), and their quantiles
     lidar_step: f64,
     lidar_q: Vec<f64>,
 }
@@ -42,8 +30,6 @@ fn shape(poly: &geo::MultiPolygon) -> Option<Shape> {
     let perim: f64 = poly.0.iter().map(|p| Euclidean.length(p.exterior())).sum();
     let b = poly.bounding_rect()?;
     let (w, h) = (b.width(), b.height());
-    // compactness: 4 pi A / P^2 = 2 tau A / P^2 (1 for a circle, Polsby-Popper); elongation: the
-    // bounding box's long side over its short
     Some(Shape { c, area, compact: if perim > 0.0 { 2.0 * std::f64::consts::TAU * area / (perim * perim) } else { 0.0 }, elong: w.max(h) / w.min(h).max(f64::EPSILON), perim })
 }
 
@@ -55,7 +41,6 @@ fn median(mut v: Vec<f64>) -> f64 {
     v[v.len() / 2]
 }
 
-/// the features table of the world's footprints
 pub fn table(w: &World) -> Result<String> {
     let d: Def = map::defs::load("features")?;
     let shapes: Vec<Option<Shape>> = w.bld.iter().map(|b| shape(&b.poly)).collect();
@@ -72,17 +57,14 @@ pub fn table(w: &World) -> Result<String> {
     let lidar = w.raster("lidar").and_then(|r| r.band("height").map(|b| (r, b)));
     let mut out = String::from("fid\tclass\tarea\tperimeter\tcompactness\telongation\tshared_share\trow\tneighbours\troad_m\tctx_area_median\tctx_levels_median\tctx_same_class_share");
     for q in &d.lidar_q {
-        // the quantile as a percentile (hundredths)
         let _ = write!(out, "\tlidar_q{:02.0}", q * map::units::decimal_scale(2));
     }
     out.push('\n');
     for (i, b) in w.bld.iter().enumerate() {
         let Some(s) = &shapes[i] else { continue };
-        // shared walls: the share of the outline's vertices within shared_m of another footprint
         let pts: Vec<P> = b.poly.0.iter().flat_map(|p| p.exterior().0.iter().copied()).collect();
         let near_other = |p: P| walls.near(p, d.shared_m).is_some_and(|(_, _, j)| j != i);
         let shared = pts.iter().filter(|p| near_other(**p)).count() as f64 / pts.len().max(1) as f64;
-        // the row: footprints chained by shared walls from this one
         let mut row = vec![i];
         let mut k = 0;
         while k < row.len() {
@@ -128,7 +110,6 @@ pub fn table(w: &World) -> Result<String> {
     Ok(out)
 }
 
-/// write the table where $MAPMAKER_DUMP_FEATURES says, when it is set
 pub fn dump(w: &World) -> Result<()> {
     let Some(dir) = std::env::var_os("MAPMAKER_DUMP_FEATURES") else { return Ok(()) };
     std::fs::create_dir_all(&dir)?;

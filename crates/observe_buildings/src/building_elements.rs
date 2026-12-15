@@ -1,18 +1,3 @@
-//! What is built onto buildings and observed: porches, bay windows, solar panels (Building.elements,
-//! each with its source).
-//! - Porches measured in the lidar at a house's door: in front of the wall holding the door, columns
-//!   of samples standing at a porch roof's height (crowns left out), outside every footprint and off
-//!   the carriageway, reaching at least `min_depth` out (the house's eave over the porch skipped
-//!   near the wall); the unbroken run of such columns at the door, its reach out from the wall, is
-//!   the porch, its height their median. Kept only when the orthophoto under it is not mostly
-//!   vegetation (decks found in the lidar were shrubs and parked cars in the earlier version, N43:
-//!   a porch roof stands above a car and is not green).
-//! - Mapped porches (building=porch) are open structures (building.toml open_types).
-//! - Bay windows where a detailed outline shows them: a stretch of wall standing out from the wall
-//!   line by a bay's depth over a bay's width, the wall either side running on in line; splayed
-//!   when its sides are canted.
-//! - Solar panels mapped as areas (OSM generator:source=solar) on a roof, at the roof's height.
-
 use map::claims::matches;
 use map::gx::{self, P};
 use map::layers::Element;
@@ -25,20 +10,13 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Porch {
-    /// buildings of these classes get porches measured
     classes: String,
-    /// porch roofs stand this high (m) over the ground
     height: [f64; 2],
-    /// columns scanned from this far to this far (m) out from the wall
     out: [f64; 2],
-    /// a column counts when it reaches this far (m) out
     min_depth: f64,
-    /// samples nearer the wall than this (m) standing above a porch roof are the house's eave over it
     eave: f64,
-    /// a porch is at least this wide (m) and this large (m2)
     min_width: f64,
     min_area: f64,
-    /// the orthophoto cover under it may be this share vegetation at most
     max_vegetation: f64,
     vegetation: Vec<String>,
 }
@@ -46,12 +24,9 @@ struct Porch {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Bay {
-    /// a bay stands out this far (m) from the wall line, over this width (m)
     depth: [f64; 2],
     width: [f64; 2],
-    /// the wall either side runs on within this cosine of the bay's wall line
     aligned: f64,
-    /// sides canted further than this cosine from square make a splayed bay
     square: f64,
 }
 
@@ -62,13 +37,11 @@ struct Def {
     bay: Bay,
 }
 
-/// bays in one outline ring (counter-clockwise): (wall point, outward normal, width, depth, splayed)
 fn bays(ring: &[P], d: &Bay) -> Vec<(P, P, f64, f64, bool)> {
     let r: Vec<P> = if ring.first() == ring.last() { ring[..ring.len().saturating_sub(1)].to_vec() } else { ring.to_vec() };
     let n = r.len();
     let mut out = vec![];
     for i in 0..n {
-        // a = r[i], b = r[i + k] on one wall line; the k - 1 corners between stand out
         for k in [3usize, 4] {
             let (a, b) = (r[i], r[(i + k) % n]);
             let ab = gx::sub(b, a);
@@ -77,7 +50,6 @@ fn bays(ring: &[P], d: &Bay) -> Vec<(P, P, f64, f64, bool)> {
                 continue;
             }
             let t = gx::mul(ab, 1.0 / w);
-            // outward is right of a counter-clockwise ring's direction
             let o = P { x: t.y, y: -t.x };
             let mid: Vec<P> = (1..k).map(|j| r[(i + j) % n]).collect();
             let deps: Vec<f64> = mid.iter().map(|p| gx::dot(gx::sub(*p, a), o)).collect();
@@ -85,7 +57,6 @@ fn bays(ring: &[P], d: &Bay) -> Vec<(P, P, f64, f64, bool)> {
             if depth < d.depth[0] || deps.iter().cloned().fold(f64::NEG_INFINITY, f64::max) > d.depth[1] {
                 continue;
             }
-            // the wall runs on in line either side
             let before = gx::norm(gx::sub(a, r[(i + n - 1) % n]));
             let after = gx::norm(gx::sub(r[(i + k + 1) % n], b));
             if gx::dot(before, t) < d.aligned || gx::dot(after, t) < d.aligned {
@@ -116,7 +87,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let (mut porches, mut green, mut n_bays) = (0, 0, 0);
     let mut new: Vec<(usize, Element)> = vec![];
     for (bi, b) in w.bld.iter().enumerate() {
-        // bays from the outline
         if let Some(pg) = b.poly.0.first() {
             let pg = geo::Orient::orient(pg, geo::orient::Direction::Default);
             for (p, o, width, depth, splayed) in bays(&pg.exterior().0, &d.bay) {
@@ -125,7 +95,6 @@ pub fn run(w: &mut World) -> Result<()> {
                 n_bays += 1;
             }
         }
-        // porches at the doors of houses
         let Ok(l) = &lidar else { continue };
         if !matches(Some(&b.b.class), &d.porch.classes) || b.b.doors.is_empty() {
             continue;
@@ -145,7 +114,6 @@ pub fn run(w: &mut World) -> Result<()> {
             let len = gx::dist(a, c);
             let t = gx::norm(gx::sub(c, a));
             let o = P { x: t.y, y: -t.x };
-            // the porch columns: (position along the wall, reach out, heights)
             let mut cols: Vec<(f64, f64, Vec<f64>)> = vec![];
             let mut s = step / 2.0;
             while s < len {
@@ -154,10 +122,7 @@ pub fn run(w: &mut World) -> Result<()> {
                 let mut col_hs = vec![];
                 while off < d.porch.out[1] {
                     let p = gx::add(gx::add(a, gx::mul(t, s)), gx::mul(o, off));
-                    // the top whatever covers it: an eave's edge splits pulses as a crown does
-                    // (crowns are left out by the cover check below)
                     let Some(h) = l.top(p).map(|z| z - ground) else { break };
-                    // the house's own eave hides the porch roof under it near the wall
                     if h > d.porch.height[1] && off < d.porch.eave {
                         off += step;
                         continue;
@@ -177,7 +142,6 @@ pub fn run(w: &mut World) -> Result<()> {
                 }
                 s += step;
             }
-            // the unbroken run of columns at the door (or nearest it): a porch is one roof
             let at = gx::dot(gx::sub(dp, a), t);
             let mut runs: Vec<Vec<&(f64, f64, Vec<f64>)>> = vec![];
             for c in &cols {
@@ -214,7 +178,6 @@ pub fn run(w: &mut World) -> Result<()> {
             porches += 1;
         }
     }
-    // solar panels mapped on roofs
     let mut solar = 0;
     let panels: Vec<(geo::MultiPolygon, String)> = w.facts.get("solar").iter().filter_map(|c| Some((c.area()?.clone(), c.key()))).collect();
     for (a, key) in panels {
@@ -225,7 +188,6 @@ pub fn run(w: &mut World) -> Result<()> {
         new.push((bi, Element { kind: "solar_panel".into(), p: gx::round_pt(c), dir: [u.x, u.y], z: b.eave - b.base, size: [2.0 * hl, 2.0 * hs, 0.0], source: key, ..Default::default() }));
         solar += 1;
     }
-    // solar panels the imagery detector sees on roofs (SRC135): its pieces of the class, per roof
     let seen = solar_seen(w);
     let seen_n = seen.len();
     new.extend(seen);
@@ -244,12 +206,9 @@ pub fn run(w: &mut World) -> Result<()> {
     Ok(())
 }
 
-/// the aerial cover layer and class of the imagery detector's solar panels (aerial_cover.toml owl)
 const SOLAR_LAYER: &str = "owl";
 const SOLAR_CLASS: &str = "solar_panel";
 
-/// solar panel elements from the detector's cells on each footprint: the cells of the class inside a
-/// roof as one panel array, its oriented box at the eave
 fn solar_seen(w: &World) -> Vec<(usize, Element)> {
     let Some(cv) = w.cover.as_ref() else { return vec![] };
     let Some(l) = cv.layers.get(SOLAR_LAYER) else { return vec![] };
@@ -258,7 +217,6 @@ fn solar_seen(w: &World) -> Vec<(usize, Element)> {
     for (bi, b) in w.bld.iter().enumerate() {
         let cells = map::grid::Mask::of(&cv.mask(&[], &b.poly, cv.cell), &b.poly);
         let at = |i: usize| geo::Coord { x: cells.x0 + ((i % cells.nx) as f64 + 0.5) * cells.cell, y: cells.y0 + ((i / cells.nx) as f64 + 0.5) * cells.cell };
-        // the cover grid's own cell under a window cell
         let global = |q: geo::Coord| {
             let (gi, gj) = (((q.x - cv.x0) / cv.cell).floor(), ((q.y - cv.y0) / cv.cell).floor());
             (gi >= 0.0 && gj >= 0.0 && (gi as usize) < cv.nx && (gj as usize) < cv.ny).then(|| gj as usize * cv.nx + gi as usize)
@@ -275,7 +233,6 @@ fn solar_seen(w: &World) -> Vec<(usize, Element)> {
     out
 }
 
-/// the detector layer's classes, as aerial_cover.toml lists them
 fn owl_classes() -> Vec<String> {
     #[derive(serde::Deserialize)]
     struct L {

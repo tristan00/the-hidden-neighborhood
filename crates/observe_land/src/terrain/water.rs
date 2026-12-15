@@ -1,22 +1,3 @@
-//! Water: mapped water areas and pools, waterways as strips, the sea from the coastline, and water
-//! the lidar sees that no source maps. Each is a `water` surface and a body drawn flat at its
-//! measured level over the terrain datum (the terrain is never carved).
-//!
-//! - Levels: the median ground along the shoreline (lidar ground beside water is dry land at the
-//!   water's edge); a waterway's level is its bed, the lowest ground near its mapped line.
-//! - Waterways: the stated width, else the width measured in the lidar ground across the line every
-//!   few metres: the bed is the lowest ground within the kind's own half width of the line (the line
-//!   is not moved), each bank where the ground first rises a step over the bed (the step the
-//!   surveys' vertical accuracy can tell), searched out to twice the kind's width; with too few
-//!   sections that find both banks, the kind's width from the definition, marked inferred.
-//!   Culverted and tunnelled stretches are not seen.
-//! - Sea: cells right of the nearest coastline segment (OSM draws land on the left), islands too.
-//! - Unseen water: an area of cells with no lidar return at all (water swallows the pulses), wider
-//!   than scan gaps (an opening) and large enough to hold a level, off footprints, carriageways and
-//!   mapped water, that the imagery sees as water over most of it (the aerial cover's water class):
-//!   a hole alone is not water (glass roofs, dark roofs and moving cars return no pulses either).
-//!   Without a near-infrared image to tell, holes are not drawn and the ledger says so.
-
 use map::claims::matches;
 use map::gx::{self, P};
 use map::land::Water;
@@ -33,7 +14,6 @@ struct AreaRule {
     kind: String,
     #[serde(default)]
     when: BTreeMap<String, String>,
-    /// the body's kind (pond, pool, river ...): this attribute's value, else `water`
     #[serde(default)]
     kind_attr: String,
     water: String,
@@ -45,11 +25,8 @@ struct Line {
     kind: String,
     #[serde(default)]
     when: BTreeMap<String, String>,
-    /// the attribute naming the body's kind
     kind_attr: String,
-    /// the attribute stating the width (m)
     width_attr: String,
-    /// the width (m) when none is stated or measured
     width: f64,
 }
 
@@ -58,29 +35,21 @@ struct Line {
 struct Def {
     area: Vec<AreaRule>,
     line: Vec<Line>,
-    /// the lidar raster and its ground and return-count bands
     lidar: String,
     dtm_band: String,
     density_band: String,
-    /// ground this far (m) over the bed is a bank
     rise: f64,
-    /// spacing (m) of cross-sections and of shoreline samples
     step: f64,
-    /// cross-sections with both banks needed to measure a waterway's width
     min_sections: usize,
-    /// coastline claims and the cell (m) the sea is found on
     coast: String,
     coast_cell: f64,
-    /// unseen water: opening radius (cells) and the smallest area (m2)
     open_cells: usize,
     min_area: f64,
-    /// the aerial cover's water index layer and water class confirming a hole
     imagery_layer: String,
     imagery_class: String,
     surface: String,
 }
 
-/// ground (m over the terrain datum) at a point: the lidar ground where present, else the terrain
 fn ground(w: &World, lidar: Option<(&Raster, usize)>, p: P) -> Option<f64> {
     let datum = w.map.terrain.as_ref().map(|t| t.datum)?;
     if let Some(v) = lidar.and_then(|(r, b)| r.at(b, p)).filter(|v| v.is_finite()) {
@@ -89,7 +58,6 @@ fn ground(w: &World, lidar: Option<(&Raster, usize)>, p: P) -> Option<f64> {
     w.map.terrain.as_ref().map(|t| t.at([p.x, p.y]))
 }
 
-/// the median ground along a body's outline; None with no terrain
 fn shore(w: &World, lidar: Option<(&Raster, usize)>, m: &MultiPolygon, step: f64) -> Option<f64> {
     let mut v = vec![];
     for poly in &m.0 {
@@ -107,8 +75,6 @@ fn shore(w: &World, lidar: Option<(&Raster, usize)>, m: &MultiPolygon, step: f64
     crate::plants::median(&mut v)
 }
 
-/// a waterway's half-widths (left, right) and bed measured in cross-sections; None when too few
-/// sections find both banks
 fn sections(w: &World, lidar: (&Raster, usize), l: &[P], width: f64, d: &Def) -> Option<(f64, f64, f64)> {
     let px = lidar.0.pixel_m();
     let search = 2.0 * width;
@@ -143,7 +109,6 @@ fn sections(w: &World, lidar: (&Raster, usize), l: &[P], width: f64, d: &Def) ->
     Some((med(&mut left)?, med(&mut right)?, med(&mut beds)?))
 }
 
-/// sea cells: right of the nearest coastline segment
 fn sea(w: &World, lines: &[Vec<P>], cell: f64) -> MultiPolygon {
     use rayon::prelude::*;
     let segs: Vec<(P, P)> = lines.iter().flat_map(|l| l.windows(2).map(|s| (s[0], s[1]))).collect();
@@ -182,7 +147,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let lidar_r = w.raster(&d.lidar).cloned();
     let lidar = lidar_r.as_ref().and_then(|r| Some((r, r.band(&d.dtm_band)?)));
     let mut bodies: Vec<(MultiPolygon, String, Option<f64>, &str, String, bool)> = vec![];
-    // mapped areas
     for a in &d.area {
         for c in w.facts.get(&a.kind) {
             let Some(m) = c.area() else { continue };
@@ -195,7 +159,6 @@ pub fn run(w: &mut World) -> Result<()> {
         }
     }
     let mapped_areas = bodies.len();
-    // waterways
     let (mut measured, mut stated, mut defaulted) = (0, 0, 0);
     for ln in &d.line {
         for c in w.facts.get(&ln.kind) {
@@ -218,7 +181,6 @@ pub fn run(w: &mut World) -> Result<()> {
                     ((ln.width / 2.0, ln.width / 2.0), None, true)
                 }
             };
-            // a road crosses over a stream on a bridge or a culvert the source may not tag
             let a = gx::minus(&gx::strip(l, half.0, half.1), &w.net.carriage);
             if a.intersects(&w.bounds) {
                 bodies.push((a, kind, bed, "bed", c.source.clone(), inferred));
@@ -228,7 +190,6 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("waterway widths measured across the lidar ground", measured);
     w.ledger.observe("waterway widths stated", stated);
     w.ledger.infer("waterway widths from the definition (none stated or measured)", defaulted);
-    // the sea
     let coast: Vec<Vec<P>> = w.facts.get(&d.coast).iter().filter_map(|c| c.line().cloned()).collect();
     if !coast.is_empty() {
         let s = sea(w, &coast, d.coast_cell);
@@ -236,7 +197,6 @@ pub fn run(w: &mut World) -> Result<()> {
             bodies.push((s, "sea".into(), None, "shore", d.coast.clone(), false));
         }
     }
-    // water no source maps: no returns at all over an area
     let (mut unseen, mut dry, mut unconfirmed) = (0, 0, 0);
     if let Some(r) = &lidar_r {
         if let Some(db) = r.band(&d.density_band) {

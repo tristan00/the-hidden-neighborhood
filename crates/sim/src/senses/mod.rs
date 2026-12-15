@@ -1,9 +1,3 @@
-//! Senses: the light at a point (the sun at the place, street lamps, lit windows, motion lights),
-//! sight (acuity in that light, off the line of gaze, motion, cover and the solids between), hearing
-//! (levels falling with distance and through facades against the background) and smell. One model
-//! for people and animals: each kind brings its own acuity, field, night gain and hearing (defs/sim/
-//! species.toml). Values in `defs/sim/senses.toml`.
-
 mod surface;
 
 pub use surface::Surfaces;
@@ -90,30 +84,25 @@ pub fn def() -> &'static Def {
     map::defs::once(&D, "sim/senses")
 }
 
-/// decibels: ten times the decimal logarithm of a power ratio (ISO 80000-3), twenty of an amplitude
 const DB_POWER: f64 = 10.0;
 const DB_AMPLITUDE: f64 = 20.0;
 
-/// a light source: where, how high (absolute), its intensity (cd) or, for a window, its lux and area
 #[derive(Clone, Copy, Debug)]
 pub enum Light {
     Point { p: Pt, z: f64, cd: f64 },
     Window { p: Pt, z: f64 },
 }
 
-/// what a body looks like to an eye
 #[derive(Clone, Copy, Debug)]
 pub struct Seen {
     pub p: Pt,
     pub z: f64,
     pub height: f64,
-    /// the smaller side the eye sees (m)
     pub size: f64,
     pub gait: Gait,
     pub indoor: Option<usize>,
 }
 
-/// spatial grid of light sources for O(1) illuminance queries
 #[derive(Default)]
 pub struct LightGrid {
     inv_cell: f64,
@@ -198,7 +187,6 @@ pub struct Senses {
     roof_step_db: f64,
 }
 
-/// horizontal illuminance (lux) of the sun and sky at this sun elevation
 pub fn daylight(sun: f64) -> f64 {
     let d = &def().light;
     if sun < d.daylight[0][0] {
@@ -256,7 +244,6 @@ impl Senses {
         Senses { lamps, lamp_grid, surfaces: Surfaces::new(map), shrubs, inv_shrub_cell, shrub_grid, gait_step_db, gait_motion, roof_step_db }
     }
 
-    /// illuminance (lux) at a point and height from the sun and every light given
     pub fn light(&self, p: Pt, z: f64, sun: f64, extra: &[Light]) -> f64 {
         let d = &def().light;
         let mut lux = daylight(sun) + self.lamp_grid.contrib(p, z, d);
@@ -266,15 +253,12 @@ impl Senses {
         lux
     }
 
-    /// illuminance (lux) at a point and height from precomputed `day_lux` and indexed lights
     #[inline]
     pub fn light_grid(&self, p: Pt, z: f64, day_lux: f64, extra: Option<&LightGrid>) -> f64 {
         let d = &def().light;
         day_lux + self.lamp_grid.contrib(p, z, d) + extra.map_or(0.0, |g| g.contrib(p, z, d))
     }
 
-    /// how surely an eye at (eye, eye_z) looking along `yaw` sees a target lit by `lux`: 0 not at
-    /// all, up to 1 plainly (the target's size over the smallest size it would be seen at, capped)
     pub fn sight(&self, solids: &Solids, eye: Pt, eye_z: f64, yaw: f64, who: &Traits, t: &Seen, lux: f64) -> f64 {
         let off = geom::angle_gap(geom::yaw_of(geom::sub(t.p, eye)), yaw).abs();
         let dx = t.p[0] - eye[0];
@@ -282,9 +266,6 @@ impl Senses {
         self.sight_with_clear(solids, eye, eye_z, off, dx * dx + dy * dy, who, t, lux).0
     }
 
-    /// sight evaluation using precomputed view angle `off` and squared distance `d2`, performing a
-    /// single-pass dual-height DDA raycast and returning `(strength, Some(mid_clear))` so callers
-    /// can reuse `mid_clear` for scent without a second raycast
     pub(crate) fn sight_with_clear(
         &self,
         solids: &Solids,
@@ -310,7 +291,6 @@ impl Senses {
         if strength <= 0.0 {
             return (0.0, None);
         }
-        // hidden in a shrub bed lower than the bed, unless close (spatial grid lookup)
         if dist > s.shrub_reveal_m {
             let key = ((t.p[0] * self.inv_shrub_cell).floor() as i64, (t.p[1] * self.inv_shrub_cell).floor() as i64);
             if let Some(bucket) = self.shrub_grid.get(&key) {
@@ -326,23 +306,18 @@ impl Senses {
         (strength * top_clear.max(mid_clear), Some(mid_clear))
     }
 
-    /// footsteps of a body at 1 m (dB) on the surface under it, using precomputed mass dB and indexed surface dB
     #[inline]
     pub fn steps(&self, mass_step_db: f64, gait: Gait, p: Pt, on_roof: bool) -> f64 {
         let surf_db = if on_roof { self.roof_step_db } else { self.surfaces.step_db_at(p) };
         self.gait_step_db[gait as usize] + mass_step_db + surf_db
     }
 
-    /// the level (dB) of a source of `db` at 1 m heard at `ear`, through a facade when one of
-    /// them is indoors and the other not
     pub fn level(db: f64, src: Pt, src_in: Option<usize>, ear: Pt, ear_in: Option<usize>) -> f64 {
         let s = &def().sound;
         let d = geom::dist(src, ear).max(1.0);
         db - DB_AMPLITUDE * d.log10() - if src_in != ear_in { s.facade_db } else { 0.0 }
     }
 
-    /// by how many dB a level is above what this kind hears against the background (negative:
-    /// not heard)
     pub fn heard(level: f64, who: &Traits, indoor: bool, dark: bool) -> f64 {
         let s = &def().sound;
         let ambient = if indoor {
@@ -355,7 +330,6 @@ impl Senses {
         level - (ambient + who.hearing_db)
     }
 
-    /// whether a food source at `at` is smelt from `nose`
     #[inline]
     pub fn smells(who: &Traits, nose: Pt, at: Pt, closed: bool) -> bool {
         let lim = who.smell * if closed { def().smell.indoor_share } else { 1.0 };
@@ -365,8 +339,6 @@ impl Senses {
     }
 }
 
-/// whether the line from a to b inside a ground storey's level passes no inner wall away from doors
-/// (GAM129: one opening model, the level's doors, for reach and sight)
 pub fn indoor_clear(level: &map::layers::Level, a: Pt, b: Pt) -> bool {
     let (ax0, ax1) = (a[0].min(b[0]), a[0].max(b[0]));
     let (ay0, ay1) = (a[1].min(b[1]), a[1].max(b[1]));

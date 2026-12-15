@@ -1,41 +1,20 @@
-# tools/raster.py: what it measures about a point cloud besides its rasters, written beside each
-# raster as <raster>.json for the ledger (SRC3, SRC10, SRC11, VEG112, SRC16), and the ECW reader.
-
 [fetch]
-# the lidar is fetched this far beyond the square on every side (SRC4), so what stands on its edge is
-# measured whole: the largest urban crowns spread about 30 m (London plane, Platanus x hispanica, mature
-# spread 25-30 m: RHS plant entry), a radius of 15 m
 buffer_m = 15.0
 
 [date]
-# acquisition dates from the points' GPS time: the 1st and 99th percentiles, so a few stray stamps
-# do not stretch the span (remote lidar/las.rs); only adjusted standard GPS time (LAS 1.2+ global
-# encoding bit 0) states a date, GPS week time does not
 percentiles = [1.0, 99.0]
-# adjusted standard GPS time is GPS seconds minus 1e9 (ASPRS LAS 1.4 R15, global encoding)
 adjusted_offset_s = 1000000000.0
-# the GPS epoch, 1980-01-06T00:00:00 UTC (IS-GPS-200)
 gps_epoch = "1980-01-06"
-# GPS - UTC leap seconds since 2017-01-01 (IERS Bulletin C); a date is not changed by them
 leap_s = 18.0
 
 [cloud]
-# ASPRS LAS 1.4 classes 3, 4, 5: low, medium and high vegetation. The share of above-ground returns
-# so classified says whether a cloud's vegetation class can be trusted (SRC10: measured per cloud,
-# never assumed from the provider's name)
 vegetation_classes = [3, 4, 5]
-# SRC11: a full cloud has non-ground returns in most cells of this size; a DTM-only delivery has
-# almost none (remote terrain.rs: 5 m cells, 95 %)
 check_cell_m = 5.0
 full_cloud_share = 0.95
 
 [ground_fallback]
-# VEG112: a cloud with no ground class: the ground is each block's lowest return (blocks of this many
-# cells a side, the remote's 4), then holes filled from the nearest block; marked estimated
 block_cells = 4
 
 [points]
-# SRC16: --points writes every return (x, y, height in cm, class, return number) with a cell index
-# for window queries: 10 m cells (remote tools/property/clouds.py)
 cell_m = 10.0
 height_unit_m = 0.01

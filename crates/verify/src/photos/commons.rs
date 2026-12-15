@@ -1,10 +1,3 @@
-//! Wikimedia Commons as a photo service (keyless MediaWiki API): geotagged files around the place,
-//! each with its own EXIF. A file's heading is its EXIF GPSImgDirection only (never one made up
-//! from the photographed object's coordinates, the LATE-3 L3-40 defect), its field of view from
-//! FocalLengthIn35mmFilm, its time from the EXIF GPS time stamp (UTC by the EXIF standard: the
-//! camera's DateTimeOriginal has no time zone). Equirectangular panoramas (two to one) state no
-//! centre direction, so they are counted and left out rather than read as frames.
-
 use map::schema::Map;
 use sources::net;
 use anyhow::{Context, Result};
@@ -17,12 +10,8 @@ use super::{Photo, Service};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CommonsDef {
-    /// the 35 mm film frame (mm): FocalLengthIn35mmFilm is the focal length giving the same view
-    /// on it (EXIF 2.32, tag 0xA405; CIPA DC-008)
     frame_mm: [f64; 2],
-    /// an equirectangular panorama spans 360 by 180 degrees: two to one
     pano_aspect: f64,
-    /// titles asked per info request (the MediaWiki API's limit for ordinary clients)
     titles_per_request: usize,
 }
 
@@ -30,7 +19,6 @@ fn exif<'a>(meta: &'a [Value], name: &str) -> Option<&'a Value> {
     meta.iter().find(|m| m["name"] == name).map(|m| &m["value"])
 }
 
-/// an EXIF rational or number as written by the MediaWiki metadata API ("123/10", 12.3, "12.3")
 fn num(v: &Value) -> Option<f64> {
     if let Some(x) = v.as_f64() {
         return Some(x);
@@ -42,8 +30,6 @@ fn num(v: &Value) -> Option<f64> {
     }
 }
 
-/// the EXIF GPS time as "YYYY-MM-DD HH:MM:SS" UTC: GPSDateStamp "YYYY:MM:DD" and GPSTimeStamp,
-/// three rationals (as a list, a map of them, or the API's wikitext list "\n*20/1\n*8/1\n*9/1")
 fn gps_time(meta: &[Value]) -> Option<String> {
     let date = exif(meta, "GPSDateStamp")?.as_str()?.replace(':', "-");
     let t = exif(meta, "GPSTimeStamp")?;
@@ -57,7 +43,6 @@ fn gps_time(meta: &[Value]) -> Option<String> {
     Some(format!("{date} {:02}:{:02}:{:02}", h as u32, m as u32, s as u32))
 }
 
-/// files around the map's centre; each is a drive of one photo (Commons photos are not drives)
 pub(super) fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<String, Vec<Photo>>> {
     let cd: CommonsDef = map::defs::load("photos_commons")?;
     let m = &map.meta;
@@ -85,7 +70,6 @@ pub(super) fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<St
         let meta: Vec<Value> = info["metadata"].as_array().cloned().unwrap_or_default();
         let (w, h) = (info["width"].as_f64().unwrap_or(0.0), info["height"].as_f64().unwrap_or(0.0));
         let pano = h > 0.0 && w / h >= cd.pano_aspect;
-        // the field of view across the image: the frame's long side when the photo is landscape
         let across = if w >= h { cd.frame_mm[0] } else { cd.frame_mm[1] };
         let fov = exif(&meta, "FocalLengthIn35mmFilm").and_then(num).filter(|f| *f > 0.0).map(|f| 2.0 * (across / 2.0 / f).atan().to_degrees());
         let title = hit["title"].as_str().unwrap_or("").to_string();

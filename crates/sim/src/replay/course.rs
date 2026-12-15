@@ -1,8 +1,3 @@
-//! The test course (EVL-100): every kind's body on an empty synthetic frame (no place, no geography),
-//! checked for what its traits and physics give: the gaps it slips through, the surfaces it climbs,
-//! the drops it lands from unhurt, how much it carries, its gaits and clearances, and what a body
-//! step costs. Course values in `defs/sim/replay.toml` [course].
-
 use super::def;
 use crate::body::solids::Solids;
 use crate::body::{self, Body, Intent, Mode};
@@ -19,7 +14,6 @@ pub fn run(lines: &mut Vec<String>) -> Result<bool> {
     let mut ok = true;
     for kind in kinds() {
         let t = Traits::of(&kind, if kind == crate::mind::traits::PERSON { c.person_age } else { c.age }, 1.0)?;
-        // drops: from each height onto flat ground, the hurt the landing gives
         let mut hurts = vec![];
         for h in &c.drops {
             let mut b = Body::new(t.clone(), [0.0, 0.0], *h);
@@ -38,12 +32,10 @@ pub fn run(lines: &mut Vec<String>) -> Result<bool> {
             }
             hurts.push(hurt);
         }
-        // a higher drop never hurts less
         ok &= hurts.windows(2).all(|w| w[1] >= w[0]);
         let gaps: Vec<String> = c.gaps.iter().map(|g| format!("{g}:{}", if t.squeeze >= *g { "through" } else { "no" })).collect();
         let climbs: Vec<&str> = grips.iter().filter(|g| t.can_grip(g)).map(|g| g.as_str()).collect();
         let carry = crate::act::def().cargo.get(&kind).copied().unwrap_or(crate::act::def().cargo["default"]);
-        // clearances: the belly over the ground (hip less the body's half depth) and legs inside the body's height
         let belly = t.hip - (t.height - t.hip) * 0.5;
         ok &= t.hip > 0.0 && t.hip <= t.height && t.walk < t.run;
         lines.push(format!(
@@ -51,7 +43,6 @@ pub fn run(lines: &mut Vec<String>) -> Result<bool> {
             t.mass, t.height, t.walk, t.run, t.safe_drop, c.drops, hurts.iter().map(|h| map::units::round_dp(*h, 2)).collect::<Vec<_>>(), gaps.join(" "), climbs, belly
         ));
     }
-    // the cost of a body step on the course: a walk across it
     let t = Traits::of(crate::mind::traits::PERSON, c.person_age, 1.0)?;
     let mut b = Body::new(t, [0.0, 0.0], 0.0);
     let it = Intent { dir: [1.0, 0.0], ..Intent::default() };

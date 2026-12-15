@@ -1,14 +1,3 @@
-//! Ground: everything not yet surfaced inside the map, from the aerial cover (vegetation -> grass,
-//! bare -> bare, pavement -> paving), split by lot and by mapped area of a use (the surfaces carry
-//! the use). Ground no class claims (under tree crowns, under roofs the footprints miss, specks)
-//! takes the surface most of the ground around it shows, marked inferred; with nothing classed
-//! around it, the definition's hidden surface. Where there is no imagery at all, the ground of a
-//! lot or of a use area is the surface most of the mapped surfaces on that lot or area are, else
-//! the one most of the mapped surfaces on the lots of its land use are, else the definition's
-//! default, marked inferred. Hidden ground on a shop's lot reaching from its wall
-//! to the street frontage is its forecourt: paved (the forecourt surface), marked inferred; ground
-//! the imagery shows there keeps what it shows.
-
 use super::{surface_of_use, use_areas, UseRule};
 use map::grid::Mask;
 use map::gx::{self, P};
@@ -21,21 +10,13 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// cover class -> surface
     surface: BTreeMap<String, String>,
-    /// ground no class claims and nothing classed around
     hidden_surface: String,
-    /// specks of one class smaller than this merge into what surrounds them
     min_area: f64,
     smooth: f64,
-    /// surface for ground with no cover (no imagery here) and no mapped surface on its lot
     default: String,
-    /// mapped areas whose use the ground inside carries
     uses: Vec<UseRule>,
-    /// hidden ground between a shop's wall and its lot's street frontage
     forecourt: String,
-    /// cover classes laid out as rectangles (car parks, courts): a piece filling at least `fill`
-    /// of its oriented box is drawn as the box, within the region (LOT100)
     boxy: Boxy,
 }
 
@@ -46,7 +27,6 @@ struct Boxy {
     fill: f64,
 }
 
-/// each piece of `m` that fills `fill` of its oriented box, as the box
 fn boxed(m: &MultiPolygon, fill: f64) -> MultiPolygon {
     let pieces = m.0.iter().map(|p| {
         let one = gx::mp(p.clone());
@@ -62,14 +42,12 @@ fn boxed(m: &MultiPolygon, fill: f64) -> MultiPolygon {
     gx::union_all(&pieces.collect::<Vec<_>>())
 }
 
-/// a shop lot's wall and street frontage, for its forecourt
 fn forecourt_of(w: &World, lot: Option<usize>) -> Option<(MultiPolygon, geo::MultiLineString)> {
     let l = lot.map(|i| &w.lots[i])?;
     let b = l.house.and_then(|h| w.bld.get(h)).filter(|b| b.b.shop)?;
     (!l.front.is_empty()).then(|| (b.poly.clone(), geo::MultiLineString(l.front.iter().map(|(a, c)| geo::LineString(vec![*a, *c])).collect())))
 }
 
-/// a point within reach of a geometry
 fn near<G>(p: P, g: &G, reach: f64) -> bool
 where
     for<'b> geo::Euclidean: geo::Distance<f64, &'b G, &'b geo::Point<f64>>,
@@ -77,7 +55,6 @@ where
     geo::Distance::distance(&geo::Euclidean, g, &geo::Point(p)) <= reach
 }
 
-/// the commonest surface kind by area among surfaces lying on a region
 fn commonest(w: &World, region: &MultiPolygon) -> Option<String> {
     let mut by: BTreeMap<&str, f64> = BTreeMap::new();
     for s in &w.map.surfaces {
@@ -99,7 +76,6 @@ pub fn run(w: &mut World) -> Result<()> {
         },
         || gx::union_all(&w.lots.iter().map(|l| l.poly.clone()).collect::<Vec<_>>()),
     );
-    // ground by lot, then the land outside lots; each split by use areas
     let free_idx = gx::PolyBoxes::of(&free);
     let mut regions: Vec<(Option<usize>, MultiPolygon)> = w
         .lots
@@ -124,7 +100,6 @@ pub fn run(w: &mut World) -> Result<()> {
             local
         })
         .collect();
-    // a leaf-off orthophoto sees the ground under bare crowns: read it there (VEG80)
     let leaf_off = w.map.season.as_ref().is_some_and(|s| s.imagery_leaf == "off");
     let cover = w.cover.clone().map(|mut c| {
         if leaf_off {
@@ -143,7 +118,6 @@ pub fn run(w: &mut World) -> Result<()> {
                 continue;
             }
             let around = lot.map(|i| w.lots[i].poly.clone()).unwrap_or_else(|| region.clone());
-            // lots of the same land use, for a lot with nothing mapped on it
             let alike = lot.map(|i| gx::union_all(&w.lots.iter().filter(|l| l.rec.land_use == w.lots[i].rec.land_use).map(|l| l.poly.clone()).collect::<Vec<_>>()));
             let s = match (commonest(w, &around), alike.and_then(|a| commonest(w, &a))) {
                 (Some(s), _) => {
@@ -183,7 +157,6 @@ pub fn run(w: &mut World) -> Result<()> {
             }
             let win = cov.mask(&[], &region, cov.cell);
             let inside = Mask::of(&win, &region);
-            // single pass over the cover window to partition inside cells by target surface class
             let i0 = ((win.x0 - cov.x0) / cov.cell).round() as usize;
             let j0 = ((win.y0 - cov.y0) / cov.cell).round() as usize;
             let mut raw_masks: Vec<Mask> = (0..surf_list.len()).map(|_| Mask::like(&win)).collect();
@@ -242,8 +215,6 @@ pub fn run(w: &mut World) -> Result<()> {
                     outs.push((surf.clone(), gx::empty(), lot, false, "imagery", u.clone()));
                 }
             }
-            // hidden ground and specks: each part (of cells no class kept) takes the commonest surface
-            // on the cells around it; the parts are drawn per surface, cut from the region's rest
             let done_polys = done.polys(d.smooth);
             let rest = if done_polys.0.is_empty() { gx::clean(region.clone()) } else { gx::clean(gx::minus(&region, &done_polys)) };
             if rest.0.is_empty() {
@@ -280,7 +251,6 @@ pub fn run(w: &mut World) -> Result<()> {
             }
             let mut left = rest;
             for ((surf, why), cells) in chosen {
-                // grown by a cell: the region's rest is cut along the smoothed outlines, not the cells
                 let m = Mask::from_cells(&win, &cells).grow(win.cell);
                 let mp = m.polys(d.smooth);
                 let p = gx::inter(&gx::parts_near(&left, &mp), &mp);

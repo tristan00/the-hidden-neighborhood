@@ -1,9 +1,3 @@
-//! Schedules: a weekday and a weekend day for every resident (by role, from the templates of
-//! `defs/game/schedule.toml`, shifted by each person's chronotype), bins out the evening before
-//! the waste day, gardening by tendency on long days, pets' days, and the street's visitors (shop
-//! staff and shoppers by the stores' hours, passers-by on the walkways). Tendencies and the
-//! reflexes the sim reads are drawn here too.
-
 use crate::households::Country;
 use crate::rng::Rng;
 use crate::{def, households, plan, Ctx};
@@ -90,8 +84,6 @@ fn day(t: &Template, shift: f64, jitter: f64, rng: &mut Rng, school: Option<[f64
     out
 }
 
-/// an errand from home: at `at`, or when the person is next home; back to what they were doing
-/// after `back_after` hours unless their next act starts sooner
 fn insert(acts: &mut Vec<Act>, at: f64, what: &str, place: &str, back_after: f64) {
     let active = |t: f64, acts: &[Act]| acts.iter().rposition(|a| a.at <= t);
     let at = match active(at, acts) {
@@ -118,8 +110,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let daylight = cal.sunset - cal.sunrise;
     let mut rng = Rng::new(c.layer.seed, "schedule");
     let nstores = c.layer.stores.len();
-    // the rooms of each home where the map has the building's interior: (building, unit) -> room
-    // kind -> route node
     let mut rooms: BTreeMap<(usize, Option<usize>), BTreeMap<String, usize>> = BTreeMap::new();
     for (ni, n) in c.layer.route.nodes.iter().enumerate().filter(|(_, n)| n.kind == "room") {
         let Some((ii, li, ri)) = room_of(&n.from) else { continue };
@@ -151,13 +141,11 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             if r.traits.get("gardener").copied().unwrap_or(0.0) > d.gardener && daylight >= d.garden_daylight && !h.garden.is_empty() {
                 insert(&mut week[1], cal.sunset - d.garden_before_sunset, "garden", "garden", d.garden_h);
             }
-            // the first adult takes the bins out the evening before the waste day
             if !bins_done && r.role != "child" && r.role != "dog" && r.role != "cat" {
                 insert(&mut week[0], d.bins_in, "bins_in", "kerb", d.jitter);
                 insert(&mut week[0], d.bins_out, "bins_out", "kerb", d.jitter);
                 bins_done = true;
             }
-            // at home in the home's own rooms: sleeping in a bedroom, else in the living room
             let own = rooms.get(&(h.building, Some(h.unit as usize))).or_else(|| rooms.get(&(h.building, None)));
             if let Some(own) = own {
                 for a in week.iter_mut().flatten().filter(|a| a.place == "home") {
@@ -170,7 +158,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             r.week = week;
         }
     }
-    // the street's visitors
     let v = &d.visitors;
     let mut visitors = vec![];
     for (si, s) in c.layer.stores.iter().enumerate() {
@@ -214,7 +201,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     Ok(())
 }
 
-/// (interior, level, room) of a room node's `from` ("interior:i/l/room:r")
 fn room_of(from: &str) -> Option<(usize, usize, usize)> {
     let rest = from.strip_prefix("interior:")?;
     let (il, r) = rest.split_once("/room:")?;
@@ -222,7 +208,6 @@ fn room_of(from: &str) -> Option<(usize, usize, usize)> {
     Some((i.parse().ok()?, l.parse().ok()?, r.parse().ok()?))
 }
 
-/// the clothing of the day from its length: light on long days, warm on short ones
 pub fn clothing(d: &ScheduleDef, daylight: f64) -> &'static str {
     if daylight >= d.light_above_h {
         "light"

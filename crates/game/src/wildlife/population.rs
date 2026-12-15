@@ -1,8 +1,3 @@
-//! How many animals, and which dens each uses: a species' density times the map's area, capped by
-//! what its dens sleep. Core dens are filled nurseries and multi-hole dens first, then the rest in
-//! the seed's order; each animal also uses its species' nearest other dens (a den is a site, not a
-//! home: DR1 section 7 in defs/game/wildlife.toml).
-
 use super::{WildlifeDef, M2_PER_HA};
 use crate::rng::Rng;
 use crate::Ctx;
@@ -46,7 +41,6 @@ pub fn run(c: &mut Ctx, w: &WildlifeDef) -> Result<()> {
                 others.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
                 let mut dens = vec![core];
                 dens.extend(others.into_iter().take(w.dens_per_animal).map(|x| x.1));
-                // an even sex ratio: a game rule
                 let sex = if rng.chance(0.5) { "female" } else { "male" };
                 animals.push(Animal { species: s.name.clone(), sex: sex.into(), core, dens, kingdom: None });
                 made += 1;

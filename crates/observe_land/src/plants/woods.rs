@@ -1,12 +1,3 @@
-//! Woods: mapped woods and forests, and land the canopy shows wooded by the FAO forest definition
-//! (trees at least a height, covering at least a share of land at least an area and a width wide),
-//! counted only on open land: off lots that hold a building, off streets, off footprints (land under
-//! urban use is not forest, FAO FRA 2020). A mapped wood smaller than the forest area (a tree group on
-//! a square) is no wood here: its trees are the tree concept's, its ground the imagery's. The crowns inside are the tree concept's; a wood adds its
-//! body (canopy height, cover, leaf), its forest-floor surface and its understory: lidar returns at
-//! understory height under the canopy, where the cloud is dense enough under the crowns to tell an
-//! empty understory from pulses that never got there.
-
 use map::gx::{self, P};
 use map::land::Wood;
 use map::schema::Shrub;
@@ -18,31 +9,20 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// mapped woods
     kinds: Vec<String>,
     canopy: String,
-    /// FAO forest: trees at least this tall (m) ...
     min_height: f64,
-    /// ... covering at least this share ...
     min_cover: f64,
-    /// ... of land at least this area (m2) ...
     min_area: f64,
-    /// ... and this wide (m): the side of the blocks the cover is counted in
     block: f64,
-    /// the lidar raster and its bands of returns at understory height and of all returns
     lidar: String,
     mid_band: String,
     density_band: String,
-    /// returns per cell under the canopy needed to see the understory
     understory_min_returns: f64,
-    /// height (m) of the understory band's top (the lidar manifest's `mid`)
     understory_top: f64,
-    /// understory bodies smaller than this (m2) are specks
     understory_min_area: f64,
-    /// a wood is needleleaved or broadleaved when this share of its trees are; else mixed
     leaf_share: f64,
     surface: String,
-    /// the use its surfaces carry
     area_use: String,
 }
 
@@ -56,7 +36,6 @@ pub fn run(w: &mut World) -> Result<()> {
         for c in w.facts.get(k) {
             if let Some(a) = c.area() {
                 let a = gx::inter(a, &w.bounds);
-                // the forest area counts the whole mapped wood, also beyond the square
                 if !a.0.is_empty() && c.area().map_or(0.0, |x| x.unsigned_area()) >= d.min_area {
                     bodies.push((a, c.source.clone(), c.s("leaf_type").unwrap_or("").to_string()));
                 }
@@ -67,12 +46,10 @@ pub fn run(w: &mut World) -> Result<()> {
     let canopy = w.raster(&d.canopy).cloned();
     if let Some(r) = &canopy {
         let hb = r.band("height").unwrap_or(0);
-        // blocks over the square: open land, and the share of it under trees
         let n = (2.0 * w.half / d.block).ceil() as usize;
         let step = r.pixel_m();
         let per = (d.block / step).ceil() as usize;
         let mut wooded = vec![false; n * n];
-        // closed land rasterised once on the canopy's cells
         let nc = (2.0 * w.half / step).ceil() as usize;
         let mut closed_m = map::grid::Mask::empty(nc, nc, -w.half, -w.half, step);
         closed_m.fill(&closed, true);
@@ -94,7 +71,6 @@ pub fn run(w: &mut World) -> Result<()> {
                         tree += usize::from(r.at(hb, p).is_some_and(|h| h as f64 >= d.min_height));
                     }
                 }
-                // a block is wooded when it is mostly open land and its open land is covered enough
                 wooded[j * n + i] = 2 * open >= per * per && tree as f64 >= d.min_cover * open as f64;
             }
         }
@@ -151,7 +127,6 @@ pub fn run(w: &mut World) -> Result<()> {
         let cover = hs.len() as f64 / cells.max(1) as f64;
         let height = super::median(&mut hs).unwrap_or(0.0);
         let dense = super::median(&mut dens).is_some_and(|x| x >= d.understory_min_returns);
-        // leaf: stated, else what its trees are
         let inside: Vec<&map::schema::Tree> = w.map.trees.iter().filter(|t| body.contains(&geo::Point(P { x: t.p[0], y: t.p[1] }))).collect();
         let needle = inside.iter().filter(|t| t.leaf == "needleleaved").count() as f64;
         let broad = inside.iter().filter(|t| t.leaf == "broadleaved").count() as f64;

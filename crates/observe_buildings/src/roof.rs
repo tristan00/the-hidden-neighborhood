@@ -1,16 +1,3 @@
-//! Roofs: shape, ridge direction, material and height. Stated or measured values first (roof shape,
-//! levels, height, angle, direction as degrees or compass words, orientation along or across the
-//! footprint, material); a stated shape that only says "sloped" takes the place's sloped shape;
-//! otherwise the shape most common for the building's class around the place (forms only a
-//! measurement tells apart are not learnt). An untold shape or height reads the width of the
-//! footprint's wings (half of it: ridge to nearest wall), so a courtyard building's roof rises over
-//! its wings, not over the whole outline. An untold ridge runs
-//! along the footprint's long axis, or across where the orthophoto's light and shade say so and that
-//! rule agrees with the lidar's ridges here better than the long axis does (ridge_aerial). An untold
-//! height comes from the building's own stated angle, else the place's pitch (measured roofs' median
-//! when enough are measured). A stated or measured total height is the ridge: the walls end below
-//! the roof. Colour and material from imagery are the roof_colour concept's.
-
 use map::claims::matches;
 use map::gx;
 use observe::world::World;
@@ -30,45 +17,27 @@ struct ClassRoof {
 pub struct Def {
     class: BTreeMap<String, ClassRoof>,
     default: ClassRoof,
-    /// shapes with a sloped roof (the others are flat)
     pub sloped: String,
-    /// roof pitch, degrees
     pub pitch: f64,
-    /// a roof level is this tall
     pub level_height: f64,
-    /// an inferred roof height taken off a stated total height keeps the eave at least this high per storey
     pub min_storey_eave: f64,
-    /// minimum vertical rise kept for a sloped roof when capping an inferred roof height
     pub min_rise: f64,
-    /// footprints whose wings are wider than this (m) get a flat roof unless stated: a pitched roof that wide is rare
     max_pitched_width: f64,
-    /// the wings' width is read on a grid this fine (m), coarsened to at most `width_cells` cells
     pub width_step: f64,
     pub width_cells: usize,
-    /// shapes not learnt as a class's most common (drawn only from measured faces)
     not_learnt: String,
     flat: String,
-    /// materials that shed water only on a slope: an inferred flat roof never takes one
     pub slope_materials: String,
-    /// stated shapes that only say the roof is pitched (as roof_lidar.toml `generic`)
     generic: String,
-    /// compass words for a bearing, from north clockwise, evenly spaced (OSM roof:direction)
     pub compass: Vec<String>,
-    /// the ridge across the long axis (OSM roof:orientation=across)
     across: String,
     pub aerial: crate::ridge_aerial::Def,
-    /// with at least this many roofs of a class stated or measured here, that class's untold roofs
-    /// take their most common shape (the place's own roofs over the class default)
     learn_min: usize,
-    /// ... when the most common shape holds at least this share of them (a split vote says nothing)
     learn_share: f64,
 }
 
-/// the shape most common among this place's stated or measured roofs of each class (with at least
-/// `learn_min` of them, the shape held by `learn_share` of them), and how many roofs of each class were seen
 pub fn learnt_shapes(bld: &[observe::world::Bld], d: &Def) -> (BTreeMap<String, String>, BTreeMap<String, usize>) {
     let mut seen: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
-    // a shape the imagery model read (roof_imagery) is not learnt from: only told ones are
     for b in bld.iter().filter(|b| !b.b.inferred.iter().any(|i| i == "roof_shape")) {
         if let Some(s) = b.claim.s("roof_shape").filter(|s| !matches(Some(s), &d.not_learnt)) {
             *seen.entry(b.b.class.clone()).or_default().entry(s.to_lowercase()).or_default() += 1;
@@ -85,18 +54,15 @@ pub fn learnt_shapes(bld: &[observe::world::Bld], d: &Def) -> (BTreeMap<String, 
     (learnt, seen.into_iter().map(|(c, by)| (c, by.values().sum())).collect())
 }
 
-/// an untold roof's shape (`half_width`: half the wings' width): flat when too wide to pitch, else the class's learnt or default shape
 pub fn guess_shape(d: &Def, learnt: &BTreeMap<String, String>, class: &str, half_short: f64) -> String {
     let k = d.class.get(class).unwrap_or(&d.default);
     if 2.0 * half_short > d.max_pitched_width { d.flat.clone() } else { learnt.get(class).unwrap_or(&k.shape).clone() }
 }
 
-/// an untold sloped roof's height: across half the wings' width at the measured pitch
 pub fn guess_height(d: &Def, half_short: f64) -> f64 {
     half_short * d.pitch.to_radians().tan()
 }
 
-/// a bearing (degrees) stated as a number or a compass word
 pub fn bearing(v: &serde_json::Value, compass: &[String]) -> Option<f64> {
     if let Some(x) = v.as_f64() {
         return Some(x);
@@ -109,19 +75,15 @@ pub fn bearing(v: &serde_json::Value, compass: &[String]) -> Option<f64> {
     Some(i as f64 / compass.len() as f64 * std::f64::consts::TAU.to_degrees())
 }
 
-/// an untold roof's material for a class and roof shape: a flat roof never takes a slope-only material
 pub fn material_for(d: &Def, class: &str, shape: &str) -> String {
     let m = d.class.get(class).unwrap_or(&d.default).material.as_str();
     inherit_material(d, class, shape, m).unwrap_or_else(|| m.to_string())
 }
 
-/// replacement material when `inherited` does not fit `shape` (a slope-only material on a flat roof)
 pub fn inherit_material(d: &Def, _class: &str, shape: &str, inherited: &str) -> Option<String> {
     (!matches(Some(shape), &d.sloped) && matches(Some(inherited), &d.slope_materials)).then(|| d.default.material.clone())
 }
 
-/// the place's pitch: the median of its measured or stated roof angles (roof_lidar writes the
-/// measured ones), when there are enough; else the def's (from the sources' stated angles)
 pub fn place_pitch(w: &mut World, d: &mut Def) {
     let mut angles: Vec<f64> = w.bld.iter().filter_map(|b| b.claim.f("roof_angle")).filter(|a| *a > 0.0).collect();
     if angles.len() >= d.learn_min {
@@ -138,7 +100,6 @@ pub fn run(w: &mut World) -> Result<()> {
         w.ledger.param(&format!("roof.class.{class}.shape"), serde_json::json!(shape), true, seen[class]);
     }
     place_pitch(w, &mut d);
-    // the place's most common sloped shape (for roofs stated only as sloped)
     let mut by: BTreeMap<String, usize> = BTreeMap::new();
     for s in w.bld.iter().filter_map(|b| b.claim.s("roof_shape")).map(|s| s.to_lowercase()).filter(|s| matches(Some(s), &d.sloped)) {
         *by.entry(s).or_default() += 1;
@@ -149,7 +110,6 @@ pub fn run(w: &mut World) -> Result<()> {
         let c = &b.claim;
         let k = d.class.get(&b.b.class).unwrap_or(&d.default);
         let (_, axis, _, half_short) = gx::obb(&b.poly).unwrap_or((gx::P { x: 0.0, y: 0.0 }, gx::P { x: 1.0, y: 0.0 }, 0.0, 0.0));
-        // half the wings' width, read only where a guess needs it
         let wing = std::cell::OnceCell::new();
         let half_wing = || *wing.get_or_init(|| wing_half_width(&b.poly, half_short, d.width_step, d.width_cells));
         let shape = match c.s("roof_shape").map(|s| s.to_lowercase()) {
@@ -185,8 +145,6 @@ pub fn run(w: &mut World) -> Result<()> {
                 material_for(&d, &b.b.class, &shape)
             }
         };
-        // ridge direction: stated (or measured) as a bearing, else along the long axis, across it
-        // where the roof's orientation says so or the orthophoto's light shows it
         let stated_dir = c.attrs.get("roof_direction").and_then(|v| bearing(v, &d.compass));
         words += (stated_dir.is_some() && c.f("roof_direction").is_none()) as usize;
         b.b.roof_dir = match stated_dir {
@@ -213,14 +171,12 @@ pub fn run(w: &mut World) -> Result<()> {
         } else if let Some(l) = c.f("roof_levels").filter(|l| *l > 0.0) {
             (l * d.level_height, false)
         } else if let Some(a) = c.f("roof_angle").filter(|a| *a > 0.0 && *a < std::f64::consts::FRAC_PI_2.to_degrees()) {
-            // the building's own angle across half its wing width
             (half_wing() * a.to_radians().tan(), false)
         } else {
             b.b.inferred.push("roof_height".into());
             (guess_height(&d, half_wing()), true)
         };
         if c.f("height").is_some() {
-            // a stated height is the top of the roof
             b.b.ridge = b.b.eave;
             let mut eave = (b.b.ridge - roof_h).max(b.b.base);
             if matches(Some(&shape), &d.sloped) {
@@ -248,14 +204,9 @@ pub fn run(w: &mut World) -> Result<()> {
     Ok(())
 }
 
-/// half the width of a footprint's wings: the median distance to the nearest wall over its ridge
-/// cells (cells inside no nearer a wall than any of their eight neighbours: the middle line of
-/// each wing). A rectangle gives half its short side; a courtyard building half its wings' width;
-/// an L half its arms' (its corner, a little wider, is one cell among many).
 pub fn wing_half_width(poly: &geo::MultiPolygon, half_short: f64, step: f64, max_cells: usize) -> f64 {
     let Some(r) = geo::BoundingRect::bounding_rect(poly) else { return half_short };
     let (wd, ht) = (r.width(), r.height());
-    // fine enough that the narrowest wing holds cells across, coarse enough to stay cheap
     let s = step.min(half_short / 2.0).max((wd * ht / max_cells as f64).sqrt());
     if s <= 0.0 {
         return half_short;

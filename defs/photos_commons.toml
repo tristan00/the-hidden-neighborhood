@@ -1,9 +1,3 @@
-# Wikimedia Commons as a photo service (crates/verify/src/photos/commons.rs, verify/commons.json)
-# the 35 mm film frame, 36 by 24 mm: EXIF FocalLengthIn35mmFilm (tag 0xA405, EXIF 2.32 / CIPA
-# DC-008) is the focal length that gives the same view on it
 frame_mm = [36.0, 24.0]
-# an equirectangular panorama spans 360 by 180 degrees: two to one
 pano_aspect = 2.0
-# titles per prop=imageinfo request: the MediaWiki API's limit for clients without the apihighlimits
-# right (https://www.mediawiki.org/wiki/API:Query#Specifying_pages)
 titles_per_request = 50

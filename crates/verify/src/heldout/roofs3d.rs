@@ -1,12 +1,3 @@
-//! Roofs against external 3D building models (EVL-081): where a LoD2 model source (a manifest
-//! under `sources/`, withheld from the rebuild) states a building's ground, eave and ridge heights,
-//! roof form and face count, the map building on the same footprint is compared: the gap of each
-//! height (median and p90 abs error, bias), the share of ridges within `near_m`, the same form, the
-//! same number of faces; each beside always the median or the commonest stated value. Ported from
-//! the earlier `roof_audit.rs` (its near share and 30 m2 floor), per building rather than per lidar
-//! point, since the map holds forms, not faces. Where lidar built the map's roof and the model was
-//! made from the same lidar the gap is a fit diagnostic, not verification: `by_how` tells them.
-
 use super::buildings::Blds;
 use super::stats::{share, Cat, Num};
 use super::{need, Def, Holdout};
@@ -16,7 +7,6 @@ use map::claims::Claim;
 use observe::world::World;
 use serde_json::{json, Value};
 
-/// what a model states about one building (heights above its ground, ground as an altitude)
 #[derive(Default, Clone)]
 pub(crate) struct Stated {
     pub(crate) ground: Option<f64>,
@@ -26,7 +16,6 @@ pub(crate) struct Stated {
     pub(crate) faces: Option<f64>,
 }
 
-/// the map building's roof on the same footprint
 pub(crate) struct Drawn {
     pub(crate) base: f64,
     pub(crate) eave: f64,
@@ -35,7 +24,6 @@ pub(crate) struct Drawn {
     pub(crate) how: String,
 }
 
-/// every pair compared; `faces` gives a roof form's number of faces (None: not in the table)
 pub(crate) fn score(pairs: &[(Stated, Drawn)], faces: &dyn Fn(&str) -> Option<f64>, near_m: f64) -> Value {
     let (mut ground, mut eave, mut ridge, mut nface) = (Num::default(), Num::default(), Num::default(), Num::default());
     let (mut shape, mut face) = (Cat::default(), Cat::default());

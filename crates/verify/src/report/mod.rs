@@ -1,8 +1,3 @@
-//! The report of a built place: every configured check gathered into one `report.json`, each with
-//! a number or a named reason (EVL-091). A check that was configured and gave neither fails the
-//! run, so nothing drops out of a summary unseen. Also: determinism (a rebuild from the same
-//! inputs gives the same bytes) and floor-plan sheets of the map's interiors.
-
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -31,7 +26,6 @@ struct ServiceId {
     id: String,
 }
 
-/// a value that is a number (not NaN), or an object holding one somewhere
 fn has_number(v: &Value) -> bool {
     match v {
         Value::Number(n) => n.as_f64().is_some_and(f64::is_finite),
@@ -41,17 +35,13 @@ fn has_number(v: &Value) -> bool {
     }
 }
 
-/// the reason a result gives for having no number, if any
 fn reason(v: &Value) -> Option<String> {
     ["reason", "missing_truth", "not_compared"].iter().find_map(|k| v.get(*k).and_then(Value::as_str).map(String::from))
 }
 
-/// gather the place's results; returns the report and the configured items with neither a number
-/// nor a reason
 pub fn gather(dir: &Path) -> Result<(Value, Vec<String>)> {
     let read = |p: &Path| -> Option<Value> { serde_json::from_slice(&std::fs::read(p).ok()?).ok() };
     let mut missing = vec![];
-    // coherence: every check tested something or says it found nothing to test
     let check = read(&dir.join("check.json"));
     match &check {
         None => missing.push("coherence: check.json (run `mapmaker check`)".into()),
@@ -63,7 +53,6 @@ pub fn gather(dir: &Path) -> Result<(Value, Vec<String>)> {
             }
         }
     }
-    // held-out: every holdout of defs/verify.toml has a result with a number or a reason
     let names: VerifyNames = map::defs::load("verify")?;
     let held = read(&dir.join("verify.json"));
     let held_list = held.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
@@ -78,7 +67,6 @@ pub fn gather(dir: &Path) -> Result<(Value, Vec<String>)> {
             }
         }
     }
-    // photos: every configured service has a report with photos compared, or a reason
     let svcs: PhotoServices = map::defs::load("photos")?;
     let mut photos = serde_json::Map::new();
     for path in &svcs.services {
@@ -98,8 +86,6 @@ pub fn gather(dir: &Path) -> Result<(Value, Vec<String>)> {
     if pose.is_none() {
         missing.push("photos: pose_accuracy.json (run `mapmaker photos-pose`)".into());
     }
-    // observation survival (observe/survival.rs, written in the ledger): integrity, not accuracy;
-    // a kind that dropped observed claims with no ledger line naming why is listed as missing
     let survival = read(&dir.join("ledger.json")).map(|l| l["output"]["survival"].clone()).unwrap_or(Value::Null);
     match survival.as_object() {
         None => missing.push("survival: ledger.json has no survival (rebuild the place)".into()),
@@ -117,8 +103,6 @@ pub fn gather(dir: &Path) -> Result<(Value, Vec<String>)> {
     Ok((report, missing))
 }
 
-/// `mapmaker report <map dir>`: writes report.json and lists the configured checks that have neither
-/// a number nor a reason
 pub fn run(dir: &Path) -> Result<()> {
     let (report, missing) = gather(dir)?;
     std::fs::write(dir.join("report.json"), serde_json::to_vec_pretty(&report)?)?;

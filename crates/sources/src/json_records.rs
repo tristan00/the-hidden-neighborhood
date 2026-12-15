@@ -1,11 +1,3 @@
-//! A JSON API answering a list of records around a point (species counts, count points): the
-//! manifest's request, paged by a page number until a short page, the records at a JSON pointer,
-//! each flattened to dotted field names and turned into claims by the manifest's rules. A record
-//! is placed at its own coordinates when the manifest names their fields, else at the centre.
-//! Services that answer by area rather than by box are reached through lookups first: each GETs a
-//! URL at the point (or with an earlier lookup's value) and takes one value (an area's code, a
-//! service's id for it), and the records are then kept to those inside the square.
-
 use anyhow::{Context, Result};
 use map::claims::{Claim, Geom};
 use map::proj::Proj;
@@ -18,16 +10,11 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Lookup {
-    /// the value's name in later URLs ({name})
     name: String,
-    /// {lat} {lon} and earlier lookups' names
     url: String,
-    /// JSON pointer to the value in the answer
     pointer: String,
-    /// strip leading ASCII '0' characters from the looked-up code (e.g. "0810" -> "810")
     #[serde(default)]
     trim_leading_zero: bool,
-    /// left-pad numeric codes with ASCII '0' to this width (e.g. 180 -> "0180")
     #[serde(default)]
     pad_zero_width: Option<usize>,
 }
@@ -37,24 +24,16 @@ pub(crate) struct Lookup {
 struct Params {
     #[serde(default)]
     lookups: Vec<Lookup>,
-    /// keep only records whose coordinates lie in the square
     #[serde(default)]
     in_box: bool,
-    /// one page: {lat} {lon} {s} {w} {n} {e} (degrees), {radius} (the square's half-size in
-    /// `radius_unit_m` metres), {page} (from 1)
     url: String,
-    /// JSON pointer to the records in an answer
     records: String,
-    /// records on a full page: a shorter page is the last
     per_page: usize,
-    /// pages read at most; more is an error, not a silent cut
     max_pages: usize,
-    /// fields holding a record's latitude and longitude (degrees)
     #[serde(default)]
     lat_field: Option<String>,
     #[serde(default)]
     lon_field: Option<String>,
-    /// metres in the unit the service takes {radius} in (1 when it takes metres)
     #[serde(default = "one")]
     radius_unit_m: f64,
 }
@@ -63,8 +42,6 @@ fn one() -> f64 {
     1.0
 }
 
-/// the lookups' values in order (name, value), each URL filled with the point and the values
-/// before it; Err(why) when a service has no value for the point (nothing there, not a failure)
 pub(crate) fn resolve(lookups: &[Lookup], lat: f64, lon: f64, dir: &std::path::Path) -> Result<std::result::Result<Vec<(String, String)>, String>> {
     let f = |x: f64| format!("{x:.5}");
     let mut found: Vec<(String, String)> = vec![];
@@ -92,7 +69,6 @@ pub(crate) fn resolve(lookups: &[Lookup], lat: f64, lon: f64, dir: &std::path::P
     Ok(Ok(found))
 }
 
-/// a URL with the lookups' values in place of their {names}
 pub(crate) fn fill(url: &str, found: &[(String, String)]) -> String {
     let mut u = url.to_string();
     for (k, v) in found {
@@ -101,14 +77,12 @@ pub(crate) fn fill(url: &str, found: &[(String, String)]) -> String {
     u
 }
 
-/// a record's fields (nested objects flattened to dotted names)
 fn fields(r: &Value) -> BTreeMap<String, Value> {
     let mut f = BTreeMap::new();
     crate::features::flatten("", r, &mut f);
     f
 }
 
-/// the records over all pages
 fn pages(p: &Params, first: &str, dir: &std::path::Path) -> Result<(Vec<Value>, bool)> {
     let mut all = vec![];
     let mut hit = true;
@@ -148,7 +122,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         let at = match (num(&p.lat_field), num(&p.lon_field), p.lat_field.is_some()) {
             (Some(la), Some(lo), _) if !p.in_box || (s..=n).contains(&la) && (w..=e).contains(&lo) => proj.fwd(la, lo),
             (Some(_), Some(_), _) => continue,
-            // a record that should carry its place and does not is left out
             (_, _, true) => continue,
             _ => geo::Coord { x: 0.0, y: 0.0 },
         };

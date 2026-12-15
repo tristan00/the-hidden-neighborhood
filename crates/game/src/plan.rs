@@ -1,8 +1,3 @@
-//! The plan: the seed, when the game starts (local solar time, from the place's longitude), the
-//! first day's sunrise and sunset, the weekend and the waste-collection day, how people dress,
-//! where a player starts, and which operations the place offers (those whose targets it has).
-//! Values: `defs/game/plan.toml`.
-
 use crate::grid::pass::{clear_spot, Walker};
 use crate::rng::Rng;
 use crate::{access, body, def, households, path, schedule, Ctx};
@@ -30,12 +25,10 @@ pub struct PlanDef {
     pub days: u32,
     pub horizon_deg: f64,
     pub search_min: f64,
-    /// a date and its ISO weekday, from which every other date's weekday is counted
     pub weekday_anchor: (String, u32),
     pub operation: Vec<OpDef>,
 }
 
-/// an ISO 8601 date starts with its four-digit year
 pub const YEAR_DIGITS: usize = 4;
 
 pub fn pd() -> Result<PlanDef> {
@@ -46,7 +39,6 @@ pub fn seed() -> Result<u64> {
     Ok(pd()?.seed)
 }
 
-/// what the schedules need of the calendar
 pub struct Calendar {
     pub start: String,
     pub days: u32,
@@ -55,7 +47,6 @@ pub struct Calendar {
     pub weekend: Vec<u32>,
     pub waste_day: u32,
     pub waste_day_from: String,
-    /// ISO weekday and hour of the start
     pub day: u32,
     pub hour: f64,
 }
@@ -65,13 +56,11 @@ fn ymd(s: &str) -> Option<(i64, u32, u32)> {
     Some((d.next()?.parse().ok()?, d.next()?.parse().ok()?, d.next()?.parse().ok()?))
 }
 
-/// days from 1 January of year 0 of the proleptic Gregorian calendar
 fn day_number(y: i64, m: u32, d: u32) -> i64 {
     let before: i64 = (0..y).map(|yy| map::calendar::year_days(yy) as i64).sum();
     before + map::calendar::month_days(y)[..m as usize - 1].iter().map(|x| *x as i64).sum::<i64>() + d as i64
 }
 
-/// the ISO weekday (1 Monday .. 7 Sunday) of a date
 pub fn weekday(p: &PlanDef, date: &str) -> Result<u32> {
     let (y, m, d) = ymd(date).with_context(|| format!("date {date}"))?;
     let (ay, am, ad) = ymd(&p.weekday_anchor.0).context("defs/game/plan.toml weekday_anchor")?;
@@ -80,7 +69,6 @@ pub fn weekday(p: &PlanDef, date: &str) -> Result<u32> {
     Ok(((p.weekday_anchor.1 as i64 - 1 + off) % week + 1) as u32)
 }
 
-/// sunrise and sunset (local solar hours) on a date at the map's place
 fn sun(map: &Map, p: &PlanDef, date: &str) -> (f64, f64) {
     let hours_per_deg = HOURS_PER_DAY / DEG_TURN;
     let off = map.meta.lon * hours_per_deg;
@@ -100,7 +88,6 @@ fn sun(map: &Map, p: &PlanDef, date: &str) -> (f64, f64) {
     (rise, set)
 }
 
-/// the ISO weekday most lots' stated waste days begin with ("Mon, Thu": Monday), if any lot has one
 fn stated_waste_day(map: &Map) -> Option<u32> {
     let mut count = [0usize; map::calendar::WEEK_DAYS as usize];
     for l in &map.lots {
@@ -119,8 +106,6 @@ pub fn calendar(map: &Map, seed: u64) -> Result<Calendar> {
     let (sunrise, sunset) = sun(map, &p, &p.start);
     let census = households::census(map)?;
     let weekend = census.as_ref().map(|k| k.weekend.clone()).unwrap_or_default();
-    // the day the lots' published collection zones name most (their first refuse day); where no
-    // source gives one, drawn among the working days, filled
     let (waste_day, waste_day_from) = match stated_waste_day(map) {
         Some(d) => (d, "observed".to_string()),
         None => {
@@ -149,7 +134,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             (!targets.is_empty()).then(|| Operation { name: o.name.clone(), targets, roles: o.roles.clone(), night_only: o.night_only })
         })
         .collect();
-    // the player starts on the largest piece of ground a person walks, nearest the map's centre
     let g = c.grid()?;
     let private = access::private_lots(c.map)?;
     let person = body::all()?.remove("person").context("the person body")?;
@@ -160,8 +144,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         *size.entry(*pt).or_default() += 1;
     }
     let main = size.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))).map(|x| *x.0);
-    // on the pavement in front of a home, not an island between carriageways: the kerb points
-    // homes' front paths reach (homes), the one nearest the map's centre
     let pd = path::pd()?;
     let kerbs: std::collections::BTreeSet<usize> =
         c.layer.homes.iter().filter(|h| h.unit == 0).filter_map(|h| path::nearest(&w, h.kerb, pd.snap)).filter(|k| g.lot[*k] == 0).collect();

@@ -1,9 +1,3 @@
-//! Roof faces from fitted planes: each sample cell labelled with its plane; every footprint cell
-//! inside the outline takes the label of the nearest labelled cell (the wall inset, stray and
-//! unexplained cells go to their neighbours); each plane's cells become polygons (cell steps
-//! simplified away, clipped to the outline) whose corners take the plane's height there. Faces
-//! steeper than `max_slope` (a wall's returns caught by a plane) are left out.
-
 use super::planes::Fit;
 use crate::fit::z_at;
 use map::grid::Mask;
@@ -14,17 +8,11 @@ use serde::Deserialize;
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct FaceDef {
-    /// cell steps smaller than this (m) are simplified away
     pub simplify: f64,
-    /// faces smaller than this (m2) are left out
     pub min_area: f64,
-    /// faces steeper than this (degrees) are walls, not roof
     pub max_slope: f64,
 }
 
-/// the faces of one roof: samples (x, y, height) `step` apart and their fit, over the outline.
-/// A plane's label only spreads into cells whose extrapolated height stays within the plane's
-/// measured vertical range plus one inset-step margin (never plunging into a lower wing or ground).
 pub fn faces(pts: &[[f64; 3]], fit: &Fit, poly: &geo::MultiPolygon, step: f64, inset: f64, tol: f64, d: &FaceDef) -> Vec<RoofFace> {
     let Some(bb) = geo::BoundingRect::bounding_rect(poly) else { return vec![] };
     let (x0, y0) = ((bb.min().x / step).floor() * step - step, (bb.min().y / step).floor() * step - step);
@@ -52,7 +40,6 @@ pub fn faces(pts: &[[f64; 3]], fit: &Fit, poly: &geo::MultiPolygon, step: f64, i
     }
     let mut inside = Mask::empty(nx, ny, x0, y0, step);
     inside.fill(poly, true);
-    // labels spread out to unlabelled cells inside the outline, bounded by each plane's height span
     loop {
         let mut next = label.clone();
         let mut grew = false;
@@ -120,9 +107,7 @@ mod tests {
     fn steep_plane_does_not_plunge_across_unlabelled_extension() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         map::defs::init(&root);
-        // 10x10 main block at x in [0, 10] with a 10 m flat extension out to x = 20
         let poly = gx::mp(gx::poly(vec![P { x: 0.0, y: 0.0 }, P { x: 20.0, y: 0.0 }, P { x: 20.0, y: 10.0 }, P { x: 0.0, y: 10.0 }, P { x: 0.0, y: 0.0 }]));
-        // 45-deg roof slope z = 10 - x over x in [0, 4] (heights 6..10 m); extension cells unlabelled
         let mut pts = vec![];
         let mut label = vec![];
         for ix in 1..=7 {

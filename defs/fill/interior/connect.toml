@@ -1,19 +1,6 @@
-# fill/interior/connect: inner doors, stairs and hatches, and the hollows in walls. Doors join the
-# rooms of a level as a spanning tree grown from the room the front door (or the stair) opens into,
-# each step taking the cheapest door: the rarer a door between two kinds of room is in the
-# floor-plan corpus (floor_plans.toml [links]), the dearer. A kind of room that nearly always has
-# one door in the corpus is a dead end: no way is made through it while another exists.
-
-# a kind whose rooms have exactly one door in at least this share of the corpus (floor_plans.toml
-# [room] one_door) is a dead end. Bathrooms (0.898) are; bedrooms (0.840) and stores (0.772) pass
-# a way on often enough in the corpus not to be
 dead_end_share = 0.85
-# a room only a dead end leads to, of these kinds (or a dead-end kind itself), is made part of the
-# dead end: a store behind a bathroom is its cupboard, a second bathroom behind one is one bathroom
-# (the corpus's stores are 2.26 m2 at the median, floor_plans.toml: a cupboard's size)
 merge_behind = ["store"]
 
-# kinds of room the corpus does not have, linked like one it has
 [link_like]
 office = "bedroom"
 classroom = "bedroom"
@@ -26,40 +13,19 @@ attic = "store"
 crawlspace = "store"
 
 [door]
-# walls are sampled every `sample` m to find which rooms face each other across them (the earlier
-# versions' 0.2 m, remote interior.rs:755-790: a door's frame is placed to that step)
 sample = 0.2
-# inner door height (m): 2.01 m nominal, DIN 18101:2014 table 1; 6 ft 8 in (2.03 m) is the US stock
-# height
 height = 2.01
-# the gap (m) under a closed inner door: the 10 mm undercut England's Approved Document F (2010)
-# asks of inner doors so air passes between rooms
 gap = 0.010
-# a door keeps this much (m) of wall between its leaf and a corner or another wall (the latch-side
-# clearance of ICC A117.1-2017 404.2.4.1, push side)
 side = 0.305
-# rooms the corpus often leaves open to each other (floor_plans.toml [room] no_door: kitchens 0.265,
-# dining rooms 0.551): between these kinds a link is an opening without a leaf, as wide as the shared
-# wall leaves, in that share of buildings (the first kind's no_door share)
 open_pairs = [["kitchen", "living"], ["dining", "living"], ["dining", "kitchen"]]
 
 [stair]
-# IRC 2021 R311.7: risers at most 7 3/4 in (0.197 m), treads at least 10 in (0.254 m), at least
-# 36 in (0.914 m) wide, 6 ft 8 in (2.032 m) headroom
 max_rise = 0.197
 min_going = 0.254
 width = 0.914
-# a flight that does not fit straight turns once on a landing as deep as the stair is wide (R311.7.6)
-# into a second flight beside the first
 
-# an opening into the attic from the top storey: 22 x 30 in (0.559 x 0.762 m), IRC 2021 R807.1
 hatch = [0.559, 0.762]
 
 [cavity]
-# the hollow (m) inside an outer wall of each material: a stud bay (2x4, 89 mm; IRC table R602.3(5))
-# in timber frame; the cavity of a cavity wall, 50-100 mm (Approved Document A diagram 4; BS EN
-# 1996-1-1), taken as 0.075; solid stone, concrete and metal-clad walls have none
 wall = { wood = 0.089, timber_framing = 0.089, brick = 0.075, block = 0.075 }
-# a pipe chase rises from the lowest bathroom to the top level: a 3-4 in soil stack (the least drain
-# a WC may have under the plumbing codes, e.g. IPC 2021 section 710) in its boxing, 0.15 m clear
 chase = 0.15

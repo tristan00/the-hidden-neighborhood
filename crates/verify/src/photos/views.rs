@@ -1,10 +1,3 @@
-//! Named viewpoints of a built map (EVL-113), for repeatable review beside the street photos:
-//! `street` (on the sidewalk, or at the kerb where there is none, looking along the street),
-//! `shop` (facing a business's door from as far as its wall's width fills the view) and `garden`
-//! (the point of a home's lot farthest from its buildings and edges, looking at the home). Drawn
-//! at a seeded random choice of streets, shops and lots; the poses are written for mapview
-//! (`views/poses.json`) and rendered headless.
-
 use map::schema::{Building, Map, Street};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -15,9 +8,7 @@ use super::sheet::Rng;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ViewsDef {
-    /// viewpoints of each kind per map
     per_kind: usize,
-    /// render size (px) and horizontal field of view (degrees)
     size: [u32; 2],
     hfov: f64,
 }
@@ -27,7 +18,6 @@ struct RenderCamera {
     eye: f64,
 }
 
-/// the point and the unit direction at the middle of a line (by length)
 fn middle(l: &[[f64; 2]]) -> Option<([f64; 2], [f64; 2])> {
     let len: f64 = l.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
     let mut left = len / 2.0;
@@ -46,17 +36,14 @@ fn bearing(u: [f64; 2]) -> f64 {
     u[0].atan2(u[1]).to_degrees().rem_euclid(map::units::DEG_TURN)
 }
 
-/// on the sidewalk's middle (else at the kerb) of the street's side that has one, looking along it
 fn street_view(s: &Street) -> Option<([f64; 2], f64)> {
     let (p, u) = middle(&s.line)?;
-    // the right side first (index 1), else the left; left of the direction is (-u.y, u.x)
     let side = if s.sidewalk[1] > 0.0 || s.sidewalk[0] == 0.0 { 1 } else { 0 };
     let off = s.half[side] + s.verge[side] + s.sidewalk[side] / 2.0;
     let n = if side == 1 { [u[1], -u[0]] } else { [-u[1], u[0]] };
     Some(([p[0] + n[0] * off, p[1] + n[1] * off], bearing(u)))
 }
 
-/// in front of a business's door, as far out as the wall holding it needs to fill the view
 fn shop_view(b: &Building, hfov: f64) -> Option<([f64; 2], f64)> {
     let door = b.doors.first()?;
     let ring = b.rings.first()?;
@@ -66,8 +53,6 @@ fn shop_view(b: &Building, hfov: f64) -> Option<([f64; 2], f64)> {
     Some(([door.p[0] + door.dir[0] * dist, door.p[1] + door.dir[1] * dist], bearing([-door.dir[0], -door.dir[1]])))
 }
 
-/// the point of a lot farthest from its edges and its buildings (a grid of the scene's cell),
-/// looking at its home's centre
 fn garden_view(m: &Map, lot: &map::schema::Lot, cell: f64) -> Option<([f64; 2], f64)> {
     let home = m.buildings.get(lot.house?)?;
     let ring = lot.rings.first()?;
@@ -93,7 +78,6 @@ fn garden_view(m: &Map, lot: &map::schema::Lot, cell: f64) -> Option<([f64; 2], 
     Some((q, bearing([c[0] / n - q[0], c[1] / n - q[1]])))
 }
 
-/// the named viewpoints of a map: (name, x, y, heading)
 pub(crate) fn viewpoints(m: &Map, per_kind: usize, seed: u64, hfov: f64, cell: f64) -> Vec<(String, [f64; 2], f64)> {
     let mut rng = Rng::new(seed);
     let mut pick = |n: usize| -> Vec<usize> {
@@ -111,7 +95,6 @@ pub(crate) fn viewpoints(m: &Map, per_kind: usize, seed: u64, hfov: f64, cell: f
     out
 }
 
-/// write `<dir>/views/poses.json` and render it with mapview; returns the poses
 pub fn run(dir: &Path) -> Result<Vec<Value>> {
     let d: super::Def = map::defs::load("photos")?;
     let v = &d.views;

@@ -1,6 +1,3 @@
-//! Stated colours (a tag such as `building:colour`): `#rgb`, `#rrggbb` or a CSS colour name from
-//! `defs/colours.toml`. Anything else is not a colour this reads, and the caller counts it.
-
 use crate::defs;
 use crate::units::HEX_RADIX;
 use serde::Deserialize;
@@ -23,7 +20,6 @@ struct Def {
 
 static D: OnceLock<Def> = OnceLock::new();
 
-/// a three-digit hex colour (CSS Color Module Level 4, 5.2) doubles each digit (`#abc` is `#aabbcc`): digit x 0x11
 const SHORT_HEX: u8 = 17;
 
 fn hex(s: &str) -> Option<[u8; 3]> {
@@ -39,7 +35,6 @@ fn hex(s: &str) -> Option<[u8; 3]> {
     }
 }
 
-/// the colour a source states, if it is one this reads
 pub fn parse(s: &str) -> Option<[u8; 3]> {
     let t = s.trim().to_lowercase();
     if let Some(c) = hex(&t) {
@@ -49,8 +44,6 @@ pub fn parse(s: &str) -> Option<[u8; 3]> {
     defs::once(&D, "colours").names.get(&name).and_then(|h| hex(h))
 }
 
-/// WCAG 2 relative luminance of an sRGB colour (WCAG 2.1, "relative luminance"): each channel
-/// linearised, weighted 0.2126, 0.7152, 0.0722
 pub fn luminance(c: [u8; 3]) -> f64 {
     let d = defs::once(&D, "colours");
     let lin = |v: u8| {
@@ -64,14 +57,12 @@ pub fn luminance(c: [u8; 3]) -> f64 {
     (0..3).map(|k| d.luminance[k] * lin(c[k])).sum()
 }
 
-/// WCAG 2 contrast ratio of two colours, (L1 + 0.05) / (L2 + 0.05) with L1 the lighter
 pub fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
     let f = defs::once(&D, "colours").contrast_flare;
     let (x, y) = (luminance(a), luminance(b));
     (x.max(y) + f) / (x.min(y) + f)
 }
 
-/// a stable pick among n by a key (the same key always picks the same one): FNV-1a 64-bit
 pub fn pick(key: &str, n: usize) -> usize {
     let d = defs::once(&D, "colours");
     let num = |s: &str| u64::from_str_radix(s, HEX_RADIX).unwrap_or_else(|e| panic!("defs/colours.toml FNV constant {s}: {e}"));

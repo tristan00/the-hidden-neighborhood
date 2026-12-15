@@ -1,8 +1,3 @@
-//! Wires: each span between two points of a wire's line hangs in a catenary from the height the map
-//! gives at both ends, its sag a share of the span (defs/render/wires.toml), drawn as a thin tube
-//! in pieces, laid over the ground (heights are over the ground under the wire). One conductor per
-//! wire: the map states no conductor count.
-
 use anyhow::Result;
 use map::schema::Map;
 use render_kit::plane::dir;
@@ -12,26 +7,18 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Def {
-    /// conductor radius (m)
     radius: f64,
-    /// sides of the tube
     sides: usize,
-    /// the lowest point of a span sags this share of its length under the line between its ends
     sag: f64,
-    /// pieces a span is drawn in
     pieces: usize,
     colour: Rgb,
 }
 
-/// the height of a catenary at u (0..1 along a span of length l between ends at za and zb) whose
-/// lowest point sags s under the chord at mid-span
 pub fn hang(za: f64, zb: f64, l: f64, s: f64, u: f64) -> f64 {
     let chord = za + (zb - za) * u;
     if s <= 0.0 || l <= 0.0 {
         return chord;
     }
-    // y = a (cosh(x / a) - 1) with x from -l/2 to l/2; a from the sag: s = a (cosh(l / 2a) - 1),
-    // solved by bisection on a
     let sag = |a: f64| a * ((l / (2.0 * a)).cosh() - 1.0);
     let (mut lo, mut hi) = (f64::MIN_POSITIVE, l * l / s);
     for _ in 0..(f64::MANTISSA_DIGITS as usize) {

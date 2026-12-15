@@ -1,31 +1,18 @@
-# Scripted review captures (tools/capture.py): offline frames of a built map by the viewer (mapview
-# --poses), gathered into labelled contact sheets. Which places are framed is a seeded random draw
-# over the map's own buildings, streets and junctions (never a hand-picked list), so the sheets are
-# representative and the same run gives the same sheets.
-
-# the viewer (cargo build --release -p render)
 exe = "target/release/mapview"
 seed = 1
-# frame size (px) and the sheet's columns, the label strip under each frame (px)
 size = [960, 540]
 columns = 4
 label = 22
 
-# Route sheet: stops along the map's streets, each framed at street eye height looking along the
-# street, at each hour (morning, noon, evening, night) and in each camera mode
 [route]
 stops = 6
 hours = [8.0, 13.0, 18.0, 21.5]
-# eye: 1.6 m (a standing adult's eye, defs/render/camera.toml eye), level; oblique: 25 m up
-# looking down 35 degrees; top: straight down over a 120 m span
 modes = [
   { name = "eye", z = 1.6, pitch = 0.0 },
   { name = "oblique", z = 25.0, pitch = -35.0 },
   { name = "top", span = 120.0 },
 ]
 
-# Building sheets: roofs (straight down over each, 3 times its longest side) and styles (from
-# the street side, 2.5 times its height back, at eye height looking up 10 degrees)
 [buildings]
 count = 12
 roof_span = 3.0
@@ -34,7 +21,6 @@ style_pitch = 10.0
 style_z = 1.6
 hour = 13.0
 
-# Junction and lot sheets: each from four sides, 30 m back and 15 m up, looking down 25 degrees
 [corners]
 count = 6
 sides = 4
@@ -43,9 +29,6 @@ z = 15.0
 pitch = -25.0
 hour = 13.0
 
-# Studio sheets: each figure kind (defs/render/figures_kinds.toml) alone on an empty flat map,
-# framed from `angles` sides at `back` body sizes away, in each gait at `phases` moments across a
-# second (the locomotion check: a stride's phases side by side); age in years (adults)
 [studio]
 angles = 4
 back = 2.5
@@ -56,9 +39,7 @@ age = 30.0
 size_m = 0.6
 person_size_m = 1.7
 hour = 13.0
-# the empty studio map: 20 m half size on the equator (any place would do: it only sets the sun)
 lat = 0.0
 lon = 0.0
 half_size = 20.0
-# speeds by eye: a stroll and a run for a fox-sized animal or an adult
 gaits = [{ gait = "still", speed = 0.0 }, { gait = "walk", speed = 1.0 }, { gait = "run", speed = 3.0 }]

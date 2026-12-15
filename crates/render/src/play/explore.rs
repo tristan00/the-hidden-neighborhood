@@ -1,8 +1,3 @@
-//! The explored map (GAM305): the ground the player has been near, in cells over the map's square,
-//! saved with each save (a file beside the run's log). The big map (the map key) is fitted to what
-//! is explored and greys the rest; it marks the player's goal, the followed body and the named
-//! viewpoints; a click on it sends the player there (click-to-go). Values in defs/render/play.toml.
-
 use super::Play;
 use crate::camera::views::Views;
 use crate::defs::Defs;
@@ -14,7 +9,6 @@ use bevy::window::PrimaryWindow;
 
 #[derive(Resource, Clone)]
 pub struct Explored {
-    /// cells across the map's square, and the square's half side (m)
     pub n: usize,
     pub half: f64,
     pub seen: Vec<bool>,
@@ -30,14 +24,12 @@ impl Explored {
     fn cell(&self) -> f64 {
         2.0 * self.half / self.n as f64
     }
-    /// whether the cell containing `p` has been explored
     pub fn is_seen(&self, p: [f64; 2]) -> bool {
         let c = self.cell();
         let i = ((p[0] + self.half) / c).floor() as i64;
         let j = ((p[1] + self.half) / c).floor() as i64;
         (0..self.n as i64).contains(&i) && (0..self.n as i64).contains(&j) && self.seen[j as usize * self.n + i as usize]
     }
-    /// the cells within `r` m of a point are explored
     pub fn see(&mut self, p: [f64; 2], r: f64) {
         let c = self.cell();
         let at = |v: f64| ((v + self.half) / c).floor() as i64;
@@ -54,9 +46,6 @@ impl Explored {
             }
         }
     }
-    /// the explored square's centre and side (m), with a margin: the whole of every explored cell
-    /// (the fog greys whole cells, so a fit to their centres would cut the outer half of the edge
-    /// cells off)
     pub fn bounds(&self, margin: f64) -> Option<([f64; 2], f64)> {
         let c = self.cell();
         let mut b: Option<[f64; 4]> = None;
@@ -78,21 +67,16 @@ impl Explored {
         let bytes: Vec<u8> = self.seen.iter().map(|s| *s as u8).collect();
         Ok(std::fs::write(p, bytes)?)
     }
-    /// a saved explored map, where it fits this one (otherwise nothing is explored)
     pub fn load(&mut self, p: &std::path::Path) {
         let b = std::fs::read(p).unwrap_or_default();
         self.seen = if b.len() == self.seen.len() { b.iter().map(|x| *x != 0).collect() } else { vec![false; self.seen.len()] };
         self.changed = true;
         self.fit_dirty = true;
     }
-    /// composite big-map overlay (north up): unexplored fog for wild players + translucent
-    /// kingdom territory tint & crisp ward borders on visible cells (and everywhere for observers)
     fn overlay_image(&self, grey: [u8; 4], sim: &sim::world::Sim, observer: bool) -> Image {
         let n = self.n;
         let c = self.cell();
         let has_kingdoms = !sim.kingdoms.is_empty();
-        // classify every cell's controlling kingdom (base ward + skirmish border shifts) so borders
-        // are drawn only between neighboring kingdoms, never along fog-of-war edges
         let mut ctrl: Vec<Option<usize>> = vec![None; n * n];
         if has_kingdoms {
             for j in 0..n {
@@ -150,7 +134,6 @@ enum MarkerStyle {
     Dot,
 }
 
-/// the fog/territory image over the big map, and its high-contrast marker badges, under the minimap's inset
 pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFonts>, explored: Res<Explored>, inset: Query<Entity, Added<Inset>>, mut images: ResMut<Assets<Image>>) {
     let d = &defs.play;
     let badge_fs = (defs.ui.font_size * 0.78).max(10.5) as f32;
@@ -186,7 +169,6 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFo
     }
 }
 
-/// updates the explored area and big-map fit BEFORE `minimap::follow` so opening the big map never flashes for 1 frame
 pub fn update_fit(defs: Res<Defs>, play: Res<Play>, mut explored: ResMut<Explored>, mut plan: ResMut<Plan>, mut last_cell: Local<Option<[i64; 2]>>) {
     let d = &defs.play;
     let s = &play.rec.sim;
@@ -197,7 +179,6 @@ pub fn update_fit(defs: Res<Defs>, play: Res<Play>, mut explored: ResMut<Explore
             *last_cell = Some(cell);
         }
     }
-    // observers (person) see the full neighborhood cleanly on the big map without fog of war
     let observer = s.player.is_none_or(|i| s.agents[i].body.t.person);
     if explored.fit_dirty {
         plan.fit = if observer { None } else { explored.bounds(d.explore_m) };
@@ -205,7 +186,6 @@ pub fn update_fit(defs: Res<Defs>, play: Res<Play>, mut explored: ResMut<Explore
     }
 }
 
-/// the fog and the high-contrast icons follow the minimap's current viewport
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn follow(
     defs: Res<Defs>,
@@ -234,7 +214,6 @@ pub fn follow(
     let at = |p: [f64; 2]| [side / 2.0 + (p[0] - cx) * k, side / 2.0 - (p[1] - cy) * k];
     let my_kingdom = s.player.and_then(|i| s.agents[i].kingdom);
     let observer = s.player.is_none_or(|i| s.agents[i].body.t.person);
-    // composite territory borders + fog of war shown on the expanded big map for both wild players and observers
     let show_overlay = plan.big && (!observer || !s.kingdoms.is_empty());
     let overlay_sig = (observer, s.territory_rev);
     if show_overlay {
@@ -262,8 +241,6 @@ pub fn follow(
             }
         }
     }
-    // high-contrast markers: seats/goal/followed as dark-backed circular badges with colored rim,
-    // rulers as bold star badges, and wildlife as crisp outlined kingdom-colored dots
     let col = |c: [u8; 3]| Color::srgb_u8(c[0], c[1], c[2]);
     let mut marks: Vec<(String, [f64; 2], Color, bool, MarkerStyle)> = vec![];
     if let Some(g) = &play.goal {
@@ -283,7 +260,6 @@ pub fn follow(
             }
         }
     }
-    // active military campaign markers (Border Skirmish, Stash Raid, Defence) & quest target
     for c in &s.campaigns {
         if observer || c.player_joined || my_kingdom == Some(c.attacker) || my_kingdom == Some(c.target_kingdom) || explored.is_seen(c.objective) {
             let (icon, rgb) = match c.kind {
@@ -373,8 +349,6 @@ pub struct ClickUi<'w, 's> {
     kingdom_cards: Query<'w, 's, (&'static super::overlay::KingdomCard, &'static ComputedNode, &'static bevy::ui::UiGlobalTransform)>,
 }
 
-/// a click on the big map (or a kingdom card / action chip in its sidebar) sends the player there
-/// or executes the clicked diplomacy/campaign/membership command
 #[allow(clippy::too_many_arguments)]
 pub fn click(
     mut commands: Commands,
@@ -420,7 +394,6 @@ pub fn click(
         }
         sound.write(crate::audio::Play::ui("click"));
     };
-    // clickable diplomacy / campaign / join-leave buttons inside the Living Kingdoms sidebar
     let phys = w.physical_cursor_position();
     for (super::overlay::KingdomActionBtn(slot_idx, btn_idx), node, at) in &ui.kingdom_btns {
         if node.size.y > 0.0 && crate::ui::settings::node_hovered(phys, node, at) {
@@ -442,7 +415,6 @@ pub fn click(
             return;
         }
     }
-    // clicking a kingdom card in the Living Kingdoms sidebar sets a waypoint (or moves the sky camera) to its seat
     for (super::overlay::KingdomCard(slot_idx), node, at) in &ui.kingdom_cards {
         if node.size.y > 0.0 && crate::ui::settings::node_hovered(phys, node, at) {
             let target_seat = {

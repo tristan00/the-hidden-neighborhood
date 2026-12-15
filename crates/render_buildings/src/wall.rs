@@ -1,13 +1,5 @@
-//! A ring of wall with its openings cut: each edge split into vertical strips wherever an opening
-//! starts or ends; in each strip the wall is drawn between the openings over it, from the foot up
-//! to the top (the eave, or the roof over a gable); each opening's reveal (its jambs, head and sill
-//! faces) runs back into the wall to the depth the map gives. Below the ground floor the wall is the
-//! plinth. Openings are placed by distance along the ring, so one on a run of nearly straight edges
-//! (a curved wall) is cut from each edge it crosses.
-
 use render_kit::{Builder, Paint, Pt};
 
-/// an opening as the wall sees it: from s0 to s1 along the ring, from z0 to z1, `reveal` deep
 pub struct Hole {
     pub s0: f64,
     pub s1: f64,
@@ -16,14 +8,10 @@ pub struct Hole {
     pub reveal: f64,
 }
 
-/// how a ring of wall is drawn
 pub struct Ring<'a> {
-    /// the ring's points (open), with a point wherever the top bends
     pub pts: &'a [Pt],
-    /// +1: out is right of the ring's direction; -1: left
     pub out_sign: f64,
     pub foot: f64,
-    /// the ground floor: below it the wall is the plinth
     pub floor: f64,
     pub top: &'a dyn Fn(Pt) -> f64,
     pub wall: &'a Paint,
@@ -62,7 +50,6 @@ pub fn draw(b: &mut Builder, r: &Ring, holes: &[Hole]) {
                 band(b, r, p, q, z, h.z0.min(tp.min(tq)));
                 z = z.max(h.z1);
             }
-            // up to the top: square to the lower of its ends, then the slope under a gable
             let low = tp.min(tq);
             band(b, r, p, q, z, low);
             let z = z.max(low);
@@ -70,9 +57,6 @@ pub fn draw(b: &mut Builder, r: &Ring, holes: &[Hole]) {
                 wall_quad(b, r.out_sign, [p[0], p[1], z.min(tp)], [q[0], q[1], z.min(tq)], [q[0], q[1], tq], [p[0], p[1], tp], r.wall);
             }
         }
-        // the reveals: jambs where an opening ends on this edge, head and sill along its span here,
-        // each wound so its normal points into the opening for accurate sky occlusion and shadow bias,
-        // with subtle recess self-shadowing (head darkest under lintel, jambs shaded, sill catching sky)
         let reveal_paint = |factor: f64| {
             let mut p = r.wall.clone();
             p.colour = render_kit::scale(r.wall.colour, factor);
@@ -111,7 +95,6 @@ pub fn draw(b: &mut Builder, r: &Ring, holes: &[Hole]) {
     }
 }
 
-/// a vertical wall face wound so its normal faces outward (`out_sign` > 0: right of p->q)
 fn wall_quad(b: &mut Builder, out_sign: f64, p0: [f64; 3], q0: [f64; 3], q1: [f64; 3], p1: [f64; 3], paint: &Paint) {
     if out_sign < 0.0 {
         b.quad(q0, p0, p1, q1, paint);
@@ -120,7 +103,6 @@ fn wall_quad(b: &mut Builder, out_sign: f64, p0: [f64; 3], q0: [f64; 3], q1: [f6
     }
 }
 
-/// solid wall from z0 to z1 between p and q: plinth below the floor, wall above
 fn band(b: &mut Builder, r: &Ring, p: Pt, q: Pt, z0: f64, z1: f64) {
     if z1 <= z0 {
         return;
@@ -159,7 +141,6 @@ mod tests {
             }
         }
         assert_eq!(reveals, 8, "expected 4 reveal quads (8 triangles)");
-        // head reveal is shaded darker than exterior wall for recessed window depth
         let min_r = m.colours.iter().map(|c| c[0]).min().unwrap_or(255);
         assert!(min_r < 170, "expected darkened head/jamb reveal colours, got min_r={min_r}");
     }

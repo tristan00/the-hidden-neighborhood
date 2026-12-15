@@ -1,9 +1,3 @@
-//! The minimap: the map's top view, rendered once at start by an orthographic camera into an image
-//! (the same pieces, materials and light as the 3D view), shown in a rounded top-right inset
-//! holding `minimap_span` m around the camera, north up, with a high-contrast bearing arrow.
-//! Pressing the map key (or clicking the inset) expands the whole map over a dark scrim, leaving
-//! clean non-overlapping room on the left when the living-kingdoms sidebar is shown.
-
 use super::hud::{compass, Help, HudVisible};
 use super::settings::Settings;
 use super::{
@@ -24,16 +18,11 @@ use render_kit::plane::line_near;
 
 #[derive(Resource)]
 pub struct Plan {
-    /// metres the image covers (square, centred on the map's origin)
     pub span: f64,
-    /// frames the plan camera has drawn
     pub frames: u32,
     pub big: bool,
-    /// true on the single frame clicking the small minimap opened `big` (prevents same-frame click-to-walk)
     pub opened_frame: bool,
-    /// the big map's fit, where a play run has explored some of the map: centre and side (m)
     pub fit: Option<([f64; 2], f64)>,
-    /// what the inset shows: the map point at its centre, px per metre and its side (px)
     pub shown: [f64; 4],
 }
 
@@ -43,11 +32,9 @@ pub struct PlanCamera;
 #[derive(Component)]
 pub struct Inset;
 
-/// clickable top-right `×` close button shown inside the expanded map
 #[derive(Component)]
 pub struct BigMapClose;
 
-/// direct entity handles for minimap/big-map UI nodes spawned at startup
 #[derive(Resource)]
 pub struct MinimapHandles {
     scrim: Entity,
@@ -71,26 +58,22 @@ pub struct MinimapHandles {
     kingdom_legends: [Entity; 3],
 }
 
-/// picks a clean cartographic scale-bar distance (m) not exceeding `target_m`
 pub fn nice_scale_m(target_m: f64) -> f64 {
     const STEPS: [f64; 8] = [10.0, 20.0, 25.0, 50.0, 100.0, 200.0, 250.0, 500.0];
     STEPS.iter().copied().rev().find(|&m| m <= target_m).unwrap_or(STEPS[0])
 }
 
-/// cursor position converted into UI-scaled logical pixels (matching `Val::Px` under `UiScale`)
 pub fn cursor_in_ui(win: &Window, ui_scale: f64) -> Option<[f64; 2]> {
     let s = ui_scale.max(0.25);
     let c = win.cursor_position()?;
     Some([c.x as f64 / s, c.y as f64 / s])
 }
 
-/// width (UI px) reserved for the big-map kingdom sidebar when kingdoms are present
 pub fn sidebar_width(win_w: f64, ui_scale: f64) -> f64 {
     let w = win_w / ui_scale.max(0.25);
     (w * 0.27).clamp(260.0, 340.0)
 }
 
-/// UI-space rectangle `(left, top, side)` (Val::Px units) of the minimap or big map
 pub fn rect(win_w: f64, win_h: f64, ui_scale: f64, big: bool, sidebar: bool, d: &UiDef) -> (f64, f64, f64) {
     let s = ui_scale.max(0.25);
     let (w, h) = (win_w / s, win_h / s);
@@ -105,12 +88,10 @@ pub fn rect(win_w: f64, win_h: f64, ui_scale: f64, big: bool, sidebar: bool, d: 
     }
 }
 
-/// whether a UI-space cursor position falls inside `r = (left, top, side)`
 pub fn contains(cursor_ui: [f64; 2], r: (f64, f64, f64)) -> bool {
     (r.0..=r.0 + r.2).contains(&cursor_ui[0]) && (r.1..=r.1 + r.2).contains(&cursor_ui[1])
 }
 
-/// converts a UI-space cursor position inside `rect` to map coordinates `[x, y]`
 pub fn to_map(cursor_ui: [f64; 2], r: (f64, f64, f64), shown: [f64; 4]) -> Option<[f64; 2]> {
     let [cx, cy, k, _] = shown;
     if !contains(cursor_ui, r) || k <= 0.0 {
@@ -120,12 +101,10 @@ pub fn to_map(cursor_ui: [f64; 2], r: (f64, f64, f64), shown: [f64; 4]) -> Optio
     Some([cx + (u - r.2 * 0.5) / k, cy - (v - r.2 * 0.5) / k])
 }
 
-/// where a map point falls in the plan image (pixels from its top-left corner)
 pub fn to_image(x: f64, y: f64, span: f64, texels: f64) -> [f64; 2] {
     [(x / span + 0.5) * texels, (0.5 - y / span) * texels]
 }
 
-/// crisp centred north-pointing chevron with a dark outline for high contrast over any map surface
 pub fn arrow_image(px: u32) -> Image {
     let n = px.max(8);
     let nf = n as f32;
@@ -209,7 +188,6 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
         PlanCamera,
     ));
     commands.insert_resource(Plan { span, frames: 0, big: false, opened_frame: false, fit: None, shown: [0.0; 4] });
-    // dark backdrop scrim shown behind the expanded map and kingdom sidebar
     let scrim = commands
         .spawn((
             Node {
@@ -281,7 +259,6 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
                         pill.spawn((Text::new("N"), fonts.font_bold(badge_fs), TextColor(text_color(d))));
                     });
                 });
-            // top-right × close button shown when the map is expanded (matches Settings/Controls/Reachability)
             close_btn = c
                 .spawn((
                     Node {
@@ -297,7 +274,6 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
                     super::spawn_close_btn(wrap, &fonts, d.font_size as f32, BigMapClose);
                 })
                 .id();
-            // dynamic distance scale bar
             scale_pill = c
                 .spawn((
                     Node {
@@ -449,7 +425,6 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
     });
 }
 
-/// the plan camera is despawned once the minimap image has settled, freeing its GPU targets
 pub fn settle(
     mut commands: Commands,
     mut plan: ResMut<Plan>,
@@ -571,7 +546,6 @@ pub fn follow(
             t.rotation = rot;
         }
     }
-    // update dynamic cartographic scale bar (bottom-left on small minimap, top-left on expanded map)
     let scale_m = nice_scale_m(shown * if plan.big { 0.22 } else { 0.34 });
     let bar_w = Val::Px((scale_m * k).clamp(18.0, side * 0.45).round() as f32);
     if let Ok(mut sp) = nodes.get_mut(handles.scale_pill) {

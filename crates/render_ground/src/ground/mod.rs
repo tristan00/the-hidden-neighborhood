@@ -1,7 +1,3 @@
-//! Everything on the ground the map holds, each drawn thing one file: the terrain (the map square,
-//! with nothing on it but the ground the map states, and the land beyond), surfaces, kerbs,
-//! markings, rails, bridge decks. Surfaces lying on the ground take its smooth normals.
-
 mod beyond;
 mod bridge;
 mod kerb;
@@ -16,15 +12,12 @@ use anyhow::Result;
 use map::schema::Map;
 use render_kit::{Builder, Grid, Piece};
 
-/// material keys (defs/render/materials.toml)
 pub const MATERIALS: &[&str] = &["ground", "asphalt", "paving", "concrete", "wall/concrete", "sett", "gravel", "soil", "mulch", "litter", "grass", "water", "water/pool", "deck", "track", "curb", "marking", "rail", "sleeper", "ballast", "bridge", "foliage", "foliage/oval", "bark"];
 
-/// everything on the ground the map holds, set on `ground` where the map has terrain
 pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
     pieces_in(map, ground, false)
 }
 
-/// the same, with the grass in its dry colours when `dry` (a dry month of the map's season)
 pub fn pieces_in(map: &Map, ground: Option<&Grid>, dry: bool) -> Result<Vec<Piece>> {
     let mut pal = palette::load()?;
     if dry {

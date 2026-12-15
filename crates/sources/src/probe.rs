@@ -1,7 +1,3 @@
-//! Probing sources: one source at one place, alone (what it gives there, for writing a manifest),
-//! and every source at its own sample point (each manifest is checked to answer inside its own
-//! coverage, wherever the test places are), with a report of which answered and which did not.
-
 use crate::{countries, fetch_one, Got};
 use anyhow::{Context, Result};
 use map::proj::Proj;
@@ -10,27 +6,18 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
 
-/// how `probe` summarises what a source gives (`defs/probe.toml`)
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProbeDef {
-    /// half-size of the square asked at a sample point (m)
     sample_half: f64,
-    /// sources probed at once by `probe --all` (each host keeps its own limit, defs/net.toml)
     parallel: usize,
-    /// characters of a note kept in the report
     note_chars: usize,
-    /// every this-many-th pixel of a raster band is read for its percentiles
     sample_stride: usize,
-    /// example values listed per attribute of a claim kind
     examples: usize,
 }
 
-/// the percentiles shown per raster band, each with the label it is printed under
 const PERCENTILES: [(&str, f64); 3] = [("p5", 0.05), ("p50", 0.5), ("p95", 0.95)];
 
-/// One source at one place, alone: what it gives there, for writing and testing a manifest.
-/// Raster model sources (which read other rasters) are given none.
 pub fn probe(dir: &Path, id: &str, proj: &Proj, half: f64) -> Result<String> {
     let pd: ProbeDef = map::defs::load("probe")?;
     let ms = load_all(dir)?;
@@ -79,26 +66,19 @@ pub fn probe(dir: &Path, id: &str, proj: &Proj, half: f64) -> Result<String> {
     })
 }
 
-
-/// the half-size of the square a source is asked over at a sample point (defs/probe.toml)
 pub fn sample_half() -> Result<f64> {
     Ok(map::defs::load::<ProbeDef>("probe")?.sample_half)
 }
 
-/// one source's answer at its sample point
 pub struct Probed {
     pub id: String,
     pub sample: Option<[f64; 2]>,
-    /// answered (claims or a raster), nothing (answered with nothing there), failed, out_of_coverage
-    /// (the sample is outside its countries), no_sample, model (reads other sources' rasters)
     pub outcome: &'static str,
     pub count: usize,
     pub secs: f64,
     pub note: String,
 }
 
-/// Every manifest in `dir` whose id starts with one of `only` (all when empty), asked at its sample
-/// point in parallel. A source that fails is reported with the host's reply, never counted as working.
 pub fn probe_all(dir: &Path, only: &[String]) -> Result<Vec<Probed>> {
     let pd: ProbeDef = map::defs::load("probe")?;
     let ms: Vec<Manifest> = load_all(dir)?.into_iter().filter(|m| only.is_empty() || only.iter().any(|o| m.id.starts_with(o.as_str()))).collect();
@@ -118,8 +98,6 @@ pub fn probe_all(dir: &Path, only: &[String]) -> Result<Vec<Probed>> {
     Ok(v)
 }
 
-/// the claims of the sources `m` reads, each fetched here as a build would (a source out of
-/// coverage gives none; one that fails fails the probe)
 fn read_claims(ms: &[Manifest], m: &Manifest, proj: &Proj, half: f64) -> Result<Vec<map::claims::Claim>> {
     let mut out = vec![];
     for r in &m.reads {

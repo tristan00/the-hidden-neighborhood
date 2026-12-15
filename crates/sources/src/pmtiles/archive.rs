@@ -1,30 +1,21 @@
-//! A PMTiles (v3) archive of vector tiles, read by byte ranges: the header, the root directory, leaf
-//! directories and tiles, each cached once read.
-
 use crate::protobuf::{VARINT_BITS, VARINT_MORE, VARINT_PAYLOAD};
 use anyhow::{bail, Context, Result};
 use flate2::read::GzDecoder;
 use sources_core::net;
 use std::io::Read;
 
-/// The PMTiles v3 header (PMTiles Version 3 Specification, section 3, "Header"): 127 bytes, the
-/// 7-byte magic "PMTiles" and the version byte, then little-endian u64 fields and single bytes.
 mod header {
     pub const LEN: usize = 127;
     pub const MAGIC: &[u8] = b"PMTiles";
     pub const VERSION: u8 = 3;
-    /// the u64 fields start after the magic and the version byte
     pub const U64_FIELDS_AT: usize = 8;
-    /// u64 fields by number: root directory offset and length, leaf directories offset, tile data offset
     pub const ROOT_OFFSET: usize = 0;
     pub const ROOT_LENGTH: usize = 1;
     pub const LEAF_OFFSET: usize = 4;
     pub const DATA_OFFSET: usize = 6;
-    /// byte positions: internal compression, tile compression, tile type
     pub const INTERNAL_COMPRESSION_AT: usize = 97;
     pub const TILE_COMPRESSION_AT: usize = 98;
     pub const TILE_TYPE_AT: usize = 99;
-    /// tile type of Mapbox vector tiles
     pub const MVT: u8 = 1;
 }
 
@@ -59,7 +50,6 @@ fn varints(b: &[u8]) -> Result<Vec<u64>> {
     Ok(v)
 }
 
-/// directory entries: (tile id, offset, length, run length)
 fn directory(b: &[u8]) -> Result<Vec<(u64, u64, u64, u64)>> {
     let v = varints(b)?;
     let n = *v.first().context("empty pmtiles directory")? as usize;
@@ -77,7 +67,6 @@ fn directory(b: &[u8]) -> Result<Vec<(u64, u64, u64, u64)>> {
     Ok(out)
 }
 
-/// tile id on the Hilbert curve of all zooms
 fn tile_id(z: u32, x: u32, y: u32) -> u64 {
     let base: u64 = (0..z).map(|i| 1u64 << (2 * i)).sum();
     let (mut x, mut y) = (x as u64, y as u64);
@@ -107,7 +96,6 @@ pub struct Archive {
     data_off: u64,
     icomp: u8,
     tcomp: u8,
-    /// whether anything was read from the network (not the cache)
     pub fetched: std::cell::Cell<bool>,
 }
 
@@ -129,7 +117,6 @@ impl Archive {
         Ok(Archive { url: url.to_string(), dir, root, leaf_off, data_off, icomp, tcomp, fetched: std::cell::Cell::new(false) })
     }
 
-    /// the tile's bytes, or None where the archive has no tile
     pub fn tile(&self, z: u32, x: u32, y: u32) -> Result<Option<Vec<u8>>> {
         let id = tile_id(z, x, y);
         let mut entries = self.root.clone();

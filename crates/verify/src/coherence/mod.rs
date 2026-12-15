@@ -1,13 +1,3 @@
-//! Coherence: what a built map must hold together, read from map.json (and game.json for the game
-//! layer) alone. Each check counts what it tested, the hard failures and the soft flags, and names
-//! them, so a failing map points at its faults. Checks never combine into a score and never pass by
-//! a share: a hard bound is a fault whatever the count, a soft bound a case to look at. Bounds come
-//! from a cited standard or are measured from the place's own data; they are in
-//! `defs/coherence.toml`, one section per family.
-//!
-//! Where an observed thing breaks a placement rule the observation stands and the rule's flag is
-//! soft (it points at whatever inferred thing it disagrees with); a filled thing breaking it fails.
-
 mod barriers;
 mod buildings;
 mod doors;
@@ -29,7 +19,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
 
-/// `defs/coherence.toml`: one section per family
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Def {
@@ -50,22 +39,16 @@ pub(crate) struct Def {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RunDef {
-    /// failures and flags printed per check on the console (check.json lists them all)
     pub examples: usize,
 }
 
-/// one check: what it tested, what fails a hard bound, what passes a soft one, and measured values
 #[derive(Default)]
 pub struct Check {
     pub name: &'static str,
     pub tested: usize,
-    /// beyond the hard bound (or breaking a rule that has no tolerance)
     pub failed: Vec<String>,
-    /// beyond the soft bound only: worth a look, not a fault by itself
     pub flagged: Vec<String>,
-    /// the bounds the check used, as written in the def
     pub bounds: String,
-    /// values measured on the way (totals, distributions): never a pass rate
     pub info: Vec<String>,
 }
 
@@ -75,16 +58,13 @@ impl Check {
     }
 }
 
-/// every check on a map, with the bounds of `defs/coherence.toml` (no game layer)
 pub fn check_map(map: &Map) -> Result<Vec<Check>> {
     check_all(map, None)
 }
 
-/// every check on a map and, when there is one, its game layer
 pub fn check_all(map: &Map, game: Option<&GameLayer>) -> Result<Vec<Check>> {
     let d: Def = defs::load("coherence")?;
     let mut out = run_checks(map, game, &d);
-    // what fill made: interiors and yards (crates/verify/src/fill.rs)
     out.extend(crate::fill::check_map(map)?);
     Ok(out)
 }
@@ -105,8 +85,6 @@ pub(crate) fn run_checks(map: &Map, game: Option<&GameLayer>, d: &Def) -> Vec<Ch
     out
 }
 
-/// `mapmaker check <dir>`: every check on <dir>/map.json (and <dir>/game.json when present), printed
-/// and written to <dir>/check.json
 pub fn run(dir: &Path) -> Result<()> {
     let d: Def = defs::load("coherence")?;
     let path = dir.join("map.json");

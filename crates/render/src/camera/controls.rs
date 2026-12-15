@@ -1,10 +1,3 @@
-//! The window's camera: look by dragging (left or right button, or double-click to capture the
-//! mouse), move with the bound keys (defs/render/controls.toml, rebound in the settings), run,
-//! turn with keys, cycle walk / third person / fly, climb and sink in flight, top view, and Esc
-//! to dismiss open overlays, release the mouse, unpause or quit. The walker and the flyer are held
-//! out of solid pieces; the third-person camera pulls in immediately in front of solids and eases
-//! smoothly back out when clear. Only the camera moves; nothing is hidden.
-
 use super::collide::Solids;
 use super::{bearing, Cam, Mode};
 use crate::audio;
@@ -22,7 +15,6 @@ use bevy::ui::UiGlobalTransform;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use map::schema::{Map, Terrain};
 
-/// exponential smoothing from `current` toward `target` with time constant `tau` (s) over `dt` (s)
 pub fn smooth(current: f64, target: f64, tau: f64, dt: f64) -> f64 {
     if tau <= 0.0 || dt <= 0.0 {
         return target;
@@ -31,7 +23,6 @@ pub fn smooth(current: f64, target: f64, tau: f64, dt: f64) -> f64 {
     current + (target - current) * a
 }
 
-/// the keys that move the camera, as held this frame
 #[derive(Default, Clone, Copy)]
 pub struct Held {
     pub forward: bool,
@@ -45,54 +36,32 @@ pub struct Held {
     pub turn_right: bool,
 }
 
-/// the camera's state in the window
 #[derive(Resource)]
 pub struct View {
     pub cam: Cam,
     pub mode: Mode,
     pub captured: bool,
-    /// timestamp and cursor position of the previous left press (separates real double-clicks from quick distant clicks)
     pub last_click: Option<(f64, Option<Vec2>)>,
-    /// suppresses `short_click` on release of a double-click that toggled mouse capture
     pub toggled_capture: bool,
-    /// discards a single frame of raw mouse delta after cursor grab transitions to prevent OS lock spikes
     pub ignore_motion: bool,
-    /// smoothed third-person camera boom distance (m)
     pub arm: f64,
-    /// third-person boom scale factor (1.0 for an adult person, scaled down for small animals)
     pub follow_scale: f64,
-    /// accumulated pointer travel (px) during a left-button hold (separates click from drag)
     pub drag_px: f64,
-    /// suppresses look-drag and short-click when a left-button press started on the minimap/big-map overlay
     pub drag_suppressed: bool,
-    /// true on the single frame a short non-drag left click was released outside overlays
     pub short_click: bool,
-    /// true when any directional movement key is held this frame (cancels click-to-move)
     pub moving_keys: bool,
-    /// true when the user actively steered or looked this frame (cancels camera glides)
     pub user_moved: bool,
-    /// horizontal movement wish in map coordinates (length 0..=1), read directly by play mode
     pub wish: [f64; 2],
-    /// whether the run key is held this frame
     pub want_run: bool,
-    /// whether the camera/player is genuinely sprinting (drives sprint FOV boost without false triggers)
     pub sprinting: bool,
-    /// smoothed free-camera velocity (m/s) in map coordinates
     pub vel: [f64; 3],
-    /// smoothed keyboard turn velocity (deg/s)
     pub yaw_vel: f64,
-    /// smoothed dynamic sprint FOV boost (deg)
     pub fov_boost: f64,
-    /// footstep cadence clock (s) for viewer-mode walking
     pub step_clock: f64,
-    /// alternates left/right stereo footstep pan subtly
     pub step_side: bool,
-    /// subtle first-person walk head-bob phase (rad) and smoothed vertical amplitude (m)
     pub bob_phase: f64,
     pub bob_amp: f64,
-    /// damped vertical landing impact dip (m, <= 0) decaying smoothly back to 0
     pub land_dip: f64,
-    /// set on discrete camera mode switches or snaps so TAA history resets cleanly without ghosting
     pub snapped: bool,
 }
 
@@ -128,12 +97,9 @@ impl View {
     }
 }
 
-/// the solid pieces the camera keeps out of
 #[derive(Resource)]
 pub struct Walls(pub Solids);
 
-/// mouse movement (pixels) turns the view, scaled by settings sensitivity, inversion, and optical zoom,
-/// clamping pathological single-frame OS spikes so focus/grab transitions never whip the camera
 pub fn look(cam: &mut Cam, dx: f64, dy: f64, c: &ControlsDef, s: &Settings, zoom: f64) {
     let dx = dx.clamp(-250.0, 250.0);
     let dy = dy.clamp(-250.0, 250.0);
@@ -145,17 +111,14 @@ pub fn look(cam: &mut Cam, dx: f64, dy: f64, c: &ControlsDef, s: &Settings, zoom
     }
 }
 
-/// map-coordinate camera displacement for a 1:1 grab-and-pan drag `(dx, dy)` px in orthographic top view
 pub fn top_pan_delta(dx_px: f64, dy_px: f64, span: f64, win_h: f64, yaw_deg: f64) -> [f64; 2] {
     let m_per_px = span / win_h.max(1.0);
     let y = yaw_deg.to_radians();
-    // right = [cos(yaw), -sin(yaw)], forward = [sin(yaw), cos(yaw)]
     let mx = -dx_px * m_per_px;
     let my = dy_px * m_per_px;
     [y.cos() * mx + y.sin() * my, -y.sin() * mx + y.cos() * my]
 }
 
-/// unit (or zero) horizontal movement direction in map coordinates for the held keys at `yaw` deg
 pub fn move_wish(yaw: f64, held: Held) -> [f64; 2] {
     let k = |on: bool| -> f64 { if on { 1.0 } else { 0.0 } };
     let y = yaw.to_radians();
@@ -169,7 +132,6 @@ pub fn move_wish(yaw: f64, held: Held) -> [f64; 2] {
     [fw[0] * f + rt[0] * r, fw[1] * f + rt[1] * r]
 }
 
-/// target free-camera velocity (m/s) in map coordinates, scaling top-view pan speed by zoom span
 pub fn target_velocity(cam: &Cam, held: Held, mode: Mode, c: &ControlsDef, e: &CameraDef) -> [f64; 3] {
     let on_foot = mode != Mode::Fly && cam.top.is_none();
     let base = match (on_foot, held.run) {
@@ -188,12 +150,10 @@ pub fn target_velocity(cam: &Cam, held: Held, mode: Mode, c: &ControlsDef, e: &C
     };
     let w = move_wish(cam.yaw, held);
     let k = |on: bool| if on { 1.0 } else { 0.0 };
-    // scale vertical climb/sink gently so rooftop/street altitude framing feels poised in free-fly
     let vz = if on_foot || cam.top.is_some() { 0.0 } else { (k(held.up) - k(held.down)) * speed * 0.75 };
     [w[0] * speed, w[1] * speed, vz]
 }
 
-/// gently keeps free/top cameras within a generous margin of the loaded map so users never lose the scene
 pub fn clamp_to_map(cam: &mut Cam, half_size: f64, on_foot: bool) {
     if half_size <= 0.0 {
         return;
@@ -203,7 +163,6 @@ pub fn clamp_to_map(cam: &mut Cam, half_size: f64, on_foot: bool) {
     cam.y = cam.y.clamp(-lim, lim);
 }
 
-/// integrates camera position by `vel` (m/s) over `dt` (s) and keeps the camera out of solids
 fn integrate(cam: &mut Cam, vel: [f64; 3], mode: Mode, dt: f64, e: &CameraDef, map: &Map, walls: Option<&Solids>) {
     let on_foot = mode != Mode::Fly && cam.top.is_none();
     cam.x += vel[0] * dt;
@@ -224,7 +183,6 @@ fn integrate(cam: &mut Cam, vel: [f64; 3], mode: Mode, dt: f64, e: &CameraDef, m
     }
     let Some(w) = walls.filter(|_| cam.top.is_none()) else { return };
     if on_foot {
-        // the walker is a column of spheres from the knee to the eye
         let mut z = e.body_radius;
         while z <= e.eye {
             let p = w.push_out([cam.x, cam.y, cam.ground + z], e.body_radius, true);
@@ -239,8 +197,6 @@ fn integrate(cam: &mut Cam, vel: [f64; 3], mode: Mode, dt: f64, e: &CameraDef, m
     }
 }
 
-/// target unobstructed third-person boom distance (m) behind the head along the view,
-/// scaled by `follow_scale` and clamped against solid walls (center, lateral, and upper whisker rays) and terrain
 pub fn third_person_arm(cam: &Cam, e: &CameraDef, terrain: Option<&Terrain>, walls: Option<&Solids>, zoom: f64, follow_scale: f64) -> f64 {
     let scale = follow_scale.clamp(0.25, 1.25);
     let head = cam.eye(e.top_height);
@@ -266,7 +222,6 @@ pub fn third_person_arm(cam: &Cam, e: &CameraDef, terrain: Option<&Terrain>, wal
         }
     }
     let mut arm = follow * share;
-    // ground is non-solid in materials.toml, so clamp against terrain along the backward ray
     if arm > 0.0 {
         let ground_at = |x: f64, y: f64| terrain.map_or(0.0, |t| t.at([x, y]));
         const STEPS: usize = 8;
@@ -288,8 +243,6 @@ pub fn third_person_arm(cam: &Cam, e: &CameraDef, terrain: Option<&Terrain>, wal
     arm
 }
 
-/// third-person camera `(eye, pivot)` in map coordinates `arm` m behind the lifted pivot,
-/// guarded against wall corners and terrain
 pub fn third_person_eye(cam: &Cam, e: &CameraDef, arm: f64, follow_scale: f64, terrain: Option<&Terrain>, walls: Option<&Solids>) -> ([f64; 3], [f64; 3]) {
     let scale = follow_scale.clamp(0.25, 1.25);
     let head = cam.eye(e.top_height);
@@ -306,14 +259,12 @@ pub fn third_person_eye(cam: &Cam, e: &CameraDef, arm: f64, follow_scale: f64, t
     (eye, pivot)
 }
 
-/// the third-person camera positioned `arm` m behind the lifted pivot, guarded against wall corners and terrain
 pub fn third_person_at(cam: &Cam, e: &CameraDef, arm: f64, follow_scale: f64, terrain: Option<&Terrain>, walls: Option<&Solids>) -> Transform {
     let (eye, pivot) = third_person_eye(cam, e, arm, follow_scale, terrain, walls);
     let f = cam.forward();
     let to_pivot = [pivot[0] - eye[0], pivot[1] - eye[1], pivot[2] - eye[2]];
     let horiz = to_pivot[0].hypot(to_pivot[1]);
     let dist = horiz.hypot(to_pivot[2]);
-    // smoothly blend between pivot-aim and forward-aim as the boom pulls into tight walls/alleys
     let blend = ((dist - 0.15) / 0.50).clamp(0.0, 1.0);
     let blend = blend * blend * (3.0 - 2.0 * blend);
     let look_dir = if blend > 0.0 && horiz > 1e-3 && dist > 1e-4 {
@@ -335,7 +286,6 @@ pub fn third_person_at(cam: &Cam, e: &CameraDef, arm: f64, follow_scale: f64, te
     Transform::from_translation(super::to_bevy(eye)).looking_to(super::to_bevy(look_dir), Vec3::Y)
 }
 
-/// switches camera mode with seamless third-person / first-person handoff into free-fly
 pub fn switch_mode(view: &mut View, next: Mode, defs: &Defs, terrain: Option<&Terrain>, solid: Option<&Solids>, in_play: bool) {
     let prev = view.mode;
     let was_top = view.cam.top.is_some();
@@ -368,7 +318,6 @@ pub fn switch_mode(view: &mut View, next: Mode, defs: &Defs, terrain: Option<&Te
     }
 }
 
-/// the bound key of an action
 fn key(s: &Settings, action: &str) -> KeyCode {
     s.keys.get(action).copied().unwrap_or(KeyCode::Unidentified(bevy::input::keyboard::NativeKeyCode::Unidentified))
 }
@@ -526,7 +475,6 @@ pub fn steer(
                 map_clicked = true;
                 view.drag_suppressed = true;
             } else if big_map && inside && ctx.play.is_none() {
-                // viewer mode: clicking inside the big map glides the camera smoothly there
                 if let Some(p) = ctx.plan.as_mut() {
                     if let Some(dest) = crate::ui::minimap::to_map(pos, r, p.shown) {
                         p.big = false;
@@ -551,7 +499,6 @@ pub fn steer(
             }
         }
     }
-    // clicks or drags starting on any visible HUD card never drag the 3D camera or lock the mouse
     if !big_map
         && !map_clicked
         && !view.captured
@@ -585,7 +532,6 @@ pub fn steer(
     if buttons.pressed(MouseButton::Left) && !big_map && !map_clicked && !view.drag_suppressed {
         view.drag_px += (motion.delta.x as f64).hypot(motion.delta.y as f64);
         if view.drag_px >= c.drag_px {
-            // a look-drag is not a click: never let two quick drags trigger mouse capture
             view.last_click = None;
         }
     }
@@ -637,7 +583,6 @@ pub fn steer(
     let right_drag = !view.drag_suppressed && buttons.pressed(MouseButton::Right);
     let delta = if skip_motion { Vec2::ZERO } else { motion.delta };
     if let Some(span) = view.cam.top {
-        // top view: left-drag pans the map 1:1; right-drag rotates bearing without changing pitch
         if left_drag && delta != Vec2::ZERO {
             if let Some((win, _)) = win_cursor.as_ref() {
                 view.user_moved = true;
@@ -672,7 +617,6 @@ pub fn steer(
         view.cam.yaw = bearing(view.cam.yaw + view.yaw_vel * dt);
     }
     view.wish = move_wish(view.cam.yaw, held);
-    // in play mode on foot, play::step is the single authoritative mover of the player and camera
     let play_on_foot = ctx.play.is_some() && view.mode != Mode::Fly && view.cam.top.is_none();
     if play_on_foot {
         view.vel = [0.0, 0.0, 0.0];
@@ -720,8 +664,6 @@ pub fn steer(
     }
 }
 
-/// the engine's camera follows the view, with instant pull-in and smooth ease-out on the third-person boom,
-/// subtle first-person walk bob, and clean TAA resets across discrete mode transitions (never touching PlanCamera)
 #[allow(clippy::too_many_arguments)]
 pub fn place(
     mut view: ResMut<View>,
@@ -747,7 +689,6 @@ pub fn place(
         let target = third_person_arm(&view.cam, e, terrain, solid, z, view.follow_scale);
         view.arm = if snapped || target < view.arm { target } else { smooth(view.arm, target, e.arm_recover_s, dt) };
     } else {
-        // resting arm at 0 ensures switching Walk -> Third glides smoothly out instead of snapping
         view.arm = 0.0;
     }
     let target_boost = if view.sprinting && !is_top {
@@ -830,37 +771,31 @@ mod tests {
     #[test]
     fn third_person_arm_clamps_above_ground_and_top_speed_scales() {
         let defs = test_defs();
-        // looking steeply upward from eye = 1.6 m: arm must shorten so eye stays above ground + clearance
         let cam_up = Cam::at(0.0, 0.0, 0.0, 60.0, defs.camera.eye);
         let arm = third_person_arm(&cam_up, &defs.camera, None, None, 1.0, 1.0);
         assert!(arm < defs.camera.follow);
         let tf = third_person_at(&cam_up, &defs.camera, arm, 1.0, None, None);
         assert!(tf.translation.y >= defs.camera.clearance as f32 - 1e-4);
 
-        // small animal follow_scale pulls third-person boom proportionally closer
         let cam_level = Cam::at(0.0, 0.0, 0.0, 0.0, 0.3);
         let arm_person = third_person_arm(&cam_level, &defs.camera, None, None, 1.0, 1.0);
         let arm_small = third_person_arm(&cam_level, &defs.camera, None, None, 1.0, 0.5);
         assert!((arm_small - arm_person * 0.5).abs() < 1e-6);
 
-        // displaced third-person eye aims back toward the lifted pivot instead of cutting the player off
         let tf_clamped = third_person_at(&cam_up, &defs.camera, defs.camera.follow, 1.0, None, None);
         let pivot = crate::camera::to_bevy([0.0, 0.0, defs.camera.eye + defs.camera.third_lift]);
         let to_pivot = (pivot - tf_clamped.translation).normalize();
         assert!(tf_clamped.forward().dot(to_pivot) > 0.99);
 
-        // near-vertical look stays finite (no NaN rotation from parallel up vector)
         let cam_vert = Cam::at(0.0, 0.0, 0.0, 89.0, 0.2);
         let tf_vert = third_person_at(&cam_vert, &defs.camera, 0.0, 1.0, None, None);
         assert!(tf_vert.rotation.is_finite() && tf_vert.translation.is_finite());
 
-        // upper whisker ray catches low roof eaves right above the pivot
         let mut eave = render_kit::Mesh::default();
         eave.positions.extend_from_slice(&[
             [-2.0, -3.0, 1.92], [2.0, -3.0, 1.92], [2.0, -1.0, 1.92],
             [-2.0, -3.0, 1.92], [2.0, -1.0, 1.92], [-2.0, -1.0, 1.92],
         ]);
-        // vertical lip hanging down to z = 1.90 at y = -1.2 (above pivot 1.85, inside upper whisker 1.99)
         eave.positions.extend_from_slice(&[
             [-2.0, -1.2, 1.90], [2.0, -1.2, 1.90], [2.0, -1.2, 2.50],
             [-2.0, -1.2, 1.90], [2.0, -1.2, 2.50], [-2.0, -1.2, 2.50],
@@ -871,7 +806,6 @@ mod tests {
         let arm_eave = third_person_arm(&cam_eave, &defs.camera, None, Some(&eave_solids), 1.0, 1.0);
         assert!(arm_eave < arm_clear * 0.5, "upper whisker should pull in clear of overhang: {arm_eave} vs {arm_clear}");
 
-        // top-view zoom-to-cursor keeps the map point under the cursor anchored regardless of bearing
         let cam_xy = [10.0, -20.0];
         let off = [80.0, -60.0];
         let (old_s, new_s, win_h, yaw) = (200.0, 100.0, 400.0, 90.0);
@@ -886,13 +820,11 @@ mod tests {
         let wa = world_under(next_xy, new_s);
         assert!((wb[0] - wa[0]).abs() < 1e-6 && (wb[1] - wa[1]).abs() < 1e-6);
 
-        // unit-aware scroll scales lines proportionally and damps precision touchpad pixels
         let line_scroll = bevy::input::mouse::AccumulatedMouseScroll { unit: bevy::input::mouse::MouseScrollUnit::Line, delta: Vec2::new(0.0, 2.0) };
         let px_scroll = bevy::input::mouse::AccumulatedMouseScroll { unit: bevy::input::mouse::MouseScrollUnit::Pixel, delta: Vec2::new(0.0, 30.0) };
         assert!((crate::camera::zoom::scroll_steps(&line_scroll) - 2.0).abs() < 1e-6);
         assert!((crate::camera::zoom::scroll_steps(&px_scroll) - 0.5).abs() < 1e-6);
 
-        // top-view pan speed scales with orthographic span
         let mut c_near = Cam::at(0.0, 0.0, 0.0, 0.0, defs.camera.eye);
         c_near.top = Some(defs.camera.top_span * 0.5);
         let mut c_far = Cam::at(0.0, 0.0, 0.0, 0.0, defs.camera.eye);
@@ -901,13 +833,11 @@ mod tests {
         let v_far = target_velocity(&c_far, Held { forward: true, ..default() }, Mode::Fly, &defs.controls, &defs.camera);
         assert!(v_far[1] > v_near[1] * 3.5);
 
-        // free-fly speed scales smoothly upward with altitude above ground
         let c_low = Cam::at(0.0, 0.0, 0.0, 0.0, 2.0);
         let c_high = Cam::at(0.0, 0.0, 0.0, 0.0, 120.0);
         let v_low = target_velocity(&c_low, Held { forward: true, ..default() }, Mode::Fly, &defs.controls, &defs.camera);
         let v_high = target_velocity(&c_high, Held { forward: true, ..default() }, Mode::Fly, &defs.controls, &defs.camera);
         assert!(v_high[1] > v_low[1] * 2.0);
-        // free-fly vertical climb/sink is gently damped relative to horizontal speed for precise rooftop framing
         let v_up = target_velocity(&c_low, Held { up: true, ..default() }, Mode::Fly, &defs.controls, &defs.camera);
         assert!(v_up[2] > 0.0 && v_up[2] < v_low[1]);
     }
@@ -922,19 +852,15 @@ mod tests {
         look(&mut c4, 20.0, -10.0, &defs.controls, &s, 4.0);
         assert!((c1.yaw - c4.yaw * 4.0).abs() < 1e-6);
         assert!((c1.pitch - c4.pitch * 4.0).abs() < 1e-6);
-        // top view drag rotates yaw without altering pitch
         let mut c_top = Cam::at(0.0, 0.0, 0.0, -15.0, defs.camera.eye);
         c_top.top = Some(200.0);
         look(&mut c_top, 10.0, 25.0, &defs.controls, &s, 1.0);
         assert!(c_top.yaw > 0.0);
         assert_eq!(c_top.pitch, -15.0);
-        // 1:1 grab-and-pan in top view (yaw = 0: drag right moves camera west, drag down moves camera north)
         let d0 = top_pan_delta(100.0, 50.0, 200.0, 400.0, 0.0);
         assert!((d0[0] + 50.0).abs() < 1e-6 && (d0[1] - 25.0).abs() < 1e-6);
-        // rotated 90 deg east: dragging down moves camera east (+x)
         let d90 = top_pan_delta(0.0, 100.0, 200.0, 400.0, 90.0);
         assert!((d90[0] - 50.0).abs() < 1e-6 && d90[1].abs() < 1e-6);
-        // pathological mouse lock spike is clamped so focus/grab transitions never whip the view
         let mut c_spike = Cam::at(0.0, 0.0, 0.0, 0.0, defs.camera.eye);
         look(&mut c_spike, 5000.0, 0.0, &defs.controls, &s, 1.0);
         assert!(c_spike.yaw <= 250.0 * defs.controls.look + 1e-6);
@@ -947,7 +873,6 @@ mod tests {
         assert_eq!(ease_glide(0.0), 0.0);
         assert_eq!(ease_glide(1.0), 1.0);
         assert!((ease_glide(0.5) - 0.5).abs() < 1e-6);
-        // smoothstep S-curve eases gently at both endpoints
         assert!(ease_glide(0.1) < 0.1 && ease_glide(0.9) > 0.9);
     }
 
@@ -981,12 +906,10 @@ mod tests {
         assert_eq!(action_label("hud"), "Toggle HUD");
         assert_eq!(action_label("mode"), "Camera mode");
         assert_eq!(action_label("save"), "Quick save");
-        // viewer hint entries are unified for rendering and clicks
         let viewer_hints = hint_entries(&s, None);
         assert_eq!(viewer_hints.len(), 4);
         assert_eq!(viewer_hints[0].2, HintAction::Help);
         assert_eq!(viewer_hints[1].2, HintAction::Hud);
-        // create a conflict and verify detection + single-key reset
         s.keys.insert("back".into(), KeyCode::KeyW);
         assert!(s.conflicts("forward").iter().any(|c| c == "Move back"));
         let back_idx = s.ordered_keys().iter().position(|k| k == "back").unwrap();
@@ -994,14 +917,12 @@ mod tests {
         assert!(s.reset_selected(&defs));
         assert_eq!(s.keys.get("back"), Some(&KeyCode::KeyS));
         assert!(!s.reset_selected(&defs));
-        // Del/reset also restores numeric settings (e.g. FOV back to None) and scrolled section_of stays accurate
-        s.line = 4; // field of view
+        s.line = 4;
         assert!(s.change(1.0, false, &defs));
         assert!(s.fov.is_some());
         assert!(s.reset_selected(&defs));
         assert!(s.fov.is_none());
         assert!(!s.reset_selected(&defs));
-        // slider at its minimum bound reports no change instead of saving redundantly
         s.line = 0;
         s.volume = defs.ui.volume[0];
         assert!(!s.change(-1.0, false, &defs));
@@ -1012,7 +933,6 @@ mod tests {
         assert_eq!(crate::ui::settings::section_of(5, &s.ordered_keys()), "CAMERA & DISPLAY");
         assert_eq!(crate::ui::settings::section_of(crate::ui::settings::LINES.len() + 2, &s.ordered_keys()), "CONTROLS — MOVEMENT");
 
-        // head_bob toggle at index 8 toggles and resets cleanly; category_of tracks sections accurately
         assert!(s.head_bob);
         s.line = 8;
         assert!(s.change(1.0, true, &defs));
@@ -1031,7 +951,6 @@ mod tests {
         s.line = n - 1;
         s.keep_visible(n, defs.ui.settings_visible);
         assert!(s.scroll + defs.ui.settings_visible >= n);
-        // adjust master & ambient volume down; ArrowLeft/ArrowRight on reset row must NOT wipe settings
         let orig_vol = s.volume;
         let orig_amb = s.ambient_volume;
         s.line = 0;
@@ -1044,7 +963,6 @@ mod tests {
         assert!(!s.change(-1.0, false, &defs));
         assert!(!s.change(1.0, false, &defs));
         assert!(s.volume < orig_vol);
-        // first Enter arms confirmation without wiping; second Enter restores defaults
         assert!(s.change(1.0, true, &defs));
         assert!(s.confirm_reset && s.volume < orig_vol);
         assert!(s.change(1.0, true, &defs));
@@ -1076,7 +994,6 @@ mod tests {
             crate::play::overlay::format_feed_line("scent of pet_food drifts from the south-east (10 m)"),
             "• Scent of pet food drifts from the south-east (10 m)"
         );
-        // explored bounds clamp strictly inside [-half, +half] so big map never shows black border gutters
         let mut exp = crate::play::explore::Explored::new(250.0, 5.0);
         exp.see([245.0, 245.0], 25.0);
         let (ec, eside) = exp.bounds(25.0).expect("explored bounds");
@@ -1095,34 +1012,28 @@ mod tests {
         assert!((sx - (1280.0 - defs.ui.margin - defs.ui.minimap_px)).abs() < 1e-6);
         assert!((sy - defs.ui.margin).abs() < 1e-6);
         assert_eq!(sside, defs.ui.minimap_px);
-        // at 1.5x UiScale, minimap stays anchored inside the scaled window width (1280 / 1.5)
         let (sx_scaled, _, sside_scaled) = minimap::rect(1280.0, 800.0, 1.5, false, false, &defs.ui);
         assert!((sx_scaled + sside_scaled + defs.ui.margin - (1280.0 / 1.5)).abs() < 1e-6);
         let (bx, by, bside) = minimap::rect(1280.0, 800.0, 1.0, true, false, &defs.ui);
         assert!(bside > sside);
         assert!(((bx + bside * 0.5) - 640.0).abs() < 1e-6);
         assert!(((by + bside * 0.5) - 400.0).abs() < 1e-6);
-        // big map with kingdoms sidebar reserves clean non-overlapping space on the left
         let sw = minimap::sidebar_width(1280.0, 1.0);
         let (sbx, _, sbside) = minimap::rect(1280.0, 800.0, 1.0, true, true, &defs.ui);
         assert!(sbx >= defs.ui.margin + sw + defs.ui.margin - 1e-6);
         assert!(sbx + sbside <= 1280.0 - defs.ui.margin + 1e-6);
-        // acute damage triggers hurt flash immediately; tiny starvation ticks do not spam
         let mut acc = 0.0;
         let mut last_att = -10.0;
         assert!(crate::play::overlay::classify_damage(0.0005, 1.0, &mut acc, &mut last_att).is_none());
         assert!(crate::play::overlay::classify_damage(0.10, 1.1, &mut acc, &mut last_att).is_some());
-        // big-map center maps cleanly to shown centre
         let p = minimap::to_map([bx + bside * 0.5, by + bside * 0.5], (bx, by, bside), [12.0, -34.0, 2.0, bside]).unwrap();
         assert!((p[0] - 12.0).abs() < 1e-6 && (p[1] + 34.0).abs() < 1e-6);
-        // procedural minimap arrow is symmetric, non-empty, and has both bright fill and dark outline
         let arr = minimap::arrow_image(24);
         let bytes = arr.data.as_ref().expect("arrow pixel data");
         assert_eq!(bytes.len(), 24 * 24 * 4);
         let pixels = bytes.as_chunks::<4>().0;
         assert!(pixels.iter().any(|px| px[0] > 240 && px[3] == 255));
         assert!(pixels.iter().any(|px| px[0] < 30 && px[3] > 200));
-        // scale bar picks clean cartographic steps, triangle formatter stays compact, and map clamping bounds cameras
         assert_eq!(minimap::nice_scale_m(55.0), 50.0);
         assert_eq!(minimap::nice_scale_m(110.0), 100.0);
         assert_eq!(minimap::nice_scale_m(5.0), 10.0);
@@ -1138,12 +1049,11 @@ mod tests {
             crate::ui::format_species_parens("Greet kin Ivy (european hedgehog)"),
             "Greet kin Ivy (European hedgehog)"
         );
-        // pause/death menu items and direct slider snapping
         assert_eq!(crate::play::pause_items(false).first(), Some(&crate::play::PauseItem::Resume));
         assert_eq!(crate::play::pause_items(false).last(), Some(&crate::play::PauseItem::Quit));
         assert_eq!(crate::play::pause_items(true).first(), Some(&crate::play::PauseItem::Load));
         let mut s2 = Settings::defaults(&defs).expect("defaults");
-        s2.line = 0; // volume 0..1 step 0.05
+        s2.line = 0;
         assert!(s2.set_slider_frac(0.5, &defs));
         assert!((s2.volume - 0.5).abs() < 1e-6);
         assert!(!s2.set_slider_frac(0.5, &defs));
@@ -1152,25 +1062,20 @@ mod tests {
     #[test]
     fn level_push_out_slides_along_walls_and_ignores_ceilings_and_misses() {
         let mut wall = render_kit::Mesh::default();
-        // vertical wall on x = 0.0, y in [-2, 2], z in [0, 3]
         wall.positions.extend_from_slice(&[
             [0.0, -2.0, 0.0], [0.0, 2.0, 0.0], [0.0, 2.0, 3.0],
             [0.0, -2.0, 0.0], [0.0, 2.0, 3.0], [0.0, -2.0, 3.0],
         ]);
-        // horizontal ceiling slab at z = 1.80, x in [-5, -1], y in [-2, 2]
         wall.positions.extend_from_slice(&[
             [-5.0, -2.0, 1.8], [-1.0, -2.0, 1.8], [-1.0, 2.0, 1.8],
             [-5.0, -2.0, 1.8], [-1.0, 2.0, 1.8], [-5.0, 2.0, 1.8],
         ]);
         let solids = Solids::new(&[&wall], 4.0, None);
         let r = 0.25;
-        // approaching the vertical wall from -x pushes smoothly back to -r without altering z
         let pushed = solids.push_out([-0.10, 0.0, 1.0], r, true);
         assert!((pushed[0] + r).abs() < 1e-5 && pushed[1].abs() < 1e-5 && (pushed[2] - 1.0).abs() < 1e-9);
-        // grazing directly under the horizontal ceiling (dz = 0.20 < r) must NOT eject sideways
         let under = solids.push_out([-3.0, 0.0, 1.60], r, true);
         assert!((under[0] + 3.0).abs() < 1e-6 && under[1].abs() < 1e-6);
-        // diagonally outside the ceiling's edge (3D dist = hypot(0.20, 0.20) = 0.283 > r = 0.25) must NOT push at all
         let miss = solids.push_out([-0.80, 0.0, 1.60], r, true);
         assert!((miss[0] + 0.80).abs() < 1e-6 && miss[1].abs() < 1e-6);
     }

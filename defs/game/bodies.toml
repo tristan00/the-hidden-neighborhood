@@ -1,17 +1,7 @@
-# Bodies (crates/game/src/body.rs). Animal bodies are columns of defs/game/wildlife.toml.
 [human]
-# a person's stature for checks that ask about "a person": the mean adult height of the world's
-# men (171 cm) and women (159 cm) born 1996 (NCD Risk Factor Collaboration, eLife 2016;5:e13410)
 stature = 1.65
-# segment lengths as shares of stature (Drillis and Contini 1966, as given in Winter, Biomechanics
-# and Motor Control of Human Movement, 4th ed., fig. 4.1): shoulder width 0.259 H, knee 0.285 H
 shoulder = 0.259
 knee = 0.285
-# the highest step people climb as a stair and its shallowest tread: ICC IRC 2021 R311.7.5.1
-# (riser at most 7 3/4 in = 0.197 m) and R311.7.5.2 (tread at least 10 in = 0.254 m); a slope
-# steeper than riser/tread is not walked upright
 riser = 0.197
 tread = 0.254
-# the highest drop a person steps down without climbing: a kerb-to-road drop of two risers; the
-# old sim let people step down 0.45 m (remote sim/humans/grid.rs) - two risers is 0.394 m
 drop = 0.394

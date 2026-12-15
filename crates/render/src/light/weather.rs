@@ -1,6 +1,3 @@
-//! The weather of a render (defs/render/weather.toml): a named kind, stated on the command line or
-//! in the pose, giving cloud cover, visibility, wetness and lying snow; and how surfaces answer.
-
 use anyhow::{bail, Result};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -33,16 +30,13 @@ pub struct WeatherDef {
     pub surface: SurfaceDef,
 }
 
-/// the weather a frame is rendered in
 #[derive(Clone, Debug, PartialEq)]
 pub struct Weather {
     pub name: String,
     pub cloud: f64,
-    /// m; 0 when only the clear atmosphere scatters
     pub visibility: f64,
     pub wet: f64,
     pub snow: f64,
-    /// m/s at 10 m
     pub wind: f64,
 }
 

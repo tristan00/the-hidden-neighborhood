@@ -1,9 +1,3 @@
-//! Paths: one grid over the map built from the solids (the tallest solid in each cell, its grip, its
-//! gap, buildings, doors, gates and water), searched by each body with its own reach, grips and
-//! size, so one graph serves people walking to a door and a squirrel going over a roof. A walker
-//! follows the path, jumps or climbs where the path crosses a solid, sidesteps when stuck, replans
-//! and gives up. Used alike by minds and by the player's click-to-go.
-
 use super::solids::{Form, Owner, Solids};
 use super::{def, Body, Gait, Intent};
 use crate::geom::{self, Pt};
@@ -50,18 +44,12 @@ struct SearchNode {
     stamp: u32,
 }
 
-/// conservative passability superset key for cached 4-connected component labeling:
-/// increasing `max_top` or decreasing `squeeze` only adds passable cells, so disconnectedness
-/// under `PassKey` mathematically proves disconnectedness for the exact body while collapsing
-/// per-individual size jitter into ~4-6 shared profiles across the whole simulation
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct PassKey {
     gmask: u32,
     swim: bool,
     person: bool,
-    /// ceiling of `step_up.max(reach_top)` in 0.25 m steps
     max_top_q: u16,
-    /// floor of `squeeze` in 0.05 m steps
     squeeze_q: u16,
 }
 
@@ -70,15 +58,10 @@ pub struct Nav {
     inv_cell: f64,
     origin: Pt,
     n: [usize; 2],
-    /// packed per-cell geometry (12 B, single cache line per cell)
     cells: Vec<Cell>,
-    /// 2D prefix sum of non-plain cells (`!(flags == 0 && top == 0.0)`), shape `(nx + 1) * (ny + 1)`
     non_plain_sum: Vec<u32>,
     grips: Vec<String>,
-    /// lazy exact 4-connected component id per cell + largest component id per passability profile
-    /// (`0` = impassable, `u16::MAX` = overflow)
     comps: HashMap<PassKey, (Vec<u16>, u16)>,
-    // search scratch, reused (12 B per cell, single cache line per probe)
     search: Vec<SearchNode>,
     gen: u32,
     open: BinaryHeap<Open>,
@@ -175,7 +158,6 @@ impl Nav {
                             cells.push(c)
                         }
                     });
-                    // and every cell its walls pass through
                     for k in 0..ring.len() {
                         let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
                         let n = (geom::dist(a, b) / (cell * 0.5)).ceil().max(1.0) as usize;
@@ -232,7 +214,6 @@ impl Nav {
                 nav.cells[c].flags |= WATER;
             }
         }
-        // build 2D prefix sum of non-plain cells for O(1) clear-corridor rejection in `plain_masked`
         let pw = side + 1;
         let mut psum = vec![0u32; pw * (side + 1)];
         for j in 0..side {
@@ -280,7 +261,6 @@ impl Nav {
         [self.origin[0] + (i as f64 + 0.5) * self.cell, self.origin[1] + (j as f64 + 0.5) * self.cell]
     }
 
-    /// bitmask of grip indices in `self.grips` that body `b` can grip (avoids per-cell String scans)
     #[inline]
     fn grip_mask(&self, b: &Body) -> u32 {
         let mut m = 0u32;
@@ -295,7 +275,6 @@ impl Nav {
     #[inline]
     fn cost_masked(&self, b: &Body, gmask: u32, d: &NavDef, c: usize) -> Option<f32> {
         let cell = self.cells[c];
-        // fast path: ~95%+ of map cells are plain open ground
         if cell.flags == 0 && cell.top == 0.0 {
             return Some(1.0);
         }
@@ -321,24 +300,19 @@ impl Nav {
         (top <= t.reach_top).then_some(d.jump as f32)
     }
 
-    /// what entering cell c costs body b (walked metres per metre), or None when it cannot
     pub fn cost(&self, b: &Body, c: usize) -> Option<f32> {
         self.cost_masked(b, self.grip_mask(b), nd(), c)
     }
 
-    /// whether crossing cell c needs a jump or a climb
     pub fn obstacle(&self, b: &Body, c: usize) -> bool {
         let cell = self.cells[c];
         (cell.top as f64) > b.t.step_up && (cell.gap as f64) < b.t.squeeze && !(b.t.person && cell.flags & (GATE | DOOR) != 0)
     }
 
-    /// whether cell c is a non-building obstacle (fence, bin, vehicle, prop) that needs a jump/climb
     fn low_obstacle(&self, b: &Body, c: usize) -> bool {
         self.cells[c].flags & BUILDING == 0 && self.obstacle(b, c)
     }
 
-    /// the cheapest path from a to goal for body b, as cell centres (the goal last), or None
-    /// the cells body b can walk to from `from` (on the ground), as a mask over the grid
     pub fn reach(&self, b: &Body, from: Pt) -> Vec<bool> {
         let mut seen = vec![false; self.cells.len()];
         for c in self.reach_within(b, from, f64::INFINITY) {
@@ -347,7 +321,6 @@ impl Nav {
         seen
     }
 
-    /// the cells body b can walk to from `from` without going further than `radius` from it
     pub fn reach_within(&self, b: &Body, from: Pt, radius: f64) -> Vec<usize> {
         let d = nd();
         let gmask = self.grip_mask(b);
@@ -355,7 +328,6 @@ impl Nav {
         let nx = self.n[0] as i64;
         let ny = self.n[1] as i64;
         let nx_u = self.n[0];
-        // compact local bitset covering only the bounding window of `radius` around `from`
         let (x0, y0, bw, bh) = if radius.is_finite() {
             let i0 = (((from[0] - radius - self.origin[0]) * self.inv_cell).floor().max(0.0) as i64).min(nx - 1);
             let j0 = (((from[1] - radius - self.origin[1]) * self.inv_cell).floor().max(0.0) as i64).min(ny - 1);
@@ -415,8 +387,6 @@ impl Nav {
         out
     }
 
-    /// moving from c to k along the top of something the body stands on but could not get onto
-    /// from the ground: the roof's cost while both cells are such cells (dry ones)
     #[inline]
     fn on_top_masked(&self, b: &Body, gmask: u32, d: &NavDef, on_top: bool, c: usize, k: usize) -> Option<f32> {
         if !on_top {
@@ -426,8 +396,6 @@ impl Nav {
         (blocked(c) && blocked(k)).then_some(d.roof as f32)
     }
 
-    /// the cell nearest point `p` (around cell `c`) that body `b` can stand on within `snap_m`,
-    /// minimizing true Euclidean distance to `p` so a body hugging a wall snaps to its own side
     fn open_near_masked(&self, b: &Body, gmask: u32, d: &NavDef, c: usize, p: Pt) -> Option<usize> {
         if self.cost_masked(b, gmask, d, c).is_some() {
             return Some(c);
@@ -464,7 +432,6 @@ impl Nav {
         best.map(|(_, k)| k)
     }
 
-    /// snap `p` to the nearest cell centre body `b` can stand on within `snap_m`, if any
     pub fn snap(&self, b: &Body, p: Pt) -> Option<Pt> {
         let d = nd();
         let gmask = self.grip_mask(b);
@@ -476,7 +443,6 @@ impl Nav {
     fn pass_key(b: &Body, gmask: u32) -> PassKey {
         let max_top = b.t.step_up.max(b.t.reach_top).max(0.0);
         let max_top_q = (max_top / 0.10).ceil().min(u16::MAX as f64) as u16;
-        // every barrier gap in body.toml is a multiple of 0.05 m; ceiling makes `gap >= squeeze` exact
         let squeeze_q = ((b.t.squeeze.max(0.0) / 0.05) - 1e-6).max(0.0).ceil().min(u16::MAX as f64) as u16;
         PassKey { gmask, swim: b.t.swim, person: b.t.person, max_top_q, squeeze_q }
     }
@@ -500,7 +466,6 @@ impl Nav {
         cell.top <= top_lim || (key.person && f & GATE != 0) || cell.gap >= squeeze_lim || can_grip
     }
 
-    /// lazily compute conservative 4-connected passability components for `PassKey`
     fn ensure_components(&mut self, b: &Body, gmask: u32) -> PassKey {
         let key = Self::pass_key(b, gmask);
         if self.comps.contains_key(&key) {
@@ -569,7 +534,6 @@ impl Nav {
         key
     }
 
-    /// whether `p` lies on a passable cell in the neighborhood's largest connected component for `b`
     pub fn in_main_component(&mut self, b: &Body, p: Pt) -> bool {
         let d = nd();
         let gmask = self.grip_mask(b);
@@ -582,7 +546,6 @@ impl Nav {
         *main_id != 0 && comp[c] == *main_id
     }
 
-    /// O(1) conservative connectivity check between `a` and `goal` for a grounded body `b`
     pub fn can_reach(&mut self, b: &Body, a: Pt, goal: Pt) -> bool {
         let d = nd();
         let gmask = self.grip_mask(b);
@@ -603,7 +566,6 @@ impl Nav {
         cs != 0 && (cs == ct || (cs == u16::MAX && ct == u16::MAX))
     }
 
-    /// sample up to `count` random cells within `radius` of `from` in the same connected component as `from`
     pub fn sample_reachable(&mut self, b: &Body, from: Pt, radius: f64, count: usize, rng: &mut Rng) -> Vec<Pt> {
         let d = nd();
         let gmask = self.grip_mask(b);
@@ -656,15 +618,12 @@ impl Nav {
         let d = nd();
         let gmask = self.grip_mask(b);
         let raw_s = self.cell_at(a)?;
-        // a grounded body hugging a wall, bin, or hedge snaps out of the solid-border cell just
-        // like the goal does; only a body perched on top (`b.on.is_some()`) walks along a top
         let s = if b.on.is_none() && self.cost_masked(b, gmask, d, raw_s).is_none() {
             self.open_near_masked(b, gmask, d, raw_s, a).unwrap_or(raw_s)
         } else {
             raw_s
         };
         let t = self.open_near_masked(b, gmask, d, self.cell_at(goal)?, goal)?;
-        // a body standing on what it could not walk onto (a roof, a wall top) walks along it to an edge
         let on_top = self.cost_masked(b, gmask, d, s).is_none();
         if !on_top {
             let key = self.ensure_components(b, gmask);
@@ -712,7 +671,6 @@ impl Nav {
             }
             let cj = (c / nx_u) as i64;
             let ci = (c - cj as usize * nx_u) as i64;
-            // evaluate the 4 cardinal neighbours once and reuse passability for diagonal corner checks
             let mut card_ok = [false; 4];
             let cardinals = [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)];
             for (idx, &(di, dj)) in cardinals.iter().enumerate() {
@@ -765,7 +723,6 @@ impl Nav {
         Some(self.pull_masked(b, gmask, d, &cells, end))
     }
 
-    /// keep a cell only where the straight way from the last kept one stops being plain walking
     fn pull_masked(&self, b: &Body, gmask: u32, d: &NavDef, cells: &[usize], goal: Pt) -> Vec<Pt> {
         let mut out = vec![];
         let mut from = 0;
@@ -776,7 +733,6 @@ impl Nav {
                 out.push(self.centre(cells[i - 1]));
                 from = i - 1;
                 if self.obstacle(b, cells[i]) {
-                    // the crossing itself is a waypoint, so the walker jumps or climbs there
                     out.push(self.centre(cells[i]));
                     from = i;
                 }
@@ -787,13 +743,10 @@ impl Nav {
         out
     }
 
-    /// a straight walk with nothing to cross
     fn plain_masked(&self, b: &Body, gmask: u32, d: &NavDef, a: Pt, c: Pt) -> bool {
         let inv_cell = self.inv_cell;
         let (ox, oy) = (self.origin[0], self.origin[1]);
         let (nx, ny) = (self.n[0], self.n[1]);
-        // O(1) prefix-sum fast path: if the widened segment AABB contains zero non-plain cells,
-        // every sample along the corridor has `flags == 0 && top == 0.0` (cost == Some(1.0))
         let r = b.t.radius;
         let x0f = ((a[0].min(c[0]) - r - ox) * inv_cell).floor();
         let y0f = ((a[1].min(c[1]) - r - oy) * inv_cell).floor();
@@ -835,7 +788,6 @@ impl Nav {
     }
 }
 
-/// a body walking a path to a goal
 #[derive(Clone, Debug)]
 pub struct Walker {
     pub goal: Pt,
@@ -865,7 +817,6 @@ impl Walker {
         geom::dist(b.p, end) <= nd().arrive_cells * nd().cell_m
     }
 
-    /// the intent this tick, or None when arrived or given up
     pub fn intent(&mut self, b: &Body, nav: &mut Nav, dt: f64, rng: &mut Rng) -> Option<Intent> {
         let d = def();
         if self.failed || self.arrived(b) {
@@ -873,7 +824,6 @@ impl Walker {
         }
         self.since += dt;
         if self.since >= d.replan_s {
-            // measure 3D progress so vertical climbing does not look XY-stuck
             let moved = if self.mark[0] != f64::MAX { geom::dist(b.p, self.mark).hypot(b.z - self.mark_z) } else { f64::INFINITY };
             let stuck = moved < d.stuck_m && !matches!(b.mode, super::Mode::Air | super::Mode::Recover { .. });
             if stuck {
@@ -886,20 +836,17 @@ impl Walker {
                 let ahead = geom::norm(geom::sub(wp, b.p));
                 let sign = if (self.tries % 2 == 0) ^ rng.chance(0.5) { 1.0 } else { -1.0 };
                 let perp = geom::mul(geom::perp(ahead), sign);
-                // on repeated stalls, step slightly back-and-sideways to clear acute corners
                 self.side = if self.tries >= 3 { geom::norm(geom::sub(perp, geom::mul(ahead, 0.6))) } else { perp };
                 self.sidestep = d.replan_s * 0.5;
             }
             self.mark = b.p;
             self.mark_z = b.z;
             self.since = 0.0;
-            // plan at the start and again when stuck (a path stays good while the body moves along it)
             if self.path.is_empty() || stuck {
                 let Some(mut p) = nav.path(b, b.p, self.goal) else {
                     self.failed = true;
                     return None;
                 };
-                // a person going indoors walks the last steps through the door to the goal itself
                 if b.t.person && nav.cell_at(self.goal).is_some_and(|c| nav.cells[c].flags & BUILDING != 0) {
                     p.push(self.goal);
                 }

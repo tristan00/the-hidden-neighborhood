@@ -1,9 +1,3 @@
-//! Indoor paths: A* over one level's floor on its own grid (`defs/sim/body.toml` [indoor]). The
-//! floor is the level's outline; inner walls block except across their doors; furniture blocks
-//! unless the body passes under it (a table's clearance over the body's height); stairs are not
-//! walked here (a level is searched on its own). A cell beside a blocker costs more, so paths keep
-//! off walls and furniture where there is room.
-
 use super::def;
 use crate::geom::{self, Pt};
 use map::layers::Level;
@@ -17,13 +11,10 @@ pub struct IndoorDef {
     pub cell_m: f64,
     pub tight_cost: f64,
     pub max_nodes: usize,
-    /// furniture kinds a body passes under, with the clear height (m) under them
     pub open_under: BTreeMap<String, f64>,
-    /// the radius (m) furniture blocks when its kind's plan size is not known
     pub furniture_radius: f64,
 }
 
-/// one level's floor as a grid of free and blocked cells for a body of a radius and height
 pub struct Floor {
     origin: Pt,
     n: [usize; 2],
@@ -47,7 +38,6 @@ impl Ord for Node {
 }
 
 impl Floor {
-    /// the floor of a level for a body of this radius and height; None when the level has no outline
     pub fn new(level: &Level, radius: f64, height: f64) -> Option<Floor> {
         let d = &def().indoor;
         let rings: Vec<Vec<Pt>> = level.outline.iter().map(|r| geom::open_ring(r)).filter(|r| r.len() >= 3).collect();
@@ -59,7 +49,6 @@ impl Floor {
         let len = nx * ny;
         let mut free = vec![false; len];
         let mut tight = vec![false; len];
-        // even-odd scanline fill for outer outline minus holes
         let mut xs: Vec<f64> = Vec::new();
         for j in 0..ny {
             let y = lo[1] + j as f64 * cell;
@@ -104,7 +93,6 @@ impl Floor {
                 dx * dx + dy * dy <= hw2
             })
         };
-        // stamp walls only over their padded bounding boxes
         for w in &level.walls {
             let r_free = radius + w.thickness * 0.5;
             let r_tight = radius + cell + w.thickness * 0.5;
@@ -134,7 +122,6 @@ impl Floor {
                 }
             }
         }
-        // stamp blocking furniture only over its disc bounding box
         let f_free = radius + d.furniture_radius;
         let f_tight = radius + cell + d.furniture_radius;
         let f_free2 = f_free * f_free;
@@ -166,7 +153,6 @@ impl Floor {
                 }
             }
         }
-        // stamp stairs only over their padded bounding boxes
         for s in &level.stairs {
             let r_free = radius + s.width * 0.5;
             let r_tight = radius + cell + s.width * 0.5;
@@ -210,12 +196,10 @@ impl Floor {
         (i >= 0.0 && j >= 0.0 && (i as usize) < self.n[0] && (j as usize) < self.n[1]).then(|| j as usize * self.n[0] + i as usize)
     }
 
-    /// whether a body stands free at p
     pub fn free(&self, p: Pt) -> bool {
         self.cell_at(p).is_some_and(|c| self.free[c])
     }
 
-    /// the free cell nearest p, within `reach` m
     pub fn snap(&self, p: Pt, reach: f64) -> Option<Pt> {
         let (i0, i1, j0, j1) = if reach.is_finite() {
             (
@@ -249,7 +233,6 @@ impl Floor {
         best.map(|(_, q)| q)
     }
 
-    /// cell centres from a to b over free cells (8-connected), or None
     pub fn path(&self, a: Pt, b: Pt) -> Option<Vec<Pt>> {
         let d = &def().indoor;
         let (s, g) = (self.cell_at(a)?, self.cell_at(b)?);
@@ -285,7 +268,6 @@ impl Floor {
                     continue;
                 }
                 let k = y as usize * self.n[0] + x as usize;
-                // a diagonal step needs both sides free (no corner cutting through a wall end)
                 if !self.free[k] || (di != 0 && dj != 0 && (!self.free[j as usize * self.n[0] + x as usize] || !self.free[y as usize * self.n[0] + i as usize])) {
                     continue;
                 }

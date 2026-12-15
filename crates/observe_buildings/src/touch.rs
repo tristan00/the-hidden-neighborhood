@@ -1,7 +1,3 @@
-//! Buildings that share walls: each outline sampled along its walls, a sample lying on another
-//! building's outline (within a gap) is a shared wall; two buildings sharing at least a length of
-//! wall touch, and touching buildings form attached groups (a terrace, a house and its garage).
-
 use map::gx::{self, P};
 use observe::world::Bld;
 use serde::Deserialize;
@@ -10,14 +6,11 @@ use std::collections::BTreeMap;
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Touch {
-    /// walls sampled every `step` m; a sample within `gap` m of another outline is on it
     pub step: f64,
     pub gap: f64,
-    /// two buildings touch when they share at least this length (m) of wall
     pub min_shared: f64,
 }
 
-/// for each building, the buildings it touches and the shared wall length (m)
 pub fn touching(bld: &[Bld], t: &Touch) -> Vec<BTreeMap<usize, f64>> {
     let mut idx = gx::SegIndex::new();
     for (i, b) in bld.iter().enumerate() {
@@ -48,7 +41,6 @@ pub fn touching(bld: &[Bld], t: &Touch) -> Vec<BTreeMap<usize, f64>> {
             }
         }
     }
-    // touching is mutual: keep a pair when either side measured enough
     for i in 0..out.len() {
         let mine: Vec<(usize, f64)> = out[i].iter().map(|(o, l)| (*o, *l)).collect();
         for (o, l) in mine {
@@ -58,7 +50,6 @@ pub fn touching(bld: &[Bld], t: &Touch) -> Vec<BTreeMap<usize, f64>> {
     out
 }
 
-/// attached groups: connected components of the touching graph (a lone building is its own group)
 pub fn groups(touch: &[BTreeMap<usize, f64>]) -> Vec<usize> {
     let mut g: Vec<usize> = (0..touch.len()).collect();
     fn root(g: &mut [usize], mut i: usize) -> usize {

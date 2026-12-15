@@ -1,8 +1,3 @@
-//! Interiors against their shell: the storeys the outside shows, a garage where the outside has a
-//! garage door, every outside door leading into a room, rooms inside the walls and under the roof,
-//! every upper level reached by a stair. Interiors come from the fill stage; until it runs the map
-//! has none and these test nothing.
-
 use super::scene::{at, pt, Scene};
 use super::{Check, Def};
 use map::claims::matches;
@@ -14,10 +9,8 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct InteriorsDef {
-    /// level kinds that are storeys above ground, and those below it
     pub storeys: String,
     pub below: String,
-    /// room kinds that are a garage, and opening kinds that are a garage door
     pub garage_rooms: String,
     pub garage_openings: String,
 }
@@ -56,7 +49,6 @@ pub(crate) fn checks(s: &Scene, d: &Def) -> Vec<Check> {
         if out_garage != in_garage {
             garage.failed.push(format!("{name}: garage door outside {out_garage}, garage room inside {in_garage}"));
         }
-        // the ground storey: the storey whose floor is nearest the ground
         let ground = it.levels.iter().filter(|l| matches(Some(&l.kind), &i.storeys)).min_by(|a, b| a.z.abs().total_cmp(&b.z.abs()));
         for door in &b.doors {
             entry.tested += 1;
@@ -80,8 +72,6 @@ pub(crate) fn checks(s: &Scene, d: &Def) -> Vec<Check> {
         }
         let mut order: Vec<(usize, &Level)> = it.levels.iter().enumerate().collect();
         order.sort_by(|a, b| a.1.z.total_cmp(&b.1.z));
-        // a crawlspace is an unentered void below the ground storey; stairs start from the lowest
-        // entered level (basement if present, else ground storey)
         for (li, l) in order.iter().filter(|(_, l)| l.kind != "crawlspace" && !l.rooms.is_empty()).skip(1) {
             stairs.tested += 1;
             if !it.levels.iter().flat_map(|x| &x.stairs).any(|st| st.to_level == *li) {

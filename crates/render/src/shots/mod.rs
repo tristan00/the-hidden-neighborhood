@@ -1,10 +1,3 @@
-//! Offline frames: each pose rendered into an image (no window, no interface, no cutaway, every
-//! chunk at full detail) under its own time and weather, written as a PNG, one after the other,
-//! then the program ends. A frame is captured once every pipeline the engine compiles in the
-//! background is ready and has been for `settle_frames` frames (defs/render/window.toml). Each
-//! frame's line reports the sun, the exposure, the lamps and its clipped pixels; with --bench the
-//! frame times of N more frames are reported too. A frame that cannot be written fails the run.
-
 pub mod args;
 pub mod figures;
 pub mod sheet;
@@ -25,7 +18,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// one frame to write: where, from which camera, with which field of view, when
 #[derive(Clone)]
 pub struct Shot {
     pub out: PathBuf,
@@ -41,7 +33,6 @@ pub struct Shots {
     settled: u32,
     bench: u32,
     times: Vec<f64>,
-    /// set when the frame asked for has been written (or failed)
     written: Option<Arc<AtomicBool>>,
     pub failures: Arc<Mutex<Vec<String>>>,
 }
@@ -52,11 +43,9 @@ impl Shots {
     }
 }
 
-/// the image the camera draws into
 #[derive(Resource)]
 pub struct Target(pub Handle<Image>);
 
-/// whether no pipeline is still compiling (set from the render world)
 #[derive(Resource, Clone, Default)]
 pub struct PipelinesReady(pub Arc<AtomicBool>);
 
@@ -64,7 +53,6 @@ fn track(cache: Res<PipelineCache>, ready: Res<PipelinesReady>) {
     ready.0.store(cache.waiting_pipelines().next().is_none(), Ordering::Relaxed);
 }
 
-/// register pipeline readiness tracking for headless capture (offline shots and scripted headless runs)
 pub fn track_pipelines(app: &mut App) {
     let ready = PipelinesReady::default();
     app.insert_resource(ready.clone());
@@ -138,7 +126,6 @@ fn step(
         for (mut t, mut p, mut taa) in &mut cams {
             *t = shot.cam.transform(c.top_height);
             *p = shot.cam.projection(shot.fov, c.near, lens.far, c.top_height);
-            // a new pose: the history of the last one must not bleed into this one
             taa.reset = true;
         }
     }

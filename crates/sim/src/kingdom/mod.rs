@@ -1,8 +1,3 @@
-//! Living wildlife kingdoms: territory borders, seat food larders, king-set diplomacy
-//! (`diplomacy.rs`), 3 physical military campaigns (`campaign.rs`), grounded starter quests
-//! (`quest.rs`), per-kingdom cred, personal trust, and the optional 4-tier rank ladder
-//! (`social.rs`). Values in `defs/sim/kingdom.toml`.
-
 pub mod campaign;
 pub mod diplomacy;
 pub mod quest;
@@ -128,7 +123,6 @@ pub fn def() -> &'static Def {
     map::defs::once(&D, "sim/kingdom")
 }
 
-/// a remembered dangerous location for a kingdom (threat, trap, skirmish defeat, spray)
 #[derive(Clone, Debug, Serialize)]
 pub struct DangerSpot {
     pub p: Pt,
@@ -137,7 +131,6 @@ pub struct DangerSpot {
     pub severity: f64,
 }
 
-/// a readable chronicle event describing meaningful kingdom or individual life
 #[derive(Clone, Debug, Serialize)]
 pub struct ChronicleEntry {
     pub utc: String,
@@ -148,24 +141,17 @@ pub struct ChronicleEntry {
     pub t: f64,
 }
 
-/// runtime state for one kingdom of the game layer
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct KingdomState {
-    /// spatial danger spots this kingdom remembers and avoids until expiry
     #[serde(skip)]
     pub dangers: Vec<DangerSpot>,
-    /// id of the kingdom's currently respected ruler (king/queen), if any
     pub ruler: Option<u32>,
-    /// sim time (s) when a gathering at the seat was last chronicled
     #[serde(skip)]
     pub last_gather_at: Option<f64>,
-    /// sim time (s) when a larder milestone was last chronicled
     #[serde(skip)]
     pub last_cache_note: Option<f64>,
-    /// sim time (s) when this kingdom last launched an offensive campaign
     #[serde(skip)]
     pub last_campaign_at: Option<f64>,
-    /// food portions cached at the kingdom's seat larder and kcal per portion
     pub stash: u32,
     pub stash_kcal: f64,
     pub skirmishes: u32,
@@ -175,7 +161,6 @@ pub struct KingdomState {
     pub gatherings: u32,
 }
 
-/// a portion of food lying on the ground (dropped or knocked loose)
 #[derive(Clone, Debug, Serialize)]
 pub struct DroppedFood {
     pub p: Pt,
@@ -184,11 +169,9 @@ pub struct DroppedFood {
     pub food: String,
     pub at: f64,
     pub owner: Option<usize>,
-    /// agent id who dropped this morsel (peaceful drops build trust with whoever eats them)
     pub by: Option<u32>,
 }
 
-/// a fading paw-track trace left outdoors by a moving wild animal
 #[derive(Clone, Debug, Serialize)]
 pub struct TrackMark {
     pub p: Pt,
@@ -199,7 +182,6 @@ pub struct TrackMark {
 }
 
 impl TrackMark {
-    /// current freshness in 0..=1, fading linearly over `track_mins`
     pub fn strength(&self, now: f64) -> f64 {
         let life = def().track_mins * 60.0;
         if life <= 0.0 {
@@ -209,7 +191,6 @@ impl TrackMark {
     }
 }
 
-/// naturalistic actor display label (never appends `(person)` to human descriptors)
 pub fn actor_label(a: &Agent) -> String {
     if a.body.t.person {
         return if a.name.is_empty() { "a passerby".into() } else { a.name.clone() };
@@ -224,7 +205,6 @@ pub fn actor_label(a: &Agent) -> String {
     }
 }
 
-/// whether point `p` lies inside any polygon ring set (outer ring with optional holes)
 pub fn in_rings(p: Pt, rings: &[Vec<Pt>]) -> bool {
     let Some(outer) = rings.first() else { return false };
     if !geom::inside(p, geom::open_ring_slice(outer)) {
@@ -233,12 +213,10 @@ pub fn in_rings(p: Pt, rings: &[Vec<Pt>]) -> bool {
     !rings.iter().skip(1).any(|hole| geom::inside(p, geom::open_ring_slice(hole)))
 }
 
-/// the kingdom whose base ward polygon contains `p`, if any
 pub fn kingdom_at(layer: &GameLayer, p: Pt) -> Option<usize> {
     layer.kingdoms.iter().position(|k| in_rings(p, &k.rings))
 }
 
-/// nearest kingdom to `p` by seat/ring centre
 pub fn nearest_kingdom(layer: &GameLayer, p: Pt) -> Option<usize> {
     (0..layer.kingdoms.len())
         .filter_map(|k| seat_of(layer, k).map(|s| (k, geom::dist(p, s))))
@@ -254,8 +232,6 @@ fn in_ward(sim: &Sim, k: usize, p: Pt) -> bool {
     })
 }
 
-/// the kingdom that currently controls `p`: base ward polygon adjusted by any border shifts won in
-/// physical Border Skirmishes
 pub fn controller_at(sim: &Sim, p: Pt) -> Option<usize> {
     let mut ctrl = (0..sim.layer.kingdoms.len()).find(|&k| in_ward(sim, k, p));
     for sh in &sim.border_shifts {
@@ -270,7 +246,6 @@ pub fn controller_at(sim: &Sim, p: Pt) -> Option<usize> {
     ctrl
 }
 
-/// current owner kingdom of den `d_idx` (reflecting any Border Skirmish den transfers)
 pub fn den_owner(sim: &Sim, d_idx: usize) -> Option<usize> {
     sim.den_owners
         .get(d_idx)
@@ -279,13 +254,10 @@ pub fn den_owner(sim: &Sim, d_idx: usize) -> Option<usize> {
         .or_else(|| sim.layer.dens.get(d_idx).and_then(|d| kingdom_at(&sim.layer, d.p)))
 }
 
-/// whether kingdom `k` defends point `p` (currently controls `p`)
 pub fn defends_at(sim: &Sim, k: usize, p: Pt) -> bool {
     controller_at(sim, p) == Some(k)
 }
 
-/// organic territorial strength of kingdom `k` from physical presence: living members, owned dens,
-/// and stocked seat larder
 fn standing(sim: &Sim, k: usize) -> i32 {
     let living = sim.agents.iter().filter(|a| a.den.is_some() && a.kingdom == Some(k) && a.vitals.health > 0.0).count() as i32;
     let dens = (0..sim.layer.dens.len()).filter(|&di| den_owner(sim, di) == Some(k)).count() as i32;
@@ -293,7 +265,6 @@ fn standing(sim: &Sim, k: usize) -> i32 {
     living * 2 + dens + stash
 }
 
-/// 1-based rank of kingdom `k` by organic physical standing (descending, ties broken by index)
 pub fn rank_of(sim: &Sim, k: usize) -> usize {
     if k >= sim.kingdoms.len() {
         return 1;
@@ -318,7 +289,6 @@ fn is_pack_ally(me: &Agent, k: usize, o: &Agent, p2: f64) -> bool {
     }
 }
 
-/// whether agent `i` is near its own kingdom's respected ruler (within `pack_m`)
 pub fn ruler_nearby(sim: &Sim, i: usize) -> bool {
     let Some(k) = sim.agents[i].kingdom else { return false };
     let Some(rid) = sim.kingdoms.get(k).and_then(|s| s.ruler) else { return false };
@@ -335,13 +305,11 @@ pub fn ruler_nearby(sim: &Sim, i: usize) -> bool {
     }
 }
 
-/// the living respected ruler of kingdom `k`, if any
 pub fn ruler_of(sim: &Sim, k: usize) -> Option<&Agent> {
     let rid = sim.kingdoms.get(k)?.ruler?;
     sim.agents.get(rid as usize).filter(|a| a.vitals.health > 0.0 && a.kingdom == Some(k))
 }
 
-/// deterministic naturalistic individual name for a wild animal (Watership Down tone)
 pub fn wild_name(species: &str, idx: usize, seed: u64) -> String {
     let pool = &def().names;
     if pool.is_empty() {
@@ -359,8 +327,6 @@ pub fn wild_name(species: &str, idx: usize, seed: u64) -> String {
     }
 }
 
-/// walkable dry-land points sampled along kingdom `k`'s ward perimeter, tagged with whether each
-/// point faces another inhabited kingdom's frontier
 pub fn border_samples(sim: &Sim, k: usize, body: &crate::body::Body) -> Vec<(bool, Pt)> {
     let Some(raw) = sim.kingdom_borders.get(k) else { return vec![] };
     let Some(nav) = sim.nav.as_ref() else { return vec![] };
@@ -382,14 +348,11 @@ pub fn border_samples(sim: &Sim, k: usize, body: &crate::body::Body) -> Vec<(boo
     out
 }
 
-/// format local solar hour (0..24) cleanly as HH:MM
 fn local_hhmm(hour: f64) -> String {
     let mins = (hour.rem_euclid(24.0) * 60.0).floor() as u32 % (24 * 60);
     format!("{:02}:{:02}", mins / 60, mins % 60)
 }
 
-/// record a readable chronicle event (bounded, deduplicating repetitive border/standoff chatter)
-/// and mirror it into the watch journal
 pub fn chronicle(sim: &mut Sim, kind: &'static str, text: String) {
     let max = def().max_chronicle;
     let now = sim.now();
@@ -423,7 +386,6 @@ pub fn chronicle(sim: &mut Sim, kind: &'static str, text: String) {
     sim.note(text);
 }
 
-/// whether agent `i` is standing at one of its concealed dens (where sleepers tuck out of sight)
 pub fn at_concealed_den(sim: &Sim, i: usize) -> bool {
     let a = &sim.agents[i];
     let p = a.body.p;
@@ -442,7 +404,6 @@ pub fn at_concealed_den(sim: &Sim, i: usize) -> bool {
         })
 }
 
-/// whether agent `i` is currently resting asleep (at its den during off-hours)
 pub fn is_asleep(sim: &Sim, i: usize) -> bool {
     let a = &sim.agents[i];
     a.sheltered || (a.mind.activity().is_some_and(|act| act.name == "sleep") && a.mind.walker.is_none())
@@ -467,12 +428,10 @@ fn pack_allies_with(sim: &Sim, i: usize, idx: Option<&crate::mind::perceive::Age
     }
 }
 
-/// nearby same-kingdom kin within `pack_m` (capped at `pack_max`)
 pub fn pack_allies(sim: &Sim, i: usize) -> usize {
     pack_allies_with(sim, i, None)
 }
 
-/// whether agent `i` currently stands on turf controlled by its own kingdom
 pub fn on_friendly_turf(sim: &Sim, i: usize) -> bool {
     sim.agents[i].kingdom.is_some_and(|k| controller_at(sim, sim.agents[i].body.p) == Some(k))
 }
@@ -485,23 +444,18 @@ fn effective_mass_with(sim: &Sim, i: usize, idx: Option<&crate::mind::perceive::
     sim.agents[i].body.t.mass * pack * turf * ruler
 }
 
-/// unified effective combat/territorial mass: body mass scaled by pack courage and home-turf edge
 pub fn effective_mass(sim: &Sim, i: usize) -> f64 {
     effective_mass_with(sim, i, None)
 }
 
-/// effective combat/territorial mass using the spatial `AgentIndex`
 pub(crate) fn effective_mass_indexed(sim: &Sim, i: usize, idx: &crate::mind::perceive::AgentIndex) -> f64 {
     effective_mass_with(sim, i, Some(idx))
 }
 
-/// a kingdom's display name
 pub fn name_of(layer: &GameLayer, k: usize) -> &str {
     layer.kingdoms.get(k).map_or("wild", |x| x.name.as_str())
 }
 
-/// the seat point of kingdom `k`: its designated seat den, else a nursery/sett inside it,
-/// else the den inside it nearest its ring centre, else its ring centre
 pub fn seat_of(layer: &GameLayer, k: usize) -> Option<Pt> {
     let kg = layer.kingdoms.get(k)?;
     if let Some(d) = kg.seat.and_then(|i| layer.dens.get(i)) {
@@ -522,7 +476,6 @@ pub fn seat_of(layer: &GameLayer, k: usize) -> Option<Pt> {
     Some(best_den.map_or(centre, |d| d.p))
 }
 
-/// prune spoiled dropped food, faded paw tracks, and expired danger spots
 pub fn prune(sim: &mut Sim) {
     let now = sim.now();
     let d = def();
@@ -535,7 +488,6 @@ pub fn prune(sim: &mut Sim) {
     }
 }
 
-/// record a fading outdoor paw track once wild agent `i` has moved `track_step_m` from its last print
 pub fn record_track(sim: &mut Sim, i: usize) {
     let d = def();
     if d.max_tracks == 0 {
@@ -565,8 +517,6 @@ pub fn record_track(sim: &mut Sim, i: usize) {
     }
 }
 
-/// emit a vocal kin rally or alarm call (shared by player `Command::Vocal` and autonomous defenders);
-/// returns true when emitted. When `force` is false, respects `call_cooldown_s`.
 pub fn call_kin(sim: &mut Sim, i: usize, explicit_threat: Option<u32>, force: bool) -> bool {
     let d = def();
     let now = sim.now();
@@ -649,7 +599,6 @@ pub fn call_kin(sim: &mut Sim, i: usize, explicit_threat: Option<u32>, force: bo
     true
 }
 
-/// record a spatial danger spot for kingdom `k` (merging nearby spots to stay compact)
 pub fn record_danger(sim: &mut Sim, k: usize, p: Pt, until: f64, severity: f64) {
     let d = def();
     let now = sim.now();
@@ -669,8 +618,6 @@ pub fn record_danger(sim: &mut Sim, k: usize, p: Pt, until: f64, severity: f64) 
     }
 }
 
-/// elementary risk assessment of point `p` for agent `i`: combines remembered kingdom danger spots
-/// with live threats (people, scary pets, predators, stronger unfriendly rivals) currently near `p`
 pub fn spot_risk(sim: &Sim, i: usize, p: Pt) -> f64 {
     let a = &sim.agents[i];
     let d = def();
@@ -725,7 +672,6 @@ pub fn spot_risk(sim: &Sim, i: usize, p: Pt) -> f64 {
     risk
 }
 
-/// alert awake defenders of kingdom `rk` within range of `p` about `challenger`
 pub fn alert_defenders(sim: &mut Sim, rk: usize, challenger_idx: usize, p: Pt, max_dist: Option<f64>, rally: bool) {
     let d = def();
     let challenger_id = sim.agents[challenger_idx].id;
@@ -749,7 +695,6 @@ pub fn alert_defenders(sim: &mut Sim, rk: usize, challenger_idx: usize, p: Pt, m
     }
 }
 
-/// whether agent `i` is within reach of kingdom `k`'s physical seat (where the shared larder lives)
 pub fn at_kingdom_seat(sim: &Sim, i: usize, k: usize) -> bool {
     let Some(s) = sim.kingdom_seat(k) else { return false };
     let reach = def().stash_reach_m;
@@ -759,7 +704,6 @@ pub fn at_kingdom_seat(sim: &Sim, i: usize, k: usize) -> bool {
     dx * dx + dy * dy <= reach * reach
 }
 
-/// nearest kingdom whose physical seat agent `i` is currently standing at
 pub fn seat_near(sim: &Sim, i: usize) -> Option<usize> {
     let p = sim.agents[i].body.p;
     let r2 = def().stash_reach_m * def().stash_reach_m;
@@ -775,7 +719,6 @@ pub fn seat_near(sim: &Sim, i: usize) -> Option<usize> {
         .map(|(k, _)| k)
 }
 
-/// whether kingdom `k` will accept a food stash from agent `i` (own member, or non-exiled Independent / Peace visitor)
 pub fn can_stash_at(sim: &Sim, i: usize, k: usize) -> bool {
     if k >= sim.kingdoms.len() || sim.kingdoms[k].stash >= def().max_stash {
         return false;
@@ -790,7 +733,6 @@ pub fn can_stash_at(sim: &Sim, i: usize, k: usize) -> bool {
     }
 }
 
-/// whether agent `i` is within reach of its kingdom's seat or one of its own dens
 pub fn at_friendly_den(sim: &Sim, i: usize) -> bool {
     let a = &sim.agents[i];
     if a.kingdom.is_some_and(|k| at_kingdom_seat(sim, i, k)) {
@@ -806,7 +748,6 @@ pub fn at_friendly_den(sim: &Sim, i: usize) -> bool {
     })
 }
 
-/// stash one portion of agent `i`'s carried food into a tolerant kingdom's physical seat larder
 pub fn stash_food(sim: &mut Sim, i: usize) -> bool {
     let d = def();
     if sim.agents[i].cargo == 0 {
@@ -837,7 +778,6 @@ pub fn stash_food(sim: &mut Sim, i: usize) -> bool {
         if let Some(rid) = sim.kingdoms[k].ruler {
             adjust_trust(sim, rid as usize, aid, d.gift_trust_gain);
         }
-        // nearby members of `k` appreciate the larder contribution
         let r2 = d.pack_m * d.pack_m;
         let witnesses: Vec<usize> = (0..sim.agents.len())
             .filter(|&j| {
@@ -871,7 +811,6 @@ pub fn stash_food(sim: &mut Sim, i: usize) -> bool {
     true
 }
 
-/// eat one portion from kingdom `k`'s physical seat larder when at the seat (members only)
 pub fn eat_from_stash(sim: &mut Sim, i: usize) -> bool {
     let now = sim.now();
     let Some(k) = sim.agents[i].kingdom else { return false };
@@ -889,8 +828,6 @@ pub fn eat_from_stash(sim: &mut Sim, i: usize) -> bool {
     true
 }
 
-/// a rival kingdom whose stocked seat larder agent `i` can currently reach to raid (allowed when
-/// Independent, or when diplomacy is `Tense` or `War`)
 pub fn rival_stash_near(sim: &Sim, i: usize) -> Option<usize> {
     let a = &sim.agents[i];
     let r2 = def().stash_reach_m * def().stash_reach_m;
@@ -912,7 +849,6 @@ pub fn rival_stash_near(sim: &Sim, i: usize) -> Option<usize> {
         .map(|(k, _)| k)
 }
 
-/// best reachable, risk-evaluated `Tense`/`War` rival kingdom seat with a stocked food larder
 pub fn find_rival_stash(sim: &mut Sim, i: usize) -> Option<Pt> {
     let mut nav = sim.nav.take();
     let res = {
@@ -952,8 +888,6 @@ pub fn find_rival_stash(sim: &mut Sim, i: usize) -> Option<Pt> {
     res
 }
 
-/// raid one portion from rival kingdom `rival`'s seat larder (into cargo or eaten directly),
-/// making noise, alerting defenders, and triggering automatic Defence if part of a Raid
 pub fn raid_stash(sim: &mut Sim, i: usize, rival: usize, carry: bool) -> bool {
     let d = def();
     let now = sim.now();
@@ -1021,7 +955,6 @@ pub fn raid_stash(sim: &mut Sim, i: usize, rival: usize, carry: bool) -> bool {
     true
 }
 
-/// drop one carried food portion from agent `i` onto the ground (knocked loose or dropped)
 pub fn drop_food(sim: &mut Sim, i: usize, reason: &str) -> bool {
     if sim.agents[i].cargo == 0 {
         return false;
@@ -1051,7 +984,6 @@ pub fn drop_food(sim: &mut Sim, i: usize, reason: &str) -> bool {
     true
 }
 
-/// force `victim` to break off and retreat to its home or den, recording a territorial skirmish
 pub fn retreat_from(sim: &mut Sim, victim: usize, attacker: usize) {
     let attacker_id = sim.agents[attacker].id;
     let now = sim.now();
@@ -1088,8 +1020,6 @@ pub fn retreat_from(sim: &mut Sim, victim: usize, attacker: usize) {
     quest::on_trespasser_driven_off(sim, attacker, victim_p);
 }
 
-/// trigger body `i`'s signature species defence (`spray`, `play_dead`, `curl`); returns true if
-/// triggered. Kept intact as a core species-identity mechanic!
 pub fn trigger_defence(sim: &mut Sim, i: usize) -> bool {
     let d = def();
     let now = sim.now();
@@ -1150,8 +1080,6 @@ pub fn trigger_defence(sim: &mut Sim, i: usize) -> bool {
     }
 }
 
-/// resolve `defender`'s species defence against a melee contact by `attacker`; returns the damage
-/// multiplier (0.0 cancels the strike) and nerve loss multiplier
 pub fn resolve_defence_on_hit(sim: &mut Sim, attacker: usize, defender: usize) -> (f64, f64) {
     let d = def();
     let now = sim.now();
@@ -1191,7 +1119,6 @@ pub fn resolve_defence_on_hit(sim: &mut Sim, attacker: usize, defender: usize) -
     }
 }
 
-/// record a territorial skirmish victory by `winner` over `loser`
 pub fn record_skirmish(sim: &mut Sim, winner: usize, loser: usize) {
     let (wk, lk) = (sim.agents[winner].kingdom, sim.agents[loser].kingdom);
     if let (Some(w), Some(l)) = (wk, lk) {
@@ -1205,8 +1132,6 @@ pub fn record_skirmish(sim: &mut Sim, winner: usize, loser: usize) {
     }
 }
 
-/// greeting between two individuals (same-kingdom kin or friendly neighbors): restores nerve,
-/// builds mutual trust, and shares active threats between kin
 pub fn greet_kin(sim: &mut Sim, a: usize, b: usize) {
     let d = def();
     let now = sim.now();
@@ -1231,7 +1156,6 @@ pub fn greet_kin(sim: &mut Sim, a: usize, b: usize) {
     }
 }
 
-/// species-grounded unspoken body-language impression of `observer` reacting to `subject`
 pub fn impression(sim: &Sim, observer: usize, subject: usize) -> String {
     let o = &sim.agents[observer];
     let sub = &sim.agents[subject];
@@ -1318,14 +1242,12 @@ pub fn impression(sim: &Sim, observer: usize, subject: usize) -> String {
     format!("{who}{att_tag} {body}")
 }
 
-/// cardinal direction label from `from` to `to`
 fn compass_to(from: Pt, to: Pt) -> &'static str {
     let ang = (to[0] - from[0]).atan2(to[1] - from[1]).to_degrees().rem_euclid(360.0);
     const DIRS: [&str; 8] = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
     DIRS[((ang + 22.5) / 45.0).floor() as usize % 8]
 }
 
-/// subtle naturalistic nose/track impression for a wild animal player
 pub fn scent_impression(sim: &Sim, i: usize) -> Option<String> {
     let a = &sim.agents[i];
     if a.body.t.person || a.body.t.smell <= 0.0 {
@@ -1334,7 +1256,6 @@ pub fn scent_impression(sim: &Sim, i: usize) -> Option<String> {
     let now = sim.now();
     let p = a.body.p;
     let smell = a.body.t.smell;
-    // catch prowling pets or larger predators on the wind before blundering into them
     let danger_smell = smell * 0.6;
     if let Some((d, o)) = sim
         .agents
@@ -1355,7 +1276,6 @@ pub fn scent_impression(sim: &Sim, i: usize) -> Option<String> {
     {
         return Some(format!("sharp scent of a prowling {} drifts from the {} ({d:.0} m)", o.role, compass_to(p, o.body.p)));
     }
-    // cool water scent when thirsty
     if a.vitals.thirst >= 0.45 {
         let best_water = sim
             .water_things
@@ -1372,7 +1292,6 @@ pub fn scent_impression(sim: &Sim, i: usize) -> Option<String> {
             return Some(format!("cool scent of water drifts from the {} ({d:.0} m)", compass_to(p, wp)));
         }
     }
-    // seat pull when carrying food to stash at home seat (or nearest tolerant seat for an Independent)
     if a.cargo > 0 {
         let target_k = a.kingdom.or_else(|| controller_at(sim, p)).or_else(|| nearest_kingdom(&sim.layer, p));
         if let Some(k) = target_k.filter(|&k| can_stash_at(sim, i, k)) {
@@ -1384,7 +1303,6 @@ pub fn scent_impression(sim: &Sim, i: usize) -> Option<String> {
             }
         }
     }
-    // food scent when hungry or with carrying room
     if a.vitals.hunger >= 0.30 || a.cargo == 0 {
         let food_reach = if a.vitals.hunger >= 0.45 { smell * 1.6 } else { smell * 1.2 };
         let best_food = sim
@@ -1459,7 +1377,6 @@ pub fn scent_impression(sim: &Sim, i: usize) -> Option<String> {
     None
 }
 
-/// describe the territory a point lies in relative to `my_kingdom`
 pub fn turf_label(sim: &Sim, p: Pt, my_kingdom: Option<usize>) -> String {
     match (controller_at(sim, p), my_kingdom) {
         (Some(k), Some(me)) if k == me => format!("{} (home turf)", name_of(&sim.layer, k)),
@@ -1528,12 +1445,10 @@ mod tests {
         };
         let mut sim = Sim::new(map, layer, spec).expect("sim");
         let p = sim.player.unwrap();
-        // Wild players arrive unaffiliated (Independent)
         assert_eq!(sim.agents[p].kingdom, None);
         assert_eq!(sim.agents[p].rank, Rank::Independent);
         assert!(!can_join(&sim, p, 0));
 
-        // Pillar 1: Independent stashes food at West Ward's tolerant seat larder -> gains cred & trust
         sim.agents[p].cargo = 2;
         sim.agents[p].cargo_kcal = 250.0;
         sim.step(&[Command::Stash]);
@@ -1543,20 +1458,17 @@ mod tests {
         assert!(cred_of(&sim, 0) >= def().join_cred);
         assert!(can_join(&sim, p, 0));
 
-        // Join West Ward as Member
         sim.step(&[Command::JoinKingdom(0)]);
         assert_eq!(sim.agents[p].kingdom, Some(0));
         assert_eq!(sim.agents[p].rank, Rank::Member);
         assert!(at_friendly_den(&sim, p));
 
-        // Progress to Warden -> Ruler via cred
         award_cred(&mut sim, 0, def().warden_cred);
         assert_eq!(sim.agents[p].rank, Rank::Warden);
         award_cred(&mut sim, 0, def().ruler_cred);
         assert_eq!(sim.agents[p].rank, Rank::Ruler);
         assert_eq!(sim.kingdoms[0].ruler, Some(sim.agents[p].id));
 
-        // Attacking same-kingdom kin triggers exile and ruler succession!
         sim.agents[p].body.p = [-24.0, 0.0];
         sim.agents[p].body.yaw = 0.0;
         sim.agents[0].body.p = [-23.4, 0.0];
@@ -1579,17 +1491,14 @@ mod tests {
         };
         let mut sim = Sim::new(map, layer, spec).expect("sim");
         let p = sim.player.unwrap();
-        // Promote player to Ruler of West Ward
         award_cred(&mut sim, 0, def().ruler_cred);
         assert!(join_kingdom(&mut sim, p, 0));
         assert_eq!(sim.agents[p].rank, Rank::Ruler);
 
-        // At Peace: neither Skirmish nor Raid is allowed
         set_diplomacy(&mut sim, 0, 1, Diplomacy::Peace);
         assert!(!can_start(&sim, p, CampaignKind::Skirmish, 1));
         assert!(!can_start(&sim, p, CampaignKind::Raid, 1));
 
-        // At Tense: Raid allowed (if rival has stash), Skirmish still blocked
         sim.kingdoms[1].stash = 2;
         sim.kingdoms[1].stash_kcal = 220.0;
         sim.step(&[Command::SetDiplomacy { target: 1, state: Diplomacy::Tense }]);
@@ -1597,7 +1506,6 @@ mod tests {
         assert!(can_start(&sim, p, CampaignKind::Raid, 1));
         assert!(!can_start(&sim, p, CampaignKind::Skirmish, 1));
 
-        // At War: Border Skirmish allowed -> starts campaign & automatically raises East Ward Defence!
         sim.step(&[Command::SetDiplomacy { target: 1, state: Diplomacy::War }]);
         assert_eq!(diplomacy_of(&sim, 0, 1), Diplomacy::War);
         assert!(can_start(&sim, p, CampaignKind::Skirmish, 1));
@@ -1605,7 +1513,6 @@ mod tests {
         assert!(sim.campaigns.iter().any(|c| c.kind == CampaignKind::Skirmish && c.attacker == 0 && c.target_kingdom == 1));
         assert!(sim.campaigns.iter().any(|c| c.kind == CampaignKind::Defence && c.attacker == 1 && c.target_kingdom == 0));
 
-        // Place border skirmish center right over East Ward's border den 3 ([5.0, 0.0]) and win the skirmish
         assert_eq!(controller_at(&sim, [5.0, 0.0]), Some(1));
         assert_eq!(den_owner(&sim, 3), Some(1));
         if let Some(c) = sim.campaigns.iter_mut().find(|c| c.kind == CampaignKind::Skirmish) {
@@ -1620,7 +1527,6 @@ mod tests {
         sim.next_campaign_tick = 0.0;
         step_campaigns(&mut sim);
 
-        // Border shifted and den 3 transferred to West Ward!
         assert_eq!(controller_at(&sim, [5.0, 0.0]), Some(0), "winning border skirmish must shift border");
         assert_eq!(den_owner(&sim, 3), Some(0), "border den inside captured strip must transfer to victor");
         assert!(sim.border_shifts.len() == 1);
@@ -1638,7 +1544,6 @@ mod tests {
         let mut sim = Sim::new(map, layer, spec).expect("sim");
         let p = sim.player.unwrap();
 
-        // Independent accepts starter quest from West Ward (StockLarder on cycle 0) and completes it
         sim.step(&[Command::AcceptQuest(0)]);
         assert!(sim.active_quest.is_some());
         sim.agents[p].cargo = 1;
@@ -1648,7 +1553,6 @@ mod tests {
         assert_eq!(sim.quests_completed, 1);
         assert!(cred_of(&sim, 0) >= def().cred_stash + def().cred_quest);
 
-        // Join West Ward, become Warden, launch Stash Raid on East Ward at Tense, steal & deliver loot
         assert!(join_kingdom(&mut sim, p, 0));
         award_cred(&mut sim, 0, def().warden_cred);
         assert_eq!(sim.agents[p].rank, Rank::Warden);
@@ -1658,7 +1562,6 @@ mod tests {
         let cid = start_campaign(&mut sim, p, CampaignKind::Raid, 1).expect("raid started");
         assert!(sim.campaigns.iter().any(|c| c.id == cid && c.kind == CampaignKind::Raid));
 
-        // Sneak to East Ward seat, grab loot, carry home to West Ward seat
         sim.agents[p].body.p = [24.5, 0.0];
         sim.step(&[Command::Carry]);
         assert_eq!(sim.agents[p].cargo, 1);
@@ -1675,7 +1578,6 @@ mod tests {
     #[test]
     fn species_signature_defences_remain_intact() {
         let (map, layer) = two_kingdom_world();
-        // Skunk sprays musk
         let spec = Spec {
             start: "2026-06-15 15:00:00".into(),
             seed: 41,
@@ -1691,7 +1593,6 @@ mod tests {
         assert!(sim.noises.iter().any(|n| n.cue == "spray"));
         assert!(sim.agents[2].mind.react.is_none());
 
-        // Opossum plays dead
         let spec2 = Spec {
             start: "2026-06-15 15:00:00".into(),
             seed: 42,
@@ -1706,7 +1607,6 @@ mod tests {
         sim2.step(&[Command::Threaten]);
         assert!(sim2.agents[2].mind.react.is_none());
 
-        // Hedgehog curls into spines
         let spec3 = Spec {
             start: "2026-06-15 15:00:00".into(),
             seed: 43,

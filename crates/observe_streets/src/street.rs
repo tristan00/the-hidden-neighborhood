@@ -1,19 +1,3 @@
-//! Streets: every road source becomes one network. Separately mapped sidewalks are merged into the
-//! street they run beside (never drawn twice). Each edge gets a cross-section (carriageway, verge,
-//! sidewalk per side) from its own tags, then from the sidewalk lines beside it, then from values
-//! measured around the place, then from defaults; every guess is marked for later concepts
-//! (imagery profiles, walls) to replace. A way drawn against its traffic (`oneway=-1`) is turned
-//! round, its side tags with it, so left and right follow the traffic. Stated kerbside parking and
-//! cycleways are kept per side; parking lanes widen a carriageway whose width comes from its lane
-//! count (OSM `lanes` counts travel lanes only), and so do cycle lanes.
-//!
-//! Before that, a register's road lines lend the facts they state to the ways they run along
-//! (`street_tags`); after it, sidewalk tags are carried along a named street to its pieces that
-//! state none (when every piece stating them agrees), bends are rounded between unshared vertices,
-//! the stated attributes are kept on the record, and the side traffic keeps to is measured from the
-//! place's roundabouts and divided roads. Roads beyond the map square are kept as a context ring
-//! (drawn, never built on).
-
 use crate::street_tags::{self as tags, Bends, Register, Side};
 use map::claims::{matches, Claim, Geom};
 use map::gx::{self, P};
@@ -43,10 +27,8 @@ struct ClassDef {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Absorb {
-    /// a sidewalk line is part of a street when this share of it lies within `max_offset`
     max_offset: f64,
     share: f64,
-    /// and runs within this cosine of parallel
     parallel_cos: f64,
     sample: f64,
 }
@@ -56,11 +38,8 @@ struct Absorb {
 pub struct Def {
     rule: Vec<ClassRule>,
     drivable: String,
-    /// classes one-way without a tag
     oneway_classes: String,
-    /// oneway tag values meaning one-way
     oneway_yes: String,
-    /// oneway tag values meaning one-way against the way's drawing direction
     oneway_reverse: String,
     parking: Parking,
     class: BTreeMap<String, ClassDef>,
@@ -68,24 +47,17 @@ pub struct Def {
     lane_width_valid: [f64; 2],
     width_valid: [f64; 2],
     sidewalk_width: f64,
-    /// classes with no traffic lanes whatever their lanes tag says (a lanes tag on them counts
-    /// service or tram lanes)
     no_lane_classes: String,
-    /// the narrowest a street of no traffic lanes is (m)
     shared_min_width: f64,
-    /// a sidewalk line's stated width is read within these bounds (m)
     walk_width_valid: [f64; 2],
     yes: String,
     no: String,
-    /// a street without sidewalk data gets them when its class's measured share reaches this (where
-    /// the place's stated sides give no fronting relation)
     presence_share: f64,
     fronting: tags::Fronting,
     absorb: Absorb,
     node_snap: f64,
     dual: Dual,
     register: Register,
-    /// attributes kept on the street record as stated
     attrs: Vec<String>,
     bends: Bends,
     side: Side,
@@ -94,22 +66,18 @@ pub struct Def {
     curbs: Curbs,
 }
 
-/// curbed classes measured from mapped kerbs (`barrier=kerb` nodes and lines with `kerb=*`)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Curbs {
     node_kind: String,
     line_kind: String,
     kind_type: String,
-    /// kerb values meaning a curb stands there (a lowered kerb is a curb let down), and meaning none
     curbed: String,
     none: String,
-    /// a kerb this close (m) to a way is that way's
     reach: f64,
     min_samples: usize,
 }
 
-/// a cycle lane inside the carriageway widens one sized from its lane count
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CycleLane {
@@ -118,41 +86,29 @@ struct CycleLane {
     width_valid: [f64; 2],
 }
 
-/// roads beyond the map square within `ring` m of it, kept for views down a street
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Context {
     ring: f64,
 }
 
-/// one carriageway of a divided road: a one-way way with a twin of the same name (or unnamed) running
-/// the other way beside it carries half the class's lanes and width
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Dual {
-    /// the twin lies within this distance (m) of `share` of the way's sample points
     max_gap: f64,
     share: f64,
-    /// running within this cosine of antiparallel
     parallel_cos: f64,
     sample: f64,
 }
 
-/// kerbside parking tags (OSM `parking:<side>` and the older `parking:lane:<side>`)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Parking {
-    /// values naming where cars stand (the current scheme)
     positions: String,
-    /// values naming how cars stand; in the older scheme they also mean "on the carriageway"
     orientations: String,
-    /// the position an older-scheme orientation value implies
     old_position: String,
-    /// values meaning no parking
     none: String,
-    /// positions inside the carriageway (they widen one sized from its lane count)
     in_carriageway: String,
-    /// how deep (m, across the kerb) a row of parked cars is, by orientation; parallel when not stated
     depth: BTreeMap<String, f64>,
     default_orientation: String,
 }
@@ -161,7 +117,6 @@ fn key(p: P, snap: f64) -> (i64, i64) {
     ((p.x / snap).round() as i64, (p.y / snap).round() as i64)
 }
 
-/// side values from tags: (left, right) -> Some(yes) / None (unknown), in the way's drawing direction
 fn side_tags(c: &Claim, d: &Def) -> [Option<bool>; 2] {
     let v = |k: &str| c.s(k).map(|s| if matches(Some(s), &d.yes) { Some(true) } else if matches(Some(s), &d.no) { Some(false) } else { None }).flatten();
     let mut out = [None, None];
@@ -184,7 +139,6 @@ fn side_tags(c: &Claim, d: &Def) -> [Option<bool>; 2] {
     out
 }
 
-/// the parking a way states on its left (0) or right (1) side, in its drawing direction
 fn parking_of(c: &Claim, s: usize, p: &Parking) -> SideParking {
     let side = if s == 0 { "left" } else { "right" };
     let pos = c.s(&format!("parking_{side}")).or(c.s("parking_both")).unwrap_or("");
@@ -211,7 +165,6 @@ fn parking_of(c: &Claim, s: usize, p: &Parking) -> SideParking {
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("street")?;
-    // ways drawn against their traffic are turned round (their side tags are read swapped below)
     let mut reversed: Vec<bool> = vec![];
     let roads: Vec<Claim> = w
         .facts
@@ -235,7 +188,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let lent = tags::register(&mut roads, &register_lines, &d.register);
     w.ledger.observe("ways given facts by a register line running along them", lent);
     let (rb_right, rb_left) = tags::roundabout_votes(&roads, &d.side);
-    // classes after renaming rules; only drivable ways form the network
     let class_of = |c: &Claim| -> String {
         let raw = c.s("class").unwrap_or("").to_string();
         for r in &d.rule {
@@ -254,7 +206,6 @@ pub fn run(w: &mut World) -> Result<()> {
         })
         .filter(|((c, k), _)| matches(Some(k), &d.drivable) && c.line().is_some_and(|l| l.len() >= 2))
         .unzip();
-    // split ways at shared vertices so the network has real joints
     let mut count: BTreeMap<(i64, i64), usize> = BTreeMap::new();
     for (c, _) in &ways {
         let l = c.line().unwrap();
@@ -281,19 +232,15 @@ pub fn run(w: &mut World) -> Result<()> {
         *degree.entry(key(l[0], d.node_snap)).or_default() += 1;
         *degree.entry(key(*l.last().unwrap(), d.node_snap)).or_default() += 1;
     }
-    // separately mapped sidewalks: which side of which piece they belong to, and at what offset
     let walk_claims: Vec<&Claim> = w.facts.get("sidewalk").iter().filter(|c| c.line().is_some()).collect();
     let walks: Vec<Vec<P>> = walk_claims.iter().filter_map(|c| c.line().cloned()).collect();
     let mut absorbed: BTreeMap<(usize, usize), Vec<f64>> = BTreeMap::new();
-    // stated widths of the sidewalk lines absorbed into each side
     let mut absorbed_w: BTreeMap<(usize, usize), Vec<f64>> = BTreeMap::new();
     let mut used_walk = vec![false; walks.len()];
     let piece_bridge: Vec<bool> = pieces.iter().map(|(wi, _)| ways[*wi].0.s("bridge").is_some_and(|b| !matches(Some(b), &d.no))).collect();
     for (wk, wl) in walks.iter().enumerate() {
-        // a sidewalk line stating its bridge state joins only a street of the same state
         let walk_bridge = walk_claims[wk].s("bridge").map(|b| !matches(Some(b), &d.no));
         let samples: Vec<P> = (0..=((gx::length(wl) / d.absorb.sample) as usize)).map(|k| gx::along(wl, k as f64 * d.absorb.sample).0).collect();
-        // the piece most of this sidewalk runs beside
         let mut best: BTreeMap<(usize, usize), Vec<f64>> = BTreeMap::new();
         for s in &samples {
             let mut near: Option<(f64, usize, usize, f64)> = None;
@@ -330,12 +277,10 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         }
     }
-    // observed verges of absorbed sides, per class, measured in this map
     let mut edges: Vec<Edge> = vec![];
     let mut streets: Vec<Street> = vec![];
     let lw = d.lane_width.clamp(d.lane_width_valid[0], d.lane_width_valid[1]);
     let mut verge_obs: BTreeMap<String, Vec<f64>> = BTreeMap::new();
-    // whether a class is curbed: where enough mapped kerbs beside its ways state one, their verdict
     let kerbs: Vec<(Vec<P>, bool)> = [&d.curbs.node_kind, &d.curbs.line_kind].iter().flat_map(|k| w.facts.get(k).iter()).filter(|c| c.s("type") == Some(d.curbs.kind_type.as_str())).filter_map(|c| {
         let curbed = if matches(c.s("kerb"), &d.curbs.curbed) { true } else if matches(c.s("kerb"), &d.curbs.none) { false } else { return None };
         Some((c.point().map(|p| vec![p]).or_else(|| c.line().cloned())?, curbed))
@@ -348,11 +293,9 @@ pub fn run(w: &mut World) -> Result<()> {
     let curbed_of = |class: &str, k: &ClassDef| curbed_class.get(class).copied().unwrap_or(k.curbed);
     let mut tmp: Vec<(usize, [f64; 2], (f64, f64), bool, [Option<bool>; 2], [Option<f64>; 2], u32, Vec<String>, [SideParking; 2])> = vec![];
     let is_oneway = |c: &Claim| (matches(c.s("oneway"), &d.oneway_yes) || matches(c.s("class"), &d.oneway_classes)) && c.s("junction") != Some("roundabout");
-    // the way's direction at its nearest point to p
     let dir_near = |l: &[P], p: P| -> Option<P> {
         l.windows(2).min_by(|a, b| gx::seg_dist(p, a[0], a[1]).total_cmp(&gx::seg_dist(p, b[0], b[1]))).map(|w| gx::norm(gx::sub(w[1], w[0])))
     };
-    // (a divided road's carriageway, the twin on its left: votes for right-hand traffic)
     let dual_of = |pi: usize| -> (bool, Option<bool>) {
         let (wi, l) = &pieces[pi];
         let (c, class) = &ways[*wi];
@@ -360,7 +303,6 @@ pub fn run(w: &mut World) -> Result<()> {
         if !is_oneway(c) {
             return (false, None);
         }
-        // names agree, or one side is unnamed
         let same_name = |o: &Claim| o.s("name").unwrap_or("").is_empty() || name.is_empty() || o.s("name") == Some(name);
         let total = gx::length(l);
         let n = (total / d.dual.sample).ceil().max(1.0) as usize;
@@ -387,16 +329,11 @@ pub fn run(w: &mut World) -> Result<()> {
         let (c, class) = &ways[*wi];
         let rev = way_rev[*wi];
         let k = d.class.get(class).or_else(|| d.class.get("default")).expect("street.toml needs [class.default]");
-        // stated parking, sides in the traffic's direction
         let mut parking = [parking_of(c, 0, &d.parking), parking_of(c, 1, &d.parking)];
         if rev {
             parking.swap(0, 1);
         }
-        // attributes a trained model gave the claim (sources::trained: `<attr>:inferred`)
         let mut inferred: Vec<String> = c.attrs.keys().filter_map(|k| k.strip_suffix(":inferred")).map(String::from).collect();
-        // a carriageway of a divided road carries half the class's lanes and width; so does an
-        // untold one-way street of a class whose lanes run both ways (a lane or more each way): it
-        // carries one direction's
         let (dual, twin_left) = dual_of(pi);
         duals += dual as usize;
         match twin_left {
@@ -407,13 +344,9 @@ pub fn run(w: &mut World) -> Result<()> {
         let one_dir = !dual && is_oneway(c) && k.lanes >= 2.0 && c.f("lanes").is_none() && c.f("width").is_none();
         oneways += one_dir as usize;
         let part = if dual || one_dir { 0.5 } else { 1.0 };
-        // a class of no traffic lanes (pedestrian streets, shared living streets) keeps none unless
-        // the way states its lanes
         let lanes = c.f("lanes").filter(|x| *x >= 1.0 && !matches(Some(class), &d.no_lane_classes)).map(|x| x as u32);
         let width = c.f("width").filter(|x| *x >= d.width_valid[0] && *x <= d.width_valid[1]);
-        // a parking lane inside the carriageway widens one sized from its travel lanes
         let lane_park = |s: usize| if matches(Some(&parking[s].position), &d.parking.in_carriageway) { parking[s].depth } else { 0.0 };
-        // a cycle lane inside the carriageway widens it too: its stated width, else the place's
         let tag_side0 = |s: usize| if (s == 0) != rev { "left" } else { "right" };
         let lane_cycle = |s: usize| -> f64 {
             let v = c.s(&format!("cycleway_{}", tag_side0(s))).or(c.s("cycleway_both")).or(c.s("cycleway"));
@@ -431,8 +364,6 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         };
         let hw1 = hw[0].min(hw[1]);
-        // a class of no lanes has one when the way states sidewalks beside it (a carriageway between
-        // them), unless the class never has lanes
         let walled_in = !matches(Some(class), &d.no_lane_classes) && side_tags(c, &d).iter().any(|t| *t == Some(true));
         let lanes_n = lanes.unwrap_or_else(|| {
             inferred.push("lanes".into());
@@ -454,16 +385,12 @@ pub fn run(w: &mut World) -> Result<()> {
                 }
             }
         }
-        // the narrowest the carriageway can be: its lanes at their measured width, or, when the lane
-        // count is itself a guess, at the narrowest valid lane
         let floor_lane = if lanes.is_some() { lw } else { d.lane_width_valid[0] };
-        // a street of no traffic lanes is at least a footway wide
         let floor_shared = if lanes_n == 0 { d.shared_min_width / 2.0 } else { 0.0 };
         tmp.push((pi, hw, ((lanes_n as f64 * lw / 2.0).min(hw1), (lanes_n as f64 * floor_lane / 2.0 + floor_shared).min(hw1)), width_inferred, tags, walk_off, lanes_n, inferred, parking));
     }
     w.ledger.infer("street pieces read as one carriageway of a divided road (half lanes and width)", duals);
     w.ledger.infer("untold one-way street pieces given one direction's lanes and width (half their class's)", oneways);
-    // sidewalk tags carried along a named street to its pieces that state none
     let keys: Vec<(String, String)> = tmp.iter().map(|t| { let (c, k) = &ways[pieces[t.0].0]; (c.s("name").unwrap_or("").to_string(), k.clone()) }).collect();
     let carried = tags::carried_sidewalks(&keys, &tmp.iter().map(|t| t.4).collect::<Vec<_>>());
     let mut carried_n = 0;
@@ -482,7 +409,6 @@ pub fn run(w: &mut World) -> Result<()> {
         w.ledger.param(&format!("street.observed_verge.{k}"), serde_json::json!(m), true, v.len());
         verge_med.insert(k, m);
     }
-    // sidewalk presence from how built up each side is, fitted on the sides that state theirs
     let blds: Vec<(P, f64)> = w.bld.iter().filter_map(|b| Some((geo::Centroid::centroid(&b.poly)?.0, geo::Area::unsigned_area(&b.poly)))).collect();
     let lines: Vec<&[P]> = tmp.iter().map(|t| pieces[t.0].1.as_slice()).collect();
     let front = tags::fronting(&lines, &blds, d.fronting.reach);
@@ -501,7 +427,6 @@ pub fn run(w: &mut World) -> Result<()> {
         let (wi, pts) = &pieces[pi];
         let (c, class) = &ways[*wi];
         let rev = way_rev[*wi];
-        // a side-tag key for side s of the traffic's direction
         let tag_side = |s: usize| if (s == 0) != rev { "left" } else { "right" };
         let k = d.class.get(class).or_else(|| d.class.get("default")).unwrap();
         let mut walk = [0.0; 2];
@@ -510,7 +435,6 @@ pub fn run(w: &mut World) -> Result<()> {
             let has = match (walk_off[s], tags[s]) {
                 (Some(_), _) => true,
                 (None, Some(b)) => b,
-                // a street of no lanes is walking surface wall to wall: no sidewalk beside it
                 (None, None) if lanes_n == 0 => false,
                 (None, None) => {
                     inferred.push(format!("sidewalk_{}", if s == 0 { "left" } else { "right" }));
@@ -524,7 +448,6 @@ pub fn run(w: &mut World) -> Result<()> {
                 }
             };
             if has {
-                // the way's own tag, then the absorbed sidewalk line's stated width, then the place's
                 let line_w = absorbed_w.get(&(pi, s)).map(|v| {
                     let mut v = v.clone();
                     v.sort_by(|a, b| a.total_cmp(b));
@@ -557,7 +480,6 @@ pub fn run(w: &mut World) -> Result<()> {
             sidewalk: walk,
             surface: c.s("surface").unwrap_or("").to_string(),
             bridge: c.s("bridge").is_some_and(|b| !matches(Some(b), &d.no)),
-            // cycleway:both states both sides; a side's own tag wins
             cycleway: vec![
                 c.s("cycleway").unwrap_or("").to_string(),
                 c.s(&format!("cycleway_{}", tag_side(0))).or(c.s("cycleway_both")).unwrap_or("").to_string(),
@@ -575,7 +497,6 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("sidewalk lines merged into the street beside them", used_walk.iter().filter(|x| **x).count());
     w.ledger.observe("street edges", edges.len());
     w.ledger.infer("street sides given sidewalks or none by how built up they are (fitted on stated sides)", by_front);
-    // the side traffic keeps to: observed road geometry first, else the place_facts claim
     let (right, left) = (rb_right + dual_right, rb_left + dual_left);
     w.ledger.observe("roundabout ways and divided-road carriageways showing right-hand traffic", right);
     w.ledger.observe("roundabout ways and divided-road carriageways showing left-hand traffic", left);
@@ -590,7 +511,6 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         None => w.ledger.gap("driving side", format!("{right} ways show right-hand traffic, {left} left-hand: too few or too mixed")),
     }
-    // roads beyond the map square: a context ring, drawn and never built on
     let ring = gx::minus(&gx::mp(gx::rect_poly(-w.half - d.context.ring, -w.half - d.context.ring, w.half + d.context.ring, w.half + d.context.ring)), &w.bounds);
     for (c, class) in &ways {
         let l = geo::LineString::new(c.line().unwrap().clone());

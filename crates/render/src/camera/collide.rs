@@ -1,8 +1,3 @@
-//! What the camera cannot pass through: the triangles of the solid pieces (the material table's
-//! `solid` rows), binned on a grid over the map. A body is pushed out of them as a sphere, and a
-//! ray finds the first one it meets (the third-person camera pulls in in front of it). The camera
-//! is moved; nothing is hidden.
-
 use render_kit::Mesh;
 
 type V = [f64; 3];
@@ -14,11 +9,8 @@ pub struct Solids {
     y0: f64,
     nx: usize,
     ny: usize,
-    /// flat CSR bin table (`offsets[cell]..offsets[cell+1]` slices `indices`), eliminating per-bin
-    /// `Vec` heap headers and capacity over-allocation in permanent play-time RAM
     offsets: Vec<u32>,
     indices: Vec<u32>,
-    /// stored in f32 (36 bytes/tri vs 72 bytes/tri) to halve permanent play-time RAM
     tris: Vec<[V32; 3]>,
 }
 
@@ -38,7 +30,6 @@ fn cross(a: V, b: V) -> V {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
-/// the point of triangle abc nearest p (Ericson, Real-Time Collision Detection, 5.1.5)
 fn closest(p: V, [a, b, c]: [V; 3]) -> V {
     let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(p, a));
     let (d1, d2) = (dot(ab, ap), dot(ac, ap));
@@ -71,7 +62,6 @@ fn closest(p: V, [a, b, c]: [V; 3]) -> V {
     add(a, add(mul(ab, vb * denom), mul(ac, vc * denom)))
 }
 
-/// where along the ray from o by d (0..1) it meets triangle abc (Moller & Trumbore 1997)
 fn hit(o: V, d: V, [a, b, c]: [V; 3]) -> Option<f64> {
     let (e1, e2) = (sub(b, a), sub(c, a));
     let p = cross(d, e2);
@@ -90,9 +80,6 @@ fn hit(o: V, d: V, [a, b, c]: [V; 3]) -> Option<f64> {
 impl Solids {
     pub fn new(meshes: &[&Mesh], cell: f64, bound: Option<f64>) -> Solids {
         use rayon::prelude::*;
-        // skip micro-detail triangles (< 0.12 m in all 3 axes: window mullions, door knobs, trim,
-        // weeds, brackets) that cannot block a 0.25 m camera sphere or third-person ray, and skip
-        // distant backdrop geometry outside `bound` so the 8 m collision grid stays compact in RAM
         const MIN_EXTENT: f32 = 0.12;
         let lim = bound.map(|b| b as f32);
         let chunks: Vec<Vec<[V32; 3]>> = meshes
@@ -188,7 +175,6 @@ impl Solids {
         ]
     }
 
-    /// visit every triangle in bins touching `[lo, hi]` without allocating or sorting
     #[inline]
     fn for_each_near(&self, lo: [f64; 2], hi: [f64; 2], mut f: impl FnMut([V32; 3])) {
         if hi[0] < self.x0 || hi[1] < self.y0 {
@@ -209,8 +195,6 @@ impl Solids {
         }
     }
 
-    /// a sphere at p of radius r moved out of every solid it overlaps; `level` keeps the push
-    /// horizontal (a walker slides along walls, never up them)
     pub fn push_out(&self, mut p: V, r: f64, level: bool) -> V {
         let rf = r as f32;
         self.for_each_near([p[0] - r, p[1] - r], [p[0] + r, p[1] + r], |t| {
@@ -233,8 +217,6 @@ impl Solids {
             if level {
                 let horiz_sq = d[0] * d[0] + d[1] * d[1];
                 let horiz = horiz_sq.sqrt();
-                // skip predominantly overhead/underfoot hits (ceilings, floors, overhangs) so walkers
-                // never get ejected sideways by flat horizontal surfaces
                 if horiz <= 1e-6 || d[2].abs() > horiz * 2.0 {
                     return;
                 }
@@ -252,7 +234,6 @@ impl Solids {
         p
     }
 
-    /// the share (0..1) of the way from `from` to `to` at which the segment first meets a solid
     pub fn ray(&self, from: V, to: V) -> Option<f64> {
         let d = sub(to, from);
         let lo = [from[0].min(to[0]), from[1].min(to[1])];

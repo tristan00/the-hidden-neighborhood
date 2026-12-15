@@ -1,20 +1,12 @@
-//! The ground with its steps (VEG122): the terrain grid interpolates across every cell, so a
-//! retaining wall's drop is smeared over a cell. Where a retaining wall crosses a cell, the ground
-//! on each side of the wall is taken from that cell's nodes on the same side only, so the step
-//! stays at the wall.
-
 use crate::gx::{self, GridMap, P};
 use crate::schema::{Map, Pt, Terrain};
 
-/// the barrier kind whose line is a step in the ground (defs/concepts/barrier.toml)
 pub const RETAINING: &str = "retaining_wall";
 
-/// the ground of a map: its terrain and the retaining walls' segments
 #[derive(Clone, Debug)]
 pub struct Ground {
     pub terrain: Terrain,
     steps: Vec<[P; 2]>,
-    /// sparse map from terrain cell index `j * nx + i` to the first retaining-wall segment crossing it
     step_cells: GridMap<usize, usize>,
 }
 
@@ -65,8 +57,6 @@ impl Ground {
         Some(Ground { terrain, steps, step_cells })
     }
 
-    /// the ground's height at p: the terrain's, except in a cell a retaining wall crosses, where
-    /// it is the mean of that cell's nodes on p's side of the wall
     #[inline]
     pub fn at(&self, p: Pt) -> f64 {
         let t = &self.terrain;

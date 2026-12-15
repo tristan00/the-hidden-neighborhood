@@ -1,20 +1,3 @@
-//! Barriers: fences, walls, hedges and retaining walls, only where a source shows one. Each
-//! detector gives lines in its tier (`fusion.tiers`):
-//! - mapped: barrier lines of any fact source, and barriers a source draws as polygons read as
-//!   their centreline (`area`), with the colour, species and other words their source states;
-//! - imagery: hedges along lot lines in the canopy height, hedges as narrow strips of hedge-high
-//!   vegetation anywhere (`strips`), barrier marks a yard model draws on the imagery;
-//! - lidar: fences along lot lines (`detect`), fence and hedge lines in the returns at fence height
-//!   (`hough`), retaining walls where the ground steps (`steps`).
-//!
-//! The tiers are fused (`tiers`): a line seen again by a lower tier gives what it measured to the
-//! line it repeats (an untagged mapped fence gets its lidar height) and is not drawn twice. A lidar
-//! line whose own surface profile shows no barrier is dropped. Then each barrier's attributes are
-//! fused (`own`): its source's words, its own lidar (height, foliage, see-through, plinth), the
-//! imagery; a height nothing measured is the place's tagged median or the def's (inferred). A low
-//! lidar barrier along a carriageway is a guard rail. Each barrier records the lot on either side.
-//! No barrier is assumed.
-
 use map::claims::matches;
 use map::gx::{self, P};
 use map::schema::{Barrier, BarrierBase};
@@ -35,9 +18,6 @@ mod tiers;
 
 use def::Def;
 
-/// a barrier while its attributes are fused: the map record (kind, form, material and base as far
-/// as its source states them), its height when its source or detector gave one, its tier, and what
-/// its surface profile shows
 pub(crate) struct Draft {
     pub b: Barrier,
     pub height: Option<f64>,
@@ -55,7 +35,6 @@ fn draft(kind: &str, unknown: &str, line: &[P], source: &str) -> Barrier {
     Barrier { kind: kind.into(), material: unknown.into(), line: gx::line_of(line), source: source.into(), form: unknown.into(), ..Default::default() }
 }
 
-/// tallies for the ledger
 #[derive(Default)]
 pub(crate) struct Tally {
     from: BTreeMap<String, usize>,
@@ -77,7 +56,6 @@ fn pts(b: &Barrier) -> Vec<P> {
     b.line.iter().map(|q| P { x: q[0], y: q[1] }).collect()
 }
 
-/// the lot to each side of a line at its middle: (left, right)
 fn sides(w: &World, l: &[P], probe: f64) -> (Option<usize>, Option<usize>) {
     let (m, t) = gx::along(l, gx::length(l) / 2.0);
     let at = |s: f64| {
@@ -87,8 +65,6 @@ fn sides(w: &World, l: &[P], probe: f64) -> (Option<usize>, Option<usize>) {
     (at(1.0), at(-1.0))
 }
 
-/// mapped barriers: lines as drawn (cut where they run into the carriageway), polygons as their
-/// centrelines
 fn mapped(w: &mut World, d: &Def, t0: usize) -> Vec<Draft> {
     let mut out = vec![];
     let (mut clipped, mut untyped, mut areas, mut bad) = (0, 0, 0, vec![]);
@@ -121,15 +97,12 @@ fn mapped(w: &mut World, d: &Def, t0: usize) -> Vec<Draft> {
         let form = own::stated(&c, &d.form_attrs, &d.form_words);
         let material = own::stated(&c, &d.material_attrs, &d.material_words);
         let colour = c.s("colour").and_then(map::colour::parse).map(|x| x.to_vec()).unwrap_or_default();
-        // a wall a source also gives an open form: that form on a plinth of the wall's material
         let plinth = ty.is_some() && matches(Some(&kind), &d.wall_kinds) && form.as_ref().is_some_and(|(f, _)| matches(Some(f), &d.open_forms));
-        // a mapped barrier never runs in the carriageway (gates across a drive aside)
         let line = geo::LineString::new(l.clone());
         let pieces: Vec<Vec<P>> = if matches(Some(&kind), &d.on_road) || !w.net.carriage.intersects(&line) {
             vec![l.clone()]
         } else {
             let outside = geo::BooleanOps::clip(&w.net.carriage, &geo::MultiLineString::new(vec![line]), true);
-            // the clip returns pieces segment by segment: rejoin those that meet
             let mut joined: Vec<Vec<P>> = vec![];
             for q in outside.0 {
                 let q = q.0;
@@ -148,7 +121,6 @@ fn mapped(w: &mut World, d: &Def, t0: usize) -> Vec<Draft> {
             let mut b = draft(&kind, &d.unknown, l, &c.source);
             b.thickness = thickness;
             if ty.is_some() {
-                // a type the barrier model gave (sources::trained `type:inferred`) is inferred
                 let by_model = c.attrs.get("type:inferred").and_then(|v| v.as_str());
                 b.attr_src.insert("kind".into(), by_model.map(String::from).unwrap_or_else(|| c.source.clone()));
                 b.inferred |= by_model.is_some();
@@ -205,7 +177,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let taken: Vec<Vec<P>> = out.iter().map(|dr| pts(&dr.b)).collect();
     let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
     let walls: Vec<Vec<P>> = w.bld.iter().flat_map(|b| b.poly.0.iter().map(|p| p.exterior().0.clone())).collect();
-    // run the five independent read-only detectors in parallel, then assemble in deterministic tier order
     let ((lot_hedges, strip_hedges), ((lot_fences, hough_res), step_res)) = rayon::join(
         || {
             rayon::join(
@@ -234,7 +205,6 @@ pub fn run(w: &mut World) -> Result<()> {
             )
         },
     );
-    // imagery: hedges along lot lines, hedge strips anywhere, a yard model's marks
     match lot_hedges {
         Some(v) => {
             w.ledger.observe("hedges along lot lines seen in the canopy height", v.len());
@@ -262,7 +232,6 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         None => w.ledger.gap("hedges from vegetation strips", "no surface height raster (defs/concepts/barrier.toml strip.canopy) or no aerial cover here"),
     }
-    // lidar: fences along lot lines, fence and hedge lines anywhere, ground steps
     match lot_fences {
         Some((lines, rate, samples)) => {
             w.ledger.observe("fences along lot lines seen in the lidar", lines.len());
@@ -277,7 +246,6 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         None => w.ledger.gap("fences along lot lines from lidar", format!("no {} raster with bands {}, {}, {} here", d.lot_lidar.raster, d.lot_lidar.mid_band, d.lot_lidar.veg_band, d.lot_lidar.height_band)),
     }
-    // the Hough lines are found anywhere: each is checked against its own surface profile below
     let hough_from = out.len();
     match hough_res {
         Some(segs) => {
@@ -310,8 +278,6 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         Err(e) => w.ledger.gap("retaining walls from the lidar's ground", e),
     }
-    // each line's own surface profile (its form where nothing else tells it); a Hough line with no
-    // ridge there is no barrier (the lot-line detector has its own test against the yard rate)
     let mut no_ridge = 0;
     {
         use rayon::prelude::*;
@@ -336,7 +302,6 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("barrier lines left out as seen again along a barrier already drawn", dropped);
     w.ledger.observe("barrier lines from every detector before fusion", n_all);
     w.ledger.observe("barriers from a mapped line or polygon", n_mapped);
-    // every barrier's attributes, fused
     if w.raster(&d.own_lidar.raster).is_none_or(|r| r.band(&d.own_lidar.ground_band).is_none() || d.own_lidar.profile.iter().any(|b| r.band(b).is_none())) {
         w.ledger.gap("barrier form and height from each barrier's own lidar", format!("no {} raster with bands {}, {}, {} here", d.own_lidar.raster, d.own_lidar.ground_band, d.own_lidar.veg_band, d.own_lidar.profile.join(", ")));
     }
@@ -369,7 +334,6 @@ pub fn run(w: &mut World) -> Result<()> {
             w.ledger.gap(&format!("barrier {what}"), format!("{n} of {} barriers: no source states it and nothing measured tells it (left unknown)", out.len()));
         }
     }
-    // the lots either side: the barrier's own (left at its middle, else right) and its neighbour
     let mut shared = 0;
     for (i, b) in out.iter_mut().enumerate() {
         let (l, r) = sides(w, &pts(b), d.lot_probe);
@@ -385,10 +349,6 @@ pub fn run(w: &mut World) -> Result<()> {
     Ok(())
 }
 
-/// lidar barriers low enough to be guard rails and running along a carriageway's edge (STR212):
-/// typed guard rail; the count
-/// a test of points against an area, rasterised once over the map (a point-in-polygon test per
-/// raster cell against every building is too slow)
 fn lookup(w: &World, cell: f64, m: &geo::MultiPolygon) -> impl Fn(P) -> bool + Sync {
     let n = (2.0 * w.half / cell).ceil() as usize;
     let mut k = map::grid::Mask::empty(n, n, -w.half, -w.half, cell);

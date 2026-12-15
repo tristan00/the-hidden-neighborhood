@@ -1,25 +1,7 @@
-//! Crown geometry and habit measured from the lidar.
-//!
-//! A crown's profile: its radius at evenly spaced heights from its base to its top, each the radius
-//! of the disc of the crown cells at least that tall (the canopy is seen from above, so this is the
-//! crown's outline from its widest down to its top: a cone's radius shrinks evenly to its top, a
-//! round crown keeps its width high up, a flat-topped one most of all).
-//!
-//! The habit of a genus at the place: the median crown per height and crown base per height of the
-//! named trees of that genus whose crowns were measured; it sizes the trees of that genus no crown
-//! was measured for (else the place's median over all measured crowns).
-//!
-//! Forms from profiles: the named trees with a measured crown and a form from their name teach a
-//! nearest-centroid rule over three measured features (fullness of the profile, crown width per
-//! crown depth, base per height). It names the form of unnamed measured crowns only when, left one
-//! out, it beats always naming the commonest form among them; otherwise it is not used and the
-//! ledger says so (at 0.5 m lidar the profile may not tell forms apart).
-
 use map::schema::Tree;
 use observe::world::World;
 use std::collections::BTreeMap;
 
-/// the crown's radius (m) at `levels` evenly spaced heights from `base` to `top`
 pub fn profile(cells: &[f32], cell_m: f64, base: f64, top: f64, levels: usize) -> Vec<f64> {
     if levels < 2 || top <= base || cells.is_empty() {
         return vec![];
@@ -33,8 +15,6 @@ pub fn profile(cells: &[f32], cell_m: f64, base: f64, top: f64, levels: usize) -
         .collect()
 }
 
-/// the measured features of a tree: fullness (mean radius over the profile per its widest),
-/// crown width per crown depth, crown base per height
 pub fn features(t: &Tree) -> Option<[f64; 3]> {
     let widest = t.profile.iter().cloned().fold(0.0, f64::max);
     if t.profile.is_empty() || widest <= 0.0 || t.height <= t.crown_base || t.height <= 0.0 {
@@ -44,7 +24,6 @@ pub fn features(t: &Tree) -> Option<[f64; 3]> {
     Some([full, t.crown / (t.height - t.crown_base), t.crown_base / t.height])
 }
 
-/// sizes per genus measured at the place: (crown per height, base per height, samples)
 pub fn genus_habits(trees: &[Tree], measured: &[bool], min: usize) -> BTreeMap<String, (f64, f64, usize)> {
     let mut by: BTreeMap<String, (Vec<f64>, Vec<f64>)> = BTreeMap::new();
     for (t, m) in trees.iter().zip(measured) {
@@ -63,7 +42,6 @@ pub fn genus_habits(trees: &[Tree], measured: &[bool], min: usize) -> BTreeMap<S
         .collect()
 }
 
-/// a nearest-centroid rule over standardised features
 pub struct FormRule {
     centroids: Vec<(String, [f64; 3])>,
     mean: [f64; 3],
@@ -107,8 +85,6 @@ impl FormRule {
     }
 }
 
-/// Learn the rule from the named measured trees; name the forms of unnamed measured ones when the
-/// rule, left one out, beats always naming the commonest form. Returns the number named.
 pub fn forms_from_profiles(w: &mut World, trees: &mut [Tree], min: usize) -> usize {
     let named: Vec<([f64; 3], String)> = trees
         .iter()
@@ -119,7 +95,6 @@ pub fn forms_from_profiles(w: &mut World, trees: &mut [Tree], min: usize) -> usi
         w.ledger.gap("tree forms from crown profiles", format!("fewer than two forms with {min} named measured trees each ({} named measured trees)", named.len()));
         return 0;
     };
-    // left one out
     let mut right = 0;
     for i in 0..named.len() {
         let rest: Vec<([f64; 3], String)> = named.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, x)| x.clone()).collect();

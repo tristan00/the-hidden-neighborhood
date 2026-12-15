@@ -1,7 +1,3 @@
-//! Scenarios: headless runs that check one thing the game must do, on a fixed place's map and game
-//! layer or on the test course, each with a verdict and a journal. Bodies a scenario puts down are
-//! its own test bodies (the game layer's households and dens are left as they are).
-
 use super::def;
 use crate::act::Command;
 use crate::body::{Gait, Mode};
@@ -35,12 +31,10 @@ fn run_for(sim: &mut Sim, secs: f64, mut stop: impl FnMut(&Sim) -> bool) {
     }
 }
 
-/// a start an hour after the map's local solar noon (day) or midnight (night) on a fixed date
 fn start(map: &Map, night: bool) -> String {
     start_at(map, if night { map::units::NOON_HOUR } else { 1.0 })
 }
 
-/// the scenario day's UTC time this many hours after local solar noon
 pub fn start_at(map: &Map, after_noon: f64) -> String {
     let utc_noon = map::units::NOON_HOUR - map.meta.lon / map::units::DEG_TURN * map::units::HOURS_PER_DAY;
     let h = (utc_noon + after_noon).rem_euclid(map::units::HOURS_PER_DAY);
@@ -52,7 +46,6 @@ pub(super) fn spec(map: &Map, night: bool, spawns: Vec<Spawn>) -> Spec {
     Spec { start: start(map, night), seed: 1, spawns, bare: true, ..Spec::default() }
 }
 
-/// the longest stretch of street inside the map's square (street lines run past its edge): name, line
 fn inner_street(map: &Map) -> Option<(String, Vec<Pt>)> {
     let h = map.meta.half_size;
     let mut best: Option<(String, Vec<Pt>)> = None;
@@ -72,7 +65,6 @@ fn inner_street(map: &Map) -> Option<(String, Vec<Pt>)> {
     best
 }
 
-/// points a step outside buildings' doors, for walks (doors well inside the map's square)
 fn doors(map: &Map) -> Vec<Pt> {
     let edge = map.meta.half_size - def().scenario.sneak_m;
     map.buildings.iter().flat_map(|b| b.doors.iter().map(|d| geom::add(d.p, geom::mul(d.dir, 1.0)))).filter(|p| p[0].abs() < edge && p[1].abs() < edge).collect()
@@ -147,7 +139,6 @@ pub fn run(name: &str, map: &Arc<Map>, layer: &Arc<GameLayer>) -> Result<Outcome
             sp.player = Some(spawn("raccoon", at, None, "player"));
             let mut rec = super::log::Recorder::of(Arc::clone(map), Arc::clone(layer), files.clone(), sp)?;
             let n = (sc.replay_s / rec.sim.clock.dt) as u64;
-            // a new heading every second, walking and running by turns, a jump every third second
             let second = (1.0 / rec.sim.clock.dt).round() as u64;
             for k in 0..n {
                 let s = k / second;
@@ -169,11 +160,9 @@ pub fn run(name: &str, map: &Arc<Map>, layer: &Arc<GameLayer>) -> Result<Outcome
             back.hash() == h
         }
         "house" => {
-            // an enterable building: a door a person walks in by
             let edge = map.meta.half_size - sc.sneak_m * 2.0;
             let b = map.buildings.iter().position(|b| b.doors.first().is_some_and(|d| d.p[0].abs() < edge && d.p[1].abs() < edge)).context("no building with a door")?;
             let d = &map.buildings[b].doors[0];
-            // a person (the player) a step outside the door walks straight in; one at a wall does not
             let step = geom::add(d.p, geom::mul(d.dir, 1.0));
             let mut sp = spec(map, false, vec![]);
             sp.player = Some(spawn("person", step, None, "visitor"));
@@ -210,8 +199,6 @@ pub fn run(name: &str, map: &Arc<Map>, layer: &Arc<GameLayer>) -> Result<Outcome
     Ok(Outcome { name: name.into(), pass, lines })
 }
 
-/// a climber pushed against what it grips (the lowest rough wall it cannot jump, else the tallest
-/// tree) goes up it; a person walking at the same wall stays on the ground
 fn climb(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Result<bool> {
     let sc = &def().scenario;
     let d = crate::body::def();
@@ -224,7 +211,6 @@ fn climb(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Res
         .enumerate()
         .filter(|(_, b)| rough(&b.wall_material) && b.eave > raccoon.reach_top && b.rings.first().is_some_and(|r| r.len() > 3 && inner(r[0]) && inner(r[1])))
         .min_by(|a, b| a.1.eave.total_cmp(&b.1.eave));
-    // (what, the point outside, the point it climbs at, the height of the top)
     let (what, out, at, height) = if let Some((k, b)) = wall {
         let ring = geom::open_ring(&b.rings[0]);
         let (a, c) = (ring[0], ring[1]);
@@ -256,7 +242,6 @@ fn climb(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Res
     Ok(climbed && best >= height * 0.5 && person < raccoon.reach_top)
 }
 
-/// over a tall barrier: a fox jumps it, a person does not get over, a rat squeezes or climbs
 fn fence(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Result<bool> {
     let sc = &def().scenario;
     let fox = Traits::of("red_fox", def().course.age, 1.0)?;
@@ -296,13 +281,10 @@ fn fence(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Res
     Ok(fox_over && jumped)
 }
 
-/// the night watch: animals of each wild kind at yards (or open outdoor spots on lot-less maps),
-/// from an hour past midnight, logged
 fn night(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Result<bool> {
     let sc = &def().scenario;
     let yards: Vec<Vec<Pt>> = map.lots.iter().filter_map(|l| l.rings.first()).map(|r| geom::open_ring(r).to_vec()).collect();
     let wild: Vec<String> = crate::mind::traits::table().kind.keys().filter(|k| *k != "dog" && *k != "cat").cloned().collect();
-    // each kind at yards (or open spots when the map has no residential lots) it can walk to from the longest street
     let (_, street) = inner_street(map).context("no street inside the map")?;
     let (from, _) = geom::along(&street, geom::line_length(&street) * 0.5);
     let empty = Sim::new(Arc::clone(map), Arc::clone(layer), spec(map, true, vec![]))?;
@@ -328,7 +310,6 @@ fn night(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Res
         let body = crate::body::Body::new(Traits::of(kind, 2.0, 1.0)?, from, empty.solids.ground(from));
         let open = nav.reach(&body, from);
         let ok: Vec<Pt> = if !yards.is_empty() {
-            // in each lot, the first cell (row by row) the kind can walk to
             let step = crate::body::nav::nd().cell_m;
             yards
                 .iter()
@@ -371,7 +352,6 @@ fn night(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Res
     Ok(moved * 2 > sim.agents.len())
 }
 
-/// sneaking behind a person goes unseen; walking in front of them by day is seen
 fn sneak(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Result<bool> {
     let sc = &def().scenario;
     let at = doors(map).into_iter().next().context("no doors")?;

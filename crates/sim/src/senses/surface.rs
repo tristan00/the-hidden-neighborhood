@@ -1,6 +1,3 @@
-//! What is underfoot at a point: the map's surface there (the smallest surface outline holding the
-//! point, so a patio inside a lot is the patio), filed in cells for lookup.
-
 use crate::geom::{self, Pt};
 use map::schema::Map;
 
@@ -50,8 +47,6 @@ impl Surfaces {
                 }
             }
         }
-        // sort each cell's candidate rings by ascending area (breaking ties by original index)
-        // so queries return on the first matching ring instead of testing huge background polygons
         for bucket in &mut cells {
             if bucket.len() > 1 {
                 bucket.sort_unstable_by(|&a, &b| rings[a as usize].area.total_cmp(&rings[b as usize].area).then(a.cmp(&b)));
@@ -76,12 +71,10 @@ impl Surfaces {
         None
     }
 
-    /// the surface kind at p, empty where none is mapped
     pub fn at(&self, p: Pt) -> &str {
         self.find(p).map_or("", |e| e.kind.as_str())
     }
 
-    /// precomputed footstep sound offset (dB) of the surface at p (0.0 where none/default)
     #[inline]
     pub fn step_db_at(&self, p: Pt) -> f64 {
         self.find(p).map_or(0.0, |e| e.step_db)

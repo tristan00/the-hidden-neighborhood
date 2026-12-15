@@ -1,11 +1,3 @@
-//! Ground elevation: the bare-earth band of the first raster present of an ordered list (finest
-//! first: lidar ground returns, then a global coarse DEM), sampled at the nodes of a grid over the map
-//! square and kept relative to its median. A raster as fine as the grid is averaged over each node's
-//! cell; a coarser one is smooth and is read bilinearly. Where no listed raster is present, the map
-//! has no terrain (flat) and the ledger says so; the ledger records which raster was used. Nodes the
-//! raster does not cover (a missing tile) take the mean of their measured neighbours, ring by ring
-//! inwards, and are listed in the terrain's `filled`; a raster covering no node fails the build.
-
 use map::gx::P;
 use map::schema::Terrain;
 use map::raster::Raster;
@@ -23,13 +15,10 @@ struct Src {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// rasters to take the terrain from, finest first; the first present is used
     sources: Vec<Src>,
-    /// node spacing (m)
     cell: f64,
 }
 
-/// the band's mean over the pixels within half a cell of a point, each way
 pub fn boxed(r: &Raster, b: usize, p: P, cell: f64) -> Option<f64> {
     let px = r.pixel_m();
     let k = ((cell / 2.0) / px).floor().max(0.0) as i64;
@@ -40,10 +29,8 @@ pub fn boxed(r: &Raster, b: usize, p: P, cell: f64) -> Option<f64> {
     (!vals.is_empty()).then(|| vals.iter().sum::<f64>() / vals.len() as f64)
 }
 
-/// the band interpolated bilinearly between the four pixel centres around a point
 pub fn bilinear(r: &Raster, b: usize, p: P) -> Option<f64> {
     let (fx, fy) = r.px(p);
-    // pixel centres sit at half-integer positions
     let (gx, gy) = (fx - 0.5, fy - 0.5);
     let (x0, y0) = (gx.floor(), gy.floor());
     if x0 < 0.0 || y0 < 0.0 || x0 as usize + 1 >= r.w || y0 as usize + 1 >= r.h {
@@ -67,7 +54,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let n = (2.0 * w.half / d.cell).round() as usize + 1;
     let x0 = -w.half;
     let px = r.pixel_m();
-    // pixels larger than the cell: the raster is coarser than the grid and is interpolated
     let smooth = px > d.cell;
     let mut z = Vec::with_capacity(n * n);
     let mut missing = 0;
@@ -99,8 +85,6 @@ pub fn run(w: &mut World) -> Result<()> {
     Ok(())
 }
 
-/// fill NaN nodes of a grid with the mean of their finite 8-neighbours, repeatedly (the measured
-/// edge moves inwards a ring at a time); returns the filled indices, sorted
 pub fn fill(z: &mut [f32], nx: usize, ny: usize) -> Vec<u32> {
     let mut filled = vec![];
     loop {

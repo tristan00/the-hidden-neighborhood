@@ -1,20 +1,3 @@
-//! Buildings no source maps but the imagery or the lidar shows.
-//!
-//! Candidates: roof cells in the aerial cover (which, where lidar covers the place, already stand
-//! above the ground), and, where lidar covers the place, cells the lidar shows standing, planar (a
-//! plane fits the surface around them) and giving few multi-return pulses (not a crown), unless the
-//! imagery shows a tree or a car there or a road runs beside. Height alone is not taken: a tall
-//! vehicle or a hedge stands too. Cells near a mapped footprint belong to it; cells along a railway
-//! are rolling stock, not roofs. The mask is opened (walls' tops, fences and eaves go), and each part
-//! is split where it narrows between cores (two roofs joined by a strip are two buildings).
-//!
-//! Each piece is kept when it is big enough and, where lidar covers it, when planes fitted to its
-//! surface explain most of it (a roof is a few planes; a crown or a heap is not). A piece that fills
-//! its minimum rectangle well is drawn as that rectangle, turned to square with the nearest street
-//! when it is nearly square with it already (cell-shaped outlines look wrong from the street). It is
-//! classed like a mapped footprint (land use, size); a small one must be boxy (outbuildings are), and
-//! one the lidar shows hut-high is a shed. Its height comes from the building_height concept after it.
-
 use crate::fit::{self, Ransac};
 use crate::lidar_grid::{Bands, LidarGrid};
 use crate::building;
@@ -31,15 +14,10 @@ use std::collections::VecDeque;
 #[serde(deny_unknown_fields)]
 struct Def {
     roof: String,
-    /// roof cells this close (m) to a mapped footprint belong to it (outline error, eaves)
     footprint_gap: f64,
-    /// parts narrower than twice this (m) are walls, ridges of fences, eaves: not buildings
     open_m: f64,
-    /// smallest building seen (m2)
     min_area: f64,
-    /// outline simplification (m)
     simplify: f64,
-    /// the source name these buildings carry
     source: String,
     lidar: LidarDef,
     split: Split,
@@ -56,31 +34,20 @@ struct LidarDef {
     height_band: String,
     dsm_band: String,
     multi_band: String,
-    /// a roof cell stands at least this high (m) ...
     min_height: f64,
-    /// ... gives at most this share of multi-return pulses ...
     max_multi: f64,
-    /// ... and the surface around it fits a plane within this RMS (m)
     max_rough: f64,
-    /// lidar-only cells are not taken where the cover shows these classes
     veto_classes: Vec<String>,
-    /// nor where the imagery segmentation layer names this class
     veto_layer: String,
     veto_seg: String,
-    /// a piece is a roof when planes explain this share of its lidar samples
     min_explained: f64,
-    /// planes fitted: inlier tolerance (m), tries, at most this many planes, each holding at least
-    /// this share of the piece's samples
     tol: f64,
     tries: usize,
     max_planes: usize,
     plane_share: f64,
-    /// pieces with fewer lidar samples than this are not judged by planes
     min_samples: usize,
 }
 
-/// joined roofs split at their narrows: cores are what survives eroding by `erode` (m), at least
-/// `min_core` m2
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Split {
@@ -88,32 +55,24 @@ struct Split {
     min_core: f64,
 }
 
-/// a linear corridor (a road, a railway) kept clear of seen buildings
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Corridor {
     kind: String,
-    /// no building is seen this close (m) to the line's centreline
     clear: f64,
-    /// lines with any of these attributes set (not "no") are not at ground level
     off_ground: Vec<String>,
 }
 
-/// outlines drawn as their minimum rectangle
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Rect {
-    /// when the piece fills at least this share of it and its short side is at least `min_short` m
     min_fill: f64,
     min_short: f64,
-    /// turned to square with the nearest street within `street_reach` m, when within `max_turn`
-    /// degrees of it
     street_kind: String,
     street_reach: f64,
     max_turn: f64,
 }
 
-/// small pieces (classed outbuilding) are kept only when boxy; hut-high ones are sheds
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Small {
@@ -123,7 +82,6 @@ struct Small {
     hut_kind: String,
 }
 
-/// multi-source breadth-first split of a part's cells among its cores
 fn split(mask: &Mask, part: &[usize], erode: f64, min_core: f64) -> Vec<Vec<usize>> {
     let (one, i0, j0) = Mask::crop(mask, part, 1);
     let core = one.shrink(erode);
@@ -176,14 +134,11 @@ fn split(mask: &Mask, part: &[usize], erode: f64, min_core: f64) -> Vec<Vec<usiz
     out
 }
 
-/// the piece as its minimum rectangle (turned to the nearest street when nearly square with it),
-/// when it fills it well enough
 fn rectified(poly: &geo::MultiPolygon, r: &Rect, streets: &[Vec<P>]) -> Option<geo::MultiPolygon> {
     let (c, axis, hl, hs) = gx::obb(poly)?;
     if poly.unsigned_area() < r.min_fill * (2.0 * hl) * (2.0 * hs) || 2.0 * hs < r.min_short {
         return None;
     }
-    // the nearest street segment's direction
     let mut best: Option<(f64, P)> = None;
     for l in streets {
         for s in l.windows(2) {
@@ -195,7 +150,6 @@ fn rectified(poly: &geo::MultiPolygon, r: &Rect, streets: &[Vec<P>]) -> Option<g
     }
     let mut u = axis;
     if let Some((_, t)) = best {
-        // the street's direction or its perpendicular, whichever is nearer the axis
         let cand = [t, gx::perp(t), gx::mul(t, -1.0), gx::mul(gx::perp(t), -1.0)];
         let near = cand.iter().copied().max_by(|a, b| gx::dot(*a, axis).total_cmp(&gx::dot(*b, axis))).unwrap_or(axis);
         if gx::dot(near, axis).clamp(-1.0, 1.0).acos() <= r.max_turn.to_radians() {
@@ -217,7 +171,6 @@ pub fn run(w: &mut World) -> Result<()> {
         return Ok(());
     }
     let cov = w.cover.clone();
-    // the work grid: the cover's (finer) where there is one, else the lidar's
     let mut roof = match (&cov, &lg) {
         (Some(c), _) => c.mask(&[d.roof.as_str()], &w.bounds, 0.0),
         (None, Some(g)) => Mask::empty(g.nx, g.ny, g.x0, g.y0, g.cell),
@@ -228,7 +181,6 @@ pub fn run(w: &mut World) -> Result<()> {
         let veto_seg = map::defs::raw("concepts/aerial_cover")
             .ok()
             .and_then(|v| v.get("layer")?.as_array()?.iter().find(|l| l.get("name").and_then(|n| n.as_str()) == Some(&ld.veto_layer))?.get("classes")?.as_array()?.iter().position(|c| c.as_str() == Some(&ld.veto_seg)));
-        // each lidar cell judged once (the cover's cells are finer): 0 not yet, 1 roof, 2 not
         let mut seen = vec![0u8; g.nx * g.ny];
         for j in 0..roof.ny {
             for i in 0..roof.nx {
@@ -263,7 +215,6 @@ pub fn run(w: &mut World) -> Result<()> {
             roof.fill(near, false);
         }
     }
-    // mapped roads and railways (pavement, vehicles, rolling stock) never become seen buildings
     let mut corridors = vec![];
     for cor in [&d.road, &d.rail] {
         for c in w.facts.get(&cor.kind) {
@@ -291,7 +242,6 @@ pub fn run(w: &mut World) -> Result<()> {
             if poly.unsigned_area() < d.min_area {
                 continue;
             }
-            // lidar samples on the piece: planes must explain most of them
             let mut height = None;
             if let Some(g) = &lg {
                 let Some(bb) = geo::BoundingRect::bounding_rect(&poly) else { continue };
@@ -321,7 +271,6 @@ pub fn run(w: &mut World) -> Result<()> {
                     height = Some(hs[hs.len() / 2]);
                 }
             }
-            // an earlier seen building's rectified box may have expanded onto this piece's cells
             let mut poly = poly;
             for b in &w.bld[n_mapped..] {
                 if poly.intersects(&b.poly) {

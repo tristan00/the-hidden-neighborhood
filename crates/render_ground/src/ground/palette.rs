@@ -1,5 +1,3 @@
-//! The colours the ground shares with the plan (defs/render/palette.toml).
-
 use anyhow::Result;
 use render_kit::Rgb;
 use serde::Deserialize;
@@ -11,10 +9,8 @@ pub struct Palette {
     pub surface_order: Vec<String>,
     pub marking: BTreeMap<String, Rgb>,
     pub marking_default: Rgb,
-    /// a building's and a tree's colour where nothing states theirs (the plan's too)
     pub building_default: Rgb,
     pub tree: Rgb,
-    /// surface kinds' colours in a dry month (summer-dry grass), over `surface`
     #[serde(default)]
     pub dry: BTreeMap<String, Rgb>,
 }

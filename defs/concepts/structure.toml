@@ -1,15 +1,9 @@
-# Structures carrying or covering a way: bridge decks, tunnels, rail tracks, contact lines.
 rail_half_width = 2.5
 not_bridge = "no"
 rail_kind = "rail"
-# OSM man_made=bridge outlines (claims "bridge_area")
 bridge_area = "bridge_area"
-# a way lies on a mapped bridge outline when more than half of it is inside
 outline_share = 0.5
 
-# a deck's height over the ground: the lidar's height over its terrain model (dsm - dtm) across the
-# deck's middle half at stations 2 m apart (four lidar cells at 0.5 m), 5 samples across, with a
-# 10 m running median along the deck (a lorry is under 10 m long, so it never holds the median)
 [deck]
 raster = "lidar"
 band = "height"
@@ -17,21 +11,12 @@ step = 2.0
 across = 5
 window = 10.0
 min_share = 0.5
-# OSM wiki Key:layer: a bridge stating no layer is taken as layer 1
 default_layer = 1.0
-# a layer over the ground clears a road below by 4.5 m (Eurocode / Setra guide "Ponts courants":
-# 4.75 m on main roads, 4.30 m minimum; AASHTO Green Book 2018 5.2: 14.5-16 ft, 4.4-4.9 m) plus the
-# deck's own depth, 1.0 m (Setra PSI-DA slab bridges: span/25 to span/30 for 25-30 m spans)
 clearance = 4.5
 depth = 1.0
-# approaches rise at most 6 % (AASHTO Green Book 2018 table 3-16: 5-7 % on urban streets; Cerema
-# ARP 6 %)
 grade = 0.06
 round = 0.01
 
-# along a deck's edges stands a parapet on road bridges (EN 1317-2 containment, 1.0 m high; Setra
-# BN4 1.0 m) and a railing on others (EN 1317-6 / Eurocode 1 pedestrian parapets 1.1 m; AASHTO LRFD
-# 13.8 42 in = 1.07 m); a mapped barrier within 1.5 m of the edge on half its stations stands there
 [parapet]
 barrier_kind = "barrier"
 reach = 1.5
@@ -41,12 +26,6 @@ road_height = 1.0
 other = "railing"
 other_height = 1.1
 
-# ways under the ground (OSM tunnel=yes; building_passage runs at the ground's level, culverts are
-# water): width and clearance stated (width=*, maxheight=*), else by kind: a two-lane road tunnel
-# 9.0 m between walls (CETU 2.5 x 3.5 m lanes + 2 x 1.0 m shoulders: 9.0 m) with 4.5 m headroom
-# (CETU/EN: 4.30-4.75 m); a single-track rail tunnel 4.5 m wide and 6.0 m high (UIC 779-11 GC gauge
-# with an overhead line); a foot tunnel 3.0 m wide, 2.5 m high (DfT Inclusive Mobility 2021 8.6:
-# subways 3.0 m wide, 2.6 m headroom)
 [tunnel]
 kinds = ["road", "rail", "path"]
 values = "yes"
@@ -55,16 +34,11 @@ height = { road = 4.5, rail = 6.0, path = 2.5 }
 height_valid = [1.8, 12.0]
 width_valid = [1.0, 40.0]
 
-# overhead contact lines over tracks stating electrified=contact_line: at the height the lidar
-# shows thin returns 4.5-7.5 m over the track (the normal range of EN 50119:2020 5.1.3 for trams and
-# railways: 4.5 m minimum at road level up to 6.0-6.5 m nominal), else 5.5 m (EN 50119: nominal tram
-# contact wire height); returns within 1 m of each other are a wire, not a crown
 [catenary]
 rail_kind = "rail"
 contact = "contact_line|yes"
 mast_kind = "catenary_mast"
 mast_prop = "catenary_mast"
-# EN 50119 masts carry the wire's 5.5 m plus the cantilever's system height, about 1.5 m
 mast_height = 7.0
 wire_kind = "contact_line"
 height = 5.5
@@ -76,13 +50,10 @@ thin = 1.0
 step = 2.0
 share = 0.3
 
-# rail tracks at ground level (OSM railway=*)
 [rail]
 kind = "rail"
 types = "tram|light_rail|rail|narrow_gauge"
 off_ground = "yes|building_passage|culvert|viaduct"
-# standard gauge, 1435 mm (UIC; the gauge of most tram and main-line networks); a stated gauge=*
-# between 0.6 and 1.7 m is used as stated
 gauge = 1.435
 gauge_valid = [0.6, 1.7]
 gauge_unit = 1000.0

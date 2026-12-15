@@ -1,54 +1,4 @@
-# What a body is, for people and animals alike (crates/sim/src/mind/traits.rs). One row a kind;
-# a new animal is a new row, not new code. Which animals live at a place is the game layer's
-# (game.json dens, from GBIF records); nothing here says where a kind lives.
-#
-# Columns of an animal row (adult means; individuals vary by size, defs/sim/body.toml):
-#   mass_kg, length_m (head and body), hip_m (height of the hip or shoulder over the ground: the leg
-#   length gaits scale with), squeeze_m (the smallest round gap the body passes: skull or chest),
-#   run_mps (top running speed), jump_m (the highest top, m over the ground, it gets onto from
-#   standing by jumping and pulling itself up: fence-clearing heights in the pest-proofing and
-#   natural-history sources below),
-#   grips (what it can climb: defs/sim/body.toml [grip]), swim, dig,
-#   active (when it is out: [active] below), flight_m (distance at which it flees an approaching
-#   person it has seen), night_gain (how much less light it needs to see than a person),
-#   acuity_cpd (grating acuity, cycles per degree, in good light), field_deg (half the horizontal
-#   visual field), hearing_db (hearing threshold relative to a person's; negative hears fainter),
-#   smell_m (distance it smells food at in still air), diet (food tags, defs/sim/act.toml),
-#   defence (what it does when cornered: flee, curl, play_dead, spray, stand), safe_drop_m (a drop
-#   it lands from unhurt).
-# Sources by column, unless a row's comment says otherwise:
-#   mass, length, hip: Harris & Yalden (eds.), Mammals of the British Isles: Handbook, 4th ed. (2008)
-#   for the European species; Mammalian Species accounts (American Society of Mammalogists) for the
-#   American and Australian ones (Lotze & Anderson 1979 no. 119 raccoon; McManus 1974 no. 40
-#   opossum; Wade-Smith & Verts 1982 no. 173 skunk; Koprowski 1994 no. 480 grey squirrel; Kerle,
-#   Possums (2001) for the brushtail).
-#   run_mps: Garland, "The relation between maximal running speed and body mass in terrestrial
-#   mammals", J. Zool. 199 (1983), appendix, where the species is listed; else the species account.
-#   squeeze_m: pest-exclusion guidance (gap a species is excluded by): rats 20 mm and squirrels
-#   38 mm (BPCA / CIEH pest proofing guidance); hedgehogs 13 cm (Hedgehog Street, "hedgehog
-#   highway" hole, PTES & BHPS); foxes, badgers, raccoons ~10 cm (wildlife exclusion fencing mesh
-#   specifications, e.g. Natural England badger fencing advice); martens 5 cm.
-#   acuity_cpd: human 60 (Snellen 20/20 = 1 arcmin); cat 6-9 (Blake, Cool & Crawford 1974); dog
-#   ~8 (Miller & Murphy, "Vision in dogs", JAVMA 207, 1995); rat 1 (Prusky et al. 2000); grey
-#   squirrel 4 (Jacobs et al. 1982); others from eye size by allometry (Kiltie, "Scaling of visual
-#   acuity with body size in mammals and birds", Funct. Ecol. 14, 2000), marked "allometry".
-#   night_gain: cats need about a sixth of the light people do (Gunter 1951, in Bradshaw, Cat
-#   Sense, 2013); other carnivores with a tapetum taken alike; rodents and possums rod-rich, a third.
-#   field_deg: human 100 a side (Strasburger, Rentschler & Jüttner, "Peripheral vision and pattern
-#   recognition", J. Vision 11(5), 2011); cat 100, dog 125 (Miller & Murphy 1995); prey rodents
-#   160 (Hughes 1977, in The Visual System in Vertebrates).
-#   hearing_db: audiograms (Heffner & Heffner, "Hearing in mammals", 1985-2007; dog and cat about
-#   10 dB more sensitive than people at 2-8 kHz).
-#   flight_m: Engelhardt & Weladji, Can. J. Zool. 89 (2011) for urban grey squirrels (2-4 m); no
-#   published urban flight distance was found for the others: game design values from the v13
-#   species table (assets/data/species.ron humans.flight_m), to be replaced when one is found.
-#   smell_m, safe_drop_m: game design (v13 crew and judge values), no measurement.
-
 [active]
-# when a kind is out, by the sun's elevation (degrees) at the place: [low, high]. Nocturnal: from
-# sunset to sunrise (sun below the horizon, by definition); diurnal: the sun up; crepuscular:
-# twilight (the sun between nautical twilight, -12, and 6 above, where the light changes fastest:
-# Kronfeld-Schor et al., "Twilight", Biol. Rev. 2013); cathemeral: any time.
 nocturnal = [-90.0, 0.0]
 diurnal = [0.0, 90.0]
 crepuscular = [-12.0, 6.0]
@@ -67,8 +17,8 @@ dig = false
 active = "nocturnal"
 flight_m = 4.0
 night_gain = 6.0
-acuity_cpd = 8.0  # allometry
-field_deg = 110.0  # allometry with the carnivores above
+acuity_cpd = 8.0
+field_deg = 110.0
 hearing_db = -10.0
 smell_m = 30.0
 diet = ["scraps", "pet_food", "fruit", "eggs", "invertebrates", "seeds"]
@@ -81,14 +31,14 @@ length_m = 0.65
 hip_m = 0.38
 squeeze_m = 0.10
 run_mps = 13.9
-jump_m = 2.0  # urban foxes clear fences of 1.8-2 m (Harris & Baker, Urban Foxes, 2nd ed., 2001)
+jump_m = 2.0
 grips = ["mesh"]
 swim = true
 dig = true
 active = "nocturnal"
 flight_m = 12.0
 night_gain = 6.0
-acuity_cpd = 8.0  # allometry, as the dog
+acuity_cpd = 8.0
 field_deg = 130.0
 hearing_db = -10.0
 smell_m = 40.0
@@ -102,7 +52,7 @@ length_m = 0.22
 hip_m = 0.07
 squeeze_m = 0.02
 run_mps = 3.0
-jump_m = 0.8  # rats jump about 0.8 m up (BPCA proofing guidance)
+jump_m = 0.8
 grips = ["rough", "trunk", "pipe", "mesh"]
 swim = true
 dig = true
@@ -138,8 +88,6 @@ diet = ["seeds", "fruit", "eggs", "scraps"]
 defence = "flee"
 safe_drop_m = 6.0
 
-# Sciurus vulgaris: Gurnell (1987) "The Natural History of Squirrels"; Harris & Yalden (2008)
-# (head-body 0.21 m, mass 0.32 kg, arboreal leaps ~2 m, diurnal)
 [kind.red_squirrel]
 mass_kg = 0.32
 length_m = 0.21
@@ -161,7 +109,6 @@ diet = ["seeds", "fruit", "eggs", "scraps"]
 defence = "flee"
 safe_drop_m = 6.0
 
-# Sciurus niger: Koprowski (1994) Mammalian Species 479 (head-body 0.28 m, mass 0.8 kg, diurnal)
 [kind.fox_squirrel]
 mass_kg = 0.80
 length_m = 0.28
@@ -196,8 +143,8 @@ dig = false
 active = "nocturnal"
 flight_m = 3.0
 night_gain = 3.0
-acuity_cpd = 3.0  # allometry
-field_deg = 130.0  # allometry
+acuity_cpd = 3.0
+field_deg = 130.0
 hearing_db = 0.0
 smell_m = 25.0
 diet = ["scraps", "pet_food", "fruit", "eggs", "invertebrates"]
@@ -209,7 +156,7 @@ mass_kg = 0.9
 length_m = 0.23
 hip_m = 0.06
 squeeze_m = 0.13
-run_mps = 1.8  # Reeve, Hedgehogs (1994): up to about 2 m/s
+run_mps = 1.8
 jump_m = 0.15
 grips = ["mesh"]
 swim = true
@@ -217,8 +164,8 @@ dig = true
 active = "nocturnal"
 flight_m = 0.0
 night_gain = 3.0
-acuity_cpd = 1.0  # allometry
-field_deg = 130.0  # allometry
+acuity_cpd = 1.0
+field_deg = 130.0
 hearing_db = 0.0
 smell_m = 20.0
 diet = ["invertebrates", "pet_food", "eggs", "fruit"]
@@ -238,8 +185,8 @@ dig = true
 active = "nocturnal"
 flight_m = 2.0
 night_gain = 3.0
-acuity_cpd = 2.0  # allometry
-field_deg = 130.0  # allometry
+acuity_cpd = 2.0
+field_deg = 130.0
 hearing_db = 0.0
 smell_m = 30.0
 diet = ["invertebrates", "scraps", "pet_food", "eggs", "fruit"]
@@ -259,8 +206,8 @@ dig = false
 active = "nocturnal"
 flight_m = 6.0
 night_gain = 6.0
-acuity_cpd = 6.0  # allometry
-field_deg = 120.0  # allometry
+acuity_cpd = 6.0
+field_deg = 120.0
 hearing_db = -10.0
 smell_m = 30.0
 diet = ["eggs", "fruit", "scraps", "invertebrates"]
@@ -272,7 +219,7 @@ mass_kg = 10.0
 length_m = 0.75
 hip_m = 0.30
 squeeze_m = 0.12
-run_mps = 8.3  # Neal & Cheeseman, Badgers (1996): about 30 km/h
+run_mps = 8.3
 jump_m = 0.5
 grips = ["mesh"]
 swim = true
@@ -280,8 +227,8 @@ dig = true
 active = "nocturnal"
 flight_m = 15.0
 night_gain = 3.0
-acuity_cpd = 2.0  # allometry
-field_deg = 120.0  # allometry
+acuity_cpd = 2.0
+field_deg = 120.0
 hearing_db = 0.0
 smell_m = 40.0
 diet = ["invertebrates", "fruit", "scraps", "pet_food", "eggs"]
@@ -301,15 +248,14 @@ dig = false
 active = "nocturnal"
 flight_m = 3.0
 night_gain = 3.0
-acuity_cpd = 3.0  # allometry
-field_deg = 130.0  # allometry
+acuity_cpd = 3.0
+field_deg = 130.0
 hearing_db = 0.0
 smell_m = 25.0
 diet = ["fruit", "vegetation", "scraps", "seeds", "eggs"]
 defence = "stand"
 safe_drop_m = 3.0
 
-# Pseudocheirus peregrinus: Kerle (2001) "Possums" (head-body 0.33 m, mass 0.9 kg, arboreal nocturnal)
 [kind.ringtail_possum]
 mass_kg = 0.90
 length_m = 0.33
@@ -323,17 +269,16 @@ dig = false
 active = "nocturnal"
 flight_m = 3.0
 night_gain = 3.0
-acuity_cpd = 3.0  # allometry
-field_deg = 130.0  # allometry
+acuity_cpd = 3.0
+field_deg = 130.0
 hearing_db = 0.0
 smell_m = 20.0
 diet = ["fruit", "vegetation", "seeds", "scraps"]
 defence = "flee"
 safe_drop_m = 3.5
 
-# pets: the game layer's residents with role dog or cat
 [kind.dog]
-mass_kg = 15.0  # a mid-sized dog; UK pet dogs' median adult mass is about 15 kg (Salt et al., "Growth standard charts for monitoring bodyweight in dogs of different sizes", PLoS ONE 2017)
+mass_kg = 15.0
 length_m = 0.75
 hip_m = 0.45
 squeeze_m = 0.18
@@ -354,12 +299,12 @@ defence = "stand"
 safe_drop_m = 1.5
 
 [kind.cat]
-mass_kg = 4.0  # Bradshaw, Cat Sense (2013)
+mass_kg = 4.0
 length_m = 0.46
 hip_m = 0.25
 squeeze_m = 0.08
 run_mps = 13.0
-jump_m = 1.6  # cats jump onto tops about five times their height (Bradshaw 2013)
+jump_m = 1.6
 grips = ["trunk", "mesh", "rails"]
 swim = false
 dig = false
@@ -375,23 +320,11 @@ defence = "stand"
 safe_drop_m = 4.0
 
 [person]
-# people: sizes by age, mixed-sex medians. Height: CDC 2000 growth charts (50th percentile, boys
-# and girls averaged) to 18; adults the world mean of NCD Risk Factor Collaboration, "A century of
-# trends in adult human height", eLife 2016 (men 1.71, women 1.59); the loss with age from the
-# Baltimore Longitudinal Study of Aging (Sorkin et al., Am. J. Epidemiol. 1999, about 4 cm by 80).
-# Heights at a place come from a source with that coverage when one is added, not from this table.
 height_by_age = [[0.0, 0.50], [1.0, 0.76], [2.0, 0.87], [4.0, 1.03], [6.0, 1.16], [8.0, 1.28], [10.0, 1.39], [12.0, 1.51], [14.0, 1.62], [16.0, 1.67], [18.0, 1.68], [50.0, 1.68], [80.0, 1.64]]
-# body mass index by age: CDC 2000 BMI-for-age medians to 18; adults the world mean (NCD-RisC,
-# Lancet 2017: about 24-25), a little higher in later life (same source)
 bmi_by_age = [[2.0, 16.5], [5.0, 15.3], [10.0, 16.6], [15.0, 19.6], [18.0, 21.3], [30.0, 24.5], [60.0, 26.0], [80.0, 25.0]]
-# segment lengths as shares of standing height (Drillis & Contini 1966, in Winter, Biomechanics
-# and Motor Control of Human Movement, 4th ed., fig. 4.1): hip height 0.530 (a step up is defs/sim/body.toml step_share of it),
-# shoulder width 0.259, overhead grip reach shoulder 0.818 + arm 0.44
 hip_share = 0.530
 shoulder_share = 0.259
 reach_share = 1.26
-# a person passes a gap a little narrower than their shoulders by turning side on: chest depth is
-# about 0.13 of height (Drillis & Contini 1966)
 squeeze_share = 0.13
 grips = []
 swim = true
@@ -405,5 +338,4 @@ hearing_db = 0.0
 smell_m = 0.0
 diet = []
 defence = "stand"
-# a drop of about a storey's height or less (falls from less than 2 m rarely injure badly: Lapostolle et al., Crit. Care 2005, injury against fall height)
 safe_drop_m = 2.0

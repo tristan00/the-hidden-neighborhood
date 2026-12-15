@@ -1,106 +1,50 @@
-# Light of the 3D view (crates/render/src/light/): the sun from the place and the render time, the
-# physical sky, the exposure, shadows, ambient occlusion, fog and the lamps. Nothing here depends on
-# the camera: a value is the same for every pose, height, distance and view angle.
-
 [time]
-# the render time when neither the command line (--hour, --day-of-year, --when) nor the pose gives
-# one. The hour is local mean solar time at the map's longitude (12 is the sun's mean noon); 13 h
-# is the pinned hour of the earlier viewers (VIS-128), the afternoon light of most street imagery
-# captures without being tuned to any of them.
 hour = 13.0
-# day 172 of a common year is the June solstice (21 June): the astronomical reference day, chosen
-# because it is not any verification photo's date
 day_of_year = 172
-# the year used to turn a day of the year into a date (a common year: 365 days)
 year = 2025
 
 [sun]
-# illuminance of the sun outside the atmosphere (lux): the solar illuminance constant, 128 klx
-# (IES Lighting Handbook, 10th ed., ch. 5, "Daylighting"); the engine's atmosphere takes off what
-# the air absorbs and scatters on the way down
 outside_lux = 128000.0
 
-# The clear-sky illuminance on the ground, used for the exposure and for when lamps switch on (the
-# sky drawn is the engine's: Hillaire 2020, with the earth's scattering medium).
 [daylight]
-# air mass at elevation h (degrees): 1 / (sin h + a (h + b)^-c) (Kasten & Young 1989, Applied
-# Optics 28(22), eq. 3)
 air_mass = [0.50572, 6.07995, 1.6364]
-# direct beam at normal incidence: outside x base^(air mass^power) (Meinel & Meinel 1976, Applied
-# Solar Energy, via Honsberg & Bowden, PVEducation, "Air Mass")
 beam = [0.7, 0.678]
-# diffuse light on a horizontal plane under a clear sky, as a share of the direct beam (Honsberg &
-# Bowden, PVEducation, "Diffuse Radiation": about 10%)
 diffuse_share = 0.1
-# global light under a cloud cover N (0-1): clear x (1 - a N^b) (Kasten & Czeplak 1980, Solar
-# Energy 24, eq. 6, N in eighths over 8)
 cloud = [0.75, 3.4]
 
 [exposure]
-# incident-light meter calibration constant (ISO 2720:1974, C = 240-400; 340 is the standard
-# hemispherical incident meter constant, mapping 18% middle grey cleanly under Bevy's 1.2x ISO
-# saturation exposure and AgX tone mapping): EV100 = log2(E x 100 / C), E the illuminance (lux)
 calibration = 340.0
-# EV100 is the exposure value at ISO 100 (ISO 12232)
 iso = 100.0
-# the least illuminance exposed for (lux): the minimum maintained average horizontal illuminance of
-# a residential street of lighting class P4 (EN 13201-2:2015, table 2: 5 lux); after dark the frame
-# is exposed for a lit street, whatever lamps the map has
 night_lux = 5.0
 
 [sky]
-# the engine's earth atmosphere (Hillaire 2020; Bruneton & Neyret 2008 scattering coefficients):
-# resolution of the lookup tables of its density falloff and phase function, the engine's example
-# values
 falloff_resolution = 256
 phase_resolution = 256
-# sky environment light gain (crisp sunlit warmth against cool sky shadow depth)
 env_intensity = 0.80
-# overcast cloud deck texture (equirectangular width x height), CIE Standard Overcast Sky zenith
-# luminance peak relative to horizontal mean (3/7 * (1 + 2 sin el), peak 1.5 with cloud billows),
-# and natural cloud-billow contrast
 cloud_pixels = [512, 256]
 cloud_zenith_gain = 1.5
 cloud_contrast = 0.78
-# urban/suburban night skyglow (illuminance in lux and cool zenith-scattered tint, sRGB): gives
-# natural nocturnal silhouette and street readability while letting lit windows and stars stand out
 night_lux = 3.35
 night_colour = [110, 150, 224]
 
 [shadows]
-# shadow map texels across each cascade
 map = 4096
-# cascades of the sun's shadow (the engine's directional shadows): the first reaches first_cascade
-# m, the last max_distance m, the same split for every pose; the street around the eye is sharp
-# and the far blocks still shade each other
 cascades = 4
 first_cascade = 15.0
 max_distance = 1500.0
-# texels a surface is pushed along its normal before the test, against self-shadowing
 normal_bias = 1.5
-# contact shadows (screen space, along the sun): steps, assumed surface thickness (m), ray length
-# (m); they ground kerbs, posts and props in the gap the shadow map's texel leaves (a 4096 map over
-# the first 15 m is 4 mm a texel; the next cascades are coarser)
 contact_steps = 12
 contact_thickness = 0.12
 contact_length = 0.3
 
 [occlusion]
-# screen-space ambient occlusion: the depth (m) a surface is assumed to have, one radius for every
-# view (v13 switched it by camera: dropped)
 ssao_thickness = 0.25
-# sky occlusion baked per vertex at load: how much of the sky each vertex sees past every solid
-# piece, from rays cast against a height raster of the solids (cell m), out to reach m (a street
-# canyon 4 storeys high and 12 m wide is the case to resolve: 40 m covers it 3 times over)
 cell = 1.0
 reach = 40.0
-# rays over the hemisphere: rings of elevation and bearings per ring (cosine-weighted)
 rings = 4
 bearings = 8
 
 [moon]
-# the moon's place: the Astronomical Almanac's low-precision formulae (about 1 degree; also in
-# Meeus 1998, Astronomical Algorithms, ch. 47 leading terms), days counted from J2000.0
 epoch_year = 2000
 longitude = [218.316, 13.176396]
 anomaly = [134.963, 13.064993]
@@ -108,86 +52,38 @@ latitude_arg = [93.272, 13.229350]
 longitude_term = 6.289
 latitude_term = 5.128
 obliquity = 23.439
-# Greenwich mean sidereal time (Meeus 1998, eq. 12.4, linear terms)
 sidereal = [280.46061837, 360.98564736629]
-# a full moon high in a clear sky: about 0.3 lux (Kyba, Mohar & Posch 2017, "How bright is
-# moonlight?", Astronomy & Geophysics 58(1)); dimmed by the lit share of its disc
 full_lux = 0.3
 
 [season]
-# the dates themselves are the map's (map.season from the place's climate normals); these are the
-# spans around its leaf-out day. Leaf unfolding of beech, oak, lime and horse chestnut takes about
-# 30 days from first leaves to full leaf (Menzel & Fabian 1999, Nature 397: 659, International
-# Phenological Gardens 1959-96: unfolding ~day 105, full leaf ~day 135)
 unfold_days = 30.0
-# Prunus blossom against leaf unfolding: opens about 15 days before it, peaks at it, over 20 days
-# after (PEP725 cherry flowering BBCH 60-69 ~days 90-125 against leaf unfolding ~day 105)
 bloom = [-15.0, 0.0, 20.0]
 
 [bounce]
-# light reflected by the surroundings (facades, ground) onto what does not see the sky: one bounce,
-# the obstructions' luminance = albedo x the mean illuminance on a vertical surface of any bearing
-# (direct beam x cos(elevation) / pi, half the sky's diffuse light, half the light the ground
-# reflects), reaching each vertex over the share of its hemisphere that sees no sky (the BRE
-# daylight factor's externally reflected component works the same way). Albedo of facades: brick
-# 0.20-0.40, concrete 0.10-0.35 (Oke 1987, Boundary Layer Climates, table 1.1): the middle, 0.3
 surround_albedo = 0.22
 
 [fog]
-# haze in front of the scene is the engine's atmosphere (its aerial perspective); weather with a
-# visibility (mist, fog, rain) adds the extinction of that visibility (Koschmieder: 2% contrast
-# left at the visibility distance) in this colour (sRGB 0-255, the grey of water droplets lit by
-# the sky); the cloud deck of overcast weather glows in the same grey
 colour = [200, 205, 210]
 
 [lamps]
-# map props that are lamps
 kinds = ["street_lamp"]
-# the prop attribute that states a lamp's luminous flux (lm), as OSM's light:lumen
 lumens_attr = "light:lumen"
-# luminous flux of a lamp when the map states none (lm): a typical residential-street LED
-# luminaire, 3,000-7,000 lm (US DOE Municipal Solid-State Street Lighting Consortium, "Model
-# Specification for LED Roadway Luminaires", v2.0, 2014, table of luminaire classes)
 lumens = 5000.0
-# correlated colour temperature (K): 3000 K, the AMA 2016 guidance for street lighting (CSAPH
-# report 2-A-16)
 kelvin = 3000.0
-# the lamp's height over the ground when the map states none (m): EN 13201 residential street
-# columns are 4-8 m; 6 m is the middle
 height = 6.0
-# point light range (m): beyond it the lamp adds nothing (5000 lm over 4 pi at 40 m is under
-# 0.25 lux, below a full moon's)
 range = 40.0
-# lamps switch on when the clear-sky illuminance falls below this (lux): ANSI C136.10 photocontrols
-# turn on at 1-3 footcandles (10.8-32 lux); 2 fc
 switch_lux = 21.5
 
-# A lamp's colour from its colour temperature: Krystek's rational fit of the Planckian locus in CIE
-# 1960 (u, v), 1000-15000 K (M. Krystek, "An algorithm to calculate correlated colour temperature",
-# Color Research & Application 10(1), 1985): u = (a0 + a1 T + a2 T^2) / (b0 + b1 T + b2 T^2)
-# Light indoors (crates/render/src/light/rooms.rs): the lumen method, flux = E x A / (UF x MF).
-# Maintained illuminance by room kind: EN 12464-1:2021 and the IES Lighting Handbook residential
-# ranges (living and bedrooms 100-150 lx general, kitchens 300 lx on the counter, bathrooms 200 lx,
-# halls and stairs 100 lx, offices and classrooms 500 lx, shops 300 lx); other kinds 150 lx
 [rooms]
 lux = { living = 260.0, bedroom = 180.0, kitchen = 380.0, bathroom = 240.0, hall = 180.0, dining = 260.0, office = 500.0, classroom = 500.0, shop = 380.0, store = 140.0, garage = 120.0 }
 lux_other = 220.0
-# direct luminous flux of a bare point light inside a room: no extra luminaire-loss inflation
-# (a real room loses light in shades and bounce, whereas a point light radiates unobstructed)
 utilisation = 1.0
 maintenance = 1.0
-# one fixture per 12 m2 (or one per room-width bay along elongated rooms), at most 4 a room,
-# hung at upper-window height so the fixture illuminates walls, ceiling and floor evenly
 area_per_fixture = 12.0
 max = 4
 drop = 0.75
-# warm white household lamps, 2700 K
 kelvin = 2700.0
-# margin past the building's nearest exterior wall edge (m): within typical 0.30 m wall thickness
-# so unshadowed fixtures illuminate rooms warmly through windows without leaking onto facades
 margin = 0.24
-# daylight through a window: scaled to realistic indoor daylight factor (~2-4% behind clear glass)
-# so daytime interiors stay readable indoors without blasting exterior windows chalky white
 vertical_share = 0.08
 transmittance = 0.8
 inset = 0.75

@@ -1,8 +1,3 @@
-# The test places: every command (`--place ID`), every report and PLAN.md's table come from this
-# list (`mapmaker places` prints the table; `cargo test plan_lists_the_test_places` keeps PLAN.md equal).
-# Names are the reverse geocoder's (Nominatim) for the centre. `photos` lists the street-photo
-# services with photos in the square, as counted when the place was added.
-
 [[place]]
 id = "clintonville"
 name = "Whetstone, Clintonville"

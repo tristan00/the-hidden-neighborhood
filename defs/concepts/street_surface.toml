@@ -1,7 +1,4 @@
-# the carriageway's surface where its street states none
 carriage = "asphalt"
-# a street's stated surface (OSM surface=*) -> the carriageway surface drawn; the first matching
-# pattern wins; a stated surface no pattern names keeps `carriage` and is reported
 carriage_by_surface = [
   ["asphalt|chipseal|paved", "asphalt"],
   ["sett|cobblestone|unhewn_cobblestone|cobblestone:flattened|stone", "sett"],
@@ -17,90 +14,58 @@ carriage_by_surface = [
   ["woodchips|bark_mulch|mulch", "mulch"],
 ]
 verge = "grass"
-# a verge mostly paved in the imagery (downtown: sidewalk to the curb, tree wells)
 verge_paved = "concrete"
 paved_cover = "paved|concrete"
 open_cover = "vegetation|bare"
 sidewalk = "concrete"
-# a pedestrian or shared street stating no surface: the most common surface such streets state
-# around the place (OSM surface=*), read through carriage_by_surface
 shared_surface = { measure = "mode", kind = "road", attr = "surface", where = { class = "pedestrian|living_street" }, min_samples = 5, default = "paving_stones" }
 min_curb = 0.5
 curb_reach = 30.0
 cut_reach = 0.3
 
-# the carriageway's outline is judged in pieces this long (m): finer than a drive or crossing
 curb_step = 0.5
-# a lowered curb's upstand where no kerb:height states it: ADA 2010 Standards 303.2-303.3 allow
-# changes in level of 1/4 in vertical or 1/2 in bevelled (13 mm) at a curb ramp; UK DfT Inclusive
-# Mobility (2021) 4.4: dropped kerbs flush, at most 6 mm; the larger is kept
 lowered_height = 0.013
-# a curb ramp rises 1 in 12 at most (ADA 2010 405.2; DfT Inclusive Mobility 4.4 1:12): run per rise
 ramp_run = 12.0
 
 [kerb]
-# barrier=kerb nodes (claims "furniture") and lines (claims "barrier"), OSM wiki Key:kerb
 node_kind = "furniture"
 line_kind = "barrier"
 kind_type = "kerb"
 lowered = "lowered|flush|rolled|no"
 raised = "raised|regular"
-# a kerb line is traced on the curb: it states what the curb within half a lane of it is
 reach = 1.5
 height_valid = [0.0, 0.4]
 
 [crossing]
 kind = "crossing"
 line_kind = "crossing_line"
-# as marking.crossing.width: a crossing 3 m wide (Cerema passage pietons >= 2.5 m; MUTCD 3B.18 6 ft
-# min, 10 ft common)
 width = 3.0
-# a crossing point lies on the centreline: its strip reaches past the curb on each side by this (m)
 reach = 1.5
 infer_share = 0.5
 min_samples = 10
 island = "yes"
-# a refuge at least 2 m deep for a pushchair or wheelchair (DfT LTN 1/95 and Traffic Signs Manual
-# ch. 6: 2.0 m; FHWA 6 ft); along the street the crossing's width plus a 1.5 m nose on each side
 island_width = 2.0
 island_length = 6.0
-# a lane beside the island at least 3.0 m wide (the narrowest lane of street.lane_width_valid is 2.4
-# m; 3.0 m is Cerema's minimum beside a refuge)
 island_pass = 3.0
 island_surface = "island"
 
 [parking]
-# street.parking positions: inside the carriageway, and in bays beside it (OSM wiki Key:parking)
 lane = "lane|yes"
 bay = "street_side"
 lane_surface = "parking_lane"
 bay_surface = "parking_bay"
 space_kind = "parking_space"
-# cars stand clear of a junction: 5 m from the crossing road (French Code de la route R417-10 and
-# US UVC 11-1003 forbid parking within 5 m / 20 ft of a crosswalk at an intersection)
 end_skip = 5.0
 
 [track]
-# cycleway:<side>=track (OSM wiki Key:cycleway): a cycle track beside the curb
 values = "track|opposite_track"
-# a one-way cycle track 2.0 m wide (CROW Design Manual for Bicycle Traffic 2016: 2.0-2.5 m; Cerema
-# piste unidirectionnelle 2.0 m; NACTO 1.8 m minimum)
 width = 2.0
 width_valid = [0.8, 5.0]
 surface = "cycle_track"
 
-# surfaces no tag states (crates/observe_streets/src/street_tone.rs): the aerial cover's bright
-# pavement is concrete, its dark pavement asphalt (aerial_cover.toml: concrete = impervious above the
-# Otsu brightness split), named when half the piece's cells are pavement and 60 % of those show it
-# (a clear majority over
-# shadows and cars); else the surface this place's carriageways (sidewalks) most often state (OSM
-# surface=*, sidewalk:surface=*). Colours: the orthophoto every 0.5 m (its 20 cm pixels averaged a
-# little), skipping crowns and roofs, from at least 20 cells
 [tone]
 by_cover = [["concrete", "concrete"], ["paved", "asphalt"]]
 min_paved = 0.5
-# require a strong consensus (85%) before overriding a street's surface from the imagery brightness
-# split so weathered sunlit asphalt does not turn into contrasting concrete across intersections
 min_seen = 0.85
 usual_carriage = { measure = "mode", kind = "road", attr = "surface", where = { class = "!pedestrian|living_street|footway|path|track" }, min_samples = 10, default = "asphalt" }
 usual_sidewalk = { measure = "mode", kind = "sidewalk", attr = "surface", min_samples = 10, default = "concrete" }
@@ -109,17 +74,6 @@ step = 0.5
 hidden = "tree|roof"
 min_cells = 20
 
-# areas and crossings on and beside the carriageway (crates/observe_streets/src/street_areas.rs).
-# OSM area:highway=* (claims "road_area", type = its value): carriageway types drawn in their stated
-# surface; traffic_island areas stand on the curb. Divided roads: one-way pieces of one name within
-# 40 m of each other (a boulevard's two carriageways and its central reservation: Cerema boulevard
-# profiles 30-40 m), a median of at least 1.2 m between them is raised (DfT TD 9/93 / CD 127: a
-# central reserve of 1.2 m min; MUTCD 3I raised medians 4 ft); narrower is a painted gap.
-# Continuous footways: a separately mapped sidewalk (claims "sidewalk") over the carriageway of a
-# side street (service, driveway, alley, parking aisle) with no crossing mapped within 3 m, at the
-# place's sidewalk width when the line states none. Shopfronts: commercial building kinds whose
-# wall stands within 3 m of the sidewalk's outer edge (a shop's forecourt: Manual for Streets 7.3),
-# read every 2 m; paved or hidden cover over plants
 [areas]
 area_kind = "road_area"
 carriage_types = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|road|busway|bus|cycleway"

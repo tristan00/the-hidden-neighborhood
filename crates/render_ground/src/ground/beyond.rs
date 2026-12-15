@@ -1,9 +1,3 @@
-//! The land beyond the map square, as the map's backdrop states it (observe_land
-//! terrain/backdrop.rs): its ground on the backdrop's grid, its buildings to their heights, its
-//! trees as crowns, its roads at their widths, and past it the ground in rings to the horizon,
-//! dropped by the earth's curvature as seen through the air. Where the map holds no backdrop
-//! ground, the land beyond is flat at the map's lowest ground (terrain.rs).
-
 use super::palette::Palette;
 use map::land::{Backdrop, Horizon};
 use map::schema::Terrain;
@@ -13,17 +7,12 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Def {
-    /// the earth's mean radius (m) and the refraction coefficient of the air near the ground
     pub earth_radius: f64,
     pub refraction: f64,
-    /// the crown's share of a far tree's height
     pub crown_share: f64,
-    /// a far road's lift over the ground (m), so the ground does not show through it
     pub road_lift: f64,
 }
 
-/// how far the ground at distance `d` (m) lies under the eye's level plane: d^2 / 2R, the radius
-/// lengthened by refraction to R / (1 - k)
 fn curve(d: &Def, dist: f64) -> f64 {
     dist * dist * (1.0 - d.refraction) / (2.0 * d.earth_radius)
 }
@@ -32,13 +21,10 @@ fn grid(t: &Terrain) -> Grid {
     Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: std::sync::Arc::from(t.z.as_slice()) }
 }
 
-/// natural multi-scale field, meadow, and woodland tonal variation shared by both the backdrop
-/// terrain and distant horizon rings so the land past the map square never reads as a flat sheet
 fn landscape_colour(base: Rgb, mid: [f64; 2]) -> Rgb {
     let n0 = (mid[0] * 0.0021 + 0.3).sin() * (mid[1] * 0.0019 + 0.7).cos();
     let n1 = (mid[0] * 0.00085 + mid[1] * 0.00115).sin() * 0.5 + 0.5;
     let n2 = ((mid[0] * 0.0037 - mid[1] * 0.0029).cos() * (mid[0] * 0.0014 + mid[1] * 0.0031).sin()) * 0.5 + 0.5;
-    // medium-scale patchwork (~60-140 m) breaks up bare flat green right outside the map boundary
     let patch = ((mid[0] * 0.011 + 1.1).sin() * (mid[1] * 0.0095 - 0.6).cos()) * 0.5 + 0.5;
     let shade = 0.78 + 0.24 * (0.5 + 0.5 * n0) * (0.80 + 0.25 * n2) * (0.86 + 0.24 * patch);
     let warm_field = (n1 - 0.44).clamp(0.0, 0.56) * 0.26;
@@ -50,8 +36,6 @@ fn landscape_colour(base: Rgb, mid: [f64; 2]) -> Rgb {
     ]
 }
 
-/// the backdrop's ground: each grid cell not wholly inside the map square, `drop` under its height,
-/// shaded with smooth vertex normals and macro landscape variation so surrounding hills read seamlessly
 fn ground(b: &mut Builder, t: &Terrain, g: &Grid, half: f64, drop: f64, paint: &Paint) {
     let z = |i: usize, j: usize| t.z[j * t.nx + i] as f64 - drop;
     let n = |x: f64, y: f64| g.normal([x, y]);
@@ -76,17 +60,12 @@ fn ground(b: &mut Builder, t: &Terrain, g: &Grid, half: f64, drop: f64, paint: &
     }
 }
 
-/// the rings to the horizon, a further `drop` under the backdrop so neither shows through the
-/// other where they overlap: first a skirt from the edge of the square already drawn (`inner`, its
-/// ground `edge`) out to the first ring, then each quad between rings not wholly inside the square,
-/// shaded with smooth vertex normals averaged across adjacent quads so distant hills never facet
 fn rings(b: &mut Builder, h: &Horizon, d: &Def, inner: f64, edge: &dyn Fn([f64; 2]) -> f64, drop: f64, paint: &Paint) {
     let bins = h.bins;
     let nr = h.rings.len();
     if bins == 0 || nr == 0 {
         return;
     }
-    // row 0 is the inner square's rim; rows 1..=nr are horizon rings 0..nr
     let rows = nr + 1;
     let mut pts = vec![[0.0f64; 3]; rows * bins];
     for k in 0..bins {
@@ -150,13 +129,10 @@ fn rings(b: &mut Builder, h: &Horizon, d: &Def, inner: f64, edge: &dyn Fn([f64; 
     }
 }
 
-/// what the backdrop holds, drawn at the heights it states (relative to the map's datum); returns
-/// the half-side of the square its ground covers, None where it states no ground
 pub fn draw(b: &mut Builder, back: &Backdrop, pal: &Palette, d: &Def, outside: Rgb, half: f64, drop: f64) -> Option<f64> {
     let (building, tree) = (pal.building_default, pal.tree);
     let land = Paint::new("ground", outside);
     let g = back.terrain.as_ref().map(grid);
-    // where the backdrop states no ground: the map's lowest, as the flat land beyond (terrain.rs)
     let base = b.ground().map_or(0.0, |g| g.lowest()) - drop;
     let at = |p: [f64; 2]| g.as_ref().map_or(base, |g| g.at(p));
     if let (Some(t), Some(gr)) = (&back.terrain, &g) {
@@ -195,15 +171,11 @@ pub fn draw(b: &mut Builder, back: &Backdrop, pal: &Palette, d: &Def, outside: R
             ((tree[1] as f64 * 0.64 + 18.0) * gain).clamp(0.0, 255.0).round() as u8,
             ((tree[2] as f64 * 0.56 + 22.0) * (gain - warm)).clamp(0.0, 255.0).round() as u8,
         ];
-        // clamp narrow lidar crown widths to realistic woodland proportions so horizon trees never spike
         let crown_d = t.crown.max(t.height * 0.38);
         let crown_r = crown_d * 0.5;
         let crown_h = (t.height * d.crown_share).max(0.5);
-        // ground each far tree with a slender trunk so backdrop woods never float above hills
         let trunk_r = (crown_d * 0.055).clamp(0.10, 0.35);
         b.cylinder(t.p, trunk_r, base_z - 0.15, z0 + crown_h * 0.32, 6, &bark);
-        // crossed alpha-cutout foliage-sprig cards with smooth radial crown normals: fewer
-        // triangles than revolved blobs and crisp leafy silhouettes matching foreground trees
         const CARD_UV: [[f32; 2]; 4] = [[0.0, 0.0], [0.5, 0.0], [0.5, 0.5], [0.0, 0.5]];
         let crown_mid = [t.p[0], t.p[1], z0 + crown_h * 0.45];
         let norm3 = |v: [f64; 3]| -> [f64; 3] {
@@ -223,7 +195,6 @@ pub fn draw(b: &mut Builder, back: &Backdrop, pal: &Palette, d: &Def, outside: R
             let p3 = [t.p[0] - ca * r, t.p[1] - sa * r, z0 + crown_h * 1.06];
             b.quad_n_uv(p0, p1, p2, p3, [n_at(p0), n_at(p1), n_at(p2), n_at(p3)], CARD_UV, &leaf_paint);
         }
-        // horizontal mid-crown canopy card closes overhead silhouette from aerial views
         let cap_z = z0 + crown_h * 0.62;
         let cr_cap = crown_r * 1.05;
         let (c0, s0) = (ang0.cos() * cr_cap, ang0.sin() * cr_cap);
@@ -255,7 +226,7 @@ mod tests {
     #[test]
     fn horizon_rings_face_upward_and_smooth_slopes() {
         let mut z = vec![0.0; 16];
-        z[9] = 120.0; // a hill peak on the outer ring
+        z[9] = 120.0;
         let h = Horizon { rings: vec![400.0, 800.0], bins: 8, z, filled: vec![] };
         let d = Def { earth_radius: 6_371_008.8, refraction: 0.13, crown_share: 0.67, road_lift: 0.05 };
         let mut b = Builder::new(None);

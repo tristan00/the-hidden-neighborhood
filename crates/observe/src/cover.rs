@@ -1,12 +1,7 @@
-//! The aerial land cover grid: per cell over the map, the class the imagery and models show (tree,
-//! grass, paved, bare, water, ...) and the numeric layers it was classed from. Made by the
-//! `aerial_cover` concept; read by concepts in every area.
-
 use map::gx::P;
 use geo::{BoundingRect, MultiPolygon};
 use std::collections::BTreeMap;
 
-/// the cover grid
 #[derive(Clone)]
 pub struct Cover {
     pub cell: f64,
@@ -16,10 +11,7 @@ pub struct Cover {
     pub y0: f64,
     pub names: Vec<String>,
     pub class: Vec<u8>,
-    /// the class each cell has with the crown classes passed over: what a leaf-off image shows
-    /// under bare crowns (VEG80)
     pub under: Vec<u8>,
-    /// numeric layers by name (NaN where absent)
     pub layers: BTreeMap<String, Vec<f32>>,
 }
 
@@ -42,7 +34,6 @@ impl Cover {
     pub fn id(&self, name: &str) -> Option<u8> {
         self.names.iter().position(|n| n == name).map(|k| k as u8)
     }
-    /// shares of each class over the cells whose centres lie in `m`, and the number of cells
     pub fn shares(&self, m: &MultiPolygon) -> (BTreeMap<String, f64>, usize) {
         let mut n = vec![0usize; self.names.len()];
         let mut tot = 0;
@@ -52,7 +43,6 @@ impl Cover {
         });
         (self.names.iter().cloned().zip(n.iter().map(|&k| if tot > 0 { k as f64 / tot as f64 } else { 0.0 })).collect(), tot)
     }
-    /// a mask of the given classes over a window (aligned to the cover's cells), padded by `pad` m
     pub fn mask(&self, classes: &[&str], m: &MultiPolygon, pad: f64) -> map::grid::Mask {
         let ids: Vec<u8> = classes.iter().filter_map(|c| self.id(c)).collect();
         let r = m.bounding_rect().unwrap_or(geo::Rect::new(geo::coord! {x: 0.0, y: 0.0}, geo::coord! {x: 0.0, y: 0.0}));

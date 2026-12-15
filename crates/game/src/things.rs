@@ -1,10 +1,3 @@
-//! Interactable things: one table (`defs/game/things.toml`), one maker. Each kind names the map
-//! objects it is made from - props, surfaces, fruit trees, shrubs, doors, gates, facade elements,
-//! furniture, rooms, drain nodes, water edges, stores - or is made per home or per pet in the game
-//! layer. A thing from the map refers to its object (`from`) and never changes it. Stores come
-//! from the businesses the map places in buildings, their hours stated or filled from the
-//! category's default. Doors and gates carry their starting state.
-
 use crate::hours;
 use crate::rng::Rng;
 use crate::route::{centroid, inside};
@@ -64,20 +57,13 @@ pub struct KindDef {
     pub open_s: f64,
     pub radius: f64,
     pub height: f64,
-    /// a camera's reach (m) and half field of view (deg); a camera with no stated direction faces
-    /// away from a wall within `wall_reach` m, else toward the nearest street (STR196)
     pub range: f64,
     pub cone: f64,
     pub wall_reach: f64,
-    /// its stock grows with the month's warmth (a bed's crop, GAM160)
     pub grows: bool,
-    /// a body uses it from a spot beside it on its home's side (a bed's tend spot, a play set's
-    /// approach point)
     pub approach: bool,
 }
 
-/// a camera's facing: its stated compass direction (deg clockwise from north), else away from the
-/// nearest wall within reach, else toward the nearest street; None with nothing to face
 fn camera_facing(map: &map::schema::Map, o: &map::schema::Prop, wall_reach: f64) -> Option<Pt> {
     if let Some(deg) = o.attrs.get("direction").and_then(|v| v.parse::<f64>().ok()) {
         let r = deg.to_radians();
@@ -126,7 +112,6 @@ pub struct ThingsDef {
     pub reach_m: f64,
     pub kind: BTreeMap<String, KindDef>,
     pub store: Vec<StoreDef>,
-    /// a growing thing's stock is nil at a month mean of grow_c[0] (C) and full at grow_c[1]
     pub grow_c: [f64; 2],
 }
 
@@ -134,18 +119,15 @@ pub fn td() -> Result<ThingsDef> {
     def("things")
 }
 
-/// the kinds that hold food
 pub fn food_kinds() -> Result<Vec<String>> {
     Ok(td()?.kind.into_iter().filter(|(_, k)| k.food > 0.0).map(|(n, _)| n).collect())
 }
 
-/// a store category for a business category: the first group one of whose words it contains
 pub fn store_category<'a>(d: &'a ThingsDef, category: &str) -> Option<&'a StoreDef> {
     let c = category.to_lowercase();
     d.store.iter().find(|s| s.words.iter().any(|w| c.contains(w.as_str())))
 }
 
-/// the things within reach of a point (nearest first)
 pub fn in_reach(things: &[Thing], p: Pt, reach: f64) -> Vec<usize> {
     let mut v: Vec<(f64, usize)> = things.iter().enumerate().map(|(i, t)| ((t.p[0] - p[0]).hypot(t.p[1] - p[1]), i)).filter(|(d, _)| *d <= reach).collect();
     v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -165,7 +147,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let map = c.map;
     let ground = |q: Pt| map.terrain.as_ref().map(|t| t.at(q)).unwrap_or(0.0);
     let mut rng = Rng::new(c.layer.seed, "things");
-    // stores first: shop stock and shop doors read them
     let mut stores = vec![];
     let (mut observed_hours, mut filled_hours) = (0, 0);
     for (bi, b) in map.buildings.iter().enumerate() {
@@ -230,7 +211,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 if !k.doors.is_empty() {
                     for (di, dr) in b.doors.iter().enumerate().filter(|(_, dr)| k.doors.contains(&dr.kind)) {
                         let st = if dr.kind == "shop" {
-                            // a shop door stands open while the shop is open at the start
                             let open = stores.iter().find(|s| s.building == bi).and_then(|s| hours::parse(&s.hours)).is_some_and(|w| hours::open_at(&w, cal.day, cal.hour));
                             state(k, &mut rng, if open { 1.0 } else { 0.0 })
                         } else {
@@ -305,7 +285,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                     let n = (gx::length(&line) / d.water_every_m).floor() as usize;
                     for i in 0..n {
                         let (q, _) = gx::along(&line, (i as f64 + 0.5) * d.water_every_m);
-                        // not where the water runs under a building
                         if g.f.at([q.x, q.y]).is_none_or(|k| g.bld[k] != 0) {
                             continue;
                         }
@@ -324,7 +303,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 out.push(mk(name, k, q, ground(q) + b.floor.unwrap_or(0.0), format!("building:{}", s.building), None, None, String::new()));
             }
         }
-        // made per home or per pet: in the home's garden (else beside its door)
         if k.per_home > 0 || !k.per_pet.is_empty() {
             let open = |cell: usize| g.bld[cell] == 0 && g.water[cell] == 0.0 && g.bar[cell] == 0;
             let mut last_key: Option<(usize, bool, [u64; 2])> = None;
@@ -376,8 +354,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     if unknown_genus > 0 {
         c.note("things", "fruit trees", format!("{unknown_genus} trees have no genus: none of them bears fruit in the game"));
     }
-    // realistic general urban water access on dry-data maps: residential gardens yield birdbaths /
-    // troughs and street kerbs yield wet drainage catch basins whenever natural water is scarce
     let mut added_urban_water = 0usize;
     {
         let g = c.grid.as_ref().expect("checked above");
@@ -478,9 +454,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     if added_urban_water > 0 {
         c.note("things", "urban water", format!("added {added_urban_water} yard birdbaths and street drainage water points where natural water was scarce"));
     }
-    // a thing on a home's share belongs to that home (spatially indexed in ascending home order;
-    // multi-unit dwellings sharing an identical `share` polygon only keep the first home index
-    // since `iter().position(...)` can never return a later identical copy)
     let home_cell = 16.0;
     let inv_home_cell = 1.0 / home_cell;
     let mut home_bbs: Vec<Option<[f64; 4]>> = Vec::with_capacity(c.layer.homes.len());
@@ -525,9 +498,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 .find(|&hi| home_bbs[hi].is_some_and(|b| in_bb(t.p, b)) && inside(t.p, &c.layer.homes[hi].share));
         }
     }
-    // yard objects as things (GAM160): beds grow with the month's warmth (the place's monthly
-    // normals), beds and play sets are used from a spot beside them on their home's side
-    // the month field of the ISO 8601 date (YYYY-MM-DD)
     let month = cal.start.split('-').nth(1).and_then(|m| m.parse::<usize>().ok());
     let warmth = month.and_then(|m| map.season.as_ref()?.temp_c.get(m.checked_sub(1)?).copied());
     for t in out.iter_mut() {
@@ -549,8 +519,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             }
         }
     }
-    // each home's yard inventory: its things in the back (its garden) and the front, and the
-    // street's things within reach of its kerb point
     let mut owned: Vec<Vec<usize>> = vec![vec![]; c.layer.homes.len()];
     let reach = d.reach_m;
     let reach_cell = reach.max(1.0);
@@ -605,7 +573,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     c.layer.stores = stores;
     Ok(())
 }
-
 
 #[cfg(test)]
 mod tests {

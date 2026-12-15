@@ -1,4 +1,1 @@
-# model sources a build runs at once (crates/sources fetch_all): each is a Python process holding its
-# model and the place's rasters in memory (the OWLv2 detector took 1.6 GB of RAM, its weights a few GB
-# of the GPU's); 4 keeps a 32 GB machine and a single GPU clear: judgment
 model_workers = 4

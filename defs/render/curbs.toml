@@ -1,16 +1,5 @@
-# Kerbs (crates/render_ground/src/ground/kerb.rs), as high as the map says.
-# a kerb stone 150 mm wide (BS EN 1340 / BS 7263-1 half-battered and bullnosed kerbs 125-150 mm;
-# AASHTO vertical curbs 150 mm), its top edges chamfered 20 mm (the radius of a bullnosed kerb's
-# arris, BS 7263-1 figure 1)
 width = 0.15
 chamfer = 0.02
-# a raised kerb's end within 0.3 m of a lowered kerb's end meets it (the map's kerb pieces join at
-# their ends; 0.3 m allows for their rounding)
 join = 0.3
-# a raised kerb slopes down to a dropped kerb over 1.5 m: the flared side of a kerb ramp, at most
-# 1:10 (ADA 2010 406.3; UK Inclusive Mobility 2021 4.6: transition kerbs 0.9-1.5 m)
 flare = 1.5
-# concrete or granite kerb stone: albedo about 0.35 (new Portland cement concrete 0.35-0.40, aged
-# 0.20-0.30, Pomerantz et al. 2000, LBNL-43442; granite 0.3), sRGB 160 is linear 0.35
-# (the earlier 205, linear 0.61, read as a polished tube along every street)
 colour = [160, 160, 156]

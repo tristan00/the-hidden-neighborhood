@@ -1,7 +1,3 @@
-//! One body step: ground movement in substeps with slide, step-up, gaps and doors; climbing up and
-//! down what the body grips and mantling onto the top; jumps and falls with the landing verdict;
-//! swimming across water; vaulting low obstacles at a run; getting up after a hurtful landing.
-
 use super::solids::{Form, Owner, Probe, Solids};
 use super::{def, Body, Event, Gait, Intent, Mode};
 use crate::geom::{self, Pt};
@@ -10,7 +6,6 @@ fn probe(b: &Body, z: f64, enter: bool) -> Probe {
     Probe { r: b.t.radius, z0: z + b.t.step_up, z1: z + b.t.height, squeeze: b.t.squeeze, opens: b.t.person, enter: b.t.person && (enter || b.indoor.is_some()), indoor: b.indoor }
 }
 
-/// whether the body can stand on top of solid i (a roof, a perch, a top wide enough to walk)
 fn standable(w: &Solids, b: &Body, i: usize) -> bool {
     let s = w.get(i);
     match &s.form {
@@ -19,7 +14,6 @@ fn standable(w: &Solids, b: &Body, i: usize) -> bool {
     }
 }
 
-/// move the body by d on the ground or in the air; returns events
 fn slide(b: &mut Body, d: Pt, w: &Solids, intent: &Intent, ev: &mut Vec<Event>) {
     let mut d = d;
     for _ in 0..2 {
@@ -32,7 +26,6 @@ fn slide(b: &mut Body, d: Pt, w: &Solids, intent: &Intent, ev: &mut Vec<Event>) 
             }
             Some(h) => {
                 let s = w.get(h.solid);
-                // pressing into it with jump/climb intent: climb what the kind grips, or jump onto what it can reach
                 let pressing = geom::dot(intent.dir, h.normal) < 0.0;
                 if b.mode == Mode::Ground && pressing && intent.jump && b.indoor.is_none() {
                     if b.t.can_grip(&s.grip) && h.top > b.z + b.t.step_up {
@@ -47,7 +40,6 @@ fn slide(b: &mut Body, d: Pt, w: &Solids, intent: &Intent, ev: &mut Vec<Event>) 
                         return;
                     }
                 }
-                // a run at something low: vault over it to the far side if that is clear
                 if b.mode == Mode::Ground && pressing && b.gait == Gait::Run && b.indoor.is_none() && h.top - b.z <= def().vault_share * b.t.height {
                     let over = geom::add(b.p, geom::mul(h.normal, -(b.t.radius * 2.0 + s.width + def().substep_m)));
                     if w.hit(over, &probe(b, b.z, false)).is_none() {
@@ -59,7 +51,6 @@ fn slide(b: &mut Body, d: Pt, w: &Solids, intent: &Intent, ev: &mut Vec<Event>) 
                 ev.push(Event::Blocked { solid: h.solid });
                 let into = geom::dot(d, h.normal);
                 if into >= 0.0 {
-                    // already moving away: a push out of the overlap
                     b.p = geom::add(b.p, geom::mul(h.normal, def().substep_m));
                     return;
                 }
@@ -69,7 +60,6 @@ fn slide(b: &mut Body, d: Pt, w: &Solids, intent: &Intent, ev: &mut Vec<Event>) 
     }
 }
 
-/// going in or out of a building through one of its doors
 fn door_cross(b: &mut Body, to: Pt, w: &Solids, ev: &mut Vec<Event>) {
     if !b.t.person {
         return;
@@ -94,11 +84,9 @@ fn door_cross(b: &mut Body, to: Pt, w: &Solids, ev: &mut Vec<Event>) {
     });
 }
 
-/// put the body on what is under it; start a fall (or a climb down) when the floor drops away
 fn settle(b: &mut Body, w: &Solids, ev: &mut Vec<Event>, intent: &Intent) {
     let (z, on) = w.floor(b.p, b.t.radius, b.z + b.t.step_up, b.indoor);
     if z < b.z - b.t.step_up {
-        // stepping off a top: a climber goes down the side it grips, others fall
         if let Some(i) = b.on {
             let s = w.get(i);
             if b.t.can_grip(&s.grip) && !intent.jump {
@@ -145,7 +133,6 @@ pub fn step(b: &mut Body, intent: &Intent, w: &Solids, dt: f64) -> Vec<Event> {
             let n = (dist / d.substep_m).ceil().max(1.0) as usize;
             for _ in 0..n {
                 let step = geom::mul(v, dt / n as f64);
-                // water a body cannot swim is a wall to it
                 if !b.t.swim && w.in_water(geom::add(b.p, step)) && b.indoor.is_none() {
                     break;
                 }
@@ -174,7 +161,6 @@ pub fn step(b: &mut Body, intent: &Intent, w: &Solids, dt: f64) -> Vec<Event> {
                     _ => s.top,
                 };
                 if b.z >= top {
-                    // over the top: onto it when it holds the body, else down the far side
                     let over = if standable(w, b, solid) { b.t.radius + d.substep_m } else { b.t.radius * 2.0 + s.width };
                     b.p = geom::add(b.p, geom::mul(normal, -over));
                     b.z = top;
@@ -195,7 +181,6 @@ pub fn step(b: &mut Body, intent: &Intent, w: &Solids, dt: f64) -> Vec<Event> {
                     b.z = floor;
                     b.mode = Mode::Ground;
                     b.on = None;
-                    // step clear of the wall
                     b.p = geom::add(b.p, geom::mul(normal, b.t.radius));
                 }
             }
@@ -241,7 +226,6 @@ pub fn step(b: &mut Body, intent: &Intent, w: &Solids, dt: f64) -> Vec<Event> {
 }
 
 impl Gait {
-    /// in the air a body keeps the speed it left the ground with: still counts as walking
     fn max_moving(self) -> Gait {
         if self == Gait::Still {
             Gait::Walk

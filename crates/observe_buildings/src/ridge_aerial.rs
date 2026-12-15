@@ -1,11 +1,3 @@
-//! A pitched roof's ridge from the orthophoto's light and shade: its two slopes face the sun
-//! differently, so the roof splits into a lighter and a darker half along the ridge. For each of the
-//! footprint's two axes the roof is halved along it; the axis whose halves differ more in
-//! brightness, by at least `min_ratio` times the other's, is the ridge's. The rule is checked here
-//! first, on the roofs whose ridge a source states or the lidar measures: it is used only when it
-//! finds their ridges more often than the long axis does (the default it would replace), on enough
-//! of them; the ledger holds both rates.
-
 use map::gx::{self, P};
 use map::raster::Raster;
 use observe::world::World;
@@ -14,17 +6,11 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Def {
-    /// the orthophoto read
     image: String,
-    /// pixels this far (m) inside the walls
     inset: f64,
-    /// an axis's halves differ at least this many times more than the other's
     min_ratio: f64,
-    /// each half holds at least this many pixels
     min_pixels: usize,
-    /// the rule is checked on at least this many roofs with a known ridge
     min_checked: usize,
-    /// shapes with a ridge (the check's roofs)
     ridged: String,
 }
 
@@ -37,7 +23,6 @@ pub struct Rule {
 }
 
 impl Rule {
-    /// the brightness difference of the halves on either side of the line through the centre along u
     fn split(&self, poly: &geo::MultiPolygon, c: P, u: P) -> Option<f64> {
         let inner = geo::Buffer::buffer(poly, -self.inset);
         let n = gx::perp(u);
@@ -54,7 +39,6 @@ impl Rule {
         let m = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
         Some((m(&a) - m(&b)).abs())
     }
-    /// the ridge's axis by the rule, when it decides
     pub fn axis(&self, poly: &geo::MultiPolygon) -> Option<P> {
         let (c, long, _, _) = gx::obb(poly)?;
         let short = gx::perp(long);
@@ -67,8 +51,6 @@ impl Rule {
             None
         }
     }
-    /// the rule, when the orthophoto is here and the rule beats the long axis on the roofs whose
-    /// ridge is known
     pub fn learn(w: &mut World, d: &super::roof::Def) -> Option<Rule> {
         let a = &d.aerial;
         let Some(img) = w.raster(&a.image).cloned() else {

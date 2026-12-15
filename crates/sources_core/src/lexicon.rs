@@ -1,41 +1,14 @@
-//! Word tables (lexicons): how a publisher's words or codes for one attribute become the map's
-//! words. Assessors write "WD/ALUM/VINYL", "Asph/F Gls/Cmp" or "1 - 1 Story"; a lexicon lists, in
-//! order, the map's value and the patterns that give it. The first entry with a matching pattern
-//! wins. A value the table lists as null states nothing (an ambiguous "Gable/Hip", "undetermined");
-//! a value no entry matches is not guessed: it is kept as `<attr>_unread` for observe to report.
-//!
-//! A lexicon is written inline in a manifest, or named ("@wall_material_us") and read from
-//! `sources/lexicons/<name>.json` (shared by every manifest whose publisher uses those words), each
-//! file saying in its notes where its words come from.
-//!
-//! Patterns (matching ignores case and surrounding space):
-//! - `word`: the value contains it
-//! - `=text`: the value is exactly it
-//! - `^text`: the value starts with it; `text$`: it ends with it
-//! - `#tok`: one of the value's tokens (split at anything not a letter or digit) is exactly it
-//!   (a comma-separated class list "1,4" holding class 1)
-//! - `<n`, `<=n`, `>n`, `>=n`: the value is a number in that range
-//!
-//! The map's value "<number>" is the publisher's value itself read as a number (a storey count
-//! after the words that state none, a garage's spaces after "none"); "<as is>" keeps the
-//! publisher's value (a residential rule that names the residential codes and leaves the others'
-//! words for the lot concept to read).
-
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
-/// the map's value that stands for the publisher's value read as a number
 pub const NUMBER: &str = "<number>";
-/// the map's value that keeps the publisher's value
 pub const AS_IS: &str = "<as is>";
 
-/// one table: [the map's value (null: states nothing), [patterns]] in order
 pub type Table = Vec<(Value, Vec<String>)>;
 
-/// a table written in the manifest, or the name of a shared one ("@name")
 #[derive(Deserialize, serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
 pub enum Lex {
@@ -51,14 +24,10 @@ struct File {
     table: Table,
 }
 
-/// what a table makes of one value
 #[derive(Debug, PartialEq)]
 pub enum Said {
-    /// the map's word for it
     Value(Value),
-    /// a value the table names as stating nothing
     Nothing,
-    /// no entry matches: kept as `<attr>_unread`
     Unread,
 }
 
@@ -70,7 +39,6 @@ fn text_of(v: &Value) -> Option<String> {
     }
 }
 
-/// whether one pattern holds for a value's text
 pub fn holds(pat: &str, text: &str) -> bool {
     let t = text.trim().to_lowercase();
     let p = pat.trim().to_lowercase();
@@ -95,7 +63,6 @@ pub fn holds(pat: &str, text: &str) -> bool {
     t.contains(&p)
 }
 
-/// what a table says of a value
 pub fn say(table: &Table, v: &Value) -> Said {
     let Some(t) = text_of(v) else { return Said::Nothing };
     if t.is_empty() {
@@ -129,7 +96,6 @@ fn named(name: &str) -> Result<Table> {
 }
 
 impl Lex {
-    /// the table itself
     pub fn table(&self) -> Result<Table> {
         match self {
             Lex::Inline(t) => Ok(t.clone()),
@@ -141,8 +107,6 @@ impl Lex {
     }
 }
 
-/// Translate the attributes of `a` that have a table: the map's word replaces the publisher's, a
-/// value stating nothing is removed, an unlisted one moves to `<attr>_unread`.
 pub fn translate(a: &mut BTreeMap<String, Value>, tables: &BTreeMap<String, Table>) {
     for (attr, table) in tables {
         let Some(raw) = a.remove(attr) else { continue };
@@ -158,7 +122,6 @@ pub fn translate(a: &mut BTreeMap<String, Value>, tables: &BTreeMap<String, Tabl
     }
 }
 
-/// every table of a map of lexicons, read once
 pub fn tables(lexes: &BTreeMap<String, Lex>) -> Result<BTreeMap<String, Table>> {
     lexes.iter().map(|(a, l)| Ok((a.clone(), l.table().with_context(|| format!("lexicon of {a}"))?))).collect()
 }

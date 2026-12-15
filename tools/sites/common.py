@@ -1,48 +1,36 @@
-"""What every step of the site sampler shares: the defs (defs/sites.toml), the cache folder, the time budget, HTTP
-with retries and resumable downloads, the download ledger, and the unit / type / macro-region tables."""
 import os, json, time, tomllib, threading
 import requests
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFS = os.path.join(ROOT, "defs", "sites.toml")
-# exit code of a run that stopped at the time budget (it resumes from its caches on the next run)
 INCOMPLETE = 3
-
 
 class OutOfTime(Exception):
     pass
 
-
 class FetchError(Exception):
     pass
-
 
 def load_defs():
     with open(DEFS, "rb") as f:
         return tomllib.load(f)
 
-
 D = load_defs()
 CACHE = os.path.join(ROOT, D["run"]["cache_dir"])
 T0 = time.time()
-# the run's time budget (seconds from T0); the command line may replace it
 STATE = {"budget": float(D["run"]["budget_s"])}
-
 
 def out_of_time(reserve=0.0):
     return time.time() - T0 > STATE["budget"] - reserve
-
 
 def check_time():
     if out_of_time():
         raise OutOfTime()
 
-
 def cpath(*parts):
     p = os.path.join(CACHE, *parts)
     os.makedirs(os.path.dirname(p), exist_ok=True)
     return p
-
 
 TYPES = list(D["types"].keys())
 MACROS = list(D["macro"].keys())
@@ -50,12 +38,10 @@ UNITS = D["unit"]
 UNIT_IDS = [u["id"] for u in UNITS]
 COUNTRIES = D["country"]
 
-# --- HTTP -----------------------------------------------------------------------------------------
 SESSION = requests.Session()
 SESSION.headers["User-Agent"] = D["http"]["user_agent"]
 TIMEOUT = (D["http"]["connect_s"], D["http"]["read_s"])
 LEDGER_LOCK = threading.Lock()
-
 
 def ledger_add(kind, url, nbytes):
     with LEDGER_LOCK:
@@ -68,9 +54,7 @@ def ledger_add(kind, url, nbytes):
         json.dump(led, open(tmp, "w"), indent=1)
         os.replace(tmp, ledger)
 
-
 def http_get(url, kind, params=None):
-    """GET with retries; returns bytes. Any final failure raises FetchError."""
     last = None
     for a in range(D["http"]["attempts"]):
         try:
@@ -86,9 +70,7 @@ def http_get(url, kind, params=None):
         time.sleep(D["http"]["retry_wait_s"])
     raise FetchError(f"{url}: {last}")
 
-
 def download(url, dest, kind):
-    """Resumable streamed download of one file to dest. Raises OutOfTime when the budget ends mid-file."""
     if os.path.exists(dest):
         return
     h = SESSION.head(url, timeout=TIMEOUT, allow_redirects=True)
@@ -124,7 +106,6 @@ def download(url, dest, kind):
         raise FetchError(f"{url}: got {have} of {total} bytes")
     os.replace(part, dest)
 
-
 def bulk_sources():
     s = D["sources"]
     out = []
@@ -134,7 +115,6 @@ def bulk_sources():
         out.append(("ne_" + k, s["natural_earth"][k]))
     out.append(("koppen", s["koppen"]["url"]))
     return out
-
 
 def bulk_path(name):
     url = dict(bulk_sources())[name]

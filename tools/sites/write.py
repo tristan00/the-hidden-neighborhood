@@ -1,15 +1,11 @@
-"""The write step: defs/site_list.toml and verify/sites_rejections.md from the draw and the traits, then the
-summary and its check against the quotas."""
 import os, sys, json, math
 
 from .common import ROOT, D, TYPES, MACROS, UNITS, UNIT_IDS, COUNTRIES, cpath
 from .quotas import print_table
 from .draw import REASONS, draw_result
 
-
 def tq(s):
     return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
-
 
 def step_write(args):
     state = draw_result()
@@ -18,7 +14,6 @@ def step_write(args):
     photos = json.load(open(cpath("photos.json"))) if os.path.exists(cpath("photos.json")) else {}
     T = D["traits"]
     sites = state["sites"]
-    # ids: per unit, numbered in draw order
     per = {}
     for s in sites:
         per[s["unit"]] = per.get(s["unit"], 0) + 1
@@ -82,7 +77,6 @@ def step_write(args):
             lines.append("osm = { " + ", ".join(f"{k} = {round(x, 3) if isinstance(x, float) else x}" for k, x in s["osm"].items()) + " }")
         lines.append("")
     open(os.path.join(ROOT, D["run"]["output"]), "w", encoding="utf-8", newline="\n").write("\n".join(lines))
-    # rejections log
     rej = state["rejections"]
     by_reason = {}
     for r in rej:
@@ -111,7 +105,6 @@ def step_write(args):
         md.append(f"| {r['unit']} | {r['type']} | {r['draw']} | {r['cell_lat']:.5f} | {r['cell_lon']:.5f} | {r['reason']} | "
                   f"{r.get('water', '')} | {r.get('built', '')} | {json.dumps(r.get('osm_best', '')) if r.get('osm_best') else ''} |")
     open(os.path.join(ROOT, D["run"]["rejections"]), "w", encoding="utf-8", newline="\n").write("\n".join(md) + "\n")
-    # summary and check
     counts = {}
     for s in sites:
         counts[(s["unit"], s["type"])] = counts.get((s["unit"], s["type"]), 0) + 1

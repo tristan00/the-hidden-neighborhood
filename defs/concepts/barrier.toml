@@ -1,34 +1,11 @@
 types = "fence|wall|hedge|retaining_wall|city_wall|guard_rail|jersey_barrier|chain"
-# the kind of a mapped barrier line whose source does not say what it is (no type, no default:
-# the lidar or the imagery may still tell, else it stays this and is counted)
 untyped = "barrier"
 height_valid = [0.3, 6.0]
-# types that may stand across a carriageway; other mapped barriers are cut where they run into one
 on_road = "jersey_barrier|chain"
 clip_min = 1.0
-# what a barrier is made of, or how it is built, when nothing states it
 unknown = "unknown"
-# a barrier on a lot line belongs to the lot this far (m) to its left at its middle, else to its right
 lot_probe = 0.5
 
-# Forms: how a barrier is built. Stated forms come from a source's words (below); the lidar tells
-# only hedge, solid (closed: boards, panels, masonry) or open (see-through: mesh, bars, pickets),
-# and a plinth under an open upper part.
-#   picket     vertical boards with gaps (OSM fence_type=picket|paling)
-#   panel      closed boards or panels (fence_type=panel|board|close_boarded)
-#   chain_link woven steel wire mesh between posts (fence_type=chain_link|mesh|wire)
-#   railing    metal bars between rails (fence_type=railing|bars|metal_bars, palisade)
-#   rail       horizontal rails between posts (fence_type=post_and_rail|split_rail|roundpole)
-#   wall       masonry or concrete, solid
-#   hedge      planted shrubs in a row
-#   guard_rail a steel beam on posts beside a road
-#   jersey     a precast concrete road barrier
-#   chain      a chain hung between posts
-#   solid, open: closed or see-through, construction unknown (lidar only)
-# The words below are matched in the source text lower-cased with every run of non-letters made
-# "_" (so "CHAIN LINK FENCE" reads chain_link_fence), first form whose word occurs wins. Words from
-# the OSM wiki pages Key:fence_type, Key:wall and Key:material, and from city planimetric layer
-# descriptions (Hamilton County CAGIS, Columbus planimetrics).
 form_words = [
   ["guard_rail", ["guard_rail", "guardrail", "crash_barrier", "w_beam"]],
   ["jersey", ["jersey", "concrete_barrier", "traffic_barrier"]],
@@ -40,9 +17,7 @@ form_words = [
   ["hedge", ["hedge", "hedgerow", "shrub"]],
   ["wall", ["wall", "masonry", "dry_stone", "stone", "brick", "concrete", "block"]],
 ]
-# source attributes read for the form, in order (OSM fence_type, a city layer's form or type text)
 form_attrs = ["fence_type", "form", "type_text"]
-# materials, same matching; OSM Key:material and Key:wall values
 material_words = [
   ["wood", ["wood", "timber", "cedar", "log", "split_rail", "roundpole", "stockade"]],
   ["metal", ["metal", "steel", "iron", "alumin", "chain_link", "chainlink", "wire", "mesh", "bars", "galvan"]],
@@ -54,107 +29,53 @@ material_words = [
   ["plant", ["hedge", "shrub"]],
 ]
 material_attrs = ["material", "wall", "fence_type", "form", "type_text"]
-# a form that fixes the material by what it is (chain-link fabric is steel wire: ASTM A392; a
-# W-beam guard rail is steel: AASHTO M180; a jersey barrier is precast concrete; a hedge is plants)
 form_material = { chain_link = "metal", guard_rail = "metal", jersey = "concrete", hedge = "plant" }
-# a mapped kind that fixes the form by what it is
 kind_form = { hedge = "hedge", wall = "wall", retaining_wall = "wall", city_wall = "wall", guard_rail = "guard_rail", jersey_barrier = "jersey", chain = "chain" }
-# the kind of an untyped barrier (or one the lidar found) given by its form
 form_kind = { hedge = "hedge", open = "fence", chain_link = "fence", picket = "fence", panel = "fence", railing = "fence", rail = "fence", wall = "wall", guard_rail = "guard_rail", jersey = "jersey_barrier" }
-# a wall-kind barrier whose source also states an open form stands that form on a plinth (OSM
-# barrier=wall with fence_type=railing: railings on a low wall); its height from the lidar profile,
-# else `plinth_height`: no source states a plinth's height and no standard fixes it, so this is a
-# drawing value and the plinth's height is counted as inferred
 wall_kinds = "wall|retaining_wall|city_wall"
 open_forms = "railing|picket|chain_link|rail"
 plinth_height = 0.6
-# source attributes kept on a mapped barrier as stated (OSM Key:species, Key:genus, Key:leaf_type on
-# natural=hedge; a register's species text)
 keep_attrs = ["species", "genus", "leaf_type"]
-# the kind of a retaining wall seen where the lidar's ground steps
 retaining_kind = "retaining_wall"
-# the detectors test points against buildings and carriageways rasterised at the aerial cover's cell
-# (defs/concepts/aerial_cover.toml cell), a quarter of the lidar raster's 0.5 m
 mask_cell = 0.25
 
-# heights of barriers whose source has none and the lidar did not see: the place's tagged median
-# (inferred), else the default (inferred)
 [kind]
 fence = { height = { measure = "median", kind = "barrier", attr = "height", where = { type = "fence" }, valid = [0.5, 3.0], min_samples = 10, default = 1.5 } }
 wall = { height = { measure = "median", kind = "barrier", attr = "height", where = { type = "wall" }, valid = [0.3, 4.0], min_samples = 10, default = 1.2 } }
 retaining_wall = { height = 1.0 }
 hedge = { height = { measure = "median", kind = "barrier", attr = "height", where = { type = "hedge" }, valid = [0.5, 4.0], min_samples = 10, default = 1.8 } }
-# AASHTO Roadside Design Guide: W-beam rail top 27-31 in (0.69-0.79 m)
 guard_rail = { height = 0.8 }
-# New Jersey shape barrier: 32 in (0.81 m)
 jersey_barrier = { height = 0.8 }
 chain = { height = 0.6 }
 city_wall = { height = 3.0 }
 barrier = { height = { measure = "median", kind = "barrier", attr = "height", valid = [0.3, 4.0], min_samples = 10, default = 1.5 } }
 
-# each barrier's own lidar: the cells along its line, sampled every `sample` m; at each sample the
-# cells across the line within `reach` (a mapped line lies within a cell or two of what it maps)
 [own_lidar]
 raster = "lidar"
 height_band = "height"
 ground_band = "ground"
 mid_band = "mid"
 veg_band = "mid_veg"
-# the vertical profile bands and their edges (m over the ground; the `profile` of
-# sources/lidar_*.json, which writes one band per pair of edges)
 profile = ["prof0", "prof1", "prof2", "prof3", "prof4", "prof5", "prof6"]
 profile_edges = [0.25, 0.55, 0.85, 1.15, 1.45, 1.75, 2.05, 2.5]
 sample = 0.5
 reach = 1.0
-# a cell stands when its surface is this high over the ground (m): lower is lawn and kerb (the
-# lidar's vertical accuracy is 0.1 m RMSE, 3DEP QL2 and IGN LiDAR HD)
 stand = 0.5
-# ... and at most this high: the top of the fences the lidar detectors look for ([lidar] height);
-# a taller cell over the line is a crown or a roof hiding the barrier
 top = 3.0
-# the barrier is seen when this share of its samples stand
 min_seen = 0.5
-# the open ground beside the barrier, for how much of the ground the barrier lets through, is
-# this far to either side (m)
 side = 1.5
-# hedge: this share of the returns at fence height are classified vegetation (surveys that classify
-# it: IGN LiDAR HD does, the Ohio 3DEP surveys do not). ORIGIN lidar/features.rs judged a hedge at
-# a 0.5 vegetation-class share along the line. The share of returns splitting their pulse (ORIGIN's
-# test where no class exists) does not tell here: at 37-68 returns/m2 the edges of walls split
-# them as much as foliage (Montpellier mapped walls 0.57, canopy hedges 0.76, measured)
 veg_min = 0.5
-# open or solid: the share of the ground returns found beside the barrier that its own cells get.
-# From the geometry of 0.5 m cells: a closed barrier blocks its top (a wall of 0.2 m and more: 40 %
-# of the cell and more) and, for the oblique pulses (scan angles to 20 degrees off nadir), a strip
-# as wide as its height times tan 20 degrees beside it; mesh or bars block 10-20 % of the view.
-# Measured on the mapped barriers here the shares overlap widely (Montpellier walls 0.26-0.60,
-# railings 0.45-0.52, Oakley fences 0.50-0.83): only the clear ends are told, between them the
-# form stays unknown
 open_min = 0.8
-# a line seen through (open_min) and at most 1 m thick (two 0.5 m cells: a fence's cell and the one
-# its returns spill into; the profile's `narrow`) is a fence of wire or mesh even where the survey
-# classed its returns as vegetation; a wider see-through line is a leaf-off hedge (3DEP flies leaf-off)
 open_thickness = 1.0
 solid_max = 0.35
-# a plinth: the densest profile band lies under the barrier's top by at least `plinth_gap` (m),
-# and the bands above it hold between `upper` shares of the barrier's returns (something stands
-# on it, but sparse: bars, not a wall)
 plinth_gap = 0.5
-# ... and its top is no higher than this (m): a plinth under railings is a low wall, knee to waist
-# high; a dense band higher up is the top of a fence or wall with branches over it
 plinth_max = 1.15
 upper = [0.1, 0.5]
-# a hedge or wall wider than this across (m) is a blob (a shrub bed, a parked car), not a line
 max_thickness = 3.0
 
-# imagery: the share of a barrier's samples on vegetation in the aerial cover; a barrier the lidar
-# did not see with this share is a hedge
 [imagery]
 classes = ["vegetation"]
 hedge_min = 0.7
-# the vegetation must stand: cells whose height above ground (the aerial cover's lidar height layer)
-# is under 0.5 m are lawn, turf or beds beside the line, not a hedge (the lowest clipped hedges are
-# about 0.5 m; mown grass is under 0.1 m). Where no height was measured the colour alone tells.
 height_layer = "height"
 min_height = 0.5
 
@@ -168,7 +89,6 @@ clear = 3.0
 sample = 1.0
 min_len = 4.0
 
-# fences along lot lines: returns at fence height along a lot line more often than in the yards
 [lot_lidar]
 raster = "lidar"
 mid_band = "mid"
@@ -176,26 +96,14 @@ veg_band = "multi"
 veg_min = 0.3
 height_band = "height"
 height = [0.8, 3.0]
-# a parcel line is drawn within this of the fence it bounds (m, each side)
 reach = 1.0
-# the yards' rate is measured this far to either side of the lot line (m)
 probe = 3.0
 sample = 0.5
-# a run is a fence when its hits beat the yards' rate by this many standard deviations
 z = 3.0
 min_len = 4.0
 building_gap = 1.0
-# a sample is a hit when the `mid` band counts at least this many returns at fence height
 min_hits = 1.0
 
-# Fusion across tiers (LOT41). Mapped lines outrank what the imagery shows, which outranks the
-# lidar (a mapped line is the surveyed position; photos and aerial models are one tier: LOST_WORK
-# 4c2f3541). A line runs along another when its samples every `sample` m lie within the tolerance
-# heading the same way (cosine at least `cos`): within its own tier `tol_same` (twin fences a
-# lidar return apart), from a lower tier `tol_lower`; G5-37 (v13 reconcile `uncovered`, tolerances
-# 1.4 / 0.35 / cos 0.90). A barrier mostly covered (all but `donor_share` of it) by a lower-tier line
-# within `tol_donate` takes what that line measured and it lacks. Pieces left after the covered
-# parts are cut out are kept when at least `least` m long (`least_short` for lines under `short`).
 [fusion]
 tiers = ["mapped", "imagery", "lidar"]
 sample = 0.5
@@ -207,13 +115,8 @@ donor_share = 0.5
 least = 1.5
 least_short = 0.5
 short = 2.0
-# spatial index cell (m)
 cell = 15.0
 
-# Fence and hedge lines in the lidar's returns at fence height (LOT47; ORIGIN area_describer
-# lidar/features.rs `fences`, its values). The returns are the survey raster's cells: each cell
-# holding returns in the `mid` band (sources/lidar_*.json `mid`) is a point weighted by its count,
-# at its centre (0.5 m); its height is the cell's surface height when that lies in `height`.
 [lines]
 raster = "lidar"
 mid_band = "mid"
@@ -221,58 +124,41 @@ height_band = "height"
 veg_band = "mid_veg"
 multi_band = "multi"
 density_band = "density"
-# a cell's returns are foliage when this share is (classified vegetation where the survey has it,
-# else returns that split their pulse); a cell over `roof_height` with single returns is a roof
 veg_min = 0.3
 roof_height = 2.5
-# ORIGIN FENCE_LOW_M 0.6, FENCE_HIGH_M 2.6
 height = [0.6, 2.6]
-# tiles 12 m at a 6 m stride; 60 angles, 0.2 m in distance; at most 12 lines a tile
 tile = 12.0
 stride = 6.0
 angles = 60
 rho = 0.2
 max_lines = 12
-# the returns a metre of fence needs: 0.15 of the survey's returns per square metre, 0.8-4
 per_m_of_density = 0.15
 per_m = [0.8, 4.0]
-# a tile's line needs this many votes, and 3 metres' worth
 min_votes = 6.0
 votes_per_m = 3.0
-# inliers within 0.3 m of the Hough line; after the refit, within 0.25 m
 inlier = 0.3
 refit = 0.25
-# a run breaks at a gap of 2.5 m divided by the returns per metre, within 0.75-2 m
 gap = [0.75, 2.0]
 gap_per_m = 2.5
 min_run = 2.0
-# bands across the line (m): core, flank, outer; `wide` for hedges, `window` for the axis fit
 core = 0.3
 flank = [0.4, 1.2]
 outer = [1.6, 2.6]
 wide = 1.5
 window = 1.5
-# continuity bins along the line: 0.5 m when a metre of fence has at least `fine_density` returns
 bin = [0.5, 1.0]
 fine_density = 2.0
-# a fence: core over core and flank at least `thin`; core over all within `wide` at least `alone`,
-# continuity and top standard deviation (m) within bounds; [open sky, under a crown] (a crown over
-# more than `canopy_share` of the line: surface over `canopy` m)
 thin = 0.8
 alone = [0.6, 0.75]
 continuity = [0.75, 0.9]
 top_sd = [0.3, 0.2]
 canopy = 4.5
 canopy_share = 0.5
-# the surface along a hedge stands between these heights (m)
 low_top = [0.6, 3.5]
-# the line's top is the 90th percentile of its returns' heights; its width the 10th to 90th
 q_height = 0.1
 min_len = 3.0
-# returns this close to a building footprint, or on a carriageway, are not looked at (m)
 building_gap = 0.5
 
-# a second fence test for dense surveys: long lines in the open, continuous and even
 [lines.dense]
 density = 6.0
 min_len = 8.0
@@ -281,10 +167,6 @@ thin = 0.6
 continuity = 0.9
 top_sd = 0.2
 
-# a hedge: foliage share, an axis within 10 degrees of the line, 0.6-3 m wide, three times the
-# fence's returns, flank against core, little beyond, continuous, low surface, no crown over it;
-# where the survey classifies vegetation, a classified share of 0.5 along a fence or hedge makes it
-# a hedge
 [lines.hedge]
 veg = 0.3
 axis_deg = 10.0
@@ -297,9 +179,6 @@ low_top = 0.75
 canopy = 0.1
 classed_veg = 0.5
 
-# joining: pieces within 10 degrees and 0.5 m (hedges 1 m) across, reaching within 1.5 m; a line
-# along a longer one of its kind (0.75 m, hedges 1.5 m, within 20 degrees, half its length) is the
-# same; a fence along a hedge (1 m, 15 degrees) is the hedge
 [lines.merge]
 angle_deg = 10.0
 off_fence = 0.5
@@ -312,9 +191,6 @@ dup_share = 0.5
 hedge_off = 1.0
 hedge_angle_deg = 15.0
 
-# a line at least `height` m tall running along a building wall (edges over `min_edge` m, |cos| at
-# least `cos`, its ends within `off` m) over `share` of its length is the eave or the wall (LOT48;
-# ORIGIN EAVE_LIKE_M 2.2 m, cos 0.978 (12 degrees), 1.6 m, 1.5 m edges, 0.6)
 [lines.eave]
 height = 2.2
 cos = 0.978
@@ -322,11 +198,6 @@ off = 1.6
 min_edge = 1.5
 share = 0.6
 
-# The surface-height profile across a line (LOT49; ORIGIN tools/property/fences.py classify_line):
-# every 0.4 m along it, the surface across +-1.5 m; the ground is the lower of the medians of the
-# three cells at either end; the highest cell within 0.6 m of the line is the barrier's top, 0.6-3 m
-# over that ground; narrow (at most 1 m wide at half its height) and not green is a fence or wall,
-# green and at least 0.4 m wide a hedge; one of them on 45 % of the samples, else no barrier
 [profile]
 raster = "lidar"
 band = "height"
@@ -340,13 +211,6 @@ hedge_width = 0.4
 min_share = 0.45
 green = ["vegetation", "tree"]
 
-# Retaining walls where the lidar's ground steps (LOT56, VEG119; ORIGIN lidar/features.rs
-# `retaining_walls`). On the ground-return elevation (cells with a ground return), a cell rises 0.65
-# to 4.5 m per metre across, 0.75-4.5 m from `near` below to `near` above it, with flat terraces
-# either side (the ground from `near` to `far` changes by under a quarter of the drop); the steepest
-# cell across the step; chains of such cells heading within cos 0.85; at least 6 cells, 3 m, and
-# within 0.6 m rms of their fitted line. Only where the survey has 2 returns/m2 (ORIGIN: below it
-# the ground is interpolated over steps). Buildings and 1 m around are left out.
 [steps]
 raster = "lidar"
 dtm_band = "dtm"
@@ -364,9 +228,6 @@ min_cells = 6
 min_len = 3.0
 max_rms = 0.6
 
-# Barriers drawn as polygons (LOT61): rasterised with the polygon's mean width spanning 5 cells
-# (cells no finer than 5 cm), thinned to the medial axis, simplified within 0.2 m. A polygon that
-# needs over 4 million cells is not one barrier (a source error, reported).
 [areas]
 cells_across = 5.0
 min_cell = 0.05
@@ -374,10 +235,6 @@ max_cells = 4000000.0
 simplify = 0.2
 min_len = 1.0
 
-# Hedges as narrow strips of hedge-high vegetation (LOT44, VEG75; LATE-1 #C22 yard.rs shrub strips):
-# cells the aerial cover calls vegetation whose surface (the first raster of `canopy` that exists)
-# stands 0.8-3 m; a part at most 2.5 m wide on average, at least 6 m long and 4 times as long as
-# wide, filling 60 % of its oriented box, is a hedge along the box's long axis
 [strip]
 canopy = [["lidar", "height"], ["canopy", "height"]]
 classes = ["vegetation", "tree"]
@@ -387,10 +244,6 @@ min_len = 6.0
 elongation = 4.0
 fill = 0.6
 
-# A lidar barrier standing 0.6-1.1 m beside a carriageway (within 2.5 m of its edge, cos 0.95 to it
-# along 70 % of its length) is a guard rail (STR212): AASHTO M180 W-beam rail tops stand 27-31 in
-# (0.69-0.79 m) and the lidar reads a top within its 0.1 m accuracy above the post; ORIGIN read
-# 0.7-1.1 m.
 [guard_rail]
 height = [0.6, 1.1]
 reach = 2.5

@@ -1,23 +1,3 @@
-//! mapview: a mapmaker map in 3D, in a window or rendered to image files.
-//!
-//! mapview <map> [--fov DEG] [--cam x,y,yaw,pitch[,z]] [--abs] [--top [--span M]]
-//! mapview <map> --shot file.png [--size WxH] [same view options] [time options]
-//! mapview <map> --poses list.json [--size WxH] [--bench N] [time options]
-//! mapview <map> --press SECS:KEY[:HOLD] --cam-at SECS:MODE --shot FILE@SECS --trail FILE.csv [--headless]
-//!   (a scripted live/HUD run, in a window or offscreen with --headless: script.rs)
-//! mapview <map> [--load SLOT] [--as KIND] [--seed N] [--residents N] [--scenario SPEC.json]
-//!   (a play run's start, where the map has a game layer: play/boot.rs)
-//! time options: --hour H (local solar), --day-of-year D, --when 'YYYY-MM-DD hh:mm:ss+hh:mm',
-//! --weather NAME (defs/render/weather.toml); --materials draws the material sheet instead.
-//!
-//! <map> is a build directory (holding map.json), a map.json, or a build name under out/.
-//! A poses list is JSON: [{"out": "a.png", "cam": [x, y, yaw, pitch, z?], "top": span?, "fov": deg?,
-//! "absolute": bool?, "hour": h?, "day": d?, "when": "...", "weather": "..."}].
-//!
-//! The area crates (render_ground, render_buildings, render_plants, render_things) turn the map
-//! into pieces; this crate draws them with the engine: camera and controls, sun, sky and lamps,
-//! the material table, chunks and detail, the offline frames, the window's interface and sounds.
-
 mod audio;
 mod camera;
 mod defs;
@@ -47,11 +27,9 @@ use std::sync::Arc;
 use std::time::Instant;
 use stream::{stats::Stats, Chunks, Detail};
 
-/// the map being shown
 #[derive(Resource)]
 pub struct TheMap(pub Arc<map::schema::Map>);
 
-/// the lens: vertical field of view (degrees) and how far anything is drawn (m)
 #[derive(Resource)]
 pub struct Lens {
     pub fov: f64,
@@ -69,8 +47,6 @@ fn main() -> Result<()> {
     let boot = if a.shots.is_none() && layer.is_some() { Some(play::boot::Boot::parse(&argv)?) } else { None };
     let explicit_cam = argv.iter().any(|x| x == "--cam" || x == "--top");
     let explicit_time = a.when.hour.is_some() || a.when.utc.is_some();
-    // populate empty wildlife layers (offline/GBIF-miss builds) and normalize lopsided partitions
-    // before building 3D den meshes or picking the wild player's spawn beside a friendly den
     if let Some(l) = layer.as_mut() {
         map::wildlife::ensure_populated(&map, l);
         if map::kingdoms::needs_rebalance(l) {
@@ -78,8 +54,6 @@ fn main() -> Result<()> {
             map::kingdoms::partition(&map, l, kd.ha_per_kingdom, kd.cluster_rounds);
         }
     }
-    // when launching directly as a wild animal without explicit --hour/--cam, start during its
-    // active shift beside a friendly den in its home band
     let mut start_third = false;
     if let (Some(b), Some(l)) = (boot.as_ref(), layer.as_ref()) {
         let kind = b.kind.as_deref().unwrap_or(defs.play.player_kind.as_str());
@@ -109,7 +83,6 @@ fn main() -> Result<()> {
         let draw = stream::Draw { season, dry, wet: conditions.weather.wet > 0.0, year: conditions.time.year, live: a.shots.is_none(), trees: a.shots.is_some() };
         let mut all = stream::pieces(&map, layer.as_ref(), &defs, &draw)?;
         if let Some(list) = &a.figures {
-            // bodies posed into the frames, dressed for the render's month (shots/figures.rs)
             let t = &conditions.time;
             let air = map.season.as_ref().and_then(|s| s.temp_c.get(play::month(t.year, t.day) - 1).copied());
             let weather = render_figures::Weather { air_c: air.unwrap_or(defs.play.unstated_air_c), rain: conditions.weather.wet > 0.0 };
@@ -119,8 +92,6 @@ fn main() -> Result<()> {
         all
     };
     if a.sheet && !argv.iter().any(|x| x == "--cam" || x == "--poses") {
-        // the sheet's own camera, unless one is given; the sheet stands on the zero plane, wherever
-        // the map's ground is
         let mut c = shots::sheet::camera(&defs.materials, sheet, a.fov, defs.camera.eye);
         c.absolute = true;
         a.cam = c.clone();
@@ -136,7 +107,6 @@ fn main() -> Result<()> {
         Solids::new(&solid, 8.0, bound)
     });
     let started = Instant::now();
-    // consume `pieces` so raw piece meshes are freed incrementally as chunks are built
     let chunks = stream::chunks(pieces, &defs, live, Some(map.meta.half_size))?;
     let stats = Stats { build_s: started.elapsed().as_secs_f64(), ..default() };
     let mut app = App::new();
@@ -146,7 +116,6 @@ fn main() -> Result<()> {
             for s in &mut list {
                 ground(&mut s.cam);
             }
-            // offline: no window, no input, no sound, none of the interface
             let plugins = DefaultPlugins.set(log).set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() }).disable::<WinitPlugin>().disable::<bevy::audio::AudioPlugin>();
             app.add_plugins((plugins, ScheduleRunnerPlugin::run_loop(std::time::Duration::ZERO)));
             shots::plugin(&mut app);
@@ -211,18 +180,14 @@ fn main() -> Result<()> {
                 });
             }
             app.add_systems(Update, (camera::controls::steer, camera::controls::place).chain());
-            // a scripted run: keys pressed, modes set and shots taken on the script's clock
             if let Some(s) = scripted {
                 app.insert_resource(s).add_systems(PreUpdate, script::run.after(bevy::input::InputSystems));
             }
-            // the trees by level of detail, nearby building interiors, and the grass round the
-            // camera (offline frames draw the trees and interiors in the chunks)
             if !a.sheet {
                 flora::plugin(&mut app, season);
                 app.add_systems(Startup, (flora::start_system, stream::interiors::start_system).after(table));
                 app.add_systems(Update, stream::interiors::stream);
             }
-            // the named viewpoints and route markers of the map and its game layer
             let found = camera::views::find(&map, layer.as_ref(), &defs.camera.views);
             app.insert_resource(camera::views::Views::new(found)).init_resource::<camera::zoom::Zoom>().add_systems(
                 Update,
@@ -233,9 +198,7 @@ fn main() -> Result<()> {
                     camera::zoom::wheel.before(camera::controls::place),
                 ),
             );
-            // load crisp OS sans-serif Unicode fonts before play and UI startup systems spawn text
             ui::init_fonts(&mut app);
-            // the game's sim, live, where the map has a game layer
             if let (Some(layer), Some(files), Some(boot)) = (layer.take(), files_hash, boot) {
                 let saves = a.map.parent().unwrap_or(std::path::Path::new(".")).join(&defs.play.saves);
                 play::start(&mut app, Arc::clone(&map), layer, files, &saves, &boot, &conditions, &c, &defs.play)?;
@@ -258,7 +221,6 @@ fn main() -> Result<()> {
     }
 }
 
-/// the material table, painted and baked once at start for the starting conditions
 #[allow(clippy::too_many_arguments)]
 fn table(
     mut commands: Commands,

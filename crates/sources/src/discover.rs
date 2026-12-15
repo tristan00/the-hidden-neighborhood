@@ -1,11 +1,3 @@
-//! Discovery beyond ArcGIS (SRC76): the layer holding a kind of object found in the Socrata
-//! Discovery API (open-data portals of many cities), or among the collections of OGC API Features
-//! services and the feature types of WFS services the manifest names (one manifest per service,
-//! not per layer). A candidate qualifies by the words of its title (as the ArcGIS search's) and,
-//! where the catalogue states one, by an extent holding the place; candidates are tried in order of
-//! their words until one has features over the place, which are read as a `features` manifest with
-//! this manifest's rules. Nothing here names a city or a country.
-
 use anyhow::{Context, Result};
 use map::proj::Proj;
 use serde::Deserialize;
@@ -17,20 +9,15 @@ use sources_core::Got;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// polygon, line or point
     geometry: String,
-    /// a title must hold one of these words, and none of `not_words` (lower case)
     words: Vec<String>,
     #[serde(default)]
     not_words: Vec<String>,
     #[serde(default)]
     socrata: Option<Socrata>,
-    /// OGC API Features landing pages and WFS endpoints whose layers are searched
     #[serde(default)]
     services: Vec<Service>,
-    /// candidates tried at most, best first
     max_candidates: usize,
-    /// features per page and pages at most, as the `features` adapter reads them
     page: usize,
     max_pages: usize,
 }
@@ -38,37 +25,29 @@ struct Params {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Socrata {
-    /// the Discovery API's catalogue endpoint
     url: String,
-    /// search terms, each asked with the place's names (the reverse geocoder's, smallest first)
     terms: Vec<String>,
-    /// results asked per search
     limit: usize,
-    /// Socrata column types holding each geometry
     types: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Service {
-    /// "ogc_api" or "wfs"
     protocol: String,
     url: String,
-    /// for WFS: the version asked and the output format of GetFeature
     #[serde(default)]
     version: String,
     #[serde(default)]
     format: String,
 }
 
-/// a layer found: its title, the protocol the `features` adapter reads it by, its box query
 struct Candidate {
     title: String,
     protocol: &'static str,
     url: String,
 }
 
-/// how many of the words a title holds (none of the not-words)
 fn score(p: &Params, title: &str) -> usize {
     let t = title.to_lowercase();
     if p.not_words.iter().any(|w| t.contains(w.as_str())) {
@@ -112,7 +91,6 @@ fn ogc_api(sv: &Service, lat: f64, lon: f64, dir: &std::path::Path) -> Result<Ve
     Ok(out)
 }
 
-/// the text of the first element named `name` (any namespace prefix) in `s`
 fn element<'a>(s: &'a str, name: &str) -> Option<&'a str> {
     let mut rest = s;
     while let Some(i) = rest.find('<') {
@@ -172,7 +150,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     ranked.dedup_by(|a, b| a.1.url == b.1.url);
     let mut tried = vec![];
     for (_, c) in ranked.into_iter().take(p.max_candidates) {
-        // the candidate read as a `features` manifest with this manifest's rules
         let mut fm = m.clone();
         fm.adapter = "features".into();
         fm.params = json!({"protocol": c.protocol, "url": c.url, "page": p.page, "max_pages": p.max_pages, "axis": "lonlat"});

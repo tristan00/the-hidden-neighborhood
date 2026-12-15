@@ -1,9 +1,3 @@
-//! Doors: mapped entrances on a building's outline first. A house with none gets its front door
-//! where its walk meets it (the walk is observed; the door there is inferred), else in the middle
-//! of the wall facing its frontage (inferred). A drive meeting a building ends at a garage door
-//! (inferred, as wide as the drive's contact). A building with a shop gets its door on the wall
-//! facing the street.
-
 use map::gx::{self, P};
 use map::schema::Door;
 use observe::world::World;
@@ -22,27 +16,18 @@ struct Size {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// a mapped entrance this close to an outline is on it
     snap: f64,
-    /// a walk or drive this close to a wall meets it
     touch: f64,
-    /// manoeuvring clearance (m) in front of an inferred door: avoid walls blocked within this
     clearance: f64,
     size: BTreeMap<String, Size>,
     max_garage: f64,
-    /// a shop's street is within this distance
     shop_reach: f64,
-    /// a business in a building of these classes is run from home: no shop front
     home_classes: String,
-    /// a store this large (m2 of footprint) faces its car park
     big_store: f64,
-    /// a car park within this distance (m) of a large store is its own
     park_reach: f64,
-    /// the claim kind of mapped car parks
     parking_kind: String,
 }
 
-/// nearest point on a building's outline, and the outward normal there
 pub(crate) fn on_wall(poly: &geo::MultiPolygon, p: P) -> Option<(P, P, f64)> {
     let mut best: Option<(P, P, f64)> = None;
     for pg in &poly.0 {
@@ -51,7 +36,6 @@ pub(crate) fn on_wall(poly: &geo::MultiPolygon, p: P) -> Option<(P, P, f64)> {
             let (q, _) = gx::seg_closest(p, s[0], s[1]);
             let dd = gx::dist(p, q);
             if best.is_none_or(|b| dd < b.2) {
-                // counter-clockwise exterior: outward is to the right of the edge direction
                 let t = gx::norm(gx::sub(s[1], s[0]));
                 best = Some((q, gx::mul(gx::perp(t), -1.0), dd));
             }
@@ -60,15 +44,12 @@ pub(crate) fn on_wall(poly: &geo::MultiPolygon, p: P) -> Option<(P, P, f64)> {
     best
 }
 
-/// precomputed spatial context shared across door clearance checks
 struct ClearCtx<'a> {
     bld_bbs: &'a [Option<geo::Rect>],
     water: &'a [(geo::MultiPolygon, geo::Rect)],
     barriers: &'a gx::SegIndex,
 }
 
-/// whether the clearance box from `q` outward along `n` across `width` for `clearance` stays clear
-/// of all buildings (including concave wings of `bi`), mapped barriers, and water
 fn front_clear(w: &World, q: P, n: P, width: f64, clearance: f64, ctx: &ClearCtx<'_>) -> bool {
     let eps = 1.0 / map::units::decimal_scale(gx::gd().decimals);
     let side = gx::perp(n);
@@ -97,13 +78,8 @@ fn front_clear(w: &World, q: P, n: P, width: f64, clearance: f64, ctx: &ClearCtx
     true
 }
 
-/// nearest point on building `bi`'s outline to `target` whose front clearance is unblocked,
-/// preferring walls inside the map square and backed by habitable room depth (not thin wings that
-/// interior opening drops); falls back to `on_wall` when every wall is blocked
 fn clear_wall(w: &World, bi: usize, target: P, width: f64, clearance: f64, ctx: &ClearCtx<'_>) -> Option<(P, P, f64)> {
     let poly = &w.bld[bi].poly;
-    // Rank candidates by (inside_map, deep_enough, -distance): a wall backed by >= 2.8 m inside
-    // the building survives interior wall inset + habitable-width opening.
     const DEEP_CHECK: f64 = 2.8;
     let mut best: Option<(bool, bool, P, P, f64)> = None;
     for pg in &poly.0 {
@@ -218,8 +194,6 @@ pub fn run(w: &mut World) -> Result<()> {
                     }
                     let Some(c) = geo::Centroid::centroid(&contact).map(|p| p.0) else { continue };
                     let Some((q, n, _)) = on_wall(&w.bld[bi].poly, c) else { continue };
-                    // verify the drive actually extends in front of the wall along its outward normal
-                    // (not merely grazing a side corner or running behind a wall)
                     let opens_on_drive = [0.4, 0.8, 1.2].iter().any(|&dist| {
                         let probe = gx::add(q, gx::mul(n, dist));
                         geo::Contains::contains(drive, &geo::Point(probe))
@@ -234,7 +208,6 @@ pub fn run(w: &mut World) -> Result<()> {
                         continue;
                     }
                     let gw = span.min(d.max_garage);
-                    // avoid overlapping an inferred front door on the same wall
                     if let Some((fh, ref mut fdr, _)) = front {
                         if fh == bi {
                             let fn_ = P { x: fdr.dir[0], y: fdr.dir[1] };
@@ -276,7 +249,6 @@ pub fn run(w: &mut World) -> Result<()> {
             garages += 1;
         }
     }
-    // shop fronts: one door per business on the walls facing the street, a large store's toward its car park
     let outer_idx = {
         let mut idx = gx::SegIndex::new();
         idx.add_mp(&w.net.outer, 0);

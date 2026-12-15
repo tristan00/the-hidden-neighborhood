@@ -1,6 +1,3 @@
-//! Sources: every manifest that covers the place is fetched, in parallel. A source that fails fails
-//! the build and is named; what was fetched stays cached, so a rerun asks only for what is missing.
-
 pub mod arcgis;
 pub mod citygml;
 pub mod area_table;
@@ -50,15 +47,10 @@ pub struct Fetched {
     pub evidence: Vec<Claim>,
     pub rasters: Vec<Raster>,
     pub attribution: Vec<String>,
-    /// claim kinds mapped completely by a source that answered, with those sources
     pub complete: BTreeMap<String, Vec<String>>,
-    /// per-attribute priorities by source (manifest `authority`), for fusion
     pub authority: BTreeMap<String, BTreeMap<String, i64>>,
 }
 
-
-/// fetch one manifest for a place; `half` is the half-size of the fetch square in metres; `rasters`
-/// are the other sources' rasters (for models), `claims` the claims of the sources it `reads`
 pub(crate) fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster], claims: &[Claim]) -> Result<Got> {
     let half = m.radius_m.unwrap_or(half);
     match m.adapter.as_str() {
@@ -76,7 +68,6 @@ pub(crate) fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]
         "ecw_tiles" => ecw::fetch(m, proj, half),
         "features" => features::fetch(m, proj, half),
         "gbif_facets" => gbif::fetch(m, proj, half),
-        // two adapters answer to gbif_species: the game layer's (a species table) and the evidence groups
         "gbif_species" if m.role == "game" => gbif::fetch_species(m, proj, half),
         "xyz" => xyz::fetch(m, proj, half),
         "wms" => wms::fetch(m, proj, half),
@@ -99,8 +90,6 @@ pub(crate) fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]
     }
 }
 
-/// The game layer's sources (role "game") that cover the place, one after another: their claims.
-/// A source that fails is recorded in the ledger as failed and left out, as in a build.
 pub fn fetch_game(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Result<Vec<Claim>> {
     let ms: Vec<Manifest> = load_all(dir)?.into_iter().filter(|m| m.role == "game").collect();
     let (s, w, n, e) = proj.bbox(half);
@@ -132,7 +121,6 @@ pub fn fetch_game(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Re
     Ok(out)
 }
 
-/// how many model sources run at once (defs/model_sources.toml)
 #[derive(serde::Deserialize)]
 struct Workers {
     model_workers: usize,
@@ -141,7 +129,6 @@ struct Workers {
 pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Result<Fetched> {
     let ms: Vec<Manifest> = load_all(dir)?.into_iter().filter(|m| m.role != "verification" && m.role != "game").collect();
     let (s, w, n, e) = proj.bbox(half);
-    // the place's country, looked up only when some manifest names countries
     let country = if ms.iter().any(|m| !m.countries.is_empty()) { sources_core::countries::at((s + n) / 2.0, (w + e) / 2.0)? } else { None };
     if let Some(c) = &country {
         ledger.param("place.country", serde_json::json!(c), true, 1);
@@ -150,17 +137,9 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     for m in &out {
         ledger.source(&m.id, Status::OutOfCoverage, 0, std::time::Duration::ZERO, "");
     }
-    // model sources read other sources' rasters, so they run after the others; joins add a table's
-    // attributes to another source's claims, so they run after everything else
     let (joins, cover): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "join");
-    // sources that read other sources' claims run after the first rounds
     let (readers, cover): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| !m.reads.is_empty());
-    // model sources read other sources' rasters, so they run after the others
     let (models, direct): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "model");
-    // every source runs on its own thread; a source with `unless` waits for providers of those
-    // rasters, and a lower-priority raster waits for strictly higher-priority rasters providing the
-    // same raster name (which `rp.dedup_by` would discard anyway); a model starts as soon as every
-    // source giving a raster it reads is done, a few at a time (defs/model_sources.toml model_workers)
     let workers: Workers = map::defs::load("model_sources")?;
     let gives = |m: &Manifest| m.provides.clone().unwrap_or_else(|| m.id.clone());
     let needs = |m: &Manifest| -> Vec<String> {
@@ -178,7 +157,6 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
         let need = needs(m);
         all.iter().filter(|p| p.id != m.id && need.contains(&gives(p))).map(|p| p.id.clone()).collect()
     };
-    // models waiting on each other in a loop would never start
     let mut left: Vec<&Manifest> = models.iter().collect();
     while !left.is_empty() {
         let ids: Vec<String> = left.iter().map(|m| m.id.clone()).collect();
@@ -262,7 +240,6 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
                     drop(g);
                     return done(m, None, Some(format!("not run: {by:?} given here by other sources")));
                 }
-                // each raster it reads as the map will keep it: the source of higher priority, then the finest
                 let inputs: Vec<Raster> = need.iter().filter_map(|nm| {
                     g.results.iter().filter_map(|(p, r, _)| match r {
                         Ok(Got::Raster(r, ..)) if &r.source == nm => Some((p.priority, r)),
@@ -277,7 +254,6 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
                 done(m, Some((r, t.elapsed())), None);
             });
         }
-        // claim readers run in the same scope, starting as soon as every source in `m.reads` finishes
         let known_ids: std::collections::BTreeSet<&str> = all.iter().map(|p| p.id.as_str()).collect();
         for m in &readers {
             let wait: Vec<String> = m.reads.iter().filter(|id| known_ids.contains(id.as_str())).cloned().collect();
@@ -306,7 +282,6 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     }
     let mut f = Fetched { facts: vec![], evidence: vec![], rasters: vec![], attribution: vec![], complete: BTreeMap::new(), authority: BTreeMap::new() };
     let mut failed: Vec<String> = vec![];
-    // each raster's source priority, in the order of f.rasters
     let mut prio: Vec<i64> = vec![];
     let take = |f: &mut Fetched, prio: &mut Vec<i64>, ledger: &mut Ledger, failed: &mut Vec<String>, m: Manifest, r: Result<Got>, t: std::time::Duration| match r {
         Ok(Got::Claims(c, hit, note)) => {
@@ -346,10 +321,6 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     for (m, r, t) in rs {
         take(&mut f, &mut prio, ledger, &mut failed, m, r, t);
     }
-    // several sources may give the same raster here (a national service and one found by catalogue
-    // search, a national survey and a global mosaic): the source of higher priority is kept (a
-    // global mosaic resampled from coarser surveys ranks below a survey of the place, whatever
-    // its pixel size), then the finest pixels; the choice is logged
     let mut rp: Vec<(i64, Raster)> = std::mem::take(&mut prio).into_iter().zip(std::mem::take(&mut f.rasters)).collect();
     rp.sort_by(|a, b| a.1.source.cmp(&b.1.source).then(b.0.cmp(&a.0)).then(a.1.pixel_m().total_cmp(&b.1.pixel_m())));
     let before = rp.len();
@@ -392,7 +363,6 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
             }
         }
     }
-    // a source that failed is in the ledger as failed; the map is built from the others
     if !failed.is_empty() {
         failed.sort();
         eprintln!("{} source(s) failed and are left out of this map (fetched data is cached):\n{}", failed.len(), failed.join("\n"));

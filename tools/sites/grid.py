@@ -1,5 +1,3 @@
-"""Candidate 1 km cells per country (the grid step), their derived variables, the type filters and the
-candidate pools (the pools step)."""
 import os, math, time
 import numpy as np
 
@@ -8,19 +6,15 @@ from .fetch import ghsl_tif
 from .geo import read_shapes, moll_transformer, project
 from .quotas import check_defs, quotas
 
-
 LAYERS = ["smod", "pop", "built_2020", "built_1975", "built_1980", "built_nres_2020", "volume_2020", "volume_nres_2020"]
-
 
 def grid_path(cc):
     return cpath("grid", f"{cc}.npz")
-
 
 def load_admin():
     a0 = read_shapes(bulk_path("ne_admin0"))
     a1 = read_shapes(bulk_path("ne_admin1"))
     return a0, a1
-
 
 def country_geom(a0, cc):
     from shapely.geometry import box
@@ -35,9 +29,7 @@ def country_geom(a0, cc):
         g = g.intersection(box(*c["lonlat_box"]))
     return g
 
-
 def windows_for(geom_m, transform, shape, gap_m, pad):
-    """Grid windows (row0, row1, col0, col1) around the parts of a projected (multi)polygon, nearby parts merged."""
     parts = list(geom_m.geoms) if hasattr(geom_m, "geoms") else [geom_m]
     boxes = [list(p.bounds) for p in parts]
     merged = True
@@ -63,7 +55,6 @@ def windows_for(geom_m, transform, shape, gap_m, pad):
         wins.append((r0, r1, c0, c1))
     return wins
 
-
 def step_grid(args):
     import rasterio
     from rasterio.windows import Window
@@ -84,7 +75,6 @@ def step_grid(args):
     tr = moll_transformer(ref.crs)
     a0, a1 = load_admin()
     f0, f1c = D["natural_earth_fields"]["admin0_code"], D["natural_earth_fields"]["admin1_country"]
-    # every admin-0 polygon, projected once: cells whose centre lies in another country are never ours
     all0 = [(r[f0], project(g, tr)) for r, g in a0 if g is not None]
     cell = D["sources"]["ghsl"]["cell_m"]
     for cc in todo:
@@ -100,7 +90,6 @@ def step_grid(args):
             f1 = [(r, g) for r, g in f1 if g.intersects(bx)]
         rfield = c.get("region_field", D["natural_earth_fields"]["admin1_name"])
         rnames = sorted({str(r[rfield]) for r, g in f1})
-        # admin-1 feature -> unit index
         def unit_of(rec):
             for i, u in enumerate(units):
                 if "admin1_field" not in u:
@@ -126,10 +115,8 @@ def step_grid(args):
             inside = np.isin(owner, list(ours)) if ours else np.zeros((H, W), bool)
             if "lonlat_box" in c:
                 inside &= features.rasterize([(cgm, 1)], out_shape=(H, W), transform=wt, fill=0, dtype="uint8") > 0
-            # coastal cells whose centre falls just off the generalised coastline: touched by us, owned by nobody
             touched = features.rasterize([(cgm, 1)], out_shape=(H, W), transform=wt, fill=0, all_touched=True, dtype="uint8") > 0
             mine = inside | (touched & (owner == 0))
-            # unit and region per cell: the admin-1 polygon under the centre, else the nearest one
             ureg = features.rasterize([(g, 1 + ui * 10000 + ri) for ui, ri, g in f1m], out_shape=(H, W), transform=wt,
                                       fill=0, dtype="int32") if f1m else np.zeros((H, W), "int32")
             if (ureg == 0).any() and (ureg > 0).any():
@@ -140,8 +127,6 @@ def step_grid(args):
             nb = G["nbhd_cells"]
             pop_nbhd = ndimage.uniform_filter(pop, size=nb, mode="constant") * nb * nb
             peak = (pop > 0) & (pop >= ndimage.maximum_filter(pop, size=G["peak_cells"], mode="constant"))
-            # urban centres (SMOD 30, 4-connected as in the GHSL definition): distance to the centre's cell of largest
-            # built volume, over the radius of a disc of the centre's area
             uc = smod == G["smod_urban_centre"]
             lab, n = ndimage.label(uc)
             inner = np.full((H, W), np.nan)
@@ -164,7 +149,7 @@ def step_grid(args):
                 cols[k].append(L[l][rr, cc_])
             cols["inner"].append(inner[rr, cc_]); cols["peak"].append(peak[rr, cc_])
         out = {k: np.concatenate(v) for k, v in cols.items()}
-        out["unit"] = (out["unit"]).astype(np.int16)  # index into this country's units
+        out["unit"] = (out["unit"]).astype(np.int16)
         out["region"] = out["region"].astype(np.int32)
         for k in ("row", "col"):
             out[k] = out[k].astype(np.int32)
@@ -180,9 +165,7 @@ def step_grid(args):
         print(f"grid {cc}: {len(out['row'])} cells, pop {out['pop'].sum() / 1e6:.1f} M, {time.time() - t0:.0f} s", flush=True)
     print("grid: all countries done")
 
-
 def load_grid():
-    """All countries' cells in one table; unit indices refer to UNITS."""
     tabs = []
     for cc in COUNTRIES:
         z = np.load(grid_path(cc))
@@ -196,7 +179,6 @@ def load_grid():
             del t[k]
         tabs.append(t)
     return {k: np.concatenate([t[k] for t in tabs]) for k in tabs[0]}
-
 
 def variables(g):
     cell_area = D["sources"]["ghsl"]["cell_m"] ** 2
@@ -219,7 +201,6 @@ def variables(g):
         }
     v["new80"] = 1.0 - v["old80"]
     def rank_in_unit(x, classes):
-        """rank (0..1) of x among the unit's cells of the given SMOD classes (nan elsewhere)"""
         rank = np.full(len(b20), np.nan)
         cls = np.isin(g["smod"], classes) & np.isfinite(x)
         for ui in range(len(UNITS)):
@@ -230,11 +211,9 @@ def variables(g):
                 r[order] = (np.arange(len(m)) + 0.5) / len(m)
                 rank[m] = r
         return rank
-    # mean building height among the unit's urban-centre cells; residential height among its urban cells
     v["height_rank_uc"] = rank_in_unit(v["height"], [D["grid"]["smod_urban_centre"]])
     v["height_res_rank"] = rank_in_unit(v["height_res"], D["grid"]["smod_urban"])
     return v
-
 
 def apply_filter(v, f):
     if "any" in f:
@@ -259,12 +238,9 @@ def apply_filter(v, f):
         m &= x > f["above"]
     return m
 
-
 _UNIT_IDX = {}
 
-
 def candidates(v, g, ui, t):
-    """Global indices of the unit's cells that pass the type's filters, and their draw weights (> 0)."""
     if ui not in _UNIT_IDX:
         _UNIT_IDX[ui] = np.nonzero(g["unit"] == ui)[0]
     idx = _UNIT_IDX[ui]
@@ -277,9 +253,7 @@ def candidates(v, g, ui, t):
     keep = w > 0
     return idx[keep], w[keep].astype(np.float64)
 
-
 def step_pools(args):
-    """Diagnostics: candidate pool size and population weight per unit x type (no network)."""
     check_defs()
     g = load_grid()
     v = variables(g)

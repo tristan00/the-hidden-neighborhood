@@ -1,10 +1,3 @@
-//! Held-out land cover (VEG95, EVL-076): withheld cover, as areas (planimetric or mapped polygons)
-//! or as a raster of classes (impervious, canopy, water where published), against the map's aerial
-//! cover per cell, outside every mapped footprint (a roof covers the ground there). Reported per
-//! class in m2: the confusion with the map's classes, the share found, the share of the map's
-//! agreeing area that is that class (precision on the labelled ground), their IoU, and the
-//! majority baseline (every cell the commonest withheld class).
-
 use super::stats::{commonest, share};
 use super::{round, Holdout};
 use anyhow::{bail, Result};
@@ -17,30 +10,22 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-/// one class of withheld land cover
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Truth {
-    /// the name reported for it
     pub(crate) class: String,
-    /// withheld claims of this kind ...
     #[serde(default)]
     pub(crate) kind: String,
-    /// ... whose attributes match these patterns
     #[serde(default)]
     pub(crate) r#where: BTreeMap<String, String>,
-    /// or: cells where the withheld raster's band holds a value in [low, high)
     #[serde(default)]
     pub(crate) band: String,
     pub(crate) range: Option<[f64; 2]>,
-    /// the map's cover classes that agree with it
     pub(crate) agrees: String,
 }
 
 const NONE: u16 = u16::MAX;
 
-/// the truth class of each cell (`NONE` where nothing withheld says), from withheld areas (larger
-/// first: an area inside another, a pitch in a park, is what that ground is) or rasters
 pub(crate) fn label(truth: &[Truth], withheld: &[Claim], rasters: &[Raster], nx: usize, ny: usize, centre: &dyn Fn(usize, usize) -> P, px: &dyn Fn(&MultiPolygon) -> Vec<Vec<(f64, f64)>>) -> Vec<u16> {
     let mut label = vec![NONE; nx * ny];
     let mut areas: Vec<(f64, usize, &MultiPolygon)> = withheld
@@ -77,7 +62,6 @@ pub(crate) fn label(truth: &[Truth], withheld: &[Claim], rasters: &[Raster], nx:
     label
 }
 
-/// per truth class: cells by map class; then the report
 pub(crate) fn score(truth: &[Truth], label: &[u16], map_class: &dyn Fn(usize) -> String, m2: f64) -> Value {
     let mut by: Vec<BTreeMap<String, usize>> = vec![BTreeMap::new(); truth.len()];
     let mut map_on_labelled: BTreeMap<String, usize> = BTreeMap::new();
@@ -89,7 +73,6 @@ pub(crate) fn score(truth: &[Truth], label: &[u16], map_class: &dyn Fn(usize) ->
         }
     }
     let (mut cells, mut agree) = (0usize, 0usize);
-    // per reported class (several truth rows may report one class): cells, agreeing cells, map cells
     let mut per: BTreeMap<String, (usize, usize, BTreeMap<String, usize>, String)> = BTreeMap::new();
     for (t, counts) in truth.iter().zip(&by) {
         let n: usize = counts.values().sum();
@@ -112,7 +95,6 @@ pub(crate) fn score(truth: &[Truth], label: &[u16], map_class: &dyn Fn(usize) ->
     let by_class: serde_json::Map<String, Value> = per
         .iter()
         .map(|(class, (n, ok, maps, agrees))| {
-            // the map's agreeing classes over all labelled ground
             let drawn: usize = map_on_labelled.iter().filter(|(k, _)| matches(Some(k), agrees)).map(|(_, v)| v).sum();
             let is_base = base.is_some_and(|b| b.0 == class);
             let v = json!({
@@ -135,7 +117,6 @@ pub(crate) fn score(truth: &[Truth], label: &[u16], map_class: &dyn Fn(usize) ->
     })
 }
 
-/// withheld cover against the map's aerial cover, per cell, outside every mapped footprint
 pub(crate) fn compare(h: &Holdout, withheld: &[Claim], rasters: &[Raster], w: &World) -> Result<Value> {
     if h.truth.is_empty() {
         bail!("defs/verify.toml: holdout {} needs [[holdout.truth]] classes", h.name);

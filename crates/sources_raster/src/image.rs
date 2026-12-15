@@ -1,10 +1,3 @@
-//! ArcGIS image and map services over the place: an ImageServer's `exportImage` (bands chosen by
-//! `bandIds`, e.g. 3,0,1 for near infrared, red, green from a four-band flight) or a dynamic
-//! MapServer's `export` (a rendered picture), asked for in Web Mercator pieces by `window`. An image
-//! service's raster catalogue, where the manifest names its fields, gives the flight: the rasters
-//! of the newest year over the place are locked in the mosaic (an older flight never fills in
-//! silently), their pixel size is asked for, and their acquisition dates go into the note.
-
 use crate::classes::Legend;
 use crate::flown::{self, Day, Flown};
 use crate::window::{self, Ask};
@@ -21,44 +14,28 @@ use tiff::decoder::{Decoder, DecodingResult};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// the service: `.../ImageServer` (exportImage) or `.../MapServer` (export)
     url: String,
-    /// names of the bands answered, in order (red, green, blue; nir, red, green; a value)
     bands: Vec<String>,
-    /// "tiff" (the bands as numbers) or "jpg"/"png" (a colour image, three 8-bit bands)
     format: String,
-    /// ImageServer: bandIds to request ("" = all, in order)
     #[serde(default)]
     band_ids: String,
-    /// ImageServer: the pixel type asked for (U8, F32)
     #[serde(default)]
     pixel_type: String,
-    /// ImageServer: the resampling the server applies
     #[serde(default)]
     interpolation: String,
-    /// ImageServer: the raster function applied (JSON), e.g. {"rasterFunction":"None"} for the
-    /// raw pixel values of a service that draws its classes in colours by default
     #[serde(default)]
     rendering_rule: Option<Value>,
-    /// MapServer: the layers drawn ("show:0"); all when empty
     #[serde(default)]
     layers: String,
-    /// ground metres per pixel asked for (the source's own resolution, unless the catalogue says)
     pixel_m: f64,
-    /// largest piece (px a side) asked at once (the service's maxImageWidth/Height)
     max_px: usize,
-    /// a pixel equal to this is no data
     #[serde(default)]
     nodata: Option<f64>,
-    /// more no-data than this share means the service has no coverage here
     max_nodata_share: f64,
-    /// an ImageServer's raster catalogue, read for the flight over the place
     #[serde(default)]
     catalogue: Option<Catalogue>,
-    /// a land-cover service: its published legend, decoded to one band "class"
     #[serde(default)]
     legend: Option<Legend>,
-    /// where the flight date is read, for a service without a catalogue
     #[serde(default)]
     flown: Option<Flown>,
 }
@@ -66,20 +43,14 @@ struct Params {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Catalogue {
-    /// selects the rasters themselves among the catalogue's rows (not overviews): "Category = 1"
     #[serde(rename = "where")]
     filter: String,
-    /// a date field (ArcGIS dates, epoch milliseconds): when each raster was flown
     #[serde(default)]
     date_field: Option<String>,
-    /// the flight's year, where the catalogue has one (a state's NAIP year)
     #[serde(default)]
     year_field: Option<String>,
-    /// the raster's ground resolution, metres
     #[serde(default)]
     pixel_field: Option<String>,
-    /// or the resolution written in a name field: [field, '_'-separated part, metres per unit]
-    /// (NAIP tile names m_<quad>_<q>_<zone>_<cm>_<date>: part 4 in cm, 0.01)
     #[serde(default)]
     pixel_in_name: Option<(String, usize, f64)>,
 }
@@ -107,7 +78,6 @@ pub fn decode(bytes: &[u8], nb: usize) -> Result<(usize, usize, Vec<Vec<f32>>)> 
     Ok((w, h, bands))
 }
 
-/// the newest flight in a catalogue's rows: its raster ids, its dates, its coarsest pixel size
 fn newest(rows: &[Value], oid: &str, c: &Catalogue) -> Option<(Vec<i64>, Vec<Day>, Option<f64>)> {
     let year = |a: &Value| -> Option<i64> {
         c.year_field.as_ref().and_then(|f| a[f].as_i64()).or_else(|| c.date_field.as_ref().and_then(|f| flown::parse(&a[f], "epoch_ms")).map(|d| d.y))

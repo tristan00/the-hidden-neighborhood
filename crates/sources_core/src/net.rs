@@ -1,9 +1,3 @@
-//! Network access. Every request goes through one place, which keeps to each host's limits (in
-//! flight at once, gap between requests: `defs/net.toml`), waits out a server's Retry-After when
-//! it is short and fails at once when it is long, and asks a stalled named service again.
-//! `MAPMAKER_OFFLINE=1` serves the cache only and fails at once on anything missing.
-//! The cache itself is `cache`; its functions are re-exported here.
-
 use map::defs;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
@@ -18,40 +12,22 @@ pub use crate::cache::{cache_root, cached_bytes, cached_derived, cached_index, c
 #[serde(deny_unknown_fields)]
 pub struct NetDef {
     pub user_agent: String,
-    /// seconds to connect before a server counts as down
     pub connect_s: u64,
-    /// longest silence while waiting for an answer or its body, seconds
     pub silence_s: u64,
-    /// longest a whole request may take, seconds
     pub request_s: u64,
-    /// longest a whole-file download (`download`) may take, seconds
     pub download_s: u64,
     pub max_body_bytes: u64,
-    /// times a named service (one a manifest gives, not one found by search) is asked again after
-    /// going silent: national services stall now and then under load and answer on asking again
     pub named_silent_rounds: usize,
-    /// rounds through a list of endpoints before giving up
     pub rounds: usize,
     pub pause_s: u64,
     pub error_excerpt: usize,
     pub cache_dir: String,
-    /// requests in flight to one host at a time (sources fetch in parallel; a national service
-    /// answers 429 when one map asks it dozens of things at once)
     pub per_host: usize,
-    /// threads one fan-out of requests (`par_map`) runs on: its own threads, never the shared
-    /// pool, so a call waiting on a busy host holds up only itself
     pub fan_out: usize,
-    /// a Retry-After up to this long is waited out; a longer one fails the request at once and the
-    /// host is not asked again until it has passed (seconds)
     pub retry_after_max_s: u64,
-    /// a host that could not be reached on a request's last try is not asked again for this long
-    /// (seconds): every other request to it fails at once instead of waiting out the connect timeout
     pub down_s: u64,
-    /// cache lifetimes by class
     pub ttl: TtlDef,
-    /// bytes at the start of a body examined for an error page
     pub soft_error_bytes: usize,
-    /// hosts with their own limits (usage policies)
     #[serde(default)]
     pub host: Vec<HostDef>,
 }
@@ -59,9 +35,7 @@ pub struct NetDef {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TtlDef {
-    /// catalogue answers and dataset indexes (new editions appear in them), hours
     pub index_h: f64,
-    /// everything else fetched, days
     pub data_d: f64,
 }
 
@@ -70,28 +44,18 @@ pub struct TtlDef {
 pub struct HostDef {
     pub name: String,
     pub in_flight: usize,
-    /// seconds between the starts of two requests
     pub gap_s: f64,
-    /// where the limit comes from (the host's usage policy)
     #[allow(dead_code)]
     pub policy: String,
 }
 
-/// HTTP status codes (RFC 9110, section 15): not found
 pub const NOT_FOUND: u16 = 404;
-/// partial content: the answer to a byte-range request (RFC 9110, 15.3.7)
 pub const PARTIAL_CONTENT: u16 = 206;
-/// the client-error class 4xx (RFC 9110, 15.5): the request was refused, asking again will not help
 pub const CLIENT_ERRORS: std::ops::Range<i64> = 400..500;
-/// too many requests (RFC 6585, section 4) and service unavailable (RFC 9110, 15.6.4): the two
-/// answers that come with a Retry-After
 pub const TOO_MANY: u16 = 429;
 pub const UNAVAILABLE: u16 = 503;
-/// the success class 2xx (RFC 9110, 15.3)
 const SUCCESS: std::ops::Range<u16> = 200..300;
-/// the server-error class 5xx (RFC 9110, 15.6)
 const SERVER_ERRORS: std::ops::Range<u16> = 500..600;
-/// FNV-1a 64-bit offset basis and prime (Fowler, Noll, Vo; IETF draft-eastlake-fnv, section 2.3)
 const FNV_OFFSET: u64 = 0xcbf29ce484222325;
 const FNV_PRIME: u64 = 0x100000001b3;
 
@@ -100,7 +64,6 @@ pub fn def() -> &'static NetDef {
     defs::once(&D, "net")
 }
 
-/// per host: requests in flight, when the last one started, and until when it is not asked
 #[derive(Default)]
 struct HostState {
     in_flight: usize,
@@ -113,7 +76,6 @@ fn gates() -> &'static (Mutex<HashMap<String, HostState>>, Condvar) {
     GATES.get_or_init(|| (Mutex::new(HashMap::new()), Condvar::new()))
 }
 
-/// requests answered and bytes read per host in this run (SRC116), for the ledger
 static TRAFFIC: OnceLock<Mutex<BTreeMap<String, (usize, usize)>>> = OnceLock::new();
 
 fn count(url: &str, bytes: usize) {
@@ -123,7 +85,6 @@ fn count(url: &str, bytes: usize) {
     e.1 += bytes;
 }
 
-/// requests answered and bytes read per host so far in this run
 pub fn traffic() -> BTreeMap<String, (usize, usize)> {
     TRAFFIC.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -132,11 +93,8 @@ pub fn host_of(url: &str) -> String {
     url.split("://").nth(1).unwrap_or(url).split(['/', '?']).next().unwrap_or("").to_lowercase()
 }
 
-/// a slot for one request to the url's host, held until dropped
 pub struct Slot(String);
 
-/// wait for a slot: at most `limit` (or the host's own limit, if lower) in flight, and the host's
-/// gap since the last start; fails when the host asked to be left alone for longer than we wait
 pub fn slot(url: &str, limit: usize) -> Result<Slot> {
     let host = host_of(url);
     let d = def();
@@ -146,7 +104,6 @@ pub fn slot(url: &str, limit: usize) -> Result<Slot> {
     let (m, cv) = gates();
     let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
     if !g.contains_key(&host) {
-        // another process (a parallel dump, an earlier build) may have found the host unreachable
         if let Some((left, why)) = down_elsewhere(&host) {
             g.entry(host.clone()).or_default().refused_until = Some((Instant::now() + left, why));
         }
@@ -179,7 +136,6 @@ impl Drop for Slot {
     }
 }
 
-/// the request never reached the host: its name did not resolve or no connection was made
 fn unreachable(e: &ureq::Error) -> bool {
     match e {
         ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => true,
@@ -189,8 +145,6 @@ fn unreachable(e: &ureq::Error) -> bool {
     }
 }
 
-/// the host is left alone for `down_s` after a request's last try could not reach it, by this
-/// process and (through a file in the cache) by the others started in that time
 fn mark_down(url: &str, e: &ureq::Error) {
     if unreachable(e) {
         let why = format!("not reached: {e}");
@@ -202,10 +156,8 @@ fn mark_down(url: &str, e: &ureq::Error) {
     }
 }
 
-/// the folder in the cache naming hosts found unreachable: one file per host, "<until unix s> <why>"
 const DOWN_DIR: &str = "_hosts_down";
 
-/// how much longer another process asked to leave the host alone, and why
 fn down_elsewhere(host: &str) -> Option<(Duration, String)> {
     let s = std::fs::read_to_string(crate::cache::cache_root().join(DOWN_DIR).join(host.replace(':', "_"))).ok()?;
     let (until, why) = s.split_once(' ')?;
@@ -220,8 +172,6 @@ fn refuse_host(url: &str, wait: Duration, why: String) {
     g.entry(host_of(url)).or_default().refused_until = Some((Instant::now() + wait, why));
 }
 
-/// the seconds a Retry-After header asks for: a number of seconds, or an HTTP date (RFC 9110,
-/// 10.2.3) which is not parsed here and counts as longer than any wait
 pub fn retry_after_s(v: Option<&str>) -> Option<u64> {
     let v = v?.trim();
     Some(v.parse::<u64>().unwrap_or(u64::MAX))
@@ -245,8 +195,6 @@ fn agent() -> &'static ureq::Agent {
     AGENT.get_or_init(|| build_agent(def().silence_s, def().request_s))
 }
 
-/// how one request is made: extra headers, a longer answer time (slow registers), fewer requests
-/// in flight than the host's limit, whether a stalled service is asked again
 #[derive(Clone, Debug, Default)]
 pub struct Req {
     pub headers: BTreeMap<String, String>,
@@ -256,7 +204,6 @@ pub struct Req {
     pub range: Option<(u64, u64)>,
 }
 
-/// one HTTP exchange's outcome
 enum Answer {
     Body(Vec<u8>),
     NotFound,
@@ -279,8 +226,6 @@ fn read_excerpt(resp: &mut ureq::http::Response<ureq::Body>, limit: usize) -> St
     excerpt(&v)
 }
 
-/// handles a 429/503 response: waits out short `Retry-After` (returning `Ok(note)` to retry),
-/// or refuses the host and returns `Err(fatal)` for long/date `Retry-After`
 fn handle_rate_limit(url: &str, code: u16, after: Option<u64>, resp: &mut ureq::http::Response<ureq::Body>, slot: Slot, d: &NetDef) -> Result<anyhow::Error> {
     let ex = read_excerpt(resp, d.error_excerpt);
     match after {
@@ -298,9 +243,6 @@ fn handle_rate_limit(url: &str, code: u16, after: Option<u64>, resp: &mut ureq::
     }
 }
 
-/// GET under the host's limits; `Ok(None)` only for 404. 429/503 with a short Retry-After are
-/// waited out; 5xx and stalls are asked again (`rounds`, plus `named_silent_rounds` for a named
-/// service); other 4xx fail at once.
 pub fn get_req(url: &str, rq: &Req) -> Result<Option<Vec<u8>>> {
     if offline() {
         bail!("offline and not cached: {url}");
@@ -364,7 +306,6 @@ pub fn get_req(url: &str, rq: &Req) -> Result<Option<Vec<u8>>> {
                 silences += usize::from(stalled);
                 rate_hits += usize::from(throttled);
                 let max_rounds = d.rounds + silences.min(silent_rounds) + rate_hits.min(MAX_RATE_RETRIES);
-                // a stall past the silent rounds ends it, as does the last round
                 if (stalled && silences > silent_rounds) || (throttled && rate_hits > MAX_RATE_RETRIES) || round >= max_rounds {
                     if let Some(c) = &cause {
                         mark_down(url, c);
@@ -378,12 +319,10 @@ pub fn get_req(url: &str, rq: &Req) -> Result<Option<Vec<u8>>> {
     Err(last.context(format!("GET {url}")))
 }
 
-/// GET; `Ok(None)` only when the server answers 404 (the thing does not exist there).
 pub fn get_opt(url: &str) -> Result<Option<Vec<u8>>> {
     get_req(url, &Req::default())
 }
 
-/// GET from a service a manifest names: one that goes silent is asked again (`named_silent_rounds`)
 pub fn get_opt_named(url: &str) -> Result<Option<Vec<u8>>> {
     get_req(url, &Req { named: true, ..Default::default() })
 }
@@ -402,7 +341,6 @@ pub fn get_json(url: &str) -> Result<serde_json::Value> {
     serde_json::from_slice(&b).with_context(|| format!("not JSON from {url}: {}", excerpt(&b)))
 }
 
-/// GET a byte range; the server must answer 206.
 pub fn get_range(url: &str, start: u64, len: u64) -> Result<Vec<u8>> {
     if offline() {
         bail!("offline and not cached: {url} [{start}+{len}]");
@@ -410,8 +348,6 @@ pub fn get_range(url: &str, start: u64, len: u64) -> Result<Vec<u8>> {
     get_req(url, &Req { range: Some((start, len)), ..Default::default() })?.ok_or_else(|| anyhow!("404 from {url} [{start}+{len}]"))
 }
 
-/// a remote file's length, from the total in the server's answer to a one-byte range
-/// (Content-Range "bytes 0-0/<total>", RFC 9110, 14.4)
 pub fn size_of(url: &str) -> Result<u64> {
     if offline() {
         bail!("offline: the length of {url} is not cached");
@@ -435,8 +371,6 @@ fn downloader() -> &'static ureq::Agent {
     DOWNLOADER.get_or_init(|| build_agent(def().silence_s, def().download_s))
 }
 
-/// a large file streamed to `path` once (kept as the cache); returns whether it was cached.
-/// Handles 429/503 Retry-After and exponential backoff like `get_req`.
 pub fn download(url: &str, path: &std::path::Path) -> Result<bool> {
     if path.exists() {
         return Ok(true);
@@ -500,15 +434,12 @@ pub fn download(url: &str, path: &std::path::Path) -> Result<bool> {
     Err(last.context(format!("GET {url}")))
 }
 
-/// A download portal's session: one cookie jar for a sequence of requests that follow redirects
-/// (a portal sets a cookie on its landing page and serves files only to clients holding it).
 pub struct Session(ureq::Agent);
 
 impl Session {
     pub fn new() -> Session {
         Session(build_agent(def().silence_s, def().download_s))
     }
-    /// GET within the session; 404 and other refusals fail
     pub fn get(&self, url: &str) -> Result<Vec<u8>> {
         if offline() {
             bail!("offline and not cached: {url}");
@@ -533,8 +464,6 @@ impl Default for Session {
     }
 }
 
-/// POST a form to a list of equivalent endpoints, starting at `first`; `valid` rejects answers that
-/// came back 200 but are errors. Each endpoint is tried in turn, for `rounds` rounds.
 pub fn post_form(endpoints: &[String], first: usize, form: &[(&str, &str)], valid: impl Fn(&[u8]) -> Result<()>) -> Result<Vec<u8>> {
     if offline() {
         bail!("offline and not cached: POST {}", endpoints.join(" | "));
@@ -563,7 +492,6 @@ pub fn post_form(endpoints: &[String], first: usize, form: &[(&str, &str)], vali
                     let mut b = vec![];
                     match r.body_mut().as_reader().take(d.max_body_bytes).read_to_end(&mut b) {
                         Ok(_) if code == TOO_MANY || code == UNAVAILABLE || code == 504 => {
-                            // back off throttled/overloaded mirrors so concurrent tiles fail over immediately
                             let wait = retry_after_s(ra.as_deref()).unwrap_or(d.retry_after_max_s).min(d.down_s).max(15);
                             refuse_host(url, Duration::from_secs(wait), format!("status {code}"));
                             errs.push(format!("{url}: status {code}: {}", excerpt(&b)));
@@ -594,9 +522,6 @@ pub fn post_form(endpoints: &[String], first: usize, form: &[(&str, &str)], vali
     bail!("every endpoint failed: {}", errs.join("; "))
 }
 
-/// `f` over `items` on threads of this call's own (at most `fan_out`), results in the items' order.
-/// Network work does not go through rayon's shared pool: there a call blocked on one busy host's
-/// limit holds pool threads every other source (and every cached read) is waiting for.
 pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let out: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
@@ -613,7 +538,6 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec
     out.into_iter().map(|m| m.into_inner().unwrap().expect("every item mapped")).collect()
 }
 
-/// `par_map` as a method of a slice: `xs.net_map(f)` where rayon's would be `xs.par_iter().map(f)`
 pub trait NetMap<T> {
     fn net_map<R: Send>(&self, f: impl Fn(&T) -> R + Sync) -> Vec<R>;
 }
@@ -624,7 +548,6 @@ impl<T: Sync> NetMap<T> for [T] {
     }
 }
 
-/// A short stable hash for cache keys (FNV-1a).
 pub fn hash8(s: &str) -> String {
     hash_bytes(s.as_bytes())
 }

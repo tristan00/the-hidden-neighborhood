@@ -1,5 +1,3 @@
-//! Geometry helpers shared by the concepts. Tolerances come from `defs/geometry.toml`.
-
 use crate::defs;
 use geo::{Area, BooleanOps, BoundingRect, Buffer, Contains, Coord, Intersects, LineString, MultiPolygon, Polygon};
 use rayon::prelude::*;
@@ -10,13 +8,9 @@ use std::sync::OnceLock;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GeomDef {
-    /// lengths below this are zero
     pub eps_len: f64,
-    /// polygons smaller than this (m²) are slivers and dropped by `clean`
     pub sliver_area: f64,
-    /// decimals kept in the map file
     pub decimals: i32,
-    /// cell size of segment indexes
     pub index_cell: f64,
 }
 
@@ -57,7 +51,6 @@ pub fn norm(a: P) -> P {
         mul(a, 1.0 / l)
     }
 }
-/// left normal
 pub fn perp(a: P) -> P {
     P { x: -a.y, y: a.x }
 }
@@ -65,7 +58,6 @@ pub fn lerp(a: P, b: P, t: f64) -> P {
     add(a, mul(sub(b, a), t))
 }
 
-/// closest point on segment ab to p, and its parameter
 pub fn seg_closest(p: P, a: P, b: P) -> (P, f64) {
     let d = sub(b, a);
     let l2 = dot(d, d);
@@ -81,7 +73,6 @@ pub fn line_dist(p: P, l: &[P]) -> f64 {
     l.windows(2).map(|w| seg_dist(p, w[0], w[1])).fold(f64::INFINITY, f64::min)
 }
 
-/// closest point on a polyline: (point, distance along the line, segment index)
 pub fn line_closest(p: P, l: &[P]) -> (P, f64, usize) {
     let mut best = (l[0], 0.0, 0usize, f64::INFINITY);
     let mut s = 0.0;
@@ -101,7 +92,6 @@ pub fn length(l: &[P]) -> f64 {
     l.windows(2).map(|w| dist(w[0], w[1])).sum()
 }
 
-/// point and unit direction at distance s along a polyline
 pub fn along(l: &[P], s: f64) -> (P, P) {
     let mut acc = 0.0;
     for w in l.windows(2) {
@@ -115,8 +105,6 @@ pub fn along(l: &[P], s: f64) -> (P, P) {
     (l[n - 1], norm(sub(l[n - 1], l[n.saturating_sub(2)])))
 }
 
-
-/// segment intersection parameters (t on ab, u on cd)
 pub fn seg_cross(a: P, b: P, c: P, d: P) -> Option<(f64, f64)> {
     let r = sub(b, a);
     let s = sub(d, c);
@@ -145,7 +133,6 @@ pub fn empty() -> MultiPolygon {
     MultiPolygon(vec![])
 }
 
-/// pairwise balanced-tree union of a single overlapping cluster
 fn union_tree(mut level: Vec<MultiPolygon>) -> MultiPolygon {
     if level.is_empty() {
         return empty();
@@ -160,9 +147,6 @@ fn union_tree(mut level: Vec<MultiPolygon>) -> MultiPolygon {
     level.pop().unwrap()
 }
 
-/// union of many areas: partitions polygons into bbox-overlapping connected components via an
-/// x-sorted sweep so disjoint polygons skip BooleanOps entirely and overlapping clusters union
-/// pairwise in parallel (a single many-way union lost areas on large inputs)
 pub fn union_all(v: &[MultiPolygon]) -> MultiPolygon {
     let total: usize = v.iter().map(|m| m.0.len()).sum();
     if total == 0 {
@@ -245,7 +229,6 @@ pub fn union_polys(v: &[Polygon]) -> MultiPolygon {
     union_all(&v.iter().map(|p| MultiPolygon::new(vec![p.clone()])).collect::<Vec<_>>())
 }
 
-/// drop slivers: polygons and holes smaller than the sliver area
 pub fn clean(m: MultiPolygon) -> MultiPolygon {
     let a = gd().sliver_area;
     MultiPolygon(
@@ -259,7 +242,6 @@ pub fn clean(m: MultiPolygon) -> MultiPolygon {
     )
 }
 
-/// morphological closing: fills concave corners and gaps narrower than 2r
 pub fn close(m: &MultiPolygon, r: f64) -> MultiPolygon {
     if m.0.is_empty() || r <= 0.0 {
         return m.clone();
@@ -267,7 +249,6 @@ pub fn close(m: &MultiPolygon, r: f64) -> MultiPolygon {
     m.buffer(r).buffer(-r)
 }
 
-/// morphological opening: removes parts narrower than 2r
 pub fn open(m: &MultiPolygon, r: f64) -> MultiPolygon {
     if m.0.is_empty() || r <= 0.0 {
         return m.clone();
@@ -290,8 +271,6 @@ pub fn open(m: &MultiPolygon, r: f64) -> MultiPolygon {
     eroded.buffer(r)
 }
 
-/// A strip along a polyline from `-right` to `left` of it (left positive), with flat ends and
-/// bevelled joins.
 pub fn strip(l: &[P], left: f64, right: f64) -> MultiPolygon {
     let mut pieces: Vec<Polygon> = vec![];
     for w in l.windows(2) {
@@ -306,7 +285,6 @@ pub fn strip(l: &[P], left: f64, right: f64) -> MultiPolygon {
         let d0 = norm(sub(l[i], l[i - 1]));
         let d1 = norm(sub(l[i + 1], l[i]));
         let turn = cross(d0, d1);
-        // the convex side is the right when turning left, the left when turning right
         let (side, n0, n1) = if turn > 0.0 { (-right, perp(d0), perp(d1)) } else { (left, perp(d0), perp(d1)) };
         if side.abs() < gd().eps_len {
             continue;
@@ -320,12 +298,10 @@ pub fn strip(l: &[P], left: f64, right: f64) -> MultiPolygon {
     union_polys(&pieces)
 }
 
-
 pub fn rings_of(m: &MultiPolygon) -> Rings {
     let dec = crate::units::decimal_scale(gd().decimals);
     let r = |v: f64| (v * dec).round() / dec;
     let mut out = vec![];
-    // a ring rounded to the output's decimals, repeated points and zero-width spikes dropped; None when it collapses
     let ring = |l: &LineString| -> Option<Vec<[f64; 2]>> {
         let mut v: Vec<[f64; 2]> = vec![];
         for c in &l.0 {
@@ -339,7 +315,6 @@ pub fn rings_of(m: &MultiPolygon) -> Rings {
             }
             v.push(q);
         }
-        // fold any zero-width spike straddling the closing vertex
         while v.len() >= 4 && v.first() == v.last() && v[1] == v[v.len() - 2] {
             v.pop();
             v.remove(0);
@@ -377,7 +352,6 @@ pub fn rings_of(m: &MultiPolygon) -> Rings {
                 })
             });
         }
-        // sweep-line on x-sorted segment AABBs: O(n log n) instead of O(n^2) on complex union rings
         let mut segs: Vec<(f64, f64, f64, f64, usize)> = (0..n)
             .map(|i| {
                 let (p0, p1) = (v[i], v[i + 1]);
@@ -407,7 +381,6 @@ pub fn rings_of(m: &MultiPolygon) -> Rings {
         false
     };
     let to_ls = |v: &[[f64; 2]]| LineString::new(v.iter().map(|q| P { x: q[0], y: q[1] }).collect());
-    // exteriors counter-clockwise, holes clockwise: readers group holes by orientation
     for p in &m.0 {
         let p = geo::Orient::orient(p, geo::orient::Direction::Default);
         let Some(e) = ring(p.exterior()) else { continue };
@@ -417,9 +390,6 @@ pub fn rings_of(m: &MultiPolygon) -> Rings {
             out.extend(hs);
             continue;
         }
-        // rounding a <0.01 m sliver can fold an edge onto itself; re-running BooleanOps on the
-        // whole rounded polygon (exterior + holes together, properly oriented) splits off the
-        // degenerate needle while keeping every hole intact
         let rp = geo::Orient::orient(&Polygon::new(to_ls(&e), hs.iter().map(|h| to_ls(h)).collect()), geo::orient::Direction::Default);
         let fixed = clean(geo::BooleanOps::union(&mp(rp), &empty()));
         if fixed.0.is_empty() {
@@ -446,8 +416,6 @@ pub fn line_of(l: &[P]) -> Vec<[f64; 2]> {
     l.iter().map(|p| round_pt(*p)).collect()
 }
 
-/// The polygons of a ring list written by `rings_of` (exterior rings are counter-clockwise or
-/// clockwise consistently; a ring inside the previous exterior is its hole).
 pub fn poly_of(r: &Rings) -> MultiPolygon {
     use geo::Contains;
     let mut polys: Vec<Polygon> = vec![];
@@ -464,7 +432,6 @@ pub fn poly_of(r: &Rings) -> MultiPolygon {
     MultiPolygon(polys)
 }
 
-/// oriented bounding box: (centre, unit long axis, half length, half width)
 pub fn obb(m: &MultiPolygon) -> Option<(P, P, f64, f64)> {
     use geo::MinimumRotatedRect;
     let r = m.minimum_rotated_rect()?;
@@ -479,9 +446,6 @@ pub fn obb(m: &MultiPolygon) -> Option<(P, P, f64, f64)> {
     }
 }
 
-
-
-/// Segments indexed on a grid, for nearest and ray queries.
 #[derive(Default)]
 pub struct GridHasher(u64);
 
@@ -502,7 +466,6 @@ impl std::hash::Hasher for GridHasher {
     }
 }
 
-/// fast non-cryptographic map for integer grid keys
 pub type GridMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<GridHasher>>;
 
 pub struct SegIndex {
@@ -550,8 +513,6 @@ impl SegIndex {
             }
         }
     }
-    /// visit every indexed segment whose grid cell lies within `r` of `p` (a segment spanning
-    /// multiple cells may be visited more than once; zero allocations)
     #[inline]
     pub fn for_each_near(&self, p: P, r: f64, mut f: impl FnMut(P, P, usize)) {
         let (k0, k1) = (self.key(P { x: p.x - r, y: p.y - r }), self.key(P { x: p.x + r, y: p.y + r }));
@@ -566,7 +527,6 @@ impl SegIndex {
             }
         }
     }
-    /// tags of segments within r of p, each once
     pub fn tags_near(&self, p: P, r: f64) -> Vec<usize> {
         let mut t = vec![];
         self.for_each_near(p, r, |a, b, tag| {
@@ -578,12 +538,10 @@ impl SegIndex {
         t.dedup();
         t
     }
-    /// nearest segment point within r: (point, distance, tag)
     pub fn near(&self, p: P, r: f64) -> Option<(P, f64, usize)> {
         let mut best: Option<(P, f64, usize)> = None;
         let mut best_d = r;
         self.for_each_near(p, r, |a, b, t| {
-            // fast AABB reject before projecting onto the segment
             if p.x < a.x.min(b.x) - best_d || p.x > a.x.max(b.x) + best_d || p.y < a.y.min(b.y) - best_d || p.y > a.y.max(b.y) + best_d {
                 return;
             }
@@ -596,7 +554,6 @@ impl SegIndex {
         });
         best
     }
-    /// first hit of the ray p + t·dir, t in (0, max]: (t, tag)
     pub fn ray(&self, p: P, dir: P, max: f64) -> Option<(f64, usize)> {
         let eps = gd().eps_len;
         if max <= eps {
@@ -654,7 +611,6 @@ impl SegIndex {
                 t_max_y += t_delta_y;
                 gy += step_y;
             } else {
-                // ray crosses a grid corner: check both adjacent cells so no corner-touching segment is missed
                 for &(cx, cy) in &[(gx + step_x, gy), (gx, gy + step_y)] {
                     if let Some(s) = self.grid.get(&(cx, cy)) {
                         for &i in s {
@@ -679,8 +635,6 @@ impl SegIndex {
     }
 }
 
-/// the area of a multipolygon minus another, cleaned (per-polygon bbox-prefiltered and parallelized
-/// so disjoint parts skip BooleanOps and multi-polygon inputs only subtract overlapping cutters)
 pub fn minus(a: &MultiPolygon, b: &MultiPolygon) -> MultiPolygon {
     if a.0.is_empty() {
         return empty();
@@ -755,8 +709,6 @@ pub fn inter(a: &MultiPolygon, b: &MultiPolygon) -> MultiPolygon {
     clean(MultiPolygon(out))
 }
 
-/// The region of grid cells where `inside(i, j)` holds, as polygons via exact O(nx·ny) rectilinear
-/// contour tracing. Cell (i, j) spans x0 + i·cell .. x0 + (i+1)·cell, likewise y.
 pub fn grid_region(nx: usize, ny: usize, x0: f64, y0: f64, cell: f64, inside: impl Fn(usize, usize) -> bool) -> MultiPolygon {
     if nx == 0 || ny == 0 {
         return empty();
@@ -775,8 +727,6 @@ pub fn grid_region(nx: usize, ny: usize, x0: f64, y0: f64, cell: f64, inside: im
     if !any {
         return empty();
     }
-    // 4-bit mask of outgoing directed boundary edges at each grid vertex (vx, vy):
-    // bit 0 = East (+x), 1 = North (+y), 2 = West (-x), 3 = South (-y); interior is on the left.
     let stride = nx + 1;
     let mut out = vec![0u8; stride * (ny + 1)];
     for j in 0..ny {
@@ -786,24 +736,22 @@ pub fn grid_region(nx: usize, ny: usize, x0: f64, y0: f64, cell: f64, inside: im
                 continue;
             }
             if j == 0 || !grid[row - nx + i] {
-                out[j * stride + i] |= 1 << 0; // (i, j) -> (i+1, j)
+                out[j * stride + i] |= 1 << 0;
             }
             if i + 1 == nx || !grid[row + i + 1] {
-                out[j * stride + (i + 1)] |= 1 << 1; // (i+1, j) -> (i+1, j+1)
+                out[j * stride + (i + 1)] |= 1 << 1;
             }
             if j + 1 == ny || !grid[row + nx + i] {
-                out[(j + 1) * stride + (i + 1)] |= 1 << 2; // (i+1, j+1) -> (i, j+1)
+                out[(j + 1) * stride + (i + 1)] |= 1 << 2;
             }
             if i == 0 || !grid[row + i - 1] {
-                out[(j + 1) * stride + i] |= 1 << 3; // (i, j+1) -> (i, j)
+                out[(j + 1) * stride + i] |= 1 << 3;
             }
         }
     }
     const DX: [isize; 4] = [1, 0, -1, 0];
     const DY: [isize; 4] = [0, 1, 0, -1];
-    // exterior rings: (area2, bbox in grid units, exterior LineString, holes)
     let mut exteriors: Vec<(i64, [usize; 4], LineString, Vec<LineString>)> = vec![];
-    // hole rings: (sample point strictly inside the hole cell, bbox, hole LineString)
     let mut holes: Vec<(P, [usize; 4], LineString)> = vec![];
     for sy in 0..=ny {
         for sx in 0..=nx {
@@ -823,7 +771,6 @@ pub fn grid_region(nx: usize, ny: usize, x0: f64, y0: f64, cell: f64, inside: im
                     vx = (vx as isize + DX[d]) as usize;
                     vy = (vy as isize + DY[d]) as usize;
                     if vx == sx && vy == sy && out[sv] & (1 << sd) == 0 {
-                        // check if another edge still leaves (sx, sy) via a saddle
                         let mask = out[sv];
                         if mask == 0 {
                             if sd != d {
@@ -831,7 +778,6 @@ pub fn grid_region(nx: usize, ny: usize, x0: f64, y0: f64, cell: f64, inside: im
                             }
                             break;
                         }
-                        // at a saddle starting vertex, close the loop if left-turn picks sd (already cleared -> done)
                         let left = (d + 1) & 3;
                         if left == sd {
                             if sd != d {
@@ -841,8 +787,6 @@ pub fn grid_region(nx: usize, ny: usize, x0: f64, y0: f64, cell: f64, inside: im
                         }
                     }
                     let mask = out[vy * stride + vx];
-                    // at a saddle (2 outgoing bits), turning left keeps diagonally-touching solids
-                    // and holes as separate simple rings without self-intersections
                     let next_d = if mask.count_ones() > 1 && mask & (1 << ((d + 1) & 3)) != 0 {
                         (d + 1) & 3
                     } else if mask & (1 << d) != 0 {
@@ -881,7 +825,6 @@ pub fn grid_region(nx: usize, ny: usize, x0: f64, y0: f64, cell: f64, inside: im
                 if area2 > 0 {
                     exteriors.push((area2, bb, ls, vec![]));
                 } else if area2 < 0 {
-                    // centre of the empty cell strictly to the right of the first boundary edge
                     let (ex, ey, ed) = first_edge;
                     let (cx, cy) = match ed {
                         0 => (ex as f64 + 0.5, ey as f64 - 0.5),
@@ -895,7 +838,6 @@ pub fn grid_region(nx: usize, ny: usize, x0: f64, y0: f64, cell: f64, inside: im
         }
     }
     if !holes.is_empty() {
-        // sort exteriors by ascending area so the first enclosing exterior is the tightest parent
         let mut order: Vec<usize> = (0..exteriors.len()).collect();
         order.sort_by_key(|&i| exteriors[i].0);
         let ext_polys: Vec<Polygon> = exteriors.iter().map(|e| Polygon::new(e.2.clone(), vec![])).collect();
@@ -912,8 +854,6 @@ pub fn grid_region(nx: usize, ny: usize, x0: f64, y0: f64, cell: f64, inside: im
     MultiPolygon(exteriors.into_iter().map(|(_, _, ext, hs)| Polygon::new(ext, hs)).collect())
 }
 
-/// precomputed bounding boxes for a MultiPolygon's parts so repeated `near` queries avoid
-/// recomputing every polygon's `bounding_rect()` on each lookup
 pub struct PolyBoxes<'a> {
     items: Vec<(geo::Rect, &'a Polygon)>,
 }
@@ -932,8 +872,6 @@ impl<'a> PolyBoxes<'a> {
         MultiPolygon(self.items.iter().filter(|(b, _)| b.intersects(&r)).map(|(_, p)| (*p).clone()).collect())
     }
 
-    /// subtract every polygon whose bounding box meets `target`'s one by one (safe for overlapping
-    /// blockers without unioning them together, and exits immediately once `target` becomes empty)
     pub fn subtract_from(&self, mut target: MultiPolygon) -> MultiPolygon {
         let Some(mut r) = target.bounding_rect() else { return target };
         for &(b, p) in &self.items {
@@ -957,7 +895,6 @@ impl<'a> PolyBoxes<'a> {
     }
 }
 
-/// the parts of `m` whose bounding boxes meet the bounding box of `near` (to keep booleans local)
 pub fn parts_near(m: &MultiPolygon, near: &MultiPolygon) -> MultiPolygon {
     let Some(r) = near.bounding_rect() else { return empty() };
     MultiPolygon(m.0.iter().filter(|p| p.bounding_rect().is_some_and(|b| b.intersects(&r))).cloned().collect())
@@ -988,7 +925,6 @@ mod tests {
 
     #[test]
     fn grid_region_matches_union_on_holes_islands_and_saddles() {
-        // 1) hollow square with island in centre
         let mut m = vec![false; 7 * 7];
         for j in 0..7 {
             for i in 0..7 {
@@ -998,14 +934,11 @@ mod tests {
             }
         }
         assert_same_region(7, 7, &m);
-        // 2) solid checkerboard saddle
         assert_same_region(2, 2, &[true, false, false, true]);
-        // 3) hole checkerboard saddle inside solid frame
         let mut h = vec![true; 6 * 6];
         h[2 * 6 + 2] = false;
         h[3 * 6 + 3] = false;
         assert_same_region(6, 6, &h);
-        // 4) pseudo-random noisy grid with multiple saddles, holes, and islands
         let mut state: u64 = 0x9e3779b97f4a7c15;
         let mut rnd = vec![false; 24 * 24];
         for v in &mut rnd {
@@ -1033,7 +966,6 @@ mod tests {
     #[test]
     fn rings_of_removes_quantization_spikes_and_hairline_crossings() {
         crate::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
-        // 10x10 square with a 0.004 m-wide needle protruding at (10, 0) that rounds onto the edge
         let p = poly(vec![
             P { x: 0.0, y: 0.0 },
             P { x: 10.0, y: 0.0 },
@@ -1056,7 +988,6 @@ mod tests {
                 assert!(seg_cross(a, b, P { x: r[j][0], y: r[j][1] }, P { x: r[j + 1][0], y: r[j + 1][1] }).is_none(), "ring still self-crosses");
             }
         }
-        // a holed polygon with a needle on its hole keeps the hole intact (clockwise)
         let ext = LineString::new(vec![P { x: 0.0, y: 0.0 }, P { x: 20.0, y: 0.0 }, P { x: 20.0, y: 20.0 }, P { x: 0.0, y: 20.0 }, P { x: 0.0, y: 0.0 }]);
         let hole = LineString::new(vec![
             P { x: 5.0, y: 5.0 },
@@ -1082,7 +1013,6 @@ mod tests {
             let x = (k % 6) as f64 * 10.0;
             let y = (k / 6) as f64 * 10.0;
             items.push(mp(rect_poly(x, y, x + 4.0, y + 4.0)));
-            // overlap every third tile with a shifted box to form mixed clusters + singletons
             if k % 3 == 0 {
                 items.push(mp(rect_poly(x + 2.0, y + 2.0, x + 6.0, y + 6.0)));
             }

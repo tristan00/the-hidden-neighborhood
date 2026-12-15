@@ -1,22 +1,10 @@
-# The ground of the 3D view (crates/render_ground/src/ground/terrain.rs): the map square where no
-# surface of the map lies, and the land beyond it. Neither is stated by the map: both are drawn in
-# neutral greys, the square a shade lighter, so that ground nothing covers shows as such (a map
-# whose land cover is complete leaves none of it in sight).
 unstated = [150, 150, 146]
 outside = [132, 132, 128]
 outside_reach = 2000.0
-# the land beyond lies 0.05 m under the map's lowest ground, so it never shows through the square
 outside_drop = 0.05
 
-# The land the map's backdrop states (crates/render_ground/src/ground/beyond.rs). The rings to the
-# horizon drop by the earth's curvature, d^2 (1 - k) / 2R: R the mean radius 6,371,008.8 m (IUGG,
-# Moritz 2000, Geodetic Reference System 1980), k the refraction coefficient 0.13 of the standard
-# atmosphere near the ground (Brunner 1984, Geodetic Refraction; the 1/7 surveyors use)
 [beyond]
 earth_radius = 6371008.8
 refraction = 0.13
-# a far tree: a crown of two thirds its height (the crown ratio of open-grown street and park trees,
-# Peper et al. 2001, USDA Forest Service PSW)
 crown_share = 0.67
-# a road beyond the square 0.05 m over its ground, as the land beyond lies under the square
 road_lift = 0.05

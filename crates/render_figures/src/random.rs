@@ -1,6 +1,3 @@
-//! A small deterministic generator (SplitMix64; constants in defs/render/figures_motion.toml), so a
-//! figure's look follows from its seed alone.
-
 use crate::defs::motion;
 use map::units::HEX_RADIX;
 use std::f64::consts::PI;
@@ -12,7 +9,6 @@ pub struct Rng {
 }
 
 impl Rng {
-    /// a stream for `seed`, separate for each `salt` (what is being drawn)
     pub fn new(seed: u64, salt: &str) -> Rng {
         let r = &motion().random;
         let mix = r.mix.clone().map(|h| u64::from_str_radix(&h, HEX_RADIX).expect("defs/render/figures_motion.toml: random.mix is hexadecimal"));
@@ -30,19 +26,16 @@ impl Rng {
         z ^ (z >> self.shifts[2])
     }
 
-    /// uniform in [0, 1): the top 53 bits as a fraction
     pub fn unit(&mut self) -> f64 {
         (self.next() >> (u64::BITS - f64::MANTISSA_DIGITS)) as f64 / (1u64 << f64::MANTISSA_DIGITS) as f64
     }
 
-    /// a standard normal deviate (Box-Muller)
     pub fn normal(&mut self) -> f64 {
         let u = 1.0 - self.unit();
         let v = self.unit();
         (-2.0 * u.ln()).sqrt() * (2.0 * PI * v).cos()
     }
 
-    /// an index drawn with the given weights (the last when all are zero)
     pub fn pick(&mut self, weights: &[f64]) -> usize {
         let total: f64 = weights.iter().sum();
         let mut x = self.unit() * total;

@@ -1,30 +1,14 @@
-//! Features cut by tile edges, made whole again (SRC57). A vector tile holds only the part of a
-//! feature inside it (plus a buffer), so a building across a tile edge arrives as two or more pieces
-//! in neighbouring tiles. Each piece is clipped to its own tile, so the edges the cut made lie on the
-//! tile edge, and the two sides of one cut run along it in opposite directions. After quantising (the
-//! manifest's `quantum` steps per tile unit, with a coordinate within `seam_tolerance` steps of a
-//! tile edge snapped onto it), those opposite edges cancel, and what is left is traced into whole
-//! rings: exterior rings and holes, each hole given to the exterior that holds it. Lines are joined
-//! end to end where one piece stops on a tile edge and the next starts there.
-//!
-//! Coordinates are tile units at the tiles' zoom (`mvt::decode`): tile (x, y) spans [x, x+1] by
-//! [y, y+1], and an exterior ring has positive signed area (y down).
-
 use crate::mvt::signed_area;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 
-/// how pieces are matched along tile edges (manifest `params.stitch`)
 #[derive(Deserialize, Clone, Copy, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Stitch {
-    /// quantisation steps per tile unit
     pub quantum: f64,
-    /// a coordinate this many steps from a tile edge lies on it
     pub seam_tolerance: f64,
 }
 
-/// one tile's part of a feature: the tile (x, y) and its rings or lines in tile units
 pub struct Piece {
     pub tile: (u32, u32),
     pub parts: Vec<Vec<(f64, f64)>>,
@@ -32,8 +16,6 @@ pub struct Piece {
 
 type Q = (i64, i64);
 
-/// a line made whole: its points, and whether each end stops on a tile edge (the feature goes on
-/// in a tile that was not read, so the line is not the whole feature)
 pub struct Joined {
     pub pts: Vec<(f64, f64)>,
     pub cut_start: bool,
@@ -45,7 +27,6 @@ impl Stitch {
         self.quantum.round() as i64
     }
 
-    /// a coordinate in steps, snapped onto a tile edge when within the tolerance of one
     fn q1(&self, v: f64) -> i64 {
         let (n, step, tol) = ((v * self.quantum).round() as i64, self.step(), self.seam_tolerance.round() as i64);
         let r = n.rem_euclid(step);
@@ -70,8 +51,6 @@ impl Stitch {
         (p.0 as f64 / self.quantum, p.1 as f64 / self.quantum)
     }
 
-    /// Whole polygons from the pieces of one feature: each an exterior ring then its holes. A
-    /// feature in one tile only is returned as it came (its buffer is real geometry).
     pub fn polygons(&self, pieces: &[Piece]) -> Vec<Vec<Vec<(f64, f64)>>> {
         let mut edges: Vec<(Q, Q)> = vec![];
         let single = pieces.len() == 1;
@@ -94,10 +73,7 @@ impl Stitch {
         assemble(rings.into_iter().map(|r| r.into_iter().map(|p| self.back(p)).collect()).collect())
     }
 
-    /// Edges along a tile edge are cut at every point any other edge on that tile edge has, then each
-    /// is cancelled by one running the other way (the two sides of a cut). Other edges stay.
     fn cancel_on_edges(&self, edges: Vec<(Q, Q)>) -> Vec<(Q, Q)> {
-        // tile edges by (axis, value): axis 0 = a vertical edge at x = value, 1 = horizontal at y
         let along = |a: Q, b: Q| -> Option<(usize, i64)> {
             if a.0 == b.0 && self.on_edge(a.0) {
                 Some((0, a.0))
@@ -149,9 +125,6 @@ impl Stitch {
         kept
     }
 
-    /// Directed edges traced into closed rings. Where several edges leave one point, the walk takes
-    /// the sharpest turn towards the inside (the face stays on that side), never straight back along its own edge
-    /// unless nothing else leaves; an open chain (edges that do not close) is dropped.
     fn trace(&self, edges: Vec<(Q, Q)>) -> Vec<Vec<Q>> {
         let mut out_of: BTreeMap<Q, Vec<Q>> = BTreeMap::new();
         for (a, b) in edges {
@@ -177,8 +150,6 @@ impl Stitch {
                     if *n == prev {
                         return f64::NEG_INFINITY;
                     }
-                    // exterior rings have positive signed area, so their inside is where the
-                    // cross product of travel and turn is positive
                     (din.0 * d.1 - din.1 * d.0).atan2(din.0 * d.0 + din.1 * d.1)
                 };
                 let i = (0..cands.len()).max_by(|a, b| turn(&cands[*a]).total_cmp(&turn(&cands[*b]))).expect("candidates");
@@ -196,9 +167,6 @@ impl Stitch {
         rings
     }
 
-    /// Whole lines from the pieces of one feature: each piece clipped to its own tile, then pieces
-    /// joined where one ends on a tile edge exactly where another starts. A feature in one tile only
-    /// is clipped too, so an end on a tile edge always means the feature goes on beyond what was read.
     pub fn lines(&self, pieces: &[Piece]) -> Vec<Joined> {
         let mut segs: Vec<Vec<Q>> = vec![];
         for pc in pieces {
@@ -222,7 +190,6 @@ impl Stitch {
             }
             used[i] = true;
             let mut line = segs[i].clone();
-            // extend forward, then backward, through ends on tile edges
             loop {
                 let end = *line.last().expect("two points");
                 let Some(j) = (0..segs.len()).find(|j| !used[*j] && on(&end) && segs[*j][0] == end) else { break };
@@ -244,7 +211,6 @@ impl Stitch {
     }
 }
 
-/// points that only continue a straight edge removed (a cut point left after cancelling)
 fn drop_straight(mut r: Vec<Q>) -> Vec<Q> {
     loop {
         let n = r.len();
@@ -276,14 +242,11 @@ fn inside(p: (f64, f64), r: &[(f64, f64)]) -> bool {
     c
 }
 
-/// rings into polygons: exterior rings (positive area) each with the holes whose points lie inside
-/// it (the smallest exterior holding a hole takes it); a hole no exterior holds is dropped
 fn assemble(rings: Vec<Vec<(f64, f64)>>) -> Vec<Vec<Vec<(f64, f64)>>> {
     let (mut outers, holes): (Vec<Vec<(f64, f64)>>, Vec<Vec<(f64, f64)>>) = rings.into_iter().filter(|r| signed_area(r) != 0.0).partition(|r| signed_area(r) > 0.0);
     outers.sort_by(|a, b| signed_area(b).total_cmp(&signed_area(a)));
     let mut polys: Vec<Vec<Vec<(f64, f64)>>> = outers.into_iter().map(|o| vec![o]).collect();
     for h in holes {
-        // a hole may touch its exterior at a point: test its points until one is clearly inside
         let at = (0..polys.len()).rev().find(|&i| {
             let o = &polys[i][0];
             h.iter().find(|p| !o.contains(p)).is_some_and(|p| inside(*p, o))
@@ -295,8 +258,6 @@ fn assemble(rings: Vec<Vec<(f64, f64)>>) -> Vec<Vec<Vec<(f64, f64)>>> {
     polys
 }
 
-/// a ring clipped to the unit square at (x0, y0) (Sutherland-Hodgman; orientation kept). Points
-/// made on an edge sit exactly on it.
 fn clip_ring(r: &[(f64, f64)], x0: f64, y0: f64) -> Vec<(f64, f64)> {
     let bounds: [(usize, f64, bool); 4] = [(0, x0, true), (0, x0 + 1.0, false), (1, y0, true), (1, y0 + 1.0, false)];
     let mut pts = r.to_vec();
@@ -321,7 +282,6 @@ fn clip_ring(r: &[(f64, f64)], x0: f64, y0: f64) -> Vec<(f64, f64)> {
     pts
 }
 
-/// where segment a-b crosses the line axis = v (the point lies exactly on it)
 fn cross_at(a: (f64, f64), b: (f64, f64), axis: usize, v: f64) -> (f64, f64) {
     if axis == 0 {
         let t = (v - a.0) / (b.0 - a.0);
@@ -332,7 +292,6 @@ fn cross_at(a: (f64, f64), b: (f64, f64), axis: usize, v: f64) -> (f64, f64) {
     }
 }
 
-/// a line clipped to the unit square at (x0, y0): the parts inside, in order (Liang-Barsky per segment)
 fn clip_line(l: &[(f64, f64)], x0: f64, y0: f64) -> Vec<Vec<(f64, f64)>> {
     let (x1, y1) = (x0 + 1.0, y0 + 1.0);
     let mut parts: Vec<Vec<(f64, f64)>> = vec![];
@@ -381,7 +340,6 @@ fn clip_line(l: &[(f64, f64)], x0: f64, y0: f64) -> Vec<Vec<(f64, f64)>> {
     parts.into_iter().filter(|p| p.len() >= 2).collect()
 }
 
-/// the point at t along a-b where it meets the square's border, put exactly on the border it meets
 fn edge_point(a: (f64, f64), b: (f64, f64), t: f64, x0: f64, y0: f64) -> (f64, f64) {
     let (x1, y1) = (x0 + 1.0, y0 + 1.0);
     let p = (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1));

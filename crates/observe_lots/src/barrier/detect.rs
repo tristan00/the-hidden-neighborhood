@@ -1,18 +1,12 @@
-//! Fences no source maps along lot lines, seen in the lidar: returns at fence height along a lot
-//! line more often than in the yards beside it.
-
 use map::gx::{self, P};
 use observe::world::World;
 use super::def::LotLidar;
 use observe::trace::simplify;
 
-/// (polyline, height) of fences along lot lines, and the yards' hit rate
 pub(super) fn lot_line_fences(w: &World, d: &LotLidar, blds: &geo::MultiPolygon, taken: &[Vec<P>]) -> Option<(Vec<(Vec<P>, f64)>, f64, usize)> {
     let r = w.raster(&d.raster)?;
     let (mb, vb, hb) = (r.band(&d.mid_band)?, r.band(&d.veg_band)?, r.band(&d.height_band)?);
     let pm = r.pixel_m();
-    // where no fence is looked for, as a mask on the raster: the carriageway, the walls of
-    // buildings, and mapped barriers
     let mut blocked = vec![false; r.w * r.h];
     let taken_mp: Vec<geo::MultiPolygon> = taken.iter().filter(|l| l.len() >= 2).map(|l| geo::Buffer::buffer(&geo::LineString::new(l.clone()), d.reach)).collect();
     for m in [w.net.carriage.clone(), geo::Buffer::buffer(blds, d.building_gap)].iter().chain(taken_mp.iter()) {
@@ -23,7 +17,6 @@ pub(super) fn lot_line_fences(w: &World, d: &LotLidar, blds: &geo::MultiPolygon,
         let (x, y) = r.px(p);
         x >= 0.0 && y >= 0.0 && (x as usize) < r.w && (y as usize) < r.h && !blocked[y as usize * r.w + x as usize]
     };
-    // a return at fence height not under a crown, somewhere across the window centred `off` from p
     let window = |p: P, n: P, off: f64| -> (bool, Option<f64>) {
         let k = (d.reach / pm).ceil() as i64;
         let mut seen = false;
@@ -43,7 +36,6 @@ pub(super) fn lot_line_fences(w: &World, d: &LotLidar, blds: &geo::MultiPolygon,
         (seen, best)
     };
     let usable = |p: P| w.in_bounds(p) && free(p);
-    // lot lines once each, as chains of samples: (point, unit normal)
     let mut done: Vec<(P, P)> = vec![];
     let mut chains: Vec<Vec<(P, P)>> = vec![];
     let eps = gx::gd().eps_len.sqrt();
@@ -74,7 +66,6 @@ pub(super) fn lot_line_fences(w: &World, d: &LotLidar, blds: &geo::MultiPolygon,
             }
         }
     }
-    // the yards' rate, pooled
     let (mut bh, mut bn) = (0usize, 0usize);
     for c in &chains {
         for &(p, n) in c {
@@ -100,14 +91,11 @@ pub(super) fn lot_line_fences(w: &World, d: &LotLidar, blds: &geo::MultiPolygon,
     let b = bh as f64 / bn as f64;
     let mut out = vec![];
     for c in &chains {
-        // per sample: None unseen, Some(None) miss, Some(Some(offset)) hit
         let e: Vec<Option<Option<f64>>> = c.iter().map(|&(p, n)| if usable(p) { let (seen, hit) = window(p, n, 0.0); seen.then_some(hit) } else { None }).collect();
-        // runs: the best-scoring stretch (hits minus the yards' rate), then the parts either side
         let mut todo = vec![(0usize, e.len())];
         while let Some((lo, hi)) = todo.pop() {
             let (mut best, mut cur, mut start, mut span) = (0.0, 0.0, lo, (lo, lo));
             for i in lo..hi {
-                // an unusable sample (a building, the road, a mapped barrier) ends a run
                 let Some(x) = e[i] else {
                     cur = 0.0;
                     start = i + 1;
@@ -132,12 +120,9 @@ pub(super) fn lot_line_fences(w: &World, d: &LotLidar, blds: &geo::MultiPolygon,
             let len = (span.1 - span.0) as f64 * d.sample;
             let z = (k - n * b) / (n * b * (1.0 - b)).sqrt().max(f64::EPSILON);
             if len >= d.min_len && z >= d.z {
-                // the fence stands where its returns are: the line moved by their median offset
                 let mut offs: Vec<f64> = seen.iter().flatten().copied().collect();
                 offs.sort_by(|a, b| a.total_cmp(b));
-                // not moved onto the road, a wall or a mapped barrier
                 let off = Some(offs[offs.len() / 2]).filter(|o| (span.0..span.1).all(|i| usable(gx::add(c[i].0, gx::mul(c[i].1, *o))))).unwrap_or(0.0);
-                // a chain turns at lot corners: every sample's moved point, simplified
                 let pts: Vec<P> = (span.0..span.1).map(|i| gx::add(c[i].0, gx::mul(c[i].1, off))).collect();
                 let mut hs: Vec<f64> = (span.0..span.1).filter_map(|i| r.at(hb, gx::add(c[i].0, gx::mul(c[i].1, off)))).map(|h| h as f64).filter(|h| *h >= d.height[0] && *h <= d.height[1]).collect();
                 hs.sort_by(|a, b| a.total_cmp(b));

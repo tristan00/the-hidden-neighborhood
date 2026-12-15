@@ -1,20 +1,13 @@
-//! Lot anchors: `frontage` (the middle of each frontage, facing the street), `front_yard` (between
-//! the house and the street), `back_yard` (a grid over the lot behind the house; one site a lot
-//! with `nth`), `lot_line`
-//! (along the lot's edges, inside), `lot_corner` (the back corners).
-
 use super::{Args, Shape, Site, Sites};
 use crate::common::{centroid, inside, line, outer, scan_ring};
 use map::gx::{self, P};
 use map::schema::{Lot, Map};
 
-/// the lot's house (its main building) as an index into the map's buildings
 pub fn house(m: &Map, l: &Lot) -> Option<usize> {
     let id = l.house?;
     m.buildings.iter().position(|b| b.id == id)
 }
 
-/// the frontage's middle and the unit direction from the lot towards the street
 pub fn front(l: &Lot) -> Option<(P, P)> {
     let f = l.frontage.iter().max_by(|a, b| gx::length(&line(a)).total_cmp(&gx::length(&line(b))))?;
     let fl = line(f);
@@ -75,7 +68,6 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                     pts.push(q);
                 });
                 let mk_site = |q: P| Site::new(q, dir, i, step * step).tag("use", l.land_use.clone()).tag("class", h_class.to_string()).tag("house", has_house);
-                // `nth`: one site a lot, the nth from the house (from the far end when negative)
                 match nth {
                     Some(k) if !pts.is_empty() => {
                         let from = behind.map(|(c, _)| c).unwrap_or(pts[0]);
@@ -95,7 +87,6 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                 let Some(r) = l.rings.first().map(|r| line(r)) else { continue };
                 let fr = front(l);
                 for (q, n, _, _) in crate::common::ring_walk(&r, a.step, a.step * 0.5) {
-                    // the walk's normal points out of the lot: sites stand inside
                     let at = gx::sub(q, gx::mul(n, a.offset));
                     let side = match fr {
                         Some((_, dir)) if gx::dot(n, dir) > 0.5 => "front",
@@ -112,7 +103,6 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                 let Some(r) = l.rings.first().map(|r| line(r)) else { continue };
                 let Some((mid, dir)) = front(l) else { continue };
                 let c = centroid(&r);
-                // the two vertices farthest behind the frontage
                 let mut back: Vec<P> = r.iter().copied().take(r.len().saturating_sub(1)).collect();
                 back.sort_by(|x, y| gx::dot(gx::sub(*x, mid), dir).total_cmp(&gx::dot(gx::sub(*y, mid), dir)));
                 for v in back.into_iter().take(2) {

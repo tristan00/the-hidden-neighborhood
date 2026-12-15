@@ -1,13 +1,7 @@
-# Ground (crates/observe_land/src/cover/ground.rs)
-# ground no class claims with nothing classed around it: hidden from every source, a stand-in
-# marked inferred (each part's own surroundings decide wherever anything around it is classed)
 hidden_surface = "grass"
 min_area = 2.0
 smooth = 0.35
-# ground with no imagery and no mapped surface on its lot
 default = "grass"
-# hidden ground between a shop's wall and the street: shop forecourts are paved for access (a
-# commercial frontage is entered across it); the imagery's own classes win where it sees the ground
 forecourt = "paving"
 
 [surface]
@@ -15,7 +9,6 @@ vegetation = "grass"
 bare = "bare"
 paved = "paving"
 concrete = "concrete"
-# the ground net's paved classes (aerial_cover.toml): a drive, a walk, a cycle track, a car park
 driveway = "driveway"
 sidewalk = "paving"
 cycleway = "asphalt"
@@ -25,15 +18,10 @@ court = "asphalt"
 pool = "pool"
 gravel = "gravel"
 
-# car parks and courts are laid out as rectangles: a piece filling 85 % of its oriented box (the
-# remote's yard regions snapped at 0.85: a rectangle with its corners rounded by 3 m at 20 x 30 m
-# fills 98 %, one with a planted island or a notch 85-95 %) is drawn as the box (LOT100)
 [boxy]
 classes = ["parking", "court"]
 fill = 0.85
 
-# mapped areas whose use the surfaces inside carry (sources/osm.json: leisure areas, landuse and
-# amenity areas, woods); earlier rules win where areas overlap, the smaller use first
 [[uses]]
 kind = "leisure_area"
 when = { type = "playground|pitch|track|dog_park|garden" }

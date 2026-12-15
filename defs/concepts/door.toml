@@ -1,17 +1,10 @@
 snap = 1.5
 touch = 1.0
-# manoeuvring clearance in front of an inferred door: ADA 2010 Standards 404.2.4.1 (60 in = 1.525 m)
 clearance = 1.525
 max_garage = 6.0
 shop_reach = 40.0
-# a business in a building of these classes is run from home: no shop front
 home_classes = "house|outbuilding"
-# a store whose footprint reaches a supermarket's floor faces its car park when one is mapped within
-# reach: the EU and Nielsen retail definitions start a supermarket at 400 m2 of sales area (smaller
-# self-service shops are superettes / convenience stores that face the street)
 big_store = 400.0
-# a car park this close (m) serves the store: across a drive aisle and a row of bays (two 5 m bays
-# and a 6 m aisle, the UK Institution of Structural Engineers' car park design guide dimensions)
 park_reach = 16.0
 parking_kind = "parking"
 

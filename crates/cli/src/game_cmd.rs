@@ -1,12 +1,8 @@
-//! mapmaker game / game-check: the game layer built again from a folder's map.json, and the check of
-//! what that layer must hold.
-
 use crate::{pos, read_map};
 use anyhow::Result;
 use map::ledger::Ledger;
 use std::path::Path;
 
-/// game.json and game_ledger.json written again beside map.json
 pub fn game(args: &[String]) -> Result<()> {
     let dir = Path::new(pos(args, 1, "map directory")?);
     let m = read_map(dir)?;

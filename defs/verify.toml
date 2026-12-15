@@ -1,38 +1,13 @@
-# held-out verification (`mapmaker verify`): each holdout withholds one source's claims of one kind
-# (or one raster), rebuilds, and compares the map with what was withheld; beside every number, a
-# trivial baseline (EVL-068). Reach is how far (m) a map object may be from a withheld one and still
-# count as the same thing. `until` stops a rebuild after that concept when no later concept changes
-# what is compared (buildings' attributes are final after `lot`, which may reclass a building by its
-# parcel; street widths and sides after `street_zone`; aerial cover after `aerial_cover`), so the
-# whole verify stays near a minute per place. `needs` names the truth a holdout compares against:
-# the report gives it instead of a number where the place has none. A new truth source is a
-# manifest under sources/ whose id matches a holdout's `source`; nothing here names a place.
 sample = 1.0
-# a map building covering more than half a withheld footprint stands on it (more than half: at most
-# one map building can)
 building_match = 0.5
-# two areas are one object above an intersection over union of a half: above it at most one
-# partner each can exist (panoptic quality's matching rule, Kirillov et al. 2019, "Panoptic
-# Segmentation", CVPR, section 4.1)
 match_iou = 0.5
-# an area is found (withheld covered by map areas) or right (map covered by withheld) at 40% cover,
-# the earlier yard evaluation's share (remote tools/yard/check.py, covered(share=0.4))
 cover_share = 0.4
-# split: no single map area holds half of a withheld one and two or more each hold a quarter
-# (remote tools/lots/metrics.py, `quarter = share_g >= 0.25`)
 split_share = 0.25
-# a matched pair fits well from an IoU of 0.75 (remote tools/lots/metrics.py, recall_75)
 good_iou = 0.75
-# storeys are whole numbers: a map value less than one and a half from the stated one is at most
-# one storey off ("within one", remote tools/eval_describer.py storeys score)
 within_one = 1.5
-# decimals kept in the report's shares and distances (a thousandth: a tenth of a percent, a
-# millimetre), and in its timings (a tenth of a second)
 decimals = 3
 seconds_decimals = 1
 
-# faces of each roof form (the planes of the OSM Simple 3D Buildings roof:shape definitions,
-# wiki.openstreetmap.org/wiki/Key:roof:shape): compared with a 3D model's face count
 [roof_faces]
 flat = 1
 skillion = 1
@@ -44,8 +19,6 @@ pyramidal = 4
 gambrel = 4
 mansard = 8
 
-# data regimes (EVL-083): `mapmaker verify --place ID --regime NAME` runs every holdout with these
-# source families withheld from every build of the run
 [[regime]]
 name = "no_lidar"
 why = "no airborne lidar or surface model: most development sites have none"
@@ -97,8 +70,6 @@ layer = "barriers"
 reach = 1.5
 needs = "a city fence layer (lines)"
 
-# register barriers (walls, fences, hedges of BD TOPO, BGT, AV and the other barrier manifests): every
-# barriers_* source withheld at once (two of them can carry one wall); 1.5 m reach as above
 [[holdout]]
 name = "register barriers"
 source = "barriers_*"
@@ -128,8 +99,6 @@ layer = "concrete|walk|paving"
 reach = 0.5
 needs = "OSM sidewalk lines (footway=sidewalk)"
 
-# sidewalks stated on roads (OSM sidewalk, sidewalk:both|left|right and their widths) against the
-# map street's sides; matching as for road widths below
 [[holdout]]
 name = "OSM sidewalk sides"
 source = "osm"
@@ -140,8 +109,6 @@ until = "street_zone"
 reach = 2.0
 parallel = 0.9
 min_length = 25.0
-# the OSM values (wiki.openstreetmap.org/wiki/Key:sidewalk): `separate` is a sidewalk drawn as its
-# own way, so present
 present = "yes|both|separate"
 absent = "no|none"
 needs = "roads stating sidewalk sides (OSM sidewalk tags)"
@@ -163,10 +130,8 @@ compare = "roofs"
 attrs = "roof_shape"
 until = "lot"
 needs = "OSM buildings stating roof:shape"
-# sloped shapes (the rest are flat)
 kinds = "gabled|hipped|pyramidal|half-hipped|gambrel|mansard|skillion|saltbox|round|dome|onion|cone"
 
-# register storeys and eave heights (BD TOPO: hauteur is the eave height, sources/buildings_fr.json)
 [[holdout]]
 name = "BD TOPO heights and storeys"
 source = "buildings_fr"
@@ -176,7 +141,6 @@ attrs = "eave_height|levels"
 until = "lot"
 needs = "register buildings stating eave height or storeys"
 
-# materials: each compared on its own, with always-the-commonest-material beside it
 [[holdout]]
 name = "OSM wall materials"
 source = "osm"
@@ -213,10 +177,6 @@ attrs = "roof_material"
 until = "lot"
 needs = "buildings stating roof material (buildings_fr)"
 
-# land cover: mapped cover areas against the aerial cover per cell (the aerial cover reads imagery,
-# lidar and footprints, never these areas). A mapped area is the ground cover it states; a paved one
-# only where its surface is stated. Classes whose agreeing map class does not exist (water) show
-# what the map reads there.
 [[holdout]]
 name = "OSM land cover"
 source = "osm"
@@ -257,11 +217,6 @@ class = "water"
 kind = "water|pool"
 agrees = "water"
 
-# lots: withheld parcels against the map's lots, beside each block as one lot. Panoptic quality
-# matches at IoU above 0.5 (its definition, Kirillov et al. 2019); boundary tolerance 1 m, the
-# 30 m edge and the 30-15000 m2 lot sizes are the earlier evaluation's (tools/lots/score.py TOL,
-# tools/eval_describer.py score_property_site); the match IoU is match_iou above
-# every parcel source is withheld (two sources can carry the same cadastre)
 [[holdout]]
 name = "parcels"
 source = "parcels_*"
@@ -273,9 +228,6 @@ edge = 30.0
 area = [30.0, 15000.0]
 needs = "a cadastre's parcels (a parcels_* manifest covering the place)"
 
-# street widths: the map street drawn from the same road lies on it; parallel within about 25
-# degrees (cos 0.9) keeps cross streets out at junctions; roads of at least 25 m inside the square,
-# as the earlier street evaluation (tools/eval_describer.py score_streets_g)
 [[holdout]]
 name = "OSM road widths"
 source = "osm"
@@ -288,11 +240,6 @@ parallel = 0.9
 min_length = 25.0
 needs = "OSM roads stating width"
 
-# land cover from an authoritative cover raster (VEG95: impervious, canopy and water at high
-# resolution, e.g. a national AI land-cover survey or a lidar canopy model), withheld from the
-# rebuild. The manifest provides the raster `cover_truth` with bands that are shares of the pixel
-# (0-1); a cell is a class where its band is at least a half (the majority of the pixel); a share is
-# at most 1, so the upper bound 2 takes every share from a half up
 [[holdout]]
 name = "land-cover raster"
 raster = "cover_truth"
@@ -315,10 +262,6 @@ band = "water"
 range = [0.5, 2.0]
 agrees = "water"
 
-# yard objects against planimetric survey polygons (EVL-080): each type's minimum area is the
-# earlier yard evaluation's (remote tools/yard/check.py LEAST: driveway 8 m2, patio, deck and
-# outbuilding 4, pool 5); a county planimetric layer is a planimetric_* manifest whose rules give
-# these kinds
 [[holdout]]
 name = "planimetric yard objects"
 source = "planimetric_*"
@@ -357,8 +300,6 @@ layer = "buildings"
 map_kinds = "outbuilding"
 min_area = 4.0
 
-# swimming pools mapped in OSM, withheld: the pools the map draws without them (from other sources
-# or the imagery), minimum area as above
 [[holdout]]
 name = "OSM swimming pools"
 source = "osm"
@@ -373,10 +314,6 @@ layer = "surfaces"
 map_kinds = "water"
 min_area = 5.0
 
-# roofs against LoD2 building models (EVL-081), withheld: a lod2_* manifest states ground_z,
-# eave_height, ridge_height, roof_shape and roof_faces. Models under 30 m2 are left out and a ridge
-# within 0.3 m is near (remote crates/area_describer/src/roof_audit.rs: `< 30.0` footprint floor,
-# `< 0.3` near gap); no upper bound (a square kilometre is larger than any building)
 [[holdout]]
 name = "LoD2 roofs"
 source = "lod2_*"

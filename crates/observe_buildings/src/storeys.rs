@@ -1,17 +1,3 @@
-//! Storeys: a building with no stated storey count and a measured (or stated) height gets the
-//! count its walls hold: the wall height above the plinth over its class's storey height. The storey
-//! height is learnt per class from this place's buildings that state a storey count and have a
-//! measured wall height, when there are enough of them; otherwise the class's default holds. Where
-//! enough of them also state the year they were built, the storey height is learnt per class and
-//! construction period too (storeys were taller before the wars than after), and a building of a known
-//! year takes its period's.
-//!
-//! A roof storey: where no source states the storeys in the roof, the roof holds a habitable storey
-//! when the lidar shows it lit (dormers measured on it, roof_lidar) and its measured rise gives the
-//! attic floor at the eave the building code's room height over the code's share of its area: under
-//! a ridge rising `rise` over the half width, the share with at least `head` of height is
-//! 1 - head / rise. A tall roof without dormers may be a loft void: no storey is taken from it.
-
 use crate::building::Def as BDef;
 use observe::world::World;
 use anyhow::Result;
@@ -20,19 +6,14 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// the fewest storeys a building has
     min_storeys: f64,
-    /// a class's storey height is learnt from at least this many buildings, within this range (m)
     learn_min: usize,
     floor_valid: [f64; 2],
-    /// construction periods: a period starts at each of these years
     era_starts: Vec<i32>,
-    /// a habitable roof storey: room height `head` (m) over `head_share` of its floor
     head: f64,
     head_share: f64,
 }
 
-/// the construction period of a year: the index of the last period start at or before it
 fn era(y: i32, starts: &[i32]) -> usize {
     starts.iter().take_while(|s| **s <= y).count()
 }
@@ -49,7 +30,6 @@ fn era_name(e: usize, starts: &[i32]) -> String {
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("storeys")?;
     let bd: BDef = w.def("building")?;
-    // storey heights of this place's buildings with a stated count and a measured wall height
     let mut seen: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
     let mut seen_era: std::collections::BTreeMap<(String, usize), Vec<f64>> = Default::default();
     for b in &w.bld {
@@ -83,8 +63,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let (mut counted, mut by_era) = (0, 0);
     for b in w.bld.iter_mut() {
         let guessed = |n: &str| b.b.inferred.iter().any(|x| x == n);
-        // compute storeys from wall height (after roof rise has been subtracted) for every building
-        // with a measured or neighbour-derived total height
         if !guessed("levels") || (guessed("height") && b.claim.f("height").is_none() && b.claim.f("eave_height").is_none()) {
             continue;
         }
@@ -99,7 +77,6 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         counted += 1;
     }
-    // roof storeys from the measured rise
     let mut roofed = 0;
     for b in w.bld.iter_mut() {
         let guessed = |n: &str| b.b.inferred.iter().any(|x| x == n);

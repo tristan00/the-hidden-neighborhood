@@ -1,27 +1,16 @@
-//! Entrances the map does not hold: the door of a building with none, a second exit where the
-//! building code allows only one for fewer dwellings or storeys than it has, a back door where the
-//! place's own mapped houses show one, and loading doors on an industrial building with none. Each
-//! goes on a run of the ground body's outline not against another building, and is marked filled.
-
 use super::spec::{AddedDoor, Spec};
 use super::walls::{self, add, dot, len, mul, sub, Body, Index, Run};
 use super::{centroid, door_target, unit, FILLED_BY};
 use map::schema::{Door, Map, Pt};
 
-/// where the doors go: the building's ground body, its runs, and which of them are open (long
-/// enough for a door and not against a neighbour at door height)
 pub struct Ground<'a> {
     pub runs: Vec<Run<'a>>,
     open: Vec<bool>,
-    /// whether the run's midpoint and front clearance lie inside the map square
     inside_map: Vec<bool>,
-    /// whether the run's midpoint is backed by interior room depth (not a thin wing opened away)
     deep: Vec<bool>,
-    /// indices of outer rings (non-hole rings) on the ground body
     outer_rings: Vec<usize>,
 }
 
-/// whether segment p-q crosses any barrier in `map` outside its gate spans
 fn hits_barrier(map: &Map, p: Pt, q: Pt) -> bool {
     for bar in &map.barriers {
         let mut along = 0.0;
@@ -71,18 +60,14 @@ impl<'a> Ground<'a> {
                     return false;
                 }
                 let door_half = spec.added_door.get(&map.buildings[bi].class).unwrap_or(&spec.added_door["default"]).width * 0.5;
-                // start clear of quantization drift between merged `b.rings` and indexed `b.parts`;
-                // any neighbour closer than `party` was already rejected by `index.against` above
                 let ray_start = spec.neighbour.party * 0.5;
                 for off in [-door_half, 0.0, door_half] {
                     let base = add(p, mul(ax, off));
                     let start = add(base, mul(o, ray_start));
                     let end = add(base, mul(o, clear));
-                    // reject runs facing straight into another ring or concave wing of this building
                     if walls::inside(body.rings, start) || walls::inside(body.rings, end) {
                         return false;
                     }
-                    // check against all volumes (including concave wings of this building)
                     if index.hit_any(start, end, body.base, body.base + height).is_some() {
                         return false;
                     }
@@ -105,8 +90,6 @@ impl<'a> Ground<'a> {
         Door { p, dir: o, width: size.width, height: size.height, kind: size.kind.clone(), inferred: true, filled_by: FILLED_BY.into() }
     }
 
-    /// a door in the middle of the open run facing `target` most squarely (optionally restricted to
-    /// one outer ring), preferring runs inside the map square and backed by interior room depth
     fn facing_ring(&self, spec: &Spec, target: Pt, size: &AddedDoor, sign: f64, ring: Option<usize>) -> Option<Door> {
         (0..self.runs.len())
             .filter(|&k| self.fits(k, size.width, spec) && ring.is_none_or(|ri| self.runs[k].ring == ri))
@@ -124,8 +107,6 @@ impl<'a> Ground<'a> {
     }
 }
 
-/// the share of the place's houses with mapped entrances that have one facing away from their
-/// street (the side a back door is on)
 pub fn back_share(spec: &Spec, map: &Map) -> f64 {
     let (mut with, mut back) = (0usize, 0usize);
     for (bi, b) in map.buildings.iter().enumerate() {
@@ -141,13 +122,10 @@ pub fn back_share(spec: &Spec, map: &Map) -> f64 {
     if with == 0 { 0.0 } else { back as f64 / with as f64 }
 }
 
-/// the doors to add to building `bi`, whose doors (mapped or added) are `doors`
 pub fn added(spec: &Spec, map: &Map, bi: usize, g: &Ground, doors: &[Door], back_share: f64, ground_area: f64) -> Vec<Door> {
     let b = &map.buildings[bi];
     let mut out: Vec<Door> = vec![];
     let target = door_target(map, bi);
-    // the door of a building with none, plus an entrance for every disconnected outer ring of a
-    // multipolygon building that has no door yet
     if doors.is_empty() {
         let size = spec.added_door.get(&b.class).unwrap_or(&spec.added_door["default"]);
         if let Some(d) = target.and_then(|t| g.facing(spec, t, size, 1.0)) {
@@ -172,13 +150,11 @@ pub fn added(spec: &Spec, map: &Map, bi: usize, g: &Ground, doors: &[Door], back
         }
     }
     let all = |out: &[Door]| doors.iter().chain(out.iter()).cloned().collect::<Vec<Door>>();
-    // a second exit: more dwellings a storey, or more storeys, than one exit may serve
     let ex = &spec.exits;
     let entries: Vec<Door> = all(&out).into_iter().filter(|d| spec.door(&d.kind).leaf != "sectional").collect();
     let per_storey = b.units.map(|u| f64::from(u) / b.levels.max(1.0));
     if ex.classes.contains(&b.class) && ex.eras.iter().any(|e| e == spec.era(b.year)) && entries.len() == 1 && (per_storey.is_some_and(|u| u > ex.single_units) || b.levels > ex.single_storeys) {
         let first = entries[0].p;
-        // at least the stated share of the outline's diagonal from the first
         let r = walls::open(&b.rings[0]);
         let bb = walls::bbox(std::slice::from_ref(&b.rings[0]));
         let apart = ex.apart * len([bb[2] - bb[0], bb[3] - bb[1]]);
@@ -197,7 +173,6 @@ pub fn added(spec: &Spec, map: &Map, bi: usize, g: &Ground, doors: &[Door], back
             out.push(g.door(k, s, size));
         }
     }
-    // a back door, facing away from the street, where the place's mapped houses show one
     let bd = &spec.back_door;
     if bd.classes.contains(&b.class) && back_share >= 0.5 {
         let size = AddedDoor { kind: bd.kind.clone(), ..spec.added_door.get(&b.class).unwrap_or(&spec.added_door["default"]).clone() };
@@ -210,8 +185,6 @@ pub fn added(spec: &Spec, map: &Map, bi: usize, g: &Ground, doors: &[Door], back
             }
         }
     }
-    // loading doors on an industrial building with none: one a dock area of floor, a dock spacing
-    // apart, centred on the longest open run
     let ind = &spec.industrial;
     if ind.classes.contains(&b.class) && !all(&out).iter().any(|d| d.kind == ind.door.kind) {
         let want = (ground_area / ind.dock_area).floor();

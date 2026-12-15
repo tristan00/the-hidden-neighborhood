@@ -1,14 +1,4 @@
-# Country outlines for manifests that name the countries they cover (`countries` in a manifest).
-# Natural Earth 1:10m admin-0 countries (public domain): borders placed to about a few hundred
-# metres, finer than any service's own edge; ADM0_A3 is its three-letter code (ISO 3166-1 alpha-3
-# where one exists; France is FRA here, where ISO_A3 reads -99 in some releases).
 url = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_0_countries.geojson"
 code_field = "ADM0_A3"
-# A point in no outline (a harbour or river mouth the generalised coast leaves out: central
-# Copenhagen lies 140 m outside Denmark's outline) takes the nearest outline within this distance:
-# 1:10m scale x 0.2 mm, the usual drafting tolerance of a printed map line = 2000 m.
 near_m = 2000.0
-# Metres per degree used only to widen each outline's bounding box by near_m before the nearest
-# outline is measured: a round figure for a degree of latitude (111.1 km), the widening only has to
-# reach, the distance itself is measured exactly.
 box_m_per_deg = 111000.0

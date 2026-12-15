@@ -1,21 +1,3 @@
-//! Canopy: the height of vegetation over the ground, as one raster (`canopy`, band `height`) for the
-//! concepts that read crowns and hedges. The first source in the definition's order that the place
-//! has is used.
-//!
-//! A lidar source keeps height only where its returns say foliage: the share of returns above the
-//! ground from pulses with several returns (foliage splits pulses, roofs do not); cells green in the
-//! near infrared of an image (dense evergreens and palms return single pulses), with the cut learnt
-//! against mapped roofs; and the survey's own vegetation classes where they split foliage from roofs
-//! at least as cleanly as the pulse test does (measured per cloud, never trusted by provider). The
-//! mask is opened to drop the one-cell rims where pulses split on roof edges, but only next to a
-//! standing structure: a narrow columnar crown standing free keeps its cells. Cells along a mapped
-//! footprint's outline at the height of that roof (within the roof's own spread of heights) are the
-//! roof's rim, not a crown.
-//!
-//! A source with a mask (a tree-cover model run on the orthophoto, where lidar is absent) keeps the
-//! height of a canopy-height raster only where the mask shows trees, and adds a `distance` band (m
-//! from each tree cell to the mask's edge) whose peaks are the crowns' centres.
-
 use map::gx::{self, P};
 use map::raster::{Band, Raster};
 use observe::world::World;
@@ -28,32 +10,23 @@ use serde::Deserialize;
 struct From {
     raster: String,
     band: String,
-    /// vegetation share band and the share it must reach
     #[serde(default)]
     veg_band: Option<String>,
     #[serde(default)]
     veg_min: f64,
-    /// opening radius of the vegetation mask, cells
     #[serde(default)]
     open_cells: usize,
-    /// a cell at least this tall (m) that is not foliage is a structure (roof, wall): the opening
-    /// drops foliage cells only next to one
     #[serde(default)]
     structure_min: f64,
-    /// the source sees young, small trees (a satellite canopy model does not)
     sees_small_trees: bool,
     #[serde(default)]
     green: Option<Green>,
     #[serde(default)]
     classes: Option<Classes>,
-    /// claims of this kind are roofs whose outline cells at roof height are not foliage
     #[serde(default)]
     rims: Option<String>,
-    /// cells where another raster has one of these classes (e.g. an orthophoto model's building
-    /// class) are structures, not foliage
     #[serde(default)]
     exclude: Option<Exclude>,
-    /// heights only where another raster's class is a tree
     #[serde(default)]
     mask: Option<MaskSrc>,
 }
@@ -72,23 +45,18 @@ struct Green {
     raster: String,
     nir: String,
     red: String,
-    /// claims of this kind are roofs (the cut is learnt against them)
     roofs: String,
-    /// fewest cells of each class to learn a cut from
     min_cells: usize,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Classes {
-    /// share of the returns above the ground the survey classifies as vegetation
     band: String,
     roofs: String,
     min_cells: usize,
-    /// lowest vegetation return share accepted even when the learnt split falls below it
     #[serde(default)]
     min_share: f64,
-    /// highest balanced error against multi-return foliage/roofs allowed to trust the classes
     #[serde(default)]
     max_err: f64,
 }
@@ -98,7 +66,6 @@ struct Classes {
 struct MaskSrc {
     raster: String,
     band: String,
-    /// the class value that is a tree
     value: f64,
 }
 
@@ -109,7 +76,6 @@ struct Def {
     from: Vec<From>,
 }
 
-/// cells of the raster under claims of `kind` (pixel space)
 fn footprints(w: &World, r: &Raster, kind: &str) -> Vec<Vec<usize>> {
     let mut out = vec![];
     for c in w.facts.get(kind) {
@@ -124,8 +90,6 @@ fn footprints(w: &World, r: &Raster, kind: &str) -> Vec<Vec<usize>> {
     out
 }
 
-/// a part is compact (a crown, not a wire or a rim): its box is at most twice as long as wide and
-/// it fills at least half of it (a disc fills about four fifths of its box, a diagonal line little)
 fn compact(part: &[usize], w: usize) -> bool {
     let (xs, ys): (Vec<usize>, Vec<usize>) = part.iter().map(|k| (k % w, k / w)).unzip();
     let bw = xs.iter().max().unwrap() - xs.iter().min().unwrap() + 1;
@@ -133,7 +97,6 @@ fn compact(part: &[usize], w: usize) -> bool {
     bw.max(bh) <= 2 * bw.min(bh) && part.len() as f64 >= 0.5 * (bw * bh) as f64
 }
 
-/// 8-connected parts of a mask
 fn parts(m: &[bool], w: usize, h: usize) -> Vec<Vec<usize>> {
     let mut seen = vec![false; m.len()];
     let mut out = vec![];
@@ -164,7 +127,6 @@ fn parts(m: &[bool], w: usize, h: usize) -> Vec<Vec<usize>> {
     out
 }
 
-/// the vegetation mask of a lidar source, and a note of how it was made
 fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Result<(Vec<bool>, String)> {
     let n = r.w * r.h;
     let b = r.band(vb).with_context(|| format!("{} has no band {vb}", f.raster))?;
@@ -200,11 +162,6 @@ fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Resul
                         fol.push(share(i));
                     }
                 }
-                // the pulse test's own error on roofs: the share of standing roof cells it calls
-                // foliage; when the survey's own vegetation classes split foliage from roofs at
-                // least as cleanly (and agree with multi-return foliage within max_err), they
-                // replace the pulse mask so multi-return returns on classed building roofs/eaves
-                // are not kept as foliage
                 let roofs: Vec<usize> = (0..n).filter(|i| roof[*i] && v[*i] > 0.0).collect();
                 let on_roofs = |f: &dyn Fn(usize) -> bool| roofs.iter().filter(|i| f(**i)).count() as f64 / roofs.len().max(1) as f64;
                 let pulse_err = on_roofs(&|i| mask[i]);
@@ -244,9 +201,6 @@ fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Resul
                     }
                 }
             });
-            // the cut is learnt here: standing cells with several returns are foliage, standing
-            // cells under mapped footprints are roofs; the cut is the ratio that splits the two with
-            // the least balanced error (an image's raw values differ)
             let roof = roof_cells(get_fps(&mut fp_cache, w, r, &g.roofs));
             let (mut fol, mut rf) = (vec![], vec![]);
             for i in 0..n {
@@ -285,8 +239,6 @@ fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Resul
             note += &format!(", {dropped} cells excluded by {}.{}", ex.raster, ex.band);
         }
     }
-    // the opening drops one-cell rims where pulses split on roof edges; a part it removes that
-    // stands free of any structure and is compact (a narrow columnar crown) is kept
     let opened = morph(&morph(&mask, r.w, r.h, f.open_cells, false), r.w, r.h, f.open_cells, true);
     let roof = f.rims.as_deref().map(|k| roof_cells(get_fps(&mut fp_cache, w, r, k)));
     let structure: Vec<bool> = (0..n).map(|i| (!mask[i] && v[i] as f64 >= f.structure_min) || roof.as_ref().is_some_and(|rf| rf[i])).collect();
@@ -314,7 +266,6 @@ fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Resul
                 continue;
             }
             hs.sort_by(|a, b| a.total_cmp(b));
-            // grazing wall and tower returns span from structure_min up to the roof's highest non-foliage cell
             let (lo, hi) = (f.structure_min, *hs.last().unwrap());
             gen += 1;
             for &k in cells {
@@ -322,7 +273,6 @@ fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Resul
             }
             for &k in cells {
                 let (x, y) = (k % r.w, k / r.w);
-                // outline cells of the footprint and the cells just outside it
                 for (dx, dy) in [(0i64, 0i64), (1, 0), (-1, 0), (0, 1), (0, -1)] {
                     let (u, q) = (x as i64 + dx, y as i64 + dy);
                     if u < 0 || q < 0 || u as usize >= r.w || q as usize >= r.h {
@@ -391,8 +341,6 @@ pub fn run(w: &mut World) -> Result<()> {
         out.bands = vec!["height".into()];
         out.data = vec![Band::F32(v)];
         if let Some(m) = &tree_mask {
-            // crowns' centres are the peaks of the distance to the mask's edge (heights from a
-            // coarse canopy model are too smooth to part crowns)
             let pm = r.pixel_m() as f32;
             out.bands.push("distance".into());
             out.data.push(Band::F32(distance(m, r.w, r.h).into_iter().map(|x| x as f32 * pm).collect()));

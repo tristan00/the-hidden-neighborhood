@@ -1,8 +1,3 @@
-//! What bodies collide with and stand on, from the map and the game layer: buildings (walls to the
-//! eave, a roof to walk on), barriers by form (with gates and gaps a small body slips through),
-//! tree trunks (a perch at the crown base), props, drainpipes, the game layer's things, and the
-//! vehicles moving now. One solid serves collision, standing, climbing (its grip) and sight.
-
 use super::Def;
 use crate::geom::{self, Pt};
 use map::game::GameLayer;
@@ -10,9 +5,7 @@ use map::schema::Map;
 
 #[derive(Clone, Debug)]
 pub enum Form {
-    /// a closed outline; `inner` is the distance from the outline to its farthest inside point
     Ring { ring: Vec<Pt>, inner: f64 },
-    /// a wall of half-thickness `half` along a-b
     Line { a: Pt, b: Pt, half: f64 },
     Disc { c: Pt, r: f64 },
 }
@@ -21,47 +14,33 @@ pub enum Form {
 pub enum Owner {
     Building(usize),
     Barrier(usize),
-    /// a gate in barrier i: people open it and pass
     Gate(usize),
     Tree(usize),
     Prop(usize),
-    /// a drainpipe or other climbable element on building i
     Element(usize),
     Thing(usize),
     Vehicle(usize),
-    /// furniture on a building's ground storey: (interior, piece)
     Furniture(usize, usize),
-    /// a parked car or bicycle of the game layer (GAM215)
     Parked(usize),
-    /// an overhead wire's span (STR198: a climber on a pole top reaches it where the span starts)
     Wire(usize),
 }
 
 #[derive(Clone, Debug)]
 pub struct Solid {
     pub form: Form,
-    /// precomputed 2D AABB `[min_x, min_y, max_x, max_y]` for O(1) rejection in hit/floor/clear
     pub bb: [f64; 4],
-    /// absolute heights (m, the terrain's datum) of the bottom and top; for a building the top is
-    /// the eave and `ridge` the roof's highest line
     pub base: f64,
     pub top: f64,
     pub ridge: f64,
     pub grip: &'static str,
-    /// a round body narrower than this passes through (railings, mesh, hedge runs)
     pub gap: f64,
-    /// width of the top a body can walk along
     pub width: f64,
-    /// a perch radius on the top (a tree's crown)
     pub perch: f64,
-    /// door points and widths in a building's outline
     pub doors: Vec<(Pt, f64)>,
     pub owner: Owner,
-    /// lets light and sight through (railings, mesh, open fences): the lidar's share of returns
     pub see_through: f64,
 }
 
-/// a contact: which solid, the unit normal from the solid toward the body, the top there
 #[derive(Clone, Copy, Debug)]
 pub struct Hit {
     pub solid: usize,
@@ -69,26 +48,20 @@ pub struct Hit {
     pub top: f64,
 }
 
-/// how a body meets solids
 #[derive(Clone, Copy, Debug)]
 pub struct Probe {
     pub r: f64,
-    /// the vertical span the body takes (absolute)
     pub z0: f64,
     pub z1: f64,
     pub squeeze: f64,
-    /// opens gates (people)
     pub opens: bool,
-    /// passes through building doors (entering/exiting intentionally)
     pub enter: bool,
-    /// the building it is inside
     pub indoor: Option<usize>,
 }
 
 pub struct Solids {
     pub list: Vec<Solid>,
     pub dynamic: Vec<Solid>,
-    /// water outlines (map surfaces of the water kinds)
     pub water: Vec<Vec<Pt>>,
     water_bb: Vec<[f64; 4]>,
     terrain: Option<map::ground::Ground>,
@@ -96,10 +69,8 @@ pub struct Solids {
     inv_cell: f64,
     origin: Pt,
     n: [usize; 2],
-    /// compact CSR of all static solids per cell
     cell_offsets: Vec<u32>,
     cell_items: Vec<u32>,
-    /// compact CSR of sight-blocking (`see_through < 1.0`) static solids per cell
     sight_offsets: Vec<u32>,
     sight_items: Vec<u32>,
     building_solid: Vec<Option<usize>>,
@@ -116,7 +87,6 @@ fn bounds(f: &Form) -> (Pt, Pt) {
     }
 }
 
-/// the distance from a ring's outline to its farthest inside point, sampled on a grid
 fn inner_reach(ring: &[Pt], step: f64) -> f64 {
     let (lo, hi) = geom::bbox(ring.iter());
     let mut best: f64 = 0.0;
@@ -193,7 +163,6 @@ impl Solids {
             let gap = *d.gap.get(form).unwrap_or(&0.0);
             let grip = table(&d.grip.barrier_form, form);
             let total = geom::line_length(&br.line);
-            // the barrier's line cut into walls and gates by distance along it
             let mut cuts: Vec<(f64, f64, bool)> = vec![];
             let mut at = 0.0;
             let mut gates: Vec<_> = br.gates.iter().map(|gt| (gt.from.min(gt.to), gt.from.max(gt.to))).collect();
@@ -209,7 +178,6 @@ impl Solids {
                 cuts.push((at, total, false));
             }
             for (f, t, gate) in cuts {
-                // pieces of the line between f and t
                 let mut walked = 0.0;
                 for w in br.line.windows(2) {
                     let l = geom::dist(w[0], w[1]);
@@ -249,8 +217,6 @@ impl Solids {
             s.see_through = 1.0;
             list.push(s);
         }
-        // parked cars and bicycles stand where the game layer put them, blocking the walk grid; a car
-        // is as tall as the traffic table's car, a bicycle as body.toml bicycle_height
         for (i, c) in layer.cars.iter().enumerate() {
             let half = [c.dir[0] * c.length * 0.5, c.dir[1] * c.length * 0.5];
             let (back, front) = ([c.p[0] - half[0], c.p[1] - half[1]], [c.p[0] + half[0], c.p[1] + half[1]]);
@@ -260,7 +226,6 @@ impl Solids {
             s.width = c.width;
             list.push(s);
         }
-        // overhead wires, each span a thin line at its height a climber can run along
         for (i, wr) in map.wires.iter().enumerate() {
             for seg in wr.line.windows(2) {
                 let mid = [(seg[0][0] + seg[1][0]) * 0.5, (seg[0][1] + seg[1][1]) * 0.5];
@@ -271,9 +236,6 @@ impl Solids {
                 list.push(s);
             }
         }
-        // furniture on each building's lowest storey at or over the ground, its top a surface to stand
-        // on (GAM62: the furnishing tables' heights, defs/fill/furnish.toml); its plan size the
-        // furniture default radius
         let furn_prop_r = d.prop_radius["furniture"];
         for (ii, it) in map.interiors.iter().enumerate() {
             let Some(lv) = it.levels.iter().filter(|l| l.z >= 0.0).min_by(|a, b| a.z.total_cmp(&b.z)) else { continue };
@@ -294,7 +256,6 @@ impl Solids {
                     continue;
                 }
             }
-            // layer.things[i].z is already absolute elevation from things.rs (do not double-add g(p))
             let z = layer.things.get(i).map_or_else(|| g(p), |t| t.z);
             let mut s = solid(Form::Disc { c: p, r }, z, z + h, "none", Owner::Thing(i));
             s.width = r * 2.0;
@@ -390,14 +351,10 @@ impl Solids {
         &self.sight_items[self.sight_offsets[c] as usize..self.sight_offsets[c + 1] as usize]
     }
 
-    /// solid index of building `b`, if present (O(1))
     pub fn building(&self, b: usize) -> Option<usize> {
         self.building_solid.get(b).copied().flatten()
     }
 
-    /// call `f` for every solid in cells meeting the box around p of half-side r, plus dynamic
-    /// solids (a static solid spanning multiple queried cells may be visited more than once; use
-    /// for idempotent queries like `hit` and `floor`)
     #[inline]
     pub fn for_each_near(&self, p: Pt, r: f64, mut f: impl FnMut(usize)) {
         let (i0, j0) = self.cell_of([p[0] - r, p[1] - r]);
@@ -424,7 +381,6 @@ impl Solids {
         }
     }
 
-    /// the roof's height at p inside building solid s
     pub fn roof_z(s: &Solid, p: Pt) -> f64 {
         match &s.form {
             Form::Ring { ring, inner } if s.ridge > s.top => s.top + (s.ridge - s.top) * (geom::ring_closest(p, ring).1 / inner).min(1.0),
@@ -432,7 +388,6 @@ impl Solids {
         }
     }
 
-    /// where the solid's outline is closest to p: the point and the distance (negative inside)
     fn closest(s: &Solid, p: Pt) -> (Pt, f64) {
         match &s.form {
             Form::Ring { ring, .. } => {
@@ -440,7 +395,6 @@ impl Solids {
                 (q, if geom::inside(p, ring) { -d } else { d })
             }
             Form::Line { a, b, half } => {
-                // a wall with square ends: the closest point of the box along a-b, `half` either side
                 let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
                 let l = dx.hypot(dy);
                 let along = if l > 0.0 { [dx / l, dy / l] } else { [0.0, 0.0] };
@@ -462,12 +416,10 @@ impl Solids {
         }
     }
 
-    /// whether p is within a door's span of building solid s (a body squeezes through any door)
     fn at_door(s: &Solid, p: Pt) -> bool {
         s.doors.iter().any(|(d, w)| geom::dist(p, *d) <= w * 0.5)
     }
 
-    /// the first solid a body at p meets, if any
     pub fn hit(&self, p: Pt, b: &Probe) -> Option<Hit> {
         let mut best: Option<(f64, Hit)> = None;
         self.for_each_near(p, b.r, |i| {
@@ -483,7 +435,6 @@ impl Solids {
                 return;
             }
             let is_home = matches!(s.owner, Owner::Building(k) if b.indoor == Some(k));
-            // on the outline (boundary point q), roof_z(s, q) == s.top, so reject above-top solids before closest()
             let top = s.top;
             if top <= b.z0 && !is_home {
                 return;
@@ -497,7 +448,6 @@ impl Solids {
             }
             let (q, d) = Self::closest(s, p);
             let (pen, normal) = if is_home {
-                // inside: the walls hold it in, except at a door
                 (b.r + d, geom::norm(geom::sub(q, p)))
             } else {
                 (b.r - d, if d > 0.0 { geom::norm(geom::sub(p, q)) } else { geom::norm(geom::sub(q, p)) })
@@ -517,11 +467,9 @@ impl Solids {
         best.map(|(_, h)| h)
     }
 
-    /// the highest top under p that is not above `limit` (what a body stands on), and its solid
     pub fn floor(&self, p: Pt, r: f64, limit: f64, indoor: Option<usize>) -> (f64, Option<usize>) {
         let mut best = (self.ground(p), None);
         if let Some(b) = indoor {
-            // indoors: the ground floor of the building (its base)
             if let Some(i) = self.building(b) {
                 return (self.list[i].base, Some(i));
             }
@@ -557,15 +505,10 @@ impl Solids {
         best
     }
 
-    /// whether the straight line from a to b at heights za..zb passes no solid that blocks sight
-    /// (buildings always; barriers and things that light does not pass); returns the share of the
-    /// view left (1 clear, 0 blocked). Uses DDA grid traversal with early exit on opaque hits.
     pub fn clear(&self, a: Pt, za: f64, b: Pt, zb: f64, ignore: Option<usize>) -> f64 {
         self.clear_pair(a, za, b, zb, zb, ignore).0
     }
 
-    /// single-pass DDA visibility along the same XY segment to two target heights `zb1` and `zb2`
-    /// (e.g. target top and mid-body). Shares all 2D cell traversal and segment-crossing work.
     pub fn clear_pair(&self, a: Pt, za: f64, b: Pt, zb1: f64, zb2: f64, ignore: Option<usize>) -> (f64, f64) {
         let two = zb1 != zb2;
         let mut left1 = 1.0;
@@ -628,14 +571,12 @@ impl Solids {
             }
             false
         };
-        // check dynamic solids (usually 0..a few vehicles) first
         let base = self.list.len();
         for k in 0..self.dynamic.len() {
             if test(base + k, &mut left1, &mut left2, &mut seen1, &mut seen2) {
                 return (0.0, 0.0);
             }
         }
-        // 2D DDA across the static grid from a to b
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
         let (sx, sy) = self.cell_of(a);
         let (ex, ey) = self.cell_of(b);

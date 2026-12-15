@@ -1,12 +1,3 @@
-//! Roof shapes read in the orthophoto by an imagery model (BLD112), for footprints neither a
-//! source nor the lidar tells: the model's roof classes (sources/roof_class_owl.json, zero-shot
-//! boxes burnt into a class raster) are sampled over each footprint, and a shape holding at least
-//! `share` of at least `min_px` voting pixels goes on the footprint's claim, marked inferred; the
-//! roof concept then reads it as it reads a stated one. Where a shape is told (stated or measured),
-//! the vote is only compared: against the told shape, beside two baselines the ledger reports with
-//! it: always the place's commonest told shape, and the roof concept's own rule (class and width,
-//! no height). Values in defs/concepts/roof_imagery.toml.
-
 use crate::roof;
 use anyhow::Result;
 use map::gx;
@@ -19,13 +10,10 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// the class raster, its band and its classes in order (the manifest's), and the shape each
-    /// class stands for (classes not listed vote for nothing)
     raster: String,
     band: String,
     classes: Vec<String>,
     shapes: BTreeMap<String, String>,
-    /// a shape needs this many voting pixels and this share of them
     min_px: usize,
     share: f64,
 }
@@ -42,7 +30,6 @@ pub fn run(w: &mut World) -> Result<()> {
     };
     let rd: roof::Def = w.def("roof")?;
     let (learnt, _) = roof::learnt_shapes(&w.bld, &rd);
-    // the place's commonest told shape (the always-majority baseline)
     let mut told: BTreeMap<String, usize> = BTreeMap::new();
     for b in &w.bld {
         if let Some(s) = b.claim.s("roof_shape") {
@@ -50,7 +37,6 @@ pub fn run(w: &mut World) -> Result<()> {
         }
     }
     let majority = told.iter().max_by_key(|(_, c)| **c).map(|(s, _)| s.clone());
-    // map each class id directly to a sorted shape index so voting does zero String clones per pixel
     let mut shape_names: Vec<&str> = d.shapes.values().map(String::as_str).collect();
     shape_names.sort_unstable();
     shape_names.dedup();

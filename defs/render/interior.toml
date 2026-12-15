@@ -1,21 +1,10 @@
-# Interiors (crates/render_buildings/src/interior.rs): each level's room floors, inner walls with
-# their door openings, and stairs, as fill/interior puts them in the map. Colours are drawings of
-# the materials the map names (as defs/render/walls.toml), not choices of them.
-
-# inner walls: plastered partitions (a gypsum or lime plaster finish)
 wall = [235, 230, 220]
-# the treads and risers of stairs: timber
 stair = [150, 110, 75]
-# handrails: 34-38 in over the nosings (IRC 2021 R311.7.8.1), here 0.9 m, drawn as a rail 2 in
-# (0.05 m) deep (R311.7.8.5 type I: 1.25-2 in across), painted timber
 handrail = [235, 230, 220]
 handrail_height = 0.9
 handrail_size = 0.05
-# a floor is drawn as its finish only, 1 cm thick: the slab depth of defs/fill/interior/levels.toml
-# drawn solid would hide the level under it in a cutaway
 finish = 0.01
 
-# the floor finishes the map's rooms name (defs/fill/interior/rooms.toml [floor])
 [floor]
 wood = [165, 120, 80]
 tile = [205, 200, 190]
@@ -24,66 +13,39 @@ earth = [120, 100, 80]
 boards = [185, 150, 105]
 vinyl = [190, 185, 170]
 carpet = [140, 130, 120]
-# no finish stated: reads as unknown
 unknown = [175, 170, 160]
 
-# What finishes an interior (crates/render_buildings/src/inside.rs).
 [trim]
-# a skirting board 100 mm high (GAM67; the common 3-5 in base board), 15 mm proud, painted
 skirting = [0.10, 0.015]
 skirting_colour = [240, 236, 228]
-# wet rooms tiled to 1.25 m (GAM67: the remote's bath band; a half-height splash band of 4-5 rows of
-# 250 mm tiles), glazed white tile
 tile_rooms = ["bathroom"]
 tile_height = 1.25
 tile_colour = [228, 232, 234]
-# a crown moulding 60 mm high, 30 mm deep, under a flat ceiling only
 crown = [0.06, 0.03]
-# the corner's darkening up from the floor, three 0.1 m steps (a baked ambient occlusion: a
-# corner sees half the sky a flat wall does, light falling off over about a skirting's height or two)
 ao_step = 0.1
 ao_shades = [0.7, 0.8, 0.9]
 ceiling = [245, 243, 238]
-# a pitched roof's build-up under its covering (battens, rafters' depth, insulation, plasterboard):
-# about 0.25 m (150-200 mm rafters, IRC R802 span tables, plus lining)
 roof_depth = 0.25
-# rafters 50 x 150 mm at 600 mm centres (IRC R802.5 tables: 2x6 at 24 in), sawn timber
 rafter = [0.05, 0.15, 0.6]
 rafter_colour = [170, 135, 95]
-# a knee wall 1.2 m high (the remote's attic: the height under which an attic floor is storage)
 knee = 1.2
-# door frames 70 mm wide and 15 mm proud of each wall face; leaves 40 mm (a 1 3/8 in interior
-# door, 35 mm, with its panels); interior doors drawn standing 15 degrees open (GAM81, a door left
-# ajar); knobs 60 mm at 0.95 m (ADA 404.2.7: operable parts 34-48 in, 0.86-1.22 m)
 frame = [0.07, 0.015]
 leaf = 0.04
 ajar_deg = 15.0
 knob = [0.06, 0.95]
 door_colour = [235, 230, 220]
 knob_colour = [180, 170, 140]
-# a mat 0.8 x 0.5 m inside each outer door, coir
 mat = [0.8, 0.5]
 mat_colour = [140, 110, 70]
-# balusters 40 mm square, no gap a 4 in (0.1 m) sphere passes (IRC R312.1.3): one each 0.1 m;
-# guards 36 in (0.91 m) high round a stairwell (IRC R312.1.2)
 baluster = [0.04, 0.1]
 guard_height = 0.91
-# a stair lift's rail 0.3 m over the nosings, 80 mm (the rail of a straight stair lift)
 lift = [0.3, 0.08]
 lift_colour = [200, 200, 205]
-# window linings: a 70 mm casing; a sill board 0.15 m past the wall, 25 mm thick; outer walls
-# 0.3 m to their inner face (a cavity or solid brick wall, 270-330 mm)
 casing = 0.07
 sill = [0.15, 0.025]
 wall_depth = 0.3
-# the casing (architrave) 18 mm proud of the wall (an 18 mm timber architrave)
 casing_depth = 0.018
-# the corner darkening 2 mm off the wall, wall tiles 6 mm (a 6 mm glazed wall tile), so each draws
-# over what is under it
 ao_depth = 0.002
 tile_depth = 0.006
-# a coir door mat 10 mm thick
 mat_thickness = 0.01
-# eight samples down a rafter between two rafters (judgment: the roof's slope is followed to a few
-# centimetres at 0.6 m spacing)
 rafter_samples = 8.0

@@ -1,8 +1,3 @@
-//! Clothing by season and weather: the insulation people wear outdoors at the air temperature
-//! (clo), an outfit near it drawn by the seed, colours from the garment's palette, and in rain a
-//! shell or an umbrella. A garment is drawn over the body parts it covers (the same tubes, a share
-//! of their length, padded out) and its own parts (a skirt, a hood, a hat).
-
 use crate::defs::{clothing, Garment};
 use crate::math::{interp, lerp};
 use crate::mesh::{Part, Shape};
@@ -13,16 +8,13 @@ use render_kit::Rgb;
 
 pub struct Dressing {
     pub garments: Vec<(String, Garment, Rgb)>,
-    /// a prop carried when the activity names none (an umbrella in rain)
     pub carry: String,
 }
 
-/// the insulation (clo) people wear outdoors at an air temperature (C)
 pub fn need(air_c: f64) -> f64 {
     interp(&clothing().clo, air_c)
 }
 
-/// an ensemble's insulation (clo) from its garments' (ISO 9920 summation)
 pub fn ensemble(garments: &[String]) -> Result<f64> {
     let c = clothing();
     let mut sum = 0.0;
@@ -65,8 +57,6 @@ pub fn dress(seed: u64, age: f64, w: &Weather) -> Result<Dressing> {
     Ok(Dressing { garments, carry })
 }
 
-/// a garment over the body parts it covers: each covered tube, from and to shares of its length,
-/// padded by the garment's thickness; each covered blob padded
 pub fn cover(body: &[Part], g: &Garment, colour: Rgb) -> Vec<Part> {
     let mut out = vec![];
     for c in &g.cover {
@@ -76,8 +66,6 @@ pub fn cover(body: &[Part], g: &Garment, colour: Rgb) -> Vec<Part> {
             match &p.shape {
                 Shape::Tube { a, b, r, aspect, n, cap, end_dir } => {
                     let at = |t: f64| [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
-                    // keep shoulder caps rounded and footwear compact while matching elbow/knee
-                    // seams so sleeves and trousers drape cleanly across joints without rings
                     let pad0 = match c.tag.as_str() {
                         "upperarm" => g.pad * 0.65,
                         "foot" => g.pad * 0.55,
@@ -89,12 +77,7 @@ pub fn cover(body: &[Part], g: &Garment, colour: Rgb) -> Vec<Part> {
                     };
                     let pad_at = |t: f64| lerp(pad0, pad1, t);
                     let rad = |t: f64| lerp(r[0], r[1], t) + pad_at(t);
-                    // the padded side radius keeps the section's exact shape at both ends so
-                    // meeting open-joint garments (waist/belly/chest, upperarm/forearm) seal
                     let side = |t: f64| (lerp(r[0], r[1], t) * lerp(aspect[0], aspect[1], t) + pad_at(t)) / rad(t);
-                    // a garment cut short of a part's end ends in a flat hem; internal open joints
-                    // (cap < 0) stay open so stacked trunk/limb tubes drape as one seamless surface;
-                    // waist tops always finish in a clean flat waistband hem instead of a V-bulge
                     let hem = |cut: bool, own: f64| if cut { 0.0 } else { own };
                     let (c0, c1) = match c.tag.as_str() {
                         "upperarm" if c.from == 0.0 => (cap[0].max(0.80), hem(c.to < 1.0, cap[1])),

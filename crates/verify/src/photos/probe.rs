@@ -1,9 +1,3 @@
-//! A point probe of the built map (EVL-110): everything in map.json within a radius of a spot,
-//! with its source, inferred mark, filled marks and lot, nearest first, and the ledger's notes on
-//! the kinds found, so a photo mismatch at that spot is explained in seconds (which claim, which
-//! source, what was dropped and why). It reads any layer of the map the same way: an object of a
-//! layer is near when its point (`p`), line (`line`) or rings (`rings`) come within the radius.
-
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -16,7 +10,6 @@ fn seg(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     super::pose::seg_dist(p, a, b)
 }
 
-/// distance from `p` to an object's geometry (0 inside its rings), None when it has none
 fn dist(o: &Value, p: [f64; 2]) -> Option<f64> {
     let mut best: Option<f64> = None;
     let mut take = |d: f64| best = Some(best.map_or(d, |b: f64| b.min(d)));
@@ -46,7 +39,6 @@ fn dist(o: &Value, p: [f64; 2]) -> Option<f64> {
     best
 }
 
-/// an object without its geometry arrays (kept short for reading)
 fn brief(o: &Value) -> Value {
     let mut o = o.clone();
     if let Some(m) = o.as_object_mut() {
@@ -60,14 +52,10 @@ fn brief(o: &Value) -> Value {
     o
 }
 
-/// the radius a probe takes by default: the farthest a photo's ground pixel is placed on the plan
-/// (defs/photos.toml ground.reach), so a probe at a photo's spot covers what its ground shows
 pub fn default_radius() -> Result<f64> {
     Ok(map::defs::load::<super::Def>("photos")?.ground.reach)
 }
 
-/// everything within `radius` of (x, y) in `<dir>/map.json`, nearest first, and the ledger's gaps
-/// and conflicts mentioning the layers found
 pub fn probe(dir: &Path, x: f64, y: f64, radius: f64) -> Result<Value> {
     let map: Value = serde_json::from_slice(&std::fs::read(dir.join("map.json")).context("map.json")?)?;
     let mut near = vec![];
@@ -80,7 +68,6 @@ pub fn probe(dir: &Path, x: f64, y: f64, radius: f64) -> Result<Value> {
     }
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     let layers: Vec<String> = near.iter().filter_map(|(_, v)| v["layer"].as_str().map(String::from)).collect();
-    // the ledger's notes on those kinds (its keys and lines name kinds in the singular, e.g. "barrier")
     let ledger: Value = std::fs::read(dir.join("ledger.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
     let mentions = |s: &str| layers.iter().any(|l| s.contains(l.trim_end_matches('s')));
     let gaps: Vec<Value> = ledger["gaps"].as_object().into_iter().flatten().filter(|(k, _)| mentions(k)).map(|(k, v)| json!({k.clone(): v})).collect();

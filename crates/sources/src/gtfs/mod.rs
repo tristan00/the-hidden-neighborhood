@@ -1,12 +1,3 @@
-//! GTFS transit feeds found through a feed catalogue (a CSV listing each feed's download URL and
-//! bounding box, as the Mobility Database publishes): the keyless or mirrored feeds whose box holds
-//! the place, local feeds (spanning at most `max_span_deg`) first and wider national/aggregate
-//! feeds only when local feeds yield no service here, smallest box first, each with its needed
-//! tables under the manifest's size cap. Remote archives are read by byte ranges (`zip::remote`)
-//! when the server supports them, checking `stops.txt` first and skipping `shapes.txt` and any feed
-//! with no stops near the place. Each stop becomes a claim through the manifest's rules (fields
-//! stop_id, stop_name, routes, route_type, departures, headway_s, service_date, feed, provider).
-
 pub mod csv;
 pub mod service;
 
@@ -30,13 +21,10 @@ struct Columns {
     auth: String,
     status: String,
     provider: String,
-    /// keyless mirror URL column (used even when the agency's own URL needs authentication)
     #[serde(default)]
     mirror: Option<String>,
-    /// ISO 3166-1 alpha-2 country code column (used to rank same-country national feeds first)
     #[serde(default)]
     country: Option<String>,
-    /// download URLs in order of preference (used when `auth` is keyless)
     urls: Vec<String>,
     min_lat: String,
     max_lat: String,
@@ -49,25 +37,16 @@ struct Columns {
 struct Params {
     catalogue: String,
     columns: Columns,
-    /// the data_type of a schedule feed
     data_type: String,
-    /// authentication types of a keyless feed
     keyless: Vec<String>,
-    /// statuses of feeds no longer published
     skip_status: Vec<String>,
-    /// a feed whose box spans more than this (degrees, either side) is national or wider
     max_span_deg: f64,
-    /// feeds read at most (smallest boxes first)
     max_feeds: usize,
-    /// a feed whose needed tables pack larger than this is not read (noted)
     max_feed_bytes: u64,
-    /// the largest table read from a feed (bytes, inflated)
     max_table_bytes: u64,
-    /// stops this far outside the square still count (m)
     pad_m: f64,
 }
 
-/// one catalogue entry
 struct Feed {
     id: String,
     provider: String,
@@ -77,8 +56,6 @@ struct Feed {
     same_country: bool,
 }
 
-/// the catalogue's feeds whose box holds the point: local (within `max_span_deg`) first, then wider
-/// national/aggregate feeds (same-country first), each ordered smallest box first
 fn candidates(p: &Params, text: &str, lat: f64, lon: f64, iso2: Option<&str>) -> Result<Vec<Feed>> {
     let t = Table::new(text)?;
     let c = &p.columns;
@@ -113,7 +90,6 @@ fn candidates(p: &Params, text: &str, lat: f64, lon: f64, iso2: Option<&str>) ->
     Ok(out)
 }
 
-/// the tables of a feed archive that `service` reads (never `shapes.txt`)
 const TABLES: &[&str] = &["stops.txt", "routes.txt", "trips.txt", "stop_times.txt", "calendar.txt", "calendar_dates.txt"];
 
 #[derive(Serialize, Deserialize)]
@@ -145,7 +121,6 @@ fn trim_ascii_bytes(mut s: &[u8]) -> &[u8] {
     s
 }
 
-/// find the `col`-th comma-separated field of an unquoted CSV line in raw bytes (zero allocations)
 #[inline]
 fn nth_csv_field(line: &[u8], col: usize) -> Option<&[u8]> {
     let mut start = 0usize;
@@ -162,9 +137,6 @@ fn nth_csv_field(line: &[u8], col: usize) -> Option<&[u8]> {
     (c == col).then(|| trim_ascii_bytes(&line[start..]))
 }
 
-/// stream-filter a CSV reader to only the header and rows whose `col_name` column is in `wanted`,
-/// scanning raw bytes with a single reusable line buffer (avoids inflating gigabyte tables or
-/// allocating millions of per-line Strings)
 fn filter_csv_col(mut reader: impl BufRead, col_name: &str, wanted: &HashSet<&[u8]>) -> Result<Vec<u8>> {
     let mut line = Vec::with_capacity(512);
     let n = reader.read_until(b'\n', &mut line)?;
@@ -210,7 +182,6 @@ fn filter_csv_col(mut reader: impl BufRead, col_name: &str, wanted: &HashSet<&[u
     Ok(out)
 }
 
-/// stable short hash of the sorted stop IDs near this place (keys derived filtered GTFS tables)
 fn stops_hash(stops: &[service::Stop]) -> String {
     let mut ids: Vec<&str> = stops.iter().map(|s| s.id.as_str()).collect();
     ids.sort_unstable();
@@ -222,7 +193,6 @@ fn stops_hash(stops: &[service::Stop]) -> String {
     net::hash_bytes(&buf)[..16].to_string()
 }
 
-/// extract distinct `trip_id` values present in a filtered `stop_times.txt`
 fn filter_trips_for_stop_times(trips_bytes: &[u8], stop_times: Option<&str>) -> Result<Vec<u8>> {
     let Some(st) = stop_times else { return Ok(trips_bytes.to_vec()) };
     let t = Table::new(st)?;
@@ -232,8 +202,6 @@ fn filter_trips_for_stop_times(trips_bytes: &[u8], stop_times: Option<&str>) -> 
     filter_csv_col(std::io::Cursor::new(trips_bytes), "trip_id", &wanted)
 }
 
-/// read needed tables of one feed, checking `stops.txt` first; returns `Ok((None, hit, note))` when
-/// the feed is skipped (too large or no stops near the place)
 fn load_feed(
     p: &Params,
     f: &Feed,
@@ -245,8 +213,6 @@ fn load_feed(
     let cdir_path = feeds_dir.join(format!("{prefix}_dir.json"));
     let zip_path = feeds_dir.join(format!("{prefix}.zip"));
 
-    // Prefer remote ZIP range reads (skips shapes.txt and stops early when no stop is near) unless a
-    // full local zip is already cached or the server rejects range requests.
     let remote_dir = if !zip_path.exists() {
         net::cached_json_index(&cdir_path, || {
             let src = zip::remote(&f.url)?;
@@ -326,7 +292,6 @@ fn load_feed(
         return Ok((Some((files, stops)), hit, None));
     }
 
-    // Fallback for servers that do not support HTTP range requests (or an already-cached whole zip)
     if !zip_path.exists() {
         let (size, _) = net::cached_json_index(&zip_path.with_extension("size.json"), || Ok(json!(net::size_of(&f.url)?)))
             .with_context(|| format!("feed {} ({})", f.id, f.provider))?;

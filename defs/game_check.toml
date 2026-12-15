@@ -1,11 +1,6 @@
-# The game check (crates/verify/src/game.rs; mapmaker game-check <dir>).
-# failures named per check (as defs/coherence.toml examples)
 examples = 8
-# walk classes (defs/game/grid.toml [classes]) measured as lawn on routes: soft is grass and planting
 lawn_classes = ["soft"]
 
-# the game plan (game_plan.png): the map's plan (defs/render/palette.toml) with the game layer over
-# it. Colours are for telling things apart, nothing more.
 [draw]
 path = [255, 255, 255]
 door = [255, 0, 255]
@@ -15,8 +10,6 @@ car = [90, 90, 90]
 den = [0, 0, 0]
 kingdom = [140, 0, 255]
 spawn = [0, 255, 255]
-# dot radius and line width (pixels)
 dot_px = 1.5
 line_px = 1.0
-# kingdom borders, wider than any map line so they read over road markings
 kingdom_px = 3.0

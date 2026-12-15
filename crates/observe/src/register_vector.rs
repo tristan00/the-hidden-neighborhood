@@ -1,11 +1,3 @@
-//! Vector sources registered as a whole (BLD5, LOT19, EVL-084): each source's claims of a kind are
-//! drawn on a grid as a mask (inside their outlines, or along their lines and outlines) and shifted by
-//! the offset that best correlates the mask with a reference: a raster expression (the lidar's
-//! heights: footprints onto the roofs they outline) or another kind's claims (parcel lines off the
-//! footprints' insides). The shift is measured from the data alone, applied to every claim of that
-//! source and kind before fusion, and recorded in the ledger with the correlations either side.
-//! Settings in defs/registration.toml [[vectors]].
-
 use crate::register::{Corr, Expr, RegDef};
 use anyhow::Result;
 use geo::MultiPolygon;
@@ -20,20 +12,14 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VectorPair {
-    /// the claim kind moved, source by source
     pub kind: String,
-    /// "inside" (1 inside an outline) or "edge" (1 within `edge_m` of a line or outline)
     pub moving: String,
-    /// a raster's name, or "claims:<kind>" (every source's claims of that kind)
     pub reference: String,
-    /// read from a raster (register.rs read), or "inside", "outside", "edge" of the claims
     pub reference_expr: String,
-    /// a source is moved only when it has at least this many claims of the kind
     pub min_claims: usize,
     pub edge_m: f64,
 }
 
-/// a grid of cells `step` apart, centred on the place, `n` cells either side
 #[derive(Clone, Copy)]
 struct Grid {
     n: i64,
@@ -49,7 +35,6 @@ impl Grid {
     }
 }
 
-/// the claims' mask on the grid: "inside" their outlines, "outside" them, or along their "edge"s
 fn mask(claims: &[&Claim], how: &str, g: &Grid, edge_m: f64) -> Vec<f64> {
     let mut m = vec![0.0; g.side() * g.side()];
     match how {
@@ -86,7 +71,6 @@ fn mask(claims: &[&Claim], how: &str, g: &Grid, edge_m: f64) -> Vec<f64> {
     m
 }
 
-/// set the cells inside an outline to 1
 fn fill(m: &mut [f64], mp: &MultiPolygon, g: &Grid) {
     let side = g.side();
     let x0 = (-g.n as f64 - 0.5) * g.step;
@@ -110,14 +94,12 @@ fn translate(c: &mut Claim, s: P) {
     }
 }
 
-/// shift each source's claims of each listed kind onto its reference
 pub fn run(facts: &mut [Claim], rasters: &[Raster], half: f64, ledger: &mut Ledger) -> Result<()> {
     let d: RegDef = map::defs::load("registration")?;
     let k = (d.max_shift_m / d.step_m).round() as i64;
     let inner = Grid { n: (half / d.step_m).floor() as i64, step: d.step_m };
     let outer = Grid { n: inner.n + k, step: d.step_m };
     for pair in &d.vectors {
-        // the reference on the inner grid: finite (i, j, value) samples
         let ref_pts: Vec<(i64, i64, f64)> = match pair.reference.strip_prefix("claims:") {
             Some(kind) => {
                 let refs: Vec<&Claim> = facts.iter().filter(|c| c.kind == kind).collect();
@@ -163,7 +145,6 @@ pub fn run(facts: &mut [Claim], rasters: &[Raster], half: f64, ledger: &mut Ledg
                 let mut c = Corr::default();
                 let pts = if coarse && stride > 1 { &ref_coarse } else { &ref_pts };
                 for &(i, j, rv) in pts {
-                    // the mask shifted by s reads its unshifted value at p - s
                     let mi = (i - sx + outer.n) as usize;
                     let mj = (j - sy + outer.n) as usize;
                     c.push(mv[mj * outer_side + mi], rv);

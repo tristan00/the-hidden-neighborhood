@@ -1,8 +1,3 @@
-//! The menu's widgets (VIS-160): buttons, choices (left and right cycle their options) and text
-//! fields, each with a procedural icon; Tab and Shift+Tab (or the up and down arrows) move the
-//! focus through them in order, Enter presses the focused one, a click focuses and presses. A press
-//! is read by the screen as the widget's id (`Focus::pressed`).
-
 use crate::def::MenuDef;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
@@ -12,7 +7,6 @@ use bevy::text::FontSource;
 use bevy::ui::UiGlobalTransform;
 use bevy::window::PrimaryWindow;
 
-/// loaded OS sans-serif UI fonts for crisp Unicode rendering across world place names
 #[derive(Resource, Clone, Default)]
 pub struct MenuFonts {
     pub regular: Handle<Font>,
@@ -79,22 +73,17 @@ pub struct Field {
     pub text: String,
 }
 
-/// the label text of a widget (a child)
 #[derive(Component)]
 pub struct Label;
 
-/// a vertically scrollable menu panel
 #[derive(Component)]
 pub struct ScrollPanel;
 
 #[derive(Resource, Default)]
 pub struct Focus {
     pub at: usize,
-    /// ids pressed this frame
     pub pressed: Vec<String>,
-    /// choices changed this frame: id and the option now chosen
     pub chosen: Vec<(String, usize)>,
-    /// fractional touchpad scroll accumulator for hovered choices
     pub scroll_acc: f32,
 }
 
@@ -110,7 +99,6 @@ pub enum Icon {
     Pick,
 }
 
-/// pre-baked procedural icon textures created once at startup (avoids leaking GPU images on redraw)
 #[derive(Clone)]
 pub struct Icons([Handle<Image>; 8]);
 
@@ -131,7 +119,6 @@ fn rgb(c: [u8; 3]) -> Color {
     Color::srgb_u8(c[0], c[1], c[2])
 }
 
-/// unit-aware discrete scroll step (-1, 0, or +1) with fractional accumulation for precision touchpads
 pub fn scroll_step(acc: &mut f32, scroll: &AccumulatedMouseScroll) -> i64 {
     if scroll.delta.y == 0.0 {
         return 0;
@@ -152,7 +139,6 @@ pub fn scroll_step(acc: &mut f32, scroll: &AccumulatedMouseScroll) -> i64 {
     }
 }
 
-/// semantic color for menu status banners (coral for errors, accent blue for active actions)
 pub fn status_color(msg: &str) -> Color {
     let lower = msg.to_ascii_lowercase();
     if lower.contains("failed") || lower.contains("error") || lower.contains("not found") || lower.contains("cannot") {
@@ -203,7 +189,6 @@ impl Icon {
     }
 }
 
-/// whether a point is inside a polygon (even-odd)
 fn inside(poly: &[[f32; 2]], p: [f32; 2]) -> bool {
     let mut on = false;
     for (k, a) in poly.iter().enumerate() {
@@ -215,8 +200,6 @@ fn inside(poly: &[[f32; 2]], p: [f32; 2]) -> bool {
     on
 }
 
-/// an icon drawn into an image: its polygons (defs/menu.toml [icons], in -1..1 with y up), the
-/// ink set where any covers a texel's centre
 pub fn icon_image(polys: &[Vec<[f32; 2]>], px: u32, ink: [u8; 3]) -> Image {
     let n = px as f32;
     let mut data = vec![0u8; (px * px * 4) as usize];
@@ -250,13 +233,11 @@ fn face(d: &MenuDef) -> Node {
     }
 }
 
-/// a button with an icon and a label
 #[allow(clippy::too_many_arguments)]
 pub fn button(c: &mut ChildSpawnerCommands, d: &MenuDef, fonts: &MenuFonts, icons: &Icons, id: &str, label: &str, i: Icon, order: usize) {
     button_styled(c, d, fonts, icons, id, label, i, order, false);
 }
 
-/// a primary-accent action button
 #[allow(clippy::too_many_arguments)]
 pub fn primary_button(c: &mut ChildSpawnerCommands, d: &MenuDef, fonts: &MenuFonts, icons: &Icons, id: &str, label: &str, i: Icon, order: usize) {
     button_styled(c, d, fonts, icons, id, label, i, order, true);
@@ -276,7 +257,6 @@ fn button_styled(c: &mut ChildSpawnerCommands, d: &MenuDef, fonts: &MenuFonts, i
     });
 }
 
-/// a choice among options, shown as "name: < option > (i/n)"
 #[allow(clippy::too_many_arguments)]
 pub fn choice(c: &mut ChildSpawnerCommands, d: &MenuDef, fonts: &MenuFonts, icons: &Icons, id: &str, name: &str, options: Vec<String>, at: usize, order: usize) {
     let img = icons.get(Icon::Pick);
@@ -287,7 +267,6 @@ pub fn choice(c: &mut ChildSpawnerCommands, d: &MenuDef, fonts: &MenuFonts, icon
     });
 }
 
-/// a text field
 pub fn field(c: &mut ChildSpawnerCommands, d: &MenuDef, fonts: &MenuFonts, icons: &Icons, id: &str, start: &str, order: usize) {
     let img = icons.get(Icon::Search);
     c.spawn((face(d), BackgroundColor(rgb(d.button)), BorderColor::all(rgb(d.button)), Widget { id: id.into(), order, primary: false }, Field { text: start.into() })).with_children(|b| {
@@ -296,7 +275,6 @@ pub fn field(c: &mut ChildSpawnerCommands, d: &MenuDef, fonts: &MenuFonts, icons
     });
 }
 
-/// tracks held arrow-key repeat so browsing long build/preset lists is effortless
 #[derive(Default)]
 pub struct KeyRepeat {
     key: Option<KeyCode>,
@@ -327,7 +305,6 @@ impl KeyRepeat {
     }
 }
 
-/// keys and clicks move the focus, press buttons, cycle choices and type into fields
 #[allow(clippy::too_many_arguments)]
 pub fn input(
     d: Res<MenuDef>,
@@ -382,8 +359,6 @@ pub fn input(
     let cursor = windows.single().ok().and_then(|w| w.physical_cursor_position());
     let hovered = cursor.and_then(|p| widgets.iter().find(|w| w.1.contains_point(*w.2, p)).map(|w| w.0.order));
     let hovered_is_choice = hovered.is_some_and(|ord| widgets.iter().any(|w| w.0.order == ord && w.5.is_some()));
-    // left-click focuses and activates buttons/choices (fields only focus, never auto-submit);
-    // right-click on a choice cycles backward
     let left_click = buttons.just_pressed(MouseButton::Left);
     let right_click = buttons.just_pressed(MouseButton::Right);
     if left_click || right_click {
@@ -401,7 +376,6 @@ pub fn input(
         focus.scroll_acc = 0.0;
         0
     };
-    // scroll overflowing menu panels with the mouse wheel (when not cycling a choice) or keyboard focus
     let wheel_px = if !hovered_is_choice && scroll.delta.y != 0.0 {
         match scroll.unit {
             MouseScrollUnit::Line => -scroll.delta.y * 36.0,

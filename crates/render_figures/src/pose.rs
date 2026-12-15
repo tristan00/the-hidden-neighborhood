@@ -1,9 +1,3 @@
-//! A figure's pose for a moment: the activity's or the mode's pose from the pose table (bone turns,
-//! a lowering, rocking cycles), the gait over it (feet planted on the ground under them, arms
-//! swinging against the legs, the body rising and falling), and what moves on its own (tail and
-//! ears, breathing, a look around, an old person's stoop). The animator carries the stride's phase
-//! and blends from one pose to the next over time; `pose_at` is the same without memory.
-
 use crate::body::Figure;
 use crate::defs::{motion, people, plans, poses, PoseDef};
 use crate::gait::{self, frac, Stride};
@@ -16,39 +10,26 @@ use anyhow::{Context, Result};
 use render_kit::Piece;
 use std::f64::consts::PI;
 
-/// modes whose pose replaces the activity's
 const OWN_POSE: &[&str] = &["climb", "air", "swim"];
 
 #[derive(Clone, Debug)]
 pub struct Pose {
-    /// each bone's turn from rest
     pub local: Vec<Quat>,
-    /// the root bones' move in the figure's frame (m)
     pub shift: V3,
-    /// where the figure stands and which way it faces
     pub body: Frame,
-    /// the prop held (empty: none)
     pub prop: String,
     pub stride: Option<Stride>,
 }
 
-/// what the pose is made from at a moment
 #[derive(Clone, Debug, Default)]
 pub struct State {
-    /// the share of the current stride (or the mode's own cycle)
     pub phase: f64,
-    /// seconds
     pub clock: f64,
-    /// shown speed (m/s)
     pub speed: f64,
-    /// 0-1
     pub sneak: f64,
-    /// pose keys and their weights
     pub mix: Vec<(String, f64)>,
 }
 
-/// the pose key a motion shows: the mode's own (climb, air, swim), else the activity's, else the
-/// mode's (squeeze), else none
 pub fn key(m: &Motion) -> String {
     let own = || motion().mode.get(&m.mode).map(|x| x.pose.clone()).unwrap_or_default();
     if OWN_POSE.contains(&m.mode.as_str()) {
@@ -60,7 +41,6 @@ pub fn key(m: &Motion) -> String {
     }
 }
 
-/// cycles a second of the stride or of the mode's own motion
 fn rate(fig: &Figure, m: &Motion, speed: f64, sneak: f64) -> Result<f64> {
     if OWN_POSE.contains(&m.mode.as_str()) {
         let md = motion().mode.get(&m.mode).with_context(|| format!("no mode {} in defs/render/figures_motion.toml", m.mode))?;
@@ -83,7 +63,6 @@ pub fn pose_at(fig: &Figure, m: &Motion, ground: &dyn Fn([f64; 2]) -> f64) -> Re
     compose(fig, m, &st, ground)
 }
 
-/// keeps the stride's phase, eases the shown speed and blends between poses
 #[derive(Clone, Debug, Default)]
 pub struct Animator {
     pub state: State,
@@ -123,7 +102,6 @@ impl Animator {
     }
 }
 
-/// add `w` times a pose's bone turns (degrees), mirrored onto `_r` twins when it says so
 fn apply(fig: &Figure, e: &mut [V3], pd: &PoseDef, w: f64, clock: f64, phase: f64) {
     let sk = &fig.skeleton;
     for (bone, v) in &pd.bones {
@@ -227,7 +205,6 @@ pub fn compose(fig: &Figure, m: &Motion, st: &State, ground: &dyn Fn([f64; 2]) -
     let planar = fig.level.gait != "full";
     let base_z = m.position[2];
     let ground_at = |p: [f64; 2]| if planar { base_z } else { ground(p) };
-    // on a slope a body with front and hind legs leans with the ground under them
     let mut rot = yaw;
     let (front, hind) = fig.legs.iter().fold((f64::MIN, f64::MAX), |(f, b), l| (f.max(sk.bones[l.upper].head[0]), b.min(sk.bones[l.upper].head[0])));
     if ground_mode && front > hind {
@@ -254,9 +231,6 @@ pub fn compose(fig: &Figure, m: &Motion, st: &State, ground: &dyn Fn([f64; 2]) -
                 (Some(s), Some(g)) => gait::foot(frac(st.phase + gait::offset(g, &leg.key)), s.duty, s.length, g.lift.unwrap_or(d.lift) * h),
                 _ => (0.0, 0.0),
             };
-            // the foot flat, its heel under the ankle, its middle passing under the ankle's rest
-            // place at mid-stance; ahead of the hip it pivots on the heel (toe up), behind on the
-            // toe (heel up), when the leg cannot reach it flat
             let heel = [bf.head[0], bf.head[1], toe[2]];
             let mut target = level.apply([toe[0] - 0.5 * (toe[0] - heel[0]) + dx, toe[1], toe[2]]);
             target[2] = ground_at([target[0], target[1]]) + toe[2] + lift;
@@ -281,19 +255,14 @@ pub fn compose(fig: &Figure, m: &Motion, st: &State, ground: &dyn Fn([f64; 2]) -
 }
 
 impl Figure {
-    /// each bone's placement in the world
     pub fn world(&self, pose: &Pose) -> Vec<Frame> {
         self.skeleton.world(&pose.local, pose.shift, &pose.body)
     }
 
-    /// the skinning matrices (column-major), one per bone, for skinning on the GPU against the
-    /// rest mesh in `pieces`
     pub fn bone_matrices(&self, pose: &Pose) -> Vec<[[f32; 4]; 4]> {
         self.skeleton.skinning(&self.world(pose)).iter().map(Frame::matrix).collect()
     }
 
-    /// the skinning matrix of the held prop (the rest mesh `prop` gives): the hand's, or for an
-    /// upright prop the body's turn carried to the hand; None with no prop
     pub fn prop_frame(&self, pose: &Pose) -> Result<Option<Frame>> {
         let Some(d) = poses().prop.get(&pose.prop) else { return Ok(None) };
         let bone = self.skeleton.index(&d.bone).with_context(|| format!("prop {} is held by {}, which a {} does not have", pose.prop, d.bone, self.kind))?;
@@ -306,7 +275,6 @@ impl Figure {
         Ok(Some(Frame { at: sub(world[bone].at, rot.rotate(self.skeleton.bones[bone].head)), rot }))
     }
 
-    /// the posed figure and its prop, skinned on the CPU, as pieces in the world
     pub fn draw(&self, pose: &Pose) -> Result<Vec<Piece>> {
         let mut frames = self.skeleton.skinning(&self.world(pose));
         let mut out = mesh::skin(&self.pieces, &frames);
@@ -322,7 +290,6 @@ impl Figure {
         Ok(out)
     }
 
-    /// where a rest point of the figure is carried by a pose, weighted to one bone
     pub fn carried(&self, pose: &Pose, bone: usize, p: V3) -> V3 {
         let frames = self.skeleton.skinning(&self.world(pose));
         carry(&frames, p, [bone as u16, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])

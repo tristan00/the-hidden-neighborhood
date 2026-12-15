@@ -1,7 +1,3 @@
-# Roof shapes read in the orthophoto by an imagery model (crates/observe_buildings/src/roof_imagery.rs,
-# BLD112): the class raster of sources/roof_class_owl.json, its classes in the manifest's order and
-# the OSM roof:shape each stands for. A footprint's shape needs 20 voting pixels (about 2 m2 at the
-# manifest's 0.3 m) and 60 % of them: judgment, a split vote says nothing (as roof.toml learn_share).
 raster = "roof_class_owl"
 band = "class"
 classes = ["none", "flat", "gabled", "hipped", "pyramidal", "skillion"]

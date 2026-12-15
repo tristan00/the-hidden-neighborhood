@@ -1,10 +1,3 @@
-//! Parts into a skinned mesh: a tube is a tapered capsule swept along a bone (a superellipse
-//! section, rounded ends), an ellipsoid a blob on a bone, a block a box (props). Each vertex is
-//! weighted to its bone and, near a tube's ends, to the bone it joins, so joints bend smoothly;
-//! weights sum to one. Colours follow each part's paint (upper and under colours by the way the
-//! surface faces, a tip, bands); strands stand out where a part asks for them. Skinning on the CPU
-//! turns the mesh and a pose into render_kit pieces.
-
 use crate::defs::Level;
 use crate::math::{add, cross, dot, len, lerp, mul, sub, unit, Frame, V3};
 use render_kit::{Mesh, Piece, Rgb};
@@ -13,10 +6,6 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 #[derive(Clone, Debug)]
 pub enum Shape {
-    /// from `a` to `b`, radii at each end (the second radius; the side one is times `aspect`),
-    /// superellipse exponent `n`
-    /// `cap`: how deep each end's rounded cap is, as a share of its radius (1 a half sphere, 0
-    /// flat, a cut hem)
     Tube { a: V3, b: V3, r: [f64; 2], aspect: [f64; 2], n: f64, cap: [f64; 2], end_dir: [Option<V3>; 2] },
     Ellipsoid { c: V3, radii: V3 },
     Block { c: V3, size: V3 },
@@ -31,27 +20,19 @@ pub struct Strands {
     pub colour: Rgb,
 }
 
-/// one part, its geometry in the figure's rest frame (m)
 #[derive(Clone, Debug)]
 pub struct Part {
     pub bone: usize,
     pub shape: Shape,
     pub material: String,
     pub colour: Rgb,
-    /// colour where the surface faces up more than the cut (normal z)
     pub over: Option<(Rgb, f64)>,
-    /// colour where it faces down more than the cut
     pub under: Option<(Rgb, f64)>,
-    /// colour over the last share of a tube
     pub tip: Option<(Rgb, f64)>,
-    /// every other of this many bands along a tube
     pub bands: Option<(Rgb, f64)>,
     pub strands: Option<Strands>,
-    /// bones a tube blends into at its start and its end
     pub blend: [Option<usize>; 2],
-    /// what clothing can cover (empty: nothing)
     pub tag: String,
-    /// the share of its bone's tube this part spans (a sleeve over part of an arm), for weights
     pub span: [f64; 2],
 }
 
@@ -61,7 +42,6 @@ impl Part {
     }
 }
 
-/// a skinned mesh in one material: smooth vertices with rest-space metric UVs and up to four bone weights
 #[derive(Clone, Debug, Default)]
 pub struct SkinPiece {
     pub material: String,
@@ -74,20 +54,16 @@ pub struct SkinPiece {
     pub indices: Vec<u32>,
 }
 
-/// vertices of one part before they join a piece
 #[derive(Default)]
 struct Raw {
     p: Vec<V3>,
     uv: Vec<[f32; 2]>,
-    /// share along the tube (weights, tips, bands)
     t: Vec<f64>,
     tris: Vec<[usize; 3]>,
-    /// (rows, stride) for seam-welded wrapped grids so first/last column normals stay seamless
     seam: Option<(usize, usize)>,
 }
 
 impl Raw {
-    /// a grid of rings (each `ring + 1` columns, the last duplicating the first with wrapped u)
     fn grid_wrapped(&mut self, rows: usize, ring: usize) {
         let stride = ring + 1;
         for k in 0..rows.saturating_sub(1) {
@@ -108,7 +84,6 @@ fn superellipse(phi: f64, n: f64) -> (f64, f64) {
     (c.signum() * c.abs().powf(e), s.signum() * s.abs().powf(e))
 }
 
-/// two unit vectors square to `d`: the first as near the figure's left (y) as can be
 pub fn section_axes(d: V3) -> (V3, V3) {
     let y = [0.0, 1.0, 0.0];
     let mut u = sub(y, mul(d, dot(y, d)));
@@ -137,8 +112,6 @@ fn tube(a: V3, b: V3, r: [f64; 2], aspect: [f64; 2], n: f64, cap: [f64; 2], end_
         if len(blend) > 1e-6 { unit(blend) } else { d }
     };
     let caps = (lv.rings / 2).max(2);
-    // (offset along the axis, radius, t along tube) of each ring; cap < 0 leaves that end open so
-    // meeting tubes at an internal joint share one bisector plane with zero crack or pinch crease
     let mut rows: Vec<(f64, f64, f64)> = vec![];
     if cap[0] >= 0.0 {
         for k in 0..caps {
@@ -209,7 +182,6 @@ fn block(c: V3, s: V3) -> Raw {
                 raw.uv.push([(a * s[i] * 0.5) as f32, (b * s[j] * 0.5) as f32]);
                 raw.t.push(0.5);
             }
-            // faces wound outward
             if side > 0.0 {
                 raw.tris.extend([[base, base + 1, base + 2], [base, base + 2, base + 3]]);
             } else {
@@ -228,7 +200,6 @@ fn normals(raw: &Raw, fallback: V3) -> Vec<V3> {
             n[i] = add(n[i], f);
         }
     }
-    // weld seam normals between column 0 and column ring so wrapped UVs have zero lighting seam
     if let Some((rows, stride)) = raw.seam {
         for k in 0..rows {
             let a = k * stride;
@@ -276,7 +247,6 @@ fn paint(part: &Part, n: V3, t: f64) -> Rgb {
             c = mix_rgb(c, col, smoothstep((start - 0.07).max(0.0), (start + 0.05).min(1.0), t));
         }
     }
-    // subtle dorsal-ventral anatomical shading for organic volume without crushing eyes
     if part.material != "figure_eye" {
         let shade = 0.90 + 0.12 * (0.5 + 0.5 * n[2].clamp(-1.0, 1.0));
         c = c.map(|v| (v as f64 * shade).round().clamp(0.0, 255.0) as u8);
@@ -284,8 +254,6 @@ fn paint(part: &Part, n: V3, t: f64) -> Rgb {
     c
 }
 
-/// bone weights of a point a share `t` along a part: its bone, blended toward the bones it joins
-/// over the `blend` share at each end (half and half at the joint)
 fn weights(part: &Part, t: f64, blend: f64) -> ([u16; 4], [f32; 4]) {
     let t = lerp(part.span[0], part.span[1], t);
     let mut j = [part.bone as u16, 0, 0, 0];
@@ -302,7 +270,6 @@ fn weights(part: &Part, t: f64, blend: f64) -> ([u16; 4], [f32; 4]) {
     (j, w.map(|x| x as f32))
 }
 
-/// the parts as skinned pieces, one per material
 pub fn build(parts: &[Part], lv: &Level, blend: f64) -> Vec<SkinPiece> {
     let mut out: BTreeMap<String, SkinPiece> = BTreeMap::new();
     for part in parts {
@@ -329,7 +296,6 @@ pub fn build(parts: &[Part], lv: &Level, blend: f64) -> Vec<SkinPiece> {
             let sl = s.len as f32;
             let strand_uvs = [[0.0, 0.0], [sw, 0.0], [sw * 0.5, sl]];
             for i in 0..raw.p.len() {
-                // skip duplicated seam column so strands aren't doubled along the UV seam
                 if let Some((_, stride)) = raw.seam {
                     if i % stride == stride - 1 {
                         continue;
@@ -345,7 +311,6 @@ pub fn build(parts: &[Part], lv: &Level, blend: f64) -> Vec<SkinPiece> {
                 let len_var = s.len * (0.78 + 0.40 * h0);
                 let lean_var = s.lean * (0.85 + 0.30 * h1);
                 let side = mul(unit(side), s.width * len_var * 0.5);
-                // double-sided quill with subtle deterministic variation so spines read naturally from all sides
                 let tip = add(raw.p[i], mul(unit(sub(n, mul(along, lean_var))), len_var));
                 let (j, w) = weights(part, raw.t[i], blend);
                 let col = s.colour.map(|v| (v as f64 * (0.86 + 0.24 * h0)).round().clamp(0.0, 255.0) as u8);
@@ -362,9 +327,6 @@ pub fn build(parts: &[Part], lv: &Level, blend: f64) -> Vec<SkinPiece> {
             }
         }
     }
-    // weld smooth normals and vertex colours across coincident open-joint rings meeting between
-    // adjacent parts of the same material (e.g. waist/belly/chest, upperarm/forearm, tail segments)
-    // while keeping hard block corners intact (dot > 0.35)
     for sp in out.values_mut() {
         let mut buckets: std::collections::HashMap<[i64; 3], Vec<usize>> = std::collections::HashMap::with_capacity(sp.positions.len());
         for (i, p) in sp.positions.iter().enumerate() {
@@ -405,7 +367,6 @@ pub fn build(parts: &[Part], lv: &Level, blend: f64) -> Vec<SkinPiece> {
     out.into_values().collect()
 }
 
-/// a rest point carried by the skinning frames with its weights
 pub fn carry(frames: &[Frame], p: V3, j: [u16; 4], w: [f32; 4]) -> V3 {
     let mut out = [0.0; 3];
     for k in 0..4 {
@@ -416,7 +377,6 @@ pub fn carry(frames: &[Frame], p: V3, j: [u16; 4], w: [f32; 4]) -> V3 {
     out
 }
 
-/// a rest normal rotated by the skinning frames with its weights
 fn carry_normal(frames: &[Frame], n: V3, j: [u16; 4], w: [f32; 4]) -> V3 {
     let mut out = [0.0; 3];
     for k in 0..4 {
@@ -432,7 +392,6 @@ fn carry_normal(frames: &[Frame], n: V3, j: [u16; 4], w: [f32; 4]) -> V3 {
     }
 }
 
-/// the skinned pieces posed by the skinning frames, keeping smooth normals and per-vertex colours
 pub fn skin(pieces: &[SkinPiece], frames: &[Frame]) -> Vec<Piece> {
     pieces
         .iter()
@@ -474,9 +433,7 @@ mod tests {
         assert_eq!(out.len(), 1);
         let m = &out[0].mesh;
         assert_eq!(m.colours, vec![[180, 90, 50], [230, 225, 220], [40, 40, 40]]);
-        // rest-space UVs stay pinned to the mesh regardless of world translation/rotation
         assert_eq!(m.uvs, vec![[0.1, 0.2], [0.4, 0.2], [0.1, 0.6]]);
-        // [1, 0, 0] rotated +90 deg about z -> [0, 1, 0]
         assert!(m.normals[0][1] > 0.99);
         assert!(m.normals[1][0] < -0.99);
         assert!(m.normals[2][2] > 0.99);

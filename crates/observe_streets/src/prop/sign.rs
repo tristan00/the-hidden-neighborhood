@@ -1,11 +1,3 @@
-//! Signs: each sign's code is kept with its code system, read from the code's own prefix (its
-//! catalogue) or, for a bare code, its shape (`defs/signs.toml`); the code's meaning gives the
-//! prop's kind and the system the face it is drawn with. A sign whose system nothing states takes
-//! the one most of this place's signs follow (inferred). A speed sign's legend is its code's
-//! bracketed number, else its own maxspeed, else its road's (inferred), with a unit only where the
-//! value states one; a street-name plate reads the named road beside it. A stop or give-way sign
-//! stating the direction it serves stands on the kerb of the side traffic keeps to, before the node.
-
 use super::{at, bearing, Def as PropDef};
 use map::claims::matches;
 use map::gx::{self, P};
@@ -19,7 +11,6 @@ use std::collections::BTreeMap;
 pub struct Def {
     catalogue: BTreeMap<String, String>,
     shapes: BTreeMap<String, Vec<String>>,
-    /// catalogue (or system, or "words") -> meaning -> code patterns
     code: BTreeMap<String, BTreeMap<String, String>>,
     face: BTreeMap<String, BTreeMap<String, String>>,
     kind: BTreeMap<String, String>,
@@ -31,7 +22,6 @@ pub struct Def {
     before: f64,
 }
 
-/// a bare code's shape: `A` a capital letter, `9` a run of digits, others as written, from the start
 fn shaped(code: &str, shape: &str) -> bool {
     let c: Vec<char> = code.chars().collect();
     let mut i = 0;
@@ -50,7 +40,6 @@ fn shaped(code: &str, shape: &str) -> bool {
     true
 }
 
-/// (table, system, core code, legend) of a sign code: its first sign, prefix and bracketed legend
 fn parse<'a>(code: &'a str, d: &Def) -> (String, String, String, String) {
     let first = code.split([',', ';']).next().unwrap_or("").trim();
     let (core, legend) = match first.split_once('[') {
@@ -74,7 +63,6 @@ fn meaning(table: &str, core: &str, d: &Def) -> Option<String> {
     d.code.get(table)?.iter().find(|(_, pat)| matches(Some(core), pat)).map(|(m, _)| m.clone())
 }
 
-/// the leading number of a value and the unit it states
 fn speed(v: &str, d: &Def) -> Option<(String, String)> {
     let n: String = v.trim().chars().take_while(|c| c.is_ascii_digit()).collect();
     if n.is_empty() {
@@ -143,7 +131,6 @@ pub fn run(w: &mut World, d: &Def, pd: &PropDef, props: &mut [Prop]) {
                 }
             }
         }
-        // a sign serving one direction stands on the kerb of the side traffic keeps to
         let side = &w.map.meta.driving_side;
         let dir = o.attrs.get("direction").cloned().unwrap_or_default();
         if matches(Some(&m), &d.approach) && !side.is_empty() && (dir == "forward" || dir == "backward") {
@@ -151,7 +138,6 @@ pub fn run(w: &mut World, d: &Def, pd: &PropDef, props: &mut [Prop]) {
                 let (q, along, _) = gx::line_closest(p, &l);
                 let (_, t) = gx::along(&l, along);
                 let mv = if dir == "forward" { t } else { gx::mul(t, -1.0) };
-                // the kerb on the traffic's right (right-hand traffic) or left
                 let right = side == "right";
                 let n = if right { gx::mul(gx::perp(mv), -1.0) } else { gx::perp(mv) };
                 let hw = if (dir == "forward") == right { s.half[1] } else { s.half[0] };
@@ -163,7 +149,6 @@ pub fn run(w: &mut World, d: &Def, pd: &PropDef, props: &mut [Prop]) {
             }
         }
     }
-    // a sign of no stated system takes the one most of this place's signs follow
     if let Some((sys, _)) = systems.iter().max_by_key(|x| x.1) {
         for &i in &unknown {
             let o = &mut props[i];

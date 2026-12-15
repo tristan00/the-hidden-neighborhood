@@ -1,9 +1,3 @@
-//! Held-out building attributes: stated heights, storeys, roof shapes and materials against the
-//! map building on the same footprint (ported from the earlier evaluation, `tools/eval_describer.py`
-//! roof, storeys, height and material scores). Each gives its counts, a confusion where the values
-//! are classes, the split by how the map got its value, and the trivial baseline beside it (always
-//! the commonest stated class, always the median stated value).
-
 use super::matching::overlap;
 use super::stats::{commonest, share, Cat, Num};
 use super::{def_num, def_range, Def, Holdout};
@@ -15,7 +9,6 @@ use observe::world::{Bld, World};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
-/// the map's buildings with their boxes, and the fused facts they came from
 pub(crate) struct Blds<'a> {
     w: &'a World,
     boxes: Vec<Option<Rect>>,
@@ -27,7 +20,6 @@ impl<'a> Blds<'a> {
     pub(crate) fn new(w: &'a World, share: f64) -> Self {
         Blds { w, boxes: w.bld.iter().map(|b| b.poly.bounding_rect()).collect(), facts: w.facts.get("building").iter().map(|c| (c.key(), c)).collect(), share }
     }
-    /// the map building covering more than `share` of a withheld footprint
     pub(crate) fn on(&self, a: &MultiPolygon) -> Option<&'a Bld> {
         let r = a.bounding_rect()?;
         let least = self.share * a.unsigned_area();
@@ -41,14 +33,12 @@ impl<'a> Blds<'a> {
             .max_by(|x, y| x.1.total_cmp(&y.1))
             .map(|(b, _)| b)
     }
-    /// the building's fused claim states one of the attributes (another source than the withheld one)
     pub(crate) fn stated(&self, b: &Bld, attrs: &str) -> bool {
         self.facts.get(&b.claim.key()).is_some_and(|c| attrs.split('|').any(|k| c.attrs.get(k).is_some_and(|v| !v.is_null())))
     }
     pub(crate) fn guessed(b: &Bld, name: &str) -> bool {
         b.b.inferred.iter().any(|x| x == name)
     }
-    /// an inferred value that is its class's: measured around the place, or the definition's own
     pub(crate) fn class_value(&self, param: &str) -> String {
         match self.w.ledger.params.get(param).map(|p| p.how) {
             Some("measured") => "inferred: its class's value measured around the place".into(),
@@ -79,7 +69,6 @@ impl<'a> Blds<'a> {
     }
 }
 
-/// stated heights (total and eave) and storeys against the map building on the same footprint
 pub(crate) fn heights(d: &Def, withheld: &[Claim], w: &World) -> Result<Value> {
     let within_one = d.within_one;
     let bs = Blds::new(w, d.building_match);
@@ -133,8 +122,6 @@ pub(crate) fn heights(d: &Def, withheld: &[Claim], w: &World) -> Result<Value> {
     }))
 }
 
-/// each stated roof shape against the roof of the map building on its footprint: the same shape,
-/// and the same kind (sloped or flat, `kinds` naming the sloped shapes)
 pub(crate) fn roofs(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Result<Value> {
     let bs = Blds::new(w, d.building_match);
     let wide = def_num("roof", &["max_pitched_width"])?.as_float().context("defs/concepts/roof.toml: max_pitched_width")?;
@@ -174,7 +161,6 @@ pub(crate) fn roofs(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Resu
     }))
 }
 
-/// a stated material (`attrs`: wall_material or roof_material) against the map building's
 pub(crate) fn materials(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Result<Value> {
     let bs = Blds::new(w, d.building_match);
     let (get, param): (fn(&Bld) -> &str, &str) = match h.attrs.as_str() {
@@ -203,4 +189,3 @@ pub(crate) fn materials(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> 
         "material": cat.out(),
     }))
 }
-

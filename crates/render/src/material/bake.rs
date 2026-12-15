@@ -1,9 +1,3 @@
-//! A painted canvas baked into the engine's textures: tone, a normal map from the relief, and one
-//! image holding the occlusion of hollows (red), roughness (green) and metalness (blue), each with
-//! its full chain of mip levels. Roughness grows in the smaller levels by how much the normals
-//! under a texel disagree (Toksvig 2005; Tokuyoshi & Kaplanyan 2019, the "specular anti-aliasing"
-//! of Filament), so bumps too fine to see turn into a rougher surface instead of shimmer.
-
 use super::paint::Canvas;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{Image, ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
@@ -18,22 +12,17 @@ pub struct BakeDef {
     pub hollow_directions: usize,
     pub hollow_steps: usize,
     pub anisotropy: u16,
-    /// alpha under which a covered texture's texel is cut away
     pub alpha_cutoff: f32,
 }
 
-/// the textures of one material; `tone_scale` brings the stored tone (0-1) back to its value
 pub struct Baked {
     pub tone: Image,
     pub normal: Image,
     pub orm: Image,
     pub tone_scale: f32,
-    /// the tone's alpha is the coverage: cut the outline at the cutoff
     pub cut: bool,
 }
 
-/// one mip level: per texel tone, the mean of the unit normals under it (not renormalised), the
-/// roughness and the occlusion
 struct Level {
     n: usize,
     tone: Vec<f32>,
@@ -48,13 +37,11 @@ fn wrap(i: isize, n: usize) -> usize {
     if n.is_power_of_two() { (i as usize) & (n - 1) } else { i.rem_euclid(n as isize) as usize }
 }
 
-/// how much of the sky above a texel its neighbours' relief leaves open (1 open)
 fn hollows(c: &Canvas, b: &BakeDef) -> Vec<f32> {
     let n = c.n;
     let texel = c.tile[0] / n as f32;
     let dirs = b.hollow_directions.max(1);
     let steps = b.hollow_steps.max(1);
-    // precompute (dx, dy, 1/r) sample offsets once per canvas instead of sin/cos/hypot per texel
     let offsets: Vec<Vec<(isize, isize, f32)>> = (0..dirs)
         .map(|d| {
             let a = TAU * d as f32 / dirs as f32;
@@ -128,7 +115,6 @@ fn half(l: &Level) -> Level {
             for c in 0..3 {
                 o.normal[at][c] = kids.iter().map(|&q| l.normal[q][c]).sum::<f32>() / k;
             }
-            // Toksvig: the shorter the mean normal, the wider the lobe
             let len = o.normal[at].iter().map(|v| v * v).sum::<f32>().sqrt().max(f32::EPSILON);
             let variance = (1.0 - len.min(1.0)) / len;
             let alpha = kids.iter().map(|&q| l.rough[q] * l.rough[q]).sum::<f32>() / k;
@@ -167,14 +153,10 @@ fn image(levels: &[Level], texel: impl Fn(&Level, usize) -> [f32; 4], b: &BakeDe
     img
 }
 
-/// the share of a level's texels at or over the cutoff
 fn kept(l: &Level, cutoff: f32) -> f32 {
     l.cover.iter().filter(|&&a| a >= cutoff).count() as f32 / l.cover.len() as f32
 }
 
-/// scales a smaller level's coverage so as many of its texels pass the cutoff as in the largest
-/// level: averaged coverage thins cut-out foliage with distance (Castano 2010, "Computing alpha
-/// mipmaps"); the scale is found by zero-allocation bisection
 fn keep_coverage(l: &mut Level, target: f32, cutoff: f32) {
     let (mut lo, mut hi) = (0.0f32, 1.0 / cutoff.max(f32::EPSILON));
     let inv_len = 1.0 / l.cover.len() as f32;
@@ -192,7 +174,6 @@ fn keep_coverage(l: &mut Level, target: f32, cutoff: f32) {
     }
 }
 
-/// the textures of a painted canvas, for a metallic material or not
 pub fn bake(c: Canvas, metallic: bool, b: &BakeDef) -> Baked {
     let cut = c.cover.is_some();
     let scale = c.tone.iter().copied().fold(f32::EPSILON, f32::max);

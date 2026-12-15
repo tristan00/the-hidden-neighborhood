@@ -1,12 +1,3 @@
-//! Building parts the lidar shows where none are mapped: a footprint whose roof stands at heights
-//! parted by steps (a lower wing, an attached garage, a two-level block). Roof samples next to each
-//! other join when their heights differ by less than `step_m` (a pitched roof rises far less than
-//! that between neighbouring samples); the joined zones holding a part's area are its parts. Every
-//! sample of the footprint goes to the nearest zone; each zone's cells become an outline clipped to
-//! the footprint; each part's roof is read from its own samples (roof_lidar), its top measured. A
-//! footprint with a zone standing on the ground (an open court the outline wrongly covers) is not
-//! parted. Parts are marked inferred: their outlines are where the lidar's steps are, not mapped.
-
 use crate::building::Def as BDef;
 use crate::roof_lidar::{self, sample::Lidar};
 use map::grid::Mask;
@@ -20,15 +11,10 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// neighbouring samples differing by at least this (m) are parted by a step
     step_m: f64,
-    /// a part holds at least this much roof (m2)
     min_area: f64,
-    /// a zone lower than this (m) over the ground is ground, not roof
     min_height: f64,
-    /// outlines' cell steps simplified away within this (m)
     simplify: f64,
-    /// at most this many parts
     max_parts: usize,
 }
 
@@ -46,7 +32,6 @@ fn find(p: &mut [usize], i: usize) -> usize {
     r
 }
 
-/// the zones of a roof's samples on their grid: each sample's zone, the zones' sizes
 fn zones(pts: &[[f64; 3]], step: f64, step_m: f64) -> Vec<usize> {
     let key = |p: &[f64; 3]| ((p[0] / step).floor() as i64, (p[1] / step).floor() as i64);
     let at: std::collections::HashMap<(i64, i64), usize> = pts.iter().enumerate().map(|(i, p)| (key(p), i)).collect();
@@ -107,7 +92,6 @@ pub fn run(w: &mut World) -> Result<()> {
             }
             big.sort_by(|a, c| median(c).total_cmp(&median(a)));
             big.truncate(d.max_parts);
-            // every footprint cell to its nearest zone, spread one ring of cells at a time (level-synchronous BFS)
             let Some(bb) = geo::BoundingRect::bounding_rect(&b.poly) else { return (0, 0, 0) };
             let (x0, y0) = ((bb.min().x / step).floor() * step - step, (bb.min().y / step).floor() * step - step);
             let nx = ((bb.max().x - x0) / step).ceil() as usize + 1;
@@ -175,7 +159,6 @@ pub fn run(w: &mut World) -> Result<()> {
                 for c in 0..total {
                     m.v[c] = label[c] == Some(z);
                 }
-                // grown by a cell so the clip keeps the true walls; higher zones first keep the overlap
                 let shape = gx::clean(gx::minus(&gx::inter(&geo::Buffer::buffer(&m.polys(d.simplify), step), &b.poly), &placed));
                 if shape.unsigned_area() < d.min_area {
                     continue;

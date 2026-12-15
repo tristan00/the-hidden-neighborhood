@@ -1,10 +1,5 @@
-//! The map's integrity, checked before it is written: every coordinate finite, every ring with at
-//! least a triangle's corners, every height and level count non-negative and finite. A map that
-//! fails is not written: the failures name the objects.
-
 use crate::schema::Map;
 
-/// fewest corners a ring has to enclose anything
 const RING_CORNERS: usize = 3;
 
 fn bad_pts<'a>(pts: impl IntoIterator<Item = &'a [f64; 2]>) -> bool {
@@ -19,7 +14,6 @@ fn bad_value(v: f64) -> bool {
     !v.is_finite() || v < 0.0
 }
 
-/// what is wrong with the map, one line per object; empty when it may be written
 pub fn check(m: &Map) -> Vec<String> {
     let mut out = vec![];
     for (i, b) in m.buildings.iter().enumerate() {

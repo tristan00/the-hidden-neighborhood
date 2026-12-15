@@ -1,14 +1,7 @@
-//! A chunk's mesh packed for the GPU (VIS-188): vertices shared by the triangles that meet at them
-//! (a flat-shaded quad's two triangles share two corners) behind an index list, 16-bit where it
-//! fits; normals and tangents in two 16-bit numbers each (octahedral), the colour and sky in half
-//! floats. Positions stay full floats: meshes of different materials meet along shared edges, and
-//! each compressing its own box would open hairline cracks between them.
-
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{AttributeQuantization, Indices, MeshAttributeCompressionFlags, MeshCompressionArgs, PrimitiveTopology};
 use bevy::prelude::*;
 
-/// a triangle list's vertices, three a triangle
 pub struct Vertices {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
@@ -82,8 +75,6 @@ fn dedup_into(
     const EMPTY: u64 = u64::MAX;
     let n = v.positions.len();
     let cap = (n * 2) / 3 + 1;
-    // compact open-addressing table: each slot holds `(tag32 << 32) | out_idx` (8 B vs ~80 B for
-    // storing 72-byte vertex keys inline in a HashMap)
     let mut table_len = (cap.max(8) * 2).next_power_of_two();
     let mut table = vec![EMPTY; table_len];
     let mut mask = table_len - 1;
@@ -145,9 +136,6 @@ fn empty_vertices(cap: usize) -> Vertices {
     }
 }
 
-/// the mesh with each distinct vertex once and the triangles as indices; mega-chunks are split
-/// at the chunk level in `stream::spawn` so every slice deduplicates in one L3-friendly open-
-/// addressing table across all cores without extra shard/bucket buffers
 pub fn indexed(v: &Vertices) -> Packed {
     let n = v.positions.len();
     let cap = (n * 2) / 3 + 1;
@@ -157,8 +145,6 @@ pub fn indexed(v: &Vertices) -> Packed {
     Packed { v: out, indices }
 }
 
-/// build a fast unindexed GPU mesh without vertex-dedup hashing or compression (for dynamic
-/// per-frame / frequently-rebuilt geometry such as animated figures, traffic, and grass patches)
 pub fn dynamic(v: Vertices) -> Mesh {
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, v.positions)
@@ -175,8 +161,6 @@ pub struct Packed {
 }
 
 impl Packed {
-    /// the engine mesh, normals, tangents and colours compressed (the engine's own vertex stage
-    /// decodes them)
     pub fn compressed(self) -> Mesh {
         let Packed { v, indices } = self;
         let m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
@@ -194,7 +178,6 @@ impl Packed {
         };
         match m.compressed_mesh(&args) {
             Ok(m) => m,
-            // what failed to compress stays as it was: the mesh still draws
             Err((m, _)) => m,
         }
     }

@@ -1,6 +1,3 @@
-//! Source manifests (`sources/*.json`): how to get a dataset or model output, what it covers, and
-//! how its records become claims. Adding a source is adding a manifest.
-
 use crate::lexicon::{self, Lex};
 use map::claims::matches;
 use anyhow::{bail, Context, Result};
@@ -12,45 +9,26 @@ use std::path::Path;
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
-    /// tag -> pattern (see `claims::matches`); all must hold
     #[serde(rename = "match")]
     pub when: BTreeMap<String, String>,
     pub kind: String,
-    /// which geometry the rule takes: point, line, area
     pub geom: String,
-    /// claim attribute -> source field ("a|b": the first one present)
     #[serde(default)]
     pub attrs: BTreeMap<String, String>,
-    /// constant attributes
     #[serde(default)]
     pub set: BTreeMap<String, Value>,
-    /// rules in one group: the first that matches a record wins
     #[serde(default)]
     pub group: Option<String>,
-    /// code tables: claim attribute -> [pattern, value] pairs, the first matching pattern gives the
-    /// value (registers publish codes, not words). A code no pair matches is not guessed: the
-    /// attribute is left out and kept as `<attr>_unread` for the concept to report.
     #[serde(default)]
     pub codes: BTreeMap<String, Vec<(String, Value)>>,
-    /// attributes computed from the record's values: claim attribute -> [operator, operand,
-    /// operand] with operator "-" (difference), "*" (scale), or "+" (string concatenation, e.g.
-    /// house number + letter "25" + "A" -> "25A"); an operand is a field name or literal.
-    /// Absent operands leave the attribute unchanged (nothing is guessed).
     #[serde(default)]
     pub derive: BTreeMap<String, (String, Value, Value)>,
-    /// word tables (see `lexicon`): claim attribute -> the publisher's words or codes -> the map's
-    /// words, applied after `codes`; an unlisted value is kept as `<attr>_unread`. Attributes whose
-    /// name starts with `_` are working values (a field a derived attribute reads), never emitted.
     #[serde(default)]
     pub words: BTreeMap<String, Lex>,
-    /// values a publisher writes for "not stated" (a pattern, see `claims::matches`, e.g. CBS's
-    /// -99997 for a figure kept secret): a field holding one counts as absent for this rule
     #[serde(default)]
     pub missing: Option<String>,
 }
 
-/// a number from a record's field (numbers and numeric text; "a|b": the first of them present)
-/// or a constant operand
 pub fn operand(fields: &BTreeMap<String, Value>, o: &Value) -> Option<f64> {
     let v = match o {
         Value::String(f) => f.split('|').find_map(|f| fields.get(f).filter(|v| !v.is_null()))?,
@@ -70,51 +48,30 @@ pub struct Manifest {
     pub id: String,
     pub name: String,
     pub license: String,
-    /// where the values in this manifest come from (code tables, field meanings), for the reader
     #[serde(default)]
     #[allow(dead_code)]
     pub notes: Vec<String>,
-    /// facts (fused into the map), evidence (only measures values), raster, verification, game
-    /// (read by the game layer only, never by the map builder)
     pub role: String,
     pub adapter: String,
     pub priority: i64,
-    /// per-attribute priorities over `priority` where this source is a better or worse authority for
-    /// one attribute than for the rest (EVL-088: a measured height beats a tagged one, not a material)
     #[serde(default)]
     pub authority: std::collections::BTreeMap<String, i64>,
-    /// "global", or a list of [south, west, north, east] boxes
     pub coverage: Value,
-    /// the countries the service covers (defs countries.toml codes): a place outside them is out
-    /// of coverage even inside a box (national services answer fill or errors abroad)
     #[serde(default)]
     pub countries: Vec<String>,
-    /// a point (lat, lon) inside the coverage where the source answers with data: `mapmaker probe
-    /// --all` asks every source there, so coverage is checked wherever the test places are
     #[serde(default)]
     pub sample: Option<[f64; 2]>,
-    /// claim kinds the source maps completely where it covers: there, a missing object of the kind
-    /// means there is none, and fill does not add one (observe and fill read it from the ledger)
     #[serde(default)]
     pub complete: Vec<String>,
-    /// rasters that make this source unneeded: it is fetched after the others, and only when none
-    /// of them gave a raster of these names here (a coarser model kept for where a survey is missing)
     #[serde(default)]
     pub unless: Vec<String>,
-    /// sources whose claims this one reads (the QIDs tagged on OSM buildings, the speed limits on
-    /// OSM roads): it is fetched after them and given their claims; a source named here must not
-    /// itself read others
     #[serde(default)]
     pub reads: Vec<String>,
-    /// for a raster: the name concepts know it by (several sources covering different countries
-    /// provide the same raster); the id when absent
     #[serde(default)]
     pub provides: Option<String>,
     pub tile_zoom: u32,
-    /// for evidence: the radius around the place the source covers
     #[serde(default)]
     pub radius_m: Option<f64>,
-    /// take the rules of another manifest
     #[serde(default)]
     pub rules_from: Option<String>,
     #[serde(default)]
@@ -126,8 +83,6 @@ pub struct Manifest {
 pub const ROLES: &[&str] = &["facts", "evidence", "raster", "verification", "game"];
 
 impl Manifest {
-    /// the boxes reach the square and, where the manifest names countries, the place (`country`,
-    /// the country at its centre) is in one of them
     pub fn covers(&self, s: f64, w: f64, n: f64, e: f64, country: Option<&str>) -> bool {
         if !self.countries.is_empty() && !country.is_some_and(|c| self.countries.iter().any(|x| x == c)) {
             return false;
@@ -142,7 +97,6 @@ impl Manifest {
         }
     }
 
-    /// Apply the rules to one record's fields; returns (kind, attrs) for each claim it makes.
     pub fn apply(&self, fields: &BTreeMap<String, Value>, geom: &str) -> Vec<(String, BTreeMap<String, Value>)> {
         let txt = |k: &str| -> Option<String> {
             match fields.get(k)? {
@@ -179,8 +133,6 @@ impl Manifest {
                     a.insert(attr.clone(), v.clone());
                 }
             }
-            // an operand names a field, or an attribute derived before it (in name order: a working
-            // value "_h_ft" before "height")
             for (attr, (op, x, y)) in &r.derive {
                 if op == "+" {
                     let s = |o: &Value| match o {
@@ -217,7 +169,6 @@ impl Manifest {
                     Some((_, v)) if !v.is_null() => {
                         a.insert(attr.clone(), v.clone());
                     }
-                    // a code the table names as stating nothing (unknown, undetermined)
                     Some(_) => {}
                     None => {
                         a.insert(format!("{attr}_unread"), raw);
@@ -225,7 +176,6 @@ impl Manifest {
                 }
             }
             for (attr, l) in &r.words {
-                // tables are read when the manifests are loaded (load_all), so this one is inline
                 if let Lex::Inline(t) = l {
                     lexicon::translate(&mut a, &[(attr.clone(), t.clone())].into());
                 }
@@ -238,12 +188,10 @@ impl Manifest {
 }
 
 impl Manifest {
-    /// whether the sample point lies in the manifest's boxes (its countries are checked by probing)
     pub fn sample_in_boxes(&self) -> bool {
         self.sample.is_some_and(|[la, lo]| self.covers(la, lo, la, lo, self.countries.first().map(|c| c.as_str())))
     }
 
-    /// the raster's name for concepts
     pub fn raster_name(&self) -> String {
         self.provides.clone().unwrap_or_else(|| self.id.clone())
     }
@@ -310,4 +258,3 @@ mod tests {
         assert_eq!(m.apply(&without_letter, "point")[0].1["housenumber"], json!("25"));
     }
 }
-

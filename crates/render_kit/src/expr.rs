@@ -1,8 +1,3 @@
-//! A value in a part table: a number, or an expression over the drawn object's own measures (its
-//! height `h`, width `w`, depth `d`, and any number among its attributes): `"h - 0.2"`,
-//! `"floor(w / 0.12)"`, `"max(d, 0.3)"`. Operators + - * / and parentheses; functions floor, min,
-//! max.
-
 use serde::{Deserialize, Deserializer};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -96,7 +91,6 @@ impl V {
         }
     }
 
-    /// the value for an object whose measures `var` gives
     pub fn of(&self, var: &dyn Fn(&str) -> Option<f64>) -> Result<f64, String> {
         match &self.0 {
             Inner::N(x) => Ok(*x),
@@ -104,7 +98,6 @@ impl V {
         }
     }
 
-    /// fast evaluation with pre-resolved `w`, `d`, `h`, and optional repeat index `i`
     #[inline]
     pub fn eval_fast(&self, w: f64, d: f64, h: f64, i: Option<f64>, var: &dyn Fn(&str) -> Option<f64>) -> Result<f64, String> {
         match &self.0 {

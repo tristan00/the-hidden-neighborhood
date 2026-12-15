@@ -1,41 +1,23 @@
-# The camera of the 3D view (crates/render/src/camera.rs).
-# vertical field of view (degrees)
 fov = 70.0
 near = 0.1
-# eye height over the ground (m)
 eye = 1.6
-# in play mode: eye height as a share of the tracked body's height, at least min_eye (m)
 eye_ratio = 0.9
 min_eye = 0.2
-# top view: metres across, range when zoomed with the wheel, camera height
 top_span = 220.0
 top_span_range = [40.0, 600.0]
 top_height = 600.0
-# the walker's body as the camera keeps it out of solids: a column of spheres this wide (m), the
-# shoulder half-width of an adult (ISO 7250-1, shoulder breadth about 0.4-0.5 m)
 body_radius = 0.25
-# third person: the camera this far behind the walker's eye along the view (m), slight framing lift
-# over the eye (m), at least clearance in front of solids (m), and ease-out time constant (s)
 follow = 4.0
 third_lift = 0.25
 clearance = 0.2
 arm_recover_s = 0.18
-# play-mode camera smoothing time constant (s) to remove 20 Hz sim tick stutter, and jump distance
-# above which the camera snaps immediately (m)
 follow_smooth_s = 0.06
 snap_m = 5.0
-# free-camera velocity easing, keyboard turn easing, viewpoint glide duration (s), and sprint FOV kick (deg)
 move_smooth_s = 0.07
 turn_smooth_s = 0.05
 glide_s = 0.45
 run_fov_boost = 3.5
 
-# Named viewpoints and route markers (crates/render/src/camera/views.rs). The eye stands off from
-# each kind of target by [distance, height over it] (m): close enough that the thing fills a good
-# part of a 70 degree view, at a person's eye height or over a wall where the target is low; a
-# roof gap and a pipe from higher up, over the roofs.
-# Zoom (crates/render/src/camera/zoom.rs): the wheel zooms 1-4 times (a 70 degree view down to
-# about 19 degrees, a short telephoto; the third-person camera from 4 m to 1 m behind), by 1.25 a step
 [zoom]
 range = [1.0, 4.0]
 step = 1.25
@@ -43,18 +25,11 @@ smooth_s = 0.10
 
 [views]
 stand_off = { gap = [4.0, 1.6], hole = [3.0, 1.2], pipe = [6.0, 1.0], roof_gap = [8.0, 4.0], garden = [10.0, 3.0], street = [15.0, 1.6], shop = [8.0, 0.0] }
-# a way narrower than an adult's shoulders (ISO 7250-1, about 0.4 m: camera.toml body_radius) is a
-# hole a person cannot use
 hole_width = 0.4
-# a room from 2.5-4.5 m from its tallest piece (a person standing across a room: the remote's
-# picker), 0.5 m clear of the walls (a person's shoulder half-width with room to turn), at eye height,
-# tried every 0.5 m
 room = [2.5, 4.5]
 room_clear = 0.5
 room_eye = 1.6
 room_step = 0.5
 room_bearings = 16
-# markers in a signal amber (the amber of EN 12352 warning lights)
 marker_colour = [1.0, 0.8, 0.1]
-# a marker: a sphere of 0.3 m, 1.0 m over its target
 marker = [0.3, 1.0]

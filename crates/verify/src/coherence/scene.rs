@@ -1,5 +1,3 @@
-//! What every family reads: the map's streets, buildings and lots as polygons, and the ground grid.
-
 use super::grid::{self, Grid};
 use super::Def;
 use map::claims::matches;
@@ -12,32 +10,19 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CommonDef {
-    /// cell of the ground grid (m)
     pub cell: f64,
-    /// spacing of samples along lines (m)
     pub sample: f64,
-    /// surface kinds a carriageway is drawn with
     pub carriageway_surfaces: String,
-    /// surface kinds one walks on
     pub walk_surfaces: String,
-    /// street classes that are walking surface
     pub walk_classes: String,
-    /// surface kinds a vehicle drives on
     pub drivable_surfaces: String,
-    /// surfaces a walk may take across a built lot (shared drives)
     pub drive_through: String,
     pub water_surfaces: String,
-    /// building classes people live in
     pub home_classes: String,
-    /// door kinds of a garage
     pub garage_doors: String,
-    /// two things this close (m) touch
     pub touch: f64,
-    /// footprint over a carriageway, shrub over a building, overlap of two areas tolerated (m²)
     pub overlap_area: f64,
-    /// length of a line on a surface it must stay off tolerated (m)
     pub overlap_len: f64,
-    /// a standing thing may stand this far (m) inside a carriageway's edge
     pub stand_slack: f64,
 }
 
@@ -45,25 +30,17 @@ pub(crate) struct Scene<'a> {
     pub map: &'a Map,
     pub game: Option<&'a GameLayer>,
     pub half: f64,
-    /// each street's carriageway strip (half widths), in street order
     pub strips: Vec<MultiPolygon>,
-    /// the ground of every street off bridges
     pub street_ground: MultiPolygon,
-    /// carriageways of streets with traffic lanes, off bridges
     pub carriage: MultiPolygon,
-    /// ... less `stand_slack` inside their edge: a thing standing right at the kerb is within the
-    /// error of both positions
     pub deep: MultiPolygon,
-    /// every street out to its property line
     pub outer: MultiPolygon,
     pub road_surf: MultiPolygon,
     pub decks: MultiPolygon,
     pub bpolys: Vec<MultiPolygon>,
     pub blds: MultiPolygon,
     pub lot_polys: Vec<MultiPolygon>,
-    /// lots whose holes hold other lots: their parent parcel (common land)
     pub parents: Vec<bool>,
-    /// sidewalk bands: street, side (0 left, 1 right), band
     pub sidewalks: Vec<(usize, usize, MultiPolygon)>,
     pub grid: Grid,
 }
@@ -76,17 +53,14 @@ pub(crate) fn pt(q: [f64; 2]) -> P {
     P { x: q[0], y: q[1] }
 }
 
-/// a place on the map, for failure texts
 pub(crate) fn at(p: P) -> String {
     format!("({:.0}, {:.0})", p.x, p.y)
 }
 
-/// a polygon's place, for failure texts
 pub(crate) fn at_poly(m: &MultiPolygon) -> String {
     geo::InteriorPoint::interior_point(m).map(|q| at(q.0)).unwrap_or_default()
 }
 
-/// the band of a street's side between `from` and `to` metres off its line (side 0 left, 1 right)
 pub(crate) fn band(s: &Street, side: usize, from: f64, to: f64) -> MultiPolygon {
     let l = pts(&s.line);
     if side == 0 {
@@ -106,7 +80,6 @@ impl<'a> Scene<'a> {
         let carriage = off_bridge(&|s| s.lanes > 0);
         let deep = gx::union_all(&map.streets.iter().zip(&strips).filter(|(s, _)| !s.bridge && !s.context && s.lanes > 0).map(|(_, m)| geo::Buffer::buffer(m, -c.stand_slack)).collect::<Vec<_>>());
         let outer = gx::union_all(&map.streets.iter().filter(|s| !s.context).map(|s| gx::strip(&pts(&s.line), s.half[0] + s.verge[0] + s.sidewalk[0], s.half[1] + s.verge[1] + s.sidewalk[1])).collect::<Vec<_>>());
-        // street_surface draws unpaved carriageways as kind "bare" with source "street"
         let road_surf = gx::union_all(&map.surfaces.iter().filter(|s| matches(Some(&s.kind), &c.carriageway_surfaces) || (s.source == "street" && s.kind == "bare")).map(|s| gx::poly_of(&s.rings)).collect::<Vec<_>>());
         let decks = gx::union_all(&map.bridges.iter().map(|b| gx::poly_of(&b.rings)).collect::<Vec<_>>());
         let bpolys: Vec<MultiPolygon> = map.buildings.iter().map(|b| gx::poly_of(&b.rings)).collect();
@@ -135,19 +108,15 @@ impl<'a> Scene<'a> {
         sc
     }
 
-    /// a point on the map
     pub fn inside(&self, p: P) -> bool {
         p.x.abs() <= self.half && p.y.abs() <= self.half
     }
 
-    /// whether a polygon reaches the map's edge (it was cut there: what reaches it may lie beyond)
     pub fn cut_by_edge(&self, m: &MultiPolygon) -> bool {
-        // coordinates are written to the map's decimals: one unit of the last decimal is the edge
         let e = 1.0 / map::units::decimal_scale(gx::gd().decimals);
         m.0.iter().any(|p| p.exterior().0.iter().any(|q| q.x.abs() >= self.half - e || q.y.abs() >= self.half - e))
     }
 
-    /// the lots a building stands on
     pub fn lots_of(&self, b: usize) -> Vec<usize> {
         self.map.lots.iter().enumerate().filter(|(_, l)| l.buildings.contains(&b)).map(|(i, _)| i).collect()
     }
@@ -178,7 +147,6 @@ impl<'a> Scene<'a> {
                 self.grid.mark(&s.rings, b);
             }
         }
-        // built lots, parents aside: a parent parcel is how its lots are reached
         for j in 0..map.lots.len() {
             if !map.lots[j].buildings.is_empty() && !self.parents[j] {
                 let mut ks = vec![];

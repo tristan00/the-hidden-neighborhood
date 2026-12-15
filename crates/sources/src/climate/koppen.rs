@@ -1,8 +1,3 @@
-//! The Koppen-Geiger class of a place from its twelve monthly mean temperatures and precipitation
-//! totals, by Peel et al. (2007), Table 1, in the order of Beck et al. (2018) (defs/climate.toml).
-//! Summer is the warmer of the two half-years the rule compares, so nothing depends on which side
-//! of the equator the place is.
-
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -42,8 +37,6 @@ fn min(v: impl Iterator<Item = f64>) -> f64 {
 }
 
 impl Koppen {
-    /// the class code (e.g. "Cfa") from monthly mean temperatures (C) and precipitation (mm),
-    /// January first; empty when the series are not of the months the half-years name
     pub fn class(&self, t: &[f64], p: &[f64]) -> String {
         let months = self.half_years.iter().flatten().count();
         if self.half_years.len() != 2 || t.len() != months || p.len() != months || self.half_years.iter().flatten().any(|&m| m == 0 || m > months) {
@@ -88,7 +81,6 @@ impl Koppen {
         }
         let group = if tcold > self.cold_tcold { "C" } else { "D" };
         if thot <= self.temperate_thot {
-            // hottest month exactly at the E/C limit: Table 1 leaves it unclassed
             return String::new();
         }
         let season = if psdry < self.dry_summer_p && psdry < pwwet / self.dry_summer_divisor {

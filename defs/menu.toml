@@ -1,7 +1,3 @@
-# The menu (crates/menu): title screen, location picker, build and play launcher. Never part of a
-# build or a frame. Sizes in logical px, times in s, colours sRGB.
-
-# the window: 1280 x 720 (the viewer's default window, defs/render/window.toml)
 title = "The Hidden Neighborhood"
 window = [1280, 720]
 font_size = 16.0
@@ -12,7 +8,6 @@ text = [240, 240, 236]
 muted_text = [165, 175, 192]
 panel = [10, 12, 16, 210]
 panel_border = [90, 100, 120]
-# widgets: the face of a button, hovered, focused, primary accent, focus border, and border width
 button = [36, 40, 48]
 button_hover = [52, 60, 74]
 button_focus = [70, 96, 140]
@@ -21,15 +16,9 @@ button_primary_hover = [56, 114, 174]
 button_primary_focus = [78, 138, 204]
 border_focus = [140, 185, 245]
 border_px = 2.0
-# the icons drawn beside buttons (procedural, widgets.rs): side in px, ink colour
 icon_px = 14.0
 icon_ink = [240, 240, 236]
 
-# The title screen's night skyline (skyline.rs): an image this many px across and high; towers
-# between these widths and heights (share of the image height), windows of this size and spacing
-# (px), this share of them lit (night-time occupancy of lit windows in residential towers, about a
-# third at 21:00: the play's lit-window share is the sim's), the sky's top and horizon colours, the
-# towers' and the lit windows' colours
 skyline_px = [1280, 720]
 tower_width = [40, 140]
 tower_height = [0.15, 0.6]
@@ -42,38 +31,24 @@ tower = [12, 13, 18]
 lit = [255, 214, 140]
 skyline_seed = 1
 
-# Places to play: builds under out/ that hold a game.json
 builds = "out"
 
-# The location picker (picker.rs, tiles.rs): OpenStreetMap's standard raster tiles, keyless under
-# its tile usage policy (a valid User-Agent, defs/net.toml; at most 2 download threads; tiles kept
-# at least 7 days), 256 px a tile
 tile_url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 tile_px = 256.0
 tile_threads = 2
 tile_max_age_days = 7.0
 tile_cache = "out/cache/tiles"
-# an idle fetcher looks for work every 100 ms (a tenth of a second: quicker than a pan is seen)
 tile_idle_ms = 100
-# the zoom the map opens at and its range (OSM serves 0-19)
 zoom = 16
 zoom_range = [3, 19]
-# where the picker opens when nothing is chosen: the first preset place (defs/places.toml)
-# the box: the build's half side choices (m; defs/build.toml half = 250), its colour; the arrow keys
-# move it this share of its side
 halves = [150.0, 250.0, 400.0]
 box_colour = [255, 196, 0]
 box_step = 0.1
 
-# The build screen: the last lines shown, and the source states counted
 build_lines = 14
 
-# the screenshot tour (urban --tour DIR): each screen held 60 frames (a second at 60 Hz, time for
-# its tiles and text to settle) before its shot
 tour_frames = 60
 
-# The icons beside the widgets: polygons in -1..1 (y up), drawn in the icon ink: simple pictograms
-# after the shapes of ISO 7000 / IEC 60417 player and navigation symbols
 [icons]
 play = [[[-0.5, -0.7], [0.7, 0.0], [-0.5, 0.7]]]
 pin = [[[0.0, -0.9], [-0.55, 0.1], [-0.4, 0.6], [0.0, 0.8], [0.4, 0.6], [0.55, 0.1]]]

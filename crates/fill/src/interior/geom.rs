@@ -1,11 +1,7 @@
-//! Plane geometry for plans: a frame aligned to a building (its front door's wall, else its longest
-//! wall), and bands and cuts of floors along the frame's axes.
-
 use geo::{Area, BooleanOps, BoundingRect, Coord, MapCoords, MultiPolygon};
 use map::gx;
 use map::schema::{Building, Pt};
 
-/// a plan frame: `u` along the front wall, `v` into the building, both unit vectors
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
     pub o: Pt,
@@ -14,8 +10,6 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// the frame of a building: along the outer wall its first door is in (v pointing in, away from
-    /// the door's outward normal), else along its longest wall (v pointing to its centre)
     pub fn of(b: &Building) -> Option<Frame> {
         let ring = b.rings.first()?;
         let n = ring.len().max(1) as f64;
@@ -78,12 +72,10 @@ pub fn area(m: &MultiPolygon) -> f64 {
     m.unsigned_area()
 }
 
-/// [x0, y0, x1, y1]; zero for nothing
 pub fn bbox(m: &MultiPolygon) -> [f64; 4] {
     m.bounding_rect().map_or([0.0; 4], |r| [r.min().x, r.min().y, r.max().x, r.max().y])
 }
 
-/// the part of `m` between `lo` and `hi` along an axis (0: x, 1: y)
 pub fn band(m: &MultiPolygon, axis: usize, lo: f64, hi: f64) -> MultiPolygon {
     if hi <= lo || m.0.is_empty() {
         return gx::empty();
@@ -95,7 +87,6 @@ pub fn band(m: &MultiPolygon, axis: usize, lo: f64, hi: f64) -> MultiPolygon {
     if lo <= b[axis] && hi >= b[axis + 2] {
         return m.clone();
     }
-    // open ends stop just past the floor: the overlay needs finite coordinates
     let (lo, hi) = (lo.max(b[axis] - 1.0), hi.min(b[axis + 2] + 1.0));
     if hi <= lo {
         return gx::empty();
@@ -104,8 +95,6 @@ pub fn band(m: &MultiPolygon, axis: usize, lo: f64, hi: f64) -> MultiPolygon {
     gx::clean(m.intersection(&gx::mp(r)))
 }
 
-/// exact area of a closed ring clipped to `coord[axis] <= cut` (Green's theorem in coordinates
-/// shifted to `cut`, where closing segments along the cut line contribute zero)
 fn ring_area_below(ring: &[Coord], axis: usize, cut: f64) -> f64 {
     let mut sum = 0.0;
     for w in ring.windows(2) {
@@ -131,7 +120,6 @@ fn ring_area_below(ring: &[Coord], axis: usize, cut: f64) -> f64 {
     (sum * 0.5).abs()
 }
 
-/// exact area of `m` with `coord[axis] <= cut`
 pub fn area_below(m: &MultiPolygon, axis: usize, cut: f64) -> f64 {
     m.0.iter()
         .map(|p| {
@@ -142,11 +130,9 @@ pub fn area_below(m: &MultiPolygon, axis: usize, cut: f64) -> f64 {
         .sum()
 }
 
-/// where to cut across an axis so the part of `m` from its low end holds `target` of area
 pub fn cut_at_area(m: &MultiPolygon, axis: usize, target: f64) -> f64 {
     let b = bbox(m);
     let (mut lo, mut hi) = (b[axis], b[axis + 2]);
-    // bisection: the area below a cut grows with the cut; float halving ends it
     while hi - lo > gx::gd().eps_len {
         let mid = (lo + hi) / 2.0;
         if area_below(m, axis, mid) < target {
@@ -167,7 +153,6 @@ mod tests {
     fn area_below_matches_boolean_band_on_nonconvex_and_holed() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         map::defs::init(&root);
-        // C-shaped polygon with a square hole inside one arm
         let ext = LineString(vec![
             Coord { x: 0.0, y: 0.0 },
             Coord { x: 10.0, y: 0.0 },

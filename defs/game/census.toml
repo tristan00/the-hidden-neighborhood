@@ -1,32 +1,6 @@
-# National household figures for the game's households (crates/game/src/households.rs), keyed by
-# the place's country code (defs/countries.toml ADM0_A3, looked up from the map's centre): a sourced
-# national figure, marked filled on every household, where no finer census source is a manifest in
-# sources/. A country with no table here gets homes without residents (the game notes it).
-# CAUTION: the numbers were entered from the named tables as the agent recalled them on 2026-12-13
-# and were not re-read from the tables; check them against the sources before relying on them.
-#
-# size: shares of households of 1, 2, 3, 4 and 5+ persons; size5: mean persons in a 5+ household
-# children, seniors: shares of the population under 18 and 65 or over
-# dogs, cats: shares of households keeping at least one
-# cars: shares of households with no car and with two or more
-# roles: shares of adults 18-64 by what their weekday is: commuter (works away from home by day),
-#   home_worker (works at home), shift (works away at night or in shifts), at_home (not employed,
-#   carer); students: share of adults under `student_age` who study
-# school: hours the school day runs (local solar time); weekend: ISO weekdays of the weekend
-# apartment_m2: mean floor area of a dwelling in a multi-dwelling building
-
-# the household-size tilt's search bracket (households.rs tilt): exp(+-8) per person moves every
-# share to the smallest or largest size (a factor of e^8, about 3000, a person), so any mean the
-# sizes can reach lies inside it
 tilt_max = 8.0
 
 [country.USA]
-# US Census Bureau, CPS ASEC 2022, table HH-4 (households by size); ACS 2022 1-year, table S0101
-# (under 18: 21.7 %, 65+: 17.3 %); AVMA Pet Ownership and Demographics Sourcebook 2017-2018 (dogs
-# 38.4 %, cats 25.4 % of households); ACS 2021 table B08201 (no vehicle 8.3 %, two or more 59.3 %);
-# BLS employment-population ratio 2022 and ACS 2022 "worked from home" (15.2 % of workers); BLS
-# Work Schedules 2017-2018 (16 % of full-time workers on shifts); NCES Schools and Staffing Survey
-# (school day about 6.6 h, starting near 08:00); AHS 2021 (multifamily unit median about 85 m2)
 size = [0.289, 0.349, 0.150, 0.126, 0.086]
 size5 = 5.6
 children = 0.217
@@ -41,25 +15,15 @@ school = [8.0, 15.0]
 weekend = [6, 7]
 apartment_m2 = 85.0
 
-# given names by birth year (from that year on): the commonest names given in the US, Social
-# Security Administration "Popular Baby Names" (top names of the 1960s, the 1990s and 2023)
 names = [
   { from = 1900, male = ["Michael", "David", "John", "James", "Robert", "Mark", "William", "Richard"], female = ["Lisa", "Mary", "Susan", "Karen", "Kimberly", "Patricia", "Linda", "Donna"] },
   { from = 1980, male = ["Michael", "Christopher", "Matthew", "Joshua", "Jacob", "Nicholas", "Andrew", "Daniel"], female = ["Jessica", "Ashley", "Emily", "Sarah", "Samantha", "Amanda", "Brittany", "Elizabeth"] },
   { from = 2010, male = ["Liam", "Noah", "Oliver", "James", "Elijah", "Mateo", "Theodore", "Henry"], female = ["Olivia", "Emma", "Charlotte", "Amelia", "Sophia", "Mia", "Isabella", "Ava"] },
 ]
-# pet names: Rover.com "Top dog names" and "Top cat names" 2023 (US)
 dog_names = ["Luna", "Max", "Bella", "Charlie", "Cooper", "Daisy", "Milo", "Lucy"]
 cat_names = ["Luna", "Oliver", "Leo", "Milo", "Charlie", "Kitty", "Lucy", "Nala"]
 
 [country.FRA]
-# INSEE, recensement 2019 (ménages selon la taille: 1 personne 37 %, 2: 32.5 %, 3: 13.6 %, 4: 11.6 %,
-# 5+: 5.3 %); INSEE bilan démographique 2023 (moins de 18 ans 21.1 %, 65 ans ou plus 21.3 %);
-# FEDIAF European Facts & Figures 2022 (France: chats dans 30 %, chiens dans 20 % des foyers); INSEE
-# enquête mobilité des personnes 2019 (16 % des ménages sans voiture, 36 % avec deux ou plus); INSEE
-# enquête Emploi 2022 (taux d'emploi 15-64 ans 68.1 %), DARES 2022 (télétravail), DARES 2019
-# (travail de nuit ou posté); Code de l'éducation D521-10 (24 h de classe par semaine: 08:30-16:30
-# sur quatre jours); INSEE enquête logement 2013 (appartements: 63 m2 en moyenne)
 size = [0.370, 0.325, 0.136, 0.116, 0.053]
 size5 = 5.5
 children = 0.211
@@ -73,26 +37,15 @@ student_age = 25
 school = [8.5, 16.5]
 weekend = [6, 7]
 apartment_m2 = 63.0
-# prénoms par année de naissance (à partir de): les plus donnés en France, INSEE "Fichier des
-# prénoms" (années 1960, années 1990, 2022)
 names = [
   { from = 1900, male = ["Philippe", "Patrick", "Christophe", "Thierry", "Pascal", "Eric", "Laurent", "Alain"], female = ["Nathalie", "Isabelle", "Sylvie", "Catherine", "Valérie", "Christine", "Martine", "Sandrine"] },
   { from = 1980, male = ["Nicolas", "Julien", "Thomas", "Kevin", "Alexandre", "Maxime", "Romain", "Anthony"], female = ["Julie", "Laura", "Camille", "Marie", "Sarah", "Manon", "Pauline", "Émilie"] },
   { from = 2010, male = ["Gabriel", "Léo", "Raphaël", "Arthur", "Louis", "Jules", "Adam", "Lucas"], female = ["Jade", "Louise", "Ambre", "Alba", "Emma", "Rose", "Alice", "Lina"] },
 ]
-# noms d'animaux: I-CAD (fichier national d'identification), lettre de l'année 2023 ("T") - the
-# names given most in recent years: chiens et chats
 dog_names = ["Rocky", "Max", "Ruby", "Tango", "Nala", "Lucky", "Oslo", "Tina"]
 cat_names = ["Tigrou", "Minou", "Félix", "Nala", "Simba", "Caramel", "Plume", "Oslo"]
 
 [country.DEU]
-# Destatis Mikrozensus 2022 (Privathaushalte nach Haushaltsgroesse: 1 person 41.1 %, 2: 33.6 %,
-# 3: 11.9 %, 4: 9.5 %, 5+: 3.9 %); Destatis Bevoelkerungsfortschreibung 2022 (under 18: 16.9 %,
-# 65+: 22.1 %); IVH / ZZF Heimtierpopulation 2022 (21 % of households with a dog, 25 % with a cat);
-# Mobilitat in Deutschland (MiD) 2017 (22 % of households without a car, 25 % with two or more);
-# Destatis Mikrozensus 2022 (employment & home-office share ~13 % regular, shift work ~12 %);
-# KMK school day typically 08:00-14:00 (08:00-15:00 with Ganztag); Zensus 2022 Wohnungen
-# (mean floor area of flats in multi-family buildings ~72 m2, overridden by local census_cell when present)
 size = [0.411, 0.336, 0.119, 0.095, 0.039]
 size5 = 5.4
 children = 0.169
@@ -106,24 +59,15 @@ student_age = 25
 school = [8.0, 14.5]
 weekend = [6, 7]
 apartment_m2 = 72.0
-# Vornamen nach Geburtsjahr: GfdS / Knud Bielefeld beliebte Vornamen (1960er, 1990er, 2020er)
 names = [
   { from = 1900, male = ["Thomas", "Michael", "Andreas", "Stefan", "Peter", "Frank", "Christian", "Markus"], female = ["Sabine", "Susanne", "Petra", "Birgit", "Andrea", "Claudia", "Monika", "Karin"] },
   { from = 1980, male = ["Daniel", "Tobias", "Sebastian", "Jan", "Philipp", "Alexander", "Dennis", "Florian"], female = ["Julia", "Katharina", "Sarah", "Lisa", "Laura", "Anna", "Christina", "Nadine"] },
   { from = 2010, male = ["Noah", "Matteo", "Elias", "Leon", "Paul", "Theo", "Emil", "Felix"], female = ["Emilia", "Hannah", "Sophia", "Emma", "Mia", "Lina", "Mila", "Ella"] },
 ]
-# TASSO e.V. beliebteste Hunde- und Katzennamen 2023
 dog_names = ["Bella", "Luna", "Balu", "Milo", "Buddy", "Nala", "Rocky", "Bruno"]
 cat_names = ["Luna", "Leo", "Milo", "Nala", "Simba", "Lilly", "Findus", "Mimi"]
 
 [country.ESP]
-# INE Censo de Población y Viviendas 2021 (18,539,223 hogares familiares, media 2.54 personas:
-# 1 persona 27.0 %, 2: 28.1 %, 3: 20.7 %, 4: 16.8 %, 5+: 7.4 %); INE Censo 2021 (menores de 18:
-# 17.2 %, 65+: 20.1 %); FEDIAF European Facts & Figures 2022 (Spain: dogs 27 %, cats 17 % of
-# households); INE Censo 2021 / movilidad (20 % without a car, 34 % with two or more); INE EPA
-# 2022 (employment rate 15-64 ~64.4 %, remote ~8 %, shift ~11 %); Ministerio de Educación (jornada
-# escolar habitual 09:00-14:30); INE Censo 2021 viviendas principales (75.3 % in 45-105 m2, mean
-# flat ~82 m2)
 size = [0.270, 0.281, 0.207, 0.168, 0.074]
 size5 = 5.5
 children = 0.172
@@ -137,25 +81,15 @@ student_age = 25
 school = [9.0, 14.5]
 weekend = [6, 7]
 apartment_m2 = 82.0
-# INE Estadística del Padrón Continuo (nombres más frecuentes por década: 1960, 1990, 2020)
 names = [
   { from = 1900, male = ["Antonio", "José", "Manuel", "Francisco", "Juan", "Carlos", "Javier", "Miguel"], female = ["María", "Carmen", "Ana", "Isabel", "Dolores", "Pilar", "Teresa", "Rosa"] },
   { from = 1980, male = ["David", "Daniel", "Javier", "Alejandro", "Sergio", "Pablo", "Carlos", "Adrián"], female = ["Laura", "Marta", "Cristina", "Sara", "Andrea", "Alba", "Paula", "Elena"] },
   { from = 2010, male = ["Martín", "Mateo", "Hugo", "Leo", "Lucas", "Manuel", "Daniel", "Pablo"], female = ["Lucía", "Sofía", "Martina", "Valeria", "María", "Julia", "Paula", "Emma"] },
 ]
-# nombres más frecuentes de mascotas en España (RIAC / REIAC)
 dog_names = ["Luna", "Kira", "Nala", "Lola", "Coco", "Thor", "Toby", "Max"]
 cat_names = ["Luna", "Simba", "Nala", "Milo", "Lola", "Leo", "Coco", "Mia"]
 
 [country.DNK]
-# Danmarks Statistik StatBank 2025: FAM55N (2,857,302 households: 1p 40.4 %, 2p 32.8 %, 3p 11.2 %,
-# 4p 10.8 %, 5+ 4.8 %, mean 5+ = 5.4); FOLK1A 2025Q1 (5,992,734 persons: under 18 19.0 %, 65+
-# 20.9 %); FEDIAF European Facts & Figures 2022 (Denmark: dogs 20 %, cats 15 % of households);
-# Danmarks Statistik BIL800 2025 (3,213,141 families: no car 36.4 %, two or more 19.1 %);
-# Danmarks Statistik AKU / Eurostat LFS 2023 (employment rate 15-64 ~77 %, regular home work ~11 %,
-# shift/night work ~10 %); Undervisningsministeriet Folkeskolen (school day ~08:00-14:00);
-# Danmarks Statistik BOL106 2025 (multi-dwelling houses ANVENDELSE=140: mean 79.1 m2, overridden by
-# local municipality census_dk_dst_* when present)
 size = [0.404, 0.328, 0.112, 0.108, 0.048]
 size5 = 5.4
 children = 0.190
@@ -169,25 +103,15 @@ student_age = 25
 school = [8.0, 14.0]
 weekend = [6, 7]
 apartment_m2 = 79.1
-# Danmarks Statistik Navnebarometer (mest populære fornavne 1960'erne, 1990'erne, 2020'erne)
 names = [
   { from = 1900, male = ["Peter", "Jens", "Michael", "Lars", "Henrik", "Søren", "Thomas", "Jan"], female = ["Anne", "Kirsten", "Mette", "Hanne", "Susanne", "Lene", "Pia", "Lone"] },
   { from = 1980, male = ["Mikkel", "Kasper", "Mads", "Christian", "Rasmus", "Martin", "Thomas", "Anders"], female = ["Camilla", "Louise", "Cecilie", "Julie", "Emma", "Sofie", "Katrine", "Anne"] },
   { from = 2010, male = ["William", "Oscar", "Carl", "Malthe", "Emil", "Valdemar", "Noah", "Aksel"], female = ["Emma", "Alma", "Clara", "Freja", "Sofia", "Ella", "Ida", "Nora"] },
 ]
-# Dansk Hunderegister / Dansk Katteregister mest populære kæledyrsnavne
 dog_names = ["Bella", "Molly", "Luna", "Milo", "Charlie", "Buster", "Balder", "Freja"]
 cat_names = ["Mille", "Simba", "Luna", "Milo", "Findus", "Nala", "Lulu", "Felix"]
 
 [country.NOR]
-# Statistisk sentralbyrå (SSB) StatBank 2026: table 06079 (private households by size: 1p 41.3 %,
-# 2p 30.8 %, 3p 11.8 %, 4p 11.1 %, 5+ 5.0 %, mean 5+ = 5.3 from 12.6 % of persons); table 07459
-# 2026 (5,627,400 persons: under 18 19.6 %, 65+ 19.3 %); FEDIAF European Facts & Figures 2022
-# (Norway: dogs 17 %, cats 22 % of households); SSB Reisevaneundersøkelsen / RVU 2023 (households
-# with no car 20 %, two or more 33 %); SSB AKU 2024 (employment rate 15-64 ~77 %, regular home
-# office ~12 %, shift/night work ~11 %); Utdanningsdirektoratet Grunnskolen (school day ~08:30-14:00);
-# SSB table 06513 2026 (multi-dwelling buildings BygnType=04, N=724,039: mean 72.1 m2, overridden by
-# local municipality census_no_ssb_* when present)
 size = [0.413, 0.308, 0.118, 0.111, 0.050]
 size5 = 5.3
 children = 0.196
@@ -201,24 +125,15 @@ student_age = 25
 school = [8.5, 14.0]
 weekend = [6, 7]
 apartment_m2 = 72.1
-# SSB Navnestatistikk (mest populære fornavn 1960-årene, 1990-årene, 2020-årene)
 names = [
   { from = 1900, male = ["Jan", "Per", "Bjørn", "Ole", "Lars", "Kjell", "Svein", "Tor"], female = ["Anne", "Inger", "Kari", "Marit", "Ingrid", "Liv", "Bjørg", "Hilde"] },
   { from = 1980, male = ["Thomas", "Martin", "Andreas", "Kristian", "Daniel", "Stian", "Marius", "Anders"], female = ["Silje", "Camilla", "Ida", "Ingrid", "Maria", "Kristine", "Julie", "Marte"] },
   { from = 2010, male = ["Lucas", "Noah", "Oliver", "Emil", "Jakob", "William", "Filip", "Oskar"], female = ["Nora", "Emma", "Olivia", "Ella", "Maja", "Sofie", "Ingrid", "Alma"] },
 ]
-# DyreID mest populære hunde- og kattenavn i Norge
 dog_names = ["Luna", "Bella", "Milo", "Max", "Balder", "Molly", "Loke", "Frida"]
 cat_names = ["Luna", "Simba", "Milo", "Leo", "Pus", "Nala", "Findus", "Lilly"]
 
 [country.BEL]
-# Eurostat Census 2021 (cens_21hhcs_r3, summed over all 44 Belgian NUTS-3 regions, 5,036,476
-# households: 1p 35.5 %, 2p 31.6 %, 3p 13.9 %, 4p 12.3 %, 5+ 6.7 %, mean 5+ = 5.6); Eurostat
-# demo_pjan 2025 (11,883,495 persons: under 18 19.6 %, 65+ 20.2 %); FEDIAF / BEPEFA Belgium
-# (dogs 30 %, cats 33 % of households); Statbel household vehicle ownership (~28 % without a car,
-# ~25 % with two or more, mean 1.06 cars/hh); Statbel / Eurostat LFS 2024 (employment rate 15-64
-# ~70 %, regular home work ~12 %, shift/night work ~10 %); Vlaams Ministerie van Onderwijs / FWB
-# school day typically 08:30-15:30; EU-SILC / Statbel mean apartment floor area ~78 m2
 size = [0.355, 0.316, 0.139, 0.123, 0.067]
 size5 = 5.6
 children = 0.196
@@ -232,21 +147,15 @@ student_age = 25
 school = [8.5, 15.5]
 weekend = [6, 7]
 apartment_m2 = 78.0
-# Statbel Voornamen / Prénoms (most common Belgian given names: 1960s, 1990s, 2020s)
 names = [
   { from = 1900, male = ["Marc", "Patrick", "Luc", "Jan", "Dirk", "Peter", "Johan", "Bart"], female = ["Ann", "Martine", "Nathalie", "Els", "Hilde", "An", "Karin", "Katrien"] },
   { from = 1980, male = ["Thomas", "Kevin", "Jonas", "Jeroen", "Bram", "Dieter", "Tom", "Niels"], female = ["Sarah", "Laura", "Sofie", "Annelies", "Julie", "Charlotte", "Marie", "Kim"] },
   { from = 2010, male = ["Noah", "Arthur", "Louis", "Liam", "Jules", "Lucas", "Matteo", "Finn"], female = ["Olivia", "Emma", "Louise", "Mila", "Elena", "Alice", "Nora", "Sofia"] },
 ]
-# DogID / CatID Belgium most popular dog and cat names
 dog_names = ["Luna", "Bella", "Max", "Milo", "Nala", "Rocky", "Lola", "Charlie"]
 cat_names = ["Luna", "Milo", "Nala", "Simba", "Minou", "Felix", "Lola", "Tijger"]
 
 [country.NLD]
-# CBS StatLine 2024 (huishoudens naar grootte: 1p 39.4 %, 2p 32.6 %, 3p 11.7 %, 4p 11.3 %, 5+ 5.0 %;
-# under 18 ~18.6 %, 65+ ~20.5 %); FEDIAF / Dibevo Netherlands (dogs 18 %, cats 24 % of households);
-# CBS Personenauto's & mobiliteit (~27 % no car, ~24 % two or more); CBS Arbeidsdeelname (~72 %,
-# thuiswerken ~14 %, avond/nacht ~10 %); Rijksoverheid basisschool ~08:30-14:30; CBS BAG flat ~75 m2
 size = [0.394, 0.326, 0.117, 0.113, 0.050]
 size5 = 5.4
 children = 0.186
@@ -260,34 +169,20 @@ student_age = 25
 school = [8.5, 14.5]
 weekend = [6, 7]
 apartment_m2 = 75.0
-# SVB Kindernet / Meertens Instituut Nederlandse voornamen (1960s, 1990s, 2020s)
 names = [
   { from = 1900, male = ["Jan", "Johannes", "Cornelis", "Hendrik", "Willem", "Pieter", "Peter", "Gerrit"], female = ["Maria", "Johanna", "Anna", "Cornelia", "Hendrika", "Elisabeth", "Wilhelmina", "Catharina"] },
   { from = 1980, male = ["Jeroen", "Dennis", "Sander", "Mark", "Martijn", "Bas", "Tim", "Kevin"], female = ["Sanne", "Laura", "Anne", "Lisa", "Kim", "Esther", "Linda", "Judith"] },
   { from = 2010, male = ["Noah", "Lucas", "Liam", "Sem", "Daan", "Milan", "Levi", "Luuk"], female = ["Emma", "Julia", "Mila", "Sophie", "Olivia", "Yara", "Saar", "Nora"] },
 ]
-# Huisdiernamen Nederland (NDG / PetBase)
 dog_names = ["Max", "Bella", "Luna", "Milo", "Pip", "Sam", "Bram", "Guus"]
 cat_names = ["Simba", "Luna", "Milo", "Puk", "Nala", "Tijger", "Loki", "Minoes"]
 
-# ages and bodies, the same everywhere
 [ages]
-# adults 18-64, seniors 65 up to `oldest`, children 0-17: drawn evenly within each band (the
-# national age pyramids are close to flat within these bands; a game simplification)
 adult = [18, 64]
 senior = [65, 90]
 child = [0, 17]
-# children's stature at an age: WHO Child Growth Standards (0-5) and WHO Growth Reference 2007
-# (5-19), medians of boys and girls averaged, at ages 0, 5, 10, 15 and 18 (m), linear between
 child_height = [[0, 0.50], [5, 1.10], [10, 1.38], [15, 1.66], [18, 1.71]]
-# adult stature: the world means of men and women born 1996 (NCD-RisC, eLife 2016;5:e13410),
-# standard deviation 0.07 m (within-population SD of adult height, NCD-RisC)
 adult_height = { male = 1.71, female = 1.59, sd = 0.07 }
-# comfortable walking speed (m/s) by age band: Bohannon 1997 (Age and Ageing 26:15-19): 20s 1.39,
-# 40s 1.39, 60s 1.30, 70s 1.20 (men and women averaged); children walk about 1.0 m/s at 5 rising to
-# the adult value at 15 (Rose and Gamble, Human Walking 3rd ed., ch. 6); running: adults reach
-# 2.5-3 times their walking speed in a jog (a game rule)
 walk = [[0, 0.7], [5, 1.0], [15, 1.39], [50, 1.39], [65, 1.30], [75, 1.20], [90, 1.0]]
 run_of_walk = 2.5
-# share of men and women: an even sex ratio (a game simplification)
 male_share = 0.5

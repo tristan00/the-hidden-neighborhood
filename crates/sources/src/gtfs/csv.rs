@@ -1,10 +1,6 @@
-//! CSV as GTFS writes it (RFC 4180: comma-separated, fields optionally in double quotes with ""
-//! for a quote, a UTF-8 byte order mark allowed before the header).
-
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 
-/// the fields of one line with a custom delimiter
 pub fn split_delim(line: &str, delim: char) -> Vec<String> {
     let mut out = vec![];
     let mut cur = String::new();
@@ -25,12 +21,10 @@ pub fn split_delim(line: &str, delim: char) -> Vec<String> {
     out
 }
 
-/// the fields of one line
 pub fn split(line: &str) -> Vec<String> {
     split_delim(line, ',')
 }
 
-/// a table: its header's column positions, and its rows
 pub struct Table<'a> {
     cols: BTreeMap<String, usize>,
     lines: std::iter::Skip<std::str::Lines<'a>>,
@@ -66,7 +60,6 @@ impl Iterator for Table<'_> {
     }
 }
 
-/// a row's field, trimmed ("" when the row is short)
 pub fn at(r: &[String], i: usize) -> &str {
     r.get(i).map(|s| s.trim()).unwrap_or("")
 }

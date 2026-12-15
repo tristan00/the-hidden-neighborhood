@@ -1,31 +1,18 @@
-# Water (crates/observe_land/src/terrain/water.rs): mapped areas and waterways, the sea, water the
-# lidar sees; each a `water` surface and a body flat at its measured level
 surface = "water"
 
 lidar = "lidar"
 dtm_band = "dtm"
 density_band = "density"
-# a bank is ground 0.2 m over the bed: twice the vertical accuracy of the surveys (RMSEz 10 cm: USGS
-# 3DEP quality level 2, IGN LiDAR HD), so the rise is measured and not noise
 rise = 0.2
-# a cross-section and a shoreline sample every 2 m: the terrain grid's own spacing (terrain.toml)
 step = 2.0
-# cross-sections finding both banks needed to measure a waterway's width (the sample size used for
-# measured values elsewhere)
 min_sections = 30
-# coastline claims (OSM natural=coastline: land on the left; sources/osm.json rule natural=coastline) and the
-# cell the sea is found on (the lidar's 0.5 m doubled: the sea's edge is the coastline's, not the cell's)
 coast = "coastline"
 coast_cell = 1.0
-# water seen as no returns: opened by one cell (a scan gap is a line one or two cells wide) and at
-# least four terrain cells (16 m2: a smaller hole cannot be given a level of its own)
 open_cells = 1
 min_area = 16.0
-# a hole is water only where the aerial cover sees water over most of it (aerial_cover.toml: NDWI)
 imagery_layer = "ndwi"
 imagery_class = "water"
 
-# mapped areas, in drawing priority
 [[area]]
 kind = "pool"
 water = "pool"
@@ -34,10 +21,6 @@ kind = "water"
 kind_attr = "water"
 water = "water"
 
-# mapped lines drawn as strips, off the carriageways; a culverted or tunnelled stretch is not seen.
-# When no width is stated or measured (drawn as inferred): OSM maps as a stream a channel a person can
-# jump across, a ditch or drain as a channel of about that; a river or canal is wider, taken at the
-# width of a narrow one
 [[line]]
 kind = "waterway"
 when = { type = "stream|ditch|drain", tunnel = "!culvert|yes|flooded" }

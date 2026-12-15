@@ -9,8 +9,6 @@ anyhow.workspace = true
 geo.workspace = true
 rayon.workspace = true
 serde.workspace = true
-# float_roundtrip: map.json and game.json read back to the same floats, so a layer built from a
-# map read from disk is the layer built from the map in memory (determinism, verify/game)
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 toml.workspace = true
 sources.workspace = true

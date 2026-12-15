@@ -1,8 +1,3 @@
-# The vegetation's kind from the builder's street photos (crates/observe_land/src/plants/photo_kind.rs,
-# VEG146; sources/street_photos.json). Shares need 20 photos showing vegetation (shares then good to
-# about 10 points). Each class's leaf type and cycle are the OSM leaf_type / leaf_cycle values; the
-# form is a defs/render/plants form. Arid scrub: broadleaved evergreens (Mediterranean and desert
-# sclerophylls keep their leaves).
 kind = "street_photo"
 attr = "vegetation"
 min_photos = 20

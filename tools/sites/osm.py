@@ -1,4 +1,3 @@
-"""OSM through Overpass: batched, cached queries, and the per-square OSM metrics and score of a site type's rule."""
 import os, json, time, hashlib
 import numpy as np
 import requests
@@ -6,27 +5,20 @@ import requests
 from .common import D, SESSION, FetchError, OutOfTime, cpath, ledger_add, out_of_time
 from .geo import m_per_deg, square_bounds
 
-
 _OVP_FAIL = {}
 _OVP_LAST = [0.0]
-
 
 def ovp_path(body):
     key = hashlib.sha1(body.encode()).hexdigest()[:24]
     return cpath("overpass", key[:2], key + ".json")
 
-
 def overpass(body):
-    """Cached answer (list of elements) of one Overpass query body."""
     p = ovp_path(body)
     if not os.path.exists(p):
         overpass_batch([body])
     return json.load(open(p))
 
-
 def overpass_batch(bodies):
-    """Fetch several query bodies in ONE request (each after a marker element "sub"), and cache each answer under
-    its own body. One request at a time; mirrors tried in defs order; every failure is an error."""
     bodies = [b for b in dict.fromkeys(bodies) if not os.path.exists(ovp_path(b))]
     if not bodies:
         return
@@ -39,7 +31,6 @@ def overpass_batch(bodies):
         if _OVP_FAIL.get(ep, 0) >= S["skip_after_failures"]:
             continue
         for a in range(D["http"]["attempts"]):
-            # do not start a request that could outlast the budget
             if out_of_time(reserve):
                 raise OutOfTime()
             wait = D["http"]["pause_s"] - (time.time() - _OVP_LAST[0])
@@ -94,10 +85,7 @@ def overpass_batch(bodies):
                 break
     raise FetchError("Overpass: every endpoint failed: " + " | ".join(errs[-6:]))
 
-
 def osm_query(t, s, w, n, e):
-    """The query body of one draw: every OSM group the type's rule uses, each after a marker element naming it,
-    every selector limited to the box of all snap positions."""
     O = D["osm"]
     groups = []
     for r in D["types"][t]["osm"]["any"]:
@@ -112,18 +100,14 @@ def osm_query(t, s, w, n, e):
         if G["geom"] == "area":
             q.append("(" + sel + ");out skel geom qt;")
         else:
-            # points only: node coordinates, and the centre of ways and relations
             q.append("(" + sel + ")->.g;node.g;out skel qt;(way.g;rel.g;);out ids center qt;")
     return "".join(q), groups
-
 
 def osm_box(lat0, lon0, offsets, half):
     reach = max(max(abs(dx), abs(dy)) for dx, dy in offsets) + half
     return square_bounds(lat0, lon0, reach)
 
-
 def polygonal(geom):
-    """The polygon parts of a geometry, made valid (OSM rings can self-intersect)."""
     import shapely
     from shapely.geometry import Polygon, MultiPolygon, GeometryCollection
     gm = shapely.make_valid(geom)
@@ -134,9 +118,7 @@ def polygonal(geom):
         return shapely.union_all(parts) if parts else None
     return None
 
-
 def osm_polygons(elems, lat0, lon0):
-    """Shapely geometry (local metres around lat0, lon0) of the closed ways and multipolygon relations."""
     import shapely
     from shapely.geometry import Polygon, LineString
     from shapely.ops import polygonize, linemerge
@@ -169,7 +151,6 @@ def osm_polygons(elems, lat0, lon0):
                     polys.append(po)
     return polygonal(shapely.union_all(polys)) if polys else None
 
-
 def osm_points(elems, lat0, lon0):
     mlat, mlon = m_per_deg(lat0)
     pts = []
@@ -180,9 +161,7 @@ def osm_points(elems, lat0, lon0):
             pts.append(((el["center"]["lon"] - lon0) * mlon, (el["center"]["lat"] - lat0) * mlat))
     return np.array(pts).reshape(-1, 2)
 
-
 def osm_metrics(t, lat0, lon0, offsets, half):
-    """Per snap position: {group: metric}, from one cached Overpass answer over the box of every position."""
     from shapely.geometry import box as sbox
     s, w, n, e = osm_box(lat0, lon0, offsets, half)
     query, groups = osm_query(t, s, w, n, e)
@@ -216,9 +195,7 @@ def osm_metrics(t, lat0, lon0, offsets, half):
     os.replace(p + ".tmp", p)
     return res
 
-
 def osm_score(t, metrics):
-    """Best ratio metric / threshold over the type's rules (>= 1 means the rule is met)."""
     best = 0.0
     for r in D["types"][t]["osm"]["any"]:
         best = max(best, metrics[r["group"]] / r["min"])

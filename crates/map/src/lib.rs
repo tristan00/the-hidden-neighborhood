@@ -1,5 +1,3 @@
-//! The one map format and what every stage shares: geometry, definition loading, claims, the ledger.
-
 pub mod calendar;
 pub mod claims;
 pub mod colour;

@@ -1,25 +1,12 @@
-# `mapmaker kingdom_map <map dir> <out.png>` (crates/cli/src/kingdom_map.rs): each kingdom of
-# game.json with what lives and feeds in it, printed, and a tinted map of them. A review tool:
-# nothing the game reads. From the dens branch's kingdom map (dens:crates/gamify/src/kingdom_map.rs).
-
-# kingdom tints, used in turn (dens branch TINTS), and the share of the tint in a pixel (TINT_PERCENT)
 tints = [[76, 139, 230], [232, 138, 42], [61, 168, 90], [214, 79, 143], [138, 106, 216], [201, 176, 30], [42, 169, 181], [216, 90, 69]]
 tint_share = 0.38
-# kingdom edges (dens branch EDGE) and their width (px)
 edge = [50, 50, 50]
 edge_px = 2.0
-# the centre marker: a paper square this many px from its centre to its side, with the number in it
 centre_px = 12.0
-# things drawn as dots (px radius): food, water, and those that are both (a pet bowl)
 thing_px = 2.5
 food = [200, 60, 30]
 water = [30, 120, 220]
 
-# what counts as food and as water, by game.json thing kind (defs/game/things.toml once the game
-# crate writes it); from the dens branch's food sources (gamify/src/food.rs: bins, dumpsters and
-# compost, garden plants, pet bowls, barbecues, feeders, coops) and water sources (bird baths, pet
-# bowls, ponds, puddles, pools)
 food_kinds = ["bin", "street_bin", "wheelie_bin", "dumpster", "compost", "compost_tumbler", "grease_trap", "vegetable_bed", "fruit_tree", "berry_bush", "garden", "pet_bowl", "bbq", "bird_feeder", "chicken_coop", "takeaway"]
 water_kinds = ["bird_bath", "pet_bowl", "pond", "puddle", "pool", "water_butt", "fountain", "stream"]
-# household residents counted as animals (game.json homes residents role)
 pet_roles = ["dog", "cat"]

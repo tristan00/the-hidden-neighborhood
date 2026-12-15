@@ -1,15 +1,3 @@
-//! The game as a JSON-lines API (SRC190): one request a line on the input, one answer a line on the
-//! output, so an agent (or a test) can drive the game without a window.
-//!
-//! - `{"op":"stage","spec":{...}}` starts a run on the map and game layer from a world::Spec
-//! - `{"op":"step","ticks":N,"commands":["jump", "steer 1 0 walk", ...]}` gives the commands (act.rs
-//!   Command::parse) and steps N ticks
-//! - `{"op":"observe"}` answers the clock and every body as the renderer sees it (world::View)
-//! - `{"op":"debug"}` answers the player's place, held controls, action slots and the journal's tail
-//!
-//! Scripted presses (GAM308): `press` lines "SECS:COMMAND" (sim --press 2.5:jump) give a command
-//! when the run's clock has passed SECS since its start.
-
 use crate::act::{self, Command};
 use crate::world::{Sim, Spec};
 use anyhow::{bail, Context, Result};
@@ -37,7 +25,6 @@ fn one() -> usize {
     1
 }
 
-/// a press of the script: at this many seconds after the start, this command
 #[derive(Clone, Debug, PartialEq)]
 pub struct Press {
     pub at_s: f64,
@@ -45,7 +32,6 @@ pub struct Press {
 }
 
 impl Press {
-    /// "SECS:COMMAND", e.g. "2.5:jump" or "0:steer 1 0 run"
     pub fn parse(s: &str) -> Result<Press> {
         let (t, c) = s.split_once(':').with_context(|| format!("a press is SECS:COMMAND, not {s:?}"))?;
         let at_s: f64 = t.trim().parse().with_context(|| format!("press time {t:?}"))?;
@@ -56,7 +42,6 @@ impl Press {
     }
 }
 
-/// the commands of the script due by now (since `start`), each given once: `next` is the first not given
 pub fn due(presses: &[Press], start: f64, now: f64, next: &mut usize) -> Vec<Command> {
     let mut out = vec![];
     while *next < presses.len() && start + presses[*next].at_s <= now {
@@ -66,14 +51,12 @@ pub fn due(presses: &[Press], start: f64, now: f64, next: &mut usize) -> Vec<Com
     out
 }
 
-/// a new run on the map and game layer from a spec
 fn stage(map: &Map, layer: &GameLayer, spec: Spec) -> Result<(Sim, Value)> {
     let s = Sim::new(map.clone(), layer.clone(), spec)?;
     let v = json!({"ok": true, "t": s.now(), "bodies": s.agents.len()});
     Ok((s, v))
 }
 
-/// what a request does to a staged run
 fn on_run(sim: &mut Sim, r: Request) -> Result<Value> {
     Ok(match r {
         Request::Step { ticks, commands } => {
@@ -140,8 +123,6 @@ fn on_run(sim: &mut Sim, r: Request) -> Result<Value> {
     })
 }
 
-/// serve requests from `input` until it ends, answering each on `out`; a bad request is answered
-/// with {"ok":false,"error":...} and the run goes on
 pub fn serve(map: &Map, layer: &GameLayer, input: impl BufRead, mut out: impl Write) -> Result<()> {
     let mut sim: Option<Sim> = None;
     for line in input.lines() {

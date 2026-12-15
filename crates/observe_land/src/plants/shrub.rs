@@ -1,17 +1,3 @@
-//! Shrubs: low woody vegetation (bushes, shrub beds, unclipped hedges) seen in a lidar raster as
-//! a surface between shrub heights over the ground. Under a crown nothing tells shrubs from the
-//! trunk and low limbs (both return at shrub height), so shrubs there are a gap. Kept only on soft
-//! ground (not on paving, where low returns are cars) and as bodies wide enough not to be a fence, a
-//! pole or a trunk (an opening by `open_m`). Above `veg_above` a cell must have the split returns of
-//! foliage (a shed roof has none). Next to a wall (within `building_gap`), where walls and eaves
-//! return at shrub height too, a cell is a shrub only where the aerial cover sees vegetation there
-//! (foundation plantings); elsewhere near walls it is not taken. No shrub is assumed: where the
-//! raster is missing this is a gap.
-//!
-//! Mapped shrubs (points with a height): a lidar body holding one is that shrub; one no body holds
-//! is drawn as a disc as wide as its stated crown, else as wide as it is tall, at its stated height,
-//! else the place's median shrub height, marked inferred.
-
 use map::claims::matches;
 use map::gx::{self, P};
 use map::schema::Shrub;
@@ -25,24 +11,16 @@ use serde::Deserialize;
 struct Def {
     raster: String,
     height_band: String,
-    /// share of split returns above `veg_above`, and the share foliage reaches
     veg_band: String,
     veg_above: f64,
     veg_min: f64,
-    /// shrub heights over the ground (m)
     height: [f64; 2],
-    /// surfaces shrubs may stand on (cells with no surface may hold them too)
     on: String,
-    /// clearance from building footprints (m)
     building_gap: f64,
-    /// opening radius (m): narrower bodies are fences, poles, trunks
     open_m: f64,
     min_area: f64,
-    /// half width (m) kept clear around barrier lines
     barrier_gap: f64,
-    /// aerial cover classes that are vegetation (a shrub next to a wall must be seen as one)
     green: Vec<String>,
-    /// mapped shrubs: claim kind, and the height (m) of one when neither it nor the place's lidar says
     mapped: String,
     default_height: f64,
 }
@@ -54,7 +32,6 @@ pub fn run(w: &mut World) -> Result<()> {
         return Ok(());
     };
     let (Some(hb), Some(vb)) = (r.band(&d.height_band), r.band(&d.veg_band)) else {
-        // a surface model without returns (no vegetation band) cannot tell shrubs from walls
         w.ledger.gap("shrubs from lidar", format!("{} has no {} and {} bands", d.raster, d.height_band, d.veg_band));
         return Ok(());
     };
@@ -63,9 +40,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let cell = r.pixel_m();
     let n = (2.0 * half / cell).ceil() as usize;
     let centre = |i: usize, j: usize| P { x: -half + (i as f64 + 0.5) * cell, y: -half + (j as f64 + 0.5) * cell };
-    // where shrubs may stand: soft or unsurfaced ground, off the carriageway, clear of buildings
-    // an inferred surface (ground hidden from the imagery, given what surrounds it) does not stop a
-    // shrub the lidar sees
     let ((hard_polys, fence_polys), near_blds) = rayon::join(
         || {
             rayon::join(
@@ -123,7 +97,6 @@ pub fn run(w: &mut World) -> Result<()> {
             let h = r.get(hb, ix, iy) as f64;
             let v = r.get(vb, ix, iy) as f64;
             let mut ok = h >= d.height[0] && h <= d.height[1] && (h < d.veg_above || v >= d.veg_min);
-            // next to a wall: only where the imagery sees vegetation
             if ok && near_row[i] {
                 let p = P { x: -half + (i as f64 + 0.5) * cell, y };
                 ok = cover.and_then(|c| c.at(p)).is_some_and(|k| green.contains(&k));
@@ -132,7 +105,6 @@ pub fn run(w: &mut World) -> Result<()> {
         }
     });
     let shrubs_raw = gx::grid_region(n, n, -half, -half, cell, |i, j| mask[j * n + i]);
-    // by the isoperimetric inequality, no polygon with area < pi * r^2 can survive opening by radius r
     let open_min_area = std::f64::consts::PI * d.open_m * d.open_m * 0.99;
     let bodies: Vec<(geo::Polygon, Vec<f64>)> = shrubs_raw
         .0
@@ -150,7 +122,6 @@ pub fn run(w: &mut World) -> Result<()> {
             if poly.unsigned_area() < d.min_area {
                 return None;
             }
-            // height: the median surface height inside, capped at the shrub range
             let mut hs = vec![];
             let bb = geo::BoundingRect::bounding_rect(&poly)?;
             let (i0, i1) = (((bb.min().x + half) / cell) as usize, (((bb.max().x + half) / cell) as usize).min(n - 1));
@@ -189,7 +160,6 @@ pub fn run(w: &mut World) -> Result<()> {
     Ok(())
 }
 
-/// mapped shrub points: a seen body holding one is that shrub; others are discs, marked inferred
 fn mapped(w: &mut World, d: &Def, out: &mut Vec<Shrub>, median: Option<f64>) {
     use geo::{BoundingRect, Intersects};
     let mut polys: Vec<(Option<geo::Rect>, geo::MultiPolygon)> = out

@@ -1,19 +1,3 @@
-//! Joins: a register published as a table apart from its map (an assessor's building records kept
-//! by parcel number, a building register kept by building number) adds its attributes to the claims
-//! of the manifest that maps the objects. The join manifest names that manifest (`joins`), the
-//! claim attribute holding the key, the table (where it is and how it is asked: by batches of keys,
-//! over the place's box, or as a whole published file) and how rows become attributes (its rules,
-//! applied to each row with `geom` = "row"). The dispatcher runs a join after the manifest it joins.
-//!
-//! Keys are compared in a normal form (`Key`): text without case or surrounding space, or only
-//! their digits, optionally the first n of them (a 10-digit parcel number joined to the 14-digit
-//! numbers of the units on it). A key with several rows (one per assessment year, per building
-//! card, per outbuilding) takes the first after the manifest's `pick` order, or every row added
-//! up (`combine` = "sum": a count of detached garages, of pools).
-//!
-//! A table that cannot be read fails the join (never a silent partial answer); a key without rows
-//! is simply not enriched, and the ledger says how many were.
-
 mod delimited;
 mod tables;
 
@@ -31,34 +15,25 @@ pub use tables::Table;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// the manifest whose claims gain the attributes
     joins: String,
-    /// the claim attribute holding the key
     key_attr: String,
-    /// how keys are compared
     key: Key,
     table: Table,
-    /// rows of one key ordered by these [field, "max" | "min"] (newest year first, first card)
     #[serde(default)]
     pick: Vec<(String, String)>,
-    /// "first": the first row after `pick`; "sum": every row through the rules, numbers added
     combine: String,
 }
 
-/// the normal form of a key
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Key {
-    /// "text" (case and surrounding space ignored) or "digits" (only its digits)
     pub form: String,
-    /// for digits: only the first this many count
     #[serde(default)]
     pub first: Option<usize>,
 }
 
 impl Key {
     pub fn norm(&self, v: &Value) -> Option<String> {
-        // a number written as a float ("16283060240000.0") is the integer it holds
         let t = tables::text(v)?;
         let k = match self.form.as_str() {
             "digits" => {
@@ -75,7 +50,6 @@ impl Key {
     }
 }
 
-/// one row's fields: column -> value
 pub type Row = BTreeMap<String, Value>;
 
 fn as_num(v: &Value) -> Option<f64> {
@@ -86,7 +60,6 @@ fn as_num(v: &Value) -> Option<f64> {
     }
 }
 
-/// rows of each key ordered by the pick fields (a missing or non-numeric value sorts last)
 fn order(rows: &mut [Row], pick: &[(String, String)]) {
     rows.sort_by(|a, b| {
         for (f, how) in pick {
@@ -106,7 +79,6 @@ fn order(rows: &mut [Row], pick: &[(String, String)]) {
     });
 }
 
-/// the attributes the rows of one key give
 fn attrs_of(m: &Manifest, p: &Params, rows: &mut Vec<Row>) -> BTreeMap<String, Value> {
     order(rows, &p.pick);
     let mut out: BTreeMap<String, Value> = BTreeMap::new();
@@ -142,16 +114,12 @@ fn params(m: &Manifest) -> Result<Params> {
     Ok(p)
 }
 
-/// the manifest a join adds attributes to
 pub fn joined_id(m: &Manifest) -> Result<String> {
     Ok(params(m)?.joins)
 }
 
-/// What the table says of the parents' keys: per parent claim (by index), the attributes its rows
-/// give; whether it all came from the cache; a note for the ledger.
 pub fn join(m: &Manifest, parents: &[Claim], proj: &Proj, half: f64) -> Result<(BTreeMap<usize, BTreeMap<String, Value>>, bool, String)> {
     let p = params(m)?;
-    // the keys as the parents write them (sent to the table) and in normal form (matched)
     let mut raw: BTreeSet<String> = BTreeSet::new();
     let mut by_norm: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (i, c) in parents.iter().enumerate() {
@@ -164,7 +132,6 @@ pub fn join(m: &Manifest, parents: &[Claim], proj: &Proj, half: f64) -> Result<(
         return Ok((BTreeMap::new(), true, format!("no claim of {} carries {}", p.joins, p.key_attr)));
     }
     let wanted: BTreeSet<String> = by_norm.keys().cloned().collect();
-    // a table asked over a box is asked over all the parents (tiled sources reach past the place)
     let reach = parents.iter().filter_map(|c| extent(&c.geom)).fold(half, f64::max);
     let (rows, hit) = tables::rows(&m.id, &p.table, &raw.into_iter().collect::<Vec<_>>(), &wanted, &p.key, &read(m, &p), proj, reach)?;
     let mut grouped: BTreeMap<String, Vec<Row>> = BTreeMap::new();
@@ -189,8 +156,6 @@ pub fn join(m: &Manifest, parents: &[Claim], proj: &Proj, half: f64) -> Result<(
     Ok((out, hit, note))
 }
 
-/// the table's columns the manifest reads (keys, picks, rule fields, matches, derive operands):
-/// services asked by key are asked for these only, never for owner or mailing columns
 fn read(m: &Manifest, p: &Params) -> Vec<String> {
     let mut f: BTreeSet<String> = p.pick.iter().map(|(x, _)| x.clone()).collect();
     for r in &m.rules {
@@ -204,7 +169,6 @@ fn read(m: &Manifest, p: &Params) -> Vec<String> {
     f.into_iter().collect()
 }
 
-/// how far a geometry reaches from the place's centre along either axis (m)
 fn extent(g: &map::claims::Geom) -> Option<f64> {
     use geo::BoundingRect;
     let r = match g {
@@ -215,8 +179,6 @@ fn extent(g: &map::claims::Geom) -> Option<f64> {
     Some([r.min().x, r.min().y, r.max().x, r.max().y].into_iter().map(f64::abs).fold(0.0, f64::max))
 }
 
-/// Add joined attributes to claims: an attribute the claim states is kept (the map's own source
-/// first); lists (the attributes a source marks as estimated) are united.
 pub fn merge(c: &mut Claim, add: &BTreeMap<String, Value>) {
     for (k, v) in add {
         match (c.attrs.get_mut(k), v) {
@@ -235,8 +197,6 @@ pub fn merge(c: &mut Claim, add: &BTreeMap<String, Value>) {
     }
 }
 
-/// A join asked alone (probing, `mapmaker probe`): the joined manifest is fetched here first, and
-/// its claims that the table enriches are given.
 pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let parent_id = joined_id(m)?;
     let ms = load_all(&map::defs::root().join("sources"))?;

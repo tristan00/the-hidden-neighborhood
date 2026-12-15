@@ -1,8 +1,3 @@
-//! Area and line anchors: `area` (a grid over surfaces of the listed kinds, or lots of the listed
-//! uses: `kinds`, `uses` are `|`-separated), `water_edge` (along the banks, out of the water),
-//! `tree` (each tree; `ground` tags the surface it stands in), `bridge` (along each deck's long
-//! axis), `barrier` (along fences, walls and hedges).
-
 use super::{Args, Host, Shape, Site, Sites};
 use crate::common::{inside, line, p, ring_walk, scan_ring};
 use map::gx::{self, P};
@@ -115,7 +110,6 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
             for (i, s) in m.surfaces.iter().enumerate().filter(|(_, s)| s.kind == a.s("kind").unwrap_or("water")) {
                 for r in &s.rings {
                     for (q, n, _, _) in ring_walk(&line(r), step, step * 0.5) {
-                        // banks face away from the water: the ring's outward normal
                         list.push(Site::new(gx::add(q, gx::mul(n, a.offset)), n, i, step));
                     }
                 }
@@ -160,7 +154,6 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
             Shape::Point
         }
         "bridge" => {
-            // along each deck's long axis
             for (i, b) in m.bridges.iter().enumerate() {
                 let Some((c, u, hl, hw)) = gx::obb(&gx::poly_of(&b.rings)) else { continue };
                 let mut s = -hl + step * 0.5;

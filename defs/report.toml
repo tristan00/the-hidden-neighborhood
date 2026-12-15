@@ -1,8 +1,4 @@
-# Floor-plan sheets (crates/verify/src/report/floorplan.rs, `mapmaker report --floorplans`).
-# Drawing values for review by eye, not facts about the world.
-# 20 px per metre: a 10 cm inner wall is two pixels wide, a house of 12 m a panel of about 300 px
 px_per_m = 20.0
-# a metre round the outline, so outer openings and the north bar stand clear of it
 margin = 1.0
 gap = 8
 background = [255, 255, 255]
@@ -13,10 +9,8 @@ furniture = [120, 80, 40]
 north = [0, 0, 200]
 room_other = [220, 220, 220]
 opening_other = [255, 0, 255]
-# a door, furniture piece or opening drawn as a square this many px across
 mark = 6
 
-# room fills by kind (layers.rs Room kinds): pale, distinct hues
 [room]
 kitchen = [255, 230, 180]
 living = [200, 230, 255]
@@ -28,7 +22,6 @@ shop = [255, 200, 200]
 office = [200, 255, 200]
 store = [230, 210, 190]
 
-# doors and openings by kind (layers.rs InnerDoor and Opening kinds)
 [opening]
 door = [0, 140, 0]
 opening = [0, 200, 120]

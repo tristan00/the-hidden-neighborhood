@@ -1,9 +1,3 @@
-//! The map square on the ground and the land beyond it: what the map's backdrop states
-//! (beyond.rs), and past that, where the map holds no horizon, flat at the map's lowest ground a
-//! layer below out to `outside_reach`. Both in the unstated colour: what no surface of the map covers is
-//! ground nothing says anything about (defs/render/terrain.toml), so it shows as that, not as
-//! grass. The square takes the ground's smooth normals.
-
 use super::beyond;
 use super::palette::Palette;
 use anyhow::Result;
@@ -17,13 +11,10 @@ struct Def {
     unstated: Rgb,
     outside: Rgb,
     outside_reach: f64,
-    /// how far under the map square the land beyond lies (m)
     outside_drop: f64,
     beyond: beyond::Def,
 }
 
-/// blends the neutral outside ground tone with the area-weighted natural land cover of the map so
-/// the surrounding countryside matches the local biome (woodland/meadow vs arid sand/rock)
 fn beyond_colour(map: &Map, pal: &Palette, fallback: Rgb) -> Rgb {
     const NATURAL: &[&str] = &["grass", "lawn", "vegetation", "long_grass", "scrub", "forest_floor", "wetland", "allotment", "bare", "sand", "rock", "clay", "gravel"];
     let (mut wr, mut wg, mut wb, mut wsum) = (0.0, 0.0, 0.0, 0.0);

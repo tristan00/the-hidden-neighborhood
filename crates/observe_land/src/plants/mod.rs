@@ -1,6 +1,3 @@
-//! Plants: the canopy height, single crowns and their measured geometry, trees (mapped and seen),
-//! the habit of each genus measured at the place, woods, shrubs and the season.
-
 pub mod canopy;
 pub mod crowns;
 pub mod forms;
@@ -13,8 +10,6 @@ pub mod tree_name;
 pub mod trunk;
 pub mod woods;
 
-/// the cut on a value best splitting class a (above) from class b (below): least balanced error
-/// (mean of the two misclassified shares); None with no samples of either
 pub fn split(a: &[f64], b: &[f64]) -> Option<(f64, f64)> {
     if a.is_empty() || b.is_empty() {
         return None;
@@ -22,7 +17,6 @@ pub fn split(a: &[f64], b: &[f64]) -> Option<(f64, f64)> {
     let mut all: Vec<(f64, bool)> = a.iter().map(|x| (*x, true)).chain(b.iter().map(|x| (*x, false))).collect();
     all.sort_by(|x, y| x.0.total_cmp(&y.0));
     let (na, nb) = (a.len() as f64, b.len() as f64);
-    // cut below index k: b's below it are right, a's below it are wrong
     let (mut a_below, mut b_below) = (0.0, 0.0);
     let mut best: Option<(f64, f64)> = None;
     for k in 0..all.len() {
@@ -41,7 +35,6 @@ pub fn split(a: &[f64], b: &[f64]) -> Option<(f64, f64)> {
     best
 }
 
-/// erode (grow = false) or dilate a row-major mask by a square of radius r cells (O(w*h) sliding count)
 pub fn morph(m: &[bool], w: usize, h: usize, r: usize, grow: bool) -> Vec<bool> {
     if w == 0 || h == 0 || r == 0 {
         return m.to_vec();
@@ -67,7 +60,6 @@ pub fn morph(m: &[bool], w: usize, h: usize, r: usize, grow: bool) -> Vec<bool> 
         }
     });
     let mut out = vec![false; m.len()];
-    // vertical pass in parallel over columns
     let cols: Vec<Vec<bool>> = (0..w)
         .into_par_iter()
         .map(|x| {
@@ -97,8 +89,6 @@ pub fn morph(m: &[bool], w: usize, h: usize, r: usize, grow: bool) -> Vec<bool> 
     out
 }
 
-/// distance (in cells) from every set cell to the nearest unset cell (or the raster's edge), by
-/// the two-pass chamfer transform with steps 1 and the square root of 2 (Borgefors 1986)
 pub fn distance(m: &[bool], w: usize, h: usize) -> Vec<f64> {
     let diag = std::f64::consts::SQRT_2;
     let mut d: Vec<f64> = m.iter().map(|&x| if x { f64::INFINITY } else { 0.0 }).collect();
@@ -124,7 +114,6 @@ pub fn distance(m: &[bool], w: usize, h: usize) -> Vec<f64> {
     d
 }
 
-/// the median of a list (None when empty)
 pub fn median(v: &mut [f64]) -> Option<f64> {
     if v.is_empty() {
         return None;

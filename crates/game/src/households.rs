@@ -1,10 +1,3 @@
-//! Households: who lives in each home, drawn from the national figures of the place's country
-//! (`defs/game/census.toml`, the country from the map's centre). Household sizes are apportioned
-//! over the homes exactly (largest remainder) and the larger households given the larger dwellings
-//! (rank sampling); children and seniors are drawn with odds that make their population shares
-//! the census's; adults' roles, pets and cars likewise. Bodies (stature, walking speed) from
-//! growth and gait references. Everything here is filled: no source observes a household.
-
 use crate::rng::{apportion, Rng};
 use crate::{def, Ctx};
 use anyhow::Result;
@@ -42,7 +35,6 @@ pub struct Names {
     pub female: Vec<String>,
 }
 
-/// a name for someone born in a year, of a sex
 fn name(rng: &mut Rng, k: &Country, born: u32, male: bool) -> String {
     let Some(band) = k.names.iter().rev().find(|n| n.from <= born).or(k.names.first()) else { return String::new() };
     let pool = if male { &band.male } else { &band.female };
@@ -73,26 +65,18 @@ pub struct Ages {
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct CensusDef {
-    /// the household-size tilt's bracket (tilt)
     pub tilt_max: f64,
     pub country: BTreeMap<String, Country>,
     pub ages: Ages,
 }
 
-/// the map's rate the demographics model predicts (its label attribute)
 const HOUSEHOLD_SIZE: &str = "household_size";
-/// the demographics models' site shares (defs/models/demographics_*.toml), each in place of the
-/// national figure it names
 const CHILDREN: &str = "children_share";
 const SENIORS: &str = "seniors_share";
 const NO_CAR: &str = "no_car_share";
 const TWO_CARS: &str = "two_cars_share";
 const OWNERS: &str = "owner_share";
 
-/// household-size shares (sizes 1..n, the last `top` persons on average) tilted to a mean: the
-/// shares closest to the national ones (least relative entropy) with that mean, w_i ∝ p_i e^(t x_i)
-/// (Csiszár 1975, I-divergence geometry), t found by bisection; a mean outside the sizes' range
-/// gives the nearest end
 fn tilt(p: &[f64], top: f64, mean: f64, tilt_max: f64) -> Vec<f64> {
     let x: Vec<f64> = (1..=p.len()).map(|s| if s == p.len() { top } else { s as f64 }).collect();
     let at = |t: f64| -> (Vec<f64>, f64) {
@@ -102,7 +86,6 @@ fn tilt(p: &[f64], top: f64, mean: f64, tilt_max: f64) -> Vec<f64> {
         let m = w.iter().zip(&x).map(|(wi, xi)| wi * xi).sum();
         (w, m)
     };
-    // bisection down to a double's precision: until the midpoint is one of the ends
     let (mut lo, mut hi) = (-tilt_max, tilt_max);
     loop {
         let mid = (lo + hi) / 2.0;
@@ -118,7 +101,6 @@ fn tilt(p: &[f64], top: f64, mean: f64, tilt_max: f64) -> Vec<f64> {
     at((lo + hi) / 2.0).0
 }
 
-/// the place's national figures, when the census table has its country
 pub fn census(map: &Map) -> Result<Option<Country>> {
     let d: CensusDef = def("census")?;
     let code = sources::countries::at(map.meta.lat, map.meta.lon)?;
@@ -131,7 +113,6 @@ pub fn census(map: &Map) -> Result<Option<Country>> {
     Ok(out)
 }
 
-/// a value of a piecewise-linear table at x
 pub fn interp(t: &[(f64, f64)], x: f64) -> f64 {
     match t.iter().position(|(a, _)| *a >= x) {
         Some(0) => t[0].1,
@@ -162,8 +143,6 @@ pub fn run(c: &mut Ctx, census: Option<Country>) -> Result<()> {
         c.note("households", "census", "no national household table in defs/game/census.toml covers this place's country: homes have no residents");
         return Ok(());
     };
-    // a local mean household size the demographics model predicts for the place (the map's meta
-    // rates, inferred): the national shares tilted to it
     if let Some((mean, by)) = c.map.meta.rates.get(HOUSEHOLD_SIZE) {
         let tilt_max = def::<CensusDef>("census")?.tilt_max;
         k.size = tilt(&k.size, k.size5, *mean, tilt_max);
@@ -186,7 +165,6 @@ pub fn run(c: &mut Ctx, census: Option<Country>) -> Result<()> {
     let mut rng = Rng::new(c.layer.seed, "households");
     let year: u32 = crate::plan::pd()?.start.get(..crate::plan::YEAR_DIGITS).and_then(|y| y.parse().ok()).unwrap_or(0);
     let n = c.layer.homes.len();
-    // sizes apportioned exactly, larger households to larger dwellings (floor area per dwelling)
     let counts = apportion(n, &k.size);
     let mut sizes: Vec<usize> = counts.iter().enumerate().flat_map(|(i, m)| std::iter::repeat_n(i + 1, *m)).collect();
     let mut order: Vec<usize> = (0..n).collect();
@@ -199,8 +177,6 @@ pub fn run(c: &mut Ctx, census: Option<Country>) -> Result<()> {
     rng.shuffle(&mut order);
     order.sort_by(|x, y| areas[*y].total_cmp(&areas[*x]));
     sizes.sort_by(|x, y| y.cmp(x));
-    // the expected persons, and those in the 3rd place or later of a household (where children
-    // are drawn) and in households of one or two (where seniors living without children are)
     let top = k.size.len();
     let persons = |s: usize| if s == top { k.size5 } else { s as f64 };
     let total: f64 = k.size.iter().enumerate().map(|(i, sh)| sh * persons(i + 1)).sum();

@@ -1,9 +1,3 @@
-//! Street anchors: `street_edge` (along each side, on the kerb, the kit line or the back of the
-//! walk), `corner` (where the kerbs of two arms of a junction meet), `junction` (its centre),
-//! `dead_end`, `crossing` (each end of a crosswalk), `kerb_low` (the sag of each kerb run in the
-//! terrain), `lane_start` (a cycle lane just past each junction, `after` m beyond the crossing
-//! carriageway). Values in `defs/fill/anchor.toml`.
-
 use super::{Args, Shape, Site, Sites};
 use crate::common::line;
 use map::defs;
@@ -16,15 +10,10 @@ use std::sync::OnceLock;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Def {
-    /// kit line: how far (m) into a walk from the kerb face furniture stands, when there is no verge
     pub kit_into_walk: f64,
-    /// and how far (m) off the carriageway's edge where there is no walk and no verge
     pub kit_off_edge: f64,
-    /// a street end this close (m) to the map's edge is cut by the map, not a dead end
     pub edge_margin: f64,
-    /// arms meeting at a smaller angle than this sine make a long gore, not a corner
     pub corner_min_sine: f64,
-    /// a kerb's lowest point closer than this many terrain cells to the run's end is the end's
     pub low_window_cells: f64,
 }
 
@@ -38,7 +27,6 @@ fn tags(s: Site, st: &Street, side: usize) -> Site {
     s.tag("class", st.class.clone()).tag("side", side.to_string()).tag("walk", if walk { "yes" } else { "no" }).tag("named", if st.name.is_empty() { "no" } else { "yes" }).tag("oneway", if st.oneway { "yes" } else { "no" }).tag("smoothness", st.attrs.get("smoothness").cloned().unwrap_or_default())
 }
 
-/// the kit line's distance from the centre line on one side
 pub fn kit(st: &Street, side: usize) -> f64 {
     let d = def();
     let h = st.half[side];
@@ -51,14 +39,12 @@ pub fn kit(st: &Street, side: usize) -> f64 {
     }
 }
 
-/// a point `off` metres to one side of the line at distance s, and the outward normal
 fn beside(l: &[P], s: f64, side: usize, off: f64) -> (P, P, P) {
     let (q, u) = gx::along(l, s);
     let n = if side == 0 { gx::perp(u) } else { gx::mul(gx::perp(u), -1.0) };
     (gx::add(q, gx::mul(n, off)), n, u)
 }
 
-/// every vertex where streets meet: key -> (point, arms (street, unit direction away))
 pub fn junctions(m: &Map) -> Vec<(P, Vec<(usize, P, usize)>)> {
     let mut at: BTreeMap<String, (P, Vec<(usize, P, usize)>)> = BTreeMap::new();
     for (i, s) in m.streets.iter().enumerate() {
@@ -66,7 +52,6 @@ pub fn junctions(m: &Map) -> Vec<(P, Vec<(usize, P, usize)>)> {
         for k in 0..l.len() {
             let e = at.entry(format!("{:?}", s.line[k])).or_insert((l[k], vec![]));
             if k > 0 {
-                // the arm runs against the line's direction: its left kerb is the line's right
                 e.1.push((i, gx::norm(gx::sub(l[k - 1], l[k])), 1));
             }
             if k + 1 < l.len() {
@@ -102,7 +87,6 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                         }
                         let off = match which {
                             "kerb" => st.half[side],
-                            // a wheel track: the middle of the lane on that side
                             "wheel" => st.half[side] * 0.5,
                             "back" => st.half[side] + st.verge[side] + st.sidewalk[side],
                             _ => kit(st, side),
@@ -134,13 +118,11 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                     if sine < d.corner_min_sine {
                         continue;
                     }
-                    // arm 2 lies to arm 1's left; arm 1 to arm 2's right
                     let h1 = m.streets[s1].half[left1] + a.offset;
                     let h2 = m.streets[s2].half[1 - left2] + a.offset;
                     let q = gx::add(v, gx::add(gx::mul(u1, h2 / sine), gx::mul(u2, h1 / sine)));
                     let st = &m.streets[s1];
                     let named = !st.name.is_empty() && !m.streets[s2].name.is_empty();
-                    // face along arm 1 (the governed minor arm for stop/yield signs), not the corner bisector
                     let s = Site::new(q, u1, j, 1.0)
                         .tag("class", st.class.clone())
                         .tag("other_class", m.streets[s2].class.clone())
@@ -148,7 +130,6 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                         .tag("walk", if st.sidewalk[left1] > 0.0 { "yes" } else { "no" })
                         .tag("arms", arms.len().to_string())
                         .tag("text", format!("{}|{}", st.name, m.streets[s2].name))
-                        // the junction's first corner between named arms (counterclockwise from east)
                         .tag("first_named", if first && named { "yes" } else { "no" });
                     first &= !named;
                     list.push(s);
@@ -166,7 +147,6 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                 }
                 for (end, prev) in [(l[0], l[1]), (l[l.len() - 1], l[l.len() - 2])] {
                     let joined = js.iter().any(|q| gx::dist(*q, end) < gx::gd().eps_len);
-                    // `min_length`: only dead ends longer than this (m) from their street's other end
                     if joined || end.x.abs() > lim || end.y.abs() > lim || gx::length(&l) < a.f("min_length").unwrap_or(0.0) {
                         continue;
                     }
@@ -186,9 +166,6 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
             Shape::Point
         }
         "kerb_low" => {
-            // a sag: the lowest point of a street side's kerb, when it lies inside the run (farther
-            // than `low_window_cells` terrain cells from both ends); a run lowest at an end drains
-            // to the street it meets there
             let Some(t) = &m.terrain else { return Some(Sites { shape: Shape::Point, list }) };
             let step = a.step.max(gx::gd().eps_len);
             let keep_off = d.low_window_cells * t.cell;
@@ -213,11 +190,9 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
         }
         "lane_start" => {
             for (j, (v, arms)) in junctions(m).into_iter().enumerate() {
-                // past the widest crossing carriageway
                 let beyond = arms.iter().map(|x| m.streets[x.0].half[0].max(m.streets[x.0].half[1])).fold(0.0, f64::max);
                 for (si, u, left) in arms {
                     let st = &m.streets[si];
-                    // the side traffic leaves the junction on: the right of the arm for a two-way street
                     let side = if left == 0 { 1 } else { 0 };
                     let tag = st.cycleway.get(side + 1).filter(|c| !c.is_empty()).or(st.cycleway.first());
                     if tag.is_none_or(|c| c != a.s("lane").unwrap_or("lane")) {

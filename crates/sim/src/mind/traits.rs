@@ -1,8 +1,3 @@
-//! What a body is, for people and animals alike: one table of kinds (`defs/sim/species.toml`) and
-//! one derivation of an individual's size, speeds, reach and senses from its kind, age and a size
-//! factor. Speeds come from the Froude number and the hip height, so every kind walks and runs by
-//! the same rule; shape from mass, length and body density.
-
 use anyhow::{bail, Result};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -21,7 +16,6 @@ pub struct Kind {
     pub common: Common,
 }
 
-/// what people and animals share in the table
 #[derive(Deserialize, Clone, Debug)]
 pub struct Common {
     pub grips: Vec<String>,
@@ -71,7 +65,6 @@ pub struct BodyDef {
     pub step_share: f64,
     pub size_spread: f64,
     pub condition_sd: f64,
-    /// the body condition scale's ends (1-9)
     pub condition_scale: [f64; 2],
     pub condition_mass: f64,
     pub adult_age: std::collections::BTreeMap<String, f64>,
@@ -89,8 +82,6 @@ fn body_def() -> &'static BodyDef {
 
 pub const PERSON: &str = "person";
 
-/// the species table's kind for a game species name: the same key ("raccoon"), else the one key
-/// that ends in it ("opossum": "virginia_opossum", "fox": "red_fox"); None when the table has none
 pub fn kind_for(name: &str) -> Option<String> {
     let t = table();
     if t.kind.contains_key(name) {
@@ -104,37 +95,30 @@ pub fn kind_for(name: &str) -> Option<String> {
     }
 }
 
-/// the middle of the body condition scale (defs/sim/body.toml condition_scale)
 pub fn ideal_condition() -> f64 {
     let [lo, hi] = body_def().condition_scale;
     (lo + hi) / 2.0
 }
 
-/// one individual's body and senses
 #[derive(Clone, Debug)]
 pub struct Traits {
     pub kind: String,
     pub person: bool,
     pub age: f64,
     pub mass: f64,
-    /// standing height of the top of the body (m)
     pub height: f64,
     pub length: f64,
     pub hip: f64,
-    /// the disc a body takes on the ground
     pub radius: f64,
     pub squeeze: f64,
     pub sneak: f64,
     pub walk: f64,
     pub run: f64,
-    /// highest top it steps onto without jumping
     pub step_up: f64,
-    /// highest top it gets onto by jumping and pulling up
     pub reach_top: f64,
     pub grips: Vec<String>,
     pub swim: bool,
     pub dig: bool,
-    /// sun elevations (degrees) between which it is out
     pub active: [f64; 2],
     pub flight: f64,
     pub night_gain: f64,
@@ -145,11 +129,9 @@ pub struct Traits {
     pub diet: Vec<String>,
     pub defence: String,
     pub safe_drop: f64,
-    /// body condition, 1 (emaciated) to 9 (obese), 5 ideal
     pub condition: f64,
 }
 
-/// linear interpolation in an (x, y) table sorted by x, held flat beyond its ends
 pub fn interp(t: &[[f64; 2]], x: f64) -> f64 {
     match t.iter().position(|r| r[0] >= x) {
         None => t.last().map_or(0.0, |r| r[1]),
@@ -161,13 +143,10 @@ pub fn interp(t: &[[f64; 2]], x: f64) -> f64 {
     }
 }
 
-/// speed at a Froude number for a leg (hip height) length
 fn froude_speed(fr: f64, hip: f64) -> f64 {
     (fr * body_def().gravity * hip).sqrt()
 }
 
-/// the size factor of an individual from a draw in 0..1: the kind's mean times 1 +- the spread
-/// a body condition score from a standard normal draw: about the ideal, rounded, within 1-9
 pub fn condition_score(normal: f64) -> f64 {
     let [lo, hi] = body_def().condition_scale;
     (ideal_condition() + body_def().condition_sd * normal).round().clamp(lo, hi)
@@ -178,8 +157,6 @@ pub fn size_factor(draw: f64) -> f64 {
 }
 
 impl Traits {
-    /// an individual of `kind` at `age` years (people) with linear size `size` times the mean;
-    /// accepts either a canonical `species.toml` key ("red_fox") or a game species name ("fox")
     pub fn of(kind: &str, age: f64, size: f64) -> Result<Traits> {
         let t = table();
         let b = body_def();
@@ -230,8 +207,6 @@ impl Traits {
             condition: ideal_condition(),
         })
     }
-    /// the same body at a body condition score: heavier or lighter by condition_mass a point from
-    /// the ideal, its girth (and the disc it takes) with the square root of the mass
     pub fn with_condition(mut self, score: f64) -> Traits {
         let b = body_def();
         let k = (1.0 + b.condition_mass * (score - ideal_condition())).max(f64::EPSILON);
@@ -242,7 +217,6 @@ impl Traits {
         self.condition = score;
         self
     }
-    /// young, adult or old by age (body.toml adult_age, old_age)
     pub fn stage(&self) -> &'static str {
         let b = body_def();
         let at = |m: &std::collections::BTreeMap<String, f64>| m.get(&self.kind).or(m.get("default")).copied().unwrap_or(0.0);
@@ -257,15 +231,12 @@ impl Traits {
     pub fn can_grip(&self, grip: &str) -> bool {
         self.grips.iter().any(|g| g == grip)
     }
-    /// whether it is out at this sun elevation
     pub fn active_at(&self, sun: f64) -> bool {
         sun >= self.active[0] && sun <= self.active[1]
     }
-    /// whether this species is daytime-active (diurnal: sun above horizon)
     pub fn is_diurnal(&self) -> bool {
         self.active[0] >= 0.0 && self.active[1] > 0.0
     }
-    /// take-off speed to lift the body from its hip to a top `h` over its feet
     pub fn take_off(&self, h: f64) -> f64 {
         (2.0 * body_def().gravity * (h - self.hip).max(self.step_up)).sqrt()
     }

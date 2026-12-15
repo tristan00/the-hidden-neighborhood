@@ -1,9 +1,3 @@
-//! What a lot's source states of it (LOT10, BLD86, LOT12): storeys, year built, dwelling units, the
-//! garage, the wall and roof cover. They are kept on the lot as stated and handed to its main
-//! building where nothing else states them (the building's own sources outrank the parcel's), as
-//! stated values: a year, a unit count, storeys (the height follows the class's storey height only
-//! where the height itself was a guess), a wall or roof material by the def's word table.
-
 use map::claims::Claim;
 use observe::world::Bld;
 use serde::Deserialize;
@@ -12,11 +6,8 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Garage {
-    /// words of a garage field, first match wins: (value, [words])
     pub words: Vec<(String, Vec<String>)>,
-    /// a car count stated in the text ("2 CAR") is the number before one of these words
     pub car_words: Vec<String>,
-    /// a garage's floor area per car (m2), to read a stated area as cars
     pub area_per_car: f64,
     pub cars_valid: [f64; 2],
 }
@@ -24,17 +15,14 @@ pub(super) struct Garage {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Facts {
-    /// claim attribute -> lot fact
     pub attrs: BTreeMap<String, String>,
     pub year_valid: [f64; 2],
     pub storeys_valid: [f64; 2],
     pub units_valid: [f64; 2],
     pub garage: Garage,
-    /// wall and roof cover words -> material
     pub material_words: Vec<(String, Vec<String>)>,
 }
 
-/// lower-cased words joined by "_"
 fn words_of(s: &str) -> String {
     let mut out = String::new();
     for ch in s.to_lowercase().chars() {
@@ -52,7 +40,6 @@ fn word_match<'a>(text: &str, table: &'a [(String, Vec<String>)]) -> Option<&'a 
     table.iter().find(|(_, ws)| ws.iter().any(|w| t.contains(&words_of(w)))).map(|(v, _)| v.as_str())
 }
 
-/// a garage field read: (kind, cars) as far as it says
 pub(super) fn garage(g: &Garage, text: &str, area: Option<f64>) -> (Option<String>, Option<f64>) {
     let kind = word_match(text, &g.words).map(str::to_string);
     let w = words_of(text);
@@ -64,7 +51,6 @@ pub(super) fn garage(g: &Garage, text: &str, area: Option<f64>) -> (Option<Strin
     (kind, cars.filter(|c| *c >= g.cars_valid[0] && *c <= g.cars_valid[1]))
 }
 
-/// the lot's facts from its parcel claims (the first that states each)
 pub(super) fn of_claims(f: &Facts, claims: &[&Claim]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for c in claims {
@@ -86,7 +72,6 @@ pub(super) fn of_claims(f: &Facts, claims: &[&Claim]) -> BTreeMap<String, String
     let text = out.get("garage").cloned().unwrap_or_default();
     let area = out.get("garage_area").and_then(|v| v.parse::<f64>().ok());
     let (gk, cars) = garage(&f.garage, &text, area);
-    // only values that read as what they are stay
     out.retain(|k, _| !["year", "storeys", "units", "garage", "garage_area"].contains(&k.as_str()));
     for (k, v) in [("year", year), ("storeys", storeys), ("units", units), ("garage_cars", cars)] {
         if let Some(v) = v {
@@ -99,7 +84,6 @@ pub(super) fn of_claims(f: &Facts, claims: &[&Claim]) -> BTreeMap<String, String
     out
 }
 
-/// hand the lot's facts to its main building where nothing else states them; the attributes given
 pub(super) fn hand(f: &Facts, facts: &BTreeMap<String, String>, b: &mut Bld, plinth: f64, floor_height: f64) -> Vec<&'static str> {
     let mut got = vec![];
     let guessed = |b: &Bld, n: &str| b.b.inferred.iter().any(|x| x == n);

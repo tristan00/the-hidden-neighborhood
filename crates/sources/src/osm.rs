@@ -1,7 +1,3 @@
-//! OpenStreetMap by tile. Each tile is asked of the Overpass servers in turn (each tile starting at
-//! a different one) and then of the OSM API, which serves the same data. The manifest's rules turn
-//! tags into claims, so nothing downstream reads OSM keys.
-
 use sources_core::Got;
 use map::claims::{Claim, Geom};
 use map::gx::{self, P};
@@ -19,13 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 #[serde(deny_unknown_fields)]
 struct Params {
     overpass: Vec<String>,
-    /// the OSM API map call (same data, raw), used when every Overpass endpoint fails; selectors
-    /// are then applied here
     api: String,
-    /// a box the API refuses (too many nodes) is split in four, at most this many times
     api_split_depth: u32,
     timeout_s: u32,
-    /// optional tag selectors, e.g. `["building"]["building:levels"]`, for evidence queries
     #[serde(default)]
     selectors: Vec<String>,
 }
@@ -53,8 +45,6 @@ fn valid_overpass(b: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// The OSM API's raw answer turned into Overpass `out geom` form (ways and multipolygon members carry geometry).
-/// a selector of the forms `["k"]` and `["k"="v"]` (several in a row) holds for these tags
 fn selector_holds(sel: &str, tags: &serde_json::Map<String, Value>) -> Result<bool> {
     let inner = sel.trim().strip_prefix('[').and_then(|x| x.strip_suffix(']')).with_context(|| format!("selector {sel}: not [..]"))?;
     for part in inner.split("][") {
@@ -73,18 +63,12 @@ fn selector_holds(sel: &str, tags: &serde_json::Map<String, Value>) -> Result<bo
     Ok(true)
 }
 
-/// The OSM API is asked by tiles of this zoom whatever the manifest's tile zoom, and its answers
-/// are kept in one cache shared by every OSM manifest: the map and its evidence queries read the
-/// same answers instead of each asking the API (one request at a time) for the same ground.
 const API_ZOOM: u32 = 14;
 
-/// the OSM API's elements over tile (x, y) at zoom z, from the shared answer of the API_ZOOM tile
-/// holding it; with selectors only the elements one of them holds for are kept
 fn api_tile(p: &Params, z: u32, x: u32, y: u32) -> Result<Vec<Value>> {
     let pz = z.min(API_ZOOM);
     let (px, py) = (x >> (z - pz), y >> (z - pz));
     let path = net::cache_root().join("osm_api").join(format!("{pz}_{px}_{py}.json"));
-    // one request per shared tile even when two manifests want it at once
     static LOCKS: std::sync::OnceLock<std::sync::Mutex<BTreeMap<std::path::PathBuf, std::sync::Arc<std::sync::Mutex<()>>>>> = std::sync::OnceLock::new();
     let lock = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).entry(path.clone()).or_default().clone();
     let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -114,8 +98,6 @@ fn api_tile(p: &Params, z: u32, x: u32, y: u32) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-/// the OSM API's elements in a box (south, west, north, east), split in four where it refuses
-/// the box as too large
 fn api_box(p: &Params, b: (f64, f64, f64, f64), depth: u32) -> Result<Vec<Value>> {
     let url = format!("{}?bbox={},{},{},{}", p.api, b.1, b.0, b.3, b.2);
     match net::get_json(&url) {
@@ -158,7 +140,6 @@ fn api_to_geom(v: &Value) -> Result<Value> {
             Some("node") if e.get("tags").is_none() => continue,
             Some("way") => {
                 let ids: Vec<i64> = e["nodes"].as_array().map(|a| a.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_default();
-                // a way whose nodes the API did not return (outside the box) is incomplete: skip it
                 let Some(g) = geom(&ids) else { continue };
                 e["geometry"] = g;
             }
@@ -191,7 +172,6 @@ fn pts_of(g: &Value, proj: &Proj) -> Vec<P> {
     g.as_array().map(|a| a.iter().map(|q| proj.fwd(q["lat"].as_f64().unwrap_or(0.0), q["lon"].as_f64().unwrap_or(0.0))).collect()).unwrap_or_default()
 }
 
-/// join open member ways into closed rings
 fn join_rings(mut parts: Vec<Vec<P>>) -> Vec<Vec<P>> {
     let eps = gx::gd().eps_len.sqrt();
     let mut rings = vec![];

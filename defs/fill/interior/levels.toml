@@ -1,54 +1,20 @@
-# fill/interior/levels: the levels inside each building (crawlspace or basement, storeys, attic),
-# from the building's own heights (base, eave, ridge), stated storeys, roof storeys, storeys
-# underground and ground-floor height; the floor of each level is where the building's volume (its
-# mapped parts, else its outline) reaches it, inside the outer walls.
-
-# building kinds (OSM building=*) with no inside to fill: open structures and glass houses
 no_interior = ["roof", "carport", "greenhouse", "glasshouse", "canopy", "bridge", "ruins", "construction", "tank", "silo", "chimney", "tower", "transformer_tower", "water_tower", "bunker", "grandstand"]
 
-# outer wall thickness (m) by wall material, the floor inset by it. Sources: timber frame, a 2x6
-# stud (140 mm) with sheathing and board (IRC 2021 table R602.3(5)) ~0.18; brick or block cavity
-# wall, two 100 mm leaves and a 50-100 mm cavity (BS EN 1996-1-1 / Approved Document A diagram 4)
-# ~0.30; solid stone or brick of older buildings ~0.45 (Approved Document A table 3, 1 1/2 bricks
-# and more); reinforced concrete 0.20-0.25 (EN 1992-1-1 minimum walls plus insulation and
-# render); metal-clad sheds ~0.10 (a sandwich panel). "default" for walls of no stated material.
 wall = { default = 0.30, wood = 0.18, timber_framing = 0.18, brick = 0.30, block = 0.30, plaster = 0.30, stone = 0.45, concrete = 0.25, metal = 0.10, glass = 0.10 }
 
-# the floor structure between levels (m): a 200 mm slab with screed (EN 1992-1-1 span/depth for a
-# 5 m span), or 235 mm joists (2x10) with boards (IRC table R502.3.1(2)); both ~0.25
 slab = 0.25
 
-# a storey's least clear height (m): 7 ft, IRC 2021 R305.1 for habitable space (France: 2.20 m,
-# décret 2002-120 art. 4); a level lower than this is not a storey
 min_clear = 2.134
-# a building's storeys come from its stated or counted storeys; when its walls are too low for
-# that many storeys of min_clear plus the slab, it holds as many as fit
 
-# a basement's clear height (m): IRC 2021 R305.1 exception 2 (6 ft 8 in under beams and ducts,
-# 7 ft elsewhere): 7 ft
 basement_clear = 2.134
 
-# a crawlspace lies under a ground floor that stands at least this high (m) over the ground: wood
-# floor framing must be 18 in clear of exposed ground (IRC 2021 R317.1 (1)); its clear height is the
-# floor's height less the slab
 crawl_min = 0.457
 
-# an attic lies under a sloped roof whose rise over the top storey's ceiling is at least this
-# (m): IRC 2021 R807.1 asks for an access opening into an attic of 30 in (0.76 m) clear height
 attic_min = 0.76
 
-# a level's floor is kept only where it is at least this wide (m): the floor is opened (eroded
-# and grown back) by half of it, so slivers between parts drop out. A habitable room's least
-# horizontal dimension, 7 ft (IRC 2021 R304.2)
 min_width = 2.134
-# corners keep their point when the floor is inset (mitred) unless sharper than this (radians,
-# about 30 degrees), where the point would run far out: those are cut off square (bevelled)
 miter_min_angle = 0.5
 
-# whether a building has a basement where no source states its storeys underground: the share of
-# the place's buildings of the same class that state storeys underground and have at least one,
-# measured where at least `basement_min_samples` of them state it; else the first `basement_default`
-# whose source covers the place (for houses: what the class's storeys say is not known); else none.
 basement_min_samples = 10
 basement_default = [{ value = 0.23, source = "US Census Bureau, Survey of Construction, Characteristics of New Housing 2022: 23% of new single-family houses completed have a full or partial basement", coverage = ["USA"] }]
 basement_default_for = ["house"]

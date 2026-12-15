@@ -1,24 +1,10 @@
-# Vehicles (crates/render_things/src/vehicle.rs): a body from cross-sections along its length,
-# scaled to the vehicle's own length, width and height (the map's or the game layer's); nothing
-# here places a vehicle. The profiles are the proportions of each body form's side elevation as
-# drawn in ISO 612:1978 (road vehicle dimensions: overall length, height, overhangs, wheelbase) and
-# manufacturers' published dimension drawings: sill and bonnet heights, windscreen and roof
-# stations, rear overhang.
-# the form drawn for a vehicle whose body no row names (a plain box-like body)
 unstated = "box"
-# glazing and tyres
 glass = [22, 30, 38]
 tyre = [28, 29, 31]
 rim = [195, 200, 208]
 trim = [38, 40, 44]
 sides = 20
 
-# Observed vehicles in the map's props (kind car, measured length and width from the imagery):
-# the body by overall length, the first whose bound it is under (Euro NCAP / ACRISS size classes:
-# small hatchbacks under 4.2 m, saloons and estates under 4.9 m, vans and pickups longer), the
-# height when the prop states none (passenger cars 1.4-1.6 m, ISO 612 overall height), and the
-# colour palette when no source states one (Axalta Global Automotive Color Popularity Report 2023:
-# white, black, grey, silver dominate, with muted blues, reds and greens)
 props = ["car"]
 by_length = [[4.15, "hatchback"], [4.75, "saloon"], [5.15, "suv"]]
 longer = "van"
@@ -37,9 +23,6 @@ palette = [
   [152, 140, 124],
 ]
 
-# [share of the length from the rear, sill share of the height, top share, width share]
-# a saloon: 4.5 m long and 1.45 m high: boot to 0.65 of the height, roof 0.3-0.7 of the length,
-# bonnet at 0.6, wheels 0.2 and 0.8 along (wheelbase 0.6 of the length)
 [body.saloon]
 stations = [[0.0, 0.23, 0.56, 0.88], [0.05, 0.19, 0.63, 0.96], [0.21, 0.18, 0.65, 1.0], [0.35, 0.18, 0.98, 0.94], [0.56, 0.18, 1.0, 0.94], [0.74, 0.18, 0.61, 1.0], [0.94, 0.19, 0.54, 0.94], [1.0, 0.24, 0.44, 0.84]]
 belt = 0.59
@@ -65,7 +48,6 @@ stations = [[0.0, 0.22, 0.90, 0.94], [0.04, 0.18, 0.98, 0.98], [0.76, 0.18, 1.0,
 belt = 0.56
 axles = [0.17, 0.82]
 wheel = 0.21
-# a bus or tram: a box with a glazed band from 0.45 of its height
 [body.bus]
 stations = [[0.0, 0.1, 1.0, 1.0], [1.0, 0.1, 1.0, 1.0]]
 belt = 0.45

@@ -1,15 +1,3 @@
-"""Scripted review captures and contact sheets (SRC180, GAM252). Drives the viewer (mapview) through
-its command line with fixed cameras and writes labelled contact sheets; values in defs/capture.toml.
-
-  python tools/capture.py route MAP OUT       stops along the streets at set hours and camera modes
-  python tools/capture.py buildings MAP OUT   roofs (top) and styles (street side) of drawn buildings
-  python tools/capture.py corners MAP OUT     junctions from several sides
-  python tools/capture.py studio OUT [kinds]  each figure kind alone from several sides, per gait and
-                                              stride phase (the locomotion check)
-
-MAP is a build directory or map.json. The places framed are a seeded random draw over the map's
-own features (never a hand-picked list), so the sheets stand for the map. Frames are offline
-(no window). A sheet is OUT/<name>.png, its frames in OUT/<name>/."""
 import json, math, random, subprocess, sys, tomllib
 from pathlib import Path
 
@@ -19,20 +7,15 @@ EXE = ROOT / D["exe"]
 if not EXE.exists():
     EXE = EXE.with_suffix(".exe")
 
-
 def load(m):
     p = Path(m)
     p = p / "map.json" if p.is_dir() else p
     return p, json.loads(p.read_text(encoding="utf-8"))
 
-
 def bearing(dx, dy):
-    """the compass bearing of a direction (degrees clockwise from north)"""
     return math.degrees(math.atan2(dx, dy)) % 360
 
-
 def shoot(map_path, poses, out, extra=()):
-    """render the poses (each with "out", "cam" and the rest mapview --poses reads) offline"""
     out.mkdir(parents=True, exist_ok=True)
     lst = out / "poses.json"
     lst.write_text(json.dumps(poses), encoding="utf-8")
@@ -40,9 +23,7 @@ def shoot(map_path, poses, out, extra=()):
     cmd = [str(EXE), str(map_path), "--poses", str(lst), "--size", f"{w}x{h}", *extra]
     subprocess.run(cmd, check=True, cwd=ROOT)
 
-
 def sheet(poses, labels, out):
-    """the frames in a grid, each over its label"""
     from PIL import Image, ImageDraw
     w, h = D["size"]
     cols, lab = D["columns"], D["label"]
@@ -58,14 +39,12 @@ def sheet(poses, labels, out):
     img.save(out)
     print("sheet", out, len(poses), "frames")
 
-
 def run(name, map_path, poses, labels, out, extra=()):
     d = Path(out) / name
     for i, p in enumerate(poses):
         p["out"] = str(d / f"{i:03d}.png")
     shoot(map_path, poses, d, extra)
     sheet(poses, labels, Path(out) / f"{name}.png")
-
 
 def route(m, out):
     p, mp = load(m)
@@ -87,10 +66,8 @@ def route(m, out):
                 labels.append(f"stop {k} {s.get('name', '')} {hour}h {mode['name']}")
     run("route", p, poses, labels, out)
 
-
 def outer(b):
     return b["rings"][0] if b.get("rings") else []
-
 
 def buildings(m, out):
     p, mp = load(m)
@@ -106,7 +83,6 @@ def buildings(m, out):
         side = max(max(xs) - min(xs), max(ys) - min(ys))
         roofs.append({"cam": [cx, cy, 0, -90], "top": side * c["roof_span"], "hour": c["hour"]})
         rl.append(f"building {k} roof {b.get('roof_shape', '')}")
-        # from its longest wall's outside, the wall's normal
         e = max(zip(r, r[1:]), key=lambda w: math.dist(w[0], w[1]))
         mx, my = (e[0][0] + e[1][0]) / 2, (e[0][1] + e[1][1]) / 2
         nx, ny = e[1][1] - e[0][1], -(e[1][0] - e[0][0])
@@ -119,7 +95,6 @@ def buildings(m, out):
         sl.append(f"building {k} {b.get('kind', '')} {b.get('height', '')} m")
     run("roofs", p, roofs, rl, out)
     run("styles", p, styles, sl, out)
-
 
 def corners(m, out):
     p, mp = load(m)
@@ -139,7 +114,6 @@ def corners(m, out):
             poses.append({"cam": [ex, ey, bearing(x - ex, y - ey), c["pitch"], c["z"]], "hour": c["hour"]})
             labels.append(f"junction {k} side {i}")
     run("corners", p, poses, labels, out)
-
 
 def studio(out, kinds=None):
     s = D["studio"]
@@ -164,7 +138,6 @@ def studio(out, kinds=None):
                     poses.append({"cam": [ex, ey, bearing(-ex, -ey), s["pitch"], size * s["lift"]], "hour": s["hour"], "absolute": True})
                     labels.append(f"{kind} {g['gait']} t={t:.2f} side {i}")
                 figs.append(t)
-            # one frame list per moment: the figure posed at that moment
             for ph, t in enumerate(figs):
                 lst = d / f"{kind}_{g['gait']}_{ph}.json"
                 lst.write_text(json.dumps([{"kind": kind, "age_years": s["age"], "height_m": 0.0, "mass_kg": 0.0, "position": [0.0, 0.0, 0.0], "yaw": 0.0, "speed": g["speed"], "gait": g["gait"], "time": t}]), encoding="utf-8")
@@ -173,7 +146,6 @@ def studio(out, kinds=None):
                     q["out"] = str(d / f"{kind}_{g['gait']}_{ph}_{i}.png")
                 shoot(empty, part, d / f"{kind}_{g['gait']}_{ph}", ("--figures", str(lst)))
             sheet(poses, labels, Path(out) / f"studio_{kind}_{g['gait']}.png")
-
 
 if __name__ == "__main__":
     a = sys.argv[1:]

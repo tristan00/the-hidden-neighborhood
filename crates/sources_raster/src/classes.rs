@@ -1,13 +1,6 @@
-//! Land-cover classes from a published legend: an image rendered in the legend's colours (a WMS
-//! land-cover layer) or an image of class codes (an image service's raw pixels) becomes one band
-//! "class", the index of each pixel's class in the shared list of defs/land_cover.toml, so every
-//! land-cover source reads alike. A pixel that matches no legend entry is left without a class
-//! (NaN): never guessed.
-
 use anyhow::{bail, Result};
 use serde::Deserialize;
 
-/// the class names (`defs/land_cover.toml`)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
@@ -16,7 +9,6 @@ struct Def {
 
 static D: std::sync::OnceLock<Def> = std::sync::OnceLock::new();
 
-/// the shared class names, in index order
 pub fn names() -> &'static [String] {
     &map::defs::once(&D, "land_cover").classes
 }
@@ -24,10 +16,8 @@ pub fn names() -> &'static [String] {
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Legend {
-    /// the publisher's legend colours: [[r, g, b], class]
     #[serde(default)]
     pub palette: Vec<([u8; 3], String)>,
-    /// or the publisher's pixel codes: [code, class]
     #[serde(default)]
     pub codes: Vec<(f64, String)>,
 }
@@ -43,9 +33,6 @@ fn l1(a: [f32; 3], b: [u8; 3]) -> f32 {
     (0..3).map(|i| (a[i] - b[i] as f32).abs()).sum()
 }
 
-/// how far a pixel's colour may be from a legend colour and still be read as it: under half the
-/// smallest distance between two legend colours, a colour is nearer one entry than any other (a
-/// server resampling the image blends colours at class edges; JPEG would shift them all)
 pub fn tolerance(palette: &[([u8; 3], String)]) -> f32 {
     let mut min = f32::INFINITY;
     for (i, a) in palette.iter().enumerate() {
@@ -56,8 +43,6 @@ pub fn tolerance(palette: &[([u8; 3], String)]) -> f32 {
     min / 2.0
 }
 
-/// the L1 distance from a colour to the nearest colour on the straight line between two others:
-/// where a server blends two classes' colours along their edge
 fn to_blend(px: [f32; 3], a: [u8; 3], b: [u8; 3]) -> f32 {
     let (a, b) = (a.map(f32::from), b.map(f32::from));
     let ab: Vec<f32> = (0..3).map(|i| b[i] - a[i]).collect();
@@ -66,10 +51,6 @@ fn to_blend(px: [f32; 3], a: [u8; 3], b: [u8; 3]) -> f32 {
     (0..3).map(|i| (px[i] - (a[i] + t * ab[i])).abs()).sum()
 }
 
-/// the legend entry a colour is read as: the nearest, within the tolerance, unless the colour is
-/// nearer a blend of two other entries' colours than that entry (a building's edge against
-/// paving is not a third class whose colour lies between them); only entries the image holds
-/// pure (`present`) blend
 fn read(px: [f32; 3], palette: &[([u8; 3], String)], present: &[bool], tol: f32) -> Option<usize> {
     let (d, k) = palette.iter().enumerate().map(|(k, (c, _))| (l1(px, *c), k)).min_by(|a, b| a.0.total_cmp(&b.0))?;
     if d >= tol {
@@ -86,8 +67,6 @@ fn read(px: [f32; 3], palette: &[([u8; 3], String)], present: &[bool], tol: f32)
     Some(k)
 }
 
-/// the class band of an image: from its three colour bands (palette) or its first band (codes);
-/// with the count of pixels that matched no legend entry
 pub fn decode(m: &str, legend: &Legend, bands: &[Vec<f32>]) -> Result<(Vec<f32>, usize)> {
     if legend.palette.is_empty() == legend.codes.is_empty() {
         bail!("{m}: a legend gives a palette or codes, one of them");
@@ -101,7 +80,6 @@ pub fn decode(m: &str, legend: &Legend, bands: &[Vec<f32>]) -> Result<(Vec<f32>,
         let tol = tolerance(&legend.palette);
         let idx: Vec<f32> = legend.palette.iter().map(|(_, c)| index(m, c)).collect::<Result<_>>()?;
         let present: Vec<bool> = legend.palette.iter().map(|(c, _)| (0..n).any(|i| (0..3).all(|b| bands[b][i] == c[b] as f32))).collect();
-        // a rendered image holds few colours: each is read once
         let mut seen: std::collections::HashMap<[u8; 3], f32> = Default::default();
         for (i, o) in out.iter_mut().enumerate() {
             let px = [bands[0][i], bands[1][i], bands[2][i]];

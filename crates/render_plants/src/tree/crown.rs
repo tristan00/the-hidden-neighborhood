@@ -1,14 +1,8 @@
-//! A crown habit: a trunk from its root flare, limbs and whorls, and leaf cards in tufts over the
-//! crown's envelope. Tufts are spread by the divergence angle round the crown and an R2 sequence
-//! (Roberts 2018) in depth and turn, so a crown is the same every time it is drawn; each tree's
-//! position turns its pattern so neighbours differ.
-
 use super::{Def, Foliage, Habit};
 use map::schema::Tree;
 use render_kit::{scale, Builder, Paint, Pt, P3};
 use std::f64::consts::{PI, TAU};
 
-/// the envelope's radius as a share of half the crown at height share t
 pub fn outline(h: &Habit, t: f64) -> f64 {
     let o = &h.outline;
     if t <= o[0][0] {
@@ -23,7 +17,6 @@ pub fn outline(h: &Habit, t: f64) -> f64 {
     o[o.len() - 1][1]
 }
 
-/// the envelope's lateral area (m2): the outline's bands as frusta
 pub fn area(h: &Habit, cr: f64, ch: f64) -> f64 {
     h.outline.windows(2).map(|w| PI * cr * (w[0][1] + w[1][1]) * ((cr * (w[1][1] - w[0][1])).powi(2) + (ch * (w[1][0] - w[0][0])).powi(2)).sqrt()).sum()
 }
@@ -32,14 +25,11 @@ fn frac(x: f64) -> f64 {
     x - x.floor()
 }
 
-/// the trunk: a tapering round stem from the ground to `top`, its foot flared
 pub fn trunk(b: &mut Builder, p: Pt, r: f64, top: f64, d: &Def, bark: &Paint) {
     let foot = r * (1.0 + d.flare[0]);
     b.revolve(p, foot, 0.0, top, &[[0.0, 1.0], [d.flare[1], 1.0 / (1.0 + d.flare[0])], [1.0, d.taper / (1.0 + d.flare[0])]], d.trunk_sides, bark);
 }
 
-/// the far level: the trunk and, in leaf, crossed foliage-sprig cards matching near crowns'
-/// leafy silhouettes with radial normals (fewer triangles than a revolved shell and no balloon blobs)
 pub fn far(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint, f: &Foliage) {
     let (top, cr) = (t.height, t.crown / 2.0);
     let base = t.crown_base.clamp(0.0, top);
@@ -77,7 +67,6 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
     let mid = detail == super::Detail::Mid;
     let (leaves, leaf) = (f.leaf, f.share);
     let (top, cr) = (t.height, t.crown / 2.0);
-    // keep tall crowns from collapsing into thin pancake caps when lidar sets crown_base near top
     let raw_base = t.crown_base.clamp(0.0, top);
     let base = if top > 3.0 && cr > 0.35 && (top - raw_base) < top * 0.30 { top * 0.66 } else { raw_base };
     let ch = top - base;
@@ -89,9 +78,7 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
     }
     let phase = frac((t.p[0] + t.p[1]) * d.r2[0]) * TAU;
     let at = |a: f64, rad: f64, z: f64| -> P3 { [t.p[0] + rad * a.cos(), t.p[1] + rad * a.sin(), z] };
-    // the trunk's radius at a height (as it tapers to its top)
     let stem = |z: f64| trunk_r * (1.0 - (1.0 - d.taper) * (z / trunk_top.max(f64::EPSILON)).clamp(0.0, 1.0));
-    // start main scaffold limbs slightly below the crown base so woody branching reads under the canopy
     let fork_z = (base - trunk_r * 1.1).max(base * 0.84);
     let fork: P3 = [t.p[0], t.p[1], fork_z];
     let mut ends: Vec<P3> = vec![];
@@ -101,7 +88,6 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
         let e = at(a, cr * outline(h, h.limb_rise) * h.limb_reach, base + ch * h.limb_rise);
         b.tube(fork, e, limb_r, d.limb_sides, bark);
         ends.push(e);
-        // forked secondary sub-branches on near trees give crowns realistic woody structure underneath
         if !mid {
             let sub_rise = (h.limb_rise + 0.24).min(0.86);
             let sub_reach = (h.limb_reach + 0.22).min(0.88);
@@ -117,8 +103,6 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
         let mut z = base;
         let mut ring = 0.0;
         while z < top {
-            // keep conifer whorl branches tucked inside the needle envelope so bare limbs support
-            // foliage organically rather than poking out past the crown silhouette
             let rad = cr * outline(h, (z - base) / ch) * 0.68;
             for j in 0..h.whorl_branches {
                 let a = phase + TAU * j as f64 / h.whorl_branches as f64 + ring * d.golden_angle;
@@ -130,8 +114,6 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
             ring += 1.0;
         }
     }
-    // solid inner heart only for distant Mid LOD or unstated habits with no leaf tufts;
-    // Near crowns are built entirely from layered leaf-card clusters so no smooth egg shows through
     if (mid && leaf > 0.0 || h.tufts <= 0.0 && leaf >= 1.0) && h.depth > 0.0 {
         let inner = if h.tufts > 0.0 { h.depth * 0.85 } else { h.depth };
         let core: Vec<[f64; 2]> = h.outline.iter().map(|q| [q[0], q[1] * inner]).collect();
@@ -139,10 +121,7 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
     }
     let raw_tufts = area(h, cr, ch) * h.tufts;
     let all = raw_tufts.clamp(h.tufts_min, h.tufts_max);
-    // when a large crown hits the tuft cap, scale card size by sqrt(raw / capped) to preserve cover
     let cap_grow = if raw_tufts > all && all > 0.0 { (raw_tufts / all).sqrt() } else { 1.0 };
-    // near cards are fuller to close the crown volume lushly from street and aerial views alike;
-    // the mid level uses fewer tufts of larger cards for the same leaf area
     let (n, grow) = if mid { ((all * d.lod_mid_tufts).ceil().max(1.0) as usize, cap_grow * d.lod_mid_tufts.recip().sqrt() * 1.15) } else { (all as usize, cap_grow * 1.62) };
     let crown_mid: P3 = [t.p[0], t.p[1], base + ch * 0.45];
     let inner_depth = if mid { h.depth } else { h.depth * 0.35 };
@@ -152,18 +131,14 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
         let (q1, q2) = (frac(i as f64 * d.r2[0]), frac(i as f64 * d.r2[1]));
         let depth = inner_depth + (1.0 - inner_depth) * q1;
         let lump = 1.0 + h.lumps * (h.lump_count * a).sin() * (PI * h.lump_count * s + phase).sin();
-        // gently dome wide-spread crowns toward their center and break up flat top planes into
-        // organic leafy boughs so wide short canopies never read as flat horizontal discs
         let flat_dome = ((cr * 2.0 / ch.max(0.5)) - 1.2).clamp(0.0, 2.0) * 0.14 * (1.0 - depth * depth) * (0.35 + 0.65 * s);
         let bough_z = (q1 - 0.5) * ch * 0.10;
         let c = at(a, cr * outline(h, s) * lump * depth, base + (s + flat_dome) * ch + bough_z);
         if leaf < 1.0 && !mid {
-            // out of leaf: a twig to the tuft from the nearest limb's end, or the stem
             let from = ends.iter().copied().min_by(|x, y| dist(*x, c).total_cmp(&dist(*y, c))).unwrap_or([t.p[0], t.p[1], c[2].min(trunk_top)]);
             b.tube(from, c, d.twig, d.limb_sides, bark);
         }
         if q2 < leaf {
-            // patchy colour across the crown with sunlit-top to shaded-interior depth gradient
             let colour = f.colour(frac(i as f64 * d.r2[1] + d.r2[0]));
             let inner_shade = h.shade.max(0.58);
             let tone = (inner_shade + (1.0 - inner_shade) * depth) * (0.82 + 0.32 * s) * (0.90 + 0.20 * q1);
@@ -184,8 +159,6 @@ fn norm3(v: P3) -> P3 {
     [v[0] / l, v[1] / l, v[2] / l]
 }
 
-/// a tuft: cards crossed round its centre, turned by `yaw`, carrying smooth radial crown normals
-/// blended with each card's own facing so canopies shade volumetrically without harsh X-seams
 #[allow(clippy::too_many_arguments)]
 fn cards(b: &mut Builder, c: P3, crown_mid: P3, ch: f64, h: &Habit, grow: f64, yaw: f64, seed: usize, paint: &Paint) {
     let (len, wid) = (h.card * grow, h.card * grow * h.card_width);
@@ -195,7 +168,6 @@ fn cards(b: &mut Builder, c: P3, crown_mid: P3, ch: f64, h: &Habit, grow: f64, y
         let (u, v): (P3, P3) = if h.hang {
             (across, [0.0, 0.0, -1.0])
         } else {
-            // each card tilted a different way between flat and upright
             let e = PI / 2.0 * (k as f64 + 0.5) / h.cards as f64;
             (across, [-a.sin() * e.cos(), a.cos() * e.cos(), e.sin()])
         };
@@ -263,10 +235,8 @@ mod tests {
         let fol = Foliage { share: 1.0, leaf: [62, 105, 42], turned: None };
         tree(&mut b, &t, &h, &d, 0.15, &bark, &fol, super::super::Detail::Near);
         let pieces = b.finish();
-        // no solid opaque "foliage" egg on Detail::Near; only "bark" and cut-out "foliage/oval"
         assert!(pieces.iter().all(|p| p.material != "foliage"));
         let leaves = pieces.iter().find(|p| p.material == "foliage/oval").expect("leaf cards");
-        // smooth radial normals differ across corners of a leaf card
         assert_ne!(leaves.mesh.normals[0], leaves.mesh.normals[1]);
     }
 }

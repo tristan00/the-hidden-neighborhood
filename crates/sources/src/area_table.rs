@@ -1,10 +1,3 @@
-//! A statistics table for the small area holding the place, from services that answer by area
-//! code rather than by box (census tables): the area is looked up at the point first (`lookups`,
-//! as in `json_records`), then the area's table (CSV, or a JSON array of observations when
-//! `records` is set) is read and pivoted into one record, category -> value, with the lookups'
-//! values beside them; the manifest's rules make the claim, placed at the centre (the area's
-//! outline is not part of the answer).
-
 use crate::gtfs::csv::{at, Table};
 use crate::json_records::{fill, resolve, Lookup};
 use anyhow::{Context, Result};
@@ -24,22 +17,15 @@ fn comma() -> char {
 #[serde(deny_unknown_fields)]
 struct Params {
     lookups: Vec<Lookup>,
-    /// the area's table (CSV, or JSON when `records` is set), with the lookups' {names}
     url: String,
-    /// CSV column name (or JSON pointer inside each element of `records`) for the category key
     key_column: String,
-    /// CSV column name (or JSON pointer inside each element of `records`) for the observation value
     value_column: String,
-    /// field separator for CSV tables (default ',')
     #[serde(default = "comma")]
     delimiter: char,
-    /// JSON pointer to the array of observation objects (when set, the table is parsed as JSON
-    /// instead of CSV, and `key_column` / `value_column` are JSON pointers within each item)
     #[serde(default)]
     records: Option<String>,
 }
 
-/// CSV table as one record: category -> value (a number where it reads as one)
 fn pivot_csv(text: &str, key: &str, value: &str, delim: char) -> Result<BTreeMap<String, Value>> {
     let t = Table::with_delim(text, delim)?;
     let (k, v) = (t.need(key)?, t.need(value)?);
@@ -50,7 +36,6 @@ fn pivot_csv(text: &str, key: &str, value: &str, delim: char) -> Result<BTreeMap
     .collect())
 }
 
-/// JSON array of observations as one record: category -> value
 fn pivot_json(bytes: &[u8], records_ptr: &str, key_ptr: &str, value_ptr: &str) -> Result<BTreeMap<String, Value>> {
     let v: Value = serde_json::from_slice(bytes).context("parsing JSON statistics table")?;
     let rows = v.pointer(records_ptr).and_then(|r| r.as_array()).with_context(|| format!("no array at {records_ptr}"))?;

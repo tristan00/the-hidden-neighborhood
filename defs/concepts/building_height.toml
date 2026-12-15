@@ -1,5 +1,3 @@
-# building tops measured in a height raster (height above ground)
-# samples this far (m) inside the walls
 inset = 0.5
 sample = 0.5
 quantile = 0.9
@@ -7,21 +5,10 @@ min_samples = 8
 min_height = 2.0
 standing_share = 0.5
 conflict_m = 2.0
-# small buildings (under 40 m2: sheds, garages) whose 0.9 quantile stands 1.5 m over their median
-# take the median: on so few samples a crown or chimney sets the quantile (earlier version,
-# area_describer lidar/roofs.rs:325,410-413)
 small_area = 40.0
 small_drop = 1.5
-# standalone footprints under this area (m2) without stated height/levels cannot plausibly stand
-# taller than tiny_max_height (m): taller readings come from overhanging tree crowns over sheds
 tiny_area = 25.0
 tiny_max_height = 5.0
-# when the height raster has no vegetation return band (e.g. a DSM-minus-DTM DEM), exclude cells
-# that the aerial land cover or canopy height model marks as overhanging crowns or vegetation, and
-# exclude rough non-planar DSM cells (overhanging/leaf-off crowns that imagery misses). A roof
-# face (flat or pitched) is locally planar (3x3 plane-fit RMS <= 0.35 m even across a 45 deg
-# ridge at 1 m GSD), while tree canopies jump metres between adjacent cells; a footprint with fewer
-# than half of its standing cells planar is crown-hidden and left unmeasured.
 cover_veg_classes = ["tree", "vegetation"]
 canopy_raster = "canopy"
 canopy_band = "height"
@@ -29,13 +16,6 @@ canopy_min = 2.5
 dem_max_rough = 0.35
 dem_min_planar_share = 0.5
 
-# the rasters, in order: the first the place has with the bands named is used alone, and the ledger
-# names it
-#  - "lidar": point-cloud lidar (sources/lidar_*.json); the share of multi-return pulses ("multi")
-#    marks crowns, which are left out (a branch over a roof is not the roof)
-#  - "dem": a published surface model minus a terrain model (sources/dem_*.json); it has no
-#    vegetation band, so a crown over a roof counts as roof: these tops are the surface's, and the
-#    ledger counts them apart
 [[from]]
 raster = "lidar"
 band = "height"

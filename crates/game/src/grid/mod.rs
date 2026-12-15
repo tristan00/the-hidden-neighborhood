@@ -1,8 +1,3 @@
-//! The walk grid: the ground in square cells, each with its floor height, what stands on it (a
-//! solid's top, cover's height), water depth, walk class, lot, building and barrier. Made from the
-//! map alone (`defs/game/grid.toml`), so the sim and the checks make the same grid again.
-//! `pass` answers what a body can do on it.
-
 pub mod pass;
 pub mod raster;
 
@@ -17,9 +12,7 @@ use std::collections::BTreeMap;
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct ClassDef {
-    /// walking cost per metre relative to paving
     pub cost: f64,
-    /// cars drive on it
     #[serde(default)]
     pub drive: bool,
 }
@@ -28,7 +21,6 @@ pub struct ClassDef {
 #[serde(deny_unknown_fields)]
 pub struct PropSolid {
     pub radius: f64,
-    /// height (m) when the map gives none
     pub height: f64,
 }
 
@@ -36,36 +28,23 @@ pub struct PropSolid {
 #[serde(deny_unknown_fields)]
 pub struct GridDef {
     pub cell: f64,
-    /// map surface kind -> walk class
     pub surface: BTreeMap<String, String>,
-    /// the class of ground no surface covers
     pub ground: String,
-    /// the class of a carriageway, of water, of a bridge deck
     pub carriageway: String,
     pub water: String,
     pub deck: String,
     pub classes: BTreeMap<String, ClassDef>,
-    /// building kinds that stand on posts: walked under (OSM building=roof, carport)
     pub open_buildings: Vec<String>,
-    /// prop kinds that stand as solids on the ground
     pub props: BTreeMap<String, PropSolid>,
-    /// the widest opening (m) in a barrier of each form (absent: closed)
     pub form_gap: BTreeMap<String, f64>,
-    /// barrier kinds that are a step in the ground, not a fence (the terrain on each side says
-    /// how high)
     pub ground_steps: Vec<String>,
-    /// the gap (m) under a shut gate
     pub gate_gap: f64,
-    /// street classes cars drive, and surface kinds they drive on off the street
     pub drive_streets: Vec<String>,
     pub drive_surfaces: Vec<String>,
     pub street_surfaces: Vec<String>,
-    /// building kinds cars drive into (garages)
     pub drive_buildings: Vec<String>,
-    /// clearance (m) beside a rail track's gauge where nobody walks
     pub rail_clear: f64,
     pub passage_half: f64,
-    /// share of a tree's height a body in its crown stands at
     pub canopy: f64,
 }
 
@@ -73,26 +52,19 @@ pub fn gd() -> Result<GridDef> {
     def("grid")
 }
 
-/// a gate opening in a barrier cell
 pub const GATE: u8 = 1;
 pub const VEHICLE_GATE: u8 = 2;
 
 #[derive(Clone)]
 pub struct Grid {
     pub f: Frame,
-    /// height (m) of the walking surface over the map's datum
     pub floor: Vec<f32>,
-    /// height (m) of a solid's top over the floor (0: nothing stands here)
     pub top: Vec<f32>,
-    /// height (m) of cover (plants) over the floor: hides, does not block
     pub cover: Vec<f32>,
-    /// water depth (m); infinite where no source states the depth of mapped water
     pub water: Vec<f32>,
-    /// walk class (index into `classes`)
     pub class: Vec<u8>,
     pub classes: Vec<String>,
     pub cost: Vec<f64>,
-    /// lot index + 1, building index + 1, barrier index + 1 (0: none)
     pub lot: Vec<u32>,
     pub bld: Vec<u32>,
     pub bar: Vec<u32>,
@@ -100,7 +72,6 @@ pub struct Grid {
     pub road: Vec<bool>,
     pub drive: Vec<bool>,
     pub rail: Vec<bool>,
-    /// open ground under a building (a passage the map's ways run through)
     pub passage: Vec<bool>,
     pub def: GridDef,
 }
@@ -166,8 +137,6 @@ impl Grid {
             });
         }
         let cw = ci(&d.carriageway)?;
-        // compute street carriageway and passage strips once in parallel (reusing carriageway strip
-        // as passage strip whenever the street is already at least passage_half wide on both sides)
         let street_strips: Vec<(Option<Vec<Vec<Pt>>>, Option<Vec<Vec<Pt>>>, bool)> = {
             use rayon::prelude::*;
             map.streets
@@ -184,7 +153,7 @@ impl Grid {
                     let pass_rings = if !has_line {
                         None
                     } else if has_cw && pl == s.half[0] && pr == s.half[1] {
-                        None // reuse cw_rings directly below
+                        None
                     } else {
                         Some(gx::rings_of(&gx::strip(&line, pl, pr)))
                     };
@@ -200,8 +169,6 @@ impl Grid {
                 g.drive[k] = *drive;
             });
         }
-        // a street surface on no lot that meets a carriageway is carriageway too: junction cores and
-        // the pavement between divided carriageways, which the street strips leave out
         for s in map.surfaces.iter().filter(|s| s.lot.is_none() && d.street_surfaces.contains(&s.kind)) {
             let mut cells = vec![];
             cells_in(&f, &s.rings, |k| cells.push(k));
@@ -238,11 +205,9 @@ impl Grid {
         for (i, b) in map.buildings.iter().enumerate() {
             let open = d.open_buildings.contains(&b.kind);
             let drive = d.drive_buildings.contains(&b.kind);
-            // even-odd: a courtyard (a hole) stays open ground
             cells_in(&f, &b.rings, |k| {
                 g.bld[k] = i as u32 + 1;
                 if open {
-                    // a roof on posts: its underside is the building's base
                     return;
                 }
                 g.top[k] = g.top[k].max(b.eave as f32);
@@ -251,8 +216,6 @@ impl Grid {
                 }
             });
         }
-        // a way the map draws through a building runs through a passage in it (OSM
-        // tunnel=building_passage, covered=yes, archways): its strip stays open under the building
         for (s, (cw_rings, pass_rings, _)) in map.streets.iter().zip(&street_strips) {
             if s.line.len() <= 1 {
                 continue;
@@ -304,7 +267,6 @@ impl Grid {
         &self.classes[self.class[k] as usize]
     }
 
-    /// cells by class and by what blocks them, for the layer's summary
     pub fn counts(&self) -> BTreeMap<String, usize> {
         let mut by_class = vec![0usize; self.classes.len()];
         let (mut building, mut barrier, mut gate, mut drive, mut rail, mut passage, mut solid, mut cover) = (0usize, 0, 0, 0, 0, 0, 0, 0);
@@ -333,7 +295,6 @@ impl Grid {
         c
     }
 
-    /// the floor at a point (the nearest cell's)
     pub fn floor_at(&self, p: Pt) -> f64 {
         self.f.at(p).map(|k| self.floor[k] as f64).unwrap_or(0.0)
     }

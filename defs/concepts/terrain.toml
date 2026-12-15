@@ -1,16 +1,5 @@
-# ground elevation (bare earth) at the nodes of a grid, from the first raster present here of an
-# ordered list, finest first:
-#  - "lidar" band "dtm": ground returns of a lidar survey (sources/lidar_*.json, and national DTMs
-#    that provide the same raster), 0.5 to a few metres
-#  - "dem" band "dtm": a global coarse DEM (sources/terrain_terrarium.json: SRTM-class, ~30 m
-#    underneath tiles of a few metres), present everywhere, so a map is flat only when no source answers
-# The first present is used alone (sources differ in vertical datum, so they are not mixed); one
-# present but not covering every node fails the build.
-# A raster whose pixels are no larger than the cell is averaged over the pixels within half a cell of
-# each node; a coarser one is smooth and is read bilinearly between its pixel centres.
 sources = [
   { raster = "lidar", band = "dtm" },
   { raster = "dem", band = "dtm" },
 ]
-# node spacing (m)
 cell = 2.0

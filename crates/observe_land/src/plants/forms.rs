@@ -1,20 +1,9 @@
-//! Forms of trees no name and no profile gave: the commonest form (and leaf type) of the named
-//! trees around that share what is observed of them, else of the GBIF occurrence records of tree
-//! genera around the place (never a regional list).
-
 use map::schema::Tree;
 use observe::world::World;
 use super::tree_name::Flora;
 use std::collections::BTreeMap;
 
-/// Trees with no name take the commonest form (and, when theirs is not known, leaf type: the form and
-/// leaf type of one kind of tree, taken together) of the named trees around that share what is
-/// observed of them (leaf cycle, leaf type): the place's own named trees and those of the evidence
-/// square (OSM trees with a species or genus, city inventories); where those are too few, the GBIF
-/// occurrence records of tree genera around (each genus with its form and leaf from defs/flora.toml).
-/// Marked: form_from "local" or "gbif", counted as inferred.
 pub fn fill(w: &mut World, flora: &Flora, form_min_named: usize, trees: &mut [Tree]) {
-    // (leaf, cycle, form, weight)
     type Pool = Vec<(String, String, String, f64)>;
     let mut seen = std::collections::BTreeSet::new();
     let mut named: Pool = vec![];
@@ -37,7 +26,6 @@ pub fn fill(w: &mut World, flora: &Flora, form_min_named: usize, trees: &mut [Tr
         }
     }
     let total = |p: &Pool| p.iter().map(|x| x.3).sum::<f64>();
-    // the forms each pool holds (weighted), for the ledger
     let shares = |p: &Pool| {
         let mut c: BTreeMap<String, f64> = BTreeMap::new();
         for x in p {
@@ -50,7 +38,6 @@ pub fn fill(w: &mut World, flora: &Flora, form_min_named: usize, trees: &mut [Tr
     w.ledger.param("tree.gbif_forms_around", shares(&records), !records.is_empty(), records.len());
     w.ledger.param("tree.named_trees_for_forms", serde_json::json!(named.len()), named.len() >= form_min_named, named.len());
     w.ledger.param("tree.gbif_records_for_forms", serde_json::json!(total(&records)), total(&records) >= form_min_named as f64, records.len());
-    // the weighted commonest (form, leaf) of a pool's trees like (leaf, cycle); None when too few
     let pick = |pool: &Pool, leaf: &str, cycle: &str| -> Option<(String, String)> {
         let like: Vec<&(String, String, String, f64)> = pool.iter().filter(|x| (leaf.is_empty() || x.0 == leaf) && (cycle.is_empty() || x.1 == cycle)).collect();
         if like.iter().map(|x| x.3).sum::<f64>() < form_min_named as f64 {

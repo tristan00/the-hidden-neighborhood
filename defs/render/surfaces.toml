@@ -1,6 +1,3 @@
-# Ground surfaces (crates/render_ground/src/ground/surface.rs): each kind's material key (its look
-# in defs/render/materials.toml; its colour is the palette's, shared with the plan). A kind not
-# listed here is drawn in the unstated colour, a neutral grey.
 unstated = [128, 128, 128]
 
 [kind]
@@ -19,7 +16,6 @@ sett = { material = "sett" }
 gravel = { material = "gravel" }
 bare = { material = "soil" }
 mulch = { material = "mulch" }
-# a wood's floor: last year's leaves over the soil
 forest_floor = { material = "litter" }
 grass = { material = "grass" }
 lawn = { material = "grass" }
@@ -27,18 +23,9 @@ vegetation = { material = "grass" }
 turf = { material = "grass" }
 track = { material = "track" }
 deck = { material = "deck" }
-# water at the level the terrain gives over it (lidar terrain models flatten water bodies to their
-# surface: the hydro-flattening of the USGS Lidar Base Specification and IGN's RGE ALTI)
 water = { material = "water" }
-# a pool: water 0.15 m under a 0.3 m coping 0.03 m over the deck (APSP/ICC-5 residential pools),
-# coping in concrete's colour
 pool = { material = "water/pool", sunk = 0.15, rim = [0.3, 0.03], rim_colour = [210, 205, 195] }
 
-# road wear (VIS-122, STR099) from OSM smoothness on the nearest street within 18 m (the remote's
-# reach: half a wide road's carriageway and verge): drawn this share of the way to a patched,
-# ravelled asphalt grey (weathered asphalt albedo 0.10-0.18 vs 0.05 new: US EPA Cool Pavements,
-# lighter where patched). Shares follow the smoothness classes' order (OSM Key:smoothness: wheels
-# each class still suits); excellent is new surface
 [wear]
 kinds = ["asphalt"]
 reach = 18.0

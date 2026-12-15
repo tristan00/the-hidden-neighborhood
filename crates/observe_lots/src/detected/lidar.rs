@@ -1,14 +1,3 @@
-//! Raised objects in the lidar's heights on lots: pieces of the aerial cover grid whose height above
-//! ground lies in a band, off buildings, off vegetation (by the cover's class) and off parked cars
-//! (by the segmentation's car class, LOT121), whose area, fill, roundness, height spread and distance
-//! to a house fit the table's entry. Decks are low flat slabs near the house (LOT113), sheds are
-//! small roofed boxes no footprint source maps that the segmentation sees as roof (a van or a
-//! trailer of a shed's height is not), trampolines are round mats at their frame's height
-//! (LOT114). Each must stand on the ground: the ring around it, off footprints, is mostly at
-//! ground height, and not mostly footprint (a box on a terrace roof or a building's unmapped part
-//! is neither a shed nor a deck), and the imagery must show it apart from its ring (the lidar and
-//! the photo were taken on different days: a van in the one is not in the other).
-
 use super::{rect, shape, Found};
 use map::gx::P;
 use map::grid::Mask;
@@ -21,48 +10,34 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields)]
 pub struct Raised {
     pub kind: String,
-    /// the cover layer of height above ground and the band (m)
     layer: String,
     height: [f64; 2],
-    /// most spread of the heights in the piece (s.d., m)
     max_spread: f64,
     area: [f64; 2],
     min_fill: f64,
-    /// least ratio of width to length
     #[serde(default)]
     min_aspect: f64,
-    /// cover classes the piece may not be
     not_classes: Vec<String>,
-    /// the segmentation layer, its classes and the car class; the most of a piece that may be car
     seg_layer: String,
     seg_classes: Vec<String>,
     car_class: String,
     max_car: f64,
-    /// segmentation classes that must make up `need_share` of the piece (none: not checked)
     #[serde(default)]
     need: Vec<String>,
     #[serde(default)]
     need_share: f64,
-    /// footprints grown by this (m) are left out
     building_gap: f64,
-    /// a house within this distance (m) is needed (0: not checked)
     #[serde(default)]
     near_house: f64,
     house_class: String,
-    /// it stands on the ground: of the cells in a ring this wide (m) around it and off footprints,
-    /// this share is at most this high above the ground (m); at most this share of the ring lies
-    /// in footprints (more, and it is part of a building or on its roof)
     ring: f64,
     ground_height: f64,
     ground_share: f64,
     max_ring_in_building: f64,
-    /// the imagery shows it: the median colour inside differs from the ring's by at least this
-    /// (8-bit RGB distance) in this raster (not checked where the raster is missing)
     imagery: String,
     min_colour_diff: f64,
 }
 
-/// the distance between the median colours of the imagery inside a piece and in its ring
 fn colour_diff(w: &World, cv: &observe::cover::Cover, outline: &geo::MultiPolygon, d: &Raised) -> Option<f64> {
     let r = w.raster(&d.imagery)?;
     let bands: Vec<usize> = ["red", "green", "blue"].iter().map(|b| r.band(b)).collect::<Option<_>>()?;
@@ -91,7 +66,6 @@ fn colour_diff(w: &World, cv: &observe::cover::Cover, outline: &geo::MultiPolygo
     Some(a.iter().zip(&b).map(|(x, y)| (x - y) * (x - y)).sum::<f64>().sqrt())
 }
 
-/// whether a piece stands on the ground: the ring around it is mostly ground, not roof
 fn on_ground(cv: &observe::cover::Cover, h: &[f32], bm: &Mask, outline: &geo::MultiPolygon, d: &Raised) -> bool {
     let ring = map::gx::minus(&geo::Buffer::buffer(outline, d.ring), outline);
     let Some(r) = geo::BoundingRect::bounding_rect(&ring) else { return false };
@@ -180,8 +154,6 @@ pub(super) fn raised(w: &World, d: &Raised) -> Result<Vec<Found>, String> {
         if !on_ground(cv, h, &bm, &outline, d) {
             continue;
         }
-        // the lidar alone is not enough: a van parked when the lidar flew, or a shadowed corner,
-        // looks like a box there; the imagery must show something apart from its surroundings
         if colour_diff(w, cv, &outline, d).is_some_and(|c| c < d.min_colour_diff) {
             continue;
         }

@@ -1,20 +1,14 @@
-//! 3-state king-set diplomacy between neighboring kingdoms (`Peace`, `Tense`, `War`) plus
-//! autonomous AI ruler diplomacy decisions.
-
 use super::{chronicle, def, name_of, ruler_of};
 use crate::replay::rng::Rng;
 use crate::world::Sim;
 use serde::{Deserialize, Serialize};
 
-/// 3-state diplomatic posture between two neighboring kingdoms
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Diplomacy {
     #[default]
     Peace,
-    /// allows Stash Raids and heightens border tension
     Tense,
-    /// allows both Border Skirmishes and Stash Raids
     War,
 }
 
@@ -60,7 +54,6 @@ pub fn pair(a: usize, b: usize) -> (usize, usize) {
     if a <= b { (a, b) } else { (b, a) }
 }
 
-/// current diplomatic posture between kingdoms `a` and `b`
 pub fn get(sim: &Sim, a: usize, b: usize) -> Diplomacy {
     if a == b {
         return Diplomacy::Peace;
@@ -68,7 +61,6 @@ pub fn get(sim: &Sim, a: usize, b: usize) -> Diplomacy {
     sim.diplomacy.get(&pair(a, b)).copied().unwrap_or(Diplomacy::Peace)
 }
 
-/// set diplomatic posture between kingdoms `a` and `b` (symmetric), chronicling any shift
 pub fn set(sim: &mut Sim, a: usize, b: usize, state: Diplomacy) -> bool {
     if a == b || a >= sim.kingdoms.len() || b >= sim.kingdoms.len() {
         return false;
@@ -94,7 +86,6 @@ pub fn set(sim: &mut Sim, a: usize, b: usize, state: Diplomacy) -> bool {
     true
 }
 
-/// inhabited neighboring kingdoms sharing a frontier with `k`
 pub fn neighbors(sim: &Sim, k: usize) -> Vec<usize> {
     let Some(bb) = sim.kingdom_bb.get(k) else { return vec![] };
     let gap = def().neighbor_gap_m;
@@ -115,7 +106,6 @@ pub fn neighbors(sim: &Sim, k: usize) -> Vec<usize> {
     out
 }
 
-/// seed lived-in initial diplomacy across neighboring kingdoms on populated maps
 pub fn init_diplomacy(sim: &mut Sim) {
     if sim.spec.bare || sim.kingdoms.len() < 2 {
         return;
@@ -136,8 +126,6 @@ pub fn init_diplomacy(sim: &mut Sim) {
     }
     let mut rng = Rng::new(sim.spec.seed).fork(0xD191_0001);
     let n = pairs.len();
-    // on populated neighborhoods, seed one Tense frontier (and one War frontier when 3+ pairs exist)
-    // so living raids/skirmishes happen organically without turning every border into chaos
     let tense_idx = rng.below(n);
     sim.diplomacy.insert(pairs[tense_idx], Diplomacy::Tense);
     if n >= 3 {
@@ -146,7 +134,6 @@ pub fn init_diplomacy(sim: &mut Sim) {
     }
 }
 
-/// autonomous AI ruler diplomacy reassessment (never overrides a kingdom ruled by the player)
 pub fn step_diplomacy(sim: &mut Sim) {
     let now = sim.now();
     let d = def();
@@ -166,20 +153,17 @@ pub fn step_diplomacy(sim: &mut Sim) {
             continue;
         }
         let other = nbs[rng.below(nbs.len())];
-        // respect player-ruled neighbor's peace unless already raided or provoked
         let other_player_ruled = ruler_of(sim, other).is_some_and(|or| Some(or.id) == player_id);
         let cur = get(sim, k, other);
         let my_stash = sim.kingdoms[k].stash;
         let their_stash = sim.kingdoms[other].stash;
         match cur {
             Diplomacy::Peace => {
-                // lean larder eyeing a stocked neighbor raises tensions to allow Stash Raids
                 if my_stash <= 2 && their_stash >= 3 && (!other_player_ruled || rng.chance(0.25)) && rng.chance(0.35) {
                     set(sim, k, other, Diplomacy::Tense);
                 }
             }
             Diplomacy::Tense => {
-                // active clashes or raids escalate Tense -> War; calm abundance cools to Peace
                 if (sim.kingdoms[k].raids + sim.kingdoms[other].raids > 0 || sim.kingdoms[k].skirmishes > 0) && rng.chance(0.25) {
                     set(sim, k, other, Diplomacy::War);
                 } else if my_stash >= 5 && rng.chance(0.20) {
@@ -187,7 +171,6 @@ pub fn step_diplomacy(sim: &mut Sim) {
                 }
             }
             Diplomacy::War => {
-                // wars eventually cool back to Tense if no campaign is actively running between them
                 let active_between = sim.campaigns.iter().any(|c| {
                     (c.attacker == k && c.target_kingdom == other) || (c.attacker == other && c.target_kingdom == k)
                 });

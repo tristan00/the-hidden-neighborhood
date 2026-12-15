@@ -1,13 +1,5 @@
-# Mapped areas (crates/observe_land/src/cover/mapped_area.rs): kind + tag patterns -> surface;
-# earlier rules draw first and win overlaps. Water and pools are the water concept's (water.toml).
-# A pitch or playground takes the surface its own `surface` tag states (OSM Key:surface values),
-# never one guessed from its sport: one with no surface tag is left to the imagery.
-
-# an area left with less than half of itself after the areas drawn before it ("mostly covered") is
-# not drawn and is logged as a conflict
 covered_share = 0.5
 
-# sport and play surfaces, by their surface tag
 [[rule]]
 kind = "leisure_area"
 when = { type = "pitch|track|playground", surface = "artificial_turf" }
@@ -48,7 +40,6 @@ surface = "grass"
 kind = "leisure_area"
 when = { type = "playground", surface = "woodchips|bark_mulch|mulch" }
 surface = "mulch"
-# car parks at ground level, and mapped parking spaces (any size: each is a bay)
 [[rule]]
 kind = "parking"
 when = { parking = "!underground|multi-storey|rooftop" }
@@ -62,7 +53,6 @@ surface = "asphalt"
 [[rule]]
 kind = "paved_area"
 surface = "concrete"
-# natural covers and planted land (sources/osm.json landuse/natural/leisure -> kind landuse, `use`)
 [[rule]]
 kind = "landuse"
 when = { use = "wetland" }
@@ -78,7 +68,6 @@ surface = "rock"
 [[rule]]
 kind = "scrub"
 surface = "scrub"
-# long grass: meadows and grassland are not mown (OSM landuse=meadow, natural=grassland)
 [[rule]]
 kind = "landuse"
 when = { use = "meadow|grassland" }

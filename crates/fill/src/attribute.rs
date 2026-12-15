@@ -1,9 +1,3 @@
-//! Any attribute nothing observed, on any object: drawn from the place's own observed values of
-//! that attribute (near the object first, then over the place, conditioned on the keys the table
-//! names), else a cited default (one whose source covers the place first), else left unknown. Each value set
-//! is listed in its object's `filled`. The table is `defs/fill/attribute.toml`; a new attribute is
-//! a row. Objects are read and written through their JSON form, so any layer and field works.
-
 use crate::common::{self, Cited, Dist};
 use crate::Ctx;
 use anyhow::{Context, Result};
@@ -16,7 +10,6 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// derived keys: a numeric field cut into bins
     #[serde(default)]
     key: BTreeMap<String, Bin>,
     attr: Vec<Row>,
@@ -26,49 +19,33 @@ struct Def {
 #[serde(deny_unknown_fields)]
 struct Bin {
     field: String,
-    /// bin edges, ascending
     edges: Vec<f64>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Row {
-    /// the map layer, a dotted path through nested lists ("buildings", "interiors.levels.rooms")
     layer: String,
-    /// the attribute; "attrs.<name>" for a form key
     field: String,
-    /// values that mean "not known" (null and an absent key always do)
     #[serde(default)]
     missing: Vec<toml::Value>,
-    /// only objects whose fields hold one of these values (`!value`: any value but that)
     #[serde(default)]
     when: BTreeMap<String, Vec<String>>,
-    /// conditioning keys, finest first: the first set with enough samples is used
     #[serde(default = "no_keys")]
     keys: Vec<Vec<String>>,
-    /// the nearest observed value within this radius (m) is taken before the place's mix, when set
-    /// (neighbours built together share it: a terrace, a block)
-    /// a number, or "@neighbour": the median distance from each object to its nearest neighbour
     #[serde(default)]
     near: Option<toml::Value>,
-    /// only the nearby values: never the place-wide ones
     #[serde(default)]
     near_only: bool,
-    /// draw (a value in the observed proportions) or per (the observed ratio to a measure)
     #[serde(default = "draw")]
     how: String,
-    /// for `per`: the measure the attribute is proportional to (@area, @floor_area, @length)
     #[serde(default)]
     measure: String,
     min_samples: usize,
-    /// a published distribution for the place (a source's `prior:<name>:<lo>:<hi>:<value>` rates,
-    /// sources/src/dist_table.rs), drawn by the object's year where the place observes too few,
-    /// before the cited default
     #[serde(default)]
     prior: Option<String>,
     #[serde(default)]
     default: Vec<Cited>,
-    /// what the row is for (the synthesis rows it serves)
     #[allow(dead_code)]
     why: String,
 }
@@ -80,7 +57,6 @@ fn draw() -> String {
     "draw".into()
 }
 
-/// the objects of a layer: (path of indices, object), depth first
 fn objects<'a>(v: &'a mut Value, path: &[&str], out: &mut Vec<&'a mut Value>) {
     let Some((head, rest)) = path.split_first() else {
         out.push(v);
@@ -109,7 +85,6 @@ fn set(o: &mut Value, field: &str, val: Value) {
     cur[parts[parts.len() - 1]] = val;
 }
 
-/// the text a value is compared and counted by
 fn text(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
@@ -138,7 +113,6 @@ fn measure(o: &Value, what: &str) -> Option<f64> {
     }
 }
 
-/// one object as the row sees it
 struct Obj {
     at: Option<P>,
     keys: BTreeMap<String, String>,
@@ -156,7 +130,6 @@ fn key_of(o: &Value, k: &str, bins: &BTreeMap<String, Bin>) -> String {
     }
 }
 
-/// whether an earlier fill set the attribute (then it is not an observation)
 fn is_filled(o: &Value, field: &str) -> bool {
     let listed = |v: Option<&Value>| v.and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| x.as_str() == Some(field)));
     listed(o.get("filled"))
@@ -164,8 +137,6 @@ fn is_filled(o: &Value, field: &str) -> bool {
         || o.get("attrs").and_then(|a| a.get("filled")).and_then(Value::as_str).is_some_and(|s| s.split(',').any(|x| x == field))
 }
 
-/// mark an attribute filled on its object: its `filled` list, else its `attr_src`, else its
-/// `attrs` (key "filled"); objects the fill made whole need no mark
 fn mark(o: &mut Value, field: &str) -> bool {
     if o.get("filled_by").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
         return true;
@@ -200,7 +171,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     Ok(())
 }
 
-/// the place's published distribution `name` by year span: ([first, last], value shares)
 fn priors(rates: &BTreeMap<String, (f64, String)>, name: &str) -> Vec<([i32; 2], Dist)> {
     let mut out: Vec<([i32; 2], Dist)> = vec![];
     for (k, (share, _)) in rates {
@@ -234,14 +204,12 @@ fn fill_row(c: &mut Ctx, d: &Def, row: &Row, v: &mut Value) -> Result<()> {
             measure: (!row.measure.is_empty()).then(|| measure(o, &row.measure)).flatten(),
         })
         .collect();
-    // `!value` keeps every object whose field is not that value
     let applies = |o: &Value| {
         row.when.iter().all(|(k, vals)| {
             let v = get(o, k).map(text).unwrap_or_default();
             vals.iter().any(|x| *x == v) || vals.iter().any(|x| x.strip_prefix('!').is_some_and(|n| n != v))
         })
     };
-    // the observed values, by key set and bucket
     let mut place: Vec<BTreeMap<Vec<String>, Dist>> = vec![BTreeMap::new(); row.keys.len()];
     let mut ratios: Vec<BTreeMap<Vec<String>, Vec<f64>>> = vec![BTreeMap::new(); row.keys.len()];
     let mut values: BTreeMap<String, Value> = BTreeMap::new();
@@ -263,7 +231,6 @@ fn fill_row(c: &mut Ctx, d: &Def, row: &Row, v: &mut Value) -> Result<()> {
     }
     let observed: usize = place.last().map(|m| m.values().map(Dist::n).sum()).unwrap_or(0);
     let default = common::cited(c, &row.default).cloned();
-    // a default that is a table of values and their shares is drawn in those shares
     let mut default_mix = default.as_ref().and_then(|d| d.value.as_table()).map(|t| {
         let mut d = Dist::default();
         d.counts = t.iter().map(|(k, v)| (k.clone(), common::num(v).unwrap_or(0.0))).collect();
@@ -292,7 +259,6 @@ fn fill_row(c: &mut Ctx, d: &Def, row: &Row, v: &mut Value) -> Result<()> {
         }
         let s = &seen[idx];
         let mut val: Option<Value> = None;
-        // the nearest observed value with the finest keys any neighbour within reach shares
         if let (Some(r), Some(at)) = (near, s.at) {
             for ks in &row.keys {
                 let best = seen

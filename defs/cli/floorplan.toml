@@ -1,45 +1,24 @@
-# `mapmaker floorplan <map dir> <building id> <out.png>` (crates/cli/src/floorplan.rs): a sheet of
-# a building's interior (map.json `interiors`), one panel per level, and a camera per room for
-# `mapview --poses`. A review tool: nothing the builder reads.
-
-# scale (px per m): a 10 m house is a 400 px panel, an inner wall 0.1 m thick 4 px
 px_per_m = 40.0
-# metres of yard round the building's box in each panel
 margin_m = 1.0
-# pixels between panels and round the sheet
 gap_px = 24
-# the building's floor where no room covers it, and its outer walls
 floor = [235, 232, 225]
 outer_wall_px = 4.0
-# room outlines (px), drawn in ink
 room_outline_px = 1.0
-# inner walls: colour; drawn their thickness wide, never thinner than this (px)
 inner_wall = [70, 70, 70]
 inner_wall_min_px = 2.0
-# doors: a gap of this colour across the wall, a door's width long, and its leaf in ink
 door = [255, 255, 255]
 door_px = 6.0
-# stairs: their run filled in this colour, the climb drawn as an ink line to a dot at the head
 stair = [190, 190, 200]
 stair_head_px = 4.0
-# furniture: a dot of this colour and radius (px)
 furniture = [130, 85, 40]
 furniture_px = 4.0
-# cameras: a dot and a ray (m) along the view
 camera = [230, 0, 0]
 camera_px = 5.0
 camera_ray_m = 1.5
 
-# the room cameras: eye height (m) over the level's floor, as the 3D view's walking eye
-# (defs/render/camera.toml eye); vertical field of view (degrees) of a 16 mm lens on a full-frame
-# (36 x 24 mm) sensor, 2 atan(12/16) = 74 degrees, the wide end of interior photography
 eye = 1.6
 fov = 74.0
 
-# room colours by kind (map.json interiors rooms kind): pale enough that walls, doors and
-# furniture read over them; wet rooms blue, sleeping rooms violet, day rooms warm, circulation
-# grey, service rooms brown-grey, work rooms green. A room kind not listed here is an error: add
-# the row.
 [room]
 kitchen = [250, 200, 140]
 dining = [250, 215, 165]

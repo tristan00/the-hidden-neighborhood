@@ -1,5 +1,3 @@
-//! Definitions: every value the builder uses lives in `defs/*.toml`, never in code.
-
 use anyhow::{Context, Result};
 use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
@@ -25,18 +23,14 @@ pub fn raw(name: &str) -> Result<toml::Value> {
     toml::from_str(&s).with_context(|| format!("parsing {}", p.display()))
 }
 
-/// A definition with no measured values.
 pub fn load<T: DeserializeOwned>(name: &str) -> Result<T> {
     typed(raw(name)?, name)
 }
-
 
 pub fn typed<T: DeserializeOwned>(v: toml::Value, name: &str) -> Result<T> {
     v.try_into().with_context(|| format!("defs/{name}.toml does not match what the code expects"))
 }
 
-/// A process-wide definition loaded once.
 pub fn once<T: DeserializeOwned>(cell: &'static OnceLock<T>, name: &str) -> &'static T {
     cell.get_or_init(|| load(name).unwrap_or_else(|e| panic!("{e:#}")))
 }
-

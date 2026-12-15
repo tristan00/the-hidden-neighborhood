@@ -1,31 +1,19 @@
-//! Where a photo's camera stands and looks, from the photo alone: its position from the
-//! drive's own GPS track, its heading from the drive's direction of travel and the road's vanishing
-//! direction in the photo's own segmentation, its pitch from where that road meets the horizon and
-//! from the convergence of the photo's vertical edges, and its field of view from its metadata or,
-//! where the photo's geometry determines it, from the photo. Nothing here reads the map.
-
 use super::{PoseDef, Track};
 use serde::Serialize;
 
-/// compass direction of travel at photo `i` of a drive (positions in drive order), or None where
-/// the drive bends there or barely moves
 pub(super) fn travel_axis(pos: &[[f64; 2]], i: usize, t: &Track) -> Option<f64> {
     let (axis, m, near) = local_axis(pos, i, t)?;
     let along: Vec<f64> = near.iter().map(|q| (q[0] - m[0]) * axis[0] + (q[1] - m[1]) * axis[1]).collect();
-    // the drive's order says which way along the axis it went
     let sign = (along.last()? - along.first()?).signum();
     Some((sign * axis[0]).atan2(sign * axis[1]).to_degrees().rem_euclid(map::units::DEG_TURN))
 }
 
-/// how far photo `i` lies across its drive's local straight axis (m): the scatter of the phone's
-/// own positions about the line it drove, the measure of its position noise (no map involved)
 pub(super) fn across_track(pos: &[[f64; 2]], i: usize, t: &Track) -> Option<f64> {
     let (axis, m, _) = local_axis(pos, i, t)?;
     let q = pos[i];
     Some(((q[0] - m[0]) * -axis[1] + (q[1] - m[1]) * axis[0]).abs())
 }
 
-/// the drive's principal axis around photo `i`, the mean of the positions used, and those positions
 fn local_axis(pos: &[[f64; 2]], i: usize, t: &Track) -> Option<([f64; 2], [f64; 2], Vec<[f64; 2]>)> {
     let near: Vec<[f64; 2]> = (i.saturating_sub(t.photos)..(i + t.photos + 1).min(pos.len()))
         .map(|j| pos[j])
@@ -40,7 +28,6 @@ fn local_axis(pos: &[[f64; 2]], i: usize, t: &Track) -> Option<([f64; 2], [f64; 
         syy += dy * dy;
         sxy += dx * dy;
     }
-    // principal axis of the 2x2 scatter, and its two eigenvalues
     let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);
     let (tr, det) = (sxx + syy, sxx * syy - sxy * sxy);
     let disc = (tr * tr / 4.0 - det).max(0.0).sqrt();
@@ -54,17 +41,12 @@ fn local_axis(pos: &[[f64; 2]], i: usize, t: &Track) -> Option<([f64; 2], [f64; 
     (span >= t.min_span).then_some((axis, m, near))
 }
 
-/// the road ahead in a photo: (azimuth of its vanishing direction right of the image centre,
-/// elevation of its farthest point above the image centre), both degrees in the camera's frame,
-/// or None where no single far road end stands out (v13 tools/visual_eval/align.py `ahead`).
-/// `road`: w x h mask of the road groups; `hfov` degrees.
 pub(super) fn road_ahead(road: &[bool], w: usize, h: usize, hfov: f64, d: &PoseDef) -> Option<(f64, f64)> {
     let part = largest_part(road, w, h)?;
     let f = w as f64 / 2.0 / (hfov.to_radians() / 2.0).tan();
     let bins = (map::units::DEG_TURN / d.bin_deg).round() as usize;
     let mut reach = vec![f64::NEG_INFINITY; bins];
     for u in 0..w {
-        // the topmost pixel of the road in this column
         let Some(v) = (0..h).find(|&v| part[v * w + u]) else { continue };
         let (x, y) = ((u as f64 + 0.5 - w as f64 / 2.0) / f, (h as f64 / 2.0 - v as f64 - 0.5) / f);
         let az = x.atan().to_degrees();
@@ -72,7 +54,6 @@ pub(super) fn road_ahead(road: &[bool], w: usize, h: usize, hfov: f64, d: &PoseD
         let b = ((az / d.bin_deg).round() as i64).rem_euclid(bins as i64) as usize;
         reach[b] = reach[b].max(el);
     }
-    // each bin takes its neighbours' reach too (a road edge one pixel off is the same road)
     let r: Vec<f64> = (0..bins).map(|b| reach[b].max(reach[(b + 1) % bins]).max(reach[(b + bins - 1) % bins])).collect();
     let (top, rmax) = r.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1))?;
     if !rmax.is_finite() {
@@ -82,7 +63,6 @@ pub(super) fn road_ahead(road: &[bool], w: usize, h: usize, hfov: f64, d: &PoseD
     if far.iter().all(|&x| x) {
         return None;
     }
-    // the run of far bins holding the top
     let (mut s, mut e) = (top, top);
     while far[(s + bins - 1) % bins] {
         s = (s + bins - 1) % bins;
@@ -99,7 +79,6 @@ pub(super) fn road_ahead(road: &[bool], w: usize, h: usize, hfov: f64, d: &PoseD
     (n as f64 * d.bin_deg <= d.narrow_deg && turn.abs() <= half - d.side_deg && sides <= rmax - d.drop_deg).then_some((turn, rmax))
 }
 
-/// the largest 8-connected part of a mask
 fn largest_part(m: &[bool], w: usize, h: usize) -> Option<Vec<bool>> {
     let mut lab = vec![0u32; m.len()];
     let (mut best, mut best_n, mut next) = (0u32, 0usize, 0u32);
@@ -137,8 +116,6 @@ fn largest_part(m: &[bool], w: usize, h: usize) -> Option<Vec<bool>> {
     (best_n > 0).then(|| lab.iter().map(|&l| l == best).collect())
 }
 
-/// edges of a grey image: (x, y from the image centre, y up; unit direction along the edge;
-/// weight), from 3x3 Sobel gradients stronger than the image's median gradient
 pub(super) fn edges(grey: &image::GrayImage) -> Vec<([f64; 2], [f64; 2], f64)> {
     let (w, h) = (grey.width() as i64, grey.height() as i64);
     let p = |x: i64, y: i64| grey.get_pixel(x as u32, y as u32).0[0] as f64;
@@ -156,7 +133,6 @@ pub(super) fn edges(grey: &image::GrayImage) -> Vec<([f64; 2], [f64; 2], f64)> {
     all.into_iter()
         .filter(|a| a.4 > median)
         .map(|(x, y, gx, gy, g)| {
-            // the edge runs across the gradient (the sign of a direction does not matter)
             let dir = [gy / g, gx / g];
             let dir = if dir[1] < 0.0 { [-dir[0], -dir[1]] } else { dir };
             ([x as f64 + 0.5 - w as f64 / 2.0, h as f64 / 2.0 - y as f64 - 0.5], dir, g)
@@ -164,9 +140,6 @@ pub(super) fn edges(grey: &image::GrayImage) -> Vec<([f64; 2], [f64; 2], f64)> {
         .collect()
 }
 
-/// the edges that may be images of verticals: leaning no more from the image's vertical than a
-/// vertical can lean anywhere in the image for a camera within the def's pitch, roll and field of
-/// view ranges
 pub(super) fn verticals(all: &[([f64; 2], [f64; 2], f64)], d: &PoseDef) -> Vec<([f64; 2], [f64; 2], f64)> {
     let half_fov = (d.hfov_range[1] / 2.0).to_radians();
     let tilt = d.pitch_range[0].abs().max(d.pitch_range[1].abs()).to_radians();
@@ -175,22 +148,16 @@ pub(super) fn verticals(all: &[([f64; 2], [f64; 2], f64)], d: &PoseDef) -> Vec<(
     all.iter().filter(|e| e.1[0].abs() <= max_lean.sin()).cloned().collect()
 }
 
-/// a level-frame direction (x right, y up, z ahead) in the frame of a camera pitched up by `pitch`
-/// and rolled by `roll` (radians)
 fn to_camera(v: [f64; 3], pitch: f64, roll: f64) -> [f64; 3] {
     let (sp, cp, sr, cr) = (pitch.sin(), pitch.cos(), roll.sin(), roll.cos());
-    // the camera's axes in the level frame: ahead (0, sin p, cos p), up (0, cos p, -sin p)
     let (x, y, z) = (v[0], v[1] * cp - v[2] * sp, v[1] * sp + v[2] * cp);
     [x * cr + y * sr, -x * sr + y * cr, z]
 }
 
-/// how well edges point at the vanishing point of camera-frame direction `u`: each edge's weight,
-/// falling to nothing at `tol` (radians) off the line from it to the vanishing point
 fn dir_score(edges: &[([f64; 2], [f64; 2], f64)], u: [f64; 3], f: f64, tol: f64) -> f64 {
     edges
         .iter()
         .map(|(q, e, g)| {
-            // the image of the line in direction u through this pixel runs along (f u_xy - q u_z)
             let dv = [f * u[0] - q[0] * u[2], f * u[1] - q[1] * u[2]];
             let n = dv[0].hypot(dv[1]);
             if n == 0.0 {
@@ -202,10 +169,6 @@ fn dir_score(edges: &[([f64; 2], [f64; 2], f64)], u: [f64; 3], f: f64, tol: f64)
         .sum()
 }
 
-/// the road's direction from the lines along it (kerbs, paint, cornices): (azimuth right of the
-/// image centre, pitch), degrees, searched with the azimuth within `window` of `az0` and the pitch
-/// over the def's range, the vertical edges scoring the pitch too; coarse in `bin_deg`, then in
-/// the pitch range's step around the best
 pub(super) fn road_vanishing(all: &[([f64; 2], [f64; 2], f64)], vert: &[([f64; 2], [f64; 2], f64)], az0: f64, window: f64, roll: f64, f: f64, d: &PoseDef) -> Option<(f64, f64)> {
     if all.is_empty() {
         return None;
@@ -225,14 +188,10 @@ pub(super) fn road_vanishing(all: &[([f64; 2], [f64; 2], f64)], vert: &[([f64; 2
     Some((a, p))
 }
 
-/// how well vertical edges point at the vanishing point of the world's vertical for a camera of
-/// pitch and roll (radians) and focal length f (pixels)
 fn vertical_score(edges: &[([f64; 2], [f64; 2], f64)], pitch: f64, roll: f64, f: f64, tol: f64) -> f64 {
     dir_score(edges, to_camera([0.0, 1.0, 0.0], pitch, roll), f, tol)
 }
 
-/// pitch and roll (degrees) best explained by the photo's vertical edges, for a focal length f
-/// (pixels), searched over the def's ranges; None with too few vertical edges
 pub(super) fn pitch_from_verticals(edges: &[([f64; 2], [f64; 2], f64)], f: f64, d: &PoseDef) -> Option<(f64, f64)> {
     if edges.is_empty() {
         return None;
@@ -255,11 +214,6 @@ fn steps(r: [f64; 3]) -> Vec<f64> {
     (0..=n).map(|k| r[0] + k as f64 * r[2]).collect()
 }
 
-/// field of view from the photo alone (degrees): the road's far end must sit on the horizon
-/// (`horizon_deg` below it) and the vertical edges must converge for the same pitch; only one focal
-/// length makes both hold when the camera is pitched. `road_top_px`: the far end's height above
-/// the image centre (px). Returns (hfov, pitch) or None where no focal length is clearly better
-/// (a level camera: every focal length explains both).
 pub(super) fn hfov_from_photo(edges: &[([f64; 2], [f64; 2], f64)], road_top_px: f64, w: usize, d: &PoseDef) -> Option<(f64, f64)> {
     if edges.is_empty() {
         return None;
@@ -276,53 +230,36 @@ pub(super) fn hfov_from_photo(edges: &[([f64; 2], [f64; 2], f64)], road_top_px: 
         .collect();
     let best = cands.iter().copied().max_by(|a, b| a.0.total_cmp(&b.0))?;
     let worst = cands.iter().map(|c| c.0).fold(f64::INFINITY, f64::min);
-    // a clear best: the scores across the range differ by more than the def's share of the best
     (best.0 > 0.0 && (best.0 - worst) / best.0 >= d.hfov_contrast).then_some((best.1, best.2))
 }
 
-/// how a photo's pose was found
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum HeadingFrom {
-    /// the drive's direction of travel, turned by the road's direction in the photo (the vanishing
-    /// point of the lines along it near its far end, else the far end)
     TravelAndRoad,
-    /// the drive's direction of travel, turned by the strongest vanishing point of level lines in
-    /// view (no single road end seen)
     TravelAndLines,
-    /// the stated heading, which agrees with the direction of travel
     StatedAgreesWithTravel,
-    /// the direction of travel alone (no road end seen; the camera taken to look along the drive)
     Travel,
-    /// the stated heading, unchecked (the drive bends or stands there)
     Stated,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum PitchFrom {
-    /// the vanishing point of the lines along the road (on the horizon) with the vertical edges
     RoadVanishing,
-    /// the road's far end on the horizon
     RoadEnd,
-    /// the photo's vertical edges
     Verticals,
-    /// the service states the camera level (a view cut level from a panorama)
     Stated,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum FovFrom {
-    /// the photo's metadata or the service's camera fields
     Metadata,
-    /// the photo's own geometry (road end and vertical edges)
     Photo,
-    /// not known: every comparison is made at both ends of the def's range
     Unknown,
 }
 
-/// a photo's camera, from the photo alone
 #[derive(Clone, Copy, Debug, Serialize)]
 pub(super) struct Pose {
     pub heading: f64,
@@ -330,21 +267,15 @@ pub(super) struct Pose {
     pub pitch: f64,
     pub pitch_from: PitchFrom,
     pub roll: f64,
-    /// horizontal field of view (degrees); for `FovFrom::Unknown` the def range's lower end, with
-    /// `hfov_hi` the upper
     pub hfov: f64,
     pub hfov_hi: f64,
     pub fov_from: FovFrom,
 }
 
-/// what the photo itself gives toward its pose
 pub(super) struct Cues<'a> {
-    /// the service's stated heading, the drive's travel direction
     pub stated: Option<f64>,
     pub travel: Option<f64>,
-    /// field of view from metadata (degrees)
     pub meta_hfov: Option<f64>,
-    /// a view cut level from a panorama: pitch and roll are known to be 0
     pub level: bool,
     pub road: &'a [bool],
     pub grey: &'a image::GrayImage,
@@ -352,12 +283,9 @@ pub(super) struct Cues<'a> {
     pub h: usize,
 }
 
-/// the photo-only pose, or None where the photo gives no heading
 pub(super) fn pose(c: &Cues, d: &PoseDef) -> Option<Pose> {
     let all = if c.level { vec![] } else { edges(c.grey) };
     let vert = verticals(&all, d);
-    // field of view: metadata, else the photo's geometry (which needs the road end at some focal
-    // length: the road end's height in pixels does not depend on it)
     let road_px = |hf: f64| road_ahead(c.road, c.w, c.h, hf, d);
     let (mut hfov, mut hfov_hi, mut fov_from) = match c.meta_hfov {
         Some(f) => (f, f, FovFrom::Metadata),
@@ -376,12 +304,7 @@ pub(super) fn pose(c: &Cues, d: &PoseDef) -> Option<Pose> {
     let work = (hfov + hfov_hi) / 2.0;
     let f = c.w as f64 / 2.0 / (work.to_radians() / 2.0).tan();
     let road = road_px(work);
-    // roll from the verticals; then the road's vanishing point from the lines along it, near its
-    // far end (the far end itself sits off the vanishing direction by the camera's offset from the
-    // road's middle over the end's distance)
     let roll = if c.level { 0.0 } else { pitch_from_verticals(&vert, f, d).map_or(0.0, |x| x.1) };
-    // with no single road end in view, the lines' vanishing point is searched across the view
-    // (inside the margin the road end needs too)
     let vanish = match road {
         Some((az, _)) => road_vanishing(&all, &vert, az, d.narrow_deg / 2.0, roll, f, d),
         None => road_vanishing(&all, &vert, 0.0, work / 2.0 - d.side_deg, roll, f, d),
@@ -408,7 +331,6 @@ pub(super) fn pose(c: &Cues, d: &PoseDef) -> Option<Pose> {
     Some(Pose { heading, heading_from, pitch, pitch_from, roll, hfov, hfov_hi, fov_from })
 }
 
-/// distance from p to the segment a-b
 pub(super) fn seg_dist(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let l = dx * dx + dy * dy;
@@ -416,7 +338,6 @@ pub(super) fn seg_dist(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
 }
 
-/// whether a point is inside a polygon's rings (even-odd over all rings: holes excluded)
 pub(super) fn inside_rings(rings: &[Vec<[f64; 2]>], p: [f64; 2]) -> bool {
     let mut inside = false;
     for r in rings {

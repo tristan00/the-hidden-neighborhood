@@ -1,34 +1,17 @@
-# street zones: walls narrow guessed cross-sections; curb corners at joints
 curb_ratio = 1.4
-# a raised curb's height: the median kerb:height of the kerbs mapped around the place; raised
-# curbs stand 0.10-0.23 m (AASHTO Green Book 2018 4.7: vertical curbs 0.10-0.20 m; Cerema/NF P98-340
-# bordure T2 0.15 m), so values below 0.08 m are lowered kerbs and not counted; 0.15 m (6 in, the
-# AASHTO and NF P98-340 standard face) where too few are mapped
 curb_height = { measure = "median", kind = "furniture", attr = "kerb_height", where = { type = "kerb" }, valid = [0.08, 0.30], min_samples = 5, default = 0.15 }
 joint_reach = 2.5
 turning_circle_radius = 10.0
-# OSM diameter=* on a turning circle, read between 8 m (a car turning in one go: kerb-to-kerb 2 x 4 m,
-# DfT Manual for Streets 6.3) and 40 m (a bus loop: AASHTO 2018 fig. 5-4, 25 m outside radius)
 diameter_valid = [8.0, 40.0]
-# the zones are unions of strips rounded to 1 mm and offset curves: slivers under 0.1 m wide between
-# a pedestrian street and a carriageway, and zero-width cracks into a union, are its rounding
 sliver = 0.05
 node_snap = 0.05
 
 [wall]
 sample = 2.0
-# mapped barriers that stand on the property line as building walls do; a mapped barrier line
-# whose source states no type is `untyped` (the name barrier.toml gives it) and stands there too
 barriers = "wall|retaining_wall|fence|city_wall|hedge|guard_rail|railing|barrier"
 untyped = "barrier"
 reach = 3.0
 
-# right-of-way evidence beyond the walls (street_zone.rs): a row is at least 3 trunks (a row, not a
-# tree: three points make a line) within 3 m past the guessed outer edge; trunks stand in the middle
-# of the verge, so the verge is twice their median offset from the kerb, and at least 0.6 m (a tree
-# pit: DfT Manual for Streets 6.3.24, FHWA street-tree pits 4 ft min); the parcels' front line
-# counts where half the stations meet a parcel boundary; the street-wall descriptor looks 45 m past
-# the property line (a front yard plus a house depth, as street.toml fronting)
 [bounds]
 tree_kind = "tree"
 parcel_kind = "parcel"

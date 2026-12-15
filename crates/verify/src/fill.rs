@@ -1,11 +1,3 @@
-//! Checks of what `fill` made, read from map.json alone (filled things are judged for
-//! plausibility and coherence, never against observation, since nothing observed them). Interiors:
-//! every room is reached from the front door through doors and stairs, stairs reach every level,
-//! rooms the corpus almost always gives one door have one, windows open onto rooms, and the filled
-//! rooms' sizes sit near the floor-plan corpus's. Yards: the lived-in lots' yards hold something
-//! and filled fences are not commoner than observed ones. Tolerances are in `defs/verify/fill.toml`;
-//! the corpus figures are `defs/fill/floor_plans.toml`'s.
-
 use crate::coherence::Check;
 use anyhow::Result;
 use geo::{Contains, Distance, Euclidean, MultiPolygon, Point};
@@ -19,23 +11,14 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// level kinds nothing needs to reach (entered by an access panel, not a door or stair)
     unreached_ok: Vec<String>,
-    /// a stair's foot or head belongs to a room within this distance (m)
     stair_reach: f64,
-    /// a room kind is a dead end when at least this share of the corpus's rooms of it have one door
     dead_end_share: f64,
-    /// a window's inside point is looked for this far (m) in from the outer wall's face
     window_depth: f64,
-    /// level kinds a window may open onto
     window_levels: Vec<String>,
-    /// a kind's median filled room area may differ from the corpus median by at most this factor
     size_factor: f64,
-    /// fewest filled rooms of a kind compared
     min_rooms: usize,
-    /// classes of a lot's house that are lived in
     lived_in: Vec<String>,
-    /// filled fences may cover at most this many times the frontage share observed ones cover
     fence_factor: f64,
 }
 
@@ -54,7 +37,6 @@ fn poly(r: &gx::Rings) -> MultiPolygon {
     gx::poly_of(r)
 }
 
-/// the room of a level holding a point, else the nearest within `reach`
 fn room_at(lvl: &Level, polys: &[MultiPolygon], p: [f64; 2], reach: f64) -> Option<usize> {
     let q = Point::new(p[0], p[1]);
     if let Some(i) = polys.iter().position(|m| m.contains(&q)) {
@@ -64,12 +46,10 @@ fn room_at(lvl: &Level, polys: &[MultiPolygon], p: [f64; 2], reach: f64) -> Opti
     (d <= reach && i < lvl.rooms.len()).then_some(i)
 }
 
-/// the entrance storey: the lowest storey
 fn entrance(it: &Interior) -> Option<usize> {
     it.levels.iter().enumerate().filter(|(_, l)| l.kind == "storey").min_by(|a, b| a.1.z.total_cmp(&b.1.z)).map(|(i, _)| i)
 }
 
-/// rooms (level, room) reached from the building's exterior doors through doors and stairs
 fn reached(m: &Map, it: &Interior, polys: &[Vec<MultiPolygon>], d: &Def) -> BTreeSet<(usize, usize)> {
     let mut seen = BTreeSet::new();
     let Some(e) = entrance(it) else { return seen };
@@ -103,7 +83,6 @@ fn reached(m: &Map, it: &Interior, polys: &[Vec<MultiPolygon>], d: &Def) -> BTre
                 }
             }
         }
-        // a stair climbing to this room from the level below is walked down as well
         for (lj, l) in it.levels.iter().enumerate() {
             for s in l.stairs.iter().filter(|s| s.to_level == li) {
                 if room_at(lvl, &polys[li], s.to, d.stair_reach) == Some(ri) {
@@ -138,7 +117,6 @@ pub fn check_map(m: &Map) -> Result<Vec<Check>> {
         let polys: Vec<Vec<MultiPolygon>> = it.levels.iter().map(|l| l.rooms.iter().map(|r| poly(&r.rings)).collect()).collect();
         let got = reached(m, it, &polys, &d);
         let ok_level = |l: &Level| d.unreached_ok.contains(&l.kind);
-        // a way into a dwelling comes from the shared halls, never from another dwelling
         for (li, l) in it.levels.iter().enumerate() {
             for dr in l.doors.iter().filter(|x| x.rooms.len() == 2) {
                 let (a, c) = (l.rooms.get(dr.rooms[0]).and_then(|r| r.unit), l.rooms.get(dr.rooms[1]).and_then(|r| r.unit));
@@ -176,8 +154,6 @@ pub fn check_map(m: &Map) -> Result<Vec<Check>> {
                 }
             }
         }
-        // windows: the point just inside each window of the outline opens onto a room of a level
-        // the window's middle height lies in
         let ring = b.rings.first().cloned().unwrap_or_default();
         let ccw = ring.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>() > 0.0;
         for o in b.openings.iter().filter(|o| o.kind == "window" && o.part.is_none() && o.ring == 0) {
@@ -213,7 +189,6 @@ fn lived(m: &Map, l: &map::schema::Lot, d: &Def) -> bool {
     l.house.and_then(|h| m.buildings.get(h)).is_some_and(|b| d.lived_in.contains(&b.class))
 }
 
-/// lived-in lots whose yard holds nothing at all, observed or filled
 fn yards(m: &Map, d: &Def) -> Result<Check> {
     let mut c = Check { name: "lived-in yards hold something", tested: 0, failed: vec![], ..Default::default() };
     let mut pts: Vec<Point> = m.props.iter().map(|p| Point::new(p.p[0], p.p[1])).collect();
@@ -221,7 +196,6 @@ fn yards(m: &Map, d: &Def) -> Result<Check> {
     pts.extend(m.shrubs.iter().filter_map(|s| s.rings.first().and_then(|r| r.first()).map(|q| Point::new(q[0], q[1]))));
     pts.extend(m.surfaces.iter().filter_map(|s| s.rings.first().and_then(|r| r.first()).map(|q| Point::new(q[0], q[1]))));
     pts.extend(m.barriers.iter().filter_map(|b| b.line.first().map(|q| Point::new(q[0], q[1]))));
-    // a map fill has not run on (observed only) may have empty yards: only filled maps are judged
     let filled = !m.interiors.is_empty() || m.props.iter().any(|p| !p.filled_by.is_empty()) || m.surfaces.iter().any(|s| !s.filled_by.is_empty());
     if !filled {
         return Ok(c);
@@ -238,9 +212,6 @@ fn yards(m: &Map, d: &Def) -> Result<Check> {
     Ok(c)
 }
 
-/// the share of lived-in lots with a filled fence is at most `fence_factor` times the share with an
-/// observed one, among lots where fences could be observed (the lots that have any barrier observed
-/// on the map's whole set of lots)
 fn fences(m: &Map, d: &Def) -> Check {
     let mut c = Check { name: "filled fences no commoner than observed ones", tested: 0, failed: vec![], ..Default::default() };
     let lived: Vec<&map::schema::Lot> = m.lots.iter().filter(|l| lived(m, l, d)).collect();

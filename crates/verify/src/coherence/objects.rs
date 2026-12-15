@@ -1,7 +1,3 @@
-//! Objects: props, trunks and shrubs off carriageways and out of buildings; nothing standing in
-//! front of a door; filled trees on paving in a pit; yard surfaces off the street; storm inlets in
-//! the gutter, joined to a drain, and spaced as the place's observed inlets are.
-
 use super::grid::WALK;
 use super::scene::{at, at_poly, pt, pts, Scene};
 use super::{Check, Def};
@@ -14,17 +10,12 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ObjectsDef {
-    /// prop kinds that may stand on a carriageway
     pub props_on_carriageway: String,
-    /// prop kinds that are tree pits (grates, wells)
     pub pits: String,
-    /// surface kinds of yards (beds, patios)
     pub yard_surfaces: String,
-    /// prop kinds that are storm inlets, and the network and node kinds of the storm drains
     pub inlet_props: String,
     pub drain_network: String,
     pub inlet_nodes: String,
-    /// an inlet lies within this (m) of a carriageway's edge: the gutter
     pub gutter: f64,
 }
 
@@ -37,7 +28,6 @@ pub(crate) fn checks(s: &Scene, d: &Def) -> Vec<Check> {
     out
 }
 
-/// props, tree trunks and shrubs off carriageways and out of buildings
 fn standing(s: &Scene, d: &Def) -> Vec<Check> {
     let (c, o) = (&d.common, &d.objects);
     let mut props = Check::new("props off carriageways and buildings", format!("hard: deeper than {} m inside a carriageway (but {}), or inside a building", c.stand_slack, o.props_on_carriageway));
@@ -69,7 +59,6 @@ fn standing(s: &Scene, d: &Def) -> Vec<Check> {
     vec![props, trees, shrubs]
 }
 
-/// whether a point stands in the clearance in front of a door: across its width, out to `depth`
 fn in_front(p: P, door: &map::schema::Door, depth: f64) -> bool {
     let (o, u) = (pt(door.p), gx::norm(pt(door.dir)));
     let v = gx::sub(p, o);
@@ -77,8 +66,6 @@ fn in_front(p: P, door: &map::schema::Door, depth: f64) -> bool {
     out > 0.0 && out <= depth && side <= door.width / 2.0
 }
 
-/// nothing stands in a door's manoeuvring clearance (a filled thing there fails; an observed one is
-/// flagged: it points at the door's position)
 fn before_doors(s: &Scene, d: &Def) -> Check {
     let dd = &d.doors;
     let mut k = Check::new("nothing stands before a door", format!("hard (filled things) / soft (observed): a prop or trunk within the {} m in front of a door, across its width", dd.clearance));
@@ -95,7 +82,6 @@ fn before_doors(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// a filled tree standing in paving has a pit (an observed tree on paving is an observation)
 fn tree_pits(s: &Scene, d: &Def) -> Check {
     let (c, o) = (&d.common, &d.objects);
     let mut k = Check::new("filled trees on paving stand in a pit", format!("hard: a filled tree on a walking surface with no {} within {} m", o.pits, c.touch));
@@ -113,8 +99,6 @@ fn tree_pits(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// beds and patios stay off the street and its sidewalks (a filled one there fails; an observed one
-/// is flagged: it points at the street's width)
 fn yard_surfaces(s: &Scene, d: &Def) -> Check {
     let (c, o) = (&d.common, &d.objects);
     let mut k = Check::new("yard surfaces off streets", format!("hard (filled) / soft (observed): a {} surface with more than {} m² on a street's carriageway or sidewalk", o.yard_surfaces, c.overlap_area));
@@ -131,7 +115,6 @@ fn yard_surfaces(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// an inlet: where it is and whether it is filled
 struct Inlet {
     p: P,
     filled: bool,
@@ -148,8 +131,6 @@ fn all_inlets(s: &Scene, o: &super::objects::ObjectsDef) -> Vec<Inlet> {
     out
 }
 
-/// storm inlets: in the gutter, joined to a drain, and no wider apart along a kerbed street side
-/// than the widest spacing between the place's observed inlets
 fn inlets(s: &Scene, d: &Def) -> Vec<Check> {
     let o = &d.objects;
     let mut gutter = Check::new("storm inlets in the gutter", format!("hard (filled) / soft (observed): more than {} m from a carriageway's edge", o.gutter));
@@ -176,7 +157,6 @@ fn inlets(s: &Scene, d: &Def) -> Vec<Check> {
     vec![gutter, joined, spacing(s, d, &all)]
 }
 
-/// inlets by street side: (street, side) -> distances along the street, each with whether filled
 fn by_side(s: &Scene, all: &[Inlet]) -> BTreeMap<(usize, usize), Vec<(f64, bool)>> {
     let mut out: BTreeMap<(usize, usize), Vec<(f64, bool)>> = BTreeMap::new();
     for i in all {

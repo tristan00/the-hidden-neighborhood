@@ -1,7 +1,3 @@
-//! The material sheet: every row of the material table on a wall panel facing south and a ground
-//! patch in front of it, in a grid, lit by the map's sun at the render time; and the camera that
-//! frames it. For reviewing the textures (defs/render/materials.toml [sheet]); not a map.
-
 use crate::camera::Cam;
 use crate::material::MaterialsDef;
 use render_kit::{Builder, Paint, Piece};
@@ -17,12 +13,10 @@ pub struct SheetDef {
     pub pitch: f64,
 }
 
-/// columns of the grid: the square root of the rows, rounded up
 fn columns(n: usize) -> usize {
     (n as f64).sqrt().ceil().max(1.0) as usize
 }
 
-/// a panel and a patch per material row, row by row northward
 pub fn pieces(m: &MaterialsDef, s: &SheetDef) -> Vec<Piece> {
     let mut b = Builder::new(None);
     let cols = columns(m.material.len());
@@ -36,8 +30,6 @@ pub fn pieces(m: &MaterialsDef, s: &SheetDef) -> Vec<Piece> {
     b.finish()
 }
 
-/// a camera south of the grid, looking north and down at the sheet's pitch at its centre, far
-/// enough back for a vertical field of view `fov` to hold the grid's larger side
 pub fn camera(m: &MaterialsDef, s: &SheetDef, fov: f64, eye: f64) -> Cam {
     let cols = columns(m.material.len());
     let rows = m.material.len().div_ceil(cols);

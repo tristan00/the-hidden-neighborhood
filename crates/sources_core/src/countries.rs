@@ -1,8 +1,3 @@
-//! The country a point lies in, from a world map of country outlines fetched by code (defs
-//! countries.toml). A manifest that names the countries its service covers is used only for a
-//! place inside one of them: national services answer blank, black or fill images, or errors,
-//! outside their own country, and a rectangle around a country covers its neighbours too.
-
 use crate::net;
 use map::defs;
 use anyhow::{Context, Result};
@@ -14,15 +9,9 @@ use std::sync::OnceLock;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// GeoJSON of country outlines
     url: String,
-    /// property holding the country's code
     code_field: String,
-    /// a point in no outline takes the country whose outline is nearest within this (m): the
-    /// outlines are generalised and leave harbours and river mouths of coastal cities outside
     near_m: f64,
-    /// metres per degree used only to widen each outline's box before the nearest outline is
-    /// measured (a round figure; the measure itself is exact)
     box_m_per_deg: f64,
 }
 
@@ -98,9 +87,6 @@ fn world() -> Result<&'static Vec<Entry>> {
     Ok(WORLD.get().expect("set above"))
 }
 
-/// distance (m) from a point to a segment, on a local equirectangular plane (metres per degree
-/// of latitude from the mean earth radius R1 = 6 371 008.8 m of the WGS 84 ellipsoid, IUGG/Moritz,
-/// "Geodetic Reference System 1980", Bulletin Geodesique 54 (1980); short distances only)
 fn seg_m(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     const M_PER_DEG: f64 = 6_371_008.8 * std::f64::consts::PI / 180.0;
     let k = p.1.to_radians().cos();
@@ -119,7 +105,6 @@ fn find(lat: f64, lon: f64) -> Result<Option<&'static Entry>> {
     }
     let d = defs::once(&D, "countries");
     let near = d.near_m;
-    // only outlines whose box reaches within near_m are measured
     let deg = near / d.box_m_per_deg / lat.to_radians().cos().max(0.01);
     let mut best: Option<(f64, &Entry)> = None;
     for e in w {
@@ -141,13 +126,10 @@ fn find(lat: f64, lon: f64) -> Result<Option<&'static Entry>> {
     Ok(best.map(|(_, e)| e))
 }
 
-/// the code of the country holding the point; a point in no outline (a harbour the generalised
-/// coast leaves out) takes the nearest outline within `near_m`; None at sea
 pub fn at(lat: f64, lon: f64) -> Result<Option<String>> {
     Ok(find(lat, lon)?.map(|e| e.code.clone()))
 }
 
-/// the ISO 3166-1 alpha-2 code of the country holding the point (e.g. "DK", "FR", "US")
 pub fn iso2_at(lat: f64, lon: f64) -> Result<Option<String>> {
     Ok(find(lat, lon)?.and_then(|e| (!e.iso2.is_empty()).then(|| e.iso2.clone())))
 }

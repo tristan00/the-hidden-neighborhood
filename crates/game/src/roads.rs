@@ -1,10 +1,3 @@
-//! The road graph and walkways, made from the map's streets and never written back to them: nodes
-//! where street ends meet, edges with lane centre lines on the side traffic keeps to (measured on
-//! divided roads, else the country's side), speeds by class, dangling ends joined when nothing is
-//! in the way (marked inferred), exits at the map's edge, edges a barrier closes; sidewalks beside
-//! the carriageways and pedestrian ways on their centrelines. Routes to an exit and strolls.
-//! Values: `defs/game/roads.toml`.
-
 use crate::grid::raster::cells_on;
 use crate::grid::VEHICLE_GATE;
 use crate::{def, Ctx};
@@ -38,7 +31,6 @@ fn p(q: Pt) -> P {
     P { x: q[0], y: q[1] }
 }
 
-/// a polyline moved sideways by `d` (left positive), its joins mitred
 pub fn offset(line: &[Pt], d: f64) -> Vec<Pt> {
     let n = line.len();
     (0..n)
@@ -53,7 +45,6 @@ pub fn offset(line: &[Pt], d: f64) -> Vec<Pt> {
         .collect()
 }
 
-/// the side traffic keeps to: measured on divided roads, else the country's; and where from
 fn side(map: &Map, d: &RoadsDef) -> Result<(String, String)> {
     let ones: Vec<(P, P)> = map
         .streets
@@ -72,7 +63,6 @@ fn side(map: &Map, d: &RoadsDef) -> Result<(String, String)> {
             if gx::dot(*da, *db) > -d.pair_tol || gx::dist(*ma, *mb) > d.pair_gap {
                 continue;
             }
-            // under right-hand traffic the opposite carriageway lies on a driver's left
             if gx::cross(*da, gx::sub(*mb, *ma)) > 0.0 {
                 right += 1;
             } else {
@@ -89,7 +79,6 @@ fn side(map: &Map, d: &RoadsDef) -> Result<(String, String)> {
     Ok((s.into(), format!("the country's side ({c}): too few divided roads to measure")))
 }
 
-/// parse a stated street maxspeed (OSM/Overture: bare number = km/h, `mph` = miles/h, `walk` = 7 km/h) into m/s
 fn maxspeed_mps(v: &str) -> Option<f64> {
     let t = v.trim().to_lowercase();
     if t == "walk" {
@@ -139,7 +128,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         let (a, b) = (node(s.line[0], &mut nodes), node(s.line[s.line.len() - 1], &mut nodes));
         let lanes = s.lanes.max(1) as usize;
         let (fw, bw) = if s.oneway { (lanes, 0) } else { (lanes.div_ceil(2), (lanes / 2).max(1)) };
-        // lanes running with the line keep to its right under right-hand traffic
         let sgn = if keep_right { -1.0 } else { 1.0 };
         let (hf, hb) = if keep_right { (s.half[1], s.half[0]) } else { (s.half[0], s.half[1]) };
         let mut lines = vec![];
@@ -164,7 +152,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         degree[e.b] += 1;
     }
     let exits: Vec<usize> = (0..nodes.len()).filter(|i| edge_of(nodes[*i]) <= d.exit_margin).collect();
-    // dangling ends joined to the nearest other node when no building is in the way
     let mut joins = vec![];
     for i in 0..nodes.len() {
         if degree[i] != 1 || exits.contains(&i) {
@@ -185,7 +172,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         edges.push(RoadEdge { a: i, b: j, street: None, class: "link".into(), lanes: vec![line.clone()], line, forward: 1, speed: d.corner_speed, blocked: false, inferred: true });
     }
     c.ledger.infer("game/roads: links joining dangling street ends", njoin);
-    // walkways
     let mut walkways = vec![];
     for (si, s) in map.streets.iter().enumerate() {
         if s.line.len() < 2 {
@@ -212,7 +198,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     Ok(())
 }
 
-/// the edges out of a node a car may take (not blocked; one-way edges only from their start)
 fn out_edges(r: &Roads, n: usize) -> Vec<(usize, usize)> {
     r.edges
         .iter()
@@ -230,7 +215,6 @@ fn out_edges(r: &Roads, n: usize) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// the shortest drive from a node to an exit at least `min` metres away: the nodes on the way
 pub fn to_exit(r: &Roads, from: usize, min: f64) -> Option<Vec<usize>> {
     let n = r.nodes.len();
     let mut dist = vec![f64::INFINITY; n];

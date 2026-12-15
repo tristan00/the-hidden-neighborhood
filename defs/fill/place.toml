@@ -1,18 +1,3 @@
-# Objects placed at anchors (crates/fill/src/place). Each row places one kind (or a mix of
-# `kinds`) at an anchor's sites, as often as the observed ones of the kind stand there in this map:
-# the spacing along lines, area per object over areas, share at points; else the cited default
-# whose source covers the place; else nothing (a ledger gap). Shared values:
-# - probe = 5.0, reach = 5.0 on line and area anchors: the observed ones are counted on sites 5 m
-#   apart, each standing for anything within 5 m, so every point of the line is in some site's reach;
-# - min_samples = 10, the min_samples of the measured modes in defs/concepts;
-# - offset = 0.6 from a corner, frontage or kerb line: the 2 ft lateral offset of MUTCD 2009 2A.19;
-#   1.5 m from a door or wall: just outside a door's 1.5 m clear manoeuvring space (ISO 21542,
-#   fill/check.toml door_depth), so what stands by a door or a back wall leaves the way in free;
-#   1.0 m into a back yard: off the lot line by a bit more than check's person-width.
-# A prop's height is the observed ones' median; sizes of shrubs and surfaces are the observed ones'.
-
-
-# Utility poles along streets, only where the lidar pole detector did not run.
 [[row]]
 name = "utility_pole"
 emit = "prop"
@@ -25,7 +10,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Street lamps along streets (a lidar pole may be a lamp: it counts), only where the lidar did not look.
 [[row]]
 name = "street_lamp"
 emit = "prop"
@@ -38,8 +22,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Fire hydrants on alternate sides of walked streets. Height: AWWA M17 (2016) puts the lowest outlet
-# at least 18 in = 0.46 m above grade and a dry-barrel hydrant's bonnet about as high again: 0.75 m.
 [[row]]
 name = "fire_hydrant"
 emit = "prop"
@@ -47,7 +29,6 @@ anchor = "street_edge"
 at = { line = "kit", side = "alternate" }
 when = { walk = ["yes"] }
 observed = ["fire_hydrant"]
-# a municipal hydrant inventory that answered maps them all (sources/hydrants_*.json complete)
 known_by = ["hydrant"]
 size = [0.0, 0.0, 0.75]
 default = [{ value = 152.4, source = "IFC 2021 Appendix C table C102.1: 500 ft average hydrant spacing at fire-flow up to 1,750 gpm", coverage = ["USA"] }]
@@ -56,7 +37,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Benches on pedestrian and living streets.
 [[row]]
 name = "bench"
 emit = "prop"
@@ -71,7 +51,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Litter bins along streets.
 [[row]]
 name = "trash_can"
 emit = "prop"
@@ -83,7 +62,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Bollards at the kerb of pedestrian and living streets.
 [[row]]
 name = "bollard"
 emit = "prop"
@@ -96,7 +74,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# One-way signs along one-way streets.
 [[row]]
 name = "one_way_sign"
 emit = "prop"
@@ -109,11 +86,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Street-name signs at junctions of named streets, one at the junction's first corner between named
-# arms, the names of both arms as text. Signs stand 7 ft = 2.13 m to the plate's bottom: the minimum
-# beside the road where people park or walk (MUTCD 2009 2A.18); the measured height of a place's
-# own mapped signs takes over at min_samples (the Vienna places have no sourced height here). Points: an observed one within 10 m (a corner's radius and
-# the walk beside it) stands at the corner.
 [[row]]
 name = "street_name_sign"
 emit = "prop"
@@ -127,12 +99,6 @@ size = [0.0, 0.0, 2.13]
 why = "STR159"
 min_samples = 10
 
-# Stop signs where a lower class street meets a higher one, on the minor arm: MUTCD 2009 2B.04 03
-# (a street entering a through street gets YIELD or STOP), 11th ed. 2B.06 04 (STOP normally on the
-# minor road) and 2B.11 (a lower functional class meeting a higher one). STOP rather than YIELD:
-# 2009 2B.06 02 considers STOP above 6,000 vehicles a day on the through street, the middle of the
-# urban minor arterial range (3,000-14,000, FHWA Highway Functional Classification 2013 table 3-5)
-# and below the principal arterial range (7,000-27,000).
 [[row]]
 name = "stop_sign"
 emit = "prop"
@@ -146,12 +112,6 @@ default = [{ value = 1.0, source = "MUTCD 2009 2B.04 03 and 11th ed. 2B.06 04: S
 why = "STR160"
 min_samples = 10
 
-# Give-way signs where a local street meets a priority road, on the local arm: Vienna Convention
-# (1968) art. 10 8 (sign B,1 or B,2 on all other roads at a priority road's intersections; B,2 STOP
-# only where visibility is poor) and the IISR 3e partie art. 43-12 (AB3a or AB4 on the road meeting
-# a priority road). Which roads are priority roads is not mapped: the primary and secondary classes
-# are taken as such; between two other roads priority to the right holds unsigned (IISR 43-11 A),
-# so they get none. A place's own mapped signs take over at min_samples.
 [[row]]
 name = "yield_sign"
 emit = "prop"
@@ -165,8 +125,6 @@ default = [{ value = 1.0, source = "Vienna Convention on Road Signs and Signals 
 why = "STR160"
 min_samples = 10
 
-# Traffic signals where major streets cross: a signal head stands within 15 m of the corner
-# (its mast arm reaches over the near lanes).
 [[row]]
 name = "traffic_signal"
 emit = "prop"
@@ -178,7 +136,6 @@ reach = 15.0
 why = "STR161"
 min_samples = 10
 
-# Bicycle racks along shopping streets (STR206: the spacing street photos measure, defs/fill/rates.toml).
 [[row]]
 name = "bicycle_parking"
 emit = "prop"
@@ -191,7 +148,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# CCTV cameras on shop walls, 5 m up (prop.toml surveillance), at the spacing street photos measure.
 [[row]]
 name = "cctv"
 emit = "prop"
@@ -204,7 +160,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Post boxes at corners.
 [[row]]
 name = "post_box"
 emit = "prop"
@@ -215,9 +170,6 @@ reach = 15.0
 why = "STR154"
 min_samples = 10
 
-# Kerbside residential mailboxes on posts at the frontages of lots with a house (distinct from
-# public mail collection boxes `post_box` / `mailbox`). Box bottom ~43 in = 1.09 m (top 1.28 m),
-# the middle of the USPS 41-45 in kerbside standard; zero outside kerbside-delivery countries.
 [[row]]
 name = "rural_mailbox"
 emit = "prop"
@@ -234,8 +186,6 @@ reach = 5.0
 why = "STR153"
 min_samples = 10
 
-# Bicycle symbols just past each junction on cycle lanes; MUTCD 2009 figure 9C-3 draws the
-# bicyclist symbol 6 ft = 1.83 m long and about 3.3 ft = 1.0 m wide.
 [[row]]
 name = "bicycle"
 emit = "marking"
@@ -249,9 +199,6 @@ default = [{ value = 1.0, source = "MUTCD 11th ed. 9E.01 02-03 (2009 9C.04 03): 
 why = "STR091"
 min_samples = 10
 
-# Turning heads at dead ends of residential streets longer than 150 ft = 45.72 m (IFC 503.2.5),
-# sized as the mapped ones, else the 96 ft = 29.26 m cul-de-sac of IFC appendix D figure D103.1. On
-# the carriageway, so not asked of check.
 [[row]]
 name = "turning_head"
 emit = "surface"
@@ -266,10 +213,6 @@ default = [{ value = 1.0, source = "IFC 2021 503.2.5: dead-end fire apparatus ac
 why = "STR047"
 min_samples = 10
 
-# Tree pits under street trees standing in paving: a tree in paving stands in a bed (every planting
-# standard below gives each street tree its own). Sized 5 x 10 ft = 1.52 x 3.05 m (NYC Parks) or
-# 1.80 m square (Montpellier's individual pit, at least 1.80 m wide), unless pits are mapped. Under
-# their tree, so not asked of check.
 [[row]]
 name = "tree_pit"
 emit = "surface"
@@ -296,9 +239,6 @@ default = [{ value = 1.0, source = "Ville de Montpellier, fiche Fosse de plantat
 why = "STR195"
 min_samples = 10
 
-# Bridge piers along decks, at the longest typical span of prestressed concrete beams 27-42 in deep
-# and AASHTO type III girders, 85 ft = 25.9 m (a span is a matter of the beam, not of a country).
-# Check keeps them off the roads, rails and water under the deck.
 [[row]]
 name = "bridge_pier"
 emit = "prop"
@@ -310,7 +250,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Planters at shop doors.
 [[row]]
 name = "planter"
 emit = "prop"
@@ -322,7 +261,6 @@ reach = 5.0
 why = "STR157"
 min_samples = 10
 
-# Outdoor seating at the doors of cafes, restaurants and bars.
 [[row]]
 name = "cafe_table"
 emit = "prop"
@@ -334,7 +272,6 @@ reach = 5.0
 why = "STR158"
 min_samples = 10
 
-# Waste containers behind shops.
 [[row]]
 name = "dumpster"
 emit = "prop"
@@ -347,8 +284,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Downpipes at the ends of eaves, from the eave to the ground; 0.1 m across: the 100 mm round
-# rainwater pipe of EN 12200-1 and the 3 x 4 in leader of the IPC (2021) table 1106.2 alike.
 [[row]]
 name = "downpipe"
 emit = "element"
@@ -361,8 +296,6 @@ default = [{ value = 0.5, source = "EN 12056-3:2000 7: each gutter run discharge
 why = "BLD70 VIS-090"
 min_samples = 10
 
-# House numbers over the front door: at 2.1 m, over the 80 in = 2.03 m minimum door height (IBC
-# 2021 1010.1.1); 0.102 m high (IFC 505.1); 0.3 m wide, three such digits.
 [[row]]
 name = "house_number"
 emit = "element"
@@ -376,7 +309,6 @@ default = [{ value = 1.0, source = "IFC 2021 505.1: address numbers on every bui
 why = "VIS-058"
 min_samples = 10
 
-# Letter-box banks at the doors of buildings that state their dwellings, one box a dwelling.
 [[row]]
 name = "letter_boxes"
 emit = "element"
@@ -389,7 +321,6 @@ attrs = { count = "@units" }
 why = "VIS-058"
 min_samples = 10
 
-# Wall-mounted residential letterboxes beside single-family front doors (EN 13724 / porch delivery).
 [[row]]
 name = "letterbox"
 emit = "element"
@@ -406,7 +337,6 @@ default = [
 why = "STR153 VIS-058"
 min_samples = 10
 
-# Residential doormats outside front doors, centred on the threshold/landing clear of the wall.
 [[row]]
 name = "doormat"
 emit = "element"
@@ -421,8 +351,6 @@ default = [{ value = 0.55, source = "Everyday residential front-entry doormat sh
 why = "VIS-058"
 min_samples = 10
 
-# Electricity cut-out boxes at the street edge of lots with a house: the box is reachable from the
-# public road at all hours, generally at the property line (the meter may be indoors).
 [[row]]
 name = "meter_box"
 emit = "prop"
@@ -435,7 +363,6 @@ default = [{ value = 1.0, source = "Enedis-NMO-RAC_001E v2 (2025) 4.1.1: the CCP
 why = "VIS-091"
 min_samples = 10
 
-# Meter boxes on side and front walls.
 [[row]]
 name = "meter_box"
 emit = "element"
@@ -447,7 +374,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Ivy and climbers on walls.
 [[row]]
 name = "ivy"
 emit = "element"
@@ -458,10 +384,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Chimneys on the pitched roofs of houses, at the share of homes with a usable fireplace (blocked
-# chimneys and wood stoves not counted, so a floor).
-# 2 ft = 0.61 m over the ridge: the least a chimney may rise over the roof within 10 ft of it (IRC
-# 2018 R1003.9).
 [[row]]
 name = "chimney"
 emit = "element"
@@ -475,8 +397,6 @@ on_top = true
 why = "BLD135"
 min_samples = 10
 
-# Packaged air conditioners on the flat roofs of commercial buildings, at the share of cooled
-# commercial buildings using packaged units (mostly on the roof).
 [[row]]
 name = "hvac"
 emit = "element"
@@ -489,7 +409,6 @@ default = [{ value = 0.55, source = "EIA Today in Energy (27 Jul 2023), CBECS 20
 why = "BLD135"
 min_samples = 10
 
-# Other plant on flat roofs (vents, stair penthouses, skylights) in the observed mix.
 [[row]]
 name = "roof_plant"
 emit = "element"
@@ -501,7 +420,6 @@ on_top = true
 why = "BLD135"
 min_samples = 10
 
-# Cat flaps in back doors.
 [[row]]
 name = "cat_flap"
 emit = "opening"
@@ -512,7 +430,6 @@ reach = 1.0
 why = "GAM98"
 min_samples = 10
 
-# Wall vents, pipe holes and air bricks.
 [[row]]
 name = "wall_vent"
 emit = "opening"
@@ -523,10 +440,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Crawl-space vents near each corner of a house on a crawl space (attrs.foundation, filled by
-# attribute where not stated): one vent within 3 ft of each corner (IRC R408.1), the size of the
-# concrete block it replaces, 16 x 8 in = 0.406 x 0.203 m nominal (ASTM C90 units), at the foot of
-# the wall.
 [[row]]
 name = "crawl_vent"
 emit = "opening"
@@ -539,7 +452,6 @@ default = [{ value = 1.0, source = "IRC 2018 R408.1: one ventilating opening wit
 why = "GAM100"
 min_samples = 10
 
-# Basement windows and crawl vents on buildings with a basement.
 [[row]]
 name = "basement_window"
 emit = "opening"
@@ -551,8 +463,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Foundation planting along house fronts, where the lidar could not see (no shrub raster, or
-# under crowns); sized as the observed shrubs. 0.6 m out from the wall: the kit line's clearance.
 [[row]]
 name = "shrub"
 emit = "shrub"
@@ -566,7 +476,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Reeds along water edges.
 [[row]]
 name = "reeds"
 emit = "shrub"
@@ -577,7 +486,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Understory in woods.
 [[row]]
 name = "understory"
 emit = "shrub"
@@ -589,7 +497,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Wood floor: logs, brambles, rock piles in the observed mix.
 [[row]]
 name = "log"
 emit = "prop"
@@ -601,7 +508,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Plants in garden beds.
 [[row]]
 name = "bed_plant"
 emit = "shrub"
@@ -613,7 +519,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Playground equipment in the observed mix.
 [[row]]
 name = "play_item"
 emit = "prop"
@@ -625,7 +530,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Pitch equipment in the observed mix.
 [[row]]
 name = "goal"
 emit = "prop"
@@ -637,7 +541,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Decks around pools.
 [[row]]
 name = "pool_deck"
 emit = "surface"
@@ -649,7 +552,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Beds in allotments.
 [[row]]
 name = "allotment_bed"
 emit = "surface"
@@ -665,7 +567,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Wheelie bins in front yards.
 [[row]]
 name = "wheelie_bin"
 emit = "prop"
@@ -675,8 +576,6 @@ reach = 5.0
 why = "LOT144"
 min_samples = 10
 
-# Single back-yard things at the share of households or gardens that have one, one a lot: the
-# barbecue nearest the house, the shed at the far end, the rest between.
 [[row]]
 name = "bbq"
 emit = "prop"
@@ -737,8 +636,6 @@ default = [{ value = 0.08, source = "HTA Domestic Garden Size and Contents (2024
 why = "LOT140 GAM174"
 min_samples = 10
 
-# Other back-yard things in the observed mix (the grid of back-yard sites is the garden spot finder;
-# check keeps them off walks and drives and out of door space).
 [[row]]
 name = "yard_item"
 emit = "prop"
@@ -750,7 +647,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Gaps and holes under or through fences, hedges and walls.
 [[row]]
 name = "fence_gap"
 emit = "prop"
@@ -762,11 +658,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Potholes in the wheel tracks of streets whose source states a bad or worse surface (STR224): at
-# the spacing observed potholes (OSM hazard=pothole) stand at in this map, else at the rate of the
-# ALARM survey: about 2 million potholes filled a year on about 200,000 miles of local roads in
-# England and Wales (Asphalt Industry Alliance, ALARM 2024), 10 a mile a year, taken as the standing
-# count on roads rated bad or worse (a pothole stays until filled). Elsewhere nothing (a ledger gap).
 [[row]]
 name = "pothole"
 emit = "prop"
@@ -777,19 +668,11 @@ observed = ["pothole"]
 size = [0.6, 0.6, 0.0]
 default = [{ value = 160.9, source = "ALARM 2024 (Asphalt Industry Alliance): ~2 million potholes filled a year on ~200,000 miles of local roads in England and Wales, 10 a mile", coverage = ["GBR"] }]
 why = "STR224"
-# it lies in the carriageway, where check keeps everything else out
 unchecked = true
 reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Ground scatter (VEG72): small plants and fallen leaves, drawn by render_plants (litter) and the
-# parts table (the rest), streamed and culled by distance in the window (defs/render/flora.toml).
-# Nothing observes them: each stands on its default, which covers every place (no coverage list).
-
-# Fallen leaves under each deciduous tree, the patch its crown wide; drawn by the render date's leaf
-# fall (render_plants litter.rs): most litterfall lands within about a crown radius of the stem
-# (Ferrari & Sugita 1996, Can. J. For. Res. 26: 1905-1913, litter dispersal from the crown edge)
 [[row]]
 name = "leaf_litter"
 emit = "prop"
@@ -803,9 +686,6 @@ allow_overlap = true
 reach = 5.0
 min_samples = 10
 
-# Daisies and clover in lawns: one clump of each per 4 m2 and 6 m2 of an unsprayed lawn (by eye;
-# the Plantlife "Every Flower Counts" survey of 2019 found daisies and white clover the commonest
-# lawn flowers across Britain's lawns)
 [[row]]
 name = "daisy"
 emit = "prop"
@@ -832,9 +712,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Weeds in the kerb's joint every 8 m (by eye: the gutter line where seed and silt gather and
-# sweepers leave a strip; offset > radius keeps them just outside their own kerb while check rejects
-# spots inside crossing carriageways, buildings and door clearances)
 [[row]]
 name = "kerb_weed"
 emit = "prop"
@@ -849,10 +726,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Ferns at the foot of back walls, every 20 m along open rear walls (by eye: the shaded, damp foot
-# of a rear wall where ferns seed; anchor = wall is a line anchor so default is spacing in metres,
-# and offset > radius keeps ferns clear of their own wall while check rejects abutting buildings,
-# carriageways, walks and doors)
 [[row]]
 name = "fern"
 emit = "prop"
@@ -867,9 +740,6 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Puddles (LOT148) at each kerb run's low point, where the run's water gathers before its gully
-# (the sag of a kerb profile, Highways England CD 526 drainage of carriageways: water collects at
-# sag points); drawn only when the render's weather is wet (render/stream.rs)
 [[row]]
 name = "puddle"
 emit = "prop"

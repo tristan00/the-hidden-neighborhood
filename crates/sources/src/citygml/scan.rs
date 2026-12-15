@@ -1,18 +1,8 @@
-//! A CityGML document read as a stream of its top-level members (`core:cityObjectMember`,
-//! `wfs:member`, `gml:featureMember`), each handed on as a small document of its own: the
-//! declaration and the root's start tag (its namespace declarations) around the member. A
-//! national sheet inflates to gigabytes, but one member is one building, so memory stays small.
-//! Each member also gets the box of the positions in its `posList`/`pos` elements, so members far
-//! from the place are skipped before they are parsed.
-
 use anyhow::{bail, Context, Result};
 use std::io::Read;
 
-/// CityGML 2.0 (OGC 12-019), 10.3: building geometries of LoD1 to LoD4 are three-dimensional, so a
-/// position list that states no `srsDimension` holds x, y, z triples
 pub const CITYGML_DIM: usize = 3;
 
-/// one member: a document holding it, and the box (min x, min y, max x, max y) of its positions
 pub struct Member {
     pub doc: Vec<u8>,
     pub bbox: Option<[f64; 4]>,
@@ -26,7 +16,6 @@ struct Buf<R: Read> {
 }
 
 impl<R: Read> Buf<R> {
-    /// read more; false at the end of the stream
     fn more(&mut self) -> Result<bool> {
         if self.eof {
             return Ok(false);
@@ -44,7 +33,6 @@ impl<R: Read> Buf<R> {
         self.eof = n == 0;
         Ok(n > 0)
     }
-    /// the position of byte `ch` at or after `from`, reading as needed
     fn find_byte(&mut self, from: usize, ch: u8) -> Result<Option<usize>> {
         let mut s = from;
         loop {
@@ -57,7 +45,6 @@ impl<R: Read> Buf<R> {
             }
         }
     }
-    /// the position of `pat` at or after `from`, reading as needed
     fn find(&mut self, from: usize, pat: &[u8]) -> Result<Option<usize>> {
         if pat.len() == 1 {
             return self.find_byte(from, pat[0]);
@@ -84,7 +71,6 @@ impl<R: Read> Buf<R> {
     fn expect(&mut self, from: usize, pat: &[u8]) -> Result<usize> {
         self.find(from, pat)?.with_context(|| format!("unterminated markup: {} missing", String::from_utf8_lossy(pat)))
     }
-    /// the end ('>') of the start or end tag opened at `i`, quotes respected
     fn tag_end(&mut self, i: usize) -> Result<usize> {
         let mut q = 0u8;
         let mut k = i;
@@ -107,7 +93,6 @@ impl<R: Read> Buf<R> {
     }
 }
 
-/// parse `srsDimension="..."` directly from tag bytes without allocating
 fn parse_srs_dim(tag: &[u8]) -> Option<usize> {
     const NEEDLE: &[u8] = b"srsDimension=";
     if tag.len() < NEEDLE.len() + 3 {
@@ -124,17 +109,13 @@ fn parse_srs_dim(tag: &[u8]) -> Option<usize> {
     std::str::from_utf8(&inner[..end]).ok()?.trim().parse().ok()
 }
 
-/// what markup starts at a '<'
 enum Mark {
-    /// a comment, CDATA section, processing instruction or declaration, ending at the index given
     Skip(usize),
     End(usize),
-    /// a start tag: its end, whether it closes itself, whether its local name is `posList`/`pos`, and its srsDimension
     Start(usize, bool, bool, Option<usize>),
 }
 
 fn mark<R: Read>(f: &mut Buf<R>, i: usize) -> Result<Mark> {
-    // fast path: ordinary start or end tag (next byte is not '!' or '?')
     if !f.starts(i + 1, b"!")? && !f.starts(i + 1, b"?")? {
         let e = f.tag_end(i)?;
         if f.b[i + 1] == b'/' {
@@ -162,11 +143,8 @@ fn mark<R: Read>(f: &mut Buf<R>, i: usize) -> Result<Mark> {
     unreachable!()
 }
 
-/// Every top-level member of the document in `r` whose bbox satisfies `want`, in order, to `each`.
-/// Unterminated markup is an error (a truncated download is never read as a shorter document).
 pub fn members(r: impl Read, chunk: usize, want: &dyn Fn(Option<[f64; 4]>) -> bool, each: &mut dyn FnMut(Member) -> Result<()>) -> Result<()> {
     let mut f = Buf { r, b: vec![], eof: false, chunk };
-    // the prolog: the declaration is kept, comments and the doctype skipped, up to the root
     let mut i = 0;
     let mut decl: Vec<u8> = vec![];
     let (root_tag, root_q) = loop {
@@ -194,7 +172,6 @@ pub fn members(r: impl Read, chunk: usize, want: &dyn Fn(Option<[f64; 4]>) -> bo
     let close = format!("</{root_q}>");
     let mut dims = Vec::with_capacity(16);
     loop {
-        // compact consumed bytes once per chunk instead of shifting the whole buffer every member
         if i >= f.chunk {
             f.b.drain(..i);
             i = 0;
@@ -208,7 +185,6 @@ pub fn members(r: impl Read, chunk: usize, want: &dyn Fn(Option<[f64; 4]>) -> bo
         let mut at = k;
         loop {
             match mark(&mut f, at)? {
-                // a comment between members belongs to none
                 Mark::Skip(e) if depth == 0 => {
                     start = f.expect(e + 1, b"<")?;
                     at = start;
@@ -217,7 +193,6 @@ pub fn members(r: impl Read, chunk: usize, want: &dyn Fn(Option<[f64; 4]>) -> bo
                 Mark::Skip(e) => at = e + 1,
                 Mark::End(e) => {
                     if depth == 0 {
-                        // the root's end tag
                         return Ok(());
                     }
                     depth -= 1;

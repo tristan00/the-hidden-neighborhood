@@ -1,9 +1,3 @@
-//! The location picker (VIS-177, GAM316, SRC189): OpenStreetMap tiles under a square box of the
-//! build's size and a pin at its centre. Drag the box to move it, drag elsewhere to pan, the wheel
-//! zooms, Shift and the arrow keys move the box; an address searched by the geocoder (sources_core)
-//! puts the box there, saying when the house number was not found; preset places (defs/places.toml)
-//! too; build starts the build of the square (launch.rs).
-
 use crate::def::MenuDef;
 use crate::tiles::{self, Fetcher, Key};
 use crate::widgets::{button, choice, field, muted_text, primary_button, section_heading, text, Field, Icon, Icons, MenuFonts, ScrollPanel, Widget};
@@ -16,7 +10,6 @@ use bevy::window::PrimaryWindow;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-/// what the picker shows: the view's centre and the box's (Web Mercator m), the zoom, the size
 pub struct Pick {
     pub centre: [f64; 2],
     pub pin: [f64; 2],
@@ -46,7 +39,6 @@ impl Pick {
         self.centre = [x, y];
         self.pin = [x, y];
     }
-    /// Mercator metres per px at the zoom
     fn m_per_px(&self, d: &MenuDef) -> f64 {
         tiles::tile_m(self.z) / d.tile_px
     }
@@ -74,7 +66,6 @@ pub enum MapBtn {
     Center,
 }
 
-/// parses direct `lat, lon` or `lat lon` coordinates typed into the address field
 pub fn parse_latlon(s: &str) -> Option<(f64, f64)> {
     let parts: Vec<&str> = s.trim().split(|c: char| c == ',' || c.is_whitespace()).filter(|w| !w.is_empty()).collect();
     if parts.len() != 2 {
@@ -89,13 +80,11 @@ pub fn parse_latlon(s: &str) -> Option<(f64, f64)> {
     }
 }
 
-/// clamps a Web Mercator point inside the valid world square
 pub fn clamp_merc(p: [f64; 2]) -> [f64; 2] {
     let lim = tiles::world_m() * 0.5 - 1.0;
     [p[0].clamp(-lim, lim), p[1].clamp(-lim, lim)]
 }
 
-/// new Mercator centre after zooming around `cursor` (logical px offset from panel centre)
 pub fn zoom_at(centre: [f64; 2], cursor: Vec2, old_k: f64, new_k: f64) -> [f64; 2] {
     clamp_merc([centre[0] + cursor.x as f64 * (old_k - new_k), centre[1] - cursor.y as f64 * (old_k - new_k)])
 }
@@ -187,13 +176,11 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
                     BoxNode,
                 ))
                 .with_children(|bx| {
-                    // dark halo behind the yellow crosshair so the center pin reads crisply over bright map tiles
                     bx.spawn((Node { position_type: PositionType::Absolute, width: halo_pin, height: halo_w, ..default() }, BackgroundColor(halo)));
                     bx.spawn((Node { position_type: PositionType::Absolute, width: halo_w, height: halo_pin, ..default() }, BackgroundColor(halo)));
                     bx.spawn((Node { position_type: PositionType::Absolute, width: pin, height: bar, ..default() }, BackgroundColor(col)));
                     bx.spawn((Node { position_type: PositionType::Absolute, width: bar, height: pin, ..default() }, BackgroundColor(col)));
                 });
-                // corner zoom / recenter toolbar for mouse-only navigation
                 let pill_bg = Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], 228);
                 mp.spawn((
                     Node {
@@ -238,7 +225,6 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
                             });
                     }
                 });
-                // bottom-left live coordinates & build square size pill
                 mp.spawn((
                     Node {
                         position_type: PositionType::Absolute,
@@ -261,13 +247,11 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
     });
 }
 
-/// cursor offset from the map panel's centre (logical px), even if dragged outside its bounds
 fn panel_offset(win: &Window, node: &ComputedNode, at: &UiGlobalTransform) -> Option<Vec2> {
     let p = win.physical_cursor_position()?;
     at.try_inverse().map(|i| i.transform_point2(p) * node.inverse_scale_factor())
 }
 
-/// the cursor over the map panel: its offset from the panel's centre (logical px)
 fn over_panel(win: &Window, node: &ComputedNode, at: &UiGlobalTransform) -> Option<Vec2> {
     let p = win.physical_cursor_position()?;
     if !node.contains_point(*at, p) {
@@ -285,7 +269,6 @@ pub struct PickerInput<'w> {
     scroll: Res<'w, AccumulatedMouseScroll>,
 }
 
-/// dragging, the wheel, Shift and the arrows; corner map buttons; tiles and build box
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update(
     mut commands: Commands,
@@ -325,7 +308,6 @@ pub fn update(
     }
     let mut k = p.m_per_px(&d);
     let (lat, _) = p.latlon();
-    // the box's half side in Mercator m: ground metres stretched by 1 / cos(latitude)
     let half_m = d.halves.get(p.half).copied().unwrap_or_default() / lat.to_radians().cos().max(0.05);
     let cursor = win.and_then(|w| over_panel(w, node, at));
     let phys_cursor = win.and_then(|w| w.physical_cursor_position());
@@ -361,7 +343,6 @@ pub fn update(
     if let Some(c) = cursor.filter(|_| !btn_clicked) {
         let m = clamp_merc([p.centre[0] + c.x as f64 * k, p.centre[1] - c.y as f64 * k]);
         if buttons.just_pressed(MouseButton::Left) || buttons.just_pressed(MouseButton::Right) {
-            // interacting with the map panel blurs the address box so +/-/Home/C map shortcuts work immediately
             if field_focused {
                 if let Some(ord) = build_order {
                     focus.at = ord;
@@ -381,7 +362,6 @@ pub fn update(
                 p.drag = None;
             } else {
                 p.last_click = Some((now, c));
-                // keep the build marker grabbable even when zoomed out to region/continent scale
                 let hit_half = half_m.max(8.0 * k);
                 let on_box = (m[0] - p.pin[0]).abs() <= hit_half && (m[1] - p.pin[1]).abs() <= hit_half;
                 p.drag = Some((on_box, c));
@@ -444,7 +424,6 @@ pub fn update(
                 nudged = true;
             }
         }
-        // keep a nudged build square from wandering off-screen
         if nudged {
             let lim_x = (size[0] * 0.4 * k).max(half_m);
             let lim_y = (size[1] * 0.4 * k).max(half_m);
@@ -454,7 +433,6 @@ pub fn update(
             ]);
         }
     }
-    // a search's answer
     let answer = p.found.lock().ok().and_then(|mut f| f.take());
     if let Some(a) = answer {
         menu.status = match a {
@@ -519,7 +497,6 @@ pub fn update(
             t.0 = info.clone();
         }
     }
-    // tiles: one node per wanted tile with an image, placed from the view's top-left corner
     let left_top = [p.centre[0] - size[0] / 2.0 * k, p.centre[1] + size[1] / 2.0 * k];
     let mut have: Vec<Key> = vec![];
     for (e, Tile(key), mut n) in &mut placed {
@@ -549,7 +526,6 @@ pub fn update(
     }
 }
 
-/// search an address in the background (or jump directly offline when given `lat, lon` coordinates)
 pub fn search(menu: &mut Menu, address: String) {
     menu.pick.asked = address.clone();
     if let Some((lat, lon)) = parse_latlon(&address) {
@@ -588,7 +564,6 @@ mod tests {
         let world_after = [new_centre[0] + cursor.x as f64 * new_k, new_centre[1] - cursor.y as f64 * new_k];
         assert!((world_before[0] - world_after[0]).abs() < 1e-6);
         assert!((world_before[1] - world_after[1]).abs() < 1e-6);
-        // verify lightweight prefix metadata extraction handles nested objects and escaped quotes
         let sample = r#"{"meta":{"lat":51.99,"lon":5.90,"half_size":250.0,"label":"Gelderland \"Park\"","curb_height":0.12,"generated_by":"test","attribution":[],"known":{"buildings":["osm"]}},"streets":[]}"#;
         let meta = crate::launch::parse_meta_prefix(sample).expect("meta prefix parses");
         assert_eq!(meta.label, "Gelderland \"Park\"");
@@ -598,21 +573,17 @@ mod tests {
         let b2 = crate::launch::Build { name: "no_0006".into(), label: "no_0006 (industrial), Oslo, Norway".into(), half_size: 250.0, dir: std::path::PathBuf::new() };
         assert_eq!(b2.display_name(), "no_0006 — Oslo, Norway");
         assert_eq!(crate::launch::title_case("red_fox"), "Red fox");
-        // precision touchpad pixel scroll accumulates across small frames instead of dropping events
         let mut acc = 0.0f32;
         let small = AccumulatedMouseScroll { unit: bevy::input::mouse::MouseScrollUnit::Pixel, delta: Vec2::new(0.0, 8.0) };
         assert_eq!(crate::widgets::scroll_step(&mut acc, &small), 0);
         assert_eq!(crate::widgets::scroll_step(&mut acc, &small), 1);
-        // direct coordinate parsing works offline for comma- and space-separated lat/lon pairs
         assert_eq!(parse_latlon("35.17472, 128.56011"), Some((35.17472, 128.56011)));
         assert_eq!(parse_latlon("-33.8688 151.2093"), Some((-33.8688, 151.2093)));
         assert_eq!(parse_latlon("95.0, 10.0"), None);
         assert_eq!(parse_latlon("123 Main St"), None);
-        // Web Mercator clamping keeps dragged coordinates inside valid world bounds
         let lim = tiles::world_m() * 0.5;
         let clamped = clamp_merc([lim * 2.0, -lim * 2.0]);
         assert!(clamped[0] < lim && clamped[1] > -lim);
-        // shared semantic status color distinguishes errors from active progress across all menu screens
         assert_ne!(crate::widgets::status_color("Not found: xyz"), crate::widgets::status_color("Launching fr_0014…"));
     }
 }

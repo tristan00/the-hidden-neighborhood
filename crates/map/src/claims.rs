@@ -1,6 +1,3 @@
-//! Claims: every source speaks this one vocabulary. A claim says "there is a <kind> here, with these
-//! attributes", and carries its source and priority.
-
 use crate::defs;
 use geo::{Coord, MultiPolygon};
 use serde::Deserialize;
@@ -18,14 +15,12 @@ pub enum Geom {
 #[derive(Clone, Debug)]
 pub struct Claim {
     pub source: String,
-    /// the unit a source answers as (a layer, a dataset); objects from one unit never merge with each other
     pub unit: String,
     pub fid: String,
     pub kind: String,
     pub geom: Geom,
     pub attrs: BTreeMap<String, Value>,
     pub priority: i64,
-    /// adds attributes to matching objects of other sources, never makes an object
     pub attrs_only: bool,
 }
 
@@ -36,7 +31,6 @@ struct Units {
 }
 static U: OnceLock<Units> = OnceLock::new();
 
-/// A number from a tag value: "12", "12.5 m", "40'", "40 ft", "3;4" (first).
 pub fn parse_num(v: &Value) -> Option<f64> {
     match v {
         Value::Number(n) => n.as_f64(),
@@ -88,10 +82,6 @@ impl Claim {
     }
 }
 
-
-/// Whether a claim attribute matches a pattern: "a|b" any of, "*" present, "!a|b" none of (or absent),
-/// "*!a|b" present and none of,
-/// "!*" absent. Matching ignores case.
 pub fn matches(v: Option<&str>, pat: &str) -> bool {
     if pat == "*" {
         return v.is_some();
@@ -114,7 +104,6 @@ pub fn matches(v: Option<&str>, pat: &str) -> bool {
     }
 }
 
-/// one alternative: exact (any case), or with a leading or trailing `*` as a wildcard
 fn one(p: &str, v: &str) -> bool {
     let (p, v) = (p.to_lowercase(), v.to_lowercase());
     if let Some(s) = p.strip_prefix('*') {
@@ -126,7 +115,6 @@ fn one(p: &str, v: &str) -> bool {
     }
 }
 
-/// claims grouped by kind
 #[derive(Default, Clone)]
 pub struct ByKind(pub BTreeMap<String, Vec<Claim>>);
 

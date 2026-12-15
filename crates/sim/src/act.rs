@@ -1,8 +1,3 @@
-//! Actions on things and bodies: the player's commands (with a text form for logs and the agent
-//! API), the controller (jump buffer and coyote time), eating from the game layer's things with
-//! reach, lids and tipping, drinking, knocking, the player's blows on pets, daily restocking, and
-//! households taking defences after raids. Values in `defs/sim/act.toml`.
-
 use crate::body::{Gait, Intent, Mode};
 use crate::geom::{self, Pt};
 use crate::kingdom;
@@ -44,7 +39,6 @@ pub struct ThingDef {
     pub tips: bool,
     #[serde(default)]
     pub water: bool,
-    /// food is got at by rummaging (a bag in a bin) or by digging (soil, a bed, a compost heap)
     #[serde(default)]
     pub rummage: bool,
     #[serde(default)]
@@ -60,13 +54,10 @@ pub struct Defence {
     pub lid: Option<u8>,
     #[serde(default)]
     pub light: bool,
-    /// closes the gaps of the barriers on the home's share
     #[serde(default)]
     pub mesh: bool,
-    /// an animal feeding at the home's things is held this long (s)
     #[serde(default)]
     pub trap_s: Option<f64>,
-    /// dens on the home's share are cleared: their animals have no den
     #[serde(default)]
     pub clear_dens: bool,
 }
@@ -97,7 +88,6 @@ pub fn def() -> &'static Def {
     map::defs::once(&D, "sim/act")
 }
 
-/// human-readable naturalistic name for a game thing kind (avoids raw snake_case in prompts & feed)
 pub fn thing_label(kind: &str) -> &str {
     match kind {
         "home_bin" => "wheeled bin",
@@ -116,7 +106,6 @@ pub fn thing_label(kind: &str) -> &str {
     }
 }
 
-/// conjugate an action phrase cleanly for `"you"` vs named third-person animals
 pub(crate) fn actor_verb(name: &str, you_verb: &str, third_verb: &str) -> String {
     if name.eq_ignore_ascii_case("you") {
         format!("{name} {you_verb}")
@@ -125,13 +114,10 @@ pub(crate) fn actor_verb(name: &str, you_verb: &str, third_verb: &str) -> String
     }
 }
 
-/// what the player asks for
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
-    /// move along (x, y) (length up to 1) at a gait
     Steer { dir: Pt, gait: Gait },
     Jump,
-    /// let go of what it climbs
     Drop,
     Eat,
     Drink,
@@ -140,23 +126,14 @@ pub enum Command {
     Threaten,
     Greet,
     Vocal,
-    /// take a portion from the nearest food into the body's cargo
     Carry,
-    /// cache a carried portion at a tolerant kingdom's seat larder
     Stash,
-    /// join a kingdom once cred crosses threshold
     JoinKingdom(usize),
-    /// leave current kingdom, returning to Independent
     LeaveKingdom,
-    /// accept the starter quest offered by a kingdom's ruler or wardens
     AcceptQuest(usize),
-    /// join an active military campaign (Skirmish, Raid, or Defence)
     JoinCampaign(u32),
-    /// launch a Border Skirmish or Stash Raid (Warden or Ruler)
     StartCampaign { kind: kingdom::CampaignKind, target: usize },
-    /// set diplomacy with a neighboring kingdom (Ruler only)
     SetDiplomacy { target: usize, state: kingdom::Diplomacy },
-    /// skip ahead to when the player's kind is out
     Skip,
 }
 
@@ -212,7 +189,6 @@ impl Command {
     }
 }
 
-/// the player's held controls
 #[derive(Clone, Debug, Default)]
 pub struct Controls {
     pub dir: Pt,
@@ -220,7 +196,6 @@ pub struct Controls {
     pub jump_at: Option<f64>,
     pub drop: bool,
     pub ground_at: f64,
-    /// since when the player has pressed against a solid (auto-mount)
     pub blocked_at: Option<f64>,
 }
 
@@ -249,7 +224,6 @@ pub fn command(sim: &mut Sim, c: &Command) {
             } else if let Some(rival) = kingdom::rival_stash_near(sim, i) {
                 kingdom::raid_stash(sim, i, rival, false);
             } else if sim.agents[i].cargo > 0 && now >= sim.agents[i].next_eat {
-                // eat what it carries
                 sim.agents[i].cargo -= 1;
                 let kcal = sim.agents[i].cargo_kcal;
                 let t = sim.agents[i].body.t.clone();
@@ -330,8 +304,6 @@ pub fn command(sim: &mut Sim, c: &Command) {
     }
 }
 
-/// the player's intent from the held controls: a jump pressed a moment before landing, or a moment
-/// after leaving the ground, still counts
 pub fn player_intent(sim: &mut Sim, i: usize) -> Intent {
     let c = &def().controls;
     let now = sim.now();
@@ -341,7 +313,6 @@ pub fn player_intent(sim: &mut Sim, i: usize) -> Intent {
     }
     let pressed = sim.controls.jump_at.is_some_and(|t| now - t <= c.buffer_s);
     if pressed && b.mode == Mode::Air && now - sim.controls.ground_at <= c.coyote_s && b.vz <= 0.0 {
-        // coyote time: a jump just after walking off an edge
         b.mode = Mode::Ground;
     }
     let mounting = sim.controls.blocked_at.is_some_and(|t| now - t >= c.mount_s);
@@ -354,9 +325,6 @@ pub fn player_intent(sim: &mut Sim, i: usize) -> Intent {
     it
 }
 
-/// what each of the player's action slots does where body i is now (GAM270): use (stash at seat
-/// larder, eat, drink, or eat carried), knock, carry, kingdom (join kingdom / accept quest / join
-/// active campaign), call (rally kin / alarm), swipe (rival/pet) or greet (kin/neighbor); each with a hint
 pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
     let mut v = vec![];
     let a = &sim.agents[i];
@@ -402,8 +370,6 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
             v.push(("carry", Command::Carry, format!("raid {}'s larder", kingdom::name_of(&sim.layer, rk))));
         }
     }
-    // naturalistic in-world kingdom interaction near rulers, wardens, or seats (join kingdom,
-    // join active campaign, or accept a starter favor)
     if !a.body.t.person {
         let near_leader_k = sim
             .agents
@@ -511,8 +477,6 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
     v
 }
 
-/// the heading bent toward a door or gate ahead (steering assist): the nearest within assist_m whose
-/// bearing is within assist_deg of the heading
 fn assist(sim: &Sim, i: usize, dir: Pt) -> Pt {
     let c = &def().controls;
     let b = &sim.agents[i].body;
@@ -536,8 +500,6 @@ fn assist(sim: &Sim, i: usize, dir: Pt) -> Pt {
     best.map_or(dir, |(_, v)| geom::mul(geom::norm(v), l))
 }
 
-/// what kind of place body i is at, for the player's readout: indoors, water, a roof, a climb, a
-/// top (fence, wall, perch), the air, or the ground
 pub fn place(sim: &Sim, i: usize) -> &'static str {
     let b = &sim.agents[i].body;
     if b.indoor.is_some() {
@@ -557,14 +519,10 @@ pub fn place(sim: &Sim, i: usize) -> &'static str {
     }
 }
 
-/// whether body `b` climbs vertical surfaces (bins, trunks, walls, pipes — not just low mesh)
 fn is_climber(b: &crate::body::Body) -> bool {
     b.t.can_grip("trunk") || b.t.can_grip("rough") || b.t.can_grip("pipe")
 }
 
-/// whether body `b` standing at elevation `stand_z` can reach the usable height of thing `t`
-/// (relative to standing elevation so sloped terrain works; tipped, tippable, diggable at base,
-/// climbable by climbers, or directly within jump reach)
 fn reaches_height(b: &crate::body::Body, stand_z: f64, t: &crate::world::ThingState, d: &ThingDef) -> bool {
     let rel_z = t.z - stand_z;
     if rel_z < -b.t.height.max(0.5) {
@@ -577,7 +535,6 @@ fn reaches_height(b: &crate::body::Body, stand_z: f64, t: &crate::world::ThingSt
     can_tip || can_dig || can_climb || rel_z + h <= b.t.reach_top
 }
 
-/// whether body i can use thing k from where it is
 fn reaches(sim: &Sim, i: usize, k: usize) -> bool {
     let b = &sim.agents[i].body;
     let t = &sim.things[k];
@@ -602,13 +559,11 @@ fn nearest_thing(sim: &Sim, i: usize, indices: impl Iterator<Item = usize>) -> O
         })
 }
 
-/// the lid strength this kind opens
 fn opens(kind: &str) -> u8 {
     let o = &def().opens;
     o.get(kind).copied().unwrap_or(o["default"])
 }
 
-/// whether body i could get food out of thing k at all (lid it opens, or a bin it tips)
 fn can_get(sim: &Sim, i: usize, k: usize) -> bool {
     let t = &sim.things[k];
     let d = sim.thing_defs[k];
@@ -631,9 +586,6 @@ fn nearest_drop(sim: &Sim, i: usize) -> Option<usize> {
         .map(|(d, _)| d)
 }
 
-/// the best safe, reachable food target for body i: evaluates risk (remembered danger spots +
-/// nearby threats), prefers home turf first, and expands across borders when local safe food is
-/// scarce; falls back to the kingdom's seat cache when desperate or nothing wild is in reach
 pub fn find_food(sim: &mut Sim, i: usize) -> Option<Target> {
     let mut nav = sim.nav.take();
     let res = find_food_with_nav(sim, nav.as_mut(), i);
@@ -727,9 +679,6 @@ fn find_food_with_nav(sim: &Sim, mut nav: Option<&mut crate::body::nav::Nav>, i:
     if let Some((_, tgt)) = best_local {
         return Some(tgt);
     }
-    // when local safe food is scarce: push across borders first if moderately hungry so scarcity
-    // drives real border friction and allows seat larders to build up as emergency reserves;
-    // draw from the seat cache when genuinely hungry (`desperate`) or when nothing lies in reach
     if !desperate {
         if let Some((_, tgt)) = best_wide {
             return Some(tgt);
@@ -745,8 +694,6 @@ fn find_food_with_nav(sim: &Sim, mut nav: Option<&mut crate::body::nav::Nav>, i:
     best_wide.map(|(_, tgt)| tgt)
 }
 
-/// the safest reachable water for body i: a water thing within physical reach height or the edge
-/// of a pond or stream, scored with elementary risk assessment
 pub fn find_water(sim: &mut Sim, i: usize) -> Option<Target> {
     let mut nav = sim.nav.take();
     let res = find_water_with_nav(sim, nav.as_mut(), i);
@@ -797,7 +744,6 @@ fn noise(sim: &mut Sim, i: usize, db: f64, cue: &'static str) {
     sim.noises.push_back(n);
 }
 
-/// tip thing k over (a loud knock; its lid no longer holds)
 fn tip(sim: &mut Sim, i: usize, k: usize) -> bool {
     let d = sim.thing_defs[k];
     if !d.tips || sim.things[k].tipped || sim.agents[i].body.t.mass < def().tip_kg {
@@ -810,9 +756,6 @@ fn tip(sim: &mut Sim, i: usize, k: usize) -> bool {
     true
 }
 
-/// body i gets at the food in thing k: within reach and off its cooldown, through the lid it opens
-/// or by tipping the bin, rummaging or digging for it (each with its sound); a wild body leaves a
-/// mess the household finds later
 fn get_at(sim: &mut Sim, i: usize, k: usize, check_eat_cd: bool) -> bool {
     if !reaches(sim, i, k) || sim.things[k].food == 0 || (check_eat_cd && sim.now() < sim.agents[i].next_eat) {
         return false;
@@ -841,7 +784,6 @@ fn get_at(sim: &mut Sim, i: usize, k: usize, check_eat_cd: bool) -> bool {
         sim.things[k].mess = true;
         sim.mess_count += 1;
     }
-    // a trap by the home's things holds a wild feeder
     let trap = sim.things[k].home.filter(|_| wild).and_then(|h| def().defence.iter().filter(|d| sim.homes[h].defences.contains(&d.name)).find_map(|d| d.trap_s));
     if let Some(t) = trap {
         let now = sim.now();
@@ -856,7 +798,6 @@ fn get_at(sim: &mut Sim, i: usize, k: usize, check_eat_cd: bool) -> bool {
     true
 }
 
-/// body i takes a portion from thing k into its cargo
 pub fn carry_from_thing(sim: &mut Sim, i: usize, k: usize) -> bool {
     let a = &sim.agents[i];
     let most = def().cargo.get(&a.body.t.kind).copied().unwrap_or(def().cargo["default"]);
@@ -869,7 +810,6 @@ pub fn carry_from_thing(sim: &mut Sim, i: usize, k: usize) -> bool {
     true
 }
 
-/// body i picks up dropped food morsel d into its cargo
 fn carry_from_drop(sim: &mut Sim, i: usize, d: usize) -> bool {
     let a = &sim.agents[i];
     let most = def().cargo.get(&a.body.t.kind).copied().unwrap_or(def().cargo["default"]);
@@ -882,7 +822,6 @@ fn carry_from_drop(sim: &mut Sim, i: usize, d: usize) -> bool {
     true
 }
 
-/// body i eats dropped food morsel d
 pub fn eat_drop(sim: &mut Sim, i: usize, d: usize) -> bool {
     if d >= sim.drops.len() || sim.now() < sim.agents[i].next_eat {
         return false;
@@ -914,7 +853,6 @@ pub fn eat_drop(sim: &mut Sim, i: usize, d: usize) -> bool {
     true
 }
 
-/// body i eats a portion from thing k (see get_at)
 pub fn eat(sim: &mut Sim, i: usize, k: usize) -> bool {
     if !get_at(sim, i, k, true) {
         return false;
@@ -932,8 +870,6 @@ pub fn eat(sim: &mut Sim, i: usize, k: usize) -> bool {
     true
 }
 
-/// a household's person who comes within mess_m of a mess at one of its things finds it: the raid
-/// counts against the home and the mess is cleared
 pub fn find_mess(sim: &mut Sim, i: usize) {
     if sim.mess_count == 0 {
         return;
@@ -969,7 +905,6 @@ pub fn find_mess(sim: &mut Sim, i: usize) {
     }
 }
 
-/// a home's things were raided: it counts the raid and takes the next steps of the ladder
 fn raid(sim: &mut Sim, h: usize) {
     let Some(home) = sim.homes.get_mut(h) else { return };
     home.raids += 1;
@@ -1013,8 +948,6 @@ fn raid(sim: &mut Sim, h: usize) {
     }
 }
 
-/// food replenished gradually each day at the restock hour (keeping scarcity meaningful),
-/// tipped bins stood up, and stale personal memories gently decayed
 pub fn restock(sim: &mut Sim) {
     let day = sim.clock.day();
     if sim.last_restock_day == day || sim.clock.hour() < def().restock_hour {
@@ -1056,7 +989,6 @@ pub fn restock(sim: &mut Sim) {
     kingdom::decay_memories(sim);
 }
 
-/// the player's blows and greetings on pets and wild animals around it: swipe, threaten, greet
 fn blow(sim: &mut Sim, i: usize, c: &Command) {
     let bl = &def().blow;
     let me = sim.agents[i].body.clone();

@@ -1,7 +1,3 @@
-//! A figure: its kind's template filled in with the individual's proportions, the skeleton, the
-//! parts its look asks for, its clothes, and the skinned mesh at a level of detail. People and
-//! animals are the same mechanism; a kind is a row in defs/render/figures_kinds.toml.
-
 use crate::clothing;
 use crate::defs::{kinds, motion, plans, poses, Level, PartDef};
 use crate::identity::{self, Look};
@@ -14,7 +10,6 @@ use anyhow::{bail, Context, Result};
 use render_kit::Rgb;
 use std::collections::BTreeMap;
 
-/// a leg the gait moves: its two bones and the foot, resolved to bone indices
 #[derive(Clone, Debug)]
 pub struct Leg {
     pub upper: usize,
@@ -30,7 +25,6 @@ pub struct Figure {
     pub template: String,
     pub seed: u64,
     pub age: f64,
-    /// a person's height or an animal's head-body length (m)
     pub scale: f64,
     pub mass: f64,
     pub params: Params,
@@ -38,10 +32,8 @@ pub struct Figure {
     pub skeleton: Skeleton,
     pub parts: Vec<Part>,
     pub legs: Vec<Leg>,
-    /// the mean rest height of the walking legs' top joints (m): the length gait scales by
     pub leg_height: f64,
     pub gaits: Vec<String>,
-    /// carried when the activity names no prop
     pub carry: String,
     pub level: Level,
     pub pieces: Vec<SkinPiece>,
@@ -61,7 +53,6 @@ fn optional(look: &Look, key: &str, cut: f64) -> Result<Option<(Rgb, f64)>> {
     Ok(Some((colour(look, key, None)?, cut)))
 }
 
-/// whether a part's `when` holds for a look (empty always; `!flag` when the flag is absent)
 fn holds(look: &Look, when: &str) -> bool {
     match when.strip_prefix('!') {
         _ if when.is_empty() => true,
@@ -70,7 +61,6 @@ fn holds(look: &Look, when: &str) -> bool {
     }
 }
 
-/// a part as drawn, and its mirror where it has one
 fn resolve(d: &PartDef, sk: &Skeleton, p: &Params, scale: f64, look: &Look, garment: Option<Rgb>) -> Result<Vec<Part>> {
     let bone = sk.index(&d.bone).with_context(|| format!("a part names bone {} which the template does not have", d.bone))?;
     let b = &sk.bones[bone];
@@ -78,7 +68,6 @@ fn resolve(d: &PartDef, sk: &Skeleton, p: &Params, scale: f64, look: &Look, garm
     let full_bone = d.from.is_none() && d.to.is_none();
     let tip = add(b.head, b.tail);
     let tol = 1e-4 * scale.max(1.0);
-    // the chain child whose head sits at this bone's tail (e.g. spine on root, forearm on upperarm)
     let chain_child = sk.children(bone).find(|&c| len(sub(sk.bones[c].head, tip)) < tol);
     let bisector = |u: V3, v: V3| -> Option<V3> {
         if len(u) <= 1e-6 || len(v) <= 1e-6 {
@@ -136,7 +125,6 @@ fn resolve(d: &PartDef, sk: &Skeleton, p: &Params, scale: f64, look: &Look, garm
             part.strands = Some(Strands { len, width: t.width, lean: t.lean, cut: t.cut, colour: c });
         }
     }
-    // a tube along its whole bone bends smoothly into its parent and connected chain child
     if full_bone && matches!(part.shape, Shape::Tube { .. }) {
         part.blend = [b.parent, chain_child];
     }
@@ -174,7 +162,6 @@ impl Figure {
         for d in t.parts.iter().filter(|d| holds(&body.look, &d.when)) {
             parts.extend(resolve(d, &skeleton, &params, body.scale, &body.look, None)?);
         }
-        // skin lined with age (figures_people.toml [aged])
         let aged = &crate::defs::people().aged;
         if person && spec.age_years >= aged.from_age {
             for p in parts.iter_mut().filter(|p| p.material == aged.skin) {
@@ -223,7 +210,6 @@ impl Figure {
         })
     }
 
-    /// the same figure meshed at another level of detail
     pub fn at_level(&self, level: &Level) -> Figure {
         let mut f = self.clone();
         f.pieces = mesh::build(&self.parts, level, motion().skin_blend);
@@ -231,7 +217,6 @@ impl Figure {
         f
     }
 
-    /// a prop's pieces, rigid on the bone it is held by
     pub fn prop(&self, key: &str) -> Result<Vec<SkinPiece>> {
         let d = poses().prop.get(key).with_context(|| format!("no prop {key:?} in defs/render/figures_poses.toml"))?;
         let bone = self.skeleton.index(&d.bone).with_context(|| format!("prop {key} is held by {}, which a {} does not have", d.bone, self.kind))?;
@@ -249,12 +234,10 @@ impl Figure {
         Ok(mesh::build(&parts, &self.level, motion().skin_blend))
     }
 
-    /// triangles in the mesh
     pub fn triangles(&self) -> usize {
         self.pieces.iter().map(|p| p.indices.len() / 3).sum()
     }
 
-    /// the material keys the figure's pieces use
     pub fn materials(&self) -> BTreeMap<String, usize> {
         self.pieces.iter().map(|p| (p.material.clone(), p.indices.len() / 3)).collect()
     }
@@ -275,7 +258,6 @@ mod tests {
             let spec = Spec { kind: kind.clone(), seed: 23, age_years: 30.0, height_m: 0.0, mass_kg: 0.0 };
             let fig = Figure::new(&spec, &w, lv).unwrap_or_else(|e| panic!("{kind}: {e:#}"));
             assert!(fig.triangles() > 0, "{kind} produced no triangles");
-            // rest foot tips should sit cleanly on the ground plane z = 0
             for leg in &fig.legs {
                 let bf = &fig.skeleton.bones[leg.foot];
                 let toe_z = bf.head[2] + bf.tail[2];
@@ -290,7 +272,6 @@ mod tests {
         map::defs::init(&root);
         let lv = lod::level(0.0);
         let w = Weather { air_c: 15.0, rain: false };
-        // quadruped root->spine must share blend weights even though root has 4 children
         let fox = Figure::new(&Spec { kind: "red_fox".into(), seed: 1, age_years: 3.0, height_m: 0.0, mass_kg: 0.0 }, &w, lv).unwrap();
         let root_i = fox.skeleton.index("root").unwrap();
         let spine_i = fox.skeleton.index("spine").unwrap();
@@ -298,7 +279,6 @@ mod tests {
         let spine_tube = fox.parts.iter().find(|p| p.bone == spine_i && matches!(p.shape, Shape::Tube { .. })).unwrap();
         assert_eq!(root_tube.blend[1], Some(spine_i), "quadruped root tube must blend into spine");
         assert_eq!(spine_tube.blend[0], Some(root_i), "quadruped spine tube must blend into root");
-        // biped upperarm->forearm must share the exact same bisector end_dir at the elbow
         let person = Figure::new(&Spec { kind: "person".into(), seed: 7, age_years: 30.0, height_m: 0.0, mass_kg: 0.0 }, &w, lv).unwrap();
         let ua_i = person.skeleton.index("upperarm_l").unwrap();
         let fa_i = person.skeleton.index("forearm_l").unwrap();

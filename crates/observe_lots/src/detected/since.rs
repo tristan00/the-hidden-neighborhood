@@ -1,9 +1,3 @@
-//! The year a detected object first shows in the satellite record (LOT110): a class layer whose
-//! classes are years (sources/pools_sentinel2.json: the summer water index's first year over its
-//! surroundings) tags each kept object of the kind with the commonest year under its outline. Cells
-//! of the layer that no kept object covers are counted for the ledger: objects the satellite sees
-//! and no detector drew (a pixel of 10 m cannot give their outline, so none is drawn).
-
 use super::Found;
 use geo::{BoundingRect, Contains};
 use observe::world::World;
@@ -15,7 +9,6 @@ use std::collections::BTreeMap;
 pub(super) struct Since {
     layer: String,
     kind: String,
-    /// the layer's classes in order; `none` is no year
     classes: Vec<String>,
     none: String,
 }

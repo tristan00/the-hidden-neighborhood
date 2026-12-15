@@ -1,7 +1,3 @@
-//! Lamps: a point light at every lamp the map has (and nowhere else), on while the daylight is
-//! under the photocontrol's switching level. The engine's clustered lights draw all of them, so
-//! which lamps light a frame does not depend on the camera.
-
 use super::sky::{blackbody, PlanckDef};
 use crate::camera::to_bevy;
 use bevy::prelude::*;
@@ -12,7 +8,6 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub struct LampsDef {
     pub kinds: Vec<String>,
-    /// the prop attribute that states a lamp's luminous flux (lm)
     pub lumens_attr: String,
     pub lumens: f64,
     pub kelvin: f64,
@@ -21,11 +16,9 @@ pub struct LampsDef {
     pub switch_lux: f64,
 }
 
-/// a lamp's light
 #[derive(Component)]
 pub struct Lamp;
 
-/// where the map's lamps are (map coordinates, the light's height included) and their flux
 pub fn lamps(map: &Map, d: &LampsDef) -> Vec<([f64; 3], f64)> {
     map.props
         .iter()

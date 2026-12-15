@@ -1,7 +1,3 @@
-//! The facade table (defs/fill/facade.toml): window rows keyed on what is observed of a building,
-//! how openings sit in each wall material, frames, doors, shop fronts, steps, gutters, dormers and
-//! the kinds filled at a measured share. Checked when loaded.
-
 use anyhow::{bail, ensure, Result};
 use map::schema::Building;
 use serde::Deserialize;
@@ -26,22 +22,15 @@ pub struct Storey {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Floor {
-    /// the definition file whose [class] table holds each class's plinth
     pub from: String,
-    /// a filled floor raised more than this (m) over its class's plinth stands on piers, not a
-    /// solid plinth wall (BLD72)
     pub piers_over: f64,
 }
 
-/// a wall's finish where no source states it (VIS-108, facade.toml [finish])
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Finish {
-    /// brick walls built before this year are solid, laid in this bond
     pub solid_brick_before: i32,
     pub solid_bond: String,
-    /// stone walls of at least this many storeys are dressed (ashlar, the stone material's own
-    /// texture); lower ones of rubble
     pub ashlar_levels: f64,
     pub rubble: String,
 }
@@ -65,7 +54,6 @@ pub struct Era {
     pub to: Option<i32>,
 }
 
-/// what a window row is matched on: each a "|"-separated list (storeys a range)
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct When {
@@ -75,12 +63,10 @@ pub struct When {
     pub era: Option<String>,
     pub material: Option<String>,
     pub storeys: Option<[f64; 2]>,
-    /// roof forms (ornament rows)
     pub roof: Option<String>,
 }
 
 impl When {
-    /// every key given matches the building (with its era, wall material and storeys laid)
     pub fn matches(&self, b: &Building, era: &str, material: &str, roof: &str, storeys: f64) -> bool {
         let is = |list: &Option<String>, v: &str| list.as_ref().is_none_or(|l| l.split('|').any(|x| x == v));
         is(&self.class, &b.class) && is(&self.kind, &b.kind) && is(&self.era, era) && is(&self.material, material) && is(&self.roof, roof) && self.storeys.is_none_or(|[a, z]| storeys >= a && storeys <= z)
@@ -102,7 +88,6 @@ pub struct Window {
     pub strip: bool,
     #[serde(default)]
     pub full: bool,
-    /// open bays, not glazed (a parking deck's)
     #[serde(default)]
     pub open: bool,
 }
@@ -122,7 +107,6 @@ pub struct Door {
     pub leaf: String,
     pub panels: [u32; 2],
     pub colour: Rgb,
-    /// its sill over the ground outside (m); absent: at the ground floor
     #[serde(default)]
     pub sill: Option<f64>,
 }
@@ -139,7 +123,6 @@ pub struct AddedDoor {
 #[serde(deny_unknown_fields)]
 pub struct Shopfront {
     pub doors: Vec<String>,
-    /// classes whose ground storey has windows only on runs holding a door
     pub front_only: Vec<String>,
     pub sill: f64,
     pub head: f64,
@@ -149,8 +132,6 @@ pub struct Shopfront {
     pub fascia: f64,
     pub fascia_gap: f64,
     pub fascia_depth: f64,
-    /// a stated brand colour is drawn this share of the way to its grey (a painted board, not a
-    /// logo); with none stated a board takes a colour of `sign_palette`, picked by the name
     pub sign_mute: f64,
     pub sign_palette: Vec<[u8; 3]>,
 }
@@ -185,18 +166,15 @@ pub struct Share {
     pub size: [f64; 3],
     #[serde(default)]
     pub attr: Option<String>,
-    /// the window at the anchor becomes a door with this leaf (a balcony's French door)
     #[serde(default)]
     pub opens: Option<String>,
 }
 
-/// the share of a wall's area that may be openings by its fire separation distance
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Separation {
     #[serde(default)]
     pub when: When,
-    /// [under this distance (m), share]; at or past the last, no limit
     pub steps: Vec<[f64; 2]>,
 }
 
@@ -237,25 +215,18 @@ pub struct Vestibule {
     pub depth: f64,
 }
 
-/// detail on the walls and eaves by what is observed of a building
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ornament {
     pub kind: String,
     #[serde(default)]
     pub when: When,
-    /// eave (points along eave runs every `spacing`), top (each edge at the eave or roof edge),
-    /// floors (each edge at each upper floor line), ground (each edge over the ground storey),
-    /// corners (each run's first corner), frame_bays (points every `spacing` on each run)
     pub anchor: String,
     #[serde(default)]
     pub spacing: f64,
-    /// [width (0: the edge's length), depth out, height (0: the anchor's span)]
     pub size: [f64; 3],
-    /// on runs against a neighbour too (a parapet stands on a party wall)
     #[serde(default)]
     pub party: bool,
-    /// over the wall's top, inside its line (a parapet), not under it
     #[serde(default)]
     pub above: bool,
 }
@@ -269,7 +240,6 @@ pub struct Sash {
     pub height: f64,
 }
 
-/// windows by the rooms behind them
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rooms {
@@ -340,13 +310,11 @@ impl Spec {
         Ok(s)
     }
 
-    /// the era of a year (or "unknown")
     pub fn era(&self, year: Option<i32>) -> &str {
         let Some(y) = year else { return "unknown" };
         self.era.iter().find(|e| e.from.is_none_or(|a| y >= a) && e.to.is_none_or(|b| y <= b)).map_or("unknown", |e| e.name.as_str())
     }
 
-    /// the window row for a building (with the storeys laid)
     pub fn window(&self, b: &Building, material: &str, storeys: f64) -> &Window {
         let era = self.era(b.year);
         self.window
@@ -355,13 +323,10 @@ impl Spec {
             .unwrap_or_else(|| self.window.last().expect("checked when loaded"))
     }
 
-    /// how openings sit in a wall material (the unknown row for a material not listed)
     pub fn wall(&self, material: &str) -> &Wall {
         self.wall.get(material).unwrap_or(&self.wall["unknown"])
     }
 
-    /// the share of a wall that may be openings at a fire separation distance (1: no limit), and
-    /// the distance past which there is no limit
     pub fn opening_share(&self, b: &Building, dist: f64) -> (f64, f64) {
         let row = self.separation.iter().find(|r| r.when.matches(b, self.era(b.year), &b.wall_material, &b.roof, b.levels)).expect("checked when loaded");
         let reach = row.steps.last().map_or(0.0, |s| s[0]);
@@ -373,7 +338,6 @@ impl Spec {
     }
 }
 
-/// a colour as the map writes it in an attribute
 pub fn hex(c: Rgb) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }

@@ -1,23 +1,3 @@
-//! Trees: mapped trees first (with their species, height, trunk, crown where stated), then crowns
-//! found in the canopy height (crowns.rs). A crown with a mapped tree in it is that tree (it gives
-//! the mapped tree its measured height, crown and profile). Trees in a mapped tree row take the
-//! row's species; where the canopy cannot see young trees, the row is filled at the place's
-//! measured spacing of mapped trees, marked inferred.
-//!
-//! Sizes: measured crowns keep their own; a tree with no measured crown takes its genus's habit
-//! measured at the place (habit.rs), else the place's median crown per height. Crown bases: from the
-//! lowest returns where pulses reach the ground, else the genus's measured base per height, else a
-//! share of the height.
-//!
-//! Leaf: stated, else from the name (tree_name.rs), else from a leaf-off orthophoto (a green crown
-//! in leaf-off imagery is evergreen; a bare one deciduous and broadleaved). The orthophoto's leaf
-//! state is recorded in the map's season. Forms: from the name, else from the measured crown profile
-//! where the place's named trees teach a rule that works (habit.rs), else the commonest form around
-//! (forms.rs).
-//!
-//! A trunk standing on a walk gets a tree pit: a bed the size the source states, else the default
-//! of the definition, long side along the nearest kerb, inside the walk, marked inferred.
-
 use map::claims::matches;
 use map::gx::{self, P};
 use map::land::Season;
@@ -37,38 +17,22 @@ struct Def {
     canopy_band: String,
     crowns: CrownDef,
     trunk: TrunkDef,
-    /// crown diameter of a tree with no measured crown, as a share of its height, when the place
-    /// has too few measured crowns
     crown_per_height: f64,
     default_height: f64,
-    /// the orthophoto read for leaf type
     leafoff_image: String,
-    /// greenness (2g - r - b) / (r + g + b) above which a crown is green in the orthophoto
     green_exg: f64,
-    /// the orthophoto is leaf-off when fewer than this share of crowns are green in it
     leafoff_share: f64,
     min_crowns_for_season: usize,
-    /// crowns not measured start at this share of the tree's height (and no lower than crown_base_min)
     crown_base_share: f64,
     crown_base_min: f64,
-    /// a trunk may stand this far (m) inside a carriageway's edge (the kerb strip, position error)
     trunk_slack: f64,
-    /// a trunk stands at least this far (m) from a wall
     wall_clear: f64,
-    /// a mapped tree no crown took is as tall as the highest canopy within this radius (m) ...
     seen_radius: f64,
-    /// ... and is left out when that is below this
     small_min: f64,
-    /// crowns needed to measure crown per height here
     min_crowns: usize,
-    /// named trees needed (of a kind of crown) before their commonest form and leaf type fill the
-    /// trees of that kind that have no name
     form_min_named: usize,
-    /// heights at which a crown's radius is measured, base to top
     profile_levels: usize,
-    /// measured trees of a genus needed for its habit at the place
     habit_min: usize,
-    /// named measured trees of a form needed for the profile rule to know it
     rule_min: usize,
     row: RowDef,
     pit: PitDef,
@@ -77,25 +41,19 @@ struct Def {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RowDef {
-    /// a tree is in a row when its trunk is this close (m) to the row's line
     reach: f64,
-    /// mapped trees needed to measure their spacing
     min_samples: usize,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PitDef {
-    /// surfaces a trunk standing on gets a pit
     on: String,
-    /// attributes stating the pit's width and length (m)
     width_attr: String,
     length_attr: String,
-    /// width (across the kerb) and length (along it) when none is stated
     size: [f64; 2],
 }
 
-/// a tree under construction: the record, its crown in the canopy, and its pit's stated size
 struct T {
     t: Tree,
     crown: Option<Crown>,
@@ -127,7 +85,6 @@ fn mapped(w: &mut World, d: &Def, flora: &Flora) -> Vec<T> {
     let (mut by_name, mut by_common, mut leaf_from_name, mut cycle_from_name, mut trunks) = (0, 0, 0, 0, 0);
     let mut unknown: BTreeMap<String, usize> = BTreeMap::new();
     for c in w.facts.get("tree").to_vec() {
-        // a tree mapped by its crown outline (Trees Outside Woodland) stands at the outline's centre
         let outline = c.area().and_then(|a| geo::Centroid::centroid(a).map(|q| (q.0, geo::Area::unsigned_area(a))));
         let Some(p) = c.point().or(outline.map(|o| o.0)) else { continue };
         if !w.in_bounds(p) {
@@ -141,7 +98,6 @@ fn mapped(w: &mut World, d: &Def, flora: &Flora) -> Vec<T> {
         } else if let Some(name) = any_name {
             *unknown.entry(name.to_string()).or_default() += 1;
         }
-        // stated leaf type and cycle first; the name's botany where they are not stated
         let stated = |k: &str| c.s(k).filter(|v| ["broadleaved", "needleleaved", "deciduous", "evergreen"].contains(v)).map(String::from);
         let s = trunk::read(&c, &d.trunk);
         for x in &s.conflicts {
@@ -150,7 +106,6 @@ fn mapped(w: &mut World, d: &Def, flora: &Flora) -> Vec<T> {
         trunks += s.trunk.is_some() as usize;
         let mut t = blank(p, s.height.unwrap_or(d.default_height), &c.source);
         t.inferred = s.height.is_none();
-        // a stated crown, else the diameter of the circle as large as the mapped outline
         t.crown = c.f("crown").or(outline.map(|o| 2.0 * (o.1 / std::f64::consts::PI).sqrt())).unwrap_or(0.0);
         t.leaf = stated("leaf_type").unwrap_or_else(|| {
             leaf_from_name += !n.leaf.is_empty() as usize;
@@ -185,9 +140,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let flora = Flora::load()?;
     let mut trees = mapped(w, &d, &flora);
     let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
-    // a trunk cannot stand in a building or deep in a carriageway: a mapped tree there is misplaced
-    // (footprints and carriageways are seen whole in imagery; a tree point is placed by hand);
-    // deep: inside and farther than the slack from its edge
     let mut edge = gx::SegIndex::new();
     for poly in &w.net.carriage.0 {
         edge.add_line(&poly.exterior().0, 0);
@@ -200,8 +152,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let bld_boxes = gx::PolyBoxes::of(&blds);
     let mut bld_edges = gx::SegIndex::new();
     bld_edges.add_mp(&blds, 0);
-    // no trunk may stand inside a carriageway, and canopy trunks keep `trunk_slack` shoulder
-    // clearance outside the carriageway edge so street trees never stand inside painted road edges
     let off_blds = |q: P| !bld_boxes.contains_pt(q) && bld_edges.near(q, d.wall_clear).is_none();
     let on_road_shoulder = |q: P| carriage_boxes.contains_pt(q) || edge.near(q, d.trunk_slack).is_some();
     let admissible_canopy = |p: P| {
@@ -218,7 +168,6 @@ pub fn run(w: &mut World) -> Result<()> {
             return false;
         }
         if carriage_boxes.contains_pt(q) {
-            // a mapped tree point slightly inside the carriageway edge is nudged onto the verge
             if let Some((eq, dist, _)) = edge.near(q, d.trunk_slack) {
                 if dist <= d.trunk_slack {
                     let out_dir = gx::norm(gx::sub(eq, q));
@@ -246,7 +195,6 @@ pub fn run(w: &mut World) -> Result<()> {
             if bld_boxes.contains_pt(c.p) {
                 continue;
             }
-            // a crown over the road or shoulder stands on a trunk clearly outside the carriageway edge
             let p = if admissible_canopy(c.p) {
                 c.p
             } else {
@@ -267,7 +215,6 @@ pub fn run(w: &mut World) -> Result<()> {
                     None => continue,
                 }
             };
-            // a mapped tree inside this crown is this tree
             if let Some(t) = trees.iter_mut().filter(|t| t.crown.is_none() && t.t.source != "canopy").find(|t| gx::dist(P { x: t.t.p[0], y: t.t.p[1] }, p) <= c.crown / 2.0) {
                 if t.t.inferred {
                     t.t.height = c.height;
@@ -303,8 +250,6 @@ pub fn run(w: &mut World) -> Result<()> {
     Ok(())
 }
 
-/// mapped trees no crown took: the canopy around them says how tall they stand, and a canopy that
-/// sees young trees showing nothing there means the tree is gone or misplaced
 fn seen_sizes(w: &mut World, d: &Def, r: &map::raster::Raster, band: usize, trees: &mut Vec<T>) {
     let pm = r.pixel_m();
     let k = (d.seen_radius / pm).ceil() as i64;
@@ -346,14 +291,11 @@ fn seen_sizes(w: &mut World, d: &Def, r: &map::raster::Raster, band: usize, tree
     w.ledger.observe("mapped trees left out: no canopy where they are mapped", gone);
 }
 
-/// mapped tree rows: crowns along a row take its species; where the canopy cannot see young trees
-/// the row is filled at the measured spacing of the place's mapped trees, marked inferred
 fn rows(w: &mut World, d: &Def, flora: &Flora, trees: &mut Vec<T>) {
     let rows: Vec<(Vec<P>, String, String)> = w.facts.get("tree_row").iter().filter_map(|c| Some((c.line()?.clone(), c.s("species").unwrap_or("").to_string(), c.s("leaf_type").unwrap_or("").to_string()))).collect();
     if rows.is_empty() {
         return;
     }
-    // spacing: the median distance from a mapped tree to its nearest mapped neighbour
     let pts: Vec<P> = w.facts.get("tree").iter().filter_map(|c| c.point()).collect();
     let mut nn: Vec<f64> = pts.iter().enumerate().filter_map(|(i, p)| pts.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, q)| gx::dist(*p, *q)).filter(|x| *x > 0.0).min_by(|a, b| a.total_cmp(b))).collect();
     let spacing = (nn.len() >= d.row.min_samples).then(|| super::median(&mut nn)).flatten();
@@ -398,7 +340,6 @@ fn rows(w: &mut World, d: &Def, flora: &Flora, trees: &mut Vec<T>) {
     }
 }
 
-/// crowns and bases: measured, else the genus's habit at the place, else the place's median
 fn sizes(w: &mut World, d: &Def, trees: &mut [T]) {
     for t in trees.iter_mut() {
         if let Some(b) = t.crown.as_ref().and_then(|c| c.base).filter(|b| *b < t.t.height) {
@@ -447,7 +388,6 @@ fn sizes(w: &mut World, d: &Def, trees: &mut [T]) {
     w.ledger.observe("tree crown profiles measured in the canopy", trees.iter().filter(|t| !t.t.profile.is_empty()).count());
 }
 
-/// leaf type and cycle from a leaf-off orthophoto; the orthophoto's leaf state goes to the season
 fn leaf_off(w: &mut World, d: &Def, trees: &mut [T]) {
     let Some(img) = w.raster(&d.leafoff_image) else { return };
     let (Some(ri), Some(gi), Some(bi)) = (img.band("red"), img.band("green"), img.band("blue")) else { return };
@@ -469,9 +409,6 @@ fn leaf_off(w: &mut World, d: &Def, trees: &mut [T]) {
         w.ledger.gap("tree leaf types from imagery", "the orthophoto is not leaf-off");
         return;
     }
-    // a crown green in leaf-off imagery keeps its leaves: evergreen; a bare one is deciduous and
-    // (deciduous conifers aside) broadleaved. Green does not tell needles from broad evergreen
-    // leaves (live oaks, olives, hollies): that stays unknown here
     let (mut cycles, mut bare) = (0, 0);
     for (t, g) in trees.iter_mut().zip(green) {
         let Some(g) = g else { continue };
@@ -488,8 +425,6 @@ fn leaf_off(w: &mut World, d: &Def, trees: &mut [T]) {
     w.ledger.observe("tree leaf types from the leaf-off orthophoto (bare crowns: broadleaved)", bare);
 }
 
-/// a pit under each trunk standing on a walk: stated size, else the definition's, long side along
-/// the nearest kerb, inside the walk
 fn pits(w: &mut World, d: &Def, out: &[Tree], trees: &[T]) {
     use geo::{BoundingRect, Contains, Intersects};
     let walks: Vec<(geo::MultiPolygon, geo::Rect)> = w.map.surfaces.iter().filter(|s| matches(Some(&s.kind), &d.pit.on)).map(|s| gx::poly_of(&s.rings)).filter_map(|m| Some((m.clone(), m.bounding_rect()?))).collect();
@@ -509,7 +444,6 @@ fn pits(w: &mut World, d: &Def, out: &[Tree], trees: &[T]) {
             continue;
         }
         let [wd, ln] = x.pit.unwrap_or(d.pit.size);
-        // along the kerb: the direction of the nearest carriageway edge, else east
         let along = edge
             .near(p, 20.0)
             .or_else(|| edge.near(p, 80.0))

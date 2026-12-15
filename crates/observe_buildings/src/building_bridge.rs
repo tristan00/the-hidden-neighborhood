@@ -1,8 +1,3 @@
-//! Bridge decks mapped as buildings (BLD141): an untyped footprint lying mostly on a mapped bridge
-//! (OSM man_made=bridge outlines) is the deck, not a standing building, when the lidar agrees: its
-//! heights are as level as a deck's. Without lidar the overlap decides. Settings in
-//! defs/concepts/building.toml [bridge].
-
 use map::claims::Claim;
 use observe::world::World;
 use serde::Deserialize;
@@ -10,16 +5,12 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BridgeDef {
-    /// the share of the footprint over mapped bridge outlines
     pub overlap: f64,
-    /// the lidar's heights inside span less than this (m, between the `span` percentiles): a level deck
     pub level_m: f64,
     pub span: [f64; 2],
-    /// heights read on a grid this fine (m)
     pub step: f64,
 }
 
-/// whether the footprint is a bridge's deck
 pub fn is_deck(w: &World, c: &Claim, d: &BridgeDef) -> bool {
     use geo::{Area, BooleanOps, BoundingRect, Contains};
     let Some(a) = c.area() else { return false };

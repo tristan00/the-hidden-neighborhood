@@ -1,12 +1,2 @@
-# Building parts (OSM building:part, Simple 3D Buildings scheme:
-# https://wiki.openstreetmap.org/wiki/Simple_3D_Buildings). Storey height and plinth come from the
-# building's class (building.toml), roof pitch and roof storey height from roof.toml, lidar sampling
-# from building_height.toml.
-
-# a part with no roof:shape is drawn flat: the scheme's renderers (OSM Buildings, F4map, Streets GL)
-# all take an untagged part roof as flat, and mappers tag the sloped ones. Marked inferred.
 unstated_roof = "flat"
-# the outline's remainder no part covers: strips narrower than twice this (m) are where the outline
-# source and the parts' source disagree, not building. Same width as building_seen.toml open_m (a
-# roof narrower than 3 m is a wall's top or an eave, not a building).
 remainder_open = 1.5

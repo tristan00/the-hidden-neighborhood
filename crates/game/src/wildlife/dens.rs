@@ -1,11 +1,3 @@
-//! Den sites. For each species present, its wanted number of dens of each kind (hectares x sites
-//! per hectare x the kind's share, apportioned) is placed on the hosts the map has: walls under
-//! eaves, chimneys, trunks, crowns, raised outbuildings and porches, shrubs, open ground, wall
-//! feet near food, hedge feet. One candidate generator per host, the kinds a table; candidates are
-//! shuffled by the seed, ranked by their score, and taken while they keep apart from the species'
-//! other dens and from other species' dens in the same host, and while the species can reach
-//! them (its walk grid joined by the route links its body can use).
-
 use super::{KindDef, SpeciesDef, WildlifeDef, M2_PER_HA};
 use crate::body::CM;
 use crate::grid::pass::Walker;
@@ -20,7 +12,6 @@ use map::gx::{self, P};
 use map::schema::{Map, Pt};
 use std::collections::BTreeMap;
 
-/// how a den is reached: from a ground point, or from a route node (a roof, a crown)
 #[derive(Clone, Copy, Debug)]
 pub enum Access {
     Ground(Pt),
@@ -41,7 +32,6 @@ fn pp(q: Pt) -> P {
     P { x: q[0], y: q[1] }
 }
 
-/// each outer wall of a ring: its midpoint, outward normal and length
 fn walls(rings: &[Vec<Pt>]) -> Vec<(Pt, Pt, f64)> {
     let Some(r) = rings.first() else { return vec![] };
     let area: f64 = r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum();
@@ -70,7 +60,6 @@ fn node_of(route: &Route, kind: &str, from: &str) -> Option<usize> {
 
 const DT_INF: u32 = u32::MAX / 4;
 
-/// exact 1D squared Euclidean distance transform (Felzenszwalb & Huttenlocher 2012)
 fn edt_1d(f: &[u32], out: &mut [u32], v: &mut [usize], z: &mut [f64]) {
     let n = f.len();
     let mut k = 0usize;
@@ -129,12 +118,9 @@ fn edt_1d(f: &[u32], out: &mut [u32], v: &mut [usize], z: &mut [f64]) {
     }
 }
 
-/// exact 2D squared Euclidean distance (in cell^2 units) from every grid cell to the nearest cell
-/// satisfying `pred`
 fn edt_sq_2d(nx: usize, ny: usize, pred: impl Fn(usize) -> bool) -> Vec<u32> {
     let len = nx * ny;
     let mut h = vec![DT_INF; len];
-    // pass 1: horizontal 1D distance^2 on 0/INF rows
     for j in 0..ny {
         let row = &mut h[j * nx..(j + 1) * nx];
         let base = j * nx;
@@ -162,7 +148,6 @@ fn edt_sq_2d(nx: usize, ny: usize, pred: impl Fn(usize) -> bool) -> Vec<u32> {
             row[i] = if row[i] >= DT_INF { DT_INF } else { row[i].saturating_mul(row[i]) };
         }
     }
-    // pass 2: vertical 1D parabola lower envelope
     let mut out = vec![DT_INF; len];
     let mut col_in = vec![0u32; ny];
     let mut col_out = vec![0u32; ny];
@@ -196,7 +181,6 @@ struct Hosts<'a> {
     w: &'a WildlifeDef,
     food: Vec<Pt>,
     open: Vec<String>,
-    /// exact squared-cell-distance transforms for O(1) ground-candidate clearance and cover checks
     dt_bld: Vec<u32>,
     dt_road: Vec<u32>,
     dt_bar: Vec<u32>,
@@ -371,15 +355,11 @@ impl<'a> Hosts<'a> {
         out
     }
 
-    /// open ground of the species' walk classes, clear of buildings, ways, fences and solids;
-    /// ranked by slope (earths are dug into banks) and cover nearby; a sett also needs its piece of
-    /// open ground to be large
     fn ground_cands(&self, s: &SpeciesDef, kd: &KindDef) -> Vec<Cand> {
         let g = self.g;
         let f = &g.f;
         let ok_class: Vec<bool> = g.classes.iter().map(|c| s.ground.contains(c)).collect();
         let open = |k: usize| ok_class[g.class[k] as usize] && g.bld[k] == 0 && !g.road[k] && g.bar[k] == 0 && g.top[k] <= 0.0 && g.water[k] <= 0.0;
-        // area of each piece of open ground, for setts
         let mut piece = Vec::new();
         let mut area: Vec<f64> = vec![];
         if kd.min_ground_m2 > 0.0 {
@@ -434,7 +414,6 @@ impl<'a> Hosts<'a> {
                 let z = |a: i64, b: i64| f.k(a, b).map(|m| g.floor[m] as f64).unwrap_or(g.floor[k] as f64);
                 let slope = ((z(ii + 1, jj) - z(ii - 1, jj)).powi(2) + (z(ii, jj + 1) - z(ii, jj - 1)).powi(2)).sqrt() / (2.0 * f.cell);
                 let score = slope + if cover { 1.0 } else { 0.0 };
-                // the entrance faces down the slope
                 let dn = [z(ii - 1, jj) - z(ii + 1, jj), z(ii, jj - 1) - z(ii, jj + 1)];
                 let l = dn[0].hypot(dn[1]);
                 let facing = if l > 0.0 { [dn[0] / l, dn[1] / l] } else { [1.0, 0.0] };
@@ -462,7 +441,6 @@ pub fn run(c: &mut Ctx, w: &WildlifeDef) -> Result<()> {
     let mut unreachable: BTreeMap<String, usize> = BTreeMap::new();
     let mut short: Vec<String> = vec![];
     let present: Vec<&SpeciesDef> = w.species.iter().filter(|s| c.layer.species.iter().any(|p| p.species == s.name && p.present)).collect();
-    // precompute per-species Reach, main component, and deterministic ground candidates in parallel
     let prepped: Vec<(Reach, Option<usize>, BTreeMap<String, Vec<Cand>>)> = present
         .par_iter()
         .map(|s| {
@@ -558,7 +536,6 @@ pub fn run(c: &mut Ctx, w: &WildlifeDef) -> Result<()> {
                 short.push(format!("{} {kind}: {got} of {n}", s.name));
             }
         }
-        // nurseries: a share of the species' dens, setts and the largest hosts first
         let mine: Vec<usize> = (first..dens.len()).collect();
         let nn = (mine.len() as f64 * s.nursery_share).round() as usize;
         let mut order = mine.clone();
@@ -578,7 +555,6 @@ pub fn run(c: &mut Ctx, w: &WildlifeDef) -> Result<()> {
     Ok(())
 }
 
-/// the route node or ground point a den is reached from (for the checks): as placed above
 pub fn access_of(d: &Den, map: &Map, route: &Route, kd: &KindDef, cell: f64) -> Access {
     let node = |kind: &str| node_of(route, kind, &d.from);
     let ground = map.terrain.as_ref().map(|t| t.at(d.p)).unwrap_or(0.0);
@@ -615,7 +591,6 @@ mod tests {
                 assert_eq!(got[j * nx + i], best, "mismatch at ({i}, {j})");
             }
         }
-        // empty mask returns DT_INF everywhere
         let empty = edt_sq_2d(5, 4, |_| false);
         assert!(empty.iter().all(|&v| v == DT_INF));
     }

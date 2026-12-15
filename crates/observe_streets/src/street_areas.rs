@@ -1,11 +1,3 @@
-//! What sources map on and beside the carriageway as areas and crossings of lines, read by
-//! `street_surface`: mapped carriageway areas (`area:highway`) drawn in their own stated surface;
-//! traffic islands a source maps as areas, and the median between the two carriageways of a
-//! divided road, standing on the curb; continuous footways (a separately mapped sidewalk running
-//! across a side street's mouth with no crossing mapped there: the sidewalk carries on at its own
-//! level); and the paving between the sidewalk and the walls of shopfronts where the imagery shows
-//! it paved or hidden (never where it shows plants).
-
 use map::claims::matches;
 use map::gx::{self, P};
 use observe::world::World;
@@ -15,23 +7,16 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Areas {
-    /// mapped carriageway areas: claim kind, the types that are carriageway, and those that are islands
     pub area_kind: String,
     pub carriage_types: String,
     pub island_types: String,
-    /// divided roads: one-way pieces of the same name whose lines are at most this far apart (m)
     pub median_max: f64,
-    /// medians narrower than this (m) are a painted gap, not a raised island
     pub median_min: f64,
-    /// separately mapped sidewalks crossing classes of these side streets, and crossings within
-    /// `crossing_reach` (m) of where they cross
     pub sidewalk_kind: String,
     pub side_classes: String,
     pub crossing_kinds: Vec<String>,
     pub crossing_reach: f64,
     pub sidewalk_width: f64,
-    /// shopfronts: building kinds, the most gap (m) paved to the wall, the cover classes that pave
-    /// or hide it, and those that are plants
     pub shop_kinds: String,
     pub shop_gap: f64,
     pub shop_step: f64,
@@ -39,7 +24,6 @@ pub struct Areas {
     pub plants_cover: String,
 }
 
-/// (kind, area) of mapped carriageway areas stating a surface, through `kind_of`
 pub fn area_surfaces(w: &World, a: &Areas, carriage: &MultiPolygon, kind_of: &dyn Fn(&str) -> Option<String>) -> Vec<(String, MultiPolygon)> {
     w.facts.get(&a.area_kind).iter().filter(|c| matches(c.s("type"), &a.carriage_types)).filter_map(|c| {
         let k = kind_of(c.s("surface")?)?;
@@ -48,7 +32,6 @@ pub fn area_surfaces(w: &World, a: &Areas, carriage: &MultiPolygon, kind_of: &dy
     }).collect()
 }
 
-/// mapped traffic islands and the medians between the carriageways of divided roads
 pub fn islands(w: &World, a: &Areas) -> (Vec<MultiPolygon>, usize, usize) {
     let mapped: Vec<MultiPolygon> = w.facts.get(&a.area_kind).iter().filter(|c| matches(c.s("type"), &a.island_types)).filter_map(|c| c.area().cloned()).collect();
     let n_mapped = mapped.len();
@@ -71,7 +54,6 @@ pub fn islands(w: &World, a: &Areas) -> (Vec<MultiPolygon>, usize, usize) {
             if gap > a.median_max {
                 continue;
             }
-            // the side of e that faces f, and of f that faces e
             let (_, te) = gx::along(&e.pts, gx::length(&e.pts) / 2.0);
             let se = if gx::cross(te, gx::sub(q, mid)) > 0.0 { 0 } else { 1 };
             let tf = gx::sub(f.pts[(k + 1).min(f.pts.len() - 1)], f.pts[k]);
@@ -91,7 +73,6 @@ pub fn islands(w: &World, a: &Areas) -> (Vec<MultiPolygon>, usize, usize) {
     (out, n_mapped, medians)
 }
 
-/// sidewalk pieces carried across side streets' mouths
 pub fn continuous(w: &World, a: &Areas) -> MultiPolygon {
     use rayon::prelude::*;
     let crossings: Vec<P> = a.crossing_kinds.iter().flat_map(|k| w.facts.get(k).iter()).filter_map(|c| c.point().or_else(|| c.line().map(|l| gx::along(l, gx::length(l) / 2.0).0))).collect();
@@ -123,7 +104,6 @@ pub fn continuous(w: &World, a: &Areas) -> MultiPolygon {
     gx::clean(gx::union_all(&out))
 }
 
-/// the gap between a sidewalk's outer edge and the shopfront walls behind it, where paved or hidden
 pub fn shopfront(w: &World, a: &Areas) -> MultiPolygon {
     use rayon::prelude::*;
     let mut idx = gx::SegIndex::new();

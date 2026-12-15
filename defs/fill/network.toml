@@ -1,35 +1,15 @@
-# Wires and drains (crates/fill/src/network.rs).
-
-# Props that carry wires (defs/concepts/prop.toml pole kinds).
 pole_kinds = ["pole", "utility_pole", "power_pole"]
 wire_kind = "line"
 drop_kind = "service_drop"
-# Wires between poles are filled only where the prop concept's lidar wire detector did not run:
-# where it ran and saw no wire, there is none.
 wires_only_if_gap = ["wires from lidar"]
-# A pole within 1 m of a wire's end carries it: the prop concept merges poles within its merge
-# distance of 2 m (defs/concepts/prop.toml), half of it on either side.
 pole_reach = 1.0
-# Fewer observed spans than 3 and no span length is measured: three is the fewest whose longest
-# says more than a single span does. (No default: span lengths are the utility's, never a code's.)
 min_spans = 3
-# Classes of building a service drop goes to (defs/concepts/building.toml classes with dwellings
-# or businesses).
 drop_classes = ["house", "apartments", "commercial", "civic"]
 inlet_kind = "storm_inlet"
 manhole_kind = "manhole"
-# An observed inlet or manhole within 3 m of a site is its: one carriageway lane's width
-# (AASHTO Green Book 2018, 3.0-3.6 m lanes) is the most a mapped point is placed off along a kerb.
 drain_reach = 3.0
-# Kerbs are sampled every 2 m for low points: about the 1-2 m cell of the lidar terrain the fixed
-# places have; the low point needs the terrain's own cell (fill/anchor.toml low_window_cells).
 kerb_sample = 2.0
-# Kerbed street classes that drain to inlets (OSM highway classes the street concept keeps).
 drain_classes = ["primary", "secondary", "tertiary", "residential", "unclassified", "living_street"]
 min_inlets = 10
-# Every sag point of a kerbed street needs an inlet: water collects there and has no other way out
-# (FHWA HEC-22, 3rd ed. 2009, section 4.4.5: inlets are required at sag locations). Physics: anywhere.
 sag_share = [{ value = 1.0, source = "FHWA HEC-22 (2009) 4.4.5: an inlet at every sag point" }]
-# Manholes at most 400 ft = 122 m apart on sewers up to 15 in (Recommended Standards for Wastewater
-# Facilities, "Ten States Standards", 2014, 34.1), which the states and provinces it covers adopt.
 manhole_spacing = [{ value = 121.9, source = "Ten States Standards (2014) 34.1: manholes at most 400 ft apart", coverage = ["USA", "CAN"] }]

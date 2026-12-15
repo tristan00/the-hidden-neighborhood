@@ -1,44 +1,3 @@
-# Point clouds (EPT, COPC, LAS/LAZ tiles) and ECW images to rasters over a Web Mercator box.
-# usage: raster.py <list of laz paths> <out> <params json> [--points <npz>]
-#        a list line "copc<TAB>path<TAB>xmin ymin xmax ymax" reads only that box (in the points' own
-#        coordinates) of a cloud-optimised point cloud (COPC) file
-#        a list line "las<TAB>path<TAB>member<TAB>xmin ymin xmax ymax" reads the points in that box of
-#        a whole LAS/LAZ tile, a chunk at a time; a zipped tile is read from its member (empty: every
-#        .las/.laz member); a zipped LAZ member is unpacked once next to the zip (LAZ needs seeking)
-#        raster.py --box <json {wkt, lonlat [w,s,e,n], proj_dir}>: prints {"box": the lon/lat box in the
-#        WKT's coordinates [w,s,e,n], "unit_m": metres in one of its horizontal units}
-#        raster.py --ecw <job json> <out>: ECW images (England's EA vertical aerial photography, SRC35)
-#        warped to the job's box like tools/cog_raster.py: job {"merc", "width", "height",
-#        "files": [paths, newest first], "bands": [1-based]}; needs a GDAL with the ECW driver
-# params: merc [w,s,e,n], wkt (the points' coordinate system, null for Web Mercator; heights are in
-#   its vertical unit, else its horizontal one), width, height, ground [classes], noise [classes], remap [[from, to]], above (m), low_min (m), mid [lo, hi] (m),
-#   profile [edges] (m), vegetation [classes],
-#   fill_cells: a cell no return fell in takes the nearest cell's values within this many cells (dsm, multi, first, low),
-#   proj_dir (also in --box): a folder of PROJ grid files the transformation needs (null: none),
-#   bands: the names of the bands to write, in order
-# out: float32 bands named in `bands`, each width*height, row 0 north, of:
-#   dtm     mean ground elevation (holes filled from the nearest ground cell)
-#   dsm     highest return (holes from the dtm)
-#   height  dsm - dtm
-#   multi   share of returns above `above` that are not the only return of their pulse
-#   first   share of returns above `above` that are first returns
-#   count   returns above `above`
-#   density all returns per cell
-#   low     lowest return above `low_min` over the ground (0 where none): under a crown, its base
-#   mid     returns between `mid` [lo, hi] metres over the ground (fences and walls, even under crowns)
-#   ground  ground-class returns (what a barrier lets through to the ground beneath it)
-#   mid_veg share of the `mid` returns classified as vegetation (`vegetation` [classes]); NaN over the
-#           whole raster when no return is (a survey that does not classify vegetation)
-#   veg     share of the returns above `above` classified as vegetation (`vegetation` [classes]): the
-#           survey's own vegetation mask (canopy.toml [classes]); NaN when no return is classified so
-#   prof0.. returns between successive `profile` edges (metres over the ground): a barrier's vertical
-#           profile (a solid plinth under sparse railing bars, a wall's top, a fence's boards)
-# beside out (its name without .part, extension .json): what the cloud says about itself, for the
-#   ledger (defs/raster.toml): acquisition dates from GPS time (SRC3), the vegetation-classified share
-#   (SRC10), the share of cells with non-ground returns and whether that makes a full cloud (SRC11),
-#   whether the ground was estimated because the cloud has no ground class (VEG112)
-# --points: every return kept (x, y local to the box's south-west corner in metres, height over the
-#   ground in cm, class, return number) with a cell index for window queries (SRC16)
 import sys, json, os, shutil, zipfile, tomllib, datetime
 import numpy as np
 
@@ -46,13 +5,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 with open(os.path.join(ROOT, "defs", "raster.toml"), "rb") as _f:
     D = tomllib.load(_f)
 
-
 def proj_grids(d):
-    """PROJ looks for grid files in `d` too (a transformation without its grid is metres off)"""
     if d:
         import pyproj
         pyproj.datadir.append_data_dir(d)
-
 
 def box_mode(a):
     from pyproj import CRS, Transformer
@@ -61,17 +17,13 @@ def box_mode(a):
     horiz = crs.sub_crs_list[0] if crs.is_compound else crs
     t = Transformer.from_crs(4326, horiz, always_xy=True)
     w, s, e, n = a["lonlat"]
-    # the box's edges, densely: a projected box's edges bow
     k = np.linspace(0.0, 1.0, 33)
     lon = np.concatenate([w + (e - w) * k, np.full_like(k, e), w + (e - w) * k, np.full_like(k, w)])
     lat = np.concatenate([np.full_like(k, s), s + (n - s) * k, np.full_like(k, n), s + (n - s) * k])
     x, y = t.transform(lon, lat)
     print(json.dumps({"box": [float(np.min(x)), float(np.min(y)), float(np.max(x)), float(np.max(y))], "unit_m": horiz.axis_info[0].unit_conversion_factor}))
 
-
-# exit status: no decoder for the format here (the source has nothing for the place, not a failure)
 NO_DECODER = 3
-
 
 def ecw_mode(job, out):
     import rasterio
@@ -94,19 +46,14 @@ def ecw_mode(job, out):
             break
     acc.astype("<f4").tofile(out)
 
-
 def _has_driver(name):
     import rasterio
     with rasterio.Env() as env:
         return name in env.drivers()
 
-
-# points read at a time from a whole tile: bounds memory, does not change the result
 CHUNK = 2_000_000
 
-
 def las_sources(path, member):
-    """the LAS/LAZ streams of a tile file: the file itself, or members of a zip"""
     if not zipfile.is_zipfile(path):
         yield open(path, "rb")
         return
@@ -125,9 +72,7 @@ def las_sources(path, member):
             else:
                 yield z.open(name)
 
-
 def records(f):
-    """the point records of one list line, in parts, each with whether its GPS time is adjusted standard time"""
     import laspy
     parts = f.split("\t")
     if parts[0] == "copc":
@@ -152,9 +97,7 @@ def records(f):
         las = laspy.read(f)
         yield las, bool(las.header.global_encoding.gps_time_type)
 
-
 def gps_dates(times):
-    """the 1st and 99th percentile acquisition dates of adjusted standard GPS times (ISO dates)"""
     d = D["date"]
     if times.size == 0:
         return None
@@ -165,9 +108,7 @@ def gps_dates(times):
         out.append((epoch + datetime.timedelta(seconds=s)).date().isoformat())
     return out
 
-
 def estimated_ground(x, y, z, w, s, e, n, W, H):
-    """VEG112: the lowest return of each block of cells, as the ground of a cloud with no ground class"""
     b = D["ground_fallback"]["block_cells"]
     bw, bh = -(-W // b), -(-H // b)
     col = np.clip(((x - w) / (e - w) * W).astype(np.int64) // b, 0, bw - 1)
@@ -176,7 +117,6 @@ def estimated_ground(x, y, z, w, s, e, n, W, H):
     np.minimum.at(lo, row * bw + col, z)
     lo = lo.reshape(bh, bw)
     return np.isfinite(lo), lo
-
 
 def rasterize(paths, out, p, points_out):
     from scipy import ndimage
@@ -205,7 +145,6 @@ def rasterize(paths, out, p, points_out):
                 x, y = to_merc.transform(x, y)
             k = (x >= w) & (x < e) & (y >= s) & (y < n)
             names = set(las.point_format.dimension_names)
-            # SRC9: points the provider flags withheld (LAS 1.4 R15 classification flag) are not data
             if "withheld" in names:
                 k &= ~np.asarray(las.withheld, dtype=bool)
             if not k.any():
@@ -218,8 +157,6 @@ def rasterize(paths, out, p, points_out):
         sys.exit("no points in the box")
     x = np.concatenate(xs); y = np.concatenate(ys); z = np.concatenate(zs)
     c = np.concatenate(cl); r = np.concatenate(rn); m = np.concatenate(nr)
-    # SRC9: a provider's own or synthetic classes read as the standard ones its manifest names
-    # (`remap` [[from, to], ...]); then noise classes are dropped
     for a, b in p.get("remap") or []:
         c = np.where(c == a, b, c).astype(c.dtype)
     keep = ~np.isin(c, noise)
@@ -232,7 +169,6 @@ def rasterize(paths, out, p, points_out):
     g = np.isin(c, ground)
     estimated = not g.any()
     if estimated:
-        # VEG112: no ground class: the ground is each block's lowest return, marked estimated
         seen, lo = estimated_ground(x, y, z, w, s, e, n, W, H)
         _, (iy, ix) = ndimage.distance_transform_edt(~seen, return_indices=True)
         b = D["ground_fallback"]["block_cells"]
@@ -284,7 +220,6 @@ def rasterize(paths, out, p, points_out):
     edges = p.get("profile") or []
     prof = [np.bincount(idx[(hz >= a) & (hz < b)], minlength=N).astype(np.float64) for a, b in zip(edges[:-1], edges[1:])]
 
-    # cells between scan lines got no return: they take the nearest cell with returns, within fill_cells
     empty = (dens == 0).reshape(H, W)
     if empty.any() and not empty.all() and p["fill_cells"] > 0:
         dist, (fy, fx) = ndimage.distance_transform_edt(empty, return_indices=True)
@@ -297,10 +232,8 @@ def rasterize(paths, out, p, points_out):
 
     named = {"dtm": dtm.reshape(-1), "dsm": dsm.reshape(-1), "height": height.reshape(-1), "multi": multi, "first": first, "count": cnt, "density": dens, "low": low, "mid": mid, "ground": gnd, "mid_veg": mid_veg, "veg": veg_share}
     named.update({"prof%d" % i: b for i, b in enumerate(prof)})
-    # the bands the manifest names, in its order
     np.concatenate([named[b].astype(np.float32) for b in p["bands"]]).tofile(out)
 
-    # what the cloud says about itself (defs/raster.toml)
     cd = D["cloud"]
     cell_m = (e - w) / W
     ratio = max(1, int(round(cd["check_cell_m"] / cell_m)))
@@ -325,7 +258,6 @@ def rasterize(paths, out, p, points_out):
         np.savez_compressed(points_out, x=lx[order].astype(np.float32), y=ly[order].astype(np.float32), h_cm=np.round(hz[order] / pd["height_unit_m"]).astype(np.int32),
                             cls=c[order].astype(np.uint8), ret=r[order].astype(np.uint8), cell=cell[order], cell_m=pd["cell_m"])
     print(len(x))
-
 
 if __name__ == "__main__":
     if sys.argv[1] == "--box":

@@ -1,42 +1,16 @@
-# Trees (crates/render_plants/src/tree): one generator, driven by the habit table below. The map's
-# crown form (defs/flora.toml forms, from the tree's name or its lidar profile) picks the habit; a
-# genus with a habit of its own (the [genus] table) takes it. Every size is the tree's own: height,
-# crown diameter, crown base, trunk diameter.
 trunk_sides = 8
 limb_sides = 4
 crown_sides = 8
-# a trunk the map gives no diameter for is drawn 0.12 m in radius: a marker, not a measurement
-# (fill should state it; nothing here derives it from the crown)
 trunk_unstated = 0.12
-# the root flare: the foot 40 % wider than the stem, narrowing over the lowest 6 % of the trunk
-# (buttress flare of open-grown trees, Mattheck & Breloer 1994, The Body Language of Trees, ch. 2)
 flare = [0.4, 0.06]
-# the stem at the crown base is 0.6 of its foot (taper of open-grown broadleaves between breast
-# height and the crown base, Kozak 1988 taper equations: 0.55-0.75)
 taper = 0.6
-# twigs drawn to each leaf tuft when a deciduous tree is out of leaf: 15 mm
 twig = 0.015
-# successive tufts turn by the golden angle, 137.508 degrees (Vogel 1979, A better way to construct
-# the sunflower head); depth and turn follow the R2 low-discrepancy sequence (Roberts 2018: steps
-# 1/p and 1/p^2, p the plastic number)
 golden_angle = 2.399963229728653
 r2 = [0.7548776662466927, 0.5698402909980532]
-# the crown form drawn for a form the map does not state or this table lacks: a plain smooth body
-# with no tufts, which shows the form is unknown
 unstated = "unstated"
-# Levels of detail (crates/render/src/flora): the mid level keeps the trunk, the main limbs, the
-# crown's dense heart (its puff) and a quarter of the tufts at twice the card size (the same leaf
-# area: four times fewer cards of four times the area); the far level is the trunk and the crown's
-# envelope with 5 sides, in the crown's mean colour: a stand-in that never leaves a gap where a tree
-# stands
 lod_mid_tufts = 0.25
 lod_far_sides = 5
 
-# leaf colour by genus where it differs from its leaf type's, else by the map's leaf type: green
-# foliage, lit (leaf reflectance peaks near 550 nm at 10-15 % and falls to 5 % in the blue and red,
-# USGS Spectral Library v7, Kokaly et al. 2017; needle foliage reflects less across the visible);
-# unstated a neutral grey-green. Olives and holm oaks grey-green above with silvery undersides,
-# cypresses and yews dark (RHS plant profiles, foliage colour)
 [leaf]
 broadleaved = [62, 105, 42]
 needleleaved = [40, 78, 42]
@@ -46,13 +20,6 @@ Quercus = [62, 100, 45]
 Cupressus = [35, 65, 40]
 Taxus = [30, 55, 35]
 
-# autumn colour by genus (USDA Forest Service, Silvics of North America; RHS "autumn colour"):
-# maples and sweetgums red to orange, birches, ginkgos, lindens and poplars yellow, oaks and beeches
-# russet; any other deciduous genus browns
-# the shape of a genus's leaf, painted on its crown's cards (the material table's [texture.leaf_*]):
-# oaks lobed, lindens heart-shaped, maples, planes and sweetgums palmate, ginkgos a fan, conifers
-# needles (by genus, else by the map's leaf type); every other broadleaf an oval with toothed edges
-# (the commonest blade: Ellis et al. 2009, Manual of Leaf Architecture)
 [leaf_shape]
 Quercus = "lobed"
 Tilia = "heart"
@@ -75,8 +42,6 @@ Quercus = [150, 85, 40]
 Fagus = [170, 100, 45]
 Platanus = [165, 120, 60]
 
-# blossom colour of genera flowering before or with their leaves (RHS plant profiles): cherries and
-# plums pink to white, apples and pears white, magnolias pale pink, redbuds magenta
 [blossom]
 Prunus = [240, 190, 205]
 Malus = [245, 235, 235]
@@ -84,8 +49,6 @@ Pyrus = [245, 245, 240]
 Magnolia = [235, 200, 210]
 Cercis = [205, 90, 160]
 
-# bark colour by genus (USDA Forest Service, Silvics of North America, the genus descriptions):
-# plane trees mottled cream and olive, birches white, pines red-brown plates, maples and beeches grey
 [bark]
 default = [95, 75, 55]
 Platanus = [165, 160, 135]
@@ -94,9 +57,6 @@ Pinus = [110, 75, 55]
 Acer = [105, 100, 90]
 Fagus = [140, 140, 135]
 
-# genera with a habit of their own (Flora of North America and the RHS plant profiles): fan palms
-# (palmate leaves), feather palms (pinnate leaves), agaves and yuccas (stemless rosettes), the
-# saguaro (a column with arms)
 [genus]
 Washingtonia = "fan_palm"
 Trachycarpus = "fan_palm"
@@ -109,13 +69,6 @@ Butia = "palm"
 Agave = "agave"
 Carnegiea = "saguaro"
 
-# habits. Crown outlines as the crown-shape classes draw them (USDA FS / UF-IFAS fact sheets);
-# [t, r]: t up the crown (0 base, 1 top), r the radius as a share of half the crown. Foliage: tufts
-# of three crossed cards about 1 m long (a leafy shoot's spray, 0.5-1.5 m, as clumps are drawn in
-# Weber & Penn 1995, Creation and rendering of realistic trees), 1.2 tufts a square metre of
-# envelope (enough to close a crown seen from 20 m), at least 40 and at most 600 a tree (a drawing
-# budget); inner tufts shaded to 0.55 of the lit colour (light inside a crown falls to a third to a
-# half, Monsi-Saeki attenuation at a leaf area index of 3-5).
 [habit.round]
 kind = "crown"
 outline = [[0.0, 0.0], [0.1, 0.6], [0.25, 0.866], [0.5, 1.0], [0.75, 0.866], [0.9, 0.6], [1.0, 0.0]]
@@ -150,7 +103,6 @@ card = 1.0
 card_width = 0.6
 depth = 0.55
 shade = 0.55
-# vase: limbs rising steeply from a low fork, the crown widest near its top
 [habit.vase]
 kind = "crown"
 outline = [[0.0, 0.0], [0.05, 0.3], [0.4, 0.7], [0.75, 1.0], [0.9, 0.8], [1.0, 0.0]]
@@ -168,7 +120,6 @@ card = 1.0
 card_width = 0.6
 depth = 0.6
 shade = 0.55
-# weeping: long hanging cards (pendulous shoots 1.5 m and more), widest low
 [habit.weeping]
 kind = "crown"
 outline = [[0.0, 0.85], [0.1, 0.97], [0.4, 1.0], [0.7, 0.85], [0.9, 0.5], [1.0, 0.0]]
@@ -187,9 +138,6 @@ card_width = 0.35
 hang = true
 depth = 0.6
 shade = 0.55
-# conical (a conifer): a leader to the top and branches in whorls every 0.5 m (annual shoot growth of
-# spruces and firs in their prime, 0.3-0.6 m: Silvics of North America), drooping a quarter of their
-# length, the foliage in smaller denser sprays
 [habit.conical]
 kind = "crown"
 outline = [[0.0, 0.0], [0.02, 0.9], [0.08, 1.0], [1.0, 0.0]]
@@ -208,7 +156,6 @@ card = 0.95
 card_width = 0.65
 depth = 0.42
 shade = 0.52
-# columnar (cypress, fastigiate cultivars): a leader and dense sprays in a narrow shell
 [habit.columnar]
 kind = "crown"
 outline = [[0.0, 0.0], [0.05, 0.7], [0.15, 1.0], [0.8, 1.0], [0.92, 0.7], [1.0, 0.0]]
@@ -223,15 +170,11 @@ card = 0.7
 card_width = 0.5
 depth = 0.5
 shade = 0.5
-# feather palms: a trunk to the top and 24 arching pinnate fronds (a crown carries 20-40), each a
-# blade rising a little, arching over, its tip hanging half a radius down
 [habit.palm]
 kind = "palm"
 fronds = 24
 blade = [[0.0, 0.0, 0.0], [0.35, 0.1, 0.8], [0.7, -0.15, 1.0], [1.0, -0.5, 0.3]]
 width = 0.18
-# fan palms: shorter stiffer petioles each ending in a palmate fan, the dead leaves hanging in a
-# skirt down a quarter of the trunk (Washingtonia's petticoat)
 [habit.fan_palm]
 kind = "palm"
 fronds = 24
@@ -239,14 +182,11 @@ blade = [[0.0, 0.0, 0.0], [0.4, 0.15, 0.3], [0.7, 0.1, 0.3]]
 width = 0.1
 fan = 0.25
 skirt = [0.25, 0.3]
-# agave: a stemless rosette of 20 stiff leaves rising from the ground to the plant's height
 [habit.agave]
 kind = "rosette"
 fronds = 20
 blade = [[0.0, 0.0, 0.6], [0.5, 0.6, 1.0], [1.0, 1.0, 0.1]]
 width = 0.2
-# saguaro: a column a quarter of the spread in radius, its top rounded over the top tenth, three
-# arms from 45 % up rising to 80 % (Flora of North America, Carnegiea gigantea)
 [habit.saguaro]
 kind = "column"
 width = 0.25

@@ -1,7 +1,3 @@
-//! The skeleton: bones in a parent-first list, each with its rest head and tail in the figure's
-//! frame (rest rotations are all the identity, so a pose is each bone's turn from rest). A bone
-//! named `_l` gets a mirrored `_r` twin.
-
 use crate::defs::{BoneDef, Template};
 use crate::math::{add, mul, sub, Frame, Quat, V3};
 use crate::term::{eval3, Params};
@@ -11,9 +7,7 @@ use anyhow::{bail, Result};
 pub struct Bone {
     pub name: String,
     pub parent: Option<usize>,
-    /// rest head in the figure's frame (m)
     pub head: V3,
-    /// head to tail at rest (m)
     pub tail: V3,
 }
 
@@ -22,17 +16,14 @@ pub struct Skeleton {
     pub bones: Vec<Bone>,
 }
 
-/// the `_r` twin of a `_l` name
 pub fn twin(name: &str) -> Option<String> {
     name.strip_suffix("_l").map(|s| format!("{s}_r"))
 }
 
-/// a vector mirrored across the body's middle (y to -y)
 pub fn flip(v: V3) -> V3 {
     [v[0], -v[1], v[2]]
 }
 
-/// the template's bones with every `_l` bone followed by its `_r` twin
 pub fn expand(t: &Template) -> Vec<BoneDef> {
     let mut out = vec![];
     for b in &t.bones {
@@ -69,7 +60,6 @@ impl Skeleton {
             bones.push(Bone { name: d.name.clone(), parent, head, tail });
             rel.push(at);
         }
-        // a bone without a stated tail points at its first child
         for (i, d) in defs.iter().enumerate() {
             if d.tail.is_none() {
                 if let Some(c) = bones.iter().position(|b| b.parent == Some(i)) {
@@ -88,9 +78,6 @@ impl Skeleton {
         self.bones.iter().enumerate().filter(move |(_, b)| b.parent == Some(i)).map(|(j, _)| j)
     }
 
-    /// each bone's placement in the world: `body` places the figure, `shift` moves the root bones
-    /// in the figure's frame, `local` turns each bone from rest. A bone's frame maps a point given
-    /// from its rest head (rest-aligned) into the world.
     pub fn world(&self, local: &[Quat], shift: V3, body: &Frame) -> Vec<Frame> {
         let mut out: Vec<Frame> = Vec::with_capacity(self.bones.len());
         for (i, b) in self.bones.iter().enumerate() {
@@ -106,8 +93,6 @@ impl Skeleton {
         out
     }
 
-    /// the skinning frames: each maps a rest point in the figure's frame to where the bone has
-    /// carried it
     pub fn skinning(&self, world: &[Frame]) -> Vec<Frame> {
         world.iter().zip(&self.bones).map(|(w, b)| Frame { at: sub(w.at, w.rot.rotate(b.head)), rot: w.rot }).collect()
     }

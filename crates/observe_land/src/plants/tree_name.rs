@@ -1,8 +1,3 @@
-//! A tree's name read botanically: its genus and species from a botanical name (OSM species/taxon,
-//! an inventory's botanical field), else from a common name through the vernacular table, then its
-//! leaf type, leaf cycle and crown form from `defs/flora.toml` (species over cultivar words over genus).
-//! Not a concept: the tree concept calls it.
-
 use anyhow::{bail, Result};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -22,26 +17,20 @@ pub struct Traits {
 #[serde(deny_unknown_fields)]
 pub struct Flora {
     pub forms: Vec<String>,
-    /// form -> words in a cultivar or species name
     cultivar: BTreeMap<String, Vec<String>>,
     genus: BTreeMap<String, Traits>,
     species: BTreeMap<String, Traits>,
-    /// language -> vernacular phrase -> botanical name
     common: BTreeMap<String, BTreeMap<String, String>>,
 }
 
-/// what a tree's names resolve to
 #[derive(Default, Debug, PartialEq)]
 pub struct Named {
     pub genus: String,
-    /// "Genus epithet ..." when known botanically, else the name as given
     pub species: String,
     pub leaf: String,
     pub cycle: String,
     pub form: String,
-    /// where the form came from: species, cultivar or genus
     pub form_from: String,
-    /// the genus came from a common name through the vernacular table
     pub from_common: bool,
 }
 
@@ -78,18 +67,15 @@ impl Flora {
         Ok(f)
     }
 
-    /// the genus key of a word, case-insensitive
     fn genus_of(&self, w: &str) -> Option<&str> {
         self.genus.keys().find(|g| g.eq_ignore_ascii_case(w)).map(|g| g.as_str())
     }
 
-    /// the botanical name a common name denotes: the longest vernacular phrase in it (as whole words)
     fn vernacular(&self, name: &str) -> Option<&str> {
         let n = norm(name);
         if n.is_empty() {
             return None;
         }
-        // "Maple, Red" is also "Red Maple"
         let mut reads = vec![format!(" {n} ")];
         if let Some((head, rest)) = name.split_once(',') {
             reads.push(format!(" {} ", norm(&format!("{rest} {head}"))));
@@ -106,21 +92,17 @@ impl Flora {
         best.map(|b| b.1)
     }
 
-    /// resolve a tree's names: botanical species, genus, common name and cultivar, any of them empty
     pub fn name(&self, species: &str, genus: &str, common: &str, cultivar: &str) -> Named {
         let mut out = Named::default();
         let species = species.trim();
-        // a botanical name starts with its genus; an inventory may give the genus and the epithet apart
         let first = species.split_whitespace().next().unwrap_or("");
         let stated_genus = genus.split_whitespace().next().and_then(|g| self.genus_of(g));
         let (g, full): (Option<&str>, String) = if let Some(g) = self.genus_of(first) {
             (Some(g), format!("{g}{}", &species[first.len()..]))
         } else if let Some(g) = stated_genus {
-            // the species field holds the epithet alone (lower case), or a common name
             let epithet = species.chars().next().is_some_and(|c| c.is_lowercase());
             (Some(g), if epithet { format!("{g} {species}") } else { g.to_string() })
         } else {
-            // a common name: in its own field, or in the species field (OSM species:en, inventories)
             match self.vernacular(common).or_else(|| self.vernacular(species)) {
                 Some(bot) => {
                     out.from_common = true;
@@ -133,7 +115,6 @@ impl Flora {
         let Some(g) = g else { return out };
         out.genus = g.to_string();
         let gt = self.genus.get(g).cloned().unwrap_or_default();
-        // the longest species key the name starts with (a key is "Genus epithet")
         let key = norm(&out.species);
         let st = self.species.iter().filter(|(k, _)| {
             let k = norm(k);
@@ -146,7 +127,6 @@ impl Flora {
         let palm = gt.form.as_deref() == Some("palm");
         (out.form, out.form_from) = match (st.form, by_words, gt.form) {
             (Some(f), _, _) => (f, "species".into()),
-            // a palm has no cultivar of another form
             (None, Some(f), _) if !palm => (f, "cultivar".into()),
             (None, _, Some(f)) => (f, "genus".into()),
             _ => (String::new(), String::new()),

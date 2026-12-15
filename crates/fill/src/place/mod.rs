@@ -1,11 +1,3 @@
-//! Place: objects of any kind at an anchor's sites, as often as the observed ones of that kind
-//! stand there in this map. Along lines and over areas the spacing is measured on the groups
-//! (streets, lots, areas) that have any, and the share of groups that have any; at points the share
-//! of sites that have one. Too few observed and a cited default (one whose source covers the place
-//! first) is used, else nothing is placed (a ledger gap). A site with an observed or earlier filled one
-//! within reach gets none (no duplicates); every spot is asked of `check`. Each placed object is
-//! marked `filled_by = "place"`. The table is `defs/fill/place.toml`: a new kind is a row.
-
 mod emit;
 
 use crate::anchor::{self, Args, Shape, Site};
@@ -27,86 +19,57 @@ struct Def {
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Row {
-    /// the kind placed (a prop, element, opening, shrub, surface or marking kind)
     pub name: String,
-    /// several kinds drawn in the observed mix (equal shares when none is observed); empty: `name`
     #[serde(default)]
     pub kinds: Vec<String>,
-    /// prop | element | opening | shrub | surface | marking
     pub emit: String,
     pub anchor: String,
-    /// anchor options
     #[serde(default)]
     pub at: toml::Table,
-    /// site tags the row keeps (a value, `!value`, or `*` for any non-empty)
     #[serde(default)]
     pub when: BTreeMap<String, Vec<String>>,
-    /// kinds already in the map that count as this one (default: `name` and `kinds`)
     #[serde(default)]
     pub observed: Vec<String>,
-    /// an object within this distance (m) of a site stands at it
     pub reach: f64,
-    /// step (m) of the sites the observed ones are counted on, along lines and over areas
     #[serde(default)]
     pub probe: f64,
     pub min_samples: usize,
-    /// what is used when too few are observed: spacing (m) along lines, area (m²) per object over
-    /// areas, share of sites at points
     #[serde(default)]
     pub default: Vec<Cited>,
-    /// footprint radius (m) asked of `check`; 0: check's own for things on the ground (props,
-    /// shrubs, surfaces), none for things on walls, roofs or paint
     #[serde(default)]
     pub radius: f64,
-    /// it belongs where check would refuse it (a turning head on the carriageway, a tree pit under
-    /// its tree): not asked of check
     #[serde(default)]
     pub unchecked: bool,
-    /// sits at an existing object's anchor (e.g. leaf litter under a tree): still kept out of
-    /// buildings, carriageways, paths and door clearances, only allowed to overlap objects
     #[serde(default)]
     pub allow_overlap: bool,
-    /// width, depth, height (m)
     #[serde(default)]
     pub size: [f64; 3],
-    /// height (m) of its bottom (a sill, a bracket)
     #[serde(default)]
     pub z: f64,
-    /// elements: `z` counts from the site's own height (a roof's ridge) and not the ground
     #[serde(default)]
     pub on_top: bool,
-    /// distance (m) out from the anchor
     #[serde(default)]
     pub offset: f64,
-    /// face (the site's direction) or along (across it)
     #[serde(default)]
     pub yaw: String,
     #[serde(default)]
     pub attrs: BTreeMap<String, String>,
-    /// only beside objects an earlier row placed in this run (`beside` = along, out from them)
     #[serde(default)]
     pub with: String,
     #[serde(default)]
     pub beside: [f64; 2],
-    /// what could have observed the kind: sites it saw are measured and never filled; only the
-    /// sites it could not see are filled (none set: every site is unseen)
     #[serde(default)]
     pub seen_by: Option<Seen>,
-    /// claim kinds which, mapped completely by a source that answered (map meta known), make every
-    /// absent object of the row none: the row fills nothing there (SRC121, LOT163)
     #[serde(default)]
     pub known_by: Vec<String>,
-    /// the synthesis rows the row serves
     pub why: String,
 }
 
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Seen {
-    /// the observing stage logged one of these gaps: it did not look anywhere
     #[serde(default)]
     pub gaps: Vec<String>,
-    /// it cannot see under tree crowns
     #[serde(default)]
     pub crowns: bool,
 }
@@ -138,7 +101,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     Ok(())
 }
 
-/// the sites a row works on, at a step
 fn sites_of(c: &Ctx, row: &Row, step: f64, placed: &BTreeMap<String, Vec<Site>>, keep: bool) -> Result<anchor::Sites> {
     if !row.with.is_empty() {
         let list = placed
@@ -159,8 +121,6 @@ fn sites_of(c: &Ctx, row: &Row, step: f64, placed: &BTreeMap<String, Vec<Site>>,
     let need_tags = keep || row.attrs.values().any(|v| v.starts_with('@'));
     let a = Args { name: &row.anchor, step, offset: row.offset, opt: &row.at, when: Some(&row.when), need_tags };
     let mut s = anchor::sites(c.map, &a)?;
-    // only inside the map's square (when it has one): the sources' streets and lots run past it,
-    // its ground does not
     let h = c.map.meta.half_size;
     if h > 0.0 {
         s.list.retain(|x| x.p.x.abs() <= h && x.p.y.abs() <= h);
@@ -187,7 +147,6 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, map_crowns: O
             seen.add(h.p);
         }
     }
-    // the observed ones' median height and plan area stand in for the row's size
     let obs_h: Vec<f64> = have.iter().filter(|h| h.observed && h.height > 0.0).map(|h| h.height).collect();
     let obs_a: Vec<f64> = have.iter().filter(|h| h.observed && h.area > 0.0).map(|h| h.area).collect();
     let mut size = row.size;
@@ -199,8 +158,6 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, map_crowns: O
         size[0] = side;
         size[1] = side;
     }
-    // when no observed objects exist, n_obs is guaranteed 0: skip dead probe site generation when
-    // there is no cited default or when Line/Area anchors would immediately discard probe_all
     let static_shape = if !row.with.is_empty() { Some(Shape::Point) } else { anchor::shape_of(&row.anchor) };
     let skip_probe = seen.pts.is_empty()
         && (common::cited(c, &row.default).and_then(|d| common::num(&d.value)).is_none()
@@ -251,7 +208,6 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, map_crowns: O
         return Ok(vec![]);
     };
     let is_measured = n_obs >= row.min_samples;
-    // a default speaks for every site the row selects; a measure for the share of groups observed
     let group_share = if is_measured { group_share } else { 1.0 };
     let (sites, spacing) = match probe_shape {
         Shape::Line => (sites_of(c, row, rate, placed, keep)?, rate),
@@ -264,13 +220,11 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, map_crowns: O
             0.0,
         ),
     };
-    // which groups get any
     let mut groups: BTreeMap<usize, bool> = BTreeMap::new();
     let mut gq = Quota::default();
     for s in &sites.list {
         groups.entry(s.group).or_insert_with(|| groups_with.contains(&s.group) || gq.yes(group_share));
     }
-    // at points: the share of the free sites that makes the place's total reach the rate
     let free: Vec<bool> = if any.pts.is_empty() {
         vec![true; sites.list.len()]
     } else {
@@ -301,8 +255,6 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, map_crowns: O
         if sites.shape == Shape::Point && !q.yes(point_share) {
             continue;
         }
-        // on a wall or a corner: only where the wall is outside, not against a neighbour's;
-        // ground-level elements (such as doormats) also stay clear of carriageways
         if matches!(row.emit.as_str(), "element" | "opening") && !row.on_top {
             if check.in_building(gx::add(s.p, gx::mul(s.dir, crate::check::def().object_radius)), 0.0) {
                 *refused.entry("Building".into()).or_default() += 1;

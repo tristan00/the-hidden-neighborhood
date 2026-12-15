@@ -1,5 +1,3 @@
-//! Blocks: the land between streets, railways and water, inside the map square.
-
 use map::claims::matches;
 use map::gx;
 use observe::world::World;
@@ -10,9 +8,7 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 struct Def {
     rail_half_width: f64,
-    /// rail claims of these types cut blocks (not trams running in the street)
     rail_types: String,
-    /// water area types that are not land
     water: String,
 }
 

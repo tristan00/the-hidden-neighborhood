@@ -1,9 +1,3 @@
-//! Biogeographic species fallback and ecological wildlife population for maps whose game layer
-//! has no recorded wildlife (e.g. offline builds or missing GBIF occurrence records).
-//!
-//! Reads the single canonical table `defs/game/wildlife.toml` and partitions populated animals into
-//! compact mixed-species neighborhood kingdoms via `crate::kingdoms::partition`.
-
 use crate::game::{Animal, Den, GameLayer, Presence};
 use crate::ground::Ground;
 use crate::schema::{Map, Pt};
@@ -91,17 +85,14 @@ fn def() -> &'static WildlifeDef {
     crate::defs::once(&W, "game/wildlife")
 }
 
-/// whether `(lat, lon)` falls inside any `[lat_min, lat_max, lon_min, lon_max]` biogeographic box
 pub fn in_range(ranges: &[[f64; 4]], lat: f64, lon: f64) -> bool {
     ranges.iter().any(|r| lat >= r[0] && lat <= r[1] && lon >= r[2] && lon <= r[3])
 }
 
-/// urban wildlife species biogeographically expected around `(lat, lon)` (from `defs/game/wildlife.toml`)
 pub fn biogeographic_species(lat: f64, lon: f64) -> Vec<String> {
     let w = def();
     let mut out: Vec<String> = w.species.iter().filter(|s| in_range(&s.ranges, lat, lon)).map(|s| s.name.clone()).collect();
     if out.is_empty() {
-        // cosmopolitan urban fallback for polar/oceanic test coordinates
         if w.species.iter().any(|s| s.name == "brown_rat") {
             out.push("brown_rat".into());
         }
@@ -112,7 +103,6 @@ pub fn biogeographic_species(lat: f64, lon: f64) -> Vec<String> {
     out
 }
 
-/// deterministic lightweight PRNG (SplitMix64) for reproducible fallback placement
 struct Rng(u64);
 
 impl Rng {
@@ -190,7 +180,6 @@ fn ring_centroid(ring: &[Pt]) -> Pt {
     [sx / n as f64, sy / n as f64]
 }
 
-/// outer wall midpoints, outward normals, and lengths of a building polygon
 fn outer_walls(rings: &[Vec<Pt>]) -> Vec<(Pt, Pt, f64)> {
     let Some(r) = rings.first() else { return vec![] };
     if r.len() < 3 {
@@ -212,7 +201,6 @@ fn outer_walls(rings: &[Vec<Pt>]) -> Vec<(Pt, Pt, f64)> {
         .collect()
 }
 
-/// point-to-segment distance
 fn dist_to_seg(p: Pt, a: Pt, b: Pt) -> f64 {
     let (vx, vy) = (b[0] - a[0], b[1] - a[1]);
     let l2 = vx * vx + vy * vy;
@@ -223,7 +211,6 @@ fn dist_to_seg(p: Pt, a: Pt, b: Pt) -> f64 {
     dist(p, [a[0] + t * vx, a[1] + t * vy])
 }
 
-/// apportion `total` integer slots proportionally to `weights` (largest-remainder method)
 fn apportion(total: usize, weights: &[f64]) -> Vec<usize> {
     let sum: f64 = weights.iter().sum();
     if sum <= 0.0 || total == 0 {
@@ -249,9 +236,6 @@ struct Cand {
     score: f64,
 }
 
-/// ensure `layer` has realistic ecological wildlife, concealed dens, and compact neighborhood
-/// kingdoms when it was built with no dens and no animals (e.g. offline or GBIF-miss maps).
-/// Returns `true` if wildlife was populated, `false` if the layer already had dens or animals.
 pub fn ensure_populated(map: &Map, layer: &mut GameLayer) -> bool {
     if !layer.animals.is_empty() || !layer.dens.is_empty() {
         return false;
@@ -262,7 +246,6 @@ pub fn ensure_populated(map: &Map, layer: &mut GameLayer) -> bool {
         return false;
     }
 
-    // update presence records cleanly (preserving any existing species list order)
     if layer.species.is_empty() {
         layer.species = w
             .species
@@ -282,7 +265,6 @@ pub fn ensure_populated(map: &Map, layer: &mut GameLayer) -> bool {
     let lim = (map.meta.half_size - EDGE_MARGIN_M).max(4.0);
     let in_bounds = |p: Pt| p[0].abs() < lim && p[1].abs() < lim;
 
-    // precompute building and water bounding boxes for fast containment checks
     let bld_bb: Vec<[f64; 4]> = map
         .buildings
         .iter()
@@ -334,7 +316,6 @@ pub fn ensure_populated(map: &Map, layer: &mut GameLayer) -> bool {
         .map(|t| t.p)
         .collect();
 
-    // precompute concealed cover spots (shrubs, hedges, scrub/forest edges) for ground burrows/earths/setts
     let mut cover_spots: Vec<(Pt, Pt, String, f64)> = Vec::new();
     for (si, sh) in map.shrubs.iter().enumerate() {
         let Some(ring) = sh.rings.first() else { continue };
@@ -490,7 +471,6 @@ pub fn ensure_populated(map: &Map, layer: &mut GameLayer) -> bool {
                             }
                         }
                     }
-                    // culverts and storm drains are prime concealed burrows for urban rats
                     for (di, &dp) in drain_pts.iter().enumerate() {
                         if !in_water(dp) && !in_building(dp) {
                             cands.push(Cand { p: dp, z: ground_at(dp), facing: [1.0, 0.0], from: format!("drain:{di}"), score: -4.0 });
@@ -523,7 +503,6 @@ pub fn ensure_populated(map: &Map, layer: &mut GameLayer) -> bool {
                     }
                 }
                 "ground" => {
-                    // concealed burrows/setts tucked into shrubs, hedges, or scrub cover (never exposed lawns)
                     for &(p, facing, ref from, score) in &cover_spots {
                         cands.push(Cand { p, z: ground_at(p), facing, from: from.clone(), score });
                     }
@@ -595,7 +574,6 @@ pub fn ensure_populated(map: &Map, layer: &mut GameLayer) -> bool {
         return false;
     }
 
-    // spawn area-scaled individuals from dens (identical logic to game::wildlife::population)
     let mut animals: Vec<Animal> = Vec::new();
     for s in w.species.iter().filter(|s| present_names.iter().any(|n| n == &s.name)) {
         let mine: Vec<usize> = dens.iter().enumerate().filter(|(_, d)| d.species == s.name).map(|(i, _)| i).collect();
@@ -728,7 +706,6 @@ mod tests {
         assert!(layer.dens.len() >= 20, "expected >=20 dens, got {}", layer.dens.len());
         assert!(layer.animals.len() >= 35, "expected >=35 animals, got {}", layer.animals.len());
         assert!(layer.kingdoms.len() >= 3, "expected >=3 kingdoms, got {}", layer.kingdoms.len());
-        // calling a second time is a no-op
         assert!(!ensure_populated(&map, &mut layer));
     }
 }

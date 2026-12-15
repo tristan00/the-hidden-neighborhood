@@ -1,11 +1,3 @@
-//! OGC WFS (1.0/1.1/2.0) GetFeature answers in GML (2, 3.1, 3.2) over a box, in any coordinate
-//! system with an EPSG code, reprojected to lon/lat. Many national registers answer only GML:
-//! Spain's Catastro, Italy's Agenzia delle Entrate, Toscana's building volumes, the German states'
-//! ALKIS vereinfacht. A feature's properties become fields named by the path of local element
-//! names (`dateOfConstruction.DateOfEvent.beginning`), an element's XML attributes `path@name`, a
-//! repeated element `path[2]`...; its geometry (the first, or the one the manifest names) becomes
-//! the claim's. Records become claims through the manifest's rules, as in the features adapter.
-
 pub mod xml;
 
 use sources_core::reproject::{self, epsg_of, Runner};
@@ -24,51 +16,31 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// one GetFeature over a box: {minx} {miny} {maxx} {maxy} (the box in `box_crs`, easting or
-    /// longitude first: write them in the order the service wants), {s} {w} {n} {e} (degrees,
-    /// WGS 84), {count} {start} (paging)
     url: String,
-    /// the EPSG code of the answer's coordinates (each geometry's srsName must agree)
     crs: u32,
-    /// the order of the answer's positions: "xy" (easting or longitude first) or "yx"
     axis: String,
-    /// the EPSG code of {minx}..{maxy}; the answer's when absent
     #[serde(default)]
     box_crs: Option<u32>,
-    /// features per page; 0: one request per box (the answer must then say it holds them all)
     #[serde(default)]
     page: usize,
-    /// pages read at most; more than that is an error, not a silent cut
     max_pages: usize,
-    /// the property holding the geometry (its field path); the feature's first geometry when absent
     #[serde(default)]
     geometry: Option<String>,
-    /// request headers (Spain's Catastro answers an HTML error page to clients that do not name
-    /// a browser in User-Agent)
     #[serde(default)]
     headers: BTreeMap<String, String>,
-    /// boxes asked at once, when the service allows fewer than defs net.toml per_host (Catastro
-    /// drops connections beyond two at once)
     #[serde(default)]
     parallel: Option<usize>,
-    /// seconds the service may take to answer, when longer than defs net.toml allows (Catastro
-    /// takes about a minute over a place's square)
     #[serde(default)]
     answer_s: Option<u64>,
-    /// how coordinates are reprojected (needed unless the answer and the box are in EPSG 4326)
     #[serde(default)]
     reproject: Option<Runner>,
 }
 
-/// how answers are read (`defs/gml.toml`)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// bytes of an answer's start searched for an HTML page (a service's error page)
     page_sniff_bytes: usize,
-    /// bytes of a document's start searched for the encoding its XML declaration states
     declaration_bytes: usize,
-    /// characters of the text after an unterminated entity shown in the error
     entity_excerpt: usize,
 }
 
@@ -86,14 +58,11 @@ fn is_gml(n: &Node) -> bool {
     n.ns.starts_with("http://www.opengis.net/gml")
 }
 
-/// GET with the manifest's headers, answer time and requests in flight (`net::get_req`); 404 fails
 fn get(url: &str, p: &Params) -> Result<Vec<u8>> {
     let rq = net::Req { headers: p.headers.clone(), answer_s: p.answer_s, parallel: p.parallel, named: true, range: None };
     net::get_req(url, &rq)?.ok_or_else(|| anyhow!("404 from {url}"))
 }
 
-/// positions in one element: posList, pos, coordinates (GML 2), coord (GML 2), as x/y pairs in
-/// the order written
 fn positions(n: &Node, dim: usize, out: &mut Vec<[f64; 2]>) -> Result<()> {
     let dim_of = |e: &Node| e.attr("srsDimension").and_then(|d| d.parse::<usize>().ok()).unwrap_or(dim);
     let nums = |t: &str| -> Result<Vec<f64>> { t.split_whitespace().map(|x| x.parse::<f64>().with_context(|| format!("bad coordinate {x}"))).collect() };
@@ -132,18 +101,14 @@ fn positions(n: &Node, dim: usize, out: &mut Vec<[f64; 2]>) -> Result<()> {
     Ok(())
 }
 
-/// what a geometry holds, in the answer's coordinates
 #[derive(Debug, Default)]
 struct Shape {
     points: Vec<[f64; 2]>,
     lines: Vec<Vec<[f64; 2]>>,
-    /// polygons: exterior ring first
     areas: Vec<Vec<Vec<[f64; 2]>>>,
-    /// arc segments read as their control points (start, middle, end)
     arcs: usize,
 }
 
-/// a curve's positions: a LineString, a Curve's segments in turn, or a Ring's members
 fn curve(n: &Node, dim: usize, arcs: &mut usize) -> Result<Vec<[f64; 2]>> {
     let mut out: Vec<[f64; 2]> = vec![];
     let join = |seg: Vec<[f64; 2]>, out: &mut Vec<[f64; 2]>| {
@@ -198,7 +163,6 @@ fn polygon(n: &Node, dim: usize, arcs: &mut usize) -> Result<Vec<Vec<[f64; 2]>>>
     Ok(rings)
 }
 
-/// the members of an aggregate: `xMember` elements each hold one, `xMembers` several
 fn members(n: &Node) -> impl Iterator<Item = &Node> {
     n.kids.iter().filter(|m| m.name.ends_with("Member") || m.name.ends_with("Members")).flat_map(|m| m.kids.iter())
 }
@@ -231,12 +195,10 @@ fn shape(n: &Node, dim: usize, out: &mut Shape) -> Result<()> {
     Ok(())
 }
 
-/// the srsName on a geometry or the first of its descendants that names one
 fn srs_name(n: &Node) -> Option<&str> {
     n.attr("srsName").or_else(|| n.kids.iter().find_map(srs_name))
 }
 
-/// one feature's fields and its geometries (field path of the property, geometry element)
 fn flatten<'a>(n: &'a Node, path: &str, fields: &mut BTreeMap<String, Value>, geoms: &mut Vec<(String, &'a Node)>) {
     let put = |k: String, v: String, fields: &mut BTreeMap<String, Value>| {
         let mut key = k.clone();
@@ -255,7 +217,6 @@ fn flatten<'a>(n: &'a Node, path: &str, fields: &mut BTreeMap<String, Value>, ge
         if is_gml(k) && k.name == "boundedBy" {
             continue;
         }
-        // a nil element states nothing
         if k.attr_ns(XSI, "nil") == Some("true") {
             continue;
         }
@@ -273,8 +234,6 @@ fn flatten<'a>(n: &'a Node, path: &str, fields: &mut BTreeMap<String, Value>, ge
     }
 }
 
-/// the features of a WFS answer: members of the collection (a member holding a collection, as
-/// WFS 2.0 joins answer, is read through)
 fn features(root: &Node, out: &mut Vec<Node>) -> Result<()> {
     if root.name.contains("Exception") {
         bail!("service exception: {}", root.all_text().split_whitespace().collect::<Vec<_>>().join(" "));
@@ -299,7 +258,6 @@ fn features(root: &Node, out: &mut Vec<Node>) -> Result<()> {
     Ok(())
 }
 
-/// every page over one request box: (answers, all cached)
 fn fetch_box(p: &Params, url0: &str, cache: &std::path::Path) -> Result<(Vec<Node>, bool)> {
     let mut feats: Vec<Node> = vec![];
     let mut hit = true;
@@ -316,7 +274,6 @@ fn fetch_box(p: &Params, url0: &str, cache: &std::path::Path) -> Result<(Vec<Nod
             if head.contains("<html") || head.contains("<!doctype html") {
                 bail!("service answered a web page: {}", net::excerpt(&b));
             }
-            // a service error is not cached
             features(&xml::parse(&b).with_context(|| format!("answer to {url}: {}", net::excerpt(&b)))?, &mut vec![]).with_context(|| url.clone())?;
             Ok(b)
         })?;
@@ -325,7 +282,6 @@ fn fetch_box(p: &Params, url0: &str, cache: &std::path::Path) -> Result<(Vec<Nod
         let mut got = vec![];
         features(&root, &mut got)?;
         let k = got.len();
-        // the answer must hold every match (servers cap answers silently at their own count)
         let matched = root.attr("numberMatched").and_then(|x| x.parse::<usize>().ok());
         feats.extend(got);
         if p.page == 0 {
@@ -365,15 +321,11 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         .iter()
         .zip(&native)
         .map(|(&(s, w, n, e), &(x0, y0, x1, y1))| {
-            // seven decimals: a centimetre in degrees, less in metres (Agenzia delle Entrate answers
-            // 'Richiesta non valida' to the 17 digits of a full float)
             let f = |v: f64| format!("{v:.7}");
             let url = p.url.replace("{minx}", &f(x0)).replace("{miny}", &f(y0)).replace("{maxx}", &f(x1)).replace("{maxy}", &f(y1));
             url.replace("{s}", &f(s)).replace("{w}", &f(w)).replace("{n}", &f(n)).replace("{e}", &f(e)).replace("{count}", &p.page.to_string())
         })
         .collect();
-    // the boxes in parallel, as many at once as one host is asked (defs net.toml per_host, or the
-    // service's own limit): slow registers answer each box in tens of seconds
     for chunk in urls.chunks(p.parallel.unwrap_or(net::def().per_host).clamp(1, net::def().per_host.max(1))) {
         let got: Vec<Result<(Vec<Node>, bool)>> = std::thread::scope(|sc| {
             let hs: Vec<_> = chunk.iter().map(|u| sc.spawn(|| fetch_box(&p, u, &cache))).collect();
@@ -385,7 +337,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             all.extend(feats);
         }
     }
-    // a feature crossing tiles comes once per tile
     let mut seen = std::collections::BTreeSet::new();
     let mut recs: Vec<(String, BTreeMap<String, Value>, Shape, &str)> = vec![];
     let (mut no_geom, mut arcs) = (0, 0);
@@ -427,7 +378,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         };
         recs.push((gid.unwrap_or_else(|| format!("{i}")), fields, sh, kind));
     }
-    // every position to lon/lat in one transformation
     let mut xy: Vec<f64> = vec![];
     let each = |sh: &Shape, f: &mut dyn FnMut(&[f64; 2])| {
         sh.points.iter().for_each(&mut *f);

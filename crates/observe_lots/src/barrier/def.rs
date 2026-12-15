@@ -1,5 +1,3 @@
-//! The barrier concept's definition (`defs/concepts/barrier.toml`), one struct per detector.
-
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -9,7 +7,6 @@ pub struct Kind {
     pub height: f64,
 }
 
-/// hedges along lot lines seen in the canopy height
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hedge {
@@ -17,19 +14,15 @@ pub struct Hedge {
     pub band: String,
     pub vegetation_class: String,
     pub height: [f64; 2],
-    /// a lot-line point has a hedge when such vegetation is this close
     pub reach: f64,
-    /// no vegetation of tree height within this distance (a crown's tapering edge is not a hedge)
     pub clear: f64,
     pub sample: f64,
     pub min_len: f64,
 }
 
-/// hedges from narrow strips of hedge-high vegetation anywhere (not only on lot lines)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Strip {
-    /// (raster, band) of the surface height, the first that exists
     pub canopy: Vec<(String, String)>,
     pub classes: Vec<String>,
     pub height: [f64; 2],
@@ -39,11 +32,9 @@ pub struct Strip {
     pub fill: f64,
 }
 
-/// each barrier's own lidar, measured across its line at samples along it
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Measure {
-    /// a line the lidar sees the ground through and at most this thick (m) is no hedge
     pub open_thickness: f64,
     pub raster: String,
     pub height_band: String,
@@ -67,8 +58,6 @@ pub struct Measure {
     pub max_thickness: f64,
 }
 
-/// the surface-height profile across a barrier (LOT49): ridge over the ground either side, width at
-/// half its height, green at its top
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
@@ -90,12 +79,10 @@ pub struct Profile {
 pub struct Imagery {
     pub classes: Vec<String>,
     pub hedge_min: f64,
-    /// the aerial cover's height layer and the least height (m) of foliage that stands
     pub height_layer: String,
     pub min_height: f64,
 }
 
-/// the line detector on lidar returns at fence height (`hough.rs`)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lines {
@@ -145,7 +132,6 @@ pub struct Lines {
     pub q_height: f64,
 }
 
-/// a second fence test for dense surveys: long, open sky, continuous
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dense {
@@ -187,7 +173,6 @@ pub struct Merge {
     pub hedge_angle_deg: f64,
 }
 
-/// a tall line along a building wall is its eave or its wall, not a fence (LOT48)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Eave {
@@ -198,8 +183,6 @@ pub struct Eave {
     pub share: f64,
 }
 
-/// fences along lot lines, seen in the lidar: returns at fence height along a lot line more often
-/// than in the yards beside it
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LotLidar {
@@ -218,7 +201,6 @@ pub struct LotLidar {
     pub min_hits: f64,
 }
 
-/// retaining walls where the lidar's ground steps (LOT56)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Steps {
@@ -239,7 +221,6 @@ pub struct Steps {
     pub max_rms: f64,
 }
 
-/// barriers drawn as polygons (walls, hedges): their centreline (LOT61)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Areas {
@@ -250,7 +231,6 @@ pub struct Areas {
     pub min_len: f64,
 }
 
-/// fusion across tiers (LOT41): a lower tier's line along a higher tier's is the same barrier
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fusion {
@@ -267,7 +247,6 @@ pub struct Fusion {
     pub cell: f64,
 }
 
-/// a lidar barrier this low, standing beside a carriageway and parallel to it, is a guard rail
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GuardRail {
@@ -310,10 +289,7 @@ pub struct Def {
     pub wall_kinds: String,
     pub open_forms: String,
     pub plinth_height: f64,
-    /// source attributes kept on the barrier as they are stated (species, genus, ...)
     pub keep_attrs: Vec<String>,
-    /// the kind a retaining wall seen in the ground's steps gets
     pub retaining_kind: String,
-    /// cell of the masks the detectors test points against (m)
     pub mask_cell: f64,
 }

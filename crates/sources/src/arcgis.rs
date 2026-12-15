@@ -1,10 +1,3 @@
-//! ArcGIS discovery: find the layer that holds a kind of object (parcels, fences, trees, buildings)
-//! for any place by searching the ArcGIS Online catalogue, then read it by tile. Nothing here names
-//! a city or a country: the manifest says what to search for and how to recognise a plausible layer.
-//!
-//! Failures are never narrowed silently: a candidate whose details or count cannot be read fails the
-//! source, and so does a tile that cannot be fetched.
-
 use sources_core::catalogue::{get_json, search_items, Refused, Search};
 use sources_core::Got;
 use map::claims::{Claim, Geom};
@@ -20,86 +13,54 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
     kind: String,
-    /// polygon, line or point
     geometry: String,
-    /// the catalogue search; none when only pinned layers are read
     #[serde(default)]
     search: Option<Search>,
-    /// layers an earlier harvest found, listed with the box each covers (an index file under
-    /// sources/index/): those whose box holds the place are candidates besides the search's
     #[serde(default)]
     pinned: Option<PinnedRef>,
     layer_words: Vec<String>,
-    /// a layer whose item title, layer name or URL holds one of these is another thing (planned
-    /// sites, priorities, models of the kind): never a candidate
     #[serde(default)]
     layer_not_words: Vec<String>,
-    /// exact field names that hold a personal word but are not about a person (a tree's common name)
     #[serde(default)]
     not_personal: Vec<String>,
-    /// claim attribute -> candidate field names, in order of preference
     fields: BTreeMap<String, Vec<String>>,
-    /// claim attribute -> words its field's values must contain (the field is chosen by its values)
     #[serde(default)]
     field_words: BTreeMap<String, Vec<String>>,
-    /// a field is taken only when at least this share of values contain one of its words
     field_share: f64,
-    /// claim attribute -> ordered [our value, [words]]; records matching none are dropped (the
-    /// attribute says what the object is: a layer of "trees" holding stumps and planting sites)
     #[serde(default)]
     values: BTreeMap<String, Vec<(String, Vec<String>)>>,
-    /// claim attribute -> word table (sources_core::lexicon): the publisher's words become the
-    /// map's, a value stating nothing is dropped, an unlisted one is kept as `<attr>_unread`; the
-    /// record is kept either way (an attribute describing the object, not saying what it is)
     #[serde(default)]
     words: BTreeMap<String, Lex>,
-    /// attributes computed from other attributes of the record: attribute -> [operator, operand,
-    /// operand] as in a manifest rule's `derive`, the operands naming attributes (or numbers);
-    /// attributes whose name starts with `_` are working values, never emitted
     #[serde(default)]
     derive: BTreeMap<String, (String, Value, Value)>,
-    /// claim attribute -> words; a record whose value starts with one is dropped ([] = drop when present)
     #[serde(default)]
     exclude: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     set: BTreeMap<String, Value>,
-    /// claim attribute -> ordered [value, [words]]: a layer with no field for the attribute whose
-    /// name holds a word states that value for each of its records (a layer named "Fences")
     #[serde(default)]
     layer_values: BTreeMap<String, Vec<(String, Vec<String>)>>,
-    /// plausible median size: area m² (polygon), length m (line), nearest-neighbour spacing m (point)
     size: [f64; 2],
     min_features: usize,
     page_size: usize,
     max_split_depth: u32,
-    /// fields with these words are never requested (owners, mailing addresses)
     personal_words: Vec<String>,
-    /// other plausible layers add attributes to this layer's objects
     attrs_from_others: bool,
-    /// a field with a coded-value domain gives the code's name from the layer's own definition
-    /// (species codes whose names the layer holds)
     #[serde(default)]
     domains: bool,
 }
 
-/// an index of pinned layers, and which of its entries this manifest takes
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 struct PinnedRef {
-    /// path from the repository root
     file: String,
-    /// only entries of this kind (an index may list several kinds); all when absent
     #[serde(default)]
     kind: Option<String>,
 }
 
-/// one pinned layer: its URL, title, the box [south, west, north, east] it covers, and claim
-/// attribute -> field for the fields its publisher names (taken over the manifest's candidates)
 #[derive(Deserialize, Clone, Debug)]
 pub struct Pinned {
     pub url: String,
@@ -109,8 +70,6 @@ pub struct Pinned {
     pub kind: Option<String>,
     #[serde(default)]
     pub fields: BTreeMap<String, String>,
-    /// claim attribute -> word table for this layer's own words or codes (taken over the
-    /// manifest's): a county's use codes and its residential rule, its wall words
     #[serde(default)]
     pub words: BTreeMap<String, Lex>,
 }
@@ -127,7 +86,6 @@ fn holds(b: &[f64; 4], lat: f64, lon: f64) -> bool {
 
 type Domains = BTreeMap<String, BTreeMap<String, String>>;
 
-/// the coded-value domains of a layer's fields: field -> code -> name
 fn coded_domains(l: &Layer, key: &str) -> Result<Domains> {
     let path = net::cache_root().join("discover").join(key).join("domains").join(format!("{}.json", net::hash8(&l.url)));
     let (v, _) = net::cached_json(&path, || {
@@ -151,10 +109,8 @@ struct Layer {
     name: String,
     fields: Vec<String>,
     oid: Option<String>,
-    /// the fields a pinned entry names for attributes (they take precedence)
     #[serde(default)]
     pinned_fields: BTreeMap<String, String>,
-    /// the word tables a pinned entry gives for its own values (they take precedence)
     #[serde(default)]
     pinned_words: BTreeMap<String, Lex>,
 }
@@ -167,14 +123,10 @@ fn esri_geom(p: &Params) -> &'static str {
     }
 }
 
-
-
-
 fn is_layer_url(u: &str) -> bool {
     u.rsplit('/').next().is_some_and(|x| x.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// candidate layer URLs: item URLs that are layers, or the layers of item services whose names match
 fn candidates(p: &Params, items: &[Value], key: &str, dead: &mut Vec<String>) -> Result<Vec<(String, String)>> {
     let words: Vec<String> = p.layer_words.iter().map(|w| w.to_lowercase()).collect();
     let name_ok = |n: &str| {
@@ -220,7 +172,6 @@ fn candidates(p: &Params, items: &[Value], key: &str, dead: &mut Vec<String>) ->
             None => true,
         }
     });
-    // the same layer over http and https is one layer
     let mut seen = BTreeSet::new();
     all.retain(|(u, _)| seen.insert(u.replace("http://", "https://")));
     Ok(all)
@@ -255,7 +206,6 @@ fn count(l: &Layer, b: (f64, f64, f64, f64), key: &str) -> Result<u64> {
     let url = format!("{}/query?where=1%3D1&{}&returnCountOnly=true&f=json", l.url, env(b));
     let path = net::cache_root().join("discover").join(key).join("count").join(format!("{}.json", net::hash8(&url)));
     let (v, _) = net::cached_json(&path, || match net::get_opt(&url)? {
-        // a tile-only service has no query: it holds nothing we can read
         None => Ok(json!({"count": 0})),
         Some(b) => {
             let v: Value = serde_json::from_slice(&b).with_context(|| format!("count of {}: {}", l.url, net::excerpt(&b)))?;
@@ -273,7 +223,6 @@ fn personal(p: &Params, f: &str) -> bool {
     !p.not_personal.iter().any(|n| n.eq_ignore_ascii_case(f)) && p.personal_words.iter().any(|w| u.contains(w.as_str()))
 }
 
-/// every candidate field of every attribute that the layer has, plus its id
 fn out_fields(p: &Params, l: &Layer) -> Vec<String> {
     let mut v: Vec<String> = p.fields.values().flatten().chain(l.pinned_fields.values()).filter_map(|c| l.fields.iter().find(|f| f.eq_ignore_ascii_case(c)).cloned()).filter(|f| !personal(p, f)).collect();
     if let Some(o) = &l.oid {
@@ -292,10 +241,8 @@ fn signed_area(r: &[P]) -> f64 {
     r.windows(2).map(|w| w[0].x * w[1].y - w[1].x * w[0].y).sum::<f64>() / 2.0
 }
 
-/// Esri JSON geometry -> geometries (polylines may give several)
 fn esri_to_geoms(g: &Value, proj: &Proj) -> Vec<Geom> {
     if let Some(rings) = g["rings"].as_array() {
-        // outer rings are clockwise in Esri JSON
         let mut polys: Vec<Polygon> = vec![];
         let mut holes = vec![];
         for r in rings {
@@ -327,7 +274,6 @@ fn esri_to_geoms(g: &Value, proj: &Proj) -> Vec<Geom> {
     vec![]
 }
 
-/// all features of a layer in a box, splitting the box when the server caps the answer
 fn query_box(p: &Params, l: &Layer, b: (f64, f64, f64, f64), depth: u32, flds: &str) -> Result<Vec<Value>> {
     let url = format!("{}/query?where=1%3D1&{}&outFields={}&returnGeometry=true&outSR=4326&f=json&resultRecordCount={}", l.url, env(b), urlenc(flds), p.page_size);
     let v = get_json(&url)?;
@@ -348,7 +294,6 @@ fn query_box(p: &Params, l: &Layer, b: (f64, f64, f64, f64), depth: u32, flds: &
     Ok(feats)
 }
 
-/// features of a layer over the place, read by tile and cached; deduplicated by id
 fn features(m: &Manifest, p: &Params, l: &Layer, proj: &Proj, half: f64) -> Result<(Vec<(String, Value, Value)>, bool)> {
     let flds = out_fields(p, l);
     let flds_s = if flds.is_empty() { "*".to_string() } else { flds.join(",") };
@@ -380,8 +325,6 @@ fn features(m: &Manifest, p: &Params, l: &Layer, proj: &Proj, half: f64) -> Resu
     Ok((out, all_hit))
 }
 
-/// for each attribute, the layer field that carries it: the first candidate present, or, when the
-/// attribute has words, the candidate whose values contain them most often
 fn choose_fields(p: &Params, l: &Layer, feats: &[(String, Value, Value)]) -> BTreeMap<String, String> {
     let mut out: BTreeMap<String, String> = l.pinned_fields.iter().filter_map(|(a, f)| Some((a.clone(), l.fields.iter().find(|x| x.eq_ignore_ascii_case(f))?.clone()))).collect();
     for (attr, cands) in &p.fields {
@@ -491,7 +434,6 @@ fn median_size(p: &Params, cs: &[Claim]) -> f64 {
         "polygon" => cs.iter().filter_map(|c| c.area().map(|a| a.unsigned_area())).collect(),
         "line" => cs.iter().filter_map(|c| c.line().map(|l| map::gx::length(l))).collect(),
         _ => {
-            // records at one spot (several signs on one post) are one place: spacing between places
             let mut pts: Vec<P> = cs.iter().filter_map(|c| c.point()).collect();
             pts.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
             pts.dedup_by(|a, b| map::gx::dist(*a, *b) < 1e-6);
@@ -506,7 +448,6 @@ fn median_size(p: &Params, cs: &[Claim]) -> f64 {
     }
 }
 
-/// whether a layer can ever supply an attribute for every key required by `p.values`
 fn can_satisfy_values(p: &Params, l: &Layer) -> bool {
     let name = l.name.to_uppercase();
     p.values.keys().all(|attr| {
@@ -520,10 +461,7 @@ fn can_satisfy_values(p: &Params, l: &Layer) -> bool {
 pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let p: Params = serde_json::from_value(m.params.clone()).with_context(|| format!("{} params", m.id))?;
     let bbox = proj.bbox(half);
-    // discovery (search, candidates, counts) is done once per place and cached with its findings
-    // the search's place names are part of what was searched
     let places = sources_core::geocode::place_names(proj.lat0, proj.lon0)?;
-    // an edited index (a layer added, a field map corrected) is a new discovery
     let pinned_text = match &p.pinned {
         Some(r) => std::fs::read_to_string(map::defs::root().join(&r.file)).unwrap_or_default(),
         None => String::new(),
@@ -534,7 +472,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             Some(s) => search_items(s, proj.lat0, proj.lon0, &m.id)?,
             None => vec![],
         };
-        // candidates a publisher has taken down or that do not answer are listed in the ledger, not fatal
         let mut dead = vec![];
         let mut cands = candidates(&p, &items, &m.id, &mut dead)?;
         let pins: Vec<Pinned> = match &p.pinned {
@@ -571,7 +508,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                 Err(e) => dead.push(format!("{e:#}")),
             }
         }
-        // the fullest layer first
         ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.url.cmp(&b.1.url)));
         Ok(json!({"items": items.len(), "ranked": ranked, "dead": dead}))
     })?;
@@ -585,8 +521,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             rejected.push(format!("{} (no field for required values)", l.name));
             continue;
         }
-        // a layer whose server refuses to return its features here is a dead candidate, like one
-        // whose details cannot be read; a network failure still fails the source
         let (feats, hit) = match features(m, &p, l, proj, half) {
             Ok(f) => f,
             Err(e) if e.chain().any(|x| x.downcast_ref::<Refused>().is_some()) => {
@@ -610,7 +544,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     if p.attrs_from_others {
         let own = choose_fields(&p, &layer, &feats);
         for (_, l) in ranked.iter().filter(|(_, l)| l.url != layer.url) {
-            // only a layer that carries an attribute the chosen one lacks is read
             let adds = p.fields.iter().any(|(a, cands)| !own.contains_key(a) && cands.iter().any(|c| l.fields.iter().any(|f| f.eq_ignore_ascii_case(c))));
             if !adds {
                 continue;
@@ -632,9 +565,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     Ok(Got::Claims(claims, hit, format!("layer {} ({}).{refused} {}", layer.name, layer.url, dead_note(&dead))))
 }
 
-/// Each pinned layer of a manifest asked at the centre of its own box: whether it still answers
-/// there and how many features it holds within `half` metres (every layer an earlier harvest
-/// found is checked inside its own coverage). (url, outcome, count, note) per entry.
 pub fn check_pinned(m: &Manifest, half: f64) -> Result<Vec<(String, &'static str, u64, String)>> {
     let p: Params = serde_json::from_value(m.params.clone()).with_context(|| format!("{} params", m.id))?;
     let Some(r) = &p.pinned else { anyhow::bail!("{}: no pinned layers", m.id) };
@@ -673,19 +603,15 @@ mod tests {
         map::defs::init(&root);
         let m: Manifest = serde_json::from_str(&std::fs::read_to_string(root.join("sources/hardscape_arcgis.json")).unwrap()).unwrap();
         let p: Params = serde_json::from_value(m.params.clone()).unwrap();
-        // A statewide impervious layer whose only matching candidate field is blocked or absent
         let untyped = test_layer("Impervious Surface (2015)", &["OBJECTID", "ClassName", "IS_yn"]);
         assert!(!can_satisfy_values(&p, &untyped));
-        // A true planimetric layer carrying SUBTYPE qualifies
         let typed = test_layer("Planimetric Impervious", &["OBJECTID", "SUBTYPE"]);
         assert!(can_satisfy_values(&p, &typed));
-        // claims_of drops features missing a required `values` attribute
         let geom = json!({"rings": [[[-75.02, 39.48], [-75.019, 39.48], [-75.019, 39.481], [-75.02, 39.481], [-75.02, 39.48]]]});
         let feats = vec![("1".into(), json!({"OBJECTID": 1}), geom.clone())];
         let proj = Proj::new(39.48, -75.02);
         let cs = claims_of(&m, &p, &untyped, &feats, &proj, false, &Domains::new()).unwrap();
         assert!(cs.is_empty());
-        // and keeps features whose SUBTYPE matches `values`
         let feats_ok = vec![
             ("1".into(), json!({"OBJECTID": 1, "SUBTYPE": "Patio"}), geom.clone()),
             ("2".into(), json!({"OBJECTID": 2, "SUBTYPE": "Building"}), geom),

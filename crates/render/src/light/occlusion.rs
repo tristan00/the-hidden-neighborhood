@@ -1,8 +1,3 @@
-//! Sky occlusion baked per vertex at load: how much of the sky a vertex sees past the solid pieces
-//! around it (walls and ground in courts and narrow streets, under eaves), from rays cast against a
-//! raster of the solids' heights. It darkens only the light from the sky (the shader multiplies the
-//! ambient term by it), the same for every view.
-
 use rayon::prelude::*;
 use render_kit::Mesh;
 use serde::Deserialize;
@@ -11,7 +6,6 @@ use std::f64::consts::TAU;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// fast non-cryptographic hasher for integer spatial keys
 #[derive(Default)]
 struct FxHasher(u64);
 
@@ -52,7 +46,6 @@ pub struct OcclusionDef {
     pub bearings: usize,
 }
 
-/// the highest solid surface over each cell (map coordinates)
 pub struct Raster {
     x0: f64,
     y0: f64,
@@ -99,9 +92,6 @@ fn raster_tri(t: &[[f32; 3]], x0: f64, y0: f64, inv_cell: f64, step: f64, nx: us
     }
 }
 
-/// the raster of the solid meshes, sampled every half cell over each triangle;
-/// when `bound` is `Some(limit)`, clamps the raster to `[-limit, +limit]` so distant backdrop
-/// geometry does not bloat the 1 m height grid
 fn raster(solids: &[&Mesh], cell: f64, bound: Option<f64>, parallel: bool) -> Option<Raster> {
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
     let mut top = f64::MIN;
@@ -131,7 +121,6 @@ fn raster(solids: &[&Mesh], cell: f64, bound: Option<f64>, parallel: bool) -> Op
         tx1 >= x0 && tx0 <= x1 && ty1 >= y0 && ty0 <= y1
     };
     let z: Vec<f32> = if parallel {
-        // order-preserving f32 <-> u32 encoding for lock-free atomic max into one shared raster
         let to_ord = |v: f32| -> u32 {
             let b = v.to_bits();
             if b & 0x8000_0000 != 0 { !b } else { b ^ 0x8000_0000 }
@@ -178,7 +167,6 @@ fn raster(solids: &[&Mesh], cell: f64, bound: Option<f64>, parallel: bool) -> Op
     Some(Raster { x0, y0, cell, nx, ny, z, top })
 }
 
-/// precomputed cosine-weighted hemisphere directions in local (t, b, n) basis
 fn hemisphere_rays(d: &OcclusionDef) -> Vec<[f64; 3]> {
     let mut rays = Vec::with_capacity(d.rings * d.bearings);
     for ring in 0..d.rings {
@@ -192,8 +180,6 @@ fn hemisphere_rays(d: &OcclusionDef) -> Vec<[f64; 3]> {
     rays
 }
 
-/// the share of the sky seen from `p` (facing `n`): cosine-weighted rays over the hemisphere around
-/// the normal; a ray below the horizon sees the ground the sky light already leaves out
 fn sky_seen(r: &Raster, p: [f64; 3], n: [f64; 3], d: &OcclusionDef, rays: &[[f64; 3]]) -> f64 {
     if rays.is_empty() {
         return 1.0;
@@ -235,7 +221,6 @@ fn normalize(v: [f64; 3]) -> [f64; 3] {
     [v[0] / l, v[1] / l, v[2] / l]
 }
 
-/// compact 16-byte key: cell coordinates (i32 x 3) and quantized normal (26 directions packed into 1 u32)
 type Key = [i32; 4];
 
 #[inline]
@@ -246,8 +231,6 @@ fn cell_key(inv_cell: f64, p: &[f32; 3], n: &[f32; 3]) -> Key {
     [c(p[0]), c(p[1]), c(p[2]), nq]
 }
 
-/// baked sky visibility keyed by `(cell, quantized normal)`, queried inline during chunk assembly
-/// without allocating a full per-vertex intermediate buffer
 pub struct SkyMap {
     inv_cell: f64,
     seen: FastMap<Key, f32>,
@@ -263,10 +246,6 @@ impl SkyMap {
     }
 }
 
-/// bake the sky seen at every unique `(cell, quantized normal)` of `meshes`; runs serially for
-/// small meshes (such as per-tree background jobs already inside a rayon worker) to avoid nested
-/// parallelism overhead. When `half_bound` is `Some(half)`, skips sky baking for distant backdrop
-/// vertices beyond the map square (they default to `1.0`).
 pub fn bake_map(meshes: &[&Mesh], solid: &[bool], d: &OcclusionDef, half_bound: Option<f64>) -> SkyMap {
     let inv_cell = 1.0 / d.cell;
     let total_verts: usize = meshes.iter().map(|m| m.positions.len()).sum();
@@ -293,7 +272,6 @@ pub fn bake_map(meshes: &[&Mesh], solid: &[bool], d: &OcclusionDef, half_bound: 
         }
         return SkyMap { inv_cell, seen };
     }
-    // gather unique (cell, normal) keys in parallel across meshes and large mesh slices
     let locals: Vec<FastMap<Key, ([f64; 3], [f64; 3])>> = meshes
         .par_iter()
         .flat_map_iter(|m| m.positions.chunks(65_536).zip(m.normals.chunks(65_536)))

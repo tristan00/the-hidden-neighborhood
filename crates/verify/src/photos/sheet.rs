@@ -1,10 +1,3 @@
-//! Side by side: real street photos beside the map rendered by the renderer (mapview, headless)
-//! from each photo's photo-only camera. The photos are an even random draw (seeded) across the
-//! drives among every photo the check posed, never ordered or picked by how well the map agrees
-//! (the earlier tool's best-case ordering is what this replaces). One sheet per place:
-//! each row a photo and its render; `sheet.json` lists each row's photo, pose and where its pose
-//! came from.
-
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -13,20 +6,15 @@ use std::path::{Path, PathBuf};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SampleDef {
-    /// photos drawn per place, and the generator's seed
     photos: usize,
     pub(crate) seed: u64,
-    /// width of each panel on the sheet (px); its height follows the photo's shape
     panel_width: u32,
-    /// grey of the gap between panels and rows (px wide)
     gap: u32,
     gap_grey: u8,
 }
 
-/// splitmix64 (Steele, Lea and Flood 2014): a small seeded generator, so a draw is repeatable
 pub(crate) struct Rng(u64);
 
-/// splitmix64's increment (the golden ratio's fraction in 64 bits), its two multipliers and shifts
 const SPLITMIX: (u64, u64, u64, [u32; 3]) = (0x9E37_79B9_7F4A_7C15, 0xBF58_476D_1CE4_E5B9, 0x94D0_49BB_1331_11EB, [30, 27, 31]);
 
 impl Rng {
@@ -41,14 +29,12 @@ impl Rng {
         z = (z ^ (z >> s2)).wrapping_mul(m2);
         z ^ (z >> s3)
     }
-    /// uniform in [0, 1): the top 53 bits (an f64's mantissa) over 2^53
     pub fn unit(&mut self) -> f64 {
         (self.next() >> (u64::BITS - f64::MANTISSA_DIGITS)) as f64 / (1u64 << f64::MANTISSA_DIGITS) as f64
     }
     pub fn range(&mut self, lo: f64, hi: f64) -> f64 {
         lo + (hi - lo) * self.unit()
     }
-    /// Fisher-Yates
     pub fn shuffle<T>(&mut self, v: &mut [T]) {
         for i in (1..v.len()).rev() {
             let j = (self.next() % (i as u64 + 1)) as usize;
@@ -57,7 +43,6 @@ impl Rng {
     }
 }
 
-/// an even draw across drives: drives in a random order, then one random photo from each in turn
 pub(crate) fn draw(photos: &[Value], n: usize, seed: u64) -> Vec<Value> {
     let mut by: std::collections::BTreeMap<String, Vec<Value>> = std::collections::BTreeMap::new();
     for p in photos {
@@ -83,8 +68,6 @@ pub(crate) fn draw(photos: &[Value], n: usize, seed: u64) -> Vec<Value> {
     out
 }
 
-/// the sheet for one built place: reads every service's photos/<service>/report.json (written by
-/// `mapmaker photos`), draws, renders with mapview and writes `<out>/<label>.png` and `.json`
 pub fn run(map_dir: &Path, out: &Path, label: &str) -> Result<PathBuf> {
     let d: super::Def = map::defs::load("photos")?;
     let s = &d.sample;
@@ -114,7 +97,6 @@ pub fn run(map_dir: &Path, out: &Path, label: &str) -> Result<PathBuf> {
         let pose = &p["pose"];
         let lo = pose["hfov"].as_f64().context("pose hfov")?;
         let hi = pose["hfov_hi"].as_f64().unwrap_or(lo);
-        // a field of view not known is drawn at the middle of its range (the sheet says so)
         let hfov = (lo + hi) / 2.0;
         let vfov = 2.0 * ((hfov.to_radians() / 2.0).tan() * h as f64 / w as f64).atan().to_degrees();
         let render = work.join(format!("{k:02}_{}.png", p["id"].as_str().unwrap_or("")));
@@ -124,7 +106,6 @@ pub fn run(map_dir: &Path, out: &Path, label: &str) -> Result<PathBuf> {
     let exe = std::env::current_exe()?.with_file_name(format!("mapview{}", std::env::consts::EXE_SUFFIX));
     let pw = s.panel_width;
     let ph = |w: u32, h: u32| (pw as u64 * h as u64 / w as u64) as u32;
-    // mapview renders one size per call: one call per photo shape
     let mut shapes: Vec<u32> = rows.iter().map(|r| ph(r.2, r.3)).collect();
     shapes.sort();
     shapes.dedup();
@@ -149,7 +130,6 @@ pub fn run(map_dir: &Path, out: &Path, label: &str) -> Result<PathBuf> {
         let ren = image::imageops::resize(&image::open(render).with_context(|| render.display().to_string())?.to_rgb8(), pw, hh, image::imageops::FilterType::Triangle);
         image::imageops::replace(&mut sheet, &photo, g as i64, y as i64);
         image::imageops::replace(&mut sheet, &ren, (2 * g + pw) as i64, y as i64);
-        // the facade colour difference, from the check's label panels (photos/colour.rs)
         let panel = map_dir.join("photos").join(p["service"].as_str().unwrap_or("")).join(format!("{}.png", p["id"].as_str().unwrap_or("")));
         let facade = super::colour::row(&panel, render, &d.colour, &d.difference);
         if let Some(de) = facade.as_ref().and_then(|f| f["delta_e76"].as_f64()) {

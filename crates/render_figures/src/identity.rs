@@ -1,8 +1,3 @@
-//! Who a figure is, from its seed: a person's sex, proportions at their age, build, skin, hair and
-//! the look flags their parts ask for (hairstyle, beard, glasses); an animal's size from its mass
-//! and its coat. What the game states (age, height, mass) is kept; what it leaves at zero is drawn
-//! from the tables. The same seed always gives the same figure.
-
 use crate::defs::{people, Kind};
 use crate::math::interp;
 use crate::random::Rng;
@@ -14,13 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default)]
 pub struct Look {
-    /// flags parts are drawn under (`hair:short`, `beard`, `glasses`, `sex:f`, ...)
     pub flags: BTreeSet<String>,
-    /// colour keys parts name -> colour
     pub colours: BTreeMap<String, Rgb>,
 }
 
-/// a body's scale (m: a person's height, an animal's head-body length), mass (kg) and proportions
 pub struct Body {
     pub scale: f64,
     pub mass: f64,
@@ -28,7 +20,6 @@ pub struct Body {
     pub look: Look,
 }
 
-/// the proportions row at an age, linear between the table's ages
 fn at_age(age: f64) -> (f64, f64, f64, f64, f64, f64) {
     let rows = &people().ages;
     let col = |f: &dyn Fn(&crate::defs::AgeRow) -> f64| interp(&rows.iter().map(|r| [r.age, f(r)]).collect::<Vec<_>>(), age);
@@ -49,7 +40,6 @@ pub fn person(spec: &Spec) -> Result<Body> {
     params.insert("head".into(), head);
     params.insert("leg".into(), leg);
     params.insert("arm".into(), arm);
-    // girths go with the square root of mass over height cubed (a body of the same shape keeps it)
     params.insert("girth".into(), (mass / height.powi(3) / sex.rohrer).sqrt());
     let mut look = Look::default();
     look.flags.insert(format!("sex:{sex_key}"));
@@ -82,8 +72,6 @@ pub fn person(spec: &Spec) -> Result<Body> {
     Ok(Body { scale: height, mass, params, look })
 }
 
-/// an animal: its length from its mass at the kind's build (length goes with the cube root of
-/// mass when the shape is kept), its coat drawn from the kind's list
 pub fn animal(kind_key: &str, kind: &Kind, spec: &Spec) -> Result<Body> {
     if kind.length <= 0.0 || kind.mass <= 0.0 {
         bail!("defs/render/figures_kinds.toml: {kind_key} needs a length and a mass");

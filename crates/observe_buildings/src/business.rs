@@ -1,14 +1,3 @@
-//! Businesses: every mapped shop, office, craft, restaurant (OSM, Overture, ...) belongs to the
-//! building holding its point, else to the nearest building it may stand in (not a house or an
-//! outbuilding) within `match_m` (a point mapped on the forecourt or the pavement in front). One
-//! business mapped by two sources is kept once: the same normalised name, or the same brand, within
-//! `dedupe_m`; the record kept is the higher-priority source's, its unstated attributes filled from
-//! the other. Each business keeps its point and what its source states (brand, brand Wikidata id,
-//! hours, cuisine, drive-through, seating, takeaway, colour). A brand's colour is the one the
-//! business states, else the one a brand claim (a brand register: the Name Suggestion Index, a
-//! brand-colour table) gives for its brand's Wikidata id; a business that states no brand takes the
-//! brand whose name a brand register lists for it.
-
 use map::claims::{matches, Claim};
 use map::gx::{self, P};
 use map::schema::Business;
@@ -21,22 +10,14 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// claim kinds that are businesses
     kinds: String,
-    /// attributes a business keeps, as its manifest names them
     attrs: Vec<String>,
-    /// a business point outside every building belongs to the nearest one within this distance (m)
     match_m: f64,
-    /// ... unless that building is of these classes (a business there is run from home, inside)
     home_classes: String,
-    /// two sources' businesses with one name or brand closer than this (m) are one
     dedupe_m: f64,
-    /// the claim kind of brand registers (name, wikidata, colour)
     brand_kind: String,
 }
 
-/// a name reduced to its letters and digits, lower case, dropping a trailing corporate legal suffix
-/// so records like "Smart Group ApS" and "SmartGroup" deduplicate cleanly
 fn norm(s: &str) -> String {
     const SUFFIXES: &[&str] = &["aps", "as", "gmbh", "llc", "ltd", "inc", "sarl", "sas", "bv", "ab", "oy", "sl", "sa", "plc", "corp", "co"];
     let mut words: Vec<String> = s
@@ -78,8 +59,6 @@ fn of(c: &Claim, d: &Def) -> Option<Biz> {
     Some(Biz { p, name, category: c.s("type").unwrap_or("").to_string(), source: c.source.clone(), priority: c.priority, attrs })
 }
 
-/// one business per name or brand within `dedupe_m`, the higher-priority source's record kept and
-/// filled from the others
 fn dedupe(mut v: Vec<Biz>, d: &Def) -> (Vec<Biz>, usize) {
     v.sort_by(|a, b| b.priority.cmp(&a.priority).then(a.source.cmp(&b.source)).then(a.name.cmp(&b.name)));
     let mut out: Vec<Biz> = vec![];
@@ -109,7 +88,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let claims: Vec<Biz> = w.facts.kinds().filter(|(k, _)| matches(Some(k), &d.kinds)).flat_map(|(_, v)| v.iter()).filter_map(|c| of(c, &d)).collect();
     let unnamed = w.facts.kinds().filter(|(k, _)| matches(Some(k), &d.kinds)).flat_map(|(_, v)| v.iter()).filter(|c| c.point().is_some() && of(c, &d).is_none()).count();
     let (biz, merged) = dedupe(claims, &d);
-    // brand registers: wikidata id -> colour; normalised brand name -> (name, wikidata)
     let brands = w.facts.get(&d.brand_kind);
     let colour_of: BTreeMap<String, String> = brands.iter().filter_map(|c| Some((c.s("wikidata")?.to_string(), c.s("colour")?.to_string()))).collect();
     let brand_named: BTreeMap<String, (String, Option<String>)> = brands.iter().filter_map(|c| Some((norm(c.s("name")?), (c.s("name")?.to_string(), c.s("wikidata").map(String::from))))).collect();

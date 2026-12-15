@@ -1,30 +1,9 @@
-//! Measured values. Any value in a definition may be written as a measurement:
-//!
-//! ```toml
-//! width = { measure = "median", kind = "road", attr = "width", where = { class = "residential" },
-//!           valid = [2.0, 30.0], min_samples = 5, default = 9.0 }
-//! ```
-//!
-//! measure: `median` (or `quantile` with `q`; `divide_by` takes attr / another attr; attr `@area`
-//! and `@length` are the claim's own size), `share` (of claims having `attr` whose value matches
-//! `yes`), `mode` (most common value), `spacing` (median distance to the nearest other claim).
-//! It is resolved from evidence claims around the place; the ledger records every value as measured
-//! (with its sample count) or as the default. A table with `per` expands one template per key:
-//!
-//! ```toml
-//! [width]
-//! per = "class"
-//! keys = { residential = 9.0, primary = 14.0 }   # key = default
-//! template = { measure = "median", kind = "road", attr = "width", min_samples = 5 }
-//! ```
-
 use map::claims::{matches, ByKind, Claim, Geom};
 use map::ledger::Ledger;
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 use toml::Value;
 
-/// the first of the `|`-separated attributes the claim has
 pub fn first_attr<'a>(c: &'a Claim, attr: &str) -> Option<&'a serde_json::Value> {
     attr.split('|').find_map(|a| c.attrs.get(a).filter(|v| !v.is_null()))
 }
@@ -130,7 +109,6 @@ fn expand(t: &toml::Table, path: &str) -> Result<Value> {
     Ok(Value::Table(out))
 }
 
-/// Resolve every measured value inside `v`, in place.
 pub fn resolve(v: &mut Value, path: &str, ev: &ByKind, ledger: &mut Ledger) -> Result<()> {
     if let Value::Table(t) = v {
         if t.contains_key("per") && t.contains_key("template") {

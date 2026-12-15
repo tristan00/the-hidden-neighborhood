@@ -1,12 +1,3 @@
-//! Lots: parcels first. A parcel becomes a lot (clipped to its block); condominium unit parcels on
-//! one building become one lot; parcels stacked on a larger parcel belong to it; a parcel holding a
-//! row of homes that share party walls is split per unit (`split`). Land no parcel covers stays open
-//! land, except around homes: there the nearest-building partition of the free land. Whether a lot is a dwelling comes from
-//! the parcel's land use, else from its main building's stated use, else from its main building's
-//! class. What the parcel states (storeys, year, units, garage, wall and roof cover) is kept on the
-//! lot and handed to the main building where nothing else states it (`facts`). Yards are the `yard`
-//! concept's.
-
 use observe_buildings::building::{self, Def as BDef};
 use map::claims::{matches, Claim};
 use map::gx::{self, P};
@@ -24,9 +15,7 @@ pub mod yard;
 #[serde(deny_unknown_fields)]
 struct Parcel {
     min_area: f64,
-    /// a parcel this share inside a larger one is stacked on it
     stacked_share: f64,
-    /// unit parcels: smaller than this and mostly on one building
     unit_max_area: f64,
     unit_on_building: f64,
 }
@@ -35,7 +24,6 @@ struct Parcel {
 #[serde(deny_unknown_fields)]
 struct Derived {
     cell: f64,
-    /// land farther than this from every house is not part of a derived lot
     max_dist: f64,
     min_area: f64,
 }
@@ -43,12 +31,9 @@ struct Derived {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Terrace {
-    /// footprints this close share a party wall
     touch: f64,
     cell: f64,
-    /// a unit's piece of the parcel must be at least this large, else the parcel stays whole
     min_area: f64,
-    /// smallest-to-largest footprint ratio below this is a house + attached wing/garage, not a row
     min_size_ratio: f64,
 }
 
@@ -60,18 +45,15 @@ struct Def {
     house_class: String,
     dwelling_classes: String,
     accessory_class: String,
-    /// a building whose source states only that it is a building (OSM building=yes)
     untyped_types: String,
     parcel: Parcel,
     derived: Derived,
     terrace: Terrace,
     facts: facts::Facts,
-    /// public land (parks, schools) gets no derived lots
     public_use: String,
     edge_tol: f64,
 }
 
-/// Some(true) dwelling, Some(false) not, None unknown (no use, or a value that is not a land use)
 fn dwelling(d: &Def, land_use: &str) -> Option<bool> {
     let u = land_use.to_uppercase();
     let any = |words: &str| words.split('|').any(|w| !w.is_empty() && u.contains(&w.to_uppercase()));
@@ -93,7 +75,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let parcel_areas: Vec<f64> = parcels.iter().map(|(_, a, _)| a.unsigned_area()).collect();
     let bld_bbs: Vec<Option<geo::Rect>> = w.bld.iter().map(|b| b.poly.bounding_rect()).collect();
     let bb_hit = |a: Option<geo::Rect>, b: Option<geo::Rect>| a.zip(b).is_some_and(|(x, y)| x.intersects(&y));
-    // stacked parcels belong to the larger one
     let mut order: Vec<usize> = (0..parcels.len()).collect();
     order.sort_by(|a, b| parcel_areas[*b].total_cmp(&parcel_areas[*a]).then(claims[parcels[*a].0].key().cmp(&claims[parcels[*b].0].key())));
     let mut kept: Vec<usize> = vec![];
@@ -108,7 +89,6 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         kept.push(i);
     }
-    // unit parcels on one building merge
     let mut groups: Vec<(Vec<usize>, Option<usize>)> = vec![];
     for &i in &kept {
         let a = &parcels[i].1;
@@ -173,7 +153,6 @@ pub fn run(w: &mut World) -> Result<()> {
             })
             .collect()
     };
-    // a row of homes sharing party walls on one parcel: one lot per unit
     let mut owner = owner_of(&lots, w);
     let addrs = w.addresses(false);
     let mut units = 0;
@@ -189,8 +168,6 @@ pub fn run(w: &mut World) -> Result<()> {
         if max_a <= 0.0 || min_a / max_a < d.terrace.min_size_ratio {
             continue;
         }
-        // when mapped addresses cover the parcel's houses, a single house number means one home
-        // (e.g. a house and its separately-polygonised attached wing), not a multi-unit terrace
         let distinct_addrs: std::collections::BTreeSet<&str> = addrs
             .iter()
             .filter(|(p, _)| fps.iter().any(|f| f.contains(&geo::Point(*p))))
@@ -200,12 +177,10 @@ pub fn run(w: &mut World) -> Result<()> {
             continue;
         }
         let rows = split::rows(&fps, d.terrace.touch);
-        // only a parcel that is one row of units
         if rows.len() != 1 || rows[0].len() != homes.len() {
             continue;
         }
         let Some(parts) = split::by_footprint(&lots[li].poly, &fps, d.terrace.cell, d.terrace.min_area) else { continue };
-        // do not split a parcel if doing so pushes any unit away from the street (landlocks it)
         let parent_d = Euclidean.distance(&lots[li].poly, &w.net.outer);
         if parts.iter().any(|p| Euclidean.distance(p, &w.net.outer) > parent_d.max(2.0) + 1.0) {
             continue;
@@ -229,11 +204,8 @@ pub fn run(w: &mut World) -> Result<()> {
         owner = owner_of(&lots, w);
     }
     w.ledger.observe("terrace unit lots: parcels holding a row of homes split along their party walls", units);
-    // dwelling decisions and main buildings
     let rd: observe_buildings::roof::Def = w.def("roof")?;
     let (learnt, _) = observe_buildings::roof::learnt_shapes(&w.bld, &rd);
-    // land-use areas ordered by source priority so parcels without a stated use take the land use
-    // covering their interior point (cadastre landuse > OSM > coarse land cover)
     let mut landuses: Vec<(i64, String, geo::Rect, MultiPolygon)> = w
         .facts
         .get("landuse")
@@ -255,8 +227,6 @@ pub fn run(w: &mut World) -> Result<()> {
         lot.rec.buildings = mine.clone();
         let main = mine.iter().copied().find(|&b| bd.class.get(&w.bld[b].b.class).is_some_and(|k| k.main));
         let mut dw = dwelling(&d, &lot.rec.land_use);
-        // a lot with no parcel use takes the mapped land-use zone covering it, else its main
-        // building's stated use (no reclass from building use: that would be circular)
         let stated = dw.is_some();
         if lot.rec.land_use.is_empty() {
             if let Some(pt) = lot.poly.interior_point() {
@@ -282,7 +252,6 @@ pub fn run(w: &mut World) -> Result<()> {
                 reclassed += 1;
             }
             lot.house = (w.bld[m].b.class == d.house_class).then_some(m);
-            // other house-class buildings on a dwelling's lot are its outbuildings
             if lot.house.is_some() {
                 for &b in mine.iter().filter(|&&b| b != m) {
                     if w.bld[b].b.class == d.house_class {
@@ -306,7 +275,6 @@ pub fn run(w: &mut World) -> Result<()> {
     for (a, n) in handed {
         w.ledger.observe(&format!("main buildings given the {a} their parcel states"), n);
     }
-    // homes with no parcel: lots derived from the free land around them
     let covered = gx::union_all(&lots.iter().map(|l| l.poly.clone()).collect::<Vec<_>>());
     let public = gx::union_all(&w.facts.get("landuse").iter().filter(|c| matches(c.s("use"), &d.public_use)).filter_map(|c| c.area().cloned()).collect::<Vec<_>>());
     let free = gx::minus(&gx::minus(&w.blocks, &covered), &public);
@@ -325,7 +293,6 @@ pub fn run(w: &mut World) -> Result<()> {
     Ok(())
 }
 
-/// lots around homes no parcel covers: the free land split by nearest building; the count
 fn derived(w: &World, d: &Def, lots: &mut Vec<LotW>, free: &MultiPolygon, houses: &[usize], owner: &mut [Option<usize>]) -> usize {
     if houses.is_empty() || free.0.is_empty() {
         return 0;
@@ -335,8 +302,6 @@ fn derived(w: &World, d: &Def, lots: &mut Vec<LotW>, free: &MultiPolygon, houses
     for (k, &b) in houses.iter().enumerate() {
         idx.add_mp(&w.bld[b].poly, k);
     }
-    // every other non-accessory building is a wall in the partition too, so lots never take it;
-    // accessory outbuildings (sheds, garages) belong to their nearest dwelling's derived lot
     let other_blds: Vec<(usize, geo::Rect)> = (0..w.bld.len())
         .filter(|b| !houses.contains(b) && w.bld[*b].b.class != d.accessory_class)
         .filter_map(|b| w.bld[b].poly.bounding_rect().map(|r| (b, r)))
@@ -349,7 +314,6 @@ fn derived(w: &World, d: &Def, lots: &mut Vec<LotW>, free: &MultiPolygon, houses
     let c = d.derived.cell;
     let (nx, ny) = (((r.max().x - r.min().x) / c).ceil() as usize, ((r.max().y - r.min().y) / c).ceil() as usize);
     let (x0, y0) = (r.min().x, r.min().y);
-    // index house and non-accessory building bboxes into coarse spatial cells to avoid O(N_bld) scans per grid pixel
     let b_cell = 16.0;
     let inv_b = 1.0 / b_cell;
     let mut house_grid: gx::GridMap<(i64, i64), Vec<usize>> = gx::GridMap::default();
@@ -376,7 +340,6 @@ fn derived(w: &World, d: &Def, lots: &mut Vec<LotW>, free: &MultiPolygon, houses
             let p = P { x: x0 + (i as f64 + 0.5) * c, y };
             let pt = geo::Point(p);
             let gx_i = (p.x * inv_b).floor() as i64;
-            // inside a footprint: strictly that footprint's (never assigned to a touching neighbour)
             if let Some(cands) = house_grid.get(&(gx_i, gy)) {
                 if let Some((k, _)) = cands.iter().map(|&hi| house_boxes[hi]).find(|(k, bb)| bb.intersects(&pt) && w.bld[houses[*k]].poly.contains(&pt)) {
                     *slot = k;
@@ -393,7 +356,6 @@ fn derived(w: &World, d: &Def, lots: &mut Vec<LotW>, free: &MultiPolygon, houses
             }
         }
     });
-    // compute per-house cell bounding boxes once in O(nx * ny) so each house only scans its own cells
     let mut h_bb: Vec<[usize; 4]> = vec![[usize::MAX, usize::MAX, 0, 0]; houses.len()];
     for j in 0..ny {
         let row = &label[j * nx..(j + 1) * nx];
@@ -407,8 +369,6 @@ fn derived(w: &World, d: &Def, lots: &mut Vec<LotW>, free: &MultiPolygon, houses
             }
         }
     }
-    // subtract neighbouring dwelling footprints from each lot's grid cells before unioning its own
-    // footprint, so cells straddling a party wall never make adjacent derived lots overlap
     let shapes: Vec<Option<MultiPolygon>> = houses
         .par_iter()
         .enumerate()
@@ -428,7 +388,6 @@ fn derived(w: &World, d: &Def, lots: &mut Vec<LotW>, free: &MultiPolygon, houses
                 }
             }
             let mut a = gx::clean(gx::union_all(&[yard, gx::inter(&w.bld[b].poly, free)]));
-            // keep the piece that holds the building
             a.0.retain(|p| p.intersects(&w.bld[b].poly));
             (a.unsigned_area() >= d.derived.min_area).then_some(a)
         })
@@ -451,15 +410,10 @@ fn derived(w: &World, d: &Def, lots: &mut Vec<LotW>, free: &MultiPolygon, houses
         }
         lots.push(l);
     }
-    // Landlocked derived Voronoi lots (e.g. interior buildings of a multi-building housing estate
-    // surrounded by sibling derived lots with no parcel registry) share common estate grounds with
-    // the adjacent derived lot in the same block so every lot and entrance reaches a street.
     merge_landlocked_derived(w, d, lots, start, owner);
     lots.len() - start
 }
 
-/// merge derived lots that do not reach a street (and are not cut by the map edge) into the
-/// adjacent derived lot in the same block that reaches or lies closer to a street
 fn merge_landlocked_derived(w: &World, d: &Def, lots: &mut Vec<LotW>, start: usize, owner: &mut [Option<usize>]) {
     use geo::{Distance, Euclidean};
     const LOT_REACH: f64 = 2.0;
@@ -480,7 +434,6 @@ fn merge_landlocked_derived(w: &World, d: &Def, lots: &mut Vec<LotW>, start: usi
     let max_gap = d.derived.cell * 1.5;
     loop {
         let mut merged_any = false;
-        // merge the landlocked lot closest to a street first so chains of inner lots coalesce outward
         let mut order: Vec<usize> = (0..m).filter(|&i| active[i] && dist_street[i] > LOT_REACH && !at_edge[i]).collect();
         order.sort_by(|a, b| dist_street[*a].total_cmp(&dist_street[*b]));
         for i in order {
@@ -513,7 +466,6 @@ fn merge_landlocked_derived(w: &World, d: &Def, lots: &mut Vec<LotW>, start: usi
             target.rec.buildings.extend(blds_i);
             target.rec.buildings.sort_unstable();
             target.rec.buildings.dedup();
-            // a shared multi-building estate lot has multiple dwellings, not one detached house
             let n_dwellings = target.rec.buildings.iter().filter(|&&bi| matches(Some(&w.bld[bi].b.class), &d.dwelling_classes)).count();
             if n_dwellings > 1 {
                 target.house = None;

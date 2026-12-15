@@ -1,11 +1,3 @@
-//! CityGML 1.0 and 2.0 buildings (OGC 08-007r1, OGC 12-019, module Building): bldg:Building and
-//! bldg:BuildingPart with their thematic boundary surfaces (bldg:boundedBy: RoofSurface,
-//! WallSurface, GroundSurface ...) and their properties. Fields: each property by its local name
-//! (`function`, `roofType`, `measuredHeight`, `storeysAboveGround` ...; a repeated one `name[2]`;
-//! a nested one by its path, `externalReference.externalObject.name`), each generic attribute (gen:stringAttribute, intAttribute, doubleAttribute ...) by
-//! its `name` (a generic attribute the building states only on its surfaces, as swissBUILDINGS3D
-//! does for roofs on posts, is taken from the first surface stating it). Surfaces: every gml:Polygon (and polygon patch, triangle) under the surface.
-
 use super::model::{Kind, Model, Ring, Surface};
 use super::scan::CITYGML_DIM;
 use crate::gml::xml::Node;
@@ -13,7 +5,6 @@ use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// the CityGML building module namespaces (1.0 and 2.0) start so; generics likewise
 const BLDG_NS: &str = "http://www.opengis.net/citygml/building/";
 const GEN_NS: &str = "http://www.opengis.net/citygml/generics/";
 const GML_NS: &str = "http://www.opengis.net/gml";
@@ -26,7 +17,6 @@ fn gml_id(n: &Node) -> Option<String> {
     n.attrs.iter().find(|a| a.1 == "id" && a.0.starts_with(GML_NS)).map(|a| a.2.clone())
 }
 
-/// every building and building part under `n` (a member of a CityModel or a WFS answer)
 pub fn models(n: &Node, out: &mut Vec<Model>) -> Result<()> {
     if is_building(n) {
         return building(n, None, out);
@@ -52,7 +42,6 @@ fn building(n: &Node, parent: Option<String>, out: &mut Vec<Model>) -> Result<()
     let mut fields = BTreeMap::new();
     let mut surfaces = vec![];
     let mut parts = vec![];
-    // generic attributes of the surfaces, for a building that states them only there
     let mut lifted: BTreeMap<String, String> = BTreeMap::new();
     for k in &n.kids {
         if k.ns.starts_with(GEN_NS) && k.name.ends_with("Attribute") {
@@ -75,7 +64,6 @@ fn building(n: &Node, parent: Option<String>, out: &mut Vec<Model>) -> Result<()
                 }
             }
             "consistsOfBuildingPart" => parts.extend(k.kids.iter().filter(|p| is_building(p))),
-            // geometries (lod1Solid, lod2MultiSurface, lod2TerrainIntersection ...) are not fields
             g if g.starts_with("lod") => {}
             _ => flatten(k, &k.name, &mut fields),
         }
@@ -90,8 +78,6 @@ fn building(n: &Node, parent: Option<String>, out: &mut Vec<Model>) -> Result<()
     Ok(())
 }
 
-/// a property's text and its sub-elements' texts, by the path of their local names
-/// (`externalReference.externalObject.name`)
 fn flatten(n: &Node, path: &str, fields: &mut BTreeMap<String, Value>) {
     if !n.text.trim().is_empty() {
         put(fields, path, n.text.trim());
@@ -101,7 +87,6 @@ fn flatten(n: &Node, path: &str, fields: &mut BTreeMap<String, Value>) {
     }
 }
 
-/// the positions of one ring element (gml:posList, or a run of gml:pos)
 fn ring(n: &Node, dim: usize) -> Result<Ring> {
     let mut v: Vec<f64> = vec![];
     let mut d = dim;
@@ -117,7 +102,6 @@ fn ring(n: &Node, dim: usize) -> Result<Ring> {
     Ok(v.chunks(d).map(|c| [c[0], c[1], c[2]]).collect())
 }
 
-/// every polygon under `n`: exterior ring first, then holes
 fn polygons(n: &Node, dim: usize, out: &mut Vec<Vec<Ring>>) -> Result<()> {
     let dim = n.attr("srsDimension").and_then(|d| d.parse().ok()).unwrap_or(dim);
     if n.ns.starts_with(GML_NS) && matches!(n.name.as_str(), "Polygon" | "PolygonPatch" | "Triangle" | "Rectangle") {

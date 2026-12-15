@@ -1,18 +1,3 @@
-"""Measure the blur at which the street segmenter's labels stop being stable, for defs/photos.toml
-[quality] min_sharpness. Development-site views only (never a test place).
-
-args: views_dir out_json n accuracy_json...
-views_dir: views of known pose cut from panoramas (out/cache/photos/panoramax/img, files
-<panorama id>_known_*.jpg, written by `mapmaker photos-pose`); only the panoramas named in the given
-development sites' pose_accuracy.json (out/sites/<id>/photos) are used. A seeded draw of n of them is
-blurred by Gaussian kernels of increasing width; each version is segmented with the model of
-defs/photos.toml [model], and its labels are compared with the sharp view's. The reference for
-"stable" is the segmenter's own jitter: the share of labels that change when the sharp view is
-shifted by one pixel. A blur level is harmful when it changes more labels than that jitter. The
-sharpness (variance of the 4-neighbour Laplacian at [quality] sharp_width wide, as
-crates/verify/src/photos/quality.rs) of each version is recorded with its label change, and the
-output gives the sharpness below which the median view changes more labels than its own jitter.
-"""
 import json
 import os
 import random
@@ -26,7 +11,6 @@ from PIL import Image, ImageFilter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-
 def sharpness(im, width):
     g = im.convert("L")
     g = g.resize((width, round(g.height * width / g.width)), Image.BILINEAR)
@@ -34,7 +18,6 @@ def sharpness(im, width):
     c = a[1:-1, 1:-1]
     lap = (a[:-2, 1:-1] - c) + (a[2:, 1:-1] - c) + (a[1:-1, :-2] - c) + (a[1:-1, 2:] - c)
     return float(lap.var())
-
 
 def main():
     views, out, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
@@ -44,7 +27,6 @@ def main():
     files = sorted(f for f in os.listdir(views) if "_known_" in f and f.split("_known_")[0] in ids)
     random.Random(seed).shuffle(files)
     files = files[:n]
-    # Gaussian radii in pixels of the view, from none to a blur that wipes out window detail
     radii = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0]
     tmp = tempfile.mkdtemp(prefix="blur_")
     items, meta = [], []
@@ -67,7 +49,6 @@ def main():
         (w, h) = mine[0][1][2]
         lab = {m[1]: np.fromfile(items[i][1], dtype=np.uint8).reshape(h, w) for i, m in mine}
         sharp = lab[0.0]
-        # the shifted view's labels moved back by the pixel, compared away from the edge column
         jitter = float((lab["shift"][:, 2:] != sharp[:, 1:-1]).mean())
         for i, m in mine:
             if m[1] in ("shift", 0.0):
@@ -87,14 +68,12 @@ def main():
             "median_jitter": float(np.median([x["jitter"] for x in v])),
             "share_of_views_changed_beyond_jitter": float(np.mean([x["changed"] > x["jitter"] for x in v])),
         })
-    # the sharpness at the first blur where most views change more than their own jitter
     first = next((s for s in summary if s["share_of_views_changed_beyond_jitter"] > 0.5), None)
     res = {"views": len(files), "seed": seed, "summary": summary, "min_sharpness": first and first["median_sharpness"], "rows": rows}
     json.dump(res, open(out, "w"), indent=1)
     for s in summary:
         print(s)
     print("min_sharpness", res["min_sharpness"])
-
 
 if __name__ == "__main__":
     main()

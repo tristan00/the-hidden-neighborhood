@@ -1,9 +1,3 @@
-//! Held-out street cross-sections (EVL-078): stated carriageway widths against the map street
-//! along each withheld road (beside always the median stated width, and each road its class's
-//! median), and stated sidewalks per side (present or not, and their width) against the map
-//! street's sides. Ported from `tools/lots/streets.py` and `tools/eval_describer.py` street scores;
-//! the earlier truth raster drawn from the evaluation set is not: stated widths only.
-
 use super::matching::along;
 use super::stats::{commonest, median, quantile, share, Cat, Num};
 use super::{def_range, need, Def, Holdout};
@@ -14,8 +8,6 @@ use observe::world::World;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-/// the map street lying along each sample of a withheld road: (street, same direction) per sample,
-/// None where no parallel map street is within reach
 fn along_streets(w: &World, l: &[P], step: f64, reach: f64, parallel: f64) -> Vec<Option<(usize, bool)>> {
     let half = w.half;
     let lines: Vec<Vec<P>> = w.map.streets.iter().map(|s| s.line.iter().map(|q| P { x: q[0], y: q[1] }).collect()).collect();
@@ -40,7 +32,6 @@ fn along_streets(w: &World, l: &[P], step: f64, reach: f64, parallel: f64) -> Ve
         .collect()
 }
 
-/// stated carriageway widths against the map street along each withheld road
 pub(crate) fn widths(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Result<Value> {
     let (parallel, min_len) = (need(h.parallel, h, "parallel")?, need(h.min_length, h, "min_length")?);
     let [v0, v1] = def_range("street", "width_valid")?;
@@ -71,7 +62,6 @@ pub(crate) fn widths(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Res
             continue;
         }
         let got: Vec<(f64, usize)> = ss.iter().flatten().map(|(i, _)| (streets[*i].half[0] + streets[*i].half[1], *i)).collect();
-        // most of the road must lie along map streets
         if got.len() * 2 < ss.len() {
             unmatched += 1;
             continue;
@@ -86,7 +76,6 @@ pub(crate) fn widths(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Res
         by_class.entry(c.s("class").unwrap_or("").to_string()).or_default().push((stated, width));
     }
     let mut r = num.out();
-    // a second baseline: each road the median stated width of its class
     let mut cls_err: Vec<f64> = vec![];
     for v in by_class.values() {
         if let Some(m) = median(&v.iter().map(|x| x.0).collect::<Vec<_>>()) {
@@ -102,9 +91,6 @@ pub(crate) fn widths(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Res
     }))
 }
 
-/// a road's stated sidewalk on each side of its line (left, right): present, absent, or not said.
-/// `sidewalk` names the sides (`both`, `left`, `right`, or a word for all or none), the per-side
-/// keys override it; `present` and `absent` are the words for yes and no
 pub(crate) fn stated_sides(c: &Claim, present: &str, absent: &str) -> [Option<bool>; 2] {
     let word = |v: Option<&str>| -> Option<bool> {
         let v = v?;
@@ -132,8 +118,6 @@ pub(crate) fn stated_sides(c: &Claim, present: &str, absent: &str) -> [Option<bo
     s
 }
 
-/// stated sidewalks per side against the map street along the road: present or not (beside always
-/// the commonest stated answer), stated widths (beside always the median), both sides right
 pub(crate) fn cross_section(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Result<Value> {
     let (parallel, min_len) = (need(h.parallel, h, "parallel")?, need(h.min_length, h, "min_length")?);
     let streets = &w.map.streets;
@@ -157,7 +141,6 @@ pub(crate) fn cross_section(d: &Def, h: &Holdout, withheld: &[Claim], w: &World)
             unmatched += 1;
             continue;
         }
-        // per side of the withheld road: the map's sidewalk width along it (median), and how
         let mut agree = 0;
         let mut told = 0;
         for k in 0..2 {

@@ -1,9 +1,3 @@
-//! Video capture (VIS-170): the record key starts and stops it. While on, the window is saved as a
-//! numbered frame at the video's rate (by the real clock: a slow frame repeats no frame and drops
-//! none it did not draw) into a folder of its own under the captures; when stopped, the frames are
-//! encoded to an H.264 MP4 beside them by `ffmpeg` where it is installed (else the frames stay,
-//! and the notice says so). Values in defs/render/window.toml [video].
-
 use super::marks::MapDir;
 use super::settings::Settings;
 use super::hud::Notice;
@@ -26,7 +20,6 @@ impl Recording {
     }
 }
 
-/// next free `video-N` slot (neither folder nor encoded MP4 exists yet)
 pub fn next_video(dir: &Path) -> usize {
     (1..).find(|n| !dir.join(format!("video-{n}")).exists() && !dir.join(format!("video-{n}.mp4")).exists()).unwrap_or(1)
 }
@@ -57,7 +50,6 @@ pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help: Opti
         }
     }
     let Some(d) = rec.dir.clone() else { return };
-    // pace captures by real clock, but number saved frames contiguously so slow frames never create gaps that stop ffmpeg
     let due = ((now - rec.start) * defs.window.video.fps).floor() as u64 + 1;
     if rec.last_due < due {
         rec.last_due = due;
@@ -66,7 +58,6 @@ pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help: Opti
     }
 }
 
-/// the frames as an MP4 by ffmpeg, in the background; what became of them
 fn encode(d: &std::path::Path, v: &crate::defs::Video) -> String {
     let out = d.with_extension("mp4");
     let args: Vec<String> = vec!["-y".into(), "-loglevel".into(), "error".into(), "-framerate".into(), format!("{}", v.fps), "-start_number".into(), "1".into(), "-i".into(), d.join("frame-%06d.png").to_string_lossy().into(), "-c:v".into(), v.codec.clone(), "-pix_fmt".into(), "yuv420p".into(), "-crf".into(), v.crf.to_string(), out.to_string_lossy().into()];

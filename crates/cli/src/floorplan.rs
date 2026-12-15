@@ -1,9 +1,3 @@
-//! mapmaker floorplan <map dir> <building id> <out.png> [--json cams.json]: a floor-plan sheet of
-//! one building's interior (map.json `interiors`, crates/map/src/layers.rs): one panel per level,
-//! rooms coloured by kind, inner walls, doors, stairs and furniture; and a camera per room at the
-//! room's centre, at eye height over its floor, looking along the room's long axis, written as a
-//! `mapview --poses` list. Values in `defs/cli/floorplan.toml`.
-
 use crate::sheet::{bearing, bounds, centre, heading, Rgb3, Sheet, View};
 use crate::{arg, pos, read_map};
 use anyhow::{bail, Context, Result};
@@ -40,7 +34,6 @@ struct Def {
     room: BTreeMap<String, Rgb3>,
 }
 
-/// a room camera: where it stands, which way it looks (compass bearing), its height over the ground
 #[derive(Debug, Clone)]
 pub struct RoomCam {
     pub level: usize,
@@ -51,13 +44,11 @@ pub struct RoomCam {
     pub z: f64,
 }
 
-/// one camera per room: at its centre, looking along its long axis toward its farther end
 fn cameras(int: &Interior, d: &Def) -> Vec<RoomCam> {
     let mut out = vec![];
     for (li, l) in int.levels.iter().enumerate() {
         for (ri, r) in l.rooms.iter().enumerate() {
             let (Some(c), Some((mid, axis, ..))) = (centre(&r.rings), map::gx::obb(&map::gx::poly_of(&r.rings))) else { continue };
-            // the camera looks away from the end it is nearer to
             let past = (c[0] - mid.x) * axis.x + (c[1] - mid.y) * axis.y;
             let dir = if past > 0.0 { [-axis.x, -axis.y] } else { [axis.x, axis.y] };
             out.push(RoomCam { level: li, room: ri, kind: r.kind.clone(), p: c, yaw: bearing(dir), z: l.z + d.eye });
@@ -66,7 +57,6 @@ fn cameras(int: &Interior, d: &Def) -> Vec<RoomCam> {
     out
 }
 
-/// the cameras as a `mapview --poses` list; each shot is written beside the list
 fn poses(cams: &[RoomCam], building: usize, d: &Def, dir: &Path) -> serde_json::Value {
     let list: Vec<serde_json::Value> = cams
         .iter()
@@ -91,13 +81,11 @@ fn draw_level(sh: &mut Sheet, v: &View, b: &Building, l: &Level, cams: &[&RoomCa
     }
     sh.outline(&v.rings(&b.rings), d.outer_wall_px, ink);
     for door in &l.doors {
-        // the wall runs across the door's direction
         let along = [door.dir[1], -door.dir[0]];
         let half = door.width / 2.0;
         let a = [door.p[0] - along[0] * half, door.p[1] - along[1] * half];
         let e = [door.p[0] + along[0] * half, door.p[1] + along[1] * half];
         sh.line(&v.line(&[a, e]), d.door_px, d.door);
-        // the leaf, swung open from one jamb
         let leaf = [a[0] + door.dir[0] * door.width, a[1] + door.dir[1] * door.width];
         sh.line(&v.line(&[a, leaf]), d.room_outline_px, ink);
     }
@@ -129,7 +117,6 @@ fn draw_level(sh: &mut Sheet, v: &View, b: &Building, l: &Level, cams: &[&RoomCa
     Ok(())
 }
 
-/// the sheet: one panel per level side by side, titled, with a legend of the room kinds on it
 fn sheet(m: &Map, building: usize, d: &Def, cams: &[RoomCam]) -> Result<Sheet> {
     let b = m.buildings.iter().find(|b| b.id == building).with_context(|| format!("no building {building} in the map"))?;
     let Some(int) = m.interiors.iter().find(|i| i.building == building) else {

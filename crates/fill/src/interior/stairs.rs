@@ -1,9 +1,3 @@
-//! Stairs and hatches between levels (part of fill/interior/connect). A stair climbs from a level to
-//! the next where their halls overlap most (where no halls overlap, where any rooms but bathrooms
-//! do): a straight flight when it fits with a landing at its foot, else two flights side by side
-//! turning on a landing. Risers and treads from a stair code; a top storey under an attic gets a
-//! hatch. A stair that fits nowhere is a reported gap, never dropped silently.
-
 use geo::{Area, BooleanOps, Contains, InteriorPoint, MultiPolygon, Polygon};
 use map::gx::{self, P};
 use map::layers::{Interior, Level, Stair};
@@ -19,13 +13,11 @@ pub struct Def {
     pub hatch: [f64; 2],
 }
 
-/// the risers on a climb of `dz`, each one's height, and the run of its treads
 pub fn climb(dz: f64, d: &Def) -> (usize, f64, f64) {
     let n = ((dz / d.max_rise).ceil() as usize).max(1);
     (n, dz / n as f64, (n - 1) as f64 * d.min_going)
 }
 
-/// the length of the hall a straight stair of this climb needs: its run and a landing at its foot
 pub fn hall_len(dz: f64, d: &Def) -> f64 {
     climb(dz, d).2 + d.width
 }
@@ -40,7 +32,6 @@ fn pt(p: P) -> Pt {
     [p.x, p.y]
 }
 
-/// the plan a stair covers: its flights and landings
 pub fn footprint(s: &Stair) -> MultiPolygon {
     let mut path = vec![s.from];
     path.extend(s.via.iter().copied());
@@ -56,8 +47,6 @@ pub fn footprint(s: &Stair) -> MultiPolygon {
     gx::union_polys(&parts)
 }
 
-/// a stair of `dz` inside `region`, leaving a way `pass` wide beside it: straight, else turning
-/// once; steps along the region's long axis every `step` m
 fn fit(region: &MultiPolygon, dz: f64, d: &Def, step: f64, pass: f64) -> Option<(Pt, Vec<Pt>, Pt)> {
     let (n, _, run) = climb(dz, d);
     let w = d.width;
@@ -65,18 +54,14 @@ fn fit(region: &MultiPolygon, dz: f64, d: &Def, step: f64, pass: f64) -> Option<
     parts.sort_by(|a, b| b.unsigned_area().total_cmp(&a.unsigned_area()));
     for part in parts {
         let Some((c, u, hl, hw)) = gx::obb(&gx::mp(part.clone())) else { continue };
-        // the rooms' corners are rounded to the map's decimals: the region's sides may lie that
-        // far inside its rectangle, so the stair keeps that far off them
         let tol = 2.0 / map::units::decimal_scale(gx::gd().decimals);
         let (hl, hw) = (hl - tol, hw - tol);
         let v = gx::perp(u);
         let inside = |p: &Polygon| part.contains(p);
-        // straight: the flight and a landing at its foot, against either long side, either way up
         let len = run + w;
         let flight2 = (n.div_ceil(2) - 1) as f64 * d.min_going;
         let len2 = flight2 + 2.0 * w;
         for (l, wid, turn) in [(len, w, false), (len2, 2.0 * w, true)] {
-            // a hall keeps a way past the stair as wide as a door
             if l > 2.0 * hl || wid + pass > 2.0 * hw {
                 continue;
             }
@@ -91,11 +76,9 @@ fn fit(region: &MultiPolygon, dz: f64, d: &Def, step: f64, pass: f64) -> Option<
                         let du = gx::mul(u, dir);
                         let back = gx::sub(ctr, gx::mul(du, l / 2.0));
                         if !turn {
-                            // foot after the landing, head at the far end
                             let from = gx::add(back, gx::mul(du, w));
                             return Some((pt(from), vec![], pt(gx::add(back, gx::mul(du, l)))));
                         }
-                        // first flight up one half, a landing across the far end, back down the other
                         let half = gx::mul(v, w / 2.0);
                         let from = gx::add(gx::add(back, gx::mul(du, w)), half);
                         let far = gx::add(back, gx::mul(du, l - w / 2.0));
@@ -114,7 +97,6 @@ fn polys(l: &Level, keep: impl Fn(&map::layers::Room) -> bool) -> MultiPolygon {
     gx::union_all(&l.rooms.iter().filter(|r| keep(r)).map(|r| gx::poly_of(&r.rings)).collect::<Vec<_>>())
 }
 
-/// stairs and hatches for one building's levels; returns how many climbs found no room
 pub fn place(it: &mut Interior, d: &Def, hall: &str, step: f64, pass: f64, filled_by: &str) -> usize {
     let mut gaps = 0;
     for lo in 0..it.levels.len().saturating_sub(1) {
@@ -125,8 +107,6 @@ pub fn place(it: &mut Interior, d: &Def, hall: &str, step: f64, pass: f64, fille
             continue;
         }
         if b.kind == "attic" {
-            // a hatch in the top storey's hall (else any room but a bathroom) under each attic
-            // polygon part, using the overlap polygon's interior point so inset attics are found
             let attic = gx::poly_of(&b.outline);
             let mut hatches: Vec<Pt> = vec![];
             for part in &attic.0 {
@@ -169,10 +149,6 @@ pub fn place(it: &mut Interior, d: &Def, hall: &str, step: f64, pass: f64, fille
         };
         let halls = |l: &Level| if l.kind == "basement" { polys(l, |_| true) } else { polys(l, |r| r.kind == hall) };
         let rooms = |l: &Level| polys(l, |r| r.kind != "bathroom");
-        // a flight up to each part of the upper floor (a wing over its own part of the floor below
-        // gets its own stair): on multi-dwelling storeys, keep stairs in shared halls/rooms so a
-        // building's staircase never lands inside a private dwelling. Compute coarser fallback
-        // tiers lazily since most buildings fit in tier 1 (`sh`).
         let parts = gx::poly_of(&b.outline);
         let multi_part = parts.0.len() > 1;
         let split_shared = has_shared(a) || has_shared(b);

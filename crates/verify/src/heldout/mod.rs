@@ -1,20 +1,3 @@
-//! Held-out verification: for each holdout in `defs/verify.toml`, the place is rebuilt with one
-//! source's claims of one kind (or one raster) withheld (from the facts, and that kind from the
-//! evidence inside the square, so no measured value can see it). What the builder made is compared
-//! with what was withheld. The builder never reads this.
-//!
-//! Every comparison reports its counts and, beside each number, a trivial baseline (EVL-068): the
-//! commonest class, the median value, points spread evenly at the map's own density, every lot line
-//! a fence, every block one building or one lot. A holdout whose truth does not exist at the place
-//! says which truth it needs (`needs`) instead of a number.
-//!
-//! An attribute holdout withholds the attributes from the evidence inside the square too (measured
-//! values such as a class's most common roof shape are read from evidence around the place). A
-//! holdout may stop the rebuild after the concept `until` when nothing later changes what it compares.
-//!
-//! A `regime` (EVL-083) withholds whole source families from every
-//! build of the run (the map with every source too), to show how a place without them degrades.
-
 mod buildings;
 mod cover;
 mod lots;
@@ -40,23 +23,14 @@ use serde_json::{json, Value};
 pub(crate) struct Def {
     holdout: Vec<Holdout>,
     regime: Vec<regimes::Regime>,
-    /// spacing (m) of samples along withheld lines
     pub(crate) sample: f64,
-    /// a map building covering more than this share of a withheld footprint stands on it
     pub(crate) building_match: f64,
-    /// two areas are one object above this intersection over union
     pub(crate) match_iou: f64,
-    /// an area is found / right when the other side covers at least this share of it
     pub(crate) cover_share: f64,
-    /// a withheld area is split when two map areas each hold at least this share of it
     pub(crate) split_share: f64,
-    /// a matched pair fits well at or above this intersection over union
     pub(crate) good_iou: f64,
-    /// storeys within one: a difference under this
     pub(crate) within_one: f64,
-    /// how many faces each roof form has
     pub(crate) roof_faces: std::collections::BTreeMap<String, f64>,
-    /// decimals kept in the report's numbers, and in its timings (seconds)
     decimals: i32,
     seconds_decimals: i32,
 }
@@ -70,69 +44,48 @@ pub(crate) fn def() -> &'static Def {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Holdout {
     pub(crate) name: String,
-    /// the source withheld (a pattern: `parcels_*` withholds every parcel source); empty when the
-    /// truth is a raster
     #[serde(default)]
     source: String,
     #[serde(default)]
     kind: String,
-    /// rasters withheld and compared (their names, a pattern)
     #[serde(default)]
     pub(crate) raster: String,
     compare: String,
-    /// the truth this comparison needs, named in the report where the place has none
     needs: String,
-    /// the last concept the rebuild runs (empty: all)
     #[serde(default)]
     until: String,
-    /// lots: boundaries within this distance (m) agree
     pub(crate) tolerance: Option<f64>,
-    /// lots: only lots inside the square shrunk by this (m) are compared; their area range (m2)
     pub(crate) edge: Option<f64>,
     pub(crate) area: Option<[f64; 2]>,
-    /// widths: a map street is the withheld road when their directions' |cos| is at least this
     pub(crate) parallel: Option<f64>,
-    /// widths: withheld roads with less length than this (m) inside the square are not compared
     pub(crate) min_length: Option<f64>,
-    /// cover: what each withheld area (or raster value) is, and the map cover classes that agree
     #[serde(default)]
     pub(crate) truth: Vec<cover::Truth>,
-    /// yard objects: each type compared, with its withheld and map kinds
     #[serde(default)]
     pub(crate) objects: Vec<objects::ObjType>,
-    /// points / lines: the map layer ("trees", "props", "barriers"); lines_on: surface kinds
     #[serde(default)]
     pub(crate) layer: String,
-    /// props kinds compared (points on the props layer); for roofs, the sloped shapes
     #[serde(default)]
     pub(crate) kinds: String,
     #[serde(default)]
     pub(crate) reach: f64,
-    /// points: the trivial layout beside the map ("grid": evenly over the square, "kerbs": evenly
-    /// along the kerbs), at the map's own count
     #[serde(default)]
     pub(crate) baseline: String,
-    /// cross_section: the words stating a sidewalk present, and absent
     #[serde(default)]
     pub(crate) present: String,
     #[serde(default)]
     pub(crate) absent: String,
-    /// attribute names withheld (the claims themselves stay); empty withholds whole claims
     #[serde(default)]
     pub(crate) attrs: String,
 }
 
-/// `mapmaker verify`: every holdout, under the named regime (none: every source)
 pub fn run(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<()> {
     let d: Def = map::defs::load("verify")?;
     let regime = regime.map(|r| d.regime.iter().find(|x| x.name == r).ok_or_else(|| anyhow::anyhow!("defs/verify.toml: no regime {r} (regimes: {})", d.regime.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")))).transpose()?;
     let half = place.half;
-    // the sources are fetched once (from the cache when they are there); each holdout rebuilds from a copy
     let bd: build::BuildDef = map::defs::load("build")?;
     let proj = map::proj::Proj::new(place.lat, place.lon);
     let full = sources::fetch_all(&map::defs::root().join("sources"), &proj, half + bd.margin, &mut Ledger::default())?;
-    // what the builds receive: everything, or what the regime leaves; what is withheld and compared
-    // is always taken from everything (a regime without a county's trees is still checked against them)
     let mut fetched = full.clone();
     let regime_note = regime.map(|r| r.apply(&mut fetched));
     let tag = regime.map_or(String::new(), |r| format!("_{}", r.name));
@@ -156,9 +109,6 @@ pub fn run(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<
             other => anyhow::bail!("defs/verify.toml: holdout {} has unknown compare {other}", h.name),
         })
     };
-    // the map with every source, for the same comparisons: what each one gives when nothing is
-    // withheld (a comparison that scores low even then measures the comparison, not the builder);
-    // built beside the holdouts' rebuilds
     type Held = (Value, Vec<Claim>, Vec<map::raster::Raster>);
     let (given, held) = rayon::join(|| build::assemble(place.clone(), fetched.clone(), Ledger::default(), &concepts::run), || d.holdout.par_iter().map(|h| -> Result<Held> {
         let t = std::time::Instant::now();
@@ -173,13 +123,11 @@ pub fn run(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<
             f.rasters.retain(|r| h.raster.is_empty() || !matches(Some(&r.source), &h.raster));
             if h.attrs.is_empty() {
                 f.facts.retain(|c| !take(c));
-                // the same kind is not measured from evidence inside the square either
                 f.evidence.retain(|c| !(!h.source.is_empty() && matches(Some(&c.kind), &h.kind) && claim_inside(c, half)));
             } else {
                 for c in f.facts.iter_mut().filter(|c| take(c)) {
                     c.attrs.retain(|k, _| !matches(Some(k), &h.attrs));
                 }
-                // nor are the withheld attributes measured from evidence inside the square
                 for c in f.evidence.iter_mut().filter(|c| matches(Some(&c.kind), &h.kind) && claim_inside(c, half)) {
                     c.attrs.retain(|k, _| !matches(Some(k), &h.attrs));
                 }
@@ -216,8 +164,6 @@ pub fn run(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<
     Ok(())
 }
 
-/// each holdout's map is kept beside the result, to look at what was missed, with what was
-/// withheld as local geometry
 fn write_holdout(out: &std::path::Path, tag: &str, h: &Holdout, built: &World, withheld: &[Claim]) -> Result<()> {
     let dir = out.join(format!("verify{tag}"));
     std::fs::create_dir_all(&dir)?;
@@ -262,7 +208,6 @@ pub(crate) fn need<T: Copy>(v: Option<T>, h: &Holdout, what: &str) -> Result<T> 
     v.with_context(|| format!("defs/verify.toml: holdout {} needs `{what}`", h.name))
 }
 
-/// a value from a concept's definition (a plain value, not a measured one)
 pub(crate) fn def_num(concept: &str, path: &[&str]) -> Result<toml::Value> {
     use anyhow::Context;
     let mut v = map::defs::raw(&format!("concepts/{concept}"))?;

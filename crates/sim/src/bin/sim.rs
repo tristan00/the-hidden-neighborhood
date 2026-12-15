@@ -1,16 +1,3 @@
-//! sim: run the game's scenarios headless on a built place.
-//!
-//! sim <build dir | map.json> [--scenario NAME|all] [--journal]
-//! sim <build dir | map.json> --api
-//! sim <build dir | map.json> --play SPEC.json --for SECS [--press SECS:COMMAND]... [--trace OUT.tsv]
-//! sim <build dir | map.json> --audit OUT.tsv
-//!
-//! Reads map.json and game.json (beside it; an empty game layer when there is none), runs each
-//! scenario (crates/sim/src/replay/scenario.rs) and prints its journal and verdict. Exits 1 when
-//! any scenario fails. --api serves the JSON-lines game API on stdin/stdout (replay/api.rs);
-//! --play runs a world::Spec with scripted presses for the player, printing the player each second,
-//! and writes the locomotion trace (body/audit.rs); --audit writes the collision audit.
-
 use anyhow::{Context, Result};
 use std::path::PathBuf;
 

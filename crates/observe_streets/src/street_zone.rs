@@ -1,20 +1,3 @@
-//! Street zones: a guessed cross-section first yields to the walls (building walls, mapped walls
-//! and fences) beside it (observed beats guessed; observed parts never shrink for a guess). A
-//! carriageway a mapped kerb shows stays as mapped, and a building wall inside it is logged as a
-//! conflict. A width a tag states, or the imagery measures, is one number for the whole edge; a
-//! footprint seen whole standing inside it is the more local observation and bounds it there (a
-//! stated width so bounded is logged as a conflict between the two sources), then the carriageway, kerbside (carriageway + verge) and
-//! outer edge (property line side of the sidewalk) are drawn as areas. Curb corners are rounded
-//! only at real joints, concentric across the zones; streets end square where mapped to end, or in
-//! a turning circle where one is mapped.
-//!
-//! Before the walls, other evidence bounds a guessed sidewalk and verge (never an observed one):
-//! a row of street-tree trunks along a side sets its verge (trunks stand in the middle of it), and
-//! the surveyed parcels' front line (the median distance at which a ray across the side meets a
-//! parcel boundary) is the right of way's edge. The street-wall descriptor (setback of the nearest
-//! building beyond the property line, and the share of stations with one within reach) is kept on
-//! the street record for the models and the frontage.
-
 use map::gx::{self, P};
 use observe::world::{Edge, World};
 use anyhow::Result;
@@ -26,11 +9,8 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields)]
 struct WallFit {
     sample: f64,
-    /// mapped barrier types that stand on the property line as walls do (not gates or kerbs)
     barriers: String,
-    /// the type of a mapped barrier whose source states none
     untyped: String,
-    /// walls are looked for this far beyond the street's widest guess
     reach: f64,
 }
 
@@ -38,34 +18,25 @@ struct WallFit {
 #[serde(deny_unknown_fields)]
 struct Def {
     wall: WallFit,
-    /// curb radius at a joint, as a multiple of the narrowest carriageway half-width there
     curb_ratio: f64,
     curb_height: f64,
-    /// disc reach around a joint for local corner rounding, as a multiple of the widest outer offset
     joint_reach: f64,
     turning_circle_radius: f64,
-    /// a stated turning-circle diameter is read within these bounds (m)
     diameter_valid: [f64; 2],
-    /// pieces of a pedestrian street's zone thinner than twice this (m) are slivers between zones
     sliver: f64,
     node_snap: f64,
     bounds: Bounds,
 }
 
-/// right-of-way evidence beyond the walls
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Bounds {
     tree_kind: String,
     parcel_kind: String,
-    /// at least this many trunks along a side make a row; they are looked for this far past the outer edge
     min_trunks: usize,
     reach: f64,
-    /// a verge narrower than this (m) is not set from trunks
     min_verge: f64,
-    /// a parcel front line needs hits on this share of the stations
     parcel_share: f64,
-    /// street-wall descriptor: buildings looked for this far (m) beyond the property line
     wall_reach: f64,
 }
 
@@ -76,7 +47,6 @@ fn key(p: P, snap: f64) -> (i64, i64) {
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("street_zone")?;
     let mut edges = std::mem::take(&mut w.net.edges);
-    // building walls, then mapped walls and fences (tags past the buildings)
     let nb = w.bld.len();
     let lines: Vec<Vec<P>> = w
         .facts
@@ -131,7 +101,6 @@ pub fn run(w: &mut World) -> Result<()> {
                     let side_name = if s == 0 { "left" } else { "right" };
                     let sg = if s == 0 { 1.0 } else { -1.0 };
                     let guessed = |k: &str| st.inferred.iter().any(|x| *x == format!("{k}_{side_name}"));
-                    // a trunk row: trunks beside this side past the kerb, within the reach
                     if guessed("verge") && walk[s] + verge[s] > 0.0 {
                         let reach = e.hw[s] + verge[s] + walk[s] + d.bounds.reach;
                         let mut offs: Vec<f64> = trunks
@@ -155,7 +124,6 @@ pub fn run(w: &mut World) -> Result<()> {
                         }
                     }
                     let outer_s = e.hw[s] + verge[s] + walk[s];
-                    // the parcels' front line across this side
                     let mut hits: Vec<f64> = vec![];
                     let mut fronts: Vec<f64> = vec![];
                     for k in 0..=n {
@@ -184,7 +152,6 @@ pub fn run(w: &mut World) -> Result<()> {
                             bp += 1;
                         }
                     }
-                    // street-wall descriptor
                     if !fronts.is_empty() {
                         fronts.sort_by(|a, b| a.total_cmp(b));
                         attrs_out.push((format!("setback_{side_name}"), format!("{:.1}", fronts[fronts.len() / 2])));
@@ -341,9 +308,6 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("street sides of a stated width bounded by a building wall inside it (a conflict)", stated_cut);
     w.ledger.observe("street sides of a mapped kerb with a building wall inside it (kept, a conflict)", kerb_kept);
     w.ledger.observe("sides of streets of no lanes with a building closer to the line than a footway's half width (a conflict)", shared_tight);
-    // An inferred verge or sidewalk must not run along the inside of an acute junction over
-    // another street's carriageway (longer than that carriageway's own width). Drop the inferred
-    // verge first, then the inferred sidewalk on any side where that happens.
     let carr_strips: Vec<(usize, f64, Option<geo::Rect>, MultiPolygon)> = edges
         .iter()
         .enumerate()
@@ -443,7 +407,6 @@ pub fn run(w: &mut World) -> Result<()> {
         total_trimmed
     };
     w.ledger.infer("street sides whose inferred verge or sidewalk was trimmed clear of an adjacent carriageway", trimmed_by_carr);
-    // turning circles: the stated diameter's radius, else the guides'
     let tc: Vec<(P, f64)> = w.facts.get("turning_circle").iter().filter_map(|c| Some((c.point()?, c.f("diameter").filter(|x| *x >= d.diameter_valid[0] && *x <= d.diameter_valid[1]).map(|x| x / 2.0).unwrap_or(d.turning_circle_radius)))).collect();
     w.ledger.observe("turning circles stating their diameter", w.facts.get("turning_circle").iter().filter(|c| c.f("diameter").is_some_and(|x| x >= d.diameter_valid[0] && x <= d.diameter_valid[1])).count());
     let mut at: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
@@ -470,7 +433,6 @@ pub fn run(w: &mut World) -> Result<()> {
                 if is_tc && es.len() == 1 {
                     return Some(geo::Buffer::buffer(&geo::Point(p), tc_r.unwrap_or(d.turning_circle_radius) + (min_off - min_hw)));
                 }
-                // concentric corners: each zone's radius is the curb's plus its own offset from the curb
                 let r = d.curb_ratio * min_hw + (min_off - min_hw);
                 let disc = geo::Buffer::buffer(&geo::Point(p), d.joint_reach * (max_off + r));
                 let local = gx::union_all(&es.iter().map(|&i| parts[i].clone()).collect::<Vec<_>>());
@@ -486,7 +448,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let has_shared = edges.iter().any(|e| e.shared);
     let has_verge = edges.iter().any(|e| e.verge[0] > 0.0 || e.verge[1] > 0.0);
     let has_outer_extra = edges.iter().any(|e| e.outer(0) > e.hw[0] + e.verge[0] || e.outer(1) > e.hw[1] + e.verge[1]);
-    // build the three concentric zones in parallel (skipping identical zones when verge/sidewalk are zero)
     let ((whole_raw, hw_parts), (verge_zone, outer_zone)) = rayon::join(
         || zone_with_parts(&|e, s| e.hw[s], has_shared),
         || {
@@ -496,17 +457,12 @@ pub fn run(w: &mut World) -> Result<()> {
             )
         },
     );
-    // (closed by a sliver's width: the union of near-parallel strip pieces can leave a zero-width
-    // crack into it at a vertex where the line barely turns)
     let whole = gx::close(&whole_raw, d.sliver);
-    // a street with no traffic lanes is walking surface over its whole width; where it meets a
-    // street with lanes, the carriageway runs through
     let (shared, carriage) = if has_shared {
         let (lanes_strip, shared_strip) = rayon::join(
             || gx::union_all(&edges.iter().enumerate().filter(|(_, e)| !e.shared).map(|(i, _)| hw_parts[i].clone()).collect::<Vec<_>>()),
             || gx::union_all(&edges.iter().enumerate().filter(|(_, e)| e.shared).map(|(i, _)| hw_parts[i].clone()).collect::<Vec<_>>()),
         );
-        // (the strips and the rounded zone differ by slivers along their shared edges: opened away)
         let shared = gx::clean(gx::open(&gx::inter(&whole, &gx::minus(&shared_strip, &lanes_strip)), d.sliver));
         let carriage = gx::clean(gx::minus(&whole, &shared));
         (shared, carriage)
@@ -522,7 +478,6 @@ pub fn run(w: &mut World) -> Result<()> {
         None => kerbside.clone(),
     };
     w.map.meta.curb_height = d.curb_height;
-    // a turning circle mapped where no street ends is reported, not drawn
     let unplaced = tc.iter().filter(|q| !carriage.contains(&geo::Point(q.0))).count();
     w.ledger.observe("turning circles mapped off any carriageway", unplaced);
     w.net.edges = edges;

@@ -1,7 +1,2 @@
-# Who may go where (crates/game/src/access.rs).
-# words in a lot's stated use (lower-cased) that make it public land: parcel use codes of the
-# sources in sources/ (county auditors' land use text, OSM landuse values)
 public_use = ["exempt", "park", "public", "school", "church", "worship", "street", "right of way", "cemetery", "recreation", "civic", "government", "municipal"]
-# most cells a reach flood visits: a deep suburban lot (60 x 15 m) and its street frontage at
-# 0.5 m cells is about 5,000 cells; the old home flood stopped at 20,000 (remote gamify/homes.rs)
 flood_cells = 20000

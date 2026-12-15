@@ -1,12 +1,6 @@
-//! Terrace unit lots (LOT34): a parcel holding a row of homes whose footprints share walls (each
-//! unit's own outline is observed, so are the party walls between them) is split per unit, the land
-//! going to the nearest footprint: behind and before a row of aligned units that is the party wall
-//! carried straight across the garden. Nothing is split without observed party walls.
-
 use map::gx::{self, P};
 use geo::{BooleanOps, BoundingRect, Intersects, MultiPolygon};
 
-/// the homes (indices into `fps`) in chains of footprints that touch: rows sharing party walls
 pub(super) fn rows(fps: &[MultiPolygon], touch: f64) -> Vec<Vec<usize>> {
     let n = fps.len();
     let grown: Vec<MultiPolygon> = fps.iter().map(|f| geo::Buffer::buffer(f, touch)).collect();
@@ -20,7 +14,6 @@ pub(super) fn rows(fps: &[MultiPolygon], touch: f64) -> Vec<Vec<usize>> {
     }
     for a in 0..n {
         for b in a + 1..n {
-            // a party wall: the grown outlines overlap along a length, not at a corner
             let shared = grown[a].intersection(&fps[b]);
             if !shared.0.is_empty() && geo::Area::unsigned_area(&shared) > touch * touch {
                 let (ra, rb) = (root(&mut up, a), root(&mut up, b));
@@ -36,8 +29,6 @@ pub(super) fn rows(fps: &[MultiPolygon], touch: f64) -> Vec<Vec<usize>> {
     groups.into_values().filter(|g| g.len() > 1).collect()
 }
 
-/// a lot split by nearest footprint: one piece per footprint (the piece holding it), cells of
-/// `cell` m; pieces under `min_area` stay with their neighbours (None: no split)
 pub(super) fn by_footprint(lot: &MultiPolygon, fps: &[MultiPolygon], cell: f64, min_area: f64) -> Option<Vec<MultiPolygon>> {
     let r = lot.bounding_rect()?;
     let mut idx = gx::SegIndex::new();
@@ -51,7 +42,6 @@ pub(super) fn by_footprint(lot: &MultiPolygon, fps: &[MultiPolygon], cell: f64, 
     for j in 0..ny {
         for i in 0..nx {
             let p = P { x: x0 + (i as f64 + 0.5) * cell, y: y0 + (j as f64 + 0.5) * cell };
-            // inside a footprint: that footprint's
             let inside = fps.iter().position(|f| geo::Contains::contains(f, &geo::Point(p)));
             label[j * nx + i] = inside.or_else(|| idx.near(p, reach).map(|x| x.2)).unwrap_or(usize::MAX);
         }
@@ -86,7 +76,6 @@ mod tests {
     fn terrace_split_across_non_grid_aligned_party_wall_does_not_overlap() {
         map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
         let lot = rect(0.0, 0.0, 12.0, 20.0);
-        // party wall at x = 6.25 (cuts right through 0.5 m grid cells)
         let f0 = rect(0.0, 5.0, 6.25, 13.0);
         let f1 = rect(6.25, 5.0, 12.0, 13.0);
         let parts = by_footprint(&lot, &[f0, f1], 0.5, 20.0).unwrap();

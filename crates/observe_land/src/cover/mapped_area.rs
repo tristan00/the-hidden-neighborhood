@@ -1,12 +1,3 @@
-//! Mapped areas: surfaces a source draws (parking, pitches, playgrounds, paved squares, natural
-//! covers: wetland, sand, rock, scrub, meadows, flowerbeds), with the surface its own tags give
-//! (a pitch's own `surface` tag, never a colour guessed from its sport); they are laid after water
-//! and before the imagery fills the rest. Reconciled in rule order: an earlier area wins where two
-//! overlap (an area inside another becomes its hole), slivers are dropped (pieces left smaller than
-//! the specks the ground concept merges into their surroundings, ground.toml `min_area`), and an area mostly
-//! covered by earlier ones is not drawn and is logged as a conflict. A drawn area carries its
-//! claim's use (ground.toml `uses`: the same table the ground under use areas reads).
-
 use map::claims::matches;
 use map::gx;
 use observe::world::World;
@@ -28,11 +19,9 @@ struct Rule {
 #[serde(deny_unknown_fields)]
 struct Def {
     rule: Vec<Rule>,
-    /// an area left with less than this share of itself after earlier areas is not drawn
     covered_share: f64,
 }
 
-/// the use table of the ground concept, and the smallest piece of ground it keeps
 #[derive(Deserialize)]
 struct Uses {
     uses: Vec<super::UseRule>,
@@ -43,9 +32,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("mapped_area")?;
     let uses: Uses = w.def("ground")?;
     let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
-    // a claim takes the first rule it matches; later areas do not draw over earlier ones (nor over
-    // water and woods, laid before). Keep taken parts with bounding boxes so each claim only
-    // subtracts overlapping earlier areas instead of growing a monolithic union every step.
     use geo::BoundingRect;
     let mut taken_parts: Vec<(geo::Rect, MultiPolygon)> = vec![];
     if let Some(bb) = w.mapped.bounding_rect() {
@@ -64,7 +50,6 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         }
     }
-    // rule order is drawing priority
     claims.sort_by_key(|c| c.0);
     let (mut covered, mut slivers) = (0, 0);
     for (_, a, surf, source, area_use) in claims {

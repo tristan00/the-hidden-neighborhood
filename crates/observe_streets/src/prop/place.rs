@@ -1,7 +1,3 @@
-//! Mapped props: each claim a rule names becomes a prop where its source puts it, off the
-//! carriageway and out of buildings, facing by its rule, with its stated attributes, form and text.
-//! Props of one kind from two sources merge within the reach measured between those sources here.
-
 use super::{at, bearing, Def};
 use map::claims::{matches, Claim};
 use map::gx::{self, P};
@@ -10,12 +6,10 @@ use observe::world::World;
 use geo::Contains;
 use std::collections::BTreeMap;
 
-/// the text a claim states: its legend, name or inscription
 fn text_of(c: &Claim, d: &Def) -> String {
     d.text.iter().find_map(|k| c.s(k)).unwrap_or("").to_string()
 }
 
-/// walk lines: sidewalk centres of the street edges and mapped paths
 fn walk_index(w: &World) -> gx::SegIndex {
     let mut idx = gx::SegIndex::new();
     for (i, e) in w.net.edges.iter().enumerate() {
@@ -38,7 +32,6 @@ fn walk_index(w: &World) -> gx::SegIndex {
     idx
 }
 
-/// the yaw a prop takes from its rule where no direction is stated
 pub fn face(how: &str, p: P, edge: &gx::SegIndex, walks: &gx::SegIndex, ways: &gx::SegIndex, d: &Def) -> f64 {
     let road = || edge.near(p, d.face_reach).map(|(q, _, _)| bearing(p, q)).unwrap_or(0.0);
     match how {
@@ -48,7 +41,6 @@ pub fn face(how: &str, p: P, edge: &gx::SegIndex, walks: &gx::SegIndex, ways: &g
         },
         "along" => match ways.near(p, d.face_reach) {
             Some((q, _, _)) => {
-                // the way's direction at its nearest point: across the normal toward it
                 let n = bearing(p, q);
                 n + std::f64::consts::FRAC_PI_2
             }
@@ -58,8 +50,6 @@ pub fn face(how: &str, p: P, edge: &gx::SegIndex, walks: &gx::SegIndex, ways: &g
     }
 }
 
-/// the reach two sources' props of one kind are one within: a quantile of the distances from each
-/// prop to its nearest of another source, where enough such pairs lie within `max`
 fn reaches(cands: &[Prop], d: &Def) -> BTreeMap<String, (f64, usize)> {
     use std::collections::HashMap;
     let cell = d.merge.max.max(1.0);
@@ -121,7 +111,6 @@ pub fn mapped(w: &mut World, d: &Def, props: &mut Vec<Prop>) {
     for (kind, cs) in w.facts.kinds() {
         for c in cs {
             let Some(rule) = d.rule.iter().find(|r| &r.kind == kind && r.when.iter().all(|(k, p)| matches(c.s(k), p))) else { continue };
-            // a rule with no prop names something that is not a prop, or not seen (an underground hydrant)
             if rule.prop.is_empty() {
                 unseen += 1;
                 continue;
@@ -138,7 +127,6 @@ pub fn mapped(w: &mut World, d: &Def, props: &mut Vec<Prop>) {
                     moved += 1;
                 }
             }
-            // inside a footprint: near the wall it is mounted on the wall, deeper it is indoors
             if let Some(b) = w.bld.iter().find(|b| b.poly.contains(&geo::Point(p))) {
                 let wall = geo::MultiLineString::new(b.poly.0.iter().map(|q| q.exterior().clone()).collect());
                 match geo::ClosestPoint::closest_point(&wall, &geo::Point(p)) {
@@ -153,7 +141,6 @@ pub fn mapped(w: &mut World, d: &Def, props: &mut Vec<Prop>) {
                     }
                 }
             }
-            // if nudging off one obstacle pushed the prop into a carriageway or another building, drop it
             if (!rule.in_road && carriage.contains(&geo::Point(p))) || w.bld.iter().any(|b| b.poly.contains(&geo::Point(p))) {
                 indoors += 1;
                 continue;
@@ -174,7 +161,6 @@ pub fn mapped(w: &mut World, d: &Def, props: &mut Vec<Prop>) {
             cands.push(Prop { kind: rule.prop.clone(), p: gx::round_pt(p), yaw, height, text: text_of(c, d), source: c.source.clone(), inferred, attrs, filled_by: String::new() });
         }
     }
-    // merge per kind within the reach measured between this place's sources
     let reach = reaches(&cands, d);
     for (k, (r, n)) in &reach {
         w.ledger.param(&format!("prop.merge.{k}"), serde_json::json!(r), *n >= d.merge.min_pairs, *n);

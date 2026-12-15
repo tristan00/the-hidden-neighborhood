@@ -1,37 +1,5 @@
-# Things drawn from parts (crates/render_kit/src/parts.rs): every prop, piece of street and yard
-# furniture, playground and yard object (crates/render_things/src/kit.rs) and every element built
-# onto a building (crates/render_buildings/src/element.rs), one row per kind.
-#
-# A row: `size` = width, depth, height (m) drawn when the thing does not state them (the map's
-# height, an element's size and numeric attributes replace them); `material` = the key into
-# defs/render/materials.toml its parts take; `parts` = the part list; `[kind.X.form]` = further parts
-# by the thing's `form` attribute (a form the map does not state is not drawn: the row's own parts
-# are the kind with nothing more said).
-# The frame: x across the thing, y out (the way a prop faces: toward the carriageway; for an element
-# away from its wall), z up from its foot. Values are metres or expressions over h, w, d (the
-# thing's height, width, depth) and its numeric attributes.
-# Part shapes: box (at = centre x, y, foot z; size), post (r, height size[2]), cone (r at the foot,
-# r1 at the top), blob (an ellipsoid r across, size[2] tall), disc (r, facing along `axis` x, y or
-# z, size along that axis its thickness), plate (an outline of `sides` corners, none a rectangle,
-# size[0] x size[2], size[1] thick, facing out), tube (r, from `at` through `path`), profile (a
-# cross-section of [y, z] shares drawn along x over size[0]), text (a plate with the thing's text, or
-# `text`, in `ink`). `tint`: the thing's stated colour replaces the part's. `when`: drawn only when
-# the attribute is so. `repeat`: n copies `step` apart.
-#
-# Colours: sign faces in the colours their standards set (RAL 3020 traffic red, 9016 traffic white,
-# 1023 traffic yellow, 5017 traffic blue, 6024 traffic green, 9017 traffic black: EN 12899-1 and
-# the Vienna Convention on Road Signs annex 1; MUTCD 2009 table 2A-5 names the same colours);
-# signal lenses in EN 12368 / CIE S 004 signal red, yellow and green; street furniture whose colour
-# differs from place to place is drawn neutral grey [128, 128, 128] unless the thing states its
-# colour (tint); materials in their own colour: galvanised steel [150, 152, 150], weathered timber
-# [140, 105, 70], concrete [180, 178, 170], glass [170, 195, 205], water [70, 110, 140].
-
-# sides of a round part that does not say (as tree trunks)
 sides = 8
-# letters stand this far in front of their plate, so they do not fight its face (m)
 text_lift = 0.004
-# a thing whose kind no row draws: a thin neutral post as tall as the thing with a cube on top,
-# which shows that something the map holds stands there undrawn
 unknown = "unknown"
 
 [kind.unknown]
@@ -42,17 +10,11 @@ parts = [
   { shape = "box", at = [0, 0, "h - 0.25"], size = [0.25, 0.25, 0.25], colour = [128, 128, 128] },
 ]
 
-# ---------------------------------------------------------------- poles, lamps, signals
-
-# a pole the lidar sees and nothing names (map kind "pole"): a bare pole of its height, 0.25 m
-# across (the 9-12 in butt of class 4-5 wood poles, ANSI O5.1; steel lighting columns 0.15-0.2 m)
 [kind.pole]
 size = [0.25, 0.25, 8.0]
 material = "prop"
 parts = [{ shape = "cone", r = 0.125, r1 = 0.09, size = [0, 0, "h"], colour = [128, 128, 128] }]
 
-# a wood utility pole: 8 ft (2.44 m) crossarm 0.6 m under the top (RUS Bulletin 1728F-804 crossarm
-# assemblies), pin insulators on it; a transformer only where the map says
 [kind.utility_pole]
 size = [0.28, 0.28, 10.0]
 material = "prop"
@@ -64,8 +26,6 @@ parts = [
 [kind.utility_pole.form]
 transformer = [{ shape = "post", at = [0, 0.45, "h - 2.6"], r = 0.3, size = [0, 0, 1.1], colour = [150, 152, 150] }]
 
-# a lattice power tower: four legs leaning in to a quarter of the base at the top, two crossarms
-# (a 110-220 kV suspension tower's proportions, ASCE Manual 74 figure 2-1)
 [kind.power_tower]
 size = [6.0, 6.0, 30.0]
 material = "prop"
@@ -93,10 +53,6 @@ parts = [
   { shape = "post", at = ["w*0.58", 0, "h*0.85 - 1.1"], r = 0.09, size = [0, 0, 1.1], colour = [190, 198, 200] },
 ]
 
-# a street lamp: a column of its height (EN 40-2 lighting columns, 0.12-0.15 m at the foot) and,
-# with no form stated, a plain head on its top. Forms (map attribute form): arm, a bracket 1.5 m out
-# over the way it faces (EN 40-2 bracket projections 0.5-2.5 m) with a flat luminaire; post_top, a
-# lantern on the top; gas, a four-sided lantern of the old gas-lamp pattern on a fluted column
 [kind.street_lamp]
 size = [0.5, 0.5, 8.0]
 material = "prop"
@@ -122,10 +78,6 @@ gas = [
   { shape = "cone", at = [0, 0, "h + 0.62"], r = 0.26, r1 = 0.03, size = [0, 0, 0.25], sides = 4, colour = [40, 45, 45] },
 ]
 
-# a traffic signal: a post of its height carrying a head of three 300 mm lenses (EN 12368 and ITE
-# Vehicle Traffic Control Signal Heads: 200 or 300 mm lenses, a head about 0.35 x 1.05 m) facing
-# out; mast_arm: the head on an arm 5 m out over the carriageway (the map's `arm` length where it
-# states one)
 [kind.traffic_signal]
 size = [0.35, 0.3, 4.0]
 material = "prop"
@@ -156,12 +108,6 @@ mast_arm = [
   { shape = "tube", at = [0, 0, "h - 0.2"], path = [[0, "arm", "h - 0.2"]], r = 0.1, colour = [56, 62, 66] },
   { shape = "box", at = [0, "arm - 0.3", "h - 1.3"], size = [0.35, 0.25, 1.05], colour = [30, 30, 30] },
 ]
-
-# ---------------------------------------------------------------- signs
-# A sign: a post of its height (60 mm tube, EN 12899-1 supports) with the face on top across the
-# way it faces, the map's text on it. Faces by the Vienna Convention annex 1 sizes, "normal" class:
-# stop octagon 600-900 mm (MUTCD R1-1: 30 in), give-way triangle 900 mm side, discs 600 mm, square
-# information signs 600 mm.
 
 [kind.sign]
 size = [0.6, 0.02, 2.2]
@@ -237,8 +183,6 @@ parts = [
   { shape = "post", r = 0.03, size = [0, 0, "h"], material = "prop", colour = [150, 152, 150] },
   { shape = "text", at = [0, 0.04, "h - 0.6"], size = ["w", "d", 0.6], colour = [241, 240, 234], ink = [187, 30, 16] },
 ]
-# a street-name plate keeps a white border round its legend (MUTCD 2009 2D.43, D3-1: a 3/8 in border on
-# an 8 in plate, about 0.05 of its height)
 [kind.street_name_sign]
 size = [0.9, 0.02, 2.7]
 material = "frame"
@@ -270,8 +214,6 @@ parts = [
 [kind.warning_sign.form]
 triangle = [{ shape = "plate", at = [0, 0.05, "h - w"], size = ["w * 1.15", "d", "w * 1.15"], sides = 3, start = 0.25, colour = [187, 30, 16] }]
 
-# a bus or tram stop: a pole with a flag carrying the stop's name (TfL Bus stop design guidance:
-# flag 450 x 600 mm on a 2.5-3 m pole); shelter, bench and bin where the map says (shelter=yes...)
 [kind.bus_stop]
 size = [0.45, 0.03, 2.8]
 material = "frame"
@@ -280,7 +222,6 @@ parts = [
   { shape = "post", at = [0, 0, "-drop"], r = 0.04, size = [0, 0, "h + drop"], material = "prop", colour = [150, 152, 150] },
   { shape = "box", at = [0, 0.045, "h - 0.62"], size = ["w + 0.04", "d + 0.01", 0.64], material = "prop", colour = [50, 56, 60] },
   { shape = "text", at = [0, 0.055, "h - 0.60"], size = ["w", "d", 0.60], colour = [0, 91, 140], ink = [241, 240, 234], tint = true },
-  # three-bay transit shelter (4 x 1.5 x 2.5 m) drawn when shelter=yes: roof canopy, mullions, glass windscreens
   { shape = "box", at = [0, -1.5, 2.42], size = [4.1, 1.6, 0.11], material = "prop", colour = [52, 58, 64], when = "shelter=yes" },
   { shape = "box", at = [0, -1.5, 2.53], size = [4.0, 1.5, 0.03], material = "roof/metal", colour = [88, 94, 100], when = "shelter=yes" },
   { shape = "box", at = [0, -2.2, 0.14], size = [3.96, 0.025, 2.26], material = "glass/clear", colour = [85, 110, 124], when = "shelter=yes" },
@@ -290,13 +231,11 @@ parts = [
   { shape = "post", at = [-1.98, -0.84, "-drop"], r = 0.042, size = [0, 0, "2.42 + drop"], material = "prop", colour = [52, 58, 64], repeat = { n = 2, step = [3.96, 0, 0] }, when = "shelter=yes" },
   { shape = "box", at = [0, -2.2, 0.12], size = [4.0, 0.05, 0.05], material = "prop", colour = [52, 58, 64], when = "shelter=yes" },
   { shape = "box", at = [0, -2.2, 2.38], size = [4.0, 0.05, 0.05], material = "prop", colour = [52, 58, 64], when = "shelter=yes" },
-  # timber bench inside the shelter when bench=yes
   { shape = "box", at = [0, -1.92, 0.45], size = [2.1, 0.36, 0.055], material = "wall/wood", colour = [145, 112, 78], when = "bench=yes" },
   { shape = "box", at = [0, -2.08, 0.56], size = [2.1, 0.04, 0.18], material = "wall/wood", colour = [145, 112, 78], when = "bench=yes" },
   { shape = "box", at = [-0.82, -1.92, "-drop"], size = [0.06, 0.32, "0.45 + drop"], material = "prop", colour = [52, 58, 64], repeat = { n = 2, step = [1.64, 0, 0] }, when = "bench=yes" },
 ]
 
-# billboards: a 4 x 3 m panel (the European 12 m2 poster) on two posts to its height
 [kind.billboard]
 size = [4.0, 0.3, 6.0]
 material = "prop"
@@ -311,7 +250,6 @@ parts = [
   { shape = "post", at = ["-w/4", -0.1, 0], r = 0.12, size = [0, 0, "h - 3"], colour = [150, 152, 150], repeat = { n = 2, step = ["w/2", 0, 0] } },
   { shape = "box", at = [0, 0, "h - 3"], size = ["w", "d", 3], material = "sign", colour = [128, 128, 128], tint = true },
 ]
-# a poster box (a lit 1.2 x 1.76 m poster frame on its foot, the 2 m2 "mupi" format)
 [kind."furniture/poster_box"]
 size = [1.3, 0.3, 2.6]
 material = "prop"
@@ -320,7 +258,6 @@ parts = [
   { shape = "box", at = [0, 0, 0.6], size = ["w", "d", "h - 0.6"], colour = [56, 62, 66] },
   { shape = "box", at = [0, 0, 0.75], size = [1.2, "d + 0.02", 1.76], material = "sign", colour = [220, 220, 215] },
 ]
-# an advertising (Morris) column: 1.2 m across, 3 m to its dome
 [kind."furniture/column"]
 size = [1.2, 1.2, 3.6]
 material = "prop"
@@ -328,7 +265,6 @@ parts = [
   { shape = "post", r = "w/2", size = [0, 0, "h - 0.6"], sides = 16, material = "sign", colour = [220, 215, 200] },
   { shape = "cone", at = [0, 0, "h - 0.6"], r = "w/2 + 0.08", r1 = 0.05, size = [0, 0, 0.6], sides = 16, colour = [0, 100, 70], tint = true },
 ]
-# an information or map board: 1.2 x 0.9 m on two posts, its foot 1 m up (BS 8300-1 reading height)
 [kind."furniture/board"]
 size = [1.2, 0.08, 1.9]
 material = "frame"
@@ -343,7 +279,6 @@ parts = [
   { shape = "post", at = ["-w/2", 0, 0], r = 0.04, size = [0, 0, "h"], material = "prop", colour = [56, 62, 66], repeat = { n = 2, step = ["w", 0, 0] } },
   { shape = "text", at = [0, 0, "h - 0.9"], size = ["w", "d", 0.9], colour = [241, 240, 234], ink = [30, 30, 30] },
 ]
-# a guidepost: a post with finger plates 0.6 x 0.15 m carrying the text
 [kind.guidepost]
 size = [0.6, 0.03, 2.4]
 material = "frame"
@@ -351,16 +286,11 @@ parts = [
   { shape = "post", r = 0.05, size = [0, 0, "h"], material = "prop", colour = [140, 105, 70] },
   { shape = "text", at = [0, 0.06, "h - 0.4"], size = ["w", "d", 0.15], colour = [241, 240, 234], ink = [30, 30, 30] },
 ]
-# a milestone: a dressed stone 0.4 x 0.25 x 0.6 m
 [kind."furniture/milestone"]
 size = [0.4, 0.25, 0.6]
 material = "prop"
 parts = [{ shape = "box", size = ["w", "d", "h"], colour = [175, 170, 160] }]
 
-# ---------------------------------------------------------------- street furniture
-
-# a fire hydrant: a barrel 0.25 m across to its height with a bonnet and two hose outlets (AWWA
-# C502 dry-barrel; EN 14384 pillar hydrants 0.75-1.1 m); colour as the map states (neutral else)
 [kind.fire_hydrant]
 size = [0.3, 0.3, 0.8]
 material = "prop"
@@ -372,7 +302,6 @@ parts = [
   { shape = "tube", at = [0, 0.1, "h * 0.5"], path = [[0, 0.24, "h * 0.5"]], r = 0.07, colour = [128, 128, 128], tint = true },
 ]
 
-# a bollard: a post of its height, 0.15 m across (PAS 68 / BS 7036 street bollards 0.1-0.2 m)
 [kind.bollard]
 size = [0.15, 0.15, 1.0]
 material = "prop"
@@ -381,7 +310,6 @@ parts = [
   { shape = "blob", at = [0, 0, "h - 0.04"], r = "w/2", size = [0, 0, 0.08], colour = [128, 128, 128], tint = true },
 ]
 
-# a bench: slatted timber seat 450 mm high with 2-slat backrest, cast-iron legs and armrests
 [kind.bench]
 size = [1.8, 0.6, 0.85]
 material = "prop"
@@ -392,7 +320,6 @@ parts = [
   { shape = "box", at = ["-w/2 + 0.12", -0.23, 0.42], size = [0.045, 0.05, "h - 0.42"], colour = [46, 52, 56], repeat = { n = 2, step = ["w - 0.24", 0, 0] } },
   { shape = "box", at = ["-w/2 + 0.04", 0.0, 0.58], size = [0.045, 0.46, 0.035], colour = [46, 52, 56], repeat = { n = 2, step = ["w - 0.08", 0, 0] } },
 ]
-# a picnic table: top 0.76 m high (ADA 902.3: 28-34 in), 1.8 x 0.75 m, a bench 0.45 m high each side
 [kind."furniture/picnic_table"]
 size = [1.8, 1.6, 0.76]
 material = "prop"
@@ -402,8 +329,6 @@ parts = [
   { shape = "box", at = ["-w/2 + 0.2", 0, 0], size = [0.08, "d", 0.08], colour = [140, 105, 70], repeat = { n = 2, step = ["w - 0.4", 0, 0] } },
   { shape = "box", at = ["-w/2 + 0.2", 0, 0], size = [0.08, 0.08, "h - 0.05"], colour = [140, 105, 70], repeat = { n = 2, step = ["w - 0.4", 0, 0] } },
 ]
-# generic street furniture when a municipal register states no subtype (e.g. BGT straatmeubilair):
-# a modest timber-and-steel bench so plazas and paths never show a placeholder pole
 [kind.furniture]
 size = [1.5, 0.55, 0.8]
 material = "prop"
@@ -412,8 +337,6 @@ parts = [
   { shape = "box", at = [0, "-d/2 + 0.04", 0.49], size = ["w", 0.05, "h - 0.49"], colour = [140, 105, 70], tint = true },
   { shape = "box", at = ["-w/2 + 0.14", 0, 0], size = [0.07, "d - 0.08", 0.44], colour = [56, 62, 66], repeat = { n = 2, step = ["w - 0.28", 0, 0] } },
 ]
-# an EV charging pedestal: dark steel column on a base plinth with display face, socket holster and
-# subtle illuminated green status bar
 [kind.charging_station]
 size = [0.38, 0.26, 1.35]
 material = "prop"
@@ -424,7 +347,6 @@ parts = [
   { shape = "box", at = [0, "d/2 + 0.005", "h * 0.62"], size = ["w * 0.62", 0.01, "h * 0.2"], colour = [22, 26, 30] },
   { shape = "box", at = [0, "d/2 + 0.008", "h * 0.86"], size = ["w * 0.65", 0.012, 0.045], material = "signal", colour = [32, 195, 110] },
 ]
-# a street litter bin: hooded cylindrical bin with dark deposit opening and cast base plinth
 [kind.trash_can]
 size = [0.5, 0.5, 1.0]
 material = "prop"
@@ -435,7 +357,6 @@ parts = [
   { shape = "box", at = ["-w/2 + 0.04", 0, "h - 0.22"], size = [0.04, 0.06, 0.14], colour = [52, 56, 60], repeat = { n = 2, step = ["w - 0.08", 0, 0] } },
   { shape = "cone", at = [0, 0, "h - 0.10"], r = "w/2 + 0.03", r1 = "w/3", size = [0, 0, 0.10], sides = 12, colour = [52, 56, 60] },
 ]
-# a 240 L wheeled bin: 580 x 740 x 1070 mm (EN 840-1)
 [kind.wheelie_bin]
 size = [0.58, 0.74, 1.07]
 material = "prop"
@@ -444,10 +365,8 @@ parts = [
   { shape = "box", at = [0, 0.03, "h - 0.05"], size = ["w + 0.03", "d + 0.06", 0.05], colour = [128, 128, 128], tint = true, when = "!open" },
   { shape = "disc", at = ["-w/2", "-d/2 + 0.1", 0.1], r = 0.1, axis = "x", size = [0.05, 0, 0], colour = [30, 30, 30], repeat = { n = 2, step = ["w", 0, 0] } },
 ]
-# its lid thrown back on the hinge at the back, standing up behind the bin (the game opens it)
 [kind.wheelie_bin.form]
 open = [{ shape = "box", at = [0, "-d/2 - 0.03", "h - 0.05"], size = ["w + 0.03", 0.05, "d + 0.06"], colour = [128, 128, 128], tint = true }]
-# a 1100 L four-wheeled container: 1370 x 1070 x 1330 mm (EN 840-2)
 [kind.dumpster]
 size = [1.37, 1.07, 1.33]
 material = "prop"
@@ -459,7 +378,6 @@ parts = [
 ]
 [kind.dumpster.form]
 open = [{ shape = "box", at = [0, "-d/2 - 0.03", "h - 0.05"], size = ["w + 0.04", 0.05, "d + 0.04"], colour = [56, 62, 66] }]
-# recycling banks: a 1.5 x 1.5 x 1.6 m igloo bank (manufacturers' 2.5-3 m3 banks)
 [kind."furniture/recycling"]
 size = [1.5, 1.5, 1.6]
 material = "prop"
@@ -477,7 +395,6 @@ parts = [
   { shape = "box", at = [0, "d/2 + 0.01", "h - 0.54"], size = ["w * 0.46", 0.03, 0.18], colour = [26, 28, 30] },
   { shape = "box", at = [0, "d/2 + 0.02", "h - 0.35"], size = ["w * 0.52", 0.05, 0.04], colour = [52, 56, 60] },
 ]
-# an underground container's chute: a 0.6 m column 1.1 m high on its platform
 [kind.underground_container]
 size = [1.6, 1.6, 1.1]
 material = "prop"
@@ -485,18 +402,15 @@ parts = [
   { shape = "box", size = ["w", "d", 0.03], colour = [150, 152, 150] },
   { shape = "post", r = 0.3, size = [0, 0, "h"], colour = [128, 128, 128], tint = true },
 ]
-# a grit bin: 0.9 x 0.6 x 0.8 m (manufacturers' 200 L bins)
 [kind.grit_bin]
 size = [0.9, 0.6, 0.8]
 material = "prop"
 parts = [{ shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true }]
-# a mail collection box or pillar box: 0.5 x 0.5 m to its height; a rural mailbox on its post
 [kind.mailbox]
 size = [0.42, 0.32, 1.25]
 material = "prop"
 vars = { drop = 0.0 }
 parts = [
-  # slim steel mounting post, cabinet box with overhanging rain lid, mail slot and nameplate
   { shape = "post", at = [0, 0, "-drop"], r = 0.035, size = [0, 0, "h * 0.56 + drop"], colour = [70, 74, 78] },
   { shape = "box", at = [0, 0, "h * 0.52"], size = ["w", "d", "h * 0.44"], colour = [78, 86, 92], tint = true },
   { shape = "box", at = [0, 0.015, "h * 0.96"], size = ["w + 0.04", "d + 0.05", 0.04], colour = [58, 64, 68] },
@@ -505,8 +419,6 @@ parts = [
 ]
 [kind.mailbox.form]
 pillar = [{ shape = "blob", at = [0, 0, "h - 0.15"], r = "w/2", size = [0, 0, 0.3], colour = [128, 128, 128], tint = true }]
-# a CCTV camera on a wall bracket, its top at the prop's height (5 m, prop.toml surveillance): a
-# bullet housing 0.3 m long and 0.12 m across on a 0.2 m arm (the common outdoor bullet cameras)
 [kind.cctv]
 size = [0.12, 0.5, 5.0]
 material = "prop"
@@ -526,7 +438,6 @@ size = [0.2, 0.5, 1.28]
 material = "prop"
 vars = { drop = 0.0 }
 parts = [
-  # timber post, horizontal mounting arm, classic arched-top residential mailbox, front door lip, and red signal flag
   { shape = "box", at = [0, -0.04, "-drop"], size = [0.095, 0.095, "h - 0.22 + drop"], colour = [136, 102, 68] },
   { shape = "box", at = [0, 0.04, "h - 0.25"], size = [0.095, 0.34, 0.055], colour = [136, 102, 68] },
   { shape = "box", at = [0, 0.04, "h - 0.20"], size = ["w", "d", 0.13], colour = [48, 52, 56], tint = true },
@@ -537,7 +448,6 @@ parts = [
   { shape = "box", at = ["w/2 + 0.01", 0.10, "h - 0.14"], size = [0.012, 0.02, 0.12], colour = [192, 42, 34] },
   { shape = "box", at = ["w/2 + 0.01", 0.13, "h - 0.045"], size = [0.012, 0.065, 0.042], colour = [192, 42, 34] },
 ]
-# a telephone box: 0.9 x 0.9 x 2.5 m (a kiosk, glazed)
 [kind.telephone]
 size = [0.9, 0.9, 2.5]
 material = "prop"
@@ -546,8 +456,6 @@ parts = [
   { shape = "box", at = [0, 0, 0.1], size = ["w - 0.05", "d - 0.05", "h - 0.3"], material = "glass/clear", colour = [170, 195, 205] },
   { shape = "box", at = [0, 0, "h - 0.2"], size = ["w", "d", 0.2], colour = [128, 128, 128], tint = true },
 ]
-# a cycle stand (Sheffield): a hoop 750 mm high and 1000 mm long, stands 1 m apart (LTN 1/20,
-# 11.3); a cycle parking the map counts (capacity) is drawn as that many stands, else one
 [kind.bicycle_parking]
 size = [1.0, 0.05, 0.75]
 material = "prop"
@@ -555,7 +463,6 @@ vars = { capacity = 2 }
 parts = [
   { shape = "tube", at = ["-w/2", 0, 0], path = [["-w/2", 0, "h - 0.15"], ["-w/2 + 0.15", 0, "h"], ["w/2 - 0.15", 0, "h"], ["w/2", 0, "h - 0.15"], ["w/2", 0, 0]], r = 0.024, sides = 6, colour = [150, 152, 150], repeat = { n = "max(floor(capacity / 2), 1)", step = [0, 1.0, 0] } },
 ]
-# a cycle barrier: two staggered rails 1 m high (LTN 1/20 chicane barriers)
 [kind.cycle_barrier]
 size = [1.5, 1.5, 1.0]
 material = "prop"
@@ -563,7 +470,6 @@ parts = [
   { shape = "tube", at = ["-w/2", "-d/2", 0], path = [["-w/2", "-d/2", "h"], [0.25, "-d/2", "h"], [0.25, "-d/2", 0]], r = 0.03, colour = [150, 152, 150] },
   { shape = "tube", at = ["w/2", "d/2", 0], path = [["w/2", "d/2", "h"], [-0.25, "d/2", "h"], [-0.25, "d/2", 0]], r = 0.03, colour = [150, 152, 150] },
 ]
-# a lift gate (barrier arm): a 4 m boom 1 m high on its housing
 [kind.lift_gate]
 size = [4.0, 0.3, 1.0]
 material = "prop"
@@ -571,7 +477,6 @@ parts = [
   { shape = "box", at = ["-w/2", 0, 0], size = [0.3, 0.3, "h"], colour = [128, 128, 128], tint = true },
   { shape = "box", at = [0.15, 0, "h - 0.1"], size = ["w - 0.3", 0.08, 0.08], colour = [241, 240, 234] },
 ]
-# a kissing gate and a field gate: 1.1 m timber (BS 5709:2018 gaps, gates and stiles)
 [kind.kissing_gate]
 size = [1.5, 1.2, 1.1]
 material = "prop"
@@ -586,7 +491,6 @@ parts = [
   { shape = "box", at = [0, 0, 0.15], size = ["w", 0.06, 0.08], colour = [140, 105, 70], repeat = { n = 5, step = [0, 0, "(h - 0.25) / 4"] } },
   { shape = "post", at = ["-w/2", 0, 0], r = 0.08, size = [0, 0, "h + 0.1"], sides = 4, colour = [140, 105, 70], repeat = { n = 2, step = ["w", 0, 0] } },
 ]
-# a street cabinet: 0.8 x 0.4 x 1.2 m (telecom street cabinets, e.g. the Openreach PCP)
 [kind.cabinet]
 size = [0.8, 0.4, 1.2]
 material = "prop"
@@ -601,7 +505,6 @@ parts = [
   { shape = "box", size = ["w", "d", 0.1], colour = [180, 178, 170] },
   { shape = "box", at = [0, 0, 0.1], size = ["w", "d", "h - 0.1"], colour = [128, 128, 128], tint = true },
 ]
-# a pad-mounted transformer: 1.8 x 1.6 x 1.5 m (IEEE C57.12.34 pad-mounted units)
 [kind.transformer]
 size = [1.8, 1.6, 1.5]
 material = "prop"
@@ -609,7 +512,6 @@ parts = [
   { shape = "box", size = ["w + 0.2", "d + 0.2", 0.1], colour = [180, 178, 170] },
   { shape = "box", at = [0, 0, 0.1], size = ["w", "d", "h - 0.1"], colour = [128, 128, 128], tint = true },
 ]
-# a telecom mast: a 0.6 m monopole of its height with a head frame 2 m across
 [kind.telecom_mast]
 size = [2.0, 2.0, 20.0]
 material = "prop"
@@ -617,7 +519,6 @@ parts = [
   { shape = "cone", r = 0.4, r1 = 0.25, size = [0, 0, "h"], colour = [150, 152, 150] },
   { shape = "box", at = [0, 0, "h - 2.5"], size = ["w", "d", 2.0], colour = [150, 152, 150] },
 ]
-# a surveillance camera: a 0.3 m housing on a bracket at its height (a wall or pole carries it)
 [kind."furniture/surveillance"]
 size = [0.15, 0.35, 4.0]
 material = "prop"
@@ -625,9 +526,6 @@ parts = [
   { shape = "box", at = [0, 0.05, "h - 0.15"], size = [0.05, 0.25, 0.05], colour = [56, 62, 66] },
   { shape = "box", at = [0, 0.2, "h - 0.25"], size = ["w", 0.3, 0.12], colour = [220, 220, 215] },
 ]
-# machines: a vending machine 0.9 x 0.8 x 1.83 m (the 72 in industry height); a free-standing cash
-# machine 0.7 x 0.8 x 1.6 m; a parcel locker 2 x 0.6 x 2 m; a ticket machine or parking meter
-# 0.4 x 0.3 x 1.6 m; an EV charging post 0.5 x 0.3 x 1.5 m
 [kind."furniture/vending_machine"]
 size = [0.9, 0.8, 1.83]
 material = "prop"
@@ -667,8 +565,6 @@ parts = [
 size = [0.5, 0.3, 1.5]
 material = "prop"
 parts = [{ shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true }]
-# water: a pedestal drinking fountain, spout 0.9 m high (ADA 602.4: 36 in maximum); a fountain's
-# basin 3 m across and 0.5 m high with a 1.5 m column; a water tap on its post
 [kind."furniture/drinking_water"]
 size = [0.35, 0.35, 0.95]
 material = "prop"
@@ -679,7 +575,6 @@ parts = [
   { shape = "post", at = [0, 0, "h - 0.02"], r = "w/2 - 0.03", size = [0, 0, 0.01], sides = 12, colour = [48, 56, 62] },
   { shape = "tube", at = [0, -0.09, "h - 0.02"], path = [[0, -0.09, "h + 0.08"], [0, -0.02, "h + 0.10"]], r = 0.012, colour = [195, 200, 204] },
 ]
-# a bridge pier: chamfered concrete column on a base plinth under a cap beam supporting the deck
 [kind.bridge_pier]
 size = [1.6, 1.0, 5.0]
 material = "bridge"
@@ -699,7 +594,6 @@ parts = [
   { shape = "cone", at = [0, 0, 0.5], r = 0.28, r1 = 0.18, size = [0, 0, "max(h - 0.5, 0.3)"], sides = 12, colour = [175, 170, 160] },
   { shape = "cone", at = [0, 0, "max(h * 0.65, 0.75)"], r = 0.22, r1 = "min(w * 0.28, 0.65)", size = [0, 0, 0.14], sides = 12, colour = [182, 178, 168] },
 ]
-# an ornamental plaza or park fountain (OSM amenity=fountain): tiered stone basin with water surface
 [kind.fountain]
 size = [3.0, 3.0, 1.5]
 material = "wall/stone"
@@ -710,8 +604,6 @@ parts = [
   { shape = "cone", at = [0, 0, 0.48], r = 0.26, r1 = 0.16, size = [0, 0, "max(h - 0.48, 0.35)"], sides = 12, colour = [175, 170, 160] },
   { shape = "cone", at = [0, 0, "max(h * 0.68, 0.72)"], r = 0.20, r1 = "min(w * 0.26, 0.6)", size = [0, 0, 0.14], sides = 12, colour = [184, 180, 172] },
 ]
-# an open park or transit shelter pavilion (OSM amenity=shelter): four-post canopy on a concrete pad
-# with a pitched roof and timber bench
 [kind.shelter]
 size = [3.6, 2.4, 2.6]
 material = "prop"
@@ -731,7 +623,6 @@ parts = [
   { shape = "post", r = 0.06, size = [0, 0, "h"], colour = [128, 128, 128], tint = true },
   { shape = "tube", at = [0, 0, "h - 0.1"], path = [[0, 0.15, "h - 0.1"], [0, 0.15, "h - 0.2"]], r = 0.02, colour = [150, 152, 150] },
 ]
-# a flagpole of its height (0.1 m at the foot) with a finial; a flag where the map says
 [kind."furniture/flagpole"]
 size = [1.5, 0.02, 8.0]
 material = "prop"
@@ -748,8 +639,6 @@ parts = [
   { shape = "cone", r = 0.06, r1 = 0.035, size = [0, 0, "h"], colour = [220, 220, 215] },
   { shape = "blob", at = [0, 0, "h"], r = 0.06, size = [0, 0, 0.12], colour = [200, 170, 60] },
 ]
-# artwork, memorials: a plinth 1 x 1 x 1 m with the work on it as a block (its form is the
-# artist's: nothing here invents one); a memorial stone with its inscription
 [kind.artwork]
 size = [1.0, 1.0, 2.5]
 material = "prop"
@@ -764,7 +653,6 @@ parts = [
   { shape = "box", size = ["w", "d", "h"], colour = [150, 148, 142] },
   { shape = "text", at = [0, "d/2", "h * 0.3"], size = ["w * 0.8", 0.0, "h * 0.5"], colour = [150, 148, 142], ink = [60, 60, 60] },
 ]
-# a defibrillator cabinet 0.4 x 0.2 x 0.5 m at 1.2 m (wall-mounted), on a post when free-standing
 [kind.defibrillator]
 size = [0.4, 0.2, 1.7]
 material = "prop"
@@ -772,13 +660,6 @@ parts = [
   { shape = "post", r = 0.04, size = [0, 0, "h - 0.5"], colour = [150, 152, 150] },
   { shape = "box", at = [0, 0, "h - 0.5"], size = ["w", "d", 0.5], colour = [0, 131, 81] },
 ]
-# a manhole cover: 0.65 m across, flush (EN 124 clear openings of 600 mm and more)
-# in the carriageway (STR119, STR224): a road hump 75 mm high over 3.7 m of road (UK Highways (Road
-# Humps) Regulations 1999: 25-100 mm high, at least 900 mm long; 3.7 m the common round-top
-# profile) in the road's asphalt with white triangle markings (TSRGD 2016 diagram 1062); a speed
-# table's flat top 6 m long; a speed cushion 1.9 m wide (DfT LTN 1/07: 1.5-1.9 m) leaving gaps for
-# wide wheels; a rumble strip's raised bars; a pothole a dark hollow 0.6 m across (a "pothole" is
-# 150 mm or more across: UK Well-managed Highway Infrastructure code, investigatory levels)
 [kind.speed_hump]
 size = [6.0, 3.7, 0.075]
 material = "asphalt"
@@ -814,8 +695,6 @@ parts = [{ shape = "disc", at = [0, 0, 0.002], r = "w/2", axis = "z", sides = 9,
 size = [0.65, 0.65, 0.01]
 material = "prop"
 parts = [{ shape = "disc", at = [0, 0, 0.005], r = "w/2", axis = "z", sides = 16, size = [0, 0, "h"], colour = [60, 60, 60] }]
-# a storm inlet: a 750 x 350 mm kerb-side gully grating flush with the gutter (EN 124 gratings
-# 300-1000 mm), its bars 30 mm with 30 mm slots, across the flow
 [kind.storm_inlet]
 size = [0.75, 0.35, 0.01]
 material = "prop"
@@ -823,7 +702,6 @@ parts = [
   { shape = "box", at = [0, 0, 0], size = ["w", "d", "h"], colour = [25, 25, 25] },
   { shape = "box", at = ["-w/2 + 0.03", 0, "h"], size = [0.03, "d", 0.005], colour = [70, 70, 70], repeat = { n = "floor(w / 0.06)", step = [0.06, 0, 0] } },
 ]
-# a planter: 1.2 x 0.6 x 0.6 m with soil; plants only where the map says
 [kind.planter]
 size = [1.2, 0.6, 0.6]
 material = "prop"
@@ -833,12 +711,10 @@ parts = [
 ]
 [kind.planter.form]
 planted = [{ shape = "blob", at = [0, 0, "h - 0.1"], r = "d/2", size = [0, 0, 0.5], material = "foliage", colour = [70, 125, 45] }]
-# public toilets: a 2.5 x 2 x 2.6 m kiosk (automatic public toilet units)
 [kind.toilets]
 size = [2.5, 2.0, 2.6]
 material = "prop"
 parts = [{ shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true }]
-# a street lift's entrance: a glazed box 2 x 2 x 3 m
 [kind."furniture/elevator"]
 size = [2.0, 2.0, 3.0]
 material = "prop"
@@ -846,17 +722,11 @@ parts = [
   { shape = "box", size = ["w", "d", "h - 0.2"], material = "glass/clear", colour = [170, 195, 205] },
   { shape = "box", at = [0, 0, "h - 0.2"], size = ["w + 0.1", "d + 0.1", 0.2], colour = [56, 62, 66] },
 ]
-# an underground car park's entrance (a mapped point at the ramp's head): nothing stands there;
-# the ramp is ground and any sign is mapped on its own
 [kind."furniture/parking_entrance"]
 size = [0.0, 0.0, 0.0]
 material = "prop"
 parts = []
 
-# ---------------------------------------------------------------- playground and fitness
-# Sizes as EN 1176-1/-2/-3/-6 and ASTM F1487 set them: swing crossbar 2.2-2.5 m, seat 0.35-0.45 m
-# over the ground; slide platform 1.2-2 m with a 0.5 m wide chute; seesaw 3 m with seats 0.6 m up;
-# springer 0.8 m; sandpit edge 0.3 m. Colours as the map states (neutral else).
 [kind."furniture/playground"]
 size = [2.0, 2.0, 2.0]
 material = "prop"
@@ -958,7 +828,6 @@ parts = [
   { shape = "post", at = ["-w/2", 0, 0], r = 0.06, size = [0, 0, "h"], colour = [128, 128, 128], tint = true, repeat = { n = 2, step = ["w", 0, 0] } },
   { shape = "tube", at = ["-w/2", 0, "h"], path = [["w/2", 0, "h"]], r = 0.025, colour = [150, 152, 150] },
 ]
-# a garden trampoline: a 3.66 m (12 ft) frame 0.9 m up on legs, the mat inside the springs, a net
 [kind.trampoline]
 size = [3.66, 3.66, 0.9]
 material = "prop"
@@ -970,7 +839,6 @@ parts = [
 ]
 [kind.trampoline.form]
 net = [{ shape = "cone", at = [0, 0, "h"], r = "w/2", r1 = "w/2", size = [0, 0, 1.8], sides = 16, material = "glass/clear", colour = [40, 40, 40] }]
-# a backyard play set: a 1.5 m deck tower 1.2 m up with a canopy, a swing beam and a slide
 [kind.play_set]
 size = [5.0, 2.0, 2.8]
 material = "prop"
@@ -984,10 +852,6 @@ parts = [
   { shape = "tube", at = ["w/2", 0, "h - 0.6"], path = [["w/2", 1.0, "-drop"]], r = 0.06, sides = 4, colour = [140, 105, 70] },
 ]
 
-# ---------------------------------------------------------------- yard and garden
-
-# an in-ground pool: water 0.15 m under a 0.3 m coping (APSP/ICC-5 residential pools; coping
-# 0.3-0.4 m), a ladder only where the map says
 [kind.swimming_pool]
 size = [8.0, 4.0, 0.0]
 material = "prop"
@@ -998,7 +862,6 @@ parts = [
 ]
 [kind.swimming_pool.form]
 ladder = [{ shape = "tube", at = ["w/2 - 0.5", "d/2 + 0.2", 0], path = [["w/2 - 0.5", "d/2 + 0.2", 0.8], ["w/2 - 0.5", "d/2 - 0.1", 0.8], ["w/2 - 0.5", "d/2 - 0.1", -0.5]], r = 0.025, colour = [200, 200, 200], repeat = { n = 2, step = [-0.5, 0, 0] } }]
-# an above-ground pool: a 1.32 m wall (52 in, the common height) with a top rail
 [kind.above_ground_pool]
 size = [5.5, 5.5, 1.32]
 material = "prop"
@@ -1006,7 +869,6 @@ parts = [
   { shape = "post", r = "w/2", size = [0, 0, "h"], sides = 20, colour = [128, 128, 128], tint = true },
   { shape = "post", at = [0, 0, "h"], r = "w/2 - 0.1", size = [0, 0, 0.002], sides = 20, material = "water", colour = [90, 160, 190] },
 ]
-# a hot tub: 2.1 x 2.1 x 0.9 m with its cover (manufacturers' six-seat tubs)
 [kind.hot_tub]
 size = [2.1, 2.1, 0.9]
 material = "prop"
@@ -1014,8 +876,6 @@ parts = [
   { shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true },
   { shape = "box", at = [0, 0, "h"], size = ["w", "d", 0.1], colour = [70, 70, 70] },
 ]
-# a deck: planks 0.14 m wide with 5 mm gaps (BS 8605-1 timber decking: 120-145 mm boards) on posts at
-# its height, an edge board; steps down where it is raised (as stairs)
 [kind.deck]
 size = [4.0, 3.0, 0.5]
 material = "prop"
@@ -1025,7 +885,6 @@ parts = [
   { shape = "post", at = ["-w/2 + 0.1", "-d/2 + 0.1", 0], r = 0.05, size = [0, 0, "h - 0.2"], sides = 4, colour = [110, 85, 60], repeat = { n = 2, step = ["w - 0.2", 0, 0] } },
   { shape = "post", at = ["-w/2 + 0.1", "d/2 - 0.1", 0], r = 0.05, size = [0, 0, "h - 0.2"], sides = 4, colour = [110, 85, 60], repeat = { n = 2, step = ["w - 0.2", 0, 0] } },
 ]
-# a pergola: four 0.15 m posts 2.4 m high under rafters 0.4 m apart (garden structures)
 [kind.pergola]
 size = [3.0, 3.0, 2.4]
 material = "prop"
@@ -1035,7 +894,6 @@ parts = [
   { shape = "box", at = [0, "-d/2", "h"], size = ["w + 0.4", 0.07, 0.15], colour = [140, 105, 70], repeat = { n = 2, step = [0, "d", 0] } },
   { shape = "box", at = ["-w/2", 0, "h + 0.15"], size = [0.05, "d + 0.4", 0.15], colour = [140, 105, 70], repeat = { n = "floor(w / 0.4) + 1", step = [0.4, 0, 0] } },
 ]
-# a trellis panel: 1.8 m square of 25 mm laths 0.15 m apart
 [kind.trellis]
 size = [1.8, 0.03, 1.8]
 material = "prop"
@@ -1043,7 +901,6 @@ parts = [
   { shape = "box", at = ["-w/2", 0, 0], size = [0.025, "d", "h"], colour = [140, 105, 70], repeat = { n = "floor(w / 0.15) + 1", step = [0.15, 0, 0] } },
   { shape = "box", at = [0, 0, 0.1], size = ["w", "d", 0.025], colour = [140, 105, 70], repeat = { n = "floor(h / 0.15)", step = [0, 0, 0.15] } },
 ]
-# a raised bed: 2.4 x 1.2 x 0.4 m of boards with soil
 [kind.raised_bed]
 size = [2.4, 1.2, 0.4]
 material = "deck"
@@ -1058,12 +915,10 @@ parts = [
   { shape = "box", at = ["w/2 - 0.05", "d/2 - 0.05", 0], size = [0.11, 0.11, "h + 0.02"], colour = [115, 84, 54] },
   { shape = "box", at = [0, 0, "h - 0.06"], size = ["w - 0.14", "d - 0.14", 0.03], material = "soil", colour = [86, 68, 52] },
 ]
-# a woodpile: 2 x 0.6 x 1.2 m
 [kind.woodpile]
 size = [2.0, 0.6, 1.2]
 material = "prop"
 parts = [{ shape = "box", size = ["w", "d", "h"], colour = [150, 115, 75] }]
-# a compost bin: 0.8 x 0.8 x 1 m (a 330 L plastic bin)
 [kind.compost]
 size = [0.8, 0.8, 1.0]
 material = "prop"
@@ -1079,7 +934,6 @@ parts = [
 ]
 [kind.compost.form]
 open = [{ shape = "cone", at = [0, "-w/2 - 0.03", "h - 0.05"], r = 0.02, r1 = 0.02, size = [0, 0, "w - 0.2"], colour = [128, 128, 128], tint = true }]
-# a barbecue: a 0.6 m charcoal kettle on a tripod with ash tray and lid handle
 [kind.bbq]
 size = [0.6, 0.6, 0.95]
 material = "prop"
@@ -1092,7 +946,6 @@ parts = [
   { shape = "tube", at = [0.20, 0.14, 0], path = [[0.14, 0.08, "h - 0.38"]], r = 0.014, material = "rail", colour = [170, 174, 178] },
   { shape = "tube", at = [0.0, -0.22, 0], path = [[0.0, -0.14, "h - 0.38"]], r = 0.014, material = "rail", colour = [170, 174, 178] },
 ]
-# a rotary washing line: a 1.8 m post with arms 1.5 m out (the common 40-50 m line airer)
 [kind.washing_line]
 size = [3.0, 3.0, 1.8]
 material = "prop"
@@ -1101,7 +954,6 @@ parts = [
   { shape = "tube", at = ["-w/2", 0, "h - 0.1"], path = [["w/2", 0, "h - 0.1"]], r = 0.01, colour = [150, 152, 150] },
   { shape = "tube", at = [0, "-d/2", "h - 0.1"], path = [[0, "d/2", "h - 0.1"]], r = 0.01, colour = [150, 152, 150] },
 ]
-# garden chair and table: seat 0.45 m (BS 8300-1), table 0.74 m (EN 581-3 outdoor tables)
 [kind.garden_chair]
 size = [0.5, 0.5, 0.85]
 material = "prop"
@@ -1119,7 +971,6 @@ parts = [
   { shape = "post", at = ["-w/2 + 0.05", "-d/2 + 0.05", 0], r = 0.02, size = [0, 0, "h - 0.03"], colour = [128, 128, 128], tint = true, repeat = { n = 2, step = ["w - 0.1", 0, 0] } },
   { shape = "post", at = ["-w/2 + 0.05", "d/2 - 0.05", 0], r = 0.02, size = [0, 0, "h - 0.03"], colour = [128, 128, 128], tint = true, repeat = { n = 2, step = ["w - 0.1", 0, 0] } },
 ]
-# a parasol: 2.7 m canopy on a 2.4 m pole
 [kind.parasol]
 size = [2.7, 2.7, 2.4]
 material = "prop"
@@ -1127,7 +978,6 @@ parts = [
   { shape = "post", r = 0.02, size = [0, 0, "h"], colour = [150, 152, 150] },
   { shape = "cone", at = [0, 0, "h - 0.4"], r = "w/2", r1 = 0.05, size = [0, 0, 0.4], material = "fabric", colour = [128, 128, 128], tint = true },
 ]
-# a kennel: 0.9 x 0.7 x 0.8 m with a pitched roof and its door
 [kind.kennel]
 size = [0.9, 0.7, 0.8]
 material = "prop"
@@ -1136,7 +986,6 @@ parts = [
   { shape = "profile", at = [0, 0, "h * 0.65"], size = ["w + 0.1", "d + 0.1", "h * 0.35"], profile = [[-0.5, 0.0], [0.5, 0.0], [0.0, 1.0]], colour = [90, 70, 55] },
   { shape = "plate", at = [0, "d/2", 0], size = [0.3, 0.01, 0.4], colour = [30, 25, 20] },
 ]
-# a bird bath: a 0.5 m bowl on a 0.7 m column
 [kind.bird_bath]
 size = [0.5, 0.5, 0.75]
 material = "prop"
@@ -1144,7 +993,6 @@ parts = [
   { shape = "post", r = 0.08, size = [0, 0, "h - 0.08"], colour = [175, 170, 160] },
   { shape = "cone", at = [0, 0, "h - 0.08"], r = 0.1, r1 = "w/2", size = [0, 0, 0.08], colour = [175, 170, 160] },
 ]
-# a chicken coop: 1.5 x 1 m house on 0.5 m legs, 1.4 m high
 [kind.coop]
 size = [1.5, 1.0, 1.4]
 material = "prop"
@@ -1154,13 +1002,6 @@ parts = [
   { shape = "post", at = ["-w/2 + 0.05", 0, 0], r = 0.03, size = [0, 0, 0.5], sides = 4, colour = [140, 105, 70], repeat = { n = 2, step = ["w - 0.1", 0, 0] } },
 ]
 
-# ---------------------------------------------------------------- on buildings (Building.elements)
-# An element's size is its width along the wall, depth out from it and height; z its foot over the
-# ground; the wall is at y = 0. Sizes not stated by the element come from the row.
-
-# a balcony: a 0.18 m slab with a 1.1 m guard (IBC 1015.3 / Approved Document K: 1.07-1.1 m)
-# of bars under 100 mm apart; forms: juliet (a guard on the wall face, no slab), glass (a glass
-# guard), timber (boards and joists), concrete (a solid parapet)
 [kind.balcony]
 size = [3.0, 1.2, 1.1]
 material = "wall"
@@ -1175,7 +1016,6 @@ juliet = [{ shape = "box", at = [0, 0.15, 0], size = ["w", 0.02, "h"], material 
 glass = [{ shape = "box", at = [0, "d - 0.03", 0], size = ["w", 0.012, "h - 0.05"], material = "glass/clear", colour = [170, 195, 205] }]
 concrete = [{ shape = "box", at = [0, "d - 0.08", 0], size = ["w", 0.15, "h"], colour = [180, 178, 170] }]
 timber = [{ shape = "box", at = [0, "d/2", -0.25], size = [0.08, "d", 0.07], material = "prop", colour = [140, 105, 70], repeat = { n = "floor(w / 0.6) + 1", step = [0.6, 0, 0] } }]
-# a canopy over a door: a slab 0.15 m thick out from the wall on two brackets
 [kind.canopy]
 size = [2.0, 1.0, 0.15]
 material = "wall"
@@ -1183,8 +1023,6 @@ parts = [
   { shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [180, 178, 170], tint = true },
   { shape = "tube", at = ["-w/2 + 0.1", 0, -0.4], path = [["-w/2 + 0.1", "d - 0.1", 0]], r = 0.02, material = "prop", colour = [56, 62, 66], repeat = { n = 2, step = ["w - 0.2", 0, 0] } },
 ]
-# an awning: fabric sloping out and down (a 15-25 degree fall, manufacturers' folding-arm awnings)
-# with a valance carrying the shop's name where the map gives one
 [kind.awning]
 size = [3.0, 1.5, 0.6]
 material = "fabric"
@@ -1194,20 +1032,14 @@ parts = [
 ]
 [kind.awning.form]
 lettered = [{ shape = "text", at = [0, "d", -0.25], size = ["w * 0.9", 0.0, 0.25], colour = [128, 128, 128], tint = true, ink = [241, 240, 234] }]
-# a fascia sign: a board on the wall lettered with the text the map gives (the business's brand or
-# name). Elements look for a row `wall/<kind>` before `<kind>`, so a sign on a wall is this, not a
-# sign on its post
 [kind."wall/sign"]
 size = [3.0, 0.08, 0.6]
 material = "sign"
 parts = [{ shape = "text", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [40, 40, 40], tint = true, ink = [241, 240, 234] }]
-# house numbers: a plate on the wall its size, lettered with the number the element gives (a
-# blank plate where it gives none); colours of common enamel number plates
 [kind.house_number]
 size = [0.3, 0.02, 0.1]
 material = "frame"
 parts = [{ shape = "text", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [30, 30, 30], tint = true, ink = [241, 240, 234] }]
-# a wall-mounted residential letterbox beside the front door (shifted clear of the door leaf)
 [kind.letterbox]
 size = [0.26, 0.10, 0.34]
 material = "prop"
@@ -1217,7 +1049,6 @@ parts = [
   { shape = "box", at = [0.64, "d + 0.005", "h - 0.075"], size = ["w * 0.72", 0.012, 0.03], colour = [20, 22, 24] },
   { shape = "box", at = [0.64, "d + 0.006", "h * 0.42"], size = ["w * 0.44", 0.01, 0.045], colour = [210, 212, 208] },
 ]
-# a multi-dwelling letter-box bank beside an apartment entrance
 [kind.letter_boxes]
 size = [0.65, 0.12, 0.75]
 material = "prop"
@@ -1225,7 +1056,6 @@ parts = [
   { shape = "box", at = [0.85, "d/2", 0], size = ["w", "d", "h"], colour = [74, 80, 86], tint = true },
   { shape = "box", at = [0.85, "d + 0.006", "h * 0.2"], size = ["w * 0.82", 0.012, 0.022], colour = [22, 24, 26], repeat = { n = 3, step = [0, 0, "h * 0.25"] } },
 ]
-# a residential doormat outside a front door: dark rubber frame with warm woven coir inset
 [kind.doormat]
 size = [0.76, 0.46, 0.022]
 material = "prop"
@@ -1233,7 +1063,6 @@ parts = [
   { shape = "box", at = [0, 0, 0], size = ["w", "d", "h * 0.72"], colour = [46, 44, 42] },
   { shape = "box", at = [0, 0, "h * 0.72"], size = ["w - 0.07", "d - 0.07", "h * 0.28"], colour = [152, 114, 72] },
 ]
-# a projecting (blade) sign: a board out from the wall on a bracket
 [kind.blade_sign]
 size = [0.06, 0.7, 0.7]
 material = "sign"
@@ -1241,7 +1070,6 @@ parts = [
   { shape = "tube", at = [0, 0, "h + 0.05"], path = [[0, "d + 0.1", "h + 0.05"]], r = 0.015, material = "prop", colour = [56, 62, 66] },
   { shape = "box", at = [0, "d/2 + 0.1", 0], size = ["w", "d", "h"], colour = [128, 128, 128], tint = true },
 ]
-# a dormer: cheeks and face to its height under a gable roof, a window in its face
 [kind.dormer]
 size = [1.4, 2.0, 1.6]
 material = "wall"
@@ -1250,7 +1078,6 @@ parts = [
   { shape = "profile", at = [0, "d/2", "h * 0.65"], size = ["w + 0.2", "d + 0.1", "h * 0.35"], profile = [[-0.5, 0.0], [0.5, 0.0], [0.0, 1.0]], material = "roof", colour = [110, 90, 80] },
   { shape = "box", at = [0, "d", "h * 0.1"], size = ["w * 0.6", 0.04, "h * 0.45"], material = "window", colour = [50, 62, 72] },
 ]
-# a bay window: a box out from the wall with a window in each storey's face and a low roof
 [kind.bay_window]
 size = [2.4, 0.8, 3.0]
 material = "wall"
@@ -1259,9 +1086,6 @@ parts = [
   { shape = "box", at = [0, "d", 0.9], size = ["w * 0.7", 0.04, 1.3], material = "window", colour = [50, 62, 72], repeat = { n = "max(floor(h / 3), 1)", step = [0, 0, 3] } },
   { shape = "profile", at = [0, "d/2", "h"], size = ["w + 0.1", "d + 0.1", 0.4], profile = [[-0.5, 0.0], [0.5, 0.0], [0.5, 0.1], [-0.5, 1.0]], material = "roof", colour = [110, 90, 80] },
 ]
-# a porch: a deck at the ground floor's height (floor_h, the building's floor over the ground) on a
-# skirt, steps down from it, posts to a roof at its height (residential porches; IRC R311.7.5
-# stairs: risers at most 196 mm, treads at least 254 mm: 0.17 and 0.28 m drawn)
 [kind.porch]
 size = [3.0, 2.0, 3.0]
 material = "wall"
@@ -1273,22 +1097,15 @@ parts = [
   { shape = "post", at = ["-w/2 + 0.1", "d - 0.1", "floor_h"], r = 0.07, size = [0, 0, "h - floor_h - 0.25"], material = "prop", colour = [230, 228, 220], repeat = { n = 2, step = ["w - 0.2", 0, 0] } },
   { shape = "box", at = [0, "d/2", "h - 0.25"], size = ["w + 0.2", "d + 0.2", 0.25], material = "roof", colour = [110, 90, 80] },
 ]
-# steps up to a door: risers of 0.17 m and treads of 0.28 m (IRC R311.7.5 and Approved Document K
-# 1.1: risers 150-196 mm, treads 254-280 mm) from the ground up to the element's height, the top
-# step against the wall; the rise split into the whole number of risers nearest 0.17 m each
 [kind.steps]
 size = [1.2, 0.84, 0.51]
 material = "wall"
 vars = { tread = 0.28, drop = 0.0 }
 parts = [
-  # the risers the element states (fill/facade gives risers and tread, its depth the landing at the
-  # top and the treads below it)
   { shape = "box", at = [0, "(d - (risers - 1) * tread) / 2", "-drop"], size = ["w", "d - (risers - 1) * tread", "h + drop"], colour = [175, 170, 160], tint = true, when = "risers" },
   { shape = "box", at = [0, "d - (risers - 1) * tread + tread * (i + 0.5)", "-drop"], size = ["w", "tread", "h - (i + 1) * h / risers + drop"], colour = [175, 170, 160], tint = true, when = "risers", repeat = { n = "risers - 1" } },
-  # else whole risers near 0.17 m each, treads 0.28 m
   { shape = "box", at = [0, "tread / 2 + tread * i", "-drop"], size = ["w", "tread", "h - i * h / max(floor(h / 0.17 + 0.5), 1) + drop"], colour = [175, 170, 160], tint = true, when = "!risers", repeat = { n = "max(floor(h / 0.17 + 0.5), 1)" } },
 ]
-# a stoop: a landing 1 m out at the floor's height and its steps down in front
 [kind.stoop]
 size = [1.4, 1.5, 0.9]
 material = "wall"
@@ -1297,10 +1114,6 @@ parts = [
   { shape = "box", at = [0, 0.5, "-drop"], size = ["w", 1.0, "h + drop"], colour = [175, 170, 160], tint = true },
   { shape = "box", at = [0, "1.14 + 0.28 * i", "-drop"], size = ["w", 0.28, "h - (i + 1) * h / max(floor(h / 0.17 + 0.5), 1) + drop"], colour = [175, 170, 160], tint = true, repeat = { n = "floor(h / 0.17 + 0.5) - 1" } },
 ]
-# a fire escape: a platform at each storey above the first (storey apart: 3 m, a common
-# floor-to-floor height, unless the element states its own) with a guard 0.95 m high of bars, a
-# stair down between platforms and a drop ladder from the lowest (NFPA 101 7.2.8; the NYC Building
-# Code's fire escapes)
 [kind.fire_escape]
 size = [3.0, 1.2, 12.0]
 material = "prop"
@@ -1312,7 +1125,6 @@ parts = [
   { shape = "tube", at = ["-w/2 + 0.3", "d/2", "storey * (i + 2)"], path = [["w/2 - 0.3", "d/2", "storey * (i + 1)"]], r = 0.12, sides = 4, colour = [40, 40, 40], repeat = { n = "max(floor(h / storey) - 2, 0)" } },
   { shape = "tube", at = ["w/2 - 0.4", "d/2", 0.9], path = [["w/2 - 0.4", "d/2", "storey"]], r = 0.02, colour = [40, 40, 40] },
 ]
-# a loading dock: a 1.2 m platform (the 48-52 in truck bed height) 3 m deep with bumpers
 [kind.loading_dock]
 size = [4.0, 3.0, 1.2]
 material = "wall"
@@ -1321,30 +1133,22 @@ parts = [
   { shape = "box", at = [0, "d/2", "-drop"], size = ["w", "d", "h + drop"], colour = [180, 178, 170] },
   { shape = "box", at = ["-w/4", "d + 0.06", "h - 0.4"], size = [0.25, 0.12, 0.25], material = "prop", colour = [30, 30, 30], repeat = { n = 2, step = ["w/2", 0, 0] } },
 ]
-# a chimney stack: its size, with a cap 0.05 m wider
 [kind.chimney]
 size = [0.6, 0.6, 1.2]
 material = "wall"
 parts = [
   { shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [150, 85, 65], tint = true },
   { shape = "box", at = [0, "d/2", "h"], size = ["w + 0.1", "d + 0.1", 0.08], colour = [180, 178, 170] },
-  # its pots where the map counts them (attr pots): terracotta, 0.6 m tall, 0.26 m across at the foot
-  # (BS EN 1457 clay flue liners and the common 24 in tapered pot)
   { shape = "cone", at = ["-w/2 + w / pots * (i + 0.5)", "d/2", "h + 0.08"], r = 0.13, r1 = 0.1, size = [0, 0, 0.6], colour = [170, 95, 65], when = "pots", repeat = { n = "pots" } },
 ]
-# a gutter along an eave: a half-round trough its size across (BS EN 612 half-round gutters
-# 100-150 mm), the element's width long
 [kind.gutter]
 size = [10.0, 0.12, 0.12]
 material = "prop"
 parts = [{ shape = "profile", size = ["w", "d", "h"], profile = [[-0.5, 1.0], [-0.5, 0.5], [-0.35, 0.15], [0.0, 0.0], [0.35, 0.15], [0.5, 0.5], [0.5, 1.0]], colour = [128, 128, 128], tint = true }]
-# a downpipe: 68 mm round (BS EN 12200-1 downpipes 50-110 mm) from its foot to its height
 [kind.downpipe]
 size = [0.07, 0.1, 6.0]
 material = "prop"
 parts = [{ shape = "post", at = [0, "d/2", 0], r = "w/2", size = [0, 0, "h"], colour = [128, 128, 128], tint = true }]
-# ornament: a cornice (a stepped profile at the eave), a string course, quoins at a corner in
-# alternating long and short blocks, a pilaster with its base and capital
 [kind.cornice]
 size = [10.0, 0.35, 0.45]
 material = "trim"
@@ -1368,16 +1172,10 @@ parts = [
   { shape = "box", at = [0, "d/2", 0.3], size = ["w", "d", "h - 0.6"], colour = [208, 202, 190], tint = true },
   { shape = "box", at = [0, "d/2", "h - 0.3"], size = ["w + 0.1", "d + 0.04", 0.3], colour = [214, 208, 196], tint = true },
 ]
-# wall and eave dress fill/facade lays (defs/fill/facade.toml [[ornament]], [industrial],
-# [vestibule]), each at its point on the wall line, its size the element's:
-# a rusticated ground storey: courses of dressed blocks with sunk joints, a course 0.5 m high (the
-# refends of the Parisian immeuble, Loyer 1987: courses about half a metre) and a 0.04 m joint
 [kind.rustication]
 size = [10.0, 0.02, 3.5]
 material = "wall"
 parts = [{ shape = "box", at = [0, "d/2", "0.5 * i"], size = ["w", "d", 0.46], colour = [190, 185, 175], tint = true, repeat = { n = "floor(h / 0.5)" } }]
-# a parapet on a flat roof's edge: a wall standing on the wall's top inside its line, a coping
-# 0.05 m proud either side and 0.05 m thick on it
 [kind.parapet]
 size = [10.0, 0.2, 0.76]
 material = "wall"
@@ -1385,9 +1183,6 @@ parts = [
   { shape = "box", at = [0, "-d/2", 0], size = ["w", "d", "h"], colour = [198, 192, 182], tint = true },
   { shape = "box", at = [0, "-d/2", "h"], size = ["w", "d + 0.12", 0.06], material = "trim", colour = [218, 212, 200] },
 ]
-# eave brackets, rafter tails and vigas: one piece (`piece` wide) every `spacing` along the eave,
-# under it, reaching `d` out (vars: the facade table's spacing and piece, where the element does
-# not state them); a bracket steps down to the wall
 [kind.bracket]
 size = [10.0, 0.45, 0.45]
 vars = { spacing = 1.3, piece = 0.15 }
@@ -1406,23 +1201,18 @@ size = [10.0, 0.6, 0.2]
 vars = { spacing = 0.61, piece = 0.2 }
 material = "trim"
 parts = [{ shape = "box", at = ["-w/2 + spacing * (i + 0.5)", "d/2", 0], size = ["piece", "d", "h"], colour = [140, 105, 70], tint = true, repeat = { n = "floor(w / spacing)" } }]
-# corner boards finishing siding at a corner: painted timber, white (the commonest trim colour)
 [kind.corner_board]
 size = [0.09, 0.025, 6.0]
 material = "trim"
 parts = [{ shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [236, 234, 228], tint = true }]
-# a concrete dado at the foot of a clad wall
 [kind.dado]
 size = [10.0, 0.02, 2.1]
 material = "wall"
 parts = [{ shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [180, 178, 170], tint = true }]
-# a dock bumper of black rubber, its top at the dock (its bollards are the bollard row, in the
-# colour fill/facade states)
 [kind.dock_bumper]
 size = [0.25, 0.11, 0.51]
 material = "prop"
 parts = [{ shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [30, 30, 30] }]
-# a vestibule standing out from an entrance: glazed walls and front on a frame, a flat roof
 [kind.vestibule]
 size = [2.0, 2.1, 2.4]
 material = "glass/clear"
@@ -1430,8 +1220,6 @@ parts = [
   { shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [170, 195, 205] },
   { shape = "box", at = [0, "d/2", "h"], size = ["w + 0.1", "d + 0.1", 0.15], material = "trim", colour = [56, 62, 66] },
 ]
-# wall fittings: an air-conditioning condenser 0.9 x 0.35 x 0.6 m on brackets with its fan; a meter
-# box 0.4 x 0.2 x 0.6 m; a hose reel; a wall lantern; ivy as a sheet of leaves on the wall
 [kind.condenser]
 size = [0.9, 0.35, 0.6]
 material = "prop"
@@ -1459,8 +1247,6 @@ size = [3.0, 0.08, 4.0]
 material = "foliage"
 parts = [{ shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [50, 95, 40] }]
 
-# ---------------------------------------------------------------- dens (the game layer)
-# A den is a mark, not an opening: what shows from outside (a hole, a drey of twigs, a mound).
 [kind."den/roof"]
 size = [0.3, 0.05, 0.15]
 material = "prop"
@@ -1497,7 +1283,6 @@ size = [0.4, 0.05, 0.2]
 material = "prop"
 parts = [{ shape = "plate", size = ["w", 0.01, "h"], colour = [20, 18, 15] }]
 
-# a badger sett: wide excavated earth mound with a dark arched tunnel entrance
 [kind."den/sett"]
 size = [1.1, 1.1, 0.24]
 material = "soil"
@@ -1505,19 +1290,11 @@ parts = [
   { shape = "blob", r = "w/2", size = [0, 0, "h"], colour = [94, 76, 54] },
   { shape = "disc", at = [0, "w * 0.42", 0.10], r = 0.16, sides = 10, size = [0, 0.02, 0], material = "prop", colour = [18, 16, 14] },
 ]
-# a ground resting bed (fox, hedgehog, cat): low ring of dry leaves and twigs pressed into cover
 [kind."den/bed"]
 size = [0.65, 0.65, 0.1]
 material = "litter"
 parts = [{ shape = "blob", r = "w/2", size = [0, 0, "h"], colour = [112, 88, 56] }]
 
-# ---------------------------------------------------------------- furniture (interiors)
-# Furniture inside buildings (Level.furniture, made by fill/interior/furnish): drawn as simple
-# blocks the size it was placed with (its width and depth attributes, its height), facing into the
-# room (y out). Sizes and heights are those of defs/fill/furnish.toml (Neufert, Architects' Data,
-# 4th ed. 2012; NKBA 2012; BS EN 527-1, BS EN 1729-1); colours are the materials' own: timber
-# [140, 105, 70], fabric [110, 115, 125], white goods and sanitary ware [235, 235, 230], steel
-# [150, 152, 150], laminate worktops [200, 195, 185].
 [kind.bed_double]
 size = [1.5, 2.0, 0.5]
 material = "prop"
@@ -1695,19 +1472,11 @@ parts = [{ shape = "box", size = ["w", "d", "h"], colour = [150, 152, 150] }]
 size = [0.55, 0.55, 1.5]
 material = "prop"
 parts = [{ shape = "post", r = "w/2", size = [0, 0, "h"], colour = [235, 235, 230] }]
-# a ceiling fitting: drawn from its foot (which kit.rs sets under the ceiling) up
 [kind.ceiling_light]
 size = [0.3, 0.3, 0.15]
 material = "prop"
 parts = [{ shape = "post", r = "w/2", size = [0, 0, "h"], colour = [245, 240, 225] }]
 
-# ---------------------------------------------------------------- roof plant and panels
-# (crates/render_buildings/src/element.rs; observe_buildings building_elements.rs and roof_lidar
-# objects.rs, fill/place.toml roof_plant). Each at the place and size the map states, on the roof.
-
-# a solar array as the map outlines it: modules of glass over dark cells 0.1 m above the roof on
-# rails (mounting rail standoffs 75-150 mm, MCS 012), each module 1.0 x 1.7 m (a 60-cell module,
-# IEC 61215) with its aluminium frame; cells' busbars show as the module rows
 [kind.solar_panel]
 size = [3.4, 2.0, 0.0]
 material = "frame"
@@ -1716,9 +1485,6 @@ parts = [
   { shape = "box", at = [0, 0, 0.095], size = ["w - 0.04", "d - 0.04", 0.01], material = "window", colour = [28, 34, 52] },
   { shape = "box", at = ["-w/2 + 1.0 * (i + 1)", 0, 0.1], size = [0.02, "d", 0.005], colour = [170, 172, 175], repeat = { n = "floor(w / 1.0) - 1" } },
 ]
-# a rooftop unit (packaged air handling or condensing plant on a flat roof): a sheet steel cabinet
-# of its measured size on a 0.1 m curb, a fan grille 0.6 m across on top (ASHRAE Handbook HVAC
-# Systems and Equipment ch. 2, unitary rooftop units)
 [kind.rooftop_unit]
 size = [2.0, 1.5, 1.2]
 material = "prop"
@@ -1727,8 +1493,6 @@ parts = [
   { shape = "box", at = [0, 0, 0.1], size = ["w", "d", "h - 0.1"], colour = [190, 190, 185], tint = true },
   { shape = "disc", at = [0, 0, "h"], r = 0.3, axis = "z", size = [0, 0, 0.02], colour = [60, 60, 60] },
 ]
-# rooftop HVAC condensing/air-handling unit (defs/fill/place.toml hvac): sheet steel cabinet on
-# mounting rails with top fan grille and intake louvre panel
 [kind.hvac]
 size = [1.4, 1.0, 1.0]
 material = "prop"
@@ -1738,8 +1502,6 @@ parts = [
   { shape = "disc", at = [0, 0, "h"], r = "min(w, d) * 0.28", axis = "z", size = [0, 0, 0.02], colour = [55, 58, 60] },
   { shape = "box", at = [0, "d/2 + 0.005", "h * 0.22"], size = ["w * 0.7", 0.01, "h * 0.55"], colour = [135, 138, 140] },
 ]
-# a roof vent: a 0.15 m pipe 0.6 m up under a cowl (soil and vent stacks: BS EN 12056-2, 0.9 m over
-# a nearby window head is the rule's most; 0.6 m is the common stub)
 [kind.vent]
 size = [0.3, 0.3, 0.6]
 material = "prop"
@@ -1747,8 +1509,6 @@ parts = [
   { shape = "post", r = 0.075, size = [0, 0, "h"], colour = [150, 152, 150] },
   { shape = "cone", at = [0, 0, "h"], r = "w/2", r1 = 0.02, size = [0, 0, 0.12], colour = [150, 152, 150] },
 ]
-# a skylight: a glazed upstand 0.15 m over the roof (the minimum upstand of a flat roof rooflight,
-# BS 6229)
 [kind.skylight]
 size = [1.0, 1.0, 0.15]
 material = "frame"
@@ -1756,8 +1516,6 @@ parts = [
   { shape = "box", at = [0, 0, 0], size = ["w", "d", "h"], colour = [200, 200, 198] },
   { shape = "box", at = [0, 0, "h"], size = ["w - 0.08", "d - 0.08", 0.02], material = "window", colour = [170, 195, 205] },
 ]
-# a stair penthouse: the stair's head over a flat roof, a walled box with a door, 2.4 m (a storey's
-# clear height, Approved Document K headroom 2.0 m plus the roof build-up)
 [kind.stair_penthouse]
 size = [3.0, 5.0, 2.4]
 material = "wall"
@@ -1766,28 +1524,19 @@ parts = [
   { shape = "box", at = [0, "d/2", 0], size = [0.9, 0.04, 2.0], material = "door", colour = [90, 90, 95] },
 ]
 
-# ---------------------------------------------------------------- wood floor
-# (fill/place.toml log row, observed mixes of OSM natural features)
-# a fallen log: 4 m of 0.4 m trunk (the mean diameter of coarse woody debris in temperate woods,
-# Harmon et al. 1986, Ecology of coarse woody debris in temperate ecosystems)
 [kind.log]
 size = [4.0, 0.4, 0.4]
 material = "bark"
 parts = [{ shape = "disc", at = [0, 0, "h/2"], r = "h/2", axis = "x", size = ["w", 0, 0], colour = [110, 85, 60] }]
-# a bramble patch: a low mound 2 m across, 1 m high (Rubus fruticosus agg. thickets, Grime et al.
-# 2007, Comparative Plant Ecology)
 [kind.bramble]
 size = [2.0, 2.0, 1.0]
 material = "foliage"
 parts = [{ shape = "blob", at = [0, 0, 0], r = "w/2", size = [0, 0, "h"], colour = [60, 85, 40] }]
-# a pile of rocks: a low heap 1.5 m across, 0.6 m high
 [kind.rock_pile]
 size = [1.5, 1.5, 0.6]
 material = "plinth"
 parts = [{ shape = "blob", at = [0, 0, "-h/4"], r = "w/2", size = [0, 0, "h * 1.25"], sides = 7, colour = [145, 140, 132] }]
 
-# ---------------------------------------------------------------- yard things
-# a garden pot: a 0.4 m terracotta pot with its plant (the common 16 in pot)
 [kind.pot]
 size = [0.4, 0.4, 0.4]
 material = "prop"
@@ -1795,8 +1544,6 @@ parts = [
   { shape = "cone", r = "w/2 - 0.06", r1 = "w/2", size = [0, 0, "h"], colour = [170, 95, 65], tint = true },
   { shape = "blob", at = [0, 0, "h - 0.05"], r = "w/2", size = [0, 0, "h"], material = "foliage", colour = [70, 110, 50] },
 ]
-# a garden pond: a stone edging 0.3 m wide round the water, which lies level with it (RHS:
-# preformed and liner ponds, edging stones over the liner)
 [kind.garden_pond]
 size = [2.5, 1.8, 0.05]
 material = "plinth"
@@ -1804,29 +1551,22 @@ parts = [
   { shape = "disc", at = [0, 0, "h/2"], r = "w/2", axis = "z", size = [0, 0, "h"], sides = 12, colour = [160, 155, 145] },
   { shape = "disc", at = [0, 0, "h + 0.005"], r = "w/2 - 0.3", axis = "z", size = [0, 0, 0.01], sides = 12, material = "water", colour = [70, 110, 140] },
 ]
-# a pallet: 1.2 x 0.8 x 0.144 m (EUR pallet, EN 13698-1), stacked to the height the map states
 [kind.pallet]
 size = [1.2, 0.8, 0.144]
 material = "prop"
 parts = [{ shape = "box", at = [0, 0, "0.144 * i"], size = ["w", "d", 0.13], colour = [175, 150, 110], repeat = { n = "max(floor(h / 0.144), 1)", step = [0, 0, 0] } }]
-# a crate: a 0.6 x 0.4 x 0.3 m plastic crate (the 600 x 400 mm Euro container, DIN 55510)
 [kind.crate]
 size = [0.6, 0.4, 0.3]
 material = "prop"
 parts = [{ shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true }]
-# a grease trap's cover at a kitchen's back door: a 0.6 m square steel lid flush with the ground
-# (EN 1825-1 grease separators)
 [kind.grease_trap]
 size = [0.6, 0.6, 0.02]
 material = "prop"
 parts = [{ shape = "box", size = ["w", "d", "h"], colour = [80, 80, 80] }]
-# a pet's bowl: 0.2 m across, 0.06 m high
 [kind.pet_bowl]
 size = [0.2, 0.2, 0.06]
 material = "prop"
 parts = [{ shape = "cone", r = 0.08, r1 = "w/2", size = [0, 0, "h"], colour = [128, 128, 128], tint = true }]
-# a bicycle stood on its stand: wheels 0.67 m across (ISO 5775 622 mm rims with 700x28C tyres), a
-# 1.05 m wheelbase, bars 1.0 m up
 [kind.bicycle]
 size = [1.75, 0.5, 1.0]
 material = "vehicle"
@@ -1835,8 +1575,6 @@ parts = [
   { shape = "tube", at = [-0.52, 0, 0.335], path = [[0.0, 0, 0.335], [0.1, 0, 0.85], [-0.25, 0, 0.8], [-0.52, 0, 0.335]], r = 0.015, colour = [128, 128, 128], tint = true },
   { shape = "tube", at = [0.0, 0, 0.335], path = [[0.53, 0, 0.335], [0.45, 0, "h"]], r = 0.015, colour = [128, 128, 128], tint = true },
 ]
-# a fuel dispenser on its island: a 1.2 x 0.6 m island kerb 0.15 m high carrying a 1.0 x 0.5 x 2.0 m
-# dispenser cabinet (the common two-sided multi-product dispenser; PEI RP1300 island dimensions)
 [kind.fuel_pump]
 size = [1.0, 0.5, 2.0]
 material = "prop"
@@ -1844,8 +1582,6 @@ parts = [
   { shape = "box", at = [0, 0, 0], size = [1.2, 0.6, 0.15], material = "concrete", colour = [180, 178, 170] },
   { shape = "box", at = [0, 0, 0.15], size = ["w", "d", "h - 0.15"], colour = [128, 128, 128], tint = true },
 ]
-# a hanging bird feeder on its pole: a 0.3 m tube feeder 1.5 m up (garden feeder poles 1.5-2 m;
-# RSPB feeding advice: out of a cat's leap)
 [kind.bird_feeder]
 size = [0.1, 0.1, 1.8]
 material = "prop"
@@ -1854,9 +1590,6 @@ parts = [
   { shape = "post", at = [0, 0, 1.2], r = 0.04, size = [0, 0, 0.3], material = "glass/clear", colour = [170, 195, 205] },
 ]
 
-# Garden outbuildings and pools placed by fill (defs/fill/place.toml)
-# a garden shed: weathered timber walls on a concrete base, pitched gable roof with overhang,
-# timber door on the front and a small side window (common 8x6 ft / 2.4x1.8 m yard shed)
 [kind.shed]
 size = [2.4, 1.8, 2.25]
 material = "wall/wood"
@@ -1866,21 +1599,17 @@ parts = [
   { shape = "box", at = [0, 0, 0.08], size = ["w", "d", "h * 0.72 - 0.08"], colour = [138, 106, 74], tint = true },
   { shape = "profile", at = [0, 0, "h * 0.72"], size = ["w", "d", "h * 0.28"], profile = [[-0.5, 0.0], [0.0, 1.0], [0.5, 0.0]], colour = [138, 106, 74], tint = true },
   { shape = "profile", at = [0, 0, "h * 0.70"], size = ["w + 0.24", "d + 0.28", "h * 0.31"], profile = [[-0.5, 0.0], [0.0, 1.0], [0.5, 0.0]], material = "roof/slate", colour = [72, 74, 78] },
-  # corner trim boards and ridge cap
   { shape = "box", at = ["-w/2", "-d/2", 0.08], size = [0.07, 0.07, "h * 0.72 - 0.08"], material = "trim", colour = [96, 74, 52], repeat = { n = 2, step = ["w", 0, 0] } },
   { shape = "box", at = ["-w/2", "d/2", 0.08], size = [0.07, 0.07, "h * 0.72 - 0.08"], material = "trim", colour = [96, 74, 52], repeat = { n = 2, step = ["w", 0, 0] } },
   { shape = "box", at = [0, 0, "h - 0.01"], size = ["w + 0.26", 0.10, 0.06], material = "trim", colour = [58, 60, 64] },
-  # framed door with latch handle
   { shape = "box", at = [0, "d/2 + 0.008", 0.08], size = [0.86, 0.03, "min(h * 0.67, 1.78)"], material = "trim", colour = [88, 66, 46] },
   { shape = "box", at = [0, "d/2 + 0.014", 0.08], size = [0.76, 0.03, "min(h * 0.64, 1.72)"], material = "door", colour = [108, 78, 52] },
   { shape = "box", at = [0.28, "d/2 + 0.036", 0.96], size = [0.03, 0.03, 0.12], material = "rail", colour = [175, 170, 155] },
-  # side window with frame and glazing crossbars
   { shape = "box", at = ["w/2 + 0.01", 0, "h * 0.36"], size = [0.03, 0.60, 0.60], material = "frame", colour = [230, 226, 218] },
   { shape = "box", at = ["w/2 + 0.018", 0, "h * 0.39"], size = [0.02, 0.50, 0.50], material = "window", colour = [36, 46, 56] },
   { shape = "box", at = ["w/2 + 0.024", 0, "h * 0.39"], size = [0.015, 0.03, 0.50], material = "frame", colour = [230, 226, 218] },
   { shape = "box", at = ["w/2 + 0.024", 0, "h * 0.50"], size = [0.015, 0.50, 0.03], material = "frame", colour = [230, 226, 218] },
 ]
-# a garden greenhouse: brick dwarf base, clear glazed walls and pitched roof with aluminium glazing bars
 [kind.greenhouse]
 size = [2.4, 3.0, 2.3]
 material = "glass/clear"
@@ -1890,25 +1619,20 @@ parts = [
   { shape = "box", at = [0, 0, 0.55], size = ["w + 0.03", "d + 0.03", 0.04], material = "trim", colour = [184, 188, 192] },
   { shape = "box", at = [0, 0, 0.59], size = ["w - 0.06", "d - 0.06", "h * 0.72 - 0.59"], colour = [64, 84, 96] },
   { shape = "profile", at = [0, 0, "h * 0.72"], size = ["w - 0.06", "d - 0.06", "h * 0.28"], profile = [[-0.5, 0.0], [0.0, 1.0], [0.5, 0.0]], colour = [64, 84, 96] },
-  # vertical aluminium mullions along both long walls and gables
   { shape = "box", at = ["-w/2 + 0.02", "-d/2 + 0.02", 0.55], size = [0.04, 0.04, "h * 0.72 - 0.55"], material = "frame", colour = [186, 192, 196], repeat = { n = 5, step = ["(w - 0.04) / 4", 0, 0] } },
   { shape = "box", at = ["-w/2 + 0.02", "d/2 - 0.02", 0.55], size = [0.04, 0.04, "h * 0.72 - 0.55"], material = "frame", colour = [186, 192, 196], repeat = { n = 5, step = ["(w - 0.04) / 4", 0, 0] } },
   { shape = "box", at = ["-w/2 + 0.02", "-d/2 + 0.02", 0.55], size = [0.04, 0.04, "h * 0.72 - 0.55"], material = "frame", colour = [186, 192, 196], repeat = { n = 4, step = [0, "(d - 0.04) / 3", 0] } },
   { shape = "box", at = ["w/2 - 0.02", "-d/2 + 0.02", 0.55], size = [0.04, 0.04, "h * 0.72 - 0.55"], material = "frame", colour = [186, 192, 196], repeat = { n = 4, step = [0, "(d - 0.04) / 3", 0] } },
-  # mid-height horizontal glazing rails and eaves beams
   { shape = "box", at = [0, "-d/2 + 0.02", "h * 0.46"], size = ["w", 0.03, 0.03], material = "frame", colour = [186, 192, 196] },
   { shape = "box", at = [0, "d/2 - 0.02", "h * 0.46"], size = ["w", 0.03, 0.03], material = "frame", colour = [186, 192, 196] },
   { shape = "box", at = [0, "-d/2 + 0.02", "h * 0.72"], size = ["w", 0.045, 0.045], material = "frame", colour = [186, 192, 196] },
   { shape = "box", at = [0, "d/2 - 0.02", "h * 0.72"], size = ["w", 0.045, 0.045], material = "frame", colour = [186, 192, 196] },
   { shape = "box", at = ["-w/2 + 0.02", 0, "h * 0.72"], size = [0.045, "d", 0.045], material = "frame", colour = [186, 192, 196] },
   { shape = "box", at = ["w/2 - 0.02", 0, "h * 0.72"], size = [0.045, "d", 0.045], material = "frame", colour = [186, 192, 196] },
-  # pitched roof rafters and ridge bar
   { shape = "tube", at = ["-w/2 + 0.02", "-d/2 + 0.02", "h * 0.72"], path = [["-w/2 + 0.02", 0, "h - 0.02"], ["-w/2 + 0.02", "d/2 - 0.02", "h * 0.72"]], r = 0.02, sides = 4, material = "frame", colour = [186, 192, 196], repeat = { n = 5, step = ["(w - 0.04) / 4", 0, 0] } },
   { shape = "box", at = [0, 0, "h - 0.03"], size = ["w", 0.055, 0.055], material = "frame", colour = [186, 192, 196] },
-  # glazed front entry door frame
   { shape = "box", at = [-0.36, "d/2 + 0.01", 0.0], size = [0.045, 0.045, "h * 0.72"], material = "frame", colour = [174, 180, 184], repeat = { n = 2, step = [0.72, 0, 0] } },
 ]
-# a backyard swimming pool: pale concrete coping rim framing clear blue pool water
 [kind.pool]
 size = [6.0, 3.5, 0.06]
 material = "concrete"
@@ -1918,9 +1642,6 @@ parts = [
   { shape = "box", at = [0, 0, "h + 0.002"], size = ["w - 0.5", "d - 0.5", 0.008], material = "water/pool", colour = [80, 155, 190] },
 ]
 
-# Ground scatter fill places (defs/fill/place.toml, VEG72) and puddles (LOT148); sizes by eye from
-# street and garden photos
-# a daisy clump: sunlit meadow rosette with crisp low-poly white petals and golden centres
 [kind.daisy]
 size = [0.12, 0.12, 0.05]
 material = "foliage/oval"
@@ -1931,7 +1652,6 @@ parts = [
   { shape = "disc", axis = "z", at = [-0.020, -0.014, 0.031], r = 0.011, sides = 4, size = [0, 0, 0], material = "foliage", colour = [245, 245, 238] },
   { shape = "disc", axis = "z", at = [-0.020, -0.014, 0.034], r = 0.0045, sides = 3, size = [0, 0, 0], material = "foliage", colour = [235, 195, 45] },
 ]
-# a white clover patch: low sunlit leafy tuft with delicate ivory flower heads
 [kind.clover]
 size = [0.22, 0.22, 0.055]
 material = "foliage/oval"
@@ -1940,30 +1660,23 @@ parts = [
   { shape = "disc", axis = "z", at = [0.04, 0.024, 0.042], r = 0.011, sides = 4, size = [0, 0, 0], material = "foliage", colour = [238, 236, 224] },
   { shape = "disc", axis = "z", at = [-0.045, -0.018, 0.038], r = 0.010, sides = 4, size = [0, 0, 0], material = "foliage", colour = [238, 236, 224] },
 ]
-# a weed in the kerb joint: three crossed leafy cards grounded at its foot (18 cm across and tall)
 [kind.kerb_weed]
 size = [0.18, 0.18, 0.18]
 material = "foliage/oval"
 parts = [{ shape = "box", at = [0, 0, 0], size = ["w", 0.0, "h"], turn = "i / 3", colour = [86, 124, 54], repeat = { n = 3 } }]
-# a fern at a wall's foot: three crossed leafy frond cards grounded at its foot (60 cm across,
-# 40 cm tall), cut out by the oval leaf texture
 [kind.fern]
 size = [0.6, 0.6, 0.4]
 material = "foliage/oval"
 parts = [{ shape = "box", at = [0, 0, 0], size = ["w", 0.0, "h"], turn = "i / 3", colour = [78, 122, 56], repeat = { n = 3 } }]
-# a puddle: a film of water 1.2 by 0.8 m, 3 mm proud of the ground (so it does not fight it)
-# standing puddles are drawn continuously by world.wesl on wet impervious surfaces, avoiding flat-disc slope clipping
 [kind.puddle]
 size = [1.2, 0.8, 0.003]
 material = "water"
 parts = []
-# fallen leaves: drawn by render_plants (litter.rs, defs/render/litter.toml), so no parts here
 [kind.leaf_litter]
 size = [0.0, 0.0, 0.0]
 material = "foliage"
 parts = []
 
-# a drainage culvert end / concrete headwall with recessed dark pipe bore and wing curbs
 [kind.culvert_end]
 size = [2.0, 0.6, 0.8]
 material = "wall/concrete"

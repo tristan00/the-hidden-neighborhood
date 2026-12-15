@@ -1,9 +1,3 @@
-//! What stands on a roof, measured in the lidar: samples standing above the roof's faces (their
-//! lower envelope; a flat roof's surface) by a unit's height range, joined into blobs; a blob of a
-//! unit's size away from the roof's edge is a rooftop object at its measured place and size. On a
-//! flat roof it is a rooftop unit (plant, ventilation, a lift housing); on a pitched roof a blob of
-//! a dormer's size is a dormer (facing the way the slope under it falls), a smaller one a chimney.
-
 use super::planes::Pl;
 use super::sample::quantile;
 use crate::fit::z_at;
@@ -15,21 +9,14 @@ use serde::Deserialize;
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectDef {
-    /// a sample this far (m) above the roof stands on it
     pub above: [f64; 2],
-    /// a blob's plan area (m2)
     pub area: [f64; 2],
-    /// its centre at least this far (m) inside the walls
     pub edge: f64,
-    /// on a pitched roof, blobs at least this large (m2) are dormers
     pub dormer_area: f64,
-    /// maximum residential chimney [width, depth, height] (m)
     #[serde(default = "default_chimney_max")]
     pub chimney_max: [f64; 3],
-    /// maximum raw lidar blob horizontal span (m) that can be classified as a chimney
     #[serde(default = "default_chimney_max_span")]
     pub chimney_max_span: f64,
-    /// a blob's height is this quantile of its samples' rise
     pub height_q: f64,
 }
 
@@ -40,8 +27,6 @@ fn default_chimney_max_span() -> f64 {
     2.2
 }
 
-/// the objects on one roof: its samples (x, y, height over the ground) `step` apart, the planes
-/// of its faces (`level` when flat), the outline
 pub fn objects(pts: &[[f64; 3]], faces: &[&Pl], flat: bool, poly: &geo::MultiPolygon, step: f64, d: &ObjectDef) -> Vec<Element> {
     if faces.is_empty() {
         return vec![];
@@ -73,7 +58,6 @@ pub fn objects(pts: &[[f64; 3]], faces: &[&Pl], flat: bool, poly: &geo::MultiPol
         if !geo::Contains::contains(&inner, &geo::Point(c)) {
             continue;
         }
-        // facing: the way the face under it falls (a flat roof's objects face north, as they lie)
         let under = faces.iter().min_by(|a, b| z_at(&a.c, c.x, c.y).total_cmp(&z_at(&b.c, c.x, c.y)));
         let dir = match under.filter(|_| !flat) {
             Some(p) => {

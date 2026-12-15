@@ -1,10 +1,3 @@
-//! Minimal grounded starter quest set offered by a kingdom's ruler or wardens, open to both
-//! Independents and members across competing kingdoms:
-//! - `StockLarder`: bring food to the kingdom's seat larder
-//! - `ScoutBorder`: scout a neighboring rival's border or seat
-//! - `DriveOffTrespasser`: drive off a rival or prowling pet near the kingdom's turf
-//! Completing a quest awards kingdom cred + personal trust with the giver and ruler.
-
 use super::diplomacy;
 use super::social::{self, Rank};
 use super::{chronicle, controller_at, def, name_of, ruler_of};
@@ -33,7 +26,6 @@ pub struct Quest {
     pub goal: u32,
 }
 
-/// find an active ruler or warden in kingdom `k` who can offer a favor
 pub fn quest_giver_in(sim: &Sim, k: usize) -> Option<(u32, String)> {
     if let Some(r) = ruler_of(sim, k) {
         if Some(r.id as usize) != sim.player {
@@ -47,7 +39,6 @@ pub fn quest_giver_in(sim: &Sim, k: usize) -> Option<(u32, String)> {
         .map(|(_, o)| (o.id, o.name.clone()))
 }
 
-/// deterministic rotating starter quest currently offered by kingdom `k`'s ruler or wardens
 pub fn offered_for(sim: &Sim, k: usize) -> Option<Quest> {
     if k >= sim.kingdoms.len() || social::is_exiled(sim, k) {
         return None;
@@ -98,7 +89,6 @@ pub fn offered_for(sim: &Sim, k: usize) -> Option<Quest> {
     }
 }
 
-/// accept the starter quest offered by kingdom `k`
 pub fn accept_quest(sim: &mut Sim, i: usize, k: usize) -> bool {
     if Some(i) != sim.player || sim.agents[i].body.t.person {
         return false;
@@ -114,7 +104,6 @@ pub fn accept_quest(sim: &mut Sim, i: usize, k: usize) -> bool {
     true
 }
 
-/// advance `StockLarder` when the player stashes food into kingdom `k`'s larder
 pub fn on_larder_stashed(sim: &mut Sim, i: usize, k: usize) {
     if Some(i) != sim.player {
         return;
@@ -134,7 +123,6 @@ pub fn on_larder_stashed(sim: &mut Sim, i: usize, k: usize) {
     }
 }
 
-/// advance `DriveOffTrespasser` when the player drives off a rival or prowling pet on/near the quest kingdom's turf
 pub fn on_trespasser_driven_off(sim: &mut Sim, i: usize, victim_p: Pt) {
     if Some(i) != sim.player {
         return;
@@ -156,7 +144,6 @@ pub fn on_trespasser_driven_off(sim: &mut Sim, i: usize, victim_p: Pt) {
     }
 }
 
-/// check `ScoutBorder` proximity each tick for the player
 pub fn step_quest(sim: &mut Sim) {
     let Some(p) = sim.player else { return };
     let reached = sim.active_quest.as_ref().is_some_and(|q| {
@@ -169,7 +156,6 @@ pub fn step_quest(sim: &mut Sim) {
     }
 }
 
-/// complete the active quest, awarding cred + personal trust with giver and ruler
 pub fn complete_quest(sim: &mut Sim) {
     let Some(q) = sim.active_quest.take() else { return };
     let Some(p) = sim.player else { return };

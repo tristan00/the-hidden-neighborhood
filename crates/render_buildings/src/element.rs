@@ -1,12 +1,3 @@
-//! What is built onto a building (Building.elements: balconies, canopies, awnings, dormers, bay
-//! windows, porches, steps, fire escapes, signs, chimneys, gutters, downpipes, cornices, wall fittings, ...),
-//! each drawn from its row in the part table (defs/render/parts.toml, render_kit::parts): the row
-//! `wall/<kind>` where there is one (a sign on a wall is not a sign on its post), else `<kind>`,
-//! else the table's marker (counted and reported). It stands at its point on the wall facing away
-//! from it, its foot at its height over the building's ground; its size, text, colour and numeric
-//! attributes are its measures, its `form` attribute picks the row's form, and the building's floor
-//! height over the ground is `floor_h`.
-
 use crate::inside::Under;
 use crate::Defs;
 use anyhow::{anyhow, Result};
@@ -25,9 +16,6 @@ pub fn load() -> Result<&'static Kit> {
     .map_err(|e| anyhow!(e))
 }
 
-/// draws rooftop solar PV array rows aligned with `e.dir` (long axis = `size[0]`, short axis =
-/// `size[1]`) and clipped strictly inside the building's roof polygon so panels never overhang
-/// parapets or jut into mid-air over L-shaped / irregular footprints
 fn draw_solar_panel(b: &mut Builder, bl: &Building, e: &map::layers::Element) {
     let w = if e.size[0] > 0.0 { e.size[0] } else { 3.4 };
     let d = if e.size[1] > 0.0 { e.size[1] } else { 2.0 };
@@ -40,7 +28,6 @@ fn draw_solar_panel(b: &mut Builder, bl: &Building, e: &map::layers::Element) {
         if bl.rings.is_empty() {
             return true;
         }
-        // require centre and 4 inset probes inside the roof footprint so panels stay clear of parapets
         inside(&bl.rings, pt)
             && inside(&bl.rings, [pt[0] + margin, pt[1]])
             && inside(&bl.rings, [pt[0] - margin, pt[1]])
@@ -50,8 +37,6 @@ fn draw_solar_panel(b: &mut Builder, bl: &Building, e: &map::layers::Element) {
     let frame_paint = Paint::new("frame", [168, 172, 178]);
     let cell_paint = Paint::new("window", [22, 32, 54]);
     let rail_paint = Paint::new("rail", [122, 126, 132]);
-    // subdivide large arrays into realistic PV rows (~1.75 m module width + 0.65 m service aisle)
-    // and ~3.6 m bank segments so L-shaped/courtyard roofs receive clean roof-hugging PV banks
     let row_pitch = 2.40f64;
     let row_d = 1.72f64;
     let bank_w = 3.80f64;
@@ -79,7 +64,6 @@ fn draw_solar_panel(b: &mut Builder, bl: &Building, e: &map::layers::Element) {
             if !corners.iter().all(|&q| inside_roof(q)) {
                 continue;
             }
-            // low-profile aluminium ballast rack + gently tilted dark PV glass panel (10 deg rise)
             let z_lo = z + 0.08;
             let z_hi = z + 0.08 + actual_d * 0.16;
             b.boxy([cx, cy], ax, actual_w * 0.92, actual_d * 0.80, z, z_lo, &rail_paint);
@@ -87,7 +71,6 @@ fn draw_solar_panel(b: &mut Builder, bl: &Building, e: &map::layers::Element) {
             let p1 = [corners[1][0], corners[1][1], z_lo];
             let p2 = [corners[2][0], corners[2][1], z_hi];
             let p3 = [corners[3][0], corners[3][1], z_hi];
-            // outer aluminium frame underside + tilted front glass face
             b.quad(p0, p1, p2, p3, &cell_paint);
             b.quad([p0[0], p0[1], z_lo - 0.03], [p1[0], p1[1], z_lo - 0.03], p1, p0, &frame_paint);
             b.quad([p1[0], p1[1], z_lo - 0.03], [p2[0], p2[1], z_hi - 0.03], p2, p1, &frame_paint);
@@ -97,8 +80,6 @@ fn draw_solar_panel(b: &mut Builder, bl: &Building, e: &map::layers::Element) {
     }
 }
 
-/// draws a building's elements (the builder stands where the building does); counts the kinds
-/// drawn as the marker
 pub fn draw(b: &mut Builder, bl: &Building, d: &Defs, under: Option<&Under>, kit: &Kit, unknown: &mut BTreeMap<String, usize>) -> Result<()> {
     for e in &bl.elements {
         if e.kind == "solar_panel" {
@@ -121,7 +102,6 @@ pub fn draw(b: &mut Builder, bl: &Building, d: &Defs, under: Option<&Under>, kit
         let mut z = e.z;
         let mut size = e.size;
         if e.kind == "doormat" {
-            // sit flush on any step/stoop/porch landing at this door, else on the local walkway/ground
             let landing = bl.elements.iter().find_map(|o| {
                 let d2 = (o.p[0] - e.p[0]).powi(2) + (o.p[1] - e.p[1]).powi(2);
                 if d2 > 0.95 * 0.95 {
@@ -150,8 +130,6 @@ pub fn draw(b: &mut Builder, bl: &Building, d: &Defs, under: Option<&Under>, kit
                 size[2] = size[2].min(1.5);
             }
         }
-        // sloped overhangs drop below the wall eave: align gutters and downpipes to the actual
-        // extrapolated roof edge so gutters tuck cleanly against the fascia instead of floating
         if let Some(u) = under {
             if e.kind == "gutter" {
                 if let Some(rz) = u.eave_at(e.p) {
@@ -201,7 +179,6 @@ mod tests {
             eave: 8.0,
             ..Default::default()
         };
-        // long axis along +Y (length 18 m, width 5 m) — must stay strictly inside [0..6, 0..20]
         let e = map::layers::Element {
             kind: "solar_panel".into(),
             p: [3.0, 10.0],

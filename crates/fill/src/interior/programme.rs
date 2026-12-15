@@ -1,7 +1,3 @@
-//! What a level holds before it is cut: the building's layout (by its kind, else its class), and
-//! for dwellings the rooms the floor-plan corpus gives a dwelling of that floor area (bedrooms,
-//! bathrooms, kitchen, store, dining room by area band), spread over a house's storeys by zone.
-
 use super::FloorPlans;
 use anyhow::{bail, Result};
 use map::schema::Building;
@@ -15,14 +11,12 @@ pub enum Side {
     Back,
 }
 
-/// a room the plan is asked for: its kind, target floor area (m2), side and dwelling
 #[derive(Clone, Debug)]
 pub struct Want {
     pub kind: String,
     pub area: f64,
     pub side: Side,
     pub unit: Option<usize>,
-    /// its least side (m): the corpus's short side p10 for its kind (0 for kinds it lacks)
     pub min_side: f64,
 }
 
@@ -57,7 +51,6 @@ pub struct Layout {
     pub ground_with_business: Option<String>,
 }
 
-/// an integral or detached garage behind a building's garage door
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Garage {
@@ -66,7 +59,6 @@ pub struct Garage {
     pub depth: f64,
 }
 
-/// defs/fill/interior/rooms.toml
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Def {
@@ -118,18 +110,15 @@ impl Def {
         }
     }
 
-    /// the floor finish of a kind of room
     pub fn floor_of(&self, kind: &str) -> String {
         self.floor.get(kind).or(self.floor.get("default")).cloned().unwrap_or_default()
     }
 
-    /// where a kind stands in the order rooms are laid along a strip (unknown kinds last)
     pub fn rank(&self, kind: &str) -> usize {
         self.order.iter().position(|k| k == kind).unwrap_or(self.order.len())
     }
 }
 
-/// the least side of a kind of room: the corpus's short side p10 (0 for kinds it lacks)
 pub fn min_side(fp: &FloorPlans, kind: &str) -> f64 {
     fp.room.get(kind).map_or(0.0, |r| r.short_p10)
 }
@@ -142,8 +131,6 @@ fn side(s: &Option<String>) -> Side {
     }
 }
 
-/// the rooms a list of specs asks of a storey of `floor` m2: a `fill` room is repeated at its size
-/// to fill what the others leave, or is one room for all of it when it has no size
 pub fn of_specs(specs: &[Spec], floor: f64, fp: &FloorPlans, unit: Option<usize>) -> Result<Vec<Want>> {
     let target = |s: &Spec| -> Result<f64> {
         Ok(match (s.area, s.share) {
@@ -161,7 +148,6 @@ pub fn of_specs(specs: &[Spec], floor: f64, fp: &FloorPlans, unit: Option<usize>
     }
     for s in specs.iter().filter(|s| s.fill) {
         let left = floor - fixed;
-        // repeated at its size when it has one, else one room for all that is left
         let sized = s.area.is_some() || s.share.is_some() || s.like.is_some();
         let one = if sized { target(s)? } else { left };
         let n = if sized { (left / one).round().max(1.0) as usize } else { 1 };
@@ -173,9 +159,6 @@ pub fn of_specs(specs: &[Spec], floor: f64, fp: &FloorPlans, unit: Option<usize>
     Ok(out)
 }
 
-/// the rooms of one dwelling of `area` m2 (its halls come from the plan, not from here): by the
-/// corpus's band for that area. The corpus types an unnamed room as a bedroom, so where under half of
-/// a band's dwellings have a living room, one of its bedrooms is taken as the living room.
 pub fn dwelling(area: f64, fp: &FloorPlans, d: &Def, b: &Building, unit: usize) -> Result<Vec<Want>> {
     let dw = &fp.dwelling;
     let i = fp.band(area);
@@ -192,10 +175,6 @@ pub fn dwelling(area: f64, fp: &FloorPlans, d: &Def, b: &Building, unit: usize) 
     kinds.iter().map(|k| Ok(Want { kind: k.to_string(), area: fp.kind(k)?.area_p50, side: d.side_of(k), unit: Some(unit), min_side: min_side(fp, k) })).collect()
 }
 
-/// a house: one dwelling over its storeys (floor areas `cap`, the entrance storey first). Day rooms
-/// and stores on the entrance storey, bedrooms on the others as their floors hold them (spilling
-/// down when they are full), a bathroom on every storey with a bedroom and then on the entrance
-/// storey; a storey left with nothing takes a bedroom.
 pub fn house(cap: &[f64], fp: &FloorPlans, d: &Def, b: &Building) -> Result<Vec<Vec<Want>>> {
     let all = dwelling(cap.iter().sum(), fp, d, b, 0)?;
     let mut per: Vec<Vec<Want>> = vec![vec![]; cap.len()];
@@ -210,13 +189,11 @@ pub fn house(cap: &[f64], fp: &FloorPlans, d: &Def, b: &Building) -> Result<Vec<
             per[0].push(w);
         }
     }
-    // bedrooms to the storey with the most room left, the entrance storey last
     for w in beds {
         let free = |i: usize, per: &Vec<Vec<Want>>| cap[i] - load(&per[i]);
         let best = (1..cap.len()).max_by(|a, c| free(*a, &per).total_cmp(&free(*c, &per))).filter(|i| free(*i, &per) >= w.area || free(0, &per) < w.area).unwrap_or(0);
         per[best].push(w);
     }
-    // a storey with nothing takes a bedroom from the fullest storey holding two, else a new one
     for i in 0..cap.len() {
         if per[i].is_empty() {
             let from = (0..cap.len()).filter(|j| per[*j].iter().filter(|w| d.night.contains(&w.kind)).count() >= 2).max_by(|a, c| load(&per[*a]).total_cmp(&load(&per[*c])));
@@ -230,7 +207,6 @@ pub fn house(cap: &[f64], fp: &FloorPlans, d: &Def, b: &Building) -> Result<Vec<
             per[i].push(w);
         }
     }
-    // bathrooms: storeys with bedrooms first (most bedrooms first), then the entrance storey
     let mut order: Vec<usize> = (0..cap.len()).filter(|i| per[*i].iter().any(|w| d.night.contains(&w.kind))).collect();
     order.sort_by_key(|i| std::cmp::Reverse(per[*i].iter().filter(|w| d.night.contains(&w.kind)).count()));
     if !order.contains(&0) {

@@ -1,14 +1,5 @@
-# Building walls (crates/render_buildings/src/wall.rs, body.rs): from the base, reaching down to the
-# lowest ground under the outline, up to the eave or the roof; below the ground floor (the map's
-# Building.floor) the plinth.
-# wall finishes with their own material row (materials.toml "wall/<material>/<finish>")
 finishes = ["brick/english", "stone/rubble"]
 
-# the look of each wall material the map names, where the map states no wall colour (a drawing of
-# the material, not a choice of it: the map says which)
-# brick, stone and concrete by their measured albedos made sRGB (Oke 1987, Boundary Layer Climates,
-# 2nd ed.: brick 0.20-0.40, stone 0.20-0.35, concrete 0.10-0.35): red brick 0.33 / 0.17 / 0.12 by
-# channel, stone 0.27, concrete 0.30; the others the materials' usual finishes
 [colour]
 brick = [155, 115, 97]
 siding = [215, 210, 195]
@@ -18,22 +9,10 @@ stone = [143, 140, 133]
 concrete = [149, 149, 147]
 glass = [120, 150, 170]
 metal = [170, 175, 180]
-# no source states the material: a neutral colour that reads as unknown
 unknown = [200, 195, 185]
 
-# the plinth under the ground floor, by the wall's material: masonry walls stand on their own
-# material a shade darker (a damp-proof course and splash zone darken it), frame walls on a
-# concrete or block foundation wall (IRC R404: foundation walls of concrete or masonry)
-# Facade weathering (body.rs, drawn by the world shader: rain streaks, drips under ledges and eaves,
-# rising damp, grime at the foot, frost chalk; crates/render/src/material/world.wesl): a wall's
-# wear grows with the years since its stated year and with the place's yearly rain; a wall with no
-# stated year, or a place with no climate normals, shows none (nothing is invented).
 [wear]
-# full wear after this many years at the reference rain: set by eye on the material sheet
-# (mapview --materials), as the texture amplitudes are (defs/render/materials.toml)
 full_years = 60.0
-# the reference rain (mm a year): the mean over land, 113,000 km3 a year over 149 million km2
-# (Trenberth et al. 2007, "Estimates of the global water budget", J. Hydrometeorology 8): 760 mm
 rain_mm = 760.0
 
 [plinth]
@@ -47,32 +26,18 @@ glass = [90, 95, 100]
 metal = [150, 150, 145]
 unknown = [165, 160, 152]
 
-# Buildings that are not walled boxes (crates/render_buildings/src/structure.rs).
-# A roof on posts (the map's open: building=roof, carport, porch): 0.15 m posts (100-150 mm steel
-# or timber carport posts), at least one every 5.5 m along the roof's edge (a carport bay of two
-# cars side by side, 5.5 m: the Manual for Streets 2 / ADA parking space widths of 2.4-2.75 m each)
 [structure]
 post = 0.15
 post_spacing = 5.5
 post_colour = [150, 152, 150]
-# a floor on piers (foundation=piers): 0.4 m concrete-block or masonry piers (a 16 in CMU, IRC
-# R606 piers at least 8 in by 16 in) no more than 2.4 m apart (8 ft: IRC R606.6 pier spacing for
-# floor girders of common spans), in the plinth's look
 pier = 0.4
 pier_spacing = 2.4
-# glasshouses (OSM building=greenhouse "roof and walls made mainly of a transparent material"):
-# glass on a 0.75 m dwarf wall of brick, glazing bars 0.6 m apart (the 610 mm / 24 in pane of
-# horticultural glass, BS EN 12150 toughened panes cut to it), 40 mm aluminium bars
 glass_types = ["greenhouse", "glasshouse"]
 dwarf = 0.75
 bay = 0.6
 bar = 0.04
 dwarf_colour = [155, 115, 97]
 bar_colour = [190, 192, 195]
-# multi-storey parking (OSM building=parking): open decks, a 1.07 m spandrel at each deck (the
-# 42 in guard of IBC 2021 1015.3), 0.6 m columns at most 16 m apart (the 7.5-8 m column grid of
-# long-span parking decks is doubled where they span the aisle: Institution of Structural
-# Engineers, Design recommendations for multi-storey and underground car parks, 4th ed. 2011)
 parking_types = ["parking", "multistorey", "multi-storey"]
 spandrel = 1.07
 column = 0.6

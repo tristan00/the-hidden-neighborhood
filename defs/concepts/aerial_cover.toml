@@ -1,20 +1,12 @@
-# Land cover per cell from imagery and models. First class whose conditions all hold wins: the
-# fine orthophoto model decides roofs and pavement (its brightness, concrete from asphalt); canopy height decides crowns; near-infrared vegetation
-# index decides vegetation over what is left; without a near-infrared image the model's vegetation
-# classes, and without the model greenness from colour.
 cell = 0.25
 otsu_bins = 128
 unknown = "unknown"
-# crown classes: in a leaf-off orthophoto (the tree concept's judgement) the ground under bare
-# crowns is read from the classes after them (VEG80)
 crown_classes = ["tree"]
 
 [[layer]]
 name = "ndvi"
 raster = "nir_ortho"
 expr = "ndvi"
-# open water: the normalised difference water index (McFeeters 1996, Int. J. Remote Sensing 17:1425),
-# (green - nir) / (green + nir), is above 0 over water and below it over soil and plants
 [[layer]]
 name = "ndwi"
 raster = "nir_ortho"
@@ -27,14 +19,10 @@ expr = "height"
 name = "luma"
 raster = "ortho"
 expr = "luma"
-# greenness from plain colour (excess green), where no near-infrared image exists (most national orthophotos
-# are RGB only)
 [[layer]]
 name = "exg"
 raster = "ortho"
 expr = "exg"
-# normalised straw-yellow chromaticity (min(r, g) - b) / (r + g + b): cured golden summer grass
-# reads high (~0.09-0.15) whereas neutral concrete/asphalt (~0.00-0.03) and red brick (~0.02-0.05) stay low
 [[layer]]
 name = "straw"
 raster = "ortho"
@@ -47,12 +35,10 @@ expr = "luma"
 name = "height"
 raster = "lidar"
 expr = "height"
-# where no point-cloud lidar covers the place, a surface-minus-terrain DEM gives height above ground
 [[layer]]
 name = "height"
 raster = "dem"
 expr = "height"
-# the tallest height within 18 m (what could cast a shadow on the cell)
 [[layer]]
 name = "tall_near"
 raster = "lidar"
@@ -66,8 +52,6 @@ max_within = 18.0
 [[layer]]
 name = "footprint"
 facts = "building"
-# a complete land-cover raster (IGN CoSIA, NOAA C-CAP: sources/land_cover_*.json, band "class" in
-# the order of defs/land_cover.toml), mapped directly where it covers the place (VEG92)
 [[layer]]
 name = "cover"
 raster = "land_cover"
@@ -79,36 +63,27 @@ raster = "seg_ortho"
 expr = "class"
 classes = ["impervious", "building", "low_vegetation", "tree", "car", "clutter"]
 
-# the published FLAIR land-cover model (VEG85; sources/land_cover_flair.json): bare soil, pervious and
-# impervious ground, brushwood, pools, in its class order
 [[layer]]
 name = "flair"
 raster = "land_cover_flair"
 expr = "class"
 classes = ["building", "pervious", "impervious", "bare_soil", "water", "coniferous", "deciduous", "brushwood", "vineyard", "herbaceous", "agricultural", "plowed", "pool", "snow", "clear_cut", "mixed", "ligneous", "greenhouse", "other"]
 
-# the open-vocabulary detector's boxes (SRC135, SRC136; sources/detect_owl.json): its class per cell
 [[layer]]
 name = "owl"
 raster = "detect_owl"
 expr = "class"
 classes = ["none", "pool", "trampoline", "shed", "deck", "solar_panel"]
 
-# the Sentinel-2 summer water index's pools (LOT110; sources/pools_sentinel2.json): the first year
-# each shows, per cell
 [[layer]]
 name = "s2pool"
 raster = "pools_sentinel2"
 expr = "class"
 classes = ["none", "2017", "2018", "2019", "2020", "2021", "2022", "2023", "2024", "2025"]
 
-# a roof stands: where lidar measures height, the model's "building" needs it (a plaza is not a roof)
-# the land-cover raster decides first where it has a class: its own published classification
-# (impervious gates paving; the model and the indices only fill where it has none)
 [[class]]
 name = "roof"
 is = { cover = "building" }
-# a pool apart from open water (VEG86): the published cover's and FLAIR's pool
 [[class]]
 name = "pool"
 is = { cover = "pool" }
@@ -118,7 +93,6 @@ is = { flair = "pool" }
 [[class]]
 name = "water"
 is = { cover = "water" }
-# made ground that lets water in: CoSIA "Zone perméable" (gravel, stabilised earth)
 [[class]]
 name = "gravel"
 is = { cover = "unsealed" }
@@ -134,9 +108,6 @@ is = { cover = "conifer|broadleaf|mixed_trees" }
 [[class]]
 name = "vegetation"
 is = { cover = "shrub|grass|developed_open|crop|vineyard|wetland" }
-# the FLAIR model's open water (VEG85): water is the best of its classes on the FLAIR test set
-# (model card), ahead of the colour and index rows below; gated below roof height where lidar exists
-# so dark flat roofs are not classed water
 [[class]]
 name = "water"
 is = { flair = "water" }
@@ -145,12 +116,6 @@ range = { height = ["-inf", 2.0] }
 name = "water"
 is = { flair = "water" }
 absent = ["height"]
-# shadow (VEG86, VEG87): ground darker than any lit open surface (sRGB luma under 40, a linear
-# reflectance of 0.02, below fresh asphalt's 0.05: US EPA Cool Pavements) with something at least
-# 2 m tall within 18 m to cast it (aerial survey flies with the sun at least 30 degrees up, USDA
-# NAIP specification, so a 10 m crown's shadow reaches 17 m) is not read as open ground: it stays
-# unclassed and takes the surface around it (ground.rs), as ground under a crown does; not water
-# (the index), not a lidar roof
 [[class]]
 name = "shadow"
 is = { flair = "!water" }
@@ -163,10 +128,6 @@ range = { luma = ["-inf", 40.0], tall_near = [2.0, "inf"], ndwi = ["-inf", 0.0] 
 name = "shadow"
 absent = ["flair", "ndwi"]
 range = { luma = ["-inf", 40.0], tall_near = [2.0, "inf"], height = ["-inf", 2.0] }
-# FLAIR (multi-season, 50-domain aerial model) is the primary land-cover segmentation: roofs,
-# pavement (split concrete vs asphalt by the place's own brightness histogram), and pervious ground
-# (IGN surface perméable, mapped to gravel like CoSIA unsealed above). seg_ortho (ISPRS Potsdam)
-# stays as a layer for car detection and car vetoes, and cars stand on pavement.
 [[class]]
 name = "roof"
 is = { flair = "building" }
@@ -175,20 +136,13 @@ range = { height = [2.0, "inf"] }
 name = "roof"
 is = { flair = "building" }
 absent = ["height"]
-# water: the index above McFeeters' 0 where no roof stands (a lidar hole over water has no height);
-# only where FLAIR is absent (FLAIR already classifies open water above, and uncalibrated 8-bit
-# CIR/NAIP flights can have green > nir across dry urban surfaces)
 [[class]]
 name = "water"
 absent = ["flair"]
 range = { ndwi = [0.0, "inf"] }
-# tree crowns in canopy height before ground classes so overhanging canopies stay tree
 [[class]]
 name = "tree"
 range = { chm = [2.5, "inf"] }
-# live chlorophyll on the ground (above the place's own Otsu NIR vegetation split) beats FLAIR's
-# impervious/pervious predictions so watered lawns are never misread as concrete, while neutral
-# concrete driveways (below the local Otsu NDVI threshold) stay paved
 [[class]]
 name = "vegetation"
 range = { ndvi = ["otsu", "inf"], height = ["-inf", 2.0] }
@@ -197,12 +151,9 @@ name = "vegetation"
 absent = ["height"]
 is = { flair = "!building" }
 range = { ndvi = ["otsu", "inf"] }
-# dormant/cured golden summer grass: strong straw-yellow chromaticity ((min(r,g)-b)/(r+g+b) >= 0.085)
-# with positive NIR distinguishes dry lawns from neutral grey concrete/asphalt and from red clay brick
 [[class]]
 name = "vegetation"
 range = { straw = [0.085, "inf"], ndvi = [0.02, "inf"], height = ["-inf", 2.0] }
-# what the model calls building but the lidar shows on the ground is pavement, split by brightness
 [[class]]
 name = "concrete"
 is = { flair = "building" }
@@ -211,8 +162,6 @@ range = { height = ["-inf", 2.0], luma = ["otsu_within", "inf"] }
 name = "paved"
 is = { flair = "building" }
 range = { height = ["-inf", 2.0] }
-# pavement: concrete is brighter than asphalt; split at the place's own brightness histogram of
-# pavement (cars are left with the darker class: they stand on carriageways and drives)
 [[class]]
 name = "concrete"
 is = { flair = "impervious" }
@@ -226,9 +175,6 @@ is = { seg = "car" }
 [[class]]
 name = "gravel"
 is = { flair = "pervious" }
-# FLAIR bare soil / plowed ground (VEG85): after tree canopy (leaf-off crowns are not soil) and
-# gated below the NIR vegetation split where near-infrared imagery exists so pale spring lawns
-# showing live chlorophyll in NIR stay vegetation rather than bare dirt
 [[class]]
 name = "bare"
 is = { flair = "bare_soil|plowed" }
@@ -237,12 +183,10 @@ range = { ndvi = ["-inf", "otsu"] }
 name = "bare"
 absent = ["ndvi"]
 is = { flair = "bare_soil|plowed" }
-# no near-infrared image: the model's vegetation classes are vegetation
 [[class]]
 name = "vegetation"
 absent = ["ndvi"]
 is = { flair = "coniferous|deciduous|brushwood|vineyard|herbaceous|agricultural" }
-# no near-infrared image and no model: greenness from colour stands in for the vegetation index
 [[class]]
 name = "roof"
 absent = ["flair", "ndvi"]
@@ -271,8 +215,6 @@ range = { exg = ["-inf", "otsu"], footprint = ["-inf", 0.5] }
 name = "vegetation"
 absent = ["flair", "ndvi"]
 range = { exg = ["otsu", "inf"] }
-# with no segmentation model: what is not green is a roof where the lidar stands it up, else
-# pavement, concrete brighter than asphalt by the place's own brightness split
 [[class]]
 name = "roof"
 absent = ["flair"]
@@ -285,8 +227,6 @@ range = { ndvi = ["-inf", "otsu"], height = ["-inf", 2.0], nluma = ["otsu", "inf
 name = "paved"
 absent = ["flair"]
 range = { ndvi = ["-inf", "otsu"], height = ["-inf", 2.0] }
-# with neither the model nor lidar: mapped footprints tell roofs from pavement (a building no
-# source maps is left with the pavement)
 [[class]]
 name = "roof"
 absent = ["flair", "height"]
@@ -302,8 +242,6 @@ range = { ndvi = ["-inf", "otsu"], footprint = ["-inf", 0.5] }
 [[class]]
 name = "vegetation"
 range = { ndvi = ["otsu", "inf"] }
-# low growth the near infrared shows is not green: straw-toned cured grass stays vegetation,
-# while neutral dirt/soil becomes bare
 [[class]]
 name = "vegetation"
 range = { straw = [0.065, "inf"] }

@@ -1,6 +1,3 @@
-//! Datasets split into quadkey files of GeoJSON lines, listed in an index CSV (e.g. the Microsoft
-//! global ML building footprints). Files are downloaded once and cut per place.
-
 use sources_core::Got;
 use map::claims::{Claim, Geom};
 use sources_core::manifest::Manifest;
@@ -23,10 +20,8 @@ struct Params {
     kind: String,
     #[serde(default)]
     set: BTreeMap<String, Value>,
-    /// claim attribute -> property name
     #[serde(default)]
     fields: BTreeMap<String, String>,
-    /// a numeric property below this value means "unknown" (the dataset's own convention)
     #[serde(default)]
     unknown_below: Option<f64>,
 }

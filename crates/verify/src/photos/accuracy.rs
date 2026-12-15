@@ -1,16 +1,3 @@
-//! How accurate the photo-only pose is, measured on photos whose pose is known: perspective views
-//! cut from 360-degree panoramas whose rig states the centre column's compass direction and the
-//! camera's tilt (pitch and roll; panoramas stating no tilt are not known to be level and are not used) at a random heading, pitch and field of view drawn from a seeded generator.
-//! The estimator sees only the cut view, its drive's positions and, for the first estimate, the
-//! field of view as metadata would give it (never the rig's heading); the second estimate gets no
-//! field of view. Errors are the estimate against the cut's known pose; the drive's own position
-//! noise is the scatter of its positions about its straight runs (no survey truth exists). Nothing
-//! here reads a map.
-//!
-//! Run on development sites (`--site`), the same run measures the road's far-end elevation in a
-//! level view, the value `pose.horizon_deg` takes; run on a test place it gives the errors reported
-//! there. No value is chosen on a test place's photos.
-
 use map::proj::Proj;
 use sources::net;
 use anyhow::{Context, Result};
@@ -27,16 +14,11 @@ use super::{quantile, Def, GROUP_IDS};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AccuracyDef {
-    /// the service whose panoramas give known poses
     service: String,
-    /// panoramas sampled per place, and the generator's seed
     photos: usize,
     seed: u64,
-    /// the cut view's heading is the rig's +- this (degrees), its pitch +- this (degrees); its field
-    /// of view anywhere in `pose.hfov_range`
     yaw_offset: f64,
     pitch_offset: f64,
-    /// development sites (defs/site_list.toml) whose panoramas set `pose.horizon_deg`
     pub calibration_sites: Vec<String>,
 }
 
@@ -51,8 +33,6 @@ struct Case {
     img: PathBuf,
 }
 
-/// sample, cut, segment and pose the panoramas of the square at (lat, lon); write
-/// `out/pose_accuracy.json` and return it
 pub fn measure(lat: f64, lon: f64, half: f64, out: &Path, label: &str) -> Result<Value> {
     let t0 = std::time::Instant::now();
     let d: Def = map::defs::load("photos")?;
@@ -64,7 +44,6 @@ pub fn measure(lat: f64, lon: f64, half: f64, out: &Path, label: &str) -> Result
     std::fs::create_dir_all(cache.join("img"))?;
     let drives = list_panoramax(svc, lat, lon, half, &cache)?;
     let proj = Proj::new(lat, lon);
-    // every panorama inside the square with a stated centre direction, by drive
     let mut by_drive: Vec<Vec<(super::Photo, Option<f64>, Option<f64>)>> = vec![];
     for ps in drives.values() {
         let pos: Vec<[f64; 2]> = ps.iter().map(|p| { let c = proj.fwd(p.lat, p.lon); [c.x, c.y] }).collect();
@@ -79,7 +58,6 @@ pub fn measure(lat: f64, lon: f64, half: f64, out: &Path, label: &str) -> Result
         }
     }
     let available: usize = by_drive.iter().map(Vec::len).sum();
-    // an even draw across drives: drives in a random order, one random panorama from each in turn
     let mut rng = Rng::new(a.seed);
     for v in by_drive.iter_mut() {
         rng.shuffle(v);
@@ -139,7 +117,6 @@ pub fn measure(lat: f64, lon: f64, half: f64, out: &Path, label: &str) -> Result
             let cues = |meta: Option<f64>| Cues { stated: None, travel: c.travel, meta_hfov: meta, level: false, road: &road, grey: &grey, w: ew, h: eh };
             let with = pose(&cues(Some(c.truth_hfov)), &d.pose);
             let without = pose(&cues(None), &d.pose);
-            // the road's far end in the level frame: its elevation in the view plus the view's pitch
             let road_end = road_ahead(&road, ew, eh, c.truth_hfov, &d.pose).map(|(_, el)| el + c.truth_pitch);
             Some(json!({
                 "id": c.id, "truth": {"heading": c.truth_heading, "pitch": c.truth_pitch, "hfov": c.truth_hfov},
@@ -200,12 +177,10 @@ pub fn measure(lat: f64, lon: f64, half: f64, out: &Path, label: &str) -> Result
     Ok(report)
 }
 
-/// the development sites whose panoramas calibrate the pose (defs/photos.toml [accuracy])
 pub fn calibration_sites() -> Result<Vec<String>> {
     Ok(map::defs::load::<Def>("photos")?.accuracy.calibration_sites)
 }
 
-/// one line of a pose accuracy report
 pub fn summary(r: &Value) -> String {
     let f = |p: &str| r.pointer(p).and_then(Value::as_f64).map_or("-".to_string(), |x| format!("{x:.2}"));
     format!(

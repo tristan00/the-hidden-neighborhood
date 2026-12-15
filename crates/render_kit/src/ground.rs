@@ -1,11 +1,6 @@
-//! The ground's heights as a grid (the map's terrain, handed over by the area crates), and a
-//! triangle draped over it: clipped to each grid triangle it crosses, each piece raised by that
-//! triangle's plane.
-
 use crate::{Pt, P3};
 use std::sync::Arc;
 
-/// stack-allocated convex polygon clipping against half-plane `f(p) >= 0` (at most 8 vertices)
 #[inline]
 fn clip3_stack(src: &[P3], dst: &mut [P3; 8], f: impl Fn(P3) -> f64) -> usize {
     let n = src.len();
@@ -32,8 +27,6 @@ fn clip3_stack(src: &[P3], dst: &mut [P3; 8], f: impl Fn(P3) -> f64) -> usize {
     len
 }
 
-/// ground heights at the nodes of a square grid: flat on the two triangles of each cell, split
-/// from its south-west to its north-east corner; z runs along x first, south row first
 #[derive(Clone, Debug)]
 pub struct Grid {
     pub cell: f64,
@@ -51,7 +44,6 @@ impl Default for Grid {
 }
 
 impl Grid {
-    /// the ground's height at a point (the nearest edge's beyond the grid)
     pub fn at(&self, p: Pt) -> f64 {
         let fx = ((p[0] - self.x0) / self.cell).clamp(0.0, (self.nx - 1) as f64);
         let fy = ((p[1] - self.y0) / self.cell).clamp(0.0, (self.ny - 1) as f64);
@@ -65,8 +57,6 @@ impl Grid {
         }
     }
 
-    /// the ground's smooth normal at a point: the normals at the four nodes round it (each from
-    /// the slope between its neighbours) blended by distance
     pub fn normal(&self, p: Pt) -> P3 {
         let fx = ((p[0] - self.x0) / self.cell).clamp(0.0, (self.nx - 1) as f64);
         let fy = ((p[1] - self.y0) / self.cell).clamp(0.0, (self.ny - 1) as f64);
@@ -94,8 +84,6 @@ impl Grid {
         self.z.iter().fold(f64::INFINITY, |a, b| a.min(*b as f64))
     }
 
-    /// a triangle (heights over the ground) laid on the ground: the planar pieces it falls into,
-    /// with absolute heights
     pub fn drape(&self, a: P3, b: P3, c: P3, out: &mut dyn FnMut(P3, P3, P3)) {
         let (cell, x0, y0) = (self.cell, self.x0, self.y0);
         let (lo, hi) = ([a[0].min(b[0]).min(c[0]), a[1].min(b[1]).min(c[1])], [a[0].max(b[0]).max(c[0]), a[1].max(b[1]).max(c[1])]);
@@ -106,7 +94,6 @@ impl Grid {
         let i_end = i1.max(i0 + 1).min(self.nx - 1);
         let j_end = j1.max(j0 + 1).min(self.ny - 1);
         let up = |p: P3| [p[0], p[1], p[2] + self.at([p[0], p[1]])];
-        // fast path: triangle lies wholly inside one cell's single half-triangle (zero clipping)
         if i0 + 1 == i_end && j0 + 1 == j_end {
             let (xa, ya) = (x0 + i0 as f64 * cell, y0 + j0 as f64 * cell);
             if lo[0] >= xa && hi[0] <= xa + cell && lo[1] >= ya && hi[1] <= ya + cell {
@@ -126,14 +113,12 @@ impl Grid {
             let ya = y0 + j as f64 * cell;
             for i in i0..i_end {
                 let xa = x0 + i as f64 * cell;
-                // lower-right half of cell
                 let n = clip3_stack(&tri, &mut buf_a, |p| p[1] - ya);
                 let n = clip3_stack(&buf_a[..n], &mut buf_b, |p| xa + cell - p[0]);
                 let n = clip3_stack(&buf_b[..n], &mut buf_a, |p| (p[0] - xa) - (p[1] - ya));
                 for k in 1..n.saturating_sub(1) {
                     out(up(buf_a[0]), up(buf_a[k]), up(buf_a[k + 1]));
                 }
-                // upper-left half of cell
                 let n = clip3_stack(&tri, &mut buf_a, |p| p[0] - xa);
                 let n = clip3_stack(&buf_a[..n], &mut buf_b, |p| ya + cell - p[1]);
                 let n = clip3_stack(&buf_b[..n], &mut buf_a, |p| (p[1] - ya) - (p[0] - xa));

@@ -1,8 +1,3 @@
-//! Floor-plan sheets (EVL-109): one sheet per building with an interior, one panel per level, each
-//! drawn from map.json alone: rooms filled by kind, inner walls, doors by kind, the windows and
-//! doors of the outer walls that cut that level, stairs, furniture, the outline, and a north mark.
-//! How filled interiors are reviewed by eye; `floorplans/index.json` gives each colour's meaning.
-
 use map::layers::{Interior, Level};
 use map::schema::{Building, Map};
 use anyhow::{Context, Result};
@@ -14,7 +9,6 @@ use std::path::Path;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// scale (px per m), margin around the outline (m), gap between panels (px)
     px_per_m: f64,
     margin: f64,
     gap: u32,
@@ -24,13 +18,10 @@ struct Def {
     stair: [u8; 3],
     furniture: [u8; 3],
     north: [u8; 3],
-    /// room fill by kind, and for kinds not listed
     room: BTreeMap<String, [u8; 3]>,
     room_other: [u8; 3],
-    /// inner door and outer opening colours by kind, and for kinds not listed
     opening: BTreeMap<String, [u8; 3]>,
     opening_other: [u8; 3],
-    /// size of a door, furniture or north mark (px)
     mark: i64,
 }
 
@@ -87,7 +78,6 @@ impl Panel<'_> {
     }
 }
 
-/// a point `along` metres from edge `e`'s first point of ring `r`
 fn on_edge(r: &[[f64; 2]], e: usize, along: f64) -> Option<[f64; 2]> {
     let (a, b) = (r.get(e)?, r.get((e + 1) % r.len())?);
     let l = (b[0] - a[0]).hypot(b[1] - a[1]);
@@ -114,19 +104,16 @@ fn panel(d: &Def, img: &mut image::RgbImage, ox: i64, pw: i64, ph: i64, b: &Buil
     for f in &lv.furniture {
         p.square(f.p, d.mark / 2, d.furniture);
     }
-    // the outer walls' openings whose span of height crosses this level
     for o in b.openings.iter().filter(|o| o.part.is_none() && o.sill < lv.z + lv.height && o.sill + o.height > lv.z) {
         if let Some(q) = b.rings.get(o.ring).and_then(|r| on_edge(r, o.edge, o.along)) {
             p.square(q, d.mark / 2, *d.opening.get(&o.kind).unwrap_or(&d.opening_other));
         }
     }
-    // north: a bar up from the panel's top left corner
     for y in 0..d.mark * 2 {
         p.dot(d.mark, y, d.north);
     }
 }
 
-/// one sheet for a building's interior
 fn sheet(d: &Def, b: &Building, it: &Interior) -> image::RgbImage {
     let pts = b.rings.iter().flatten();
     let bx = pts.fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |a, p| [a[0].min(p[0]), a[1].min(p[1]), a[2].max(p[0]), a[3].max(p[1])]);
@@ -142,7 +129,6 @@ fn sheet(d: &Def, b: &Building, it: &Interior) -> image::RgbImage {
     img
 }
 
-/// every interior of the map drawn to `<dir>/floorplans/b<building>.png`; returns the count
 pub fn run(dir: &Path) -> Result<usize> {
     let d: Def = map::defs::load("report")?;
     let map: Map = serde_json::from_slice(&std::fs::read(dir.join("map.json")).context("map.json")?)?;

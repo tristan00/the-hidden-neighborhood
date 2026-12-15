@@ -1,11 +1,3 @@
-//! Painted cycle lanes where a source states them: a solid line one cycle lane's width in from the
-//! carriageway's edge, on each side the tags name. A lane tagged without a side is on both sides of
-//! a two-way street; on a one-way street its side is not stated, so it is logged and not drawn.
-//! Where no tag states a lane, a side is measured from a street-surface layer's areas (STR038):
-//! a cycleway area (claims `surface_kind` of type `surface_type`) at least `min_width` m across
-//! the band beside the carriageway's edge on more than `share` of the side's stations makes a lane
-//! there, observed.
-
 use map::claims::matches;
 use map::gx::{self, P};
 use map::schema::Marking;
@@ -16,18 +8,12 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// cycleway tag values that are a painted lane
     lane: String,
-    /// the lane's width (m), measured from the place's tags where they state it
     width: f64,
     line_width: f64,
     colour: String,
-    /// stretches this close to an edge's ends (junctions) are left bare
     end_skip: f64,
-    /// spacing (m) of the line's points
     step: f64,
-    /// measured lanes: the surface claims read, how far in from the carriageway's edge a station
-    /// probes (m) in steps of `probe` (m), the narrowest cycleway counted (m), the share
     surface_kind: String,
     surface_type: String,
     band: f64,
@@ -36,8 +22,6 @@ struct Def {
     share: f64,
 }
 
-/// whether a cycleway area runs along this side: on more than `share` of the stations, at least
-/// `min_width` of the band beside the edge lies in one
 fn measured(e: &observe::world::Edge, side: usize, areas: &[(geo::Rect, &geo::MultiPolygon)], d: &Def, total: f64, n: usize) -> bool {
     use geo::Contains;
     if areas.is_empty() {
@@ -76,7 +60,6 @@ fn measured(e: &observe::world::Edge, side: usize, areas: &[(geo::Rect, &geo::Mu
             if across + (steps + 1 - j) < need_across {
                 break;
             }
-            // inside the carriageway, in from its edge (a separate track beside it is no lane)
             let off = sg * (e.hw[side] - j as f64 * d.probe);
             let q = gx::add(p, gx::mul(perp, off));
             if local.iter().any(|(bb, a)| q.x >= bb.min().x && q.x <= bb.max().x && q.y >= bb.min().y && q.y <= bb.max().y && a.contains(&geo::Point::new(q.x, q.y))) {

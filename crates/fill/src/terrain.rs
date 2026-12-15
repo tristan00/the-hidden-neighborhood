@@ -1,10 +1,3 @@
-//! fill/terrain: civil grading of coarse global DEMs (pixel_m > terrain.cell) under buildings and
-//! non-bridge carriageways. Fine bare-earth LiDAR DTMs already resolve graded pads and road cuts
-//! and are left untouched. On coarse DEMs, each building pad is levelled to its mean wall ground,
-//! each non-bridge drivable carriageway is levelled across its width and grade-bounded along its
-//! centreline (flatter through intersections so cross-streets stay within cross-fall bounds), and
-//! the elevation delta is harmonically blended back to the original DEM over `blend_dist`.
-
 use crate::Ctx;
 use anyhow::Result;
 use geo::{BoundingRect, Intersects, MultiPolygon};
@@ -51,7 +44,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     Ok(())
 }
 
-/// sample a polyline every `step` m (both ends included)
 fn along(l: &[P], step: f64) -> Vec<P> {
     let len = gx::length(l);
     if len <= 0.0 {
@@ -61,7 +53,6 @@ fn along(l: &[P], step: f64) -> Vec<P> {
     (0..=n).map(|i| gx::along(l, len * i as f64 / n as f64).0).collect()
 }
 
-/// mean ground elevation under a building's rings, sampled one terrain cell apart
 fn building_mean_z(tr: &Terrain, rings: &[Vec<[f64; 2]>]) -> Option<f64> {
     let (mut sum, mut count) = (0.0, 0usize);
     for r in rings {
@@ -74,8 +65,6 @@ fn building_mean_z(tr: &Terrain, rings: &[Vec<[f64; 2]>]) -> Option<f64> {
     (count > 0).then(|| sum / count as f64)
 }
 
-/// grade `map.terrain` in place for non-bridge drivable streets and building pads; returns count of
-/// pinned terrain nodes modified
 pub fn grade_map(map: &mut Map, d: &Def) -> usize {
     let Some(orig_tr) = map.terrain.clone() else {
         return 0;
@@ -86,8 +75,6 @@ pub fn grade_map(map: &mut Map, d: &Def) -> usize {
         return 0;
     }
 
-    // bridge decks: roads underneath a bridge deck are excluded from bridge checks, and bridge
-    // streets themselves do not carve terrain
     let decks = gx::union_all(
         &map.streets
             .iter()
@@ -99,12 +86,11 @@ pub fn grade_map(map: &mut Map, d: &Def) -> usize {
             .collect::<Vec<_>>(),
     );
 
-    // 1. Build a unified road-network graph from non-bridge drivable streets so junctions agree
     let snap = d.node_snap.max(1e-3);
     let mut node_of: BTreeMap<(i64, i64), usize> = BTreeMap::new();
     let mut nodes: Vec<(P, f64)> = vec![];
-    let mut edges: Vec<(usize, usize, f64, bool, usize)> = vec![]; // (u, v, len, is_junction_edge, street_idx)
-    let mut street_chains: Vec<(usize, Vec<usize>)> = vec![]; // (street_idx, node_ids)
+    let mut edges: Vec<(usize, usize, f64, bool, usize)> = vec![];
+    let mut street_chains: Vec<(usize, Vec<usize>)> = vec![];
     let mut endpoint_deg: BTreeMap<usize, usize> = BTreeMap::new();
 
     let mut get_node = |p: P, z: f64| -> usize {
@@ -148,7 +134,6 @@ pub fn grade_map(map: &mut Map, d: &Def) -> usize {
         }
     }
 
-    // identify junction nodes (degree >= 3, or shared endpoint of 2 streets meeting at an angle)
     let mut deg = vec![0usize; nodes.len()];
     let mut adj: Vec<Vec<usize>> = vec![vec![]; nodes.len()];
     for &(u, v, _, _, _) in &edges {
@@ -164,14 +149,11 @@ pub fn grade_map(map: &mut Map, d: &Def) -> usize {
         } else if deg[u] == 2 && endpoint_deg.get(&u).copied().unwrap_or(0) >= 2 {
             let d0 = gx::norm(gx::sub(nodes[nbs[0]].0, nodes[u].0));
             let d1 = gx::norm(gx::sub(nodes[nbs[1]].0, nodes[u].0));
-            // nearly straight continuation has dot ≈ -1; sharper turn (> 30 deg) is a corner/junction
             if gx::dot(d0, d1) > -0.866 {
                 is_junction[u] = true;
             }
         }
     }
-    // mark edges within intersection footprint of a junction OR whose carriageway runs close to
-    // another street's carriageway (e.g. acute V-junctions) so overlapping roads share a flat grade
     let junction_pts: Vec<P> = is_junction.iter().enumerate().filter(|(_, &j)| j).map(|(u, _)| nodes[u].0).collect();
     let max_half = map.streets.iter().filter(|s| !s.bridge && !s.context && s.lanes > 0).map(|s| s.half[0].max(s.half[1])).fold(0.0f64, f64::max);
     let junc_r = (max_half * 2.0 + cell * 2.0).max(cell * 3.0);
@@ -200,7 +182,6 @@ pub fn grade_map(map: &mut Map, d: &Def) -> usize {
         }
     }
 
-    // project road-network elevations to satisfy longitudinal grade bounds (flatter at junctions)
     let mut node_z: Vec<f64> = nodes.iter().map(|(_, z)| *z).collect();
     for _ in 0..d.grade_iters {
         let mut max_viol = 0.0f64;
@@ -220,9 +201,6 @@ pub fn grade_map(map: &mut Map, d: &Def) -> usize {
         }
     }
 
-    // 2. Pin terrain nodes for graded carriageways: only the 4 corners of grid cells that actually
-    // intersect the carriageway strip (exact support of bilinear `tr.at` on the carriageway, so
-    // road pins never spill out into adjacent gardens)
     let mut road_sum = vec![0.0f64; n_nodes];
     let mut road_wt = vec![0.0f64; n_nodes];
     let half_cell_diag = cell * 0.5 * std::f64::consts::SQRT_2;
@@ -269,9 +247,6 @@ pub fn grade_map(map: &mut Map, d: &Def) -> usize {
         }
     }
 
-    // 3. Pin terrain nodes for building pads (all 4 corners of every cell touching a building).
-    // Keep track of each building's own pad so adjacent pads / road-adjacent pads can be
-    // height-harmonised if they would otherwise leave an unsupported cliff across a 1-2 cell gap.
     let mut road_pinned = vec![false; n_nodes];
     let mut pinned = vec![false; n_nodes];
     let mut target_z = vec![0.0f64; n_nodes];
@@ -330,9 +305,6 @@ pub fn grade_map(map: &mut Map, d: &Def) -> usize {
         };
         pads.push(Pad { nodes: bld_nodes, z: pad_z });
     }
-    // Map each grid node to the pad owning it (when not road-pinned), then harmonise nearby pad
-    // elevations within 2 cells of a road pin or another pad so no 2 m garden gap gets a cliff
-    // steeper than `max_ground_slope`.
     let mut node_pad: Vec<Option<usize>> = vec![None; n_nodes];
     for (pi, pad) in pads.iter().enumerate() {
         for &k in &pad.nodes {
@@ -341,8 +313,8 @@ pub fn grade_map(map: &mut Map, d: &Def) -> usize {
             }
         }
     }
-    let mut pad_road_links: Vec<(usize, f64, f64)> = vec![]; // (pad_idx, road_z, max_dz)
-    let mut pad_pad_links: Vec<(usize, usize, f64)> = vec![]; // (pi, pj, max_dz)
+    let mut pad_road_links: Vec<(usize, f64, f64)> = vec![];
+    let mut pad_pad_links: Vec<(usize, usize, f64)> = vec![];
     for (pi, pad) in pads.iter().enumerate() {
         for &k in &pad.nodes {
             let (i, j) = (k % nx, k / nx);
@@ -412,8 +384,6 @@ pub fn grade_map(map: &mut Map, d: &Def) -> usize {
         return 0;
     }
 
-    // 4. Harmonic relaxation of elevation delta `dz = z - z_orig` on unpinned transition nodes
-    // within `blend_dist` of pinned nodes; nodes beyond `blend_dist` stay at `dz = 0`
     let blend_steps = (d.blend_dist / cell).ceil().max(1.0) as u16;
     let mut dist_cells = vec![u16::MAX; n_nodes];
     let mut queue = std::collections::VecDeque::with_capacity(pinned_count * 2);
@@ -453,7 +423,6 @@ pub fn grade_map(map: &mut Map, d: &Def) -> usize {
         }
     }
 
-    // Gauss-Seidel relaxation of Laplace's equation on free transition nodes
     for _ in 0..d.blend_iters {
         let mut max_change = 0.0f64;
         for &k in &free_nodes {
@@ -470,8 +439,6 @@ pub fn grade_map(map: &mut Map, d: &Def) -> usize {
     }
 
     let mut z_final: Vec<f64> = (0..n_nodes).map(|k| orig_tr.z[k] as f64 + dz[k]).collect();
-    // 5. Enforce maximum unsupported ground slope on unpinned transition nodes so grading a road
-    // or building pad never creates an unsupported cliff in an adjacent yard or garden
     let lim = d.max_ground_slope * cell;
     for _ in 0..d.blend_iters {
         let mut max_viol = 0.0f64;
@@ -522,7 +489,6 @@ mod tests {
     use map::schema::{Building, Street};
 
     fn steep_map() -> Map {
-        // 40m x 40m grid with steep 0.60 east-west slope (60% grade!)
         let cell = 2.0;
         let (nx, ny) = (21, 21);
         let (x0, y0) = (-20.0, -20.0);
@@ -536,20 +502,17 @@ mod tests {
         let mut m = Map::default();
         m.meta.half_size = 20.0;
         m.terrain = Some(Terrain { cell, x0, y0, nx, ny, datum: 20.0, z, filled: vec![] });
-        // north-south street along x = 0 (initially has 0.60 cross-fall!)
         let mut s_ns = Street::default();
         s_ns.id = 0;
         s_ns.lanes = 2;
         s_ns.half = [3.5, 3.5];
         s_ns.line = vec![[0.0, -18.0], [0.0, 0.0], [0.0, 18.0]];
-        // east-west street meeting it at (0, 0) (initially has 0.60 longitudinal grade!)
         let mut s_ew = Street::default();
         s_ew.id = 1;
         s_ew.lanes = 2;
         s_ew.half = [3.5, 3.5];
         s_ew.line = vec![[0.0, 0.0], [18.0, 0.0]];
         m.streets = vec![s_ns, s_ew];
-        // building sitting at x in [-16, -8], y in [-6, 6] (initially 4.8m span across walls!)
         let mut b = Building::default();
         b.id = 0;
         b.base = 0.0;
@@ -569,18 +532,15 @@ mod tests {
         assert!(graded > 0);
         let tr = m.terrain.as_ref().unwrap();
 
-        // Building pad walls sit flat at mean elevation (~-7.2 m)
         let wall_zs: Vec<f64> = m.buildings[0].rings[0].iter().map(|p| tr.at(*p)).collect();
         let span = wall_zs.iter().cloned().fold(f64::NEG_INFINITY, f64::max) - wall_zs.iter().cloned().fold(f64::INFINITY, f64::min);
         assert!(span < 0.05, "expected flat building pad, got span {span:.3} m");
 
-        // North-south street cross-fall stays within 0.12 everywhere
         for y in (-16..=16).step_by(2) {
             let cf = (tr.at([3.5, y as f64]) - tr.at([-3.5, y as f64])).abs() / 7.0;
             assert!(cf <= 0.12, "cross-fall at y={y} was {cf:.3}");
         }
 
-        // East-west street longitudinal grade stays within 0.31 everywhere
         for x in (0..16).step_by(2) {
             let g = (tr.at([(x + 2) as f64, 0.0]) - tr.at([x as f64, 0.0])).abs() / 2.0;
             assert!(g <= 0.31, "grade at x={x} was {g:.3}");

@@ -1,8 +1,3 @@
-//! Orthophotos published as Web Mercator tiles under a fixed template (WMTS in the "PM"/GoogleMaps
-//! matrix set, or XYZ): national mapping agencies serve their aerial imagery this way. The bands
-//! are named by the manifest in the order the tiles hold them (nir, red, green for colour
-//! infrared); the flight date comes from the metadata the manifest names (`flown`).
-
 use crate::flown::Flown;
 use sources_core::Got;
 use sources_core::manifest::Manifest;
@@ -14,14 +9,11 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// one tile: {z} {x} {y}
     url: String,
-    /// the zoom read (the finest the service serves over its coverage)
     zoom: u32,
     tile_px: u32,
     bands: Vec<String>,
     max_tiles: usize,
-    /// where the flight date is read
     #[serde(default)]
     flown: Option<Flown>,
 }

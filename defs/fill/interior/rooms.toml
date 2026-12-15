@@ -1,63 +1,23 @@
-# fill/interior/rooms: each level's floor parted into rooms. A level is laid out along its long axis:
-# a corridor down the middle with rooms on both sides when it is deep enough (double-loaded), along
-# one side when it is not (single-loaded), else the rooms in a row; the rooms of a strip are cut
-# across it, each to its share of the strip's area (a slicing floor plan, as in Marson and Musse,
-# "Automatic real-time generation of floor plans based on squarified treemaps", 2010). The front
-# door opens into an entry hall; a stair hall is kept at the same place on every storey it serves.
-# What a level holds (its programme) comes from the building's layout below; a dwelling's from the
-# floor-plan corpus (defs/fill/floor_plans.toml) by its floor area.
-
-# a corridor is as wide as the corpus's halls (their width p50), a room off it at least as deep as
-# the short side of the corpus's bedrooms (p10): these name the kinds in floor_plans.toml [room]
 corridor_kind = "hall"
 depth_kind = "bedroom"
-# an entry hall is at least this wide (m): an inner door (floor_plans.toml [door] inner_p50) with the
-# latch-side clearance of ICC A117.1-2017 404.2.4.1 (12 in, push side) either side
 door_side = 0.305
 
-# a room lit from its window wall alone is kept within 2.5 times the window head's height deep, the
-# rule of thumb for side-lit rooms (CIBSE Lighting Guide LG10, "Daylighting", 2014; BS 8206-2): the
-# window head is taken at the storey's clear height. A floor deeper than two such rooms and a
-# corridor is parted into wings first
 max_depth_per_height = 2.5
 
-# a floor filling less than this share of its bounding rectangle (an L, a T, a U) is parted into
-# wings at one of its corners before it is cut, each wing laid out on its own (the earlier versions
-# parted such floors into their largest rectangles, remote interior.rs:212-301). A rectangle with a
-# bay or a porch notch up to a quarter of its area still counts as one wing
 rect_fill = 0.75
 
-# a cut is kept off the level's edge and off the next cut by at least this much (m): the least
-# side of a room the corpus holds (a store's short side p10, floor_plans.toml), so no sliver is cut
 sliver_kind = "store"
 
-# the share of a level's floor a dwelling loses to its halls when its programme is sized before the
-# plan is cut: the corpus's hall area over its median dwelling, both from floor_plans.toml
-# (computed, not set here)
-
-# inner wall thickness (m): a stud partition, a 2x4 (89 mm, IRC table R602.3(5)) with 1/2 in board
-# either side, 0.114; a 100 mm block partition with plaster is about the same
 wall = 0.114
 
-# the floor finish of each kind of room, the finish usual for its use: wet rooms tiled (IRC 2021
-# R307.2 asks for a nonabsorbent floor in bath and shower rooms), garages, basements and stores bare
-# concrete, rooms people live and work in boarded; "default" for kinds not listed
 floor = { default = "wood", bathroom = "tile", kitchen = "tile", hall = "wood", garage = "concrete", basement = "concrete", crawlspace = "earth", attic = "boards", store = "concrete", shop = "tile", open_floor = "concrete", classroom = "vinyl", office = "carpet" }
 
-# rooms of a dwelling by zone: day rooms go on the entrance storey, night rooms above it, as far as
-# the storeys' floors hold them; on a street-facing plan the day rooms take the back (garden) strip
-# and service rooms the front (the usual arrangement the corpus's plans share: living rooms on the
-# balcony side, 2100 living-balcony doors against 60 hall-balcony ones)
 day = ["living", "kitchen", "dining"]
 night = ["bedroom"]
 back = ["living", "kitchen", "dining", "bedroom"]
 front = ["bathroom", "store"]
-# rooms laid out next to each other in this order along a strip (kitchen beside the living room:
-# the corpus's 544 kitchen-living doors are its most common link between two rooms)
 order = ["living", "dining", "kitchen", "bathroom", "store", "bedroom"]
 
-# the layout of a building: by its kind (OSM building=*), else by its class (defs/concepts/
-# building.toml [class]); a layout absent from both is "rooms"
 [layout_of_kind]
 garage = "garage"
 garages = "garage"
@@ -106,19 +66,6 @@ industrial = "hall"
 civic = "offices"
 other = "rooms"
 
-# a layout: `dwelling` = "building" (one dwelling over every storey, house) or "storey" (dwellings
-# off a shared corridor on each storey, flats); else a list of rooms per storey, the entrance storey
-# (`ground`) and the others (`upper`, default the same as ground). A room: its kind and its target
-# area: `area` (m2), `share` of the storey's floor, or `like` a kind of the corpus (its area p50 in
-# floor_plans.toml; a kind in the corpus is its own `like`); `fill` repeats it to fill what is
-# left; `side` front or back puts it by the entrance wall or away from it. `row` lays a level out
-# without a corridor, its rooms cut across the depth from the entrance (front to back) when "depth".
-# `ground_with_business`: the entrance storey's layout when businesses are mapped in the building.
-#
-# A shop's sales floor is 62-75% of its depth in the earlier versions (remote interior/buildings.rs:
-# 370-402, unsourced), taken here as its middle, 0.7 of the floor. An office or a plain room is sized
-# like the corpus's closed rooms off a corridor (its bedrooms). A classroom for 30 pupils: 55 m2, the
-# low end of the general teaching rooms in the UK DfE Building Bulletin 103 (2014).
 [layout.house]
 dwelling = "building"
 
@@ -152,8 +99,6 @@ ground = [{ kind = "store", fill = true }]
 [layout.rooms]
 ground = [{ kind = "room", like = "bedroom", fill = true }, { kind = "bathroom" }]
 
-# An integral or detached garage directly behind a shell's garage door. A single garage is
-# 3.0 x 5.5 m clear (Neufert, Architects' Data, 4th ed. 2012, garages: the smallest single garage).
 [garage]
 kind = "garage"
 width = 3.0

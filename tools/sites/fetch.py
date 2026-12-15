@@ -1,16 +1,12 @@
-"""The fetch step: download the bulk sources (GHSL 1 km grids, Natural Earth, Koppen) and unpack the GHSL
-GeoTIFFs; resumable."""
 import os, zipfile
 
 from .common import D, FetchError, OutOfTime, check_time, download, bulk_sources, bulk_path
-
 
 def step_fetch(args):
     from concurrent.futures import ThreadPoolExecutor
     todo = [(n, u) for n, u in bulk_sources() if not os.path.exists(bulk_path(n))]
     for n, u in todo:
         print(f"fetch {n}: {u}", flush=True)
-    # the JRC server serves each connection at a few hundred kB/s: a few files at once, one connection each
     with ThreadPoolExecutor(D["http"]["parallel_files"]) as ex:
         futs = [ex.submit(download, u, bulk_path(n), "bulk") for n, u in todo]
         errs = []
@@ -24,7 +20,6 @@ def step_fetch(args):
             raise e
     if errs:
         raise OutOfTime()
-    # unpack the GeoTIFFs (GDAL reads them much faster outside the zip)
     for name, url in bulk_sources():
         if not name.startswith("ghsl_"):
             continue
@@ -44,7 +39,6 @@ def step_fetch(args):
                         f.write(b)
                 os.replace(dest + ".part", dest)
     print("fetch: all bulk sources present")
-
 
 def ghsl_tif(name):
     d = os.path.dirname(bulk_path("ghsl_" + name))

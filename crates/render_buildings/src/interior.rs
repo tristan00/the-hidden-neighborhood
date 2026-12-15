@@ -1,10 +1,3 @@
-//! Interiors as the map states them (`Map.interiors`, made by fill/interior): each level's room
-//! floors in their finish, the inner walls as boxes along their centre lines from floor to ceiling
-//! with the doors' openings left out (a lintel over each), and stairs as one block a tread from the
-//! foot to the head along the walking line, a handrail on one side and the floor above left open
-//! over it (the stairwell). Furniture is a prop and drawn with the things
-//! (render_things). Values in defs/render/interior.toml.
-
 use crate::look;
 use anyhow::{anyhow, Result};
 use map::gx;
@@ -33,7 +26,6 @@ pub fn draw(b: &mut Builder, bl: &Building, it: &Interior, defs: &crate::Defs, u
     let d = &defs.interior;
     for (li, lvl) in it.levels.iter().enumerate() {
         let z = bl.base + lvl.z;
-        // the stairwell: the floor is open over every stair that climbs to this level
         let wells: Vec<gx::Rings> = it.levels.iter().flat_map(|l| &l.stairs).filter(|s| s.to_level == li && s.kind != "hatch").map(stair_plan).collect();
         floors(b, lvl, z, &wells, under, d);
         walls(b, lvl, z, under, d);
@@ -55,8 +47,6 @@ pub fn draw(b: &mut Builder, bl: &Building, it: &Interior, defs: &crate::Defs, u
     Ok(())
 }
 
-/// interior furniture drawn in the building's stand and clipped cleanly beneath `under` so no
-/// piece floats outside multi-part setbacks or pokes through sloped roofs
 fn furniture(b: &mut Builder, lvl: &Level, floor: f64, under: Option<&crate::inside::Under>, kit: &Kit, unknown: &mut BTreeMap<String, usize>, d: &Def) -> Result<()> {
     for p in &lvl.furniture {
         let mut size = [0.0, 0.0, p.height];
@@ -102,7 +92,6 @@ fn furniture(b: &mut Builder, lvl: &Level, floor: f64, under: Option<&crate::ins
     Ok(())
 }
 
-/// a stair's plan: its walking line widened by its width
 pub fn stair_plan(s: &Stair) -> gx::Rings {
     let mut path = vec![s.from];
     path.extend(s.via.iter().copied());
@@ -114,8 +103,6 @@ pub fn stair_plan(s: &Stair) -> gx::Rings {
 fn floors(b: &mut Builder, lvl: &Level, z: f64, wells: &[gx::Rings], under: Option<&crate::inside::Under>, d: &Def) {
     let holes = gx::union_all(&wells.iter().map(gx::poly_of).collect::<Vec<_>>());
     for r in &lvl.rooms {
-        // each finish its own material (floorboards, tile, carpet: GAM76), its grain along the
-        // room's longest wall (VIS-102)
         let finish = if r.floor.is_empty() || !d.floor.contains_key(&r.floor) { "unknown" } else { r.floor.as_str() };
         let long = r.rings.first().and_then(|ring| ring.windows(2).filter_map(|w| dir(w[0], w[1])).max_by(|a, b| a.1.total_cmp(&b.1))).map_or([1.0, 0.0], |x| x.0);
         let paint = Paint::new(&format!("floor/{finish}"), look(&[], &d.floor, finish)).along(long);
@@ -133,7 +120,6 @@ fn floors(b: &mut Builder, lvl: &Level, z: f64, wells: &[gx::Rings], under: Opti
     }
 }
 
-/// a wall segment from `a` to `c` with thickness `thick`, flat foot `z0`, and sloped top `ta..tb`
 #[allow(clippy::too_many_arguments)]
 fn wall_block(b: &mut Builder, a: Pt, c: Pt, thick: f64, z0: f64, ta: f64, tb: f64, paint: &Paint) {
     if (ta - tb).abs() <= 1e-4 {
@@ -157,7 +143,6 @@ fn wall_block(b: &mut Builder, a: Pt, c: Pt, thick: f64, z0: f64, ta: f64, tb: f
     }
 }
 
-/// the inner walls, each segment cut where a door of the level stands on it and clipped under pitched roofs
 fn walls(b: &mut Builder, lvl: &Level, z: f64, under: Option<&crate::inside::Under>, d: &Def) {
     let paint = Paint::new("inner_wall", d.wall);
     let top = z + lvl.height;
@@ -175,7 +160,6 @@ fn walls(b: &mut Builder, lvl: &Level, z: f64, under: Option<&crate::inside::Und
             let (a, c) = (seg[0], seg[1]);
             let Some((u, len)) = dir(a, c) else { continue };
             let at = |s: f64| -> Pt { [a[0] + u[0] * s, a[1] + u[1] * s] };
-            // the doors on this segment, as spans along it, and their heads
             let (x0, x1) = (a[0].min(c[0]) - w.thickness, a[0].max(c[0]) + w.thickness);
             let (y0, y1) = (a[1].min(c[1]) - w.thickness, a[1].max(c[1]) + w.thickness);
             let mut cuts: Vec<(f64, f64, f64)> = lvl
@@ -206,7 +190,6 @@ fn walls(b: &mut Builder, lvl: &Level, z: f64, under: Option<&crate::inside::Und
     }
 }
 
-/// a stair's flights: a block per tread, each one riser higher, along the walking line
 fn stair(b: &mut Builder, s: &Stair, z: f64, under: Option<&crate::inside::Under>, d: &Def) {
     let paint = Paint::new("stair", d.stair);
     let mut path = vec![s.from];
@@ -235,7 +218,6 @@ fn stair(b: &mut Builder, s: &Stair, z: f64, under: Option<&crate::inside::Under
             }
             b.boxy(p, u, g, s.width, z, tread_top, &paint);
         }
-        // a handrail on the flight's left, at the rail height over the nosings (IRC R311.7.8)
         if n > 1 {
             let side = [-u[1] * s.width / 2.0, u[0] * s.width / 2.0];
             let at = |m: f64, step: usize| -> [f64; 3] { [a[0] + u[0] * m + side[0], a[1] + u[1] * m + side[1], z + s.rise * step.min(s.risers) as f64 + d.handrail_height] };

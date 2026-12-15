@@ -1,11 +1,3 @@
-//! What finishes an interior beyond its floors, walls and flights (interior.rs): the wall bands of
-//! each room (a skirting at the floor, a tile band in wet rooms, a crown under the ceiling, a
-//! darkening into the floor's corner), its ceiling, sloped under a pitched roof; an attic's rafters
-//! and knee walls; interior doors' frames, leaves (standing ajar), knobs, and a mat inside each
-//! outer door; stairs' balusters, the guards round their wells, and a stair lift where the building
-//! states one; the linings and sill boards of windows seen from inside. Values in
-//! defs/render/interior.toml [trim].
-
 use crate::faces::Faces;
 use crate::roof::Planes;
 use crate::Defs;
@@ -19,60 +11,41 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Trim {
-    /// a skirting board: height, depth (m), colour
     skirting: [f64; 2],
     skirting_colour: Rgb,
-    /// rooms tiled to `tile_height` (m), in this colour
     tile_rooms: Vec<String>,
     tile_height: f64,
     tile_colour: Rgb,
-    /// a crown moulding under the ceiling: height, depth (m)
     crown: [f64; 2],
-    /// the darkening into the floor's corner: steps of this height (m), each this share darker
     ao_step: f64,
     ao_shades: Vec<f64>,
     ceiling: Rgb,
-    /// the ceiling stands this far (m) under the roof's surface (the roof's build-up)
     pub roof_depth: f64,
-    /// rafters: width, depth, spacing (m); a knee wall is this high (m)
     rafter: [f64; 3],
     rafter_colour: Rgb,
     knee: f64,
-    /// interior doors: a frame's width and depth past the wall, a leaf's thickness (m), the angle
-    /// (degrees) a leaf stands open, the knob's size and height (m), the colours
     frame: [f64; 2],
     leaf: f64,
     ajar_deg: f64,
     knob: [f64; 2],
     door_colour: Rgb,
     knob_colour: Rgb,
-    /// a mat inside each outer door: width, depth (m), colour
     mat: [f64; 2],
     mat_colour: Rgb,
-    /// balusters: side and greatest gap (m); a guard's height (m)
     baluster: [f64; 2],
     guard_height: f64,
-    /// a stair lift's rail: height over the nosings and size (m), colour
     lift: [f64; 2],
     lift_colour: Rgb,
-    /// window linings: the casing's width (m), the sill board's depth past the wall and thickness
-    /// (m), the outer walls' depth (m) to their inner face
     casing: f64,
     sill: [f64; 2],
     wall_depth: f64,
-    /// the casing's depth proud of the wall (m)
     casing_depth: f64,
-    /// how far (m) the corner darkening and the tiles stand off the wall (each over the one under)
     ao_depth: f64,
     tile_depth: f64,
-    /// a door mat's thickness (m)
     mat_thickness: f64,
-    /// samples down a rafter between two rafters' spacing
     rafter_samples: f64,
 }
 
-/// one roof patch covering a region in plan: either parametric planes (gable/hip/etc.) or a single
-/// planar surface (an LoD2.2 / lidar roof face, or a flat part roof)
 enum RoofPatch {
     Planes { rings: Vec<Vec<Pt>>, planes: Planes, eave: f64, rise: f64, top: f64 },
     Flat { rings: Vec<Vec<Pt>>, plane: [f64; 3] },
@@ -92,8 +65,6 @@ impl RoofPatch {
         }
     }
 
-    /// distance from `p` to this patch and the closest point on/in the patch (so boundary fallback
-    /// never extrapolates a sloped roof plane outside its polygon)
     fn closest(&self, p: Pt) -> (f64, Pt) {
         let rings = self.rings();
         if inside(rings, p) {
@@ -120,8 +91,6 @@ impl RoofPatch {
     }
 }
 
-/// the roof's underside over a point (absolute height), unified across single-volume parametric
-/// roofs, multi-part buildings (`bl.parts`), and planar lidar/LoD2.2 roof faces (`bl.roof_faces`)
 pub struct Under {
     patches: Vec<RoofPatch>,
     min_eave: f64,
@@ -181,8 +150,6 @@ impl Under {
         Some(Under { patches, min_eave })
     }
 
-    /// the roof's surface over p (maximum across overlapping patches; falls back to the closest
-    /// boundary point within 0.15 m without extrapolating sloped planes outside their polygon)
     pub fn z(&self, p: Pt) -> Option<f64> {
         let mut best: Option<f64> = None;
         for patch in &self.patches {
@@ -203,8 +170,6 @@ impl Under {
             .map(|((_, q), patch)| patch.eval(q))
     }
 
-    /// roof surface height extrapolated to an eave/overhang point `p` (up to 2 m outside the wall
-    /// footprint) so gutters and downpipes hug the actual sloped overhang fascia without floating
     pub fn eave_at(&self, p: Pt) -> Option<f64> {
         self.patches
             .iter()
@@ -218,13 +183,10 @@ impl Under {
         self.min_eave
     }
 
-    /// roof underside height (`roof - roof_depth`) over `p`, if `p` lies beneath a roof patch
     pub fn cap(&self, p: Pt, roof_depth: f64) -> Option<f64> {
         self.z(p).map(|r| r - roof_depth)
     }
 
-    /// whether a box centred at `p` with half-extents `(hx, hy)` and top `top_z` fits cleanly
-    /// beneath the roof underside at its centre and corners
     pub fn fits(&self, p: Pt, hx: f64, hy: f64, top_z: f64, roof_depth: f64) -> bool {
         let samples = [
             p,
@@ -236,9 +198,6 @@ impl Under {
         samples.iter().all(|&q| self.cap(q, roof_depth).is_some_and(|c| c >= top_z))
     }
 
-    /// clips a room's 2D rings against every roof patch, returning planar triangles whose roof
-    /// underside (`roof - roof_depth`) is at or above `min_z`, each paired with its corner roof
-    /// heights (no straddling across part steps or LoD2.2 face seams)
     pub fn clip_rings(&self, rings: &gx::Rings, min_z: f64, roof_depth: f64) -> Vec<([Pt; 3], [f64; 3])> {
         let mut rem = gx::poly_of(rings);
         let mut out = vec![];
@@ -272,8 +231,6 @@ impl Under {
         out
     }
 
-    /// splits wall segment `a..c` (height `z0..z1`) at roof bends, patch boundaries, and height
-    /// crossings so no part rises above the roof underside (`roof - roof_depth`)
     pub fn wall_spans(&self, a: Pt, c: Pt, z0: f64, z1: f64, roof_depth: f64) -> Vec<(Pt, Pt, f64, f64)> {
         let Some((u, len)) = dir(a, c) else { return vec![] };
         let mut us = vec![0.0, len];
@@ -327,7 +284,6 @@ impl Under {
     }
 }
 
-/// distance `s` in `(0, len)` where ray `a + u*s` crosses segment `p..q`
 fn seg_cross_s(a: Pt, u: Pt, len: f64, p: Pt, q: Pt) -> Option<f64> {
     let v = [q[0] - p[0], q[1] - p[1]];
     let denom = u[0] * v[1] - u[1] * v[0];
@@ -340,10 +296,8 @@ fn seg_cross_s(a: Pt, u: Pt, len: f64, p: Pt, q: Pt) -> Option<f64> {
     (s > 1e-4 && s < len - 1e-4 && (-1e-6..=1.0 + 1e-6).contains(&t)).then_some(s)
 }
 
-/// the inward unit normal of a ring's edge a->c (the side its points' interior lies on)
 pub(crate) fn inward(ring: &[Vec<Pt>], a: Pt, u: Pt) -> Pt {
     let n = [-u[1], u[0]];
-    // one unit of the map's last kept decimal along the edge and off it
     let e = map::units::decimal_scale(-map::gx::gd().decimals);
     let probe = [a[0] + u[0] * e + n[0] * e, a[1] + u[1] * e + n[1] * e];
     if inside(ring, probe) {
@@ -353,7 +307,6 @@ pub(crate) fn inward(ring: &[Vec<Pt>], a: Pt, u: Pt) -> Pt {
     }
 }
 
-/// spans along an edge a->c left free for the level's doors on it
 fn door_spans(lvl: &Level, a: Pt, c: Pt, u: Pt, reach: f64) -> Vec<(f64, f64)> {
     lvl.doors
         .iter()
@@ -365,7 +318,6 @@ fn door_spans(lvl: &Level, a: Pt, c: Pt, u: Pt, reach: f64) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// the stretches of [0, len] outside the spans
 fn free(len: f64, mut spans: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
     spans.sort_by(|x, y| x.0.total_cmp(&y.0));
     let (mut out, mut from) = (vec![], 0.0);
@@ -381,7 +333,6 @@ fn free(len: f64, mut spans: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
     out
 }
 
-/// every room's bands and ceiling (GAM67)
 pub fn rooms(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, wall: Rgb, t: &Trim) {
     let top = z + lvl.height;
     let ceiling = |p: Pt| under.map_or(top, |u| u.z(p).map_or(u.eave() - t.roof_depth, |r| r - t.roof_depth).min(top));
@@ -419,8 +370,6 @@ pub fn rooms(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, wall: 
                                 continue;
                             }
                             let left_in = u[0] * n[1] - u[1] * n[0] >= 0.0;
-                            // visible-face-only wall band: skips buried back/wall-flush/floor/ceiling faces
-                            // (6x fewer tris for 2 mm AO strips, 3x fewer for skirting, tiles, and crown)
                             let band_face = |b: &mut Builder, depth: f64, z0: f64, z1: f64, cap: i8, colour: Rgb, material: &str| {
                                 let hi = z1.min(cz);
                                 if hi <= z0 {
@@ -445,7 +394,6 @@ pub fn rooms(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, wall: 
                                     }
                                 }
                             };
-                            // the corner's darkening, step by step up from the floor, under the bands
                             for (k, shade) in t.ao_shades.iter().enumerate() {
                                 let z0 = z + k as f64 * t.ao_step;
                                 band_face(b, t.ao_depth, z0, z0 + t.ao_step, 0, scale(wall, *shade), "inner_wall");
@@ -465,8 +413,6 @@ pub fn rooms(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, wall: 
     }
 }
 
-/// Douglas-Peucker simplification of a vertical loft ribbon along a straight horizontal run,
-/// collapsing collinear samples along planar roof slopes while preserving every ridge/bend within `tol`
 fn simplify_loft(pts: &[([f64; 3], [f64; 3])], tol: f64) -> Vec<([f64; 3], [f64; 3])> {
     if pts.len() <= 2 {
         return pts.to_vec();
@@ -502,7 +448,6 @@ fn simplify_loft(pts: &[([f64; 3], [f64; 3])], tol: f64) -> Vec<([f64; 3], [f64;
     pts.iter().zip(keep).filter_map(|(&p, k)| k.then_some(p)).collect()
 }
 
-/// an attic's rafters under the roof and its knee walls (GAM68)
 pub fn attic(b: &mut Builder, bl: &Building, lvl: &Level, z: f64, under: &Under, t: &Trim) {
     let [rw, rd, spacing] = t.rafter;
     let paint = Paint::new("stair", t.rafter_colour);
@@ -516,7 +461,6 @@ pub fn attic(b: &mut Builder, bl: &Building, lvl: &Level, z: f64, under: &Under,
     let proj = |p: Pt, v: Pt| p[0] * v[0] + p[1] * v[1];
     let (a0, a1) = pts.iter().map(|p| proj(*p, along)).fold((f64::INFINITY, f64::NEG_INFINITY), |m, v| (m.0.min(v), m.1.max(v)));
     let (c0, c1) = pts.iter().map(|p| proj(*p, across)).fold((f64::INFINITY, f64::NEG_INFINITY), |m, v| (m.0.min(v), m.1.max(v)));
-    // rafters run down the slopes, across the ridge's direction, one each `spacing` along it
     let step = rw.max(spacing / t.rafter_samples);
     let mut s = a0 + spacing / 2.0;
     while s < a1 {
@@ -540,7 +484,6 @@ pub fn attic(b: &mut Builder, bl: &Building, lvl: &Level, z: f64, under: &Under,
         }
         s += spacing;
     }
-    // knee walls: along each outline edge, inside it where the roof stands `knee` over the floor
     let wall = Paint::new("inner_wall", t.ceiling);
     for ring in &lvl.outline {
         let r = open_ring(ring);
@@ -575,7 +518,6 @@ pub fn attic(b: &mut Builder, bl: &Building, lvl: &Level, z: f64, under: &Under,
     }
 }
 
-/// interior doors: frames, leaves standing ajar, knobs (GAM70)
 pub fn doors(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, t: &Trim) {
     let frame = Paint::new("trim", t.skirting_colour);
     let leaf = Paint::new("door", t.door_colour);
@@ -591,11 +533,9 @@ pub fn doors(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, t: &Tr
             continue;
         }
         let at = |s: f64| -> Pt { [dr.p[0] + along[0] * s, dr.p[1] + along[1] * s] };
-        // jambs and head
         b.boxy(at(-dr.width / 2.0 - fw / 2.0), across, thick, fw, z, z + h + fw, &frame);
         b.boxy(at(dr.width / 2.0 + fw / 2.0), across, thick, fw, z, z + h + fw, &frame);
         b.boxy(dr.p, along, dr.width + 2.0 * fw, thick.min(fw * 2.0).max(fw), z + h, z + h + fw, &frame);
-        // the leaf, hinged at one jamb, turned open by the ajar angle
         let hinge = at(-dr.width / 2.0);
         let a = t.ajar_deg.to_radians();
         let v = [along[0] * a.cos() + across[0] * a.sin(), along[1] * a.cos() + across[1] * a.sin()];
@@ -606,7 +546,6 @@ pub fn doors(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, t: &Tr
     }
 }
 
-/// a mat inside each outer door of the building's ground storey (GAM70)
 pub fn mats(b: &mut Builder, bl: &Building, z: f64, t: &Trim) {
     let paint = Paint::new("fabric", t.mat_colour);
     for o in bl.openings.iter().filter(|o| o.kind == "door" && o.part.is_none() && o.sill < t.knob[1]) {
@@ -622,8 +561,6 @@ pub fn mats(b: &mut Builder, bl: &Building, z: f64, t: &Trim) {
     }
 }
 
-/// balusters under a flight's handrail, guards round the wells at the level a stair reaches, and a
-/// stair lift's rail where the building states one (GAM71)
 #[allow(clippy::too_many_arguments)]
 pub fn stairs(b: &mut Builder, bl: &Building, it: &Interior, li: usize, z: f64, rail_h: f64, under: Option<&Under>, t: &Trim) {
     let paint = Paint::new("stair", t.skirting_colour);
@@ -653,7 +590,6 @@ pub fn stairs(b: &mut Builder, bl: &Building, it: &Interior, li: usize, z: f64, 
             }
         }
     }
-    // guards round the wells opening onto this level, but the side the stair arrives at
     let level_z = z;
     for s in it.levels.iter().flat_map(|l| &l.stairs).filter(|s| s.to_level == li && s.kind != "hatch") {
         let ring = crate::interior::stair_plan(s);
@@ -687,7 +623,6 @@ pub fn stairs(b: &mut Builder, bl: &Building, it: &Interior, li: usize, z: f64, 
     }
 }
 
-/// a stair's flights: foot, head, and the heights over them
 fn flights(s: &Stair, z: f64) -> Vec<(Pt, Pt, f64, f64)> {
     let mut path = vec![s.from];
     path.extend(s.via.iter().copied());
@@ -705,7 +640,6 @@ fn flights(s: &Stair, z: f64) -> Vec<(Pt, Pt, f64, f64)> {
     out
 }
 
-/// window linings and sill boards on the inner face of the outer walls (GAM69)
 pub fn linings(b: &mut Builder, bl: &Building, under: Option<&Under>, t: &Trim) {
     let paint = Paint::new("trim", t.skirting_colour);
     for o in bl.openings.iter().filter(|o| matches!(o.kind.as_str(), "window" | "shopfront") && o.part.is_none()) {
@@ -751,7 +685,6 @@ mod tests {
         let planes = Planes::of([1.0, 0.0], &form, &poly, &[], 1e-7);
         let under = Under { patches: vec![RoofPatch::Planes { rings: vec![ring.clone()], planes, eave: 2.0, rise: 3.0, top: 1.0 }], min_eave: 2.0 };
         let roof_depth = 0.25;
-        // attic floor at z = 3.0 only fits near the ridge (y in ~[1.67, 6.33]), not at the eaves y=0 or y=8
         let clipped = under.clip_rings(&vec![ring], 3.0, roof_depth);
         assert!(!clipped.is_empty());
         for (tri, zs) in &clipped {
@@ -760,7 +693,6 @@ mod tests {
                 assert!((cap - (under.z(*p).unwrap() - roof_depth)).abs() < 1e-4);
             }
         }
-        // wall across the gable from eave y=0 to eave y=8 (z0=0.5..z1=3.5) stays under roof cap everywhere
         let spans = under.wall_spans([5.0, 0.0], [5.0, 8.0], 0.5, 3.5, roof_depth);
         assert!(!spans.is_empty());
         for (a, b, ta, tb) in spans {
@@ -776,7 +708,6 @@ mod tests {
         let ring = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0], [0.0, 0.0]];
         let bl = Building { base: 0.0, eave: 6.0, ridge: 9.0, roof: "gabled".into(), roof_dir: [1.0, 0.0], rings: vec![ring], ..Default::default() };
         let under = Under::of(&bl, &defs).expect("gabled roof under");
-        // wall eave at y = 0 is 6.0 m; 0.45 m overhang outward at y = -0.45 drops 0.45 m (1:1 slope)
         let overhang_z = under.eave_at([5.0, -0.45]).expect("overhang point within 2 m");
         assert!((overhang_z - 5.55).abs() < 1e-3, "expected sloped overhang at 5.55 m, got {overhang_z}");
     }
@@ -784,7 +715,6 @@ mod tests {
     #[test]
     fn under_clips_multipart_and_roof_face_ceilings() {
         init_defs();
-        // two-part gabled building with different ridge heights + LoD2.2 sloped face
         let r0 = vec![[0.0, 0.0], [6.0, 0.0], [6.0, 6.0], [0.0, 6.0], [0.0, 0.0]];
         let r1 = vec![[6.0, 0.0], [10.0, 0.0], [10.0, 6.0], [6.0, 6.0], [6.0, 0.0]];
         let under = Under {
@@ -795,7 +725,6 @@ mod tests {
             min_eave: 3.0,
         };
         let room = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0], [0.0, 0.0]];
-        // level at z = 3.5 should keep only the x in [0, 6] portion (roof 5.0 - 0.25 = 4.75 >= 3.5)
         let clipped = under.clip_rings(&vec![room], 3.5, 0.25);
         assert!(!clipped.is_empty());
         for (tri, zs) in &clipped {
@@ -827,7 +756,6 @@ mod tests {
         let mut b = Builder::new(None);
         rooms(&mut b, &lvl, 0.0, None, [200, 200, 200], &defs.interior.trim);
         let pieces = b.finish();
-        // 2 ceiling tris + 4 walls * (3 AO quads * 2 tris + skirting 4 tris + crown 4 tris) = 58 tris (vs 242 with 6-face boxes)
         let total_tris: usize = pieces.iter().map(|p| p.mesh.triangles()).sum();
         assert_eq!(total_tris, 58);
         let center = [2.0_f32, 2.0_f32];

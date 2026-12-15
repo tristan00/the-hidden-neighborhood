@@ -1,8 +1,3 @@
-//! Tunnels: road, rail and foot ways a source puts under the ground, where they lie in the map. At
-//! an end inside the map the way surfaces: a portal (floor ramp, side and wing walls, roof edge),
-//! sized by the way's stated width and clearance, else its kind's (inferred). A building passage is
-//! not a tunnel (it runs at the ground's level).
-
 use map::claims::matches;
 use map::gx::{self, P};
 use map::schema::Tunnel;
@@ -14,10 +9,8 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Def {
-    /// claim kinds read, and the tunnel tag values meaning under the ground
     kinds: Vec<String>,
     values: String,
-    /// width and clear height (m) of a tunnel stating none, by claim kind
     width: BTreeMap<String, f64>,
     height: BTreeMap<String, f64>,
     height_valid: [f64; 2],
@@ -50,7 +43,6 @@ pub fn run(w: &mut World, sd: &super::Def) {
                     d.height.get(kind).copied().unwrap_or_default()
                 });
                 sized += inferred.is_empty() as usize;
-                // an end of the piece that is an end of the way surfaces here
                 let portal = [pts[0], pts[pts.len() - 1]].map(|p| ends.iter().any(|e| gx::dist(*e, p) <= gx::gd().eps_len));
                 portals += portal.iter().filter(|x| **x).count();
                 out.push(Tunnel { kind: kind.clone(), line: gx::line_of(&pts), width, height, portal, source: c.source.clone(), inferred });

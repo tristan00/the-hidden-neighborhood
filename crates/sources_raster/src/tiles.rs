@@ -1,12 +1,3 @@
-//! High-resolution orthophotos by discovery: imagery services found in the ArcGIS catalogue (and
-//! their siblings in the publisher's folder: other years), either tiled in Web Mercator or image
-//! services that render any window on request. A service's stated resolution says nothing about its
-//! real detail, so each is probed: an image at the target resolution has real detail when the part
-//! of it the image at half that resolution cannot explain is a large enough share of its own
-//! variation. The newest flight with real detail at the target resolution is used.
-//! A flight's date is read from an image service's raster catalogue where it has a date field the
-//! manifest names; else the year in the service's name stands for it, and the note says so.
-
 use sources_core::catalogue::{search_items, Search};
 use sources_core::Got;
 use map::gx::P;
@@ -24,32 +15,20 @@ use std::collections::BTreeSet;
 #[serde(deny_unknown_fields)]
 struct Params {
     search: Search,
-    /// finest ground resolution needed, metres per pixel
     target_m: f64,
-    /// share of a level's variation its parent must not explain for it to count as real detail
     detail_gain_min: f64,
-    /// tiles probed around the centre (offset in tiles, along both diagonals)
     probe_spread: u32,
     tile_px: u32,
-    /// Web Mercator origin of the standard tiling scheme
     origin: [f64; 2],
-    /// spatial references accepted as Web Mercator
     wkids: Vec<u64>,
     bands: Vec<String>,
     max_tiles: usize,
-    /// the deepest zoom considered
     max_zoom: u32,
-    /// metres an origin may differ from the standard one
     origin_tol: f64,
-    /// a 4-digit number in this range in a service's name is its flight year, where no catalogue
-    /// date field says when it was flown
     years: [u32; 2],
-    /// date fields of image service raster catalogues that hold when each raster was flown
     #[serde(default)]
     date_fields: Vec<String>,
-    /// largest image (px a side) asked of an image service at once
     export_max_px: u32,
-    /// when no service has real detail at the target resolution, halvings of it also tried
     coarser_steps: u32,
 }
 
@@ -65,7 +44,6 @@ fn svc_info(url: &str, cache: &std::path::Path) -> Result<Value> {
     .0)
 }
 
-/// the services in the same folder of the same server (other years of the same imagery)
 fn siblings(url: &str, cache: &std::path::Path) -> Result<Vec<String>> {
     let Some(i) = url.find("/rest/services/") else { return Ok(vec![]) };
     let base = &url[..i + "/rest/services/".len()];
@@ -99,13 +77,11 @@ fn std(v: &[f64]) -> f64 {
     (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / v.len() as f64).sqrt()
 }
 
-/// share of a tile's variation not explained by its parent upsampled
 fn detail_gain(url: &str, z: u32, x: u32, y: u32, n: u32, cache: &std::path::Path) -> Result<Option<f64>> {
     let (Some(t), Some(pa)) = (get_tile(url, z, x, y, cache)?, get_tile(url, z - 1, x / 2, y / 2, cache)?) else { return Ok(None) };
     Ok(gain(&t, &pa, (x % 2) * n / 2, (y % 2) * n / 2, n))
 }
 
-/// an image service's picture of a Web Mercator window [w, s, e, n], n x n px
 fn export(url: &str, b: [f64; 4], n: u32, cache: &std::path::Path) -> Result<Option<image::RgbImage>> {
     let q = format!("{url}/exportImage?bbox={},{},{},{}&bboxSR=3857&imageSR=3857&size={n},{n}&format=jpgpng&f=image", b[0], b[1], b[2], b[3]);
     let path = cache.join("export").join(net::hash8(url)).join(net::hash8(&q));
@@ -116,16 +92,12 @@ fn export(url: &str, b: [f64; 4], n: u32, cache: &std::path::Path) -> Result<Opt
     Ok(image::load_from_memory(&bytes).ok().map(|i| i.to_rgb8()))
 }
 
-/// detail of an image service around a Web Mercator point: the n px window at `res` (Mercator m/px)
-/// against the window twice as wide at half the resolution
 fn export_gain(url: &str, c: (f64, f64), res: f64, n: u32, cache: &std::path::Path) -> Result<Option<f64>> {
     let h = res * n as f64 / 2.0;
     let (Some(t), Some(pa)) = (export(url, [c.0 - h, c.1 - h, c.0 + h, c.1 + h], n, cache)?, export(url, [c.0 - 2.0 * h, c.1 - 2.0 * h, c.0 + 2.0 * h, c.1 + 2.0 * h], n, cache)?) else { return Ok(None) };
     Ok(gain(&t, &pa, n / 4, n / 4, n))
 }
 
-/// the share of an image's variation not explained by its parent (the same ground at half the
-/// resolution, the image's quarter starting at (ox, oy) of it)
 fn gain(t: &image::RgbImage, pa: &image::RgbImage, ox: u32, oy: u32, n: u32) -> Option<f64> {
     if t.width() != n || pa.width() != n || t.height() != n || pa.height() != n {
         return None;
@@ -148,8 +120,6 @@ fn gain(t: &image::RgbImage, pa: &image::RgbImage, ox: u32, oy: u32, n: u32) -> 
     (s > 0.0).then(|| std(&diff) / s)
 }
 
-/// when an image service's rasters at a Web Mercator point were flown: the newest date in the
-/// first of `fields` its raster catalogue has as a date field
 fn catalogue_date(url: &str, info: &Value, fields: &[String], at: (f64, f64), cache: &std::path::Path) -> Result<Option<crate::flown::Day>> {
     let has = |f: &str| info["fields"].as_array().is_some_and(|a| a.iter().any(|x| x["name"].as_str() == Some(f) && x["type"].as_str() == Some("esriFieldTypeDate")));
     let Some(f) = fields.iter().find(|f| has(f)) else { return Ok(None) };
@@ -176,10 +146,8 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let cache = net::cache_root().join("discover").join(&m.id);
     let k = proj.lat0.to_radians().cos();
     let world = 2.0 * p.origin[1];
-    // the coarsest zoom whose ground resolution reaches the target
     let z = (0..=p.max_zoom).find(|z| world / (p.tile_px as f64 * (1u64 << z) as f64) * k <= p.target_m).context("target resolution")?;
     let choice_path = cache.join(format!("choice_{:.3}_{:.3}_z{z}_export_steps.json", proj.lat0, proj.lon0));
-    // Mercator metres per pixel at the target ground resolution
     let res = p.target_m / k;
     let (choice, _) = net::cached_json_index(&choice_path, || {
         let items = search_items(&p.search, proj.lat0, proj.lon0, &m.id)?;
@@ -201,12 +169,9 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         let mut seen = BTreeSet::new();
         let svcs: Vec<String> = svcs.into_iter().filter(|u| seen.insert(u.replace("http://", "https://"))).collect();
         let (mx, my) = merc(proj.lat0, proj.lon0);
-        // per service: the median detail gain at the target resolution and at each coarser step
         let probed: Vec<Result<Option<(String, Vec<Option<f64>>, &str, Option<crate::flown::Day>)>>> = svcs
             .net_map(|u| {
                 let v = svc_info(u, &cache)?;
-                // an image service without a Web Mercator tile cache renders the window asked for;
-                // only a picture (three or more 8-bit bands) is imagery, not an elevation or index
                 if u.ends_with("ImageServer") && v["tileInfo"]["lods"].as_array().map_or(true, |l| l.is_empty()) {
                     if v["bandCount"].as_u64().unwrap_or(0) < 3 || v["pixelType"].as_str() != Some("U8") {
                         return Ok(None);
@@ -277,9 +242,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             };
             if let Some((u, gains, mode, date)) = r {
                 all.push(json!({"url": u, "gain_by_step": gains, "mode": mode, "flown": date.map(|d| d.to_string())}));
-                // the finest resolution with real detail
                 if let Some((step, g)) = gains.iter().enumerate().find_map(|(i, g)| g.filter(|g| *g >= p.detail_gain_min).map(|g| (i as u32, g))) {
-                    // the flight: the catalogue's date, else the year in the name
                     let flown = match date {
                         Some(d) => format!("flown={d} (raster catalogue)"),
                         None => match year(&u, p.years) {
@@ -306,15 +269,12 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     mosaic(m, &p.bands, p.tile_px, p.max_tiles, proj, bbox, z, |x, y| get_tile(&url, z, x, y, &cache), format!("{}; {url} at zoom {z}; {} candidate(s) unreachable", choice["flown"].as_str().unwrap_or(""), choice["unreachable"].as_array().map(|a| a.len()).unwrap_or(0)))
 }
 
-/// the Web Mercator tiles over a box at zoom z, joined into one raster; a missing tile fails
 #[allow(clippy::too_many_arguments)]
 pub(super) fn mosaic(m: &Manifest, band_names: &[String], tile_px: u32, max_tiles: usize, proj: &Proj, bbox: (f64, f64, f64, f64), z: u32, get: impl Fn(u32, u32) -> Result<Option<image::RgbImage>> + Sync, note: String) -> Result<Got> {
     let tiles = tiles_covering(bbox, z);
     if tiles.len() > max_tiles {
         bail!("{}: {} tiles needed, more than {}", m.id, tiles.len(), max_tiles);
     }
-    // the tile under the place first: none there, the service does not cover this place, and the
-    // rest is not asked for
     let (cx, cy) = tile_of(proj.lat0, proj.lon0, z);
     if get(cx, cy)?.is_none() {
         return Ok(Got::Nothing(format!("no tile under the place at zoom {z}")));
@@ -343,8 +303,6 @@ pub(super) fn mosaic(m: &Manifest, band_names: &[String], tile_px: u32, max_tile
             }
         }
     }
-    // no tile at all: the service does not cover this place (a coverage box is coarser than a
-    // country's border); some tiles only: a gap in the mosaic, which is an error
     if missing == tiles.len() {
         return Ok(Got::Nothing(format!("no tiles over the place at zoom {z}")));
     }
@@ -358,8 +316,6 @@ pub(super) fn mosaic(m: &Manifest, band_names: &[String], tile_px: u32, max_tile
     Ok(Got::Raster(Raster { source: m.raster_name(), bands: band_names.to_vec(), w, h, data: bands.into_iter().map(Band::U8).collect(), merc: [mw, ms, me, mn], proj: *proj, shift: P { x: 0.0, y: 0.0 } }, true, note))
 }
 
-/// the place from an image service: the Mercator window over it at the target resolution, asked
-/// for in pieces no larger than the service is asked to render at once
 #[allow(clippy::too_many_arguments)]
 fn export_area(m: &Manifest, p: &Params, url: &str, proj: &Proj, bbox: (f64, f64, f64, f64), res: f64, cache: &std::path::Path, choice: &Value) -> Result<Got> {
     let (mw, ms) = merc(bbox.0, bbox.1);

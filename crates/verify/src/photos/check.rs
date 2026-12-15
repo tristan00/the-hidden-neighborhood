@@ -1,6 +1,3 @@
-//! One service's check: its photos inside the map square, chosen on the photo's own grounds,
-//! posed from the photo alone, segmented, and compared with the map ray cast from each camera.
-
 use crate::view::{Scene, UNKNOWN};
 use map::claims::matches;
 use map::schema::Map;
@@ -16,30 +13,23 @@ use super::fetch::{crop_pano, list, list_panoramax};
 use super::pose::{across_track, inside_rings, seg_dist, travel_axis, Cues, Pose};
 use super::score::{resize, segment};
 
-/// a photo with its camera from the photo alone, ready to compare
 pub(super) struct Posed {
     pub p: Photo,
     pub xy: [f64; 2],
     pub pose: Pose,
-    /// photo groups and pixels at the output size
     pub full: Vec<u8>,
     pub rgb: image::RgbImage,
     pub seg: PathBuf,
     pub img: PathBuf,
-    /// the photo's position across its drive's local axis (m), where the drive runs straight there
     pub across: Option<f64>,
 }
 
-/// photos of a service inside the square, before images: (photo, plan position, travel, across)
 pub(super) struct Chosen {
     pub photos: Vec<(Photo, [f64; 2], Option<f64>, Option<f64>)>,
     pub funnel: serde_json::Map<String, Value>,
     pub stated_off: Vec<f64>,
 }
 
-/// every photo inside the square that the photo's own data let in: daylight (sun elevation at its
-/// time and place), a readable time, off bridge decks the map gives no height for, `spacing` apart
-/// along its drive; then an even stride down to the service's cap (no photo is chosen by content)
 pub(super) fn choose(d: &Def, svc: &Service, map: &Map, drives: &BTreeMap<String, Vec<Photo>>) -> Chosen {
     let proj = Proj::new(map.meta.lat, map.meta.lon);
     let half = map.meta.half_size;
@@ -48,7 +38,6 @@ pub(super) fn choose(d: &Def, svc: &Service, map: &Map, drives: &BTreeMap<String
     let mut stated_off: Vec<f64> = vec![];
     let mut constant_heading_drives = 0usize;
     for ps in drives.values() {
-        // a drive that gives every photo the same heading (KartaView writes 0 where the phone gave none) states none
         let constant = ps.len() > 1 && ps.iter().all(|p| p.heading == ps[0].heading);
         constant_heading_drives += constant as usize;
         let mut last: Option<[f64; 2]> = None;
@@ -71,7 +60,6 @@ pub(super) fn choose(d: &Def, svc: &Service, map: &Map, drives: &BTreeMap<String
             if let (Some(t), Some(h)) = (travel, p.heading) {
                 stated_off.push(map::units::bearing_gap(h, t));
             }
-            // a photo taken on a bridge deck looks from the deck, whose height the map does not give
             let nearest = map.streets.iter().map(|st| (st.line.windows(2).map(|w| seg_dist(q, w[0], w[1])).fold(f64::INFINITY, f64::min), st.bridge)).min_by(|a, b| a.0.total_cmp(&b.0));
             if map.bridges.iter().any(|b| inside_rings(&b.rings, q)) || nearest.is_some_and(|(_, br)| br) {
                 on_bridge += 1;
@@ -111,8 +99,6 @@ pub(super) fn choose(d: &Def, svc: &Service, map: &Map, drives: &BTreeMap<String
     Chosen { photos: chosen, funnel: funnel.as_object().cloned().unwrap_or_default(), stated_off }
 }
 
-/// fetch the chosen photos' images (cached) and cut panoramas level along the drive; returns the
-/// image path per photo, or why it has none (empty: deferred to the next run by the fetch budget)
 pub(super) fn fetch(d: &Def, svc: &Service, cache: &Path, chosen: &[(Photo, [f64; 2], Option<f64>, Option<f64>)]) -> Result<Vec<std::result::Result<PathBuf, String>>> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(d.fetch_budget_s);
     let pool = rayon::ThreadPoolBuilder::new().num_threads(net::def().per_host).build()?;
@@ -127,9 +113,6 @@ pub(super) fn fetch(d: &Def, svc: &Service, cache: &Path, chosen: &[(Photo, [f64
                 let got = net::cached_bytes(&path, || net::get(&p.url)).map(|_| path.clone()).map_err(|e| format!("{}: {:#}", p.id, e))?;
                 match (&svc.crop, p.fov >= d.pano_min_fov) {
                     (Some(c), true) => {
-                        // along the stated heading, else along the drive, with the stated tilt
-                        // undone (none stated: the view is as tilted as the rig, and the pose reads
-                        // its pitch from the photo); the pose then reads the road in the view
                         let look = p.heading.or(*travel).unwrap_or(p.azimuth.unwrap_or(0.0));
                         let out = cache.join("img").join(format!("{}_crop_{}.jpg", p.id, net::hash8(&format!("{} {:?} {} {:?}", c.hfov, c.size, look, p.tilt))));
                         if !out.exists() {
@@ -147,7 +130,6 @@ pub(super) fn fetch(d: &Def, svc: &Service, cache: &Path, chosen: &[(Photo, [f64
     }))
 }
 
-/// photo class id -> group id, adding photo groups after the map's
 pub(super) fn class_groups(d: &Def, names: &[String], groups: &mut Vec<String>) -> Vec<u8> {
     names
         .iter()
@@ -164,7 +146,6 @@ pub(super) fn class_groups(d: &Def, names: &[String], groups: &mut Vec<String>) 
         .collect()
 }
 
-/// the photo-only pose of one photo from its image, its labels (group ids) and its drive
 pub(super) fn pose_of(d: &Def, svc: &Service, p: &Photo, travel: Option<f64>, rgb: &image::RgbImage, g: &[u8], road_g: &[bool]) -> Option<Pose> {
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
     let ew = d.pose.edge_width as usize;
@@ -192,8 +173,6 @@ pub(super) fn run_service(map_dir: &Path, d: &Def, svc: &Service, map: &Map) -> 
         "commons" => super::commons::list(svc, map, &cache)?,
         k => bail!("{}: kind must be kartaview, panoramax or commons, not {k}", svc.id),
     };
-    // no photo from a day the builder read street photos on (the ledger's
-    // barrier_photos days; sources/street_photos.json keeps the builder's out of this square)
     let builder_days: std::collections::BTreeSet<String> = std::fs::read(map_dir.join("ledger.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|l| l["output"]["barrier_photos"]["days"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())).unwrap_or_default();
     let day = |p: &Photo| p.time.chars().take_while(|c| *c != 'T').collect::<String>();
     let before: usize = drives.values().map(Vec::len).sum();
@@ -203,7 +182,6 @@ pub(super) fn run_service(map_dir: &Path, d: &Def, svc: &Service, map: &Map) -> 
     ch.funnel.insert("dropped_on_builder_photo_days".into(), json!(on_builder_days));
     let out = map_dir.join("photos").join(&svc.id);
     std::fs::create_dir_all(&out)?;
-    // nothing to compare: the report says why, so the place's report can tell it from a dropped check
     let none = |why: &str, funnel: &serde_json::Map<String, Value>| -> Result<Option<String>> {
         std::fs::write(out.join("report.json"), serde_json::to_string_pretty(&json!({"service": svc.id, "compared": 0, "reason": why, "funnel": funnel}))?)?;
         Ok(None)
@@ -272,7 +250,6 @@ pub(super) fn run_service(map_dir: &Path, d: &Def, svc: &Service, map: &Map) -> 
     funnel.insert("without_a_photo_only_pose".into(), json!(no_pose));
     funnel.insert("posed".into(), json!(posed.len()));
     let mut report = super::compare::compare(d, svc, map, &scene, &groups, &class_group, &names, &posed, &out)?;
-    // facades read in the photos beside the map's (photos/facade.rs); a failed reader is a reason
     report["facade"] = super::facade::run(d, svc, map, &scene, &groups, &posed, &out).unwrap_or_else(|e| json!({"read": 0, "reason": format!("{e:#}")}));
     let stated = json!({
         "photos": ch.stated_off.len(), "median": quantile(&ch.stated_off, 0.5), "p90": quantile(&ch.stated_off, crate::P90),

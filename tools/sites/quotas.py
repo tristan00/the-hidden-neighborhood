@@ -1,8 +1,6 @@
-"""Defs checks and the unit x type quota table (largest remainder, rounded jointly by a min-cost flow)."""
 import math
 
 from .common import D, TYPES, MACROS, UNITS
-
 
 def check_defs():
     tot = sum(u["count"] for u in UNITS)
@@ -17,9 +15,7 @@ def check_defs():
         if set(D["macro"][m]["types"]) != set(TYPES):
             raise SystemExit(f"macro {m}: type list differs from [types]")
 
-
 def min_cost_flow(n, edges, s, t, need):
-    """Successive shortest paths (Bellman-Ford); edges: list of [u, v, cap, cost]. Deterministic."""
     g = [[] for _ in range(n)]
     E = []
     for u, v, cap, cost in edges:
@@ -50,11 +46,7 @@ def min_cost_flow(n, edges, s, t, need):
         flow += 1
     return E
 
-
 def quotas():
-    """Each macro region's type counts spread over its units in proportion to unit counts. The floors are kept;
-    the leftover units of each row and column go to the cells with the largest fractional remainders, chosen
-    jointly (a min-cost flow) so both every unit's total and every type's total are met exactly."""
     q = {}
     for m in MACROS:
         mu = [u for u in UNITS if u["macro"] == m]
@@ -93,7 +85,6 @@ def quotas():
             assert sum(q[(u["id"], t)] for u in mu) == T[t]
     return q
 
-
 def print_table(counts, title, ref=None):
     short = [D["types"][t]["short"] for t in TYPES]
     print(f"\n{title}")
@@ -111,7 +102,6 @@ def print_table(counts, title, ref=None):
                 mark = "  <- differs: " + ",".join(D["types"][t]["short"] for t in bad) if bad else ""
             print(f"{u['id']:<8}" + "".join(f"{c:>7}" for c in row) + f"{sum(row):>7}{mark}")
         print(f"{'=' + m[:7]:<8}" + "".join(f"{tot_t[t]:>7}" for t in TYPES) + f"{sum(tot_t.values()):>7}")
-
 
 def step_quotas(args):
     check_defs()

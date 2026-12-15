@@ -1,11 +1,3 @@
-//! Network: what joins things underground and overhead where no source shows it. Overhead: wires
-//! between consecutive poles along a street where nothing could have seen wires, and service drops
-//! from a wired pole to the buildings it can reach (no longer than the place's observed spans).
-//! Drains: inlets at the kerb's low points, manholes at junctions and at the cited spacing along
-//! streets, pipes along the streets joined into trees, each draining to its part's lowest node. Each
-//! network goes to `map.networks`; the props and wires it adds are marked `filled_by = "network"`.
-//! Values in `defs/fill/network.toml`.
-
 use crate::anchor::{self, Args};
 use crate::check::{Check, Fault};
 use crate::common::{self, line, median, Cited, Near, Quota};
@@ -24,27 +16,17 @@ struct Def {
     pole_kinds: Vec<String>,
     wire_kind: String,
     drop_kind: String,
-    /// wires are filled only where the observing stage logged these gaps
     wires_only_if_gap: Vec<String>,
-    /// a pole this close (m) to a wire's end carries it
     pole_reach: f64,
-    /// fewer observed spans than this and the span is not measured (no wires, no drops are filled)
     min_spans: usize,
-    /// building classes that take a service drop
     drop_classes: Vec<String>,
     inlet_kind: String,
     manhole_kind: String,
-    /// an observed inlet or manhole this close (m) to a site stands for it
     drain_reach: f64,
-    /// kerb low points are looked for along kerbs sampled this far apart (m)
     kerb_sample: f64,
-    /// street classes whose kerbs drain to inlets
     drain_classes: Vec<String>,
-    /// fewer low points with observed inlets than this and the share is not measured
     min_inlets: usize,
-    /// share of kerb low points with an inlet when not measured
     sag_share: Vec<Cited>,
-    /// manhole spacing (m) along a street when not measured
     manhole_spacing: Vec<Cited>,
 }
 
@@ -75,7 +57,6 @@ fn overhead(c: &mut Ctx, d: &Def) {
         net.nodes.push(Node { kind: "pole".into(), p: common::pt(*q), z: *h });
     }
     let mut new_wires = vec![];
-    // wires: consecutive poles along the same street and side
     if d.wires_only_if_gap.iter().all(|g| c.ledger.gaps.contains_key(g)) {
         let mut by: BTreeMap<(usize, usize), Vec<(f64, usize)>> = BTreeMap::new();
         for (i, (q, _)) in poles.iter().enumerate() {
@@ -97,7 +78,6 @@ fn overhead(c: &mut Ctx, d: &Def) {
     } else {
         c.ledger.observe("fill/network: wires not filled, the lidar looked for them", 1);
     }
-    // service drops: from a wired pole to each building of the listed classes whose nearest wired pole it is
     let mut wired = Near::new(d.pole_reach);
     let ends: Vec<P> = m.wires.iter().chain(new_wires.iter()).filter(|w| w.kind != d.drop_kind).flat_map(|w| [w.line.first(), w.line.last()]).flatten().map(|q| common::p(*q)).collect();
     let mut wired_idx = vec![];
@@ -134,7 +114,6 @@ fn overhead(c: &mut Ctx, d: &Def) {
     }
 }
 
-/// the map's rate the drainage model predicts (tools/infer.py names a site rate by its model)
 const DRAINAGE_RATE: &str = "drainage";
 
 fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
@@ -157,15 +136,11 @@ fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
     let inlets_seen = observed(&d.inlet_kind);
     let manholes_seen = observed(&d.manhole_kind);
     let with = lows.iter().filter(|s| !inlets_seen.within(s.p, d.drain_reach).is_empty()).count();
-    // the drainage model's inlets per km of draining street (defs/models/drainage.toml, on the map's
-    // meta) as the last default: the same count of inlets spread over the low points
     let mut defaults = d.sag_share.clone();
     if let Some((per_km, by)) = c.map.meta.rates.get(DRAINAGE_RATE) {
         let km: f64 = c.map.streets.iter().filter(|s| d.drain_classes.contains(&s.class)).map(|s| gx::length(&common::line(&s.line))).sum::<f64>() / map::units::decimal_scale(3);
         defaults.push(Cited { value: toml::Value::Float((per_km * km / lows.len() as f64).min(1.0)), source: format!("{by}: {per_km:.1} inlets per km of draining street"), coverage: vec![] });
     }
-    // a source that maps inlets completely answered here (map meta known): the low points without
-    // one have none (SRC121)
     let share = if let Some(by) = c.map.meta.known.get(&d.inlet_kind) {
         c.ledger.observe(&format!("fill/network inlets: none added, {} map them completely here", by.join(", ")), 1);
         None
@@ -186,7 +161,6 @@ fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
     for q in &inlets_seen.pts {
         nodes.push((*q, "inlet", common::nearest_street(c.map, *q).map(|x| x.0)));
     }
-    // manholes at junctions and along streets (inside the map square)
     let junctions: Vec<_> = crate::anchor::street::junctions(c.map).into_iter().filter(|(v, _)| in_map(*v)).collect();
     for (v, _) in &junctions {
         if manholes_seen.within(*v, d.drain_reach).is_empty() {
@@ -215,8 +189,6 @@ fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
     c.ledger.infer("fill/network: storm inlets at kerb low points", added.iter().filter(|p| p.kind == d.inlet_kind).count());
     c.ledger.infer("fill/network: manholes at junctions and along streets", added.iter().filter(|p| p.kind == d.manhole_kind).count());
     c.map.props.extend(added);
-    // pipes: consecutive nodes along each street (junction manholes join every arm), then the
-    // shortest-path tree to the lowest node, which is the outfall
     let mut on: BTreeMap<usize, Vec<(f64, usize)>> = BTreeMap::new();
     for (i, (q, _, st)) in nodes.iter().enumerate() {
         let streets: Vec<usize> = match st {
@@ -238,7 +210,6 @@ fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
             adj[b].push((a, l));
         }
     }
-    // an isolated inlet on a street with no other drain node connects to the nearest drain node
     if nodes.len() >= 2 {
         for i in 0..nodes.len() {
             if nodes[i].1 == "inlet" && adj[i].is_empty() {
@@ -249,7 +220,6 @@ fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
             }
         }
     }
-    // each connected part drains to its own lowest node, its outfall
     let z = |q: P| c.map.terrain.as_ref().map(|t| t.at([q.x, q.y])).unwrap_or(0.0);
     let mut part = vec![usize::MAX; nodes.len()];
     let mut outfalls = vec![];
@@ -288,7 +258,6 @@ fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
     Ok(())
 }
 
-/// Dijkstra from `root`: each reached node's next node towards the root
 fn shortest_tree(adj: &[Vec<(usize, f64)>], root: usize) -> Vec<Option<usize>> {
     #[derive(PartialEq)]
     struct S(f64, usize);

@@ -1,8 +1,3 @@
-//! Slippy-map tiles for the location picker (VIS-177, GAM316): which tiles cover a view (Web
-//! Mercator, map/proj.rs), fetched by a few worker threads in the order asked, a newer view
-//! cancelling what an older one asked and nobody fetched yet, each tile kept on disk and fetched
-//! again once older than the cache's age.
-
 use crate::def::MenuDef;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
@@ -10,10 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 
-/// a tile: zoom, column, row
 pub type Key = (u32, u32, u32);
 
-/// the side of the Web Mercator square (m) and of one tile at a zoom
 pub fn world_m() -> f64 {
     2.0 * std::f64::consts::PI * map::proj::geodesy().mercator_radius
 }
@@ -21,7 +14,6 @@ pub fn tile_m(z: u32) -> f64 {
     world_m() / (1u64 << z) as f64
 }
 
-/// the tiles covering a view: its centre (Mercator m), its size (px) and its zoom
 pub fn cover(centre: [f64; 2], size_px: [f64; 2], z: u32, tile_px: f64) -> Vec<Key> {
     let t = tile_m(z);
     let m_per_px = t / tile_px;
@@ -40,7 +32,6 @@ pub fn cover(centre: [f64; 2], size_px: [f64; 2], z: u32, tile_px: f64) -> Vec<K
     out
 }
 
-/// a tile's top-left corner (Mercator m)
 pub fn corner(k: Key) -> [f64; 2] {
     let t = tile_m(k.0);
     let half = world_m() / 2.0;
@@ -59,7 +50,6 @@ fn path_of(cache: &std::path::Path, k: Key) -> PathBuf {
     cache.join(k.0.to_string()).join(k.1.to_string()).join(format!("{}.png", k.2))
 }
 
-/// a tile from the cache when fresh enough, otherwise from the server (and kept)
 fn fetch(url: &str, cache: &std::path::Path, max_age: std::time::Duration, k: Key) -> anyhow::Result<Vec<u8>> {
     let p = path_of(cache, k);
     let fresh = std::fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age < max_age);
@@ -89,7 +79,6 @@ impl Fetcher {
             let h = std::thread::spawn(move || loop {
                 let job = jobs.lock().ok().and_then(|mut q| q.pop_front());
                 match job {
-                    // a job of an older view is dropped unfetched (cancelled)
                     Some((g, _)) if g != generation.load(Ordering::SeqCst) => {}
                     Some((_, k)) => {
                         let res = fetch(&url, &cache, max_age, k).ok();
@@ -105,12 +94,10 @@ impl Fetcher {
         Fetcher { jobs, generation, done: Mutex::new(rx), workers, asked: BTreeMap::new() }
     }
 
-    /// ask for a view's tiles, cancelling what an older view asked and is not yet fetched
     pub fn want(&mut self, keys: &[Key]) {
         let g = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let mut added = false;
         if let Ok(mut q) = self.jobs.lock() {
-            // any tile cleared before a worker picked it up was never fetched and may be asked again
             for (_, cancelled) in q.drain(..) {
                 self.asked.remove(&cancelled);
             }
@@ -128,7 +115,6 @@ impl Fetcher {
         }
     }
 
-    /// tiles fetched since the last call; failed fetches are cleared from `asked` so they can retry
     pub fn fetched(&mut self) -> Vec<(Key, Vec<u8>)> {
         let mut out = vec![];
         if let Ok(r) = self.done.lock() {
@@ -158,15 +144,12 @@ mod tests {
         let b = (16, 11, 20);
         f.want(&[a]);
         assert!(f.asked.contains_key(&a));
-        // pan away before any worker popped `a`: `a` is cancelled and removed from `asked`
         f.want(&[b]);
         assert!(!f.asked.contains_key(&a));
         assert!(f.asked.contains_key(&b));
-        // transient fetch failure for `b` clears `asked` so panning back retries it
         tx.send((b, None)).unwrap();
         assert!(f.fetched().is_empty());
         assert!(!f.asked.contains_key(&b));
-        // pan back: `a` is queued again instead of being stuck permanently missing
         f.want(&[a]);
         assert!(f.asked.contains_key(&a));
         let q = jobs.lock().unwrap();

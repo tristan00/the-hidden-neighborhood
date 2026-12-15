@@ -1,8 +1,3 @@
-//! The map in the engine: the pieces the area crates return, cut into square chunks
-//! (defs/render/stream.toml), each chunk's triangles of one material row drawn as one mesh placed at
-//! the chunk's centre (vertices near their origin keep f32 precision across the map). In the window
-//! each chunk also has simplified tiers drawn by distance; offline frames draw full detail only.
-
 pub mod interiors;
 pub mod lod;
 mod pack;
@@ -35,26 +30,17 @@ pub struct StreamDef {
     pub fade: f64,
     pub tiers: Vec<Tier>,
     pub draw_call_budget: usize,
-    /// prop kinds drawn only when the render's weather is wet (puddles)
     pub wet_only: Vec<String>,
     pub percentile: f64,
     pub clip_luma: f64,
     pub luma: [f64; 3],
 }
 
-/// whether chunks get distance tiers (the window) or not (offline frames)
 #[derive(Resource, Clone, Copy)]
 pub struct Detail {
     pub tiers: bool,
 }
 
-/// everything the area crates draw for a map (the grass dry in the map's dry months, the walls
-/// weathered to the render's year) and its game layer's dens where it has one, each piece's key
-/// checked against the table
-/// (`live`: the play layer draws the game's things in their state, so their props are left out
-/// here)
-/// (`trees`: the trees too; the window leaves them to flora, which streams them by detail)
-/// (`wet`: the weather is wet, so the wet-only props, puddles, are drawn)
 pub struct Draw {
     pub season: render_plants::Season,
     pub dry: bool,
@@ -100,7 +86,6 @@ pub fn pieces(map: &Map, game: Option<&map::game::GameLayer>, defs: &Defs, w: &D
     Ok(all)
 }
 
-/// the half diagonal of the box holding every piece: the farthest anything can be seen
 pub fn reach(pieces: &[Piece]) -> f64 {
     let (lo, hi) = pieces
         .iter()
@@ -115,18 +100,14 @@ pub fn reach(pieces: &[Piece]) -> f64 {
     ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt()
 }
 
-/// one material row's triangles in one chunk, positions relative to `centre`, with the sky each
-/// vertex sees
 pub struct Chunk {
     pub row: String,
     pub centre: [f64; 3],
     pub tris: Tris,
     pub sky: Vec<f32>,
-    /// whether this chunk participates in distance-based LOD tiers (false for merged whole-map rows)
     pub lod: bool,
 }
 
-/// merge all pieces of one material row into a single origin-centred chunk with baked sky occlusion
 fn merge_row(row: String, mut items: Vec<Tris>, sky_map: &occlusion::SkyMap) -> Option<Chunk> {
     if items.is_empty() {
         return None;
@@ -155,10 +136,6 @@ fn merge_row(row: String, mut items: Vec<Tris>, sky_map: &occlusion::SkyMap) -> 
     Some(Chunk { row, centre: [0.0; 3], tris, sky, lod: false })
 }
 
-/// the pieces cut into chunks by where each triangle's centroid falls; triangles of pieces drawn
-/// with the same row share a chunk mesh. A triangle wider than a chunk (the land to the horizon)
-/// goes to one chunk of its row at the centre, not one draw each. Without chunks (offline frames, which draw everything at
-/// full detail) every row is one mesh: one draw call per material
 pub fn chunks(pieces: Vec<Piece>, defs: &Defs, chunked: bool, half_bound: Option<f64>) -> Result<Vec<Chunk>> {
     use rayon::prelude::*;
     let mut row_names: Vec<String> = vec![];
@@ -191,8 +168,6 @@ pub fn chunks(pieces: Vec<Piece>, defs: &Defs, chunked: bool, half_bound: Option
         }
     }
     if !chunked {
-        // offline frames: one chunk per material row at the origin; single-piece rows move without
-        // copying vertices and multi-piece rows free each piece immediately after appending
         let out: Vec<Chunk> = row_names
             .into_par_iter()
             .zip(by_row.into_par_iter())
@@ -200,9 +175,6 @@ pub fn chunks(pieces: Vec<Piece>, defs: &Defs, chunked: bool, half_bound: Option
             .collect();
         return Ok(out);
     }
-    // live window: merge sparse material rows into one draw call at the origin (avoiding hundreds
-    // of tiny spatial chunks and redundant LOD meshes), use 2x cells for medium rows, and full
-    // `defs.stream.chunk` cells for dense rows so live chunks stay well within `draw_call_budget`
     const MERGE_ROW_TRIS: usize = 48_000;
     const FINE_ROW_TRIS: usize = 250_000;
     let base_size = defs.stream.chunk;
@@ -269,7 +241,6 @@ pub fn chunks(pieces: Vec<Piece>, defs: &Defs, chunked: bool, half_bound: Option
     Ok(per_row.into_iter().flatten().collect())
 }
 
-/// 256-entry sRGB u8 -> linear f32 lookup table (replaces millions of per-vertex powf calls)
 fn srgb_lut() -> &'static [f32; 256] {
     static LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
     LUT.get_or_init(|| std::array::from_fn(|i| LinearRgba::from(Color::srgb_u8(i as u8, 0, 0)).red))
@@ -287,12 +258,10 @@ fn tri_tangents(p: &[[f32; 3]], uv: &[[f32; 2]], ns: &[[f32; 3]], out: &mut [[f3
         let (tan, bit) = if has_det { (raw_t, raw_b) } else { (n.any_orthonormal_vector(), n.cross(n.any_orthonormal_vector())) };
         let tan = (tan - n * n.dot(tan)).normalize_or(n.any_orthonormal_vector());
         let w = if n.cross(tan).dot(bit) < 0.0 { -1.0 } else { 1.0 };
-        // to_bevy([x, y, z]) == [x, z, -y]
         *dst = [tan.x, tan.z, -tan.y, w];
     }
 }
 
-/// per-vertex tangents along the texture's u, orthogonalised to each vertex's normal
 fn tangents(m: &Tris) -> Vec<[f32; 4]> {
     let n = m.positions.len();
     let mut out = vec![[0.0f32; 4]; n];
@@ -320,7 +289,6 @@ fn tangents(m: &Tris) -> Vec<[f32; 4]> {
 fn vertices_with(mut m: Tris, sky: Option<&[f32]>, default_sky: f32) -> pack::Vertices {
     let lut = srgb_lut();
     let tg = tangents(&m);
-    // to_bevy([x, y, z]) == [x, z, -y], applied in place so positions/normals/uvs/wear aren't cloned
     let to_bevy_in_place = |v: &mut [f32; 3]| {
         let [x, y, z] = *v;
         *v = [x, z, -y];
@@ -345,10 +313,6 @@ fn vertices_with(mut m: Tris, sky: Option<&[f32]>, default_sky: f32) -> pack::Ve
     pack::Vertices { positions: m.positions, normals: m.normals, uvs: m.uvs, tangents: tg, colours, wear: m.wear }
 }
 
-/// a chunk's triangles as an engine mesh: positions and vectors in the engine's axes, the colour
-/// linear with the sky seen in its alpha (`None` treats every vertex's sky as 1.0), a wall's wear
-/// and foot in the second uv set; packed for the GPU (pack.rs). The CPU copy is dropped once
-/// uploaded (RENDER_WORLD only)
 pub fn mesh(m: Tris, sky: Option<&[f32]>) -> Mesh {
     let v = vertices_with(m, sky, 1.0);
     let packed = pack::indexed(&v);
@@ -356,7 +320,6 @@ pub fn mesh(m: Tris, sky: Option<&[f32]>) -> Mesh {
     packed.compressed()
 }
 
-/// packed GPU mesh with a constant sky-occlusion alpha (avoids allocating a per-vertex sky buffer)
 pub fn mesh_sky(m: Tris, sky: f32) -> Mesh {
     let v = vertices_with(m, None, sky);
     let packed = pack::indexed(&v);
@@ -364,24 +327,17 @@ pub fn mesh_sky(m: Tris, sky: f32) -> Mesh {
     packed.compressed()
 }
 
-/// fast GPU mesh for dynamic / frequently rebuilt geometry (animated figures, traffic, grass
-/// patches, below-ground cutouts): avoids per-frame vertex-dedup hashing and mesh compression
 pub fn dynamic_mesh(m: Tris, sky: Option<&[f32]>) -> Mesh {
     pack::dynamic(vertices_with(m, sky, 1.0))
 }
 
-/// the chunks built before the engine starts
 #[derive(Resource)]
 pub struct Chunks(pub Vec<Chunk>);
 
-/// cap per-mesh triangles during GPU packing so mega-chunks parallelize vertex dedup and Bevy's
-/// single-threaded mesh compression across all cores while keeping peak RAM and draw calls bounded
 const MAX_CHUNK_TRIS: usize = 131_072;
 
-/// tiny chunks gain nothing from multi-tier LOD meshes and extra ECS entities
 const MIN_LOD_TRIS: usize = 512;
 
-/// split any chunk exceeding `MAX_CHUNK_TRIS` into balanced slices via in-place `split_off`
 fn split_chunk(mut c: Chunk, out: &mut Vec<Chunk>) {
     let max_v = MAX_CHUNK_TRIS * 3;
     if c.tris.positions.len() <= max_v {
@@ -424,10 +380,7 @@ pub fn spawn(
         split_chunk(c, &mut list);
     }
     commands.remove_resource::<Chunks>();
-    // maximum distance a camera inside the map square can sit from a chunk
     let half = map.0.meta.half_size;
-    // process chunks in bounded parallel batches sized to the thread pool so CPU triangle/sky/LOD
-    // intermediates are freed batch by batch instead of peaking across all chunks simultaneously
     let batch_chunks = rayon::current_num_threads().clamp(8, 24);
     let mut rest = list;
     while !rest.is_empty() {
@@ -439,7 +392,6 @@ pub fn spawn(
                 let Chunk { row, centre, tris, sky, lod } = c;
                 let tri_count = tris.triangles();
                 let is_backdrop = lod && centre == [0.0; 3] && half > 0.0;
-                // actual max distance from any camera inside the playable square to this chunk
                 let chunk_max_dist = if half > 0.0 {
                     (centre[0].abs() + half).hypot(centre[1].abs() + half) + 80.0
                 } else {

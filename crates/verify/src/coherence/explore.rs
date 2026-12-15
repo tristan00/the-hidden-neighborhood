@@ -1,8 +1,3 @@
-//! The explorer: how much of the open ground a walker reaches from the streets, and the pockets it
-//! cannot reach (traps a body walks into only through a building, or not at all). With a game
-//! layer: each home's door and kerb on reached ground, game things on open ground or in what they
-//! come from. A static walk over the ground grid; movement itself (bodies, collisions) is the sim's.
-
 use super::grid::{BAR, BLD, NONE, SIDEWALK, STREET, WALK, WATER};
 use super::scene::{at, pt, Scene};
 use super::{Check, Def};
@@ -11,7 +6,6 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ExploreDef {
-    /// a pocket of open ground smaller than this (m²) holds no body: a sliver, not a trap
     pub body_area: f64,
 }
 

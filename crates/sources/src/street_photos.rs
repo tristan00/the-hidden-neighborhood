@@ -1,15 +1,3 @@
-//! Street photos as builder input (SRC106): what the photos around a place show that
-//! lidar and vector data do not carry (garden barrier forms and colours, the vegetation's kind),
-//! from photos the street-level check never compares. The pictures are listed over a square
-//! `outer` times the place's half-size; a picture is kept only outside the box the check lists
-//! (the place's square widened by `inner`, so the areas differ), and only from a day on which no
-//! picture was taken inside that box (so the dates differ); the check drops any of its own photos
-//! taken on a day the builder used (verify photos). Kept pictures are thinned by an even stride
-//! over the drives to `max_photos`, downloaded, and read by tools/street_read.py: the street model's
-//! wall, fence and vegetation columns below the horizon, the colours of the wall and fence pixels,
-//! and a zero-shot vegetation class. Each picture is one evidence claim at its position; the
-//! barrier and tree concepts read them.
-
 use anyhow::{bail, Context, Result};
 use map::claims::{Claim, Geom};
 use map::proj::Proj;
@@ -22,26 +10,19 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// one page of the search: {w} {s} {e} {n} (degrees) and {limit}; pages follow the answer's
-    /// `next` link
     search: String,
     limit: usize,
-    /// pages read at most; more is an error, not a silent cut
     max_pages: usize,
-    /// the picture's asset to download
     image: String,
-    /// the check's listing box, as a multiple of the place's half-size, and the listed square
     inner: f64,
     outer: f64,
     max_photos: usize,
-    /// the reader: its script, interpreter, packages and parameters (passed through as JSON)
     script: String,
     python: String,
     packages: Vec<(String, String)>,
     reader: Value,
 }
 
-/// one listed picture
 #[derive(Deserialize)]
 struct Pic {
     id: String,
@@ -95,8 +76,6 @@ fn list(p: &Params, proj: &Proj, half: f64, cache: &std::path::Path) -> Result<V
     Ok(arr.into_iter().filter_map(|r| serde_json::from_value(r).ok()).collect())
 }
 
-/// the builder's pictures: outside the check's box, on days no picture inside it was taken, thinned
-/// by an even stride over the drives
 fn keep(pics: Vec<Pic>, proj: &Proj, inner: f64, max: usize) -> Vec<(Pic, [f64; 2])> {
     let at = |p: &Pic| {
         let c = proj.fwd(p.lat, p.lon);

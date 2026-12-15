@@ -1,59 +1,34 @@
-# Living wildlife kingdoms (crates/sim/src/kingdom/): territory borders, seat food larders,
-# king-set diplomacy (Peace / Tense / War), physical military campaigns (Border Skirmish, Stash
-# Raid, Defence), grounded quests, per-kingdom cred & personal trust, and the 4-tier rank ladder.
-# Values here are game design parameters unless a behavioural study is cited.
-
-# how close to a kingdom seat or friendly den (m) a body can stash or draw from the larder
 stash_reach_m = 4.0
-# maximum portions a single kingdom seat holds in its larder
 max_stash = 24
-# proximity to a rival seat (m) treated as direct seat trespass
 seat_alert_m = 8.0
-# how long dropped food remains edible on the ground (hours) before spoiling / being cleared
 drop_hours = 6.0
-# maximum dropped food morsels lying in the world at once
 max_drops = 64
 
-# compact neighborhood kingdom clustering defaults (shared with defs/game/wildlife.toml)
 ha_per_kingdom = 5.0
 cluster_rounds = 40
 border_step_m = 18.0
 neighbor_gap_m = 28.0
 
-# territorial & social interaction tuning:
-# a defender challenges a rival if its effective mass (with pack backup) is at least this share
 challenge_mass_ratio = 0.65
-# minimum raw body-mass ratio required to initiate an offensive chase (prevents tiny prey chasing carnivores)
 min_challenge_raw_ratio = 0.55
-# a wild animal ignores a smaller pet if its effective mass is at least this multiple of the pet's
 bold_mass_ratio = 1.5
-# pack courage: same-kingdom allies within pack_m boost effective mass by pack_bonus each (up to pack_max)
 pack_m = 12.0
 pack_bonus = 0.45
 pack_max = 3
-# home-turf advantage: standing on turf controlled by your kingdom boosts effective mass and nerve recovery
 turf_bonus = 0.25
 turf_nerve_mult = 1.5
-# minimum seconds between kin rally calls by the same body (autonomous + cooldown tracking)
 call_cooldown_s = 45.0
-# distance (m) at which a prey animal fears an approaching predator species
 predator_m = 10.0
-# nerve threshold below which a wild animal fears and flees a stronger rival
 flee_nerve = 0.45
-# nerve and health impact when a chaser/stalker catches up within reach_m (defs/sim/mind.toml)
 contact_nerve = 0.6
 contact_hurt = 0.08
 contact_cooldown_s = 4.0
-# nerve regained when greeting a same-kingdom ally, and cooldown before greeting again (s)
 greet_nerve = 0.25
 greet_cooldown_s = 240.0
-# how far (m) a kin rally call draws nearby same-kingdom allies, and how long they move toward it (s)
 rally_m = 45.0
 rally_s = 45.0
-# awareness raised when an animal hears a kin alarm or spots a raid at its seat
 alarm_aware = 1.0
 
-# species signature defences (defs/sim/species.toml defence: spray, play_dead, curl, stand)
 defence_cooldown_s = 30.0
 spray_m = 5.0
 spray_nerve = 1.6
@@ -64,7 +39,6 @@ stand_nerve_mult = 0.5
 stand_counter_nerve = 0.45
 stand_counter_hurt = 0.05
 
-# respected kingdom rulers, wardens, cred & optional 4-tier rank ladder (Independent -> Member -> Warden -> Ruler)
 ruler_bonus = 0.35
 ruler_rally_mult = 1.4
 ruler_nerve_mult = 1.4
@@ -80,7 +54,6 @@ cred_campaign_win = 8
 quest_trust_gain = 0.35
 exile_hours = 12.0
 
-# king-set diplomacy & physical military campaigns (Border Skirmish, Stash Raid, Defence)
 diplomacy_tick_s = 120.0
 campaign_tick_s = 5.0
 campaign_min_band = 2
@@ -91,7 +64,6 @@ campaign_objective_m = 14.0
 skirmish_strip_m = 32.0
 skirmish_win_s = 20.0
 
-# personal memory of individuals: trust in [-1, 1] shifts encounters from warning -> ignoring -> greeting
 ignore_trust = 0.15
 greet_trust = 0.55
 grudge_trust = -0.35
@@ -101,12 +73,10 @@ gift_trust_gain = 0.35
 grudge_trust_loss = 0.45
 memory_decay_per_day = 0.12
 max_memory = 16
-# border stand-off (warning) before escalating to chase/skirmish
 warn_s = 8.0
 warn_nerve_per_s = 0.09
 warn_close_m = 3.0
 
-# elementary risk assessment & spatial danger memory
 danger_radius_m = 16.0
 danger_merge_m = 10.0
 max_dangers = 16
@@ -116,23 +86,17 @@ hungry_forage_at = 0.65
 cross_border_smell_mult = 2.0
 patrol_m = 95.0
 
-# concealed dens where off-hours sleepers tuck out of sight (open shelters like "under"/"bed" stay visible)
 concealed_dens = ["hollow", "roof", "chimney", "burrow", "earth", "sett", "drey", "nest"]
 
-# chronicle capacity (bounded narrative log of meaningful kingdom/individual events)
 max_chronicle = 64
 
-# close-range mammalian scent detection of nearby live animals (share of smell_m and awareness/s)
 animal_smell_scale = 0.28
 animal_smell_rate = 1.6
 
-# fading outdoor paw-track traces left by moving wildlife (metres per print, fade minutes, cap)
 track_step_m = 6.0
 track_mins = 30.0
 max_tracks = 192
 
-# naturalistic individual names (deterministic per animal, Watership Down tone — 128 unique names
-# so every animal on a ~600 m neighborhood map has a distinct identity without age-inaccurate prefixes)
 names = [
   "Bramble", "Cinder", "Moss", "Thistle", "Rowan", "Hazel", "Clover", "Pip",
   "Sorrel", "Briar", "Wren", "Sedge", "Ash", "Fern", "Burdock", "Alder",

@@ -1,14 +1,7 @@
-//! Opening hours in the OSM `opening_hours` syntax (wiki Key:opening_hours/specification): the
-//! subset shops use - "24/7", rules separated by ";", weekday ranges that may wrap ("Fr-Mo"), day
-//! lists ("Mo,We"), several time spans ("08:00-12:00,14:00-18:00"), spans past midnight
-//! ("22:00-02:00"), "off". Public and school holiday rules (PH, SH) are skipped. A later rule for a
-//! day replaces an earlier one, as the specification says.
-
 use map::units::{HOURS_PER_DAY, MIN_PER_HOUR};
 
 pub const DAYS: &[&str] = &["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
-/// spans (start, end hours, end may exceed 24) open on each ISO weekday (index 0 = Monday)
 pub type Week = Vec<Vec<(f64, f64)>>;
 
 fn hm(s: &str) -> Option<f64> {
@@ -37,7 +30,6 @@ fn days(s: &str) -> Option<Vec<usize>> {
     Some(out)
 }
 
-/// the week a value describes; None when it is not in the subset read here
 pub fn parse(v: &str) -> Option<Week> {
     let mut week: Week = vec![vec![]; DAYS.len()];
     let v = v.trim();
@@ -76,8 +68,6 @@ pub fn parse(v: &str) -> Option<Week> {
     Some(week)
 }
 
-/// open on ISO weekday `day` (1 Monday .. 7 Sunday) at `hour`: a span from the day before that runs
-/// past midnight counts
 pub fn open_at(w: &Week, day: u32, hour: f64) -> bool {
     let i = (day as usize + DAYS.len() - 1) % DAYS.len();
     let prev = (i + DAYS.len() - 1) % DAYS.len();

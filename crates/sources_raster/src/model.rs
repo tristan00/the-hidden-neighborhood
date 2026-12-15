@@ -1,8 +1,3 @@
-//! Models as sources: a model reads another source's raster and produces a raster (for example
-//! land-cover classes from an orthophoto). The manifest names the model on its hub, the runner
-//! script and its pinned packages; everything is fetched and installed by code into the cache.
-//! Outputs are cached by the input's contents, so rebuilding needs no inference.
-
 use sources_core::Got;
 use sources_core::manifest::Manifest;
 use sources_core::net;
@@ -16,25 +11,14 @@ use std::process::Command;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// the raster source the model reads
     input: String,
-    /// bands of the input passed to the model, in order
     input_bands: Vec<String>,
-    /// more planes after them, each another source's band sampled at the input's pixel centres
-    /// (near infrared, a height model): its values from lo to hi scaled to 0-255, and where
-    /// `presence` a plane after it, 255 where that source has a value and 0 where it has none (so
-    /// the model can tell a missing raster from a zero)
     #[serde(default)]
     planes: Vec<Plane>,
-    /// runner script, relative to the repository
     script: String,
-    /// model id on the hub and anything else the runner needs
     model: serde_json::Value,
-    /// pinned packages: import name -> pip requirement
     packages: Vec<(String, String)>,
-    /// names of the output classes, in index order
     classes: Vec<String>,
-    /// coarsest input pixel size (m/px) this model can read reliably; coarser inputs return Nothing
     #[serde(default)]
     max_pixel_m: Option<f64>,
     python: String,
@@ -52,7 +36,6 @@ struct Plane {
 
 pub use sources_core::python::ensure;
 
-/// the bytes of each extra plane at the input's pixels (and its presence plane), in order
 fn planes(inp: &Raster, planes: &[Plane], rasters: &[Raster]) -> Vec<Vec<u8>> {
     let mut out = vec![];
     for pl in planes {
@@ -78,7 +61,6 @@ fn planes(inp: &Raster, planes: &[Plane], rasters: &[Raster]) -> Vec<Vec<u8>> {
     out
 }
 
-
 pub fn fetch(m: &Manifest, _proj: &Proj, _half: f64, rasters: &[Raster]) -> Result<Got> {
     let p: Params = serde_json::from_value(m.params.clone()).with_context(|| format!("{} params", m.id))?;
     let Some(inp) = rasters.iter().find(|r| r.source == p.input) else {
@@ -90,7 +72,6 @@ pub fn fetch(m: &Manifest, _proj: &Proj, _half: f64, rasters: &[Raster]) -> Resu
         }
     }
     let idx: Vec<usize> = p.input_bands.iter().map(|b| inp.band(b).with_context(|| format!("input band {b}"))).collect::<Result<_>>()?;
-    // the input's contents name the output
     let extra = planes(inp, &p.planes, rasters);
     let mut bytes = Vec::with_capacity(inp.w * inp.h * (idx.len() + extra.len()));
     for i in 0..inp.w * inp.h {
@@ -119,8 +100,6 @@ pub fn fetch(m: &Manifest, _proj: &Proj, _half: f64, rasters: &[Raster]) -> Resu
             .arg(inp.h.to_string())
             .arg(format!("{}", inp.pixel_m()))
             .arg(serde_json::to_string(&p.model)?)
-            // the input's Web Mercator bounds (minx, miny, maxx, maxy), for a model that reads its
-            // own imagery over the same grid
             .arg(serde_json::to_string(&inp.merc)?)
             .env("HF_HOME", net::cache_root().join("hub"))
             .output()
@@ -158,7 +137,6 @@ mod tests {
         let m: Manifest = serde_json::from_str(&std::fs::read_to_string(root.join("sources/seg_ortho.json")).unwrap()).unwrap();
         let proj = Proj::new(35.72776, 139.88384);
         let (mx, my) = map::proj::merc(35.72776, 139.88384);
-        // 100 px spanning 60 Mercator m at 35.7 N (~0.49 m/px on the ground > 0.22 m/px limit)
         let r = Raster {
             source: "ortho".into(),
             bands: vec!["red".into(), "green".into(), "blue".into()],
@@ -176,4 +154,3 @@ mod tests {
         }
     }
 }
-

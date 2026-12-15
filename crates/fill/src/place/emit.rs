@@ -1,6 +1,3 @@
-//! What `place` reads and writes in the map: the objects of a kind already there (observed, or
-//! filled by an earlier row), and the new object at a site.
-
 use super::Row;
 use crate::anchor::{Host, Site};
 use crate::common::{p, pt, rect, yaw};
@@ -8,13 +5,10 @@ use map::gx::{self, P};
 use map::layers::{Element, Opening};
 use map::schema::{Map, Marking, Prop, Shrub, Surface};
 
-/// an object of the row's kinds already in the map
 pub struct Have {
     pub p: P,
     pub observed: bool,
-    /// its height (m), 0 when it has none
     pub height: f64,
-    /// its plan area (m²), 0 for points
     pub area: f64,
 }
 
@@ -27,7 +21,6 @@ fn ring_of(r: &[[f64; 2]]) -> (P, f64) {
     (crate::common::centroid(&l), crate::common::ring_area(&l))
 }
 
-/// objects of these kinds in the layer a row writes to (shrubs: all shrubs)
 pub fn existing(m: &Map, emit: &str, kinds: &[String]) -> Vec<Have> {
     let has = |k: &str| kinds.iter().any(|x| x == k);
     match emit {
@@ -51,11 +44,8 @@ pub fn existing(m: &Map, emit: &str, kinds: &[String]) -> Vec<Have> {
     }
 }
 
-/// put one object of `kind` at a site; false when the site cannot hold it (no wall for an opening)
-/// `size` is the row's, with what the observed ones measure in its place (height, plan area)
 pub fn put(m: &mut Map, row: &Row, size: [f64; 3], kind: &str, s: &Site) -> bool {
     let by = || "place".to_string();
-    // a value "@tag" takes the site's tag (a building's dwelling count, a corner's street names)
     let attrs: std::collections::BTreeMap<String, String> = row.attrs.iter().map(|(k, v)| (k.clone(), v.strip_prefix('@').map(|t| s.tags.get(t).cloned().unwrap_or_default()).unwrap_or_else(|| v.clone()))).collect();
     let face = if row.yaw == "along" { gx::perp(s.dir) } else { s.dir };
     let [w, d, h] = size;
@@ -71,14 +61,11 @@ pub fn put(m: &mut Map, row: &Row, size: [f64; 3], kind: &str, s: &Site) -> bool
             m.buildings[b].elements.push(Element { kind: kind.into(), p: pt(s.p), dir: pt(s.dir), z, size: [w, d, height], text: String::new(), colour: vec![], attrs, filled_by: by(), source: String::new() });
         }
         "opening" => {
-            // wall anchors walk the outline: ring 0 of the building's own rings
             let Host::Wall { building, edge, along } = s.host else { return false };
             m.buildings[building].openings.push(Opening { kind: kind.into(), part: None, ring: 0, edge, along, sill: row.z, width: w, height: h, reveal: 0.0, attrs, filled_by: by(), source: String::new() });
         }
-        // furniture: a prop on the floor of the site's room
         "furniture" => {
             let Host::Room { interior, level, .. } = s.host else { return false };
-            // its plan size goes with it, so it is drawn as big as it was placed
             let mut attrs = attrs;
             attrs.insert("width".into(), format!("{w}"));
             attrs.insert("depth".into(), format!("{d}"));
@@ -92,7 +79,6 @@ pub fn put(m: &mut Map, row: &Row, size: [f64; 3], kind: &str, s: &Site) -> bool
         }
         _ => return false,
     }
-    // a yard object's record (LOT106), whatever layer draws it
     if row.anchor.ends_with("yard") {
         m.yard_objects.push(map::schema::YardObject { kind: kind.into(), rings: vec![rect(s.p, face, w, d.max(w))], height: h, source: "fill".into(), filled_by: by(), ..Default::default() });
     }

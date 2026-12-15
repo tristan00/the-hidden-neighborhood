@@ -1,8 +1,3 @@
-//! Fusion: claims of the same kind from different sources that describe the same object become one
-//! object. The higher-priority source keeps its geometry; attributes are filled in priority order,
-//! and every disagreement is logged in the ledger. Objects of one source unit never merge with each
-//! other (a source does not repeat itself; adapters deduplicate).
-
 use map::claims::{ByKind, Claim, Geom};
 use map::defs;
 use map::ledger::Ledger;
@@ -14,23 +9,15 @@ use std::sync::OnceLock;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FuseDef {
-    /// points closer than this are one object
     pub point_match: f64,
-    /// areas match when intersection over union exceeds this, or the overlap exceeds `area_contained` of the smaller
     pub area_iou: f64,
     pub area_contained: f64,
-    /// kinds whose objects never overlap one another (one footprint per spot): two of them overlapping
-    /// more than `exclusive_contained` of the smaller are one object outlined twice
     pub exclusive: Vec<String>,
     pub exclusive_contained: f64,
-    /// lines match when `line_share` of one lies within `line_match` of the other
     pub line_match: f64,
     pub line_share: f64,
-    /// a matched outline under this share of the other's area is a part of it: its attributes are not the whole's
     pub part_ratio: f64,
-    /// grid cell of the spatial index
     pub cell: f64,
-    /// placeholder attribute values (e.g. type = "yes") that yield to any specific value from a merged source
     #[serde(default)]
     pub generic: BTreeMap<String, Vec<String>>,
 }
@@ -48,8 +35,6 @@ pub fn line_dist(p: Coord, l: &[Coord]) -> f64 {
     l.windows(2).map(|w| seg_dist(p, w[0], w[1])).fold(f64::INFINITY, f64::min)
 }
 
-/// two point claims with different specific `type` attributes (e.g. a bench beside a waste basket,
-/// or a manhole beside a lamp mast) describe distinct objects rather than one object seen twice
 fn point_types_compatible(a: &Claim, b: &Claim, d: &FuseDef) -> bool {
     match (a.attrs.get("type"), b.attrs.get("type")) {
         (Some(va), Some(vb)) if !is_generic(d, "type", va) && !is_generic(d, "type", vb) => match (va.as_str(), vb.as_str()) {
@@ -80,8 +65,6 @@ fn same(a: &Claim, b: &Claim, d: &FuseDef) -> bool {
     }
 }
 
-/// whether two matched claims outline the same thing (not one a part of the other): only then do
-/// attributes pass between them (a canopy's "roof" type is not the type of the building it touches)
 fn same_extent(a: &Claim, b: &Claim, d: &FuseDef) -> bool {
     match (&a.geom, &b.geom) {
         (Geom::Area(x), Geom::Area(y)) => {
@@ -106,17 +89,14 @@ fn bbox(c: &Claim) -> (Coord, Coord) {
     }
 }
 
-/// a claim's priority for one attribute: its source's authority for it, else the claim's priority
 fn rank(c: &Claim, attr: &str, authority: &BTreeMap<String, BTreeMap<String, i64>>) -> i64 {
     authority.get(&c.source).and_then(|a| a.get(attr)).copied().unwrap_or(c.priority)
 }
 
-/// whether `v` is a generic placeholder for `attr` (e.g. `type = "yes"`) that yields to any specific value
 fn is_generic(d: &FuseDef, attr: &str, v: &serde_json::Value) -> bool {
     v.as_str().is_some_and(|s| d.generic.get(attr).is_some_and(|gs| gs.iter().any(|g| g.eq_ignore_ascii_case(s))))
 }
 
-/// whether two attribute values agree (treating numerically-equal strings and JSON numbers, e.g. "6" and 6, as equal)
 fn same_val(a: &serde_json::Value, b: &serde_json::Value) -> bool {
     if a == b {
         return true;
@@ -140,7 +120,6 @@ pub fn fuse(claims: Vec<Claim>, authority: &BTreeMap<String, BTreeMap<String, i6
     let per_kind: Vec<(String, Vec<Claim>, Vec<String>, usize, usize, usize)> = groups
         .into_par_iter()
         .map(|(kind, mut cs)| {
-            // highest priority first; within a priority, stable by source and id
             cs.sort_by(|a, b| b.priority.cmp(&a.priority).then(a.attrs_only.cmp(&b.attrs_only)).then(a.source.cmp(&b.source)).then(a.fid.cmp(&b.fid)));
             let mut kept: Vec<Claim> = vec![];
             let mut kept_bb: Vec<(Coord, Coord)> = vec![];
@@ -188,13 +167,11 @@ pub fn fuse(claims: Vec<Claim>, authority: &BTreeMap<String, BTreeMap<String, i6
                                     k.attrs.insert(a.clone(), v.clone());
                                     took.push(a.clone());
                                 }
-                                // a generic placeholder (e.g. type = "yes") yields to a specific value
                                 Some(o) if is_generic(d, a, o) && !v.is_null() && !is_generic(d, a, v) => {
                                     k.attrs.insert(a.clone(), v.clone());
                                     took.push(a.clone());
                                 }
                                 Some(_) if is_generic(d, a, v) => {}
-                                // the merged source is the better authority for this attribute (EVL-088)
                                 Some(o) if !same_val(o, v) && !v.is_null() && rank(&c, a, authority) > rank(k, a, authority) => {
                                     conflicts.push(format!("{kind} {} vs {}: {a} = {v} kept over {o} (authority)", c.key(), k.key()));
                                     k.attrs.insert(a.clone(), v.clone());
@@ -206,7 +183,6 @@ pub fn fuse(claims: Vec<Claim>, authority: &BTreeMap<String, BTreeMap<String, i6
                                 _ => {}
                             }
                         }
-                        // carry `estimated` markers only for attributes actually taken from this claim
                         if whole && !took.is_empty() {
                             if let Some(est) = c.attrs.get("estimated").and_then(|v| v.as_array()) {
                                 let kept_est: Vec<serde_json::Value> = est.iter().filter(|x| x.as_str().is_some_and(|s| took.iter().any(|t| t == s))).cloned().collect();
@@ -286,13 +262,10 @@ mod tests {
         let mut ledger = Ledger::default();
         let out = fuse(
             vec![
-                // high-priority register says generic "yes"; OSM says "apartments"
                 claim("reg", "1", 55, 0.0, "yes"),
                 claim("osm", "1", 50, 0.0, "apartments"),
-                // high-priority register says specific "roof"; OSM says generic "yes"
                 claim("reg", "2", 55, 20.0, "roof"),
                 claim("osm", "2", 50, 20.0, "yes"),
-                // genuine disagreement: both specific -> higher priority wins and logs conflict
                 claim("reg", "3", 55, 40.0, "house"),
                 claim("osm", "3", 50, 40.0, "apartments"),
             ],
@@ -320,12 +293,9 @@ mod tests {
         let mut ledger = Ledger::default();
         let out = fuse(
             vec![
-                // waste_basket and bench 1 m apart from different sources: distinct objects, both kept
                 pt("bgt_bak", "1", 55, 0.0, "waste_basket"),
                 pt("bgt_meub", "2", 55, 1.0, "bench"),
-                // same type 1 m apart from different sources: merged into one
                 pt("osm", "3", 50, 1.2, "bench"),
-                // generic "yes" merges with specific type
                 pt("other", "4", 45, 0.2, "yes"),
             ],
             &BTreeMap::new(),
@@ -357,9 +327,7 @@ mod tests {
         let b = &out.get("building")[0];
         assert_eq!(b.f("levels"), Some(6.0));
         assert_eq!(b.f("height"), Some(20.0));
-        // estimated must NOT be copied for height since reg already stated height
         assert!(b.attrs.get("estimated").is_none());
-        // only the real height disagreement (20 vs 12) logs a conflict, not "6" vs 6 or "20" vs 20.0
         assert_eq!(ledger.conflicts.len(), 1);
         assert!(ledger.conflicts[0].contains("height"));
     }

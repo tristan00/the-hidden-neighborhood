@@ -1,12 +1,3 @@
-//! Crosswalks. Where a source marks a painted crossing, it is drawn across the carriageway of the
-//! street it lies on, in its stated style (zebra, ladder, lines, dashes, dots, surface); a crossing
-//! node stating nothing about paint is drawn where the orthophoto shows its stripes, and so is a
-//! crossing no source maps, found in the orthophoto on a junction's arms (stripes across the
-//! carriageway just outside the junction). Whether the orthophoto shows paint is recorded, and the
-//! paint's colour is read there (white or yellow, by the same tests as line paint). A crossing whose
-//! style is neither stated nor seen takes the style most of this place's crossings of its kind
-//! (with or without signals) have. Tactile paving a crossing or kerb states is drawn at the kerb.
-
 use super::Def as MDef;
 use map::claims::{matches, Claim};
 use map::gx::{self, P};
@@ -21,18 +12,13 @@ use std::collections::BTreeMap;
 pub struct Def {
     kind: String,
     line_kind: String,
-    /// attribute patterns meaning paint (any), and meaning none (any, overriding)
     marked: BTreeMap<String, String>,
     unmarked: BTreeMap<String, String>,
-    /// attribute patterns meaning signals
     signals: BTreeMap<String, String>,
-    /// `markings` values -> drawn style (first match)
     styles: Vec<(String, String)>,
-    /// the crosswalk's extent along the street, its stripe and gap, and the line width of a lined one
     width: f64,
     stripe: [f64; 2],
     line_width: f64,
-    /// dash and gap of dashed and dotted lines
     dashes: [f64; 2],
     dots: [f64; 2],
     merge: f64,
@@ -40,23 +26,18 @@ pub struct Def {
     beside_quantile: f64,
     beside_offset: f64,
     stripe_changes: usize,
-    /// a junction's arms are searched this far (m) beyond the crossing street's edge, every `search_step`
     search: f64,
     search_step: f64,
-    /// a junction is where at least this many street ends meet
     junction_ends: usize,
     node_snap: f64,
-    /// tactile paving: attribute patterns meaning pads, their depth from the kerb (m), and kerb claims
     tactile: String,
     tactile_depth: f64,
-    /// crossing attributes recorded on its marking as stated (island, kerb, raised table; STR083)
     record: Vec<String>,
     kerb_kind: String,
     kerb_type: String,
 }
 
 impl Def {
-    /// a crosswalk's extent along the street (m)
     pub fn width(&self) -> f64 {
         self.width
     }
@@ -64,14 +45,12 @@ impl Def {
 
 struct Cand {
     p: P,
-    /// paint stated (Some(true)), stated none (Some(false)), not stated (None)
     marked: Option<bool>,
     style: Option<String>,
     signals: bool,
     tactile: bool,
     tactile_colour: String,
     source: bool,
-    /// the crossing's own attributes the map records (def `record`)
     record: BTreeMap<String, String>,
 }
 
@@ -94,7 +73,6 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
             }
         }
     }
-    // junction arms: points just outside each junction along its arms, searched in the orthophoto
     let edges = &w.net.edges;
     let mut ends: BTreeMap<(i64, i64), Vec<(usize, bool)>> = BTreeMap::new();
     for (ei, e) in edges.iter().enumerate() {
@@ -118,7 +96,6 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
     }
     let reach = edges.iter().map(|e| e.hw[0].max(e.hw[1])).fold(0.0, f64::max);
     let lum = |q: P| rgb(q).map(|c| super::luma(&c));
-    // the read of one place across one edge at s along it: (seen, striped, yellow, a, b, t)
     let read = |ei: usize, s: f64| -> (bool, bool, bool, P, P, P) {
         let e = &edges[ei];
         let (c0, t) = gx::along(&e.pts, s);
@@ -157,7 +134,6 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
         let changes = prof.windows(2).filter(|w| w[0] != w[1]).count();
         let lit = prof.iter().filter(|x| **x).count() as f64 / prof.len().max(1) as f64;
         let striped = seen && changes >= d.stripe_changes && lit >= d.paint_share;
-        // the paint's colour: yellow when its yellowness stands above the street's like line paint
         let yel = |c: &[f64; 3]| (c[0] + c[1]) / 2.0 - c[2];
         let mut by: Vec<f64> = beside.iter().map(yel).collect();
         by.sort_by(|x, y| x.total_cmp(y));
@@ -186,7 +162,6 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
         cands.push(Cand { p: gx::along(&edges[*ei].pts, s).0, marked: Some(true), style: None, signals: false, tactile: false, tactile_colour: String::new(), source: false, record: BTreeMap::new() });
         found += 1;
     }
-    // (line ends, a, b, t, seen, style known, signals, yellow, observed, tactile, tactile_colour, record)
     let mut drawn: Vec<(P, P, P, bool, Option<String>, bool, bool, bool, bool, String, BTreeMap<String, String>)> = vec![];
     let mut placed: Vec<P> = vec![];
     let (mut cw_seen, mut from_paint, mut unstated) = (0, 0, 0);
@@ -197,7 +172,6 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
         let Some(ei) = centre.tags_near(c.p, reach).into_iter().filter(|&j| gx::line_dist(c.p, &edges[j].pts) <= edges[j].hw[0].max(edges[j].hw[1])).min_by(|&a, &b| gx::line_dist(c.p, &edges[a].pts).total_cmp(&gx::line_dist(c.p, &edges[b].pts))) else { continue };
         let s = gx::line_closest(c.p, &edges[ei].pts).1;
         let (seen, striped, yellow, a, b, t) = read(ei, s);
-        // a crossing stating nothing about paint is drawn where the paint is seen
         if c.marked.is_none() {
             unstated += 1;
             if !seen {
@@ -210,7 +184,6 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
         let style = c.style.clone().or_else(|| seen.then(|| if striped { "zebra".to_string() } else { "lines".to_string() }));
         drawn.push((a, b, t, seen, style, c.signals, yellow, c.source || seen, c.tactile, c.tactile_colour.clone(), c.record.clone()));
     }
-    // a crossing of no known style takes the style most of this place's crossings of its kind have
     let mut votes: BTreeMap<(bool, String), usize> = BTreeMap::new();
     for x in &drawn {
         if let Some(s) = &x.4 {
@@ -259,7 +232,6 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
             }
         }
     }
-    // tactile pads at mapped kerbs stating them
     let mut kerb_pads = 0;
     for c in w.facts.get(&d.kerb_kind).iter().filter(|c| matches(c.s("type"), &d.kerb_type) && matches(c.s("tactile_paving"), &d.tactile)) {
         let Some(p) = c.point() else { continue };

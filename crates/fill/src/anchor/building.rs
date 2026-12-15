@@ -1,7 +1,3 @@
-//! Building anchors: `wall` (along the outer walls, out from them), `building_corner` (the outer corners;
-//! `eave` tags the ends of eaves, where gutters drain), `door` (each door, out from it), `roof`
-//! (the top of each building).
-
 use super::{Args, Host, Shape, Site, Sites};
 use crate::common::{centroid, line, nearest_street, outer, p, ring_area};
 use map::gx::{self, SegIndex, P};
@@ -17,7 +13,6 @@ fn street_index(m: &Map) -> SegIndex {
     idx
 }
 
-/// unit direction from a point to its nearest street
 fn to_street(m: &Map, idx: &SegIndex, c: P) -> Option<P> {
     if let Some((q, _, _)) = idx.near(c, 80.0) {
         return Some(gx::norm(gx::sub(q, c)));
@@ -130,7 +125,6 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                     let (prev, v, next) = (r[(k + n - 1) % n], r[k], r[k + 1]);
                     let (u0, u1) = (gx::norm(gx::sub(v, prev)), gx::norm(gx::sub(next, v)));
                     let turn = gx::cross(u0, u1);
-                    // convex corners only: the ring turns the way it winds
                     if (turn > 0.0) != ccw {
                         continue;
                     }

@@ -1,8 +1,3 @@
-//! Rails: two heads a gauge apart (inner faces). A track the map says runs in a street's surface
-//! (a tram line) has its heads flush in it, a groove beside each; any other lies on its own bed:
-//! a ballast shoulder, sleepers across it at their spacing, the rails on them
-//! (defs/render/rails.toml).
-
 use super::layers::Layers;
 use anyhow::Result;
 use map::schema::Map;
@@ -15,11 +10,8 @@ use serde::Deserialize;
 struct Def {
     width: f64,
     colour: Rgb,
-    /// a tram rail's groove beside its head
     groove: f64,
     groove_colour: Rgb,
-    /// a track on its own bed: rail height over the sleepers, sleepers (length past the gauge,
-    /// width, depth, spacing), ballast (shoulder past the sleepers, depth)
     rail_height: f64,
     sleeper: [f64; 4],
     sleeper_colour: Rgb,
@@ -43,7 +35,6 @@ pub fn draw(b: &mut Builder, map: &Map, lay: &Layers, lift: f64) -> Result<()> {
             let Some((u, len)) = dir(s[0], s[1]) else { continue };
             let n = [-u[1], u[0]];
             let at = |a: f64, o: f64| [s[0][0] + u[0] * a + n[0] * o, s[0][1] + u[1] * a + n[1] * o];
-            // on a raised bridge deck the track stands on the deck, not the ground under it
             let deck = super::bridge::deck_under(map, b.ground(), at(len / 2.0, 0.0));
             b.stand(deck);
             if r.in_street {
@@ -53,7 +44,6 @@ pub fn draw(b: &mut Builder, map: &Map, lay: &Layers, lift: f64) -> Result<()> {
                     b.ribbon(at(0.0, g), at(len, g), d.groove, street, &groove);
                 }
             } else {
-                // the ballast bed with sloping shoulders, the sleepers on it, the rails on them
                 let w = half + d.ballast[0];
                 let bed = d.ballast[1];
                 b.extrude(s[0], s[1], &[[-w - bed, 0.0], [w + bed, 0.0], [w, bed], [-w, bed]], &ballast);

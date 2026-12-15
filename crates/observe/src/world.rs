@@ -1,5 +1,3 @@
-//! The world: the shared state every concept reads and writes while a map is built.
-
 use map::claims::{ByKind, Claim};
 use map::defs;
 use crate::est;
@@ -19,7 +17,6 @@ pub struct Place {
     pub label: String,
 }
 
-/// a building while the map is built
 #[derive(Clone)]
 pub struct Bld {
     pub b: Building,
@@ -27,30 +24,21 @@ pub struct Bld {
     pub claim: Claim,
 }
 
-/// one street edge of the network
 #[derive(Clone, Debug)]
 pub struct Edge {
     pub street: usize,
     pub pts: Vec<P>,
-    /// carriageway half-widths, left and right
     pub hw: [f64; 2],
-    /// the narrowest the carriageway may be (its lanes)
     pub min_hw: f64,
-    /// the narrowest the carriageway's half can be made by walls beside it
     pub floor_hw: f64,
     pub verge: [f64; 2],
     pub walk: [f64; 2],
     pub bridge: bool,
     pub width_inferred: bool,
-    /// the width is stated by a tag or observed in mapped kerbs
     pub width_stated: bool,
-    /// the carriageway's edge on each side is a mapped kerb (or carriageway area): walls never move it
     pub kerb_seen: [bool; 2],
-    /// a raised curb lines the carriageway
     pub curbed: bool,
-    /// the street has no traffic lanes: its whole width is walking surface
     pub shared: bool,
-    /// offset of a separately mapped sidewalk line on each side, if any
     pub walk_line: [Option<f64>; 2],
 }
 
@@ -61,7 +49,6 @@ impl Default for Net {
 }
 
 impl Edge {
-    /// distance from the centreline to the outer edge (property line) on side s (0 left, 1 right)
     pub fn outer(&self, s: usize) -> f64 {
         self.hw[s] + self.verge[s] + self.walk[s]
     }
@@ -70,21 +57,16 @@ impl Edge {
 #[derive(Clone)]
 pub struct Net {
     pub edges: Vec<Edge>,
-    /// carriageways of streets with traffic lanes
     pub carriage: MultiPolygon,
-    /// the whole width of streets with no traffic lanes (pedestrian streets, shared living streets):
-    /// walking surface, not carriageway
     pub shared: MultiPolygon,
     pub kerbside: MultiPolygon,
     pub outer: MultiPolygon,
 }
 
-/// the house's frame: centre, front normal (toward the street), tangent
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
     pub c: P,
     pub n: P,
-    /// distance from the centre to the front wall along n
     pub d_front: f64,
 }
 
@@ -93,10 +75,8 @@ pub struct LotW {
     pub rec: Lot,
     pub poly: MultiPolygon,
     pub house: Option<usize>,
-    /// frontage segments (on the lot boundary, facing a street)
     pub front: Vec<(P, P)>,
     pub frame: Option<Frame>,
-    /// point where the lot is entered from the street when it has no frontage
     pub access: Option<P>,
     pub drive: Option<MultiPolygon>,
     pub walk: Option<MultiPolygon>,
@@ -134,14 +114,9 @@ pub struct World {
     pub net: Net,
     pub blocks: MultiPolygon,
     pub lots: Vec<LotW>,
-    /// surfaces drawn by lot concepts outside lots (drive aprons): verge and open land keep clear
     pub paved: Vec<MultiPolygon>,
-    /// where the curb is lowered (drive aprons, crossings)
     pub cuts: Vec<MultiPolygon>,
-    /// land surfaced by mapped areas (pitches, parking, water)
     pub mapped: MultiPolygon,
-    /// aerial land cover, when imagery exists
-    /// the canopy raster sees young, small trees (set by the canopy concept)
     pub canopy_sees_small_trees: bool,
     pub cover: Option<crate::cover::Cover>,
     pub map: Map,
@@ -171,7 +146,6 @@ impl World {
         }
     }
 
-    /// a concept's definition, with measured values resolved from this place's evidence
     pub fn def<T: DeserializeOwned>(&mut self, name: &str) -> Result<T> {
         let key = format!("concepts/{name}");
         let mut v = defs::raw(&key)?;
@@ -187,7 +161,6 @@ impl World {
         p.x.abs() <= self.half && p.y.abs() <= self.half
     }
 
-    /// mapped address points carrying a house number, keyed consistently as normalized `(street, housenumber[, unit])`
     pub fn addresses(&self, include_unit: bool) -> Vec<(P, String)> {
         let text = |c: &map::claims::Claim, k: &str| -> Option<String> {
             match c.attrs.get(k)? {

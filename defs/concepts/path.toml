@@ -1,21 +1,10 @@
-# Public paths, steps and pitches (crates/observe_streets/src/path.rs).
-# OSM highway=footway|path|cycleway|bridleway|steps (claims "path", class = highway; sources/osm.json);
-# pedestrian streets are streets (street.toml drivable), tracks are farm roads
 kind = "path"
 sidewalk_kind = "sidewalk"
 classes = "footway|path|cycleway|bridleway|steps"
 steps_class = "steps"
-# a width tag is read between 0.5 m (a single-file trail) and 10 m (a promenade); wider is an area
 width_valid = [0.5, 10.0]
-# when none is stated: the median this place's paths of the class state, else the guides' value:
-# footway and path 1.5 m (DfT Inclusive Mobility 2021 4.2: 2.0 m preferred, 1.5 m minimum), cycleway
-# 2.5 m (DfT LTN 1/20 table 5-2: one-way 2.0 m, two-way 3.0 m), bridleway 3.0 m (BHS: 3 m for two
-# horses to pass), steps 1.5 m (as footways), separately mapped sidewalk lines as street.toml
-# sidewalk_width
 width = { footway = { measure = "median", kind = "path", attr = "width", where = { class = "footway" }, valid = [0.5, 10.0], min_samples = 5, default = 1.5 }, path = { measure = "median", kind = "path", attr = "width", where = { class = "path" }, valid = [0.5, 10.0], min_samples = 5, default = 1.5 }, cycleway = { measure = "median", kind = "path", attr = "width", where = { class = "cycleway" }, valid = [0.5, 10.0], min_samples = 5, default = 2.5 }, bridleway = { measure = "median", kind = "path", attr = "width", where = { class = "bridleway" }, valid = [0.5, 10.0], min_samples = 5, default = 3.0 }, steps = { measure = "median", kind = "path", attr = "width", where = { class = "steps" }, valid = [0.5, 10.0], min_samples = 5, default = 1.5 }, sidewalk = { measure = "median", kind = "road", attr = "sidewalk:width|sidewalk_width", valid = [0.8, 6.0], min_samples = 5, default = 1.5 } }
-# when no surface is stated: the one this place's paths of the class most often state
 usual = { footway = { measure = "mode", kind = "path", attr = "surface", where = { class = "footway" }, min_samples = 10, default = "unknown" }, path = { measure = "mode", kind = "path", attr = "surface", where = { class = "path" }, min_samples = 10, default = "unknown" }, cycleway = { measure = "mode", kind = "path", attr = "surface", where = { class = "cycleway" }, min_samples = 10, default = "unknown" }, bridleway = { measure = "mode", kind = "path", attr = "surface", where = { class = "bridleway" }, min_samples = 10, default = "unknown" }, steps = { measure = "mode", kind = "path", attr = "surface", where = { class = "steps" }, min_samples = 10, default = "unknown" }, sidewalk = { measure = "mode", kind = "sidewalk", attr = "surface", min_samples = 10, default = "unknown" } }
-# OSM surface values (OSM wiki Key:surface) -> surface kinds the map uses (defs/render/palette.toml)
 surface = [
   ["asphalt|chipseal", "asphalt"],
   ["concrete|concrete:*", "concrete"],
@@ -30,27 +19,14 @@ surface = [
   ["woodchips|bark_mulch|mulch", "mulch"],
 ]
 default_surface = "walk"
-# OSM area:highway=footway / highway=pedestrian areas (claims "paved_area"): a path running in one
-# (half its length inside) takes its width, twice its area over its outline, at most 8 m (wider is a
-# plaza, not a path)
 area_kind = "paved_area"
 area_class = "footway|pedestrian"
 area_max = 8.0
 area_share = 0.5
-# a sidewalk line drawn up to 0.5 m beyond the street's band is the street's (hand-traced OSM ways
-# on 20 cm imagery sit within about half a metre: Haklay 2010, OSM positional accuracy); pieces of
-# less than 2 m length are slivers; lines sampled every metre
 slack = 0.5
 min_len = 2.0
 sample = 1.0
 
-# steps (OSM highway=steps; step_count when stated): riser 0.17 m and going 0.28 m (IBC 2021
-# 1011.5.2: riser 4-7 in = 0.10-0.18 m, tread 11 in min = 0.28 m; UK Approved Document K table 1.1
-# public stair: rise 150-170 mm, going 280-425 mm); a computed riser outside 0.10-0.22 m is not
-# believed. Handrails: mapped barrier=handrail lines within 1 m of a side; else where the stair rises
-# more than 0.6 m (Approved Document K 1.34: handrails where the rise exceeds 600 mm), on both sides
-# when wider than 1 m (K 1.36), one side otherwise; rails 0.9 m high (K 1.37: 900-1000 mm on flights;
-# IBC 1014.2: 34-38 in = 0.86-0.97 m)
 [steps]
 riser = 0.17
 going = 0.28
@@ -62,17 +38,12 @@ rail_rise = 0.6
 both_width = 1.0
 rail_height = 0.9
 
-# pitches (OSM leisure=pitch, sport=*; claims "leisure_area"): the rulebook's field, scaled down to
-# the outline when it is smaller; lines 0.05-0.12 m wide (IFAB Law 1: at most 12 cm; FIBA: 5 cm;
-# ITF rule 1: 2.5-5 cm, base line 10 cm) -> 0.08 m; circles of 24 sides
 [pitch]
 kind = "leisure_area"
 type_pat = "pitch"
 line_width = 0.08
 mapped = ["goal", "soccer_goal", "basketball_hoop", "hoop"]
 sides = 24
-# soccer: IFAB Laws of the Game 2024/25 Law 1: international 100-110 x 64-75 m, FIFA recommends
-# 105 x 68; centre circle 9.15 m; penalty area 16.5 m deep, 40.32 m wide; goals 2.44 m high (Law 1.10)
 [pitch.sport.soccer]
 size = [105.0, 68.0]
 halfway = true
@@ -81,8 +52,6 @@ box_ = [16.5, 40.32]
 arc = 0.0
 equipment = "goal"
 height = 2.44
-# basketball: FIBA Official Basketball Rules 2024 art. 2: 28 x 15 m, centre circle radius 1.80 m,
-# restricted area 5.80 m deep and 4.90 m wide, three-point line 6.75 m from the basket; ring 3.05 m
 [pitch.sport.basketball]
 size = [28.0, 15.0]
 halfway = true
@@ -91,8 +60,6 @@ box_ = [5.8, 4.9]
 arc = 6.75
 equipment = "basketball_hoop"
 height = 3.05
-# tennis: ITF Rules of Tennis rule 1: doubles court 23.77 x 10.97 m; the net across the middle (the
-# halfway line); its posts are not ends' equipment
 [pitch.sport.tennis]
 size = [23.77, 10.97]
 halfway = true
@@ -101,7 +68,6 @@ box_ = [0.0, 0.0]
 arc = 0.0
 equipment = ""
 height = 0.0
-# handball: IHF Rules of the Game rule 1: 40 x 20 m, goals 2 m high (goal area arcs not drawn)
 [pitch.sport.handball]
 size = [40.0, 20.0]
 halfway = true
@@ -110,7 +76,6 @@ box_ = [0.0, 0.0]
 arc = 0.0
 equipment = "goal"
 height = 2.0
-# volleyball: FIVB Official Volleyball Rules 2025-2028 rule 1.1: 18 x 9 m, net across the middle
 [pitch.sport.volleyball]
 size = [18.0, 9.0]
 halfway = true
@@ -119,7 +84,6 @@ box_ = [0.0, 0.0]
 arc = 0.0
 equipment = ""
 height = 0.0
-# multi-sport court (OSM sport=multi): futsal / handball / multi-use games area, 40 x 20 m (FIFA Futsal Laws of the Game Law 1: 38-42 x 20-25 m, goals 2 m high)
 [pitch.sport.multi]
 size = [40.0, 20.0]
 halfway = true

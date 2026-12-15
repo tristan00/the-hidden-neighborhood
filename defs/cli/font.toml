@@ -1,9 +1,3 @@
-# The 5 x 7 dot-matrix face the review sheets write their legends and labels in
-# (crates/cli/src/sheet.rs). Glyph shapes after the 5 x 7 character set of the Hitachi HD44780U
-# character generator ROM (HD44780U datasheet, table 4, ROM code A00), drawn here row by row:
-# '#' a dot, '.' none. Lower-case text is written in capitals; '_' is written as a space; a
-# character with no glyph here is written as a space.
-
 [glyph]
 "A" = [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"]
 "B" = ["####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."]

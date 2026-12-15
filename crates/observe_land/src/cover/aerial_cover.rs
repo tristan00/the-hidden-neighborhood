@@ -1,9 +1,3 @@
-//! Aerial land cover: a grid over the map giving, per cell, what the imagery and models show
-//! (tree, grass, paved, bare, water, ...). Layers are read from any raster source (an index such as
-//! NDVI from multispectral imagery, canopy height, a segmentation model's class). Classes are
-//! defined by conditions on layers in `defs/concepts/aerial_cover.toml`; the first class whose
-//! conditions all hold wins. A threshold may be `"otsu"`: split at the place's own histogram.
-
 use map::gx;
 use map::raster::Raster;
 use observe::world::World;
@@ -16,24 +10,16 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields)]
 struct Layer {
     name: String,
-    /// a raster, read by `expr` ...
     #[serde(default)]
     raster: String,
-    /// a band name, or "ndvi" (nir, red), "ndwi" (green, nir), "luma" (red, green, blue), "exg" (2g - r - b), "warmth" (r + g - 2b)
     #[serde(default)]
     expr: String,
-    /// ... or mapped areas of this kind: 1 inside one, 0 elsewhere
     #[serde(default)]
     facts: String,
-    /// each cell takes the largest value within this many metres (a square window): what stands
-    /// near enough to cast a shadow on it
     #[serde(default)]
     max_within: f64,
-    /// a categorical layer: these names, by value
     #[serde(default)]
     classes: Vec<String>,
-    /// ... or the names of this defs file's `classes` list (one list shared with the sources that
-    /// write the raster, e.g. "land_cover" for defs/land_cover.toml)
     #[serde(default)]
     classes_from: String,
 }
@@ -54,13 +40,10 @@ enum Bound {
 #[serde(deny_unknown_fields)]
 struct ClassDef {
     name: String,
-    /// layer -> [low, high) for numeric layers
     #[serde(default)]
     range: BTreeMap<String, [Bound; 2]>,
-    /// layer -> "a|b" for categorical layers
     #[serde(default)]
     is: BTreeMap<String, String>,
-    /// the class applies only where these layers are missing (a fallback for places without them)
     #[serde(default)]
     absent: Vec<String>,
 }
@@ -72,9 +55,7 @@ struct Def {
     layer: Vec<Layer>,
     class: Vec<ClassDef>,
     otsu_bins: usize,
-    /// the class of cells no rule matches
     unknown: String,
-    /// classes that are tree crowns: under them a leaf-off image shows the ground (Cover.under)
     crown_classes: Vec<String>,
 }
 
@@ -129,7 +110,6 @@ impl Expr {
     }
 }
 
-/// 1D sliding-window maximum over finite values with half-width k (O(n) monotonic deque)
 fn max_1d(src: impl Fn(usize) -> f32, mut dst: impl FnMut(usize, f32), n: usize, k: usize, dq: &mut std::collections::VecDeque<(usize, f32)>) {
     dq.clear();
     let mut r = 0usize;
@@ -152,16 +132,13 @@ fn max_1d(src: impl Fn(usize) -> f32, mut dst: impl FnMut(usize, f32), n: usize,
     }
 }
 
-/// each cell's largest finite value within k cells (a square window), along rows then columns
 fn max_filter(v: &[f32], n: usize, k: usize) -> Vec<f32> {
     use rayon::prelude::*;
-    // pass 1: along rows into transposed layout so pass 2 reads contiguously
     let mut row_max = vec![f32::NAN; n * n];
     row_max.par_chunks_mut(n).enumerate().for_each_init(std::collections::VecDeque::new, |dq, (a, out)| {
         let row = &v[a * n..(a + 1) * n];
         max_1d(|c| row[c], |b, val| out[b] = val, n, k, dq);
     });
-    // pass 2: along columns in parallel (one column per task into a local buffer, then transposed or row-wise)
     let cols: Vec<Vec<f32>> = (0..n)
         .into_par_iter()
         .map_init(std::collections::VecDeque::new, |dq, a| {
@@ -179,7 +156,6 @@ fn max_filter(v: &[f32], n: usize, k: usize) -> Vec<f32> {
     out
 }
 
-/// Otsu's threshold over finite values (optionally masked by `within`), without allocating a copy
 fn otsu(v: &[f32], within: Option<&[bool]>, bins: usize) -> (Option<f64>, usize) {
     let (mut lo, mut hi, mut n) = (f64::MAX, f64::MIN, 0usize);
     for (i, &x) in v.iter().enumerate() {
@@ -231,7 +207,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let mut layers: BTreeMap<String, Vec<f32>> = BTreeMap::new();
     let mut cats: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for l in &present {
-        // first present source for a layer name wins (e.g. lidar before dem)
         if layers.contains_key(&l.name) {
             continue;
         }
@@ -273,9 +248,6 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         layers.insert(l.name.clone(), v);
     }
-    // thresholds
-    // "otsu": split the layer's histogram over the map; "otsu_within": over the cells meeting the
-    // class's categorical conditions only
     let bound = |c: &str, layer: &str, b: &Bound, within: Option<&[bool]>, layers: &BTreeMap<String, Vec<f32>>, w: &mut World| -> Result<Option<f64>> {
         Ok(match b {
             Bound::Num(x) => Some(*x),
@@ -297,7 +269,6 @@ pub fn run(w: &mut World) -> Result<()> {
             Bound::Word(s) => bail!("aerial_cover: unknown bound {s:?} for {c}.{layer}"),
         })
     };
-    // one name may have several classes (ways of being seen): each class marks its name's index
     let mut names: Vec<String> = vec![];
     for c in &d.class {
         if !names.contains(&c.name) {
@@ -342,7 +313,6 @@ pub fn run(w: &mut World) -> Result<()> {
                 }
             }
         }
-        // a class with no usable condition never matches (its layers are missing here)
         if !usable || (rng.is_empty() && is.is_empty()) {
             rules.push((vec![(String::new(), f64::INFINITY, f64::NEG_INFINITY)], vec![]));
         } else {
@@ -350,7 +320,6 @@ pub fn run(w: &mut World) -> Result<()> {
         }
     }
     let crown: Vec<bool> = d.class.iter().map(|c| d.crown_classes.contains(&c.name)).collect();
-    // resolve layer references once so classification never touches BTreeMap per pixel
     let resolved: Vec<(u8, bool, Vec<(&[f32], f64, f64)>, Vec<(&[f32], Vec<f32>)>)> = rules
         .iter()
         .enumerate()
@@ -403,7 +372,6 @@ pub fn run(w: &mut World) -> Result<()> {
         let dir = std::path::Path::new(&dir);
         std::fs::create_dir_all(dir)?;
         let mut img = format!("P5\n{} {}\n255\n", cov.nx, cov.ny).into_bytes();
-        // rows north first
         for j in (0..cov.ny).rev() {
             img.extend(&cov.class[j * cov.nx..(j + 1) * cov.nx]);
         }

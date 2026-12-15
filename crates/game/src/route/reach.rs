@@ -1,12 +1,8 @@
-//! Reach for one body: the walk grid's parts joined through the route links the body can use.
-//! `Reach::joined(a, b)` is then a lookup, for a hundred animals asking every step.
-
 use crate::body::Body;
 use crate::grid::pass::Walker;
 use crate::path;
 use map::game::{Link, Route};
 
-/// whether a body can use a link (from a to b, or both ways when the link says so)
 pub fn usable(l: &Link, r: &Route, b: &Body) -> bool {
     let fits = l.width <= 0.0 || b.width <= l.width;
     let to_slope = |n: usize| r.nodes[n].slope <= b.roof_pitch || r.nodes[n].kind != "roof";
@@ -25,7 +21,6 @@ pub fn usable(l: &Link, r: &Route, b: &Body) -> bool {
     }
 }
 
-/// union-find with path halving
 pub struct Sets(Vec<usize>);
 impl Sets {
     pub fn new(n: usize) -> Sets {
@@ -47,12 +42,10 @@ impl Sets {
     }
 }
 
-/// a body's reach: set ids over grid parts (first `parts` ids) and route nodes (after them)
 pub struct Reach {
     pub part: Vec<u32>,
     pub nparts: usize,
     pub sets: Sets,
-    /// the grid cell each ground-standing route node resolves to, for this body
     pub node_cell: Vec<Option<usize>>,
 }
 
@@ -77,7 +70,6 @@ impl Reach {
         }
         Reach { part, nparts, sets, node_cell }
     }
-    /// the set a cell belongs to (None where the body cannot stand)
     pub fn of_cell(&mut self, k: usize) -> Option<usize> {
         let p = *self.part.get(k)?;
         (p != u32::MAX).then(|| self.sets.find(p as usize))

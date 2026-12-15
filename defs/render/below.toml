@@ -1,30 +1,16 @@
-# What lies below and inside, in the game view only (crates/render/src/play/below.rs).
-
-# the body counts as below the ground once its feet are 0.3 m under it (a pipe's top at a shallow
-# storm drain's cover depth is deeper; under a kerb it is not yet below)
 under = 0.3
-# drains and dens drawn within 25 m of the body, redrawn after it moves 2 m
 reach = 25.0
 step = 2.0
-# the hole: 8.5 m round the body (the remote client's CUT_RADIUS), its soil wall going 1 m under the
-# deepest pipe drawn; 16 sides to a tube
 hole = 8.5
 soil_below = 1.0
 sides = 16
 drains = ["storm_drain", "sewer"]
-# concrete pipe: walls 1/12 of the bore are typical; a fixed 50 mm here (BS EN 1916 walls for
-# 300-600 mm bores run 40-75 mm); joints every 2.5 m (standard concrete pipe lengths 2.5 m, BS EN
-# 1916), the socket collar 0.15 m long standing 30 mm proud
 wall = 0.05
 joint = 2.5
 collar = 0.15
 lip = 0.03
-# dry-weather flow: water a fifth of the bore deep (by eye: a trickle in a storm drain)
 water = 0.2
-# a manhole chamber 1.2 m inside (BS EN 752 / Sewers for Adoption: 1200 mm chambers for pipes to
-# 375 mm)
 chamber = 1.2
-# a 3000 lm work light (a typical LED site lamp) reaching 15 m, 1 m over the body
 light = 3000.0
 light_range = 15.0
 light_lift = 1.0
@@ -32,10 +18,6 @@ pipe_colour = [150, 148, 140]
 water_colour = [60, 70, 65]
 soil_colour = [95, 75, 55]
 
-# Dens: drawn within 6 m of their entrance; their insides by kind (defs/game/wildlife.toml kinds).
-# Sizes from the den accounts the game's den rows cite (DR1-DR3), rounded: a roof void's corner
-# behind the eave hole, a flue's 0.25 m bore, a trunk hollow, a drey's 0.4 m ball, a crawl space
-# 0.5 m high, an earth's or burrow's tunnel to its chamber, a sett's tunnels to a larger chamber
 den_reach = 6.0
 [den.roof]
 shape = "box"

@@ -1,18 +1,11 @@
-//! Hedges seen from above: vegetation of hedge height in the canopy model and the aerial cover.
-//! Along lot lines, a run of lot line with such vegetation within reach (and nothing of tree
-//! height close by: a crown's tapering edge is no hedge). Anywhere, a narrow, long, well-filled
-//! strip of it (LOT44, VEG75): its long axis is the hedge, its height the canopy's along it.
-
 use super::def::{Hedge, Strip};
 use map::grid::Mask;
 use map::gx::{self, P};
 use observe::world::World;
 use geo::Contains;
 
-/// (line, height or 0 when unseen, lot)
 pub(super) type Found = (Vec<P>, f64, Option<usize>);
 
-/// hedges along lot lines; None without a canopy raster or aerial cover
 pub(super) fn along_lots(w: &World, d: &Hedge, taken: &[Vec<P>]) -> Option<Vec<Found>> {
     let r = w.raster(&d.canopy)?;
     let cov = w.cover.as_ref()?;
@@ -35,7 +28,6 @@ pub(super) fn along_lots(w: &World, d: &Hedge, taken: &[Vec<P>]) -> Option<Vec<F
             let mut cur: Vec<P> = vec![];
             let mut runs: Vec<Vec<P>> = vec![];
             for s in ring.windows(2) {
-                // each shared lot line once
                 if done.iter().any(|(a, b)| gx::dist(*a, s[1]) < eps && gx::dist(*b, s[0]) < eps) {
                     if cur.len() >= 2 {
                         runs.push(std::mem::take(&mut cur));
@@ -48,7 +40,6 @@ pub(super) fn along_lots(w: &World, d: &Hedge, taken: &[Vec<P>]) -> Option<Vec<F
                 for k in 0..n {
                     let (a, b) = (gx::lerp(s[0], s[1], k as f64 / n as f64), gx::lerp(s[0], s[1], (k + 1) as f64 / n as f64));
                     let m = gx::lerp(a, b, 0.5);
-                    // vegetation over the carriageway is a crown over the road, not a hedge
                     if w.in_bounds(m) && hedge_at(m) && !near_taken(m) && !w.net.carriage.contains(&geo::Point(m)) {
                         if cur.is_empty() {
                             cur.push(a);
@@ -73,7 +64,6 @@ pub(super) fn along_lots(w: &World, d: &Hedge, taken: &[Vec<P>]) -> Option<Vec<F
     Some(out)
 }
 
-/// what a strip of cells is: (centreline, mean width) when it is narrow, long and well filled
 pub(super) fn strip_line(d: &Strip, area: f64, cells: &geo::MultiPolygon) -> Option<(Vec<P>, f64)> {
     let (c, u, hl, hw) = gx::obb(cells)?;
     let len = 2.0 * hl;
@@ -85,7 +75,6 @@ pub(super) fn strip_line(d: &Strip, area: f64, cells: &geo::MultiPolygon) -> Opt
     (width <= d.max_width && len >= d.min_len && len >= d.elongation * width && fill >= d.fill).then(|| (vec![gx::sub(c, gx::mul(u, hl)), gx::add(c, gx::mul(u, hl))], width))
 }
 
-/// hedges from narrow strips of hedge-high vegetation; None without the canopy raster or the cover
 pub(super) fn strips(w: &World, d: &Strip, keep_out: &geo::MultiPolygon) -> Option<Vec<Found>> {
     let (r, band) = d.canopy.iter().find_map(|(r, b)| w.raster(r).and_then(|r| Some((r, r.band(b)?))))?;
     let cov = w.cover.as_ref()?;
@@ -130,4 +119,3 @@ pub(super) fn strips(w: &World, d: &Strip, keep_out: &geo::MultiPolygon) -> Opti
     }
     Some(out)
 }
-

@@ -1,24 +1,9 @@
-# Climate facts computed from a place's monthly climatology (sources `climatology` adapter).
-
-# A frost month: a month in which the mean year has frost (minimum below 0 C) on at least this
-# many days; the plain reading of "a month with frost" applied to NASA POWER's FROST_DAYS
-# climatology (mean frost days per month).
 frost_month_days = 1.0
 
-# Koppen-Geiger class by the rule of Peel, Finlayson and McMahon (2007), "Updated world map of
-# the Koppen-Geiger climate classification", Hydrol. Earth Syst. Sci. 11, 1633-1644, Table 1,
-# applied in the order of Beck et al. (2018), "Present and future Koppen-Geiger climate
-# classification maps at 1-km resolution", Sci. Data 5:180214 (their code: E first, then B, then
-# A, C, D). Temperatures in C, precipitation in mm.
 [koppen]
-# the two half-years Peel compares for summer and winter: AMJJAS and ONDJFM (months 1-12); summer
-# is the warmer of the two
 half_years = [[4, 5, 6, 7, 8, 9], [10, 11, 12, 1, 2, 3]]
-# E (polar): hottest month below 10; ET when above 0, else EF
 polar_thot = 10.0
 tundra_thot = 0.0
-# B (arid): MAP < 10 x Pthreshold; BW when MAP < 5 x Pthreshold; h when MAT >= 18, else k.
-# Pthreshold = 2 x MAT, + 28 when 70 % of MAP falls in summer, + 0 when 70 % falls in winter, else + 14
 arid_factor = 10.0
 desert_factor = 5.0
 hot_arid_mat = 18.0
@@ -26,19 +11,15 @@ pthreshold_mat_factor = 2.0
 pthreshold_share = 0.7
 pthreshold_summer_add = 28.0
 pthreshold_neither_add = 14.0
-# A (tropical): coldest month >= 18; Af when the driest month has >= 60; Am when it has >= 100 - MAP/25
 tropical_tcold = 18.0
 af_pdry = 60.0
 am_intercept = 100.0
 am_map_divisor = 25.0
-# C (temperate) when hottest > 10 and 0 < coldest < 18; D (cold) when hottest > 10 and coldest <= 0
 temperate_thot = 10.0
 cold_tcold = 0.0
-# s: driest summer month < 40 and < wettest winter month / 3; w: driest winter month < wettest summer month / 10
 dry_summer_p = 40.0
 dry_summer_divisor = 3.0
 dry_winter_divisor = 10.0
-# a: hottest >= 22; b: at least 4 months above 10; c: 1 to 3 months above 10; d (D only): coldest < -38
 hot_summer_thot = 22.0
 warm_month_t = 10.0
 warm_summer_months = 4

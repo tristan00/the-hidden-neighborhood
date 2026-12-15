@@ -1,6 +1,3 @@
-//! Buildings and roofs: footprints clear of carriageways and of each other; roof heights in order,
-//! materials that fit the roof's form, a ridge direction where the form has a ridge.
-
 use super::scene::{pts, Scene};
 use super::{Check, Def};
 use map::claims::matches;
@@ -11,15 +8,10 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BuildingsDef {
-    /// roof forms with no slope
     pub flat_roofs: String,
-    /// roof forms whose ridge runs one way (the map gives its direction)
     pub ridge_roofs: String,
-    /// roof materials that shed water only on a slope
     pub slope_materials: String,
-    /// the lowest clear height (m) of a storey people live in
     pub min_storey: f64,
-    /// the inferred attributes that size a building's storeys
     pub sized_by: String,
 }
 
@@ -27,8 +19,6 @@ pub(crate) fn checks(s: &Scene, d: &Def) -> Vec<Check> {
     vec![clear_of_carriageways(s, d), no_overlap(s, d), roof_heights(s, d), storeys(s, d), roof_materials(s, d), ridge_direction(s, d)]
 }
 
-/// buildings clear of carriageways: the failure names the street whose carriageway covers it and
-/// whether its width was stated or inferred
 fn clear_of_carriageways(s: &Scene, d: &Def) -> Check {
     let c = &d.common;
     let mut k = Check::new("buildings clear of carriageways", format!("hard: more than {} m² on a carriageway", c.overlap_area));
@@ -45,7 +35,6 @@ fn clear_of_carriageways(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// footprints never overlap: one building per spot
 fn no_overlap(s: &Scene, d: &Def) -> Check {
     let c = &d.common;
     let mut k = Check::new("buildings do not overlap", format!("hard: two footprints sharing more than {} m²", c.overlap_area));
@@ -67,7 +56,6 @@ fn no_overlap(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// one roofed volume: the building's own (when it has no parts) and each part
 struct Volume<'a> {
     what: String,
     base: f64,
@@ -91,13 +79,9 @@ fn volumes<'a>(s: &Scene<'a>) -> Vec<Volume<'a>> {
     out
 }
 
-/// heights in order: base under eave, eave at or under ridge; a flat roof's ridge is its eave, a
-/// sloped roof's ridge stands above its eave (never clamped: a ridge equal to the eave on a gabled
-/// roof is a lost roof height)
 fn roof_heights(s: &Scene, d: &Def) -> Check {
     let flat = &d.buildings.flat_roofs;
     let mut k = Check::new("roof heights in order", format!("hard: base above eave, eave above ridge, a flat roof ({flat}) with ridge above eave, a sloped roof with ridge at eave"));
-    // heights are written to the map's decimals: one unit of the last decimal is equal
     let e = 1.0 / map::units::decimal_scale(gx::gd().decimals);
     for v in volumes(s) {
         k.tested += 1;
@@ -120,8 +104,6 @@ fn roof_heights(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// a home's storeys under its eave are each at least a habitable room's height. A height or storey
-/// count the builder inferred fails; two sources that disagree are flagged
 fn storeys(s: &Scene, d: &Def) -> Check {
     let b = &d.buildings;
     let mut k = Check::new("home storeys at least a room high", format!("hard (height or storeys inferred) / soft (both from sources): a home whose eave over its base, shared among its storeys, is under {} m a storey", b.min_storey));
@@ -136,7 +118,6 @@ fn storeys(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// a roof material that sheds water only on a slope is not on a flat roof
 fn roof_materials(s: &Scene, d: &Def) -> Check {
     let b = &d.buildings;
     let mut k = Check::new("roof materials fit the roof form", format!("hard: {} on a flat roof ({})", b.slope_materials, b.flat_roofs));
@@ -149,7 +130,6 @@ fn roof_materials(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// a roof whose ridge runs one way has that way
 fn ridge_direction(s: &Scene, d: &Def) -> Check {
     let b = &d.buildings;
     let mut k = Check::new("ridged roofs have a ridge direction", format!("hard: a {} roof with no ridge direction", b.ridge_roofs));

@@ -1,10 +1,3 @@
-//! The facade colour difference of a side-by-side row (EVL-030): where both the photo's
-//! segmentation and the map's ray cast show a building (the check's label panels,
-//! photos/<service>/<id>.png), the mean colour of the photo there and of the render there, each
-//! white-balanced on its own road (the road's mean made neutral grey), compared as CIE76 delta E in
-//! CIELAB. A reported finding only: render colours are never tuned on it (tuning on the
-//! verification photos is the banned eval-photo tuning). Values in defs/photos.toml [difference].
-
 use image::RgbImage;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -13,23 +6,16 @@ use std::path::Path;
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DifferenceDef {
-    /// the label groups compared and balanced on
     building: String,
     road: String,
-    /// fewer pixels than this on either side: no difference reported for the row
     min_px: usize,
-    /// sRGB decoding (IEC 61966-2-1): 8-bit full scale, the linear segment's end and slope, the
-    /// curve's offset and exponent
     full: f64,
     knee: f64,
     slope: f64,
     offset: f64,
     gamma: f64,
-    /// linear sRGB to CIE XYZ (rows X, Y, Z) and the D65 white point
     to_xyz: [[f64; 3]; 3],
     white: [f64; 3],
-    /// CIELAB (CIE 15:2004): the cube root's threshold (6/29)^3, the linear part's slope and
-    /// offset, and the L, a, b scales and L's offset
     epsilon: f64,
     kappa: f64,
     lab_offset: f64,
@@ -51,7 +37,6 @@ fn mean(img: &RgbImage, mask: &[bool]) -> Option<[f64; 3]> {
     (n > 0).then(|| s.map(|v| v / n as f64))
 }
 
-/// a colour with its road made neutral: each channel scaled by the road's grey over its own
 fn balance(c: [f64; 3], road: [f64; 3]) -> [f64; 3] {
     let grey = road.iter().sum::<f64>() / road.len() as f64;
     [0, 1, 2].map(|k| if road[k] > 0.0 { c[k] * grey / road[k] } else { c[k] })
@@ -68,7 +53,6 @@ fn lab(c: [f64; 3], d: &DifferenceDef) -> [f64; 3] {
     [d.scale[0] * fy - d.l_offset, d.scale[1] * (fx - fy), d.scale[2] * (fy - fz)]
 }
 
-/// the row's difference: the panel the check wrote for the photo, and the render beside it
 pub(crate) fn row(panel: &Path, render: &Path, colours: &std::collections::BTreeMap<String, [u8; 3]>, d: &DifferenceDef) -> Option<Value> {
     let p = image::open(panel).ok()?.to_rgb8();
     let (w, h3) = p.dimensions();

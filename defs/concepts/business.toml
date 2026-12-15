@@ -1,19 +1,6 @@
-# Businesses (crates/observe_buildings/src/business.rs): shops, offices, crafts, restaurants mapped
-# as points (sources/osm.json and sources/overture_places.json `shop` rules).
 kinds = "shop"
-# what a business keeps, as the manifests name it (OSM brand, brand:wikidata, opening_hours,
-# cuisine, drive_through, outdoor_seating, takeaway, entrance, brand:colour / colour; Overture
-# brand.names.primary, brand.wikidata)
 attrs = ["brand", "brand_wikidata", "opening_hours", "cuisine", "drive_through", "outdoor_seating", "takeaway", "entrance", "colour"]
-# a point outside every building belongs to the nearest building within this distance: a point
-# mapped in front of its shop stands on the forecourt or the pavement, and a pavement plus a
-# forecourt is within it (the earlier version's MATCH_M, remote brands.rs:252-263, checked on its
-# 12 places' shops)
 match_m = 20.0
 home_classes = "house|outbuilding"
-# two sources' points for one business: Overture places are geocoded from addresses and listings,
-# often to the parcel's or the street's address point rather than the shop's door; the earlier
-# version matched them within this distance (remote brands.rs:216-251)
 dedupe_m = 60.0
-# brand registers (the Name Suggestion Index, Wikidata logo colours) arrive as claims of this kind
 brand_kind = "brand"

@@ -1,9 +1,3 @@
-//! Tileable noise for the texture painter: a hash of lattice points, value noise and its fractal
-//! sum (fbm), and Worley cells. Every function takes a period in lattice cells so the result wraps
-//! at the edge of the tile.
-
-/// Wellons' lowbias32 integer hash (C. Wellons, "Prospecting for Hash Functions", 2018): shifts
-/// and multipliers of the best two-round 32-bit hash his search found
 const LOWBIAS32: (u32, u32, u32, u32, u32) = (16, 0x7feb_352d, 15, 0x846c_a68b, 16);
 
 fn mix(mut x: u32) -> u32 {
@@ -15,7 +9,6 @@ fn mix(mut x: u32) -> u32 {
     x ^ (x >> c)
 }
 
-/// a lattice point's value in 0..1
 pub fn hash(x: i32, y: i32, seed: u32) -> f32 {
     (mix(x as u32 ^ mix(y as u32 ^ mix(seed))) as f64 / u32::MAX as f64) as f32
 }
@@ -24,7 +17,6 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-/// Hermite smoothstep from a to b
 pub fn smooth(a: f32, b: f32, x: f32) -> f32 {
     if b <= a {
         return if x >= a { 1.0 } else { 0.0 };
@@ -33,7 +25,6 @@ pub fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (2.0 * (1.0 - t) + 1.0)
 }
 
-/// value noise at (x, y) in lattice cells, wrapping every (px, py) cells
 pub fn value(x: f32, y: f32, px: i32, py: i32, seed: u32) -> f32 {
     let (i, j) = (x.floor(), y.floor());
     let (u, v) = (smooth(0.0, 1.0, x - i), smooth(0.0, 1.0, y - j));
@@ -41,8 +32,6 @@ pub fn value(x: f32, y: f32, px: i32, py: i32, seed: u32) -> f32 {
     lerp(lerp(h(0, 0), h(1, 0), u), lerp(h(0, 1), h(1, 1), u), v)
 }
 
-/// fractal value noise over the unit tile (u, v in 0..1): `octaves` octaves, the first with
-/// (fx, fy) cells across, each next one twice as fine at half the weight; 0..1
 pub fn fbm(u: f32, v: f32, fx: i32, fy: i32, octaves: u32, seed: u32) -> f32 {
     let (mut sum, mut weight, mut total) = (0.0, 1.0, 0.0);
     for o in 0..octaves {
@@ -58,12 +47,9 @@ pub fn fbm(u: f32, v: f32, fx: i32, fy: i32, octaves: u32, seed: u32) -> f32 {
     }
 }
 
-/// the Worley cell a point of the unit tile falls in, with (fx, fy) cells across
 pub struct Cell {
-    /// distance to the nearest seed and from the cell's edge (in cells)
     pub near: f32,
     pub edge: f32,
-    /// the cell's own value 0..1
     pub id: f32,
 }
 
@@ -86,6 +72,5 @@ pub fn cells(u: f32, v: f32, fx: i32, fy: i32, jitter: f32, seed: u32) -> Cell {
             }
         }
     }
-    // half the gap between the two nearest seeds: how far inside its cell the point lies
     Cell { near, edge: (second - near) * 0.5, id }
 }

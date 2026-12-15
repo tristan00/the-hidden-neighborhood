@@ -1,16 +1,3 @@
-//! The season plants are in at the place, from its climate normals (facts of kind `climate`:
-//! twelve monthly mean temperatures in degrees Celsius and precipitation totals in millimetres,
-//! January first), never from where the place is:
-//! - leaf-out and leaf fall: the days the mean daily temperature (the monthly normals read as the
-//!   values of mid-month and joined linearly around the year) crosses the growing-season base up and
-//!   down; colouring starts where it falls below the active-growth threshold. A place whose mean never
-//!   falls below the base has no cold season that sets leaf fall (plants stay in leaf);
-//! - dry months: months whose precipitation is below a factor times their temperature (the
-//!   ombrothermic rule of Walter-Lieth climate diagrams); their grass is dry.
-//!
-//! The orthophoto's own leaf state (judged by the tree concept from green crowns) is kept beside it.
-//! A place with no climate evidence has no calendar: the ledger says so.
-
 use map::calendar;
 use map::land::Season;
 use observe::world::World;
@@ -20,26 +7,18 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// fact kind holding the climate normals
     kind: String,
-    /// attribute names for the twelve monthly mean temperatures (C) and precipitation totals (mm)
     temp_attr: String,
     precip_attr: String,
-    /// mean daily temperature (C) above which plants grow
     growing_base: f64,
-    /// mean daily temperature (C) below which deciduous leaves start to colour
     active_base: f64,
-    /// a month is dry when its precipitation (mm) is below this times its mean temperature (C)
     dry_factor: f64,
-    /// a month whose mean temperature (C) is at or under this freezes (frost on walls)
     freezing_c: f64,
 }
 
-/// the days of a common year with their mean temperature, from twelve monthly normals
 fn daily(monthly: &[f64]) -> Vec<f64> {
     let days = calendar::month_days(1);
     let n = days.len();
-    // mid-month days (0-based) around the year
     let mut start = 0.0;
     let mut mid = vec![];
     for d in days {
@@ -50,7 +29,6 @@ fn daily(monthly: &[f64]) -> Vec<f64> {
     (0..year as usize)
         .map(|t| {
             let t = t as f64 + 0.5;
-            // the month whose mid-point is the last at or before t (wrapping)
             let k = (0..n).rev().find(|k| mid[*k] <= t).unwrap_or(n - 1);
             let (a, b) = (k, (k + 1) % n);
             let (ta, tb) = (mid[a], if b == 0 { mid[0] + year } else { mid[b] });
@@ -60,7 +38,6 @@ fn daily(monthly: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-/// the first day (1-based) the series crosses `level` upward (up = true) or downward, around the year
 fn crossing(v: &[f64], level: f64, up: bool) -> Option<u32> {
     let n = v.len();
     (0..n).find(|&i| {
@@ -73,7 +50,6 @@ fn crossing(v: &[f64], level: f64, up: bool) -> Option<u32> {
     }).map(|i| i as u32 + 1)
 }
 
-/// the calendar from monthly normals
 pub fn calendar_of(tmean: &[f64], precip: &[f64], growing: f64, active: f64, dry: f64) -> Season {
     let d = daily(tmean);
     let leaf_out = crossing(&d, growing, true);
@@ -122,7 +98,6 @@ mod tests {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         map::defs::init(&root);
         let mut attrs = BTreeMap::new();
-        // temperate oceanic climate (Netherlands-like monthly normals)
         attrs.insert("t_mean_monthly_c".into(), json!([2.5, 3.0, 6.0, 9.5, 13.5, 16.5, 18.5, 18.0, 14.5, 10.5, 6.0, 3.5]));
         attrs.insert("precip_monthly_mm".into(), json!([70.0, 55.0, 60.0, 45.0, 60.0, 70.0, 80.0, 75.0, 65.0, 70.0, 75.0, 80.0]));
         let mut facts = map::claims::ByKind::default();

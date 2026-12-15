@@ -1,9 +1,3 @@
-//! mapmaker kingdom_map <map dir> <out.png>: each kingdom of the game layer (game.json beside
-//! map.json) printed with its centre, its animals by species (the dens' species and the pets of
-//! the homes in it), its dens by kind, and its food and water by thing kind; and the plan tinted
-//! by kingdom with the dens, food and water marked. What counts as food and water is in
-//! `defs/cli/kingdom_map.toml`; the den marks are the den map's (defs/cli/den_map.toml).
-
 use crate::den_map::{self, count};
 use crate::sheet::{centre, inside, Rgb3, Sheet};
 use crate::{pos, read_game, read_map};
@@ -32,13 +26,11 @@ struct Def {
     pet_roles: Vec<String>,
 }
 
-/// what one kingdom holds
 #[derive(Debug, Default)]
 pub struct Holding<'a> {
     pub centre: Option<Pt>,
     pub area: f64,
     pub dens: Vec<&'a Den>,
-    /// animals by species: one per den, and the homes' pets
     pub animals: BTreeMap<String, usize>,
     pub food: BTreeMap<&'a str, usize>,
     pub water: BTreeMap<&'a str, usize>,
@@ -71,7 +63,6 @@ fn counts<K: std::fmt::Display>(c: &BTreeMap<K, usize>) -> String {
     c.iter().map(|(k, n)| format!("{k} {n}")).collect::<Vec<_>>().join(", ")
 }
 
-/// the printed report
 pub fn report(m: &Map, g: &GameLayer, hs: &[Holding]) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "{}: {} kingdoms, {} dens, {} things, {} homes", m.meta.label, g.kingdoms.len(), g.dens.len(), g.things.len(), g.homes.len());
@@ -188,16 +179,13 @@ fn fold_char(ch: char) -> Option<&'static str> {
     })
 }
 
-/// fold international street/kingdom names to uppercase ASCII glyphs supported by `defs/cli/font.toml`
 pub fn fold_label(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut last_space = true;
     for ch in s.chars() {
-        // drop combining diacritical marks (NFD-decomposed accents)
         if ('\u{0300}'..='\u{036F}').contains(&ch) {
             continue;
         }
-        // Hangul syllables (U+AC00..=U+D7A3) -> simple Revised Romanization
         if ('\u{AC00}'..='\u{D7A3}').contains(&ch) {
             const LEAD: [&str; 19] = ["G", "KK", "N", "D", "TT", "R", "M", "B", "PP", "S", "SS", "", "J", "JJ", "CH", "K", "T", "P", "H"];
             const VOWEL: [&str; 21] = ["A", "AE", "YA", "YAE", "EO", "E", "YEO", "YE", "O", "WA", "WAE", "OE", "YO", "U", "WEO", "WE", "WI", "YU", "EU", "UI", "I"];

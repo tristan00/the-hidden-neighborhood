@@ -1,13 +1,3 @@
-//! Records: what sources state about a building beyond its shape. The building's own claim first
-//! (year built, use, dwellings, storeys below ground and in the roof, and the record facts that have
-//! no field of their own: style, frame, garage, historic, ...). Then the parcel's record (an
-//! assessor's or cadastre's table joined to the parcel's polygon): it belongs to the parcel's main
-//! building (the largest of a class a lot's main building may be, standing mostly on the parcel), and
-//! fills what the building's own sources leave unstated: year built, storeys, dwellings, wall and roof
-//! material (free text read through the code tables in `defs/concepts/record.toml`), style, garage.
-//! A recorded storey count or wall material is observed: the building's guessed heights and wall are
-//! derived again from it.
-
 use crate::building::{self, apply_class, year_of};
 use map::claims::Claim;
 use observe::world::World;
@@ -20,19 +10,13 @@ use std::collections::BTreeSet;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// record facts copied to `Building.record` when a source states them
     record_attrs: Vec<String>,
-    /// the claim kind carrying a parcel's record
     parcel_kind: String,
-    /// a building is on a parcel when at least this share of its footprint lies in it
     on_parcel: f64,
-    /// free-text wall and roof fields read as materials: [word, material], the first word found in
-    /// the text (any case) names it
     wall_words: Vec<(String, String)>,
     roof_words: Vec<(String, String)>,
 }
 
-/// the material a record's free-text field names (the first listed word it contains), if any
 pub fn coded(text: &str, words: &[(String, String)]) -> Option<String> {
     let t = text.to_lowercase();
     words.iter().find(|(w, _)| t.contains(&w.to_lowercase())).map(|(_, m)| m.clone())
@@ -47,7 +31,6 @@ fn val_str(v: &serde_json::Value) -> Option<String> {
     }
 }
 
-/// year built from a claim attribute (accepts both string dates like "1932-05" and JSON numbers like 1932)
 fn claim_year(c: &Claim, keys: &[&str], valid: [i32; 2]) -> Option<i32> {
     keys.iter().find_map(|k| {
         c.s(k)
@@ -56,7 +39,6 @@ fn claim_year(c: &Claim, keys: &[&str], valid: [i32; 2]) -> Option<i32> {
     })
 }
 
-/// the building's own claim: year built, use, dwellings, storeys below ground and in the roof, record facts
 fn own(b: &mut map::schema::Building, c: &Claim, d: &Def, bd: &building::Def) {
     b.year = claim_year(c, &["start_date"], bd.year_valid);
     b.use_ = c.s("use").map(|s| s.to_lowercase()).unwrap_or_default();
@@ -70,7 +52,6 @@ fn own(b: &mut map::schema::Building, c: &Claim, d: &Def, bd: &building::Def) {
     }
 }
 
-/// parcel attribute lookup: checks direct names first, then `building_`-prefixed CAMA/assessor names
 fn parcel_str<'a>(p: &'a Claim, keys: &[&str]) -> Option<&'a str> {
     keys.iter().find_map(|k| p.s(k))
 }
@@ -104,7 +85,6 @@ pub fn run(w: &mut World) -> Result<()> {
     if !unread.is_empty() {
         w.ledger.gap("building start dates stated in a form not read as a year", format!("{} buildings: {:?}", unread.len(), map::ledger::examples(unread.iter())));
     }
-    // the parcels' records, each to its main building
     let parcels: Vec<Claim> = w.facts.get(&d.parcel_kind).iter().filter(|c| c.area().is_some()).cloned().collect();
     let boxes: Vec<Option<geo::Rect>> = w.bld.iter().map(|b| b.poly.bounding_rect()).collect();
     let areas: Vec<f64> = w.bld.iter().map(|b| b.poly.unsigned_area()).collect();
@@ -161,8 +141,6 @@ pub fn run(w: &mut World) -> Result<()> {
                 facts += 1;
             }
         }
-        // stated storeys and materials go on the building's claim, and its guessed values are
-        // derived again from them
         let mut again = false;
         if b.claim.f("levels").is_none() {
             if let Some(l) = parcel_num(p, &["stories", "building_levels"]).filter(|l| *l >= bd.levels_valid[0] && *l <= bd.levels_valid[1]) {
@@ -220,7 +198,6 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("building wall materials from the parcel's record", walls);
     w.ledger.observe("building roof materials from the parcel's record", roofs);
     w.ledger.observe("building record facts (style, frame, garage, ...) from the parcel's record", facts);
-    // distinct mapped address points inside an unsplit building with no stated dwelling count give a lower bound on its units
     let addresses = w.addresses(true);
     let mut addr_units = 0;
     if !addresses.is_empty() {

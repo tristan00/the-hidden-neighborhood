@@ -1,12 +1,3 @@
-//! Rows split into their units. A house footprint that at least a row's number of parcels share (or
-//! two, for a footprint stated to be a row) is one building per parcel (a row mapped as one outline
-//! over its plots): cut at the parcel lines, slivers going to the unit they touch; a detached house
-//! over two plots stays whole. A footprint stated to be a whole terrace (OSM building=terrace) that no parcel
-//! splits is cut along its length into units as wide as the place's own terraced houses (measured from
-//! the rows mapped house by house, at least `min_samples` of them; no width is assumed where too few
-//! are mapped). Each unit is a building of its own, classed like a mapped one (its businesses with
-//! it), marked inferred; it is split before heights are measured, so each unit's top is its own.
-
 use crate::building::{self, Def as BDef};
 use crate::building_attach;
 use crate::touch;
@@ -21,23 +12,16 @@ use std::collections::BTreeSet;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// classes split at parcel lines, and the parcel claims' kind
     classes: String,
     parcel_kind: String,
-    /// a unit is at least this big (m2) and this wide (m, its minimum rectangle's short side)
     min_unit_area: f64,
     min_unit_width: f64,
-    /// and fills at least this share of its minimum rectangle
     min_fill: f64,
-    /// stated types that are a whole row, split by the measured unit width
     row_types: String,
     min_samples: usize,
 }
 
-/// the footprint cut into the given pieces' shapes, pieces below the unit size merged into the kept
-/// piece they touch most (else the largest); None when fewer than two units are left
 fn units(foot: &geo::MultiPolygon, cuts: &[geo::MultiPolygon], d: &Def) -> Option<Vec<geo::MultiPolygon>> {
-    // cuts made disjoint (parcels overlap where one is stacked on another or misdrawn)
     let mut pieces: Vec<geo::MultiPolygon> = vec![];
     let mut taken = gx::empty();
     for c in cuts {
@@ -50,8 +34,6 @@ fn units(foot: &geo::MultiPolygon, cuts: &[geo::MultiPolygon], d: &Def) -> Optio
     let covered = gx::union_all(&pieces);
     let rest = gx::clean(gx::minus(foot, &covered));
     pieces.extend(rest.0.into_iter().map(gx::mp));
-    // a unit is one piece, big, wide, and near enough a rectangle (a row's plots are cut square to
-    // it; a parcel line running diagonally through a house is a misdrawn line, not a party wall)
     let big = |p: &geo::MultiPolygon| p.0.len() == 1 && p.unsigned_area() >= d.min_unit_area && gx::obb(p).is_some_and(|(_, _, hl, hs)| 2.0 * hs >= d.min_unit_width && p.unsigned_area() >= d.min_fill * (2.0 * hl) * (2.0 * hs));
     let (mut kept, small): (Vec<_>, Vec<_>) = pieces.into_iter().partition(big);
     if kept.len() < 2 {
@@ -65,12 +47,10 @@ fn units(foot: &geo::MultiPolygon, cuts: &[geo::MultiPolygon], d: &Def) -> Optio
     Some(kept)
 }
 
-/// strips across the footprint's long axis, split at the given OBB-axis coordinates
 fn strips_at(foot: &geo::MultiPolygon, cuts: &[f64]) -> Vec<geo::MultiPolygon> {
     let Some((c, u, hl, hs)) = gx::obb(foot) else { return vec![] };
     let v = gx::perp(u);
     let at = |s: f64, t: f64| gx::add(c, gx::add(gx::mul(u, s), gx::mul(v, t)));
-    // reach past the rectangle so its edges fall inside the first and last strips
     let pad = hs + 1.0;
     let mut ends = Vec::with_capacity(cuts.len() + 2);
     ends.push(-hl - pad);
@@ -81,7 +61,6 @@ fn strips_at(foot: &geo::MultiPolygon, cuts: &[f64]) -> Vec<geo::MultiPolygon> {
         .collect()
 }
 
-/// strips across the footprint's long axis, n equal strips
 fn strips(foot: &geo::MultiPolygon, n: usize) -> Vec<geo::MultiPolygon> {
     let Some((_, _, hl, _)) = gx::obb(foot) else { return vec![] };
     let w = 2.0 * hl / n as f64;
@@ -89,8 +68,6 @@ fn strips(foot: &geo::MultiPolygon, n: usize) -> Vec<geo::MultiPolygon> {
     strips_at(foot, &cuts)
 }
 
-/// strips across the footprint's long axis at midpoints between distinct house-number address
-/// points arranged along the building, when each consecutive pair is at least `min_w` apart
 fn address_strips(foot: &geo::MultiPolygon, addrs: &[(gx::P, String)], min_w: f64) -> Option<Vec<geo::MultiPolygon>> {
     let (c, u, _, _) = gx::obb(foot)?;
     let mut seen: BTreeSet<&str> = BTreeSet::new();
@@ -117,7 +94,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let ad: building_attach::Def = w.def("building_attach")?;
     let parcels: Vec<geo::MultiPolygon> = w.facts.get(&d.parcel_kind).iter().filter_map(|c| c.area().cloned()).collect();
     let addresses = w.addresses(false);
-    // the place's terraced house widths: houses mapped one by one in rows of at least min_row
     let t = touch::touching(&w.bld, &ad.touch);
     let g = touch::groups(&t);
     let is_house = |b: &Bld| matches(Some(&b.b.class), &ad.house_class) && !matches(b.claim.s("type"), &d.row_types);
@@ -141,8 +117,6 @@ pub fn run(w: &mut World) -> Result<()> {
         let mut split: Option<(Vec<geo::MultiPolygon>, &str)> = None;
         if matches(Some(&b.b.class), &d.classes) || row {
             let near: Vec<geo::MultiPolygon> = parcels.iter().filter(|p| p.intersects(&b.poly)).cloned().collect();
-            // a detached house built over two plots is one house: a row has at least min_row units,
-            // unless its type says it is a row
             let fewest = if row { 2 } else { ad.min_row };
             if near.len() >= fewest {
                 split = units(&b.poly, &near, &d).filter(|u| u.len() >= fewest).map(|u| (u, "split at the parcel lines"));

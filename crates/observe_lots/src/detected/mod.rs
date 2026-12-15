@@ -1,15 +1,3 @@
-//! Detected: what lies in lots that no outline source maps as a building or a lot line, found by
-//! one table of detectors (`defs/concepts/detected.toml`): tagged and registered objects
-//! (`claims`), pools and hot tubs by their colour in the orthophoto (`imagery`), parked cars by the
-//! segmentation's car class (`imagery`), decks, sheds and trampolines by their shape in the lidar's
-//! heights (`lidar`). Each detector measures its features (colour, vegetation index, height and its
-//! spread, the lidar's return density against the ring around, the distance to a house, the share on
-//! a carriageway) and the table's bounds decide. Detections are merged in table order (an earlier
-//! detector's object wins an overlap; a footprint vetoes all but sheds) and drawn as what they are:
-//! pools, hot tubs, decks and parking bays as surfaces, sheds as buildings (outbuildings measured by
-//! the lidar), cars and trampolines as props at their outline's centre and heading. Cars are only ever
-//! the cars the imagery shows, where it shows them, recorded with the imagery they were seen in.
-
 mod claims;
 mod imagery;
 mod lidar;
@@ -23,7 +11,6 @@ use geo::{Area, BooleanOps, BoundingRect, Contains, Intersects, MultiPolygon};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-/// one detector of the table
 #[derive(Deserialize, Clone)]
 #[serde(tag = "how", rename_all = "snake_case", deny_unknown_fields)]
 enum Detector {
@@ -36,9 +23,7 @@ enum Detector {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Merge {
-    /// a detection overlapping an earlier one by this share of the smaller is the same object
     same: f64,
-    /// a detection this much inside a building footprint is part of the building
     in_building: f64,
 }
 
@@ -46,28 +31,23 @@ struct Merge {
 #[serde(deny_unknown_fields)]
 struct Def {
     merge: Merge,
-    /// how each kind is drawn: surface, prop or building
     emit: BTreeMap<String, String>,
     detector: Vec<Detector>,
-    /// the year a kind first shows, read from a class layer (since.rs)
     #[serde(default)]
     since: Option<since::Since>,
 }
 
-/// one detection
 #[derive(Clone, Debug)]
 pub(crate) struct Found {
     pub kind: String,
     pub outline: MultiPolygon,
     pub c: P,
-    /// long axis
     pub u: P,
     pub height: f64,
     pub attrs: BTreeMap<String, String>,
     pub source: String,
 }
 
-/// a piece of cells: area, oriented box (centre, long axis, half length, half width), fill
 pub(crate) struct Shape {
     pub area: f64,
     pub c: P,
@@ -77,7 +57,6 @@ pub(crate) struct Shape {
     pub fill: f64,
 }
 
-/// the shape of a piece from its cells' centres (cell size `cell`)
 pub(crate) fn shape(pts: &[P], cell: f64) -> Option<Shape> {
     let n = pts.len() as f64;
     if pts.is_empty() {
@@ -110,14 +89,12 @@ pub(crate) fn shape(pts: &[P], cell: f64) -> Option<Shape> {
     Some(Shape { area, c, u, hl, hw, fill: area / (2.0 * hl * 2.0 * hw) })
 }
 
-/// the oriented box of a shape as a polygon
 pub(crate) fn rect(s: &Shape) -> MultiPolygon {
     let v = gx::perp(s.u);
     let q = |a: f64, b: f64| gx::add(s.c, gx::add(gx::mul(s.u, a * s.hl), gx::mul(v, b * s.hw)));
     gx::mp(gx::poly(vec![q(-1.0, -1.0), q(1.0, -1.0), q(1.0, 1.0), q(-1.0, 1.0), q(-1.0, -1.0)]))
 }
 
-/// the share of `a` inside `b`
 fn share_in(a: &MultiPolygon, b: &MultiPolygon) -> f64 {
     let aa = a.unsigned_area();
     if aa <= 0.0 || !a.bounding_rect().zip(b.bounding_rect()).is_some_and(|(x, y)| x.intersects(&y)) {
@@ -149,7 +126,6 @@ pub fn run(w: &mut World) -> Result<()> {
             Err(e) => w.ledger.gap(&format!("detected {name}"), e),
         }
     }
-    // merge in table order
     let fps: Vec<(MultiPolygon, geo::Rect)> = w.bld.iter().filter_map(|b| Some((b.poly.clone(), b.poly.bounding_rect()?))).collect();
     let mut kept: Vec<Found> = vec![];
     let (mut same, mut in_bld, mut agreed) = (0, 0, 0);
@@ -193,8 +169,6 @@ fn write(w: &mut World, d: &Def, kept: Vec<Found>) -> Result<()> {
         if let Some(l) = lot {
             *w.lots[l].rec.facts.entry(f.kind.clone()).or_insert_with(|| "0".into()) = (w.lots[l].rec.facts.get(&f.kind).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0) + 1).to_string();
         }
-        // the yard object's record, whatever layer draws it; a model class's piece (seen_in) is sized
-        // by its detector's drawing values, so it is inferred
         let measured = !f.attrs.contains_key("seen_in");
         w.map.yard_objects.push(map::schema::YardObject {
             kind: f.kind.clone(),
@@ -211,7 +185,6 @@ fn write(w: &mut World, d: &Def, kept: Vec<Found>) -> Result<()> {
         match d.emit[&f.kind].as_str() {
             "surface" => w.surface(&f.kind, &f.outline, lot, false, &f.source),
             "prop" => {
-                // a detected prop's point must stay out of buildings and off carriageways
                 let pt = geo::Point(f.c);
                 if w.bld.iter().any(|b| b.poly.contains(&pt)) || (f.kind != "car" && w.net.carriage.contains(&pt)) {
                     continue;
@@ -233,7 +206,6 @@ fn write(w: &mut World, d: &Def, kept: Vec<Found>) -> Result<()> {
                 b.b.roof_material = observe_buildings::roof::material_for(&rd, &b.b.class, &b.b.roof);
                 b.b.inferred.extend(["roof".to_string(), "roof_material".to_string()]);
                 if map::claims::matches(Some(&b.b.roof), &rd.sloped) {
-                    // the lidar measured the top: the roof's guessed rise comes off it, at most half
                     let rise = observe_buildings::roof::guess_height(&rd, half_short).min(f.height * 0.5);
                     b.b.eave = b.b.ridge - rise;
                     b.b.inferred.push("roof_height".into());
@@ -253,7 +225,6 @@ fn write(w: &mut World, d: &Def, kept: Vec<Found>) -> Result<()> {
     Ok(())
 }
 
-/// half length and half width of a detection's outline along its axis
 fn shape_of(f: &Found) -> (f64, f64) {
     let v = gx::perp(f.u);
     let pts: Vec<P> = f.outline.0.iter().flat_map(|p| p.exterior().0.clone()).collect();

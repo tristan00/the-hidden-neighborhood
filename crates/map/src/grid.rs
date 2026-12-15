@@ -1,6 +1,3 @@
-//! Cell masks on a regular grid (the aerial cover's): polygons in, morphology, connected parts,
-//! polygons out.
-
 use crate::gx;
 use geo::{MultiPolygon, Simplify};
 use rayon::prelude::*;
@@ -22,7 +19,6 @@ impl Mask {
     pub fn like(o: &Mask) -> Self {
         Mask::empty(o.nx, o.ny, o.x0, o.y0, o.cell)
     }
-    /// set every cell whose centre lies inside `m` (even-odd scanline fill)
     pub fn fill(&mut self, m: &MultiPolygon, on: bool) {
         let nx = self.nx;
         crate::scan::scan_mp(m, self.x0, self.y0, self.cell, nx, self.ny, |i, j| {
@@ -43,8 +39,6 @@ impl Mask {
     pub fn count(&self) -> usize {
         self.v.iter().filter(|x| **x).count()
     }
-    /// squared distance (in cells) from every cell to the nearest cell whose value is `target`
-    /// (exact Euclidean distance transform, Felzenszwalb-Huttenlocher, separable)
     fn edt(&self, target: bool) -> Vec<f64> {
         const INF: f64 = 1e20;
         let (nx, ny) = (self.nx, self.ny);
@@ -89,12 +83,10 @@ impl Mask {
             }
         };
         if nx * ny >= 65_536 {
-            // parallel contiguous row pass
             f.par_chunks_mut(nx).for_each_init(
                 || (vec![0.0f64; nx], vec![0usize; nx], vec![0.0f64; nx + 1]),
                 |(g, v, z), row| pass_slice(row, g, v, z),
             );
-            // transpose to column-contiguous layout, run parallel 1D pass, transpose back
             let mut ft = vec![0.0f64; nx * ny];
             ft.par_chunks_mut(ny).enumerate().for_each_init(
                 || (vec![0.0f64; ny], vec![0usize; ny], vec![0.0f64; ny + 1]),
@@ -131,7 +123,6 @@ impl Mask {
         }
         f
     }
-    /// dilation (grow) or erosion (shrink) by a disc of `r` metres
     fn morph(&self, r: f64, grow: bool) -> Mask {
         let k = r / self.cell;
         if k <= 0.0 || self.v.is_empty() {
@@ -152,7 +143,6 @@ impl Mask {
                 *o = x <= k2;
             }
         } else {
-            // cells outside the window count as set: erosion does not eat in from the window's edge
             let d = self.edt(false);
             for (i, (o, x)) in out.v.iter_mut().zip(d).enumerate() {
                 *o = self.v[i] && x > k2;
@@ -166,11 +156,9 @@ impl Mask {
     pub fn shrink(&self, r: f64) -> Mask {
         self.morph(r, false)
     }
-    /// removes parts narrower than 2r
     pub fn open(&self, r: f64) -> Mask {
         self.shrink(r).grow(r)
     }
-    /// 4-connected parts, each a list of cell indices
     pub fn parts(&self) -> Vec<Vec<usize>> {
         let mut seen = vec![false; self.v.len()];
         let mut out = vec![];
@@ -220,8 +208,6 @@ impl Mask {
         }
         m
     }
-    /// a tight sub-mask covering `cells` padded by `pad` cells (clamped to `o`'s window, so
-    /// window-edge erosion semantics stay identical), and its (i0, j0) origin in `o`
     pub fn crop(o: &Mask, cells: &[usize], pad: usize) -> (Mask, usize, usize) {
         if cells.is_empty() || o.nx == 0 || o.ny == 0 {
             return (Mask::empty(0, 0, o.x0, o.y0, o.cell), 0, 0);
@@ -246,7 +232,6 @@ impl Mask {
         }
         (m, i0, j0)
     }
-    /// `cells` from `o` directly as simplified polygons, without allocating a full-grid mask
     pub fn cells_polys(o: &Mask, cells: &[usize], tol: f64) -> MultiPolygon {
         if cells.is_empty() {
             return gx::empty();
@@ -254,7 +239,6 @@ impl Mask {
         let (m, _, _) = Mask::crop(o, cells, 0);
         m.polys(tol)
     }
-    /// the mask as polygons, its cell steps simplified away within `tol` metres
     pub fn polys(&self, tol: f64) -> MultiPolygon {
         let (mut i0, mut j0, mut i1, mut j1) = (usize::MAX, usize::MAX, 0usize, 0usize);
         for j in 0..self.ny {
@@ -284,7 +268,6 @@ mod tests {
     #[test]
     fn crop_shrink_matches_full_mask_including_window_edge() {
         let mut m = Mask::empty(40, 40, 0.0, 0.0, 1.0);
-        // component touching left edge (i=0) and an interior component
         for j in 5..15 {
             for i in 0..10 {
                 m.v[j * 40 + i] = true;

@@ -1,12 +1,6 @@
-//! A roof the map gives as planar faces (Building.roof_faces: fitted to the lidar, or a wing
-//! roof's): each face drawn as its own polygon on its plane, a vertical drop face wherever a face's
-//! edge stands over a lower neighbour (a step between roofs), and the walls raised to the faces:
-//! at each corner to the face over it, and between, a gable's infill up to the faces' profile.
-
 use render_kit::plane::{dir, inside, seg_dist, triangulate};
 use render_kit::{Builder, Paint, Pt};
 
-/// one face: its plan ring and plane (z = c0 + c1 x + c2 y, over the building's ground)
 struct Face {
     ring: Vec<Pt>,
     c: [f64; 3],
@@ -17,7 +11,6 @@ pub struct Faces {
     base: f64,
 }
 
-/// a 3D ring's plane by Newell's method; none for a face standing on edge
 fn plane(r: &[[f64; 3]]) -> Option<[f64; 3]> {
     let mut n = [0.0; 3];
     for i in 0..r.len() {
@@ -32,7 +25,6 @@ fn plane(r: &[[f64; 3]]) -> Option<[f64; 3]> {
     if !(l > 0.0) || n[2].abs() / l < f64::EPSILON.sqrt() {
         return None;
     }
-    // n . (p - m) = 0
     Some([m[2] + (n[0] * m[0] + n[1] * m[1]) / n[2], -n[0] / n[2], -n[1] / n[2]])
 }
 
@@ -40,7 +32,6 @@ fn ev(c: [f64; 3], p: Pt) -> f64 {
     c[0] + c[1] * p[0] + c[2] * p[1]
 }
 
-/// a ring's distance from p: zero inside
 fn dist(ring: &[Pt], p: Pt) -> f64 {
     if inside(&[ring.to_vec()], p) {
         return 0.0;
@@ -60,12 +51,10 @@ impl Faces {
         (!faces.is_empty()).then_some(Faces { faces, base })
     }
 
-    /// each planar face's 2D ring and absolute plane `z = p[0] + p[1] x + p[2] y`
     pub(crate) fn planes(&self) -> impl Iterator<Item = (&[Pt], [f64; 3])> {
         self.faces.iter().map(|f| (f.ring.as_slice(), [self.base + f.c[0], f.c[1], f.c[2]]))
     }
 
-    /// the roof's height (absolute) over p: the highest face within `tol` of it, else the nearest
     pub fn top(&self, p: Pt, tol: f64) -> f64 {
         let ds: Vec<f64> = self.faces.iter().map(|f| dist(&f.ring, p)).collect();
         let near = ds.iter().copied().fold(f64::INFINITY, f64::min);
@@ -73,8 +62,6 @@ impl Faces {
         self.base + z
     }
 
-    /// the faces, each on its plane, and a drop face down from each edge that stands over a lower
-    /// neighbour by more than `step` (m); `tol` (m): how far past an edge its neighbour is sought
     pub fn draw(&self, b: &mut Builder, step: f64, tol: f64, paint: &Paint) {
         for (i, f) in self.faces.iter().enumerate() {
             let (pts, tris) = triangulate(&[&f.ring]);
@@ -87,7 +74,6 @@ impl Faces {
                 let (a, c) = (r[k], r[(k + 1) % r.len()]);
                 let Some((u, _)) = dir(a, c) else { continue };
                 let mid = [(a[0] + c[0]) / 2.0, (a[1] + c[1]) / 2.0];
-                // the side away from this face
                 let n = [-u[1] * tol, u[0] * tol];
                 let probe = if inside(&[r.clone()], [mid[0] + n[0], mid[1] + n[1]]) { [mid[0] - n[0], mid[1] - n[1]] } else { [mid[0] + n[0], mid[1] + n[1]] };
                 let Some(o) = self.faces.iter().enumerate().find(|(j, g)| *j != i && inside(&[g.ring.clone()], probe)).map(|x| x.1) else { continue };
@@ -101,13 +87,10 @@ impl Faces {
         }
     }
 
-    /// over each edge of a wall ring, the faces' profile above the straight line between its
-    /// corners' tops (a gable): filled as a vertical face
     pub fn gables(&self, b: &mut Builder, ring: &[Pt], tol: f64, paint: &Paint) {
         for i in 0..ring.len() {
             let (a, c) = (ring[i], ring[(i + 1) % ring.len()]);
             let Some((u, len)) = dir(a, c) else { continue };
-            // the faces' corners on this edge, by distance along it
             let mut ss: Vec<f64> = self.faces.iter().flat_map(|f| f.ring.iter()).filter(|p| seg_dist(**p, a, c) <= tol).map(|p| (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1]).filter(|s| *s > tol && *s < len - tol).collect();
             if ss.is_empty() {
                 continue;
@@ -130,7 +113,6 @@ impl Faces {
     }
 }
 
-/// a closed 3D ring without its repeated last point
 fn open_ring_3(r: &[[f64; 3]]) -> Vec<[f64; 3]> {
     let n = if r.len() > 1 && r[0] == r[r.len() - 1] { r.len() - 1 } else { r.len() };
     r[..n].to_vec()

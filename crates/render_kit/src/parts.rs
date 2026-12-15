@@ -1,13 +1,3 @@
-//! A thing drawn from a part list (defs/render/parts.toml, one row per kind): posts, boxes, cones,
-//! blobs, discs and plates, tubes along a path, profiles drawn along the thing's width, text plates;
-//! each part's place and size a number or an expression over the thing's own measures (its height,
-//! width, depth and numeric attributes), its colour the thing's stated colour where the part takes
-//! it, its text the thing's. A part may repeat at a step (its values may use the copy's number `i`,
-//! from 0), or be drawn only when an attribute says.
-//!
-//! The thing's frame: x across it, y out (the way it faces: a prop's bearing, away from the wall
-//! for an element), z up from its foot. A plate's front faces out and its text reads from there.
-
 use crate::expr::V;
 use crate::solid::polygon;
 use crate::text::Font;
@@ -18,9 +8,7 @@ use std::collections::BTreeMap;
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Repeat {
-    /// how many (an expression is rounded down; none when under one)
     pub n: V,
-    /// the offset from one to the next
     #[serde(default)]
     pub step: [V; 3],
 }
@@ -28,55 +16,38 @@ pub struct Repeat {
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Part {
-    /// box, post, cone, blob, disc, plate, tube, profile, text
     pub shape: String,
-    /// x, y of its centre, z of its foot (a tube's start)
     #[serde(default)]
     pub at: [V; 3],
-    /// extent along x, y, z
     #[serde(default)]
     pub size: [V; 3],
-    /// radius (post, cone, blob, disc, tube); a cone's top radius
     #[serde(default)]
     pub r: V,
     #[serde(default)]
     pub r1: V,
-    /// a tube's further points after `at`
     #[serde(default)]
     pub path: Vec<[V; 3]>,
-    /// a profile's cross-section: [y, z] points as shares of the size (y from -0.5, z from 0)
     #[serde(default)]
     pub profile: Vec<[f64; 2]>,
-    /// corners of a plate or disc (a plate with none is a rectangle); sides of a post, cone, blob
-    /// or tube (none: the table's `sides`)
     #[serde(default)]
     pub sides: usize,
-    /// a plate's first corner, as a share of a turn round from the right
     #[serde(default)]
     pub start: f64,
-    /// the axis a disc faces along: x, y or z
     #[serde(default)]
     pub axis: String,
-    /// a box turned about the vertical through its centre, in turns
     #[serde(default)]
     pub turn: V,
     pub colour: Rgb,
-    /// the thing's stated colour replaces `colour`
     #[serde(default)]
     pub tint: bool,
-    /// key into the material table (none: the kind's)
     #[serde(default)]
     pub material: String,
-    /// a text plate's letters (none: the thing's text) and their colour
     #[serde(default)]
     pub text: String,
     #[serde(default)]
     pub ink: Rgb,
-    /// a text plate's border in the ink's colour, as a share of the plate's height (0: none)
     #[serde(default)]
     pub border: f64,
-    /// drawn only when the thing's attribute is this ("key=value"), is given at all ("key"), or is
-    /// not given ("!key")
     #[serde(default)]
     pub when: String,
     #[serde(default)]
@@ -86,15 +57,11 @@ pub struct Part {
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Kind {
-    /// width, depth and height drawn when the thing does not state them
     pub size: [f64; 3],
-    /// the material its parts take unless they name one
     pub material: String,
-    /// further measures its parts use (a count, an arm's reach) when the thing does not state them
     #[serde(default)]
     pub vars: BTreeMap<String, f64>,
     pub parts: Vec<Part>,
-    /// further parts by the thing's `form` attribute
     #[serde(default)]
     pub form: BTreeMap<String, Vec<Part>>,
 }
@@ -102,42 +69,29 @@ pub struct Kind {
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Table {
-    /// sides of a round part that does not say
     pub sides: usize,
-    /// how far letters stand in front of their plate (m)
     pub text_lift: f64,
-    /// the kind drawn for a thing whose kind the table lacks: a plain marker that shows something
-    /// stands there that nothing here knows how to draw
     pub unknown: String,
     pub kind: BTreeMap<String, Kind>,
 }
 
-/// what a part list is drawn for: where it stands and what it states
 pub struct Thing<'a> {
     pub p: Pt,
-    /// the unit direction it faces (y)
     pub out: Pt,
-    /// the height of its foot over the ground (or over the stand the builder is set to)
     pub z: f64,
-    /// direct [w, d, h] measures (<= 0.0 falls back to `nums` or the kind's default size)
     pub size: [f64; 3],
-    /// further stated numeric attributes; empty for common props/furniture (avoids BTreeMap alloc)
     pub nums: BTreeMap<String, f64>,
     pub attrs: &'a BTreeMap<String, String>,
     pub colour: Option<Rgb>,
     pub text: &'a str,
 }
 
-/// the parts table and the font its text plates use
 pub struct Kit {
     pub table: Table,
     pub font: Font,
 }
 
 impl Kit {
-    /// the terrain drop from `base_z` down to the lowest corner of a thing's footprint (`w` wide
-    /// across `out`, `y0..=y1` along `out`), so props and building steps on sloped hillsides can
-    /// extend their plinths/posts cleanly into the earth without floating
     pub fn footprint_drop(&self, g: &crate::Grid, kind: &str, p: Pt, out: Pt, size: [f64; 3], centered: bool, base_z: f64) -> f64 {
         let Some(k) = self.table.kind.get(kind).filter(|k| k.vars.contains_key("drop")) else { return 0.0 };
         let w = if size[0] > 0.0 { size[0] } else { k.size[0] };
@@ -157,14 +111,12 @@ impl Kit {
         (base_z - lo).clamp(0.0, 4.0)
     }
 
-    /// the table and its font, checked
     pub fn new(table: Table, font: Font) -> Result<Kit, String> {
         let k = Kit { table, font };
         k.check()?;
         Ok(k)
     }
 
-    /// process-wide cached part kit, loaded and validated once on first use
     pub fn shared(load: impl FnOnce() -> Result<Kit, String>) -> Result<&'static Kit, String> {
         static KIT: std::sync::OnceLock<Result<Kit, String>> = std::sync::OnceLock::new();
         match KIT.get_or_init(load) {
@@ -173,7 +125,6 @@ impl Kit {
         }
     }
 
-    /// every kind's parts evaluate at its own size, and the marker for unknown kinds exists
     pub fn check(&self) -> Result<(), String> {
         if !self.table.kind.contains_key(&self.table.unknown) {
             return Err(format!("parts: the unknown marker {} has no row", self.table.unknown));
@@ -191,8 +142,6 @@ impl Kit {
         Ok(())
     }
 
-    /// draws the thing as its kind (the unknown marker when the table has no such kind); false
-    /// when the kind was unknown
     pub fn draw(&self, b: &mut Builder, kind: &str, t: &Thing) -> Result<bool, String> {
         let (k, known) = match self.table.kind.get(kind) {
             Some(k) => (k, true),
@@ -249,7 +198,6 @@ impl Kit {
         let material = if part.material.is_empty() { &k.material } else { &part.material };
         let paint = Paint::new(material, if part.tint { t.colour.unwrap_or(part.colour) } else { part.colour });
         let sides = if part.sides > 0 { part.sides } else { self.table.sides };
-        // the frame: x across (right of the way it faces), y out, z up
         let ax = [t.out[1], -t.out[0]];
         let w = |q: P3| -> P3 { [t.p[0] + ax[0] * q[0] + t.out[0] * q[1], t.p[1] + ax[1] * q[0] + t.out[1] * q[1], t.z + q[2]] };
         let w2 = |q: P3| -> Pt { [t.p[0] + ax[0] * q[0] + t.out[0] * q[1], t.p[1] + ax[1] * q[0] + t.out[1] * q[1]] };
@@ -277,7 +225,6 @@ impl Kit {
                     b.revolve(w2(o), r, z0, z1, &[[0.0, 1.0], [1.0, top]], sides, &paint);
                 }
                 "blob" => {
-                    // an ellipsoid: r across, sz[2] tall, from its foot
                     let half = (sides / 2).max(1);
                     let mut stack_buf = [[0.0f64; 2]; 17];
                     if half < stack_buf.len() {
@@ -324,8 +271,6 @@ impl Kit {
                     }
                 }
                 "profile" => {
-                    // drawn along x across the thing's width; the builder's profile runs to the left
-                    // of its line, which here is out
                     let (a, e) = (w2([o[0] - sz[0] / 2.0, o[1], 0.0]), w2([o[0] + sz[0] / 2.0, o[1], 0.0]));
                     let left = [-(e[1] - a[1]), e[0] - a[0]];
                     let sign = if left[0] * t.out[0] + left[1] * t.out[1] >= 0.0 { 1.0 } else { -1.0 };
@@ -337,7 +282,6 @@ impl Kit {
                     let c = w([o[0], o[1], o[2] + sz[2] / 2.0]);
                     b.plate(c, neg(xa), za, &polygon(sz[0], sz[2], 0, 0.0), sz[1], &paint);
                     let words = if part.text.is_empty() { t.text } else { part.text.as_str() };
-                    // the thing's own lettering colour ("ink" = "r,g,b") over the part's
                     let own = t.attrs.get("ink").and_then(|v| {
                         let c: Vec<u8> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
                         (c.len() == 3).then(|| [c[0], c[1], c[2]])
@@ -350,7 +294,6 @@ impl Kit {
                             b.quad(at3(q[0], q[1]), at3(q[2], q[1]), at3(q[2], q[3]), at3(q[0], q[3]), &ink);
                         }
                         if part.border > 0.0 {
-                            // a frame just inside the plate's edge, as wide as the border share of its height
                             let (hw, hh, k) = (sz[0] / 2.0, sz[2] / 2.0, part.border * sz[2]);
                             for q in [[-hw, hh - k, hw, hh], [-hw, -hh, hw, -hh + k], [-hw, -hh, -hw + k, hh], [hw - k, -hh, hw, hh]] {
                                 b.quad(at3(q[0], q[1]), at3(q[2], q[1]), at3(q[2], q[3]), at3(q[0], q[3]), &ink);
@@ -358,7 +301,6 @@ impl Kit {
                         }
                     };
                     draw_face(b, 1.0);
-                    // thin double-sided blades (e.g. street name signs) carry lettering and border on both sides
                     if sz[1] <= 0.05 && (!words.is_empty() || part.border > 0.0) {
                         draw_face(b, -1.0);
                     }
@@ -377,7 +319,6 @@ mod tests {
 
     #[test]
     fn footprint_drop_measures_downhill_corner_on_sloped_grid() {
-        // grid sloping downward along +x by 0.5 m per metre (z = 10 - 0.5 * x)
         let (nx, ny) = (11, 11);
         let mut z = Vec::with_capacity(nx * ny);
         for _ in 0..ny {
@@ -392,12 +333,9 @@ mod tests {
         let kit = Kit { table: Table { sides: 8, text_lift: 0.004, unknown: "shed".into(), kind }, font: Font::default() };
         let drop = kit.footprint_drop(&g, "shed", [5.0, 5.0], [0.0, 1.0], [0.0; 3], true, g.at([5.0, 5.0]));
         assert!((drop - 0.5).abs() < 1e-4, "expected 0.5 m downhill drop across 2 m width, got {drop}");
-        // explicit width overrides kind default
         let wide_drop = kit.footprint_drop(&g, "shed", [5.0, 5.0], [0.0, 1.0], [4.0, 2.0, 2.2], true, g.at([5.0, 5.0]));
         assert!((wide_drop - 1.0).abs() < 1e-4, "expected 1.0 m downhill drop across 4 m width, got {wide_drop}");
-        // kinds without a `drop` var skip terrain sampling and return zero
         assert_eq!(kit.footprint_drop(&g, "post", [5.0, 5.0], [0.0, 1.0], [0.0; 3], true, g.at([5.0, 5.0])), 0.0);
-        // flat grid produces zero drop
         let flat = crate::Grid { cell: 1.0, x0: 0.0, y0: 0.0, nx: 4, ny: 4, z: Arc::from(vec![3.0; 16]) };
         assert_eq!(kit.footprint_drop(&flat, "shed", [2.0, 2.0], [0.0, 1.0], [0.0; 3], true, 3.0), 0.0);
     }

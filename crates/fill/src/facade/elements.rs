@@ -1,9 +1,3 @@
-//! Facade elements on one run of wall: steps up to a door whose floor stands over the ground
-//! outside it, the fascia sign over a shop front (its text the business the map holds), a gutter
-//! along each level eave with a downpipe at its end, and dormers over stated roof storeys. Each is
-//! placed on the wall it hangs from (its point on the wall line in plan, out from it) and marked
-//! filled.
-
 use super::spec::{hex, Spec, Window};
 use super::walls::{add, mul, Run};
 use super::FILLED_BY;
@@ -14,8 +8,6 @@ fn element(kind: &str, p: Pt, dir: Pt, z: f64, size: [f64; 3]) -> Element {
     Element { kind: kind.into(), p, dir, z, size, filled_by: FILLED_BY.into(), ..Default::default() }
 }
 
-/// steps from the ground at a door up to its floor: risers no higher than the table's, a landing
-/// at the top as deep as the door is wide (at least the table's landing); none under one riser
 pub fn steps(spec: &Spec, p: Pt, out: Pt, width: f64, rise: f64) -> Option<Element> {
     let st = &spec.steps;
     if rise < st.riser {
@@ -29,8 +21,6 @@ pub fn steps(spec: &Spec, p: Pt, out: Pt, width: f64, rise: f64) -> Option<Eleme
     Some(e)
 }
 
-/// the fascia sign over a shop front's glazed span (from s0 to s1 along the run) whose glass head
-/// stands `head` over the ground
 pub fn fascia(spec: &Spec, b: &Building, run: &Run, s0: f64, s1: f64, head: f64) -> Element {
     let sh = &spec.shopfront;
     let (p, _, out, _, _) = run.at((s0 + s1) / 2.0);
@@ -38,11 +28,8 @@ pub fn fascia(spec: &Spec, b: &Building, run: &Run, s0: f64, s1: f64, head: f64)
     e.attrs.insert("form".into(), "fascia".into());
     let biz = b.business.iter().find(|x| !x.name.trim().is_empty());
     if let Some(x) = biz {
-        // the name is observed (the business the map holds); the board it is on is filled
         e.text = x.name.trim().to_string();
     }
-    // the board's colour (VIS-075): the business's stated colour, muted; else one of the palette
-    // picked by its name (filled); its lettering black or white, whichever contrasts more (WCAG)
     let stated = biz.and_then(|x| x.attrs.get("colour")).and_then(|c| map::colour::parse(c));
     let board = match stated {
         Some(c) => {
@@ -63,8 +50,6 @@ pub fn fascia(spec: &Spec, b: &Building, run: &Run, s0: f64, s1: f64, head: f64)
     e
 }
 
-/// a gutter along each edge of an eave run, `eave` over the ground, reaching `overhang` out, and a
-/// downpipe down the wall at the run's end
 pub fn gutters(spec: &Spec, run: &Run, eave: f64, overhang: f64, out: &mut Vec<Element>) {
     let g = &spec.gutter;
     for &e in &run.edges {
@@ -80,12 +65,6 @@ pub fn gutters(spec: &Spec, run: &Run, eave: f64, overhang: f64, out: &mut Vec<E
     out.push(element("downpipe", p, o, 0.0, [g.pipe, g.pipe, eave]));
 }
 
-/// dormers along an eave run over stated roof storeys, one per bay of the storeys' window row:
-/// the row's window in cheeks, its face on the wall line at the eave, reaching back into the roof
-/// (rising `pitch` metres a metre) until the roof meets its cap. The element stands at its back,
-/// facing out (an element's depth runs out from its point), so it sits on the slope. None taller
-/// than the roof's `rise`, none whose back would stand outside the outline (`rings`); on a roof hipped at the run's ends (`hipped`), none where the hips
-/// (at the same pitch, so as far in from the ends as in from the eave) cut the slope short.
 #[allow(clippy::too_many_arguments)]
 pub fn dormers(spec: &Spec, run: &Run, rings: &[Vec<Pt>], win: &Window, eave: f64, pitch: f64, rise: f64, hipped: bool, frame: &str, out: &mut Vec<Element>) {
     let d = &spec.dormer;
@@ -103,7 +82,6 @@ pub fn dormers(spec: &Spec, run: &Run, rings: &[Vec<Pt>], win: &Window, eave: f6
     }
     for q in 0..n as usize {
         let (p, _, o, _, _) = run.at(margin + (q as f64 + 0.5) * span / n);
-        // its back on the roof over the floor (not past a re-entrant corner of the outline)
         let back = add(p, mul(o, -depth));
         if !super::walls::inside(rings, back) {
             continue;
@@ -116,8 +94,6 @@ pub fn dormers(spec: &Spec, run: &Run, rings: &[Vec<Pt>], win: &Window, eave: f6
     }
 }
 
-/// at a door opening: a vestibule standing out from a large shop's or hall's entrance, bollards
-/// and dock bumpers either side of a loading door
 pub fn at_door(spec: &Spec, b: &Building, p: Pt, out: Pt, o: &Opening, ground_area: f64) -> Vec<Element> {
     let mut els = vec![];
     let kind = o.attrs.get("door").map(String::as_str).unwrap_or("");
@@ -143,7 +119,6 @@ pub fn at_door(spec: &Spec, b: &Building, p: Pt, out: Pt, o: &Opening, ground_ar
     els
 }
 
-/// an element of a kind filled at a measured share, at an anchor point on a wall
 pub fn shared(kind: &str, p: Pt, out: Pt, z: f64, size: [f64; 3]) -> Element {
     element(kind, p, out, z, size)
 }

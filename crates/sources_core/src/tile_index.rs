@@ -1,15 +1,9 @@
-//! Tiles found through an index of their footprints answering GeoJSON over a lon/lat box (OGC API
-//! Features, STAC, WFS, ArcGIS): the newest edition of each tile over the place, with the url to
-//! fetch it and the zip member to read. Lidar tiles (sources_points las_tiles) and zipped image
-//! tiles (sources_raster ecw) are found this way.
-
 use crate::net;
 use crate::template::fill;
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// the lon/lat box of a GeoJSON geometry
 fn geom_box(g: &Value) -> Option<[f64; 4]> {
     fn walk(v: &Value, b: &mut [f64; 4]) {
         match v.as_array() {
@@ -33,7 +27,6 @@ fn greater(a: &str, b: &str) -> bool {
     }
 }
 
-/// one tile to read: its url, the zip member (empty: all), the edition it comes from
 pub struct Tile {
     pub url: String,
     pub member: String,
@@ -63,7 +56,6 @@ pub fn from_features(cache: &std::path::Path, url: &str, max_pages: usize, key: 
         let (j, _) = net::cached_json_index(&cache.join(format!("index_{}.json", net::hash8(&q))), || net::get_json_named(&q))?;
         let feats = j["features"].as_array().with_context(|| format!("tile index answered without features: {}", net::excerpt(j.to_string().as_bytes())))?;
         for f in feats {
-            // footprints that only touch the place hold none of it
             match geom_box(&f["geometry"]) {
                 Some(b) if b[0] < e && b[2] > w && b[1] < n && b[3] > s => {}
                 _ => continue,

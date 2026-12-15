@@ -1,7 +1,3 @@
-//! The window's interface (defs/render/ui.toml): the redesigned corner HUD and debug overlay,
-//! minimap and whole-map explorer, third-person cutaway, screenshots/marks/video, and structured
-//! modals for settings (F10) and controls reference (F1). Offline frames draw none of it.
-
 pub mod cutaway;
 pub mod hud;
 pub mod marks;
@@ -41,15 +37,12 @@ pub struct UiDef {
     pub notice_s: f64,
 }
 
-/// logical viewport size when rendering UI headlessly without an OS window
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct ViewportSize(pub Vec2);
 
-/// marker on interactive/opaque HUD panels so 3D ground click-to-move ignores clicks over HUD chrome
 #[derive(Component)]
 pub struct HudBlock;
 
-/// capitalizes the first Unicode character and turns underscores into spaces
 pub fn title_case(raw: &str) -> String {
     let clean = raw.trim().replace('_', " ");
     let mut chars = clean.chars();
@@ -59,7 +52,6 @@ pub fn title_case(raw: &str) -> String {
     }
 }
 
-/// capitalizes parenthesized species names like `"(red fox)"` -> `"(Red fox)"` in a phrase
 pub fn format_species_parens(raw: &str) -> String {
     let trimmed = raw.trim();
     if let (Some(open), Some(close)) = (trimmed.find('('), trimmed.find(')')) {
@@ -71,7 +63,6 @@ pub fn format_species_parens(raw: &str) -> String {
     trimmed.to_string()
 }
 
-/// formats a year and 1-based day-of-year cleanly as `"Jun 21"`
 pub fn format_date(year: i64, day: u32) -> String {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let mut m = 0usize;
@@ -84,7 +75,6 @@ pub fn format_date(year: i64, day: u32) -> String {
     format!("{} {}", MONTHS[m.min(11)], d)
 }
 
-/// loaded UI font faces (clean OS sans-serif with full Unicode coverage, falling back to Bevy default)
 #[derive(Resource, Clone, Default)]
 pub struct UiFonts {
     pub regular: Handle<Font>,
@@ -110,7 +100,6 @@ fn load_first_font(fonts: &mut Assets<Font>, candidates: &[&str]) -> Option<Hand
     None
 }
 
-/// loads OS sans-serif regular and bold fonts once so Unicode glyphs (·, °, —, ß, accented street names) render crisply
 pub fn init_fonts(app: &mut App) {
     let regular_paths: &[&str] = &[
         r"C:\Windows\Fonts\segoeui.ttf",
@@ -143,7 +132,6 @@ pub fn init_fonts(app: &mut App) {
     app.insert_resource(ui_fonts);
 }
 
-/// canonical global UI stacking layers so modals and the big map always sit cleanly above corner HUD
 pub const Z_HUD: i32 = 0;
 pub const Z_FLASH: i32 = 10;
 pub const Z_BIG_MAP_SCRIM: i32 = 18;
@@ -151,7 +139,6 @@ pub const Z_BIG_MAP: i32 = 20;
 pub const Z_PLAY_MODAL: i32 = 30;
 pub const Z_MODAL: i32 = 40;
 
-/// unified visual tokens for rounded glass panels, keycaps, dividers, and semantic text accents
 pub const RADIUS_CARD: f32 = 8.0;
 pub const RADIUS_PILL: f32 = 4.0;
 pub const COL_MUTED: Color = Color::srgb_u8(152, 166, 188);
@@ -165,7 +152,6 @@ pub const COL_DIVIDER: Color = Color::srgba_u8(140, 160, 188, 56);
 pub const COL_ROW_SELECTED: Color = Color::srgba_u8(56, 98, 148, 190);
 pub const COL_ROW_HOVER: Color = Color::srgba_u8(40, 52, 72, 130);
 
-/// shared kingdom color palette used consistently on the expanded map and the Living Kingdoms sidebar
 pub const KINGDOM_PALETTE: [[u8; 3]; 8] = [
     [110, 214, 134],
     [238, 178, 86],
@@ -223,7 +209,6 @@ pub fn set_bc(borders: &mut Query<&mut BorderColor>, e: Entity, c: Color) {
     }
 }
 
-/// spawns a compact rounded keycap badge and returns `(pill_entity, text_entity)`
 pub fn spawn_keycap(
     parent: &mut ChildSpawnerCommands,
     fonts: &UiFonts,
@@ -254,7 +239,6 @@ pub fn spawn_keycap(
     (pill_e, text_e)
 }
 
-/// spawns a compact clickable `×` close button for modal and overlay headers
 pub fn spawn_close_btn<M: Component>(parent: &mut ChildSpawnerCommands, fonts: &UiFonts, fs: f32, marker: M) {
     parent
         .spawn((
@@ -276,7 +260,6 @@ pub fn spawn_close_btn<M: Component>(parent: &mut ChildSpawnerCommands, fonts: &
         });
 }
 
-/// scrolls a vertically scrollable UI container when the mouse wheel moves while hovering it
 pub fn scroll_node(
     cursor: Option<Vec2>,
     scroll: &AccumulatedMouseScroll,
@@ -315,12 +298,10 @@ pub fn text_color(d: &UiDef) -> Color {
     Color::srgb_u8(d.text[0], d.text[1], d.text[2])
 }
 
-/// true whenever a blocking modal screen (settings or controls help) is open or just dismissed
 pub fn modal_open(settings: &settings::Settings, help: Option<&hud::Help>) -> bool {
     settings.open || settings.closed_frame || help.is_some_and(|h| h.0)
 }
 
-/// true whenever corner HUD widgets should hide (HUD toggled off, big map open, or any modal/pause/death screen active)
 pub fn hud_suppressed(
     hud_visible: Option<&hud::HudVisible>,
     settings: &settings::Settings,
@@ -334,7 +315,6 @@ pub fn hud_suppressed(
         || play.is_some_and(|p| p.blocking_overlay())
 }
 
-/// the interface's scale follows the settings
 fn scale(settings: Res<settings::Settings>, mut ui: ResMut<UiScale>) {
     if settings.is_changed() {
         ui.0 = settings.ui_scale as f32;
@@ -364,12 +344,9 @@ pub fn plugin(app: &mut App) {
             )
                 .after(hud::hint_clicks),
         )
-        // run minimap and HUD updates after camera::controls::place (and play::step) so mode,
-        // bearing, coordinates, and follow state never lag by one frame
         .add_systems(Update, (minimap::follow, hud::update).after(crate::camera::controls::place));
 }
 
-/// the settings, or the defaults with the reason the file was not read
 pub fn load_settings(d: &Defs) -> anyhow::Result<settings::Settings> {
     match settings::Settings::load(d) {
         Ok(s) => Ok(s),

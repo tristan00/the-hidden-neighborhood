@@ -1,7 +1,3 @@
-//! Rail tracks at ground level where a source maps them: tram tracks run in a street's surface,
-//! other rail on its own way. Each track is drawn at its stated gauge, else at the standard gauge
-//! (inferred, counted). Tracks in tunnels or on bridges are not at ground level and are left out.
-
 use map::claims::matches;
 use map::gx::{self, P};
 use map::schema::Rail;
@@ -12,17 +8,12 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Def {
-    /// rail claim kind and the railway types drawn
     kind: String,
     types: String,
-    /// tunnel and bridge values that take a track off the ground
     off_ground: String,
-    /// gauge where none is stated (m), and the plausible range of a stated gauge (m)
     gauge: f64,
     gauge_valid: [f64; 2],
-    /// a stated gauge is in millimetres (OSM gauge=*)
     gauge_unit: f64,
-    /// a track is in a street where this share of its length lies in a street's ground
     in_street_share: f64,
     sample: f64,
 }

@@ -1,7 +1,3 @@
-//! The redesigned window HUD: top-left structured location/compass/time card with optional F3
-//! debug section, centered top toast for notices, subtle bottom-left key-hint bar, mouse-lock
-//! reticle, and rich structured modals for Settings (F10) and Controls Reference (F1).
-
 use super::cutaway::Cutaway;
 use super::settings::{category_of, node_hovered, CategoryTab, RowSlot, RowValue, ScrollRail, Settings, SliderTrack, CATEGORIES};
 use super::video::Recording;
@@ -26,7 +22,6 @@ use bevy::ui::UiGlobalTransform;
 use map::schema::Map;
 use render_kit::plane::{inside, line_near};
 
-/// what the map has where the camera stands
 #[derive(Debug, Default, PartialEq)]
 pub struct Here {
     pub lat: f64,
@@ -95,7 +90,6 @@ pub fn here(map: &Map, x: f64, y: f64) -> Here {
     Here { lat, lon, street, lot, building }
 }
 
-/// strips an internal site-code prefix like `"de_0045 (commercial_strip), "` when a human place label follows
 pub fn clean_place_label(raw: &str) -> &str {
     let trimmed = raw.trim();
     if let Some((head, tail)) = trimmed.split_once(", ") {
@@ -107,7 +101,6 @@ pub fn clean_place_label(raw: &str) -> &str {
     trimmed
 }
 
-/// truncates `s` to at most `max_chars` characters, appending `…` when trimmed
 fn truncate_ellipsis(s: String, max_chars: usize) -> String {
     if s.chars().count() > max_chars {
         let trunc: String = s.chars().take(max_chars.saturating_sub(1)).collect();
@@ -117,8 +110,6 @@ fn truncate_ellipsis(s: String, max_chars: usize) -> String {
     }
 }
 
-/// formats a raw geocoder/Nominatim address concisely for a single-line HUD subtitle so long
-/// addresses never wrap into 3 lines or clip the environment line below
 pub fn format_place_label(raw: &str, current_street: &str) -> String {
     let cleaned = clean_place_label(raw);
     let parts: Vec<&str> = cleaned.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
@@ -142,11 +133,9 @@ pub fn format_place_label(raw: &str, current_street: &str) -> String {
             .copied()
             .filter(|s| !is_postal_or_num(s) && !is_admin_clutter(s))
             .collect();
-        // drop trailing country when at least city + region/state remain
         if kept.len() >= 3 {
             kept.pop();
         }
-        // drop leading street when primary street title is already shown and city + region remain
         if kept.len() >= 3 && !current_street.is_empty() {
             kept.remove(0);
         }
@@ -172,20 +161,17 @@ pub fn mode_name(cam: &Cam, mode: Mode) -> &'static str {
     }
 }
 
-/// 8-point cardinal compass label for a bearing in degrees (0 = N, 90 = E)
 pub fn compass(yaw: f64) -> &'static str {
     const DIRS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
     let idx = ((yaw.rem_euclid(360.0) + 22.5) / 45.0).floor() as usize % 8;
     DIRS[idx]
 }
 
-/// formats decimal hours (0..24) cleanly as HH:MM
 pub fn format_hour(h: f64) -> String {
     let total_min = (h.rem_euclid(24.0) * 60.0).floor() as u32 % (24 * 60);
     format!("{:02}:{:02}", total_min / 60, total_min % 60)
 }
 
-/// a line shown briefly in the top-center toast (saved screenshots, marks, follow changes, feedback)
 #[derive(Resource, Default)]
 pub struct Notice {
     pub text: String,
@@ -198,7 +184,6 @@ pub struct Debug(pub bool);
 #[derive(Resource, Default)]
 pub struct Help(pub bool);
 
-/// whether the corner HUD (readout, minimap, play bars) is shown; toggled by the `hud` key
 #[derive(Resource)]
 pub struct HudVisible(pub bool);
 
@@ -208,19 +193,15 @@ impl Default for HudVisible {
     }
 }
 
-/// marker on centered modal cards so clicking outside them on the scrim closes the modal
 #[derive(Component)]
 pub struct ModalCard;
 
-/// clickable header close (`×`) button on the Settings and Controls modals
 #[derive(Component)]
 pub struct ModalClose;
 
-/// clickable hotkey chip in the bottom-left HUD hint strip
 #[derive(Component, Clone, Copy)]
 pub struct HintSlot(pub usize);
 
-/// action triggered by clicking a chip in the bottom-left HUD hint strip
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HintAction {
     Help,
@@ -232,7 +213,6 @@ pub enum HintAction {
     Pause,
 }
 
-/// single source of truth for the bottom-left hotkey strip labels and click actions
 pub fn hint_entries(settings: &Settings, play: Option<&crate::play::Play>) -> Vec<(String, &'static str, HintAction)> {
     match play {
         Some(p) => {
@@ -282,7 +262,6 @@ struct HelpGroupEntities {
     rows: [(Entity, Entity, Entity); MAX_HELP_ROWS],
 }
 
-/// direct entity handles for every HUD and modal node spawned at startup (zero disjoint query boilerplate)
 #[derive(Resource)]
 pub struct HudHandles {
     readout: Entity,
@@ -313,7 +292,6 @@ pub struct HudHandles {
     help_groups: [HelpGroupEntities; 4],
 }
 
-/// grouped controls reference sections built dynamically from the player's current bindings
 pub fn help_sections(s: &Settings, play_mode: bool) -> (Vec<(&'static str, Vec<(String, &'static str)>)>, Vec<(&'static str, Vec<(String, &'static str)>)>) {
     let k = |a: &str| s.label(a);
     let left = vec![
@@ -369,7 +347,6 @@ pub fn help_sections(s: &Settings, play_mode: bool) -> (Vec<(&'static str, Vec<(
     (left, right)
 }
 
-/// flattened controls reference summary built from `help_sections`
 #[cfg(test)]
 pub fn help_text(s: &Settings, play_mode: bool) -> String {
     let (left, right) = help_sections(s, play_mode);
@@ -383,7 +360,6 @@ pub fn help_text(s: &Settings, play_mode: bool) -> String {
     out.join("\n")
 }
 
-/// concise human-readable triangle count for the F3 debug readout
 pub fn format_tris(n: usize) -> String {
     if n >= 1_000_000 {
         format!("{:.1}M", n as f64 / 1_000_000.0)
@@ -403,7 +379,6 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
     let b = UiRect::all(Val::Px(d.border_px as f32));
     let fs = d.font_size as f32;
 
-    // 1. Top-left structured location, compass, and environment card
     let mut title = Entity::PLACEHOLDER;
     let mut mode_text = Entity::PLACEHOLDER;
     let mut status_chip = Entity::PLACEHOLDER;
@@ -498,7 +473,6 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         })
         .id();
 
-    // 2. Centered top toast pill for transient notices
     let mut toast_text = Entity::PLACEHOLDER;
     let toast = commands
         .spawn((
@@ -531,7 +505,6 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         })
         .id();
 
-    // 3. Minimal bottom-left keycap hotkey strip
     let mut hint_items = [(Entity::PLACEHOLDER, Entity::PLACEHOLDER, Entity::PLACEHOLDER); HINT_SLOTS];
     let hint_bar = commands
         .spawn((
@@ -582,7 +555,6 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         })
         .id();
 
-    // 4. Subtle center reticle shown only while mouse capture is locked
     let full = Node {
         position_type: PositionType::Absolute,
         left: Val::Px(0.0),
@@ -606,7 +578,6 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         })
         .id();
 
-    // 5. Centered modal scrim hosting SettingsCard (F10) or HelpCard (F1)
     let vis_slots = d.settings_visible.max(1);
     let mut settings_card = Entity::PLACEHOLDER;
     let mut settings_count = Entity::PLACEHOLDER;
@@ -855,7 +826,6 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                                 });
                             }
                         });
-                        // clickable vertical scrollbar rail indicating position within the full settings list
                         body.spawn((
                             Node {
                                 width: Val::Px(10.0),
@@ -1450,7 +1420,6 @@ pub fn toggle_hud(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help
     }
 }
 
-/// mouse clicks on the bottom-left hotkey strip trigger the corresponding HUD/menu action directly
 #[allow(clippy::too_many_arguments)]
 pub fn hint_clicks(
     buttons: Res<ButtonInput<MouseButton>>,
@@ -1534,7 +1503,6 @@ pub fn hint_clicks(
         }
     }
 }
-
 
 #[cfg(test)]
 mod tests {

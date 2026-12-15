@@ -1,8 +1,3 @@
-//! Gates: mapped gate nodes on a barrier line become gates there (a vehicle gate when its type
-//! says so). Where an observed drive or walk of any lot crosses a barrier (its own lot's, or a
-//! neighbour's), the barrier must open there: a gate as wide as the crossing (vehicle gate on a
-//! drive), marked inferred; openings that overlap are one.
-
 use map::gx::{self, P};
 use map::schema::Gate;
 use observe::world::World;
@@ -13,18 +8,14 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// a gate node this close to a barrier line is on it
     snap: f64,
     width: f64,
     vehicle_width: f64,
-    /// barrier kinds that get gates (not hedges: a gap)
     gated: String,
     sample: f64,
-    /// gate node types that open for vehicles (OSM barrier=lift_gate|sliding_gate|swing_gate)
     vehicle_types: String,
 }
 
-/// arc-length intervals of a line inside an area
 fn inside(l: &[P], m: &MultiPolygon, step: f64) -> Vec<(f64, f64)> {
     let total = gx::length(l);
     let n = (total / step).ceil().max(1.0) as usize;
@@ -48,7 +39,6 @@ fn inside(l: &[P], m: &MultiPolygon, step: f64) -> Vec<(f64, f64)> {
     out
 }
 
-/// merge overlapping or touching gate intervals on one barrier (vehicle wins on overlap)
 fn merge_gates(gates: &mut Vec<Gate>) {
     gates.sort_by(|a, b| a.from.total_cmp(&b.from));
     let mut merged: Vec<Gate> = Vec::with_capacity(gates.len());
@@ -70,8 +60,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("gate")?;
     let nodes: Vec<(P, Option<f64>, bool)> = w.facts.get("gate").iter().filter_map(|c| Some((c.point()?, c.f("width"), map::claims::matches(c.s("type"), &d.vehicle_types)))).collect();
     let (mut mapped, mut crossed, mut front_access, mut garage_access) = (0, 0, 0, 0);
-    // door clearance, door-to-street access segments, and 5 m garage aprons so fences, walls, and
-    // hedges neither block doorways, wall off buildings from the street, nor cut across garage aprons
     let mut outer = gx::SegIndex::new();
     outer.add_mp(&w.net.outer, 0);
     let mut bld_walls = gx::SegIndex::new();

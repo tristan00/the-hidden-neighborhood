@@ -1,11 +1,3 @@
-//! The roof shape from slopes alone, where planes explain too little of a roof to be trusted (small
-//! or noisy roofs): each sample gets a slope and the bearing it falls towards from the surface
-//! around it, binned into `sectors` bearings. A roof mostly of level samples is flat. A roof mostly
-//! of pitched samples is a skillion when they fall one way (one sector, or two neighbouring), gabled
-//! when two opposite ways, hipped when four ways in two opposite pairs (half-hipped when the end
-//! slopes start high up), and complex otherwise (cross gables, L and T roofs). The pitch is the
-//! median slope of the pitched samples.
-
 use super::sample::{quantile, Lidar};
 use map::gx::{self, P};
 use serde::Deserialize;
@@ -13,33 +5,18 @@ use serde::Deserialize;
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct AspectDef {
-    /// the slope is read over this distance (m) each side of a sample
     pub slope_reach: f64,
-    /// pitched samples slope within this range (degrees); below it a sample is level, above it a
-    /// wall, an edge or a crown
     pub pitch: [f64; 2],
-    /// a roof is flat, or pitched, when that share of its samples (level and pitched together) is so
     pub decide_share: f64,
-    /// bearings are binned into this many sectors
     pub sectors: usize,
-    /// a sector holding at least this share of the pitched samples is a way the roof falls
     pub sector_share: f64,
-    /// end slopes whose lowest samples stand this share of the rise up clip a gable (half-hipped)
     pub half_hip: f64,
-    /// the low quantile of a sector's heights read as where it starts
     pub low_q: f64,
-    /// the height band of an evenly pitched roof (BLD140): its quantiles `band_q` [low, mid, high];
-    /// the mid must sit within `even_tol` of the band's middle (as a share of the band) for the
-    /// heights to be spread evenly from eave to ridge; the eave is at least `eave_floor` (m)
     pub band_q: [f64; 3],
     pub even_tol: f64,
     pub eave_floor: f64,
 }
 
-/// eave and ridge (m over the ground) from the height band of an evenly pitched roof: the heights of
-/// a plane roof spread evenly from eave to ridge, so the low and high quantiles stand that share of
-/// the rise in from each; None where the band is uneven (the mid quantile off its middle), empty,
-/// or the eave would fall under the floor
 pub fn band(pts: &[[f64; 3]], d: &AspectDef) -> Option<(f64, f64)> {
     let mut z: Vec<f64> = pts.iter().map(|p| p[2]).collect();
     if z.is_empty() {
@@ -56,8 +33,6 @@ pub fn band(pts: &[[f64; 3]], d: &AspectDef) -> Option<(f64, f64)> {
     (eave >= d.eave_floor).then_some((eave, eave + rise))
 }
 
-/// what the slopes tell: shape, the bearing of the ridge (a skillion: the bearing it falls
-/// towards), the median pitch (degrees); Err says why nothing is told
 pub fn tell(l: &Lidar, pts: &[[f64; 3]], d: &AspectDef) -> std::result::Result<(String, f64, f64), &'static str> {
     let (lo, hi) = (d.pitch[0].to_radians().tan(), d.pitch[1].to_radians().tan());
     let k = d.slope_reach;
@@ -104,7 +79,6 @@ pub fn tell(l: &Lidar, pts: &[[f64; 3]], d: &AspectDef) -> std::result::Result<(
         [a, b] if neighbours(*a, *b) => ("skillion", deg(if count[*a] >= count[*b] { *a } else { *b })),
         [a, b] if opp(*a, *b) => ("gabled", ridge(*a)),
         [a, b, c, e] if opp(*a, *c) && opp(*b, *e) => {
-            // the main pair holds more samples; the ends start low (hipped) or high (half-hipped)
             let (main, ends) = if count[*a] + count[*c] >= count[*b] + count[*e] { ([*a, *c], [*b, *e]) } else { ([*b, *e], [*a, *c]) };
             let hs = |set: [usize; 2]| quantile(&mut pitched.iter().filter(|x| set.contains(&x.1)).map(|x| x.2).collect::<Vec<_>>(), d.low_q);
             let eave = hs(main);

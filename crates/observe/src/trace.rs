@@ -1,12 +1,6 @@
-//! Lines out of cell masks: a mask thinned to one-cell strokes (Zhang and Suen, "A fast parallel
-//! algorithm for thinning digital patterns", CACM 27(3), 1984), the strokes traced between their
-//! ends and junctions, and simplified (Douglas-Peucker). Used for barriers drawn as polygons (their
-//! centreline) and for barrier marks a model draws on the imagery.
-
 use map::grid::Mask;
 use map::gx::{self, P};
 
-/// the mask thinned to strokes one cell wide (8-connected)
 pub fn thin(m: &Mask) -> Mask {
     let (nx, ny) = (m.nx, m.ny);
     let mut v = m.v.clone();
@@ -20,14 +14,11 @@ pub fn thin(m: &Mask) -> Mask {
                     if !at(&v, i, j) {
                         continue;
                     }
-                    // neighbours p2..p9 clockwise from north
                     let n = [at(&v, i, j + 1), at(&v, i + 1, j + 1), at(&v, i + 1, j), at(&v, i + 1, j - 1), at(&v, i, j - 1), at(&v, i - 1, j - 1), at(&v, i - 1, j), at(&v, i - 1, j + 1)];
                     let b = n.iter().filter(|x| **x).count();
                     let a = (0..n.len()).filter(|&k| !n[k] && n[(k + 1) % n.len()]).count();
-                    // the four edge neighbours: north, east, south, west
                     let [p2, p4, p6, p8] = [n[0], n[2], n[4], n[n.len() - 2]];
                     let ok = if pass == 0 { !(p2 && p4 && p6) && !(p4 && p6 && p8) } else { !(p2 && p4 && p8) && !(p2 && p6 && p8) };
-                    // two to six set neighbours: an edge cell, not an end, not inside
                     if b >= 2 && b <= n.len() - 2 && a == 1 && ok {
                         del.push(j as usize * nx + i as usize);
                     }
@@ -63,8 +54,6 @@ fn centre(m: &Mask, k: usize) -> P {
     P { x: m.x0 + ((k % m.nx) as f64 + 0.5) * m.cell, y: m.y0 + ((k / m.nx) as f64 + 0.5) * m.cell }
 }
 
-/// the longest path through each 8-connected part of a stroke mask (its two farthest cells and the
-/// cells between): the part's centreline
 pub fn longest(m: &Mask) -> Vec<Vec<P>> {
     let mut seen = vec![false; m.v.len()];
     let mut out = vec![];
@@ -102,7 +91,6 @@ pub fn longest(m: &Mask) -> Vec<Vec<P>> {
     out
 }
 
-/// every stroke of a stroke mask, from an end or junction to the next
 pub fn strokes(m: &Mask) -> Vec<Vec<P>> {
     let deg = |k: usize| nbrs(m, k).len();
     let node = |k: usize| deg(k) != 2;
@@ -129,7 +117,6 @@ pub fn strokes(m: &Mask) -> Vec<Vec<P>> {
     for s in starts {
         walk(s, &mut used);
     }
-    // closed loops have no node: start anywhere on them
     for k in 0..m.v.len() {
         if m.v[k] && nbrs(m, k).iter().any(|&n| !used.contains(&(k.min(n), k.max(n)))) {
             walk(k, &mut used);
@@ -138,7 +125,6 @@ pub fn strokes(m: &Mask) -> Vec<Vec<P>> {
     out
 }
 
-/// Douglas-Peucker
 pub fn simplify(l: &[P], tol: f64) -> Vec<P> {
     if l.len() < 3 {
         return l.to_vec();
@@ -155,7 +141,6 @@ pub fn simplify(l: &[P], tol: f64) -> Vec<P> {
     left
 }
 
-/// strokes whose ends meet (within `gap`) heading the same way (cosine at least `cos`) joined
 pub fn join(mut lines: Vec<Vec<P>>, gap: f64, cos: f64) -> Vec<Vec<P>> {
     let dir_end = |l: &[P]| gx::norm(gx::sub(l[l.len() - 1], l[l.len().saturating_sub(2)]));
     loop {

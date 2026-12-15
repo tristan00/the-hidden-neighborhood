@@ -1,9 +1,3 @@
-//! The material table (defs/render/materials.toml): for every key a piece can name, how its surface
-//! answers light, the procedural texture that varies it (painted and baked once at start, in
-//! parallel), whether rain and snow change it, whether it is solid, and the light it gives off once
-//! the lamps are on. Every key has its own row ("wall/brick": a role and the map's material name);
-//! a key without one is an error.
-
 mod bake;
 mod bc;
 pub mod look;
@@ -35,26 +29,18 @@ pub struct Row {
     pub wet: bool,
     pub snow: bool,
     pub solid: bool,
-    /// luminance (cd/m2) given off while the lamps are on
     #[serde(default)]
     pub glow: f32,
-    /// what the shader does beyond the standard material ([`look::Look`])
     #[serde(default)]
     pub look: look::Look,
-    /// opacity under one: drawn blended over what is behind (clear glazing)
     #[serde(default)]
     pub alpha: Option<f32>,
-    /// whether the weather's fog covers it (the sky's own surfaces are not fogged)
     #[serde(default = "yes")]
     pub fog: bool,
-    /// an irregular ground texture: laid from three sides by the normal (no stretching on steep
-    /// slopes) and its repeat broken by a second, shifted sample
     #[serde(default)]
     pub triplanar: bool,
-    /// whether chunk meshes in this row cast shadows (false for flat ground sheets, markings, water)
     #[serde(default = "yes")]
     pub cast_shadows: bool,
-    /// whether rain pools standing puddles on flat surfaces of this row (impervious paving/roofs only)
     #[serde(default)]
     pub puddles: bool,
 }
@@ -74,8 +60,6 @@ pub struct MaterialsDef {
 }
 
 impl MaterialsDef {
-    /// the row a piece's key is drawn with ("wall/brick", "roof/unknown", "asphalt"); a key the
-    /// table lacks is drawn with its group's unknown row ("roof/x" as "roof/unknown"), reported once
     pub fn row(&self, key: &str) -> Result<(&str, &Row)> {
         if let Some((k, r)) = self.material.get_key_value(key) {
             return Ok((k, r));
@@ -93,7 +77,6 @@ impl MaterialsDef {
         }
     }
 
-    /// every row names a texture that exists
     pub fn check(&self) -> Result<()> {
         for (k, r) in &self.material {
             if let Some(t) = &r.texture {
@@ -106,18 +89,14 @@ impl MaterialsDef {
     }
 }
 
-/// what rain and snow do to a surface, in the shader's uniform
 #[derive(ShaderType, Reflect, Debug, Clone, Copy, Default)]
 pub struct SurfaceUniform {
     pub weather: Vec4,
     pub answer: Vec4,
     pub snow: Vec4,
-    /// the cutaway: the walker's eye and the radius (0 off); the camera and whether solid
     pub cut: Vec4,
     pub cut_from: Vec4,
-    /// x: the luminance (cd/m2) of the surroundings, lighting what sees no sky
     pub bounce: Vec4,
-    /// the look (look.rs `uniform` fills them; world.wesl says what each holds)
     pub look: Vec4,
     pub tex: Vec4,
     pub rooms: Vec4,
@@ -138,7 +117,6 @@ pub struct SurfaceUniform {
 pub struct Surface {
     #[uniform(100)]
     pub u: SurfaceUniform,
-    /// the windows lit now (look::lit_image), shared by every row
     #[texture(101, sample_type = "float", filterable = false)]
     pub lit: Handle<Image>,
 }
@@ -152,7 +130,6 @@ impl MaterialExtension for Surface {
         Self::fragment_shader()
     }
 
-    /// leaves and blades sway in both the main pass and the depth/normal/motion/shadow prepass
     fn vertex_shader() -> ShaderRef {
         ShaderRef::Path(AssetPath::from_path_buf(embedded_path!("sway.wesl")).with_source("embedded"))
     }
@@ -181,8 +158,6 @@ struct BakeCtx {
     textures: BTreeMap<(String, u32, bool), Uploaded>,
 }
 
-/// the engine's material for each row, by row key, and the lit windows' texture they share;
-/// rows not needed at startup are painted, baked, and uploaded lazily on first use
 #[derive(Resource, Default)]
 pub struct Table {
     pub handles: BTreeMap<String, Handle<World>>,
@@ -191,8 +166,6 @@ pub struct Table {
 }
 
 impl Table {
-    /// ensure every row key in `rows` is baked and present in `self.handles` (no-op when already loaded);
-    /// paints and bakes missing textures in bounded parallel batches to keep peak commit/RSS low
     pub fn ensure<'a>(
         &mut self,
         rows: impl IntoIterator<Item = &'a str>,
@@ -221,7 +194,6 @@ impl Table {
                 }
             }
         }
-        // bake in bounded parallel batches so CPU Canvas + mip-chain intermediates are freed after each batch
         const BAKE_BATCH: usize = 8;
         let compress = ctx.compress;
         for chunk in missing_tex.chunks(BAKE_BATCH) {
@@ -231,8 +203,6 @@ impl Table {
                     let canvas = paint::paint(&defs.texture[t.as_str()], f32::from_bits(*rough_bits));
                     let mut b = bake::bake(canvas, *metallic, &defs.bake);
                     if compress {
-                        // compress grayscale tone + leaf coverage; keep normal maps and ORM uncompressed
-                        // so 5-bit BC3 RGB quantization never wipes out fine relief or couples AO/roughness
                         bc::compress(&mut b.tone);
                     }
                     ((t.clone(), *rough_bits, *metallic), b)
@@ -265,8 +235,6 @@ impl Table {
                 ..default()
             };
             if let Some(a) = row.alpha {
-                // premultiplied alpha so specular Fresnel reflections on clear glazing are not
-                // crushed by low transmittance alpha
                 base.alpha_mode = AlphaMode::Premultiplied;
                 base.base_color = base.base_color.with_alpha(a);
             }
@@ -281,11 +249,9 @@ impl Table {
                 base.normal_map_texture = Some(u.normal.clone());
                 base.metallic_roughness_texture = Some(u.orm.clone());
                 base.occlusion_texture = Some(u.orm.clone());
-                // the texture's roughness is absolute: the factor is one
                 base.perceptual_roughness = 1.0;
                 base.metallic = if row.metallic > 0.0 { row.metallic } else { 0.0 };
                 base.uv_transform = Affine2::from_scale(Vec2::new(1.0 / tile[0], 1.0 / tile[1]));
-                // a leaf texture's coverage cuts the card's outline
                 if u.cut && row.alpha.is_none() {
                     base.alpha_mode = AlphaMode::Mask(defs.bake.alpha_cutoff);
                 }
@@ -323,8 +289,6 @@ fn uniform(row: &Row, w: &Weather, d: &WeatherDef, l: &look::LookDef, place: loo
     u
 }
 
-/// builds the material table, painting and baking only the initial used rows (additional rows
-/// are baked lazily via `Table::ensure` if streamed in later during live play)
 #[allow(clippy::too_many_arguments)]
 pub fn build(
     defs: &MaterialsDef,
@@ -345,7 +309,6 @@ pub fn build(
     table
 }
 
-/// the weather or the lamps changed: every material follows
 #[allow(clippy::too_many_arguments)]
 pub fn follow(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, place: look::Place, lamps_on: bool, surround: f64, table: &mut Table, materials: &mut Assets<World>) {
     if let Some(ctx) = table.ctx.as_mut() {
@@ -359,8 +322,6 @@ pub fn follow(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, place: lo
         let cut = (m.extension.u.cut, m.extension.u.cut_from);
         m.extension.u = uniform(row, weather, wd, &defs.look, place);
         (m.extension.u.cut, m.extension.u.cut_from) = (cut.0, cut.1.truncate().extend(m.extension.u.cut_from.w));
-        // exterior street-canyon bounce lights shaded alcoves; interior-only room materials stay
-        // dark from outside in daylight (~8% indirect bounce) while window/room lights illuminate indoors
         let indoor = key.starts_with("inner_wall") || key.starts_with("floor") || key == "stair";
         m.extension.u.bounce.x = (surround * if indoor { 0.08 } else { 1.0 }) as f32;
         let glow = if lamps_on { row.glow } else { 0.0 };
@@ -368,8 +329,6 @@ pub fn follow(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, place: lo
     }
 }
 
-/// the cutaway: solid surfaces within `radius` of the line from `camera` to `walker` (engine
-/// coordinates) are cut; a radius of 0 cuts nothing. Only mutates solid materials when changed.
 pub fn cut(table: &Table, materials: &mut Assets<World>, walker: Vec3, camera: Vec3, radius: f32) {
     let want_cut = walker.extend(radius);
     for h in table.handles.values() {
@@ -389,7 +348,6 @@ pub fn cut(table: &Table, materials: &mut Assets<World>, walker: Vec3, camera: V
     }
 }
 
-/// a white-noise value 0..1 at an integer lattice point (the painter's hash), for the sound synth
 pub fn noise_sample(x: i32, y: i32) -> f32 {
     noise::hash(x, y, 0)
 }

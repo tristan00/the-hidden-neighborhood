@@ -1,10 +1,3 @@
-//! fill/interior/levels: the levels inside each building, bottom to top: a basement (where stated,
-//! or by the share of the place's buildings of its class that state one) or a crawlspace (under a
-//! ground floor raised over the ground), the storeys between the ground floor and the eave, storeys
-//! in the roof where stated, else an attic where the roof rises enough. Each level's floor is where
-//! the building's volume reaches it (its mapped parts, else its outline), inside the outer walls.
-//! Values: defs/fill/interior/levels.toml.
-
 use crate::Ctx;
 use anyhow::Result;
 use geo::MultiPolygon;
@@ -29,9 +22,7 @@ pub struct Def {
     pub min_width: f64,
     pub miter_min_angle: f64,
     pub basement_min_samples: usize,
-    /// cited shares of houses with a basement, by the countries their sources cover
     pub basement_default: Vec<crate::common::Cited>,
-    /// the classes the default speaks for
     pub basement_default_for: Vec<String>,
 }
 
@@ -40,13 +31,11 @@ impl Def {
         map::defs::load("fill/interior/levels")
     }
 
-    /// the outer wall's thickness for a wall material
     pub fn wall_of(&self, material: &str) -> f64 {
         self.wall.get(material).or(self.wall.get("default")).copied().unwrap_or_default()
     }
 }
 
-/// a piece of a building's volume: its outline and heights over the ground
 struct Volume {
     poly: MultiPolygon,
     base: f64,
@@ -61,7 +50,6 @@ fn volumes(b: &Building) -> Vec<Volume> {
     b.parts.iter().map(|p| Volume { poly: gx::poly_of(&p.rings), base: p.base, eave: p.eave, ridge: p.ridge.max(p.eave) }).collect()
 }
 
-/// the storeys a building's walls hold, and each one's height floor to floor
 pub fn storeys(walls: f64, stated: f64, d: &Def) -> (usize, f64) {
     let n = stated.round().max(1.0) as usize;
     let fit = ((walls / (d.min_clear + d.slab)).floor() as usize).max(1);
@@ -69,7 +57,6 @@ pub fn storeys(walls: f64, stated: f64, d: &Def) -> (usize, f64) {
     (n, walls / n as f64)
 }
 
-/// the share of a class's buildings with a basement, measured in the place where enough state it
 fn basement_shares(c: &mut Ctx, d: &Def) -> BTreeMap<String, f64> {
     let mut n: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for b in &c.map.buildings {
@@ -90,8 +77,6 @@ fn basement_shares(c: &mut Ctx, d: &Def) -> BTreeMap<String, f64> {
     out
 }
 
-/// the floor of a level: the volumes reaching from `lo` to `hi` (heights over the ground), inside
-/// the outer walls, without slivers
 fn floor(vs: &[Volume], lo: f64, hi: f64, top: impl Fn(&Volume) -> f64, wall: f64, d: &Def) -> MultiPolygon {
     let reach: Vec<MultiPolygon> = vs.iter().filter(|v| v.base <= lo && top(v) >= hi).map(|v| v.poly.clone()).collect();
     let all = gx::union_all(&reach);
@@ -99,12 +84,8 @@ fn floor(vs: &[Volume], lo: f64, hi: f64, top: impl Fn(&Volume) -> f64, wall: f6
         return all;
     }
     let inner = offset(&all, -wall, d);
-    // opened (shrunk and grown back) so parts narrower than a room drop out, clipped back to
-    // `inner` so mitred corners never shoot past the outer walls
     let opened = offset(&offset(&inner, -d.min_width / 2.0, d), d.min_width / 2.0, d);
     let clean_opened = gx::clean(gx::inter(&opened, &inner));
-    // if opening by full habitable room width severs a narrow corridor/waist connecting two wings
-    // of a single building (or erases the whole floor), use a corridor-width opening instead
     if clean_opened.0.len() > inner.0.len() || (clean_opened.0.is_empty() && !inner.0.is_empty()) {
         let half_corr = (d.min_width * 0.25).max(wall);
         let soft = offset(&offset(&inner, -half_corr, d), half_corr, d);
@@ -116,8 +97,6 @@ fn floor(vs: &[Volume], lo: f64, hi: f64, top: impl Fn(&Volume) -> f64, wall: f6
     clean_opened
 }
 
-/// a floor grown (shrunk when negative) by `by`, its corners kept sharp (mitred) down to the
-/// definitions' least corner angle, sharper ones cut off
 fn offset(m: &MultiPolygon, by: f64, d: &Def) -> MultiPolygon {
     use geo::algorithm::buffer::{BufferStyle, LineJoin};
     use geo::Buffer;
@@ -150,8 +129,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             let vs = volumes(b);
             let wall = d.wall_of(&b.wall_material);
             let ground = b.floor.unwrap_or_else(|| plinth(&b.class));
-            // walls lower than the building's storeys over the ground floor: upper storeys reach
-            // into the pitched roof (knee-wall / storey-and-a-half), as far as the ridge lets them
             let want = b.levels.round().max(1.0);
             let eave = b.eave.max((b.base + ground + want * (d.min_clear + d.slab)).min(b.ridge));
             let (n, h) = storeys(eave - b.base - ground, b.levels, &d);
@@ -162,7 +139,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             let mut levels: Vec<Level> = vec![];
             let level = |kind: &str, z: f64, height: f64, outline: &MultiPolygon| Level { kind: kind.into(), z, height, outline: gx::rings_of(outline), filled_by: NAME.into(), ..Default::default() };
             let whole = floor(&vs, f64::INFINITY, f64::NEG_INFINITY, |v| v.eave, wall, &d);
-            // below the ground floor
             let underground = b.levels_underground.map(|u| u.round() as usize).unwrap_or_else(|| {
                 let share = shares.get(&b.class).copied().unwrap_or(if d.basement_default_for.contains(&b.class) { default_share } else { 0.0 });
                 (crate::interior::draw(b, "basement") < share) as usize
@@ -176,7 +152,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 levels.push(level("crawlspace", 0.0, ground - d.slab, &whole));
                 crawls += 1;
             }
-            // storeys: where the volume reaches at least half a storey over the floor
             for i in 0..n {
                 let z = ground + i as f64 * h;
                 let f = floor(&vs, b.base + z, b.base + z + h / 2.0, |v| v.eave.max(eave.min(v.ridge)), wall, &d);
@@ -184,7 +159,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                     levels.push(level("storey", z, h - d.slab, &f));
                 }
             }
-            // in the roof: stated roof storeys, else an attic where the roof rises enough
             let top = ground + n as f64 * h;
             let rise = b.ridge - eave;
             let rl = b.roof_levels.map(|r| r.round() as usize).unwrap_or(0);

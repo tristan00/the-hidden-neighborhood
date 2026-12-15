@@ -1,13 +1,3 @@
-//! Light indoors (GAM72, GAM73): each room of the map's interiors lit by ceiling fixtures whose
-//! flux gives the room the illuminance its kind calls for (lumen method: E x A / (UF x MF)), one
-//! fixture per so many square metres up to a most per room, spread along the room's long axis
-//! under the ceiling; they switch with the street lamps (Lamp). Each window of a building whose
-//! interior the map has lets the day in: a light at its inner face whose flux is the window's share
-//! of the daylight on a wall (half the horizontal) through the glass. A fixture's reach is its
-//! room's (half its diagonal and a margin), so a room's light stays near its own walls, the way a
-//! door is the only way out of a room for light. The engine's shading is GGX (Bevy PBR) under the
-//! environment's hemisphere light. Values in defs/render/light.toml [rooms].
-
 use super::lamps::Lamp;
 use super::sky::blackbody;
 use super::Lighting;
@@ -20,32 +10,24 @@ use std::collections::BTreeMap;
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct RoomsDef {
-    /// maintained illuminance (lx) by room kind, and for kinds not listed
     pub lux: BTreeMap<String, f64>,
     pub lux_other: f64,
-    /// utilisation and maintenance factors of the lumen method
     pub utilisation: f64,
     pub maintenance: f64,
-    /// one fixture per this many square metres, at most `max` a room, this far under the ceiling
     pub area_per_fixture: f64,
     pub max: usize,
     pub drop: f64,
     pub kelvin: f64,
-    /// a fixture reaches half its room's diagonal and this margin (m)
     pub margin: f64,
-    /// daylight through a window: the vertical share of the horizontal daylight, the glass's
-    /// transmittance, how far inside the light stands and how far it reaches (m)
     pub vertical_share: f64,
     pub transmittance: f64,
     pub inset: f64,
     pub window_reach: f64,
 }
 
-/// a window's daylight, its flux per lux of horizontal daylight
 #[derive(Component)]
 pub struct WindowDay(pub f64);
 
-/// a room fixture before streaming: position, flux (lm), reach (m), room kind, and room hash (0..1)
 struct RoomFixture {
     at: [f64; 3],
     flux: f64,
@@ -69,8 +51,6 @@ fn building_fixtures(bl: &map::schema::Building, it: &map::layers::Interior, d: 
     let ground = bl.ground.unwrap_or(0.0);
     let under = bdefs.and_then(|bd| render_buildings::roof_under(bl, bd));
     for lvl in &it.levels {
-        // skip unlit utility spaces (crawlspaces, basements, bare rafter attics) so unshadowed
-        // fixtures never punch glowing hotspots out through pitched roofs or foundations
         if matches!(lvl.kind.as_str(), "crawlspace" | "attic" | "basement") {
             continue;
         }
@@ -81,7 +61,6 @@ fn building_fixtures(bl: &map::schema::Building, it: &map::layers::Interior, d: 
                 continue;
             }
             let lux = d.lux.get(&room.kind).copied().unwrap_or(d.lux_other);
-            // the room's long axis: its bounding box's longer side
             let (lo, hi) = ring.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
             let (dx, dy) = (hi[0] - lo[0], hi[1] - lo[1]);
             let along_x = dx >= dy;
@@ -107,9 +86,6 @@ fn building_fixtures(bl: &map::schema::Building, it: &map::layers::Interior, d: 
                     } else if bl.ridge > bl.eave {
                         z = z.min((bl.base + bl.eave - 0.35).max(bl.base + lvl.z + 0.4));
                     }
-                    // bound range to the nearest exterior wall (or room wall when no outline
-                    // is given) plus wall thickness so unshadowed fixtures illuminate whole
-                    // rooms warmly at night without leaking onto exterior facades or streets
                     let bound_rings = if bl.rings.is_empty() { &room.rings } else { &bl.rings };
                     let wall_dist = bound_rings
                         .iter()
@@ -156,8 +132,6 @@ const SPAWN_M: f32 = 48.0;
 const KEEP_M: f32 = 60.0;
 const MOVE_STEP_M: f32 = 4.0;
 
-/// lightweight Bevy-space AABB for one interior building; its ceiling fixtures and window lights
-/// are computed lazily only while the building is within `SPAWN_M` of the active camera
 struct BuildingBox {
     idx: usize,
     min: Vec3,
@@ -200,7 +174,6 @@ pub fn spawn(commands: &mut Commands, map: &Map) {
         let z0 = ground + bl.base;
         let top = it.levels.iter().map(|l| l.z + l.height).fold(bl.ridge.max(bl.eave).max(3.0), f64::max);
         let z1 = ground + bl.base + top;
-        // to_bevy([x, y, z]) == [x, z, -y]
         boxes.push(BuildingBox {
             idx,
             min: Vec3::new(lo[0] as f32, z0 as f32, -hi[1] as f32),
@@ -216,7 +189,6 @@ pub fn spawn(commands: &mut Commands, map: &Map) {
     });
 }
 
-/// stream indoor lights around the main camera and keep their intensities synced to `Lighting`
 #[allow(clippy::type_complexity)]
 pub fn update(
     mut commands: Commands,
@@ -259,8 +231,6 @@ pub fn update(
                 building_windows(bl, d, &mut wins);
                 let mut ents = Vec::with_capacity(fixtures.len() + wins.len());
                 for f in &fixtures {
-                    // natural evening occupancy (~58% of private rooms lit; halls/shops/offices always lit)
-                    // with per-room warm colour temperature variety (2350 K cosy amber to 3250 K warm white)
                     if !f.always_lit && f.hash_occ >= 0.58 {
                         continue;
                     }
@@ -331,7 +301,6 @@ mod tests {
         assert_eq!(list.len(), 2);
         for f in list {
             assert!(f.at[0] >= 0.0 && f.at[0] <= 4.0 && f.at[1] >= 0.0 && f.at[1] <= 6.0);
-            // nearest wall is 1.5 m away, so reach <= 1.68 m (clears inner wall without bleeding through exterior facade)
             assert!(f.reach <= 1.68 + 1e-6, "reach {} exceeds room wall bound", f.reach);
         }
     }

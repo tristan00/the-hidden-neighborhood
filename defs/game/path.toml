@@ -1,11 +1,5 @@
-# Paths on the walk grid (crates/game/src/path.rs). Game rules: what a barrier crossing costs in
-# metres of walking, so a path uses a gate or a gap before going over (the old per-body A* used a
-# fence hop of 200 cells = 100 m and a tight-cell cost of 15: remote sim/motion/reach.rs)
 gap_cost = 5.0
 hop_cost = 20.0
 climb_cost = 100.0
-# cells A* opens before giving up: a 500 m square at 0.5 m is a million cells; the old router capped
-# people at 60,000 opened cells (remote sim/humans/grid.rs), enough for a walk across the map
 budget = 200000
-# farthest (m) to look for a standable cell near a point (a door, a kerb point, a den): two cells
 snap = 1.0

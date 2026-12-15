@@ -1,10 +1,3 @@
-//! Yards (LOT33): a lot's open land split by its place around the main building, in the building's
-//! frame (its front faces the frontage): front (between the front wall's line and the street), back
-//! (behind the rear wall's line), side (beside the building). Each yard records its open depth from
-//! the building to the lot line. The lot records which side of the building its drive runs on, seen
-//! from the street, and whether an outbuilding (a garage, a shed) stands apart from the house. Fill and the game read these to
-//! orient plans, back doors and yard objects toward the observed yards.
-
 use map::gx::{self, P};
 use map::schema::Yard;
 use observe::world::World;
@@ -16,14 +9,11 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 struct Def {
     cell: f64,
-    /// yards smaller than this (m2) are not recorded
     min_area: f64,
     smooth: f64,
-    /// building classes standing apart from the house on a lot (garages, sheds)
     outbuilding_classes: String,
 }
 
-/// the role of a point around a building frame: front, back or side
 pub(super) fn role(c: P, n: P, d_front: f64, d_back: f64, p: P) -> &'static str {
     let s = gx::dot(gx::sub(p, c), n);
     if s > d_front {
@@ -70,12 +60,10 @@ pub fn run(w: &mut World) -> Result<()> {
                 };
                 yards.push(Yard { role: name.into(), rings: gx::rings_of(&y), depth });
             }
-            // the drive's side of the house, seen from the street (facing the house: the street behind)
             let drive_side = lot.drive.as_ref().and_then(|dr| {
                 let r = dr.bounding_rect()?;
                 let mid = P { x: (r.min().x + r.max().x) / 2.0, y: (r.min().y + r.max().y) / 2.0 };
                 let u = gx::dot(gx::sub(mid, f.c), t);
-                // t is the frame's left normal of n (n toward the street): seen from the street, left and right swap
                 Some(if u > u1 { "right" } else if u < u0 { "left" } else { "front" })
             });
             let det = lot.rec.buildings.iter().any(|&b| b != h && map::claims::matches(Some(&w.bld[b].b.class), &d.outbuilding_classes) && w.bld[b].poly.0.iter().all(|p| !hp.contains(p)));

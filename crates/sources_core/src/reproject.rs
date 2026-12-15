@@ -1,7 +1,3 @@
-//! Coordinates between coordinate systems named by EPSG code, through PROJ (pyproj, run by
-//! tools/reproject.py): national registers answer in their own projected systems (UTM zones,
-//! Gauss-Boaga, LV95, LAEA), the map is in lon/lat.
-
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -60,25 +56,17 @@ fn call_worker(python: &str, script: &PathBuf, req: &str) -> Result<String> {
     }
 }
 
-/// how to run the transformation (as the lidar adapters run their scripts)
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Runner {
-    /// tools/reproject.py
     pub script: String,
     pub python: String,
-    /// pinned packages: import name -> pip requirement
     pub packages: Vec<(String, String)>,
 }
 
-/// EPSG:4326, longitude/latitude on WGS 84 (EPSG Geodetic Parameter Dataset, code 4326)
 pub const WGS84: u32 = 4326;
-/// coordinates `bboxes_to` sends per box: its 4 corners and 4 edge midpoints, x and y each
 const BOX_RING_COORDS: usize = 16;
 
-/// the EPSG code in a CRS name as services write it: "EPSG:25830", "urn:ogc:def:crs:EPSG::25830",
-/// "http://www.opengis.net/def/crs/EPSG/0/25830", "http://www.opengis.net/gml/srs/epsg.xml#25830";
-/// OGC's CRS84 is lon/lat on WGS 84 (EPSG 4326 with the axes swapped, which callers state)
 pub fn epsg_of(name: &str) -> Option<u32> {
     let l = name.to_lowercase();
     if l.ends_with("crs84") {
@@ -91,8 +79,6 @@ pub fn epsg_of(name: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-/// x/y pairs (easting or longitude first) from EPSG `from` to EPSG `to`; a point PROJ cannot
-/// transform is an error
 pub fn transform(r: &Runner, from: u32, to: u32, xy: &[f64]) -> Result<Vec<f64>> {
     if from == to || xy.is_empty() {
         return Ok(xy.to_vec());
@@ -115,9 +101,6 @@ pub fn transform(r: &Runner, from: u32, to: u32, xy: &[f64]) -> Result<Vec<f64>>
     Ok(out.into_iter().flatten().collect())
 }
 
-/// lon/lat boxes (s, w, n, e) in EPSG `to` as (minx, miny, maxx, maxy), easting first: from each
-/// box's corners and edge midpoints, whose extremes bound it (a projected box's edges bow, by far
-/// less than a metre over the few hundred metres a place asks for); one transformation for all
 pub fn bboxes_to(r: &Runner, boxes: &[(f64, f64, f64, f64)], to: u32) -> Result<Vec<(f64, f64, f64, f64)>> {
     let mut pts = vec![];
     for &(s, w, n, e) in boxes {

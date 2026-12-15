@@ -1,7 +1,3 @@
-//! Large remote GeoTIFFs in Web Mercator (e.g. Meta's 1 m canopy height), read by HTTP range
-//! requests: only the strips or tiles over the place are downloaded. TIFF and BigTIFF; deflate or
-//! no compression; horizontal predictor; 8-bit or float samples.
-
 use sources_core::Got;
 use map::gx::P;
 use sources_core::manifest::Manifest;
@@ -17,47 +13,31 @@ use std::io::Read;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// `{quadkey}` is replaced by the quadkey at the manifest's tile_zoom
     url_template: String,
     band: String,
-    /// bytes read first to find the directory
     head_bytes: u64,
     epsg: u32,
-    /// sample values at or above this are no data
     nodata_from: Option<f64>,
 }
 
-/// TIFF 6.0 (Adobe, 1992), BigTIFF (Aware Systems, "BigTIFF File Format Proposal") and GeoTIFF 1.0
-/// (OGC 19-008r4) numbers
 mod spec {
-    /// header version that marks a BigTIFF (TIFF 6.0 has 42)
     pub const BIGTIFF_VERSION: u64 = 43;
 
-    /// where the parts of a header and of a directory entry are, in bytes (TIFF 6.0 section 2,
-    /// "Image File Directory"; BigTIFF widens offsets and counts to 8 bytes)
     pub struct Layout {
-        /// position and size of the first directory's offset in the header, and of every offset
         pub ifd_offset_at: usize,
         pub offset_bytes: usize,
-        /// size of a directory's entry count, and of one entry
         pub entry_count_bytes: u64,
         pub entry_bytes: u64,
-        /// position of an entry's value (or value offset); values up to `offset_bytes` sit there
         pub value_at: usize,
     }
     pub const CLASSIC: Layout = Layout { ifd_offset_at: 4, offset_bytes: 4, entry_count_bytes: 2, entry_bytes: 12, value_at: 8 };
     pub const BIG: Layout = Layout { ifd_offset_at: 8, offset_bytes: 8, entry_count_bytes: 8, entry_bytes: 20, value_at: 12 };
-    /// an entry's tag, field type and count positions (the count is `offset_bytes` long)
     pub const ENTRY_TYPE_AT: usize = 2;
     pub const ENTRY_COUNT_AT: usize = 4;
 
-    /// bytes per value of each field type by its number (TIFF 6.0 section 2, BigTIFF types 16-18);
-    /// unknown types are read as single bytes
     pub const TYPE_BYTES: [u64; 19] = [1, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8, 1, 1, 1, 8, 8, 8];
-    /// field type DOUBLE
     pub const DOUBLE: u64 = 12;
 
-    /// baseline and extension tags (TIFF 6.0 sections 8, 14, 15, 19)
     pub const IMAGE_WIDTH: u16 = 256;
     pub const IMAGE_LENGTH: u16 = 257;
     pub const BITS_PER_SAMPLE: u16 = 258;
@@ -71,22 +51,16 @@ mod spec {
     pub const TILE_OFFSETS: u16 = 324;
     pub const TILE_BYTE_COUNTS: u16 = 325;
     pub const SAMPLE_FORMAT: u16 = 339;
-    /// GeoTIFF tags (OGC 19-008r4, section 7.1)
     pub const MODEL_PIXEL_SCALE: u16 = 33550;
     pub const MODEL_TIEPOINT: u16 = 33922;
     pub const GEO_KEY_DIRECTORY: u16 = 34735;
-    /// GeoKeys naming the CRS by EPSG code (OGC 19-008r4, 7.5): ProjectedCRS, GeodeticCRS
     pub const PROJECTED_CRS_KEY: u64 = 3072;
     pub const GEODETIC_CRS_KEY: u64 = 2048;
-    /// Compression: none, Deflate (TIFF 6.0 supplement / Adobe), and the older Deflate code
     pub const UNCOMPRESSED: u64 = 1;
     pub const DEFLATE: u64 = 8;
     pub const DEFLATE_OLD: u64 = 32946;
-    /// Predictor: horizontal differencing (TIFF 6.0 section 14)
     pub const HORIZONTAL: u64 = 2;
-    /// SampleFormat: IEEE floating point (TIFF 6.0 section 19)
     pub const IEEE_FLOAT: u64 = 3;
-    /// the default of SampleFormat, Compression and Predictor: unsigned integer, none, none
     pub const DEFAULT_CODE: u64 = 1;
 }
 use spec::*;
@@ -130,8 +104,6 @@ fn parse(url: &str, head: &[u8], fetch: &dyn Fn(u64, u64) -> Result<Vec<u8>>) ->
     for i in 0..n as usize {
         let e = &ents[i * ent_sz as usize..(i + 1) * ent_sz as usize];
         let tag = rd(e, 0, 2, le) as u16;
-        // only read tags this reader actually inspects; skipping large unused metadata tags avoids
-        // extra HTTP range round trips
         if !matches!(
             tag,
             IMAGE_WIDTH
@@ -184,7 +156,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let (me, mn) = merc(n, e);
     let tiles = tiles_covering((s, w, n, e), m.tile_zoom);
     let dir = net::cache_root().join(&m.id);
-    // one output grid at the source's own resolution, filled from each file
     let mut out: Option<(usize, usize, Vec<f32>, f64)> = None;
     let mut all_hit = true;
     for (tx, ty) in tiles {
@@ -197,7 +168,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             let t = parse(&url, &head, &fetch_rng)?;
             let g = |k: u16| t.tags.get(&k).and_then(|v| v.first().copied());
             let (iw, ih) = (g(IMAGE_WIDTH).unwrap() as usize, g(IMAGE_LENGTH).context("height")? as usize);
-            // a file that does not state its sample size is read as one byte a sample
             let bits = g(BITS_PER_SAMPLE).unwrap_or(u8::BITS as u64);
             let comp = g(COMPRESSION).unwrap_or(DEFAULT_CODE);
             let pred = g(PREDICTOR).unwrap_or(DEFAULT_CODE);
@@ -210,7 +180,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                 bail!("{url}: EPSG {epsg}, manifest says {}", p.epsg);
             }
             let (x0, y0, sx, sy) = (tie[3], tie[4], scale[0], scale[1]);
-            // pixel window over the place
             let c0 = (((mw - x0) / sx).floor().max(0.0) as usize).min(iw);
             let c1 = (((me - x0) / sx).ceil().max(0.0) as usize).min(iw);
             let r0 = (((y0 - mn) / sy).floor().max(0.0) as usize).min(ih);
@@ -231,8 +200,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                     wanted.push((br, bc, offs[k], lens[k]));
                 }
             }
-            // sort by file offset and coalesce adjacent/nearby block ranges to replace dozens of
-            // small HTTP Range GETs with a few contiguous fetches
             wanted.sort_by_key(|x| x.2);
             const MAX_GAP: u64 = 64 * 1024;
             const MAX_CHUNK: u64 = 4 * 1024 * 1024;

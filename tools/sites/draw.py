@@ -1,5 +1,3 @@
-"""The draw step: sites drawn cell by cell from the candidate pools, each checked on its square (WorldCover, OSM)
-at every snap position; deterministic for the same defs and cached answers."""
 import os, json, math, copy
 import numpy as np
 
@@ -12,9 +10,7 @@ from .worldcover import wc_shares
 from . import osm
 from .osm import osm_query, osm_box, ovp_path, osm_metrics, osm_score
 
-
 REASONS = ["overlap", "mostly water", "no buildings", "fails type rule"]
-
 
 def cell_lonlat(rows, cols, ref):
     tr = ref["transform"]
@@ -23,7 +19,6 @@ def cell_lonlat(rows, cols, ref):
     lon, lat = ref["inv"].transform(x, y)
     return np.asarray(lat), np.asarray(lon)
 
-
 def grid_ref():
     import rasterio
     with rasterio.open(ghsl_tif("smod")) as d:
@@ -31,16 +26,12 @@ def grid_ref():
         crs = d.crs
     return {"transform": [tr.a, tr.b, tr.c, tr.d, tr.e, tr.f], "inv": moll_transformer(crs, inverse=True)}
 
-
 def snap_offsets():
     st, k = D["draw"]["snap_step_m"], D["draw"]["snap_steps"]
     offs = [(dx * st, dy * st) for dy in range(-k, k + 1) for dx in range(-k, k + 1)]
-    # centre first, then by distance (ties in a fixed order)
     return sorted(offs, key=lambda o: (o[0] ** 2 + o[1] ** 2, -o[1], o[0]))
 
-
 def enrich(chosen, g, v):
-    """GHSL traits of each chosen site's 1 km cell, and its country and admin-1 region."""
     for s_ in chosen:
         i = s_["cell"]
         s_["country"] = list(COUNTRIES)[int(g["country"][i])]
@@ -53,10 +44,7 @@ def enrich(chosen, g, v):
         s_["nres_2020"] = float(v["nres"][i]) if np.isfinite(v["nres"][i]) else 0.0
         s_["height_2020"] = float(v["height"][i]) if np.isfinite(v["height"][i]) else 0.0
 
-
 def run_all(fill, redistribute, quota, done, unfillable):
-    """Type by type, macro region by macro region, unit by unit (defs order); unfillable cells hand their remaining
-    quota to the other units of the same macro region and type, which are then filled in the same pass."""
     for t in TYPES:
         for m in MACROS:
             pending = True
@@ -74,7 +62,6 @@ def run_all(fill, redistribute, quota, done, unfillable):
                         redistribute(m, t, k, rest)
                         pending = True
 
-
 def step_draw(args):
     from pyproj import Geod
     check_defs()
@@ -87,14 +74,14 @@ def step_draw(args):
     half = D["run"]["square_m"] / 2
     offs = snap_offsets()
     seed = D["run"]["seed"]
-    chosen = []          # site dicts
+    chosen = []
     rejections = []
     redistrib = []
     unfillable = set()
     quota = dict(q)
     done = {k: 0 for k in quota}
-    used = {}            # (unit, type) -> bool mask of cells already drawn
-    draws = {}           # (unit, type) -> number of draws so far
+    used = {}
+    draws = {}
     rngs = {}
     weights = {}
 
@@ -119,7 +106,6 @@ def step_draw(args):
         return k
 
     def upcoming_bodies(ui, t, n):
-        """Query bodies of the next n draws of a unit x type, without drawing (copies of its RNG and weights)."""
         k = start(ui, t)
         cidx, w = weights[k]
         r2, w2, out = copy.deepcopy(rngs[k]), w.copy(), []
@@ -131,8 +117,6 @@ def step_draw(args):
         return out
 
     def prefetch(ui, t, body, streak):
-        """The cells every unit x type will draw next do not depend on outcomes: fetch, in one request, the next
-        draws of this cell (enough for its remaining quota) and of the cells that come after it in run order."""
         S = D["sources"]["overpass"]
         per = S["lookahead_per_site"]
         order = [(uj, tt) for tt in TYPES if "osm" in D["types"][tt] for m in MACROS
@@ -144,7 +128,6 @@ def step_draw(args):
             need = quota[kk] - done[kk]
             if need <= 0 or kk in unfillable:
                 continue
-            # the current cell: every draw it may still make before it is declared unfillable
             n = need * per if (uj, tt) != (ui, t) else need - 1 + Dr["max_rejections_per_site"] - streak
             bodies += [b for b in upcoming_bodies(uj, tt, n) if not os.path.exists(ovp_path(b))]
             if len(bodies) >= S["batch_draws"]:
@@ -168,7 +151,7 @@ def step_draw(args):
             lat0, lon0 = cell_lonlat(np.array([g["row"][i]]), np.array([g["col"][i]]), ref)
             lat0, lon0 = float(lat0[0]), float(lon0[0])
             pos = [offset(lat0, lon0, dx, dy) for dx, dy in offs]
-            stage = [0] * len(pos)   # how far each position got: 0 overlap, 1 water, 2 buildings, 3 rule, 4 ok
+            stage = [0] * len(pos)
             for j, (pl, po) in enumerate(pos):
                 if not overlaps(pl, po):
                     stage[j] = 1
@@ -222,11 +205,8 @@ def step_draw(args):
         return True
 
     def redistribute(m, t, k_from, n):
-        """n remaining sites of (unit k_from, type t) go to the other units of macro m that can still take this
-        type, in proportion to their unit counts (largest remainder, ties in defs order)."""
         el = [u for u in UNITS if u["macro"] == m and (u["id"], t) not in unfillable]
         if not el:
-            # no unit of the macro region can take them: they stay unfilled, logged (never filled by a weaker rule)
             quota[k_from] -= n
             redistrib.append({"type": t, "from": k_from[0], "to": None, "sites": n})
             print(f"draw: type {t} in {m}: no unit left; {n} site(s) unfilled", flush=True)
@@ -261,9 +241,7 @@ def step_draw(args):
     os.replace(cpath("draw_state.json") + ".tmp", cpath("draw_state.json"))
     print(f"draw: {len(chosen)} sites, {len(rejections)} rejected draws, {len(redistrib)} redistributions")
 
-
 def draw_result():
-    """The finished draw, else the partial one (sites drawn so far)."""
     p = cpath("draw_state.json")
     if os.path.exists(p):
         return json.load(open(p))

@@ -1,9 +1,3 @@
-//! The place's time zone: its IANA name from a keyless point service (the manifest's url and the
-//! JSON pointer to the name; several equivalent services are asked in turn until one answers), then the zone's rules from a compiled tz database (the manifest
-//! names an archive holding one TZif file per zone, RFC 8536) read through jiff: the standard UTC
-//! offset, the UTC offset under daylight saving time, and the year's two transitions. Nothing is
-//! computed from the longitude or a fixed window of days.
-
 use anyhow::{bail, Context, Result};
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
@@ -16,28 +10,20 @@ use std::path::Path;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ZoneParams {
-    /// the zone at a point: {lat} {lon}
     pub url: String,
-    /// JSON pointer to the IANA name in the answer
     pub pointer: String,
-    /// how the claim names this source
     pub name: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RulesParams {
-    /// a ZIP archive of compiled zone files (TZif)
     pub archive: String,
-    /// the member holding one zone: {zone}
     pub member: String,
-    /// the largest member read (bytes)
     pub max_bytes: u64,
-    /// how the claim names this source (with its edition)
     pub name: String,
 }
 
-/// the zone's name at the point from one service
 fn zone_from(p: &ZoneParams, lat: f64, lon: f64, dir: &Path, named: bool) -> Result<(String, bool)> {
     let url = p.url.replace("{lat}", &format!("{lat:.4}")).replace("{lon}", &format!("{lon:.4}"));
     let (v, hit) = net::cached_json(&dir.join(format!("zone_{}.json", net::hash8(&url))), || {
@@ -47,7 +33,6 @@ fn zone_from(p: &ZoneParams, lat: f64, lon: f64, dir: &Path, named: bool) -> Res
     Ok((z.to_string(), hit))
 }
 
-/// the zone's name at the point from the first service that answers, with that service
 pub fn zone_at<'a>(ps: &'a [ZoneParams], lat: f64, lon: f64, dir: &Path) -> Result<(String, bool, &'a ZoneParams)> {
     let mut errs = vec![];
     let named = ps.len() <= 1;
@@ -60,8 +45,6 @@ pub fn zone_at<'a>(ps: &'a [ZoneParams], lat: f64, lon: f64, dir: &Path) -> Resu
     bail!("no time zone service answered: {}", errs.join("; "))
 }
 
-/// the compiled rules of one zone (TZif bytes), from the archive (cached whole: it is small and
-/// shared by every place)
 pub fn tzif(p: &RulesParams, zone: &str, dir: &Path) -> Result<(Vec<u8>, bool)> {
     if zone.split('/').any(|s| s.is_empty() || s == "..") {
         bail!("zone name {zone} is not an IANA zone name");
@@ -74,9 +57,6 @@ pub fn tzif(p: &RulesParams, zone: &str, dir: &Path) -> Result<(Vec<u8>, bool)> 
     Ok((zip::read_member(&src, m, p.max_bytes)?, hit))
 }
 
-/// the zone's facts for one year: utc_offset_s (standard time), and where the zone keeps daylight
-/// saving time that year dst_offset_s (the UTC offset during it) with dst_start and dst_end (the
-/// UTC instants it begins and ends; south of the equator the end comes first in the year)
 pub fn facts(zone: &str, tzif: &[u8], year: i16) -> Result<BTreeMap<String, Value>> {
     let tz = TimeZone::tzif(zone, tzif).with_context(|| format!("TZif of {zone}"))?;
     let at = |y: i16| -> Result<Timestamp> { Ok(jiff::civil::date(y, 1, 1).to_zoned(TimeZone::UTC)?.timestamp()) };
@@ -97,7 +77,6 @@ pub fn facts(zone: &str, tzif: &[u8], year: i16) -> Result<BTreeMap<String, Valu
     Ok(a)
 }
 
-/// the current year (UTC): the year the map is built for
 pub fn this_year() -> Result<i16> {
     Ok(Timestamp::now().to_zoned(TimeZone::UTC).year())
 }

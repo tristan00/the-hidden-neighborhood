@@ -1,6 +1,3 @@
-//! mapmaker plan <map.json> <out.png> [--window x0,y0,x1,y1] [--px-per-m K]: the top-down plan
-//! (crates/verify/src/plan.rs).
-
 use crate::{arg, pos};
 use anyhow::{Context, Result};
 use std::path::Path;

@@ -1,7 +1,3 @@
-//! Where a filled object may stand: not inside a building, not on a carriageway, not in front of a
-//! door, not on another object. `place`, `lot` and `street` ask before they add anything and record
-//! what they add, so nothing filled overlaps. Values in `defs/fill/check.toml`.
-
 use crate::common::{inside, line, p, FastMap};
 use map::defs;
 use map::gx::{self, SegIndex, P};
@@ -12,17 +8,11 @@ use std::sync::OnceLock;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Def {
-    /// a filled object keeps this far (m) from walls and the carriageway's edge
     pub margin: f64,
-    /// the clear space (m) kept in front of a door, out from the wall
     pub door_depth: f64,
-    /// and its width beyond the door leaf on each side (m)
     pub door_side: f64,
-    /// radius (m) an observed prop or a tree trunk takes when nothing states its size
     pub object_radius: f64,
-    /// bucket size (m) of the object index
     pub cell: f64,
-    /// surface kinds kept clear: the ways people walk and drive to doors (nothing filled stands on them)
     pub keep_clear: Vec<String>,
 }
 
@@ -31,7 +21,6 @@ pub fn def() -> &'static Def {
     defs::once(&D, "fill/check")
 }
 
-/// why a spot is refused
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     Building,
@@ -59,7 +48,6 @@ pub struct Check {
     path_boxes: Buckets,
 }
 
-/// items by grid cell
 struct Buckets {
     inv_cell: f64,
     map: FastMap<(i64, i64), Vec<usize>>,
@@ -119,7 +107,6 @@ impl Check {
             path_boxes: Buckets::new(d.cell),
         };
         for b in &m.buildings {
-            // register every exterior polygon of multi-ring buildings (handling holes cleanly)
             for pg in gx::poly_of(&b.rings).0 {
                 let r = pg.exterior().0.clone();
                 if r.len() < 3 {
@@ -145,7 +132,6 @@ impl Check {
                 c.door_boxes.add(P { x: a.x - pad, y: a.y - pad }, P { x: a.x + pad, y: a.y + pad }, di);
             }
         }
-        // a bridge's deck is in the air: what stands on the ground under it is not on its carriageway
         for (i, s) in m.streets.iter().enumerate() {
             let l = if s.bridge { vec![] } else { line(&s.line) };
             c.road.add_line(&l, i);
@@ -174,7 +160,6 @@ impl Check {
         c
     }
 
-    /// whether a spot of radius r is inside or against a building
     pub fn in_building(&self, q: P, r: f64) -> bool {
         let d = def();
         self.walls.near(q, r + d.margin).is_some()
@@ -184,7 +169,6 @@ impl Check {
             })
     }
 
-    /// whether a spot is on a carriageway
     pub fn on_carriageway(&self, q: P, r: f64) -> bool {
         let d = def();
         let reach = self.max_half + r + d.margin;
@@ -202,7 +186,6 @@ impl Check {
         hit
     }
 
-    /// the first rule a spot of radius r breaks, if any
     pub fn fault(&self, q: P, r: f64) -> Option<Fault> {
         let d = def();
         if self.in_building(q, r) {
@@ -228,10 +211,7 @@ impl Check {
         self.overlaps(q, r).then_some(Fault::Object)
     }
 
-    /// whether a spot of radius r touches anything already recorded
     pub fn overlaps(&self, q: P, r: f64) -> bool {
-        // each taken item (p, tr) is already filed in every cell overlapping [p - tr, p + tr], so
-        // querying cells overlapping [q - r, q + r] is guaranteed to hit any overlapping item
         self.objs.any_near(q, r, |i| {
             let (p, tr) = self.taken[i];
             let lim = r + tr;
@@ -241,7 +221,6 @@ impl Check {
         })
     }
 
-    /// whether a line (a fence, a walk) of half-width r crosses a building or a carriageway
     pub fn line_fault(&self, l: &[P], r: f64, step: f64) -> Option<Fault> {
         for w in l.windows(2) {
             let n = (gx::dist(w[0], w[1]) / step).ceil().max(1.0) as usize;
@@ -262,14 +241,12 @@ impl Check {
         None
     }
 
-    /// record a spot as taken
     pub fn take(&mut self, q: P, r: f64) {
         let i = self.taken.len();
         self.taken.push((q, r));
         self.objs.add(P { x: q.x - r, y: q.y - r }, P { x: q.x + r, y: q.y + r }, i);
     }
 
-    /// ask, and record when free
     pub fn claim(&mut self, q: P, r: f64) -> Result<(), Fault> {
         match self.fault(q, r) {
             Some(f) => Err(f),

@@ -1,8 +1,3 @@
-//! Data regimes (EVL-083): the same holdouts run with whole source families withheld or imagery
-//! coarsened, to show how a place without fine imagery or lidar degrades (most development sites
-//! lack them). A regime changes what every build of the run receives, the map with every source
-//! included; its numbers are reported under its name and never choose a builder value.
-
 use map::claims::matches;
 use map::raster::{Band, Raster};
 use serde::Deserialize;
@@ -12,18 +7,13 @@ use serde_json::{json, Value};
 #[serde(deny_unknown_fields)]
 pub(crate) struct Regime {
     pub(crate) name: String,
-    /// what the regime stands for, and where its values come from
     why: String,
-    /// rasters withheld (their names, a pattern)
     #[serde(default)]
     withhold_rasters: String,
-    /// claim sources withheld (facts and evidence)
     #[serde(default)]
     withhold_sources: String,
-    /// when given, only claims from these sources are kept
     #[serde(default)]
     keep_sources: String,
-    /// rasters coarsened to `pixel_m` (their names, a pattern)
     #[serde(default)]
     coarsen: String,
     pixel_m: Option<f64>,
@@ -59,8 +49,6 @@ impl Regime {
     }
 }
 
-/// the raster block-averaged to about `px` m per pixel (None when it is already that coarse); the
-/// extent shrinks to whole blocks
 pub(crate) fn coarsen(r: &Raster, px: f64) -> Option<Raster> {
     let k = (px / r.pixel_m()).round() as usize;
     if k <= 1 {

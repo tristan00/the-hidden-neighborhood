@@ -1,21 +1,8 @@
-# Barriers (crates/render_things/src/barrier): drawn by the form the map states, over a plinth where
-# the map has one, in the colour of their material; each gate a leaf shut in its opening, framed and
-# filled as its host's form. Hedges are plants (render_plants/shrub.rs draws every form with
-# plant = true).
-# posts stand at each end of a run, except where a regular post already stands within this share of
-# the post spacing of the run's end (a drawing guard: no doubled post)
 end_post_share = 0.25
-# a barrier's foot reaches this far below the ground, so its bottom never floats over a slope (fence
-# posts are set 0.6-0.9 m deep, walls on footings; only the top of that shows as a seam) (m)
 footing = 0.15
-# a gate leaf's stiles and rails: 70 mm (timber gates of 70 x 45 mm framing, steel gates of 40-60 mm
-# box section)
 gate_frame = 0.07
-# sides of a round post cap (as round parts in parts.toml)
 sides = 8
 
-# colour by material (map barrier.material); unstated: a material no source states, a neutral grey
-# that shows nothing says what it is
 [material]
 wood = [150, 115, 80]
 metal = [62, 64, 66]
@@ -27,15 +14,8 @@ glass = [175, 200, 210]
 plant = [40, 95, 40]
 unstated = [128, 128, 128]
 
-# barrier forms (map barrier.form): the parts drawn, in metres (render_things/src/barrier/form.rs)
-# a form the map leaves unknown, or one not listed here: a plain slab as thick as measured, else
-# 0.1 m (a marker width, not a measurement), in the unstated colour
 [form.unstated]
 slab = 0.1
-# a masonry garden wall: one brick thick (215 mm, BS EN 771-1 brick length) under a coping 30 mm
-# proud each side and 60 mm tall; where it states piers, 0.33 m (one and a half bricks) piers every
-# 3 m (BS 5628-3 / Approved Document A free-standing walls: piers at most 3 m apart for a half-brick
-# wall) rising 0.1 m over it
 [form.wall]
 slab = 0.215
 coping = [0.03, 0.06]
@@ -45,15 +25,12 @@ coping = [0.03, 0.06]
 pier = 0.33
 pier_spacing = 3.0
 pier_rise = 0.1
-# closed, construction unknown (seen in the lidar): a plain slab as thick as measured
 [form.solid]
 slab = 0.1
-# close boards between posts: 1.83 m panels (6 ft, BS 1722-5 close-boarded) on 100 mm posts
 [form.panel]
 slab = 0.03
 post = 0.1
 spacing = 1.83
-# picket: 90 mm pickets (3.5 in) with 60 mm gaps on two rails, posts 2.44 m (8 ft) apart
 [form.picket]
 post = 0.1
 spacing = 2.44
@@ -64,8 +41,6 @@ bar = 0.09
 bar_depth = 0.02
 gap = 0.06
 point = 0.06
-# chain link: line posts at most 3.05 m (10 ft, ASTM F567) apart, a top rail, 50 mm fabric drawn
-# as a 0.3 m diamond mesh
 [form.chain_link]
 post = 0.06
 spacing = 3.05
@@ -74,9 +49,6 @@ rail = 0.04
 rail_depth = 0.04
 mesh = 0.3
 wire = 0.012
-# railing: 20 mm bars with gaps under 100 mm (the 100 mm sphere rule, UK Approved Document K and
-# IBC 1015.4 for guards), a top and a bottom rail, posts 2 m apart with 50 mm ball caps; spear
-# finials 80 mm over the top rail (BS 1722-9 bow-top and spear-top railings)
 [form.railing]
 post = 0.05
 spacing = 2.0
@@ -87,15 +59,12 @@ rail_depth = 0.03
 bar = 0.02
 gap = 0.1
 point = 0.08
-# post and rail: three rails on posts 2.44 m (8 ft) apart
 [form.rail]
 post = 0.12
 spacing = 2.44
 rails = [0.25, 0.55, 0.85]
 rail = 0.1
 rail_depth = 0.06
-# see-through, construction unknown (seen in the lidar): posts with a top and a bottom rail and
-# sparse uprights
 [form.open]
 post = 0.06
 spacing = 2.5
@@ -104,11 +73,8 @@ rail = 0.04
 rail_depth = 0.03
 bar = 0.015
 gap = 0.25
-# a hedge: a plant (render_plants/src/shrub.rs)
 [form.hedge]
 plant = true
-# W-beam guard rail: a 310 mm beam (AASHTO M180) at the top, held 0.2 m off posts 1.905 m (6 ft 3 in)
-# apart on blocks (AASHTO Roadside Design Guide 5.6: 150 x 200 mm blockouts)
 [form.guard_rail]
 post = 0.15
 spacing = 1.905
@@ -116,17 +82,14 @@ rails = [0.8]
 rail = 0.31
 rail_depth = 0.08
 rail_offset = 0.2
-# New Jersey shape concrete barrier: 610 mm base, 150 mm top, 810 mm tall (FHWA)
 [form.jersey]
 profile = [[-0.305, 0.0], [0.305, 0.0], [0.255, 0.1], [0.075, 0.4], [0.075, 1.0], [-0.075, 1.0], [-0.075, 0.4], [-0.255, 0.1]]
-# a chain between posts
 [form.chain]
 post = 0.08
 spacing = 2.0
 rails = [0.9]
 rail = 0.03
 rail_depth = 0.03
-# a plinth under a barrier (map barrier.base): one brick thick under a coping
 [form.plinth]
 slab = 0.215
 coping = [0.03, 0.05]

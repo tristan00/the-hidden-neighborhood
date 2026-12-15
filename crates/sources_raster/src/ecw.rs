@@ -1,9 +1,3 @@
-//! Images published as zipped ECW tiles found through a tile index (England's Environment Agency
-//! vertical aerial photography: one zip per survey and 5 km OS tile, the ECW images inside). The
-//! newest survey of each tile over the place is fetched; the zip is fetched whole once (the server
-//! streams it without byte ranges), its member read out (sources_core zip) and decoded and warped onto the square's Web Mercator box by the
-//! runner script (tools/raster.py --ecw, GDAL's ECW driver), newest tile first where tiles overlap.
-
 use anyhow::{bail, Context, Result};
 use map::proj::{merc, Proj};
 use map::raster::{Band, Raster};
@@ -14,28 +8,20 @@ use sources_core::tile_index::from_features;
 use sources_core::{net, zip, Got};
 use std::process::Command;
 
-/// tools/raster.py's exit status when its GDAL has no ECW driver
 const NO_DECODER: i32 = 3;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// the tile index query over {w} {s} {e} {n} (degrees), GeoJSON features
     index: String,
-    /// pages of the index read at most
     max_pages: usize,
-    /// a tile's key (one image per key: the newest edition), its edition, its zip's url and the
-    /// ECW member inside, from the feature's properties
     key: String,
     edition: String,
     href: String,
     member: String,
-    /// the bands kept, by name, and their 1-based numbers in the image
     bands: Vec<String>,
     band_numbers: Vec<usize>,
-    /// ground metres per pixel read (the survey's resolution)
     pixel_m: f64,
-    /// the runner script, relative to the repository, and its interpreter and packages
     script: String,
     python: String,
     packages: Vec<(String, String)>,
@@ -55,11 +41,9 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let (s, w, n, e) = ll;
     let (mw, ms) = merc(s, w);
     let (me, mn) = merc(n, e);
-    // Mercator metres per ground metre here
     let res = p.pixel_m / proj.lat0.to_radians().cos();
     let (pw, ph) = (((me - mw) / res).ceil() as usize, ((mn - ms) / res).ceil() as usize);
     let mut tiles: Vec<_> = tiles.into_iter().collect();
-    // newest first: the runner keeps the first image that covers a pixel
     tiles.sort_by(|a, b| b.1.edition.cmp(&a.1.edition));
     let mut files = vec![];
     let mut hit = true;
@@ -70,7 +54,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                 bail!("{}: tile {k} not cached and offline", m.id);
             }
             hit = false;
-            // the archive is streamed without a length (no byte ranges): fetched whole, once
             let archive = cache.join("zips").join(format!("{}.zip", net::hash8(&t.url)));
             net::download(&t.url, &archive)?;
             let whole = std::fs::read(&archive)?;
@@ -86,7 +69,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let job = serde_json::json!({ "merc": [mw, mn - ph as f64 * res, mw + pw as f64 * res, mn], "width": pw, "height": ph, "files": files, "bands": p.band_numbers });
     let h = net::hash8(&job.to_string());
     let out = cache.join(format!("{h}.f32"));
-    // the runner's exit status when this GDAL has no ECW driver (tools/raster.py NO_DECODER)
     let mut no_decoder = None;
     let made = sources_core::cache::cached_derived(&out, || {
         sources_core::python::ensure(&p.python, &p.packages)?;

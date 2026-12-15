@@ -1,11 +1,3 @@
-//! Lidar point clouds published as Entwine Point Tiles (EPT): indexes of datasets with their
-//! footprints are searched for those covering the place; of the published ones, the densest over
-//! the square (returns per m² counted from the octree nodes over it) is taken, its nodes over the
-//! square are fetched, and a runner script reprojects the points from the dataset's own coordinate
-//! system and rasterizes them (ground and surface elevation,
-//! height above ground, and the share of returns above ground that come from pulses with several
-//! returns, which vegetation gives and roofs do not).
-
 use sources_core::Got;
 use sources_core::manifest::Manifest;
 use sources_core::net;
@@ -17,8 +9,6 @@ use sources_core::net::NetMap;
 use serde::Deserialize;
 use serde_json::Value;
 
-/// an EPT dataset's cube: [xmin, ymin, zmin, xmax, ymax, zmax] (Entwine Point Tile specification,
-/// ept.json `bounds`)
 type Cube = [f64; 6];
 use std::collections::BTreeMap;
 use std::process::Command;
@@ -26,47 +16,31 @@ use std::process::Command;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// indexes of datasets, all searched
     index: Vec<Index>,
-    /// raster cell, metres on the ground
     cell: f64,
-    /// a cell no return fell in takes the values of the nearest cell with returns within this
-    /// distance (metres): sparse scans leave gaps between scan lines that are not open ground
     fill: f64,
-    /// classification codes of ground returns and of noise
     ground: Vec<u8>,
     noise: Vec<u8>,
-    /// returns this high above the ground count as above it (metres)
     above: f64,
-    /// the `low` band holds the lowest return above this height over the ground (metres)
     low_min: f64,
-    /// the `mid` band counts returns between these heights over the ground (metres)
     mid: [f64; 2],
-    /// the `prof` bands count returns between successive edges (metres over the ground)
     #[serde(default)]
     profile: Vec<f64>,
-    /// classification codes of vegetation returns (ASPRS LAS 1.4: 3, 4, 5 low, medium, high vegetation)
     #[serde(default)]
     vegetation: Vec<u8>,
-    /// a provider's own or synthetic classes read as standard ones: [from, to] (SRC9)
     #[serde(default)]
     remap: Vec<[u8; 2]>,
-    /// datasets with fewer returns per square metre than this are not used
     min_density: f64,
     script: String,
     python: String,
     packages: Vec<(String, String)>,
-    /// band names the script writes, in order
     bands: Vec<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 enum Index {
-    /// GeoJSON of datasets: footprint geometry, properties `name` and `url` (of ept.json)
     Geojson { url: String },
-    /// an ArcGIS feature layer of dataset footprints: those matching `where` over the place; a
-    /// dataset's ept.json is at `ept` and its name is `name`, both with {id} replaced by `id_field`
     Arcgis {
         url: String,
         #[serde(rename = "where")]
@@ -75,13 +49,9 @@ enum Index {
         ept: String,
         name: String,
     },
-    /// a STAC ItemCollection of datasets (a publisher's static copy of its footprints): footprint
-    /// geometry, the item's id as its name, its `ept` asset as its ept.json
     StacItems { url: String },
 }
 
-/// the parts of a STAC ItemCollection the index reads (the rest, metadata and schemas, is skipped
-/// unparsed: NOAA's runs to 190 MB)
 #[derive(Deserialize)]
 struct StacItems {
     features: Vec<StacItem>,
@@ -101,14 +71,10 @@ struct StacHref {
     href: String,
 }
 
-/// (name, ept.json url, whether its footprint holds every corner) of datasets whose footprint
-/// meets the box: one that holds the whole square is read alone; where none does, those that hold
-/// parts of it are read together (SRC2)
 fn candidates(idx: &Index, cache: &std::path::Path, bbox: (f64, f64, f64, f64)) -> Result<Vec<(String, String, bool)>> {
     let (s, w, n, e) = bbox;
     let corners = [(w, s), (e, s), (e, n), (w, n)];
     let square = geo::Polygon::new(geo::LineString::from(vec![(w, s), (e, s), (e, n), (w, n), (w, s)]), vec![]);
-    // None: misses the square; Some(whole)
     let holds = |g: &Value| -> Option<bool> {
         let g = polys(g);
         if corners.iter().all(|c| g.contains(&geo::Point::new(c.0, c.1))) {
@@ -159,7 +125,6 @@ fn candidates(idx: &Index, cache: &std::path::Path, bbox: (f64, f64, f64, f64)) 
     Ok(out)
 }
 
-/// returns per m² over `bx` from the octree's node counts (each node's points spread over it)
 fn density(nodes: &BTreeMap<String, u64>, cube: &Cube, bx: &[f64; 4], unit_m: f64) -> f64 {
     let area = |b: &[f64; 4]| (b[2] - b[0]).max(0.0) * (b[3] - b[1]).max(0.0);
     let pts: f64 = nodes
@@ -202,11 +167,8 @@ fn overlaps(a: &[f64; 4], b: &[f64; 4]) -> bool {
     a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
 }
 
-/// the square in the dataset's coordinates (Web Mercator ones as they are; others through the
-/// runner script, from the dataset's WKT), and the metres in one of its units
 fn native_box(p: &Params, ept: &Value, dcache: &std::path::Path, ll: (f64, f64, f64, f64), mbox: [f64; 4]) -> Result<([f64; 4], f64)> {
     if ept["srs"]["horizontal"].as_str() == Some("3857") {
-        // Mercator metres are not ground metres: one unit is cos(lat) m here
         return Ok((mbox, ((ll.0 + ll.2) / 2.0).to_radians().cos()));
     }
     let wkt = ept["srs"]["wkt"].as_str().filter(|w| !w.is_empty()).context("dataset is not in Web Mercator and gives no WKT")?;
@@ -224,7 +186,6 @@ fn native_box(p: &Params, ept: &Value, dcache: &std::path::Path, ll: (f64, f64, 
     Ok((b.try_into().map_err(|_| anyhow::anyhow!("box is not 4 numbers"))?, j["unit_m"].as_f64().context("unit_m")?))
 }
 
-/// node key -> point count, for the nodes over `bx`, reading only the hierarchy pages that reach it
 fn hierarchy(base: &str, cache: &std::path::Path, cube: &Cube, bx: &[f64; 4], key: &str, out: &mut BTreeMap<String, u64>) -> Result<()> {
     let (page, _) = net::cached_json(&cache.join(format!("hier_{key}.json")), || net::get_json(&format!("{base}ept-hierarchy/{key}.json")))?;
     for (k, v) in page.as_object().context("hierarchy page is not an object")? {
@@ -243,8 +204,6 @@ fn hierarchy(base: &str, cache: &std::path::Path, cube: &Cube, bx: &[f64; 4], ke
     Ok(())
 }
 
-/// sanitize a dataset name for use as a local cache directory on all platforms (e.g. NOAA STAC
-/// item IDs carry `:`, which is invalid in Windows directory names)
 fn cache_dir_name(name: &str) -> String {
     let s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') { c } else { '_' }).collect();
     let s = s.trim_matches('.');
@@ -264,9 +223,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     }
     let (mw, ms) = merc(s, w);
     let (me, mn) = merc(n, e);
-    // each published candidate's nodes over the square, in its own coordinates
     let mut seen: Vec<String> = vec![];
-    // (density, name, base, ept, nodes, whole) of each published candidate with nodes here
     let mut found: Vec<(f64, String, String, Value, BTreeMap<String, u64>, bool)> = vec![];
     for (name, url, whole) in cands {
         let dcache = cache.join(cache_dir_name(&name));
@@ -288,8 +245,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         }
     }
     let wkt_of = |ept: &Value| (ept["srs"]["horizontal"].as_str() != Some("3857")).then(|| ept["srs"]["wkt"].as_str().unwrap_or("").to_string());
-    // the densest dataset holding the whole square; else the datasets holding parts of it that share
-    // one coordinate system (the runner reads one), the system whose datasets have the most nodes
     let chosen: Vec<&(f64, String, String, Value, BTreeMap<String, u64>, bool)> = match found.iter().filter(|f| f.5).max_by(|a, b| a.0.total_cmp(&b.0)) {
         Some(best) => vec![best],
         None => {
@@ -330,7 +285,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     Ok(Got::Raster(r, hit && all_hit, with_cloud(note, &cloud)))
 }
 
-/// what the runner script needs besides the points
 pub(super) struct Grid<'a> {
     pub cell: f64,
     pub fill: f64,
@@ -346,7 +300,6 @@ pub(super) struct Grid<'a> {
     pub python: &'a str,
     pub packages: &'a [(String, String)],
     pub bands: &'a [String],
-    /// a folder of PROJ grid files the points' transformation needs (None: none)
     pub proj_dir: Option<String>,
 }
 
@@ -356,18 +309,13 @@ impl Params {
     }
 }
 
-/// rasterize the points the runner script reads from `lines` (paths, or remote COPC boxes) over the
-/// square; `wkt` is the points' coordinate system (None for Web Mercator). Returns the raster and
-/// whether it came from the cache.
 pub(super) fn rasterize(m: &Manifest, g: &Grid, proj: &Proj, (s, w, n, e): (f64, f64, f64, f64), lines: &[String], wkt: Option<String>, dcache: &std::path::Path) -> Result<(Raster, bool, String)> {
     let (mw, ms) = merc(s, w);
     let (me, mn) = merc(n, e);
-    // raster size: cells of `cell` metres on the ground, in Mercator metres
     let cm = g.cell / proj.lat0.to_radians().cos();
     let (rw, rh) = (((me - mw) / cm).ceil() as usize, ((mn - ms) / cm).ceil() as usize);
     let merc_box = [mw, ms, mw + rw as f64 * cm, ms + rh as f64 * cm];
     let params = serde_json::json!({"merc": merc_box, "wkt": wkt, "width": rw, "height": rh, "ground": g.ground, "noise": g.noise, "above": g.above, "low_min": g.low_min, "mid": g.mid, "profile": g.profile, "vegetation": g.vegetation, "remap": g.remap, "bands": g.bands, "fill_cells": (g.fill / g.cell).round() as i64, "proj_dir": g.proj_dir});
-    // the script's own text is part of the key: a changed script makes a new raster
     let script_text = std::fs::read(map::defs::root().join(g.script)).with_context(|| format!("reading {}", g.script))?;
     let h = net::hash8(&format!("{} {} {}", serde_json::to_string(&params)?, lines.join(","), net::hash_bytes(&script_text)));
     std::fs::create_dir_all(dcache)?;
@@ -398,10 +346,6 @@ pub(super) fn rasterize(m: &Manifest, g: &Grid, proj: &Proj, (s, w, n, e): (f64,
     Ok((Raster { source: m.raster_name(), bands: g.bands.to_vec(), w: rw, h: rh, data, merc: merc_box, proj: proj.clone(), shift: map::gx::P { x: 0.0, y: 0.0 } }, hit, cloud))
 }
 
-/// what the runner script measured about the cloud (defs/raster.toml [cloud], written beside the
-/// raster): the flight dates from GPS time (SRC3), the share of above-ground returns classed as
-/// vegetation, by which the canopy decides per cloud whether to trust the classes (SRC10), and
-/// whether it is a full cloud or a ground-only delivery (SRC11); for the ledger note
 fn cloud_note(path: &std::path::Path) -> String {
     let Some(j) = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else {
         return String::new();
@@ -422,12 +366,10 @@ fn cloud_note(path: &std::path::Path) -> String {
     parts.join("; ")
 }
 
-/// a note and the cloud's own facts, joined
 pub(super) fn with_cloud(note: String, cloud: &str) -> String {
     if cloud.is_empty() { note } else { format!("{note}; {cloud}") }
 }
 
-/// the lon/lat box (s, w, n, e) in a coordinate system's own coordinates, through the runner script
 pub(super) fn box_in(g: &Grid, crs: &str, ll: (f64, f64, f64, f64), cache: &std::path::Path) -> Result<[f64; 4]> {
     let mut arg = serde_json::json!({"wkt": crs, "lonlat": [ll.1, ll.0, ll.3, ll.2]});
     if let Some(d) = &g.proj_dir {

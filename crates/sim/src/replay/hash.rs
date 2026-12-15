@@ -1,6 +1,3 @@
-//! The state hash: FNV-1a over the run's state (Fowler, Noll and Vo; the parameters of
-//! draft-eastlake-fnv), so a replay can be checked tick by tick and a save checked on load.
-
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0100_0000_01b3;
 
@@ -23,7 +20,6 @@ impl Hasher {
     pub fn u64(&mut self, v: u64) {
         self.bytes(&v.to_le_bytes());
     }
-    /// a float by its bits: a replay on the same build computes the same bits
     pub fn f64(&mut self, v: f64) {
         self.u64(v.to_bits());
     }
@@ -36,7 +32,6 @@ impl Hasher {
     }
 }
 
-/// FNV-1a of a byte string (the map and game files a run was made from)
 pub fn of_bytes(b: &[u8]) -> u64 {
     let mut h = Hasher::default();
     h.bytes(b);

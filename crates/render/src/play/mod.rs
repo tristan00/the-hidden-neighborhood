@@ -1,17 +1,3 @@
-//! The play layer: the game's sim run live in the window when the map has a game layer
-//! (game.json beside it). The player is a body in the sim at the camera's place: the camera's
-//! movement each frame is the player's wish (its gait by speed), and the camera then stands where
-//! the sim put the body, so walls, fences and climbs are the sim's (in flight the camera is free). A click on the ground sets a
-//! goal the player walks to. Keys set the sim's speed (paused to fast) and Tab follows the next
-//! animal. Every body the sim shows is drawn by render_figures (built at the detail its distance
-//! calls for, its pose stepped at that detail's rate, its shown place smoothed between ticks), the
-//! traffic by render_things, the game's things in their state (a lid open, a bin knocked over),
-//! and the windows the sim says are lit glow at night (world.wesl). A
-//! readout gives the clock, the speed and what the followed body is doing; the HUD (overlay.rs) the
-//! player's vitals, prompts and feed; actions.rs the action keys, pause, save and load; boot.rs how
-//! the run starts; explore.rs the explored map; reach.rs the reach overlay.
-//! Values in defs/render/play.toml.
-
 mod actions;
 pub mod below;
 pub mod boot;
@@ -44,63 +30,44 @@ use std::sync::Arc;
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct PlayDef {
-    /// the body the player plays and its age (person vs wild animal)
     pub player_kind: String,
     pub player_age: f64,
     pub player_animal_age: f64,
-    /// the run's seed
     pub seed: u64,
-    /// sim seconds per real second on the keys 0, 1, 2, ...
     pub speeds: Vec<f64>,
-    /// the speed a run starts at (an index into `speeds`)
     pub start_speed: usize,
-    /// the most sim ticks one frame runs (a slow frame slows the clock, not the window)
     pub max_ticks: usize,
-    /// click-to-move: arrived within `arrive` m; given up after `stuck_s` s without getting
-    /// `stuck_m` m closer; the goal ring's radius (m) and pulse period (s)
     pub arrive: f64,
     pub stuck_s: f64,
     pub stuck_m: f64,
     pub ring: f64,
-    /// the ring's inner radius as a share of its outer, and its lift over the ground (m)
     pub ring_inner: f64,
     pub ring_lift: f64,
     pub ring_period: f64,
     pub ring_pulse: f64,
-    /// how often the lit windows are read from the sim (sim s)
     pub lights_s: f64,
-    /// the air temperature people are dressed for where the map holds no climate normals (C)
     pub unstated_air_c: f64,
-    /// a swimmer's water rings: sides, width (m), lift over the water (m) and their foam colour
     pub splash_sides: usize,
     pub splash_width: f64,
     pub splash_lift: f64,
     pub splash_colour: render_kit::Rgb,
-    /// the part row (defs/render/parts.toml) each kind of thing the game makes is drawn by
     pub rows: std::collections::BTreeMap<String, String>,
-    /// the player's name in the sim (its journal lines feed the HUD)
     pub player_name: String,
-    /// saves: the folder beside the map, the quick slot's name, the explored map's extension
     pub saves: String,
     pub quick_slot: String,
     pub fog_ext: String,
-    /// the HUD: bar size [w, h] (px), row gap (px), track and fill colours
     pub bar_px: [f64; 2],
     pub bar_gap: f64,
     pub bar_back: [u8; 3],
     pub bar_colours: [[u8; 3]; 4],
     pub cargo_px: f64,
     pub cargo_colour: [u8; 3],
-    /// the hurt flash: colour, most opacity and how long it fades (s)
     pub flash_colour: [u8; 3],
     pub flash_alpha: f64,
     pub flash_s: f64,
-    /// the feed: how long a line stays (s) and how many are shown
     pub feed_s: f64,
     pub feed_lines: usize,
-    /// awareness (0-1) from which a body counts as having noticed the player
     pub noticed: f64,
-    /// world cues: rings' radius, lift and reach (m), colours; reactions that ready a strike
     pub cue_ring: f64,
     pub cue_lift: f64,
     pub cue_reach: f64,
@@ -120,8 +87,6 @@ pub struct PlayDef {
     pub cue_campaign_defence: [u8; 3],
     pub scent_food_max: usize,
     pub strike_does: Vec<String>,
-    /// the explored map: radius explored round the player (m), cell (m), the grey over the rest,
-    /// the most icons and their glyphs
     pub explore_m: f64,
     pub explore_cell: f64,
     pub fog_grey: [u8; 4],
@@ -134,22 +99,18 @@ pub struct PlayDef {
     pub icon_skirmish: String,
     pub icon_raid: String,
     pub icon_defence: String,
-    /// the reach overlay: plate radius and lift (m), the dimming of what is not reached, the colour
-    /// of each kind of route node
     pub reach_plate: f32,
     pub reach_lift: f32,
     pub reach_dim: f32,
     pub reach_colours: std::collections::BTreeMap<String, [f32; 3]>,
 }
 
-/// a click-to-move goal
 struct Goal {
     p: [f64; 2],
     best: f64,
     since: f64,
 }
 
-/// selectable entries on the interactive Pause / Death modal
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PauseItem {
     Resume,
@@ -160,7 +121,6 @@ pub enum PauseItem {
     Quit,
 }
 
-/// ordered menu items for the Pause or Death screen
 pub fn pause_items(dead: bool) -> &'static [PauseItem] {
     const DEAD: &[PauseItem] = &[PauseItem::Load, PauseItem::Controls, PauseItem::Settings, PauseItem::Quit];
     const PAUSED: &[PauseItem] = &[
@@ -176,11 +136,8 @@ pub fn pause_items(dead: bool) -> &'static [PauseItem] {
 
 #[derive(Resource)]
 pub struct Play {
-    /// the run, recording every command (a save is its log)
     rec: Recorder,
-    /// the map and game files the run was made from (log::files)
     files: String,
-    /// calendar year of the run (used for formatting dates on HUD/pause)
     pub year: i64,
     speed: usize,
     speed_mult: f64,
@@ -190,15 +147,11 @@ pub struct Play {
     weather: render_figures::Weather,
     marker: Option<Entity>,
     marker_mesh: Option<Handle<Mesh>>,
-    /// last Steer command sent to the sim so unchanged frames don't bloat the replay log
     last_steer: Option<([f64; 2], Gait)>,
-    /// commands the action keys gave, for the next tick
     pending: Vec<Command>,
     pub paused: bool,
     pub pause_sel: usize,
-    /// whether at least one save slot exists beside this map (updated at start and on save)
     pub has_save: bool,
-    /// set on the single frame Escape opened Pause so `actions::keys` does not react on the same frame
     pub pause_opened_frame: bool,
     sneaking: bool,
     sneak_toggled: bool,
@@ -208,15 +161,10 @@ pub struct Play {
     hurt_acc: f64,
     last_attrition_at: f64,
     feed: Vec<(f64, String)>,
-    /// last sim time whose world noises were played as audio
     noise_at: f64,
-    /// time accumulated toward the next footstep sound (s)
     step_clock: f64,
-    /// alternates left/right stereo footstep pan subtly
     step_side: bool,
-    /// previous locomotion mode of the tracked body (for landing audio cues)
     last_mode: Option<sim::body::Mode>,
-    /// last HUD state key `(sim_tick, paused, follow, suppressed, modal)` to skip idle-frame HUD rebuilds
     last_hud: Option<(u64, bool, Option<u32>, bool, bool)>,
 }
 
@@ -232,7 +180,6 @@ struct ReadoutHandles {
     follow_body: Entity,
 }
 
-/// the month (1-12) and day of the month of a day of the year (map/calendar.rs)
 fn month_day(year: i64, day: u32) -> (usize, u32) {
     let (mut m, mut d) = (0, day.max(1));
     let months = map::calendar::month_days(year);
@@ -243,7 +190,6 @@ fn month_day(year: i64, day: u32) -> (usize, u32) {
     (m + 1, d)
 }
 
-/// the date and time "YYYY-MM-DD hh:mm:ss" of a day of the year and minutes after midnight UTC
 fn stamp(year: i64, day: u32, minutes: f64) -> String {
     use map::units::{HOURS_PER_DAY, MIN_PER_HOUR, MS_PER_DAY};
     let (m, d) = month_day(year, day);
@@ -271,8 +217,6 @@ fn ray_clear(map: &map::schema::Map, from: [f64; 2], dir: [f64; 2], max_m: f64, 
     clear
 }
 
-/// pick a clear compass yaw (deg), unit direction, and score from `at` where the forward
-/// sightline (and optional rear third-person boom) stay clear of buildings, water, and barriers
 fn open_camera_yaw(map: &map::schema::Map, at: [f64; 2], pref_dir: Option<[f64; 2]>, check_back: bool) -> (f64, [f64; 2], f64) {
     let mut best_dir = pref_dir.unwrap_or([1.0, 0.0]);
     let mut best_score = -1.0f64;
@@ -292,9 +236,6 @@ fn open_camera_yaw(map: &map::schema::Map, at: [f64; 2], pref_dir: Option<[f64; 
     (yaw, best_dir, best_score)
 }
 
-/// pick a welcoming starting spot and outward compass yaw for a wild animal player: beside a
-/// friendly den or seat in a kingdom that has members of its species, stepped clear of walls and
-/// water into open ground
 pub fn wild_spawn_spot(map: &map::schema::Map, layer: &GameLayer, kind: &str) -> Option<([f64; 2], f64)> {
     let resolved = sim::mind::traits::kind_for(kind).unwrap_or_else(|| kind.to_string());
     let matches_kind = |sp: &str| sim::mind::traits::kind_for(sp).as_deref() == Some(resolved.as_str()) || sp == kind;
@@ -308,8 +249,6 @@ pub fn wild_spawn_spot(map: &map::schema::Map, layer: &GameLayer, kind: &str) ->
             (own, kg.members)
         })
         .map(|(k, _)| k)?;
-    // anchor well inside the chosen kingdom: prefer its central seat or a friendly species den
-    // that lies cleanly inside its ward, and ensure the stepped-out spawn remains in the same ward
     let seat_p = sim::kingdom::seat_of(layer, best_k);
     let own_den = layer
         .animals
@@ -329,8 +268,6 @@ pub fn wild_spawn_spot(map: &map::schema::Map, layer: &GameLayer, kind: &str) ->
     };
     let hl = hint_dir[0].hypot(hint_dir[1]);
     let hint_u = (hl > 0.01).then(|| [hint_dir[0] / hl, hint_dir[1] / hl]);
-    // pick an open spawn spot near the den/seat inside `best_k` and a viewing yaw where BOTH the
-    // forward sightline and the third-person camera boom stay clear of buildings, water, and fences
     let mut best_pos = [anchor[0] + 2.2, anchor[1]];
     let mut best_yaw = 90.0;
     let mut best_score = -1.0f64;
@@ -363,37 +300,31 @@ pub fn wild_spawn_spot(map: &map::schema::Map, layer: &GameLayer, kind: &str) ->
     Some((best_pos, best_yaw))
 }
 
-/// the month (1-12) of a day of the year
 pub fn month(year: i64, day: u32) -> usize {
     month_day(year, day).0
 }
 
 impl Play {
-    /// where the player's body stands (map m)
     pub fn player_at(&self) -> Option<[f64; 2]> {
         let s = &self.rec.sim;
         s.player.map(|i| s.agents[i].body.p)
     }
 
-    /// whether the tracked body (followed animal or player) is currently indoors
     pub fn indoor(&self) -> bool {
         let s = &self.rec.sim;
         let id = self.follow.or_else(|| s.player.map(|i| s.agents[i].id));
         id.and_then(|id| s.agents.iter().find(|a| a.present && a.id == id)).is_some_and(|a| a.body.indoor.is_some())
     }
 
-    /// whether the player body has died
     pub fn dead(&self) -> bool {
         let s = &self.rec.sim;
         s.player.is_some_and(|i| s.agents[i].vitals.health <= 0.0)
     }
 
-    /// whether a blocking play overlay (paused or death screen) is currently shown
     pub fn blocking_overlay(&self) -> bool {
         self.paused || self.dead()
     }
 
-    /// opens the Pause modal cleanly from the top item and clears any transient toast
     pub fn open_pause(&mut self, notice: Option<&mut hud::Notice>) {
         self.paused = true;
         self.pause_sel = 0;
@@ -404,7 +335,6 @@ impl Play {
         }
     }
 
-    /// whether the simulation clock is currently paused or at 0x speed
     pub fn is_stopped(&self) -> bool {
         self.paused || self.speed_mult <= 0.0
     }
@@ -452,7 +382,6 @@ impl Play {
         self.rec.sim.clock.sun()
     }
 
-    /// effective wetness (0..=1), honoring window weather and any scenario rain override
     pub fn wet(&self, base_wet: f64) -> f64 {
         if base_wet > 0.0 {
             base_wet
@@ -463,7 +392,6 @@ impl Play {
         }
     }
 
-    /// number of active traffic vehicles within `radius` m of map point `p`
     pub fn nearby_vehicles(&self, p: [f64; 2], radius: f64) -> usize {
         let t = &self.rec.sim.traffic;
         let r2 = radius * radius;
@@ -478,7 +406,6 @@ impl Play {
     }
 }
 
-/// sets a click-to-move goal at map position `p` and places the pulsing 3D goal ring on the terrain
 pub(super) fn set_goal(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -507,8 +434,6 @@ pub(super) fn set_goal(
     }
 }
 
-/// the play layer added to the window's app, when the map has a game layer: `files` are the map
-/// and game files' text hashes (log::files), `saves` the map's saves folder
 #[allow(clippy::too_many_arguments)]
 pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, files: String, saves: &std::path::Path, boot: &boot::Boot, conditions: &Conditions, cam: &Cam, d: &PlayDef) -> Result<()> {
     let t = &conditions.time;
@@ -656,12 +581,10 @@ fn spawn_readout(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::
     commands.insert_resource(ReadoutHandles { root, header, badge, badge_text, body, follow_block, follow_title, follow_body });
 }
 
-/// single predicate deciding whether a non-player animal can be followed by `Tab`
 fn is_followable(a: &sim::world::Agent, player: Option<u32>) -> bool {
     a.present && !a.sheltered && a.body.indoor.is_none() && a.vitals.health > 0.0 && !a.body.t.person && Some(a.id) != player
 }
 
-/// cycles the camera to the next (or previous when `reverse`) wildlife agent, returning to the player after the end
 pub fn cycle_follow(
     play: &mut Play,
     view: &mut View,
@@ -682,7 +605,6 @@ pub fn cycle_follow(
         if sim::kingdom::is_asleep(sim, idx) {
             resting.push(a.id);
         } else {
-            // surface dramatic moments (standoffs/chases/raids), rulers, and food carriers first
             let drama = a.mind.react.as_ref().is_some_and(|r| matches!(r.does.as_str(), "warn" | "chase" | "stalk"))
                 || a.mind.activity().is_some_and(|act| matches!(act.name.as_str(), "campaign" | "raid" | "rally"));
             let prio = if drama {
@@ -713,7 +635,6 @@ pub fn cycle_follow(
         (Some(f), false) => animals.iter().position(|a| *a == f).and_then(|i| animals.get(i + 1)).copied(),
         (Some(f), true) => animals.iter().position(|a| *a == f).and_then(|i| i.checked_sub(1).and_then(|j| animals.get(j))).copied(),
     };
-    // always frame a followed animal in third-person from an unobstructed angle favoring its heading
     view.cam.top = None;
     if let Some(fa) = play.follow.and_then(|id| play.rec.sim.agents.iter().find(|a| a.id == id)) {
         view.mode = Mode::Third;
@@ -740,8 +661,6 @@ pub fn cycle_follow(
     sound.write(audio::Play::ui("click"));
 }
 
-/// the speed keys (Digit0, Digit1, ...) and Tab / Shift+Tab to cycle followed animals
-/// (returning to the player after the end)
 #[allow(clippy::too_many_arguments)]
 fn keys(
     input: Res<ButtonInput<KeyCode>>,
@@ -772,7 +691,6 @@ fn keys(
     }
 }
 
-/// a short left click on the ground (on foot, not a look-drag, mouse not captured) sets the player's goal
 #[allow(clippy::too_many_arguments)]
 fn click(
     mut commands: Commands,
@@ -795,13 +713,11 @@ fn click(
     }
     let (Ok(w), Ok((cam, at))) = (windows.single(), cams.single()) else { return };
     let Some(c) = w.cursor_position() else { return };
-    // ignore clicks over any visible HUD card (minimap, readout, vitals, action prompts, reachability ledger)
     let phys = w.physical_cursor_position();
     if hud_blocks.iter().any(|(node, gt)| node.size.x > 0.0 && node.size.y > 0.0 && crate::ui::settings::node_hovered(phys, node, gt)) {
         return;
     }
     let Some(ray) = cam.viewport_to_world(at, c).ok() else { return };
-    // iteratively refine ray-ground height against terrain so clicks on slopes land accurately
     let mut z = view.cam.ground;
     let mut p = [0.0; 2];
     for _ in 0..3 {
@@ -822,8 +738,6 @@ fn click(
     sound.write(audio::Play::ui("click"));
 }
 
-/// the player's wish, the sim run for the frame's share of sim time, the camera smoothly tracking
-/// the player (or followed body) including elevation and species eye height, and nearby world sounds
 #[allow(clippy::too_many_arguments)]
 fn step(
     mut commands: Commands,
@@ -840,9 +754,7 @@ fn step(
     let ce = &defs.camera;
     let dt = time.delta_secs_f64().min(0.1);
     let play = &mut *play;
-    // in flight or top view the camera is free: the player stands still where it was left
     let on_foot = view.mode != Mode::Fly && view.cam.top.is_none();
-    // keyboard movement on foot immediately cancels click-to-move and returns from following another animal
     if on_foot && view.moving_keys {
         play.goal = None;
         if play.follow.is_some() {
@@ -883,7 +795,6 @@ fn step(
     } else {
         None
     };
-    // keep the 3D goal marker entity in sync with `play.goal` (handles arrival, cancel, and save loads)
     if play.goal.is_none() {
         if let Some(e) = play.marker.take() {
             commands.entity(e).despawn();
@@ -895,8 +806,6 @@ fn step(
     }
     play.owed += dt * play.speed_mult;
     let tick = play.rec.sim.clock.dt;
-    // only consume steer changes and pending action presses on frames that actually step the sim
-    // (at 60+ fps, most frames have `owed < tick` and must preserve queued inputs for the next tick)
     if play.owed >= tick {
         let mut cmds = vec![];
         if let Some(steer) = want_steer {
@@ -944,7 +853,6 @@ fn step(
         }
         view.cam.ground = play.rec.sim.map.terrain.as_ref().map_or(0.0, |t| t.at([view.cam.x, view.cam.y]));
         view.cam.absolute = true;
-        // rhythmic surface-, gait-, and species-scaled stereo footsteps + synced first-person walk cadence bob
         let gait = b.gait.name();
         let size_k = (b.t.height / ce.eye.max(f64::EPSILON)).clamp(0.4, 1.0);
         let interval = defs.audio.step_interval_s.get(gait).copied().unwrap_or(0.45) * (0.72 + 0.28 * size_k);
@@ -957,7 +865,6 @@ fn step(
         } else {
             view.bob_amp = smooth(view.bob_amp, 0.0, 0.12, dt);
         }
-        // landing thud or water splash (plus subtle vertical camera landing impulse) when touching down from air
         if running_clock && matches!(play.last_mode, Some(sim::body::Mode::Air)) {
             match b.mode {
                 sim::body::Mode::Ground | sim::body::Mode::Recover { .. } => {
@@ -990,8 +897,6 @@ fn step(
             play.follow = None;
         }
     }
-    // world noises emitted by the sim since last frame: loudness-scaled 3D attenuation,
-    // indoor/outdoor & distance spectral muffling, stereo pan, and nearby non-tracked body footsteps
     let eye = view.cam.eye(ce.top_height);
     if target.is_none() {
         listener_indoor = audio::building_at(&play.rec.sim.map, eye);
@@ -1054,7 +959,6 @@ fn step(
     play.noise_at = latest;
 }
 
-/// the goal's ring swells and shrinks
 fn pulse(play: Res<Play>, time: Res<Time<Real>>, defs: Res<Defs>, mut rings: Query<&mut Transform>) {
     let Some(e) = play.marker else { return };
     let Ok(mut t) = rings.get_mut(e) else { return };
@@ -1063,7 +967,6 @@ fn pulse(play: Res<Play>, time: Res<Time<Real>>, defs: Res<Defs>, mut rings: Que
     t.scale = Vec3::splat(k as f32);
 }
 
-/// the windows the sim says are lit, handed to the material table's lit-window texture
 fn lights(play: Res<Play>, defs: Res<Defs>, table: Res<Table>, mut images: ResMut<Assets<Image>>, mut at: Local<Option<f64>>) {
     let now = play.rec.sim.now();
     if at.is_some_and(|t| (now - t).abs() < defs.play.lights_s) {
@@ -1083,7 +986,6 @@ fn lights(play: Res<Play>, defs: Res<Defs>, table: Res<Table>, mut images: ResMu
     let _ = images.insert(table.lit.id(), look::lit_image(&pts));
 }
 
-/// compact turf, kingdom standing, and followed-body card aligned flush beneath the minimap
 #[allow(clippy::too_many_arguments)]
 fn readout(
     play: Res<Play>,
@@ -1163,7 +1065,6 @@ fn readout(
                 }
                 lines.push(stats);
             } else if !a.body.t.person && !s.kingdoms.is_empty() {
-                // Independent wild player: show local kingdom cred & progress to join
                 if let Some(local_k) = sim::kingdom::controller_at(s, a.body.p) {
                     let c = sim::kingdom::cred_of(s, local_k);
                     let need = sim::kingdom::def().join_cred;

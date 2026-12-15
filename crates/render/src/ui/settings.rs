@@ -1,9 +1,3 @@
-//! Settings: key bindings, audio volume, mouse sensitivity and inversion, field of view,
-//! interface scale, vsync and fullscreen. Defaults come from defs (controls.toml keys,
-//! camera.toml, audio.toml, window.toml); the settings screen (the `settings` key) changes them
-//! with arrow keys, scroll wheel, or clicking rows, supports Escape to cancel rebinding or close,
-//! and saves them beside the builds.
-
 use crate::audio;
 use crate::defs::Defs;
 use anyhow::{anyhow, bail, Result};
@@ -23,25 +17,19 @@ pub struct Settings {
     pub ambient_volume: f64,
     pub sensitivity: f64,
     pub invert_y: bool,
-    /// None: the command line's or the camera def's
     pub fov: Option<f64>,
     pub ui_scale: f64,
     pub vsync: bool,
     pub fullscreen: bool,
     pub head_bob: bool,
-    /// the settings screen is open, which line is chosen, and the top visible row
     pub open: bool,
     pub line: usize,
     pub scroll: usize,
-    /// set on the single frame Escape closed Settings, so steer does not also react to Escape
     pub closed_frame: bool,
-    /// an action waiting for its new key
     pub binding: Option<String>,
-    /// true after first Enter on "reset defaults" so a single stray tap cannot wipe all bindings
     pub confirm_reset: bool,
 }
 
-/// structured representation of one row in the Settings modal
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowValue {
     Slider { frac: f32, label: String, muted: bool },
@@ -56,7 +44,6 @@ pub struct SettingRow {
     pub value: RowValue,
 }
 
-/// the file's form
 #[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Saved {
@@ -73,7 +60,6 @@ struct Saved {
     keys: BTreeMap<String, String>,
 }
 
-/// the settings the screen lists before the keys
 pub const LINES: &[&str] = &[
     "Audio volume",
     "Ambient volume",
@@ -86,10 +72,8 @@ pub const LINES: &[&str] = &[
     "Head bob",
 ];
 
-/// quick-jump category pills across the top of the Settings modal
 pub const CATEGORIES: &[&str] = &["Audio", "Display", "Movement", "Camera & UI", "Play", "Reset"];
 
-/// starting row index for each quick-jump category in `CATEGORIES`
 pub fn category_starts(ordered_keys: &[String]) -> [usize; 6] {
     let key_row = |name: &str, fallback: usize| {
         ordered_keys.iter().position(|k| k == name).map_or(fallback, |i| LINES.len() + i)
@@ -101,13 +85,11 @@ pub fn category_starts(ordered_keys: &[String]) -> [usize; 6] {
     [0, 2, move_start, cam_start, play_start, reset_start]
 }
 
-/// index into `CATEGORIES` containing settings row `line`
 pub fn category_of(line: usize, ordered_keys: &[String]) -> usize {
     let starts = category_starts(ordered_keys);
     starts.iter().rposition(|&s| line >= s).unwrap_or(0)
 }
 
-/// human-readable label for a keybinding action in Settings and conflict hints
 pub fn action_label(action: &str) -> String {
     match action {
         "forward" => "Move forward".into(),
@@ -154,7 +136,6 @@ pub fn action_label(action: &str) -> String {
     }
 }
 
-/// logical display order for keybindings: movement/camera, interface, then play actions
 const KEY_ORDER: &[&str] = &[
     "forward", "back", "left", "right", "run", "up", "down", "turn_left", "turn_right",
     "mode", "fly", "top", "cutaway", "view", "markers",
@@ -163,7 +144,6 @@ const KEY_ORDER: &[&str] = &[
     "sneak", "sneak_toggle", "pause", "skip", "save", "load", "reach",
 ];
 
-/// optional category heading displayed immediately above settings row `i`
 pub fn section_before(i: usize, ordered_keys: &[String]) -> Option<&'static str> {
     if i == 0 {
         return Some("AUDIO");
@@ -186,27 +166,22 @@ pub fn section_before(i: usize, ordered_keys: &[String]) -> Option<&'static str>
     None
 }
 
-/// active category heading containing settings row `i`
 pub fn section_of(i: usize, ordered_keys: &[String]) -> &'static str {
     (0..=i).rev().find_map(|row| section_before(row, ordered_keys)).unwrap_or("SETTINGS")
 }
 
-/// normalized 0..=1 slider position for a numeric value within `[lo, hi]`
 pub fn slider_frac(value: f64, lo: f64, hi: f64) -> f32 {
     if hi > lo { ((value - lo) / (hi - lo)).clamp(0.0, 1.0) as f32 } else { 0.0 }
 }
 
-/// the engine's key of that name
 pub fn key_named(name: &str) -> Option<KeyCode> {
     KeyCode::from_reflect(&DynamicEnum::new(name, DynamicVariant::Unit))
 }
 
-/// exact engine key name, used for saving and loading config files
 pub fn key_name(k: KeyCode) -> String {
     format!("{k:?}")
 }
 
-/// concise human-readable key label for the HUD, settings screen, and help overlay
 pub fn key_label(k: KeyCode) -> String {
     match k {
         KeyCode::ShiftLeft => "Left Shift".into(),
@@ -248,13 +223,11 @@ pub fn key_label(k: KeyCode) -> String {
     }
 }
 
-/// where the settings are saved: beside the builds
 pub fn file() -> PathBuf {
     map::defs::root().join("out").join("mapview_settings.toml")
 }
 
 impl Settings {
-    /// human-readable label for a bound action key
     pub fn label(&self, action: &str) -> String {
         self.keys.get(action).map(|k| key_label(*k)).unwrap_or_default()
     }
@@ -284,7 +257,6 @@ impl Settings {
         })
     }
 
-    /// the defaults with what the file changes
     pub fn load(d: &Defs) -> Result<Settings> {
         let mut s = Settings::defaults(d)?;
         let f = file();
@@ -330,7 +302,6 @@ impl Settings {
         std::fs::write(&f, toml::to_string(&saved)?).map_err(|e| anyhow!("writing {}: {e}", f.display()))
     }
 
-    /// actions ordered by category (camera/move, interface, play) plus any extras alphabetically
     pub fn ordered_keys(&self) -> Vec<String> {
         let mut out: Vec<String> = KEY_ORDER.iter().filter(|k| self.keys.contains_key(**k)).map(|k| (*k).to_string()).collect();
         for k in self.keys.keys() {
@@ -341,10 +312,8 @@ impl Settings {
         out
     }
 
-    /// other actions currently bound to the same key as `action`
     pub fn conflicts(&self, action: &str) -> Vec<String> {
         let Some(&code) = self.keys.get(action) else { return vec![] };
-        // `up` (fly) and `jump` (play on foot) intentionally share Space by default
         let allowed_pair = |a: &str, b: &str| matches!((a, b), ("up", "jump") | ("jump", "up"));
         self.keys
             .iter()
@@ -353,7 +322,6 @@ impl Settings {
             .collect()
     }
 
-    /// structured rows for the Settings modal: sliders/toggles, bound keys, and reset defaults
     pub fn rows(&self, d: &Defs) -> Vec<SettingRow> {
         let u = &d.ui;
         let fov = self.fov.unwrap_or(d.camera.fov);
@@ -429,7 +397,6 @@ impl Settings {
         LINES.len() + self.keys.len() + 1
     }
 
-    /// opens the Settings modal, disarming any pending reset confirmation and clamping scroll
     pub fn open_modal(&mut self, d: &Defs) {
         self.open = true;
         self.confirm_reset = false;
@@ -437,7 +404,6 @@ impl Settings {
         self.keep_visible(n, d.ui.settings_visible.max(1));
     }
 
-    /// keep the selected line inside the visible scroll window
     pub fn keep_visible(&mut self, total: usize, visible: usize) {
         let vis = visible.max(1).min(total.max(1));
         if self.line < self.scroll {
@@ -448,8 +414,6 @@ impl Settings {
         self.scroll = self.scroll.min(total.saturating_sub(vis));
     }
 
-    /// Left / Right (`step` -1 or 1) or Enter (`enter = true`) changes the chosen line;
-    /// key rebind requires `step > 0`, and full reset requires two Enter presses to prevent accidents
     pub fn change(&mut self, step: f64, enter: bool, d: &Defs) -> bool {
         let u = &d.ui;
         let range = |v: f64, r: [f64; 3]| (v + step * r[2]).clamp(r[0], r[1]);
@@ -506,7 +470,6 @@ impl Settings {
         true
     }
 
-    /// restores the currently selected setting or keybinding row to its default from `Settings::defaults`
     pub fn reset_selected(&mut self, d: &Defs) -> bool {
         let Ok(def) = Settings::defaults(d) else { return false };
         let reset_f64 = |slot: &mut f64, target: f64| {
@@ -555,7 +518,6 @@ impl Settings {
         matches!(line, 0 | 1 | 2 | 4 | 5)
     }
 
-    /// sets the currently selected slider row directly from a normalized 0..=1 track fraction, snapped to its step
     pub fn set_slider_frac(&mut self, frac: f64, d: &Defs) -> bool {
         let u = &d.ui;
         let f = frac.clamp(0.0, 1.0);
@@ -591,7 +553,6 @@ impl Settings {
     }
 }
 
-/// tracks held arrow key repeat timing so scrolling long lists or sweeping sliders is effortless
 #[derive(Default)]
 pub struct KeyRepeat {
     key: Option<KeyCode>,
@@ -599,7 +560,6 @@ pub struct KeyRepeat {
 }
 
 impl KeyRepeat {
-    /// true on initial press or when a held key crosses its repeat threshold
     pub fn pulse(&mut self, keys: &ButtonInput<KeyCode>, candidates: &[KeyCode], dt: f64) -> Option<KeyCode> {
         for &k in candidates {
             if keys.just_pressed(k) {
@@ -623,19 +583,15 @@ impl KeyRepeat {
     }
 }
 
-/// clickable/hoverable row slot in the Settings modal
 #[derive(Component, Clone, Copy)]
 pub struct RowSlot(pub usize);
 
-/// directly clickable/draggable slider track for a Settings row slot
 #[derive(Component, Clone, Copy)]
 pub struct SliderTrack(pub usize);
 
-/// clickable quick-jump category pill across the top of the Settings modal
 #[derive(Component, Clone, Copy)]
 pub struct CategoryTab(pub usize);
 
-/// clickable/draggable vertical scrollbar rail on the right of the Settings list
 #[derive(Component)]
 pub struct ScrollRail;
 
@@ -649,26 +605,22 @@ pub struct SettingsGeo<'w, 's> {
     close_btns: Query<'w, 's, (&'static ComputedNode, &'static bevy::ui::UiGlobalTransform), (With<super::hud::ModalClose>, Without<RowSlot>, Without<SliderTrack>, Without<CategoryTab>, Without<ScrollRail>, Without<super::hud::ModalCard>)>,
 }
 
-/// hit-test a UI node against the window's physical cursor position
 pub fn node_hovered(cursor: Option<Vec2>, node: &ComputedNode, at: &bevy::ui::UiGlobalTransform) -> bool {
     cursor.is_some_and(|p| node.contains_point(*at, p))
 }
 
-/// horizontal 0..=1 fraction of physical cursor `p` across a UI node's bounding width
 pub fn track_frac(p: Vec2, node: &ComputedNode, at: &bevy::ui::UiGlobalTransform) -> f64 {
     let w = node.size.x.max(1.0);
     let left = at.translation.x - w * 0.5;
     ((p.x - left) / w).clamp(0.0, 1.0) as f64
 }
 
-/// vertical 0..=1 fraction of physical cursor `p` down a UI node's bounding height
 pub fn rail_frac(p: Vec2, node: &ComputedNode, at: &bevy::ui::UiGlobalTransform) -> f64 {
     let h = node.size.y.max(1.0);
     let top = at.translation.y - h * 0.5;
     ((p.y - top) / h).clamp(0.0, 1.0) as f64
 }
 
-/// the settings screen's keys, mouse clicks/slider drags on rows/tabs/scrim, and fullscreen hotkey
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
@@ -732,7 +684,6 @@ pub fn keys(
         sound.write(audio::Play::ui(if s.open { "ui_open" } else { "ui_close" }));
         return;
     }
-    // allow switching straight from Settings to Controls via the help key (mirrors F10 from Controls)
     if s.open && help_key.is_some_and(|k| keys.just_pressed(k)) {
         close_settings(&mut s, &mut scroll_acc, &mut dragging_slider, &mut dragging_rail);
         if let Some(h) = help.as_mut() {
@@ -742,7 +693,6 @@ pub fn keys(
         sound.write(audio::Play::ui("ui_open"));
         return;
     }
-    // single-path Help modal dismissal: Escape, header × button, or clicking outside the Help card
     if !s.open
         && help.as_ref().is_some_and(|h| h.0)
         && (keys.just_pressed(KeyCode::Escape) || (buttons.just_pressed(MouseButton::Left) && cursor.is_some() && (!over_card || over_close)))
@@ -867,7 +817,6 @@ pub fn keys(
             }
         }
     }
-    // mouse click on a visible settings row selects & adjusts/activates it (right-click steps sliders down)
     let mut clicked_step: Option<(f64, bool)> = None;
     if !slider_handled && (left_click || right_click) {
         for (RowSlot(slot), node, at) in &geo.rows {
@@ -959,7 +908,6 @@ fn save(s: &Settings) {
     }
 }
 
-/// the window follows the settings
 pub fn apply(s: &Settings, w: &mut Window) {
     w.present_mode = if s.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
     w.mode = if s.fullscreen { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };

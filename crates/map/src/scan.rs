@@ -1,5 +1,3 @@
-/// even-odd scanline fill of rings given in pixel coordinates; calls `set` for every pixel whose
-/// centre is inside, within a `w` x `h` image
 pub fn scan_fill(rs: &[Vec<(f64, f64)>], w: i64, h: i64, mut set: impl FnMut(i64, i64)) {
     let ymin = rs.iter().flatten().map(|p| p.1).fold(f64::MAX, f64::min).floor().max(0.0) as i64;
     let ymax = rs.iter().flatten().map(|p| p.1).fold(f64::MIN, f64::max).ceil().min(h as f64) as i64;
@@ -29,8 +27,6 @@ pub fn scan_fill(rs: &[Vec<(f64, f64)>], w: i64, h: i64, mut set: impl FnMut(i64
     }
 }
 
-/// even-odd scanline fill of a `MultiPolygon` over an `nx` x `ny` grid with origin `(x0, y0)`
-/// and cell size `cell`; calls `set(i, j)` for every cell whose centre lies inside
 pub fn scan_mp(m: &geo::MultiPolygon, x0: f64, y0: f64, cell: f64, nx: usize, ny: usize, mut set: impl FnMut(usize, usize)) {
     if nx == 0 || ny == 0 || m.0.is_empty() {
         return;

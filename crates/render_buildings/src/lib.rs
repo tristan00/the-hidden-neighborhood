@@ -1,11 +1,3 @@
-//! Buildings as the map states them: each building (or each of its mapped parts) a volume with its
-//! walls cut by the map's openings and its roof in the form, overhang and material the map gives,
-//! standing on the ground the map says it stands on. Nothing here decides anything about the world:
-//! where openings go, how a building meets the ground, how far its eaves reach and which holes are
-//! light wells are the map's (fill/facade where nothing observes them). Facade elements
-//! (Building.elements) are drawn by their own module, interiors (Map.interiors) by `interior`; each
-//! drawn thing has its values in defs/render/<module>.toml.
-
 mod body;
 mod drive;
 mod element;
@@ -26,29 +18,22 @@ use std::collections::BTreeMap;
 
 pub use inside::Under;
 
-/// roof underside envelope of `bl` (single-volume parametric roofs, multi-part buildings, and
-/// planar LoD2.2 / lidar roof faces), shared by interior geometry and indoor room lighting
 pub fn roof_under(bl: &Building, d: &Defs) -> Option<Under> {
     inside::Under::of(bl, d)
 }
 
-/// material keys (defs/render/materials.toml); walls and roofs add the map's material name
-/// ("wall/brick", "roof/unknown": body::key)
 pub const MATERIALS: &[&str] = &["wall", "plinth", "roof", "door", "glass", "glass/clear", "frame", "trim", "sign", "prop", "fabric", "foliage", "floor", "inner_wall", "stair"];
 
-/// wall and plinth looks by wall material (defs/render/walls.toml)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Walls {
     pub colour: BTreeMap<String, Rgb>,
     pub plinth: BTreeMap<String, Rgb>,
-    /// wall finishes drawn as their own material ("material/finish": a wall_finish attr)
     pub finishes: Vec<String>,
     pub wear: Wear,
     pub structure: structure::Def,
 }
 
-/// how worn a facade is drawn (defs/render/walls.toml [wear])
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wear {
@@ -57,8 +42,6 @@ pub struct Wear {
 }
 
 impl Wear {
-    /// a wall's wear 0-1 from the years since its stated year and the place's yearly rain; none
-    /// without a stated year, a render year or the climate's rain (nothing is invented)
     pub fn of(&self, built: Option<i32>, year: Option<i64>, rain_mm: Option<f64>) -> f64 {
         match (built, year, rain_mm) {
             (Some(b), Some(y), Some(r)) => (((y - b as i64).max(0) as f64 / self.full_years) * (r / self.rain_mm)).clamp(0.0, 1.0),
@@ -67,7 +50,6 @@ impl Wear {
     }
 }
 
-/// every value the buildings are drawn with
 pub struct Defs {
     pub walls: Walls,
     pub roofs: forms::Roofs,
@@ -84,8 +66,6 @@ impl Defs {
     }
 }
 
-/// a stated colour, else the look of the stated material (a material the table has no look for is
-/// drawn as unknown, and reported)
 pub(crate) fn look(stated: &[u8], table: &BTreeMap<String, Rgb>, material: &str) -> Rgb {
     match stated {
         [r, g, b] => [*r, *g, *b],
@@ -93,28 +73,22 @@ pub(crate) fn look(stated: &[u8], table: &BTreeMap<String, Rgb>, material: &str)
     }
 }
 
-/// every building the map holds, set on `ground` where the map has terrain, unweathered
 pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
     pieces_in(map, ground, None)
 }
 
-/// every building, its walls weathered by the years from their stated year to `year` (the render's)
 pub fn pieces_in(map: &Map, ground: Option<&Grid>, year: Option<i64>) -> Result<Vec<Piece>> {
     pieces_in_mode(map, ground, year, true)
 }
 
-/// every building's exterior, elements, and drives without interiors (used by live play, which
-/// streams nearby interiors on demand so distant buildings do not consume static RAM/VRAM)
 pub fn exterior_pieces_in(map: &Map, ground: Option<&Grid>, year: Option<i64>) -> Result<Vec<Piece>> {
     pieces_in_mode(map, ground, year, false)
 }
 
-/// load the shared part kit for building elements and interior furniture (cached once per process)
 pub fn element_kit() -> Result<&'static render_kit::parts::Kit> {
     element::load()
 }
 
-/// draw a single building's interior pieces (shared by static offline builds and live interior streaming)
 pub fn interior_pieces_for(bl: &Building, it: &map::layers::Interior, ground: Option<&Grid>, d: &Defs, kit: &render_kit::parts::Kit) -> Result<Vec<Piece>> {
     let mut b = Builder::new(ground.cloned());
     let lift = match (ground, bl.ground) {
@@ -148,8 +122,6 @@ fn pieces_in_mode(map: &Map, ground: Option<&Grid>, year: Option<i64>, include_i
             let base_idx = ci * chunk_size;
             for (k, bl) in slice.iter().enumerate() {
                 let bi = base_idx + k;
-                // the map says what ground the building's heights stand on; its walls reach down to the
-                // lowest ground under its outline
                 let lift = match (ground, bl.ground) {
                     (Some(_), None) => bail!("building {} has no ground on a map with terrain (fill/facade sets it)", bl.id),
                     (_, g) => g,
@@ -196,8 +168,6 @@ fn pieces_in_mode(map: &Map, ground: Option<&Grid>, year: Option<i64>, include_i
     Ok(merged.finish())
 }
 
-/// a building's volumes: its own outline, or its mapped parts (its outline not drawn), each with
-/// the openings the map puts on it
 fn draw(b: &mut Builder, bl: &Building, d: &Defs, foot: f64, wear: f64, inside: bool) {
     let overhang = bl.overhang.unwrap_or(0.0);
     let structure = structure::Kind::of(bl, &d.walls.structure);
@@ -213,8 +183,6 @@ fn draw(b: &mut Builder, bl: &Building, d: &Defs, foot: f64, wear: f64, inside: 
     }
     for (k, p) in bl.parts.iter().enumerate() {
         let ops: Vec<_> = bl.openings.iter().filter(|o| o.part == Some(k)).collect();
-        // a part standing on the ground reaches down to it and has the ground floor; a raised one
-        // starts at its own base
         let grounded = p.base <= bl.base;
         let wall_material = if p.wall_material.is_empty() { &bl.wall_material } else { &p.wall_material };
         let body = body::Body {
@@ -244,7 +212,6 @@ fn draw(b: &mut Builder, bl: &Building, d: &Defs, foot: f64, wear: f64, inside: 
     }
 }
 
-/// roof forms and materials the renderer has no drawing or look for: say which
 fn unknown(map: &Map, d: &Defs) {
     let mut forms = BTreeMap::<&str, usize>::new();
     let mut looks = BTreeMap::<&str, usize>::new();

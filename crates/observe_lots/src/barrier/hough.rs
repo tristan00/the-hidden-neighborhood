@@ -1,24 +1,11 @@
-//! Fences and hedges no source maps, found as lines in the lidar's returns at fence height (LOT47).
-//! The returns are taken where the lidar gives them: each cell of the survey's raster that holds
-//! returns between the fence heights is a weighted point at its centre (the sources rasterise the
-//! point cloud; a source giving the points themselves would feed the same detector). Over tiles that
-//! overlap by half, a Hough transform finds the strongest lines; each line's run of returns is
-//! judged: its returns lie in a thin core with few beside it (a fence) or in a band of foliage (a
-//! hedge), continuous along it, with an even top, stricter under a crown. Lines found twice are
-//! merged, overlapping ones kept once, a hedge wins over a fence on the same line, and a tall line
-//! running along a building wall is its eave or wall (LOT48).
-
 use super::def::Lines;
 use map::gx::{self, GridMap, P};
 use observe::world::World;
 
-/// a return (or a cell of returns) at fence height
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Bp {
     pub p: P,
-    /// returns it stands for
     pub w: f64,
-    /// height over the ground, when the cell's top is a fence's (NaN under a crown or a roof)
     pub hag: f64,
     pub veg: bool,
 }
@@ -31,7 +18,6 @@ pub(super) struct Seg {
     pub hedge: bool,
 }
 
-/// the points in 1 m buckets
 struct Buckets(GridMap<(i64, i64), Vec<usize>>);
 
 impl Buckets {
@@ -56,12 +42,9 @@ impl Buckets {
     }
 }
 
-/// what the detector needs besides its points: the surface height over the ground at a point, and
-/// the survey's returns per square metre
 pub(super) struct Ctx<'a> {
     pub ndsm: &'a (dyn Fn(P) -> Option<f64> + Sync),
     pub density: f64,
-    /// the survey classifies vegetation: the classified share along a line, else None
     pub classed_veg: &'a (dyn Fn(P, P) -> Option<f64> + Sync),
 }
 
@@ -73,12 +56,10 @@ fn quantile(v: &mut [f64], q: f64) -> f64 {
     v[((v.len() - 1) as f64 * q).round() as usize]
 }
 
-/// the returns per metre a fence line needs
 fn per_m(d: &Lines, density: f64) -> f64 {
     (density * d.per_m_of_density).clamp(d.per_m[0], d.per_m[1])
 }
 
-/// a run of returns along a line: a fence, a hedge or nothing
 pub(super) fn judge(d: &Lines, a: P, b: P, pts: &[Bp], ids: &[usize], cx: &Ctx) -> Option<Seg> {
     let l = gx::dist(a, b);
     if l < d.min_run {
@@ -143,12 +124,10 @@ pub(super) fn judge(d: &Lines, a: P, b: P, pts: &[Bp], ids: &[usize], cx: &Ctx) 
     let cont = core_any.iter().filter(|x| **x).count() as f64 / nb as f64;
     let mean = tops.iter().sum::<f64>() / tops.len().max(1) as f64;
     let top_sd = (tops.iter().map(|t| (t - mean).powi(2)).sum::<f64>() / tops.len().max(1) as f64).sqrt();
-    // densities per metre across: each band's count over its width
     let core_d = core / (2.0 * d.core);
     let flank_d = flank / (2.0 * (d.flank[1] - d.flank[0]));
     let outer_d = outer / (2.0 * (d.outer[1] - d.outer[0]));
     let thin = core_d / (core_d + flank_d).max(f64::EPSILON);
-    // the surface along the line: a low top (fence or hedge height) or a crown over it
     let ns = (l / d.bin[0]).ceil() as usize + 1;
     let (mut low_top, mut canopy) = (0.0, 0.0);
     for k in 0..ns {
@@ -189,8 +168,6 @@ pub(super) fn judge(d: &Lines, a: P, b: P, pts: &[Bp], ids: &[usize], cx: &Ctx) 
         && wide_cont >= h.continuity
         && low_top >= h.low_top
         && canopy <= h.canopy;
-    // a line the survey classed as vegetation is a hedge where it is as wide as one: surveys class
-    // thin fences (chain link, wire) as vegetation too
     let classed_hedge = (hedge || (fence && width >= h.width[0])) && (cx.classed_veg)(a, b).is_some_and(|v| v >= h.classed_veg);
     if fence && !classed_hedge {
         return Some(Seg { a, b, height: quantile(&mut core_h, d.q_height_top()), hedge: false });
@@ -203,13 +180,11 @@ pub(super) fn judge(d: &Lines, a: P, b: P, pts: &[Bp], ids: &[usize], cx: &Ctx) 
 }
 
 impl Lines {
-    /// the quantile of the returns' heights that is the line's top
     fn q_height_top(&self) -> f64 {
         1.0 - self.q_height
     }
 }
 
-/// the share of `s` lying along `t` (within `off` across, `deg` in direction)
 pub(super) fn along_share(s: &Seg, t: &Seg, off: f64, deg: f64) -> f64 {
     let (ls, lt) = (gx::dist(s.a, s.b), gx::dist(t.a, t.b));
     if ls <= 0.0 || lt <= 0.0 {
@@ -235,7 +210,6 @@ fn angle_deg(s: &Seg) -> f64 {
     (s.b.y - s.a.y).atan2(s.b.x - s.a.x).to_degrees().rem_euclid(map::units::DEG_HALF_TURN)
 }
 
-/// collinear pieces of one kind joined into one line, the height length-weighted
 pub(super) fn merge_collinear(mut segs: Vec<Seg>, d: &super::def::Merge) -> Vec<Seg> {
     let len = |s: &Seg| gx::dist(s.a, s.b);
     segs.sort_by(|x, y| len(y).total_cmp(&len(x)).then(x.a.x.total_cmp(&y.a.x)).then(x.a.y.total_cmp(&y.a.y)));
@@ -289,7 +263,6 @@ pub(super) fn merge_collinear(mut segs: Vec<Seg>, d: &super::def::Merge) -> Vec<
     out
 }
 
-/// the line runs along a building's wall (parallel, close, mostly covered by it): its eave or wall
 pub(super) fn along_wall(s: &Seg, walls: &[Vec<P>], d: &super::def::Eave) -> bool {
     let sl = gx::dist(s.a, s.b).max(f64::EPSILON);
     let su = gx::mul(gx::sub(s.b, s.a), 1.0 / sl);
@@ -329,7 +302,6 @@ pub(super) fn along_wall(s: &Seg, walls: &[Vec<P>], d: &super::def::Eave) -> boo
     covered >= d.share * sl
 }
 
-/// lines in the points: per tile, the Hough transform's strongest lines, each run judged
 pub(super) fn detect(d: &Lines, pts: &[Bp], bounds: (P, P), cx: &Ctx) -> Vec<Seg> {
     let bk = Buckets::new(pts);
     let pm = per_m(d, cx.density);
@@ -380,7 +352,6 @@ pub(super) fn detect(d: &Lines, pts: &[Bp], bounds: (P, P), cx: &Ctx) -> Vec<Seg
                 if m <= 0.0 {
                     break;
                 }
-                // the line refit to its inliers (weighted principal axis)
                 let c = inl.iter().fold(P { x: 0.0, y: 0.0 }, |a, &k| gx::add(a, gx::mul(gx::sub(pts[k].p, ctr), pts[k].w / m)));
                 let (mut sxx, mut sxy, mut syy) = (0.0, 0.0, 0.0);
                 for &k in &inl {
@@ -423,7 +394,6 @@ pub(super) fn detect(d: &Lines, pts: &[Bp], bounds: (P, P), cx: &Ctx) -> Vec<Seg
         .collect()
 }
 
-/// the lines kept: merged, each once, hedges over fences on the same line, eaves out
 pub(super) fn keep(d: &Lines, segs: Vec<Seg>, walls: &[Vec<P>]) -> Vec<Seg> {
     let g = &d.merge;
     let mut merged = merge_collinear(segs, g);
@@ -444,7 +414,6 @@ pub(super) fn keep(d: &Lines, segs: Vec<Seg>, walls: &[Vec<P>]) -> Vec<Seg> {
         .collect()
 }
 
-/// the detector over a place's lidar: (line, height, hedge); None where the raster lacks a band
 pub(super) fn lidar_lines(w: &World, d: &Lines, blocked: &(dyn Fn(P) -> bool + Sync), walls: &[Vec<P>]) -> Option<Vec<Seg>> {
     let r = w.raster(&d.raster)?;
     let (mb, hb, vb, xb, db) = (r.band(&d.mid_band)?, r.band(&d.height_band)?, r.band(&d.veg_band)?, r.band(&d.multi_band)?, r.band(&d.density_band)?);
@@ -474,7 +443,6 @@ pub(super) fn lidar_lines(w: &World, d: &Lines, blocked: &(dyn Fn(P) -> bool + S
             }
             let h = r.get(hb, x, y) as f64;
             let multi = r.get(xb, x, y) as f64;
-            // a roof's returns are single: what stands at fence height under one is its wall
             if h >= d.roof_height && multi < d.veg_min {
                 continue;
             }

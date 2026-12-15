@@ -1,8 +1,3 @@
-//! mapmaker den_map <map dir> <out.png> [--json dens.json] [--shots shots.json]: the dens of the
-//! game layer (game.json beside map.json, crates/map/src/game.rs) on the plan, a mark per den whose
-//! shape is its kind and whose colour is its species; the dens as a JSON list; and close-up shots
-//! of each den as a `mapview --poses` list. Values in `defs/cli/den_map.toml`.
-
 use crate::sheet::{bearing, heading, inside, Px, Rgb3, Sheet};
 use crate::{arg, pos, read_game, read_map};
 use anyhow::{Context, Result};
@@ -48,14 +43,12 @@ impl Def {
     }
 }
 
-/// a den's mark at `at`
 pub fn mark(sh: &mut Sheet, d: &Def, den: &Den, at: Px) -> Result<()> {
     let (shape, c) = (&d.kind(&den.kind)?.points, d.colour(&den.species)?);
     sh.mark(shape, at, d.mark_px, c);
     Ok(())
 }
 
-/// counts by key, in key order
 pub fn count<'a>(keys: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, usize> {
     let mut out = BTreeMap::new();
     for k in keys {
@@ -64,7 +57,6 @@ pub fn count<'a>(keys: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, usize
     out
 }
 
-/// legend rows: one per species (its colour in the legend shape), one per kind (its shape in grey)
 pub fn legend_dens(sh: &mut Sheet, at: &mut Px, d: &Def, dens: &[&Den]) -> Result<()> {
     let disc = &d.kind(&d.legend_shape)?.points;
     for (s, n) in count(dens.iter().map(|x| x.species.as_str())) {
@@ -78,7 +70,6 @@ pub fn legend_dens(sh: &mut Sheet, at: &mut Px, d: &Def, dens: &[&Den]) -> Resul
     Ok(())
 }
 
-/// the whole map faded, every den marked, a legend of species and kinds
 pub fn sheet(m: &Map, g: &GameLayer, d: &Def) -> Result<Sheet> {
     let h = m.meta.half_size;
     let (mut sh, v) = Sheet::plan(m, [-h, -h, h, h], None)?;
@@ -92,13 +83,10 @@ pub fn sheet(m: &Map, g: &GameLayer, d: &Def) -> Result<Sheet> {
     Ok(sh)
 }
 
-/// the dens as a JSON list
 pub fn list(g: &GameLayer) -> Value {
     Value::Array(g.dens.iter().enumerate().map(|(i, x)| json!({"den": i, "species": x.species, "kind": x.kind, "x": x.p[0], "y": x.p[1], "z": x.z, "from": x.from})).collect())
 }
 
-/// close-up shots of each den: `shots_per_den` eyes spread round it at the kind's view distance,
-/// each standing outside every building and inside the map, looking at the den
 pub fn shots(m: &Map, g: &GameLayer, d: &Def, dir: &Path) -> Result<Vec<Value>> {
     let h = m.meta.half_size;
     let free = |p: [f64; 2]| p[0].abs() <= h && p[1].abs() <= h && !m.buildings.iter().any(|b| inside(&b.rings, p));

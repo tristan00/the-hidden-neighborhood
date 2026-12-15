@@ -1,14 +1,9 @@
-//! Kingdom social structure: the optional 4-tier rank ladder (`Independent -> Member -> Warden ->
-//! Ruler`), per-kingdom cred, personal memory/trust (`Grudge -> Warning -> Ignoring -> Greeting`),
-//! joining/leaving/defecting, exile for attacking kin, succession, and naturalistic names.
-
 use super::{chronicle, def, name_of, ruler_of};
 use crate::world::{Agent, Sim};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-/// optional 4-tier rank ladder shared by wild animals and the player
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Rank {
@@ -39,7 +34,6 @@ impl Rank {
     }
 }
 
-/// personal attitude toward another individual derived from remembered trust
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Attitude {
     Grudge,
@@ -108,7 +102,6 @@ fn pet_pool() -> &'static PetPool {
     })
 }
 
-/// deterministic pet name drawn from `defs/game/census.toml`
 pub fn pet_name(kind: &str, idx: usize, seed: u64) -> String {
     let pool = pet_pool();
     let list = if kind == "dog" { &pool.dogs } else { &pool.cats };
@@ -116,7 +109,6 @@ pub fn pet_name(kind: &str, idx: usize, seed: u64) -> String {
     list[(idx.wrapping_mul(7) + shift) % list.len()].clone()
 }
 
-/// naturalistic human descriptor replacing raw internal IDs (`Senior-85-0`, `Child-27-2`, `passerby-0`)
 pub fn human_descriptor(role: &str, idx: usize, seed: u64) -> String {
     let h = idx.wrapping_add((seed.wrapping_mul(11400714819323198485) >> 32) as usize);
     match role {
@@ -138,12 +130,10 @@ pub fn human_descriptor(role: &str, idx: usize, seed: u64) -> String {
     }
 }
 
-/// personal trust score agent `a` holds toward individual `other_id` (0.0 if unknown)
 pub fn trust_of(a: &Agent, other_id: u32) -> f64 {
     a.mind.memory.get(&other_id).copied().unwrap_or(0.0)
 }
 
-/// personal attitude of agent `i` toward `other_id`: grudge / warning / ignoring / greeting
 pub fn attitude(sim: &Sim, i: usize, other_id: u32) -> Attitude {
     let d = def();
     let t = trust_of(&sim.agents[i], other_id);
@@ -158,7 +148,6 @@ pub fn attitude(sim: &Sim, i: usize, other_id: u32) -> Attitude {
     }
 }
 
-/// adjust agent `i`'s personal trust toward `other_id` and chronicle crossing friendship/grudge thresholds
 pub fn adjust_trust(sim: &mut Sim, i: usize, other_id: u32, delta: f64) {
     if sim.agents[i].id == other_id || delta == 0.0 {
         return;
@@ -191,7 +180,6 @@ pub fn adjust_trust(sim: &mut Sim, i: usize, other_id: u32, delta: f64) {
     }
 }
 
-/// gently decay personal memories once per day toward 0 so fleeting encounters fade naturally
 pub fn decay_memories(sim: &mut Sim) {
     let decay = def().memory_decay_per_day;
     for a in &mut sim.agents {
@@ -206,17 +194,14 @@ pub fn decay_memories(sim: &mut Sim) {
     }
 }
 
-/// current player cred with kingdom `k`
 pub fn cred_of(sim: &Sim, k: usize) -> i32 {
     sim.cred.get(k).copied().unwrap_or(0)
 }
 
-/// whether the player is currently exiled from kingdom `k`
 pub fn is_exiled(sim: &Sim, k: usize) -> bool {
     sim.exiled_until.get(k).is_some_and(|&u| sim.now() < u)
 }
 
-/// whether agent `i` (normally the player) is eligible to join kingdom `k`
 pub fn can_join(sim: &Sim, i: usize, k: usize) -> bool {
     if k >= sim.kingdoms.len() || sim.agents[i].body.t.person || sim.agents[i].kingdom == Some(k) {
         return false;
@@ -227,7 +212,6 @@ pub fn can_join(sim: &Sim, i: usize, k: usize) -> bool {
     cred_of(sim, k) >= def().join_cred
 }
 
-/// adjust player cred with kingdom `k` and check rank promotions if the player belongs to `k`
 pub fn award_cred(sim: &mut Sim, k: usize, delta: i32) {
     if delta == 0 || k >= sim.cred.len() {
         return;
@@ -242,7 +226,6 @@ pub fn award_cred(sim: &mut Sim, k: usize, delta: i32) {
     }
 }
 
-/// sync player's optional 4-tier rank within their kingdom (`Member -> Warden -> Ruler`)
 pub fn sync_player_rank(sim: &mut Sim, p: usize, k: usize) {
     let d = def();
     let c = cred_of(sim, k);
@@ -278,7 +261,6 @@ pub fn sync_player_rank(sim: &mut Sim, p: usize, k: usize) {
     }
 }
 
-/// join kingdom `k` as a Member (or switch/defect from a previous kingdom cleanly)
 pub fn join_kingdom(sim: &mut Sim, i: usize, k: usize) -> bool {
     if !can_join(sim, i, k) {
         return false;
@@ -290,7 +272,6 @@ pub fn join_kingdom(sim: &mut Sim, i: usize, k: usize) -> bool {
     }
     sim.agents[i].kingdom = Some(k);
     sim.agents[i].rank = Rank::Member;
-    // grant access to kingdom dens (seat first, then dens owned by `k`)
     let mut dens: Vec<usize> = sim.layer.kingdoms[k].seat.into_iter().collect();
     for di in 0..sim.layer.dens.len() {
         if !dens.contains(&di) && super::den_owner(sim, di) == Some(k) {
@@ -316,7 +297,6 @@ pub fn join_kingdom(sim: &mut Sim, i: usize, k: usize) -> bool {
     true
 }
 
-/// leave current kingdom cleanly, returning to Independent status
 pub fn leave_kingdom(sim: &mut Sim, i: usize) -> bool {
     let Some(k) = sim.agents[i].kingdom else { return false };
     let was_ruler = sim.kingdoms.get(k).and_then(|s| s.ruler) == Some(sim.agents[i].id);
@@ -343,7 +323,6 @@ pub fn leave_kingdom(sim: &mut Sim, i: usize) -> bool {
     true
 }
 
-/// exile agent `i` from kingdom `k` after attacking same-kingdom kin
 pub fn exile_from(sim: &mut Sim, i: usize, k: usize) {
     if k >= sim.kingdoms.len() || sim.agents[i].kingdom != Some(k) {
         return;
@@ -362,12 +341,10 @@ pub fn exile_from(sim: &mut Sim, i: usize, k: usize) {
         if k < sim.exiled_until.len() {
             sim.exiled_until[k] = sim.now() + def().exile_hours * crate::clock::Clock::hour_secs();
         }
-        // cancel any active quest for this kingdom
         if sim.active_quest.as_ref().is_some_and(|q| q.kingdom == k) {
             sim.active_quest = None;
         }
     }
-    // nearby kin turn hostile
     let r2 = def().rally_m * def().rally_m;
     let kin: Vec<usize> = (0..sim.agents.len())
         .filter(|&j| {
@@ -400,7 +377,6 @@ pub fn exile_from(sim: &mut Sim, i: usize, k: usize) {
     }
 }
 
-/// baseline prestige score used for initial organic ruler emergence (prime adult age, mass, condition)
 pub(crate) fn initial_prestige(a: &Agent) -> i32 {
     let prime = if a.body.t.stage() == "adult" { 8 } else if a.body.t.stage() == "old" { 5 } else { 0 };
     let mass = (a.body.t.mass.sqrt() * 4.0).round() as i32;
@@ -408,7 +384,6 @@ pub(crate) fn initial_prestige(a: &Agent) -> i32 {
     prime + mass + cond
 }
 
-/// award or deduct personal prestige and check for role progression and leadership succession
 pub fn award_prestige(sim: &mut Sim, i: usize, delta: i32) {
     if delta == 0 {
         return;
@@ -432,7 +407,6 @@ pub fn award_prestige(sim: &mut Sim, i: usize, delta: i32) {
     }
 }
 
-/// check whether kingdom `k`'s ruler has fallen or been organically surpassed by a respected member
 pub fn check_succession(sim: &mut Sim, k: usize) {
     let Some(st) = sim.kingdoms.get(k) else { return };
     let cur = st.ruler.and_then(|id| {
@@ -475,7 +449,6 @@ pub fn check_succession(sim: &mut Sim, k: usize) {
     }
 }
 
-/// organically initialize respected rulers, wardens, members, starting larders, and diplomacy
 pub fn init_societies(sim: &mut Sim) {
     let d = def();
     for k in 0..sim.kingdoms.len() {
@@ -504,7 +477,6 @@ pub fn init_societies(sim: &mut Sim) {
             sim.agents[i].rank = Rank::Warden;
         }
     }
-    // seed modest starting seat larders on lived-in neighborhoods
     if !sim.spec.bare && sim.layer.animals.len() >= 12 && sim.kingdoms.len() >= 2 {
         for k in 0..sim.kingdoms.len() {
             let members = sim.layer.kingdoms[k].members;

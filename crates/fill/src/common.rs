@@ -1,5 +1,3 @@
-//! What the fill modules share: measured-or-default values, deterministic draws, small geometry.
-
 use crate::Ctx;
 use map::gx::{self, P};
 use map::schema::{Building, Map, Pt};
@@ -18,9 +16,6 @@ pub fn line(l: &[Pt]) -> Vec<P> {
     l.iter().map(|a| p(*a)).collect()
 }
 
-/// a value no measurement gave: what it is, where it comes from, and the countries (ISO 3166-1
-/// alpha-3, `defs/countries.toml` codes, or `@group`s of them) the source covers; empty `coverage` = a physical or
-/// international standard that holds anywhere
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Cited {
@@ -31,8 +26,6 @@ pub struct Cited {
 }
 
 impl Cited {
-    /// an entry `@group` stands for the countries `defs/fill/coverage.toml` lists under the group
-    /// (the parties to a convention, the users of a sign manual)
     pub fn covers(&self, country: Option<&str>) -> bool {
         self.coverage.is_empty()
             || country.is_some_and(|c| {
@@ -55,8 +48,6 @@ fn groups() -> &'static BTreeMap<String, Vec<String>> {
     G.get_or_init(|| map::defs::load::<Coverage>("fill/coverage").map(|c| c.group).unwrap_or_default())
 }
 
-/// the first default whose source covers the place, else the first default (its source is in the
-/// ledger with the value)
 pub fn cited<'a>(c: &Ctx, list: &'a [Cited]) -> Option<&'a Cited> {
     list.iter().find(|d| d.covers(c.country.as_deref())).or(list.first())
 }
@@ -65,8 +56,6 @@ pub fn num(v: &toml::Value) -> Option<f64> {
     v.as_float().or_else(|| v.as_integer().map(|i| i as f64))
 }
 
-/// a measured value when there are enough samples, else a cited default (`cited`); logged in the
-/// ledger either way (None when neither: the caller logs a gap and fills nothing)
 pub fn measured_or(c: &mut Ctx, path: &str, measured: Option<f64>, samples: usize, min_samples: usize, defaults: &[Cited]) -> Option<f64> {
     if let Some(v) = measured.filter(|_| samples >= min_samples) {
         c.ledger.param(path, serde_json::json!(v), true, samples);
@@ -77,9 +66,6 @@ pub fn measured_or(c: &mut Ctx, path: &str, measured: Option<f64>, samples: usiz
     Some(d.0)
 }
 
-/// Deterministic draws without a random generator: each pick goes to the choice furthest behind
-/// its share so far, so the picks match the shares as closely as whole counts allow (largest
-/// remainder). Ties go to the first choice.
 #[derive(Default, Clone, Debug)]
 pub struct Quota {
     given: Vec<f64>,
@@ -98,13 +84,11 @@ impl Quota {
         self.given[i] += 1.0;
         Some(i)
     }
-    /// a yes in `share` of the calls
     pub fn yes(&mut self, share: f64) -> bool {
         self.pick(&[share.clamp(0.0, 1.0), 1.0 - share.clamp(0.0, 1.0)]) == Some(0)
     }
 }
 
-/// counts of observed values, with deterministic draws in their proportions
 #[derive(Default, Clone, Debug)]
 pub struct Dist {
     pub counts: BTreeMap<String, f64>,
@@ -135,7 +119,6 @@ pub fn median(mut v: Vec<f64>) -> Option<f64> {
     Some(if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) * 0.5 })
 }
 
-/// a building's outer ring as points
 pub fn outer(b: &Building) -> Vec<P> {
     b.rings.first().map(|r| line(r)).unwrap_or_default()
 }
@@ -150,7 +133,6 @@ pub fn ring_area(r: &[P]) -> f64 {
     r.windows(2).map(|w| gx::cross(w[0], w[1])).sum::<f64>().abs() * 0.5
 }
 
-/// point in a ring (even-odd)
 pub fn inside(q: P, r: &[P]) -> bool {
     let mut c = false;
     for w in r.windows(2) {
@@ -162,8 +144,6 @@ pub fn inside(q: P, r: &[P]) -> bool {
     c
 }
 
-/// grid points `step` apart (starting half a step inside the bounding box) inside closed ring `r`,
-/// via even-odd scanline fill
 pub fn scan_ring(r: &[P], step: f64, mut f: impl FnMut(P)) {
     if r.len() < 4 || step <= 0.0 {
         return;
@@ -201,7 +181,6 @@ pub fn scan_ring(r: &[P], step: f64, mut f: impl FnMut(P)) {
     }
 }
 
-/// points of a ring's edges every `step` m, with the edge's outward normal (rings either way round)
 pub fn ring_walk(r: &[P], step: f64, from: f64) -> Vec<(P, P, usize, f64)> {
     let ccw = r.windows(2).map(|w| gx::cross(w[0], w[1])).sum::<f64>() > 0.0;
     let mut out = vec![];
@@ -218,7 +197,6 @@ pub fn ring_walk(r: &[P], step: f64, from: f64) -> Vec<(P, P, usize, f64)> {
     out
 }
 
-/// the street nearest a point: (street index, distance, closest point, side: 0 left, 1 right)
 pub fn nearest_street(m: &Map, q: P) -> Option<(usize, f64, P, usize)> {
     m.streets
         .iter()
@@ -233,12 +211,10 @@ pub fn nearest_street(m: &Map, q: P) -> Option<(usize, f64, P, usize)> {
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
-/// the text form of a ledger key's examples
 pub fn label(kind: &str, what: &str) -> String {
     format!("{kind}: {what}")
 }
 
-/// points by grid cell, for "anything within r" queries
 pub struct Near {
     inv_cell: f64,
     map: FastMap<(i64, i64), Vec<usize>>,
@@ -261,11 +237,9 @@ impl Near {
         self.pts.push(q);
         i
     }
-    /// whether any indexed point lies within r of q
     pub fn has_within(&self, q: P, r: f64) -> bool {
         self.any_within(q, r, |_, _| true)
     }
-    /// whether any indexed point within r of q satisfies `pred(idx, dist2)` (zero allocations)
     pub fn any_within(&self, q: P, r: f64, mut pred: impl FnMut(usize, f64) -> bool) -> bool {
         let (a, b) = (self.key(P { x: q.x - r, y: q.y - r }), self.key(P { x: q.x + r, y: q.y + r }));
         let r2 = r * r;
@@ -285,7 +259,6 @@ impl Near {
         }
         false
     }
-    /// indices within r, nearest first
     pub fn within(&self, q: P, r: f64) -> Vec<usize> {
         let (a, b) = (self.key(P { x: q.x - r, y: q.y - r }), self.key(P { x: q.x + r, y: q.y + r }));
         let r2 = r * r;
@@ -306,7 +279,6 @@ impl Near {
     }
 }
 
-/// a square ring of side `w` and depth `d` around a point, its depth along `dir`
 pub fn rect(c: P, dir: P, w: f64, d: f64) -> Vec<[f64; 2]> {
     let u = gx::norm(dir);
     let v = gx::perp(u);
@@ -314,7 +286,6 @@ pub fn rect(c: P, dir: P, w: f64, d: f64) -> Vec<[f64; 2]> {
     vec![corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0), corner(-1.0, -1.0)]
 }
 
-/// a compass yaw (radians from north, clockwise) facing along a direction
 pub fn yaw(d: P) -> f64 {
     d.x.atan2(d.y)
 }

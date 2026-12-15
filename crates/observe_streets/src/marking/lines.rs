@@ -1,16 +1,3 @@
-//! Road markings seen in the orthophoto. At stations along each street edge, the carriageway is
-//! read across for thin painted runs: yellow (red and green well above blue) or white (much
-//! brighter than the carriageway around it, with little colour). Runs are followed from station to
-//! station: a run continues the line of its colour nearest in offset, within a pixel plus the
-//! drift a mapped centreline has from the paint; a line ends where paint is missing longer than a
-//! broken line's gap over stations where the ground is seen (stations under crowns do not count:
-//! a line runs on under a tree, and that stretch is drawn as inferred). A followed line long
-//! enough and painted on enough of its stations is a marking, drawn along the paint's own
-//! (smoothed) offset. Its colour and width are the runs', and whether it is solid or dashed (with
-//! its dash and gap) comes from how the paint runs along it. A line near the carriageway's edge is
-//! an edge line, one near its middle a centre line, others lane lines, whatever their colour
-//! (colour conventions differ by country). A street stating it has no lane markings is not read.
-
 use map::gx::{self, P};
 use map::schema::Marking;
 use observe::world::World;
@@ -22,44 +9,27 @@ pub struct Def {
     pub image: String,
     pub step: f64,
     pub end_skip: f64,
-    /// a station within another street's carriageway plus this, with streets on both sides, is in
-    /// a junction and not read
     pub junction_margin: f64,
-    /// an edge meeting another at an end, turning less than this (degrees), continues it
     pub continue_turn: f64,
     pub across: f64,
-    /// painted runs this wide (m) count; wider ones are patches, crossings or cars
     pub run_width: [f64; 2],
-    /// yellow: (r + g) / 2 - b above the station's carriageway median by this
     pub yellow_step: f64,
-    /// white: brighter than the station's carriageway median by this, and r, g, b within `white_spread`
     pub white_step: f64,
     pub white_spread: f64,
-    /// how far (m per m along) the paint's offset may wander from a mapped centreline between two
-    /// stations with paint, on top of a pixel of the image
     pub drift: f64,
-    /// a line ends where it shows no paint for longer than this (m)
     pub max_gap: f64,
-    /// a marking line spans this many stations and has paint on this share of them
     pub min_share: f64,
     pub min_stations: usize,
-    /// solid when paint covers this share of stations along the line, or its runs are irregular
     pub solid_share: f64,
-    /// dashed needs this many dashes and gaps, each of lengths varying by at most this share
     pub min_cycles: usize,
     pub max_cv: f64,
-    /// lines this close to the carriageway's edge are edge lines
     pub edge_reach: f64,
-    /// lines this close to the carriageway's middle are centre lines (others are lane lines)
     pub centre_reach: f64,
-    /// cover classes hiding the ground (crowns): a station mostly under them is not read
     pub hidden: String,
     pub probes: usize,
-    /// a street whose `lane_markings` attribute matches this has none
     pub no_markings: String,
 }
 
-/// whether two edges are one street split: they share an end and run on, turning at most acos(lim)
 fn continues(a: &observe::world::Edge, b: &observe::world::Edge, lim: f64) -> bool {
     let ends = |e: &observe::world::Edge| -> [(P, P); 2] {
         let n = e.pts.len();
@@ -67,7 +37,6 @@ fn continues(a: &observe::world::Edge, b: &observe::world::Edge, lim: f64) -> bo
     };
     for (pa, da) in ends(a) {
         for (pb, db) in ends(b) {
-            // ends meet, and the outward directions are opposite
             if gx::dist(pa, pb) <= gx::gd().eps_len && -(da.x * db.x + da.y * db.y) >= lim {
                 return true;
             }
@@ -75,8 +44,6 @@ fn continues(a: &observe::world::Edge, b: &observe::world::Edge, lim: f64) -> bo
     }
     false
 }
-
-
 
 #[derive(Clone, Copy, PartialEq)]
 enum Paint {
@@ -88,8 +55,6 @@ pub fn run(w: &mut World, d: &Def, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync),
     use rayon::prelude::*;
     let cont_cos = d.continue_turn.to_radians().cos();
     let hidden_at = |p: P| w.cover.as_ref().and_then(|c| c.at(p)).is_some_and(|k| map::claims::matches(Some(k), &d.hidden));
-    // centrelines of every edge, to tell junctions: a station is in a junction when another
-    // street's carriageway (centreline within its half-width) covers it
     let mut centre = gx::SegIndex::new();
     for (i, e) in w.net.edges.iter().enumerate() {
         centre.add_line(&e.pts, i);
@@ -103,14 +68,11 @@ pub fn run(w: &mut World, d: &Def, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync),
             let mut local_out = vec![];
             let (mut yellow_n, mut white_n, mut edges_read, mut hidden_n) = (0, 0, 0, 0);
             let total = gx::length(&e.pts);
-            // a street with no traffic lanes has no lane paint
             if e.shared || total < 2.0 * d.end_skip + d.step * d.min_stations as f64 || w.map.streets[e.street].attrs.get("lane_markings").is_some_and(|v| map::claims::matches(Some(v), &d.no_markings)) {
                 return (local_out, 0, 0, 0, 0);
             }
-        // per station: painted runs (offset, width, paint)
         let mut stations: Vec<Vec<(f64, f64, Paint)>> = vec![];
         let mut at: Vec<f64> = vec![];
-        // per station: hidden under crowns, and the seen length up to it
         let mut hid: Vec<bool> = vec![];
         let mut seen_at: Vec<f64> = vec![];
         let mut seen_len = 0.0;
@@ -121,8 +83,6 @@ pub fn run(w: &mut World, d: &Def, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync),
             if !w.in_bounds(p) {
                 continue;
             }
-            // a junction is where streets come in from both sides (paint runs on past a street
-            // meeting from one side, as at a T)
             let mut sides = [false; 2];
             let n0 = gx::perp(t);
             for j in centre.tags_near(p, reach + d.junction_margin) {
@@ -145,7 +105,6 @@ pub fn run(w: &mut World, d: &Def, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync),
             let lo = -e.hw[1];
             let hi = e.hw[0];
             let k = ((hi - lo) / d.across).floor() as usize;
-            // a few points across tell whether crowns hide the station
             let probe: Vec<usize> = (0..=k).step_by((k / d.probes).max(1)).collect();
             let under = probe.iter().filter(|i| hidden_at(gx::add(p, gx::mul(n, lo + **i as f64 * d.across)))).count();
             if 2 * under > probe.len() {
@@ -201,13 +160,10 @@ pub fn run(w: &mut World, d: &Def, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync),
                 return (local_out, 0, 0, 0, 0);
             }
         edges_read += 1;
-        // follow each colour's runs along the street
         for paint in [Paint::Yellow, Paint::White] {
-            // lines as (station, offset, width) hits
             let mut open: Vec<Vec<(usize, f64, f64)>> = vec![];
             let mut lines: Vec<Vec<(usize, f64, f64)>> = vec![];
             for (si, st) in stations.iter().enumerate() {
-                // a gap counts the stations where the ground is seen
                 let (ended, kept): (Vec<_>, Vec<_>) = open.into_iter().partition(|l| seen_at[si] - seen_at[l[l.len() - 1].0] > d.max_gap);
                 lines.extend(ended);
                 open = kept;
@@ -239,7 +195,6 @@ pub fn run(w: &mut World, d: &Def, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync),
             lines.extend(open);
             for hits in lines {
                 let (first, last) = (hits[0].0, hits[hits.len() - 1].0);
-                // stations under crowns are neither paint nor its absence
                 let span = (first..=last).filter(|i| !hid[*i]).count();
                 if span < d.min_stations || (hits.len() as f64) < d.min_share * span as f64 {
                     continue;
@@ -250,8 +205,6 @@ pub fn run(w: &mut World, d: &Def, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync),
                 let width = widths[widths.len() / 2];
                 let painted: Vec<bool> = (first..=last).filter(|i| !hid[*i]).map(|i| hits.iter().any(|h| h.0 == i)).collect();
                 let dash = {
-                    // dashed when painted and bare runs repeat regularly; a solid line worn in
-                    // places has irregular gaps
                     let (mut on, mut off, mut cur, mut len) = (vec![], vec![], None, 0usize);
                     for &v in &painted {
                         if Some(v) == cur {
@@ -276,11 +229,9 @@ pub fn run(w: &mut World, d: &Def, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync),
                         [med(&mut on), med(&mut off)]
                     }
                 };
-                // the paint's offset at each station: the median of the hits within half a gap
                 let offset_at = |i: usize| -> f64 {
                     let mut os: Vec<f64> = hits.iter().filter(|h| (at[h.0] - at[i]).abs() <= d.max_gap / 2.0).map(|h| h.1).collect();
                     if os.is_empty() {
-                        // under a long stretch of crowns: the nearest paint's offset
                         return hits.iter().min_by(|a, b| (at[a.0] - at[i]).abs().total_cmp(&(at[b.0] - at[i]).abs())).map(|h| h.1).unwrap_or(0.0);
                     }
                     os.sort_by(|a, b| a.total_cmp(b));
@@ -289,9 +240,6 @@ pub fn run(w: &mut World, d: &Def, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync),
                 let mut all: Vec<f64> = hits.iter().map(|h| h.1).collect();
                 all.sort_by(|a, b| a.total_cmp(b));
                 let o = all[all.len() / 2];
-                // the kind from where the line runs, not its colour: what a colour means differs by
-                // country (yellow divides traffic in North America, marks kerbside restrictions in
-                // much of Europe, and the edge in others)
                 let kind = if (o - e.hw[0]).abs() <= d.edge_reach || (o + e.hw[1]).abs() <= d.edge_reach {
                     "edge"
                 } else if o.abs() <= d.centre_reach {
@@ -303,7 +251,6 @@ pub fn run(w: &mut World, d: &Def, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync),
                     Paint::Yellow => yellow_n += 1,
                     Paint::White => white_n += 1,
                 }
-                // the line in pieces: where the ground is seen (observed) and under crowns (inferred)
                 let mut i = first;
                 while i <= last {
                     let h = hid[i];
@@ -311,7 +258,6 @@ pub fn run(w: &mut World, d: &Def, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync),
                     while j < last && hid[j + 1] == h {
                         j += 1;
                     }
-                    // pieces join at their shared station
                     let (a, b) = (if i > first { i - 1 } else { i }, j);
                     let inner: Vec<P> = (a..=b).map(|k| { let (p, t) = gx::along(&e.pts, at[k]); gx::add(p, gx::mul(gx::perp(t), offset_at(k))) }).collect();
                     if inner.len() >= 2 {

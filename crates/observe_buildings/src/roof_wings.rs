@@ -1,13 +1,3 @@
-//! Wing roofs: a pitched roof over an L, T or U footprint is one roof per wing, not one ridge over
-//! the bounding rectangle. A footprint whose walls run along its two axes (short cants allowed) is
-//! snapped to a grid of its wall lines; the largest rectangles of grid cells that cannot grow are its
-//! wings, chosen largest first until they cover it. Each wing's ridge runs along its long side. A
-//! wing whose end runs through a wing at least as wide, across it, stops at that wing's ridge line:
-//! its gable or hip then lies under the wider roof, and the two roofs meet in valleys as real cross
-//! wings do. The wings share the building's eave; each rises at the building's pitch (the widest
-//! wing rises as the building's roof does). They become the building's parts (drawn as buildings of
-//! their own), clipped to its outline, marked inferred.
-
 use map::claims::matches;
 use map::gx::{self, P};
 use map::schema::Part;
@@ -19,22 +9,15 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// roof shapes drawn along a ridge (the others are not split into wings)
     ridged: String,
-    /// footprints filling at least this share of their oriented rectangle are rectangles
     rect_fill: f64,
-    /// a wall runs along an axis when its direction is within this cosine of it ...
     aligned: f64,
-    /// ... unless it is shorter than this (m): a cant or a corner chamfer
     cant: f64,
-    /// wall lines closer than this (m) are one
     snap: f64,
-    /// at most this many wall lines along each axis, and this many wings
     max_lines: usize,
     max_wings: usize,
 }
 
-/// a wing in the footprint's frame: [s0, s1] along u, [t0, t1] along v
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Wing {
     pub s: [f64; 2],
@@ -62,8 +45,6 @@ fn lines(mut v: Vec<f64>, snap: f64) -> Vec<f64> {
     out.iter().map(|g| g.iter().sum::<f64>() / g.len() as f64).collect()
 }
 
-/// the wings of an outline ring (in the frame u, v), trimmed where they run through a wider one;
-/// None when it is not made of wings
 fn wings_of(ring: &[P], u: P, v: P, d: &Def) -> Option<Vec<Wing>> {
     let n = ring.len();
     let square = (0..n.saturating_sub(1)).all(|i| {
@@ -83,7 +64,6 @@ fn wings_of(ring: &[P], u: P, v: P, d: &Def) -> Option<Vec<Wing>> {
     let poly = geo::Polygon::new(geo::LineString::new(ring.to_vec()), vec![]);
     let cell: Vec<Vec<bool>> = (0..ns).map(|i| (0..nt).map(|j| poly.contains(&geo::Point(gx::add(gx::mul(u, (ss[i] + ss[i + 1]) / 2.0), gx::mul(v, (ts[j] + ts[j + 1]) / 2.0))))).collect()).collect();
     let full = |i0: usize, i1: usize, j0: usize, j1: usize| (i0..i1).all(|i| (j0..j1).all(|j| cell[i][j]));
-    // maximal full rectangles of cells
     let mut rects = vec![];
     for i0 in 0..ns {
         for i1 in i0 + 1..=ns {
@@ -102,7 +82,6 @@ fn wings_of(ring: &[P], u: P, v: P, d: &Def) -> Option<Vec<Wing>> {
     }
     let area = |r: &(usize, usize, usize, usize)| (ss[r.1] - ss[r.0]) * (ts[r.3] - ts[r.2]);
     rects.sort_by(|a, b| area(b).total_cmp(&area(a)));
-    // the largest first, while each covers a cell not yet covered
     let mut covered = vec![vec![false; nt]; ns];
     let mut chosen = vec![];
     for r in rects {
@@ -120,12 +99,10 @@ fn wings_of(ring: &[P], u: P, v: P, d: &Def) -> Option<Vec<Wing>> {
     if chosen.len() < 2 || chosen.len() > d.max_wings || !all {
         return None;
     }
-    // a wing's end running through a wider (or as wide) wing across it stops at that wing's ridge line
     let orig = chosen.clone();
     for (k, w) in chosen.iter_mut().enumerate() {
         let me = orig[k];
         for a in orig.iter().filter(|a| **a != me && a.along_s() != me.along_s() && a.width() >= me.width()) {
-            // in w's frame: x along w's ridge, y across it
             let (wx, wy, ax, ay) = if w.along_s() { (&mut w.s, w.t, a.s, a.t) } else { (&mut w.t, w.s, a.t, a.s) };
             let mid = (ax[0] + ax[1]) / 2.0;
             let inside_across = wy[0] >= ay[0] - d.snap && wy[1] <= ay[1] + d.snap;
@@ -161,7 +138,6 @@ pub fn run(w: &mut World) -> Result<()> {
         let mut parts = vec![];
         for x in &ws {
             let corner = |s: f64, t: f64| gx::add(gx::mul(u, s), gx::mul(v, t));
-            // grown by the snap so the clip to the outline keeps the true walls
             let (s0, s1, t0, t1) = (x.s[0] - d.snap, x.s[1] + d.snap, x.t[0] - d.snap, x.t[1] + d.snap);
             let rect = gx::mp(gx::poly(vec![corner(s0, t0), corner(s1, t0), corner(s1, t1), corner(s0, t1), corner(s0, t0)]));
             let piece = gx::clean(gx::inter(&rect, &b.poly));

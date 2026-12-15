@@ -1,8 +1,3 @@
-//! Buildings: footprints from every building source (fused), classed by their own type, or by the
-//! land use they stand on when untyped. Storeys, heights and wall materials come from the
-//! building's own attributes first, then from values measured around the place; every guess is
-//! marked on the building.
-
 use map::claims::{matches, Claim};
 use map::gx;
 use map::schema::Building;
@@ -17,24 +12,19 @@ use std::collections::BTreeMap;
 pub struct Rule {
     #[serde(default)]
     when: BTreeMap<String, String>,
-    /// land use the footprint stands on (from land-use areas), when untyped
     #[serde(default)]
     zone: Option<String>,
     #[serde(default)]
     area: Option<[f64; 2]>,
-    /// kinds of mapped places standing inside the footprint (a shop, a place of worship)
     #[serde(default)]
     holds: Option<String>,
-    /// fewest stated dwellings (units) needed for the rule to fire
     #[serde(default)]
     min_units: Option<f64>,
     class: String,
-    /// the kind an untyped footprint this rule classes is taken to be (marked inferred)
     #[serde(default)]
     kind: Option<String>,
 }
 
-/// what a stated type says by its own definition (a bungalow has one storey, a greenhouse glass walls)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TypeFact {
@@ -45,17 +35,12 @@ pub struct TypeFact {
     wall_material: Option<String>,
 }
 
-/// untyped footprints classed by their typed neighbours
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Neighbours {
-    /// the nearest typed buildings voting, within this distance (m, centre to centre)
     k: usize,
     radius: f64,
-    /// a class wins with at least this share of the votes
     share: f64,
-    /// and only for a footprint no bigger than this quantile of the place's typed footprints of
-    /// that class, measured from at least `min_samples` of them
     area_q: f64,
     min_samples: usize,
 }
@@ -67,7 +52,6 @@ pub struct Class {
     pub floor_height: f64,
     pub plinth: f64,
     pub wall_material: String,
-    /// a lot's main building may be of this class
     pub main: bool,
 }
 
@@ -79,21 +63,15 @@ pub struct Def {
     pub min_area: f64,
     pub levels_valid: [f64; 2],
     pub height_valid: [f64; 2],
-    /// shop and office points inside a building give it a shop front
     pub shop_kinds: String,
-    /// a stated start date's year: its first four-digit number, when inside this range
     pub year_valid: [i32; 2],
-    /// claims matching any of these are not standing buildings (a building on a bridge, under the ground)
     not_building: Vec<BTreeMap<String, String>>,
-    /// stated types that are a roof on posts with no walls (Building.open)
     open_types: String,
     type_fact: Vec<TypeFact>,
     neighbours: Neighbours,
     bridge: crate::building_bridge::BridgeDef,
 }
 
-/// the year in a start date ("1905", "1900-01-01Z", "~1890", "1890..1900": the first four-digit
-/// number), when it lies in the valid range
 pub fn year_of(v: &str, valid: [i32; 2]) -> Option<i32> {
     let b = v.as_bytes();
     (0..b.len().saturating_sub(3))
@@ -131,7 +109,6 @@ pub fn apply_class(b: &mut Bld, d: &Def, class: &str, why: &str) {
             l.contains("microsoft") || l.contains("google") || l.contains("ml")
         });
     let eave = match (c.f("height").filter(valid), c.f("eave_height").filter(valid)) {
-        // an estimated (modelled) height yields to a stated storey count, and stays marked inferred
         (Some(_), None) | (None, Some(_)) if height_estimated && levels.is_some() => {
             b.b.inferred.push("height".into());
             b.b.base + k.plinth + lv * k.floor_height
@@ -140,9 +117,7 @@ pub fn apply_class(b: &mut Bld, d: &Def, class: &str, why: &str) {
             b.b.inferred.push("height".into());
             b.b.base + h
         }
-        // a stated height is the top; the roof concept takes its own height off it
         (Some(h), _) => b.b.base + h,
-        // a stated eave height (the walls' top) is where the roof starts
         (None, Some(h)) => b.b.base + h,
         (None, None) => {
             b.b.inferred.push("height".into());
@@ -159,7 +134,6 @@ pub fn apply_class(b: &mut Bld, d: &Def, class: &str, why: &str) {
         }
     };
     b.b.wall_colour = c.s("colour").and_then(map::colour::parse).map(|c| c.to_vec()).unwrap_or_default();
-    // attributes a trained model gave the footprint (sources::trained: `<attr>:inferred`)
     let by_model: Vec<String> = c.attrs.keys().filter_map(|k| k.strip_suffix(":inferred")).map(String::from).filter(|k| !b.b.inferred.contains(k)).collect();
     b.b.inferred.extend(by_model);
     if !why.is_empty() {
@@ -167,9 +141,6 @@ pub fn apply_class(b: &mut Bld, d: &Def, class: &str, why: &str) {
     }
 }
 
-/// a later change of class (after heights, roofs and storeys are set): only the values still guessed
-/// from the old class are guessed again from the new one; stated and measured ones are kept, and a
-/// roof keeps its height above the walls
 pub fn reclass(b: &mut Bld, d: &Def, rd: &super::roof::Def, learnt: &std::collections::BTreeMap<String, String>, class: &str, why: &str) {
     let k = d.class.get(class).cloned().unwrap_or_else(|| d.class["other"].clone());
     let guessed = |b: &Bld, n: &str| b.b.inferred.iter().any(|x| x == n);
@@ -203,7 +174,6 @@ pub fn reclass(b: &mut Bld, d: &Def, rd: &super::roof::Def, learnt: &std::collec
     b.b.inferred.push(format!("class: {why}"));
 }
 
-/// a building from a claim with an area: classed by its own type, the land use under it, its size
 pub fn make(w: &World, d: &Def, c: Claim) -> Option<Bld> {
     let a = gx::clean(c.area()?.clone());
     let area = a.unsigned_area();
@@ -235,18 +205,14 @@ pub fn make(w: &World, d: &Def, c: Claim) -> Option<Bld> {
     Some(b)
 }
 
-/// a claim no source gives a type (or only "yes")
 pub fn untyped(c: &Claim) -> bool {
     c.s("type").is_none_or(|t| t.eq_ignore_ascii_case("yes"))
 }
 
-/// a building on a bridge or under the ground: mapped, but not standing here on the ground
 fn not_standing(d: &Def, c: &Claim) -> bool {
     d.not_building.iter().any(|m| m.iter().all(|(k, p)| matches(c.s(k), p)))
 }
 
-/// untyped footprints classed by the land use or size rule take the class most of their typed
-/// neighbours have, when the footprint is no bigger than that class's typed footprints here
 fn by_neighbours(bld: &mut [Bld], d: &Def, bd_rules_zone: &dyn Fn(&Bld) -> bool, ledger: &mut map::ledger::Ledger) {
     let n = &d.neighbours;
     let typed: Vec<(gx::P, String, f64)> = bld
@@ -298,8 +264,6 @@ fn by_neighbours(bld: &mut [Bld], d: &Def, bd_rules_zone: &dyn Fn(&Bld) -> bool,
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("building")?;
     let mut claims: Vec<Claim> = w.facts.get("building").to_vec();
-    // one spot holds one building: where two distinct footprints overlap (outline error), the
-    // higher-priority source keeps the overlap and the other's outline yields
     claims.sort_by(|a, b| b.priority.cmp(&a.priority));
     let mut kept: Vec<geo::MultiPolygon> = vec![];
     let mut trimmed = 0;
@@ -351,7 +315,6 @@ pub fn run(w: &mut World) -> Result<()> {
         w.ledger.gap("building wall materials", format!("{unknown} buildings: no source states their material here or nearby"));
     }
     w.ledger.observe("building wall materials stated", out.iter().filter(|b| !b.b.inferred.iter().any(|x| x == "wall_material")).count());
-    // codes a source's code table does not name (sources/*.json "codes")
     for attr in ["wall_material", "roof_material", "type"] {
         let key = format!("{attr}_unread");
         let codes: Vec<String> = out.iter().filter_map(|b| b.claim.attrs.get(&key).map(|v| v.to_string())).collect();

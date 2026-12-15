@@ -1,10 +1,3 @@
-//! Climatology at a point (NASA POWER's climatology API answers this way, keyless): one JSON
-//! answer holding, per parameter, twelve monthly values and an annual one. The manifest names the
-//! parameters and the claim attribute each becomes; one `climate` claim at the centre carries the
-//! annual values, the monthly series, the frost months and the Koppen-Geiger class computed from
-//! the monthly temperature and precipitation (`koppen`, defs/climate.toml). A value the service
-//! marks missing leaves its attribute out; nothing is filled in.
-
 pub mod koppen;
 
 use anyhow::{Context, Result};
@@ -19,22 +12,14 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// the request: {parameters} (comma-separated), {lat} {lon}
     url: String,
-    /// JSON pointer to the object of parameters in the answer
     pointer: String,
-    /// the keys of the twelve months (January first) and of the annual value
     months: Vec<String>,
     annual: String,
-    /// the value the service writes for a missing one
     fill_value: f64,
-    /// claim attribute -> parameter, annual value
     annual_values: BTreeMap<String, String>,
-    /// claim attribute -> parameter, the twelve monthly values
     monthly_values: BTreeMap<String, String>,
-    /// the parameter of mean frost days per month (for `frost_months`)
     frost_days: String,
-    /// the parameters of monthly mean temperature (C) and precipitation total (mm) for the class
     koppen_temperature: String,
     koppen_precipitation: String,
 }
@@ -46,7 +31,6 @@ pub struct ClimateDef {
     koppen: koppen::Koppen,
 }
 
-/// the climate attributes from the answer's parameter object
 fn attrs(p: &Params, d: &ClimateDef, params: &Value) -> (BTreeMap<String, Value>, Vec<String>) {
     let mut missing = vec![];
     let val = |par: &str, key: &str| params[par][key].as_f64().filter(|x| x.is_finite() && *x != p.fill_value);

@@ -1,49 +1,24 @@
-# Trees and grass in the window (crates/render/src/flora). Offline frames draw every tree whole in
-# the chunks; none of this applies to them.
-
-# plot cells of 30 m (the remote client's flora cells); the near level within 48 m and the mid level
-# within 135 m (its near and mid rings), crossfaded over 5 m by the engine's dithered visibility
-# ranges; a cell keeps its near and mid levels until it is 1.2 times the mid reach away (so a
-# camera moving back and forth over the line does not rebuild it)
 cell = 30.0
 near = 48.0
 mid = 135.0
 fade = 5.0
 keep = 1.2
-# 8 models placed in the engine a frame (the remote client placed 6-12)
 builds_per_frame = 8
-# trees alike to these steps share a model: height and crown 1 m, crown base 0.5 m, trunk 5 cm (a
-# metre is under 7 % of a street tree's 15 m; a step the eye does not tell from the next)
 bins = [1.0, 1.0, 0.5, 0.05]
-# three tones a model is drawn in, 8 % darker, as built and 8 % lighter (crowns of one species
-# along a street differ by about that much in brightness, by eye)
 tones = [0.92, 1.0, 1.08]
-# spreads a place's coordinates into its hash: fract(sin(x + y s) s^4), the shader-style hash with
-# s the 12.9898 of its common form (any irrational-looking number would do)
 hash_salt = 12.9898
 
-# Grass blades (flora/grass.rs) on the grass surfaces, drawn with the foliage row (they sway)
 [grass]
 material = "foliage"
-# 4 m patches in three rings round the camera: within 6 m 400 blades a m2 at full width, to 15 m
-# 120 a m2 twice as wide, to 30 m 30 a m2 four times as wide (fewer, wider blades cover the same
-# share of the ground further off)
 patch = 4.0
 rings = [[6.0, 400.0, 1.0], [15.0, 120.0, 2.0], [30.0, 30.0, 4.0]]
-# a mown lawn's blade: 4 mm wide, 6 cm tall (amenity lawns cut to 25-50 mm and left to 60-80 mm
-# between cuts, RHS lawn care); tints spread 20 %; a blade's foot sees 40 % of the sky (a sward's
-# lower layer is shaded by its own canopy)
 blade = [0.004, 0.06]
 colour = [86, 125, 46]
 tint = 0.2
 foot_sky = 0.4
-# 10 cm clear of walls, fences, props and trunks (a strimmer's margin); within 30 cm of a lawn's
-# edge blades are up to twice as long (the edge the mower misses)
 clear = 0.1
 edge = 0.3
 edge_gain = 1.0
-# trampling: blades within 0.6 m of the player (a stride) lean away by up to 0.8 of their height;
-# the patch is drawn again each 0.25 m the player moves
 trample = 0.6
 push = 0.8
 trample_step = 0.25

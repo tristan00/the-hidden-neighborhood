@@ -1,15 +1,9 @@
-//! The title screen's night skyline: towers of drawn widths and heights standing on the image's
-//! foot against a sky graded from its top colour to the horizon's, with a share of their windows
-//! lit. Drawn once from the seed (defs/menu.toml); decoration, not a place.
-
 use crate::def::MenuDef;
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::Image;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sim::replay::rng::Rng;
 
-/// the skyline's pixels (RGBA, rows from the top): graded night sky, subtle stars and soft moon,
-/// distant silhouette layer, and foreground towers with stepped rooftops and warm-varied lit windows
 pub fn pixels(d: &MenuDef) -> (u32, u32, Vec<u8>) {
     let [w, h] = d.skyline_px;
     let mut px = vec![u8::MAX; (w * h * 4) as usize];
@@ -18,7 +12,6 @@ pub fn pixels(d: &MenuDef) -> (u32, u32, Vec<u8>) {
     let moon_r = (h as f64 * 0.042).max(16.0);
     for y in 0..h {
         let t = (y as f64 / h.max(1) as f64).powf(1.25);
-        // gentle warm urban skyglow near the horizon
         let glow = ((y as f64 / h.max(1) as f64 - 0.55) / 0.45).clamp(0.0, 1.0).powi(2);
         let base_r = d.sky_top[0] as f64 + (d.sky_horizon[0] as f64 - d.sky_top[0] as f64) * t + glow * 16.0;
         let base_g = d.sky_top[1] as f64 + (d.sky_horizon[1] as f64 - d.sky_top[1] as f64) * t + glow * 10.0;
@@ -30,7 +23,6 @@ pub fn pixels(d: &MenuDef) -> (u32, u32, Vec<u8>) {
             let mut r = base_r + halo * 0.85;
             let mut g = base_g + halo * 0.92;
             let mut b = base_b + halo * 1.15;
-            // crisp crescent moon disk (lit disk minus offset shadow disk)
             let shadow_dist = (dx - moon_r * 0.42).hypot(dy + moon_r * 0.14);
             if dist <= moon_r && shadow_dist >= moon_r * 0.92 {
                 let edge = ((moon_r - dist).clamp(0.0, 1.5) / 1.5).min(((shadow_dist - moon_r * 0.92).clamp(0.0, 1.5)) / 1.5);
@@ -43,7 +35,6 @@ pub fn pixels(d: &MenuDef) -> (u32, u32, Vec<u8>) {
         }
     }
     let mut rng = Rng::new(d.skyline_seed);
-    // subtle stars scattered across the upper night sky (kept clear of the moon)
     for _ in 0..105 {
         let sx = (rng.range(0.0, w as f64) as u32).min(w.saturating_sub(1));
         let sy = (rng.range(0.0, h as f64 * 0.56) as u32).min(h.saturating_sub(1));
@@ -53,7 +44,6 @@ pub fn pixels(d: &MenuDef) -> (u32, u32, Vec<u8>) {
         let b = rng.range(130.0, 225.0) as u8;
         px[((sy * w + sx) * 4) as usize..][..3].copy_from_slice(&[b, b, b.saturating_add(16)]);
     }
-    // distant hazy background silhouette row for atmospheric depth
     let far_col: [u8; 3] = std::array::from_fn(|k| ((d.tower[k] as u16 + d.sky_horizon[k] as u16) / 2) as u8);
     let mut fx = 0;
     while fx < w {
@@ -66,7 +56,6 @@ pub fn pixels(d: &MenuDef) -> (u32, u32, Vec<u8>) {
         }
         fx += width;
     }
-    // warm residential tones: soft tungsten, golden amber, and cool interior white
     let win_tones: [[u8; 3]; 3] = [
         d.lit,
         [d.lit[0], d.lit[1].saturating_sub(26), d.lit[2].saturating_sub(42)],
@@ -77,7 +66,6 @@ pub fn pixels(d: &MenuDef) -> (u32, u32, Vec<u8>) {
     while x0 < w {
         let width = (rng.range(d.tower_width[0] as f64, d.tower_width[1] as f64) as u32).max(1);
         let top = h - (rng.range(d.tower_height[0], d.tower_height[1]) * h as f64) as u32;
-        // subtle rooftop penthouse crown on wider towers
         if width >= 72 && top > 20 && rng.chance(0.55) {
             let cw = (width / 2).max(14);
             let ch = (rng.range(8.0, 20.0) as u32).min(top);

@@ -1,10 +1,3 @@
-//! Observation survival (EVL-055): per kind, the observed claims that came in over the map square,
-//! the observed objects the map draws of it, and those dropped, each drop to be explained by a
-//! ledger line naming the kind (a conflict, a gap or a count of what was left out). A kind that
-//! lost more than it explains is listed as unexplained. This compares the map with its own input:
-//! it is integrity, never accuracy. Written to the ledger's output (`survival`) and read by verify.
-//! Rows in defs/survival.toml.
-
 use crate::world::World;
 use geo::Centroid;
 use map::claims::Claim;
@@ -21,20 +14,16 @@ struct Def {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Row {
-    /// the map's list (a key of map.json) and the claim kinds that feed it
     map: String,
     claims: Vec<String>,
-    /// words a ledger line naming a drop of this kind holds (any one)
     words: Vec<String>,
 }
 
-/// a claim's place: its point, its area's centroid or its line's first point
 fn place(c: &Claim) -> Option<map::gx::P> {
     let q = c.point().or_else(|| c.area().and_then(|a| a.centroid()).map(|p| p.0)).or_else(|| c.line().and_then(|l| l.first().copied()))?;
     Some(map::gx::P { x: q.x, y: q.y })
 }
 
-/// the ledger lines that name one of the words
 fn reasons(ledger: &Ledger, words: &[String]) -> Vec<String> {
     let has = |s: &str| words.iter().any(|w| s.to_lowercase().contains(&w.to_lowercase()));
     let mut out: Vec<String> = ledger.conflicts.iter().filter(|c| has(c)).cloned().collect();
@@ -43,7 +32,6 @@ fn reasons(ledger: &Ledger, words: &[String]) -> Vec<String> {
     out
 }
 
-/// one kind's survival: claims in, drawn (observed, not filled), dropped, the reasons found
 pub fn row(map_json: &Value, list: &str, claims_in: usize, reasons: Vec<String>) -> Value {
     let drawn = map_json[list].as_array().map_or(0, |a| a.iter().filter(|o| o["filled_by"].as_str().unwrap_or("").is_empty()).count());
     let dropped = claims_in.saturating_sub(drawn);

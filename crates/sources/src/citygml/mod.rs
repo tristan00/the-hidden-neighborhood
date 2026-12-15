@@ -1,25 +1,3 @@
-//! LoD2 building models: CityGML 1.0/2.0 (the German Laender, swissBUILDINGS3D) and CityJSON
-//! (3D BAG), from grid tiles, a regional ZIP, STAC items, a box request or API pages (`access`).
-//! Each bldg:Building and bldg:BuildingPart becomes a record whose fields are its properties (see
-//! read_gml, read_json) plus what its boundary surfaces measure, in map coordinates:
-//! - `object` (Building, BuildingPart), `object_id` (gml:id or object key), `building` (a part's
-//!   building);
-//! - `measured_height`: the highest roof point above the ground (the altitude in the manifest's
-//!   `ground` field where the provider states one, else the lowest point of the ground surfaces,
-//!   else of the walls); `measured_eave_height`: the lowest roof point above it;
-//!   `measured_roof_height`: the one minus the other;
-//! - `measured_roof_shape`: "flat" when every roof face slopes at most defs citygml.toml
-//!   flat_slope_deg (otherwise nothing: a shape is never guessed from the faces);
-//! and its geometry is its footprint (ground surfaces, else the outline of its roof). A building
-//! made of parts measures over its own and its parts' surfaces. Each RoofSurface is a record of
-//! its own (`object` RoofSurface, `object_id`, `building` (the building's id; `part`: the part's,
-//! for a part's face), `slope_deg`, `aspect_deg` (compass
-//! bearing it looks down to), `z_min`, `z_max` above the ground of its building or part), its
-//! geometry its outline. Records become claims through the manifest's rules (building,
-//! building_part, roof_face).
-//! Coordinates go to the map through sources_core::reproject (PROJ, EPSG codes: PROJ picks the
-//! datum shift a national system needs, e.g. LV95 to WGS 84).
-
 pub mod access;
 pub mod measure;
 pub mod model;
@@ -43,49 +21,31 @@ use std::sync::Mutex;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Params {
-    /// citygml or cityjson
     pub format: String,
-    /// grid, archive, stac, box or pages (access.rs)
     pub access: String,
-    /// the file, archive, items or request template (access.rs names its values)
     pub url: String,
-    /// the EPSG code of the models' x/y (posList order: easting first)
     pub crs: u32,
-    /// grid: the tile size in metres, and the corner of one tile (tiles start at whole multiples
-    /// of the size from it)
     #[serde(default)]
     pub grid_m: Option<f64>,
     #[serde(default)]
     pub grid_origin: [f64; 2],
-    /// the ZIP members to read (a pattern of `claims::matches`, filled per tile like `url`)
     #[serde(default)]
     pub member: Option<String>,
-    /// stac: the asset keys to read (a pattern)
     #[serde(default)]
     pub asset: Option<String>,
-    /// cityjson: the level of detail of the geometry read ("2.2")
     #[serde(default)]
     pub lod: Option<String>,
-    /// stac, pages: pages read at most (more is an error, not a silent cut)
     #[serde(default)]
     pub max_pages: usize,
-    /// seconds a file may take to arrive, when longer than defs net.toml allows (whole tiles run
-    /// to a few hundred MB)
     #[serde(default)]
     pub answer_s: Option<u64>,
-    /// the field holding the ground altitude the provider measures heights from, where it states
-    /// one (swissBUILDINGS3D's GELAENDEPUNKT: its ground surfaces reach down to the lowest terrain
-    /// point of a building on a slope); the surfaces' lowest ground point where absent
     #[serde(default)]
     pub ground: Option<String>,
-    /// text by which the provider answers that it holds no file for a tile (a page instead of a
-    /// 404): such an answer is no tile there
     #[serde(default)]
     pub missing: Option<String>,
     pub reproject: Runner,
 }
 
-/// how models are read and measured (`defs/citygml.toml`)
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
@@ -99,7 +59,6 @@ fn def() -> &'static Def {
     map::defs::once(&D, "citygml")
 }
 
-/// the models in one answer (a document, or the members of an archive) that reach `native`
 fn read_body(p: &Params, b: access::Body, native: &[f64; 4], out: &Mutex<Vec<Model>>) -> Result<()> {
     if b.bytes.is_empty() {
         return Ok(());
@@ -153,7 +112,6 @@ fn read_doc(p: &Params, mut r: impl Read, native: &[f64; 4], out: &Mutex<Vec<Mod
     Ok(())
 }
 
-/// buildings (with their parts) that reach the box, each once
 fn select(models: Vec<Model>, native: &[f64; 4]) -> Vec<Model> {
     let mut seen = BTreeSet::new();
     let models: Vec<Model> = models.into_iter().filter(|m| seen.insert(m.id.clone())).collect();
@@ -162,12 +120,10 @@ fn select(models: Vec<Model>, native: &[f64; 4]) -> Vec<Model> {
     models.into_iter().filter(|m| keep.contains(m.parent.as_deref().unwrap_or(&m.id))).collect()
 }
 
-/// a measured number, to the precision the providers publish coordinates in
 fn num(v: f64) -> Value {
     Value::from(map::units::round_dp(v, def().decimals))
 }
 
-/// the records of the models (already in map coordinates) and their geometries
 fn records<'a>(models: &'a [Model], flat_deg: f64, ground_field: Option<&str>) -> Vec<(BTreeMap<String, Value>, geo::MultiPolygon)> {
     let mut kids: BTreeMap<&'a str, Vec<&'a Model>> = BTreeMap::new();
     for m in models {
@@ -205,13 +161,11 @@ fn records<'a>(models: &'a [Model], flat_deg: f64, ground_field: Option<&str>) -
             let mut r = BTreeMap::new();
             r.insert("object".into(), Value::from("RoofSurface"));
             r.insert("object_id".into(), Value::from(s.id.clone().unwrap_or_else(|| format!("{}#{k}", m.id))));
-            // the building claim's id; a part's faces also name the part
             r.insert("building".into(), Value::from(m.parent.clone().unwrap_or_else(|| m.id.clone())));
             if m.parent.is_some() {
                 r.insert("part".into(), Value::from(m.id.clone()));
             }
             r.insert("slope_deg".into(), num(x.slope_deg));
-            // a face level to the published precision looks nowhere
             if let Some(a) = x.aspect_deg.filter(|_| num(x.slope_deg).as_f64().is_some_and(|v| v > 0.0)) {
                 r.insert("aspect_deg".into(), num(a));
             }
@@ -246,7 +200,6 @@ fn count(c: &[Claim], kind: &str) -> usize {
     c.iter().filter(|c| c.kind == kind).count()
 }
 
-/// the models reprojected to the map, measured and turned into claims by the manifest's rules
 fn claims(m: &Manifest, proj: &Proj, p: &Params, mut models: Vec<Model>) -> Result<Vec<Claim>> {
     let xy: Vec<f64> = models.iter().flat_map(|md| md.points().flat_map(|q| [q[0], q[1]])).collect();
     let ll = reproject::transform(&p.reproject, p.crs, reproject::WGS84, &xy)?;
@@ -271,4 +224,3 @@ fn claims(m: &Manifest, proj: &Proj, p: &Params, mut models: Vec<Model>) -> Resu
     }
     Ok(out)
 }
-

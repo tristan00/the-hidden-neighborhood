@@ -1,12 +1,3 @@
-//! Shrubs and hedges as plants (defs/render/shrubs.toml). A body of low woody vegetation is a
-//! cluster of rounded puffs over its outline (a grid of them `pitch` apart, coarser where the body
-//! is large), each as high as the map's measured height, the heights varying a little round it so
-//! the top reads as foliage, not a slab. A hedge (a barrier whose form is a plant's) is a rounded
-//! body along its line as high and thick as the map says, lumped by puffs along it and reaching a
-//! little past its ends; where the map states no thickness it is drawn at the unstated thickness, a
-//! marker width. A beech or hornbeam hedge browns in winter, a hawthorn one goes bare (by the
-//! genus its source states); bed surfaces carry flower clumps.
-
 use anyhow::Result;
 use map::schema::Map;
 use render_kit::plane::{bbox, dir, inside, polygons};
@@ -17,32 +8,20 @@ use std::f64::consts::{PI, TAU};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Def {
-    /// puffs this far apart (m), at most this many a shrub body (wider apart beyond)
     pitch: f64,
     most: usize,
-    /// a puff's radius as a share of the pitch (over a half they overlap)
     overlap: f64,
-    /// puff heights vary by this share of the shrub's height round it
     vary: f64,
     sides: usize,
-    /// the R2 sequence's steps (as trees.toml)
     r2: [f64; 2],
-    /// a hedge: corners rounded this far, puffs this far apart along it, reaching this far past its
-    /// ends; thickness when the map states none (a marker width, not a measurement)
     round: f64,
     hedge_pitch: f64,
     reach: f64,
     unstated_thickness: f64,
-    /// hedge genera that keep their dead leaves through winter (marcescent), drawn turning to
-    /// `marcescent_colour` as the season's leaf share falls; deciduous hedge genera turning to
-    /// `bare_colour` (twigs); any other genus, or none stated, keeps the shrub colour
     marcescent: Vec<String>,
     marcescent_colour: Rgb,
     deciduous: Vec<String>,
     bare_colour: Rgb,
-    /// flower clumps on the bed surfaces the map holds: kinds, clumps `flower_pitch` apart,
-    /// `flower_height` tall and `flower_width` across, in `bloom_colour` while the season is in
-    /// full leaf, their leaves' `flower_leaf` colour as it falls
     flower_beds: Vec<String>,
     flower_pitch: f64,
     flower_height: f64,
@@ -57,7 +36,6 @@ fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
     [c(a[0], b[0]), c(a[1], b[1]), c(a[2], b[2])]
 }
 
-/// the colours plants share with the plan (defs/render/palette.toml)
 #[derive(Deserialize)]
 struct Palette {
     shrub: Rgb,
@@ -72,7 +50,6 @@ fn norm3(v: P3) -> P3 {
     [v[0] / l, v[1] / l, v[2] / l]
 }
 
-/// subtle natural hue and brightness variation per shrub/puff so undergrowth reads organically
 fn vary_leaf(base: Rgb, q0: f64, q1: f64) -> Rgb {
     let dr = 1.0 + 0.16 * (q0 - 0.5) + 0.12 * (q1 - 0.5);
     let dg = 1.0 + 0.14 * (q1 - 0.5);
@@ -84,8 +61,6 @@ fn vary_leaf(base: Rgb, q0: f64, q1: f64) -> Rgb {
     ]
 }
 
-/// a cut-out leaf card centred at `c`, tangent along `u`/`v`, carrying smooth radial normals from
-/// `centre` so overlapping foliage clusters shade volumetrically without harsh X-seams
 #[allow(clippy::too_many_arguments)]
 fn leaf_card(b: &mut Builder, c: P3, centre: P3, u: P3, v: P3, hu: f64, hv: f64, variant: usize, paint: &Paint) {
     let p = |su: f64, sv: f64| [c[0] + u[0] * su * hu + v[0] * sv * hv, c[1] + u[1] * su * hu + v[1] * sv * hv, c[2] + u[2] * su * hu + v[2] * sv * hv];
@@ -94,15 +69,12 @@ fn leaf_card(b: &mut Builder, c: P3, centre: P3, u: P3, v: P3, hu: f64, hv: f64,
     b.quad_n_uv(p0, p1, p2, p3, [n_at(p0), n_at(p1), n_at(p2), n_at(p3)], crate::sprig_uv(variant), paint);
 }
 
-/// an organic shrub puff standing on z0, r across, rising to z1: a compact shaded inner leafy core
-/// surrounded by angled cut-out leaf cards with smooth outward radial normals
 #[allow(clippy::too_many_arguments)]
 fn puff(b: &mut Builder, p: Pt, r: f64, z0: f64, z1: f64, sides: usize, phase: f64, colour: Rgb) {
     let h = z1 - z0;
     if r <= 0.0 || h <= 0.0 {
         return;
     }
-    // shaded inner core keeps the bush dense without exposing a smooth faceted silhouette
     let core_sides = sides.clamp(6, 8);
     let n = 3usize;
     let outline: Vec<[f64; 2]> = (0..=n)
@@ -114,7 +86,6 @@ fn puff(b: &mut Builder, p: Pt, r: f64, z0: f64, z1: f64, sides: usize, phase: f
     let core = Paint::new("foliage", scale(colour, 0.76));
     b.revolve(p, r * 0.66, z0, z0 + h * 0.78, &outline, core_sides, &core);
 
-    // dense outer layer of cut-out leaf cards hugging the dome cleanly without a detached halo
     let centre: P3 = [p[0], p[1], z0 + h * 0.38];
     let card_r = (r * 0.44).max(0.18);
     let card_h = (h * 0.36).clamp(0.16, card_r * 1.1);
@@ -165,7 +136,6 @@ pub fn draw(b: &mut Builder, map: &Map, plant: &dyn Fn(&str) -> bool, season: cr
                     let mut y = bb[1] + pitch / 2.0;
                     let mut row = 0;
                     while y < bb[3] {
-                        // rows offset by half a pitch (a hexagonal packing)
                         let mut x = bb[0] + pitch / 2.0 * (1.0 + (row % 2) as f64);
                         while x < bb[2] {
                             let q0 = frac(k as f64 * d.r2[0]);
@@ -182,7 +152,6 @@ pub fn draw(b: &mut Builder, map: &Map, plant: &dyn Fn(&str) -> bool, season: cr
                             x += pitch;
                         }
                         row += 1;
-                        // rows an equilateral triangle's height apart: pitch times sqrt(1 - 1/4)
                         y += pitch * (1.0f64 - 0.5 * 0.5).sqrt();
                     }
                 }
@@ -197,7 +166,6 @@ pub fn draw(b: &mut Builder, map: &Map, plant: &dyn Fn(&str) -> bool, season: cr
         }
     }
     for (bi, br) in map.barriers.iter().enumerate().filter(|(_, br)| plant(&br.form)) {
-        // the hedge's genus as its source states it (genus, else a species' first word)
         let genus = br.attrs.get("genus").cloned().or_else(|| br.attrs.get("species").and_then(|x| x.split_whitespace().next()).map(String::from)).unwrap_or_default();
         let winter = if d.marcescent.contains(&genus) {
             Some(d.marcescent_colour)
@@ -219,9 +187,6 @@ pub fn draw(b: &mut Builder, map: &Map, plant: &dyn Fn(&str) -> bool, season: cr
     Ok(())
 }
 
-/// flower clumps on the map's bed surfaces (VEG68): two crossed cards a clump, on a packed grid,
-/// blooming while the season is in full leaf and their leaves only as it falls; no species is
-/// guessed, so every clump is the one bloom colour
 fn flowers(b: &mut Builder, map: &Map, d: &Def, season: crate::Season) {
     let colour = mix(d.flower_leaf, d.bloom_colour, season.leaf);
     let paint = Paint::new("foliage", colour);
@@ -252,14 +217,11 @@ fn flowers(b: &mut Builder, map: &Map, d: &Def, season: crate::Season) {
     }
 }
 
-/// a hedge along its line: an inset shaded inner body with rounded top corners dressed in outer
-/// cut-out leaf cards so hedges read as living clipped foliage rather than flat green slabs
 fn hedge(b: &mut Builder, line: &[Pt], h: f64, t: f64, d: &Def, colour: Rgb) {
     if h <= 0.0 || line.len() < 2 {
         return;
     }
     let mut run = line.to_vec();
-    // reach a little past the ends (a hedge's growth past its last plant)
     let n = run.len();
     if let (Some((u0, _)), Some((u1, _))) = (dir(run[1], run[0]), dir(run[n - 2], run[n - 1])) {
         run[0] = [run[0][0] + u0[0] * d.reach, run[0][1] + u0[1] * d.reach];
@@ -274,8 +236,6 @@ fn hedge(b: &mut Builder, line: &[Pt], h: f64, t: f64, d: &Def, colour: Rgb) {
     for s in run.windows(2) {
         let Some((u, len)) = dir(s[0], s[1]) else { continue };
         let side = [-u[1], u[0]];
-        // subdivide long hedge segments so draped vertical core walls hug hills and banks at the
-        // same terrain elevation as the outer leaf cards (prevents floating strips over slopes)
         b.stand(None);
         let segs = (len / 2.0).ceil().max(1.0) as usize;
         for j in 0..segs {
@@ -285,8 +245,6 @@ fn hedge(b: &mut Builder, line: &[Pt], h: f64, t: f64, d: &Def, colour: Rgb) {
             let p1 = [s[0][0] + (s[1][0] - s[0][0]) * t1, s[0][1] + (s[1][1] - s[0][1]) * t1];
             b.extrude(p0, p1, &prof, &core_paint);
         }
-        // dress both sides and the crown of the hedge with tightly-hugging varied leaf cards so
-        // hedges read as dense clipped greenery with organic silhouettes and zero repeating grid rows
         let step = d.hedge_pitch.min(0.56).max(0.34);
         let card_u = (step * 0.68).max(0.24).min(len * 0.48);
         let rows = (h / 0.56).ceil().clamp(2.0, 4.0) as usize;
@@ -297,13 +255,11 @@ fn hedge(b: &mut Builder, line: &[Pt], h: f64, t: f64, d: &Def, colour: Rgb) {
         while a <= len - margin + 1e-6 {
             let q0 = frac(k as f64 * d.r2[0]);
             let q1 = frac(k as f64 * d.r2[1]);
-            // subtle along-run jitter breaks up uniform column spacing on long hedges
             let aj = (a + (q0 - 0.5) * step * 0.34).clamp(margin * 0.5, (len - margin * 0.5).max(margin * 0.5));
             let p = [s[0][0] + u[0] * aj, s[0][1] + u[1] * aj];
             b.stand(b.ground().map(|g| g.at(p)));
             let centre: P3 = [p[0], p[1], h * 0.46];
             let c_leaf = vary_leaf(colour, q0, q1);
-            // top foliage tuft seated snugly into the rounded crown (never floating proud of the body)
             let top_z = h * (0.87 + d.vary * 0.24 * (q0 - 0.5));
             let top_paint = Paint::new("foliage/oval", scale(c_leaf, 0.98 + 0.08 * q1));
             let ta = (q0 + q1) * TAU;
@@ -319,7 +275,6 @@ fn hedge(b: &mut Builder, line: &[Pt], h: f64, t: f64, d: &Def, colour: Rgb) {
                 k * 3 + 1,
                 &top_paint,
             );
-            // outer leaf cards hugging both faces of the hedge with varied yaw, pitch, scale & UV
             for sg in [-1.0, 1.0] {
                 for row in 0..rows {
                     let fz = (row as f64 + 0.5) / rows as f64;

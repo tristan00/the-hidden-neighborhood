@@ -1,13 +1,3 @@
-//! Barriers drawn by the form the map states (defs/render/barriers.toml [form], form.rs): fences,
-//! walls with coping and piers, railings with finials, hedges (drawn by render_plants as plants),
-//! guard rails and road barriers; over a plinth where the map has one; in the colour of their
-//! material. The line is cut at its gates: each gate a leaf in the opening, shut (no state is
-//! observed), framed and filled as its host's form. A barrier stands on the ground along its line,
-//! its foot `footing` below it so no gap shows on a slope. A form the map leaves unknown, or one
-//! the table lacks, is drawn as the table's `unstated` form in the unstated colour: a plain slab
-//! as thick as measured that shows the map holds a barrier of no known form. A retaining wall whose
-//! high side the map states stands between its two ground levels (retaining.rs).
-
 mod form;
 mod retaining;
 
@@ -21,17 +11,11 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Def {
-    /// posts stand at each run's end unless one stands within this share of the spacing of it
     pub end_post_share: f64,
-    /// how far a barrier's foot reaches below the ground (m)
     pub footing: f64,
-    /// a gate leaf's frame: stiles and rails this wide (m)
     pub gate_frame: f64,
-    /// sides of a round post cap
     pub sides: usize,
-    /// colour by material; `unstated` for a material no source states
     material: BTreeMap<String, Rgb>,
-    /// the parts of each form (m); `unstated` for a form no source states or the table lacks
     form: BTreeMap<String, Form>,
 }
 
@@ -46,7 +30,6 @@ impl Def {
         *self.material.get(material).unwrap_or(&self.material[UNSTATED])
     }
 
-    /// whether the form is a plant's (drawn by render_plants)
     pub fn plant(&self, form: &str) -> bool {
         self.form.get(form).is_some_and(|f| f.plant)
     }
@@ -86,8 +69,6 @@ fn one(b: &mut Builder, br: &Barrier, d: &Def, ground: Option<&map::ground::Grou
     }
 }
 
-/// a gate shut in its opening: a frame (two stiles, a top and a bottom rail) filled as the host's
-/// form without its posts
 fn leaf(b: &mut Builder, a: Pt, e: Pt, f: &Form, br: &Barrier, d: &Def, paint: &Paint) {
     let fw = d.gate_frame;
     let Some((u, len)) = render_kit::plane::dir(a, e) else { return };
@@ -106,7 +87,6 @@ fn leaf(b: &mut Builder, a: Pt, e: Pt, f: &Form, br: &Barrier, d: &Def, paint: &
     parts(b, &[a1, e1], &fill, base, br.height, br.thickness, d, paint);
 }
 
-/// the line cut at its gates: the runs between them, and the gate spans
 fn split(br: &Barrier) -> (Vec<Vec<Pt>>, Vec<(Pt, Pt)>) {
     let gaps: Vec<(f64, f64)> = br.gates.iter().map(|g| (g.from, g.to)).collect();
     render_kit::plane::split_gaps(&br.line, &gaps)

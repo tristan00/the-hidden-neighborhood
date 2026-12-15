@@ -1,20 +1,3 @@
-//! Roof colours and materials from evidence. A stated roof colour first. Else the orthophoto under
-//! the roof: its pixels inside the walls with vegetation left out (the aerial cover's crown and
-//! vegetation cells: a branch over a roof is not the roof), the darkest and brightest shares trimmed
-//! (shadows, skylights, glare), the mean white-balanced by the place's pavement (asphalt and
-//! concrete are near grey, so the image's cast over the place's paved cells is the camera's and is
-//! taken out). Else, where the image does not reach, the median measured colour of the place's roofs
-//! of the same material (marked inferred).
-//!
-//! Untold materials: where enough of the place's roofs state their material and have a colour, each
-//! material's colours are a cluster, and an untold roof takes the material of the nearest cluster,
-//! only when that rule, checked by leaving each stated roof out, names the stated materials more often
-//! than the place's most common stated material does (the ledger holds both rates).
-//!
-//! The orthophoto colour is to be measured against roof colours in daylight street
-//! photos from areas and dates apart from the verification photos before it is kept: no such builder
-//! photo set is in the tree, so the ledger records the check as not done.
-
 use map::gx::P;
 use observe::world::World;
 use anyhow::Result;
@@ -25,19 +8,13 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields)]
 struct Def {
     image: String,
-    /// pixels this far (m) inside the walls
     inset: f64,
-    /// cover classes left out under a roof
     vegetation: Vec<String>,
-    /// the luminance quantiles kept (darker and brighter pixels trimmed)
     keep: [f64; 2],
     min_pixels: usize,
-    /// the cover classes that are pavement, and every this-many-th cell of them read
     pavement: Vec<String>,
     pavement_stride: usize,
-    /// white-balance gains outside this range mean the pavement is not grey here: none applied
     gain_valid: [f64; 2],
-    /// a material's cluster needs at least this many stated roofs with a colour
     cluster_min: usize,
 }
 
@@ -47,7 +24,6 @@ fn dist(a: Rgb, b: Rgb) -> f64 {
     a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt()
 }
 
-/// the nearest cluster's material, leaving out one roof's colour from its own material's mean
 fn nearest(clusters: &BTreeMap<String, (Rgb, usize)>, c: Rgb, leave_out: Option<(&str, Rgb)>) -> Option<String> {
     clusters
         .iter()
@@ -71,7 +47,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let img = w.raster(&d.image).cloned();
     let bands = img.as_ref().and_then(|i| Some([i.band("red")?, i.band("green")?, i.band("blue")?]));
     let cover = w.cover.clone();
-    // white balance from the pavement
     let mut gain = [1.0; 3];
     if let (Some(img), Some(bd), Some(cov)) = (&img, bands, &cover) {
         let names: Vec<&str> = d.pavement.iter().map(String::as_str).collect();
@@ -158,7 +133,6 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         }
     }
-    // untold materials from the place's colour clusters
     let colour = |b: &observe::world::Bld| -> Option<Rgb> { (b.b.roof_colour.len() == 3).then(|| [b.b.roof_colour[0] as f64, b.b.roof_colour[1] as f64, b.b.roof_colour[2] as f64]) };
     let told = |b: &observe::world::Bld| !b.b.inferred.iter().any(|x| x == "roof_material");
     let mut clusters: BTreeMap<String, (Rgb, usize)> = BTreeMap::new();
@@ -200,7 +174,6 @@ pub fn run(w: &mut World) -> Result<()> {
     } else {
         w.ledger.gap("roof materials from orthophoto colour", format!("{} materials with {} stated roofs each here (2 needed)", clusters.len(), d.cluster_min));
     }
-    // roofs the image does not reach: the place's measured colour for their material
     let mut by: BTreeMap<String, Vec<[u8; 3]>> = BTreeMap::new();
     for b in w.bld.iter().filter(|b| b.b.roof_colour.len() == 3) {
         by.entry(b.b.roof_material.clone()).or_default().push([b.b.roof_colour[0], b.b.roof_colour[1], b.b.roof_colour[2]]);

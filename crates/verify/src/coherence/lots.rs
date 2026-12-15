@@ -1,6 +1,3 @@
-//! Lots: every lot reaches a street, lot topology (invalid rings, overlaps, corners), homes in a
-//! lot, lots over carriageways, and driveways reaching the carriageway.
-
 use super::grid::{BLD, NONE, STREET, THROUGH};
 use super::scene::{at_poly, Scene};
 use super::{Check, Def};
@@ -12,11 +9,8 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LotsDef {
-    /// a lot must come this close (m) to a street's outer edge (property line)
     pub lot_reach: f64,
-    /// two drivable surfaces this close (m) connect
     pub drive_reach: f64,
-    /// lot sources that are a land register's parcels
     pub register: String,
 }
 
@@ -24,11 +18,6 @@ pub(crate) fn checks(s: &Scene, d: &Def) -> Vec<Check> {
     vec![reach(s, d), topology(s, d), homes_in_lots(s, d), over_streets(s, d), driveways(s, d)]
 }
 
-/// every lot reaches a street: it meets the street's property line, or one can walk to it from a
-/// street without crossing a building or another built lot (common land, a parent parcel around its
-/// lots, and verges are open; shared drives cross lots), or a building standing on it also stands on
-/// land one walks to (one structure over several parcels is entered from that land). A lot cut by
-/// the map's edge may be reached from beyond it: such a lot not reached here is flagged, not failed.
 fn reach(s: &Scene, d: &Def) -> Check {
     let g = &s.grid;
     let map = s.map;
@@ -50,7 +39,6 @@ fn reach(s: &Scene, d: &Def) -> Check {
     for &li in &tested {
         reached[li] = Euclidean.distance(&s.lot_polys[li], &s.outer) <= d.lots.lot_reach || cells_of[li].iter().any(|&i| open[i] || beside_open(i));
     }
-    // a building on a reached lot is entered; a lot with an entered building on it is reached
     loop {
         for li in 0..map.lots.len() {
             if reached[li] {
@@ -87,14 +75,12 @@ fn reach(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// whether a ring crosses itself (two segments that are not neighbours meet)
 fn self_crossing(r: &[[f64; 2]]) -> bool {
     let p: Vec<P> = r.iter().map(|q| P { x: q[0], y: q[1] }).collect();
     let n = p.len().saturating_sub(1);
     (0..n).any(|i| (i + 2..n).any(|j| !(i == 0 && j == n - 1) && gx::seg_cross(p[i], p[i + 1], p[j], p[j + 1]).is_some()))
 }
 
-/// lot topology: rings that are not simple polygons, lots overlapping each other; corners measured
 fn topology(s: &Scene, d: &Def) -> Check {
     let c = &d.common;
     let mut k = Check::new("lots are simple and do not overlap", format!("hard: a ring that is open, degenerate or crosses itself; two lots sharing more than {} m²", c.overlap_area));
@@ -133,7 +119,6 @@ fn topology(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// every home stands in one lot (in none fails; in several is flagged)
 fn homes_in_lots(s: &Scene, d: &Def) -> Check {
     let mut k = Check::new("homes stand in one lot", "hard: a home in no lot; soft: in more than one".into());
     for (bi, b) in s.map.buildings.iter().enumerate().filter(|(_, b)| matches(Some(&b.class), &d.common.home_classes)) {
@@ -152,8 +137,6 @@ fn homes_in_lots(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// a lot stays off the carriageways (a register's parcel over one points at the carriageway's width:
-/// flagged; a lot the builder drew over one fails)
 fn over_streets(s: &Scene, d: &Def) -> Check {
     let c = &d.common;
     let mut k = Check::new("lots clear of carriageways", format!("hard (drawn lots) / soft (register parcels): more than {} m² on a carriageway, its edge slack aside", c.overlap_area));
@@ -169,8 +152,6 @@ fn over_streets(s: &Scene, d: &Def) -> Check {
     k
 }
 
-/// driveways reach the carriageway, directly or through other drivable surfaces (one cut by the
-/// map's edge may reach it beyond: flagged)
 fn driveways(s: &Scene, d: &Def) -> Check {
     let (c, st) = (&d.common, &d.streets);
     let mut k = Check::new("driveways reach the carriageway", format!("hard: no chain of drivable surfaces {} m apart joins it to a carriageway (soft when cut by the map's edge)", d.lots.drive_reach));

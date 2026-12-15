@@ -1,11 +1,3 @@
-//! Building heights measured in a height raster: the top of a footprint is a high quantile of the
-//! heights inside it, pulled in from the walls and, where the raster has a vegetation band (lidar),
-//! with crown cells left out (a branch over a roof is not the roof). The raster is the first of an
-//! ordered list the place has (lidar, then a published surface-minus-terrain model); the ledger
-//! names it. A measured top replaces a stated or guessed one; a stated one that differs by more than
-//! `conflict_m` is logged. A small building whose top quantile stands well above its median (a
-//! branch or a chimney over a shed's flat top) takes the median. The roof concept then takes its own height off the top.
-
 use map::gx::P;
 use map::raster::Raster;
 use observe::world::World;
@@ -17,9 +9,7 @@ use serde_json::json;
 #[serde(deny_unknown_fields)]
 pub struct From {
     pub raster: String,
-    /// height above ground
     pub band: String,
-    /// share of returns from multi-return pulses: crowns have many, a roof few (lidar only)
     #[serde(default)]
     pub veg_band: Option<String>,
     #[serde(default)]
@@ -29,33 +19,20 @@ pub struct From {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Def {
-    /// height rasters, first present used
     pub from: Vec<From>,
-    /// samples this far (m) inside the walls
     inset: f64,
     sample: f64,
-    /// the top is this quantile of the samples (chimneys and antennas above it)
     quantile: f64,
-    /// a footprint is measured with at least this many roof samples ...
     min_samples: usize,
-    /// ... most of them standing at least this high (m): a crown-hidden or gone one is not measured
     min_height: f64,
     standing_share: f64,
-    /// a stated height this far (m) from the measured one is logged
     pub conflict_m: f64,
-    /// footprints under this area (m2) whose top quantile stands more than `small_drop` (m) over
-    /// their median take the median
     small_area: f64,
     small_drop: f64,
-    /// standalone unstated footprints under `tiny_area` (m2) cannot plausibly measure taller than
-    /// `tiny_max_height` (m) — a canopy-buried shed keeps its class default instead of a tree height
     #[serde(default = "default_tiny_area")]
     tiny_area: f64,
     #[serde(default = "default_tiny_max_height")]
     tiny_max_height: f64,
-    /// when the height raster lacks a vegetation band (e.g. DEM), exclude cells where aerial cover
-    /// shows these classes, where `canopy_raster.canopy_band` is at least `canopy_min` (m), or
-    /// where the 3x3 local plane-fit RMS exceeds `dem_max_rough` (m)
     #[serde(default)]
     cover_veg_classes: Vec<String>,
     #[serde(default)]
@@ -77,25 +54,16 @@ fn default_tiny_max_height() -> f64 {
     5.0
 }
 
-/// the height raster measured in, with its bands
 pub struct Height {
     pub r: Raster,
-    /// height band
     pub hb: usize,
-    /// vegetation band and the share marking crowns (lidar only)
     pub vb: Option<(usize, f64)>,
-    /// aerial cover used to mask overhanging crowns when `vb` is absent (DEM)
     pub cover: Option<observe::cover::Cover>,
-    /// canopy height raster (covers the full fetch margin too) when `vb` is absent
     pub canopy: Option<(Raster, usize)>,
-    /// the raster's name
     pub name: String,
-    /// raster.band, and whether crowns are left out, for the ledger
     pub src: String,
 }
 
-/// the first raster of the definition's list that the place has with the bands named; Err says
-/// why there is none (none of them here, or each one present lacks a band)
 pub fn height_raster(w: &World, d: &Def) -> std::result::Result<Height, String> {
     let mut lacking = vec![];
     for f in &d.from {
@@ -178,13 +146,10 @@ pub fn run(w: &mut World) -> Result<()> {
     Ok(())
 }
 
-/// the top of an outline in the height raster: a high quantile of the roof samples inside it, crown
-/// cells left out where the raster tells them; none when too few samples stand
 pub fn top_in(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<f64> {
     top_of(h, poly, d).map(|(t, _)| t)
 }
 
-/// RMS residual (m) of the least-squares plane fitted to the 3x3 raster cells around `p`
 fn plane_roughness(r: &Raster, b: usize, p: P) -> Option<f64> {
     let (fx, fy) = r.px(p);
     let (cx, cy) = (fx.floor() as isize, fy.floor() as isize);
@@ -235,7 +200,6 @@ fn is_crown(h: &Height, p: P, d: &Def, small: bool) -> bool {
     false
 }
 
-/// the top, and whether it is a small building's median (see the module note)
 fn top_of(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<(f64, bool)> {
     let area = geo::Area::unsigned_area(poly);
     let small = area < d.small_area;
@@ -287,8 +251,6 @@ fn top_of(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<(f64, bool)> 
     hs.sort_by(|a, b| a.total_cmp(b));
     let top = hs[((hs.len() - 1) as f64 * d.quantile).round() as usize];
     let median = hs[hs.len() / 2];
-    // a small building's high quantile well above its median is a crown or a chimney over a flat
-    // top: the median is the top
     if geo::Area::unsigned_area(poly) < d.small_area && top - median > d.small_drop {
         return Some((median, true));
     }
@@ -359,7 +321,6 @@ mod tests {
         map::defs::init(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
         let d = test_def();
         let (w, h, cell) = (40, 40, 0.5);
-        // 10m x 10m gabled roof: eave 5.0 m at |x|=5, ridge 8.0 m at x=0
         let mut vals = vec![0.0f32; w * h];
         for j in 0..h {
             for i in 0..w {
@@ -374,7 +335,6 @@ mod tests {
         let (top_clean, _) = top_of(&make_dem(w, h, cell, vals.clone()), &poly, &d).unwrap();
         assert!((top_clean - 8.0).abs() < 0.5, "clean gabled roof should measure near 8.0 m, got {top_clean}");
 
-        // Add a rough 20 m tree crown overhanging one corner (x > 2.5, y > 2.5)
         for j in 0..h {
             for i in 0..w {
                 let x = -10.0 + (i as f64 + 0.5) * cell;
@@ -387,7 +347,6 @@ mod tests {
         let (top_overhung, _) = top_of(&make_dem(w, h, cell, vals.clone()), &poly, &d).unwrap();
         assert!(top_overhung < 9.0 && top_overhung > 6.5, "rough tree overhang should be excluded, got {top_overhung}");
 
-        // Bury most of the footprint under a rough 20 m tree canopy: must leave footprint unmeasured
         for j in 0..h {
             for i in 0..w {
                 let x = -10.0 + (i as f64 + 0.5) * cell;

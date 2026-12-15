@@ -1,33 +1,16 @@
-# What is built onto buildings and observed (crates/observe_buildings/src/building_elements.rs)
-
 [porch]
-# porches front houses (the earlier version measured them at houses and terraces, porches.rs:6-8)
 classes = "house"
-# a porch roof stands 2-4.5 m over the ground (earlier version, porches.rs:23: above a parked car,
-# below the house's first-floor eave)
 height = [2.0, 4.5]
-# columns scanned 0.3-4 m out from the wall (porches.rs:19-20: the eave's overhang stays out; a
-# deep veranda reaches 4 m)
 out = [0.3, 4.0]
-# a column counts when it reaches 1 m out (porches.rs:33)
 min_depth = 1.0
-# within 1 m of the wall a sample above porch height is the house's eave over the porch roof
-# (overhangs run to 0.9 m, Ching, Building Construction Illustrated, ch. 6; fill/facade.toml overhang)
 eave = 1.0
-# a porch is at least 1.5 m wide and 3 m2 (porches.rs:43)
 min_width = 1.5
 min_area = 3.0
-# at most a third of it vegetation in the cover (a crown over the walk is not a porch roof)
 max_vegetation = 0.33
 vegetation = ["tree", "vegetation"]
 
 [bay]
-# a bay window stands 0.4-1.2 m out of the wall over 1.5-4 m (a canted bay of one window flanked by
-# two; the earlier version drew 0.6-1.0 m deep bays, client buildings.rs:1719-1750)
 depth = [0.4, 1.2]
 width = [1.5, 4.0]
-# the wall runs on within cos 10 degrees of the bay's wall line (as roof_wings.toml aligned)
 aligned = 0.985
-# sides canted more than 20 degrees off square (cos 20 degrees between side and wall normal) make a
-# splayed bay; a canted bay's sides are usually at 45 degrees
 square = 0.94

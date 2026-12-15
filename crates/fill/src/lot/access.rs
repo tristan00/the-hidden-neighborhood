@@ -1,7 +1,3 @@
-//! Access on lots the imagery could not see: drives from the street to the house, walks from the
-//! door to the street, patios against the back wall, each at the share of seen lots that have one,
-//! sized as the observed ones are. Observed doors, drives and walks are never moved.
-
 use super::{samples, Crowns};
 use crate::anchor::lot::{front, house};
 use crate::check::Check;
@@ -16,16 +12,12 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Def {
-    /// observing gaps that leave every drive, walk or patio unseen
     pub unseen_if_gap: Vec<String>,
     pub drive_kinds: Vec<String>,
     pub walk_kinds: Vec<String>,
     pub patio_kinds: Vec<String>,
-    /// a walk, drive or patio this close (m) to a door serves it
     pub door_reach: f64,
-    /// fewer seen lots than this and a share is not measured
     pub min_lots: usize,
-    /// fewer observed surfaces than this and their size is not measured
     pub min_samples: usize,
     pub walk_width: Vec<Cited>,
     pub drive_width: Vec<Cited>,
@@ -39,8 +31,6 @@ fn kinds_near(m: &Map, kinds: &[String], q: P, r: f64) -> bool {
     })
 }
 
-/// widths of observed surfaces of these kinds: twice the area over the perimeter, a strip's width
-/// whatever way it bends
 fn widths(m: &Map, kinds: &[String]) -> Vec<f64> {
     m.surfaces
         .iter()
@@ -71,7 +61,6 @@ pub fn run(c: &mut Ctx, d: &super::Def, check: &mut Check) -> Result<()> {
     let unseen = a.unseen_if_gap.iter().any(|g| c.ledger.gaps.contains_key(g));
     let crowns = Crowns::new(c.map);
     let lots: Vec<usize> = (0..c.map.lots.len()).filter(|&i| house(c.map, &c.map.lots[i]).is_some() && front(&c.map.lots[i]).is_some()).collect();
-    // a lot's front (or back) is hidden when the imagery did not look or crowns cover it
     let hidden = |m: &Map, li: usize, back: bool| -> bool {
         if unseen {
             return true;
@@ -86,7 +75,6 @@ pub fn run(c: &mut Ctx, d: &super::Def, check: &mut Check) -> Result<()> {
     let walk_w = common::measured_or(c, "fill/lot walks/width", median(widths(c.map, &a.walk_kinds)), widths(c.map, &a.walk_kinds).len(), a.min_samples, &a.walk_width);
     let drive_w = common::measured_or(c, "fill/lot drives/width", median(widths(c.map, &a.drive_kinds)), widths(c.map, &a.drive_kinds).len(), a.min_samples, &a.drive_width);
     let patio_a = common::measured_or(c, "fill/lot patios/area", median(areas(c.map, &a.patio_kinds)), areas(c.map, &a.patio_kinds).len(), a.min_samples, &[]);
-    // shares on the seen lots
     let share = |c: &mut Ctx, what: &str, has: &dyn Fn(&Map, usize) -> bool, back: bool| -> Option<f64> {
         let seen: Vec<usize> = lots.iter().copied().filter(|&li| !hidden(c.map, li, back)).collect();
         let n = seen.len();
@@ -135,8 +123,6 @@ pub fn run(c: &mut Ctx, d: &super::Def, check: &mut Check) -> Result<()> {
         let (mid, dir) = front(l).expect("front");
         let h = outer(&c.map.buildings[hi]);
         let lot_ring = line(&l.rings[0]);
-        // drive: from the frontage straight in to the house's front, beside the house, with an
-        // apron crossing any verge to the carriageway (leaving sidewalks whole)
         if let (Some(s), Some(w)) = (drive_share, drive_w) {
             if hidden(c.map, li, false) && !(l.driveway || lot_has(c.map, li, &a.drive_kinds)) && q_drive.yes(s) {
                 let fl = l.frontage.iter().max_by(|a, b| gx::length(&line(a)).total_cmp(&gx::length(&line(b)))).map(|f| line(f)).unwrap_or_default();
@@ -177,7 +163,6 @@ pub fn run(c: &mut Ctx, d: &super::Def, check: &mut Check) -> Result<()> {
             }
         }
         let m = &*c.map;
-        // walk: from the door out and along to the frontage
         if let (Some(s), Some(w)) = (walk_share, walk_w) {
             if hidden(m, li, false) && !door_served(m, li) && q_walk.yes(s) {
                 if let Some(dr) = m.buildings[hi].doors.first() {
@@ -200,14 +185,12 @@ pub fn run(c: &mut Ctx, d: &super::Def, check: &mut Check) -> Result<()> {
             }
         }
         let m = &*c.map;
-        // patio: against the middle of the back wall
         if let (Some(s), Some(area)) = (patio_share, patio_a) {
             if hidden(m, li, true) && !lot_has(m, li, &a.patio_kinds) && q_patio.yes(s) {
                 let side = area.sqrt();
                 let back = crate::common::ring_walk(&h, f64::MAX, 0.0).into_iter().min_by(|x, y| gx::dot(x.1, dir).total_cmp(&gx::dot(y.1, dir)));
                 if let Some((_, n, edge, _)) = back {
                     let wall_mid = gx::lerp(h[edge], h[edge + 1], 0.5);
-                    // touching the wall, not in it
                     let centre = gx::add(wall_mid, gx::mul(n, side * 0.5 + crate::check::def().margin + gx::gd().eps_len));
                     if check.fault(centre, side * 0.5).is_none() && common::inside(centre, &lot_ring) {
                         check.take(centre, side * 0.5);

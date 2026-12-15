@@ -1,15 +1,3 @@
-//! urban: the game's menu. The title screen lists the places built and their saves and starts a
-//! play run in the viewer (mapview); a new place is picked on a map of tiles and built in the
-//! background (mapmaker build), its progress followed; scenarios run in the sim.
-//!
-//! urban [--screen title|picker|run] [--headless] [--shot PATH | --tour DIR]
-//!   (--headless: offscreen render with no OS window; --shot writes one PNG and exits;
-//!    --tour writes title.png, picker.png and run.png into DIR and exits)
-//!
-//! def.rs the values; widgets.rs buttons, choices and fields; skyline.rs the title's picture;
-//! screens.rs the title and run screens; picker.rs and tiles.rs the location picker; launch.rs
-//! the programs it starts.
-
 mod def;
 mod launch;
 mod picker;
@@ -41,7 +29,6 @@ pub enum Screen {
     Run,
 }
 
-/// the root node of the screen shown
 #[derive(Component)]
 pub struct Root;
 
@@ -65,7 +52,6 @@ pub struct Menu {
 }
 
 impl Menu {
-    /// updates species and saves for the currently selected place without rescanning every build on disk
     fn select_place(&mut self) {
         self.place = self.place.min(self.builds.len().saturating_sub(1));
         let dir = self.builds.get(self.place).map(|b| b.dir.clone());
@@ -74,7 +60,6 @@ impl Menu {
         self.saves = dir.as_ref().map(|p| launch::saves(p, &self.saves_folder)).unwrap_or_default();
         self.dirty = true;
     }
-    /// rescans built places on disk and optionally focuses `select_dir` (e.g. a freshly built place)
     fn refresh(&mut self, d: &MenuDef, select_dir: Option<&std::path::Path>) {
         self.builds = launch::builds(&self.root.join(&d.builds));
         if let Some(target) = select_dir {
@@ -88,7 +73,6 @@ impl Menu {
     fn chosen(&self) -> Option<&launch::Build> {
         self.builds.get(self.place)
     }
-    /// returns to the title screen, cancelling any active background run and selecting a finished build
     fn return_to_title(&mut self, d: &MenuDef) {
         let finished_out = self.run.as_ref().filter(|r| r.done == Some(true)).and_then(|r| r.out.clone());
         if let Some(r) = self.run.as_mut() {
@@ -100,7 +84,6 @@ impl Menu {
     }
 }
 
-/// a play run of a built place in the viewer, left to run on its own
 fn play(dir: &std::path::Path, kind: Option<&str>, load: Option<&str>) -> Result<()> {
     let mut args = vec![dir.to_string_lossy().into_owned()];
     if let Some(k) = kind {
@@ -113,7 +96,6 @@ fn play(dir: &std::path::Path, kind: Option<&str>, load: Option<&str>) -> Result
     Ok(())
 }
 
-/// what a press or a choice does
 fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)], exit: &mut MessageWriter<AppExit>) -> Result<()> {
     for (id, at) in &focus.chosen {
         match id.as_str() {
@@ -177,7 +159,6 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
             }
             "play_built" => {
                 if let Some(out) = menu.run.as_ref().and_then(|r| r.out.clone()) {
-                    // never pass a stale species from a previously selected region to a newly built place
                     play(&out, None, None)?;
                     let name = out.file_name().map_or_else(|| out.display().to_string(), |n| n.to_string_lossy().into_owned());
                     menu.status = format!("Launching {name}…");
@@ -212,7 +193,6 @@ fn act_system(
     mut exit: MessageWriter<AppExit>,
 ) {
     if keys.just_pressed(KeyCode::Escape) && menu.screen != Screen::Title {
-        // if typing in a text field (e.g. address search), Escape blurs the field first before leaving the screen
         let editing = widgets.iter().any(|(w, f)| f.is_some() && w.order == focus.at);
         if editing {
             if let Some((w, _)) = widgets.iter().find(|(w, _)| w.id == "build") {
@@ -232,7 +212,6 @@ fn act_system(
     }
 }
 
-/// the shown screen drawn again when it changed, preserving focus when staying on the same screen
 fn redraw(
     mut commands: Commands,
     d: Res<MenuDef>,
@@ -263,7 +242,6 @@ fn redraw(
 #[derive(Resource)]
 struct HeadlessTarget(Handle<Image>);
 
-/// whether no render pipeline is still compiling (set from the render world)
 #[derive(Resource, Clone, Default)]
 struct PipelinesReady(Arc<AtomicBool>);
 
@@ -333,7 +311,6 @@ fn parse_args(argv: &[String]) -> Result<Args> {
     Ok(Args { headless, screen: shots.first().map_or(screen, |(s, _)| *s), shots })
 }
 
-/// queued screenshot captures (`--shot` or `--tour`), waiting for pipelines and settle frames
 #[derive(Resource)]
 struct Capture {
     shots: Vec<(Screen, PathBuf)>,

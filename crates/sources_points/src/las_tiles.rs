@@ -1,11 +1,3 @@
-//! Lidar published as whole LAS/LAZ tiles (plain or zipped): found through an index of tile
-//! footprints answering GeoJSON over a lon/lat box (OGC API Features, STAC, WFS, ArcGIS), or named by
-//! their place on a fixed grid in the points' own coordinates and looked up in a listing of the
-//! published files (an S3 listing, a directory page). Whole tiles over the place are downloaded once
-//! to the cache (a national server refuses the thousands of range requests a box takes); the runner
-//! script of the point tiles (`ept`) reads the points over the square from them, a chunk at a time,
-//! and rasterizes them.
-
 use super::ept::{box_in, rasterize, Grid};
 use sources_core::tile_index::{from_features, Tile};
 use sources_core::template::fill;
@@ -23,11 +15,8 @@ use std::path::PathBuf;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
-    /// how the tiles over the place are found
     tiles: Tiles,
-    /// the points' coordinate system (an EPSG code or WKT)
     crs: String,
-    /// PROJ grid files (urls) the transformation from `crs` needs to be exact; downloaded once
     #[serde(default)]
     grids: Vec<String>,
     cell: f64,
@@ -37,13 +26,10 @@ struct Params {
     above: f64,
     low_min: f64,
     mid: [f64; 2],
-    /// edges (m over the ground) of the vertical return profile bands (prof0..)
     #[serde(default)]
     profile: Vec<f64>,
-    /// classification codes of vegetation returns (ASPRS LAS 1.4: 3, 4, 5 low, medium, high vegetation)
     #[serde(default)]
     vegetation: Vec<u8>,
-    /// a provider's own or synthetic classes read as standard ones: [from, to] (SRC9)
     #[serde(default)]
     remap: Vec<[u8; 2]>,
     script: String,
@@ -55,47 +41,30 @@ struct Params {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 enum Tiles {
-    /// GeoJSON tile footprints over a lon/lat box: `url` with {s} {w} {n} {e}, followed through
-    /// `rel: next` links for at most `max_pages` pages. Templates (see `fill`) read the footprint's
-    /// properties (and `id`).
     Features {
         url: String,
         max_pages: usize,
-        /// a tile's identity: editions of one tile share it
         key: String,
-        /// orders the editions of a tile: the greatest is read (numbers compare as numbers)
         edition: String,
-        /// the tile file's url
         #[serde(default)]
         href: Option<String>,
-        /// instead of `href`: the url of the item's asset whose href ends with this (STAC)
         #[serde(default)]
         asset_suffix: Option<String>,
-        /// for a zipped tile: the member to read (absent: every .las/.laz member)
         #[serde(default)]
         member: Option<String>,
     },
-    /// tiles named by their place on a grid (origin 0, 0) in the points' coordinates; templates
-    /// read `x`, `y` (south-west corner), `x1`, `y1` (north-east corner), `letters` (see `Letters`)
-    /// and `sheet` (when `sheet_boxes` names a table of `[name, minx, miny, maxx, maxy]` boxes)
     Grid {
-        /// tile width and height in the points' units
         size: [f64; 2],
         name: String,
         #[serde(default)]
         letters: Option<Letters>,
         #[serde(default)]
         sheet_boxes: Option<String>,
-        /// where tiles are published, most wanted first: a tile is read from the first that lists it
         editions: Vec<Edition>,
     },
-    /// subtiles of map sheets listed in an index file (sheets.rs)
     Sheets(crate::sheets::Sheets),
 }
 
-/// lettered squares of a grid: level i cuts the plane into squares of `sizes[i]`, lettered from
-/// `alphabet` row by row from the north-west, `per_side` to a side, counted from `origin`
-/// (west, north); `{letters}` is one letter per level for the square holding the tile's centre
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Letters {
@@ -109,17 +78,13 @@ struct Letters {
 #[serde(deny_unknown_fields)]
 struct Edition {
     label: String,
-    /// a listing of published files (template; `name` is the tile's name)
     list: String,
-    /// a file name in the listing sits between these
     open: String,
     close: String,
-    /// the listed file that is the tile starts with `prefix`, ends with `suffix` and (if non-empty) contains `contains` (templates)
     prefix: String,
     suffix: String,
     #[serde(default)]
     contains: String,
-    /// the file's url (template; `key` is the listed name)
     url: String,
 }
 
@@ -130,7 +95,6 @@ struct SheetBoxes {
     source: String,
     boxes: Vec<(String, f64, f64, f64, f64)>,
 }
-
 
 fn letters(l: &Letters, x: f64, y: f64) -> Result<String> {
     let a: Vec<char> = l.alphabet.chars().collect();

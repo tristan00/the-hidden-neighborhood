@@ -1,11 +1,3 @@
-//! Homes: every dwelling of the map (a building whose kind, stated use, stated dwelling count or
-//! lot says people live there), one home per dwelling. A home's share is its building's part of
-//! the lot (the lot cut by the bisectors toward the lot's other dwelling buildings); its door is the
-//! mapped one, else the wall point nearest the street (marked filled); its kerb point is on the
-//! nearest street beside the carriageway, and its path the walk from door to kerb; its garden the
-//! share behind the building; its garage bay and driveway axis where the map has them. The
-//! households in them are drawn by `households`. Values: `defs/game/homes.toml`.
-
 use crate::grid::pass::Walker;
 use crate::route::{centroid, inside};
 use crate::{access, body, def, households, path, Ctx};
@@ -40,7 +32,6 @@ pub fn ring_area(r: &[Pt]) -> f64 {
     (r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>() * 0.5).abs()
 }
 
-/// the part of a ring on the side of the line through `o` that `n` points to (Sutherland-Hodgman)
 pub fn clip(ring: &[Pt], o: Pt, n: Pt) -> Vec<Pt> {
     let side = |q: Pt| (q[0] - o[0]) * n[0] + (q[1] - o[1]) * n[1];
     let mut out: Vec<Pt> = vec![];
@@ -69,7 +60,6 @@ fn words_in(text: &str, words: &[String]) -> bool {
     !t.is_empty() && words.iter().any(|w| t.contains(w.as_str()))
 }
 
-/// the lot each building stands in (its mapped lot, else the lot holding its centre)
 fn lot_of(map: &Map) -> Vec<Option<usize>> {
     let mut out = vec![None; map.buildings.len()];
     for (li, l) in map.lots.iter().enumerate() {
@@ -88,16 +78,12 @@ fn lot_of(map: &Map) -> Vec<Option<usize>> {
     out
 }
 
-/// dwellings in a building: stated, else one in a one-household kind or a lot's house, else its
-/// usable floor area over a dwelling's mean area
 fn dwellings(map: &Map, d: &HomesDef, bi: usize, b: &Building, lot: Option<usize>, apartment_m2: Option<f64>) -> u32 {
     if d.non_dwelling_kinds.contains(&b.kind) || b.rings.first().is_none_or(|r| ring_area(r) < d.min_footprint_m2) {
         return 0;
     }
     let lot_use = lot.map(|l| map.lots[l].land_use.as_str()).unwrap_or("");
     let is_house = lot.is_some_and(|l| map.lots[l].house == Some(bi));
-    // a residential lot's use speaks for its buildings only when the lot names no house: where it
-    // does, the other buildings on it are its garage and sheds
     let lot_speaks = lot.is_some_and(|l| map.lots[l].house.is_none()) && b.use_.is_empty() && words_in(lot_use, &d.residential_words);
     let lives = d.dwelling_kinds.contains(&b.kind) || words_in(&b.use_, &d.residential_words) || b.units.is_some_and(|u| u > 0) || is_house || lot_speaks;
     if !lives {
@@ -115,7 +101,6 @@ fn dwellings(map: &Map, d: &HomesDef, bi: usize, b: &Building, lot: Option<usize
     }
 }
 
-/// precomputed kerb street geometry for fast repeated nearest-kerb lookups
 struct KerbStreet<'a> {
     idx: usize,
     street: &'a map::schema::Street,
@@ -138,8 +123,6 @@ fn kerb_streets<'a>(map: &'a Map, d: &HomesDef) -> Vec<KerbStreet<'a>> {
         .collect()
 }
 
-/// the nearest point on a kerb street's carriageway edge (plus kerb_out) to a point: (point,
-/// street index)
 fn kerb(streets: &[KerbStreet<'_>], half_size: f64, d: &HomesDef, q: Pt) -> Option<(Pt, usize)> {
     let qp = p(q);
     let mut best: Option<(f64, Pt, usize)> = None;
@@ -161,7 +144,6 @@ fn kerb(streets: &[KerbStreet<'_>], half_size: f64, d: &HomesDef, q: Pt) -> Opti
         let left = gx::cross(dir, gx::sub(qp, c)) > 0.0;
         let side = if left { 0 } else { 1 };
         let n = if left { gx::perp(dir) } else { gx::mul(gx::perp(dir), -1.0) };
-        // land on the sidewalk when the side has one, else just inside the carriageway edge
         let off = if s.sidewalk[side] > 0.0 {
             s.half[side] + s.verge[side] + (s.sidewalk[side] * 0.5).min(d.kerb_out)
         } else {
@@ -176,7 +158,6 @@ fn kerb(streets: &[KerbStreet<'_>], half_size: f64, d: &HomesDef, q: Pt) -> Opti
     best.map(|b| (b.1, b.2))
 }
 
-/// points along a building's outer walls a cell apart, each with the wall's outward normal
 fn wall_points(b: &Building, step: f64) -> Vec<(Pt, Pt)> {
     let Some(r) = b.rings.first() else { return vec![] };
     let area: f64 = r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum();
@@ -200,7 +181,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let map = c.map;
     let census = households::census(map)?;
     let lots = lot_of(map);
-    // where the map's interior divides a dwelling building into units, those are its homes
     let mut inner: BTreeMap<usize, std::collections::BTreeSet<usize>> = BTreeMap::new();
     for int in &map.interiors {
         for r in int.levels.iter().flat_map(|l| l.rooms.iter()) {
@@ -231,15 +211,11 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let (mut no_lot, mut no_path, mut filled_doors, mut back_doors) = (0, 0, 0, 0);
     let w0 = Walker::new(g, &person, map, &private);
     let parts = path::parts(&w0);
-    // kerbside targets: sidewalk/walk cells beside an actual street carriageway, or the street
-    // carriageway edge itself where no sidewalk runs beside it (never unrelated asphalt parking
-    // lots or private lot paving off streets/walks)
     let mut street_carr = vec![false; g.f.len()];
     let mut walk_surf = vec![false; g.f.len()];
     for s in map.streets.iter().filter(|s| !s.bridge && !s.context && s.line.len() >= 2) {
         let l: Vec<P> = s.line.iter().map(|q| p(*q)).collect();
         if s.lanes > 0 {
-            // inset by half a cell so edge cells never land right on the carriageway boundary
             let inset = g.f.cell * 0.5;
             let poly = gx::strip(&l, (s.half[0] - inset).max(0.25), (s.half[1] - inset).max(0.25));
             crate::grid::raster::cells_in(&g.f, &gx::rings_of(&poly), |k| street_carr[k] = true);
@@ -321,7 +297,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             let mut back_doors_i = 0usize;
             let mut no_path_i = 0usize;
             let mut doors_i = vec![];
-            // the share: the lot cut by the bisectors toward the lot's other dwellings
             let share: Vec<Pt> = match lots[bi] {
                 Some(li) => {
                     let mut ring = map.lots[li].rings.first().cloned().unwrap_or_default();
@@ -344,8 +319,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             };
             let mapped = b.doors.iter().enumerate().find(|(_, dr)| d.door_kinds.contains(&dr.kind));
             let street = kerb(&k_streets, map.meta.half_size, &d, bc);
-            // a wall point whose outside a person stands on, in the map, nearest a target; on the
-            // ground of `part` when one is
             let walls = wall_points(b, g.f.cell);
             let out_cell = |q: Pt, n: Pt| g.f.at([q[0] + n[0] * reach, q[1] + n[1] * reach]).filter(|k| parts[*k] != u32::MAX);
             let wall_near = |to: Pt, part: Option<u32>| {
@@ -368,8 +341,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 }
             };
             let outside = [door[0] + dir[0] * reach, door[1] + dir[1] * reach];
-            // the kerb point: the nearest standing room beside a carriageway by walking (not by
-            // straight distance), and the walk to it
             let mut walker = Walker::new(g, &person, map, &private);
             walker.own = lots[bi].map(|l| l as u32 + 1).unwrap_or(0);
             let cells = path::nearest(&walker, outside, pd.snap).and_then(|k| path::to_nearest(&walker, &pd, k, |m| kerbside[m]));
@@ -378,12 +349,9 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 no_path_i += 1;
             }
             let kp = path.last().copied().unwrap_or_else(|| kerb(&k_streets, map.meta.half_size, &d, outside).map(|k| k.0).unwrap_or(outside));
-            // the garden: the share behind the building, away from the kerb
             let away = [bc[0] - kp[0], bc[1] - kp[1]];
             let garden = if share.is_empty() { vec![] } else { clip(&share, bc, away) };
             let garden_rings = if garden.is_empty() { vec![] } else { gx::rings_of(&gx::minus(&gx::poly_of(&vec![garden]), &gx::poly_of(&b.rings))) };
-            // a back door where the garden is ground the front door does not reach (a courtyard or a
-            // fenced back garden): on the wall nearest the garden's largest such piece, marked filled
             let front = path::nearest(&w0, outside, pd.snap).map(|k| parts[k]);
             let mut pieces: BTreeMap<u32, (usize, f64, f64)> = BTreeMap::new();
             crate::grid::raster::cells_in(&g.f, &garden_rings, |k| {
@@ -398,8 +366,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 back_doors_i += 1;
                 doors_i.push((bi, q, n));
             }
-            // the garage bay: half a car inside a garage door of the building, else in a garage on
-            // the share
             let bay = |bb: &Building| bb.doors.iter().find(|x| x.kind == "garage").map(|x| [x.p[0] - x.dir[0] * car_half, x.p[1] - x.dir[1] * car_half]);
             let garage = bay(b).or_else(|| {
                 if share.is_empty() {
@@ -410,7 +376,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                     .filter(|&&(_, oc)| inside(oc, std::slice::from_ref(&share)))
                     .find_map(|&(oi, oc)| bay(&map.buildings[oi]).or(Some(oc)))
             });
-            // the driveway's axis, street end first
             let drive = if share.is_empty() {
                 None
             } else {
@@ -466,7 +431,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         back_doors += r.back_doors;
         no_path += r.no_path;
     }
-    // a door chosen here is a way in like a mapped one
     let indoor = |r: &map::game::Route, bi: usize| r.nodes.iter().position(|n| n.kind == "indoor" && n.from == format!("building:{bi}"));
     for (bi, q, n) in new_doors {
         let out = [q[0] + n[0] * reach, q[1] + n[1] * reach];

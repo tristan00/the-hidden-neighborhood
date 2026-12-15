@@ -1,17 +1,3 @@
-"""Read builder street photos (SRC106; called by crates/sources/src/street_photos.rs).
-
-args: todo_json config_json
-todo_json: [[image_path, out_json_path], ...]. config_json: {"seg": hub id of a street segmentation
-model, "clip": hub id of an image-text model, "classes": {"wall": [class names], "fence": [...],
-"hedge": [...]}, "band": [top, bottom] rows of the band read as shares of the image height (the
-horizon of a level camera is the middle row), "min_col": share of a column's band pixels a class
-needs to hold the column, "vegetation": {class: text}, "min_vegetation": share of the band's pixels
-that must be vegetation for the vegetation class to be read}.
-Writes, per photo, {"wall": share of columns, "fence": ..., "hedge": ..., "open": ...,
-"wall_colour": [r, g, b] median of the wall pixels (absent when none), "fence_colour": ...,
-"vegetation_share": share of band pixels, "vegetation": {class: probability} (absent when too
-little vegetation)}. Prints "ok" when done. Models come from the hub (HF_HOME).
-"""
 import json
 import sys
 
@@ -20,10 +6,8 @@ import torch
 from PIL import Image
 from transformers import AutoImageProcessor, AutoModelForUniversalSegmentation, CLIPModel, CLIPProcessor
 
-
 def _tensor(out):
     return out.pooler_output if hasattr(out, "pooler_output") else out
-
 
 def main():
     todo = json.load(open(sys.argv[1]))
@@ -96,7 +80,6 @@ def main():
                 with open(out_path, "w") as f:
                     json.dump(row, f)
     print("ok")
-
 
 if __name__ == "__main__":
     main()

@@ -1,12 +1,3 @@
-//! Room anchors, for furniture inside the interiors `fill/interior` made: `room_wall` (the middle of
-//! the longest stretch of a room's walls clear of its doors, facing into the room), `room_opposite`
-//! (across the room from that, facing back), `room_centre` (the room's middle, facing as its wall
-//! site does), `room_corner` (each inner corner of the room, facing in along the bisector),
-//! `room_grid` (a grid `dx` by `dy` m over the room, `margin` m in from its walls, facing as the
-//! wall site). A row's share is the share of these sites that get one. Options: `clear` (m) kept
-//! free on each side of a door; `large` (m²): rooms at least this big are tagged `large = yes`;
-//! `run` (m): rooms whose wall site stands on a stretch at least this long are tagged `fits = yes`.
-
 use super::{Args, Host, Shape, Site, Sites};
 use crate::common::{centroid, line, p, ring_area};
 use geo::Contains;
@@ -14,7 +5,6 @@ use map::gx::{self, P};
 use map::layers::{Interior, Level, Room};
 use map::schema::Map;
 
-/// the stretch of a room's wall a wall site stands on: its middle, the inward normal, its length
 fn wall_of(ring: &[P], doors: &[P], clear: f64) -> Option<(P, P, f64)> {
     let ccw = ring_area(ring) > 0.0;
     let mut best: Option<(P, P, f64)> = None;
@@ -26,7 +16,6 @@ fn wall_of(ring: &[P], doors: &[P], clear: f64) -> Option<(P, P, f64)> {
         }
         let u = gx::norm(gx::sub(b, a));
         let n = if ccw { gx::perp(u) } else { gx::mul(gx::perp(u), -1.0) };
-        // the spans kept clear of the doors whose clear space reaches this edge, along it
         let mut cut: Vec<(f64, f64)> = doors
             .iter()
             .filter(|d| gx::seg_dist(**d, a, b) < clear)
@@ -48,7 +37,6 @@ fn wall_of(ring: &[P], doors: &[P], clear: f64) -> Option<(P, P, f64)> {
     best
 }
 
-/// how far a ray from `q` along `dir` runs inside the ring before it meets a wall
 fn depth(ring: &[P], q: P, dir: P) -> f64 {
     let mut t_min = f64::INFINITY;
     for w in ring.windows(2) {
@@ -90,7 +78,6 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
     let run = a.f("run").unwrap_or(0.0);
     let extra_when = a.when.is_some_and(|w| w.keys().any(|k| !matches!(k.as_str(), "kind" | "level" | "class" | "use" | "category" | "unit" | "large" | "fits")));
     let need_tags = a.need_tags || a.when.is_none() || extra_when;
-    // deterministic per-interior group offsets so parallel iteration matches sequential group IDs
     let mut group_starts = Vec::with_capacity(m.interiors.len());
     let mut total_groups = 0usize;
     for it in &m.interiors {
@@ -119,7 +106,6 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                     continue;
                 }
                 let z = b.base + lvl.z;
-                // pre-group doors by room index once per level instead of scanning all doors per room
                 let mut room_doors: Vec<Vec<P>> = vec![vec![]; lvl.rooms.len()];
                 for d in &lvl.doors {
                     let dp = p(d.p);
@@ -219,7 +205,6 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                             for k in 0..n {
                                 let (prev, v, next) = (ring[(k + n - 1) % n], ring[k], ring[k + 1]);
                                 let (u0, u1) = (gx::norm(gx::sub(v, prev)), gx::norm(gx::sub(next, v)));
-                                // inner corners of the room only: the ring turns the way it winds
                                 if (gx::cross(u0, u1) > 0.0) != ccw {
                                     continue;
                                 }

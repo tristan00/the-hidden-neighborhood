@@ -1,10 +1,8 @@
-# the cover classes of pavement (aerial_cover.toml; sidewalk, cycleway: the ground net's walks)
 paved = ["paved", "concrete", "sidewalk", "cycleway"]
 min_area = 1.5
 touch = 1.0
 open = 0.25
 smooth = 0.3
-# (pedestrian ways are streets: concepts street*)
 path_classes = "footway|path|steps"
 path_width = { measure = "median", kind = "path", attr = "width", where = { class = "footway" }, valid = [0.6, 4.0], min_samples = 5, default = 1.2 }
 walk_surface = "walk"

@@ -1,7 +1,3 @@
-//! Overhead contact lines over electrified tracks a source states (OSM `electrified=contact_line`):
-//! a wire along the track at the height the lidar shows thin returns over it, else the cited
-//! standard height (inferred); mapped catenary masts stand as props.
-
 use map::claims::matches;
 use map::gx::{self, P};
 use map::schema::{Prop, Wire};
@@ -12,21 +8,18 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub struct Def {
     rail_kind: String,
-    /// the electrified tag values meaning an overhead contact line
     contact: String,
     mast_kind: String,
     mast_prop: String,
     mast_height: f64,
     wire_kind: String,
     height: f64,
-    /// lidar: thin returns (highest within `thin` m of lowest) in this height band over the track
     raster: String,
     height_band: String,
     low_band: String,
     band: [f64; 2],
     thin: f64,
     step: f64,
-    /// the lidar shows the wire on this share of stations
     share: f64,
 }
 

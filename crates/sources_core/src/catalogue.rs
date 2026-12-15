@@ -1,6 +1,3 @@
-//! The ArcGIS Online catalogue: items near a place found by search terms (layers of parcels,
-//! trees, orthophoto tile services). Shared by the adapters that discover their layers.
-
 use crate::net::{self, urlenc};
 use anyhow::{bail, Result};
 use crate::net::NetMap;
@@ -16,14 +13,10 @@ pub struct Search {
     pub types: Vec<String>,
     pub page: usize,
     pub pages: usize,
-    /// half-size of the search box around the place, degrees
     pub box_deg: f64,
-    /// items whose extent is larger than this (deg²) are national or global layers: skipped
     pub max_extent_deg2: f64,
 }
 
-/// the server answered, and refused the request (an ArcGIS error object with a 4xx code): the layer
-/// cannot serve this query, which is not a network failure
 #[derive(Debug)]
 pub struct Refused(String);
 
@@ -35,8 +28,6 @@ impl std::fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
-/// GET JSON from an ArcGIS REST endpoint; an error object in a 200 answer is an error, and a 4xx
-/// one is `Refused`
 pub fn get_json(url: &str) -> Result<Value> {
     let v = net::get_json(url)?;
     if let Some(e) = v.get("error") {
@@ -48,11 +39,7 @@ pub fn get_json(url: &str) -> Result<Value> {
     Ok(v)
 }
 
-/// items from the catalogue near the place, filtered by extent
 pub fn search_items(s: &Search, lat: f64, lon: f64, cache_key: &str) -> Result<Vec<Value>> {
-    // the catalogue ranks by words, not by place: each term is also searched with the names of the
-    // places the point lies in (one search per term, type and page: OR-ing them into one query per
-    // name was tried and drops layers the separate searches find, e.g. a statewide parcel layer)
     let places = crate::geocode::place_names(lat, lon)?;
     let mut terms: Vec<String> = s.terms.clone();
     for t in &s.terms {
@@ -76,7 +63,6 @@ pub fn search_items(s: &Search, lat: f64, lon: f64, cache_key: &str) -> Result<V
                 items.insert(url.trim_end_matches('/').to_string(), json!({"url": url.trim_end_matches('/'), "title": it["title"]}));
             }
         };
-        // combine types into one Lucene boolean filter (does not alter text relevance ranking)
         let type_filter = if s.types.len() == 1 {
             format!("type:\"{}\"", s.types[0])
         } else {
@@ -108,8 +94,6 @@ pub fn search_items(s: &Search, lat: f64, lon: f64, cache_key: &str) -> Result<V
             }
             Ok(overflowed)
         };
-        // phase 1: query bare terms; only expand with place names for terms that overflowed a page
-        // (when bare `t` returned all hits in bbox, `t <place>` is a subset and cannot add items)
         let bare_bases: Vec<String> = s.terms.iter().map(|t| make_base(t)).collect();
         let overflowed = run_pages(bare_bases, &mut collect)?;
         if !places.is_empty() {

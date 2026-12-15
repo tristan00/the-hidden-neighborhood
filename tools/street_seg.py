@@ -1,11 +1,3 @@
-"""Semantic segmentation of street-level photos with a Hugging Face hub model (Mask2Former or any
-model with a semantic post-processor).
-
-args: list_json model_json
-list_json: [[in_image_path, out_path], ...]; each out_path gets width*height u8 class ids at the
-photo's own size. model_json: {"hub_id", "batch"}. Prints the model's class names (index order)
-as JSON on the last line; raises on any failure.
-"""
 import json
 import sys
 
@@ -13,7 +5,6 @@ import numpy as np
 import torch
 from PIL import Image
 from transformers import AutoImageProcessor, AutoModelForUniversalSegmentation
-
 
 def main():
     items = json.load(open(sys.argv[1]))
@@ -35,7 +26,6 @@ def main():
         for (_, o), m in zip(chunk, maps):
             m.to("cpu").numpy().astype(np.uint8).tofile(o)
     print(json.dumps(names))
-
 
 if __name__ == "__main__":
     main()

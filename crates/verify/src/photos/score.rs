@@ -1,5 +1,3 @@
-//! What the photos show: segmentation by the street model, and label resizing.
-
 use map::defs;
 use sources::net;
 use anyhow::{bail, Context, Result};
@@ -7,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use super::Def;
 
-/// segment the photos that have no cached result; returns the model's class names
 pub(super) fn segment(d: &Def, imgs: &[(PathBuf, PathBuf)], dir: &Path) -> Result<Vec<String>> {
     let names_path = dir.join("names.json");
     let todo: Vec<&(PathBuf, PathBuf)> = imgs.iter().filter(|(_, o)| !o.exists()).collect();
@@ -35,7 +32,6 @@ pub(super) fn segment(d: &Def, imgs: &[(PathBuf, PathBuf)], dir: &Path) -> Resul
     Ok(names)
 }
 
-/// nearest-neighbour resize of a label image
 pub(super) fn resize(v: &[u8], w: usize, h: usize, nw: usize, nh: usize) -> Vec<u8> {
     (0..nw * nh).map(|i| v[((i / nw) * h / nh) * w + (i % nw) * w / nw]).collect()
 }

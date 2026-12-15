@@ -1,6 +1,3 @@
-//! The 3D view's settings, one file per module in defs/render/: window, camera, controls, light,
-//! weather, materials, stream, ui, audio.
-
 use crate::audio::AudioDef;
 use crate::light::weather::WeatherDef;
 use crate::light::LightDef;
@@ -22,7 +19,6 @@ pub struct WindowDef {
     pub video: Video,
 }
 
-/// video capture (ui/video.rs): frames a second, and the encoder run on them
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Video {
@@ -70,11 +66,9 @@ pub struct ControlsDef {
     pub double_click: f64,
     pub drag_px: f64,
     pub turn_speed: f64,
-    /// action -> the engine's key name
     pub keys: BTreeMap<String, String>,
 }
 
-/// every setting of the 3D view
 #[derive(Resource, Clone)]
 pub struct Defs {
     pub window: WindowDef,

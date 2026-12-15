@@ -1,8 +1,3 @@
-//! Doors: each door opens onto ground one can stand on, each door leads on foot to a street, each
-//! garage door opens onto a drive that joins a road. Walks run on the ground grid: never through a
-//! building, water or a barrier outside its gates, nor across another built lot's ground (shared
-//! drives and walks aside).
-
 use super::grid::{Grid, Walker, BAR, BAR_CAR, BLD, CARR, DRIVE, NONE, SIDEWALK, STREET, THROUGH, WALK, WATER};
 use super::scene::{at, pt, Scene};
 use super::{Check, Def};
@@ -14,7 +9,6 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DoorsDef {
-    /// the depth (m) in front of a door that must be open ground: its manoeuvring clearance
     pub clearance: f64,
 }
 
@@ -23,12 +17,10 @@ pub(crate) fn checks(s: &Scene, d: &Def) -> Vec<Check> {
     vec![open, reach, garages(s, d)]
 }
 
-/// a door stated or seen stands: its flag points at what blocks it
 fn observed(door: &Door) -> bool {
     !door.inferred && door.filled_by.is_empty()
 }
 
-/// the cells in front of a door out to `depth`, from one cell off its wall
 fn front(g: &Grid, door: &Door, depth: f64) -> Vec<usize> {
     let (p, u) = (pt(door.p), gx::norm(pt(door.dir)));
     let n = (depth / g.cell).ceil().max(1.0) as usize;
@@ -42,7 +34,6 @@ pub(crate) fn at_edge(g: &Grid, k: usize) -> bool {
     x == 0 || y == 0 || x + 1 == g.n || y + 1 == g.n
 }
 
-/// doors one walks through: open ground before them, and a walk from there to a street
 fn people(s: &Scene, d: &Def) -> (Check, Check) {
     let (c, dd) = (&d.common, &d.doors);
     let g = &s.grid;
@@ -56,7 +47,6 @@ fn people(s: &Scene, d: &Def) -> (Check, Check) {
             if !s.inside(pt(door.p)) || cells.is_empty() {
                 continue;
             }
-            // the door's own building may reach past its wall where the door sits in a recess
             let outside: Vec<usize> = cells.iter().copied().skip_while(|&k| g.bld[k] == bi as u32).collect();
             let name = format!("{} door of building {} ({}) at {}", door.kind, b.id, b.class, at(pt(door.p)));
             open.tested += 1;
@@ -91,8 +81,6 @@ fn people(s: &Scene, d: &Def) -> (Check, Check) {
     (open, reach)
 }
 
-/// a garage door opens onto a drive (or straight onto a carriageway), and the drive joins a road
-/// without crossing a building or a barrier outside its vehicle gates
 fn garages(s: &Scene, d: &Def) -> Check {
     let (c, dd) = (&d.common, &d.doors);
     let g = &s.grid;

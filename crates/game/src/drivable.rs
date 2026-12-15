@@ -1,7 +1,3 @@
-//! A drive's measure (GAM112): along a vehicle route, the length off drivable ground split into lawn
-//! and building, sampled every `step_m`, and the barriers it crosses away from a vehicle gate at
-//! least `gate_m` wide. Values in `defs/game/traffic.toml` [measure].
-
 use crate::grid::Grid;
 use map::gx::{self, P};
 use map::schema::{Map, Pt};
@@ -14,7 +10,6 @@ pub struct MeasureDef {
     pub gate_m: f64,
 }
 
-/// what a route crosses that a car should not
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Measure {
     pub lawn_m: f64,
@@ -26,7 +21,6 @@ fn pt(q: Pt) -> P {
     P { x: q[0], y: q[1] }
 }
 
-/// measure a route over the grid and the map's barriers
 pub fn measure(map: &Map, g: &Grid, d: &MeasureDef, route: &[Pt]) -> Measure {
     let mut m = Measure::default();
     if route.len() < 2 {
@@ -48,7 +42,6 @@ pub fn measure(map: &Map, g: &Grid, d: &MeasureDef, route: &[Pt]) -> Measure {
     }
     for b in &map.barriers {
         let bl: Vec<P> = b.line.iter().map(|q| pt(*q)).collect();
-        // distances along the barrier where the route crosses it
         let mut along = 0.0;
         for w in bl.windows(2) {
             for r in line.windows(2) {
