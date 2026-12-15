@@ -810,8 +810,8 @@ reach = 5.0
 probe = 5.0
 min_samples = 10
 
-# Ferns at the foot of back walls, at a tenth of their sites (by eye: the shaded, damp foot of a
-# rear wall where ferns seed)
+# Ferns at the foot of back walls, at a tenth of their 5 m wall sites = 50 m spacing (by eye: the
+# shaded, damp foot of a rear wall where ferns seed; `wall` is a line anchor so default is spacing in m)
 [[row]]
 name = "fern"
 emit = "prop"
@@ -819,10 +819,11 @@ anchor = "wall"
 offset = 0.1
 when = { side = ["back"] }
 observed = ["fern"]
-default = [{ value = 0.1, source = "by eye: ferns at the shaded foot of rear walls" }]
+default = [{ value = 50.0, source = "by eye: ferns at the shaded foot of rear walls" }]
 why = "VEG72"
 unchecked = true
 reach = 5.0
+probe = 5.0
 min_samples = 10
 
 # Puddles (LOT148) at each kerb run's low point, where the run's water gathers before its gully

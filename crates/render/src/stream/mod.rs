@@ -64,7 +64,7 @@ pub struct Draw {
 
 pub fn pieces(map: &Map, game: Option<&map::game::GameLayer>, defs: &Defs, w: &Draw) -> Result<Vec<Piece>> {
     let Draw { season, dry, wet, year, live, trees } = *w;
-    let ground = map.terrain.as_ref().map(|t| Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: t.z.clone() });
+    let ground = map.terrain.as_ref().map(|t| Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: std::sync::Arc::from(t.z.as_slice()) });
     let g = ground.as_ref();
     let mut all = render_ground::pieces_in(map, g, dry)?;
     all.extend(render_buildings::pieces_in(map, g, Some(year))?);
@@ -103,21 +103,46 @@ pub struct Chunk {
 /// goes to one chunk of its row at the centre, not one draw each. Without chunks (offline frames, which draw everything at
 /// full detail) every row is one mesh: one draw call per material
 pub fn chunks(pieces: &[Piece], defs: &Defs, chunked: bool) -> Result<Vec<Chunk>> {
-    let rows: Vec<String> = pieces.iter().map(|p| defs.materials.row(&p.material).map(|(k, _)| k.to_string())).collect::<Result<_>>()?;
-    let solid: Vec<bool> = rows.iter().map(|r| defs.materials.material[r].solid).collect();
+    let mut row_names: Vec<String> = vec![];
+    let mut row_idx_map: BTreeMap<String, usize> = BTreeMap::new();
+    let mut row_ids: Vec<usize> = Vec::with_capacity(pieces.len());
+    let mut solid: Vec<bool> = Vec::with_capacity(pieces.len());
+    for p in pieces {
+        let (k, r) = defs.materials.row(&p.material)?;
+        solid.push(r.solid);
+        let id = match row_idx_map.get(k) {
+            Some(&id) => id,
+            None => {
+                let id = row_names.len();
+                row_names.push(k.to_string());
+                row_idx_map.insert(k.to_string(), id);
+                id
+            }
+        };
+        row_ids.push(id);
+    }
     let meshes: Vec<&Tris> = pieces.iter().map(|p| &p.mesh).collect();
     let sky = occlusion::bake(&meshes, &solid, &defs.light.occlusion);
     let size = defs.stream.chunk;
-    let mut out: BTreeMap<(String, i64, i64), Chunk> = BTreeMap::new();
-    for ((p, row), sky) in pieces.iter().zip(&rows).zip(&sky) {
+    let mut out: BTreeMap<(usize, i64, i64), Chunk> = BTreeMap::new();
+    for ((p, &row_id), sky) in pieces.iter().zip(&row_ids).zip(&sky) {
         let m = &p.mesh;
         for t in 0..m.triangles() {
             let v = [3 * t, 3 * t + 1, 3 * t + 2];
-            let c: Vec<f64> = (0..2).map(|k| v.iter().map(|&i| m.positions[i][k] as f64).sum::<f64>() / v.len() as f64).collect();
-            let wide = v.iter().any(|&a| v.iter().any(|&b| (0..2).any(|k| (m.positions[a][k] - m.positions[b][k]).abs() as f64 > size)));
-            let (i, j) = if chunked && !wide { ((c[0] / size).floor() as i64, (c[1] / size).floor() as i64) } else { (i64::MIN, i64::MIN) };
+            let p0 = m.positions[v[0]];
+            let p1 = m.positions[v[1]];
+            let p2 = m.positions[v[2]];
+            let cx = (p0[0] as f64 + p1[0] as f64 + p2[0] as f64) / 3.0;
+            let cy = (p0[1] as f64 + p1[1] as f64 + p2[1] as f64) / 3.0;
+            let wide = ((p0[0] - p1[0]).abs() as f64 > size)
+                || ((p0[1] - p1[1]).abs() as f64 > size)
+                || ((p1[0] - p2[0]).abs() as f64 > size)
+                || ((p1[1] - p2[1]).abs() as f64 > size)
+                || ((p2[0] - p0[0]).abs() as f64 > size)
+                || ((p2[1] - p0[1]).abs() as f64 > size);
+            let (i, j) = if chunked && !wide { ((cx / size).floor() as i64, (cy / size).floor() as i64) } else { (i64::MIN, i64::MIN) };
             let centre = if i != i64::MIN { [(i as f64 + 0.5) * size, (j as f64 + 0.5) * size, 0.0] } else { [0.0; 3] };
-            let ch = out.entry((row.clone(), i, j)).or_insert_with(|| Chunk { row: row.clone(), centre, tris: Tris::default(), sky: vec![] });
+            let ch = out.entry((row_id, i, j)).or_insert_with(|| Chunk { row: row_names[row_id].clone(), centre, tris: Tris::default(), sky: vec![] });
             for &k in &v {
                 let q = m.positions[k];
                 ch.tris.positions.push([(q[0] as f64 - centre[0]) as f32, (q[1] as f64 - centre[1]) as f32, q[2]]);
@@ -164,27 +189,47 @@ pub fn mesh(m: &Tris, sky: &[f32]) -> Mesh {
 #[derive(Resource)]
 pub struct Chunks(pub Vec<Chunk>);
 
-pub fn spawn(mut commands: Commands, chunks: Res<Chunks>, defs: Res<Defs>, detail: Res<Detail>, table: Res<Table>, mut meshes: ResMut<Assets<Mesh>>, mut stats: ResMut<stats::Stats>) {
+pub fn spawn(mut commands: Commands, mut chunks: ResMut<Chunks>, defs: Res<Defs>, detail: Res<Detail>, table: Res<Table>, mut meshes: ResMut<Assets<Mesh>>, mut stats: ResMut<stats::Stats>) {
+    use rayon::prelude::*;
     let s = &defs.stream;
-    for c in &chunks.0 {
-        let place = Transform::from_translation(to_bevy(c.centre));
-        let material = MeshMaterial3d(table.handles[&c.row].clone());
-        stats.add(c.tris.triangles());
-        if !detail.tiers || s.tiers.is_empty() {
-            commands.spawn((Mesh3d(meshes.add(mesh(&c.tris, &c.sky))), material, place));
-            continue;
-        }
-        let near = s.tiers[0].from as f32;
-        let fade = s.fade as f32;
-        commands.spawn((Mesh3d(meshes.add(mesh(&c.tris, &c.sky))), material.clone(), place, VisibilityRange { start_margin: 0.0..0.0, end_margin: near..near + fade, use_aabb: false }));
-        for (k, t) in s.tiers.iter().enumerate() {
-            let (m, sky) = lod::cluster(&c.tris, &c.sky, t.cell);
-            if m.is_empty() {
-                continue;
+    let use_tiers = detail.tiers && !s.tiers.is_empty();
+    let list = std::mem::take(&mut chunks.0);
+    // build and compress every chunk's GPU meshes (and distance tiers) in parallel, then drop the
+    // CPU Chunk resource so its triangle/sky buffers are freed right after upload
+    let built: Vec<(String, [f64; 3], usize, Vec<(Mesh, Option<VisibilityRange>)>)> = list
+        .par_iter()
+        .map(|c| {
+            let mut entries = Vec::with_capacity(1 + if use_tiers { s.tiers.len() } else { 0 });
+            if !use_tiers {
+                entries.push((mesh(&c.tris, &c.sky), None));
+            } else {
+                let near = s.tiers[0].from as f32;
+                let fade = s.fade as f32;
+                entries.push((mesh(&c.tris, &c.sky), Some(VisibilityRange { start_margin: 0.0..0.0, end_margin: near..near + fade, use_aabb: false })));
+                for (k, t) in s.tiers.iter().enumerate() {
+                    let (m, sky) = lod::cluster(&c.tris, &c.sky, t.cell);
+                    if m.is_empty() {
+                        continue;
+                    }
+                    let from = t.from as f32;
+                    let end = s.tiers.get(k + 1).map_or(f32::INFINITY, |n| n.from as f32);
+                    entries.push((mesh(&m, &sky), Some(VisibilityRange { start_margin: from..from + fade, end_margin: end..end + fade, use_aabb: false })));
+                }
             }
-            let from = t.from as f32;
-            let end = s.tiers.get(k + 1).map_or(f32::INFINITY, |n| n.from as f32);
-            commands.spawn((Mesh3d(meshes.add(mesh(&m, &sky))), material.clone(), place, VisibilityRange { start_margin: from..from + fade, end_margin: end..end + fade, use_aabb: false }));
+            (c.row.clone(), c.centre, c.tris.triangles(), entries)
+        })
+        .collect();
+    drop(list);
+    commands.remove_resource::<Chunks>();
+    for (row, centre, tris, entries) in built {
+        let place = Transform::from_translation(to_bevy(centre));
+        let material = MeshMaterial3d(table.handles[&row].clone());
+        stats.add(tris);
+        for (m, range) in entries {
+            match range {
+                Some(r) => commands.spawn((Mesh3d(meshes.add(m)), material.clone(), place, r)),
+                None => commands.spawn((Mesh3d(meshes.add(m)), material.clone(), place)),
+            };
         }
     }
 }

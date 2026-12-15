@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use map::schema::Map;
 use render_kit::plane::{inside, seg_dist};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -71,35 +71,124 @@ impl Near<'_> {
     }
 }
 
-fn near(map: &Map, b: Box2) -> Near<'_> {
-    Near {
-        footprints: map.buildings.iter().filter(|x| meets(bounds(x.rings.iter().flatten()), b)).map(|x| &x.rings).collect(),
-        lines: map.barriers.iter().flat_map(|x| x.line.windows(2).map(|w| (w[0], w[1]))).filter(|(a, c)| meets(bounds([a, c].into_iter()), b)).collect(),
-        // props, trunks, and the open ends of underpasses (their portals, a tunnel's width across)
-        points: map
-            .props
-            .iter()
-            .map(|q| (q.p, 0.0))
-            .chain(map.trees.iter().map(|t| (t.p, t.trunk / 2.0)))
-            .chain(map.tunnels.iter().flat_map(|t| t.portal.iter().zip([t.line.first(), t.line.last()]).filter(|(open, _)| **open).filter_map(|(_, p)| p.map(|p| (*p, t.width / 2.0)))))
-            .filter(|(q, _)| meets([q[0], q[1], q[0], q[1]], b))
-            .collect(),
+/// static obstacle index built once per map so grass patch rebuilds and trampling never scan every
+/// building, barrier, and prop linearly
+pub struct Index {
+    cell: f64,
+    lawns: Vec<(Box2, usize)>,
+    buildings: HashMap<(i64, i64), Vec<usize>>,
+    building_bb: Vec<Box2>,
+    lines: Vec<(Box2, [f64; 2], [f64; 2])>,
+    line_cells: HashMap<(i64, i64), Vec<usize>>,
+    points: HashMap<(i64, i64), Vec<([f64; 2], f64)>>,
+}
+
+impl Index {
+    fn new(map: &Map, cell: f64) -> Index {
+        let cell = cell.max(1.0);
+        let at = |v: f64| (v / cell).floor() as i64;
+        let insert_box = |cells: &mut HashMap<(i64, i64), Vec<usize>>, b: Box2, idx: usize| {
+            for j in at(b[1])..=at(b[3]) {
+                for i in at(b[0])..=at(b[2]) {
+                    cells.entry((i, j)).or_default().push(idx);
+                }
+            }
+        };
+        let lawns = lawns(map).into_iter().map(|i| (bounds(map.surfaces[i].rings.iter().flatten()), i)).collect();
+        let mut buildings = HashMap::new();
+        let mut building_bb = Vec::with_capacity(map.buildings.len());
+        for (i, x) in map.buildings.iter().enumerate() {
+            let b = bounds(x.rings.iter().flatten());
+            building_bb.push(b);
+            if b[0] <= b[2] {
+                insert_box(&mut buildings, b, i);
+            }
+        }
+        let mut lines = vec![];
+        let mut line_cells = HashMap::new();
+        for br in &map.barriers {
+            for w in br.line.windows(2) {
+                let b = bounds([&w[0], &w[1]].into_iter());
+                let idx = lines.len();
+                lines.push((b, w[0], w[1]));
+                insert_box(&mut line_cells, b, idx);
+            }
+        }
+        let mut points: HashMap<(i64, i64), Vec<([f64; 2], f64)>> = HashMap::new();
+        let mut add_pt = |p: [f64; 2], r: f64| {
+            let b = [p[0] - r, p[1] - r, p[0] + r, p[1] + r];
+            for j in at(b[1])..=at(b[3]) {
+                for i in at(b[0])..=at(b[2]) {
+                    points.entry((i, j)).or_default().push((p, r));
+                }
+            }
+        };
+        for q in &map.props {
+            add_pt(q.p, 0.0);
+        }
+        for t in &map.trees {
+            add_pt(t.p, t.trunk / 2.0);
+        }
+        for t in &map.tunnels {
+            for (_, p) in t.portal.iter().zip([t.line.first(), t.line.last()]).filter(|(open, _)| **open) {
+                if let Some(p) = p {
+                    add_pt(*p, t.width / 2.0);
+                }
+            }
+        }
+        Index { cell, lawns, buildings, building_bb, lines, line_cells, points }
+    }
+
+    fn near<'a>(&self, map: &'a Map, b: Box2) -> Near<'a> {
+        let at = |v: f64| (v / self.cell).floor() as i64;
+        let (i0, i1, j0, j1) = (at(b[0]), at(b[2]), at(b[1]), at(b[3]));
+        let mut seen_b = HashSet::new();
+        let mut footprints = vec![];
+        let mut seen_l = HashSet::new();
+        let mut lines = vec![];
+        let mut pts = vec![];
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                if let Some(bs) = self.buildings.get(&(i, j)) {
+                    for &bi in bs {
+                        if seen_b.insert(bi) && meets(self.building_bb[bi], b) {
+                            footprints.push(&map.buildings[bi].rings);
+                        }
+                    }
+                }
+                if let Some(ls) = self.line_cells.get(&(i, j)) {
+                    for &li in ls {
+                        if seen_l.insert(li) && meets(self.lines[li].0, b) {
+                            lines.push((self.lines[li].1, self.lines[li].2));
+                        }
+                    }
+                }
+                if let Some(ps) = self.points.get(&(i, j)) {
+                    for &(q, r) in ps {
+                        if meets([q[0] - r, q[1] - r, q[0] + r, q[1] + r], b) {
+                            pts.push((q, r));
+                        }
+                    }
+                }
+            }
+        }
+        Near { footprints, lines, points: pts }
     }
 }
 
 /// the blades of one patch (its south-west corner and side), at a density and width scale, leaning
 /// away from the player where it stands within the trampling radius
 #[allow(clippy::too_many_arguments)]
-pub fn patch(map: &Map, lawns: &[usize], d: &GrassDef, at: [f64; 2], density: f64, wide: f64, player: Option<[f64; 2]>, hole: Option<([f64; 2], f64)>) -> (render_kit::Mesh, Vec<f32>) {
+pub fn patch(map: &Map, index: &Index, d: &GrassDef, at: [f64; 2], density: f64, wide: f64, player: Option<[f64; 2]>, hole: Option<([f64; 2], f64)>) -> (render_kit::Mesh, Vec<f32>) {
     let mut m = render_kit::Mesh::default();
     let mut sky = vec![];
     let area: Box2 = [at[0], at[1], at[0] + d.patch, at[1] + d.patch];
-    let here: Vec<&Vec<Vec<[f64; 2]>>> = lawns.iter().map(|i| &map.surfaces[*i].rings).filter(|r| meets(bounds(r.iter().flatten()), area)).collect();
+    let here: Vec<&Vec<Vec<[f64; 2]>>> = index.lawns.iter().filter(|(bb, _)| meets(*bb, area)).map(|(_, i)| &map.surfaces[*i].rings).collect();
     if here.is_empty() {
         return (m, sky);
     }
     let grown = [area[0] - d.clear, area[1] - d.clear, area[2] + d.clear, area[3] + d.clear];
-    let keep_off = near(map, grown);
+    let keep_off = index.near(map, grown);
     let step = density.max(f64::EPSILON).sqrt().recip();
     let n = (d.patch / step).ceil() as i64;
     let ground = |p: [f64; 2]| map.terrain.as_ref().map_or(0.0, |t| t.at(p));
@@ -159,12 +248,12 @@ pub struct Sward {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<TheMap>, table: Res<Table>, play: Option<Res<crate::play::Play>>, mut meshes: ResMut<Assets<Mesh>>, mut sward: Local<Sward>, mut found: Local<Option<Vec<usize>>>) {
+pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<TheMap>, table: Res<Table>, play: Option<Res<crate::play::Play>>, mut meshes: ResMut<Assets<Mesh>>, mut sward: Local<Sward>, mut index: Local<Option<Index>>) {
     let d = &defs.flora.grass;
     let map = &map.0;
-    // the lawns, found once
-    let lawns_all = found.get_or_insert_with(|| lawns(map)).clone();
-    if lawns_all.is_empty() {
+    // the lawns and obstacle index, built once
+    let index = index.get_or_insert_with(|| Index::new(map, d.patch * 4.0));
+    if index.lawns.is_empty() {
         return;
     }
     let Some(material) = table.handles.get(defs.materials.row(&d.material).map(|(r, _)| r).unwrap_or_default()).cloned() else { return };
@@ -175,7 +264,7 @@ pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<T
     let outer = d.rings.last().map_or(0.0, |r| r[0]);
     let n = (outer / d.patch).ceil() as i64;
     let (ci, cj) = ((cam[0] / d.patch).floor() as i64, (cam[1] / d.patch).floor() as i64);
-    let mut keep = vec![];
+    let mut keep = HashSet::new();
     for j in cj - n..=cj + n {
         for i in ci - n..=ci + n {
             let at = [i as f64 * d.patch, j as f64 * d.patch];
@@ -186,7 +275,7 @@ pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<T
             let near = player.filter(|q| (q[0] - mid[0]).abs() <= d.patch / 2.0 + d.trample && (q[1] - mid[1]).abs() <= d.patch / 2.0 + d.trample);
             let dug = hole.filter(|(q, r)| (q[0] - mid[0]).abs() <= d.patch / 2.0 + r && (q[1] - mid[1]).abs() <= d.patch / 2.0 + r);
             let tramp = near.or(dug.map(|h| h.0)).map(|q| [(q[0] / d.trample_step).round() as i64, (q[1] / d.trample_step).round() as i64]);
-            keep.push((i, j));
+            keep.insert((i, j));
             if let Some((was, t, _)) = sward.shown.get(&(i, j)) {
                 if *was == ring && *t == tramp {
                     continue;
@@ -196,7 +285,7 @@ pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<T
                 commands.entity(e).despawn();
             }
             let [_, density, wide] = d.rings[ring];
-            let (m, sky) = patch(map, &lawns_all, d, at, density, wide, near, dug);
+            let (m, sky) = patch(map, index, d, at, density, wide, near, dug);
             let e = if m.positions.is_empty() {
                 commands.spawn_empty().id()
             } else {

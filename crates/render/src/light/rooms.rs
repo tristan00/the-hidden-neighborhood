@@ -97,19 +97,125 @@ pub fn windows(map: &Map, d: &RoomsDef) -> Vec<([f64; 3], f64)> {
     out
 }
 
-pub fn spawn(commands: &mut Commands, map: &Map, d: &RoomsDef, planck: &PlanckDef) {
-    let c = blackbody(d.kelvin, planck);
-    for (at, lm, reach) in fixtures(map, d) {
-        commands.spawn((PointLight { intensity: lm as f32, range: reach as f32, color: Color::linear_rgb(c[0], c[1], c[2]), shadow_maps_enabled: false, ..default() }, Transform::from_translation(to_bevy(at)), Visibility::Hidden, Lamp));
-    }
-    for (at, per_lux) in windows(map, d) {
-        commands.spawn((PointLight { intensity: 0.0, range: d.window_reach as f32, shadow_maps_enabled: false, ..default() }, Transform::from_translation(to_bevy(at)), WindowDay(per_lux)));
-    }
+/// a streamed indoor light (ceiling fixture or window daylight), kept in a spatial grid so only
+/// lights near the active camera become live Bevy PointLight entities
+enum Spec {
+    Fixture { at: Vec3, lm: f32, reach: f32 },
+    Window { at: Vec3, per_lux: f64, reach: f32 },
 }
 
-/// the windows' daylight follows the day's
-pub fn daylight(now: Res<Lighting>, mut q: Query<(&mut PointLight, &WindowDay)>) {
-    for (mut l, w) in &mut q {
-        l.intensity = (w.0 * now.daylight_lux) as f32;
+const CELL_M: f32 = 24.0;
+const SPAWN_M: f32 = 48.0;
+const KEEP_M: f32 = 60.0;
+const MOVE_STEP_M: f32 = 4.0;
+
+struct Cell {
+    min_y: f32,
+    max_y: f32,
+    lights: Vec<Spec>,
+}
+
+#[derive(Resource)]
+pub struct RoomLights {
+    fixture_colour: Color,
+    cells: BTreeMap<(i32, i32), Cell>,
+    live: BTreeMap<(i32, i32), Vec<Entity>>,
+    last_cam: Option<Vec3>,
+    last_lux: f64,
+    last_lamps: bool,
+}
+
+fn cell_key(p: Vec3) -> (i32, i32) {
+    ((p.x / CELL_M).floor() as i32, (p.z / CELL_M).floor() as i32)
+}
+
+fn cell_dist(k: (i32, i32), cell: &Cell, cam: Vec3) -> f32 {
+    let cx = (k.0 as f32 + 0.5) * CELL_M;
+    let cz = (k.1 as f32 + 0.5) * CELL_M;
+    let dx = ((cam.x - cx).abs() - CELL_M * 0.5).max(0.0);
+    let dz = ((cam.z - cz).abs() - CELL_M * 0.5).max(0.0);
+    let dy = if cam.y < cell.min_y { cell.min_y - cam.y } else if cam.y > cell.max_y { cam.y - cell.max_y } else { 0.0 };
+    dx.hypot(dz).hypot(dy)
+}
+
+pub fn spawn(commands: &mut Commands, map: &Map, d: &RoomsDef, planck: &PlanckDef) {
+    let c = blackbody(d.kelvin, planck);
+    let mut cells: BTreeMap<(i32, i32), Cell> = BTreeMap::new();
+    let mut push = |p: Vec3, spec: Spec| {
+        let e = cells.entry(cell_key(p)).or_insert_with(|| Cell { min_y: p.y, max_y: p.y, lights: vec![] });
+        e.min_y = e.min_y.min(p.y);
+        e.max_y = e.max_y.max(p.y);
+        e.lights.push(spec);
+    };
+    for (at, lm, reach) in fixtures(map, d) {
+        let p = to_bevy(at);
+        push(p, Spec::Fixture { at: p, lm: lm as f32, reach: reach as f32 });
+    }
+    for (at, per_lux) in windows(map, d) {
+        let p = to_bevy(at);
+        push(p, Spec::Window { at: p, per_lux, reach: d.window_reach as f32 });
+    }
+    commands.insert_resource(RoomLights {
+        fixture_colour: Color::linear_rgb(c[0], c[1], c[2]),
+        cells,
+        live: BTreeMap::new(),
+        last_cam: None,
+        last_lux: f64::NAN,
+        last_lamps: false,
+    });
+}
+
+/// stream indoor lights around the main camera and keep their intensities synced to `Lighting`
+#[allow(clippy::type_complexity)]
+pub fn update(
+    mut commands: Commands,
+    now: Res<Lighting>,
+    cams: Query<&Transform, (With<Camera3d>, Without<crate::ui::minimap::PlanCamera>)>,
+    mut rooms: ResMut<RoomLights>,
+    mut win_q: Query<(&mut PointLight, &mut Visibility, &WindowDay)>,
+) {
+    let Some(cam) = cams.iter().next().map(|t| t.translation) else { return };
+    let lights_changed = rooms.last_lux != now.daylight_lux || rooms.last_lamps != now.lamps_on;
+    let moved = rooms.last_cam.is_none_or(|p| p.distance_squared(cam) >= MOVE_STEP_M * MOVE_STEP_M);
+    if !lights_changed && !moved {
+        return;
+    }
+    if moved {
+        let r = &mut *rooms;
+        let gone: Vec<(i32, i32)> = r.live.keys().filter(|&&k| cell_dist(k, &r.cells[&k], cam) > KEEP_M).copied().collect();
+        for k in gone {
+            for e in r.live.remove(&k).unwrap_or_default() {
+                commands.entity(e).despawn();
+            }
+        }
+        let lamp_vis = if now.lamps_on { Visibility::Inherited } else { Visibility::Hidden };
+        let day_vis = if now.daylight_lux > 0.0 { Visibility::Inherited } else { Visibility::Hidden };
+        let col = r.fixture_colour;
+        let want: Vec<(i32, i32)> = r.cells.iter().filter(|(&k, cell)| !r.live.contains_key(&k) && cell_dist(k, cell, cam) <= SPAWN_M).map(|(&k, _)| k).collect();
+        for k in want {
+            let mut ents = Vec::with_capacity(r.cells[&k].lights.len());
+            for s in &r.cells[&k].lights {
+                let e = match *s {
+                    Spec::Fixture { at, lm, reach } => commands
+                        .spawn((PointLight { intensity: lm, range: reach, color: col, shadow_maps_enabled: false, ..default() }, Transform::from_translation(at), lamp_vis, Lamp))
+                        .id(),
+                    Spec::Window { at, per_lux, reach } => commands
+                        .spawn((PointLight { intensity: (per_lux * now.daylight_lux) as f32, range: reach, shadow_maps_enabled: false, ..default() }, Transform::from_translation(at), day_vis, WindowDay(per_lux)))
+                        .id(),
+                };
+                ents.push(e);
+            }
+            r.live.insert(k, ents);
+        }
+        r.last_cam = Some(cam);
+    }
+    if lights_changed {
+        let day_vis = if now.daylight_lux > 0.0 { Visibility::Inherited } else { Visibility::Hidden };
+        for (mut l, mut v, w) in &mut win_q {
+            l.intensity = (w.0 * now.daylight_lux) as f32;
+            *v = day_vis;
+        }
+        rooms.last_lux = now.daylight_lux;
+        rooms.last_lamps = now.lamps_on;
     }
 }

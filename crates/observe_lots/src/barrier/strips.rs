@@ -110,7 +110,7 @@ pub(super) fn strips(w: &World, d: &Strip, keep_out: &geo::MultiPolygon) -> Opti
         if area < d.min_len * m.cell {
             continue;
         }
-        let poly = Mask::from_cells(&m, &part).polys(0.0);
+        let poly = Mask::cells_polys(&m, &part, 0.0);
         let Some((line, _)) = strip_line(d, area, &poly) else { continue };
         if !line.iter().all(|p| w.in_bounds(*p)) {
             continue;

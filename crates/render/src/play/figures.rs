@@ -10,7 +10,7 @@ use crate::material::Table;
 use crate::stream;
 use bevy::prelude::*;
 use render_figures::{lod, Animator, Figure, Motion, Track};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// one body as shown
 struct Body {
@@ -81,9 +81,10 @@ pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<
     let now = play.rec.sim.now();
     let ground = |p: [f64; 2]| play.rec.sim.map.terrain.as_ref().map_or(0.0, |t| t.at(p));
     let views = play.rec.sim.views();
+    let live_ids: HashSet<u32> = views.iter().map(|v| v.id).collect();
     let shown = &mut *shown;
     shown.bodies.retain(|id, b| {
-        let keep = views.iter().any(|v| v.id == *id);
+        let keep = live_ids.contains(id);
         if !keep {
             for (e, _) in b.parts.drain(..) {
                 commands.entity(e).despawn();
@@ -119,9 +120,18 @@ pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<
     }
 }
 
-/// the traffic's vehicles where the sim has them, each frame (the vehicle table read once)
+/// the traffic's vehicles where the sim has them, redrawn when sim time advances
 #[allow(clippy::too_many_arguments)]
-pub fn traffic(mut commands: Commands, play: Res<Play>, defs: Res<crate::defs::Defs>, table: Res<Table>, mut meshes: ResMut<Assets<Mesh>>, mut shown: ResMut<Shown>, mut vd: Local<Option<render_things::vehicle::Def>>, mut grid: Local<Option<render_kit::Grid>>) {
+pub fn traffic(mut commands: Commands, play: Res<Play>, defs: Res<crate::defs::Defs>, table: Res<Table>, mut meshes: ResMut<Assets<Mesh>>, mut shown: ResMut<Shown>, mut vd: Local<Option<render_things::vehicle::Def>>, mut grid: Local<Option<render_kit::Grid>>, mut last_t: Local<Option<f64>>) {
+    let now = play.rec.sim.now();
+    if *last_t == Some(now) {
+        return;
+    }
+    let t = &play.rec.sim.traffic;
+    if t.vehicles.is_empty() && shown.traffic.is_empty() {
+        *last_t = Some(now);
+        return;
+    }
     if vd.is_none() {
         match render_things::vehicle::Def::load() {
             Ok(d) => *vd = Some(d),
@@ -132,7 +142,6 @@ pub fn traffic(mut commands: Commands, play: Res<Play>, defs: Res<crate::defs::D
         }
     }
     let Some(d) = vd.as_ref() else { return };
-    let t = &play.rec.sim.traffic;
     let list: Vec<render_things::vehicle::Vehicle> = t
         .vehicles
         .iter()
@@ -144,19 +153,30 @@ pub fn traffic(mut commands: Commands, play: Res<Play>, defs: Res<crate::defs::D
         })
         .collect();
     if grid.is_none() {
-        *grid = play.rec.sim.map.terrain.as_ref().map(|t| render_kit::Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: t.z.clone() });
+        *grid = play.rec.sim.map.terrain.as_ref().map(|t| render_kit::Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: std::sync::Arc::from(t.z.as_slice()) });
     }
     let mut b = render_kit::Builder::new(grid.clone());
     render_things::vehicle::draw(&mut b, &list, d);
     let pieces = b.finish();
     let shown = &mut *shown;
     show(&mut commands, &mut meshes, &table, &defs, &mut shown.traffic, &pieces);
+    *last_t = Some(now);
 }
 
 /// the game's things that stand for map props, drawn in their state (lid open, knocked over) and
 /// redrawn when it changes (the static pieces leave these props out: stream::pieces `live`)
 #[allow(clippy::too_many_arguments)]
-pub fn things(mut commands: Commands, play: Res<Play>, defs: Res<crate::defs::Defs>, table: Res<Table>, mut meshes: ResMut<Assets<Mesh>>, mut shown: ResMut<Shown>, mut kit: Local<Option<render_things::Kit>>, mut grid: Local<Option<render_kit::Grid>>) {
+pub fn things(
+    mut commands: Commands,
+    play: Res<Play>,
+    defs: Res<crate::defs::Defs>,
+    table: Res<Table>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut shown: ResMut<Shown>,
+    mut kit: Local<Option<render_things::Kit>>,
+    mut grid: Local<Option<render_kit::Grid>>,
+    mut watch: Local<Option<Vec<(usize, Option<usize>, Option<String>)>>>,
+) {
     if kit.is_none() {
         match render_things::kit() {
             Ok(k) => *kit = Some(k),
@@ -169,22 +189,32 @@ pub fn things(mut commands: Commands, play: Res<Play>, defs: Res<crate::defs::De
     let Some(k) = kit.as_ref() else { return };
     let map = &play.rec.sim.map;
     if grid.is_none() {
-        *grid = map.terrain.as_ref().map(|t| render_kit::Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: t.z.clone() });
+        *grid = map.terrain.as_ref().map(|t| render_kit::Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: std::sync::Arc::from(t.z.as_slice()) });
     }
+    let watch = watch.get_or_insert_with(|| {
+        play.rec
+            .sim
+            .layer
+            .things
+            .iter()
+            .enumerate()
+            .filter_map(|(n, t)| {
+                let prop = render_things::prop_of(&t.from);
+                let row = defs.play.rows.get(&t.kind).filter(|_| t.from.is_empty()).cloned();
+                (prop.is_some() || row.is_some()).then_some((n, prop, row))
+            })
+            .collect()
+    });
     let shown = &mut *shown;
-    for (n, (t, state)) in play.rec.sim.layer.things.iter().zip(&play.rec.sim.things).enumerate() {
-        // a map prop, or a thing the game made (a home's bin, a pet's bowl) by its row
-        let prop = render_things::prop_of(&t.from);
-        let row = defs.play.rows.get(&t.kind).filter(|_| t.from.is_empty());
-        if prop.is_none() && row.is_none() {
-            continue;
-        }
+    for (n, prop, row) in watch.iter() {
+        let Some(t) = play.rec.sim.layer.things.get(*n) else { continue };
+        let Some(state) = play.rec.sim.things.get(*n) else { continue };
         let now = (state.lid > 0, state.tipped);
-        let entry = shown.things.entry(n).or_insert((None, vec![]));
+        let entry = shown.things.entry(*n).or_insert((None, vec![]));
         if entry.0 == Some(now) {
             continue;
         }
-        let drawn = match (prop, row) {
+        let drawn = match (*prop, row.as_deref()) {
             (Some(i), _) => render_things::prop_in_state(map, i, k, grid.as_ref(), now.0, now.1),
             (None, Some(r)) => render_things::thing_in_state(r, state.p, t.facing, k, grid.as_ref(), now.0, now.1),
             _ => continue,

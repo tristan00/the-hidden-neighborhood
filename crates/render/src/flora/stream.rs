@@ -48,11 +48,17 @@ pub fn stream(mut commands: Commands, view: Res<View>, defs: Res<Defs>, table: R
     if !jobs.is_empty() {
         f.builders.push(super::models::spawn(defs.clone(), d.clone(), f.season, jobs));
     }
-    for b in &f.builders {
-        if let Ok(r) = b.ready.lock() {
-            f.waiting.extend(r.try_iter());
+    // drain completed models and reap finished worker channels so builders never accumulate
+    f.builders.retain(|b| {
+        let Ok(r) = b.ready.lock() else { return false };
+        loop {
+            match r.try_recv() {
+                Ok(m) => f.waiting.push_back(m),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return true,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return false,
+            }
         }
-    }
+    });
     for _ in 0..d.builds_per_frame {
         let Some(m) = f.waiting.pop_front() else { break };
         let (k, parts) = upload(m, &table, &mut meshes);
@@ -80,14 +86,27 @@ pub fn stream(mut commands: Commands, view: Res<View>, defs: Res<Defs>, table: R
     }
     // cells well beyond go back to their far level alone
     let gone: Vec<(i64, i64)> = f.live.keys().filter(|c| dist(c) > reach * d.keep).copied().collect();
-    for c in gone {
-        for e in f.live.remove(&c).unwrap_or_default() {
-            commands.entity(e).despawn();
-        }
-        for &n in &f.cells[&c] {
-            for e in &f.far[n] {
-                commands.entity(*e).remove::<VisibilityRange>();
+    if !gone.is_empty() {
+        for c in gone {
+            for e in f.live.remove(&c).unwrap_or_default() {
+                commands.entity(e).despawn();
+            }
+            for &n in &f.cells[&c] {
+                for e in &f.far[n] {
+                    commands.entity(*e).remove::<VisibilityRange>();
+                }
             }
         }
+        // evict near/mid GPU meshes no active or wanted cell still references (far stays resident)
+        let mut used: std::collections::BTreeSet<super::models::Key> = std::collections::BTreeSet::new();
+        for c in f.live.keys().chain(&want) {
+            if let Some(list) = f.cells.get(c) {
+                for &n in list {
+                    used.insert(f.insts[n].key.clone());
+                }
+            }
+        }
+        f.models.retain(|(k, det), _| *det == Detail::Far || used.contains(k));
+        f.asked.retain(|(k, det)| *det == Detail::Far || used.contains(k));
     }
 }

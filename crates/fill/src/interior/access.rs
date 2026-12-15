@@ -5,18 +5,42 @@
 //! the walls the way crosses, widened to a corridor. What a cut leaves of a piece in bits goes to
 //! the new hall, so each piece stays one floor.
 
-use super::geom::area;
+use super::geom::{area, bbox};
 use super::partition::Piece;
 use geo::algorithm::buffer::{BufferStyle, LineCap, LineJoin};
 use geo::{BooleanOps, Buffer, Euclidean, InterpolatableLine, Length, LineString, MultiLineString, MultiPolygon};
 use map::gx;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
+
+struct Prep {
+    bb: [f64; 4],
+    buf: MultiPolygon,
+    edge: MultiLineString,
+}
+
+impl Prep {
+    fn of(poly: &MultiPolygon, tol: f64) -> Prep {
+        if poly.0.is_empty() {
+            return Prep { bb: [0.0; 4], buf: MultiPolygon(vec![]), edge: MultiLineString(vec![]) };
+        }
+        Prep {
+            bb: bbox(poly),
+            buf: poly.buffer_with_style(BufferStyle::new(tol).line_join(LineJoin::Bevel)),
+            edge: MultiLineString(poly.0.iter().map(|q| q.exterior().clone()).collect()),
+        }
+    }
+}
+
+fn bb_near(a: &[f64; 4], b: &[f64; 4], tol: f64) -> bool {
+    a[0] - tol <= b[2] && b[0] - tol <= a[2] && a[1] - tol <= b[3] && b[1] - tol <= a[3]
+}
 
 /// the longest stretch of `b`'s edge within `tol` of `a`: its length and middle
-fn shared(a: &MultiPolygon, b: &MultiPolygon, tol: f64) -> Option<(f64, geo::Coord)> {
-    let near = a.buffer_with_style(BufferStyle::new(tol).line_join(LineJoin::Bevel));
-    let edge = MultiLineString(b.0.iter().map(|q| q.exterior().clone()).collect());
-    let along = near.clip(&edge, false);
+fn shared_prep(a: &Prep, b: &Prep, tol: f64) -> Option<(f64, geo::Coord)> {
+    if a.buf.0.is_empty() || b.edge.0.is_empty() || !bb_near(&a.bb, &b.bb, tol) {
+        return None;
+    }
+    let along = a.buf.clip(&b.edge, false);
     let best = along.0.iter().max_by(|x, y| Euclidean.length(*x).total_cmp(&Euclidean.length(*y)))?;
     let m = best.point_at_ratio_from_start(&Euclidean, 0.5)?;
     Some((Euclidean.length(best), m.0))
@@ -27,12 +51,14 @@ fn shared(a: &MultiPolygon, b: &MultiPolygon, tol: f64) -> Option<(f64, geo::Coo
 /// the corridor's corners are mitred above this angle (radians). Returns
 /// the dwellings no way reaches.
 pub fn join(pieces: &mut Vec<Piece>, hall: &str, root: usize, wid: f64, tol: f64, miter: f64) -> usize {
-    let meets = |a: &MultiPolygon, b: &MultiPolygon| shared(a, b, tol).is_some_and(|(l, _)| l >= wid);
+    let meets = |a: &Prep, b: &Prep| shared_prep(a, b, tol).is_some_and(|(l, _)| l >= wid);
+    let mut prep: Vec<Prep> = pieces.iter().map(|pc| Prep::of(&pc.poly, tol)).collect();
+    let n0 = pieces.len();
+    let mut adj: Vec<Vec<usize>> = (0..n0).map(|i| (0..n0).filter(|&j| j != i && meets(&prep[i], &prep[j])).collect()).collect();
     let mut stuck = 0;
     let mut skip: Vec<bool> = vec![];
     for _ in 0..pieces.len() * 2 {
         let n = pieces.len();
-        let adj: Vec<Vec<usize>> = (0..n).map(|i| (0..n).filter(|j| *j != i && meets(&pieces[i].poly, &pieces[*j].poly)).collect()).collect();
         // the shared halls reached from the root through shared halls
         let mut reached = vec![false; n];
         let mut q = VecDeque::from([root]);
@@ -83,7 +109,7 @@ pub fn join(pieces: &mut Vec<Piece>, hall: &str, root: usize, wid: f64, tol: f64
             skip[goal] = true;
             continue;
         }
-        let mids: Vec<geo::Coord> = path.windows(2).filter_map(|w| shared(&pieces[w[0]].poly, &pieces[w[1]].poly, tol).map(|s| s.1)).collect();
+        let mids: Vec<geo::Coord> = path.windows(2).filter_map(|w| shared_prep(&prep[w[0]], &prep[w[1]], tol).map(|s| s.1)).collect();
         if mids.len() < 2 {
             stuck += 1;
             skip[goal] = true;
@@ -110,7 +136,30 @@ pub fn join(pieces: &mut Vec<Piece>, hall: &str, root: usize, wid: f64, tol: f64
             skip[goal] = true;
             continue;
         }
+        let new_i = pieces.len();
         pieces.push(Piece { kind: hall.into(), poly: cut, unit: None });
+        // refresh only the modified pieces and the newly added hall
+        let mut dirty: HashSet<usize> = crossed.iter().copied().collect();
+        dirty.insert(new_i);
+        for &i in &crossed {
+            prep[i] = Prep::of(&pieces[i].poly, tol);
+        }
+        prep.push(Prep::of(&pieces[new_i].poly, tol));
+        adj.push(vec![]);
+        let nn = pieces.len();
+        for i in 0..nn {
+            if dirty.contains(&i) {
+                adj[i] = (0..nn).filter(|&j| j != i && meets(&prep[i], &prep[j])).collect();
+            } else {
+                adj[i].retain(|j| !dirty.contains(j));
+                for &j in &dirty {
+                    if meets(&prep[i], &prep[j]) {
+                        adj[i].push(j);
+                    }
+                }
+                adj[i].sort_unstable();
+            }
+        }
     }
     stuck
 }

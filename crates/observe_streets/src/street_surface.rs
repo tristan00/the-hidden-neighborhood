@@ -471,6 +471,11 @@ pub fn run(w: &mut World) -> Result<()> {
     let (mut from_line, mut low_n, mut low_inferred) = (0, 0, 0);
     // (lowered, height, lowering inferred, height stated by a mapped kerb)
     type State = (bool, f64, bool, bool);
+    let eps_sq = gx::gd().eps_len.sqrt();
+    let islands_bb = geo::BoundingRect::bounding_rect(&islands);
+    let raised_bb = geo::BoundingRect::bounding_rect(&raised_at);
+    let drop_bbs: Vec<Option<geo::Rect>> = drops.iter().map(|x| geo::BoundingRect::bounding_rect(&x.0)).collect();
+    let in_bb = |bb: Option<geo::Rect>, p: P, pad: f64| bb.is_some_and(|r| p.x >= r.min().x - pad && p.x <= r.max().x + pad && p.y >= r.min().y - pad && p.y <= r.max().y + pad);
     for p in &clip.0 {
         for ring in std::iter::once(p.exterior()).chain(p.interiors()) {
             let mut pts: Vec<P> = vec![];
@@ -498,16 +503,17 @@ pub fn run(w: &mut World) -> Result<()> {
                 let m = gx::lerp(s[0], s[1], 0.5);
                 let mp = geo::Point(m);
                 // the map edge is not a curb
-                let on_edge = (m.x.abs() - w.half).abs() < gx::gd().eps_len.sqrt() || (m.y.abs() - w.half).abs() < gx::gd().eps_len.sqrt();
-                let curbed = !on_edge && (islands.intersects(&geo::Buffer::buffer(&mp, gx::gd().eps_len.sqrt())) || edge_idx.near(m, d.curb_reach).is_some_and(|(_, _, ei)| w.net.edges[ei].curbed));
+                let on_edge = (m.x.abs() - w.half).abs() < eps_sq || (m.y.abs() - w.half).abs() < eps_sq;
+                let near_island = in_bb(islands_bb, m, eps_sq) && islands.intersects(&geo::Buffer::buffer(&mp, eps_sq));
+                let curbed = !on_edge && (near_island || edge_idx.near(m, d.curb_reach).is_some_and(|(_, _, ei)| w.net.edges[ei].curbed));
                 if !curbed {
                     flush(&mut cur, cur_st, &mut curbs);
                     continue;
                 }
                 // a mapped kerb line here says what it is
                 let line = kerb_idx.near(m, d.kerb.reach).map(|(_, _, i)| &kerb_lines[i]);
-                let stated_raised = line.is_some_and(|k| k.1 == Some(false)) || raised_at.contains(&mp);
-                let drop = drops.iter().filter(|x| x.0.contains(&mp)).min_by_key(|x| x.2);
+                let stated_raised = line.is_some_and(|k| k.1 == Some(false)) || (in_bb(raised_bb, m, 0.0) && raised_at.contains(&mp));
+                let drop = drops.iter().zip(&drop_bbs).filter(|(x, bb)| in_bb(**bb, m, 0.0) && x.0.contains(&mp)).map(|(x, _)| x).min_by_key(|x| x.2);
                 let st: State = match (line.and_then(|k| k.1), drop) {
                     (Some(true), _) => (true, line.and_then(|k| k.2).unwrap_or(d.lowered_height), false, line.and_then(|k| k.2).is_some()),
                     (_, Some(x)) if !(x.2 && stated_raised) && !(line.is_some_and(|k| k.1 == Some(false))) => (true, x.1.unwrap_or(d.lowered_height), x.2, false),
@@ -674,10 +680,18 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.infer("shopfront paving between the sidewalk and the wall (imagery paved or hidden)", shop.0.len());
     push(w, &usual_walk, &shop, 0.0, true, "street");
     // the colour each street surface shows in the orthophoto
+    let colours: Vec<Vec<u8>> = {
+        use rayon::prelude::*;
+        (n0..w.map.surfaces.len())
+            .into_par_iter()
+            .map(|i| {
+                let m = gx::poly_of(&w.map.surfaces[i].rings);
+                crate::street_tone::colour(w, &d.tone, &m)
+            })
+            .collect()
+    };
     let mut coloured = 0;
-    for i in n0..w.map.surfaces.len() {
-        let m = gx::poly_of(&w.map.surfaces[i].rings);
-        let c = crate::street_tone::colour(w, &d.tone, &m);
+    for (i, c) in (n0..w.map.surfaces.len()).zip(colours) {
         coloured += !c.is_empty() as usize;
         w.map.surfaces[i].colour = c;
     }

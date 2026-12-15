@@ -100,7 +100,7 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         let mask = map::grid::Mask { nx: n, ny: n, x0: -w.half, y0: -w.half, cell: d.block, v: wooded };
         for part in mask.parts() {
-            let m = map::grid::Mask::from_cells(&mask, &part).polys(0.0);
+            let m = map::grid::Mask::cells_polys(&mask, &part, 0.0);
             let open = gx::minus(&gx::inter(&m, &w.bounds), &closed);
             if open.unsigned_area() >= d.min_area && !bodies.iter().any(|b| gx::inter(&b.0, &open).unsigned_area() > 0.5 * open.unsigned_area()) {
                 bodies.push((open, "canopy".into(), String::new()));

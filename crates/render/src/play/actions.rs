@@ -84,7 +84,7 @@ pub fn load(play: &mut Play, explored: &mut Explored, folder: &std::path::Path, 
     .ok_or_else(|| anyhow::anyhow!("no save in {}", folder.display()))?;
     let text = std::fs::read_to_string(&path)?;
     let s = &play.rec.sim;
-    play.rec = log::resume(s.map.clone(), s.layer.clone(), &play.files, &text)?;
+    play.rec = log::resume(std::sync::Arc::clone(&s.map), s.layer.clone(), &play.files, &text)?;
     play.rec.sim.watch = true;
     explored.load(&path.with_extension(fog_ext));
     play.goal = None;

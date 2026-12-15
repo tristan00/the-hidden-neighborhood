@@ -32,7 +32,7 @@ fn curve(d: &Def, dist: f64) -> f64 {
 }
 
 fn grid(t: &Terrain) -> Grid {
-    Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: t.z.clone() }
+    Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: std::sync::Arc::from(t.z.as_slice()) }
 }
 
 /// the backdrop's ground: each grid cell not wholly inside the map square, `drop` under its height

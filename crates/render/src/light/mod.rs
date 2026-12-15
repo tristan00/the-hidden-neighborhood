@@ -134,7 +134,7 @@ pub fn plugin(app: &mut App, d: &LightDef) {
         .insert_resource(ClearColor(Color::BLACK))
         .init_resource::<Lighting>()
         .add_systems(Startup, spawn)
-        .add_systems(PostUpdate, (follow.run_if(resource_exists_and_changed::<Conditions>), rooms::daylight.after(follow)));
+        .add_systems(PostUpdate, (follow.run_if(resource_exists_and_changed::<Conditions>), rooms::update.after(follow)));
 }
 
 /// the camera's light handling, the same for every view: HDR with AgX tone mapping, the exposure

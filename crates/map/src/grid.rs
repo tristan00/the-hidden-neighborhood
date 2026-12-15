@@ -82,9 +82,18 @@ impl Mask {
         let inf = 1e20;
         let (nx, ny) = (self.nx, self.ny);
         let mut f: Vec<f64> = self.v.iter().map(|&x| if x == target { 0.0 } else { inf }).collect();
-        let pass = |f: &mut [f64], n: usize, stride: usize, start: usize| {
-            let g: Vec<f64> = (0..n).map(|i| f[start + i * stride]).collect();
-            let (mut v, mut z) = (vec![0usize; n], vec![0f64; n + 1]);
+        let max_n = nx.max(ny);
+        let mut g = vec![0.0f64; max_n];
+        let mut v = vec![0usize; max_n];
+        let mut z = vec![0.0f64; max_n + 1];
+        let pass = |f: &mut [f64], n: usize, stride: usize, start: usize, g: &mut [f64], v: &mut [usize], z: &mut [f64]| {
+            if n == 0 {
+                return;
+            }
+            for i in 0..n {
+                g[i] = f[start + i * stride];
+            }
+            v[0] = 0;
             let mut k = 0;
             z[0] = -inf;
             z[1] = inf;
@@ -118,10 +127,10 @@ impl Mask {
             }
         };
         for j in 0..ny {
-            pass(&mut f, nx, 1, j * nx);
+            pass(&mut f, nx, 1, j * nx, &mut g, &mut v, &mut z);
         }
         for i in 0..nx {
-            pass(&mut f, ny, nx, i);
+            pass(&mut f, ny, nx, i, &mut g, &mut v, &mut z);
         }
         f
     }
@@ -171,20 +180,25 @@ impl Mask {
             while let Some(k) = stack.pop() {
                 part.push(k);
                 let (i, j) = (k % self.nx, k / self.nx);
-                let mut nb = vec![];
+                let mut nb = [0usize; 4];
+                let mut nn = 0;
                 if i > 0 {
-                    nb.push(k - 1);
+                    nb[nn] = k - 1;
+                    nn += 1;
                 }
                 if i + 1 < self.nx {
-                    nb.push(k + 1);
+                    nb[nn] = k + 1;
+                    nn += 1;
                 }
                 if j > 0 {
-                    nb.push(k - self.nx);
+                    nb[nn] = k - self.nx;
+                    nn += 1;
                 }
                 if j + 1 < self.ny {
-                    nb.push(k + self.nx);
+                    nb[nn] = k + self.nx;
+                    nn += 1;
                 }
-                for n in nb {
+                for &n in &nb[..nn] {
                     if self.v[n] && !seen[n] {
                         seen[n] = true;
                         stack.push(n);
@@ -202,9 +216,91 @@ impl Mask {
         }
         m
     }
+    /// a tight sub-mask covering `cells` padded by `pad` cells (clamped to `o`'s window, so
+    /// window-edge erosion semantics stay identical), and its (i0, j0) origin in `o`
+    pub fn crop(o: &Mask, cells: &[usize], pad: usize) -> (Mask, usize, usize) {
+        if cells.is_empty() || o.nx == 0 || o.ny == 0 {
+            return (Mask::empty(0, 0, o.x0, o.y0, o.cell), 0, 0);
+        }
+        let (mut i0, mut j0, mut i1, mut j1) = (usize::MAX, usize::MAX, 0usize, 0usize);
+        for &k in cells {
+            let (i, j) = (k % o.nx, k / o.nx);
+            i0 = i0.min(i);
+            j0 = j0.min(j);
+            i1 = i1.max(i);
+            j1 = j1.max(j);
+        }
+        let i0 = i0.saturating_sub(pad);
+        let j0 = j0.saturating_sub(pad);
+        let i1 = (i1 + pad).min(o.nx - 1);
+        let j1 = (j1 + pad).min(o.ny - 1);
+        let (nx, ny) = (i1 - i0 + 1, j1 - j0 + 1);
+        let mut m = Mask::empty(nx, ny, o.x0 + i0 as f64 * o.cell, o.y0 + j0 as f64 * o.cell, o.cell);
+        for &k in cells {
+            let (i, j) = (k % o.nx - i0, k / o.nx - j0);
+            m.v[j * nx + i] = true;
+        }
+        (m, i0, j0)
+    }
+    /// `cells` from `o` directly as simplified polygons, without allocating a full-grid mask
+    pub fn cells_polys(o: &Mask, cells: &[usize], tol: f64) -> MultiPolygon {
+        if cells.is_empty() {
+            return gx::empty();
+        }
+        let (m, _, _) = Mask::crop(o, cells, 0);
+        m.polys(tol)
+    }
     /// the mask as polygons, its cell steps simplified away within `tol` metres
     pub fn polys(&self, tol: f64) -> MultiPolygon {
-        let r = gx::grid_region(self.nx, self.ny, self.x0, self.y0, self.cell, |i, j| self.v[j * self.nx + i]);
+        let (mut i0, mut j0, mut i1, mut j1) = (usize::MAX, usize::MAX, 0usize, 0usize);
+        for j in 0..self.ny {
+            let row = j * self.nx;
+            for i in 0..self.nx {
+                if self.v[row + i] {
+                    i0 = i0.min(i);
+                    j0 = j0.min(j);
+                    i1 = i1.max(i);
+                    j1 = j1.max(j);
+                }
+            }
+        }
+        if i0 > i1 {
+            return gx::empty();
+        }
+        let (nx, ny) = (i1 - i0 + 1, j1 - j0 + 1);
+        let r = gx::grid_region(nx, ny, self.x0 + i0 as f64 * self.cell, self.y0 + j0 as f64 * self.cell, self.cell, |i, j| self.v[(j0 + j) * self.nx + (i0 + i)]);
         gx::clean(r.simplify(tol))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crop_shrink_matches_full_mask_including_window_edge() {
+        let mut m = Mask::empty(40, 40, 0.0, 0.0, 1.0);
+        // component touching left edge (i=0) and an interior component
+        for j in 5..15 {
+            for i in 0..10 {
+                m.v[j * 40 + i] = true;
+            }
+        }
+        for j in 22..32 {
+            for i in 20..30 {
+                m.v[j * 40 + i] = true;
+            }
+        }
+        for part in m.parts() {
+            let full = Mask::from_cells(&m, &part).shrink(2.0);
+            let (cropped, i0, j0) = Mask::crop(&m, &part, 1);
+            let shrunk = cropped.shrink(2.0);
+            for j in 0..m.ny {
+                for i in 0..m.nx {
+                    let got = i >= i0 && i < i0 + shrunk.nx && j >= j0 && j < j0 + shrunk.ny && shrunk.v[(j - j0) * shrunk.nx + (i - i0)];
+                    assert_eq!(got, full.v[j * m.nx + i], "mismatch at ({i},{j})");
+                }
+            }
+        }
     }
 }

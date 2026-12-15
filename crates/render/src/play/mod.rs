@@ -33,9 +33,10 @@ use map::game::GameLayer;
 use serde::Deserialize;
 use sim::act::Command;
 use sim::body::Gait;
-use sim::replay::log::{self, Recorder};
+use sim::replay::log::Recorder;
 use sim::world::{Spawn, Weather};
 use sim::Spec;
+use std::sync::Arc;
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -193,7 +194,7 @@ impl Play {
 /// the play layer added to the window's app, when the map has a game layer: `files` are the map
 /// and game files' text hashes (log::files), `saves` the map's saves folder
 #[allow(clippy::too_many_arguments)]
-pub fn start(app: &mut App, map: &map::schema::Map, mut layer: GameLayer, files: String, saves: &std::path::Path, boot: &boot::Boot, conditions: &Conditions, cam: &Cam, d: &PlayDef) -> Result<()> {
+pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, files: String, saves: &std::path::Path, boot: &boot::Boot, conditions: &Conditions, cam: &Cam, d: &PlayDef) -> Result<()> {
     let t = &conditions.time;
     let air = map.season.as_ref().and_then(|s| s.temp_c.get(month(t.year, t.day) - 1).copied());
     let rain = conditions.weather.wet > 0.0;
@@ -204,11 +205,11 @@ pub fn start(app: &mut App, map: &map::schema::Map, mut layer: GameLayer, files:
     let player = Spawn { kind, at: [cam.x, cam.y], age: d.player_age, name: d.player_name.clone(), ..Default::default() };
     let base = boot.scenario()?.unwrap_or_else(|| Spec { start: stamp(t.year, t.day, t.minutes_utc), weather: air.map(|air_c| Weather { air_c, rain }), ..Default::default() });
     let spec = Spec { seed: boot.seed.unwrap_or(d.seed), player: Some(player), ..base };
-    let mut rec = Recorder::of(map.clone(), layer, files.clone(), spec)?;
+    let mut explored = explore::Explored::new(map.meta.half_size, d.explore_cell);
+    let mut rec = Recorder::of(map, layer, files.clone(), spec)?;
     rec.sim.watch = true;
     let weather = render_figures::Weather { air_c: air.unwrap_or(d.unstated_air_c), rain };
     let mut play = Play { rec, files, speed: d.start_speed, owed: 0.0, goal: None, follow: None, last_cam: None, weather, marker: None, pending: vec![], paused: false, sneaking: false, sneak_toggled: false, last_health: 1.0, hurt_at: None, journal_read: 0, feed: vec![] };
-    let mut explored = explore::Explored::new(map.meta.half_size, d.explore_cell);
     if let Some(slot) = &boot.load {
         actions::load(&mut play, &mut explored, saves, Some(slot), &d.fog_ext)?;
     }
@@ -220,13 +221,6 @@ pub fn start(app: &mut App, map: &map::schema::Map, mut layer: GameLayer, files:
         .add_systems(Update, (actions::keys, keys, click, explore::click, step, pulse, figures::draw, figures::traffic, figures::things, lights, readout, overlay::update).chain().after(crate::camera::controls::steer).before(crate::camera::controls::place))
         .add_systems(Update, (explore::spawn, explore::follow.after(crate::ui::minimap::follow), reach::keys, reach::draw, overlay::cues, below::draw));
     Ok(())
-}
-
-/// the map and game files' hashes, as a save names them (their text is read once here)
-pub fn files(map: &std::path::Path) -> Result<String> {
-    let m = std::fs::read_to_string(map)?;
-    let g = std::fs::read_to_string(map.with_file_name("game.json"))?;
-    Ok(log::files(&m, &g))
 }
 
 fn spawn_readout(mut commands: Commands, defs: Res<Defs>) {
@@ -296,14 +290,14 @@ fn step(mut commands: Commands, time: Res<Time<Real>>, defs: Res<Defs>, mut view
     let here = [view.cam.x, view.cam.y];
     let play = &mut *play;
     let player = play.rec.sim.player.map(|i| play.rec.sim.agents[i].id);
-    let me = play.rec.sim.views().into_iter().find(|v| Some(v.id) == player);
+    let me_p = play.rec.sim.player.map(|i| &play.rec.sim.agents[i]).filter(|a| a.present).map(|a| a.body.p);
     // in flight the camera is free: the player stands still where it was left
     let on_foot = view.mode != Mode::Fly && view.cam.top.is_none();
     let mut cmds = vec![];
-    if let (Some(me), true) = (&me, on_foot) {
+    if let (Some(me_p), true) = (me_p, on_foot) {
         let walk = defs.controls.walk_speed;
         let (dir, fast) = if let Some(g) = &mut play.goal {
-            let off = [g.p[0] - me.p[0], g.p[1] - me.p[1]];
+            let off = [g.p[0] - me_p[0], g.p[1] - me_p[1]];
             let dist = off[0].hypot(off[1]);
             if dist < g.best - d.stuck_m {
                 (g.best, g.since) = (dist, 0.0);
@@ -349,9 +343,9 @@ fn step(mut commands: Commands, time: Res<Time<Real>>, defs: Res<Defs>, mut view
         play.owed = 0.0;
     }
     let target = play.follow.or(player.filter(|_| on_foot));
-    if let Some(v) = play.rec.sim.views().into_iter().find(|v| Some(v.id) == target) {
-        view.cam.x = v.p[0];
-        view.cam.y = v.p[1];
+    if let Some(a) = target.and_then(|id| play.rec.sim.agents.iter().find(|a| a.present && a.id == id)) {
+        view.cam.x = a.body.p[0];
+        view.cam.y = a.body.p[1];
     } else if play.follow.is_some() {
         play.follow = None;
     }

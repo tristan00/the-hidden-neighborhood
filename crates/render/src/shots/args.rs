@@ -60,18 +60,21 @@ pub fn locate(root: &Path, t: &str) -> Result<PathBuf> {
     bail!("no map at {t} (a build directory, a map.json, or a build name under out/)")
 }
 
-pub fn read_map(p: &Path) -> Result<map::schema::Map> {
-    serde_json::from_str(&std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?).with_context(|| format!("parsing {}", p.display()))
+pub fn read_map(p: &Path) -> Result<(map::schema::Map, String)> {
+    let s = std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?;
+    let m = serde_json::from_str(&s).with_context(|| format!("parsing {}", p.display()))?;
+    Ok((m, s))
 }
 
 /// the game layer written beside the map (game.json), where there is one
-pub fn read_game(map: &Path) -> Result<Option<map::game::GameLayer>> {
+pub fn read_game(map: &Path) -> Result<Option<(map::game::GameLayer, String)>> {
     let p = map.with_file_name("game.json");
     if !p.exists() {
         return Ok(None);
     }
     let s = std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
-    Ok(Some(serde_json::from_str(&s).with_context(|| format!("parsing {}", p.display()))?))
+    let g = serde_json::from_str(&s).with_context(|| format!("parsing {}", p.display()))?;
+    Ok(Some((g, s)))
 }
 
 #[derive(Deserialize)]
@@ -100,16 +103,17 @@ struct Pose {
 const USAGE: &str = "usage: mapview <map dir | map.json | build name> [--shot file.png | --poses list.json [--bench N]] [--size WxH] [--cam x,y,yaw,pitch[,z]] [--abs] [--top] [--span M] [--fov DEG] [--hour H] [--day-of-year D] [--when 'YYYY-MM-DD hh:mm:ss+hh:mm'] [--weather NAME] [--materials] [--figures list.json]";
 
 /// the start camera is the map's own (Cam::start) unless --cam gives one; the caller sets the
-/// ground under it
-pub fn parse(args: &[String], root: &Path, defs: &Defs) -> Result<Args> {
+/// ground under it. Reads map.json once and returns the parsed map and raw text alongside Args.
+pub fn parse(args: &[String], root: &Path, defs: &Defs) -> Result<(Args, map::schema::Map, String)> {
     let Some(target) = args.first().filter(|a| !a.starts_with("--")) else { bail!(USAGE) };
     let map = locate(root, target)?;
+    let (loaded, map_text) = read_map(&map)?;
     let c = &defs.camera;
     let num = |k: &str| -> Result<Option<f64>> { arg(args, k).map(|v| v.parse::<f64>().with_context(|| format!("{k} {v}"))).transpose() };
     let fov = num("--fov")?.unwrap_or(c.fov);
     let mut cam = match arg(args, "--cam") {
         Some(s) => Cam::of(&s.split(',').map(|x| x.trim().parse()).collect::<Result<Vec<f64>, _>>().context("--cam is x,y,yaw,pitch[,z]")?, c.eye)?,
-        None => Cam::start(&read_map(&map)?, c.eye),
+        None => Cam::start(&loaded, c.eye),
     };
     cam.absolute = args.iter().any(|a| a == "--abs");
     if args.iter().any(|a| a == "--top") {
@@ -150,5 +154,5 @@ pub fn parse(args: &[String], root: &Path, defs: &Defs) -> Result<Args> {
         None
     };
     let bench = arg(args, "--bench").map(str::parse).transpose().context("--bench N")?.unwrap_or(0);
-    Ok(Args { map, cam, fov, size, when, shots, bench, sheet: args.iter().any(|a| a == "--materials"), figures: arg(args, "--figures").map(PathBuf::from) })
+    Ok((Args { map, cam, fov, size, when, shots, bench, sheet: args.iter().any(|a| a == "--materials"), figures: arg(args, "--figures").map(PathBuf::from) }, loaded, map_text))
 }

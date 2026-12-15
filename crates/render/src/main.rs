@@ -43,12 +43,13 @@ use camera::{collide::Solids, Cam, Mode};
 use defs::Defs;
 use light::Conditions;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 use stream::{stats::Stats, Chunks, Detail};
 
 /// the map being shown
 #[derive(Resource)]
-pub struct TheMap(pub map::schema::Map);
+pub struct TheMap(pub Arc<map::schema::Map>);
 
 /// the lens: vertical field of view (degrees) and how far anything is drawn (m)
 #[derive(Resource)]
@@ -63,8 +64,12 @@ fn main() -> Result<()> {
     map::defs::init(&root);
     let defs = Defs::load()?;
     defs.materials.check()?;
-    let mut a = shots::args::parse(&argv, &root, &defs)?;
-    let map = shots::args::read_map(&a.map)?;
+    let (mut a, map, map_text) = shots::args::parse(&argv, &root, &defs)?;
+    let map = Arc::new(map);
+    let game_loaded = shots::args::read_game(&a.map)?;
+    let files_hash = game_loaded.as_ref().map(|(_, gt)| sim::replay::log::files(&map_text, gt));
+    drop(map_text);
+    let mut layer = game_loaded.map(|(g, _)| g);
     let ground = |c: &mut Cam| c.ground = map.terrain.as_ref().map_or(0.0, |t| t.at([c.x, c.y]));
     let sheet = &defs.materials.sheet;
     let conditions = light::conditions(&defs, &map.meta, a.when.day, a.when.hour, a.when.utc.as_deref(), a.when.weather.as_deref())?;
@@ -72,7 +77,7 @@ fn main() -> Result<()> {
     let dry = light::season::dry(&conditions.time, map.season.as_ref());
     let pieces = if a.sheet { shots::sheet::pieces(&defs.materials, sheet) } else {
         let draw = stream::Draw { season, dry, wet: conditions.weather.wet > 0.0, year: conditions.time.year, live: a.shots.is_none(), trees: a.shots.is_some() };
-        let mut all = stream::pieces(&map, shots::args::read_game(&a.map)?.as_ref(), &defs, &draw)?;
+        let mut all = stream::pieces(&map, layer.as_ref(), &defs, &draw)?;
         if let Some(list) = &a.figures {
             // bodies posed into the frames, dressed for the render's month (shots/figures.rs)
             let t = &conditions.time;
@@ -148,14 +153,13 @@ fn main() -> Result<()> {
                 app.add_systems(Startup, flora::start_system.after(table));
             }
             // the named viewpoints and route markers of the map and its game layer
-            let layer = shots::args::read_game(&a.map)?;
             let found = camera::views::find(&map, layer.as_ref(), &defs.camera.views);
             app.insert_resource(camera::views::Views::new(found)).init_resource::<camera::zoom::Zoom>().add_systems(Update, (camera::views::keys.before(camera::controls::steer), camera::views::markers, camera::zoom::wheel.before(camera::controls::place)));
             // the game's sim, live, where the map has a game layer
-            if let Some(layer) = layer {
+            if let (Some(layer), Some(files)) = (layer.take(), files_hash) {
                 let boot = play::boot::Boot::parse(&argv)?;
                 let saves = a.map.parent().unwrap_or(std::path::Path::new(".")).join(&defs.play.saves);
-                play::start(&mut app, &map, layer, play::files(&a.map)?, &saves, &boot, &conditions, &c, &defs.play)?;
+                play::start(&mut app, Arc::clone(&map), layer, files, &saves, &boot, &conditions, &c, &defs.play)?;
             }
             ui::plugin(&mut app);
             audio::plugin(&mut app);

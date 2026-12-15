@@ -191,7 +191,8 @@ pub fn run(c: &mut Ctx, w: &WildlifeDef) -> Result<()> {
     let mut taken: Vec<String> = vec![];
     for (ki, kg) in kingdoms.iter_mut().enumerate() {
         let cells: Vec<usize> = (0..g.f.len()).filter(|k| ward[*k] == ki as u32).collect();
-        kg.rings = gx::rings_of(&Mask::from_cells(&Mask::empty(g.f.nx, g.f.ny, g.f.x0, g.f.y0, g.f.cell), &cells).polys(d.simplify_m));
+        let template = Mask::empty(g.f.nx, g.f.ny, g.f.x0, g.f.y0, g.f.cell);
+        kg.rings = gx::rings_of(&Mask::cells_polys(&template, &cells, d.simplify_m));
         let mut bound: BTreeMap<usize, usize> = BTreeMap::new();
         for k in &cells {
             if let Some(s) = street[*k] {

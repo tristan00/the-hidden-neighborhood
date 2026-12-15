@@ -124,14 +124,16 @@ pub fn run(w: &mut World, md: &MDef, rgb: &dyn Fn(P) -> Option<[f64; 3]>, out: &
         let n = gx::perp(t);
         let a = gx::add(c0, gx::mul(n, -e.hw[1]));
         let b = gx::add(c0, gx::mul(n, e.hw[0]));
+        let edge_len = gx::length(&e.pts);
         let k = ((e.hw[0] + e.hw[1]) / md.lines.across).ceil() as usize;
         let sample = |off: f64| -> Vec<[f64; 3]> {
             let mut v = vec![];
-            for i in 0..=k {
-                for jj in 0..=(d.width / md.lines.across) as usize {
-                    let along = off - d.width / 2.0 + jj as f64 * md.lines.across;
-                    let (cc, tt) = gx::along(&e.pts, (s + along).clamp(0.0, gx::length(&e.pts)));
-                    if let Some(c) = rgb(gx::add(cc, gx::mul(gx::perp(tt), -e.hw[1] + i as f64 * md.lines.across))) {
+            for jj in 0..=(d.width / md.lines.across) as usize {
+                let along = off - d.width / 2.0 + jj as f64 * md.lines.across;
+                let (cc, tt) = gx::along(&e.pts, (s + along).clamp(0.0, edge_len));
+                let nn = gx::perp(tt);
+                for i in 0..=k {
+                    if let Some(c) = rgb(gx::add(cc, gx::mul(nn, -e.hw[1] + i as f64 * md.lines.across))) {
                         v.push(c);
                     }
                 }

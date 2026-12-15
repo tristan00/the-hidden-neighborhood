@@ -20,6 +20,7 @@ use map::game::GameLayer;
 use map::schema::Map;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// what a run starts from (besides the map and the game layer)
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -163,7 +164,7 @@ pub struct View {
 }
 
 pub struct Sim {
-    pub map: Map,
+    pub map: Arc<Map>,
     pub layer: GameLayer,
     pub spec: Spec,
     pub clock: Clock,
@@ -189,7 +190,8 @@ pub struct Sim {
 }
 
 impl Sim {
-    pub fn new(map: Map, layer: GameLayer, spec: Spec) -> Result<Sim> {
+    pub fn new(map: impl Into<Arc<Map>>, layer: GameLayer, spec: Spec) -> Result<Sim> {
+        let map = map.into();
         let clock = Clock::new(&spec.start, map.meta.lat, map.meta.lon)?;
         let mut things = vec![];
         let mut sizes = vec![];
