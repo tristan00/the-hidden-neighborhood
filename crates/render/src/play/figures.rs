@@ -354,7 +354,7 @@ pub fn things(
     table: Res<Table>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut shown: ResMut<Shown>,
-    mut kit: Local<Option<render_things::Kit>>,
+    mut kit: Local<Option<&'static render_things::Kit>>,
     mut watch: Local<Option<ThingWatch>>,
     mut last: Local<Option<(u64, [i64; 2])>>,
 ) {
@@ -367,7 +367,7 @@ pub fn things(
             }
         }
     }
-    let Some(k) = kit.as_ref() else { return };
+    let Some(k) = *kit else { return };
     let cam = [view.cam.x, view.cam.y];
     let key = (play.rec.sim.clock.tick, [cam[0].floor() as i64, cam[1].floor() as i64]);
     if *last == Some(key) {

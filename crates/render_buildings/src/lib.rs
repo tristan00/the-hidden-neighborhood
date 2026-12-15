@@ -109,8 +109,8 @@ pub fn exterior_pieces_in(map: &Map, ground: Option<&Grid>, year: Option<i64>) -
     pieces_in_mode(map, ground, year, false)
 }
 
-/// load the shared part kit for building elements and interior furniture
-pub fn element_kit() -> Result<render_kit::parts::Kit> {
+/// load the shared part kit for building elements and interior furniture (cached once per process)
+pub fn element_kit() -> Result<&'static render_kit::parts::Kit> {
     element::load()
 }
 

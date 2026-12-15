@@ -1852,10 +1852,10 @@ size = [0.12, 0.12, 0.05]
 material = "foliage/oval"
 parts = [
   { shape = "box", at = [0, 0, 0], size = ["w", 0.0, 0.024], turn = "i / 2", colour = [82, 124, 56], repeat = { n = 2 } },
-  { shape = "disc", axis = "z", at = [0.022, 0.012, 0.036], r = 0.013, sides = 5, size = [0, 0, 0.003], material = "foliage", colour = [245, 245, 238] },
-  { shape = "disc", axis = "z", at = [0.022, 0.012, 0.039], r = 0.005, sides = 4, size = [0, 0, 0.002], material = "foliage", colour = [235, 195, 45] },
-  { shape = "disc", axis = "z", at = [-0.020, -0.014, 0.031], r = 0.011, sides = 5, size = [0, 0, 0.003], material = "foliage", colour = [245, 245, 238] },
-  { shape = "disc", axis = "z", at = [-0.020, -0.014, 0.034], r = 0.0045, sides = 4, size = [0, 0, 0.002], material = "foliage", colour = [235, 195, 45] },
+  { shape = "disc", axis = "z", at = [0.022, 0.012, 0.036], r = 0.013, sides = 4, size = [0, 0, 0], material = "foliage", colour = [245, 245, 238] },
+  { shape = "disc", axis = "z", at = [0.022, 0.012, 0.039], r = 0.005, sides = 3, size = [0, 0, 0], material = "foliage", colour = [235, 195, 45] },
+  { shape = "disc", axis = "z", at = [-0.020, -0.014, 0.031], r = 0.011, sides = 4, size = [0, 0, 0], material = "foliage", colour = [245, 245, 238] },
+  { shape = "disc", axis = "z", at = [-0.020, -0.014, 0.034], r = 0.0045, sides = 3, size = [0, 0, 0], material = "foliage", colour = [235, 195, 45] },
 ]
 # a white clover patch: low sunlit leafy tuft with delicate ivory flower heads
 [kind.clover]
@@ -1863,8 +1863,8 @@ size = [0.22, 0.22, 0.055]
 material = "foliage/oval"
 parts = [
   { shape = "box", at = [0, 0, 0], size = ["w", 0.0, 0.036], turn = "i / 2", colour = [78, 122, 58], repeat = { n = 2 } },
-  { shape = "disc", axis = "z", at = [0.04, 0.024, 0.042], r = 0.011, sides = 5, size = [0, 0, 0.006], material = "foliage", colour = [238, 236, 224] },
-  { shape = "disc", axis = "z", at = [-0.045, -0.018, 0.038], r = 0.010, sides = 5, size = [0, 0, 0.005], material = "foliage", colour = [238, 236, 224] },
+  { shape = "disc", axis = "z", at = [0.04, 0.024, 0.042], r = 0.011, sides = 4, size = [0, 0, 0], material = "foliage", colour = [238, 236, 224] },
+  { shape = "disc", axis = "z", at = [-0.045, -0.018, 0.038], r = 0.010, sides = 4, size = [0, 0, 0], material = "foliage", colour = [238, 236, 224] },
 ]
 # a weed in the kerb joint: three crossed leafy cards grounded at its foot (18 cm across and tall)
 [kind.kerb_weed]

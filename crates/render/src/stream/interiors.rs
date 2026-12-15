@@ -55,7 +55,7 @@ pub struct Interiors {
 
 struct Shared {
     defs: render_buildings::Defs,
-    kit: render_kit::parts::Kit,
+    kit: &'static render_kit::parts::Kit,
 }
 
 static SHARED: OnceLock<Option<Shared>> = OnceLock::new();
@@ -81,7 +81,7 @@ fn build_one(map: &Map, ground: Option<&Grid>, defs: &Defs, idx: usize, centre: 
     let sh = shared()?;
     let it = map.interiors.get(idx)?;
     let bl = map.buildings.get(it.building)?;
-    let pieces = render_buildings::interior_pieces_for(bl, it, ground, &sh.defs, &sh.kit).ok()?;
+    let pieces = render_buildings::interior_pieces_for(bl, it, ground, &sh.defs, sh.kit).ok()?;
     let mut by_row: BTreeMap<String, render_kit::Mesh> = BTreeMap::new();
     for p in pieces {
         if p.mesh.is_empty() {

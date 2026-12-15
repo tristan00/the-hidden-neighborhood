@@ -16,8 +16,8 @@ use std::collections::BTreeSet;
 
 pub use render_kit::parts::Kit;
 
-/// the part table and its font
-pub fn kit() -> Result<Kit> {
+/// the part table and its font (cached once per process)
+pub fn kit() -> Result<&'static Kit> {
     kit::load()
 }
 

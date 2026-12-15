@@ -10,10 +10,10 @@ import math
 import os
 import sys
 
-# remote reads: no listing of the file's folder, large range chunks kept in memory (a national file's
-# index is read in a few dozen requests rather than hundreds of 16 kB ones)
+# remote reads: no listing of the file's folder; 64 kB range chunks fit SQLite/R-tree B-tree page
+# probes without downloading 1 MB per scattered page miss, while keeping a large in-memory cache
 os.environ.setdefault("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
-os.environ.setdefault("CPL_VSIL_CURL_CHUNK_SIZE", str(1 << 20))
+os.environ.setdefault("CPL_VSIL_CURL_CHUNK_SIZE", str(64 << 10))
 os.environ.setdefault("CPL_VSIL_CURL_CACHE_SIZE", str(256 << 20))
 os.environ.setdefault("VSI_CACHE", "TRUE")
 os.environ.setdefault("VSI_CACHE_SIZE", str(256 << 20))
@@ -21,6 +21,7 @@ os.environ.setdefault("GDAL_HTTP_MULTIRANGE", "YES")
 os.environ.setdefault("GDAL_HTTP_MERGE_CONSECUTIVE_RANGES", "YES")
 os.environ.setdefault("OGR_SQLITE_PRAGMA", "cache_size=-262144")
 
+import numpy as np
 import pyogrio
 import shapely
 from pyproj import CRS, Transformer
@@ -29,10 +30,23 @@ from pyproj import CRS, Transformer
 STEPS = (0.0, 0.5, 1.0)
 
 
+def clean_val(v):
+    """convert numpy scalars and non-finite floats (NaN/Inf) to strict JSON values"""
+    if v is None:
+        return None
+    if hasattr(v, "item"):
+        v = v.item()
+    if isinstance(v, float) and not math.isfinite(v):
+        return None
+    return v
+
+
 def misnamed_rtree(path, layer):
     """a GeoPackage whose spatial index is not named after its table (a table renamed after the
     index was built: GDAL then finds no index and reads the whole file): (table, fid column, index
     table), else None"""
+    if ".gpkg" not in path.lower():
+        return None
     try:
         _, _, _, f = pyogrio.raw.read(path, sql="SELECT table_name, column_name FROM gpkg_geometry_columns", read_geometry=False)
         _, _, _, m = pyogrio.raw.read(path, sql="SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'rtree_%'", read_geometry=False)
@@ -55,48 +69,6 @@ def misnamed_rtree(path, layer):
     return table, fid, idx[0]
 
 
-def clean_val(v):
-    if v is None:
-        return None
-    if hasattr(v, "item"):
-        v = v.item()
-    if isinstance(v, float) and not math.isfinite(v):
-        return None
-    return v
-
-
-def read_misnamed_rtree(path, rtree, box):
-    table, fid, idx = rtree
-    _, _, _, ids = pyogrio.raw.read(
-        path,
-        sql=f'SELECT id FROM "{idx}" WHERE maxx >= {box[0]!r} AND minx <= {box[2]!r} AND maxy >= {box[1]!r} AND miny <= {box[3]!r}',
-        read_geometry=False,
-    )
-    id_list = [int(x) for x in ids[0]]
-    if not id_list:
-        return {"fields": []}, [], [], []
-    all_fids, all_geoms, all_fields = [], [], None
-    names = []
-    # Fetch matched rows in batches by primary key: avoids SQLite/GDAL scanning the full table on IN (SELECT ...)
-    for start in range(0, len(id_list), 500):
-        id_csv = ",".join(str(x) for x in id_list[start : start + 500])
-        meta, fids, geoms, fields = pyogrio.raw.read(
-            path,
-            sql=f'SELECT * FROM "{table}" WHERE "{fid}" IN ({id_csv})',
-            return_fids=True,
-            datetime_as_string=True,
-        )
-        names = list(meta["fields"])
-        all_fids.extend(fids)
-        all_geoms.extend(geoms)
-        if all_fields is None:
-            all_fields = [list(col) for col in fields]
-        else:
-            for acc, col in zip(all_fields, fields):
-                acc.extend(col)
-    return {"fields": names}, all_fids, all_geoms, all_fields or []
-
-
 def main(arg, out):
     a = json.loads(arg)
     w, s, e, n = a["box"]
@@ -111,7 +83,13 @@ def main(arg, out):
     box = (min(X), min(Y), max(X), max(Y))
     rtree = misnamed_rtree(a["path"], layer)
     if rtree:
-        meta, fids, geoms, fields = read_misnamed_rtree(a["path"], rtree, box)
+        table, fid, idx = rtree
+        sql = (
+            f'SELECT t.* FROM "{table}" t JOIN "{idx}" r ON t."{fid}" = r.id '
+            f'WHERE r.maxx >= {box[0]!r} AND r.minx <= {box[2]!r} AND r.maxy >= {box[1]!r} AND r.miny <= {box[3]!r} '
+            f'ORDER BY t."{fid}"'
+        )
+        meta, fids, geoms, fields = pyogrio.raw.read(a["path"], sql=sql, return_fids=True, datetime_as_string=True)
     else:
         meta, fids, geoms, fields = pyogrio.raw.read(a["path"], layer=layer, bbox=box, return_fids=True, datetime_as_string=True)
     names = list(meta["fields"])
@@ -119,7 +97,7 @@ def main(arg, out):
     for i, wkb in enumerate(geoms):
         if wkb is None:
             continue
-        g = shapely.transform(shapely.from_wkb(wkb), lambda c: __import__("numpy").column_stack(back.transform(c[:, 0], c[:, 1])))
+        g = shapely.transform(shapely.from_wkb(wkb), lambda c: np.column_stack(back.transform(c[:, 0], c[:, 1])))
         props = {k: clean_val(v) for k, v in zip(names, (col[i] for col in fields))}
         feats.append({"type": "Feature", "id": int(fids[i]), "geometry": shapely.geometry.mapping(g), "properties": props})
     with open(out, "w", encoding="utf-8") as fh:

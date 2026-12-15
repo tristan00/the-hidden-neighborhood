@@ -55,9 +55,12 @@ impl Builder {
         if k < 3 {
             return;
         }
+        let back_face = thick > 0.0 || n[2] <= 0.99;
         for i in 1..k - 1 {
             self.tri(at(outline[0], 1.0), at(outline[i], 1.0), at(outline[i + 1], 1.0), paint);
-            self.tri(at(outline[0], -1.0), at(outline[i + 1], -1.0), at(outline[i], -1.0), paint);
+            if back_face {
+                self.tri(at(outline[0], -1.0), at(outline[i + 1], -1.0), at(outline[i], -1.0), paint);
+            }
         }
         if thick > 0.0 {
             for i in 0..k {

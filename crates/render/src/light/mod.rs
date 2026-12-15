@@ -166,6 +166,19 @@ pub fn camera(d: &LightDef) -> impl Bundle {
     )
 }
 
+/// lighter camera lighting for the one-shot orthographic minimap: shares exposure, tone mapping,
+/// sky environment light and fog without TAA, SSAO, contact shadows, bloom or shadow LOD origin
+pub fn plan_camera(d: &LightDef) -> impl Bundle {
+    (
+        Hdr,
+        Tonemapping::AgX,
+        Exposure::default(),
+        Msaa::Off,
+        AtmosphereEnvironmentMapLight { intensity: d.sky.env_intensity as f32, ..default() },
+        DistanceFog { color: Color::NONE, ..default() },
+    )
+}
+
 /// wraps equirectangular sky pixels with seamless horizontal repeat and clamped poles
 fn sky_image(w: usize, h: usize, data: Vec<u8>, format: TextureFormat) -> Image {
     let mut img = Image::new(Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, format, bevy::asset::RenderAssetUsages::RENDER_WORLD);

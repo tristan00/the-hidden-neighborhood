@@ -113,6 +113,37 @@ pub struct Chunk {
     pub centre: [f64; 3],
     pub tris: Tris,
     pub sky: Vec<f32>,
+    /// whether this chunk participates in distance-based LOD tiers (false for merged whole-map rows)
+    pub lod: bool,
+}
+
+/// merge all pieces of one material row into a single origin-centred chunk with baked sky occlusion
+fn merge_row(row: String, mut items: Vec<Tris>, sky_map: &occlusion::SkyMap) -> Option<Chunk> {
+    if items.is_empty() {
+        return None;
+    }
+    let tris = if items.len() == 1 {
+        items.pop().unwrap()
+    } else {
+        let n: usize = items.iter().map(|m| m.positions.len()).sum();
+        let mut tris = Tris {
+            positions: Vec::with_capacity(n),
+            normals: Vec::with_capacity(n),
+            uvs: Vec::with_capacity(n),
+            colours: Vec::with_capacity(n),
+            wear: Vec::with_capacity(n),
+        };
+        for m in items {
+            tris.positions.extend_from_slice(&m.positions);
+            tris.normals.extend_from_slice(&m.normals);
+            tris.uvs.extend_from_slice(&m.uvs);
+            tris.colours.extend_from_slice(&m.colours);
+            tris.wear.extend_from_slice(&m.wear);
+        }
+        tris
+    };
+    let sky: Vec<f32> = tris.positions.iter().zip(&tris.normals).map(|(p, n)| sky_map.at(p, n)).collect();
+    Some(Chunk { row, centre: [0.0; 3], tris, sky, lod: false })
 }
 
 /// the pieces cut into chunks by where each triangle's centroid falls; triangles of pieces drawn
@@ -156,43 +187,23 @@ pub fn chunks(pieces: Vec<Piece>, defs: &Defs, chunked: bool) -> Result<Vec<Chun
         let out: Vec<Chunk> = row_names
             .into_par_iter()
             .zip(by_row.into_par_iter())
-            .filter_map(|(row, mut items)| {
-                if items.is_empty() {
-                    return None;
-                }
-                let tris = if items.len() == 1 {
-                    items.pop().unwrap()
-                } else {
-                    let n: usize = items.iter().map(|m| m.positions.len()).sum();
-                    let mut tris = Tris {
-                        positions: Vec::with_capacity(n),
-                        normals: Vec::with_capacity(n),
-                        uvs: Vec::with_capacity(n),
-                        colours: Vec::with_capacity(n),
-                        wear: Vec::with_capacity(n),
-                    };
-                    for m in items {
-                        tris.positions.extend_from_slice(&m.positions);
-                        tris.normals.extend_from_slice(&m.normals);
-                        tris.uvs.extend_from_slice(&m.uvs);
-                        tris.colours.extend_from_slice(&m.colours);
-                        tris.wear.extend_from_slice(&m.wear);
-                    }
-                    tris
-                };
-                let sky: Vec<f32> = tris.positions.iter().zip(&tris.normals).map(|(p, n)| sky_map.at(p, n)).collect();
-                Some(Chunk { row, centre: [0.0; 3], tris, sky })
-            })
+            .filter_map(|(row, items)| merge_row(row, items, &sky_map))
             .collect();
         return Ok(out);
     }
-    // live window: cut each row into spatial chunks in parallel, dropping each source mesh as binned
+    // live window: merge sparse material rows into one draw call at the origin (avoiding hundreds
+    // of tiny spatial chunks and redundant LOD meshes), and cut dense rows into spatial chunks
+    const MERGE_ROW_TRIS: usize = 16_384;
     let size = defs.stream.chunk;
     let inv_size = 1.0 / size;
     let per_row: Vec<Vec<Chunk>> = by_row
         .into_par_iter()
         .enumerate()
         .map(|(row_id, items)| {
+            let row_tris: usize = items.iter().map(|m| m.triangles()).sum();
+            if row_tris <= MERGE_ROW_TRIS {
+                return merge_row(row_names[row_id].clone(), items, &sky_map).into_iter().collect();
+            }
             let mut map: map::gx::GridMap<(i64, i64), usize> = map::gx::GridMap::default();
             let mut list: Vec<((i64, i64), Chunk)> = Vec::new();
             let mut last_key: (i64, i64) = (i64::MAX, i64::MAX);
@@ -218,7 +229,7 @@ pub fn chunks(pieces: Vec<Piece>, defs: &Defs, chunked: bool) -> Result<Vec<Chun
                         let i = *map.entry(cell).or_insert_with(|| {
                             let centre = if cell.0 != i64::MIN { [(cell.0 as f64 + 0.5) * size, (cell.1 as f64 + 0.5) * size, 0.0] } else { [0.0; 3] };
                             let idx = list.len();
-                            list.push((cell, Chunk { row: row_names[row_id].clone(), centre, tris: Tris::default(), sky: vec![] }));
+                            list.push((cell, Chunk { row: row_names[row_id].clone(), centre, tris: Tris::default(), sky: vec![], lod: true }));
                             idx
                         });
                         last_key = cell;
@@ -376,7 +387,7 @@ fn split_chunk(mut c: Chunk, out: &mut Vec<Chunk>) {
             wear: c.tris.wear.split_off(at),
         };
         let sky = c.sky.split_off(at);
-        out.push(Chunk { row: c.row.clone(), centre: c.centre, tris, sky });
+        out.push(Chunk { row: c.row.clone(), centre: c.centre, tris, sky, lod: c.lod });
     }
     out.push(c);
     out[start..].reverse();
@@ -414,11 +425,12 @@ pub fn spawn(
         let built: Vec<(String, [f64; 3], usize, Vec<(Mesh, Option<VisibilityRange>)>)> = batch
             .into_par_iter()
             .map(|c| {
-                let Chunk { row, centre, tris, sky } = c;
+                let Chunk { row, centre, tris, sky, lod } = c;
                 let tri_count = tris.triangles();
-                let is_backdrop = centre == [0.0; 3] && half > 0.0;
-                let mut entries = Vec::with_capacity(1 + if use_tiers && tri_count > MIN_LOD_TRIS { s.tiers.len() } else { 0 });
-                if !use_tiers || tri_count <= MIN_LOD_TRIS {
+                let is_backdrop = lod && centre == [0.0; 3] && half > 0.0;
+                let tier_this = use_tiers && lod && tri_count > MIN_LOD_TRIS;
+                let mut entries = Vec::with_capacity(1 + if tier_this { s.tiers.len() } else { 0 });
+                if !tier_this {
                     entries.push((mesh(tris, Some(&sky)), None));
                 } else {
                     let fade = s.fade as f32;

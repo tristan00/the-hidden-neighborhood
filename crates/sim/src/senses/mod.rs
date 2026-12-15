@@ -266,10 +266,11 @@ impl Senses {
         lux
     }
 
-    /// illuminance (lux) at a point and height using an optional pre-indexed grid of extra lights
-    pub fn light_grid(&self, p: Pt, z: f64, sun: f64, extra: Option<&LightGrid>) -> f64 {
+    /// illuminance (lux) at a point and height from precomputed `day_lux` and indexed lights
+    #[inline]
+    pub fn light_grid(&self, p: Pt, z: f64, day_lux: f64, extra: Option<&LightGrid>) -> f64 {
         let d = &def().light;
-        daylight(sun) + self.lamp_grid.contrib(p, z, d) + extra.map_or(0.0, |g| g.contrib(p, z, d))
+        day_lux + self.lamp_grid.contrib(p, z, d) + extra.map_or(0.0, |g| g.contrib(p, z, d))
     }
 
     /// how surely an eye at (eye, eye_z) looking along `yaw` sees a target lit by `lux`: 0 not at

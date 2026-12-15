@@ -164,6 +164,15 @@ impl Kit {
         Ok(k)
     }
 
+    /// process-wide cached part kit, loaded and validated once on first use
+    pub fn shared(load: impl FnOnce() -> Result<Kit, String>) -> Result<&'static Kit, String> {
+        static KIT: std::sync::OnceLock<Result<Kit, String>> = std::sync::OnceLock::new();
+        match KIT.get_or_init(load) {
+            Ok(k) => Ok(k),
+            Err(e) => Err(e.clone()),
+        }
+    }
+
     /// every kind's parts evaluate at its own size, and the marker for unknown kinds exists
     pub fn check(&self) -> Result<(), String> {
         if !self.table.kind.contains_key(&self.table.unknown) {
