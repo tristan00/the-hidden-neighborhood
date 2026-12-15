@@ -5,6 +5,7 @@ unstated = [128, 128, 128]
 
 [kind]
 asphalt = { material = "asphalt" }
+turning_head = { material = "asphalt" }
 parking_lane = { material = "asphalt" }
 parking_bay = { material = "asphalt" }
 cycle_track = { material = "asphalt" }

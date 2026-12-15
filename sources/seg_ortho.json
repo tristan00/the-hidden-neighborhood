@@ -2,6 +2,9 @@
  "id": "seg_ortho",
  "name": "SegFormer-B3 trained on ISPRS Potsdam (geospaitial-lab), run on the orthophoto",
  "license": "model weights from the Hugging Face hub; outputs derived from the orthophoto",
+ "notes": [
+  "Trained at 0.05 m/px (ISPRS Potsdam). On orthophotos coarser than ~0.22 m/px (>4.4x upsampling, e.g. 0.24-0.60 m/px regional/national mosaics), the upsampled crops collapse into false building labels; max_pixel_m skips it so aerial_cover falls through to FLAIR (native 0.20 m/px)."
+ ],
  "role": "raster",
  "adapter": "model",
  "priority": 0,
@@ -58,6 +61,7 @@
    "car",
    "clutter"
   ],
+  "max_pixel_m": 0.22,
   "python": "python"
  }
 }

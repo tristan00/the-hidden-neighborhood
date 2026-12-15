@@ -34,6 +34,9 @@ struct Params {
     packages: Vec<(String, String)>,
     /// names of the output classes, in index order
     classes: Vec<String>,
+    /// coarsest input pixel size (m/px) this model can read reliably; coarser inputs return Nothing
+    #[serde(default)]
+    max_pixel_m: Option<f64>,
     python: String,
 }
 
@@ -81,6 +84,11 @@ pub fn fetch(m: &Manifest, _proj: &Proj, _half: f64, rasters: &[Raster]) -> Resu
     let Some(inp) = rasters.iter().find(|r| r.source == p.input) else {
         return Ok(Got::Nothing(format!("input {} has no raster here", p.input)));
     };
+    if let Some(max_m) = p.max_pixel_m {
+        if inp.pixel_m() > max_m {
+            return Ok(Got::Nothing(format!("input {} is {:.3} m/px, coarser than this model's {:.2} m/px limit", p.input, inp.pixel_m(), max_m)));
+        }
+    }
     let idx: Vec<usize> = p.input_bands.iter().map(|b| inp.band(b).with_context(|| format!("input band {b}"))).collect::<Result<_>>()?;
     // the input's contents name the output
     let extra = planes(inp, &p.planes, rasters);
@@ -136,5 +144,36 @@ pub fn fetch(m: &Manifest, _proj: &Proj, _half: f64, rasters: &[Raster]) -> Resu
     r.bands = vec!["class".into()];
     r.data = vec![Band::U8(out)];
     Ok(Got::Raster(r, hit, String::new()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::gx::P;
+
+    #[test]
+    fn skips_input_coarser_than_max_pixel_m() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let m: Manifest = serde_json::from_str(&std::fs::read_to_string(root.join("sources/seg_ortho.json")).unwrap()).unwrap();
+        let proj = Proj::new(35.72776, 139.88384);
+        let (mx, my) = map::proj::merc(35.72776, 139.88384);
+        // 100 px spanning 60 Mercator m at 35.7 N (~0.49 m/px on the ground > 0.22 m/px limit)
+        let r = Raster {
+            source: "ortho".into(),
+            bands: vec!["red".into(), "green".into(), "blue".into()],
+            w: 100,
+            h: 100,
+            data: vec![Band::U8(vec![0; 10_000]); 3],
+            merc: [mx - 30.0, my - 30.0, mx + 30.0, my + 30.0],
+            proj,
+            shift: P { x: 0.0, y: 0.0 },
+        };
+        assert!(r.pixel_m() > 0.22);
+        match fetch(&m, &proj, 250.0, &[r]).unwrap() {
+            Got::Nothing(why) => assert!(why.contains("coarser than"), "{why}"),
+            _ => panic!("expected seg_ortho to skip coarse ortho"),
+        }
+    }
 }
 

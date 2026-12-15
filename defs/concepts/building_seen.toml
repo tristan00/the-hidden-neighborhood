@@ -28,9 +28,6 @@ max_rough = 0.12
 veto_classes = ["tree", "vegetation"]
 veto_layer = "seg"
 veto_seg = "car"
-# nor on a road: half a two-lane carriageway (lanes 3.0-3.5 m: AASHTO Green Book, CERTU)
-road_kind = "road"
-road_clear = 3.0
 # a seen roof is kept when planes explain 70 % of its samples (the earlier version's acceptance,
 # roof_homes.rs:101,126-174; the same share as its roof fit: synthesis BLD109 FITTED_SHARE 0.7);
 # inliers within 0.15 m (its RANSAC tolerance, twice the lidar's vertical noise); up to 6 planes of
@@ -49,6 +46,13 @@ min_samples = 25
 [split]
 erode = 1.0
 min_core = 10.0
+
+# no building seen within 2 m of a mapped road centreline (pavement, parked cars, or model blur
+# across narrow streets); roads in tunnels pass beneath buildings
+[road]
+kind = "road"
+clear = 2.0
+off_ground = ["tunnel"]
 
 # no building seen within 4 m of a track (the earlier version's, roof_homes.rs:47-55: a rail
 # vehicle is 3.0-3.2 m wide, UIC 505-1 gauge, half of it plus the outline's error)

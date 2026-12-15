@@ -43,7 +43,8 @@ struct Def {
     source: String,
     lidar: LidarDef,
     split: Split,
-    rail: Rail,
+    road: Corridor,
+    rail: Corridor,
     rect: Rect,
     small: Small,
 }
@@ -66,9 +67,6 @@ struct LidarDef {
     /// nor where the imagery segmentation layer names this class
     veto_layer: String,
     veto_seg: String,
-    /// nor within this distance (m) of a mapped road's centreline
-    road_kind: String,
-    road_clear: f64,
     /// a piece is a roof when planes explain this share of its lidar samples
     min_explained: f64,
     /// planes fitted: inlier tolerance (m), tries, at most this many planes, each holding at least
@@ -90,13 +88,14 @@ struct Split {
     min_core: f64,
 }
 
+/// a linear corridor (a road, a railway) kept clear of seen buildings
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Rail {
+struct Corridor {
     kind: String,
-    /// no building is seen this close (m) to a track's centreline
+    /// no building is seen this close (m) to the line's centreline
     clear: f64,
-    /// tracks with any of these attributes set (not "no") are not at ground level
+    /// lines with any of these attributes set (not "no") are not at ground level
     off_ground: Vec<String>,
 }
 
@@ -223,17 +222,12 @@ pub fn run(w: &mut World) -> Result<()> {
         let veto_seg = map::defs::raw("concepts/aerial_cover")
             .ok()
             .and_then(|v| v.get("layer")?.as_array()?.iter().find(|l| l.get("name").and_then(|n| n.as_str()) == Some(&ld.veto_layer))?.get("classes")?.as_array()?.iter().position(|c| c.as_str() == Some(&ld.veto_seg)));
-        let roads: Vec<Vec<P>> = w.facts.get(&ld.road_kind).iter().filter_map(|c| c.line().cloned()).collect();
-        let mut near_road = Mask::like(&roof);
-        for l in &roads {
-            near_road.fill(&gx::strip(l, ld.road_clear, ld.road_clear), true);
-        }
         // each lidar cell judged once (the cover's cells are finer): 0 not yet, 1 roof, 2 not
         let mut seen = vec![0u8; g.nx * g.ny];
         for j in 0..roof.ny {
             for i in 0..roof.nx {
                 let k = j * roof.nx + i;
-                if roof.v[k] || near_road.v[k] {
+                if roof.v[k] {
                     continue;
                 }
                 let p = P { x: roof.x0 + (i as f64 + 0.5) * roof.cell, y: roof.y0 + (j as f64 + 0.5) * roof.cell };
@@ -260,13 +254,15 @@ pub fn run(w: &mut World) -> Result<()> {
         let near = geo::Buffer::buffer(&b.poly, d.footprint_gap);
         roof.fill(&near, false);
     }
-    // rolling stock reads as roofs
-    for c in w.facts.get(&d.rail.kind) {
-        if d.rail.off_ground.iter().any(|k| c.s(k).is_some_and(|v| !v.eq_ignore_ascii_case("no"))) {
-            continue;
-        }
-        if let Some(l) = c.line() {
-            roof.fill(&gx::strip(l, d.rail.clear, d.rail.clear), false);
+    // mapped roads and railways (pavement, vehicles, rolling stock) never become seen buildings
+    for cor in [&d.road, &d.rail] {
+        for c in w.facts.get(&cor.kind) {
+            if cor.off_ground.iter().any(|k| c.s(k).is_some_and(|v| !v.eq_ignore_ascii_case("no"))) {
+                continue;
+            }
+            if let Some(l) = c.line() {
+                roof.fill(&gx::strip(l, cor.clear, cor.clear), false);
+            }
         }
     }
     let roof = roof.open(d.open_m);
