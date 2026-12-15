@@ -141,38 +141,45 @@ pub fn chunks(pieces: &[Piece], defs: &Defs, chunked: bool) -> Result<Vec<Chunk>
     let sky = occlusion::bake(&meshes, &solid, &defs.light.occlusion);
     let n_rows = row_names.len();
     if !chunked {
-        // offline frames: one chunk per material row at the origin — bulk-copy without per-triangle map lookups
-        let mut counts = vec![0usize; n_rows];
-        for (p, &row_id) in pieces.iter().zip(&row_ids) {
-            counts[row_id] += p.mesh.positions.len();
+        // offline frames: one chunk per material row at the origin, bulk-copied in parallel
+        use rayon::prelude::*;
+        let mut by_row: Vec<Vec<(&Tris, &[f32])>> = vec![vec![]; n_rows];
+        for ((p, &row_id), s) in pieces.iter().zip(&row_ids).zip(&sky) {
+            if !p.mesh.is_empty() {
+                by_row[row_id].push((&p.mesh, s.as_slice()));
+            }
         }
-        let mut out: Vec<Chunk> = row_names
-            .into_iter()
-            .zip(&counts)
-            .map(|(row, &n)| Chunk {
-                row,
-                centre: [0.0; 3],
-                tris: Tris {
-                    positions: Vec::with_capacity(n),
-                    normals: Vec::with_capacity(n),
-                    uvs: Vec::with_capacity(n),
-                    colours: Vec::with_capacity(n),
-                    wear: Vec::with_capacity(n),
-                },
-                sky: Vec::with_capacity(n),
+        let out: Vec<Chunk> = row_names
+            .into_par_iter()
+            .zip(by_row.into_par_iter())
+            .filter_map(|(row, items)| {
+                let n: usize = items.iter().map(|(m, _)| m.positions.len()).sum();
+                if n == 0 {
+                    return None;
+                }
+                let mut ch = Chunk {
+                    row,
+                    centre: [0.0; 3],
+                    tris: Tris {
+                        positions: Vec::with_capacity(n),
+                        normals: Vec::with_capacity(n),
+                        uvs: Vec::with_capacity(n),
+                        colours: Vec::with_capacity(n),
+                        wear: Vec::with_capacity(n),
+                    },
+                    sky: Vec::with_capacity(n),
+                };
+                for (m, s) in items {
+                    ch.tris.positions.extend_from_slice(&m.positions);
+                    ch.tris.normals.extend_from_slice(&m.normals);
+                    ch.tris.uvs.extend_from_slice(&m.uvs);
+                    ch.tris.colours.extend_from_slice(&m.colours);
+                    ch.tris.wear.extend_from_slice(&m.wear);
+                    ch.sky.extend_from_slice(s);
+                }
+                Some(ch)
             })
             .collect();
-        for ((p, &row_id), s) in pieces.iter().zip(&row_ids).zip(&sky) {
-            let m = &p.mesh;
-            let ch = &mut out[row_id];
-            ch.tris.positions.extend_from_slice(&m.positions);
-            ch.tris.normals.extend_from_slice(&m.normals);
-            ch.tris.uvs.extend_from_slice(&m.uvs);
-            ch.tris.colours.extend_from_slice(&m.colours);
-            ch.tris.wear.extend_from_slice(&m.wear);
-            ch.sky.extend_from_slice(s);
-        }
-        out.retain(|c| !c.tris.is_empty());
         return Ok(out);
     }
     // live window: group pieces by material row and cut each row into spatial chunks in parallel
@@ -337,13 +344,45 @@ pub fn dynamic_mesh(m: Tris, sky: Option<&[f32]>) -> Mesh {
 #[derive(Resource)]
 pub struct Chunks(pub Vec<Chunk>);
 
+/// cap per-mesh triangles during GPU packing so mega-chunks parallelize vertex dedup and Bevy's
+/// single-threaded mesh compression across all cores while keeping peak RAM and draw calls bounded
+const MAX_CHUNK_TRIS: usize = 524_288;
+
+/// split any chunk exceeding `MAX_CHUNK_TRIS` into balanced slices via in-place `split_off`
+fn split_chunk(mut c: Chunk, out: &mut Vec<Chunk>) {
+    let max_v = MAX_CHUNK_TRIS * 3;
+    if c.tris.positions.len() <= max_v {
+        out.push(c);
+        return;
+    }
+    let start = out.len();
+    while c.tris.positions.len() > max_v {
+        let at = c.tris.positions.len() - max_v;
+        let tris = Tris {
+            positions: c.tris.positions.split_off(at),
+            normals: c.tris.normals.split_off(at),
+            uvs: c.tris.uvs.split_off(at),
+            colours: c.tris.colours.split_off(at),
+            wear: c.tris.wear.split_off(at),
+        };
+        let sky = c.sky.split_off(at);
+        out.push(Chunk { row: c.row.clone(), centre: c.centre, tris, sky });
+    }
+    out.push(c);
+    out[start..].reverse();
+}
+
 pub fn spawn(mut commands: Commands, mut chunks: ResMut<Chunks>, defs: Res<Defs>, detail: Res<Detail>, table: Res<Table>, mut meshes: ResMut<Assets<Mesh>>, mut stats: ResMut<stats::Stats>) {
     use rayon::prelude::*;
     let s = &defs.stream;
     let use_tiers = detail.tiers && !s.tiers.is_empty();
-    let list = std::mem::take(&mut chunks.0);
+    let raw = std::mem::take(&mut chunks.0);
+    let mut list = Vec::with_capacity(raw.len());
+    for c in raw {
+        split_chunk(c, &mut list);
+    }
     // consume chunks in parallel so each chunk's CPU triangle/sky buffers are freed immediately
-    // once packed into its GPU mesh(es), minimizing peak startup RAM
+    // once packed into its GPU mesh(es), minimizing peak startup RAM and parallelizing compression
     let built: Vec<(String, [f64; 3], usize, Vec<(Mesh, Option<VisibilityRange>)>)> = list
         .into_par_iter()
         .map(|c| {

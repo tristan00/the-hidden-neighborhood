@@ -4,7 +4,9 @@ use crate::Ctx;
 use map::gx::{self, P};
 use map::schema::{Building, Map, Pt};
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+
+pub use map::gx::GridMap as FastMap;
 
 pub fn p(a: Pt) -> P {
     P { x: a[0], y: a[1] }
@@ -238,17 +240,19 @@ pub fn label(kind: &str, what: &str) -> String {
 
 /// points by grid cell, for "anything within r" queries
 pub struct Near {
-    cell: f64,
-    map: HashMap<(i64, i64), Vec<usize>>,
+    inv_cell: f64,
+    map: FastMap<(i64, i64), Vec<usize>>,
     pub pts: Vec<P>,
 }
 
 impl Near {
     pub fn new(cell: f64) -> Self {
-        Near { cell: cell.max(gx::gd().eps_len), map: HashMap::new(), pts: vec![] }
+        let cell = cell.max(gx::gd().eps_len);
+        Near { inv_cell: 1.0 / cell, map: FastMap::default(), pts: vec![] }
     }
+    #[inline]
     fn key(&self, q: P) -> (i64, i64) {
-        ((q.x / self.cell).floor() as i64, (q.y / self.cell).floor() as i64)
+        ((q.x * self.inv_cell).floor() as i64, (q.y * self.inv_cell).floor() as i64)
     }
     pub fn add(&mut self, q: P) -> usize {
         let i = self.pts.len();

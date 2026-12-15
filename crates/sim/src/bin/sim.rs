@@ -63,6 +63,8 @@ fn main() -> Result<()> {
     }
     let pick = args.iter().position(|a| a == "--scenario").and_then(|i| args.get(i + 1)).map(String::as_str).unwrap_or("all");
     let names: Vec<&str> = if pick == "all" { sim::replay::scenario::ALL.to_vec() } else { vec![pick] };
+    let map = std::sync::Arc::new(map);
+    let layer = std::sync::Arc::new(layer);
     let mut failed = 0;
     for n in names {
         match sim::replay::scenario::run(n, &map, &layer) {

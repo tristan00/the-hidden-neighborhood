@@ -48,39 +48,47 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
         }
         "back_yard" => {
             let step = a.step.max(gx::gd().eps_len);
+            let nth = a.f("nth");
             for (i, l) in m.lots.iter().enumerate() {
-                let Some(r) = l.rings.first().map(|r| line(r)) else { continue };
+                let has_house = if l.house.is_some() { "yes" } else { "no" };
+                if !a.allows("house", has_house) || !a.allows("use", &l.land_use) {
+                    continue;
+                }
                 let h_idx = house(m, l);
+                let h_class = h_idx.map(|h| m.buildings[h].class.as_str()).unwrap_or("");
+                if !a.allows("class", h_class) {
+                    continue;
+                }
+                let Some(r) = l.rings.first().map(|r| line(r)) else { continue };
                 let h_ring = h_idx.map(|h| outer(&m.buildings[h]));
-                let h_class = h_idx.map(|h| m.buildings[h].class.clone()).unwrap_or_default();
                 let behind = match (front(l), h_ring.as_ref()) {
                     (Some((_, dir)), Some(hr)) => Some((centroid(hr), dir)),
                     _ => None,
                 };
                 let dir = behind.map(|(_, d)| gx::mul(d, -1.0)).unwrap_or(P { x: 0.0, y: 1.0 });
-                let has_house = if l.house.is_some() { "yes" } else { "no" };
-                let mut mine = vec![];
+                let mut pts = vec![];
                 scan_ring(&r, step, |q| {
                     let back = behind.is_none_or(|(c, d)| gx::dot(gx::sub(q, c), d) < 0.0);
                     if !back || h_ring.as_ref().is_some_and(|hr| inside(q, hr)) || (a.offset > 0.0 && gx::line_dist(q, &r) < a.offset) {
                         return;
                     }
-                    mine.push(Site::new(q, dir, i, step * step).tag("use", l.land_use.clone()).tag("class", h_class.clone()).tag("house", has_house));
+                    pts.push(q);
                 });
+                let mk_site = |q: P| Site::new(q, dir, i, step * step).tag("use", l.land_use.clone()).tag("class", h_class.to_string()).tag("house", has_house);
                 // `nth`: one site a lot, the nth from the house (from the far end when negative)
-                match a.f("nth") {
-                    Some(k) if !mine.is_empty() => {
-                        let from = behind.map(|(c, _)| c).unwrap_or(mine[0].p);
-                        mine.sort_by(|x, y| gx::dist(x.p, from).total_cmp(&gx::dist(y.p, from)));
-                        let n = mine.len() as i64;
+                match nth {
+                    Some(k) if !pts.is_empty() => {
+                        let from = behind.map(|(c, _)| c).unwrap_or(pts[0]);
+                        pts.sort_by(|x, y| gx::dist(*x, from).total_cmp(&gx::dist(*y, from)));
+                        let n = pts.len() as i64;
                         let at = (k as i64).rem_euclid(n).min(n - 1) as usize;
-                        list.push(mine.swap_remove(at));
+                        list.push(mk_site(pts[at]));
                     }
                     Some(_) => {}
-                    None => list.extend(mine),
+                    None => list.extend(pts.into_iter().map(mk_site)),
                 }
             }
-            if a.f("nth").is_some() { Shape::Point } else { Shape::Area }
+            if nth.is_some() { Shape::Point } else { Shape::Area }
         }
         "lot_line" => {
             for (i, l) in m.lots.iter().enumerate() {

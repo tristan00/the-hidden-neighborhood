@@ -122,16 +122,20 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let d: Def = defs::load("fill/place")?;
     let mut check = Check::new(c.map);
     let crowns = crate::lot::Crowns::new(c.map);
+    let keep_placed: std::collections::BTreeSet<&str> = d.row.iter().filter(|r| !r.with.is_empty()).map(|r| r.with.as_str()).collect();
     let mut placed: BTreeMap<String, Vec<Site>> = BTreeMap::new();
     for row in &d.row {
-        let got = place_row(c, row, &mut check, Some(&crowns), &placed)?;
-        placed.entry(row.name.clone()).or_default().extend(got);
+        let keep = keep_placed.contains(row.name.as_str());
+        let got = place_row(c, row, &mut check, Some(&crowns), &placed, keep)?;
+        if keep {
+            placed.entry(row.name.clone()).or_default().extend(got);
+        }
     }
     Ok(())
 }
 
 /// the sites a row works on, at a step
-fn sites_of(c: &Ctx, row: &Row, step: f64, placed: &BTreeMap<String, Vec<Site>>) -> Result<anchor::Sites> {
+fn sites_of(c: &Ctx, row: &Row, step: f64, placed: &BTreeMap<String, Vec<Site>>, keep: bool) -> Result<anchor::Sites> {
     if !row.with.is_empty() {
         let list = placed
             .get(&row.with)
@@ -148,16 +152,19 @@ fn sites_of(c: &Ctx, row: &Row, step: f64, placed: &BTreeMap<String, Vec<Site>>)
             .unwrap_or_default();
         return Ok(anchor::Sites { shape: Shape::Point, list });
     }
-    let a = Args { name: &row.anchor, step, offset: row.offset, opt: &row.at };
+    let need_tags = keep || row.attrs.values().any(|v| v.starts_with('@'));
+    let a = Args { name: &row.anchor, step, offset: row.offset, opt: &row.at, when: Some(&row.when), need_tags };
     let mut s = anchor::sites(c.map, &a)?;
     // only inside the map's square (when it has one): the sources' streets and lots run past it,
     // its ground does not
     let h = c.map.meta.half_size;
-    s.list.retain(|x| anchor::selects(x, &row.when) && (h <= 0.0 || (x.p.x.abs() <= h && x.p.y.abs() <= h)));
+    if h > 0.0 {
+        s.list.retain(|x| x.p.x.abs() <= h && x.p.y.abs() <= h);
+    }
     Ok(s)
 }
 
-pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, map_crowns: Option<&crate::lot::Crowns>, placed: &BTreeMap<String, Vec<Site>>) -> Result<Vec<Site>> {
+pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, map_crowns: Option<&crate::lot::Crowns>, placed: &BTreeMap<String, Vec<Site>>, keep: bool) -> Result<Vec<Site>> {
     let label = format!("fill/place {}", row.name);
     if let Some((k, by)) = row.known_by.iter().find_map(|k| c.map.meta.known.get(k).map(|b| (k, b))) {
         c.ledger.observe(&format!("{label}: none filled, {k} mapped completely by {}", by.join(", ")), 1);
@@ -189,7 +196,7 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, map_crowns: O
         size[1] = side;
     }
     // measure on the probe sites
-    let probe_all = sites_of(c, row, row.probe, placed)?;
+    let probe_all = sites_of(c, row, row.probe, placed, keep)?;
     let filter_probe = row.seen_by.is_some() && !blind;
     let probe_list: Vec<&Site> = if filter_probe { probe_all.list.iter().filter(|s| !unseen(s.p)).collect() } else { probe_all.list.iter().collect() };
     let mut site_at = Near::new(row.reach);
@@ -229,8 +236,8 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, map_crowns: O
     // a default speaks for every site the row selects; a measure for the share of groups observed
     let group_share = if is_measured { group_share } else { 1.0 };
     let (sites, spacing) = match probe_all.shape {
-        Shape::Line => (sites_of(c, row, rate, placed)?, rate),
-        Shape::Area => (sites_of(c, row, rate.sqrt(), placed)?, rate.sqrt()),
+        Shape::Line => (sites_of(c, row, rate, placed, keep)?, rate),
+        Shape::Area => (sites_of(c, row, rate.sqrt(), placed, keep)?, rate.sqrt()),
         Shape::Point => (probe_all, 0.0),
     };
     // which groups get any
@@ -254,7 +261,7 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, map_crowns: O
     for (k, n) in &mix {
         kinds_mix.counts.insert(k.clone(), if observed_mix { *n } else { 1.0 });
     }
-    let (mut q, mut out, mut refused) = (Quota::default(), vec![], BTreeMap::<String, usize>::new());
+    let (mut q, mut out, mut placed_count, mut refused) = (Quota::default(), vec![], 0usize, BTreeMap::<String, usize>::new());
     let mut mine = Near::new(spacing.max(row.reach));
     for (s, f) in sites.list.iter().zip(&free) {
         if !groups.get(&s.group).copied().unwrap_or(false) || !*f || !unseen(s.p) {
@@ -281,10 +288,13 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, map_crowns: O
         let kind = if row.kinds.is_empty() { row.name.clone() } else { kinds_mix.draw().unwrap_or_else(|| row.name.clone()) };
         if emit::put(c.map, row, size, &kind, s) {
             mine.add(s.p);
-            out.push(s.clone());
+            placed_count += 1;
+            if keep {
+                out.push(s.clone());
+            }
         }
     }
-    c.ledger.infer(&format!("{label}: placed ({}, {n_obs} observed)", if is_measured { "measured" } else { "cited default" }), out.len());
+    c.ledger.infer(&format!("{label}: placed ({}, {n_obs} observed)", if is_measured { "measured" } else { "cited default" }), placed_count);
     for (why, n) in refused {
         c.ledger.observe(&format!("{label}: sites refused by check ({why})"), n);
     }

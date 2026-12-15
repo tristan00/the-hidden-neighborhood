@@ -60,21 +60,39 @@ pub fn locate(root: &Path, t: &str) -> Result<PathBuf> {
     bail!("no map at {t} (a build directory, a map.json, or a build name under out/)")
 }
 
-pub fn read_map(p: &Path) -> Result<(map::schema::Map, String)> {
-    let s = std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?;
-    let m = serde_json::from_str(&s).with_context(|| format!("parsing {}", p.display()))?;
-    Ok((m, s))
+pub fn read_map(p: &Path, keep_text: bool) -> Result<(map::schema::Map, Option<String>)> {
+    if keep_text {
+        let s = std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?;
+        let m = serde_json::from_str(&s).with_context(|| format!("parsing {}", p.display()))?;
+        Ok((m, Some(s)))
+    } else {
+        let bytes = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+        let m = serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", p.display()))?;
+        Ok((m, None))
+    }
 }
 
-/// the game layer written beside the map (game.json), where there is one
-pub fn read_game(map: &Path) -> Result<Option<(map::game::GameLayer, String)>> {
+#[derive(Deserialize)]
+struct DensOnly {
+    #[serde(default)]
+    dens: Vec<map::game::Den>,
+}
+
+/// the game layer written beside the map (game.json), where there is one; when `dens_only` is
+/// true (offline frames), skips parsing homes/things/routes/animals and returns only `dens`
+pub fn read_game(map: &Path, dens_only: bool) -> Result<Option<(map::game::GameLayer, Option<String>)>> {
     let p = map.with_file_name("game.json");
     if !p.exists() {
         return Ok(None);
     }
+    if dens_only {
+        let bytes = std::fs::read(&p).with_context(|| format!("reading {}", p.display()))?;
+        let d: DensOnly = serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", p.display()))?;
+        return Ok(Some((map::game::GameLayer { dens: d.dens, ..Default::default() }, None)));
+    }
     let s = std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
     let g = serde_json::from_str(&s).with_context(|| format!("parsing {}", p.display()))?;
-    Ok(Some((g, s)))
+    Ok(Some((g, Some(s))))
 }
 
 #[derive(Deserialize)]
@@ -103,11 +121,12 @@ struct Pose {
 const USAGE: &str = "usage: mapview <map dir | map.json | build name> [--shot file.png | --poses list.json [--bench N]] [--size WxH] [--cam x,y,yaw,pitch[,z]] [--abs] [--top] [--span M] [--fov DEG] [--hour H] [--day-of-year D] [--when 'YYYY-MM-DD hh:mm:ss+hh:mm'] [--weather NAME] [--materials] [--figures list.json]";
 
 /// the start camera is the map's own (Cam::start) unless --cam gives one; the caller sets the
-/// ground under it. Reads map.json once and returns the parsed map and raw text alongside Args.
-pub fn parse(args: &[String], root: &Path, defs: &Defs) -> Result<(Args, map::schema::Map, String)> {
+/// ground under it. Reads map.json once and returns the parsed map (plus raw text in live mode).
+pub fn parse(args: &[String], root: &Path, defs: &Defs) -> Result<(Args, map::schema::Map, Option<String>)> {
     let Some(target) = args.first().filter(|a| !a.starts_with("--")) else { bail!(USAGE) };
     let map = locate(root, target)?;
-    let (loaded, map_text) = read_map(&map)?;
+    let is_offline = arg(args, "--shot").is_some_and(|o| !o.contains('@')) || arg(args, "--poses").is_some();
+    let (loaded, map_text) = read_map(&map, !is_offline)?;
     let c = &defs.camera;
     let num = |k: &str| -> Result<Option<f64>> { arg(args, k).map(|v| v.parse::<f64>().with_context(|| format!("{k} {v}"))).transpose() };
     let fov = num("--fov")?.unwrap_or(c.fov);

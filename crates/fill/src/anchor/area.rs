@@ -71,13 +71,43 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
     let step = a.step.max(gx::gd().eps_len);
     let shape = match a.name {
         "area" => {
+            let need_tags = a.need_tags || a.when.is_none();
+            let check_other = |keys: &[&str]| a.when.is_some_and(|w| w.keys().any(|k| !keys.contains(&k.as_str())));
+            let surf_extra = check_other(&["kind", "on_lot"]);
+            let lot_extra = check_other(&["use"]);
+            let h = m.meta.half_size;
+            let in_map = |q: P| h <= 0.0 || (q.x.abs() <= h && q.y.abs() <= h);
             for (i, s) in m.surfaces.iter().enumerate().filter(|(_, s)| listed(a.s("kinds"), &s.kind)) {
                 let on_lot = if s.lot.is_some() { "yes" } else { "no" };
-                grid(&s.rings, step, a.offset, |q| list.push(Site::new(q, P { x: 0.0, y: 1.0 }, i, step * step).tag("kind", s.kind.clone()).tag("on_lot", on_lot)));
+                if !a.allows("kind", &s.kind) || !a.allows("on_lot", on_lot) || (surf_extra && a.when.is_some_and(|w| !super::selects(&Site::new(P { x: 0.0, y: 0.0 }, P { x: 0.0, y: 1.0 }, i, 0.0).tag("kind", s.kind.clone()).tag("on_lot", on_lot), w))) {
+                    continue;
+                }
+                grid(&s.rings, step, a.offset, |q| {
+                    if !in_map(q) {
+                        return;
+                    }
+                    let mut site = Site::new(q, P { x: 0.0, y: 1.0 }, i, step * step);
+                    if need_tags {
+                        site = site.tag("kind", s.kind.clone()).tag("on_lot", on_lot);
+                    }
+                    list.push(site);
+                });
             }
             let base = m.surfaces.len();
             for (i, l) in m.lots.iter().enumerate().filter(|(_, l)| listed(a.s("uses"), &l.land_use)) {
-                grid(&l.rings, step, a.offset, |q| list.push(Site::new(q, P { x: 0.0, y: 1.0 }, base + i, step * step).tag("use", l.land_use.clone())));
+                if !a.allows("use", &l.land_use) || (lot_extra && a.when.is_some_and(|w| !super::selects(&Site::new(P { x: 0.0, y: 0.0 }, P { x: 0.0, y: 1.0 }, base + i, 0.0).tag("use", l.land_use.clone()), w))) {
+                    continue;
+                }
+                grid(&l.rings, step, a.offset, |q| {
+                    if !in_map(q) {
+                        return;
+                    }
+                    let mut site = Site::new(q, P { x: 0.0, y: 1.0 }, base + i, step * step);
+                    if need_tags {
+                        site = site.tag("use", l.land_use.clone());
+                    }
+                    list.push(site);
+                });
             }
             Shape::Area
         }

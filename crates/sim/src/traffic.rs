@@ -163,7 +163,7 @@ impl Traffic {
             let z = solids.ground(front);
             let form = Form::Line { a: back, b: front, half: k.size[1] * 0.5 };
             let bb = crate::body::solids::form_bb(&form);
-            solids.dynamic.push(Solid { form, bb, base: z, top: z + k.size[2], ridge: z + k.size[2], grip: "none".into(), gap: 0.0, width: k.size[1], perch: 0.0, doors: vec![], owner: Owner::Vehicle(i), see_through: 0.0 });
+            solids.dynamic.push(Solid { form, bb, base: z, top: z + k.size[2], ridge: z + k.size[2], grip: "none", gap: 0.0, width: k.size[1], perch: 0.0, doors: vec![], owner: Owner::Vehicle(i), see_through: 0.0 });
         }
     }
 

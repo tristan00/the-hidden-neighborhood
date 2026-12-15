@@ -32,7 +32,7 @@ impl Recorder {
 
     /// start a run from the map and game layer already read, `files` naming their files' bytes
     /// (`files`)
-    pub fn of(map: impl Into<Arc<Map>>, layer: GameLayer, files: String, spec: Spec) -> Result<Recorder> {
+    pub fn of(map: impl Into<Arc<Map>>, layer: impl Into<Arc<GameLayer>>, files: String, spec: Spec) -> Result<Recorder> {
         let lines = vec![HEADER.to_string(), format!("spec {}", serde_json::to_string(&spec)?), format!("files {files}")];
         Ok(Recorder { sim: Sim::new(map, layer, spec)?, lines })
     }
@@ -93,7 +93,7 @@ pub fn replay(map_json: &str, game_json: &str, log: &str) -> Result<Sim> {
 
 /// a log replayed against the map and game layer already read (`files` naming their files' bytes),
 /// checking every hash: the run at the log's end, still recording (a loaded save goes on)
-pub fn resume(map: impl Into<Arc<Map>>, layer: GameLayer, files: &str, log: &str) -> Result<Recorder> {
+pub fn resume(map: impl Into<Arc<Map>>, layer: impl Into<Arc<GameLayer>>, files: &str, log: &str) -> Result<Recorder> {
     let mut lines = log.lines();
     if lines.next() != Some(HEADER) {
         bail!("not a sim log (first line is not {HEADER:?})");

@@ -47,7 +47,7 @@ pub struct Solid {
     pub base: f64,
     pub top: f64,
     pub ridge: f64,
-    pub grip: String,
+    pub grip: &'static str,
     /// a round body narrower than this passes through (railings, mesh, hedge runs)
     pub gap: f64,
     /// width of the top a body can walk along
@@ -147,13 +147,13 @@ impl Solids {
         self.terrain.as_ref().map_or(0.0, |t| t.at(p))
     }
 
-    pub fn from_map(map: &Map, layer: &GameLayer, things: &[(Pt, f64, f64)], d: &Def) -> Solids {
+    pub fn from_map(map: &Map, layer: &GameLayer, things: &[(Pt, f64, f64)], d: &'static Def) -> Solids {
         let terrain = map::ground::Ground::new(map);
         let g = |p: Pt| terrain.as_ref().map_or(0.0, |t| t.at(p));
-        let mut list = vec![];
-        let solid = |form: Form, base: f64, top: f64, grip: &str, owner| {
+        let mut list = Vec::with_capacity(map.buildings.len() + map.trees.len() + map.props.len() + layer.cars.len() + things.len() + 64);
+        let solid = |form: Form, base: f64, top: f64, grip: &'static str, owner| {
             let bb = form_bb(&form);
-            Solid { form, bb, base, top, ridge: top, grip: grip.to_string(), gap: 0.0, width: 0.0, perch: 0.0, doors: vec![], owner, see_through: 0.0 }
+            Solid { form, bb, base, top, ridge: top, grip, gap: 0.0, width: 0.0, perch: 0.0, doors: vec![], owner, see_through: 0.0 }
         };
         let mut building_solid = vec![None; map.buildings.len()];
         for (i, b) in map.buildings.iter().enumerate() {
@@ -228,11 +228,12 @@ impl Solids {
             s.see_through = 1.0;
             list.push(s);
         }
+        let default_prop_r = d.prop_radius["default"];
         for (i, p) in map.props.iter().enumerate() {
             if p.height <= 0.0 {
                 continue;
             }
-            let r = *d.prop_radius.get(&p.kind).unwrap_or(&d.prop_radius["default"]);
+            let r = d.prop_radius.get(&p.kind).copied().unwrap_or(default_prop_r);
             let grip = d.prop_grip.get(&p.kind).map(String::as_str).unwrap_or("none");
             let z = g(p.p);
             let mut s = solid(Form::Disc { c: p.p, r }, z, z + p.height, grip, Owner::Prop(i));
@@ -265,10 +266,11 @@ impl Solids {
         // furniture on each building's lowest storey at or over the ground, its top a surface to stand
         // on (GAM62: the furnishing tables' heights, defs/fill/furnish.toml); its plan size the
         // furniture default radius
+        let furn_prop_r = d.prop_radius["furniture"];
         for (ii, it) in map.interiors.iter().enumerate() {
             let Some(lv) = it.levels.iter().filter(|l| l.z >= 0.0).min_by(|a, b| a.z.total_cmp(&b.z)) else { continue };
             for (k, p) in lv.furniture.iter().enumerate().filter(|(_, p)| p.height > 0.0) {
-                let r = *d.prop_radius.get(&p.kind).unwrap_or(&d.prop_radius["furniture"]);
+                let r = d.prop_radius.get(&p.kind).copied().unwrap_or(furn_prop_r);
                 let z = g(p.p) + lv.z;
                 let mut s = solid(Form::Disc { c: p.p, r }, z, z + p.height, "none", Owner::Furniture(ii, k));
                 s.width = r * 2.0;

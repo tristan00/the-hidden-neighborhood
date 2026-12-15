@@ -13,6 +13,7 @@ use crate::world::{Sim, Spawn, Spec};
 use anyhow::{bail, Context, Result};
 use map::game::GameLayer;
 use map::schema::Map;
+use std::sync::Arc;
 use std::time::Instant;
 
 pub const ALL: &[&str] = &["walk", "climb", "fence", "night", "sneak", "lights", "traffic", "replay", "house", "speed", "kingdoms", "week", "course"];
@@ -77,7 +78,7 @@ fn doors(map: &Map) -> Vec<Pt> {
     map.buildings.iter().flat_map(|b| b.doors.iter().map(|d| geom::add(d.p, geom::mul(d.dir, 1.0)))).filter(|p| p[0].abs() < edge && p[1].abs() < edge).collect()
 }
 
-pub fn run(name: &str, map: &Map, layer: &GameLayer) -> Result<Outcome> {
+pub fn run(name: &str, map: &Arc<Map>, layer: &Arc<GameLayer>) -> Result<Outcome> {
     let sc = &def().scenario;
     let mut lines = vec![];
     let t0 = Instant::now();
@@ -86,7 +87,7 @@ pub fn run(name: &str, map: &Map, layer: &GameLayer) -> Result<Outcome> {
             let ds = doors(map);
             let a = *ds.first().context("no doors on the map")?;
             let b = *ds.iter().find(|d| geom::dist(**d, a) >= sc.walk_m).context("no door far enough")?;
-            let mut sim = Sim::new(map.clone(), layer.clone(), spec(map, false, vec![spawn("person", a, Some(b), "walker")]))?;
+            let mut sim = Sim::new(Arc::clone(map), Arc::clone(layer), spec(map, false, vec![spawn("person", a, Some(b), "walker")]))?;
             run_for(&mut sim, sc.walk_s, |s| s.agents[0].script.as_ref().is_some_and(|w| w.arrived(&s.agents[0].body) || w.failed));
             let w = sim.agents[0].script.as_ref().expect("script");
             lines.push(format!("door to door {:.0} m straight: {} after {:.0} s, {:.1} m left", geom::dist(a, b), if w.arrived(&sim.agents[0].body) { "arrived" } else { "not there" }, sim.now(), geom::dist(sim.agents[0].body.p, b)));
@@ -100,7 +101,7 @@ pub fn run(name: &str, map: &Map, layer: &GameLayer) -> Result<Outcome> {
         "night" => night(map, layer, &mut lines)?,
         "sneak" => sneak(map, layer, &mut lines)?,
         "lights" => {
-            let sim = Sim::new(map.clone(), layer.clone(), spec(map, true, vec![]))?;
+            let sim = Sim::new(Arc::clone(map), Arc::clone(layer), spec(map, true, vec![]))?;
             let lamps = sim.senses.lamps.len();
             let at_lamp = sim.senses.lamps.first().map(|l| match l {
                 crate::senses::Light::Point { p, .. } => sim.senses.light(*p, sim.solids.ground(*p), sim.clock.sun(), &[]),
@@ -115,7 +116,7 @@ pub fn run(name: &str, map: &Map, layer: &GameLayer) -> Result<Outcome> {
             let (mid, _) = geom::along(&line, geom::line_length(&line) * 0.5);
             let mut sp = spec(map, false, vec![spawn("person", mid, Some(mid), "stander")]);
             sp.routes = vec![Route { kind: "car".into(), line: line.clone(), per_hour: vec![sc.traffic_per_hour; map::units::HOURS_PER_DAY as usize] }];
-            let mut sim = Sim::new(map.clone(), layer.clone(), sp)?;
+            let mut sim = Sim::new(Arc::clone(map), Arc::clone(layer), sp)?;
             let mut closest = f64::MAX;
             let mut cars = 0;
             run_for(&mut sim, sc.traffic_s, |s| {
@@ -130,11 +131,11 @@ pub fn run(name: &str, map: &Map, layer: &GameLayer) -> Result<Outcome> {
             cars > 0 && closest > sim.agents[0].body.t.radius
         }
         "replay" => {
-            let (mj, gj) = (serde_json::to_string(map)?, serde_json::to_string(layer)?);
+            let files = format!("{} {}", map.meta.generated_by, layer.map);
             let at = doors(map).first().copied().unwrap_or([0.0, 0.0]);
             let mut sp = spec(map, false, vec![]);
             sp.player = Some(spawn("raccoon", at, None, "player"));
-            let mut rec = super::log::Recorder::new(&mj, &gj, sp)?;
+            let mut rec = super::log::Recorder::of(Arc::clone(map), Arc::clone(layer), files.clone(), sp)?;
             let n = (sc.replay_s / rec.sim.clock.dt) as u64;
             // a new heading every second, walking and running by turns, a jump every third second
             let second = (1.0 / rec.sim.clock.dt).round() as u64;
@@ -153,7 +154,7 @@ pub fn run(name: &str, map: &Map, layer: &GameLayer) -> Result<Outcome> {
                 rec.step(&cmds);
             }
             let h = rec.sim.hash();
-            let back = super::log::replay(&mj, &gj, &rec.text())?;
+            let back = super::log::resume(Arc::clone(map), Arc::clone(layer), &files, &rec.text())?.sim;
             lines.push(format!("{} ticks with the player steering, {} log lines: replay hash {:016x}, recorded {h:016x}", n, rec.lines.len(), back.hash()));
             back.hash() == h
         }
@@ -166,7 +167,7 @@ pub fn run(name: &str, map: &Map, layer: &GameLayer) -> Result<Outcome> {
             let step = geom::add(d.p, geom::mul(d.dir, 1.0));
             let mut sp = spec(map, false, vec![]);
             sp.player = Some(spawn("person", step, None, "visitor"));
-            let mut sim = Sim::new(map.clone(), layer.clone(), sp)?;
+            let mut sim = Sim::new(Arc::clone(map), Arc::clone(layer), sp)?;
             let inward = geom::mul(d.dir, -1.0);
             let end = sim.now() + sc.course_s;
             while sim.now() < end && sim.agents[0].body.indoor.is_none() {
@@ -182,7 +183,7 @@ pub fn run(name: &str, map: &Map, layer: &GameLayer) -> Result<Outcome> {
             }
             let kinds = crate::mind::traits::kinds();
             let spawns = (0..sc.speed_bodies).map(|k| spawn(&kinds[k % kinds.len()], ds[k * ds.len() / sc.speed_bodies], None, &format!("b{k}"))).collect();
-            let mut sim = Sim::new(map.clone(), layer.clone(), spec(map, true, spawns))?;
+            let mut sim = Sim::new(Arc::clone(map), Arc::clone(layer), spec(map, true, spawns))?;
             let t = Instant::now();
             for _ in 0..sc.speed_ticks {
                 sim.step(&[]);
@@ -201,7 +202,7 @@ pub fn run(name: &str, map: &Map, layer: &GameLayer) -> Result<Outcome> {
 
 /// a climber pushed against what it grips (the lowest rough wall it cannot jump, else the tallest
 /// tree) goes up it; a person walking at the same wall stays on the ground
-fn climb(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> {
+fn climb(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Result<bool> {
     let sc = &def().scenario;
     let d = crate::body::def();
     let raccoon = Traits::of("raccoon", def().course.age, 1.0)?;
@@ -228,7 +229,7 @@ fn climb(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> 
     let side = geom::mul(geom::perp(geom::norm(geom::sub(at, out))), 1.0);
     let mut sp = spec(map, true, vec![spawn("person", geom::add(out, side), Some(geom::add(at, side)), "walker")]);
     sp.player = Some(spawn("raccoon", out, None, "climber"));
-    let mut sim = Sim::new(map.clone(), layer.clone(), sp)?;
+    let mut sim = Sim::new(Arc::clone(map), Arc::clone(layer), sp)?;
     let me = sim.player.context("no player")?;
     let ground = sim.solids.ground(out);
     let mut climbed = false;
@@ -246,7 +247,7 @@ fn climb(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> 
 }
 
 /// over a tall barrier: a fox jumps it, a person does not get over, a rat squeezes or climbs
-fn fence(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> {
+fn fence(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Result<bool> {
     let sc = &def().scenario;
     let fox = Traits::of("red_fox", def().course.age, 1.0)?;
     let person = Traits::of("person", def().course.person_age, 1.0)?;
@@ -260,7 +261,7 @@ fn fence(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> 
     let n = geom::perp(dir);
     let off = fox.length * 2.0;
     let (a, b) = (geom::add(mid, geom::mul(n, off)), geom::sub(mid, geom::mul(n, off)));
-    let mut sim = Sim::new(map.clone(), layer.clone(), spec(map, true, vec![spawn("red_fox", a, Some(b), "fox"), spawn("person", geom::add(a, geom::mul(dir, 1.0)), Some(geom::add(b, geom::mul(dir, 1.0))), "person")]))?;
+    let mut sim = Sim::new(Arc::clone(map), Arc::clone(layer), spec(map, true, vec![spawn("red_fox", a, Some(b), "fox"), spawn("person", geom::add(a, geom::mul(dir, 1.0)), Some(geom::add(b, geom::mul(dir, 1.0))), "person")]))?;
     let side = |s: &Sim, k: usize| geom::dot(geom::sub(s.agents[k].body.p, mid), n) < 0.0;
     let mut jumped = false;
     run_for(&mut sim, sc.course_s, |s| {
@@ -274,7 +275,7 @@ fn fence(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> 
 }
 
 /// the night watch: animals of each wild kind at yards, from an hour past midnight, logged
-fn night(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> {
+fn night(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Result<bool> {
     let sc = &def().scenario;
     let yards: Vec<Vec<Pt>> = map.lots.iter().filter_map(|l| l.rings.first()).map(|r| geom::open_ring(r).to_vec()).collect();
     if yards.is_empty() {
@@ -284,7 +285,7 @@ fn night(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> 
     // each kind at yards it can walk to from the longest street (not shut in a courtyard)
     let (_, street) = inner_street(map).context("no street inside the map")?;
     let (from, _) = geom::along(&street, geom::line_length(&street) * 0.5);
-    let empty = Sim::new(map.clone(), layer.clone(), spec(map, true, vec![]))?;
+    let empty = Sim::new(Arc::clone(map), Arc::clone(layer), spec(map, true, vec![]))?;
     let nav = empty.nav.as_ref().context("no nav grid")?;
     let mut spawns = vec![];
     for kind in &wild {
@@ -309,7 +310,7 @@ fn night(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> 
         let far = ds.iter().copied().max_by(|a, b| geom::dist(*a, *d).total_cmp(&geom::dist(*b, *d)));
         spawns.push(Spawn { kind: "person".into(), at: *d, age: def().course.person_age, name: format!("night walker {e}"), goal: far, gait: None });
     }
-    let mut sim = Sim::new(map.clone(), layer.clone(), spec(map, true, spawns))?;
+    let mut sim = Sim::new(Arc::clone(map), Arc::clone(layer), spec(map, true, spawns))?;
     sim.watch = true;
     let starts: Vec<Pt> = sim.agents.iter().map(|a| a.body.p).collect();
     run_for(&mut sim, sc.night_s, |_| false);
@@ -328,10 +329,10 @@ fn night(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> 
 }
 
 /// sneaking behind a person goes unseen; walking in front of them by day is seen
-fn sneak(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> {
+fn sneak(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Result<bool> {
     let sc = &def().scenario;
     let at = doors(map).into_iter().next().context("no doors")?;
-    let sim = Sim::new(map.clone(), layer.clone(), spec(map, false, vec![spawn("person", at, None, "watcher")]))?;
+    let sim = Sim::new(Arc::clone(map), Arc::clone(layer), spec(map, false, vec![spawn("person", at, None, "watcher")]))?;
     let me = &sim.agents[0].body;
     let ahead = geom::heading(me.yaw);
     let fox = Traits::of("red_fox", def().course.age, 1.0)?;

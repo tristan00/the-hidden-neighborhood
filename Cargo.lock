@@ -5264,6 +5264,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "map",
+ "rayon",
  "render_kit",
  "serde",
 ]

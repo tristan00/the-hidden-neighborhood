@@ -208,7 +208,7 @@ fn parking(c: &mut Ctx, d: &Def) {
 
 fn ramps(c: &mut Ctx, d: &Def) -> Result<()> {
     let opt = toml::Table::new();
-    let corners = anchor::sites(c.map, &Args { name: "corner", step: 0.0, offset: 0.0, opt: &opt })?;
+    let corners = anchor::sites(c.map, &Args { name: "corner", step: 0.0, offset: 0.0, opt: &opt, when: None, need_tags: true })?;
     let corners: Vec<_> = corners.list.into_iter().filter(|s| s.tags.get("walk").is_some_and(|w| w == "yes")).collect();
     let lowered: Vec<(Vec<P>, f64)> = c.map.curbs.iter().filter(|k| k.lowered && k.filled_by.is_empty()).map(|k| (line(&k.line), gx::length(&line(&k.line)))).collect();
     let has = |q: P| lowered.iter().any(|(l, _)| gx::line_dist(q, l) <= d.ramp_reach);

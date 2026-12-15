@@ -73,15 +73,23 @@ pub fn run(map: &mut Map, ledger: &mut Ledger) -> Result<()> {
             }
         }
     }
-    let mut all = vec![];
-    for (bi, b) in map.buildings.iter().enumerate() {
-        let floor = match b.floor {
-            Some(f) => f,
-            None => *plinth.get(&b.class).with_context(|| format!("defs/{}.toml [class] has no {}", spec.floor.from, b.class))?,
-        };
-        let at = At { spec: &spec, index: &index, map, bi, lot: lot_of[bi].map(|l| &map.lots[l]), back };
-        all.push(building(&at, floor));
-    }
+    use rayon::prelude::*;
+    let floors: Vec<f64> = map
+        .buildings
+        .iter()
+        .map(|b| match b.floor {
+            Some(f) => Ok(f),
+            None => plinth.get(&b.class).copied().with_context(|| format!("defs/{}.toml [class] has no {}", spec.floor.from, b.class)),
+        })
+        .collect::<Result<_>>()?;
+    let all: Vec<Filled> = floors
+        .par_iter()
+        .enumerate()
+        .map(|(bi, &floor)| {
+            let at = At { spec: &spec, index: &index, map, bi, lot: lot_of[bi].map(|l| &map.lots[l]), back };
+            building(&at, floor)
+        })
+        .collect();
     let shares = measure(&spec, &map.buildings);
     let mut counts = BTreeMap::<String, usize>::new();
     for (bi, mut f) in all.into_iter().enumerate() {

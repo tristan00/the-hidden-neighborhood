@@ -24,6 +24,34 @@ pub fn fnv(b: &[u8]) -> u64 {
     b.iter().fold(FNV_OFFSET, |h, x| (h ^ *x as u64).wrapping_mul(FNV_PRIME))
 }
 
+/// streaming FNV-1a hasher (`io::Write`) so large structs can be hashed without allocating a JSON Vec
+pub struct FnvWriter(u64);
+
+impl Default for FnvWriter {
+    fn default() -> Self {
+        FnvWriter(FNV_OFFSET)
+    }
+}
+
+impl FnvWriter {
+    pub fn finish_hex(self) -> String {
+        format!("{:016x}", self.0)
+    }
+}
+
+impl std::io::Write for FnvWriter {
+    #[inline]
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        for &b in buf {
+            self.0 = (self.0 ^ b as u64).wrapping_mul(FNV_PRIME);
+        }
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 pub struct Rng(u64);
 

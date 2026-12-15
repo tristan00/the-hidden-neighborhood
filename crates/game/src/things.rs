@@ -11,10 +11,30 @@ use crate::route::{centroid, inside};
 use crate::{def, Ctx};
 use anyhow::Result;
 use map::game::{Store, Thing};
-use map::gx::{self, P};
+use map::gx::{self, GridMap as FastMap, P};
 use map::schema::Pt;
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+
+fn rings_bb(rings: &[Vec<Pt>]) -> Option<[f64; 4]> {
+    let mut bb = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    let mut any = false;
+    for r in rings {
+        for &[x, y] in r {
+            bb[0] = bb[0].min(x);
+            bb[1] = bb[1].min(y);
+            bb[2] = bb[2].max(x);
+            bb[3] = bb[3].max(y);
+            any = true;
+        }
+    }
+    any.then_some(bb)
+}
+
+#[inline]
+fn in_bb(p: Pt, bb: [f64; 4]) -> bool {
+    p[0] >= bb[0] && p[0] <= bb[2] && p[1] >= bb[1] && p[1] <= bb[3]
+}
 
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields, default)]
@@ -165,14 +185,20 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     c.grid()?;
     let g = c.grid.as_ref().expect("checked above");
     let cal = crate::plan::calendar(map, c.layer.seed)?;
+    let interior_bases: Vec<f64> = map.interiors.iter().map(|int| map.buildings.get(int.building).map(|b| ground(centroid(&b.rings))).unwrap_or(0.0)).collect();
     for (name, k) in &d.kind {
-        for (i, p) in map.props.iter().enumerate().filter(|(_, p)| k.props.contains(&p.kind)) {
-            let facing = if k.flags.iter().any(|f| f == "camera") { camera_facing(map, p, k.wall_reach).or(Some([p.yaw.cos(), p.yaw.sin()])) } else { None };
-            out.push(mk(name, k, p.p, ground(p.p), format!("prop:{i}"), None, facing, String::new()));
+        if !k.props.is_empty() {
+            let is_cam = k.flags.iter().any(|f| f == "camera");
+            for (i, p) in map.props.iter().enumerate().filter(|(_, p)| k.props.contains(&p.kind)) {
+                let facing = if is_cam { camera_facing(map, p, k.wall_reach).or(Some([p.yaw.cos(), p.yaw.sin()])) } else { None };
+                out.push(mk(name, k, p.p, ground(p.p), format!("prop:{i}"), None, facing, String::new()));
+            }
         }
-        for (i, s) in map.surfaces.iter().enumerate().filter(|(_, s)| k.surfaces.contains(&s.kind)) {
-            let q = centroid(&s.rings);
-            out.push(mk(name, k, q, ground(q), format!("surface:{i}"), None, None, String::new()));
+        if !k.surfaces.is_empty() {
+            for (i, s) in map.surfaces.iter().enumerate().filter(|(_, s)| k.surfaces.contains(&s.kind)) {
+                let q = centroid(&s.rings);
+                out.push(mk(name, k, q, ground(q), format!("surface:{i}"), None, None, String::new()));
+            }
         }
         if k.trees == "fruit" {
             for (i, t) in map.trees.iter().enumerate() {
@@ -190,19 +216,25 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 out.push(mk(name, k, q, ground(q), format!("shrub:{i}"), None, None, String::new()));
             }
         }
-        for (bi, b) in map.buildings.iter().enumerate() {
-            for (di, dr) in b.doors.iter().enumerate().filter(|(_, dr)| k.doors.contains(&dr.kind)) {
-                let st = if dr.kind == "shop" {
-                    // a shop door stands open while the shop is open at the start
-                    let open = stores.iter().find(|s| s.building == bi).and_then(|s| hours::parse(&s.hours)).is_some_and(|w| hours::open_at(&w, cal.day, cal.hour));
-                    state(k, &mut rng, if open { 1.0 } else { 0.0 })
-                } else {
-                    state(k, &mut rng, k.open_share)
-                };
-                out.push(mk(name, k, dr.p, ground(dr.p), format!("building:{bi}/door:{di}"), None, Some(dr.dir), st));
-            }
-            for (ei, e) in b.elements.iter().enumerate().filter(|(_, e)| k.elements.contains(&e.kind)) {
-                out.push(mk(name, k, e.p, ground(e.p) + e.z, format!("building:{bi}/element:{ei}"), None, Some(e.dir), String::new()));
+        if !k.doors.is_empty() || !k.elements.is_empty() {
+            for (bi, b) in map.buildings.iter().enumerate() {
+                if !k.doors.is_empty() {
+                    for (di, dr) in b.doors.iter().enumerate().filter(|(_, dr)| k.doors.contains(&dr.kind)) {
+                        let st = if dr.kind == "shop" {
+                            // a shop door stands open while the shop is open at the start
+                            let open = stores.iter().find(|s| s.building == bi).and_then(|s| hours::parse(&s.hours)).is_some_and(|w| hours::open_at(&w, cal.day, cal.hour));
+                            state(k, &mut rng, if open { 1.0 } else { 0.0 })
+                        } else {
+                            state(k, &mut rng, k.open_share)
+                        };
+                        out.push(mk(name, k, dr.p, ground(dr.p), format!("building:{bi}/door:{di}"), None, Some(dr.dir), st));
+                    }
+                }
+                if !k.elements.is_empty() {
+                    for (ei, e) in b.elements.iter().enumerate().filter(|(_, e)| k.elements.contains(&e.kind)) {
+                        out.push(mk(name, k, e.p, ground(e.p) + e.z, format!("building:{bi}/element:{ei}"), None, Some(e.dir), String::new()));
+                    }
+                }
             }
         }
         if k.gates {
@@ -215,29 +247,45 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 }
             }
         }
-        for (ii, int) in map.interiors.iter().enumerate() {
-            let base = map.buildings.get(int.building).map(|b| ground(centroid(&b.rings))).unwrap_or(0.0);
-            for (li, lv) in int.levels.iter().enumerate() {
-                if k.inner_doors {
-                    for (di, dr) in lv.doors.iter().enumerate() {
-                        let behind = lv.rooms.iter().find(|r| inside([dr.p[0] - dr.dir[0] * k.radius, dr.p[1] - dr.dir[1] * k.radius], &r.rings)).map(|r| r.kind.as_str()).unwrap_or("");
-                        let share = k.room_open.get(behind).copied().unwrap_or(k.open_share);
-                        let st = state(k, &mut rng, share);
-                        out.push(mk(name, k, dr.p, base + lv.z, format!("interior:{ii}/{li}/door:{di}"), None, Some(dr.dir), st));
+        if k.inner_doors || !k.furniture.is_empty() || !k.rooms.is_empty() {
+            for (ii, int) in map.interiors.iter().enumerate() {
+                let base = interior_bases[ii];
+                for (li, lv) in int.levels.iter().enumerate() {
+                    if k.inner_doors && !lv.doors.is_empty() {
+                        let room_bbs: Vec<Option<[f64; 4]>> = lv.rooms.iter().map(|r| rings_bb(&r.rings)).collect();
+                        for (di, dr) in lv.doors.iter().enumerate() {
+                            let pt = [dr.p[0] - dr.dir[0] * k.radius, dr.p[1] - dr.dir[1] * k.radius];
+                            let behind = lv
+                                .rooms
+                                .iter()
+                                .zip(&room_bbs)
+                                .find(|(r, bb)| bb.is_some_and(|b| in_bb(pt, b)) && inside(pt, &r.rings))
+                                .map(|(r, _)| r.kind.as_str())
+                                .unwrap_or("");
+                            let share = k.room_open.get(behind).copied().unwrap_or(k.open_share);
+                            let st = state(k, &mut rng, share);
+                            out.push(mk(name, k, dr.p, base + lv.z, format!("interior:{ii}/{li}/door:{di}"), None, Some(dr.dir), st));
+                        }
                     }
-                }
-                for (fi, f) in lv.furniture.iter().enumerate().filter(|(_, f)| k.furniture.contains(&f.kind)) {
-                    out.push(mk(name, k, f.p, base + lv.z, format!("interior:{ii}/{li}/furniture:{fi}"), None, None, String::new()));
-                }
-                for (ri, r) in lv.rooms.iter().enumerate().filter(|(_, r)| k.rooms.contains(&r.kind)) {
-                    let q = centroid(&r.rings);
-                    out.push(mk(name, k, q, base + lv.z, format!("interior:{ii}/{li}/room:{ri}"), None, None, String::new()));
+                    if !k.furniture.is_empty() {
+                        for (fi, f) in lv.furniture.iter().enumerate().filter(|(_, f)| k.furniture.contains(&f.kind)) {
+                            out.push(mk(name, k, f.p, base + lv.z, format!("interior:{ii}/{li}/furniture:{fi}"), None, None, String::new()));
+                        }
+                    }
+                    if !k.rooms.is_empty() {
+                        for (ri, r) in lv.rooms.iter().enumerate().filter(|(_, r)| k.rooms.contains(&r.kind)) {
+                            let q = centroid(&r.rings);
+                            out.push(mk(name, k, q, base + lv.z, format!("interior:{ii}/{li}/room:{ri}"), None, None, String::new()));
+                        }
+                    }
                 }
             }
         }
-        for (ni, net) in map.networks.iter().enumerate() {
-            for (k2, n) in net.nodes.iter().enumerate().filter(|(_, n)| k.nodes.contains(&n.kind)) {
-                out.push(mk(name, k, n.p, ground(n.p) + n.z, format!("network:{ni}/node:{k2}"), None, None, String::new()));
+        if !k.nodes.is_empty() {
+            for (ni, net) in map.networks.iter().enumerate() {
+                for (k2, n) in net.nodes.iter().enumerate().filter(|(_, n)| k.nodes.contains(&n.kind)) {
+                    out.push(mk(name, k, n.p, ground(n.p) + n.z, format!("network:{ni}/node:{k2}"), None, None, String::new()));
+                }
             }
         }
         if k.water_edge {
@@ -269,40 +317,47 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         }
         // made per home or per pet: in the home's garden (else beside its door)
         if k.per_home > 0 || !k.per_pet.is_empty() {
+            let open = |cell: usize| g.bld[cell] == 0 && g.water[cell] == 0.0 && g.bar[cell] == 0;
+            let mut last_key: Option<(usize, bool, [u64; 2])> = None;
+            let mut cached_spots: Vec<Pt> = vec![];
             for (hi, h) in c.layer.homes.iter().enumerate() {
                 let n = k.per_home as usize + h.residents.iter().filter(|r| k.per_pet.contains(&r.role)).count();
                 if n == 0 {
                     continue;
                 }
-                let open = |cell: usize| g.bld[cell] == 0 && g.water[cell] == 0.0 && g.bar[cell] == 0;
                 let aim = if h.garden.is_empty() { h.path.first().copied().unwrap_or(h.door) } else { centroid(&h.garden) };
-                let mut spots: Vec<Pt> = vec![];
-                if !h.garden.is_empty() {
-                    crate::grid::raster::cells_in(&g.f, &h.garden, |cell| {
-                        if open(cell) {
-                            spots.push(g.f.centre(cell));
-                        }
-                    });
-                }
-                if spots.is_empty() {
-                    if let Some(c0) = g.f.at(aim) {
-                        let (ci, cj) = g.f.ij(c0);
-                        for dj in -4i64..=4 {
-                            for di in -4i64..=4 {
-                                if let Some(m) = g.f.k(ci + di, cj + dj) {
-                                    if open(m) {
-                                        spots.push(g.f.centre(m));
+                let cache_key = (h.building, h.garden.is_empty(), [aim[0].to_bits(), aim[1].to_bits()]);
+                let same = last_key == Some(cache_key) && hi > 0 && c.layer.homes[hi - 1].garden == h.garden;
+                if !same {
+                    cached_spots.clear();
+                    if !h.garden.is_empty() {
+                        crate::grid::raster::cells_in(&g.f, &h.garden, |cell| {
+                            if open(cell) {
+                                cached_spots.push(g.f.centre(cell));
+                            }
+                        });
+                    }
+                    if cached_spots.is_empty() {
+                        if let Some(c0) = g.f.at(aim) {
+                            let (ci, cj) = g.f.ij(c0);
+                            for dj in -4i64..=4 {
+                                for di in -4i64..=4 {
+                                    if let Some(m) = g.f.k(ci + di, cj + dj) {
+                                        if open(m) {
+                                            cached_spots.push(g.f.centre(m));
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                    cached_spots.sort_by(|a, b| (a[0] - aim[0]).hypot(a[1] - aim[1]).total_cmp(&(b[0] - aim[0]).hypot(b[1] - aim[1])));
+                    last_key = Some(cache_key);
                 }
-                spots.sort_by(|a, b| (a[0] - aim[0]).hypot(a[1] - aim[1]).total_cmp(&(b[0] - aim[0]).hypot(b[1] - aim[1])));
-                let base = spots.first().copied().unwrap_or(aim);
+                let base = cached_spots.first().copied().unwrap_or(aim);
                 for j in 0..n {
                     let cand = [base[0] + j as f64 * k.radius * 2.0, base[1]];
-                    let q = if g.f.at(cand).is_some_and(open) { cand } else { spots.get(j).copied().unwrap_or(base) };
+                    let q = if g.f.at(cand).is_some_and(open) { cand } else { cached_spots.get(j).copied().unwrap_or(base) };
                     let st = k.states.first().cloned().unwrap_or_default();
                     out.push(mk(name, k, q, ground(q), String::new(), Some(hi), None, st));
                 }
@@ -312,9 +367,52 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     if unknown_genus > 0 {
         c.note("things", "fruit trees", format!("{unknown_genus} trees have no genus: none of them bears fruit in the game"));
     }
-    // a thing on a home's share belongs to that home
+    // a thing on a home's share belongs to that home (spatially indexed in ascending home order;
+    // multi-unit dwellings sharing an identical `share` polygon only keep the first home index
+    // since `iter().position(...)` can never return a later identical copy)
+    let home_cell = 16.0;
+    let inv_home_cell = 1.0 / home_cell;
+    let mut home_bbs: Vec<Option<[f64; 4]>> = Vec::with_capacity(c.layer.homes.len());
+    let mut home_grid: FastMap<(i64, i64), Vec<usize>> = FastMap::default();
+    let mut seen_share: HashMap<(usize, u64), Vec<usize>> = HashMap::new();
+    for (hi, h) in c.layer.homes.iter().enumerate() {
+        let bb = rings_bb(&h.share);
+        let mut duplicate = false;
+        if let Some(b) = bb {
+            let mut sh: u64 = 0xcbf2_9ce4_8422_2325;
+            for r in &h.share {
+                sh = (sh ^ r.len() as u64).wrapping_mul(0x0100_0000_01b3);
+                for &[x, y] in r {
+                    sh = (sh ^ x.to_bits()).wrapping_mul(0x0100_0000_01b3);
+                    sh = (sh ^ y.to_bits()).wrapping_mul(0x0100_0000_01b3);
+                }
+            }
+            let entry = seen_share.entry((h.share.len(), sh)).or_default();
+            if entry.iter().any(|&prev| c.layer.homes[prev].share == h.share) {
+                duplicate = true;
+            } else {
+                entry.push(hi);
+                let x0 = (b[0] * inv_home_cell).floor() as i64;
+                let x1 = (b[2] * inv_home_cell).floor() as i64;
+                let y0 = (b[1] * inv_home_cell).floor() as i64;
+                let y1 = (b[3] * inv_home_cell).floor() as i64;
+                for gy in y0..=y1 {
+                    for gx in x0..=x1 {
+                        home_grid.entry((gx, gy)).or_default().push(hi);
+                    }
+                }
+            }
+        }
+        home_bbs.push(if duplicate { None } else { bb });
+    }
     for t in out.iter_mut().filter(|t| t.home.is_none()) {
-        t.home = c.layer.homes.iter().position(|h| inside(t.p, &h.share));
+        let key = ((t.p[0] * inv_home_cell).floor() as i64, (t.p[1] * inv_home_cell).floor() as i64);
+        if let Some(cands) = home_grid.get(&key) {
+            t.home = cands
+                .iter()
+                .copied()
+                .find(|&hi| home_bbs[hi].is_some_and(|b| in_bb(t.p, b)) && inside(t.p, &c.layer.homes[hi].share));
+        }
     }
     // yard objects as things (GAM160): beds grow with the month's warmth (the place's monthly
     // normals), beds and play sets are used from a spot beside them on their home's side
@@ -342,16 +440,53 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     }
     // each home's yard inventory: its things in the back (its garden) and the front, and the
     // street's things within reach of its kerb point
+    let mut owned: Vec<Vec<usize>> = vec![vec![]; c.layer.homes.len()];
+    let reach = d.reach_m;
+    let reach_cell = reach.max(1.0);
+    let inv_reach_cell = 1.0 / reach_cell;
+    let mut unowned_grid: FastMap<(i64, i64), Vec<usize>> = FastMap::default();
+    for (i, t) in out.iter().enumerate() {
+        match t.home {
+            Some(hi) if hi < owned.len() => owned[hi].push(i),
+            None => {
+                let key = ((t.p[0] * inv_reach_cell).floor() as i64, (t.p[1] * inv_reach_cell).floor() as i64);
+                unowned_grid.entry(key).or_default().push(i);
+            }
+            _ => {}
+        }
+    }
+    let mut kerb_cache: HashMap<[u64; 2], Vec<(String, usize)>> = HashMap::new();
     for (hi, h) in c.layer.homes.iter_mut().enumerate() {
         let mut yard: BTreeMap<String, usize> = BTreeMap::new();
-        for t in out.iter().filter(|t| t.home == Some(hi)) {
-            let side = if inside(t.p, &h.garden) { "back" } else { "front" };
-            *yard.entry(format!("{side}:{}", t.kind)).or_default() += 1;
-        }
-        for i in in_reach(&out, h.kerb, d.reach_m) {
-            if out[i].home.is_none() {
-                *yard.entry(format!("street:{}", out[i].kind)).or_default() += 1;
+        if !owned[hi].is_empty() {
+            let garden_bb = rings_bb(&h.garden);
+            for &ti in &owned[hi] {
+                let t = &out[ti];
+                let side = if garden_bb.is_some_and(|b| in_bb(t.p, b)) && inside(t.p, &h.garden) { "back" } else { "front" };
+                *yard.entry(format!("{side}:{}", t.kind)).or_default() += 1;
             }
+        }
+        let kkey = [h.kerb[0].to_bits(), h.kerb[1].to_bits()];
+        let street_counts = kerb_cache.entry(kkey).or_insert_with(|| {
+            let mut m: BTreeMap<String, usize> = BTreeMap::new();
+            let cx = (h.kerb[0] * inv_reach_cell).floor() as i64;
+            let cy = (h.kerb[1] * inv_reach_cell).floor() as i64;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    if let Some(bucket) = unowned_grid.get(&(cx + dx, cy + dy)) {
+                        for &i in bucket {
+                            let t = &out[i];
+                            if (t.p[0] - h.kerb[0]).hypot(t.p[1] - h.kerb[1]) <= reach {
+                                *m.entry(format!("street:{}", t.kind)).or_default() += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            m.into_iter().collect()
+        });
+        for (k, v) in street_counts.iter() {
+            *yard.entry(k.clone()).or_default() += *v;
         }
         h.yard = yard;
     }

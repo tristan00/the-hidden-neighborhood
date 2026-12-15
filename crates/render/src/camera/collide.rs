@@ -9,12 +9,15 @@ type V = [f64; 3];
 type V32 = [f32; 3];
 
 pub struct Solids {
-    cell: f64,
+    inv_cell: f64,
     x0: f64,
     y0: f64,
     nx: usize,
     ny: usize,
-    bins: Vec<Vec<u32>>,
+    /// flat CSR bin table (`offsets[cell]..offsets[cell+1]` slices `indices`), eliminating per-bin
+    /// `Vec` heap headers and capacity over-allocation in permanent play-time RAM
+    offsets: Vec<u32>,
+    indices: Vec<u32>,
     /// stored in f32 (36 bytes/tri vs 72 bytes/tri) to halve permanent play-time RAM
     tris: Vec<[V32; 3]>,
 }
@@ -86,37 +89,66 @@ fn hit(o: V, d: V, [a, b, c]: [V; 3]) -> Option<f64> {
 
 impl Solids {
     pub fn new(meshes: &[&Mesh], cell: f64) -> Solids {
-        let tris: Vec<[V32; 3]> = meshes.iter().flat_map(|m| m.positions.chunks_exact(3).map(|t| [t[0], t[1], t[2]])).collect();
-        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        let total_tris: usize = meshes.iter().map(|m| m.positions.len() / 3).sum();
+        let mut tris: Vec<[V32; 3]> = Vec::with_capacity(total_tris);
+        for m in meshes {
+            for t in m.positions.chunks_exact(3) {
+                tris.push([t[0], t[1], t[2]]);
+            }
+        }
+        let inv_cell = 1.0 / cell;
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
         for t in &tris {
             for p in t {
-                lo = [lo[0].min(p[0] as f64), lo[1].min(p[1] as f64)];
-                hi = [hi[0].max(p[0] as f64), hi[1].max(p[1] as f64)];
+                lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+                hi = [hi[0].max(p[0]), hi[1].max(p[1])];
             }
         }
         if tris.is_empty() {
-            return Solids { cell, x0: 0.0, y0: 0.0, nx: 1, ny: 1, bins: vec![vec![]], tris };
+            return Solids { inv_cell, x0: 0.0, y0: 0.0, nx: 1, ny: 1, offsets: vec![0, 0], indices: vec![], tris };
         }
-        let (nx, ny) = (((hi[0] - lo[0]) / cell).floor() as usize + 1, ((hi[1] - lo[1]) / cell).floor() as usize + 1);
-        let mut s = Solids { cell, x0: lo[0], y0: lo[1], nx, ny, bins: vec![vec![]; nx * ny], tris };
-        for (k, t) in s.tris.iter().enumerate() {
-            let (a, b) = (
-                [t[0][0].min(t[1][0]).min(t[2][0]) as f64, t[0][1].min(t[1][1]).min(t[2][1]) as f64],
-                [t[0][0].max(t[1][0]).max(t[2][0]) as f64, t[0][1].max(t[1][1]).max(t[2][1]) as f64],
-            );
-            let (i0, j0, i1, j1) = (s.index(a[0], s.x0), s.index(a[1], s.y0), s.index(b[0], s.x0), s.index(b[1], s.y0));
-            for j in j0..=j1.min(ny - 1) {
-                for i in i0..=i1.min(nx - 1) {
-                    s.bins[j * nx + i].push(k as u32);
+        let (x0, y0) = (lo[0] as f64, lo[1] as f64);
+        let (nx, ny) = (((hi[0] as f64 - x0) * inv_cell).floor() as usize + 1, ((hi[1] as f64 - y0) * inv_cell).floor() as usize + 1);
+        let n_bins = nx * ny;
+        let mut counts = vec![0u32; n_bins];
+        let idx_of = |v: f32, o: f64, max: usize| ((((v as f64 - o) * inv_cell).floor().max(0.0)) as usize).min(max);
+        for t in &tris {
+            let (i0, j0) = (idx_of(t[0][0].min(t[1][0]).min(t[2][0]), x0, nx - 1), idx_of(t[0][1].min(t[1][1]).min(t[2][1]), y0, ny - 1));
+            let (i1, j1) = (idx_of(t[0][0].max(t[1][0]).max(t[2][0]), x0, nx - 1), idx_of(t[0][1].max(t[1][1]).max(t[2][1]), y0, ny - 1));
+            for j in j0..=j1 {
+                let row = j * nx;
+                for i in i0..=i1 {
+                    counts[row + i] += 1;
                 }
             }
         }
-        s
+        let mut offsets = Vec::with_capacity(n_bins + 1);
+        let mut total = 0u32;
+        for c in &counts {
+            offsets.push(total);
+            total += *c;
+        }
+        offsets.push(total);
+        let mut cursor = offsets[..n_bins].to_vec();
+        let mut indices = vec![0u32; total as usize];
+        for (k, t) in tris.iter().enumerate() {
+            let (i0, j0) = (idx_of(t[0][0].min(t[1][0]).min(t[2][0]), x0, nx - 1), idx_of(t[0][1].min(t[1][1]).min(t[2][1]), y0, ny - 1));
+            let (i1, j1) = (idx_of(t[0][0].max(t[1][0]).max(t[2][0]), x0, nx - 1), idx_of(t[0][1].max(t[1][1]).max(t[2][1]), y0, ny - 1));
+            for j in j0..=j1 {
+                let row = j * nx;
+                for i in i0..=i1 {
+                    let pos = &mut cursor[row + i];
+                    indices[*pos as usize] = k as u32;
+                    *pos += 1;
+                }
+            }
+        }
+        Solids { inv_cell, x0, y0, nx, ny, offsets, indices, tris }
     }
 
     #[inline]
     fn index(&self, v: f64, origin: f64) -> usize {
-        ((v - origin) / self.cell).floor().max(0.0) as usize
+        ((v - origin) * self.inv_cell).floor().max(0.0) as usize
     }
 
     #[inline]
@@ -139,10 +171,11 @@ impl Solids {
         for j in j0..=j1 {
             let row = j * self.nx;
             for i in i0..=i1 {
-                if let Some(b) = self.bins.get(row + i) {
-                    for &k in b {
-                        f(self.tris[k as usize]);
-                    }
+                let bin = row + i;
+                let a = self.offsets[bin] as usize;
+                let b = self.offsets[bin + 1] as usize;
+                for &k in &self.indices[a..b] {
+                    f(self.tris[k as usize]);
                 }
             }
         }

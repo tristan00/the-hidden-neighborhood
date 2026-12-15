@@ -215,7 +215,7 @@ pub struct View {
 
 pub struct Sim {
     pub map: Arc<Map>,
-    pub layer: GameLayer,
+    pub layer: Arc<GameLayer>,
     pub spec: Spec,
     pub clock: Clock,
     pub solids: Solids,
@@ -274,8 +274,9 @@ pub struct Sim {
 }
 
 impl Sim {
-    pub fn new(map: impl Into<Arc<Map>>, layer: GameLayer, spec: Spec) -> Result<Sim> {
+    pub fn new(map: impl Into<Arc<Map>>, layer: impl Into<Arc<GameLayer>>, spec: Spec) -> Result<Sim> {
         let map = map.into();
+        let layer = layer.into();
         let clock = Clock::new(&spec.start, map.meta.lat, map.meta.lon)?;
         let mut things = Vec::with_capacity(layer.things.len());
         let mut thing_defs = Vec::with_capacity(layer.things.len());
@@ -321,7 +322,25 @@ impl Sim {
                 }
             })
             .collect();
-        let cameras = layer.things.iter().filter_map(|t| Some(Camera { p: t.p, z: solids.ground(t.p) + t.z + act::def().thing.get(&t.kind)?.height, facing: t.facing?, range: t.range, cone: t.cone.to_radians(), home: t.home.or_else(|| layer.homes.iter().position(|h| h.share.iter().any(|r| geom::inside(t.p, &geom::open_ring(r))))) })).filter(|c| c.range > 0.0).collect();
+        let cameras = layer
+            .things
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, t)| {
+                if t.range <= 0.0 {
+                    return None;
+                }
+                let facing = t.facing?;
+                Some(Camera {
+                    p: t.p,
+                    z: solids.ground(t.p) + t.z + thing_defs[idx].height,
+                    facing,
+                    range: t.range,
+                    cone: t.cone.to_radians(),
+                    home: t.home.or_else(|| layer.homes.iter().position(|h| h.share.iter().any(|r| geom::inside(t.p, &geom::open_ring(r))))),
+                })
+            })
+            .collect();
         let senses = Senses::new(&map, &solids);
         let nav = Some(Nav::new(&solids, map.meta.half_size));
         let rng = Rng::new(spec.seed);
