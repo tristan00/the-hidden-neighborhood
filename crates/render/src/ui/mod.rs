@@ -60,7 +60,11 @@ pub fn plugin(app: &mut App) {
         .init_resource::<cutaway::Cutaway>()
         .add_systems(Startup, (hud::spawn, minimap::spawn))
         .add_systems(Update, settings::keys.before(crate::camera::controls::steer))
-        .add_systems(Update, (hud::toggle_debug, hud::toggle_help, hud::toggle_hud, marks::keys, video::keys, minimap::follow, minimap::settle, cutaway::follow, hud::update, scale));
+        .add_systems(
+            Update,
+            (hud::toggle_debug, hud::toggle_help, hud::toggle_hud, marks::keys, video::keys, minimap::follow, minimap::settle, cutaway::follow, hud::update, scale)
+                .after(settings::keys),
+        );
 }
 
 /// the settings, or the defaults with the reason the file was not read

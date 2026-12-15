@@ -11,9 +11,10 @@ use crate::camera::controls::View;
 use crate::camera::{bearing, to_bevy};
 use crate::defs::Defs;
 use crate::TheMap;
+use bevy::asset::RenderAssetUsages;
 use bevy::camera::{RenderTarget, ScalingMode};
 use bevy::prelude::*;
-use bevy::render::render_resource::{TextureFormat, TextureUsages};
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 
 #[derive(Resource)]
 pub struct Plan {
@@ -22,6 +23,8 @@ pub struct Plan {
     /// frames the plan camera has drawn
     pub frames: u32,
     pub big: bool,
+    /// true on the single frame clicking the small minimap opened `big` (prevents same-frame click-to-walk)
+    pub opened_frame: bool,
     /// the big map's fit, where a play run has explored some of the map: centre and side (m)
     pub fit: Option<([f64; 2], f64)>,
     /// what the inset shows: the map point at its centre, px per metre and its side (px)
@@ -82,12 +85,75 @@ pub fn to_image(x: f64, y: f64, span: f64, texels: f64) -> [f64; 2] {
     [(x / span + 0.5) * texels, (0.5 - y / span) * texels]
 }
 
+/// crisp centred north-pointing chevron with a dark outline for high contrast over any map surface
+pub fn arrow_image(px: u32) -> Image {
+    let n = px.max(8);
+    let nf = n as f32;
+    // triangle tip at top (0, -0.78), wings at (-0.62, 0.68) and (0.62, 0.68), notched tail at (0, 0.28)
+    let inside_arrow = |u: f32, v: f32| -> bool {
+        if !(-0.78..=0.68).contains(&v) {
+            return false;
+        }
+        let half_w = ((v + 0.78) / 1.46) * 0.62;
+        if u.abs() > half_w {
+            return false;
+        }
+        // subtle tail notch below v = 0.28
+        if v > 0.28 {
+            let notch_w = ((v - 0.28) / 0.40) * 0.48;
+            if u.abs() < notch_w {
+                return false;
+            }
+        }
+        true
+    };
+    let mut mask = vec![false; (n * n) as usize];
+    for j in 0..n {
+        for i in 0..n {
+            let u = ((i as f32 + 0.5) / nf) * 2.0 - 1.0;
+            let v = ((j as f32 + 0.5) / nf) * 2.0 - 1.0;
+            mask[(j * n + i) as usize] = inside_arrow(u, v);
+        }
+    }
+    let mut data = vec![0u8; (n * n * 4) as usize];
+    for j in 0..n {
+        for i in 0..n {
+            let k = (j * n + i) as usize;
+            let px_off = k * 4;
+            if mask[k] {
+                data[px_off..px_off + 4].copy_from_slice(&[250, 250, 245, 255]);
+            } else {
+                let mut border = false;
+                for dj in -1i32..=1 {
+                    for di in -1i32..=1 {
+                        let (ni, nj) = (i as i32 + di, j as i32 + dj);
+                        if ni >= 0 && nj >= 0 && (ni as u32) < n && (nj as u32) < n && mask[(nj as u32 * n + ni as u32) as usize] {
+                            border = true;
+                        }
+                    }
+                }
+                if border {
+                    data[px_off..px_off + 4].copy_from_slice(&[10, 12, 16, 235]);
+                }
+            }
+        }
+    }
+    Image::new(
+        Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    )
+}
+
 pub fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, mut images: ResMut<Assets<Image>>) {
     let d = &defs.ui;
     let n = d.minimap_texels;
     let mut img = Image::new_target_texture(n, n, TextureFormat::Rgba8UnormSrgb, None);
     img.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING;
     let image = images.add(img);
+    let arrow_tex = images.add(arrow_image((d.arrow_px.round() as u32 * 2).max(24)));
     let span = map.0.meta.half_size * 2.0;
     let cam = &defs.camera;
     commands.spawn((
@@ -99,7 +165,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, mut imag
         crate::light::camera(&defs.light),
         PlanCamera,
     ));
-    commands.insert_resource(Plan { span, frames: 0, big: false, fit: None, shown: [0.0; 4] });
+    commands.insert_resource(Plan { span, frames: 0, big: false, opened_frame: false, fit: None, shown: [0.0; 4] });
     let px = d.minimap_px as f32;
     let m = Val::Px(d.margin as f32);
     let b = UiRect::all(Val::Px(d.border_px as f32));
@@ -108,13 +174,11 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, mut imag
         .spawn((Node { position_type: PositionType::Absolute, left: m, top: m, width: Val::Px(px), height: Val::Px(px), overflow: Overflow::clip(), border: b, ..default() }, BorderColor::all(super::hud::border(d)), super::hud::panel(d), Inset))
         .with_children(|c| {
             c.spawn((ImageNode::new(image), Node { position_type: PositionType::Absolute, ..default() }, InsetImage));
-            c.spawn((Node { position_type: PositionType::Absolute, width: apx, height: apx, justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, UiTransform::IDENTITY, Arrow)).with_children(|a| {
-                a.spawn(super::hud::text(d, "^"));
-            });
-            c.spawn(Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(2.0), justify_content: JustifyContent::Center, ..default() }).with_children(|n| {
+            c.spawn((ImageNode::new(arrow_tex), Node { position_type: PositionType::Absolute, width: apx, height: apx, ..default() }, UiTransform::IDENTITY, ZIndex(2), Arrow));
+            c.spawn((Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(2.0), justify_content: JustifyContent::Center, ..default() }, ZIndex(3))).with_children(|n| {
                 n.spawn((super::hud::text(d, "N"), Node { padding: UiRect::horizontal(Val::Px(4.0)), ..default() }, super::hud::panel(d)));
             });
-            c.spawn((Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), bottom: Val::Px(4.0), justify_content: JustifyContent::Center, display: Display::None, ..default() }, BigHint)).with_children(|h| {
+            c.spawn((Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), bottom: Val::Px(4.0), justify_content: JustifyContent::Center, display: Display::None, ..default() }, ZIndex(3), BigHint)).with_children(|h| {
                 h.spawn((super::hud::text(d, ""), Node { padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)), ..default() }, super::hud::panel(d)));
             });
         });
@@ -151,7 +215,7 @@ pub fn follow(
     mut texts: Query<&mut Text>,
     mut sound: MessageWriter<audio::Play>,
 ) {
-    let modal = super::modal_open(&settings, help.as_deref());
+    let modal = super::modal_open(&settings, help.as_deref()) || play.as_ref().is_some_and(|p| p.blocking_overlay());
     if !modal && settings.keys.get("map").is_some_and(|k| keys.just_pressed(*k)) {
         plan.big = !plan.big;
         sound.write(audio::Play::ui(if plan.big { "ui_open" } else { "ui_close" }));
@@ -203,9 +267,9 @@ pub fn follow(
     };
     let hint_text = if play.is_some() {
         let p = &defs.play;
-        format!("{hover_prefix}click map to walk · {} goal · {} followed · {} seat · {} rival · {} contested · {} viewpoint · {} or Esc closes", p.icon_goal, p.icon_follow, p.icon_seat, p.icon_rival_seat, p.icon_contested, p.icon_view, settings.label("map"))
+        format!("{hover_prefix}click map to walk · {} goal · {} followed · {} seat · {} rival · {} contested · {} viewpoint · {} / Esc / click outside closes", p.icon_goal, p.icon_follow, p.icon_seat, p.icon_rival_seat, p.icon_contested, p.icon_view, settings.label("map"))
     } else {
-        format!("{hover_prefix}click map to glide there · {} or Esc or click outside closes", settings.label("map"))
+        format!("{hover_prefix}click map to glide there · {} / Esc / click outside closes", settings.label("map"))
     };
     for (mut n, children) in &mut hint {
         n.display = if plan.big && !hide { Display::Flex } else { Display::None };

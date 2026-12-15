@@ -61,9 +61,35 @@ pub fn keys(
     let held = |a: &str| settings.keys.get(a).is_some_and(|k| input.pressed(*k));
     let play = &mut *play;
     let mut say = |text: String| *notice = Notice { text, until: time.elapsed_secs_f64() + defs.ui.notice_s };
-    if pressed("pause") {
+    let dead = play.dead();
+    if !dead && pressed("pause") {
         play.paused = !play.paused;
         sound.write(audio::Play::ui(if play.paused { "ui_open" } else { "ui_close" }));
+    }
+    let folder = saves(&dir, &defs);
+    if !dead && pressed("save") {
+        let slot = log::slot(&folder, &defs.play.quick_slot);
+        let wrote = std::fs::create_dir_all(&folder).map_err(anyhow::Error::from).and_then(|_| play.rec.save(&slot)).and_then(|_| explored.save(&slot.with_extension(&defs.play.fog_ext)));
+        sound.write(audio::Play::ui(if wrote.is_ok() { "save_ok" } else { "ui_deny" }));
+        say(match wrote {
+            Ok(()) => format!("saved {}", slot.display()),
+            Err(e) => format!("not saved: {e:#}"),
+        });
+    }
+    if pressed("load") {
+        let loaded = load(play, &mut explored, &folder, None, &defs.play.fog_ext);
+        if loaded.is_ok() {
+            play.paused = false;
+        }
+        sound.write(audio::Play::ui(if loaded.is_ok() { "save_ok" } else { "ui_deny" }));
+        say(match loaded {
+            Ok(name) => format!("loaded {name}"),
+            Err(e) => format!("not loaded: {e:#}"),
+        });
+        return;
+    }
+    if play.blocking_overlay() {
+        return;
     }
     if pressed("sneak_toggle") {
         play.sneak_toggled = !play.sneak_toggled;
@@ -97,24 +123,6 @@ pub fn keys(
                 play.pending.push(c);
             }
         }
-    }
-    let folder = saves(&dir, &defs);
-    if pressed("save") {
-        let slot = log::slot(&folder, &defs.play.quick_slot);
-        let wrote = std::fs::create_dir_all(&folder).map_err(anyhow::Error::from).and_then(|_| play.rec.save(&slot)).and_then(|_| explored.save(&slot.with_extension(&defs.play.fog_ext)));
-        sound.write(audio::Play::ui(if wrote.is_ok() { "save_ok" } else { "ui_deny" }));
-        say(match wrote {
-            Ok(()) => format!("saved {}", slot.display()),
-            Err(e) => format!("not saved: {e:#}"),
-        });
-    }
-    if pressed("load") {
-        let loaded = load(play, &mut explored, &folder, None, &defs.play.fog_ext);
-        sound.write(audio::Play::ui(if loaded.is_ok() { "save_ok" } else { "ui_deny" }));
-        say(match loaded {
-            Ok(name) => format!("loaded {name}"),
-            Err(e) => format!("not loaded: {e:#}"),
-        });
     }
 }
 

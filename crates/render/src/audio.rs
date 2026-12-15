@@ -8,9 +8,10 @@ use crate::camera::controls::{smooth, View};
 use crate::defs::Defs;
 use crate::light::{Conditions, Lighting};
 use crate::ui::settings::Settings;
+use crate::TheMap;
 use bevy::audio::{AddAudioSource, AudioPlayer, AudioSink, AudioSinkPlayback, ChannelCount, PlaybackSettings, SampleRate, Source, Volume};
 use bevy::prelude::*;
-use render_kit::plane::inside;
+use render_kit::plane::{inside, line_near};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::f32::consts::{FRAC_PI_4, TAU};
@@ -31,6 +32,8 @@ pub enum Wave {
 pub struct Layer {
     pub wave: Wave,
     pub freq: [f32; 2],
+    #[serde(default)]
+    pub delay: f32,
     pub length: f32,
     pub attack: f32,
     pub decay: f32,
@@ -56,6 +59,9 @@ pub struct AmbientDef {
     pub gust_depth: f64,
     pub rain_hz: f32,
     pub rain_gain: f32,
+    pub city_hz: f32,
+    pub city_gain: f32,
+    pub city_dist_m: f64,
     pub bird_interval_s: [f64; 2],
     pub bird_gain: f32,
     pub cricket_interval_s: [f64; 2],
@@ -85,16 +91,19 @@ pub fn pan_gains(pan: f32) -> (f32, f32) {
     (angle.cos(), angle.sin())
 }
 
-/// a synthesised sound: shared mono samples rendered to stereo with equal-power pan
+/// a synthesised sound: either mono samples panned with equal-power gains (`right: None`),
+/// or decorrelated stereo channels (`right: Some(...)`) for wide ambient beds
 #[derive(Asset, TypePath, Clone)]
 pub struct Synth {
     pub samples: Arc<[f32]>,
+    pub right: Option<Arc<[f32]>>,
     pub rate: u32,
     pub pan: f32,
 }
 
 pub struct Playing {
     samples: Arc<[f32]>,
+    right_samples: Option<Arc<[f32]>>,
     rate: u32,
     left: f32,
     right: f32,
@@ -111,8 +120,9 @@ impl Iterator for Playing {
             Some(s * self.left)
         } else {
             self.chan = false;
+            let r = self.right_samples.as_ref().and_then(|b| b.get(self.at).copied()).unwrap_or(s);
             self.at += 1;
-            Some(s * self.right)
+            Some(r * self.right)
         }
     }
 }
@@ -136,20 +146,34 @@ impl Source for Playing {
 impl bevy::audio::Decodable for Synth {
     type Decoder = Playing;
     fn decoder(&self) -> Playing {
-        let (left, right) = pan_gains(self.pan);
-        Playing { samples: self.samples.clone(), rate: self.rate, left, right, at: 0, chan: false }
+        let (left, right) = if self.right.is_some() { (1.0, 1.0) } else { pan_gains(self.pan) };
+        Playing {
+            samples: self.samples.clone(),
+            right_samples: self.right.clone(),
+            rate: self.rate,
+            left,
+            right,
+            at: 0,
+            chan: false,
+        }
     }
 }
 
-/// a sound's samples from its recipe at unit master gain, with a short fade-out to avoid end pops
+/// a sound's samples from its recipe at unit master gain, supporting per-layer onset delays
+/// and a short fade-out to avoid end pops
 pub fn synth(r: &Recipe, rate: u32, fade_out_s: f32) -> Vec<f32> {
-    let len = r.layer.iter().map(|l| l.length).fold(0.0, f32::max);
+    let len = r.layer.iter().map(|l| l.delay.max(0.0) + l.length.max(0.0)).fold(0.0, f32::max);
     let n = (len * rate as f32).ceil() as usize;
     let mut out = vec![0.0f32; n];
     for (k, l) in r.layer.iter().enumerate() {
         let (mut phase, mut low) = (0.0f32, 0.0f32);
-        let steps = (l.length * rate as f32) as usize;
-        for (i, o) in out.iter_mut().enumerate().take(steps.min(n)) {
+        let start = (l.delay.max(0.0) * rate as f32).round() as usize;
+        let steps = (l.length.max(0.0) * rate as f32) as usize;
+        for i in 0..steps {
+            let idx = start + i;
+            if idx >= n {
+                break;
+            }
             let t = i as f32 / rate as f32;
             let f = l.freq[0] + (l.freq[1] - l.freq[0]) * t / l.length.max(f32::EPSILON);
             phase = (phase + f / rate as f32).fract();
@@ -173,7 +197,7 @@ pub fn synth(r: &Recipe, rate: u32, fade_out_s: f32) -> Vec<f32> {
             };
             let tail = if fade_out_s > 0.0 { ((l.length - t) / fade_out_s).clamp(0.0, 1.0) } else { 1.0 };
             let env = (t / l.attack.max(f32::EPSILON)).min(1.0) * (-t / l.decay.max(f32::EPSILON)).exp() * tail;
-            *o += v * env * l.gain;
+            out[idx] += v * env * l.gain;
         }
     }
     for s in &mut out {
@@ -279,6 +303,33 @@ pub fn step_cue(map: &map::schema::Map, p: [f64; 2], indoor: bool, mode: sim::bo
     if soft { "step_soft" } else { "step" }
 }
 
+/// urban street / traffic hum gain from nearest street distance, nearby live vehicles, height, and indoor state
+pub fn city_ambient(street_dist_m: f64, near_vehicles: usize, altitude_m: f64, indoor: bool, a: &AmbientDef) -> f32 {
+    if a.city_gain <= 0.0 || a.city_dist_m <= 0.0 {
+        return 0.0;
+    }
+    let prox = (1.0 - street_dist_m.max(0.0) / a.city_dist_m).clamp(0.0, 1.0);
+    let traffic_boost = (near_vehicles as f64 * 0.25).min(0.8);
+    let ceiling = (a.wind_alt_m * 0.85).max(1.0);
+    let alt_fade = (1.0 - altitude_m.max(0.0) / ceiling).clamp(0.0, 1.0);
+    let muffle = if indoor { a.indoor_gain as f64 } else { 1.0 };
+    ((0.35 * prox + traffic_boost * (0.35 + 0.65 * prox)) * alt_fade * muffle * a.city_gain as f64).clamp(0.0, 1.0) as f32
+}
+
+/// whether a 3D camera eye point sits inside a building envelope (used in viewer mode where sim indoor state is absent)
+pub fn is_indoor(map: &map::schema::Map, eye: [f64; 3]) -> bool {
+    let p = [eye[0], eye[1]];
+    map.buildings.iter().any(|b| eye[2] >= b.base - 0.5 && eye[2] <= b.base + b.eave + 0.5 && inside(&b.rings, p))
+}
+
+/// loudness scaling factor relative to a 65 dB reference sound (used to scale hearing range and gain from sim `noise.db`)
+pub fn db_scale(db: f64) -> f64 {
+    if !db.is_finite() {
+        return 1.0;
+    }
+    10.0f64.powf((db - 65.0) / 40.0).clamp(0.35, 1.65)
+}
+
 /// distance attenuation (0..=1) for a world sound `dist` m from the camera
 pub fn attenuation(dist: f64, ref_dist: f64, hearing: f64) -> f32 {
     if dist >= hearing || hearing <= 0.0 {
@@ -301,14 +352,18 @@ pub fn pitch_speed(step: u32, jitter: f32) -> f32 {
 enum AmbientBed {
     Wind,
     Rain,
+    City,
 }
 
 #[derive(Resource, Default)]
 struct AmbientState {
     wind: f64,
     rain: f64,
+    city: f64,
     next_wildlife: f64,
     seq: u32,
+    cached_pos: Option<[f64; 2]>,
+    cached_street_dist: f64,
 }
 
 /// synthesised sound sample buffers and lazily cached pan-bucketed Bevy handles
@@ -327,7 +382,7 @@ impl Sounds {
             return Some(h.clone());
         }
         let samples = self.buffers.get(name)?.clone();
-        let h = assets.add(Synth { samples, rate: self.rate, pan: bucket as f32 / 4.0 });
+        let h = assets.add(Synth { samples, right: None, rate: self.rate, pan: bucket as f32 / 4.0 });
         self.handles.insert(key, h.clone());
         Some(h)
     }
@@ -366,15 +421,25 @@ fn build(mut commands: Commands, defs: Res<Defs>, mut assets: ResMut<Assets<Synt
     sounds.rate = a.sample_rate;
     for (name, r) in &a.sound {
         let samples: Arc<[f32]> = synth(r, a.sample_rate, a.fade_out_s).into();
-        let h = assets.add(Synth { samples: samples.clone(), rate: a.sample_rate, pan: 0.0 });
+        let h = assets.add(Synth { samples: samples.clone(), right: None, rate: a.sample_rate, pan: 0.0 });
         sounds.buffers.insert(name.clone(), samples);
         sounds.handles.insert((name.clone(), 0), h);
     }
     let amb = &a.ambient;
-    let wind = assets.add(Synth { samples: synth_loop(amb.wind_hz, amb.length_s, amb.fade_s, a.sample_rate, 101).into(), rate: a.sample_rate, pan: 0.0 });
-    let rain = assets.add(Synth { samples: synth_loop(amb.rain_hz, amb.length_s, amb.fade_s, a.sample_rate, 211).into(), rate: a.sample_rate, pan: 0.0 });
+    let mut stereo_bed = |hz: f32, s1: i32, s2: i32| {
+        assets.add(Synth {
+            samples: synth_loop(hz, amb.length_s, amb.fade_s, a.sample_rate, s1).into(),
+            right: Some(synth_loop(hz, amb.length_s, amb.fade_s, a.sample_rate, s2).into()),
+            rate: a.sample_rate,
+            pan: 0.0,
+        })
+    };
+    let wind = stereo_bed(amb.wind_hz, 101, 103);
+    let rain = stereo_bed(amb.rain_hz, 211, 223);
+    let city = stereo_bed(amb.city_hz, 307, 311);
     commands.spawn((AudioPlayer(wind), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)), AmbientBed::Wind));
     commands.spawn((AudioPlayer(rain), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)), AmbientBed::Rain));
+    commands.spawn((AudioPlayer(city), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)), AmbientBed::City));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -416,6 +481,7 @@ fn update_ambient(
     settings: Res<Settings>,
     conditions: Res<Conditions>,
     lighting: Res<Lighting>,
+    map: Res<TheMap>,
     view: Res<View>,
     play_res: Option<Res<crate::play::Play>>,
     time: Res<Time<Real>>,
@@ -426,33 +492,57 @@ fn update_ambient(
     let master = settings.volume.clamp(0.0, 1.0) as f32;
     let amb_vol = settings.ambient_volume.clamp(0.0, 1.0) as f32;
     let level = master * amb_vol;
-    let paused = play_res.as_ref().is_some_and(|p| p.paused);
-    let indoor = play_res.as_ref().is_some_and(|p| p.indoor());
+    let stopped = play_res.as_ref().is_some_and(|p| p.is_stopped());
     let eye = view.cam.eye(defs.camera.top_height);
+    let indoor = match play_res.as_ref() {
+        Some(p) => p.indoor(),
+        None => is_indoor(&map.0, eye),
+    };
     let alt = (eye[2] - view.cam.ground).max(0.0);
     let now = time.elapsed_secs_f64();
-    let (tw, tr) = if paused || level <= 0.0 {
-        (0.0, 0.0)
+    let (tw, tr, tc) = if stopped || level <= 0.0 {
+        (0.0, 0.0, 0.0)
     } else {
+        if state.cached_pos.is_none_or(|p| (eye[0] - p[0]).hypot(eye[1] - p[1]) >= 1.5) {
+            state.cached_pos = Some([eye[0], eye[1]]);
+            state.cached_street_dist = map
+                .0
+                .streets
+                .iter()
+                .filter_map(|s| line_near(&s.line, [eye[0], eye[1]]).map(|(d, _, _)| d))
+                .fold(f64::INFINITY, f64::min);
+        }
+        let near_vehicles = play_res
+            .as_ref()
+            .map_or(0, |p| p.nearby_vehicles([eye[0], eye[1]], defs.audio.ambient.city_dist_m));
         let (w, r) = ambient_gains(conditions.weather.wind, conditions.weather.wet, alt, indoor, &defs.audio.ambient);
+        let c = city_ambient(state.cached_street_dist, near_vehicles, alt, indoor, &defs.audio.ambient);
         let gust = wind_gust(now, defs.audio.ambient.gust_depth) as f32;
-        ((w * gust * level).clamp(0.0, 1.0), (r * level).clamp(0.0, 1.0))
+        ((w * gust * level).clamp(0.0, 1.0), (r * level).clamp(0.0, 1.0), (c * level).clamp(0.0, 1.0))
     };
     let dt = time.delta_secs_f64();
     state.wind = smooth(state.wind, tw as f64, 0.25, dt);
     state.rain = smooth(state.rain, tr as f64, 0.25, dt);
+    state.city = smooth(state.city, tc as f64, 0.35, dt);
     for (bed, mut sink) in &mut sinks {
         let v = match bed {
             AmbientBed::Wind => state.wind as f32,
             AmbientBed::Rain => state.rain as f32,
+            AmbientBed::City => state.city as f32,
         };
         sink.set_volume(Volume::Linear(v.clamp(0.0, 1.0)));
     }
     // sparse outdoor wildlife ambience (daytime birds, evening/night crickets)
-    if paused || level <= 0.0 {
+    if stopped || level <= 0.0 {
         return;
     }
-    if let Some((kind, gain, [lo, hi])) = wildlife_ambient(lighting.elevation, conditions.weather.wet, alt, indoor, &defs.audio.ambient) {
+    if let Some((kind, gain, [lo, hi])) = wildlife_ambient(
+        play_res.as_ref().map_or(lighting.elevation, |p| p.sim_sun()),
+        conditions.weather.wet,
+        alt,
+        indoor,
+        &defs.audio.ambient,
+    ) {
         if state.next_wildlife == 0.0 {
             state.next_wildlife = now + lo * 0.6;
         } else if now >= state.next_wildlife {
@@ -486,11 +576,17 @@ mod tests {
 
     #[test]
     fn synth_fades_out_cleanly_and_stays_bounded() {
-        let r = Recipe { layer: vec![Layer { wave: Wave::Sine, freq: [440.0, 440.0], length: 0.1, attack: 0.005, decay: 1.0, gain: 0.8 }] };
+        let r = Recipe { layer: vec![Layer { wave: Wave::Sine, freq: [440.0, 440.0], delay: 0.0, length: 0.1, attack: 0.005, decay: 1.0, gain: 0.8 }] };
         let s = synth(&r, 44100, 0.008);
         assert_eq!(s.len(), 4410);
         assert!(s.iter().all(|v| v.is_finite() && (-1.0..=1.0).contains(v)));
         assert!(s.last().copied().unwrap().abs() < 0.02);
+        // delayed layer stays silent until its onset and reaches full amplitude afterward
+        let delayed = Recipe { layer: vec![Layer { wave: Wave::Sine, freq: [440.0, 440.0], delay: 0.05, length: 0.05, attack: 0.002, decay: 0.1, gain: 0.8 }] };
+        let ds = synth(&delayed, 44100, 0.005);
+        assert_eq!(ds.len(), 4410);
+        assert!(ds[..2000].iter().all(|&v| v == 0.0));
+        assert!(ds[2300..3000].iter().map(|v| v.abs()).fold(0.0f32, f32::max) > 0.5);
     }
 
     #[test]
@@ -561,12 +657,42 @@ mod tests {
         assert!((lc - rc).abs() < 1e-5 && (lc * lc + rc * rc - 1.0).abs() < 1e-5);
         let (ll, rl) = pan_gains(-1.0);
         assert!((ll - 1.0).abs() < 1e-5 && rl.abs() < 1e-5);
-        let s = Synth { samples: vec![1.0, -0.5].into(), rate: 44100, pan: 1.0 };
+        let s = Synth { samples: vec![1.0, -0.5].into(), right: None, rate: 44100, pan: 1.0 };
         let dec = bevy::audio::Decodable::decoder(&s);
         assert_eq!(dec.channels().get(), 2);
         let out: Vec<f32> = dec.collect();
         assert_eq!(out.len(), 4);
         assert!(out[0].abs() < 1e-5 && (out[1] - 1.0).abs() < 1e-5);
+        // decorrelated stereo ambient bed outputs independent L/R channels
+        let st = Synth { samples: vec![0.25, -0.75].into(), right: Some(vec![-0.5, 0.5].into()), rate: 44100, pan: 0.0 };
+        let st_out: Vec<f32> = bevy::audio::Decodable::decoder(&st).collect();
+        assert_eq!(st_out, vec![0.25, -0.5, -0.75, 0.5]);
+    }
+
+    #[test]
+    fn city_ambient_indoor_detection_and_db_scaling() {
+        map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let a: AudioDef = map::defs::load("render/audio").expect("audio.toml loads");
+        let near = city_ambient(2.0, 0, 1.6, false, &a.ambient);
+        let busy = city_ambient(2.0, 3, 1.6, false, &a.ambient);
+        let indoors = city_ambient(2.0, 3, 1.6, true, &a.ambient);
+        let far = city_ambient(100.0, 0, 1.6, false, &a.ambient);
+        assert!(near > 0.0 && busy > near && indoors < busy && far == 0.0);
+
+        let mut m = map::schema::Map::default();
+        m.buildings.push(map::schema::Building {
+            rings: vec![vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]]],
+            base: 0.0,
+            eave: 8.0,
+            ..Default::default()
+        });
+        assert!(is_indoor(&m, [5.0, 5.0, 2.0]));
+        assert!(!is_indoor(&m, [5.0, 5.0, 15.0]));
+        assert!(!is_indoor(&m, [20.0, 20.0, 2.0]));
+
+        assert!(db_scale(85.0) > db_scale(65.0));
+        assert!(db_scale(45.0) < db_scale(65.0));
+        assert!((db_scale(65.0) - 1.0).abs() < 1e-6);
     }
 
     #[test]

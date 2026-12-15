@@ -155,6 +155,7 @@ pub struct Play {
     /// the map and game files the run was made from (log::files)
     files: String,
     speed: usize,
+    speed_mult: f64,
     owed: f64,
     goal: Option<Goal>,
     follow: Option<u32>,
@@ -218,6 +219,48 @@ impl Play {
         let id = self.follow.or_else(|| s.player.map(|i| s.agents[i].id));
         id.and_then(|id| s.agents.iter().find(|a| a.present && a.id == id)).is_some_and(|a| a.body.indoor.is_some())
     }
+
+    /// whether the player body has died
+    pub fn dead(&self) -> bool {
+        let s = &self.rec.sim;
+        s.player.is_some_and(|i| s.agents[i].vitals.health <= 0.0)
+    }
+
+    /// whether a blocking play overlay (paused or death screen) is currently shown
+    pub fn blocking_overlay(&self) -> bool {
+        self.paused || self.dead()
+    }
+
+    /// whether the simulation clock is currently paused or at 0x speed
+    pub fn is_stopped(&self) -> bool {
+        self.paused || self.speed_mult <= 0.0
+    }
+
+    pub fn sim_hour(&self) -> f64 {
+        self.rec.sim.clock.hour()
+    }
+
+    pub fn sim_day_of_year(&self) -> u32 {
+        self.rec.sim.clock.day_of_year()
+    }
+
+    pub fn sim_sun(&self) -> f64 {
+        self.rec.sim.clock.sun()
+    }
+
+    /// number of active traffic vehicles within `radius` m of map point `p`
+    pub fn nearby_vehicles(&self, p: [f64; 2], radius: f64) -> usize {
+        let t = &self.rec.sim.traffic;
+        let r2 = radius * radius;
+        t.vehicles
+            .iter()
+            .filter(|v| {
+                let (pos, _) = t.place(v);
+                let (dx, dy) = (pos[0] - p[0], pos[1] - p[1]);
+                dx * dx + dy * dy <= r2
+            })
+            .count()
+    }
 }
 
 /// sets a click-to-move goal at map position `p` and places the pulsing 3D goal ring on the terrain
@@ -264,7 +307,8 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
     let mut rec = Recorder::of(map, layer, files.clone(), spec)?;
     rec.sim.watch = true;
     let weather = render_figures::Weather { air_c: air.unwrap_or(d.unstated_air_c), rain };
-    let mut play = Play { rec, files, speed: d.start_speed, owed: 0.0, goal: None, follow: None, weather, marker: None, marker_mesh: None, last_steer: None, pending: vec![], paused: false, sneaking: false, sneak_toggled: false, last_health: 1.0, hurt_at: None, feed: vec![], noise_at: -1.0, step_clock: 0.0 };
+    let speed_mult = d.speeds.get(d.start_speed).copied().unwrap_or(1.0);
+    let mut play = Play { rec, files, speed: d.start_speed, speed_mult, owed: 0.0, goal: None, follow: None, weather, marker: None, marker_mesh: None, last_steer: None, pending: vec![], paused: false, sneaking: false, sneak_toggled: false, last_health: 1.0, hurt_at: None, feed: vec![], noise_at: -1.0, step_clock: 0.0 };
     if let Some(slot) = &boot.load {
         actions::load(&mut play, &mut explored, saves, Some(slot), &d.fog_ext)?;
     }
@@ -304,13 +348,14 @@ fn keys(
     mut notice: ResMut<hud::Notice>,
     mut sound: MessageWriter<audio::Play>,
 ) {
-    if crate::ui::modal_open(&settings, help.as_deref()) {
+    if crate::ui::modal_open(&settings, help.as_deref()) || play.blocking_overlay() {
         return;
     }
     let digits = [KeyCode::Digit0, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8, KeyCode::Digit9];
     for (k, key) in digits.iter().enumerate().take(defs.play.speeds.len()) {
         if input.just_pressed(*key) {
             play.speed = k;
+            play.speed_mult = defs.play.speeds[k];
             sound.write(audio::Play::ui("click"));
         }
     }
@@ -353,7 +398,7 @@ fn click(
     mut sound: MessageWriter<audio::Play>,
 ) {
     let on_foot = view.mode != Mode::Fly && view.cam.top.is_none();
-    if !on_foot || crate::ui::modal_open(&settings, help.as_deref()) || view.captured || !view.short_click || plan.is_some_and(|p| p.big) {
+    if !on_foot || crate::ui::modal_open(&settings, help.as_deref()) || play.blocking_overlay() || view.captured || !view.short_click || plan.is_some_and(|p| p.big) {
         return;
     }
     let (Ok(w), Ok((cam, at))) = (windows.single(), cams.single()) else { return };
@@ -453,9 +498,10 @@ fn step(
     }
     cmds.append(&mut play.pending);
     if play.paused {
+        view.sprinting = false;
         return;
     }
-    play.owed += dt * d.speeds.get(play.speed).copied().unwrap_or(0.0);
+    play.owed += dt * play.speed_mult;
     let tick = play.rec.sim.clock.dt;
     let mut n = 0;
     while play.owed >= tick && n < d.max_ticks {
@@ -468,9 +514,11 @@ fn step(
     }
     let target = play.follow.or(player.filter(|_| on_foot));
     let mut listener_indoor: Option<usize> = None;
+    view.sprinting = false;
     if let Some(a) = target.and_then(|id| play.rec.sim.agents.iter().find(|a| a.present && a.id == id)) {
         let b = &a.body;
         listener_indoor = b.indoor;
+        view.sprinting = on_foot && b.gait == Gait::Run && b.speed > 0.5 && n > 0;
         let eye = (b.t.height * ce.eye_ratio).clamp(ce.min_eye, ce.eye);
         let target_z = b.z + eye;
         let jump = (b.p[0] - view.cam.x).hypot(b.p[1] - view.cam.y);
@@ -505,21 +553,34 @@ fn step(
     } else if play.follow.is_some() {
         play.follow = None;
     }
-    // world noises emitted by the sim since last frame: 3D attenuation, indoor/outdoor muffling, and stereo pan
+    // world noises emitted by the sim since last frame: loudness-scaled 3D attenuation,
+    // indoor/outdoor muffling, stereo pan, and nearby non-tracked body footsteps
     let eye = view.cam.eye(ce.top_height);
     let mut latest = play.noise_at;
     for noise in &play.rec.sim.noises {
-        if noise.t <= play.noise_at || noise.cue.is_empty() || noise.cue == "step" {
+        if noise.t <= play.noise_at || noise.cue.is_empty() {
             continue;
         }
         latest = latest.max(noise.t);
+        let is_step = noise.cue == "step";
+        if is_step && target == Some(noise.by) {
+            continue;
+        }
         let nz = play.rec.sim.map.terrain.as_ref().map_or(0.0, |t| t.at(noise.p));
         let dist = ((noise.p[0] - eye[0]).powi(2) + (noise.p[1] - eye[1]).powi(2) + (nz - eye[2]).powi(2)).sqrt();
+        let db_k = audio::db_scale(noise.db);
+        let hearing = if is_step { 14.0 } else { defs.audio.hearing_m * db_k };
         let muffle = if noise.indoor != listener_indoor { defs.audio.ambient.indoor_gain } else { 1.0 };
-        let gain = audio::attenuation(dist, defs.audio.ref_dist_m, defs.audio.hearing_m) * muffle;
-        if gain > 0.0 {
+        let scale = if is_step { 0.45 } else { db_k.clamp(0.45, 1.2) as f32 };
+        let gain = (audio::attenuation(dist, defs.audio.ref_dist_m, hearing) * muffle * scale).clamp(0.0, 1.0);
+        if gain > 0.01 {
+            let cue = if is_step {
+                audio::step_cue(&play.rec.sim.map, noise.p, noise.indoor.is_some(), sim::body::Mode::Ground, conditions.weather.wet)
+            } else {
+                noise.cue
+            };
             let pan = audio::stereo_pan([noise.p[0], noise.p[1], nz], eye, view.cam.yaw);
-            sound.write(audio::Play::world_panned(noise.cue, gain, pan));
+            sound.write(audio::Play::world_panned(cue, gain, pan));
         }
     }
     play.noise_at = latest;
@@ -558,7 +619,6 @@ fn lights(play: Res<Play>, defs: Res<Defs>, table: Res<Table>, mut images: ResMu
 #[allow(clippy::type_complexity)]
 fn readout(
     play: Res<Play>,
-    defs: Res<Defs>,
     plan: Option<Res<Plan>>,
     hud_visible: Option<Res<hud::HudVisible>>,
     mut q: Query<(&mut Node, &mut Text), With<Readout>>,
@@ -572,10 +632,8 @@ fn readout(
         return;
     }
     *last = Some(key);
-    let hour = s.clock.hour();
-    let speed = defs.play.speeds.get(play.speed).copied().unwrap_or(0.0);
-    let pace = if play.paused || speed == 0.0 { "paused".to_string() } else { format!("x{speed}") };
-    let mut lines = vec![format!("{:02}:{:02} · {pace}", hour as u32, (hour.fract() * map::units::MIN_PER_HOUR) as u32)];
+    let pace = if play.paused || play.speed_mult <= 0.0 { "paused".to_string() } else { format!("x{}", play.speed_mult) };
+    let mut lines = vec![format!("{} · {pace}", hud::format_hour(s.clock.hour()))];
     if let Some(i) = s.player {
         let a = &s.agents[i];
         let place = sim::act::place(s, i);

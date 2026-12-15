@@ -103,7 +103,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, explored: Res<Explored>, i
         commands.entity(e).with_children(|c| {
             c.spawn((ImageNode::new(img), Node { position_type: PositionType::Absolute, display: Display::None, ..default() }, Fog));
             for i in 0..d.icons {
-                c.spawn((crate::ui::hud::text(&defs.ui, ""), Node { position_type: PositionType::Absolute, display: Display::None, ..default() }, Icon(i)));
+                c.spawn((crate::ui::hud::text(&defs.ui, ""), Node { position_type: PositionType::Absolute, display: Display::None, ..default() }, ZIndex(1), Icon(i)));
             }
         });
     }
@@ -128,45 +128,42 @@ pub fn follow(
         explored.see(p, d.explore_m);
     }
     plan.fit = if plan.big { explored.bounds(d.explore_m) } else { None };
-    // when the big map is closed, hide fog/icons once and defer fog texture GPU uploads until opened
-    if !plan.big {
+    let [cx, cy, k, side] = plan.shown;
+    let at = |p: [f64; 2]| [side / 2.0 + (p[0] - cx) * k, side / 2.0 - (p[1] - cy) * k];
+    // fog of war is shown only on the expanded big map; GPU uploads defer until opened
+    if plan.big {
+        let corner = at([-explored.half, explored.half]);
+        let full = 2.0 * explored.half * k;
+        let (fl, ft, fw) = (Val::Px(corner[0] as f32), Val::Px(corner[1] as f32), Val::Px(full as f32));
+        for (mut n, img) in &mut fog {
+            if n.display != Display::Flex {
+                n.display = Display::Flex;
+            }
+            if n.left != fl || n.top != ft || n.width != fw || n.height != fw {
+                (n.left, n.top, n.width, n.height) = (fl, ft, fw, fw);
+            }
+            if explored.changed {
+                let _ = images.insert(img.image.id(), explored.image(d.fog_grey));
+            }
+        }
+        explored.changed = false;
+    } else {
         for (mut n, _) in &mut fog {
             if n.display != Display::None {
                 n.display = Display::None;
             }
         }
-        for (mut n, _, _, _) in &mut icons {
-            if n.display != Display::None {
-                n.display = Display::None;
-            }
-        }
-        return;
     }
-    let [cx, cy, k, side] = plan.shown;
-    let at = |p: [f64; 2]| [side / 2.0 + (p[0] - cx) * k, side / 2.0 - (p[1] - cy) * k];
-    let corner = at([-explored.half, explored.half]);
-    let full = 2.0 * explored.half * k;
-    let (fl, ft, fw) = (Val::Px(corner[0] as f32), Val::Px(corner[1] as f32), Val::Px(full as f32));
-    for (mut n, img) in &mut fog {
-        if n.display != Display::Flex {
-            n.display = Display::Flex;
-        }
-        if n.left != fl || n.top != ft || n.width != fw || n.height != fw {
-            (n.left, n.top, n.width, n.height) = (fl, ft, fw, fw);
-        }
-        if explored.changed {
-            let _ = images.insert(img.image.id(), explored.image(d.fog_grey));
-        }
-    }
-    explored.changed = false;
-    // colour-coded icons: goal, followed body, kingdom seats (yours + explored rivals), named viewpoints
+    // colour-coded icons: goal, followed body, kingdom seats (shown on both small minimap and big map;
+    // goal and home/contested seat clamp to the minimap edge so off-screen targets act as compass beacons);
+    // named viewpoints are shown only on the big map to keep the small minimap uncluttered
     let col = |c: [u8; 3]| Color::srgb_u8(c[0], c[1], c[2]);
-    let mut marks: Vec<(String, [f64; 2], Color)> = vec![];
+    let mut marks: Vec<(String, [f64; 2], Color, bool)> = vec![];
     if let Some(g) = &play.goal {
-        marks.push((d.icon_goal.clone(), g.p, col(d.cue_dropped)));
+        marks.push((d.icon_goal.clone(), g.p, col(d.cue_dropped), true));
     }
     if let Some(a) = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f)) {
-        marks.push((d.icon_follow.clone(), a.body.p, Color::srgb_u8(110, 210, 255)));
+        marks.push((d.icon_follow.clone(), a.body.p, Color::srgb_u8(110, 210, 255), true));
     }
     let my_kingdom = s.player.and_then(|i| s.agents[i].kingdom);
     for k in 0..s.kingdoms.len() {
@@ -174,21 +171,28 @@ pub fn follow(
             let contested = sim::kingdom::seat_contested(s, k).is_some();
             if my_kingdom == Some(k) {
                 let (icon, c) = if contested { (&d.icon_contested, d.cue_seat_contested) } else { (&d.icon_seat, d.cue_seat_ally) };
-                marks.push((icon.clone(), seat, col(c)));
+                marks.push((icon.clone(), seat, col(c), true));
             } else if explored.is_seen(seat) {
                 let (icon, c) = if contested { (&d.icon_contested, d.cue_seat_contested) } else { (&d.icon_rival_seat, d.cue_seat_rival) };
-                marks.push((icon.clone(), seat, col(c)));
+                marks.push((icon.clone(), seat, col(c), contested));
             }
         }
     }
-    if let Some(v) = &views {
-        marks.extend(v.list.iter().map(|v| (d.icon_view.clone(), [v.target[0], v.target[1]], col(defs.ui.text))));
+    if plan.big {
+        if let Some(v) = &views {
+            marks.extend(v.list.iter().map(|v| (d.icon_view.clone(), [v.target[0], v.target[1]], col(defs.ui.text), false)));
+        }
     }
     let half_glyph = defs.ui.font_size * 0.45;
+    let pad = (half_glyph + 4.0).min(side * 0.45);
     for (mut n, mut t, mut tc, Icon(i)) in &mut icons {
         match marks.get(*i) {
-            Some((glyph, p, colour)) => {
-                let q = at(*p);
+            Some((glyph, p, colour, clamp_edge)) if k > 0.0 => {
+                let mut q = at(*p);
+                if !plan.big && *clamp_edge {
+                    q[0] = q[0].clamp(pad, (side - pad).max(pad));
+                    q[1] = q[1].clamp(pad, (side - pad).max(pad));
+                }
                 let (ql, qt) = (Val::Px((q[0] - half_glyph) as f32), Val::Px((q[1] - half_glyph) as f32));
                 if n.display != Display::Flex || n.left != ql || n.top != qt {
                     (n.display, n.left, n.top) = (Display::Flex, ql, qt);
@@ -200,7 +204,7 @@ pub fn follow(
                     tc.0 = *colour;
                 }
             }
-            None => {
+            _ => {
                 if n.display != Display::None {
                     n.display = Display::None;
                 }
@@ -224,7 +228,12 @@ pub fn click(
     mut play: ResMut<Play>,
     mut sound: MessageWriter<crate::audio::Play>,
 ) {
-    if crate::ui::modal_open(&settings, help.as_deref()) || !plan.big || !buttons.just_pressed(MouseButton::Left) {
+    if crate::ui::modal_open(&settings, help.as_deref())
+        || play.blocking_overlay()
+        || !plan.big
+        || plan.opened_frame
+        || !buttons.just_pressed(MouseButton::Left)
+    {
         return;
     }
     let Ok(w) = windows.single() else { return };

@@ -58,6 +58,8 @@ pub struct View {
     pub follow_scale: f64,
     /// accumulated pointer travel (px) during a left-button hold (separates click from drag)
     pub drag_px: f64,
+    /// suppresses look-drag and short-click when a left-button press started on the minimap/big-map overlay
+    pub drag_suppressed: bool,
     /// true on the single frame a short non-drag left click was released outside overlays
     pub short_click: bool,
     /// true when any directional movement key is held this frame (cancels click-to-move)
@@ -68,6 +70,8 @@ pub struct View {
     pub wish: [f64; 2],
     /// whether the run key is held this frame
     pub want_run: bool,
+    /// whether the camera/player is genuinely sprinting (drives sprint FOV boost without false triggers)
+    pub sprinting: bool,
     /// smoothed free-camera velocity (m/s) in map coordinates
     pub vel: [f64; 3],
     /// smoothed keyboard turn velocity (deg/s)
@@ -87,11 +91,13 @@ impl View {
             arm: 0.0,
             follow_scale: 1.0,
             drag_px: 0.0,
+            drag_suppressed: false,
             short_click: false,
             moving_keys: false,
             user_moved: false,
             wish: [0.0, 0.0],
             want_run: false,
+            sprinting: false,
             vel: [0.0, 0.0, 0.0],
             yaw_vel: 0.0,
             fov_boost: 0.0,
@@ -161,7 +167,12 @@ fn integrate(cam: &mut Cam, vel: [f64; 3], mode: Mode, dt: f64, e: &CameraDef, m
     let on_foot = mode != Mode::Fly && cam.top.is_none();
     cam.x += vel[0] * dt;
     cam.y += vel[1] * dt;
-    cam.ground = map.terrain.as_ref().map_or(0.0, |t| t.at([cam.x, cam.y]));
+    let target_ground = map.terrain.as_ref().map_or(0.0, |t| t.at([cam.x, cam.y]));
+    cam.ground = if on_foot && (target_ground - cam.ground).abs() <= e.snap_m {
+        smooth(cam.ground, target_ground, e.follow_smooth_s, dt)
+    } else {
+        target_ground
+    };
     if on_foot {
         if !cam.absolute {
             cam.z = e.eye;
@@ -233,7 +244,14 @@ pub fn third_person_at(cam: &Cam, e: &CameraDef, arm: f64, follow_scale: f64, te
     if eye[2] < min_z {
         eye[2] = min_z;
     }
-    Transform::from_translation(super::to_bevy(eye)).looking_to(super::to_bevy(f), Vec3::Y)
+    let to_pivot = [pivot[0] - eye[0], pivot[1] - eye[1], pivot[2] - eye[2]];
+    let dist = (to_pivot[0].powi(2) + to_pivot[1].powi(2) + to_pivot[2].powi(2)).sqrt();
+    let look_dir = if dist > 0.25 {
+        [to_pivot[0] / dist, to_pivot[1] / dist, to_pivot[2] / dist]
+    } else {
+        f
+    };
+    Transform::from_translation(super::to_bevy(eye)).looking_to(super::to_bevy(look_dir), Vec3::Y)
 }
 
 /// the bound key of an action
@@ -275,6 +293,9 @@ pub fn steer(
     view.user_moved = false;
     view.wish = [0.0, 0.0];
     view.want_run = false;
+    if let Some(p) = ctx.plan.as_mut() {
+        p.opened_frame = false;
+    }
     let Ok((win, mut cursor)) = window.single_mut() else { return };
     let c = &defs.controls;
     let release = |cursor: &mut CursorOptions, view: &mut View| {
@@ -285,6 +306,7 @@ pub fn steer(
         }
         view.vel = [0.0, 0.0, 0.0];
         view.yaw_vel = 0.0;
+        view.sprinting = false;
     };
     if !win.focused || settings.open || settings.closed_frame {
         release(&mut cursor, &mut view);
@@ -295,6 +317,18 @@ pub fn steer(
         if keys.just_pressed(KeyCode::Escape) {
             h.0 = false;
             sound.write(audio::Play::ui("ui_close"));
+        }
+        return;
+    }
+    if ctx.play.as_ref().is_some_and(|pl| pl.blocking_overlay()) {
+        release(&mut cursor, &mut view);
+        if keys.just_pressed(KeyCode::Escape) {
+            if let Some(pl) = ctx.play.as_mut().filter(|pl| pl.paused && !pl.dead()) {
+                pl.paused = false;
+                sound.write(audio::Play::ui("ui_close"));
+            } else {
+                exit.write(AppExit::Success);
+            }
         }
         return;
     }
@@ -337,8 +371,10 @@ pub fn steer(
             if !big_map && inside {
                 if let Some(p) = ctx.plan.as_mut() {
                     p.big = true;
+                    p.opened_frame = true;
                     big_map = true;
                     map_clicked = true;
+                    view.drag_suppressed = true;
                     sound.write(audio::Play::ui("ui_open"));
                 }
             } else if big_map && !inside {
@@ -346,6 +382,7 @@ pub fn steer(
                     p.big = false;
                     big_map = false;
                     map_clicked = true;
+                    view.drag_suppressed = true;
                     sound.write(audio::Play::ui("ui_close"));
                 }
             } else if big_map && inside && ctx.play.is_none() {
@@ -355,6 +392,7 @@ pub fn steer(
                         p.big = false;
                         big_map = false;
                         map_clicked = true;
+                        view.drag_suppressed = true;
                         let (yaw, pitch, abs) = (view.cam.yaw, view.cam.pitch, view.cam.absolute);
                         let target_z = if abs {
                             let h = (view.cam.z - view.cam.ground).max(defs.camera.eye);
@@ -386,7 +424,7 @@ pub fn steer(
             view.last_click = Some(now);
         }
     }
-    if buttons.pressed(MouseButton::Left) && !big_map && !map_clicked {
+    if buttons.pressed(MouseButton::Left) && !big_map && !map_clicked && !view.drag_suppressed {
         view.drag_px += (motion.delta.x as f64).hypot(motion.delta.y as f64);
         if view.drag_px >= c.drag_px {
             // a look-drag is not a click: never let two quick drags trigger mouse capture
@@ -394,9 +432,11 @@ pub fn steer(
         }
     }
     if buttons.just_released(MouseButton::Left) {
-        if !big_map && !map_clicked && !view.captured && !view.toggled_capture && view.drag_px < c.drag_px {
+        if !big_map && !map_clicked && !view.drag_suppressed && !view.captured && !view.toggled_capture && view.drag_px < c.drag_px {
             view.short_click = true;
         }
+        view.drag_px = 0.0;
+        view.drag_suppressed = false;
         view.toggled_capture = false;
     }
     if keys.just_pressed(KeyCode::Escape) {
@@ -409,9 +449,6 @@ pub fn steer(
         } else if view.captured {
             view.captured = false;
             sound.write(audio::Play::ui("ui_close"));
-        } else if let Some(pl) = ctx.play.as_mut().filter(|pl| pl.paused) {
-            pl.paused = false;
-            sound.write(audio::Play::ui("ui_close"));
         } else {
             exit.write(AppExit::Success);
         }
@@ -422,7 +459,7 @@ pub fn steer(
         cursor.visible = !view.captured;
     }
     let optical_zoom = if view.mode == Mode::Third || view.cam.top.is_some() { 1.0 } else { ctx.zoom.as_ref().map_or(1.0, |z| z.current) };
-    let left_drag = !big_map && buttons.pressed(MouseButton::Left) && view.drag_px >= c.drag_px;
+    let left_drag = !big_map && !view.drag_suppressed && buttons.pressed(MouseButton::Left) && view.drag_px >= c.drag_px;
     let right_drag = !big_map && buttons.pressed(MouseButton::Right);
     if let Some(span) = view.cam.top {
         // top view: left-drag pans the map 1:1; right-drag rotates bearing without changing pitch
@@ -470,6 +507,7 @@ pub fn steer(
             *v = smooth(*v, t, tau, dt);
         }
         let vel = view.vel;
+        view.sprinting = mode != Mode::Fly && view.cam.top.is_none() && held.run && vel[0].hypot(vel[1]) > c.walk_speed * 1.1;
         integrate(&mut view.cam, vel, mode, dt, &defs.camera, &map.0, ctx.walls.as_ref().map(|w| &w.0));
     }
 }
@@ -500,8 +538,7 @@ pub fn place(
         // resting arm at 0 ensures switching Walk -> Third glides smoothly out instead of snapping
         view.arm = 0.0;
     }
-    let sprinting = view.want_run && view.moving_keys && view.mode != Mode::Fly && view.cam.top.is_none();
-    let target_boost = if sprinting { e.run_fov_boost } else { 0.0 };
+    let target_boost = if view.sprinting && view.mode != Mode::Fly && view.cam.top.is_none() { e.run_fov_boost } else { 0.0 };
     view.fov_boost = smooth(view.fov_boost, target_boost, 0.14, dt);
     for (mut t, mut p) in &mut cams {
         *t = if third { third_person_at(&view.cam, e, view.arm, view.follow_scale, terrain, solid) } else { view.cam.transform(e.top_height) };
@@ -556,6 +593,18 @@ mod tests {
         let arm_person = third_person_arm(&cam_level, &defs.camera, None, None, 1.0, 1.0);
         let arm_small = third_person_arm(&cam_level, &defs.camera, None, None, 1.0, 0.5);
         assert!((arm_small - arm_person * 0.5).abs() < 1e-6);
+
+        // displaced third-person eye aims back toward the lifted pivot instead of cutting the player off
+        let tf_clamped = third_person_at(&cam_up, &defs.camera, defs.camera.follow, 1.0, None, None);
+        let pivot = crate::camera::to_bevy([0.0, 0.0, defs.camera.eye + defs.camera.third_lift]);
+        let to_pivot = (pivot - tf_clamped.translation).normalize();
+        assert!(tf_clamped.forward().dot(to_pivot) > 0.99);
+
+        // unit-aware scroll scales lines proportionally and damps precision touchpad pixels
+        let line_scroll = bevy::input::mouse::AccumulatedMouseScroll { unit: bevy::input::mouse::MouseScrollUnit::Line, delta: Vec2::new(0.0, 2.0) };
+        let px_scroll = bevy::input::mouse::AccumulatedMouseScroll { unit: bevy::input::mouse::MouseScrollUnit::Pixel, delta: Vec2::new(0.0, 30.0) };
+        assert!((crate::camera::zoom::scroll_steps(&line_scroll) - 2.0).abs() < 1e-6);
+        assert!((crate::camera::zoom::scroll_steps(&px_scroll) - 0.5).abs() < 1e-6);
 
         // top-view pan speed scales with orthographic span
         let mut c_near = Cam::at(0.0, 0.0, 0.0, 0.0, defs.camera.eye);
@@ -622,6 +671,9 @@ mod tests {
         assert_eq!(key_label(KeyCode::KeyW), "W");
         assert_eq!(key_label(KeyCode::ShiftLeft), "Left Shift");
         assert_eq!(key_label(KeyCode::Digit1), "1");
+        assert_eq!(key_label(KeyCode::Minus), "-");
+        assert_eq!(key_label(KeyCode::NumpadAdd), "Num +");
+        assert_eq!(key_label(KeyCode::Numpad4), "Num 4");
         assert_eq!(gauge(0.5, 0.0, 1.0), "[#####-----]");
         assert!(s.conflicts("forward").is_empty());
         // create a conflict and verify detection + single-key reset
@@ -687,5 +739,12 @@ mod tests {
         // big-map center maps cleanly to shown centre
         let p = minimap::to_map([bx + bside * 0.5, by + bside * 0.5], (bx, by, bside), [12.0, -34.0, 2.0, bside]).unwrap();
         assert!((p[0] - 12.0).abs() < 1e-6 && (p[1] + 34.0).abs() < 1e-6);
+        // procedural minimap arrow is symmetric, non-empty, and has both bright fill and dark outline
+        let arr = minimap::arrow_image(24);
+        let bytes = arr.data.as_ref().expect("arrow pixel data");
+        assert_eq!(bytes.len(), 24 * 24 * 4);
+        let pixels = bytes.as_chunks::<4>().0;
+        assert!(pixels.iter().any(|px| px[0] > 240 && px[3] == 255));
+        assert!(pixels.iter().any(|px| px[0] < 30 && px[3] > 200));
     }
 }

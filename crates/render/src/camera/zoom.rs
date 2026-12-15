@@ -9,7 +9,7 @@ use crate::defs::Defs;
 use crate::ui::hud::Help;
 use crate::ui::minimap::Plan;
 use crate::ui::settings::Settings;
-use bevy::input::mouse::AccumulatedMouseScroll;
+use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use serde::Deserialize;
@@ -46,6 +46,18 @@ pub fn top_after(span: f64, steps: f64, d: &ZoomDef, range: [f64; 2]) -> f64 {
     (span / d.step.powf(steps)).clamp(range[0], range[1])
 }
 
+/// converts raw accumulated scroll into proportional zoom steps for both notched wheels and precision touchpads
+pub fn scroll_steps(scroll: &AccumulatedMouseScroll) -> f64 {
+    if scroll.delta.y == 0.0 {
+        return 0.0;
+    }
+    let raw = match scroll.unit {
+        MouseScrollUnit::Line => scroll.delta.y as f64,
+        MouseScrollUnit::Pixel => scroll.delta.y as f64 / 60.0,
+    };
+    raw.clamp(-4.0, 4.0)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn wheel(
     scroll: Res<AccumulatedMouseScroll>,
@@ -55,6 +67,7 @@ pub fn wheel(
     settings: Res<Settings>,
     help: Option<Res<Help>>,
     plan: Option<Res<Plan>>,
+    play: Option<Res<crate::play::Play>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut view: ResMut<View>,
     mut zoom: ResMut<Zoom>,
@@ -63,7 +76,9 @@ pub fn wheel(
     let dt = time.delta_secs_f64();
     let zdef = &defs.camera.zoom;
     let focused = windows.single().is_ok_and(|w| w.focused);
-    let modal = crate::ui::modal_open(&settings, help.as_deref()) || plan.is_some_and(|p| p.big);
+    let modal = crate::ui::modal_open(&settings, help.as_deref())
+        || plan.is_some_and(|p| p.big)
+        || play.is_some_and(|p| p.blocking_overlay());
     if focused && !modal {
         if buttons.just_pressed(MouseButton::Middle) {
             if view.cam.top.is_some() {
@@ -73,13 +88,13 @@ pub fn wheel(
             }
             sound.write(audio::Play::ui("click"));
         }
-        if scroll.delta.y != 0.0 {
-            let dir = scroll.delta.y.signum() as f64;
+        let steps = scroll_steps(&scroll);
+        if steps != 0.0 {
             if let Some(span) = view.cam.top {
                 let base = zoom.top_target.unwrap_or(span);
-                zoom.top_target = Some(top_after(base, dir, zdef, defs.camera.top_span_range));
+                zoom.top_target = Some(top_after(base, steps, zdef, defs.camera.top_span_range));
             } else {
-                zoom.target = after(zoom.target, dir, zdef);
+                zoom.target = after(zoom.target, steps, zdef);
             }
         }
     }
