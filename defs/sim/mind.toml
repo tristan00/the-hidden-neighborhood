@@ -63,10 +63,11 @@ yard_m = 6.0
 # whose conditions hold is done. Columns:
 #   who: kinds, resident roles, "animal", "person" or "*"
 #   when: "threat" (frightened), "inactive" (outside its kind's active sun window), "hours" (the
-#     local solar hours in `hours`, wrapping past midnight), "need" (`need` at least `at`), "any"
+#     local solar hours in `hours`, wrapping past midnight), "need" (`need` at least `at`),
+#     "cargo" (carrying food for its kingdom), "rally" (answering a kin rally call), "any"
 #   share: the chance a day it is done (people's routines; time-use surveys below)
 #   days: weekdays it is done on (0 Monday .. 6 Sunday); dry: not in rain
-#   target: home, bed, den, food, water, roam, yard, kerb, meet, here, border (a point on its kingdom's edge)
+#   target: home, bed, den, food, water, roam, yard, kerb, meet, here, border (a point on its kingdom's edge or a rival scent mark), stash, rally
 #   gait, pose, prop: how it goes and what it does there (pose and prop keys are render_figures')
 #   secs: how long it stays once there [min, max]; away: hidden while there (gone out)
 # People's hours and shares: harmonised European and American time-use surveys (HETUS 2010,
@@ -149,6 +150,24 @@ target = "food"
 gait = "walk"
 pose = "eat"
 secs = [25.0, 25.0]
+
+[[activity]]
+name = "stash"
+who = ["animal"]
+when = "cargo"
+target = "stash"
+gait = "walk"
+pose = "sniff"
+secs = [10.0, 20.0]
+
+[[activity]]
+name = "rally"
+who = ["animal"]
+when = "rally"
+target = "rally"
+gait = "run"
+pose = "sniff"
+secs = [15.0, 30.0]
 
 [[activity]]
 name = "garden"
@@ -269,3 +288,20 @@ who = ["dog"]
 to = ["person"]
 does = "greet"
 own_m = 30.0
+# living wildlife kingdoms: natural urban predator-prey, territorial defence against rival kingdoms
+# trespassing on home turf, and same-kingdom greetings that share alerts and build cohesion
+[[react]]
+who = ["red_fox", "stone_marten"]
+to = ["brown_rat", "grey_squirrel"]
+does = "stalk"
+[[react]]
+who = ["animal"]
+to = ["animal"]
+does = "chase"
+relation = "rival_kingdom"
+own_turf = true
+[[react]]
+who = ["animal"]
+to = ["animal"]
+does = "greet"
+relation = "same_kingdom"

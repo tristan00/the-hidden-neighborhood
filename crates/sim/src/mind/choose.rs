@@ -9,8 +9,9 @@ use crate::body::nav::{Nav, Walker};
 use crate::body::{Gait, Intent};
 use crate::clock::Clock;
 use crate::geom::{self, Pt};
+use crate::kingdom;
 use crate::replay::rng::Rng;
-use crate::world::Sim;
+use crate::world::{Noise, NoiseKind, Sim};
 
 /// whether the local hour is inside [from, to), wrapping past midnight
 pub fn in_hours(h: f64, w: [f64; 2]) -> bool {
@@ -46,6 +47,8 @@ fn holds(sim: &Sim, i: usize, k: usize, a: &Activity) -> bool {
         "inactive" => !t.active_at(sim.clock.sun()),
         "hours" => a.hours.is_some_and(|w| in_hours(sim.clock.hour(), w)),
         "need" => ag.vitals.need(&a.need) >= a.at,
+        "cargo" => ag.cargo > 0 && ag.kingdom.is_some(),
+        "rally" => ag.mind.rally.is_some_and(|(_, u)| now < u),
         _ => true,
     };
     ok && a.days.as_ref().is_none_or(|d| d.contains(&sim.clock.weekday()))
@@ -62,7 +65,18 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
     let mut rng = Rng::new(ag.seed).fork(sim.clock.tick);
     match a.target.as_str() {
         "home" | "bed" => home.map(|h| Target::Inside(h.building)),
-        "den" => Some(Target::Point(ag.den.map_or(base, |d| sim.layer.dens[d].p))),
+        "den" => {
+            // nearest of this animal's dens (core + secondary), else its base
+            let nearest = ag
+                .dens
+                .iter()
+                .filter_map(|&d| sim.layer.dens.get(d))
+                .min_by(|a, b| geom::dist(ag.body.p, a.p).total_cmp(&geom::dist(ag.body.p, b.p)))
+                .map(|d| d.p)
+                .or_else(|| ag.den.and_then(|d| sim.layer.dens.get(d)).map(|d| d.p))
+                .unwrap_or(base);
+            Some(Target::Point(nearest))
+        }
         "kerb" => home.map(|h| Target::Point(h.kerb)),
         "here" => Some(Target::Point(ag.body.p)),
         "yard" => {
@@ -80,29 +94,35 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
             let cells = nav.reach_within(&ag.body, centre, r.radius_m);
             (!cells.is_empty()).then(|| Target::Point(nav.centre(cells[rng.below(cells.len())])))
         }
-        "meet" => {
-            let k = sim.layer.kingdoms.get(ag.kingdom?)?;
-            let ring = geom::open_ring(k.rings.first()?);
-            let n = ring.len().max(1) as f64;
-            Some(Target::Point(ring.iter().fold([0.0, 0.0], |s, p| geom::add(s, geom::mul(*p, 1.0 / n)))))
-        }
+        "meet" => kingdom::seat_of(&sim.layer, ag.kingdom?).map(Target::Point),
+        "stash" => ag
+            .kingdom
+            .and_then(|k| kingdom::seat_of(&sim.layer, k))
+            .or_else(|| ag.den.and_then(|d| sim.layer.dens.get(d)).map(|d| d.p))
+            .map(Target::Point),
+        "rally" => ag.mind.rally.filter(|(_, u)| sim.now() < *u).map(|(p, _)| Target::Point(p)),
         "border" => {
-            // a point of its kingdom's edge (a vertex of the ring, picked at random)
+            // prefer overmarking a rival scent mark it smells; else patrol a vertex of its kingdom border
+            if let Some(p) = kingdom::rival_mark_near(sim, i) {
+                return Some(Target::Point(p));
+            }
             let k = sim.layer.kingdoms.get(ag.kingdom?)?;
             let ring = geom::open_ring(k.rings.first()?);
             (!ring.is_empty()).then(|| Target::Point(ring[rng.below(ring.len())]))
         }
-        "food" => act::find_food(sim, i).map(Target::Thing),
+        "food" => act::find_food(sim, i),
         "water" => act::find_water(sim, i),
         _ => None,
     }
 }
 
-fn point_of(sim: &Sim, t: &Target) -> Option<Pt> {
+fn point_of(sim: &Sim, i: usize, t: &Target) -> Option<Pt> {
     match t {
         Target::None => None,
         Target::Point(p) => Some(*p),
-        Target::Thing(k) => Some(sim.things[*k].p),
+        Target::Thing(k) => sim.things.get(*k).map(|x| x.p),
+        Target::Drop(d) => sim.drops.get(*d).map(|x| x.p),
+        Target::Stash => sim.agents[i].kingdom.and_then(|k| kingdom::seat_of(&sim.layer, k)),
         Target::Inside(b) => door_of(sim, *b).map(|d| d.0),
     }
 }
@@ -224,7 +244,7 @@ fn start(sim: &mut Sim, i: usize, k: usize, t: Target) {
         go_outside(sim, i);
     }
     let gait = Gait::parse(&a.gait).unwrap_or(Gait::Walk);
-    let goal = point_of(sim, &t);
+    let goal = point_of(sim, i, &t);
     let name = sim.agents[i].name.clone();
     let from = sim.agents[i].body.p;
     let m = &mut sim.agents[i].mind;
@@ -250,7 +270,29 @@ fn arrive(sim: &mut Sim, i: usize) {
         ("food", Some(Target::Thing(k))) => {
             if !act::eat(sim, i, k) {
                 stay = 0.0;
+            } else if sim.agents[i].kingdom.is_some() && sim.agents[i].vitals.hunger < a.at {
+                // satisfied kingdom member carries a spare portion home to stash at the seat
+                let _ = act::carry_from_thing(sim, i, k);
             }
+        }
+        ("food", Some(Target::Drop(d))) => {
+            if !act::eat_drop(sim, i, d) {
+                stay = 0.0;
+            }
+        }
+        ("food", Some(Target::Stash)) => {
+            if !kingdom::eat_from_stash(sim, i) {
+                stay = 0.0;
+            }
+        }
+        ("stash", _) => {
+            kingdom::stash_food(sim, i);
+        }
+        ("border", _) => {
+            kingdom::deposit_mark(sim, i);
+        }
+        ("rally", _) => {
+            sim.agents[i].mind.rally = None;
         }
         ("water", _) => {
             sim.agents[i].vitals.drink();
@@ -332,6 +374,7 @@ fn react(sim: &mut Sim, i: usize, r: &Reaction, nav: &mut Nav, dt: f64) -> Optio
         return Some(Intent::default());
     }
     if geom::len(to) <= def().threat.reach_m {
+        resolve_contact(sim, i, j, &r.does);
         return None;
     }
     let gait = match r.does.as_str() {
@@ -341,7 +384,7 @@ fn react(sim: &mut Sim, i: usize, r: &Reaction, nav: &mut Nav, dt: f64) -> Optio
     };
     if r.does == "shoo" && sim.clock.tick % (crate::senses::def().sight.think_s / sim.clock.dt).max(1.0) as u64 == 0 {
         let s = &crate::senses::def().sound;
-        let n = crate::world::Noise { p: me, indoor: sim.agents[i].body.indoor, db: s.vocal["shout"], t: sim.now(), by: sim.agents[i].id };
+        let n = Noise { p: me, indoor: sim.agents[i].body.indoor, db: s.vocal["shout"], t: sim.now(), by: sim.agents[i].id, kind: NoiseKind::Action, kingdom: sim.agents[i].kingdom, threat: None };
         sim.noises.push(n);
     }
     let mut w = sim.agents[i].mind.chase.take().unwrap_or_else(|| Walker::new(them, gait));
@@ -350,4 +393,50 @@ fn react(sim: &mut Sim, i: usize, r: &Reaction, nav: &mut Nav, dt: f64) -> Optio
     let it = w.intent(&sim.agents[i].body, nav, dt, &mut rng);
     sim.agents[i].mind.chase = Some(w);
     it
+}
+
+/// what happens when a reacting body catches up within reach_m of its target
+fn resolve_contact(sim: &mut Sim, i: usize, j: usize, does: &str) {
+    let now = sim.now();
+    let kd = kingdom::def();
+    let th = &def().threat;
+    match does {
+        "chase" | "stalk" => {
+            if now < sim.agents[i].next_contact {
+                return;
+            }
+            sim.agents[i].next_contact = now + kd.contact_cooldown_s;
+            let ratio = sim.agents[i].body.t.mass / sim.agents[j].body.t.mass.max(f64::EPSILON);
+            let me_id = sim.agents[i].id;
+            let (me_name, them_name) = (sim.agents[i].name.clone(), sim.agents[j].name.clone());
+            sim.agents[j].mind.nerve = (sim.agents[j].mind.nerve - kd.contact_nerve * ratio).max(0.0);
+            sim.agents[j].vitals.hurt(kd.contact_hurt * ratio.min(1.0));
+            sim.agents[j].mind.threat = Some(me_id);
+            sim.agents[j].mind.hide_until = now + th.hide_s;
+            let dropped = kingdom::drop_food(sim, j, "knocked loose");
+            kingdom::record_skirmish(sim, i, j);
+            if dropped {
+                sim.note(format!("{me_name} strikes {them_name} and knocks food loose"));
+            } else {
+                sim.note(format!("{me_name} strikes {them_name}"));
+            }
+        }
+        "shoo" => {
+            let me_id = sim.agents[i].id;
+            let s = &crate::senses::def().sound;
+            let n = Noise { p: sim.agents[i].body.p, indoor: sim.agents[i].body.indoor, db: s.vocal["shout"], t: now, by: me_id, kind: NoiseKind::Action, kingdom: sim.agents[i].kingdom, threat: None };
+            sim.noises.push(n);
+            sim.agents[j].mind.threat = Some(me_id);
+            sim.agents[j].mind.hide_until = now + th.hide_s;
+            sim.agents[j].mind.nerve = (sim.agents[j].mind.nerve - kd.contact_nerve).max(0.0);
+        }
+        "greet" => {
+            if sim.agents[i].kingdom.is_some() && sim.agents[i].kingdom == sim.agents[j].kingdom {
+                kingdom::greet_kin(sim, i, j);
+                let (me_name, them_name) = (sim.agents[i].name.clone(), sim.agents[j].name.clone());
+                sim.note(format!("{me_name} greets {them_name}"));
+            }
+        }
+        _ => {}
+    }
 }

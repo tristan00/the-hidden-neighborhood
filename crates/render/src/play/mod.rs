@@ -105,6 +105,10 @@ pub struct PlayDef {
     pub cue_use: [u8; 3],
     pub cue_dropped: [u8; 3],
     pub cue_strike: [u8; 3],
+    pub cue_mark_ally: [u8; 3],
+    pub cue_mark_rival: [u8; 3],
+    pub mark_ring: f64,
+    pub mark_reach: f64,
     pub strike_does: Vec<String>,
     /// the explored map: radius explored round the player (m), cell (m), the grey over the rest,
     /// the most icons and their glyphs
@@ -394,11 +398,21 @@ fn readout(play: Res<Play>, defs: Res<Defs>, mut text: Query<&mut Text, With<Rea
     let speed = defs.play.speeds.get(play.speed).copied().unwrap_or(0.0);
     let mut lines = vec![format!("{:02}:{:02}  {}", hour as u32, (hour.fract() * map::units::MIN_PER_HOUR) as u32, if speed == 0.0 { "paused".to_string() } else { format!("x{speed}") })];
     if let Some(i) = s.player {
+        let a = &s.agents[i];
         lines.push(format!("{} · {}", sim::act::place(s, i), if play.sneaking { "sneaking" } else { "" }));
+        let turf = sim::kingdom::turf_label(&s.layer, a.body.p, a.kingdom);
+        if !turf.is_empty() {
+            lines.push(turf);
+        }
+        if let Some(k) = a.kingdom.filter(|&k| k < s.kingdoms.len()) {
+            let st = &s.kingdoms[k];
+            lines.push(format!("kingdom {} · standing {} · stash {}", sim::kingdom::name_of(&s.layer, k), st.influence, st.stash));
+        }
     }
     if let Some(a) = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f)) {
         let act = a.mind.activity().map_or("", |x| x.name.as_str());
-        lines.push(format!("following {} ({}) {act}", if a.name.is_empty() { &a.body.t.kind } else { &a.name }, a.body.t.kind));
+        let kg = a.kingdom.map(|k| format!(" [{}]", sim::kingdom::name_of(&s.layer, k))).unwrap_or_default();
+        lines.push(format!("following {} ({}){kg} {act}", if a.name.is_empty() { &a.body.t.kind } else { &a.name }, a.body.t.kind));
     }
     if play.goal.is_some() {
         lines.push("walking to the mark".into());

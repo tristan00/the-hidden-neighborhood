@@ -85,6 +85,12 @@ pub struct React {
     pub does: String,
     #[serde(default)]
     pub own_m: Option<f64>,
+    /// optional kingdom relationship filter: "same_kingdom" or "rival_kingdom"
+    #[serde(default)]
+    pub relation: Option<String>,
+    /// only when the other body stands inside this body's own kingdom territory
+    #[serde(default)]
+    pub own_turf: bool,
 }
 
 static D: OnceLock<Def> = OnceLock::new();
@@ -99,6 +105,10 @@ pub enum Target {
     Point(Pt),
     /// a game layer thing (index into the run's things)
     Thing(usize),
+    /// a dropped food morsel (index into the run's drops)
+    Drop(usize),
+    /// the kingdom's seat food cache
+    Stash,
     /// inside a building
     Inside(usize),
 }
@@ -130,8 +140,12 @@ pub struct Mind {
     /// using its kind's defence until
     pub defence_until: f64,
     pub react: Option<Reaction>,
-    /// a pet's nerve: below 0 it leaves
+    /// a pet's or wild animal's nerve: below 0 it breaks off and retreats
     pub nerve: f64,
+    /// point and expiry (s) of a same-kingdom rally call this body heard
+    pub rally: Option<(Pt, f64)>,
+    /// cooldown (s) before greeting another same-kingdom ally
+    pub greet_until: f64,
     /// activity rows it gave up on, and until when it leaves each alone
     pub gave_up: BTreeMap<usize, f64>,
 }

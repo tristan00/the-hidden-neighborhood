@@ -8,6 +8,7 @@ use crate::body::solids::Solids;
 use crate::body::{self, Body, Event, Gait, Intent};
 use crate::clock::Clock;
 use crate::geom::{self, Pt};
+use crate::kingdom::{self, DroppedFood, KingdomState, ScentMark};
 use crate::mind::needs::Vitals;
 use crate::mind::traits::{size_factor, Traits, PERSON};
 use crate::mind::{self, choose, perceive, Mind};
@@ -76,6 +77,8 @@ pub struct Agent {
     pub vitals: Vitals,
     pub home: Option<usize>,
     pub den: Option<usize>,
+    /// all dens this wild animal uses (core first)
+    pub dens: Vec<usize>,
     pub kingdom: Option<usize>,
     /// out of the neighbourhood (at work, at school)
     pub present: bool,
@@ -84,10 +87,12 @@ pub struct Agent {
     pub has_mind: bool,
     /// where it started: the centre of its wanderings when it has no den
     pub base: Pt,
-    /// portions it carries, their energy each (kcal), and when it may eat again
+    /// portions it carries, their energy each (kcal), and when it may eat, mark, or strike again
     pub cargo: u32,
     pub cargo_kcal: f64,
     pub next_eat: f64,
+    pub next_mark: f64,
+    pub next_contact: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -128,7 +133,16 @@ pub struct Camera {
 /// the game layer's thing kind where sounds from under the ground come out (defs/game/things.toml)
 const DRAIN_PORTAL: &str = "drain_inlet";
 
-/// a sound made: where, how loud at 1 m, when, by whom
+/// what kind of sound was made (steps, actions, kin alarm, kin rally call)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoiseKind {
+    Step,
+    Action,
+    Alarm,
+    Call,
+}
+
+/// a sound made: where, how loud at 1 m, when, by whom, and any kingdom signal it carries
 #[derive(Clone, Debug)]
 pub struct Noise {
     pub p: Pt,
@@ -136,6 +150,9 @@ pub struct Noise {
     pub db: f64,
     pub t: f64,
     pub by: u32,
+    pub kind: NoiseKind,
+    pub kingdom: Option<usize>,
+    pub threat: Option<u32>,
 }
 
 /// a body as the renderer needs it each frame (crates/render_figures Motion)
@@ -174,8 +191,12 @@ pub struct Sim {
     pub things: Vec<ThingState>,
     pub cameras: Vec<Camera>,
     pub homes: Vec<HomeState>,
-    /// per kingdom: things it shuns, until when (s)
-    pub shun: Vec<BTreeMap<usize, f64>>,
+    /// per kingdom: shunned things, seat food stash, territorial influence and activity counts
+    pub kingdoms: Vec<KingdomState>,
+    /// active territory scent marks in the world
+    pub marks: Vec<ScentMark>,
+    /// food portions lying dropped on the ground
+    pub drops: Vec<DroppedFood>,
     pub noises: Vec<Noise>,
     pub traffic: Traffic,
     pub rng: Rng,
@@ -204,9 +225,9 @@ impl Sim {
         let nav = Some(Nav::new(&solids, map.meta.half_size));
         let rng = Rng::new(spec.seed);
         let homes = vec![HomeState::default(); layer.homes.len()];
-        let shun = vec![BTreeMap::new(); layer.kingdoms.len()];
+        let kingdoms = vec![KingdomState::default(); layer.kingdoms.len()];
         let traffic = Traffic::new(&spec.routes);
-        let mut sim = Sim { map, layer, spec, clock, solids, senses, nav, agents: vec![], things, cameras, homes, shun, noises: vec![], traffic, rng, controls: Controls::default(), player: None, journal: vec![], watch: false, fence_use: BTreeMap::new() };
+        let mut sim = Sim { map, layer, spec, clock, solids, senses, nav, agents: vec![], things, cameras, homes, kingdoms, marks: vec![], drops: vec![], noises: vec![], traffic, rng, controls: Controls::default(), player: None, journal: vec![], watch: false, fence_use: BTreeMap::new() };
         sim.populate()?;
         Ok(sim)
     }
@@ -223,7 +244,7 @@ impl Sim {
         let mut b = Body::new(t, at, z);
         b.yaw = r.range(-std::f64::consts::PI, std::f64::consts::PI);
         let vit = Vitals::start(r.f(), r.f());
-        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0 });
+        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_mark: 0.0, next_contact: 0.0 });
         Ok(id as usize)
     }
 
@@ -261,22 +282,31 @@ impl Sim {
                 }
             }
             let mut missing = std::collections::BTreeSet::new();
-            for d in 0..self.layer.dens.len() {
-                let den = self.layer.dens[d].clone();
-                let Some(kind) = crate::mind::traits::kind_for(&den.species) else {
-                    if missing.insert(den.species.clone()) {
-                        eprintln!("{}: no kind in defs/sim/species.toml; its dens stay empty", den.species);
+            let wild_list: Vec<(String, usize, Vec<usize>, Option<usize>)> = if !self.layer.animals.is_empty() {
+                self.layer.animals.iter().map(|a| (a.species.clone(), a.core, if a.dens.is_empty() { vec![a.core] } else { a.dens.clone() }, a.kingdom)).collect()
+            } else {
+                self.layer.dens.iter().enumerate().map(|(d, den)| (den.species.clone(), d, vec![d], None)).collect()
+            };
+            for (idx, (species, core, dens, kingdom)) in wild_list.into_iter().enumerate() {
+                let Some(den) = self.layer.dens.get(core).cloned() else { continue };
+                let Some(kind) = crate::mind::traits::kind_for(&species) else {
+                    if missing.insert(species.clone()) {
+                        eprintln!("{species}: no kind in defs/sim/species.toml; its dens stay empty");
                     }
                     continue;
                 };
-                let i = self.add(&kind, "", 0.0, den.p, format!("{}-{d}", den.species))?;
-                self.agents[i].den = Some(d);
-                self.agents[i].kingdom = self.layer.kingdoms.iter().position(|k| k.rings.first().is_some_and(|r| geom::inside(den.p, r)));
+                let i = self.add(&kind, "", 0.0, den.p, format!("{species}-{idx}"))?;
+                self.agents[i].den = Some(core);
+                self.agents[i].dens = dens;
+                self.agents[i].kingdom = kingdom.or_else(|| kingdom::kingdom_at(&self.layer, den.p));
                 self.agents[i].body.z = self.solids.ground(den.p) + den.z;
             }
         }
         for s in self.spec.spawns.clone() {
             let i = self.add(&s.kind, "", s.age, s.at, s.name.clone())?;
+            if !self.agents[i].body.t.person && s.kind != "dog" && s.kind != "cat" {
+                self.agents[i].kingdom = kingdom::kingdom_at(&self.layer, self.agents[i].body.p);
+            }
             if let Some(g) = s.goal {
                 let gait = s.gait.as_deref().and_then(Gait::parse).unwrap_or(Gait::Walk);
                 self.agents[i].script = Some(Walker::new(g, gait));
@@ -286,6 +316,9 @@ impl Sim {
         if let Some(p) = self.spec.player.clone() {
             let i = self.add(&p.kind, "", p.age, p.at, if p.name.is_empty() { "player".into() } else { p.name.clone() })?;
             self.agents[i].has_mind = false;
+            if !self.agents[i].body.t.person {
+                self.agents[i].kingdom = kingdom::kingdom_at(&self.layer, self.agents[i].body.p);
+            }
             self.player = Some(i);
         }
         Ok(())
@@ -419,7 +452,7 @@ impl Sim {
             // a body under the ground (in a drain or burrow) is heard at the nearest drain inlet
             let under = a.body.indoor.is_none() && a.body.z < self.solids.ground(a.body.p) - a.body.t.height;
             let at = if under { self.things.iter().filter(|t| t.kind == DRAIN_PORTAL).map(|t| t.p).min_by(|x, y| geom::dist(*x, a.body.p).total_cmp(&geom::dist(*y, a.body.p))).unwrap_or(a.body.p) } else { a.body.p };
-            let n = Noise { p: at, indoor: a.body.indoor, db, t: self.now(), by: a.id };
+            let n = Noise { p: at, indoor: a.body.indoor, db, t: self.now(), by: a.id, kind: NoiseKind::Step, kingdom: a.kingdom, threat: None };
             // motion lights see what moves near the door
             let l = &crate::senses::def().light;
             if let Some(h) = self.layer.homes.iter().position(|h| geom::dist(h.door, n.p) <= l.motion_detect_m) {
@@ -526,6 +559,7 @@ impl Sim {
             h.str(b.mode.name());
             h.u64(a.mind.act.map_or(u64::MAX, |x| x as u64));
             h.u64(u64::from(a.present));
+            h.u64(a.cargo as u64);
         }
         for t in &self.things {
             h.u64(t.food as u64);
@@ -534,6 +568,27 @@ impl Sim {
         }
         for x in &self.homes {
             h.u64(x.raids as u64);
+        }
+        for k in &self.kingdoms {
+            h.u64(k.stash as u64);
+            h.u64(k.influence as u64);
+            h.u64(k.marks_placed as u64);
+            h.u64(k.overmarks as u64);
+            h.u64(k.skirmishes as u64);
+            h.u64(k.rallies as u64);
+        }
+        for m in &self.marks {
+            h.f64(m.p[0]);
+            h.f64(m.p[1]);
+            h.u64(m.kingdom as u64);
+            h.u64(m.by as u64);
+            h.f64(m.at);
+        }
+        for d in &self.drops {
+            h.f64(d.p[0]);
+            h.f64(d.p[1]);
+            h.f64(d.kcal);
+            h.f64(d.at);
         }
         self.traffic.hash(&mut h);
         h.finish()

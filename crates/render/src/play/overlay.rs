@@ -159,6 +159,18 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
             ring(&mut gizmos, t.p, t.z.max(ground(t.p)), d.cue_ring, d.cue_use);
         }
     }
+    for dr in &s.drops {
+        ring(&mut gizmos, dr.p, dr.z.max(ground(dr.p)), d.cue_ring, d.cue_dropped);
+    }
+    let now = s.now();
+    for m in &s.marks {
+        let strength = m.strength(now);
+        if strength <= 0.0 || (m.p[0] - me.body.p[0]).hypot(m.p[1] - me.body.p[1]) > d.mark_reach {
+            continue;
+        }
+        let colour = if me.kingdom == Some(m.kingdom) { d.cue_mark_ally } else { d.cue_mark_rival };
+        ring(&mut gizmos, m.p, ground(m.p), d.mark_ring * strength, colour);
+    }
     for o in s.agents.iter().filter(|o| o.present && o.id != me.id) {
         if o.mind.react.as_ref().is_some_and(|r| r.at == me.id && d.strike_does.contains(&r.does)) {
             ring(&mut gizmos, o.body.p, o.body.z, o.body.t.radius + d.cue_ring, d.cue_strike);

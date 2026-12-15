@@ -43,7 +43,7 @@ pub fn keys(input: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res
     play.sneaking = play.sneak_toggled || held("sneak");
     if let Some(i) = play.rec.sim.player {
         let offered = sim::act::actions(&play.rec.sim, i);
-        for slot in ["use", "knock", "carry", "call", "swipe"] {
+        for slot in ["use", "knock", "carry", "mark", "call", "swipe"] {
             if pressed(slot) {
                 match slot_command(&offered, slot) {
                     Some(c) => play.pending.push(c),

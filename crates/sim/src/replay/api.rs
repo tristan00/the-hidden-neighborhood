@@ -88,13 +88,26 @@ fn on_run(sim: &mut Sim, r: Request) -> Result<Value> {
             let i = sim.player;
             let slots: Vec<Value> = i.map(|i| act::actions(sim, i).into_iter().map(|(slot, c, why)| json!({"slot": slot, "command": c.text(), "why": why})).collect()).unwrap_or_default();
             let tail: Vec<&String> = sim.journal.iter().rev().take(super::def().journal_tail).collect();
+            let kingdoms: Vec<Value> = sim
+                .layer
+                .kingdoms
+                .iter()
+                .zip(&sim.kingdoms)
+                .map(|(kg, st)| json!({"name": kg.name, "members": kg.members, "stash": st.stash, "influence": st.influence, "marks": st.marks_placed, "overmarks": st.overmarks, "skirmishes": st.skirmishes, "rallies": st.rallies}))
+                .collect();
+            let turf = i.map(|i| crate::kingdom::turf_label(&sim.layer, sim.agents[i].body.p, sim.agents[i].kingdom));
             json!({
                 "ok": true,
                 "t": sim.now(),
                 "player": i,
                 "place": i.map(|i| act::place(sim, i)),
+                "kingdom": i.and_then(|i| sim.agents[i].kingdom).map(|k| crate::kingdom::name_of(&sim.layer, k)),
+                "turf": turf,
                 "controls": {"dir": sim.controls.dir, "gait": sim.controls.gait.map(|g| g.name()), "drop": sim.controls.drop},
                 "slots": slots,
+                "kingdoms": kingdoms,
+                "active_marks": sim.marks.len(),
+                "dropped_food": sim.drops.len(),
                 "journal": tail,
             })
         }
