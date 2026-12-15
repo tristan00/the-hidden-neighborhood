@@ -774,10 +774,10 @@ name = "daisy"
 emit = "prop"
 anchor = "area"
 at = { kinds = "lawn|grass" }
+radius = 0.05
 observed = ["daisy"]
 default = [{ value = 4.0, source = "by eye; Plantlife Every Flower Counts 2019: daisy the commonest lawn flower" }]
 why = "VEG72"
-unchecked = true
 reach = 5.0
 probe = 5.0
 min_samples = 10
@@ -787,25 +787,27 @@ name = "clover"
 emit = "prop"
 anchor = "area"
 at = { kinds = "lawn|grass" }
+radius = 0.05
 observed = ["clover"]
 default = [{ value = 6.0, source = "by eye; Plantlife Every Flower Counts 2019: white clover among the commonest lawn flowers" }]
 why = "VEG72"
-unchecked = true
 reach = 5.0
 probe = 5.0
 min_samples = 10
 
 # Weeds in the kerb's joint every 8 m (by eye: the gutter line where seed and silt gather and
-# sweepers leave a strip)
+# sweepers leave a strip; offset > radius keeps them just outside their own kerb while check rejects
+# spots inside crossing carriageways, buildings and door clearances)
 [[row]]
 name = "kerb_weed"
 emit = "prop"
 anchor = "street_edge"
 at = { line = "kerb" }
+offset = 0.05
+radius = 0.04
 observed = ["kerb_weed"]
 default = [{ value = 8.0, source = "by eye: weeds in the kerb joint where silt gathers" }]
 why = "VEG72"
-unchecked = true
 reach = 5.0
 probe = 5.0
 min_samples = 10

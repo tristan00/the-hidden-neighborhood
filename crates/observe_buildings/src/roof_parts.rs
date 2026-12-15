@@ -68,6 +68,7 @@ fn zones(pts: &[[f64; 3]], step: f64, step_m: f64) -> Vec<usize> {
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("roof_parts")?;
     let rd: roof_lidar::Def = w.def("roof_lidar")?;
+    let roof_def: crate::roof::Def = w.def("roof")?;
     let bd: BDef = w.def("building")?;
     let l = match Lidar::of(w, &rd.lidar) {
         Ok(l) => l,
@@ -153,12 +154,18 @@ pub fn run(w: &mut World) -> Result<()> {
                 continue;
             }
             placed = gx::union_all(&[placed, shape.clone()]);
-            let read = l.ground_of(&shape, &rd.sample).and_then(|(g, obs)| l.roof(&shape, &rd.sample, g, obs)).and_then(|r| roof_lidar::read(&l, &shape, &r, &rd).ok());
+            let read = l.ground_of(&shape, &rd.sample).and_then(|(g, obs)| l.roof(&shape, &rd.sample, g, obs)).and_then(|r| roof_lidar::read(&l, &shape, &r, &rd, &roof_def).ok());
             let top = median(&big[z]);
-            let (roof, rise, dir, top) = match &read {
+            let (mut roof, mut rise, dir, top) = match &read {
                 Some(r) => (r.m.shape.clone(), r.m.rise, Some(r.m.dir), r.m.top.unwrap_or(top + r.m.rise / 2.0)),
                 None => ("flat".to_string(), 0.0, None, top),
             };
+            let sloped = map::claims::matches(Some(&roof), &roof_def.sloped);
+            if sloped && rise <= roof_def.min_rise {
+                roof = "flat".to_string();
+                rise = 0.0;
+            }
+            let roof_material = crate::roof::inherit_material(&roof_def, &b.b.class, &roof, &b.b.roof_material).unwrap_or_else(|| b.b.roof_material.clone());
             let (_, axis, _, _) = gx::obb(&shape).unwrap_or((P { x: 0.0, y: 0.0 }, P { x: 1.0, y: 0.0 }, 0.0, 0.0));
             let roof_dir = dir.map(|g| [g.to_radians().sin(), g.to_radians().cos()]).unwrap_or([axis.x, axis.y]);
             let eave = b.b.base + (top - rise).max(0.0);
@@ -174,7 +181,7 @@ pub fn run(w: &mut World) -> Result<()> {
                 levels: ((eave - b.b.base - k.plinth) / k.floor_height).round().max(1.0),
                 roof,
                 roof_dir,
-                roof_material: b.b.roof_material.clone(),
+                roof_material,
                 roof_colour: b.b.roof_colour.clone(),
                 wall_material: b.b.wall_material.clone(),
                 wall_colour: b.b.wall_colour.clone(),

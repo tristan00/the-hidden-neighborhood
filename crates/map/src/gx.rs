@@ -231,24 +231,69 @@ pub fn rings_of(m: &MultiPolygon) -> Rings {
     let dec = crate::units::decimal_scale(gd().decimals);
     let r = |v: f64| (v * dec).round() / dec;
     let mut out = vec![];
-    // a ring rounded to the output's decimals, repeated points dropped; None when it collapses
+    // a ring rounded to the output's decimals, repeated points and zero-width spikes dropped; None when it collapses
     let ring = |l: &LineString| -> Option<Vec<[f64; 2]>> {
         let mut v: Vec<[f64; 2]> = vec![];
         for c in &l.0 {
             let q = [r(c.x), r(c.y)];
-            if v.last() != Some(&q) {
-                v.push(q);
+            if v.last() == Some(&q) {
+                continue;
+            }
+            if v.len() >= 2 && v[v.len() - 2] == q {
+                v.pop();
+                continue;
+            }
+            v.push(q);
+        }
+        // fold any zero-width spike straddling the closing vertex
+        while v.len() >= 4 && v.first() == v.last() && v[1] == v[v.len() - 2] {
+            v.pop();
+            v.remove(0);
+            if let Some(&f) = v.first() {
+                if v.last() != Some(&f) {
+                    v.push(f);
+                }
             }
         }
         let area: f64 = v.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>() / 2.0;
         (v.len() >= 4 && area.abs() > 0.0).then_some(v)
     };
+    let self_crosses = |v: &[[f64; 2]]| -> bool {
+        let n = v.len().saturating_sub(1);
+        (0..n).any(|i| {
+            let (a, b) = (P { x: v[i][0], y: v[i][1] }, P { x: v[i + 1][0], y: v[i + 1][1] });
+            (i + 2..n).any(|j| {
+                !(i == 0 && j == n - 1) && seg_cross(a, b, P { x: v[j][0], y: v[j][1] }, P { x: v[j + 1][0], y: v[j + 1][1] }).is_some()
+            })
+        })
+    };
+    let to_ls = |v: &[[f64; 2]]| LineString::new(v.iter().map(|q| P { x: q[0], y: q[1] }).collect());
     // exteriors counter-clockwise, holes clockwise: readers group holes by orientation
     for p in &m.0 {
         let p = geo::Orient::orient(p, geo::orient::Direction::Default);
         let Some(e) = ring(p.exterior()) else { continue };
-        out.push(e);
-        out.extend(p.interiors().iter().filter_map(ring));
+        let hs: Vec<Vec<[f64; 2]>> = p.interiors().iter().filter_map(ring).collect();
+        if !self_crosses(&e) && hs.iter().all(|h| !self_crosses(h)) {
+            out.push(e);
+            out.extend(hs);
+            continue;
+        }
+        // rounding a <0.01 m sliver can fold an edge onto itself; re-running BooleanOps on the
+        // whole rounded polygon (exterior + holes together, properly oriented) splits off the
+        // degenerate needle while keeping every hole intact
+        let rp = geo::Orient::orient(&Polygon::new(to_ls(&e), hs.iter().map(|h| to_ls(h)).collect()), geo::orient::Direction::Default);
+        let fixed = clean(geo::BooleanOps::union(&mp(rp), &empty()));
+        if fixed.0.is_empty() {
+            out.push(e);
+            out.extend(hs);
+            continue;
+        }
+        for fp in &fixed.0 {
+            let fp = geo::Orient::orient(fp, geo::orient::Direction::Default);
+            let Some(fe) = ring(fp.exterior()) else { continue };
+            out.push(fe);
+            out.extend(fp.interiors().iter().filter_map(ring));
+        }
     }
     out
 }
@@ -763,5 +808,49 @@ mod tests {
         assert_eq!(hit2.map(|(_, tag)| tag), Some(1));
         let near = idx.near(P { x: 2.5, y: 2.0 }, 2.0);
         assert_eq!(near.map(|(_, _, tag)| tag), Some(1));
+    }
+
+    #[test]
+    fn rings_of_removes_quantization_spikes_and_hairline_crossings() {
+        crate::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        // 10x10 square with a 0.004 m-wide needle protruding at (10, 0) that rounds onto the edge
+        let p = poly(vec![
+            P { x: 0.0, y: 0.0 },
+            P { x: 10.0, y: 0.0 },
+            P { x: 10.0, y: -0.3 },
+            P { x: 10.004, y: 0.0 },
+            P { x: 10.0, y: 10.0 },
+            P { x: 0.0, y: 10.0 },
+            P { x: 0.0, y: 0.0 },
+        ]);
+        let rs = rings_of(&mp(p));
+        assert_eq!(rs.len(), 1);
+        let r = &rs[0];
+        let n = r.len() - 1;
+        for i in 0..n {
+            let (a, b) = (P { x: r[i][0], y: r[i][1] }, P { x: r[i + 1][0], y: r[i + 1][1] });
+            for j in i + 2..n {
+                if i == 0 && j == n - 1 {
+                    continue;
+                }
+                assert!(seg_cross(a, b, P { x: r[j][0], y: r[j][1] }, P { x: r[j + 1][0], y: r[j + 1][1] }).is_none(), "ring still self-crosses");
+            }
+        }
+        // a holed polygon with a needle on its hole keeps the hole intact (clockwise)
+        let ext = LineString::new(vec![P { x: 0.0, y: 0.0 }, P { x: 20.0, y: 0.0 }, P { x: 20.0, y: 20.0 }, P { x: 0.0, y: 20.0 }, P { x: 0.0, y: 0.0 }]);
+        let hole = LineString::new(vec![
+            P { x: 5.0, y: 5.0 },
+            P { x: 5.0, y: 15.0 },
+            P { x: 15.0, y: 15.0 },
+            P { x: 15.0, y: 5.0 },
+            P { x: 15.004, y: 5.0 },
+            P { x: 15.0, y: 4.7 },
+            P { x: 15.0, y: 5.0 },
+            P { x: 5.0, y: 5.0 },
+        ]);
+        let hrs = rings_of(&mp(Polygon::new(ext, vec![hole])));
+        assert_eq!(hrs.len(), 2, "expected exterior + hole preserved");
+        let hole_area: f64 = hrs[1].windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>() / 2.0;
+        assert!(hole_area < -90.0, "expected clockwise hole with ~100 m² area, got {hole_area:.2}");
     }
 }

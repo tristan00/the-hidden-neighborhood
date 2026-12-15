@@ -56,6 +56,7 @@ struct Def {
     residential_use: String,
     non_house_use: String,
     house_class: String,
+    dwelling_classes: String,
     accessory_class: String,
     /// a building whose source states only that it is a building (OSM building=yes)
     untyped_types: String,
@@ -224,7 +225,7 @@ pub fn run(w: &mut World) -> Result<()> {
     let covered = gx::union_all(&lots.iter().map(|l| l.poly.clone()).collect::<Vec<_>>());
     let public = gx::union_all(&w.facts.get("landuse").iter().filter(|c| matches(c.s("use"), &d.public_use)).filter_map(|c| c.area().cloned()).collect::<Vec<_>>());
     let free = gx::minus(&gx::minus(&w.blocks, &covered), &public);
-    let houses: Vec<usize> = (0..w.bld.len()).filter(|&b| owner[b].is_none() && w.bld[b].b.class == d.house_class && w.bld[b].poly.intersects(&free)).collect();
+    let houses: Vec<usize> = (0..w.bld.len()).filter(|&b| owner[b].is_none() && matches(Some(&w.bld[b].b.class), &d.dwelling_classes) && w.bld[b].poly.intersects(&free)).collect();
     let n = derived(w, &d, &mut lots, &free, &houses, &mut owner);
     w.ledger.infer("lots derived from building outlines (no parcel source)", n);
     for l in lots.iter_mut() {
@@ -239,17 +240,19 @@ pub fn run(w: &mut World) -> Result<()> {
     Ok(())
 }
 
-/// lots around houses no parcel covers: the free land split by nearest building; the count
+/// lots around homes no parcel covers: the free land split by nearest building; the count
 fn derived(w: &World, d: &Def, lots: &mut Vec<LotW>, free: &MultiPolygon, houses: &[usize], owner: &mut [Option<usize>]) -> usize {
     if houses.is_empty() || free.0.is_empty() {
         return 0;
     }
     let mut idx = gx::SegIndex::new();
+    let house_boxes: Vec<(usize, geo::Rect)> = houses.iter().enumerate().filter_map(|(k, &b)| w.bld[b].poly.bounding_rect().map(|r| (k, r))).collect();
     for (k, &b) in houses.iter().enumerate() {
         idx.add_mp(&w.bld[b].poly, k);
     }
     // every other building is a wall in the partition too, so lots never take it
-    for b in (0..w.bld.len()).filter(|b| !houses.contains(b)) {
+    let other_blds: Vec<(usize, geo::Rect)> = (0..w.bld.len()).filter(|b| !houses.contains(b)).filter_map(|b| w.bld[b].poly.bounding_rect().map(|r| (b, r))).collect();
+    for &(b, _) in &other_blds {
         idx.add_mp(&w.bld[b].poly, usize::MAX);
     }
     let r = free.bounding_rect().unwrap();
@@ -260,25 +263,42 @@ fn derived(w: &World, d: &Def, lots: &mut Vec<LotW>, free: &MultiPolygon, houses
     for j in 0..ny {
         for i in 0..nx {
             let p = P { x: x0 + (i as f64 + 0.5) * c, y: y0 + (j as f64 + 0.5) * c };
+            let pt = geo::Point(p);
+            // inside a footprint: strictly that footprint's (never assigned to a touching neighbour)
+            if let Some((k, _)) = house_boxes.iter().find(|(k, bb)| bb.intersects(&pt) && w.bld[houses[*k]].poly.contains(&pt)) {
+                label[j * nx + i] = *k;
+                continue;
+            }
+            if other_blds.iter().any(|(b, bb)| bb.intersects(&pt) && w.bld[*b].poly.contains(&pt)) {
+                continue;
+            }
             if let Some((_, _, t)) = idx.near(p, d.derived.max_dist) {
                 label[j * nx + i] = t;
             }
         }
     }
+    // subtract neighbouring dwelling footprints from each lot's grid cells before unioning its own
+    // footprint, so cells straddling a party wall never make adjacent derived lots overlap
     let mut n = 0;
     for (k, &b) in houses.iter().enumerate() {
         let cell = gx::grid_region(nx, ny, x0, y0, c, |i, j| label[j * nx + i] == k);
-        let mut a = gx::inter(&cell, free);
-        // keep the piece that holds the house
+        let mut yard = gx::inter(&cell, free);
+        if let Some(yb) = yard.bounding_rect() {
+            let others: Vec<MultiPolygon> = house_boxes.iter().filter(|(ok, ob)| *ok != k && ob.intersects(&yb)).map(|(ok, _)| w.bld[houses[*ok]].poly.clone()).collect();
+            if !others.is_empty() {
+                yard = gx::minus(&yard, &gx::union_all(&others));
+            }
+        }
+        let mut a = gx::clean(gx::union_all(&[yard, gx::inter(&w.bld[b].poly, free)]));
+        // keep the piece that holds the building
         a.0.retain(|p| p.intersects(&w.bld[b].poly));
-        let a = gx::union_all(&[a, gx::inter(&w.bld[b].poly, free)]);
         if a.unsigned_area() < d.derived.min_area {
             continue;
         }
         let id = lots.len();
         let mut l = LotW::new(id, a, "derived", "");
         l.flag("derived_lot");
-        l.house = Some(b);
+        l.house = (w.bld[b].b.class == d.house_class).then_some(b);
         l.rec.buildings = vec![b];
         l.rec.dwelling = Some(true);
         owner[b] = Some(id);

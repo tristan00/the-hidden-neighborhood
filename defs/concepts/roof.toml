@@ -16,6 +16,9 @@ max_pitched_width = 20.0
 width_step = 0.5
 width_cells = 4000
 flat = "flat"
+# materials that shed water only on a slope (BS 5534:2014 minimum rafter pitches: tiles 12.5 deg+,
+# slates 20 deg+): an inferred flat roof never takes one, falling back to default.material
+slope_materials = "tile|slate"
 # stated shapes that only say the roof is pitched (as roof_lidar.toml generic)
 generic = "sloped|slanted|pitched"
 # OSM roof:direction may be a 16-point compass word (https://wiki.openstreetmap.org/wiki/Key:roof:direction)

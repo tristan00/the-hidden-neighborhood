@@ -86,8 +86,34 @@ pub struct Read {
     pub objects: Vec<map::layers::Element>,
 }
 
+/// the rise of a sloped roof in the slope-only fallback: wing half-width (whole extent for a
+/// skillion) at the measured pitch, bounded by the actual lidar height span and the eave floor
+pub fn slope_rise(s: &str, dir: f64, pitch: f64, poly: &geo::MultiPolygon, pts: &[[f64; 3]], d: &Def, width_step: f64, width_cells: usize) -> f64 {
+    if s == "flat" {
+        return 0.0;
+    }
+    let tan = pitch.to_radians().tan();
+    let raw = match s {
+        // a skillion rises across its whole width along the way it falls
+        "skillion" => tan * extent(poly, dir),
+        // the others rise from each side to the ridge: half the wing width across it
+        _ => {
+            let half = extent(poly, dir + std::f64::consts::FRAC_PI_2.to_degrees()) / 2.0;
+            tan * crate::roof::wing_half_width(poly, half, width_step, width_cells)
+        }
+    };
+    let mut zs: Vec<f64> = pts.iter().map(|p| p[2]).collect();
+    if zs.is_empty() {
+        return raw;
+    }
+    let (qe, qr) = (quantile(&mut zs, d.shape.eave_q), quantile(&mut zs, d.shape.ridge_q));
+    let span = (qr - qe + d.sample.inset * tan).max(0.0);
+    let cap = if qr > d.aspect.eave_floor { span.min(qr - d.aspect.eave_floor) } else { span };
+    raw.min(cap).max(0.0)
+}
+
 /// a roof read from its samples; Err says why it could not be
-pub fn read(l: &Lidar, poly: &geo::MultiPolygon, roof: &sample::Roof, d: &Def) -> std::result::Result<Read, &'static str> {
+pub fn read(l: &Lidar, poly: &geo::MultiPolygon, roof: &sample::Roof, d: &Def, rd: &crate::roof::Def) -> std::result::Result<Read, &'static str> {
     if roof.cover < d.sample.min_cover {
         return Err("crowns or open ground cover too much of the footprint");
     }
@@ -115,24 +141,18 @@ pub fn read(l: &Lidar, poly: &geo::MultiPolygon, roof: &sample::Roof, d: &Def) -
     let (s, dir, pitch) = aspect::tell(l, &roof.pts, &d.aspect)?;
     let complex = s == "complex";
     let shape = if complex { summary(d.summary.len() - 1) } else { s.clone() };
-    let tan = pitch.to_radians().tan();
     // a pitched roof whose heights spread evenly gives its eave and ridge from the band (BLD140)
     let even = (s != "flat").then(|| aspect::band(&roof.pts, &d.aspect)).flatten();
     if let Some((eave, ridge)) = even {
         return Ok(Read { m: Measured { shape, complex, rise: ridge - eave, dir, pitch: Some(pitch), top: Some(ridge) }, by_planes: false, fit: f, faces: vec![], parapet: None, objects: vec![] });
     }
-    let rise = match s.as_str() {
-        "flat" => 0.0,
-        // a skillion rises across its whole width along the way it falls
-        "skillion" => tan * extent(poly, dir),
-        // the others rise from each side to the ridge: half the width across it
-        _ => tan * extent(poly, dir + std::f64::consts::FRAC_PI_2.to_degrees()) / 2.0,
-    };
+    let rise = slope_rise(&s, dir, pitch, poly, &roof.pts, d, rd.width_step, rd.width_cells);
     Ok(Read { m: Measured { shape, complex, rise, dir, pitch: (s != "flat").then_some(pitch), top: None }, by_planes: false, fit: f, faces: vec![], parapet: None, objects: vec![] })
 }
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("roof_lidar")?;
+    let rd: crate::roof::Def = w.def("roof")?;
     let l = match Lidar::of(w, &d.lidar) {
         Ok(l) => l,
         Err(why) => {
@@ -153,7 +173,7 @@ pub fn run(w: &mut World) -> Result<()> {
         .par_iter()
         .map(|b| {
             let gr = l.ground_of(&b.poly, &d.sample);
-            let res = gr.and_then(|(g, obs)| l.roof(&b.poly, &d.sample, g, obs)).map(|roof| read(&l, &b.poly, &roof, &d));
+            let res = gr.and_then(|(g, obs)| l.roof(&b.poly, &d.sample, g, obs)).map(|roof| read(&l, &b.poly, &roof, &d, &rd));
             (gr, res)
         })
         .collect();
@@ -197,7 +217,9 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         let c = &mut b.claim.attrs;
         c.insert("roof_shape".into(), json!(m.shape));
-        c.insert("roof_height".into(), json!(m.rise));
+        if m.shape == "flat" || m.rise > 0.0 {
+            c.insert("roof_height".into(), json!(m.rise));
+        }
         c.insert("roof_direction".into(), json!(m.dir));
         if let Some(p) = m.pitch {
             c.insert("roof_angle".into(), json!(p));
@@ -229,4 +251,33 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("stated roof shapes the lidar disagrees with (stated kept)", conflicts.len());
     w.ledger.conflicts.extend(conflicts);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use geo::{LineString, MultiPolygon, Polygon};
+
+    #[test]
+    fn slope_rise_is_bounded_by_observed_span_and_eave_floor() {
+        let d = Def {
+            lidar: sample::Bands { raster: "lidar".into(), dsm: "dsm".into(), dtm: "dtm".into(), ground: "ground".into(), veg: "multi".into(), veg_min: 0.3 },
+            sample: sample::SampleDef { inset: 0.75, step: 0.5, min_samples: 30, ground_ring: [1.0, 3.0], ground_min: 4, min_height: 2.0, min_cover: 0.6 },
+            planes: planes::PlaneDef { tol: 0.15, tries: 250, min_points: 16, min_share: 0.03, max_planes: 6, fitted_share: 0.7, within: 0.3, range_q: [0.05, 0.95] },
+            shape: shape::ShapeDef { level_deg: 6.5, major_share: 0.08, az_tol: 35.0, flat_share: 0.72, complex_level: 0.35, break_deg: 45.0, break_diff: 15.0, half_hip: 0.3, fit_q: 0.9, fit_m: 0.35, eave_q: 0.05, ridge_q: 0.95 },
+            faces: faces::FaceDef { simplify: 0.5, min_area: 1.0, max_slope: 67.0 },
+            aspect: aspect::AspectDef { slope_reach: 0.5, pitch: [10.0, 60.0], decide_share: 0.6, sectors: 8, sector_share: 0.12, half_hip: 0.3, low_q: 0.05, band_q: [0.1, 0.5, 0.9], even_tol: 0.1, eave_floor: 2.0 },
+            objects: objects::ObjectDef { above: [0.55, 2.6], area: [1.5, 25.0], edge: 1.5, dormer_area: 2.5, height_q: 0.9 },
+            parapet: Parapet { ring: 0.8, q: 0.9, min_samples: 8, range: [0.25, 1.5] },
+            generic: "sloped".into(),
+            summary: ["flat".into(), "skillion".into(), "gabled".into(), "hipped".into()],
+        };
+        // 24 m wide civic footprint, lidar roof samples spanning 9.0..12.0 m, steep 50 deg pitch
+        let poly = MultiPolygon(vec![Polygon::new(LineString::from(vec![(0.0, 0.0), (24.0, 0.0), (24.0, 24.0), (0.0, 24.0), (0.0, 0.0)]), vec![])]);
+        let pts: Vec<[f64; 3]> = (0..100).map(|i| [12.0, 12.0, 9.0 + 3.0 * (i as f64 / 99.0)]).collect();
+        let rise = slope_rise("hipped", 0.0, 50.0, &poly, &pts, &d, 0.5, 4000);
+        // unconstrained tan(50) * 12 = 14.3 m would crush eave to 0 m; bounded rise stays near the 3 m span
+        assert!(rise > 2.5 && rise <= 4.0, "expected bounded rise near 3-4 m, got {rise:.2}");
+        assert!(12.0 - rise >= d.aspect.eave_floor);
+    }
 }

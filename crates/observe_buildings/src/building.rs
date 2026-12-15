@@ -177,7 +177,7 @@ pub fn reclass(b: &mut Bld, d: &Def, rd: &super::roof::Def, learnt: &std::collec
         }
     }
     if guessed(b, "roof_material") {
-        b.b.roof_material = super::roof::class_material(rd, class);
+        b.b.roof_material = super::roof::material_for(rd, class, &b.b.roof);
     }
     b.b.inferred.push(format!("class: {why}"));
 }

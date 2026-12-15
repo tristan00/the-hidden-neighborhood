@@ -58,8 +58,12 @@ pub(super) fn by_footprint(lot: &MultiPolygon, fps: &[MultiPolygon], cell: f64, 
     }
     let mut out = vec![];
     for (k, f) in fps.iter().enumerate() {
-        let cellr = gx::grid_region(nx, ny, x0, y0, cell, |i, j| label[j * nx + i] == k);
-        let mut a = gx::inter(&gx::union_all(&[cellr, f.clone()]), lot);
+        let mut cellr = gx::grid_region(nx, ny, x0, y0, cell, |i, j| label[j * nx + i] == k);
+        let others: Vec<MultiPolygon> = fps.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, g)| g.clone()).collect();
+        if !others.is_empty() {
+            cellr = gx::minus(&cellr, &gx::union_all(&others));
+        }
+        let mut a = gx::clean(gx::inter(&gx::union_all(&[cellr, f.clone()]), lot));
         a.0.retain(|p| p.intersects(f));
         if geo::Area::unsigned_area(&a) < min_area {
             return None;
@@ -67,4 +71,27 @@ pub(super) fn by_footprint(lot: &MultiPolygon, fps: &[MultiPolygon], cell: f64, 
         out.push(a);
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use geo::{Area, BooleanOps, Polygon};
+
+    fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> MultiPolygon {
+        MultiPolygon(vec![Polygon::new(geo::LineString::from(vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]), vec![])])
+    }
+
+    #[test]
+    fn terrace_split_across_non_grid_aligned_party_wall_does_not_overlap() {
+        map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let lot = rect(0.0, 0.0, 12.0, 20.0);
+        // party wall at x = 6.25 (cuts right through 0.5 m grid cells)
+        let f0 = rect(0.0, 5.0, 6.25, 13.0);
+        let f1 = rect(6.25, 5.0, 12.0, 13.0);
+        let parts = by_footprint(&lot, &[f0, f1], 0.5, 20.0).unwrap();
+        assert_eq!(parts.len(), 2);
+        let overlap = parts[0].intersection(&parts[1]).unsigned_area();
+        assert!(overlap < 1e-6, "expected zero overlap across party wall, got {overlap:.4} m²");
+    }
 }

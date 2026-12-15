@@ -139,8 +139,10 @@ const DRAINAGE_RATE: &str = "drainage";
 
 fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
     let opt = toml::Table::new();
+    let half = c.map.meta.half_size;
+    let in_map = |q: P| half <= 0.0 || (q.x.abs() <= half && q.y.abs() <= half);
     let lows = anchor::sites(c.map, &Args { name: "kerb_low", step: d.kerb_sample, offset: 0.0, opt: &opt })?;
-    let lows: Vec<_> = lows.list.into_iter().filter(|s| s.tags.get("class").is_some_and(|k| d.drain_classes.contains(k))).collect();
+    let lows: Vec<_> = lows.list.into_iter().filter(|s| in_map(s.p) && s.tags.get("class").is_some_and(|k| d.drain_classes.contains(k))).collect();
     if lows.is_empty() {
         c.ledger.gap("fill/network drains", "no terrain, or no kerb low points on draining streets");
         return Ok(());
@@ -184,8 +186,8 @@ fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
     for q in &inlets_seen.pts {
         nodes.push((*q, "inlet", common::nearest_street(c.map, *q).map(|x| x.0)));
     }
-    // manholes at junctions and along streets
-    let junctions = crate::anchor::street::junctions(c.map);
+    // manholes at junctions and along streets (inside the map square)
+    let junctions: Vec<_> = crate::anchor::street::junctions(c.map).into_iter().filter(|(v, _)| in_map(*v)).collect();
     for (v, _) in &junctions {
         if manholes_seen.within(*v, d.drain_reach).is_empty() {
             added.push(prop(&d.manhole_kind, *v, 0.0, 0.0));
@@ -200,7 +202,7 @@ fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
             let n = (len / sp).floor() as usize;
             for k in 1..=n {
                 let (q, _) = gx::along(&l, len * k as f64 / (n + 1) as f64);
-                if junctions.iter().all(|(v, _)| gx::dist(*v, q) > sp * 0.5) && manholes_seen.within(q, d.drain_reach).is_empty() {
+                if in_map(q) && junctions.iter().all(|(v, _)| gx::dist(*v, q) > sp * 0.5) && manholes_seen.within(q, d.drain_reach).is_empty() {
                     added.push(prop(&d.manhole_kind, q, 0.0, 0.0));
                     nodes.push((q, "manhole", Some(si)));
                 }

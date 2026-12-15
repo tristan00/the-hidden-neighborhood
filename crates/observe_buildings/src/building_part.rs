@@ -128,9 +128,9 @@ pub fn run(w: &mut World) -> Result<()> {
                 0.0
             } else if took_roof && c.f("roof_height").is_none() && c.f("roof_levels").is_none() {
                 parent.ridge - parent.eave
-            } else if let Some(h) = c.f("roof_height") {
+            } else if let Some(h) = c.f("roof_height").filter(|h| *h > 0.0) {
                 h
-            } else if let Some(l) = c.f("roof_levels") {
+            } else if let Some(l) = c.f("roof_levels").filter(|l| *l > 0.0) {
                 l * rd.level_height
             } else {
                 inferred.push("roof_height".into());
@@ -198,12 +198,18 @@ pub fn run(w: &mut World) -> Result<()> {
             };
             let roof_material = match c.s("roof_material") {
                 Some(m) => m.to_lowercase(),
-                None => {
-                    if inherits("roof_material") {
+                None => match roof::inherit_material(&rd, &parent.class, &shape, &parent.roof_material) {
+                    Some(m) => {
                         inferred.push("roof_material".into());
+                        m
                     }
-                    parent.roof_material.clone()
-                }
+                    None => {
+                        if inherits("roof_material") {
+                            inferred.push("roof_material".into());
+                        }
+                        parent.roof_material.clone()
+                    }
+                },
             };
             let wall_colour = c.s("colour").and_then(map::colour::parse).map(|c| c.to_vec()).unwrap_or_else(|| parent.wall_colour.clone());
             let roof_colour = c.s("roof_colour").and_then(map::colour::parse).map(|c| c.to_vec()).unwrap_or_else(|| parent.roof_colour.clone());
