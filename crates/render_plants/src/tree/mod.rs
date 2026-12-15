@@ -145,9 +145,10 @@ impl Def {
         self.genus.get(&t.genus).or(Some(&t.form)).and_then(|h| self.habit.get(h)).unwrap_or(&self.habit[&self.unstated])
     }
 
-    /// the material key a tree's leaves are drawn with: its genus's leaf shape, else its leaf type's
+    /// the material key a tree's leaves are drawn with: its genus's leaf shape, else its leaf type's,
+    /// falling back to broadleaved oval cut-outs so unstated trees never render as opaque card quads
     pub fn foliage(&self, t: &Tree) -> String {
-        match self.leaf_shape.get(&t.genus).or(self.leaf_shape.get(&t.leaf)) {
+        match self.leaf_shape.get(&t.genus).or(self.leaf_shape.get(&t.leaf)).or(self.leaf_shape.get("broadleaved")) {
             Some(s) => format!("foliage/{s}"),
             None => "foliage".into(),
         }

@@ -199,9 +199,23 @@ pub fn draw(b: &mut Builder, o: &Opening, p: &Place, d: &Defs) {
                 z0
             };
             if let Some(c) = colour(o.attrs.get("frame_colour")) {
-                at.glazed(&def.frame, &glass, &Paint::new("frame", c), w, z0, z1, -r, grid(o.attrs.get("panes")));
+                let mut frame = Frame { width: def.frame.width, depth: def.frame.depth, bar: def.frame.bar, ajar_colour: def.frame.ajar_colour };
+                let mut fc = c;
+                let mut d_face = -r;
+                if o.kind == "shopfront" {
+                    // give commercial shopfronts crisp extruded architectural mullions and a subtle
+                    // anodised sill rail so they read clearly against light walls
+                    frame.width = (def.frame.width * 1.35).min(w * 0.15);
+                    d_face = (-r + 0.015).min(0.015);
+                    let diff = (fc[0] as i32 - p.wall[0] as i32).abs() + (fc[1] as i32 - p.wall[1] as i32).abs() + (fc[2] as i32 - p.wall[2] as i32).abs();
+                    if diff < 75 {
+                        fc = scale(fc, 0.58);
+                    }
+                    at.block(-w / 2.0, w / 2.0, -r - frame.depth, d_face + 0.012, z0, z0 + frame.width * 1.3, &Paint::new("frame", scale(fc, 0.85)));
+                }
+                at.glazed(&frame, &glass, &Paint::new("frame", fc), w, z0, z1, d_face, grid(o.attrs.get("panes")));
             } else {
-                at.block(-w / 2.0, w / 2.0, -r - def.frame.bar, -r, z0, z1, &glass);
+                at.glazed(&def.frame, &glass, &Paint::new("frame", [72, 76, 82]), w, z0, z1, -r, grid(o.attrs.get("panes")));
             }
         }
     }

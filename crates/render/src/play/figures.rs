@@ -113,12 +113,15 @@ pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<
     let now = sim.now();
     let ground = |p: [f64; 2]| sim.map.terrain.as_ref().map_or(0.0, |t| t.at(p));
     let player_id = sim.player.map(|i| sim.agents[i].id);
+    // in first-person walk view the camera stands inside the tracked body's head; omit its mesh
+    // so stretched back/ear polygons never clip across the bottom of the viewport
+    let first_person_id = (view.mode == crate::camera::Mode::Walk && view.cam.top.is_none()).then(|| play.follow.or(player_id)).flatten();
     let cam = [view.cam.x, view.cam.y];
     let shown = &mut *shown;
     shown.frame = shown.frame.wrapping_add(1);
     let frame = shown.frame;
     for a in &sim.agents {
-        if !a.present || a.sheltered {
+        if !a.present || a.sheltered || Some(a.id) == first_person_id {
             continue;
         }
         let ab = &a.body;

@@ -377,9 +377,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var emit = vec3<f32>(0.0);
     var far_night_glass = 0.0;
     if (clear_glass && surface.place.x < surface.place.w) {
-        // seamlessly bridge beyond the live indoor PointLight streaming radius (rooms.rs SPAWN_M)
-        // so distant apartment towers and neighborhoods glow warmly across the nocturnal skyline
-        far_night_glass = smoothstep(36.0, 56.0, cam_dist);
+        // seamlessly bridge beyond the live indoor PointLight streaming radius so mid- and
+        // far-distance buildings and commercial fronts glow warmly across the nocturnal streetscape
+        far_night_glass = smoothstep(24.0, 44.0, cam_dist);
         if (far_night_glass > 0.01) {
             emit = room(p, normalize(in.world_normal), vec3<f32>(0.76, 0.72, 0.66)) * far_night_glass;
         }

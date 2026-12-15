@@ -172,8 +172,13 @@ fn one(b: &mut Builder, v: &Vehicle, d: &Def) {
                     }
                 }
             }
-            // crowned top deck (hood/boot/beltline) and flat underbody
-            b.quad(at(s0, w0[3], z0[3]), at(s1, w1[3], z1[3]), at(s1, -w1[3], z1[3]), at(s0, -w0[3], z0[3]), &paint);
+            // smoothly crowned hood/boot/beltline deck and flat underbody
+            let hood_crown = if is_boxy { 0.008 } else { 0.022 };
+            let n_up = [0.0, 0.0, 1.0];
+            let n_r = norm3([side[0] * 0.22, side[1] * 0.22, 0.975]);
+            let n_l = norm3([-side[0] * 0.22, -side[1] * 0.22, 0.975]);
+            b.quad_n(at(s0, w0[3], z0[3]), at(s1, w1[3], z1[3]), at(s1, 0.0, z1[3] + hood_crown), at(s0, 0.0, z0[3] + hood_crown), [n_r, n_r, n_up, n_up], &paint);
+            b.quad_n(at(s0, 0.0, z0[3] + hood_crown), at(s1, 0.0, z1[3] + hood_crown), at(s1, -w1[3], z1[3]), at(s0, -w0[3], z0[3]), [n_up, n_up, n_l, n_l], &paint);
             b.quad(at(s0, -w0[0], z0[0]), at(s1, -w1[0], z1[0]), at(s1, w1[0], z1[0]), at(s0, w0[0], z0[0]), &well_dark);
         }
         // end caps of the lower body
@@ -192,12 +197,15 @@ fn one(b: &mut Builder, v: &Vehicle, d: &Def) {
         }
     }
 
-    // tapered glazed greenhouse under a crowned painted roof, framed by sloped A/C pillars and side B-pillars
+    // tapered glazed greenhouse under a crowned painted roof, framed by sloped A/C pillars and side B-pillars;
+    // stations rising less than 25% of cabin height above belt belong to the hood/boot, never the greenhouse
     let mut cabin_sec: Vec<(f64, f64, f64, f64, f64)> = Vec::with_capacity(body.stations.len());
     let span_cab = (v.height - belt).max(f64::EPSILON);
+    let cab_min = belt + span_cab * 0.25;
     for q in &body.stations {
         let a = (q[1] * v.height).max(belt);
-        let t = (q[2] * v.height).min(v.height);
+        let raw_t = (q[2] * v.height).min(v.height);
+        let t = if raw_t >= cab_min { raw_t } else { a };
         let hw = q[3] * v.width / 2.0 * 0.95;
         let hb = hw * (1.0 + (cabin_taper - 1.0) * ((a - belt) / span_cab).clamp(0.0, 1.0));
         let ht = hw * (1.0 + (cabin_taper - 1.0) * ((t - belt) / span_cab).clamp(0.0, 1.0));
@@ -466,7 +474,7 @@ mod tests {
         };
         let v = Vehicle { p: [0.0, 0.0], heading: 0.3, length: 4.5, width: 1.85, height: 1.48, body: "saloon".into(), colour: [210, 212, 216] };
         let mut b = Builder::new(None);
-        draw(&mut b, &[v], &d);
+        draw(&mut b, std::slice::from_ref(&v), &d);
         let pieces = b.finish();
         assert!(pieces.iter().any(|p| p.material == "vehicle"));
         assert!(pieces.iter().any(|p| p.material == "window"));
@@ -477,5 +485,10 @@ mod tests {
             assert!(p.mesh.positions.iter().all(|q| q.iter().all(|v| v.is_finite())));
             assert!(p.mesh.normals.iter().all(|n| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1.0).abs() < 1e-3));
         }
+        // hood segment (s in 0.76..1.0) must not emit glass beyond the windscreen base at s = 0.76
+        let glass = pieces.iter().find(|p| p.material == "window").unwrap();
+        let fwd = [v.heading.sin() as f32, v.heading.cos() as f32];
+        let max_fwd = glass.mesh.positions.iter().map(|q| q[0] * fwd[0] + q[1] * fwd[1]).fold(f32::NEG_INFINITY, f32::max);
+        assert!(max_fwd <= (0.26 * v.length) as f32 + 0.02, "windscreen glass should stop cleanly at hood seam, got max_fwd={max_fwd}");
     }
 }
