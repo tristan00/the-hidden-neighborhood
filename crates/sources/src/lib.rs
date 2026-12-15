@@ -156,13 +156,11 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     // sources that read other sources' claims run after the first rounds
     let (readers, cover): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| !m.reads.is_empty());
     // model sources read other sources' rasters, so they run after the others
-    let (models, plain): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "model");
-    // a source that another's raster makes unneeded waits for the first round
-    let (later, plain): (Vec<Manifest>, Vec<Manifest>) = plain.into_iter().partition(|m| !m.unless.is_empty());
-    // every source runs on its own thread; a source with `unless` waits for the first round (the
-    // plain sources), then is not fetched when another gave what it names; a model starts as soon as
-    // every source giving a raster it reads (its input, its planes, what its `unless` names) is done,
-    // a few at a time (defs/model_sources.toml model_workers), while the other sources go on
+    let (models, direct): (Vec<Manifest>, Vec<Manifest>) = cover.into_iter().partition(|m| m.adapter == "model");
+    // every source runs on its own thread; a source with `unless` waits for providers of those
+    // rasters, and a lower-priority raster waits for strictly higher-priority rasters providing the
+    // same raster name (which `rp.dedup_by` would discard anyway); a model starts as soon as every
+    // source giving a raster it reads is done, a few at a time (defs/model_sources.toml model_workers)
     let workers: Workers = map::defs::load("model_sources")?;
     let gives = |m: &Manifest| m.provides.clone().unwrap_or_else(|| m.id.clone());
     let needs = |m: &Manifest| -> Vec<String> {
@@ -175,7 +173,7 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
         v.extend(m.unless.iter().cloned());
         v
     };
-    let all: Vec<Manifest> = plain.iter().chain(&later).chain(&models).cloned().collect();
+    let all: Vec<Manifest> = direct.iter().chain(&models).cloned().collect();
     let providers = |m: &Manifest| -> Vec<String> {
         let need = needs(m);
         all.iter().filter(|p| p.id != m.id && need.contains(&gives(p))).map(|p| p.id.clone()).collect()
@@ -216,22 +214,37 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
             g.finished.insert(m.id.clone());
             cv.notify_all();
         };
-        for m in &plain {
+        for m in &direct {
+            let my_raster = (m.role == "raster").then(|| gives(m));
+            let mut wait: Vec<String> = direct
+                .iter()
+                .filter(|p| {
+                    p.id != m.id
+                        && ((p.unless.is_empty() && m.unless.contains(&gives(p)))
+                            || (my_raster.as_deref() == Some(gives(p).as_str())
+                                && p.role == "raster"
+                                && p.unless.is_empty()
+                                && p.priority > m.priority))
+                })
+                .map(|p| p.id.clone())
+                .collect();
+            wait.sort();
+            wait.dedup();
+            let mut skip_if: Vec<String> = m.unless.clone();
+            if let Some(ref rname) = my_raster {
+                if direct.iter().any(|p| p.id != m.id && p.role == "raster" && p.unless.is_empty() && gives(p) == *rname && p.priority > m.priority) {
+                    skip_if.push(rname.clone());
+                }
+            }
             sc.spawn(move || {
-                let t = Instant::now();
-                let r = fetch_one(m, proj, half, &[], &[]);
-                done(m, Some((r, t.elapsed())), None);
-            });
-        }
-        for m in &later {
-            let wait: Vec<String> = plain.iter().filter(|p| m.unless.contains(&gives(p))).map(|p| p.id.clone()).collect();
-            sc.spawn(move || {
-                let g = cv.wait_while(st.lock().unwrap(), |s| !wait.iter().all(|i| s.finished.contains(i))).unwrap();
-                let have = given(&g);
-                drop(g);
-                let by: Vec<&String> = m.unless.iter().filter(|u| have.contains(*u)).collect();
-                if !by.is_empty() {
-                    return done(m, None, Some(format!("not fetched: {by:?} given here by other sources")));
+                if !wait.is_empty() {
+                    let g = cv.wait_while(st.lock().unwrap(), |s| !wait.iter().all(|i| s.finished.contains(i))).unwrap();
+                    let have = given(&g);
+                    drop(g);
+                    let by: Vec<&String> = skip_if.iter().filter(|u| have.contains(*u)).collect();
+                    if !by.is_empty() {
+                        return done(m, None, Some(format!("not fetched: {by:?} given here by higher-priority sources")));
+                    }
                 }
                 let t = Instant::now();
                 let r = fetch_one(m, proj, half, &[], &[]);

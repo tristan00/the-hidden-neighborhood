@@ -130,7 +130,8 @@ fn main() -> Result<()> {
     let live = a.shots.is_none();
     let live_walls = live.then(|| {
         let solid: Vec<&render_kit::Mesh> = pieces.iter().filter(|p| defs.materials.row(&p.material).is_ok_and(|(_, r)| r.solid)).map(|p| &p.mesh).collect();
-        Solids::new(&solid, 8.0)
+        let bound = (map.meta.half_size > 0.0).then_some(map.meta.half_size + 32.0);
+        Solids::new(&solid, 8.0, bound)
     });
     let started = Instant::now();
     // consume `pieces` so raw piece meshes are freed incrementally as chunks are built

@@ -368,11 +368,22 @@ impl Senses {
 /// whether the line from a to b inside a ground storey's level passes no inner wall away from doors
 /// (GAM129: one opening model, the level's doors, for reach and sight)
 pub fn indoor_clear(level: &map::layers::Level, a: Pt, b: Pt) -> bool {
+    let (ax0, ax1) = (a[0].min(b[0]), a[0].max(b[0]));
+    let (ay0, ay1) = (a[1].min(b[1]), a[1].max(b[1]));
     !level.walls.iter().any(|w| {
         w.line.windows(2).any(|s| {
-            geom::seg_cross(a, b, s[0], s[1]).is_some_and(|(t, _)| {
+            let (p, q) = (s[0], s[1]);
+            if p[0].max(q[0]) < ax0 || p[0].min(q[0]) > ax1 || p[1].max(q[1]) < ay0 || p[1].min(q[1]) > ay1 {
+                return false;
+            }
+            geom::seg_cross(a, b, p, q).is_some_and(|(t, _)| {
                 let x = geom::lerp(a, b, t);
-                !level.doors.iter().any(|d| geom::dist(d.p, x) <= d.width * 0.5)
+                !level.doors.iter().any(|d| {
+                    let dx = d.p[0] - x[0];
+                    let dy = d.p[1] - x[1];
+                    let r = d.width * 0.5;
+                    dx * dx + dy * dy <= r * r
+                })
             })
         })
     })

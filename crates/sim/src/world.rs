@@ -107,6 +107,8 @@ pub struct Agent {
     pub last_track: Option<Pt>,
     /// precomputed `10 * log10(mass / person_kg)` for O(1) footstep dB
     pub(crate) mass_step_db: f64,
+    /// precomputed bitmask of `defs/sim/mind.toml` activity rows whose `who` matches this agent
+    pub(crate) activity_mask: u64,
 }
 
 impl Agent {
@@ -291,6 +293,8 @@ pub struct Sim {
     den_spots: Vec<Pt>,
     /// precomputed outer-ring bounding box `[min_x, min_y, max_x, max_y]` per kingdom
     pub(crate) kingdom_bb: Vec<[f64; 4]>,
+    /// precomputed dry-land border perimeter samples per kingdom (avoids rescanning rings on patrol)
+    pub(crate) kingdom_borders: Vec<Vec<Pt>>,
     /// precomputed outdoor walkway targets (10 m margin) for resident strolls
     pub(crate) walkway_spots: Vec<Pt>,
     /// cached night extra-light grid keyed by exact awake-home + motion-light bitmask
@@ -562,6 +566,30 @@ impl Sim {
                 })
             })
             .collect();
+        let kingdom_borders: Vec<Vec<Pt>> = {
+            let step = kingdom::def().claim_radius_m.max(8.0);
+            let lim = map.meta.half_size - 6.0;
+            layer
+                .kingdoms
+                .iter()
+                .map(|kg| {
+                    let Some(ring) = kg.rings.first().map(|r| geom::open_ring_slice(r)) else { return vec![] };
+                    let mut pts = Vec::new();
+                    for idx in 0..ring.len() {
+                        let a = ring[idx];
+                        let b = ring[(idx + 1) % ring.len()];
+                        let steps = (geom::dist(a, b) / step).ceil().max(1.0) as usize;
+                        for s in 0..steps {
+                            let v = geom::lerp(a, b, (s as f64 + 0.5) / steps as f64);
+                            if v[0].abs() < lim && v[1].abs() < lim && !solids.in_water(v) {
+                                pts.push(v);
+                            }
+                        }
+                    }
+                    pts
+                })
+                .collect()
+        };
         let walkway_spots = choose::walkway_spots(&map, &layer, map.meta.half_size, 10.0);
         let mut sim = Sim {
             map,
@@ -603,6 +631,7 @@ impl Sim {
             kingdom_seats: raw_seats,
             den_spots: vec![],
             kingdom_bb,
+            kingdom_borders,
             walkway_spots,
             extra_lights_cache: None,
             target_lux_scratch: Vec::new(),
@@ -658,7 +687,13 @@ impl Sim {
         b.yaw = r.range(-std::f64::consts::PI, std::f64::consts::PI);
         let vit = Vitals::start(r.range(0.15, 0.65), r.range(0.15, 0.65));
         let mass_step_db = 10.0 * (b.t.mass / crate::senses::def().sound.person_kg).log10();
-        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_mark: 0.0, next_call: 0.0, next_contact: 0.0, next_defence: 0.0, next_gather: 0.0, society_role: kingdom::SocietyRole::Forager, prestige: 0, sheltered: false, last_track: None, mass_step_db });
+        let mut activity_mask = 0u64;
+        for (k, act) in mind::def().activity.iter().enumerate() {
+            if k < 64 && mind::names(&act.who, &b.t.kind, role) {
+                activity_mask |= 1u64 << k;
+            }
+        }
+        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_mark: 0.0, next_call: 0.0, next_contact: 0.0, next_defence: 0.0, next_gather: 0.0, society_role: kingdom::SocietyRole::Forager, prestige: 0, sheltered: false, last_track: None, mass_step_db, activity_mask });
         Ok(id as usize)
     }
 
@@ -944,7 +979,7 @@ impl Sim {
         let mut extra_checked = false;
         let mut target_lux = std::mem::take(&mut self.target_lux_scratch);
         let mut target_lux_ready = false;
-        let mut max_noise_db: Option<f64> = None;
+        let mut max_noise_db: Option<(f64, f64)> = None;
         let mut noise_seen_len = 0usize;
         let mut agent_index = self.agent_index.take().unwrap_or_else(|| perceive::AgentIndex::build(&self.agents, 24.0));
         let mut nav = self.nav.take();
@@ -1005,23 +1040,34 @@ impl Sim {
                         target_lux.fill(f64::NAN);
                         target_lux_ready = true;
                     }
-                    let max_db = match max_noise_db {
-                        Some(mut m) => {
+                    let (max_out_db, max_in_db) = match max_noise_db {
+                        Some((mut mo, mut mi)) => {
                             for n in self.noises.range(noise_seen_len..) {
-                                m = m.max(n.db);
+                                if n.indoor.is_some() {
+                                    mi = mi.max(n.db);
+                                } else {
+                                    mo = mo.max(n.db);
+                                }
                             }
                             noise_seen_len = self.noises.len();
-                            max_noise_db = Some(m);
-                            m
+                            max_noise_db = Some((mo, mi));
+                            (mo, mi)
                         }
                         None => {
-                            let m = self.noises.iter().map(|n| n.db).fold(f64::NEG_INFINITY, f64::max);
+                            let (mut mo, mut mi) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+                            for n in &self.noises {
+                                if n.indoor.is_some() {
+                                    mi = mi.max(n.db);
+                                } else {
+                                    mo = mo.max(n.db);
+                                }
+                            }
                             noise_seen_len = self.noises.len();
-                            max_noise_db = Some(m);
-                            m
+                            max_noise_db = Some((mo, mi));
+                            (mo, mi)
                         }
                     };
-                    perceive::think(self, i, extra, &agent_index, max_db, &mut target_lux);
+                    perceive::think(self, i, extra, &agent_index, max_out_db, max_in_db, &mut target_lux);
                     // choosing a place looks at the grid (where a body can stand)
                     self.nav = nav.take();
                     choose::think(self, i);
@@ -1056,9 +1102,9 @@ impl Sim {
         }
         self.extra_lights_cache = extra_cache;
         self.target_lux_scratch = target_lux;
-        self.agent_index = Some(agent_index);
         self.nav = nav;
-        let traffic_events = self.traffic.step(&mut self.solids, &self.agents, self.clock.hour(), dt, now);
+        let traffic_events = self.traffic.step(&mut self.solids, &self.agents, &agent_index, self.clock.hour(), dt, now);
+        self.agent_index = Some(agent_index);
         for te in traffic_events {
             let i = te.agent;
             if i >= self.agents.len() || !self.agents[i].present || self.agents[i].sheltered || self.agents[i].vitals.health <= 0.0 {
@@ -1177,34 +1223,46 @@ impl Sim {
         }
     }
 
-    /// count a barrier body i crossed this step, by how
+    /// count a barrier body i crossed this step, by how (using the solids spatial grid)
     fn fence_crossed(&mut self, before: Pt, i: usize, ev: &[Event]) {
         use body::solids::{Form, Owner};
         let after = self.agents[i].body.p;
-        if before == after || self.solids.barriers.is_empty() {
+        if before == after {
             return;
         }
-        let is_topped = |k: usize| ev.iter().any(|e| matches!(e, Event::Topped { solid } if *solid == k));
         let in_air = self.agents[i].body.mode == body::Mode::Air;
-        let (x0, x1) = (before[0].min(after[0]), before[0].max(after[0]));
-        let (y0, y1) = (before[1].min(after[1]), before[1].max(after[1]));
-        let mut how = None;
-        for &k in &self.solids.barriers {
-            let s = &self.solids.list[k];
-            let top = is_topped(k);
-            if !top && (s.bb[2] < x0 || s.bb[0] > x1 || s.bb[3] < y0 || s.bb[1] > y1) {
-                continue;
+        let mut how: Option<&'static str> = None;
+        for e in ev {
+            if let Event::Topped { solid } = *e {
+                let s = self.solids.get(solid);
+                if matches!(s.form, Form::Line { .. }) && matches!(s.owner, Owner::Barrier(_) | Owner::Gate(_)) {
+                    how = Some("over");
+                }
             }
-            let Form::Line { a, b, .. } = s.form else { continue };
-            if !top && geom::seg_cross(before, after, a, b).is_none() {
-                continue;
-            }
-            how = Some(if top || in_air {
-                "over"
-            } else if matches!(s.owner, Owner::Gate(_)) {
-                "gate"
-            } else {
-                "through"
+        }
+        if how.is_none() {
+            let (x0, x1) = (before[0].min(after[0]), before[0].max(after[0]));
+            let (y0, y1) = (before[1].min(after[1]), before[1].max(after[1]));
+            let mid = [(x0 + x1) * 0.5, (y0 + y1) * 0.5];
+            let r = ((x1 - x0) * 0.5).max((y1 - y0) * 0.5);
+            self.solids.for_each_near(mid, r, |k| {
+                let s = self.solids.get(k);
+                if !matches!(s.owner, Owner::Barrier(_) | Owner::Gate(_)) {
+                    return;
+                }
+                if s.bb[2] < x0 || s.bb[0] > x1 || s.bb[3] < y0 || s.bb[1] > y1 {
+                    return;
+                }
+                let Form::Line { a, b, .. } = s.form else { return };
+                if geom::seg_cross(before, after, a, b).is_some() {
+                    how = Some(if in_air {
+                        "over"
+                    } else if matches!(s.owner, Owner::Gate(_)) {
+                        "gate"
+                    } else {
+                        "through"
+                    });
+                }
             });
         }
         if let Some(h) = how {

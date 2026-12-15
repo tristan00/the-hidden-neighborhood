@@ -89,6 +89,11 @@ impl AgentIndex {
     }
 
     #[inline]
+    pub(crate) fn has_outdoor(&self) -> bool {
+        !self.outdoor_all.is_empty()
+    }
+
+    #[inline]
     pub(crate) fn for_each_within(&self, p: Pt, r: f64, indoor: Option<usize>, mut f: impl FnMut(usize)) {
         match indoor {
             Some(b) => {
@@ -123,7 +128,7 @@ impl AgentIndex {
     }
 }
 
-pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentIndex, max_noise_db: f64, target_lux: &mut [f64]) {
+pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentIndex, max_out_db: f64, max_in_db: f64, target_lux: &mut [f64]) {
     let sd = &senses::def().sight;
     let kd = kingdom::def();
     let now = sim.now();
@@ -156,12 +161,15 @@ pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentInde
         if d2 > reach2 {
             return;
         }
+        let off = geom::angle_gap(geom::yaw_of(geom::sub(o.body.p, eye)), yaw).abs();
+        if smell_base <= 0.0 && off > me.body.t.field {
+            return;
+        }
         if let Some(b) = indoor {
             if d2 > indoor_m2 || !sim.indoor_clear(b, eye, o.body.p) {
                 return;
             }
         }
-        let off = geom::angle_gap(geom::yaw_of(geom::sub(o.body.p, eye)), yaw).abs();
         let (sight_gain, mid_clear) = if off <= me.body.t.field {
             let lux = if target_lux[j].is_nan() {
                 let l = sim.senses.light_grid(o.body.p, o.body.z, day_lux, extra);
@@ -216,7 +224,12 @@ pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentInde
     };
     let hear_thresh = ambient + me.body.t.hearing_db;
     let rally_m2 = kd.rally_m * kd.rally_m;
-    if max_noise_db > hear_thresh {
+    let audible = if indoor.is_some() {
+        max_in_db > hear_thresh || max_out_db > hear_thresh + snd.facade_db
+    } else {
+        max_out_db > hear_thresh || max_in_db > hear_thresh + snd.facade_db
+    };
+    if audible {
         let thresh_same = 10.0_f64.powf(hear_thresh * 0.1);
         let thresh_facade = 10.0_f64.powf((hear_thresh + snd.facade_db) * 0.1);
         for n in &sim.noises {

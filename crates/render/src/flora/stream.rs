@@ -56,7 +56,7 @@ pub fn stream(
     while built_this_frame < d.builds_per_frame {
         let Some(m) = f.waiting.pop_front() else { break };
         // drop stale models whose cells were evicted while background workers were building them
-        if m.detail != Detail::Far && !f.asked.contains(&(m.key.clone(), m.detail)) {
+        if !f.asked.contains(&(m.key.clone(), m.detail)) {
             continue;
         }
         let (k, parts) = upload(m, &defs, &mut table, &mut images, &mut materials, &mut meshes);
@@ -102,6 +102,7 @@ pub fn stream(
         f.builders.push(super::models::spawn(defs.clone(), d.clone(), f.season, jobs));
     }
     // cells whose models are all ready take their near and mid levels
+    let far_start = (d.mid - d.cell * std::f64::consts::FRAC_1_SQRT_2).max(d.near);
     for c in &want {
         if f.live.contains_key(c) {
             continue;
@@ -115,8 +116,10 @@ pub fn stream(
             let i = &f.insts[n];
             ents.extend(place(&mut commands, &f.models[&(i.key.clone(), Detail::Near)], i.place, Some(range(0.0, d.near, d.fade))));
             ents.extend(place(&mut commands, &f.models[&(i.key.clone(), Detail::Mid)], i.place, Some(range(d.near, d.mid, d.fade))));
-            for e in &f.far[n] {
-                commands.entity(*e).insert(range(d.mid, f64::from(f32::MAX), d.fade));
+        }
+        if let Some(far_ents) = f.far.get(c) {
+            for &e in far_ents {
+                commands.entity(e).insert(range(far_start, f64::from(f32::MAX), d.fade));
             }
         }
         f.live.insert(*c, ents);
@@ -130,13 +133,13 @@ pub fn stream(
             for e in f.live.remove(&c).unwrap_or_default() {
                 commands.entity(e).despawn();
             }
-            for &n in &f.cells[&c] {
-                for e in &f.far[n] {
-                    commands.entity(*e).remove::<VisibilityRange>();
+            if let Some(far_ents) = f.far.get(&c) {
+                for &e in far_ents {
+                    commands.entity(e).remove::<VisibilityRange>();
                 }
             }
         }
-        // evict near/mid GPU meshes no active or wanted cell still references (far stays resident)
+        // evict near/mid GPU meshes no active or wanted cell still references (far stays cell-batched)
         let mut used: std::collections::BTreeSet<super::models::Key> = std::collections::BTreeSet::new();
         for c in f.live.keys().chain(&want) {
             if let Some(list) = f.cells.get(c) {
@@ -145,8 +148,8 @@ pub fn stream(
                 }
             }
         }
-        f.models.retain(|(k, det), _| *det == Detail::Far || used.contains(k));
-        f.asked.retain(|(k, det)| *det == Detail::Far || used.contains(k));
-        f.waiting.retain(|m| m.detail == Detail::Far || used.contains(&m.key));
+        f.models.retain(|(k, _), _| used.contains(k));
+        f.asked.retain(|(k, _)| used.contains(k));
+        f.waiting.retain(|m| used.contains(&m.key));
     }
 }

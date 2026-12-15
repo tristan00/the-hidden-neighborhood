@@ -35,7 +35,8 @@ fn todays(sim: &Sim, i: usize, row: usize) -> f64 {
 fn holds(sim: &Sim, i: usize, k: usize, a: &Activity) -> bool {
     let ag = &sim.agents[i];
     let t = &ag.body.t;
-    if !names(&a.who, &t.kind, &ag.role) {
+    let matches_who = if k < 64 { (ag.activity_mask & (1u64 << k)) != 0 } else { names(&a.who, &t.kind, &ag.role) };
+    if !matches_who {
         return false;
     }
     let now = sim.now();

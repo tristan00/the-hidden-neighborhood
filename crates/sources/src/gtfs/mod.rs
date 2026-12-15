@@ -127,38 +127,109 @@ fn table_name(member: &str) -> Option<&'static str> {
     TABLES.iter().copied().find(|t| t.eq_ignore_ascii_case(base))
 }
 
-/// stream-filter a `stop_times.txt` reader to only the header and rows for `stops`, avoiding
-/// inflating gigabyte regional/national timetables into RAM
-fn filter_stop_times(reader: impl BufRead, stops: &[service::Stop]) -> Result<String> {
-    let wanted: HashSet<&str> = stops.iter().map(|s| s.id.as_str()).collect();
-    let mut lines = reader.lines();
-    let head = lines.next().transpose()?.context("empty stop_times.txt")?;
-    let sid = csv::split(head.trim_start_matches('\u{feff}'))
+fn trim_ascii_bytes(mut s: &[u8]) -> &[u8] {
+    while let Some(&b) = s.first() {
+        if b.is_ascii_whitespace() {
+            s = &s[1..];
+        } else {
+            break;
+        }
+    }
+    while let Some(&b) = s.last() {
+        if b.is_ascii_whitespace() {
+            s = &s[..s.len() - 1];
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+/// find the `col`-th comma-separated field of an unquoted CSV line in raw bytes (zero allocations)
+#[inline]
+fn nth_csv_field(line: &[u8], col: usize) -> Option<&[u8]> {
+    let mut start = 0usize;
+    let mut c = 0usize;
+    for (i, &b) in line.iter().enumerate() {
+        if b == b',' {
+            if c == col {
+                return Some(trim_ascii_bytes(&line[start..i]));
+            }
+            c += 1;
+            start = i + 1;
+        }
+    }
+    (c == col).then(|| trim_ascii_bytes(&line[start..]))
+}
+
+/// stream-filter a CSV reader to only the header and rows whose `col_name` column is in `wanted`,
+/// scanning raw bytes with a single reusable line buffer (avoids inflating gigabyte tables or
+/// allocating millions of per-line Strings)
+fn filter_csv_col(mut reader: impl BufRead, col_name: &str, wanted: &HashSet<&[u8]>) -> Result<Vec<u8>> {
+    let mut line = Vec::with_capacity(512);
+    let n = reader.read_until(b'\n', &mut line)?;
+    if n == 0 {
+        anyhow::bail!("empty CSV table (missing {col_name})");
+    }
+    let head_bytes = line.strip_suffix(b"\n").unwrap_or(&line);
+    let head_bytes = head_bytes.strip_suffix(b"\r").unwrap_or(head_bytes);
+    let head_str = String::from_utf8_lossy(head_bytes);
+    let col = csv::split(head_str.trim_start_matches('\u{feff}'))
         .iter()
-        .position(|c| c.trim() == "stop_id")
-        .context("no column stop_id in stop_times.txt")?;
-    let mut out = String::with_capacity(head.len() + 4096);
-    out.push_str(head.trim_end_matches('\r'));
-    out.push('\n');
-    for line in lines {
-        let line = line?;
-        let trimmed = line.trim_end_matches('\r');
-        if trimmed.trim().is_empty() {
+        .position(|c| c.trim() == col_name)
+        .with_context(|| format!("no column {col_name}"))?;
+    let mut out = Vec::with_capacity(head_bytes.len() + 4096);
+    out.extend_from_slice(head_bytes);
+    out.push(b'\n');
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        let mut s = line.as_slice();
+        if let Some(rest) = s.strip_suffix(b"\n") {
+            s = rest;
+        }
+        if let Some(rest) = s.strip_suffix(b"\r") {
+            s = rest;
+        }
+        if trim_ascii_bytes(s).is_empty() {
             continue;
         }
-        // fast scan for stop_id column when unquoted, falling back to full CSV split
-        let matched = if !trimmed.contains('"') {
-            trimmed.split(',').nth(sid).is_some_and(|v| wanted.contains(v.trim()))
+        let matched = if !s.contains(&b'"') {
+            nth_csv_field(s, col).is_some_and(|v| wanted.contains(v))
         } else {
-            let row = csv::split(trimmed);
-            wanted.contains(at(&row, sid))
+            let row = csv::split(&String::from_utf8_lossy(s));
+            wanted.contains(at(&row, col).as_bytes())
         };
         if matched {
-            out.push_str(trimmed);
-            out.push('\n');
+            out.extend_from_slice(s);
+            out.push(b'\n');
         }
     }
     Ok(out)
+}
+
+/// stable short hash of the sorted stop IDs near this place (keys derived filtered GTFS tables)
+fn stops_hash(stops: &[service::Stop]) -> String {
+    let mut ids: Vec<&str> = stops.iter().map(|s| s.id.as_str()).collect();
+    ids.sort_unstable();
+    let mut buf = Vec::with_capacity(ids.len() * 16);
+    for id in ids {
+        buf.extend_from_slice(id.as_bytes());
+        buf.push(0);
+    }
+    net::hash_bytes(&buf)[..16].to_string()
+}
+
+/// extract distinct `trip_id` values present in a filtered `stop_times.txt`
+fn filter_trips_for_stop_times(trips_bytes: &[u8], stop_times: Option<&str>) -> Result<Vec<u8>> {
+    let Some(st) = stop_times else { return Ok(trips_bytes.to_vec()) };
+    let t = Table::new(st)?;
+    let tid = t.need("trip_id")?;
+    let wanted_owned: HashSet<String> = t.map(|r| at(&r, tid).to_string()).filter(|s| !s.is_empty()).collect();
+    let wanted: HashSet<&[u8]> = wanted_owned.iter().map(|s| s.as_bytes()).collect();
+    filter_csv_col(std::io::Cursor::new(trips_bytes), "trip_id", &wanted)
 }
 
 /// read needed tables of one feed, checking `stops.txt` first; returns `Ok((None, hit, note))` when
@@ -217,17 +288,34 @@ fn load_feed(
         if needed_packed > p.max_feed_bytes {
             return Ok((None, hit, Some(format!("{} ({}): {needed_packed} packed table bytes, over the {} cap", f.id, f.provider, p.max_feed_bytes))));
         }
-        for (tname, m) in &needed {
-            if *tname == "stops.txt" {
-                continue;
-            }
-            if *tname == "stop_times.txt" {
+        let sh = stops_hash(&stops);
+        if let Some((_, m)) = needed.iter().find(|(t, _)| *t == "stop_times.txt") {
+            let mut src_hit = true;
+            let (filtered, _) = net::cached_derived(&feeds_dir.join(format!("{prefix}_stop_times_{sh}.txt")), || {
                 let (packed, h) = net::cached_bytes(&feeds_dir.join(format!("{prefix}_stop_times.packed")), || zip::read_packed(&src, m))
-                    .with_context(|| format!("feed {} ({}) {tname}", f.id, f.provider))?;
-                hit &= h;
-                let reader = BufReader::new(zip::inflate_reader(&packed, m).with_context(|| format!("feed {} ({}) {tname}", f.id, f.provider))?);
-                let filtered = filter_stop_times(reader, &stops).with_context(|| format!("feed {} ({}) {tname}", f.id, f.provider))?;
-                files.insert((*tname).to_string(), filtered);
+                    .with_context(|| format!("feed {} ({}) stop_times.txt", f.id, f.provider))?;
+                src_hit = h;
+                let wanted: HashSet<&[u8]> = stops.iter().map(|s| s.id.as_bytes()).collect();
+                let reader = BufReader::with_capacity(256 * 1024, zip::inflate_reader(&packed, m).with_context(|| format!("feed {} ({}) stop_times.txt", f.id, f.provider))?);
+                filter_csv_col(reader, "stop_id", &wanted).with_context(|| format!("feed {} ({}) stop_times.txt", f.id, f.provider))
+            })?;
+            hit &= src_hit;
+            files.insert("stop_times.txt".into(), String::from_utf8_lossy(&filtered).into_owned());
+        }
+        if let Some((_, m)) = needed.iter().find(|(t, _)| *t == "trips.txt") {
+            let mut src_hit = true;
+            let st_ref = files.get("stop_times.txt").map(String::as_str);
+            let (filtered, _) = net::cached_derived(&feeds_dir.join(format!("{prefix}_trips_{sh}.txt")), || {
+                let (b, h) = net::cached_bytes(&feeds_dir.join(format!("{prefix}_trips.txt")), || zip::read_member(&src, m, p.max_table_bytes))
+                    .with_context(|| format!("feed {} ({}) trips.txt", f.id, f.provider))?;
+                src_hit = h;
+                filter_trips_for_stop_times(&b, st_ref).with_context(|| format!("feed {} ({}) trips.txt", f.id, f.provider))
+            })?;
+            hit &= src_hit;
+            files.insert("trips.txt".into(), String::from_utf8_lossy(&filtered).into_owned());
+        }
+        for (tname, m) in &needed {
+            if matches!(*tname, "stops.txt" | "stop_times.txt" | "trips.txt") {
                 continue;
             }
             let (b, h) = net::cached_bytes(&feeds_dir.join(format!("{prefix}_{tname}")), || zip::read_member(&src, m, p.max_table_bytes))
@@ -260,18 +348,30 @@ fn load_feed(
     if stops.is_empty() {
         return Ok((None, hit, Some(format!("{} ({}): 0 stops near", f.id, f.provider))));
     }
+    let sh = stops_hash(&stops);
+    if let Some(m) = members.iter().find(|m| table_name(&m.name) == Some("stop_times.txt")) {
+        let (filtered, _) = net::cached_derived(&feeds_dir.join(format!("{prefix}_stop_times_{sh}.txt")), || {
+            let wanted: HashSet<&[u8]> = stops.iter().map(|s| s.id.as_bytes()).collect();
+            let reader = BufReader::with_capacity(256 * 1024, zip::member_reader(&ar, m)?);
+            filter_csv_col(reader, "stop_id", &wanted)
+        })?;
+        files.insert("stop_times.txt".into(), String::from_utf8_lossy(&filtered).into_owned());
+    }
+    if let Some(m) = members.iter().find(|m| table_name(&m.name) == Some("trips.txt")) {
+        let st_ref = files.get("stop_times.txt").map(String::as_str);
+        let (filtered, _) = net::cached_derived(&feeds_dir.join(format!("{prefix}_trips_{sh}.txt")), || {
+            let b = zip::read_member(&src, m, p.max_table_bytes)?;
+            filter_trips_for_stop_times(&b, st_ref)
+        })?;
+        files.insert("trips.txt".into(), String::from_utf8_lossy(&filtered).into_owned());
+    }
     for m in &members {
         if let Some(t) = table_name(&m.name) {
-            if t == "stops.txt" {
+            if matches!(t, "stops.txt" | "stop_times.txt" | "trips.txt") {
                 continue;
             }
-            if t == "stop_times.txt" {
-                let reader = BufReader::new(zip::member_reader(&ar, m)?);
-                files.insert(t.to_string(), filter_stop_times(reader, &stops)?);
-            } else {
-                let b = zip::read_member(&src, m, p.max_table_bytes)?;
-                files.insert(t.to_string(), String::from_utf8_lossy(&b).into_owned());
-            }
+            let b = zip::read_member(&src, m, p.max_table_bytes)?;
+            files.insert(t.to_string(), String::from_utf8_lossy(&b).into_owned());
         }
     }
     Ok((Some((files, stops)), hit, None))
@@ -377,7 +477,8 @@ mod tests {
                    \"t2,a\",09:00:00,09:00:00,\"S1\",1\r\n\
                    t3,10:00:00,10:00:00,S3,1\r\n";
         let stops = vec![service::Stop { id: "S1".into(), name: "Here".into(), lat: 0.0, lon: 0.0 }];
-        let got = filter_stop_times(std::io::Cursor::new(raw.as_bytes()), &stops).unwrap();
+        let wanted: HashSet<&[u8]> = stops.iter().map(|s| s.id.as_bytes()).collect();
+        let got = String::from_utf8(filter_csv_col(std::io::Cursor::new(raw.as_bytes()), "stop_id", &wanted).unwrap()).unwrap();
         let lines: Vec<&str> = got.lines().collect();
         assert_eq!(lines.len(), 3);
         assert!(lines[1].contains(",S1,"));

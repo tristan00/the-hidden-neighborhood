@@ -163,7 +163,15 @@ impl Traffic {
     }
 
     /// one tick at local solar `hour`, `now` seconds into the run; returns startle / strike events
-    pub fn step(&mut self, solids: &mut Solids, agents: &[Agent], hour: f64, dt: f64, now: f64) -> Vec<TrafficEvent> {
+    pub fn step(
+        &mut self,
+        solids: &mut Solids,
+        agents: &[Agent],
+        agent_index: &crate::mind::perceive::AgentIndex,
+        hour: f64,
+        dt: f64,
+        now: f64,
+    ) -> Vec<TrafficEvent> {
         let mut events = vec![];
         if self.routes.is_empty() && self.vehicles.is_empty() {
             return events;
@@ -188,13 +196,6 @@ impl Traffic {
             solids.dynamic.clear();
             return events;
         }
-        // gather active outdoor agents once instead of scanning away/indoor/sheltered agents per vehicle
-        let outdoor: Vec<(usize, Pt, f64, bool)> = agents
-            .iter()
-            .enumerate()
-            .filter(|(_, b)| b.present && !b.sheltered && b.vitals.health > 0.0 && b.body.indoor.is_none())
-            .map(|(bi, b)| (bi, b.body.p, b.body.t.radius, b.body.t.person || b.body.t.mass >= 10.0))
-            .collect();
         // the Intelligent Driver Model, behind the next vehicle on the route or a large body / person
         let n = self.vehicles.len();
         let mut acc = vec![0.0; n];
@@ -212,30 +213,37 @@ impl Traffic {
                     }
                 }
             }
-            if !outdoor.is_empty() {
+            if agent_index.has_outdoor() {
                 let line = &self.routes[v.route].line;
                 let cum = &self.route_cum[v.route];
                 let bb = self.route_bb[v.route];
                 let half_w = k.size[1] * 0.5;
                 let (vfront, vdir) = self.place(v);
-                // cheap squared-distance pre-filter around the vehicle before polyline projection
+                // query only outdoor agents in the vehicle's spatial neighborhood (zero per-tick allocation)
                 let max_reach = d.look_m.max(k.size[0]) + half_w + 2.0;
                 let max_reach2 = max_reach * max_reach;
-                for &(bi, bp, radius, is_large) in &outdoor {
+                agent_index.for_each_within(vfront, max_reach, None, |bi| {
+                    let b = &agents[bi];
+                    if b.vitals.health <= 0.0 {
+                        return;
+                    }
+                    let bp = b.body.p;
                     let dx = bp[0] - vfront[0];
                     let dy = bp[1] - vfront[1];
                     if dx * dx + dy * dy > max_reach2 {
-                        continue;
+                        return;
                     }
+                    let radius = b.body.t.radius;
                     let pad = half_w + radius;
                     if bp[0] < bb[0] - pad || bp[0] > bb[2] + pad || bp[1] < bb[1] - pad || bp[1] > bb[3] + pad {
-                        continue;
+                        return;
                     }
                     let (q, dist2, s) = closest_with_s(line, cum, bp);
                     if dist2 > pad * pad {
-                        continue;
+                        return;
                     }
                     let g = s - v.s - radius;
+                    let is_large = b.body.t.person || b.body.t.mass >= 10.0;
                     // drivers brake cleanly for people and large animals (dogs, badgers); smaller wild
                     // animals darting into traffic are startled and risk being clipped
                     if is_large {
@@ -251,11 +259,14 @@ impl Traffic {
                         let sign = if geom::dot(geom::sub(bp, q), side) >= 0.0 { 1.0 } else { -1.0 };
                         events.push(TrafficEvent { agent: bi, push: geom::mul(side, sign), struck });
                     }
-                }
+                });
             }
             let want = d.gap_m + v.v * d.headway_s + v.v * dv / (2.0 * (k.accel * k.brake).sqrt());
             let free = 1.0 - (v.v / k.cruise).powi(4);
             *a = k.accel * (free - if gap.is_finite() { (want.max(0.0) / gap.max(f64::EPSILON)).powi(2) } else { 0.0 });
+        }
+        if events.len() > 1 {
+            events.sort_by_key(|e| (e.agent, !e.struck));
         }
         for (v, a) in self.vehicles.iter_mut().zip(acc) {
             let k = self.route_kind[v.route];

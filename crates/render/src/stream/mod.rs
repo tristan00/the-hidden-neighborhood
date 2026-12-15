@@ -424,9 +424,8 @@ pub fn spawn(
         split_chunk(c, &mut list);
     }
     commands.remove_resource::<Chunks>();
-    // maximum distance a camera inside the map square can sit from a non-backdrop chunk
+    // maximum distance a camera inside the map square can sit from a chunk
     let half = map.0.meta.half_size;
-    let inner_max_dist = (half * 2.0 * std::f64::consts::SQRT_2 + 120.0).max(200.0);
     // process chunks in bounded parallel batches sized to the thread pool so CPU triangle/sky/LOD
     // intermediates are freed batch by batch instead of peaking across all chunks simultaneously
     let batch_chunks = rayon::current_num_threads().clamp(8, 24);
@@ -440,6 +439,12 @@ pub fn spawn(
                 let Chunk { row, centre, tris, sky, lod } = c;
                 let tri_count = tris.triangles();
                 let is_backdrop = lod && centre == [0.0; 3] && half > 0.0;
+                // actual max distance from any camera inside the playable square to this chunk
+                let chunk_max_dist = if half > 0.0 {
+                    (centre[0].abs() + half).hypot(centre[1].abs() + half) + 80.0
+                } else {
+                    f64::INFINITY
+                };
                 let tier_this = use_tiers && lod && tri_count > MIN_LOD_TRIS;
                 let mut entries = Vec::with_capacity(1 + if tier_this { s.tiers.len() } else { 0 });
                 if !tier_this {
@@ -449,7 +454,7 @@ pub fn spawn(
                     let mut kept_tiers: Vec<(f32, Mesh)> = Vec::with_capacity(s.tiers.len());
                     let mut prev_tris = tri_count;
                     for t in &s.tiers {
-                        if !is_backdrop && t.from > inner_max_dist {
+                        if !is_backdrop && t.from > chunk_max_dist {
                             continue;
                         }
                         let (m, tsky) = lod::cluster(&tris, &sky, t.cell);
