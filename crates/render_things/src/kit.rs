@@ -171,9 +171,13 @@ pub fn dens(b: &mut Builder, game: &GameLayer, kit: &Kit) -> Result<()> {
     let none = BTreeMap::new();
     let mut unknown = BTreeMap::<String, usize>::new();
     for d in &game.dens {
-        b.stand(b.ground().map(|g| g.at(d.p)));
+        let g = b.ground().map(|gr| gr.at(d.p));
+        b.stand(g);
         let kind = format!("den/{}", d.kind);
-        let t = Thing { p: d.p, out: [0.0, 1.0], z: d.z, size: [0.0; 3], nums: BTreeMap::new(), attrs: &none, colour: None, text: "" };
+        let local_z = (d.z - g.unwrap_or(0.0)).max(0.0);
+        let fl = d.facing[0].hypot(d.facing[1]);
+        let out = if fl > 1e-4 { [d.facing[0] / fl, d.facing[1] / fl] } else { [0.0, 1.0] };
+        let t = Thing { p: d.p, out, z: local_z, size: [0.0; 3], nums: BTreeMap::new(), attrs: &none, colour: None, text: "" };
         if !kit.draw(b, &kind, &t).map_err(|e| anyhow!("defs/render/parts.toml {e}"))? {
             *unknown.entry(kind).or_default() += 1;
         }

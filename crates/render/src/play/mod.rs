@@ -306,19 +306,29 @@ pub fn wild_spawn_spot(map: &map::schema::Map, layer: &GameLayer, kind: &str) ->
             (own, kg.members)
         })
         .map(|(k, _)| k)?;
-    let (anchor, hint_dir) = if let Some(a) = layer.animals.iter().find(|a| a.kingdom == Some(best_k) && matches_kind(&a.species)) {
-        if let Some(d) = layer.dens.get(a.core) {
-            (d.p, d.facing)
-        } else {
-            (sim::kingdom::seat_of(layer, best_k)?, [0.0, 0.0])
-        }
-    } else {
-        (sim::kingdom::seat_of(layer, best_k)?, [0.0, 0.0])
+    // anchor well inside the chosen kingdom: prefer its central seat or a friendly species den
+    // that lies cleanly inside its ward, and ensure the stepped-out spawn remains in the same ward
+    let seat_p = sim::kingdom::seat_of(layer, best_k);
+    let own_den = layer
+        .animals
+        .iter()
+        .filter(|a| a.kingdom == Some(best_k) && matches_kind(&a.species))
+        .filter_map(|a| layer.dens.get(a.core))
+        .min_by(|a, b| {
+            let da = seat_p.map_or(0.0, |s| (a.p[0] - s[0]).hypot(a.p[1] - s[1]));
+            let db = seat_p.map_or(0.0, |s| (b.p[0] - s[0]).hypot(b.p[1] - s[1]));
+            da.total_cmp(&db)
+        });
+    let (anchor, hint_dir) = match (seat_p, own_den) {
+        (Some(sp), Some(d)) if (d.p[0] - sp[0]).hypot(d.p[1] - sp[1]) <= 45.0 => (d.p, d.facing),
+        (Some(sp), _) => (sp, [0.0, 0.0]),
+        (None, Some(d)) => (d.p, d.facing),
+        (None, None) => return None,
     };
     let hl = hint_dir[0].hypot(hint_dir[1]);
     let hint_u = (hl > 0.01).then(|| [hint_dir[0] / hl, hint_dir[1] / hl]);
-    // pick an open spawn spot near the den and a viewing yaw where BOTH the forward sightline
-    // and the third-person camera boom behind the animal stay clear of buildings, water, and fences
+    // pick an open spawn spot near the den/seat inside `best_k` and a viewing yaw where BOTH the
+    // forward sightline and the third-person camera boom stay clear of buildings, water, and fences
     let mut best_pos = [anchor[0] + 2.2, anchor[1]];
     let mut best_yaw = 90.0;
     let mut best_score = -1.0f64;
@@ -328,13 +338,20 @@ pub fn wild_spawn_spot(map: &map::schema::Map, layer: &GameLayer, kind: &str) ->
         let Some(pos) = [2.4, 3.4, 1.6]
             .into_iter()
             .map(|r| [anchor[0] + out[0] * r, anchor[1] + out[1] * r])
-            .find(|&p| !spot_blocked(map, p))
+            .find(|&p| !spot_blocked(map, p) && sim::kingdom::kingdom_at(layer, p) == Some(best_k))
+            .or_else(|| {
+                [2.4, 3.4, 1.6]
+                    .into_iter()
+                    .map(|r| [anchor[0] + out[0] * r, anchor[1] + out[1] * r])
+                    .find(|&p| !spot_blocked(map, p))
+            })
         else {
             continue;
         };
+        let in_ward_bonus = if sim::kingdom::kingdom_at(layer, pos) == Some(best_k) { 10.0 } else { 0.0 };
         let align = hint_u.map_or(0.0, |h| (out[0] * h[0] + out[1] * h[1]).max(0.0) * 0.6);
         let (yaw, _, cam_score) = open_camera_yaw(map, pos, None, true);
-        let score = cam_score + align;
+        let score = cam_score + align + in_ward_bonus;
         if score > best_score {
             best_score = score;
             best_pos = pos;
@@ -656,7 +673,7 @@ pub fn cycle_follow(
     let mut active: Vec<(u8, u32)> = vec![];
     let mut resting: Vec<u32> = vec![];
     for (idx, a) in sim.agents.iter().enumerate() {
-        if !a.present || a.sheltered || a.vitals.health <= 0.0 || a.body.t.person || Some(a.id) == player {
+        if !a.present || a.sheltered || a.body.indoor.is_some() || a.vitals.health <= 0.0 || a.body.t.person || Some(a.id) == player {
             continue;
         }
         if sim::kingdom::is_asleep(sim, idx) {

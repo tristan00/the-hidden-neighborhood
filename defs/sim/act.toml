@@ -23,9 +23,8 @@ tip_kg = 5.0
 # counts the raid when one of its people comes within 20 m of the mess (v13 humans/defence.rs mess
 # found within 20 m)
 mess_m = 20.0
-# a body eats a portion at most every 25 s (matches the eat activity duration so foraging flows
-# naturally without stalling)
-eat_cooldown_s = 25.0
+# a body eats a portion at most every 3 s (responsive for live foraging while AI eat stays 25 s)
+eat_cooldown_s = 3.0
 # a body carries at most this many portions in its mouth or hands (a fox caches one item at a
 # time: Macdonald 1976, food caching by red foxes; a person carries a bag of them: game design)
 cargo = { person = 6, default = 1 }

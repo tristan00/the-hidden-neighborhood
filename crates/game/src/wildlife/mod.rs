@@ -27,6 +27,8 @@ pub struct Drey {
 pub struct SpeciesDef {
     pub name: String,
     pub taxon: String,
+    #[serde(default)]
+    pub ranges: Vec<[f64; 4]>,
     pub sites_per_hectare: f64,
     pub animals_per_hectare: f64,
     pub keep_apart_m: f64,

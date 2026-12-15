@@ -97,6 +97,34 @@ pub fn def() -> &'static Def {
     map::defs::once(&D, "sim/act")
 }
 
+/// human-readable naturalistic name for a game thing kind (avoids raw snake_case in prompts & feed)
+pub fn thing_label(kind: &str) -> &str {
+    match kind {
+        "home_bin" => "wheeled bin",
+        "street_bin" => "street bin",
+        "kitchen_bin" => "kitchen bin",
+        "dumpster" => "dumpster",
+        "compost" => "compost heap",
+        "pet_bowl" => "pet bowl",
+        "fruit_tree" => "windfalls",
+        "tree_mast" => "fallen nuts",
+        "shrub_forage" => "undergrowth",
+        "garden_bed" => "garden bed",
+        "bird_feeder" => "bird feeder",
+        "shop_stock" => "shop scraps",
+        other => other,
+    }
+}
+
+/// conjugate an action phrase cleanly for `"you"` vs named third-person animals
+pub(crate) fn actor_verb(name: &str, you_verb: &str, third_verb: &str) -> String {
+    if name.eq_ignore_ascii_case("you") {
+        format!("{name} {you_verb}")
+    } else {
+        format!("{name} {third_verb}")
+    }
+}
+
 /// what the player asks for
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -241,9 +269,12 @@ pub fn command(sim: &mut Sim, c: &Command) {
             let at_den = kingdom::at_friendly_den(sim, i);
             if at_den {
                 sim.agents[i].vitals.health = (sim.agents[i].vitals.health + 0.35).min(1.0);
+                sim.agents[i].vitals.stamina = 1.0;
                 sim.agents[i].mind.nerve = 1.0;
-                let name = sim.agents[i].name.clone();
-                sim.note(format!("{name} rests safely in the den"));
+                sim.agents[i].mind.threat = None;
+                sim.agents[i].mind.hide_until = 0.0;
+                let msg = actor_verb(&sim.agents[i].name, "rest safely in the den", "rests safely in the den");
+                sim.note(msg);
             }
             let day = crate::clock::Clock::day_secs();
             let already_active = sim.agents[i].body.t.active_at(sim.clock.sun());
@@ -305,30 +336,35 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
             "pick up dropped food".into()
         }
     };
+    let can_eat = sim.now() >= a.next_eat;
     if a.cargo > 0 && at_seat && stash < kingdom::def().max_stash {
         v.push(("use", Command::Stash, "stash food at the kingdom seat".into()));
-    } else if let Some(k) = food {
-        v.push(("use", Command::Eat, format!("eat from the {}", sim.things[k].kind)));
-    } else if let Some(d_idx) = drop {
-        v.push(("use", Command::Eat, drop_hint(d_idx, true)));
-    } else if at_seat && stash > 0 {
+    } else if can_eat && food.is_some() {
+        let k = food.unwrap();
+        v.push(("use", Command::Eat, format!("eat from the {}", thing_label(&sim.things[k].kind))));
+    } else if can_eat && drop.is_some() {
+        v.push(("use", Command::Eat, drop_hint(drop.unwrap(), true)));
+    } else if can_eat && at_seat && stash > 0 {
         v.push(("use", Command::Eat, "eat from the kingdom cache".into()));
-    } else if let Some(rk) = rival_stash {
+    } else if can_eat && rival_stash.is_some() {
+        let rk = rival_stash.unwrap();
         v.push(("use", Command::Eat, format!("raid {}'s cache (eat)", kingdom::name_of(&sim.layer, rk))));
     } else if nearest_thing(sim, i, sim.water_things.iter().copied()).is_some() || sim.solids.water.iter().any(|r| geom::ring_closest(a.body.p, r).1 <= def().reach_m) {
         v.push(("use", Command::Drink, "drink".into()));
     } else if a.cargo > 0 && a.vitals.hunger < 0.4 && kingdom::can_bury(sim, i) {
         v.push(("use", Command::Stash, "bury food cache".into()));
-    } else if a.cargo > 0 {
-        v.push(("use", Command::Eat, "eat what it carries".into()));
+    } else if can_eat && a.cargo > 0 {
+        v.push(("use", Command::Eat, "eat carried food".into()));
     }
-    if let Some(k) = nearest_thing(sim, i, sim.food_things.iter().copied().filter(|&k| sim.thing_defs[k].tips)).filter(|k| !sim.things[*k].tipped && a.body.t.mass >= def().tip_kg) {
-        v.push(("knock", Command::Knock, format!("knock the {} over", sim.things[k].kind)));
+    if let Some(k) = nearest_thing(sim, i, sim.food_things.iter().copied().filter(|&k| sim.thing_defs[k].tips))
+        .filter(|k| sim.things[*k].food > 0 && !sim.things[*k].tipped && a.body.t.mass >= def().tip_kg)
+    {
+        v.push(("knock", Command::Knock, format!("knock the {} over", thing_label(&sim.things[k].kind))));
     }
     let most = def().cargo.get(&a.body.t.kind).copied().unwrap_or(def().cargo["default"]);
     if a.cargo < most {
         if let Some(k) = food {
-            v.push(("carry", Command::Carry, format!("take a portion from the {}", sim.things[k].kind)));
+            v.push(("carry", Command::Carry, format!("take a portion from the {}", thing_label(&sim.things[k].kind))));
         } else if let Some(d_idx) = drop {
             v.push(("carry", Command::Carry, drop_hint(d_idx, false)));
         } else if let Some(rk) = rival_stash {
@@ -338,22 +374,30 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
     if let Some(k) = a.kingdom {
         if kingdom::can_mark_here(sim, i) {
             let kd = kingdom::def();
+            let life = kd.mark_hours * crate::clock::Clock::hour_secs();
+            let now = sim.now();
             let rival_seat = (0..sim.kingdoms.len())
                 .filter(|&rk| rk != k)
                 .find(|&rk| sim.kingdom_seat(rk).is_some_and(|s| geom::dist(s, a.body.p) <= kd.contest_m));
             let own_contested = kingdom::seat_contested(sim, k).is_some()
                 && sim.kingdom_seat(k).is_some_and(|s| geom::dist(s, a.body.p) <= kd.contest_m);
             let rival_here = sim.marks.iter().any(|m| m.kingdom != k && geom::dist(m.p, a.body.p) <= kd.contest_m);
-            let hint = if let Some(rk) = rival_seat {
-                format!("claim {}'s seat", kingdom::name_of(&sim.layer, rk))
-            } else if own_contested {
-                format!("reclaim {}'s seat", kingdom::name_of(&sim.layer, k))
-            } else if rival_here {
-                "overmark rival scent".into()
-            } else {
-                "mark territory".into()
-            };
-            v.push(("scent", Command::Mark, hint));
+            let fresh_own = sim
+                .marks
+                .iter()
+                .any(|m| m.kingdom == k && geom::dist(m.p, a.body.p) <= kd.contest_m && m.strength_with(now, life) > 0.65);
+            if rival_seat.is_some() || own_contested || rival_here || !fresh_own {
+                let hint = if let Some(rk) = rival_seat {
+                    format!("claim {}'s seat", kingdom::name_of(&sim.layer, rk))
+                } else if own_contested {
+                    format!("reclaim {}'s seat", kingdom::name_of(&sim.layer, k))
+                } else if rival_here {
+                    "overmark rival scent".into()
+                } else {
+                    "mark territory".into()
+                };
+                v.push(("scent", Command::Mark, hint));
+            }
         }
     }
     if !a.body.t.person {
@@ -715,7 +759,7 @@ fn tip(sim: &mut Sim, i: usize, k: usize) -> bool {
     }
     sim.things[k].tipped = true;
     noise(sim, i, crate::senses::def().sound.knock, "bin_crash");
-    let s = format!("{} tips {} {k}", sim.agents[i].name, sim.things[k].kind);
+    let s = format!("{} the {} over", actor_verb(&sim.agents[i].name, "tip", "tips"), thing_label(&sim.things[k].kind));
     sim.note(s);
     true
 }
@@ -760,7 +804,7 @@ fn get_at(sim: &mut Sim, i: usize, k: usize, check_eat_cd: bool) -> bool {
             let until = now + crate::mind::def().threat.shun_h * 2.0 * crate::clock::Clock::hour_secs();
             kingdom::record_danger(sim, kg, sim.things[k].p, until, 1.8);
         }
-        let s = format!("{} is caught in a trap at {} {k}", sim.agents[i].name, sim.things[k].kind);
+        let s = format!("{} caught in a trap at the {}", actor_verb(&sim.agents[i].name, "are", "is"), thing_label(&sim.things[k].kind));
         kingdom::chronicle(sim, "trap", s);
     }
     true
@@ -823,15 +867,20 @@ pub fn eat_drop(sim: &mut Sim, i: usize, d: usize) -> bool {
             if sim.agents.get(gi).is_some_and(|g| g.kingdom.is_some() && g.kingdom == sim.agents[i].kingdom) {
                 kingdom::award_prestige(sim, gi, 1);
             }
+            if sim.player == Some(gi) {
+                let eater = sim.agents[i].name.clone();
+                let att = kingdom::attitude(sim, i, giver).label();
+                sim.note(format!("{eater} eats the food you left [{att}]"));
+            }
         }
     }
     let next_eat = sim.now() + def().eat_cooldown_s;
     let a = &mut sim.agents[i];
     a.vitals.eat(&a.body.t, dr.kcal);
     a.next_eat = next_eat;
-    if !dr.buried && sim.watch {
-        let name = sim.agents[i].name.clone();
-        sim.note(format!("{name} eats dropped food"));
+    if !dr.buried && sim.watch && dr.by.is_none_or(|g| sim.player != Some(g as usize)) {
+        let s = actor_verb(&sim.agents[i].name, "eat dropped food", "eats dropped food");
+        sim.note(s);
     }
     true
 }
@@ -848,7 +897,7 @@ pub fn eat(sim: &mut Sim, i: usize, k: usize) -> bool {
     a.vitals.eat(&a.body.t, kcal);
     a.next_eat = next_eat;
     if sim.watch {
-        let s = format!("{} eats from {} {k}", sim.agents[i].name, sim.things[k].kind);
+        let s = format!("{} from the {}", actor_verb(&sim.agents[i].name, "eat", "eats"), thing_label(&sim.things[k].kind));
         sim.note(s);
     }
     true
@@ -942,11 +991,11 @@ pub fn restock(sim: &mut Sim) {
     if sim.last_restock_day == day || sim.clock.hour() < def().restock_hour {
         return;
     }
-    let first = sim.last_restock_day == i64::MIN;
     sim.last_restock_day = day;
     let share = def().restock_share;
     let sparse_ground = sim.food_things.iter().filter(|&&idx| sim.things[idx].active && matches!(sim.things[idx].kind.as_str(), "shrub_forage" | "garden_bed")).count() > 16;
     let sparse_bins = sim.food_things.iter().filter(|&&idx| sim.things[idx].active && sim.things[idx].indoor.is_none() && sim.things[idx].kind == "home_bin").count() > 16;
+    let sparse_bowls = sim.food_things.iter().filter(|&&idx| sim.things[idx].active && sim.things[idx].indoor.is_none() && sim.things[idx].kind == "pet_bowl").count() > 16;
     let ground_share = def().ground_forage_share;
     let bin_share = def().home_bin_share;
     for k in 0..sim.food_things.len() {
@@ -963,21 +1012,19 @@ pub fn restock(sim: &mut Sim) {
                 if (h as f64) < ground_share * 100.0 {
                     t.food = (t.food + 1).min(max);
                 }
-            } else if sparse_bins && t.indoor.is_none() && t.kind == "home_bin" {
+            } else if (sparse_bins && t.indoor.is_none() && t.kind == "home_bin") || (sparse_bowls && t.indoor.is_none() && t.kind == "pet_bowl") {
                 let h = ((idx as u64).wrapping_mul(2654435761) ^ (day as u64).wrapping_mul(11400714819323198485) ^ sim.spec.seed) % 100;
                 if (h as f64) < bin_share * 100.0 {
                     t.food = (t.food + 1).min(max);
                 }
-            } else if !first {
+            } else {
                 let add = ((max as f64) * share).ceil() as u32;
                 t.food = (t.food + add).min(max);
             }
         }
         t.tipped = false;
     }
-    if !first {
-        kingdom::decay_memories(sim);
-    }
+    kingdom::decay_memories(sim);
 }
 
 /// the player's blows and greetings on pets and wild animals around it: swipe, threaten, greet
@@ -1005,11 +1052,12 @@ fn blow(sim: &mut Sim, i: usize, c: &Command) {
             if same_kingdom || sim.agents[j].role.is_empty() {
                 kingdom::greet_kin(sim, i, j);
                 sim.agents[j].mind.react = None;
+                let gv = actor_verb(&sim.agents[i].name, "greet", "greets");
                 let s = if same_kingdom {
-                    format!("{} greets kin {}", sim.agents[i].name, sim.agents[j].name)
+                    format!("{gv} kin {}", sim.agents[j].name)
                 } else {
                     let att = kingdom::attitude(sim, j, sim.agents[i].id).label();
-                    format!("{} greets {} [{att}]", sim.agents[i].name, sim.agents[j].name)
+                    format!("{gv} {} [{att}]", sim.agents[j].name)
                 };
                 sim.note(s);
                 continue;
@@ -1033,15 +1081,15 @@ fn blow(sim: &mut Sim, i: usize, c: &Command) {
             if is_pet && sim.agents[i].kingdom.is_some() {
                 kingdom::award_prestige(sim, i, 2);
             }
-            let s = format!("{} sends {} off", sim.agents[i].name, sim.agents[j].name);
+            let s = format!("{} {} off", actor_verb(&sim.agents[i].name, "send", "sends"), sim.agents[j].name);
             sim.note(s);
         } else if *c == Command::Greet {
             o.mind.react = None;
         } else if *c == Command::Swipe {
-            let s = format!("{} swipes at {} — it flinches back", sim.agents[i].name, sim.agents[j].name);
+            let s = format!("{} at {} — it flinches back", actor_verb(&sim.agents[i].name, "swipe", "swipes"), sim.agents[j].name);
             sim.note(s);
         } else if *c == Command::Threaten {
-            let s = format!("{} threatens {}", sim.agents[i].name, sim.agents[j].name);
+            let s = format!("{} {}", actor_verb(&sim.agents[i].name, "threaten", "threatens"), sim.agents[j].name);
             sim.note(s);
         }
     }

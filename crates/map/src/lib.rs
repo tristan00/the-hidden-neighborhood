@@ -21,3 +21,4 @@ pub mod scan;
 pub mod schema;
 pub mod sun;
 pub mod units;
+pub mod wildlife;
