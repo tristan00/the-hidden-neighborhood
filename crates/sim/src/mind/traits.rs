@@ -178,11 +178,13 @@ pub fn size_factor(draw: f64) -> f64 {
 }
 
 impl Traits {
-    /// an individual of `kind` at `age` years (people) with linear size `size` times the mean
+    /// an individual of `kind` at `age` years (people) with linear size `size` times the mean;
+    /// accepts either a canonical `species.toml` key ("red_fox") or a game species name ("fox")
     pub fn of(kind: &str, age: f64, size: f64) -> Result<Traits> {
         let t = table();
         let b = body_def();
-        let (common, mass, height, length, hip, radius, squeeze, run, reach_top) = if kind == PERSON {
+        let resolved = if kind == PERSON { PERSON.to_string() } else { kind_for(kind).unwrap_or_else(|| kind.to_string()) };
+        let (common, mass, height, length, hip, radius, squeeze, run, reach_top) = if resolved == PERSON {
             let p = &t.person;
             let h = interp(&p.height_by_age, age) * size;
             let mass = interp(&p.bmi_by_age, age) * h * h;
@@ -190,16 +192,16 @@ impl Traits {
             let run = froude_speed(b.froude_run, hip);
             (&p.common, mass, h, p.shoulder_share * h, hip, p.shoulder_share * h * 0.5, p.squeeze_share * h, run, p.reach_share * h)
         } else {
-            let Some(k) = t.kind.get(kind) else { bail!("no kind {kind:?} in defs/sim/species.toml") };
+            let Some(k) = t.kind.get(&resolved) else { bail!("no kind {kind:?} in defs/sim/species.toml") };
             let mass = k.mass_kg * size.powi(3);
             let (length, hip) = (k.length_m * size, k.hip_m * size);
             let girth = (mass / (b.density * std::f64::consts::PI * length)).sqrt();
             (&k.common, mass, hip + girth, length, hip, girth.max(b.collide_share * length), k.squeeze_m * size, k.run_mps * size.sqrt(), k.jump_m * size)
         };
-        let Some(active) = t.active.get(&common.active) else { bail!("{kind}: no active pattern {:?} in defs/sim/species.toml", common.active) };
+        let Some(active) = t.active.get(&common.active) else { bail!("{resolved}: no active pattern {:?} in defs/sim/species.toml", common.active) };
         Ok(Traits {
-            kind: kind.to_string(),
-            person: kind == PERSON,
+            kind: resolved.clone(),
+            person: resolved == PERSON,
             age,
             mass,
             height,

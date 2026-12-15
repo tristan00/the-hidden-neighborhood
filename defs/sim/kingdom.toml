@@ -10,6 +10,8 @@ mark_hours = 18.0
 mark_cooldown_s = 60.0
 # a rival scent mark within this distance (m) is overmarked rather than sitting beside it
 contest_m = 6.0
+# active scent marks dynamically claim turf within this radius (m), overriding base ward borders
+claim_radius_m = 18.0
 # how many active scent marks the world holds at most (oldest pruned when exceeded)
 max_marks = 256
 # how far an animal smells scent marks as a share of its food smell_m (defs/sim/species.toml)
@@ -30,12 +32,18 @@ overmark_loss = 2
 skirmish_gain = 4
 skirmish_loss = 2
 stash_gain = 2
+raid_gain = 5
+raid_loss = 4
 
 # territorial & social interaction tuning:
-# a defender challenges a rival if its mass is at least this share of the rival's mass
+# a defender challenges a rival if its effective mass (with pack backup) is at least this share
 challenge_mass_ratio = 0.65
-# a wild animal ignores a smaller pet if its own mass is at least this multiple of the pet's mass
+# a wild animal ignores a smaller pet if its effective mass is at least this multiple of the pet's
 bold_mass_ratio = 1.5
+# pack courage: same-kingdom allies within pack_m boost effective mass by pack_bonus each (up to pack_max)
+pack_m = 12.0
+pack_bonus = 0.45
+pack_max = 3
 # distance (m) at which a prey animal fears an approaching predator species
 predator_m = 10.0
 # nerve threshold below which a wild animal fears and flees a stronger rival
@@ -50,5 +58,17 @@ greet_cooldown_s = 120.0
 # how far (m) a kin rally call draws nearby same-kingdom allies, and how long they move toward it (s)
 rally_m = 45.0
 rally_s = 45.0
-# awareness raised when an animal smells a rival overmarking nearby or hears a kin alarm
+# awareness raised when an animal smells a rival overmarking/raiding nearby or hears a kin alarm
 alarm_aware = 1.0
+# tactical food distraction: a dropped morsel distracts chasing/stalking pursuers within this distance (m)
+bait_m = 12.0
+# species signature defences (defs/sim/species.toml defence: spray, play_dead, curl, stand)
+defence_cooldown_s = 30.0
+spray_m = 5.0
+spray_nerve = 1.6
+curl_damage_mult = 0.2
+curl_recoil_hurt = 0.06
+curl_recoil_nerve = 0.9
+stand_nerve_mult = 0.5
+stand_counter_nerve = 0.45
+stand_counter_hurt = 0.05

@@ -21,6 +21,14 @@ recover = 0.01
 heal_per_day = 0.5
 # a drink takes away this much thirst (game design: a drink quenches the day's thirst)
 drink = 1.0
+# survival pressure: above starve_at hunger or thirst, stamina recovers slower and health drains;
+# resting at a friendly den multiplies healing and nerve recovery (game design)
+starve_at = 0.95
+starve_hurt_per_day = 0.4
+dehydrate_hurt_per_day = 0.6
+hungry_recover_mult = 0.4
+den_heal_mult = 3.0
+den_nerve_mult = 2.0
 
 [threat]
 # an animal that has seen a person within its kind's flight distance, or a dog or cat within
@@ -243,6 +251,18 @@ target = "meet"
 gait = "walk"
 pose = "sniff"
 secs = [60.0, 180.0]
+
+# bold nocturnal raiders sneak across borders to pilfer stocked rival kingdom food caches
+[[activity]]
+name = "raid"
+who = ["animal"]
+when = "hours"
+hours = [22.0, 3.0]
+share = 0.3
+target = "rival_stash"
+gait = "sneak"
+pose = "sniff"
+secs = [10.0, 20.0]
 
 [[activity]]
 name = "roam"

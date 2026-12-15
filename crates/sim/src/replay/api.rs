@@ -93,9 +93,24 @@ fn on_run(sim: &mut Sim, r: Request) -> Result<Value> {
                 .kingdoms
                 .iter()
                 .zip(&sim.kingdoms)
-                .map(|(kg, st)| json!({"name": kg.name, "members": kg.members, "stash": st.stash, "influence": st.influence, "marks": st.marks_placed, "overmarks": st.overmarks, "skirmishes": st.skirmishes, "rallies": st.rallies}))
+                .enumerate()
+                .map(|(k, (kg, st))| {
+                    json!({
+                        "name": kg.name,
+                        "rank": crate::kingdom::rank_of(sim, k),
+                        "members": kg.members,
+                        "stash": st.stash,
+                        "influence": st.influence,
+                        "active_marks": crate::kingdom::active_marks_of(sim, k),
+                        "marks": st.marks_placed,
+                        "overmarks": st.overmarks,
+                        "skirmishes": st.skirmishes,
+                        "rallies": st.rallies,
+                        "raids": st.raids,
+                    })
+                })
                 .collect();
-            let turf = i.map(|i| crate::kingdom::turf_label(&sim.layer, sim.agents[i].body.p, sim.agents[i].kingdom));
+            let turf = i.map(|i| crate::kingdom::turf_label(sim, sim.agents[i].body.p, sim.agents[i].kingdom));
             json!({
                 "ok": true,
                 "t": sim.now(),

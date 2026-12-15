@@ -81,6 +81,12 @@ struct SpeciesParams {
     /// facet counts of species keys over the box: {s} {w} {n} {e}, {taxa}
     count_url: String,
     min_confidence: i64,
+    /// widen the search square through `widen_m` (m) when the local box has fewer total records
+    /// than `min_total_records` (sparse citizen-science coverage in smaller towns)
+    #[serde(default)]
+    min_total_records: u64,
+    #[serde(default)]
+    widen_m: Vec<f64>,
 }
 
 /// GBIF occurrence counts of the species a definition table names, in the square: one claim per
@@ -105,13 +111,30 @@ pub fn fetch_species(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             _ => bail!("{}: {taxon} ({name}) has no exact GBIF match", m.id),
         }
     }
-    let (s, w, n, e) = proj.bbox(half);
     let taxa: Vec<String> = keys.keys().map(|k| format!("taxonKey={k}")).collect();
-    let url = p.count_url.replace("{s}", &format!("{s:.5}")).replace("{w}", &format!("{w:.5}")).replace("{n}", &format!("{n:.5}")).replace("{e}", &format!("{e:.5}")).replace("{taxa}", &taxa.join("&"));
-    let (v, hit) = net::cached_json(&net::cache_root().join(&m.id).join(format!("counts_{}.json", net::hash8(&url))), || net::get_json(&url))?;
-    let counts = v["facets"].as_array().and_then(|f| f.iter().find(|x| x["field"] == "SPECIES_KEY")).and_then(|f| f["counts"].as_array()).cloned().unwrap_or_default();
+    let taxa_q = taxa.join("&");
+    let mut best_counts = vec![];
+    let mut best_total = 0u64;
+    let mut used_half = half;
+    let mut hit = true;
+    for r in std::iter::once(half).chain(p.widen_m.iter().copied()) {
+        let (s, w, n, e) = proj.bbox(r);
+        let url = p.count_url.replace("{s}", &format!("{s:.5}")).replace("{w}", &format!("{w:.5}")).replace("{n}", &format!("{n:.5}")).replace("{e}", &format!("{e:.5}")).replace("{taxa}", &taxa_q);
+        let (v, h) = net::cached_json(&net::cache_root().join(&m.id).join(format!("counts_{}.json", net::hash8(&url))), || net::get_json(&url))?;
+        hit &= h;
+        let counts = v["facets"].as_array().and_then(|f| f.iter().find(|x| x["field"] == "SPECIES_KEY")).and_then(|f| f["counts"].as_array()).cloned().unwrap_or_default();
+        let total: u64 = counts.iter().filter_map(|c| c["count"].as_u64()).sum();
+        if total >= best_total {
+            best_total = total;
+            best_counts = counts;
+            used_half = r;
+        }
+        if total >= p.min_total_records {
+            break;
+        }
+    }
     let mut claims = vec![];
-    for c in counts {
+    for c in best_counts {
         let (Some(k), Some(nrec)) = (c["name"].as_str().and_then(|s| s.parse::<u64>().ok()), c["count"].as_u64()) else { continue };
         let Some((name, taxon)) = keys.get(&k) else { continue };
         let mut attrs = BTreeMap::new();
@@ -123,5 +146,6 @@ pub fn fetch_species(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     if claims.is_empty() {
         return Ok(Got::Nothing("no occurrence records of these species here".into()));
     }
-    Ok(Got::Claims(claims, hit, String::new()))
+    let note = if used_half > half { format!("widened to {:.0} km ({best_total} records)", used_half / map::units::decimal_scale(3)) } else { String::new() };
+    Ok(Got::Claims(claims, hit, note))
 }

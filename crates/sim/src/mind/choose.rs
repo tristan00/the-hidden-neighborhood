@@ -100,6 +100,7 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
             .and_then(|k| kingdom::seat_of(&sim.layer, k))
             .or_else(|| ag.den.and_then(|d| sim.layer.dens.get(d)).map(|d| d.p))
             .map(Target::Point),
+        "rival_stash" => (ag.cargo == 0).then(|| kingdom::find_rival_stash(sim, i)).flatten().map(Target::Point),
         "rally" => ag.mind.rally.filter(|(_, u)| sim.now() < *u).map(|(p, _)| Target::Point(p)),
         "border" => {
             // prefer overmarking a rival scent mark it smells; else patrol a vertex of its kingdom border
@@ -275,7 +276,7 @@ fn arrive(sim: &mut Sim, i: usize) {
                 let _ = act::carry_from_thing(sim, i, k);
             }
         }
-        ("food", Some(Target::Drop(d))) => {
+        (_, Some(Target::Drop(d))) => {
             if !act::eat_drop(sim, i, d) {
                 stay = 0.0;
             }
@@ -288,11 +289,24 @@ fn arrive(sim: &mut Sim, i: usize) {
         ("stash", _) => {
             kingdom::stash_food(sim, i);
         }
+        ("rival_stash", _) => {
+            if let Some(rival) = kingdom::rival_stash_near(sim, i) {
+                kingdom::raid_stash(sim, i, rival, true);
+            } else {
+                stay = 0.0;
+            }
+        }
         ("border", _) => {
             kingdom::deposit_mark(sim, i);
         }
         ("rally", _) => {
             sim.agents[i].mind.rally = None;
+            if let Some(k) = sim.agents[i].kingdom {
+                let rival_here = sim.marks.iter().any(|m| m.kingdom != k && geom::dist(m.p, sim.agents[i].body.p) <= kingdom::def().contest_m);
+                if rival_here {
+                    kingdom::deposit_mark(sim, i);
+                }
+            }
         }
         ("water", _) => {
             sim.agents[i].vitals.drink();
@@ -332,6 +346,9 @@ pub fn intent(sim: &mut Sim, i: usize, nav: &mut Nav, dt: f64) -> Intent {
     if let Some(r) = sim.agents[i].mind.react.clone() {
         if let Some(it) = react(sim, i, &r, nav, dt) {
             return it;
+        }
+        if r.does == "greet" {
+            sim.agents[i].mind.greet_until = now + kingdom::def().greet_cooldown_s;
         }
         sim.agents[i].mind.react = None;
     }
@@ -406,15 +423,23 @@ fn resolve_contact(sim: &mut Sim, i: usize, j: usize, does: &str) {
                 return;
             }
             sim.agents[i].next_contact = now + kd.contact_cooldown_s;
+            let (dmg_mult, nerve_mult) = kingdom::resolve_defence_on_hit(sim, i, j);
+            if dmg_mult <= 0.0 {
+                return;
+            }
             let ratio = sim.agents[i].body.t.mass / sim.agents[j].body.t.mass.max(f64::EPSILON);
-            let me_id = sim.agents[i].id;
+            let (me_id, them_id) = (sim.agents[i].id, sim.agents[j].id);
             let (me_name, them_name) = (sim.agents[i].name.clone(), sim.agents[j].name.clone());
-            sim.agents[j].mind.nerve = (sim.agents[j].mind.nerve - kd.contact_nerve * ratio).max(0.0);
-            sim.agents[j].vitals.hurt(kd.contact_hurt * ratio.min(1.0));
+            let already_fleeing = sim.agents[j].mind.threat.is_some();
+            sim.agents[j].mind.nerve = (sim.agents[j].mind.nerve - kd.contact_nerve * ratio * nerve_mult).max(0.0);
+            sim.agents[j].vitals.hurt(kd.contact_hurt * ratio.min(1.0) * dmg_mult);
             sim.agents[j].mind.threat = Some(me_id);
             sim.agents[j].mind.hide_until = now + th.hide_s;
+            sim.agents[i].mind.aware.remove(&them_id);
             let dropped = kingdom::drop_food(sim, j, "knocked loose");
-            kingdom::record_skirmish(sim, i, j);
+            if !already_fleeing {
+                kingdom::record_skirmish(sim, i, j);
+            }
             if dropped {
                 sim.note(format!("{me_name} strikes {them_name} and knocks food loose"));
             } else {

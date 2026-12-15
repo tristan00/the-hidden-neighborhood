@@ -3,7 +3,6 @@
 //! reach, lids and tipping, drinking, knocking, the player's blows on pets, daily restocking, and
 //! households taking defences after raids. Values in `defs/sim/act.toml`.
 
-use crate::body::nav::Walker;
 use crate::body::{Gait, Intent, Mode};
 use crate::geom::{self, Pt};
 use crate::kingdom;
@@ -190,6 +189,8 @@ pub fn command(sim: &mut Sim, c: &Command) {
             } else if let Some(d) = nearest_drop(sim, i) {
                 eat_drop(sim, i, d);
             } else if kingdom::eat_from_stash(sim, i) {
+            } else if let Some(rival) = kingdom::rival_stash_near(sim, i) {
+                kingdom::raid_stash(sim, i, rival, false);
             } else if sim.agents[i].cargo > 0 && now >= sim.agents[i].next_eat {
                 // eat what it carries
                 sim.agents[i].cargo -= 1;
@@ -204,6 +205,8 @@ pub fn command(sim: &mut Sim, c: &Command) {
                 carry_from_thing(sim, i, k);
             } else if let Some(d) = nearest_drop(sim, i) {
                 carry_from_drop(sim, i, d);
+            } else if let Some(rival) = kingdom::rival_stash_near(sim, i) {
+                kingdom::raid_stash(sim, i, rival, true);
             }
         }
         Command::Stash => {
@@ -223,14 +226,30 @@ pub fn command(sim: &mut Sim, c: &Command) {
                 tip(sim, i, k);
             }
         }
-        Command::Swipe | Command::Threaten | Command::Greet => blow(sim, i, c),
+        Command::Threaten => {
+            if !kingdom::trigger_defence(sim, i) {
+                blow(sim, i, c);
+            }
+        }
+        Command::Swipe | Command::Greet => blow(sim, i, c),
         Command::Vocal => {
             let s = &crate::senses::def().sound;
             let a = &sim.agents[i];
             let db = s.vocal.get(&a.body.t.kind).copied().unwrap_or(s.vocal["default"]);
+            let near_hostile = sim
+                .agents
+                .iter()
+                .find(|o| {
+                    o.present
+                        && o.id != a.id
+                        && o.body.indoor == a.body.indoor
+                        && !(a.kingdom.is_some() && o.kingdom == a.kingdom)
+                        && (o.mind.react.as_ref().is_some_and(|r| r.at == a.id) || (o.kingdom.is_some() && geom::dist(o.body.p, a.body.p) <= kingdom::def().pack_m))
+                })
+                .map(|o| o.id);
             let (kind, threat, verb) = match a.mind.threat {
                 Some(t) => (NoiseKind::Alarm, Some(t), "sounds an alarm"),
-                None => (NoiseKind::Call, None, "calls out"),
+                None => (NoiseKind::Call, near_hostile, "calls out"),
             };
             let cue = crate::world::vocal_cue(&a.body.t.kind);
             let n = Noise { p: a.body.p, indoor: a.body.indoor, db, t: now, by: a.id, kind, kingdom: a.kingdom, threat, cue };
@@ -239,6 +258,10 @@ pub fn command(sim: &mut Sim, c: &Command) {
             sim.note(format!("{name} {verb}"));
         }
         Command::Skip => {
+            if kingdom::at_friendly_den(sim, i) {
+                let name = sim.agents[i].name.clone();
+                sim.note(format!("{name} rests safely in the den"));
+            }
             let day = crate::clock::Clock::day_secs();
             sim.skip(day, |s| s.player.is_some_and(|p| s.agents[p].body.t.active_at(s.clock.sun())));
         }
@@ -278,6 +301,7 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
     let food = nearest_thing(sim, i, |t| !t.food.is_empty()).filter(|k| sim.things[*k].food > 0 && can_get(sim, i, *k));
     let drop = nearest_drop(sim, i);
     let at_den = kingdom::at_friendly_den(sim, i);
+    let rival_stash = kingdom::rival_stash_near(sim, i);
     let stash = a.kingdom.and_then(|k| sim.kingdoms.get(k)).map_or(0, |s| s.stash);
     if a.cargo > 0 && at_den && a.kingdom.is_some() && stash < kingdom::def().max_stash {
         v.push(("use", Command::Stash, "stash food at the den".into()));
@@ -287,6 +311,8 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
         v.push(("use", Command::Eat, "eat dropped food".into()));
     } else if at_den && stash > 0 {
         v.push(("use", Command::Eat, "eat from the kingdom cache".into()));
+    } else if let Some(rk) = rival_stash {
+        v.push(("use", Command::Eat, format!("raid {}'s cache (eat)", kingdom::name_of(&sim.layer, rk))));
     } else if nearest_thing(sim, i, |t| t.water).is_some() || sim.solids.water.iter().any(|r| geom::ring_closest(a.body.p, r).1 <= def().reach_m) {
         v.push(("use", Command::Drink, "drink".into()));
     } else if a.cargo > 0 {
@@ -301,6 +327,8 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
             v.push(("carry", Command::Carry, format!("take a portion from the {}", sim.things[k].kind)));
         } else if drop.is_some() {
             v.push(("carry", Command::Carry, "pick up dropped food".into()));
+        } else if let Some(rk) = rival_stash {
+            v.push(("carry", Command::Carry, format!("raid {}'s cache", kingdom::name_of(&sim.layer, rk))));
         }
     }
     if let Some(k) = a.kingdom {
@@ -312,6 +340,16 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
     let call_hint = if a.kingdom.is_some() { format!("rally kin / call ({})", a.body.t.kind) } else { format!("call ({})", a.body.t.kind) };
     v.push(("call", Command::Vocal, call_hint));
     let bl = &def().blow;
+    let defence_hint = if sim.now() >= a.next_defence {
+        match a.body.t.defence.as_str() {
+            "spray" => Some("spray musk"),
+            "play_dead" => Some("play dead"),
+            "curl" => Some("curl into spines"),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let near_other = sim
         .agents
         .iter()
@@ -321,13 +359,21 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
         let same_kingdom = a.kingdom.is_some() && a.kingdom == o.kingdom;
         if same_kingdom {
             v.push(("greet", Command::Greet, format!("greet kin ({})", o.body.t.kind)));
+            if let Some(dh) = defence_hint {
+                v.push(("swipe", Command::Threaten, dh.into()));
+            }
         } else {
             let label = if o.role.is_empty() { o.body.t.kind.as_str() } else { o.role.as_str() };
-            v.push(("swipe", Command::Swipe, format!("swipe at the {label}")));
+            let hostile = o.mind.react.as_ref().is_some_and(|r| r.at == a.id && (r.does == "chase" || r.does == "stalk"));
+            if let Some(dh) = defence_hint.filter(|_| hostile || o.body.t.mass > a.body.t.mass) {
+                v.push(("swipe", Command::Threaten, format!("{dh} at the {label}")));
+            } else {
+                v.push(("swipe", Command::Swipe, format!("swipe at the {label}")));
+            }
             v.push(("greet", Command::Greet, format!("sniff and greet the {label}")));
         }
     } else {
-        v.push(("swipe", Command::Threaten, "threaten".into()));
+        v.push(("swipe", Command::Threaten, defence_hint.unwrap_or("threaten").into()));
     }
     v
 }
@@ -478,8 +524,8 @@ fn tip(sim: &mut Sim, i: usize, k: usize) -> bool {
 /// body i gets at the food in thing k: within reach and off its cooldown, through the lid it opens
 /// or by tipping the bin, rummaging or digging for it (each with its sound); a wild body leaves a
 /// mess the household finds later
-fn get_at(sim: &mut Sim, i: usize, k: usize) -> bool {
-    if !reaches(sim, i, k) || sim.things[k].food == 0 || sim.now() < sim.agents[i].next_eat {
+fn get_at(sim: &mut Sim, i: usize, k: usize, check_eat_cd: bool) -> bool {
+    if !reaches(sim, i, k) || sim.things[k].food == 0 || (check_eat_cd && sim.now() < sim.agents[i].next_eat) {
         return false;
     }
     let kind = sim.agents[i].body.t.kind.clone();
@@ -499,8 +545,9 @@ fn get_at(sim: &mut Sim, i: usize, k: usize) -> bool {
         noise(sim, i, s.dig, "rummage");
     }
     let wild = sim.agents[i].role.is_empty() && !sim.agents[i].body.t.person;
-    if wild && sim.things[k].home.is_some() {
+    if wild && sim.things[k].home.is_some() && !sim.things[k].mess {
         sim.things[k].mess = true;
+        sim.mess_things.push(k);
     }
     // a trap by the home's things holds a wild feeder
     let trap = sim.things[k].home.filter(|_| wild).and_then(|h| def().defence.iter().filter(|d| sim.homes[h].defences.contains(&d.name)).find_map(|d| d.trap_s));
@@ -517,7 +564,7 @@ fn get_at(sim: &mut Sim, i: usize, k: usize) -> bool {
 pub fn carry_from_thing(sim: &mut Sim, i: usize, k: usize) -> bool {
     let a = &sim.agents[i];
     let most = def().cargo.get(&a.body.t.kind).copied().unwrap_or(def().cargo["default"]);
-    if a.cargo >= most || !get_at(sim, i, k) {
+    if a.cargo >= most || !get_at(sim, i, k, false) {
         return false;
     }
     sim.things[k].food -= 1;
@@ -558,7 +605,7 @@ pub fn eat_drop(sim: &mut Sim, i: usize, d: usize) -> bool {
 
 /// body i eats a portion from thing k (see get_at)
 pub fn eat(sim: &mut Sim, i: usize, k: usize) -> bool {
-    if !get_at(sim, i, k) {
+    if !get_at(sim, i, k, true) {
         return false;
     }
     let d = &def().thing[&sim.things[k].kind];
@@ -574,16 +621,28 @@ pub fn eat(sim: &mut Sim, i: usize, k: usize) -> bool {
 /// a household's person who comes within mess_m of a mess at one of its things finds it: the raid
 /// counts against the home and the mess is cleared
 pub fn find_mess(sim: &mut Sim, i: usize) {
+    if sim.mess_things.is_empty() {
+        return;
+    }
     let a = &sim.agents[i];
     let (Some(h), true) = (a.home, a.body.t.person) else { return };
     let p = a.body.p;
-    let found: Vec<usize> = (0..sim.things.len()).filter(|k| sim.things[*k].mess && sim.things[*k].home == Some(h) && geom::dist(sim.things[*k].p, p) <= def().mess_m).collect();
-    for k in found {
-        sim.things[k].mess = false;
-        let s = format!("{} finds a mess at {} {k}", sim.agents[i].name, sim.things[k].kind);
+    let found: Vec<usize> = sim
+        .mess_things
+        .iter()
+        .copied()
+        .filter(|&k| sim.things[k].mess && sim.things[k].home == Some(h) && geom::dist(sim.things[k].p, p) <= def().mess_m)
+        .collect();
+    if found.is_empty() {
+        return;
+    }
+    for k in &found {
+        sim.things[*k].mess = false;
+        let s = format!("{} finds a mess at {} {k}", sim.agents[i].name, sim.things[*k].kind);
         sim.note(s);
         raid(sim, h);
     }
+    sim.mess_things.retain(|k| sim.things[*k].mess);
 }
 
 /// a home's things were raided: it counts the raid and takes the next steps of the ladder
@@ -675,26 +734,10 @@ fn blow(sim: &mut Sim, i: usize, c: &Command) {
         if *c == Command::Swipe {
             kingdom::drop_food(sim, j, "knocked loose");
         }
-        let me_id = sim.agents[i].id;
-        let now = sim.now();
         let o = &mut sim.agents[j];
         o.mind.nerve = (o.mind.nerve - hit).min(1.0);
         if o.mind.nerve < 0.0 {
-            // it gives up and retreats to its home or den
-            let retreat = o
-                .home
-                .map(|h| sim.layer.homes[h].door)
-                .or_else(|| o.den.and_then(|d| sim.layer.dens.get(d)).map(|d| d.p))
-                .unwrap_or(o.base);
-            o.mind.react = None;
-            o.mind.act = None;
-            o.mind.walker = Some(Walker::new(retreat, Gait::Run));
-            o.mind.nerve = 1.0;
-            if o.role.is_empty() {
-                o.mind.threat = Some(me_id);
-                o.mind.hide_until = now + crate::mind::def().threat.hide_s;
-            }
-            kingdom::record_skirmish(sim, i, j);
+            kingdom::retreat_from(sim, j, i);
             let s = format!("{} sends {} off", sim.agents[i].name, sim.agents[j].name);
             sim.note(s);
         } else if *c == Command::Greet {

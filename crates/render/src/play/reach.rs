@@ -70,7 +70,7 @@ fn build(play: &Play, kind: &str) -> Result<Overlay> {
             r.cells as f64 * cell_m2,
             r.roofs
         ));
-        if name == kind {
+        if name == kind || sim::mind::traits::kind_for(name).as_deref() == Some(kind) {
             mine = Some(r);
         }
     }

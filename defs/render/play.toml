@@ -5,6 +5,8 @@
 # world's median age 30.5; 35 for an adult population of 18 and over in the OECD)
 player_kind = "person"
 player_age = 35.0
+# adult wild animal age when playing as a non-person species (defs/sim/body.toml adult_age 1, old_age 5)
+player_animal_age = 2.0
 seed = 1
 
 # sim seconds per real second on the keys 0, 1, 2, 3, 4 (paused, real time, then 4x, 16x and 60x:
@@ -89,6 +91,11 @@ cue_mark_ally = [92, 206, 128]
 cue_mark_rival = [196, 82, 214]
 mark_ring = 0.55
 mark_reach = 25.0
+# kingdom seat beacons: gold for your kingdom's seat/cache, amber-red for raidable rival caches
+cue_seat_ally = [240, 206, 86]
+cue_seat_rival = [230, 102, 72]
+seat_ring = 0.85
+seat_reach = 45.0
 strike_does = ["chase", "stalk", "shoo"]
 # the explored map: 25 m round the player is explored (a street's width and the fronts across it),
 # in 5 m cells; the rest under 70% grey; at most 64 icons: the goal x, the followed body o and the
@@ -100,6 +107,8 @@ icons = 64
 icon_goal = "x"
 icon_follow = "o"
 icon_view = "+"
+icon_seat = "*"
+icon_rival_seat = "!"
 # the reach overlay: plates 0.3 m across their radius, 0.1 m over their node; what is not reached at
 # a third of its colour and crossed
 reach_plate = 0.3

@@ -29,6 +29,13 @@ impl Explored {
     fn cell(&self) -> f64 {
         2.0 * self.half / self.n as f64
     }
+    /// whether the cell containing `p` has been explored
+    pub fn is_seen(&self, p: [f64; 2]) -> bool {
+        let c = self.cell();
+        let i = ((p[0] + self.half) / c).floor() as i64;
+        let j = ((p[1] + self.half) / c).floor() as i64;
+        (0..self.n as i64).contains(&i) && (0..self.n as i64).contains(&j) && self.seen[j as usize * self.n + i as usize]
+    }
     /// the cells within `r` m of a point are explored
     pub fn see(&mut self, p: [f64; 2], r: f64) {
         let c = self.cell();
@@ -133,13 +140,23 @@ pub fn follow(
         }
     }
     explored.changed = false;
-    // the icons: the goal, the followed body, the named viewpoints
+    // the icons: the goal, the followed body, kingdom seats (yours + explored rivals), and named viewpoints
     let mut marks: Vec<(String, [f64; 2])> = vec![];
     if let Some(g) = &play.goal {
         marks.push((d.icon_goal.clone(), g.p));
     }
     if let Some(a) = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f)) {
         marks.push((d.icon_follow.clone(), a.body.p));
+    }
+    let my_kingdom = s.player.and_then(|i| s.agents[i].kingdom);
+    for k in 0..s.kingdoms.len() {
+        if let Some(seat) = sim::kingdom::seat_of(&s.layer, k) {
+            if my_kingdom == Some(k) {
+                marks.push((d.icon_seat.clone(), seat));
+            } else if explored.is_seen(seat) {
+                marks.push((d.icon_rival_seat.clone(), seat));
+            }
+        }
     }
     if let Some(v) = &views {
         marks.extend(v.list.iter().map(|v| (d.icon_view.clone(), [v.target[0], v.target[1]])));
