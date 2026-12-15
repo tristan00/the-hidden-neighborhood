@@ -52,7 +52,11 @@ fn panel(d: &MenuDef) -> (Node, BackgroundColor, BorderColor, ScrollPosition, Sc
 pub fn title(commands: &mut Commands, d: &MenuDef, icons: &Icons, menu: &Menu, skyline: Handle<Image>) {
     commands.spawn((whole(), ImageNode::new(skyline), Root)).with_children(|r| {
         r.spawn(panel(d)).with_children(|c| {
-            c.spawn((Text::new(d.title.clone()), TextFont { font_size: FontSize::Px(d.heading_size as f32), ..default() }));
+            c.spawn((
+                Text::new(d.title.clone()),
+                TextFont { font_size: FontSize::Px(d.heading_size as f32), ..default() },
+                TextColor(Color::srgb_u8(d.text[0], d.text[1], d.text[2])),
+            ));
             let mut order = 0;
             let mut next = || {
                 order += 1;

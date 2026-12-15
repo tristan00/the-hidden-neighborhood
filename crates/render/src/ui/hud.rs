@@ -144,7 +144,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
     let d = &defs.ui;
     let m = Val::Px(d.margin as f32);
     let b = UiRect::all(Val::Px(d.border_px as f32));
-    commands.spawn((Node { position_type: PositionType::Absolute, left: m, top: m, padding: UiRect::all(m), border: b, ..default() }, BorderColor::all(border(d)), panel(d), text(d, ""), GlobalZIndex(super::Z_HUD), Readout));
+    commands.spawn((Node { position_type: PositionType::Absolute, left: m, top: m, max_width: Val::Percent(56.0), padding: UiRect::all(m), border: b, ..default() }, BorderColor::all(border(d)), panel(d), text(d, ""), GlobalZIndex(super::Z_HUD), Readout));
     // subtle center reticle shown only while mouse capture is locked
     let full = Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(0.0), bottom: Val::Px(0.0), justify_content: JustifyContent::Center, align_items: AlignItems::Center, display: Display::None, ..default() };
     commands.spawn((full.clone(), GlobalZIndex(super::Z_HUD), Reticle, Pickable::IGNORE)).with_children(|c| {
@@ -157,7 +157,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
     });
     // centred modal screen (settings or controls help) over a subtle dark scrim, hidden until opened
     commands.spawn((full, scrim(), GlobalZIndex(super::Z_MODAL), Screen)).with_children(|c| {
-        c.spawn((Node { padding: UiRect::all(m), border: b, ..default() }, BorderColor::all(border(d)), panel(d), text(d, ""), ScreenText));
+        c.spawn((Node { max_width: Val::Percent(92.0), padding: UiRect::all(m), border: b, ..default() }, BorderColor::all(border(d)), panel(d), text(d, ""), ScreenText));
     });
 }
 
@@ -214,8 +214,9 @@ pub fn update(
     if s.view.captured {
         badges.push("mouse locked".into());
     }
-    if s.rec.active() {
-        badges.push("REC".into());
+    if let Some(secs) = s.rec.elapsed(s.time.elapsed_secs_f64()) {
+        let total = secs as u64;
+        badges.push(format!("REC {}:{:02}", total / 60, total % 60));
     }
     let mut lines = vec![badges.join(" · ")];
     let place: Vec<String> = [h.street.clone(), h.lot.clone(), h.building.clone()].into_iter().filter(|x| !x.is_empty()).collect();
@@ -275,9 +276,12 @@ pub fn update(
         let vis = s.defs.ui.settings_visible.max(1).min(all.len().max(1));
         let top = s.settings.scroll.min(all.len().saturating_sub(vis));
         let end = (top + vis).min(all.len());
-        let mut out = vec![format!("settings ({}/{} · arrows/wheel move · left/right adjust · Enter rebind · Del reset key · Esc close)", s.settings.line + 1, all.len())];
+        let mut out = vec![format!("settings ({}/{} · arrows/wheel move · left/right adjust · Enter rebind · Del reset · Esc close)", s.settings.line + 1, all.len())];
         if top > 0 {
             out.push(format!("  ↑ {} more", top));
+            if super::settings::section_before(top, &ordered).is_none() {
+                out.push(format!("— {} —", super::settings::section_of(top, &ordered)));
+            }
         }
         for (i, (k, v)) in all.iter().enumerate().skip(top).take(end - top) {
             if let Some(sec) = super::settings::section_before(i, &ordered) {

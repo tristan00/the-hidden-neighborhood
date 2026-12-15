@@ -390,6 +390,7 @@ pub fn pitch_speed(step: u32, jitter: f32) -> f32 {
 enum AmbientBed {
     Wind,
     Rain,
+    RainIndoor,
     City,
 }
 
@@ -397,6 +398,7 @@ enum AmbientBed {
 struct AmbientState {
     wind: f64,
     rain: f64,
+    rain_indoor: f64,
     city: f64,
     next_wildlife: f64,
     seq: u32,
@@ -443,15 +445,15 @@ impl Sounds {
     }
 }
 
-/// last play time per sound name, to prevent burst clipping, plus a counter for pitch variation
+/// last play time per `(sound name, is_ui)`, to prevent burst clipping, plus a counter for pitch variation
 #[derive(Resource, Default)]
 struct Cooldowns {
-    last: BTreeMap<String, f64>,
+    last: BTreeMap<(String, bool), f64>,
     counter: u32,
 }
 
 /// play a sound by name with a relative gain (0..=1), stereo pan (-1..=1), and optional spectral muffling
-#[derive(Message, Clone)]
+#[derive(Message, Clone, Debug)]
 pub struct Play {
     pub name: String,
     pub gain: f32,
@@ -464,12 +466,32 @@ impl Play {
     pub fn ui(name: &str) -> Play {
         Play { name: name.into(), gain: 1.0, jitter: false, pan: 0.0, muffled: false }
     }
+    pub fn ui_soft(name: &str, gain: f32) -> Play {
+        Play { name: name.into(), gain: gain.clamp(0.0, 1.0), jitter: false, pan: 0.0, muffled: false }
+    }
     pub fn world(name: &str, gain: f32) -> Play {
         Play { name: name.into(), gain, jitter: true, pan: 0.0, muffled: false }
     }
     pub fn world_spatial(name: &str, gain: f32, pan: f32, muffled: bool) -> Play {
         Play { name: name.into(), gain, jitter: true, pan: pan.clamp(-1.0, 1.0), muffled }
     }
+}
+
+/// coalesces same-frame sound triggers by `(name, is_ui)`, keeping the loudest instance so a faint
+/// distant sound can never suppress a loud nearby cue of the same name
+pub fn coalesce_plays(msgs: impl IntoIterator<Item = Play>) -> Vec<Play> {
+    let mut best: BTreeMap<(String, bool), Play> = BTreeMap::new();
+    for msg in msgs {
+        let key = (msg.name.clone(), !msg.jitter);
+        match best.get_mut(&key) {
+            Some(prev) if msg.gain > prev.gain => *prev = msg,
+            None => {
+                best.insert(key, msg);
+            }
+            _ => {}
+        }
+    }
+    best.into_values().collect()
 }
 
 fn build(mut commands: Commands, defs: Res<Defs>, mut assets: ResMut<Assets<Synth>>, mut sounds: ResMut<Sounds>) {
@@ -492,9 +514,11 @@ fn build(mut commands: Commands, defs: Res<Defs>, mut assets: ResMut<Assets<Synt
     };
     let wind = stereo_bed(amb.wind_hz, 101, 103);
     let rain = stereo_bed(amb.rain_hz, 211, 223);
+    let rain_indoor = stereo_bed(MUFFLE_HZ.min(amb.rain_hz), 227, 229);
     let city = stereo_bed(amb.city_hz, 307, 311);
     commands.spawn((AudioPlayer(wind), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)), AmbientBed::Wind));
     commands.spawn((AudioPlayer(rain), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)), AmbientBed::Rain));
+    commands.spawn((AudioPlayer(rain_indoor), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)), AmbientBed::RainIndoor));
     commands.spawn((AudioPlayer(city), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)), AmbientBed::City));
 }
 
@@ -511,17 +535,22 @@ fn play(
 ) {
     let master = settings.volume.clamp(0.0, 1.0) as f32;
     let now = time.elapsed_secs_f64();
-    for msg in msgs.read() {
+    let batch = coalesce_plays(msgs.read().cloned());
+    for msg in batch {
         let vol = (master * msg.gain).clamp(0.0, 1.0);
         if vol <= 0.0 {
             continue;
         }
-        if cd.last.get(&msg.name).is_some_and(|t| now - *t < defs.audio.cooldown_s) {
+        let is_ui = !msg.jitter;
+        // UI feedback uses a tighter cooldown so held-key navigation repeat never stutters
+        let gap = if is_ui { defs.audio.cooldown_s * 0.5 } else { defs.audio.cooldown_s };
+        let cd_key = (msg.name.clone(), is_ui);
+        if cd.last.get(&cd_key).is_some_and(|t| now - *t < gap) {
             continue;
         }
         match sounds.handle(&msg.name, msg.pan, msg.muffled, &mut assets) {
             Some(h) => {
-                cd.last.insert(msg.name.clone(), now);
+                cd.last.insert(cd_key, now);
                 cd.counter = cd.counter.wrapping_add(1);
                 let speed = if msg.jitter { pitch_speed(cd.counter, defs.audio.pitch_jitter) } else { 1.0 };
                 commands.spawn((AudioPlayer(h), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(vol)).with_speed(speed)));
@@ -566,8 +595,8 @@ fn update_ambient(
     };
     let alt = (eye[2] - view.cam.ground).max(0.0);
     let now = time.elapsed_secs_f64();
-    let (tw, tr, tc) = if stopped || level <= 0.0 {
-        (0.0, 0.0, 0.0)
+    let (tw, tr_out, tr_in, tc) = if stopped || level <= 0.0 {
+        (0.0, 0.0, 0.0, 0.0)
     } else {
         if state.cached_pos.is_none_or(|p| (eye[0] - p[0]).hypot(eye[1] - p[1]) >= 1.5) {
             state.cached_pos = Some([eye[0], eye[1]]);
@@ -584,16 +613,20 @@ fn update_ambient(
         let (w, r) = ambient_gains(conditions.weather.wind, wet, alt, indoor, &defs.audio.ambient);
         let c = city_ambient(state.cached_street_dist, near_vehicles, alt, indoor, &defs.audio.ambient);
         let gust = wind_gust(now, defs.audio.ambient.gust_depth) as f32;
-        ((w * gust * level).clamp(0.0, 1.0), (r * level).clamp(0.0, 1.0), (c * level).clamp(0.0, 1.0))
+        let rain_v = (r * level).clamp(0.0, 1.0);
+        let (ro, ri) = if indoor { (0.0, rain_v) } else { (rain_v, 0.0) };
+        ((w * gust * level).clamp(0.0, 1.0), ro, ri, (c * level).clamp(0.0, 1.0))
     };
     let dt = time.delta_secs_f64().min(0.1);
     state.wind = smooth(state.wind, tw as f64, 0.25, dt);
-    state.rain = smooth(state.rain, tr as f64, 0.25, dt);
+    state.rain = smooth(state.rain, tr_out as f64, 0.25, dt);
+    state.rain_indoor = smooth(state.rain_indoor, tr_in as f64, 0.25, dt);
     state.city = smooth(state.city, tc as f64, 0.35, dt);
     for (bed, mut sink) in &mut sinks {
         let v = match bed {
             AmbientBed::Wind => state.wind as f32,
             AmbientBed::Rain => state.rain as f32,
+            AmbientBed::RainIndoor => state.rain_indoor as f32,
             AmbientBed::City => state.city as f32,
         };
         sink.set_volume(Volume::Linear(v.clamp(0.0, 1.0)));
@@ -799,5 +832,22 @@ mod tests {
         assert!(wildlife_ambient(20.0, 0.0, 100.0, false, &a.ambient).is_none());
         let g = wind_gust(3.0, a.ambient.gust_depth);
         assert!(g > 0.5 && g < 1.5);
+    }
+
+    #[test]
+    fn coalesce_keeps_loudest_world_and_preserves_ui_channel() {
+        let out = coalesce_plays([
+            Play::world_spatial("bark", 0.05, -0.8, true),
+            Play::world_spatial("bark", 0.85, 0.3, false),
+            Play::world_spatial("bark", 0.25, 0.1, false),
+            Play::world("click", 0.4),
+            Play::ui("click"),
+        ]);
+        assert_eq!(out.len(), 3);
+        let bark = out.iter().find(|p| p.name == "bark").unwrap();
+        assert!((bark.gain - 0.85).abs() < 1e-6);
+        assert!(!bark.muffled);
+        assert!(out.iter().any(|p| p.name == "click" && !p.jitter && (p.gain - 1.0).abs() < 1e-6));
+        assert!(out.iter().any(|p| p.name == "click" && p.jitter && (p.gain - 0.4).abs() < 1e-6));
     }
 }

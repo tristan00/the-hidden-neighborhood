@@ -286,6 +286,10 @@ pub(super) fn set_goal(
     p: [f64; 2],
 ) {
     play.goal = Some(Goal { p, best: f64::MAX, since: 0.0 });
+    if play.follow.is_some() {
+        play.follow = None;
+        play.last_mode = None;
+    }
     if let Some(e) = play.marker.take() {
         commands.entity(e).despawn();
     }
@@ -340,7 +344,7 @@ fn spawn_readout(mut commands: Commands, defs: Res<Defs>) {
     let m = d.margin as f32;
     let top = Val::Px(m + d.minimap_px as f32 + m);
     commands.spawn((
-        Node { position_type: PositionType::Absolute, right: Val::Px(m), top, padding: UiRect::all(Val::Px(m)), border: UiRect::all(Val::Px(d.border_px as f32)), ..default() },
+        Node { position_type: PositionType::Absolute, right: Val::Px(m), top, max_width: Val::Px(340.0), padding: UiRect::all(Val::Px(m)), border: UiRect::all(Val::Px(d.border_px as f32)), ..default() },
         BorderColor::all(hud::border(d)),
         hud::panel(d),
         hud::text(d, ""),
@@ -378,6 +382,11 @@ fn keys(
         let shift = input.pressed(KeyCode::ShiftLeft) || input.pressed(KeyCode::ShiftRight);
         let player = play.rec.sim.player.map(|i| play.rec.sim.agents[i].id);
         let animals: Vec<u32> = play.rec.sim.agents.iter().filter(|a| a.present && !a.sheltered && a.body.t.kind != defs.play.player_kind && Some(a.id) != player).map(|a| a.id).collect();
+        if animals.is_empty() && play.follow.is_none() {
+            *notice = hud::Notice { text: "no wildlife out right now".into(), until: time.elapsed_secs_f64() + defs.ui.notice_s };
+            sound.write(audio::Play::ui("ui_deny"));
+            return;
+        }
         play.follow = match (play.follow, shift) {
             (None, false) => animals.first().copied(),
             (None, true) => animals.last().copied(),
@@ -463,6 +472,7 @@ fn step(
     conditions: Res<Conditions>,
     mut view: ResMut<View>,
     mut play: ResMut<Play>,
+    mut notice: ResMut<hud::Notice>,
     mut sound: MessageWriter<audio::Play>,
 ) {
     let d = &defs.play;
@@ -491,11 +501,16 @@ fn step(
             } else {
                 g.since += dt;
             }
-            if dist <= d.arrive || g.since > d.stuck_s {
+            if dist <= d.arrive {
                 play.goal = None;
                 ([0.0, 0.0], false)
+            } else if g.since > d.stuck_s {
+                play.goal = None;
+                *notice = hud::Notice { text: "couldn't reach that spot".into(), until: time.elapsed_secs_f64() + defs.ui.notice_s };
+                sound.write(audio::Play::ui("ui_deny"));
+                ([0.0, 0.0], false)
             } else {
-                ([off[0] / dist, off[1] / dist], false)
+                ([off[0] / dist, off[1] / dist], view.want_run)
             }
         } else {
             (view.wish, view.want_run)
@@ -598,6 +613,7 @@ fn step(
     }
     let max_world_hearing = defs.audio.hearing_m * 1.65;
     let max_world_hearing2 = max_world_hearing * max_world_hearing;
+    let fast_forward = play.speed_mult > 4.0;
     let mut latest = play.noise_at;
     for noise in &play.rec.sim.noises {
         if noise.t <= play.noise_at || noise.cue.is_empty() {
@@ -605,7 +621,10 @@ fn step(
         }
         latest = latest.max(noise.t);
         let is_step = noise.cue == "step";
-        if is_step && target == Some(noise.by) {
+        if is_step && (target == Some(noise.by) || fast_forward) {
+            continue;
+        }
+        if fast_forward && noise.cue == "chatter" {
             continue;
         }
         let dx = noise.p[0] - eye[0];

@@ -56,9 +56,8 @@ pub struct Menu {
 }
 
 impl Menu {
-    /// the builds listed again, and the chosen one's species and saves
-    fn refresh(&mut self, d: &MenuDef) {
-        self.builds = launch::builds(&self.root.join(&d.builds));
+    /// updates species and saves for the currently selected place without rescanning every build on disk
+    fn select_place(&mut self) {
         self.place = self.place.min(self.builds.len().saturating_sub(1));
         let dir = self.builds.get(self.place).map(|b| b.dir.clone());
         self.species = dir.as_ref().map(|p| launch::species(p)).unwrap_or_default();
@@ -66,8 +65,29 @@ impl Menu {
         self.saves = dir.as_ref().map(|p| launch::saves(p, &self.saves_folder)).unwrap_or_default();
         self.dirty = true;
     }
+    /// rescans built places on disk and optionally focuses `select_dir` (e.g. a freshly built place)
+    fn refresh(&mut self, d: &MenuDef, select_dir: Option<&std::path::Path>) {
+        self.builds = launch::builds(&self.root.join(&d.builds));
+        if let Some(target) = select_dir {
+            if let Some(idx) = self.builds.iter().position(|b| b.dir == target) {
+                self.place = idx;
+                self.kind = 0;
+            }
+        }
+        self.select_place();
+    }
     fn chosen(&self) -> Option<&launch::Build> {
         self.builds.get(self.place)
+    }
+    /// returns to the title screen, cancelling any active background run and selecting a finished build
+    fn return_to_title(&mut self, d: &MenuDef) {
+        let finished_out = self.run.as_ref().filter(|r| r.done == Some(true)).and_then(|r| r.out.clone());
+        if let Some(r) = self.run.as_mut() {
+            r.cancel();
+        }
+        self.screen = Screen::Title;
+        self.status.clear();
+        self.refresh(d, finished_out.as_deref());
     }
 }
 
@@ -91,7 +111,7 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
             "place" => {
                 menu.place = *at;
                 menu.kind = 0;
-                menu.refresh(d);
+                menu.select_place();
             }
             "as" => menu.kind = *at,
             "scenario" => menu.scenario = *at,
@@ -119,10 +139,14 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
                 if let (Some(dir), Some(name)) = (&dir, sim::replay::scenario::ALL.get(menu.scenario)) {
                     let args = vec![dir.to_string_lossy().into_owned(), "--scenario".into(), name.to_string()];
                     menu.run = Some(launch::Run::start(&format!("scenario {name} on {}", dir.display()), "sim", &args, None)?);
+                    menu.status.clear();
                     (menu.screen, menu.dirty) = (Screen::Run, true);
                 }
             }
-            "new" => (menu.screen, menu.dirty) = (Screen::Picker, true),
+            "new" => {
+                menu.status.clear();
+                (menu.screen, menu.dirty) = (Screen::Picker, true);
+            }
             "quit" => {
                 exit.write(AppExit::Success);
             }
@@ -138,6 +162,7 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
                 let out = menu.root.join(&d.builds).join(format!("{lat:.4}_{lon:.4}_{half:.0}"));
                 let args: Vec<String> = vec!["build".into(), lat.to_string(), lon.to_string(), "--half".into(), half.to_string(), "--out".into(), out.to_string_lossy().into_owned(), "--progress".into()];
                 menu.run = Some(launch::Run::start(&format!("building {lat:.5}, {lon:.5} ({half:.0} m)"), "mapmaker", &args, Some(out))?);
+                menu.status.clear();
                 (menu.screen, menu.dirty) = (Screen::Run, true);
             }
             "play_built" => {
@@ -154,11 +179,7 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
                 }
             }
             "back" => {
-                if let Some(r) = menu.run.as_mut() {
-                    r.cancel();
-                }
-                menu.screen = Screen::Title;
-                menu.refresh(d);
+                menu.return_to_title(d);
             }
             s => {
                 if let (Some(slot), Some(dir)) = (s.strip_prefix("load:"), &dir) {
@@ -173,11 +194,7 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
 
 fn act_system(d: Res<MenuDef>, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, focus: Res<Focus>, fields: Query<(&Widget, &Field)>, mut exit: MessageWriter<AppExit>) {
     if keys.just_pressed(KeyCode::Escape) && menu.screen != Screen::Title {
-        if let Some(r) = menu.run.as_mut() {
-            r.cancel();
-        }
-        menu.screen = Screen::Title;
-        menu.refresh(&d);
+        menu.return_to_title(&d);
         return;
     }
     if focus.pressed.is_empty() && focus.chosen.is_empty() {
@@ -261,7 +278,7 @@ fn main() -> Result<()> {
     };
     let saves_folder = map::defs::load::<toml::Value>("render/play").ok().and_then(|v| v.get("saves").and_then(|s| s.as_str()).map(str::to_string)).unwrap_or_default();
     let mut menu = Menu { root: root.clone(), screen: Screen::Title, dirty: true, builds: vec![], place: 0, species: vec![], kind: 0, saves: vec![], saves_folder, scenario: 0, status: String::new(), run: None, pick: picker::Pick::new(&d), skyline, icons };
-    menu.refresh(&d);
+    menu.refresh(&d, None);
     let fetcher = tiles::Fetcher::new(&d, &root);
     app.insert_resource(menu)
         .insert_resource(picker::TileImages { fetcher, images: Default::default(), shown: vec![] })

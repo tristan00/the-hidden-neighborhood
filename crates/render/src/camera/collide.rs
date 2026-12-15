@@ -164,13 +164,27 @@ impl Solids {
                 return;
             }
             let q = closest(p, Self::tri64(t));
-            let mut d = sub(p, q);
-            if level {
-                d[2] = 0.0;
+            let d = sub(p, q);
+            let dist3_sq = dot(d, d);
+            if dist3_sq >= r * r || dist3_sq <= f64::EPSILON * f64::EPSILON {
+                return;
             }
-            let l2 = dot(d, d);
-            if l2 < r * r && l2 > f64::EPSILON * f64::EPSILON {
-                let l = l2.sqrt();
+            if level {
+                let horiz_sq = d[0] * d[0] + d[1] * d[1];
+                let horiz = horiz_sq.sqrt();
+                // skip predominantly overhead/underfoot hits (ceilings, floors, overhangs) so walkers
+                // never get ejected sideways by flat horizontal surfaces
+                if horiz <= 1e-6 || d[2].abs() > horiz * 2.0 {
+                    return;
+                }
+                let r_horiz = (r * r - d[2] * d[2]).max(0.0).sqrt();
+                if horiz < r_horiz {
+                    let k = (r_horiz - horiz) / horiz;
+                    p[0] += d[0] * k;
+                    p[1] += d[1] * k;
+                }
+            } else {
+                let l = dist3_sq.sqrt();
                 p = add(p, mul(d, (r - l) / l));
             }
         });

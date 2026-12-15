@@ -49,7 +49,8 @@ pub struct View {
     pub cam: Cam,
     pub mode: Mode,
     pub captured: bool,
-    pub last_click: Option<f64>,
+    /// timestamp and cursor position of the previous left press (separates real double-clicks from quick distant clicks)
+    pub last_click: Option<(f64, Option<Vec2>)>,
     /// suppresses `short_click` on release of a double-click that toggled mouse capture
     pub toggled_capture: bool,
     /// smoothed third-person camera boom distance (m)
@@ -371,9 +372,15 @@ pub fn steer(
     }
     if keys.just_pressed(key(s, "top")) {
         view.cam.top = if view.cam.top.is_some() { None } else { Some(defs.camera.top_span) };
+        if view.cam.top.is_some() {
+            view.captured = false;
+        }
         sound.write(audio::Play::ui("click"));
     }
     let mut big_map = ctx.plan.as_ref().is_some_and(|p| p.big);
+    if big_map && view.captured {
+        view.captured = false;
+    }
     let cursor_ui = crate::ui::minimap::cursor_in_ui(win, settings.ui_scale);
     let mut map_clicked = false;
     if buttons.just_pressed(MouseButton::Left) && !view.captured {
@@ -427,13 +434,21 @@ pub fn steer(
     if buttons.just_pressed(MouseButton::Left) && !big_map && !map_clicked {
         view.drag_px = 0.0;
         view.toggled_capture = false;
-        if view.cam.top.is_none() && view.last_click.is_some_and(|t| now - t <= c.double_click) {
+        let click_pos = win.cursor_position();
+        let is_double = view.last_click.is_some_and(|(t, pos)| {
+            now - t <= c.double_click
+                && match (pos, click_pos) {
+                    (Some(a), Some(b)) if !view.captured => (b - a).length() as f64 <= c.drag_px * 2.0,
+                    _ => true,
+                }
+        });
+        if view.cam.top.is_none() && is_double {
             view.captured = !view.captured;
             view.last_click = None;
             view.toggled_capture = true;
             sound.write(audio::Play::ui(if view.captured { "ui_open" } else { "ui_close" }));
         } else {
-            view.last_click = Some(now);
+            view.last_click = Some((now, click_pos));
         }
     }
     if buttons.pressed(MouseButton::Left) && !big_map && !map_clicked && !view.drag_suppressed {
@@ -485,7 +500,7 @@ pub fn steer(
             view.user_moved = true;
             look(&mut view.cam, motion.delta.x as f64, 0.0, c, s, 1.0);
         }
-    } else if left_drag || right_drag || view.captured {
+    } else if !big_map && (left_drag || right_drag || view.captured) {
         let d = motion.delta;
         if d != Vec2::ZERO {
             view.user_moved = true;
@@ -725,10 +740,26 @@ mod tests {
         assert!(s.conflicts("forward").iter().any(|c| c == "back"));
         let back_idx = s.ordered_keys().iter().position(|k| k == "back").unwrap();
         s.line = crate::ui::settings::LINES.len() + back_idx;
-        assert!(s.reset_selected_key(&defs));
+        assert!(s.reset_selected(&defs));
         assert_eq!(s.keys.get("back"), Some(&KeyCode::KeyS));
+        assert!(!s.reset_selected(&defs));
+        // Del/reset also restores numeric settings (e.g. FOV back to None) and scrolled section_of stays accurate
+        s.line = 4; // field of view
+        assert!(s.change(1.0, false, &defs));
+        assert!(s.fov.is_some());
+        assert!(s.reset_selected(&defs));
+        assert!(s.fov.is_none());
+        assert!(!s.reset_selected(&defs));
+        // slider at its minimum bound reports no change instead of saving redundantly
+        s.line = 0;
+        s.volume = defs.ui.volume[0];
+        assert!(!s.change(-1.0, false, &defs));
+        assert!(s.reset_selected(&defs));
         assert_eq!(crate::ui::settings::section_before(0, &s.ordered_keys()), Some("AUDIO"));
         assert_eq!(crate::ui::settings::section_before(2, &s.ordered_keys()), Some("CAMERA & DISPLAY"));
+        assert_eq!(crate::ui::settings::section_of(1, &s.ordered_keys()), "AUDIO");
+        assert_eq!(crate::ui::settings::section_of(5, &s.ordered_keys()), "CAMERA & DISPLAY");
+        assert_eq!(crate::ui::settings::section_of(crate::ui::settings::LINES.len() + 2, &s.ordered_keys()), "CONTROLS — MOVEMENT");
 
         let n = s.lines(&defs).len();
         assert_eq!(crate::ui::settings::section_before(n - 1, &s.ordered_keys()), Some("RESET"));
@@ -796,5 +827,41 @@ mod tests {
         let pixels = bytes.as_chunks::<4>().0;
         assert!(pixels.iter().any(|px| px[0] > 240 && px[3] == 255));
         assert!(pixels.iter().any(|px| px[0] < 30 && px[3] > 200));
+    }
+
+    #[test]
+    fn level_push_out_slides_along_walls_and_ignores_ceilings_and_misses() {
+        let mut wall = render_kit::Mesh::default();
+        // vertical wall on x = 0.0, y in [-2, 2], z in [0, 3]
+        wall.positions.extend_from_slice(&[
+            [0.0, -2.0, 0.0], [0.0, 2.0, 0.0], [0.0, 2.0, 3.0],
+            [0.0, -2.0, 0.0], [0.0, 2.0, 3.0], [0.0, -2.0, 3.0],
+        ]);
+        // horizontal ceiling slab at z = 1.80, x in [-5, -1], y in [-2, 2]
+        wall.positions.extend_from_slice(&[
+            [-5.0, -2.0, 1.8], [-1.0, -2.0, 1.8], [-1.0, 2.0, 1.8],
+            [-5.0, -2.0, 1.8], [-1.0, 2.0, 1.8], [-5.0, 2.0, 1.8],
+        ]);
+        let solids = Solids::new(&[&wall], 4.0);
+        let r = 0.25;
+        // approaching the vertical wall from -x pushes smoothly back to -r without altering z
+        let pushed = solids.push_out([-0.10, 0.0, 1.0], r, true);
+        assert!((pushed[0] + r).abs() < 1e-5 && pushed[1].abs() < 1e-5 && (pushed[2] - 1.0).abs() < 1e-9);
+        // grazing directly under the horizontal ceiling (dz = 0.20 < r) must NOT eject sideways
+        let under = solids.push_out([-3.0, 0.0, 1.60], r, true);
+        assert!((under[0] + 3.0).abs() < 1e-6 && under[1].abs() < 1e-6);
+        // diagonally outside the ceiling's edge (3D dist = hypot(0.20, 0.20) = 0.283 > r = 0.25) must NOT push at all
+        let miss = solids.push_out([-0.80, 0.0, 1.60], r, true);
+        assert!((miss[0] + 0.80).abs() < 1e-6 && miss[1].abs() < 1e-6);
+    }
+
+    #[test]
+    fn video_next_slot_checks_dirs_and_mp4s() {
+        let tmp = std::env::temp_dir().join(format!("mapview_vid_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("video-1")).unwrap();
+        std::fs::write(tmp.join("video-2.mp4"), b"").unwrap();
+        assert_eq!(crate::ui::video::next_video(&tmp), 3);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

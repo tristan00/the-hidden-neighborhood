@@ -91,6 +91,11 @@ pub fn section_before(i: usize, ordered_keys: &[String]) -> Option<&'static str>
     None
 }
 
+/// active category heading containing settings row `i`
+pub fn section_of(i: usize, ordered_keys: &[String]) -> &'static str {
+    (0..=i).rev().find_map(|row| section_before(row, ordered_keys)).unwrap_or("SETTINGS")
+}
+
 /// compact 10-cell bar gauge for numeric settings
 pub fn gauge(value: f64, lo: f64, hi: f64) -> String {
     let frac = if hi > lo { ((value - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 };
@@ -320,13 +325,28 @@ impl Settings {
         let u = &d.ui;
         // ranges are [least, most, step]
         let range = |v: f64, r: [f64; 3]| (v + step * r[2]).clamp(r[0], r[1]);
+        let nudge = |slot: &mut f64, r: [f64; 3]| {
+            let next = range(*slot, r);
+            if (next - *slot).abs() <= 1e-9 {
+                return false;
+            }
+            *slot = next;
+            true
+        };
         match LINES.get(self.line).copied() {
-            Some("audio volume") => self.volume = range(self.volume, u.volume),
-            Some("ambient volume") => self.ambient_volume = range(self.ambient_volume, u.volume),
-            Some("mouse sensitivity") => self.sensitivity = range(self.sensitivity, u.sensitivity),
+            Some("audio volume") => return nudge(&mut self.volume, u.volume),
+            Some("ambient volume") => return nudge(&mut self.ambient_volume, u.volume),
+            Some("mouse sensitivity") => return nudge(&mut self.sensitivity, u.sensitivity),
             Some("invert mouse Y") => self.invert_y = !self.invert_y,
-            Some("field of view") => self.fov = Some(range(self.fov.unwrap_or(d.camera.fov), u.fov)),
-            Some("interface scale") => self.ui_scale = range(self.ui_scale, u.ui_scale),
+            Some("field of view") => {
+                let cur = self.fov.unwrap_or(d.camera.fov);
+                let next = range(cur, u.fov);
+                if self.fov.is_some() && (next - cur).abs() <= 1e-9 {
+                    return false;
+                }
+                self.fov = Some(next);
+            }
+            Some("interface scale") => return nudge(&mut self.ui_scale, u.ui_scale),
             Some("vsync") => self.vsync = !self.vsync,
             Some("fullscreen") => self.fullscreen = !self.fullscreen,
             _ => {
@@ -357,15 +377,46 @@ impl Settings {
         true
     }
 
-    /// restores the currently selected keybinding row to its default from defs/render/controls.toml
-    pub fn reset_selected_key(&mut self, d: &Defs) -> bool {
-        if self.line < LINES.len() {
+    /// restores the currently selected setting or keybinding row to its default from `Settings::defaults`
+    pub fn reset_selected(&mut self, d: &Defs) -> bool {
+        let Ok(def) = Settings::defaults(d) else { return false };
+        let reset_f64 = |slot: &mut f64, target: f64| {
+            if (*slot - target).abs() <= 1e-9 {
+                return false;
+            }
+            *slot = target;
+            true
+        };
+        let reset_eq = |slot: &mut bool, target: bool| {
+            if *slot == target {
+                return false;
+            }
+            *slot = target;
+            true
+        };
+        match LINES.get(self.line).copied() {
+            Some("audio volume") => return reset_f64(&mut self.volume, def.volume),
+            Some("ambient volume") => return reset_f64(&mut self.ambient_volume, def.ambient_volume),
+            Some("mouse sensitivity") => return reset_f64(&mut self.sensitivity, def.sensitivity),
+            Some("invert mouse Y") => return reset_eq(&mut self.invert_y, def.invert_y),
+            Some("field of view") => {
+                if self.fov == def.fov {
+                    return false;
+                }
+                self.fov = def.fov;
+                return true;
+            }
+            Some("interface scale") => return reset_f64(&mut self.ui_scale, def.ui_scale),
+            Some("vsync") => return reset_eq(&mut self.vsync, def.vsync),
+            Some("fullscreen") => return reset_eq(&mut self.fullscreen, def.fullscreen),
+            _ => {}
+        }
+        let ordered = self.ordered_keys();
+        let Some(action) = ordered.get(self.line - LINES.len()) else { return false };
+        let Some(&def_key) = def.keys.get(action) else { return false };
+        if self.keys.get(action) == Some(&def_key) {
             return false;
         }
-        let idx = self.line - LINES.len();
-        let ordered = self.ordered_keys();
-        let Some(action) = ordered.get(idx) else { return false };
-        let Some(def_key) = d.controls.keys.get(action).and_then(|n| key_named(n)) else { return false };
         self.keys.insert(action.clone(), def_key);
         true
     }
@@ -515,13 +566,18 @@ pub fn keys(
     }
     if s.line != prev_line {
         s.confirm_reset = false;
+        sound.write(audio::Play::ui_soft("click", 0.35));
     }
-    if (keys.just_pressed(KeyCode::Backspace) || keys.just_pressed(KeyCode::Delete)) && s.reset_selected_key(&defs) {
+    if (keys.just_pressed(KeyCode::Backspace) || keys.just_pressed(KeyCode::Delete)) && s.reset_selected(&defs) {
         save(&s);
+        if let Ok(mut w) = windows.single_mut() {
+            apply(&s, &mut w);
+        }
         sound.write(audio::Play::ui("click"));
         return;
     }
     let enter = keys.just_pressed(KeyCode::Enter);
+    let fresh_lr = keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::ArrowLeft);
     let step = if enter || rep == Some(KeyCode::ArrowRight) {
         1.0
     } else if rep == Some(KeyCode::ArrowLeft) {
@@ -529,12 +585,10 @@ pub fn keys(
     } else {
         return;
     };
+    let is_slider = matches!(LINES.get(s.line).copied(), Some("audio volume" | "ambient volume" | "mouse sensitivity" | "field of view" | "interface scale"));
     // only allow held ArrowLeft/ArrowRight repeat on numeric sliders, never toggles or rebinds
-    if !enter && !keys.just_pressed(KeyCode::ArrowRight) && !keys.just_pressed(KeyCode::ArrowLeft) {
-        let is_slider = matches!(LINES.get(s.line).copied(), Some("audio volume" | "ambient volume" | "mouse sensitivity" | "field of view" | "interface scale"));
-        if !is_slider {
-            return;
-        }
+    if !enter && !fresh_lr && !is_slider {
+        return;
     }
     if s.change(step, enter, &defs) {
         save(&s);
@@ -542,6 +596,8 @@ pub fn keys(
             apply(&s, &mut w);
         }
         sound.write(audio::Play::ui("click"));
+    } else if fresh_lr && is_slider {
+        sound.write(audio::Play::ui_soft("ui_deny", 0.45));
     }
 }
 
