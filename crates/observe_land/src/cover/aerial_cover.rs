@@ -172,21 +172,28 @@ fn max_filter(v: &[f32], n: usize, k: usize) -> Vec<f32> {
     out
 }
 
-/// Otsu's threshold over finite values
-fn otsu(v: &[f32], bins: usize) -> Option<f64> {
-    let xs: Vec<f64> = v.iter().filter(|x| !x.is_nan()).map(|x| *x as f64).collect();
-    if xs.is_empty() {
-        return None;
+/// Otsu's threshold over finite values (optionally masked by `within`), without allocating a copy
+fn otsu(v: &[f32], within: Option<&[bool]>, bins: usize) -> (Option<f64>, usize) {
+    let (mut lo, mut hi, mut n) = (f64::MAX, f64::MIN, 0usize);
+    for (i, &x) in v.iter().enumerate() {
+        if within.is_none_or(|m| m[i]) && !x.is_nan() {
+            let xf = x as f64;
+            lo = lo.min(xf);
+            hi = hi.max(xf);
+            n += 1;
+        }
     }
-    let (lo, hi) = xs.iter().fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(*x), b.max(*x)));
-    if hi <= lo {
-        return None;
+    if n == 0 || hi <= lo {
+        return (None, n);
     }
     let mut h = vec![0f64; bins];
-    for x in &xs {
-        h[(((x - lo) / (hi - lo)) * (bins - 1) as f64).round() as usize] += 1.0;
+    let scale = (bins - 1) as f64 / (hi - lo);
+    for (i, &x) in v.iter().enumerate() {
+        if within.is_none_or(|m| m[i]) && !x.is_nan() {
+            h[((x as f64 - lo) * scale).round() as usize] += 1.0;
+        }
     }
-    let total = xs.len() as f64;
+    let total = n as f64;
     let sum: f64 = h.iter().enumerate().map(|(i, c)| i as f64 * c).sum();
     let (mut wb, mut sb, mut best, mut at) = (0.0, 0.0, -1.0, 0);
     for (i, c) in h.iter().enumerate() {
@@ -202,7 +209,7 @@ fn otsu(v: &[f32], bins: usize) -> Option<f64> {
             at = i;
         }
     }
-    Some(lo + (at as f64 + 0.5) / (bins - 1) as f64 * (hi - lo))
+    (Some(lo + (at as f64 + 0.5) / (bins - 1) as f64 * (hi - lo)), n)
 }
 
 pub fn run(w: &mut World) -> Result<()> {
@@ -265,14 +272,14 @@ pub fn run(w: &mut World) -> Result<()> {
             Bound::Num(x) => Some(*x),
             Bound::Word(s) if s == "otsu" || s == "otsu_within" => {
                 let Some(v) = layers.get(layer) else { return Ok(None) };
-                let vals: Vec<f32> = match (s.as_str(), within) {
-                    ("otsu_within", Some(m)) => v.iter().zip(m).filter(|(_, ok)| **ok).map(|(x, _)| *x).collect(),
+                let mask = match (s.as_str(), within) {
+                    ("otsu_within", Some(m)) => Some(m),
                     ("otsu_within", None) => bail!("aerial_cover: {c}.{layer} uses otsu_within but has no categorical condition"),
-                    _ => v.clone(),
+                    _ => None,
                 };
-                let t = otsu(&vals, d.otsu_bins);
+                let (t, count) = otsu(v, mask, d.otsu_bins);
                 if let Some(t) = t {
-                    w.ledger.param(&format!("aerial_cover.{c}.{layer}"), serde_json::json!(t), true, vals.iter().filter(|x| !x.is_nan()).count());
+                    w.ledger.param(&format!("aerial_cover.{c}.{layer}"), serde_json::json!(t), true, count);
                 }
                 t
             }
@@ -306,7 +313,13 @@ pub fn run(w: &mut World) -> Result<()> {
             }
             is.push((l.clone(), vals));
         }
-        let within: Option<Vec<bool>> = (!is.is_empty() && usable).then(|| (0..n * n).map(|k| is.iter().all(|(l, vals): &(String, Vec<f32>)| vals.contains(&layers[l][k]))).collect());
+        let needs_within = c.range.values().any(|[a, b]| {
+            matches!(a, Bound::Word(s) if s == "otsu_within") || matches!(b, Bound::Word(s) if s == "otsu_within")
+        });
+        let within: Option<Vec<bool>> = (needs_within && !is.is_empty() && usable).then(|| {
+            let slices: Vec<(&[f32], &[f32])> = is.iter().map(|(l, vals)| (layers[l].as_slice(), vals.as_slice())).collect();
+            (0..n * n).map(|k| slices.iter().all(|(v, vals)| vals.contains(&v[k]))).collect()
+        });
         let mut rng = vec![];
         if usable {
             for (l, [a, b]) in &c.range {

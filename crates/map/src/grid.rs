@@ -34,10 +34,10 @@ impl Mask {
         k
     }
     pub fn and(&self, o: &Mask) -> Mask {
-        Mask { v: self.v.iter().zip(&o.v).map(|(a, b)| *a && *b).collect(), ..self.clone() }
+        Mask { nx: self.nx, ny: self.ny, x0: self.x0, y0: self.y0, cell: self.cell, v: self.v.iter().zip(&o.v).map(|(a, b)| *a && *b).collect() }
     }
     pub fn or(&self, o: &Mask) -> Mask {
-        Mask { v: self.v.iter().zip(&o.v).map(|(a, b)| *a || *b).collect(), ..self.clone() }
+        Mask { nx: self.nx, ny: self.ny, x0: self.x0, y0: self.y0, cell: self.cell, v: self.v.iter().zip(&o.v).map(|(a, b)| *a || *b).collect() }
     }
     pub fn count(&self) -> usize {
         self.v.iter().filter(|x| **x).count()

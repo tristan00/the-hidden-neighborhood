@@ -102,6 +102,8 @@ pub struct Agent {
     pub prestige: i32,
     /// tucked out of sight inside a concealed den during off-hours sleep or hiding
     pub sheltered: bool,
+    /// precomputed `10 * log10(mass / person_kg)` for O(1) footstep dB
+    pub(crate) mass_step_db: f64,
 }
 
 impl Agent {
@@ -247,6 +249,8 @@ pub struct Sim {
     pub(crate) home_things: Vec<Vec<usize>>,
     /// thing indices providing water
     pub(crate) water_things: Vec<usize>,
+    /// thing indices that can hold food (avoids scanning non-food props/doors in `find_food`)
+    pub(crate) food_things: Vec<usize>,
     /// homes with an active motion_light defence
     pub(crate) motion_light_homes: Vec<usize>,
     /// number of things currently flagged with a wild-animal mess
@@ -278,6 +282,7 @@ impl Sim {
         let mut sizes = Vec::with_capacity(layer.things.len());
         let mut home_things = vec![vec![]; layer.homes.len()];
         let mut water_things = vec![];
+        let mut food_things = vec![];
         for (idx, t) in layer.things.iter().enumerate() {
             let Some(k) = act::def().thing.get(&t.kind) else { bail!("game layer thing kind {:?} is not in defs/sim/act.toml", t.kind) };
             sizes.push((t.p, k.radius, k.height));
@@ -286,6 +291,9 @@ impl Sim {
             }
             if k.water {
                 water_things.push(idx);
+            }
+            if !k.food.is_empty() && k.portions > 0 {
+                food_things.push(idx);
             }
             thing_defs.push(k);
             things.push(ThingState { kind: t.kind.clone(), p: t.p, z: t.z, home: t.home, food: k.portions, lid: k.lid, tipped: false, mess: false, last_restock: i64::MIN });
@@ -375,6 +383,7 @@ impl Sim {
             building_windows,
             home_things,
             water_things,
+            food_things,
             motion_light_homes: vec![],
             mess_count: 0,
             last_restock_day: i64::MIN,
@@ -403,7 +412,8 @@ impl Sim {
         let mut b = Body::new(t, at, z);
         b.yaw = r.range(-std::f64::consts::PI, std::f64::consts::PI);
         let vit = Vitals::start(r.f(), r.f());
-        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_mark: 0.0, next_call: 0.0, next_contact: 0.0, next_defence: 0.0, society_role: kingdom::SocietyRole::Forager, prestige: 0, sheltered: false });
+        let mass_step_db = 10.0 * (b.t.mass / crate::senses::def().sound.person_kg).log10();
+        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_mark: 0.0, next_call: 0.0, next_contact: 0.0, next_defence: 0.0, society_role: kingdom::SocietyRole::Forager, prestige: 0, sheltered: false, mass_step_db });
         Ok(id as usize)
     }
 
@@ -563,10 +573,16 @@ impl Sim {
         for c in cmds {
             act::command(self, c);
         }
-        self.noises.retain(|n| now - n.t <= crate::senses::def().sight.think_s);
+        let think_s = crate::senses::def().sight.think_s;
+        let cut = self.noises.partition_point(|n| now - n.t > think_s);
+        if cut > 0 {
+            self.noises.drain(..cut);
+        }
         let dark = self.clock.dark();
         let mut extra_grid: Option<LightGrid> = None;
         let empty_grid = LightGrid::new(&[], 1.0);
+        let mut max_noise_db: Option<f64> = None;
+        let mut noise_seen_len = 0usize;
         let mut agent_index = self.agent_index.take().unwrap_or_else(|| perceive::AgentIndex::build(&self.agents, crate::senses::def().sight.reach_m));
         let mut nav = self.nav.take();
         for i in 0..self.agents.len() {
@@ -616,7 +632,23 @@ impl Sim {
                     } else {
                         &empty_grid
                     };
-                    perceive::think(self, i, extra, &agent_index);
+                    let max_db = match max_noise_db {
+                        Some(mut m) => {
+                            for n in &self.noises[noise_seen_len..] {
+                                m = m.max(n.db);
+                            }
+                            noise_seen_len = self.noises.len();
+                            max_noise_db = Some(m);
+                            m
+                        }
+                        None => {
+                            let m = self.noises.iter().map(|n| n.db).fold(f64::NEG_INFINITY, f64::max);
+                            noise_seen_len = self.noises.len();
+                            max_noise_db = Some(m);
+                            m
+                        }
+                    };
+                    perceive::think(self, i, extra, &agent_index, max_db);
                     // choosing a place looks at the grid (where a body can stand)
                     self.nav = nav.take();
                     choose::think(self, i);
@@ -633,10 +665,17 @@ impl Sim {
             let before = self.agents[i].body.p;
             let b = &self.agents[i].body;
             let still = geom::len(intent.dir) == 0.0 && !intent.jump && b.mode == body::Mode::Ground && b.speed == 0.0 && b.vz == 0.0;
-            let quiet = self.solids.dynamic.iter().all(|s| match s.form {
-                body::solids::Form::Line { a, b: e, .. } => geom::dist(geom::lerp(a, e, 0.5), b.p) > body::def().rest_m,
-                _ => false,
-            });
+            let quiet = self.solids.dynamic.is_empty() || {
+                let rest2 = body::def().rest_m * body::def().rest_m;
+                self.solids.dynamic.iter().all(|s| match s.form {
+                    body::solids::Form::Line { a, b: e, .. } => {
+                        let dx = (a[0] + e[0]) * 0.5 - b.p[0];
+                        let dy = (a[1] + e[1]) * 0.5 - b.p[1];
+                        dx * dx + dy * dy > rest2
+                    }
+                    _ => false,
+                })
+            };
             let ev = if still && quiet { vec![] } else { body::step(&mut self.agents[i].body, &intent, &self.solids, dt) };
             self.fence_crossed(before, i, &ev);
             self.after_step(i, &ev);
@@ -704,8 +743,7 @@ impl Sim {
         self.cameras_see(i);
         let a = &self.agents[i];
         if a.body.speed > 0.0 {
-            let surface = if a.body.on.is_some() { "roof" } else { self.senses.surfaces.at(a.body.p) };
-            let db = self.senses.steps(&a.body.t, a.body.gait, surface);
+            let db = self.senses.steps(a.mass_step_db, a.body.gait, a.body.p, a.body.on.is_some());
             // a body under the ground (in a drain or burrow) is heard at the nearest drain inlet
             let under = a.body.indoor.is_none() && a.body.z < self.solids.ground(a.body.p) - a.body.t.height;
             let at = if under { self.things.iter().filter(|t| t.kind == DRAIN_PORTAL).map(|t| t.p).min_by(|x, y| geom::dist(*x, a.body.p).total_cmp(&geom::dist(*y, a.body.p))).unwrap_or(a.body.p) } else { a.body.p };

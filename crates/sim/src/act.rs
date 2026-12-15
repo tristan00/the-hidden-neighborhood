@@ -517,7 +517,6 @@ pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
     let closed_share = crate::senses::def().smell.indoor_share;
     let open_cap = opens(&a.body.t.kind);
     let can_tip_mass = a.body.t.mass >= def().tip_kg;
-
     let mut best_local: Option<(f64, Target)> = None;
     let mut best_wide: Option<(f64, Target)> = None;
     let mut consider = |q: Pt, muffled: bool, tgt: Target| {
@@ -542,7 +541,8 @@ pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
             *slot = Some((sc, tgt));
         }
     };
-    for (k, t) in sim.things.iter().enumerate() {
+    for &k in &sim.food_things {
+        let t = &sim.things[k];
         if t.food == 0 {
             continue;
         }

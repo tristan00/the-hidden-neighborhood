@@ -16,7 +16,7 @@ use std::sync::mpsc::{channel, Receiver};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 pub struct Key {
-    pub name: String,
+    pub name: std::sync::Arc<str>,
     /// the measures in bins: height, crown, crown base, trunk
     pub bins: [i64; 4],
     pub tone: usize,
@@ -32,7 +32,7 @@ pub fn key(t: &Tree, d: &FloraDef) -> Key {
     let bin = |v: f64, step: f64| (v / step).round() as i64;
     let b = &d.bins;
     let tone = (place_hash(t.p, d.hash_salt) * d.tones.len() as f64) as usize % d.tones.len().max(1);
-    Key { name: format!("{}|{}|{}|{}|{}", t.genus, t.species, t.leaf, t.leaf_cycle, t.form), bins: [bin(t.height, b[0]), bin(t.crown, b[1]), bin(t.crown_base, b[2]), bin(t.trunk, b[3])], tone }
+    Key { name: format!("{}|{}|{}|{}|{}", t.genus, t.species, t.leaf, t.leaf_cycle, t.form).into(), bins: [bin(t.height, b[0]), bin(t.crown, b[1]), bin(t.crown_base, b[2]), bin(t.trunk, b[3])], tone }
 }
 
 /// the tree a key stands for: the first of its trees with its measures at the bins' centres
@@ -70,7 +70,7 @@ pub fn build(defs: &Defs, td: &TreeDef, fd: &FloraDef, t: &Tree, k: &Key, season
         e.0.append(&mut p.mesh);
         e.1.extend(s);
     }
-    let meshes = by_row.into_iter().filter(|(r, _)| !r.is_empty()).map(|(r, (m, s))| (r, crate::stream::mesh(&m, Some(&s)))).collect();
+    let meshes = by_row.into_iter().filter(|(r, _)| !r.is_empty()).map(|(r, (m, s))| (r, crate::stream::mesh(m, Some(&s)))).collect();
     Model { key: k.clone(), detail, meshes }
 }
 

@@ -62,9 +62,18 @@ impl Cover {
         let j1 = (((r.max().y + pad - self.y0) / self.cell).ceil().max(0.0) as usize).min(self.ny);
         let (nx, ny) = (i1.saturating_sub(i0), j1.saturating_sub(j0));
         let mut k = map::grid::Mask::empty(nx, ny, self.x0 + i0 as f64 * self.cell, self.y0 + j0 as f64 * self.cell, self.cell);
+        if ids.is_empty() {
+            return k;
+        }
+        let mut lut = [false; 256];
+        for id in ids {
+            lut[id as usize] = true;
+        }
         for j in 0..ny {
-            for i in 0..nx {
-                k.v[j * nx + i] = ids.contains(&self.class[(j0 + j) * self.nx + i0 + i]);
+            let src = &self.class[(j0 + j) * self.nx + i0..(j0 + j) * self.nx + i0 + nx];
+            let dst = &mut k.v[j * nx..(j + 1) * nx];
+            for (d, &c) in dst.iter_mut().zip(src) {
+                *d = lut[c as usize];
             }
         }
         k

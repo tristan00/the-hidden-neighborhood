@@ -73,10 +73,16 @@ fn same_vertex(v: &Vertices, a: usize, out: &Vertices, b: usize) -> bool {
     wa[0].to_bits() == wb[0].to_bits() && wa[1].to_bits() == wb[1].to_bits()
 }
 
-/// the mesh with each distinct vertex once and the triangles as indices
-pub fn indexed(v: &Vertices) -> Packed {
+#[inline]
+fn dedup_into(
+    v: &Vertices,
+    keys: impl ExactSizeIterator<Item = usize>,
+    hashes: Option<&[u64]>,
+    out: &mut Vertices,
+    local_idx: &mut Vec<u32>,
+) {
     const EMPTY: u64 = u64::MAX;
-    let n = v.positions.len();
+    let n = keys.len();
     let cap = (n * 2) / 3 + 1;
     // compact open-addressing table: each slot holds `(tag32 << 32) | out_idx` (8 B vs ~80 B for
     // storing 72-byte vertex keys inline in a HashMap)
@@ -84,23 +90,15 @@ pub fn indexed(v: &Vertices) -> Packed {
     let mut table = vec![EMPTY; table_len];
     let mut mask = table_len - 1;
     let mut grow_at = (table_len * 7) / 10;
-    let mut out = Vertices {
-        positions: Vec::with_capacity(cap),
-        normals: Vec::with_capacity(cap),
-        uvs: Vec::with_capacity(cap),
-        tangents: Vec::with_capacity(cap),
-        colours: Vec::with_capacity(cap),
-        wear: Vec::with_capacity(cap),
-    };
-    let mut indices = Vec::with_capacity(n);
-    for k in 0..n {
+    local_idx.reserve(n);
+    for k in keys {
         if out.positions.len() >= grow_at {
             table_len *= 2;
             mask = table_len - 1;
             grow_at = (table_len * 7) / 10;
             let mut next = vec![EMPTY; table_len];
             for idx in 0..out.positions.len() {
-                let h = vertex_hash(&out, idx);
+                let h = vertex_hash(out, idx);
                 let tag = h & 0xffff_ffff_0000_0000;
                 let mut slot = (h as usize) & mask;
                 while next[slot] != EMPTY {
@@ -110,7 +108,10 @@ pub fn indexed(v: &Vertices) -> Packed {
             }
             table = next;
         }
-        let h = vertex_hash(v, k);
+        let h = match hashes {
+            Some(hs) => hs[k],
+            None => vertex_hash(v, k),
+        };
         let tag = h & 0xffff_ffff_0000_0000;
         let mut slot = (h as usize) & mask;
         let i = loop {
@@ -128,13 +129,78 @@ pub fn indexed(v: &Vertices) -> Packed {
             }
             if (entry & 0xffff_ffff_0000_0000) == tag {
                 let idx = entry as u32;
-                if same_vertex(v, k, &out, idx as usize) {
+                if same_vertex(v, k, out, idx as usize) {
                     break idx;
                 }
             }
             slot = (slot + 1) & mask;
         };
-        indices.push(i);
+        local_idx.push(i);
+    }
+}
+
+fn empty_vertices(cap: usize) -> Vertices {
+    Vertices {
+        positions: Vec::with_capacity(cap),
+        normals: Vec::with_capacity(cap),
+        uvs: Vec::with_capacity(cap),
+        tangents: Vec::with_capacity(cap),
+        colours: Vec::with_capacity(cap),
+        wear: Vec::with_capacity(cap),
+    }
+}
+
+/// the mesh with each distinct vertex once and the triangles as indices; large meshes partition
+/// by top hash bits into L2-friendly shards deduplicated in parallel across all cores
+pub fn indexed(v: &Vertices) -> Packed {
+    let n = v.positions.len();
+    if n < 131_072 {
+        let cap = (n * 2) / 3 + 1;
+        let mut out = empty_vertices(cap);
+        let mut indices = Vec::with_capacity(n);
+        dedup_into(v, 0..n, None, &mut out, &mut indices);
+        return Packed { v: out, indices };
+    }
+    use rayon::prelude::*;
+    const SHARD_BITS: u32 = 6;
+    const SHARDS: usize = 1 << SHARD_BITS;
+    let shift = 64 - SHARD_BITS;
+    let hashes: Vec<u64> = (0..n).into_par_iter().map(|k| vertex_hash(v, k)).collect();
+    let mut counts = [0usize; SHARDS];
+    for &h in &hashes {
+        counts[(h >> shift) as usize] += 1;
+    }
+    let mut buckets: Vec<Vec<u32>> = counts.iter().map(|&c| Vec::with_capacity(c)).collect();
+    for (k, &h) in hashes.iter().enumerate() {
+        buckets[(h >> shift) as usize].push(k as u32);
+    }
+    let shards: Vec<(Vertices, Vec<u32>, Vec<u32>)> = buckets
+        .into_par_iter()
+        .map(|keys| {
+            let cap = (keys.len() * 2) / 3 + 1;
+            let mut out = empty_vertices(cap);
+            let mut local = Vec::with_capacity(keys.len());
+            dedup_into(v, keys.iter().map(|&k| k as usize), Some(&hashes), &mut out, &mut local);
+            (out, keys, local)
+        })
+        .collect();
+    drop(hashes);
+    let total_verts: usize = shards.iter().map(|(sv, _, _)| sv.positions.len()).sum();
+    let mut out = empty_vertices(total_verts);
+    let mut indices = vec![0u32; n];
+    let mut base = 0u32;
+    for (sv, keys, local) in shards {
+        let count = sv.positions.len() as u32;
+        out.positions.extend_from_slice(&sv.positions);
+        out.normals.extend_from_slice(&sv.normals);
+        out.uvs.extend_from_slice(&sv.uvs);
+        out.tangents.extend_from_slice(&sv.tangents);
+        out.colours.extend_from_slice(&sv.colours);
+        out.wear.extend_from_slice(&sv.wear);
+        for (&orig_k, &li) in keys.iter().zip(&local) {
+            indices[orig_k as usize] = base + li;
+        }
+        base += count;
     }
     Packed { v: out, indices }
 }

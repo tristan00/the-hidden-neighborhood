@@ -288,41 +288,48 @@ fn tangents(m: &Tris) -> Vec<[f32; 4]> {
     out
 }
 
-fn vertices(m: &Tris, sky: Option<&[f32]>) -> pack::Vertices {
+fn vertices(mut m: Tris, sky: Option<&[f32]>) -> pack::Vertices {
     let lut = srgb_lut();
-    // to_bevy([x, y, z]) == [x, z, -y]
-    let at = |v: &[f32; 3]| [v[0], v[2], -v[1]];
+    let tg = tangents(&m);
+    // to_bevy([x, y, z]) == [x, z, -y], applied in place so positions/normals/uvs/wear aren't cloned
+    let to_bevy_in_place = |v: &mut [f32; 3]| {
+        let [x, y, z] = *v;
+        *v = [x, z, -y];
+    };
     let rgb = |c: &[u8; 3], a: f32| [lut[c[0] as usize], lut[c[1] as usize], lut[c[2] as usize], a];
-    let (positions, normals, colours) = if m.positions.len() >= 65_536 {
+    let colours = if m.positions.len() >= 65_536 {
         use rayon::prelude::*;
-        let positions = m.positions.par_iter().map(at).collect();
-        let normals = m.normals.par_iter().map(at).collect();
-        let colours = match sky {
+        m.positions.par_iter_mut().for_each(to_bevy_in_place);
+        m.normals.par_iter_mut().for_each(to_bevy_in_place);
+        match sky {
             Some(s) => m.colours.par_iter().zip(s.par_iter()).map(|(c, &a)| rgb(c, a)).collect(),
             None => m.colours.par_iter().map(|c| rgb(c, 1.0)).collect(),
-        };
-        (positions, normals, colours)
+        }
     } else {
-        let colours = match sky {
+        m.positions.iter_mut().for_each(to_bevy_in_place);
+        m.normals.iter_mut().for_each(to_bevy_in_place);
+        match sky {
             Some(s) => m.colours.iter().zip(s).map(|(c, &a)| rgb(c, a)).collect(),
             None => m.colours.iter().map(|c| rgb(c, 1.0)).collect(),
-        };
-        (m.positions.iter().map(at).collect(), m.normals.iter().map(at).collect(), colours)
+        }
     };
-    pack::Vertices { positions, normals, uvs: m.uvs.clone(), tangents: tangents(m), colours, wear: m.wear.clone() }
+    pack::Vertices { positions: m.positions, normals: m.normals, uvs: m.uvs, tangents: tg, colours, wear: m.wear }
 }
 
 /// a chunk's triangles as an engine mesh: positions and vectors in the engine's axes, the colour
 /// linear with the sky seen in its alpha (`None` treats every vertex's sky as 1.0), a wall's wear
 /// and foot in the second uv set; packed for the GPU (pack.rs). The CPU copy is dropped once
 /// uploaded (RENDER_WORLD only)
-pub fn mesh(m: &Tris, sky: Option<&[f32]>) -> Mesh {
-    pack::indexed(&vertices(m, sky)).compressed()
+pub fn mesh(m: Tris, sky: Option<&[f32]>) -> Mesh {
+    let v = vertices(m, sky);
+    let packed = pack::indexed(&v);
+    drop(v);
+    packed.compressed()
 }
 
 /// fast GPU mesh for dynamic / frequently rebuilt geometry (animated figures, traffic, grass
 /// patches, below-ground cutouts): avoids per-frame vertex-dedup hashing and mesh compression
-pub fn dynamic_mesh(m: &Tris, sky: Option<&[f32]>) -> Mesh {
+pub fn dynamic_mesh(m: Tris, sky: Option<&[f32]>) -> Mesh {
     pack::dynamic(vertices(m, sky))
 }
 
@@ -335,32 +342,35 @@ pub fn spawn(mut commands: Commands, mut chunks: ResMut<Chunks>, defs: Res<Defs>
     let s = &defs.stream;
     let use_tiers = detail.tiers && !s.tiers.is_empty();
     let list = std::mem::take(&mut chunks.0);
-    // build and compress every chunk's GPU meshes (and distance tiers) in parallel, then drop the
-    // CPU Chunk resource so its triangle/sky buffers are freed right after upload
+    // consume chunks in parallel so each chunk's CPU triangle/sky buffers are freed immediately
+    // once packed into its GPU mesh(es), minimizing peak startup RAM
     let built: Vec<(String, [f64; 3], usize, Vec<(Mesh, Option<VisibilityRange>)>)> = list
-        .par_iter()
+        .into_par_iter()
         .map(|c| {
+            let Chunk { row, centre, tris, sky } = c;
+            let tri_count = tris.triangles();
             let mut entries = Vec::with_capacity(1 + if use_tiers { s.tiers.len() } else { 0 });
             if !use_tiers {
-                entries.push((mesh(&c.tris, Some(&c.sky)), None));
+                entries.push((mesh(tris, Some(&sky)), None));
             } else {
                 let near = s.tiers[0].from as f32;
                 let fade = s.fade as f32;
-                entries.push((mesh(&c.tris, Some(&c.sky)), Some(VisibilityRange { start_margin: 0.0..0.0, end_margin: near..near + fade, use_aabb: false })));
+                let mut tier_entries = Vec::with_capacity(s.tiers.len());
                 for (k, t) in s.tiers.iter().enumerate() {
-                    let (m, sky) = lod::cluster(&c.tris, &c.sky, t.cell);
+                    let (m, tsky) = lod::cluster(&tris, &sky, t.cell);
                     if m.is_empty() {
                         continue;
                     }
                     let from = t.from as f32;
                     let end = s.tiers.get(k + 1).map_or(f32::INFINITY, |n| n.from as f32);
-                    entries.push((mesh(&m, Some(&sky)), Some(VisibilityRange { start_margin: from..from + fade, end_margin: end..end + fade, use_aabb: false })));
+                    tier_entries.push((mesh(m, Some(&tsky)), Some(VisibilityRange { start_margin: from..from + fade, end_margin: end..end + fade, use_aabb: false })));
                 }
+                entries.push((mesh(tris, Some(&sky)), Some(VisibilityRange { start_margin: 0.0..0.0, end_margin: near..near + fade, use_aabb: false })));
+                entries.extend(tier_entries);
             }
-            (c.row.clone(), c.centre, c.tris.triangles(), entries)
+            (row, centre, tri_count, entries)
         })
         .collect();
-    drop(list);
     commands.remove_resource::<Chunks>();
     for (row, centre, tris, entries) in built {
         let place = Transform::from_translation(to_bevy(centre));

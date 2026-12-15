@@ -135,12 +135,12 @@ pub enum Shape {
 
 /// whether a point (x along the midrib from the base, 0-1; y across, in leaf lengths) is on the
 /// leaf, and how far from its midrib towards its edge (0-1)
-fn on_leaf(shape: Shape, x: f32, y: f32, teeth: f32) -> Option<f32> {
+#[inline]
+fn on_leaf(shape: Shape, x: f32, y: f32, teeth: f32, d: &LeafDef) -> Option<f32> {
     if !(0.0..=1.0).contains(&x) {
         return None;
     }
     let ay = y.abs();
-    let d = leaf_def();
     // half width at x along the blade, as a share of the length
     let half = match shape {
         Shape::Oval => d.oval.width * (PI * x).sin() * (1.0 - teeth * (x * d.oval.teeth).fract()),
@@ -158,33 +158,6 @@ fn on_leaf(shape: Shape, x: f32, y: f32, teeth: f32) -> Option<f32> {
         }
     };
     (ay < half).then(|| ay / half.max(f32::EPSILON))
-}
-
-fn leaves(l: &Layer, u: f32, v: f32, tile: [f32; 2], seed: u32) -> Option<Mark> {
-    let Layer::Leaves { shape, per_m, size, spread, vein, curl, teeth, relief, rough } = l else { unreachable!() };
-    let (cols, rows) = (count(tile[0], 1.0 / per_m, false), count(tile[1], 1.0 / per_m, false));
-    let (x, y) = (u * cols as f32, v * rows as f32);
-    let (ci, cj) = (x.floor() as i32, y.floor() as i32);
-    let (cw, ch) = (tile[0] / cols as f32, tile[1] / rows as f32);
-    let mut best: Option<(f32, f32)> = None;
-    // a leaf can reach over from neighbouring cells; 5x5 radius keeps large dense leaves unclipped
-    for dj in -2..=2 {
-        for di in -2..=2 {
-            let (i, j) = (ci + di, cj + dj);
-            let id = |k: u32| hash(i.rem_euclid(cols), j.rem_euclid(rows), seed * leaf_def().seed_stride + k);
-            let base = [(i as f32 + id(1)) * cw, (j as f32 + id(2)) * ch];
-            let turn = id(3) * TAU;
-            let d = [x * cw - base[0], y * ch - base[1]];
-            let (lx, ly) = ((d[0] * turn.cos() + d[1] * turn.sin()) / size, (-d[0] * turn.sin() + d[1] * turn.cos()) / size);
-            if let Some(edge) = on_leaf(*shape, lx, ly, *teeth) {
-                best = Some((edge, id(4)));
-            }
-        }
-    }
-    let (edge, id) = best?;
-    let midrib = if edge < *vein { 1.0 - 0.5 * (1.0 - edge / vein) } else { 1.0 };
-    let tone = (1.0 + (id - 0.5) * 2.0 * spread) * (1.0 - curl * edge) * midrib;
-    Some(Mark { tone, height: relief * (1.0 - edge), rough: Rough::Set(*rough) })
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -220,94 +193,153 @@ fn count(tile: f32, unit: f32, even: bool) -> i32 {
     }
 }
 
-/// what one layer does at a point: tone factor, relief added, roughness (set or added)
-struct Mark {
-    tone: f32,
-    height: f32,
-    rough: Rough,
-}
-
 enum Rough {
     Set(f32),
     Add(f32),
 }
 
-fn courses(l: &Layer, u: f32, v: f32, tile: [f32; 2], seed: u32) -> Mark {
-    let Layer::Courses { unit, joint, offset, spread, joint_tone, relief, bevel, profile, rough, odd } = l else { unreachable!() };
-    let rows = count(tile[1], unit[1], *offset != 0.0 || *odd > 0.0);
-    let y = v * rows as f32;
-    let row = y.floor() as i32;
-    // an odd course of other units (English bond's headers) lies unshifted
-    let alt = *odd > 0.0 && row.rem_euclid(2) == 1;
-    let cols = count(tile[0], if alt { *odd } else { unit[0] }, false);
-    let (w, h) = (tile[0] / cols as f32, tile[1] / rows as f32);
-    let shift = if alt || *odd > 0.0 { 0.0 } else { offset * row.rem_euclid(2) as f32 };
-    let x = u * cols as f32 + shift;
-    let col = x.floor() as i32;
-    let (fx, fy) = (x - col as f32, y - row as f32);
-    let id = hash(col.rem_euclid(cols), row.rem_euclid(rows), seed);
-    // how far inside the unit's face (m) along each axis; an axis without joints is all face
-    let inside = |f: f32, size: f32, j: f32| if j > 0.0 { smooth(j * 0.5, j * 0.5 + bevel, f.min(1.0 - f) * size) } else { 1.0 };
-    let face = inside(fx, w, joint[0]) * inside(fy, h, joint[1]);
-    let shape = match profile {
-        Profile::Flat => 1.0,
-        Profile::Lap => 1.0 - fy,
-        Profile::Barrel => (PI * fx).sin(),
-    };
-    let tone = 1.0 + (id - 0.5) * 2.0 * spread;
-    Mark { tone: tone * (joint_tone + (1.0 - joint_tone) * face), height: relief * face * shape, rough: Rough::Set(rough[1] + (rough[0] - rough[1]) * face) }
-}
-
-fn cellular(l: &Layer, u: f32, v: f32, tile: [f32; 2], seed: u32) -> Option<Mark> {
-    let Layer::Cells { per_m, jitter, joint, share, spread, joint_tone, relief, rough } = l else { unreachable!() };
-    let (fx, fy) = (count(tile[0], 1.0 / per_m, false), count(tile[1], 1.0 / per_m, false));
-    let c = cells(u, v, fx, fy, *jitter, seed);
-    if c.id > *share {
-        return None;
-    }
-    let size = tile[0] / fx as f32;
-    let face = if *joint > 0.0 { smooth(joint * 0.5, *joint, c.edge * size) } else { 1.0 };
-    // a stone is domed: highest at its seed
-    let dome = 1.0 - (c.near * size / (size * 0.5 + joint)).min(1.0);
-    let id = hash(c.id.to_bits() as i32, 0, seed);
-    let tone = 1.0 + (id - 0.5) * 2.0 * spread;
-    Some(Mark { tone: tone * (joint_tone + (1.0 - joint_tone) * face), height: relief * face * (0.5 + 0.5 * dome), rough: Rough::Set(rough[1] + (rough[0] - rough[1]) * face) })
-}
-
-fn noise(l: &Layer, u: f32, v: f32, tile: [f32; 2], seed: u32) -> Mark {
-    let Layer::Noise { size, octaves, tone, relief, rough } = l else { unreachable!() };
-    let (fx, fy) = (count(tile[0], *size, false), count(tile[1], *size, false));
-    let c = (fbm(u, v, fx, fy, *octaves, seed) - 0.5) * 2.0;
-    Mark { tone: 1.0 + c * tone, height: c * relief, rough: Rough::Add(c * rough) }
-}
-
 /// paints a texture, starting from the material's own roughness
 pub fn paint(t: &TextureDef, roughness: f32) -> Canvas {
     let n = t.pixels.max(1);
+    let inv_n = 1.0 / n as f32;
     let mut c = Canvas { n, tile: t.tile, tone: vec![1.0; n * n], height: vec![0.0; n * n], rough: vec![roughness; n * n], cover: t.cut.then(|| vec![0.0; n * n]) };
+    let apply = |c: &mut Canvas, at: usize, tone: f32, height: f32, rough: Rough| {
+        c.tone[at] *= tone;
+        c.height[at] += height;
+        c.rough[at] = match rough {
+            Rough::Set(r) => r,
+            Rough::Add(d) => c.rough[at] + d,
+        }
+        .clamp(0.0, 1.0);
+    };
     for (k, l) in t.layer.iter().enumerate() {
         let seed = k as u32;
-        for j in 0..n {
-            for i in 0..n {
-                let (u, v) = ((i as f32 + 0.5) / n as f32, (j as f32 + 0.5) / n as f32);
-                let m = match l {
-                    Layer::Courses { .. } => Some(courses(l, u, v, t.tile, seed)),
-                    Layer::Cells { .. } => cellular(l, u, v, t.tile, seed),
-                    Layer::Noise { .. } => Some(noise(l, u, v, t.tile, seed)),
-                    Layer::Leaves { .. } => leaves(l, u, v, t.tile, seed),
-                };
-                let Some(m) = m else { continue };
-                let at = j * n + i;
-                if let (Layer::Leaves { .. }, Some(cv)) = (l, c.cover.as_mut()) {
-                    cv[at] = 1.0;
+        match l {
+            Layer::Courses { unit, joint, offset, spread, joint_tone, relief, bevel, profile, rough, odd } => {
+                let rows = count(t.tile[1], unit[1], *offset != 0.0 || *odd > 0.0);
+                let h = t.tile[1] / rows as f32;
+                let cols_even = count(t.tile[0], unit[0], false);
+                let cols_odd = if *odd > 0.0 { count(t.tile[0], *odd, false) } else { cols_even };
+                let (w_even, w_odd) = (t.tile[0] / cols_even as f32, t.tile[0] / cols_odd as f32);
+                let inside = |f: f32, size: f32, j: f32| if j > 0.0 { smooth(j * 0.5, j * 0.5 + bevel, f.min(1.0 - f) * size) } else { 1.0 };
+                for j in 0..n {
+                    let v = (j as f32 + 0.5) * inv_n;
+                    let y = v * rows as f32;
+                    let row = y.floor() as i32;
+                    let fy = y - row as f32;
+                    let row_mod = row.rem_euclid(rows);
+                    let row_odd = row.rem_euclid(2) == 1;
+                    let alt = *odd > 0.0 && row_odd;
+                    let (cols, w) = if alt { (cols_odd, w_odd) } else { (cols_even, w_even) };
+                    let shift = if alt || *odd > 0.0 { 0.0 } else if row_odd { *offset } else { 0.0 };
+                    let face_y = inside(fy, h, joint[1]);
+                    let base_at = j * n;
+                    for i in 0..n {
+                        let u = (i as f32 + 0.5) * inv_n;
+                        let x = u * cols as f32 + shift;
+                        let col = x.floor() as i32;
+                        let fx = x - col as f32;
+                        let id = hash(col.rem_euclid(cols), row_mod, seed);
+                        let face = inside(fx, w, joint[0]) * face_y;
+                        let shape = match profile {
+                            Profile::Flat => 1.0,
+                            Profile::Lap => 1.0 - fy,
+                            Profile::Barrel => (PI * fx).sin(),
+                        };
+                        let tone = (1.0 + (id - 0.5) * 2.0 * spread) * (joint_tone + (1.0 - joint_tone) * face);
+                        apply(&mut c, base_at + i, tone, relief * face * shape, Rough::Set(rough[1] + (rough[0] - rough[1]) * face));
+                    }
                 }
-                c.tone[at] *= m.tone;
-                c.height[at] += m.height;
-                c.rough[at] = match m.rough {
-                    Rough::Set(r) => r,
-                    Rough::Add(d) => c.rough[at] + d,
+            }
+            Layer::Cells { per_m, jitter, joint, share, spread, joint_tone, relief, rough } => {
+                let (fx, fy) = (count(t.tile[0], 1.0 / per_m, false), count(t.tile[1], 1.0 / per_m, false));
+                let size = t.tile[0] / fx as f32;
+                let dome_den = size * 0.5 + joint;
+                for j in 0..n {
+                    let v = (j as f32 + 0.5) * inv_n;
+                    let base_at = j * n;
+                    for i in 0..n {
+                        let u = (i as f32 + 0.5) * inv_n;
+                        let cell = cells(u, v, fx, fy, *jitter, seed);
+                        if cell.id > *share {
+                            continue;
+                        }
+                        let face = if *joint > 0.0 { smooth(joint * 0.5, *joint, cell.edge * size) } else { 1.0 };
+                        let dome = 1.0 - (cell.near * size / dome_den).min(1.0);
+                        let id = hash(cell.id.to_bits() as i32, 0, seed);
+                        let tone = (1.0 + (id - 0.5) * 2.0 * spread) * (joint_tone + (1.0 - joint_tone) * face);
+                        apply(&mut c, base_at + i, tone, relief * face * (0.5 + 0.5 * dome), Rough::Set(rough[1] + (rough[0] - rough[1]) * face));
+                    }
                 }
-                .clamp(0.0, 1.0);
+            }
+            Layer::Noise { size, octaves, tone, relief, rough } => {
+                let (fx, fy) = (count(t.tile[0], *size, false), count(t.tile[1], *size, false));
+                for j in 0..n {
+                    let v = (j as f32 + 0.5) * inv_n;
+                    let base_at = j * n;
+                    for i in 0..n {
+                        let u = (i as f32 + 0.5) * inv_n;
+                        let val = (fbm(u, v, fx, fy, *octaves, seed) - 0.5) * 2.0;
+                        apply(&mut c, base_at + i, 1.0 + val * tone, val * relief, Rough::Add(val * rough));
+                    }
+                }
+            }
+            Layer::Leaves { shape, per_m, size, spread, vein, curl, teeth, relief, rough } => {
+                let ld = leaf_def();
+                let (cols, rows) = (count(t.tile[0], 1.0 / per_m, false), count(t.tile[1], 1.0 / per_m, false));
+                let (cw, ch) = (t.tile[0] / cols as f32, t.tile[1] / rows as f32);
+                let inv_size = 1.0 / *size;
+                let seed_base = seed * ld.seed_stride;
+                // precompute per-cell leaf offset, orientation (cos/sin) and tone id once per layer
+                let mut grid = Vec::with_capacity((cols * rows) as usize);
+                for rj in 0..rows {
+                    for ri in 0..cols {
+                        let ox = hash(ri, rj, seed_base + 1);
+                        let oy = hash(ri, rj, seed_base + 2);
+                        let (st, ct) = (hash(ri, rj, seed_base + 3) * TAU).sin_cos();
+                        let id4 = hash(ri, rj, seed_base + 4);
+                        grid.push((ox, oy, ct, st, id4));
+                    }
+                }
+                for j in 0..n {
+                    let v = (j as f32 + 0.5) * inv_n;
+                    let y = v * rows as f32;
+                    let cj = y.floor() as i32;
+                    let py = y * ch;
+                    let base_at = j * n;
+                    for i in 0..n {
+                        let u = (i as f32 + 0.5) * inv_n;
+                        let x = u * cols as f32;
+                        let ci = x.floor() as i32;
+                        let px = x * cw;
+                        let mut best: Option<(f32, f32)> = None;
+                        // a leaf can reach over from neighbouring cells; 5x5 radius keeps large dense leaves unclipped
+                        for dj in -2..=2 {
+                            let gj = cj + dj;
+                            let rj = gj.rem_euclid(rows) as usize;
+                            let row_off = rj * cols as usize;
+                            for di in -2..=2 {
+                                let gi = ci + di;
+                                let ri = gi.rem_euclid(cols) as usize;
+                                let (ox, oy, ct, st, id4) = grid[row_off + ri];
+                                let dx = px - (gi as f32 + ox) * cw;
+                                let dy = py - (gj as f32 + oy) * ch;
+                                let (lx, ly) = ((dx * ct + dy * st) * inv_size, (-dx * st + dy * ct) * inv_size);
+                                if let Some(edge) = on_leaf(*shape, lx, ly, *teeth, ld) {
+                                    best = Some((edge, id4));
+                                }
+                            }
+                        }
+                        let Some((edge, id)) = best else { continue };
+                        let at = base_at + i;
+                        if let Some(cv) = c.cover.as_mut() {
+                            cv[at] = 1.0;
+                        }
+                        let midrib = if edge < *vein { 1.0 - 0.5 * (1.0 - edge / vein) } else { 1.0 };
+                        let tone = (1.0 + (id - 0.5) * 2.0 * spread) * (1.0 - curl * edge) * midrib;
+                        apply(&mut c, at, tone, relief * (1.0 - edge), Rough::Set(*rough));
+                    }
+                }
             }
         }
     }

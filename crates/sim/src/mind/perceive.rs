@@ -100,7 +100,7 @@ impl AgentIndex {
     }
 }
 
-pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex) {
+pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex, max_noise_db: f64) {
     let sd = &senses::def().sight;
     let kd = kingdom::def();
     let now = sim.now();
@@ -165,52 +165,54 @@ pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex) {
     };
     let hear_thresh = ambient + me.body.t.hearing_db;
     let rally_m2 = kd.rally_m * kd.rally_m;
-    for n in &sim.noises {
-        if n.by == me.id {
-            continue;
-        }
-        let facade = if n.indoor != indoor { snd.facade_db } else { 0.0 };
-        let margin = n.db - facade - hear_thresh;
-        if margin <= 0.0 {
-            continue;
-        }
-        let dx = n.p[0] - eye[0];
-        let dy = n.p[1] - eye[1];
-        let d2 = dx * dx + dy * dy;
-        // exact squared-distance precheck before log10: 20*log10(d) < margin <=> d^2 < 10^(margin/10)
-        if (margin <= 10.0 && d2 >= 10.0)
-            || (margin <= 20.0 && d2 >= 100.0)
-            || (margin <= 30.0 && d2 >= 1000.0)
-            || (margin <= 40.0 && d2 >= 10000.0)
-        {
-            continue;
-        }
-        let level = n.db - 20.0 * d2.max(1.0).sqrt().log10() - facade;
-        if level > hear_thresh {
-            *aware.entry(n.by).or_insert(0.0) += def().threat.heard;
-            if wild && my_kingdom.is_some() && n.kingdom == my_kingdom {
-                match n.kind {
-                    NoiseKind::Alarm => {
-                        if let Some(tid) = n.threat.filter(|&tid| tid != me.id) {
-                            let e = aware.entry(tid).or_insert(0.0);
-                            *e = e.max(kd.alarm_aware);
-                        }
-                    }
-                    NoiseKind::Call if !asleep && me.mind.threat.is_none() && now >= me.mind.hide_until => {
-                        let caller_ruler = sim.agents.get(n.by as usize).is_some_and(|c| c.society_role == kingdom::SocietyRole::Ruler);
-                        let lim2 = if caller_ruler { rally_m2 * kd.ruler_rally_mult * kd.ruler_rally_mult } else { rally_m2 };
-                        if d2 <= lim2 {
-                            if rally.is_none() {
-                                rallied = true;
-                            }
-                            rally = Some((n.p, now + kd.rally_s));
+    if max_noise_db > hear_thresh {
+        for n in &sim.noises {
+            if n.by == me.id {
+                continue;
+            }
+            let facade = if n.indoor != indoor { snd.facade_db } else { 0.0 };
+            let margin = n.db - facade - hear_thresh;
+            if margin <= 0.0 {
+                continue;
+            }
+            let dx = n.p[0] - eye[0];
+            let dy = n.p[1] - eye[1];
+            let d2 = dx * dx + dy * dy;
+            // exact squared-distance precheck before log10: 20*log10(d) < margin <=> d^2 < 10^(margin/10)
+            if (margin <= 10.0 && d2 >= 10.0)
+                || (margin <= 20.0 && d2 >= 100.0)
+                || (margin <= 30.0 && d2 >= 1000.0)
+                || (margin <= 40.0 && d2 >= 10000.0)
+            {
+                continue;
+            }
+            let level = n.db - 20.0 * d2.max(1.0).sqrt().log10() - facade;
+            if level > hear_thresh {
+                *aware.entry(n.by).or_insert(0.0) += def().threat.heard;
+                if wild && my_kingdom.is_some() && n.kingdom == my_kingdom {
+                    match n.kind {
+                        NoiseKind::Alarm => {
                             if let Some(tid) = n.threat.filter(|&tid| tid != me.id) {
                                 let e = aware.entry(tid).or_insert(0.0);
                                 *e = e.max(kd.alarm_aware);
                             }
                         }
+                        NoiseKind::Call if !asleep && me.mind.threat.is_none() && now >= me.mind.hide_until => {
+                            let caller_ruler = sim.agents.get(n.by as usize).is_some_and(|c| c.society_role == kingdom::SocietyRole::Ruler);
+                            let lim2 = if caller_ruler { rally_m2 * kd.ruler_rally_mult * kd.ruler_rally_mult } else { rally_m2 };
+                            if d2 <= lim2 {
+                                if rally.is_none() {
+                                    rallied = true;
+                                }
+                                rally = Some((n.p, now + kd.rally_s));
+                                if let Some(tid) = n.threat.filter(|&tid| tid != me.id) {
+                                    let e = aware.entry(tid).or_insert(0.0);
+                                    *e = e.max(kd.alarm_aware);
+                                }
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
         }
