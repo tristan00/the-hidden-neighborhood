@@ -23,7 +23,7 @@ use map::grid::Mask;
 use map::gx::{self, P};
 use observe::world::World;
 use anyhow::Result;
-use geo::{Area, Contains};
+use geo::{Area, Contains, Intersects};
 use serde::Deserialize;
 use std::collections::VecDeque;
 
@@ -261,18 +261,22 @@ pub fn run(w: &mut World) -> Result<()> {
         roof.fill(&near, false);
     }
     // mapped roads and railways (pavement, vehicles, rolling stock) never become seen buildings
+    let mut corridors = vec![];
     for cor in [&d.road, &d.rail] {
         for c in w.facts.get(&cor.kind) {
             if cor.off_ground.iter().any(|k| c.s(k).is_some_and(|v| !v.eq_ignore_ascii_case("no"))) {
                 continue;
             }
             if let Some(l) = c.line() {
-                roof.fill(&gx::strip(l, cor.clear, cor.clear), false);
+                let s = gx::strip(l, cor.clear, cor.clear);
+                roof.fill(&s, false);
+                corridors.push(s);
             }
         }
     }
     let roof = roof.open(d.open_m);
     let streets: Vec<Vec<P>> = w.facts.get(&d.rect.street_kind).iter().filter_map(|c| c.line().cloned()).collect();
+    let n_mapped = w.bld.len();
     let (mut n, mut not_planar, mut not_boxy, mut rect, mut sheds, mut splits) = (0, 0, 0, 0, 0, 0);
     let mut k = 0;
     for part in roof.parts() {
@@ -314,12 +318,23 @@ pub fn run(w: &mut World) -> Result<()> {
                     height = Some(hs[hs.len() / 2]);
                 }
             }
+            // an earlier seen building's rectified box may have expanded onto this piece's cells
+            let mut poly = poly;
+            for b in &w.bld[n_mapped..] {
+                if poly.intersects(&b.poly) {
+                    poly = gx::clean(gx::minus(&poly, &b.poly));
+                }
+            }
+            if poly.unsigned_area() < d.min_area {
+                continue;
+            }
+            let clear = |cand: &geo::MultiPolygon| !w.bld.iter().any(|b| cand.intersects(&b.poly)) && !corridors.iter().any(|s| cand.intersects(s));
             let shape = match rectified(&poly, &d.rect, &streets) {
-                Some(r) => {
+                Some(r) if clear(&r) => {
                     rect += 1;
                     r
                 }
-                None => poly,
+                _ => poly,
             };
             let c = Claim { source: d.source.clone(), unit: d.source.clone(), fid: format!("{k}"), kind: "building".into(), geom: Geom::Area(shape), attrs: Default::default(), priority: i64::MIN, attrs_only: false };
             let Some(mut b) = building::make(w, &bd, c) else { continue };

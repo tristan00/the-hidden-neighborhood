@@ -441,7 +441,7 @@ fn claims_of(m: &Manifest, p: &Params, l: &Layer, feats: &[(String, Value, Value
             }
         }
         for (attr, map) in &p.values {
-            let Some(v) = a.get(attr) else { continue };
+            let Some(v) = a.get(attr) else { continue 'f };
             let s = v.to_string().trim_matches('"').to_uppercase();
             match map.iter().find(|(_, ws)| ws.iter().any(|w| s.contains(&w.to_uppercase()))) {
                 Some((ours, _)) => {
@@ -504,6 +504,17 @@ fn median_size(p: &Params, cs: &[Claim]) -> f64 {
     } else {
         v[v.len() / 2]
     }
+}
+
+/// whether a layer can ever supply an attribute for every key required by `p.values`
+fn can_satisfy_values(p: &Params, l: &Layer) -> bool {
+    let name = l.name.to_uppercase();
+    p.values.keys().all(|attr| {
+        p.set.contains_key(attr)
+            || p.layer_values.get(attr).is_some_and(|m| m.iter().any(|(_, ws)| ws.iter().any(|w| name.contains(&w.to_uppercase()))))
+            || l.pinned_fields.get(attr).is_some_and(|f| l.fields.iter().any(|x| x.eq_ignore_ascii_case(f)))
+            || p.fields.get(attr).is_some_and(|cands| cands.iter().any(|c| l.fields.iter().any(|f| f.eq_ignore_ascii_case(c) && !personal(p, f))))
+    })
 }
 
 pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
@@ -569,6 +580,10 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let mut chosen: Option<(Layer, Vec<(String, Value, Value)>, Vec<Claim>, bool)> = None;
     let mut rejected = vec![];
     for (c, l) in &ranked {
+        if !can_satisfy_values(&p, l) {
+            rejected.push(format!("{} (no field for required values)", l.name));
+            continue;
+        }
         // a layer whose server refuses to return its features here is a dead candidate, like one
         // whose details cannot be read; a network failure still fails the source
         let (feats, hit) = match features(m, &p, l, proj, half) {
@@ -634,4 +649,68 @@ pub fn check_pinned(m: &Manifest, half: f64) -> Result<Vec<(String, &'static str
                 Err(err) => (e.url.clone(), "failed", 0, format!("{}: {}", e.title, format!("{err:#}").replace(['\t', '\n'], " "))),
             }
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_layer(name: &str, fields: &[&str]) -> Layer {
+        Layer {
+            url: "https://example.invalid/0".into(),
+            name: name.into(),
+            fields: fields.iter().map(|s| (*s).into()).collect(),
+            oid: Some("OBJECTID".into()),
+            pinned_fields: BTreeMap::new(),
+            pinned_words: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn hardscape_rejects_untyped_impervious_layer() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let m: Manifest = serde_json::from_str(&std::fs::read_to_string(root.join("sources/hardscape_arcgis.json")).unwrap()).unwrap();
+        let p: Params = serde_json::from_value(m.params.clone()).unwrap();
+        // A statewide impervious layer whose only matching candidate field is blocked or absent
+        let untyped = test_layer("Impervious Surface (2015)", &["OBJECTID", "ClassName", "IS_yn"]);
+        assert!(!can_satisfy_values(&p, &untyped));
+        // A true planimetric layer carrying SUBTYPE qualifies
+        let typed = test_layer("Planimetric Impervious", &["OBJECTID", "SUBTYPE"]);
+        assert!(can_satisfy_values(&p, &typed));
+        // claims_of drops features missing a required `values` attribute
+        let geom = json!({"rings": [[[-75.02, 39.48], [-75.019, 39.48], [-75.019, 39.481], [-75.02, 39.481], [-75.02, 39.48]]]});
+        let feats = vec![("1".into(), json!({"OBJECTID": 1}), geom.clone())];
+        let proj = Proj::new(39.48, -75.02);
+        let cs = claims_of(&m, &p, &untyped, &feats, &proj, false, &Domains::new()).unwrap();
+        assert!(cs.is_empty());
+        // and keeps features whose SUBTYPE matches `values`
+        let feats_ok = vec![
+            ("1".into(), json!({"OBJECTID": 1, "SUBTYPE": "Patio"}), geom.clone()),
+            ("2".into(), json!({"OBJECTID": 2, "SUBTYPE": "Building"}), geom),
+        ];
+        let cs_ok = claims_of(&m, &p, &typed, &feats_ok, &proj, false, &Domains::new()).unwrap();
+        assert_eq!(cs_ok.len(), 1);
+        assert_eq!(cs_ok[0].s("class"), Some("patio"));
+    }
+
+    #[test]
+    fn curbs_keeps_normal_curbs_and_maps_ramps() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let m: Manifest = serde_json::from_str(&std::fs::read_to_string(root.join("sources/curbs_arcgis.json")).unwrap()).unwrap();
+        let p: Params = serde_json::from_value(m.params.clone()).unwrap();
+        let layer = test_layer("Curbs", &["OBJECTID", "SUBTYPE"]);
+        assert!(can_satisfy_values(&p, &layer));
+        let geom = json!({"paths": [[[-75.02, 39.48], [-75.019, 39.48]]]});
+        let feats = vec![
+            ("1".into(), json!({"OBJECTID": 1, "SUBTYPE": "CURB"}), geom.clone()),
+            ("2".into(), json!({"OBJECTID": 2, "SUBTYPE": "CURB RAMP"}), geom),
+        ];
+        let proj = Proj::new(39.48, -75.02);
+        let cs = claims_of(&m, &p, &layer, &feats, &proj, false, &Domains::new()).unwrap();
+        assert_eq!(cs.len(), 2);
+        assert_eq!(cs[0].s("type"), Some("kerb"));
+        assert_eq!(cs[1].s("kerb"), Some("lowered"));
+    }
 }

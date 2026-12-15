@@ -243,6 +243,14 @@ fn hierarchy(base: &str, cache: &std::path::Path, cube: &Cube, bx: &[f64; 4], ke
     Ok(())
 }
 
+/// sanitize a dataset name for use as a local cache directory on all platforms (e.g. NOAA STAC
+/// item IDs carry `:`, which is invalid in Windows directory names)
+fn cache_dir_name(name: &str) -> String {
+    let s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') { c } else { '_' }).collect();
+    let s = s.trim_matches('.');
+    if s.is_empty() { net::hash8(name) } else { s.to_string() }
+}
+
 pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let p: Params = serde_json::from_value(m.params.clone()).with_context(|| format!("{} params", m.id))?;
     let (s, w, n, e) = proj.bbox(half + crate::buffer_m()?);
@@ -261,7 +269,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     // (density, name, base, ept, nodes, whole) of each published candidate with nodes here
     let mut found: Vec<(f64, String, String, Value, BTreeMap<String, u64>, bool)> = vec![];
     for (name, url, whole) in cands {
-        let dcache = cache.join(&name);
+        let dcache = cache.join(cache_dir_name(&name));
         let (ept, _) = net::cached_json(&dcache.join("ept.json"), || Ok(net::get_opt(&url)?.map(|b| serde_json::from_slice(&b)).transpose()?.unwrap_or(Value::Null)))?;
         if ept.is_null() {
             seen.push(format!("{name}: not published as point tiles"));
@@ -298,7 +306,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let mut files = vec![];
     let mut all_hit = true;
     for (_, name, base, _, nodes, _) in &chosen {
-        let dcache = cache.join(name);
+        let dcache = cache.join(cache_dir_name(name));
         let got: Vec<Result<(std::path::PathBuf, bool)>> = nodes
             .keys()
             .collect::<Vec<_>>()
@@ -315,7 +323,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     }
     let lines: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
     let first = chosen[0];
-    let dcache = cache.join(&first.1);
+    let dcache = cache.join(cache_dir_name(&first.1));
     let (r, hit, cloud) = rasterize(m, &p.grid(), proj, (s, w, n, e), &lines, wkt_of(&first.3), &dcache)?;
     let what: Vec<String> = chosen.iter().map(|f| format!("{} ({:.1} returns/m², {} nodes)", f.1, f.0, f.4.len())).collect();
     let note = if chosen.len() > 1 { format!("mosaic of datasets each holding part of the square: {}", what.join(", ")) } else { what.join("") };
@@ -437,4 +445,17 @@ pub(super) fn box_in(g: &Grid, crs: &str, ll: (f64, f64, f64, f64), cache: &std:
     })?;
     let b: Vec<f64> = j["box"].as_array().context("box")?.iter().filter_map(|x| x.as_f64()).collect();
     b.try_into().map_err(|_| anyhow::anyhow!("box is not 4 numbers"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cache_dir_name;
+
+    #[test]
+    fn sanitizes_stac_dataset_ids() {
+        assert_eq!(cache_dir_name("DigitalCoast_DAV:id_542"), "DigitalCoast_DAV_id_542");
+        assert_eq!(cache_dir_name("NJ_SouthernNJ_2018"), "NJ_SouthernNJ_2018");
+        assert_eq!(cache_dir_name("a/b\\c:d*e?f"), "a_b_c_d_e_f");
+        assert!(!cache_dir_name("...").is_empty());
+    }
 }

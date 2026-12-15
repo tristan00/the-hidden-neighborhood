@@ -25,8 +25,9 @@ from rasterio.warp import Resampling, reproject
 from scipy import ndimage
 
 MERC = "EPSG:3857"
-# a COG is read by ranges: no directory listing beside it
+# a COG is read by ranges: no directory listing beside it; Element 84 Sentinel-2 COGs are public on S3
 os.environ.setdefault("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
+os.environ.setdefault("AWS_NO_SIGN_REQUEST", "YES")
 
 
 def lat_of(y):
