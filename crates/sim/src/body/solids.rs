@@ -102,8 +102,6 @@ pub struct Solids {
     /// compact CSR of sight-blocking (`see_through < 1.0`) static solids per cell
     sight_offsets: Vec<u32>,
     sight_items: Vec<u32>,
-    /// indices into `list` of linear barriers and gates (for fast fence-crossing checks)
-    pub barriers: Vec<usize>,
     building_solid: Vec<Option<usize>>,
 }
 
@@ -372,12 +370,7 @@ impl Solids {
                 }
             }
         }
-        let barriers: Vec<usize> = list
-            .iter()
-            .enumerate()
-            .filter_map(|(i, s)| (matches!(s.form, Form::Line { .. }) && matches!(s.owner, Owner::Barrier(_) | Owner::Gate(_))).then_some(i))
-            .collect();
-        Solids { list, dynamic: vec![], water, water_bb, terrain, cell, inv_cell, origin: lo, n, cell_offsets, cell_items, sight_offsets, sight_items, barriers, building_solid }
+        Solids { list, dynamic: vec![], water, water_bb, terrain, cell, inv_cell, origin: lo, n, cell_offsets, cell_items, sight_offsets, sight_items, building_solid }
     }
 
     #[inline]

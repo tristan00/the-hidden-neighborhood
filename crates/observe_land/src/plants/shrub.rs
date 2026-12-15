@@ -49,7 +49,7 @@ struct Def {
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("shrub")?;
-    let Some(r) = w.raster(&d.raster).cloned() else {
+    let Some(r) = w.raster(&d.raster) else {
         w.ledger.gap("shrubs", format!("no {} raster here", d.raster));
         return Ok(());
     };
@@ -66,40 +66,51 @@ pub fn run(w: &mut World) -> Result<()> {
     // where shrubs may stand: soft or unsurfaced ground, off the carriageway, clear of buildings
     // an inferred surface (ground hidden from the imagery, given what surrounds it) does not stop a
     // shrub the lidar sees
-    let ((hard, blds), fences) = rayon::join(
+    let ((hard_polys, fence_polys), near_blds) = rayon::join(
         || {
             rayon::join(
                 || {
-                    let hard: Vec<geo::MultiPolygon> = w.map.surfaces.iter().filter(|s| !s.inferred && !matches(Some(&s.kind), &d.on)).map(|s| gx::poly_of(&s.rings)).collect();
-                    gx::union_all(&hard)
+                    w.map
+                        .surfaces
+                        .iter()
+                        .filter(|s| !s.inferred && !matches(Some(&s.kind), &d.on))
+                        .map(|s| gx::poly_of(&s.rings))
+                        .collect::<Vec<_>>()
                 },
-                || gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>()),
+                || {
+                    w.map
+                        .barriers
+                        .par_iter()
+                        .map(|b| {
+                            let l: Vec<P> = b.line.iter().map(|q| P { x: q[0], y: q[1] }).collect();
+                            gx::strip(&l, d.barrier_gap, d.barrier_gap)
+                        })
+                        .collect::<Vec<_>>()
+                },
             )
         },
         || {
-            let fences: Vec<geo::MultiPolygon> = w
-                .map
-                .barriers
-                .iter()
-                .map(|b| {
-                    let l: Vec<P> = b.line.iter().map(|q| P { x: q[0], y: q[1] }).collect();
-                    gx::strip(&l, d.barrier_gap, d.barrier_gap)
-                })
-                .collect();
-            gx::union_all(&fences)
+            w.bld
+                .par_iter()
+                .map(|b| gx::close(&b.poly, 0.0).buffer(d.building_gap))
+                .collect::<Vec<_>>()
         },
+    );
+    let mut near = map::grid::Mask::empty(n, n, -half, -half, cell);
+    for nb in &near_blds {
+        near.fill(nb, true);
+    }
+    let blocked_idx = gx::PolyBoxes::from_iter(
+        w.net
+            .carriage
+            .0
+            .iter()
+            .chain(w.bld.iter().flat_map(|b| b.poly.0.iter()))
+            .chain(hard_polys.iter().flat_map(|m| m.0.iter()))
+            .chain(fence_polys.iter().flat_map(|m| m.0.iter())),
     );
     let green: Vec<&str> = d.green.iter().map(String::as_str).collect();
-    let cover = w.cover.clone();
-    let (near, blocked) = rayon::join(
-        || {
-            let near_blds = gx::close(&blds, 0.0).buffer(d.building_gap);
-            let mut near = map::grid::Mask::empty(n, n, -half, -half, cell);
-            near.fill(&near_blds, true);
-            near
-        },
-        || gx::union_all(&[hard, w.net.carriage.clone(), blds.clone(), fences]),
-    );
+    let cover = w.cover.as_ref();
 
     let xs: Vec<Option<usize>> = (0..n).map(|i| r.col_x(-half + (i as f64 + 0.5) * cell)).collect();
     let mut mask = vec![false; n * n];
@@ -115,17 +126,26 @@ pub fn run(w: &mut World) -> Result<()> {
             // next to a wall: only where the imagery sees vegetation
             if ok && near_row[i] {
                 let p = P { x: -half + (i as f64 + 0.5) * cell, y };
-                ok = cover.as_ref().and_then(|c| c.at(p)).is_some_and(|k| green.contains(&k));
+                ok = cover.and_then(|c| c.at(p)).is_some_and(|k| green.contains(&k));
             }
             row[i] = ok;
         }
     });
     let shrubs_raw = gx::grid_region(n, n, -half, -half, cell, |i, j| mask[j * n + i]);
-    let shrubs = gx::minus(&gx::open(&shrubs_raw, d.open_m), &blocked);
-    // height: the median surface height of a body's cells
-    let bodies: Vec<(geo::Polygon, Vec<f64>)> = shrubs
+    // by the isoperimetric inequality, no polygon with area < pi * r^2 can survive opening by radius r
+    let open_min_area = std::f64::consts::PI * d.open_m * d.open_m * 0.99;
+    let bodies: Vec<(geo::Polygon, Vec<f64>)> = shrubs_raw
         .0
         .into_par_iter()
+        .filter(|poly| poly.unsigned_area() >= open_min_area)
+        .flat_map_iter(|poly| {
+            let opened = gx::open(&gx::mp(poly), d.open_m);
+            if opened.0.is_empty() {
+                return Vec::new().into_iter();
+            }
+            let cut = blocked_idx.subtract_from(opened);
+            cut.0.into_iter()
+        })
         .filter_map(|poly| {
             if poly.unsigned_area() < d.min_area {
                 return None;

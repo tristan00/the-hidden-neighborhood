@@ -865,7 +865,7 @@ mod tests {
             [-2.0, -1.2, 1.90], [2.0, -1.2, 1.90], [2.0, -1.2, 2.50],
             [-2.0, -1.2, 1.90], [2.0, -1.2, 2.50], [-2.0, -1.2, 2.50],
         ]);
-        let eave_solids = Solids::new(&[&eave], 4.0);
+        let eave_solids = Solids::new(&[&eave], 4.0, None);
         let cam_eave = Cam::at(0.0, 0.0, 0.0, 0.0, defs.camera.eye);
         let arm_clear = third_person_arm(&cam_eave, &defs.camera, None, None, 1.0, 1.0);
         let arm_eave = third_person_arm(&cam_eave, &defs.camera, None, Some(&eave_solids), 1.0, 1.0);
@@ -1162,7 +1162,7 @@ mod tests {
             [-5.0, -2.0, 1.8], [-1.0, -2.0, 1.8], [-1.0, 2.0, 1.8],
             [-5.0, -2.0, 1.8], [-1.0, 2.0, 1.8], [-5.0, 2.0, 1.8],
         ]);
-        let solids = Solids::new(&[&wall], 4.0);
+        let solids = Solids::new(&[&wall], 4.0, None);
         let r = 0.25;
         // approaching the vertical wall from -x pushes smoothly back to -r without altering z
         let pushed = solids.push_out([-0.10, 0.0, 1.0], r, true);

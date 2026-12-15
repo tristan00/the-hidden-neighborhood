@@ -442,36 +442,22 @@ pub fn init_societies(sim: &mut Sim) {
 /// walkable dry-land points sampled along kingdom `k`'s ward perimeter, tagged with whether each
 /// point faces another inhabited kingdom's frontier (shared by border patrols and initial seeding)
 pub fn border_samples(sim: &Sim, k: usize, body: &crate::body::Body) -> Vec<(bool, Pt)> {
-    let Some(kg) = sim.layer.kingdoms.get(k) else { return vec![] };
-    let Some(ring) = kg.rings.first().map(|r| geom::open_ring_slice(r)) else { return vec![] };
-    if ring.is_empty() {
-        return vec![];
-    }
-    let step = def().claim_radius_m.max(8.0);
-    let lim = sim.map.meta.half_size - 6.0;
-    let mut out = Vec::new();
-    for idx in 0..ring.len() {
-        let a = ring[idx];
-        let b = ring[(idx + 1) % ring.len()];
-        let steps = (geom::dist(a, b) / step).ceil().max(1.0) as usize;
-        for s in 0..steps {
-            let v = geom::lerp(a, b, (s as f64 + 0.5) / steps as f64);
-            if v[0].abs() >= lim || v[1].abs() >= lim || sim.solids.in_water(v) {
-                continue;
-            }
-            let Some(sp) = sim.nav.as_ref().and_then(|n| n.snap(body, v)) else { continue };
-            if sim.solids.in_water(sp) {
-                continue;
-            }
-            let faces_rival = (0..sim.layer.kingdoms.len()).any(|ok| {
-                ok != k
-                    && sim.layer.kingdoms[ok].members > 0
-                    && sim.kingdom_bb.get(ok).is_some_and(|bb| {
-                        sp[0] >= bb[0] - 12.0 && sp[0] <= bb[2] + 12.0 && sp[1] >= bb[1] - 12.0 && sp[1] <= bb[3] + 12.0
-                    })
-            });
-            out.push((faces_rival, sp));
+    let Some(raw) = sim.kingdom_borders.get(k) else { return vec![] };
+    let Some(nav) = sim.nav.as_ref() else { return vec![] };
+    let mut out = Vec::with_capacity(raw.len());
+    for &v in raw {
+        let Some(sp) = nav.snap(body, v) else { continue };
+        if sim.solids.in_water(sp) {
+            continue;
         }
+        let faces_rival = (0..sim.layer.kingdoms.len()).any(|ok| {
+            ok != k
+                && sim.layer.kingdoms[ok].members > 0
+                && sim.kingdom_bb.get(ok).is_some_and(|bb| {
+                    sp[0] >= bb[0] - 12.0 && sp[0] <= bb[2] + 12.0 && sp[1] >= bb[1] - 12.0 && sp[1] <= bb[3] + 12.0
+                })
+        });
+        out.push((faces_rival, sp));
     }
     out
 }

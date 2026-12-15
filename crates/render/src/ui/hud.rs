@@ -36,27 +36,56 @@ pub struct Here {
     pub building: String,
 }
 
+#[inline]
+fn ring_may_hold(rings: &[Vec<[f64; 2]>], p: [f64; 2]) -> bool {
+    let Some(outer) = rings.first() else { return false };
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for q in outer {
+        x0 = x0.min(q[0]);
+        y0 = y0.min(q[1]);
+        x1 = x1.max(q[0]);
+        y1 = y1.max(q[1]);
+    }
+    p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1
+}
+
 pub fn here(map: &Map, x: f64, y: f64) -> Here {
     let p = [x, y];
     let (lat, lon) = map::proj::Proj::new(map.meta.lat, map.meta.lon).inv(geo::Coord { x, y });
-    let street = map
-        .streets
-        .iter()
-        .filter(|s| !s.name.is_empty())
-        .filter_map(|s| line_near(&s.line, p).map(|(d, _, _)| (d, &s.name)))
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, n)| n.clone())
-        .unwrap_or_default();
+    let mut best_d = f64::INFINITY;
+    let mut street_name: Option<&str> = None;
+    for s in &map.streets {
+        if s.name.is_empty() || s.line.is_empty() {
+            continue;
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for q in &s.line {
+            x0 = x0.min(q[0]);
+            y0 = y0.min(q[1]);
+            x1 = x1.max(q[0]);
+            y1 = y1.max(q[1]);
+        }
+        if x < x0 - best_d || x > x1 + best_d || y < y0 - best_d || y > y1 + best_d {
+            continue;
+        }
+        if let Some((d, _, _)) = line_near(&s.line, p) {
+            if d < best_d {
+                best_d = d;
+                street_name = Some(s.name.as_str());
+            }
+        }
+    }
+    let street = street_name.unwrap_or_default().to_string();
     let lot = map
         .lots
         .iter()
-        .find(|l| inside(&l.rings, p))
+        .find(|l| ring_may_hold(&l.rings, p) && inside(&l.rings, p))
         .map(|l| title_case(l.land_use.trim()))
         .unwrap_or_default();
     let building = map
         .buildings
         .iter()
-        .find(|b| inside(&b.rings, p))
+        .find(|b| ring_may_hold(&b.rings, p) && inside(&b.rings, p))
         .map(|b| {
             let kind = title_case(if !b.use_.is_empty() { &b.use_ } else { &b.kind });
             let year = b.year.map(|y| format!(", {y}")).unwrap_or_default();
@@ -1002,11 +1031,19 @@ pub struct HudState<'w> {
     time: Res<'w, Time<Real>>,
 }
 
+#[derive(Default)]
+pub struct HudCache {
+    here: Option<(f64, f64, Here)>,
+    mode_yaw: Option<(bool, Mode, i32)>,
+    env_key: Option<(i64, u32, u32, String)>,
+    title_key: Option<(bool, Mode, String)>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn update(
     s: HudState,
     handles: Res<HudHandles>,
-    mut cached_here: Local<Option<(f64, f64, Here)>>,
+    mut cache: Local<HudCache>,
     mut nodes: Query<&mut Node>,
     mut texts: Query<&mut Text>,
     mut text_colors: Query<&mut TextColor>,
@@ -1016,11 +1053,12 @@ pub fn update(
     mut window: Query<&mut Window>,
 ) {
     let c = &s.view.cam;
-    let refresh = cached_here.as_ref().is_none_or(|(hx, hy, _)| (c.x - hx).hypot(c.y - hy) >= 0.25);
+    let cache = &mut *cache;
+    let refresh = cache.here.as_ref().is_none_or(|(hx, hy, _)| (c.x - hx).hypot(c.y - hy) >= 0.25);
     if refresh {
-        *cached_here = Some((c.x, c.y, here(&s.map.0, c.x, c.y)));
+        cache.here = Some((c.x, c.y, here(&s.map.0, c.x, c.y)));
     }
-    let h = &cached_here.as_ref().unwrap().2;
+    let h = &cache.here.as_ref().unwrap().2;
     let eye = c.eye(s.defs.camera.top_height);
     let fps = s.diag.get(&FrameTimeDiagnosticsPlugin::FPS).and_then(|f| f.smoothed()).unwrap_or(0.0);
     let suppressed = hud_suppressed(Some(&s.hud_visible), &s.settings, Some(&s.help), s.plan.as_deref(), s.play.as_deref());
@@ -1029,7 +1067,11 @@ pub fn update(
     let place_name = clean_place_label(&s.map.0.meta.label);
     let primary_title = if !h.street.is_empty() { h.street.as_str() } else { place_name };
     set_text(&mut texts, handles.title, primary_title);
-    set_text(&mut texts, handles.mode_text, &format!("{}  ·  {} {:.0}°", mode_name(c, s.view.mode), compass(c.yaw), c.yaw));
+    let mode_yaw = (c.top.is_some(), s.view.mode, c.yaw.round() as i32);
+    if cache.mode_yaw != Some(mode_yaw) {
+        cache.mode_yaw = Some(mode_yaw);
+        set_text(&mut texts, handles.mode_text, &format!("{}  ·  {} {:.0}°", mode_name(c, s.view.mode), compass(c.yaw), c.yaw));
+    }
 
     let mut flags: Vec<String> = vec![];
     let mut recording = false;
@@ -1070,26 +1112,33 @@ pub fn update(
         set_tc(&mut text_colors, handles.status_text, if recording { COL_DANGER } else { COL_WARN });
     }
 
-    let mut sub_parts: Vec<String> = vec![];
-    if !h.street.is_empty() && !place_name.is_empty() {
-        sub_parts.push(place_name.to_string());
+    if refresh {
+        let mut sub_parts: Vec<&str> = Vec::with_capacity(2);
+        if !h.street.is_empty() && !place_name.is_empty() {
+            sub_parts.push(place_name);
+        }
+        if !h.building.is_empty() {
+            sub_parts.push(h.building.as_str());
+        } else if !h.lot.is_empty() {
+            sub_parts.push(h.lot.as_str());
+        }
+        let sub_str = sub_parts.join("  ·  ");
+        set_disp(&mut nodes, handles.sub, if sub_str.is_empty() { Display::None } else { Display::Flex });
+        set_text(&mut texts, handles.sub, &sub_str);
     }
-    if !h.building.is_empty() {
-        sub_parts.push(h.building.clone());
-    } else if !h.lot.is_empty() {
-        sub_parts.push(h.lot.clone());
-    }
-    let sub_str = sub_parts.join("  ·  ");
-    set_disp(&mut nodes, handles.sub, if sub_str.is_empty() { Display::None } else { Display::Flex });
-    set_text(&mut texts, handles.sub, &sub_str);
 
     let l = &*s.lighting;
     let (year, day, hour) = match s.play.as_ref() {
         Some(p) => (s.conditions.time.year, p.sim_day_of_year(), p.sim_hour()),
         None => (s.conditions.time.year, s.conditions.time.day, s.conditions.time.hour(s.map.0.meta.lon)),
     };
-    let env_parts = [format_hour(hour), format_date(year, day), title_case(&s.conditions.weather.name)];
-    set_text(&mut texts, handles.env, &env_parts.join("  ·  "));
+    let minute = (hour.rem_euclid(24.0) * 60.0).floor() as u32 % (24 * 60);
+    let env_changed = cache.env_key.as_ref().is_none_or(|(y, d, m, w)| *y != year || *d != day || *m != minute || w != &s.conditions.weather.name);
+    if env_changed {
+        cache.env_key = Some((year, day, minute, s.conditions.weather.name.clone()));
+        let env_str = format!("{}  ·  {}  ·  {}", format_hour(hour), format_date(year, day), title_case(&s.conditions.weather.name));
+        set_text(&mut texts, handles.env, &env_str);
+    }
 
     set_disp(&mut nodes, handles.debug_block, if s.debug.0 { Display::Flex } else { Display::None });
     if s.debug.0 {
@@ -1145,14 +1194,18 @@ pub fn update(
     }
 
     if let Ok(mut w) = window.single_mut() {
-        let title = [place_name, &h.street, mode_name(c, s.view.mode)]
-            .iter()
-            .filter(|x| !x.is_empty())
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(" · ");
-        if w.title != title {
-            w.title = title;
+        let need_title = cache.title_key.as_ref().is_none_or(|(t, m, st)| *t != c.top.is_some() || *m != s.view.mode || st != &h.street);
+        if need_title {
+            cache.title_key = Some((c.top.is_some(), s.view.mode, h.street.clone()));
+            let title = [place_name, &h.street, mode_name(c, s.view.mode)]
+                .iter()
+                .filter(|x| !x.is_empty())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" · ");
+            if w.title != title {
+                w.title = title;
+            }
         }
     }
 

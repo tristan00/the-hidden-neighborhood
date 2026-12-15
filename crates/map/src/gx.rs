@@ -920,12 +920,33 @@ pub struct PolyBoxes<'a> {
 
 impl<'a> PolyBoxes<'a> {
     pub fn of(m: &'a MultiPolygon) -> Self {
-        PolyBoxes { items: m.0.iter().filter_map(|p| p.bounding_rect().map(|r| (r, p))).collect() }
+        Self::from_iter(m.0.iter())
+    }
+
+    pub fn from_iter(polys: impl IntoIterator<Item = &'a Polygon>) -> Self {
+        PolyBoxes { items: polys.into_iter().filter_map(|p| p.bounding_rect().map(|r| (r, p))).collect() }
     }
 
     pub fn near(&self, target: &MultiPolygon) -> MultiPolygon {
         let Some(r) = target.bounding_rect() else { return empty() };
         MultiPolygon(self.items.iter().filter(|(b, _)| b.intersects(&r)).map(|(_, p)| (*p).clone()).collect())
+    }
+
+    /// subtract every polygon whose bounding box meets `target`'s one by one (safe for overlapping
+    /// blockers without unioning them together, and exits immediately once `target` becomes empty)
+    pub fn subtract_from(&self, mut target: MultiPolygon) -> MultiPolygon {
+        let Some(mut r) = target.bounding_rect() else { return target };
+        for &(b, p) in &self.items {
+            if !b.intersects(&r) {
+                continue;
+            }
+            target = minus(&target, &mp((*p).clone()));
+            match target.bounding_rect() {
+                Some(nr) => r = nr,
+                None => return target,
+            }
+        }
+        target
     }
 
     pub fn contains_pt(&self, p: P) -> bool {
