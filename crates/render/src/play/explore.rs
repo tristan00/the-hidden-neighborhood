@@ -280,8 +280,7 @@ pub fn follow(
                 let (icon, c) = if contested { (&d.icon_contested, d.cue_seat_contested) } else { (&d.icon_seat, d.cue_seat_ally) };
                 marks.push((icon.clone(), seat, col(c), true, MarkerStyle::Badge));
             } else if observer {
-                let icon = if contested { &d.icon_contested } else { &d.icon_seat };
-                let c = if contested { col(d.cue_seat_contested) } else { crate::ui::kingdom_color(k) };
+                let (icon, c) = if contested { (&d.icon_contested, col(d.cue_seat_contested)) } else { (&d.icon_seat, crate::ui::kingdom_color(k)) };
                 marks.push((icon.clone(), seat, c, contested, MarkerStyle::Badge));
             } else if explored.is_seen(seat) {
                 let (icon, c) = if contested { (&d.icon_contested, d.cue_seat_contested) } else { (&d.icon_rival_seat, d.cue_seat_rival) };

@@ -388,7 +388,7 @@ fn follow(
     mut sun: Query<(&mut Transform, &mut DirectionalLight), (With<Sun>, Without<Moon>)>,
     mut moon_light: Query<(&mut Transform, &mut DirectionalLight), (With<Moon>, Without<Sun>)>,
     mut lamps: Query<&mut Visibility, With<Lamp>>,
-    mut cams: Query<(&mut Exposure, &mut DistanceFog, &mut AtmosphereEnvironmentMapLight)>,
+    mut cams: Query<(&mut Exposure, &mut DistanceFog, &mut AtmosphereEnvironmentMapLight, Option<&crate::ui::minimap::PlanCamera>)>,
     mut ambient: ResMut<GlobalAmbientLight>,
     mut images: ResMut<Assets<Image>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
@@ -443,10 +443,18 @@ fn follow(
     let horizon_lum = ((day.sky + night_lux * 0.45 / d.sky.cloud_zenith_gain.max(f64::EPSILON)) * (3.0 / 7.0) / std::f64::consts::PI) / bevy_exposure;
     let fog_col = horizon_tint * horizon_lum.clamp(0.0, 1.0) as f32;
     let overcast_env = 1.0 - 0.75 * cloud;
-    for (mut e, mut fog, mut env) in &mut cams {
-        *e = Exposure { ev100: l.ev100 as f32 };
-        *fog = weather_fog(&conditions.weather, fog_col);
-        env.intensity = (d.sky.env_intensity * overcast_env * (0.08 + 0.92 * (1.0 - night_share))) as f32;
+    for (mut e, mut fog, mut env, is_plan) in &mut cams {
+        if is_plan.is_some() {
+            // keep the orthographic minimap/big-map crisp in fog and gently lifted after dark
+            // so nocturnal wildlife players can read streets, alleys, and yards clearly
+            *e = Exposure { ev100: (l.ev100 - 1.5 * night_share) as f32 };
+            *fog = DistanceFog { color: Color::NONE, ..default() };
+            env.intensity = (d.sky.env_intensity * overcast_env * (0.22 + 0.78 * (1.0 - night_share))) as f32;
+        } else {
+            *e = Exposure { ev100: l.ev100 as f32 };
+            *fog = weather_fog(&conditions.weather, fog_col);
+            env.intensity = (d.sky.env_intensity * overcast_env * (0.08 + 0.92 * (1.0 - night_share))) as f32;
+        }
     }
     for (c, mut vis) in &mut deck {
         let show = cloud > 0.0;

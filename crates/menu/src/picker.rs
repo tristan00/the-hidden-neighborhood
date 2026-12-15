@@ -501,8 +501,15 @@ pub fn update(
         }
     }
     let missing = want.iter().filter(|k| !tiles_res.images.contains_key(k)).count();
-    let loading = if missing > 0 { "  ·  loading tiles…" } else { "" };
-    let info = format!("{plat:.5}, {plon:.5}  ·  {side_m:.0} × {side_m:.0} m  ·  zoom {}{loading}", p.z);
+    let pending = want.iter().filter(|k| !tiles_res.images.contains_key(k) && tiles_res.fetcher.asked.contains_key(k)).count();
+    let tile_state = if pending > 0 {
+        "  ·  loading tiles…"
+    } else if missing > 0 {
+        "  ·  tiles unavailable"
+    } else {
+        ""
+    };
+    let info = format!("{plat:.5}, {plon:.5}  ·  {side_m:.0} × {side_m:.0} m  ·  zoom {}{tile_state}", p.z);
     for mut t in &mut coords {
         if t.0 != info {
             t.0 = info.clone();

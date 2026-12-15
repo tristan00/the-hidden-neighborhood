@@ -59,8 +59,8 @@ pub struct MinimapHandles {
     big_hint_text: Entity,
     big_legend: Entity,
     home_seat_legend: Entity,
-    rival_seat_legend: Entity,
     home_seat_label: Entity,
+    rival_seat_legend: Entity,
 }
 
 /// picks a clean cartographic scale-bar distance (m) not exceeding `target_m`
@@ -234,8 +234,8 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
     let mut big_hint_text = Entity::PLACEHOLDER;
     let mut big_legend = Entity::PLACEHOLDER;
     let mut home_seat_legend = Entity::PLACEHOLDER;
-    let mut rival_seat_legend = Entity::PLACEHOLDER;
     let mut home_seat_label = Entity::PLACEHOLDER;
+    let mut rival_seat_legend = Entity::PLACEHOLDER;
     let pdef = &defs.play;
     let inset = commands
         .spawn((
@@ -405,8 +405,8 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
         big_hint_text,
         big_legend,
         home_seat_legend,
-        rival_seat_legend,
         home_seat_label,
+        rival_seat_legend,
     });
 }
 
@@ -518,11 +518,12 @@ pub fn follow(
             (n.left, n.top, n.width, n.height) = (il, it, iw, iw);
         }
     }
-    let half = d.arrow_px * 0.5;
-    let (al, at_top) = (Val::Px((left + at[0] - half) as f32), Val::Px((top + at[1] - half) as f32));
+    let arrow_px = d.arrow_px * if plan.big { 1.4 } else { 1.0 };
+    let half = arrow_px * 0.5;
+    let (al, at_top, aw) = (Val::Px((left + at[0] - half) as f32), Val::Px((top + at[1] - half) as f32), Val::Px(arrow_px as f32));
     if let Ok(mut n) = nodes.get_mut(handles.arrow) {
-        if n.left != al || n.top != at_top {
-            (n.left, n.top) = (al, at_top);
+        if n.left != al || n.top != at_top || n.width != aw || n.height != aw {
+            (n.left, n.top, n.width, n.height) = (al, at_top, aw, aw);
         }
     }
     let rot = Rot2::degrees(view.cam.yaw as f32);
@@ -553,13 +554,13 @@ pub fn follow(
     set_disp(&mut nodes, handles.mini_hint, mini_disp);
     set_text(&mut texts, handles.mini_hint_text, &map_key);
     let show_hint = plan.big && !hide;
+    let observer = play.is_some_and(|p| p.is_observer());
     set_disp(&mut nodes, handles.big_hint, if show_hint { Display::Flex } else { Display::None });
     set_disp(&mut nodes, handles.big_legend, if show_hint && play.is_some() { Display::Flex } else { Display::None });
-    let is_obs = play.is_some_and(|p| p.is_observer());
     set_disp(&mut nodes, handles.home_seat_legend, if show_hint && play.is_some() { Display::Flex } else { Display::None });
-    set_disp(&mut nodes, handles.rival_seat_legend, if show_hint && play.is_some() && !is_obs { Display::Flex } else { Display::None });
+    set_disp(&mut nodes, handles.rival_seat_legend, if show_hint && play.is_some() && !observer { Display::Flex } else { Display::None });
     if show_hint && play.is_some() {
-        set_text(&mut texts, handles.home_seat_label, if is_obs { "Seat" } else { "Home seat" });
+        set_text(&mut texts, handles.home_seat_label, if observer { "Seat" } else { "Home seat" });
     }
     if show_hint {
         let hover_prefix = win

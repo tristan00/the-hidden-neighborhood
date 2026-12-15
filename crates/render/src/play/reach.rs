@@ -7,10 +7,11 @@
 use super::Play;
 use crate::camera::to_bevy;
 use crate::defs::Defs;
-use crate::ui::settings::Settings;
+use crate::ui::settings::{node_hovered, Settings};
 use crate::ui::{
-    card_border, panel_bg, scroll_node, set_bc, set_bg, set_disp, set_tc, set_text, text_color,
-    title_case, HudBlock, COL_ACCENT, COL_DIVIDER, COL_MUTED, COL_ROW_SELECTED, RADIUS_CARD,
+    card_border, panel_bg, scroll_node, set_bc, set_bg, set_disp, set_tc, set_text,
+    spawn_close_btn, text_color, title_case, HudBlock, ViewportSize, COL_ACCENT, COL_DIVIDER,
+    COL_MUTED, COL_ROW_SELECTED, RADIUS_CARD,
 };
 use anyhow::Result;
 use bevy::ecs::system::SystemParam;
@@ -42,6 +43,10 @@ pub struct Overlay {
     pub nodes: Vec<(Vec3, String, bool)>,
     pub entries: Vec<ReachEntry>,
 }
+
+/// clickable header close (`×`) button on the Reachability overlay
+#[derive(Component)]
+pub struct ReachClose;
 
 #[derive(Resource)]
 pub struct LedgerHandles {
@@ -166,7 +171,11 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFo
             ))
             .with_children(|hdr| {
                 hdr.spawn((Text::new("Reachability"), fonts.font_bold(fs + 1.5), TextColor(COL_ACCENT)));
-                close_hint = hdr.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(COL_MUTED))).id();
+                hdr.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(8.0), ..default() })
+                    .with_children(|rhs| {
+                        close_hint = rhs.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(COL_MUTED))).id();
+                        spawn_close_btn(rhs, &fonts, fs, ReachClose);
+                    });
             });
             // 3D route plate colour legend
             card.spawn(Node {
@@ -232,6 +241,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFo
 #[derive(SystemParam)]
 pub struct ReachCtx<'w, 's> {
     input: Res<'w, ButtonInput<KeyCode>>,
+    buttons: Res<'w, ButtonInput<MouseButton>>,
     scroll: Res<'w, AccumulatedMouseScroll>,
     settings: Res<'w, Settings>,
     help: Option<Res<'w, crate::ui::hud::Help>>,
@@ -241,7 +251,9 @@ pub struct ReachCtx<'w, 's> {
     play: Res<'w, Play>,
     handles: Res<'w, LedgerHandles>,
     windows: Query<'w, 's, &'static Window>,
-    panel_geo: Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform)>,
+    viewport: Option<Res<'w, ViewportSize>>,
+    panel_geo: Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform), Without<ReachClose>>,
+    close_geo: Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform), With<ReachClose>>,
     time: Res<'w, Time<Real>>,
 }
 
@@ -284,18 +296,54 @@ pub fn keys(
             }
         }
     }
+    let cursor = ctx.windows.iter().next().and_then(|w| w.physical_cursor_position());
+    if !modal
+        && overlay.on
+        && ctx.buttons.just_pressed(MouseButton::Left)
+        && ctx.close_geo.iter().any(|(cn, at)| cn.size.y > 0.0 && node_hovered(cursor, cn, at))
+    {
+        overlay.on = false;
+        sound.write(crate::audio::Play::ui("ui_close"));
+    }
     let show = overlay.on && !crate::ui::hud_suppressed(hud_visible, settings, help, plan, Some(play));
-    set_disp(&mut nodes, handles.root, if show { Display::Flex } else { Display::None });
+    let win_h = ctx
+        .windows
+        .iter()
+        .next()
+        .map(|w| w.height() as f64)
+        .or_else(|| ctx.viewport.as_deref().map(|v| v.0.y as f64))
+        .unwrap_or(720.0);
+    let max_h = Val::Px(((win_h / settings.ui_scale.max(0.25)) - 150.0).clamp(220.0, 480.0) as f32);
+    if let Ok(mut n) = nodes.get_mut(handles.root) {
+        let want = if show { Display::Flex } else { Display::None };
+        if n.display != want || n.max_height != max_h {
+            (n.display, n.max_height) = (want, max_h);
+        }
+    }
     if !show {
         return;
     }
-    if ctx.scroll.delta.y != 0.0 {
-        let cursor = ctx.windows.iter().next().and_then(|w| w.physical_cursor_position());
-        if let (Ok((pn, pat)), Ok(mut sp)) = (ctx.panel_geo.get(handles.root), scroll_pos.get_mut(handles.root)) {
+    if let (Ok((pn, pat)), Ok(mut sp)) = (ctx.panel_geo.get(handles.root), scroll_pos.get_mut(handles.root)) {
+        if ctx.scroll.delta.y != 0.0 {
             scroll_node(cursor, &ctx.scroll, pn, pat, &mut sp);
         }
+        let max_y = (pn.content_size.y - pn.size.y).max(0.0) * pn.inverse_scale_factor();
+        let key_dy = if ctx.input.just_pressed(KeyCode::PageDown) {
+            160.0
+        } else if ctx.input.just_pressed(KeyCode::PageUp) {
+            -160.0
+        } else if ctx.input.just_pressed(KeyCode::ArrowDown) {
+            48.0
+        } else if ctx.input.just_pressed(KeyCode::ArrowUp) {
+            -48.0
+        } else {
+            0.0
+        };
+        if key_dy != 0.0 {
+            sp.y = (sp.y + key_dy).clamp(0.0, max_y);
+        }
     }
-    set_text(&mut texts, handles.close_hint, &format!("Scroll  ·  {} / Esc closes", settings.label("reach")));
+    set_text(&mut texts, handles.close_hint, &format!("Scroll / PgDn  ·  {} / Esc", settings.label("reach")));
     let norm = text_color(&defs.ui);
     for (idx, &(row_e, name_e, stats_e, detail_e)) in handles.rows.iter().enumerate() {
         match overlay.entries.get(idx) {

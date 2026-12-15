@@ -228,3 +228,9 @@ layer = [
     { wave = "sine", freq = [4260.0, 4190.0], delay = 0.068, length = 0.054, attack = 0.004, decay = 0.022, gain = 0.16 },
     { wave = "sine", freq = [4220.0, 4140.0], delay = 0.138, length = 0.058, attack = 0.004, decay = 0.024, gain = 0.15 },
 ]
+
+[sound.owl]
+layer = [
+    { wave = "sine", freq = [395.0, 368.0], length = 0.24, attack = 0.045, decay = 0.14, gain = 0.20 },
+    { wave = "sine", freq = [360.0, 325.0], delay = 0.34, length = 0.36, attack = 0.055, decay = 0.19, gain = 0.22 },
+]

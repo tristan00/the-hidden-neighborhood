@@ -3,13 +3,13 @@
 //! reticle, and rich structured modals for Settings (F10) and Controls Reference (F1).
 
 use super::cutaway::Cutaway;
-use super::settings::{category_of, node_hovered, CategoryTab, RowSlot, RowValue, Settings, SliderTrack, CATEGORIES};
+use super::settings::{category_of, node_hovered, CategoryTab, RowSlot, RowValue, ScrollRail, Settings, SliderTrack, CATEGORIES};
 use super::video::Recording;
 use super::{
     card_border, format_date, hud_suppressed, modal_bg, panel_bg, scrim_bg, set_bc, set_bg,
-    set_disp, set_tc, set_text, spawn_keycap, text_color, title_case, HudBlock, UiFonts,
-    COL_ACCENT, COL_DANGER, COL_DIVIDER, COL_KEYCAP_BG, COL_KEYCAP_BORDER, COL_MUTED, COL_OK,
-    COL_ROW_HOVER, COL_ROW_SELECTED, COL_WARN, RADIUS_CARD, RADIUS_PILL,
+    set_disp, set_tc, set_text, spawn_close_btn, spawn_keycap, text_color, title_case, HudBlock,
+    UiFonts, COL_ACCENT, COL_DANGER, COL_DIVIDER, COL_KEYCAP_BG, COL_KEYCAP_BORDER, COL_MUTED,
+    COL_OK, COL_ROW_HOVER, COL_ROW_SELECTED, COL_WARN, RADIUS_CARD, RADIUS_PILL,
 };
 use crate::audio;
 use crate::camera::controls::View;
@@ -51,10 +51,7 @@ pub fn here(map: &Map, x: f64, y: f64) -> Here {
         .lots
         .iter()
         .find(|l| inside(&l.rings, p))
-        .map(|l| {
-            let lu = title_case(l.land_use.trim());
-            if lu.is_empty() { format!("Lot {}", l.id) } else { lu }
-        })
+        .map(|l| title_case(l.land_use.trim()))
         .unwrap_or_default();
     let building = map
         .buildings
@@ -134,6 +131,10 @@ pub struct ModalCard;
 #[derive(Component)]
 pub struct ModalClose;
 
+/// clickable hotkey chip in the bottom-left HUD hint strip
+#[derive(Component, Clone, Copy)]
+pub struct HintSlot(pub usize);
+
 const MAX_HELP_ROWS: usize = 8;
 const HINT_SLOTS: usize = 5;
 
@@ -183,6 +184,7 @@ pub struct HudHandles {
     slots: Vec<SlotEntities>,
     help_card: Entity,
     help_close: Entity,
+    help_footer: Entity,
     help_groups: [HelpGroupEntities; 4],
 }
 
@@ -269,27 +271,6 @@ pub fn format_tris(n: usize) -> String {
 
 const SLIDER_W: f32 = 112.0;
 const SLIDER_THUMB: f32 = 10.0;
-
-fn spawn_close_btn(parent: &mut ChildSpawnerCommands, fonts: &UiFonts, fs: f32) {
-    parent
-        .spawn((
-            Node {
-                width: Val::Px(26.0),
-                height: Val::Px(26.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
-                ..default()
-            },
-            BackgroundColor(COL_KEYCAP_BG),
-            BorderColor::all(COL_KEYCAP_BORDER),
-            ModalClose,
-        ))
-        .with_children(|btn| {
-            btn.spawn((Text::new("×"), fonts.font_bold(fs + 1.0), TextColor(COL_MUTED)));
-        });
-}
 
 pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
     let d = &defs.ui;
@@ -449,17 +430,23 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         .with_children(|bar| {
             let cap_fs = (fs - 2.5).max(10.5);
             let lbl_fs = (fs - 2.0).max(11.0);
-            for slot in &mut hint_items {
+            for (idx, slot) in hint_items.iter_mut().enumerate() {
                 let mut key_e = Entity::PLACEHOLDER;
                 let mut lbl_e = Entity::PLACEHOLDER;
                 let item_e = bar
-                    .spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        align_items: AlignItems::Center,
-                        column_gap: Val::Px(5.0),
-                        display: Display::None,
-                        ..default()
-                    })
+                    .spawn((
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(5.0),
+                            padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
+                            border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                            display: Display::None,
+                            ..default()
+                        },
+                        BackgroundColor(Color::NONE),
+                        HintSlot(idx),
+                    ))
                     .with_children(|it| {
                         (_, key_e) = spawn_keycap(it, &fonts, cap_fs, "", COL_ACCENT);
                         lbl_e = it.spawn((Text::new(""), fonts.font_regular(lbl_fs), TextColor(Color::srgb_u8(188, 200, 216)))).id();
@@ -505,6 +492,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
     let mut slots = Vec::with_capacity(vis_slots);
     let mut help_card = Entity::PLACEHOLDER;
     let mut help_close = Entity::PLACEHOLDER;
+    let mut help_footer = Entity::PLACEHOLDER;
     let mut help_groups = std::array::from_fn(|_| HelpGroupEntities {
         container: Entity::PLACEHOLDER,
         header: Entity::PLACEHOLDER,
@@ -549,7 +537,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                         hdr.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(10.0), ..default() })
                             .with_children(|rhs| {
                                 settings_count = rhs.spawn((Text::new(""), fonts.font_regular(fs - 1.0), TextColor(COL_MUTED))).id();
-                                spawn_close_btn(rhs, &fonts, fs);
+                                spawn_close_btn(rhs, &fonts, fs, ModalClose);
                             });
                     });
                     card.spawn(Node {
@@ -742,32 +730,43 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                                 });
                             }
                         });
-                        // slim vertical scrollbar rail indicating position within the full settings list
+                        // clickable vertical scrollbar rail indicating position within the full settings list
                         body.spawn((
                             Node {
-                                width: Val::Px(4.0),
+                                width: Val::Px(10.0),
+                                padding: UiRect::horizontal(Val::Px(3.0)),
                                 margin: UiRect::vertical(Val::Px(4.0)),
-                                border_radius: BorderRadius::MAX,
-                                overflow: Overflow::clip(),
                                 ..default()
                             },
-                            BackgroundColor(Color::srgba_u8(54, 66, 84, 130)),
+                            ScrollRail,
                         ))
-                        .with_children(|rail| {
-                            scroll_thumb = rail
-                                .spawn((
-                                    Node {
-                                        position_type: PositionType::Absolute,
-                                        left: Val::Px(0.0),
-                                        right: Val::Px(0.0),
-                                        top: Val::Percent(0.0),
-                                        height: Val::Percent(25.0),
-                                        border_radius: BorderRadius::MAX,
-                                        ..default()
-                                    },
-                                    BackgroundColor(COL_ACCENT),
-                                ))
-                                .id();
+                        .with_children(|hit| {
+                            hit.spawn((
+                                Node {
+                                    width: Val::Px(4.0),
+                                    height: Val::Percent(100.0),
+                                    border_radius: BorderRadius::MAX,
+                                    overflow: Overflow::clip(),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgba_u8(54, 66, 84, 130)),
+                            ))
+                            .with_children(|rail| {
+                                scroll_thumb = rail
+                                    .spawn((
+                                        Node {
+                                            position_type: PositionType::Absolute,
+                                            left: Val::Px(0.0),
+                                            right: Val::Px(0.0),
+                                            top: Val::Percent(0.0),
+                                            height: Val::Percent(25.0),
+                                            border_radius: BorderRadius::MAX,
+                                            ..default()
+                                        },
+                                        BackgroundColor(COL_ACCENT),
+                                    ))
+                                    .id();
+                            });
                         });
                     });
                     down_hint = card
@@ -831,7 +830,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                         hdr.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(10.0), ..default() })
                             .with_children(|rhs| {
                                 help_close = rhs.spawn((Text::new(""), fonts.font_regular(fs - 1.0), TextColor(COL_MUTED))).id();
-                                spawn_close_btn(rhs, &fonts, fs);
+                                spawn_close_btn(rhs, &fonts, fs, ModalClose);
                             });
                     });
                     card.spawn(Node {
@@ -892,6 +891,18 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                             });
                         }
                     });
+                    card.spawn((
+                        Node {
+                            margin: UiRect::top(Val::Px(4.0)),
+                            padding: UiRect::top(Val::Px(8.0)),
+                            border: UiRect::top(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BorderColor::all(COL_DIVIDER),
+                    ))
+                    .with_children(|ft| {
+                        help_footer = ft.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(COL_MUTED))).id();
+                    });
                 })
                 .id();
         })
@@ -922,6 +933,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         slots,
         help_card,
         help_close,
+        help_footer,
         help_groups,
     });
 }
@@ -944,6 +956,7 @@ pub struct HudState<'w> {
     rec: Res<'w, Recording>,
     plan: Option<Res<'w, super::minimap::Plan>>,
     zoom: Option<Res<'w, Zoom>>,
+    views: Option<Res<'w, crate::camera::views::Views>>,
     play: Option<Res<'w, crate::play::Play>>,
     reach: Option<Res<'w, crate::play::reach::Overlay>>,
     time: Res<'w, Time<Real>>,
@@ -990,6 +1003,9 @@ pub fn update(
     }
     if s.cut.on && s.view.mode == Mode::Third && c.top.is_none() {
         flags.push("Cutaway".into());
+    }
+    if s.views.as_ref().is_some_and(|v| v.show_markers()) {
+        flags.push("Markers".into());
     }
     if s.settings.volume <= 0.001 {
         flags.push("Muted".into());
@@ -1054,7 +1070,7 @@ pub fn update(
             if l.lamps_on { "on" } else { "off" }
         );
         set_text(&mut texts, handles.debug_text, &dbg_str);
-        let warn_perf = s.stats.draws > s.defs.stream.draw_call_budget || (fps > 0.5 && fps < 30.0);
+        let warn_perf = fps > 0.5 && fps < 30.0;
         set_tc(&mut text_colors, handles.debug_text, if warn_perf { COL_WARN } else { COL_MUTED });
     }
 
@@ -1064,6 +1080,7 @@ pub fn update(
         set_text(&mut texts, handles.toast_text, &s.notice.text);
     }
 
+    let cursor = window.single().ok().and_then(|w| w.physical_cursor_position());
     let reach_on = s.reach.as_ref().is_some_and(|r| r.on);
     let show_hint = !suppressed && !reach_on;
     set_disp(&mut nodes, handles.hint_bar, if show_hint { Display::Flex } else { Display::None });
@@ -1089,13 +1106,14 @@ pub fn update(
                     set_disp(&mut nodes, item_e, Display::Flex);
                     set_text(&mut texts, key_e, k);
                     set_text(&mut texts, lbl_e, l);
+                    let hovered = row_geo.get(item_e).is_ok_and(|(cn, at)| cn.size.y > 0.0 && node_hovered(cursor, cn, at));
+                    set_bg(&mut bgs, item_e, if hovered { COL_ROW_HOVER } else { Color::NONE });
                 }
                 None => set_disp(&mut nodes, item_e, Display::None),
             }
         }
     }
 
-    let cursor = window.single().ok().and_then(|w| w.physical_cursor_position());
     if let Ok(mut w) = window.single_mut() {
         let title = [place_name, &h.street, mode_name(c, s.view.mode)]
             .iter()
@@ -1247,6 +1265,7 @@ pub fn update(
         }
     } else if s.help.0 {
         set_text(&mut texts, handles.help_close, &format!("Esc, {}, or click outside to close", s.settings.label("help")));
+        set_text(&mut texts, handles.help_footer, &format!("Press {} to rebind keys or tune camera & audio in Settings", s.settings.label("settings")));
         let (left, right) = help_sections(&s.settings, s.play.is_some());
         let slots: [Option<&(&'static str, Vec<(String, &'static str)>)>; 4] = [left.first(), left.get(1), right.first(), right.get(1)];
         for (slot, grp) in slots.iter().zip(handles.help_groups.iter()) {
@@ -1289,5 +1308,71 @@ pub fn toggle_hud(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help
     if !super::modal_open(&settings, Some(&help)) && settings.keys.get("hud").is_some_and(|k| keys.just_pressed(*k)) {
         hud.0 = !hud.0;
         sound.write(audio::Play::ui(if hud.0 { "ui_open" } else { "ui_close" }));
+    }
+}
+
+/// mouse clicks on the bottom-left hotkey strip trigger the corresponding HUD/menu action directly
+#[allow(clippy::too_many_arguments)]
+pub fn hint_clicks(
+    buttons: Res<ButtonInput<MouseButton>>,
+    defs: Res<Defs>,
+    time: Res<Time<Real>>,
+    windows: Query<&Window>,
+    slots: Query<(&HintSlot, &ComputedNode, &UiGlobalTransform)>,
+    mut settings: ResMut<Settings>,
+    mut help: ResMut<Help>,
+    mut hud: ResMut<HudVisible>,
+    mut plan: Option<ResMut<super::minimap::Plan>>,
+    mut play: Option<ResMut<crate::play::Play>>,
+    reach: Option<Res<crate::play::reach::Overlay>>,
+    mut view: ResMut<View>,
+    mut notice: ResMut<Notice>,
+    mut sound: MessageWriter<audio::Play>,
+) {
+    if !buttons.just_pressed(MouseButton::Left)
+        || view.captured
+        || hud_suppressed(Some(&hud), &settings, Some(&help), plan.as_deref(), play.as_deref())
+        || reach.as_deref().is_some_and(|r| r.on)
+    {
+        return;
+    }
+    let Some(cursor) = windows.iter().next().and_then(|w| w.physical_cursor_position()) else { return };
+    let Some(idx) = slots.iter().find_map(|(HintSlot(i), cn, at)| (cn.size.y > 0.0 && node_hovered(Some(cursor), cn, at)).then_some(*i)) else {
+        return;
+    };
+    view.drag_suppressed = true;
+    let in_play = play.is_some();
+    match (in_play, idx) {
+        (_, 0) => {
+            help.0 = true;
+            sound.write(audio::Play::ui("ui_open"));
+        }
+        (true, 1) | (false, 2) => {
+            settings.open_modal(&defs);
+            sound.write(audio::Play::ui("ui_open"));
+        }
+        (false, 1) => {
+            hud.0 = false;
+            sound.write(audio::Play::ui("ui_close"));
+        }
+        (true, 2) | (false, 3) => {
+            if let Some(p) = plan.as_mut() {
+                p.big = true;
+                p.opened_frame = true;
+                sound.write(audio::Play::ui("ui_open"));
+            }
+        }
+        (true, 3) => {
+            if let Some(pl) = play.as_mut() {
+                crate::play::cycle_follow(pl, &mut view, &mut notice, &mut sound, time.elapsed_secs_f64(), defs.ui.notice_s, false);
+            }
+        }
+        (true, 4) => {
+            if let Some(pl) = play.as_mut() {
+                pl.open_pause(Some(&mut notice));
+                sound.write(audio::Play::ui("ui_open"));
+            }
+        }
+        _ => {}
     }
 }

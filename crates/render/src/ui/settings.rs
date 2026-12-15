@@ -382,6 +382,14 @@ impl Settings {
         LINES.len() + self.keys.len() + 1
     }
 
+    /// opens the Settings modal, disarming any pending reset confirmation and clamping scroll
+    pub fn open_modal(&mut self, d: &Defs) {
+        self.open = true;
+        self.confirm_reset = false;
+        let n = self.row_count();
+        self.keep_visible(n, d.ui.settings_visible.max(1));
+    }
+
     /// keep the selected line inside the visible scroll window
     pub fn keep_visible(&mut self, total: usize, visible: usize) {
         let vis = visible.max(1).min(total.max(1));
@@ -580,13 +588,18 @@ pub struct SliderTrack(pub usize);
 #[derive(Component, Clone, Copy)]
 pub struct CategoryTab(pub usize);
 
+/// clickable/draggable vertical scrollbar rail on the right of the Settings list
+#[derive(Component)]
+pub struct ScrollRail;
+
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct SettingsGeo<'w, 's> {
     rows: Query<'w, 's, (&'static RowSlot, &'static ComputedNode, &'static bevy::ui::UiGlobalTransform)>,
     sliders: Query<'w, 's, (&'static SliderTrack, &'static ComputedNode, &'static bevy::ui::UiGlobalTransform), Without<RowSlot>>,
     tabs: Query<'w, 's, (&'static CategoryTab, &'static ComputedNode, &'static bevy::ui::UiGlobalTransform), (Without<RowSlot>, Without<SliderTrack>)>,
-    cards: Query<'w, 's, (&'static ComputedNode, &'static bevy::ui::UiGlobalTransform), (With<super::hud::ModalCard>, Without<RowSlot>, Without<SliderTrack>, Without<CategoryTab>)>,
-    close_btns: Query<'w, 's, (&'static ComputedNode, &'static bevy::ui::UiGlobalTransform), (With<super::hud::ModalClose>, Without<RowSlot>, Without<SliderTrack>, Without<CategoryTab>, Without<super::hud::ModalCard>)>,
+    rail: Query<'w, 's, (&'static ComputedNode, &'static bevy::ui::UiGlobalTransform), (With<ScrollRail>, Without<RowSlot>, Without<SliderTrack>, Without<CategoryTab>)>,
+    cards: Query<'w, 's, (&'static ComputedNode, &'static bevy::ui::UiGlobalTransform), (With<super::hud::ModalCard>, Without<RowSlot>, Without<SliderTrack>, Without<CategoryTab>, Without<ScrollRail>)>,
+    close_btns: Query<'w, 's, (&'static ComputedNode, &'static bevy::ui::UiGlobalTransform), (With<super::hud::ModalClose>, Without<RowSlot>, Without<SliderTrack>, Without<CategoryTab>, Without<ScrollRail>, Without<super::hud::ModalCard>)>,
 }
 
 /// hit-test a UI node against the window's physical cursor position
@@ -599,6 +612,13 @@ pub fn track_frac(p: Vec2, node: &ComputedNode, at: &bevy::ui::UiGlobalTransform
     let w = node.size.x.max(1.0);
     let left = at.translation.x - w * 0.5;
     ((p.x - left) / w).clamp(0.0, 1.0) as f64
+}
+
+/// vertical 0..=1 fraction of physical cursor `p` down a UI node's bounding height
+pub fn rail_frac(p: Vec2, node: &ComputedNode, at: &bevy::ui::UiGlobalTransform) -> f64 {
+    let h = node.size.y.max(1.0);
+    let top = at.translation.y - h * 0.5;
+    ((p.y - top) / h).clamp(0.0, 1.0) as f64
 }
 
 /// the settings screen's keys, mouse clicks/slider drags on rows/tabs/scrim, and fullscreen hotkey
@@ -617,6 +637,7 @@ pub fn keys(
     mut repeat: Local<KeyRepeat>,
     mut scroll_acc: Local<f64>,
     mut dragging_slider: Local<Option<usize>>,
+    mut dragging_rail: Local<bool>,
 ) {
     s.closed_frame = false;
     let open_key = s.keys.get("settings").copied();
@@ -627,6 +648,7 @@ pub fn keys(
     let over_close = geo.close_btns.iter().any(|(n, at)| n.size.x > 0.0 && n.size.y > 0.0 && node_hovered(cursor, n, at));
     if let Some(action) = s.binding.clone() {
         *dragging_slider = None;
+        *dragging_rail = false;
         if keys.just_pressed(KeyCode::Escape) {
             s.binding = None;
             s.closed_frame = true;
@@ -642,16 +664,17 @@ pub fn keys(
         return;
     }
     if open_key.is_some_and(|k| keys.just_pressed(k)) {
-        s.open = !s.open;
-        s.confirm_reset = false;
         *scroll_acc = 0.0;
         *dragging_slider = None;
+        *dragging_rail = false;
         if s.open {
+            s.open = false;
+            s.confirm_reset = false;
+        } else {
+            s.open_modal(&defs);
             if let Some(h) = help.as_mut() {
                 h.0 = false;
             }
-            let n = s.row_count();
-            s.keep_visible(n, defs.ui.settings_visible.max(1));
         }
         sound.write(audio::Play::ui(if s.open { "ui_open" } else { "ui_close" }));
         return;
@@ -662,6 +685,7 @@ pub fn keys(
         s.confirm_reset = false;
         *scroll_acc = 0.0;
         *dragging_slider = None;
+        *dragging_rail = false;
         if let Some(h) = help.as_mut() {
             h.0 = true;
         }
@@ -669,8 +693,11 @@ pub fn keys(
         sound.write(audio::Play::ui("ui_open"));
         return;
     }
-    // clicking the header × button or outside the Help card on the dark scrim closes Help cleanly
-    if !s.open && help.as_ref().is_some_and(|h| h.0) && buttons.just_pressed(MouseButton::Left) && cursor.is_some() && (!over_card || over_close) {
+    // single-path Help modal dismissal: Escape, header × button, or clicking outside the Help card
+    if !s.open
+        && help.as_ref().is_some_and(|h| h.0)
+        && (keys.just_pressed(KeyCode::Escape) || (buttons.just_pressed(MouseButton::Left) && cursor.is_some() && (!over_card || over_close)))
+    {
         if let Some(h) = help.as_mut() {
             h.0 = false;
         }
@@ -681,6 +708,7 @@ pub fn keys(
     if !s.open {
         repeat.key = None;
         *dragging_slider = None;
+        *dragging_rail = false;
         if fs_key.is_some_and(|k| keys.just_pressed(k)) {
             s.fullscreen = !s.fullscreen;
             save(&s);
@@ -696,6 +724,7 @@ pub fn keys(
         s.confirm_reset = false;
         *scroll_acc = 0.0;
         *dragging_slider = None;
+        *dragging_rail = false;
         s.closed_frame = true;
         sound.write(audio::Play::ui("ui_close"));
         return;
@@ -707,11 +736,30 @@ pub fn keys(
     let prev_line = s.line;
     if !buttons.pressed(MouseButton::Left) {
         *dragging_slider = None;
+        *dragging_rail = false;
     }
     let left_click = buttons.just_pressed(MouseButton::Left);
     let right_click = buttons.just_pressed(MouseButton::Right);
-    let mut tab_handled = false;
-    if left_click {
+    let mut rail_handled = false;
+    if let Some(p) = cursor {
+        if let Ok((rn, rat)) = geo.rail.single() {
+            if rn.size.y > 0.0 && (*dragging_rail || (left_click && rn.contains_point(*rat, p))) {
+                *dragging_rail = true;
+                rail_handled = true;
+                let max_scroll = n.saturating_sub(vis);
+                let next_scroll = (rail_frac(p, rn, rat) * max_scroll as f64).round() as usize;
+                let next_scroll = next_scroll.min(max_scroll);
+                if next_scroll != s.scroll {
+                    s.scroll = next_scroll;
+                    s.line = s.line.clamp(s.scroll, (s.scroll + vis - 1).min(n.saturating_sub(1)));
+                    s.confirm_reset = false;
+                    sound.write(audio::Play::ui_soft("ui_tick", 0.45));
+                }
+            }
+        }
+    }
+    let mut tab_handled = rail_handled;
+    if !rail_handled && left_click {
         let ordered = s.ordered_keys();
         let starts = category_starts(&ordered);
         for (CategoryTab(idx), node, at) in &geo.tabs {

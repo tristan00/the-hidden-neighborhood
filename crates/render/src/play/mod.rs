@@ -374,6 +374,17 @@ impl Play {
         self.paused || self.dead()
     }
 
+    /// opens the Pause modal cleanly from the top item and clears any transient toast
+    pub fn open_pause(&mut self, notice: Option<&mut hud::Notice>) {
+        self.paused = true;
+        self.pause_sel = 0;
+        self.pause_opened_frame = true;
+        if let Some(n) = notice {
+            n.text.clear();
+            n.until = 0.0;
+        }
+    }
+
     /// whether the simulation clock is currently paused or at 0x speed
     pub fn is_stopped(&self) -> bool {
         self.paused || self.speed_mult <= 0.0
@@ -630,6 +641,85 @@ fn spawn_readout(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::
     commands.insert_resource(ReadoutHandles { root, header, badge, badge_text, body, follow_block, follow_title, follow_body });
 }
 
+/// cycles the camera to the next (or previous when `reverse`) wildlife agent, returning to the player after the end
+pub fn cycle_follow(
+    play: &mut Play,
+    view: &mut View,
+    notice: &mut hud::Notice,
+    sound: &mut MessageWriter<audio::Play>,
+    now: f64,
+    notice_s: f64,
+    reverse: bool,
+) {
+    let sim = &play.rec.sim;
+    let player = sim.player.map(|i| sim.agents[i].id);
+    let mut active: Vec<(u8, u32)> = vec![];
+    let mut resting: Vec<u32> = vec![];
+    for (idx, a) in sim.agents.iter().enumerate() {
+        if !a.present || a.sheltered || a.vitals.health <= 0.0 || a.body.t.person || Some(a.id) == player {
+            continue;
+        }
+        if sim::kingdom::is_asleep(sim, idx) {
+            resting.push(a.id);
+        } else {
+            // surface dramatic moments (standoffs/chases/raids), rulers, and food carriers first
+            let drama = a.mind.react.as_ref().is_some_and(|r| matches!(r.does.as_str(), "warn" | "chase" | "stalk"))
+                || a.mind.activity().is_some_and(|act| matches!(act.name.as_str(), "raid" | "rally"));
+            let prio = if drama {
+                4
+            } else if a.society_role == sim::kingdom::SocietyRole::Ruler {
+                3
+            } else if a.cargo > 0 {
+                2
+            } else if a.society_role == sim::kingdom::SocietyRole::Warden {
+                1
+            } else {
+                0
+            };
+            active.push((prio, a.id));
+        }
+    }
+    active.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut animals: Vec<u32> = active.into_iter().map(|(_, id)| id).collect();
+    animals.extend(resting);
+    if animals.is_empty() && play.follow.is_none() {
+        *notice = hud::Notice { text: "No wildlife out right now".into(), until: now + notice_s };
+        sound.write(audio::Play::ui("ui_deny"));
+        return;
+    }
+    play.follow = match (play.follow, reverse) {
+        (None, false) => animals.first().copied(),
+        (None, true) => animals.last().copied(),
+        (Some(f), false) => animals.iter().position(|a| *a == f).and_then(|i| animals.get(i + 1)).copied(),
+        (Some(f), true) => animals.iter().position(|a| *a == f).and_then(|i| i.checked_sub(1).and_then(|j| animals.get(j))).copied(),
+    };
+    // always frame a followed animal in third-person from an unobstructed angle favoring its heading
+    view.cam.top = None;
+    if let Some(fa) = play.follow.and_then(|id| play.rec.sim.agents.iter().find(|a| a.id == id)) {
+        view.mode = Mode::Third;
+        let heading = [fa.body.yaw.cos(), fa.body.yaw.sin()];
+        let (yaw, _, _) = open_camera_yaw(&play.rec.sim.map, fa.body.p, Some(heading), true);
+        view.cam.yaw = yaw;
+        if view.cam.pitch > -6.0 || view.cam.pitch < -45.0 {
+            view.cam.pitch = -16.0;
+        }
+        view.snapped = true;
+    } else if view.mode == Mode::Fly {
+        view.mode = Mode::Third;
+    }
+    play.last_mode = None;
+    let msg = match play.follow.and_then(|id| animals.iter().position(|a| *a == id).zip(play.rec.sim.agents.iter().find(|a| a.id == id))) {
+        Some((idx, a)) => {
+            let kind = crate::ui::title_case(&a.body.t.kind);
+            let who = if a.name.is_empty() { kind } else { format!("{} ({kind})", a.name) };
+            format!("Following {who} ({} of {})", idx + 1, animals.len())
+        }
+        None => "Returned to you".to_string(),
+    };
+    *notice = hud::Notice { text: msg, until: now + notice_s };
+    sound.write(audio::Play::ui("click"));
+}
+
 /// the speed keys (Digit0, Digit1, ...) and Tab / Shift+Tab to cycle followed animals
 /// (returning to the player after the end)
 #[allow(clippy::too_many_arguments)]
@@ -657,73 +747,7 @@ fn keys(
     }
     if input.just_pressed(KeyCode::Tab) {
         let shift = input.pressed(KeyCode::ShiftLeft) || input.pressed(KeyCode::ShiftRight);
-        let sim = &play.rec.sim;
-        let player = sim.player.map(|i| sim.agents[i].id);
-        let mut active: Vec<(u8, u32)> = vec![];
-        let mut resting: Vec<u32> = vec![];
-        for (idx, a) in sim.agents.iter().enumerate() {
-            if !a.present || a.sheltered || a.vitals.health <= 0.0 || a.body.t.person || Some(a.id) == player {
-                continue;
-            }
-            if sim::kingdom::is_asleep(sim, idx) {
-                resting.push(a.id);
-            } else {
-                // surface dramatic moments (standoffs/chases/raids), rulers, and food carriers first
-                let drama = a.mind.react.as_ref().is_some_and(|r| matches!(r.does.as_str(), "warn" | "chase" | "stalk"))
-                    || a.mind.activity().is_some_and(|act| matches!(act.name.as_str(), "raid" | "rally"));
-                let prio = if drama {
-                    4
-                } else if a.society_role == sim::kingdom::SocietyRole::Ruler {
-                    3
-                } else if a.cargo > 0 {
-                    2
-                } else if a.society_role == sim::kingdom::SocietyRole::Warden {
-                    1
-                } else {
-                    0
-                };
-                active.push((prio, a.id));
-            }
-        }
-        active.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        let mut animals: Vec<u32> = active.into_iter().map(|(_, id)| id).collect();
-        animals.extend(resting);
-        if animals.is_empty() && play.follow.is_none() {
-            *notice = hud::Notice { text: "no wildlife out right now".into(), until: time.elapsed_secs_f64() + defs.ui.notice_s };
-            sound.write(audio::Play::ui("ui_deny"));
-            return;
-        }
-        play.follow = match (play.follow, shift) {
-            (None, false) => animals.first().copied(),
-            (None, true) => animals.last().copied(),
-            (Some(f), false) => animals.iter().position(|a| *a == f).and_then(|i| animals.get(i + 1)).copied(),
-            (Some(f), true) => animals.iter().position(|a| *a == f).and_then(|i| i.checked_sub(1).and_then(|j| animals.get(j))).copied(),
-        };
-        // always frame a followed animal in third-person from an unobstructed angle favoring its heading
-        view.cam.top = None;
-        if let Some(fa) = play.follow.and_then(|id| play.rec.sim.agents.iter().find(|a| a.id == id)) {
-            view.mode = Mode::Third;
-            let heading = [fa.body.yaw.cos(), fa.body.yaw.sin()];
-            let (yaw, _, _) = open_camera_yaw(&play.rec.sim.map, fa.body.p, Some(heading), true);
-            view.cam.yaw = yaw;
-            if view.cam.pitch > -6.0 || view.cam.pitch < -45.0 {
-                view.cam.pitch = -16.0;
-            }
-            view.snapped = true;
-        } else if view.mode == Mode::Fly {
-            view.mode = Mode::Third;
-        }
-        play.last_mode = None;
-        let msg = match play.follow.and_then(|id| animals.iter().position(|a| *a == id).zip(play.rec.sim.agents.iter().find(|a| a.id == id))) {
-            Some((idx, a)) => {
-                let kind = crate::ui::title_case(&a.body.t.kind);
-                let who = if a.name.is_empty() { kind } else { format!("{} ({kind})", a.name) };
-                format!("Following {who} ({} of {})", idx + 1, animals.len())
-            }
-            None => "Returned to you".to_string(),
-        };
-        *notice = hud::Notice { text: msg, until: time.elapsed_secs_f64() + defs.ui.notice_s };
-        sound.write(audio::Play::ui("click"));
+        cycle_follow(&mut play, &mut view, &mut notice, &mut sound, time.elapsed_secs_f64(), defs.ui.notice_s, shift);
     }
 }
 
@@ -818,6 +842,7 @@ fn step(
             }
             if dist <= d.arrive {
                 play.goal = None;
+                sound.write(audio::Play::ui_soft("ui_tick", 0.45));
                 ([0.0, 0.0], false)
             } else if g.since > d.stuck_s {
                 play.goal = None;
@@ -934,7 +959,8 @@ fn step(
             let gain = defs.audio.step_gain.get(gait).copied().unwrap_or(0.5) * (0.55 + 0.45 * size_k as f32);
             let surf = play.rec.sim.senses.surfaces.at(b.p);
             let cue = audio::step_cue(surf, b.indoor.is_some(), b.mode, wet);
-            sound.write(audio::Play::world_spatial(cue, gain, pan, false));
+            let pitch = audio::species_pitch(b.t.height, false);
+            sound.write(audio::Play::world_spatial(cue, gain, pan, false).with_pitch(pitch));
         }
     } else {
         play.last_mode = None;
@@ -994,7 +1020,14 @@ fn step(
             };
             let pan = audio::stereo_pan([noise.p[0], noise.p[1], nz], eye, view.cam.yaw);
             let muffled = cross_boundary || dist > hearing * 0.55;
-            sound.write(audio::Play::world_spatial(cue, gain, pan, muffled));
+            let vocal_or_step = is_step || matches!(noise.kind, sim::world::NoiseKind::Alarm | sim::world::NoiseKind::Call);
+            let pitch = if vocal_or_step {
+                let h = play.rec.sim.agents.iter().find(|a| a.id == noise.by).map_or(0.52, |a| a.body.t.height);
+                audio::species_pitch(h, noise.kind == sim::world::NoiseKind::Alarm)
+            } else {
+                1.0
+            };
+            sound.write(audio::Play::world_spatial(cue, gain, pan, muffled).with_pitch(pitch));
         }
     }
     play.noise_at = latest;

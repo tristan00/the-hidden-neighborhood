@@ -2,7 +2,7 @@
 # build or a frame. Sizes in logical px, times in s, colours sRGB.
 
 # the window: 1280 x 720 (the viewer's default window, defs/render/window.toml)
-title = "urban life"
+title = "Urban Life"
 window = [1280, 720]
 font_size = 16.0
 heading_size = 40.0

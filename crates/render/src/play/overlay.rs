@@ -40,9 +40,15 @@ pub struct ActionRow(pub usize);
 #[derive(Component, Clone, Copy)]
 pub struct KingdomCard(pub usize);
 
-/// formats a feed/impression line with clean capitalization for parenthesized species names
+/// formats a feed/impression line with clean sentence-case start and capitalized parenthesized species names
 pub fn format_feed_line(raw: &str) -> String {
-    format!("• {}", crate::ui::format_species_parens(raw))
+    let sp = crate::ui::format_species_parens(raw);
+    let mut chars = sp.chars();
+    let capped = match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    };
+    format!("• {capped}")
 }
 
 struct KingdomSlotEntities {

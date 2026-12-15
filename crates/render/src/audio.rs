@@ -443,6 +443,14 @@ pub fn pitch_speed(step: u32, jitter: f32) -> f32 {
     (1.0 + u * jitter).clamp(0.5, 2.0)
 }
 
+/// natural playback pitch multiplier from a body's height (m) and urgency (`alarm`),
+/// giving smaller wildlife crisper higher voices/steps and larger bodies deeper tones
+pub fn species_pitch(height_m: f64, alarm: bool) -> f32 {
+    let base = (0.52 / height_m.clamp(0.15, 1.8)).powf(0.26) as f32;
+    let urgency = if alarm { 1.12 } else { 1.0 };
+    (base * urgency).clamp(0.75, 1.55)
+}
+
 #[derive(Component, Clone, Copy)]
 enum AmbientBed {
     Wind,
@@ -512,7 +520,7 @@ struct Cooldowns {
     counter: u32,
 }
 
-/// play a sound by name with a relative gain (0..=1), stereo pan (-1..=1), and optional spectral muffling
+/// play a sound by name with a relative gain (0..=1), stereo pan (-1..=1), optional muffling, and pitch multiplier
 #[derive(Message, Clone, Debug)]
 pub struct Play {
     pub name: String,
@@ -520,20 +528,27 @@ pub struct Play {
     pub jitter: bool,
     pub pan: f32,
     pub muffled: bool,
+    pub pitch: f32,
 }
 
 impl Play {
     pub fn ui(name: &str) -> Play {
-        Play { name: name.into(), gain: 1.0, jitter: false, pan: 0.0, muffled: false }
+        Play { name: name.into(), gain: 1.0, jitter: false, pan: 0.0, muffled: false, pitch: 1.0 }
     }
     pub fn ui_soft(name: &str, gain: f32) -> Play {
-        Play { name: name.into(), gain: gain.clamp(0.0, 1.0), jitter: false, pan: 0.0, muffled: false }
+        Play { name: name.into(), gain: gain.clamp(0.0, 1.0), jitter: false, pan: 0.0, muffled: false, pitch: 1.0 }
     }
     pub fn world(name: &str, gain: f32) -> Play {
-        Play { name: name.into(), gain, jitter: true, pan: 0.0, muffled: false }
+        Play { name: name.into(), gain, jitter: true, pan: 0.0, muffled: false, pitch: 1.0 }
     }
     pub fn world_spatial(name: &str, gain: f32, pan: f32, muffled: bool) -> Play {
-        Play { name: name.into(), gain, jitter: true, pan: pan.clamp(-1.0, 1.0), muffled }
+        Play { name: name.into(), gain, jitter: true, pan: pan.clamp(-1.0, 1.0), muffled, pitch: 1.0 }
+    }
+    pub fn with_pitch(mut self, pitch: f32) -> Play {
+        if pitch.is_finite() {
+            self.pitch = pitch.clamp(0.5, 2.0);
+        }
+        self
     }
 }
 
@@ -627,7 +642,8 @@ fn play(
             Some(h) => {
                 cd.last.insert(cd_key, now);
                 cd.counter = cd.counter.wrapping_add(1);
-                let speed = if msg.jitter { pitch_speed(cd.counter, defs.audio.pitch_jitter) } else { 1.0 };
+                let base_pitch = if msg.pitch.is_finite() { msg.pitch.clamp(0.5, 2.0) } else { 1.0 };
+                let speed = if msg.jitter { (base_pitch * pitch_speed(cd.counter, defs.audio.pitch_jitter)).clamp(0.5, 2.0) } else { base_pitch };
                 let mut e = commands.spawn((AudioPlayer(h), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(vol)).with_speed(speed)));
                 if !is_ui {
                     e.insert(WorldVoice);
@@ -743,16 +759,19 @@ fn update_ambient(
             state.seq = state.seq.wrapping_add(1);
             let u = crate::material::noise_sample(state.seq as i32, 3571) as f64;
             let pan = (crate::material::noise_sample(state.seq as i32, 6199) * 2.0 - 1.0) * 0.7;
-            let cue = if kind == "bird" {
-                match state.seq % 3 {
+            let (cue, cue_gain) = if kind == "bird" {
+                let c = match state.seq % 3 {
                     0 => "bird_a",
                     1 => "bird_b",
                     _ => "bird_c",
-                }
+                };
+                (c, gain)
+            } else if state.seq % 6 == 0 {
+                ("owl", gain * 0.9)
             } else {
-                "cricket"
+                ("cricket", gain)
             };
-            sound.write(Play::world_spatial(cue, (gain * amb_vol).clamp(0.0, 1.0), pan, indoor));
+            sound.write(Play::world_spatial(cue, (cue_gain * amb_vol).clamp(0.0, 1.0), pan, indoor));
             state.next_wildlife = now + lo + (hi - lo).max(0.0) * u;
         }
     }
@@ -934,6 +953,10 @@ mod tests {
         assert!(a.sound.contains_key("land"));
         assert!(a.sound.contains_key("drink"));
         assert!(a.sound.contains_key("bird_c"));
+        assert!(a.sound.contains_key("owl"));
+        assert!(species_pitch(0.20, false) > species_pitch(0.55, false));
+        assert!(species_pitch(0.55, true) > species_pitch(0.55, false));
+        assert!(species_pitch(1.70, false) >= 0.75);
         let w_shore = water_ambient(0.0, 1.6, false, &a.ambient);
         let w_mid = water_ambient(20.0, 1.6, false, &a.ambient);
         let w_in = water_ambient(0.0, 1.6, true, &a.ambient);
