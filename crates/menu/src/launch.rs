@@ -122,7 +122,60 @@ pub fn summary(p: &Progress) -> Vec<String> {
 #[derive(Clone, Debug)]
 pub struct Build {
     pub name: String,
+    pub label: String,
+    pub half_size: f64,
     pub dir: PathBuf,
+}
+
+impl Build {
+    /// display label for the place selector: folder name plus place label when informative
+    pub fn display_name(&self) -> String {
+        if self.label.is_empty() || self.label.eq_ignore_ascii_case(&self.name) {
+            self.name.clone()
+        } else {
+            format!("{} — {}", self.name, self.label)
+        }
+    }
+}
+
+/// extracts the leading `"meta":{...}` JSON object from a map.json prefix without reading the whole file
+pub fn parse_meta_prefix(prefix: &str) -> Option<map::schema::Meta> {
+    let key = prefix.find("\"meta\"")?;
+    let rest = &prefix[key + 6..];
+    let start = rest.find('{')?;
+    let bytes = rest.as_bytes();
+    let (mut depth, mut in_str, mut esc) = (0usize, false, false);
+    for (idx, &b) in bytes.iter().enumerate().skip(start) {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if b == b'\\' {
+                esc = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return serde_json::from_str(&rest[start..=idx]).ok();
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn read_meta(map_json: &Path) -> Option<map::schema::Meta> {
+    let mut f = std::fs::File::open(map_json).ok()?;
+    let mut buf = vec![0u8; 8192];
+    let n = f.read(&mut buf).ok()?;
+    parse_meta_prefix(std::str::from_utf8(&buf[..n]).ok()?)
 }
 
 /// the places built under a folder and its sites/ folder
@@ -132,8 +185,13 @@ pub fn builds(out: &Path) -> Vec<Build> {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
             let p = e.path();
-            if p.join("game.json").exists() && p.join("map.json").exists() {
-                v.push(Build { name: p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), dir: p });
+            let map_path = p.join("map.json");
+            if p.join("game.json").exists() && map_path.exists() {
+                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let meta = read_meta(&map_path);
+                let label = meta.as_ref().map(|m| m.label.trim().to_string()).unwrap_or_default();
+                let half_size = meta.as_ref().map_or(0.0, |m| m.half_size);
+                v.push(Build { name, label, half_size, dir: p });
             }
         }
     }

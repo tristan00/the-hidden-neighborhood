@@ -2,8 +2,9 @@
 # (no sound files). Offline frames play nothing.
 # samples per second: CD audio (IEC 60908)
 sample_rate = 44100
-# default master gain on every sound (0-1); changed live in settings
+# default master gain on every sound (0-1) and ambient multiplier (0-1); changed live in settings
 volume = 0.6
+ambient_volume = 0.75
 # short tail fade-out on each layer (s) so buffers never pop at the end
 fade_out_s = 0.008
 # distance attenuation for world sounds: full gain within ref_dist_m, silent beyond hearing_m (m)
@@ -22,14 +23,20 @@ step_gain = { sneak = 0.25, walk = 0.55, run = 0.9 }
 length_s = 4.0
 fade_s = 0.4
 indoor_gain = 0.28
-# wind bed: low-pass cutoff (Hz), reference wind speed (m/s), altitude swell height (m), max gain
+# wind bed: low-pass cutoff (Hz), reference wind speed (m/s), altitude swell height (m), max gain, gust depth
 wind_hz = 320.0
 wind_ref_ms = 12.0
 wind_alt_m = 60.0
 wind_gain = 0.22
+gust_depth = 0.28
 # rain bed: low-pass cutoff (Hz), max gain at wet = 1
 rain_hz = 2400.0
 rain_gain = 0.24
+# outdoor wildlife ambience: interval range (s) and base gain for daytime birds and evening crickets
+bird_interval_s = [4.5, 11.5]
+bird_gain = 0.22
+cricket_interval_s = [1.8, 4.2]
+cricket_gain = 0.14
 
 # A sound is a sum of layers. Each layer: a wave (sine, square, saw or noise), its frequency gliding
 # from `freq[0]` to `freq[1]` Hz over the sound (for noise: the low-pass cutoff), `length` s, a
@@ -98,4 +105,71 @@ layer = [
 layer = [
     { wave = "saw", freq = [190.0, 75.0], length = 0.22, attack = 0.002, decay = 0.08, gain = 0.45 },
     { wave = "noise", freq = [1800.0, 450.0], length = 0.18, attack = 0.002, decay = 0.06, gain = 0.4 },
+]
+
+[sound.ui_open]
+layer = [
+    { wave = "sine", freq = [720.0, 1080.0], length = 0.075, attack = 0.003, decay = 0.032, gain = 0.32 },
+    { wave = "sine", freq = [1080.0, 1440.0], length = 0.06, attack = 0.015, decay = 0.025, gain = 0.18 },
+]
+
+[sound.ui_close]
+layer = [
+    { wave = "sine", freq = [1020.0, 680.0], length = 0.07, attack = 0.002, decay = 0.028, gain = 0.3 },
+]
+
+[sound.ui_deny]
+layer = [
+    { wave = "sine", freq = [240.0, 150.0], length = 0.09, attack = 0.003, decay = 0.035, gain = 0.35 },
+    { wave = "noise", freq = [500.0, 260.0], length = 0.06, attack = 0.002, decay = 0.02, gain = 0.15 },
+]
+
+[sound.save_ok]
+layer = [
+    { wave = "sine", freq = [660.0, 660.0], length = 0.09, attack = 0.004, decay = 0.04, gain = 0.28 },
+    { wave = "sine", freq = [990.0, 1010.0], length = 0.14, attack = 0.035, decay = 0.055, gain = 0.32 },
+]
+
+[sound.step_soft]
+layer = [{ wave = "noise", freq = [520.0, 240.0], length = 0.12, attack = 0.008, decay = 0.035, gain = 0.32 }]
+
+[sound.step_indoor]
+layer = [
+    { wave = "sine", freq = [190.0, 110.0], length = 0.07, attack = 0.002, decay = 0.02, gain = 0.22 },
+    { wave = "noise", freq = [750.0, 340.0], length = 0.08, attack = 0.002, decay = 0.02, gain = 0.26 },
+]
+
+[sound.step_wet]
+layer = [
+    { wave = "noise", freq = [2400.0, 900.0], length = 0.13, attack = 0.003, decay = 0.038, gain = 0.42 },
+    { wave = "noise", freq = [700.0, 350.0], length = 0.09, attack = 0.002, decay = 0.024, gain = 0.22 },
+]
+
+[sound.splash]
+layer = [
+    { wave = "noise", freq = [3200.0, 900.0], length = 0.28, attack = 0.015, decay = 0.09, gain = 0.45 },
+    { wave = "sine", freq = [340.0, 160.0], length = 0.14, attack = 0.006, decay = 0.05, gain = 0.18 },
+]
+
+[sound.climb]
+layer = [
+    { wave = "noise", freq = [1700.0, 700.0], length = 0.11, attack = 0.004, decay = 0.03, gain = 0.35 },
+]
+
+[sound.bird_a]
+layer = [
+    { wave = "sine", freq = [2600.0, 3900.0], length = 0.14, attack = 0.012, decay = 0.055, gain = 0.26 },
+    { wave = "sine", freq = [3800.0, 2900.0], length = 0.22, attack = 0.075, decay = 0.065, gain = 0.22 },
+]
+
+[sound.bird_b]
+layer = [
+    { wave = "sine", freq = [3100.0, 4400.0], length = 0.11, attack = 0.008, decay = 0.04, gain = 0.24 },
+    { wave = "sine", freq = [3300.0, 4600.0], length = 0.20, attack = 0.095, decay = 0.045, gain = 0.22 },
+]
+
+[sound.cricket]
+layer = [
+    { wave = "sine", freq = [4200.0, 4150.0], length = 0.08, attack = 0.006, decay = 0.032, gain = 0.18 },
+    { wave = "sine", freq = [4250.0, 4180.0], length = 0.18, attack = 0.095, decay = 0.035, gain = 0.16 },
 ]

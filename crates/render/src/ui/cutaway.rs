@@ -40,7 +40,7 @@ pub fn follow(
     cams: Query<&Transform, With<Camera3d>>,
     mut sound: MessageWriter<crate::audio::Play>,
 ) {
-    if !settings.open && !help.is_some_and(|h| h.0) && settings.keys.get("cutaway").is_some_and(|k| keys.just_pressed(*k)) {
+    if !super::modal_open(&settings, help.as_deref()) && settings.keys.get("cutaway").is_some_and(|k| keys.just_pressed(*k)) {
         cut.on = !cut.on;
         sound.write(crate::audio::Play::ui("click"));
     }

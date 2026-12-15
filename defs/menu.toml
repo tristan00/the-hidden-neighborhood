@@ -55,8 +55,7 @@ tile_max_age_days = 7.0
 tile_cache = "out/cache/tiles"
 # an idle fetcher looks for work every 100 ms (a tenth of a second: quicker than a pan is seen)
 tile_idle_ms = 100
-# the map panel (px), the zoom it opens at and its range (OSM serves 0-19), the wheel's step
-map_px = [760.0, 600.0]
+# the zoom the map opens at and its range (OSM serves 0-19)
 zoom = 16
 zoom_range = [3, 19]
 # where the picker opens when nothing is chosen: the first preset place (defs/places.toml)

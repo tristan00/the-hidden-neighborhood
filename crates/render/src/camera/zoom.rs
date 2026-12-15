@@ -63,7 +63,7 @@ pub fn wheel(
     let dt = time.delta_secs_f64();
     let zdef = &defs.camera.zoom;
     let focused = windows.single().is_ok_and(|w| w.focused);
-    let modal = settings.open || help.is_some_and(|h| h.0) || plan.is_some_and(|p| p.big);
+    let modal = crate::ui::modal_open(&settings, help.as_deref()) || plan.is_some_and(|p| p.big);
     if focused && !modal {
         if buttons.just_pressed(MouseButton::Middle) {
             if view.cam.top.is_some() {

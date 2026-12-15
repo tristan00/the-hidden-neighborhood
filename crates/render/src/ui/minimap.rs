@@ -3,12 +3,12 @@
 //! corner holding `minimap_span` m around the camera, north up, with an arrow for the camera's
 //! bearing. The map key shows the whole map instead, fitted to the window's height.
 
-use super::hud::Help;
+use super::hud::{compass, Help, HudVisible};
 use super::settings::Settings;
 use super::UiDef;
 use crate::audio;
 use crate::camera::controls::View;
-use crate::camera::to_bevy;
+use crate::camera::{bearing, to_bevy};
 use crate::defs::Defs;
 use crate::TheMap;
 use bevy::camera::{RenderTarget, ScalingMode};
@@ -43,14 +43,38 @@ pub struct Arrow;
 #[derive(Component)]
 pub struct BigHint;
 
-/// screen rectangle `(left, top, side)` (logical px) of the minimap or centered big map
-pub fn rect(win_w: f64, win_h: f64, big: bool, d: &UiDef) -> (f64, f64, f64) {
+/// cursor position converted into UI-scaled logical pixels (matching `Val::Px` under `UiScale`)
+pub fn cursor_in_ui(win: &Window, ui_scale: f64) -> Option<[f64; 2]> {
+    let s = ui_scale.max(0.25);
+    let c = win.cursor_position()?;
+    Some([c.x as f64 / s, c.y as f64 / s])
+}
+
+/// UI-space rectangle `(left, top, side)` (Val::Px units) of the minimap or centred big map
+pub fn rect(win_w: f64, win_h: f64, ui_scale: f64, big: bool, d: &UiDef) -> (f64, f64, f64) {
+    let s = ui_scale.max(0.25);
+    let (w, h) = (win_w / s, win_h / s);
     if big {
-        let side = (win_h - 2.0 * d.margin).min(win_w - 2.0 * d.margin).max(d.minimap_px);
-        ((win_w - side) * 0.5, (win_h - side) * 0.5, side)
+        let side = (h - 2.0 * d.margin).min(w - 2.0 * d.margin).max(d.minimap_px.min(w.min(h)));
+        ((w - side) * 0.5, (h - side) * 0.5, side)
     } else {
-        (win_w - d.margin - d.minimap_px, d.margin, d.minimap_px)
+        (w - d.margin - d.minimap_px, d.margin, d.minimap_px)
     }
+}
+
+/// whether a UI-space cursor position falls inside `r = (left, top, side)`
+pub fn contains(cursor_ui: [f64; 2], r: (f64, f64, f64)) -> bool {
+    (r.0..=r.0 + r.2).contains(&cursor_ui[0]) && (r.1..=r.1 + r.2).contains(&cursor_ui[1])
+}
+
+/// converts a UI-space cursor position inside `rect` to map coordinates `[x, y]`
+pub fn to_map(cursor_ui: [f64; 2], r: (f64, f64, f64), shown: [f64; 4]) -> Option<[f64; 2]> {
+    let [cx, cy, k, _] = shown;
+    if !contains(cursor_ui, r) || k <= 0.0 {
+        return None;
+    }
+    let (u, v) = (cursor_ui[0] - r.0, cursor_ui[1] - r.1);
+    Some([cx + (u - r.2 * 0.5) / k, cy - (v - r.2 * 0.5) / k])
 }
 
 /// where a map point falls in the plan image (pixels from its top-left corner)
@@ -114,6 +138,7 @@ pub fn follow(
     keys: Res<ButtonInput<KeyCode>>,
     settings: Res<Settings>,
     help: Option<Res<Help>>,
+    hud_visible: Option<Res<HudVisible>>,
     play: Option<Res<crate::play::Play>>,
     defs: Res<Defs>,
     view: Res<View>,
@@ -126,14 +151,16 @@ pub fn follow(
     mut texts: Query<&mut Text>,
     mut sound: MessageWriter<audio::Play>,
 ) {
-    let modal = settings.open || help.is_some_and(|h| h.0);
+    let modal = super::modal_open(&settings, help.as_deref());
     if !modal && settings.keys.get("map").is_some_and(|k| keys.just_pressed(*k)) {
         plan.big = !plan.big;
-        sound.write(audio::Play::ui("click"));
+        sound.write(audio::Play::ui(if plan.big { "ui_open" } else { "ui_close" }));
     }
     let d: &UiDef = &defs.ui;
-    let (win_w, win_h) = windows.iter().next().map_or((d.minimap_px + 2.0 * d.margin, d.minimap_px + 2.0 * d.margin), |w| (w.width() as f64, w.height() as f64));
-    let (box_left, box_top, side) = rect(win_w, win_h, plan.big, d);
+    let win = windows.iter().next();
+    let (win_w, win_h) = win.map_or((d.minimap_px + 2.0 * d.margin, d.minimap_px + 2.0 * d.margin), |w| (w.width() as f64, w.height() as f64));
+    let r = rect(win_w, win_h, settings.ui_scale, plan.big, d);
+    let (box_left, box_top, side) = r;
     // the metres it shows and the map point at its centre: the camera's surroundings, the whole
     // map, or on the big map what a play run has explored
     let (shown, centre) = match (plan.big, plan.fit) {
@@ -147,9 +174,10 @@ pub fn follow(
     let at = to_image(view.cam.x, view.cam.y, plan.span, full);
     let mid = to_image(centre[0], centre[1], plan.span, full);
     let (left, top) = (side * 0.5 - mid[0], side * 0.5 - mid[1]);
-    let hide_big = plan.big && modal;
+    let hud_on = hud_visible.is_none_or(|h| h.0);
+    let hide = (plan.big && modal) || (!plan.big && !hud_on);
     for mut n in &mut inset {
-        n.display = if hide_big { Display::None } else { Display::Flex };
+        n.display = if hide { Display::None } else { Display::Flex };
         (n.left, n.top, n.width, n.height) = (Val::Px(box_left as f32), Val::Px(box_top as f32), Val::Px(side as f32), Val::Px(side as f32));
     }
     for mut n in &mut image {
@@ -160,14 +188,27 @@ pub fn follow(
         (n.left, n.top) = (Val::Px((left + at[0] - half) as f32), Val::Px((top + at[1] - half) as f32));
         t.rotation = Rot2::degrees(view.cam.yaw as f32);
     }
+    let hover_prefix = if plan.big && !hide {
+        win.and_then(|w| cursor_in_ui(w, settings.ui_scale))
+            .and_then(|c| to_map(c, r, plan.shown))
+            .map(|p| {
+                let (dx, dy) = (p[0] - view.cam.x, p[1] - view.cam.y);
+                let dist = dx.hypot(dy);
+                let dir = compass(bearing(dx.atan2(dy).to_degrees()));
+                format!("{dist:.0} m {dir} · ")
+            })
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
     let hint_text = if play.is_some() {
         let p = &defs.play;
-        format!("click map to walk · {} goal · {} followed · {} seat · {} rival · {} viewpoint · {} or Esc closes", p.icon_goal, p.icon_follow, p.icon_seat, p.icon_rival_seat, p.icon_view, settings.label("map"))
+        format!("{hover_prefix}click map to walk · {} goal · {} followed · {} seat · {} rival · {} viewpoint · {} or Esc closes", p.icon_goal, p.icon_follow, p.icon_seat, p.icon_rival_seat, p.icon_view, settings.label("map"))
     } else {
-        format!("{} or Esc or click outside closes", settings.label("map"))
+        format!("{hover_prefix}click map to glide there · {} or Esc or click outside closes", settings.label("map"))
     };
     for (mut n, children) in &mut hint {
-        n.display = if plan.big && !hide_big { Display::Flex } else { Display::None };
+        n.display = if plan.big && !hide { Display::Flex } else { Display::None };
         for c in children.iter() {
             if let Ok(mut t) = texts.get_mut(c) {
                 if t.0 != hint_text {

@@ -105,19 +105,22 @@ pub fn keys(
     mut sound: MessageWriter<crate::audio::Play>,
     time: Res<Time<Real>>,
 ) {
-    let modal = settings.open || help.is_some_and(|h| h.0);
+    let modal = crate::ui::modal_open(&settings, help.as_deref());
     if !modal && settings.keys.get("reach").is_some_and(|k| input.just_pressed(*k)) {
         if overlay.on {
             overlay.on = false;
-            sound.write(crate::audio::Play::ui("click"));
+            sound.write(crate::audio::Play::ui("ui_close"));
         } else {
             let kind = play.rec.sim.player.map(|i| play.rec.sim.agents[i].body.t.kind.clone()).unwrap_or_default();
             match build(&play, &kind) {
                 Ok(o) => {
                     *overlay = o;
-                    sound.write(crate::audio::Play::ui("click"));
+                    sound.write(crate::audio::Play::ui("ui_open"));
                 }
-                Err(e) => *notice = crate::ui::hud::Notice { text: format!("no reach: {e:#}"), until: time.elapsed_secs_f64() + defs.ui.notice_s },
+                Err(e) => {
+                    sound.write(crate::audio::Play::ui("ui_deny"));
+                    *notice = crate::ui::hud::Notice { text: format!("no reach: {e:#}"), until: time.elapsed_secs_f64() + defs.ui.notice_s };
+                }
             }
         }
     }

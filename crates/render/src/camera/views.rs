@@ -50,6 +50,7 @@ pub struct Glide {
     pub to: [f64; 5],
     pub elapsed: f64,
     pub duration: f64,
+    pub keep_absolute: bool,
 }
 
 /// shortest signed angular delta (degrees, -180..=180) from `a` to `b`
@@ -74,6 +75,26 @@ pub struct Views {
 impl Views {
     pub fn new(list: Vec<Viewpoint>) -> Views {
         Views { list, at: None, markers: false, glide: None }
+    }
+
+    /// smoothly glides the camera from its current pose to `[x, y, z, yaw, pitch]`
+    pub fn start_glide(&mut self, view: &mut View, to: [f64; 5], dur: f64, top_height: f64, absolute: bool) {
+        let start = if absolute { view.cam.eye(top_height) } else { [view.cam.x, view.cam.y, view.cam.z] };
+        view.cam.absolute = absolute;
+        view.cam.top = None;
+        view.vel = [0.0, 0.0, 0.0];
+        if dur <= 0.0 {
+            (view.cam.x, view.cam.y, view.cam.z, view.cam.yaw, view.cam.pitch) = (to[0], to[1], to[2], to[3], to[4]);
+            self.glide = None;
+        } else {
+            self.glide = Some(Glide {
+                from: [start[0], start[1], start[2], view.cam.yaw, view.cam.pitch],
+                to,
+                elapsed: 0.0,
+                duration: dur,
+                keep_absolute: absolute,
+            });
+        }
     }
 }
 
@@ -215,6 +236,7 @@ pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     settings: Res<Settings>,
     help: Option<Res<crate::ui::hud::Help>>,
+    plan: Option<Res<crate::ui::minimap::Plan>>,
     defs: Res<Defs>,
     time: Res<Time<Real>>,
     mut views: ResMut<Views>,
@@ -222,7 +244,7 @@ pub fn keys(
     mut notice: ResMut<crate::ui::hud::Notice>,
     mut sound: MessageWriter<crate::audio::Play>,
 ) {
-    if settings.open || help.is_some_and(|h| h.0) {
+    if crate::ui::modal_open(&settings, help.as_deref()) || plan.is_some_and(|p| p.big) {
         return;
     }
     let pressed = |a: &str| settings.keys.get(a).is_some_and(|k| keys.just_pressed(*k));
@@ -242,39 +264,20 @@ pub fn keys(
         (Some(cur), true) => (cur + n - 1) % n,
     };
     views.at = Some(i);
-    let v = &views.list[i];
+    let v = views.list[i].clone();
     *notice = crate::ui::hud::Notice { text: format!("{} ({} of {})", v.name, i + 1, n), until: time.elapsed_secs_f64() + defs.ui.notice_s };
     sound.write(crate::audio::Play::ui("click"));
     let (dx, dy, dz) = (v.target[0] - v.eye[0], v.target[1] - v.eye[1], v.target[2] - v.eye[2]);
     let to_yaw = dx.atan2(dy).to_degrees().rem_euclid(map::units::DEG_TURN);
     let to_pitch = dz.atan2(dx.hypot(dy)).to_degrees().clamp(-defs.controls.max_pitch, defs.controls.max_pitch);
-    let start = view.cam.eye(defs.camera.top_height);
     view.mode = Mode::Fly;
-    view.cam.absolute = true;
-    view.cam.top = None;
-    view.vel = [0.0, 0.0, 0.0];
-    let dur = defs.camera.glide_s;
-    if dur <= 0.0 {
-        view.cam.x = v.eye[0];
-        view.cam.y = v.eye[1];
-        view.cam.z = v.eye[2];
-        view.cam.yaw = to_yaw;
-        view.cam.pitch = to_pitch;
-        views.glide = None;
-    } else {
-        views.glide = Some(Glide {
-            from: [start[0], start[1], start[2], view.cam.yaw, view.cam.pitch],
-            to: [v.eye[0], v.eye[1], v.eye[2], to_yaw, to_pitch],
-            elapsed: 0.0,
-            duration: dur,
-        });
-    }
+    views.start_glide(&mut view, [v.eye[0], v.eye[1], v.eye[2], to_yaw, to_pitch], defs.camera.glide_s, defs.camera.top_height, true);
 }
 
-/// advances an active viewpoint glide; cancelled immediately if the user steers or looks
-pub fn glide(time: Res<Time<Real>>, mut views: ResMut<Views>, mut view: ResMut<View>) {
+/// advances an active camera glide; cancelled immediately if the user steers or looks
+pub fn glide(time: Res<Time<Real>>, map: Res<crate::TheMap>, mut views: ResMut<Views>, mut view: ResMut<View>) {
     let Some(mut g) = views.glide else { return };
-    if view.user_moved || view.mode != Mode::Fly || view.cam.top.is_some() {
+    if view.user_moved || view.cam.top.is_some() {
         views.glide = None;
         return;
     }
@@ -286,7 +289,8 @@ pub fn glide(time: Res<Time<Real>>, mut views: ResMut<Views>, mut view: ResMut<V
     view.cam.z = g.from[2] + (g.to[2] - g.from[2]) * e;
     view.cam.yaw = super::bearing(g.from[3] + angle_delta(g.from[3], g.to[3]) * e);
     view.cam.pitch = g.from[4] + (g.to[4] - g.from[4]) * e;
-    view.cam.absolute = true;
+    view.cam.ground = map.0.terrain.as_ref().map_or(0.0, |t| t.at([view.cam.x, view.cam.y]));
+    view.cam.absolute = g.keep_absolute;
     views.glide = (u < 1.0).then_some(g);
 }
 

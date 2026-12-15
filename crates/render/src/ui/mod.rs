@@ -38,6 +38,11 @@ pub struct UiDef {
     pub notice_s: f64,
 }
 
+/// true whenever a blocking modal screen (settings or controls help) is open or just dismissed
+pub fn modal_open(settings: &settings::Settings, help: Option<&hud::Help>) -> bool {
+    settings.open || settings.closed_frame || help.is_some_and(|h| h.0)
+}
+
 /// the interface's scale follows the settings
 fn scale(settings: Res<settings::Settings>, mut ui: ResMut<UiScale>) {
     if settings.is_changed() {
@@ -51,10 +56,11 @@ pub fn plugin(app: &mut App) {
         .init_resource::<video::Recording>()
         .init_resource::<hud::Debug>()
         .init_resource::<hud::Help>()
+        .init_resource::<hud::HudVisible>()
         .init_resource::<cutaway::Cutaway>()
         .add_systems(Startup, (hud::spawn, minimap::spawn))
         .add_systems(Update, settings::keys.before(crate::camera::controls::steer))
-        .add_systems(Update, (hud::toggle_debug, hud::toggle_help, marks::keys, video::keys, minimap::follow, minimap::settle, cutaway::follow, hud::update, scale));
+        .add_systems(Update, (hud::toggle_debug, hud::toggle_help, hud::toggle_hud, marks::keys, video::keys, minimap::follow, minimap::settle, cutaway::follow, hud::update, scale));
 }
 
 /// the settings, or the defaults with the reason the file was not read

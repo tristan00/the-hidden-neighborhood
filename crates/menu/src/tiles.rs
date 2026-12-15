@@ -107,21 +107,46 @@ impl Fetcher {
     pub fn want(&mut self, keys: &[Key]) {
         let g = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         if let Ok(mut q) = self.jobs.lock() {
-            q.clear();
-            for k in keys.iter().filter(|k| !self.asked.contains_key(k)) {
-                q.push_back((g, *k));
+            // any tile cleared before a worker picked it up was never fetched and may be asked again
+            for (_, cancelled) in q.drain(..) {
+                self.asked.remove(&cancelled);
+            }
+            for &k in keys {
+                if self.asked.insert(k, ()).is_none() {
+                    q.push_back((g, k));
+                }
             }
         }
-        for k in keys {
-            self.asked.insert(*k, ());
-        }
-        // what was cancelled may be asked again
-        let queued: Vec<Key> = self.jobs.lock().map(|q| q.iter().map(|j| j.1).collect()).unwrap_or_default();
-        self.asked.retain(|k, _| keys.contains(k) || !queued.contains(k));
     }
 
     /// tiles fetched since the last call
     pub fn fetched(&self) -> Vec<(Key, Vec<u8>)> {
         self.done.lock().map(|r| r.try_iter().collect()).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_tiles_can_be_re_requested() {
+        let jobs: Arc<Mutex<VecDeque<(u64, Key)>>> = Arc::default();
+        let (_, rx) = channel();
+        let mut f = Fetcher { jobs: jobs.clone(), generation: Arc::default(), done: Mutex::new(rx), asked: BTreeMap::new() };
+        let a = (16, 10, 20);
+        let b = (16, 11, 20);
+        f.want(&[a]);
+        assert!(f.asked.contains_key(&a));
+        // pan away before any worker popped `a`: `a` is cancelled and removed from `asked`
+        f.want(&[b]);
+        assert!(!f.asked.contains_key(&a));
+        assert!(f.asked.contains_key(&b));
+        // pan back: `a` is queued again instead of being stuck permanently missing
+        f.want(&[a]);
+        assert!(f.asked.contains_key(&a));
+        let q = jobs.lock().unwrap();
+        assert_eq!(q.len(), 1);
+        assert_eq!(q[0].1, a);
     }
 }

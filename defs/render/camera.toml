@@ -14,18 +14,21 @@ top_height = 600.0
 # the walker's body as the camera keeps it out of solids: a column of spheres this wide (m), the
 # shoulder half-width of an adult (ISO 7250-1, shoulder breadth about 0.4-0.5 m)
 body_radius = 0.25
-# third person: the camera this far behind the walker's eye along the view (m), at least this
-# far in front of a solid between them (m), and ease-out time constant after obstruction clears (s)
+# third person: the camera this far behind the walker's eye along the view (m), slight framing lift
+# over the eye (m), at least clearance in front of solids (m), and ease-out time constant (s)
 follow = 4.0
+third_lift = 0.25
 clearance = 0.2
 arm_recover_s = 0.18
 # play-mode camera smoothing time constant (s) to remove 20 Hz sim tick stutter, and jump distance
 # above which the camera snaps immediately (m)
 follow_smooth_s = 0.06
 snap_m = 5.0
-# free-camera velocity easing time constant (s), and viewpoint glide duration (s)
+# free-camera velocity easing, keyboard turn easing, viewpoint glide duration (s), and sprint FOV kick (deg)
 move_smooth_s = 0.07
+turn_smooth_s = 0.05
 glide_s = 0.45
+run_fov_boost = 3.5
 
 # Named viewpoints and route markers (crates/render/src/camera/views.rs). The eye stands off from
 # each kind of target by [distance, height over it] (m): close enough that the thing fills a good

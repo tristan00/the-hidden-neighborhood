@@ -235,19 +235,20 @@ pub fn input(
     } else {
         0
     };
-    let text_in: String = typed
-        .read()
-        .filter(|k| k.state == ButtonState::Pressed)
-        .filter_map(|k| match &k.logical_key {
-            Key::Space => Some(" ".to_string()),
+    let mut text_in = String::new();
+    let mut back_count: usize = 0;
+    for k in typed.read().filter(|k| k.state == ButtonState::Pressed) {
+        match &k.logical_key {
+            Key::Backspace => back_count += 1,
+            Key::Space => text_in.push(' '),
             Key::Character(c) => {
-                let s: String = c.chars().filter(|ch| !ch.is_control()).collect();
-                (!s.is_empty()).then_some(s)
+                for ch in c.chars().filter(|ch| !ch.is_control()) {
+                    text_in.push(ch);
+                }
             }
-            _ => None,
-        })
-        .collect();
-    let back = keys.just_pressed(KeyCode::Backspace);
+            _ => {}
+        }
+    }
     for (w, _, _, mut border, mut bg, choice, field, children) in &mut widgets {
         let focused = w.order == focus.at;
         let is_hover = hovered == Some(w.order);
@@ -289,19 +290,25 @@ pub fn input(
             }
         } else if let Some(mut f) = field {
             if focused {
-                if back && ctrl {
+                if back_count > 0 && ctrl {
                     f.text.clear();
-                } else if back {
-                    f.text.pop();
-                } else if !ctrl {
-                    f.text.push_str(&text_in);
+                } else {
+                    for _ in 0..back_count {
+                        f.text.pop();
+                    }
+                    if !ctrl && !text_in.is_empty() {
+                        f.text.push_str(&text_in);
+                    }
                 }
                 if press_enter {
                     focus.pressed.push(w.id.clone());
                 }
+                let disp = format!("{}_", f.text);
                 for c in children.iter() {
                     if let Ok((mut t, _)) = labels.get_mut(c) {
-                        t.0 = format!("{}_", f.text);
+                        if t.0 != disp {
+                            t.0 = disp.clone();
+                        }
                     }
                 }
             } else {

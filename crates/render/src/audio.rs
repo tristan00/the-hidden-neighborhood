@@ -1,17 +1,19 @@
 //! Sound effects synthesised at start from the recipes in defs/render/audio.toml (no sound files):
 //! each a sum of layers of a gliding wave or filtered noise under an attack and an exponential
-//! decay. The window plays them by name (a `Play` message); the game's events will too. Offline
-//! frames have no audio at all.
+//! decay. World sounds use equal-power stereo panning, distance attenuation, and indoor/outdoor
+//! muffling; outdoor ambient beds include gusting wind, rain, and time-of-day birds/crickets.
+//! Offline frames have no audio at all.
 
 use crate::camera::controls::{smooth, View};
 use crate::defs::Defs;
-use crate::light::Conditions;
+use crate::light::{Conditions, Lighting};
 use crate::ui::settings::Settings;
 use bevy::audio::{AddAudioSource, AudioPlayer, AudioSink, AudioSinkPlayback, ChannelCount, PlaybackSettings, SampleRate, Source, Volume};
 use bevy::prelude::*;
+use render_kit::plane::inside;
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_4, TAU};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -51,8 +53,13 @@ pub struct AmbientDef {
     pub wind_ref_ms: f64,
     pub wind_alt_m: f64,
     pub wind_gain: f32,
+    pub gust_depth: f64,
     pub rain_hz: f32,
     pub rain_gain: f32,
+    pub bird_interval_s: [f64; 2],
+    pub bird_gain: f32,
+    pub cricket_interval_s: [f64; 2],
+    pub cricket_gain: f32,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -60,6 +67,7 @@ pub struct AmbientDef {
 pub struct AudioDef {
     pub sample_rate: u32,
     pub volume: f32,
+    pub ambient_volume: f32,
     pub fade_out_s: f32,
     pub ref_dist_m: f64,
     pub hearing_m: f64,
@@ -71,34 +79,51 @@ pub struct AudioDef {
     pub sound: BTreeMap<String, Recipe>,
 }
 
-/// a synthesised sound: mono samples at a rate
+/// equal-power stereo gains `(left, right)` for pan in `-1.0..=1.0` (0 = centred)
+pub fn pan_gains(pan: f32) -> (f32, f32) {
+    let angle = (pan.clamp(-1.0, 1.0) + 1.0) * FRAC_PI_4;
+    (angle.cos(), angle.sin())
+}
+
+/// a synthesised sound: shared mono samples rendered to stereo with equal-power pan
 #[derive(Asset, TypePath, Clone)]
 pub struct Synth {
     pub samples: Arc<[f32]>,
     pub rate: u32,
+    pub pan: f32,
 }
 
 pub struct Playing {
     samples: Arc<[f32]>,
     rate: u32,
+    left: f32,
+    right: f32,
     at: usize,
+    chan: bool,
 }
 
 impl Iterator for Playing {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
-        let s = self.samples.get(self.at).copied();
-        self.at += 1;
-        s
+        let s = *self.samples.get(self.at)?;
+        if !self.chan {
+            self.chan = true;
+            Some(s * self.left)
+        } else {
+            self.chan = false;
+            self.at += 1;
+            Some(s * self.right)
+        }
     }
 }
 
 impl Source for Playing {
     fn current_span_len(&self) -> Option<usize> {
-        Some(self.samples.len().saturating_sub(self.at))
+        let frames = self.samples.len().saturating_sub(self.at);
+        Some(frames * 2 - usize::from(self.chan && frames > 0))
     }
     fn channels(&self) -> ChannelCount {
-        ChannelCount::MIN
+        ChannelCount::new(2).unwrap_or(ChannelCount::MIN)
     }
     fn sample_rate(&self) -> SampleRate {
         SampleRate::new(self.rate).unwrap_or(SampleRate::MIN)
@@ -111,7 +136,8 @@ impl Source for Playing {
 impl bevy::audio::Decodable for Synth {
     type Decoder = Playing;
     fn decoder(&self) -> Playing {
-        Playing { samples: self.samples.clone(), rate: self.rate, at: 0 }
+        let (left, right) = pan_gains(self.pan);
+        Playing { samples: self.samples.clone(), rate: self.rate, left, right, at: 0, chan: false }
     }
 }
 
@@ -186,6 +212,11 @@ pub fn synth_loop(cutoff_hz: f32, length_s: f32, fade_s: f32, rate: u32, seed: i
     out
 }
 
+/// gentle organic wind gust multiplier around 1.0
+pub fn wind_gust(t: f64, depth: f64) -> f64 {
+    1.0 + depth.clamp(0.0, 0.5) * (0.6 * (t * 0.23).sin() + 0.4 * (t * 0.61 + 1.3).sin())
+}
+
 /// target (wind, rain) ambient bed gains (0..=1) from weather, height over ground, and indoor state
 pub fn ambient_gains(wind_ms: f64, wet: f64, altitude_m: f64, indoor: bool, a: &AmbientDef) -> (f32, f32) {
     let wind_share = (wind_ms.max(0.0) / a.wind_ref_ms.max(f64::EPSILON)).clamp(0.0, 1.0);
@@ -194,6 +225,58 @@ pub fn ambient_gains(wind_ms: f64, wet: f64, altitude_m: f64, indoor: bool, a: &
     let rain_level = wet.clamp(0.0, 1.0) as f32 * a.rain_gain;
     let muffle = if indoor { a.indoor_gain } else { 1.0 };
     ((wind_level * muffle).clamp(0.0, 1.0), (rain_level * muffle).clamp(0.0, 1.0))
+}
+
+/// outdoor daytime birdsong or evening/night crickets: cue prefix, attenuated gain, and interval range
+pub fn wildlife_ambient(sun_elev: f64, wet: f64, altitude_m: f64, indoor: bool, a: &AmbientDef) -> Option<(&'static str, f32, [f64; 2])> {
+    let ceiling = (a.wind_alt_m * 0.6).max(1.0);
+    if wet > 0.35 || altitude_m >= ceiling {
+        return None;
+    }
+    let muffle = if indoor { a.indoor_gain } else { 1.0 };
+    let alt_fade = (1.0 - altitude_m.max(0.0) / ceiling).clamp(0.0, 1.0) as f32;
+    if sun_elev > -2.0 {
+        Some(("bird", (a.bird_gain * muffle * alt_fade).clamp(0.0, 1.0), a.bird_interval_s))
+    } else {
+        Some(("cricket", (a.cricket_gain * muffle * alt_fade).clamp(0.0, 1.0), a.cricket_interval_s))
+    }
+}
+
+/// stereo pan (-1 left .. +1 right) for a world sound relative to the camera eye and compass yaw (deg)
+pub fn stereo_pan(source: [f64; 3], eye: [f64; 3], yaw_deg: f64) -> f32 {
+    let dx = source[0] - eye[0];
+    let dy = source[1] - eye[1];
+    let dist = dx.hypot(dy);
+    if dist < 0.25 {
+        return 0.0;
+    }
+    let y = yaw_deg.to_radians();
+    // compass bearing 0 = north [0, 1], 90 = east [1, 0], so right is [cos(yaw), -sin(yaw)]
+    let dot_right = (dx * y.cos() - dy * y.sin()) / dist;
+    let ramp = (dist / 1.5).min(1.0);
+    (dot_right * ramp * 0.85).clamp(-1.0, 1.0) as f32
+}
+
+/// surface- and locomotion-aware footstep cue name for a moving body
+pub fn step_cue(map: &map::schema::Map, p: [f64; 2], indoor: bool, mode: sim::body::Mode, wet: f64) -> &'static str {
+    match mode {
+        sim::body::Mode::Swim => return "splash",
+        sim::body::Mode::Climb { .. } => return "climb",
+        _ => {}
+    }
+    if indoor {
+        return "step_indoor";
+    }
+    if wet > 0.25 {
+        return "step_wet";
+    }
+    let soft = map.surfaces.iter().any(|s| {
+        matches!(
+            s.kind.as_str(),
+            "grass" | "soil" | "park" | "garden" | "meadow" | "wood" | "forest" | "sand" | "mud" | "lawn" | "verge" | "shrub" | "turf" | "dirt"
+        ) && inside(&s.rings, p)
+    });
+    if soft { "step_soft" } else { "step" }
 }
 
 /// distance attenuation (0..=1) for a world sound `dist` m from the camera
@@ -224,11 +307,31 @@ enum AmbientBed {
 struct AmbientState {
     wind: f64,
     rain: f64,
+    next_wildlife: f64,
+    seq: u32,
 }
 
-/// the synthesised sounds, by name
+/// synthesised sound sample buffers and lazily cached pan-bucketed Bevy handles
 #[derive(Resource, Default)]
-pub struct Sounds(pub BTreeMap<String, Handle<Synth>>);
+pub struct Sounds {
+    pub rate: u32,
+    pub buffers: BTreeMap<String, Arc<[f32]>>,
+    pub handles: BTreeMap<(String, i8), Handle<Synth>>,
+}
+
+impl Sounds {
+    fn handle(&mut self, name: &str, pan: f32, assets: &mut Assets<Synth>) -> Option<Handle<Synth>> {
+        let bucket = (pan.clamp(-1.0, 1.0) * 4.0).round() as i8;
+        let key = (name.to_string(), bucket);
+        if let Some(h) = self.handles.get(&key) {
+            return Some(h.clone());
+        }
+        let samples = self.buffers.get(name)?.clone();
+        let h = assets.add(Synth { samples, rate: self.rate, pan: bucket as f32 / 4.0 });
+        self.handles.insert(key, h.clone());
+        Some(h)
+    }
+}
 
 /// last play time per sound name, to prevent burst clipping, plus a counter for pitch variation
 #[derive(Resource, Default)]
@@ -237,37 +340,54 @@ struct Cooldowns {
     counter: u32,
 }
 
-/// play a sound by name with a relative gain (0..=1)
+/// play a sound by name with a relative gain (0..=1) and stereo pan (-1..=1)
 #[derive(Message, Clone)]
 pub struct Play {
     pub name: String,
     pub gain: f32,
     pub jitter: bool,
+    pub pan: f32,
 }
 
 impl Play {
     pub fn ui(name: &str) -> Play {
-        Play { name: name.into(), gain: 1.0, jitter: false }
+        Play { name: name.into(), gain: 1.0, jitter: false, pan: 0.0 }
     }
     pub fn world(name: &str, gain: f32) -> Play {
-        Play { name: name.into(), gain, jitter: true }
+        Play { name: name.into(), gain, jitter: true, pan: 0.0 }
+    }
+    pub fn world_panned(name: &str, gain: f32, pan: f32) -> Play {
+        Play { name: name.into(), gain, jitter: true, pan: pan.clamp(-1.0, 1.0) }
     }
 }
 
 fn build(mut commands: Commands, defs: Res<Defs>, mut assets: ResMut<Assets<Synth>>, mut sounds: ResMut<Sounds>) {
     let a = &defs.audio;
+    sounds.rate = a.sample_rate;
     for (name, r) in &a.sound {
-        let s = Synth { samples: synth(r, a.sample_rate, a.fade_out_s).into(), rate: a.sample_rate };
-        sounds.0.insert(name.clone(), assets.add(s));
+        let samples: Arc<[f32]> = synth(r, a.sample_rate, a.fade_out_s).into();
+        let h = assets.add(Synth { samples: samples.clone(), rate: a.sample_rate, pan: 0.0 });
+        sounds.buffers.insert(name.clone(), samples);
+        sounds.handles.insert((name.clone(), 0), h);
     }
     let amb = &a.ambient;
-    let wind = assets.add(Synth { samples: synth_loop(amb.wind_hz, amb.length_s, amb.fade_s, a.sample_rate, 101).into(), rate: a.sample_rate });
-    let rain = assets.add(Synth { samples: synth_loop(amb.rain_hz, amb.length_s, amb.fade_s, a.sample_rate, 211).into(), rate: a.sample_rate });
+    let wind = assets.add(Synth { samples: synth_loop(amb.wind_hz, amb.length_s, amb.fade_s, a.sample_rate, 101).into(), rate: a.sample_rate, pan: 0.0 });
+    let rain = assets.add(Synth { samples: synth_loop(amb.rain_hz, amb.length_s, amb.fade_s, a.sample_rate, 211).into(), rate: a.sample_rate, pan: 0.0 });
     commands.spawn((AudioPlayer(wind), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)), AmbientBed::Wind));
     commands.spawn((AudioPlayer(rain), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)), AmbientBed::Rain));
 }
 
-fn play(mut msgs: MessageReader<Play>, sounds: Res<Sounds>, defs: Res<Defs>, settings: Res<Settings>, time: Res<Time<Real>>, mut cd: ResMut<Cooldowns>, mut commands: Commands) {
+#[allow(clippy::too_many_arguments)]
+fn play(
+    mut msgs: MessageReader<Play>,
+    mut sounds: ResMut<Sounds>,
+    mut assets: ResMut<Assets<Synth>>,
+    defs: Res<Defs>,
+    settings: Res<Settings>,
+    time: Res<Time<Real>>,
+    mut cd: ResMut<Cooldowns>,
+    mut commands: Commands,
+) {
     let master = settings.volume.clamp(0.0, 1.0) as f32;
     let now = time.elapsed_secs_f64();
     for msg in msgs.read() {
@@ -278,12 +398,12 @@ fn play(mut msgs: MessageReader<Play>, sounds: Res<Sounds>, defs: Res<Defs>, set
         if cd.last.get(&msg.name).is_some_and(|t| now - *t < defs.audio.cooldown_s) {
             continue;
         }
-        match sounds.0.get(&msg.name) {
+        match sounds.handle(&msg.name, msg.pan, &mut assets) {
             Some(h) => {
                 cd.last.insert(msg.name.clone(), now);
                 cd.counter = cd.counter.wrapping_add(1);
                 let speed = if msg.jitter { pitch_speed(cd.counter, defs.audio.pitch_jitter) } else { 1.0 };
-                commands.spawn((AudioPlayer(h.clone()), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(vol)).with_speed(speed)));
+                commands.spawn((AudioPlayer(h), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(vol)).with_speed(speed)));
             }
             None => eprintln!("no sound {} in defs/render/audio.toml", msg.name),
         }
@@ -295,22 +415,28 @@ fn update_ambient(
     defs: Res<Defs>,
     settings: Res<Settings>,
     conditions: Res<Conditions>,
+    lighting: Res<Lighting>,
     view: Res<View>,
     play_res: Option<Res<crate::play::Play>>,
     time: Res<Time<Real>>,
     mut state: ResMut<AmbientState>,
     mut sinks: Query<(&AmbientBed, &mut AudioSink)>,
+    mut sound: MessageWriter<Play>,
 ) {
     let master = settings.volume.clamp(0.0, 1.0) as f32;
+    let amb_vol = settings.ambient_volume.clamp(0.0, 1.0) as f32;
+    let level = master * amb_vol;
     let paused = play_res.as_ref().is_some_and(|p| p.paused);
     let indoor = play_res.as_ref().is_some_and(|p| p.indoor());
     let eye = view.cam.eye(defs.camera.top_height);
     let alt = (eye[2] - view.cam.ground).max(0.0);
-    let (tw, tr) = if paused || master <= 0.0 {
+    let now = time.elapsed_secs_f64();
+    let (tw, tr) = if paused || level <= 0.0 {
         (0.0, 0.0)
     } else {
         let (w, r) = ambient_gains(conditions.weather.wind, conditions.weather.wet, alt, indoor, &defs.audio.ambient);
-        (w * master, r * master)
+        let gust = wind_gust(now, defs.audio.ambient.gust_depth) as f32;
+        ((w * gust * level).clamp(0.0, 1.0), (r * level).clamp(0.0, 1.0))
     };
     let dt = time.delta_secs_f64();
     state.wind = smooth(state.wind, tw as f64, 0.25, dt);
@@ -321,6 +447,26 @@ fn update_ambient(
             AmbientBed::Rain => state.rain as f32,
         };
         sink.set_volume(Volume::Linear(v.clamp(0.0, 1.0)));
+    }
+    // sparse outdoor wildlife ambience (daytime birds, evening/night crickets)
+    if paused || level <= 0.0 {
+        return;
+    }
+    if let Some((kind, gain, [lo, hi])) = wildlife_ambient(lighting.elevation, conditions.weather.wet, alt, indoor, &defs.audio.ambient) {
+        if state.next_wildlife == 0.0 {
+            state.next_wildlife = now + lo * 0.6;
+        } else if now >= state.next_wildlife {
+            state.seq = state.seq.wrapping_add(1);
+            let u = crate::material::noise_sample(state.seq as i32, 3571) as f64;
+            let pan = (crate::material::noise_sample(state.seq as i32, 6199) * 2.0 - 1.0) * 0.7;
+            let cue = if kind == "bird" {
+                if state.seq.is_multiple_of(2) { "bird_a" } else { "bird_b" }
+            } else {
+                "cricket"
+            };
+            sound.write(Play::world_panned(cue, (gain * amb_vol).clamp(0.0, 1.0), pan));
+            state.next_wildlife = now + lo + (hi - lo).max(0.0) * u;
+        }
     }
 }
 
@@ -392,11 +538,59 @@ mod tests {
     fn all_audio_recipes_load_and_synthesise() {
         map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
         let a: AudioDef = map::defs::load("render/audio").expect("audio.toml loads");
-        assert!(a.sound.len() >= 14);
+        assert!(a.sound.len() >= 25);
         for (name, r) in &a.sound {
             let buf = synth(r, a.sample_rate, a.fade_out_s);
             assert!(!buf.is_empty(), "{name} empty");
             assert!(buf.iter().all(|v| v.is_finite() && (-1.0..=1.0).contains(v)), "{name} out of range");
         }
+    }
+
+    #[test]
+    fn stereo_panning_and_equal_power_decoder() {
+        // facing north (yaw = 0): east (+x) pans right (+), west (-x) pans left (-), straight ahead = 0
+        let eye = [0.0, 0.0, 1.6];
+        assert!(stereo_pan([10.0, 0.0, 1.6], eye, 0.0) > 0.7);
+        assert!(stereo_pan([-10.0, 0.0, 1.6], eye, 0.0) < -0.7);
+        assert!(stereo_pan([0.0, 10.0, 1.6], eye, 0.0).abs() < 1e-5);
+        assert_eq!(stereo_pan([0.0, 0.0, 1.6], eye, 0.0), 0.0);
+        // facing east (yaw = 90): south (-y) is to the right (+)
+        assert!(stereo_pan([0.0, -10.0, 1.6], eye, 90.0) > 0.7);
+
+        let (lc, rc) = pan_gains(0.0);
+        assert!((lc - rc).abs() < 1e-5 && (lc * lc + rc * rc - 1.0).abs() < 1e-5);
+        let (ll, rl) = pan_gains(-1.0);
+        assert!((ll - 1.0).abs() < 1e-5 && rl.abs() < 1e-5);
+        let s = Synth { samples: vec![1.0, -0.5].into(), rate: 44100, pan: 1.0 };
+        let dec = bevy::audio::Decodable::decoder(&s);
+        assert_eq!(dec.channels().get(), 2);
+        let out: Vec<f32> = dec.collect();
+        assert_eq!(out.len(), 4);
+        assert!(out[0].abs() < 1e-5 && (out[1] - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn surface_step_and_wildlife_ambience() {
+        map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let a: AudioDef = map::defs::load("render/audio").expect("audio.toml loads");
+        let mut m = map::schema::Map::default();
+        m.surfaces.push(map::schema::Surface {
+            kind: "grass".into(),
+            rings: vec![vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]]],
+            ..Default::default()
+        });
+        assert_eq!(step_cue(&m, [5.0, 5.0], false, sim::body::Mode::Ground, 0.0), "step_soft");
+        assert_eq!(step_cue(&m, [20.0, 20.0], false, sim::body::Mode::Ground, 0.0), "step");
+        assert_eq!(step_cue(&m, [20.0, 20.0], true, sim::body::Mode::Ground, 0.0), "step_indoor");
+        assert_eq!(step_cue(&m, [20.0, 20.0], false, sim::body::Mode::Ground, 0.5), "step_wet");
+        assert_eq!(step_cue(&m, [5.0, 5.0], false, sim::body::Mode::Swim, 0.0), "splash");
+        assert_eq!(step_cue(&m, [5.0, 5.0], false, sim::body::Mode::Climb { solid: 0, normal: [1.0, 0.0], up: true }, 0.0), "climb");
+
+        assert_eq!(wildlife_ambient(20.0, 0.0, 1.6, false, &a.ambient).map(|x| x.0), Some("bird"));
+        assert_eq!(wildlife_ambient(-10.0, 0.0, 1.6, false, &a.ambient).map(|x| x.0), Some("cricket"));
+        assert!(wildlife_ambient(20.0, 0.8, 1.6, false, &a.ambient).is_none());
+        assert!(wildlife_ambient(20.0, 0.0, 100.0, false, &a.ambient).is_none());
+        let g = wind_gust(3.0, a.ambient.gust_depth);
+        assert!(g > 0.5 && g < 1.5);
     }
 }

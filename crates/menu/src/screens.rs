@@ -58,8 +58,18 @@ pub fn title(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, m
                 c.spawn(muted_text(d, "no place built yet — pick a location to build"));
             } else {
                 c.spawn(muted_text(d, "PLAY"));
-                let names = menu.builds.iter().map(|b| b.name.clone()).collect();
+                let names = menu.builds.iter().map(launch::Build::display_name).collect();
                 choice(c, d, images, "place", "place", names, menu.place, next());
+                if let Some(b) = menu.chosen() {
+                    let mut facts = vec![];
+                    if b.half_size > 0.0 {
+                        let side = b.half_size * 2.0;
+                        facts.push(format!("{side:.0}x{side:.0} m"));
+                    }
+                    facts.push(format!("{} species", menu.species.len()));
+                    facts.push(if menu.saves.is_empty() { "no saves".into() } else { format!("{} saves", menu.saves.len()) });
+                    c.spawn(muted_text(d, &facts.join(" · ")));
+                }
                 choice(c, d, images, "as", "play as", menu.species.clone(), menu.kind, next());
                 primary_button(c, d, images, "play", "play", Icon::Play, next());
                 if !menu.saves.is_empty() {
