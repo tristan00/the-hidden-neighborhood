@@ -44,6 +44,8 @@ pub struct Body<'a> {
     pub finish: &'a str,
     /// the roof as the map's planar faces (Building.roof_faces), when it gives them
     pub faces: &'a [map::schema::RoofFace],
+    /// stable building anchor point so multi-part volumes share one cohesive facade tone
+    pub anchor: Pt,
 }
 
 /// a ring's walls as the building's structure draws them
@@ -88,22 +90,23 @@ pub fn key(role: &str, material: &str) -> String {
 
 pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
     let base_wall_c = look(body.wall_colour, &d.walls.colour, body.wall_material);
-    // subtle deterministic per-building tonal micro-variation (±7% value, ±4% warmth) when
-    // the map states no explicit wall colour so neighbouring buildings read as distinct structures
+    // subtle deterministic per-building tonal & warm-mineral variation (shared across all parts of
+    // a multi-part building via `body.anchor`) when the map states no explicit wall colour
     let wall_c = if body.wall_colour.len() >= 3 {
         base_wall_c
-    } else if let Some(p) = body.rings.first().and_then(|r| r.first()) {
+    } else {
+        let p = body.anchor;
         let h0 = ((p[0] * 12.9898 + p[1] * 78.233).sin() * 43758.5453).fract().abs();
         let h1 = ((p[0] * 39.3468 + p[1] * 11.1353).sin() * 24634.6345).fract().abs();
-        let val = 1.0 + 0.14 * (h0 - 0.5);
-        let warm = 0.07 * (h1 - 0.5);
+        let h2 = ((p[0] * 91.731 + p[1] * 53.417).sin() * 19283.7465).fract().abs();
+        let val = 0.89 + 0.21 * h0;
+        let warm = 0.11 * (h1 - 0.35);
+        let ochre = if matches!(body.wall_material, "" | "unknown" | "plaster") { 0.05 * (h2 - 0.4) } else { 0.0 };
         [
-            (base_wall_c[0] as f64 * (val + warm)).clamp(0.0, 255.0).round() as u8,
-            (base_wall_c[1] as f64 * val).clamp(0.0, 255.0).round() as u8,
-            (base_wall_c[2] as f64 * (val - warm)).clamp(0.0, 255.0).round() as u8,
+            (base_wall_c[0] as f64 * (val + warm + ochre)).clamp(0.0, 255.0).round() as u8,
+            (base_wall_c[1] as f64 * (val + ochre * 0.45)).clamp(0.0, 255.0).round() as u8,
+            (base_wall_c[2] as f64 * (val - warm - ochre * 0.65)).clamp(0.0, 255.0).round() as u8,
         ]
-    } else {
-        base_wall_c
     };
     // the material table draws each wall and roof material with its own texture
     let s = &d.walls.structure;

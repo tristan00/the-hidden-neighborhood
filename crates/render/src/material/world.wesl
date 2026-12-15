@@ -243,27 +243,36 @@ fn room(p: vec3<f32>, n: vec3<f32>, colour: vec3<f32>) -> vec3<f32> {
     let dark = surface.place.x < surface.place.w;
     let lit = sl.x > 0.5 || (sl.y < 0.5 && dark && rh < surface.lamp.w);
     let lux = select(surface.place.x * surface.rooms.w, surface.rooms_light.z * (0.7 + 0.5 * fract(rh * 17.3)), lit);
-    let depth_fade = 1.0 / (1.0 + 0.35 * d.z * t);
+    let depth_fade = 1.0 / (1.0 + 0.42 * d.z * t);
+    let hit = vec3<f32>(f.x + d.x * t, f.y + d.y * t, d.z * t);
+    // soft room-corner ambient occlusion so interior wall/floor/ceiling junctions read with realistic depth
+    let edge_x = min(hit.x, 1.0 - hit.x);
+    let edge_y = min(hit.y, 1.0 - hit.y);
+    let edge_z = 1.0 - clamp(hit.z, 0.0, 1.0);
+    let corner_ao = (0.72 + 0.28 * smoothstep(0.0, 0.24, edge_x))
+        * (0.74 + 0.26 * smoothstep(0.0, 0.24, edge_y))
+        * (0.78 + 0.22 * smoothstep(0.0, 0.22, edge_z));
     let side_shade = surface.wear.w;
-    var shade = side_shade * 0.88;
+    var shade = side_shade * 0.86;
     var lamp = 0.0;
     if (t == tx) {
         shade = side_shade;
     } else if (t == ty) {
         shade = select(surface.rooms_light.x, surface.rooms_light.y, dy > 0.0);
         // the lamp under the ceiling's middle
-        let hit = vec3<f32>(f.x + d.x * t, 0.0, d.z * t) - vec3<f32>(0.5, 0.0, 0.5);
-        let r = length(hit * vec3<f32>(size.x, 0.0, size.y));
+        let to_lamp = vec3<f32>(hit.x - 0.5, 0.0, hit.z - 0.5);
+        let r = length(to_lamp * vec3<f32>(size.x, 0.0, size.y));
         lamp = select(0.0, surface.lamp.y, lit && dy > 0.0 && r < surface.lamp.x);
     }
-    let room_var = 0.82 + 0.36 * fract(rh * 7.31);
+    let room_var = 0.78 + 0.40 * fract(rh * 7.31);
     // subtle per-room colour temperature variation at night (cosy amber 2300K to soft white 3200K)
     let temp = fract(rh * 29.7);
-    let warm_tint = mix(surface.bounce.yzw * vec3<f32>(1.08, 0.92, 0.78), mix(surface.bounce.yzw, vec3<f32>(1.0, 0.96, 0.90), 0.55), temp);
-    let light_tint = select(vec3<f32>(0.86, 0.91, 1.0), warm_tint, lit);
-    // soft upper-pane valence/curtain shadow so windows read with lived-in interior depth
-    let curtain = 1.0 - 0.18 * smoothstep(0.68, 0.98, f.y) * step(0.45, fract(rh * 13.1));
-    return (colour * room_var * shade * depth_fade * curtain * light_tint * lux / PI + light_tint * lamp) * surface.lamp.z;
+    let warm_tint = mix(surface.bounce.yzw * vec3<f32>(1.10, 0.90, 0.74), mix(surface.bounce.yzw, vec3<f32>(1.0, 0.96, 0.90), 0.52), temp);
+    let light_tint = select(vec3<f32>(0.78, 0.85, 0.96), warm_tint, lit);
+    // soft upper-pane valence/blind + drawn side-curtain depth so windows feel lived-in
+    let blind = 1.0 - 0.24 * smoothstep(0.64, 0.96, f.y) * step(0.42, fract(rh * 13.1));
+    let side_drape = 1.0 - 0.22 * smoothstep(0.20, 0.04, min(f.x, 1.0 - f.x)) * step(0.55, fract(rh * 23.7));
+    return (colour * room_var * shade * corner_ao * depth_fade * blind * side_drape * light_tint * lux / PI + light_tint * lamp) * surface.lamp.z;
 }
 
 // rain-ring normal slope on water or standing puddles, attenuated smoothly as cell size falls

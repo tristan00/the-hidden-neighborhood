@@ -54,7 +54,7 @@ bones = [
   { name = "thigh_l", parent = "root", at = [0, "hip_w", 0] },
   { name = "shin_l", parent = "thigh_l", at = [0, 0, "-thigh"] },
   { name = "foot_l", parent = "shin_l", at = [0, 0, "-shin"], tail = ["foot*0.75", 0, "-ankle"] },
-  { name = "upperarm_l", parent = "chest", at = [0, "shoulder", "trunk*0.3 - head*0.14"] },
+  { name = "upperarm_l", parent = "chest", at = [0, "shoulder*0.96", "trunk*0.26 - head*0.12"] },
   { name = "forearm_l", parent = "upperarm_l", at = ["upper_arm*0.04", "upper_arm*0.06", "-upper_arm"] },
   { name = "hand_l", parent = "forearm_l", at = ["forearm*0.12", "-forearm*0.02", "-forearm"], tail = ["hand*0.1", 0, "-hand"] },
 ]
@@ -71,6 +71,8 @@ swing = [
   { bone = "forearm_l", leg = "r", axis = 1, amp = -6.0 },
   { bone = "forearm_r", leg = "l", axis = 1, amp = -6.0 },
   { bone = "chest", leg = "r", axis = 2, amp = 4.0 },
+  { bone = "root", leg = "l", axis = 2, amp = 3.5 },
+  { bone = "root", leg = "l", axis = 0, amp = -2.2 },
 ]
 breathe = [{ bone = "chest", share = 1.0 }]
 look = [{ bone = "neck", share = 0.4 }, { bone = "head", share = 0.6 }]
@@ -81,27 +83,27 @@ parts = [
   { bone = "root", r = ["hips*0.95", "waist"], aspect = "waist_aspect", cap = [0.5, 1.0], colour = "skin", material = "figure_skin", tag = "waist" },
   { bone = "spine", r = ["waist", "chest*0.98"], aspect = "chest_aspect", colour = "skin", material = "figure_skin", tag = "belly" },
   { bone = "chest", r = ["chest", "chest*0.8"], aspect = "chest_aspect", colour = "skin", material = "figure_skin", tag = "chest" },
-  { bone = "chest", shape = "ellipsoid", at = [0, 0, "trunk*0.23"], radii = ["chest*0.82", "shoulder*0.92", "head*0.21"], colour = "skin", material = "figure_skin", tag = "chest" },
-  { bone = "neck", r = ["neck_r*1.06", "neck_r*0.92"], cap = [0.6, 0.8], colour = "skin", material = "figure_skin", tag = "neck" },
+  { bone = "chest", shape = "ellipsoid", at = [0, 0, "trunk*0.18"], radii = ["chest*0.80", "shoulder*0.98", "head*0.16"], colour = "skin", material = "figure_skin", tag = "chest" },
+  { bone = "neck", r = ["neck_r*1.04", "neck_r*0.90"], cap = [0.6, 0.8], colour = "skin", material = "figure_skin", tag = "neck" },
   { bone = "head", shape = "ellipsoid", at = ["head*0.05", 0, "head*0.5"], radii = ["head*0.43", "head*0.34", "head*0.52"], colour = "skin", material = "figure_skin", tag = "head" },
   { bone = "head", shape = "ellipsoid", at = ["head*0.43", 0, "head*0.42"], radii = ["head*0.07", "head*0.045", "head*0.1"], colour = "skin", material = "figure_skin" },
   { bone = "head", shape = "ellipsoid", at = ["head*0.4", "head*0.13", "head*0.55"], radii = ["head*0.04", "head*0.05", "head*0.032"], colour = "eye", material = "figure_eye", mirror = true },
   { bone = "head", shape = "ellipsoid", at = ["head*0.43", "head*0.13", "head*0.64"], radii = ["head*0.025", "head*0.075", "head*0.018"], colour = "brow", material = "figure_hair", mirror = true },
   { bone = "head", shape = "ellipsoid", at = ["head*0.43", 0, "head*0.25"], radii = ["head*0.035", "head*0.12", "head*0.03"], colour = "lip", material = "figure_skin" },
   { bone = "head", shape = "ellipsoid", at = [0, "head*0.34", "head*0.52"], radii = ["head*0.06", "head*0.035", "head*0.11"], colour = "skin", material = "figure_skin", mirror = true },
-  { bone = "head", shape = "ellipsoid", when = "hair:short", at = ["-head*0.04", 0, "head*0.56"], radii = ["head*0.45", "head*0.365", "head*0.46"], colour = "hair", material = "figure_hair" },
-  { bone = "head", shape = "ellipsoid", when = "hair:crop", at = ["-head*0.02", 0, "head*0.56"], radii = ["head*0.44", "head*0.352", "head*0.45"], colour = "hair", material = "figure_hair" },
-  { bone = "head", shape = "ellipsoid", when = "hair:curly", at = ["-head*0.05", 0, "head*0.62"], radii = ["head*0.49", "head*0.42", "head*0.47"], colour = "hair", material = "figure_hair" },
-  { bone = "head", shape = "ellipsoid", when = "hair:long", at = ["-head*0.04", 0, "head*0.56"], radii = ["head*0.455", "head*0.375", "head*0.46"], colour = "hair", material = "figure_hair" },
-  { bone = "head", when = "hair:long", from = ["-head*0.2", 0, "head*0.55"], to = ["-head*0.28", 0, "-head*0.45"], r = ["head*0.3", "head*0.22"], aspect = 1.3, colour = "hair", material = "figure_hair" },
-  { bone = "head", shape = "ellipsoid", when = "hair:bun", at = ["-head*0.04", 0, "head*0.56"], radii = ["head*0.45", "head*0.365", "head*0.46"], colour = "hair", material = "figure_hair" },
-  { bone = "head", shape = "ellipsoid", when = "hair:bun", at = ["-head*0.38", 0, "head*0.80"], radii = ["head*0.16", "head*0.16", "head*0.14"], colour = "hair", material = "figure_hair" },
+  { bone = "head", shape = "ellipsoid", when = "hair:short", at = ["-head*0.01", 0, "head*0.60"], radii = ["head*0.46", "head*0.375", "head*0.47"], colour = "hair", material = "figure_hair" },
+  { bone = "head", shape = "ellipsoid", when = "hair:crop", at = [0, 0, "head*0.59"], radii = ["head*0.445", "head*0.36", "head*0.46"], colour = "hair", material = "figure_hair" },
+  { bone = "head", shape = "ellipsoid", when = "hair:curly", at = ["-head*0.02", 0, "head*0.64"], radii = ["head*0.50", "head*0.42", "head*0.49"], colour = "hair", material = "figure_hair" },
+  { bone = "head", shape = "ellipsoid", when = "hair:long", at = ["-head*0.01", 0, "head*0.60"], radii = ["head*0.465", "head*0.38", "head*0.48"], colour = "hair", material = "figure_hair" },
+  { bone = "head", when = "hair:long", from = ["-head*0.16", 0, "head*0.56"], to = ["-head*0.24", 0, "-head*0.38"], r = ["head*0.31", "head*0.24"], aspect = 1.25, colour = "hair", material = "figure_hair" },
+  { bone = "head", shape = "ellipsoid", when = "hair:bun", at = ["-head*0.01", 0, "head*0.60"], radii = ["head*0.46", "head*0.375", "head*0.47"], colour = "hair", material = "figure_hair" },
+  { bone = "head", shape = "ellipsoid", when = "hair:bun", at = ["-head*0.38", 0, "head*0.78"], radii = ["head*0.16", "head*0.16", "head*0.14"], colour = "hair", material = "figure_hair" },
   { bone = "head", shape = "ellipsoid", when = "hair:bald", at = ["-head*0.12", 0, "head*0.5"], radii = ["head*0.36", "head*0.355", "head*0.2"], colour = "hair", material = "figure_hair" },
   { bone = "head", shape = "ellipsoid", when = "beard", at = ["head*0.27", 0, "head*0.2"], radii = ["head*0.2", "head*0.29", "head*0.19"], colour = "hair", material = "figure_hair" },
-  { bone = "head", shape = "ellipsoid", when = "glasses", at = ["head*0.47", "head*0.14", "head*0.55"], radii = ["head*0.012", "head*0.085", "head*0.06"], colour = "frame", material = "figure_prop", mirror = true },
-  { bone = "head", when = "glasses", from = ["head*0.47", "head*0.06", "head*0.57"], to = ["head*0.47", "-head*0.06", "head*0.57"], r = ["head*0.012", "head*0.012"], colour = "frame", material = "figure_prop" },
-  # the shoulder's cap is shallow so the arm does not stand out of the deltoid's line
-  { bone = "upperarm_l", r = ["upperarm_r", "elbow_r"], cap = [0.35, 0.9], colour = "skin", material = "figure_skin", tag = "upperarm" },
+  { bone = "head", shape = "ellipsoid", when = "glasses", at = ["head*0.47", "head*0.14", "head*0.55"], radii = ["head*0.008", "head*0.075", "head*0.050"], colour = "frame", material = "glass/clear", mirror = true },
+  { bone = "head", when = "glasses", from = ["head*0.47", "head*0.06", "head*0.57"], to = ["head*0.47", "-head*0.06", "head*0.57"], r = ["head*0.010", "head*0.010"], colour = "frame", material = "figure_prop" },
+  # rounded deltoid shoulder cap blends smoothly into chest/sleeve without flat cylinder shelves
+  { bone = "upperarm_l", r = ["upperarm_r", "elbow_r"], cap = [0.75, 0.9], colour = "skin", material = "figure_skin", tag = "upperarm" },
   { bone = "forearm_l", r = ["forearm_r", "wrist_r"], colour = "skin", material = "figure_skin", tag = "forearm" },
   { bone = "hand_l", shape = "ellipsoid", at = [0, 0, "-hand*0.38"], radii = ["hand*0.18", "hand*0.11", "hand*0.38"], colour = "skin", material = "figure_skin", tag = "hand" },
   { bone = "thigh_l", r = ["thigh_r", "knee_r"], colour = "skin", material = "figure_skin", tag = "thigh" },
@@ -129,29 +131,29 @@ gaits = ["walk", "trot", "gallop"]
 # little narrower than deep
 defaults = { fur = 0.0, tail_fur = 0.0, spines = 0.0, tail_bands = 0.0, tail_tip = 0.0, hock = 0.3, aspect = 0.9, back_cut = 0.75 }
 derive = [
-  ["fl", "shoulder - girth*0.5"],
-  ["hl", "hip - girth*0.7"],
+  ["fl", "shoulder - girth*0.65"],
+  ["hl", "hip - girth*0.75"],
   ["rise", "shoulder*0.5 - hip*0.5"],
   ["tail3", "tail*0.333"],
-  ["shin_drop", "hl*0.6 - hl*hock"],
-  ["foot_run", "paw + hock*hl*0.4"],
+  ["shin_drop", "hl*0.58 - hl*hock"],
+  ["foot_run", "paw*0.65 + hock*hl*0.12"],
 ]
 bones = [
   { name = "root", at = ["-torso*0.5", 0, "hip - girth"] },
   { name = "spine", parent = "root", at = ["torso*0.5", 0, "rise"] },
   { name = "chest", parent = "spine", at = ["torso*0.5", 0, "rise"] },
-  { name = "neck", parent = "chest", at = ["girth*0.5", 0, "girth*0.4"], tail = ["neck_x", 0, "neck_z"] },
+  { name = "neck", parent = "chest", at = ["girth*0.5", 0, "girth*0.36"], tail = ["neck_x", 0, "neck_z"] },
   { name = "head", parent = "neck", at = ["neck_x", 0, "neck_z"], tail = ["head", 0, "-head*0.1"] },
-  { name = "ear_l", parent = "head", at = ["head*0.22", "head_r*0.55", "head_r*0.7"], tail = ["-ear*0.15", "ear*0.3", "ear"] },
-  { name = "tail_a", parent = "root", at = ["-girth*0.8", 0, "girth*0.3"] },
+  { name = "ear_l", parent = "head", at = ["head*0.22", "head_r*0.55", "head_r*0.68"], tail = ["-ear*0.12", "ear*0.28", "ear"] },
+  { name = "tail_a", parent = "root", at = ["-girth*0.72", 0, "girth*0.28"] },
   { name = "tail_b", parent = "tail_a", at = ["-tail3*tail_back", 0, "tail3*tail_lift"] },
-  { name = "tail_c", parent = "tail_b", at = ["-tail3*tail_back", 0, "tail3*tail_lift"], tail = ["-tail3*tip_back", 0, "tail3*tip_lift"] },
-  { name = "fore_upper_l", parent = "chest", at = [0, "body_w", "girth*0.5"] },
-  { name = "fore_lower_l", parent = "fore_upper_l", at = ["-fl*0.22", 0, "-fl*0.45"] },
-  { name = "fore_paw_l", parent = "fore_lower_l", at = ["fl*0.2", 0, "-fl*0.45"], tail = ["paw", 0, "-fl*0.1"] },
-  { name = "hind_thigh_l", parent = "root", at = [0, "body_w", "girth*0.3"] },
-  { name = "hind_shin_l", parent = "hind_thigh_l", at = ["hl*0.25", 0, "-hl*0.4"] },
-  { name = "hind_foot_l", parent = "hind_shin_l", at = ["-hl*0.25", 0, "-shin_drop"], tail = ["foot_run", 0, "-hl*hock"] },
+  { name = "tail_c", parent = "tail_b", at = ["-tail3*tail_back*0.55 - tail3*tip_back*0.45", 0, "tail3*tail_lift*0.55 + tail3*tip_lift*0.45"], tail = ["-tail3*tip_back", 0, "tail3*tip_lift"] },
+  { name = "fore_upper_l", parent = "chest", at = ["girth*0.04", "body_w*0.80", "girth*0.35"] },
+  { name = "fore_lower_l", parent = "fore_upper_l", at = ["-fl*0.13", 0, "-fl*0.42"] },
+  { name = "fore_paw_l", parent = "fore_lower_l", at = ["fl*0.07", 0, "-fl*0.48"], tail = ["paw*0.88", 0, "-fl*0.10"] },
+  { name = "hind_thigh_l", parent = "root", at = ["-girth*0.05", "body_w*0.82", "girth*0.25"] },
+  { name = "hind_shin_l", parent = "hind_thigh_l", at = ["hl*0.18", 0, "-hl*0.42"] },
+  { name = "hind_foot_l", parent = "hind_shin_l", at = ["-hl*0.24", 0, "-shin_drop"], tail = ["foot_run", 0, "-hl*hock"] },
 ]
 legs = [
   { upper = "fore_upper_l", lower = "fore_lower_l", foot = "fore_paw_l", key = "lf", bend = -1.0 },
@@ -159,13 +161,15 @@ legs = [
   { upper = "hind_thigh_l", lower = "hind_shin_l", foot = "hind_foot_l", key = "lh", bend = 1.0 },
   { upper = "hind_thigh_r", lower = "hind_shin_r", foot = "hind_foot_r", key = "rh", bend = 1.0 },
 ]
-# subtle spine pitch, neck stabilization and tail bounce coupled to quadruped strides
+# subtle spine pitch, neck stabilization, head counter-nod and tail balance coupled to quadruped strides
 swing = [
-  { bone = "spine", leg = "lf", axis = 1, amp = 3.5 },
-  { bone = "chest", leg = "lh", axis = 1, amp = -2.5 },
-  { bone = "neck", leg = "lf", axis = 1, amp = -3.0 },
-  { bone = "tail_a", leg = "lh", axis = 1, amp = 4.5 },
-  { bone = "tail_b", leg = "lf", axis = 1, amp = 4.0 },
+  { bone = "spine", leg = "lf", axis = 1, amp = 4.0 },
+  { bone = "chest", leg = "lh", axis = 1, amp = -3.0 },
+  { bone = "neck", leg = "lf", axis = 1, amp = -4.0 },
+  { bone = "head", leg = "lf", axis = 1, amp = 3.0 },
+  { bone = "tail_a", leg = "lh", axis = 1, amp = 5.5 },
+  { bone = "tail_b", leg = "lf", axis = 1, amp = 5.0 },
+  { bone = "tail_c", leg = "rf", axis = 2, amp = 4.5 },
 ]
 # a resting tail sways and the ears flick now and then (rates chosen to read as idle, no measured
 # source; a tail swings slower than the stride and its tip lags its base)
@@ -179,29 +183,29 @@ idle = [
 breathe = [{ bone = "spine", share = 0.5 }, { bone = "chest", share = 0.5 }]
 look = [{ bone = "neck", share = 0.5 }, { bone = "head", share = 0.5 }]
 parts = [
-  { bone = "root", r = ["girth*0.86", "girth*0.98"], aspect = "aspect", colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.35, over = "back", over_cut = "back_cut" } },
-  { bone = "spine", r = ["girth*0.98", "girth*0.96"], aspect = "aspect", colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.35, over = "back", over_cut = "back_cut" } },
-  { bone = "root", shape = "ellipsoid", at = ["-girth*0.28", 0, 0], radii = ["girth*0.98", "girth*aspect*0.98", "girth*0.92"], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.45, over = "back", over_cut = "back_cut*1.07" }, tuft = { len = "spines", width = 0.3, lean = 0.8, cut = -0.2, colour = "back" } },
-  { bone = "chest", shape = "ellipsoid", at = ["girth*0.08", 0, "-girth*0.02"], radii = ["girth*0.96", "girth*aspect*0.95", "girth*0.98"], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.35, over = "back", over_cut = "back_cut*1.07" }, tuft = { len = "spines", width = 0.3, lean = 0.8, cut = -0.2, colour = "back" } },
-  { bone = "spine", shape = "ellipsoid", at = [0, 0, 0], radii = ["torso*0.54", "girth*aspect", "girth"], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.35, over = "back", over_cut = "back_cut" }, tuft = { len = "spines", width = 0.3, lean = 0.8, cut = -0.2, colour = "back" } },
+  { bone = "root", r = ["girth*0.88", "girth*0.95"], aspect = "aspect", colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.35, over = "back", over_cut = "back_cut" } },
+  { bone = "spine", r = ["girth*0.95", "girth*0.98"], aspect = "aspect", colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.35, over = "back", over_cut = "back_cut" } },
+  { bone = "root", shape = "ellipsoid", at = ["-girth*0.22", 0, "-girth*0.02"], radii = ["girth*0.92", "girth*aspect*0.95", "girth*0.90"], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.45, over = "back", over_cut = "back_cut*1.07" }, tuft = { len = "spines", width = 0.3, lean = 0.8, cut = -0.2, colour = "back" } },
+  { bone = "chest", shape = "ellipsoid", at = ["girth*0.08", 0, "-girth*0.02"], radii = ["girth*0.96", "girth*aspect*0.94", "girth*0.97"], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.35, over = "back", over_cut = "back_cut*1.07" }, tuft = { len = "spines", width = 0.3, lean = 0.8, cut = -0.2, colour = "back" } },
+  { bone = "spine", shape = "ellipsoid", at = [0, 0, 0], radii = ["torso*0.56", "girth*aspect*0.98", "girth*0.98"], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.35, over = "back", over_cut = "back_cut" }, tuft = { len = "spines", width = 0.3, lean = 0.8, cut = -0.2, colour = "back" } },
   # smooth ruff/neck transition from chest into cranium
-  { bone = "neck", from = ["-girth*0.25", 0, "-girth*0.2"], to = ["neck_x*1.1", 0, "neck_z*1.05"], r = ["neck_r*1.28", "head_r*0.94"], aspect = 0.92, cap = [0.75, 0.85], colour = "coat", material = "figure_fur", paint = { under = "throat", under_cut = -0.25 } },
+  { bone = "neck", from = ["-girth*0.28", 0, "-girth*0.20"], to = ["neck_x*1.12", 0, "neck_z*1.05"], r = ["neck_r*1.26", "head_r*0.92"], aspect = 0.92, cap = [0.80, 0.85], colour = "coat", material = "figure_fur", paint = { under = "throat", under_cut = -0.25 } },
   # sculpted skull, cheek/jaw fullness, and tapered muzzle bridge
   { bone = "head", shape = "ellipsoid", at = ["head*0.26", 0, "head_r*0.08"], radii = ["head*0.39", "head_r*1.04", "head_r*0.92"], colour = "coat", material = "figure_fur", paint = { under = "muzzle", under_cut = -0.30 } },
-  { bone = "head", from = ["head*0.32", 0, "head_r*0.05"], to = ["head*0.96", 0, "-head_r*0.26"], r = ["head_r*0.64", "snout_r*0.62"], aspect = 0.95, cap = [0.6, 0.8], colour = "coat", material = "figure_fur", paint = { under = "muzzle", under_cut = -0.05 } },
-  { bone = "head", from = ["head*0.44", 0, "-head_r*0.20"], to = ["head*0.94", 0, "-head_r*0.36"], r = ["snout_r*0.92", "snout_r*0.48"], aspect = 1.05, cap = [0.5, 0.7], colour = "muzzle", material = "figure_fur" },
-  { bone = "head", shape = "ellipsoid", at = ["head", 0, "-head_r*0.28"], radii = ["snout_r*0.42", "snout_r*0.48", "snout_r*0.38"], colour = "nose", material = "figure_skin" },
-  { bone = "head", shape = "ellipsoid", at = ["head*0.52", "head_r*0.64", "head_r*0.30"], radii = ["eye_r*1.15", "eye_r*1.05", "eye_r*1.15"], colour = "eye", material = "figure_eye", mirror = true },
+  { bone = "head", from = ["head*0.32", 0, "head_r*0.05"], to = ["head*0.96", 0, "-head_r*0.24"], r = ["head_r*0.64", "snout_r*0.62"], aspect = 0.95, cap = [0.6, 0.8], colour = "coat", material = "figure_fur", paint = { under = "muzzle", under_cut = -0.05 } },
+  { bone = "head", from = ["head*0.44", 0, "-head_r*0.18"], to = ["head*0.94", 0, "-head_r*0.34"], r = ["snout_r*0.92", "snout_r*0.48"], aspect = 1.05, cap = [0.5, 0.7], colour = "muzzle", material = "figure_fur" },
+  { bone = "head", shape = "ellipsoid", at = ["head", 0, "-head_r*0.26"], radii = ["snout_r*0.44", "snout_r*0.50", "snout_r*0.40"], colour = "nose", material = "figure_skin" },
+  { bone = "head", shape = "ellipsoid", at = ["head*0.54", "head_r*0.60", "head_r*0.30"], radii = ["eye_r*1.22", "eye_r*1.12", "eye_r*1.22"], colour = "eye", material = "figure_eye", mirror = true },
   { bone = "ear_l", r = ["ear_r*0.34", "ear_r*0.07"], aspect = 2.6, cap = [0.6, 0.7], colour = "coat", material = "figure_fur", paint = { tip = "dark", tip_len = 0.35 } },
-  { bone = "tail_a", r = ["tail_r*0.78", "tail_r*1.08"], cap = [0.7, 0.9], colour = "tail", material = "figure_fur", paint = { band = "band", bands = "tail_bands*0.333" } },
-  { bone = "tail_b", r = ["tail_r*1.08", "tail_r*0.96"], colour = "tail", material = "figure_fur", paint = { band = "band", bands = "tail_bands*0.333" } },
-  { bone = "tail_c", r = ["tail_r*0.96", "tail_r*0.32"], colour = "tail", material = "figure_fur", paint = { band = "band", bands = "tail_bands*0.333", tip = "tip", tip_len = "tail_tip" } },
-  { bone = "fore_upper_l", r = ["leg_r*1.75", "leg_r*1.02"], aspect = 0.85, cap = [0.6, 0.9], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.55 } },
-  { bone = "fore_lower_l", r = ["leg_r*1.02", "leg_r*0.76"], colour = "dark", material = "figure_fur" },
-  { bone = "fore_paw_l", r = ["leg_r*0.84", "leg_r*0.72"], aspect = 1.25, cap = [0.7, 0.65], colour = "dark", material = "figure_fur" },
-  { bone = "hind_thigh_l", r = ["leg_r*2.45", "leg_r*1.18"], aspect = 0.85, cap = [0.6, 0.9], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.55 } },
-  { bone = "hind_shin_l", r = ["leg_r*1.18", "leg_r*0.76"], colour = "coat", material = "figure_fur" },
-  { bone = "hind_foot_l", r = ["leg_r*0.80", "leg_r*0.72"], aspect = 1.25, cap = [0.7, 0.65], colour = "dark", material = "figure_fur" },
+  { bone = "tail_a", r = ["tail_r*0.82", "tail_r*1.08"], cap = [0.8, 0.95], colour = "tail", material = "figure_fur", paint = { band = "band", bands = "tail_bands*0.333" } },
+  { bone = "tail_b", r = ["tail_r*1.08", "tail_r*0.98"], cap = [0.9, 0.95], colour = "tail", material = "figure_fur", paint = { band = "band", bands = "tail_bands*0.333" } },
+  { bone = "tail_c", r = ["tail_r*0.98", "tail_r*0.32"], cap = [0.9, 0.9], colour = "tail", material = "figure_fur", paint = { band = "band", bands = "tail_bands*0.333", tip = "tip", tip_len = "tail_tip" } },
+  { bone = "fore_upper_l", r = ["leg_r*1.45", "leg_r*0.96"], aspect = 0.85, cap = [0.85, 0.9], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.55 } },
+  { bone = "fore_lower_l", r = ["leg_r*0.96", "leg_r*0.74"], colour = "dark", material = "figure_fur" },
+  { bone = "fore_paw_l", r = ["leg_r*0.84", "leg_r*0.74"], aspect = 1.25, cap = [0.7, 0.65], colour = "dark", material = "figure_fur" },
+  { bone = "hind_thigh_l", r = ["leg_r*1.95", "leg_r*1.08"], aspect = 0.78, cap = [0.85, 0.9], colour = "coat", material = "figure_fur", paint = { under = "under", under_cut = -0.55 } },
+  { bone = "hind_shin_l", r = ["leg_r*1.08", "leg_r*0.74"], colour = "coat", material = "figure_fur" },
+  { bone = "hind_foot_l", r = ["leg_r*0.80", "leg_r*0.74"], aspect = 1.25, cap = [0.7, 0.65], colour = "dark", material = "figure_fur" },
 ]
 
 # ---------------------------------------------------------------------------------------------

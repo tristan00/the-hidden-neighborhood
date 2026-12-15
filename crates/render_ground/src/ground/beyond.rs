@@ -123,7 +123,22 @@ fn rings(b: &mut Builder, h: &Horizon, d: &Def, inner: f64, edge: &dyn Fn([f64; 
         })
         .collect();
     for [ia, ib, ic, id] in quads {
-        b.quad_n(pts[ia], pts[ib], pts[ic], pts[id], [normals[ia], normals[ib], normals[ic], normals[id]], paint);
+        let mid = [
+            (pts[ia][0] + pts[ib][0] + pts[ic][0] + pts[id][0]) * 0.25,
+            (pts[ia][1] + pts[ib][1] + pts[ic][1] + pts[id][1]) * 0.25,
+        ];
+        // gentle macro landscape variation across distant countryside hills and fields
+        let n0 = (mid[0] * 0.0021).sin() * (mid[1] * 0.0019 + 0.7).cos();
+        let n1 = ((mid[0] * 0.0009 + mid[1] * 0.0011).sin()) * 0.5 + 0.5;
+        let shade = 0.90 + 0.14 * (0.5 + 0.5 * n0);
+        let green = 0.94 + 0.12 * n1;
+        let mut qp = paint.clone();
+        qp.colour = [
+            (paint.colour[0] as f64 * shade * (1.04 - 0.08 * n1)).clamp(0.0, 255.0).round() as u8,
+            (paint.colour[1] as f64 * shade * green).clamp(0.0, 255.0).round() as u8,
+            (paint.colour[2] as f64 * shade * 0.96).clamp(0.0, 255.0).round() as u8,
+        ];
+        b.quad_n(pts[ia], pts[ib], pts[ic], pts[id], [normals[ia], normals[ib], normals[ic], normals[id]], &qp);
     }
 }
 

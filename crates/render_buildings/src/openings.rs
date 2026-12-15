@@ -388,8 +388,13 @@ fn door(at: &mut At, o: &Opening, def: &Def, glass: &Paint, w: f64, z0: f64, z1:
         }
         _ => {}
     }
-    // entry door hardware (metallic handle + dark threshold sill) so doors read crisply from the street
+    // entry door frame, metallic handle & dark threshold sill so doors read crisply from the street
     if o.kind == "door" && h >= 1.5 && w >= 0.6 {
+        let jf = Paint::new("frame", scale(c, 0.72));
+        let jw = 0.045f64.min(w * 0.08);
+        at.block(-w / 2.0, -w / 2.0 + jw, -r, -r + 0.02, z0, z1, &jf);
+        at.block(w / 2.0 - jw, w / 2.0, -r, -r + 0.02, z0, z1, &jf);
+        at.block(-w / 2.0, w / 2.0, -r, -r + 0.02, z1 - jw, z1, &jf);
         let handle = Paint::new("rail", [185, 178, 160]);
         let hz = (z0 + 1.0).min(z1 - 0.3);
         let hx = w / 2.0 - st.min(w * 0.16) * 0.85;

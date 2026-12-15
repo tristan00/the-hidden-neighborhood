@@ -31,7 +31,7 @@ wall = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "grain", 
 roof = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = true }
 door = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
 window = { roughness = 0.06, metallic = 0.0, reflectance = 0.72, wet = false, snow = false, solid = true }
-sign = { roughness = 0.4, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, glow = 18.0 }
+sign = { roughness = 0.4, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, glow = 12.0 }
 lamp = { roughness = 0.25, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, glow = 80.0 }
 signal = { roughness = 0.1, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, glow = 30.0 }
 bark = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "bark", wet = true, snow = false, solid = true }
@@ -122,7 +122,7 @@ stair = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, wet = false, snow 
 # (F0 0.028: reflectance 0.42 in the engine's mapping, sqrt(F0 / 0.16)); hair index 1.55 (F0 0.047,
 # reflectance 0.54) with roughness 0.35; the eye's cornea wet and smooth, index 1.376 (F0 0.025,
 # reflectance 0.40); fur and feathers matte keratin; cloth and knits 0.8-0.9; leather 0.4-0.6
-figure_skin = { roughness = 0.45, metallic = 0.0, reflectance = 0.42, texture = "skin", wet = false, snow = false, solid = false }
+figure_skin = { roughness = 0.52, metallic = 0.0, reflectance = 0.38, texture = "skin", wet = false, snow = false, solid = false }
 figure_hair = { roughness = 0.35, metallic = 0.0, reflectance = 0.54, texture = "hair", wet = false, snow = false, solid = false }
 figure_eye = { roughness = 0.05, metallic = 0.0, reflectance = 0.40, texture = "iris", wet = false, snow = false, solid = false }
 figure_fur = { roughness = 0.74, metallic = 0.0, reflectance = 0.48, texture = "fur", wet = false, snow = false, solid = false }
@@ -405,37 +405,37 @@ layer = [{ kind = "cells", per_m = 15.0, jitter = 0.9, joint = 0.01, share = 1.0
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "oval", per_m = 20.0, size = 0.09, spread = 0.22, vein = 0.14, curl = 0.3, teeth = 0.12, relief = 0.003, rough = 0.65 }]
+layer = [{ kind = "leaves", shape = "oval", per_m = 19.0, size = 0.11, spread = 0.24, vein = 0.14, curl = 0.3, teeth = 0.12, relief = 0.0035, rough = 0.65 }]
 
 [texture.leaf_lobed]
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "lobed", per_m = 15.0, size = 0.12, spread = 0.22, vein = 0.14, curl = 0.3, teeth = 0.0, relief = 0.003, rough = 0.65 }]
+layer = [{ kind = "leaves", shape = "lobed", per_m = 15.0, size = 0.13, spread = 0.24, vein = 0.14, curl = 0.3, teeth = 0.0, relief = 0.0035, rough = 0.65 }]
 
 [texture.leaf_heart]
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "heart", per_m = 18.0, size = 0.09, spread = 0.22, vein = 0.12, curl = 0.3, teeth = 0.05, relief = 0.003, rough = 0.65 }]
+layer = [{ kind = "leaves", shape = "heart", per_m = 17.0, size = 0.105, spread = 0.24, vein = 0.12, curl = 0.3, teeth = 0.05, relief = 0.0035, rough = 0.65 }]
 
 [texture.leaf_palmate]
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "palmate", per_m = 13.0, size = 0.095, spread = 0.22, vein = 0.1, curl = 0.3, teeth = 0.0, relief = 0.003, rough = 0.65 }]
+layer = [{ kind = "leaves", shape = "palmate", per_m = 13.0, size = 0.11, spread = 0.24, vein = 0.1, curl = 0.3, teeth = 0.0, relief = 0.0035, rough = 0.65 }]
 
 [texture.leaf_wedge]
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "wedge", per_m = 18.0, size = 0.075, spread = 0.22, vein = 0.0, curl = 0.25, teeth = 0.0, relief = 0.003, rough = 0.65 }]
+layer = [{ kind = "leaves", shape = "wedge", per_m = 17.0, size = 0.09, spread = 0.24, vein = 0.0, curl = 0.25, teeth = 0.0, relief = 0.0035, rough = 0.65 }]
 
 [texture.leaf_needle]
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "needle", per_m = 52.0, size = 0.048, spread = 0.16, vein = 0.0, curl = 0.14, teeth = 0.0, relief = 0.0015, rough = 0.58 }]
+layer = [{ kind = "leaves", shape = "needle", per_m = 24.0, size = 0.072, spread = 0.24, vein = 0.08, curl = 0.24, teeth = 0.0, relief = 0.0025, rough = 0.58 }]
 
 # People's and animals' surfaces (render_figures' keys): a plain weave of 1.5 mm yarns (a cotton
 # shirting's 30-40 threads a cm is finer; at a figure's distance the weave reads, not the thread),
@@ -505,20 +505,20 @@ macro_rough = 0.14
 [look.rooms]
 # a room 2.8 m along the pane and 4.5 m deep, a storey 3 m floor to floor (defs/render/parts.toml)
 room = [2.8, 4.5, 3.0]
-# by day an unlit room behind glass reads deep and dark compared to sunlit facades (0.8% effective
+# by day an unlit room behind glass reads deep and dark compared to sunlit facades (0.45% effective
 # interior daylight factor through double glazing), letting crisp sky reflections dominate
-daylight_factor = 0.008
+daylight_factor = 0.0045
 # floor, ceiling and side-wall shades of the room's colour (SLL Code for Lighting 2012)
 floor_shade = 0.35
-ceiling_shade = 1.35
-side_shade = 0.80
-# a lit room: 240 lux on its walls (warm domestic living space)
-lamp_lux = 240.0
+ceiling_shade = 1.20
+side_shade = 0.78
+# a lit room: 260 lux on its walls (warm domestic living space)
+lamp_lux = 260.0
 # a window lit by the sim (Sim::lights) lights the pane within a metre of its point: half a
 # typical window's width with its frame
 lit_radius = 1.0
 # share of rooms lit at night when no live sim supplies window lights, and their warm 2600 K tint
-night_share = 0.48
+night_share = 0.54
 night_tint = [255, 206, 148]
 # the lamp under the ceiling's middle: a shade 0.15 m across its radius, glowing at 3,000 cd/m2 (an
 # opal or fabric shade over a domestic lamp: diffusers run 1,000-10,000 cd/m2, SLL Lighting Handbook

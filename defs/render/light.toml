@@ -63,9 +63,9 @@ cloud_pixels = [512, 256]
 cloud_zenith_gain = 1.5
 cloud_contrast = 0.46
 # urban/suburban night skyglow (illuminance in lux and cool zenith-scattered tint, sRGB): gives
-# natural nocturnal silhouette readability on unlit streets while staying shadowed under eaves via sky AO
-night_lux = 1.85
-night_colour = [114, 152, 224]
+# natural nocturnal silhouette and street readability while staying shadowed under eaves via sky AO
+night_lux = 2.45
+night_colour = [118, 158, 228]
 
 [shadows]
 # shadow map texels across each cascade

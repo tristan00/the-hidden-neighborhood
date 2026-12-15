@@ -8,23 +8,23 @@ seed_stride = 7
 
 # elliptic, toothed: teeth along the margin, `teeth` of them a blade
 [oval]
-width = 0.25
+width = 0.29
 teeth = 24.0
 # lobed (oaks): width swings between base and base + lobe, `lobes` swings along the blade
 [lobed]
-width = 0.3
+width = 0.33
 base = 0.6
 lobe = 0.4
 lobes = 4.0
 # cordate (lindens): a rounded blade (sine to `power`), cut in by `cut` over the first `notch` of it
 [heart]
-width = 0.42
+width = 0.44
 power = 0.6
 cut = 0.5
 notch = 0.12
-# acicular (conifers)
+# acicular (conifers): tufted needle sprays wide enough to survive mipmapping while keeping feathery edges
 [needle]
-width = 0.025
+width = 0.075
 # palmate (maples, planes): reach from the base swings between base and base + lobe, `lobes` per
 # radian of fan, over a fan of `fan` half turns either side
 [palmate]
