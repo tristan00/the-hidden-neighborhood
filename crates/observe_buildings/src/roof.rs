@@ -36,6 +36,10 @@ pub struct Def {
     pub pitch: f64,
     /// a roof level is this tall
     pub level_height: f64,
+    /// an inferred roof height taken off a stated total height keeps the eave at least this high per storey
+    pub min_storey_eave: f64,
+    /// minimum vertical rise kept for a sloped roof when capping an inferred roof height
+    pub min_rise: f64,
     /// footprints whose wings are wider than this (m) get a flat roof unless stated: a pitched roof that wide is rare
     max_pitched_width: f64,
     /// the wings' width is read on a grid this fine (m), coarsened to at most `width_cells` cells
@@ -185,23 +189,32 @@ pub fn run(w: &mut World) -> Result<()> {
                 [u.x, u.y]
             }
         };
-        let roof_h = if !matches(Some(&shape), &d.sloped) {
-            0.0
+        let (roof_h, roof_h_inferred) = if !matches(Some(&shape), &d.sloped) {
+            (0.0, false)
         } else if let Some(h) = c.f("roof_height") {
-            h
+            (h, false)
         } else if let Some(l) = c.f("roof_levels") {
-            l * d.level_height
+            (l * d.level_height, false)
         } else if let Some(a) = c.f("roof_angle").filter(|a| *a > 0.0 && *a < std::f64::consts::FRAC_PI_2.to_degrees()) {
             // the building's own angle across its half width
-            half_short * a.to_radians().tan()
+            (half_short * a.to_radians().tan(), false)
         } else {
             b.b.inferred.push("roof_height".into());
-            guess_height(&d, half_wing())
+            (guess_height(&d, half_wing()), true)
         };
         if c.f("height").is_some() {
             // a stated height is the top of the roof
             b.b.ridge = b.b.eave;
-            b.b.eave = (b.b.ridge - roof_h).max(b.b.base);
+            let mut eave = (b.b.ridge - roof_h).max(b.b.base);
+            if roof_h_inferred && matches(Some(&shape), &d.sloped) {
+                let storeys = if b.b.inferred.iter().any(|x| x == "levels") { 1.0 } else { b.b.levels.max(1.0) };
+                let floor = b.b.base + d.min_storey_eave * storeys;
+                let ceiling = (b.b.ridge - d.min_rise).max(b.b.base);
+                if eave < floor.min(ceiling) {
+                    eave = floor.min(ceiling);
+                }
+            }
+            b.b.eave = eave;
         } else {
             b.b.ridge = b.b.eave + roof_h;
         }

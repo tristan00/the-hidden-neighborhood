@@ -5,6 +5,11 @@ sloped = "gabled|hipped|pyramidal|half-hipped|gambrel|mansard|skillion|saltbox|r
 not_learnt = "complex|skillion|saltbox|gambrel|mansard|pyramidal|half-hipped"
 pitch = { measure = "median", kind = "building", attr = "roof_angle", valid = [10.0, 60.0], min_samples = 10, default = 30.0 }
 level_height = 2.5
+# International Residential Code (2018) R305.1: 7 ft (2.134 m) minimum ceiling height; an inferred
+# roof height taken off a stated total height never pushes the eave below a room's height (leaving
+# at least min_rise for the slope when the total height allows)
+min_storey_eave = 2.134
+min_rise = 0.25
 max_pitched_width = 20.0
 # the wings' width (half of it: ridge to nearest wall) is read on a grid of the lidar's cell
 # (sources/lidar_*.json cell = 0.5), coarsened past this many cells (a 30 m square at 0.5 m)

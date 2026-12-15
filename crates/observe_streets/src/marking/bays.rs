@@ -91,6 +91,10 @@ pub fn run(w: &mut World, md: &MDef, rgb: &dyn Fn(P) -> Option<[f64; 3]>, out: &
             let mut a = bw / 2.0;
             while a + bw / 2.0 <= total {
                 let (p, t) = gx::along(&e.pts, a);
+                if !w.in_bounds(p) {
+                    a += bw;
+                    continue;
+                }
                 let n = gx::mul(gx::perp(t), sg);
                 let inner = gx::add(p, gx::mul(n, e.hw[s]));
                 let outer = gx::add(inner, gx::mul(n, bd));
