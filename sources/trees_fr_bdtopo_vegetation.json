@@ -6,7 +6,7 @@
   "WFS https://data.geopf.fr/wfs/ows typeName BDTOPO_V3:zone_de_vegetation, GeoJSON in lon,lat (checked with probe 2026-12-13). Field meanings and code values from BD TOPO 3.4 Descriptif de contenu (IGN, juillet 2024; https://geoservices.ign.fr/sites/default/files/2024-08/DC_BDTOPO_3-4.pdf, now redirected to cartes.gouv.fr; read from the web.archive.org copy 2026-12-13).",
   "Section 11.4 Zone de végétation, attribute nature: Bois (forest trees covering >= 40% of the ground), Forêt fermée de feuillus / de conifères / mixte (>= 40% cover, > 75% broadleaved / > 75% conifers / 25-75% broadleaved), Forêt ouverte (10-40% cover), Zone arborée (area of trees of any kind), Peupleraie (poplar plantation) -> wood, with leaf_type only where the nature states it.",
   "Lande ligneuse (spontaneous woody vegetation: heather, broom, gorse...) -> scrub. Verger (trees planted outside forest) -> landuse orchard; Vigne -> landuse vineyard; Houblonnière -> landuse farmland (hop field).",
-  "Haie: natural fence of trees, shrubs or brush bounding a field, or a tree alignment narrower than 25 m -> barrier type hedge as an AREA (the barrier concept reads only lines, so these polygons are carried but not drawn until it reads areas).",
+  "Haie: natural strip of trees, shrubs or brush bounding a field, or a tree alignment narrower than 25 m -> wood (a 1:25 000 tree-belt polygon up to 25 m wide, not a garden hedge wall; narrow linear hedges come from the dedicated BDTOPO_V3:haie layer barriers_fr_bdtopo_haie).",
   "Tropical values (Bananeraie, Canne à sucre, Mangrove, Rizière, Lande herbacée) are overseas only and are not mapped. The layer is captured at 1:25 000 scale (generalized outlines), so priority 45, under OSM (50), as for parcels."
  ],
  "role": "facts",
@@ -112,12 +112,9 @@
    "match": {
     "nature": "Haie"
    },
-   "kind": "barrier",
+   "kind": "wood",
    "geom": "area",
-   "group": "cover",
-   "set": {
-    "type": "hedge"
-   }
+   "group": "cover"
   }
  ]
 }

@@ -5,7 +5,7 @@
  "notes": [
   "Opendatasoft Explore API v2.1 exports/geojson with where=in_bbox(<geo field>, s, w, n, e): one GeoJSON FeatureCollection in lon,lat of every record in the tile, unpaged (page 0: one request per tile). Records carry no feature id, so a point exactly on a tile edge may come twice.",
   "Dataset ec_arbre_p (https://opendata.bordeaux-metropole.fr/explore/dataset/ec_arbre_p/, ~86 000 trees). Field meanings from the dataset's field descriptions (catalog API metas, 2026-12-13): espece = species (botanical), hauteur = total height in metres (integer), diametre_couronne = crown diameter in metres, classe = Feuillu (broadleaved) | Conifère (needleleaved), statut = VIVANT | MORT | SOUCHE (stump) | PROJET (planned): only VIVANT trees are taken.",
-  "A height of 0 states no height (a rule without height takes those records). circonference_tronc (cm at 1.30 m) is not mapped: the claim attribute circumference is in metres (OSM) and the rules cannot convert units."
+  "A height of 0 states no height (a rule without height takes those records). circonference_tronc (cm at 1.30 m) -> circumference_cm (read by trunk.rs via defs/concepts/tree.toml)."
  ],
  "role": "facts",
  "adapter": "features",
@@ -45,6 +45,7 @@
    "attrs": {
     "species": "espece",
     "crown": "diametre_couronne",
+    "circumference_cm": "circonference_tronc",
     "leaf_type": "classe",
     "register_id": "gid"
    },
@@ -72,6 +73,7 @@
     "species": "espece",
     "height": "hauteur",
     "crown": "diametre_couronne",
+    "circumference_cm": "circonference_tronc",
     "leaf_type": "classe",
     "register_id": "gid"
    },

@@ -89,6 +89,7 @@ Parrotia = { leaf = "broadleaved", cycle = "deciduous", form = "round" }        
 Paulownia = { leaf = "broadleaved", cycle = "deciduous", form = "round" }       # Paulownia tomentosa
 Platanus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }        # Platanus x acerifolia
 Populus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }         # Populus deltoides
+Pterocarya = { leaf = "broadleaved", cycle = "deciduous", form = "spreading" }  # Pterocarya fraxinifolia
 Pyrus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }           # Pyrus calleryana
 Robinia = { leaf = "broadleaved", cycle = "deciduous", form = "round" }         # Robinia pseudoacacia
 Salix = { leaf = "broadleaved", cycle = "deciduous", form = "round" }           # Salix alba
@@ -335,6 +336,7 @@ Washingtonia = { leaf = "broadleaved", cycle = "evergreen", form = "palm" }
 "pin d'alep" = "Pinus halepensis"
 "platane" = "Platanus"
 "peuplier" = "Populus"
+"ptérocaryer" = "Pterocarya"
 "cerisier" = "Prunus"
 "prunier" = "Prunus"
 "poirier" = "Pyrus"
@@ -344,6 +346,7 @@ Washingtonia = { leaf = "broadleaved", cycle = "evergreen", form = "palm" }
 "robinier" = "Robinia"
 "saule" = "Salix"
 "saule pleureur" = "Salix babylonica"
+"alisier" = "Sorbus"
 "sorbier" = "Sorbus"
 "sophora" = "Styphnolobium"
 "if" = "Taxus"

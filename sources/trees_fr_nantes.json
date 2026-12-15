@@ -4,7 +4,7 @@
  "license": "Licence Ouverte (Etalab), Nantes Métropole",
  "notes": [
   "Opendatasoft Explore API v2.1 exports/geojson with where=in_bbox(geo_point_2d, s, w, n, e): one GeoJSON FeatureCollection (lon,lat) of every record in the tile, unpaged, keyless (checked 2026-12-13).",
-  "Dataset 244400404_patrimoine-arbore-nantes-metropole on data.nantesmetropole.fr (~125 000 trees). lib_genre = genus -> species (lib_espece is only the epithet); diametre_estime_couronne = estimated crown diameter (m) -> crown; lib_hauteur_totale is a class ('0-5 m', '6-10 m', ... '31-40 m'): not mapped (no measured value); diametre = trunk diameter (cm), not mapped. statut 'Planté' only ('A qualifier' records are unconfirmed)."
+  "Dataset 244400404_patrimoine-arbore-nantes-metropole on data.nantesmetropole.fr (~125 000 trees). lib_genre -> genus, lib_espece -> species (epithet joined with genus by tree_name.rs); diametre_estime_couronne = estimated crown diameter (m) -> crown; lib_hauteur_totale is a class ('0-5 m', '6-10 m', ... '31-40 m'): not mapped (no measured value); diametre = trunk diameter (cm -> dbh, read by trunk.rs via defs/concepts/tree.toml). statut 'Planté' only ('A qualifier' records are unconfirmed)."
  ],
  "role": "facts",
  "adapter": "features",
@@ -41,8 +41,10 @@
    "geom": "point",
    "group": "tree",
    "attrs": {
-    "species": "lib_genre",
+    "genus": "lib_genre",
+    "species": "lib_espece",
     "crown": "diametre_estime_couronne",
+    "dbh": "diametre",
     "register_id": "id_emplacement"
    }
   }

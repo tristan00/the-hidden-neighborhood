@@ -99,7 +99,7 @@ fn mapped(w: &mut World, d: &Def, t0: usize) -> Vec<Draft> {
         }
         let (l, thickness): (Vec<P>, Option<f64>) = match (c.line(), c.area()) {
             (Some(l), _) => (l.clone(), None),
-            (None, Some(a)) if a.intersects(&w.bounds) => match area::centreline(&d.areas, a) {
+            (None, Some(a)) if a.intersects(&w.bounds) => match area::centreline(&d.areas, a, d.own_lidar.max_thickness) {
                 Ok(Some((l, th))) => {
                     areas += 1;
                     (l, Some(th))

@@ -1,0 +1,52 @@
+{
+ "id": "trees_fr_seine_saint_denis",
+ "name": "Arbres d'alignement de Seine-Saint-Denis (Département 93)",
+ "license": "Licence Ouverte Etalab 2.0 (Département de la Seine-Saint-Denis, data.seinesaintdenis.fr)",
+ "notes": [
+  "Opendatasoft Explore API v2.1 exports/geojson on data.seinesaintdenis.fr, dataset dnpbarbres_alignement (~30 000 departmental alignment trees across Seine-Saint-Denis).",
+  "Filtered to planted living trees (emp_statut='PLANTE', arb_statut_arbre='VIVANT|VIVANT_TRANSPLANTE'), excluding empty pits, stumps, felled and archived records.",
+  "arb_nom_latin -> species (botanical name), arb_nom_vernaculaire -> common. arb_hauteur (1..4), arb_circonference (1..6) and arb_diametre_houppier (1..3) are ordinal size classes, not metric measurements, so they are intentionally not mapped."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   48.8,
+   2.29,
+   49.02,
+   2.62
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "sample": [
+  48.94455,
+  2.34099
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.seinesaintdenis.fr/api/explore/v2.1/catalog/datasets/dnpbarbres_alignement/exports/geojson?where=in_bbox(geo_shape,{s},{w},{n},{e})",
+  "page": 0,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "emp_statut": "PLANTE",
+    "arb_statut_arbre": "VIVANT|VIVANT_TRANSPLANTE"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "group": "tree",
+   "attrs": {
+    "species": "arb_nom_latin",
+    "common": "arb_nom_vernaculaire",
+    "register_id": "cd93_id_arb"
+   }
+  }
+ ]
+}

@@ -4,7 +4,7 @@
  "license": "ODbL (Ville de Paris, opendata.paris.fr)",
  "notes": [
   "Opendatasoft Explore API v2.1 exports/geojson with where=in_bbox(geo_point_2d, s, w, n, e): one GeoJSON FeatureCollection (lon,lat) of every record in the tile, unpaged. Records carry no feature id.",
-  "Dataset les-arbres (https://opendata.paris.fr/explore/dataset/les-arbres/, ~220 000 trees managed by the city: streets, parks, schools, cemeteries). Fields: genre = genus (espece holds only the species epithet, e.g. 'x hispanica', so the genus is the species claim, as osm.json falls back to genus), hauteurenm = height (m), circonferenceencm = girth (cm, not mapped: claims take metres), typeemplacement 'Arbre'.",
+  "Dataset les-arbres (https://opendata.paris.fr/explore/dataset/les-arbres/, ~220 000 trees managed by the city: streets, parks, schools, cemeteries). Fields: genre -> genus, espece -> species (epithet joined with genus by tree_name.rs), varieteoucultivar -> cultivar, hauteurenm -> height (m), circonferenceencm -> circumference_cm (trunk girth in cm, read by trunk.rs via defs/concepts/tree.toml), typeemplacement 'Arbre'.",
   "hauteurenm 0 means not measured (12% in central Paris, 2026-12-13): a rule without height takes those records."
  ],
  "role": "facts",
@@ -43,7 +43,10 @@
    "geom": "point",
    "group": "tree",
    "attrs": {
-    "species": "genre",
+    "genus": "genre",
+    "species": "espece",
+    "cultivar": "varieteoucultivar",
+    "circumference_cm": "circonferenceencm",
     "register_id": "idbase"
    }
   },
@@ -55,8 +58,11 @@
    "geom": "point",
    "group": "tree",
    "attrs": {
-    "species": "genre",
+    "genus": "genre",
+    "species": "espece",
+    "cultivar": "varieteoucultivar",
     "height": "hauteurenm",
+    "circumference_cm": "circonferenceencm",
     "register_id": "idbase"
    }
   }

@@ -118,31 +118,37 @@ pub fn assemble_until(place: Place, mut fetched: sources::Fetched, mut ledger: L
     Ok(w)
 }
 
-/// Aggregate local census claims (finer `census_cell` first, else `census_area`) into
-/// `map.meta.rates` so households and traffic use real local demographics instead of national averages.
+/// Aggregate local census claims (`census_cell` preferred over `census_area`, then by priority)
+/// into `map.meta.rates` so households and traffic use real local demographics instead of national averages.
 fn census_rates(w: &mut World) {
-    let mut cells: Vec<&map::claims::Claim> = w.facts.get("census_cell").iter().chain(w.evidence.get("census_cell")).collect();
-    if cells.is_empty() {
-        cells = w.facts.get("census_area").iter().chain(w.evidence.get("census_area")).collect();
-    }
+    let cells: Vec<(bool, &map::claims::Claim)> = w
+        .facts
+        .get("census_cell")
+        .iter()
+        .chain(w.evidence.get("census_cell"))
+        .map(|c| (true, c))
+        .chain(w.facts.get("census_area").iter().chain(w.evidence.get("census_area")).map(|c| (false, c)))
+        .collect();
     if cells.is_empty() {
         return;
     }
-    // Prefer highest-priority census claims per metric so finer municipal/tract sources beat
-    // coarser regional (e.g. NUTS-3) sources while still filling metrics the finer source omits.
+    // Prefer finer grid cells over area aggregates, and higher-priority claims within each tier,
+    // per metric so a fine grid (e.g. Filosofi) wins where it publishes while a commune/region
+    // table (e.g. INSEE RP vehicles) still fills metrics the grid omits.
     let wmean = |pick: &dyn Fn(&map::claims::Claim) -> Option<(f64, f64)>| -> Option<(f64, String)> {
-        let mut best_prio = i64::MIN;
+        let mut best_rank: Option<(bool, i64)> = None;
         let (mut num, mut den) = (0.0, 0.0);
         let mut src = String::new();
-        for c in &cells {
+        for &(is_cell, c) in &cells {
             if let Some((v, wt)) = pick(c) {
                 if v.is_finite() && wt.is_finite() && wt > 0.0 {
-                    if c.priority > best_prio {
-                        best_prio = c.priority;
+                    let rank = (is_cell, c.priority);
+                    if best_rank.is_none_or(|b| rank > b) {
+                        best_rank = Some(rank);
                         num = v * wt;
                         den = wt;
                         src = c.source.clone();
-                    } else if c.priority == best_prio {
+                    } else if best_rank == Some(rank) {
                         num += v * wt;
                         den += wt;
                         if src.is_empty() {
@@ -209,7 +215,9 @@ fn census_rates(w: &mut World) {
                 return Some((((stated - z - one) / stated).clamp(0.0, 1.0), stated));
             }
         }
-        let two_plus = pos(c, "households_2_vehicles")? + pos(c, "households_3_vehicles").unwrap_or(0.0) + pos(c, "households_3_plus_vehicles").unwrap_or(0.0) + pos(c, "households_4_plus_vehicles").unwrap_or(0.0);
+        let two_plus = pos(c, "households_2_plus_vehicles").or_else(|| {
+            Some(pos(c, "households_2_vehicles")? + pos(c, "households_3_vehicles").unwrap_or(0.0) + pos(c, "households_3_plus_vehicles").unwrap_or(0.0) + pos(c, "households_4_plus_vehicles").unwrap_or(0.0))
+        })?;
         Some(((two_plus / tot).clamp(0.0, 1.0), tot))
     };
     let children_from_counts = |c: &map::claims::Claim| -> Option<(f64, f64)> {
@@ -425,6 +433,32 @@ mod tests {
         let (own, osrc) = &w.map.meta.rates["owner_share"];
         assert_eq!(osrc, "eurostat_nuts3");
         assert!((*own - 0.68).abs() < 1e-6);
+    }
+
+    #[test]
+    fn census_cell_wins_shared_metrics_while_census_area_fills_missing_vehicles() {
+        let place = Place { lat: 48.94, lon: 2.34, half: 250.0, label: "test".into() };
+        let claim = |kind: &str, src: &str, attrs: &[(&str, f64)]| Claim {
+            source: src.into(),
+            unit: src.into(),
+            fid: "1".into(),
+            kind: kind.into(),
+            geom: Geom::Point(geo::Coord { x: 0.0, y: 0.0 }),
+            attrs: attrs.iter().map(|(k, v)| ((*k).to_string(), json!(v))).collect(),
+            priority: 0,
+            attrs_only: false,
+        };
+        let ev = vec![
+            claim("census_cell", "filosofi_200m", &[("population", 250.0), ("households", 100.0), ("households_owner", 30.0)]),
+            claim("census_area", "insee_rp_vehicles", &[("households", 1000.0), ("households_0_vehicles", 530.0), ("households_1_vehicle", 380.0), ("households_2_plus_vehicles", 90.0)]),
+        ];
+        let mut w = World::new(place, ByKind::new(vec![]), ev, Ledger::default());
+        census_rates(&mut w);
+        assert_eq!(w.map.meta.rates["household_size"].1, "filosofi_200m");
+        assert!((w.map.meta.rates["household_size"].0 - 2.5).abs() < 1e-6);
+        assert_eq!(w.map.meta.rates["no_car_share"].1, "insee_rp_vehicles");
+        assert!((w.map.meta.rates["no_car_share"].0 - 0.53).abs() < 1e-6);
+        assert!((w.map.meta.rates["two_cars_share"].0 - 0.09).abs() < 1e-6);
     }
 }
 

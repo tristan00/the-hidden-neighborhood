@@ -1,0 +1,150 @@
+{
+ "id": "landuse_fr_bdtopo_zones",
+ "name": "IGN BD TOPO zones d'activité ou d'intérêt (France)",
+ "license": "Licence Ouverte Etalab 2.0 (IGN BD TOPO)",
+ "notes": [
+  "WFS https://data.geopf.fr/wfs/ows typeName BDTOPO_V3:zone_d_activite_ou_d_interet, GeoJSON in EPSG:4326 (lon,lat).",
+  "BD TOPO 3.4 section 14.3 Zone d'activité ou d'intérêt: maps non-fictive, active institutional, educational, healthcare, commercial, industrial and public grounds to landuse claims (school, college, university, hospital, place_of_worship, industrial, commercial, retail, military, civic), consumed by lot.toml public_use and ground.toml [[uses]].",
+  "Priority 45 (below OSM 50) so detailed OSM landuse polygons take precedence where mapped."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "sample": [
+  48.94455,
+  2.34099
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=BDTOPO_V3:zone_d_activite_ou_d_interet&outputFormat=application/json&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "nature": "Enseignement primaire|Collège|Lycée|Établissement scolaire*",
+    "fictif": "false",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "landuse",
+   "set": {
+    "use": "school"
+   },
+   "attrs": {
+    "name": "toponyme"
+   }
+  },
+  {
+   "match": {
+    "nature": "Enseignement supérieur|Université*",
+    "fictif": "false",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "landuse",
+   "set": {
+    "use": "university"
+   },
+   "attrs": {
+    "name": "toponyme"
+   }
+  },
+  {
+   "match": {
+    "categorie": "Santé",
+    "fictif": "false",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "landuse",
+   "set": {
+    "use": "hospital"
+   },
+   "attrs": {
+    "name": "toponyme"
+   }
+  },
+  {
+   "match": {
+    "categorie": "Religieux",
+    "fictif": "false",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "landuse",
+   "set": {
+    "use": "place_of_worship"
+   },
+   "attrs": {
+    "name": "toponyme"
+   }
+  },
+  {
+   "match": {
+    "nature": "*commercial*|Marché|Supermarché|Hypermarché|Centre commercial*",
+    "fictif": "false",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "landuse",
+   "set": {
+    "use": "retail"
+   },
+   "attrs": {
+    "name": "toponyme"
+   }
+  },
+  {
+   "match": {
+    "categorie": "Industriel et commercial|Gestion des eaux",
+    "fictif": "false",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "landuse",
+   "set": {
+    "use": "industrial"
+   },
+   "attrs": {
+    "name": "toponyme"
+   }
+  },
+  {
+   "match": {
+    "nature": "*militaire*|Caserne*",
+    "fictif": "false",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "landuse",
+   "set": {
+    "use": "military"
+   },
+   "attrs": {
+    "name": "toponyme"
+   }
+  }
+ ]
+}
