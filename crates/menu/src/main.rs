@@ -144,7 +144,16 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
                     play(menu, &out, None)?;
                 }
             }
+            "cancel" => {
+                if let Some(r) = menu.run.as_mut() {
+                    r.cancel();
+                    menu.dirty = true;
+                }
+            }
             "back" => {
+                if let Some(r) = menu.run.as_mut() {
+                    r.cancel();
+                }
                 menu.screen = Screen::Title;
                 menu.refresh(d);
             }
@@ -161,6 +170,9 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
 
 fn act_system(d: Res<MenuDef>, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, focus: Res<Focus>, fields: Query<(&Widget, &Field)>, mut exit: MessageWriter<AppExit>) {
     if keys.just_pressed(KeyCode::Escape) && menu.screen != Screen::Title {
+        if let Some(r) = menu.run.as_mut() {
+            r.cancel();
+        }
         menu.screen = Screen::Title;
         menu.refresh(&d);
         return;
@@ -171,12 +183,19 @@ fn act_system(d: Res<MenuDef>, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut
     let f: Vec<(String, String)> = fields.iter().map(|(w, f)| (w.id.clone(), f.text.clone())).collect();
     if let Err(e) = act(&d, &mut menu, &focus, &f, &mut exit) {
         menu.status = format!("{e:#}");
-        menu.dirty = true;
     }
 }
 
-/// the shown screen drawn again when it changed
-fn redraw(mut commands: Commands, d: Res<MenuDef>, mut menu: ResMut<Menu>, mut images: ResMut<Assets<Image>>, roots: Query<Entity, With<Root>>, mut focus: ResMut<Focus>) {
+/// the shown screen drawn again when it changed, preserving focus when staying on the same screen
+fn redraw(
+    mut commands: Commands,
+    d: Res<MenuDef>,
+    mut menu: ResMut<Menu>,
+    mut images: ResMut<Assets<Image>>,
+    roots: Query<Entity, With<Root>>,
+    mut focus: ResMut<Focus>,
+    mut last_screen: Local<Option<Screen>>,
+) {
     if !menu.dirty {
         return;
     }
@@ -184,7 +203,10 @@ fn redraw(mut commands: Commands, d: Res<MenuDef>, mut menu: ResMut<Menu>, mut i
     for e in &roots {
         commands.entity(e).despawn();
     }
-    focus.at = 0;
+    if *last_screen != Some(menu.screen) {
+        focus.at = 0;
+        *last_screen = Some(menu.screen);
+    }
     match menu.screen {
         Screen::Title => screens::title(&mut commands, &d, &mut images, &menu, menu.skyline.clone()),
         Screen::Picker => picker::spawn(&mut commands, &d, &mut images, &menu),

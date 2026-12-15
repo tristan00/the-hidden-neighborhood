@@ -18,7 +18,7 @@ pub mod boot;
 mod explore;
 mod figures;
 mod overlay;
-mod reach;
+pub mod reach;
 
 use crate::audio;
 use crate::camera::controls::{smooth, View};
@@ -67,8 +67,6 @@ pub struct PlayDef {
     pub ring_lift: f64,
     pub ring_period: f64,
     pub ring_pulse: f64,
-    /// a camera movement faster than this share of the walking speed is a run
-    pub run_share: f64,
     /// how often the lit windows are read from the sim (sim s)
     pub lights_s: f64,
     /// the air temperature people are dressed for where the map holds no climate normals (C)
@@ -155,7 +153,6 @@ pub struct Play {
     owed: f64,
     goal: Option<Goal>,
     follow: Option<u32>,
-    last_cam: Option<[f64; 2]>,
     weather: render_figures::Weather,
     marker: Option<Entity>,
     /// commands the action keys gave, for the next tick
@@ -207,6 +204,35 @@ impl Play {
         let s = &self.rec.sim;
         s.player.map(|i| s.agents[i].body.p)
     }
+
+    /// whether the tracked body (followed animal or player) is currently indoors
+    pub fn indoor(&self) -> bool {
+        let s = &self.rec.sim;
+        let id = self.follow.or_else(|| s.player.map(|i| s.agents[i].id));
+        id.and_then(|id| s.agents.iter().find(|a| a.present && a.id == id)).is_some_and(|a| a.body.indoor.is_some())
+    }
+}
+
+/// sets a click-to-move goal at map position `p` and places the pulsing 3D goal ring on the terrain
+pub(super) fn set_goal(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    table: &Table,
+    defs: &Defs,
+    play: &mut Play,
+    p: [f64; 2],
+) {
+    play.goal = Some(Goal { p, best: f64::MAX, since: 0.0 });
+    if let Some(e) = play.marker.take() {
+        commands.entity(e).despawn();
+    }
+    let z = play.rec.sim.map.terrain.as_ref().map_or(0.0, |t| t.at(p));
+    let hit = to_bevy([p[0], p[1], z]);
+    let ring = meshes.add(Annulus::new((defs.play.ring * defs.play.ring_inner) as f32, defs.play.ring as f32));
+    if let Some(m) = table.handles.get("marking") {
+        let e = commands.spawn((Mesh3d(ring), MeshMaterial3d(m.clone()), Transform::from_translation(hit + Vec3::Y * defs.play.ring_lift as f32).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)))).id();
+        play.marker = Some(e);
+    }
 }
 
 /// the play layer added to the window's app, when the map has a game layer: `files` are the map
@@ -228,7 +254,7 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
     let mut rec = Recorder::of(map, layer, files.clone(), spec)?;
     rec.sim.watch = true;
     let weather = render_figures::Weather { air_c: air.unwrap_or(d.unstated_air_c), rain };
-    let mut play = Play { rec, files, speed: d.start_speed, owed: 0.0, goal: None, follow: None, last_cam: None, weather, marker: None, pending: vec![], paused: false, sneaking: false, sneak_toggled: false, last_health: 1.0, hurt_at: None, journal_read: 0, feed: vec![], noise_at: -1.0, step_clock: 0.0 };
+    let mut play = Play { rec, files, speed: d.start_speed, owed: 0.0, goal: None, follow: None, weather, marker: None, pending: vec![], paused: false, sneaking: false, sneak_toggled: false, last_health: 1.0, hurt_at: None, journal_read: 0, feed: vec![], noise_at: -1.0, step_clock: 0.0 };
     if let Some(slot) = &boot.load {
         actions::load(&mut play, &mut explored, saves, Some(slot), &d.fog_ext)?;
     }
@@ -257,8 +283,8 @@ fn spawn_readout(mut commands: Commands, defs: Res<Defs>) {
 
 /// the speed keys (Digit0, Digit1, ...) and Tab to follow the next animal (Tab with nothing
 /// left to follow returns to the player)
-fn keys(input: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<Defs>, mut play: ResMut<Play>, mut sound: MessageWriter<audio::Play>) {
-    if settings.open {
+fn keys(input: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help: Option<Res<hud::Help>>, defs: Res<Defs>, mut play: ResMut<Play>, mut sound: MessageWriter<audio::Play>) {
+    if settings.open || help.is_some_and(|h| h.0) {
         return;
     }
     let digits = [KeyCode::Digit0, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8, KeyCode::Digit9];
@@ -285,6 +311,7 @@ fn click(
     mut commands: Commands,
     view: Res<View>,
     settings: Res<Settings>,
+    help: Option<Res<hud::Help>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cams: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     defs: Res<Defs>,
@@ -294,7 +321,7 @@ fn click(
     plan: Option<Res<Plan>>,
     mut sound: MessageWriter<audio::Play>,
 ) {
-    if settings.open || view.captured || !view.short_click || plan.is_some_and(|p| p.big) {
+    if settings.open || help.is_some_and(|h| h.0) || view.captured || !view.short_click || plan.is_some_and(|p| p.big) {
         return;
     }
     let (Ok(w), Ok((cam, at))) = (windows.single(), cams.single()) else { return };
@@ -309,16 +336,8 @@ fn click(
     let Some(t) = ray.intersect_plane(ground, InfinitePlane3d::new(Vec3::Y)) else { return };
     let hit = ray.get_point(t);
     let p = [hit.x as f64, -hit.z as f64];
-    play.goal = Some(Goal { p, best: f64::MAX, since: 0.0 });
+    set_goal(&mut commands, &mut meshes, &table, &defs, &mut play, p);
     sound.write(audio::Play::ui("click"));
-    if let Some(e) = play.marker.take() {
-        commands.entity(e).despawn();
-    }
-    let ring = meshes.add(Annulus::new((defs.play.ring * defs.play.ring_inner) as f32, defs.play.ring as f32));
-    if let Some(m) = table.handles.get("marking") {
-        let e = commands.spawn((Mesh3d(ring), MeshMaterial3d(m.clone()), Transform::from_translation(hit + Vec3::Y * defs.play.ring_lift as f32).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)))).id();
-        play.marker = Some(e);
-    }
 }
 
 /// the player's wish, the sim run for the frame's share of sim time, the camera smoothly tracking
@@ -328,13 +347,17 @@ fn step(mut commands: Commands, time: Res<Time<Real>>, defs: Res<Defs>, mut view
     let d = &defs.play;
     let ce = &defs.camera;
     let dt = time.delta_secs_f64();
-    let here = [view.cam.x, view.cam.y];
     let play = &mut *play;
-    // keyboard movement immediately cancels any click-to-move goal
-    if view.moving_keys && play.goal.is_some() {
-        play.goal = None;
-        if let Some(e) = play.marker.take() {
-            commands.entity(e).despawn();
+    // keyboard movement immediately cancels click-to-move and returns from following another animal
+    if view.moving_keys {
+        if play.goal.is_some() {
+            play.goal = None;
+            if let Some(e) = play.marker.take() {
+                commands.entity(e).despawn();
+            }
+        }
+        if play.follow.is_some() {
+            play.follow = None;
         }
     }
     let player = play.rec.sim.player.map(|i| play.rec.sim.agents[i].id);
@@ -343,7 +366,6 @@ fn step(mut commands: Commands, time: Res<Time<Real>>, defs: Res<Defs>, mut view
     let on_foot = view.mode != Mode::Fly && view.cam.top.is_none();
     let mut cmds = vec![];
     if let (Some(me_p), true) = (me_p, on_foot) {
-        let walk = defs.controls.walk_speed;
         let (dir, fast) = if let Some(g) = &mut play.goal {
             let off = [g.p[0] - me_p[0], g.p[1] - me_p[1]];
             let dist = off[0].hypot(off[1]);
@@ -362,21 +384,13 @@ fn step(mut commands: Commands, time: Res<Time<Real>>, defs: Res<Defs>, mut view
                 ([off[0] / dist, off[1] / dist], false)
             }
         } else {
-            let moved = play.last_cam.map_or([0.0, 0.0], |l| [here[0] - l[0], here[1] - l[1]]);
-            let speed = moved[0].hypot(moved[1]) / dt.max(f64::EPSILON);
-            if speed > 0.0 {
-                let k = (speed / walk).min(1.0) / speed;
-                ([moved[0] / dt * k, moved[1] / dt * k], speed > walk * d.run_share)
-            } else {
-                ([0.0, 0.0], false)
-            }
+            (view.wish, view.want_run)
         };
         let gait = if dir == [0.0, 0.0] { Gait::Still } else if play.sneaking { Gait::Sneak } else if fast { Gait::Run } else { Gait::Walk };
         cmds.push(Command::Steer { dir, gait });
     }
     cmds.append(&mut play.pending);
     if play.paused {
-        play.last_cam = Some(here);
         return;
     }
     play.owed += dt * d.speeds.get(play.speed).copied().unwrap_or(0.0);
@@ -405,6 +419,7 @@ fn step(mut commands: Commands, time: Res<Time<Real>>, defs: Res<Defs>, mut view
             view.cam.y = smooth(view.cam.y, b.p[1], ce.follow_smooth_s, dt);
             view.cam.z = smooth(view.cam.z, target_z, ce.follow_smooth_s, dt);
         }
+        view.cam.ground = play.rec.sim.map.terrain.as_ref().map_or(0.0, |t| t.at([view.cam.x, view.cam.y]));
         view.cam.absolute = true;
         // rhythmic footsteps for the tracked body when moving on foot
         if b.speed > 0.0 && b.mode == sim::body::Mode::Ground && n > 0 {
@@ -422,21 +437,22 @@ fn step(mut commands: Commands, time: Res<Time<Real>>, defs: Res<Defs>, mut view
     } else if play.follow.is_some() {
         play.follow = None;
     }
-    // world noises emitted by the sim since last frame (skip footsteps here — handled at cadence above)
+    // world noises emitted by the sim since last frame (3D distance from camera eye; skip footsteps handled above)
+    let eye = view.cam.eye(ce.top_height);
     let mut latest = play.noise_at;
     for noise in &play.rec.sim.noises {
         if noise.t <= play.noise_at || noise.cue.is_empty() || noise.cue == "step" {
             continue;
         }
         latest = latest.max(noise.t);
-        let dist = (noise.p[0] - view.cam.x).hypot(noise.p[1] - view.cam.y);
+        let nz = play.rec.sim.map.terrain.as_ref().map_or(0.0, |t| t.at(noise.p));
+        let dist = ((noise.p[0] - eye[0]).powi(2) + (noise.p[1] - eye[1]).powi(2) + (nz - eye[2]).powi(2)).sqrt();
         let gain = audio::attenuation(dist, defs.audio.ref_dist_m, defs.audio.hearing_m);
         if gain > 0.0 {
             sound.write(audio::Play::world(noise.cue, gain));
         }
     }
     play.noise_at = latest;
-    play.last_cam = Some([view.cam.x, view.cam.y]);
 }
 
 /// the goal's ring swells and shrinks

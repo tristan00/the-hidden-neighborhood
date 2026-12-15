@@ -49,6 +49,8 @@ pub struct CameraDef {
     pub arm_recover_s: f64,
     pub follow_smooth_s: f64,
     pub snap_m: f64,
+    pub move_smooth_s: f64,
+    pub glide_s: f64,
     pub views: crate::camera::views::ViewsDef,
     pub zoom: crate::camera::zoom::ZoomDef,
 }

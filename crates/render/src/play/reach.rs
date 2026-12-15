@@ -82,26 +82,51 @@ fn build(play: &Play, kind: &str) -> Result<Overlay> {
 pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
     let d = &defs.ui;
     let m = Val::Px(d.margin as f32);
-    commands.spawn((Node { position_type: PositionType::Absolute, left: m, bottom: m, padding: UiRect::all(m), display: Display::None, ..default() }, crate::ui::hud::panel(d), crate::ui::hud::text(d, ""), Ledger));
+    let b = UiRect::all(Val::Px(d.border_px as f32));
+    commands.spawn((
+        Node { position_type: PositionType::Absolute, left: m, bottom: m, padding: UiRect::all(m), border: b, display: Display::None, ..default() },
+        BorderColor::all(crate::ui::hud::border(d)),
+        crate::ui::hud::panel(d),
+        crate::ui::hud::text(d, ""),
+        Ledger,
+    ));
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn keys(input: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<Defs>, play: Res<Play>, mut overlay: ResMut<Overlay>, mut ledger: Query<(&mut Node, &mut Text), With<Ledger>>, mut notice: ResMut<crate::ui::hud::Notice>, time: Res<Time<Real>>) {
-    if settings.open || !settings.keys.get("reach").is_some_and(|k| input.just_pressed(*k)) {
-        return;
-    }
-    if overlay.on {
-        overlay.on = false;
-    } else {
-        let kind = play.rec.sim.player.map(|i| play.rec.sim.agents[i].body.t.kind.clone()).unwrap_or_default();
-        match build(&play, &kind) {
-            Ok(o) => *overlay = o,
-            Err(e) => *notice = crate::ui::hud::Notice { text: format!("no reach: {e:#}"), until: time.elapsed_secs_f64() + defs.ui.notice_s },
+pub fn keys(
+    input: Res<ButtonInput<KeyCode>>,
+    settings: Res<Settings>,
+    help: Option<Res<crate::ui::hud::Help>>,
+    defs: Res<Defs>,
+    play: Res<Play>,
+    mut overlay: ResMut<Overlay>,
+    mut ledger: Query<(&mut Node, &mut Text), With<Ledger>>,
+    mut notice: ResMut<crate::ui::hud::Notice>,
+    mut sound: MessageWriter<crate::audio::Play>,
+    time: Res<Time<Real>>,
+) {
+    let modal = settings.open || help.is_some_and(|h| h.0);
+    if !modal && settings.keys.get("reach").is_some_and(|k| input.just_pressed(*k)) {
+        if overlay.on {
+            overlay.on = false;
+            sound.write(crate::audio::Play::ui("click"));
+        } else {
+            let kind = play.rec.sim.player.map(|i| play.rec.sim.agents[i].body.t.kind.clone()).unwrap_or_default();
+            match build(&play, &kind) {
+                Ok(o) => {
+                    *overlay = o;
+                    sound.write(crate::audio::Play::ui("click"));
+                }
+                Err(e) => *notice = crate::ui::hud::Notice { text: format!("no reach: {e:#}"), until: time.elapsed_secs_f64() + defs.ui.notice_s },
+            }
         }
     }
+    let body = if overlay.on { overlay.ledger.join("\n") } else { String::new() };
     for (mut n, mut t) in &mut ledger {
         n.display = if overlay.on { Display::Flex } else { Display::None };
-        t.0 = overlay.ledger.join("\n");
+        if t.0 != body {
+            t.0 = body.clone();
+        }
     }
 }
 

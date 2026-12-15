@@ -154,7 +154,15 @@ fn main() -> Result<()> {
             }
             // the named viewpoints and route markers of the map and its game layer
             let found = camera::views::find(&map, layer.as_ref(), &defs.camera.views);
-            app.insert_resource(camera::views::Views::new(found)).init_resource::<camera::zoom::Zoom>().add_systems(Update, (camera::views::keys.before(camera::controls::steer), camera::views::markers, camera::zoom::wheel.before(camera::controls::place)));
+            app.insert_resource(camera::views::Views::new(found)).init_resource::<camera::zoom::Zoom>().add_systems(
+                Update,
+                (
+                    camera::views::keys.before(camera::controls::steer),
+                    camera::views::glide.after(camera::controls::steer).before(camera::controls::place),
+                    camera::views::markers,
+                    camera::zoom::wheel.before(camera::controls::place),
+                ),
+            );
             // the game's sim, live, where the map has a game layer
             if let (Some(layer), Some(files)) = (layer.take(), files_hash) {
                 let boot = play::boot::Boot::parse(&argv)?;

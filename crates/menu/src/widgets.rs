@@ -5,6 +5,7 @@
 
 use crate::def::MenuDef;
 use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy::ui::UiGlobalTransform;
@@ -14,6 +15,7 @@ use bevy::window::PrimaryWindow;
 pub struct Widget {
     pub id: String,
     pub order: usize,
+    pub primary: bool,
 }
 
 #[derive(Component)]
@@ -58,6 +60,19 @@ fn rgb(c: [u8; 3]) -> Color {
 
 pub fn text(d: &MenuDef, s: &str) -> impl Bundle {
     (Text::new(s), TextFont { font_size: FontSize::Px(d.font_size as f32), ..default() }, TextColor(rgb(d.text)))
+}
+
+pub fn muted_text(d: &MenuDef, s: &str) -> impl Bundle {
+    (Text::new(s), TextFont { font_size: FontSize::Px((d.font_size * 0.88) as f32), ..default() }, TextColor(rgb(d.muted_text)))
+}
+
+pub fn format_choice(name: &str, options: &[String], at: usize) -> String {
+    let val = options.get(at).cloned().unwrap_or_default();
+    if options.len() > 1 {
+        format!("{name}: < {val} > ({}/{})", at + 1, options.len())
+    } else {
+        format!("{name}: {val}")
+    }
 }
 
 impl Icon {
@@ -121,18 +136,29 @@ fn face(d: &MenuDef) -> Node {
 
 /// a button with an icon and a label
 pub fn button(c: &mut ChildSpawnerCommands, d: &MenuDef, images: &mut Assets<Image>, id: &str, label: &str, i: Icon, order: usize) {
+    button_styled(c, d, images, id, label, i, order, false);
+}
+
+/// a primary-accent action button
+pub fn primary_button(c: &mut ChildSpawnerCommands, d: &MenuDef, images: &mut Assets<Image>, id: &str, label: &str, i: Icon, order: usize) {
+    button_styled(c, d, images, id, label, i, order, true);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn button_styled(c: &mut ChildSpawnerCommands, d: &MenuDef, images: &mut Assets<Image>, id: &str, label: &str, i: Icon, order: usize, primary: bool) {
     let img = icon(d, images, i);
-    c.spawn((face(d), BackgroundColor(rgb(d.button)), BorderColor::all(rgb(d.button)), Widget { id: id.into(), order })).with_children(|b| {
+    let base = if primary { d.button_primary } else { d.button };
+    c.spawn((face(d), BackgroundColor(rgb(base)), BorderColor::all(rgb(base)), Widget { id: id.into(), order, primary })).with_children(|b| {
         b.spawn((ImageNode::new(img), Node { width: Val::Px(d.icon_px as f32), height: Val::Px(d.icon_px as f32), ..default() }));
         b.spawn((text(d, label), Label));
     });
 }
 
-/// a choice among options, shown as "name: < option >"
+/// a choice among options, shown as "name: < option > (i/n)"
 pub fn choice(c: &mut ChildSpawnerCommands, d: &MenuDef, images: &mut Assets<Image>, id: &str, name: &str, options: Vec<String>, at: usize, order: usize) {
     let img = icon(d, images, Icon::Pick);
-    let shown = format!("{name}: < {} >", options.get(at).cloned().unwrap_or_default());
-    c.spawn((face(d), BackgroundColor(rgb(d.button)), BorderColor::all(rgb(d.button)), Widget { id: id.into(), order }, Choice { options, at })).with_children(|b| {
+    let shown = format_choice(name, &options, at);
+    c.spawn((face(d), BackgroundColor(rgb(d.button)), BorderColor::all(rgb(d.button)), Widget { id: id.into(), order, primary: false }, Choice { options, at })).with_children(|b| {
         b.spawn((ImageNode::new(img), Node { width: Val::Px(d.icon_px as f32), height: Val::Px(d.icon_px as f32), ..default() }));
         b.spawn((text(d, &shown), Label, Name::new(name.to_string())));
     });
@@ -141,7 +167,7 @@ pub fn choice(c: &mut ChildSpawnerCommands, d: &MenuDef, images: &mut Assets<Ima
 /// a text field
 pub fn field(c: &mut ChildSpawnerCommands, d: &MenuDef, images: &mut Assets<Image>, id: &str, start: &str, order: usize) {
     let img = icon(d, images, Icon::Search);
-    c.spawn((face(d), BackgroundColor(rgb(d.button)), BorderColor::all(rgb(d.button)), Widget { id: id.into(), order }, Field { text: start.into() })).with_children(|b| {
+    c.spawn((face(d), BackgroundColor(rgb(d.button)), BorderColor::all(rgb(d.button)), Widget { id: id.into(), order, primary: false }, Field { text: start.into() })).with_children(|b| {
         b.spawn((ImageNode::new(img), Node { width: Val::Px(d.icon_px as f32), height: Val::Px(d.icon_px as f32), ..default() }));
         b.spawn((text(d, start), Label));
     });
@@ -153,6 +179,7 @@ pub fn input(
     d: Res<MenuDef>,
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
+    scroll: Res<AccumulatedMouseScroll>,
     mut typed: MessageReader<KeyboardInput>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut focus: ResMut<Focus>,
@@ -169,13 +196,15 @@ pub fn input(
     let n = order.len();
     let mut at = order.iter().position(|o| *o == focus.at).unwrap_or(0);
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
     if (!shift && keys.just_pressed(KeyCode::ArrowDown)) || (keys.just_pressed(KeyCode::Tab) && !shift) {
         at = (at + 1) % n;
     }
     if (!shift && keys.just_pressed(KeyCode::ArrowUp)) || (keys.just_pressed(KeyCode::Tab) && shift) {
         at = (at + n - 1) % n;
     }
-    let press = keys.just_pressed(KeyCode::Enter);
+    let press_enter = keys.just_pressed(KeyCode::Enter);
+    let press_space = keys.just_pressed(KeyCode::Space);
     let mut click_dir: i64 = 0;
     let step: i64 = if !shift && keys.just_pressed(KeyCode::ArrowRight) {
         1
@@ -199,6 +228,13 @@ pub fn input(
         }
     }
     focus.at = order[at];
+    let wheel_dir: i64 = if scroll.delta.y > 0.0 {
+        -1
+    } else if scroll.delta.y < 0.0 {
+        1
+    } else {
+        0
+    };
     let text_in: String = typed
         .read()
         .filter(|k| k.state == ButtonState::Pressed)
@@ -215,49 +251,78 @@ pub fn input(
     for (w, _, _, mut border, mut bg, choice, field, children) in &mut widgets {
         let focused = w.order == focus.at;
         let is_hover = hovered == Some(w.order);
-        let fill = if focused { d.button_focus } else if is_hover { d.button_hover } else { d.button };
+        let fill = match (w.primary, focused, is_hover) {
+            (true, true, _) => d.button_primary_focus,
+            (true, false, true) => d.button_primary_hover,
+            (true, false, false) => d.button_primary,
+            (false, true, _) => d.button_focus,
+            (false, false, true) => d.button_hover,
+            (false, false, false) => d.button,
+        };
         let rim = if focused { d.border_focus } else { fill };
         *border = BorderColor::all(rgb(rim));
         bg.0 = rgb(fill);
         let mut shown = None;
         if let Some(mut ch) = choice {
-            if focused {
-                let k = ch.options.len().max(1) as i64;
-                let moved = if click_dir != 0 {
+            let moved = if focused {
+                if click_dir != 0 {
                     click_dir
-                } else if press {
+                } else if press_enter || press_space {
                     1
-                } else {
+                } else if step != 0 {
                     step
-                };
-                if moved != 0 {
-                    ch.at = (ch.at as i64 + moved).rem_euclid(k) as usize;
-                    focus.chosen.push((w.id.clone(), ch.at));
+                } else if is_hover {
+                    wheel_dir
+                } else {
+                    0
                 }
-                shown = Some(ch.options.get(ch.at).cloned().unwrap_or_default());
+            } else if is_hover {
+                wheel_dir
+            } else {
+                0
+            };
+            if moved != 0 && ch.options.len() > 1 {
+                let k = ch.options.len() as i64;
+                ch.at = (ch.at as i64 + moved).rem_euclid(k) as usize;
+                focus.chosen.push((w.id.clone(), ch.at));
+                shown = Some((ch.options.clone(), ch.at));
             }
         } else if let Some(mut f) = field {
             if focused {
-                f.text.push_str(&text_in);
-                if back {
+                if back && ctrl {
+                    f.text.clear();
+                } else if back {
                     f.text.pop();
+                } else if !ctrl {
+                    f.text.push_str(&text_in);
                 }
-                if press {
+                if press_enter {
                     focus.pressed.push(w.id.clone());
                 }
-                shown = Some(format!("{}_", f.text));
+                for c in children.iter() {
+                    if let Ok((mut t, _)) = labels.get_mut(c) {
+                        t.0 = format!("{}_", f.text);
+                    }
+                }
             } else {
-                shown = Some(if f.text.is_empty() { "type an address...".to_string() } else { f.text.clone() });
+                let disp = if f.text.is_empty() { "type an address...".to_string() } else { f.text.clone() };
+                for c in children.iter() {
+                    if let Ok((mut t, _)) = labels.get_mut(c) {
+                        if t.0 != disp {
+                            t.0 = disp.clone();
+                        }
+                    }
+                }
             }
-        } else if focused && (press || click_dir > 0) {
+        } else if focused && (press_enter || press_space || click_dir > 0) {
             focus.pressed.push(w.id.clone());
         }
-        if let Some(s) = shown {
+        if let Some((opts, idx)) = shown {
             for c in children.iter() {
                 if let Ok((mut t, name)) = labels.get_mut(c) {
                     t.0 = match name {
-                        Some(nm) => format!("{}: < {s} >", nm.as_str()),
-                        None => s.clone(),
+                        Some(nm) => format_choice(nm.as_str(), &opts, idx),
+                        None => opts.get(idx).cloned().unwrap_or_default(),
                     };
                 }
             }

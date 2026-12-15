@@ -4,7 +4,10 @@
 //! Values in defs/render/camera.toml [zoom].
 
 use super::controls::{smooth, View};
+use crate::audio;
 use crate::defs::Defs;
+use crate::ui::hud::Help;
+use crate::ui::minimap::Plan;
 use crate::ui::settings::Settings;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
@@ -43,25 +46,41 @@ pub fn top_after(span: f64, steps: f64, d: &ZoomDef, range: [f64; 2]) -> f64 {
     (span / d.step.powf(steps)).clamp(range[0], range[1])
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn wheel(
     scroll: Res<AccumulatedMouseScroll>,
+    buttons: Res<ButtonInput<MouseButton>>,
     time: Res<Time<Real>>,
     defs: Res<Defs>,
     settings: Res<Settings>,
+    help: Option<Res<Help>>,
+    plan: Option<Res<Plan>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut view: ResMut<View>,
     mut zoom: ResMut<Zoom>,
+    mut sound: MessageWriter<audio::Play>,
 ) {
     let dt = time.delta_secs_f64();
     let zdef = &defs.camera.zoom;
     let focused = windows.single().is_ok_and(|w| w.focused);
-    if focused && !settings.open && scroll.delta.y != 0.0 {
-        let dir = scroll.delta.y.signum() as f64;
-        if let Some(span) = view.cam.top {
-            let base = zoom.top_target.unwrap_or(span);
-            zoom.top_target = Some(top_after(base, dir, zdef, defs.camera.top_span_range));
-        } else {
-            zoom.target = after(zoom.target, dir, zdef);
+    let modal = settings.open || help.is_some_and(|h| h.0) || plan.is_some_and(|p| p.big);
+    if focused && !modal {
+        if buttons.just_pressed(MouseButton::Middle) {
+            if view.cam.top.is_some() {
+                zoom.top_target = Some(defs.camera.top_span);
+            } else {
+                zoom.target = 1.0;
+            }
+            sound.write(audio::Play::ui("click"));
+        }
+        if scroll.delta.y != 0.0 {
+            let dir = scroll.delta.y.signum() as f64;
+            if let Some(span) = view.cam.top {
+                let base = zoom.top_target.unwrap_or(span);
+                zoom.top_target = Some(top_after(base, dir, zdef, defs.camera.top_span_range));
+            } else {
+                zoom.target = after(zoom.target, dir, zdef);
+            }
         }
     }
     zoom.current = smooth(zoom.current, zoom.target, zdef.smooth_s, dt);

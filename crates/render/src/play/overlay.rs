@@ -6,9 +6,11 @@
 //! the player. Values in defs/render/play.toml.
 
 use super::Play;
+use crate::audio;
 use crate::camera::to_bevy;
 use crate::defs::Defs;
-use crate::ui::hud::{border, panel, text};
+use crate::ui::hud::{border, panel, text, Help};
+use crate::ui::minimap::Plan;
 use crate::ui::settings::Settings;
 use bevy::prelude::*;
 
@@ -69,14 +71,17 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
 pub fn update(
     defs: Res<Defs>,
     settings: Res<Settings>,
+    help: Option<Res<Help>>,
+    plan: Option<Res<Plan>>,
     time: Res<Time<Real>>,
     mut play: ResMut<Play>,
-    mut bars: Query<(&mut Node, &Bar), (Without<Cargo>, Without<Screen>, Without<Lines>)>,
+    mut bars: Query<(&mut Node, &mut BackgroundColor, &Bar), (Without<Cargo>, Without<Screen>, Without<Lines>, Without<Flash>)>,
     mut cargo: Query<(&mut Node, &Children), (With<Cargo>, Without<Bar>, Without<Screen>, Without<Lines>)>,
-    mut flash: Query<&mut BackgroundColor, With<Flash>>,
+    mut flash: Query<&mut BackgroundColor, (With<Flash>, Without<Bar>)>,
     mut screen: Query<(&mut Node, &Children), (With<Screen>, Without<Bar>, Without<Cargo>, Without<Lines>)>,
     mut texts: Query<&mut Text>,
     mut lines: Query<(Entity, &mut Node), (With<Lines>, Without<Bar>, Without<Cargo>, Without<Screen>)>,
+    mut sound: MessageWriter<audio::Play>,
 ) {
     let d = &defs.play;
     let now = time.elapsed_secs_f64();
@@ -85,8 +90,21 @@ pub fn update(
     let Some(i) = s.player else { return };
     let a = &s.agents[i];
     let v = vitals(&a.vitals);
-    for (mut n, Bar(k)) in &mut bars {
-        n.width = Val::Px((v[*k].1.clamp(0.0, 1.0) * d.bar_px[0]) as f32);
+    let pulse = (0.5 + 0.5 * (now * 6.0).sin()) as f32;
+    for (mut n, mut bg, Bar(k)) in &mut bars {
+        let share = v[*k].1.clamp(0.0, 1.0);
+        n.width = Val::Px((share * d.bar_px[0]) as f32);
+        let base = d.bar_colours[*k];
+        if share < 0.25 {
+            let mix = 0.45 * pulse;
+            bg.0 = Color::srgb(
+                (base[0] as f32 / 255.0) * (1.0 - mix) + mix,
+                (base[1] as f32 / 255.0) * (1.0 - mix) + mix * 0.2,
+                (base[2] as f32 / 255.0) * (1.0 - mix) + mix * 0.2,
+            );
+        } else {
+            bg.0 = Color::srgb_u8(base[0], base[1], base[2]);
+        }
     }
     for (mut n, children) in &mut cargo {
         n.display = if a.cargo > 0 { Display::Flex } else { Display::None };
@@ -96,19 +114,23 @@ pub fn update(
             }
         }
     }
-    // hurt: the flash starts at the drop in health and fades over flash_s
+    // hurt: the flash starts at the drop in health and fades over flash_s, paired with a hurt cue
     if a.vitals.health < play.last_health {
         play.hurt_at = Some(now);
+        sound.write(audio::Play::world("hurt", 0.9));
     }
     play.last_health = a.vitals.health;
     let alpha = play.hurt_at.map_or(0.0, |t| (1.0 - (now - t) / d.flash_s).max(0.0) * d.flash_alpha);
     for mut b in &mut flash {
         b.0 = Color::srgba_u8(d.flash_colour[0], d.flash_colour[1], d.flash_colour[2], (alpha * u8::MAX as f64) as u8);
     }
+    let modal = settings.open || help.is_some_and(|h| h.0) || plan.is_some_and(|p| p.big);
     let dead = a.vitals.health <= 0.0;
-    let says = if dead {
+    let says = if modal {
+        None
+    } else if dead {
         Some(format!("dead · {} loads last save · {} settings", settings.label("load"), settings.label("settings")))
-    } else if play.paused && !settings.open {
+    } else if play.paused {
         Some(format!("paused · {} or Esc resumes · {} settings", settings.label("pause"), settings.label("settings")))
     } else {
         None

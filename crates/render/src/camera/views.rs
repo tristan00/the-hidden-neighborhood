@@ -44,16 +44,36 @@ pub struct Viewpoint {
     pub eye: [f64; 3],
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Glide {
+    pub from: [f64; 5],
+    pub to: [f64; 5],
+    pub elapsed: f64,
+    pub duration: f64,
+}
+
+/// shortest signed angular delta (degrees, -180..=180) from `a` to `b`
+pub fn angle_delta(a: f64, b: f64) -> f64 {
+    (b - a + 180.0).rem_euclid(360.0) - 180.0
+}
+
+/// cubic ease-out interpolation factor for progress `u` in 0..=1
+pub fn ease_out(u: f64) -> f64 {
+    let t = u.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
 #[derive(Resource, Default)]
 pub struct Views {
     pub list: Vec<Viewpoint>,
     at: Option<usize>,
     markers: bool,
+    glide: Option<Glide>,
 }
 
 impl Views {
     pub fn new(list: Vec<Viewpoint>) -> Views {
-        Views { list, at: None, markers: false }
+        Views { list, at: None, markers: false, glide: None }
     }
 }
 
@@ -188,11 +208,21 @@ fn room_view(d: &ViewsDef, z: f64, room: &map::layers::Room, furniture: &[map::s
     Some(Viewpoint { name: String::new(), target: [anchor.p[0], anchor.p[1], z + anchor.height / 2.0], eye: [p[0], p[1], z + d.room_eye] })
 }
 
-/// the view key: the camera flies to the next viewpoint and faces its target; the markers key
-/// shows or hides the markers
+/// the view key: glides smoothly to the next (or Shift+view: previous) viewpoint and faces its target;
+/// the markers key shows or hides the markers
 #[allow(clippy::too_many_arguments)]
-pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<Defs>, time: Res<Time<Real>>, mut views: ResMut<Views>, mut view: ResMut<View>, mut notice: ResMut<crate::ui::hud::Notice>, mut sound: MessageWriter<crate::audio::Play>) {
-    if settings.open {
+pub fn keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    settings: Res<Settings>,
+    help: Option<Res<crate::ui::hud::Help>>,
+    defs: Res<Defs>,
+    time: Res<Time<Real>>,
+    mut views: ResMut<Views>,
+    mut view: ResMut<View>,
+    mut notice: ResMut<crate::ui::hud::Notice>,
+    mut sound: MessageWriter<crate::audio::Play>,
+) {
+    if settings.open || help.is_some_and(|h| h.0) {
         return;
     }
     let pressed = |a: &str| settings.keys.get(a).is_some_and(|k| keys.just_pressed(*k));
@@ -203,20 +233,61 @@ pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<
     if !pressed("view") || views.list.is_empty() {
         return;
     }
-    let i = views.at.map_or(0, |i| (i + 1) % views.list.len());
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let n = views.list.len();
+    let i = match (views.at, shift) {
+        (None, false) => 0,
+        (None, true) => n - 1,
+        (Some(cur), false) => (cur + 1) % n,
+        (Some(cur), true) => (cur + n - 1) % n,
+    };
     views.at = Some(i);
     let v = &views.list[i];
-    *notice = crate::ui::hud::Notice { text: format!("{} ({} of {})", v.name, i + 1, views.list.len()), until: time.elapsed_secs_f64() + defs.ui.notice_s };
+    *notice = crate::ui::hud::Notice { text: format!("{} ({} of {})", v.name, i + 1, n), until: time.elapsed_secs_f64() + defs.ui.notice_s };
     sound.write(crate::audio::Play::ui("click"));
     let (dx, dy, dz) = (v.target[0] - v.eye[0], v.target[1] - v.eye[1], v.target[2] - v.eye[2]);
+    let to_yaw = dx.atan2(dy).to_degrees().rem_euclid(map::units::DEG_TURN);
+    let to_pitch = dz.atan2(dx.hypot(dy)).to_degrees().clamp(-defs.controls.max_pitch, defs.controls.max_pitch);
+    let start = view.cam.eye(defs.camera.top_height);
     view.mode = Mode::Fly;
-    view.cam.x = v.eye[0];
-    view.cam.y = v.eye[1];
-    view.cam.z = v.eye[2];
     view.cam.absolute = true;
     view.cam.top = None;
-    view.cam.yaw = dx.atan2(dy).to_degrees().rem_euclid(map::units::DEG_TURN);
-    view.cam.pitch = dz.atan2(dx.hypot(dy)).to_degrees();
+    view.vel = [0.0, 0.0, 0.0];
+    let dur = defs.camera.glide_s;
+    if dur <= 0.0 {
+        view.cam.x = v.eye[0];
+        view.cam.y = v.eye[1];
+        view.cam.z = v.eye[2];
+        view.cam.yaw = to_yaw;
+        view.cam.pitch = to_pitch;
+        views.glide = None;
+    } else {
+        views.glide = Some(Glide {
+            from: [start[0], start[1], start[2], view.cam.yaw, view.cam.pitch],
+            to: [v.eye[0], v.eye[1], v.eye[2], to_yaw, to_pitch],
+            elapsed: 0.0,
+            duration: dur,
+        });
+    }
+}
+
+/// advances an active viewpoint glide; cancelled immediately if the user steers or looks
+pub fn glide(time: Res<Time<Real>>, mut views: ResMut<Views>, mut view: ResMut<View>) {
+    let Some(mut g) = views.glide else { return };
+    if view.user_moved || view.mode != Mode::Fly || view.cam.top.is_some() {
+        views.glide = None;
+        return;
+    }
+    g.elapsed += time.delta_secs_f64();
+    let u = (g.elapsed / g.duration.max(f64::EPSILON)).clamp(0.0, 1.0);
+    let e = ease_out(u);
+    view.cam.x = g.from[0] + (g.to[0] - g.from[0]) * e;
+    view.cam.y = g.from[1] + (g.to[1] - g.from[1]) * e;
+    view.cam.z = g.from[2] + (g.to[2] - g.from[2]) * e;
+    view.cam.yaw = super::bearing(g.from[3] + angle_delta(g.from[3], g.to[3]) * e);
+    view.cam.pitch = g.from[4] + (g.to[4] - g.from[4]) * e;
+    view.cam.absolute = true;
+    views.glide = (u < 1.0).then_some(g);
 }
 
 pub fn markers(views: Res<Views>, defs: Res<Defs>, mut gizmos: Gizmos) {

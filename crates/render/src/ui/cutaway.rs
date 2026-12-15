@@ -31,6 +31,7 @@ pub fn radius(on: bool, mode: Mode, top: bool, r: f64) -> f32 {
 pub fn follow(
     keys: Res<ButtonInput<KeyCode>>,
     settings: Res<Settings>,
+    help: Option<Res<super::hud::Help>>,
     defs: Res<Defs>,
     view: Res<View>,
     table: Res<Table>,
@@ -39,7 +40,7 @@ pub fn follow(
     cams: Query<&Transform, With<Camera3d>>,
     mut sound: MessageWriter<crate::audio::Play>,
 ) {
-    if !settings.open && settings.keys.get("cutaway").is_some_and(|k| keys.just_pressed(*k)) {
+    if !settings.open && !help.is_some_and(|h| h.0) && settings.keys.get("cutaway").is_some_and(|k| keys.just_pressed(*k)) {
         cut.on = !cut.on;
         sound.write(crate::audio::Play::ui("click"));
     }

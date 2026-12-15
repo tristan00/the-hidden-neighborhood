@@ -55,6 +55,33 @@ struct Saved {
 /// the settings the screen lists before the keys
 const LINES: &[&str] = &["audio volume", "mouse sensitivity", "invert mouse Y", "field of view", "interface scale", "vsync", "fullscreen"];
 
+/// logical display order for keybindings: movement/camera, interface, then play actions
+const KEY_ORDER: &[&str] = &[
+    "forward", "back", "left", "right", "run", "up", "down", "turn_left", "turn_right",
+    "mode", "fly", "top", "cutaway", "view", "markers",
+    "help", "settings", "map", "fullscreen", "debug", "screenshot", "mark", "record",
+    "use", "knock", "carry", "scent", "call", "swipe", "greet", "jump", "drop",
+    "sneak", "sneak_toggle", "pause", "skip", "save", "load", "reach",
+];
+
+/// compact 10-cell bar gauge for numeric settings
+pub fn gauge(value: f64, lo: f64, hi: f64) -> String {
+    let frac = if hi > lo { ((value - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 };
+    let filled = (frac * 10.0).round() as usize;
+    let mut s = String::with_capacity(12);
+    s.push('[');
+    for i in 0..10 {
+        s.push(if i < filled { '#' } else { '-' });
+    }
+    s.push(']');
+    s
+}
+
+/// readable action name (underscores become spaces)
+pub fn action_label(action: &str) -> String {
+    action.replace('_', " ")
+}
+
 /// the engine's key of that name
 pub fn key_named(name: &str) -> Option<KeyCode> {
     KeyCode::from_reflect(&DynamicEnum::new(name, DynamicVariant::Unit))
@@ -161,15 +188,61 @@ impl Settings {
         std::fs::write(&f, toml::to_string(&saved)?).map_err(|e| anyhow!("writing {}: {e}", f.display()))
     }
 
+    /// actions ordered by category (camera/move, interface, play) plus any extras alphabetically
+    pub fn ordered_keys(&self) -> Vec<String> {
+        let mut out: Vec<String> = KEY_ORDER.iter().filter(|k| self.keys.contains_key(**k)).map(|k| (*k).to_string()).collect();
+        for k in self.keys.keys() {
+            if !out.contains(k) {
+                out.push(k.clone());
+            }
+        }
+        out
+    }
+
+    /// other actions currently bound to the same key as `action`
+    pub fn conflicts(&self, action: &str) -> Vec<String> {
+        let Some(&code) = self.keys.get(action) else { return vec![] };
+        // `up` (fly) and `jump` (play on foot) intentionally share Space by default
+        let allowed_pair = |a: &str, b: &str| matches!((a, b), ("up", "jump") | ("jump", "up"));
+        self.keys
+            .iter()
+            .filter(|(a, &k)| a.as_str() != action && k == code && !allowed_pair(action, a))
+            .map(|(a, _)| action_label(a))
+            .collect()
+    }
+
     /// the screen's lines: the settings, one per action, then reset to defaults
     pub fn lines(&self, d: &Defs) -> Vec<(String, String)> {
+        let u = &d.ui;
         let fov = self.fov.unwrap_or(d.camera.fov);
-        let vol = if self.volume <= 0.001 { "muted".to_string() } else { format!("{:.0}%", self.volume * 100.0) };
-        let values = [vol, format!("{:.2}", self.sensitivity), self.invert_y.to_string(), format!("{fov:.0}"), format!("{:.2}", self.ui_scale), self.vsync.to_string(), self.fullscreen.to_string()];
+        let vol = if self.volume <= 0.001 {
+            format!("{} muted", gauge(0.0, u.volume[0], u.volume[1]))
+        } else {
+            format!("{} {:.0}%", gauge(self.volume, u.volume[0], u.volume[1]), self.volume * 100.0)
+        };
+        let values = [
+            vol,
+            format!("{} {:.2}", gauge(self.sensitivity, u.sensitivity[0], u.sensitivity[1]), self.sensitivity),
+            if self.invert_y { "on".into() } else { "off".into() },
+            format!("{} {fov:.0}°", gauge(fov, u.fov[0], u.fov[1])),
+            format!("{} {:.2}x", gauge(self.ui_scale, u.ui_scale[0], u.ui_scale[1]), self.ui_scale),
+            if self.vsync { "on".into() } else { "off".into() },
+            if self.fullscreen { "on".into() } else { "off".into() },
+        ];
         let mut v: Vec<(String, String)> = LINES.iter().map(|l| l.to_string()).zip(values).collect();
-        for (a, k) in &self.keys {
-            let shown = if self.binding.as_deref() == Some(a.as_str()) { "press a key (Esc cancels)".to_string() } else { key_label(*k) };
-            v.push((format!("key: {a}"), shown));
+        for a in self.ordered_keys() {
+            let Some(&k) = self.keys.get(&a) else { continue };
+            let shown = if self.binding.as_deref() == Some(a.as_str()) {
+                "press a key (Esc cancels)".to_string()
+            } else {
+                let c = self.conflicts(&a);
+                if c.is_empty() {
+                    key_label(k)
+                } else {
+                    format!("{}  [also: {}]", key_label(k), c.join(", "))
+                }
+            };
+            v.push((format!("key: {}", action_label(&a)), shown));
         }
         v.push(("reset defaults".to_string(), "Enter".to_string()));
         v
@@ -186,8 +259,8 @@ impl Settings {
         self.scroll = self.scroll.min(total.saturating_sub(vis));
     }
 
-    /// Left / Right (`step` -1 or 1) changes the chosen line; on a key line Enter starts rebinding
-    pub fn change(&mut self, step: f64, d: &Defs) {
+    /// Left / Right (`step` -1 or 1) changes the chosen line; on key/reset rows only `step > 0` activates
+    pub fn change(&mut self, step: f64, d: &Defs) -> bool {
         let u = &d.ui;
         // ranges are [least, most, step]
         let range = |v: f64, r: [f64; 3]| (v + step * r[2]).clamp(r[0], r[1]);
@@ -200,8 +273,12 @@ impl Settings {
             Some("vsync") => self.vsync = !self.vsync,
             Some("fullscreen") => self.fullscreen = !self.fullscreen,
             _ => {
+                if step <= 0.0 {
+                    return false;
+                }
                 let idx = self.line - LINES.len();
-                if let Some(action) = self.keys.keys().nth(idx).cloned() {
+                let ordered = self.ordered_keys();
+                if let Some(action) = ordered.get(idx).cloned() {
                     self.binding = Some(action);
                 } else if let Ok(mut def) = Settings::defaults(d) {
                     def.open = self.open;
@@ -211,6 +288,20 @@ impl Settings {
                 }
             }
         }
+        true
+    }
+
+    /// restores the currently selected keybinding row to its default from defs/render/controls.toml
+    pub fn reset_selected_key(&mut self, d: &Defs) -> bool {
+        if self.line < LINES.len() {
+            return false;
+        }
+        let idx = self.line - LINES.len();
+        let ordered = self.ordered_keys();
+        let Some(action) = ordered.get(idx) else { return false };
+        let Some(def_key) = d.controls.keys.get(action).and_then(|n| key_named(n)) else { return false };
+        self.keys.insert(action.clone(), def_key);
+        true
     }
 }
 
@@ -281,6 +372,19 @@ pub fn keys(
         s.line = s.line.saturating_sub(vis);
         s.keep_visible(n, vis);
     }
+    if keys.just_pressed(KeyCode::Home) {
+        s.line = 0;
+        s.keep_visible(n, vis);
+    }
+    if keys.just_pressed(KeyCode::End) {
+        s.line = n.saturating_sub(1);
+        s.keep_visible(n, vis);
+    }
+    if (keys.just_pressed(KeyCode::Backspace) || keys.just_pressed(KeyCode::Delete)) && s.reset_selected_key(&defs) {
+        save(&s);
+        sound.write(audio::Play::ui("click"));
+        return;
+    }
     let step = if keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::Enter) {
         1.0
     } else if keys.just_pressed(KeyCode::ArrowLeft) {
@@ -288,12 +392,13 @@ pub fn keys(
     } else {
         return;
     };
-    s.change(step, &defs);
-    save(&s);
-    if let Ok(mut w) = windows.single_mut() {
-        apply(&s, &mut w);
+    if s.change(step, &defs) {
+        save(&s);
+        if let Ok(mut w) = windows.single_mut() {
+            apply(&s, &mut w);
+        }
+        sound.write(audio::Play::ui("click"));
     }
-    sound.write(audio::Play::ui("click"));
 }
 
 fn save(s: &Settings) {

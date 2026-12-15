@@ -173,17 +173,22 @@ pub fn follow(
     }
 }
 
-/// a click on the big map sends the player there
+/// a click on the big map sends the player there and places the 3D goal marker
+#[allow(clippy::too_many_arguments)]
 pub fn click(
+    mut commands: Commands,
     buttons: Res<ButtonInput<MouseButton>>,
     settings: Res<crate::ui::settings::Settings>,
+    help: Option<Res<crate::ui::hud::Help>>,
     plan: Res<Plan>,
     defs: Res<Defs>,
+    table: Res<crate::material::Table>,
+    mut meshes: ResMut<Assets<Mesh>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut play: ResMut<Play>,
     mut sound: MessageWriter<crate::audio::Play>,
 ) {
-    if settings.open || !plan.big || !buttons.just_pressed(MouseButton::Left) {
+    if settings.open || help.is_some_and(|h| h.0) || !plan.big || !buttons.just_pressed(MouseButton::Left) {
         return;
     }
     let Ok(w) = windows.single() else { return };
@@ -194,6 +199,7 @@ pub fn click(
     if !(0.0..=side).contains(&u) || !(0.0..=side).contains(&v) || k <= 0.0 {
         return;
     }
-    play.goal = Some(super::Goal { p: [cx + (u - side / 2.0) / k, cy - (v - side / 2.0) / k], best: f64::MAX, since: 0.0 });
+    let p = [cx + (u - side / 2.0) / k, cy - (v - side / 2.0) / k];
+    super::set_goal(&mut commands, &mut meshes, &table, &defs, &mut play, p);
     sound.write(crate::audio::Play::ui("click"));
 }
