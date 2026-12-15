@@ -173,7 +173,7 @@ fn main() -> Result<()> {
 
 /// the material table, painted and baked once at start for the starting conditions
 fn table(mut commands: Commands, defs: Res<Defs>, conditions: Res<Conditions>, map: Res<TheMap>, device: Res<bevy::render::renderer::RenderDevice>, mut images: ResMut<Assets<Image>>, mut materials: ResMut<Assets<material::World>>) {
-    let place = light::place(&map.0, &light::lighting(&conditions, &map.0.meta, &defs.light));
+    let place = light::place(&map.0, &light::lighting(&conditions, &map.0.meta, &defs.light), &defs.light);
     let bc = device.features().contains(bevy::render::settings::WgpuFeatures::TEXTURE_COMPRESSION_BC);
     commands.insert_resource(material::build(&defs.materials, &conditions.weather, &defs.weather, place, bc, &mut images, &mut materials));
 }

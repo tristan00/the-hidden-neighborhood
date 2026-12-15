@@ -118,7 +118,13 @@ impl Builder {
     /// a box: centre, unit axis along its length, length, width, from z0 to z1
     #[allow(clippy::too_many_arguments)]
     pub fn boxy(&mut self, c: Pt, ax: Pt, len: f64, wid: f64, z0: f64, z1: f64, paint: &Paint) {
-        let (u, v) = ([ax[0] * len / 2.0, ax[1] * len / 2.0], [-ax[1] * wid / 2.0, ax[0] * wid / 2.0]);
+        let u = [ax[0] * len / 2.0, ax[1] * len / 2.0];
+        if wid <= 0.0 {
+            let (a, b) = ([c[0] - u[0], c[1] - u[1]], [c[0] + u[0], c[1] + u[1]]);
+            self.quad([a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [a[0], a[1], z1], paint);
+            return;
+        }
+        let v = [-ax[1] * wid / 2.0, ax[0] * wid / 2.0];
         let ring = [[c[0] - u[0] - v[0], c[1] - u[1] - v[1]], [c[0] + u[0] - v[0], c[1] + u[1] - v[1]], [c[0] + u[0] + v[0], c[1] + u[1] + v[1]], [c[0] - u[0] + v[0], c[1] - u[1] + v[1]]];
         self.walls(&ring, z0, &|_| z1, paint);
         self.quad([ring[0][0], ring[0][1], z1], [ring[1][0], ring[1][1], z1], [ring[2][0], ring[2][1], z1], [ring[3][0], ring[3][1], z1], paint);
@@ -219,5 +225,20 @@ impl Builder {
                 self.quad(l0, l1, r1, r0, paint);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_width_boxy_emits_single_card_quad() {
+        let mut b = Builder::new(None);
+        b.boxy([0.0, 0.0], [1.0, 0.0], 0.6, 0.0, 0.0, 0.4, &Paint::new("foliage/oval", [74, 116, 52]));
+        let pieces = b.finish();
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(pieces[0].mesh.positions.len(), 6);
+        assert!(pieces[0].mesh.normals.iter().all(|n| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1.0).abs() < 1e-4));
     }
 }

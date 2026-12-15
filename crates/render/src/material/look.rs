@@ -46,13 +46,17 @@ pub struct RoomsDef {
     /// a room's width along the pane and its depth behind it, and a storey's height (m)
     pub room: [f32; 3],
     pub daylight_factor: f32,
-    /// the floor's and the ceiling's shade of the room's colour
+    /// the floor's, ceiling's and side walls' shades of the room's colour
     pub floor_shade: f32,
     pub ceiling_shade: f32,
+    pub side_shade: f32,
     /// illuminance (lux) on a lit room's walls
     pub lamp_lux: f32,
     /// a lit window's light reaches this far (m) from the point the sim gives
     pub lit_radius: f32,
+    /// share of rooms lit at night when no live sim supplies lit windows, and their warm lamp tint
+    pub night_share: f32,
+    pub night_tint: [u8; 3],
     /// the lit room's lamp under the ceiling's middle: its shade's radius (m) and luminance (cd/m2)
     pub lamp: [f32; 2],
     /// share of the light from the room the pane lets through
@@ -117,6 +121,10 @@ pub struct LookDef {
     /// textured rows break their repeat with a second sample, turned and shifted, mixed in by noise
     /// this coarse (m)
     pub anti_tile_m: f32,
+    /// large-scale surface variation scale (m), tone amplitude and roughness delta
+    pub macro_m: f32,
+    pub macro_tone: f32,
+    pub macro_rough: f32,
 }
 
 /// the conditions every look reads, beside the weather
@@ -126,6 +134,8 @@ pub struct Place {
     pub daylight_lux: f64,
     /// share of the year's months that freeze (the map's climate)
     pub frost: f64,
+    /// daylight threshold (lux) below which lamps and night rooms switch on
+    pub switch_lux: f64,
 }
 
 /// the look's part of a row's uniform
@@ -143,10 +153,12 @@ pub fn uniform(u: &mut SurfaceUniform, row: RowLook, d: &LookDef, w: &Weather, p
     let (r, wa, f, we) = (&d.rooms, &d.water, &d.foliage, &d.wear);
     let flag = |b: bool| if b { 1.0 } else { 0.0 };
     u.look = Vec4::new(row.look.code(), flag(row.look == Look::Foliage), flag(row.textured), flag(row.triplanar));
-    u.tex = Vec4::new(d.anti_tile_m, 0.0, 0.0, 0.0);
+    u.tex = Vec4::new(d.anti_tile_m, d.macro_m, d.macro_tone, d.macro_rough);
     u.rooms = Vec4::new(r.room[0], r.room[1], r.room[2], r.daylight_factor);
     u.rooms_light = Vec4::new(r.floor_shade, r.ceiling_shade, r.lamp_lux, r.lit_radius);
-    u.lamp = Vec4::new(r.lamp[0], r.lamp[1], r.transmittance, 0.0);
+    u.lamp = Vec4::new(r.lamp[0], r.lamp[1], r.transmittance, r.night_share);
+    let nt = LinearRgba::from(Color::srgb_u8(r.night_tint[0], r.night_tint[1], r.night_tint[2]));
+    u.bounce = Vec4::new(u.bounce.x, nt.red, nt.green, nt.blue);
     let mss = wa.slope[0] + wa.slope[1] * w.wind as f32;
     u.water = Vec4::new(mss.sqrt(), wa.gravity, wa.clear_body, 0.0);
     for (k, wave) in wa.waves.iter().enumerate() {
@@ -156,10 +168,10 @@ pub fn uniform(u: &mut SurfaceUniform, row: RowLook, d: &LookDef, w: &Weather, p
     u.wind = Vec4::new(w.wind as f32, f.sway, f.gust_s, 0.0);
     u.shiver = Vec4::new(f.shiver[0], f.shiver[1], f.fade_near, f.fade_edge);
     let g = LinearRgba::from(Color::srgb_u8(we.grime_colour[0], we.grime_colour[1], we.grime_colour[2]));
-    u.wear = Vec4::new(we.streak[0], we.streak[1], we.streak[2], 0.0);
+    u.wear = Vec4::new(we.streak[0], we.streak[1], we.streak[2], r.side_shade);
     u.damp = Vec4::new(we.damp[0], we.damp[1], we.damp[2], we.chalk);
     u.grime = Vec4::new(g.red, g.green, g.blue, we.grime[1]);
-    u.place = Vec4::new(place.daylight_lux as f32, place.frost as f32, we.grime[0], 0.0);
+    u.place = Vec4::new(place.daylight_lux as f32, place.frost as f32, we.grime[0], place.switch_lux as f32);
 }
 
 /// the windows lit now, as points (engine coordinates) in one row of RGBA floats: x, y, z and 1;

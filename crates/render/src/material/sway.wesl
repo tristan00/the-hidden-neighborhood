@@ -64,16 +64,19 @@ fn hash3(p: vec3<f32>) -> f32 {
     return fract(sin(dot(p, vec3<f32>(127.1, 311.7, 74.7))) * 43758.5453);
 }
 
-// how far a leaf or blade at `p` is pushed along x at time `t` (m)
-fn sway(p: vec3<f32>, t: f32) -> f32 {
+// how far a leaf or blade at `p` is pushed horizontally at time `t` (m): a main gust travelling
+// along x, a slower cross-wind eddy along z, and coherent per-cluster leaf shiver (cell-quantised
+// so adjacent vertices of a leaf card move together instead of shearing)
+fn sway(p: vec3<f32>, t: f32, weight: f32) -> vec2<f32> {
     let w = surface.wind;
-    if (surface.look.y < 0.5 || w.x <= 0.0) {
-        return 0.0;
+    if (surface.look.y < 0.5 || w.x <= 0.0 || weight <= 0.0) {
+        return vec2<f32>(0.0);
     }
-    // a gust travels with the wind: its phase is the time less the distance downwind over the speed
     let gust = sin(TAU * (t - p.x / w.x) / w.z);
-    let shiver = surface.shiver.x * w.x * sin(TAU * surface.shiver.y * t + TAU * hash3(p));
-    return w.x * w.y * gust + shiver;
+    let eddy = sin(TAU * (t * 0.73 - (p.x * 0.4 + p.z * 0.9) / w.x) / (w.z * 1.37));
+    let phase = TAU * hash3(floor(p * 2.0));
+    let shiver = surface.shiver.x * w.x * sin(TAU * surface.shiver.y * t + phase);
+    return vec2<f32>(w.x * w.y * gust + shiver, w.x * w.y * 0.45 * eddy + shiver * 0.6) * weight;
 }
 
 @vertex
@@ -85,7 +88,14 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     out.world_normal = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex_in.instance_index);
 @if(VERTEX_POSITIONS) {
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
-    out.world_position.x = out.world_position.x + sway(out.world_position.xyz, globals.time);
+    var sway_weight = 1.0;
+@if(VERTEX_COLORS) {
+    // grass blade roots carry low sky occlusion (foot_sky) so roots stay anchored while tips sway
+    sway_weight = clamp((vertex.color.a - 0.35) / 0.65, 0.0, 1.0);
+}
+    let d = sway(out.world_position.xyz, globals.time, sway_weight);
+    out.world_position.x = out.world_position.x + d.x;
+    out.world_position.z = out.world_position.z + d.y;
     out.position = position_world_to_clip(out.world_position.xyz);
 }
 @if(VERTEX_UVS_A)

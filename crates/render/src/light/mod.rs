@@ -19,13 +19,16 @@ use crate::material::{self, Table, World};
 use crate::TheMap;
 use anyhow::Result;
 use bevy::anti_alias::taa::TemporalAntiAliasing;
-use bevy::camera::{Exposure, Hdr};
+use bevy::camera::{Exposure, Hdr, ShadowLodOrigin};
 use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::{Atmosphere, AtmosphereEnvironmentMapLight, NotShadowCaster, NotShadowReceiver, CascadeShadowConfigBuilder, DirectionalLightShadowMap, GlobalAmbientLight, ShadowFilteringMethod};
 use bevy::light::atmosphere::ScatteringMedium;
+use bevy::light::cluster::GlobalClusterSettings;
 use bevy::pbr::{AtmosphereSettings, ContactShadows, DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::view::Msaa;
 use lamps::{Lamp, LampsDef};
 use occlusion::OcclusionDef;
@@ -44,6 +47,12 @@ pub struct SunDef {
 pub struct SkyDef {
     pub falloff_resolution: u32,
     pub phase_resolution: u32,
+    pub env_intensity: f64,
+    pub cloud_pixels: [usize; 2],
+    pub cloud_zenith_gain: f64,
+    pub cloud_contrast: f64,
+    pub night_lux: f64,
+    pub night_colour: [u8; 3],
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -143,18 +152,57 @@ pub fn plugin(app: &mut App, d: &LightDef) {
 /// environment light, fog, and the engine's natural bloom
 pub fn camera(d: &LightDef) -> impl Bundle {
     (
-        (Hdr, Tonemapping::AgX, Exposure::default(), Msaa::Off, TemporalAntiAliasing::default(), ShadowFilteringMethod::Temporal),
+        (Hdr, Tonemapping::AgX, Exposure::default(), ShadowLodOrigin, Msaa::Off, TemporalAntiAliasing::default(), ShadowFilteringMethod::Temporal),
         ScreenSpaceAmbientOcclusion { constant_object_thickness: d.occlusion.ssao_thickness as f32, ..default() },
         ContactShadows { linear_steps: d.shadows.contact_steps, thickness: d.shadows.contact_thickness as f32, length: d.shadows.contact_length as f32 },
-        (AtmosphereSettings::default(), AtmosphereEnvironmentMapLight::default()),
+        (AtmosphereSettings::default(), AtmosphereEnvironmentMapLight { intensity: d.sky.env_intensity as f32, ..default() }),
         DistanceFog { color: Color::NONE, ..default() },
         Bloom::NATURAL,
     )
 }
 
+/// CIE Standard Overcast Sky luminance distribution (L(el) = 3/7 * (1 + 2 sin(el)) of mean
+/// luminance, normalized by `cloud_zenith_gain`) with soft horizontal cloud billows, mapped onto
+/// the sky dome's equirectangular UVs (v = 0 zenith, v = 0.5 horizon)
+fn cloud_image(d: &SkyDef) -> Image {
+    let [w, h] = [d.cloud_pixels[0].max(1), d.cloud_pixels[1].max(1)];
+    let gain = d.cloud_zenith_gain.max(f64::EPSILON) as f32;
+    let mut data = Vec::with_capacity(w * h * 4);
+    for j in 0..h {
+        let v = (j as f32 + 0.5) / h as f32;
+        let sin_el = (std::f32::consts::PI * (0.5 - v)).sin().max(0.0);
+        // CIE Standard Overcast Sky: 3:1 zenith-to-horizon luminance ratio
+        let cie = (3.0 / 7.0) * (1.0 + 2.0 * sin_el);
+        // fade cloud billow noise near the zenith pole and horizon so it wraps cleanly without pinching
+        let band = (sin_el * 2.0).min(1.0) * ((1.0 - sin_el) * 3.0).min(1.0);
+        for i in 0..w {
+            let u = (i as f32 + 0.5) / w as f32;
+            let n = (material::noise::fbm(u, v, 6, 3, 4, 17) - 0.5) * 2.0;
+            let l = (cie * (1.0 + n * d.cloud_contrast as f32 * band) / gain).clamp(0.0, 1.0);
+            let b = (l * u8::MAX as f32).round() as u8;
+            data.extend_from_slice(&[b, b, b, u8::MAX]);
+        }
+    }
+    let mut img = Image::new(Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8Unorm, bevy::asset::RenderAssetUsages::RENDER_WORLD);
+    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        ..Default::default()
+    });
+    img
+}
+
 #[allow(clippy::too_many_arguments)]
-fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, lens: Res<crate::Lens>, mut media: ResMut<Assets<ScatteringMedium>>, mut meshes: ResMut<Assets<Mesh>>, mut standard: ResMut<Assets<StandardMaterial>>) {
+fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, lens: Res<crate::Lens>, mut clusters: Option<ResMut<GlobalClusterSettings>>, mut media: ResMut<Assets<ScatteringMedium>>, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut standard: ResMut<Assets<StandardMaterial>>) {
     let d = &defs.light;
+    if let Some(c) = clusters.as_mut() {
+        if let Some(gpu) = c.gpu_clustering.as_mut() {
+            gpu.initial_z_slice_list_capacity = gpu.initial_z_slice_list_capacity.max(16_384);
+            gpu.initial_index_list_capacity = gpu.initial_index_list_capacity.max(131_072);
+        }
+    }
     let medium = media.add(ScatteringMedium::earth(d.sky.falloff_resolution, d.sky.phase_resolution));
     commands.spawn(Atmosphere::earth(medium));
     commands.spawn((
@@ -166,8 +214,10 @@ fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, lens: Res<cr
     commands.spawn((DirectionalLight { illuminance: 0.0, shadow_maps_enabled: false, ..default() }, Transform::default(), Moon));
     lamps::spawn(&mut commands, &map.0, &d.lamps, &d.planck);
     rooms::spawn(&mut commands, &map.0, &d.rooms, &d.planck);
-    // the sky's own surface: the fog is between the camera and the map, not in front of the sky
-    let deck = standard.add(StandardMaterial { base_color: Color::NONE, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, fog_enabled: false, ..default() });
+    // the sky's own surface: exposed like the rest of the scene (emissive_exposure_weight = 1),
+    // with CIE overcast luminance gradient and soft cloud texture; not fogged
+    let cloud_tex = images.add(cloud_image(&d.sky));
+    let deck = standard.add(StandardMaterial { base_color: Color::NONE, emissive_texture: Some(cloud_tex), emissive_exposure_weight: 1.0, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, fog_enabled: false, ..default() });
     // beyond everything the map draws
     let radius = (2.0 * lens.far) as f32;
     commands.spawn((Mesh3d(meshes.add(Sphere::default().mesh().build())), MeshMaterial3d(deck.clone()), Transform::from_scale(Vec3::splat(radius)), NotShadowCaster, NotShadowReceiver, Cloud(deck)));
@@ -225,28 +275,35 @@ fn follow(
         *fog = weather_fog(&conditions.weather, &d.fog, (day.global / exposed).min(1.0));
     }
     // the atmosphere's sky light dims with the sun it is lit by; the cloud's light makes up the
-    // rest of the day's diffuse light, from every direction (still shaded by the baked sky)
+    // rest of the day's diffuse light, and after dark a gentle cool urban skyglow keeps silhouettes
+    // readable while staying shaded under eaves by the baked sky occlusion
     let cloud = conditions.weather.cloud.clamp(0.0, 1.0);
     let clear = sky::daylight(s.elevation, 0.0, d.sun.outside_lux, &d.daylight);
     let cloud_lux = (day.sky - clear.sky * (1.0 - cloud)).max(0.0);
-    ambient.brightness = (cloud_lux / std::f64::consts::PI) as f32;
+    let night_share = 1.0 - (day.global / d.lamps.switch_lux).clamp(0.0, 1.0);
+    let night_lux = d.sky.night_lux * night_share;
+    let amb_lux = cloud_lux + night_lux;
+    ambient.brightness = (amb_lux / std::f64::consts::PI) as f32;
+    let nc = LinearRgba::from(Color::srgb_u8(d.sky.night_colour[0], d.sky.night_colour[1], d.sky.night_colour[2]));
+    let night_mix = if amb_lux > 0.0 { (night_lux / amb_lux) as f32 } else { 0.0 };
+    ambient.color = Color::LinearRgba(LinearRgba::WHITE.mix(&nc, night_mix));
     let grey = LinearRgba::from(Color::srgb_u8(d.fog.colour[0], d.fog.colour[1], d.fog.colour[2]));
     for c in &deck {
         if let Some(mut m) = standard.get_mut(&c.0) {
             m.base_color = Color::LinearRgba(LinearRgba::BLACK.with_alpha(cloud as f32));
-            m.emissive = grey * (day.sky / std::f64::consts::PI) as f32;
+            m.emissive = grey * (day.sky * d.sky.cloud_zenith_gain / std::f64::consts::PI) as f32;
         }
     }
     let around = sky::surround(s.elevation, &day, d.bounce.surround_albedo);
-    material::follow(&defs.materials, &conditions.weather, &defs.weather, place(&map.0, &l), l.lamps_on, around, &table, &mut materials);
+    material::follow(&defs.materials, &conditions.weather, &defs.weather, place(&map.0, &l, d), l.lamps_on, around, &table, &mut materials);
 }
 
-/// what the materials' looks read from the map and the light: the daylight now and the share of
-/// the year's months that freeze (none without the climate normals)
-pub fn place(map: &map::schema::Map, l: &Lighting) -> crate::material::look::Place {
+/// what the materials' looks read from the map and the light: the daylight now, the share of the
+/// year's months that freeze (none without the climate normals) and the night switch threshold
+pub fn place(map: &map::schema::Map, l: &Lighting, d: &LightDef) -> crate::material::look::Place {
     let months = map::calendar::month_days(1).len() as f64;
     let frost = map.season.as_ref().map_or(0.0, |s| s.freezing_months.len() as f64 / months);
-    crate::material::look::Place { daylight_lux: l.daylight_lux, frost }
+    crate::material::look::Place { daylight_lux: l.daylight_lux, frost, switch_lux: d.lamps.switch_lux }
 }
 
 /// the weather's fog: the extinction of its visibility (none when it states none), in the fog's

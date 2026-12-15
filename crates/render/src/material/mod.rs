@@ -7,7 +7,7 @@
 mod bake;
 mod bc;
 pub mod look;
-mod noise;
+pub(crate) mod noise;
 pub mod paint;
 
 use crate::light::weather::{Weather, WeatherDef};
@@ -195,7 +195,9 @@ pub fn build(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, place: loo
     for ((key, row), baked) in used.into_iter().zip(baked) {
         let mut base = StandardMaterial { base_color: Color::WHITE, perceptual_roughness: row.roughness, metallic: row.metallic, reflectance: row.reflectance, double_sided: true, cull_mode: None, fog_enabled: row.fog, unlit: row.look == look::Look::Unlit, ..default() };
         if let Some(a) = row.alpha {
-            base.alpha_mode = AlphaMode::Blend;
+            // premultiplied alpha so specular Fresnel reflections on clear glazing are not
+            // crushed by low transmittance alpha
+            base.alpha_mode = AlphaMode::Premultiplied;
             base.base_color = base.base_color.with_alpha(a);
         }
         if row.look == look::Look::Foliage {
@@ -203,9 +205,9 @@ pub fn build(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, place: loo
         }
         if let (Some(mut b), Some(t)) = (baked, &row.texture) {
             if compress {
-                for img in [&mut b.tone, &mut b.normal, &mut b.orm] {
-                    bc::compress(img);
-                }
+                // compress grayscale tone + leaf coverage; keep normal maps and ORM uncompressed
+                // so 5-bit BC3 RGB quantization never wipes out fine relief or couples AO/roughness
+                bc::compress(&mut b.tone);
             }
             let tile = defs.texture[t].tile;
             base.base_color = Color::LinearRgba(LinearRgba::rgb(b.tone_scale, b.tone_scale, b.tone_scale));
@@ -237,7 +239,7 @@ pub fn follow(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, place: lo
         let cut = (m.extension.u.cut, m.extension.u.cut_from);
         m.extension.u = uniform(row, weather, wd, &defs.look, place);
         (m.extension.u.cut, m.extension.u.cut_from) = (cut.0, cut.1.truncate().extend(m.extension.u.cut_from.w));
-        m.extension.u.bounce = Vec4::new(surround as f32, 0.0, 0.0, 0.0);
+        m.extension.u.bounce.x = surround as f32;
         let glow = if lamps_on { row.glow } else { 0.0 };
         m.base.emissive = LinearRgba::rgb(glow, glow, glow);
     }

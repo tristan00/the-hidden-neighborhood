@@ -37,9 +37,10 @@ diffuse_share = 0.1
 cloud = [0.75, 3.4]
 
 [exposure]
-# incident-light meter calibration constant for a flat receptor (ISO 2720:1974, C = 240-400; 250 is
-# the common choice): EV100 = log2(E x 100 / C), E the illuminance (lux)
-calibration = 250.0
+# incident-light meter calibration constant (ISO 2720:1974, C = 240-400; 340 is the standard
+# hemispherical incident meter constant, mapping 18% middle grey cleanly under Bevy's 1.2x ISO
+# saturation exposure and AgX tone mapping): EV100 = log2(E x 100 / C), E the illuminance (lux)
+calibration = 340.0
 # EV100 is the exposure value at ISO 100 (ISO 12232)
 iso = 100.0
 # the least illuminance exposed for (lux): the minimum maintained average horizontal illuminance of
@@ -53,6 +54,19 @@ night_lux = 5.0
 # values
 falloff_resolution = 256
 phase_resolution = 256
+# sky environment light gain (accounts for urban aerosol skylight beyond pure Rayleigh air, giving
+# natural cool sky fill in cast shadows and crisp sky reflections on glass and water)
+env_intensity = 1.6
+# overcast cloud deck texture (equirectangular width x height), CIE Standard Overcast Sky zenith
+# luminance peak relative to horizontal mean (3/7 * (1 + 2 sin el), peak 1.5 with cloud billows),
+# and gentle cloud-billow contrast
+cloud_pixels = [256, 128]
+cloud_zenith_gain = 1.5
+cloud_contrast = 0.14
+# urban/suburban night skyglow (illuminance in lux and cool zenith-scattered tint, sRGB): gives
+# subtle silhouette readability on moonless streets while staying shadowed under eaves via sky AO
+night_lux = 0.35
+night_colour = [130, 155, 210]
 
 [shadows]
 # shadow map texels across each cascade
@@ -159,26 +173,29 @@ switch_lux = 21.5
 [rooms]
 lux = { living = 150.0, bedroom = 100.0, kitchen = 300.0, bathroom = 200.0, hall = 100.0, dining = 150.0, office = 500.0, classroom = 500.0, shop = 300.0, store = 100.0, garage = 100.0 }
 lux_other = 150.0
-# a small room's coefficient of utilisation (room index under 1, light ceiling and walls: about 0.5
-# in the CIBSE/IES utilisation tables) and a maintenance factor of 0.8 (clean domestic rooms)
-utilisation = 0.5
-maintenance = 0.8
-# one ceiling fixture per 12 m2 (a fixture to a 3.5 m bay), at most 4 a room, 0.3 m under the ceiling
+# direct luminous flux of a bare point light inside a room: no extra luminaire-loss inflation
+# (a real room loses light in shades and bounce, whereas a point light radiates unobstructed)
+utilisation = 1.0
+maintenance = 1.0
+# one fixture per 12 m2 (or one per room-width bay along elongated rooms), at most 4 a room,
+# hung at upper-window height so the fixture illuminates walls, ceiling and floor evenly
 area_per_fixture = 12.0
 max = 4
-drop = 0.3
+drop = 0.75
 # warm white household lamps, 2700 K
 kelvin = 2700.0
-margin = 1.0
+# margin past the room's nearest wall edge (m): clears the engine's smooth range-cutoff roll-off
+# so inner walls glow warmly through windows without bleeding across streets onto neighbors
+margin = 0.85
 # daylight through a window: a wall facing an overcast sky receives about half the horizontal
 # illuminance (the CIE overcast sky's vertical/horizontal ratio is 0.396 for an unobstructed wall;
 # 0.5 for a clear sky's average), clear double glazing transmits 0.8 of the light (EN 410 light
 # transmittance of 4-16-4 clear units, 0.78-0.82); the light stands 0.5 m inside the glass and
-# reaches 8 m (a room's depth)
+# stays within a small room's reach so it does not leak outdoors
 vertical_share = 0.4
 transmittance = 0.8
 inset = 0.5
-window_reach = 8.0
+window_reach = 2.5
 
 [planck]
 u_num = [0.860117757, 1.54118254e-4, 1.28641212e-7]
