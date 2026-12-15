@@ -214,7 +214,23 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
             let mut near_any: Vec<Pt> = vec![];
             let mut all_snapped: Vec<(f64, Pt)> = vec![];
             let life = kd.mark_hours * crate::clock::Clock::hour_secs();
-            for &v in ring {
+            let step = kd.claim_radius_m.max(8.0);
+            // sample along each polygon edge (works equally well on 4-vertex convex Voronoi wards
+            // and finely-tessellated rings) so patrols spread along the whole frontier rather than
+            // piling onto one shared corner vertex
+            let n_ring = ring.len();
+            let mut samples: Vec<Pt> = Vec::new();
+            for idx in 0..n_ring {
+                let a = ring[idx];
+                let b = ring[(idx + 1) % n_ring];
+                let seg = geom::dist(a, b);
+                let steps = (seg / step).ceil().max(1.0) as usize;
+                for s in 0..steps {
+                    let t = (s as f64 + 0.5) / steps as f64;
+                    samples.push(geom::lerp(a, b, t));
+                }
+            }
+            for v in samples {
                 if v[0].abs() >= lim || v[1].abs() >= lim {
                     continue;
                 }

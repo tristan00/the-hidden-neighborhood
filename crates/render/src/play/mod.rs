@@ -269,22 +269,30 @@ pub fn wild_spawn_spot(map: &map::schema::Map, layer: &GameLayer, kind: &str) ->
         (sim::kingdom::seat_of(layer, best_k)?, [0.0, 0.0])
     };
     let in_building = |p: [f64; 2]| map.buildings.iter().any(|b| render_kit::plane::inside(&b.rings, p));
-    let mut dirs: Vec<[f64; 2]> = Vec::with_capacity(9);
     let hl = hint_dir[0].hypot(hint_dir[1]);
-    if hl > 0.01 {
-        dirs.push([hint_dir[0] / hl, hint_dir[1] / hl]);
+    let hint_u = (hl > 0.01).then(|| [hint_dir[0] / hl, hint_dir[1] / hl]);
+    // pick the direction around the den with the longest clear sightline out onto a yard/alley/street
+    let mut best_dir = [1.0, 0.0];
+    let mut best_score = -1.0f64;
+    for k in 0..16 {
+        let ang = std::f64::consts::TAU * k as f64 / 16.0;
+        let d = [ang.cos(), ang.sin()];
+        let mut clear = 0.0;
+        for step in 1..=8 {
+            let dist = step as f64 * 1.5;
+            if in_building([anchor[0] + d[0] * dist, anchor[1] + d[1] * dist]) {
+                break;
+            }
+            clear = dist;
+        }
+        let align = hint_u.map_or(0.0, |h| (d[0] * h[0] + d[1] * h[1]).max(0.0) * 0.8);
+        let score = clear + align;
+        if score > best_score {
+            best_score = score;
+            best_dir = d;
+        }
     }
-    for k in 0..8 {
-        let ang = std::f64::consts::TAU * k as f64 / 8.0;
-        dirs.push([ang.cos(), ang.sin()]);
-    }
-    // pick the first direction clear at both 1.8 m and 4.0 m ahead so the player opens onto an alley/yard
-    let dir = dirs
-        .iter()
-        .copied()
-        .find(|d| !in_building([anchor[0] + d[0] * 1.8, anchor[1] + d[1] * 1.8]) && !in_building([anchor[0] + d[0] * 4.0, anchor[1] + d[1] * 4.0]))
-        .or_else(|| dirs.iter().copied().find(|d| !in_building([anchor[0] + d[0] * 1.8, anchor[1] + d[1] * 1.8])))
-        .unwrap_or([1.0, 0.0]);
+    let dir = best_dir;
     let pos = [anchor[0] + dir[0] * 1.8, anchor[1] + dir[1] * 1.8];
     let yaw = crate::camera::bearing(dir[0].atan2(dir[1]).to_degrees());
     Some((pos, yaw))
@@ -430,10 +438,8 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
         }
         for a in &rec.sim.agents {
             if a.kingdom == Some(ki) {
-                for &di in &a.dens {
-                    if let Some(dn) = rec.sim.layer.dens.get(di) {
-                        explored.see(dn.p, d.explore_m * 0.75);
-                    }
+                if let Some(dn) = a.den.and_then(|di| rec.sim.layer.dens.get(di)) {
+                    explored.see(dn.p, d.explore_m * 0.85);
                 }
             }
         }

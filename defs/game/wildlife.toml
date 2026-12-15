@@ -103,22 +103,12 @@ hedge_out_m = 0.5
 # along a hedge a candidate every this many metres
 every_m = 2.0
 
-# the starting kingdoms (DR3 sections 8, 9): road wards - the ground between through roads - had the
-# fewest members cut off by a road (20-27 % against 35-89 % for the other ways). One kingdom per
-# ha_per_kingdom hectares: the game direction asks for 6-8 kingdoms on a 600 m map (36 ha), about
-# 5 ha each (D:/urban_life_wt/dens/GAME_DIRECTION.md)
+# the starting kingdoms: compact, non-overlapping neighborhood wards anchored on animal core den
+# clusters (about 6-8 kingdoms on a 600 m map = 36 ha, ~5 ha per kingdom)
 [kingdom]
-method = "road_wards"
 ha_per_kingdom = 5.0
-# street classes whose carriageways bound a ward (defs/concepts/street.toml classes with through
-# traffic; residential streets bound wards too, or a ward is a whole district)
-ward_roads = ["motorway", "trunk", "primary", "secondary", "tertiary", "residential", "unclassified", "living_street", "link"]
-# wards smaller than this (m2) are road islands, not ground a kingdom holds
-min_ward_m2 = 400.0
-# k-means rounds when method = "neighbourhoods" (dens branch kingdoms.toml)
+# Lloyd k-means refinement rounds over core den positions
 rounds = 40
-# kingdom outlines simplified within this (m): one grid cell
-simplify_m = 0.5
 
 # --- species ------------------------------------------------------------------------------------
 # name: the game's id; taxon: the scientific name GBIF matches. Den columns from DR1-DR3:

@@ -748,18 +748,46 @@ pub fn update(
     if let Some(scent) = sim::kingdom::scent_impression(s, i) {
         feed_lines.push(scent);
     }
-    // species-grounded unspoken body-language impressions (skip for detached observers, cap to 3 nearest)
+    // species-grounded unspoken body-language impressions (skip for detached observers):
+    // prioritize active reactions and non-kin notices, and cap calm kin to 1 (ruler first) so
+    // resting kin never crowd out meaningful sensory or territorial cues
     if !observer {
-        let mut noticed: Vec<(f64, usize)> = s
+        let mut noticed: Vec<(u8, f64, usize, bool)> = s
             .agents
             .iter()
             .enumerate()
             .filter(|(_, o)| o.present && !o.sheltered && o.id != a.id && o.mind.aware.get(&a.id).is_some_and(|w| *w >= d.noticed))
-            .map(|(j, o)| ((o.body.p[0] - a.body.p[0]).hypot(o.body.p[1] - a.body.p[1]), j))
+            .map(|(j, o)| {
+                let dist = (o.body.p[0] - a.body.p[0]).hypot(o.body.p[1] - a.body.p[1]);
+                let same_k = a.kingdom.is_some() && a.kingdom == o.kingdom;
+                let active_react = o.mind.threat == Some(a.id) || o.mind.react.as_ref().is_some_and(|r| r.at == a.id);
+                let prio = if active_react {
+                    0
+                } else if !same_k {
+                    1
+                } else if o.society_role == sim::kingdom::SocietyRole::Ruler {
+                    2
+                } else {
+                    3
+                };
+                (prio, dist, j, same_k && !active_react)
+            })
             .collect();
-        noticed.sort_by(|x, y| x.0.total_cmp(&y.0));
-        for (_, j) in noticed.into_iter().take(3) {
+        noticed.sort_by(|x, y| x.0.cmp(&y.0).then(x.1.total_cmp(&y.1)));
+        let mut calm_kin_shown = 0usize;
+        let mut shown_impressions = 0usize;
+        for (_, _, j, calm_kin) in noticed {
+            if shown_impressions >= 3 {
+                break;
+            }
+            if calm_kin {
+                if calm_kin_shown >= 1 {
+                    continue;
+                }
+                calm_kin_shown += 1;
+            }
             feed_lines.push(sim::kingdom::impression(s, j, i));
+            shown_impressions += 1;
         }
     }
     if a.kingdom.is_none() && !s.chronicle.is_empty() {
@@ -850,7 +878,7 @@ pub fn kingdom_panel(
                     .agents
                     .iter()
                     .enumerate()
-                    .filter(|(i, x)| x.kingdom == Some(k) && x.den.is_some() && x.present && !sim::kingdom::is_asleep(s, *i) && x.vitals.health > 0.0)
+                    .filter(|(i, x)| Some(*i) != s.player && x.kingdom == Some(k) && x.den.is_some() && x.present && !sim::kingdom::is_asleep(s, *i) && x.vitals.health > 0.0)
                     .count();
                 let ruler = sim::kingdom::ruler_of(s, k)
                     .map_or_else(|| "Unled".into(), |r| format!("Led by {} ({})", r.name, r.body.t.kind.replace('_', " ")));

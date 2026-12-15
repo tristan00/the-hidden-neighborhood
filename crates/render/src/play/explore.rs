@@ -78,17 +78,55 @@ impl Explored {
         self.changed = true;
         self.fit_dirty = true;
     }
-    /// the grey over the unexplored cells, north up
-    fn image(&self, grey: [u8; 4]) -> Image {
-        let mut data = vec![0u8; self.n * self.n * 4];
-        for (k, s) in self.seen.iter().enumerate() {
-            let (i, j) = (k % self.n, k / self.n);
-            let row = self.n - 1 - j;
-            if !*s {
-                data[(row * self.n + i) * 4..][..4].copy_from_slice(&grey);
+    /// composite big-map overlay (north up): unexplored fog for wild players + translucent
+    /// kingdom territory tint & crisp ward borders on visible cells (and everywhere for observers)
+    fn overlay_image(&self, grey: [u8; 4], sim: &sim::world::Sim, observer: bool) -> Image {
+        let n = self.n;
+        let c = self.cell();
+        let has_kingdoms = !sim.kingdoms.is_empty();
+        // classify every cell's controlling kingdom (base ward + active scent claims) so borders
+        // are drawn only between neighboring kingdoms, never along fog-of-war edges
+        let mut ctrl: Vec<Option<usize>> = vec![None; n * n];
+        if has_kingdoms {
+            for j in 0..n {
+                let y = -self.half + (j as f64 + 0.5) * c;
+                let row = j * n;
+                for i in 0..n {
+                    let x = -self.half + (i as f64 + 0.5) * c;
+                    ctrl[row + i] = sim::kingdom::controller_at(sim, [x, y]);
+                }
             }
         }
-        Image::new(Extent3d { width: self.n as u32, height: self.n as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())
+        let palette = crate::ui::KINGDOM_PALETTE;
+        let mut data = vec![0u8; n * n * 4];
+        for j in 0..n {
+            let row = j * n;
+            let img_row = (n - 1 - j) * n;
+            for i in 0..n {
+                let k = row + i;
+                let dst = (img_row + i) * 4;
+                if !observer && !self.seen[k] {
+                    data[dst..dst + 4].copy_from_slice(&grey);
+                    continue;
+                }
+                if let Some(ki) = ctrl[k] {
+                    let border = (i > 0 && ctrl[k - 1].is_some_and(|o| o != ki))
+                        || (i + 1 < n && ctrl[k + 1].is_some_and(|o| o != ki))
+                        || (j > 0 && ctrl[k - n].is_some_and(|o| o != ki))
+                        || (j + 1 < n && ctrl[k + n].is_some_and(|o| o != ki));
+                    let rgb = palette[ki % palette.len()];
+                    let alpha = if border { 185 } else { 36 };
+                    data[dst..dst + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], alpha]);
+                }
+            }
+        }
+        Image::new(
+            Extent3d { width: n as u32, height: n as u32, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            data,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        )
     }
 }
 
@@ -105,12 +143,14 @@ enum MarkerStyle {
     Dot,
 }
 
-/// the fog image over the big map, and its high-contrast marker badges, under the minimap's inset
+/// the fog/territory image over the big map, and its high-contrast marker badges, under the minimap's inset
 pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFonts>, explored: Res<Explored>, inset: Query<Entity, Added<Inset>>, mut images: ResMut<Assets<Image>>) {
     let d = &defs.play;
     let badge_fs = (defs.ui.font_size * 0.78).max(10.5) as f32;
+    let n = explored.n as u32;
     for e in &inset {
-        let img = images.add(explored.image(d.fog_grey));
+        let blank = Image::new(Extent3d { width: n, height: n, depth_or_array_layers: 1 }, TextureDimension::D2, vec![0u8; (n * n * 4) as usize], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+        let img = images.add(blank);
         commands.entity(e).with_children(|c| {
             c.spawn((ImageNode::new(img), Node { position_type: PositionType::Absolute, display: Display::None, ..default() }, Fog));
             for i in 0..d.icons {
@@ -171,6 +211,7 @@ pub fn follow(
     mut icons: Query<(&mut Node, &mut BackgroundColor, &mut BorderColor, &Children, &Icon), Without<Fog>>,
     mut glyphs: Query<(&mut Text, &mut TextColor)>,
     mut last_key: Local<Option<(u64, bool, [i64; 4], Option<[i64; 2]>, Option<u32>, bool)>>,
+    mut last_overlay: Local<Option<(bool, usize, u32)>>,
 ) {
     let d = &defs.play;
     let s = &play.rec.sim;
@@ -186,11 +227,15 @@ pub fn follow(
     let at = |p: [f64; 2]| [side / 2.0 + (p[0] - cx) * k, side / 2.0 - (p[1] - cy) * k];
     let my_kingdom = s.player.and_then(|i| s.agents[i].kingdom);
     let observer = my_kingdom.is_none();
-    // fog of war is shown only on the expanded big map for wild players; observers see all kingdoms clearly
-    if plan.big && !observer {
+    // composite territory borders + fog of war shown on the expanded big map for both wild players and observers
+    let show_overlay = plan.big && (!observer || !s.kingdoms.is_empty());
+    let total_marks: u32 = s.kingdoms.iter().map(|st| st.marks_placed).sum();
+    let overlay_sig = (observer, s.marks.len(), total_marks);
+    if show_overlay {
         let corner = at([-explored.half, explored.half]);
         let full = 2.0 * explored.half * k;
         let (fl, ft, fw) = (Val::Px(corner[0] as f32), Val::Px(corner[1] as f32), Val::Px(full as f32));
+        let redraw = explored.changed || *last_overlay != Some(overlay_sig);
         for (mut n, img) in &mut fog {
             if n.display != Display::Flex {
                 n.display = Display::Flex;
@@ -198,11 +243,12 @@ pub fn follow(
             if n.left != fl || n.top != ft || n.width != fw || n.height != fw {
                 (n.left, n.top, n.width, n.height) = (fl, ft, fw, fw);
             }
-            if explored.changed {
-                let _ = images.insert(img.image.id(), explored.image(d.fog_grey));
+            if redraw {
+                let _ = images.insert(img.image.id(), explored.overlay_image(d.fog_grey, s, observer));
             }
         }
         explored.changed = false;
+        *last_overlay = Some(overlay_sig);
     } else {
         for (mut n, _) in &mut fog {
             if n.display != Display::None {
