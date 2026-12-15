@@ -1,0 +1,54 @@
+{
+ "id": "census_dk_dst_dwelling_area",
+ "name": "Danmarks Statistik BOL106 multi-dwelling floor area, by municipality (Denmark)",
+ "license": "CC BY 4.0 (Danmarks Statistik StatBank API); DAGI municipality lookup via Klimadatastyrelsen / Geoinfo Living Atlas",
+ "notes": [
+  "StatBank Denmark table BOL106 (keyless CSV GET, semicolon-delimited, 2025): average floor area per multi-dwelling unit (ANVENDELSE=140, ENHED=GNSAB) for apartment sizing."
+ ],
+ "role": "evidence",
+ "adapter": "area_table",
+ "priority": 0,
+ "coverage": [
+  [
+   54.5,
+   8.0,
+   57.8,
+   15.2
+  ]
+ ],
+ "countries": [
+  "DNK"
+ ],
+ "sample": [
+  57.16173,
+  10.13965
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "lookups": [
+   {
+    "name": "kommune",
+    "url": "https://services-eu1.arcgis.com/ralETAUbDxi38gnU/arcgis/rest/services/dagi_kommuneinddeling/FeatureServer/8/query?geometry={lon},{lat}&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=kommunekode&returnGeometry=false&f=json",
+    "pointer": "/features/0/attributes/kommunekode",
+    "trim_leading_zero": true
+   }
+  ],
+  "url": "https://api.statbank.dk/v1/data/BOL106/CSV?lang=en&OMR%C3%85DE={kommune}&ENHED=GNSAB&ANVENDELSE=140&Tid=2025",
+  "key_column": "ENHED",
+  "value_column": "INDHOLD",
+  "delimiter": ";"
+ },
+ "rules": [
+  {
+   "match": {
+    "kommune": "*"
+   },
+   "kind": "census_area",
+   "geom": "point",
+   "attrs": {
+    "area_id": "kommune",
+    "dwelling_m2": "Average dwelling area per dwelling (m2)"
+   }
+  }
+ ]
+}

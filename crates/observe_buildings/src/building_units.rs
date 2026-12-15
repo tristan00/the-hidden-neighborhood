@@ -14,8 +14,9 @@ use map::claims::{matches, Claim, Geom};
 use map::gx;
 use observe::world::{Bld, World};
 use anyhow::Result;
-use geo::{Area, BooleanOps, Intersects};
+use geo::{Area, BooleanOps, Contains, Intersects};
 use serde::Deserialize;
+use std::collections::BTreeSet;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -64,20 +65,50 @@ fn units(foot: &geo::MultiPolygon, cuts: &[geo::MultiPolygon], d: &Def) -> Optio
     Some(kept)
 }
 
-/// strips across the footprint's long axis, n of them
-fn strips(foot: &geo::MultiPolygon, n: usize) -> Vec<geo::MultiPolygon> {
+/// strips across the footprint's long axis, split at the given OBB-axis coordinates
+fn strips_at(foot: &geo::MultiPolygon, cuts: &[f64]) -> Vec<geo::MultiPolygon> {
     let Some((c, u, hl, hs)) = gx::obb(foot) else { return vec![] };
     let v = gx::perp(u);
     let at = |s: f64, t: f64| gx::add(c, gx::add(gx::mul(u, s), gx::mul(v, t)));
-    let w = 2.0 * hl / n as f64;
     // reach past the rectangle so its edges fall inside the first and last strips
     let pad = hs + 1.0;
-    (0..n)
-        .map(|k| {
-            let (s0, s1) = (-hl + k as f64 * w - if k == 0 { pad } else { 0.0 }, -hl + (k + 1) as f64 * w + if k + 1 == n { pad } else { 0.0 });
-            gx::mp(gx::poly(vec![at(s0, -pad), at(s1, -pad), at(s1, pad), at(s0, pad), at(s0, -pad)]))
-        })
+    let mut ends = Vec::with_capacity(cuts.len() + 2);
+    ends.push(-hl - pad);
+    ends.extend_from_slice(cuts);
+    ends.push(hl + pad);
+    ends.windows(2)
+        .map(|w| gx::mp(gx::poly(vec![at(w[0], -pad), at(w[1], -pad), at(w[1], pad), at(w[0], pad), at(w[0], -pad)])))
         .collect()
+}
+
+/// strips across the footprint's long axis, n equal strips
+fn strips(foot: &geo::MultiPolygon, n: usize) -> Vec<geo::MultiPolygon> {
+    let Some((_, _, hl, _)) = gx::obb(foot) else { return vec![] };
+    let w = 2.0 * hl / n as f64;
+    let cuts: Vec<f64> = (1..n).map(|k| -hl + k as f64 * w).collect();
+    strips_at(foot, &cuts)
+}
+
+/// strips across the footprint's long axis at midpoints between distinct house-number address
+/// points arranged along the building, when each consecutive pair is at least `min_w` apart
+fn address_strips(foot: &geo::MultiPolygon, addrs: &[(gx::P, String)], min_w: f64) -> Option<Vec<geo::MultiPolygon>> {
+    let (c, u, _, _) = gx::obb(foot)?;
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut proj: Vec<f64> = vec![];
+    for (p, key) in addrs {
+        if foot.contains(&geo::Point(*p)) && seen.insert(key.as_str()) {
+            proj.push(gx::dot(gx::sub(*p, c), u));
+        }
+    }
+    if proj.len() < 2 {
+        return None;
+    }
+    proj.sort_by(|a, b| a.total_cmp(b));
+    if proj.windows(2).any(|w| w[1] - w[0] < min_w) {
+        return None;
+    }
+    let cuts: Vec<f64> = proj.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect();
+    Some(strips_at(foot, &cuts))
 }
 
 pub fn run(w: &mut World) -> Result<()> {
@@ -85,6 +116,7 @@ pub fn run(w: &mut World) -> Result<()> {
     let bd: BDef = w.def("building")?;
     let ad: building_attach::Def = w.def("building_attach")?;
     let parcels: Vec<geo::MultiPolygon> = w.facts.get(&d.parcel_kind).iter().filter_map(|c| c.area().cloned()).collect();
+    let addresses = w.addresses(false);
     // the place's terraced house widths: houses mapped one by one in rows of at least min_row
     let t = touch::touching(&w.bld, &ad.touch);
     let g = touch::groups(&t);
@@ -102,7 +134,7 @@ pub fn run(w: &mut World) -> Result<()> {
         Some(u) => w.ledger.param("building_units.terrace_width", serde_json::json!(u), true, widths.len()),
         None => w.ledger.gap("terraced house width", format!("{} houses mapped one by one in rows here, fewer than {}: rows stated whole are not split by width", widths.len(), d.min_samples)),
     }
-    let (mut by_parcel, mut by_width, mut made) = (0, 0, 0);
+    let (mut by_parcel, mut by_addr, mut by_width, mut made) = (0, 0, 0, 0);
     let mut out: Vec<Bld> = vec![];
     for b in std::mem::take(&mut w.bld) {
         let row = matches(b.claim.s("type"), &d.row_types);
@@ -114,6 +146,12 @@ pub fn run(w: &mut World) -> Result<()> {
             let fewest = if row { 2 } else { ad.min_row };
             if near.len() >= fewest {
                 split = units(&b.poly, &near, &d).filter(|u| u.len() >= fewest).map(|u| (u, "split at the parcel lines"));
+            }
+            if split.is_none() && !addresses.is_empty() {
+                if let Some(cuts) = address_strips(&b.poly, &addresses, d.min_unit_width) {
+                    let want = cuts.len();
+                    split = units(&b.poly, &cuts, &d).filter(|u| u.len() == want).map(|u| (u, "split between mapped addresses"));
+                }
             }
         }
         if split.is_none() && row {
@@ -130,6 +168,8 @@ pub fn run(w: &mut World) -> Result<()> {
         };
         if how.contains("parcel") {
             by_parcel += 1;
+        } else if how.contains("address") {
+            by_addr += 1;
         } else {
             by_width += 1;
         }
@@ -144,6 +184,7 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     w.bld = out;
     w.ledger.infer("row footprints split into units at parcel lines", by_parcel);
+    w.ledger.infer("row footprints split into units between mapped addresses", by_addr);
     w.ledger.infer("whole-terrace footprints split into units by the measured house width", by_width);
     w.ledger.infer("units made from split rows", made);
     Ok(())

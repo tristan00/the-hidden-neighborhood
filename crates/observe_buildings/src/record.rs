@@ -12,9 +12,10 @@ use crate::building::{self, apply_class, year_of};
 use map::claims::Claim;
 use observe::world::World;
 use anyhow::Result;
-use geo::{Area, BoundingRect, Intersects};
+use geo::{Area, BoundingRect, Contains, Intersects};
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::BTreeSet;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -164,6 +165,28 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("building wall materials from the parcel's record", walls);
     w.ledger.observe("building roof materials from the parcel's record", roofs);
     w.ledger.observe("building record facts (style, frame, garage, ...) from the parcel's record", facts);
+    // distinct mapped address points inside an unsplit building with no stated dwelling count give a lower bound on its units
+    let addresses = w.addresses(true);
+    let mut addr_units = 0;
+    if !addresses.is_empty() {
+        for (b, bb) in w.bld.iter_mut().zip(&boxes) {
+            if b.b.units.is_some() {
+                continue;
+            }
+            let Some(r) = bb else { continue };
+            let mut seen: BTreeSet<&str> = BTreeSet::new();
+            for (p, key) in &addresses {
+                if p.x >= r.min().x && p.x <= r.max().x && p.y >= r.min().y && p.y <= r.max().y && b.poly.contains(&geo::Point(*p)) {
+                    seen.insert(key.as_str());
+                }
+            }
+            if seen.len() >= 2 {
+                b.b.units = Some(seen.len() as u32);
+                addr_units += 1;
+            }
+        }
+    }
+    w.ledger.observe("building dwelling counts from distinct mapped addresses inside the footprint", addr_units);
     w.ledger.observe("buildings with a stated year built", w.bld.iter().filter(|b| b.b.year.is_some()).count());
     w.ledger.observe("buildings with a stated use", w.bld.iter().filter(|b| !b.b.use_.is_empty()).count());
     w.ledger.observe("buildings with a stated dwelling count", w.bld.iter().filter(|b| b.b.units.is_some()).count());

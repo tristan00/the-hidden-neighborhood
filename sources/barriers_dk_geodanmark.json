@@ -1,0 +1,108 @@
+{
+ "id": "barriers_dk_geodanmark",
+ "name": "GeoDanmark fences, walls and hedges (Denmark, hegn)",
+ "license": "Danish open public data (GeoDanmark / Klimadatastyrelsen, free data, attribution; served via Esri Denmark / Geoinfo Living Atlas)",
+ "notes": [
+  "National photogrammetric fence/hedge/wall lines (GeoDanmark Spec 6.0, layer geodkv_hegn FeatureServer/0 on services-eu1.arcgis.com/ralETAUbDxi38gnU), GeoJSON in EPSG:4326.",
+  "hegnstype: 'Levende' -> hedge, 'Tråd' -> fence (wire), 'Fast' -> fence (panel), 'Mur' -> wall, 'Stendige' -> wall (stone), 'Ikke tildelt' -> untyped barrier (classified by canopy/lidar where seen)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   54.5,
+   8.0,
+   57.8,
+   15.2
+  ]
+ ],
+ "countries": [
+  "DNK"
+ ],
+ "sample": [
+  57.16173,
+  10.13965
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-eu1.arcgis.com/ralETAUbDxi38gnU/arcgis/rest/services/geodkv_hegn/FeatureServer/0/query?where=status%3D%27Anlagt%27&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,id_lokalId,hegnstype,status&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "status": "Anlagt",
+    "hegnstype": "Levende"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "group": "barrier",
+   "set": {
+    "type": "hedge"
+   }
+  },
+  {
+   "match": {
+    "status": "Anlagt",
+    "hegnstype": "Tråd"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "group": "barrier",
+   "set": {
+    "type": "fence",
+    "fence_type": "wire"
+   }
+  },
+  {
+   "match": {
+    "status": "Anlagt",
+    "hegnstype": "Fast"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "group": "barrier",
+   "set": {
+    "type": "fence",
+    "fence_type": "panel"
+   }
+  },
+  {
+   "match": {
+    "status": "Anlagt",
+    "hegnstype": "Mur"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "group": "barrier",
+   "set": {
+    "type": "wall"
+   }
+  },
+  {
+   "match": {
+    "status": "Anlagt",
+    "hegnstype": "Stendige"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "group": "barrier",
+   "set": {
+    "type": "wall",
+    "material": "stone"
+   }
+  },
+  {
+   "match": {
+    "status": "Anlagt"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "group": "barrier"
+  }
+ ]
+}

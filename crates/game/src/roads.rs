@@ -89,6 +89,32 @@ fn side(map: &Map, d: &RoadsDef) -> Result<(String, String)> {
     Ok((s.into(), format!("the country's side ({c}): too few divided roads to measure")))
 }
 
+/// parse a stated street maxspeed (OSM/Overture: bare number = km/h, `mph` = miles/h, `walk` = 7 km/h) into m/s
+fn maxspeed_mps(v: &str) -> Option<f64> {
+    let t = v.trim().to_lowercase();
+    if t == "walk" {
+        return Some(2.0);
+    }
+    let num: String = t.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let n: f64 = num.parse().ok()?;
+    let rest = t[num.len()..].trim();
+    let mps = if rest.starts_with("mph") { n * 0.44704 } else if rest.is_empty() || rest.starts_with("km") { n / 3.6 } else { return None };
+    (mps >= 1.5 && mps <= 40.0).then_some(mps)
+}
+
+#[cfg(test)]
+mod speed_tests {
+    use super::maxspeed_mps;
+
+    #[test]
+    fn parses_kmh_mph_and_walk() {
+        assert!((maxspeed_mps("50").unwrap() - 50.0 / 3.6).abs() < 1e-6);
+        assert!((maxspeed_mps("30 mph").unwrap() - 30.0 * 0.44704).abs() < 1e-6);
+        assert_eq!(maxspeed_mps("walk"), Some(2.0));
+        assert_eq!(maxspeed_mps("signals"), None);
+    }
+}
+
 pub fn run(c: &mut Ctx) -> Result<()> {
     let d: RoadsDef = def("roads")?;
     let map = c.map;
@@ -127,7 +153,8 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         }
         let mut blocked = false;
         cells_on(&g.f, &s.line, |k, _| blocked |= g.bar[k] != 0 && g.gate[k] != VEHICLE_GATE && !g.road[k]);
-        edges.push(RoadEdge { a, b, street: Some(si), class: s.class.clone(), line: s.line.clone(), lanes: lines, forward: fw, speed: d.speed.get(&s.class).copied().unwrap_or(0.0), blocked, inferred: false });
+        let speed = s.attrs.get("maxspeed").and_then(|v| maxspeed_mps(v)).or_else(|| d.speed.get(&s.class).copied()).unwrap_or(0.0);
+        edges.push(RoadEdge { a, b, street: Some(si), class: s.class.clone(), line: s.line.clone(), lanes: lines, forward: fw, speed, blocked, inferred: false });
     }
     let half = map.meta.half_size;
     let edge_of = |q: Pt| half - q[0].abs().max(q[1].abs());

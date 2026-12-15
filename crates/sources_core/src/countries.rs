@@ -26,7 +26,12 @@ struct Def {
 }
 
 static D: OnceLock<Def> = OnceLock::new();
-static WORLD: OnceLock<Vec<(String, MultiPolygon<f64>)>> = OnceLock::new();
+struct Entry {
+    code: String,
+    iso2: String,
+    poly: MultiPolygon<f64>,
+}
+static WORLD: OnceLock<Vec<Entry>> = OnceLock::new();
 
 fn ring(v: &serde_json::Value) -> Vec<(f64, f64)> {
     v.as_array().map(|a| a.iter().filter_map(|p| Some((p[0].as_f64()?, p[1].as_f64()?))).collect()).unwrap_or_default()
@@ -38,7 +43,7 @@ fn polygon(rings: &serde_json::Value) -> Option<Polygon<f64>> {
     Some(Polygon::new(outer.into(), rs.iter().skip(1).map(|r| ring(r).into()).collect()))
 }
 
-fn world() -> Result<&'static Vec<(String, MultiPolygon<f64>)>> {
+fn world() -> Result<&'static Vec<Entry>> {
     if let Some(w) = WORLD.get() {
         return Ok(w);
     }
@@ -48,7 +53,14 @@ fn world() -> Result<&'static Vec<(String, MultiPolygon<f64>)>> {
     let v: serde_json::Value = serde_json::from_slice(&b).context("country outlines")?;
     let mut out = vec![];
     for f in v["features"].as_array().context("country outlines: no features")? {
-        let code = f["properties"][&d.code_field].as_str().unwrap_or("").to_string();
+        let props = &f["properties"];
+        let code = props[&d.code_field].as_str().unwrap_or("").to_string();
+        let iso2 = props["ISO_A2_EH"]
+            .as_str()
+            .filter(|s| s.len() == 2 && *s != "-99")
+            .or_else(|| props["ISO_A2"].as_str().filter(|s| s.len() == 2 && *s != "-99"))
+            .unwrap_or("")
+            .to_string();
         let g = &f["geometry"];
         let polys: Vec<Polygon<f64>> = match g["type"].as_str() {
             Some("Polygon") => polygon(&g["coordinates"]).into_iter().collect(),
@@ -56,7 +68,7 @@ fn world() -> Result<&'static Vec<(String, MultiPolygon<f64>)>> {
             _ => vec![],
         };
         if !code.is_empty() && !polys.is_empty() {
-            out.push((code, MultiPolygon(polys)));
+            out.push(Entry { code, iso2, poly: MultiPolygon(polys) });
         }
     }
     let _ = WORLD.set(out);
@@ -76,34 +88,43 @@ fn seg_m(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     ((px - ax - t * dx).hypot(py - ay - t * dy)) * M_PER_DEG
 }
 
-/// the code of the country holding the point; a point in no outline (a harbour the generalised
-/// coast leaves out) takes the nearest outline within `near_m`; None at sea
-pub fn at(lat: f64, lon: f64) -> Result<Option<String>> {
+fn find(lat: f64, lon: f64) -> Result<Option<&'static Entry>> {
     let p = Point::new(lon, lat);
     let w = world()?;
-    if let Some((c, _)) = w.iter().find(|(_, m)| m.contains(&p)) {
-        return Ok(Some(c.clone()));
+    if let Some(e) = w.iter().find(|e| e.poly.contains(&p)) {
+        return Ok(Some(e));
     }
     let d = defs::once(&D, "countries");
     let near = d.near_m;
     // only outlines whose box reaches within near_m are measured
     let deg = near / d.box_m_per_deg / lat.to_radians().cos().max(0.01);
-    let mut best: Option<(f64, &String)> = None;
-    for (c, m) in w {
-        let Some(bb) = geo::BoundingRect::bounding_rect(m) else { continue };
+    let mut best: Option<(f64, &Entry)> = None;
+    for e in w {
+        let Some(bb) = geo::BoundingRect::bounding_rect(&e.poly) else { continue };
         if lon < bb.min().x - deg || lon > bb.max().x + deg || lat < bb.min().y - deg || lat > bb.max().y + deg {
             continue;
         }
-        for poly in &m.0 {
+        for poly in &e.poly.0 {
             for ring in std::iter::once(poly.exterior()).chain(poly.interiors()) {
                 for l in ring.lines() {
-                    let d = seg_m((lon, lat), (l.start.x, l.start.y), (l.end.x, l.end.y));
-                    if d <= near && best.is_none_or(|(b, _)| d < b) {
-                        best = Some((d, c));
+                    let dist = seg_m((lon, lat), (l.start.x, l.start.y), (l.end.x, l.end.y));
+                    if dist <= near && best.is_none_or(|(b, _)| dist < b) {
+                        best = Some((dist, e));
                     }
                 }
             }
         }
     }
-    Ok(best.map(|(_, c)| c.clone()))
+    Ok(best.map(|(_, e)| e))
+}
+
+/// the code of the country holding the point; a point in no outline (a harbour the generalised
+/// coast leaves out) takes the nearest outline within `near_m`; None at sea
+pub fn at(lat: f64, lon: f64) -> Result<Option<String>> {
+    Ok(find(lat, lon)?.map(|e| e.code.clone()))
+}
+
+/// the ISO 3166-1 alpha-2 code of the country holding the point (e.g. "DK", "FR", "US")
+pub fn iso2_at(lat: f64, lon: f64) -> Result<Option<String>> {
+    Ok(find(lat, lon)?.and_then(|e| (!e.iso2.is_empty()).then(|| e.iso2.clone())))
 }

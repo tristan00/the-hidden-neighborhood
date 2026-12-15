@@ -187,6 +187,28 @@ impl World {
         p.x.abs() <= self.half && p.y.abs() <= self.half
     }
 
+    /// mapped address points carrying a house number, keyed consistently as normalized `(street, housenumber[, unit])`
+    pub fn addresses(&self, include_unit: bool) -> Vec<(P, String)> {
+        self.facts
+            .get("address")
+            .iter()
+            .filter_map(|c| {
+                let p = c.point()?;
+                let hn = c.s("housenumber")?.trim();
+                if hn.is_empty() {
+                    return None;
+                }
+                let st = c.s("street").unwrap_or("").trim().to_lowercase();
+                let key = if include_unit {
+                    format!("{st}|{}|{}", hn.to_lowercase(), c.s("unit").unwrap_or("").trim().to_lowercase())
+                } else {
+                    format!("{st}|{}", hn.to_lowercase())
+                };
+                Some((p, key))
+            })
+            .collect()
+    }
+
     pub fn surface(&mut self, kind: &str, m: &MultiPolygon, lot: Option<usize>, inferred: bool, source: &str) {
         let m = gx::inter(m, &self.bounds);
         if m.0.is_empty() {

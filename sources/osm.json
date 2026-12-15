@@ -195,6 +195,9 @@
    "geom": "point",
    "attrs": {
     "type": "highway",
+    "name": "name",
+    "ref": "ref",
+    "operator": "network|operator",
     "shelter": "shelter",
     "bench": "bench"
    },
@@ -208,6 +211,9 @@
    "kind": "furniture",
    "geom": "point",
    "attrs": {
+    "name": "name",
+    "ref": "ref",
+    "operator": "network|operator",
     "shelter": "shelter",
     "bench": "bench"
    },

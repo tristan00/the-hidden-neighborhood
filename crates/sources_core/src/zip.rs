@@ -65,7 +65,7 @@ fn u64_at(b: &[u8], i: usize) -> Result<u64> {
 }
 
 /// one member as the central directory lists it
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Member {
     pub name: String,
     pub method: u16,

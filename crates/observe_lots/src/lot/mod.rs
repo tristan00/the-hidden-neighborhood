@@ -12,7 +12,7 @@ use map::claims::{matches, Claim};
 use map::gx::{self, P};
 use observe::world::{LotW, World};
 use anyhow::Result;
-use geo::{Area, BooleanOps, BoundingRect, Contains, InteriorPoint, Intersects, MultiPolygon};
+use geo::{Area, BooleanOps, BoundingRect, Contains, Distance, Euclidean, InteriorPoint, Intersects, MultiPolygon};
 use serde::Deserialize;
 
 mod facts;
@@ -48,6 +48,8 @@ struct Terrace {
     cell: f64,
     /// a unit's piece of the parcel must be at least this large, else the parcel stays whole
     min_area: f64,
+    /// smallest-to-largest footprint ratio below this is a house + attached wing/garage, not a row
+    min_size_ratio: f64,
 }
 
 #[derive(Deserialize)]
@@ -173,6 +175,7 @@ pub fn run(w: &mut World) -> Result<()> {
     };
     // a row of homes sharing party walls on one parcel: one lot per unit
     let mut owner = owner_of(&lots, w);
+    let addrs = w.addresses(false);
     let mut units = 0;
     let n0 = lots.len();
     let mut replaced = vec![false; n0];
@@ -182,12 +185,31 @@ pub fn run(w: &mut World) -> Result<()> {
             continue;
         }
         let fps: Vec<MultiPolygon> = homes.iter().map(|&b| w.bld[b].poly.clone()).collect();
+        let (min_a, max_a) = fps.iter().map(|f| f.unsigned_area()).fold((f64::INFINITY, 0.0_f64), |(lo, hi), a| (lo.min(a), hi.max(a)));
+        if max_a <= 0.0 || min_a / max_a < d.terrace.min_size_ratio {
+            continue;
+        }
+        // when mapped addresses cover the parcel's houses, a single house number means one home
+        // (e.g. a house and its separately-polygonised attached wing), not a multi-unit terrace
+        let distinct_addrs: std::collections::BTreeSet<&str> = addrs
+            .iter()
+            .filter(|(p, _)| fps.iter().any(|f| f.contains(&geo::Point(*p))))
+            .map(|(_, k)| k.as_str())
+            .collect();
+        if distinct_addrs.len() == 1 {
+            continue;
+        }
         let rows = split::rows(&fps, d.terrace.touch);
         // only a parcel that is one row of units
         if rows.len() != 1 || rows[0].len() != homes.len() {
             continue;
         }
         let Some(parts) = split::by_footprint(&lots[li].poly, &fps, d.terrace.cell, d.terrace.min_area) else { continue };
+        // do not split a parcel if doing so pushes any unit away from the street (landlocks it)
+        let parent_d = Euclidean.distance(&lots[li].poly, &w.net.outer);
+        if parts.iter().any(|p| Euclidean.distance(p, &w.net.outer) > parent_d.max(2.0) + 1.0) {
+            continue;
+        }
         replaced[li] = true;
         for part in parts {
             let id = lots.len();

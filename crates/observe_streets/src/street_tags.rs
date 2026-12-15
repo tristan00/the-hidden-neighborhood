@@ -89,16 +89,22 @@ pub fn register(roads: &mut [Claim], evidence: &[Claim], r: &Register) -> usize 
     lent
 }
 
-/// the attributes kept on the street record, as stated
+/// the attributes kept on the street record, as stated (preserving `maxspeed_unit` such as mph
+/// from Overture segments when `maxspeed` carries only a bare number)
 pub fn attrs_of(c: &Claim, keys: &[String]) -> BTreeMap<String, String> {
     keys.iter()
         .filter_map(|k| {
             let v = c.attrs.get(k)?;
-            let s = match v {
+            let mut s = match v {
                 serde_json::Value::String(s) => s.clone(),
                 serde_json::Value::Null => return None,
                 v => v.to_string(),
             };
+            if k == "maxspeed" && !s.is_empty() && s.chars().all(|ch| ch.is_ascii_digit() || ch == '.') {
+                if let Some(u) = c.s("maxspeed_unit").filter(|u| u.eq_ignore_ascii_case("mph")) {
+                    s = format!("{s} {}", u.to_lowercase());
+                }
+            }
             (!s.is_empty()).then(|| (k.clone(), s))
         })
         .collect()
@@ -263,4 +269,20 @@ pub fn curbed_by_class(ways: &[(&[P], &str)], kerbs: &[(Vec<P>, bool)], reach: f
         if *curbed { v.0 += 1 } else { v.1 += 1 }
     }
     votes.into_iter().filter(|(_, (y, n))| y + n >= min_samples).map(|(k, (y, n))| (k, y >= n)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn attrs_of_appends_mph_unit_when_bare_number() {
+        let mut attrs = BTreeMap::new();
+        attrs.insert("maxspeed".into(), json!(30));
+        attrs.insert("maxspeed_unit".into(), json!("mph"));
+        let c = Claim { source: "overture_transportation".into(), unit: String::new(), fid: "1".into(), kind: "road".into(), geom: Geom::Line(vec![]), attrs, priority: 40, attrs_only: false };
+        let got = attrs_of(&c, &["maxspeed".into()]);
+        assert_eq!(got.get("maxspeed").map(String::as_str), Some("30 mph"));
+    }
 }

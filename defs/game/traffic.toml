@@ -87,6 +87,12 @@ hydrant = 1.0
 junction = 5.0
 crossing = 5.0
 hydrant = 1.0
+# DNK: Færdselsloven § 29 stk. 1 nr. 1-2 (no stopping/parking within 10 m of an intersecting
+# roadway or within 5 m before a pedestrian crossing; hydrant access clear width 1 m)
+[no_parking.DNK]
+junction = 10.0
+crossing = 5.0
+hydrant = 1.0
 
 # passing traffic: daily vehicles both ways by class where no count is in the map: the middle of
 # the urban AADT ranges of FHWA Highway Functional Classification Concepts, Criteria and Procedures
