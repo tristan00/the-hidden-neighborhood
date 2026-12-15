@@ -414,7 +414,7 @@ impl Play {
     pub fn has_followable(&self) -> bool {
         let s = &self.rec.sim;
         let player = s.player.map(|i| s.agents[i].id);
-        s.agents.iter().any(|a| a.present && !a.sheltered && a.vitals.health > 0.0 && !a.body.t.person && Some(a.id) != player)
+        s.agents.iter().any(|a| is_followable(a, player))
     }
 
     pub fn has_goal(&self) -> bool {
@@ -668,6 +668,11 @@ fn spawn_readout(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::
     commands.insert_resource(ReadoutHandles { root, header, badge, badge_text, body, follow_block, follow_title, follow_body });
 }
 
+/// single predicate deciding whether a non-player animal can be followed by `Tab`
+fn is_followable(a: &sim::world::Agent, player: Option<u32>) -> bool {
+    a.present && !a.sheltered && a.body.indoor.is_none() && a.vitals.health > 0.0 && !a.body.t.person && Some(a.id) != player
+}
+
 /// cycles the camera to the next (or previous when `reverse`) wildlife agent, returning to the player after the end
 pub fn cycle_follow(
     play: &mut Play,
@@ -683,7 +688,7 @@ pub fn cycle_follow(
     let mut active: Vec<(u8, u32)> = vec![];
     let mut resting: Vec<u32> = vec![];
     for (idx, a) in sim.agents.iter().enumerate() {
-        if !a.present || a.sheltered || a.body.indoor.is_some() || a.vitals.health <= 0.0 || a.body.t.person || Some(a.id) == player {
+        if !is_followable(a, player) {
             continue;
         }
         if sim::kingdom::is_asleep(sim, idx) {
