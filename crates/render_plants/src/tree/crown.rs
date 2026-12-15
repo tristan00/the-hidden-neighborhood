@@ -124,7 +124,11 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
         let (q1, q2) = (frac(i as f64 * d.r2[0]), frac(i as f64 * d.r2[1]));
         let depth = inner_depth + (1.0 - inner_depth) * q1;
         let lump = 1.0 + h.lumps * (h.lump_count * a).sin() * (PI * h.lump_count * s + phase).sin();
-        let c = at(a, cr * outline(h, s) * lump * depth, base + s * ch);
+        // gently dome wide-spread crowns toward their center and break up flat top planes into
+        // organic leafy boughs so wide short canopies never read as flat horizontal discs
+        let flat_dome = ((cr * 2.0 / ch.max(0.5)) - 1.2).clamp(0.0, 2.0) * 0.14 * (1.0 - depth * depth) * (0.35 + 0.65 * s);
+        let bough_z = (q1 - 0.5) * ch * 0.10;
+        let c = at(a, cr * outline(h, s) * lump * depth, base + (s + flat_dome) * ch + bough_z);
         if leaf < 1.0 && !mid {
             // out of leaf: a twig to the tuft from the nearest limb's end, or the stem
             let from = ends.iter().copied().min_by(|x, y| dist(*x, c).total_cmp(&dist(*y, c))).unwrap_or([t.p[0], t.p[1], c[2].min(trunk_top)]);
@@ -135,7 +139,9 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
             let colour = f.colour(frac(i as f64 * d.r2[1] + d.r2[0]));
             let inner_shade = h.shade.max(0.58);
             let tone = (inner_shade + (1.0 - inner_shade) * depth) * (0.82 + 0.32 * s) * (0.90 + 0.20 * q1);
-            let card_scale = grow * (h.card.min((cr * 1.55).max(0.58)) / h.card.max(f64::EPSILON));
+            let max_card = (cr.min(ch * 0.85) * 1.55).max(0.58);
+            let size_var = 0.84 + 0.32 * q1;
+            let card_scale = grow * size_var * (h.card.min(max_card) / h.card.max(f64::EPSILON));
             cards(b, c, crown_mid, ch, h, card_scale, a + q2 * TAU, &Paint::new(&d.foliage(t), scale(colour, tone)));
         }
     }

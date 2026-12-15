@@ -71,7 +71,16 @@ pub fn draw(b: &mut Builder, r: &Ring, holes: &[Hole]) {
             }
         }
         // the reveals: jambs where an opening ends on this edge, head and sill along its span here,
-        // each wound so its normal points into the opening for accurate sky occlusion and shadow bias
+        // each wound so its normal points into the opening for accurate sky occlusion and shadow bias,
+        // with subtle recess self-shadowing (head darkest under lintel, jambs shaded, sill catching sky)
+        let reveal_paint = |factor: f64| {
+            let mut p = r.wall.clone();
+            p.colour = render_kit::scale(r.wall.colour, factor);
+            p
+        };
+        let jamb_paint = reveal_paint(0.86);
+        let head_paint = reveal_paint(0.78);
+        let sill_paint = reveal_paint(0.94);
         for h in here.iter().filter(|h| h.reveal > 0.0) {
             let back = |p: Pt| [p[0] + inward[0] * h.reveal, p[1] + inward[1] * h.reveal];
             for (s, is_start) in [(h.s0, true), (h.s1, false)] {
@@ -80,20 +89,21 @@ pub fn draw(b: &mut Builder, r: &Ring, holes: &[Hole]) {
                     let k = back(p);
                     let flip = (r.out_sign < 0.0) ^ !is_start;
                     if flip {
-                        b.quad([k[0], k[1], h.z0], [p[0], p[1], h.z0], [p[0], p[1], h.z1], [k[0], k[1], h.z1], r.wall);
+                        b.quad([k[0], k[1], h.z0], [p[0], p[1], h.z0], [p[0], p[1], h.z1], [k[0], k[1], h.z1], &jamb_paint);
                     } else {
-                        b.quad([p[0], p[1], h.z0], [k[0], k[1], h.z0], [k[0], k[1], h.z1], [p[0], p[1], h.z1], r.wall);
+                        b.quad([p[0], p[1], h.z0], [k[0], k[1], h.z0], [k[0], k[1], h.z1], [p[0], p[1], h.z1], &jamb_paint);
                     }
                 }
             }
             let (p, q) = (at(a, ax, h.s0.max(s_a) - s_a), at(a, ax, h.s1.min(s_c) - s_a));
             let (pk, qk) = (back(p), back(q));
             for (z, is_sill) in [(h.z0, true), (h.z1, false)] {
+                let paint = if is_sill { &sill_paint } else { &head_paint };
                 let flip = (r.out_sign < 0.0) ^ !is_sill;
                 if flip {
-                    b.quad([q[0], q[1], z], [p[0], p[1], z], [pk[0], pk[1], z], [qk[0], qk[1], z], r.wall);
+                    b.quad([q[0], q[1], z], [p[0], p[1], z], [pk[0], pk[1], z], [qk[0], qk[1], z], paint);
                 } else {
-                    b.quad([p[0], p[1], z], [q[0], q[1], z], [qk[0], qk[1], z], [pk[0], pk[1], z], r.wall);
+                    b.quad([p[0], p[1], z], [q[0], q[1], z], [qk[0], qk[1], z], [pk[0], pk[1], z], paint);
                 }
             }
         }
@@ -149,5 +159,8 @@ mod tests {
             }
         }
         assert_eq!(reveals, 8, "expected 4 reveal quads (8 triangles)");
+        // head reveal is shaded darker than exterior wall for recessed window depth
+        let min_r = m.colours.iter().map(|c| c[0]).min().unwrap_or(255);
+        assert!(min_r < 170, "expected darkened head/jamb reveal colours, got min_r={min_r}");
     }
 }

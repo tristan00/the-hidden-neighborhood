@@ -23,10 +23,10 @@
 # glazed tile and painted metal 0.3-0.6, glass and still water under 0.1, leaves 0.6-0.8.
 [material]
 ground = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
-curb = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = false }
-marking = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, cast_shadows = false }
+curb = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = false, puddles = true }
+marking = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, cast_shadows = false, puddles = true }
 rail = { roughness = 0.35, metallic = 1.0, reflectance = 0.5, wet = false, snow = false, solid = false }
-bridge = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = true }
+bridge = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = true, puddles = true }
 wall = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = false, solid = true }
 roof = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = true }
 door = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
@@ -61,10 +61,10 @@ glass = { roughness = 0.05, metallic = 0.0, reflectance = 0.72, wet = false, sno
 # at the top (asphalt, concrete 0.8-0.95, setts and flags 0.7-0.8, grass 0.8); water and glass smooth (under 0.1),
 # painted vehicle bodies and fabric as painted metal and cloth (0.3-0.6 and 0.8-0.9, Physically Based
 # database), steel rail metallic, timber deck and sleepers as wood
-asphalt = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "asphalt", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
-paving = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "flags", wet = true, snow = true, solid = false, cast_shadows = false }
-concrete = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = false, cast_shadows = false }
-sett = { roughness = 0.75, metallic = 0.0, reflectance = 0.5, texture = "setts", wet = true, snow = true, solid = false, cast_shadows = false }
+asphalt = { roughness = 0.92, metallic = 0.0, reflectance = 0.5, texture = "asphalt", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false, puddles = true }
+paving = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "flags", wet = true, snow = true, solid = false, cast_shadows = false, puddles = true }
+concrete = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = false, cast_shadows = false, puddles = true }
+sett = { roughness = 0.75, metallic = 0.0, reflectance = 0.5, texture = "setts", wet = true, snow = true, solid = false, cast_shadows = false, puddles = true }
 gravel = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
 soil = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
 # bark mulch (wood chips 10-50 mm, the common grade of landscape mulch) and leaf litter, matte as soil
@@ -112,9 +112,9 @@ stair = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, wet = false, snow 
 # roofs by the map's roof_material
 "roof/tile" = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "roof_tile", wet = true, snow = true, solid = true }
 "roof/slate" = { roughness = 0.55, metallic = 0.0, reflectance = 0.5, texture = "slate", wet = true, snow = true, solid = true }
-"roof/asphalt" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "shingle", wet = true, snow = true, solid = true }
+"roof/asphalt" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "shingle", wet = true, snow = true, solid = true, puddles = true }
 "roof/metal" = { roughness = 0.45, metallic = 1.0, reflectance = 0.5, texture = "standing_seam", wet = false, snow = true, solid = true }
-"roof/concrete" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = true }
+"roof/concrete" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = true, puddles = true }
 "roof/gravel" = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "gravel", wet = true, snow = true, solid = true }
 "roof/unknown" = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = true }
 # people and animals (crates/render_figures), by the Physically Based database
@@ -181,8 +181,8 @@ pitch = -30.0
 tile = [2.4, 2.4]
 pixels = 512
 layer = [
-    { kind = "noise", size = 0.6, octaves = 4, tone = 0.11, relief = 0.006, rough = 0.08 },
-    { kind = "noise", size = 0.06, octaves = 3, tone = 0.09, relief = 0.0025, rough = 0.06 },
+    { kind = "noise", size = 0.65, octaves = 4, tone = 0.14, relief = 0.0075, rough = 0.09 },
+    { kind = "noise", size = 0.07, octaves = 3, tone = 0.10, relief = 0.0030, rough = 0.07 },
 ]
 
 [texture.brick]
@@ -324,12 +324,12 @@ layer = [
 [texture.asphalt]
 # asphalt concrete: 10-14 mm aggregate in a dark binder (EN 13108-1 AC 14 surf), plus mid-scale
 # wheel-track wear mottle and tactile stone grain
-tile = [2.0, 2.0]
+tile = [2.4, 2.4]
 pixels = 512
 layer = [
-    { kind = "noise", size = 0.8, octaves = 4, tone = 0.14, relief = 0.004, rough = 0.08 },
-    { kind = "noise", size = 0.14, octaves = 3, tone = 0.10, relief = 0.0025, rough = 0.06 },
-    { kind = "cells", per_m = 65.0, jitter = 0.9, joint = 0.002, share = 1.0, spread = 0.28, joint_tone = 0.72, relief = 0.0035, rough = [0.85, 0.98] },
+    { kind = "noise", size = 1.0, octaves = 4, tone = 0.19, relief = 0.0055, rough = 0.10 },
+    { kind = "noise", size = 0.22, octaves = 3, tone = 0.14, relief = 0.0035, rough = 0.08 },
+    { kind = "cells", per_m = 55.0, jitter = 0.9, joint = 0.002, share = 1.0, spread = 0.30, joint_tone = 0.70, relief = 0.0040, rough = [0.82, 0.96] },
 ]
 
 [texture.sidewalk]
@@ -361,13 +361,13 @@ layer = [
 ]
 
 [texture.grass]
-# turf: broad patchiness at a metre, tuft clumps at 12 cm, fine blade texture at 2 cm
-tile = [2.0, 2.0]
+# turf: broad patchiness at a metre, tuft clumps at 18 cm, fine blade texture at 3 cm
+tile = [2.4, 2.4]
 pixels = 512
 layer = [
-    { kind = "noise", size = 1.0, octaves = 3, tone = 0.22, relief = 0.005, rough = 0.05 },
-    { kind = "noise", size = 0.14, octaves = 3, tone = 0.18, relief = 0.012, rough = 0.07 },
-    { kind = "noise", size = 0.03, octaves = 2, tone = 0.20, relief = 0.006, rough = 0.06 },
+    { kind = "noise", size = 1.2, octaves = 3, tone = 0.27, relief = 0.007, rough = 0.06 },
+    { kind = "noise", size = 0.18, octaves = 3, tone = 0.23, relief = 0.015, rough = 0.08 },
+    { kind = "noise", size = 0.035, octaves = 2, tone = 0.22, relief = 0.008, rough = 0.07 },
 ]
 
 [texture.gravel]
@@ -480,8 +480,8 @@ anti_tile_m = 7.0
 # large-scale tonal and roughness variation across matte walls, roofs and ground (m, tone share,
 # roughness delta), breaking up flat expanses and creating patchy wet sheen in rain
 macro_m = 11.0
-macro_tone = 0.14
-macro_rough = 0.12
+macro_tone = 0.17
+macro_rough = 0.14
 
 [look.rooms]
 # a room 2.8 m along the pane and 4.5 m deep, a storey 3 m floor to floor (defs/render/parts.toml)

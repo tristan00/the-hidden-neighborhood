@@ -185,7 +185,7 @@ fn sky_image(w: usize, h: usize, data: Vec<u8>, format: TextureFormat) -> Image 
 /// mapped onto the UV sky dome (v = 0 zenith, v = 0.5 horizon)
 fn cloud_image(d: &SkyDef) -> Image {
     use rayon::prelude::*;
-    let [w, h] = [d.cloud_pixels[0].max(1), d.cloud_pixels[1].max(1)];
+    let [w, h] = [(d.cloud_pixels[0] * 2).max(1024), (d.cloud_pixels[1] * 2).max(512)];
     let gain = d.cloud_zenith_gain.max(f64::EPSILON) as f32;
     let mut data = vec![0u8; w * h * 4];
     data.par_chunks_mut(w * 4).enumerate().for_each(|(j, row)| {
@@ -195,70 +195,108 @@ fn cloud_image(d: &SkyDef) -> Image {
         let cos_el = theta.sin();
         // CIE Standard Overcast Sky: 3:1 zenith-to-horizon luminance ratio
         let cie = (3.0 / 7.0) * (1.0 + 2.0 * sin_el);
-        // perspective projection onto an overhead cloud deck, fading smoothly into horizon mist
-        let inv_h = 1.0 / (sin_el + 0.22);
-        let horizon_fade = ((sin_el - 0.02) / 0.20).clamp(0.0, 1.0);
+        // perspective projection onto an overhead cloud deck, keeping rolling cloud structure visible
+        // down toward low street elevations before dissolving smoothly into horizon mist
+        let inv_h = 1.0 / (sin_el + 0.18);
+        let horizon_fade = ((sin_el - 0.01) / 0.12).clamp(0.0, 1.0);
         for i in 0..w {
             let u = (i as f32 + 0.5) / w as f32;
             let phi = std::f32::consts::TAU * u;
-            let px = cos_el * phi.cos() * inv_h * 0.14;
-            let pz = cos_el * phi.sin() * inv_h * 0.14;
+            let px = cos_el * phi.cos() * inv_h * 0.13;
+            let pz = cos_el * phi.sin() * inv_h * 0.13;
             let wrap = |x: f32| x.rem_euclid(1.0);
-            let wx = (material::noise::fbm(wrap(px), wrap(pz), 4, 4, 3, 29) - 0.5) * 0.14;
-            let wz = (material::noise::fbm(wrap(px + 0.37), wrap(pz + 0.61), 4, 4, 3, 53) - 0.5) * 0.14;
-            let macro_c = material::noise::fbm(wrap(px + wx), wrap(pz + wz), 6, 6, 4, 17);
-            let detail_c = material::noise::fbm(wrap(px * 2.3 + wz), wrap(pz * 2.3 - wx), 8, 8, 3, 71);
-            let n = ((macro_c * 0.72 + detail_c * 0.28) - 0.5) * 2.0;
+            let wx = (material::noise::fbm(wrap(px), wrap(pz), 4, 4, 3, 29) - 0.5) * 0.16;
+            let wz = (material::noise::fbm(wrap(px + 0.37), wrap(pz + 0.61), 4, 4, 3, 53) - 0.5) * 0.16;
+            let macro_c = material::noise::fbm(wrap(px + wx), wrap(pz + wz), 5, 5, 4, 17);
+            let mid_c = material::noise::fbm(wrap(px * 2.1 + wz), wrap(pz * 2.1 - wx), 7, 7, 3, 71);
+            let fine_c = material::noise::fbm(wrap(px * 4.5 - wx * 0.7), wrap(pz * 4.5 + wz * 0.7), 9, 9, 2, 103);
+            let billow = macro_c * 0.56 + mid_c * 0.30 + fine_c * 0.14;
+            let n = (billow - 0.5) * 2.0;
             let l = (cie * (1.0 + n * d.cloud_contrast as f32 * horizon_fade) / gain).clamp(0.0, 1.0);
-            let b = (l * u8::MAX as f32).round() as u8;
+            // subtle cool shadow tint under thicker cloud bases, slightly brighter silver breaks
+            let cool = (1.0 - billow).clamp(0.0, 1.0) * 0.06 * horizon_fade;
+            let r = ((l * (1.0 - cool * 0.7)) * u8::MAX as f32).clamp(0.0, 255.0).round() as u8;
+            let g = ((l * (1.0 - cool * 0.2)) * u8::MAX as f32).clamp(0.0, 255.0).round() as u8;
+            let b = ((l * (1.0 + cool * 0.4)) * u8::MAX as f32).clamp(0.0, 255.0).round() as u8;
             let p = i * 4;
-            row[p..p + 4].copy_from_slice(&[b, b, b, u8::MAX]);
+            row[p..p + 4].copy_from_slice(&[r, g, b, u8::MAX]);
         }
     });
     sky_image(w, h, data, TextureFormat::Rgba8Unorm)
 }
 
 /// clear night sky gradient: deep midnight indigo zenith rising smoothly to cool urban horizon
-/// skyglow with crisp HDR stars in the upper sky (equirectangular Rgba32Float, v = 0 zenith, v = 0.5 horizon)
+/// skyglow with crisp isotropic circular HDR stars in the upper sky (equirectangular Rgba16Float,
+/// v = 0 zenith, v = 0.5 horizon)
 fn night_image(d: &SkyDef) -> Image {
     use rayon::prelude::*;
     let [w, h] = [(d.cloud_pixels[0] * 5).max(2560), (d.cloud_pixels[1] * 5).max(1280)];
     let mut pixels = vec![0.0f32; w * h * 4];
+    // uniform-area angular star cell grid (~0.62 deg per cell) so stars stay circular at every latitude
+    let cell_rows = 145.0f32;
+    let d_theta = std::f32::consts::FRAC_PI_2 / cell_rows;
     pixels.par_chunks_mut(w * 4).enumerate().for_each(|(j, row)| {
         let v = (j as f32 + 0.5) / h as f32;
         let theta = std::f32::consts::PI * v;
         let sin_el = theta.cos().max(0.0);
         let cos_el = theta.sin();
         // deep midnight indigo zenith fading to restrained cool urban horizon skyglow
-        let horizon = (1.0 - sin_el).powf(3.2);
-        let base_r = 0.014 + 0.12 * horizon;
-        let base_g = 0.026 + 0.18 * horizon;
-        let base_b = 0.072 + 0.33 * horizon;
-        // stars fade out gently into urban horizon haze and away from the pinched zenith pole
-        let star_vis = ((sin_el - 0.08) / 0.22).clamp(0.0, 1.0) * ((1.0 - sin_el) * 12.0).clamp(0.0, 1.0);
-        let cols = ((w as f32 * cos_el).round() as i32).max(16);
+        let horizon = (1.0 - sin_el).powf(3.0);
+        let base_r = 0.018 + 0.13 * horizon;
+        let base_g = 0.032 + 0.20 * horizon;
+        let base_b = 0.084 + 0.36 * horizon;
+        // stars fade out gently into urban horizon haze and away from the zenith pole
+        let star_vis = ((sin_el - 0.10) / 0.26).clamp(0.0, 1.0) * ((1.0 - sin_el) * 14.0).clamp(0.0, 1.0);
+        let row_f = theta / d_theta;
+        let cj0 = row_f.floor() as i32;
         for i in 0..w {
             let mut r = base_r;
             let mut g = base_g;
             let mut b = base_b;
             if star_vis > 0.0 && v < 0.49 {
                 let u = (i as f32 + 0.5) / w as f32;
-                let fx_all = u * cols as f32;
-                let si = fx_all.floor() as i32;
-                let sj = j as i32;
-                let h0 = material::noise::hash(si, sj, 911);
-                if h0 > 0.9984 {
-                    let fx = fx_all.fract() - 0.5;
-                    let core = (-fx * fx * 14.0).exp();
-                    let h1 = material::noise::hash(si, sj, 1307);
-                    let rank = (h0 - 0.9984) / 0.0016;
-                    // crisp pinpoint stars with realistic power-law brightness distribution
-                    let mag = (0.35 + 8.5 * rank.powf(2.6)) * (0.6 + 0.4 * h1) * star_vis * core;
-                    let tint_r = 0.82 + 0.36 * h1;
-                    let tint_b = 1.18 - 0.30 * h1;
-                    r += mag * tint_r;
-                    g += mag;
-                    b += mag * tint_b;
+                let phi = std::f32::consts::TAU * u;
+                for dj in -1..=1 {
+                    let cj = cj0 + dj;
+                    if cj < 2 || cj >= cell_rows as i32 {
+                        continue;
+                    }
+                    let cell_theta = (cj as f32 + 0.5) * d_theta;
+                    let cols = ((std::f32::consts::TAU * cell_theta.sin() / d_theta).round() as i32).max(12);
+                    let d_phi = std::f32::consts::TAU / cols as f32;
+                    let ci0 = (phi / d_phi).floor() as i32;
+                    for di in -1..=1 {
+                        let ci = (ci0 + di).rem_euclid(cols);
+                        let h0 = material::noise::hash(ci, cj, 911);
+                        if h0 <= 0.968 {
+                            continue;
+                        }
+                        let ox = 0.2 + 0.6 * material::noise::hash(ci, cj, 1741);
+                        let oy = 0.2 + 0.6 * material::noise::hash(ci, cj, 2539);
+                        let st = (cj as f32 + oy) * d_theta;
+                        let sp = (ci as f32 + ox) * d_phi;
+                        let mut dp = phi - sp;
+                        if dp > std::f32::consts::PI {
+                            dp -= std::f32::consts::TAU;
+                        } else if dp < -std::f32::consts::PI {
+                            dp += std::f32::consts::TAU;
+                        }
+                        let dt = (theta - st) / d_theta;
+                        let da = (dp * cos_el) / d_theta;
+                        let d2 = dt * dt + da * da;
+                        if d2 < 0.14 {
+                            let core = (-d2 * 58.0).exp();
+                            let h1 = material::noise::hash(ci, cj, 1307);
+                            let rank = (h0 - 0.968) / 0.032;
+                            // crisp pinpoint circular stars with realistic magnitude distribution
+                            let mag = (0.28 + 4.8 * rank.powf(3.0)) * (0.65 + 0.35 * h1) * star_vis * core;
+                            let tint_r = 0.84 + 0.34 * h1;
+                            let tint_b = 1.16 - 0.28 * h1;
+                            r += mag * tint_r;
+                            g += mag;
+                            b += mag * tint_b;
+                        }
+                    }
                 }
             }
             let p = i * 4;
@@ -374,12 +412,6 @@ fn follow(
         *v = if l.lamps_on { Visibility::Inherited } else { Visibility::Hidden };
     }
     let night_share = 1.0 - (day.global / d.lamps.switch_lux).clamp(0.0, 1.0);
-    let exposed = day.global.max(d.exposure.night_lux);
-    for (mut e, mut fog, mut env) in &mut cams {
-        *e = Exposure { ev100: l.ev100 as f32 };
-        *fog = weather_fog(&conditions.weather, &d.fog, (day.global / exposed).min(1.0));
-        env.intensity = (d.sky.env_intensity * (0.08 + 0.92 * (1.0 - night_share))) as f32;
-    }
     // the atmosphere's sky light dims with the sun it is lit by; the cloud's light makes up the
     // rest of the day's diffuse light, and after dark a gentle cool urban skyglow keeps silhouettes
     // readable while staying shaded under eaves by the baked sky occlusion
@@ -395,11 +427,22 @@ fn follow(
     let grey = LinearRgba::from(Color::srgb_u8(d.fog.colour[0], d.fog.colour[1], d.fog.colour[2]));
     let storm = LinearRgba::rgb(0.68, 0.72, 0.78);
     let cloud_tint = grey.mix(&storm, (conditions.weather.wet * 0.45) as f32);
+    let horizon_tint = cloud_tint.mix(&nc, night_mix);
+    // exposed CIE overcast horizon luminance (sin_el = 0 -> 3/7 of mean sky / exposure) so weather
+    // fog dissolves distant hills seamlessly into the sky dome at every hour and weather
+    let bevy_exposure = 2.0_f64.powf(l.ev100) * 1.2;
+    let horizon_lum = ((day.sky + night_lux * 0.45 / d.sky.cloud_zenith_gain.max(f64::EPSILON)) * (3.0 / 7.0) / std::f64::consts::PI) / bevy_exposure;
+    let fog_col = horizon_tint * horizon_lum.clamp(0.0, 1.0) as f32;
+    for (mut e, mut fog, mut env) in &mut cams {
+        *e = Exposure { ev100: l.ev100 as f32 };
+        *fog = weather_fog(&conditions.weather, fog_col);
+        env.intensity = (d.sky.env_intensity * (0.08 + 0.92 * (1.0 - night_share))) as f32;
+    }
     for c in &deck {
         if let Some(mut m) = standard.get_mut(&c.0) {
             m.base_color = Color::LinearRgba(LinearRgba::BLACK.with_alpha(cloud as f32));
             let cloud_glow = (day.sky * d.sky.cloud_zenith_gain + night_lux * 0.45) / std::f64::consts::PI;
-            m.emissive = cloud_tint.mix(&nc, night_mix) * cloud_glow as f32;
+            m.emissive = horizon_tint * cloud_glow as f32;
         }
     }
     // clear night skyglow dome: smooth navy-to-horizon glow and subtle stars once daylight fades
@@ -424,14 +467,13 @@ pub fn place(map: &map::schema::Map, l: &Lighting, d: &LightDef) -> crate::mater
     crate::material::look::Place { daylight_lux: l.daylight_lux, frost, switch_lux: d.lamps.switch_lux }
 }
 
-/// the weather's fog: the extinction of its visibility (none when it states none), in the fog's
-/// colour dimmed with the daylight as the frame is exposed
-pub fn weather_fog(w: &Weather, f: &FogDef, bright: f64) -> DistanceFog {
+/// the weather's fog: the extinction of its visibility (none when it states none), tinted and
+/// exposed to match the horizon sky dome so distant terrain dissolves seamlessly into mist
+pub fn weather_fog(w: &Weather, colour: LinearRgba) -> DistanceFog {
     if w.visibility <= 0.0 {
         return DistanceFog { color: Color::NONE, ..default() };
     }
-    let c = LinearRgba::from(Color::srgb_u8(f.colour[0], f.colour[1], f.colour[2])) * bright as f32;
-    DistanceFog { color: Color::LinearRgba(c.with_alpha(1.0)), falloff: FogFalloff::from_visibility(w.visibility as f32), ..default() }
+    DistanceFog { color: Color::LinearRgba(colour.with_alpha(1.0)), falloff: FogFalloff::from_visibility(w.visibility as f32), ..default() }
 }
 
 /// a frame's conditions from the defaults, and what overrides them

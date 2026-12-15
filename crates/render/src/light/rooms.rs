@@ -45,8 +45,21 @@ pub struct RoomsDef {
 #[derive(Component)]
 pub struct WindowDay(pub f64);
 
-/// the fixtures of every room: (place, flux, reach)
-pub fn fixtures(map: &Map, d: &RoomsDef) -> Vec<([f64; 3], f64, f64)> {
+/// a room fixture before streaming: position, flux (lm), reach (m), room kind, and room hash (0..1)
+struct RoomFixture {
+    at: [f64; 3],
+    flux: f64,
+    reach: f64,
+    always_lit: bool,
+    hash_occ: f64,
+    hash_temp: f64,
+}
+
+fn room_hash(x: f64, y: f64, z: f64, seed: f64) -> f64 {
+    ((x * 12.9898 + y * 78.233 + z * 37.719 + seed).sin() * 43758.5453).fract().abs()
+}
+
+fn room_fixtures(map: &Map, d: &RoomsDef) -> Vec<RoomFixture> {
     let bdefs = render_buildings::Defs::load().ok();
     let mut out = vec![];
     for it in &map.interiors {
@@ -75,6 +88,10 @@ pub fn fixtures(map: &Map, d: &RoomsDef) -> Vec<([f64; 3], f64, f64)> {
                 let n = ((area / d.area_per_fixture).max(aspect).ceil() as usize).clamp(1, d.max);
                 let flux = lux * area / (d.utilisation * d.maintenance) / n as f64;
                 let base_z = bl.base + lvl.z + (lvl.height - d.drop).max(lvl.height * 0.5);
+                let (cx, cy) = ((lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5);
+                let hash_occ = room_hash(cx, cy, ground + bl.base + lvl.z, 1.3);
+                let hash_temp = room_hash(cx, cy, ground + bl.base + lvl.z, 7.9);
+                let always_lit = matches!(room.kind.as_str(), "hall" | "shop" | "office");
                 for k in 0..n {
                     let f = (k as f64 + 0.5) / n as f64;
                     let p = if along_x { [lo[0] + (hi[0] - lo[0]) * f, (lo[1] + hi[1]) / 2.0] } else { [(lo[0] + hi[0]) / 2.0, lo[1] + (hi[1] - lo[1]) * f] };
@@ -100,7 +117,7 @@ pub fn fixtures(map: &Map, d: &RoomsDef) -> Vec<([f64; 3], f64, f64)> {
                             })
                             .fold(f64::INFINITY, f64::min);
                         let reach = (wall_dist + d.margin).max(0.5);
-                        out.push(([p[0], p[1], ground + z], flux, reach));
+                        out.push(RoomFixture { at: [p[0], p[1], ground + z], flux, reach, always_lit, hash_occ, hash_temp });
                     }
                 }
             }
@@ -132,7 +149,7 @@ pub fn windows(map: &Map, d: &RoomsDef) -> Vec<([f64; 3], f64)> {
 /// a streamed indoor light (ceiling fixture or window daylight), kept in a spatial grid so only
 /// lights near the active camera become live Bevy PointLight entities
 enum Spec {
-    Fixture { at: Vec3, lm: f32, reach: f32 },
+    Fixture { at: Vec3, lm: f32, reach: f32, color: Color },
     Window { at: Vec3, per_lux: f64, reach: f32 },
 }
 
@@ -149,7 +166,6 @@ struct Cell {
 
 #[derive(Resource)]
 pub struct RoomLights {
-    fixture_colour: Color,
     cells: BTreeMap<(i32, i32), Cell>,
     live: BTreeMap<(i32, i32), Vec<Entity>>,
     last_cam: Option<Vec3>,
@@ -171,7 +187,6 @@ fn cell_dist(k: (i32, i32), cell: &Cell, cam: Vec3) -> f32 {
 }
 
 pub fn spawn(commands: &mut Commands, map: &Map, d: &RoomsDef, planck: &PlanckDef) {
-    let c = blackbody(d.kelvin, planck);
     let mut cells: BTreeMap<(i32, i32), Cell> = BTreeMap::new();
     let mut push = |p: Vec3, spec: Spec| {
         let e = cells.entry(cell_key(p)).or_insert_with(|| Cell { min_y: p.y, max_y: p.y, lights: vec![] });
@@ -179,16 +194,22 @@ pub fn spawn(commands: &mut Commands, map: &Map, d: &RoomsDef, planck: &PlanckDe
         e.max_y = e.max_y.max(p.y);
         e.lights.push(spec);
     };
-    for (at, lm, reach) in fixtures(map, d) {
-        let p = to_bevy(at);
-        push(p, Spec::Fixture { at: p, lm: lm as f32, reach: reach as f32 });
+    for f in room_fixtures(map, d) {
+        // natural evening occupancy (~58% of private rooms lit; halls/shops/offices always lit)
+        // with per-room warm colour temperature variety (2350 K cosy amber to 3250 K warm white)
+        if !f.always_lit && f.hash_occ >= 0.58 {
+            continue;
+        }
+        let kelvin = (d.kelvin - 350.0 + 900.0 * f.hash_temp).clamp(2200.0, 3500.0);
+        let c = blackbody(kelvin, planck);
+        let p = to_bevy(f.at);
+        push(p, Spec::Fixture { at: p, lm: (f.flux * (0.85 + 0.30 * f.hash_temp)) as f32, reach: f.reach as f32, color: Color::linear_rgb(c[0], c[1], c[2]) });
     }
     for (at, per_lux) in windows(map, d) {
         let p = to_bevy(at);
         push(p, Spec::Window { at: p, per_lux, reach: d.window_reach as f32 });
     }
     commands.insert_resource(RoomLights {
-        fixture_colour: Color::linear_rgb(c[0], c[1], c[2]),
         cells,
         live: BTreeMap::new(),
         last_cam: None,
@@ -222,14 +243,13 @@ pub fn update(
         }
         let lamp_vis = if now.lamps_on { Visibility::Inherited } else { Visibility::Hidden };
         let day_vis = if now.daylight_lux > 0.0 { Visibility::Inherited } else { Visibility::Hidden };
-        let col = r.fixture_colour;
         let want: Vec<(i32, i32)> = r.cells.iter().filter(|(&k, cell)| !r.live.contains_key(&k) && cell_dist(k, cell, cam) <= SPAWN_M).map(|(&k, _)| k).collect();
         for k in want {
             let mut ents = Vec::with_capacity(r.cells[&k].lights.len());
             for s in &r.cells[&k].lights {
                 let e = match *s {
-                    Spec::Fixture { at, lm, reach } => commands
-                        .spawn((PointLight { intensity: lm, range: reach, color: col, shadow_maps_enabled: false, ..default() }, Transform::from_translation(at), lamp_vis, Lamp))
+                    Spec::Fixture { at, lm, reach, color } => commands
+                        .spawn((PointLight { intensity: lm, range: reach, color, shadow_maps_enabled: false, ..default() }, Transform::from_translation(at), lamp_vis, Lamp))
                         .id(),
                     Spec::Window { at, per_lux, reach } => commands
                         .spawn((PointLight { intensity: (per_lux * now.daylight_lux) as f32, range: reach, shadow_maps_enabled: false, ..default() }, Transform::from_translation(at), day_vis, WindowDay(per_lux)))
@@ -285,12 +305,12 @@ mod tests {
             inset: 0.5,
             window_reach: 2.5,
         };
-        let list = fixtures(&map, &d);
+        let list = room_fixtures(&map, &d);
         assert_eq!(list.len(), 2);
-        for (p, _, reach) in list {
-            assert!(p[0] >= 0.0 && p[0] <= 4.0 && p[1] >= 0.0 && p[1] <= 6.0);
+        for f in list {
+            assert!(f.at[0] >= 0.0 && f.at[0] <= 4.0 && f.at[1] >= 0.0 && f.at[1] <= 6.0);
             // nearest wall is 1.5 m away, so reach <= 1.68 m (clears inner wall without bleeding through exterior facade)
-            assert!(reach <= 1.68 + 1e-6, "reach {reach} exceeds room wall bound");
+            assert!(f.reach <= 1.68 + 1e-6, "reach {} exceeds room wall bound", f.reach);
         }
     }
 
@@ -323,10 +343,10 @@ mod tests {
             inset: 0.75,
             window_reach: 2.0,
         };
-        let list = fixtures(&map, &d);
+        let list = room_fixtures(&map, &d);
         assert!(!list.is_empty());
-        for (p, _, _) in list {
-            assert!(p[2] > 14.0 && p[2] < 16.0, "fixture z {} should include ground 12.5", p[2]);
+        for f in list {
+            assert!(f.at[2] > 14.0 && f.at[2] < 16.0, "fixture z {} should include ground 12.5", f.at[2]);
         }
     }
 }

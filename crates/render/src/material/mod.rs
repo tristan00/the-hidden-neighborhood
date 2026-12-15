@@ -54,6 +54,9 @@ pub struct Row {
     /// whether chunk meshes in this row cast shadows (false for flat ground sheets, markings, water)
     #[serde(default = "yes")]
     pub cast_shadows: bool,
+    /// whether rain pools standing puddles on flat surfaces of this row (impervious paving/roofs only)
+    #[serde(default)]
+    pub puddles: bool,
 }
 
 fn yes() -> bool {
@@ -186,7 +189,7 @@ fn uniform(row: &Row, w: &Weather, d: &WeatherDef, l: &look::LookDef, place: loo
         bounce: Vec4::ZERO,
         ..default()
     };
-    look::uniform(&mut u, look::RowLook { look: row.look, textured: row.texture.is_some(), triplanar: row.triplanar }, l, w, place);
+    look::uniform(&mut u, look::RowLook { look: row.look, textured: row.texture.is_some(), triplanar: row.triplanar, puddles: row.puddles }, l, w, place);
     u
 }
 

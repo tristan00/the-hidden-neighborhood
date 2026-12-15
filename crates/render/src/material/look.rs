@@ -146,6 +146,8 @@ pub struct RowLook {
     /// textured, and laid from three sides with its repeat broken (an irregular ground texture)
     pub textured: bool,
     pub triplanar: bool,
+    /// impervious surface that pools standing puddles in rain
+    pub puddles: bool,
 }
 
 /// the look's part of a row's uniform: what each vector holds is written beside it in world.wesl
@@ -160,7 +162,7 @@ pub fn uniform(u: &mut SurfaceUniform, row: RowLook, d: &LookDef, w: &Weather, p
     let nt = LinearRgba::from(Color::srgb_u8(r.night_tint[0], r.night_tint[1], r.night_tint[2]));
     u.bounce = Vec4::new(u.bounce.x, nt.red, nt.green, nt.blue);
     let mss = wa.slope[0] + wa.slope[1] * w.wind as f32;
-    u.water = Vec4::new(mss.sqrt(), wa.gravity, wa.clear_body, 0.0);
+    u.water = Vec4::new(mss.sqrt(), wa.gravity, wa.clear_body, flag(row.puddles));
     for (k, wave) in wa.waves.iter().enumerate() {
         u.waves[k] = Vec4::new(wave[0], wave[1].to_radians(), 0.0, 0.0);
     }

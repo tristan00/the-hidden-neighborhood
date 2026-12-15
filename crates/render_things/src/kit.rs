@@ -38,10 +38,19 @@ pub fn measures(h: f64, attrs: &BTreeMap<String, String>) -> BTreeMap<String, f6
 pub fn draw(b: &mut Builder, map: &Map, kit: &Kit, vehicles: &[String], skip: &std::collections::BTreeSet<usize>) -> Result<()> {
     let mut unknown = BTreeMap::<String, usize>::new();
     for (_, p) in map.props.iter().enumerate().filter(|(i, p)| !vehicles.contains(&p.kind) && !skip.contains(i)) {
-        b.stand(b.ground().map(|g| g.at(p.p)));
+        let foot = b.ground().map(|g| g.at(p.p));
+        b.stand(foot);
         let kind = key(kit, p);
         // yaw is the compass bearing the prop faces
-        let t = Thing { p: p.p, out: [p.yaw.sin(), p.yaw.cos()], z: 0.0, nums: measures(p.height, &p.attrs), attrs: &p.attrs, colour: p.attrs.get("colour").and_then(|c| map::colour::parse(c)), text: "" };
+        let out = [p.yaw.sin(), p.yaw.cos()];
+        let mut nums = measures(p.height, &p.attrs);
+        if let (Some(g), Some(z0)) = (b.ground(), foot) {
+            let drop = kit.footprint_drop(g, &kind, p.p, out, &nums, true, z0);
+            if drop > 0.0 {
+                nums.insert("drop".into(), drop);
+            }
+        }
+        let t = Thing { p: p.p, out, z: 0.0, nums, attrs: &p.attrs, colour: p.attrs.get("colour").and_then(|c| map::colour::parse(c)), text: "" };
         if !kit.draw(b, &kind, &t).map_err(|e| anyhow!("defs/render/parts.toml {e}"))? {
             *unknown.entry(kind).or_default() += 1;
         }

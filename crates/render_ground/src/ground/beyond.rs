@@ -61,31 +61,69 @@ fn ground(b: &mut Builder, t: &Terrain, g: &Grid, half: f64, drop: f64, paint: &
 
 /// the rings to the horizon, a further `drop` under the backdrop so neither shows through the
 /// other where they overlap: first a skirt from the edge of the square already drawn (`inner`, its
-/// ground `edge`) out to the first ring, then each quad between rings not wholly inside the square
+/// ground `edge`) out to the first ring, then each quad between rings not wholly inside the square,
+/// shaded with smooth vertex normals averaged across adjacent quads so distant hills never facet
 fn rings(b: &mut Builder, h: &Horizon, d: &Def, inner: f64, edge: &dyn Fn([f64; 2]) -> f64, drop: f64, paint: &Paint) {
-    let node = |r: usize, k: usize| {
-        let [x, y, z] = h.node(r, k);
-        [x, y, z - curve(d, h.rings[r]) - drop]
-    };
-    // the square's edge on bin k's bearing
-    let rim = |k: usize| {
-        let [x, y, _] = h.node(0, k);
-        let s = inner / x.abs().max(y.abs());
-        let p = [x * s, y * s];
-        [p[0], p[1], edge(p) - drop]
-    };
-    for k in 0..h.bins {
-        b.quad(rim(k), node(0, k), node(0, k + 1), rim(k + 1), paint);
+    let bins = h.bins;
+    let nr = h.rings.len();
+    if bins == 0 || nr == 0 {
+        return;
     }
+    // row 0 is the inner square's rim; rows 1..=nr are horizon rings 0..nr
+    let rows = nr + 1;
+    let mut pts = vec![[0.0f64; 3]; rows * bins];
+    for k in 0..bins {
+        let [x, y, _] = h.node(0, k);
+        let s = inner / x.abs().max(y.abs()).max(f64::EPSILON);
+        let p = [x * s, y * s];
+        pts[k] = [p[0], p[1], edge(p) - drop];
+    }
+    for r in 0..nr {
+        let drop_r = curve(d, h.rings[r]) + drop;
+        for k in 0..bins {
+            let [x, y, z] = h.node(r, k);
+            pts[(r + 1) * bins + k] = [x, y, z - drop_r];
+        }
+    }
+    let idx = |row: usize, k: usize| row * bins + (k % bins);
     let inside = |p: [f64; 3]| p[0].abs() <= inner && p[1].abs() <= inner;
-    for r in 0..h.rings.len().saturating_sub(1) {
-        for k in 0..h.bins {
-            let q = [node(r, k), node(r, k + 1), node(r + 1, k + 1), node(r + 1, k)];
-            if q.iter().all(|p| inside(*p)) {
+    let mut quads: Vec<[usize; 4]> = Vec::with_capacity(nr * bins);
+    for k in 0..bins {
+        quads.push([idx(0, k), idx(1, k), idx(1, k + 1), idx(0, k + 1)]);
+    }
+    for r in 0..nr.saturating_sub(1) {
+        for k in 0..bins {
+            let q = [idx(r + 1, k), idx(r + 2, k), idx(r + 2, k + 1), idx(r + 1, k + 1)];
+            if q.iter().all(|&i| inside(pts[i])) {
                 continue;
             }
-            b.quad(q[0], q[3], q[2], q[1], paint);
+            quads.push(q);
         }
+    }
+    let mut acc = vec![[0.0f64; 3]; pts.len()];
+    let add_tri = |acc: &mut [[f64; 3]], ia: usize, ib: usize, ic: usize| {
+        let (a, p, c) = (pts[ia], pts[ib], pts[ic]);
+        let (u, v) = ([p[0] - a[0], p[1] - a[1], p[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        for i in [ia, ib, ic] {
+            acc[i][0] += n[0];
+            acc[i][1] += n[1];
+            acc[i][2] += n[2];
+        }
+    };
+    for &[ia, ib, ic, id] in &quads {
+        add_tri(&mut acc, ia, ib, ic);
+        add_tri(&mut acc, ia, ic, id);
+    }
+    let normals: Vec<[f64; 3]> = acc
+        .into_iter()
+        .map(|n| {
+            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if l > f64::EPSILON { [n[0] / l, n[1] / l, n[2] / l] } else { [0.0, 0.0, 1.0] }
+        })
+        .collect();
+    for [ia, ib, ic, id] in quads {
+        b.quad_n(pts[ia], pts[ib], pts[ic], pts[id], [normals[ia], normals[ib], normals[ic], normals[id]], paint);
     }
 }
 
@@ -105,13 +143,20 @@ pub fn draw(b: &mut Builder, back: &Backdrop, pal: &Palette, d: &Def, outside: R
     if let Some(h) = &back.horizon {
         rings(b, h, d, inner.unwrap_or(half), &|p| at(p) - drop, 2.0 * drop, &land);
     }
-    let wall = Paint::new("wall/concrete", building);
     for f in &back.buildings {
         let Some(outer) = f.rings.first() else { continue };
+        let Some(p0) = outer.first() else { continue };
         let z0 = outer.iter().map(|p| at(*p)).fold(f64::INFINITY, f64::min);
         if z0.is_finite() {
+            let h = ((p0[0] * 12.9898 + p0[1] * 78.233).sin() * 43758.5453).fract().abs();
+            let gain = 0.88 + 0.24 * h;
+            let col = [
+                (building[0] as f64 * gain).clamp(0.0, 255.0).round() as u8,
+                (building[1] as f64 * gain).clamp(0.0, 255.0).round() as u8,
+                (building[2] as f64 * gain).clamp(0.0, 255.0).round() as u8,
+            ];
             let poly: Vec<&Vec<[f64; 2]>> = f.rings.iter().collect();
-            b.prism(&poly, z0, z0 + f.height, &wall);
+            b.prism(&poly, z0, z0 + f.height, &Paint::new("wall/concrete", col));
         }
     }
     let bark = Paint::new("bark", [90, 72, 54]);
@@ -145,18 +190,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn horizon_rings_face_upward() {
-        let h = Horizon { rings: vec![400.0, 800.0], bins: 8, z: vec![0.0; 16], filled: vec![] };
+    fn horizon_rings_face_upward_and_smooth_slopes() {
+        let mut z = vec![0.0; 16];
+        z[9] = 120.0; // a hill peak on the outer ring
+        let h = Horizon { rings: vec![400.0, 800.0], bins: 8, z, filled: vec![] };
         let d = Def { earth_radius: 6_371_008.8, refraction: 0.13, crown: vec![], crown_share: 0.67, crown_sides: 8, road_lift: 0.05 };
         let mut b = Builder::new(None);
         rings(&mut b, &h, &d, 250.0, &|_| 0.0, 0.05, &Paint::new("ground", [132, 132, 128]));
         let pieces = b.finish();
         assert!(!pieces.is_empty());
+        let mut any_smooth = false;
         for p in &pieces {
             assert!(!p.mesh.normals.is_empty());
-            for n in &p.mesh.normals {
-                assert!(n[2] > 0.0, "horizon normal must face upward, got {n:?}");
+            for tri in p.mesh.normals.chunks_exact(3) {
+                for n in tri {
+                    assert!(n[2] > 0.0, "horizon normal must face upward, got {n:?}");
+                }
+                if tri[0] != tri[1] || tri[1] != tri[2] {
+                    any_smooth = true;
+                }
             }
         }
+        assert!(any_smooth, "sloped horizon triangles should carry smooth interpolated vertex normals");
     }
 }
