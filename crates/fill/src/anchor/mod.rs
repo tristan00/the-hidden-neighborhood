@@ -110,6 +110,16 @@ pub type Family = fn(&Map, &Args) -> Option<Sites>;
 
 pub const FAMILIES: &[Family] = &[street::sites, lot::sites, building::sites, area::sites, room::sites];
 
+/// the shape an anchor produces, if known statically (lets `place` skip discarded probe passes)
+pub fn shape_of(name: &str) -> Option<Shape> {
+    match name {
+        "curb" | "sidewalk" | "carriageway" | "verge" | "lot_line" | "wall" | "water_edge" | "bridge" | "barrier" | "room_wall" | "room_opposite" => Some(Shape::Line),
+        "lot_area" | "area" | "room_grid" => Some(Shape::Area),
+        "corner" | "dead_end" | "lane_start" | "lot_point" | "building_corner" | "door" | "roof" | "tree" | "room_centre" | "room_corner" => Some(Shape::Point),
+        _ => None,
+    }
+}
+
 pub fn sites(m: &Map, a: &Args) -> Result<Sites> {
     for f in FAMILIES {
         if let Some(mut s) = f(m, a) {

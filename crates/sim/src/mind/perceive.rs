@@ -18,12 +18,13 @@ pub struct AgentIndex {
     inv_cell: f64,
     indoor: GridMap<usize, Vec<usize>>,
     outdoor: GridMap<(i64, i64), Vec<usize>>,
+    outdoor_all: Vec<usize>,
 }
 
 impl AgentIndex {
     pub fn build(agents: &[Agent], cell: f64) -> AgentIndex {
         let inv_cell = 1.0 / cell.max(1.0);
-        let mut idx = AgentIndex { inv_cell, indoor: GridMap::default(), outdoor: GridMap::default() };
+        let mut idx = AgentIndex { inv_cell, indoor: GridMap::default(), outdoor: GridMap::default(), outdoor_all: Vec::with_capacity(agents.len()) };
         for (i, a) in agents.iter().enumerate() {
             if !a.present || a.sheltered {
                 continue;
@@ -41,18 +42,31 @@ impl AgentIndex {
     fn insert(&mut self, i: usize, p: Pt, indoor: Option<usize>) {
         match indoor {
             Some(b) => self.indoor.entry(b).or_default().push(i),
-            None => self.outdoor.entry(self.key(p)).or_default().push(i),
+            None => {
+                self.outdoor.entry(self.key(p)).or_default().push(i);
+                self.outdoor_all.push(i);
+            }
         }
     }
 
     fn remove(&mut self, i: usize, p: Pt, indoor: Option<usize>) {
-        let list = match indoor {
-            Some(b) => self.indoor.get_mut(&b),
-            None => self.outdoor.get_mut(&self.key(p)),
-        };
-        if let Some(v) = list {
-            if let Some(pos) = v.iter().position(|&x| x == i) {
-                v.swap_remove(pos);
+        match indoor {
+            Some(b) => {
+                if let Some(v) = self.indoor.get_mut(&b) {
+                    if let Some(pos) = v.iter().position(|&x| x == i) {
+                        v.swap_remove(pos);
+                    }
+                }
+            }
+            None => {
+                if let Some(v) = self.outdoor.get_mut(&self.key(p)) {
+                    if let Some(pos) = v.iter().position(|&x| x == i) {
+                        v.swap_remove(pos);
+                    }
+                }
+                if let Some(pos) = self.outdoor_all.iter().position(|&x| x == i) {
+                    self.outdoor_all.swap_remove(pos);
+                }
             }
         }
     }
@@ -75,7 +89,7 @@ impl AgentIndex {
     }
 
     #[inline]
-    pub(crate) fn for_each_near(&self, p: Pt, indoor: Option<usize>, mut f: impl FnMut(usize)) {
+    pub(crate) fn for_each_within(&self, p: Pt, r: f64, indoor: Option<usize>, mut f: impl FnMut(usize)) {
         match indoor {
             Some(b) => {
                 if let Some(list) = self.indoor.get(&b) {
@@ -85,14 +99,23 @@ impl AgentIndex {
                 }
             }
             None => {
-                let (cx, cy) = self.key(p);
-                for dy in -1..=1 {
-                    for dx in -1..=1 {
-                        if let Some(list) = self.outdoor.get(&(cx + dx, cy + dy)) {
-                            for &j in list {
-                                f(j);
+                let x0 = ((p[0] - r) * self.inv_cell).floor() as i64;
+                let y0 = ((p[1] - r) * self.inv_cell).floor() as i64;
+                let x1 = ((p[0] + r) * self.inv_cell).floor() as i64;
+                let y1 = ((p[1] + r) * self.inv_cell).floor() as i64;
+                if (x1 - x0 + 1) * (y1 - y0 + 1) <= 16 {
+                    for cy in y0..=y1 {
+                        for cx in x0..=x1 {
+                            if let Some(list) = self.outdoor.get(&(cx, cy)) {
+                                for &j in list {
+                                    f(j);
+                                }
                             }
                         }
+                    }
+                } else {
+                    for &j in &self.outdoor_all {
+                        f(j);
                     }
                 }
             }
@@ -100,7 +123,7 @@ impl AgentIndex {
     }
 }
 
-pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentIndex, max_noise_db: f64) {
+pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentIndex, max_noise_db: f64, target_lux: &mut [f64]) {
     let sd = &senses::def().sight;
     let kd = kingdom::def();
     let now = sim.now();
@@ -117,8 +140,9 @@ pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentInde
     let indoor_m2 = sd.indoor_m * sd.indoor_m;
     let wake_m2 = def().threat.corner_m * def().threat.corner_m;
     let smell_base = if wild && !asleep && me.body.t.smell > 0.0 { me.body.t.smell * kd.animal_smell_scale } else { 0.0 };
+    let query_r = if asleep { def().threat.corner_m } else { sd.reach_m.max(smell_base) };
     let mut detected: Vec<(u32, f64)> = Vec::new();
-    idx.for_each_near(eye, indoor, |j| {
+    idx.for_each_within(eye, query_r, indoor, |j| {
         if j == i {
             return;
         }
@@ -138,20 +162,31 @@ pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentInde
             }
         }
         let off = geom::angle_gap(geom::yaw_of(geom::sub(o.body.p, eye)), yaw).abs();
-        let sight_gain = if off <= me.body.t.field {
-            let lux = sim.senses.light_grid(o.body.p, o.body.z, day_lux, extra);
+        let (sight_gain, mid_clear) = if off <= me.body.t.field {
+            let lux = if target_lux[j].is_nan() {
+                let l = sim.senses.light_grid(o.body.p, o.body.z, day_lux, extra);
+                target_lux[j] = l;
+                l
+            } else {
+                target_lux[j]
+            };
             let s = Seen { p: o.body.p, z: o.body.z, height: o.body.t.height, size: o.body.t.height.min(o.body.t.length), gait: o.body.gait, indoor: o.body.indoor };
-            sim.senses.sight(&sim.solids, eye, eye_z, yaw, &me.body.t, &s, lux) * sd.rate
+            let (st, mc) = sim.senses.sight_with_clear(&sim.solids, eye, eye_z, off, d2, &me.body.t, &s, lux);
+            (st * sd.rate, mc)
         } else {
-            0.0
+            (0.0, None)
         };
         let mut scent_gain = 0.0;
         if smell_base > 0.0 {
             let reach = smell_base * if o.body.gait == crate::body::Gait::Sneak { 0.6 } else { 1.0 };
-            if d2 <= reach * reach
-                && sim.solids.clear(eye, eye_z, o.body.p, o.body.z + o.body.t.height * 0.5, indoor) > 0.0
-            {
-                scent_gain = (1.0 - d2.sqrt() / reach).clamp(0.0, 1.0) * kd.animal_smell_rate;
+            if d2 <= reach * reach {
+                let clear = match mid_clear {
+                    Some(mc) if indoor.is_none() => mc,
+                    _ => sim.solids.clear(eye, eye_z, o.body.p, o.body.z + o.body.t.height * 0.5, indoor),
+                };
+                if clear > 0.0 {
+                    scent_gain = (1.0 - d2.sqrt() / reach).clamp(0.0, 1.0) * kd.animal_smell_rate;
+                }
             }
         }
         let gain = sight_gain.max(scent_gain);
@@ -182,28 +217,21 @@ pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentInde
     let hear_thresh = ambient + me.body.t.hearing_db;
     let rally_m2 = kd.rally_m * kd.rally_m;
     if max_noise_db > hear_thresh {
+        let thresh_same = 10.0_f64.powf(hear_thresh * 0.1);
+        let thresh_facade = 10.0_f64.powf((hear_thresh + snd.facade_db) * 0.1);
         for n in &sim.noises {
             if n.by == me.id {
                 continue;
             }
-            let facade = if n.indoor != indoor { snd.facade_db } else { 0.0 };
-            let margin = n.db - facade - hear_thresh;
-            if margin <= 0.0 {
+            let thresh = if n.indoor != indoor { thresh_facade } else { thresh_same };
+            if n.power <= thresh {
                 continue;
             }
             let dx = n.p[0] - eye[0];
             let dy = n.p[1] - eye[1];
             let d2 = dx * dx + dy * dy;
-            // exact squared-distance precheck before log10: 20*log10(d) < margin <=> d^2 < 10^(margin/10)
-            if (margin <= 10.0 && d2 >= 10.0)
-                || (margin <= 20.0 && d2 >= 100.0)
-                || (margin <= 30.0 && d2 >= 1000.0)
-                || (margin <= 40.0 && d2 >= 10000.0)
-            {
-                continue;
-            }
-            let level = n.db - 20.0 * d2.max(1.0).sqrt().log10() - facade;
-            if level > hear_thresh {
+            // exact equivalence to `n.db - 20*log10(d) - facade > hear_thresh`: `10^(n.db/10) > d^2 * 10^((hear_thresh+facade)/10)`
+            if n.power > d2.max(1.0) * thresh {
                 *aware.entry(n.by).or_insert(0.0) += def().threat.heard;
                 if wild && my_kingdom.is_some() && n.kingdom == my_kingdom {
                     match n.kind {
@@ -368,8 +396,8 @@ fn fear(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
                 let s = &senses::def().sound;
                 let a = &sim.agents[i];
                 let db = s.vocal.get(&a.body.t.kind).copied().unwrap_or(s.vocal["default"]);
-                let alarm = Noise { p: a.body.p, indoor: a.body.indoor, db, t: now, by: a.id, kind: NoiseKind::Alarm, kingdom: a.kingdom, threat: Some(j as u32), cue: crate::world::vocal_cue(&a.body.t.kind) };
-                sim.noises.push(alarm);
+                let alarm = Noise::new(a.body.p, a.body.indoor, db, now, a.id, NoiseKind::Alarm, a.kingdom, Some(j as u32), crate::world::vocal_cue(&a.body.t.kind));
+                sim.noises.push_back(alarm);
                 let (me, them) = (sim.agents[i].name.clone(), sim.agents[j].name.clone());
                 let how = if cornered { sim.agents[i].body.t.defence.clone() } else { "flees".into() };
                 sim.note(format!("{me} {how} from {them} at {d:.1} m"));
@@ -509,7 +537,7 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
                 }
                 let s = &senses::def().sound;
                 let db = s.vocal.get(&sim.agents[i].body.t.kind).copied().unwrap_or(s.vocal["default"]);
-                sim.noises.push(Noise { p: sim.agents[i].body.p, indoor: sim.agents[i].body.indoor, db, t: now, by: sim.agents[i].id, kind: NoiseKind::Action, kingdom: sim.agents[i].kingdom, threat: Some(r.at), cue: "hiss" });
+                sim.noises.push_back(Noise::new(sim.agents[i].body.p, sim.agents[i].body.indoor, db, now, sim.agents[i].id, NoiseKind::Action, sim.agents[i].kingdom, Some(r.at), "hiss"));
                 let kname = sim.agents[i].kingdom.map_or("turf", |k| kingdom::name_of(&sim.layer, k)).to_string();
                 let (mname, tname) = (sim.agents[i].name.clone(), sim.agents[r.at as usize].name.clone());
                 kingdom::chronicle(sim, "standoff", format!("{mname} warns {tname} off {kname}'s border"));

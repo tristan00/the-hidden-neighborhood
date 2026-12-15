@@ -95,15 +95,16 @@ pub fn walkway_spots(layer: &map::game::GameLayer, half_size: f64, margin: f64) 
     pts
 }
 
-/// the place an activity takes body i to, or None when there is none for it
-fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
+/// the place an activity takes body i to (plus an optional precomputed path), or None when there is none
+fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<(Target, Option<Vec<Pt>>)> {
+    let just = |t: Target| Some((t, None));
     let ag = &sim.agents[i];
     let home = ag.home.map(|h| &sim.layer.homes[h]);
     let base = ag.base;
     let r = &def().roam;
     let mut rng = Rng::new(ag.seed).fork(sim.clock.tick);
     match a.target.as_str() {
-        "home" | "bed" => home.map(|h| Target::Inside(h.building)),
+        "home" | "bed" => home.and_then(|h| just(Target::Inside(h.building))),
         "den" => {
             // nearest of this animal's dens (core + secondary), snapped to a reachable entrance spot
             let nearest = ag
@@ -115,68 +116,63 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
                 .or_else(|| ag.den.and_then(|d| sim.layer.dens.get(d)).map(|d| d.p))
                 .unwrap_or(base);
             let snapped = sim.nav.as_ref().and_then(|n| n.snap(&ag.body, nearest)).unwrap_or(nearest);
-            Some(Target::Point(snapped))
+            just(Target::Point(snapped))
         }
-        "kerb" => home.map(|h| Target::Point(h.kerb)),
+        "kerb" => home.and_then(|h| just(Target::Point(h.kerb))),
         "walkway" => {
             let pts = &sim.walkway_spots;
             if pts.is_empty() {
-                return Some(Target::Point(base));
+                return just(Target::Point(base));
             }
             let raw = pts[rng.below(pts.len())];
             let snapped = sim.nav.as_ref().and_then(|n| n.snap(&ag.body, raw)).unwrap_or(raw);
-            Some(Target::Point(snapped))
+            just(Target::Point(snapped))
         }
-        "here" => Some(Target::Point(ag.body.p)),
+        "here" => just(Target::Point(ag.body.p)),
         "yard" => {
             let h = home?;
             let ring = h.share.first().map(|x| geom::open_ring_slice(x));
             (0..r.yard_m as usize + 1).find_map(|_| {
                 let p = geom::add(h.door, [rng.range(-r.yard_m, r.yard_m), rng.range(-r.yard_m, r.yard_m)]);
-                ring.is_none_or(|ring| geom::inside(p, ring)).then_some(Target::Point(p))
+                ring.is_none_or(|ring| geom::inside(p, ring)).then_some((Target::Point(p), None))
             })
         }
         "roam" => {
             // a safe cell reachable from where it stands, biased gently toward its den
             let den_p = ag.den.map_or(ag.body.p, |d| sim.layer.dens[d].p);
-            let nav = sim.nav.as_ref()?;
-            let cells = nav.reach_within(&ag.body, ag.body.p, r.radius_m);
-            if cells.is_empty() {
-                return None;
-            }
+            let body = ag.body.clone();
+            let cands = sim.nav.as_mut()?.sample_reachable(&body, body.p, r.radius_m, 4, &mut rng);
             let rw = kingdom::def().risk_weight_m;
-            let best = (0..4)
-                .map(|_| nav.centre(cells[rng.below(cells.len())]))
-                .min_by(|a, b| {
-                    let sa = kingdom::spot_risk(sim, i, *a) * rw + geom::dist(*a, den_p) * 0.35;
-                    let sb = kingdom::spot_risk(sim, i, *b) * rw + geom::dist(*b, den_p) * 0.35;
-                    sa.total_cmp(&sb)
-                })?;
-            Some(Target::Point(best))
+            let best = cands
+                .into_iter()
+                .map(|p| (p, kingdom::spot_risk(sim, i, p) * rw + geom::dist(p, den_p) * 0.35))
+                .min_by(|a, b| a.1.total_cmp(&b.1))?
+                .0;
+            just(Target::Point(best))
         }
         "meet" => {
             let s = sim.kingdom_seat(ag.kingdom?)?;
             let snapped = sim.nav.as_ref().and_then(|n| n.snap(&ag.body, s)).unwrap_or(s);
-            Some(Target::Point(snapped))
+            just(Target::Point(snapped))
         }
         "stash" => {
             let full = ag.kingdom.and_then(|k| sim.kingdoms.get(k)).is_some_and(|s| s.stash >= kingdom::def().max_stash);
             if full && kingdom::can_bury(sim, i) {
-                Some(Target::Point(ag.body.p))
+                just(Target::Point(ag.body.p))
             } else {
                 let raw = ag
                     .kingdom
                     .and_then(|k| sim.kingdom_seat(k))
                     .or_else(|| ag.den.and_then(|d| sim.layer.dens.get(d)).map(|d| d.p))?;
                 let snapped = sim.nav.as_ref().and_then(|n| n.snap(&ag.body, raw)).unwrap_or(raw);
-                Some(Target::Point(snapped))
+                just(Target::Point(snapped))
             }
         }
         "rival_stash" => (ag.cargo == 0)
             .then(|| kingdom::find_rival_stash(sim, i))
             .flatten()
-            .map(|s| Target::Point(sim.nav.as_ref().and_then(|n| n.snap(&ag.body, s)).unwrap_or(s))),
-        "rally" => ag.mind.rally.filter(|(_, u)| sim.now() < *u).map(|(p, _)| Target::Point(p)),
+            .and_then(|s| just(Target::Point(sim.nav.as_ref().and_then(|n| n.snap(&ag.body, s)).unwrap_or(s)))),
+        "rally" => ag.mind.rally.filter(|(_, u)| sim.now() < *u).and_then(|(p, _)| just(Target::Point(p))),
         "border" => {
             let body = ag.body.clone();
             let now = sim.now();
@@ -184,8 +180,10 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
             // defend contested seat or overmark a smelled rival mark; else patrol a reachable border point
             if let Some(p) = kingdom::rival_mark_near(sim, i) {
                 if let Some(nav) = sim.nav.as_mut() {
-                    if let Some(sp) = nav.snap(&body, p).filter(|&sp| nav.path(&body, body.p, sp).is_some()) {
-                        return Some(Target::Point(sp));
+                    if let Some(sp) = nav.snap(&body, p) {
+                        if let Some(path) = nav.path(&body, body.p, sp) {
+                            return Some((Target::Point(sp), Some(path)));
+                        }
                     }
                 }
             }
@@ -215,9 +213,6 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
             let mut all_snapped: Vec<(f64, Pt)> = vec![];
             let life = kd.mark_hours * crate::clock::Clock::hour_secs();
             let step = kd.claim_radius_m.max(8.0);
-            // sample along each polygon edge (works equally well on 4-vertex convex Voronoi wards
-            // and finely-tessellated rings) so patrols spread along the whole frontier rather than
-            // piling onto one shared corner vertex
             let n_ring = ring.len();
             let mut samples: Vec<Pt> = Vec::new();
             for idx in 0..n_ring {
@@ -230,11 +225,16 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
                     samples.push(geom::lerp(a, b, t));
                 }
             }
-            for v in samples {
-                if v[0].abs() >= lim || v[1].abs() >= lim {
-                    continue;
-                }
-                let Some(sp) = sim.nav.as_ref().and_then(|n| n.snap(&body, v)) else { continue };
+            // pre-filter samples by O(1) connected-component reachability so unreachable border points are skipped
+            let reachable_samples: Vec<Pt> = {
+                let nav = sim.nav.as_mut()?;
+                samples
+                    .into_iter()
+                    .filter(|v| v[0].abs() < lim && v[1].abs() < lim)
+                    .filter_map(|v| nav.snap(&body, v).filter(|&sp| nav.can_reach(&body, body.p, sp)))
+                    .collect()
+            };
+            for sp in reachable_samples {
                 let dx = sp[0] - anchor[0];
                 let dy = sp[1] - anchor[1];
                 let d2 = dx * dx + dy * dy;
@@ -268,21 +268,20 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
                 all_snapped.into_iter().take(6).map(|(_, p)| p).collect()
             };
             let nav = sim.nav.as_mut()?;
-            // try up to 4 random border candidates so walled courtyards or disconnected blocks are skipped cleanly
             for _ in 0..4 {
                 if pool.is_empty() {
                     break;
                 }
                 let idx = rng.below(pool.len());
                 let cand = pool.swap_remove(idx);
-                if nav.path(&body, body.p, cand).is_some() {
-                    return Some(Target::Point(cand));
+                if let Some(path) = nav.path(&body, body.p, cand) {
+                    return Some((Target::Point(cand), Some(path)));
                 }
             }
             None
         }
-        "food" => act::find_food(sim, i),
-        "water" => act::find_water(sim, i),
+        "food" => act::find_food(sim, i).and_then(just),
+        "water" => act::find_water(sim, i).and_then(just),
         _ => None,
     }
 }
@@ -391,15 +390,18 @@ pub fn think(sim: &mut Sim, i: usize) {
         if going == Some(k) {
             return;
         }
-        if let Some(t) = target(sim, i, &table[k]) {
-            start(sim, i, k, t);
+        if let Some((t, path)) = target(sim, i, &table[k]) {
+            start(sim, i, k, t, path);
             return;
+        } else if table[k].target == "border" {
+            // brief backoff when no border point is reachable from this component
+            sim.agents[i].mind.gave_up.insert(k, now + 30.0);
         }
     }
     sim.agents[i].mind.act = None;
 }
 
-fn start(sim: &mut Sim, i: usize, k: usize, t: Target) {
+fn start(sim: &mut Sim, i: usize, k: usize, t: Target, path: Option<Vec<Pt>>) {
     let a = &def().activity[k];
     sim.agents[i].sheltered = false;
     let inside_now = matches!(t, Target::Inside(b) if sim.agents[i].body.indoor == Some(b));
@@ -414,7 +416,14 @@ fn start(sim: &mut Sim, i: usize, k: usize, t: Target) {
     let m = &mut sim.agents[i].mind;
     m.act = Some(k);
     m.until = None;
-    m.walker = if inside_now { None } else { goal.map(|g| Walker::new(g, gait)) };
+    m.walker = if inside_now {
+        None
+    } else {
+        goal.map(|g| match path {
+            Some(p) => Walker::with_path(g, gait, p),
+            None => Walker::new(g, gait),
+        })
+    };
     m.target = Some(t);
     let d = goal.map_or(0.0, |g| geom::dist(from, g));
     if !(was_same && d < 1.5) {
@@ -637,8 +646,8 @@ fn react(sim: &mut Sim, i: usize, r: &Reaction, nav: &mut Nav, dt: f64) -> Optio
     };
     if r.does == "shoo" && sim.clock.tick % (crate::senses::def().sight.think_s / sim.clock.dt).max(1.0) as u64 == 0 {
         let s = &crate::senses::def().sound;
-        let n = Noise { p: me, indoor: sim.agents[i].body.indoor, db: s.vocal["shout"], t: sim.now(), by: sim.agents[i].id, kind: NoiseKind::Action, kingdom: sim.agents[i].kingdom, threat: None, cue: "chatter" };
-        sim.noises.push(n);
+        let n = Noise::new(me, sim.agents[i].body.indoor, s.vocal["shout"], sim.now(), sim.agents[i].id, NoiseKind::Action, sim.agents[i].kingdom, None, "chatter");
+        sim.noises.push_back(n);
     }
     let mut w = sim.agents[i].mind.chase.take().unwrap_or_else(|| Walker::new(them, gait));
     w.goal = them;
@@ -696,8 +705,8 @@ fn resolve_contact(sim: &mut Sim, i: usize, j: usize, does: &str) {
         "shoo" => {
             let me_id = sim.agents[i].id;
             let s = &crate::senses::def().sound;
-            let n = Noise { p: sim.agents[i].body.p, indoor: sim.agents[i].body.indoor, db: s.vocal["shout"], t: now, by: me_id, kind: NoiseKind::Action, kingdom: sim.agents[i].kingdom, threat: None, cue: "chatter" };
-            sim.noises.push(n);
+            let n = Noise::new(sim.agents[i].body.p, sim.agents[i].body.indoor, s.vocal["shout"], now, me_id, NoiseKind::Action, sim.agents[i].kingdom, None, "chatter");
+            sim.noises.push_back(n);
             sim.agents[j].mind.threat = Some(me_id);
             sim.agents[j].mind.hide_until = now + th.hide_s;
             sim.agents[j].mind.nerve = (sim.agents[j].mind.nerve - kd.contact_nerve).max(0.0);

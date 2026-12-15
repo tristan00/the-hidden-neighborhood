@@ -130,6 +130,29 @@ fn parse(url: &str, head: &[u8], fetch: &dyn Fn(u64, u64) -> Result<Vec<u8>>) ->
     for i in 0..n as usize {
         let e = &ents[i * ent_sz as usize..(i + 1) * ent_sz as usize];
         let tag = rd(e, 0, 2, le) as u16;
+        // only read tags this reader actually inspects; skipping large unused metadata tags avoids
+        // extra HTTP range round trips
+        if !matches!(
+            tag,
+            IMAGE_WIDTH
+                | IMAGE_LENGTH
+                | BITS_PER_SAMPLE
+                | COMPRESSION
+                | STRIP_OFFSETS
+                | ROWS_PER_STRIP
+                | STRIP_BYTE_COUNTS
+                | PREDICTOR
+                | TILE_WIDTH
+                | TILE_LENGTH
+                | TILE_OFFSETS
+                | TILE_BYTE_COUNTS
+                | SAMPLE_FORMAT
+                | MODEL_PIXEL_SCALE
+                | MODEL_TIEPOINT
+                | GEO_KEY_DIRECTORY
+        ) {
+            continue;
+        }
         let ty = rd(e, ENTRY_TYPE_AT, 2, le);
         let count = rd(e, ENTRY_COUNT_AT, l.offset_bytes, le);
         let size = TYPE_BYTES.get(ty as usize).copied().unwrap_or(1);
@@ -201,18 +224,49 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             };
             let blocks_x = iw.div_ceil(bw);
             let mut vals = vec![f32::NAN; (c1 - c0) * (r1 - r0)];
-            let mut wanted = vec![];
+            let mut wanted: Vec<(usize, usize, u64, u64)> = vec![];
             for br in r0 / bh..=((r1.max(1) - 1) / bh) {
                 for bc in c0 / bw..=((c1.max(1) - 1) / bw) {
-                    wanted.push((br, bc, br * blocks_x + bc));
+                    let k = br * blocks_x + bc;
+                    wanted.push((br, bc, offs[k], lens[k]));
                 }
             }
-            let got: Vec<Result<(usize, usize, Vec<u8>)>> = {
+            // sort by file offset and coalesce adjacent/nearby block ranges to replace dozens of
+            // small HTTP Range GETs with a few contiguous fetches
+            wanted.sort_by_key(|x| x.2);
+            const MAX_GAP: u64 = 64 * 1024;
+            const MAX_CHUNK: u64 = 4 * 1024 * 1024;
+            let mut groups: Vec<(u64, u64, Vec<(usize, usize, u64, u64)>)> = vec![];
+            for item in wanted {
+                let end = item.2 + item.3;
+                if let Some(last) = groups.last_mut() {
+                    let new_end = last.1.max(end);
+                    if item.2 <= last.1 + MAX_GAP && new_end - last.0 <= MAX_CHUNK {
+                        last.1 = new_end;
+                        last.2.push(item);
+                        continue;
+                    }
+                }
+                groups.push((item.2, end, vec![item]));
+            }
+            let fetched_groups: Vec<Result<Vec<(usize, usize, Vec<u8>)>>> = {
                 use sources_core::net::NetMap;
-                wanted.net_map(|&(br, bc, k)| Ok((br, bc, fetch_rng(offs[k], lens[k])?)))
+                groups.net_map(|(start, end, items)| {
+                    let buf = fetch_rng(*start, end - start)?;
+                    let mut out = Vec::with_capacity(items.len());
+                    for &(br, bc, off, len) in items {
+                        let lo = (off - start) as usize;
+                        let hi = lo + len as usize;
+                        out.push((br, bc, buf[lo..hi].to_vec()));
+                    }
+                    Ok(out)
+                })
             };
-            for g in got {
-                let (br, bc, raw) = g?;
+            let mut got = Vec::new();
+            for g in fetched_groups {
+                got.extend(g?);
+            }
+            for (br, bc, raw) in got {
                 let mut dec = vec![];
                 if comp == DEFLATE || comp == DEFLATE_OLD {
                     ZlibDecoder::new(&raw[..]).read_to_end(&mut dec)?;

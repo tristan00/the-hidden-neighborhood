@@ -62,7 +62,7 @@ pub fn build(defs: &Defs, td: &TreeDef, fd: &FloraDef, t: &Tree, k: &Key, season
     let solid = vec![true; pieces.len()];
     let sky_map = {
         let meshes: Vec<&render_kit::Mesh> = pieces.iter().map(|p| &p.mesh).collect();
-        occlusion::bake_map(&meshes, &solid, &defs.light.occlusion)
+        occlusion::bake_map(&meshes, &solid, &defs.light.occlusion, None)
     };
     let mut by_row: BTreeMap<String, (render_kit::Mesh, Vec<f32>)> = BTreeMap::new();
     for (mut p, row) in pieces.into_iter().zip(rows) {

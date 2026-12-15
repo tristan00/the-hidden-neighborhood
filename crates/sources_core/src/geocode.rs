@@ -7,7 +7,13 @@ use map::defs;
 use crate::net::{self, urlenc};
 use anyhow::{Context, Result};
 use serde::Deserialize;
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+static GEO_DEF: OnceLock<GeoDef> = OnceLock::new();
+fn geo_def() -> &'static GeoDef {
+    defs::once(&GEO_DEF, "geocoder")
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,14 +59,19 @@ struct Forward {
 }
 
 /// one reverse lookup at a time in a build: sources that need the place's names ask together, and
-/// the first answer (cached) serves the rest
-static REVERSE: Mutex<()> = Mutex::new(());
+/// the first answer (cached in memory and on disk) serves the rest
+static REVERSE: OnceLock<Mutex<HashMap<(i64, i64), Vec<String>>>> = OnceLock::new();
 
 /// names of the places a point lies in (town, county, state, ...), smallest first, cached
 pub fn place_names(lat: f64, lon: f64) -> Result<Vec<String>> {
-    let d: GeoDef = defs::load("geocoder")?;
+    let key = ((lat * 10_000.0).round() as i64, (lon * 10_000.0).round() as i64);
+    let cache = REVERSE.get_or_init(Default::default);
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(hit) = guard.get(&key) {
+        return Ok(hit.clone());
+    }
+    let d = geo_def();
     let path = |r: &Reverse| net::cache_root().join("geocode").join(format!("rev_{}_{lat:.4}_{lon:.4}.json", r.name));
-    let _one = REVERSE.lock().unwrap_or_else(|e| e.into_inner());
     // a cached answer from any geocoder first, then each geocoder in turn
     let cached = d.reverse.iter().find(|r| path(r).exists());
     let mut errors = vec![];
@@ -85,6 +96,7 @@ pub fn place_names(lat: f64, lon: f64) -> Result<Vec<String>> {
             }
         }
     }
+    guard.insert(key, out.clone());
     Ok(out)
 }
 

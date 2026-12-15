@@ -99,8 +99,10 @@ fn raster_tri(t: &[[f32; 3]], x0: f64, y0: f64, inv_cell: f64, step: f64, nx: us
     }
 }
 
-/// the raster of the solid meshes, sampled every half cell over each triangle
-fn raster(solids: &[&Mesh], cell: f64, parallel: bool) -> Option<Raster> {
+/// the raster of the solid meshes, sampled every half cell over each triangle;
+/// when `bound` is `Some(limit)`, clamps the raster to `[-limit, +limit]` so distant backdrop
+/// geometry does not bloat the 1 m height grid
+fn raster(solids: &[&Mesh], cell: f64, bound: Option<f64>, parallel: bool) -> Option<Raster> {
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
     let mut top = f64::MIN;
     for m in solids {
@@ -109,13 +111,25 @@ fn raster(solids: &[&Mesh], cell: f64, parallel: bool) -> Option<Raster> {
         hi = [hi[0].max(b[0] as f64), hi[1].max(b[1] as f64)];
         top = top.max(b[2] as f64);
     }
-    if lo[0] > hi[0] {
+    if let Some(lim) = bound {
+        lo = [lo[0].max(-lim), lo[1].max(-lim)];
+        hi = [hi[0].min(lim), hi[1].min(lim)];
+    }
+    if lo[0] > hi[0] || lo[1] > hi[1] {
         return None;
     }
     let (nx, ny) = (((hi[0] - lo[0]) / cell).ceil() as usize + 1, ((hi[1] - lo[1]) / cell).ceil() as usize + 1);
     let step = cell * 0.5;
     let inv_cell = 1.0 / cell;
     let (x0, y0) = (lo[0], lo[1]);
+    let (x1, y1) = (hi[0], hi[1]);
+    let in_bounds = |t: &[[f32; 3]]| -> bool {
+        let tx0 = t[0][0].min(t[1][0]).min(t[2][0]) as f64;
+        let tx1 = t[0][0].max(t[1][0]).max(t[2][0]) as f64;
+        let ty0 = t[0][1].min(t[1][1]).min(t[2][1]) as f64;
+        let ty1 = t[0][1].max(t[1][1]).max(t[2][1]) as f64;
+        tx1 >= x0 && tx0 <= x1 && ty1 >= y0 && ty0 <= y1
+    };
     let z: Vec<f32> = if parallel {
         // order-preserving f32 <-> u32 encoding for lock-free atomic max into one shared raster
         let to_ord = |v: f32| -> u32 {
@@ -131,6 +145,9 @@ fn raster(solids: &[&Mesh], cell: f64, parallel: bool) -> Option<Raster> {
         solids.par_iter().for_each(|m| {
             m.positions.par_chunks(3 * 4096).for_each(|chunk| {
                 for t in chunk.chunks_exact(3) {
+                    if bound.is_some() && !in_bounds(t) {
+                        continue;
+                    }
                     raster_tri(t, x0, y0, inv_cell, step, nx, ny, |idx, vz| {
                         let ord = to_ord(vz);
                         let slot = &atomic_z[idx];
@@ -146,6 +163,9 @@ fn raster(solids: &[&Mesh], cell: f64, parallel: bool) -> Option<Raster> {
         let mut z = vec![f32::MIN; nx * ny];
         for m in solids {
             for t in m.positions.chunks_exact(3) {
+                if bound.is_some() && !in_bounds(t) {
+                    continue;
+                }
                 raster_tri(t, x0, y0, inv_cell, step, nx, ny, |idx, vz| {
                     if vz > z[idx] {
                         z[idx] = vz;
@@ -245,20 +265,28 @@ impl SkyMap {
 
 /// bake the sky seen at every unique `(cell, quantized normal)` of `meshes`; runs serially for
 /// small meshes (such as per-tree background jobs already inside a rayon worker) to avoid nested
-/// parallelism overhead
-pub fn bake_map(meshes: &[&Mesh], solid: &[bool], d: &OcclusionDef) -> SkyMap {
+/// parallelism overhead. When `half_bound` is `Some(half)`, skips sky baking for distant backdrop
+/// vertices beyond the map square (they default to `1.0`).
+pub fn bake_map(meshes: &[&Mesh], solid: &[bool], d: &OcclusionDef, half_bound: Option<f64>) -> SkyMap {
     let inv_cell = 1.0 / d.cell;
     let total_verts: usize = meshes.iter().map(|m| m.positions.len()).sum();
     let parallel = total_verts >= 65_536;
     let solids: Vec<&Mesh> = meshes.iter().zip(solid).filter(|(_, s)| **s).map(|(m, _)| *m).collect();
-    let Some(r) = raster(&solids, d.cell, parallel) else {
+    let raster_lim = half_bound.map(|h| h + d.reach);
+    let Some(r) = raster(&solids, d.cell, raster_lim, parallel) else {
         return SkyMap { inv_cell, seen: FastMap::default() };
     };
     let rays = hemisphere_rays(d);
+    let vert_lim = half_bound.map(|h| (h + d.cell) as f32);
     if !parallel {
         let mut seen: FastMap<Key, f32> = FastMap::default();
         for m in meshes {
             for (p, n) in m.positions.iter().zip(&m.normals) {
+                if let Some(lim) = vert_lim {
+                    if p[0].abs() > lim || p[1].abs() > lim {
+                        continue;
+                    }
+                }
                 let k = cell_key(inv_cell, p, n);
                 seen.entry(k).or_insert_with(|| sky_seen(&r, p.map(|v| v as f64), n.map(|v| v as f64), d, &rays) as f32);
             }
@@ -274,6 +302,11 @@ pub fn bake_map(meshes: &[&Mesh], solid: &[bool], d: &OcclusionDef) -> SkyMap {
         .map(|(ps, ns)| {
             let mut local: FastMap<Key, ([f64; 3], [f64; 3])> = FastMap::default();
             for (p, n) in ps.iter().zip(ns) {
+                if let Some(lim) = vert_lim {
+                    if p[0].abs() > lim || p[1].abs() > lim {
+                        continue;
+                    }
+                }
                 local.entry(cell_key(inv_cell, p, n)).or_insert_with(|| (p.map(|v| v as f64), n.map(|v| v as f64)));
             }
             local

@@ -551,24 +551,34 @@ pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
     let can_tip_mass = a.body.t.mass >= def().tip_kg;
     let mut best_local: Option<(f64, Target)> = None;
     let mut best_wide: Option<(f64, Target)> = None;
-    let mut consider = |q: Pt, muffled: bool, tgt: Target| {
-        let dist = geom::dist(p, q);
+    let consider = |best_local: &mut Option<(f64, Target)>, best_wide: &mut Option<(f64, Target)>, q: Pt, dist: f64, muffled: bool, tgt: Target| {
         let local_lim = if muffled { open_lim * closed_share } else { open_lim };
         let wide_lim = if muffled { wide_open_lim * closed_share } else { wide_open_lim };
         if dist > wide_lim {
             return;
         }
         let wide = dist > local_lim;
+        if wide && best_local.is_some() {
+            return;
+        }
+        let base_sc = dist + if wide { kd.rival_turf_penalty_m * 0.5 } else { 0.0 };
+        let slot = if wide { best_wide } else { best_local };
+        if slot.as_ref().is_some_and(|(bs, _)| base_sc >= *bs) {
+            return;
+        }
         let risk = kingdom::spot_risk(sim, i, q);
         if risk >= 0.75 && !desperate {
+            return;
+        }
+        let sc_no_turf = base_sc + risk * kd.risk_weight_m;
+        if slot.as_ref().is_some_and(|(bs, _)| sc_no_turf >= *bs) {
             return;
         }
         let turf_pen = match (a.kingdom, kingdom::controller_at(sim, q)) {
             (Some(my), Some(ctrl)) if ctrl != my => kd.rival_turf_penalty_m,
             _ => 0.0,
         };
-        let sc = dist + risk * kd.risk_weight_m + turf_pen + if wide { kd.rival_turf_penalty_m * 0.5 } else { 0.0 };
-        let slot = if wide { &mut best_wide } else { &mut best_local };
+        let sc = sc_no_turf + turf_pen;
         if slot.as_ref().is_none_or(|(bs, _)| sc < *bs) {
             *slot = Some((sc, tgt));
         }
@@ -581,22 +591,35 @@ pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
         }
         let dx = p[0] - t.p[0];
         let dy = p[1] - t.p[1];
-        if dx * dx + dy * dy > wide_open_lim2 {
+        let d2 = dx * dx + dy * dy;
+        if d2 > wide_open_lim2 {
             continue;
         }
         let d = sim.thing_defs[k];
+        if !(t.tipped || t.lid <= open_cap || (d.tips && can_tip_mass)) || !a.body.t.diet.iter().any(|x| *x == d.food) {
+            continue;
+        }
+        let muffled = t.lid > 0 && !t.tipped;
+        let dist = d2.sqrt();
+        let local_lim = if muffled { open_lim * closed_share } else { open_lim };
+        let wide = dist > local_lim;
+        if wide && best_local.is_some() {
+            continue;
+        }
+        let base_sc = dist + if wide { kd.rival_turf_penalty_m * 0.5 } else { 0.0 };
+        let cur_best = if wide { &best_wide } else { &best_local };
+        if cur_best.as_ref().is_some_and(|(bs, _)| base_sc >= *bs) {
+            continue;
+        }
         let stand_z = if t.indoor.is_some() { a.body.z } else { sim.solids.ground(t.p) };
-        if (t.tipped || t.lid <= open_cap || (d.tips && can_tip_mass))
-            && a.body.t.diet.iter().any(|x| *x == d.food)
-            && reaches_height(&a.body, stand_z, t, d)
-            && (t.indoor.is_some() || sim.nav.as_ref().is_none_or(|n| n.snap(&a.body, t.p).is_some()))
-        {
-            consider(t.p, t.lid > 0 && !t.tipped, Target::Thing(k));
+        if reaches_height(&a.body, stand_z, t, d) && (t.indoor.is_some() || sim.nav.as_ref().is_none_or(|n| n.snap(&a.body, t.p).is_some())) {
+            consider(&mut best_local, &mut best_wide, t.p, dist, muffled, Target::Thing(k));
         }
     }
     for (idx, dr) in sim.drops.iter().enumerate() {
         if a.body.t.diet.iter().any(|x| *x == dr.food) {
-            consider(dr.p, dr.muffled_for(a.kingdom), Target::Drop(idx));
+            let dist = geom::dist(p, dr.p);
+            consider(&mut best_local, &mut best_wide, dr.p, dist, dr.muffled_for(a.kingdom), Target::Drop(idx));
         }
     }
     if let Some((_, tgt)) = best_local {
@@ -645,8 +668,8 @@ pub fn find_water(sim: &Sim, i: usize) -> Option<Target> {
 
 fn noise(sim: &mut Sim, i: usize, db: f64, cue: &'static str) {
     let a = &sim.agents[i];
-    let n = Noise { p: a.body.p, indoor: a.body.indoor, db, t: sim.now(), by: a.id, kind: NoiseKind::Action, kingdom: a.kingdom, threat: None, cue };
-    sim.noises.push(n);
+    let n = Noise::new(a.body.p, a.body.indoor, db, sim.now(), a.id, NoiseKind::Action, a.kingdom, None, cue);
+    sim.noises.push_back(n);
 }
 
 /// tip thing k over (a loud knock; its lid no longer holds)
@@ -763,11 +786,12 @@ pub fn eat_drop(sim: &mut Sim, i: usize, d: usize) -> bool {
             kingdom::adjust_trust(sim, i, giver, kingdom::def().gift_trust_gain);
         }
     }
-    let t = sim.agents[i].body.t.clone();
-    sim.agents[i].vitals.eat(&t, dr.kcal);
-    sim.agents[i].next_eat = sim.now() + def().eat_cooldown_s;
-    let name = sim.agents[i].name.clone();
-    if !dr.buried {
+    let next_eat = sim.now() + def().eat_cooldown_s;
+    let a = &mut sim.agents[i];
+    a.vitals.eat(&a.body.t, dr.kcal);
+    a.next_eat = next_eat;
+    if !dr.buried && sim.watch {
+        let name = sim.agents[i].name.clone();
         sim.note(format!("{name} eats dropped food"));
     }
     true
@@ -780,11 +804,14 @@ pub fn eat(sim: &mut Sim, i: usize, k: usize) -> bool {
     }
     let kcal = sim.thing_defs[k].kcal;
     sim.things[k].food -= 1;
-    let t = sim.agents[i].body.t.clone();
-    sim.agents[i].vitals.eat(&t, kcal);
-    sim.agents[i].next_eat = sim.now() + def().eat_cooldown_s;
-    let s = format!("{} eats from {} {k}", sim.agents[i].name, sim.things[k].kind);
-    sim.note(s);
+    let next_eat = sim.now() + def().eat_cooldown_s;
+    let a = &mut sim.agents[i];
+    a.vitals.eat(&a.body.t, kcal);
+    a.next_eat = next_eat;
+    if sim.watch {
+        let s = format!("{} eats from {} {k}", sim.agents[i].name, sim.things[k].kind);
+        sim.note(s);
+    }
     true
 }
 

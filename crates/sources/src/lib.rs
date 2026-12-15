@@ -264,6 +264,28 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
                 done(m, Some((r, t.elapsed())), None);
             });
         }
+        // claim readers run in the same scope, starting as soon as every source in `m.reads` finishes
+        let known_ids: std::collections::BTreeSet<&str> = all.iter().map(|p| p.id.as_str()).collect();
+        for m in &readers {
+            let wait: Vec<String> = m.reads.iter().filter(|id| known_ids.contains(id.as_str())).cloned().collect();
+            sc.spawn(move || {
+                let g = cv.wait_while(st.lock().unwrap(), |s| !wait.iter().all(|i| s.finished.contains(i))).unwrap();
+                let given: Vec<Claim> = g
+                    .results
+                    .iter()
+                    .filter(|(p, _, _)| m.reads.contains(&p.id))
+                    .flat_map(|(_, r, _)| match r {
+                        Ok(Got::Claims(cs, ..)) => cs.as_slice(),
+                        _ => &[],
+                    })
+                    .cloned()
+                    .collect();
+                drop(g);
+                let t = Instant::now();
+                let r = fetch_one(m, proj, half, &[], &given);
+                done(m, Some((r, t.elapsed())), None);
+            });
+        }
     });
     let st = st.into_inner().unwrap();
     for (id, why) in &st.skipped {
@@ -329,23 +351,6 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     f.rasters = rp.into_iter().map(|(_, r)| r).collect();
     if f.rasters.len() < before {
         ledger.gap("rasters given by more than one source (the higher priority, then the finest, kept)", dropped.join("; "));
-    }
-    let read: Mutex<Vec<(Manifest, Result<Got>, std::time::Duration)>> = Mutex::new(vec![]);
-    std::thread::scope(|sc| {
-        for m in &readers {
-            let (read, f) = (&read, &f);
-            sc.spawn(move || {
-                let t = Instant::now();
-                let given: Vec<Claim> = f.facts.iter().chain(&f.evidence).filter(|c| m.reads.contains(&c.source)).cloned().collect();
-                let r = fetch_one(m, proj, half, &[], &given);
-                read.lock().unwrap().push((m.clone(), r, t.elapsed()));
-            });
-        }
-    });
-    let mut rs = read.into_inner().unwrap();
-    rs.sort_by(|a, b| a.0.id.cmp(&b.0.id));
-    for (m, r, t) in rs {
-        take(&mut f, &mut prio, ledger, &mut failed, m, r, t);
     }
     for m in joins {
         let t = Instant::now();

@@ -171,21 +171,42 @@ pub fn place(it: &mut Interior, d: &Def, hall: &str, step: f64, pass: f64, fille
         let rooms = |l: &Level| polys(l, |r| r.kind != "bathroom");
         // a flight up to each part of the upper floor (a wing over its own part of the floor below
         // gets its own stair): on multi-dwelling storeys, keep stairs in shared halls/rooms so a
-        // building's staircase never lands inside a private dwelling
-        let (sh, sr) = (gx::clean(shared_halls(a).intersection(&shared_halls(b))), gx::clean(shared_rooms(a).intersection(&shared_rooms(b))));
-        let (hh, rr) = (gx::clean(halls(a).intersection(&halls(b))), gx::clean(rooms(a).intersection(&rooms(b))));
+        // building's staircase never lands inside a private dwelling. Compute coarser fallback
+        // tiers lazily since most buildings fit in tier 1 (`sh`).
         let parts = gx::poly_of(&b.outline);
+        let multi_part = parts.0.len() > 1;
+        let split_shared = has_shared(a) || has_shared(b);
+        let mut sh_cache: Option<MultiPolygon> = None;
+        let mut sr_cache: Option<MultiPolygon> = None;
+        let mut hh_cache: Option<MultiPolygon> = None;
+        let mut rr_cache: Option<MultiPolygon> = None;
         let mut climbs = vec![];
-        for part in &parts.0 {
-            let part = gx::mp(part.clone());
-            let found = fit(&gx::inter(&sh, &part), dz, d, step, pass)
-                .or_else(|| fit(&gx::inter(&sr, &part), dz, d, step, pass))
-                .or_else(|| fit(&gx::inter(&sh, &part), dz, d, step, 0.0))
-                .or_else(|| fit(&gx::inter(&sr, &part), dz, d, step, 0.0))
-                .or_else(|| fit(&gx::inter(&hh, &part), dz, d, step, pass))
-                .or_else(|| fit(&gx::inter(&rr, &part), dz, d, step, pass))
-                .or_else(|| fit(&gx::inter(&hh, &part), dz, d, step, 0.0))
-                .or_else(|| fit(&gx::inter(&rr, &part), dz, d, step, 0.0));
+        for part_poly in &parts.0 {
+            let part = multi_part.then(|| gx::mp(part_poly.clone()));
+            let fit_in = |m: &MultiPolygon, p_pass: f64| -> Option<(Pt, Vec<Pt>, Pt)> {
+                match &part {
+                    Some(p) => fit(&gx::inter(m, p), dz, d, step, p_pass),
+                    None => fit(m, dz, d, step, p_pass),
+                }
+            };
+            let sh = sh_cache.get_or_insert_with(|| gx::clean(shared_halls(a).intersection(&shared_halls(b))));
+            let mut found = fit_in(sh, pass);
+            if found.is_none() {
+                let sr = sr_cache.get_or_insert_with(|| gx::clean(shared_rooms(a).intersection(&shared_rooms(b))));
+                found = fit_in(sr, pass)
+                    .or_else(|| fit_in(sh, 0.0))
+                    .or_else(|| fit_in(sr, 0.0));
+                if found.is_none() && split_shared {
+                    let hh = hh_cache.get_or_insert_with(|| gx::clean(halls(a).intersection(&halls(b))));
+                    found = fit_in(hh, pass);
+                    if found.is_none() {
+                        let rr = rr_cache.get_or_insert_with(|| gx::clean(rooms(a).intersection(&rooms(b))));
+                        found = fit_in(rr, pass)
+                            .or_else(|| fit_in(hh, 0.0))
+                            .or_else(|| fit_in(rr, 0.0));
+                    }
+                }
+            }
             match found {
                 Some((from, via, to)) => climbs.push((from, via, to)),
                 None => gaps += 1,

@@ -57,7 +57,10 @@ impl Crowns {
         Crowns { near, r, max }
     }
     pub fn hides(&self, q: P) -> bool {
-        self.near.within(q, self.max).into_iter().any(|i| gx::dist(self.near.pts[i], q) <= self.r[i])
+        if self.r.is_empty() {
+            return false;
+        }
+        self.near.any_within(q, self.max, |i, d2| d2 <= self.r[i] * self.r[i])
     }
     /// whether most of a line lies under crowns
     pub fn hides_line(&self, l: &[P], step: f64) -> bool {

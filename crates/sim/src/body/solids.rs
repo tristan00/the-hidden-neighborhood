@@ -102,6 +102,8 @@ pub struct Solids {
     /// compact CSR of sight-blocking (`see_through < 1.0`) static solids per cell
     sight_offsets: Vec<u32>,
     sight_items: Vec<u32>,
+    /// indices into `list` of linear barriers and gates (for fast fence-crossing checks)
+    pub barriers: Vec<usize>,
     building_solid: Vec<Option<usize>>,
 }
 
@@ -370,7 +372,12 @@ impl Solids {
                 }
             }
         }
-        Solids { list, dynamic: vec![], water, water_bb, terrain, cell, inv_cell, origin: lo, n, cell_offsets, cell_items, sight_offsets, sight_items, building_solid }
+        let barriers: Vec<usize> = list
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| (matches!(s.form, Form::Line { .. }) && matches!(s.owner, Owner::Barrier(_) | Owner::Gate(_))).then_some(i))
+            .collect();
+        Solids { list, dynamic: vec![], water, water_bb, terrain, cell, inv_cell, origin: lo, n, cell_offsets, cell_items, sight_offsets, sight_items, barriers, building_solid }
     }
 
     #[inline]
@@ -482,16 +489,13 @@ impl Solids {
             if p[0] + b.r < bb[0] || p[0] - b.r > bb[2] || p[1] + b.r < bb[1] || p[1] - b.r > bb[3] {
                 return;
             }
-            let (q, d) = Self::closest(s, p);
             let is_home = matches!(s.owner, Owner::Building(k) if b.indoor == Some(k));
-            let top = match s.owner {
-                Owner::Building(_) => Self::roof_z(s, q),
-                _ => s.top,
-            };
-            // a top the body stands above is not in its way
+            // on the outline (boundary point q), roof_z(s, q) == s.top, so reject above-top solids before closest()
+            let top = s.top;
             if top <= b.z0 && !is_home {
                 return;
             }
+            let (q, d) = Self::closest(s, p);
             let (pen, normal) = if is_home {
                 // inside: the walls hold it in, except at a door
                 (b.r + d, geom::norm(geom::sub(q, p)))
@@ -529,7 +533,7 @@ impl Solids {
             if p[0] + pad < bb[0] || p[0] - pad > bb[2] || p[1] + pad < bb[1] || p[1] - pad > bb[3] {
                 return;
             }
-            if s.top > limit && !matches!(s.owner, Owner::Building(_)) {
+            if s.top > limit {
                 return;
             }
             let z = match &s.form {
@@ -550,12 +554,21 @@ impl Solids {
     /// (buildings always; barriers and things that light does not pass); returns the share of the
     /// view left (1 clear, 0 blocked). Uses DDA grid traversal with early exit on opaque hits.
     pub fn clear(&self, a: Pt, za: f64, b: Pt, zb: f64, ignore: Option<usize>) -> f64 {
-        let mut left = 1.0;
-        let mut seen_partial: Vec<usize> = Vec::new();
+        self.clear_pair(a, za, b, zb, zb, ignore).0
+    }
+
+    /// single-pass DDA visibility along the same XY segment to two target heights `zb1` and `zb2`
+    /// (e.g. target top and mid-body). Shares all 2D cell traversal and segment-crossing work.
+    pub fn clear_pair(&self, a: Pt, za: f64, b: Pt, zb1: f64, zb2: f64, ignore: Option<usize>) -> (f64, f64) {
+        let two = zb1 != zb2;
+        let mut left1 = 1.0;
+        let mut left2 = if two { 1.0 } else { 0.0 };
+        let mut seen1: Vec<usize> = Vec::new();
+        let mut seen2: Vec<usize> = Vec::new();
         let (ax0, ax1) = (a[0].min(b[0]), a[0].max(b[0]));
         let (ay0, ay1) = (a[1].min(b[1]), a[1].max(b[1]));
-        let (z_lo, z_hi) = (za.min(zb), za.max(zb));
-        let test = |i: usize, left: &mut f64, seen_partial: &mut Vec<usize>| -> bool {
+        let (z_lo, z_hi) = (za.min(zb1).min(zb2), za.max(zb1).max(zb2));
+        let test = |i: usize, left1: &mut f64, left2: &mut f64, seen1: &mut Vec<usize>, seen2: &mut Vec<usize>| -> bool {
             let s = self.get(i);
             if Some(i) == ignore || s.see_through >= 1.0 {
                 return false;
@@ -576,30 +589,43 @@ impl Solids {
                 Form::Line { a: p, b: q, .. } => geom::seg_cross(a, b, *p, *q).map(|x| x.0),
                 Form::Disc { c, r } => {
                     let (q, t) = geom::seg_closest(*c, a, b);
-                    (geom::dist(q, *c) < *r && t > 0.0 && t < 1.0).then_some(t)
+                    let dx = q[0] - c[0];
+                    let dy = q[1] - c[1];
+                    (dx * dx + dy * dy < r * r && t > 0.0 && t < 1.0).then_some(t)
                 }
             };
             if let Some(t) = cross {
-                let z = za + (zb - za) * t;
-                let top = if matches!(s.owner, Owner::Building(_)) { s.ridge } else { s.top };
-                if z < top && z > s.base {
-                    if s.see_through <= 0.0 {
-                        *left = 0.0;
-                        return true;
-                    }
-                    if !seen_partial.contains(&i) {
-                        seen_partial.push(i);
-                        *left *= s.see_through;
+                if *left1 > 0.0 {
+                    let z1 = za + (zb1 - za) * t;
+                    if z1 < top && z1 > s.base {
+                        if s.see_through <= 0.0 {
+                            *left1 = 0.0;
+                        } else if !seen1.contains(&i) {
+                            seen1.push(i);
+                            *left1 *= s.see_through;
+                        }
                     }
                 }
+                if two && *left2 > 0.0 {
+                    let z2 = za + (zb2 - za) * t;
+                    if z2 < top && z2 > s.base {
+                        if s.see_through <= 0.0 {
+                            *left2 = 0.0;
+                        } else if !seen2.contains(&i) {
+                            seen2.push(i);
+                            *left2 *= s.see_through;
+                        }
+                    }
+                }
+                return *left1 == 0.0 && *left2 == 0.0;
             }
             false
         };
         // check dynamic solids (usually 0..a few vehicles) first
         let base = self.list.len();
         for k in 0..self.dynamic.len() {
-            if test(base + k, &mut left, &mut seen_partial) {
-                return 0.0;
+            if test(base + k, &mut left1, &mut left2, &mut seen1, &mut seen2) {
+                return (0.0, 0.0);
             }
         }
         // 2D DDA across the static grid from a to b
@@ -630,8 +656,8 @@ impl Solids {
         for _ in 0..max_steps {
             if gx >= 0 && gy >= 0 && (gx as usize) < self.n[0] && (gy as usize) < self.n[1] {
                 for &idx in self.sight_slice(gy as usize * self.n[0] + gx as usize) {
-                    if test(idx as usize, &mut left, &mut seen_partial) {
-                        return 0.0;
+                    if test(idx as usize, &mut left1, &mut left2, &mut seen1, &mut seen2) {
+                        return (0.0, 0.0);
                     }
                 }
             }
@@ -648,8 +674,8 @@ impl Solids {
                 for &(cx, cy) in &[(gx + step_x, gy), (gx, gy + step_y)] {
                     if cx >= 0 && cy >= 0 && (cx as usize) < self.n[0] && (cy as usize) < self.n[1] {
                         for &idx in self.sight_slice(cy as usize * self.n[0] + cx as usize) {
-                            if test(idx as usize, &mut left, &mut seen_partial) {
-                                return 0.0;
+                            if test(idx as usize, &mut left1, &mut left2, &mut seen1, &mut seen2) {
+                                return (0.0, 0.0);
                             }
                         }
                     }
@@ -660,6 +686,6 @@ impl Solids {
                 gy += step_y;
             }
         }
-        left
+        (left1, if two { left2 } else { left1 })
     }
 }

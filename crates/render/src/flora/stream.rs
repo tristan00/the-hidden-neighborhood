@@ -8,7 +8,7 @@
 use super::{place, upload, Flora};
 use crate::camera::controls::View;
 use crate::defs::Defs;
-use crate::material::Table;
+use crate::material::{Table, World};
 use crate::TheMap;
 use bevy::camera::visibility::VisibilityRange;
 use bevy::prelude::*;
@@ -24,8 +24,10 @@ pub fn stream(
     mut commands: Commands,
     view: Res<View>,
     defs: Res<Defs>,
-    table: Res<Table>,
+    mut table: ResMut<Table>,
     map: Res<TheMap>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<World>>,
     mut meshes: ResMut<Assets<Mesh>>,
     flora: Option<ResMut<Flora>>,
     mut last_cam: Local<Option<[f64; 2]>>,
@@ -57,7 +59,7 @@ pub fn stream(
         if m.detail != Detail::Far && !f.asked.contains(&(m.key.clone(), m.detail)) {
             continue;
         }
-        let (k, parts) = upload(m, &table, &mut meshes);
+        let (k, parts) = upload(m, &defs, &mut table, &mut images, &mut materials, &mut meshes);
         f.models.insert(k, parts);
         built_this_frame += 1;
         uploaded = true;

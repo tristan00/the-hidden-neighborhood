@@ -194,6 +194,9 @@ pub fn run(w: &mut World) -> Result<()> {
                 }
                 let stated = w.map.streets.get(e.street).map(|s| s.surface.as_str()).unwrap_or("");
                 if stated.is_empty() {
+                    if w.cover.is_none() && usual == d.carriage {
+                        return EdgeSurf::Usual(usual.clone(), gx::empty());
+                    }
                     let strip = gx::strip(&e.pts, e.hw[0], e.hw[1]);
                     let piece = gx::inter(&strip, &gx::parts_near(&carriage, &strip));
                     match crate::street_tone::seen_material(w, &d.tone, &piece).and_then(|m| kind_of(&m)) {

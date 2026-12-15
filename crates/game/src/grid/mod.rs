@@ -137,9 +137,14 @@ impl Grid {
             def: d.clone(),
         };
         if let Some(t) = &map.terrain {
-            for k in 0..len {
-                g.floor[k] = t.at(f.centre(k)) as f32;
-            }
+            use rayon::prelude::*;
+            let (x0, y0, cell, nx) = (f.x0, f.y0, f.cell, f.nx);
+            g.floor.par_chunks_mut(nx).enumerate().for_each(|(j, row)| {
+                let y = y0 + (j as f64 + 0.5) * cell;
+                for (i, dst) in row.iter_mut().enumerate() {
+                    *dst = t.at([x0 + (i as f64 + 0.5) * cell, y]) as f32;
+                }
+            });
         }
         for (i, l) in map.lots.iter().enumerate() {
             cells_in(&f, &l.rings, |k| g.lot[k] = i as u32 + 1);
@@ -161,17 +166,38 @@ impl Grid {
             });
         }
         let cw = ci(&d.carriageway)?;
-        for s in &map.streets {
-            if s.half[0] + s.half[1] <= 0.0 {
-                continue;
-            }
-            let line: Vec<gx::P> = s.line.iter().map(|p| gx::P { x: p[0], y: p[1] }).collect();
-            let rings = gx::rings_of(&gx::strip(&line, s.half[0], s.half[1]));
-            let drive = d.drive_streets.contains(&s.class);
-            cells_in(&f, &rings, |k| {
+        // compute street carriageway and passage strips once in parallel (reusing carriageway strip
+        // as passage strip whenever the street is already at least passage_half wide on both sides)
+        let street_strips: Vec<(Option<Vec<Vec<Pt>>>, Option<Vec<Vec<Pt>>>, bool)> = {
+            use rayon::prelude::*;
+            map.streets
+                .par_iter()
+                .map(|s| {
+                    let has_cw = s.half[0] + s.half[1] > 0.0;
+                    let has_line = s.line.len() > 1;
+                    if !has_cw && !has_line {
+                        return (None, None, false);
+                    }
+                    let line: Vec<gx::P> = s.line.iter().map(|p| gx::P { x: p[0], y: p[1] }).collect();
+                    let cw_rings = has_cw.then(|| gx::rings_of(&gx::strip(&line, s.half[0], s.half[1])));
+                    let (pl, pr) = (s.half[0].max(d.passage_half), s.half[1].max(d.passage_half));
+                    let pass_rings = if !has_line {
+                        None
+                    } else if has_cw && pl == s.half[0] && pr == s.half[1] {
+                        None // reuse cw_rings directly below
+                    } else {
+                        Some(gx::rings_of(&gx::strip(&line, pl, pr)))
+                    };
+                    (cw_rings, pass_rings, d.drive_streets.contains(&s.class))
+                })
+                .collect()
+        };
+        for (cw_rings, _, drive) in &street_strips {
+            let Some(rings) = cw_rings else { continue };
+            cells_in(&f, rings, |k| {
                 g.class[k] = cw;
                 g.road[k] = true;
-                g.drive[k] = drive;
+                g.drive[k] = *drive;
             });
         }
         // a street surface on no lot that meets a carriageway is carriageway too: junction cores and
@@ -227,11 +253,12 @@ impl Grid {
         }
         // a way the map draws through a building runs through a passage in it (OSM
         // tunnel=building_passage, covered=yes, archways): its strip stays open under the building
-        for s in map.streets.iter().filter(|s| s.line.len() > 1) {
-            let line: Vec<gx::P> = s.line.iter().map(|p| gx::P { x: p[0], y: p[1] }).collect();
-            let (l, r) = (s.half[0].max(d.passage_half), s.half[1].max(d.passage_half));
-            let rings = gx::rings_of(&gx::strip(&line, l, r));
-            cells_in(&f, &rings, |k| {
+        for (s, (cw_rings, pass_rings, _)) in map.streets.iter().zip(&street_strips) {
+            if s.line.len() <= 1 {
+                continue;
+            }
+            let Some(rings) = pass_rings.as_ref().or(cw_rings.as_ref()) else { continue };
+            cells_in(&f, rings, |k| {
                 if g.bld[k] != 0 && g.top[k] > 0.0 {
                     g.top[k] = 0.0;
                     g.passage[k] = true;
@@ -279,13 +306,28 @@ impl Grid {
 
     /// cells by class and by what blocks them, for the layer's summary
     pub fn counts(&self) -> BTreeMap<String, usize> {
-        let mut c: BTreeMap<String, usize> = BTreeMap::new();
+        let mut by_class = vec![0usize; self.classes.len()];
+        let (mut building, mut barrier, mut gate, mut drive, mut rail, mut passage, mut solid, mut cover) = (0usize, 0, 0, 0, 0, 0, 0, 0);
         for k in 0..self.f.len() {
-            *c.entry(format!("class:{}", self.class_name(k))).or_default() += 1;
-            for (name, on) in [("building", self.bld[k] != 0), ("barrier", self.bar[k] != 0), ("gate", self.gate[k] != 0), ("drive", self.drive[k]), ("rail", self.rail[k]), ("passage", self.passage[k]), ("solid", self.top[k] > 0.0), ("cover", self.cover[k] > 0.0)] {
-                if on {
-                    *c.entry(name.to_string()).or_default() += 1;
-                }
+            by_class[self.class[k] as usize] += 1;
+            building += usize::from(self.bld[k] != 0);
+            barrier += usize::from(self.bar[k] != 0);
+            gate += usize::from(self.gate[k] != 0);
+            drive += usize::from(self.drive[k]);
+            rail += usize::from(self.rail[k]);
+            passage += usize::from(self.passage[k]);
+            solid += usize::from(self.top[k] > 0.0);
+            cover += usize::from(self.cover[k] > 0.0);
+        }
+        let mut c: BTreeMap<String, usize> = BTreeMap::new();
+        for (name, n) in self.classes.iter().zip(by_class) {
+            if n > 0 {
+                c.insert(format!("class:{name}"), n);
+            }
+        }
+        for (name, n) in [("building", building), ("barrier", barrier), ("gate", gate), ("drive", drive), ("rail", rail), ("passage", passage), ("solid", solid), ("cover", cover)] {
+            if n > 0 {
+                c.insert(name.to_string(), n);
             }
         }
         c

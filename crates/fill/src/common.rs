@@ -263,6 +263,10 @@ impl Near {
     }
     /// whether any indexed point lies within r of q
     pub fn has_within(&self, q: P, r: f64) -> bool {
+        self.any_within(q, r, |_, _| true)
+    }
+    /// whether any indexed point within r of q satisfies `pred(idx, dist2)` (zero allocations)
+    pub fn any_within(&self, q: P, r: f64, mut pred: impl FnMut(usize, f64) -> bool) -> bool {
         let (a, b) = (self.key(P { x: q.x - r, y: q.y - r }), self.key(P { x: q.x + r, y: q.y + r }));
         let r2 = r * r;
         for x in a.0..=b.0 {
@@ -271,7 +275,8 @@ impl Near {
                     for &i in s {
                         let dx = self.pts[i].x - q.x;
                         let dy = self.pts[i].y - q.y;
-                        if dx * dx + dy * dy <= r2 {
+                        let d2 = dx * dx + dy * dy;
+                        if d2 <= r2 && pred(i, d2) {
                             return true;
                         }
                     }

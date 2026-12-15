@@ -209,6 +209,71 @@ fn terrain_height_and_grad(t: &Terrain, p: [f64; 2]) -> (f64, f64, f64) {
     }
 }
 
+/// per-patch filtered lawn containment test, mathematically identical to `plane::inside` on `area`
+enum PatchLawn {
+    /// patch lies wholly inside the lawn (no lawn edge touches `area`)
+    All,
+    /// horizontal +X ray edges overlapping `area`'s Y-band with `max_x > area[0]`:
+    /// `(ax, ay, by, (bx - ax) / (by - ay))`
+    Edges(Vec<(f64, f64, f64, f64)>),
+}
+
+impl PatchLawn {
+    fn from_rings(rings: &[Vec<[f64; 2]>], area: Box2) -> Option<PatchLawn> {
+        let mut touches = false;
+        for ring in rings {
+            let n = ring.len();
+            for i in 0..n {
+                let (a, b) = (ring[i], ring[(i + 1) % n]);
+                let sb = [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])];
+                if meets(sb, area) {
+                    touches = true;
+                    break;
+                }
+            }
+            if touches {
+                break;
+            }
+        }
+        if !touches {
+            let mid = [(area[0] + area[2]) * 0.5, (area[1] + area[3]) * 0.5];
+            return inside(rings, mid).then_some(PatchLawn::All);
+        }
+        let mut edges = Vec::new();
+        for ring in rings {
+            let n = ring.len();
+            for i in 0..n {
+                let (a, b) = (ring[i], ring[(i + 1) % n]);
+                if a[1] == b[1] {
+                    continue;
+                }
+                let y_lo = a[1].min(b[1]);
+                let y_hi = a[1].max(b[1]);
+                if y_hi > area[1] && y_lo <= area[3] && a[0].max(b[0]) > area[0] {
+                    edges.push((a[0], a[1], b[1], (b[0] - a[0]) / (b[1] - a[1])));
+                }
+            }
+        }
+        Some(PatchLawn::Edges(edges))
+    }
+
+    #[inline]
+    fn contains(&self, p: [f64; 2]) -> bool {
+        match self {
+            PatchLawn::All => true,
+            PatchLawn::Edges(edges) => {
+                let mut c = false;
+                for &(ax, ay, by, slope) in edges {
+                    if (ay > p[1]) != (by > p[1]) && p[0] < ax + (p[1] - ay) * slope {
+                        c = !c;
+                    }
+                }
+                c
+            }
+        }
+    }
+}
+
 /// the blades of one patch (its south-west corner and side), at a density and width scale, leaning
 /// away from the player where it stands within the trampling radius
 #[allow(clippy::too_many_arguments)]
@@ -216,25 +281,29 @@ pub fn patch(map: &Map, index: &Index, d: &GrassDef, at: [f64; 2], density: f64,
     let mut m = render_kit::Mesh::default();
     let mut sky = vec![];
     let area: Box2 = [at[0], at[1], at[0] + d.patch, at[1] + d.patch];
-    let here: Vec<&Vec<Vec<[f64; 2]>>> = index.lawns.iter().filter(|(bb, _)| meets(*bb, area)).map(|(_, i)| &map.surfaces[*i].rings).collect();
-    if here.is_empty() {
+    let mut masks: Vec<PatchLawn> = Vec::new();
+    let mut lawn_edges: Vec<Vec<([f64; 2], [f64; 2])>> = Vec::new();
+    let edge_box: Box2 = [area[0] - d.edge, area[1] - d.edge, area[2] + d.edge, area[3] + d.edge];
+    for &(bb, idx) in &index.lawns {
+        if !meets(bb, area) {
+            continue;
+        }
+        let rings = &map.surfaces[idx].rings;
+        let Some(mask) = PatchLawn::from_rings(rings, area) else { continue };
+        let edges: Vec<([f64; 2], [f64; 2])> = rings
+            .iter()
+            .flat_map(|r| r.windows(2))
+            .filter_map(|w| {
+                let sb = [w[0][0].min(w[1][0]), w[0][1].min(w[1][1]), w[0][0].max(w[1][0]), w[0][1].max(w[1][1])];
+                meets(sb, edge_box).then_some((w[0], w[1]))
+            })
+            .collect();
+        masks.push(mask);
+        lawn_edges.push(edges);
+    }
+    if masks.is_empty() {
         return (m, sky);
     }
-    // pre-filter lawn boundary segments to the patch's edge-padded AABB once per patch
-    let edge_box: Box2 = [area[0] - d.edge, area[1] - d.edge, area[2] + d.edge, area[3] + d.edge];
-    let lawn_edges: Vec<Vec<([f64; 2], [f64; 2])>> = here
-        .iter()
-        .map(|rings| {
-            rings
-                .iter()
-                .flat_map(|r| r.windows(2))
-                .filter_map(|w| {
-                    let sb = [w[0][0].min(w[1][0]), w[0][1].min(w[1][1]), w[0][0].max(w[1][0]), w[0][1].max(w[1][1])];
-                    meets(sb, edge_box).then_some((w[0], w[1]))
-                })
-                .collect()
-        })
-        .collect();
     let hole_r2 = hole.map(|(q, r)| (q, r * r));
     let grown = [area[0] - d.clear, area[1] - d.clear, area[2] + d.clear, area[3] + d.clear];
     let keep_off = index.near(map, grown);
@@ -249,7 +318,7 @@ pub fn patch(map: &Map, index: &Index, d: &GrassDef, at: [f64; 2], density: f64,
             let mut r = sim::replay::rng::Rng::new((slot.0 as u64).rotate_left(u32::BITS) ^ slot.1 as u64);
             let p = [base[0] + r.f() * step, base[1] + r.f() * step];
             let (tall, turn, tone) = (r.f(), r.f(), r.f());
-            let Some(li) = here.iter().position(|x| inside(x, p)) else { continue };
+            let Some(li) = masks.iter().position(|x| x.contains(p)) else { continue };
             if !keep_off.clear(p, d.clear) || hole_r2.is_some_and(|(q, r2)| {
                 let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
                 dx * dx + dy * dy < r2
@@ -290,18 +359,30 @@ pub fn patch(map: &Map, index: &Index, d: &GrassDef, at: [f64; 2], density: f64,
     (m, sky)
 }
 
-/// the patches shown: by patch cell, the ring they were drawn for, whether trampled, their entity
-/// (`None` for empty patches with no blades so empty ECS entities are never spawned)
+/// the patches shown: by patch cell, the ring they were drawn for, whether trampled, and their
+/// reusable `(Entity, Handle<Mesh>)` (`None` for empty patches with no blades)
 #[derive(Resource, Default)]
 pub struct Sward {
-    pub shown: BTreeMap<(i64, i64), (usize, Option<[i64; 2]>, Option<Entity>)>,
+    pub shown: BTreeMap<(i64, i64), (usize, Option<[i64; 2]>, Option<(Entity, Handle<Mesh>)>)>,
     last_state: Option<([i64; 2], Option<[i64; 2]>, Option<[i64; 2]>, bool)>,
 }
 
-const MAX_PATCHES_PER_FRAME: usize = 12;
+const MAX_PATCHES_PER_FRAME: usize = 4;
 
 #[allow(clippy::too_many_arguments)]
-pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<TheMap>, table: Res<Table>, play: Option<Res<crate::play::Play>>, mut meshes: ResMut<Assets<Mesh>>, mut sward: Local<Sward>, mut index: Local<Option<Index>>) {
+pub fn grow(
+    mut commands: Commands,
+    view: Res<View>,
+    defs: Res<Defs>,
+    map: Res<TheMap>,
+    mut table: ResMut<Table>,
+    play: Option<Res<crate::play::Play>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<crate::material::World>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut sward: Local<Sward>,
+    mut index: Local<Option<Index>>,
+) {
     let d = &defs.flora.grass;
     let map = &map.0;
     // the lawns and obstacle index, built once
@@ -309,7 +390,9 @@ pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<T
     if index.lawns.is_empty() {
         return;
     }
-    let Some(material) = table.handles.get(defs.materials.row(&d.material).map(|(r, _)| r).unwrap_or_default()).cloned() else { return };
+    let row = defs.materials.row(&d.material).map(|(r, _)| r).unwrap_or_default();
+    table.ensure([row], &defs.materials, &defs.weather, &mut images, &mut materials);
+    let Some(material) = table.handles.get(row).cloned() else { return };
     let cam = [view.cam.x, view.cam.y];
     let player = play.as_ref().and_then(|p| p.player_at());
     // the hole over a body below the ground (play/below.rs) grows no grass
@@ -344,7 +427,7 @@ pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<T
             }
             let area: Box2 = [at[0], at[1], at[0] + d.patch, at[1] + d.patch];
             if !index.lawns.iter().any(|(bb, _)| meets(*bb, area)) {
-                if let Some((_, _, Some(e))) = sward.shown.remove(&(i, j)) {
+                if let Some((_, _, Some((e, _)))) = sward.shown.remove(&(i, j)) {
                     commands.entity(e).despawn();
                 }
                 sward.shown.insert((i, j), (ring, tramp, None));
@@ -356,7 +439,7 @@ pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<T
     // evict out-of-range patches first so memory stays bounded immediately
     let gone: Vec<(i64, i64)> = sward.shown.keys().filter(|k| !keep.contains_key(k)).copied().collect();
     for k in gone {
-        if let Some((_, _, Some(e))) = sward.shown.remove(&k) {
+        if let Some((_, _, Some((e, _)))) = sward.shown.remove(&k) {
             commands.entity(e).despawn();
         }
     }
@@ -376,11 +459,27 @@ pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<T
         })
         .collect();
     for (i, j, ring, tramp, mesh) in ready {
-        if let Some((_, _, Some(e))) = sward.shown.remove(&(i, j)) {
-            commands.entity(e).despawn();
-        }
-        let e = mesh.map(|m| commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(material.clone()), Transform::default())).id());
-        sward.shown.insert((i, j), (ring, tramp, e));
+        let existing = sward.shown.remove(&(i, j)).and_then(|(_, _, eh)| eh);
+        let slot = match (existing, mesh) {
+            (Some((e, h)), Some(m)) => {
+                // reuse entity and mesh asset id in place on trample/ring changes
+                let _ = meshes.insert(h.id(), m);
+                Some((e, h))
+            }
+            (None, Some(m)) => {
+                let h = meshes.add(m);
+                let e = commands
+                    .spawn((Mesh3d(h.clone()), MeshMaterial3d(material.clone()), Transform::default(), bevy::light::NotShadowCaster))
+                    .id();
+                Some((e, h))
+            }
+            (Some((e, _)), None) => {
+                commands.entity(e).despawn();
+                None
+            }
+            (None, None) => None,
+        };
+        sward.shown.insert((i, j), (ring, tramp, slot));
     }
     sward.last_state = (!has_more).then_some(state);
 }

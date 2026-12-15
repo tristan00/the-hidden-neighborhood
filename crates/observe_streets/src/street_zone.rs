@@ -452,9 +452,9 @@ pub fn run(w: &mut World) -> Result<()> {
         at.entry(key(*e.pts.last().unwrap(), d.node_snap)).or_default().push(ei);
     }
     let at_list: Vec<((i64, i64), Vec<usize>)> = at.into_iter().collect();
-    let zone = |off: &(dyn Fn(&Edge, usize) -> f64 + Sync)| -> MultiPolygon {
+    let zone_with_parts = |off: &(dyn Fn(&Edge, usize) -> f64 + Sync), keep_parts: bool| -> (MultiPolygon, Vec<MultiPolygon>) {
         use rayon::prelude::*;
-        let mut parts: Vec<MultiPolygon> = edges.par_iter().map(|e| gx::strip(&e.pts, off(e, 0), off(e, 1))).collect();
+        let parts: Vec<MultiPolygon> = edges.par_iter().map(|e| gx::strip(&e.pts, off(e, 0), off(e, 1))).collect();
         let joints: Vec<MultiPolygon> = at_list
             .par_iter()
             .filter_map(|(k, es)| {
@@ -473,26 +473,54 @@ pub fn run(w: &mut World) -> Result<()> {
                 // concentric corners: each zone's radius is the curb's plus its own offset from the curb
                 let r = d.curb_ratio * min_hw + (min_off - min_hw);
                 let disc = geo::Buffer::buffer(&geo::Point(p), d.joint_reach * (max_off + r));
-                let local = gx::union_all(&es.iter().map(|&i| gx::strip(&edges[i].pts, off(&edges[i], 0), off(&edges[i], 1))).collect::<Vec<_>>());
+                let local = gx::union_all(&es.iter().map(|&i| parts[i].clone()).collect::<Vec<_>>());
                 let joint = gx::union_all(&[local, geo::Buffer::buffer(&geo::Point(p), min_off)]);
                 Some(gx::inter(&gx::close(&gx::inter(&joint, &disc), r), &disc))
             })
             .collect();
-        parts.extend(joints);
-        gx::clean(gx::union_all(&parts))
+        let mut all = if keep_parts { parts.clone() } else { parts };
+        all.extend(joints);
+        let merged = gx::clean(gx::union_all(&all));
+        (merged, if keep_parts { all } else { vec![] })
     };
+    let has_shared = edges.iter().any(|e| e.shared);
+    let has_verge = edges.iter().any(|e| e.verge[0] > 0.0 || e.verge[1] > 0.0);
+    let has_outer_extra = edges.iter().any(|e| e.outer(0) > e.hw[0] + e.verge[0] || e.outer(1) > e.hw[1] + e.verge[1]);
+    // build the three concentric zones in parallel (skipping identical zones when verge/sidewalk are zero)
+    let ((whole_raw, hw_parts), (verge_zone, outer_zone)) = rayon::join(
+        || zone_with_parts(&|e, s| e.hw[s], has_shared),
+        || {
+            rayon::join(
+                || has_verge.then(|| zone_with_parts(&|e, s| e.hw[s] + e.verge[s], false).0),
+                || has_outer_extra.then(|| zone_with_parts(&|e, s| e.outer(s), false).0),
+            )
+        },
+    );
     // (closed by a sliver's width: the union of near-parallel strip pieces can leave a zero-width
     // crack into it at a vertex where the line barely turns)
-    let whole = gx::close(&zone(&|e, s| e.hw[s]), d.sliver);
+    let whole = gx::close(&whole_raw, d.sliver);
     // a street with no traffic lanes is walking surface over its whole width; where it meets a
     // street with lanes, the carriageway runs through
-    let lanes_strip = gx::union_all(&edges.iter().filter(|e| !e.shared).map(|e| gx::strip(&e.pts, e.hw[0], e.hw[1])).collect::<Vec<_>>());
-    let shared_strip = gx::union_all(&edges.iter().filter(|e| e.shared).map(|e| gx::strip(&e.pts, e.hw[0], e.hw[1])).collect::<Vec<_>>());
-    // (the strips and the rounded zone differ by slivers along their shared edges: opened away)
-    let shared = gx::clean(gx::open(&gx::inter(&whole, &gx::minus(&shared_strip, &lanes_strip)), d.sliver));
-    let carriage = gx::clean(gx::minus(&whole, &shared));
-    let kerbside = gx::union_all(&[whole.clone(), zone(&|e, s| e.hw[s] + e.verge[s])]);
-    let outer = gx::union_all(&[kerbside.clone(), zone(&|e, s| e.outer(s))]);
+    let (shared, carriage) = if has_shared {
+        let (lanes_strip, shared_strip) = rayon::join(
+            || gx::union_all(&edges.iter().enumerate().filter(|(_, e)| !e.shared).map(|(i, _)| hw_parts[i].clone()).collect::<Vec<_>>()),
+            || gx::union_all(&edges.iter().enumerate().filter(|(_, e)| e.shared).map(|(i, _)| hw_parts[i].clone()).collect::<Vec<_>>()),
+        );
+        // (the strips and the rounded zone differ by slivers along their shared edges: opened away)
+        let shared = gx::clean(gx::open(&gx::inter(&whole, &gx::minus(&shared_strip, &lanes_strip)), d.sliver));
+        let carriage = gx::clean(gx::minus(&whole, &shared));
+        (shared, carriage)
+    } else {
+        (gx::empty(), whole.clone())
+    };
+    let kerbside = match verge_zone {
+        Some(v) => gx::union_all(&[whole.clone(), v]),
+        None => whole.clone(),
+    };
+    let outer = match outer_zone {
+        Some(o) => gx::union_all(&[kerbside.clone(), o]),
+        None => kerbside.clone(),
+    };
     w.map.meta.curb_height = d.curb_height;
     // a turning circle mapped where no street ends is reported, not drawn
     let unplaced = tc.iter().filter(|q| !carriage.contains(&geo::Point(q.0))).count();

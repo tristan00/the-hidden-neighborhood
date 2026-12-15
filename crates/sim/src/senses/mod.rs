@@ -276,12 +276,40 @@ impl Senses {
     /// how surely an eye at (eye, eye_z) looking along `yaw` sees a target lit by `lux`: 0 not at
     /// all, up to 1 plainly (the target's size over the smallest size it would be seen at, capped)
     pub fn sight(&self, solids: &Solids, eye: Pt, eye_z: f64, yaw: f64, who: &Traits, t: &Seen, lux: f64) -> f64 {
-        let s = &def().sight;
         let off = geom::angle_gap(geom::yaw_of(geom::sub(t.p, eye)), yaw).abs();
+        let dx = t.p[0] - eye[0];
+        let dy = t.p[1] - eye[1];
+        self.sight_with_clear(solids, eye, eye_z, off, dx * dx + dy * dy, who, t, lux).0
+    }
+
+    /// sight evaluation using precomputed view angle `off` and squared distance `d2`, performing a
+    /// single-pass dual-height DDA raycast and returning `(strength, Some(mid_clear))` so callers
+    /// can reuse `mid_clear` for scent without a second raycast
+    pub(crate) fn sight_with_clear(
+        &self,
+        solids: &Solids,
+        eye: Pt,
+        eye_z: f64,
+        off: f64,
+        d2: f64,
+        who: &Traits,
+        t: &Seen,
+        lux: f64,
+    ) -> (f64, Option<f64>) {
+        let s = &def().sight;
         if off > who.field {
-            return 0.0;
+            return (0.0, None);
         }
-        let dist = geom::dist(eye, t.p).max(who.radius);
+        let dist = d2.sqrt().max(who.radius);
+        let rel = interp(&s.acuity_by_lux, (lux * who.night_gain).max(f64::MIN_POSITIVE).log10());
+        let acuity = who.acuity * rel / (1.0 + off.to_degrees() / s.e2_deg);
+        let motion = self.gait_motion[t.gait as usize];
+        let needed = s.detect_cycles / acuity;
+        let seen = (t.size * motion / dist).atan().to_degrees();
+        let strength = (seen / needed - 1.0).clamp(0.0, 1.0);
+        if strength <= 0.0 {
+            return (0.0, None);
+        }
         // hidden in a shrub bed lower than the bed, unless close (spatial grid lookup)
         if dist > s.shrub_reveal_m {
             let key = ((t.p[0] * self.inv_shrub_cell).floor() as i64, (t.p[1] * self.inv_shrub_cell).floor() as i64);
@@ -290,22 +318,12 @@ impl Senses {
                     let (ref r, bb, h) = self.shrubs[si];
                     t.height <= h && t.p[0] >= bb[0] && t.p[0] <= bb[2] && t.p[1] >= bb[1] && t.p[1] <= bb[3] && geom::inside(t.p, r)
                 }) {
-                    return 0.0;
+                    return (0.0, None);
                 }
             }
         }
-        let rel = interp(&s.acuity_by_lux, (lux * who.night_gain).max(f64::MIN_POSITIVE).log10());
-        let acuity = who.acuity * rel / (1.0 + off.to_degrees() / s.e2_deg);
-        let motion = self.gait_motion[t.gait as usize];
-        let needed = s.detect_cycles / acuity;
-        let seen = (t.size * motion / dist).atan().to_degrees();
-        let strength = (seen / needed - 1.0).clamp(0.0, 1.0);
-        if strength <= 0.0 {
-            return 0.0;
-        }
-        let top_clear = solids.clear(eye, eye_z, t.p, t.z + t.height, None);
-        let clear = if top_clear >= 1.0 { top_clear } else { top_clear.max(solids.clear(eye, eye_z, t.p, t.z + t.height * 0.5, None)) };
-        strength * clear
+        let (top_clear, mid_clear) = solids.clear_pair(eye, eye_z, t.p, t.z + t.height, t.z + t.height * 0.5, None);
+        (strength * top_clear.max(mid_clear), Some(mid_clear))
     }
 
     /// footsteps of a body at 1 m (dB) on the surface under it, using precomputed mass dB and indexed surface dB

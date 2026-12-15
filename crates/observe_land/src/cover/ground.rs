@@ -91,30 +91,38 @@ fn commonest(w: &World, region: &MultiPolygon) -> Option<String> {
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("ground")?;
-    let taken = gx::union_all(&w.map.surfaces.iter().map(|s| gx::poly_of(&s.rings)).chain(w.bld.iter().map(|b| b.poly.clone())).collect::<Vec<_>>());
-    let free = gx::minus(&w.bounds, &taken);
-    // ground by lot, then the land outside lots; each split by use areas
     use rayon::prelude::*;
+    let (free, lots_all) = rayon::join(
+        || {
+            let taken = gx::union_all(&w.map.surfaces.iter().map(|s| gx::poly_of(&s.rings)).chain(w.bld.iter().map(|b| b.poly.clone())).collect::<Vec<_>>());
+            gx::minus(&w.bounds, &taken)
+        },
+        || gx::union_all(&w.lots.iter().map(|l| l.poly.clone()).collect::<Vec<_>>()),
+    );
+    // ground by lot, then the land outside lots; each split by use areas
     let mut regions: Vec<(Option<usize>, MultiPolygon)> = w
         .lots
         .par_iter()
         .enumerate()
         .map(|(i, l)| (Some(i), gx::inter(&l.poly, &gx::parts_near(&free, &l.poly))))
         .collect();
-    let lots_all = gx::union_all(&w.lots.iter().map(|l| l.poly.clone()).collect::<Vec<_>>());
     regions.push((None, gx::minus(&free, &lots_all)));
     let uses = use_areas(w, &d.uses);
-    let mut parts: Vec<(Option<usize>, String, MultiPolygon)> = vec![];
-    for (lot, mut region) in regions {
-        for (u, a) in &uses {
-            let inside = gx::clean(gx::inter(&region, a));
-            if !inside.0.is_empty() {
-                region = gx::minus(&region, a);
-                parts.push((lot, u.clone(), inside));
+    let parts: Vec<(Option<usize>, String, MultiPolygon)> = regions
+        .into_par_iter()
+        .flat_map_iter(|(lot, mut region)| {
+            let mut local = Vec::new();
+            for (u, a) in &uses {
+                let inside = gx::clean(gx::inter(&region, a));
+                if !inside.0.is_empty() {
+                    region = gx::minus(&region, a);
+                    local.push((lot, u.clone(), inside));
+                }
             }
-        }
-        parts.push((lot, String::new(), gx::clean(region)));
-    }
+            local.push((lot, String::new(), gx::clean(region)));
+            local
+        })
+        .collect();
     // a leaf-off orthophoto sees the ground under bare crowns: read it there (VEG80)
     let leaf_off = w.map.season.as_ref().is_some_and(|s| s.imagery_leaf == "off");
     let cover = w.cover.clone().map(|mut c| {

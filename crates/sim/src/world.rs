@@ -20,7 +20,7 @@ use anyhow::{bail, Result};
 use map::game::GameLayer;
 use map::schema::Map;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 /// what a run starts from (besides the map and the game layer)
@@ -187,12 +187,21 @@ pub struct Noise {
     pub p: Pt,
     pub indoor: Option<usize>,
     pub db: f64,
+    /// precomputed `10^(db / 10)` for fast squared-distance hearing checks without `sqrt`/`log10`
+    pub(crate) power: f64,
     pub t: f64,
     pub by: u32,
     pub kind: NoiseKind,
     pub kingdom: Option<usize>,
     pub threat: Option<u32>,
     pub cue: &'static str,
+}
+
+impl Noise {
+    #[inline]
+    pub fn new(p: Pt, indoor: Option<usize>, db: f64, t: f64, by: u32, kind: NoiseKind, kingdom: Option<usize>, threat: Option<u32>, cue: &'static str) -> Noise {
+        Noise { p, indoor, db, power: 10.0_f64.powf(db * 0.1), t, by, kind, kingdom, threat, cue }
+    }
 }
 
 /// a body as the renderer needs it each frame (crates/render_figures Motion)
@@ -239,7 +248,7 @@ pub struct Sim {
     pub drops: Vec<DroppedFood>,
     /// fading paw-track traces left outdoors by moving wildlife
     pub tracks: Vec<TrackMark>,
-    pub noises: Vec<Noise>,
+    pub noises: VecDeque<Noise>,
     pub traffic: Traffic,
     pub rng: Rng,
     pub controls: Controls,
@@ -281,6 +290,10 @@ pub struct Sim {
     pub(crate) kingdom_bb: Vec<[f64; 4]>,
     /// precomputed outdoor walkway targets (10 m margin) for resident strolls
     pub(crate) walkway_spots: Vec<Pt>,
+    /// cached night extra-light grid keyed by exact awake-home + motion-light bitmask
+    extra_lights_cache: Option<(Vec<u64>, LightGrid)>,
+    /// reusable per-tick target illuminance cache (`f64::NAN` = uncomputed)
+    target_lux_scratch: Vec<f64>,
 }
 
 impl Sim {
@@ -511,7 +524,7 @@ impl Sim {
             marks: vec![],
             drops: vec![],
             tracks: vec![],
-            noises: vec![],
+            noises: VecDeque::new(),
             traffic,
             rng,
             controls: Controls::default(),
@@ -535,6 +548,8 @@ impl Sim {
             kingdom_seats: raw_seats,
             kingdom_bb,
             walkway_spots,
+            extra_lights_cache: None,
+            target_lux_scratch: Vec::new(),
         };
         // ensure every kingdom's gathering seat stands on an open, walkable ground cell beside its
         // den (under-porch and wall-foot dens sit on building edges that would otherwise fail nav)
@@ -547,7 +562,7 @@ impl Sim {
             sim.kingdom_seats = resolved;
         }
         sim.populate()?;
-        sim.agent_index = Some(perceive::AgentIndex::build(&sim.agents, crate::senses::def().sight.reach_m));
+        sim.agent_index = Some(perceive::AgentIndex::build(&sim.agents, 24.0));
         Ok(sim)
     }
 
@@ -788,6 +803,26 @@ impl Sim {
         v
     }
 
+    /// exact bitmask of awake indoor homes + active motion-light homes for caching `extra_lights`
+    fn extra_lights_key(&self, now: f64) -> Vec<u64> {
+        let nh = self.layer.homes.len();
+        let mut bits = vec![0u64; (nh * 2).div_ceil(64)];
+        for a in &self.agents {
+            if let Some(h) = a.home {
+                if h < nh && a.present && a.body.indoor.is_some() && a.mind.activity().is_none_or(|x| x.pose != "sleep") {
+                    bits[h >> 6] |= 1u64 << (h & 63);
+                }
+            }
+        }
+        for &h in &self.motion_light_homes {
+            if h < nh && self.homes[h].light.is_some_and(|t| t > now) {
+                let b = nh + h;
+                bits[b >> 6] |= 1u64 << (b & 63);
+            }
+        }
+        bits
+    }
+
     /// one tick: the player's commands, then every body, the vehicles and the clock
     pub fn step(&mut self, cmds: &[Command]) {
         let dt = self.clock.dt;
@@ -796,15 +831,17 @@ impl Sim {
             act::command(self, c);
         }
         let think_s = crate::senses::def().sight.think_s;
-        let cut = self.noises.partition_point(|n| now - n.t > think_s);
-        if cut > 0 {
-            self.noises.drain(..cut);
+        while self.noises.front().is_some_and(|n| now - n.t > think_s) {
+            self.noises.pop_front();
         }
         let dark = self.clock.dark();
-        let mut extra_grid: Option<LightGrid> = None;
+        let mut extra_cache = if dark { self.extra_lights_cache.take() } else { self.extra_lights_cache = None; None };
+        let mut extra_checked = false;
+        let mut target_lux = std::mem::take(&mut self.target_lux_scratch);
+        let mut target_lux_ready = false;
         let mut max_noise_db: Option<f64> = None;
         let mut noise_seen_len = 0usize;
-        let mut agent_index = self.agent_index.take().unwrap_or_else(|| perceive::AgentIndex::build(&self.agents, crate::senses::def().sight.reach_m));
+        let mut agent_index = self.agent_index.take().unwrap_or_else(|| perceive::AgentIndex::build(&self.agents, 24.0));
         let mut nav = self.nav.take();
         for i in 0..self.agents.len() {
             let (was_visible, was_p, was_indoor) = (self.agents[i].present && !self.agents[i].sheltered, self.agents[i].body.p, self.agents[i].body.indoor);
@@ -848,18 +885,24 @@ impl Sim {
                 it
             } else if self.agents[i].has_mind {
                 if now >= self.agents[i].mind.next_think {
-                    let extra: Option<&LightGrid> = if dark {
-                        let ld = &crate::senses::def().light;
-                        Some(extra_grid.get_or_insert_with(|| {
+                    if dark && !extra_checked {
+                        extra_checked = true;
+                        let key = self.extra_lights_key(now);
+                        if extra_cache.as_ref().is_none_or(|(k, _)| *k != key) {
+                            let ld = &crate::senses::def().light;
                             let list = self.lights();
-                            LightGrid::new(&list, ld.lamp_reach_m.max(ld.window_reach_m))
-                        }))
-                    } else {
-                        None
-                    };
+                            extra_cache = Some((key, LightGrid::new(&list, ld.lamp_reach_m.max(ld.window_reach_m))));
+                        }
+                    }
+                    let extra: Option<&LightGrid> = if dark { extra_cache.as_ref().map(|(_, g)| g) } else { None };
+                    if !target_lux_ready {
+                        target_lux.resize(self.agents.len(), f64::NAN);
+                        target_lux.fill(f64::NAN);
+                        target_lux_ready = true;
+                    }
                     let max_db = match max_noise_db {
                         Some(mut m) => {
-                            for n in &self.noises[noise_seen_len..] {
+                            for n in self.noises.range(noise_seen_len..) {
                                 m = m.max(n.db);
                             }
                             noise_seen_len = self.noises.len();
@@ -873,7 +916,7 @@ impl Sim {
                             m
                         }
                     };
-                    perceive::think(self, i, extra, &agent_index, max_db);
+                    perceive::think(self, i, extra, &agent_index, max_db, &mut target_lux);
                     // choosing a place looks at the grid (where a body can stand)
                     self.nav = nav.take();
                     choose::think(self, i);
@@ -906,6 +949,8 @@ impl Sim {
             self.after_step(i, &ev);
             agent_index.sync(i, was_visible, was_p, was_indoor, &self.agents[i]);
         }
+        self.extra_lights_cache = extra_cache;
+        self.target_lux_scratch = target_lux;
         self.agent_index = Some(agent_index);
         self.nav = nav;
         let traffic_events = self.traffic.step(&mut self.solids, &self.agents, self.clock.hour(), dt, now);
@@ -1005,9 +1050,11 @@ impl Sim {
             let a = &self.agents[i];
             let db = self.senses.steps(a.mass_step_db, a.body.gait, a.body.p, a.body.on.is_some());
             // a body under the ground (in a drain or burrow) is heard at the nearest drain inlet
-            let under = a.body.indoor.is_none() && a.body.z < self.solids.ground(a.body.p) - a.body.t.height;
+            let under = a.body.indoor.is_none()
+                && !(a.body.mode == body::Mode::Ground && a.body.on.is_none())
+                && a.body.z < self.solids.ground(a.body.p) - a.body.t.height;
             let at = if under { self.things.iter().filter(|t| t.kind == DRAIN_PORTAL).map(|t| t.p).min_by(|x, y| geom::dist(*x, a.body.p).total_cmp(&geom::dist(*y, a.body.p))).unwrap_or(a.body.p) } else { a.body.p };
-            let n = Noise { p: at, indoor: a.body.indoor, db, t: self.now(), by: a.id, kind: NoiseKind::Step, kingdom: a.kingdom, threat: None, cue: "step" };
+            let n = Noise::new(at, a.body.indoor, db, self.now(), a.id, NoiseKind::Step, a.kingdom, None, "step");
             // motion lights see what moves near the door
             if !self.motion_light_homes.is_empty() {
                 let l = &crate::senses::def().light;
@@ -1021,7 +1068,7 @@ impl Sim {
                     self.homes[h].light = Some(self.now() + l.motion_on_s);
                 }
             }
-            self.noises.push(n);
+            self.noises.push_back(n);
         }
     }
 
@@ -1029,18 +1076,23 @@ impl Sim {
     fn fence_crossed(&mut self, before: Pt, i: usize, ev: &[Event]) {
         use body::solids::{Form, Owner};
         let after = self.agents[i].body.p;
-        if before == after {
+        if before == after || self.solids.barriers.is_empty() {
             return;
         }
         let is_topped = |k: usize| ev.iter().any(|e| matches!(e, Event::Topped { solid } if *solid == k));
         let in_air = self.agents[i].body.mode == body::Mode::Air;
+        let (x0, x1) = (before[0].min(after[0]), before[0].max(after[0]));
+        let (y0, y1) = (before[1].min(after[1]), before[1].max(after[1]));
         let mut how = None;
-        self.solids.for_each_near(geom::lerp(before, after, 0.5), geom::dist(before, after) * 0.5, |k| {
-            let s = self.solids.get(k);
-            let (Form::Line { a, b, .. }, Owner::Barrier(_) | Owner::Gate(_)) = (&s.form, s.owner) else { return };
+        for &k in &self.solids.barriers {
+            let s = &self.solids.list[k];
             let top = is_topped(k);
-            if geom::seg_cross(before, after, *a, *b).is_none() && !top {
-                return;
+            if !top && (s.bb[2] < x0 || s.bb[0] > x1 || s.bb[3] < y0 || s.bb[1] > y1) {
+                continue;
+            }
+            let Form::Line { a, b, .. } = s.form else { continue };
+            if !top && geom::seg_cross(before, after, a, b).is_none() {
+                continue;
             }
             how = Some(if top || in_air {
                 "over"
@@ -1049,7 +1101,7 @@ impl Sim {
             } else {
                 "through"
             });
-        });
+        }
         if let Some(h) = how {
             *self.fence_use.entry(h.into()).or_insert(0) += 1;
         }
@@ -1069,13 +1121,14 @@ impl Sim {
         let id = a.id;
         for c in &self.cameras {
             let Some(h) = c.home else { continue };
+            if self.homes[h].seen.contains(&id) {
+                continue;
+            }
             let to = geom::sub(p, c.p);
             if to[0] * to[0] + to[1] * to[1] > c.range * c.range || geom::angle_gap(geom::yaw_of(to), geom::yaw_of(c.facing)).abs() > c.cone || self.solids.clear(c.p, c.z, p, z, None) <= 0.0 {
                 continue;
             }
-            if !self.homes[h].seen.contains(&id) {
-                self.homes[h].seen.push(id);
-            }
+            self.homes[h].seen.push(id);
         }
     }
 

@@ -897,8 +897,11 @@ fn step(
     let max_world_hearing2 = max_world_hearing * max_world_hearing;
     let fast_forward = play.speed_mult > 4.0;
     let mut latest = play.noise_at;
-    for noise in &play.rec.sim.noises {
-        if noise.t <= play.noise_at || noise.cue.is_empty() {
+    for noise in play.rec.sim.noises.iter().rev() {
+        if noise.t <= play.noise_at {
+            break;
+        }
+        if noise.cue.is_empty() {
             continue;
         }
         latest = latest.max(noise.t);

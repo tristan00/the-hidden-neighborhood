@@ -381,7 +381,7 @@ fn follow(
     conditions: Res<Conditions>,
     defs: Res<Defs>,
     map: Res<TheMap>,
-    table: Res<Table>,
+    mut table: ResMut<Table>,
     mut materials: ResMut<Assets<World>>,
     mut now: ResMut<Lighting>,
     mut sun: Query<(&mut Transform, &mut DirectionalLight), (With<Sun>, Without<Moon>)>,
@@ -474,7 +474,7 @@ fn follow(
         }
     }
     let around = sky::surround(s.elevation, &day, d.bounce.surround_albedo);
-    material::follow(&defs.materials, &conditions.weather, &defs.weather, place(&map.0, &l, d), l.lamps_on, around, &table, &mut materials);
+    material::follow(&defs.materials, &conditions.weather, &defs.weather, place(&map.0, &l, d), l.lamps_on, around, &mut table, &mut materials);
 }
 
 /// what the materials' looks read from the map and the light: the daylight now, the share of the

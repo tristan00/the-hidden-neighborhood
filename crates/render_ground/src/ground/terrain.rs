@@ -58,9 +58,7 @@ pub fn draw(b: &mut Builder, map: &Map, pal: &Palette) -> Result<()> {
     let half = map.meta.half_size;
     let outside = beyond_colour(map, pal, d.outside);
     b.stand(None);
-    b.smooth(true);
-    b.quad([-half, -half, 0.0], [half, -half, 0.0], [half, half, 0.0], [-half, half, 0.0], &Paint::new("ground", d.unstated));
-    b.smooth(false);
+    b.ground_square(half, &Paint::new("ground", d.unstated));
     b.stand(Some(0.0));
     let back = map.backdrop.as_ref();
     let covered = back.and_then(|k| beyond::draw(b, k, pal, &d.beyond, outside, half, d.outside_drop)).unwrap_or(half);

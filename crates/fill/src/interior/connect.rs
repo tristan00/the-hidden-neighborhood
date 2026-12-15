@@ -165,11 +165,16 @@ fn behind_dead_ends(it: &mut Interior, li: usize, first: Option<usize>, b: &Buil
         if n < 2 {
             return (changed, None, None);
         }
-        let all_spans = cached_all.take().unwrap_or_else(|| spans_with(&it.levels[li], stair, d, d.door.sample, true));
+        let (all_spans, cur_spans) = match (cached_all.take(), cached_spans.take()) {
+            (Some(a), Some(c)) => (a, c),
+            (a_opt, c_opt) => {
+                let (a, c) = spans_both(&it.levels[li], stair, d, d.door.sample, fp.door.inner_p50 + 2.0 * d.door.side);
+                (a_opt.unwrap_or(a), c_opt.unwrap_or(c))
+            }
+        };
         let roots = roots(it, li, first, b, stair, Some(&all_spans), d, fp);
         let lvl = &mut it.levels[li];
         let dead = |i: usize| fp.room.get(&like(&lvl.rooms[i].kind)).is_some_and(|r| r.one_door >= d.dead_end_share);
-        let cur_spans = cached_spans.take().unwrap_or_else(|| spans(lvl, stair, d, fp.door.inner_p50));
         // count rooms per unit so a multi-room dwelling does not enter via a dead end (bathroom)
         let mut unit_rooms: BTreeMap<usize, usize> = BTreeMap::new();
         for r in &lvl.rooms {
@@ -354,9 +359,9 @@ fn roots(it: &Interior, li: usize, first: Option<usize>, b: &Building, stair: &M
     out
 }
 
-/// the stretches of wall where two rooms face each other and a door fits, the longest per pair.
-/// `min_len`: minimum stretch length; `ignore_stairs`: fallback when a stair otherwise isolates a room
-fn spans_with(lvl: &Level, li_stairs: &MultiPolygon, d: &Def, min_len: f64, ignore_stairs: bool) -> Vec<Span> {
+/// compute both `all_spans` (ignoring stairs, min_len = `min_all`) and `cur_spans` (respecting
+/// stairs, min_len = `min_cur`) in a single pass over `lvl.walls`, caching room hits along each wall
+fn spans_both(lvl: &Level, li_stairs: &MultiPolygon, d: &Def, min_all: f64, min_cur: f64) -> (Vec<Span>, Vec<Span>) {
     use geo::BoundingRect;
     let polys: Vec<(Option<geo::Rect>, MultiPolygon)> = lvl
         .rooms
@@ -366,8 +371,9 @@ fn spans_with(lvl: &Level, li_stairs: &MultiPolygon, d: &Def, min_len: f64, igno
             (m.bounding_rect(), m)
         })
         .collect();
-    let stair_bb = (!ignore_stairs).then(|| li_stairs.bounding_rect()).flatten();
-    let mut best: BTreeMap<(usize, usize), Span> = BTreeMap::new();
+    let stair_bb = (!li_stairs.0.is_empty()).then(|| li_stairs.bounding_rect()).flatten();
+    let mut best_all: BTreeMap<(usize, usize), Span> = BTreeMap::new();
+    let mut best_cur: BTreeMap<(usize, usize), Span> = BTreeMap::new();
     let mut near: Vec<usize> = Vec::new();
     for w in &lvl.walls {
         let (Some(a0), Some(b0)) = (w.line.first(), w.line.last()) else { continue };
@@ -389,18 +395,28 @@ fn spans_with(lvl: &Level, li_stairs: &MultiPolygon, d: &Def, min_len: f64, igno
         if near.len() < 2 {
             continue;
         }
-        let room_at = |q: P| {
-            near.iter().copied().find(|&ri| {
-                let (bb, m) = &polys[ri];
-                bb.is_some_and(|r| q.x >= r.min().x && q.x <= r.max().x && q.y >= r.min().y && q.y <= r.max().y) && m.contains(&Point::from(q))
-            })
+        let room_contains = |ri: usize, q: P| {
+            let (bb, m) = &polys[ri];
+            bb.is_some_and(|r| q.x >= r.min().x && q.x <= r.max().x && q.y >= r.min().y && q.y <= r.max().y) && m.contains(&Point::from(q))
+        };
+        let mut last_pos: Option<usize> = None;
+        let mut last_neg: Option<usize> = None;
+        let room_at = |q: P, hint: &mut Option<usize>| {
+            if let Some(ri) = *hint {
+                if room_contains(ri, q) {
+                    return Some(ri);
+                }
+            }
+            let found = near.iter().copied().find(|&ri| Some(ri) != *hint && room_contains(ri, q));
+            *hint = found;
+            found
         };
         let wall_hits_stair = stair_bb.is_some_and(|r| r.max().x >= wx0 && r.min().x <= wx1 && r.max().y >= wy0 && r.min().y <= wy1);
-        // samples at most `sample` apart covering the whole wall
         let k = ((l / d.door.sample).ceil() as usize).max(1);
         let step = l / k as f64;
-        let mut run: Option<Span> = None;
-        let mut flush = |run: &mut Option<Span>| {
+        let mut run_all: Option<Span> = None;
+        let mut run_cur: Option<Span> = None;
+        let flush = |run: &mut Option<Span>, min_len: f64, best: &mut BTreeMap<(usize, usize), Span>| {
             if let Some(s) = run.take() {
                 let key = (s.a.min(s.b), s.a.max(s.b));
                 if s.len() >= min_len && best.get(&key).is_none_or(|o| o.len() < s.len()) {
@@ -411,29 +427,55 @@ fn spans_with(lvl: &Level, li_stairs: &MultiPolygon, d: &Def, min_len: f64, igno
         for j in 0..k {
             let s = (j as f64 + 0.5) * step;
             let q = gx::add(a, gx::mul(t, s));
-            let blocked = wall_hits_stair
-                && stair_bb.is_some_and(|r| q.x >= r.min().x && q.x <= r.max().x && q.y >= r.min().y && q.y <= r.max().y)
-                && li_stairs.contains(&Point::from(q));
-            let pair = if blocked {
-                None
-            } else {
-                match (room_at(gx::add(q, gx::mul(n, off))), room_at(gx::sub(q, gx::mul(n, off)))) {
-                    (Some(x), Some(y)) if x != y => Some((x, y)),
-                    _ => None,
-                }
+            let pair_all = match (room_at(gx::add(q, gx::mul(n, off)), &mut last_pos), room_at(gx::sub(q, gx::mul(n, off)), &mut last_neg)) {
+                (Some(x), Some(y)) if x != y => Some((x, y)),
+                _ => None,
             };
-            match (pair, &mut run) {
+            match (pair_all, &mut run_all) {
                 (Some((x, y)), Some(r)) if r.a == x && r.b == y => r.to = s + step / 2.0,
                 (Some((x, y)), _) => {
-                    flush(&mut run);
-                    run = Some(Span { a: x, b: y, p: a, t, n, from: s - step / 2.0, to: s + step / 2.0 });
+                    flush(&mut run_all, min_all, &mut best_all);
+                    run_all = Some(Span { a: x, b: y, p: a, t, n, from: s - step / 2.0, to: s + step / 2.0 });
                 }
-                (None, _) => flush(&mut run),
+                (None, _) => flush(&mut run_all, min_all, &mut best_all),
+            }
+            if stair_bb.is_some() {
+                let blocked = wall_hits_stair
+                    && stair_bb.is_some_and(|r| q.x >= r.min().x && q.x <= r.max().x && q.y >= r.min().y && q.y <= r.max().y)
+                    && li_stairs.contains(&Point::from(q));
+                let pair_cur = if blocked { None } else { pair_all };
+                match (pair_cur, &mut run_cur) {
+                    (Some((x, y)), Some(r)) if r.a == x && r.b == y => r.to = s + step / 2.0,
+                    (Some((x, y)), _) => {
+                        flush(&mut run_cur, min_cur, &mut best_cur);
+                        run_cur = Some(Span { a: x, b: y, p: a, t, n, from: s - step / 2.0, to: s + step / 2.0 });
+                    }
+                    (None, _) => flush(&mut run_cur, min_cur, &mut best_cur),
+                }
             }
         }
-        flush(&mut run);
+        flush(&mut run_all, min_all, &mut best_all);
+        if stair_bb.is_some() {
+            flush(&mut run_cur, min_cur, &mut best_cur);
+        }
     }
-    best.into_values().collect()
+    let all_v: Vec<Span> = best_all.into_values().collect();
+    let cur_v: Vec<Span> = if stair_bb.is_some() {
+        best_cur.into_values().collect()
+    } else {
+        all_v.iter().filter(|s| s.len() >= min_cur).cloned().collect()
+    };
+    (all_v, cur_v)
+}
+
+/// the stretches of wall where two rooms face each other and a door fits, the longest per pair.
+/// `min_len`: minimum stretch length; `ignore_stairs`: fallback when a stair otherwise isolates a room
+fn spans_with(lvl: &Level, li_stairs: &MultiPolygon, d: &Def, min_len: f64, ignore_stairs: bool) -> Vec<Span> {
+    if ignore_stairs {
+        spans_both(lvl, &gx::empty(), d, min_len, min_len).0
+    } else {
+        spans_both(lvl, li_stairs, d, min_len, min_len).1
+    }
 }
 
 fn spans(lvl: &Level, li_stairs: &MultiPolygon, d: &Def, width: f64) -> Vec<Span> {

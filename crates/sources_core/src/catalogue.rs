@@ -76,33 +76,54 @@ pub fn search_items(s: &Search, lat: f64, lon: f64, cache_key: &str) -> Result<V
                 items.insert(url.trim_end_matches('/').to_string(), json!({"url": url.trim_end_matches('/'), "title": it["title"]}));
             }
         };
-        let mut bases = Vec::with_capacity(terms.len() * s.types.len());
-        for t in &terms {
-            for ty in &s.types {
-                bases.push(format!("{}?f=json&q={}&bbox={}&num={}", s.url, urlenc(&format!("{t} type:\"{ty}\"")), bbox, s.page));
-            }
-        }
-        // page by page: stop following a query as soon as the server reports no further page
-        // (nextStart <= 0 or fewer than a full page), avoiding wasted round trips on empty regions
-        let mut active: Vec<(String, usize)> = bases.into_iter().map(|b| (b, 1usize)).collect();
-        for pg in 0..s.pages {
-            if active.is_empty() {
-                break;
-            }
-            let urls: Vec<String> = active.iter().map(|(b, start)| format!("{b}&start={start}")).collect();
-            let got: Vec<Result<Value>> = urls.net_map(|u| get_json(u));
-            let mut next_active = Vec::new();
-            for ((base, _), r) in active.into_iter().zip(got) {
-                let v = r?;
-                collect(&v);
-                if pg + 1 < s.pages {
+        // combine types into one Lucene boolean filter (does not alter text relevance ranking)
+        let type_filter = if s.types.len() == 1 {
+            format!("type:\"{}\"", s.types[0])
+        } else {
+            format!("({})", s.types.iter().map(|ty| format!("type:\"{ty}\"")).collect::<Vec<_>>().join(" OR "))
+        };
+        let make_base = |term: &str| format!("{}?f=json&q={}&bbox={}&num={}", s.url, urlenc(&format!("{term} {type_filter}")), bbox, s.page);
+        let run_pages = |bases: Vec<String>, collect: &mut dyn FnMut(&Value)| -> Result<Vec<bool>> {
+            let mut overflowed = vec![false; bases.len()];
+            let mut active: Vec<(usize, String, usize)> = bases.into_iter().enumerate().map(|(i, b)| (i, b, 1usize)).collect();
+            for pg in 0..s.pages {
+                if active.is_empty() {
+                    break;
+                }
+                let urls: Vec<String> = active.iter().map(|(_, b, start)| format!("{b}&start={start}")).collect();
+                let got: Vec<Result<Value>> = urls.net_map(|u| get_json(u));
+                let mut next_active = Vec::new();
+                for ((idx, base, _), r) in active.into_iter().zip(got) {
+                    let v = r?;
+                    collect(&v);
                     let next_start = v["nextStart"].as_i64().unwrap_or(-1);
                     if next_start > 0 {
-                        next_active.push((base, next_start as usize));
+                        overflowed[idx] = true;
+                        if pg + 1 < s.pages {
+                            next_active.push((idx, base, next_start as usize));
+                        }
+                    }
+                }
+                active = next_active;
+            }
+            Ok(overflowed)
+        };
+        // phase 1: query bare terms; only expand with place names for terms that overflowed a page
+        // (when bare `t` returned all hits in bbox, `t <place>` is a subset and cannot add items)
+        let bare_bases: Vec<String> = s.terms.iter().map(|t| make_base(t)).collect();
+        let overflowed = run_pages(bare_bases, &mut collect)?;
+        if !places.is_empty() {
+            let mut place_bases = Vec::new();
+            for (t, ov) in s.terms.iter().zip(overflowed) {
+                if ov {
+                    for p in &places {
+                        place_bases.push(make_base(&format!("{t} {p}")));
                     }
                 }
             }
-            active = next_active;
+            if !place_bases.is_empty() {
+                run_pages(place_bases, &mut collect)?;
+            }
         }
         Ok(Value::Array(items.into_values().collect()))
     })?;

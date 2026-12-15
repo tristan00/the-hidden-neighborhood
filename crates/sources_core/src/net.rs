@@ -520,8 +520,15 @@ pub fn post_form(endpoints: &[String], first: usize, form: &[(&str, &str)], vali
             match r {
                 Ok(mut r) => {
                     let code = r.status().as_u16();
+                    let ra = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
                     let mut b = vec![];
                     match r.body_mut().as_reader().take(d.max_body_bytes).read_to_end(&mut b) {
+                        Ok(_) if code == TOO_MANY || code == UNAVAILABLE || code == 504 => {
+                            // back off throttled/overloaded mirrors so concurrent tiles fail over immediately
+                            let wait = retry_after_s(ra.as_deref()).unwrap_or(d.retry_after_max_s).min(d.down_s).max(15);
+                            refuse_host(url, Duration::from_secs(wait), format!("status {code}"));
+                            errs.push(format!("{url}: status {code}: {}", excerpt(&b)));
+                        }
                         Ok(_) if !SUCCESS.contains(&code) => errs.push(format!("{url}: status {code}: {}", excerpt(&b))),
                         Ok(_) => match valid(&b) {
                             Ok(()) => {
@@ -534,6 +541,9 @@ pub fn post_form(endpoints: &[String], first: usize, form: &[(&str, &str)], vali
                     }
                 }
                 Err(e) => {
+                    if endpoints.len() > 1 && matches!(e, ureq::Error::Timeout(_)) {
+                        refuse_host(url, Duration::from_secs(d.retry_after_max_s), format!("{e}"));
+                    }
                     if round + 1 == d.rounds {
                         mark_down(url, &e);
                     }
