@@ -38,16 +38,37 @@ pub fn trunk(b: &mut Builder, p: Pt, r: f64, top: f64, d: &Def, bark: &Paint) {
     b.revolve(p, foot, 0.0, top, &[[0.0, 1.0], [d.flare[1], 1.0 / (1.0 + d.flare[0])], [1.0, d.taper / (1.0 + d.flare[0])]], d.trunk_sides, bark);
 }
 
-/// the far level: the trunk and, in leaf, the crown's envelope in its mean colour, both with few
-/// sides; out of leaf the trunk alone (a line)
+/// the far level: the trunk and, in leaf, crossed foliage-sprig cards matching near crowns'
+/// leafy silhouettes with radial normals (fewer triangles than a revolved shell and no balloon blobs)
 pub fn far(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint, f: &Foliage) {
     let (top, cr) = (t.height, t.crown / 2.0);
     let base = t.crown_base.clamp(0.0, top);
-    let trunk_top = if h.leader || top - base <= 0.0 { top } else { base };
+    let ch = top - base;
+    let trunk_top = if h.leader || ch <= 0.0 { top } else { base + ch * 0.25 };
     b.revolve(t.p, r, 0.0, trunk_top, &[[0.0, 1.0], [1.0, d.taper]], d.lod_far_sides, bark);
-    if top - base > 0.0 && cr > 0.0 && f.share > 0.0 {
-        let shell: Vec<[f64; 2]> = h.outline.iter().map(|q| [q[0], q[1] * f.share.min(1.0)]).collect();
-        b.revolve(t.p, cr, base, top, &shell, d.lod_far_sides, &Paint::new("foliage", f.leaf));
+    if ch > 0.0 && cr > 0.0 && f.share > 0.0 {
+        const CARD_UV: [[f32; 2]; 4] = [[0.0, 0.0], [0.5, 0.0], [0.5, 0.5], [0.0, 0.5]];
+        let crown_mid: P3 = [t.p[0], t.p[1], base + ch * 0.45];
+        let n_at = |pt: P3| norm3([pt[0] - crown_mid[0], pt[1] - crown_mid[1], (pt[2] - crown_mid[2]) + ch * 0.25]);
+        let phase = frac((t.p[0] + t.p[1]) * d.r2[0]) * TAU;
+        let rr = cr * f.share.min(1.0) * 1.12;
+        let paint = Paint::new(&d.foliage(t), f.leaf);
+        for k in 0..3 {
+            let a = phase + PI * k as f64 / 3.0;
+            let (ca, sa) = (a.cos(), a.sin());
+            let p0 = [t.p[0] - ca * rr, t.p[1] - sa * rr, base];
+            let p1 = [t.p[0] + ca * rr, t.p[1] + sa * rr, base];
+            let p2 = [t.p[0] + ca * rr, t.p[1] + sa * rr, top];
+            let p3 = [t.p[0] - ca * rr, t.p[1] - sa * rr, top];
+            b.quad_n_uv(p0, p1, p2, p3, [n_at(p0), n_at(p1), n_at(p2), n_at(p3)], CARD_UV, &paint);
+        }
+        let cz = base + ch * 0.58;
+        let (c0, s0) = (phase.cos() * rr, phase.sin() * rr);
+        let q0 = [t.p[0] - c0 + s0, t.p[1] - s0 - c0, cz];
+        let q1 = [t.p[0] + c0 + s0, t.p[1] + s0 - c0, cz];
+        let q2 = [t.p[0] + c0 - s0, t.p[1] + s0 + c0, cz];
+        let q3 = [t.p[0] - c0 - s0, t.p[1] - s0 + c0, cz];
+        b.quad_n_uv(q0, q1, q2, q3, [n_at(q0), n_at(q1), n_at(q2), n_at(q3)], CARD_UV, &paint);
     }
 }
 

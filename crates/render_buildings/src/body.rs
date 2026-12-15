@@ -266,6 +266,17 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
                 }
             }
             b.cap(&poly, &|_| body.eave, &roof);
+            // architectural parapet coping rim around flat-roofed walled buildings
+            if body.structure == Kind::Walled && !glasshouse {
+                let coping = Paint::new("trim", render_kit::scale(d.openings.sill.colour, 0.92));
+                let outer = open_ring(poly[0]);
+                for i in 0..outer.len() {
+                    let (a, c) = (outer[i], outer[(i + 1) % outer.len()]);
+                    if (c[0] - a[0]).hypot(c[1] - a[1]) > 0.05 {
+                        b.bar(a, c, 0.22, body.eave - 0.04, body.eave + 0.14, &coping);
+                    }
+                }
+            }
             continue;
         };
         let slopes: Vec<bool> = poly[1..].iter().map(|r| !body.wells.contains(&index(r))).collect();
@@ -325,7 +336,7 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
             // shaded soffit underneath for crisp architectural overhang definition
             let t = d.roofs.thickness;
             let fascia = Paint::new("trim", d.openings.sill.colour);
-            let soffit = Paint::new("trim", render_kit::scale(d.openings.sill.colour, 0.84));
+            let soffit = Paint::new("trim", render_kit::scale(d.openings.sill.colour, 0.72));
             for [a, c, e] in &pieces {
                 b.tri(at(*a, -t), at(*e, -t), at(*c, -t), &soffit);
             }

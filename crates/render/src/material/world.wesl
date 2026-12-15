@@ -329,11 +329,11 @@ fn vnoise_grad(p: vec2<f32>) -> vec2<f32> {
 fn swell(p: vec3<f32>, t: f32, footprint: f32) -> vec3<f32> {
     let rms = surface.water.x;
     var slope = vec2<f32>(0.0);
-    // 4 non-aligned wave octaves with subtle cross-wind drift (anisotropic stretch along wind)
-    let scales = array<f32, 4>(14.0, 5.2, 1.85, 0.62);
-    let weights = array<f32, 4>(0.24, 0.34, 0.36, 0.28);
+    // 4 non-aligned broadband capillary-to-wind-chop octaves normalized to physical Cox-Munk RMS
+    let scales = array<f32, 4>(5.4, 2.2, 0.88, 0.34);
+    let weights = array<f32, 4>(0.16, 0.28, 0.34, 0.22);
     let angles = array<f32, 4>(0.28, -0.58, 1.12, -1.35);
-    let speeds = array<f32, 4>(0.55, 0.72, 0.90, 1.15);
+    let speeds = array<f32, 4>(0.42, 0.58, 0.78, 0.96);
     for (var k = 0u; k < 4u; k++) {
         let sc = scales[k];
         let keep = 1.0 - smoothstep(sc * 0.16, sc * 0.85, footprint);
@@ -344,14 +344,14 @@ fn swell(p: vec3<f32>, t: f32, footprint: f32) -> vec3<f32> {
         let ca = cos(a);
         let sa = sin(a);
         let rot = vec2<f32>(p.x * ca - p.z * sa, p.x * sa + p.z * ca);
-        let q = vec2<f32>(rot.x * 0.72, rot.y * 1.38) / sc + vec2<f32>(t * speeds[k] / sc, -t * speeds[k] * 0.35 / sc);
+        let q = vec2<f32>(rot.x * 0.78, rot.y * 1.28) / sc + vec2<f32>(t * speeds[k] / sc, -t * speeds[k] * 0.35 / sc);
         let g = vnoise_grad(q);
-        let g_world = vec2<f32>(g.x * 0.72 * ca + g.y * 1.38 * sa, -g.x * 0.72 * sa + g.y * 1.38 * ca);
-        slope += g_world * (rms * weights[k] * 1.65) * keep;
+        let g_world = vec2<f32>(g.x * 0.78 * ca + g.y * 1.28 * sa, -g.x * 0.78 * sa + g.y * 1.28 * ca);
+        slope += g_world * (rms * weights[k] * 0.72) * keep;
     }
     // subtle phase-warped directional wind trains so swell carries directional rhythm without grid stripes
-    let warp = (vnoise(p.xz * 0.14 + vec2<f32>(t * 0.08, -t * 0.05)) - 0.5) * 2.4;
-    let train_share = rms * 0.22;
+    let warp = (vnoise(p.xz * 0.22 + vec2<f32>(t * 0.08, -t * 0.05)) - 0.5) * 2.2;
+    let train_share = rms * 0.16;
     for (var k = 0u; k < 3u; k++) {
         let w = surface.waves[k];
         let kk = TAU / w.x;
@@ -454,12 +454,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     } else if (kind > 1.5 && kind < 3.5) {
         let footprint = length(fwidth(p.xz));
         let blend = smoothstep(0.15, 2.2, footprint);
-        pbr_input.N = swell(p, globals.time, footprint);
-        // wind-slick patches across open water break up uniform mirror sheen realistically
-        let slick = (vnoise(p.xz * 0.045) * 0.65 + vnoise(p.xz * 0.13 + vec2<f32>(7.1, 13.4)) * 0.35 - 0.5) * 0.06;
-        rough = clamp(mix(rough, min(sqrt(surface.water.x * 0.42), 0.22), blend) + slick, 0.03, 0.35);
-        let facing = clamp(dot(pbr_input.N, normalize(view.world_position - p)), 0.0, 1.0);
-        colour = colour * (0.20 + 0.80 * facing) * select(1.0, surface.water.z, kind > 2.5);
+        let view_dir = normalize(view.world_position - p);
+        var wn = swell(p, globals.time, footprint);
+        // grazing wave self-occlusion: back-facing wave facets never reflect the sub-horizon ground
+        let refl_y = reflect(-view_dir, wn).y;
+        if (refl_y < 0.04) {
+            wn = normalize(mix(wn, vec3<f32>(0.0, 1.0, 0.0), clamp((0.04 - refl_y) * 5.0, 0.0, 0.72)));
+        }
+        pbr_input.N = wn;
+        // subtle wind-slick patches across open water break up uniform mirror sheen naturally
+        let slick = (vnoise(p.xz * 0.055) * 0.65 + vnoise(p.xz * 0.16 + vec2<f32>(7.1, 13.4)) * 0.35 - 0.5) * 0.045;
+        rough = clamp(mix(rough, min(sqrt(surface.water.x * 0.28), 0.16), blend) + slick, 0.025, 0.24);
+        let facing = clamp(dot(pbr_input.N, view_dir), 0.0, 1.0);
+        colour = colour * (0.22 + 0.78 * pow(facing, 0.75)) * select(1.0, surface.water.z, kind > 2.5);
     } else if (kind > 3.5 && kind < 4.5) {
         // canopy internal multiple scattering: green leaves transmit ~45% of scattered sunlight
         // with a warm chlorophyll shift, keeping shaded crowns lush instead of crushed black
@@ -480,21 +487,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let p2 = vec2<f32>(p1.x * 0.799 - p1.y * 0.602, p1.x * 0.602 + p1.y * 0.799) * 2.05 + vec2<f32>(11.7, 23.1);
         let p3 = vec2<f32>(p1.x * 0.326 + p1.y * 0.946, -p1.x * 0.946 + p1.y * 0.326) * 4.1 + vec2<f32>(5.3, 17.9);
         let puddle_n = vnoise(p1) * 0.54 + vnoise(p2) * 0.32 + vnoise(p3) * 0.14;
-        puddle = smoothstep(0.52, 0.82, puddle_n) * smoothstep(0.82, 0.92, up) * puddle_dist;
+        puddle = smoothstep(0.46, 0.78, puddle_n) * smoothstep(0.82, 0.92, up) * puddle_dist;
     }
-    let wet_albedo = mix(surface.weather.w, surface.weather.w * 0.66, puddle);
-    let damp_rough = clamp(rough * 0.68, 0.38, 0.72);
-    let wet_rough = mix(damp_rough, 0.16, puddle);
+    let wet_albedo = mix(surface.weather.w, surface.weather.w * 0.72, puddle);
+    let damp_rough = clamp(rough * 0.48, 0.24, 0.52);
+    let wet_rough = mix(damp_rough, 0.055, puddle);
     colour = mix(colour, colour * wet_albedo, wet);
     rough = mix(rough, min(rough, wet_rough), wet);
     let puddle_film = wet * puddle;
     if (puddle_film > 0.01) {
-        // restrain grazing overcast sky overshoot on puddles so wet pools read dark and glassy
-        // while keeping crisp specular response to direct sun and street lamps
-        pbr_input.material.reflectance = mix(pbr_input.material.reflectance, vec3<f32>(0.21), puddle_film);
+        // physical water reflectance (F0 ~0.02) on puddles so wet pools mirror the sky cleanly
+        pbr_input.material.reflectance = mix(pbr_input.material.reflectance, vec3<f32>(0.36), puddle_film);
         // standing water settles level (world +Y) with subtle rain-drop ripples
-        var pn = normalize(mix(pbr_input.N, vec3<f32>(0.0, 1.0, 0.0), puddle_film * 0.90));
-        let rp = rain_ripple(p.xz, surface.ripples.x * 1.35, globals.time, fp_xz) * 0.32 * puddle_film;
+        var pn = normalize(mix(pbr_input.N, vec3<f32>(0.0, 1.0, 0.0), puddle_film * 0.94));
+        let rp = rain_ripple(p.xz, surface.ripples.x * 1.35, globals.time, fp_xz) * 0.42 * puddle_film;
         pn = normalize(pn + vec3<f32>(-rp.x, 0.0, -rp.y));
         pbr_input.N = pn;
     }

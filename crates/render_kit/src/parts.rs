@@ -344,16 +344,23 @@ impl Kit {
                     });
                     let ink = Paint::new(material, own.unwrap_or(part.ink));
                     let front = sz[1] / 2.0 + self.table.text_lift;
-                    let at3 = |x: f64, y: f64| -> P3 { [c[0] - xa[0] * x + ya[0] * front, c[1] - xa[1] * x + ya[1] * front, c[2] + y] };
-                    for q in self.font.layout(words, sz[0], sz[2]) {
-                        b.quad(at3(q[0], q[1]), at3(q[2], q[1]), at3(q[2], q[3]), at3(q[0], q[3]), &ink);
-                    }
-                    if part.border > 0.0 {
-                        // a frame just inside the plate's edge, as wide as the border share of its height
-                        let (hw, hh, k) = (sz[0] / 2.0, sz[2] / 2.0, part.border * sz[2]);
-                        for q in [[-hw, hh - k, hw, hh], [-hw, -hh, hw, -hh + k], [-hw, -hh, -hw + k, hh], [hw - k, -hh, hw, hh]] {
+                    let draw_face = |b: &mut Builder, sign: f64| {
+                        let at3 = |x: f64, y: f64| -> P3 { [c[0] - xa[0] * (x * sign) + ya[0] * (front * sign), c[1] - xa[1] * (x * sign) + ya[1] * (front * sign), c[2] + y] };
+                        for q in self.font.layout(words, sz[0], sz[2]) {
                             b.quad(at3(q[0], q[1]), at3(q[2], q[1]), at3(q[2], q[3]), at3(q[0], q[3]), &ink);
                         }
+                        if part.border > 0.0 {
+                            // a frame just inside the plate's edge, as wide as the border share of its height
+                            let (hw, hh, k) = (sz[0] / 2.0, sz[2] / 2.0, part.border * sz[2]);
+                            for q in [[-hw, hh - k, hw, hh], [-hw, -hh, hw, -hh + k], [-hw, -hh, -hw + k, hh], [hw - k, -hh, hw, hh]] {
+                                b.quad(at3(q[0], q[1]), at3(q[2], q[1]), at3(q[2], q[3]), at3(q[0], q[3]), &ink);
+                            }
+                        }
+                    };
+                    draw_face(b, 1.0);
+                    // thin double-sided blades (e.g. street name signs) carry lettering and border on both sides
+                    if sz[1] <= 0.05 && (!words.is_empty() || part.border > 0.0) {
+                        draw_face(b, -1.0);
                     }
                 }
                 other => return Err(format!("unknown shape {other}")),

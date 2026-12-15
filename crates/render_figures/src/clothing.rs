@@ -74,7 +74,7 @@ pub fn cover(body: &[Part], g: &Garment, colour: Rgb) -> Vec<Part> {
             let mut q = Part::plain(p.bone, p.shape.clone(), &g.material, colour);
             q.blend = p.blend;
             match &p.shape {
-                Shape::Tube { a, b, r, aspect, n, cap } => {
+                Shape::Tube { a, b, r, aspect, n, cap, end_dir } => {
                     let at = |t: f64| [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
                     // keep shoulder caps rounded and footwear compact while matching elbow/knee
                     // seams so sleeves and trousers drape cleanly across joints without rings
@@ -89,8 +89,9 @@ pub fn cover(body: &[Part], g: &Garment, colour: Rgb) -> Vec<Part> {
                     };
                     let pad_at = |t: f64| lerp(pad0, pad1, t);
                     let rad = |t: f64| lerp(r[0], r[1], t) + pad_at(t);
-                    // the padded side radius keeps the section's shape
-                    let side = |t: f64| (lerp(r[0], r[1], t) * aspect + pad_at(t)) / rad(t);
+                    // the padded side radius keeps the section's exact shape at both ends so
+                    // meeting open-joint garments (waist/belly/chest, upperarm/forearm) seal
+                    let side = |t: f64| (lerp(r[0], r[1], t) * lerp(aspect[0], aspect[1], t) + pad_at(t)) / rad(t);
                     // a garment cut short of a part's end ends in a flat hem; internal open joints
                     // (cap < 0) stay open so stacked trunk/limb tubes drape as one seamless surface
                     let hem = |cut: bool, own: f64| if cut { 0.0 } else { own };
@@ -98,12 +99,15 @@ pub fn cover(body: &[Part], g: &Garment, colour: Rgb) -> Vec<Part> {
                         "upperarm" if c.from == 0.0 => (cap[0].max(0.80), hem(c.to < 1.0, cap[1])),
                         _ => (hem(c.from > 0.0, cap[0]), hem(c.to < 1.0, cap[1])),
                     };
-                    q.shape = Shape::Tube { a: at(c.from), b: at(c.to), r: [rad(c.from), rad(c.to)], aspect: lerp(side(c.from), side(c.to), 0.5), n: *n, cap: [c0, c1] };
+                    let ed = [if c.from == 0.0 { end_dir[0] } else { None }, if c.to == 1.0 { end_dir[1] } else { None }];
+                    q.shape = Shape::Tube { a: at(c.from), b: at(c.to), r: [rad(c.from), rad(c.to)], aspect: [side(c.from), side(c.to)], n: *n, cap: [c0, c1], end_dir: ed };
                     q.span = [lerp(p.span[0], p.span[1], c.from), lerp(p.span[0], p.span[1], c.to)];
                 }
                 Shape::Ellipsoid { c: centre, radii } => {
                     let r = if c.tag == "chest" {
-                        [radii[0] + g.pad * 0.72, radii[1] + g.pad * 0.42, radii[2] + g.pad * 0.25]
+                        [radii[0] + g.pad * 0.65, radii[1] + g.pad * 0.35, radii[2] + g.pad * 0.25]
+                    } else if c.tag == "hips" {
+                        [radii[0] + g.pad * 0.45, radii[1] + g.pad * 0.45, radii[2] + g.pad * 0.35]
                     } else {
                         radii.map(|v| v + g.pad)
                     };

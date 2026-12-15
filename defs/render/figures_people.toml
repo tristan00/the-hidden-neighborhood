@@ -89,7 +89,7 @@ beard = { share = 0.33, min_age = 18.0 }
 glasses = [[5.0, 0.03], [15.0, 0.2], [30.0, 0.28], [45.0, 0.4], [55.0, 0.6], [70.0, 0.7]]
 
 # the eye (iris and pupil read together at a distance), lips and spectacle frames
-features = { eye = [45, 35, 30], lip = [165, 100, 95], frame = [30, 30, 32] }
+features = { eye = [45, 35, 30], sclera = [232, 228, 224], lip = [165, 100, 95], frame = [30, 30, 32] }
 
 # Torso breadths and depths as shares of the mean stature of each sex in ANSUR II (Gordon et al.
 # 2014; male 1.756 m, 85.5 kg; female 1.629 m, 67.8 kg): half the biacromial breadth (shoulder),

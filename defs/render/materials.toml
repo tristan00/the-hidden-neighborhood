@@ -56,7 +56,7 @@ trim = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow =
 glass = { roughness = 0.05, metallic = 0.0, reflectance = 0.72, wet = false, snow = false, solid = true, look = "rooms" }
 # glazing with the map's own interior behind it (render_buildings draws fill/interior's rooms):
 # seen through while keeping crisp architectural sky reflections from outside
-"glass/clear" = { roughness = 0.04, metallic = 0.0, reflectance = 0.78, wet = false, snow = false, solid = true, alpha = 0.36 }
+"glass/clear" = { roughness = 0.04, metallic = 0.0, reflectance = 0.80, wet = false, snow = false, solid = true, alpha = 0.26 }
 # keys the area crates draw with directly (render_ground, render_things): measured values as cited
 # at the top (asphalt, concrete 0.8-0.95, setts and flags 0.7-0.8, grass 0.8); water and glass smooth (under 0.1),
 # painted vehicle bodies and fabric as painted metal and cloth (0.3-0.6 and 0.8-0.9, Physically Based
@@ -272,8 +272,8 @@ layer = [
 tile = [2.0, 2.0]
 pixels = 512
 layer = [
-    { kind = "noise", size = 0.5, octaves = 3, tone = 0.09, relief = 0.005, rough = 0.07 },
-    { kind = "noise", size = 0.03, octaves = 2, tone = 0.07, relief = 0.0015, rough = 0.04 },
+    { kind = "noise", size = 0.55, octaves = 4, tone = 0.13, relief = 0.0085, rough = 0.09 },
+    { kind = "noise", size = 0.045, octaves = 3, tone = 0.09, relief = 0.0025, rough = 0.06 },
 ]
 
 [texture.weatherboard]
@@ -462,14 +462,14 @@ pixels = 128
 layer = [{ kind = "courses", unit = [0.0008, 0.1], joint = [0.0002, 0.0], offset = 0.0, spread = 0.22, joint_tone = 0.72, relief = 0.0003, bevel = 0.0001, rough = [0.56, 0.72] }]
 
 [texture.fur]
-# soft multi-scale animal coat: fine longitudinal guard-hair strands with zero transverse brick
-# joints plus layered organic coat mottle so fur reads velvety rather than tiled
-tile = [0.08, 0.16]
+# soft multi-scale animal coat: fine velvety guard-hair sheen and layered organic coat mottle
+# without rigid longitudinal wood-grain stripes
+tile = [0.08, 0.12]
 pixels = 128
 layer = [
-    { kind = "courses", unit = [0.0025, 0.08], joint = [0.0005, 0.0], offset = 0.0, spread = 0.14, joint_tone = 0.90, relief = 0.00025, bevel = 0.0002, rough = [0.80, 0.90] },
-    { kind = "noise", size = 0.035, octaves = 3, tone = 0.14, relief = 0.00035, rough = 0.06 },
-    { kind = "noise", size = 0.012, octaves = 2, tone = 0.08, relief = 0.0002, rough = 0.04 },
+    { kind = "courses", unit = [0.0022, 0.06], joint = [0.0004, 0.0], offset = 0.0, spread = 0.06, joint_tone = 0.95, relief = 0.00018, bevel = 0.00015, rough = [0.82, 0.90] },
+    { kind = "noise", size = 0.028, octaves = 4, tone = 0.14, relief = 0.00040, rough = 0.06 },
+    { kind = "noise", size = 0.008, octaves = 3, tone = 0.10, relief = 0.00025, rough = 0.05 },
 ]
 
 [texture.feather]
@@ -590,12 +590,14 @@ tile = [0.5, 0.5]
 pixels = 256
 layer = [{ kind = "noise", size = 0.2, octaves = 3, tone = 0.2, relief = 0.004, rough = 0.05 }, { kind = "leaves", shape = "oval", per_m = 12.0, size = 0.08, spread = 0.3, vein = 0.1, curl = 0.3, teeth = 0.1, relief = 0.003, rough = 0.9 }]
 
-# aged skin: the skin's grain with fine lines 3-5 mm apart (the spacing of crow's-feet and forehead
-# lines on the Bazin atlas plates at life size)
+# aged skin: fine natural skin texture and subtle weathered pores without artificial horizontal banding
 [texture.skin_aged]
 tile = [0.05, 0.05]
 pixels = 128
-layer = [{ kind = "noise", size = 0.004, octaves = 3, tone = 0.03, relief = 0.0001, rough = 0.05 }, { kind = "courses", unit = [0.05, 0.004], joint = [0.0, 0.0005], offset = 0.0, spread = 0.1, joint_tone = 0.85, relief = 0.0002, bevel = 0.0002, rough = [0.5, 0.55] }]
+layer = [
+    { kind = "noise", size = 0.012, octaves = 3, tone = 0.05, relief = 0.00018, rough = 0.06 },
+    { kind = "noise", size = 0.0035, octaves = 3, tone = 0.04, relief = 0.00012, rough = 0.05 },
+]
 
 # printed fabrics: stripes 1 cm (a Breton stripe 1-2 cm), a 2 cm gingham check, 6 mm polka dots
 [texture.stripes]
