@@ -1,0 +1,47 @@
+{
+ "id": "bicycle_parking_no_oslo",
+ "name": "City of Oslo public bicycle parking stands (Bymiljøetaten Temadata)",
+ "license": "NLOD 2.0 / CC BY 4.0 (Oslo kommune, Bymiljøetaten)",
+ "notes": [
+  "Layer Temadata_Publikum/MapServer/142 (Offentlig tilgjengelig sykkelparkering) on geodata.bymoslo.no: public bicycle racks with stand count (antall_stativ), GeoJSON in EPSG:4326."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   59.80,
+   10.48,
+   60.14,
+   10.95
+  ]
+ ],
+ "countries": [
+  "NOR"
+ ],
+ "sample": [
+  59.913,
+  10.752
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geodata.bymoslo.no/arcgis/rest/services/geodata/Temadata_Publikum/MapServer/142/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=objectid,antall_stativ&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "bicycle_parking"
+   },
+   "attrs": {
+    "capacity": "antall_stativ"
+   }
+  }
+ ]
+}

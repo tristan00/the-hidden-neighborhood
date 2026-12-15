@@ -1,0 +1,65 @@
+{
+ "id": "census_no_ssb_dwelling_area",
+ "name": "Statistics Norway (SSB) 06513 multi-dwelling floor area, by municipality (Norway)",
+ "license": "NLOD 2.0 / CC BY 4.0 (Statistisk sentralbyrå PxWebApi v2); Kartverket kommuneinfo API (CC BY 4.0)",
+ "notes": [
+  "SSB PxWebApi v2 table 06513 (2026, keyless CSV GET): multi-dwelling building (BygnType=04) counts by utility floor space brackets (BruksAreal 1..57), aggregated by observe::build::census_rates into local dwelling_m2 for apartment sizing."
+ ],
+ "role": "evidence",
+ "adapter": "area_table",
+ "priority": 0,
+ "coverage": [
+  [
+   57.9,
+   4.5,
+   71.2,
+   31.2
+  ]
+ ],
+ "countries": [
+  "NOR"
+ ],
+ "sample": [
+  59.89043,
+  10.75865
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "lookups": [
+   {
+    "name": "kommune",
+    "url": "https://api.kartverket.no/kommuneinfo/v1/punkt?nord={lat}&ost={lon}&koordsys=4326",
+    "pointer": "/kommunenummer"
+   }
+  ],
+  "url": "https://data.ssb.no/api/pxwebapi/v2/tables/06513/data?lang=en&valueCodes[Region]={kommune}&valueCodes[BygnType]=04&valueCodes[BruksAreal]=*&valueCodes[ContentsCode]=Boliger5&valueCodes[Tid]=2026&outputFormat=csv",
+  "key_column": "BruksAreal",
+  "value_column": "Boliger5 2026"
+ },
+ "rules": [
+  {
+   "match": {
+    "kommune": "*"
+   },
+   "kind": "census_area",
+   "geom": "point",
+   "attrs": {
+    "area_id": "kommune",
+    "dwellings_lt_30": "1",
+    "dwellings_30_39": "2",
+    "dwellings_40_49": "3",
+    "dwellings_50_59": "4",
+    "dwellings_60_79": "5",
+    "dwellings_80_99": "6",
+    "dwellings_100_119": "50",
+    "dwellings_120_139": "51",
+    "dwellings_140_159": "52",
+    "dwellings_160_179": "53",
+    "dwellings_180_199": "54",
+    "dwellings_200_249": "55",
+    "dwellings_250_299": "56",
+    "dwellings_300_plus": "57"
+   }
+  }
+ ]
+}

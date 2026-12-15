@@ -1,0 +1,49 @@
+{
+ "id": "parcels_no_matrikkel",
+ "name": "Kartverket Matrikkelen cadastral parcels (Norway, Teig)",
+ "license": "CC BY 4.0 (Kartverket, Geonorge)",
+ "notes": [
+  "National Norwegian cadastre (Matrikkelen - Eiendomskart Teig, keyless WFS 2.0 https://wfs.geonorge.no/skwms1/wfs.matrikkelen-eiendomskart-teig, feature type app:Teig, GML 3.2 in EPSG:4326 yx).",
+  "Each Teig carries both representasjonspunkt (point) and område (polygon); geometry selects område so every parcel polygon is read cleanly."
+ ],
+ "role": "facts",
+ "adapter": "gml_wfs",
+ "priority": 50,
+ "coverage": [
+  [
+   57.9,
+   4.5,
+   71.2,
+   31.2
+  ]
+ ],
+ "countries": [
+  "NOR"
+ ],
+ "sample": [
+  59.89043,
+  10.75865
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "url": "https://wfs.geonorge.no/skwms1/wfs.matrikkelen-eiendomskart-teig?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=app:Teig&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "crs": 4326,
+  "axis": "yx",
+  "page": 1000,
+  "max_pages": 10,
+  "geometry": "område"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "identTeig.IdentTeig.teigId|gml_id"
+   }
+  }
+ ],
+ "complete": [
+  "parcel"
+ ]
+}

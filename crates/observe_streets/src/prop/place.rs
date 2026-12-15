@@ -153,6 +153,11 @@ pub fn mapped(w: &mut World, d: &Def, props: &mut Vec<Prop>) {
                     }
                 }
             }
+            // if nudging off one obstacle pushed the prop into a carriageway or another building, drop it
+            if (!rule.in_road && carriage.contains(&geo::Point(p))) || w.bld.iter().any(|b| b.poly.contains(&geo::Point(p))) {
+                indoors += 1;
+                continue;
+            }
             let yaw = match c.f("direction") {
                 Some(deg) => deg.to_radians(),
                 None => face(&rule.face, p, &edge, &walks, &ways, d),

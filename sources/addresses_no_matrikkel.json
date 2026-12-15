@@ -1,0 +1,56 @@
+{
+ "id": "addresses_no_matrikkel",
+ "name": "Kartverket Matrikkelen road addresses (Norway, Vegadresse)",
+ "license": "CC BY 4.0 (Kartverket, Geonorge)",
+ "notes": [
+  "National Norwegian official address register (Matrikkelen - Adresse, keyless WFS 2.0 https://wfs.geonorge.no/skwms1/wfs.matrikkelen-adresse, feature type app:Vegadresse, GML 3.2 in EPSG:4326 yx).",
+  "Provides street (adressenavn) and housenumber (nummer, plus bokstav when present -> e.g. '25A') for building dwelling counts, address matching, and terrace verification."
+ ],
+ "role": "facts",
+ "adapter": "gml_wfs",
+ "priority": 55,
+ "coverage": [
+  [
+   57.9,
+   4.5,
+   71.2,
+   31.2
+  ]
+ ],
+ "countries": [
+  "NOR"
+ ],
+ "sample": [
+  59.89043,
+  10.75865
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "url": "https://wfs.geonorge.no/skwms1/wfs.matrikkelen-adresse?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=app:Vegadresse&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "crs": 4326,
+  "axis": "yx",
+  "page": 1000,
+  "max_pages": 10,
+  "geometry": "representasjonspunkt"
+ },
+ "rules": [
+  {
+   "match": {
+    "nummer": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "street": "adressenavn",
+    "housenumber": "nummer"
+   },
+   "derive": {
+    "housenumber": [
+     "+",
+     "nummer",
+     "bokstav"
+    ]
+   }
+  }
+ ]
+}

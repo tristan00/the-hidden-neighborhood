@@ -1,0 +1,43 @@
+{
+ "id": "trees_no_oslo_fkb",
+ "name": "City of Oslo FKB surveyed trees (Bymiljøetaten Basisdata)",
+ "license": "NLOD 2.0 / CC BY 4.0 (Oslo kommune, Bymiljøetaten / FKB-Naturinfo)",
+ "notes": [
+  "Layer Basisdata/MapServer/5 (Trær FKB) on geodata.bymoslo.no: photogrammetrically surveyed single trees (OBJTYPE='InnmåltTre'), GeoJSON in EPSG:4326. Priority 55: below trees_no_oslo (60) which carries municipal species and trunk diameter."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   59.80,
+   10.48,
+   60.14,
+   10.95
+  ]
+ ],
+ "countries": [
+  "NOR"
+ ],
+ "sample": [
+  59.89043,
+  10.75865
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geodata.bymoslo.no/arcgis/rest/services/geodata/Basisdata/MapServer/5/query?where=OBJTYPE%3D%27Innm%C3%A5ltTre%27&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,OBJTYPE&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJTYPE": "InnmåltTre"
+   },
+   "kind": "tree",
+   "geom": "point"
+  }
+ ]
+}

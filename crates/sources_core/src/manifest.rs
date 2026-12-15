@@ -32,10 +32,10 @@ pub struct Rule {
     /// attribute is left out and kept as `<attr>_unread` for the concept to report.
     #[serde(default)]
     pub codes: BTreeMap<String, Vec<(String, Value)>>,
-    /// attributes computed from the record's numbers: claim attribute -> [operator, operand,
-    /// operand] with operator "-" (a difference, e.g. a roof altitude minus the ground altitude
-    /// under it) or "*" (a scale, e.g. centimetres to metres); an operand is a field name or a
-    /// number. A field absent or not a number leaves the attribute out (nothing is guessed).
+    /// attributes computed from the record's values: claim attribute -> [operator, operand,
+    /// operand] with operator "-" (difference), "*" (scale), or "+" (string concatenation, e.g.
+    /// house number + letter "25" + "A" -> "25A"); an operand is a field name or literal.
+    /// Absent operands leave the attribute unchanged (nothing is guessed).
     #[serde(default)]
     pub derive: BTreeMap<String, (String, Value, Value)>,
     /// word tables (see `lexicon`): claim attribute -> the publisher's words or codes -> the map's
@@ -182,6 +182,21 @@ impl Manifest {
             // an operand names a field, or an attribute derived before it (in name order: a working
             // value "_h_ft" before "height")
             for (attr, (op, x, y)) in &r.derive {
+                if op == "+" {
+                    let s = |o: &Value| match o {
+                        Value::String(k) => a.get(k).and_then(|v| match v {
+                            Value::String(t) if !t.is_empty() => Some(t.clone()),
+                            Value::Number(n) => Some(n.to_string()),
+                            _ => None,
+                        }).or_else(|| txt(k).filter(|t| !t.is_empty())),
+                        Value::Number(n) => Some(n.to_string()),
+                        _ => None,
+                    };
+                    if let (Some(p), Some(q)) = (s(x), s(y)) {
+                        a.insert(attr.clone(), Value::String(format!("{p}{q}")));
+                    }
+                    continue;
+                }
                 let get = |o: &Value| operand(&a, o).or_else(|| operand(fields, o));
                 let v = match (get(x), get(y), op.as_str()) {
                     (Some(p), Some(q), "-") => Some(p - q),
@@ -235,7 +250,7 @@ impl Manifest {
 }
 
 pub fn load_all(dir: &Path) -> Result<Vec<Manifest>> {
-    const OPS: [&str; 2] = ["-", "*"];
+    const OPS: [&str; 3] = ["-", "*", "+"];
     let mut v: Vec<Manifest> = vec![];
     let mut names: Vec<_> = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
     names.sort();
@@ -271,5 +286,28 @@ pub fn load_all(dir: &Path) -> Result<Vec<Manifest>> {
         }
     }
     Ok(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn derive_plus_concatenates_only_when_both_fields_present() {
+        let m: Manifest = serde_json::from_value(json!({
+            "id": "addr_test", "name": "test", "license": "CC0", "role": "facts",
+            "adapter": "gml_wfs", "priority": 50, "tile_zoom": 0, "coverage": "global", "params": {},
+            "rules": [{
+                "match": {"nummer": "*"}, "kind": "address", "geom": "point",
+                "attrs": {"housenumber": "nummer"},
+                "derive": {"housenumber": ["+", "nummer", "bokstav"]}
+            }]
+        })).unwrap();
+        let with_letter: BTreeMap<String, Value> = [("nummer".into(), json!("25")), ("bokstav".into(), json!("A"))].into();
+        let without_letter: BTreeMap<String, Value> = [("nummer".into(), json!("25"))].into();
+        assert_eq!(m.apply(&with_letter, "point")[0].1["housenumber"], json!("25A"));
+        assert_eq!(m.apply(&without_letter, "point")[0].1["housenumber"], json!("25"));
+    }
 }
 

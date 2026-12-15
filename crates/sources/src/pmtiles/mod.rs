@@ -154,6 +154,8 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     if tiles == 0 {
         return Ok(Got::Nothing(format!("release {release} has no {} tile here", p.layer)));
     }
+    let want_area = m.rules.iter().any(|r| r.geom == "area" || r.geom.is_empty());
+    let want_line = m.rules.iter().any(|r| r.geom == "line" || r.geom.is_empty());
     let stitch = || -> Result<Stitch> { p.stitch.with_context(|| format!("{}: layer {} has lines or polygons: params.stitch is needed", m.id, p.layer)) };
     // (name, fields, geometry kind, geometries)
     let mut out: Vec<(String, Fields, &str, Vec<Geom>)> = vec![];
@@ -172,7 +174,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         for q in g.points.iter().filter(|q| inside(mvt::lonlat(z, **q))) {
             points.push((key.clone(), g.fields.clone(), to_m(q)));
         }
-        if !g.polygons.is_empty() {
+        if want_area && !g.polygons.is_empty() {
             let polys: Vec<Polygon> = stitch()?
                 .polygons(&g.polygons)
                 .into_iter()
@@ -183,7 +185,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                 out.push((key.clone(), g.fields.clone(), "area", vec![Geom::Area(MultiPolygon(polys))]));
             }
         }
-        if !g.lines.is_empty() {
+        if want_line && !g.lines.is_empty() {
             let joined: Vec<_> = stitch()?.lines(&g.lines).into_iter().filter(|j| j.pts.iter().any(|q| inside(mvt::lonlat(z, *q)))).collect();
             let whole = joined.len() == 1 && !joined[0].cut_start && !joined[0].cut_end;
             for (k, j) in joined.iter().enumerate() {

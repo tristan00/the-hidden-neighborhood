@@ -69,6 +69,7 @@ struct Cand {
     style: Option<String>,
     signals: bool,
     tactile: bool,
+    tactile_colour: String,
     source: bool,
     /// the crossing's own attributes the map records (def `record`)
     record: BTreeMap<String, String>,
@@ -83,13 +84,13 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
     let mut cands: Vec<Cand> = vec![];
     for c in w.facts.get(&d.kind) {
         if let Some(p) = c.point() {
-            cands.push(Cand { p, marked: marked_of(c), style: style_of(c), signals: any(c, &d.signals), tactile: matches(c.s("tactile_paving"), &d.tactile), source: true, record: record_of(c) });
+            cands.push(Cand { p, marked: marked_of(c), style: style_of(c), signals: any(c, &d.signals), tactile: matches(c.s("tactile_paving"), &d.tactile), tactile_colour: c.s("tactile_paving_colour").unwrap_or("").to_string(), source: true, record: record_of(c) });
         }
     }
     for c in w.facts.get(&d.line_kind) {
         if let Some(l) = c.line() {
             if let Some(pair) = l.windows(2).find(|s| w.net.carriage.contains(&geo::Point(gx::lerp(s[0], s[1], 0.5)))) {
-                cands.push(Cand { p: gx::lerp(pair[0], pair[1], 0.5), marked: marked_of(c), style: style_of(c), signals: any(c, &d.signals), tactile: matches(c.s("tactile_paving"), &d.tactile), source: true, record: record_of(c) });
+                cands.push(Cand { p: gx::lerp(pair[0], pair[1], 0.5), marked: marked_of(c), style: style_of(c), signals: any(c, &d.signals), tactile: matches(c.s("tactile_paving"), &d.tactile), tactile_colour: c.s("tactile_paving_colour").unwrap_or("").to_string(), source: true, record: record_of(c) });
             }
         }
     }
@@ -182,11 +183,11 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
         if cands[init_cands..].iter().any(|c| gx::line_dist(c.p, &edges[*ei].pts) <= reach && ss.iter().any(|x| gx::dist(gx::along(&edges[*ei].pts, *x).0, c.p) <= d.search)) {
             continue;
         }
-        cands.push(Cand { p: gx::along(&edges[*ei].pts, s).0, marked: Some(true), style: None, signals: false, tactile: false, source: false, record: BTreeMap::new() });
+        cands.push(Cand { p: gx::along(&edges[*ei].pts, s).0, marked: Some(true), style: None, signals: false, tactile: false, tactile_colour: String::new(), source: false, record: BTreeMap::new() });
         found += 1;
     }
-    // (line ends, a, b, t, seen, style known, signals, yellow, observed, tactile)
-    let mut drawn: Vec<(P, P, P, bool, Option<String>, bool, bool, bool, bool, BTreeMap<String, String>)> = vec![];
+    // (line ends, a, b, t, seen, style known, signals, yellow, observed, tactile, tactile_colour, record)
+    let mut drawn: Vec<(P, P, P, bool, Option<String>, bool, bool, bool, bool, String, BTreeMap<String, String>)> = vec![];
     let mut placed: Vec<P> = vec![];
     let (mut cw_seen, mut from_paint, mut unstated) = (0, 0, 0);
     for c in &cands {
@@ -207,7 +208,7 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
         placed.push(c.p);
         cw_seen += seen as usize;
         let style = c.style.clone().or_else(|| seen.then(|| if striped { "zebra".to_string() } else { "lines".to_string() }));
-        drawn.push((a, b, t, seen, style, c.signals, yellow, c.source || seen, c.tactile, c.record.clone()));
+        drawn.push((a, b, t, seen, style, c.signals, yellow, c.source || seen, c.tactile, c.tactile_colour.clone(), c.record.clone()));
     }
     // a crossing of no known style takes the style most of this place's crossings of its kind have
     let mut votes: BTreeMap<(bool, String), usize> = BTreeMap::new();
@@ -218,7 +219,7 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
     }
     let usual = |sig: bool| votes.iter().filter(|((g, _), _)| *g == sig).max_by_key(|x| x.1).map(|((_, s), _)| s.clone()).or_else(|| votes.iter().max_by_key(|x| x.1).map(|((_, s), _)| s.clone())).unwrap_or_else(|| "zebra".into());
     let mut by_usual = 0;
-    for (a, b, t, seen, style, sig, yellow, _, tactile, record) in drawn {
+    for (a, b, t, seen, style, sig, yellow, _, tactile, tactile_colour, record) in drawn {
         let st = style.clone().unwrap_or_else(|| {
             by_usual += 1;
             usual(sig)
@@ -254,7 +255,7 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
             for (end, sgn) in [(a, -1.0), (b, 1.0)] {
                 let n = gx::mul(gx::perp(t), sgn * d.tactile_depth / 2.0);
                 let c = gx::add(end, n);
-                out.push(Marking { kind: "tactile".into(), line: vec![gx::round_pt(gx::sub(c, gx::mul(t, d.width / 2.0))), gx::round_pt(gx::add(c, gx::mul(t, d.width / 2.0)))], width: d.tactile_depth, dash: [0.0, 0.0], color: String::new(), inferred: false, filled_by: String::new(), attrs: BTreeMap::new() });
+                out.push(Marking { kind: "tactile".into(), line: vec![gx::round_pt(gx::sub(c, gx::mul(t, d.width / 2.0))), gx::round_pt(gx::add(c, gx::mul(t, d.width / 2.0)))], width: d.tactile_depth, dash: [0.0, 0.0], color: tactile_colour.clone(), inferred: false, filled_by: String::new(), attrs: BTreeMap::new() });
             }
         }
     }

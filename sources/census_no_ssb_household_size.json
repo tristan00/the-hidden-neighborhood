@@ -1,0 +1,57 @@
+{
+ "id": "census_no_ssb_household_size",
+ "name": "Statistics Norway (SSB) 06079 household size, by municipality (Norway)",
+ "license": "NLOD 2.0 / CC BY 4.0 (Statistisk sentralbyrå PxWebApi v2); Kartverket kommuneinfo API (CC BY 4.0)",
+ "notes": [
+  "Municipality code (4-digit kommunenummer) looked up at the place's centre via Kartverket api.kartverket.no/kommuneinfo/v1/punkt.",
+  "SSB PxWebApi v2 table 06079 (2026, keyless CSV GET): percentage of private households by size (1, 2, 3, 4, 5+ persons), aggregated by observe::build::census_rates into local mean household_size."
+ ],
+ "role": "evidence",
+ "adapter": "area_table",
+ "priority": 0,
+ "coverage": [
+  [
+   57.9,
+   4.5,
+   71.2,
+   31.2
+  ]
+ ],
+ "countries": [
+  "NOR"
+ ],
+ "sample": [
+  59.89043,
+  10.75865
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "lookups": [
+   {
+    "name": "kommune",
+    "url": "https://api.kartverket.no/kommuneinfo/v1/punkt?nord={lat}&ost={lon}&koordsys=4326",
+    "pointer": "/kommunenummer"
+   }
+  ],
+  "url": "https://data.ssb.no/api/pxwebapi/v2/tables/06079/data?lang=en&valueCodes[Region]={kommune}&valueCodes[HushStr]=*&valueCodes[ContentsCode]=Husholdniger&valueCodes[Tid]=2026&outputFormat=csv",
+  "key_column": "HushStr",
+  "value_column": "Husholdniger 2026"
+ },
+ "rules": [
+  {
+   "match": {
+    "kommune": "*"
+   },
+   "kind": "census_area",
+   "geom": "point",
+   "attrs": {
+    "area_id": "kommune",
+    "households_1_person": "1",
+    "households_2_persons": "2",
+    "households_3_persons": "3",
+    "households_4_persons": "4",
+    "households_5_plus_persons": "5"
+   }
+  }
+ ]
+}

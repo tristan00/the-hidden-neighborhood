@@ -35,6 +35,15 @@
    "footprint",
    "structure"
   ],
+  "layer_not_words": [
+   "gis_osm_",
+   "osm_buildings",
+   "geofabrik",
+   "proposed",
+   "planned",
+   "demolished",
+   "historic"
+  ],
   "fields": {
    "levels": [
     "STORIES",
