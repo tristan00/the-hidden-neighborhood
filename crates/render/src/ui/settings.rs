@@ -36,6 +36,8 @@ pub struct Settings {
     pub closed_frame: bool,
     /// an action waiting for its new key
     pub binding: Option<String>,
+    /// true after first Enter on "reset defaults" so a single stray tap cannot wipe all bindings
+    pub confirm_reset: bool,
 }
 
 /// the file's form
@@ -75,6 +77,9 @@ pub fn section_before(i: usize, ordered_keys: &[String]) -> Option<&'static str>
         return Some("CAMERA & DISPLAY");
     }
     if i >= LINES.len() {
+        if i == LINES.len() + ordered_keys.len() {
+            return Some("RESET");
+        }
         let k = ordered_keys.get(i - LINES.len()).map(String::as_str);
         return match k {
             Some("forward") => Some("CONTROLS — MOVEMENT"),
@@ -187,6 +192,7 @@ impl Settings {
             scroll: 0,
             closed_frame: false,
             binding: None,
+            confirm_reset: false,
         })
     }
 
@@ -293,7 +299,7 @@ impl Settings {
             };
             v.push((format!("key: {}", action_label(&a)), shown));
         }
-        v.push(("reset defaults".to_string(), "Enter".to_string()));
+        v.push(("reset defaults".to_string(), if self.confirm_reset { "Enter again to reset" } else { "Enter" }.to_string()));
         v
     }
 
@@ -308,8 +314,9 @@ impl Settings {
         self.scroll = self.scroll.min(total.saturating_sub(vis));
     }
 
-    /// Left / Right (`step` -1 or 1) changes the chosen line; on key/reset rows only `step > 0` activates
-    pub fn change(&mut self, step: f64, d: &Defs) -> bool {
+    /// Left / Right (`step` -1 or 1) or Enter (`enter = true`) changes the chosen line;
+    /// key rebind requires `step > 0`, and full reset requires two Enter presses to prevent accidents
+    pub fn change(&mut self, step: f64, enter: bool, d: &Defs) -> bool {
         let u = &d.ui;
         // ranges are [least, most, step]
         let range = |v: f64, r: [f64; 3]| (v + step * r[2]).clamp(r[0], r[1]);
@@ -324,17 +331,26 @@ impl Settings {
             Some("fullscreen") => self.fullscreen = !self.fullscreen,
             _ => {
                 if step <= 0.0 {
+                    self.confirm_reset = false;
                     return false;
                 }
                 let idx = self.line - LINES.len();
                 let ordered = self.ordered_keys();
                 if let Some(action) = ordered.get(idx).cloned() {
                     self.binding = Some(action);
-                } else if let Ok(mut def) = Settings::defaults(d) {
-                    def.open = self.open;
-                    def.line = self.line;
-                    def.scroll = self.scroll;
-                    *self = def;
+                } else if enter {
+                    if !self.confirm_reset {
+                        self.confirm_reset = true;
+                        return true;
+                    }
+                    if let Ok(mut def) = Settings::defaults(d) {
+                        def.open = self.open;
+                        def.line = self.line;
+                        def.scroll = self.scroll;
+                        *self = def;
+                    }
+                } else {
+                    return false;
                 }
             }
         }
@@ -355,16 +371,51 @@ impl Settings {
     }
 }
 
+/// tracks held arrow key repeat timing so scrolling long lists or sweeping sliders is effortless
+#[derive(Default)]
+pub struct KeyRepeat {
+    key: Option<KeyCode>,
+    timer: f64,
+}
+
+impl KeyRepeat {
+    /// true on initial press or when a held key crosses its repeat threshold
+    pub fn pulse(&mut self, keys: &ButtonInput<KeyCode>, candidates: &[KeyCode], dt: f64) -> Option<KeyCode> {
+        for &k in candidates {
+            if keys.just_pressed(k) {
+                self.key = Some(k);
+                self.timer = 0.32;
+                return Some(k);
+            }
+        }
+        if let Some(held) = self.key {
+            if keys.pressed(held) {
+                self.timer -= dt;
+                if self.timer <= 0.0 {
+                    self.timer = 0.065;
+                    return Some(held);
+                }
+            } else {
+                self.key = None;
+            }
+        }
+        None
+    }
+}
+
 /// the settings screen's keys and fullscreen hotkey: open, close, scroll, change, rebind
 #[allow(clippy::too_many_arguments)]
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     scroll: Res<AccumulatedMouseScroll>,
+    time: Res<Time<Real>>,
     defs: Res<Defs>,
     mut s: ResMut<Settings>,
     mut help: Option<ResMut<super::hud::Help>>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut sound: MessageWriter<audio::Play>,
+    mut repeat: Local<KeyRepeat>,
+    mut scroll_acc: Local<f64>,
 ) {
     s.closed_frame = false;
     let open_key = s.keys.get("settings").copied();
@@ -386,6 +437,8 @@ pub fn keys(
     }
     if open_key.is_some_and(|k| keys.just_pressed(k)) {
         s.open = !s.open;
+        s.confirm_reset = false;
+        *scroll_acc = 0.0;
         if s.open {
             if let Some(h) = help.as_mut() {
                 h.0 = false;
@@ -397,6 +450,7 @@ pub fn keys(
         return;
     }
     if !s.open {
+        repeat.key = None;
         if fs_key.is_some_and(|k| keys.just_pressed(k)) {
             s.fullscreen = !s.fullscreen;
             save(&s);
@@ -409,19 +463,38 @@ pub fn keys(
     }
     if keys.just_pressed(KeyCode::Escape) {
         s.open = false;
+        s.confirm_reset = false;
+        *scroll_acc = 0.0;
         s.closed_frame = true;
         sound.write(audio::Play::ui("ui_close"));
         return;
     }
+    let dt = time.delta_secs_f64().min(0.1);
     let n = s.lines(&defs).len();
     let vis = defs.ui.settings_visible.max(1);
-    let wheel = crate::camera::zoom::scroll_steps(&scroll);
-    if keys.just_pressed(KeyCode::ArrowDown) || wheel <= -0.25 {
+    let prev_line = s.line;
+    let rep = repeat.pulse(&keys, &[KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ArrowLeft], dt);
+    *scroll_acc += crate::camera::zoom::scroll_steps(&scroll);
+    let mut wheel_steps: i64 = 0;
+    while *scroll_acc >= 0.5 {
+        *scroll_acc -= 0.5;
+        wheel_steps += 1;
+    }
+    while *scroll_acc <= -0.5 {
+        *scroll_acc += 0.5;
+        wheel_steps -= 1;
+    }
+    if rep == Some(KeyCode::ArrowDown) {
         s.line = (s.line + 1) % n;
         s.keep_visible(n, vis);
-    }
-    if keys.just_pressed(KeyCode::ArrowUp) || wheel >= 0.25 {
+    } else if rep == Some(KeyCode::ArrowUp) {
         s.line = (s.line + n - 1) % n;
+        s.keep_visible(n, vis);
+    } else if wheel_steps < 0 {
+        s.line = (s.line + (-wheel_steps) as usize).min(n.saturating_sub(1));
+        s.keep_visible(n, vis);
+    } else if wheel_steps > 0 {
+        s.line = s.line.saturating_sub(wheel_steps as usize);
         s.keep_visible(n, vis);
     }
     if keys.just_pressed(KeyCode::PageDown) {
@@ -440,19 +513,30 @@ pub fn keys(
         s.line = n.saturating_sub(1);
         s.keep_visible(n, vis);
     }
+    if s.line != prev_line {
+        s.confirm_reset = false;
+    }
     if (keys.just_pressed(KeyCode::Backspace) || keys.just_pressed(KeyCode::Delete)) && s.reset_selected_key(&defs) {
         save(&s);
         sound.write(audio::Play::ui("click"));
         return;
     }
-    let step = if keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::Enter) {
+    let enter = keys.just_pressed(KeyCode::Enter);
+    let step = if enter || rep == Some(KeyCode::ArrowRight) {
         1.0
-    } else if keys.just_pressed(KeyCode::ArrowLeft) {
+    } else if rep == Some(KeyCode::ArrowLeft) {
         -1.0
     } else {
         return;
     };
-    if s.change(step, &defs) {
+    // only allow held ArrowLeft/ArrowRight repeat on numeric sliders, never toggles or rebinds
+    if !enter && !keys.just_pressed(KeyCode::ArrowRight) && !keys.just_pressed(KeyCode::ArrowLeft) {
+        let is_slider = matches!(LINES.get(s.line).copied(), Some("audio volume" | "ambient volume" | "mouse sensitivity" | "field of view" | "interface scale"));
+        if !is_slider {
+            return;
+        }
+    }
+    if s.change(step, enter, &defs) {
         save(&s);
         if let Ok(mut w) = windows.single_mut() {
             apply(&s, &mut w);

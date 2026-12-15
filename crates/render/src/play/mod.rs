@@ -176,6 +176,8 @@ pub struct Play {
     noise_at: f64,
     /// time accumulated toward the next footstep sound (s)
     step_clock: f64,
+    /// previous locomotion mode of the tracked body (for landing audio cues)
+    last_mode: Option<sim::body::Mode>,
 }
 
 #[derive(Component)]
@@ -248,6 +250,17 @@ impl Play {
         self.rec.sim.clock.sun()
     }
 
+    /// effective wetness (0..=1), honoring window weather and any scenario rain override
+    pub fn wet(&self, base_wet: f64) -> f64 {
+        if base_wet > 0.0 {
+            base_wet
+        } else if self.rec.sim.spec.weather.is_some_and(|w| w.rain) {
+            0.8
+        } else {
+            0.0
+        }
+    }
+
     /// number of active traffic vehicles within `radius` m of map point `p`
     pub fn nearby_vehicles(&self, p: [f64; 2], radius: f64) -> usize {
         let t = &self.rec.sim.traffic;
@@ -308,7 +321,7 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
     rec.sim.watch = true;
     let weather = render_figures::Weather { air_c: air.unwrap_or(d.unstated_air_c), rain };
     let speed_mult = d.speeds.get(d.start_speed).copied().unwrap_or(1.0);
-    let mut play = Play { rec, files, speed: d.start_speed, speed_mult, owed: 0.0, goal: None, follow: None, weather, marker: None, marker_mesh: None, last_steer: None, pending: vec![], paused: false, sneaking: false, sneak_toggled: false, last_health: 1.0, hurt_at: None, feed: vec![], noise_at: -1.0, step_clock: 0.0 };
+    let mut play = Play { rec, files, speed: d.start_speed, speed_mult, owed: 0.0, goal: None, follow: None, weather, marker: None, marker_mesh: None, last_steer: None, pending: vec![], paused: false, sneaking: false, sneak_toggled: false, last_health: 1.0, hurt_at: None, feed: vec![], noise_at: -1.0, step_clock: 0.0, last_mode: None };
     if let Some(slot) = &boot.load {
         actions::load(&mut play, &mut explored, saves, Some(slot), &d.fog_ext)?;
     }
@@ -318,7 +331,7 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
         .init_resource::<reach::Overlay>()
         .add_systems(Startup, (spawn_readout, overlay::spawn, reach::spawn))
         .add_systems(Update, (actions::keys, keys, click, explore::click, step, pulse, figures::draw, figures::traffic, figures::things, lights, readout, overlay::update).chain().after(crate::camera::controls::steer).before(crate::camera::controls::place))
-        .add_systems(Update, (explore::spawn, explore::follow.after(crate::ui::minimap::follow), reach::keys, reach::draw, overlay::cues, below::draw));
+        .add_systems(Update, (explore::spawn, explore::update_fit.before(crate::ui::minimap::follow), explore::follow.after(crate::ui::minimap::follow), reach::keys, reach::draw, overlay::cues, below::draw));
     Ok(())
 }
 
@@ -331,6 +344,7 @@ fn spawn_readout(mut commands: Commands, defs: Res<Defs>) {
         BorderColor::all(hud::border(d)),
         hud::panel(d),
         hud::text(d, ""),
+        GlobalZIndex(crate::ui::Z_HUD),
         Readout,
     ));
 }
@@ -344,6 +358,7 @@ fn keys(
     help: Option<Res<hud::Help>>,
     defs: Res<Defs>,
     time: Res<Time<Real>>,
+    mut view: ResMut<View>,
     mut play: ResMut<Play>,
     mut notice: ResMut<hud::Notice>,
     mut sound: MessageWriter<audio::Play>,
@@ -369,6 +384,12 @@ fn keys(
             (Some(f), false) => animals.iter().position(|a| *a == f).and_then(|i| animals.get(i + 1)).copied(),
             (Some(f), true) => animals.iter().position(|a| *a == f).and_then(|i| i.checked_sub(1).and_then(|j| animals.get(j))).copied(),
         };
+        // leave top/fly view when cycling followed targets so the newly selected body is immediately framed
+        view.cam.top = None;
+        if view.mode == Mode::Fly {
+            view.mode = Mode::Third;
+        }
+        play.last_mode = None;
         let msg = match play.follow.and_then(|id| animals.iter().position(|a| *a == id).zip(play.rec.sim.agents.iter().find(|a| a.id == id))) {
             Some((idx, a)) => {
                 let who = if a.name.is_empty() { a.body.t.kind.clone() } else { format!("{} ({})", a.name, a.body.t.kind) };
@@ -446,24 +467,20 @@ fn step(
 ) {
     let d = &defs.play;
     let ce = &defs.camera;
-    let dt = time.delta_secs_f64();
+    let dt = time.delta_secs_f64().min(0.1);
     let play = &mut *play;
-    // keyboard movement immediately cancels click-to-move and returns from following another animal
-    if view.moving_keys {
-        if play.goal.is_some() {
-            play.goal = None;
-            if let Some(e) = play.marker.take() {
-                commands.entity(e).despawn();
-            }
-        }
+    // in flight or top view the camera is free: the player stands still where it was left
+    let on_foot = view.mode != Mode::Fly && view.cam.top.is_none();
+    // keyboard movement on foot immediately cancels click-to-move and returns from following another animal
+    if on_foot && view.moving_keys {
+        play.goal = None;
         if play.follow.is_some() {
             play.follow = None;
+            play.last_mode = None;
         }
     }
     let player = play.rec.sim.player.map(|i| play.rec.sim.agents[i].id);
     let me_p = play.rec.sim.player.map(|i| &play.rec.sim.agents[i]).filter(|a| a.present).map(|a| a.body.p);
-    // in flight the camera is free: the player stands still where it was left
-    let on_foot = view.mode != Mode::Fly && view.cam.top.is_none();
     let mut cmds = vec![];
     if let (Some(me_p), true) = (me_p, on_foot) {
         let (dir, fast) = if let Some(g) = &mut play.goal {
@@ -476,9 +493,6 @@ fn step(
             }
             if dist <= d.arrive || g.since > d.stuck_s {
                 play.goal = None;
-                if let Some(e) = play.marker.take() {
-                    commands.entity(e).despawn();
-                }
                 ([0.0, 0.0], false)
             } else {
                 ([off[0] / dist, off[1] / dist], false)
@@ -496,6 +510,12 @@ fn step(
         play.last_steer = Some(([0.0, 0.0], Gait::Still));
         cmds.push(Command::Steer { dir: [0.0, 0.0], gait: Gait::Still });
     }
+    // keep the 3D goal marker entity in sync with `play.goal` (handles arrival, cancel, and save loads)
+    if play.goal.is_none() {
+        if let Some(e) = play.marker.take() {
+            commands.entity(e).despawn();
+        }
+    }
     cmds.append(&mut play.pending);
     if play.paused {
         view.sprinting = false;
@@ -512,14 +532,17 @@ fn step(
     if n == d.max_ticks {
         play.owed = 0.0;
     }
-    let target = play.follow.or(player.filter(|_| on_foot));
+    let running_clock = !play.is_stopped();
+    let wet = play.wet(conditions.weather.wet);
+    let target = on_foot.then(|| play.follow.or(player)).flatten();
     let mut listener_indoor: Option<usize> = None;
     view.sprinting = false;
     if let Some(a) = target.and_then(|id| play.rec.sim.agents.iter().find(|a| a.present && a.id == id)) {
         let b = &a.body;
         listener_indoor = b.indoor;
-        view.sprinting = on_foot && b.gait == Gait::Run && b.speed > 0.5 && n > 0;
-        let eye = (b.t.height * ce.eye_ratio).clamp(ce.min_eye, ce.eye);
+        view.sprinting = running_clock && b.gait == Gait::Run && b.speed > 0.5;
+        let sneak_k = if target == player && play.sneaking { 0.85 } else { 1.0 };
+        let eye = (b.t.height * ce.eye_ratio * sneak_k).clamp(ce.min_eye, ce.eye);
         let target_z = b.z + eye;
         let jump = (b.p[0] - view.cam.x).hypot(b.p[1] - view.cam.y);
         if jump > ce.snap_m || !view.cam.absolute {
@@ -535,28 +558,44 @@ fn step(
         view.follow_scale = smooth(view.follow_scale, target_scale, 0.15, dt);
         view.cam.ground = play.rec.sim.map.terrain.as_ref().map_or(0.0, |t| t.at([view.cam.x, view.cam.y]));
         view.cam.absolute = true;
-        // rhythmic surface- and locomotion-aware steps for the tracked body
-        let stepping = b.speed > 0.0 && n > 0 && matches!(b.mode, sim::body::Mode::Ground | sim::body::Mode::Swim | sim::body::Mode::Climb { .. });
-        if stepping {
-            let gait = b.gait.name();
-            let interval = defs.audio.step_interval_s.get(gait).copied().unwrap_or(0.45);
-            play.step_clock += dt;
-            if play.step_clock >= interval {
-                play.step_clock -= interval;
-                let gain = defs.audio.step_gain.get(gait).copied().unwrap_or(0.5);
-                let surf = play.rec.sim.senses.surfaces.at(b.p);
-                let cue = audio::step_cue(surf, b.indoor.is_some(), b.mode, conditions.weather.wet);
-                sound.write(audio::Play::world(cue, gain));
+        // landing thud or water splash when touching down from air
+        if running_clock && matches!(play.last_mode, Some(sim::body::Mode::Air)) {
+            match b.mode {
+                sim::body::Mode::Ground | sim::body::Mode::Recover { .. } => {
+                    let surf = play.rec.sim.senses.surfaces.at(b.p);
+                    let cue = audio::step_cue(surf, b.indoor.is_some(), sim::body::Mode::Ground, wet);
+                    sound.write(audio::Play::world(cue, 0.85));
+                }
+                sim::body::Mode::Swim => {
+                    sound.write(audio::Play::world("splash", 0.9));
+                }
+                _ => {}
             }
-        } else {
-            play.step_clock = 0.0;
         }
-    } else if play.follow.is_some() {
-        play.follow = None;
+        play.last_mode = Some(b.mode);
+        // rhythmic surface- and locomotion-aware steps for the tracked body (decoupled from 20 Hz tick frames)
+        let stepping = running_clock && b.speed > 0.1 && matches!(b.mode, sim::body::Mode::Ground | sim::body::Mode::Swim | sim::body::Mode::Climb { .. });
+        let gait = b.gait.name();
+        let interval = defs.audio.step_interval_s.get(gait).copied().unwrap_or(0.45);
+        if audio::step_cadence(&mut play.step_clock, dt, interval, stepping) {
+            let gain = defs.audio.step_gain.get(gait).copied().unwrap_or(0.5);
+            let surf = play.rec.sim.senses.surfaces.at(b.p);
+            let cue = audio::step_cue(surf, b.indoor.is_some(), b.mode, wet);
+            sound.write(audio::Play::world(cue, gain));
+        }
+    } else {
+        play.last_mode = None;
+        play.step_clock = 0.0;
+        if on_foot && play.follow.is_some() {
+            play.follow = None;
+        }
     }
     // world noises emitted by the sim since last frame: loudness-scaled 3D attenuation,
-    // indoor/outdoor muffling, stereo pan, and nearby non-tracked body footsteps
+    // indoor/outdoor & distance spectral muffling, stereo pan, and nearby non-tracked body footsteps
     let eye = view.cam.eye(ce.top_height);
+    if target.is_none() {
+        listener_indoor = audio::building_at(&play.rec.sim.map, eye);
+    }
     let mut latest = play.noise_at;
     for noise in &play.rec.sim.noises {
         if noise.t <= play.noise_at || noise.cue.is_empty() {
@@ -571,18 +610,20 @@ fn step(
         let dist = ((noise.p[0] - eye[0]).powi(2) + (noise.p[1] - eye[1]).powi(2) + (nz - eye[2]).powi(2)).sqrt();
         let db_k = audio::db_scale(noise.db);
         let hearing = if is_step { 14.0 } else { defs.audio.hearing_m * db_k };
-        let muffle = if noise.indoor != listener_indoor { defs.audio.ambient.indoor_gain } else { 1.0 };
+        let cross_boundary = noise.indoor != listener_indoor;
+        let muffle = if cross_boundary { defs.audio.ambient.indoor_gain } else { 1.0 };
         let scale = if is_step { 0.45 } else { db_k.clamp(0.45, 1.2) as f32 };
         let gain = (audio::attenuation(dist, defs.audio.ref_dist_m, hearing) * muffle * scale).clamp(0.0, 1.0);
         if gain > 0.01 {
             let cue = if is_step {
                 let surf = play.rec.sim.senses.surfaces.at(noise.p);
-                audio::step_cue(surf, noise.indoor.is_some(), sim::body::Mode::Ground, conditions.weather.wet)
+                audio::step_cue(surf, noise.indoor.is_some(), sim::body::Mode::Ground, wet)
             } else {
                 noise.cue
             };
             let pan = audio::stereo_pan([noise.p[0], noise.p[1], nz], eye, view.cam.yaw);
-            sound.write(audio::Play::world_panned(cue, gain, pan));
+            let muffled = cross_boundary || dist > hearing * 0.55;
+            sound.write(audio::Play::world_spatial(cue, gain, pan, muffled));
         }
     }
     play.noise_at = latest;

@@ -46,6 +46,17 @@ pub fn top_after(span: f64, steps: f64, d: &ZoomDef, range: [f64; 2]) -> f64 {
     (span / d.step.powf(steps)).clamp(range[0], range[1])
 }
 
+/// top-view camera centre after zooming from `old_span` to `new_span` while keeping the map point
+/// under `cursor_offset_px` (screen px from window centre, +x right, +y down) anchored on screen
+pub fn top_zoom_at(cam_xy: [f64; 2], cursor_offset_px: [f64; 2], old_span: f64, new_span: f64, win_h: f64, yaw_deg: f64) -> [f64; 2] {
+    let dk = (old_span - new_span) / win_h.max(1.0);
+    let y = yaw_deg.to_radians();
+    // right = [cos(yaw), -sin(yaw)], forward = [sin(yaw), cos(yaw)]
+    let mx = cursor_offset_px[0] * dk;
+    let my = -cursor_offset_px[1] * dk;
+    [cam_xy[0] + y.cos() * mx + y.sin() * my, cam_xy[1] - y.sin() * mx + y.cos() * my]
+}
+
 /// converts raw accumulated scroll into proportional zoom steps for both notched wheels and precision touchpads
 pub fn scroll_steps(scroll: &AccumulatedMouseScroll) -> f64 {
     if scroll.delta.y == 0.0 {
@@ -73,9 +84,10 @@ pub fn wheel(
     mut zoom: ResMut<Zoom>,
     mut sound: MessageWriter<audio::Play>,
 ) {
-    let dt = time.delta_secs_f64();
+    let dt = time.delta_secs_f64().min(0.1);
     let zdef = &defs.camera.zoom;
-    let focused = windows.single().is_ok_and(|w| w.focused);
+    let win = windows.single().ok();
+    let focused = win.is_some_and(|w| w.focused);
     let modal = crate::ui::modal_open(&settings, help.as_deref())
         || plan.is_some_and(|p| p.big)
         || play.is_some_and(|p| p.blocking_overlay());
@@ -100,7 +112,17 @@ pub fn wheel(
     }
     zoom.current = smooth(zoom.current, zoom.target, zdef.smooth_s, dt);
     match (view.cam.top, zoom.top_target) {
-        (Some(span), Some(t)) => view.cam.top = Some(smooth(span, t, zdef.smooth_s, dt)),
+        (Some(span), Some(t)) => {
+            let next = smooth(span, t, zdef.smooth_s, dt);
+            if let Some(w) = win.filter(|_| !view.captured && (next - span).abs() > 1e-6) {
+                if let Some(c) = w.cursor_position() {
+                    let off = [c.x as f64 - w.width() as f64 * 0.5, c.y as f64 - w.height() as f64 * 0.5];
+                    let [nx, ny] = top_zoom_at([view.cam.x, view.cam.y], off, span, next, w.height() as f64, view.cam.yaw);
+                    (view.cam.x, view.cam.y) = (nx, ny);
+                }
+            }
+            view.cam.top = Some(next);
+        }
         (None, Some(_)) => zoom.top_target = None,
         _ => {}
     }

@@ -23,7 +23,7 @@ use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy::window::WindowResolution;
 use def::MenuDef;
 use std::path::PathBuf;
-use widgets::{Field, Focus, Widget};
+use widgets::{Field, Focus, Icons, Widget};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Screen {
@@ -52,6 +52,7 @@ pub struct Menu {
     pub run: Option<launch::Run>,
     pub pick: picker::Pick,
     pub skyline: Handle<Image>,
+    pub icons: Icons,
 }
 
 impl Menu {
@@ -193,7 +194,6 @@ fn redraw(
     mut commands: Commands,
     d: Res<MenuDef>,
     mut menu: ResMut<Menu>,
-    mut images: ResMut<Assets<Image>>,
     roots: Query<Entity, With<Root>>,
     mut focus: ResMut<Focus>,
     mut last_screen: Local<Option<Screen>>,
@@ -210,9 +210,9 @@ fn redraw(
         *last_screen = Some(menu.screen);
     }
     match menu.screen {
-        Screen::Title => screens::title(&mut commands, &d, &mut images, &menu, menu.skyline.clone()),
-        Screen::Picker => picker::spawn(&mut commands, &d, &mut images, &menu),
-        Screen::Run => screens::run(&mut commands, &d, &mut images, &menu, menu.skyline.clone()),
+        Screen::Title => screens::title(&mut commands, &d, &menu.icons, &menu, menu.skyline.clone()),
+        Screen::Picker => picker::spawn(&mut commands, &d, &menu.icons, &menu),
+        Screen::Run => screens::run(&mut commands, &d, &menu.icons, &menu, menu.skyline.clone()),
     }
 }
 
@@ -255,9 +255,12 @@ fn main() -> Result<()> {
     let window = Window { title: d.title.clone(), resolution: WindowResolution::new(d.window[0], d.window[1]), ..default() };
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }));
-    let skyline = app.world_mut().resource_mut::<Assets<Image>>().add(skyline::image(&d));
+    let (skyline, icons) = {
+        let mut imgs = app.world_mut().resource_mut::<Assets<Image>>();
+        (imgs.add(skyline::image(&d)), Icons::new(&d, &mut imgs))
+    };
     let saves_folder = map::defs::load::<toml::Value>("render/play").ok().and_then(|v| v.get("saves").and_then(|s| s.as_str()).map(str::to_string)).unwrap_or_default();
-    let mut menu = Menu { root: root.clone(), screen: Screen::Title, dirty: true, builds: vec![], place: 0, species: vec![], kind: 0, saves: vec![], saves_folder, scenario: 0, status: String::new(), run: None, pick: picker::Pick::new(&d), skyline };
+    let mut menu = Menu { root: root.clone(), screen: Screen::Title, dirty: true, builds: vec![], place: 0, species: vec![], kind: 0, saves: vec![], saves_folder, scenario: 0, status: String::new(), run: None, pick: picker::Pick::new(&d), skyline, icons };
     menu.refresh(&d);
     let fetcher = tiles::Fetcher::new(&d, &root);
     app.insert_resource(menu)

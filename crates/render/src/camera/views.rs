@@ -285,7 +285,7 @@ pub fn glide(time: Res<Time<Real>>, map: Res<crate::TheMap>, mut views: ResMut<V
         views.glide = None;
         return;
     }
-    g.elapsed += time.delta_secs_f64();
+    g.elapsed += time.delta_secs_f64().min(0.1);
     let u = (g.elapsed / g.duration.max(f64::EPSILON)).clamp(0.0, 1.0);
     let e = ease_out(u);
     view.cam.x = g.from[0] + (g.to[0] - g.from[0]) * e;

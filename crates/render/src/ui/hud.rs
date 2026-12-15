@@ -144,10 +144,10 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
     let d = &defs.ui;
     let m = Val::Px(d.margin as f32);
     let b = UiRect::all(Val::Px(d.border_px as f32));
-    commands.spawn((Node { position_type: PositionType::Absolute, left: m, top: m, padding: UiRect::all(m), border: b, ..default() }, BorderColor::all(border(d)), panel(d), text(d, ""), Readout));
+    commands.spawn((Node { position_type: PositionType::Absolute, left: m, top: m, padding: UiRect::all(m), border: b, ..default() }, BorderColor::all(border(d)), panel(d), text(d, ""), GlobalZIndex(super::Z_HUD), Readout));
     // subtle center reticle shown only while mouse capture is locked
     let full = Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(0.0), bottom: Val::Px(0.0), justify_content: JustifyContent::Center, align_items: AlignItems::Center, display: Display::None, ..default() };
-    commands.spawn((full.clone(), Reticle, Pickable::IGNORE)).with_children(|c| {
+    commands.spawn((full.clone(), GlobalZIndex(super::Z_HUD), Reticle, Pickable::IGNORE)).with_children(|c| {
         c.spawn((
             Node { width: Val::Px(6.0), height: Val::Px(6.0), border: UiRect::all(Val::Px(1.0)), border_radius: BorderRadius::MAX, ..default() },
             BackgroundColor(Color::srgba_u8(245, 245, 240, 210)),
@@ -156,7 +156,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
         ));
     });
     // centred modal screen (settings or controls help) over a subtle dark scrim, hidden until opened
-    commands.spawn((full, scrim(), Screen)).with_children(|c| {
+    commands.spawn((full, scrim(), GlobalZIndex(super::Z_MODAL), Screen)).with_children(|c| {
         c.spawn((Node { padding: UiRect::all(m), border: b, ..default() }, BorderColor::all(border(d)), panel(d), text(d, ""), ScreenText));
     });
 }
@@ -255,7 +255,8 @@ pub fn update(
     }
     let show_screen = s.settings.open || s.help.0;
     let big_map = s.plan.as_ref().is_some_and(|p| p.big);
-    let show_reticle = s.hud_visible.0 && s.view.captured && c.top.is_none() && !show_screen && !big_map;
+    let play_blocked = s.play.as_ref().is_some_and(|p| p.blocking_overlay());
+    let show_reticle = s.hud_visible.0 && s.view.captured && c.top.is_none() && !show_screen && !big_map && !play_blocked;
     let ret_disp = if show_reticle { Display::Flex } else { Display::None };
     for mut node in &mut reticle {
         if node.display != ret_disp {

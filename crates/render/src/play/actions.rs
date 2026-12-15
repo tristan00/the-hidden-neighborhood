@@ -140,8 +140,14 @@ pub fn load(play: &mut Play, explored: &mut Explored, folder: &std::path::Path, 
     play.rec.sim.watch = true;
     explored.load(&path.with_extension(fog_ext));
     play.goal = None;
+    play.follow = None;
     play.last_steer = None;
-    play.noise_at = -1.0;
+    play.pending.clear();
+    play.feed.clear();
+    play.hurt_at = None;
+    play.last_health = play.rec.sim.player.map_or(1.0, |i| play.rec.sim.agents[i].vitals.health);
+    play.noise_at = play.rec.sim.now();
     play.step_clock = 0.0;
+    play.last_mode = None;
     Ok(slot)
 }

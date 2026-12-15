@@ -51,6 +51,7 @@ pub struct Fetcher {
     jobs: Arc<Mutex<VecDeque<(u64, Key)>>>,
     generation: Arc<AtomicU64>,
     done: Mutex<Receiver<(Key, Option<Vec<u8>>)>>,
+    workers: Vec<std::thread::Thread>,
     pub asked: BTreeMap<Key, ()>,
 }
 
@@ -82,9 +83,10 @@ impl Fetcher {
         let cache = root.join(&d.tile_cache);
         let max_age = std::time::Duration::from_millis((d.tile_max_age_days * map::units::MS_PER_DAY) as u64);
         let idle = std::time::Duration::from_millis(d.tile_idle_ms);
+        let mut workers = Vec::new();
         for _ in 0..d.tile_threads.max(1) {
             let (jobs, generation, tx, cache, url) = (jobs.clone(), generation.clone(), tx.clone(), cache.clone(), d.tile_url.clone());
-            std::thread::spawn(move || loop {
+            let h = std::thread::spawn(move || loop {
                 let job = jobs.lock().ok().and_then(|mut q| q.pop_front());
                 match job {
                     // a job of an older view is dropped unfetched (cancelled)
@@ -98,13 +100,15 @@ impl Fetcher {
                     None => std::thread::park_timeout(idle),
                 }
             });
+            workers.push(h.thread().clone());
         }
-        Fetcher { jobs, generation, done: Mutex::new(rx), asked: BTreeMap::new() }
+        Fetcher { jobs, generation, done: Mutex::new(rx), workers, asked: BTreeMap::new() }
     }
 
     /// ask for a view's tiles, cancelling what an older view asked and is not yet fetched
     pub fn want(&mut self, keys: &[Key]) {
         let g = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut added = false;
         if let Ok(mut q) = self.jobs.lock() {
             // any tile cleared before a worker picked it up was never fetched and may be asked again
             for (_, cancelled) in q.drain(..) {
@@ -113,7 +117,13 @@ impl Fetcher {
             for &k in keys {
                 if self.asked.insert(k, ()).is_none() {
                     q.push_back((g, k));
+                    added = true;
                 }
+            }
+        }
+        if added {
+            for w in &self.workers {
+                w.unpark();
             }
         }
     }
@@ -143,7 +153,7 @@ mod tests {
     fn cancelled_and_failed_tiles_can_be_re_requested() {
         let jobs: Arc<Mutex<VecDeque<(u64, Key)>>> = Arc::default();
         let (tx, rx) = channel();
-        let mut f = Fetcher { jobs: jobs.clone(), generation: Arc::default(), done: Mutex::new(rx), asked: BTreeMap::new() };
+        let mut f = Fetcher { jobs: jobs.clone(), generation: Arc::default(), done: Mutex::new(rx), workers: vec![], asked: BTreeMap::new() };
         let a = (16, 10, 20);
         let b = (16, 11, 20);
         f.want(&[a]);

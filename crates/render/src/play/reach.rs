@@ -84,10 +84,11 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
     let m = Val::Px(d.margin as f32);
     let b = UiRect::all(Val::Px(d.border_px as f32));
     commands.spawn((
-        Node { position_type: PositionType::Absolute, left: m, bottom: m, padding: UiRect::all(m), border: b, display: Display::None, ..default() },
+        Node { position_type: PositionType::Absolute, left: m, bottom: m, max_width: Val::Px(420.0), padding: UiRect::all(m), border: b, display: Display::None, ..default() },
         BorderColor::all(crate::ui::hud::border(d)),
         crate::ui::hud::panel(d),
         crate::ui::hud::text(d, ""),
+        GlobalZIndex(crate::ui::Z_HUD),
         Ledger,
     ));
 }
@@ -97,6 +98,8 @@ pub fn keys(
     input: Res<ButtonInput<KeyCode>>,
     settings: Res<Settings>,
     help: Option<Res<crate::ui::hud::Help>>,
+    hud_visible: Option<Res<crate::ui::hud::HudVisible>>,
+    plan: Option<Res<crate::ui::minimap::Plan>>,
     defs: Res<Defs>,
     play: Res<Play>,
     mut overlay: ResMut<Overlay>,
@@ -124,9 +127,13 @@ pub fn keys(
             }
         }
     }
-    let body = if overlay.on { overlay.ledger.join("\n") } else { String::new() };
+    let show = overlay.on && hud_visible.is_none_or(|h| h.0) && !plan.is_some_and(|p| p.big);
+    let body = if show { overlay.ledger.join("\n") } else { String::new() };
     for (mut n, mut t) in &mut ledger {
-        n.display = if overlay.on { Display::Flex } else { Display::None };
+        let want = if show { Display::Flex } else { Display::None };
+        if n.display != want {
+            n.display = want;
+        }
         if t.0 != body {
             t.0 = body.clone();
         }

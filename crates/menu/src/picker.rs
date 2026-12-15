@@ -6,7 +6,7 @@
 
 use crate::def::MenuDef;
 use crate::tiles::{self, Fetcher, Key};
-use crate::widgets::{button, choice, field, muted_text, primary_button, text, Field, Icon, Widget};
+use crate::widgets::{button, choice, field, muted_text, primary_button, text, Field, Icon, Icons, Widget};
 use crate::{Menu, Root};
 use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::AccumulatedMouseScroll;
@@ -28,6 +28,7 @@ pub struct Pick {
     pub asked: String,
     drag: Option<(bool, Vec2)>,
     last_click: Option<(f64, Vec2)>,
+    scroll_acc: f32,
 }
 
 impl Pick {
@@ -35,7 +36,7 @@ impl Pick {
         let presets: Vec<(String, f64, f64)> = map::places::all().unwrap_or_default().into_iter().map(|p| (format!("{}, {}", p.name, p.city), p.lat, p.lon)).collect();
         let (lat, lon) = presets.first().map_or((0.0, 0.0), |p| (p.1, p.2));
         let (x, y) = map::proj::merc(lat, lon);
-        Pick { centre: [x, y], pin: [x, y], z: d.zoom, half: d.halves.len() / 2, presets, preset: 0, found: Arc::default(), asked: String::new(), drag: None, last_click: None }
+        Pick { centre: [x, y], pin: [x, y], z: d.zoom, half: d.halves.len() / 2, presets, preset: 0, found: Arc::default(), asked: String::new(), drag: None, last_click: None, scroll_acc: 0.0 }
     }
     pub fn latlon(&self) -> (f64, f64) {
         map::proj::from_merc(self.pin[0], self.pin[1])
@@ -78,7 +79,7 @@ pub struct TileImages {
     pub shown: Vec<Key>,
 }
 
-pub fn spawn(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, menu: &Menu) {
+pub fn spawn(commands: &mut Commands, d: &MenuDef, icons: &Icons, menu: &Menu) {
     let p = &menu.pick;
     let m = Val::Px(d.margin as f32);
     let border_col = Color::srgb_u8(d.panel_border[0], d.panel_border[1], d.panel_border[2]);
@@ -97,12 +98,12 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, m
                     order
                 };
                 c.spawn(muted_text(d, "LOCATION"));
-                field(c, d, images, "address", &p.asked, next());
-                button(c, d, images, "search", "search the address", Icon::Search, next());
-                choice(c, d, images, "preset", "preset", p.presets.iter().map(|x| x.0.clone()).collect(), p.preset, next());
-                choice(c, d, images, "size", "half side (m)", d.halves.iter().map(|h| format!("{h:.0}")).collect(), p.half, next());
-                primary_button(c, d, images, "build", "build this square", Icon::Build, next());
-                button(c, d, images, "back", "back (Esc)", Icon::Back, next());
+                field(c, d, icons, "address", &p.asked, next());
+                button(c, d, icons, "search", "search the address", Icon::Search, next());
+                choice(c, d, icons, "preset", "preset", p.presets.iter().map(|x| x.0.clone()).collect(), p.preset, next());
+                choice(c, d, icons, "size", "half side (m)", d.halves.iter().map(|h| format!("{h:.0}")).collect(), p.half, next());
+                primary_button(c, d, icons, "build", "build this square", Icon::Build, next());
+                button(c, d, icons, "back", "back (Esc)", Icon::Back, next());
                 c.spawn((muted_text(d, ""), Coords));
                 c.spawn((text(d, &menu.status), Said));
             });
@@ -133,13 +134,19 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, m
     });
 }
 
+/// cursor offset from the map panel's centre (logical px), even if dragged outside its bounds
+fn panel_offset(win: &Window, node: &ComputedNode, at: &UiGlobalTransform) -> Option<Vec2> {
+    let p = win.physical_cursor_position()?;
+    at.try_inverse().map(|i| i.transform_point2(p) * node.inverse_scale_factor())
+}
+
 /// the cursor over the map panel: its offset from the panel's centre (logical px)
 fn over_panel(win: &Window, node: &ComputedNode, at: &UiGlobalTransform) -> Option<Vec2> {
     let p = win.physical_cursor_position()?;
     if !node.contains_point(*at, p) {
         return None;
     }
-    at.try_inverse().map(|i| i.transform_point2(p) * node.inverse_scale_factor())
+    panel_offset(win, node, at)
 }
 
 #[derive(SystemParam)]
@@ -223,7 +230,7 @@ pub fn update(
         if buttons.just_pressed(MouseButton::Right) {
             p.pin = m;
         }
-        let wheel = crate::widgets::scroll_dir(scroll);
+        let wheel = crate::widgets::scroll_step(&mut p.scroll_acc, scroll);
         if wheel != 0 {
             let z = (p.z as i64 + wheel).clamp(d.zoom_range[0] as i64, d.zoom_range[1] as i64) as u32;
             if z != p.z {
@@ -233,6 +240,8 @@ pub fn update(
                 k = new_k;
             }
         }
+    } else {
+        p.scroll_acc = 0.0;
     }
     if !field_focused {
         let zoom_step: i64 = if keys.just_pressed(KeyCode::Equal) || keys.just_pressed(KeyCode::NumpadAdd) {
@@ -253,7 +262,7 @@ pub fn update(
             p.centre = p.pin;
         }
     }
-    if let (Some((on_box, last)), Some(c)) = (p.drag, cursor) {
+    if let (Some((on_box, last)), Some(c)) = (p.drag, panel_offset(win, node, at)) {
         let dm = [(c.x - last.x) as f64 * k, -(c.y - last.y) as f64 * k];
         if on_box {
             p.pin = [p.pin[0] + dm[0], p.pin[1] + dm[1]];
@@ -265,12 +274,22 @@ pub fn update(
     if !buttons.pressed(MouseButton::Left) {
         p.drag = None;
     }
+    let size = [node.size.x as f64 * node.inverse_scale_factor() as f64, node.size.y as f64 * node.inverse_scale_factor() as f64];
     if keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight) {
         let step = 2.0 * half_m * d.box_step;
+        let mut nudged = false;
         for (key, dx, dy) in [(KeyCode::ArrowLeft, -step, 0.0), (KeyCode::ArrowRight, step, 0.0), (KeyCode::ArrowUp, 0.0, step), (KeyCode::ArrowDown, 0.0, -step)] {
             if keys.just_pressed(key) {
                 p.pin = [p.pin[0] + dx, p.pin[1] + dy];
+                nudged = true;
             }
+        }
+        // keep a nudged build square from wandering off-screen
+        if nudged {
+            let lim_x = (size[0] * 0.4 * k).max(half_m);
+            let lim_y = (size[1] * 0.4 * k).max(half_m);
+            p.centre[0] = p.centre[0].clamp(p.pin[0] - lim_x, p.pin[0] + lim_x);
+            p.centre[1] = p.centre[1].clamp(p.pin[1] - lim_y, p.pin[1] + lim_y);
         }
     }
     // a search's answer
@@ -301,7 +320,6 @@ pub fn update(
         }
     }
     let p = &menu.pick;
-    let size = [node.size.x as f64 * node.inverse_scale_factor() as f64, node.size.y as f64 * node.inverse_scale_factor() as f64];
     let want = tiles::cover(p.centre, size, p.z, d.tile_px);
     if want != tiles_res.shown {
         tiles_res.fetcher.want(&want);
@@ -391,5 +409,10 @@ mod tests {
         assert_eq!(meta.half_size, 250.0);
         let b = crate::launch::Build { name: "nl_0028".into(), label: "Gelderland".into(), half_size: 250.0, dir: std::path::PathBuf::new() };
         assert_eq!(b.display_name(), "nl_0028 — Gelderland");
+        // precision touchpad pixel scroll accumulates across small frames instead of dropping events
+        let mut acc = 0.0f32;
+        let small = AccumulatedMouseScroll { unit: bevy::input::mouse::MouseScrollUnit::Pixel, delta: Vec2::new(0.0, 8.0) };
+        assert_eq!(crate::widgets::scroll_step(&mut acc, &small), 0);
+        assert_eq!(crate::widgets::scroll_step(&mut acc, &small), 1);
     }
 }

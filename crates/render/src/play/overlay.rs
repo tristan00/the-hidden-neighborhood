@@ -47,7 +47,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
     // the bars, bottom centre
     let foot = Node { position_type: PositionType::Absolute, bottom: m, left: Val::Px(0.0), right: Val::Px(0.0), justify_content: JustifyContent::Center, ..default() };
     let column = Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(d.bar_gap as f32), padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), ..default() };
-    commands.spawn((foot, VitalsRoot)).with_children(|f| {
+    commands.spawn((foot, GlobalZIndex(crate::ui::Z_HUD), VitalsRoot)).with_children(|f| {
         f.spawn((column, BorderColor::all(border(u)), panel(u))).with_children(|c| {
             for (i, (name, _)) in vitals(&Default::default()).iter().enumerate() {
                 c.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(d.bar_gap as f32), align_items: AlignItems::Center, ..default() }).with_children(|r| {
@@ -66,12 +66,12 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
     });
     // the hurt flash and the paused / death screen over the whole window
     let whole = || Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(0.0), bottom: Val::Px(0.0), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() };
-    commands.spawn((whole(), BackgroundColor(Color::NONE), Flash, Pickable::IGNORE));
-    commands.spawn((Node { display: Display::None, ..whole() }, scrim(), Screen)).with_children(|c| {
+    commands.spawn((whole(), BackgroundColor(Color::NONE), GlobalZIndex(crate::ui::Z_FLASH), Flash, Pickable::IGNORE));
+    commands.spawn((Node { display: Display::None, ..whole() }, scrim(), GlobalZIndex(crate::ui::Z_PLAY_MODAL), Screen)).with_children(|c| {
         c.spawn((Node { padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), ..default() }, BorderColor::all(border(u)), panel(u), text(u, "")));
     });
     // prompts, who has noticed and the feed, bottom right (hidden when empty)
-    commands.spawn((Node { position_type: PositionType::Absolute, right: m, bottom: m, padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), display: Display::None, ..default() }, BorderColor::all(border(u)), panel(u), text(u, ""), Lines));
+    commands.spawn((Node { position_type: PositionType::Absolute, right: m, bottom: m, padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), display: Display::None, ..default() }, BorderColor::all(border(u)), panel(u), text(u, ""), GlobalZIndex(crate::ui::Z_HUD), Lines));
 }
 
 #[allow(clippy::too_many_arguments)]

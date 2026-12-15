@@ -171,7 +171,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, mut imag
     let b = UiRect::all(Val::Px(d.border_px as f32));
     let apx = Val::Px(d.arrow_px as f32);
     commands
-        .spawn((Node { position_type: PositionType::Absolute, left: m, top: m, width: Val::Px(px), height: Val::Px(px), overflow: Overflow::clip(), border: b, ..default() }, BorderColor::all(super::hud::border(d)), super::hud::panel(d), Inset))
+        .spawn((Node { position_type: PositionType::Absolute, left: m, top: m, width: Val::Px(px), height: Val::Px(px), overflow: Overflow::clip(), border: b, ..default() }, BorderColor::all(super::hud::border(d)), super::hud::panel(d), GlobalZIndex(super::Z_HUD), Inset))
         .with_children(|c| {
             c.spawn((ImageNode::new(image), Node { position_type: PositionType::Absolute, ..default() }, InsetImage));
             c.spawn((ImageNode::new(arrow_tex), Node { position_type: PositionType::Absolute, width: apx, height: apx, ..default() }, UiTransform::IDENTITY, ZIndex(2), Arrow));
@@ -208,7 +208,7 @@ pub fn follow(
     view: Res<View>,
     windows: Query<&Window>,
     mut plan: ResMut<Plan>,
-    mut inset: Query<&mut Node, (With<Inset>, Without<InsetImage>, Without<Arrow>, Without<BigHint>)>,
+    mut inset: Query<(&mut Node, &mut GlobalZIndex), (With<Inset>, Without<InsetImage>, Without<Arrow>, Without<BigHint>)>,
     mut image: Query<&mut Node, (With<InsetImage>, Without<Inset>, Without<Arrow>, Without<BigHint>)>,
     mut arrow: Query<(&mut Node, &mut UiTransform), (With<Arrow>, Without<Inset>, Without<InsetImage>, Without<BigHint>)>,
     mut hint: Query<(&mut Node, &Children), (With<BigHint>, Without<Inset>, Without<InsetImage>, Without<Arrow>)>,
@@ -241,10 +241,14 @@ pub fn follow(
     let hud_on = hud_visible.is_none_or(|h| h.0);
     let hide = (plan.big && modal) || (!plan.big && !hud_on);
     let want_disp = if hide { Display::None } else { Display::Flex };
+    let want_z = GlobalZIndex(if plan.big { super::Z_BIG_MAP } else { super::Z_HUD });
     let (bl, bt, bs) = (Val::Px(box_left as f32), Val::Px(box_top as f32), Val::Px(side as f32));
-    for mut n in &mut inset {
+    for (mut n, mut gz) in &mut inset {
         if n.display != want_disp || n.left != bl || n.top != bt || n.width != bs || n.height != bs {
             (n.display, n.left, n.top, n.width, n.height) = (want_disp, bl, bt, bs, bs);
+        }
+        if *gz != want_z {
+            *gz = want_z;
         }
     }
     let (il, it, iw) = (Val::Px(left as f32), Val::Px(top as f32), Val::Px(full as f32));
