@@ -831,29 +831,37 @@ pub fn update(
 
     let s = &play.rec.sim;
     let a = &s.agents[i];
-    let actions: Vec<(String, String)> = sim::act::actions(s, i)
-        .into_iter()
-        .take(MAX_ACTION_PROMPTS)
-        .map(|(slot, _, hint)| (settings.label(slot), hint))
-        .collect();
+    let followed_idx = play.follow.and_then(|f| s.agents.iter().position(|o| o.id == f && o.present));
+    // when following another animal with Tab, show its senses/impressions instead of the player's distant prompts
+    let actions: Vec<(String, String)> = if followed_idx.is_some() {
+        vec![]
+    } else {
+        sim::act::actions(s, i)
+            .into_iter()
+            .take(MAX_ACTION_PROMPTS)
+            .map(|(slot, _, hint)| (settings.label(slot), hint))
+            .collect()
+    };
     let mut feed_lines: Vec<String> = Vec::new();
-    // naturalistic nose/track impression for wild animal players
-    if let Some(scent) = sim::kingdom::scent_impression(s, i) {
+    let sense_idx = followed_idx.unwrap_or(i);
+    // naturalistic nose/track impression for a wild animal player (or the followed wild animal)
+    if let Some(scent) = sim::kingdom::scent_impression(s, sense_idx) {
         feed_lines.push(scent);
     }
-    // species-grounded unspoken body-language impressions (skip for detached observers):
+    // species-grounded unspoken body-language impressions (skip for detached observers not following):
     // prioritize active reactions and non-kin notices, and cap calm kin to 1 (ruler first) so
     // resting kin never crowd out meaningful sensory or territorial cues
-    if !observer {
+    if !observer || followed_idx.is_some() {
+        let sub = &s.agents[sense_idx];
         let mut noticed: Vec<(u8, f64, usize, bool)> = s
             .agents
             .iter()
             .enumerate()
-            .filter(|(_, o)| o.present && !o.sheltered && o.id != a.id && o.mind.aware.get(&a.id).is_some_and(|w| *w >= d.noticed))
+            .filter(|(_, o)| o.present && !o.sheltered && o.id != sub.id && o.mind.aware.get(&sub.id).is_some_and(|w| *w >= d.noticed))
             .map(|(j, o)| {
-                let dist = (o.body.p[0] - a.body.p[0]).hypot(o.body.p[1] - a.body.p[1]);
-                let same_k = a.kingdom.is_some() && a.kingdom == o.kingdom;
-                let active_react = o.mind.threat == Some(a.id) || o.mind.react.as_ref().is_some_and(|r| r.at == a.id);
+                let dist = (o.body.p[0] - sub.body.p[0]).hypot(o.body.p[1] - sub.body.p[1]);
+                let same_k = sub.kingdom.is_some() && sub.kingdom == o.kingdom;
+                let active_react = o.mind.threat == Some(sub.id) || o.mind.react.as_ref().is_some_and(|r| r.at == sub.id);
                 let prio = if active_react {
                     0
                 } else if !same_k {
@@ -879,11 +887,11 @@ pub fn update(
                 }
                 calm_kin_shown += 1;
             }
-            feed_lines.push(sim::kingdom::impression(s, j, i));
+            feed_lines.push(sim::kingdom::impression(s, j, sense_idx));
             shown_impressions += 1;
         }
     }
-    if a.kingdom.is_none() && !s.chronicle.is_empty() {
+    if (a.kingdom.is_none() || followed_idx.is_some()) && !s.chronicle.is_empty() {
         let start = s.chronicle.len().saturating_sub(d.feed_lines.min(3));
         for e in &s.chronicle[start..] {
             feed_lines.push(format!("{} {}", e.local, e.text));
@@ -925,6 +933,7 @@ pub struct KingdomCtx<'w, 's> {
     help: Option<Res<'w, Help>>,
     plan: Option<Res<'w, Plan>>,
     play: Res<'w, Play>,
+    view: Res<'w, crate::camera::controls::View>,
     explored: Res<'w, super::explore::Explored>,
     scroll: Res<'w, AccumulatedMouseScroll>,
     handles: Res<'w, OverlayHandles>,
@@ -943,7 +952,7 @@ pub fn kingdom_panel(
     mut text_colors: Query<&mut TextColor>,
     mut bgs: Query<&mut BackgroundColor>,
     mut borders: Query<&mut BorderColor>,
-    mut last: Local<Option<(u64, bool, u32, u32)>>,
+    mut last: Local<Option<(u64, bool, bool, u32, u32)>>,
 ) {
     let defs = &ctx.defs;
     let settings = &ctx.settings;
@@ -991,7 +1000,8 @@ pub fn kingdom_panel(
             set_bc(&mut borders, slot.card, rim);
         }
     }
-    let key = (s.clock.tick, show, win_w as u32, win_h as u32);
+    let flying = ctx.view.mode == crate::camera::Mode::Fly;
+    let key = (s.clock.tick, show, flying, win_w as u32, win_h as u32);
     if *last == Some(key) {
         return;
     }
@@ -1010,7 +1020,12 @@ pub fn kingdom_panel(
     set_text(
         &mut texts,
         handles.kingdom_sub,
-        if observer { "Click a kingdom to walk to its seat" } else { "Click a discovered kingdom to walk to its seat" },
+        match (observer, flying) {
+            (true, true) => "Click a kingdom to fly to its seat",
+            (true, false) => "Click a kingdom to walk to its seat",
+            (false, true) => "Click a discovered kingdom to fly to its seat",
+            (false, false) => "Click a discovered kingdom to walk to its seat",
+        },
     );
     let norm_fg = text_color(&defs.ui);
     let order = order_cache.as_deref().unwrap_or(&[]);
@@ -1036,12 +1051,16 @@ pub fn kingdom_panel(
                 set_text(&mut texts, slot.name, &title_case(&kg.name));
                 set_tc(&mut text_colors, slot.name, if known { norm_fg } else { COL_MUTED });
                 set_disp(&mut nodes, slot.you_pill, if is_mine { Display::Flex } else { Display::None });
-                set_disp(&mut nodes, slot.contested_pill, if contested.is_some() { Display::Flex } else { Display::None });
+                set_disp(&mut nodes, slot.contested_pill, if known && contested.is_some() { Display::Flex } else { Display::None });
                 set_disp(&mut nodes, slot.unexplored_pill, if !known { Display::Flex } else { Display::None });
-                if let Some(rk) = contested {
-                    set_text(&mut texts, slot.contested_text, &format!("VS {}", title_case(sim::kingdom::name_of(&s.layer, rk))));
+                if known {
+                    if let Some(rk) = contested {
+                        set_text(&mut texts, slot.contested_text, &format!("VS {}", title_case(sim::kingdom::name_of(&s.layer, rk))));
+                    }
+                    set_text(&mut texts, slot.stats, &format!("{ruler}\n{active}/{} active  ·  Cache {}  ·  {marks} marks", kg.members, st.stash));
+                } else {
+                    set_text(&mut texts, slot.stats, "Scout its borders to discover\nits seat, leader, and larder");
                 }
-                set_text(&mut texts, slot.stats, &format!("{ruler}\n{active}/{} active  ·  Cache {}  ·  {marks} marks", kg.members, st.stash));
             }
             None => set_disp(&mut nodes, slot.card, Display::None),
         }
@@ -1056,19 +1075,25 @@ pub fn kingdom_panel(
 
 #[derive(Default)]
 pub struct CueCache {
-    key: Option<(u64, Option<usize>)>,
+    key: Option<(u64, u32, Option<usize>)>,
     rings: Vec<(Vec3, f32, Color)>,
     lines: Vec<(Vec3, Vec3, Color)>,
 }
 
-/// rings in the world: what the player can use within reach, food lying dropped, a body readying
-/// to strike at the player. Recomputed only when the sim tick advances and replayed cheaply between ticks.
+/// rings in the world: what the tracked body (player or followed animal) can use within reach,
+/// food lying dropped, smelled food, territory marks, seats, paw tracks, and readying reactions.
+/// Recomputed only when the sim tick or focus changes and replayed cheaply between ticks.
 pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos, mut cache: Local<CueCache>) {
     let d = &defs.play;
     let s = &play.rec.sim;
-    let Some(i) = s.player else { return };
-    let me = &s.agents[i];
-    let key = (s.clock.tick, me.body.indoor);
+    let Some(me) = play
+        .follow
+        .and_then(|f| s.agents.iter().find(|a| a.id == f && a.present))
+        .or_else(|| s.player.map(|i| &s.agents[i]))
+    else {
+        return;
+    };
+    let key = (s.clock.tick, me.id, me.body.indoor);
     if cache.key != Some(key) {
         let cache = &mut *cache;
         cache.key = Some(key);

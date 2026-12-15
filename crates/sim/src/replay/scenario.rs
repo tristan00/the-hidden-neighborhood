@@ -84,8 +84,14 @@ pub fn run(name: &str, map: &Arc<Map>, layer: &Arc<GameLayer>) -> Result<Outcome
     let t0 = Instant::now();
     let pass = match name {
         "walk" => {
-            let ds = doors(map);
-            let a = *ds.first().context("no doors on the map")?;
+            let mut probe = Sim::new(Arc::clone(map), Arc::clone(layer), spec(map, false, vec![]))?;
+            let person = crate::body::Body::new(Traits::of("person", def().course.person_age, 1.0)?, [0.0, 0.0], 0.0);
+            let ds: Vec<Pt> = if let Some(nav) = probe.nav.as_mut() {
+                doors(map).into_iter().filter(|&p| nav.in_main_component(&person, p)).collect()
+            } else {
+                doors(map)
+            };
+            let a = *ds.first().context("no street-connected doors on the map")?;
             let b = *ds
                 .iter()
                 .filter(|d| geom::dist(**d, a) >= sc.walk_m)

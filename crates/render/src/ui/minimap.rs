@@ -59,6 +59,8 @@ pub struct MinimapHandles {
     big_hint_text: Entity,
     big_legend: Entity,
     home_seat_legend: Entity,
+    rival_seat_legend: Entity,
+    home_seat_label: Entity,
 }
 
 /// picks a clean cartographic scale-bar distance (m) not exceeding `target_m`
@@ -232,6 +234,8 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
     let mut big_hint_text = Entity::PLACEHOLDER;
     let mut big_legend = Entity::PLACEHOLDER;
     let mut home_seat_legend = Entity::PLACEHOLDER;
+    let mut rival_seat_legend = Entity::PLACEHOLDER;
+    let mut home_seat_label = Entity::PLACEHOLDER;
     let pdef = &defs.play;
     let inset = commands
         .spawn((
@@ -365,15 +369,19 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
                             })
                             .with_children(|leg| {
                                 for (sym, col, lbl) in legend_items {
+                                    let mut lbl_e = Entity::PLACEHOLDER;
                                     let row_e = leg
                                         .spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(4.0), ..default() })
                                         .with_children(|it| {
                                             it.spawn((Text::new(sym), fonts.font_bold(badge_fs), TextColor(col)));
-                                            it.spawn((Text::new(lbl), fonts.font_regular(badge_fs), TextColor(COL_MUTED)));
+                                            lbl_e = it.spawn((Text::new(lbl), fonts.font_regular(badge_fs), TextColor(COL_MUTED))).id();
                                         })
                                         .id();
                                     if lbl == "Home seat" {
                                         home_seat_legend = row_e;
+                                        home_seat_label = lbl_e;
+                                    } else if lbl == "Rival seat" {
+                                        rival_seat_legend = row_e;
                                     }
                                 }
                             })
@@ -397,6 +405,8 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
         big_hint_text,
         big_legend,
         home_seat_legend,
+        rival_seat_legend,
+        home_seat_label,
     });
 }
 
@@ -545,11 +555,12 @@ pub fn follow(
     let show_hint = plan.big && !hide;
     set_disp(&mut nodes, handles.big_hint, if show_hint { Display::Flex } else { Display::None });
     set_disp(&mut nodes, handles.big_legend, if show_hint && play.is_some() { Display::Flex } else { Display::None });
-    set_disp(
-        &mut nodes,
-        handles.home_seat_legend,
-        if show_hint && play.is_some_and(|p| !p.is_observer()) { Display::Flex } else { Display::None },
-    );
+    let is_obs = play.is_some_and(|p| p.is_observer());
+    set_disp(&mut nodes, handles.home_seat_legend, if show_hint && play.is_some() { Display::Flex } else { Display::None });
+    set_disp(&mut nodes, handles.rival_seat_legend, if show_hint && play.is_some() && !is_obs { Display::Flex } else { Display::None });
+    if show_hint && play.is_some() {
+        set_text(&mut texts, handles.home_seat_label, if is_obs { "Seat" } else { "Home seat" });
+    }
     if show_hint {
         let hover_prefix = win
             .and_then(|w| cursor_in_ui(w, settings.ui_scale))
@@ -572,7 +583,8 @@ pub fn follow(
             })
             .unwrap_or_default();
         let hint_text = if play.is_some() {
-            format!("{hover_prefix}Click map to walk  ·  {map_key} / Esc / click outside closes")
+            let verb = if view.mode == crate::camera::Mode::Fly { "Click map to fly there" } else { "Click map to walk" };
+            format!("{hover_prefix}{verb}  ·  {map_key} / Esc / click outside closes")
         } else {
             format!("{hover_prefix}Click map to glide there  ·  {map_key} / Esc / click outside closes")
         };

@@ -142,8 +142,15 @@ pub fn draw(
     let now = sim.now();
     let ground = |p: [f64; 2]| sim.map.terrain.as_ref().map_or(0.0, |t| t.at(p));
     let player_id = sim.player.map(|i| sim.agents[i].id);
-    // hide the tracked body in first-person walk view so animal heads/snouts never clip into the camera
-    let first_person_id = (view.mode == crate::camera::Mode::Walk && view.cam.top.is_none()).then(|| play.follow.or(player_id)).flatten();
+    // hide the tracked body in first-person walk view (and the detached observer body while flying)
+    // so heads/snouts never clip into the camera
+    let hide_id = if view.mode == crate::camera::Mode::Walk && view.cam.top.is_none() {
+        play.follow.or(player_id)
+    } else if play.is_observer() && view.mode == crate::camera::Mode::Fly {
+        player_id
+    } else {
+        None
+    };
     let cam = [view.cam.x, view.cam.y];
     let shown = &mut *shown;
     shown.frame = shown.frame.wrapping_add(1);
@@ -162,7 +169,7 @@ pub fn draw(
     }
     let mut jobs: Vec<Job> = Vec::new();
     for a in &sim.agents {
-        if !a.present || a.sheltered || Some(a.id) == first_person_id {
+        if !a.present || a.sheltered || Some(a.id) == hide_id {
             continue;
         }
         let ab = &a.body;

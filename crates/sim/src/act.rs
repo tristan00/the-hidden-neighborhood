@@ -541,10 +541,17 @@ fn nearest_drop(sim: &Sim, i: usize) -> Option<usize> {
         .map(|(d, _)| d)
 }
 
-/// the best safe food target for body i: evaluates risk (remembered danger spots + nearby threats),
-/// prefers home turf first, and expands across borders when local safe food is scarce; falls back
-/// to the kingdom's seat cache
-pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
+/// the best safe, reachable food target for body i: evaluates risk (remembered danger spots +
+/// nearby threats), prefers home turf first, and expands across borders when local safe food is
+/// scarce; falls back to the kingdom's seat cache when desperate or nothing wild is in reach
+pub fn find_food(sim: &mut Sim, i: usize) -> Option<Target> {
+    let mut nav = sim.nav.take();
+    let res = find_food_with_nav(sim, nav.as_mut(), i);
+    sim.nav = nav;
+    res
+}
+
+fn find_food_with_nav(sim: &Sim, mut nav: Option<&mut crate::body::nav::Nav>, i: usize) -> Option<Target> {
     let a = &sim.agents[i];
     let p = a.body.p;
     let kd = kingdom::def();
@@ -617,12 +624,12 @@ pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
             continue;
         }
         let stand_z = if t.indoor.is_some() { a.body.z } else { sim.solids.ground(t.p) };
-        if reaches_height(&a.body, stand_z, t, d) && (t.indoor.is_some() || sim.nav.as_ref().is_none_or(|n| n.snap(&a.body, t.p).is_some())) {
+        if reaches_height(&a.body, stand_z, t, d) && (t.indoor.is_some() || nav.as_deref_mut().is_none_or(|n| n.can_reach(&a.body, p, t.p))) {
             consider(&mut best_local, &mut best_wide, t.p, dist, muffled, Target::Thing(k));
         }
     }
     for (idx, dr) in sim.drops.iter().enumerate() {
-        if a.body.t.diet.iter().any(|x| *x == dr.food) {
+        if a.body.t.diet.iter().any(|x| *x == dr.food) && (a.body.indoor.is_some() || nav.as_deref_mut().is_none_or(|n| n.can_reach(&a.body, p, dr.p))) {
             let dist = geom::dist(p, dr.p);
             consider(&mut best_local, &mut best_wide, dr.p, dist, dr.muffled_for(a.kingdom), Target::Drop(idx));
         }
@@ -639,7 +646,9 @@ pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
         }
     }
     if let Some(k) = a.kingdom {
-        if sim.kingdoms.get(k).is_some_and(|s| s.stash > 0) {
+        if sim.kingdoms.get(k).is_some_and(|s| s.stash > 0)
+            && sim.kingdom_seat(k).is_some_and(|seat| nav.as_deref_mut().is_none_or(|n| n.can_reach(&a.body, p, seat)))
+        {
             return Some(Target::Stash);
         }
     }
@@ -648,27 +657,48 @@ pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
 
 /// the safest reachable water for body i: a water thing within physical reach height or the edge
 /// of a pond or stream, scored with elementary risk assessment
-pub fn find_water(sim: &Sim, i: usize) -> Option<Target> {
+pub fn find_water(sim: &mut Sim, i: usize) -> Option<Target> {
+    let mut nav = sim.nav.take();
+    let res = find_water_with_nav(sim, nav.as_mut(), i);
+    sim.nav = nav;
+    res
+}
+
+fn find_water_with_nav(sim: &Sim, mut nav: Option<&mut crate::body::nav::Nav>, i: usize) -> Option<Target> {
     let a = &sim.agents[i];
     let p = a.body.p;
     let rw = kingdom::def().risk_weight_m;
     let score = |q: Pt| geom::dist(p, q) + kingdom::spot_risk(sim, i, q) * rw;
-    let nav_snap = |q: Pt| sim.nav.as_ref().map_or(Some(q), |n| n.snap(&a.body, q));
-    let thing = sim.water_things.iter().filter_map(|&k| {
+    let mut best: Option<(f64, Target)> = None;
+    for &k in &sim.water_things {
         let t = &sim.things[k];
         if t.indoor != a.body.indoor {
-            return None;
+            continue;
         }
         let d = sim.thing_defs[k];
         let stand_z = if t.indoor.is_some() { a.body.z } else { sim.solids.ground(t.p) };
-        (reaches_height(&a.body, stand_z, t, d) && (t.indoor.is_some() || nav_snap(t.p).is_some())).then(|| (score(t.p), Target::Thing(k)))
-    });
-    let edge = sim.solids.water.iter().filter(|_| a.body.indoor.is_none()).filter_map(|r| {
-        let (q, _, _) = geom::ring_closest(p, r);
-        let sq = nav_snap(q)?;
-        Some((score(sq), Target::Point(sq)))
-    });
-    thing.chain(edge).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
+        if !reaches_height(&a.body, stand_z, t, d) {
+            continue;
+        }
+        if t.indoor.is_none() && !nav.as_deref_mut().is_none_or(|n| n.can_reach(&a.body, p, t.p)) {
+            continue;
+        }
+        let sc = score(t.p);
+        if best.as_ref().is_none_or(|(b, _)| sc < *b) {
+            best = Some((sc, Target::Thing(k)));
+        }
+    }
+    if a.body.indoor.is_none() {
+        for r in &sim.solids.water {
+            let (q, _, _) = geom::ring_closest(p, r);
+            let Some(sq) = nav.as_deref_mut().map_or(Some(q), |n| n.snap(&a.body, q).filter(|&s| n.can_reach(&a.body, p, s))) else { continue };
+            let sc = score(sq);
+            if best.as_ref().is_none_or(|(b, _)| sc < *b) {
+                best = Some((sc, Target::Point(sq)));
+            }
+        }
+    }
+    best.map(|x| x.1)
 }
 
 fn noise(sim: &mut Sim, i: usize, db: f64, cue: &'static str) {
@@ -789,6 +819,10 @@ pub fn eat_drop(sim: &mut Sim, i: usize, d: usize) -> bool {
     if !dr.buried {
         if let Some(giver) = dr.by.filter(|&id| id != sim.agents[i].id) {
             kingdom::adjust_trust(sim, i, giver, kingdom::def().gift_trust_gain);
+            let gi = giver as usize;
+            if sim.agents.get(gi).is_some_and(|g| g.kingdom.is_some() && g.kingdom == sim.agents[i].kingdom) {
+                kingdom::award_prestige(sim, gi, 1);
+            }
         }
     }
     let next_eat = sim.now() + def().eat_cooldown_s;
@@ -994,7 +1028,11 @@ fn blow(sim: &mut Sim, i: usize, c: &Command) {
         let o = &mut sim.agents[j];
         o.mind.nerve = (o.mind.nerve - hit).min(1.0);
         if o.mind.nerve < 0.0 {
+            let is_pet = o.role == "dog" || o.role == "cat";
             kingdom::retreat_from(sim, j, i);
+            if is_pet && sim.agents[i].kingdom.is_some() {
+                kingdom::award_prestige(sim, i, 2);
+            }
             let s = format!("{} sends {} off", sim.agents[i].name, sim.agents[j].name);
             sim.note(s);
         } else if *c == Command::Greet {

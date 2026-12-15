@@ -279,7 +279,11 @@ pub fn follow(
             if my_kingdom == Some(k) {
                 let (icon, c) = if contested { (&d.icon_contested, d.cue_seat_contested) } else { (&d.icon_seat, d.cue_seat_ally) };
                 marks.push((icon.clone(), seat, col(c), true, MarkerStyle::Badge));
-            } else if observer || explored.is_seen(seat) {
+            } else if observer {
+                let icon = if contested { &d.icon_contested } else { &d.icon_seat };
+                let c = if contested { col(d.cue_seat_contested) } else { crate::ui::kingdom_color(k) };
+                marks.push((icon.clone(), seat, c, contested, MarkerStyle::Badge));
+            } else if explored.is_seen(seat) {
                 let (icon, c) = if contested { (&d.icon_contested, d.cue_seat_contested) } else { (&d.icon_rival_seat, d.cue_seat_rival) };
                 marks.push((icon.clone(), seat, col(c), contested, MarkerStyle::Badge));
             }
@@ -352,7 +356,8 @@ pub fn follow(
     }
 }
 
-/// a click on the big map (or a kingdom card in its sidebar) sends the player there and places the 3D goal marker
+/// a click on the big map (or a kingdom card in its sidebar) sends the player there and places the
+/// 3D goal marker (or glides the sky camera there when observing in Fly mode)
 #[allow(clippy::too_many_arguments)]
 pub fn click(
     mut commands: Commands,
@@ -367,6 +372,7 @@ pub fn click(
     windows: Query<&Window, With<PrimaryWindow>>,
     kingdom_cards: Query<(&super::overlay::KingdomCard, &ComputedNode, &bevy::ui::UiGlobalTransform)>,
     explored: Res<Explored>,
+    mut view: ResMut<crate::camera::controls::View>,
     mut play: ResMut<Play>,
     mut notice: ResMut<crate::ui::hud::Notice>,
     mut sound: MessageWriter<crate::audio::Play>,
@@ -381,24 +387,42 @@ pub fn click(
     }
     let Ok(w) = windows.single() else { return };
     let until = time.elapsed_secs_f64() + defs.ui.notice_s;
-    // clicking a kingdom card in the Living Kingdoms sidebar sets a waypoint to its seat (when known)
+    let flying = view.mode == crate::camera::Mode::Fly;
+    let mut goto = |play: &mut Play, p: [f64; 2], min_alt: f64, fly_msg: String, walk_msg: String| {
+        if flying {
+            view.cam.x = p[0];
+            view.cam.y = p[1];
+            view.cam.ground = play.rec.sim.map.terrain.as_ref().map_or(0.0, |t| t.at(p));
+            if min_alt > 0.0 {
+                view.cam.z = view.cam.z.max(view.cam.ground + min_alt);
+            }
+            view.snapped = true;
+            *notice = crate::ui::hud::Notice { text: fly_msg, until };
+        } else {
+            super::set_goal(&mut commands, &mut meshes, &table, &defs, play, p);
+            *notice = crate::ui::hud::Notice { text: walk_msg, until };
+        }
+        sound.write(crate::audio::Play::ui("click"));
+    };
+    // clicking a kingdom card in the Living Kingdoms sidebar sets a waypoint (or moves the sky camera) to its seat
     let phys = w.physical_cursor_position();
     for (super::overlay::KingdomCard(slot_idx), node, at) in &kingdom_cards {
         if node.size.y > 0.0 && crate::ui::settings::node_hovered(phys, node, at) {
-            let s = &play.rec.sim;
-            let observer = s.player.is_none_or(|i| s.agents[i].kingdom.is_none());
-            let order = super::overlay::ordered_kingdoms(s);
-            if let Some(&k) = order.get(*slot_idx) {
-                let kname = crate::ui::title_case(sim::kingdom::name_of(&s.layer, k));
-                if let Some(seat) = s.kingdom_seat(k) {
-                    if observer || explored.is_seen(seat) {
-                        super::set_goal(&mut commands, &mut meshes, &table, &defs, &mut play, seat);
-                        *notice = crate::ui::hud::Notice { text: format!("Walking to {kname} seat"), until };
-                        sound.write(crate::audio::Play::ui("click"));
-                    } else {
-                        *notice = crate::ui::hud::Notice { text: format!("Scout {kname} first to locate its seat"), until };
-                        sound.write(crate::audio::Play::ui("ui_deny"));
-                    }
+            let target_seat = {
+                let s = &play.rec.sim;
+                let observer = s.player.is_none_or(|i| s.agents[i].kingdom.is_none());
+                let order = super::overlay::ordered_kingdoms(s);
+                order.get(*slot_idx).and_then(|&k| {
+                    let kname = crate::ui::title_case(sim::kingdom::name_of(&s.layer, k));
+                    s.kingdom_seat(k).map(|seat| (kname, seat, observer || explored.is_seen(seat)))
+                })
+            };
+            if let Some((kname, seat, known)) = target_seat {
+                if known {
+                    goto(&mut play, seat, 18.0, format!("Over {kname} seat"), format!("Walking to {kname} seat"));
+                } else {
+                    *notice = crate::ui::hud::Notice { text: format!("Scout {kname} first to locate its seat"), until };
+                    sound.write(crate::audio::Play::ui("ui_deny"));
                 }
             }
             return;
@@ -407,7 +431,5 @@ pub fn click(
     let Some(c_ui) = crate::ui::minimap::cursor_in_ui(w, settings.ui_scale) else { return };
     let r = crate::ui::minimap::rect(w.width() as f64, w.height() as f64, settings.ui_scale, true, play.has_kingdoms(), &defs.ui);
     let Some(p) = crate::ui::minimap::to_map(c_ui, r, plan.shown) else { return };
-    super::set_goal(&mut commands, &mut meshes, &table, &defs, &mut play, p);
-    *notice = crate::ui::hud::Notice { text: "Waypoint set".into(), until };
-    sound.write(crate::audio::Play::ui("click"));
+    goto(&mut play, p, 0.0, "Camera moved".into(), "Waypoint set".into());
 }

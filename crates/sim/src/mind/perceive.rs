@@ -243,12 +243,12 @@ pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentInde
                         }
                         NoiseKind::Call if !asleep && me.mind.threat.is_none() && now >= me.mind.hide_until => {
                             let caller_ruler = sim.agents.get(n.by as usize).is_some_and(|c| c.society_role == kingdom::SocietyRole::Ruler);
-                            let lim2 = if caller_ruler { rally_m2 * kd.ruler_rally_mult * kd.ruler_rally_mult } else { rally_m2 };
-                            if d2 <= lim2 {
+                            let mult = if caller_ruler { kd.ruler_rally_mult } else { 1.0 };
+                            if d2 <= rally_m2 * mult * mult {
                                 if rally.is_none() {
                                     rallied = true;
                                 }
-                                rally = Some((n.p, now + kd.rally_s));
+                                rally = Some((n.p, now + kd.rally_s * mult));
                                 if let Some(tid) = n.threat.filter(|&tid| tid != me.id) {
                                     let e = aware.entry(tid).or_insert(0.0);
                                     *e = e.max(kd.alarm_aware);
@@ -493,8 +493,12 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
                 }
                 let my_eff = kingdom::effective_mass_indexed(sim, i, idx);
                 let other_eff = kingdom::effective_mass_indexed(sim, j, idx);
-                if my_eff < other_eff && rally_threat.is_none() {
-                    // evenly matched or outmatched on home turf: summon nearby kin for pack backup
+                if my_eff < other_eff
+                    && rally_threat.is_none()
+                    && me.body.t.mass >= o.body.t.mass * kd.min_challenge_raw_ratio
+                    && my_eff >= other_eff * kd.challenge_mass_ratio * 0.5
+                {
+                    // evenly matched or slightly outmatched defender on home turf: summon nearby kin for pack backup
                     rally_threat = Some(*id);
                 }
                 if my_eff < other_eff * kd.challenge_mass_ratio || me.mind.nerve < kd.flee_nerve {
