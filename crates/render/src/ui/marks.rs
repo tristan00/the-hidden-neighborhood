@@ -36,7 +36,7 @@ pub fn note(n: usize, map: &map::schema::Map, x: f64, y: f64, when: &str) -> Str
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help: Option<Res<super::hud::Help>>, defs: Res<Defs>, dir: Res<MapDir>, map: Res<TheMap>, view: Res<View>, conditions: Res<crate::light::Conditions>, time: Res<Time<Real>>, mut notice: ResMut<Notice>, mut sound: MessageWriter<crate::audio::Play>, mut commands: Commands) {
+pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help: Option<Res<super::hud::Help>>, play: Option<Res<crate::play::Play>>, defs: Res<Defs>, dir: Res<MapDir>, map: Res<TheMap>, view: Res<View>, conditions: Res<crate::light::Conditions>, time: Res<Time<Real>>, mut notice: ResMut<Notice>, mut sound: MessageWriter<crate::audio::Play>, mut commands: Commands) {
     if super::modal_open(&settings, help.as_deref()) {
         return;
     }
@@ -54,7 +54,11 @@ pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help: Opti
     let (stem, n) = if mark { ("mark", next(&out, "mark")) } else { ("shot", next(&out, "shot")) };
     let png = out.join(format!("{stem}-{n}.png"));
     if mark {
-        let when = format!("day {}, {:.2} h solar, {}", conditions.time.day, conditions.time.hour(map.0.meta.lon), conditions.weather.name);
+        let (day, hour) = match play.as_ref() {
+            Some(p) => (p.sim_day_of_year(), p.sim_hour()),
+            None => (conditions.time.day, conditions.time.hour(map.0.meta.lon)),
+        };
+        let when = format!("day {day}, {hour:.2} h solar, {}", conditions.weather.name);
         let text = note(n, &map.0, view.cam.x, view.cam.y, &when);
         let file = out.join(&defs.ui.marks_file);
         let old = std::fs::read_to_string(&file).unwrap_or_default();

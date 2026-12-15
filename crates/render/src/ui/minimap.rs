@@ -283,7 +283,16 @@ pub fn follow(
             .unwrap_or_default();
         if play.is_some() {
             let p = &defs.play;
-            format!("{hover_prefix}click map to walk · {} goal · {} followed · {} seat · {} rival · {} contested · {} viewpoint · {} / Esc / click outside closes", p.icon_goal, p.icon_follow, p.icon_seat, p.icon_rival_seat, p.icon_contested, p.icon_view, settings.label("map"))
+            format!(
+                "{hover_prefix}click map to walk · {} / Esc / click outside closes\n{} goal · {} followed · {} seat · {} rival · {} contested · {} viewpoint",
+                settings.label("map"),
+                p.icon_goal,
+                p.icon_follow,
+                p.icon_seat,
+                p.icon_rival_seat,
+                p.icon_contested,
+                p.icon_view
+            )
         } else {
             format!("{hover_prefix}click map to glide there · {} / Esc / click outside closes", settings.label("map"))
         }

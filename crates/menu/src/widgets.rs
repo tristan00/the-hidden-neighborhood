@@ -213,6 +213,37 @@ pub fn field(c: &mut ChildSpawnerCommands, d: &MenuDef, icons: &Icons, id: &str,
     });
 }
 
+/// tracks held arrow-key repeat so browsing long build/preset lists is effortless
+#[derive(Default)]
+pub struct KeyRepeat {
+    key: Option<KeyCode>,
+    timer: f64,
+}
+
+impl KeyRepeat {
+    pub fn pulse(&mut self, keys: &ButtonInput<KeyCode>, candidates: &[KeyCode], dt: f64) -> Option<KeyCode> {
+        for &k in candidates {
+            if keys.just_pressed(k) {
+                self.key = Some(k);
+                self.timer = 0.32;
+                return Some(k);
+            }
+        }
+        if let Some(held) = self.key {
+            if keys.pressed(held) {
+                self.timer -= dt;
+                if self.timer <= 0.0 {
+                    self.timer = 0.075;
+                    return Some(held);
+                }
+            } else {
+                self.key = None;
+            }
+        }
+        None
+    }
+}
+
 /// keys and clicks move the focus, press buttons, cycle choices and type into fields
 #[allow(clippy::too_many_arguments)]
 pub fn input(
@@ -220,6 +251,8 @@ pub fn input(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
+    time: Res<Time<Real>>,
+    mut repeat: Local<KeyRepeat>,
     mut typed: MessageReader<KeyboardInput>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut focus: ResMut<Focus>,
@@ -232,6 +265,7 @@ pub fn input(
     let mut order: Vec<usize> = widgets.iter().map(|w| w.0.order).collect();
     order.sort();
     if order.is_empty() {
+        repeat.key = None;
         return;
     }
     let n = order.len();
@@ -239,18 +273,25 @@ pub fn input(
     let prev_at = at;
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
-    if (!shift && keys.just_pressed(KeyCode::ArrowDown)) || (keys.just_pressed(KeyCode::Tab) && !shift) {
+    let dt = time.delta_secs_f64().min(0.1);
+    let rep = if !shift {
+        repeat.pulse(&keys, &[KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ArrowLeft], dt)
+    } else {
+        repeat.key = None;
+        None
+    };
+    if rep == Some(KeyCode::ArrowDown) || (keys.just_pressed(KeyCode::Tab) && !shift) {
         at = (at + 1) % n;
     }
-    if (!shift && keys.just_pressed(KeyCode::ArrowUp)) || (keys.just_pressed(KeyCode::Tab) && shift) {
+    if rep == Some(KeyCode::ArrowUp) || (keys.just_pressed(KeyCode::Tab) && shift) {
         at = (at + n - 1) % n;
     }
     let press_enter = keys.just_pressed(KeyCode::Enter);
     let press_space = keys.just_pressed(KeyCode::Space);
     let mut click_dir: i64 = 0;
-    let step: i64 = if !shift && keys.just_pressed(KeyCode::ArrowRight) {
+    let step: i64 = if rep == Some(KeyCode::ArrowRight) {
         1
-    } else if !shift && keys.just_pressed(KeyCode::ArrowLeft) {
+    } else if rep == Some(KeyCode::ArrowLeft) {
         -1
     } else {
         0
@@ -388,7 +429,7 @@ pub fn input(
                     }
                 }
             } else {
-                let disp = if f.text.is_empty() { "type an address...".to_string() } else { f.text.clone() };
+                let disp = if f.text.is_empty() { "type an address or lat, lon...".to_string() } else { f.text.clone() };
                 for c in children.iter() {
                     if let Ok((mut t, _)) = labels.get_mut(c) {
                         if t.0 != disp {

@@ -28,11 +28,13 @@ pub struct Zoom {
     pub current: f64,
     pub target: f64,
     pub top_target: Option<f64>,
+    /// latched cursor offset from window centre (px) while easing top-view zoom, so moving the mouse mid-ease does not drift the anchor
+    pub top_anchor: Option<[f64; 2]>,
 }
 
 impl Default for Zoom {
     fn default() -> Self {
-        Zoom { current: 1.0, target: 1.0, top_target: None }
+        Zoom { current: 1.0, target: 1.0, top_target: None, top_anchor: None }
     }
 }
 
@@ -76,6 +78,7 @@ pub fn wheel(
     time: Res<Time<Real>>,
     defs: Res<Defs>,
     settings: Res<Settings>,
+    map: Res<crate::TheMap>,
     help: Option<Res<Help>>,
     plan: Option<Res<Plan>>,
     play: Option<Res<crate::play::Play>>,
@@ -95,6 +98,7 @@ pub fn wheel(
         if buttons.just_pressed(MouseButton::Middle) {
             if view.cam.top.is_some() {
                 zoom.top_target = Some(defs.camera.top_span);
+                zoom.top_anchor = None;
             } else {
                 zoom.target = 1.0;
             }
@@ -105,6 +109,9 @@ pub fn wheel(
             if let Some(span) = view.cam.top {
                 let base = zoom.top_target.unwrap_or(span);
                 zoom.top_target = Some(top_after(base, steps, zdef, defs.camera.top_span_range));
+                zoom.top_anchor = win
+                    .filter(|_| !view.captured)
+                    .and_then(|w| w.cursor_position().map(|c| [c.x as f64 - w.width() as f64 * 0.5, c.y as f64 - w.height() as f64 * 0.5]));
             } else {
                 zoom.target = after(zoom.target, steps, zdef);
             }
@@ -113,17 +120,24 @@ pub fn wheel(
     zoom.current = smooth(zoom.current, zoom.target, zdef.smooth_s, dt);
     match (view.cam.top, zoom.top_target) {
         (Some(span), Some(t)) => {
-            let next = smooth(span, t, zdef.smooth_s, dt);
-            if let Some(w) = win.filter(|_| !view.captured && (next - span).abs() > 1e-6) {
-                if let Some(c) = w.cursor_position() {
-                    let off = [c.x as f64 - w.width() as f64 * 0.5, c.y as f64 - w.height() as f64 * 0.5];
-                    let [nx, ny] = top_zoom_at([view.cam.x, view.cam.y], off, span, next, w.height() as f64, view.cam.yaw);
-                    (view.cam.x, view.cam.y) = (nx, ny);
-                }
+            let smoothed = smooth(span, t, zdef.smooth_s, dt);
+            let done = (smoothed - t).abs() < 1e-3;
+            let next = if done { t } else { smoothed };
+            if let (Some(w), Some(off)) = (win.filter(|_| !view.captured && (next - span).abs() > 1e-6), zoom.top_anchor) {
+                let [nx, ny] = top_zoom_at([view.cam.x, view.cam.y], off, span, next, w.height() as f64, view.cam.yaw);
+                (view.cam.x, view.cam.y) = (nx, ny);
+                view.cam.ground = map.0.terrain.as_ref().map_or(0.0, |ter| ter.at([nx, ny]));
             }
             view.cam.top = Some(next);
+            if done {
+                zoom.top_target = None;
+                zoom.top_anchor = None;
+            }
         }
-        (None, Some(_)) => zoom.top_target = None,
+        (None, Some(_)) => {
+            zoom.top_target = None;
+            zoom.top_anchor = None;
+        }
         _ => {}
     }
 }

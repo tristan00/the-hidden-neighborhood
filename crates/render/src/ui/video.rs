@@ -10,19 +10,25 @@ use super::hud::Notice;
 use crate::defs::Defs;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Resource, Default)]
 pub struct Recording {
     dir: Option<PathBuf>,
-    frames: u64,
+    last_due: u64,
+    saved: u64,
     start: f64,
 }
 
 impl Recording {
-    pub fn active(&self) -> bool {
-        self.dir.is_some()
+    pub fn elapsed(&self, now: f64) -> Option<f64> {
+        self.dir.as_ref().map(|_| (now - self.start).max(0.0))
     }
+}
+
+/// next free `video-N` slot (neither folder nor encoded MP4 exists yet)
+pub fn next_video(dir: &Path) -> usize {
+    (1..).find(|n| !dir.join(format!("video-{n}")).exists() && !dir.join(format!("video-{n}.mp4")).exists()).unwrap_or(1)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -33,14 +39,14 @@ pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help: Opti
         match rec.dir.take() {
             None => {
                 let out = dir.0.join(&defs.window.captures);
-                let n = super::marks::next(&out, "video");
+                let n = next_video(&out);
                 let d = out.join(format!("video-{n}"));
                 if let Err(e) = std::fs::create_dir_all(&d) {
                     *notice = Notice { text: format!("cannot make {}: {e}", d.display()), until };
                     return;
                 }
                 *notice = Notice { text: format!("recording to {}", d.display()), until };
-                *rec = Recording { dir: Some(d), frames: 0, start: now };
+                *rec = Recording { dir: Some(d), last_due: 0, saved: 0, start: now };
                 sound.write(crate::audio::Play::ui("click"));
             }
             Some(d) => {
@@ -51,11 +57,12 @@ pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help: Opti
         }
     }
     let Some(d) = rec.dir.clone() else { return };
-    // every frame the clock has reached since the start, once
+    // pace captures by real clock, but number saved frames contiguously so slow frames never create gaps that stop ffmpeg
     let due = ((now - rec.start) * defs.window.video.fps).floor() as u64 + 1;
-    if rec.frames < due {
-        rec.frames = due;
-        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(d.join(format!("frame-{:06}.png", due))));
+    if rec.last_due < due {
+        rec.last_due = due;
+        rec.saved += 1;
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(d.join(format!("frame-{:06}.png", rec.saved))));
     }
 }
 

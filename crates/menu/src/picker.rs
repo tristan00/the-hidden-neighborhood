@@ -67,9 +67,30 @@ pub struct Said;
 #[derive(Component)]
 pub struct Coords;
 
+/// parses direct `lat, lon` or `lat lon` coordinates typed into the address field
+pub fn parse_latlon(s: &str) -> Option<(f64, f64)> {
+    let parts: Vec<&str> = s.trim().split(|c: char| c == ',' || c.is_whitespace()).filter(|w| !w.is_empty()).collect();
+    if parts.len() != 2 {
+        return None;
+    }
+    let lat: f64 = parts[0].parse().ok()?;
+    let lon: f64 = parts[1].parse().ok()?;
+    if lat.is_finite() && lon.is_finite() && (-85.05..=85.05).contains(&lat) && (-180.0..=180.0).contains(&lon) {
+        Some((lat, lon))
+    } else {
+        None
+    }
+}
+
+/// clamps a Web Mercator point inside the valid world square
+pub fn clamp_merc(p: [f64; 2]) -> [f64; 2] {
+    let lim = tiles::world_m() * 0.5 - 1.0;
+    [p[0].clamp(-lim, lim), p[1].clamp(-lim, lim)]
+}
+
 /// new Mercator centre after zooming around `cursor` (logical px offset from panel centre)
 pub fn zoom_at(centre: [f64; 2], cursor: Vec2, old_k: f64, new_k: f64) -> [f64; 2] {
-    [centre[0] + cursor.x as f64 * (old_k - new_k), centre[1] - cursor.y as f64 * (old_k - new_k)]
+    clamp_merc([centre[0] + cursor.x as f64 * (old_k - new_k), centre[1] - cursor.y as f64 * (old_k - new_k)])
 }
 
 #[derive(Resource)]
@@ -197,11 +218,11 @@ pub fn update(
     let mut k = p.m_per_px(&d);
     let (lat, _) = p.latlon();
     // the box's half side in Mercator m: ground metres stretched by 1 / cos(latitude)
-    let half_m = d.halves.get(p.half).copied().unwrap_or_default() / lat.to_radians().cos();
+    let half_m = d.halves.get(p.half).copied().unwrap_or_default() / lat.to_radians().cos().max(0.05);
     let cursor = over_panel(win, node, at);
     let now = time.elapsed_secs_f64();
     if let Some(c) = cursor {
-        let m = [p.centre[0] + c.x as f64 * k, p.centre[1] - c.y as f64 * k];
+        let m = clamp_merc([p.centre[0] + c.x as f64 * k, p.centre[1] - c.y as f64 * k]);
         if buttons.just_pressed(MouseButton::Left) || buttons.just_pressed(MouseButton::Right) {
             // interacting with the map panel blurs the address box so +/-/Home/C map shortcuts work immediately
             if field_focused {
@@ -223,7 +244,9 @@ pub fn update(
                 p.drag = None;
             } else {
                 p.last_click = Some((now, c));
-                let on_box = (m[0] - p.pin[0]).abs() <= half_m && (m[1] - p.pin[1]).abs() <= half_m;
+                // keep the build marker grabbable even when zoomed out to region/continent scale
+                let hit_half = half_m.max(8.0 * k);
+                let on_box = (m[0] - p.pin[0]).abs() <= hit_half && (m[1] - p.pin[1]).abs() <= hit_half;
                 p.drag = Some((on_box, c));
             }
         }
@@ -265,9 +288,9 @@ pub fn update(
     if let (Some((on_box, last)), Some(c)) = (p.drag, panel_offset(win, node, at)) {
         let dm = [(c.x - last.x) as f64 * k, -(c.y - last.y) as f64 * k];
         if on_box {
-            p.pin = [p.pin[0] + dm[0], p.pin[1] + dm[1]];
+            p.pin = clamp_merc([p.pin[0] + dm[0], p.pin[1] + dm[1]]);
         } else {
-            p.centre = [p.centre[0] - dm[0], p.centre[1] - dm[1]];
+            p.centre = clamp_merc([p.centre[0] - dm[0], p.centre[1] - dm[1]]);
         }
         p.drag = Some((on_box, c));
     }
@@ -280,7 +303,7 @@ pub fn update(
         let mut nudged = false;
         for (key, dx, dy) in [(KeyCode::ArrowLeft, -step, 0.0), (KeyCode::ArrowRight, step, 0.0), (KeyCode::ArrowUp, 0.0, step), (KeyCode::ArrowDown, 0.0, -step)] {
             if keys.just_pressed(key) {
-                p.pin = [p.pin[0] + dx, p.pin[1] + dy];
+                p.pin = clamp_merc([p.pin[0] + dx, p.pin[1] + dy]);
                 nudged = true;
             }
         }
@@ -288,8 +311,10 @@ pub fn update(
         if nudged {
             let lim_x = (size[0] * 0.4 * k).max(half_m);
             let lim_y = (size[1] * 0.4 * k).max(half_m);
-            p.centre[0] = p.centre[0].clamp(p.pin[0] - lim_x, p.pin[0] + lim_x);
-            p.centre[1] = p.centre[1].clamp(p.pin[1] - lim_y, p.pin[1] + lim_y);
+            p.centre = clamp_merc([
+                p.centre[0].clamp(p.pin[0] - lim_x, p.pin[0] + lim_x),
+                p.centre[1].clamp(p.pin[1] - lim_y, p.pin[1] + lim_y),
+            ]);
         }
     }
     // a search's answer
@@ -361,16 +386,23 @@ pub fn update(
         }
     }
     for mut n in &mut boxes {
-        let side = 2.0 * half_m / k;
-        n.left = Val::Px(((p.pin[0] - half_m - left_top[0]) / k) as f32);
-        n.top = Val::Px(((left_top[1] - p.pin[1] - half_m) / k) as f32);
-        (n.width, n.height) = (Val::Px(side as f32), Val::Px(side as f32));
+        let vis_side = (2.0 * half_m / k).max(14.0);
+        let pin_x = (p.pin[0] - left_top[0]) / k;
+        let pin_y = (left_top[1] - p.pin[1]) / k;
+        n.left = Val::Px((pin_x - vis_side * 0.5) as f32);
+        n.top = Val::Px((pin_y - vis_side * 0.5) as f32);
+        (n.width, n.height) = (Val::Px(vis_side as f32), Val::Px(vis_side as f32));
     }
 }
 
-/// search the address in the background (the geocoder answers over the network)
+/// search an address in the background (or jump directly offline when given `lat, lon` coordinates)
 pub fn search(menu: &mut Menu, address: String) {
     menu.pick.asked = address.clone();
+    if let Some((lat, lon)) = parse_latlon(&address) {
+        menu.pick.go(lat, lon);
+        menu.status = format!("moved to {lat:.5}, {lon:.5}");
+        return;
+    }
     let found = menu.pick.found.clone();
     menu.status = format!("searching {address}");
     std::thread::spawn(move || {
@@ -414,5 +446,14 @@ mod tests {
         let small = AccumulatedMouseScroll { unit: bevy::input::mouse::MouseScrollUnit::Pixel, delta: Vec2::new(0.0, 8.0) };
         assert_eq!(crate::widgets::scroll_step(&mut acc, &small), 0);
         assert_eq!(crate::widgets::scroll_step(&mut acc, &small), 1);
+        // direct coordinate parsing works offline for comma- and space-separated lat/lon pairs
+        assert_eq!(parse_latlon("35.17472, 128.56011"), Some((35.17472, 128.56011)));
+        assert_eq!(parse_latlon("-33.8688 151.2093"), Some((-33.8688, 151.2093)));
+        assert_eq!(parse_latlon("95.0, 10.0"), None);
+        assert_eq!(parse_latlon("123 Main St"), None);
+        // Web Mercator clamping keeps dragged coordinates inside valid world bounds
+        let lim = tiles::world_m() * 0.5;
+        let clamped = clamp_merc([lim * 2.0, -lim * 2.0]);
+        assert!(clamped[0] < lim && clamped[1] > -lim);
     }
 }

@@ -71,7 +71,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
         c.spawn((Node { padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), ..default() }, BorderColor::all(border(u)), panel(u), text(u, "")));
     });
     // prompts, who has noticed and the feed, bottom right (hidden when empty)
-    commands.spawn((Node { position_type: PositionType::Absolute, right: m, bottom: m, padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), display: Display::None, ..default() }, BorderColor::all(border(u)), panel(u), text(u, ""), GlobalZIndex(crate::ui::Z_HUD), Lines));
+    commands.spawn((Node { position_type: PositionType::Absolute, right: m, bottom: m, max_width: Val::Px(380.0), padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), display: Display::None, ..default() }, BorderColor::all(border(u)), panel(u), text(u, ""), GlobalZIndex(crate::ui::Z_HUD), Lines));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -170,7 +170,7 @@ pub fn update(
         None
     } else if dead {
         Some(format!(
-            "YOU DIED\n{} load last save · {} settings · {} controls",
+            "YOU DIED\n{} load last save · {} settings · {} controls · Esc quit",
             settings.label("load"),
             settings.label("settings"),
             settings.label("help")
