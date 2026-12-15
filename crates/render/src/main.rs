@@ -106,6 +106,7 @@ fn main() -> Result<()> {
     let log = LogPlugin { level: Level::WARN, ..default() };
     match a.shots.take() {
         Some(mut list) => {
+            drop(pieces);
             for s in &mut list {
                 ground(&mut s.cam);
             }
@@ -130,7 +131,9 @@ fn main() -> Result<()> {
             let window = Window { title: map.meta.label.clone(), resolution: WindowResolution::new(a.size.0, a.size.1), ..default() };
             app.add_plugins(DefaultPlugins.set(log).set(WindowPlugin { primary_window: Some(window), ..default() }));
             let solid: Vec<&render_kit::Mesh> = pieces.iter().filter(|p| defs.materials.row(&p.material).is_ok_and(|(_, r)| r.solid)).map(|p| &p.mesh).collect();
-            app.insert_resource(Walls(Solids::new(&solid, defs.stream.chunk)))
+            let walls = Solids::new(&solid, defs.stream.chunk);
+            drop(pieces);
+            app.insert_resource(Walls(walls))
                 .insert_resource(View::new(c, &defs.camera))
                 .insert_resource(ui::marks::MapDir(a.map.parent().map(PathBuf::from).unwrap_or_default()))
                 .insert_resource(Detail { tiers: true })

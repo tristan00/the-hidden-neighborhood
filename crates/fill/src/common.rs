@@ -4,7 +4,7 @@ use crate::Ctx;
 use map::gx::{self, P};
 use map::schema::{Building, Map, Pt};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub fn p(a: Pt) -> P {
     P { x: a[0], y: a[1] }
@@ -160,6 +160,45 @@ pub fn inside(q: P, r: &[P]) -> bool {
     c
 }
 
+/// grid points `step` apart (starting half a step inside the bounding box) inside closed ring `r`,
+/// via even-odd scanline fill
+pub fn scan_ring(r: &[P], step: f64, mut f: impl FnMut(P)) {
+    if r.len() < 4 || step <= 0.0 {
+        return;
+    }
+    let (lo, hi) = r.iter().fold((r[0], r[0]), |(lo, hi), q| (P { x: lo.x.min(q.x), y: lo.y.min(q.y) }, P { x: hi.x.max(q.x), y: hi.y.max(q.y) }));
+    let mut xs: Vec<f64> = Vec::new();
+    let mut y = lo.y + step * 0.5;
+    while y < hi.y {
+        xs.clear();
+        for w in r.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if (a.y > y) != (b.y > y) {
+                xs.push((b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x);
+            }
+        }
+        xs.sort_by(|a, b| a.total_cmp(b));
+        for pr in xs.chunks(2) {
+            if pr.len() < 2 {
+                continue;
+            }
+            let i0 = ((pr[0] - lo.x) / step - 0.5).ceil().max(0.0) as usize;
+            let i1 = ((pr[1] - lo.x) / step - 0.5).floor() as i64;
+            if i1 < 0 || i0 > i1 as usize {
+                continue;
+            }
+            for i in i0..=(i1 as usize) {
+                let x = lo.x + (i as f64 + 0.5) * step;
+                if x >= hi.x || x >= pr[1] {
+                    break;
+                }
+                f(P { x, y });
+            }
+        }
+        y += step;
+    }
+}
+
 /// points of a ring's edges every `step` m, with the edge's outward normal (rings either way round)
 pub fn ring_walk(r: &[P], step: f64, from: f64) -> Vec<(P, P, usize, f64)> {
     let ccw = r.windows(2).map(|w| gx::cross(w[0], w[1])).sum::<f64>() > 0.0;
@@ -200,13 +239,13 @@ pub fn label(kind: &str, what: &str) -> String {
 /// points by grid cell, for "anything within r" queries
 pub struct Near {
     cell: f64,
-    map: BTreeMap<(i64, i64), Vec<usize>>,
+    map: HashMap<(i64, i64), Vec<usize>>,
     pub pts: Vec<P>,
 }
 
 impl Near {
     pub fn new(cell: f64) -> Self {
-        Near { cell: cell.max(gx::gd().eps_len), map: BTreeMap::new(), pts: vec![] }
+        Near { cell: cell.max(gx::gd().eps_len), map: HashMap::new(), pts: vec![] }
     }
     fn key(&self, q: P) -> (i64, i64) {
         ((q.x / self.cell).floor() as i64, (q.y / self.cell).floor() as i64)
@@ -218,14 +257,38 @@ impl Near {
         self.pts.push(q);
         i
     }
+    /// whether any indexed point lies within r of q
+    pub fn has_within(&self, q: P, r: f64) -> bool {
+        let (a, b) = (self.key(P { x: q.x - r, y: q.y - r }), self.key(P { x: q.x + r, y: q.y + r }));
+        let r2 = r * r;
+        for x in a.0..=b.0 {
+            for y in a.1..=b.1 {
+                if let Some(s) = self.map.get(&(x, y)) {
+                    for &i in s {
+                        let dx = self.pts[i].x - q.x;
+                        let dy = self.pts[i].y - q.y;
+                        if dx * dx + dy * dy <= r2 {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
     /// indices within r, nearest first
     pub fn within(&self, q: P, r: f64) -> Vec<usize> {
         let (a, b) = (self.key(P { x: q.x - r, y: q.y - r }), self.key(P { x: q.x + r, y: q.y + r }));
+        let r2 = r * r;
         let mut v = vec![];
         for x in a.0..=b.0 {
             for y in a.1..=b.1 {
                 if let Some(s) = self.map.get(&(x, y)) {
-                    v.extend(s.iter().copied().filter(|&i| gx::dist(self.pts[i], q) <= r));
+                    v.extend(s.iter().copied().filter(|&i| {
+                        let dx = self.pts[i].x - q.x;
+                        let dy = self.pts[i].y - q.y;
+                        dx * dx + dy * dy <= r2
+                    }));
                 }
             }
         }

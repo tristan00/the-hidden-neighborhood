@@ -289,7 +289,7 @@ pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<T
             let e = if m.positions.is_empty() {
                 commands.spawn_empty().id()
             } else {
-                commands.spawn((Mesh3d(meshes.add(crate::stream::mesh(&m, &sky))), MeshMaterial3d(material.clone()), Transform::default())).id()
+                commands.spawn((Mesh3d(meshes.add(crate::stream::mesh(&m, Some(&sky)))), MeshMaterial3d(material.clone()), Transform::default())).id()
             };
             sward.shown.insert((i, j), (ring, tramp, e));
         }

@@ -54,28 +54,150 @@ impl Floor {
         let outer = rings.first()?;
         let (lo, hi) = geom::bbox(outer.iter());
         let cell = d.cell_m;
-        let n = [((hi[0] - lo[0]) / cell).ceil() as usize + 1, ((hi[1] - lo[1]) / cell).ceil() as usize + 1];
-        let mut f = Floor { origin: lo, n, cell, free: vec![false; n[0] * n[1]], tight: vec![false; n[0] * n[1]] };
-        for c in 0..f.free.len() {
-            let p = f.centre(c);
-            if !geom::inside(p, outer) || rings[1..].iter().any(|h| geom::inside(p, h)) {
+        let nx = ((hi[0] - lo[0]) / cell).ceil() as usize + 1;
+        let ny = ((hi[1] - lo[1]) / cell).ceil() as usize + 1;
+        let len = nx * ny;
+        let mut free = vec![false; len];
+        let mut tight = vec![false; len];
+        // even-odd scanline fill for outer outline minus holes
+        let mut xs: Vec<f64> = Vec::new();
+        for j in 0..ny {
+            let y = lo[1] + j as f64 * cell;
+            xs.clear();
+            for ring in &rings {
+                let m = ring.len();
+                for k in 0..m {
+                    let (a, b) = (ring[k], ring[(k + 1) % m]);
+                    if (a[1] > y) != (b[1] > y) {
+                        xs.push((b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]);
+                    }
+                }
+            }
+            xs.sort_by(|a, b| a.total_cmp(b));
+            let row = j * nx;
+            for pr in xs.chunks(2) {
+                if pr.len() < 2 {
+                    continue;
+                }
+                let i0 = ((pr[0] - lo[0]) / cell).ceil().max(0.0) as usize;
+                let i1 = (((pr[1] - lo[0]) / cell).floor() as i64).min(nx as i64 - 1);
+                if i1 < 0 || i0 > i1 as usize {
+                    continue;
+                }
+                for i in i0..=(i1 as usize) {
+                    let x = lo[0] + i as f64 * cell;
+                    if x < pr[1] {
+                        free[row + i] = true;
+                    }
+                }
+            }
+        }
+        let clamp_i = |v: f64| ((v - lo[0]) / cell).floor().max(0.0).min((nx - 1) as f64) as usize;
+        let clamp_i_hi = |v: f64| ((v - lo[0]) / cell).ceil().max(0.0).min((nx - 1) as f64) as usize;
+        let clamp_j = |v: f64| ((v - lo[1]) / cell).floor().max(0.0).min((ny - 1) as f64) as usize;
+        let clamp_j_hi = |v: f64| ((v - lo[1]) / cell).ceil().max(0.0).min((ny - 1) as f64) as usize;
+        let doors: Vec<(Pt, f64)> = level.doors.iter().map(|o| (o.p, (o.width * 0.5) * (o.width * 0.5))).collect();
+        let in_door = |p: Pt| {
+            doors.iter().any(|&(dp, hw2)| {
+                let dx = dp[0] - p[0];
+                let dy = dp[1] - p[1];
+                dx * dx + dy * dy <= hw2
+            })
+        };
+        // stamp walls only over their padded bounding boxes
+        for w in &level.walls {
+            let r_free = radius + w.thickness * 0.5;
+            let r_tight = radius + cell + w.thickness * 0.5;
+            for s in w.line.windows(2) {
+                let i0 = clamp_i(s[0][0].min(s[1][0]) - r_tight);
+                let i1 = clamp_i_hi(s[0][0].max(s[1][0]) + r_tight);
+                let j0 = clamp_j(s[0][1].min(s[1][1]) - r_tight);
+                let j1 = clamp_j_hi(s[0][1].max(s[1][1]) + r_tight);
+                for j in j0..=j1 {
+                    let y = lo[1] + j as f64 * cell;
+                    let row = j * nx;
+                    for i in i0..=i1 {
+                        let c = row + i;
+                        if !free[c] {
+                            continue;
+                        }
+                        let p = [lo[0] + i as f64 * cell, y];
+                        let dist = geom::dist(p, geom::seg_closest(p, s[0], s[1]).0);
+                        if dist <= r_tight && !in_door(p) {
+                            if dist <= r_free {
+                                free[c] = false;
+                            } else {
+                                tight[c] = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // stamp blocking furniture only over its disc bounding box
+        let f_free = radius + d.furniture_radius;
+        let f_tight = radius + cell + d.furniture_radius;
+        let f_free2 = f_free * f_free;
+        let f_tight2 = f_tight * f_tight;
+        for o in &level.furniture {
+            if d.open_under.get(&o.kind).is_some_and(|clear| *clear >= height) {
                 continue;
             }
-            let near = |reach: f64| {
-                let wall = level.walls.iter().any(|w| {
-                    w.line.windows(2).any(|s| geom::line_closest(p, s).1 <= reach + w.thickness * 0.5) && !level.doors.iter().any(|o| geom::dist(o.p, p) <= o.width * 0.5)
-                });
-                let stuff = level.furniture.iter().any(|o| {
-                    let under = d.open_under.get(&o.kind).is_some_and(|clear| *clear >= height);
-                    !under && geom::dist(o.p, p) <= reach + d.furniture_radius
-                });
-                let stairs = level.stairs.iter().any(|s| geom::line_closest(p, &[s.from, s.to]).1 <= reach + s.width * 0.5);
-                wall || stuff || stairs
-            };
-            f.free[c] = !near(radius);
-            f.tight[c] = f.free[c] && near(radius + cell);
+            let i0 = clamp_i(o.p[0] - f_tight);
+            let i1 = clamp_i_hi(o.p[0] + f_tight);
+            let j0 = clamp_j(o.p[1] - f_tight);
+            let j1 = clamp_j_hi(o.p[1] + f_tight);
+            for j in j0..=j1 {
+                let dy = o.p[1] - (lo[1] + j as f64 * cell);
+                let dy2 = dy * dy;
+                let row = j * nx;
+                for i in i0..=i1 {
+                    let c = row + i;
+                    if !free[c] {
+                        continue;
+                    }
+                    let dx = o.p[0] - (lo[0] + i as f64 * cell);
+                    let d2 = dx * dx + dy2;
+                    if d2 <= f_free2 {
+                        free[c] = false;
+                    } else if d2 <= f_tight2 {
+                        tight[c] = true;
+                    }
+                }
+            }
         }
-        Some(f)
+        // stamp stairs only over their padded bounding boxes
+        for s in &level.stairs {
+            let r_free = radius + s.width * 0.5;
+            let r_tight = radius + cell + s.width * 0.5;
+            let i0 = clamp_i(s.from[0].min(s.to[0]) - r_tight);
+            let i1 = clamp_i_hi(s.from[0].max(s.to[0]) + r_tight);
+            let j0 = clamp_j(s.from[1].min(s.to[1]) - r_tight);
+            let j1 = clamp_j_hi(s.from[1].max(s.to[1]) + r_tight);
+            for j in j0..=j1 {
+                let y = lo[1] + j as f64 * cell;
+                let row = j * nx;
+                for i in i0..=i1 {
+                    let c = row + i;
+                    if !free[c] {
+                        continue;
+                    }
+                    let p = [lo[0] + i as f64 * cell, y];
+                    let dist = geom::dist(p, geom::seg_closest(p, s.from, s.to).0);
+                    if dist <= r_free {
+                        free[c] = false;
+                    } else if dist <= r_tight {
+                        tight[c] = true;
+                    }
+                }
+            }
+        }
+        for c in 0..len {
+            if !free[c] {
+                tight[c] = false;
+            }
+        }
+        Some(Floor { origin: lo, n: [nx, ny], cell, free, tight })
     }
 
     fn centre(&self, c: usize) -> Pt {
@@ -95,7 +217,36 @@ impl Floor {
 
     /// the free cell nearest p, within `reach` m
     pub fn snap(&self, p: Pt, reach: f64) -> Option<Pt> {
-        (0..self.free.len()).filter(|c| self.free[*c]).map(|c| self.centre(c)).filter(|q| geom::dist(*q, p) <= reach).min_by(|a, b| geom::dist(*a, p).total_cmp(&geom::dist(*b, p)))
+        let (i0, i1, j0, j1) = if reach.is_finite() {
+            (
+                ((p[0] - reach - self.origin[0]) / self.cell).floor().max(0.0).min((self.n[0] - 1) as f64) as usize,
+                ((p[0] + reach - self.origin[0]) / self.cell).ceil().max(0.0).min((self.n[0] - 1) as f64) as usize,
+                ((p[1] - reach - self.origin[1]) / self.cell).floor().max(0.0).min((self.n[1] - 1) as f64) as usize,
+                ((p[1] + reach - self.origin[1]) / self.cell).ceil().max(0.0).min((self.n[1] - 1) as f64) as usize,
+            )
+        } else {
+            (0, self.n[0] - 1, 0, self.n[1] - 1)
+        };
+        let reach2 = reach * reach;
+        let mut best: Option<(f64, Pt)> = None;
+        for j in j0..=j1 {
+            let y = self.origin[1] + j as f64 * self.cell;
+            let dy = y - p[1];
+            let dy2 = dy * dy;
+            let row = j * self.n[0];
+            for i in i0..=i1 {
+                if !self.free[row + i] {
+                    continue;
+                }
+                let x = self.origin[0] + i as f64 * self.cell;
+                let dx = x - p[0];
+                let d2 = dx * dx + dy2;
+                if d2 <= reach2 && best.is_none_or(|(bd, _)| d2 < bd) {
+                    best = Some((d2, [x, y]));
+                }
+            }
+        }
+        best.map(|(_, q)| q)
     }
 
     /// cell centres from a to b over free cells (8-connected), or None

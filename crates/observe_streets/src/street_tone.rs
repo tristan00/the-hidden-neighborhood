@@ -7,7 +7,7 @@
 use map::claims::matches;
 use map::gx::P;
 use observe::world::World;
-use geo::{BoundingRect, Contains, MultiPolygon};
+use geo::{BoundingRect, MultiPolygon};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -48,25 +48,32 @@ pub fn colour(w: &World, t: &Tone, m: &MultiPolygon) -> Vec<u8> {
     let (Some(ri), Some(gi), Some(bi)) = (img.band("red"), img.band("green"), img.band("blue")) else { return vec![] };
     let Some(r) = m.bounding_rect() else { return vec![] };
     let (nx, ny) = (((r.max().x - r.min().x) / t.step).ceil() as usize, ((r.max().y - r.min().y) / t.step).ceil() as usize);
+    let hidden_ids: Vec<bool> = w.cover.as_ref().map(|c| c.names.iter().map(|k| matches(Some(k), &t.hidden)).collect()).unwrap_or_default();
     let mut ch: [Vec<f32>; 3] = [vec![], vec![], vec![]];
-    for j in 0..ny {
-        for i in 0..nx {
-            let p = P { x: r.min().x + (i as f64 + 0.5) * t.step, y: r.min().y + (j as f64 + 0.5) * t.step };
-            if !w.in_bounds(p) || !m.contains(&geo::Point(p)) || w.cover.as_ref().and_then(|c| c.at(p)).is_some_and(|k| matches(Some(k), &t.hidden)) {
-                continue;
-            }
-            if let (Some(a), Some(b), Some(c)) = (img.at(ri, p), img.at(gi, p), img.at(bi, p)) {
-                ch[0].push(a);
-                ch[1].push(b);
-                ch[2].push(c);
+    map::scan::scan_mp(m, r.min().x, r.min().y, t.step, nx, ny, |i, j| {
+        let p = P { x: r.min().x + (i as f64 + 0.5) * t.step, y: r.min().y + (j as f64 + 0.5) * t.step };
+        if !w.in_bounds(p) {
+            return;
+        }
+        if let Some(c) = w.cover.as_ref() {
+            let ci = ((p.x - c.x0) / c.cell).floor();
+            let cj = ((p.y - c.y0) / c.cell).floor();
+            if ci >= 0.0 && cj >= 0.0 && (ci as usize) < c.nx && (cj as usize) < c.ny && hidden_ids[c.class[cj as usize * c.nx + ci as usize] as usize] {
+                return;
             }
         }
-    }
+        if let (Some(a), Some(b), Some(c)) = (img.at(ri, p), img.at(gi, p), img.at(bi, p)) {
+            ch[0].push(a);
+            ch[1].push(b);
+            ch[2].push(c);
+        }
+    });
     if ch[0].len() < t.min_cells {
         return vec![];
     }
     ch.iter_mut().map(|v| {
-        v.sort_by(|a, b| a.total_cmp(b));
-        v[v.len() / 2].round().clamp(0.0, u8::MAX as f32) as u8
+        let mid = v.len() / 2;
+        let (_, med, _) = v.select_nth_unstable_by(mid, |a, b| a.total_cmp(b));
+        med.round().clamp(0.0, u8::MAX as f32) as u8
     }).collect()
 }

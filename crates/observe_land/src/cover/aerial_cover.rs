@@ -78,50 +78,98 @@ struct Def {
     crown_classes: Vec<String>,
 }
 
-fn read(r: &Raster, expr: &str, p: P) -> Option<f64> {
-    let b = |n: &str| r.band(n).and_then(|i| r.at(i, p)).map(|v| v as f64);
-    match expr {
-        "ndvi" => {
-            let (n, red) = (b("nir")?, b("red")?);
-            (n + red > 0.0).then(|| (n - red) / (n + red))
+enum Expr {
+    Ndvi(usize, usize),
+    Ndwi(usize, usize),
+    Luma(usize, usize, usize),
+    Exg(usize, usize, usize),
+    Band(usize),
+}
+
+impl Expr {
+    fn resolve(r: &Raster, expr: &str) -> Option<Expr> {
+        match expr {
+            "ndvi" => Some(Expr::Ndvi(r.band("nir")?, r.band("red")?)),
+            "ndwi" => Some(Expr::Ndwi(r.band("green")?, r.band("nir")?)),
+            "luma" => Some(Expr::Luma(r.band("red")?, r.band("green")?, r.band("blue")?)),
+            "exg" => Some(Expr::Exg(r.band("red")?, r.band("green")?, r.band("blue")?)),
+            name => Some(Expr::Band(r.band(name)?)),
         }
-        "ndwi" => {
-            let (g, n) = (b("green")?, b("nir")?);
-            (g + n > 0.0).then(|| (g - n) / (g + n))
+    }
+
+    #[inline]
+    fn eval(&self, r: &Raster, p: P) -> Option<f64> {
+        match *self {
+            Expr::Ndvi(ni, ri) => {
+                let (n, red) = (r.at(ni, p)? as f64, r.at(ri, p)? as f64);
+                (n + red > 0.0).then(|| (n - red) / (n + red))
+            }
+            Expr::Ndwi(gi, ni) => {
+                let (g, n) = (r.at(gi, p)? as f64, r.at(ni, p)? as f64);
+                (g + n > 0.0).then(|| (g - n) / (g + n))
+            }
+            Expr::Luma(ri, gi, bi) => Some((r.at(ri, p)? as f64 + r.at(gi, p)? as f64 + r.at(bi, p)? as f64) / 3.0),
+            Expr::Exg(ri, gi, bi) => {
+                let (r_, g, bl) = (r.at(ri, p)? as f64, r.at(gi, p)? as f64, r.at(bi, p)? as f64);
+                let s = r_ + g + bl;
+                (s > 0.0).then(|| (2.0 * g - r_ - bl) / s)
+            }
+            Expr::Band(i) => {
+                let v = r.at(i, p)? as f64;
+                (!v.is_nan()).then_some(v)
+            }
         }
-        "luma" => Some((b("red")? + b("green")? + b("blue")?) / 3.0),
-        "exg" => {
-            let (r_, g, bl) = (b("red")?, b("green")?, b("blue")?);
-            let s = r_ + g + bl;
-            (s > 0.0).then(|| (2.0 * g - r_ - bl) / s)
+    }
+}
+
+/// 1D sliding-window maximum over finite values with half-width k (O(n) monotonic deque)
+fn max_1d(src: impl Fn(usize) -> f32, mut dst: impl FnMut(usize, f32), n: usize, k: usize, dq: &mut std::collections::VecDeque<(usize, f32)>) {
+    dq.clear();
+    let mut r = 0usize;
+    for b in 0..n {
+        let hi = (b + k).min(n - 1);
+        while r <= hi {
+            let x = src(r);
+            if x.is_finite() {
+                while dq.back().is_some_and(|&(_, v)| v <= x) {
+                    dq.pop_back();
+                }
+                dq.push_back((r, x));
+            }
+            r += 1;
         }
-        name => b(name).filter(|v| !v.is_nan()),
+        while dq.front().is_some_and(|&(idx, _)| idx + k < b) {
+            dq.pop_front();
+        }
+        dst(b, dq.front().map_or(f32::NAN, |&(_, v)| v));
     }
 }
 
 /// each cell's largest finite value within k cells (a square window), along rows then columns
 fn max_filter(v: &[f32], n: usize, k: usize) -> Vec<f32> {
-    let pass = |src: &[f32], along_rows: bool| -> Vec<f32> {
-        let mut out = vec![f32::NAN; n * n];
-        for a in 0..n {
-            for b in 0..n {
-                let mut m = f32::NAN;
-                for c in b.saturating_sub(k)..=(b + k).min(n - 1) {
-                    let x = if along_rows { src[a * n + c] } else { src[c * n + a] };
-                    if x.is_finite() && !(m >= x) {
-                        m = x;
-                    }
-                }
-                if along_rows {
-                    out[a * n + b] = m;
-                } else {
-                    out[b * n + a] = m;
-                }
-            }
+    use rayon::prelude::*;
+    // pass 1: along rows into transposed layout so pass 2 reads contiguously
+    let mut row_max = vec![f32::NAN; n * n];
+    row_max.par_chunks_mut(n).enumerate().for_each_init(std::collections::VecDeque::new, |dq, (a, out)| {
+        let row = &v[a * n..(a + 1) * n];
+        max_1d(|c| row[c], |b, val| out[b] = val, n, k, dq);
+    });
+    // pass 2: along columns in parallel (one column per task into a local buffer, then transposed or row-wise)
+    let cols: Vec<Vec<f32>> = (0..n)
+        .into_par_iter()
+        .map_init(std::collections::VecDeque::new, |dq, a| {
+            let mut col = vec![f32::NAN; n];
+            max_1d(|c| row_max[c * n + a], |b, val| col[b] = val, n, k, dq);
+            col
+        })
+        .collect();
+    let mut out = vec![f32::NAN; n * n];
+    out.par_chunks_mut(n).enumerate().for_each(|(b, row)| {
+        for (a, col) in cols.iter().enumerate() {
+            row[a] = col[b];
         }
-        out
-    };
-    pass(&pass(v, true), false)
+    });
+    out
 }
 
 /// Otsu's threshold over finite values
@@ -182,13 +230,18 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         let r = w.raster(&l.raster).unwrap();
         let mut v = vec![f32::NAN; n * n];
-        for j in 0..n {
-            for i in 0..n {
-                let p = P { x: x0 + (i as f64 + 0.5) * d.cell, y: x0 + (j as f64 + 0.5) * d.cell };
-                if let Some(x) = read(r, &l.expr, p) {
-                    v[j * n + i] = x as f32;
+        if let Some(ex) = Expr::resolve(r, &l.expr) {
+            use rayon::prelude::*;
+            let cell = d.cell;
+            v.par_chunks_mut(n).enumerate().for_each(|(j, row)| {
+                let y = x0 + (j as f64 + 0.5) * cell;
+                for (i, dst) in row.iter_mut().enumerate() {
+                    let p = P { x: x0 + (i as f64 + 0.5) * cell, y };
+                    if let Some(x) = ex.eval(r, p) {
+                        *dst = x as f32;
+                    }
                 }
-            }
+            });
         }
         if l.max_within > 0.0 {
             v = max_filter(&v, n, (l.max_within / d.cell).ceil() as usize);
@@ -271,25 +324,51 @@ pub fn run(w: &mut World) -> Result<()> {
         }
     }
     let crown: Vec<bool> = d.class.iter().map(|c| d.crown_classes.contains(&c.name)).collect();
+    // resolve layer references once so classification never touches BTreeMap per pixel
+    let resolved: Vec<(u8, bool, Vec<(&[f32], f64, f64)>, Vec<(&[f32], Vec<f32>)>)> = rules
+        .iter()
+        .enumerate()
+        .filter_map(|(ci, (rng, is))| {
+            let mut r_slices = Vec::with_capacity(rng.len());
+            for (l, lo, hi) in rng {
+                let s = layers.get(l)?.as_slice();
+                r_slices.push((s, *lo, *hi));
+            }
+            let mut i_slices = Vec::with_capacity(is.len());
+            for (l, vals) in is {
+                let s = layers.get(l)?.as_slice();
+                i_slices.push((s, vals.clone()));
+            }
+            Some((name_of[ci], crown[ci], r_slices, i_slices))
+        })
+        .collect();
     let (mut class, mut under) = (vec![unknown; n * n], vec![unknown; n * n]);
-    for k in 0..n * n {
-        let mut first = true;
-        for (ci, (rng, is)) in rules.iter().enumerate() {
-            let ok = rng.iter().all(|(l, lo, hi)| layers.get(l).is_some_and(|v| !v[k].is_nan() && (v[k] as f64) >= *lo && (v[k] as f64) < *hi))
-                && is.iter().all(|(l, vals)| vals.contains(&layers[l][k]));
-            if !ok {
-                continue;
+    {
+        use rayon::prelude::*;
+        class.par_chunks_mut(n).zip(under.par_chunks_mut(n)).enumerate().for_each(|(j, (c_row, u_row))| {
+            let base = j * n;
+            for i in 0..n {
+                let k = base + i;
+                let mut first = true;
+                for (name_id, is_crown, rng, is) in &resolved {
+                    let ok = rng.iter().all(|(v, lo, hi)| {
+                        let x = v[k];
+                        !x.is_nan() && (x as f64) >= *lo && (x as f64) < *hi
+                    }) && is.iter().all(|(v, vals)| vals.contains(&v[k]));
+                    if !ok {
+                        continue;
+                    }
+                    if first {
+                        c_row[i] = *name_id;
+                        first = false;
+                    }
+                    if !*is_crown {
+                        u_row[i] = *name_id;
+                        break;
+                    }
+                }
             }
-            if first {
-                class[k] = name_of[ci];
-                first = false;
-            }
-            // the first class that is not a crown: what lies under it
-            if !crown[ci] {
-                under[k] = name_of[ci];
-                break;
-            }
-        }
+        });
     }
     let cov = Cover { cell: d.cell, nx: n, ny: n, x0, y0: x0, names, class, under, layers };
     let (sh, _) = cov.shares(&w.bounds);

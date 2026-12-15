@@ -53,23 +53,37 @@ fn hollows(c: &Canvas, b: &BakeDef) -> Vec<f32> {
     let texel = c.tile[0] / n as f32;
     let dirs = b.hollow_directions.max(1);
     let steps = b.hollow_steps.max(1);
-    let mut out = vec![1.0; n * n];
-    for j in 0..n {
-        for i in 0..n {
-            let h0 = c.height[j * n + i];
-            let mut open = 0.0;
-            for d in 0..dirs {
-                let a = TAU * d as f32 / dirs as f32;
-                let mut sin_max: f32 = 0.0;
-                for s in 1..=steps {
+    // precompute (dx, dy, r) sample offsets once per canvas instead of sin/cos per texel
+    let offsets: Vec<Vec<(isize, isize, f32)>> = (0..dirs)
+        .map(|d| {
+            let a = TAU * d as f32 / dirs as f32;
+            let (ca, sa) = (a.cos(), a.sin());
+            (1..=steps)
+                .map(|s| {
                     let r = b.hollow_reach * s as f32 / steps as f32;
-                    let (x, y) = (i as isize + (a.cos() * r / texel).round() as isize, j as isize + (a.sin() * r / texel).round() as isize);
-                    let rise = c.height[wrap(y, n) * n + wrap(x, n)] - h0;
+                    ((ca * r / texel).round() as isize, (sa * r / texel).round() as isize, r)
+                })
+                .collect()
+        })
+        .collect();
+    let mut out = vec![1.0; n * n];
+    let inv_dirs = 1.0 / dirs as f32;
+    for j in 0..n {
+        let j_is = j as isize;
+        let row = j * n;
+        for i in 0..n {
+            let i_is = i as isize;
+            let h0 = c.height[row + i];
+            let mut open = 0.0;
+            for ray in &offsets {
+                let mut sin_max: f32 = 0.0;
+                for &(dx, dy, r) in ray {
+                    let rise = c.height[wrap(j_is + dy, n) * n + wrap(i_is + dx, n)] - h0;
                     sin_max = sin_max.max(rise / rise.hypot(r));
                 }
                 open += 1.0 - sin_max;
             }
-            out[j * n + i] = open / dirs as f32;
+            out[row + i] = open * inv_dirs;
         }
     }
     out
@@ -121,14 +135,15 @@ fn byte(v: f32) -> u8 {
 
 fn image(levels: &[Level], texel: impl Fn(&Level, usize) -> [f32; 4], b: &BakeDef) -> Image {
     let n = levels[0].n as u32;
-    let mut data = vec![];
+    let total: usize = levels.iter().map(|l| l.n * l.n * 4).sum();
+    let mut data = Vec::with_capacity(total);
     for l in levels {
         for at in 0..l.n * l.n {
             data.extend(texel(l, at).map(byte));
         }
     }
     let size = Extent3d { width: n, height: n, depth_or_array_layers: 1 };
-    let mut img = Image::new(size, TextureDimension::D2, data[..(n * n) as usize * 4].to_vec(), TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD);
+    let mut img = Image::new_uninit(size, TextureDimension::D2, TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD);
     img.data = Some(data);
     img.texture_descriptor.mip_level_count = levels.len() as u32;
     img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {

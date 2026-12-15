@@ -233,7 +233,6 @@ pub fn draw(mut commands: Commands, play: Res<Play>, defs: Res<Defs>, table: Res
     dens(&mut b, &s.map, &s.layer, d, p);
     for piece in b.finish() {
         let Some(mat) = defs.materials.row(&piece.material).ok().and_then(|(r, _)| table.handles.get(r)).cloned() else { continue };
-        let sky = vec![1.0; piece.mesh.positions.len()];
-        shown.entities.push(commands.spawn((Mesh3d(meshes.add(crate::stream::mesh(&piece.mesh, &sky))), MeshMaterial3d(mat), Transform::default())).id());
+        shown.entities.push(commands.spawn((Mesh3d(meshes.add(crate::stream::mesh(&piece.mesh, None))), MeshMaterial3d(mat), Transform::default())).id());
     }
 }

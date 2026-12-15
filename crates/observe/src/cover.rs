@@ -3,7 +3,7 @@
 //! `aerial_cover` concept; read by concepts in every area.
 
 use map::gx::P;
-use geo::{BoundingRect, Contains, MultiPolygon};
+use geo::{BoundingRect, MultiPolygon};
 use std::collections::BTreeMap;
 
 /// the cover grid
@@ -46,19 +46,10 @@ impl Cover {
     pub fn shares(&self, m: &MultiPolygon) -> (BTreeMap<String, f64>, usize) {
         let mut n = vec![0usize; self.names.len()];
         let mut tot = 0;
-        let Some(r) = m.bounding_rect() else { return (BTreeMap::new(), 0) };
-        let i0 = (((r.min().x - self.x0) / self.cell).floor().max(0.0) as usize).min(self.nx);
-        let i1 = (((r.max().x - self.x0) / self.cell).ceil().max(0.0) as usize).min(self.nx);
-        let j0 = (((r.min().y - self.y0) / self.cell).floor().max(0.0) as usize).min(self.ny);
-        let j1 = (((r.max().y - self.y0) / self.cell).ceil().max(0.0) as usize).min(self.ny);
-        for j in j0..j1 {
-            for i in i0..i1 {
-                if m.contains(&geo::Point(self.centre(i, j))) {
-                    n[self.class[j * self.nx + i] as usize] += 1;
-                    tot += 1;
-                }
-            }
-        }
+        map::scan::scan_mp(m, self.x0, self.y0, self.cell, self.nx, self.ny, |i, j| {
+            n[self.class[j * self.nx + i] as usize] += 1;
+            tot += 1;
+        });
         (self.names.iter().cloned().zip(n.iter().map(|&k| if tot > 0 { k as f64 / tot as f64 } else { 0.0 })).collect(), tot)
     }
     /// a mask of the given classes over a window (aligned to the cover's cells), padded by `pad` m

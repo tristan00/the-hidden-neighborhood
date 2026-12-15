@@ -516,8 +516,14 @@ fn readout(play: Res<Play>, defs: Res<Defs>, plan: Option<Res<Plan>>, mut q: Que
         lines.push("walking to mark".into());
     }
     let big = plan.is_some_and(|p| p.big);
+    let want = if big { Display::None } else { Display::Flex };
+    let next = lines.join("\n");
     for (mut n, mut t) in &mut q {
-        n.display = if big { Display::None } else { Display::Flex };
-        t.0 = lines.join("\n");
+        if n.display != want {
+            n.display = want;
+        }
+        if t.0 != next {
+            t.0 = next.clone();
+        }
     }
 }

@@ -7,7 +7,7 @@ use map::defs;
 use map::gx::{self, SegIndex, P};
 use map::schema::Map;
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 #[derive(Deserialize)]
@@ -48,10 +48,13 @@ pub struct Check {
     boxes: Buckets,
     road: SegIndex,
     half: Vec<[f64; 2]>,
+    max_half: f64,
     lines: Vec<Vec<P>>,
     doors: Vec<(P, P, f64)>,
+    door_boxes: Buckets,
     objs: Buckets,
     taken: Vec<(P, f64)>,
+    max_taken_r: f64,
     paths: Vec<Vec<P>>,
     path_boxes: Buckets,
 }
@@ -59,12 +62,12 @@ pub struct Check {
 /// items by grid cell
 struct Buckets {
     cell: f64,
-    map: BTreeMap<(i64, i64), Vec<usize>>,
+    map: HashMap<(i64, i64), Vec<usize>>,
 }
 
 impl Buckets {
     fn new(cell: f64) -> Self {
-        Buckets { cell, map: BTreeMap::new() }
+        Buckets { cell, map: HashMap::new() }
     }
     fn key(&self, x: f64, y: f64) -> (i64, i64) {
         ((x / self.cell).floor() as i64, (y / self.cell).floor() as i64)
@@ -77,26 +80,42 @@ impl Buckets {
             }
         }
     }
-    fn near(&self, q: P, r: f64) -> Vec<usize> {
+    fn any_near(&self, q: P, r: f64, mut f: impl FnMut(usize) -> bool) -> bool {
         let (a, b) = (self.key(q.x - r, q.y - r), self.key(q.x + r, q.y + r));
-        let mut v = vec![];
         for x in a.0..=b.0 {
             for y in a.1..=b.1 {
                 if let Some(s) = self.map.get(&(x, y)) {
-                    v.extend(s);
+                    for &i in s {
+                        if f(i) {
+                            return true;
+                        }
+                    }
                 }
             }
         }
-        v.sort();
-        v.dedup();
-        v
+        false
     }
 }
 
 impl Check {
     pub fn new(m: &Map) -> Self {
         let d = def();
-        let mut c = Check { walls: SegIndex::new(), rings: vec![], boxes: Buckets::new(d.cell), road: SegIndex::new(), half: vec![], lines: vec![], doors: vec![], objs: Buckets::new(d.cell), taken: vec![], paths: vec![], path_boxes: Buckets::new(d.cell) };
+        let mut c = Check {
+            walls: SegIndex::new(),
+            rings: vec![],
+            boxes: Buckets::new(d.cell),
+            road: SegIndex::new(),
+            half: vec![],
+            max_half: 0.0,
+            lines: vec![],
+            doors: vec![],
+            door_boxes: Buckets::new(d.cell),
+            objs: Buckets::new(d.cell),
+            taken: vec![],
+            max_taken_r: 0.0,
+            paths: vec![],
+            path_boxes: Buckets::new(d.cell),
+        };
         for b in &m.buildings {
             let r = outer(b);
             if r.len() < 3 {
@@ -108,7 +127,11 @@ impl Check {
             c.boxes.add(lo, hi, i);
             c.rings.push(r);
             for dr in &b.doors {
-                c.doors.push((p(dr.p), p(dr.dir), dr.width));
+                let a = p(dr.p);
+                let pad = d.door_depth + dr.width * 0.5 + d.door_side;
+                let di = c.doors.len();
+                c.doors.push((a, p(dr.dir), dr.width));
+                c.door_boxes.add(P { x: a.x - pad, y: a.y - pad }, P { x: a.x + pad, y: a.y + pad }, di);
             }
         }
         // a bridge's deck is in the air: what stands on the ground under it is not on its carriageway
@@ -117,6 +140,7 @@ impl Check {
             c.road.add_line(&l, i);
             c.lines.push(l);
             c.half.push(s.half);
+            c.max_half = c.max_half.max(s.half[0].max(s.half[1]));
         }
         for s in m.surfaces.iter().filter(|s| d.keep_clear.contains(&s.kind)) {
             for r in &s.rings {
@@ -141,13 +165,13 @@ impl Check {
     /// whether a spot of radius r is inside or against a building
     pub fn in_building(&self, q: P, r: f64) -> bool {
         let d = def();
-        self.walls.near(q, r + d.margin).is_some() || self.boxes.near(q, 0.0).into_iter().any(|i| inside(q, &self.rings[i]))
+        self.walls.near(q, r + d.margin).is_some() || self.boxes.any_near(q, 0.0, |i| inside(q, &self.rings[i]))
     }
 
     /// whether a spot is on a carriageway
     pub fn on_carriageway(&self, q: P, r: f64) -> bool {
         let d = def();
-        let reach = self.half.iter().map(|h| h[0].max(h[1])).fold(0.0, f64::max) + r + d.margin;
+        let reach = self.max_half + r + d.margin;
         self.road.tags_near(q, reach).into_iter().any(|i| {
             self.lines[i].windows(2).any(|w| {
                 let (a, b) = (w[0], w[1]);
@@ -167,14 +191,15 @@ impl Check {
         if self.on_carriageway(q, r) {
             return Some(Fault::Carriageway);
         }
-        if self.doors.iter().any(|&(a, n, w)| {
+        if self.door_boxes.any_near(q, r * 1.5, |i| {
+            let (a, n, w) = self.doors[i];
             let v = gx::sub(q, a);
             let out = gx::dot(v, n);
             out > -r && out < d.door_depth + r && gx::cross(n, v).abs() < w * 0.5 + d.door_side + r
         }) {
             return Some(Fault::Door);
         }
-        if self.path_boxes.near(q, r).into_iter().any(|i| inside(q, &self.paths[i]) || gx::line_dist(q, &self.paths[i]) < r) {
+        if self.path_boxes.any_near(q, r, |i| inside(q, &self.paths[i]) || gx::line_dist(q, &self.paths[i]) < r) {
             return Some(Fault::Path);
         }
         self.overlaps(q, r).then_some(Fault::Object)
@@ -182,8 +207,14 @@ impl Check {
 
     /// whether a spot of radius r touches anything already recorded
     pub fn overlaps(&self, q: P, r: f64) -> bool {
-        let reach = r + self.taken.iter().map(|t| t.1).fold(0.0, f64::max);
-        self.objs.near(q, reach).into_iter().any(|i| gx::dist(q, self.taken[i].0) < r + self.taken[i].1)
+        let reach = r + self.max_taken_r;
+        self.objs.any_near(q, reach, |i| {
+            let (p, tr) = self.taken[i];
+            let lim = r + tr;
+            let dx = q.x - p.x;
+            let dy = q.y - p.y;
+            dx * dx + dy * dy < lim * lim
+        })
     }
 
     /// whether a line (a fence, a walk) of half-width r crosses a building or a carriageway
@@ -192,7 +223,7 @@ impl Check {
             let n = (gx::dist(w[0], w[1]) / step).ceil().max(1.0) as usize;
             for k in 0..=n {
                 let q = gx::lerp(w[0], w[1], k as f64 / n as f64);
-                if self.boxes.near(q, 0.0).into_iter().any(|i| inside(q, &self.rings[i])) || self.walls.near(q, r).is_some() {
+                if self.boxes.any_near(q, 0.0, |i| inside(q, &self.rings[i])) || self.walls.near(q, r).is_some() {
                     return Some(Fault::Building);
                 }
                 if self.on_carriageway(q, r) {
@@ -207,6 +238,7 @@ impl Check {
     pub fn take(&mut self, q: P, r: f64) {
         let i = self.taken.len();
         self.taken.push((q, r));
+        self.max_taken_r = self.max_taken_r.max(r);
         self.objs.add(P { x: q.x - r, y: q.y - r }, P { x: q.x + r, y: q.y + r }, i);
     }
 

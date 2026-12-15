@@ -91,6 +91,7 @@ pub struct Solids {
     origin: Pt,
     n: [usize; 2],
     cells: Vec<Vec<u32>>,
+    building_solid: Vec<Option<usize>>,
 }
 
 fn bounds(f: &Form) -> (Pt, Pt) {
@@ -140,6 +141,7 @@ impl Solids {
         let g = |p: Pt| terrain.as_ref().map_or(0.0, |t| t.at(p));
         let mut list = vec![];
         let solid = |form, base: f64, top: f64, grip: &str, owner| Solid { form, base, top, ridge: top, grip: grip.to_string(), gap: 0.0, width: 0.0, perch: 0.0, doors: vec![], owner, see_through: 0.0 };
+        let mut building_solid = vec![None; map.buildings.len()];
         for (i, b) in map.buildings.iter().enumerate() {
             let Some(outer) = b.rings.first() else { continue };
             let ring = geom::open_ring(outer);
@@ -152,6 +154,7 @@ impl Solids {
             let mut s = solid(Form::Ring { ring, inner }, z, z + b.eave, table(&d.grip.wall_material, &b.wall_material), Owner::Building(i));
             s.ridge = if flat { s.top } else { z + b.ridge.max(b.eave) };
             s.doors = b.doors.iter().map(|dr| (dr.p, dr.width)).collect();
+            building_solid[i] = Some(list.len());
             list.push(s);
             for e in b.elements.iter().filter(|e| d.climb_elements.iter().any(|k| *k == e.kind)) {
                 let mut s = solid(Form::Disc { c: e.p, r: e.size[0] * 0.5 }, g(e.p), z + b.eave, "pipe", Owner::Element(i));
@@ -271,7 +274,7 @@ impl Solids {
         let cell = d.cell_m;
         let n = [((hi[0] - lo[0]) / cell).ceil() as usize + 1, ((hi[1] - lo[1]) / cell).ceil() as usize + 1];
         let water = map.surfaces.iter().filter(|s| d.water_kinds.iter().any(|k| *k == s.kind)).filter_map(|s| s.rings.first().map(|r| geom::open_ring(r))).collect();
-        let mut s = Solids { list, dynamic: vec![], water, terrain, cell, origin: lo, n, cells: vec![vec![]; n[0] * n[1]] };
+        let mut s = Solids { list, dynamic: vec![], water, terrain, cell, origin: lo, n, cells: vec![vec![]; n[0] * n[1]], building_solid };
         for i in 0..s.list.len() {
             let (a, b) = bounds(&s.list[i].form);
             let (i0, j0) = s.cell_of(a);
@@ -290,11 +293,44 @@ impl Solids {
         (f(p[0], self.origin[0], self.n[0]), f(p[1], self.origin[1], self.n[1]))
     }
 
+    /// solid index of building `b`, if present (O(1))
+    pub fn building(&self, b: usize) -> Option<usize> {
+        self.building_solid.get(b).copied().flatten()
+    }
+
+    /// call `f` for every solid in cells meeting the box around p of half-side r, plus dynamic
+    /// solids (a static solid spanning multiple queried cells may be visited more than once; use
+    /// for idempotent queries like `hit` and `floor`)
+    #[inline]
+    pub fn for_each_near(&self, p: Pt, r: f64, mut f: impl FnMut(usize)) {
+        let (i0, j0) = self.cell_of([p[0] - r, p[1] - r]);
+        let (i1, j1) = self.cell_of([p[0] + r, p[1] + r]);
+        for j in j0..=j1 {
+            let row = j * self.n[0];
+            for i in i0..=i1 {
+                for &idx in &self.cells[row + i] {
+                    f(idx as usize);
+                }
+            }
+        }
+        let base = self.list.len();
+        for k in 0..self.dynamic.len() {
+            f(base + k);
+        }
+    }
+
     /// indices of solids whose cells meet the box around p of half-side r (dynamic ones after the
     /// static, offset by the static count)
     pub fn near(&self, p: Pt, r: f64) -> Vec<usize> {
         let (i0, j0) = self.cell_of([p[0] - r, p[1] - r]);
         let (i1, j1) = self.cell_of([p[0] + r, p[1] + r]);
+        if i0 == i1 && j0 == j1 {
+            let cell = &self.cells[j0 * self.n[0] + i0];
+            let mut v = Vec::with_capacity(cell.len() + self.dynamic.len());
+            v.extend(cell.iter().map(|&x| x as usize));
+            v.extend((0..self.dynamic.len()).map(|k| self.list.len() + k));
+            return v;
+        }
         let mut v: Vec<usize> = vec![];
         for j in j0..=j1 {
             for i in i0..=i1 {
@@ -358,13 +394,13 @@ impl Solids {
     /// the first solid a body at p meets, if any
     pub fn hit(&self, p: Pt, b: &Probe) -> Option<Hit> {
         let mut best: Option<(f64, Hit)> = None;
-        for i in self.near(p, b.r) {
+        self.for_each_near(p, b.r, |i| {
             let s = self.get(i);
             if s.base >= b.z1 || (s.gap > 0.0 && b.squeeze <= s.gap) {
-                continue;
+                return;
             }
             if matches!(s.owner, Owner::Gate(_)) && b.opens {
-                continue;
+                return;
             }
             let (q, d) = Self::closest(s, p);
             let is_home = matches!(s.owner, Owner::Building(k) if b.indoor == Some(k));
@@ -374,7 +410,7 @@ impl Solids {
             };
             // a top the body stands above is not in its way
             if top <= b.z0 && !is_home {
-                continue;
+                return;
             }
             let (pen, normal) = if is_home {
                 // inside: the walls hold it in, except at a door
@@ -383,17 +419,17 @@ impl Solids {
                 (b.r - d, if d > 0.0 { geom::norm(geom::sub(p, q)) } else { geom::norm(geom::sub(q, p)) })
             };
             if pen <= 0.0 {
-                continue;
+                return;
             }
             if matches!(s.owner, Owner::Building(_)) && b.opens && Self::at_door(s, p) {
-                continue;
+                return;
             }
             let normal = if is_home { geom::mul(normal, -1.0) } else { normal };
             let normal = if geom::len(normal) > 0.0 { normal } else { [1.0, 0.0] };
             if best.as_ref().is_none_or(|(bp, _)| pen > *bp) {
                 best = Some((pen, Hit { solid: i, normal, top }));
             }
-        }
+        });
         best.map(|(_, h)| h)
     }
 
@@ -402,23 +438,23 @@ impl Solids {
         let mut best = (self.ground(p), None);
         if let Some(b) = indoor {
             // indoors: the ground floor of the building (its base)
-            if let Some(i) = self.list.iter().position(|s| s.owner == Owner::Building(b)) {
+            if let Some(i) = self.building(b) {
                 return (self.list[i].base, Some(i));
             }
         }
-        for i in self.near(p, r) {
+        self.for_each_near(p, r, |i| {
             let s = self.get(i);
             let z = match &s.form {
                 Form::Ring { ring, .. } if geom::inside(p, ring) => Self::roof_z(s, p),
                 Form::Disc { c, r: dr } if s.perch > 0.0 && geom::dist(p, *c) <= s.perch.max(*dr) => s.top,
                 Form::Disc { c, r: dr } if geom::dist(p, *c) <= *dr => s.top,
                 Form::Line { a, b, .. } if s.width > 0.0 && geom::dist(p, geom::seg_closest(p, *a, *b).0) <= s.width * 0.5 => s.top,
-                _ => continue,
+                _ => return,
             };
             if z <= limit && z > best.0 {
                 best = (z, Some(i));
             }
-        }
+        });
         best
     }
 

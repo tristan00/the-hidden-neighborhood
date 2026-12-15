@@ -183,16 +183,54 @@ fn uniform(row: &Row, w: &Weather, d: &WeatherDef, l: &look::LookDef, place: loo
     u
 }
 
-/// paints and bakes every texture the table uses, then makes one engine material per row
+/// paints and bakes every unique texture combination the table uses, then makes one engine material
+/// per row sharing GPU texture handles across identical (texture, roughness, metallic) rows
 /// (`compress`: the GPU reads block-compressed textures, bc.rs)
 pub fn build(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, place: look::Place, compress: bool, images: &mut Assets<Image>, materials: &mut Assets<World>) -> Table {
-    let used: Vec<(&String, &Row)> = defs.material.iter().collect();
-    let baked: Vec<Option<bake::Baked>> = used
+    type TexKey<'a> = (&'a str, u32, bool);
+    let mut unique: Vec<TexKey<'_>> = Vec::new();
+    let mut seen: BTreeMap<TexKey<'_>, usize> = BTreeMap::new();
+    for r in defs.material.values() {
+        if let Some(t) = &r.texture {
+            let key = (t.as_str(), r.roughness.to_bits(), r.metallic > 0.0);
+            if !seen.contains_key(&key) {
+                let id = unique.len();
+                seen.insert(key, id);
+                unique.push(key);
+            }
+        }
+    }
+    let baked: Vec<bake::Baked> = unique
         .par_iter()
-        .map(|(_, r)| r.texture.as_ref().map(|t| bake::bake(&paint::paint(&defs.texture[t], r.roughness), r.metallic > 0.0, &defs.bake)))
+        .map(|&(t, rough_bits, metallic)| {
+            let mut b = bake::bake(&paint::paint(&defs.texture[t], f32::from_bits(rough_bits)), metallic, &defs.bake);
+            if compress {
+                // compress grayscale tone + leaf coverage; keep normal maps and ORM uncompressed
+                // so 5-bit BC3 RGB quantization never wipes out fine relief or couples AO/roughness
+                bc::compress(&mut b.tone);
+            }
+            b
+        })
+        .collect();
+    struct Uploaded {
+        tone: Handle<Image>,
+        normal: Handle<Image>,
+        orm: Handle<Image>,
+        tone_scale: f32,
+        cut: bool,
+    }
+    let uploaded: Vec<Uploaded> = baked
+        .into_iter()
+        .map(|b| Uploaded {
+            tone: images.add(b.tone),
+            normal: images.add(b.normal),
+            orm: images.add(b.orm),
+            tone_scale: b.tone_scale,
+            cut: b.cut,
+        })
         .collect();
     let mut table = Table { lit: images.add(look::lit_image(&[])), ..default() };
-    for ((key, row), baked) in used.into_iter().zip(baked) {
+    for (key, row) in &defs.material {
         let mut base = StandardMaterial { base_color: Color::WHITE, perceptual_roughness: row.roughness, metallic: row.metallic, reflectance: row.reflectance, double_sided: true, cull_mode: None, fog_enabled: row.fog, unlit: row.look == look::Look::Unlit, ..default() };
         if let Some(a) = row.alpha {
             // premultiplied alpha so specular Fresnel reflections on clear glazing are not
@@ -203,25 +241,20 @@ pub fn build(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, place: loo
         if row.look == look::Look::Foliage {
             base.diffuse_transmission = defs.look.foliage.diffuse_transmission;
         }
-        if let (Some(mut b), Some(t)) = (baked, &row.texture) {
-            if compress {
-                // compress grayscale tone + leaf coverage; keep normal maps and ORM uncompressed
-                // so 5-bit BC3 RGB quantization never wipes out fine relief or couples AO/roughness
-                bc::compress(&mut b.tone);
-            }
+        if let Some(t) = &row.texture {
+            let u = &uploaded[seen[&(t.as_str(), row.roughness.to_bits(), row.metallic > 0.0)]];
             let tile = defs.texture[t].tile;
-            base.base_color = Color::LinearRgba(LinearRgba::rgb(b.tone_scale, b.tone_scale, b.tone_scale));
-            base.base_color_texture = Some(images.add(b.tone));
-            base.normal_map_texture = Some(images.add(b.normal));
-            let orm = images.add(b.orm);
-            base.metallic_roughness_texture = Some(orm.clone());
-            base.occlusion_texture = Some(orm);
+            base.base_color = Color::LinearRgba(LinearRgba::rgb(u.tone_scale, u.tone_scale, u.tone_scale));
+            base.base_color_texture = Some(u.tone.clone());
+            base.normal_map_texture = Some(u.normal.clone());
+            base.metallic_roughness_texture = Some(u.orm.clone());
+            base.occlusion_texture = Some(u.orm.clone());
             // the texture's roughness is absolute: the factor is one
             base.perceptual_roughness = 1.0;
             base.metallic = if row.metallic > 0.0 { row.metallic } else { 0.0 };
             base.uv_transform = Affine2::from_scale(Vec2::new(1.0 / tile[0], 1.0 / tile[1]));
             // a leaf texture's coverage cuts the card's outline
-            if b.cut && row.alpha.is_none() {
+            if u.cut && row.alpha.is_none() {
                 base.alpha_mode = AlphaMode::Mask(defs.bake.alpha_cutoff);
             }
         }

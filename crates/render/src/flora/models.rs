@@ -70,7 +70,7 @@ pub fn build(defs: &Defs, td: &TreeDef, fd: &FloraDef, t: &Tree, k: &Key, season
         e.0.append(&mut p.mesh);
         e.1.extend(s);
     }
-    let meshes = by_row.into_iter().filter(|(r, _)| !r.is_empty()).map(|(r, (m, s))| (r, crate::stream::mesh(&m, &s))).collect();
+    let meshes = by_row.into_iter().filter(|(r, _)| !r.is_empty()).map(|(r, (m, s))| (r, crate::stream::mesh(&m, Some(&s)))).collect();
     Model { key: k.clone(), detail, meshes }
 }
 

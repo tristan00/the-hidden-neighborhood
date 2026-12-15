@@ -120,19 +120,17 @@ impl Lidar {
 /// points `step` apart (on a grid aligned to the step) inside a polygon
 pub fn grid(poly: &geo::MultiPolygon, step: f64) -> Vec<P> {
     let Some(bb) = geo::BoundingRect::bounding_rect(poly) else { return vec![] };
+    let x0 = (bb.min().x / step).floor() * step;
+    let y0 = (bb.min().y / step).floor() * step;
+    let nx = (((bb.max().x - x0) / step).ceil().max(0.0)) as usize;
+    let ny = (((bb.max().y - y0) / step).ceil().max(0.0)) as usize;
     let mut out = vec![];
-    let mut y = (bb.min().y / step).floor() * step + step / 2.0;
-    while y < bb.max().y {
-        let mut x = (bb.min().x / step).floor() * step + step / 2.0;
-        while x < bb.max().x {
-            let p = P { x, y };
-            if geo::Contains::contains(poly, &geo::Point(p)) {
-                out.push(p);
-            }
-            x += step;
+    map::scan::scan_mp(poly, x0, y0, step, nx, ny, |i, j| {
+        let p = P { x: x0 + (i as f64 + 0.5) * step, y: y0 + (j as f64 + 0.5) * step };
+        if p.x < bb.max().x && p.y < bb.max().y {
+            out.push(p);
         }
-        y += step;
-    }
+    });
     out
 }
 

@@ -67,7 +67,7 @@ struct Stall {
     max_area: f64,
 }
 
-pub fn run(w: &mut World, md: &MDef, depth: &BTreeMap<String, f64>, rgb: &dyn Fn(P) -> Option<[f64; 3]>, out: &mut Vec<Marking>) {
+pub fn run(w: &mut World, md: &MDef, depth: &BTreeMap<String, f64>, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync), out: &mut Vec<Marking>) {
     let d = &md.parking;
     let areas: Vec<(Option<geo::Rect>, geo::MultiPolygon)> = d
         .area_kinds
@@ -163,65 +163,82 @@ pub fn run(w: &mut World, md: &MDef, depth: &BTreeMap<String, f64>, rgb: &dyn Fn
     w.ledger.observe("parking-lane edge lines on paint the orthophoto shows", edge_lines.0);
     w.ledger.infer("parking-lane edge lines with no paint seen", edge_lines.1);
     // stall lines in car parks
+    let park_stalls: Vec<Vec<Marking>> = {
+        use rayon::prelude::*;
+        areas
+            .par_iter()
+            .map(|(bb, a)| {
+                let mut local = vec![];
+                if a.unsigned_area() > d.stall.max_area || !w.in_bounds(geo::Centroid::centroid(a).map(|c| c.0).unwrap_or_default()) {
+                    return local;
+                }
+                let Some((c, axis, len, wid)) = gx::obb(a) else { return local };
+                let across = gx::perp(axis);
+                let mut runs: Vec<(f64, f64)> = vec![];
+                let (ns, na) = ((wid / d.stall.across) as i64, (len / d.stall.along) as i64);
+                let mut line: Vec<(f64, Option<f64>)> = Vec::with_capacity((2 * na + 1) as usize);
+                let mut v: Vec<f64> = Vec::with_capacity((2 * na + 1) as usize);
+                for j in -ns..=ns {
+                    let o = j as f64 * d.stall.across;
+                    line.clear();
+                    v.clear();
+                    for i in -na..=na {
+                        let s = i as f64 * d.stall.along;
+                        let q = gx::add(gx::add(c, gx::mul(axis, s)), gx::mul(across, o));
+                        let in_bb = bb.is_some_and(|r| q.x >= r.min().x && q.x <= r.max().x && q.y >= r.min().y && q.y <= r.max().y);
+                        let l = if in_bb && a.contains(&geo::Point(q)) { lum(q) } else { None };
+                        if let Some(val) = l {
+                            v.push(val);
+                        }
+                        line.push((s, l));
+                    }
+                    if v.is_empty() {
+                        continue;
+                    }
+                    let mid = v.len() / 2;
+                    let (_, base, _) = v.select_nth_unstable_by(mid, |x, y| x.total_cmp(y));
+                    let base = *base;
+                    let mut i = 0;
+                    while i < line.len() {
+                        if line[i].1.is_some_and(|l| l >= base + md.lines.white_step) {
+                            let k = (i..line.len()).take_while(|&k| line[k].1.is_some_and(|l| l >= base + md.lines.white_step)).count();
+                            let wd = k as f64 * d.stall.along;
+                            if wd >= d.stall.run[0] && wd <= d.stall.run[1] {
+                                runs.push(((line[i].0 + line[i + k - 1].0) / 2.0, o));
+                            }
+                            i += k;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                }
+                let mut bins: BTreeMap<i64, Vec<f64>> = BTreeMap::new();
+                for (s, o) in runs {
+                    bins.entry((s / d.stall.bin).round() as i64).or_default().push(o);
+                }
+                for (b, mut os) in bins {
+                    os.sort_by(|x, y| x.total_cmp(y));
+                    let mut start = 0;
+                    for k in 1..=os.len() {
+                        if k == os.len() || os[k] - os[k - 1] > d.stall.gap {
+                            if os[k - 1] - os[start] >= d.stall.min_len {
+                                let s = b as f64 * d.stall.bin;
+                                let p0 = gx::add(gx::add(c, gx::mul(axis, s)), gx::mul(across, os[start]));
+                                let p1 = gx::add(gx::add(c, gx::mul(axis, s)), gx::mul(across, os[k - 1]));
+                                local.push(Marking { kind: "stall".into(), line: vec![gx::round_pt(p0), gx::round_pt(p1)], width: d.stall.width, dash: [0.0, 0.0], color: "white".into(), inferred: false, filled_by: String::new(), attrs: BTreeMap::new() });
+                            }
+                            start = k;
+                        }
+                    }
+                }
+                local
+            })
+            .collect()
+    };
     let mut stalls = 0;
-    for (_, a) in &areas {
-        if a.unsigned_area() > d.stall.max_area || !w.in_bounds(geo::Centroid::centroid(a).map(|c| c.0).unwrap_or_default()) {
-            continue;
-        }
-        // (half length and half width)
-        let Some((c, axis, len, wid)) = gx::obb(a) else { continue };
-        let across = gx::perp(axis);
-        // bright runs on scan lines along the long axis: (place along, offset across)
-        let mut runs: Vec<(f64, f64)> = vec![];
-        let (ns, na) = ((wid / d.stall.across) as i64, (len / d.stall.along) as i64);
-        for j in -ns..=ns {
-            let o = j as f64 * d.stall.across;
-            let line: Vec<(f64, Option<f64>)> = (-na..=na).map(|i| {
-                let s = i as f64 * d.stall.along;
-                let q = gx::add(gx::add(c, gx::mul(axis, s)), gx::mul(across, o));
-                (s, if a.contains(&geo::Point(q)) { lum(q) } else { None })
-            }).collect();
-            let mut v: Vec<f64> = line.iter().filter_map(|x| x.1).collect();
-            if v.is_empty() {
-                continue;
-            }
-            v.sort_by(|x, y| x.total_cmp(y));
-            let base = v[v.len() / 2];
-            let mut i = 0;
-            while i < line.len() {
-                if line[i].1.is_some_and(|l| l >= base + md.lines.white_step) {
-                    let k = (i..line.len()).take_while(|&k| line[k].1.is_some_and(|l| l >= base + md.lines.white_step)).count();
-                    let wd = k as f64 * d.stall.along;
-                    if wd >= d.stall.run[0] && wd <= d.stall.run[1] {
-                        runs.push(((line[i].0 + line[i + k - 1].0) / 2.0, o));
-                    }
-                    i += k;
-                } else {
-                    i += 1;
-                }
-            }
-        }
-        // a stall line: runs at one place along over consecutive scan lines spanning min_len
-        let mut bins: BTreeMap<i64, Vec<f64>> = BTreeMap::new();
-        for (s, o) in runs {
-            bins.entry((s / d.stall.bin).round() as i64).or_default().push(o);
-        }
-        for (b, mut os) in bins {
-            os.sort_by(|x, y| x.total_cmp(y));
-            let mut start = 0;
-            for k in 1..=os.len() {
-                if k == os.len() || os[k] - os[k - 1] > d.stall.gap {
-                    if os[k - 1] - os[start] >= d.stall.min_len {
-                        let s = b as f64 * d.stall.bin;
-                        let p0 = gx::add(gx::add(c, gx::mul(axis, s)), gx::mul(across, os[start]));
-                        let p1 = gx::add(gx::add(c, gx::mul(axis, s)), gx::mul(across, os[k - 1]));
-                        out.push(Marking { kind: "stall".into(), line: vec![gx::round_pt(p0), gx::round_pt(p1)], width: d.stall.width, dash: [0.0, 0.0], color: "white".into(), inferred: false, filled_by: String::new(), attrs: BTreeMap::new() });
-                        stalls += 1;
-                    }
-                    start = k;
-                }
-            }
-        }
+    for local in park_stalls {
+        stalls += local.len();
+        out.extend(local);
     }
     w.ledger.observe("stall lines in car parks read in the orthophoto", stalls);
 }

@@ -1,7 +1,7 @@
 //! Cell masks on a regular grid (the aerial cover's): polygons in, morphology, connected parts,
 //! polygons out.
 
-use crate::gx::{self, P};
+use crate::gx;
 use geo::{MultiPolygon, Simplify};
 
 #[derive(Clone)]
@@ -23,44 +23,10 @@ impl Mask {
     }
     /// set every cell whose centre lies inside `m` (even-odd scanline fill)
     pub fn fill(&mut self, m: &MultiPolygon, on: bool) {
-        if self.nx == 0 || self.ny == 0 {
-            return;
-        }
-        for p in &m.0 {
-            let rings: Vec<&Vec<P>> = std::iter::once(&p.exterior().0).chain(p.interiors().iter().map(|h| &h.0)).collect();
-            let ymin = rings.iter().flat_map(|r| r.iter()).map(|q| q.y).fold(f64::MAX, f64::min);
-            let ymax = rings.iter().flat_map(|r| r.iter()).map(|q| q.y).fold(f64::MIN, f64::max);
-            let j0 = (((ymin - self.y0) / self.cell - 0.5).ceil().max(0.0)) as usize;
-            let j1 = ((((ymax - self.y0) / self.cell - 0.5).floor()) as i64).min(self.ny as i64 - 1);
-            if j1 < 0 {
-                continue;
-            }
-            for j in j0..=(j1 as usize) {
-                let yc = self.y0 + (j as f64 + 0.5) * self.cell;
-                let mut xs = vec![];
-                for r in &rings {
-                    for s in r.windows(2) {
-                        if (s[0].y <= yc) != (s[1].y <= yc) {
-                            xs.push(s[0].x + (yc - s[0].y) / (s[1].y - s[0].y) * (s[1].x - s[0].x));
-                        }
-                    }
-                }
-                xs.sort_by(|a, b| a.total_cmp(b));
-                for pr in xs.chunks(2) {
-                    if pr.len() < 2 {
-                        continue;
-                    }
-                    let i0 = (((pr[0] - self.x0) / self.cell - 0.5).ceil().max(0.0)) as usize;
-                    let i1 = ((((pr[1] - self.x0) / self.cell - 0.5).floor()) as i64).min(self.nx as i64 - 1);
-                    if i1 < 0 {
-                        continue;
-                    }
-                    for i in i0..=(i1 as usize) {
-                        self.v[j * self.nx + i] = on;
-                    }
-                }
-            }
-        }
+        let nx = self.nx;
+        crate::scan::scan_mp(m, self.x0, self.y0, self.cell, nx, self.ny, |i, j| {
+            self.v[j * nx + i] = on;
+        });
     }
     pub fn of(o: &Mask, m: &MultiPolygon) -> Mask {
         let mut k = Mask::like(o);

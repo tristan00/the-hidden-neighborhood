@@ -98,38 +98,65 @@ pub fn run(w: &mut World) -> Result<()> {
     let veg: Vec<&str> = d.vegetation.iter().map(String::as_str).collect();
     let (mut stated, mut imaged, mut by_material) = (0, 0, 0);
     let mut unread = vec![];
-    for b in w.bld.iter_mut() {
-        let raw = b.claim.s("roof_colour");
-        if let Some(rgb) = raw.and_then(map::colour::parse) {
-            b.b.roof_colour = rgb.to_vec();
-            stated += 1;
-            continue;
-        }
-        if let Some(r) = raw {
-            unread.push(r.to_string());
-        }
-        b.b.roof_colour.clear();
-        let (Some(img), Some(bd)) = (&img, bands) else { continue };
-        let inner = geo::Buffer::buffer(&b.poly, -d.inset);
-        let mut px: Vec<(f64, Rgb)> = vec![];
-        for p in crate::roof_lidar::sample::grid(&inner, img.pixel_m()) {
-            if cover.as_ref().and_then(|c| c.at(p)).is_some_and(|k| veg.contains(&k)) {
-                continue;
+    enum ColourRes {
+        Stated(Vec<u8>),
+        Imaged(Vec<u8>, Option<String>),
+        None(Option<String>),
+    }
+    let results: Vec<ColourRes> = {
+        use rayon::prelude::*;
+        w.bld
+            .par_iter()
+            .map(|b| {
+                let raw = b.claim.s("roof_colour");
+                if let Some(rgb) = raw.and_then(map::colour::parse) {
+                    return ColourRes::Stated(rgb.to_vec());
+                }
+                let bad = raw.map(ToString::to_string);
+                let (Some(img), Some(bd)) = (&img, bands) else { return ColourRes::None(bad) };
+                let inner = geo::Buffer::buffer(&b.poly, -d.inset);
+                let mut px: Vec<(f64, Rgb)> = vec![];
+                for p in crate::roof_lidar::sample::grid(&inner, img.pixel_m()) {
+                    if cover.as_ref().and_then(|c| c.at(p)).is_some_and(|k| veg.contains(&k)) {
+                        continue;
+                    }
+                    if let (Some(r), Some(g), Some(bl)) = (img.at(bd[0], p), img.at(bd[1], p), img.at(bd[2], p)) {
+                        let c = [r as f64 * gain[0], g as f64 * gain[1], bl as f64 * gain[2]];
+                        px.push((c[0] + c[1] + c[2], c));
+                    }
+                }
+                if px.len() < d.min_pixels {
+                    return ColourRes::None(bad);
+                }
+                px.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+                let (lo, hi) = (((px.len() - 1) as f64 * d.keep[0]).round() as usize, ((px.len() - 1) as f64 * d.keep[1]).round() as usize);
+                let kept = &px[lo..=hi];
+                let n = kept.len() as f64;
+                let mean: Vec<u8> = (0..3).map(|i| (kept.iter().map(|x| x.1[i]).sum::<f64>() / n).round().clamp(0.0, u8::MAX as f64) as u8).collect();
+                ColourRes::Imaged(mean, bad)
+            })
+            .collect()
+    };
+    for (b, res) in w.bld.iter_mut().zip(results) {
+        match res {
+            ColourRes::Stated(rgb) => {
+                b.b.roof_colour = rgb;
+                stated += 1;
             }
-            if let (Some(r), Some(g), Some(bl)) = (img.at(bd[0], p), img.at(bd[1], p), img.at(bd[2], p)) {
-                let c = [r as f64 * gain[0], g as f64 * gain[1], bl as f64 * gain[2]];
-                px.push((c.iter().sum::<f64>(), c));
+            ColourRes::Imaged(mean, bad) => {
+                if let Some(r) = bad {
+                    unread.push(r);
+                }
+                b.b.roof_colour = mean;
+                imaged += 1;
+            }
+            ColourRes::None(bad) => {
+                if let Some(r) = bad {
+                    unread.push(r);
+                }
+                b.b.roof_colour.clear();
             }
         }
-        if px.len() < d.min_pixels {
-            continue;
-        }
-        px.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let (lo, hi) = (((px.len() - 1) as f64 * d.keep[0]).round() as usize, ((px.len() - 1) as f64 * d.keep[1]).round() as usize);
-        let kept = &px[lo..=hi];
-        let mean: Vec<u8> = (0..3).map(|i| (kept.iter().map(|x| x.1[i]).sum::<f64>() / kept.len() as f64).round().clamp(0.0, u8::MAX as f64) as u8).collect();
-        b.b.roof_colour = mean;
-        imaged += 1;
     }
     // untold materials from the place's colour clusters
     let colour = |b: &observe::world::Bld| -> Option<Rgb> { (b.b.roof_colour.len() == 3).then(|| [b.b.roof_colour[0] as f64, b.b.roof_colour[1] as f64, b.b.roof_colour[2] as f64]) };
