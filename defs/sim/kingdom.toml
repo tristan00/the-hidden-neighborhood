@@ -123,6 +123,15 @@ concealed_dens = ["hollow", "roof", "chimney", "burrow", "earth", "sett", "drey"
 # chronicle capacity (bounded narrative log of meaningful kingdom/individual events)
 max_chronicle = 64
 
+# close-range mammalian scent detection of nearby live animals (share of smell_m and awareness/s)
+animal_smell_scale = 0.28
+animal_smell_rate = 1.6
+
+# fading outdoor paw-track traces left by moving wildlife (metres per print, fade minutes, cap)
+track_step_m = 6.0
+track_mins = 30.0
+max_tracks = 192
+
 # naturalistic individual names (deterministic per animal, Watership Down tone)
 names = [
   "Bramble", "Cinder", "Moss", "Thistle", "Rowan", "Hazel", "Clover", "Pip",

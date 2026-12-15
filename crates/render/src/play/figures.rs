@@ -118,7 +118,7 @@ pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<
     shown.frame = shown.frame.wrapping_add(1);
     let frame = shown.frame;
     for a in &sim.agents {
-        if !a.present {
+        if !a.present || a.sheltered {
             continue;
         }
         let ab = &a.body;

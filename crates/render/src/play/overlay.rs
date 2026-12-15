@@ -35,6 +35,9 @@ pub struct Screen;
 #[derive(Component)]
 pub struct Lines;
 
+#[derive(Component)]
+pub struct KingdomPanel;
+
 /// the vitals the bars show: name and share full (hunger and thirst shown as how fed and watered)
 pub fn vitals(v: &sim::mind::needs::Vitals) -> [(&'static str, f64); 4] {
     [("health", v.health), ("stamina", v.stamina), ("fed", 1.0 - v.hunger), ("watered", 1.0 - v.thirst)]
@@ -72,6 +75,8 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
     });
     // prompts, who has noticed and the feed, bottom right (hidden when empty)
     commands.spawn((Node { position_type: PositionType::Absolute, right: m, bottom: m, padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), display: Display::None, ..default() }, BorderColor::all(border(u)), panel(u), text(u, ""), GlobalZIndex(crate::ui::Z_HUD), Lines));
+    // kingdom overview & live chronicle sidebar, shown while the big map (M) is open
+    commands.spawn((Node { position_type: PositionType::Absolute, left: m, top: m, max_width: Val::Px(420.0), padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), display: Display::None, ..default() }, BorderColor::all(border(u)), panel(u), text(u, ""), GlobalZIndex(crate::ui::Z_BIG_MAP + 1), KingdomPanel));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -218,16 +223,9 @@ pub fn update(
     let s = &play.rec.sim;
     let a = &s.agents[i];
     let mut out: Vec<String> = sim::act::actions(s, i).into_iter().map(|(slot, _, hint)| format!("[{}] {hint}", settings.label(slot))).collect();
-    // who has noticed the player, their personal attitude, and what they do about it
-    for (j, o) in s.agents.iter().enumerate().filter(|(_, o)| o.present && !o.sheltered && o.id != a.id && o.mind.aware.get(&a.id).is_some_and(|w| *w >= d.noticed)) {
-        let does = o.mind.react.as_ref().filter(|r| r.at == a.id).map_or_else(|| o.mind.activity().map_or(String::new(), |x| x.name.clone()), |r| r.does.clone());
-        let who = if o.name.is_empty() { o.body.t.kind.clone() } else { format!("{} ({})", o.name, o.body.t.kind) };
-        let att = if o.role.is_empty() && !o.body.t.person && !(a.kingdom.is_some() && a.kingdom == o.kingdom) {
-            format!(" [{}]", sim::kingdom::attitude(s, j, a.id).label())
-        } else {
-            String::new()
-        };
-        out.push(format!("{who}{att} has noticed you: {does}"));
+    // who has noticed the player: species-grounded unspoken body-language impressions
+    for (j, _) in s.agents.iter().enumerate().filter(|(_, o)| o.present && !o.sheltered && o.id != a.id && o.mind.aware.get(&a.id).is_some_and(|w| *w >= d.noticed)) {
+        out.push(sim::kingdom::impression(s, j, i));
     }
     if a.kingdom.is_none() && !s.chronicle.is_empty() {
         let start = s.chronicle.len().saturating_sub(d.feed_lines);
@@ -247,6 +245,60 @@ pub fn update(
             if t.0 != joined {
                 t.0 = joined.clone();
             }
+        }
+    }
+}
+
+/// big-map kingdom overview & live chronicle sidebar (observer field notes, no bureaucratic menus)
+pub fn kingdom_panel(
+    settings: Res<Settings>,
+    help: Option<Res<Help>>,
+    plan: Option<Res<Plan>>,
+    play: Res<Play>,
+    mut panel: Query<(&mut Node, &mut Text), With<KingdomPanel>>,
+    mut last: Local<Option<(u64, bool)>>,
+) {
+    let s = &play.rec.sim;
+    let show = plan.is_some_and(|p| p.big) && !crate::ui::modal_open(&settings, help.as_deref()) && !play.blocking_overlay() && !s.kingdoms.is_empty();
+    let key = (s.clock.tick, show);
+    if *last == Some(key) {
+        return;
+    }
+    *last = Some(key);
+    let disp = if show { Display::Flex } else { Display::None };
+    let text = if show {
+        let my_k = s.player.and_then(|i| s.agents[i].kingdom);
+        let mut rows: Vec<String> = vec!["LIVING KINGDOMS".into()];
+        let mut order: Vec<usize> = (0..s.kingdoms.len()).filter(|&k| s.layer.kingdoms[k].members > 0).collect();
+        order.sort_by_key(|&k| sim::kingdom::rank_of(s, k));
+        for k in order {
+            let kg = &s.layer.kingdoms[k];
+            let st = &s.kingdoms[k];
+            let rank = sim::kingdom::rank_of(s, k);
+            let awake = s.agents.iter().filter(|x| x.kingdom == Some(k) && x.den.is_some() && x.present && !x.sheltered && x.vitals.health > 0.0).count();
+            let ruler = sim::kingdom::ruler_of(s, k).map_or_else(|| "no ruler".into(), |r| format!("{} ({})", r.name, r.body.t.kind));
+            let marks = sim::kingdom::active_marks_of(s, k);
+            let cont = sim::kingdom::seat_contested(s, k).map(|rk| format!(" · CONTESTED by {}", sim::kingdom::name_of(&s.layer, rk))).unwrap_or_default();
+            let you = if my_k == Some(k) { " [you]" } else { "" };
+            rows.push(format!("#{rank} {}{you} · {ruler}\n   {awake}/{} awake · standing {} · stash {} · marks {marks}{cont}", kg.name, kg.members, st.influence, st.stash));
+        }
+        if !s.chronicle.is_empty() {
+            rows.push("\nRECENT CHRONICLE".into());
+            let start = s.chronicle.len().saturating_sub(8);
+            for e in s.chronicle[start..].iter().rev() {
+                rows.push(format!("• [{}] {}", e.kind, e.text));
+            }
+        }
+        rows.join("\n")
+    } else {
+        String::new()
+    };
+    for (mut n, mut t) in &mut panel {
+        if n.display != disp {
+            n.display = disp;
+        }
+        if show && t.0 != text {
+            t.0 = text.clone();
         }
     }
 }
@@ -271,6 +323,9 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
     let act_things = &sim::act::def().thing;
     let mut smelled_food: Vec<(f64, [f64; 2], f64)> = vec![];
     for t in &s.things {
+        if t.indoor != me.body.indoor {
+            continue;
+        }
         let dx = t.p[0] - me.body.p[0];
         let dy = t.p[1] - me.body.p[1];
         let d2 = dx * dx + dy * dy;
@@ -344,9 +399,39 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
             ring(&mut gizmos, seat, z, d.seat_ring * 1.35, colour);
         }
     }
+    // subtle directional paw-track traces so the neighborhood carries living signs of recent passage
+    for tr in &s.tracks {
+        let dx = tr.p[0] - me.body.p[0];
+        let dy = tr.p[1] - me.body.p[1];
+        if dx * dx + dy * dy > mark_reach2 {
+            continue;
+        }
+        let strength = tr.strength(now);
+        if strength <= 0.05 {
+            continue;
+        }
+        let z = ground(tr.p) + d.cue_lift * 0.7;
+        let len = 0.22 * strength;
+        let (fx, fy) = (tr.yaw.cos() * len, tr.yaw.sin() * len);
+        let a = to_bevy([tr.p[0] - fx, tr.p[1] - fy, z]);
+        let b = to_bevy([tr.p[0] + fx, tr.p[1] + fy, z]);
+        let col = if me.kingdom.is_some() && me.kingdom == tr.kingdom { d.cue_mark_ally } else { d.cue_buried };
+        gizmos.line(a, b, Color::srgba_u8(col[0], col[1], col[2], (strength * 180.0) as u8));
+    }
     for o in s.agents.iter().filter(|o| o.present && !o.sheltered && o.id != me.id) {
-        if o.mind.react.as_ref().is_some_and(|r| r.at == me.id && (d.strike_does.contains(&r.does) || r.does == "warn")) {
-            ring(&mut gizmos, o.body.p, o.body.z, o.body.t.radius + d.cue_ring, d.cue_strike);
+        if let Some(r) = o.mind.react.as_ref().filter(|r| r.at == me.id) {
+            let colour = if d.strike_does.contains(&r.does) {
+                Some(d.cue_strike)
+            } else if r.does == "warn" {
+                Some(d.cue_dropped)
+            } else if r.does == "greet" {
+                Some(d.cue_mark_ally)
+            } else {
+                None
+            };
+            if let Some(c) = colour {
+                ring(&mut gizmos, o.body.p, o.body.z, o.body.t.radius + d.cue_ring, c);
+            }
         }
     }
 }

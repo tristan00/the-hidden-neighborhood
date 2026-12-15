@@ -71,8 +71,10 @@ yard_m = 6.0
 # whose conditions hold is done. Columns:
 #   who: kinds, resident roles, "animal", "person" or "*"
 #   when: "threat" (frightened), "inactive" (outside its kind's active sun window), "hours" (the
-#     local solar hours in `hours`, wrapping past midnight), "need" (`need` at least `at`),
-#     "cargo" (carrying food for its kingdom), "rally" (answering a kin rally call), "any"
+#     local solar hours in `hours`, wrapping past midnight), "active_hours" (like "hours" for
+#     nocturnal/crepuscular species and shifted +12 h into daytime for diurnal species), "need"
+#     (`need` at least `at`), "cargo" (carrying food for its kingdom), "rally" (answering a kin
+#     rally call), "any"
 #   share: the chance a day it is done (people's routines; time-use surveys below)
 #   days: weekdays it is done on (0 Monday .. 6 Sunday); dry: not in rain
 #   target: home, bed, den, food, water, roam, yard, kerb, meet, here, border (a point on its kingdom's edge or a rival scent mark), stash, rally
@@ -222,7 +224,7 @@ secs = [600.0, 1800.0]
 [[activity]]
 name = "gather"
 who = ["animal"]
-when = "hours"
+when = "active_hours"
 hours = [0.0, 0.5]
 share = 0.5
 target = "meet"
@@ -233,7 +235,7 @@ secs = [120.0, 240.0]
 [[activity]]
 name = "border_walk"
 who = ["animal"]
-when = "hours"
+when = "active_hours"
 hours = [21.0, 2.0]
 share = 0.5
 target = "border"
@@ -244,7 +246,7 @@ secs = [30.0, 120.0]
 [[activity]]
 name = "latrine"
 who = ["animal"]
-when = "hours"
+when = "active_hours"
 hours = [2.0, 4.0]
 share = 0.6
 target = "border"
@@ -252,11 +254,11 @@ gait = "walk"
 pose = "sit"
 secs = [20.0, 60.0]
 
-# bold nocturnal raiders sneak across borders to pilfer stocked rival kingdom food caches
+# bold raiders sneak across borders during their active shift to pilfer stocked rival kingdom caches
 [[activity]]
 name = "raid"
 who = ["animal"]
-when = "hours"
+when = "active_hours"
 hours = [22.0, 3.0]
 share = 0.3
 target = "rival_stash"

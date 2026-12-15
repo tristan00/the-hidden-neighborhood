@@ -116,7 +116,8 @@ pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex, max_n
     let reach2 = sd.reach_m * sd.reach_m;
     let indoor_m2 = sd.indoor_m * sd.indoor_m;
     let wake_m2 = def().threat.corner_m * def().threat.corner_m;
-    let mut seen_list: Vec<(u32, f64)> = Vec::new();
+    let smell_base = if wild && !asleep && me.body.t.smell > 0.0 { me.body.t.smell * kd.animal_smell_scale } else { 0.0 };
+    let mut detected: Vec<(u32, f64)> = Vec::new();
     idx.for_each_near(eye, indoor, |j| {
         if j == i {
             return;
@@ -138,13 +139,23 @@ pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex, max_n
         }
         let lux = sim.senses.light_grid(o.body.p, o.body.z, sun, extra);
         let s = Seen { p: o.body.p, z: o.body.z, height: o.body.t.height, size: o.body.t.height.min(o.body.t.length), gait: o.body.gait, indoor: o.body.indoor };
-        let seen = sim.senses.sight(&sim.solids, eye, eye_z, yaw, &me.body.t, &s, lux);
-        if seen > 0.0 {
-            seen_list.push((o.id, seen));
+        let sight_gain = sim.senses.sight(&sim.solids, eye, eye_z, yaw, &me.body.t, &s, lux) * sd.rate;
+        let mut scent_gain = 0.0;
+        if smell_base > 0.0 {
+            let reach = smell_base * if o.body.gait == crate::body::Gait::Sneak { 0.6 } else { 1.0 };
+            if d2 <= reach * reach
+                && sim.solids.clear(eye, eye_z, o.body.p, o.body.z + o.body.t.height * 0.5, indoor) > 0.0
+            {
+                scent_gain = (1.0 - d2.sqrt() / reach).clamp(0.0, 1.0) * kd.animal_smell_rate;
+            }
+        }
+        let gain = sight_gain.max(scent_gain);
+        if gain > 0.0 {
+            detected.push((o.id, gain));
         }
     });
     for (&id, val) in &mut aware {
-        if seen_list.iter().any(|&(sid, _)| sid == id) {
+        if detected.iter().any(|&(sid, _)| sid == id) {
             continue;
         }
         let j = id as usize;
@@ -152,8 +163,8 @@ pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex, max_n
             *val = (*val - sd.forget * sd.think_s).max(0.0);
         }
     }
-    for &(id, seen) in &seen_list {
-        *aware.entry(id).or_insert(0.0) += seen * sd.rate * sd.think_s;
+    for &(id, gain) in &detected {
+        *aware.entry(id).or_insert(0.0) += gain * sd.think_s;
     }
     let snd = &senses::def().sound;
     let ambient = if indoor.is_some() {
@@ -242,7 +253,7 @@ pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex, max_n
             let pack2 = kd.pack_m * kd.pack_m;
             let cap = kd.ignore_trust + 0.05;
             let step_gain = kd.familiar_per_s * sd.think_s;
-            let nearby_peaceful: Vec<u32> = seen_list
+            let nearby_peaceful: Vec<u32> = detected
                 .iter()
                 .filter_map(|&(oid, _)| {
                     let o = sim.agents.get(oid as usize)?;
@@ -411,7 +422,7 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
             {
                 return false;
             }
-            if r.own_turf && (me.kingdom.is_none() || kingdom::controller_at(sim, o.body.p) != me.kingdom) {
+            if r.own_turf && !me.kingdom.is_some_and(|k| kingdom::defends_at(sim, k, o.body.p)) {
                 return false;
             }
             if matches!(r.does.as_str(), "warn" | "chase") && r.relation.as_deref() == Some("rival_kingdom") {

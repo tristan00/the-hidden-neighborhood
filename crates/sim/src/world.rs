@@ -8,7 +8,7 @@ use crate::body::solids::Solids;
 use crate::body::{self, Body, Event, Gait, Intent};
 use crate::clock::Clock;
 use crate::geom::{self, Pt};
-use crate::kingdom::{self, DroppedFood, KingdomState, ScentMark};
+use crate::kingdom::{self, DroppedFood, KingdomState, ScentMark, TrackMark};
 use crate::mind::needs::Vitals;
 use crate::mind::traits::{size_factor, Traits, PERSON};
 use crate::mind::{self, choose, perceive, Mind};
@@ -102,6 +102,8 @@ pub struct Agent {
     pub prestige: i32,
     /// tucked out of sight inside a concealed den during off-hours sleep or hiding
     pub sheltered: bool,
+    /// last ground point where this body left a fading paw track
+    pub last_track: Option<Pt>,
     /// precomputed `10 * log10(mass / person_kg)` for O(1) footstep dB
     pub(crate) mass_step_db: f64,
 }
@@ -125,6 +127,8 @@ pub struct ThingState {
     pub p: Pt,
     pub z: f64,
     pub home: Option<usize>,
+    /// building index when this thing sits inside an interior (None outdoors)
+    pub indoor: Option<usize>,
     pub food: u32,
     pub lid: u8,
     pub tipped: bool,
@@ -231,6 +235,8 @@ pub struct Sim {
     pub marks: Vec<ScentMark>,
     /// food portions lying dropped on the ground
     pub drops: Vec<DroppedFood>,
+    /// fading paw-track traces left outdoors by moving wildlife
+    pub tracks: Vec<TrackMark>,
     pub noises: Vec<Noise>,
     pub traffic: Traffic,
     pub rng: Rng,
@@ -296,7 +302,14 @@ impl Sim {
                 food_things.push(idx);
             }
             thing_defs.push(k);
-            things.push(ThingState { kind: t.kind.clone(), p: t.p, z: t.z, home: t.home, food: k.portions, lid: k.lid, tipped: false, mess: false, last_restock: i64::MIN });
+            let indoor = if let Some(rest) = t.from.strip_prefix("interior:") {
+                rest.split('/').next().and_then(|s| s.parse::<usize>().ok()).and_then(|ii| map.interiors.get(ii)).map(|it| it.building)
+            } else if t.kind == "shop_stock" {
+                t.from.strip_prefix("building:").and_then(|s| s.parse::<usize>().ok())
+            } else {
+                None
+            };
+            things.push(ThingState { kind: t.kind.clone(), p: t.p, z: t.z, home: t.home, indoor, food: k.portions, lid: k.lid, tipped: false, mess: false, last_restock: i64::MIN });
         }
         let solids = Solids::from_map(&map, &layer, &sizes, body::def());
         let building_windows: Vec<Vec<(Pt, f64)>> = map
@@ -321,7 +334,7 @@ impl Sim {
                 }
             })
             .collect();
-        let cameras = layer.things.iter().filter_map(|t| Some(Camera { p: t.p, z: solids.ground(t.p) + t.z + act::def().thing.get(&t.kind)?.height, facing: t.facing?, range: t.range, cone: t.cone.to_radians(), home: t.home.or_else(|| layer.homes.iter().position(|h| h.share.iter().any(|r| geom::inside(t.p, &geom::open_ring(r))))) })).filter(|c| c.range > 0.0).collect();
+        let cameras = layer.things.iter().filter_map(|t| Some(Camera { p: t.p, z: t.z + act::def().thing.get(&t.kind)?.height, facing: t.facing?, range: t.range, cone: t.cone.to_radians(), home: t.home.or_else(|| layer.homes.iter().position(|h| h.share.iter().any(|r| geom::inside(t.p, &geom::open_ring(r))))) })).filter(|c| c.range > 0.0).collect();
         let senses = Senses::new(&map, &solids);
         let nav = Some(Nav::new(&solids, map.meta.half_size));
         let rng = Rng::new(spec.seed);
@@ -371,6 +384,7 @@ impl Sim {
             kingdoms,
             marks: vec![],
             drops: vec![],
+            tracks: vec![],
             noises: vec![],
             traffic,
             rng,
@@ -413,7 +427,7 @@ impl Sim {
         b.yaw = r.range(-std::f64::consts::PI, std::f64::consts::PI);
         let vit = Vitals::start(r.f(), r.f());
         let mass_step_db = 10.0 * (b.t.mass / crate::senses::def().sound.person_kg).log10();
-        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_mark: 0.0, next_call: 0.0, next_contact: 0.0, next_defence: 0.0, society_role: kingdom::SocietyRole::Forager, prestige: 0, sheltered: false, mass_step_db });
+        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_mark: 0.0, next_call: 0.0, next_contact: 0.0, next_defence: 0.0, society_role: kingdom::SocietyRole::Forager, prestige: 0, sheltered: false, last_track: None, mass_step_db });
         Ok(id as usize)
     }
 
@@ -684,6 +698,9 @@ impl Sim {
         self.agent_index = Some(agent_index);
         self.nav = nav;
         self.traffic.step(&mut self.solids, &self.agents, self.clock.hour(), dt, now);
+        if self.clock.tick % 1200 == 0 {
+            kingdom::prune(self);
+        }
         act::restock(self);
         self.clock.advance();
     }
@@ -741,8 +758,9 @@ impl Sim {
         }
         act::find_mess(self, i);
         self.cameras_see(i);
-        let a = &self.agents[i];
-        if a.body.speed > 0.0 {
+        if self.agents[i].body.speed > 0.0 {
+            kingdom::record_track(self, i);
+            let a = &self.agents[i];
             let db = self.senses.steps(a.mass_step_db, a.body.gait, a.body.p, a.body.on.is_some());
             // a body under the ground (in a drain or burrow) is heard at the nearest drain inlet
             let under = a.body.indoor.is_none() && a.body.z < self.solids.ground(a.body.p) - a.body.t.height;
@@ -901,6 +919,11 @@ impl Sim {
             h.f64(d.at);
             h.u64(u64::from(d.buried));
             h.u64(d.owner.map_or(u64::MAX, |k| k as u64));
+        }
+        for tr in &self.tracks {
+            h.f64(tr.p[0]);
+            h.f64(tr.p[1]);
+            h.f64(tr.at);
         }
         self.traffic.hash(&mut h);
         h.finish()

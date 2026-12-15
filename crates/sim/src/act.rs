@@ -445,23 +445,38 @@ pub fn place(sim: &Sim, i: usize) -> &'static str {
     }
 }
 
-/// whether body `b` can reach the usable height of thing `t` (lying flat when tipped, or pushable
-/// over from its side when heavy enough to tip it)
-fn reaches_height(b: &crate::body::Body, t: &crate::world::ThingState, d: &ThingDef) -> bool {
+/// whether body `b` climbs vertical surfaces (bins, trunks, walls, pipes — not just low mesh)
+fn is_climber(b: &crate::body::Body) -> bool {
+    b.t.can_grip("trunk") || b.t.can_grip("rough") || b.t.can_grip("pipe")
+}
+
+/// whether body `b` standing at elevation `stand_z` can reach the usable height of thing `t`
+/// (relative to standing elevation so sloped terrain works; tipped, tippable, diggable at base,
+/// climbable by climbers, or directly within jump reach)
+fn reaches_height(b: &crate::body::Body, stand_z: f64, t: &crate::world::ThingState, d: &ThingDef) -> bool {
+    let rel_z = t.z - stand_z;
+    if rel_z < -b.t.height.max(0.5) {
+        return false;
+    }
     let h = if t.tipped { d.radius * 2.0 } else { d.height };
-    let can_tip = d.tips && !t.tipped && b.t.mass >= def().tip_kg && t.z <= b.t.reach_top;
-    can_tip || h + t.z <= b.t.reach_top
+    let can_tip = d.tips && !t.tipped && b.t.mass >= def().tip_kg && rel_z <= b.t.reach_top;
+    let can_dig = d.dig && b.t.dig && rel_z <= b.t.reach_top;
+    let can_climb = is_climber(b) && rel_z <= b.t.reach_top && h <= 2.0;
+    can_tip || can_dig || can_climb || rel_z + h <= b.t.reach_top
 }
 
 /// whether body i can use thing k from where it is
 fn reaches(sim: &Sim, i: usize, k: usize) -> bool {
     let b = &sim.agents[i].body;
     let t = &sim.things[k];
+    if t.indoor != b.indoor {
+        return false;
+    }
     let d = sim.thing_defs[k];
     let lim = def().reach_m + d.radius + b.t.radius;
     let dx = b.p[0] - t.p[0];
     let dy = b.p[1] - t.p[1];
-    dx * dx + dy * dy <= lim * lim && reaches_height(b, t, d)
+    dx * dx + dy * dy <= lim * lim && reaches_height(b, b.z, t, d)
 }
 
 fn nearest_thing(sim: &Sim, i: usize, f: impl Fn(&ThingDef) -> bool) -> Option<usize> {
@@ -543,13 +558,14 @@ pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
     };
     for &k in &sim.food_things {
         let t = &sim.things[k];
-        if t.food == 0 {
+        if t.food == 0 || t.indoor != a.body.indoor {
             continue;
         }
         let d = sim.thing_defs[k];
+        let stand_z = if t.indoor.is_some() { a.body.z } else { sim.solids.ground(t.p) };
         if (t.tipped || t.lid <= open_cap || (d.tips && can_tip_mass))
             && a.body.t.diet.iter().any(|x| *x == d.food)
-            && reaches_height(&a.body, t, d)
+            && reaches_height(&a.body, stand_z, t, d)
         {
             consider(t.p, t.lid > 0 && !t.tipped, Target::Thing(k));
         }
@@ -573,9 +589,10 @@ pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
 
 /// the nearest water for body i: a water thing or the edge of a pond or stream
 pub fn find_water(sim: &Sim, i: usize) -> Option<Target> {
-    let p = sim.agents[i].body.p;
-    let thing = sim.water_things.iter().map(|&k| (geom::dist(p, sim.things[k].p), Target::Thing(k)));
-    let edge = sim.solids.water.iter().map(|r| {
+    let a = &sim.agents[i];
+    let p = a.body.p;
+    let thing = sim.water_things.iter().filter(|&&k| sim.things[k].indoor == a.body.indoor).map(|&k| (geom::dist(p, sim.things[k].p), Target::Thing(k)));
+    let edge = sim.solids.water.iter().filter(|_| a.body.indoor.is_none()).map(|r| {
         let (q, d, _) = geom::ring_closest(p, r);
         (d, Target::Point(q))
     });
@@ -611,7 +628,10 @@ fn get_at(sim: &mut Sim, i: usize, k: usize, check_eat_cd: bool) -> bool {
     let kind = sim.agents[i].body.t.kind.clone();
     let t = &sim.things[k];
     let d = &def().thing[&t.kind];
-    if !t.tipped && (t.lid > opens(&kind) || d.height + t.z > sim.agents[i].body.t.reach_top) && !tip(sim, i, k) {
+    let b = &sim.agents[i].body;
+    let rel_z = t.z - b.z;
+    let needs_tip = t.lid > opens(&kind) || (rel_z + d.height > b.t.reach_top && !is_climber(b) && !(d.dig && b.t.dig));
+    if !t.tipped && needs_tip && !tip(sim, i, k) {
         return false;
     }
     let s = &crate::senses::def().sound;
