@@ -38,6 +38,13 @@ pub struct UiDef {
     pub notice_s: f64,
 }
 
+/// canonical global UI stacking layers so modals and the big map always sit cleanly above corner HUD
+pub const Z_HUD: i32 = 0;
+pub const Z_FLASH: i32 = 10;
+pub const Z_BIG_MAP: i32 = 20;
+pub const Z_PLAY_MODAL: i32 = 30;
+pub const Z_MODAL: i32 = 40;
+
 /// true whenever a blocking modal screen (settings or controls help) is open or just dismissed
 pub fn modal_open(settings: &settings::Settings, help: Option<&hud::Help>) -> bool {
     settings.open || settings.closed_frame || help.is_some_and(|h| h.0)
@@ -59,11 +66,11 @@ pub fn plugin(app: &mut App) {
         .init_resource::<hud::HudVisible>()
         .init_resource::<cutaway::Cutaway>()
         .add_systems(Startup, (hud::spawn, minimap::spawn))
-        .add_systems(Update, settings::keys.before(crate::camera::controls::steer))
+        .add_systems(Update, (settings::keys, hud::toggle_help).chain().before(crate::camera::controls::steer))
         .add_systems(
             Update,
-            (hud::toggle_debug, hud::toggle_help, hud::toggle_hud, marks::keys, video::keys, minimap::follow, minimap::settle, cutaway::follow, hud::update, scale)
-                .after(settings::keys),
+            (hud::toggle_debug, hud::toggle_hud, marks::keys, video::keys, minimap::follow, minimap::settle, cutaway::follow, hud::update, scale)
+                .after(hud::toggle_help),
         );
 }
 

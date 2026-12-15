@@ -6,13 +6,13 @@
 
 use crate::def::MenuDef;
 use crate::launch::{self, Run};
-use crate::widgets::{button, choice, muted_text, primary_button, text, Icon};
+use crate::widgets::{button, choice, muted_text, primary_button, text, Icon, Icons, ScrollPanel};
 use crate::{Menu, Root, Screen};
 use bevy::prelude::*;
 
-/// live status text on the title screen
+/// live status text on the title and run screens
 #[derive(Component)]
-pub struct TitleStatus;
+pub struct StatusText;
 
 /// the hours and minutes of a play time
 fn clock(s: f64) -> String {
@@ -27,7 +27,7 @@ pub fn whole() -> Node {
     Node { position_type: PositionType::Absolute, left: z, right: z, top: z, bottom: z, ..default() }
 }
 
-fn panel(d: &MenuDef) -> (Node, BackgroundColor, BorderColor) {
+fn panel(d: &MenuDef) -> (Node, BackgroundColor, BorderColor, ScrollPosition, ScrollPanel) {
     let m = Val::Px(d.margin as f32);
     let n = Node {
         flex_direction: FlexDirection::Column,
@@ -44,10 +44,12 @@ fn panel(d: &MenuDef) -> (Node, BackgroundColor, BorderColor) {
         n,
         BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], d.panel[3])),
         BorderColor::all(Color::srgb_u8(d.panel_border[0], d.panel_border[1], d.panel_border[2])),
+        ScrollPosition::default(),
+        ScrollPanel,
     )
 }
 
-pub fn title(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, menu: &Menu, skyline: Handle<Image>) {
+pub fn title(commands: &mut Commands, d: &MenuDef, icons: &Icons, menu: &Menu, skyline: Handle<Image>) {
     commands.spawn((whole(), ImageNode::new(skyline), Root)).with_children(|r| {
         r.spawn(panel(d)).with_children(|c| {
             c.spawn((Text::new(d.title.clone()), TextFont { font_size: FontSize::Px(d.heading_size as f32), ..default() }));
@@ -61,7 +63,7 @@ pub fn title(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, m
             } else {
                 c.spawn(muted_text(d, "PLAY"));
                 let names = menu.builds.iter().map(launch::Build::display_name).collect();
-                choice(c, d, images, "place", "place", names, menu.place, next());
+                choice(c, d, icons, "place", "place", names, menu.place, next());
                 if let Some(b) = menu.chosen() {
                     let mut facts = vec![];
                     if b.half_size > 0.0 {
@@ -72,13 +74,13 @@ pub fn title(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, m
                     facts.push(if menu.saves.is_empty() { "no saves".into() } else { format!("{} saves", menu.saves.len()) });
                     c.spawn(muted_text(d, &facts.join(" · ")));
                 }
-                choice(c, d, images, "as", "play as", menu.species.clone(), menu.kind, next());
-                primary_button(c, d, images, "play", "play", Icon::Play, next());
+                choice(c, d, icons, "as", "play as", menu.species.clone(), menu.kind, next());
+                primary_button(c, d, icons, "play", "play", Icon::Play, next());
                 if !menu.saves.is_empty() {
                     c.spawn(muted_text(d, "SAVES"));
                     const MAX_SAVES: usize = 5;
                     for (slot, secs) in menu.saves.iter().take(MAX_SAVES) {
-                        button(c, d, images, &format!("load:{slot}"), &format!("load {slot} ({} played)", clock(*secs)), Icon::Load, next());
+                        button(c, d, icons, &format!("load:{slot}"), &format!("load {slot} ({} played)", clock(*secs)), Icon::Load, next());
                     }
                     if menu.saves.len() > MAX_SAVES {
                         c.spawn(muted_text(d, &format!("+{} older saves", menu.saves.len() - MAX_SAVES)));
@@ -86,18 +88,18 @@ pub fn title(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, m
                 }
                 c.spawn(muted_text(d, "SCENARIOS"));
                 let all = sim::replay::scenario::ALL.iter().map(|s| s.to_string()).collect();
-                choice(c, d, images, "scenario", "scenario", all, menu.scenario, next());
-                button(c, d, images, "run", "run the scenario", Icon::Play, next());
+                choice(c, d, icons, "scenario", "scenario", all, menu.scenario, next());
+                button(c, d, icons, "run", "run the scenario", Icon::Play, next());
             }
             c.spawn(muted_text(d, "PLACES"));
             if menu.builds.is_empty() {
-                primary_button(c, d, images, "new", "a new place", Icon::Pin, next());
+                primary_button(c, d, icons, "new", "a new place", Icon::Pin, next());
             } else {
-                button(c, d, images, "new", "a new place", Icon::Pin, next());
+                button(c, d, icons, "new", "a new place", Icon::Pin, next());
             }
-            button(c, d, images, "quit", "quit", Icon::Quit, next());
+            button(c, d, icons, "quit", "quit", Icon::Quit, next());
             c.spawn(muted_text(d, "Arrows/Tab move · Left/Right/Wheel cycle · Enter/Space select"));
-            c.spawn((text(d, &menu.status), TitleStatus));
+            c.spawn((text(d, &menu.status), StatusText));
         });
     });
 }
@@ -119,36 +121,36 @@ pub fn run_lines(run: &Run, d: &MenuDef) -> String {
 #[derive(Component)]
 pub struct RunText;
 
-pub fn run(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, menu: &Menu, skyline: Handle<Image>) {
+pub fn run(commands: &mut Commands, d: &MenuDef, icons: &Icons, menu: &Menu, skyline: Handle<Image>) {
     commands.spawn((whole(), ImageNode::new(skyline), Root)).with_children(|r| {
         r.spawn(panel(d)).with_children(|c| {
             c.spawn((text(d, ""), RunText));
             let running = menu.run.as_ref().is_some_and(|r| r.done.is_none());
             if menu.run.as_ref().is_some_and(|r| r.done == Some(true) && r.out.is_some()) {
-                primary_button(c, d, images, "play_built", "play there", Icon::Play, 1);
+                primary_button(c, d, icons, "play_built", "play there", Icon::Play, 1);
             }
             if running {
-                button(c, d, images, "cancel", "cancel", Icon::Quit, 2);
+                button(c, d, icons, "cancel", "cancel", Icon::Quit, 2);
             }
-            button(c, d, images, "back", if running { "cancel & back (Esc)" } else { "back (Esc)" }, Icon::Back, 3);
+            button(c, d, icons, "back", if running { "cancel & back (Esc)" } else { "back (Esc)" }, Icon::Back, 3);
+            c.spawn((text(d, &menu.status), StatusText));
         });
     });
 }
 
-/// keeps live status text updated on the title screen and follows background runs on the run screen
+/// keeps live status text updated on the title and run screens and follows background runs
 pub fn follow(
     d: Res<MenuDef>,
     mut menu: ResMut<Menu>,
-    mut run_texts: Query<&mut Text, (With<RunText>, Without<TitleStatus>)>,
-    mut status_texts: Query<&mut Text, (With<TitleStatus>, Without<RunText>)>,
+    mut run_texts: Query<&mut Text, (With<RunText>, Without<StatusText>)>,
+    mut status_texts: Query<&mut Text, (With<StatusText>, Without<RunText>)>,
 ) {
-    if menu.screen == Screen::Title {
+    if matches!(menu.screen, Screen::Title | Screen::Run) {
         for mut t in &mut status_texts {
             if t.0 != menu.status {
                 t.0 = menu.status.clone();
             }
         }
-        return;
     }
     if menu.screen != Screen::Run {
         return;

@@ -33,6 +33,10 @@ pub struct Field {
 #[derive(Component)]
 pub struct Label;
 
+/// a vertically scrollable menu panel
+#[derive(Component)]
+pub struct ScrollPanel;
+
 #[derive(Resource, Default)]
 pub struct Focus {
     pub at: usize,
@@ -40,6 +44,8 @@ pub struct Focus {
     pub pressed: Vec<String>,
     /// choices changed this frame: id and the option now chosen
     pub chosen: Vec<(String, usize)>,
+    /// fractional touchpad scroll accumulator for hovered choices
+    pub scroll_acc: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -54,19 +60,42 @@ pub enum Icon {
     Pick,
 }
 
+/// pre-baked procedural icon textures created once at startup (avoids leaking GPU images on redraw)
+#[derive(Clone)]
+pub struct Icons([Handle<Image>; 8]);
+
+impl Icons {
+    pub fn new(d: &MenuDef, images: &mut Assets<Image>) -> Icons {
+        let all = [Icon::Play, Icon::Pin, Icon::Build, Icon::Back, Icon::Load, Icon::Search, Icon::Quit, Icon::Pick];
+        Icons(all.map(|i| {
+            images.add(icon_image(d.icons.get(i.name()).map_or(&[][..], |v| v.as_slice()), d.icon_px as u32, d.icon_ink))
+        }))
+    }
+
+    pub fn get(&self, i: Icon) -> Handle<Image> {
+        self.0[i as usize].clone()
+    }
+}
+
 fn rgb(c: [u8; 3]) -> Color {
     Color::srgb_u8(c[0], c[1], c[2])
 }
 
-/// unit-aware discrete scroll step (-1, 0, or +1) so precision touchpads don't overscroll
-pub fn scroll_dir(scroll: &AccumulatedMouseScroll) -> i64 {
-    let thresh = match scroll.unit {
-        MouseScrollUnit::Line => 0.1,
-        MouseScrollUnit::Pixel => 24.0,
+/// unit-aware discrete scroll step (-1, 0, or +1) with fractional accumulation for precision touchpads
+pub fn scroll_step(acc: &mut f32, scroll: &AccumulatedMouseScroll) -> i64 {
+    if scroll.delta.y == 0.0 {
+        return 0;
+    }
+    let delta = match scroll.unit {
+        MouseScrollUnit::Line => scroll.delta.y,
+        MouseScrollUnit::Pixel => scroll.delta.y / 24.0,
     };
-    if scroll.delta.y >= thresh {
+    *acc = (*acc + delta).clamp(-4.0, 4.0);
+    if *acc >= 0.5 {
+        *acc -= 1.0;
         1
-    } else if scroll.delta.y <= -thresh {
+    } else if *acc <= -0.5 {
+        *acc += 1.0;
         -1
     } else {
         0
@@ -140,28 +169,24 @@ pub fn icon_image(polys: &[Vec<[f32; 2]>], px: u32, ink: [u8; 3]) -> Image {
     )
 }
 
-fn icon(d: &MenuDef, images: &mut Assets<Image>, i: Icon) -> Handle<Image> {
-    images.add(icon_image(d.icons.get(i.name()).map_or(&[][..], |v| v.as_slice()), d.icon_px as u32, d.icon_ink))
-}
-
 fn face(d: &MenuDef) -> Node {
     let g = Val::Px(d.gap as f32);
     Node { padding: UiRect::all(g), column_gap: g, align_items: AlignItems::Center, border: UiRect::all(Val::Px(d.border_px as f32)), ..default() }
 }
 
 /// a button with an icon and a label
-pub fn button(c: &mut ChildSpawnerCommands, d: &MenuDef, images: &mut Assets<Image>, id: &str, label: &str, i: Icon, order: usize) {
-    button_styled(c, d, images, id, label, i, order, false);
+pub fn button(c: &mut ChildSpawnerCommands, d: &MenuDef, icons: &Icons, id: &str, label: &str, i: Icon, order: usize) {
+    button_styled(c, d, icons, id, label, i, order, false);
 }
 
 /// a primary-accent action button
-pub fn primary_button(c: &mut ChildSpawnerCommands, d: &MenuDef, images: &mut Assets<Image>, id: &str, label: &str, i: Icon, order: usize) {
-    button_styled(c, d, images, id, label, i, order, true);
+pub fn primary_button(c: &mut ChildSpawnerCommands, d: &MenuDef, icons: &Icons, id: &str, label: &str, i: Icon, order: usize) {
+    button_styled(c, d, icons, id, label, i, order, true);
 }
 
 #[allow(clippy::too_many_arguments)]
-fn button_styled(c: &mut ChildSpawnerCommands, d: &MenuDef, images: &mut Assets<Image>, id: &str, label: &str, i: Icon, order: usize, primary: bool) {
-    let img = icon(d, images, i);
+fn button_styled(c: &mut ChildSpawnerCommands, d: &MenuDef, icons: &Icons, id: &str, label: &str, i: Icon, order: usize, primary: bool) {
+    let img = icons.get(i);
     let base = if primary { d.button_primary } else { d.button };
     c.spawn((face(d), BackgroundColor(rgb(base)), BorderColor::all(rgb(base)), Widget { id: id.into(), order, primary })).with_children(|b| {
         b.spawn((ImageNode::new(img), Node { width: Val::Px(d.icon_px as f32), height: Val::Px(d.icon_px as f32), ..default() }));
@@ -170,8 +195,8 @@ fn button_styled(c: &mut ChildSpawnerCommands, d: &MenuDef, images: &mut Assets<
 }
 
 /// a choice among options, shown as "name: < option > (i/n)"
-pub fn choice(c: &mut ChildSpawnerCommands, d: &MenuDef, images: &mut Assets<Image>, id: &str, name: &str, options: Vec<String>, at: usize, order: usize) {
-    let img = icon(d, images, Icon::Pick);
+pub fn choice(c: &mut ChildSpawnerCommands, d: &MenuDef, icons: &Icons, id: &str, name: &str, options: Vec<String>, at: usize, order: usize) {
+    let img = icons.get(Icon::Pick);
     let shown = format_choice(name, &options, at);
     c.spawn((face(d), BackgroundColor(rgb(d.button)), BorderColor::all(rgb(d.button)), Widget { id: id.into(), order, primary: false }, Choice { options, at })).with_children(|b| {
         b.spawn((ImageNode::new(img), Node { width: Val::Px(d.icon_px as f32), height: Val::Px(d.icon_px as f32), ..default() }));
@@ -180,8 +205,8 @@ pub fn choice(c: &mut ChildSpawnerCommands, d: &MenuDef, images: &mut Assets<Ima
 }
 
 /// a text field
-pub fn field(c: &mut ChildSpawnerCommands, d: &MenuDef, images: &mut Assets<Image>, id: &str, start: &str, order: usize) {
-    let img = icon(d, images, Icon::Search);
+pub fn field(c: &mut ChildSpawnerCommands, d: &MenuDef, icons: &Icons, id: &str, start: &str, order: usize) {
+    let img = icons.get(Icon::Search);
     c.spawn((face(d), BackgroundColor(rgb(d.button)), BorderColor::all(rgb(d.button)), Widget { id: id.into(), order, primary: false }, Field { text: start.into() })).with_children(|b| {
         b.spawn((ImageNode::new(img), Node { width: Val::Px(d.icon_px as f32), height: Val::Px(d.icon_px as f32), ..default() }));
         b.spawn((text(d, start), Label));
@@ -198,7 +223,8 @@ pub fn input(
     mut typed: MessageReader<KeyboardInput>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut focus: ResMut<Focus>,
-    mut widgets: Query<(&Widget, &ComputedNode, &UiGlobalTransform, &mut BorderColor, &mut BackgroundColor, Option<&mut Choice>, Option<&mut Field>, &Children)>,
+    mut panels: Query<(&ComputedNode, &UiGlobalTransform, &mut ScrollPosition), With<ScrollPanel>>,
+    mut widgets: Query<(&Widget, &ComputedNode, &UiGlobalTransform, &mut BorderColor, &mut BackgroundColor, Option<&mut Choice>, Option<&mut Field>, &Children), Without<ScrollPanel>>,
     mut labels: Query<(&mut Text, Option<&Name>), With<Label>>,
 ) {
     focus.pressed.clear();
@@ -210,6 +236,7 @@ pub fn input(
     }
     let n = order.len();
     let mut at = order.iter().position(|o| *o == focus.at).unwrap_or(0);
+    let prev_at = at;
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
     if (!shift && keys.just_pressed(KeyCode::ArrowDown)) || (keys.just_pressed(KeyCode::Tab) && !shift) {
@@ -230,6 +257,7 @@ pub fn input(
     };
     let cursor = windows.single().ok().and_then(|w| w.physical_cursor_position());
     let hovered = cursor.and_then(|p| widgets.iter().find(|w| w.1.contains_point(*w.2, p)).map(|w| w.0.order));
+    let hovered_is_choice = hovered.is_some_and(|ord| widgets.iter().any(|w| w.0.order == ord && w.5.is_some()));
     // left-click focuses and activates buttons/choices (fields only focus, never auto-submit);
     // right-click on a choice cycles backward
     let left_click = buttons.just_pressed(MouseButton::Left);
@@ -243,7 +271,46 @@ pub fn input(
         }
     }
     focus.at = order[at];
-    let wheel_dir: i64 = -scroll_dir(&scroll);
+    let wheel_dir: i64 = if hovered_is_choice {
+        -scroll_step(&mut focus.scroll_acc, &scroll)
+    } else {
+        focus.scroll_acc = 0.0;
+        0
+    };
+    // scroll overflowing menu panels with the mouse wheel (when not cycling a choice) or keyboard focus
+    let wheel_px = if !hovered_is_choice && scroll.delta.y != 0.0 {
+        match scroll.unit {
+            MouseScrollUnit::Line => -scroll.delta.y * 36.0,
+            MouseScrollUnit::Pixel => -scroll.delta.y,
+        }
+    } else {
+        0.0
+    };
+    let focused_bounds = if at != prev_at {
+        widgets.iter().find(|w| w.0.order == focus.at).map(|w| {
+            let half_h = w.1.size.y * 0.5;
+            let cy = w.2.translation.y;
+            (cy - half_h, cy + half_h)
+        })
+    } else {
+        None
+    };
+    for (pnode, pat, mut sp) in &mut panels {
+        let max_y = (pnode.content_size.y - pnode.size.y).max(0.0) * pnode.inverse_scale_factor();
+        if wheel_px != 0.0 && cursor.is_some_and(|p| pnode.contains_point(*pat, p)) {
+            sp.y = (sp.y + wheel_px).clamp(0.0, max_y);
+        }
+        if let Some((w_top, w_bot)) = focused_bounds {
+            let p_top = pat.translation.y - pnode.size.y * 0.5;
+            let p_bot = pat.translation.y + pnode.size.y * 0.5;
+            let inv = pnode.inverse_scale_factor();
+            if w_bot > p_bot {
+                sp.y = (sp.y + (w_bot - p_bot) * inv + 12.0).clamp(0.0, max_y);
+            } else if w_top < p_top {
+                sp.y = (sp.y - (p_top - w_top) * inv - 12.0).clamp(0.0, max_y);
+            }
+        }
+    }
     let mut text_in = String::new();
     let mut back_count: usize = 0;
     for k in typed.read().filter(|k| k.state == ButtonState::Pressed) {

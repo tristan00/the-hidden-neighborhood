@@ -19,12 +19,13 @@ pub struct Explored {
     pub half: f64,
     pub seen: Vec<bool>,
     pub changed: bool,
+    pub fit_dirty: bool,
 }
 
 impl Explored {
     pub fn new(half: f64, cell: f64) -> Explored {
         let n = ((2.0 * half / cell).ceil() as usize).max(1);
-        Explored { n, half, seen: vec![false; n * n], changed: true }
+        Explored { n, half, seen: vec![false; n * n], changed: true, fit_dirty: true }
     }
     fn cell(&self) -> f64 {
         2.0 * self.half / self.n as f64
@@ -48,6 +49,7 @@ impl Explored {
                 if (q[0] - p[0]).hypot(q[1] - p[1]) <= r && !self.seen[k] {
                     self.seen[k] = true;
                     self.changed = true;
+                    self.fit_dirty = true;
                 }
             }
         }
@@ -74,6 +76,7 @@ impl Explored {
         let b = std::fs::read(p).unwrap_or_default();
         self.seen = if b.len() == self.seen.len() { b.iter().map(|x| *x != 0).collect() } else { vec![false; self.seen.len()] };
         self.changed = true;
+        self.fit_dirty = true;
     }
     /// the grey over the unexplored cells, north up
     fn image(&self, grey: [u8; 4]) -> Image {
@@ -109,25 +112,33 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, explored: Res<Explored>, i
     }
 }
 
-/// the player's surroundings are explored; the fog, the fit and the icons follow
+/// updates the explored area and big-map fit BEFORE `minimap::follow` so opening the big map never flashes for 1 frame
+pub fn update_fit(defs: Res<Defs>, play: Res<Play>, mut explored: ResMut<Explored>, mut plan: ResMut<Plan>) {
+    let d = &defs.play;
+    let s = &play.rec.sim;
+    if let Some(p) = s.player.map(|i| s.agents[i].body.p) {
+        explored.see(p, d.explore_m);
+    }
+    if explored.fit_dirty {
+        plan.fit = explored.bounds(d.explore_m);
+        explored.fit_dirty = false;
+    }
+}
+
+/// the fog and the icons follow the minimap's current viewport
 #[allow(clippy::too_many_arguments)]
 pub fn follow(
     defs: Res<Defs>,
     play: Res<Play>,
     views: Option<Res<Views>>,
     mut explored: ResMut<Explored>,
-    mut plan: ResMut<Plan>,
+    plan: Res<Plan>,
     mut images: ResMut<Assets<Image>>,
     mut fog: Query<(&mut Node, &ImageNode), (With<Fog>, Without<Icon>)>,
     mut icons: Query<(&mut Node, &mut Text, &mut TextColor, &Icon), Without<Fog>>,
 ) {
     let d = &defs.play;
     let s = &play.rec.sim;
-    let me = s.player.map(|i| s.agents[i].body.p);
-    if let Some(p) = me {
-        explored.see(p, d.explore_m);
-    }
-    plan.fit = if plan.big { explored.bounds(d.explore_m) } else { None };
     let [cx, cy, k, side] = plan.shown;
     let at = |p: [f64; 2]| [side / 2.0 + (p[0] - cx) * k, side / 2.0 - (p[1] - cy) * k];
     // fog of war is shown only on the expanded big map; GPU uploads defer until opened
@@ -185,13 +196,15 @@ pub fn follow(
     }
     let half_glyph = defs.ui.font_size * 0.45;
     let pad = (half_glyph + 4.0).min(side * 0.45);
+    // extra top clearance on the small minimap so north-clamped beacons don't cover the "N" compass label
+    let top_pad = (pad + defs.ui.font_size + 4.0).min(side * 0.45);
     for (mut n, mut t, mut tc, Icon(i)) in &mut icons {
         match marks.get(*i) {
             Some((glyph, p, colour, clamp_edge)) if k > 0.0 => {
                 let mut q = at(*p);
                 if !plan.big && *clamp_edge {
                     q[0] = q[0].clamp(pad, (side - pad).max(pad));
-                    q[1] = q[1].clamp(pad, (side - pad).max(pad));
+                    q[1] = q[1].clamp(top_pad, (side - pad).max(top_pad));
                 }
                 let (ql, qt) = (Val::Px((q[0] - half_glyph) as f32), Val::Px((q[1] - half_glyph) as f32));
                 if n.display != Display::Flex || n.left != ql || n.top != qt {

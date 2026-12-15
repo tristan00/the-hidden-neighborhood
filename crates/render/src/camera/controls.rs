@@ -78,6 +78,8 @@ pub struct View {
     pub yaw_vel: f64,
     /// smoothed dynamic sprint FOV boost (deg)
     pub fov_boost: f64,
+    /// footstep cadence clock (s) for viewer-mode walking
+    pub step_clock: f64,
 }
 
 impl View {
@@ -101,6 +103,7 @@ impl View {
             vel: [0.0, 0.0, 0.0],
             yaw_vel: 0.0,
             fov_boost: 0.0,
+            step_clock: 0.0,
         }
     }
 }
@@ -245,8 +248,9 @@ pub fn third_person_at(cam: &Cam, e: &CameraDef, arm: f64, follow_scale: f64, te
         eye[2] = min_z;
     }
     let to_pivot = [pivot[0] - eye[0], pivot[1] - eye[1], pivot[2] - eye[2]];
-    let dist = (to_pivot[0].powi(2) + to_pivot[1].powi(2) + to_pivot[2].powi(2)).sqrt();
-    let look_dir = if dist > 0.25 {
+    let horiz = to_pivot[0].hypot(to_pivot[1]);
+    let dist = horiz.hypot(to_pivot[2]);
+    let look_dir = if dist > 0.25 && horiz > 1e-3 {
         [to_pivot[0] / dist, to_pivot[1] / dist, to_pivot[2] / dist]
     } else {
         f
@@ -263,6 +267,7 @@ fn key(s: &Settings, action: &str) -> KeyCode {
 pub struct SteerWorld<'w> {
     defs: Res<'w, Defs>,
     settings: Res<'w, Settings>,
+    conditions: Res<'w, crate::light::Conditions>,
     map: Res<'w, TheMap>,
     walls: Option<Res<'w, Walls>>,
     zoom: Option<Res<'w, super::zoom::Zoom>>,
@@ -307,6 +312,11 @@ pub fn steer(
         view.vel = [0.0, 0.0, 0.0];
         view.yaw_vel = 0.0;
         view.sprinting = false;
+        view.drag_px = 0.0;
+        view.drag_suppressed = false;
+        view.toggled_capture = false;
+        view.last_click = None;
+        view.step_clock = 0.0;
     };
     if !win.focused || settings.open || settings.closed_frame {
         release(&mut cursor, &mut view);
@@ -340,6 +350,7 @@ pub fn steer(
         }
     };
     if keys.just_pressed(key(s, "mode")) {
+        view.cam.top = None;
         view.mode = match view.mode {
             Mode::Walk => Mode::Third,
             Mode::Third => Mode::Fly,
@@ -351,6 +362,7 @@ pub fn steer(
         sound.write(audio::Play::ui("click"));
     }
     if keys.just_pressed(key(s, "fly")) {
+        view.cam.top = None;
         view.mode = if view.mode == Mode::Fly { Mode::Walk } else { Mode::Fly };
         if view.mode == Mode::Fly {
             to_fly(&mut view, defs.camera.near);
@@ -487,7 +499,7 @@ pub fn steer(
     if view.moving_keys || held.up || held.down || held.turn_left || held.turn_right {
         view.user_moved = true;
     }
-    let dt = time.delta_secs_f64();
+    let dt = time.delta_secs_f64().min(0.1);
     let k = |on: bool| if on { 1.0 } else { 0.0 };
     let target_yaw_vel = (k(held.turn_right) - k(held.turn_left)) * c.turn_speed / optical_zoom.max(1.0);
     view.yaw_vel = smooth(view.yaw_vel, target_yaw_vel, defs.camera.turn_smooth_s, dt);
@@ -499,6 +511,7 @@ pub fn steer(
     let play_on_foot = ctx.play.is_some() && view.mode != Mode::Fly && view.cam.top.is_none();
     if play_on_foot {
         view.vel = [0.0, 0.0, 0.0];
+        view.step_clock = 0.0;
     } else {
         let mode = view.mode;
         let target_v = target_velocity(&view.cam, held, mode, c, &defs.camera);
@@ -507,8 +520,19 @@ pub fn steer(
             *v = smooth(*v, t, tau, dt);
         }
         let vel = view.vel;
-        view.sprinting = mode != Mode::Fly && view.cam.top.is_none() && held.run && vel[0].hypot(vel[1]) > c.walk_speed * 1.1;
+        let prev = [view.cam.x, view.cam.y];
         integrate(&mut view.cam, vel, mode, dt, &defs.camera, &map.0, ctx.walls.as_ref().map(|w| &w.0));
+        let moved_speed = if dt > 1e-6 { (view.cam.x - prev[0]).hypot(view.cam.y - prev[1]) / dt } else { 0.0 };
+        let on_foot = mode != Mode::Fly && view.cam.top.is_none();
+        view.sprinting = on_foot && held.run && moved_speed > c.walk_speed * 1.1;
+        let gait = if view.sprinting { "run" } else { "walk" };
+        let interval = defs.audio.step_interval_s.get(gait).copied().unwrap_or(0.45);
+        if audio::step_cadence(&mut view.step_clock, dt, interval, on_foot && moved_speed > 0.25) {
+            let gain = defs.audio.step_gain.get(gait).copied().unwrap_or(0.5);
+            let indoor = audio::is_indoor(&map.0, view.cam.eye(defs.camera.top_height));
+            let cue = audio::step_cue("", indoor, sim::body::Mode::Ground, ctx.conditions.weather.wet);
+            sound.write(audio::Play::world(cue, gain));
+        }
     }
 }
 
@@ -527,7 +551,7 @@ pub fn place(
 ) {
     let e = &defs.camera;
     let z = zoom.map_or(1.0, |z| z.current);
-    let dt = time.delta_secs_f64();
+    let dt = time.delta_secs_f64().min(0.1);
     let terrain = map.0.terrain.as_ref();
     let solid = walls.as_ref().map(|w| &w.0);
     let third = view.mode == Mode::Third && view.cam.top.is_none();
@@ -599,6 +623,26 @@ mod tests {
         let pivot = crate::camera::to_bevy([0.0, 0.0, defs.camera.eye + defs.camera.third_lift]);
         let to_pivot = (pivot - tf_clamped.translation).normalize();
         assert!(tf_clamped.forward().dot(to_pivot) > 0.99);
+
+        // near-vertical look stays finite (no NaN rotation from parallel up vector)
+        let cam_vert = Cam::at(0.0, 0.0, 0.0, 89.0, 0.2);
+        let tf_vert = third_person_at(&cam_vert, &defs.camera, 0.0, 1.0, None, None);
+        assert!(tf_vert.rotation.is_finite() && tf_vert.translation.is_finite());
+
+        // top-view zoom-to-cursor keeps the map point under the cursor anchored regardless of bearing
+        let cam_xy = [10.0, -20.0];
+        let off = [80.0, -60.0];
+        let (old_s, new_s, win_h, yaw) = (200.0, 100.0, 400.0, 90.0);
+        let next_xy = crate::camera::zoom::top_zoom_at(cam_xy, off, old_s, new_s, win_h, yaw);
+        let y = yaw.to_radians();
+        let world_under = |c: [f64; 2], span: f64| {
+            let k = span / win_h;
+            let (mx, my) = (off[0] * k, -off[1] * k);
+            [c[0] + y.cos() * mx + y.sin() * my, c[1] - y.sin() * mx + y.cos() * my]
+        };
+        let wb = world_under(cam_xy, old_s);
+        let wa = world_under(next_xy, new_s);
+        assert!((wb[0] - wa[0]).abs() < 1e-6 && (wb[1] - wa[1]).abs() < 1e-6);
 
         // unit-aware scroll scales lines proportionally and damps precision touchpad pixels
         let line_scroll = bevy::input::mouse::AccumulatedMouseScroll { unit: bevy::input::mouse::MouseScrollUnit::Line, delta: Vec2::new(0.0, 2.0) };
@@ -687,22 +731,28 @@ mod tests {
         assert_eq!(crate::ui::settings::section_before(2, &s.ordered_keys()), Some("CAMERA & DISPLAY"));
 
         let n = s.lines(&defs).len();
+        assert_eq!(crate::ui::settings::section_before(n - 1, &s.ordered_keys()), Some("RESET"));
         s.line = n - 1;
         s.keep_visible(n, defs.ui.settings_visible);
         assert!(s.scroll + defs.ui.settings_visible >= n);
-        // adjust master & ambient volume down; ArrowLeft on reset row must NOT wipe settings
+        // adjust master & ambient volume down; ArrowLeft/ArrowRight on reset row must NOT wipe settings
         let orig_vol = s.volume;
         let orig_amb = s.ambient_volume;
         s.line = 0;
-        assert!(s.change(-1.0, &defs));
+        assert!(s.change(-1.0, false, &defs));
         assert!(s.volume < orig_vol);
         s.line = 1;
-        assert!(s.change(-1.0, &defs));
+        assert!(s.change(-1.0, false, &defs));
         assert!(s.ambient_volume < orig_amb);
         s.line = n - 1;
-        assert!(!s.change(-1.0, &defs));
+        assert!(!s.change(-1.0, false, &defs));
+        assert!(!s.change(1.0, false, &defs));
         assert!(s.volume < orig_vol);
-        assert!(s.change(1.0, &defs));
+        // first Enter arms confirmation without wiping; second Enter restores defaults
+        assert!(s.change(1.0, true, &defs));
+        assert!(s.confirm_reset && s.volume < orig_vol);
+        assert!(s.change(1.0, true, &defs));
+        assert!(!s.confirm_reset);
         assert!((s.volume - orig_vol).abs() < 1e-9);
         assert!((s.ambient_volume - orig_amb).abs() < 1e-9);
     }

@@ -314,10 +314,43 @@ pub fn city_ambient(street_dist_m: f64, near_vehicles: usize, altitude_m: f64, i
     ((0.35 * prox + traffic_boost * (0.35 + 0.65 * prox)) * alt_fade * muffle * a.city_gain as f64).clamp(0.0, 1.0) as f32
 }
 
+/// gentle low-pass filter used to spectrally muffle sounds across indoor/outdoor boundaries or distance
+pub fn low_pass(samples: &[f32], cutoff_hz: f32, rate: u32) -> Vec<f32> {
+    let a = (1.0 - (-TAU * cutoff_hz / rate.max(1) as f32).exp()).clamp(0.0, 1.0);
+    let mut low = 0.0f32;
+    samples
+        .iter()
+        .map(|&s| {
+            low += a * (s - low);
+            low.clamp(-1.0, 1.0)
+        })
+        .collect()
+}
+
+/// advances a footstep cadence clock over `dt` (s) while moving; returns true whenever a step falls due
+pub fn step_cadence(clock: &mut f64, dt: f64, interval: f64, active: bool) -> bool {
+    if !active || interval <= 0.0 {
+        *clock = 0.0;
+        return false;
+    }
+    *clock += dt.clamp(0.0, 0.1);
+    if *clock >= interval {
+        *clock %= interval;
+        true
+    } else {
+        false
+    }
+}
+
+/// index of the building envelope containing a 3D camera eye point, if any
+pub fn building_at(map: &map::schema::Map, eye: [f64; 3]) -> Option<usize> {
+    let p = [eye[0], eye[1]];
+    map.buildings.iter().position(|b| eye[2] >= b.base - 0.5 && eye[2] <= b.base + b.eave + 0.5 && inside(&b.rings, p))
+}
+
 /// whether a 3D camera eye point sits inside a building envelope (used in viewer mode where sim indoor state is absent)
 pub fn is_indoor(map: &map::schema::Map, eye: [f64; 3]) -> bool {
-    let p = [eye[0], eye[1]];
-    map.buildings.iter().any(|b| eye[2] >= b.base - 0.5 && eye[2] <= b.base + b.eave + 0.5 && inside(&b.rings, p))
+    building_at(map, eye).is_some()
 }
 
 /// loudness scaling factor relative to a 65 dB reference sound (used to scale hearing range and gain from sim `noise.db`)
@@ -364,22 +397,37 @@ struct AmbientState {
     cached_street_dist: f64,
 }
 
-/// synthesised sound sample buffers and lazily cached pan-bucketed Bevy handles
+/// low-pass cutoff (Hz) applied to sounds muffled through walls or at long distance
+const MUFFLE_HZ: f32 = 650.0;
+
+/// synthesised sound sample buffers and lazily cached pan/muffle-bucketed Bevy handles
 #[derive(Resource, Default)]
 pub struct Sounds {
     pub rate: u32,
     pub buffers: BTreeMap<String, Arc<[f32]>>,
-    pub handles: BTreeMap<(String, i8), Handle<Synth>>,
+    pub muffled: BTreeMap<String, Arc<[f32]>>,
+    pub handles: BTreeMap<(String, i8, bool), Handle<Synth>>,
 }
 
 impl Sounds {
-    fn handle(&mut self, name: &str, pan: f32, assets: &mut Assets<Synth>) -> Option<Handle<Synth>> {
+    fn handle(&mut self, name: &str, pan: f32, muffled: bool, assets: &mut Assets<Synth>) -> Option<Handle<Synth>> {
         let bucket = (pan.clamp(-1.0, 1.0) * 4.0).round() as i8;
-        let key = (name.to_string(), bucket);
+        let key = (name.to_string(), bucket, muffled);
         if let Some(h) = self.handles.get(&key) {
             return Some(h.clone());
         }
-        let samples = self.buffers.get(name)?.clone();
+        let samples = if muffled {
+            if let Some(m) = self.muffled.get(name) {
+                m.clone()
+            } else {
+                let raw = self.buffers.get(name)?;
+                let m: Arc<[f32]> = low_pass(raw, MUFFLE_HZ, self.rate).into();
+                self.muffled.insert(name.to_string(), m.clone());
+                m
+            }
+        } else {
+            self.buffers.get(name)?.clone()
+        };
         let h = assets.add(Synth { samples, right: None, rate: self.rate, pan: bucket as f32 / 4.0 });
         self.handles.insert(key, h.clone());
         Some(h)
@@ -393,24 +441,25 @@ struct Cooldowns {
     counter: u32,
 }
 
-/// play a sound by name with a relative gain (0..=1) and stereo pan (-1..=1)
+/// play a sound by name with a relative gain (0..=1), stereo pan (-1..=1), and optional spectral muffling
 #[derive(Message, Clone)]
 pub struct Play {
     pub name: String,
     pub gain: f32,
     pub jitter: bool,
     pub pan: f32,
+    pub muffled: bool,
 }
 
 impl Play {
     pub fn ui(name: &str) -> Play {
-        Play { name: name.into(), gain: 1.0, jitter: false, pan: 0.0 }
+        Play { name: name.into(), gain: 1.0, jitter: false, pan: 0.0, muffled: false }
     }
     pub fn world(name: &str, gain: f32) -> Play {
-        Play { name: name.into(), gain, jitter: true, pan: 0.0 }
+        Play { name: name.into(), gain, jitter: true, pan: 0.0, muffled: false }
     }
-    pub fn world_panned(name: &str, gain: f32, pan: f32) -> Play {
-        Play { name: name.into(), gain, jitter: true, pan: pan.clamp(-1.0, 1.0) }
+    pub fn world_spatial(name: &str, gain: f32, pan: f32, muffled: bool) -> Play {
+        Play { name: name.into(), gain, jitter: true, pan: pan.clamp(-1.0, 1.0), muffled }
     }
 }
 
@@ -421,7 +470,7 @@ fn build(mut commands: Commands, defs: Res<Defs>, mut assets: ResMut<Assets<Synt
         let samples: Arc<[f32]> = synth(r, a.sample_rate, a.fade_out_s).into();
         let h = assets.add(Synth { samples: samples.clone(), right: None, rate: a.sample_rate, pan: 0.0 });
         sounds.buffers.insert(name.clone(), samples);
-        sounds.handles.insert((name.clone(), 0), h);
+        sounds.handles.insert((name.clone(), 0, false), h);
     }
     let amb = &a.ambient;
     let mut stereo_bed = |hz: f32, s1: i32, s2: i32| {
@@ -461,7 +510,7 @@ fn play(
         if cd.last.get(&msg.name).is_some_and(|t| now - *t < defs.audio.cooldown_s) {
             continue;
         }
-        match sounds.handle(&msg.name, msg.pan, &mut assets) {
+        match sounds.handle(&msg.name, msg.pan, msg.muffled, &mut assets) {
             Some(h) => {
                 cd.last.insert(msg.name.clone(), now);
                 cd.counter = cd.counter.wrapping_add(1);
@@ -492,7 +541,8 @@ fn update_ambient(
     let level = master * amb_vol;
     let stopped = play_res.as_ref().is_some_and(|p| p.is_stopped());
     let eye = view.cam.eye(defs.camera.top_height);
-    let indoor = match play_res.as_ref() {
+    let wet = play_res.as_ref().map_or(conditions.weather.wet, |p| p.wet(conditions.weather.wet));
+    let indoor = match play_res.as_ref().filter(|_| view.mode != crate::camera::Mode::Fly && view.cam.top.is_none()) {
         Some(p) => p.indoor(),
         None => is_indoor(&map.0, eye),
     };
@@ -513,12 +563,12 @@ fn update_ambient(
         let near_vehicles = play_res
             .as_ref()
             .map_or(0, |p| p.nearby_vehicles([eye[0], eye[1]], defs.audio.ambient.city_dist_m));
-        let (w, r) = ambient_gains(conditions.weather.wind, conditions.weather.wet, alt, indoor, &defs.audio.ambient);
+        let (w, r) = ambient_gains(conditions.weather.wind, wet, alt, indoor, &defs.audio.ambient);
         let c = city_ambient(state.cached_street_dist, near_vehicles, alt, indoor, &defs.audio.ambient);
         let gust = wind_gust(now, defs.audio.ambient.gust_depth) as f32;
         ((w * gust * level).clamp(0.0, 1.0), (r * level).clamp(0.0, 1.0), (c * level).clamp(0.0, 1.0))
     };
-    let dt = time.delta_secs_f64();
+    let dt = time.delta_secs_f64().min(0.1);
     state.wind = smooth(state.wind, tw as f64, 0.25, dt);
     state.rain = smooth(state.rain, tr as f64, 0.25, dt);
     state.city = smooth(state.city, tc as f64, 0.35, dt);
@@ -536,7 +586,7 @@ fn update_ambient(
     }
     if let Some((kind, gain, [lo, hi])) = wildlife_ambient(
         play_res.as_ref().map_or(lighting.elevation, |p| p.sim_sun()),
-        conditions.weather.wet,
+        wet,
         alt,
         indoor,
         &defs.audio.ambient,
@@ -552,7 +602,7 @@ fn update_ambient(
             } else {
                 "cricket"
             };
-            sound.write(Play::world_panned(cue, (gain * amb_vol).clamp(0.0, 1.0), pan));
+            sound.write(Play::world_spatial(cue, (gain * amb_vol).clamp(0.0, 1.0), pan, indoor));
             state.next_wildlife = now + lo + (hi - lo).max(0.0) * u;
         }
     }
@@ -684,9 +734,29 @@ mod tests {
             eave: 8.0,
             ..Default::default()
         });
+        assert_eq!(building_at(&m, [5.0, 5.0, 2.0]), Some(0));
         assert!(is_indoor(&m, [5.0, 5.0, 2.0]));
         assert!(!is_indoor(&m, [5.0, 5.0, 15.0]));
         assert!(!is_indoor(&m, [20.0, 20.0, 2.0]));
+
+        // spectral low-pass attenuates high-frequency energy far more than low-frequency energy
+        let hi_tone: Vec<f32> = (0..4410).map(|i| (TAU * 5000.0 * i as f32 / 44100.0).sin()).collect();
+        let lo_tone: Vec<f32> = (0..4410).map(|i| (TAU * 120.0 * i as f32 / 44100.0).sin()).collect();
+        let rms = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>() / v.len().max(1) as f32).sqrt();
+        assert!(rms(&low_pass(&hi_tone, MUFFLE_HZ, 44100)) < rms(&hi_tone) * 0.25);
+        assert!(rms(&low_pass(&lo_tone, MUFFLE_HZ, 44100)) > rms(&lo_tone) * 0.85);
+
+        // step cadence fires reliably at 60+ FPS (small dt frames) and resets cleanly when idle
+        let mut clock = 0.0;
+        let mut fires = 0;
+        for _ in 0..60 {
+            if step_cadence(&mut clock, 1.0 / 60.0, 0.45, true) {
+                fires += 1;
+            }
+        }
+        assert_eq!(fires, 2);
+        assert!(!step_cadence(&mut clock, 1.0 / 60.0, 0.45, false));
+        assert_eq!(clock, 0.0);
 
         assert!(db_scale(85.0) > db_scale(65.0));
         assert!(db_scale(45.0) < db_scale(65.0));
