@@ -201,10 +201,11 @@ pub fn chunks(pieces: Vec<Piece>, defs: &Defs, chunked: bool, half_bound: Option
         return Ok(out);
     }
     // live window: merge sparse material rows into one draw call at the origin (avoiding hundreds
-    // of tiny spatial chunks and redundant LOD meshes), and cut dense rows into spatial chunks
-    const MERGE_ROW_TRIS: usize = 16_384;
-    let size = defs.stream.chunk;
-    let inv_size = 1.0 / size;
+    // of tiny spatial chunks and redundant LOD meshes), use 2x cells for medium rows, and full
+    // `defs.stream.chunk` cells for dense rows so live chunks stay well within `draw_call_budget`
+    const MERGE_ROW_TRIS: usize = 48_000;
+    const FINE_ROW_TRIS: usize = 250_000;
+    let base_size = defs.stream.chunk;
     let per_row: Vec<Vec<Chunk>> = by_row
         .into_par_iter()
         .enumerate()
@@ -213,6 +214,8 @@ pub fn chunks(pieces: Vec<Piece>, defs: &Defs, chunked: bool, half_bound: Option
             if row_tris <= MERGE_ROW_TRIS {
                 return merge_row(row_names[row_id].clone(), items, &sky_map).into_iter().collect();
             }
+            let size = if row_tris > FINE_ROW_TRIS { base_size } else { base_size * 2.0 };
+            let inv_size = 1.0 / size;
             let mut map: map::gx::GridMap<(i64, i64), usize> = map::gx::GridMap::default();
             let mut list: Vec<((i64, i64), Chunk)> = Vec::new();
             let mut last_key: (i64, i64) = (i64::MAX, i64::MAX);
@@ -376,7 +379,7 @@ pub struct Chunks(pub Vec<Chunk>);
 const MAX_CHUNK_TRIS: usize = 131_072;
 
 /// tiny chunks gain nothing from multi-tier LOD meshes and extra ECS entities
-const MIN_LOD_TRIS: usize = 128;
+const MIN_LOD_TRIS: usize = 512;
 
 /// split any chunk exceeding `MAX_CHUNK_TRIS` into balanced slices via in-place `split_off`
 fn split_chunk(mut c: Chunk, out: &mut Vec<Chunk>) {
@@ -424,12 +427,12 @@ pub fn spawn(
     // maximum distance a camera inside the map square can sit from a non-backdrop chunk
     let half = map.0.meta.half_size;
     let inner_max_dist = (half * 2.0 * std::f64::consts::SQRT_2 + 120.0).max(200.0);
-    // process chunks in bounded parallel batches so CPU triangle/sky/LOD intermediates are freed
-    // batch by batch instead of peaking across all chunks simultaneously
-    const BATCH_CHUNKS: usize = 64;
+    // process chunks in bounded parallel batches sized to the thread pool so CPU triangle/sky/LOD
+    // intermediates are freed batch by batch instead of peaking across all chunks simultaneously
+    let batch_chunks = rayon::current_num_threads().clamp(8, 24);
     let mut rest = list;
     while !rest.is_empty() {
-        let take = rest.len().min(BATCH_CHUNKS);
+        let take = rest.len().min(batch_chunks);
         let batch: Vec<Chunk> = rest.drain(..take).collect();
         let built: Vec<(String, [f64; 3], usize, Vec<(Mesh, Option<VisibilityRange>)>)> = batch
             .into_par_iter()

@@ -121,6 +121,11 @@ pub fn run(w: &mut World) -> Result<()> {
     let lots_all = gx::union_all(&w.lots.iter().map(|l| l.poly.clone()).collect::<Vec<_>>());
     // land a drive may cross on its way to the carriageway: not lots, carriageway, sidewalk or buildings
     let crossable = gx::minus(&w.bounds, &gx::union_all(&[lots_all.clone(), w.net.carriage.clone(), walk_zone.clone(), blds.clone()]));
+    let blds_idx = gx::PolyBoxes::of(&blds);
+    let walk_idx = gx::PolyBoxes::of(&walk_zone);
+    let mapped_idx = gx::PolyBoxes::of(&w.mapped);
+    let cross_idx = gx::PolyBoxes::of(&crossable);
+    let carriage_idx = gx::PolyBoxes::of(&w.net.carriage);
     let mut carriage_edge = gx::SegIndex::new();
     carriage_edge.add_mp(&w.net.carriage, 0);
     let hidden_classes: Vec<&str> = d.hidden.iter().map(String::as_str).collect();
@@ -152,31 +157,36 @@ pub fn run(w: &mut World) -> Result<()> {
                     return None;
                 }
                 let lot_poly = &w.lots[li].poly;
-                let near_blds = gx::parts_near(&blds, lot_poly);
-                let near_walk = gx::parts_near(&walk_zone, lot_poly);
+                let near_blds = blds_idx.near(lot_poly);
+                let near_walk = walk_idx.near(lot_poly);
                 let within = gx::minus(&gx::minus(lot_poly, &near_blds), &near_walk);
                 let win = cov.mask(&paved_classes, lot_poly, d.touch + d.min_width);
-                let inside = Mask::of(&win, &gx::minus(&within, &gx::parts_near(&w.mapped, lot_poly)));
+                let inside = Mask::of(&win, &gx::minus(&within, &mapped_idx.near(lot_poly)));
                 let paved = win.and(&inside);
-                let front_strips: Vec<MultiPolygon> = w.lots[li].front.iter().map(|(a, b)| gx::strip(&[*a, *b], d.touch, d.touch)).collect();
-                let front = Mask::of(&win, &gx::union_all(&front_strips));
-                // cells a drive may run on toward its frontage: hidden under crowns, or pavement too thin to be a drive alone
-                let hidden = cov.mask(&hidden_classes, lot_poly, d.touch + d.min_width).and(&inside).or(&paved);
                 let mut drive = Mask::like(&win);
                 let mut src = "";
                 let mut bridged = 0usize;
-                for part in paved.open(d.min_width / 2.0).parts() {
-                    if (part.len() as f64 * win.cell * win.cell) < d.min_area {
-                        continue;
+                if paved.v.iter().any(|&x| x) {
+                    let front_strips: Vec<MultiPolygon> = w.lots[li].front.iter().map(|(a, b)| gx::strip(&[*a, *b], d.touch, d.touch)).collect();
+                    let mut front = Mask::like(&win);
+                    for s in &front_strips {
+                        front.fill(s, true);
                     }
-                    let mut mine = Mask::from_cells(&win, &part);
-                    let added = under_crowns(&mut mine, &hidden, &w.lots[li].front, &front_strips, d.max_hidden);
-                    if mine.v.iter().zip(&front.v).any(|(a, b)| *a && *b) {
-                        for (k, on) in mine.v.iter().enumerate() {
-                            drive.v[k] |= *on;
+                    // cells a drive may run on toward its frontage: hidden under crowns, or pavement too thin to be a drive alone
+                    let hidden = cov.mask(&hidden_classes, lot_poly, d.touch + d.min_width).and(&inside).or(&paved);
+                    for part in paved.open(d.min_width / 2.0).parts() {
+                        if (part.len() as f64 * win.cell * win.cell) < d.min_area {
+                            continue;
                         }
-                        src = "imagery";
-                        bridged += added as usize;
+                        let mut mine = Mask::from_cells(&win, &part);
+                        let added = under_crowns(&mut mine, &hidden, &w.lots[li].front, &front_strips, d.max_hidden);
+                        if mine.v.iter().zip(&front.v).any(|(a, b)| *a && *b) {
+                            for (k, on) in mine.v.iter().enumerate() {
+                                drive.v[k] |= *on;
+                            }
+                            src = "imagery";
+                            bridged += added as usize;
+                        }
                     }
                 }
                 let mut poly = drive.polys(d.smooth);
@@ -230,9 +240,9 @@ pub fn run(w: &mut World) -> Result<()> {
                     let mid = gx::lerp(p0, p1, 0.5);
                     let Some((reach, _)) = carriage_edge.ray(mid, out, d.max_reach) else { continue };
                     let band = gx::mp(gx::poly(vec![p0, p1, gx::add(p1, gx::mul(out, reach)), gx::add(p0, gx::mul(out, reach)), p0]));
-                    let across = gx::clean(gx::inter(&band, &gx::parts_near(&crossable, &band)));
+                    let across = gx::clean(gx::inter(&band, &cross_idx.near(&band)));
                     let grown = geo::Buffer::buffer(&band, d.touch);
-                    let cut = gx::inter(&grown, &gx::parts_near(&w.net.carriage, &grown));
+                    let cut = gx::inter(&grown, &carriage_idx.near(&grown));
                     if across.0.is_empty() {
                         // the drive meets the sidewalk or the curb directly
                         links.push((None, cut));

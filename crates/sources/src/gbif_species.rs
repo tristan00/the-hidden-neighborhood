@@ -11,7 +11,7 @@ use map::proj::Proj;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sources_core::manifest::Manifest;
-use sources_core::{net, Got};
+use sources_core::{net::{self, NetMap}, Got};
 use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
@@ -57,20 +57,33 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let mut claims = vec![];
     let mut notes = vec![];
     let mut hit = true;
-    for g in &p.groups {
+    let group_counts: Vec<Result<(Value, bool)>> = p.groups.net_map(|g| {
         let url = p.count_url.replace("{s}", &format!("{s:.5}")).replace("{w}", &format!("{w:.5}")).replace("{n}", &format!("{n:.5}")).replace("{e}", &format!("{e:.5}")).replace("{filter}", &g.filter);
         let (v, h) = net::cached_json(&dir.join(format!("counts_{}.json", net::hash8(&url))), || net::get_json_named(&url))?;
+        Ok((v, h))
+    });
+    let mut todo: Vec<(&str, u64, u64)> = vec![];
+    for (g, r) in p.groups.iter().zip(group_counts) {
+        let (v, h) = r?;
         hit &= h;
         let cs = counts(&v, &p.facet);
         if cs.len() >= p.facet_limit {
             notes.push(format!("{}: the {} most recorded species only", g.name, p.facet_limit));
         }
         for (k, nrec) in cs {
-            let su = p.species_url.replace("{key}", &k.to_string());
-            let (sp, _) = net::cached_json(&dir.join("species").join(format!("{k}.json")), || net::get_json_named(&su))?;
-            for (kind, attrs) in m.apply(&fields(&sp, nrec, &g.name), "point") {
-                claims.push(Claim { source: m.id.clone(), unit: m.id.clone(), fid: format!("{}/{k}", g.name), kind, geom: Geom::Point(geo::Coord { x: 0.0, y: 0.0 }), attrs, priority: m.priority, attrs_only: false });
-            }
+            todo.push((g.name.as_str(), k, nrec));
+        }
+    }
+    let sp_dir = dir.join("species");
+    let fetched: Vec<Result<Value>> = todo.net_map(|&(_, k, _)| {
+        let su = p.species_url.replace("{key}", &k.to_string());
+        let (sp, _) = net::cached_json(&sp_dir.join(format!("{k}.json")), || net::get_json_named(&su))?;
+        Ok(sp)
+    });
+    for (&(gname, k, nrec), r) in todo.iter().zip(fetched) {
+        let sp = r?;
+        for (kind, attrs) in m.apply(&fields(&sp, nrec, gname), "point") {
+            claims.push(Claim { source: m.id.clone(), unit: m.id.clone(), fid: format!("{gname}/{k}"), kind, geom: Geom::Point(geo::Coord { x: 0.0, y: 0.0 }), attrs, priority: m.priority, attrs_only: false });
         }
     }
     if claims.is_empty() {

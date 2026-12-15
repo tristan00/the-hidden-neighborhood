@@ -82,6 +82,7 @@ impl Near<'_> {
 pub struct Index {
     inv_cell: f64,
     lawns: Vec<(Box2, usize)>,
+    lawn_cells: GridMap<(i64, i64), Vec<usize>>,
     buildings: GridMap<(i64, i64), Vec<usize>>,
     building_bb: Vec<Box2>,
     lines: Vec<(Box2, [f64; 2], [f64; 2])>,
@@ -100,7 +101,13 @@ impl Index {
                 }
             }
         };
-        let lawns = lawns(map).into_iter().map(|i| (bounds(map.surfaces[i].rings.iter().flatten()), i)).collect();
+        let lawns: Vec<(Box2, usize)> = lawns(map).into_iter().map(|i| (bounds(map.surfaces[i].rings.iter().flatten()), i)).collect();
+        let mut lawn_cells = GridMap::default();
+        for (li, &(b, _)) in lawns.iter().enumerate() {
+            if b[0] <= b[2] {
+                insert_box(&mut lawn_cells, b, li);
+            }
+        }
         let mut buildings = GridMap::default();
         let mut building_bb = Vec::with_capacity(map.buildings.len());
         for (i, x) in map.buildings.iter().enumerate() {
@@ -145,7 +152,40 @@ impl Index {
                 }
             }
         }
-        Index { inv_cell, lawns, buildings, building_bb, lines, line_cells, points }
+        Index { inv_cell, lawns, lawn_cells, buildings, building_bb, lines, line_cells, points }
+    }
+
+    fn has_lawn(&self, b: Box2) -> bool {
+        let at = |v: f64| (v * self.inv_cell).floor() as i64;
+        for j in at(b[1])..=at(b[3]) {
+            for i in at(b[0])..=at(b[2]) {
+                if let Some(ls) = self.lawn_cells.get(&(i, j)) {
+                    if ls.iter().any(|&li| meets(self.lawns[li].0, b)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn lawns_near(&self, b: Box2) -> Vec<usize> {
+        let at = |v: f64| (v * self.inv_cell).floor() as i64;
+        let (i0, i1, j0, j1) = (at(b[0]), at(b[2]), at(b[1]), at(b[3]));
+        let mut out = Vec::new();
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                if let Some(ls) = self.lawn_cells.get(&(i, j)) {
+                    for &li in ls {
+                        if meets(self.lawns[li].0, b) && !out.contains(&li) {
+                            out.push(li);
+                        }
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out
     }
 
     fn near<'a>(&self, map: &'a Map, b: Box2) -> Near<'a> {
@@ -284,10 +324,8 @@ pub fn patch(map: &Map, index: &Index, d: &GrassDef, at: [f64; 2], density: f64,
     let mut masks: Vec<PatchLawn> = Vec::new();
     let mut lawn_edges: Vec<Vec<([f64; 2], [f64; 2])>> = Vec::new();
     let edge_box: Box2 = [area[0] - d.edge, area[1] - d.edge, area[2] + d.edge, area[3] + d.edge];
-    for &(bb, idx) in &index.lawns {
-        if !meets(bb, area) {
-            continue;
-        }
+    for li in index.lawns_near(area) {
+        let (_, idx) = index.lawns[li];
         let rings = &map.surfaces[idx].rings;
         let Some(mask) = PatchLawn::from_rings(rings, area) else { continue };
         let edges: Vec<([f64; 2], [f64; 2])> = rings
@@ -426,7 +464,7 @@ pub fn grow(
                 }
             }
             let area: Box2 = [at[0], at[1], at[0] + d.patch, at[1] + d.patch];
-            if !index.lawns.iter().any(|(bb, _)| meets(*bb, area)) {
+            if !index.has_lawn(area) {
                 if let Some((_, _, Some((e, _)))) = sward.shown.remove(&(i, j)) {
                     commands.entity(e).despawn();
                 }

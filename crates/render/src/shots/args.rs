@@ -60,7 +60,7 @@ pub fn locate(root: &Path, t: &str) -> Result<PathBuf> {
     bail!("no map at {t} (a build directory, a map.json, or a build name under out/)")
 }
 
-pub fn read_map(p: &Path, keep_text: bool) -> Result<(map::schema::Map, Option<String>)> {
+fn read_map(p: &Path, keep_text: bool) -> Result<(map::schema::Map, Option<String>)> {
     let (mut m, text): (map::schema::Map, Option<String>) = if keep_text {
         let s = std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?;
         let m = serde_json::from_str(&s).with_context(|| format!("parsing {}", p.display()))?;
@@ -87,7 +87,7 @@ struct DensOnly {
 
 /// the game layer written beside the map (game.json), where there is one; when `dens_only` is
 /// true (offline frames), skips parsing homes/things/routes/animals and returns only `dens`
-pub fn read_game(map: &Path, dens_only: bool) -> Result<Option<(map::game::GameLayer, Option<String>)>> {
+fn read_game(map: &Path, dens_only: bool) -> Result<Option<(map::game::GameLayer, Option<String>)>> {
     let p = map.with_file_name("game.json");
     if !p.exists() {
         return Ok(None);
@@ -128,12 +128,25 @@ struct Pose {
 const USAGE: &str = "usage: mapview <map dir | map.json | build name> [--shot file.png | --poses list.json [--bench N]] [--size WxH] [--cam x,y,yaw,pitch[,z]] [--abs] [--top] [--span M] [--fov DEG] [--hour H] [--day-of-year D] [--when 'YYYY-MM-DD hh:mm:ss+hh:mm'] [--weather NAME] [--materials] [--figures list.json]";
 
 /// the start camera is the map's own (Cam::start) unless --cam gives one; the caller sets the
-/// ground under it. Reads map.json once and returns the parsed map (plus raw text in live mode).
-pub fn parse(args: &[String], root: &Path, defs: &Defs) -> Result<(Args, map::schema::Map, Option<String>)> {
+/// ground under it. Reads map.json and game.json concurrently and computes the replay file hash
+/// before dropping the raw JSON strings.
+pub fn parse(args: &[String], root: &Path, defs: &Defs) -> Result<(Args, map::schema::Map, Option<map::game::GameLayer>, Option<String>)> {
     let Some(target) = args.first().filter(|a| !a.starts_with("--")) else { bail!(USAGE) };
     let map = locate(root, target)?;
     let is_offline = arg(args, "--shot").is_some_and(|o| !o.contains('@')) || arg(args, "--poses").is_some();
-    let (loaded, map_text) = read_map(&map, !is_offline)?;
+    let (map_res, game_res) = std::thread::scope(|s| {
+        let tm = s.spawn(|| read_map(&map, !is_offline));
+        let tg = s.spawn(|| read_game(&map, is_offline));
+        (tm.join().expect("read_map thread panicked"), tg.join().expect("read_game thread panicked"))
+    });
+    let (loaded, map_text) = map_res?;
+    let game_loaded = game_res?;
+    let files_hash = match (map_text.as_deref(), game_loaded.as_ref().and_then(|(_, gt)| gt.as_deref())) {
+        (Some(mt), Some(gt)) => Some(sim::replay::log::files(mt, gt)),
+        _ => None,
+    };
+    drop(map_text);
+    let layer = game_loaded.map(|(g, _)| g);
     let c = &defs.camera;
     let num = |k: &str| -> Result<Option<f64>> { arg(args, k).map(|v| v.parse::<f64>().with_context(|| format!("{k} {v}"))).transpose() };
     let fov = num("--fov")?.unwrap_or(c.fov);
@@ -180,5 +193,5 @@ pub fn parse(args: &[String], root: &Path, defs: &Defs) -> Result<(Args, map::sc
         None
     };
     let bench = arg(args, "--bench").map(str::parse).transpose().context("--bench N")?.unwrap_or(0);
-    Ok((Args { map, cam, fov, size, when, shots, bench, sheet: args.iter().any(|a| a == "--materials"), figures: arg(args, "--figures").map(PathBuf::from) }, loaded, map_text))
+    Ok((Args { map, cam, fov, size, when, shots, bench, sheet: args.iter().any(|a| a == "--materials"), figures: arg(args, "--figures").map(PathBuf::from) }, loaded, layer, files_hash))
 }

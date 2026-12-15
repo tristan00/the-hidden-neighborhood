@@ -6,7 +6,7 @@
 use sources_core::Got;
 use map::claims::{Claim, Geom};
 use sources_core::manifest::Manifest;
-use sources_core::net;
+use sources_core::net::{self, NetMap};
 use map::proj::Proj;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -28,11 +28,16 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let p: Params = serde_json::from_value(m.params.clone()).with_context(|| format!("{} params", m.id))?;
     let flora = map::defs::raw("flora")?;
     let genera: Vec<String> = flora.get("genus").and_then(|g| g.as_table()).context("defs/flora.toml has no [genus]")?.keys().cloned().collect();
+    let match_dir = net::cache_root().join(&m.id).join("match");
+    let matched: Vec<Result<Value>> = genera.net_map(|g| {
+        let url = p.match_url.replace("{name}", g);
+        let (v, _) = net::cached_json(&match_dir.join(format!("{g}_{}.json", net::hash8(&url))), || net::get_json(&url))?;
+        Ok(v)
+    });
     let mut keys: BTreeMap<u64, String> = BTreeMap::new();
     let mut unmatched = vec![];
-    for g in &genera {
-        let url = p.match_url.replace("{name}", g);
-        let (v, _) = net::cached_json(&net::cache_root().join(&m.id).join("match").join(format!("{g}_{}.json", net::hash8(&url))), || net::get_json(&url))?;
+    for (g, r) in genera.iter().zip(matched) {
+        let v = r?;
         // an exact accepted genus of that name: the match itself, or (a name several kingdoms or
         // ranks share is no single match) the one accepted exact genus among its alternatives
         let exact = |x: &Value| x["rank"] == "GENUS" && x["matchType"] == "EXACT" && x["canonicalName"] == g.as_str() && x["kingdom"] == "Plantae" && x["status"] == "ACCEPTED" && x["confidence"].as_i64().unwrap_or(0) >= p.min_confidence;
@@ -96,13 +101,24 @@ pub fn fetch_species(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let p: SpeciesParams = serde_json::from_value(m.params.clone()).with_context(|| format!("{} params", m.id))?;
     let def = map::defs::raw(&p.names_def)?;
     let rows = def.get(&p.names_table).and_then(|t| t.as_array()).with_context(|| format!("defs/{}.toml has no [[{}]]", p.names_def, p.names_table))?;
-    let mut keys: BTreeMap<u64, (String, String)> = BTreeMap::new();
-    for r in rows {
-        let (Some(name), Some(taxon)) = (r.get("name").and_then(|v| v.as_str()), r.get("taxon").and_then(|v| v.as_str())) else {
-            bail!("defs/{}.toml [[{}]]: a row without name and taxon", p.names_def, p.names_table)
-        };
+    let parsed: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|r| {
+            let (Some(name), Some(taxon)) = (r.get("name").and_then(|v| v.as_str()), r.get("taxon").and_then(|v| v.as_str())) else {
+                bail!("defs/{}.toml [[{}]]: a row without name and taxon", p.names_def, p.names_table)
+            };
+            Ok((name, taxon))
+        })
+        .collect::<Result<_>>()?;
+    let match_dir = net::cache_root().join(&m.id).join("match");
+    let matched: Vec<Result<Value>> = parsed.net_map(|&(name, taxon)| {
         let url = p.match_url.replace("{name}", &net::urlenc(taxon));
-        let (v, _) = net::cached_json(&net::cache_root().join(&m.id).join("match").join(format!("{}_{}.json", name, net::hash8(&url))), || net::get_json(&url))?;
+        let (v, _) = net::cached_json(&match_dir.join(format!("{}_{}.json", name, net::hash8(&url))), || net::get_json(&url))?;
+        Ok(v)
+    });
+    let mut keys: BTreeMap<u64, (String, String)> = BTreeMap::new();
+    for (&(name, taxon), r) in parsed.iter().zip(matched) {
+        let v = r?;
         let ok = v["matchType"] == "EXACT" && v["canonicalName"] == taxon && v["confidence"].as_i64().unwrap_or(0) >= p.min_confidence;
         match (ok, v["usageKey"].as_u64()) {
             (true, Some(k)) => {

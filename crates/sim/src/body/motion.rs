@@ -77,7 +77,10 @@ fn door_cross(b: &mut Body, to: Pt, w: &Solids, ev: &mut Vec<Event>) {
     w.for_each_near(to, b.t.radius, |i| {
         let s = w.get(i);
         if let (Owner::Building(k), Form::Ring { ring, .. }) = (s.owner, &s.form) {
-            let (was, now) = (geom::inside(b.p, ring), geom::inside(to, ring));
+            let bb = s.bb;
+            let in_bb = |p: Pt| p[0] >= bb[0] && p[0] <= bb[2] && p[1] >= bb[1] && p[1] <= bb[3];
+            let was = in_bb(b.p) && geom::inside(b.p, ring);
+            let now = in_bb(to) && geom::inside(to, ring);
             if was != now {
                 if now && b.indoor != Some(k) {
                     b.indoor = Some(k);

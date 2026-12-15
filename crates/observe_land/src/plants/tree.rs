@@ -196,12 +196,15 @@ pub fn run(w: &mut World) -> Result<()> {
         }
     }
     let carriage = w.net.carriage.clone();
-    let deep_at = |q: P| geo::Contains::contains(&carriage, &geo::Point(q)) && edge.near(q, d.trunk_slack).is_none();
-    let walls = geo::Buffer::buffer(&blds, d.wall_clear);
+    let carriage_boxes = gx::PolyBoxes::of(&carriage);
+    let deep_at = |q: P| carriage_boxes.contains_pt(q) && edge.near(q, d.trunk_slack).is_none();
+    let bld_boxes = gx::PolyBoxes::of(&blds);
+    let mut bld_edges = gx::SegIndex::new();
+    bld_edges.add_mp(&blds, 0);
     let admissible = |p: P| {
         let r = gx::round_pt(p);
-        let q = geo::Point(P { x: r[0], y: r[1] });
-        !geo::Contains::contains(&walls, &q) && !deep_at(q.0)
+        let q = P { x: r[0], y: r[1] };
+        !bld_boxes.contains_pt(q) && bld_edges.near(q, d.wall_clear).is_none() && !deep_at(q)
     };
     let mut misplaced = 0;
     trees.retain(|t| {
@@ -220,7 +223,7 @@ pub fn run(w: &mut World) -> Result<()> {
         let found = crowns::find(&r, band, &d.crowns, w);
         let mut leaned = 0;
         for c in found {
-            if geo::Contains::contains(&blds, &geo::Point(c.p)) {
+            if bld_boxes.contains_pt(c.p) {
                 continue;
             }
             // a crown over the road stands on a trunk beside it: the nearest admissible point under the crown

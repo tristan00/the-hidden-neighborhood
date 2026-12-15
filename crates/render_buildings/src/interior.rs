@@ -29,30 +29,29 @@ pub struct Def {
     handrail_size: f64,
 }
 
-pub fn draw(b: &mut Builder, bl: &Building, it: &Interior, defs: &crate::Defs, kit: &Kit, unknown_furniture: &mut BTreeMap<String, usize>) -> Result<()> {
+pub fn draw(b: &mut Builder, bl: &Building, it: &Interior, defs: &crate::Defs, under: Option<&crate::inside::Under>, kit: &Kit, unknown_furniture: &mut BTreeMap<String, usize>) -> Result<()> {
     let d = &defs.interior;
-    let under = crate::inside::Under::of(bl, defs);
     for (li, lvl) in it.levels.iter().enumerate() {
         let z = bl.base + lvl.z;
         // the stairwell: the floor is open over every stair that climbs to this level
         let wells: Vec<gx::Rings> = it.levels.iter().flat_map(|l| &l.stairs).filter(|s| s.to_level == li && s.kind != "hatch").map(stair_plan).collect();
-        floors(b, lvl, z, &wells, under.as_ref(), d);
-        walls(b, lvl, z, under.as_ref(), d);
+        floors(b, lvl, z, &wells, under, d);
+        walls(b, lvl, z, under, d);
         for s in lvl.stairs.iter().filter(|s| s.kind != "hatch") {
-            stair(b, s, z, under.as_ref(), d);
+            stair(b, s, z, under, d);
         }
-        crate::inside::rooms(b, lvl, z, under.as_ref(), d.wall, &d.trim);
-        crate::inside::doors(b, lvl, z, under.as_ref(), &d.trim);
-        crate::inside::stairs(b, bl, it, li, z, d.handrail_height, under.as_ref(), &d.trim);
-        furniture(b, lvl, z, under.as_ref(), kit, unknown_furniture, d)?;
-        if let (Some(u), "attic") = (under.as_ref(), lvl.kind.as_str()) {
+        crate::inside::rooms(b, lvl, z, under, d.wall, &d.trim);
+        crate::inside::doors(b, lvl, z, under, &d.trim);
+        crate::inside::stairs(b, bl, it, li, z, d.handrail_height, under, &d.trim);
+        furniture(b, lvl, z, under, kit, unknown_furniture, d)?;
+        if let (Some(u), "attic") = (under, lvl.kind.as_str()) {
             crate::inside::attic(b, bl, lvl, z, u, &d.trim);
         }
     }
     if let Some(ground) = it.levels.iter().find(|l| l.kind != "basement" && l.kind != "crawlspace") {
         crate::inside::mats(b, bl, bl.base + ground.z, &d.trim);
     }
-    crate::inside::linings(b, bl, under.as_ref(), &d.trim);
+    crate::inside::linings(b, bl, under, &d.trim);
     Ok(())
 }
 

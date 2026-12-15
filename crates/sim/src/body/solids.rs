@@ -495,6 +495,13 @@ impl Solids {
             if top <= b.z0 && !is_home {
                 return;
             }
+            if let Form::Disc { c, r } = s.form {
+                let lim = r + b.r;
+                let (dx, dy) = (p[0] - c[0], p[1] - c[1]);
+                if dx * dx + dy * dy >= lim * lim {
+                    return;
+                }
+            }
             let (q, d) = Self::closest(s, p);
             let (pen, normal) = if is_home {
                 // inside: the walls hold it in, except at a door
@@ -533,13 +540,20 @@ impl Solids {
             if p[0] + pad < bb[0] || p[0] - pad > bb[2] || p[1] + pad < bb[1] || p[1] - pad > bb[3] {
                 return;
             }
-            if s.top > limit {
+            if s.top > limit || s.top.max(s.ridge) <= best.0 {
                 return;
             }
             let z = match &s.form {
                 Form::Ring { ring, .. } if geom::inside(p, ring) => Self::roof_z(s, p),
-                Form::Disc { c, r: dr } if s.perch > 0.0 && geom::dist(p, *c) <= s.perch.max(*dr) => s.top,
-                Form::Disc { c, r: dr } if geom::dist(p, *c) <= *dr => s.top,
+                Form::Disc { c, r: dr } => {
+                    let lim = if s.perch > 0.0 { s.perch.max(*dr) } else { *dr };
+                    let (dx, dy) = (p[0] - c[0], p[1] - c[1]);
+                    if dx * dx + dy * dy <= lim * lim {
+                        s.top
+                    } else {
+                        return;
+                    }
+                }
                 Form::Line { a, b, .. } if s.width > 0.0 && geom::dist(p, geom::seg_closest(p, *a, *b).0) <= s.width * 0.5 => s.top,
                 _ => return,
             };
