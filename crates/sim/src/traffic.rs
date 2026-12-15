@@ -54,11 +54,21 @@ pub struct Traffic {
     pub routes: Vec<Route>,
     pub vehicles: Vec<Vehicle>,
     next: Vec<f64>,
+    route_bb: Vec<[f64; 4]>,
+    route_len: Vec<f64>,
 }
 
 impl Traffic {
     pub fn new(routes: &[Route]) -> Traffic {
-        Traffic { routes: routes.to_vec(), vehicles: vec![], next: vec![0.0; routes.len()] }
+        let route_bb = routes
+            .iter()
+            .map(|r| {
+                let (lo, hi) = geom::bbox(r.line.iter());
+                [lo[0], lo[1], hi[0], hi[1]]
+            })
+            .collect();
+        let route_len = routes.iter().map(|r| geom::line_length(&r.line)).collect();
+        Traffic { routes: routes.to_vec(), vehicles: vec![], next: vec![0.0; routes.len()], route_bb, route_len }
     }
 
     fn kind(&self, r: usize) -> &'static Kind {
@@ -104,12 +114,19 @@ impl Traffic {
                 }
             }
             let line = &self.routes[v.route].line;
+            let bb = self.route_bb[v.route];
+            let half_w = k.size[1] * 0.5;
             for b in agents.iter().filter(|b| b.present && b.body.indoor.is_none()) {
-                let (q, _) = geom::line_closest(b.body.p, line);
-                if geom::dist(q, b.body.p) > k.size[1] * 0.5 + b.body.t.radius {
+                let pad = half_w + b.body.t.radius;
+                let bp = b.body.p;
+                if bp[0] < bb[0] - pad || bp[0] > bb[2] + pad || bp[1] < bb[1] - pad || bp[1] > bb[3] + pad {
                     continue;
                 }
-                let s = s_along(line, b.body.p);
+                let (q, _) = geom::line_closest(bp, line);
+                if geom::dist(q, bp) > pad {
+                    continue;
+                }
+                let s = s_along(line, bp);
                 let g = s - v.s - b.body.t.radius;
                 if g > 0.0 && g < d.look_m.max(gap.min(d.look_m)) && g < gap {
                     gap = g;
@@ -129,19 +146,16 @@ impl Traffic {
             v.s += v.v * dt;
         }
         let routes = &self.routes;
-        self.vehicles.retain(|v| v.s - def().kind[&routes[v.route].kind].size[0] < geom::line_length(&routes[v.route].line));
-        solids.dynamic = self
-            .vehicles
-            .iter()
-            .enumerate()
-            .map(|(i, v)| {
-                let k = self.kind(v.route);
-                let (front, dir) = self.place(v);
-                let back = geom::sub(front, geom::mul(dir, k.size[0]));
-                let z = solids.ground(front);
-                Solid { form: Form::Line { a: back, b: front, half: k.size[1] * 0.5 }, base: z, top: z + k.size[2], ridge: z + k.size[2], grip: "none".into(), gap: 0.0, width: k.size[1], perch: 0.0, doors: vec![], owner: Owner::Vehicle(i), see_through: 0.0 }
-            })
-            .collect();
+        let route_len = &self.route_len;
+        self.vehicles.retain(|v| v.s - def().kind[&routes[v.route].kind].size[0] < route_len[v.route]);
+        solids.dynamic.clear();
+        for (i, v) in self.vehicles.iter().enumerate() {
+            let k = self.kind(v.route);
+            let (front, dir) = self.place(v);
+            let back = geom::sub(front, geom::mul(dir, k.size[0]));
+            let z = solids.ground(front);
+            solids.dynamic.push(Solid { form: Form::Line { a: back, b: front, half: k.size[1] * 0.5 }, base: z, top: z + k.size[2], ridge: z + k.size[2], grip: "none".into(), gap: 0.0, width: k.size[1], perch: 0.0, doors: vec![], owner: Owner::Vehicle(i), see_through: 0.0 });
+        }
     }
 
     pub fn hash(&self, h: &mut Hasher) {

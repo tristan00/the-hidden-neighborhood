@@ -151,69 +151,84 @@ pub fn run(w: &mut World) -> Result<()> {
         w.ledger.infer("ground with no imagery and no mapped surface on its lot or lots of its use: the default", default);
         return Ok(());
     };
-    let (mut around_n, mut hidden_n, mut fore_n) = (0, 0, 0);
-    for (lot, u, region) in parts {
-        if region.0.is_empty() {
-            continue;
-        }
-        let win = cov.mask(&[], &region, cov.cell);
-        let inside = Mask::of(&win, &region);
-        let mut done = Mask::like(&win);
-        let mut classed: Vec<(String, Mask)> = vec![];
-        for (class, surf) in &d.surface {
-            let m = cov.mask(&[class.as_str()], &region, cov.cell).and(&inside);
-            let m = Mask::from_cells(&m, &m.parts().into_iter().filter(|p| (p.len() as f64) * m.cell * m.cell >= d.min_area).flatten().collect::<Vec<_>>());
-            done = done.or(&m);
-            let p = m.polys(d.smooth);
-            let p = gx::inter(&if d.boxy.classes.contains(class) { boxed(&p, d.boxy.fill) } else { p }, &region);
-            surface_of_use(w, surf, &p, lot, false, "imagery", &u);
-            classed.push((surf.clone(), m));
-        }
-        // hidden ground and specks: each part (of cells no class kept) takes the commonest surface
-        // on the cells around it; the parts are drawn per surface, cut from the region's rest
-        let rest = gx::clean(gx::minus(&region, &done.polys(d.smooth)));
-        if rest.0.is_empty() {
-            continue;
-        }
-        let hidden = Mask { v: inside.v.iter().zip(&done.v).map(|(a, b)| *a && !*b).collect(), ..inside.clone() };
-        let shop = forecourt_of(w, lot);
-        let mut chosen: BTreeMap<(String, &str), Vec<usize>> = BTreeMap::new();
-        for part in hidden.parts() {
-            let (nx, ny) = (win.nx, win.ny);
-            let mut count: BTreeMap<&str, usize> = BTreeMap::new();
-            for &k in &part {
-                let (i, j) = (k % nx, k / nx);
-                let nb = [(i > 0).then(|| k - 1), (i + 1 < nx).then(|| k + 1), (j > 0).then(|| k - nx), (j + 1 < ny).then(|| k + nx)];
-                for n in nb.into_iter().flatten() {
-                    if let Some((s, _)) = classed.iter().find(|(_, m)| m.v[n]) {
-                        *count.entry(s.as_str()).or_default() += 1;
+    use rayon::prelude::*;
+    type Out = (String, MultiPolygon, Option<usize>, bool, &'static str, String);
+    let per_part: Vec<(Vec<Out>, usize, usize, usize)> = parts
+        .into_par_iter()
+        .map(|(lot, u, region)| {
+            let (mut outs, mut around_n, mut hidden_n, mut fore_n) = (vec![], 0, 0, 0);
+            if region.0.is_empty() {
+                return (outs, around_n, hidden_n, fore_n);
+            }
+            let win = cov.mask(&[], &region, cov.cell);
+            let inside = Mask::of(&win, &region);
+            let mut done = Mask::like(&win);
+            let mut classed: Vec<(String, Mask)> = vec![];
+            for (class, surf) in &d.surface {
+                let m = cov.mask(&[class.as_str()], &region, cov.cell).and(&inside);
+                let m = Mask::from_cells(&m, &m.parts().into_iter().filter(|p| (p.len() as f64) * m.cell * m.cell >= d.min_area).flatten().collect::<Vec<_>>());
+                done = done.or(&m);
+                let p = m.polys(d.smooth);
+                let p = gx::inter(&if d.boxy.classes.contains(class) { boxed(&p, d.boxy.fill) } else { p }, &region);
+                outs.push((surf.clone(), p, lot, false, "imagery", u.clone()));
+                classed.push((surf.clone(), m));
+            }
+            // hidden ground and specks: each part (of cells no class kept) takes the commonest surface
+            // on the cells around it; the parts are drawn per surface, cut from the region's rest
+            let rest = gx::clean(gx::minus(&region, &done.polys(d.smooth)));
+            if rest.0.is_empty() {
+                return (outs, around_n, hidden_n, fore_n);
+            }
+            let hidden = Mask { v: inside.v.iter().zip(&done.v).map(|(a, b)| *a && !*b).collect(), ..inside.clone() };
+            let shop = forecourt_of(w, lot);
+            let mut chosen: BTreeMap<(String, &'static str), Vec<usize>> = BTreeMap::new();
+            for part in hidden.parts() {
+                let (nx, ny) = (win.nx, win.ny);
+                let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+                for &k in &part {
+                    let (i, j) = (k % nx, k / nx);
+                    let nb = [(i > 0).then(|| k - 1), (i + 1 < nx).then(|| k + 1), (j > 0).then(|| k - nx), (j + 1 < ny).then(|| k + nx)];
+                    for n in nb.into_iter().flatten() {
+                        if let Some((s, _)) = classed.iter().find(|(_, m)| m.v[n]) {
+                            *count.entry(s.as_str()).or_default() += 1;
+                        }
                     }
                 }
+                let at = |k: usize| P { x: win.x0 + ((k % win.nx) as f64 + 0.5) * win.cell, y: win.y0 + ((k / win.nx) as f64 + 0.5) * win.cell };
+                let key = if shop.as_ref().is_some_and(|(b, f)| part.iter().any(|&k| near(at(k), b, win.cell)) && part.iter().any(|&k| near(at(k), f, win.cell))) {
+                    fore_n += 1;
+                    (d.forecourt.clone(), "hidden: a shop's forecourt")
+                } else if let Some((s, _)) = count.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0))) {
+                    around_n += 1;
+                    (s.to_string(), "hidden: the surface around it")
+                } else {
+                    hidden_n += 1;
+                    (d.hidden_surface.clone(), "hidden: nothing classed around it")
+                };
+                chosen.entry(key).or_default().extend(part);
             }
-            let at = |k: usize| P { x: win.x0 + ((k % win.nx) as f64 + 0.5) * win.cell, y: win.y0 + ((k / win.nx) as f64 + 0.5) * win.cell };
-            let key = if shop.as_ref().is_some_and(|(b, f)| part.iter().any(|&k| near(at(k), b, win.cell)) && part.iter().any(|&k| near(at(k), f, win.cell))) {
-                fore_n += 1;
-                (d.forecourt.clone(), "hidden: a shop's forecourt")
-            } else if let Some((s, _)) = count.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0))) {
-                around_n += 1;
-                (s.to_string(), "hidden: the surface around it")
-            } else {
-                hidden_n += 1;
-                (d.hidden_surface.clone(), "hidden: nothing classed around it")
-            };
-            chosen.entry(key).or_default().extend(part);
-        }
-        let mut left = rest;
-        for ((surf, why), cells) in chosen {
-            // grown by a cell: the region's rest is cut along the smoothed outlines, not the cells
-            let m = Mask::from_cells(&win, &cells).grow(win.cell);
-            let p = gx::inter(&left, &m.polys(d.smooth));
-            left = gx::minus(&left, &p);
-            surface_of_use(w, &surf, &p, lot, true, why, &u);
-        }
-        let left = gx::clean(left);
-        if !left.0.is_empty() {
-            surface_of_use(w, &d.hidden_surface.clone(), &left, lot, true, "hidden: nothing classed around it", &u);
+            let mut left = rest;
+            for ((surf, why), cells) in chosen {
+                // grown by a cell: the region's rest is cut along the smoothed outlines, not the cells
+                let m = Mask::from_cells(&win, &cells).grow(win.cell);
+                let p = gx::inter(&left, &m.polys(d.smooth));
+                left = gx::minus(&left, &p);
+                outs.push((surf, p, lot, true, why, u.clone()));
+            }
+            let left = gx::clean(left);
+            if !left.0.is_empty() {
+                outs.push((d.hidden_surface.clone(), left, lot, true, "hidden: nothing classed around it", u.clone()));
+            }
+            (outs, around_n, hidden_n, fore_n)
+        })
+        .collect();
+    let (mut around_n, mut hidden_n, mut fore_n) = (0, 0, 0);
+    for (outs, an, hn, fn_) in per_part {
+        around_n += an;
+        hidden_n += hn;
+        fore_n += fn_;
+        for (surf, p, lot, inferred, why, u) in outs {
+            surface_of_use(w, &surf, &p, lot, inferred, why, &u);
         }
     }
     w.ledger.infer("hidden ground (under crowns, unclassified) given the surface around it", around_n);

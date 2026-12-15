@@ -106,9 +106,8 @@ impl Lidar {
         let mut under: Vec<f64> = grid(poly, d.step).into_iter().filter_map(|p| self.dtm(p)).collect();
         (!under.is_empty()).then(|| (quantile(&mut under, 0.5), false))
     }
-    /// the roof samples of an outline, as heights over its ground; None with too few
-    pub fn roof(&self, poly: &geo::MultiPolygon, d: &SampleDef) -> Option<Roof> {
-        let (ground, observed) = self.ground_of(poly, d)?;
+    /// the roof samples of an outline using an already-computed `(ground, observed)` pair; None with too few
+    pub fn roof(&self, poly: &geo::MultiPolygon, d: &SampleDef, ground: f64, observed: bool) -> Option<Roof> {
         let inner = geo::Buffer::buffer(poly, -d.inset);
         let cells = grid(&inner, d.step);
         let pts: Vec<[f64; 3]> = cells.iter().filter_map(|p| self.surface(*p).map(|z| [p.x, p.y, z - ground])).filter(|q| q[2] >= d.min_height).collect();

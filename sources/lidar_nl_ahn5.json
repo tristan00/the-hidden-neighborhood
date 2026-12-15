@@ -26,6 +26,9 @@
   5.4697
  ],
  "provides": "lidar",
+ "unless": [
+  "lidar"
+ ],
  "tile_zoom": 0,
  "params": {
   "tiles": {

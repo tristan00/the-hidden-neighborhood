@@ -204,9 +204,8 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     };
     let st = Mutex::new(State { results: vec![], finished: Default::default(), skipped: vec![], running: 0 });
     let cv = std::sync::Condvar::new();
-    let plain_ids: Vec<String> = plain.iter().map(|m| m.id.clone()).collect();
     std::thread::scope(|sc| {
-        let (st, cv, plain_ids) = (&st, &cv, &plain_ids);
+        let (st, cv) = (&st, &cv);
         let done = move |m: &Manifest, r: Option<(Result<Got>, std::time::Duration)>, skip: Option<String>| {
             let mut g = st.lock().unwrap();
             match (r, skip) {
@@ -225,8 +224,9 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
             });
         }
         for m in &later {
+            let wait: Vec<String> = plain.iter().filter(|p| m.unless.contains(&gives(p))).map(|p| p.id.clone()).collect();
             sc.spawn(move || {
-                let g = cv.wait_while(st.lock().unwrap(), |s| !plain_ids.iter().all(|i| s.finished.contains(i))).unwrap();
+                let g = cv.wait_while(st.lock().unwrap(), |s| !wait.iter().all(|i| s.finished.contains(i))).unwrap();
                 let have = given(&g);
                 drop(g);
                 let by: Vec<&String> = m.unless.iter().filter(|u| have.contains(*u)).collect();

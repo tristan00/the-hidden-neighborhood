@@ -131,7 +131,7 @@ fn main() -> Result<()> {
             let window = Window { title: map.meta.label.clone(), resolution: WindowResolution::new(a.size.0, a.size.1), ..default() };
             app.add_plugins(DefaultPlugins.set(log).set(WindowPlugin { primary_window: Some(window), ..default() }));
             let solid: Vec<&render_kit::Mesh> = pieces.iter().filter(|p| defs.materials.row(&p.material).is_ok_and(|(_, r)| r.solid)).map(|p| &p.mesh).collect();
-            let walls = Solids::new(&solid, defs.stream.chunk);
+            let walls = Solids::new(&solid, 8.0);
             drop(pieces);
             app.insert_resource(Walls(walls))
                 .insert_resource(View::new(c, &defs.camera))

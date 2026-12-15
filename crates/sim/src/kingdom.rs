@@ -137,10 +137,10 @@ impl DroppedFood {
 /// whether point `p` lies inside any polygon ring set (outer ring with optional holes)
 pub fn in_rings(p: Pt, rings: &[Vec<Pt>]) -> bool {
     let Some(outer) = rings.first() else { return false };
-    if !geom::inside(p, &geom::open_ring(outer)) {
+    if !geom::inside(p, geom::open_ring_slice(outer)) {
         return false;
     }
-    !rings.iter().skip(1).any(|hole| geom::inside(p, &geom::open_ring(hole)))
+    !rings.iter().skip(1).any(|hole| geom::inside(p, geom::open_ring_slice(hole)))
 }
 
 /// the kingdom whose base ward polygon contains `p`, if any
@@ -186,17 +186,37 @@ pub fn active_marks_of(sim: &Sim, k: usize) -> usize {
     sim.marks.iter().filter(|m| m.kingdom == k && m.strength(now) > 0.0).count()
 }
 
-/// nearby same-kingdom kin within `pack_m` (capped at `pack_max`)
-pub fn pack_allies(sim: &Sim, i: usize) -> usize {
+#[inline]
+fn is_pack_ally(me: &crate::world::Agent, k: usize, o: &crate::world::Agent, p2: f64) -> bool {
+    o.present && o.vitals.health > 0.0 && o.body.indoor == me.body.indoor && o.kingdom == Some(k) && {
+        let dx = me.body.p[0] - o.body.p[0];
+        let dy = me.body.p[1] - o.body.p[1];
+        dx * dx + dy * dy <= p2
+    }
+}
+
+fn pack_allies_with(sim: &Sim, i: usize, idx: Option<&crate::mind::perceive::AgentIndex>) -> usize {
     let Some(k) = sim.agents[i].kingdom else { return 0 };
     let d = def();
     let me = &sim.agents[i];
-    sim.agents
-        .iter()
-        .enumerate()
-        .filter(|(j, o)| *j != i && o.present && o.vitals.health > 0.0 && o.body.indoor == me.body.indoor && o.kingdom == Some(k) && geom::dist(me.body.p, o.body.p) <= d.pack_m)
-        .count()
-        .min(d.pack_max)
+    let p2 = d.pack_m * d.pack_m;
+    match idx {
+        Some(idx) => {
+            let mut allies = 0usize;
+            idx.for_each_near(me.body.p, me.body.indoor, |j| {
+                if j != i && allies < d.pack_max && is_pack_ally(me, k, &sim.agents[j], p2) {
+                    allies += 1;
+                }
+            });
+            allies
+        }
+        None => sim.agents.iter().enumerate().filter(|(j, o)| *j != i && is_pack_ally(me, k, o, p2)).count().min(d.pack_max),
+    }
+}
+
+/// nearby same-kingdom kin within `pack_m` (capped at `pack_max`)
+pub fn pack_allies(sim: &Sim, i: usize) -> usize {
+    pack_allies_with(sim, i, None)
 }
 
 /// effective mass multiplier from nearby same-kingdom kin (pack courage)
@@ -209,10 +229,21 @@ pub fn on_friendly_turf(sim: &Sim, i: usize) -> bool {
     sim.agents[i].kingdom.is_some_and(|k| controller_at(sim, sim.agents[i].body.p) == Some(k))
 }
 
+fn effective_mass_with(sim: &Sim, i: usize, idx: Option<&crate::mind::perceive::AgentIndex>) -> f64 {
+    let d = def();
+    let pack = 1.0 + d.pack_bonus * pack_allies_with(sim, i, idx) as f64;
+    let turf = if on_friendly_turf(sim, i) { 1.0 + d.turf_bonus } else { 1.0 };
+    sim.agents[i].body.t.mass * pack * turf
+}
+
 /// unified effective combat/territorial mass: body mass scaled by pack courage and home-turf edge
 pub fn effective_mass(sim: &Sim, i: usize) -> f64 {
-    let turf = if on_friendly_turf(sim, i) { 1.0 + def().turf_bonus } else { 1.0 };
-    sim.agents[i].body.t.mass * pack_factor(sim, i) * turf
+    effective_mass_with(sim, i, None)
+}
+
+/// effective combat/territorial mass using the spatial `AgentIndex`
+pub(crate) fn effective_mass_indexed(sim: &Sim, i: usize, idx: &crate::mind::perceive::AgentIndex) -> f64 {
+    effective_mass_with(sim, i, Some(idx))
 }
 
 /// kingdom currently controlling kingdom `k`'s seat point (may be a rival if claimed by scent)
@@ -239,7 +270,7 @@ pub fn seat_of(layer: &GameLayer, k: usize) -> Option<Pt> {
     if let Some(d) = layer.dens.iter().find(|d| in_rings(d.p, &kg.rings)) {
         return Some(d.p);
     }
-    let ring = geom::open_ring(kg.rings.first()?);
+    let ring = geom::open_ring_slice(kg.rings.first()?);
     let n = ring.len().max(1) as f64;
     Some(ring.iter().fold([0.0, 0.0], |s, p| geom::add(s, geom::mul(*p, 1.0 / n))))
 }

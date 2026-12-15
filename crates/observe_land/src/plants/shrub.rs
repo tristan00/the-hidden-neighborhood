@@ -138,22 +138,32 @@ pub fn run(w: &mut World) -> Result<()> {
 
 /// mapped shrub points: a seen body holding one is that shrub; others are discs, marked inferred
 fn mapped(w: &mut World, d: &Def, out: &mut Vec<Shrub>, median: Option<f64>) {
+    use geo::{BoundingRect, Intersects};
+    let mut polys: Vec<(Option<geo::Rect>, geo::MultiPolygon)> = out
+        .iter()
+        .map(|s| {
+            let mp = gx::poly_of(&s.rings);
+            (mp.bounding_rect(), mp)
+        })
+        .collect();
     let (mut held, mut drawn) = (0, 0);
     for c in w.facts.get(&d.mapped).to_vec() {
         let Some(p) = c.point() else { continue };
         if !w.in_bounds(p) {
             continue;
         }
-        if out.iter().any(|s| gx::poly_of(&s.rings).contains(&geo::Point(p))) {
+        let pt = geo::Point(p);
+        if polys.iter().any(|(bb, mp)| bb.is_some_and(|r| r.intersects(&pt)) && mp.contains(&pt)) {
             held += 1;
             continue;
         }
         let height = c.f("height").or(median).unwrap_or(d.default_height);
         let r = c.f("crown").unwrap_or(height) / 2.0;
-        let disc = geo::Buffer::buffer(&geo::Point(p), r);
+        let disc = geo::Buffer::buffer(&pt, r);
         let species = c.s("species").or(c.s("genus")).unwrap_or("").to_string();
         let form = c.s("form").or(c.s("leaf_cycle")).unwrap_or("").to_string();
         out.push(Shrub { rings: gx::rings_of(&disc), height, source: c.source.clone(), inferred: true, species, form, ..Default::default() });
+        polys.push((disc.bounding_rect(), disc));
         drawn += 1;
     }
     w.ledger.observe("mapped shrubs seen in the lidar", held);

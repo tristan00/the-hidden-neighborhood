@@ -283,13 +283,23 @@ pub fn follow(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, place: lo
 }
 
 /// the cutaway: solid surfaces within `radius` of the line from `camera` to `walker` (engine
-/// coordinates) are cut; a radius of 0 cuts nothing
+/// coordinates) are cut; a radius of 0 cuts nothing. Only mutates solid materials when changed.
 pub fn cut(table: &Table, materials: &mut Assets<World>, walker: Vec3, camera: Vec3, radius: f32) {
+    let want_cut = walker.extend(radius);
     for h in table.handles.values() {
-        let Some(mut m) = materials.get_mut(h) else { continue };
-        let solid = m.extension.u.cut_from.w;
-        m.extension.u.cut = walker.extend(radius);
-        m.extension.u.cut_from = camera.extend(solid);
+        let Some(cur) = materials.get(h) else { continue };
+        let solid = cur.extension.u.cut_from.w;
+        if solid <= 0.0 {
+            continue;
+        }
+        let want_from = camera.extend(solid);
+        if cur.extension.u.cut == want_cut && cur.extension.u.cut_from == want_from {
+            continue;
+        }
+        if let Some(mut m) = materials.get_mut(h) {
+            m.extension.u.cut = want_cut;
+            m.extension.u.cut_from = want_from;
+        }
     }
 }
 

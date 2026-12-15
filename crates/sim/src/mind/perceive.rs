@@ -9,7 +9,7 @@ use super::{def, names, Reaction, Target};
 use crate::geom::{self, Pt};
 use crate::kingdom;
 use crate::mind::traits::PERSON;
-use crate::senses::{self, LightGrid, Seen, Senses};
+use crate::senses::{self, LightGrid, Seen};
 use crate::world::{Agent, Noise, NoiseKind, Sim};
 use std::collections::HashMap;
 
@@ -74,7 +74,7 @@ impl AgentIndex {
     }
 
     #[inline]
-    fn for_each_near(&self, p: Pt, indoor: Option<usize>, mut f: impl FnMut(usize)) {
+    pub(crate) fn for_each_near(&self, p: Pt, indoor: Option<usize>, mut f: impl FnMut(usize)) {
         match indoor {
             Some(b) => {
                 if let Some(list) = self.indoor.get(&b) {
@@ -126,7 +126,7 @@ pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex) {
             return;
         }
         if let Some(b) = indoor {
-            if d2 > indoor_m2 || !senses::indoor_clear(&sim.map, b, eye, o.body.p) {
+            if d2 > indoor_m2 || !sim.indoor_clear(b, eye, o.body.p) {
                 return;
             }
         }
@@ -149,12 +149,38 @@ pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex) {
     for &(id, seen) in &seen_list {
         *aware.entry(id).or_insert(0.0) += seen * sd.rate * sd.think_s;
     }
+    let snd = &senses::def().sound;
+    let ambient = if indoor.is_some() {
+        snd.ambient_indoor
+    } else if dark {
+        snd.ambient_night
+    } else {
+        snd.ambient_day
+    };
+    let hear_thresh = ambient + me.body.t.hearing_db;
+    let rally_m2 = kd.rally_m * kd.rally_m;
     for n in &sim.noises {
         if n.by == me.id {
             continue;
         }
-        let level = Senses::level(n.db, n.p, n.indoor, eye, indoor);
-        if Senses::heard(level, &me.body.t, indoor.is_some(), dark) > 0.0 {
+        let facade = if n.indoor != indoor { snd.facade_db } else { 0.0 };
+        let margin = n.db - facade - hear_thresh;
+        if margin <= 0.0 {
+            continue;
+        }
+        let dx = n.p[0] - eye[0];
+        let dy = n.p[1] - eye[1];
+        let d2 = dx * dx + dy * dy;
+        // exact squared-distance precheck before log10: 20*log10(d) < margin <=> d^2 < 10^(margin/10)
+        if (margin <= 10.0 && d2 >= 10.0)
+            || (margin <= 20.0 && d2 >= 100.0)
+            || (margin <= 30.0 && d2 >= 1000.0)
+            || (margin <= 40.0 && d2 >= 10000.0)
+        {
+            continue;
+        }
+        let level = n.db - 20.0 * d2.max(1.0).sqrt().log10() - facade;
+        if level > hear_thresh {
             *aware.entry(n.by).or_insert(0.0) += def().threat.heard;
             if wild && my_kingdom.is_some() && n.kingdom == my_kingdom {
                 match n.kind {
@@ -164,7 +190,7 @@ pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex) {
                             *e = e.max(kd.alarm_aware);
                         }
                     }
-                    NoiseKind::Call if geom::dist(eye, n.p) <= kd.rally_m && me.mind.threat.is_none() && now >= me.mind.hide_until => {
+                    NoiseKind::Call if d2 <= rally_m2 && me.mind.threat.is_none() && now >= me.mind.hide_until => {
                         if rally.is_none() {
                             rallied = true;
                         }
@@ -197,10 +223,10 @@ pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex) {
         sim.homes[h].seen.clear();
     }
     if wild {
-        fear(sim, i, now);
+        fear(sim, i, now, idx);
     }
     if sim.agents[i].mind.threat.is_none() && now >= sim.agents[i].mind.hide_until {
-        reaction(sim, i, now);
+        reaction(sim, i, now, idx);
     } else if wild {
         sim.agents[i].mind.react = None;
     }
@@ -214,12 +240,12 @@ fn is_predator(other: &crate::world::Agent, me: &crate::world::Agent) -> bool {
 }
 
 /// the body this one knows of (awareness at 1 or more) that it fears most closely, and how far
-fn feared(sim: &Sim, i: usize) -> Option<(usize, f64)> {
+fn feared(sim: &Sim, i: usize, idx: &AgentIndex) -> Option<(usize, f64)> {
     let me = &sim.agents[i];
     let th = &def().threat;
     let kd = kingdom::def();
     let mut my_eff: Option<f64> = None;
-    let eff = |slot: &mut Option<f64>| *slot.get_or_insert_with(|| kingdom::effective_mass(sim, i));
+    let eff = |slot: &mut Option<f64>| *slot.get_or_insert_with(|| kingdom::effective_mass_indexed(sim, i, idx));
     me.mind
         .aware
         .iter()
@@ -243,15 +269,15 @@ fn feared(sim: &Sim, i: usize) -> Option<(usize, f64)> {
                 && o.kingdom.is_some()
                 && me.kingdom != o.kingdom
                 && me.mind.nerve < kd.flee_nerve
-                && kingdom::effective_mass(sim, j) > eff(&mut my_eff);
+                && kingdom::effective_mass_indexed(sim, j, idx) > eff(&mut my_eff);
             ((person && d <= me.body.t.flight) || pet_scary || predator || rival_scary).then_some((j, d))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
-fn fear(sim: &mut Sim, i: usize, now: f64) {
+fn fear(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
     let th = &def().threat;
-    match feared(sim, i) {
+    match feared(sim, i, idx) {
         Some((j, d)) => {
             let was = sim.agents[i].mind.threat;
             let a = &mut sim.agents[i];
@@ -298,7 +324,7 @@ fn relation_holds(rel: Option<&str>, me: Option<usize>, other: Option<usize>) ->
     }
 }
 
-fn reaction(sim: &mut Sim, i: usize, now: f64) {
+fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
     let th = &def().threat;
     let kd = kingdom::def();
     let me = &sim.agents[i];
@@ -338,8 +364,8 @@ fn reaction(sim: &mut Sim, i: usize, now: f64) {
                 if o.vitals.health <= 0.0 || o.mind.threat.is_some() || now < o.mind.hide_until || kingdom::at_friendly_den(sim, j) {
                     return false;
                 }
-                let my_eff = kingdom::effective_mass(sim, i);
-                let other_eff = kingdom::effective_mass(sim, j);
+                let my_eff = kingdom::effective_mass_indexed(sim, i, idx);
+                let other_eff = kingdom::effective_mass_indexed(sim, j, idx);
                 if my_eff < other_eff && rally_threat.is_none() {
                     // evenly matched or outmatched on home turf: summon nearby kin for pack backup
                     rally_threat = Some(*id);

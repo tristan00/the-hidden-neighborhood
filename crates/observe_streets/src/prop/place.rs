@@ -61,9 +61,33 @@ pub fn face(how: &str, p: P, edge: &gx::SegIndex, walks: &gx::SegIndex, ways: &g
 /// the reach two sources' props of one kind are one within: a quantile of the distances from each
 /// prop to its nearest of another source, where enough such pairs lie within `max`
 fn reaches(cands: &[Prop], d: &Def) -> BTreeMap<String, (f64, usize)> {
+    use std::collections::HashMap;
+    let cell = d.merge.max.max(1.0);
+    let key = |p: [f64; 2]| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
+    let mut grid: HashMap<(&str, i64, i64), Vec<usize>> = HashMap::new();
+    for (i, a) in cands.iter().enumerate() {
+        let (gx, gy) = key(a.p);
+        grid.entry((a.kind.as_str(), gx, gy)).or_default().push(i);
+    }
     let mut by: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     for (i, a) in cands.iter().enumerate() {
-        let nn = cands.iter().enumerate().filter(|(j, b)| *j != i && b.kind == a.kind && b.source != a.source).map(|(_, b)| gx::dist(at(a), at(b))).fold(f64::INFINITY, f64::min);
+        let (gx, gy) = key(a.p);
+        let pa = at(a);
+        let mut nn = f64::INFINITY;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                if let Some(bucket) = grid.get(&(a.kind.as_str(), gx + dx, gy + dy)) {
+                    for &j in bucket {
+                        if j != i && cands[j].source != a.source {
+                            let dist = gx::dist(pa, at(&cands[j]));
+                            if dist < nn {
+                                nn = dist;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if nn <= d.merge.max {
             by.entry(a.kind.clone()).or_default().push(nn);
         }
@@ -152,10 +176,35 @@ pub fn mapped(w: &mut World, d: &Def, props: &mut Vec<Prop>) {
     }
     let mut merged = 0;
     let mut n: BTreeMap<String, usize> = BTreeMap::new();
+    let merge_cell = reach.values().map(|x| x.0).fold(d.merge.default, f64::max).max(1.0);
+    let mkey = |p: [f64; 2]| ((p[0] / merge_cell).floor() as i64, (p[1] / merge_cell).floor() as i64);
+    let mut prop_grid: std::collections::HashMap<(String, i64, i64), Vec<usize>> = std::collections::HashMap::new();
+    for (i, o) in props.iter().enumerate() {
+        let (gx, gy) = mkey(o.p);
+        prop_grid.entry((o.kind.clone(), gx, gy)).or_default().push(i);
+    }
     for c in cands {
         let r = reach.get(&c.kind).map(|x| x.0).unwrap_or(d.merge.default);
-        let same = |o: &Prop| o.kind == c.kind && gx::dist(at(o), at(&c)) < r && (o.attrs.get("code").is_none() || c.attrs.get("code").is_none() || o.attrs.get("code") == c.attrs.get("code") || (!o.text.is_empty() && o.text == c.text));
-        if let Some(o) = props.iter_mut().find(|o| same(o)) {
+        let (gx, gy) = mkey(c.p);
+        let pc = at(&c);
+        let mut hit = None;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                if let Some(bucket) = prop_grid.get(&(c.kind.clone(), gx + dx, gy + dy)) {
+                    for &idx in bucket {
+                        if hit.is_some_and(|best| idx >= best) {
+                            continue;
+                        }
+                        let o = &props[idx];
+                        if gx::dist(at(o), pc) < r && (o.attrs.get("code").is_none() || c.attrs.get("code").is_none() || o.attrs.get("code") == c.attrs.get("code") || (!o.text.is_empty() && o.text == c.text)) {
+                            hit = Some(idx);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(idx) = hit {
+            let o = &mut props[idx];
             for (k, v) in &c.attrs {
                 o.attrs.entry(k.clone()).or_insert_with(|| v.clone());
             }
@@ -166,6 +215,8 @@ pub fn mapped(w: &mut World, d: &Def, props: &mut Vec<Prop>) {
             continue;
         }
         *n.entry(c.kind.clone()).or_default() += 1;
+        let idx = props.len();
+        prop_grid.entry((c.kind.clone(), gx, gy)).or_default().push(idx);
         props.push(c);
     }
     for (k, v) in &n {

@@ -12,7 +12,7 @@ use map::proj::{from_merc, merc, Proj};
 use map::raster::{Band, Raster};
 use serde::Deserialize;
 use sources_core::manifest::Manifest;
-use sources_core::net;
+use sources_core::net::{self, NetMap};
 use sources_core::Got;
 
 /// how answers are read (`defs/wms.toml`)
@@ -100,7 +100,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64, a: &Ask) -> Result<Got> {
     }
     let mut data = vec![vec![f32::NAN; pw * ph]; nb];
     let cache = net::cache_root().join(&m.id);
-    let mut hit = true;
+    let mut jobs = Vec::with_capacity(a.requests.len() * rows * cols);
     for (tpl, b0, bn) in &a.requests {
         for r in 0..rows {
             for c in 0..cols {
@@ -111,25 +111,32 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64, a: &Ask) -> Result<Got> {
                 let (by1, by0) = (mn - y0 as f64 * res, mn - (y0 + chh) as f64 * res);
                 let ((south, west), (north, east)) = (from_merc(bx0, by0), from_merc(bx1, by1));
                 let url = tpl.replace("{west}", &format!("{west:.7}")).replace("{south}", &format!("{south:.7}")).replace("{east}", &format!("{east:.7}")).replace("{north}", &format!("{north:.7}")).replace("{minx}", &format!("{bx0:.2}")).replace("{miny}", &format!("{by0:.2}")).replace("{maxx}", &format!("{bx1:.2}")).replace("{maxy}", &format!("{by1:.2}")).replace("{width}", &cw.to_string()).replace("{height}", &chh.to_string());
-                let (b, h) = net::cached_bytes(&cache.join(net::hash8(&url)), || {
-                    let b = net::get_opt_named(&url)?.with_context(|| format!("404 from {url}"))?;
-                    if b.starts_with(b"<") || b.starts_with(b"{") {
-                        bail!("{}: service answered {}", m.id, net::excerpt(&b));
-                    }
-                    Ok(b)
-                })?;
-                hit &= h;
-                let (iw, ih, bands) = if a.rgb { colour(&b).with_context(|| format!("{url} is not an image"))? } else { super::image::decode(&b, *bn)? };
-                if iw != cw || ih != chh {
-                    bail!("{}: asked {cw}x{chh} px, got {iw}x{ih}", m.id);
-                }
-                for (bi, band) in bands.iter().enumerate() {
-                    for j in 0..chh {
-                        for i in 0..cw {
-                            data[b0 + bi][(y0 + j) * pw + x0 + i] = band[j * cw + i];
-                        }
-                    }
-                }
+                jobs.push((*b0, *bn, x0, y0, cw, chh, url));
+            }
+        }
+    }
+    let pieces: Vec<Result<(usize, usize, usize, usize, usize, Vec<Vec<f32>>, bool)>> = jobs.net_map(|(b0, bn, x0, y0, cw, chh, url)| {
+        let (b, h) = net::cached_bytes(&cache.join(net::hash8(url)), || {
+            let b = net::get_opt_named(url)?.with_context(|| format!("404 from {url}"))?;
+            if b.starts_with(b"<") || b.starts_with(b"{") {
+                bail!("{}: service answered {}", m.id, net::excerpt(&b));
+            }
+            Ok(b)
+        })?;
+        let (iw, ih, bands) = if a.rgb { colour(&b).with_context(|| format!("{url} is not an image"))? } else { super::image::decode(&b, *bn)? };
+        if iw != *cw || ih != *chh {
+            bail!("{}: asked {cw}x{chh} px, got {iw}x{ih}", m.id);
+        }
+        Ok((*b0, *x0, *y0, *cw, *chh, bands, h))
+    });
+    let mut hit = true;
+    for piece in pieces {
+        let (b0, x0, y0, cw, chh, bands, h) = piece?;
+        hit &= h;
+        for (bi, band) in bands.iter().enumerate() {
+            for j in 0..chh {
+                let dst = &mut data[b0 + bi][(y0 + j) * pw + x0..(y0 + j) * pw + x0 + cw];
+                dst.copy_from_slice(&band[j * cw..j * cw + cw]);
             }
         }
     }

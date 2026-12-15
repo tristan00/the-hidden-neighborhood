@@ -483,7 +483,13 @@ fn pits(w: &mut World, d: &Def, out: &[Tree], trees: &[T]) {
         }
         let [wd, ln] = x.pit.unwrap_or(d.pit.size);
         // along the kerb: the direction of the nearest carriageway edge, else east
-        let along = edge.near(p, 2.0 * w.half).map(|(q, _, _)| gx::perp(gx::norm(gx::sub(q, p)))).filter(|v| gx::len(*v) > 0.0).unwrap_or(P { x: 1.0, y: 0.0 });
+        let along = edge
+            .near(p, 20.0)
+            .or_else(|| edge.near(p, 80.0))
+            .or_else(|| edge.near(p, 2.0 * w.half))
+            .map(|(q, _, _)| gx::perp(gx::norm(gx::sub(q, p))))
+            .filter(|v| gx::len(*v) > 0.0)
+            .unwrap_or(P { x: 1.0, y: 0.0 });
         let across = gx::perp(along);
         let (a, c) = (gx::mul(along, ln / 2.0), gx::mul(across, wd / 2.0));
         let ring = vec![gx::sub(gx::sub(p, a), c), gx::sub(gx::add(p, a), c), gx::add(gx::add(p, a), c), gx::add(gx::sub(p, a), c), gx::sub(gx::sub(p, a), c)];

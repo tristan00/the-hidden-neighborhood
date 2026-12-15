@@ -147,8 +147,18 @@ pub fn run(w: &mut World) -> Result<()> {
     let (mut medians, mut rmss, mut closes, mut fitted) = (vec![], vec![], vec![], vec![]);
     let (mut ground_seen, mut ground_under) = (0, 0);
     let mut conflicts = vec![];
-    for b in w.bld.iter_mut() {
-        if let (Some((g, seen)), Some(datum)) = (l.ground_of(&b.poly, &d.sample), datum) {
+    use rayon::prelude::*;
+    let per_bld: Vec<(Option<(f64, bool)>, Option<Result<Read, &'static str>>)> = w
+        .bld
+        .par_iter()
+        .map(|b| {
+            let gr = l.ground_of(&b.poly, &d.sample);
+            let res = gr.and_then(|(g, obs)| l.roof(&b.poly, &d.sample, g, obs)).map(|roof| read(&l, &b.poly, &roof, &d));
+            (gr, res)
+        })
+        .collect();
+    for (b, (gr, res)) in w.bld.iter_mut().zip(per_bld) {
+        if let (Some((g, seen)), Some(datum)) = (gr, datum) {
             b.b.ground = Some(((g - datum) * dec).round() / dec);
             if seen {
                 ground_seen += 1;
@@ -157,8 +167,8 @@ pub fn run(w: &mut World) -> Result<()> {
                 b.b.inferred.push("ground".into());
             }
         }
-        let Some(roof) = l.roof(&b.poly, &d.sample) else { continue };
-        let r = match read(&l, &b.poly, &roof, &d) {
+        let Some(res) = res else { continue };
+        let r = match res {
             Ok(r) => r,
             Err(why) => {
                 count(format!("not told ({why})"));

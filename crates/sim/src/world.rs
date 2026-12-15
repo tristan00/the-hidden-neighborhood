@@ -245,6 +245,14 @@ pub struct Sim {
     pub(crate) mess_count: usize,
     /// last calendar day on which daily restocking ran
     pub(crate) last_restock_day: i64,
+    /// persistent spatial index of present agents, kept incrementally synced across ticks
+    pub(crate) agent_index: Option<perceive::AgentIndex>,
+    /// O(1) lookup from building index to its ground-storey interior index in `map.interiors`
+    pub(crate) building_interior: Vec<Option<usize>>,
+    /// cached indoor floor grids keyed by `(building, radius_mm, height_mm)`
+    pub(crate) floor_cache: std::collections::HashMap<(usize, u32, u32), Option<crate::body::indoor::Floor>>,
+    /// precomputed building doors and barrier gate midpoints for steering assist
+    pub(crate) assist_pts: Vec<Pt>,
 }
 
 impl Sim {
@@ -296,6 +304,23 @@ impl Sim {
         let homes = vec![HomeState::default(); layer.homes.len()];
         let kingdoms = vec![KingdomState::default(); layer.kingdoms.len()];
         let traffic = Traffic::new(&spec.routes);
+        let mut building_interior = vec![None; map.buildings.len()];
+        for (ii, it) in map.interiors.iter().enumerate() {
+            if let Some(slot) = building_interior.get_mut(it.building) {
+                if slot.is_none() {
+                    *slot = Some(ii);
+                }
+            }
+        }
+        let mut assist_pts: Vec<Pt> = Vec::new();
+        for bl in &map.buildings {
+            assist_pts.extend(bl.doors.iter().map(|d| d.p));
+        }
+        for br in &map.barriers {
+            if br.line.len() >= 2 {
+                assist_pts.extend(br.gates.iter().map(|g| geom::along(&br.line, (g.from + g.to) * 0.5).0));
+            }
+        }
         let mut sim = Sim {
             map,
             layer,
@@ -325,8 +350,13 @@ impl Sim {
             motion_light_homes: vec![],
             mess_count: 0,
             last_restock_day: i64::MIN,
+            agent_index: None,
+            building_interior,
+            floor_cache: std::collections::HashMap::new(),
+            assist_pts,
         };
         sim.populate()?;
+        sim.agent_index = Some(perceive::AgentIndex::build(&sim.agents, crate::senses::def().sight.reach_m));
         Ok(sim)
     }
 
@@ -445,6 +475,23 @@ impl Sim {
         }
     }
 
+    /// drain pending journal lines (used by live play HUD so `journal` stays bounded in RAM)
+    pub fn drain_journal(&mut self) -> std::vec::Drain<'_, String> {
+        self.journal.drain(..)
+    }
+
+    /// O(1) ground-storey level lookup for building `b`
+    pub(crate) fn interior_level(&self, building: usize) -> Option<&map::layers::Level> {
+        let ii = (*self.building_interior.get(building)?)?;
+        self.map.interiors[ii].levels.iter().filter(|l| l.z >= 0.0).min_by(|p, q| p.z.total_cmp(&q.z))
+    }
+
+    /// O(1)-indexed indoor sight check for building `b`
+    pub(crate) fn indoor_clear(&self, building: usize, a: Pt, b: Pt) -> bool {
+        let Some(level) = self.interior_level(building) else { return true };
+        crate::senses::indoor_clear(level, a, b)
+    }
+
     /// lights beyond the street lamps: lit windows of awake households at home and motion lights
     pub fn lights(&self) -> Vec<Light> {
         let mut v = vec![];
@@ -484,8 +531,10 @@ impl Sim {
             act::command(self, c);
         }
         self.noises.retain(|n| now - n.t <= crate::senses::def().sight.think_s);
+        let dark = self.clock.dark();
         let mut extra_grid: Option<LightGrid> = None;
-        let mut agent_index: Option<perceive::AgentIndex> = None;
+        let empty_grid = LightGrid::new(&[], 1.0);
+        let mut agent_index = self.agent_index.take().unwrap_or_else(|| perceive::AgentIndex::build(&self.agents, crate::senses::def().sight.reach_m));
         let mut nav = self.nav.take();
         for i in 0..self.agents.len() {
             let (was_present, was_p, was_indoor) = (self.agents[i].present, self.agents[i].body.p, self.agents[i].body.indoor);
@@ -493,9 +542,7 @@ impl Sim {
                 if self.agents[i].has_mind {
                     choose::away(self, i);
                 }
-                if let Some(idx) = agent_index.as_mut() {
-                    idx.sync(i, was_present, was_p, was_indoor, &self.agents[i]);
-                }
+                agent_index.sync(i, was_present, was_p, was_indoor, &self.agents[i]);
                 continue;
             }
             let intent = if self.agents[i].vitals.health <= 0.0 {
@@ -511,13 +558,16 @@ impl Sim {
                 it
             } else if self.agents[i].has_mind {
                 if now >= self.agents[i].mind.next_think {
-                    let ld = &crate::senses::def().light;
-                    let extra = extra_grid.get_or_insert_with(|| {
-                        let list = self.lights();
-                        LightGrid::new(&list, ld.lamp_reach_m.max(ld.window_reach_m))
-                    });
-                    let idx = agent_index.get_or_insert_with(|| perceive::AgentIndex::build(&self.agents, crate::senses::def().sight.reach_m));
-                    perceive::think(self, i, extra, idx);
+                    let extra: &LightGrid = if dark {
+                        let ld = &crate::senses::def().light;
+                        extra_grid.get_or_insert_with(|| {
+                            let list = self.lights();
+                            LightGrid::new(&list, ld.lamp_reach_m.max(ld.window_reach_m))
+                        })
+                    } else {
+                        &empty_grid
+                    };
+                    perceive::think(self, i, extra, &agent_index);
                     // choosing a place looks at the grid (where a body can stand)
                     self.nav = nav.take();
                     choose::think(self, i);
@@ -541,10 +591,9 @@ impl Sim {
             let ev = if still && quiet { vec![] } else { body::step(&mut self.agents[i].body, &intent, &self.solids, dt) };
             self.fence_crossed(before, i, &ev);
             self.after_step(i, &ev);
-            if let Some(idx) = agent_index.as_mut() {
-                idx.sync(i, was_present, was_p, was_indoor, &self.agents[i]);
-            }
+            agent_index.sync(i, was_present, was_p, was_indoor, &self.agents[i]);
         }
+        self.agent_index = Some(agent_index);
         self.nav = nav;
         self.traffic.step(&mut self.solids, &self.agents, self.clock.hour(), dt, now);
         act::restock(self);
@@ -553,10 +602,11 @@ impl Sim {
 
     fn after_step(&mut self, i: usize, ev: &[Event]) {
         let at_den = !self.agents[i].body.t.person && self.agents[i].body.speed == 0.0 && kingdom::at_friendly_den(self, i);
-        let on_turf = !self.agents[i].body.t.person && kingdom::on_friendly_turf(self, i);
-        let nerve_mult = if at_den {
+        let nerve_mult = if self.agents[i].mind.nerve >= 1.0 {
+            1.0
+        } else if at_den {
             crate::mind::def().needs.den_nerve_mult
-        } else if on_turf {
+        } else if !self.agents[i].body.t.person && kingdom::on_friendly_turf(self, i) {
             kingdom::def().turf_nerve_mult
         } else {
             1.0
@@ -627,22 +677,24 @@ impl Sim {
         if before == after {
             return;
         }
-        let topped: Vec<usize> = ev.iter().filter_map(|e| if let Event::Topped { solid } = e { Some(*solid) } else { None }).collect();
+        let is_topped = |k: usize| ev.iter().any(|e| matches!(e, Event::Topped { solid } if *solid == k));
+        let in_air = self.agents[i].body.mode == body::Mode::Air;
         let mut how = None;
-        for k in self.solids.near(geom::lerp(before, after, 0.5), geom::dist(before, after) * 0.5) {
+        self.solids.for_each_near(geom::lerp(before, after, 0.5), geom::dist(before, after) * 0.5, |k| {
             let s = self.solids.get(k);
-            let (Form::Line { a, b, .. }, Owner::Barrier(_) | Owner::Gate(_)) = (&s.form, s.owner) else { continue };
-            if geom::seg_cross(before, after, *a, *b).is_none() && !topped.contains(&k) {
-                continue;
+            let (Form::Line { a, b, .. }, Owner::Barrier(_) | Owner::Gate(_)) = (&s.form, s.owner) else { return };
+            let top = is_topped(k);
+            if geom::seg_cross(before, after, *a, *b).is_none() && !top {
+                return;
             }
-            how = Some(if topped.contains(&k) || self.agents[i].body.mode == body::Mode::Air {
+            how = Some(if top || in_air {
                 "over"
             } else if matches!(s.owner, Owner::Gate(_)) {
                 "gate"
             } else {
                 "through"
             });
-        }
+        });
         if let Some(h) = how {
             *self.fence_use.entry(h.into()).or_insert(0) += 1;
         }
@@ -759,10 +811,10 @@ impl Sim {
     pub fn skip(&mut self, max_s: f64, until: impl Fn(&Sim) -> bool) {
         let step = (crate::clock::def().skip_step_s / self.clock.dt).max(1.0) as u64;
         let end = self.now() + max_s;
+        let at_dens: Vec<bool> = (0..self.agents.len()).map(|i| !self.agents[i].body.t.person && kingdom::at_friendly_den(self, i)).collect();
         while self.now() < end && !until(self) {
             self.clock.jump(step);
-            let at_dens: Vec<bool> = (0..self.agents.len()).map(|i| !self.agents[i].body.t.person && kingdom::at_friendly_den(self, i)).collect();
-            for (a, at_den) in self.agents.iter_mut().zip(at_dens) {
+            for (a, &at_den) in self.agents.iter_mut().zip(&at_dens) {
                 a.vitals.step(step as f64 * self.clock.dt, Gait::Still, at_den, false);
                 if at_den {
                     a.mind.nerve = 1.0;

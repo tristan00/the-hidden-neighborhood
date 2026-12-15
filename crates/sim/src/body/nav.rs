@@ -54,7 +54,7 @@ pub struct Nav {
 }
 
 #[derive(PartialEq)]
-struct Open(f32, u32);
+struct Open(f32, f32, u32);
 impl Eq for Open {}
 impl PartialOrd for Open {
     fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
@@ -63,7 +63,7 @@ impl PartialOrd for Open {
 }
 impl Ord for Open {
     fn cmp(&self, o: &Self) -> Ordering {
-        o.0.total_cmp(&self.0).then(o.1.cmp(&self.1))
+        o.0.total_cmp(&self.0).then(o.2.cmp(&self.2))
     }
 }
 
@@ -175,12 +175,23 @@ impl Nav {
         [self.origin[0] + (i as f64 + 0.5) * self.cell, self.origin[1] + (j as f64 + 0.5) * self.cell]
     }
 
-    /// what entering cell c costs body b (walked metres per metre), or None when it cannot
-    pub fn cost(&self, b: &Body, c: usize) -> Option<f32> {
-        let d = nd();
+    /// bitmask of grip indices in `self.grips` that body `b` can grip (avoids per-cell String scans)
+    #[inline]
+    fn grip_mask(&self, b: &Body) -> u32 {
+        let mut m = 0u32;
+        for (i, g) in self.grips.iter().enumerate().take(32) {
+            if b.t.can_grip(g) {
+                m |= 1u32 << i;
+            }
+        }
+        m
+    }
+
+    #[inline]
+    fn cost_masked(&self, b: &Body, gmask: u32, d: &NavDef, c: usize) -> Option<f32> {
         let f = self.flags[c];
         let t = &b.t;
-        let grip = &self.grips[self.grip[c] as usize];
+        let can_grip = (gmask & (1u32 << (self.grip[c] & 31))) != 0;
         if f & WATER != 0 {
             return t.swim.then_some(d.swim as f32);
         }
@@ -188,7 +199,7 @@ impl Nav {
             if t.person && f & DOOR != 0 {
                 return Some(1.0);
             }
-            return t.can_grip(grip).then_some(d.roof as f32 + d.climb_per_m as f32 * self.top[c]);
+            return can_grip.then_some(d.roof as f32 + d.climb_per_m as f32 * self.top[c]);
         }
         let top = self.top[c] as f64;
         if top <= t.step_up || (t.person && f & GATE != 0) {
@@ -197,10 +208,15 @@ impl Nav {
         if (self.gap[c] as f64) >= t.squeeze {
             return Some(d.squeeze as f32);
         }
-        if t.can_grip(grip) {
+        if can_grip {
             return Some((d.climb_per_m * top) as f32);
         }
         (top <= t.reach_top).then_some(d.jump as f32)
+    }
+
+    /// what entering cell c costs body b (walked metres per metre), or None when it cannot
+    pub fn cost(&self, b: &Body, c: usize) -> Option<f32> {
+        self.cost_masked(b, self.grip_mask(b), nd(), c)
     }
 
     /// whether crossing cell c needs a jump or a climb
@@ -220,23 +236,60 @@ impl Nav {
 
     /// the cells body b can walk to from `from` without going further than `radius` from it
     pub fn reach_within(&self, b: &Body, from: Pt, radius: f64) -> Vec<usize> {
-        let Some(s) = self.cell_at(from).and_then(|c| self.open_near(b, c)) else { return vec![] };
+        let d = nd();
+        let gmask = self.grip_mask(b);
+        let Some(s) = self.cell_at(from).and_then(|c| self.open_near_masked(b, gmask, d, c)) else { return vec![] };
         let nx = self.n[0] as i64;
-        let mut seen = std::collections::HashSet::from([s]);
+        let ny = self.n[1] as i64;
+        // compact local bitset covering only the bounding window of `radius` around `from`
+        let (x0, y0, bw, bh) = if radius.is_finite() {
+            let i0 = (((from[0] - radius - self.origin[0]) / self.cell).floor().max(0.0) as i64).min(nx - 1);
+            let j0 = (((from[1] - radius - self.origin[1]) / self.cell).floor().max(0.0) as i64).min(ny - 1);
+            let i1 = (((from[0] + radius - self.origin[0]) / self.cell).floor().max(0.0) as i64).min(nx - 1);
+            let j1 = (((from[1] + radius - self.origin[1]) / self.cell).floor().max(0.0) as i64).min(ny - 1);
+            let (si, sj) = ((s % self.n[0]) as i64, (s / self.n[0]) as i64);
+            let (x0, y0) = (i0.min(si), j0.min(sj));
+            let (x1, y1) = (i1.max(si), j1.max(sj));
+            (x0, y0, (x1 - x0 + 1) as usize, (y1 - y0 + 1) as usize)
+        } else {
+            (0, 0, self.n[0], self.n[1])
+        };
+        let mut seen = vec![0u64; (bw * bh).div_ceil(64)];
+        let mark = |seen: &mut [u64], i: i64, j: i64| -> bool {
+            let bit = (j - y0) as usize * bw + (i - x0) as usize;
+            let word = &mut seen[bit >> 6];
+            let mask = 1u64 << (bit & 63);
+            if *word & mask != 0 {
+                return false;
+            }
+            *word |= mask;
+            true
+        };
+        mark(&mut seen, (s % self.n[0]) as i64, (s / self.n[0]) as i64);
+        let r2 = radius * radius;
         let mut todo = vec![s];
         let mut out = vec![s];
         while let Some(c) = todo.pop() {
             let (ci, cj) = ((c % self.n[0]) as i64, (c / self.n[0]) as i64);
             for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let (i, j) = (ci + di, cj + dj);
-                if i < 0 || j < 0 || i >= nx || j >= self.n[1] as i64 {
+                if i < x0 || j < y0 || i >= x0 + bw as i64 || j >= y0 + bh as i64 {
                     continue;
                 }
                 let k = (j * nx + i) as usize;
-                if !seen.contains(&k) && self.cost(b, k).is_some() && geom::dist(self.centre(k), from) <= radius {
-                    seen.insert(k);
-                    todo.push(k);
-                    out.push(k);
+                let bit = (j - y0) as usize * bw + (i - x0) as usize;
+                if (seen[bit >> 6] & (1u64 << (bit & 63))) != 0 {
+                    continue;
+                }
+                if self.cost_masked(b, gmask, d, k).is_some() {
+                    let q = self.centre(k);
+                    let dx = q[0] - from[0];
+                    let dy = q[1] - from[1];
+                    if dx * dx + dy * dy <= r2 {
+                        seen[bit >> 6] |= 1u64 << (bit & 63);
+                        todo.push(k);
+                        out.push(k);
+                    }
                 }
             }
         }
@@ -245,17 +298,21 @@ impl Nav {
 
     /// moving from c to k along the top of something the body stands on but could not get onto
     /// from the ground: the roof's cost while both cells are such cells (dry ones)
-    fn on_top(&self, b: &Body, on_top: bool, c: usize, k: usize) -> Option<f32> {
-        let blocked = |x: usize| self.cost(b, x).is_none() && self.flags[x] & WATER == 0;
-        (on_top && blocked(c) && blocked(k)).then_some(nd().roof as f32)
+    #[inline]
+    fn on_top_masked(&self, b: &Body, gmask: u32, d: &NavDef, on_top: bool, c: usize, k: usize) -> Option<f32> {
+        if !on_top {
+            return None;
+        }
+        let blocked = |x: usize| self.cost_masked(b, gmask, d, x).is_none() && self.flags[x] & WATER == 0;
+        (blocked(c) && blocked(k)).then_some(d.roof as f32)
     }
 
     /// the cell nearest c that body b can stand on, within the snap distance
-    fn open_near(&self, b: &Body, c: usize) -> Option<usize> {
-        if self.cost(b, c).is_some() {
+    fn open_near_masked(&self, b: &Body, gmask: u32, d: &NavDef, c: usize) -> Option<usize> {
+        if self.cost_masked(b, gmask, d, c).is_some() {
             return Some(c);
         }
-        let r = (nd().snap_m / self.cell).ceil() as i64;
+        let r = (d.snap_m / self.cell).ceil() as i64;
         let (nx, ny) = (self.n[0] as i64, self.n[1] as i64);
         let (ci, cj) = ((c % self.n[0]) as i64, (c / self.n[0]) as i64);
         let mut best: Option<(i64, usize)> = None;
@@ -266,9 +323,9 @@ impl Nav {
                     continue;
                 }
                 let k = (j * nx + i) as usize;
-                let d = di * di + dj * dj;
-                if d <= r * r && best.is_none_or(|(bd, _)| d < bd) && self.cost(b, k).is_some() {
-                    best = Some((d, k));
+                let dist2 = di * di + dj * dj;
+                if dist2 <= r * r && best.is_none_or(|(bd, _)| dist2 < bd) && self.cost_masked(b, gmask, d, k).is_some() {
+                    best = Some((dist2, k));
                 }
             }
         }
@@ -276,11 +333,17 @@ impl Nav {
     }
 
     pub fn path(&mut self, b: &Body, a: Pt, goal: Pt) -> Option<Vec<Pt>> {
+        let d = nd();
+        let gmask = self.grip_mask(b);
         let s = self.cell_at(a)?;
-        let t = self.open_near(b, self.cell_at(goal)?)?;
+        let t = self.open_near_masked(b, gmask, d, self.cell_at(goal)?)?;
         // a body standing on what it could not walk onto (a roof, a wall top) walks along it to an edge
-        let on_top = self.cost(b, s).is_none();
+        let on_top = self.cost_masked(b, gmask, d, s).is_none();
         self.gen = self.gen.wrapping_add(1);
+        if self.gen == 0 {
+            self.stamp.fill(0);
+            self.gen = 1;
+        }
         let gen = self.gen;
         let mut open = BinaryHeap::new();
         let (tx, ty) = ((t % self.n[0]) as f32, (t / self.n[0]) as f32);
@@ -291,16 +354,19 @@ impl Nav {
         self.stamp[s] = gen;
         self.g[s] = 0.0;
         self.parent[s] = s as u32;
-        open.push(Open(h(s), s as u32));
+        open.push(Open(h(s), 0.0, s as u32));
         let mut expanded = 0;
         let nx = self.n[0] as i64;
-        while let Some(Open(_, c)) = open.pop() {
+        while let Some(Open(_, cur_g, c)) = open.pop() {
             let c = c as usize;
+            if cur_g > self.g[c] {
+                continue;
+            }
             if c == t {
                 break;
             }
             expanded += 1;
-            if expanded > nd().max_nodes {
+            if expanded > d.max_nodes {
                 return None;
             }
             let (ci, cj) = ((c % self.n[0]) as i64, (c / self.n[0]) as i64);
@@ -310,19 +376,19 @@ impl Nav {
                     continue;
                 }
                 let k = (j * nx + i) as usize;
-                let Some(cost) = self.cost(b, k).or_else(|| self.on_top(b, on_top, c, k)) else { continue };
+                let Some(cost) = self.cost_masked(b, gmask, d, k).or_else(|| self.on_top_masked(b, gmask, d, on_top, c, k)) else { continue };
                 let diag = di != 0 && dj != 0;
-                let pass = |x: usize| self.cost(b, x).is_some() || self.on_top(b, on_top, c, x).is_some();
+                let pass = |x: usize| self.cost_masked(b, gmask, d, x).is_some() || self.on_top_masked(b, gmask, d, on_top, c, x).is_some();
                 if diag && (!pass((cj * nx + i) as usize) || !pass((j * nx + ci) as usize)) {
                     continue;
                 }
                 let step = if diag { std::f32::consts::SQRT_2 } else { 1.0 } * cost;
-                let g = self.g[c] + step;
+                let g = cur_g + step;
                 if self.stamp[k] != gen || g < self.g[k] {
                     self.stamp[k] = gen;
                     self.g[k] = g;
                     self.parent[k] = c as u32;
-                    open.push(Open(g + h(k), k as u32));
+                    open.push(Open(g + h(k), g, k as u32));
                 }
             }
         }
@@ -336,16 +402,16 @@ impl Nav {
             cells.push(c);
         }
         cells.reverse();
-        Some(self.pull(b, &cells, goal))
+        Some(self.pull_masked(b, gmask, d, &cells, goal))
     }
 
     /// keep a cell only where the straight way from the last kept one stops being plain walking
-    fn pull(&self, b: &Body, cells: &[usize], goal: Pt) -> Vec<Pt> {
+    fn pull_masked(&self, b: &Body, gmask: u32, d: &NavDef, cells: &[usize], goal: Pt) -> Vec<Pt> {
         let mut out = vec![];
         let mut from = 0;
         let mut i = 1;
         while i < cells.len() {
-            if !self.plain(b, self.centre(cells[from]), self.centre(cells[i])) {
+            if !self.plain_masked(b, gmask, d, self.centre(cells[from]), self.centre(cells[i])) {
                 out.push(self.centre(cells[i - 1]));
                 from = i - 1;
                 if self.obstacle(b, cells[i]) {
@@ -361,12 +427,12 @@ impl Nav {
     }
 
     /// a straight walk with nothing to cross
-    fn plain(&self, b: &Body, a: Pt, c: Pt) -> bool {
+    fn plain_masked(&self, b: &Body, gmask: u32, d: &NavDef, a: Pt, c: Pt) -> bool {
         let k = (geom::dist(a, c) / (self.cell * 0.5)).ceil().max(1.0) as usize;
         let side = geom::mul(geom::perp(geom::norm(geom::sub(c, a))), b.t.radius);
         (0..=k).all(|i| {
             let p = geom::lerp(a, c, i as f64 / k as f64);
-            [p, geom::add(p, side), geom::sub(p, side)].iter().all(|q| self.cell_at(*q).is_some_and(|x| self.cost(b, x) == Some(1.0)))
+            [p, geom::add(p, side), geom::sub(p, side)].iter().all(|q| self.cell_at(*q).is_some_and(|x| self.cost_masked(b, gmask, d, x) == Some(1.0)))
         })
     }
 }

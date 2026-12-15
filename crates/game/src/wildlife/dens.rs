@@ -9,7 +9,6 @@
 use super::{KindDef, SpeciesDef, WildlifeDef, M2_PER_HA};
 use crate::body::CM;
 use crate::grid::pass::Walker;
-use crate::grid::raster::cells_near;
 use crate::grid::Grid;
 use crate::rng::{apportion, Rng};
 use crate::route::reach::Reach;
@@ -69,16 +68,50 @@ fn node_of(route: &Route, kind: &str, from: &str) -> Option<usize> {
     route.nodes.iter().position(|n| n.kind == kind && n.from == from)
 }
 
+fn any_near(f: &crate::grid::raster::Frame, k: usize, p: Pt, radius: f64, mut pred: impl FnMut(usize) -> bool) -> bool {
+    if radius <= 0.0 {
+        return false;
+    }
+    let rad = (radius / f.cell).ceil() as i64;
+    let r2 = radius * radius;
+    let (ci, cj) = f.ij(k);
+    for dj in -rad..=rad {
+        for di in -rad..=rad {
+            if let Some(m) = f.k(ci + di, cj + dj) {
+                let q = f.centre(m);
+                let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+                if dx * dx + dy * dy <= r2 && pred(m) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 struct Hosts<'a> {
     map: &'a Map,
     g: &'a Grid,
-    route: &'a Route,
+    node_idx: std::collections::HashMap<(&'a str, &'a str), usize>,
     w: &'a WildlifeDef,
     food: Vec<Pt>,
     open: Vec<String>,
 }
 
-impl Hosts<'_> {
+impl<'a> Hosts<'a> {
+    fn new(map: &'a Map, g: &'a Grid, route: &'a Route, w: &'a WildlifeDef, food: Vec<Pt>, open: Vec<String>) -> Self {
+        let mut node_idx = std::collections::HashMap::with_capacity(route.nodes.len());
+        for (i, n) in route.nodes.iter().enumerate() {
+            node_idx.entry((n.kind.as_str(), n.from.as_str())).or_insert(i);
+        }
+        Hosts { map, g, node_idx, w, food, open }
+    }
+
+    #[inline]
+    fn node_of(&self, kind: &str, from: &str) -> Option<usize> {
+        self.node_idx.get(&(kind, from)).copied()
+    }
+
     fn ground(&self, q: Pt) -> f64 {
         self.map.terrain.as_ref().map(|t| t.at(q)).unwrap_or(0.0)
     }
@@ -93,7 +126,7 @@ impl Hosts<'_> {
                     if !s.roof_on.contains(&b.kind) || b.eave < kd.min_eave_m || self.open.contains(&b.kind) {
                         continue;
                     }
-                    let Some(roof) = node_of(self.route, "roof", &format!("building:{bi}")) else { continue };
+                    let Some(roof) = self.node_of("roof", &format!("building:{bi}")) else { continue };
                     for (m, o, l) in walls(&b.rings) {
                         if l >= ent {
                             out.push(Cand { p: m, z: self.ground(m) + b.eave - kd.below_eave_m, facing: o, from: format!("building:{bi}"), access: Access::Node(roof), score: 0.0 });
@@ -103,7 +136,7 @@ impl Hosts<'_> {
             }
             "chimney" => {
                 for (bi, b) in map.buildings.iter().enumerate() {
-                    let Some(roof) = node_of(self.route, "roof", &format!("building:{bi}")) else { continue };
+                    let Some(roof) = self.node_of("roof", &format!("building:{bi}")) else { continue };
                     for e in b.elements.iter().filter(|e| e.kind == "chimney") {
                         out.push(Cand { p: e.p, z: self.ground(e.p) + e.z + e.size[2], facing: [0.0, 0.0], from: format!("building:{bi}"), access: Access::Node(roof), score: 0.0 });
                     }
@@ -125,7 +158,7 @@ impl Hosts<'_> {
                         if hi < lo {
                             continue;
                         }
-                        let Some(n) = node_of(self.route, "tree", &format!("tree:{ti}")) else { continue };
+                        let Some(n) = self.node_of("tree", &format!("tree:{ti}")) else { continue };
                         (rng.range(lo, hi), Access::Node(n))
                     };
                     out.push(Cand { p, z: self.ground(t.p) + z, facing, from: format!("tree:{ti}"), access, score: t.height });
@@ -137,7 +170,7 @@ impl Hosts<'_> {
                     if t.height < d.min_tree_height_m {
                         continue;
                     }
-                    let Some(n) = node_of(self.route, "tree", &format!("tree:{ti}")) else { continue };
+                    let Some(n) = self.node_of("tree", &format!("tree:{ti}")) else { continue };
                     let z = (t.height * d.height_of_tree).min(d.highest_m);
                     out.push(Cand { p: t.p, z: self.ground(t.p) + z, facing: [0.0, 0.0], from: format!("tree:{ti}"), access: Access::Node(n), score: t.height });
                 }
@@ -253,16 +286,14 @@ impl Hosts<'_> {
                     continue;
                 }
                 let p = f.centre(k);
-                let mut clear = true;
-                cells_near(f, p, kd.building_clear_m, |m| clear &= g.bld[m] == 0);
-                cells_near(f, p, kd.way_clear_m, |m| clear &= !g.road[m]);
-                cells_near(f, p, kd.fence_clear_m, |m| clear &= g.bar[m] == 0);
-                cells_near(f, p, kd.prop_clear_m, |m| clear &= g.top[m] <= 0.0);
-                if !clear {
+                if any_near(f, k, p, kd.building_clear_m, |m| g.bld[m] != 0)
+                    || any_near(f, k, p, kd.way_clear_m, |m| g.road[m])
+                    || any_near(f, k, p, kd.fence_clear_m, |m| g.bar[m] != 0)
+                    || any_near(f, k, p, kd.prop_clear_m, |m| g.top[m] > 0.0)
+                {
                     continue;
                 }
-                let mut cover = false;
-                cells_near(f, p, kd.cover_reach_m, |m| cover |= g.cover[m] > 0.0 || self.map.barriers.get((g.bar[m] as usize).wrapping_sub(1)).is_some_and(|b| b.kind == "hedge"));
+                let cover = any_near(f, k, p, kd.cover_reach_m, |m| g.cover[m] > 0.0 || self.map.barriers.get((g.bar[m] as usize).wrapping_sub(1)).is_some_and(|b| b.kind == "hedge"));
                 if s.needs_cover && !cover {
                     continue;
                 }
@@ -291,31 +322,52 @@ pub fn run(c: &mut Ctx, w: &WildlifeDef) -> Result<()> {
     let food: Vec<Pt> = c.layer.things.iter().filter(|t| food_kinds.contains(&t.kind)).map(|t| t.p).collect();
     let open = crate::grid::gd()?.open_buildings;
     let route = c.layer.route.clone();
-    let hosts = Hosts { map, g, route: &route, w, food, open };
+    use rayon::prelude::*;
+    let hosts = Hosts::new(map, g, &route, w, food, open);
     let ha = (2.0 * map.meta.half_size).powi(2) / M2_PER_HA;
     let mut dens: Vec<Den> = vec![];
     let mut unreachable: BTreeMap<String, usize> = BTreeMap::new();
     let mut short: Vec<String> = vec![];
     let present: Vec<&SpeciesDef> = w.species.iter().filter(|s| c.layer.species.iter().any(|p| p.species == s.name && p.present)).collect();
-    for s in present {
+    // precompute per-species Reach, main component, and deterministic ground candidates in parallel
+    let prepped: Vec<(Reach, Option<usize>, BTreeMap<String, Vec<Cand>>)> = present
+        .par_iter()
+        .map(|s| {
+            let b = &bodies[&s.name];
+            let walker = Walker::new(g, b, map, &private);
+            let mut reach = Reach::new(&walker, &route, snap);
+            let mut size: BTreeMap<usize, usize> = BTreeMap::new();
+            for k in 0..g.f.len() {
+                if let Some(set) = reach.of_cell(k) {
+                    *size.entry(set).or_default() += 1;
+                }
+            }
+            let main = size.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))).map(|x| *x.0);
+            let mut grounds = BTreeMap::new();
+            if main.is_some() {
+                for kind in s.kinds.keys() {
+                    if let Some(kd) = w.kind.get(kind) {
+                        if kd.host == "ground" {
+                            grounds.insert(kind.clone(), hosts.ground_cands(s, kd));
+                        }
+                    }
+                }
+            }
+            (reach, main, grounds)
+        })
+        .collect();
+    for (s, (mut reach, main, mut grounds)) in present.into_iter().zip(prepped) {
         let mut rng = Rng::new(c.layer.seed, &format!("wildlife/dens/{}", s.name));
         let b = &bodies[&s.name];
         let walker = Walker::new(g, b, map, &private);
-        let mut reach = Reach::new(&walker, &route, snap);
-        let mut size: BTreeMap<usize, usize> = BTreeMap::new();
-        for k in 0..g.f.len() {
-            if let Some(set) = reach.of_cell(k) {
-                *size.entry(set).or_default() += 1;
-            }
-        }
-        let Some(main) = size.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))).map(|x| *x.0) else { continue };
+        let Some(main) = main else { continue };
         let kinds: Vec<(&String, f64)> = s.kinds.iter().map(|(k, v)| (k, *v)).collect();
         let total: f64 = kinds.iter().map(|k| k.1).sum::<f64>() * ha * s.sites_per_hectare;
         let wanted = apportion(total.round() as usize, &kinds.iter().map(|k| k.1).collect::<Vec<_>>());
         let first = dens.len();
         for ((kind, _), n) in kinds.iter().zip(wanted) {
             let Some(kd) = w.kind.get(*kind) else { anyhow::bail!("defs/game/wildlife.toml: {} names den kind {kind}, which has no [kind.{kind}]", s.name) };
-            let mut cands = hosts.candidates(s, kd, &mut rng);
+            let mut cands = if let Some(gc) = grounds.remove(*kind) { gc } else { hosts.candidates(s, kd, &mut rng) };
             rng.shuffle(&mut cands);
             cands.truncate(w.max_candidates);
             cands.sort_by(|a, b| b.score.total_cmp(&a.score));

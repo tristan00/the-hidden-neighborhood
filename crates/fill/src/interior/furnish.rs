@@ -24,7 +24,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let mut check = Check::new(c.map);
     let mut placed = BTreeMap::new();
     for row in &d.row {
-        let got = place::place_row(c, row, &mut check, &placed)?;
+        let got = place::place_row(c, row, &mut check, None, &placed)?;
         placed.entry(row.name.clone()).or_insert_with(Vec::new).extend(got);
     }
     Ok(())

@@ -134,13 +134,19 @@ pub fn bbox<'a>(pts: impl IntoIterator<Item = &'a Pt>) -> (Pt, Pt) {
     pts.into_iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]))
 }
 
+/// a ring without its closing repeat (zero-allocation slice)
+#[inline]
+pub fn open_ring_slice(r: &[Pt]) -> &[Pt] {
+    if r.len() > 1 && r.first() == r.last() {
+        &r[..r.len() - 1]
+    } else {
+        r
+    }
+}
+
 /// a ring without its closing repeat
 pub fn open_ring(r: &[Pt]) -> Vec<Pt> {
-    let mut v = r.to_vec();
-    if v.len() > 1 && v.first() == v.last() {
-        v.pop();
-    }
-    v
+    open_ring_slice(r).to_vec()
 }
 
 /// the signed smallest difference a - b between two angles in radians, in -pi..pi
