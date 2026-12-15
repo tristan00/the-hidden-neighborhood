@@ -176,20 +176,35 @@ pub fn follow(
     let (left, top) = (side * 0.5 - mid[0], side * 0.5 - mid[1]);
     let hud_on = hud_visible.is_none_or(|h| h.0);
     let hide = (plan.big && modal) || (!plan.big && !hud_on);
+    let want_disp = if hide { Display::None } else { Display::Flex };
+    let (bl, bt, bs) = (Val::Px(box_left as f32), Val::Px(box_top as f32), Val::Px(side as f32));
     for mut n in &mut inset {
-        n.display = if hide { Display::None } else { Display::Flex };
-        (n.left, n.top, n.width, n.height) = (Val::Px(box_left as f32), Val::Px(box_top as f32), Val::Px(side as f32), Val::Px(side as f32));
+        if n.display != want_disp || n.left != bl || n.top != bt || n.width != bs || n.height != bs {
+            (n.display, n.left, n.top, n.width, n.height) = (want_disp, bl, bt, bs, bs);
+        }
     }
+    let (il, it, iw) = (Val::Px(left as f32), Val::Px(top as f32), Val::Px(full as f32));
     for mut n in &mut image {
-        (n.left, n.top, n.width, n.height) = (Val::Px(left as f32), Val::Px(top as f32), Val::Px(full as f32), Val::Px(full as f32));
+        if n.left != il || n.top != it || n.width != iw || n.height != iw {
+            (n.left, n.top, n.width, n.height) = (il, it, iw, iw);
+        }
     }
     let half = d.arrow_px * 0.5;
+    let (al, at_top) = (Val::Px((left + at[0] - half) as f32), Val::Px((top + at[1] - half) as f32));
+    let rot = Rot2::degrees(view.cam.yaw as f32);
     for (mut n, mut t) in &mut arrow {
-        (n.left, n.top) = (Val::Px((left + at[0] - half) as f32), Val::Px((top + at[1] - half) as f32));
-        t.rotation = Rot2::degrees(view.cam.yaw as f32);
+        if n.left != al || n.top != at_top {
+            (n.left, n.top) = (al, at_top);
+        }
+        if t.rotation != rot {
+            t.rotation = rot;
+        }
     }
-    let hover_prefix = if plan.big && !hide {
-        win.and_then(|w| cursor_in_ui(w, settings.ui_scale))
+    let show_hint = plan.big && !hide;
+    let hint_disp = if show_hint { Display::Flex } else { Display::None };
+    let hint_text = if show_hint {
+        let hover_prefix = win
+            .and_then(|w| cursor_in_ui(w, settings.ui_scale))
             .and_then(|c| to_map(c, r, plan.shown))
             .map(|p| {
                 let (dx, dy) = (p[0] - view.cam.x, p[1] - view.cam.y);
@@ -197,22 +212,26 @@ pub fn follow(
                 let dir = compass(bearing(dx.atan2(dy).to_degrees()));
                 format!("{dist:.0} m {dir} · ")
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if play.is_some() {
+            let p = &defs.play;
+            format!("{hover_prefix}click map to walk · {} goal · {} followed · {} seat · {} rival · {} contested · {} viewpoint · {} or Esc closes", p.icon_goal, p.icon_follow, p.icon_seat, p.icon_rival_seat, p.icon_contested, p.icon_view, settings.label("map"))
+        } else {
+            format!("{hover_prefix}click map to glide there · {} or Esc or click outside closes", settings.label("map"))
+        }
     } else {
         String::new()
     };
-    let hint_text = if play.is_some() {
-        let p = &defs.play;
-        format!("{hover_prefix}click map to walk · {} goal · {} followed · {} seat · {} rival · {} contested · {} viewpoint · {} or Esc closes", p.icon_goal, p.icon_follow, p.icon_seat, p.icon_rival_seat, p.icon_contested, p.icon_view, settings.label("map"))
-    } else {
-        format!("{hover_prefix}click map to glide there · {} or Esc or click outside closes", settings.label("map"))
-    };
     for (mut n, children) in &mut hint {
-        n.display = if plan.big && !hide { Display::Flex } else { Display::None };
-        for c in children.iter() {
-            if let Ok(mut t) = texts.get_mut(c) {
-                if t.0 != hint_text {
-                    t.0 = hint_text.clone();
+        if n.display != hint_disp {
+            n.display = hint_disp;
+        }
+        if show_hint {
+            for c in children.iter() {
+                if let Ok(mut t) = texts.get_mut(c) {
+                    if t.0 != hint_text {
+                        t.0 = hint_text.clone();
+                    }
                 }
             }
         }

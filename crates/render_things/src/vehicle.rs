@@ -77,11 +77,16 @@ impl Def {
         self.palette[(h * self.palette.len() as f64) as usize % self.palette.len()]
     }
 
-    /// a vehicle of a size (length, width, height) at a place and compass heading (radians), the
-    /// body by its length, in a palette colour (a moving vehicle of the game's traffic)
-    pub fn of(&self, p: Pt, heading: f64, size: [f64; 3]) -> Vehicle {
+    /// number of distinct automotive palette colours available for moving traffic instancing
+    pub fn palette_len(&self) -> usize {
+        self.palette.len().max(1)
+    }
+
+    /// local-space vehicle of a size at the origin facing north with a stable palette colour slot
+    pub fn of_slot(&self, size: [f64; 3], slot: usize) -> Vehicle {
         let body = self.by_length.iter().find(|(l, _)| size[0] < *l).map_or(&self.longer, |(_, b)| b).clone();
-        Vehicle { p, heading, length: size[0], width: size[1], height: size[2], body, colour: self.pick_colour(p, heading) }
+        let colour = if self.palette.is_empty() { self.colour } else { self.palette[slot % self.palette.len()] };
+        Vehicle { p: [0.0, 0.0], heading: 0.0, length: size[0], width: size[1], height: size[2], body, colour }
     }
 }
 

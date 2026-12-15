@@ -138,43 +138,62 @@ fn puff(b: &mut Builder, p: Pt, r: f64, z0: f64, z1: f64, sides: usize, phase: f
 }
 
 pub fn draw(b: &mut Builder, map: &Map, plant: &dyn Fn(&str) -> bool, season: crate::Season) -> Result<()> {
+    use rayon::prelude::*;
     let d: Def = map::defs::load("render/shrubs")?;
     let pal: Palette = map::defs::load("render/palette")?;
-    let ground_at = |b: &Builder, p: Pt| b.ground().map(|g| g.at(p));
-    for (si, s) in map.shrubs.iter().enumerate() {
-        if s.height <= 0.0 {
-            continue;
-        }
-        let shrub_col = vary_leaf(pal.shrub, frac(si as f64 * d.r2[0]), frac(si as f64 * d.r2[1]));
-        for poly in polygons(&s.rings) {
-            let rings: Vec<Vec<Pt>> = poly.iter().map(|r| r.to_vec()).collect();
-            let bb = bbox(&rings);
-            let area: f64 = (bb[2] - bb[0]) * (bb[3] - bb[1]);
-            let pitch = d.pitch.max((area / d.most as f64).sqrt());
-            let mut k = 0usize;
-            let mut y = bb[1] + pitch / 2.0;
-            let mut row = 0;
-            while y < bb[3] {
-                // rows offset by half a pitch (a hexagonal packing)
-                let mut x = bb[0] + pitch / 2.0 * (1.0 + (row % 2) as f64);
-                while x < bb[2] {
-                    let q0 = frac(k as f64 * d.r2[0]);
-                    let q1 = frac(k as f64 * d.r2[1]);
-                    let jitter = [(q0 - 0.5) * pitch / 2.0, (q1 - 0.5) * pitch / 2.0];
-                    let p = [x + jitter[0], y + jitter[1]];
-                    if inside(&rings, p) {
-                        let h = s.height * (1.0 - d.vary * frac(k as f64 * d.r2[0] + d.r2[1]));
-                        let col = vary_leaf(shrub_col, q1, frac((si + k) as f64 * d.r2[0]));
-                        b.stand(ground_at(b, p));
-                        puff(b, p, pitch * d.overlap, 0.0, h, d.sides, (q0 + q1) * TAU, col);
-                    }
-                    k += 1;
-                    x += pitch;
+    let ground = b.ground().cloned();
+    let chunk_size = 32usize;
+    let batches: Vec<Vec<render_kit::Piece>> = map
+        .shrubs
+        .par_chunks(chunk_size)
+        .enumerate()
+        .map(|(ci, slice)| {
+            let mut lb = Builder::new(ground.clone());
+            let base_idx = ci * chunk_size;
+            for (offset, s) in slice.iter().enumerate() {
+                if s.height <= 0.0 {
+                    continue;
                 }
-                row += 1;
-                // rows an equilateral triangle's height apart: pitch times sqrt(1 - 1/4)
-                y += pitch * (1.0f64 - 0.5 * 0.5).sqrt();
+                let si = base_idx + offset;
+                let shrub_col = vary_leaf(pal.shrub, frac(si as f64 * d.r2[0]), frac(si as f64 * d.r2[1]));
+                for poly in polygons(&s.rings) {
+                    let rings: Vec<Vec<Pt>> = poly.iter().map(|r| r.to_vec()).collect();
+                    let bb = bbox(&rings);
+                    let area: f64 = (bb[2] - bb[0]) * (bb[3] - bb[1]);
+                    let pitch = d.pitch.max((area / d.most as f64).sqrt());
+                    let mut k = 0usize;
+                    let mut y = bb[1] + pitch / 2.0;
+                    let mut row = 0;
+                    while y < bb[3] {
+                        // rows offset by half a pitch (a hexagonal packing)
+                        let mut x = bb[0] + pitch / 2.0 * (1.0 + (row % 2) as f64);
+                        while x < bb[2] {
+                            let q0 = frac(k as f64 * d.r2[0]);
+                            let q1 = frac(k as f64 * d.r2[1]);
+                            let jitter = [(q0 - 0.5) * pitch / 2.0, (q1 - 0.5) * pitch / 2.0];
+                            let p = [x + jitter[0], y + jitter[1]];
+                            if inside(&rings, p) {
+                                let h = s.height * (1.0 - d.vary * frac(k as f64 * d.r2[0] + d.r2[1]));
+                                let col = vary_leaf(shrub_col, q1, frac((si + k) as f64 * d.r2[0]));
+                                lb.stand(ground.as_ref().map(|g| g.at(p)));
+                                puff(&mut lb, p, pitch * d.overlap, 0.0, h, d.sides, (q0 + q1) * TAU, col);
+                            }
+                            k += 1;
+                            x += pitch;
+                        }
+                        row += 1;
+                        // rows an equilateral triangle's height apart: pitch times sqrt(1 - 1/4)
+                        y += pitch * (1.0f64 - 0.5 * 0.5).sqrt();
+                    }
+                }
             }
+            lb.stand(None);
+            lb.finish()
+        })
+        .collect();
+    for pieces in batches {
+        for p in pieces {
+            b.add(p);
         }
     }
     for (bi, br) in map.barriers.iter().enumerate().filter(|(_, br)| plant(&br.form)) {

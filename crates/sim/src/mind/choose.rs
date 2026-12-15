@@ -120,11 +120,20 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
                 return None;
             }
             let now = sim.now();
-            let rad = kingdom::def().claim_radius_m;
+            let rad2 = kingdom::def().claim_radius_m * kingdom::def().claim_radius_m;
             let fresh: Vec<Pt> = ring
                 .iter()
                 .copied()
-                .filter(|p| !sim.marks.iter().any(|m| m.kingdom == ki && m.strength(now) > 0.0 && geom::dist(m.p, *p) <= rad))
+                .filter(|p| {
+                    !sim.marks.iter().any(|m| {
+                        if m.kingdom != ki {
+                            return false;
+                        }
+                        let dx = m.p[0] - p[0];
+                        let dy = m.p[1] - p[1];
+                        dx * dx + dy * dy <= rad2 && m.strength(now) > 0.0
+                    })
+                })
                 .collect();
             let pool = if fresh.is_empty() { ring } else { &fresh };
             Some(Target::Point(pool[rng.below(pool.len())]))
@@ -228,8 +237,10 @@ pub fn think(sim: &mut Sim, i: usize) {
     let table = &def().activity;
     let m = &sim.agents[i].mind;
     let going = m.act.filter(|_| !(m.until.is_some_and(|u| now >= u) || (m.walker.is_none() && m.until.is_none())));
-    let rows: Vec<usize> = (0..table.len()).filter(|k| holds(sim, i, *k, &table[*k])).collect();
-    for k in rows {
+    for k in 0..table.len() {
+        if !holds(sim, i, k, &table[k]) {
+            continue;
+        }
         if going == Some(k) {
             return;
         }

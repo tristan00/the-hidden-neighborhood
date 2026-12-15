@@ -252,29 +252,56 @@ fn derived(w: &World, d: &Def, lots: &mut Vec<LotW>, free: &MultiPolygon, houses
     for b in (0..w.bld.len()).filter(|b| !houses.contains(b)) {
         idx.add_mp(&w.bld[b].poly, usize::MAX);
     }
+    use rayon::prelude::*;
     let r = free.bounding_rect().unwrap();
     let c = d.derived.cell;
     let (nx, ny) = (((r.max().x - r.min().x) / c).ceil() as usize, ((r.max().y - r.min().y) / c).ceil() as usize);
     let (x0, y0) = (r.min().x, r.min().y);
     let mut label = vec![usize::MAX; nx * ny];
-    for j in 0..ny {
-        for i in 0..nx {
-            let p = P { x: x0 + (i as f64 + 0.5) * c, y: y0 + (j as f64 + 0.5) * c };
+    label.par_chunks_mut(nx).enumerate().for_each(|(j, row)| {
+        let y = y0 + (j as f64 + 0.5) * c;
+        for (i, slot) in row.iter_mut().enumerate() {
+            let p = P { x: x0 + (i as f64 + 0.5) * c, y };
             if let Some((_, _, t)) = idx.near(p, d.derived.max_dist) {
-                label[j * nx + i] = t;
+                *slot = t;
+            }
+        }
+    });
+    // compute per-house cell bounding boxes once in O(nx * ny) so each house only scans its own cells
+    let mut h_bb: Vec<[usize; 4]> = vec![[usize::MAX, usize::MAX, 0, 0]; houses.len()];
+    for j in 0..ny {
+        let row = &label[j * nx..(j + 1) * nx];
+        for (i, &k) in row.iter().enumerate() {
+            if k < houses.len() {
+                let bb = &mut h_bb[k];
+                bb[0] = bb[0].min(i);
+                bb[1] = bb[1].min(j);
+                bb[2] = bb[2].max(i);
+                bb[3] = bb[3].max(j);
             }
         }
     }
+    let shapes: Vec<Option<MultiPolygon>> = houses
+        .par_iter()
+        .enumerate()
+        .map(|(k, &b)| {
+            let bb = h_bb[k];
+            let cell = if bb[0] <= bb[2] {
+                let (snx, sny) = (bb[2] - bb[0] + 1, bb[3] - bb[1] + 1);
+                gx::grid_region(snx, sny, x0 + bb[0] as f64 * c, y0 + bb[1] as f64 * c, c, |di, dj| label[(bb[1] + dj) * nx + (bb[0] + di)] == k)
+            } else {
+                gx::empty()
+            };
+            let mut a = gx::inter(&cell, free);
+            // keep the piece that holds the house
+            a.0.retain(|p| p.intersects(&w.bld[b].poly));
+            let a = gx::union_all(&[a, gx::inter(&w.bld[b].poly, free)]);
+            (a.unsigned_area() >= d.derived.min_area).then_some(a)
+        })
+        .collect();
     let mut n = 0;
-    for (k, &b) in houses.iter().enumerate() {
-        let cell = gx::grid_region(nx, ny, x0, y0, c, |i, j| label[j * nx + i] == k);
-        let mut a = gx::inter(&cell, free);
-        // keep the piece that holds the house
-        a.0.retain(|p| p.intersects(&w.bld[b].poly));
-        let a = gx::union_all(&[a, gx::inter(&w.bld[b].poly, free)]);
-        if a.unsigned_area() < d.derived.min_area {
-            continue;
-        }
+    for (&b, shape) in houses.iter().zip(shapes) {
+        let Some(a) = shape else { continue };
         let id = lots.len();
         let mut l = LotW::new(id, a, "derived", "");
         l.flag("derived_lot");

@@ -7,7 +7,6 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{AttributeQuantization, Indices, MeshAttributeCompressionFlags, MeshCompressionArgs, PrimitiveTopology};
 use bevy::prelude::*;
-use std::collections::HashMap;
 
 /// a triangle list's vertices, three a triangle
 pub struct Vertices {
@@ -19,11 +18,72 @@ pub struct Vertices {
     pub wear: Vec<[f32; 2]>,
 }
 
+#[inline]
+fn mix(h: u64, a: f32, b: f32) -> u64 {
+    let w = (a.to_bits() as u64) | ((b.to_bits() as u64) << 32);
+    (h.rotate_left(5) ^ w).wrapping_mul(0x517cc1b727220a95)
+}
+
+#[inline]
+fn vertex_hash(v: &Vertices, k: usize) -> u64 {
+    let p = v.positions[k];
+    let nm = v.normals[k];
+    let uv = v.uvs[k];
+    let tg = v.tangents[k];
+    let co = v.colours[k];
+    let wr = v.wear[k];
+    let mut h = 0u64;
+    h = mix(h, p[0], p[1]);
+    h = mix(h, p[2], nm[0]);
+    h = mix(h, nm[1], nm[2]);
+    h = mix(h, uv[0], uv[1]);
+    h = mix(h, tg[0], tg[1]);
+    h = mix(h, tg[2], tg[3]);
+    h = mix(h, co[0], co[1]);
+    h = mix(h, co[2], co[3]);
+    h = mix(h, wr[0], wr[1]);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xff51afd7ed558ccd);
+    h ^ (h >> 33)
+}
+
+#[inline]
+fn same_vertex(v: &Vertices, a: usize, out: &Vertices, b: usize) -> bool {
+    let (pa, pb) = (v.positions[a], out.positions[b]);
+    if pa[0].to_bits() != pb[0].to_bits() || pa[1].to_bits() != pb[1].to_bits() || pa[2].to_bits() != pb[2].to_bits() {
+        return false;
+    }
+    let (na, nb) = (v.normals[a], out.normals[b]);
+    if na[0].to_bits() != nb[0].to_bits() || na[1].to_bits() != nb[1].to_bits() || na[2].to_bits() != nb[2].to_bits() {
+        return false;
+    }
+    let (ua, ub) = (v.uvs[a], out.uvs[b]);
+    if ua[0].to_bits() != ub[0].to_bits() || ua[1].to_bits() != ub[1].to_bits() {
+        return false;
+    }
+    let (ta, tb) = (v.tangents[a], out.tangents[b]);
+    if ta[0].to_bits() != tb[0].to_bits() || ta[1].to_bits() != tb[1].to_bits() || ta[2].to_bits() != tb[2].to_bits() || ta[3].to_bits() != tb[3].to_bits() {
+        return false;
+    }
+    let (ca, cb) = (v.colours[a], out.colours[b]);
+    if ca[0].to_bits() != cb[0].to_bits() || ca[1].to_bits() != cb[1].to_bits() || ca[2].to_bits() != cb[2].to_bits() || ca[3].to_bits() != cb[3].to_bits() {
+        return false;
+    }
+    let (wa, wb) = (v.wear[a], out.wear[b]);
+    wa[0].to_bits() == wb[0].to_bits() && wa[1].to_bits() == wb[1].to_bits()
+}
+
 /// the mesh with each distinct vertex once and the triangles as indices
 pub fn indexed(v: &Vertices) -> Packed {
+    const EMPTY: u64 = u64::MAX;
     let n = v.positions.len();
-    let mut seen: HashMap<[u32; 18], u32> = HashMap::with_capacity(n);
-    let cap = n / 2;
+    let cap = (n * 2) / 3 + 1;
+    // compact open-addressing table: each slot holds `(tag32 << 32) | out_idx` (8 B vs ~80 B for
+    // storing 72-byte vertex keys inline in a HashMap)
+    let mut table_len = (cap.max(8) * 2).next_power_of_two();
+    let mut table = vec![EMPTY; table_len];
+    let mut mask = table_len - 1;
+    let mut grow_at = (table_len * 7) / 10;
     let mut out = Vertices {
         positions: Vec::with_capacity(cap),
         normals: Vec::with_capacity(cap),
@@ -34,29 +94,46 @@ pub fn indexed(v: &Vertices) -> Packed {
     };
     let mut indices = Vec::with_capacity(n);
     for k in 0..n {
-        let p = v.positions[k];
-        let nm = v.normals[k];
-        let uv = v.uvs[k];
-        let tg = v.tangents[k];
-        let co = v.colours[k];
-        let wr = v.wear[k];
-        let key: [u32; 18] = [
-            p[0].to_bits(), p[1].to_bits(), p[2].to_bits(),
-            nm[0].to_bits(), nm[1].to_bits(), nm[2].to_bits(),
-            uv[0].to_bits(), uv[1].to_bits(),
-            tg[0].to_bits(), tg[1].to_bits(), tg[2].to_bits(), tg[3].to_bits(),
-            co[0].to_bits(), co[1].to_bits(), co[2].to_bits(), co[3].to_bits(),
-            wr[0].to_bits(), wr[1].to_bits(),
-        ];
-        let i = *seen.entry(key).or_insert_with(|| {
-            out.positions.push(p);
-            out.normals.push(nm);
-            out.uvs.push(uv);
-            out.tangents.push(tg);
-            out.colours.push(co);
-            out.wear.push(wr);
-            out.positions.len() as u32 - 1
-        });
+        if out.positions.len() >= grow_at {
+            table_len *= 2;
+            mask = table_len - 1;
+            grow_at = (table_len * 7) / 10;
+            let mut next = vec![EMPTY; table_len];
+            for idx in 0..out.positions.len() {
+                let h = vertex_hash(&out, idx);
+                let tag = h & 0xffff_ffff_0000_0000;
+                let mut slot = (h as usize) & mask;
+                while next[slot] != EMPTY {
+                    slot = (slot + 1) & mask;
+                }
+                next[slot] = tag | (idx as u64);
+            }
+            table = next;
+        }
+        let h = vertex_hash(v, k);
+        let tag = h & 0xffff_ffff_0000_0000;
+        let mut slot = (h as usize) & mask;
+        let i = loop {
+            let entry = table[slot];
+            if entry == EMPTY {
+                let idx = out.positions.len() as u32;
+                out.positions.push(v.positions[k]);
+                out.normals.push(v.normals[k]);
+                out.uvs.push(v.uvs[k]);
+                out.tangents.push(v.tangents[k]);
+                out.colours.push(v.colours[k]);
+                out.wear.push(v.wear[k]);
+                table[slot] = tag | (idx as u64);
+                break idx;
+            }
+            if (entry & 0xffff_ffff_0000_0000) == tag {
+                let idx = entry as u32;
+                if same_vertex(v, k, &out, idx as usize) {
+                    break idx;
+                }
+            }
+            slot = (slot + 1) & mask;
+        };
         indices.push(i);
     }
     Packed { v: out, indices }

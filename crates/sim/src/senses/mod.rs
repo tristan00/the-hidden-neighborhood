@@ -256,11 +256,11 @@ impl Senses {
     /// all, up to 1 plainly (the target's size over the smallest size it would be seen at, capped)
     pub fn sight(&self, solids: &Solids, eye: Pt, eye_z: f64, yaw: f64, who: &Traits, t: &Seen, lux: f64) -> f64 {
         let s = &def().sight;
-        let dist = geom::dist(eye, t.p).max(who.radius);
         let off = geom::angle_gap(geom::yaw_of(geom::sub(t.p, eye)), yaw).abs();
         if off > who.field {
             return 0.0;
         }
+        let dist = geom::dist(eye, t.p).max(who.radius);
         // hidden in a shrub bed lower than the bed, unless close (spatial grid lookup)
         if dist > s.shrub_reveal_m {
             let key = ((t.p[0] / self.shrub_cell).floor() as i64, (t.p[1] / self.shrub_cell).floor() as i64);
@@ -316,9 +316,12 @@ impl Senses {
     }
 
     /// whether a food source at `at` is smelt from `nose`
+    #[inline]
     pub fn smells(who: &Traits, nose: Pt, at: Pt, closed: bool) -> bool {
-        let k = if closed { def().smell.indoor_share } else { 1.0 };
-        geom::dist(nose, at) <= who.smell * k
+        let lim = who.smell * if closed { def().smell.indoor_share } else { 1.0 };
+        let dx = nose[0] - at[0];
+        let dy = nose[1] - at[1];
+        dx * dx + dy * dy <= lim * lim
     }
 }
 

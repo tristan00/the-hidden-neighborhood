@@ -43,8 +43,9 @@ struct Level {
     cover: Vec<f32>,
 }
 
+#[inline]
 fn wrap(i: isize, n: usize) -> usize {
-    i.rem_euclid(n as isize) as usize
+    if n.is_power_of_two() { (i as usize) & (n - 1) } else { i.rem_euclid(n as isize) as usize }
 }
 
 /// how much of the sky above a texel its neighbours' relief leaves open (1 open)
@@ -53,7 +54,7 @@ fn hollows(c: &Canvas, b: &BakeDef) -> Vec<f32> {
     let texel = c.tile[0] / n as f32;
     let dirs = b.hollow_directions.max(1);
     let steps = b.hollow_steps.max(1);
-    // precompute (dx, dy, r) sample offsets once per canvas instead of sin/cos per texel
+    // precompute (dx, dy, 1/r) sample offsets once per canvas instead of sin/cos/hypot per texel
     let offsets: Vec<Vec<(isize, isize, f32)>> = (0..dirs)
         .map(|d| {
             let a = TAU * d as f32 / dirs as f32;
@@ -61,7 +62,7 @@ fn hollows(c: &Canvas, b: &BakeDef) -> Vec<f32> {
             (1..=steps)
                 .map(|s| {
                     let r = b.hollow_reach * s as f32 / steps as f32;
-                    ((ca * r / texel).round() as isize, (sa * r / texel).round() as isize, r)
+                    ((ca * r / texel).round() as isize, (sa * r / texel).round() as isize, 1.0 / r)
                 })
                 .collect()
         })
@@ -76,11 +77,17 @@ fn hollows(c: &Canvas, b: &BakeDef) -> Vec<f32> {
             let h0 = c.height[row + i];
             let mut open = 0.0;
             for ray in &offsets {
-                let mut sin_max: f32 = 0.0;
-                for &(dx, dy, r) in ray {
+                let mut max_slope: f32 = 0.0;
+                for &(dx, dy, inv_r) in ray {
                     let rise = c.height[wrap(j_is + dy, n) * n + wrap(i_is + dx, n)] - h0;
-                    sin_max = sin_max.max(rise / rise.hypot(r));
+                    if rise > 0.0 {
+                        let slope = rise * inv_r;
+                        if slope > max_slope {
+                            max_slope = slope;
+                        }
+                    }
                 }
+                let sin_max = if max_slope > 0.0 { max_slope / (1.0 + max_slope * max_slope).sqrt() } else { 0.0 };
                 open += 1.0 - sin_max;
             }
             out[row + i] = open * inv_dirs;

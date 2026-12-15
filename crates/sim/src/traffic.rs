@@ -44,6 +44,7 @@ pub struct Route {
 
 #[derive(Clone, Debug)]
 pub struct Vehicle {
+    pub id: u32,
     pub route: usize,
     /// distance along the route's line of the vehicle's front (m)
     pub s: f64,
@@ -53,6 +54,7 @@ pub struct Vehicle {
 pub struct Traffic {
     pub routes: Vec<Route>,
     pub vehicles: Vec<Vehicle>,
+    next_id: u32,
     next: Vec<f64>,
     route_bb: Vec<[f64; 4]>,
     route_len: Vec<f64>,
@@ -68,7 +70,7 @@ impl Traffic {
             })
             .collect();
         let route_len = routes.iter().map(|r| geom::line_length(&r.line)).collect();
-        Traffic { routes: routes.to_vec(), vehicles: vec![], next: vec![0.0; routes.len()], route_bb, route_len }
+        Traffic { routes: routes.to_vec(), vehicles: vec![], next_id: 0, next: vec![0.0; routes.len()], route_bb, route_len }
     }
 
     fn kind(&self, r: usize) -> &'static Kind {
@@ -82,6 +84,9 @@ impl Traffic {
 
     /// one tick at local solar `hour`, `now` seconds into the run
     pub fn step(&mut self, solids: &mut Solids, agents: &[Agent], hour: f64, dt: f64, now: f64) {
+        if self.routes.is_empty() && self.vehicles.is_empty() {
+            return;
+        }
         let d = def();
         // spawn on the headway's boundaries
         for r in 0..self.routes.len() {
@@ -92,7 +97,9 @@ impl Traffic {
             let k = self.kind(r);
             let clear = self.vehicles.iter().filter(|v| v.route == r).all(|v| v.s > k.size[0] + d.gap_m);
             if clear {
-                self.vehicles.push(Vehicle { route: r, s: 0.0, v: k.cruise });
+                let id = self.next_id;
+                self.next_id = self.next_id.wrapping_add(1);
+                self.vehicles.push(Vehicle { id, route: r, s: 0.0, v: k.cruise });
             }
             self.next[r] = now + crate::clock::Clock::hour_secs() / rate;
         }

@@ -2,9 +2,35 @@
 //! triangle draped over it: clipped to each grid triangle it crosses, each piece raised by that
 //! triangle's plane.
 
-use crate::plane::clip3;
 use crate::{Pt, P3};
 use std::sync::Arc;
+
+/// stack-allocated convex polygon clipping against half-plane `f(p) >= 0` (at most 8 vertices)
+#[inline]
+fn clip3_stack(src: &[P3], dst: &mut [P3; 8], f: impl Fn(P3) -> f64) -> usize {
+    let n = src.len();
+    if n < 3 {
+        return 0;
+    }
+    let mut len = 0usize;
+    let mut p = src[n - 1];
+    let mut fp = f(p);
+    for &q in src {
+        let fq = f(q);
+        if (fp >= 0.0) != (fq >= 0.0) {
+            let u = fp / (fp - fq);
+            dst[len] = [p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u, p[2] + (q[2] - p[2]) * u];
+            len += 1;
+        }
+        if fq >= 0.0 {
+            dst[len] = q;
+            len += 1;
+        }
+        p = q;
+        fp = fq;
+    }
+    len
+}
 
 /// ground heights at the nodes of a square grid: flat on the two triangles of each cell, split
 /// from its south-west to its north-east corner; z runs along x first, south row first
@@ -77,26 +103,42 @@ impl Grid {
         let j0 = ((lo[1] - y0) / cell).floor().max(0.0) as usize;
         let i1 = (((hi[0] - x0) / cell).ceil().max(0.0) as usize).min(self.nx - 1);
         let j1 = (((hi[1] - y0) / cell).ceil().max(0.0) as usize).min(self.ny - 1);
+        let i_end = i1.max(i0 + 1).min(self.nx - 1);
+        let j_end = j1.max(j0 + 1).min(self.ny - 1);
         let up = |p: P3| [p[0], p[1], p[2] + self.at([p[0], p[1]])];
-        for j in j0..j1.max(j0 + 1).min(self.ny - 1) {
-            for i in i0..i1.max(i0 + 1).min(self.nx - 1) {
-                let (xa, ya) = (x0 + i as f64 * cell, y0 + j as f64 * cell);
-                // below-right of the diagonal, then above-left
-                let halves: [[&dyn Fn(P3) -> f64; 3]; 2] = [
-                    [&|p: P3| p[1] - ya, &|p: P3| xa + cell - p[0], &|p: P3| (p[0] - xa) - (p[1] - ya)],
-                    [&|p: P3| p[0] - xa, &|p: P3| ya + cell - p[1], &|p: P3| (p[1] - ya) - (p[0] - xa)],
-                ];
-                for h in &halves {
-                    let mut poly = vec![a, b, c];
-                    for f in h {
-                        poly = clip3(&poly, *f);
-                        if poly.len() < 3 {
-                            break;
-                        }
-                    }
-                    for k in 1..poly.len().saturating_sub(1) {
-                        out(up(poly[0]), up(poly[k]), up(poly[k + 1]));
-                    }
+        // fast path: triangle lies wholly inside one cell's single half-triangle (zero clipping)
+        if i0 + 1 == i_end && j0 + 1 == j_end {
+            let (xa, ya) = (x0 + i0 as f64 * cell, y0 + j0 as f64 * cell);
+            if lo[0] >= xa && hi[0] <= xa + cell && lo[1] >= ya && hi[1] <= ya + cell {
+                let d0 = (a[0] - xa) - (a[1] - ya);
+                let d1 = (b[0] - xa) - (b[1] - ya);
+                let d2 = (c[0] - xa) - (c[1] - ya);
+                if (d0 >= 0.0 && d1 >= 0.0 && d2 >= 0.0) || (d0 <= 0.0 && d1 <= 0.0 && d2 <= 0.0) {
+                    out(up(a), up(b), up(c));
+                    return;
+                }
+            }
+        }
+        let tri = [a, b, c];
+        let mut buf_a = [[0.0; 3]; 8];
+        let mut buf_b = [[0.0; 3]; 8];
+        for j in j0..j_end {
+            let ya = y0 + j as f64 * cell;
+            for i in i0..i_end {
+                let xa = x0 + i as f64 * cell;
+                // lower-right half of cell
+                let n = clip3_stack(&tri, &mut buf_a, |p| p[1] - ya);
+                let n = clip3_stack(&buf_a[..n], &mut buf_b, |p| xa + cell - p[0]);
+                let n = clip3_stack(&buf_b[..n], &mut buf_a, |p| (p[0] - xa) - (p[1] - ya));
+                for k in 1..n.saturating_sub(1) {
+                    out(up(buf_a[0]), up(buf_a[k]), up(buf_a[k + 1]));
+                }
+                // upper-left half of cell
+                let n = clip3_stack(&tri, &mut buf_a, |p| p[0] - xa);
+                let n = clip3_stack(&buf_a[..n], &mut buf_b, |p| ya + cell - p[1]);
+                let n = clip3_stack(&buf_b[..n], &mut buf_a, |p| (p[1] - ya) - (p[0] - xa));
+                for k in 1..n.saturating_sub(1) {
+                    out(up(buf_a[0]), up(buf_a[k]), up(buf_a[k + 1]));
                 }
             }
         }

@@ -161,17 +161,28 @@ pub fn nearest_kingdom(layer: &GameLayer, p: Pt) -> Option<usize> {
 pub fn controller_at(sim: &Sim, p: Pt) -> Option<usize> {
     let now = sim.now();
     let radius = def().claim_radius_m;
+    let r2 = radius * radius;
     let claimed = sim
         .marks
         .iter()
         .filter_map(|m| {
-            let d = geom::dist(p, m.p);
+            let dx = p[0] - m.p[0];
+            let dy = p[1] - m.p[1];
+            let d2 = dx * dx + dy * dy;
+            if d2 > r2 {
+                return None;
+            }
             let s = m.strength(now);
-            (d <= radius && s > 0.0).then_some((m.kingdom, s, d))
+            (s > 0.0).then_some((m.kingdom, s, d2))
         })
         .max_by(|a, b| a.1.total_cmp(&b.1).then(b.2.total_cmp(&a.2)).then(b.0.cmp(&a.0)))
         .map(|(k, _, _)| k);
-    claimed.or_else(|| kingdom_at(&sim.layer, p))
+    claimed.or_else(|| {
+        sim.layer.kingdoms.iter().enumerate().position(|(k, kg)| {
+            let bb = sim.kingdom_bb.get(k).copied().unwrap_or([f64::MIN, f64::MIN, f64::MAX, f64::MAX]);
+            p[0] >= bb[0] && p[0] <= bb[2] && p[1] >= bb[1] && p[1] <= bb[3] && in_rings(p, &kg.rings)
+        })
+    })
 }
 
 /// 1-based rank of kingdom `k` by influence (descending, ties broken by kingdom index)
@@ -248,7 +259,7 @@ pub(crate) fn effective_mass_indexed(sim: &Sim, i: usize, idx: &crate::mind::per
 
 /// kingdom currently controlling kingdom `k`'s seat point (may be a rival if claimed by scent)
 pub fn seat_controller(sim: &Sim, k: usize) -> Option<usize> {
-    seat_of(&sim.layer, k).and_then(|s| controller_at(sim, s))
+    sim.kingdom_seats.get(k).copied().flatten().and_then(|s| controller_at(sim, s))
 }
 
 /// if kingdom `k`'s seat is currently claimed by a rival scent mark, returns that rival kingdom
@@ -478,12 +489,20 @@ pub fn rival_mark_near(sim: &Sim, i: usize) -> Option<Pt> {
 pub fn at_friendly_den(sim: &Sim, i: usize) -> bool {
     let a = &sim.agents[i];
     let reach = def().stash_reach_m;
-    if let Some(k) = a.kingdom {
-        if seat_of(&sim.layer, k).is_some_and(|s| geom::dist(a.body.p, s) <= reach) {
+    let r2 = reach * reach;
+    let p = a.body.p;
+    if let Some(s) = a.kingdom.and_then(|k| sim.kingdom_seats.get(k).copied().flatten()) {
+        let dx = p[0] - s[0];
+        let dy = p[1] - s[1];
+        if dx * dx + dy * dy <= r2 {
             return true;
         }
     }
-    a.dens.iter().filter_map(|&d| sim.layer.dens.get(d)).any(|d| geom::dist(a.body.p, d.p) <= reach)
+    a.dens.iter().filter_map(|&d| sim.layer.dens.get(d)).any(|d| {
+        let dx = p[0] - d.p[0];
+        let dy = p[1] - d.p[1];
+        dx * dx + dy * dy <= r2
+    })
 }
 
 /// whether agent `i` can bury a scatter-cache here (digging species, carrying food, outdoors on soft ground)
@@ -573,11 +592,17 @@ pub fn eat_from_stash(sim: &mut Sim, i: usize) -> bool {
 /// a rival kingdom whose stocked seat cache agent `i` can currently reach to raid
 pub fn rival_stash_near(sim: &Sim, i: usize) -> Option<usize> {
     let a = &sim.agents[i];
-    let reach = def().stash_reach_m;
+    let r2 = def().stash_reach_m * def().stash_reach_m;
+    let p = a.body.p;
     (0..sim.kingdoms.len())
         .filter(|&k| Some(k) != a.kingdom && sim.kingdoms[k].stash > 0)
-        .filter_map(|k| seat_of(&sim.layer, k).map(|s| (k, geom::dist(a.body.p, s))))
-        .filter(|(_, d)| *d <= reach)
+        .filter_map(|k| {
+            let s = sim.kingdom_seats.get(k).copied().flatten()?;
+            let dx = p[0] - s[0];
+            let dy = p[1] - s[1];
+            let d2 = dx * dx + dy * dy;
+            (d2 <= r2).then_some((k, d2))
+        })
         .min_by(|x, y| x.1.total_cmp(&y.1).then(x.0.cmp(&y.0)))
         .map(|(k, _)| k)
 }
@@ -586,9 +611,15 @@ pub fn rival_stash_near(sim: &Sim, i: usize) -> Option<usize> {
 pub fn find_rival_stash(sim: &Sim, i: usize) -> Option<Pt> {
     let a = &sim.agents[i];
     let my_k = a.kingdom?;
+    let p = a.body.p;
     (0..sim.kingdoms.len())
         .filter(|&k| k != my_k && sim.kingdoms[k].stash > 0)
-        .filter_map(|k| seat_of(&sim.layer, k).map(|s| (s, geom::dist(a.body.p, s))))
+        .filter_map(|k| {
+            let s = sim.kingdom_seats.get(k).copied().flatten()?;
+            let dx = p[0] - s[0];
+            let dy = p[1] - s[1];
+            Some((s, dx * dx + dy * dy))
+        })
         .min_by(|x, y| x.1.total_cmp(&y.1))
         .map(|(s, _)| s)
 }

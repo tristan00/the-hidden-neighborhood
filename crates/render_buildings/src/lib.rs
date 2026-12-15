@@ -92,37 +92,59 @@ pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
 
 /// every building, its walls weathered by the years from their stated year to `year` (the render's)
 pub fn pieces_in(map: &Map, ground: Option<&Grid>, year: Option<i64>) -> Result<Vec<Piece>> {
+    use rayon::prelude::*;
     let d = Defs::load()?;
     let rain = map.season.as_ref().and_then(|s| s.precip_mm);
-    let mut b = Builder::new(ground.cloned());
     unknown(map, &d);
     let kit = element::load()?;
-    let mut unknown_elements = BTreeMap::new();
     let inside: BTreeMap<usize, &map::layers::Interior> = map.interiors.iter().map(|it| (it.building, it)).collect();
-    for (bi, bl) in map.buildings.iter().enumerate() {
-        // the map says what ground the building's heights stand on; its walls reach down to the
-        // lowest ground under its outline
-        let lift = match (ground, bl.ground) {
-            (Some(_), None) => bail!("building {} has no ground on a map with terrain (fill/facade sets it)", bl.id),
-            (_, g) => g,
-        };
-        b.stand(lift);
-        let foot = match (ground, lift) {
-            (Some(g), Some(z)) => bl.rings.iter().flatten().map(|p| g.at(*p)).fold(f64::INFINITY, f64::min) - z,
-            _ => 0.0,
-        };
-        draw(&mut b, bl, &d, foot.min(0.0), d.walls.wear.of(bl.year, year, rain), inside.contains_key(&bi));
-        element::draw(&mut b, bl, &kit, &mut unknown_elements)?;
-        drive::draw(&mut b, bl, &d.openings.drive);
-        if let Some(it) = inside.get(&bi) {
-            interior::draw(&mut b, bl, it, &d);
+    let chunk_size = 16usize;
+    let batches: Vec<(Vec<Piece>, BTreeMap<String, usize>)> = map
+        .buildings
+        .par_chunks(chunk_size)
+        .enumerate()
+        .map(|(ci, slice)| -> Result<(Vec<Piece>, BTreeMap<String, usize>)> {
+            let mut b = Builder::new(ground.cloned());
+            let mut unknown_elements = BTreeMap::new();
+            let base_idx = ci * chunk_size;
+            for (k, bl) in slice.iter().enumerate() {
+                let bi = base_idx + k;
+                // the map says what ground the building's heights stand on; its walls reach down to the
+                // lowest ground under its outline
+                let lift = match (ground, bl.ground) {
+                    (Some(_), None) => bail!("building {} has no ground on a map with terrain (fill/facade sets it)", bl.id),
+                    (_, g) => g,
+                };
+                b.stand(lift);
+                let foot = match (ground, lift) {
+                    (Some(g), Some(z)) => bl.rings.iter().flatten().map(|p| g.at(*p)).fold(f64::INFINITY, f64::min) - z,
+                    _ => 0.0,
+                };
+                draw(&mut b, bl, &d, foot.min(0.0), d.walls.wear.of(bl.year, year, rain), inside.contains_key(&bi));
+                element::draw(&mut b, bl, &kit, &mut unknown_elements)?;
+                drive::draw(&mut b, bl, &d.openings.drive);
+                if let Some(it) = inside.get(&bi) {
+                    interior::draw(&mut b, bl, it, &d);
+                }
+            }
+            b.stand(None);
+            Ok((b.finish(), unknown_elements))
+        })
+        .collect::<Result<_>>()?;
+    let mut merged = Builder::new(None);
+    let mut unknown_elements: BTreeMap<String, usize> = BTreeMap::new();
+    for (pieces, unk) in batches {
+        for p in pieces {
+            merged.add(p);
+        }
+        for (k, v) in unk {
+            *unknown_elements.entry(k).or_default() += v;
         }
     }
     if !unknown_elements.is_empty() {
         eprintln!("building elements with no row in defs/render/parts.toml, drawn as its unknown marker: {unknown_elements:?}");
     }
-    b.stand(None);
-    Ok(b.finish())
+    Ok(merged.finish())
 }
 
 /// a building's volumes: its own outline, or its mapped parts (its outline not drawn), each with

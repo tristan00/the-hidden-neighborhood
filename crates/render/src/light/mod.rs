@@ -183,10 +183,11 @@ fn sky_image(w: usize, h: usize, data: Vec<u8>) -> Image {
 /// luminance, normalized by `cloud_zenith_gain`) with soft horizontal cloud billows, mapped onto
 /// the sky dome's equirectangular UVs (v = 0 zenith, v = 0.5 horizon)
 fn cloud_image(d: &SkyDef) -> Image {
+    use rayon::prelude::*;
     let [w, h] = [d.cloud_pixels[0].max(1), d.cloud_pixels[1].max(1)];
     let gain = d.cloud_zenith_gain.max(f64::EPSILON) as f32;
-    let mut data = Vec::with_capacity(w * h * 4);
-    for j in 0..h {
+    let mut data = vec![0u8; w * h * 4];
+    data.par_chunks_mut(w * 4).enumerate().for_each(|(j, row)| {
         let v = (j as f32 + 0.5) / h as f32;
         let sin_el = (std::f32::consts::PI * (0.5 - v)).sin().max(0.0);
         // CIE Standard Overcast Sky: 3:1 zenith-to-horizon luminance ratio
@@ -198,19 +199,21 @@ fn cloud_image(d: &SkyDef) -> Image {
             let n = (material::noise::fbm(u, v, 6, 3, 4, 17) - 0.5) * 2.0;
             let l = (cie * (1.0 + n * d.cloud_contrast as f32 * band) / gain).clamp(0.0, 1.0);
             let b = (l * u8::MAX as f32).round() as u8;
-            data.extend_from_slice(&[b, b, b, u8::MAX]);
+            let p = i * 4;
+            row[p..p + 4].copy_from_slice(&[b, b, b, u8::MAX]);
         }
-    }
+    });
     sky_image(w, h, data)
 }
 
 /// clear night sky gradient: deep midnight indigo zenith rising smoothly to subtle cool urban
 /// horizon skyglow with crisp sparse stars in the upper sky (equirectangular, v = 0 zenith, v = 0.5 horizon)
 fn night_image(d: &SkyDef) -> Image {
+    use rayon::prelude::*;
     let [w, h] = [(d.cloud_pixels[0] * 5).max(1920), (d.cloud_pixels[1] * 5).max(960)];
-    let mut data = Vec::with_capacity(w * h * 4);
+    let mut data = vec![0u8; w * h * 4];
     let to_u8 = |x: f32| (x.clamp(0.0, 1.0) * u8::MAX as f32).round() as u8;
-    for j in 0..h {
+    data.par_chunks_mut(w * 4).enumerate().for_each(|(j, row)| {
         let v = (j as f32 + 0.5) / h as f32;
         let sin_el = (std::f32::consts::PI * (0.5 - v)).sin().max(0.0);
         // horizon urban skyglow band fading smoothly toward dark zenith
@@ -237,9 +240,10 @@ fn night_image(d: &SkyDef) -> Image {
                     b += mag * tint_b;
                 }
             }
-            data.extend_from_slice(&[to_u8(r), to_u8(g), to_u8(b), u8::MAX]);
+            let p = i * 4;
+            row[p..p + 4].copy_from_slice(&[to_u8(r), to_u8(g), to_u8(b), u8::MAX]);
         }
-    }
+    });
     sky_image(w, h, data)
 }
 
