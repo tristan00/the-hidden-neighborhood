@@ -165,8 +165,8 @@ garden_slope = [1.333, 0.667]
 retaining = "wall|retaining_wall|city_wall"
 
 [objects]
-# no prop may stand on a carriageway (cars are the game layer's)
-props_on_carriageway = "!*"
+# flush carriageway covers (storm/sewer manholes) lie in the carriageway; no standing prop may
+props_on_carriageway = "manhole"
 # tree pits and grates as props (none is observed yet; the fill stage names the ones it places)
 pits = "tree_grate|tree_pit"
 # yard surfaces: patios (defs/concepts/walk.toml patio_surface) and planted beds

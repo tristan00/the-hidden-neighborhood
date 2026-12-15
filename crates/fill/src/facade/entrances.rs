@@ -42,19 +42,27 @@ impl<'a> Ground<'a> {
         let open = runs
             .iter()
             .map(|r| {
-                let (p, _, o, _, _) = r.at(r.len() / 2.0);
+                let (p, ax, o, _, _) = r.at(r.len() / 2.0);
                 if r.ring != 0 {
                     return false;
                 }
                 if index.against(bi, body.part, add(p, mul(o, spec.neighbour.party)), body.base, body.base + height) {
                     return false;
                 }
-                let start = add(p, mul(o, eps));
-                let end = add(p, mul(o, clear));
-                if index.hit(bi, body.part, start, end, body.base, body.base + height, &|_| true).is_some() {
-                    return false;
+                let door_half = spec.added_door.get(&map.buildings[bi].class).unwrap_or(&spec.added_door["default"]).width * 0.5;
+                for off in [-door_half, 0.0, door_half] {
+                    let base = add(p, mul(ax, off));
+                    let start = add(base, mul(o, eps));
+                    let end = add(base, mul(o, clear));
+                    // check against all volumes (including concave wings of this building)
+                    if index.hit_any(start, end, body.base, body.base + height).is_some() {
+                        return false;
+                    }
+                    if hits_barrier(map, start, end) {
+                        return false;
+                    }
                 }
-                !hits_barrier(map, start, end)
+                true
             })
             .collect();
         Ground { runs, open }

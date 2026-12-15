@@ -271,9 +271,38 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         if k.per_home > 0 || !k.per_pet.is_empty() {
             for (hi, h) in c.layer.homes.iter().enumerate() {
                 let n = k.per_home as usize + h.residents.iter().filter(|r| k.per_pet.contains(&r.role)).count();
-                let spot = if h.garden.is_empty() { h.door } else { centroid(&h.garden) };
+                if n == 0 {
+                    continue;
+                }
+                let open = |cell: usize| g.bld[cell] == 0 && g.water[cell] == 0.0 && g.bar[cell] == 0;
+                let aim = if h.garden.is_empty() { h.path.first().copied().unwrap_or(h.door) } else { centroid(&h.garden) };
+                let mut spots: Vec<Pt> = vec![];
+                if !h.garden.is_empty() {
+                    crate::grid::raster::cells_in(&g.f, &h.garden, |cell| {
+                        if open(cell) {
+                            spots.push(g.f.centre(cell));
+                        }
+                    });
+                }
+                if spots.is_empty() {
+                    if let Some(c0) = g.f.at(aim) {
+                        let (ci, cj) = g.f.ij(c0);
+                        for dj in -4i64..=4 {
+                            for di in -4i64..=4 {
+                                if let Some(m) = g.f.k(ci + di, cj + dj) {
+                                    if open(m) {
+                                        spots.push(g.f.centre(m));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                spots.sort_by(|a, b| (a[0] - aim[0]).hypot(a[1] - aim[1]).total_cmp(&(b[0] - aim[0]).hypot(b[1] - aim[1])));
+                let base = spots.first().copied().unwrap_or(aim);
                 for j in 0..n {
-                    let q = [spot[0] + j as f64 * k.radius * 2.0, spot[1]];
+                    let cand = [base[0] + j as f64 * k.radius * 2.0, base[1]];
+                    let q = if g.f.at(cand).is_some_and(open) { cand } else { spots.get(j).copied().unwrap_or(base) };
                     let st = k.states.first().cloned().unwrap_or_default();
                     out.push(mk(name, k, q, ground(q), String::new(), Some(hi), None, st));
                 }

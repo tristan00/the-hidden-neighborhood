@@ -206,6 +206,11 @@ fn write(w: &mut World, d: &Def, kept: Vec<Found>) -> Result<()> {
         match d.emit[&f.kind].as_str() {
             "surface" => w.surface(&f.kind, &f.outline, lot, false, &f.source),
             "prop" => {
+                // a detected prop's point must stay out of buildings and off carriageways
+                let pt = geo::Point(f.c);
+                if w.bld.iter().any(|b| b.poly.contains(&pt)) || (f.kind != "car" && w.net.carriage.contains(&pt)) {
+                    continue;
+                }
                 let mut attrs = f.attrs.clone();
                 let s = shape_of(&f);
                 attrs.insert("length".into(), format!("{:.1}", 2.0 * s.0));

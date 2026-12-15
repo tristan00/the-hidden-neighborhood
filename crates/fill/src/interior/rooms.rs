@@ -44,18 +44,6 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let levels_def = super::levels::Def::load()?;
     let p = params(&d, &fp)?;
     let mut its = std::mem::take(&mut c.map.interiors);
-    let drives: Vec<([f64; 4], MultiPolygon)> = c
-        .map
-        .surfaces
-        .iter()
-        .filter(|s| s.filled_by.is_empty() && d.garage.drive.contains(&s.kind))
-        .map(|s| {
-            let poly = gx::poly_of(&s.rings);
-            (geom::bbox(&poly), poly)
-        })
-        .collect();
-    // a lot whose garage stands apart has its car there: no garage inside its house
-    let detached: std::collections::BTreeSet<usize> = c.map.lots.iter().filter(|l| l.buildings.iter().any(|k| c.map.buildings.get(*k).is_some_and(|g| d.layout_of(g).0 == d.garage.detached))).flat_map(|l| l.buildings.iter().copied()).collect();
     let buildings = &c.map.buildings;
     let tallies: Vec<Tally> = its
         .par_iter_mut()
@@ -63,7 +51,8 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             let mut t = Tally::default();
             let b = &buildings[it.building];
             let Some(f) = Frame::of(b) else { return Ok(t) };
-            let drive = if detached.contains(&it.building) { None } else { drive_at(b, &drives, d.garage.reach) }.map(|(q, n)| (f.local(q), [n[0] * f.u[0] + n[1] * f.u[1], n[0] * f.v[0] + n[1] * f.v[1]]));
+            // single source of truth for an integral/detached garage: a garage door on the shell
+            let drive = garage_door_at(b).map(|(q, n)| (f.local(q), [n[0] * f.u[0] + n[1] * f.u[1], n[0] * f.v[0] + n[1] * f.v[1]]));
             plan_building(it, b, &f, drive, &d, &fp, &sd, &levels_def, &p, &mut t)?;
             Ok(t)
         })
@@ -146,24 +135,38 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
     };
     t.cores += core.is_some() as usize;
     let core_unit = house.then_some(0);
-    // an integral garage where a drive meets a house's wall, if it fits whole in the ground floor
-    let garage = drive.filter(|_| house).and_then(|(c, n)| {
+    // an integral or detached garage directly behind a shell's garage door
+    let garage = drive.and_then(|(c, n)| {
+        if !house {
+            // a detached garage / outbuilding with a garage door: its ground floor is a garage
+            return (!floors[first].0.is_empty()).then(|| floors[first].clone());
+        }
         let a = [-n[1], n[0]];
         let g = &d.garage;
         let corner = |s: f64, t: f64| geo::Coord { x: c[0] + a[0] * s + n[0] * t, y: c[1] + a[1] * s + n[1] * t };
-        let quad = |s0: f64, s1: f64| gx::mp(geo::Polygon::new(geo::LineString(vec![corner(s0, 0.0), corner(s1, 0.0), corner(s1, g.depth), corner(s0, g.depth), corner(s0, 0.0)]), vec![]));
-        // the floor's reach either side within the garage's depth: a strip left beside the garage
-        // narrower than a hall is the garage's
+        let quad = |s0: f64, s1: f64, dep: f64| gx::mp(geo::Polygon::new(geo::LineString(vec![corner(s0, 0.0), corner(s1, 0.0), corner(s1, dep), corner(s0, dep), corner(s0, 0.0)]), vec![]));
         let far = floors[first].0.iter().flat_map(|q| q.exterior().0.iter()).map(|q| gx::dist(*q, corner(0.0, 0.0))).fold(0.0, f64::max);
         let s_of = |q: &geo::Coord| (q.x - c[0]) * a[0] + (q.y - c[1]) * a[1];
-        let band = gx::inter(&quad(-far, far), &floors[first]);
-        let along: Vec<f64> = band.0.iter().flat_map(|q| q.exterior().0.iter()).map(s_of).collect();
-        let (lo, hi) = (along.iter().cloned().fold(0.0, f64::min), along.iter().cloned().fold(0.0, f64::max));
-        let s0 = if -g.width / 2.0 - lo < p.entry { lo } else { -g.width / 2.0 };
-        let s1 = if hi - g.width / 2.0 < p.entry { hi } else { g.width / 2.0 };
-        let rect = quad(s0, s1);
-        let inside = gx::inter(&rect, &floors[first]);
-        (geom::area(&rect) - geom::area(&inside) <= p.sliver * g.depth && inside.0.len() == 1).then_some(inside)
+        // try full depth, then half depth for shallow wings so a building with a garage door gets a garage room
+        for dep in [g.depth, (g.depth * 0.5).max(p.sliver * 2.0)] {
+            let band = gx::inter(&quad(-far, far, dep), &floors[first]);
+            if band.0.is_empty() {
+                continue;
+            }
+            let along: Vec<f64> = band.0.iter().flat_map(|q| q.exterior().0.iter()).map(s_of).collect();
+            let (lo, hi) = (along.iter().cloned().fold(0.0, f64::min), along.iter().cloned().fold(0.0, f64::max));
+            let s0 = if -g.width / 2.0 - lo < p.entry { lo } else { -g.width / 2.0 };
+            let s1 = if hi - g.width / 2.0 < p.entry { hi } else { g.width / 2.0 };
+            let rect = quad(s0, s1, dep);
+            let inside = gx::inter(&rect, &floors[first]);
+            if inside.0.len() == 1 && geom::area(&inside) >= p.sliver * p.sliver {
+                if dep == g.depth && geom::area(&rect) - geom::area(&inside) > p.sliver * g.depth {
+                    continue;
+                }
+                return Some(inside);
+            }
+        }
+        None
     });
     t.garages += garage.is_some() as usize;
     for li in 0..it.levels.len() {
@@ -210,45 +213,19 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
     Ok(())
 }
 
-/// where a mapped drive meets a building's outer wall: the wall point nearest the drive and the
-/// wall's inward normal
-fn drive_at(b: &Building, drives: &[([f64; 4], MultiPolygon)], reach: f64) -> Option<(Pt, Pt)> {
-    let ring: Vec<gx::P> = b.rings.first()?.iter().map(|q| gx::P { x: q[0], y: q[1] }).collect();
-    if ring.len() < 4 {
-        return None;
+/// position and inward normal of a building's garage door (from `b.doors` or `b.openings`)
+fn garage_door_at(b: &Building) -> Option<(Pt, Pt)> {
+    if let Some(dr) = b.doors.iter().find(|x| x.kind == "garage") {
+        return Some((dr.p, [-dr.dir[0], -dr.dir[1]]));
     }
-    let (mut bx0, mut by0, mut bx1, mut by1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-    for q in &ring {
-        bx0 = bx0.min(q.x);
-        by0 = by0.min(q.y);
-        bx1 = bx1.max(q.x);
-        by1 = by1.max(q.y);
-    }
-    let n = (ring.len() - 1) as f64;
-    let ctr = ring[..ring.len() - 1].iter().fold(gx::P { x: 0.0, y: 0.0 }, |s, q| gx::add(s, gx::mul(*q, 1.0 / n)));
-    // the drive's corners within reach of the wall, on the wall nearest them: the garage stands
-    // across the middle of where they meet it
-    let mut near: Vec<(f64, gx::P, usize)> = vec![];
-    for (db, dr) in drives {
-        if db[2] + reach < bx0 || db[0] - reach > bx1 || db[3] + reach < by0 || db[1] - reach > by1 {
-            continue;
-        }
-        for q in dr.0.iter().flat_map(|p| p.exterior().0.iter()) {
-            let (on, _, edge) = gx::line_closest(*q, &ring);
-            let dist = gx::dist(on, *q);
-            if dist <= reach {
-                near.push((dist, on, edge));
-            }
-        }
-    }
-    let edge = near.iter().min_by(|a, b| a.0.total_cmp(&b.0))?.2;
-    let at: Vec<gx::P> = near.iter().filter(|x| x.2 == edge).map(|x| x.1).collect();
-    let on = gx::mul(at.iter().fold(gx::P { x: 0.0, y: 0.0 }, |s, q| gx::add(s, *q)), 1.0 / at.len() as f64);
-    let u = gx::norm(gx::sub(ring[edge + 1], ring[edge]));
-    let mut nrm = gx::perp(u);
-    if gx::dot(nrm, gx::sub(ctr, on)) < 0.0 {
-        nrm = gx::mul(nrm, -1.0);
-    }
+    let op = b.openings.iter().find(|o| o.kind == "garage_door")?;
+    let r = b.rings.get(op.ring)?;
+    let (a, z) = (gx::P { x: r.get(op.edge)?[0], y: r.get(op.edge)?[1] }, gx::P { x: r.get(op.edge + 1)?[0], y: r.get(op.edge + 1)?[1] });
+    let u = gx::norm(gx::sub(z, a));
+    let on = gx::add(a, gx::mul(u, op.along));
+    let area: f64 = r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum();
+    // inward normal: left of CCW edge, right of CW edge
+    let nrm = if area > 0.0 { gx::perp(u) } else { gx::mul(gx::perp(u), -1.0) };
     Some(([on.x, on.y], [nrm.x, nrm.y]))
 }
 

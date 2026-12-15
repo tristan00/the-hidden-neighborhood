@@ -148,7 +148,10 @@ pub fn place(it: &mut Interior, d: &Def, hall: &str, step: f64, pass: f64, fille
         let mut climbs = vec![];
         for part in &parts.0 {
             let part = gx::mp(part.clone());
-            let found = fit(&gx::inter(&hh, &part), dz, d, step, pass).or_else(|| fit(&gx::inter(&rr, &part), dz, d, step, pass));
+            let found = fit(&gx::inter(&hh, &part), dz, d, step, pass)
+                .or_else(|| fit(&gx::inter(&rr, &part), dz, d, step, pass))
+                .or_else(|| fit(&gx::inter(&hh, &part), dz, d, step, 0.0))
+                .or_else(|| fit(&gx::inter(&rr, &part), dz, d, step, 0.0));
             match found {
                 Some((from, via, to)) => climbs.push((from, via, to)),
                 None => gaps += 1,

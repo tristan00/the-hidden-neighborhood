@@ -47,6 +47,21 @@ pub struct Def {
     /// their median take the median
     small_area: f64,
     small_drop: f64,
+    /// when the height raster lacks a vegetation band (e.g. DEM), exclude cells where aerial cover
+    /// shows these classes, where `canopy_raster.canopy_band` is at least `canopy_min` (m), or
+    /// where the 3x3 local plane-fit RMS exceeds `dem_max_rough` (m)
+    #[serde(default)]
+    cover_veg_classes: Vec<String>,
+    #[serde(default)]
+    canopy_raster: String,
+    #[serde(default)]
+    canopy_band: String,
+    #[serde(default)]
+    canopy_min: f64,
+    #[serde(default)]
+    dem_max_rough: f64,
+    #[serde(default)]
+    dem_min_planar_share: f64,
 }
 
 /// the height raster measured in, with its bands
@@ -56,6 +71,10 @@ pub struct Height {
     pub hb: usize,
     /// vegetation band and the share marking crowns (lidar only)
     pub vb: Option<(usize, f64)>,
+    /// aerial cover used to mask overhanging crowns when `vb` is absent (DEM)
+    pub cover: Option<observe::cover::Cover>,
+    /// canopy height raster (covers the full fetch margin too) when `vb` is absent
+    pub canopy: Option<(Raster, usize)>,
     /// the raster's name
     pub name: String,
     /// raster.band, and whether crowns are left out, for the ledger
@@ -82,8 +101,25 @@ pub fn height_raster(w: &World, d: &Def) -> std::result::Result<Height, String> 
             lacking.push(format!("{} has no {} band", f.raster, f.band));
             continue;
         };
-        let src = format!("{}.{}{}", f.raster, f.band, if vb.is_some() { "" } else { " (no vegetation band: crowns over roofs count as roof)" });
-        return Ok(Height { r: r.clone(), hb, vb, name: f.raster.clone(), src });
+        let cover = if vb.is_none() { w.cover.clone() } else { None };
+        let canopy = if vb.is_none() && !d.canopy_raster.is_empty() {
+            w.raster(&d.canopy_raster).and_then(|cr| cr.band(&d.canopy_band).map(|cb| (cr.clone(), cb)))
+        } else {
+            None
+        };
+        let src = format!(
+            "{}.{}{}",
+            f.raster,
+            f.band,
+            if vb.is_some() {
+                ""
+            } else if cover.is_some() || canopy.is_some() || d.dem_max_rough > 0.0 {
+                " (crowns excluded by cover/canopy/planarity)"
+            } else {
+                " (no vegetation band: crowns over roofs count as roof)"
+            }
+        );
+        return Ok(Height { r: r.clone(), hb, vb, cover, canopy, name: f.raster.clone(), src });
     }
     let names: Vec<&str> = d.from.iter().map(|f| f.raster.as_str()).collect();
     Err(if lacking.is_empty() { format!("none of the rasters {names:?} here") } else { lacking.join("; ") })
@@ -127,11 +163,59 @@ pub fn top_in(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<f64> {
     top_of(h, poly, d).map(|(t, _)| t)
 }
 
+/// RMS residual (m) of the least-squares plane fitted to the 3x3 raster cells around `p`
+fn plane_roughness(r: &Raster, b: usize, p: P) -> Option<f64> {
+    let (fx, fy) = r.px(p);
+    let (cx, cy) = (fx.floor() as isize, fy.floor() as isize);
+    if cx < 1 || cy < 1 || (cx + 1) as usize >= r.w || (cy + 1) as usize >= r.h {
+        return None;
+    }
+    let mut g = [[0.0f64; 3]; 3];
+    let mut sum = 0.0;
+    for dy in 0..3 {
+        for dx in 0..3 {
+            let v = r.get(b, (cx + dx as isize - 1) as usize, (cy + dy as isize - 1) as usize) as f64;
+            if !v.is_finite() {
+                return None;
+            }
+            g[dy][dx] = v;
+            sum += v;
+        }
+    }
+    let mean = sum / 9.0;
+    let ax = (g[0][2] + g[1][2] + g[2][2] - g[0][0] - g[1][0] - g[2][0]) / 6.0;
+    let ay = (g[2][0] + g[2][1] + g[2][2] - g[0][0] - g[0][1] - g[0][2]) / 6.0;
+    let mut err2 = 0.0;
+    for dy in 0..3 {
+        for dx in 0..3 {
+            let pred = mean + ax * (dx as f64 - 1.0) + ay * (dy as f64 - 1.0);
+            let e = g[dy][dx] - pred;
+            err2 += e * e;
+        }
+    }
+    Some((err2 / 9.0).sqrt())
+}
+
+fn is_crown(h: &Height, p: P, d: &Def) -> bool {
+    if let Some((vb, min)) = h.vb {
+        return h.r.at(vb, p).is_none_or(|v| v as f64 >= min);
+    }
+    if h.cover.as_ref().is_some_and(|cov| cov.at(p).is_some_and(|c| d.cover_veg_classes.iter().any(|v| v == c))) {
+        return true;
+    }
+    if h.canopy.as_ref().is_some_and(|(cr, cb)| cr.at(*cb, p).is_some_and(|v| v as f64 >= d.canopy_min)) {
+        return true;
+    }
+    false
+}
+
 /// the top, and whether it is a small building's median (see the module note)
 fn top_of(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<(f64, bool)> {
     let inner = geo::Buffer::buffer(poly, -d.inset);
     let bb = geo::BoundingRect::bounding_rect(&inner)?;
+    let check_planar = h.vb.is_none() && d.dem_max_rough > 0.0;
     let mut hs: Vec<f64> = vec![];
+    let (mut non_crown_standing, mut planar_standing) = (0usize, 0usize);
     let mut y = bb.min().y + d.sample / 2.0;
     while y < bb.max().y {
         let mut x = bb.min().x + d.sample / 2.0;
@@ -139,15 +223,27 @@ fn top_of(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<(f64, bool)> 
             let p = P { x, y };
             if geo::Contains::contains(&inner, &geo::Point(p)) {
                 if let Some(z) = h.r.at(h.hb, p).filter(|z| z.is_finite()) {
-                    let crown = h.vb.map(|(vb, min)| h.r.at(vb, p).is_none_or(|v| v as f64 >= min));
-                    if crown != Some(true) {
-                        hs.push(z as f64);
+                    if !is_crown(h, p, d) {
+                        let z = z as f64;
+                        if check_planar {
+                            let standing = z >= d.min_height;
+                            non_crown_standing += usize::from(standing);
+                            if plane_roughness(&h.r, h.hb, p).is_some_and(|r| r > d.dem_max_rough) {
+                                x += d.sample;
+                                continue;
+                            }
+                            planar_standing += usize::from(standing);
+                        }
+                        hs.push(z);
                     }
                 }
             }
             x += d.sample;
         }
         y += d.sample;
+    }
+    if check_planar && non_crown_standing > 0 && (planar_standing as f64) < d.dem_min_planar_share * non_crown_standing as f64 {
+        return None;
     }
     if hs.len() < d.min_samples || (hs.iter().filter(|z| **z >= d.min_height).count() as f64) < d.standing_share * hs.len() as f64 {
         return None;
@@ -161,4 +257,110 @@ fn top_of(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<(f64, bool)> 
         return Some((median, true));
     }
     Some((top, false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::gx;
+    use map::raster::Band;
+
+    fn test_def() -> Def {
+        serde_json::from_value(json!({
+            "from": [{"raster": "dem", "band": "height"}],
+            "inset": 0.5,
+            "sample": 0.5,
+            "quantile": 0.9,
+            "min_samples": 8,
+            "min_height": 2.0,
+            "standing_share": 0.5,
+            "conflict_m": 2.0,
+            "small_area": 40.0,
+            "small_drop": 1.5,
+            "cover_veg_classes": ["tree", "vegetation"],
+            "canopy_raster": "canopy",
+            "canopy_band": "height",
+            "canopy_min": 2.5,
+            "dem_max_rough": 0.35,
+            "dem_min_planar_share": 0.5
+        }))
+        .unwrap()
+    }
+
+    fn make_dem(w: usize, h: usize, cell: f64, vals: Vec<f32>) -> Height {
+        let proj = map::proj::Proj::new(0.0, 0.0);
+        let half_w = w as f64 * cell * 0.5;
+        let half_h = h as f64 * cell * 0.5;
+        let (slat, wlon) = proj.inv(P { x: -half_w, y: -half_h });
+        let (nlat, elon) = proj.inv(P { x: half_w, y: half_h });
+        let (wm, sm) = map::proj::merc(slat, wlon);
+        let (em, nm) = map::proj::merc(nlat, elon);
+        let r = Raster {
+            source: "dem".into(),
+            bands: vec!["height".into()],
+            w,
+            h,
+            data: vec![Band::F32(vals)],
+            merc: [wm, sm, em, nm],
+            proj,
+            shift: P { x: 0.0, y: 0.0 },
+        };
+        Height { r, hb: 0, vb: None, cover: None, canopy: None, name: "dem".into(), src: "dem.height".into() }
+    }
+
+    fn box_poly(half: f64) -> geo::MultiPolygon {
+        gx::mp(gx::poly(vec![
+            P { x: -half, y: -half },
+            P { x: half, y: -half },
+            P { x: half, y: half },
+            P { x: -half, y: half },
+            P { x: -half, y: -half },
+        ]))
+    }
+
+    #[test]
+    fn dem_pitched_roof_measures_ridge_and_rejects_rough_tree_overhang() {
+        map::defs::init(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let d = test_def();
+        let (w, h, cell) = (40, 40, 0.5);
+        // 10m x 10m gabled roof: eave 5.0 m at |x|=5, ridge 8.0 m at x=0
+        let mut vals = vec![0.0f32; w * h];
+        for j in 0..h {
+            for i in 0..w {
+                let x = -10.0 + (i as f64 + 0.5) * cell;
+                let y = -10.0 + (j as f64 + 0.5) * cell;
+                if x.abs() <= 5.0 && y.abs() <= 5.0 {
+                    vals[j * w + i] = (8.0 - 0.6 * x.abs()) as f32;
+                }
+            }
+        }
+        let poly = box_poly(5.0);
+        let (top_clean, _) = top_of(&make_dem(w, h, cell, vals.clone()), &poly, &d).unwrap();
+        assert!((top_clean - 8.0).abs() < 0.5, "clean gabled roof should measure near 8.0 m, got {top_clean}");
+
+        // Add a rough 20 m tree crown overhanging one corner (x > 2.5, y > 2.5)
+        for j in 0..h {
+            for i in 0..w {
+                let x = -10.0 + (i as f64 + 0.5) * cell;
+                let y = -10.0 + (j as f64 + 0.5) * cell;
+                if x > 2.5 && x <= 5.0 && y > 2.5 && y <= 5.0 {
+                    vals[j * w + i] = if (i + j) % 2 == 0 { 22.0 } else { 14.0 };
+                }
+            }
+        }
+        let (top_overhung, _) = top_of(&make_dem(w, h, cell, vals.clone()), &poly, &d).unwrap();
+        assert!(top_overhung < 9.0 && top_overhung > 6.5, "rough tree overhang should be excluded, got {top_overhung}");
+
+        // Bury most of the footprint under a rough 20 m tree canopy: must leave footprint unmeasured
+        for j in 0..h {
+            for i in 0..w {
+                let x = -10.0 + (i as f64 + 0.5) * cell;
+                let y = -10.0 + (j as f64 + 0.5) * cell;
+                if x.abs() <= 5.0 && y.abs() <= 5.0 && y > -2.0 {
+                    vals[j * w + i] = if (i + j) % 2 == 0 { 21.0 } else { 12.0 };
+                }
+            }
+        }
+        assert!(top_of(&make_dem(w, h, cell, vals), &poly, &d).is_none(), "crown-buried roof should not be measured from canopy");
+    }
 }

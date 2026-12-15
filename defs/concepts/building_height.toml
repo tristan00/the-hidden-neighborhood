@@ -12,6 +12,18 @@ conflict_m = 2.0
 # area_describer lidar/roofs.rs:325,410-413)
 small_area = 40.0
 small_drop = 1.5
+# when the height raster has no vegetation return band (e.g. a DSM-minus-DTM DEM), exclude cells
+# that the aerial land cover or canopy height model marks as overhanging crowns or vegetation, and
+# exclude rough non-planar DSM cells (overhanging/leaf-off crowns that imagery misses). A roof
+# face (flat or pitched) is locally planar (3x3 plane-fit RMS <= 0.35 m even across a 45 deg
+# ridge at 1 m GSD), while tree canopies jump metres between adjacent cells; a footprint with fewer
+# than half of its standing cells planar is crown-hidden and left unmeasured.
+cover_veg_classes = ["tree", "vegetation"]
+canopy_raster = "canopy"
+canopy_band = "height"
+canopy_min = 2.5
+dem_max_rough = 0.35
+dem_min_planar_share = 0.5
 
 # the rasters, in order: the first the place has with the bands named is used alone, and the ledger
 # names it

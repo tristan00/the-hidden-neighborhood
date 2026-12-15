@@ -108,14 +108,10 @@ pub fn run(w: &mut World) -> Result<()> {
                 (median(near).unwrap_or_default(), "measured neighbours")
             }
         };
-        let k = bd.class.get(&class).unwrap_or(&bd.class["other"]);
         let b = &mut w.bld[i];
         b.claim.attrs.insert("height".into(), json!(top));
         b.b.eave = b.b.base + top;
         b.b.ridge = b.b.eave;
-        if b.b.inferred.iter().any(|x| x == "levels") {
-            b.b.levels = ((top - k.plinth) / k.floor_height).round().clamp(bd.levels_valid[0], bd.levels_valid[1]);
-        }
         b.b.inferred.push(format!("height: median of the {how} of its class"));
         if how == "attached group" {
             by_group += 1;

@@ -83,7 +83,9 @@ pub fn run(w: &mut World) -> Result<()> {
     let (mut counted, mut by_era) = (0, 0);
     for b in w.bld.iter_mut() {
         let guessed = |n: &str| b.b.inferred.iter().any(|x| x == n);
-        if !guessed("levels") || guessed("height") {
+        // compute storeys from wall height (after roof rise has been subtracted) for every building
+        // with a measured or neighbour-derived total height
+        if !guessed("levels") || (guessed("height") && b.claim.f("height").is_none()) {
             continue;
         }
         let k = bd.class.get(&b.b.class).unwrap_or(&bd.class["other"]);
@@ -92,7 +94,9 @@ pub fn run(w: &mut World) -> Result<()> {
         by_era += of_era.is_some() as usize;
         let fh = of_era.or_else(|| learnt.get(&b.b.class).copied()).unwrap_or(k.floor_height);
         b.b.levels = (walls / fh).round().clamp(d.min_storeys.max(bd.levels_valid[0]), bd.levels_valid[1]);
-        b.b.inferred.retain(|x| x != "levels");
+        if !guessed("height") {
+            b.b.inferred.retain(|x| x != "levels");
+        }
         counted += 1;
     }
     // roof storeys from the measured rise

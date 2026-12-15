@@ -99,8 +99,10 @@ fn floor(vs: &[Volume], lo: f64, hi: f64, top: impl Fn(&Volume) -> f64, wall: f6
         return all;
     }
     let inner = offset(&all, -wall, d);
-    // opened (shrunk and grown back) so parts narrower than a room drop out
-    offset(&offset(&inner, -d.min_width / 2.0, d), d.min_width / 2.0, d)
+    // opened (shrunk and grown back) so parts narrower than a room drop out, clipped back to
+    // `inner` so mitred corners never shoot past the outer walls
+    let opened = offset(&offset(&inner, -d.min_width / 2.0, d), d.min_width / 2.0, d);
+    gx::clean(gx::inter(&opened, &inner))
 }
 
 /// a floor grown (shrunk when negative) by `by`, its corners kept sharp (mitred) down to the
@@ -137,9 +139,10 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             let vs = volumes(b);
             let wall = d.wall_of(&b.wall_material);
             let ground = b.floor.unwrap_or_else(|| plinth(&b.class));
-            // walls lower than one storey over the ground floor: the storey reaches up into the roof
-            // (a storey and a half), as far as the ridge lets it
-            let eave = b.eave.max((b.base + ground + d.min_clear + d.slab).min(b.ridge));
+            // walls lower than the building's storeys over the ground floor: upper storeys reach
+            // into the pitched roof (knee-wall / storey-and-a-half), as far as the ridge lets them
+            let want = b.levels.round().max(1.0);
+            let eave = b.eave.max((b.base + ground + want * (d.min_clear + d.slab)).min(b.ridge));
             let (n, h) = storeys(eave - b.base - ground, b.levels, &d);
             if h <= d.slab {
                 return (None, 0, 0, 0, 0, 1);

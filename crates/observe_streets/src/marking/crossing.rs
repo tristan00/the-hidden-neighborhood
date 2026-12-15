@@ -262,6 +262,9 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
     let mut kerb_pads = 0;
     for c in w.facts.get(&d.kerb_kind).iter().filter(|c| matches(c.s("type"), &d.kerb_type) && matches(c.s("tactile_paving"), &d.tactile)) {
         let Some(p) = c.point() else { continue };
+        if !w.in_bounds(p) {
+            continue;
+        }
         let Some((q, _, ei)) = centre.near(p, reach * 2.0) else { continue };
         let (_, t) = gx::along(&edges[ei].pts, gx::line_closest(q, &edges[ei].pts).1);
         out.push(Marking { kind: "tactile".into(), line: vec![gx::round_pt(gx::sub(p, gx::mul(t, d.width / 2.0))), gx::round_pt(gx::add(p, gx::mul(t, d.width / 2.0)))], width: d.tactile_depth, dash: [0.0, 0.0], color: c.s("tactile_paving_colour").unwrap_or("").to_string(), inferred: false, filled_by: String::new(), attrs: BTreeMap::new() });

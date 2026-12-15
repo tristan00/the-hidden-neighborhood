@@ -140,7 +140,8 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                     let q = gx::add(v, gx::add(gx::mul(u1, h2 / sine), gx::mul(u2, h1 / sine)));
                     let st = &m.streets[s1];
                     let named = !st.name.is_empty() && !m.streets[s2].name.is_empty();
-                    let s = Site::new(q, gx::norm(gx::add(u1, u2)), j, 1.0)
+                    // face along arm 1 (the governed minor arm for stop/yield signs), not the corner bisector
+                    let s = Site::new(q, u1, j, 1.0)
                         .tag("class", st.class.clone())
                         .tag("other_class", m.streets[s2].class.clone())
                         .tag("named", if named { "yes" } else { "no" })

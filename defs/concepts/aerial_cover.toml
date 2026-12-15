@@ -41,10 +41,20 @@ expr = "luma"
 name = "height"
 raster = "lidar"
 expr = "height"
-# the tallest lidar height within 18 m (what could cast a shadow on the cell)
+# where no point-cloud lidar covers the place, a surface-minus-terrain DEM gives height above ground
+[[layer]]
+name = "height"
+raster = "dem"
+expr = "height"
+# the tallest height within 18 m (what could cast a shadow on the cell)
 [[layer]]
 name = "tall_near"
 raster = "lidar"
+expr = "height"
+max_within = 18.0
+[[layer]]
+name = "tall_near"
+raster = "dem"
 expr = "height"
 max_within = 18.0
 [[layer]]

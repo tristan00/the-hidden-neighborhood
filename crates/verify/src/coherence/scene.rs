@@ -101,12 +101,13 @@ impl<'a> Scene<'a> {
         let c = &d.common;
         let half = map.meta.half_size;
         let strips: Vec<MultiPolygon> = map.streets.iter().map(|s| gx::strip(&pts(&s.line), s.half[0], s.half[1])).collect();
-        let off_bridge = |f: &dyn Fn(&Street) -> bool| gx::union_all(&map.streets.iter().zip(&strips).filter(|(s, _)| !s.bridge && f(s)).map(|(_, m)| m.clone()).collect::<Vec<_>>());
+        let off_bridge = |f: &dyn Fn(&Street) -> bool| gx::union_all(&map.streets.iter().zip(&strips).filter(|(s, _)| !s.bridge && !s.context && f(s)).map(|(_, m)| m.clone()).collect::<Vec<_>>());
         let street_ground = off_bridge(&|_| true);
         let carriage = off_bridge(&|s| s.lanes > 0);
-        let deep = gx::union_all(&map.streets.iter().zip(&strips).filter(|(s, _)| !s.bridge && s.lanes > 0).map(|(_, m)| geo::Buffer::buffer(m, -c.stand_slack)).collect::<Vec<_>>());
-        let outer = gx::union_all(&map.streets.iter().map(|s| gx::strip(&pts(&s.line), s.half[0] + s.verge[0] + s.sidewalk[0], s.half[1] + s.verge[1] + s.sidewalk[1])).collect::<Vec<_>>());
-        let road_surf = gx::union_all(&map.surfaces.iter().filter(|s| matches(Some(&s.kind), &c.carriageway_surfaces)).map(|s| gx::poly_of(&s.rings)).collect::<Vec<_>>());
+        let deep = gx::union_all(&map.streets.iter().zip(&strips).filter(|(s, _)| !s.bridge && !s.context && s.lanes > 0).map(|(_, m)| geo::Buffer::buffer(m, -c.stand_slack)).collect::<Vec<_>>());
+        let outer = gx::union_all(&map.streets.iter().filter(|s| !s.context).map(|s| gx::strip(&pts(&s.line), s.half[0] + s.verge[0] + s.sidewalk[0], s.half[1] + s.verge[1] + s.sidewalk[1])).collect::<Vec<_>>());
+        // street_surface draws unpaved carriageways as kind "bare" with source "street"
+        let road_surf = gx::union_all(&map.surfaces.iter().filter(|s| matches(Some(&s.kind), &c.carriageway_surfaces) || (s.source == "street" && s.kind == "bare")).map(|s| gx::poly_of(&s.rings)).collect::<Vec<_>>());
         let decks = gx::union_all(&map.bridges.iter().map(|b| gx::poly_of(&b.rings)).collect::<Vec<_>>());
         let bpolys: Vec<MultiPolygon> = map.buildings.iter().map(|b| gx::poly_of(&b.rings)).collect();
         let blds = gx::union_all(&bpolys);

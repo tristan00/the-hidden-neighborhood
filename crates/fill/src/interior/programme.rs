@@ -57,17 +57,13 @@ pub struct Layout {
     pub ground_with_business: Option<String>,
 }
 
-/// an integral garage where a mapped drive meets a house's wall
+/// an integral or detached garage behind a building's garage door
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Garage {
     pub kind: String,
-    pub drive: Vec<String>,
-    pub reach: f64,
     pub width: f64,
     pub depth: f64,
-    /// the layout of a garage that stands apart: a lot holding one has no garage in its house
-    pub detached: String,
 }
 
 /// defs/fill/interior/rooms.toml
