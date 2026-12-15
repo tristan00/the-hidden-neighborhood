@@ -50,7 +50,7 @@ fn holds(sim: &Sim, i: usize, k: usize, a: &Activity) -> bool {
             let h = if t.is_diurnal() { (sim.clock.hour() - 12.0).rem_euclid(24.0) } else { sim.clock.hour() };
             in_hours(h, w)
         }),
-        "need" => ag.vitals.need(&a.need) >= a.at,
+        "need" => ag.vitals.need(&a.need) >= a.at && (a.name != "eat" || now >= ag.next_eat),
         "cargo" => ag.cargo > 0 && ag.kingdom.is_some(),
         "rally" => ag.mind.rally.is_some_and(|(_, u)| now < u),
         _ => true,
@@ -77,6 +77,24 @@ fn holds(sim: &Sim, i: usize, k: usize, a: &Activity) -> bool {
         && !(a.dry && sim.spec.weather.is_some_and(|w| w.rain))
 }
 
+/// in-bounds sidewalk / storefront spots for commercial-district pedestrians
+pub fn walkway_spots(layer: &map::game::GameLayer, half_size: f64, margin: f64) -> Vec<Pt> {
+    let lim = half_size - margin;
+    let mut pts: Vec<Pt> = layer
+        .roads
+        .walkways
+        .iter()
+        .filter_map(|w| {
+            let mid = w.line.get(w.line.len() / 2).copied()?;
+            (mid[0].abs() < lim && mid[1].abs() < lim).then_some(mid)
+        })
+        .collect();
+    if pts.is_empty() {
+        pts.extend(layer.stores.iter().map(|s| s.door).filter(|p| p[0].abs() < lim && p[1].abs() < lim));
+    }
+    pts
+}
+
 /// the place an activity takes body i to, or None when there is none for it
 fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
     let ag = &sim.agents[i];
@@ -87,7 +105,7 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
     match a.target.as_str() {
         "home" | "bed" => home.map(|h| Target::Inside(h.building)),
         "den" => {
-            // nearest of this animal's dens (core + secondary), else its base
+            // nearest of this animal's dens (core + secondary), snapped to a reachable entrance spot
             let nearest = ag
                 .dens
                 .iter()
@@ -96,9 +114,19 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
                 .map(|d| d.p)
                 .or_else(|| ag.den.and_then(|d| sim.layer.dens.get(d)).map(|d| d.p))
                 .unwrap_or(base);
-            Some(Target::Point(nearest))
+            let snapped = sim.nav.as_ref().and_then(|n| n.snap(&ag.body, nearest)).unwrap_or(nearest);
+            Some(Target::Point(snapped))
         }
         "kerb" => home.map(|h| Target::Point(h.kerb)),
+        "walkway" => {
+            let pts = walkway_spots(&sim.layer, sim.map.meta.half_size, 10.0);
+            if pts.is_empty() {
+                return Some(Target::Point(base));
+            }
+            let raw = pts[rng.below(pts.len())];
+            let snapped = sim.nav.as_ref().and_then(|n| n.snap(&ag.body, raw)).unwrap_or(raw);
+            Some(Target::Point(snapped))
+        }
         "here" => Some(Target::Point(ag.body.p)),
         "yard" => {
             let h = home?;
@@ -288,6 +316,10 @@ pub fn think(sim: &mut Sim, i: usize) {
     let now = sim.now();
     let table = &def().activity;
     let m = &sim.agents[i].mind;
+    // let an unthreatened animal finish walking to a dropped bait / peace-offering morsel
+    if matches!(m.target, Some(Target::Drop(_))) && m.walker.is_some() && m.threat.is_none() && now >= m.hide_until {
+        return;
+    }
     let going = m.act.filter(|_| !(m.until.is_some_and(|u| now >= u) || (m.walker.is_none() && m.until.is_none())));
     for k in 0..table.len() {
         if !holds(sim, i, k, &table[k]) {

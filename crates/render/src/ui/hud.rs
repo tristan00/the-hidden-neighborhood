@@ -238,8 +238,9 @@ pub fn update(
         lines.push(s.notice.text.clone());
     }
     lines.push(format!("{} controls · {} HUD · {} settings · {} map", s.settings.label("help"), s.settings.label("hud"), s.settings.label("settings"), s.settings.label("map")));
+    let big_map = s.plan.as_ref().is_some_and(|p| p.big);
     let readout_str = lines.join("\n");
-    let readout_disp = if s.hud_visible.0 { Display::Flex } else { Display::None };
+    let readout_disp = if s.hud_visible.0 && !big_map { Display::Flex } else { Display::None };
     for (mut n, mut t) in &mut readout {
         if n.display != readout_disp {
             n.display = readout_disp;
@@ -255,7 +256,6 @@ pub fn update(
         }
     }
     let show_screen = s.settings.open || s.help.0;
-    let big_map = s.plan.as_ref().is_some_and(|p| p.big);
     let play_blocked = s.play.as_ref().is_some_and(|p| p.blocking_overlay());
     let show_reticle = s.hud_visible.0 && s.view.captured && c.top.is_none() && !show_screen && !big_map && !play_blocked;
     let ret_disp = if show_reticle { Display::Flex } else { Display::None };

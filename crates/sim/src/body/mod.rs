@@ -142,6 +142,8 @@ pub struct Intent {
     pub jump: bool,
     /// let go of a climb
     pub drop: bool,
+    /// intend to pass through building doors (player steering or indoor-bound walker)
+    pub enter: bool,
 }
 
 #[derive(Clone, Debug)]

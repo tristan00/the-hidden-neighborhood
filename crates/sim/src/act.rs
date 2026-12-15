@@ -19,6 +19,7 @@ pub struct Def {
     pub reach_m: f64,
     pub restock_hour: f64,
     pub restock_share: f64,
+    pub ground_forage_share: f64,
     pub opens: BTreeMap<String, u8>,
     pub tip_kg: f64,
     pub mess_m: f64,
@@ -236,12 +237,17 @@ pub fn command(sim: &mut Sim, c: &Command) {
             kingdom::call_kin(sim, i, None, true);
         }
         Command::Skip => {
-            if kingdom::at_friendly_den(sim, i) {
+            let at_den = kingdom::at_friendly_den(sim, i);
+            if at_den {
+                sim.agents[i].vitals.health = (sim.agents[i].vitals.health + 0.35).min(1.0);
+                sim.agents[i].mind.nerve = 1.0;
                 let name = sim.agents[i].name.clone();
                 sim.note(format!("{name} rests safely in the den"));
             }
             let day = crate::clock::Clock::day_secs();
-            sim.skip(day, |s| s.player.is_some_and(|p| s.agents[p].body.t.active_at(s.clock.sun())));
+            let already_active = sim.agents[i].body.t.active_at(sim.clock.sun());
+            let min_until = if already_active { now + crate::clock::Clock::hour_secs() } else { now };
+            sim.skip(day, |s| s.now() >= min_until && s.player.is_some_and(|p| s.agents[p].body.t.active_at(s.clock.sun())));
         }
     }
 }
@@ -262,7 +268,7 @@ pub fn player_intent(sim: &mut Sim, i: usize) -> Intent {
     }
     let mounting = sim.controls.blocked_at.is_some_and(|t| now - t >= c.mount_s);
     let dir = assist(sim, i, sim.controls.dir);
-    let it = Intent { dir, gait: sim.controls.gait, jump: pressed || mounting, drop: sim.controls.drop };
+    let it = Intent { dir, gait: sim.controls.gait, jump: pressed || mounting, drop: sim.controls.drop, enter: true };
     if pressed && sim.agents[i].body.mode == Mode::Ground {
         sim.controls.jump_at = None;
     }
@@ -348,8 +354,10 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
             v.push(("scent", Command::Mark, hint));
         }
     }
-    let call_hint = if a.kingdom.is_some() { format!("rally kin / call ({})", a.body.t.kind) } else { format!("call ({})", a.body.t.kind) };
-    v.push(("call", Command::Vocal, call_hint));
+    if !a.body.t.person {
+        let call_hint = if a.kingdom.is_some() { format!("rally kin / call ({})", a.body.t.kind.replace('_', " ")) } else { format!("call ({})", a.body.t.kind.replace('_', " ")) };
+        v.push(("call", Command::Vocal, call_hint));
+    }
     let bl = &def().blow;
     let defence_hint = if sim.now() >= a.next_defence {
         match a.body.t.defence.as_str() {
@@ -369,8 +377,8 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
     if let Some((j, o)) = near_other {
         let same_kingdom = a.kingdom.is_some() && a.kingdom == o.kingdom;
         let who = if o.role.is_empty() {
-            let role_tag = if o.society_role == kingdom::SocietyRole::Ruler { ", ruler" } else { "" };
-            format!("{} ({}{role_tag})", o.name, o.body.t.kind)
+            let role_tag = if o.society_role == kingdom::SocietyRole::Ruler { ", leader" } else { "" };
+            format!("{} ({}{role_tag})", o.name, o.body.t.kind.replace('_', " "))
         } else {
             o.role.clone()
         };
@@ -393,8 +401,15 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
             }
             v.push(("greet", Command::Greet, format!("sniff and greet {who}{att}")));
         }
-    } else {
-        v.push(("swipe", Command::Threaten, defence_hint.unwrap_or("threaten").into()));
+    } else if let Some(dh) = defence_hint {
+        v.push(("swipe", Command::Threaten, dh.into()));
+    }
+    if !a.body.t.person && a.cargo > 0 && !at_den {
+        let drop_hint = if near_other.is_some() { "offer / drop food" } else { "drop carried food" };
+        v.push(("drop", Command::Drop, drop_hint.into()));
+    }
+    if !a.body.t.person && at_den {
+        v.push(("skip", Command::Skip, "rest in den".into()));
     }
     v
 }
@@ -839,13 +854,20 @@ pub fn restock(sim: &mut Sim) {
     let first = sim.last_restock_day == i64::MIN;
     sim.last_restock_day = day;
     let share = def().restock_share;
-    for t in &mut sim.things {
+    let sparse_ground = sim.things.iter().filter(|t| matches!(t.kind.as_str(), "shrub_forage" | "garden_bed")).count() > 16;
+    let ground_share = def().ground_forage_share;
+    for (idx, t) in sim.things.iter_mut().enumerate() {
         if t.last_restock == day {
             continue;
         }
         t.last_restock = day;
         let max = def().thing[&t.kind].portions;
-        if first {
+        if sparse_ground && matches!(t.kind.as_str(), "shrub_forage" | "garden_bed") {
+            let h = ((idx as u64).wrapping_mul(2654435761) ^ (day as u64).wrapping_mul(11400714819323198485) ^ sim.spec.seed) % 100;
+            if (h as f64) < ground_share * 100.0 && max > 0 {
+                t.food = (t.food + 1).min(max);
+            }
+        } else if first {
             t.food = max;
         } else if max > 0 {
             let add = ((max as f64) * share).ceil() as u32;

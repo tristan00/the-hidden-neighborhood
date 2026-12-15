@@ -161,8 +161,11 @@ pub struct DangerSpot {
 #[derive(Clone, Debug, Serialize)]
 pub struct ChronicleEntry {
     pub utc: String,
+    pub local: String,
     pub kind: &'static str,
     pub text: String,
+    #[serde(skip)]
+    pub t: f64,
 }
 
 /// runtime state for one kingdom of the game layer
@@ -452,17 +455,41 @@ pub fn check_succession(sim: &mut Sim, k: usize) {
         sim.agents[cand].society_role = SocietyRole::Ruler;
         sim.kingdoms[k].ruler = Some(sim.agents[cand].id);
         let cname = sim.agents[cand].name.clone();
-        let ckind = sim.agents[cand].body.t.kind.clone();
+        let ckind = sim.agents[cand].body.t.kind.replace('_', " ");
         let kname = name_of(&sim.layer, k).to_string();
         chronicle(sim, "ruler", format!("{cname} ({ckind}) rises to lead {kname}"));
     }
 }
 
-/// record a readable chronicle event (bounded) and mirror it into the watch journal
+/// format local solar hour (0..24) cleanly as HH:MM
+fn local_hhmm(hour: f64) -> String {
+    let mins = (hour.rem_euclid(24.0) * 60.0).floor() as u32 % (24 * 60);
+    format!("{:02}:{:02}", mins / 60, mins % 60)
+}
+
+/// record a readable chronicle event (bounded, deduplicating repetitive border/standoff chatter)
+/// and mirror it into the watch journal
 pub fn chronicle(sim: &mut Sim, kind: &'static str, text: String) {
     let max = def().max_chronicle;
-    if max > 0 {
-        let entry = ChronicleEntry { utc: sim.clock.utc(), kind, text: text.clone() };
+    let now = sim.now();
+    let involves_player = sim.player.is_some_and(|p| {
+        let name = &sim.agents[p].name;
+        !name.is_empty() && text.contains(name.as_str())
+    });
+    let quiet_s = match kind {
+        "standoff" if !involves_player => 45.0,
+        "border" if !involves_player => 90.0,
+        _ => 0.0,
+    };
+    let suppressed = quiet_s > 0.0
+        && sim
+            .chronicle
+            .iter()
+            .rev()
+            .take_while(|e| now - e.t <= quiet_s)
+            .any(|e| e.kind == kind && (kind == "standoff" || e.text == text));
+    if max > 0 && !suppressed {
+        let entry = ChronicleEntry { utc: sim.clock.utc(), local: local_hhmm(sim.clock.hour()), kind, text: text.clone(), t: now };
         sim.chronicle.push(entry);
         if sim.chronicle.len() > max {
             let excess = sim.chronicle.len() - max;
@@ -534,7 +561,12 @@ pub fn adjust_trust(sim: &mut Sim, i: usize, other_id: u32, delta: f64) {
     if let Some(o) = sim.agents.get(other_id as usize) {
         let same_k = sim.agents[i].kingdom.is_some() && sim.agents[i].kingdom == o.kingdom;
         if !same_k {
-            let (iname, ikind, oname, okind) = (sim.agents[i].name.clone(), sim.agents[i].body.t.kind.clone(), o.name.clone(), o.body.t.kind.clone());
+            let (iname, ikind, oname, okind) = (
+                sim.agents[i].name.clone(),
+                sim.agents[i].body.t.kind.replace('_', " "),
+                o.name.clone(),
+                o.body.t.kind.replace('_', " "),
+            );
             if before < d.greet_trust && after >= d.greet_trust {
                 chronicle(sim, "bond", format!("{iname} ({ikind}) warms to {oname} ({okind})"));
             } else if before > d.grudge_trust && after <= d.grudge_trust {
@@ -1198,11 +1230,13 @@ pub fn distract_with_drop(sim: &mut Sim, dropper: usize, drop_idx: usize) {
         }
         let pet = o.role == "dog" || o.role == "cat";
         let likes = o.body.t.diet.iter().any(|x| *x == dr.food) || (pet && (dr.food == "scraps" || dr.food == "pet_food"));
-        let chasing = o.mind.react.as_ref().is_some_and(|r| r.at == dropper_id && (r.does == "chase" || r.does == "stalk"));
+        let chasing = o.mind.react.as_ref().is_some_and(|r| r.at == dropper_id && matches!(r.does.as_str(), "chase" | "stalk" | "warn"));
+        let wary_rival = o.kingdom.is_some() && o.kingdom != sim.agents[dropper].kingdom && o.vitals.hunger >= 0.15;
         let eat_at = crate::mind::def().activity.iter().find(|a| a.name == "eat").map_or(0.0, |a| a.at);
-        if !likes || (!chasing && o.vitals.hunger < eat_at) {
+        if !likes || (!chasing && !wary_rival && o.vitals.hunger < eat_at) {
             continue;
         }
+        let was_warn = o.mind.react.as_ref().is_some_and(|r| r.at == dropper_id && r.does == "warn");
         let name = o.name.clone();
         let o = &mut sim.agents[j];
         o.mind.react = None;
@@ -1212,7 +1246,11 @@ pub fn distract_with_drop(sim: &mut Sim, dropper: usize, drop_idx: usize) {
         o.mind.target = Some(Target::Drop(drop_idx));
         o.mind.walker = Some(Walker::new(dr.p, Gait::Walk));
         o.mind.until = None;
-        sim.note(format!("{name} breaks off for the dropped food"));
+        if was_warn {
+            sim.note(format!("{name} lowers its hackles for the offered food"));
+        } else {
+            sim.note(format!("{name} breaks off for the dropped food"));
+        }
     }
 }
 
@@ -1406,7 +1444,8 @@ pub fn greet_kin(sim: &mut Sim, a: usize, b: usize) {
 pub fn impression(sim: &Sim, observer: usize, subject: usize) -> String {
     let o = &sim.agents[observer];
     let sub = &sim.agents[subject];
-    let who = if o.name.is_empty() { o.body.t.kind.clone() } else { format!("{} ({})", o.name, o.body.t.kind) };
+    let okind = o.body.t.kind.replace('_', " ");
+    let who = if o.name.is_empty() { okind } else { format!("{} ({okind})", o.name) };
     let same_k = sub.kingdom.is_some() && sub.kingdom == o.kingdom;
     let att_tag = if o.role.is_empty() && !o.body.t.person && !same_k {
         format!(" [{}]", attitude(sim, observer, sub.id).label())
@@ -1448,6 +1487,79 @@ pub fn impression(sim: &Sim, observer: usize, subject: usize) -> String {
         }
     };
     format!("{who}{att_tag} {body}")
+}
+
+/// cardinal direction label from `from` to `to`
+fn compass_to(from: Pt, to: Pt) -> &'static str {
+    let ang = (to[0] - from[0]).atan2(to[1] - from[1]).to_degrees().rem_euclid(360.0);
+    const DIRS: [&str; 8] = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
+    DIRS[((ang + 22.5) / 45.0).floor() as usize % 8]
+}
+
+/// subtle naturalistic nose/track impression for a wild animal player (never a quest arrow)
+pub fn scent_impression(sim: &Sim, i: usize) -> Option<String> {
+    let a = &sim.agents[i];
+    if a.body.t.person || a.body.t.smell <= 0.0 {
+        return None;
+    }
+    let now = sim.now();
+    let p = a.body.p;
+    let smell = a.body.t.smell;
+    if let Some(k) = a.kingdom {
+        if let Some(rk) = seat_contested(sim, k) {
+            if let Some(seat) = seat_of(&sim.layer, k) {
+                let d = geom::dist(p, seat);
+                if d <= smell * 3.0 {
+                    return Some(format!("{} scent hangs heavy over your seat to the {} ({d:.0} m)", name_of(&sim.layer, rk), compass_to(p, seat)));
+                }
+            }
+        }
+    }
+    if a.vitals.hunger >= 0.35 {
+        let best_food = sim
+            .food_things
+            .iter()
+            .filter_map(|&idx| {
+                let t = &sim.things[idx];
+                if t.food == 0 || t.indoor != a.body.indoor {
+                    return None;
+                }
+                let td = sim.thing_defs[idx];
+                if !a.body.t.diet.iter().any(|x| *x == td.food) {
+                    return None;
+                }
+                let d = geom::dist(p, t.p);
+                let lim = if t.lid > 0 && !t.tipped { smell * crate::senses::def().smell.indoor_share } else { smell };
+                (d > 1.5 && d <= lim).then_some((d, t.p, td.food.as_str()))
+            })
+            .min_by(|x, y| x.0.total_cmp(&y.0));
+        if let Some((d, fp, food)) = best_food {
+            return Some(format!("scent of {food} drifts from the {} ({d:.0} m)", compass_to(p, fp)));
+        }
+    }
+    if let Some(k) = a.kingdom {
+        if let Some((d, m)) = sim
+            .marks
+            .iter()
+            .filter(|m| m.kingdom != k && m.strength(now) > 0.2)
+            .map(|m| (geom::dist(p, m.p), m))
+            .filter(|(d, _)| *d <= smell * 0.9)
+            .min_by(|x, y| x.0.total_cmp(&y.0))
+        {
+            return Some(format!("fresh {} border scent {} ({d:.0} m)", name_of(&sim.layer, m.kingdom), compass_to(p, m.p)));
+        }
+    }
+    if let Some((d, tr)) = sim
+        .tracks
+        .iter()
+        .filter(|tr| tr.strength(now) > 0.4 && tr.kingdom != a.kingdom)
+        .map(|tr| (geom::dist(p, tr.p), tr))
+        .filter(|(d, _)| *d <= 12.0)
+        .min_by(|x, y| x.0.total_cmp(&y.0))
+    {
+        return Some(format!("fresh {} tracks pass {} ({d:.0} m)", tr.species.replace('_', " "), compass_to(p, tr.p)));
+    }
+    None
 }
 
 /// describe the territory a point lies in relative to `my_kingdom` (reflecting active scent claims)
@@ -2299,5 +2411,49 @@ mod tests {
         sim.agents[0].body.p = [-12.0, 0.0];
         record_track(&mut sim, 0);
         assert!(sim.tracks.len() >= 2, "outdoor travel should leave fading paw tracks");
+    }
+
+    #[test]
+    fn sheltered_flee_expires_cleanly_and_peace_offering_breaks_standoff() {
+        let (map, layer) = two_kingdom_world();
+        let spec = Spec {
+            start: "2026-06-15 15:00:00".into(),
+            seed: 109,
+            player: Some(Spawn { kind: "raccoon".into(), at: [-20.0, 0.0], age: 2.0, name: "you".into(), goal: None, gait: None }),
+            ..Spec::default()
+        };
+        let mut sim = Sim::new(map, layer, spec).expect("sim");
+        let p = sim.player.unwrap();
+        // Player starts comfortably fed & watered, not near-starving
+        assert!(sim.agents[p].vitals.hunger <= 0.3 && sim.agents[p].vitals.thirst <= 0.3);
+
+        // Animal 0 flees into concealed den 0; once hide_until passes, threat clears even while sheltered
+        sim.agents[0].body.p = [-25.0, 0.0];
+        sim.agents[0].mind.threat = Some(sim.agents[2].id);
+        sim.agents[0].mind.hide_until = sim.now() + 2.0;
+        sim.agents[0].sheltered = true;
+        sim.agents[0].mind.next_think = 0.0;
+        for _ in 0..80 {
+            sim.step(&[]);
+        }
+        assert!(sim.agents[0].mind.threat.is_none(), "sheltered animal must clear expired threat instead of looping flee forever");
+        assert!(!sim.agents[0].sheltered, "active nocturnal animal should emerge once threat expires");
+
+        // Wary rival warning the player lowers hackles and eats a dropped peace offering
+        sim.agents[p].body.p = [5.0, 0.0];
+        sim.agents[p].cargo = 1;
+        sim.agents[p].cargo_kcal = 300.0;
+        sim.agents[2].body.p = [9.0, 0.0];
+        sim.agents[2].vitals.hunger = 0.25;
+        sim.agents[2].mind.react = Some(crate::mind::Reaction { does: "warn".into(), at: sim.agents[p].id, until: sim.now() + 10.0 });
+        sim.step(&[Command::Drop]);
+        assert!(sim.agents[2].mind.react.is_none(), "wary rival should break off warning for dropped peace offering");
+        assert!(matches!(sim.agents[2].mind.target, Some(crate::mind::Target::Drop(_))));
+
+        // Naturalistic scent impression points hungry wild player toward edible food
+        sim.agents[p].body.p = [-15.0, 0.0];
+        sim.agents[p].vitals.hunger = 0.6;
+        let scent = scent_impression(&sim, p).expect("hungry wild player should catch scent of nearby bin");
+        assert!(scent.contains("scraps") && scent.contains("west"), "unexpected scent impression: {scent}");
     }
 }

@@ -121,5 +121,7 @@ reach_colours = { ground = [0.3, 0.85, 0.35], door = [0.3, 0.85, 0.35], kerb = [
 
 [rows]
 home_bin = "wheelie_bin"
+street_bin = "trash_can"
+dumpster = "dumpster"
 pet_bowl = "pet_bowl"
 bird_feeder = "bird_feeder"

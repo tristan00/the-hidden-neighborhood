@@ -203,6 +203,29 @@ fn stamp(year: i64, day: u32, minutes: f64) -> String {
     format!("{year:04}-{m:02}-{d:02} {}", t.strftime("%H:%M:%S"))
 }
 
+/// pick a welcoming starting spot for a wild animal player: beside a friendly den or seat in a
+/// kingdom that has members of its species (else the largest populated kingdom's seat)
+pub fn wild_spawn_spot(layer: &GameLayer, kind: &str) -> Option<[f64; 2]> {
+    let resolved = sim::mind::traits::kind_for(kind).unwrap_or_else(|| kind.to_string());
+    let matches_kind = |sp: &str| sim::mind::traits::kind_for(sp).as_deref() == Some(resolved.as_str()) || sp == kind;
+    let best_k = layer
+        .kingdoms
+        .iter()
+        .enumerate()
+        .filter(|(_, kg)| kg.members > 0)
+        .max_by_key(|(_, kg)| {
+            let own: usize = kg.makeup.iter().filter(|(sp, _)| matches_kind(sp)).map(|(_, &n)| n).sum();
+            (own, kg.members)
+        })
+        .map(|(k, _)| k)?;
+    if let Some(a) = layer.animals.iter().find(|a| a.kingdom == Some(best_k) && matches_kind(&a.species)) {
+        if let Some(d) = layer.dens.get(a.core) {
+            return Some([d.p[0] + 1.5, d.p[1] + 1.5]);
+        }
+    }
+    sim::kingdom::seat_of(layer, best_k).map(|s| [s[0] + 1.5, s[1] + 1.5])
+}
+
 /// the month (1-12) of a day of the year
 pub fn month(year: i64, day: u32) -> usize {
     month_day(year, day).0
@@ -380,8 +403,22 @@ fn keys(
     }
     if input.just_pressed(KeyCode::Tab) {
         let shift = input.pressed(KeyCode::ShiftLeft) || input.pressed(KeyCode::ShiftRight);
-        let player = play.rec.sim.player.map(|i| play.rec.sim.agents[i].id);
-        let animals: Vec<u32> = play.rec.sim.agents.iter().filter(|a| a.present && !a.sheltered && a.body.t.kind != defs.play.player_kind && Some(a.id) != player).map(|a| a.id).collect();
+        let sim = &play.rec.sim;
+        let player = sim.player.map(|i| sim.agents[i].id);
+        let mut active: Vec<u32> = vec![];
+        let mut resting: Vec<u32> = vec![];
+        for (idx, a) in sim.agents.iter().enumerate() {
+            if !a.present || a.sheltered || a.vitals.health <= 0.0 || a.body.t.person || Some(a.id) == player {
+                continue;
+            }
+            if sim::kingdom::is_asleep(sim, idx) {
+                resting.push(a.id);
+            } else {
+                active.push(a.id);
+            }
+        }
+        let mut animals = active;
+        animals.extend(resting);
         if animals.is_empty() && play.follow.is_none() {
             *notice = hud::Notice { text: "no wildlife out right now".into(), until: time.elapsed_secs_f64() + defs.ui.notice_s };
             sound.write(audio::Play::ui("ui_deny"));
@@ -393,15 +430,18 @@ fn keys(
             (Some(f), false) => animals.iter().position(|a| *a == f).and_then(|i| animals.get(i + 1)).copied(),
             (Some(f), true) => animals.iter().position(|a| *a == f).and_then(|i| i.checked_sub(1).and_then(|j| animals.get(j))).copied(),
         };
-        // leave top/fly view when cycling followed targets so the newly selected body is immediately framed
+        // always frame a followed animal in third-person so the camera isn't stuck inside its head
         view.cam.top = None;
-        if view.mode == Mode::Fly {
+        if play.follow.is_some() {
+            view.mode = Mode::Third;
+        } else if view.mode == Mode::Fly {
             view.mode = Mode::Third;
         }
         play.last_mode = None;
         let msg = match play.follow.and_then(|id| animals.iter().position(|a| *a == id).zip(play.rec.sim.agents.iter().find(|a| a.id == id))) {
             Some((idx, a)) => {
-                let who = if a.name.is_empty() { a.body.t.kind.clone() } else { format!("{} ({})", a.name, a.body.t.kind) };
+                let kind = a.body.t.kind.replace('_', " ");
+                let who = if a.name.is_empty() { kind } else { format!("{} ({kind})", a.name) };
                 format!("following {who} ({} of {})", idx + 1, animals.len())
             }
             None => "returned to you".to_string(),
@@ -705,40 +745,44 @@ fn readout(
     }
     *last = Some(key);
     let pace = if play.paused || play.speed_mult <= 0.0 { "paused".to_string() } else { format!("x{}", play.speed_mult) };
-    let mut lines = vec![format!("{} · {pace}", hud::format_hour(s.clock.hour()))];
+    let mut lines = vec![format!("{} | {pace}", hud::format_hour(s.clock.hour()))];
     if let Some(i) = s.player {
         let a = &s.agents[i];
         let place = sim::act::place(s, i);
-        lines.push(if play.sneaking { format!("{place} · sneaking") } else { place.to_string() });
+        lines.push(if play.sneaking { format!("{place} | sneaking") } else { place.to_string() });
         let turf = sim::kingdom::turf_label(s, a.body.p, a.kingdom);
         if !turf.is_empty() {
             lines.push(turf);
         }
         if let Some(k) = a.kingdom.filter(|&k| k < s.kingdoms.len()) {
             let st = &s.kingdoms[k];
-            let rank = sim::kingdom::rank_of(s, k);
             let marks = sim::kingdom::active_marks_of(s, k);
             let pack = sim::kingdom::pack_allies(s, i);
-            let ruler = sim::kingdom::ruler_of(s, k).map(|r| format!(" · led by {}", r.name)).unwrap_or_default();
+            let ruler = sim::kingdom::ruler_of(s, k).map(|r| format!(" | led by {}", r.name)).unwrap_or_default();
             let mut extra = String::new();
             if pack > 0 {
-                extra.push_str(&format!(" · pack +{pack}"));
+                extra.push_str(&format!(" | {pack} kin near"));
             }
             if let Some(rk) = sim::kingdom::seat_contested(s, k) {
-                extra.push_str(&format!(" · SEAT CONTESTED ({})", sim::kingdom::name_of(&s.layer, rk)));
+                extra.push_str(&format!(" | SEAT CONTESTED ({})", sim::kingdom::name_of(&s.layer, rk)));
             }
-            lines.push(format!("kingdom {} ({}) · #{rank}/{} (standing {}){ruler} · stash {} · marks {marks}{extra}", sim::kingdom::name_of(&s.layer, k), a.society_role.name(), s.kingdoms.len(), st.influence, st.stash));
+            lines.push(format!("{} ({}){ruler} | cache {} | {} marks{extra}", sim::kingdom::name_of(&s.layer, k), a.society_role.name(), st.stash, marks));
         } else if !s.kingdoms.is_empty() {
-            let awake = s.agents.iter().filter(|x| x.den.is_some() && x.present && !x.sheltered && x.vitals.health > 0.0).count();
-            let asleep = s.agents.iter().filter(|x| x.den.is_some() && x.sheltered && x.vitals.health > 0.0).count();
-            let leader = (0..s.kingdoms.len())
-                .min_by_key(|&k| sim::kingdom::rank_of(s, k))
-                .map(|k| {
-                    let r = sim::kingdom::ruler_of(s, k).map(|r| format!(" ({})", r.name)).unwrap_or_default();
-                    format!(" · #1 {}{r}", sim::kingdom::name_of(&s.layer, k))
-                })
-                .unwrap_or_default();
-            lines.push(format!("{} kingdoms · {awake} awake, {asleep} in dens{leader}", s.kingdoms.len()));
+            let active = s
+                .agents
+                .iter()
+                .enumerate()
+                .filter(|(idx, x)| x.den.is_some() && x.present && !sim::kingdom::is_asleep(s, *idx) && x.vitals.health > 0.0)
+                .count();
+            let resting = s
+                .agents
+                .iter()
+                .enumerate()
+                .filter(|(idx, x)| x.den.is_some() && sim::kingdom::is_asleep(s, *idx) && x.vitals.health > 0.0)
+                .count();
+            let cars = s.traffic.vehicles.len();
+            let traffic_tag = if cars > 0 { format!(" | {cars} vehicles") } else { String::new() };
+            lines.push(format!("{} bands | {active} active, {resting} resting{traffic_tag}", s.kingdoms.len()));
         }
         if matches!(a.body.t.defence.as_str(), "spray" | "play_dead" | "curl") {
             let now = s.now();
@@ -752,25 +796,24 @@ fn readout(
     }
     if let Some(a) = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f)) {
         let act = a.mind.react.as_ref().map_or_else(|| a.mind.activity().map_or("", |x| x.name.as_str()), |r| r.does.as_str());
-        let who = if a.name.is_empty() { &a.body.t.kind } else { &a.name };
-        let kg = a.kingdom.map(|k| format!(" [{} · {}]", sim::kingdom::name_of(&s.layer, k), a.society_role.name())).unwrap_or_default();
-        let fed = ((1.0 - a.vitals.hunger) * 100.0).round() as u32;
-        let hp = (a.vitals.health * 100.0).round() as u32;
+        let kind = a.body.t.kind.replace('_', " ");
+        let who = if a.name.is_empty() { kind.as_str() } else { a.name.as_str() };
+        let kg = a.kingdom.map(|k| format!(" [{} | {}]", sim::kingdom::name_of(&s.layer, k), a.society_role.name())).unwrap_or_default();
         let kd = sim::kingdom::def();
         let friends = a.mind.memory.values().filter(|&&v| v >= kd.greet_trust).count();
         let grudges = a.mind.memory.values().filter(|&&v| v <= kd.grudge_trust).count();
         let mut social = String::new();
         if friends > 0 {
-            social.push_str(&format!(" · {friends} bonds"));
+            social.push_str(&format!(" | {friends} bonds"));
         }
         if grudges > 0 {
-            social.push_str(&format!(" · {grudges} grudges"));
+            social.push_str(&format!(" | {grudges} grudges"));
         }
         if a.cargo > 0 {
-            social.push_str(" · carrying food");
+            social.push_str(" | carrying food");
         }
-        let status = if act.is_empty() { String::new() } else { format!(" · {act}") };
-        lines.push(format!("following {who} ({}, {}){kg}{status} · hp {hp}% · fed {fed}%{social}", a.body.t.kind, a.body.t.stage()));
+        let status = if act.is_empty() { String::new() } else { format!(" | {}", act.replace('_', " ")) };
+        lines.push(format!("following {who} ({kind}, {}){kg}{status}{social}", a.body.t.stage()));
     }
     if play.goal.is_some() {
         lines.push("walking to mark".into());

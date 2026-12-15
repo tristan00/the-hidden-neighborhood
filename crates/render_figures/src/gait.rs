@@ -32,7 +32,7 @@ pub fn gait_def(name: &str) -> Result<&'static Gait> {
 
 /// the stride at a speed (m/s); `sneak` (0-1) shortens it. None when standing still.
 pub fn stride(fig: &Figure, speed: f64, sneak: f64) -> Result<Option<Stride>> {
-    if speed <= 0.0 || fig.leg_height <= 0.0 {
+    if !speed.is_finite() || speed < 1e-4 || fig.leg_height <= 0.0 {
         return Ok(None);
     }
     let m = motion();
@@ -46,6 +46,9 @@ pub fn stride(fig: &Figure, speed: f64, sneak: f64) -> Result<Option<Stride>> {
     }
     let g = gait_def(name)?;
     let length = fig.leg_height * m.stride[0] * fr.powf(m.stride[1]) * lerp(1.0, m.sneak.stride, sneak);
+    if !length.is_finite() || length <= 1e-6 {
+        return Ok(None);
+    }
     Ok(Some(Stride { gait: name.clone(), froude: fr, length, freq: speed / length, duty: g.duty }))
 }
 
@@ -94,7 +97,7 @@ pub fn roll(hip: V3, pivot: V3, flat: V3, reach: f64) -> V3 {
     let r = len(sub(flat, pivot));
     let to_hip = sub(hip, pivot);
     let d = len(to_hip);
-    if d == 0.0 {
+    if !r.is_finite() || !d.is_finite() || !reach.is_finite() || d <= 0.0 || r <= 0.0 {
         return flat;
     }
     let e1 = mul(to_hip, 1.0 / d);

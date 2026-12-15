@@ -334,13 +334,18 @@ pub fn things(
     let watch = watch.get_or_insert_with(|| {
         play.rec
             .sim
-            .layer
             .things
             .iter()
             .enumerate()
-            .filter_map(|(n, t)| {
-                let prop = render_things::prop_of(&t.from);
-                let row = defs.play.rows.get(&t.kind).filter(|_| t.from.is_empty()).cloned();
+            .filter_map(|(n, st)| {
+                let layer_t = play.rec.sim.layer.things.get(n);
+                let prop = layer_t.and_then(|t| render_things::prop_of(&t.from));
+                let row = defs
+                    .play
+                    .rows
+                    .get(&st.kind)
+                    .filter(|_| layer_t.is_none_or(|t| t.from.is_empty()))
+                    .cloned();
                 (prop.is_some() || row.is_some()).then_some((n, prop, row))
             })
             .collect()
@@ -351,8 +356,8 @@ pub fn things(
     let shown = &mut *shown;
     let grid = shown.terrain_grid(map).cloned();
     for (n, prop, row) in watch.iter() {
-        let Some(t) = play.rec.sim.layer.things.get(*n) else { continue };
         let Some(state) = play.rec.sim.things.get(*n) else { continue };
+        let facing = play.rec.sim.layer.things.get(*n).and_then(|t| t.facing);
         let dx = state.p[0] - cam[0];
         let dy = state.p[1] - cam[1];
         let d2 = dx * dx + dy * dy;
@@ -376,7 +381,7 @@ pub fn things(
         }
         let drawn = match (*prop, row.as_deref()) {
             (Some(i), _) => render_things::prop_in_state(map, i, k, grid.as_ref(), now.0, now.1),
-            (None, Some(r)) => render_things::thing_in_state(r, state.p, t.facing, k, grid.as_ref(), now.0, now.1),
+            (None, Some(r)) => render_things::thing_in_state(r, state.p, facing, k, grid.as_ref(), now.0, now.1),
             _ => continue,
         };
         let Ok(pieces) = drawn else { continue };

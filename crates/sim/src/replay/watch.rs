@@ -103,9 +103,10 @@ pub fn week(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> 
                         while sim.now() < end {
                             sim.step(&[]);
                         }
-                        let people: Vec<_> = sim.agents.iter().filter(|a| a.home.is_some()).collect();
+                        let people: Vec<_> = sim.agents.iter().filter(|a| a.body.t.person).collect();
+                        let wild_awake = sim.agents.iter().filter(|a| a.den.is_some() && a.present && !crate::kingdom::is_asleep(&sim, a.id as usize)).count();
                         let (inside, away) = (people.iter().filter(|a| a.present && a.body.indoor.is_some()).count(), people.iter().filter(|a| !a.present).count());
-                        out.push(format!("seed {seed} day {day} weekday {} {:02.0}h: {} residents, {inside} indoors, {away} away; doing {:?}", sim.clock.weekday(), sim.clock.hour(), people.len(), doing(&sim, false)));
+                        out.push(format!("seed {seed} day {day} weekday {} {:02.0}h: {} people ({inside} indoors, {away} away), {wild_awake} wild awake; doing {:?}", sim.clock.weekday(), sim.clock.hour(), people.len(), doing(&sim, false)));
                     }
                     Ok(out)
                 })
@@ -123,5 +124,5 @@ pub fn week(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> 
             }
         }
     }
-    Ok(ok && !layer.homes.is_empty())
+    Ok(ok && (!layer.homes.is_empty() || !layer.visitors.is_empty() || !layer.animals.is_empty()))
 }

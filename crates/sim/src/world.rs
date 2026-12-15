@@ -312,6 +312,81 @@ impl Sim {
             };
             things.push(ThingState { kind: t.kind.clone(), p: t.p, z: t.z, home: t.home, indoor, food: k.portions, lid: k.lid, tipped: false, mess: false, last_restock: i64::MIN });
         }
+        // ecological scarcity & balanced urban food web on full places:
+        // 1) thin ubiquitous ground forage (shrubs, garden beds) so home turf is finite and drives cross-border friction
+        // 2) seed sparse tree_mast under mature trees when fruit/seed trees are scarce (feeds diurnal squirrels everywhere)
+        // 3) seed sparse street_bin hotspots beside commercial stores when no outdoor bins were mapped
+        if !spec.bare {
+            let terrain_g = map::ground::Ground::new(&map);
+            let ground_at = |p: Pt| terrain_g.as_ref().map_or(0.0, |g| g.at(p));
+            let lim = map.meta.half_size - 8.0;
+            let ground_forage_n = things.iter().filter(|t| matches!(t.kind.as_str(), "shrub_forage" | "garden_bed")).count();
+            if ground_forage_n > 16 {
+                let share = act::def().ground_forage_share;
+                for (idx, t) in things.iter_mut().enumerate() {
+                    if matches!(t.kind.as_str(), "shrub_forage" | "garden_bed") {
+                        let h = ((idx as u64).wrapping_mul(2654435761) ^ spec.seed) % 100;
+                        if (h as f64) >= share * 100.0 {
+                            t.food = 0;
+                        }
+                    }
+                }
+            }
+            let existing_seeds = things.iter().filter(|t| t.indoor.is_none() && matches!(t.kind.as_str(), "fruit_tree" | "bird_feeder" | "tree_mast")).count();
+            if existing_seeds < 16 {
+                if let Some(mast_def) = act::def().thing.get("tree_mast") {
+                    let mut placed: Vec<Pt> = vec![];
+                    for tr in map.trees.iter().filter(|t| t.height >= 8.0 && t.p[0].abs() < lim && t.p[1].abs() < lim) {
+                        if placed.len() + existing_seeds >= 16 {
+                            break;
+                        }
+                        if placed.iter().any(|&q| geom::dist(q, tr.p) < 38.0) {
+                            continue;
+                        }
+                        let off = (tr.trunk * 0.5).max(0.3) + 0.9;
+                        let p = [tr.p[0] + off, tr.p[1]];
+                        let z = ground_at(p);
+                        let idx = things.len();
+                        sizes.push((p, mast_def.radius, mast_def.height));
+                        food_things.push(idx);
+                        thing_defs.push(mast_def);
+                        things.push(ThingState { kind: "tree_mast".into(), p, z, home: None, indoor: None, food: mast_def.portions, lid: 0, tipped: false, mess: false, last_restock: i64::MIN });
+                        placed.push(p);
+                    }
+                }
+            }
+            let existing_bins = things.iter().filter(|t| t.indoor.is_none() && matches!(t.kind.as_str(), "street_bin" | "dumpster" | "home_bin")).count();
+            if existing_bins < 8 && !layer.stores.is_empty() {
+                if let Some(bin_def) = act::def().thing.get("street_bin") {
+                    let mut placed: Vec<Pt> = vec![];
+                    for st in &layer.stores {
+                        if placed.len() + existing_bins >= 8 {
+                            break;
+                        }
+                        if st.door[0].abs() >= lim || st.door[1].abs() >= lim {
+                            continue;
+                        }
+                        if placed.iter().any(|&q| geom::dist(q, st.door) < 42.0) {
+                            continue;
+                        }
+                        let out_dir = map
+                            .buildings
+                            .get(st.building)
+                            .and_then(|b| b.doors.iter().min_by(|a, c| geom::dist(a.p, st.door).total_cmp(&geom::dist(c.p, st.door))))
+                            .map_or([1.0, 0.0], |d| d.dir);
+                        let side = geom::perp(out_dir);
+                        let p = geom::add(geom::add(st.door, geom::mul(out_dir, 1.4)), geom::mul(side, 1.3));
+                        let z = ground_at(p);
+                        let idx = things.len();
+                        sizes.push((p, bin_def.radius, bin_def.height));
+                        food_things.push(idx);
+                        thing_defs.push(bin_def);
+                        things.push(ThingState { kind: "street_bin".into(), p, z, home: None, indoor: None, food: bin_def.portions, lid: bin_def.lid, tipped: false, mess: false, last_restock: i64::MIN });
+                        placed.push(p);
+                    }
+                }
+            }
+        }
         let solids = Solids::from_map(&map, &layer, &sizes, body::def());
         let building_windows: Vec<Vec<(Pt, f64)>> = map
             .buildings
@@ -359,7 +434,7 @@ impl Sim {
         let rng = Rng::new(spec.seed);
         let homes = vec![HomeState::default(); layer.homes.len()];
         let kingdoms = vec![KingdomState::default(); layer.kingdoms.len()];
-        let traffic = Traffic::new(&spec.routes);
+        let traffic = Traffic::from_layer(map.meta.half_size, &layer, &spec.routes, spec.bare);
         let mut building_interior = vec![None; map.buildings.len()];
         for (ii, it) in map.interiors.iter().enumerate() {
             if let Some(slot) = building_interior.get_mut(it.building) {
@@ -444,7 +519,7 @@ impl Sim {
         let z = self.solids.floor(at, t.radius, self.solids.ground(at) + t.step_up, None).0.max(self.solids.ground(at));
         let mut b = Body::new(t, at, z);
         b.yaw = r.range(-std::f64::consts::PI, std::f64::consts::PI);
-        let vit = Vitals::start(r.f(), r.f());
+        let vit = Vitals::start(r.range(0.15, 0.65), r.range(0.15, 0.65));
         let mass_step_db = 10.0 * (b.t.mass / crate::senses::def().sound.person_kg).log10();
         self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_mark: 0.0, next_call: 0.0, next_contact: 0.0, next_defence: 0.0, society_role: kingdom::SocietyRole::Forager, prestige: 0, sheltered: false, last_track: None, mass_step_db });
         Ok(id as usize)
@@ -452,7 +527,7 @@ impl Sim {
 
     /// the nearest spot to `at`, on rings around it, where the body touches nothing
     fn free_spot(&self, at: Pt, t: &Traits, z: f64) -> Pt {
-        let probe = |_: Pt| crate::body::solids::Probe { r: t.radius, z0: z + t.step_up, z1: z + t.height, squeeze: t.squeeze, opens: t.person, indoor: None };
+        let probe = |_: Pt| crate::body::solids::Probe { r: t.radius, z0: z + t.step_up, z1: z + t.height, squeeze: t.squeeze, opens: t.person, enter: false, indoor: None };
         if self.solids.hit(at, &probe(at)).is_none() {
             return at;
         }
@@ -481,6 +556,29 @@ impl Sim {
                     let i = self.add(&kind, &r.role, r.age as f64, home.door, format!("{}-{h}-{k}", r.role))?;
                     self.agents[i].home = Some(h);
                     choose::go_inside(self, i, home.building);
+                }
+            }
+            // commercial / mixed districts with no residential homes still have daytime street life
+            if self.layer.homes.is_empty() {
+                let spots = choose::walkway_spots(&self.layer, self.map.meta.half_size, 12.0);
+                let mut picked: Vec<Pt> = vec![];
+                for p in spots {
+                    if picked.len() >= 10 {
+                        break;
+                    }
+                    if picked.iter().all(|&q| geom::dist(q, p) >= 35.0) {
+                        picked.push(p);
+                    }
+                }
+                let daytime = choose::in_hours(self.clock.hour(), [8.0, 20.0]);
+                for (k, at) in picked.into_iter().enumerate() {
+                    let age = self.rng.range(22.0, 62.0);
+                    let i = self.add(PERSON, "visitor", age, at, format!("passerby-{k}"))?;
+                    if !daytime {
+                        self.agents[i].present = false;
+                        let until_8 = (8.0 - self.clock.hour()).rem_euclid(24.0) * crate::clock::Clock::hour_secs();
+                        self.agents[i].mind.until = Some(self.now() + until_8);
+                    }
                 }
             }
             let mut missing = std::collections::BTreeSet::new();
@@ -521,6 +619,8 @@ impl Sim {
         if let Some(p) = self.spec.player.clone() {
             let i = self.add(&p.kind, "", p.age, p.at, if p.name.is_empty() { "player".into() } else { p.name.clone() })?;
             self.agents[i].has_mind = false;
+            // start the player comfortably fed and watered rather than rolling random near-starvation
+            self.agents[i].vitals = Vitals::start(0.25, 0.20);
             if !self.agents[i].body.t.person && self.agents[i].body.t.kind != "dog" && self.agents[i].body.t.kind != "cat" {
                 let k = kingdom::kingdom_at(&self.layer, self.agents[i].body.p).or_else(|| kingdom::nearest_kingdom(&self.layer, self.agents[i].body.p));
                 self.agents[i].kingdom = k;
@@ -629,6 +729,10 @@ impl Sim {
             }
             if self.agents[i].sheltered {
                 if self.agents[i].vitals.health > 0.0 && self.agents[i].has_mind && now >= self.agents[i].mind.next_think {
+                    // expire fear while tucked in a concealed den (perceive::think is skipped while sheltered)
+                    if self.agents[i].mind.threat.is_some() && now >= self.agents[i].mind.hide_until {
+                        self.agents[i].mind.threat = None;
+                    }
                     self.nav = nav.take();
                     choose::think(self, i);
                     nav = self.nav.take();
@@ -716,7 +820,36 @@ impl Sim {
         }
         self.agent_index = Some(agent_index);
         self.nav = nav;
-        self.traffic.step(&mut self.solids, &self.agents, self.clock.hour(), dt, now);
+        let traffic_events = self.traffic.step(&mut self.solids, &self.agents, self.clock.hour(), dt, now);
+        for te in traffic_events {
+            let i = te.agent;
+            if i >= self.agents.len() || !self.agents[i].present || self.agents[i].sheltered || self.agents[i].vitals.health <= 0.0 {
+                continue;
+            }
+            if te.struck {
+                if now >= self.agents[i].next_contact {
+                    self.agents[i].next_contact = now + 3.0;
+                    self.agents[i].vitals.hurt(0.35);
+                    self.agents[i].body.p = geom::add(self.agents[i].body.p, geom::mul(te.push, 1.4));
+                    self.agents[i].mind.nerve = 0.0;
+                    if let Some(k) = self.agents[i].kingdom {
+                        let p = self.agents[i].body.p;
+                        kingdom::record_danger(self, k, p, now + crate::mind::def().threat.shun_h * crate::clock::Clock::hour_secs(), 1.8);
+                    }
+                    let name = self.agents[i].name.clone();
+                    if self.agents[i].has_mind {
+                        self.agents[i].mind.hide_until = now + crate::mind::def().threat.hide_s;
+                        self.agents[i].mind.threat = Some(self.agents[i].id);
+                        kingdom::chronicle(self, "traffic", format!("{name} is clipped by passing traffic"));
+                    } else {
+                        self.note(format!("{name} is struck by a passing vehicle"));
+                    }
+                }
+            } else if self.agents[i].has_mind && self.agents[i].mind.threat.is_none() && now >= self.agents[i].mind.hide_until {
+                self.agents[i].mind.hide_until = now + 25.0;
+                self.agents[i].mind.threat = Some(self.agents[i].id);
+            }
+        }
         if self.clock.tick % 1200 == 0 {
             kingdom::prune(self);
         }

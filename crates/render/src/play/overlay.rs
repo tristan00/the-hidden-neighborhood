@@ -104,14 +104,19 @@ pub fn update(
     let s = &play.rec.sim;
     let Some(i) = s.player else { return };
     let a = &s.agents[i];
+    let followed = play.follow.and_then(|f| s.agents.iter().find(|o| o.id == f && o.present));
+    let observer = a.body.t.person && a.kingdom.is_none();
+    let shown_agent = followed.unwrap_or(a);
     let hud_on = hud_visible.is_none_or(|h| h.0);
-    let v_disp = if hud_on { Display::Flex } else { Display::None };
+    let big = plan.as_ref().is_some_and(|p| p.big);
+    let show_vitals = hud_on && !big && (!observer || followed.is_some());
+    let v_disp = if show_vitals { Display::Flex } else { Display::None };
     for mut n in &mut vitals_root {
         if n.display != v_disp {
             n.display = v_disp;
         }
     }
-    let v = vitals(&a.vitals);
+    let v = vitals(&shown_agent.vitals);
     let pulse = (0.5 + 0.5 * (now * 6.0).sin()) as f32;
     for (mut n, mut bg, Bar(k)) in &mut bars {
         let share = v[*k].1.clamp(0.0, 1.0);
@@ -141,12 +146,12 @@ pub fn update(
         }
     }
     for (mut n, children) in &mut cargo {
-        let want = if a.cargo > 0 { Display::Flex } else { Display::None };
+        let want = if shown_agent.cargo > 0 { Display::Flex } else { Display::None };
         if n.display != want {
             n.display = want;
         }
-        if a.cargo > 0 {
-            let label = format!("carrying {}", a.cargo);
+        if shown_agent.cargo > 0 {
+            let label = format!("carrying {}", shown_agent.cargo);
             for c in children.iter() {
                 if let Ok(mut t) = texts.get_mut(c) {
                     if t.0 != label {
@@ -156,8 +161,8 @@ pub fn update(
             }
         }
     }
-    // hurt: the flash starts at the drop in health and fades over flash_s, paired with a hurt cue
-    if a.vitals.health < play.last_health {
+    // hurt: flash only for active survival players (not detached observers), paired with a hurt cue
+    if !observer && a.vitals.health < play.last_health {
         play.hurt_at = Some(now);
         sound.write(audio::Play::world("hurt", 0.9));
     }
@@ -207,13 +212,15 @@ pub fn update(
         }
     }
     // the feed: drain the sim's journal so it stays bounded during long play sessions;
-    // animal players see personal/kingdom news, while observers (people / no kingdom) see the live wildlife chronicle
+    // strip raw UTC date prefixes so HUD lines read cleanly and naturalistically
     let me = if a.name.is_empty() { a.body.t.kind.clone() } else { a.name.clone() };
     let my_kingdom = a.kingdom.map(|k| sim::kingdom::name_of(&s.layer, k).to_string());
     let mut fresh = Vec::new();
     for l in play.rec.sim.drain_journal() {
         if l.contains(&me) || my_kingdom.as_deref().is_some_and(|kn| l.contains(kn)) {
-            fresh.push((now, l));
+            // journal entries start with "YYYY-MM-DD HH:MM:SS " (20 chars)
+            let clean = l.get(20..).unwrap_or(&l).to_string();
+            fresh.push((now, clean));
         }
     }
     play.feed.extend(fresh);
@@ -223,20 +230,35 @@ pub fn update(
     let s = &play.rec.sim;
     let a = &s.agents[i];
     let mut out: Vec<String> = sim::act::actions(s, i).into_iter().map(|(slot, _, hint)| format!("[{}] {hint}", settings.label(slot))).collect();
-    // who has noticed the player: species-grounded unspoken body-language impressions
-    for (j, _) in s.agents.iter().enumerate().filter(|(_, o)| o.present && !o.sheltered && o.id != a.id && o.mind.aware.get(&a.id).is_some_and(|w| *w >= d.noticed)) {
-        out.push(sim::kingdom::impression(s, j, i));
+    // naturalistic nose/track impression for wild animal players
+    if let Some(scent) = sim::kingdom::scent_impression(s, i) {
+        out.push(scent);
+    }
+    // who has noticed the player: species-grounded unspoken body-language impressions (skip for
+    // detached observers and cap to the 3 nearest notices so crowds never flood the HUD)
+    if !observer {
+        let mut noticed: Vec<(f64, usize)> = s
+            .agents
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.present && !o.sheltered && o.id != a.id && o.mind.aware.get(&a.id).is_some_and(|w| *w >= d.noticed))
+            .map(|(j, o)| ((o.body.p[0] - a.body.p[0]).hypot(o.body.p[1] - a.body.p[1]), j))
+            .collect();
+        noticed.sort_by(|x, y| x.0.total_cmp(&y.0));
+        for (_, j) in noticed.into_iter().take(3) {
+            out.push(sim::kingdom::impression(s, j, i));
+        }
     }
     if a.kingdom.is_none() && !s.chronicle.is_empty() {
         let start = s.chronicle.len().saturating_sub(d.feed_lines);
         for e in &s.chronicle[start..] {
-            out.push(format!("[{}] {}", e.kind, e.text));
+            out.push(format!("{} {}", e.local, e.text));
         }
     } else {
         out.extend(play.feed.iter().map(|(_, l)| l.clone()));
     }
     let joined = out.join("\n");
-    let want_disp = if !hud_on || out.is_empty() { Display::None } else { Display::Flex };
+    let want_disp = if !hud_on || big || out.is_empty() { Display::None } else { Display::Flex };
     for (e, mut n) in &mut lines {
         if n.display != want_disp {
             n.display = want_disp;
@@ -268,25 +290,29 @@ pub fn kingdom_panel(
     let disp = if show { Display::Flex } else { Display::None };
     let text = if show {
         let my_k = s.player.and_then(|i| s.agents[i].kingdom);
-        let mut rows: Vec<String> = vec!["LIVING KINGDOMS".into()];
+        let mut rows: Vec<String> = vec!["NEIGHBORHOOD BANDS".into()];
         let mut order: Vec<usize> = (0..s.kingdoms.len()).filter(|&k| s.layer.kingdoms[k].members > 0).collect();
         order.sort_by_key(|&k| sim::kingdom::rank_of(s, k));
         for k in order {
             let kg = &s.layer.kingdoms[k];
             let st = &s.kingdoms[k];
-            let rank = sim::kingdom::rank_of(s, k);
-            let awake = s.agents.iter().filter(|x| x.kingdom == Some(k) && x.den.is_some() && x.present && !x.sheltered && x.vitals.health > 0.0).count();
-            let ruler = sim::kingdom::ruler_of(s, k).map_or_else(|| "no ruler".into(), |r| format!("{} ({})", r.name, r.body.t.kind));
+            let active = s
+                .agents
+                .iter()
+                .enumerate()
+                .filter(|(idx, x)| x.kingdom == Some(k) && x.den.is_some() && x.present && !sim::kingdom::is_asleep(s, *idx) && x.vitals.health > 0.0)
+                .count();
+            let ruler = sim::kingdom::ruler_of(s, k).map_or_else(|| "unled".into(), |r| format!("led by {} ({})", r.name, r.body.t.kind.replace('_', " ")));
             let marks = sim::kingdom::active_marks_of(s, k);
-            let cont = sim::kingdom::seat_contested(s, k).map(|rk| format!(" · CONTESTED by {}", sim::kingdom::name_of(&s.layer, rk))).unwrap_or_default();
+            let cont = sim::kingdom::seat_contested(s, k).map(|rk| format!(" | CONTESTED by {}", sim::kingdom::name_of(&s.layer, rk))).unwrap_or_default();
             let you = if my_k == Some(k) { " [you]" } else { "" };
-            rows.push(format!("#{rank} {}{you} · {ruler}\n   {awake}/{} awake · standing {} · stash {} · marks {marks}{cont}", kg.name, kg.members, st.influence, st.stash));
+            rows.push(format!("{}{you} - {ruler}\n   {active}/{} active | cache {} | {marks} marks{cont}", kg.name, kg.members, st.stash));
         }
         if !s.chronicle.is_empty() {
-            rows.push("\nRECENT CHRONICLE".into());
+            rows.push("\nCHRONICLE".into());
             let start = s.chronicle.len().saturating_sub(8);
             for e in s.chronicle[start..].iter().rev() {
-                rows.push(format!("• [{}] {}", e.kind, e.text));
+                rows.push(format!("- {} {}", e.local, e.text));
             }
         }
         rows.join("\n")
