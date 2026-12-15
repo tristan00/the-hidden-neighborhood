@@ -66,7 +66,7 @@ fn rings(b: &mut Builder, h: &Horizon, d: &Def, inner: f64, edge: &dyn Fn([f64; 
         [p[0], p[1], edge(p) - drop]
     };
     for k in 0..h.bins {
-        b.quad(rim(k), rim(k + 1), node(0, k + 1), node(0, k), paint);
+        b.quad(rim(k), node(0, k), node(0, k + 1), rim(k + 1), paint);
     }
     let inside = |p: [f64; 3]| p[0].abs() <= inner && p[1].abs() <= inner;
     for r in 0..h.rings.len().saturating_sub(1) {
@@ -75,7 +75,7 @@ fn rings(b: &mut Builder, h: &Horizon, d: &Def, inner: f64, edge: &dyn Fn([f64; 
             if q.iter().all(|p| inside(*p)) {
                 continue;
             }
-            b.quad(q[0], q[1], q[2], q[3], paint);
+            b.quad(q[0], q[3], q[2], q[1], paint);
         }
     }
 }
@@ -118,4 +118,25 @@ pub fn draw(b: &mut Builder, back: &Backdrop, pal: &Palette, d: &Def, outside: R
         }
     }
     inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn horizon_rings_face_upward() {
+        let h = Horizon { rings: vec![400.0, 800.0], bins: 8, z: vec![0.0; 16], filled: vec![] };
+        let d = Def { earth_radius: 6_371_008.8, refraction: 0.13, crown: vec![], crown_share: 0.67, crown_sides: 8, road_lift: 0.05 };
+        let mut b = Builder::new(None);
+        rings(&mut b, &h, &d, 250.0, &|_| 0.0, 0.05, &Paint::new("ground", [132, 132, 128]));
+        let pieces = b.finish();
+        assert!(!pieces.is_empty());
+        for p in &pieces {
+            assert!(!p.mesh.normals.is_empty());
+            for n in &p.mesh.normals {
+                assert!(n[2] > 0.0, "horizon normal must face upward, got {n:?}");
+            }
+        }
+    }
 }

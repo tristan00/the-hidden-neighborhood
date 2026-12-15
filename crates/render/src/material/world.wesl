@@ -44,18 +44,19 @@ struct Surface {
     // whether this surface is solid (w)
     cut: vec4<f32>,
     cut_from: vec4<f32>,
-    // x: the luminance (cd/m2) of the surroundings (facades, ground), lighting what sees no sky
+    // x: the luminance (cd/m2) of the surroundings (facades, ground), lighting what sees no sky;
+    // yzw: warm linear tint of lit interior-mapped rooms
     bounce: vec4<f32>,
     // x the look (0 plain, 1 rooms, 2 water, 3 clear water, 4 foliage, 5 unlit), y sways (1),
     // z textured (1), w irregular ground texture (1: three sides, repeat broken)
     look: vec4<f32>,
-    // x the noise (m) mixing in the second sample that breaks a texture's repeat
+    // x anti-tile noise (m), y macro variation scale (m), z macro tone share, w macro roughness delta
     tex: vec4<f32>,
     // a room's width along the pane, depth and storey height (m); the daylight factor
     rooms: vec4<f32>,
     // floor and ceiling shade of the room's colour, a lit room's illuminance (lux), a lit window's reach (m)
     rooms_light: vec4<f32>,
-    // the lamp shade's radius (m) and luminance (cd/m2); the pane's transmittance
+    // the lamp shade's radius (m) and luminance (cd/m2); the pane's transmittance; night lit share
     lamp: vec4<f32>,
     // water: rms slope of the swell (Cox & Munk), gravity (m/s2), a clear body's brightening
     water: vec4<f32>,
@@ -67,13 +68,13 @@ struct Surface {
     wind: vec4<f32>,
     // leaf shiver (m per m/s) and frequency (Hz)
     shiver: vec4<f32>,
-    // weathering: streak darkening, spacing (m), length (m)
+    // weathering: streak darkening, spacing (m), length (m); w: room side-wall shade
     wear: vec4<f32>,
     // rising damp: height (m), darkening, tide line wander (share), frost chalk whitening
     damp: vec4<f32>,
     // grime: linear colour, amount
     grime: vec4<f32>,
-    // daylight illuminance (lux), share of the year freezing, grime height (m)
+    // daylight illuminance (lux), share of the year freezing, grime height (m), night switch lux
     place: vec4<f32>,
 }
 
@@ -181,34 +182,41 @@ fn regrain(uv: vec2<f32>, p: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     let w = n / max(n.x + n.y + n.z, 1e-4);
     // the ground's own uv is the map's x and y (engine x and -z); the sides take the height as v
     let three = plain * w.y + tex_at(vec2<f32>(-p.z, p.y)) * w.x + tex_at(vec2<f32>(p.x, p.y)) * w.z;
-    let shifted = tex_at(uv + vec2<f32>(0.5, 0.5) / vec2<f32>(pbr_bindings::material.uv_transform[0].x, pbr_bindings::material.uv_transform[1].y));
+    // second sample turned (~37 deg) and shifted so large expanses never show a repeating grid
+    let tile_scale = vec2<f32>(pbr_bindings::material.uv_transform[0].x, pbr_bindings::material.uv_transform[1].y);
+    let rot_uv = vec2<f32>(uv.x * 0.796 - uv.y * 0.605, uv.x * 0.605 + uv.y * 0.796);
+    let shifted = tex_at(rot_uv + vec2<f32>(0.5, 0.37) / max(abs(tile_scale), vec2<f32>(1e-4)));
     let k = smoothstep(0.3, 0.7, vnoise(vec2<f32>(p.x, p.z) / surface.tex.x));
     let mixed = mix(three, shifted * w.y + three * (1.0 - w.y), k);
     return mixed / max(plain, vec3<f32>(1e-3));
 }
 
-// whether a point is within reach of a window the sim says is lit
+// whether a point is within reach of a window the sim says is lit, and whether the sim supplied any
 @if(!PREPASS_PIPELINE)
-fn is_lit(p: vec3<f32>) -> bool {
+fn sim_lit(p: vec3<f32>) -> vec2<f32> {
     let n = textureDimensions(lit_windows).x;
+    var any_active = 0.0;
     for (var i = 0u; i < n; i++) {
         let w = textureLoad(lit_windows, vec2<u32>(i, 0u), 0);
-        if (w.w > 0.0 && distance(w.xyz, p) < surface.rooms_light.w) {
-            return true;
+        if (w.w > 0.0) {
+            any_active = 1.0;
+            if (distance(w.xyz, p) < surface.rooms_light.w) {
+                return vec2<f32>(1.0, 1.0);
+            }
         }
     }
-    return false;
+    return vec2<f32>(0.0, any_active);
 }
 
 // the luminance (cd/m2) of the room seen through a pane at `p` facing `n` (interior mapping, van
 // Dongen 2008): the ray from the eye carried into a grid of rooms behind the pane meets a side
-// wall, the floor, the ceiling or the back wall, each a shade of the room's colour, lit by the
-// daylight through the window or, when the sim says the window is lit, by its lamp
+// wall, the floor, the ceiling or the back wall, each a distinct shade of the room's colour with
+// depth falloff and per-room variation, lit by daylight or by its warm lamp at night
 @if(!PREPASS_PIPELINE)
 fn room(p: vec3<f32>, n: vec3<f32>, colour: vec3<f32>) -> vec3<f32> {
     let side = cross(vec3<f32>(0.0, 1.0, 0.0), n);
     if (length(side) < 1e-3) {
-        return vec3<f32>(0.0);
+        return colour * surface.place.x * surface.rooms.w * 0.5 / PI;
     }
     let right = normalize(side);
     let size = surface.rooms.xyz;
@@ -217,25 +225,37 @@ fn room(p: vec3<f32>, n: vec3<f32>, colour: vec3<f32>) -> vec3<f32> {
     if (d.z <= 0.0) {
         return vec3<f32>(0.0);
     }
-    let f = fract(vec2<f32>(dot(p, right) / size.x, p.y / size.z));
+    let u_coord = dot(p, right) / size.x;
+    let v_coord = p.y / size.z;
+    let cell = floor(vec2<f32>(u_coord, v_coord));
+    let rh = hash2(cell + vec2<f32>(floor(dot(p, n) * 0.25) * 13.7, 7.1));
+    let f = fract(vec2<f32>(u_coord, v_coord));
     let dx = select(d.x, 1e-5, abs(d.x) < 1e-5);
     let dy = select(d.y, 1e-5, abs(d.y) < 1e-5);
     let tx = (select(0.0, 1.0, dx > 0.0) - f.x) / dx;
     let ty = (select(0.0, 1.0, dy > 0.0) - f.y) / dy;
     let tz = 1.0 / d.z;
     let t = min(tx, min(ty, tz));
-    let lit = is_lit(p);
-    let lux = select(surface.place.x * surface.rooms.w, surface.rooms_light.z, lit);
-    var shade = 1.0;
+    let sl = sim_lit(p);
+    let dark = surface.place.x < surface.place.w;
+    let lit = sl.x > 0.5 || (sl.y < 0.5 && dark && rh < surface.lamp.w);
+    let lux = select(surface.place.x * surface.rooms.w, surface.rooms_light.z * (0.7 + 0.5 * fract(rh * 17.3)), lit);
+    let depth_fade = 1.0 / (1.0 + 0.35 * d.z * t);
+    let side_shade = surface.wear.w;
+    var shade = side_shade * 0.88;
     var lamp = 0.0;
-    if (t == ty) {
+    if (t == tx) {
+        shade = side_shade;
+    } else if (t == ty) {
         shade = select(surface.rooms_light.x, surface.rooms_light.y, dy > 0.0);
         // the lamp under the ceiling's middle
         let hit = vec3<f32>(f.x + d.x * t, 0.0, d.z * t) - vec3<f32>(0.5, 0.0, 0.5);
         let r = length(hit * vec3<f32>(size.x, 0.0, size.y));
         lamp = select(0.0, surface.lamp.y, lit && dy > 0.0 && r < surface.lamp.x);
     }
-    return (colour * shade * lux / PI + vec3<f32>(lamp)) * surface.lamp.z;
+    let room_var = 0.85 + 0.3 * fract(rh * 7.31);
+    let light_tint = select(vec3<f32>(1.0), surface.bounce.yzw, lit);
+    return (colour * room_var * shade * depth_fade * light_tint * lux / PI + light_tint * lamp) * surface.lamp.z;
 }
 
 // water's normal: three wind-wave trains moving at their deep-water speed (c = sqrt(g / k)),
@@ -303,9 +323,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     let p = in.world_position.xyz;
     let kind = surface.look.x;
-    let up = normalize(in.world_normal).y;
+    let up = normalize(pbr_input.world_normal).y;
     var colour = pbr_input.material.base_color.rgb;
     var rough = pbr_input.material.perceptual_roughness;
+    let clear_glass = kind < 0.5 && alpha < 0.99;
+    var macro01 = 0.5;
+    if (kind < 0.5 && !clear_glass && surface.look.z > 0.5 && surface.tex.y > 0.0) {
+        let mp = p.xz + vec2<f32>(p.y * 0.7, -p.y * 0.5);
+        macro01 = vnoise(mp / surface.tex.y) * 0.65 + vnoise((mp * 2.1 + vec2<f32>(17.3, 31.7)) / surface.tex.y) * 0.35;
+        let m = (macro01 - 0.5) * 2.0;
+        colour = colour * (1.0 + m * surface.tex.z);
+        rough = clamp(rough + m * surface.tex.w, 0.04, 1.0);
+    }
 @if(VERTEX_UVS_A) {
     if (surface.look.z > 0.5 && surface.look.w > 0.5) {
         colour = colour * regrain(in.uv, p, normalize(in.world_normal));
@@ -330,17 +359,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         colour = colour * facing * select(1.0, surface.water.z, kind > 2.5);
     }
 
-    let wet = surface.weather.x * surface.answer.x;
+    let wet = surface.weather.x * surface.answer.x * clamp(0.75 + 0.5 * macro01, 0.0, 1.0);
     colour = mix(colour, colour * surface.weather.w, wet);
     rough = mix(rough, min(rough, surface.answer.z), wet);
     let snow = surface.weather.y * surface.answer.y * step(surface.weather.z, up);
     colour = mix(colour, surface.snow.rgb, snow);
     rough = mix(rough, surface.answer.w, snow);
-    pbr_input.N = normalize(mix(pbr_input.N, normalize(in.world_normal), snow));
-    pbr_input.material.base_color = vec4<f32>(colour, alpha);
+    pbr_input.N = normalize(mix(pbr_input.N, normalize(pbr_input.world_normal), snow));
+    // clear glazing uses premultiplied alpha: scale diffuse tint by transmittance opacity while
+    // keeping Fresnel sky reflections at full physical strength
+    let diffuse_rgb = select(colour, colour * alpha, clear_glass);
+    pbr_input.material.base_color = vec4<f32>(diffuse_rgb, alpha);
     // one bounce from the surroundings over the share of the hemisphere that sees no sky; diffuse
     // only (a metal reflects, it does not scatter), exposed like the rest of the light (alpha 1)
-    let bounce = colour * (1.0 - pbr_input.material.metallic) * (1.0 - sky) * surface.bounce.x;
+    let bounce = diffuse_rgb * (1.0 - pbr_input.material.metallic) * (1.0 - sky) * surface.bounce.x;
     pbr_input.material.emissive = vec4<f32>(pbr_input.material.emissive.rgb + bounce + emit, 1.0);
     pbr_input.material.perceptual_roughness = rough;
 
@@ -350,6 +382,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         out.color = vec4<f32>(colour + pbr_input.material.emissive.rgb, alpha);
     } else {
         out.color = apply_pbr_lighting(pbr_input);
+        if (clear_glass) {
+            let ndotv = clamp(dot(pbr_input.N, pbr_input.V), 0.0, 1.0);
+            let r0 = pbr_input.material.reflectance.r;
+            let f0 = 0.16 * r0 * r0;
+            let fresnel = f0 + (1.0 - f0) * pow(1.0 - ndotv, 5.0);
+            out.color.a = clamp(alpha + fresnel * (1.0 - alpha), alpha, 0.95);
+        }
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;

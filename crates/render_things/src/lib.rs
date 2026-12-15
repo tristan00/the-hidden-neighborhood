@@ -47,7 +47,7 @@ pub fn prop_of(source: &str) -> Option<usize> {
 }
 
 /// material keys (defs/render/materials.toml)
-pub const MATERIALS: &[&str] = &["barrier", "prop", "sign", "glass", "water", "fabric", "foliage", "wall", "roof", "window", "wire", "vehicle"];
+pub const MATERIALS: &[&str] = &["barrier", "prop", "sign", "lamp", "signal", "glass/clear", "water", "fabric", "foliage", "foliage/oval", "wall", "roof", "window", "wire", "vehicle"];
 
 /// every barrier, prop and wire the map holds, set on `ground` where the map has terrain
 pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {

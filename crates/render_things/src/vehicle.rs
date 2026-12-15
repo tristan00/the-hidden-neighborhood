@@ -103,7 +103,7 @@ fn one(b: &mut Builder, v: &Vehicle, d: &Def) {
     // a point at a share along the length, an offset across, a height
     let at = |s: f64, x: f64, z: f64| -> P3 { [v.p[0] + fwd[0] * (s - 0.5) * v.length + side[0] * x, v.p[1] + fwd[1] * (s - 0.5) * v.length + side[1] * x, z] };
     let paint = Paint::new("vehicle", v.colour);
-    let glass = Paint::new("glass", d.glass);
+    let glass = Paint::new("window", d.glass);
     let belt = body.belt * v.height;
     // a band of the body between two heights (clipped to each section's sill and top): its sides,
     // its top and bottom where `cap`, and its ends

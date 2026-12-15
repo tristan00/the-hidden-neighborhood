@@ -31,7 +31,9 @@ wall = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "grain", 
 roof = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = true }
 door = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
 window = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
-sign = { roughness = 0.4, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, glow = 150.0 }
+sign = { roughness = 0.4, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, glow = 18.0 }
+lamp = { roughness = 0.25, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, glow = 80.0 }
+signal = { roughness = 0.1, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, glow = 30.0 }
 bark = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "bark", wet = true, snow = false, solid = true }
 foliage = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "leaves", wet = false, snow = true, solid = false, look = "foliage" }
 # a crown's cards by its leaf's shape (defs/render/trees.toml [leaf_shape]), each painted with leaves
@@ -175,10 +177,14 @@ pitch = -30.0
 # Sizes cite the standard or common product they come from; tone, relief and roughness amplitudes
 # are set by eye on the material sheet (mapview --materials), never on a verification photo.
 [texture.grain]
-# a fine even grain: the surface of a role the map names no material for, which claims none
-tile = [2.0, 2.0]
-pixels = 256
-layer = [{ kind = "noise", size = 0.5, octaves = 4, tone = 0.06, relief = 0.0004, rough = 0.05 }]
+# a subtle mineral plaster/concrete grain: gives unstated architectural surfaces and ground tactile
+# micro-relief without claiming a specific bond or masonry pattern
+tile = [2.4, 2.4]
+pixels = 512
+layer = [
+    { kind = "noise", size = 0.8, octaves = 4, tone = 0.09, relief = 0.0015, rough = 0.06 },
+    { kind = "noise", size = 0.04, octaves = 3, tone = 0.06, relief = 0.0008, rough = 0.04 },
+]
 
 [texture.brick]
 # BS EN 771-1 work size 215 x 65 mm with 10 mm joints, stretcher bond (half-brick offset)
@@ -353,12 +359,13 @@ layer = [
 ]
 
 [texture.grass]
-# turf: patchy tone at a metre, blades at a centimetre
+# turf: broad patchiness at a metre, tuft clumps at 12 cm, fine blade texture at 2 cm
 tile = [2.0, 2.0]
 pixels = 512
 layer = [
-    { kind = "noise", size = 1.0, octaves = 3, tone = 0.15, relief = 0.0, rough = 0.0 },
-    { kind = "noise", size = 0.01, octaves = 2, tone = 0.2, relief = 0.004, rough = 0.05 },
+    { kind = "noise", size = 1.0, octaves = 3, tone = 0.18, relief = 0.002, rough = 0.04 },
+    { kind = "noise", size = 0.12, octaves = 3, tone = 0.14, relief = 0.006, rough = 0.06 },
+    { kind = "noise", size = 0.02, octaves = 2, tone = 0.16, relief = 0.004, rough = 0.05 },
 ]
 
 [texture.gravel]
@@ -468,6 +475,11 @@ layer = [{ kind = "noise", size = 0.004, octaves = 3, tone = 0.03, relief = 0.00
 # a textured row's repeat is broken by a second sample of its texture, turned and shifted, mixed in
 # by noise this coarse (m): several tiles across, so neither sample's repeat shows (by eye)
 anti_tile_m = 7.0
+# large-scale tonal and roughness variation across matte walls, roofs and ground (m, tone share,
+# roughness delta), breaking up flat expanses and creating patchy wet sheen in rain
+macro_m = 11.0
+macro_tone = 0.08
+macro_rough = 0.08
 
 [look.rooms]
 # a room 4 m along the pane and 5 m deep (a living room of 16-20 m2: Neufert, Architects' Data, 4th
@@ -476,15 +488,18 @@ room = [4.0, 5.0, 3.0]
 # by day a room's walls are lit by the daylight through its windows: an average daylight factor of
 # 2 % (BS 8206-2:2008, the recommended minimum for living rooms)
 daylight_factor = 0.02
-# floor and ceiling against the walls: reflectances 0.2, 0.5 and 0.7 (SLL Code for Lighting 2012,
-# recommended room surface reflectances): floor 0.4 and ceiling 1.4 of the walls' colour
+# floor, ceiling and side-wall shades of the room's colour (SLL Code for Lighting 2012)
 floor_shade = 0.4
 ceiling_shade = 1.4
+side_shade = 0.82
 # a lit room: 150 lux on its walls (SLL Code for Lighting: domestic living rooms 50-300 lux)
 lamp_lux = 150.0
 # a window lit by the sim (Sim::lights) lights the pane within a metre of its point: half a
 # typical window's width with its frame
 lit_radius = 1.0
+# share of rooms lit at night when no live sim supplies window lights, and their warm 2700 K tint
+night_share = 0.35
+night_tint = [255, 214, 165]
 # the lamp under the ceiling's middle: a shade 0.15 m across its radius, glowing at 3,000 cd/m2 (an
 # opal or fabric shade over a domestic lamp: diffusers run 1,000-10,000 cd/m2, SLL Lighting Handbook
 # 2009, luminaire luminance)

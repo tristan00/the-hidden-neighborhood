@@ -93,15 +93,15 @@ parts = [
 arm = [
   { shape = "tube", at = [0, 0, "h - 0.3"], path = [[0, 0.8, "h"], [0, 1.5, "h"]], r = 0.035, colour = [56, 62, 66] },
   { shape = "box", at = [0, 1.5, "h - 0.12"], size = [0.3, 0.65, 0.12], colour = [56, 62, 66] },
-  { shape = "box", at = [0, 1.5, "h - 0.13"], size = [0.25, 0.5, 0.01], material = "glass", colour = [235, 230, 205] },
+  { shape = "box", at = [0, 1.5, "h - 0.13"], size = [0.25, 0.5, 0.01], material = "lamp", colour = [255, 226, 175] },
 ]
 post_top = [
-  { shape = "cone", at = [0, 0, "h + 0.07"], r = 0.18, r1 = 0.25, size = [0, 0, 0.45], material = "glass", colour = [235, 230, 205] },
+  { shape = "cone", at = [0, 0, "h + 0.07"], r = 0.18, r1 = 0.25, size = [0, 0, 0.45], material = "lamp", colour = [255, 226, 175] },
   { shape = "cone", at = [0, 0, "h + 0.52"], r = 0.27, r1 = 0.02, size = [0, 0, 0.2], colour = [56, 62, 66] },
 ]
 gas = [
   { shape = "post", at = [0, 0, 0], r = 0.13, size = [0, 0, 0.6], colour = [40, 45, 45] },
-  { shape = "cone", at = [0, 0, "h + 0.07"], r = 0.12, r1 = 0.22, size = [0, 0, 0.55], sides = 4, material = "glass", colour = [235, 230, 205] },
+  { shape = "cone", at = [0, 0, "h + 0.07"], r = 0.12, r1 = 0.22, size = [0, 0, 0.55], sides = 4, material = "lamp", colour = [255, 214, 150] },
   { shape = "cone", at = [0, 0, "h + 0.62"], r = 0.26, r1 = 0.03, size = [0, 0, 0.25], sides = 4, colour = [40, 45, 45] },
 ]
 
@@ -116,9 +116,9 @@ vars = { arm = 5.0 }
 parts = [
   { shape = "post", r = 0.07, size = [0, 0, "h"], colour = [56, 62, 66], tint = true },
   { shape = "box", at = [0, 0.15, "h - 1.05"], size = [0.35, 0.25, 1.05], colour = [30, 30, 30] },
-  { shape = "disc", at = [0, 0.28, "h - 0.2"], r = 0.15, sides = 12, size = [0, 0.02, 0], material = "glass", colour = [200, 30, 20] },
-  { shape = "disc", at = [0, 0.28, "h - 0.53"], r = 0.15, sides = 12, size = [0, 0.02, 0], material = "glass", colour = [230, 150, 0] },
-  { shape = "disc", at = [0, 0.28, "h - 0.86"], r = 0.15, sides = 12, size = [0, 0.02, 0], material = "glass", colour = [0, 170, 90] },
+  { shape = "disc", at = [0, 0.28, "h - 0.2"], r = 0.15, sides = 12, size = [0, 0.02, 0], material = "signal", colour = [200, 30, 20] },
+  { shape = "disc", at = [0, 0.28, "h - 0.53"], r = 0.15, sides = 12, size = [0, 0.02, 0], material = "signal", colour = [230, 150, 0] },
+  { shape = "disc", at = [0, 0.28, "h - 0.86"], r = 0.15, sides = 12, size = [0, 0.02, 0], material = "signal", colour = [0, 170, 90] },
 ]
 [kind.traffic_signal.form]
 mast_arm = [
@@ -241,9 +241,9 @@ parts = [
 # a three-bay shelter 4 x 1.5 x 2.5 m (manufacturers' standard bus shelters), glass back and ends
 shelter = [
   { shape = "box", at = [0, -1.5, 2.45], size = [4.0, 1.5, 0.1], colour = [56, 62, 66] },
-  { shape = "box", at = [0, -2.2, 0.1], size = [4.0, 0.03, 2.3], material = "glass", colour = [170, 195, 205] },
-  { shape = "box", at = [-1.98, -1.5, 0.1], size = [0.03, 1.3, 2.3], material = "glass", colour = [170, 195, 205] },
-  { shape = "box", at = [1.98, -1.5, 0.1], size = [0.03, 1.3, 2.3], material = "glass", colour = [170, 195, 205] },
+  { shape = "box", at = [0, -2.2, 0.1], size = [4.0, 0.03, 2.3], material = "glass/clear", colour = [170, 195, 205] },
+  { shape = "box", at = [-1.98, -1.5, 0.1], size = [0.03, 1.3, 2.3], material = "glass/clear", colour = [170, 195, 205] },
+  { shape = "box", at = [1.98, -1.5, 0.1], size = [0.03, 1.3, 2.3], material = "glass/clear", colour = [170, 195, 205] },
   { shape = "post", at = [-1.98, -2.2, 0], r = 0.05, size = [0, 0, 2.45], colour = [56, 62, 66], repeat = { n = 2, step = [3.96, 0, 0] } },
   { shape = "box", at = [0, -1.95, 0.45], size = [2.0, 0.35, 0.05], colour = [56, 62, 66] },
 ]
@@ -270,7 +270,7 @@ material = "sign"
 parts = [
   { shape = "box", at = [0, 0, 0], size = [0.5, 0.2, 0.6], colour = [56, 62, 66] },
   { shape = "box", at = [0, 0, 0.6], size = ["w", "d", "h - 0.6"], colour = [56, 62, 66] },
-  { shape = "box", at = [0, 0, 0.75], size = [1.2, "d + 0.02", 1.76], material = "glass", colour = [220, 220, 215] },
+  { shape = "box", at = [0, 0, 0.75], size = [1.2, "d + 0.02", 1.76], material = "sign", colour = [220, 220, 215] },
 ]
 # an advertising (Morris) column: 1.2 m across, 3 m to its dome
 [kind."furniture/column"]
@@ -449,7 +449,7 @@ size = [0.9, 0.9, 2.5]
 material = "prop"
 parts = [
   { shape = "box", size = ["w", "d", 0.1], colour = [128, 128, 128], tint = true },
-  { shape = "box", at = [0, 0, 0.1], size = ["w - 0.05", "d - 0.05", "h - 0.3"], material = "glass", colour = [170, 195, 205] },
+  { shape = "box", at = [0, 0, 0.1], size = ["w - 0.05", "d - 0.05", "h - 0.3"], material = "glass/clear", colour = [170, 195, 205] },
   { shape = "box", at = [0, 0, "h - 0.2"], size = ["w", "d", 0.2], colour = [128, 128, 128], tint = true },
 ]
 # a cycle stand (Sheffield): a hoop 750 mm high and 1000 mm long, stands 1 m apart (LTN 1/20,
@@ -539,14 +539,14 @@ size = [0.9, 0.8, 1.83]
 material = "prop"
 parts = [
   { shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true },
-  { shape = "box", at = [-0.1, "d/2", 0.6], size = ["w * 0.6", 0.01, 1.0], material = "glass", colour = [170, 195, 205] },
+  { shape = "box", at = [-0.1, "d/2", 0.6], size = ["w * 0.6", 0.01, 1.0], material = "window", colour = [170, 195, 205] },
 ]
 [kind."furniture/atm"]
 size = [0.7, 0.8, 1.6]
 material = "prop"
 parts = [
   { shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true },
-  { shape = "box", at = [0, "d/2", 1.1], size = ["w * 0.6", 0.01, 0.3], material = "glass", colour = [40, 60, 70] },
+  { shape = "box", at = [0, "d/2", 1.1], size = ["w * 0.6", 0.01, 0.3], material = "window", colour = [40, 60, 70] },
 ]
 [kind."furniture/parcel_locker"]
 size = [2.0, 0.6, 2.0]
@@ -706,7 +706,7 @@ parts = [{ shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint
 size = [2.0, 2.0, 3.0]
 material = "prop"
 parts = [
-  { shape = "box", size = ["w", "d", "h - 0.2"], material = "glass", colour = [170, 195, 205] },
+  { shape = "box", size = ["w", "d", "h - 0.2"], material = "glass/clear", colour = [170, 195, 205] },
   { shape = "box", at = [0, 0, "h - 0.2"], size = ["w + 0.1", "d + 0.1", 0.2], colour = [56, 62, 66] },
 ]
 # an underground car park's entrance (a mapped point at the ramp's head): nothing stands there;
@@ -832,7 +832,7 @@ parts = [
   { shape = "post", at = [0, "-w/2 + 0.1", 0], r = 0.03, size = [0, 0, "h"], colour = [150, 152, 150], repeat = { n = 2, step = [0, "w - 0.2", 0] } },
 ]
 [kind.trampoline.form]
-net = [{ shape = "cone", at = [0, 0, "h"], r = "w/2", r1 = "w/2", size = [0, 0, 1.8], sides = 16, material = "glass", colour = [40, 40, 40] }]
+net = [{ shape = "cone", at = [0, 0, "h"], r = "w/2", r1 = "w/2", size = [0, 0, 1.8], sides = 16, material = "glass/clear", colour = [40, 40, 40] }]
 # a backyard play set: a 1.5 m deck tower 1.2 m up with a canopy, a swing beam and a slide
 [kind.play_set]
 size = [5.0, 2.0, 2.8]
@@ -1013,7 +1013,7 @@ parts = [
 ]
 [kind.balcony.form]
 juliet = [{ shape = "box", at = [0, 0.15, 0], size = ["w", 0.02, "h"], material = "prop", colour = [56, 62, 66] }]
-glass = [{ shape = "box", at = [0, "d - 0.03", 0], size = ["w", 0.012, "h - 0.05"], material = "glass", colour = [170, 195, 205] }]
+glass = [{ shape = "box", at = [0, "d - 0.03", 0], size = ["w", 0.012, "h - 0.05"], material = "glass/clear", colour = [170, 195, 205] }]
 concrete = [{ shape = "box", at = [0, "d - 0.08", 0], size = ["w", 0.15, "h"], colour = [180, 178, 170] }]
 timber = [{ shape = "box", at = [0, "d/2", -0.25], size = [0.08, "d", 0.07], material = "prop", colour = [140, 105, 70], repeat = { n = "floor(w / 0.6) + 1", step = [0.6, 0, 0] } }]
 # a canopy over a door: a slab 0.15 m thick out from the wall on two brackets
@@ -1238,7 +1238,7 @@ parts = [{ shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [
 # a vestibule standing out from an entrance: glazed walls and front on a frame, a flat roof
 [kind.vestibule]
 size = [2.0, 2.1, 2.4]
-material = "glass"
+material = "glass/clear"
 parts = [
   { shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [170, 195, 205] },
   { shape = "box", at = [0, "d/2", "h"], size = ["w + 0.1", "d + 0.1", 0.15], material = "trim", colour = [56, 62, 66] },
@@ -1265,7 +1265,7 @@ size = [0.2, 0.25, 0.35]
 material = "prop"
 parts = [
   { shape = "box", at = [0, 0.05, "h/2"], size = [0.04, 0.1, 0.04], colour = [40, 40, 40] },
-  { shape = "box", at = [0, "d - 0.1", 0], size = ["w", "w", "h"], material = "glass", colour = [235, 230, 205] },
+  { shape = "box", at = [0, "d - 0.1", 0], size = ["w", "w", "h"], material = "lamp", colour = [255, 226, 175] },
 ]
 [kind.ivy]
 size = [3.0, 0.08, 4.0]
@@ -1444,7 +1444,7 @@ size = [0.9, 0.9, 2.0]
 material = "prop"
 parts = [
   { shape = "box", size = ["w", "d", 0.08], colour = [235, 235, 230] },
-  { shape = "box", at = ["w/2 - 0.01", 0, 0.08], size = [0.02, "d", "h - 0.08"], material = "glass", colour = [170, 195, 205] },
+  { shape = "box", at = ["w/2 - 0.01", 0, 0.08], size = [0.02, "d", "h - 0.08"], material = "glass/clear", colour = [170, 195, 205] },
 ]
 [kind.desk]
 size = [1.6, 0.8, 0.75]
@@ -1512,7 +1512,7 @@ size = [3.4, 2.0, 0.0]
 material = "frame"
 parts = [
   { shape = "box", at = [0, 0, 0.06], size = ["w", "d", 0.035], colour = [170, 172, 175] },
-  { shape = "box", at = [0, 0, 0.095], size = ["w - 0.04", "d - 0.04", 0.01], material = "glass", colour = [28, 34, 52] },
+  { shape = "box", at = [0, 0, 0.095], size = ["w - 0.04", "d - 0.04", 0.01], material = "window", colour = [28, 34, 52] },
   { shape = "box", at = ["-w/2 + 1.0 * (i + 1)", 0, 0.1], size = [0.02, "d", 0.005], colour = [170, 172, 175], repeat = { n = "floor(w / 1.0) - 1" } },
 ]
 # a rooftop unit (packaged air handling or condensing plant on a flat roof): a sheet steel cabinet
@@ -1525,6 +1525,17 @@ parts = [
   { shape = "box", at = [0, 0, 0], size = ["w + 0.1", "d + 0.1", 0.1], colour = [150, 152, 150] },
   { shape = "box", at = [0, 0, 0.1], size = ["w", "d", "h - 0.1"], colour = [190, 190, 185], tint = true },
   { shape = "disc", at = [0, 0, "h"], r = 0.3, axis = "z", size = [0, 0, 0.02], colour = [60, 60, 60] },
+]
+# rooftop HVAC condensing/air-handling unit (defs/fill/place.toml hvac): sheet steel cabinet on
+# mounting rails with top fan grille and intake louvre panel
+[kind.hvac]
+size = [1.4, 1.0, 1.0]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0, 0], size = ["w + 0.08", "d + 0.08", 0.08], colour = [150, 152, 150] },
+  { shape = "box", at = [0, 0, 0.08], size = ["w", "d", "h - 0.08"], colour = [192, 192, 186], tint = true },
+  { shape = "disc", at = [0, 0, "h"], r = "min(w, d) * 0.28", axis = "z", size = [0, 0, 0.02], colour = [55, 58, 60] },
+  { shape = "box", at = [0, "d/2 + 0.005", "h * 0.22"], size = ["w * 0.7", 0.01, "h * 0.55"], colour = [135, 138, 140] },
 ]
 # a roof vent: a 0.15 m pipe 0.6 m up under a cowl (soil and vent stacks: BS EN 12056-2, 0.9 m over
 # a nearby window head is the rule's most; 0.6 m is the common stub)
@@ -1542,7 +1553,7 @@ size = [1.0, 1.0, 0.15]
 material = "frame"
 parts = [
   { shape = "box", at = [0, 0, 0], size = ["w", "d", "h"], colour = [200, 200, 198] },
-  { shape = "box", at = [0, 0, "h"], size = ["w - 0.08", "d - 0.08", 0.02], material = "glass", colour = [170, 195, 205] },
+  { shape = "box", at = [0, 0, "h"], size = ["w - 0.08", "d - 0.08", 0.02], material = "window", colour = [170, 195, 205] },
 ]
 # a stair penthouse: the stair's head over a flat roof, a walled box with a door, 2.4 m (a storey's
 # clear height, Approved Document K headroom 2.0 m plus the roof build-up)
@@ -1639,7 +1650,7 @@ size = [0.1, 0.1, 1.8]
 material = "prop"
 parts = [
   { shape = "post", r = 0.012, size = [0, 0, "h"], colour = [40, 40, 40] },
-  { shape = "post", at = [0, 0, 1.2], r = 0.04, size = [0, 0, 0.3], material = "glass", colour = [170, 195, 205] },
+  { shape = "post", at = [0, 0, 1.2], r = 0.04, size = [0, 0, 0.3], material = "glass/clear", colour = [170, 195, 205] },
 ]
 
 # Ground scatter fill places (defs/fill/place.toml, VEG72) and puddles (LOT148); sizes by eye from
@@ -1666,11 +1677,12 @@ parts = [
 size = [0.15, 0.15, 0.2]
 material = "foliage"
 parts = [{ shape = "cone", r = "w/2", size = [0, 0, 0.2], colour = [85, 115, 50] }]
-# a fern at a wall's foot: fronds 50 cm long in a clump 60 cm across and 40 cm tall
+# a fern at a wall's foot: three crossed leafy frond cards grounded at its foot (60 cm across,
+# 40 cm tall), cut out by the oval leaf texture
 [kind.fern]
 size = [0.6, 0.6, 0.4]
-material = "foliage"
-parts = [{ shape = "blob", at = [0, 0, 0.2], r = "w/2", size = [0, 0, 0.4], colour = [55, 100, 40] }]
+material = "foliage/oval"
+parts = [{ shape = "box", at = [0, 0, 0], size = ["w", 0.0, "h"], turn = "i / 3", colour = [74, 116, 52], repeat = { n = 3 } }]
 # a puddle: a film of water 1.2 by 0.8 m, 3 mm proud of the ground (so it does not fight it)
 [kind.puddle]
 size = [1.2, 0.8, 0.003]
