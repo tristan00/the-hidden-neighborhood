@@ -21,6 +21,10 @@ from PIL import Image
 from transformers import AutoImageProcessor, AutoModelForUniversalSegmentation, CLIPModel, CLIPProcessor
 
 
+def _tensor(out):
+    return out.pooler_output if hasattr(out, "pooler_output") else out
+
+
 def main():
     todo = json.load(open(sys.argv[1]))
     cfg = json.loads(sys.argv[2])
@@ -37,7 +41,7 @@ def main():
     batch_size = 8 if dev == "cuda" else 1
     with torch.inference_mode():
         text_inp = cp(text=vtexts, return_tensors="pt", padding=True).to(dev)
-        text_feat = cm.get_text_features(**text_inp)
+        text_feat = _tensor(cm.get_text_features(**text_inp))
         text_feat = text_feat / text_feat.norm(dim=-1, keepdim=True)
         logit_scale = cm.logit_scale.exp()
 
@@ -80,9 +84,9 @@ def main():
                 c_inp = cp(images=c_imgs, return_tensors="pt").to(dev)
                 if use_amp:
                     with torch.amp.autocast("cuda", dtype=torch.float16):
-                        img_feat = cm.get_image_features(**c_inp)
+                        img_feat = _tensor(cm.get_image_features(**c_inp))
                 else:
-                    img_feat = cm.get_image_features(**c_inp)
+                    img_feat = _tensor(cm.get_image_features(**c_inp))
                 img_feat = img_feat.float()
                 img_feat = img_feat / img_feat.norm(dim=-1, keepdim=True)
                 probs = (logit_scale * (img_feat @ text_feat.float().T)).softmax(dim=-1).cpu().tolist()

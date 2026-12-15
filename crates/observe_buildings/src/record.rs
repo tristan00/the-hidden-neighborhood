@@ -38,6 +38,15 @@ pub fn coded(text: &str, words: &[(String, String)]) -> Option<String> {
     words.iter().find(|(w, _)| t.contains(&w.to_lowercase())).map(|(_, m)| m.clone())
 }
 
+fn val_str(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::String(s) if !s.is_empty() => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::Bool(x) => Some(x.to_string()),
+        _ => None,
+    }
+}
+
 /// the building's own claim: year built, use, dwellings, storeys below ground and in the roof, record facts
 fn own(b: &mut map::schema::Building, c: &Claim, d: &Def, bd: &building::Def) {
     b.year = c.s("start_date").and_then(|v| year_of(v, bd.year_valid));
@@ -46,16 +55,34 @@ fn own(b: &mut map::schema::Building, c: &Claim, d: &Def, bd: &building::Def) {
     b.levels_underground = c.f("levels_underground").filter(|l| *l >= 0.0);
     b.roof_levels = c.f("roof_levels").filter(|l| *l >= 0.0);
     for k in &d.record_attrs {
-        if let Some(v) = c.attrs.get(k).and_then(|v| match v {
-            serde_json::Value::String(s) if !s.is_empty() => Some(s.clone()),
-            serde_json::Value::Number(n) => Some(n.to_string()),
-            serde_json::Value::Bool(x) => Some(x.to_string()),
-            _ => None,
-        }) {
+        if let Some(v) = c.attrs.get(k).and_then(val_str) {
             b.record.insert(k.clone(), v);
         }
     }
 }
+
+/// parcel attribute lookup: checks direct names first, then `building_`-prefixed CAMA/assessor names
+fn parcel_str<'a>(p: &'a Claim, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|k| p.s(k))
+}
+
+fn parcel_num(p: &Claim, keys: &[&str]) -> Option<f64> {
+    keys.iter().find_map(|k| p.f(k))
+}
+
+fn parcel_val(p: &Claim, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|k| p.attrs.get(*k).and_then(val_str))
+}
+
+const PARCEL_DIRECT_KEYS: &[&str] = &[
+    "year_built", "building_start_date",
+    "stories", "building_levels",
+    "units", "building_units",
+    "wall_material", "building_wall_material",
+    "roof_material", "building_roof_material",
+    "roof_shape", "building_roof_shape",
+    "building_garage_spaces", "building_living_area",
+];
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("record")?;
@@ -78,7 +105,8 @@ pub fn run(w: &mut World) -> Result<()> {
     for p in &parcels {
         let a = p.area().unwrap();
         let has = |k: &str| p.attrs.contains_key(k);
-        let carries = ["year_built", "stories", "units", "wall_material", "roof_material"].iter().any(|k| has(k)) || d.record_attrs.iter().any(|k| has(k));
+        let carries = PARCEL_DIRECT_KEYS.iter().any(|k| has(k))
+            || d.record_attrs.iter().any(|k| has(k) || has(&format!("building_{k}")));
         if !carries {
             continue;
         }
@@ -94,20 +122,36 @@ pub fn run(w: &mut World) -> Result<()> {
         let b = &mut w.bld[i];
         b.b.record.insert("parcel".into(), p.key());
         if b.b.year.is_none() {
-            if let Some(y) = p.s("year_built").and_then(|v| year_of(v, bd.year_valid)).or_else(|| p.f("year_built").map(|y| y as i32).filter(|y| *y >= bd.year_valid[0] && *y <= bd.year_valid[1])) {
+            if let Some(y) = parcel_str(p, &["year_built", "building_start_date"])
+                .and_then(|v| year_of(v, bd.year_valid))
+                .or_else(|| parcel_num(p, &["year_built", "building_start_date"]).map(|y| y as i32).filter(|y| *y >= bd.year_valid[0] && *y <= bd.year_valid[1]))
+            {
                 b.b.year = Some(y);
                 years += 1;
             }
         }
         if b.b.units.is_none() {
-            if let Some(u) = p.f("units").filter(|u| *u > 0.0 && u.fract() == 0.0) {
+            if let Some(u) = parcel_num(p, &["units", "building_units"]).filter(|u| *u > 0.0 && u.fract() == 0.0) {
                 b.b.units = Some(u as u32);
                 units += 1;
             }
         }
         for k in &d.record_attrs {
-            if let (false, Some(v)) = (b.b.record.contains_key(k), p.s(k)) {
-                b.b.record.insert(k.clone(), v.to_string());
+            if b.b.record.contains_key(k) {
+                continue;
+            }
+            let prefixed = format!("building_{k}");
+            let alias = match k.as_str() {
+                "garage_cars" => Some("building_garage_spaces"),
+                "floor_area" => Some("building_living_area"),
+                _ => None,
+            };
+            let v = match alias {
+                Some(al) => parcel_val(p, &[k.as_str(), prefixed.as_str(), al]),
+                None => parcel_val(p, &[k.as_str(), prefixed.as_str()]),
+            };
+            if let Some(v) = v {
+                b.b.record.insert(k.clone(), v);
                 facts += 1;
             }
         }
@@ -115,14 +159,14 @@ pub fn run(w: &mut World) -> Result<()> {
         // derived again from them
         let mut again = false;
         if b.claim.f("levels").is_none() {
-            if let Some(l) = p.f("stories").filter(|l| *l >= bd.levels_valid[0] && *l <= bd.levels_valid[1]) {
+            if let Some(l) = parcel_num(p, &["stories", "building_levels"]).filter(|l| *l >= bd.levels_valid[0] && *l <= bd.levels_valid[1]) {
                 b.claim.attrs.insert("levels".into(), json!(l));
                 storeys += 1;
                 again = true;
             }
         }
         if b.claim.s("wall_material").is_none() {
-            if let Some(t) = p.s("wall_material") {
+            if let Some(t) = parcel_str(p, &["wall_material", "building_wall_material"]) {
                 match coded(t, &d.wall_words) {
                     Some(m) => {
                         b.claim.attrs.insert("wall_material".into(), json!(m));
@@ -134,9 +178,14 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         }
         if b.claim.s("roof_material").is_none() {
-            if let Some(m) = p.s("roof_material").and_then(|t| coded(t, &d.roof_words)) {
+            if let Some(m) = parcel_str(p, &["roof_material", "building_roof_material"]).and_then(|t| coded(t, &d.roof_words)) {
                 b.claim.attrs.insert("roof_material".into(), json!(m));
                 roofs += 1;
+            }
+        }
+        if b.claim.s("roof_shape").is_none() {
+            if let Some(rs) = parcel_str(p, &["roof_shape", "building_roof_shape"]) {
+                b.claim.attrs.insert("roof_shape".into(), json!(rs));
             }
         }
         if again {
@@ -194,4 +243,33 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("buildings with stated storeys in the roof", w.bld.iter().filter(|b| b.b.roof_levels.is_some()).count());
     w.ledger.observe("buildings with record facts (style, frame, garage, historic, ...)", w.bld.iter().filter(|b| b.b.record.keys().any(|k| k != "parcel")).count());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::claims::Geom;
+
+    #[test]
+    fn parcel_prefixed_cama_helpers_read_building_attributes() {
+        let mut attrs = std::collections::BTreeMap::new();
+        attrs.insert("building_start_date".into(), json!("1964"));
+        attrs.insert("building_levels".into(), json!(2.0));
+        attrs.insert("building_bedrooms".into(), json!(3));
+        attrs.insert("building_living_area".into(), json!(142.5));
+        let p = Claim {
+            source: "cama".into(),
+            unit: "cama".into(),
+            fid: "1".into(),
+            kind: "parcel".into(),
+            geom: Geom::Point(geo::Coord { x: 0.0, y: 0.0 }),
+            attrs,
+            priority: 45,
+            attrs_only: false,
+        };
+        assert_eq!(parcel_str(&p, &["year_built", "building_start_date"]), Some("1964"));
+        assert_eq!(parcel_num(&p, &["stories", "building_levels"]), Some(2.0));
+        assert_eq!(parcel_val(&p, &["bedrooms", "building_bedrooms"]).as_deref(), Some("3"));
+        assert_eq!(parcel_val(&p, &["floor_area", "building_floor_area", "building_living_area"]).as_deref(), Some("142.5"));
+    }
 }

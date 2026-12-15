@@ -1,0 +1,93 @@
+{
+ "id": "census_eu_eurostat_age",
+ "name": "Eurostat 2024 population by 5-year age group and NUTS-3 region (Europe)",
+ "license": "CC BY 4.0 (Eurostat Dissemination API, demo_r_pjangrp3); Eurostat / GISCO NUTS 2021 boundaries served by Provincie Zuid-Holland",
+ "notes": [
+  "NUTS-3 code looked up at the place's centre via Provincie Zuid-Holland's keyless Eurostat NUTS 2021 level-3 MapServer/40.",
+  "Eurostat SDMX-CSV table demo_r_pjangrp3 (2024, keyless): total population and 5-year age bands (Y_LT5 through Y_GE85), aggregated by observe::build::census_rates into local children_share and seniors_share.",
+  "Priority -10 so finer national municipal/tract census_area and census_cell sources always take precedence where available."
+ ],
+ "role": "evidence",
+ "adapter": "area_table",
+ "priority": -10,
+ "coverage": [
+  [
+   34.5,
+   -25.0,
+   71.5,
+   35.0
+  ]
+ ],
+ "countries": [
+  "AUT",
+  "BEL",
+  "BGR",
+  "CHE",
+  "CYP",
+  "CZE",
+  "DEU",
+  "DNK",
+  "ESP",
+  "EST",
+  "FIN",
+  "FRA",
+  "GRC",
+  "HRV",
+  "HUN",
+  "IRL",
+  "ISL",
+  "ITA",
+  "LIE",
+  "LTU",
+  "LUX",
+  "LVA",
+  "MLT",
+  "NLD",
+  "NOR",
+  "POL",
+  "PRT",
+  "ROU",
+  "SVK",
+  "SVN",
+  "SWE"
+ ],
+ "sample": [
+  51.09351,
+  4.51588
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "lookups": [
+   {
+    "name": "nuts3",
+    "url": "https://geoservices.zuid-holland.nl/arcgis/rest/services/Anders/Europese_Projectie_EPSG3035/MapServer/40/query?geometry={lon},{lat}&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=ID&returnGeometry=false&f=json",
+    "pointer": "/features/0/attributes/ID"
+   }
+  ],
+  "url": "https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/data/demo_r_pjangrp3/A.T.NR..{nuts3}?startPeriod=2024&endPeriod=2024&format=SDMX-CSV",
+  "key_column": "age",
+  "value_column": "OBS_VALUE"
+ },
+ "rules": [
+  {
+   "match": {
+    "nuts3": "*"
+   },
+   "kind": "census_area",
+   "geom": "point",
+   "attrs": {
+    "area_id": "nuts3",
+    "population": "TOTAL",
+    "persons_0_4": "Y_LT5",
+    "persons_5_9": "Y5-9",
+    "persons_10_14": "Y10-14",
+    "persons_15_19": "Y15-19",
+    "persons_65_69": "Y65-69",
+    "persons_70_74": "Y70-74",
+    "persons_75_79": "Y75-79",
+    "persons_80_84": "Y80-84",
+    "persons_85_plus": "Y_GE85"
+   }
+  }
+ ]
+}

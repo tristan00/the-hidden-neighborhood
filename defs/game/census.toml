@@ -211,6 +211,37 @@ names = [
 dog_names = ["Luna", "Bella", "Milo", "Max", "Balder", "Molly", "Loke", "Frida"]
 cat_names = ["Luna", "Simba", "Milo", "Leo", "Pus", "Nala", "Findus", "Lilly"]
 
+[country.BEL]
+# Eurostat Census 2021 (cens_21hhcs_r3, summed over all 44 Belgian NUTS-3 regions, 5,036,476
+# households: 1p 35.5 %, 2p 31.6 %, 3p 13.9 %, 4p 12.3 %, 5+ 6.7 %, mean 5+ = 5.6); Eurostat
+# demo_pjan 2025 (11,883,495 persons: under 18 19.6 %, 65+ 20.2 %); FEDIAF / BEPEFA Belgium
+# (dogs 30 %, cats 33 % of households); Statbel household vehicle ownership (~28 % without a car,
+# ~25 % with two or more, mean 1.06 cars/hh); Statbel / Eurostat LFS 2024 (employment rate 15-64
+# ~70 %, regular home work ~12 %, shift/night work ~10 %); Vlaams Ministerie van Onderwijs / FWB
+# school day typically 08:30-15:30; EU-SILC / Statbel mean apartment floor area ~78 m2
+size = [0.355, 0.316, 0.139, 0.123, 0.067]
+size5 = 5.6
+children = 0.196
+seniors = 0.202
+dogs = 0.30
+cats = 0.33
+cars = [0.28, 0.25]
+roles = { commuter = 0.48, home_worker = 0.12, shift = 0.10, at_home = 0.30 }
+students = 0.50
+student_age = 25
+school = [8.5, 15.5]
+weekend = [6, 7]
+apartment_m2 = 78.0
+# Statbel Voornamen / Prénoms (most common Belgian given names: 1960s, 1990s, 2020s)
+names = [
+  { from = 1900, male = ["Marc", "Patrick", "Luc", "Jan", "Dirk", "Peter", "Johan", "Bart"], female = ["Ann", "Martine", "Nathalie", "Els", "Hilde", "An", "Karin", "Katrien"] },
+  { from = 1980, male = ["Thomas", "Kevin", "Jonas", "Jeroen", "Bram", "Dieter", "Tom", "Niels"], female = ["Sarah", "Laura", "Sofie", "Annelies", "Julie", "Charlotte", "Marie", "Kim"] },
+  { from = 2010, male = ["Noah", "Arthur", "Louis", "Liam", "Jules", "Lucas", "Matteo", "Finn"], female = ["Olivia", "Emma", "Louise", "Mila", "Elena", "Alice", "Nora", "Sofia"] },
+]
+# DogID / CatID Belgium most popular dog and cat names
+dog_names = ["Luna", "Bella", "Max", "Milo", "Nala", "Rocky", "Lola", "Charlie"]
+cat_names = ["Luna", "Milo", "Nala", "Simba", "Minou", "Felix", "Lola", "Tijger"]
+
 # ages and bodies, the same everywhere
 [ages]
 # adults 18-64, seniors 65 up to `oldest`, children 0-17: drawn evenly within each band (the

@@ -94,3 +94,13 @@ name = "api.inaturalist.org"
 in_flight = 1
 gap_s = 1.0
 policy = "iNaturalist API recommended practices: about 1 request per second (https://api.inaturalist.org/v1/docs/)"
+[[host]]
+name = "panoramax.openstreetmap.fr"
+in_flight = 2
+gap_s = 0.25
+policy = "Panoramax OSM France instance answers HTTP 429 when burst-fetched at 6 parallel connections"
+[[host]]
+name = "api.panoramax.xyz"
+in_flight = 2
+gap_s = 0.25
+policy = "Panoramax meta-catalog: modest concurrency avoids 429 rate-limiting"

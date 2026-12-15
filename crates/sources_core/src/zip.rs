@@ -192,10 +192,13 @@ impl<R: Read> Read for Checked<R> {
     }
 }
 
-/// a member of a local archive as a stream of its inflated bytes (checked at its end)
-pub fn member_reader<'a>(b: &'a [u8], m: &Member) -> Result<Box<dyn Read + 'a>> {
-    let start = data_start(&Source::Bytes(b), m)? as usize;
-    let packed = b.get(start..start + m.packed as usize).with_context(|| format!("zip member {}: beyond the archive", m.name))?;
+/// a member's raw packed bytes from the archive (without inflating)
+pub fn read_packed(src: &Source, m: &Member) -> Result<Vec<u8>> {
+    src.read(data_start(src, m)?, m.packed)
+}
+
+/// stream-inflate a member's packed bytes (checked for stated size and CRC-32 at EOF)
+pub fn inflate_reader<'a>(packed: &'a [u8], m: &Member) -> Result<Box<dyn Read + 'a>> {
     let inner: Box<dyn Read + 'a> = match m.method {
         STORED => Box::new(packed),
         // one byte past the stated size is read so that a member inflating to more fails
@@ -203,6 +206,13 @@ pub fn member_reader<'a>(b: &'a [u8], m: &Member) -> Result<Box<dyn Read + 'a>> 
         x => bail!("zip member {}: compression method {x} is not stored or deflated", m.name),
     };
     Ok(Box::new(Checked { inner, crc: flate2::Crc::new(), n: 0, size: m.size, want: m.crc, name: m.name.clone() }))
+}
+
+/// a member of a local archive as a stream of its inflated bytes (checked at its end)
+pub fn member_reader<'a>(b: &'a [u8], m: &Member) -> Result<Box<dyn Read + 'a>> {
+    let start = data_start(&Source::Bytes(b), m)? as usize;
+    let packed = b.get(start..start + m.packed as usize).with_context(|| format!("zip member {}: beyond the archive", m.name))?;
+    inflate_reader(packed, m)
 }
 
 /// one member's bytes, inflated and checked against its size and CRC-32; at most `max` bytes

@@ -68,20 +68,34 @@ pub fn register(roads: &mut [Claim], evidence: &[Claim], r: &Register) -> usize 
             }
             let total = gx::length(&l);
             let n = (total / r.sample).ceil().max(1.0) as usize;
-            let mut votes: BTreeMap<usize, usize> = BTreeMap::new();
-            for k in 0..=n {
-                let p = gx::along(&l, total * k as f64 / n as f64).0;
-                if let Some((_, _, i)) = idx.near(p, r.reach) {
-                    *votes.entry(i).or_default() += 1;
-                }
-            }
-            let Some((i, v)) = votes.into_iter().max_by_key(|x| x.1) else { continue };
-            if (v as f64) < r.share * (n + 1) as f64 {
+            let samples: Vec<usize> = (0..=n)
+                .filter_map(|k| {
+                    let p = gx::along(&l, total * k as f64 / n as f64).0;
+                    idx.near(p, r.reach).map(|(_, _, i)| i)
+                })
+                .collect();
+            let need = r.share * (n + 1) as f64;
+            if (samples.len() as f64) < need {
                 continue;
             }
+            // Vote per attribute value across matched register segments so bidirectional overlapping
+            // segments and multi-segment road registers agree when they carry the same value.
             for a in &r.attrs {
-                if !c.attrs.contains_key(a) {
+                if c.attrs.contains_key(a) {
+                    continue;
+                }
+                let mut vals: BTreeMap<String, (usize, &serde_json::Value)> = BTreeMap::new();
+                for &i in &samples {
                     if let Some(x) = lines[i].attrs.get(a).filter(|x| !x.is_null()) {
+                        let key = match x {
+                            serde_json::Value::String(s) => s.clone(),
+                            v => v.to_string(),
+                        };
+                        vals.entry(key).and_modify(|e| e.0 += 1).or_insert((1, x));
+                    }
+                }
+                if let Some((_, (v, x))) = vals.into_iter().max_by_key(|(_, (v, _))| *v) {
+                    if (v as f64) >= need {
                         c.attrs.insert(a.clone(), x.clone());
                         lent_roads[ri] = true;
                     }
@@ -302,5 +316,34 @@ mod tests {
         assert_eq!(register(&mut roads, &ev, &reg), 1);
         assert_eq!(roads[0].attrs["maxspeed"], json!(50));
         assert_eq!(roads[0].attrs["aadt"], json!(12000));
+    }
+
+    #[test]
+    fn register_agrees_across_fragmented_segments_with_same_value() {
+        map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let mut roads = vec![Claim {
+            source: "osm".into(),
+            unit: String::new(),
+            fid: "r1".into(),
+            kind: "road".into(),
+            geom: Geom::Line(vec![P { x: 0.0, y: 0.0 }, P { x: 30.0, y: 0.0 }]),
+            attrs: BTreeMap::new(),
+            priority: 50,
+            attrs_only: false,
+        }];
+        let seg = |fid: &str, x0: f64, x1: f64| Claim {
+            source: "speed_reg".into(),
+            unit: String::new(),
+            fid: fid.into(),
+            kind: "road".into(),
+            geom: Geom::Line(vec![P { x: x0, y: 0.0 }, P { x: x1, y: 0.0 }]),
+            attrs: [("maxspeed".into(), json!(30))].into(),
+            priority: 0,
+            attrs_only: false,
+        };
+        let ev = vec![seg("s1", 0.0, 10.0), seg("s2", 10.0, 20.0), seg("s3", 20.0, 30.0)];
+        let reg = Register { kind: "road".into(), attrs: vec!["maxspeed".into()], share: 0.5, reach: 1.5, sample: 2.0 };
+        assert_eq!(register(&mut roads, &ev, &reg), 1);
+        assert_eq!(roads[0].attrs["maxspeed"], json!(30));
     }
 }

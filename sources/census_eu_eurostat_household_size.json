@@ -1,0 +1,91 @@
+{
+ "id": "census_eu_eurostat_household_size",
+ "name": "Eurostat Census 2021 household size by NUTS-3 region (Europe)",
+ "license": "CC BY 4.0 (Eurostat Dissemination API, cens_21hhcs_r3); Eurostat / GISCO NUTS 2021 boundaries served by Provincie Zuid-Holland",
+ "notes": [
+  "NUTS-3 code looked up at the place's centre via Provincie Zuid-Holland's keyless Eurostat NUTS 2021 level-3 MapServer/40.",
+  "Eurostat SDMX-CSV table cens_21hhcs_r3 (2021 EU Census, keyless): private household counts by size (1, 2, 3, 4, 5, 6-10, 11+ persons) for the NUTS-3 region.",
+  "Priority -10 so finer national municipal/tract census_area and census_cell sources always take precedence where available."
+ ],
+ "role": "evidence",
+ "adapter": "area_table",
+ "priority": -10,
+ "coverage": [
+  [
+   34.5,
+   -25.0,
+   71.5,
+   35.0
+  ]
+ ],
+ "countries": [
+  "AUT",
+  "BEL",
+  "BGR",
+  "CHE",
+  "CYP",
+  "CZE",
+  "DEU",
+  "DNK",
+  "ESP",
+  "EST",
+  "FIN",
+  "FRA",
+  "GRC",
+  "HRV",
+  "HUN",
+  "IRL",
+  "ISL",
+  "ITA",
+  "LIE",
+  "LTU",
+  "LUX",
+  "LVA",
+  "MLT",
+  "NLD",
+  "NOR",
+  "POL",
+  "PRT",
+  "ROU",
+  "SVK",
+  "SVN",
+  "SWE"
+ ],
+ "sample": [
+  51.09351,
+  4.51588
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "lookups": [
+   {
+    "name": "nuts3",
+    "url": "https://geoservices.zuid-holland.nl/arcgis/rest/services/Anders/Europese_Projectie_EPSG3035/MapServer/40/query?geometry={lon},{lat}&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=ID&returnGeometry=false&f=json",
+    "pointer": "/features/0/attributes/ID"
+   }
+  ],
+  "url": "https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/data/cens_21hhcs_r3/A..TOTAL.NR.{nuts3}?format=SDMX-CSV",
+  "key_column": "n_person",
+  "value_column": "OBS_VALUE"
+ },
+ "rules": [
+  {
+   "match": {
+    "nuts3": "*"
+   },
+   "kind": "census_area",
+   "geom": "point",
+   "attrs": {
+    "area_id": "nuts3",
+    "households": "TOTAL",
+    "households_1_person": "1",
+    "households_2_persons": "2",
+    "households_3_persons": "3",
+    "households_4_persons": "4",
+    "households_5_persons": "5",
+    "households_6_10_persons": "6-10",
+    "households_11_plus_persons": "GE11"
+   }
+  }
+ ]
+}

@@ -1,0 +1,45 @@
+{
+ "id": "drainage_be_flanders_awv_straatkolken",
+ "name": "AWV Straatkolken (Flanders): road storm drain inlets",
+ "license": "Modellicentie Gratis Hergebruik / CC0-compatible open data (Agentschap Wegen en Verkeer / Departement MOW Vlaanderen)",
+ "notes": [
+  "WFS https://opendata.apps.mow.vlaanderen.be/opendata-geoserver/awv/wfs, typeNames awv:Straatkolken, GeoJSON in EPSG:4326.",
+  "Surveyed storm drain grates along AWV regional roads across Flanders."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.68,
+   2.54,
+   51.51,
+   5.92
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "sample": [
+  51.09351,
+  4.51588
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.apps.mow.vlaanderen.be/opendata-geoserver/awv/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=awv:Straatkolken&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "storm_inlet",
+   "geom": "point",
+   "set": {
+    "type": "grate"
+   }
+  }
+ ]
+}

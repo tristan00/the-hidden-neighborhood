@@ -1,0 +1,113 @@
+{
+ "id": "lidar_be_flanders",
+ "name": "Flanders lidar: DHMV II classified point clouds (Digitaal Vlaanderen / EODaS OpenLidar), 500 m LAZ tiles",
+ "license": "Modellicentie Gratis Hergebruik v1.2 / CC0-compatible open data (Digitaal Vlaanderen, DHMV II)",
+ "notes": [
+  "DHMV II (flown 2013-2015, >=8 pts/m2 multi-return) is published as 500 x 500 m flight-strip LAZ tiles in Belgian Lambert 72 + TAW (EPSG:31370).",
+  "Tile index WFS: https://remotesensing.vlaanderen.be/services/openlidar/wfs (layer openlidar:LiDAR_DHMV_II_LAZtiles); each feature's tile_location downloads keyless from https://remotesensing.vlaanderen.be/download/openlidar/{tile_location}.",
+  "Key is tile_id so every overlapping flight strip over the square is retained and merged during rasterization.",
+  "ASPRS LAS 1.4 classes observed: 1 unclassified, 2 ground, 9 water (no vegetation classes 3-5, so vegetation=[] and hedges come from imagery as in lidar_nl.json)."
+ ],
+ "role": "raster",
+ "adapter": "las_tiles",
+ "priority": 0,
+ "coverage": [
+  [
+   50.68,
+   2.54,
+   51.51,
+   5.92
+  ]
+ ],
+ "countries": [
+  "BEL"
+ ],
+ "sample": [
+  51.09351,
+  4.51588
+ ],
+ "provides": "lidar",
+ "tile_zoom": 0,
+ "params": {
+  "tiles": {
+   "kind": "features",
+   "url": "https://remotesensing.vlaanderen.be/services/openlidar/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=openlidar:LiDAR_DHMV_II_LAZtiles&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count=100",
+   "max_pages": 5,
+   "key": "{tile_id}",
+   "edition": "{tile_year}",
+   "href": "https://remotesensing.vlaanderen.be/download/openlidar/{tile_location}"
+  },
+  "crs": "EPSG:31370",
+  "cell": 0.5,
+  "fill": 1.0,
+  "ground": [
+   2
+  ],
+  "noise": [
+   7,
+   18
+  ],
+  "above": 2.0,
+  "low_min": 0.5,
+  "mid": [
+   0.8,
+   2.5
+  ],
+  "vegetation": [],
+  "profile": [
+   0.25,
+   0.55,
+   0.85,
+   1.15,
+   1.45,
+   1.75,
+   2.05,
+   2.5
+  ],
+  "script": "tools/raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "laspy",
+    "laspy"
+   ],
+   [
+    "lazrs",
+    "lazrs"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ],
+   [
+    "scipy",
+    "scipy"
+   ],
+   [
+    "pyproj",
+    "pyproj"
+   ]
+  ],
+  "bands": [
+   "dtm",
+   "dsm",
+   "height",
+   "multi",
+   "first",
+   "count",
+   "density",
+   "low",
+   "mid",
+   "ground",
+   "mid_veg",
+   "prof0",
+   "prof1",
+   "prof2",
+   "prof3",
+   "prof4",
+   "prof5",
+   "prof6",
+   "veg"
+  ]
+ }
+}
