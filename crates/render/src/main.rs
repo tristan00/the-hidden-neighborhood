@@ -69,8 +69,10 @@ fn main() -> Result<()> {
     let boot = if a.shots.is_none() && layer.is_some() { Some(play::boot::Boot::parse(&argv)?) } else { None };
     let explicit_cam = argv.iter().any(|x| x == "--cam" || x == "--top");
     let explicit_time = a.when.hour.is_some() || a.when.utc.is_some();
-    // normalize severely lopsided legacy kingdom partitions before picking the wild player's spawn
+    // populate empty wildlife layers (offline/GBIF-miss builds) and normalize lopsided partitions
+    // before building 3D den meshes or picking the wild player's spawn beside a friendly den
     if let Some(l) = layer.as_mut() {
+        map::wildlife::ensure_populated(&map, l);
         if map::kingdoms::needs_rebalance(l) {
             let kd = sim::kingdom::def();
             map::kingdoms::partition(&map, l, kd.ha_per_kingdom, kd.cluster_rounds);

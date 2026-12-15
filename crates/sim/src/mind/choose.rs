@@ -194,12 +194,12 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<(Target, Option<Vec<P
             let seat_stock = k_opt.and_then(|k| sim.kingdoms.get(k)).map_or(0, |s| s.stash);
             let far_from_seat = seat.is_none_or(|s| geom::dist(body.p, s) > 45.0);
             let well_stocked = seat_stock >= 4 || seat_stock >= kingdom::def().max_stash;
-            // digging species scatter-cache in soft soil when far afield or when the seat larder is already stocked
-            if (well_stocked || far_from_seat) && kingdom::can_bury(sim, i) {
+            // digging species scatter-cache in soft soil on friendly turf when far afield or when the seat larder is already stocked
+            if (well_stocked || far_from_seat) && kingdom::on_friendly_turf(sim, i) && kingdom::can_bury(sim, i) {
                 return just(Target::Point(body.p));
             }
             let raw = seat.or_else(|| ag.den.and_then(|d| sim.den_spot(d)))?;
-            reachable_point(sim, &body, raw).or_else(|| kingdom::can_bury(sim, i).then_some((Target::Point(body.p), None)))
+            reachable_point(sim, &body, raw).or_else(|| (kingdom::on_friendly_turf(sim, i) && kingdom::can_bury(sim, i)).then_some((Target::Point(body.p), None)))
         }
         "rival_stash" => {
             if ag.cargo > 0 {
@@ -475,7 +475,12 @@ fn arrive(sim: &mut Sim, i: usize) {
         }
         ("rival_stash", _) => {
             if let Some(rival) = kingdom::rival_stash_near(sim, i) {
-                kingdom::raid_stash(sim, i, rival, true);
+                if kingdom::raid_stash(sim, i, rival, true) {
+                    // cool down raiding briefly so a single raider carries loot home instead of emptying a larder in seconds
+                    if let Some(act_idx) = sim.agents[i].mind.act {
+                        sim.agents[i].mind.gave_up.insert(act_idx, now + def().roam.retry_s);
+                    }
+                }
             } else {
                 stay = 0.0;
             }

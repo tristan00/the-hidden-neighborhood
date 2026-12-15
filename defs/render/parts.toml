@@ -1408,11 +1408,11 @@ size = [0.3, 0.3, 0.12]
 material = "prop"
 parts = [{ shape = "blob", r = "w/2", size = [0, 0, "h"], colour = [120, 100, 70] }]
 [kind."den/earth"]
-size = [1.2, 1.2, 0.3]
-material = "prop"
+size = [0.75, 0.75, 0.16]
+material = "soil"
 parts = [
-  { shape = "blob", r = "w/2", size = [0, 0, "h"], colour = [110, 85, 60] },
-  { shape = "disc", at = [0, "w/2", 0.1], r = 0.12, sides = 10, size = [0, 0.01, 0], colour = [20, 18, 15] },
+  { shape = "blob", r = "w/2", size = [0, 0, "h"], colour = [96, 78, 56] },
+  { shape = "disc", at = [0, "w * 0.42", 0.08], r = 0.11, sides = 10, size = [0, 0.01, 0], material = "prop", colour = [18, 16, 14] },
 ]
 [kind."den/burrow"]
 size = [0.25, 0.25, 0.0]
@@ -1425,11 +1425,11 @@ parts = [{ shape = "plate", size = ["w", 0.01, "h"], colour = [20, 18, 15] }]
 
 # a badger sett: wide excavated earth mound with a dark arched tunnel entrance
 [kind."den/sett"]
-size = [1.8, 1.8, 0.42]
+size = [1.1, 1.1, 0.24]
 material = "soil"
 parts = [
-  { shape = "blob", r = "w/2", size = [0, 0, "h"], colour = [108, 86, 62] },
-  { shape = "disc", at = [0, "w * 0.42", 0.14], r = 0.18, sides = 10, size = [0, 0.02, 0], material = "prop", colour = [18, 16, 14] },
+  { shape = "blob", r = "w/2", size = [0, 0, "h"], colour = [94, 76, 54] },
+  { shape = "disc", at = [0, "w * 0.42", 0.10], r = 0.16, sides = 10, size = [0, 0.02, 0], material = "prop", colour = [18, 16, 14] },
 ]
 # a ground resting bed (fox, hedgehog, cat): low ring of dry leaves and twigs pressed into cover
 [kind."den/bed"]

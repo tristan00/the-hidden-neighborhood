@@ -150,7 +150,8 @@ fn dens(b: &mut Builder, map: &Map, layer: &map::game::GameLayer, d: &BelowDef, 
         }
         let paint = Paint::new(&s.material, s.colour);
         let f = den.facing;
-        let z = ground(den.p) + den.z;
+        // `den.z` is stored as absolute elevation (ground + height above ground)
+        let z = den.z;
         // inward: against the entrance's outward facing
         let c = [den.p[0] - f[0] * s.inward, den.p[1] - f[1] * s.inward];
         let [w, dd, h] = s.size;

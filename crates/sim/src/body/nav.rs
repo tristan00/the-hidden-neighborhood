@@ -475,8 +475,9 @@ impl Nav {
     #[inline]
     fn pass_key(b: &Body, gmask: u32) -> PassKey {
         let max_top = b.t.step_up.max(b.t.reach_top).max(0.0);
-        let max_top_q = (max_top / 0.25).ceil().min(u16::MAX as f64) as u16;
-        let squeeze_q = (b.t.squeeze.max(0.0) / 0.05).floor().min(u16::MAX as f64) as u16;
+        let max_top_q = (max_top / 0.10).ceil().min(u16::MAX as f64) as u16;
+        // every barrier gap in body.toml is a multiple of 0.05 m; ceiling makes `gap >= squeeze` exact
+        let squeeze_q = ((b.t.squeeze.max(0.0) / 0.05) - 1e-6).max(0.0).ceil().min(u16::MAX as f64) as u16;
         PassKey { gmask, swim: b.t.swim, person: b.t.person, max_top_q, squeeze_q }
     }
 
@@ -494,7 +495,7 @@ impl Nav {
         if f & BUILDING != 0 {
             return can_grip;
         }
-        let top_lim = key.max_top_q as f32 * 0.25;
+        let top_lim = key.max_top_q as f32 * 0.10;
         let squeeze_lim = key.squeeze_q as f32 * 0.05;
         cell.top <= top_lim || (key.person && f & GATE != 0) || cell.gap >= squeeze_lim || can_grip
     }

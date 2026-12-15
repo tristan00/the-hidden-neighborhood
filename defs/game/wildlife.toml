@@ -125,6 +125,7 @@ rounds = 40
 [[species]]
 name = "raccoon"
 taxon = "Procyon lotor"
+ranges = [[15.0, 56.0, -135.0, -52.0], [46.0, 55.0, 5.0, 18.0], [30.0, 44.0, 129.0, 146.0]]
 sites_per_hectare = 0.9
 animals_per_hectare = 0.55
 keep_apart_m = 12.0
@@ -151,6 +152,7 @@ roof_pitch_deg = 45.0
 [[species]]
 name = "opossum"
 taxon = "Didelphis virginiana"
+ranges = [[10.0, 48.0, -125.0, -65.0]]
 sites_per_hectare = 0.8
 animals_per_hectare = 0.3
 keep_apart_m = 10.0
@@ -176,6 +178,7 @@ roof_pitch_deg = 40.0
 [[species]]
 name = "skunk"
 taxon = "Mephitis mephitis"
+ranges = [[18.0, 56.0, -130.0, -60.0]]
 sites_per_hectare = 0.4
 animals_per_hectare = 0.15
 keep_apart_m = 15.0
@@ -201,6 +204,7 @@ roof_pitch_deg = 0.0
 [[species]]
 name = "fox"
 taxon = "Vulpes vulpes"
+ranges = [[25.0, 70.0, -15.0, 150.0], [25.0, 68.0, -145.0, -52.0], [-40.0, -24.0, 113.0, 155.0]]
 sites_per_hectare = 0.25
 animals_per_hectare = 0.12
 keep_apart_m = 25.0
@@ -228,6 +232,7 @@ roof_pitch_deg = 30.0
 [[species]]
 name = "badger"
 taxon = "Meles meles"
+ranges = [[36.0, 65.0, -11.0, 45.0]]
 sites_per_hectare = 0.09
 animals_per_hectare = 0.32
 keep_apart_m = 50.0
@@ -255,6 +260,7 @@ roof_pitch_deg = 0.0
 [[species]]
 name = "marten"
 taxon = "Martes foina"
+ranges = [[36.0, 56.0, -9.0, 75.0]]
 sites_per_hectare = 0.35
 animals_per_hectare = 0.02
 keep_apart_m = 20.0
@@ -280,6 +286,7 @@ roof_pitch_deg = 60.0
 [[species]]
 name = "grey_squirrel"
 taxon = "Sciurus carolinensis"
+ranges = [[25.0, 50.0, -100.0, -60.0], [49.5, 59.0, -11.0, 2.0]]
 sites_per_hectare = 2.5
 animals_per_hectare = 2.0
 keep_apart_m = 6.0
@@ -310,6 +317,7 @@ roof_pitch_deg = 60.0
 [[species]]
 name = "fox_squirrel"
 taxon = "Sciurus niger"
+ranges = [[25.0, 49.0, -124.0, -70.0]]
 sites_per_hectare = 2.0
 animals_per_hectare = 2.0
 keep_apart_m = 6.0
@@ -340,6 +348,7 @@ roof_pitch_deg = 60.0
 [[species]]
 name = "red_squirrel"
 taxon = "Sciurus vulgaris"
+ranges = [[36.0, 68.0, -10.0, 145.0]]
 sites_per_hectare = 2.5
 animals_per_hectare = 1.0
 keep_apart_m = 6.0
@@ -367,6 +376,7 @@ roof_pitch_deg = 60.0
 [[species]]
 name = "brushtail_possum"
 taxon = "Trichosurus vulpecula"
+ranges = [[-47.0, -12.0, 112.0, 179.0]]
 sites_per_hectare = 0.8
 animals_per_hectare = 1.0
 keep_apart_m = 12.0
@@ -392,6 +402,7 @@ roof_pitch_deg = 50.0
 [[species]]
 name = "ringtail_possum"
 taxon = "Pseudocheirus peregrinus"
+ranges = [[-44.0, -16.0, 114.0, 155.0]]
 sites_per_hectare = 1.5
 animals_per_hectare = 1.5
 keep_apart_m = 8.0
@@ -418,6 +429,7 @@ roof_pitch_deg = 45.0
 [[species]]
 name = "hedgehog"
 taxon = "Erinaceus europaeus"
+ranges = [[36.0, 64.0, -11.0, 25.0], [-47.0, -34.0, 166.0, 179.0]]
 sites_per_hectare = 1.2
 animals_per_hectare = 0.32
 keep_apart_m = 8.0
@@ -443,6 +455,7 @@ roof_pitch_deg = 0.0
 [[species]]
 name = "brown_rat"
 taxon = "Rattus norvegicus"
+ranges = [[-55.0, 68.0, -180.0, 180.0]]
 sites_per_hectare = 0.2
 animals_per_hectare = 1.0
 keep_apart_m = 30.0

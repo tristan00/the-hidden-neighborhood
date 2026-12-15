@@ -303,9 +303,12 @@ impl Sim {
     pub fn new(map: impl Into<Arc<Map>>, layer: impl Into<Arc<GameLayer>>, spec: Spec) -> Result<Sim> {
         let map = map.into();
         let mut layer = layer.into();
-        if !spec.bare && map::kingdoms::needs_rebalance(&layer) {
-            let kd = kingdom::def();
-            map::kingdoms::partition(&map, Arc::make_mut(&mut layer), kd.ha_per_kingdom, kd.cluster_rounds);
+        if !spec.bare {
+            map::wildlife::ensure_populated(&map, Arc::make_mut(&mut layer));
+            if map::kingdoms::needs_rebalance(&layer) {
+                let kd = kingdom::def();
+                map::kingdoms::partition(&map, Arc::make_mut(&mut layer), kd.ha_per_kingdom, kd.cluster_rounds);
+            }
         }
         let clock = Clock::new(&spec.start, map.meta.lat, map.meta.lon)?;
         let mut things = Vec::with_capacity(layer.things.len());
@@ -377,6 +380,7 @@ impl Sim {
             };
             thin(&mut things, act::def().ground_forage_share, |t| matches!(t.kind.as_str(), "shrub_forage" | "garden_bed"));
             thin(&mut things, act::def().home_bin_share, |t| t.indoor.is_none() && t.kind == "home_bin");
+            thin(&mut things, act::def().home_bin_share, |t| t.indoor.is_none() && t.kind == "pet_bowl");
             let kingdom_seats: Vec<Pt> = (0..layer.kingdoms.len())
                 .filter(|&k| layer.kingdoms[k].members > 0)
                 .filter_map(|k| kingdom::seat_of(&layer, k))
@@ -563,6 +567,7 @@ impl Sim {
             })
             .collect();
         let walkway_spots = choose::walkway_spots(&map, &layer, map.meta.half_size, 10.0);
+        let last_restock_day = if clock.hour() >= act::def().restock_hour { clock.day() } else { clock.day() - 1 };
         let mut sim = Sim {
             map,
             layer,
@@ -594,7 +599,7 @@ impl Sim {
             food_things,
             motion_light_homes: vec![],
             mess_count: 0,
-            last_restock_day: i64::MIN,
+            last_restock_day,
             agent_index: None,
             building_interior,
             floor_cache: std::collections::HashMap::new(),
@@ -1078,7 +1083,9 @@ impl Sim {
                     if self.agents[i].has_mind {
                         self.agents[i].mind.hide_until = now + crate::mind::def().threat.hide_s;
                         self.agents[i].mind.threat = Some(self.agents[i].id);
-                        kingdom::chronicle(self, "traffic", format!("{name} is clipped by passing traffic"));
+                        if self.agents[i].kingdom.is_some() {
+                            kingdom::chronicle(self, "traffic", format!("{name} is clipped by passing traffic"));
+                        }
                     } else {
                         self.note(format!("{name} is struck by a passing vehicle"));
                     }
@@ -1355,7 +1362,34 @@ impl Sim {
                 a.mind.walker = None;
                 a.mind.next_think = 0.0;
             }
+            act::restock(self);
         }
+        kingdom::prune(self);
+        // settle wildlife onto the new shift's active/sleeping state after a multi-minute time skip
+        let sun = self.clock.sun();
+        let den_spots = self.den_spots.clone();
+        for i in 0..self.agents.len() {
+            if Some(i) == self.player || !self.agents[i].has_mind || self.agents[i].vitals.health <= 0.0 {
+                continue;
+            }
+            let Some(di) = self.agents[i].den else { continue };
+            let active = self.agents[i].body.t.active_at(sun);
+            if !active {
+                if let Some(&dp) = den_spots.get(di) {
+                    let z = self.solids.ground(dp);
+                    self.agents[i].body.p = dp;
+                    self.agents[i].body.z = z;
+                    self.agents[i].body.indoor = None;
+                    self.agents[i].body.on = None;
+                }
+                self.agents[i].sheltered = kingdom::at_concealed_den(self, i);
+                self.agents[i].mind.react = None;
+                self.agents[i].mind.threat = None;
+            } else if self.agents[i].sheltered {
+                self.agents[i].sheltered = false;
+            }
+        }
+        self.agent_index = Some(perceive::AgentIndex::build(&self.agents, 24.0));
     }
 
     pub fn by_name(&self, name: &str) -> Option<usize> {

@@ -25,7 +25,17 @@ pub fn run(c: &mut Ctx, w: &WildlifeDef) -> Result<()> {
         })
         .collect();
     if c.layer.species.iter().all(|p| !p.present) {
-        c.note("wildlife", "species", "no species of defs/game/wildlife.toml has enough occurrence records here: no dens, no animals");
+        let fallback = map::wildlife::biogeographic_species(c.map.meta.lat, c.map.meta.lon);
+        for p in &mut c.layer.species {
+            if fallback.iter().any(|name| name == &p.species) {
+                p.present = true;
+            }
+        }
+        c.note(
+            "wildlife",
+            "species",
+            "no GBIF occurrence records fetched here: fell back to biogeographic urban species ranges (defs/game/wildlife.toml)",
+        );
     }
     if c.map.season.is_none() {
         c.note("wildlife", "cold-winter den sharing", "no climate source is read: dens sleep their warm-season number all year");

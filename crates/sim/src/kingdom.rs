@@ -532,7 +532,7 @@ pub fn award_prestige(sim: &mut Sim, i: usize, delta: i32) {
                 if Some(i) == sim.player {
                     let cname = sim.agents[i].name.clone();
                     let kname = name_of(&sim.layer, k).to_string();
-                    chronicle(sim, "role", format!("{cname} earns respect as a border warden of {kname}"));
+                    chronicle(sim, "role", format!("{} respect as a border warden of {kname}", crate::act::actor_verb(&cname, "earn", "earns")));
                 }
             }
         }
@@ -569,7 +569,12 @@ pub fn check_succession(sim: &mut Sim, k: usize) {
         let cname = sim.agents[cand].name.clone();
         let ckind = sim.agents[cand].body.t.kind.replace('_', " ");
         let kname = name_of(&sim.layer, k).to_string();
-        chronicle(sim, "ruler", format!("{cname} ({ckind}) rises to lead {kname}"));
+        let line = if cname.eq_ignore_ascii_case("you") {
+            format!("{cname} rise to lead {kname}")
+        } else {
+            format!("{cname} ({ckind}) rises to lead {kname}")
+        };
+        chronicle(sim, "ruler", line);
     }
 }
 
@@ -593,6 +598,7 @@ pub fn chronicle(sim: &mut Sim, kind: &'static str, text: String) {
         "skirmish" if !involves_player => 90.0,
         "grudge" if !involves_player => 180.0,
         "border" if !involves_player => 240.0,
+        "traffic" if !involves_player => 180.0,
         _ => 0.0,
     };
     let suppressed = quiet_s > 0.0
@@ -881,9 +887,9 @@ pub fn call_kin(sim: &mut Sim, i: usize, explicit_threat: Option<u32>, force: bo
             })
             .map(|o| o.id)
     });
-    let (kind, threat, verb) = match a.mind.threat {
-        Some(t) => (NoiseKind::Alarm, Some(t), "sounds an alarm"),
-        None => (NoiseKind::Call, near_hostile, "calls out"),
+    let (kind, threat, you_verb, third_verb) = match a.mind.threat {
+        Some(t) => (NoiseKind::Alarm, Some(t), "sound an alarm", "sounds an alarm"),
+        None => (NoiseKind::Call, near_hostile, "call out", "calls out"),
     };
     let cue = crate::world::vocal_cue(&a.body.t.kind);
     let n = Noise::new(a.body.p, a.body.indoor, db, now, a.id, kind, a.kingdom, threat, cue);
@@ -895,6 +901,7 @@ pub fn call_kin(sim: &mut Sim, i: usize, explicit_threat: Option<u32>, force: bo
     let my_indoor = a.body.indoor;
     sim.agents[i].next_call = now + d.call_cooldown_s;
     sim.noises.push_back(n);
+    let phr = crate::act::actor_verb(&name, you_verb, third_verb);
     if Some(i) == sim.player {
         let lim = d.rally_m * if is_ruler { d.ruler_rally_mult } else { 1.0 };
         let kin_in_earshot = k_opt.map_or(0, |k| {
@@ -915,12 +922,12 @@ pub fn call_kin(sim: &mut Sim, i: usize, explicit_threat: Option<u32>, force: bo
                 .count()
         });
         if kin_in_earshot > 0 {
-            sim.note(format!("{name} {verb} ({kin_in_earshot} kin in earshot)"));
+            sim.note(format!("{phr} ({kin_in_earshot} kin in earshot)"));
         } else {
-            sim.note(format!("{name} {verb}"));
+            sim.note(phr);
         }
     } else {
-        sim.note(format!("{name} {verb}"));
+        sim.note(phr);
     }
     true
 }
@@ -1098,7 +1105,7 @@ pub fn deposit_mark(sim: &mut Sim, i: usize) -> bool {
 
     if overmarked.is_empty() {
         sim.kingdoms[k].marks_placed += 1;
-        sim.note(format!("{agent_name} marks territory for {my_name}"));
+        sim.note(format!("{} territory for {my_name}", crate::act::actor_verb(&agent_name, "mark", "marks")));
     } else {
         sim.kingdoms[k].marks_placed += 1;
         sim.kingdoms[k].overmarks += overmarked.len() as u32;
@@ -1107,7 +1114,7 @@ pub fn deposit_mark(sim: &mut Sim, i: usize) -> bool {
             if !noted_rivals.contains(&rival) {
                 noted_rivals.push(rival);
                 let rname = name_of(&sim.layer, rival).to_string();
-                chronicle(sim, "border", format!("{agent_name} overmarks {rname}'s border scent for {my_name}"));
+                chronicle(sim, "border", format!("{} {rname}'s border scent for {my_name}", crate::act::actor_verb(&agent_name, "overmark", "overmarks")));
             }
         }
         award_prestige(sim, i, overmarked.len() as i32);
@@ -1126,7 +1133,7 @@ pub fn deposit_mark(sim: &mut Sim, i: usize) -> bool {
         sim.kingdoms[k].seats_claimed += 1;
         award_prestige(sim, i, 4);
         let rname = name_of(&sim.layer, rk).to_string();
-        chronicle(sim, "seat", format!("{agent_name} claims {rname}'s seat for {my_name}"));
+        chronicle(sim, "seat", format!("{} {rname}'s seat for {my_name}", crate::act::actor_verb(&agent_name, "claim", "claims")));
         alert_defenders(sim, rk, i, p, Some(d.rally_m), true);
     } else if reclaimed_own_seat {
         award_prestige(sim, i, 4);
@@ -1135,7 +1142,7 @@ pub fn deposit_mark(sim: &mut Sim, i: usize) -> bool {
                 sim.agents[j].mind.nerve = (sim.agents[j].mind.nerve + d.greet_nerve).min(1.0);
             }
         }
-        chronicle(sim, "seat", format!("{agent_name} reclaims {my_name}'s seat"));
+        chronicle(sim, "seat", format!("{} {my_name}'s seat", crate::act::actor_verb(&agent_name, "reclaim", "reclaims")));
     }
     true
 }
@@ -1240,7 +1247,7 @@ pub fn bury_food(sim: &mut Sim, i: usize) -> bool {
     }
     sim.noises.push_back(Noise::new(p, indoor, crate::senses::def().sound.dig, now, id, NoiseKind::Action, owner, None, "rummage"));
     let aname = sim.agents[i].name.clone();
-    sim.note(format!("{aname} buries a food cache"));
+    sim.note(crate::act::actor_verb(&aname, "bury a food cache", "buries a food cache"));
     true
 }
 
@@ -1265,7 +1272,7 @@ pub fn stash_food(sim: &mut Sim, i: usize) -> bool {
             let kname = name_of(&sim.layer, k).to_string();
             let aname = sim.agents[i].name.clone();
             award_prestige(sim, i, 1);
-            let msg = format!("{aname} caches food for {kname} (cache {total})");
+            let msg = format!("{} food for {kname} (cache {total})", crate::act::actor_verb(&aname, "cache", "caches"));
             if Some(i) == sim.player || (fresh_note && matches!(total, 3 | 8 | 16)) {
                 sim.kingdoms[k].last_cache_note = Some(now);
                 chronicle(sim, "cache", msg);
@@ -1292,7 +1299,7 @@ pub fn eat_from_stash(sim: &mut Sim, i: usize) -> bool {
     sim.agents[i].next_eat = now + crate::act::def().eat_cooldown_s;
     let kname = name_of(&sim.layer, k).to_string();
     let aname = sim.agents[i].name.clone();
-    sim.note(format!("{aname} eats from {kname}'s cache"));
+    sim.note(format!("{} from {kname}'s cache", crate::act::actor_verb(&aname, "eat", "eats")));
     true
 }
 
@@ -1406,12 +1413,13 @@ pub fn raid_stash(sim: &mut Sim, i: usize, rival: usize, carry: bool) -> bool {
     award_prestige(sim, i, 2);
     let aname = sim.agents[i].name.clone();
     let rname = name_of(&sim.layer, rival).to_string();
+    let rv = crate::act::actor_verb(&aname, "raid", "raids");
     match my_k {
         Some(k) => {
             let my_name = name_of(&sim.layer, k).to_string();
-            chronicle(sim, "raid", format!("{aname} raids {rname}'s cache for {my_name}"));
+            chronicle(sim, "raid", format!("{rv} {rname}'s cache for {my_name}"));
         }
-        None => chronicle(sim, "raid", format!("{aname} raids {rname}'s cache")),
+        None => chronicle(sim, "raid", format!("{rv} {rname}'s cache")),
     }
     true
 }
@@ -1438,7 +1446,12 @@ pub fn drop_food(sim: &mut Sim, i: usize, reason: &str) -> bool {
     }
     let drop_idx = sim.drops.len() - 1;
     let aname = sim.agents[i].name.clone();
-    sim.note(format!("{aname} drops food ({reason})"));
+    let drop_msg = if reason == "dropped" {
+        crate::act::actor_verb(&aname, "drop a morsel of food", "drops a morsel of food")
+    } else {
+        format!("{} food ({reason})", crate::act::actor_verb(&aname, "drop", "drops"))
+    };
+    sim.note(drop_msg);
     if reason == "dropped" {
         distract_with_drop(sim, i, drop_idx);
     }
@@ -1850,7 +1863,15 @@ pub fn scent_impression(sim: &Sim, i: usize) -> Option<String> {
             })
             .min_by(|x, y| x.0.total_cmp(&y.0));
         if let Some((d, fp, food)) = best_food {
-            return Some(format!("scent of {food} drifts from the {} ({d:.0} m)", compass_to(p, fp)));
+            let scent = match food {
+                "invertebrates" => "grubs and beetles",
+                "scraps" => "discarded scraps",
+                "pet_food" => "pet food",
+                "seeds" => "fallen nuts and seeds",
+                "fruit" => "sweet fallen fruit",
+                other => other,
+            };
+            return Some(format!("scent of {scent} drifts from the {} ({d:.0} m)", compass_to(p, fp)));
         }
     }
     if let Some(k) = a.kingdom {
@@ -2979,5 +3000,49 @@ mod tests {
         let names: std::collections::BTreeSet<String> = (0..100).map(|idx| wild_name("brown_rat", idx, 1)).collect();
         assert_eq!(names.len(), 100, "first 100 animals should have unique names");
         assert!(names.iter().all(|n| !n.starts_with("Young ")), "names should not use age-inaccurate Young prefix");
+    }
+
+    #[test]
+    fn wave12_actions_grammar_skip_restock_and_clean_prompts() {
+        let (map, mut layer) = two_kingdom_world();
+        // place an empty wheeled bin right beside the player
+        layer.things.push(Thing { kind: "home_bin".into(), p: [-20.0, 0.5], z: 0.0, ..Thing::default() });
+        let spec = Spec {
+            start: "2026-06-15 15:00:00".into(),
+            seed: 120,
+            player: Some(Spawn { kind: "red_fox".into(), at: [-20.0, 0.0], age: 2.0, name: "you".into(), goal: None, gait: None }),
+            ..Spec::default()
+        };
+        let mut sim = Sim::new(map, layer, spec).expect("sim");
+        sim.watch = true;
+        let p = sim.player.unwrap();
+        let bin_idx = sim.things.iter().position(|t| t.kind == "home_bin").unwrap();
+
+        // 1. Empty wheeled bin does not offer a distracting Knock prompt
+        sim.things[bin_idx].food = 0;
+        let acts_empty = crate::act::actions(&sim, p);
+        assert!(!acts_empty.iter().any(|(s, _, _)| *s == "knock"), "empty bin should not offer Knock prompt");
+
+        // 2. Stocked bin uses naturalistic label ("wheeled bin"), and after eating, Eat prompt respects cooldown
+        sim.things[bin_idx].food = 2;
+        let acts_full = crate::act::actions(&sim, p);
+        let eat_hint = acts_full.iter().find(|(s, _, _)| *s == "use").map(|(_, _, h)| h.as_str()).unwrap_or("");
+        assert!(eat_hint.contains("wheeled bin"), "expected naturalistic thing label, got: {eat_hint}");
+        sim.step(&[Command::Eat]);
+        assert!(sim.journal.iter().any(|l| l.contains("you eat from the wheeled bin")), "expected clean second-person grammar: {:?}", sim.journal);
+        let acts_cd = crate::act::actions(&sim, p);
+        assert!(!acts_cd.iter().any(|(_, c, _)| *c == Command::Eat), "Eat prompt must be hidden during eat cooldown");
+
+        // 3. Fresh own mark hides redundant Mark territory prompt
+        sim.agents[p].body.p = [-30.0, 0.0];
+        assert!(deposit_mark(&mut sim, p));
+        sim.agents[p].next_mark = 0.0;
+        let acts_marked = crate::act::actions(&sim, p);
+        assert!(!acts_marked.iter().any(|(s, _, _)| *s == "scent"), "fresh friendly mark should suppress redundant Mark prompt");
+
+        // 4. Sim::skip() triggers daily restock across restock_hour (18:00 local)
+        sim.things[bin_idx].food = 0;
+        sim.skip(20.0 * Clock::hour_secs(), |_| false);
+        assert!(sim.things[bin_idx].food > 0, "Sim::skip crossing restock_hour should replenish food");
     }
 }
