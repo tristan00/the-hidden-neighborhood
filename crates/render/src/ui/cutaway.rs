@@ -37,7 +37,7 @@ pub fn follow(
     table: Res<Table>,
     mut cut: ResMut<Cutaway>,
     mut materials: ResMut<Assets<World>>,
-    cams: Query<&Transform, With<Camera3d>>,
+    cams: Query<&Transform, (With<Camera3d>, Without<super::minimap::PlanCamera>)>,
     mut sound: MessageWriter<crate::audio::Play>,
 ) {
     if !super::modal_open(&settings, help.as_deref()) && settings.keys.get("cutaway").is_some_and(|k| keys.just_pressed(*k)) {

@@ -176,6 +176,7 @@ pub fn synth(r: &Recipe, rate: u32, fade_out_s: f32) -> Vec<f32> {
         let inv_fade = if fade_out_s > 0.0 { 1.0 / fade_out_s } else { 0.0 };
         let const_freq = l.freq[0] == l.freq[1];
         let const_a = if const_freq && l.wave == Wave::Noise { 1.0 - (-TAU * l.freq[0] * inv_rate).exp() } else { 0.0 };
+        let soft_a = 1.0 - (-TAU * 2800.0 * inv_rate).exp();
         for i in 0..steps {
             let idx = start + i;
             if idx >= n {
@@ -187,13 +188,16 @@ pub fn synth(r: &Recipe, rate: u32, fade_out_s: f32) -> Vec<f32> {
             let v = match l.wave {
                 Wave::Sine => (TAU * phase).sin(),
                 Wave::Square => {
-                    if phase < 0.5 {
-                        1.0
-                    } else {
-                        -1.0
-                    }
+                    // soften raw step discontinuities with a warm 2.8 kHz one-pole filter
+                    let raw = if phase < 0.5 { 1.0 } else { -1.0 };
+                    low += soft_a * (raw - low);
+                    low
                 }
-                Wave::Saw => 2.0 * phase - 1.0,
+                Wave::Saw => {
+                    let raw = 2.0 * phase - 1.0;
+                    low += soft_a * (raw - low);
+                    low
+                }
                 Wave::Noise => {
                     // white noise through a one-pole low-pass at f
                     let white = crate::material::noise_sample(i as i32, k as i32) * 2.0 - 1.0;
@@ -246,6 +250,16 @@ pub fn synth_loop(cutoff_hz: f32, length_s: f32, fade_s: f32, rate: u32, seed: i
 /// gentle organic wind gust multiplier around 1.0
 pub fn wind_gust(t: f64, depth: f64) -> f64 {
     1.0 + depth.clamp(0.0, 0.5) * (0.6 * (t * 0.23).sin() + 0.4 * (t * 0.61 + 1.3).sin())
+}
+
+/// effective listener altitude above ground (m): orthographic top view uses a calm overview height
+/// instead of the 600 m render plane so toggling top view never blasts howling high-altitude wind
+pub fn listener_altitude(cam: &crate::camera::Cam, eye_z: f64) -> f64 {
+    if cam.top.is_some() {
+        15.0
+    } else {
+        (eye_z - cam.ground).max(0.0)
+    }
 }
 
 /// target (wind, rain) ambient bed gains (0..=1) from weather, height over ground, and indoor state
@@ -577,7 +591,8 @@ fn update_ambient(
     let master = settings.volume.clamp(0.0, 1.0) as f32;
     let amb_vol = settings.ambient_volume.clamp(0.0, 1.0) as f32;
     let level = master * amb_vol;
-    let stopped = play_res.as_ref().is_some_and(|p| p.is_stopped());
+    // keep ambient audible while Settings is open so tuning the ambient slider gives live feedback
+    let stopped = play_res.as_ref().is_some_and(|p| p.is_stopped()) && !settings.open;
     let eye = view.cam.eye(defs.camera.top_height);
     let wet = play_res.as_ref().map_or(conditions.weather.wet, |p| p.wet(conditions.weather.wet));
     let indoor = match play_res.as_ref().filter(|_| view.mode != crate::camera::Mode::Fly && view.cam.top.is_none()) {
@@ -593,7 +608,7 @@ fn update_ambient(
             state.cached_indoor
         }
     };
-    let alt = (eye[2] - view.cam.ground).max(0.0);
+    let alt = listener_altitude(&view.cam, eye[2]);
     let now = time.elapsed_secs_f64();
     let (tw, tr_out, tr_in, tc) = if stopped || level <= 0.0 {
         (0.0, 0.0, 0.0, 0.0)
@@ -701,6 +716,12 @@ mod tests {
     fn ambient_gains_respond_to_weather_altitude_and_indoor() {
         map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
         let a: AudioDef = map::defs::load("render/audio").expect("audio.toml loads");
+        assert!(a.sound.contains_key("ui_tick"));
+        let mut cam_top = crate::camera::Cam::at(0.0, 0.0, 0.0, 0.0, 1.6);
+        cam_top.top = Some(220.0);
+        assert_eq!(listener_altitude(&cam_top, 600.0), 15.0);
+        cam_top.top = None;
+        assert!((listener_altitude(&cam_top, 11.6) - 11.6).abs() < 1e-6);
         let (w_calm, r_dry) = ambient_gains(0.0, 0.0, 1.6, false, &a.ambient);
         let (w_windy, r_rain) = ambient_gains(12.0, 1.0, 1.6, false, &a.ambient);
         let (w_high, _) = ambient_gains(2.0, 0.0, 60.0, false, &a.ambient);

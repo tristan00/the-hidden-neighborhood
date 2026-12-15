@@ -17,13 +17,18 @@ mod tiles;
 mod widgets;
 
 use anyhow::Result;
-use bevy::app::AppExit;
+use bevy::app::{AppExit, ScheduleRunnerPlugin};
+use bevy::camera::RenderTarget;
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{save_to_disk, Screenshot};
-use bevy::window::WindowResolution;
+use bevy::render::render_resource::{TextureFormat, TextureUsages};
+use bevy::render::view::screenshot::{save_to_disk, Screenshot, ScreenshotCaptured};
+use bevy::window::{ExitCondition, WindowResolution};
+use bevy::winit::WinitPlugin;
 use def::MenuDef;
 use std::path::PathBuf;
-use widgets::{Field, Focus, Icons, Widget};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use widgets::{Field, Focus, Icons, MenuFonts, Widget};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Screen {
@@ -192,15 +197,30 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
     Ok(())
 }
 
-fn act_system(d: Res<MenuDef>, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, focus: Res<Focus>, fields: Query<(&Widget, &Field)>, mut exit: MessageWriter<AppExit>) {
+fn act_system(
+    d: Res<MenuDef>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut menu: ResMut<Menu>,
+    mut focus: ResMut<Focus>,
+    widgets: Query<(&Widget, Option<&Field>)>,
+    mut exit: MessageWriter<AppExit>,
+) {
     if keys.just_pressed(KeyCode::Escape) && menu.screen != Screen::Title {
+        // if typing in a text field (e.g. address search), Escape blurs the field first before leaving the screen
+        let editing = widgets.iter().any(|(w, f)| f.is_some() && w.order == focus.at);
+        if editing {
+            if let Some((w, _)) = widgets.iter().find(|(w, _)| w.id == "build") {
+                focus.at = w.order;
+                return;
+            }
+        }
         menu.return_to_title(&d);
         return;
     }
     if focus.pressed.is_empty() && focus.chosen.is_empty() {
         return;
     }
-    let f: Vec<(String, String)> = fields.iter().map(|(w, f)| (w.id.clone(), f.text.clone())).collect();
+    let f: Vec<(String, String)> = widgets.iter().filter_map(|(w, f)| f.map(|f| (w.id.clone(), f.text.clone()))).collect();
     if let Err(e) = act(&d, &mut menu, &focus, &f, &mut exit) {
         menu.status = format!("{e:#}");
     }
@@ -210,6 +230,7 @@ fn act_system(d: Res<MenuDef>, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut
 fn redraw(
     mut commands: Commands,
     d: Res<MenuDef>,
+    fonts: Res<MenuFonts>,
     mut menu: ResMut<Menu>,
     roots: Query<Entity, With<Root>>,
     mut focus: ResMut<Focus>,
@@ -227,11 +248,14 @@ fn redraw(
         *last_screen = Some(menu.screen);
     }
     match menu.screen {
-        Screen::Title => screens::title(&mut commands, &d, &menu.icons, &menu, menu.skyline.clone()),
-        Screen::Picker => picker::spawn(&mut commands, &d, &menu.icons, &menu),
-        Screen::Run => screens::run(&mut commands, &d, &menu.icons, &menu, menu.skyline.clone()),
+        Screen::Title => screens::title(&mut commands, &d, &fonts, &menu.icons, &menu, menu.skyline.clone()),
+        Screen::Picker => picker::spawn(&mut commands, &d, &fonts, &menu.icons, &menu),
+        Screen::Run => screens::run(&mut commands, &d, &fonts, &menu.icons, &menu, menu.skyline.clone()),
     }
 }
+
+#[derive(Resource)]
+struct HeadlessTarget(Handle<Image>);
 
 /// the screenshot tour: each screen held, shot, then the next; quit after the last
 #[derive(Resource)]
@@ -239,24 +263,61 @@ struct Tour {
     dir: PathBuf,
     at: usize,
     frames: u32,
+    shooting: bool,
+    pending: Arc<AtomicUsize>,
 }
 
 const TOUR: [Screen; 3] = [Screen::Title, Screen::Picker, Screen::Run];
 
-fn tour(mut commands: Commands, d: Res<MenuDef>, mut t: ResMut<Tour>, mut menu: ResMut<Menu>, mut exit: MessageWriter<AppExit>) {
+fn tour(
+    mut commands: Commands,
+    d: Res<MenuDef>,
+    target: Option<Res<HeadlessTarget>>,
+    mut t: ResMut<Tour>,
+    mut menu: ResMut<Menu>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    // wait until the in-flight screenshot finishes writing before advancing to the next screen
+    if t.shooting {
+        if t.pending.load(Ordering::Acquire) > 0 {
+            return;
+        }
+        t.shooting = false;
+        t.at += 1;
+        t.frames = 0;
+        if let Some(next) = TOUR.get(t.at) {
+            (menu.screen, menu.dirty) = (*next, true);
+        } else {
+            exit.write(AppExit::Success);
+        }
+        return;
+    }
+    let Some(&s) = TOUR.get(t.at) else {
+        exit.write(AppExit::Success);
+        return;
+    };
     t.frames += 1;
     if t.frames < d.tour_frames {
         return;
     }
-    let Some(s) = TOUR.get(t.at) else {
-        exit.write(AppExit::Success);
-        return;
-    };
-    commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.dir.join(format!("{s:?}.png").to_lowercase())));
-    t.at += 1;
-    t.frames = 0;
-    if let Some(next) = TOUR.get(t.at) {
-        (menu.screen, menu.dirty) = (*next, true);
+    let out = t.dir.join(format!("{s:?}.png").to_lowercase());
+    if let Some(tgt) = target.as_deref() {
+        let pend = t.pending.clone();
+        pend.fetch_add(1, Ordering::AcqRel);
+        t.shooting = true;
+        commands.spawn(Screenshot::image(tgt.0.clone())).observe(move |shot: On<ScreenshotCaptured>| {
+            if let Ok(img) = shot.image.clone().try_into_dynamic() {
+                let _ = img.to_rgb8().save(&out);
+            }
+            pend.fetch_sub(1, Ordering::AcqRel);
+        });
+    } else {
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(out));
+        t.at += 1;
+        t.frames = 0;
+        if let Some(next) = TOUR.get(t.at) {
+            (menu.screen, menu.dirty) = (*next, true);
+        }
     }
 }
 
@@ -269,29 +330,56 @@ fn main() -> Result<()> {
     let root = std::env::var_os("MAPMAKER_ROOT").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
     map::defs::init(&root);
     let d = def::load()?;
-    let window = Window { title: d.title.clone(), resolution: WindowResolution::new(d.window[0], d.window[1]), ..default() };
+    let headless = argv.iter().any(|a| a == "--headless");
+    let tour_dir = argv.iter().position(|a| a == "--tour").map(|i| PathBuf::from(argv.get(i + 1).cloned().unwrap_or_default()));
+    if headless && tour_dir.is_none() {
+        anyhow::bail!("--headless requires --tour DIR");
+    }
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }));
-    let (skyline, icons) = {
+    if headless {
+        let plugins = DefaultPlugins
+            .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
+            .disable::<WinitPlugin>();
+        app.add_plugins((plugins, ScheduleRunnerPlugin::run_loop(std::time::Duration::ZERO)));
+    } else {
+        let window = Window { title: d.title.clone(), resolution: WindowResolution::new(d.window[0], d.window[1]), ..default() };
+        app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }));
+    }
+    let (skyline, icons, fonts) = {
         let mut imgs = app.world_mut().resource_mut::<Assets<Image>>();
-        (imgs.add(skyline::image(&d)), Icons::new(&d, &mut imgs))
+        let sky = imgs.add(skyline::image(&d));
+        let ic = Icons::new(&d, &mut imgs);
+        let mut f_assets = app.world_mut().resource_mut::<Assets<Font>>();
+        let mf = MenuFonts::load(&mut f_assets);
+        (sky, ic, mf)
     };
     let saves_folder = map::defs::load::<toml::Value>("render/play").ok().and_then(|v| v.get("saves").and_then(|s| s.as_str()).map(str::to_string)).unwrap_or_default();
     let mut menu = Menu { root: root.clone(), screen: Screen::Title, dirty: true, builds: vec![], place: 0, species: vec![], kind: 0, saves: vec![], saves_folder, scenario: 0, status: String::new(), run: None, pick: picker::Pick::new(&d), skyline, icons };
     menu.refresh(&d, None);
     let fetcher = tiles::Fetcher::new(&d, &root);
     app.insert_resource(menu)
+        .insert_resource(fonts)
         .insert_resource(picker::TileImages { fetcher, images: Default::default(), shown: vec![] })
         .insert_resource(d.clone())
-        .init_resource::<Focus>()
-        .add_systems(Startup, |mut commands: Commands| {
+        .init_resource::<Focus>();
+    if headless {
+        let size = d.window;
+        app.add_systems(Startup, move |mut commands: Commands, mut images: ResMut<Assets<Image>>| {
+            let mut img = Image::new_target_texture(size[0], size[1], TextureFormat::Rgba8UnormSrgb, None);
+            img.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+            let h = images.add(img);
+            commands.insert_resource(HeadlessTarget(h.clone()));
+            commands.spawn((Camera2d, IsDefaultUiCamera, RenderTarget::Image(h.into())));
+        });
+    } else {
+        app.add_systems(Startup, |mut commands: Commands| {
             commands.spawn(Camera2d);
-        })
-        .add_systems(Update, (widgets::input, act_system, redraw, picker::update.run_if(picker_shown), screens::follow).chain());
-    if let Some(i) = argv.iter().position(|a| a == "--tour") {
-        let dir = PathBuf::from(argv.get(i + 1).cloned().unwrap_or_default());
+        });
+    }
+    app.add_systems(Update, (widgets::input, act_system, redraw, picker::update.run_if(picker_shown), screens::follow).chain());
+    if let Some(dir) = tour_dir {
         std::fs::create_dir_all(&dir)?;
-        app.insert_resource(Tour { dir, at: 0, frames: 0 }).add_systems(Update, tour);
+        app.insert_resource(Tour { dir, at: 0, frames: 0, shooting: false, pending: Arc::new(AtomicUsize::new(0)) }).add_systems(Update, tour);
     }
     app.run();
     Ok(())

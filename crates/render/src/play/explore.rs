@@ -99,14 +99,14 @@ pub struct Fog;
 pub struct Icon(usize);
 
 /// the fog image over the big map, and its icons, under the minimap's inset
-pub fn spawn(mut commands: Commands, defs: Res<Defs>, explored: Res<Explored>, inset: Query<Entity, Added<Inset>>, mut images: ResMut<Assets<Image>>) {
+pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFonts>, explored: Res<Explored>, inset: Query<Entity, Added<Inset>>, mut images: ResMut<Assets<Image>>) {
     let d = &defs.play;
     for e in &inset {
         let img = images.add(explored.image(d.fog_grey));
         commands.entity(e).with_children(|c| {
             c.spawn((ImageNode::new(img), Node { position_type: PositionType::Absolute, display: Display::None, ..default() }, Fog));
             for i in 0..d.icons {
-                c.spawn((crate::ui::hud::text(&defs.ui, ""), Node { position_type: PositionType::Absolute, display: Display::None, ..default() }, ZIndex(1), Icon(i)));
+                c.spawn((Text::new(""), fonts.font_bold(defs.ui.font_size as f32), TextColor(crate::ui::text_color(&defs.ui)), Node { position_type: PositionType::Absolute, display: Display::None, ..default() }, ZIndex(1), Icon(i)));
             }
         });
     }
@@ -212,8 +212,8 @@ pub fn follow(
             let glyph = if a.society_role == sim::kingdom::SocietyRole::Ruler { "^" } else { "." };
             marks.push((glyph.into(), a.body.p, col(c), false));
         }
-        if let Some(v) = &views {
-            marks.extend(v.list.iter().map(|v| (d.icon_view.clone(), [v.target[0], v.target[1]], col(defs.ui.text), false)));
+        if let Some(v) = views.as_ref().filter(|v| v.show_markers()) {
+            marks.extend(v.list.iter().map(|v| (d.icon_view.clone(), [v.target[0], v.target[1]], crate::ui::COL_MUTED, false)));
         }
     }
     let half_glyph = defs.ui.font_size * 0.45;
@@ -273,7 +273,7 @@ pub fn click(
     }
     let Ok(w) = windows.single() else { return };
     let Some(c_ui) = crate::ui::minimap::cursor_in_ui(w, settings.ui_scale) else { return };
-    let r = crate::ui::minimap::rect(w.width() as f64, w.height() as f64, settings.ui_scale, true, &defs.ui);
+    let r = crate::ui::minimap::rect(w.width() as f64, w.height() as f64, settings.ui_scale, true, play.has_kingdoms(), &defs.ui);
     let Some(p) = crate::ui::minimap::to_map(c_ui, r, plan.shown) else { return };
     super::set_goal(&mut commands, &mut meshes, &table, &defs, &mut play, p);
     sound.write(crate::audio::Play::ui("click"));

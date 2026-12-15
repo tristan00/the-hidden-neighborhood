@@ -6,7 +6,7 @@
 
 use crate::def::MenuDef;
 use crate::launch::{self, Run};
-use crate::widgets::{button, choice, muted_text, primary_button, text, Icon, Icons, ScrollPanel};
+use crate::widgets::{button, choice, muted_text, primary_button, section_heading, text, Icon, Icons, MenuFonts, ScrollPanel};
 use crate::{Menu, Root, Screen};
 use bevy::prelude::*;
 
@@ -30,11 +30,14 @@ pub fn whole() -> Node {
 fn panel(d: &MenuDef) -> (Node, BackgroundColor, BorderColor, ScrollPosition, ScrollPanel) {
     let m = Val::Px(d.margin as f32);
     let n = Node {
+        min_width: Val::Px(380.0),
+        max_width: Val::Px(540.0),
         flex_direction: FlexDirection::Column,
         row_gap: Val::Px(d.gap as f32),
-        padding: UiRect::all(m),
+        padding: UiRect::axes(Val::Px(20.0), Val::Px(18.0)),
         margin: UiRect::all(m),
-        border: UiRect::all(Val::Px(d.border_px as f32)),
+        border: UiRect::all(Val::Px(1.0)),
+        border_radius: BorderRadius::all(Val::Px(10.0)),
         align_self: AlignSelf::FlexStart,
         max_height: Val::Percent(94.0),
         overflow: Overflow::scroll_y(),
@@ -42,19 +45,19 @@ fn panel(d: &MenuDef) -> (Node, BackgroundColor, BorderColor, ScrollPosition, Sc
     };
     (
         n,
-        BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], d.panel[3])),
-        BorderColor::all(Color::srgb_u8(d.panel_border[0], d.panel_border[1], d.panel_border[2])),
+        BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], d.panel[3].max(225))),
+        BorderColor::all(Color::srgba_u8(d.panel_border[0], d.panel_border[1], d.panel_border[2], 120)),
         ScrollPosition::default(),
         ScrollPanel,
     )
 }
 
-pub fn title(commands: &mut Commands, d: &MenuDef, icons: &Icons, menu: &Menu, skyline: Handle<Image>) {
+pub fn title(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Icons, menu: &Menu, skyline: Handle<Image>) {
     commands.spawn((whole(), ImageNode::new(skyline), Root)).with_children(|r| {
         r.spawn(panel(d)).with_children(|c| {
             c.spawn((
                 Text::new(d.title.clone()),
-                TextFont { font_size: FontSize::Px(d.heading_size as f32), ..default() },
+                fonts.font_bold(d.heading_size as f32),
                 TextColor(Color::srgb_u8(d.text[0], d.text[1], d.text[2])),
             ));
             let mut order = 0;
@@ -63,47 +66,47 @@ pub fn title(commands: &mut Commands, d: &MenuDef, icons: &Icons, menu: &Menu, s
                 order
             };
             if menu.builds.is_empty() {
-                c.spawn(muted_text(d, "no place built yet — pick a location to build"));
+                c.spawn(muted_text(d, fonts, "No place built yet — pick a location to build"));
             } else {
-                c.spawn(muted_text(d, "PLAY"));
+                c.spawn(section_heading(d, fonts, "PLAY"));
                 let names = menu.builds.iter().map(launch::Build::display_name).collect();
-                choice(c, d, icons, "place", "place", names, menu.place, next());
+                choice(c, d, fonts, icons, "place", "Place", names, menu.place, next());
                 if let Some(b) = menu.chosen() {
                     let mut facts = vec![];
                     if b.half_size > 0.0 {
                         let side = b.half_size * 2.0;
-                        facts.push(format!("{side:.0}x{side:.0} m"));
+                        facts.push(format!("{side:.0} × {side:.0} m"));
                     }
                     facts.push(format!("{} species", menu.species.len()));
-                    facts.push(if menu.saves.is_empty() { "no saves".into() } else { format!("{} saves", menu.saves.len()) });
-                    c.spawn(muted_text(d, &facts.join(" · ")));
+                    facts.push(if menu.saves.is_empty() { "No saves".into() } else { format!("{} saves", menu.saves.len()) });
+                    c.spawn(muted_text(d, fonts, &facts.join("  ·  ")));
                 }
-                choice(c, d, icons, "as", "play as", menu.species.clone(), menu.kind, next());
-                primary_button(c, d, icons, "play", "play", Icon::Play, next());
+                choice(c, d, fonts, icons, "as", "Play as", menu.species.clone(), menu.kind, next());
+                primary_button(c, d, fonts, icons, "play", "Play", Icon::Play, next());
                 if !menu.saves.is_empty() {
-                    c.spawn(muted_text(d, "SAVES"));
+                    c.spawn(section_heading(d, fonts, "SAVES"));
                     const MAX_SAVES: usize = 5;
                     for (slot, secs) in menu.saves.iter().take(MAX_SAVES) {
-                        button(c, d, icons, &format!("load:{slot}"), &format!("load {slot} ({} played)", clock(*secs)), Icon::Load, next());
+                        button(c, d, fonts, icons, &format!("load:{slot}"), &format!("Load {slot} ({} played)", clock(*secs)), Icon::Load, next());
                     }
                     if menu.saves.len() > MAX_SAVES {
-                        c.spawn(muted_text(d, &format!("+{} older saves", menu.saves.len() - MAX_SAVES)));
+                        c.spawn(muted_text(d, fonts, &format!("+{} older saves", menu.saves.len() - MAX_SAVES)));
                     }
                 }
-                c.spawn(muted_text(d, "SCENARIOS"));
+                c.spawn(section_heading(d, fonts, "SCENARIOS"));
                 let all = sim::replay::scenario::ALL.iter().map(|s| s.to_string()).collect();
-                choice(c, d, icons, "scenario", "scenario", all, menu.scenario, next());
-                button(c, d, icons, "run", "run the scenario", Icon::Play, next());
+                choice(c, d, fonts, icons, "scenario", "Scenario", all, menu.scenario, next());
+                button(c, d, fonts, icons, "run", "Run scenario", Icon::Play, next());
             }
-            c.spawn(muted_text(d, "PLACES"));
+            c.spawn(section_heading(d, fonts, "PLACES"));
             if menu.builds.is_empty() {
-                primary_button(c, d, icons, "new", "a new place", Icon::Pin, next());
+                primary_button(c, d, fonts, icons, "new", "Build a new place", Icon::Pin, next());
             } else {
-                button(c, d, icons, "new", "a new place", Icon::Pin, next());
+                button(c, d, fonts, icons, "new", "Build a new place", Icon::Pin, next());
             }
-            button(c, d, icons, "quit", "quit", Icon::Quit, next());
-            c.spawn(muted_text(d, "Arrows/Tab move · Left/Right/Wheel cycle · Enter/Space select"));
-            c.spawn((text(d, &menu.status), StatusText));
+            button(c, d, fonts, icons, "quit", "Quit", Icon::Quit, next());
+            c.spawn(muted_text(d, fonts, "Arrows / Tab move  ·  Left / Right / Wheel cycle  ·  Enter select"));
+            c.spawn((text(d, fonts, &menu.status), StatusText));
         });
     });
 }
@@ -125,19 +128,20 @@ pub fn run_lines(run: &Run, d: &MenuDef) -> String {
 #[derive(Component)]
 pub struct RunText;
 
-pub fn run(commands: &mut Commands, d: &MenuDef, icons: &Icons, menu: &Menu, skyline: Handle<Image>) {
+pub fn run(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Icons, menu: &Menu, skyline: Handle<Image>) {
     commands.spawn((whole(), ImageNode::new(skyline), Root)).with_children(|r| {
         r.spawn(panel(d)).with_children(|c| {
-            c.spawn((text(d, ""), RunText));
+            c.spawn(section_heading(d, fonts, "BACKGROUND RUN"));
+            c.spawn((text(d, fonts, ""), RunText));
             let running = menu.run.as_ref().is_some_and(|r| r.done.is_none());
             if menu.run.as_ref().is_some_and(|r| r.done == Some(true) && r.out.is_some()) {
-                primary_button(c, d, icons, "play_built", "play there", Icon::Play, 1);
+                primary_button(c, d, fonts, icons, "play_built", "Play there", Icon::Play, 1);
             }
             if running {
-                button(c, d, icons, "cancel", "cancel", Icon::Quit, 2);
+                button(c, d, fonts, icons, "cancel", "Cancel", Icon::Quit, 2);
             }
-            button(c, d, icons, "back", if running { "cancel & back (Esc)" } else { "back (Esc)" }, Icon::Back, 3);
-            c.spawn((text(d, &menu.status), StatusText));
+            button(c, d, fonts, icons, "back", if running { "Cancel & back (Esc)" } else { "Back (Esc)" }, Icon::Back, 3);
+            c.spawn((text(d, fonts, &menu.status), StatusText));
         });
     });
 }

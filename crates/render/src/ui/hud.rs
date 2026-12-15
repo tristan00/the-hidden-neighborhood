@@ -1,12 +1,15 @@
-//! The readout in the window's corner: what is here (place, street, lot, building, compass
-//! direction, zoom/recording/cutaway/cursor state, time and fps), the debug overlay (coordinates,
-//! triangles, draw calls, exposure), notices, and the centred modal overlay for settings and the
-//! controls reference (F1). The window's title names the place too.
+//! The redesigned window HUD: top-left structured location/compass/time card with optional F3
+//! debug section, centered top toast for notices, subtle bottom-left key-hint bar, mouse-lock
+//! reticle, and rich structured modals for Settings (F10) and Controls Reference (F1).
 
 use super::cutaway::Cutaway;
-use super::settings::Settings;
+use super::settings::{node_hovered, RowSlot, RowValue, Settings};
 use super::video::Recording;
-use super::UiDef;
+use super::{
+    card_border, hud_suppressed, modal_bg, panel_bg, scrim_bg, text_color, UiFonts, COL_ACCENT,
+    COL_DANGER, COL_DIVIDER, COL_KEYCAP_BG, COL_KEYCAP_BORDER, COL_MUTED, COL_OK, COL_ROW_HOVER,
+    COL_ROW_SELECTED, COL_WARN, RADIUS_CARD, RADIUS_PILL,
+};
 use crate::audio;
 use crate::camera::controls::View;
 use crate::camera::zoom::Zoom;
@@ -18,6 +21,7 @@ use crate::TheMap;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use bevy::ui::UiGlobalTransform;
 use map::schema::Map;
 use render_kit::plane::{inside, line_near};
 
@@ -34,7 +38,14 @@ pub struct Here {
 pub fn here(map: &Map, x: f64, y: f64) -> Here {
     let p = [x, y];
     let (lat, lon) = map::proj::Proj::new(map.meta.lat, map.meta.lon).inv(geo::Coord { x, y });
-    let street = map.streets.iter().filter(|s| !s.name.is_empty()).filter_map(|s| line_near(&s.line, p).map(|(d, _, _)| (d, &s.name))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, n)| n.clone()).unwrap_or_default();
+    let street = map
+        .streets
+        .iter()
+        .filter(|s| !s.name.is_empty())
+        .filter_map(|s| line_near(&s.line, p).map(|(d, _, _)| (d, &s.name)))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, n)| n.clone())
+        .unwrap_or_default();
     let lot = map.lots.iter().find(|l| inside(&l.rings, p)).map(|l| format!("lot {} {}", l.id, l.land_use.trim())).unwrap_or_default();
     let building = map
         .buildings
@@ -43,18 +54,30 @@ pub fn here(map: &Map, x: f64, y: f64) -> Here {
         .map(|b| {
             let year = b.year.map(|y| format!(", built {y}")).unwrap_or_default();
             let used = if b.use_.is_empty() { String::new() } else { format!(", {}", b.use_) };
-            format!("building {} {}: {} storeys, {} m{year}{used}", b.id, b.kind, b.levels, b.eave)
+            format!("{} {} ({} storeys, {:.0} m{year}{used})", b.kind, b.id, b.levels, b.eave)
         })
         .unwrap_or_default();
     Here { lat, lon, street, lot, building }
 }
 
+/// strips an internal site-code prefix like `"de_0045 (commercial_strip), "` when a human place label follows
+pub fn clean_place_label(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some((head, tail)) = trimmed.split_once(", ") {
+        let has_code = head.contains('_') && head.contains('(') && head.ends_with(')');
+        if has_code && !tail.trim().is_empty() {
+            return tail.trim();
+        }
+    }
+    trimmed
+}
+
 pub fn mode_name(cam: &Cam, mode: Mode) -> &'static str {
     match (cam.top, mode) {
-        (Some(_), _) => "top",
-        (None, Mode::Walk) => "walk",
-        (None, Mode::Third) => "third person",
-        (None, Mode::Fly) => "fly",
+        (Some(_), _) => "Top",
+        (None, Mode::Walk) => "Walk",
+        (None, Mode::Third) => "Third",
+        (None, Mode::Fly) => "Fly",
     }
 }
 
@@ -71,24 +94,12 @@ pub fn format_hour(h: f64) -> String {
     format!("{:02}:{:02}", total_min / 60, total_min % 60)
 }
 
-/// a line shown for a while (saved screenshots and marks)
+/// a line shown briefly in the top-center toast (saved screenshots, marks, follow changes, feedback)
 #[derive(Resource, Default)]
 pub struct Notice {
     pub text: String,
     pub until: f64,
 }
-
-#[derive(Component)]
-pub struct Readout;
-
-#[derive(Component)]
-pub struct Screen;
-
-#[derive(Component)]
-pub struct ScreenText;
-
-#[derive(Component)]
-pub struct Reticle;
 
 #[derive(Resource, Default)]
 pub struct Debug(pub bool);
@@ -106,58 +117,569 @@ impl Default for HudVisible {
     }
 }
 
-pub fn scrim() -> BackgroundColor {
-    BackgroundColor(Color::srgba_u8(4, 6, 10, 128))
+/// marker on centered modal cards so clicking outside them on the scrim closes the modal
+#[derive(Component)]
+pub struct ModalCard;
+
+struct SlotEntities {
+    section: Entity,
+    section_text: Entity,
+    row: Entity,
+    label: Entity,
+    conflict: Entity,
+    slider_track: Entity,
+    slider_fill: Entity,
+    value_pill: Entity,
+    value_text: Entity,
 }
 
-pub fn text(d: &UiDef, s: &str) -> impl Bundle {
-    (Text::new(s), TextFont { font_size: FontSize::Px(d.font_size as f32), ..default() }, TextColor(Color::srgb_u8(d.text[0], d.text[1], d.text[2])))
+/// direct entity handles for every HUD and modal node spawned at startup (zero disjoint query boilerplate)
+#[derive(Resource)]
+pub struct HudHandles {
+    readout: Entity,
+    title: Entity,
+    mode_text: Entity,
+    status_chip: Entity,
+    status_text: Entity,
+    sub: Entity,
+    env: Entity,
+    debug_block: Entity,
+    debug_text: Entity,
+    toast: Entity,
+    toast_text: Entity,
+    hint_bar: Entity,
+    hint_text: Entity,
+    reticle: Entity,
+    scrim: Entity,
+    settings_card: Entity,
+    settings_count: Entity,
+    up_hint: Entity,
+    down_hint: Entity,
+    slots: Vec<SlotEntities>,
+    help_card: Entity,
+    help_close: Entity,
+    help_groups: [(Entity, Entity, Entity); 4],
 }
 
-pub fn panel(d: &UiDef) -> BackgroundColor {
-    BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], (d.panel_alpha * u8::MAX as f64) as u8))
-}
-
-pub fn border(d: &UiDef) -> Color {
-    Color::srgb_u8(d.border[0], d.border[1], d.border[2])
-}
-
-/// controls reference text built dynamically from the player's current bindings
-pub fn help_text(s: &Settings, play_mode: bool) -> String {
+/// grouped controls reference sections built dynamically from the player's current bindings
+pub fn help_sections(s: &Settings, play_mode: bool) -> (Vec<(&'static str, Vec<(String, &'static str)>)>, Vec<(&'static str, Vec<(String, &'static str)>)>) {
     let k = |a: &str| s.label(a);
-    let mut lines = vec![
-        format!("controls (Esc or {} closes)", k("help")),
-        format!("move: {}/{}/{}/{} · run: {} · fly up/down: {}/{}", k("forward"), k("left"), k("back"), k("right"), k("run"), k("up"), k("down")),
-        format!("look: drag mouse (L/R) or double-click · top view: L-drag pan, R-drag rotate · turn: {}/{} · zoom: wheel (middle-click reset)", k("turn_left"), k("turn_right")),
-        format!("camera: {} cycle · {} fly · {} top · {} cutaway · {}/Shift+{} viewpoints · {} markers", k("mode"), k("fly"), k("top"), k("cutaway"), k("view"), k("view"), k("markers")),
-        format!("interface: {} or click map · {} settings · {} hide HUD · {} fullscreen · {} debug · {} shot · {} mark · {} record", k("map"), k("settings"), k("hud"), k("fullscreen"), k("debug"), k("screenshot"), k("mark"), k("record")),
+    let left = vec![
+        (
+            "MOVEMENT",
+            vec![
+                (format!("{} / {} / {} / {}", k("forward"), k("left"), k("back"), k("right")), "Move"),
+                (k("run"), "Run / fast fly"),
+                (format!("{} / {}", k("up"), k("down")), "Fly up / down"),
+                (format!("{} / {}", k("turn_left"), k("turn_right")), "Turn left / right"),
+                ("Drag L/R or dbl-click".into(), "Look / lock mouse"),
+                ("Wheel / middle-click".into(), "Zoom / reset zoom"),
+            ],
+        ),
+        (
+            "CAMERA",
+            vec![
+                (k("mode"), "Cycle walk / third / fly"),
+                (k("fly"), "Toggle free fly"),
+                (k("top"), "Top view (L-pan, R-rotate)"),
+                (k("cutaway"), "Third-person wall cutaway"),
+                (format!("{} / Shift+{}", k("view"), k("view")), "Next / prev viewpoint"),
+                (k("markers"), "Toggle viewpoint markers"),
+            ],
+        ),
     ];
+    let mut right = vec![(
+        "INTERFACE",
+        vec![
+            (format!("{} / click map", k("map")), "Expand whole map"),
+            (k("settings"), "Open settings"),
+            (k("hud"), "Hide / show HUD"),
+            (k("fullscreen"), "Toggle fullscreen"),
+            (k("debug"), "Toggle debug stats"),
+            (format!("{} / {} / {}", k("screenshot"), k("mark"), k("record")), "Shot / mark / record"),
+        ],
+    )];
     if play_mode {
-        lines.push(format!("play: click ground/map move · 0-4 speed · Tab/Shift+Tab follow · {} pause · {}/{} save/load", k("pause"), k("save"), k("load")));
-        lines.push(format!("actions: {} use · {} knock · {} carry · {} scent · {} call · {} swipe · {} greet · {} jump · {} sneak ({})", k("use"), k("knock"), k("carry"), k("scent"), k("call"), k("swipe"), k("greet"), k("jump"), k("sneak"), k("sneak_toggle")));
-        lines.push(format!("world: {} drop · {} skip time · {} reach overlay", k("drop"), k("skip"), k("reach")));
+        right.push((
+            "PLAY & ACTIONS",
+            vec![
+                ("Click ground / map".into(), "Walk to point"),
+                ("0 – 4  /  Tab, Shift+Tab".into(), "Sim speed / follow wildlife"),
+                (format!("{}  /  {}  /  {}", k("pause"), k("save"), k("load")), "Pause / quick save / load"),
+                (format!("{}  {}  {}  {}", k("use"), k("knock"), k("carry"), k("drop")), "Use / knock / carry / drop"),
+                (format!("{}  {}  {}  {}", k("scent"), k("call"), k("swipe"), k("greet")), "Mark / call / swipe / greet"),
+                (format!("{}  /  {} ({})", k("jump"), k("sneak"), k("sneak_toggle")), "Jump / sneak (toggle)"),
+                (format!("{}  /  {}", k("skip"), k("reach")), "Skip time / reach overlay"),
+            ],
+        ));
     }
-    lines.join("\n")
+    (left, right)
 }
 
-pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
+/// flattened controls reference summary built from `help_sections`
+#[cfg(test)]
+pub fn help_text(s: &Settings, play_mode: bool) -> String {
+    let (left, right) = help_sections(s, play_mode);
+    let mut out = vec![format!("Controls (Esc or {} closes)", s.label("help"))];
+    for (heading, rows) in left.into_iter().chain(right) {
+        out.push(format!("\n{heading}"));
+        for (keys, desc) in rows {
+            out.push(format!("  {keys} — {desc}"));
+        }
+    }
+    out.join("\n")
+}
+
+fn format_help_rows(rows: &[(String, &'static str)]) -> String {
+    rows.iter().map(|(keys, desc)| format!("{keys}   —   {desc}")).collect::<Vec<_>>().join("\n")
+}
+
+const SLIDER_W: f32 = 108.0;
+
+pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
     let d = &defs.ui;
     let m = Val::Px(d.margin as f32);
     let b = UiRect::all(Val::Px(d.border_px as f32));
-    commands.spawn((Node { position_type: PositionType::Absolute, left: m, top: m, max_width: Val::Percent(56.0), padding: UiRect::all(m), border: b, ..default() }, BorderColor::all(border(d)), panel(d), text(d, ""), GlobalZIndex(super::Z_HUD), Readout));
-    // subtle center reticle shown only while mouse capture is locked
-    let full = Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(0.0), bottom: Val::Px(0.0), justify_content: JustifyContent::Center, align_items: AlignItems::Center, display: Display::None, ..default() };
-    commands.spawn((full.clone(), GlobalZIndex(super::Z_HUD), Reticle, Pickable::IGNORE)).with_children(|c| {
-        c.spawn((
-            Node { width: Val::Px(6.0), height: Val::Px(6.0), border: UiRect::all(Val::Px(1.0)), border_radius: BorderRadius::MAX, ..default() },
-            BackgroundColor(Color::srgba_u8(245, 245, 240, 210)),
-            BorderColor::all(Color::srgba_u8(10, 12, 16, 200)),
+    let fs = d.font_size as f32;
+
+    // 1. Top-left structured location, compass, and environment card
+    let mut title = Entity::PLACEHOLDER;
+    let mut mode_text = Entity::PLACEHOLDER;
+    let mut status_chip = Entity::PLACEHOLDER;
+    let mut status_text = Entity::PLACEHOLDER;
+    let mut sub = Entity::PLACEHOLDER;
+    let mut env = Entity::PLACEHOLDER;
+    let mut debug_block = Entity::PLACEHOLDER;
+    let mut debug_text = Entity::PLACEHOLDER;
+    let readout = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: m,
+                top: m,
+                max_width: Val::Px(460.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(4.0),
+                padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
+                border: b,
+                border_radius: BorderRadius::all(Val::Px(RADIUS_CARD)),
+                ..default()
+            },
+            card_border(d),
+            panel_bg(d),
+            GlobalZIndex(super::Z_HUD),
+        ))
+        .with_children(|card| {
+            card.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(8.0),
+                row_gap: Val::Px(4.0),
+                ..default()
+            })
+            .with_children(|row| {
+                title = row.spawn((Text::new(""), fonts.font_bold(fs + 1.5), TextColor(text_color(d)))).id();
+                row.spawn((
+                    Node {
+                        padding: UiRect::axes(Val::Px(7.0), Val::Px(2.0)),
+                        border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba_u8(46, 78, 118, 210)),
+                ))
+                .with_children(|pill| {
+                    mode_text = pill.spawn((Text::new(""), fonts.font_bold((fs - 2.0).max(11.0)), TextColor(COL_ACCENT))).id();
+                });
+                status_chip = row
+                    .spawn((
+                        Node {
+                            padding: UiRect::axes(Val::Px(7.0), Val::Px(2.0)),
+                            border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                            display: Display::None,
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba_u8(96, 62, 24, 220)),
+                    ))
+                    .with_children(|pill| {
+                        status_text = pill.spawn((Text::new(""), fonts.font_bold((fs - 2.0).max(11.0)), TextColor(COL_WARN))).id();
+                    })
+                    .id();
+            });
+            sub = card.spawn((Text::new(""), fonts.font_regular((fs - 1.5).max(11.5)), TextColor(COL_MUTED))).id();
+            env = card.spawn((Text::new(""), fonts.font_regular((fs - 1.0).max(12.0)), TextColor(Color::srgb_u8(206, 216, 230)))).id();
+            debug_block = card
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(4.0),
+                        margin: UiRect::top(Val::Px(4.0)),
+                        padding: UiRect::top(Val::Px(6.0)),
+                        border: UiRect::top(Val::Px(1.0)),
+                        display: Display::None,
+                        ..default()
+                    },
+                    BorderColor::all(COL_DIVIDER),
+                ))
+                .with_children(|dbg| {
+                    debug_text = dbg.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(COL_MUTED))).id();
+                })
+                .id();
+        })
+        .id();
+
+    // 2. Centered top toast pill for transient notices
+    let mut toast_text = Entity::PLACEHOLDER;
+    let toast = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(14.0),
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                justify_content: JustifyContent::Center,
+                display: Display::None,
+                ..default()
+            },
+            GlobalZIndex(super::Z_HUD + 2),
             Pickable::IGNORE,
-        ));
-    });
-    // centred modal screen (settings or controls help) over a subtle dark scrim, hidden until opened
-    commands.spawn((full, scrim(), GlobalZIndex(super::Z_MODAL), Screen)).with_children(|c| {
-        c.spawn((Node { max_width: Val::Percent(92.0), padding: UiRect::all(m), border: b, ..default() }, BorderColor::all(border(d)), panel(d), text(d, ""), ScreenText));
+        ))
+        .with_children(|wrap| {
+            wrap.spawn((
+                Node {
+                    padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)),
+                    border: b,
+                    border_radius: BorderRadius::all(Val::Px(RADIUS_CARD)),
+                    ..default()
+                },
+                BorderColor::all(Color::srgba_u8(116, 184, 248, 150)),
+                modal_bg(d),
+            ))
+            .with_children(|pill| {
+                toast_text = pill.spawn((Text::new(""), fonts.font_bold(fs - 0.5), TextColor(text_color(d)))).id();
+            });
+        })
+        .id();
+
+    // 3. Minimal bottom-left hotkey strip
+    let mut hint_text = Entity::PLACEHOLDER;
+    let hint_bar = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: m,
+                bottom: m,
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
+                border: b,
+                border_radius: BorderRadius::all(Val::Px(6.0)),
+                ..default()
+            },
+            card_border(d),
+            BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], 188)),
+            GlobalZIndex(super::Z_HUD),
+        ))
+        .with_children(|bar| {
+            hint_text = bar.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(Color::srgb_u8(188, 200, 216)))).id();
+        })
+        .id();
+
+    // 4. Subtle center reticle shown only while mouse capture is locked
+    let full = Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(0.0),
+        right: Val::Px(0.0),
+        top: Val::Px(0.0),
+        bottom: Val::Px(0.0),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        display: Display::None,
+        ..default()
+    };
+    let reticle = commands
+        .spawn((full.clone(), GlobalZIndex(super::Z_HUD), Pickable::IGNORE))
+        .with_children(|c| {
+            c.spawn((
+                Node { width: Val::Px(6.0), height: Val::Px(6.0), border: UiRect::all(Val::Px(1.0)), border_radius: BorderRadius::MAX, ..default() },
+                BackgroundColor(Color::srgba_u8(245, 245, 240, 215)),
+                BorderColor::all(Color::srgba_u8(10, 12, 16, 210)),
+                Pickable::IGNORE,
+            ));
+        })
+        .id();
+
+    // 5. Centered modal scrim hosting SettingsCard (F10) or HelpCard (F1)
+    let vis_slots = d.settings_visible.max(1);
+    let mut settings_card = Entity::PLACEHOLDER;
+    let mut settings_count = Entity::PLACEHOLDER;
+    let mut up_hint = Entity::PLACEHOLDER;
+    let mut down_hint = Entity::PLACEHOLDER;
+    let mut slots = Vec::with_capacity(vis_slots);
+    let mut help_card = Entity::PLACEHOLDER;
+    let mut help_close = Entity::PLACEHOLDER;
+    let mut help_groups = [(Entity::PLACEHOLDER, Entity::PLACEHOLDER, Entity::PLACEHOLDER); 4];
+
+    let scrim = commands
+        .spawn((full, scrim_bg(), GlobalZIndex(super::Z_MODAL)))
+        .with_children(|sc| {
+            settings_card = sc
+                .spawn((
+                    Node {
+                        width: Val::Px(640.0),
+                        max_width: Val::Percent(92.0),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(4.0),
+                        padding: UiRect::axes(Val::Px(20.0), Val::Px(16.0)),
+                        border: b,
+                        border_radius: BorderRadius::all(Val::Px(10.0)),
+                        display: Display::None,
+                        ..default()
+                    },
+                    card_border(d),
+                    modal_bg(d),
+                    ModalCard,
+                ))
+                .with_children(|card| {
+                    card.spawn((
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::SpaceBetween,
+                            align_items: AlignItems::Center,
+                            margin: UiRect::bottom(Val::Px(6.0)),
+                            padding: UiRect::bottom(Val::Px(8.0)),
+                            border: UiRect::bottom(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BorderColor::all(COL_DIVIDER),
+                    ))
+                    .with_children(|hdr| {
+                        hdr.spawn((Text::new("Settings"), fonts.font_bold(fs + 6.0), TextColor(text_color(d))));
+                        settings_count = hdr.spawn((Text::new(""), fonts.font_regular(fs - 1.0), TextColor(COL_MUTED))).id();
+                    });
+                    up_hint = card
+                        .spawn((
+                            Text::new(""),
+                            fonts.font_regular((fs - 2.0).max(11.0)),
+                            TextColor(COL_MUTED),
+                            Node { display: Display::None, margin: UiRect::bottom(Val::Px(2.0)), ..default() },
+                        ))
+                        .id();
+                    for slot in 0..vis_slots {
+                        let mut section_text = Entity::PLACEHOLDER;
+                        let section = card
+                            .spawn((
+                                Node {
+                                    margin: UiRect::new(Val::Px(4.0), Val::Px(0.0), Val::Px(6.0), Val::Px(2.0)),
+                                    display: Display::None,
+                                    ..default()
+                                },
+                            ))
+                            .with_children(|sec| {
+                                section_text = sec.spawn((Text::new(""), fonts.font_bold((fs - 2.5).max(10.5)), TextColor(COL_ACCENT))).id();
+                            })
+                            .id();
+                        let mut label = Entity::PLACEHOLDER;
+                        let mut conflict = Entity::PLACEHOLDER;
+                        let mut slider_track = Entity::PLACEHOLDER;
+                        let mut slider_fill = Entity::PLACEHOLDER;
+                        let mut value_pill = Entity::PLACEHOLDER;
+                        let mut value_text = Entity::PLACEHOLDER;
+                        let row = card
+                            .spawn((
+                                Node {
+                                    flex_direction: FlexDirection::Row,
+                                    justify_content: JustifyContent::SpaceBetween,
+                                    align_items: AlignItems::Center,
+                                    padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
+                                    border: UiRect::left(Val::Px(3.0)),
+                                    border_radius: BorderRadius::all(Val::Px(5.0)),
+                                    display: Display::None,
+                                    ..default()
+                                },
+                                BackgroundColor(Color::NONE),
+                                BorderColor::all(Color::NONE),
+                                RowSlot(slot),
+                            ))
+                            .with_children(|r| {
+                                label = r.spawn((Text::new(""), fonts.font_regular(fs), TextColor(text_color(d)))).id();
+                                r.spawn(Node {
+                                    flex_direction: FlexDirection::Row,
+                                    align_items: AlignItems::Center,
+                                    column_gap: Val::Px(8.0),
+                                    ..default()
+                                })
+                                .with_children(|rhs| {
+                                    conflict = rhs
+                                        .spawn((
+                                            Text::new(""),
+                                            fonts.font_regular((fs - 2.0).max(11.0)),
+                                            TextColor(COL_WARN),
+                                            Node { display: Display::None, ..default() },
+                                        ))
+                                        .id();
+                                    slider_track = rhs
+                                        .spawn((
+                                            Node {
+                                                width: Val::Px(SLIDER_W),
+                                                height: Val::Px(6.0),
+                                                border_radius: BorderRadius::MAX,
+                                                overflow: Overflow::clip(),
+                                                display: Display::None,
+                                                ..default()
+                                            },
+                                            BackgroundColor(Color::srgba_u8(54, 66, 84, 210)),
+                                        ))
+                                        .with_children(|tr| {
+                                            slider_fill = tr
+                                                .spawn((
+                                                    Node { width: Val::Px(0.0), height: Val::Percent(100.0), border_radius: BorderRadius::MAX, ..default() },
+                                                    BackgroundColor(COL_ACCENT),
+                                                ))
+                                                .id();
+                                        })
+                                        .id();
+                                    value_pill = rhs
+                                        .spawn((
+                                            Node {
+                                                min_width: Val::Px(54.0),
+                                                justify_content: JustifyContent::Center,
+                                                padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
+                                                border: UiRect::all(Val::Px(1.0)),
+                                                border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                                                ..default()
+                                            },
+                                            BackgroundColor(COL_KEYCAP_BG),
+                                            BorderColor::all(COL_KEYCAP_BORDER),
+                                        ))
+                                        .with_children(|pill| {
+                                            value_text = pill.spawn((Text::new(""), fonts.font_bold((fs - 1.5).max(11.5)), TextColor(text_color(d)))).id();
+                                        })
+                                        .id();
+                                });
+                            })
+                            .id();
+                        slots.push(SlotEntities { section, section_text, row, label, conflict, slider_track, slider_fill, value_pill, value_text });
+                    }
+                    down_hint = card
+                        .spawn((
+                            Text::new(""),
+                            fonts.font_regular((fs - 2.0).max(11.0)),
+                            TextColor(COL_MUTED),
+                            Node { display: Display::None, margin: UiRect::top(Val::Px(2.0)), ..default() },
+                        ))
+                        .id();
+                    card.spawn((
+                        Node {
+                            margin: UiRect::top(Val::Px(8.0)),
+                            padding: UiRect::top(Val::Px(8.0)),
+                            border: UiRect::top(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BorderColor::all(COL_DIVIDER),
+                    ))
+                    .with_children(|ft| {
+                        ft.spawn((
+                            Text::new("Arrows / Wheel navigate  ·  Left / Right adjust  ·  Enter or click rebind  ·  Del reset row  ·  Esc close"),
+                            fonts.font_regular((fs - 2.0).max(11.0)),
+                            TextColor(COL_MUTED),
+                        ));
+                    });
+                })
+                .id();
+
+            help_card = sc
+                .spawn((
+                    Node {
+                        width: Val::Px(740.0),
+                        max_width: Val::Percent(92.0),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(10.0),
+                        padding: UiRect::axes(Val::Px(22.0), Val::Px(18.0)),
+                        border: b,
+                        border_radius: BorderRadius::all(Val::Px(10.0)),
+                        display: Display::None,
+                        ..default()
+                    },
+                    card_border(d),
+                    modal_bg(d),
+                    ModalCard,
+                ))
+                .with_children(|card| {
+                    card.spawn((
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::SpaceBetween,
+                            align_items: AlignItems::Center,
+                            padding: UiRect::bottom(Val::Px(8.0)),
+                            border: UiRect::bottom(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BorderColor::all(COL_DIVIDER),
+                    ))
+                    .with_children(|hdr| {
+                        hdr.spawn((Text::new("Controls"), fonts.font_bold(fs + 6.0), TextColor(text_color(d))));
+                        help_close = hdr.spawn((Text::new(""), fonts.font_regular(fs - 1.0), TextColor(COL_MUTED))).id();
+                    });
+                    card.spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        column_gap: Val::Px(26.0),
+                        align_items: AlignItems::FlexStart,
+                        ..default()
+                    })
+                    .with_children(|cols| {
+                        for col_idx in 0..2 {
+                            cols.spawn(Node {
+                                flex_grow: 1.0,
+                                flex_basis: Val::Px(0.0),
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(14.0),
+                                ..default()
+                            })
+                            .with_children(|col| {
+                                for sub_idx in 0..2 {
+                                    let g_idx = col_idx * 2 + sub_idx;
+                                    let mut hdr = Entity::PLACEHOLDER;
+                                    let mut body = Entity::PLACEHOLDER;
+                                    let grp = col
+                                        .spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(5.0), ..default() })
+                                        .with_children(|g| {
+                                            hdr = g.spawn((Text::new(""), fonts.font_bold((fs - 2.0).max(11.0)), TextColor(COL_ACCENT))).id();
+                                            body = g.spawn((Text::new(""), fonts.font_regular(fs - 0.5), TextColor(text_color(d)))).id();
+                                        })
+                                        .id();
+                                    help_groups[g_idx] = (grp, hdr, body);
+                                }
+                            });
+                        }
+                    });
+                })
+                .id();
+        })
+        .id();
+
+    commands.insert_resource(HudHandles {
+        readout,
+        title,
+        mode_text,
+        status_chip,
+        status_text,
+        sub,
+        env,
+        debug_block,
+        debug_text,
+        toast,
+        toast_text,
+        hint_bar,
+        hint_text,
+        reticle,
+        scrim,
+        settings_card,
+        settings_count,
+        up_hint,
+        down_hint,
+        slots,
+        help_card,
+        help_close,
+        help_groups,
     });
 }
 
@@ -180,19 +702,60 @@ pub struct HudState<'w> {
     plan: Option<Res<'w, super::minimap::Plan>>,
     zoom: Option<Res<'w, Zoom>>,
     play: Option<Res<'w, crate::play::Play>>,
+    reach: Option<Res<'w, crate::play::reach::Overlay>>,
     time: Res<'w, Time<Real>>,
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn update(
     s: HudState,
+    handles: Res<HudHandles>,
     mut cached_here: Local<Option<(f64, f64, Here)>>,
-    mut readout: Query<(&mut Node, &mut Text), (With<Readout>, Without<ScreenText>, Without<Screen>, Without<Reticle>)>,
-    mut reticle: Query<&mut Node, (With<Reticle>, Without<Readout>, Without<Screen>)>,
-    mut screen: Query<&mut Node, (With<Screen>, Without<Readout>, Without<Reticle>)>,
-    mut screen_text: Query<&mut Text, (With<ScreenText>, Without<Readout>)>,
+    mut nodes: Query<&mut Node>,
+    mut texts: Query<&mut Text>,
+    mut text_colors: Query<&mut TextColor>,
+    mut bgs: Query<&mut BackgroundColor>,
+    mut borders: Query<&mut BorderColor>,
+    row_geo: Query<(&ComputedNode, &UiGlobalTransform)>,
     mut window: Query<&mut Window>,
 ) {
+    let set_disp = |nodes: &mut Query<&mut Node>, e: Entity, d: Display| {
+        if let Ok(mut n) = nodes.get_mut(e) {
+            if n.display != d {
+                n.display = d;
+            }
+        }
+    };
+    let set_text = |texts: &mut Query<&mut Text>, e: Entity, val: &str| {
+        if let Ok(mut t) = texts.get_mut(e) {
+            if t.0 != val {
+                t.0 = val.to_string();
+            }
+        }
+    };
+    let set_tc = |colors: &mut Query<&mut TextColor>, e: Entity, c: Color| {
+        if let Ok(mut tc) = colors.get_mut(e) {
+            if tc.0 != c {
+                tc.0 = c;
+            }
+        }
+    };
+    let set_bg = |bgs: &mut Query<&mut BackgroundColor>, e: Entity, c: Color| {
+        if let Ok(mut bg) = bgs.get_mut(e) {
+            if bg.0 != c {
+                bg.0 = c;
+            }
+        }
+    };
+    let set_bc = |borders: &mut Query<&mut BorderColor>, e: Entity, c: Color| {
+        let bc = BorderColor::all(c);
+        if let Ok(mut br) = borders.get_mut(e) {
+            if *br != bc {
+                *br = bc;
+            }
+        }
+    };
+
     let c = &s.view.cam;
     let refresh = cached_here.as_ref().is_none_or(|(hx, hy, _)| (c.x - hx).hypot(c.y - hy) >= 0.25);
     if refresh {
@@ -201,108 +764,234 @@ pub fn update(
     let h = &cached_here.as_ref().unwrap().2;
     let eye = c.eye(s.defs.camera.top_height);
     let fps = s.diag.get(&FrameTimeDiagnosticsPlugin::FPS).and_then(|f| f.smoothed()).unwrap_or(0.0);
-    let mut badges: Vec<String> = vec![s.map.0.meta.label.clone(), mode_name(c, s.view.mode).to_string(), format!("{} {:.0}°", compass(c.yaw), c.yaw)];
-    if let Some(z) = s.zoom.as_ref().filter(|z| z.current > 1.02 && c.top.is_none()) {
-        badges.push(format!("{:.1}x", z.current));
-    }
-    if s.cut.on && s.view.mode == Mode::Third && c.top.is_none() {
-        badges.push("cutaway".into());
-    }
-    if s.settings.volume <= 0.001 {
-        badges.push("muted".into());
-    }
-    if s.view.captured {
-        badges.push("mouse locked".into());
-    }
+    let suppressed = hud_suppressed(Some(&s.hud_visible), &s.settings, Some(&s.help), s.plan.as_deref(), s.play.as_deref());
+    set_disp(&mut nodes, handles.readout, if suppressed { Display::None } else { Display::Flex });
+
+    let place_name = clean_place_label(&s.map.0.meta.label);
+    let primary_title = if !h.street.is_empty() { h.street.as_str() } else { place_name };
+    set_text(&mut texts, handles.title, primary_title);
+    set_text(&mut texts, handles.mode_text, &format!("{}  ·  {} {:.0}°", mode_name(c, s.view.mode), compass(c.yaw), c.yaw));
+
+    let mut flags: Vec<String> = vec![];
+    let mut recording = false;
     if let Some(secs) = s.rec.elapsed(s.time.elapsed_secs_f64()) {
         let total = secs as u64;
-        badges.push(format!("REC {}:{:02}", total / 60, total % 60));
+        flags.push(format!("REC {}:{:02}", total / 60, total % 60));
+        recording = true;
     }
-    let mut lines = vec![badges.join(" · ")];
-    let place: Vec<String> = [h.street.clone(), h.lot.clone(), h.building.clone()].into_iter().filter(|x| !x.is_empty()).collect();
-    if !place.is_empty() {
-        lines.push(place.join(" · "));
+    if let Some(z) = s.zoom.as_ref().filter(|z| z.current > 1.02 && c.top.is_none()) {
+        flags.push(format!("{:.1}x", z.current));
     }
+    if s.cut.on && s.view.mode == Mode::Third && c.top.is_none() {
+        flags.push("Cutaway".into());
+    }
+    if s.settings.volume <= 0.001 {
+        flags.push("Muted".into());
+    }
+    if s.view.captured {
+        flags.push("Mouse locked".into());
+    }
+    set_disp(&mut nodes, handles.status_chip, if flags.is_empty() { Display::None } else { Display::Flex });
+    if !flags.is_empty() {
+        set_text(&mut texts, handles.status_text, &flags.join(" · "));
+        set_bg(&mut bgs, handles.status_chip, if recording { Color::srgba_u8(120, 26, 26, 230) } else { Color::srgba_u8(88, 60, 22, 220) });
+        set_tc(&mut text_colors, handles.status_text, if recording { COL_DANGER } else { COL_WARN });
+    }
+
+    let mut sub_parts: Vec<String> = vec![];
+    if !h.street.is_empty() && !place_name.is_empty() {
+        sub_parts.push(place_name.to_string());
+    }
+    if !h.building.is_empty() {
+        sub_parts.push(h.building.clone());
+    } else if !h.lot.is_empty() {
+        sub_parts.push(h.lot.clone());
+    }
+    let sub_str = sub_parts.join("  ·  ");
+    set_disp(&mut nodes, handles.sub, if sub_str.is_empty() { Display::None } else { Display::Flex });
+    set_text(&mut texts, handles.sub, &sub_str);
+
     let l = &*s.lighting;
     let (day, hour) = match s.play.as_ref() {
         Some(p) => (p.sim_day_of_year(), p.sim_hour()),
         None => (s.conditions.time.day, s.conditions.time.hour(s.map.0.meta.lon)),
     };
-    lines.push(format!("day {day} · {} · {} · {:.0} fps", format_hour(hour), s.conditions.weather.name, fps));
+    let mut env_parts = vec![format_hour(hour), format!("Day {day}"), s.conditions.weather.name.clone()];
+    if let Some(p) = s.play.as_ref() {
+        env_parts.push(p.pace_label());
+    }
+    env_parts.push(format!("{fps:.0} fps"));
+    set_text(&mut texts, handles.env, &env_parts.join("  ·  "));
+
+    set_disp(&mut nodes, handles.debug_block, if s.debug.0 { Display::Flex } else { Display::None });
     if s.debug.0 {
-        lines.push(format!("x {:.1} y {:.1} z {:.1} m · {:.6}, {:.6} · sun {:.1}°", c.x, c.y, eye[2], h.lat, h.lon, l.elevation));
-        lines.push(s.stats.line(&s.defs.stream));
-        lines.push(format!("daylight {:.0} lux · EV100 {:.2} · lamps {}", l.daylight_lux, l.ev100, if l.lamps_on { "on" } else { "off" }));
+        let dbg_str = format!(
+            "pos {:.1}, {:.1}, {:.1} m  ·  {:.5}, {:.5}  ·  sun {:.1}°\n{}\ndaylight {:.0} lux  ·  EV100 {:.2}  ·  lamps {}",
+            c.x,
+            c.y,
+            eye[2],
+            h.lat,
+            h.lon,
+            l.elevation,
+            s.stats.line(&s.defs.stream),
+            l.daylight_lux,
+            l.ev100,
+            if l.lamps_on { "on" } else { "off" }
+        );
+        set_text(&mut texts, handles.debug_text, &dbg_str);
     }
-    if s.time.elapsed_secs_f64() < s.notice.until {
-        lines.push(s.notice.text.clone());
+
+    let show_toast = s.time.elapsed_secs_f64() < s.notice.until && !s.notice.text.is_empty() && !s.settings.open && !s.help.0;
+    set_disp(&mut nodes, handles.toast, if show_toast { Display::Flex } else { Display::None });
+    if show_toast {
+        set_text(&mut texts, handles.toast_text, &s.notice.text);
     }
-    lines.push(format!("{} controls · {} HUD · {} settings · {} map", s.settings.label("help"), s.settings.label("hud"), s.settings.label("settings"), s.settings.label("map")));
-    let big_map = s.plan.as_ref().is_some_and(|p| p.big);
-    let readout_str = lines.join("\n");
-    let readout_disp = if s.hud_visible.0 && !big_map { Display::Flex } else { Display::None };
-    for (mut n, mut t) in &mut readout {
-        if n.display != readout_disp {
-            n.display = readout_disp;
-        }
-        if t.0 != readout_str {
-            t.0 = readout_str.clone();
-        }
+
+    let reach_on = s.reach.as_ref().is_some_and(|r| r.on);
+    let show_hint = !suppressed && !reach_on;
+    set_disp(&mut nodes, handles.hint_bar, if show_hint { Display::Flex } else { Display::None });
+    if show_hint {
+        set_text(
+            &mut texts,
+            handles.hint_text,
+            &format!(
+                "{} Controls   ·   {} HUD   ·   {} Settings   ·   {} Map",
+                s.settings.label("help"),
+                s.settings.label("hud"),
+                s.settings.label("settings"),
+                s.settings.label("map")
+            ),
+        );
     }
+
+    let cursor = window.single().ok().and_then(|w| w.physical_cursor_position());
     if let Ok(mut w) = window.single_mut() {
-        let title = [s.map.0.meta.label.as_str(), &h.street, &h.lot, mode_name(c, s.view.mode)].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
+        let title = [place_name, &h.street, mode_name(c, s.view.mode)]
+            .iter()
+            .filter(|x| !x.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" · ");
         if w.title != title {
             w.title = title;
         }
     }
-    let show_screen = s.settings.open || s.help.0;
-    let play_blocked = s.play.as_ref().is_some_and(|p| p.blocking_overlay());
-    let show_reticle = s.hud_visible.0 && s.view.captured && c.top.is_none() && !show_screen && !big_map && !play_blocked;
-    let ret_disp = if show_reticle { Display::Flex } else { Display::None };
-    for mut node in &mut reticle {
-        if node.display != ret_disp {
-            node.display = ret_disp;
-        }
-    }
-    let scr_disp = if show_screen { Display::Flex } else { Display::None };
-    for mut node in &mut screen {
-        if node.display != scr_disp {
-            node.display = scr_disp;
-        }
-    }
+
+    set_disp(&mut nodes, handles.reticle, if !suppressed && s.view.captured && c.top.is_none() { Display::Flex } else { Display::None });
+
+    let show_modal = s.settings.open || s.help.0;
+    set_disp(&mut nodes, handles.scrim, if show_modal { Display::Flex } else { Display::None });
+    set_disp(&mut nodes, handles.settings_card, if s.settings.open { Display::Flex } else { Display::None });
+    set_disp(&mut nodes, handles.help_card, if !s.settings.open && s.help.0 { Display::Flex } else { Display::None });
+
     if s.settings.open {
-        let all = s.settings.lines(&s.defs);
+        let all = s.settings.rows(&s.defs);
         let ordered = s.settings.ordered_keys();
-        let vis = s.defs.ui.settings_visible.max(1).min(all.len().max(1));
+        let vis = handles.slots.len().max(1).min(all.len().max(1));
         let top = s.settings.scroll.min(all.len().saturating_sub(vis));
         let end = (top + vis).min(all.len());
-        let mut out = vec![format!("settings ({}/{} · arrows/wheel move · left/right adjust · Enter rebind · Del reset · Esc close)", s.settings.line + 1, all.len())];
+        set_text(&mut texts, handles.settings_count, &format!("{} / {}", s.settings.line + 1, all.len()));
+        set_disp(&mut nodes, handles.up_hint, if top > 0 { Display::Flex } else { Display::None });
         if top > 0 {
-            out.push(format!("  ↑ {} more", top));
-            if super::settings::section_before(top, &ordered).is_none() {
-                out.push(format!("— {} —", super::settings::section_of(top, &ordered)));
+            set_text(&mut texts, handles.up_hint, &format!("↑ {top} more above"));
+        }
+        let down_rem = all.len().saturating_sub(end);
+        set_disp(&mut nodes, handles.down_hint, if down_rem > 0 { Display::Flex } else { Display::None });
+        if down_rem > 0 {
+            set_text(&mut texts, handles.down_hint, &format!("↓ {down_rem} more below"));
+        }
+        let norm_fg = text_color(&s.defs.ui);
+        for (slot_idx, slot) in handles.slots.iter().enumerate() {
+            let row_idx = top + slot_idx;
+            let Some(row) = all.get(row_idx).filter(|_| row_idx < end) else {
+                set_disp(&mut nodes, slot.section, Display::None);
+                set_disp(&mut nodes, slot.row, Display::None);
+                continue;
+            };
+            let sec_heading = super::settings::section_before(row_idx, &ordered)
+                .or_else(|| (slot_idx == 0 && top > 0).then(|| super::settings::section_of(row_idx, &ordered)));
+            set_disp(&mut nodes, slot.section, if sec_heading.is_some() { Display::Flex } else { Display::None });
+            if let Some(h) = sec_heading {
+                set_text(&mut texts, slot.section_text, h);
             }
-        }
-        for (i, (k, v)) in all.iter().enumerate().skip(top).take(end - top) {
-            if let Some(sec) = super::settings::section_before(i, &ordered) {
-                out.push(format!("— {sec} —"));
-            }
-            out.push(format!("{} {k}: {v}", if i == s.settings.line { ">" } else { " " }));
-        }
-        if end < all.len() {
-            out.push(format!("  ↓ {} more", all.len() - end));
-        }
-        let body = out.join("\n");
-        for mut t in &mut screen_text {
-            if t.0 != body {
-                t.0 = body.clone();
+            set_disp(&mut nodes, slot.row, Display::Flex);
+            let selected = row_idx == s.settings.line;
+            let hovered = row_geo.get(slot.row).is_ok_and(|(cn, at)| cn.size.y > 0.0 && node_hovered(cursor, cn, at));
+            set_bg(&mut bgs, slot.row, if selected { COL_ROW_SELECTED } else if hovered { COL_ROW_HOVER } else { Color::NONE });
+            set_bc(&mut borders, slot.row, if selected { COL_ACCENT } else { Color::NONE });
+            set_text(&mut texts, slot.label, &row.label);
+            match &row.value {
+                RowValue::Slider { frac, label, muted } => {
+                    set_disp(&mut nodes, slot.conflict, Display::None);
+                    set_disp(&mut nodes, slot.slider_track, Display::Flex);
+                    if let Ok(mut fn_node) = nodes.get_mut(slot.slider_fill) {
+                        let w = Val::Px((frac.clamp(0.0, 1.0) * SLIDER_W).round());
+                        if fn_node.width != w {
+                            fn_node.width = w;
+                        }
+                    }
+                    set_bg(&mut bgs, slot.slider_fill, if *muted { COL_MUTED } else { COL_ACCENT });
+                    set_bg(&mut bgs, slot.value_pill, Color::srgba_u8(26, 34, 46, 220));
+                    set_bc(&mut borders, slot.value_pill, Color::srgba_u8(96, 114, 140, 110));
+                    set_text(&mut texts, slot.value_text, label);
+                    set_tc(&mut text_colors, slot.value_text, if *muted { COL_MUTED } else { norm_fg });
+                }
+                RowValue::Toggle(on) => {
+                    set_disp(&mut nodes, slot.conflict, Display::None);
+                    set_disp(&mut nodes, slot.slider_track, Display::None);
+                    let (bg, rim, lbl, fg) = if *on {
+                        (Color::srgba_u8(28, 92, 58, 225), Color::srgba_u8(102, 208, 138, 170), "ON", COL_OK)
+                    } else {
+                        (Color::srgba_u8(38, 44, 54, 210), Color::srgba_u8(100, 112, 130, 110), "OFF", COL_MUTED)
+                    };
+                    set_bg(&mut bgs, slot.value_pill, bg);
+                    set_bc(&mut borders, slot.value_pill, rim);
+                    set_text(&mut texts, slot.value_text, lbl);
+                    set_tc(&mut text_colors, slot.value_text, fg);
+                }
+                RowValue::Key { key, conflict, binding } => {
+                    set_disp(&mut nodes, slot.slider_track, Display::None);
+                    set_disp(&mut nodes, slot.conflict, if conflict.is_empty() { Display::None } else { Display::Flex });
+                    set_text(&mut texts, slot.conflict, conflict);
+                    let (bg, rim, fg) = if *binding {
+                        (Color::srgba_u8(106, 76, 22, 235), COL_WARN, COL_WARN)
+                    } else if !conflict.is_empty() {
+                        (Color::srgba_u8(78, 56, 22, 220), COL_WARN, norm_fg)
+                    } else {
+                        (COL_KEYCAP_BG, COL_KEYCAP_BORDER, norm_fg)
+                    };
+                    set_bg(&mut bgs, slot.value_pill, bg);
+                    set_bc(&mut borders, slot.value_pill, rim);
+                    set_text(&mut texts, slot.value_text, key);
+                    set_tc(&mut text_colors, slot.value_text, fg);
+                }
+                RowValue::Reset { label, armed } => {
+                    set_disp(&mut nodes, slot.conflict, Display::None);
+                    set_disp(&mut nodes, slot.slider_track, Display::None);
+                    let (bg, rim, fg) = if *armed {
+                        (Color::srgba_u8(132, 34, 34, 235), COL_DANGER, COL_DANGER)
+                    } else {
+                        (COL_KEYCAP_BG, COL_KEYCAP_BORDER, norm_fg)
+                    };
+                    set_bg(&mut bgs, slot.value_pill, bg);
+                    set_bc(&mut borders, slot.value_pill, rim);
+                    set_text(&mut texts, slot.value_text, label);
+                    set_tc(&mut text_colors, slot.value_text, fg);
+                }
             }
         }
     } else if s.help.0 {
-        let txt = help_text(&s.settings, s.play.is_some());
-        for mut t in &mut screen_text {
-            if t.0 != txt {
-                t.0 = txt.clone();
+        set_text(&mut texts, handles.help_close, &format!("Esc, {}, or click outside to close", s.settings.label("help")));
+        let (left, right) = help_sections(&s.settings, s.play.is_some());
+        let slots: [Option<&(&'static str, Vec<(String, &'static str)>)>; 4] = [left.first(), left.get(1), right.first(), right.get(1)];
+        for (slot, (grp, hdr, body)) in slots.iter().zip(handles.help_groups.iter()) {
+            match slot {
+                Some((heading, rows)) => {
+                    set_disp(&mut nodes, *grp, Display::Flex);
+                    set_text(&mut texts, *hdr, heading);
+                    set_text(&mut texts, *body, &format_help_rows(rows));
+                }
+                None => set_disp(&mut nodes, *grp, Display::None),
             }
         }
     }

@@ -77,6 +77,10 @@ impl Views {
         Views { list, at: None, markers: false, glide: None }
     }
 
+    pub fn show_markers(&self) -> bool {
+        self.markers
+    }
+
     /// smoothly glides the camera from its current pose to `[x, y, z, yaw, pitch]`
     pub fn start_glide(&mut self, view: &mut View, to: [f64; 5], dur: f64, top_height: f64, absolute: bool) {
         let start = if absolute { view.cam.eye(top_height) } else { [view.cam.x, view.cam.y, view.cam.z] };

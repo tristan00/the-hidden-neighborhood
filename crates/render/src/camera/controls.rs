@@ -81,6 +81,13 @@ pub struct View {
     pub fov_boost: f64,
     /// footstep cadence clock (s) for viewer-mode walking
     pub step_clock: f64,
+    /// alternates left/right stereo footstep pan subtly
+    pub step_side: bool,
+    /// subtle first-person walk head-bob phase (rad) and smoothed vertical amplitude (m)
+    pub bob_phase: f64,
+    pub bob_amp: f64,
+    /// set on discrete camera mode switches or snaps so TAA history resets cleanly without ghosting
+    pub snapped: bool,
 }
 
 impl View {
@@ -105,6 +112,10 @@ impl View {
             yaw_vel: 0.0,
             fov_boost: 0.0,
             step_clock: 0.0,
+            step_side: false,
+            bob_phase: 0.0,
+            bob_amp: 0.0,
+            snapped: false,
         }
     }
 }
@@ -355,6 +366,9 @@ pub fn steer(
         }
     };
     if keys.just_pressed(key(s, "mode")) {
+        if view.cam.top.is_some() {
+            view.snapped = true;
+        }
         view.cam.top = None;
         view.mode = match view.mode {
             Mode::Walk => Mode::Third,
@@ -367,6 +381,9 @@ pub fn steer(
         sound.write(audio::Play::ui("click"));
     }
     if keys.just_pressed(key(s, "fly")) {
+        if view.cam.top.is_some() {
+            view.snapped = true;
+        }
         view.cam.top = None;
         view.mode = if view.mode == Mode::Fly { Mode::Walk } else { Mode::Fly };
         if view.mode == Mode::Fly {
@@ -376,6 +393,7 @@ pub fn steer(
     }
     if keys.just_pressed(key(s, "top")) {
         view.cam.top = if view.cam.top.is_some() { None } else { Some(defs.camera.top_span) };
+        view.snapped = true;
         if view.cam.top.is_some() {
             view.captured = false;
         }
@@ -389,8 +407,15 @@ pub fn steer(
     let mut map_clicked = false;
     if buttons.just_pressed(MouseButton::Left) && !view.captured {
         if let (Some((win, _)), Some(pos)) = (win_cursor.as_ref(), cursor_ui) {
-            let r = crate::ui::minimap::rect(win.width() as f64, win.height() as f64, settings.ui_scale, big_map, &defs.ui);
+            let has_sidebar = ctx.play.as_ref().is_some_and(|p| p.has_kingdoms());
+            let r = crate::ui::minimap::rect(win.width() as f64, win.height() as f64, settings.ui_scale, big_map, has_sidebar, &defs.ui);
             let inside = crate::ui::minimap::contains(pos, r);
+            let in_sidebar = big_map && has_sidebar && {
+                let sw = crate::ui::minimap::sidebar_width(win.width() as f64, settings.ui_scale);
+                let h = win.height() as f64 / settings.ui_scale.max(0.25);
+                let m = defs.ui.margin;
+                (m..=m + sw).contains(&pos[0]) && (m..=h - m).contains(&pos[1])
+            };
             if !big_map && inside {
                 if let Some(p) = ctx.plan.as_mut() {
                     p.big = true;
@@ -400,7 +425,7 @@ pub fn steer(
                     view.drag_suppressed = true;
                     sound.write(audio::Play::ui("ui_open"));
                 }
-            } else if big_map && !inside {
+            } else if big_map && !inside && !in_sidebar {
                 if let Some(p) = ctx.plan.as_mut() {
                     p.big = false;
                     big_map = false;
@@ -408,6 +433,9 @@ pub fn steer(
                     view.drag_suppressed = true;
                     sound.write(audio::Play::ui("ui_close"));
                 }
+            } else if big_map && in_sidebar {
+                map_clicked = true;
+                view.drag_suppressed = true;
             } else if big_map && inside && ctx.play.is_none() {
                 // viewer mode: clicking inside the big map glides the camera smoothly there
                 if let Some(p) = ctx.plan.as_mut() {
@@ -548,18 +576,28 @@ pub fn steer(
         let moved_speed = if dt > 1e-6 { (view.cam.x - prev[0]).hypot(view.cam.y - prev[1]) / dt } else { 0.0 };
         let on_foot = mode != Mode::Fly && view.cam.top.is_none();
         view.sprinting = on_foot && held.run && moved_speed > c.walk_speed * 1.1;
+        if on_foot && mode == Mode::Walk && moved_speed > 0.25 {
+            let cadence_hz = if view.sprinting { 3.0 } else { 2.0 };
+            view.bob_phase = (view.bob_phase + dt * std::f64::consts::TAU * cadence_hz).rem_euclid(std::f64::consts::TAU);
+            view.bob_amp = smooth(view.bob_amp, if view.sprinting { 0.024 } else { 0.016 }, 0.10, dt);
+        } else {
+            view.bob_amp = smooth(view.bob_amp, 0.0, 0.12, dt);
+        }
         let gait = if view.sprinting { "run" } else { "walk" };
         let interval = defs.audio.step_interval_s.get(gait).copied().unwrap_or(0.45);
         if audio::step_cadence(&mut view.step_clock, dt, interval, on_foot && moved_speed > 0.25) {
+            view.step_side = !view.step_side;
+            let pan = if view.step_side { 0.07 } else { -0.07 };
             let gain = defs.audio.step_gain.get(gait).copied().unwrap_or(0.5);
             let indoor = audio::is_indoor(&map.0, view.cam.eye(defs.camera.top_height));
             let cue = audio::step_cue("", indoor, sim::body::Mode::Ground, ctx.conditions.weather.wet);
-            sound.write(audio::Play::world(cue, gain));
+            sound.write(audio::Play::world_spatial(cue, gain, pan, false));
         }
     }
 }
 
-/// the engine's camera follows the view, with instant pull-in and smooth ease-out on the third-person boom
+/// the engine's camera follows the view, with instant pull-in and smooth ease-out on the third-person boom,
+/// subtle first-person walk bob, and clean TAA resets across discrete mode transitions (never touching PlanCamera)
 #[allow(clippy::too_many_arguments)]
 pub fn place(
     mut view: ResMut<View>,
@@ -570,7 +608,7 @@ pub fn place(
     map: Res<TheMap>,
     walls: Option<Res<Walls>>,
     zoom: Option<Res<super::zoom::Zoom>>,
-    mut cams: Query<(&mut Transform, &mut Projection), With<Camera3d>>,
+    mut cams: Query<(&mut Transform, &mut Projection, Option<&mut bevy::anti_alias::taa::TemporalAntiAliasing>), (With<Camera3d>, Without<crate::ui::minimap::PlanCamera>)>,
 ) {
     let e = &defs.camera;
     let z = zoom.map_or(1.0, |z| z.current);
@@ -587,11 +625,26 @@ pub fn place(
     }
     let target_boost = if view.sprinting && view.mode != Mode::Fly && view.cam.top.is_none() { e.run_fov_boost } else { 0.0 };
     view.fov_boost = smooth(view.fov_boost, target_boost, 0.14, dt);
-    for (mut t, mut p) in &mut cams {
-        *t = if third { third_person_at(&view.cam, e, view.arm, view.follow_scale, terrain, solid) } else { view.cam.transform(e.top_height) };
+    let snapped = std::mem::take(&mut view.snapped);
+    let fp_bob = if view.mode == Mode::Walk && view.cam.top.is_none() { view.bob_amp * view.bob_phase.sin() } else { 0.0 };
+    for (mut t, mut p, taa) in &mut cams {
+        let mut tf = if third {
+            third_person_at(&view.cam, e, view.arm, view.follow_scale, terrain, solid)
+        } else {
+            view.cam.transform(e.top_height)
+        };
+        if fp_bob.abs() > 1e-5 {
+            tf.translation.y += fp_bob as f32;
+        }
+        *t = tf;
         let base_fov = (settings.fov.unwrap_or(lens.fov) + view.fov_boost).clamp(25.0, 120.0);
         let fov = base_fov / if third { 1.0 } else { z };
         *p = view.cam.projection(fov, e.near, lens.far, e.top_height);
+        if snapped {
+            if let Some(mut taa) = taa {
+                taa.reset = true;
+            }
+        }
     }
 }
 
@@ -600,9 +653,9 @@ mod tests {
     use super::*;
     use crate::camera::views::{angle_delta, ease_out};
     use crate::camera::zoom::{after, top_after};
-    use crate::ui::hud::{compass, format_hour, help_text};
+    use crate::ui::hud::{clean_place_label, compass, format_hour, help_text};
     use crate::ui::minimap;
-    use crate::ui::settings::{gauge, key_label, Settings};
+    use crate::ui::settings::{key_label, slider_frac, Settings};
 
     fn test_defs() -> Defs {
         map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
@@ -741,7 +794,7 @@ mod tests {
         assert_eq!(key_label(KeyCode::Minus), "-");
         assert_eq!(key_label(KeyCode::NumpadAdd), "Num +");
         assert_eq!(key_label(KeyCode::Numpad4), "Num 4");
-        assert_eq!(gauge(0.5, 0.0, 1.0), "[#####-----]");
+        assert!((slider_frac(0.5, 0.0, 1.0) - 0.5).abs() < 1e-6);
         assert!(s.conflicts("forward").is_empty());
         // create a conflict and verify detection + single-key reset
         s.keys.insert("back".into(), KeyCode::KeyW);
@@ -769,7 +822,8 @@ mod tests {
         assert_eq!(crate::ui::settings::section_of(5, &s.ordered_keys()), "CAMERA & DISPLAY");
         assert_eq!(crate::ui::settings::section_of(crate::ui::settings::LINES.len() + 2, &s.ordered_keys()), "CONTROLS — MOVEMENT");
 
-        let n = s.lines(&defs).len();
+        let n = s.rows(&defs).len();
+        assert_eq!(n, s.row_count());
         assert_eq!(crate::ui::settings::section_before(n - 1, &s.ordered_keys()), Some("RESET"));
         s.line = n - 1;
         s.keep_visible(n, defs.ui.settings_visible);
@@ -808,23 +862,35 @@ mod tests {
         assert_eq!(compass(359.0), "N");
         assert_eq!(format_hour(14.5), "14:30");
         assert_eq!(format_hour(0.0), "00:00");
+        assert_eq!(clean_place_label("de_0045 (commercial_strip), Nordrhein-Westfalen, Germany"), "Nordrhein-Westfalen, Germany");
+        assert_eq!(clean_place_label("Berlin, Germany"), "Berlin, Germany");
         let h_play = help_text(&s, true);
         assert!(h_play.contains("greet"));
         assert!(h_play.contains("F2"));
         assert!(h_play.contains("F10"));
         assert!(h_play.contains("Shift+Tab"));
         assert!(h_play.contains("middle-click"));
-        let (sx, sy, sside) = minimap::rect(1280.0, 800.0, 1.0, false, &defs.ui);
+        let (sx, sy, sside) = minimap::rect(1280.0, 800.0, 1.0, false, false, &defs.ui);
         assert!((sx - (1280.0 - defs.ui.margin - defs.ui.minimap_px)).abs() < 1e-6);
         assert!((sy - defs.ui.margin).abs() < 1e-6);
         assert_eq!(sside, defs.ui.minimap_px);
         // at 1.5x UiScale, minimap stays anchored inside the scaled window width (1280 / 1.5)
-        let (sx_scaled, _, sside_scaled) = minimap::rect(1280.0, 800.0, 1.5, false, &defs.ui);
+        let (sx_scaled, _, sside_scaled) = minimap::rect(1280.0, 800.0, 1.5, false, false, &defs.ui);
         assert!((sx_scaled + sside_scaled + defs.ui.margin - (1280.0 / 1.5)).abs() < 1e-6);
-        let (bx, by, bside) = minimap::rect(1280.0, 800.0, 1.0, true, &defs.ui);
+        let (bx, by, bside) = minimap::rect(1280.0, 800.0, 1.0, true, false, &defs.ui);
         assert!(bside > sside);
         assert!(((bx + bside * 0.5) - 640.0).abs() < 1e-6);
         assert!(((by + bside * 0.5) - 400.0).abs() < 1e-6);
+        // big map with kingdoms sidebar reserves clean non-overlapping space on the left
+        let sw = minimap::sidebar_width(1280.0, 1.0);
+        let (sbx, _, sbside) = minimap::rect(1280.0, 800.0, 1.0, true, true, &defs.ui);
+        assert!(sbx >= defs.ui.margin + sw + defs.ui.margin - 1e-6);
+        assert!(sbx + sbside <= 1280.0 - defs.ui.margin + 1e-6);
+        // acute damage triggers hurt flash immediately; tiny starvation ticks do not spam
+        let mut acc = 0.0;
+        let mut last_att = -10.0;
+        assert!(crate::play::overlay::classify_damage(0.0005, 1.0, &mut acc, &mut last_att).is_none());
+        assert!(crate::play::overlay::classify_damage(0.10, 1.1, &mut acc, &mut last_att).is_some());
         // big-map center maps cleanly to shown centre
         let p = minimap::to_map([bx + bside * 0.5, by + bside * 0.5], (bx, by, bside), [12.0, -34.0, 2.0, bside]).unwrap();
         assert!((p[0] - 12.0).abs() < 1e-6 && (p[1] + 34.0).abs() < 1e-6);

@@ -198,7 +198,7 @@ pub fn below(play: &Play, d: &BelowDef) -> Option<([f64; 2], f64, bool)> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn draw(mut commands: Commands, play: Res<Play>, defs: Res<Defs>, table: Res<Table>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<World>>, cams: Query<&Transform, With<Camera3d>>, mut shown: Local<Shown>) {
+pub fn draw(mut commands: Commands, play: Res<Play>, defs: Res<Defs>, table: Res<Table>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<World>>, cams: Query<&Transform, (With<Camera3d>, Without<crate::ui::minimap::PlanCamera>)>, mut shown: Local<Shown>) {
     let d = &defs.below;
     let Some((p, z, under)) = below(&play, d) else { return };
     let key = (under, [(p[0] / d.step).round() as i64, (p[1] / d.step).round() as i64]);

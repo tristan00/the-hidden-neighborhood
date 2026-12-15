@@ -1,8 +1,8 @@
 //! Settings: key bindings, audio volume, mouse sensitivity and inversion, field of view,
 //! interface scale, vsync and fullscreen. Defaults come from defs (controls.toml keys,
 //! camera.toml, audio.toml, window.toml); the settings screen (the `settings` key) changes them
-//! with the arrow keys or scroll wheel, supports Escape to cancel rebinding or close, and saves
-//! them to a file beside the builds, read back at the next start.
+//! with arrow keys, scroll wheel, or clicking rows, supports Escape to cancel rebinding or close,
+//! and saves them beside the builds.
 
 use crate::audio;
 use crate::defs::Defs;
@@ -40,6 +40,21 @@ pub struct Settings {
     pub confirm_reset: bool,
 }
 
+/// structured representation of one row in the Settings modal
+#[derive(Clone, Debug, PartialEq)]
+pub enum RowValue {
+    Slider { frac: f32, label: String, muted: bool },
+    Toggle(bool),
+    Key { key: String, conflict: String, binding: bool },
+    Reset { label: String, armed: bool },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SettingRow {
+    pub label: String,
+    pub value: RowValue,
+}
+
 /// the file's form
 #[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -57,7 +72,16 @@ struct Saved {
 }
 
 /// the settings the screen lists before the keys
-pub const LINES: &[&str] = &["audio volume", "ambient volume", "mouse sensitivity", "invert mouse Y", "field of view", "interface scale", "vsync", "fullscreen"];
+pub const LINES: &[&str] = &[
+    "Audio volume",
+    "Ambient volume",
+    "Mouse sensitivity",
+    "Invert mouse Y",
+    "Field of view",
+    "Interface scale",
+    "VSync",
+    "Fullscreen",
+];
 
 /// logical display order for keybindings: movement/camera, interface, then play actions
 const KEY_ORDER: &[&str] = &[
@@ -96,22 +120,18 @@ pub fn section_of(i: usize, ordered_keys: &[String]) -> &'static str {
     (0..=i).rev().find_map(|row| section_before(row, ordered_keys)).unwrap_or("SETTINGS")
 }
 
-/// compact 10-cell bar gauge for numeric settings
-pub fn gauge(value: f64, lo: f64, hi: f64) -> String {
-    let frac = if hi > lo { ((value - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 };
-    let filled = (frac * 10.0).round() as usize;
-    let mut s = String::with_capacity(12);
-    s.push('[');
-    for i in 0..10 {
-        s.push(if i < filled { '#' } else { '-' });
-    }
-    s.push(']');
-    s
+/// normalized 0..=1 slider position for a numeric value within `[lo, hi]`
+pub fn slider_frac(value: f64, lo: f64, hi: f64) -> f32 {
+    if hi > lo { ((value - lo) / (hi - lo)).clamp(0.0, 1.0) as f32 } else { 0.0 }
 }
 
-/// readable action name (underscores become spaces)
+/// readable capitalized action name (underscores become spaces)
 pub fn action_label(action: &str) -> String {
-    action.replace('_', " ")
+    let mut s = action.replace('_', " ");
+    if let Some(first) = s.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    s
 }
 
 /// the engine's key of that name
@@ -264,48 +284,83 @@ impl Settings {
         self.keys
             .iter()
             .filter(|(a, &k)| a.as_str() != action && k == code && !allowed_pair(action, a))
-            .map(|(a, _)| action_label(a))
+            .map(|(a, _)| a.replace('_', " "))
             .collect()
     }
 
-    /// the screen's lines: the settings, one per action, then reset to defaults
-    pub fn lines(&self, d: &Defs) -> Vec<(String, String)> {
+    /// structured rows for the Settings modal: sliders/toggles, bound keys, and reset defaults
+    pub fn rows(&self, d: &Defs) -> Vec<SettingRow> {
         let u = &d.ui;
         let fov = self.fov.unwrap_or(d.camera.fov);
-        let vol = |v: f64| {
-            if v <= 0.001 {
-                format!("{} muted", gauge(0.0, u.volume[0], u.volume[1]))
-            } else {
-                format!("{} {:.0}%", gauge(v, u.volume[0], u.volume[1]), v * 100.0)
-            }
+        let vol_row = |label: &str, v: f64| SettingRow {
+            label: label.into(),
+            value: RowValue::Slider {
+                frac: slider_frac(v, u.volume[0], u.volume[1]),
+                label: if v <= 0.001 { "Muted".into() } else { format!("{:.0}%", v * 100.0) },
+                muted: v <= 0.001,
+            },
         };
-        let values = [
-            vol(self.volume),
-            vol(self.ambient_volume),
-            format!("{} {:.2}", gauge(self.sensitivity, u.sensitivity[0], u.sensitivity[1]), self.sensitivity),
-            if self.invert_y { "on".into() } else { "off".into() },
-            format!("{} {fov:.0}°", gauge(fov, u.fov[0], u.fov[1])),
-            format!("{} {:.2}x", gauge(self.ui_scale, u.ui_scale[0], u.ui_scale[1]), self.ui_scale),
-            if self.vsync { "on".into() } else { "off".into() },
-            if self.fullscreen { "on".into() } else { "off".into() },
+        let mut out = vec![
+            vol_row(LINES[0], self.volume),
+            vol_row(LINES[1], self.ambient_volume),
+            SettingRow {
+                label: LINES[2].into(),
+                value: RowValue::Slider {
+                    frac: slider_frac(self.sensitivity, u.sensitivity[0], u.sensitivity[1]),
+                    label: format!("{:.2}", self.sensitivity),
+                    muted: false,
+                },
+            },
+            SettingRow { label: LINES[3].into(), value: RowValue::Toggle(self.invert_y) },
+            SettingRow {
+                label: LINES[4].into(),
+                value: RowValue::Slider {
+                    frac: slider_frac(fov, u.fov[0], u.fov[1]),
+                    label: format!("{fov:.0}°"),
+                    muted: false,
+                },
+            },
+            SettingRow {
+                label: LINES[5].into(),
+                value: RowValue::Slider {
+                    frac: slider_frac(self.ui_scale, u.ui_scale[0], u.ui_scale[1]),
+                    label: format!("{:.2}x", self.ui_scale),
+                    muted: false,
+                },
+            },
+            SettingRow { label: LINES[6].into(), value: RowValue::Toggle(self.vsync) },
+            SettingRow { label: LINES[7].into(), value: RowValue::Toggle(self.fullscreen) },
         ];
-        let mut v: Vec<(String, String)> = LINES.iter().map(|l| l.to_string()).zip(values).collect();
         for a in self.ordered_keys() {
             let Some(&k) = self.keys.get(&a) else { continue };
-            let shown = if self.binding.as_deref() == Some(a.as_str()) {
-                "press a key (Esc cancels)".to_string()
+            let binding = self.binding.as_deref() == Some(a.as_str());
+            let conflict = if binding {
+                String::new()
             } else {
                 let c = self.conflicts(&a);
-                if c.is_empty() {
-                    key_label(k)
-                } else {
-                    format!("{}  [also: {}]", key_label(k), c.join(", "))
-                }
+                if c.is_empty() { String::new() } else { format!("also: {}", c.join(", ")) }
             };
-            v.push((format!("key: {}", action_label(&a)), shown));
+            out.push(SettingRow {
+                label: action_label(&a),
+                value: RowValue::Key {
+                    key: if binding { "Press a key (Esc cancels)".into() } else { key_label(k) },
+                    conflict,
+                    binding,
+                },
+            });
         }
-        v.push(("reset defaults".to_string(), if self.confirm_reset { "Enter again to reset" } else { "Enter" }.to_string()));
-        v
+        out.push(SettingRow {
+            label: "Reset all to defaults".into(),
+            value: RowValue::Reset {
+                label: if self.confirm_reset { "Enter again to confirm".into() } else { "Enter".into() },
+                armed: self.confirm_reset,
+            },
+        });
+        out
+    }
+
+    pub fn row_count(&self) -> usize {
+        LINES.len() + self.keys.len() + 1
     }
 
     /// keep the selected line inside the visible scroll window
@@ -323,7 +378,6 @@ impl Settings {
     /// key rebind requires `step > 0`, and full reset requires two Enter presses to prevent accidents
     pub fn change(&mut self, step: f64, enter: bool, d: &Defs) -> bool {
         let u = &d.ui;
-        // ranges are [least, most, step]
         let range = |v: f64, r: [f64; 3]| (v + step * r[2]).clamp(r[0], r[1]);
         let nudge = |slot: &mut f64, r: [f64; 3]| {
             let next = range(*slot, r);
@@ -333,12 +387,12 @@ impl Settings {
             *slot = next;
             true
         };
-        match LINES.get(self.line).copied() {
-            Some("audio volume") => return nudge(&mut self.volume, u.volume),
-            Some("ambient volume") => return nudge(&mut self.ambient_volume, u.volume),
-            Some("mouse sensitivity") => return nudge(&mut self.sensitivity, u.sensitivity),
-            Some("invert mouse Y") => self.invert_y = !self.invert_y,
-            Some("field of view") => {
+        match self.line {
+            0 => return nudge(&mut self.volume, u.volume),
+            1 => return nudge(&mut self.ambient_volume, u.volume),
+            2 => return nudge(&mut self.sensitivity, u.sensitivity),
+            3 => self.invert_y = !self.invert_y,
+            4 => {
                 let cur = self.fov.unwrap_or(d.camera.fov);
                 let next = range(cur, u.fov);
                 if self.fov.is_some() && (next - cur).abs() <= 1e-9 {
@@ -346,9 +400,9 @@ impl Settings {
                 }
                 self.fov = Some(next);
             }
-            Some("interface scale") => return nudge(&mut self.ui_scale, u.ui_scale),
-            Some("vsync") => self.vsync = !self.vsync,
-            Some("fullscreen") => self.fullscreen = !self.fullscreen,
+            5 => return nudge(&mut self.ui_scale, u.ui_scale),
+            6 => self.vsync = !self.vsync,
+            7 => self.fullscreen = !self.fullscreen,
             _ => {
                 if step <= 0.0 {
                     self.confirm_reset = false;
@@ -394,21 +448,21 @@ impl Settings {
             *slot = target;
             true
         };
-        match LINES.get(self.line).copied() {
-            Some("audio volume") => return reset_f64(&mut self.volume, def.volume),
-            Some("ambient volume") => return reset_f64(&mut self.ambient_volume, def.ambient_volume),
-            Some("mouse sensitivity") => return reset_f64(&mut self.sensitivity, def.sensitivity),
-            Some("invert mouse Y") => return reset_eq(&mut self.invert_y, def.invert_y),
-            Some("field of view") => {
+        match self.line {
+            0 => return reset_f64(&mut self.volume, def.volume),
+            1 => return reset_f64(&mut self.ambient_volume, def.ambient_volume),
+            2 => return reset_f64(&mut self.sensitivity, def.sensitivity),
+            3 => return reset_eq(&mut self.invert_y, def.invert_y),
+            4 => {
                 if self.fov == def.fov {
                     return false;
                 }
                 self.fov = def.fov;
                 return true;
             }
-            Some("interface scale") => return reset_f64(&mut self.ui_scale, def.ui_scale),
-            Some("vsync") => return reset_eq(&mut self.vsync, def.vsync),
-            Some("fullscreen") => return reset_eq(&mut self.fullscreen, def.fullscreen),
+            5 => return reset_f64(&mut self.ui_scale, def.ui_scale),
+            6 => return reset_eq(&mut self.vsync, def.vsync),
+            7 => return reset_eq(&mut self.fullscreen, def.fullscreen),
             _ => {}
         }
         let ordered = self.ordered_keys();
@@ -419,6 +473,10 @@ impl Settings {
         }
         self.keys.insert(action.clone(), def_key);
         true
+    }
+
+    pub fn is_slider(line: usize) -> bool {
+        matches!(line, 0 | 1 | 2 | 4 | 5)
     }
 }
 
@@ -454,16 +512,28 @@ impl KeyRepeat {
     }
 }
 
-/// the settings screen's keys and fullscreen hotkey: open, close, scroll, change, rebind
+/// clickable/hoverable row slot in the Settings modal
+#[derive(Component, Clone, Copy)]
+pub struct RowSlot(pub usize);
+
+/// hit-test a UI node against the window's physical cursor position
+pub fn node_hovered(cursor: Option<Vec2>, node: &ComputedNode, at: &bevy::ui::UiGlobalTransform) -> bool {
+    cursor.is_some_and(|p| node.contains_point(*at, p))
+}
+
+/// the settings screen's keys, mouse clicks on rows/scrim, and fullscreen hotkey
 #[allow(clippy::too_many_arguments)]
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
     time: Res<Time<Real>>,
     defs: Res<Defs>,
     mut s: ResMut<Settings>,
     mut help: Option<ResMut<super::hud::Help>>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    rows_q: Query<(&RowSlot, &ComputedNode, &bevy::ui::UiGlobalTransform)>,
+    cards_q: Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<super::hud::ModalCard>>,
     mut sound: MessageWriter<audio::Play>,
     mut repeat: Local<KeyRepeat>,
     mut scroll_acc: Local<f64>,
@@ -471,6 +541,8 @@ pub fn keys(
     s.closed_frame = false;
     let open_key = s.keys.get("settings").copied();
     let fs_key = s.keys.get("fullscreen").copied();
+    let cursor = windows.single().ok().and_then(|w| w.physical_cursor_position());
+    let over_card = cards_q.iter().any(|(n, at)| n.size.x > 0.0 && n.size.y > 0.0 && node_hovered(cursor, n, at));
     if let Some(action) = s.binding.clone() {
         if keys.just_pressed(KeyCode::Escape) {
             s.binding = None;
@@ -494,10 +566,19 @@ pub fn keys(
             if let Some(h) = help.as_mut() {
                 h.0 = false;
             }
-            let n = s.lines(&defs).len();
+            let n = s.row_count();
             s.keep_visible(n, defs.ui.settings_visible.max(1));
         }
         sound.write(audio::Play::ui(if s.open { "ui_open" } else { "ui_close" }));
+        return;
+    }
+    // clicking outside the Help card on the dark scrim closes Help cleanly
+    if !s.open && help.as_ref().is_some_and(|h| h.0) && buttons.just_pressed(MouseButton::Left) && cursor.is_some() && !over_card {
+        if let Some(h) = help.as_mut() {
+            h.0 = false;
+        }
+        s.closed_frame = true;
+        sound.write(audio::Play::ui("ui_close"));
         return;
     }
     if !s.open {
@@ -512,7 +593,7 @@ pub fn keys(
         }
         return;
     }
-    if keys.just_pressed(KeyCode::Escape) {
+    if keys.just_pressed(KeyCode::Escape) || (buttons.just_pressed(MouseButton::Left) && cursor.is_some() && !over_card) {
         s.open = false;
         s.confirm_reset = false;
         *scroll_acc = 0.0;
@@ -521,9 +602,27 @@ pub fn keys(
         return;
     }
     let dt = time.delta_secs_f64().min(0.1);
-    let n = s.lines(&defs).len();
-    let vis = defs.ui.settings_visible.max(1);
+    let n = s.row_count();
+    let vis = defs.ui.settings_visible.max(1).min(n.max(1));
+    let top = s.scroll.min(n.saturating_sub(vis));
     let prev_line = s.line;
+    // mouse click on a visible settings row selects & adjusts/activates it (right-click steps sliders down)
+    let left_click = buttons.just_pressed(MouseButton::Left);
+    let right_click = buttons.just_pressed(MouseButton::Right);
+    let mut clicked_step: Option<(f64, bool)> = None;
+    if left_click || right_click {
+        for (RowSlot(slot), node, at) in &rows_q {
+            if node.size.y > 0.0 && node_hovered(cursor, node, at) {
+                let target = top + *slot;
+                if target < n {
+                    s.line = target;
+                    s.keep_visible(n, vis);
+                    clicked_step = Some(if right_click { (-1.0, false) } else { (1.0, true) });
+                    break;
+                }
+            }
+        }
+    }
     let rep = repeat.pulse(&keys, &[KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ArrowLeft], dt);
     *scroll_acc += crate::camera::zoom::scroll_steps(&scroll);
     let mut wheel_steps: i64 = 0;
@@ -566,7 +665,7 @@ pub fn keys(
     }
     if s.line != prev_line {
         s.confirm_reset = false;
-        sound.write(audio::Play::ui_soft("click", 0.35));
+        sound.write(audio::Play::ui_soft("ui_tick", 0.55));
     }
     if (keys.just_pressed(KeyCode::Backspace) || keys.just_pressed(KeyCode::Delete)) && s.reset_selected(&defs) {
         save(&s);
@@ -576,17 +675,18 @@ pub fn keys(
         sound.write(audio::Play::ui("click"));
         return;
     }
-    let enter = keys.just_pressed(KeyCode::Enter);
-    let fresh_lr = keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::ArrowLeft);
-    let step = if enter || rep == Some(KeyCode::ArrowRight) {
+    let enter = keys.just_pressed(KeyCode::Enter) || clicked_step.is_some_and(|(_, e)| e);
+    let fresh_lr = keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::ArrowLeft) || clicked_step.is_some();
+    let step = if let Some((st, _)) = clicked_step {
+        st
+    } else if keys.just_pressed(KeyCode::Enter) || rep == Some(KeyCode::ArrowRight) {
         1.0
     } else if rep == Some(KeyCode::ArrowLeft) {
         -1.0
     } else {
         return;
     };
-    let is_slider = matches!(LINES.get(s.line).copied(), Some("audio volume" | "ambient volume" | "mouse sensitivity" | "field of view" | "interface scale"));
-    // only allow held ArrowLeft/ArrowRight repeat on numeric sliders, never toggles or rebinds
+    let is_slider = Settings::is_slider(s.line);
     if !enter && !fresh_lr && !is_slider {
         return;
     }
@@ -595,7 +695,7 @@ pub fn keys(
         if let Ok(mut w) = windows.single_mut() {
             apply(&s, &mut w);
         }
-        sound.write(audio::Play::ui("click"));
+        sound.write(audio::Play::ui(if is_slider { "ui_tick" } else { "click" }));
     } else if fresh_lr && is_slider {
         sound.write(audio::Play::ui_soft("ui_deny", 0.45));
     }

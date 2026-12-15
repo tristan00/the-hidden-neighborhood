@@ -1,6 +1,6 @@
-//! The window's interface (defs/render/ui.toml): the what-is-here readout and debug overlay, the
-//! minimap and the whole map, the cutaway of the game view, screenshots and marks, the settings
-//! screen. Only the window has it: offline frames draw none of it.
+//! The window's interface (defs/render/ui.toml): the redesigned corner HUD and debug overlay,
+//! minimap and whole-map explorer, third-person cutaway, screenshots/marks/video, and structured
+//! modals for settings (F10) and controls reference (F1). Offline frames draw none of it.
 
 pub mod cutaway;
 pub mod hud;
@@ -12,6 +12,7 @@ pub mod video;
 use crate::defs::Defs;
 use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
 use bevy::prelude::*;
+use bevy::text::FontSource;
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone, Debug)]
@@ -42,16 +43,124 @@ pub struct UiDef {
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct ViewportSize(pub Vec2);
 
+/// loaded UI font faces (clean OS sans-serif with full Unicode coverage, falling back to Bevy default)
+#[derive(Resource, Clone, Default)]
+pub struct UiFonts {
+    pub regular: Handle<Font>,
+    pub bold: Handle<Font>,
+}
+
+impl UiFonts {
+    pub fn font_regular(&self, px: f32) -> TextFont {
+        TextFont { font: FontSource::Handle(self.regular.clone()), font_size: FontSize::Px(px), ..default() }
+    }
+
+    pub fn font_bold(&self, px: f32) -> TextFont {
+        TextFont { font: FontSource::Handle(self.bold.clone()), font_size: FontSize::Px(px), ..default() }
+    }
+}
+
+fn load_first_font(fonts: &mut Assets<Font>, candidates: &[&str]) -> Option<Handle<Font>> {
+    for path in candidates {
+        if let Ok(bytes) = std::fs::read(path) {
+            return Some(fonts.add(Font::from_bytes(bytes)));
+        }
+    }
+    None
+}
+
+/// loads OS sans-serif regular and bold fonts once so Unicode glyphs (·, °, —, ß, accented street names) render crisply
+pub fn init_fonts(app: &mut App) {
+    let regular_paths: &[&str] = &[
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    ];
+    let bold_paths: &[&str] = &[
+        r"C:\Windows\Fonts\segoeuib.ttf",
+        r"C:\Windows\Fonts\segoeuisl.ttf",
+        r"C:\Windows\Fonts\arialbd.ttf",
+        "/System/Library/Fonts/SFNSBold.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+    ];
+    let ui_fonts = if let Some(mut assets) = app.world_mut().get_resource_mut::<Assets<Font>>() {
+        let reg = load_first_font(&mut assets, regular_paths).unwrap_or_default();
+        let bold = load_first_font(&mut assets, bold_paths).unwrap_or_else(|| reg.clone());
+        UiFonts { regular: reg, bold }
+    } else {
+        UiFonts::default()
+    };
+    app.insert_resource(ui_fonts);
+}
+
 /// canonical global UI stacking layers so modals and the big map always sit cleanly above corner HUD
 pub const Z_HUD: i32 = 0;
 pub const Z_FLASH: i32 = 10;
+pub const Z_BIG_MAP_SCRIM: i32 = 18;
 pub const Z_BIG_MAP: i32 = 20;
 pub const Z_PLAY_MODAL: i32 = 30;
 pub const Z_MODAL: i32 = 40;
 
+/// unified visual tokens for rounded glass panels, keycaps, dividers, and semantic text accents
+pub const RADIUS_CARD: f32 = 8.0;
+pub const RADIUS_PILL: f32 = 4.0;
+pub const COL_MUTED: Color = Color::srgb_u8(152, 166, 188);
+pub const COL_ACCENT: Color = Color::srgb_u8(116, 184, 248);
+pub const COL_OK: Color = Color::srgb_u8(102, 208, 138);
+pub const COL_WARN: Color = Color::srgb_u8(242, 186, 82);
+pub const COL_DANGER: Color = Color::srgb_u8(236, 92, 86);
+pub const COL_KEYCAP_BG: Color = Color::srgba_u8(38, 48, 64, 235);
+pub const COL_KEYCAP_BORDER: Color = Color::srgba_u8(120, 142, 174, 150);
+pub const COL_DIVIDER: Color = Color::srgba_u8(140, 160, 188, 56);
+pub const COL_ROW_SELECTED: Color = Color::srgba_u8(56, 98, 148, 190);
+pub const COL_ROW_HOVER: Color = Color::srgba_u8(40, 52, 72, 130);
+
+pub fn card_border(d: &UiDef) -> BorderColor {
+    BorderColor::all(Color::srgba_u8(d.border[0], d.border[1], d.border[2], 96))
+}
+
+pub fn panel_bg(d: &UiDef) -> BackgroundColor {
+    BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], (d.panel_alpha * u8::MAX as f64) as u8))
+}
+
+pub fn modal_bg(d: &UiDef) -> BackgroundColor {
+    BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], 238))
+}
+
+pub fn scrim_bg() -> BackgroundColor {
+    BackgroundColor(Color::srgba_u8(6, 9, 14, 175))
+}
+
+pub fn text_color(d: &UiDef) -> Color {
+    Color::srgb_u8(d.text[0], d.text[1], d.text[2])
+}
+
 /// true whenever a blocking modal screen (settings or controls help) is open or just dismissed
 pub fn modal_open(settings: &settings::Settings, help: Option<&hud::Help>) -> bool {
     settings.open || settings.closed_frame || help.is_some_and(|h| h.0)
+}
+
+/// true whenever corner HUD widgets should hide (HUD toggled off, big map open, or any modal/pause/death screen active)
+pub fn hud_suppressed(
+    hud_visible: Option<&hud::HudVisible>,
+    settings: &settings::Settings,
+    help: Option<&hud::Help>,
+    plan: Option<&minimap::Plan>,
+    play: Option<&crate::play::Play>,
+) -> bool {
+    hud_visible.is_some_and(|h| !h.0)
+        || modal_open(settings, help)
+        || plan.is_some_and(|p| p.big)
+        || play.is_some_and(|p| p.blocking_overlay())
 }
 
 /// the interface's scale follows the settings

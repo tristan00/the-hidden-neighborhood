@@ -99,6 +99,7 @@ pub fn wheel(
             if view.cam.top.is_some() {
                 zoom.top_target = Some(defs.camera.top_span);
                 zoom.top_anchor = None;
+                view.cam.yaw = 0.0;
             } else {
                 zoom.target = 1.0;
             }
