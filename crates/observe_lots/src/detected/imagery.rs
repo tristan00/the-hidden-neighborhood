@@ -72,6 +72,9 @@ pub struct Class {
     /// pieces on a carriageway are left out (moving or stopped traffic at the photo's moment),
     /// except inside the areas of this claim kind (car parks, whose aisles are carriageway)
     off_carriageway: bool,
+    /// when true, only pieces standing on a dwelling lot are kept (e.g. garden raised beds)
+    #[serde(default)]
+    dwelling_only: bool,
     parking_facts: String,
     height: f64,
 }
@@ -201,6 +204,9 @@ pub(super) fn class(w: &World, d: &Class) -> Result<Vec<Found>, String> {
         }
         let pt = geo::Point(s.c);
         if d.off_carriageway && w.net.carriage.intersects(&pt) && !parks.iter().any(|a| a.contains(&pt)) {
+            continue;
+        }
+        if d.dwelling_only && !w.lots.iter().any(|l| (l.rec.dwelling == Some(true) || l.house.is_some()) && l.poly.contains(&pt)) {
             continue;
         }
         let mut attrs = BTreeMap::new();

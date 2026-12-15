@@ -2,7 +2,7 @@
 //! door, not on another object. `place`, `lot` and `street` ask before they add anything and record
 //! what they add, so nothing filled overlaps. Values in `defs/fill/check.toml`.
 
-use crate::common::{inside, line, outer, p, FastMap};
+use crate::common::{inside, line, p, FastMap};
 use map::defs;
 use map::gx::{self, SegIndex, P};
 use map::schema::Map;
@@ -119,16 +119,24 @@ impl Check {
             path_boxes: Buckets::new(d.cell),
         };
         for b in &m.buildings {
-            let r = outer(b);
-            if r.len() < 3 {
-                continue;
+            // register every exterior polygon of multi-ring buildings (handling holes cleanly)
+            for pg in gx::poly_of(&b.rings).0 {
+                let r = pg.exterior().0.clone();
+                if r.len() < 3 {
+                    continue;
+                }
+                let i = c.rings.len();
+                c.walls.add_line(&r, i);
+                for hole in pg.interiors() {
+                    if hole.0.len() >= 3 {
+                        c.walls.add_line(&hole.0, i);
+                    }
+                }
+                let (lo, hi) = r.iter().fold((r[0], r[0]), |(lo, hi), q| (P { x: lo.x.min(q.x), y: lo.y.min(q.y) }, P { x: hi.x.max(q.x), y: hi.y.max(q.y) }));
+                c.boxes.add(lo, hi, i);
+                c.ring_bbs.push((lo, hi));
+                c.rings.push(r);
             }
-            let i = c.rings.len();
-            c.walls.add_line(&r, i);
-            let (lo, hi) = r.iter().fold((r[0], r[0]), |(lo, hi), q| (P { x: lo.x.min(q.x), y: lo.y.min(q.y) }, P { x: hi.x.max(q.x), y: hi.y.max(q.y) }));
-            c.boxes.add(lo, hi, i);
-            c.ring_bbs.push((lo, hi));
-            c.rings.push(r);
             for dr in &b.doors {
                 let a = p(dr.p);
                 let pad = d.door_depth + dr.width * 0.5 + d.door_side;

@@ -15,6 +15,8 @@ pub struct Ground<'a> {
     open: Vec<bool>,
     /// whether the run's midpoint and front clearance lie inside the map square
     inside_map: Vec<bool>,
+    /// whether the run's midpoint is backed by interior room depth (not a thin wing opened away)
+    deep: Vec<bool>,
     /// indices of outer rings (non-hole rings) on the ground body
     outer_rings: Vec<usize>,
 }
@@ -41,26 +43,27 @@ fn hits_barrier(map: &Map, p: Pt, q: Pt) -> bool {
 impl<'a> Ground<'a> {
     pub fn new(spec: &Spec, map: &Map, index: &Index, bi: usize, body: &Body<'a>, height: f64) -> Ground<'a> {
         let runs = walls::runs(body, spec.run_turn);
-        let clear = spec.neighbour.door_clearance;
+        let clear = spec.neighbour.door_clearance + spec.neighbour.party;
         let eps = 1.0 / map::units::decimal_scale(map::gx::gd().decimals);
         let half = map.meta.half_size;
-        let is_hole: Vec<bool> = (0..body.rings.len())
-            .map(|ri| {
-                let r = walls::open(&body.rings[ri]);
-                !r.is_empty() && body.rings.iter().enumerate().any(|(j, o)| j != ri && walls::inside(std::slice::from_ref(o), r[0]))
-            })
-            .collect();
+        let is_hole = walls::ring_is_hole(body.rings);
         let outer_rings: Vec<usize> = (0..body.rings.len()).filter(|&ri| !is_hole[ri]).collect();
         let in_map = |p: Pt, o: Pt| {
             let far = add(p, mul(o, clear));
             p[0].abs().max(p[1].abs()) <= half - eps && far[0].abs().max(far[1].abs()) <= half - eps
         };
         let mut inside_map = Vec::with_capacity(runs.len());
+        let mut deep = Vec::with_capacity(runs.len());
         let open = runs
             .iter()
             .map(|r| {
                 let (p, ax, o, _, _) = r.at(r.len() / 2.0);
                 inside_map.push(in_map(p, o));
+                let dc = spec.neighbour.door_clearance;
+                deep.push(
+                    [-dc, 0.0, dc].into_iter().all(|s| walls::inside(body.rings, add(add(p, mul(ax, s)), mul(o, -dc))))
+                        && walls::inside(body.rings, add(p, mul(o, -dc * 2.0))),
+                );
                 if is_hole.get(r.ring).copied().unwrap_or(true) {
                     return false;
                 }
@@ -68,22 +71,29 @@ impl<'a> Ground<'a> {
                     return false;
                 }
                 let door_half = spec.added_door.get(&map.buildings[bi].class).unwrap_or(&spec.added_door["default"]).width * 0.5;
+                // start clear of quantization drift between merged `b.rings` and indexed `b.parts`;
+                // any neighbour closer than `party` was already rejected by `index.against` above
+                let ray_start = spec.neighbour.party * 0.5;
                 for off in [-door_half, 0.0, door_half] {
                     let base = add(p, mul(ax, off));
-                    let start = add(base, mul(o, eps));
+                    let start = add(base, mul(o, ray_start));
                     let end = add(base, mul(o, clear));
+                    // reject runs facing straight into another ring or concave wing of this building
+                    if walls::inside(body.rings, start) || walls::inside(body.rings, end) {
+                        return false;
+                    }
                     // check against all volumes (including concave wings of this building)
                     if index.hit_any(start, end, body.base, body.base + height).is_some() {
                         return false;
                     }
-                    if hits_barrier(map, start, end) {
+                    if hits_barrier(map, add(base, mul(o, eps)), end) {
                         return false;
                     }
                 }
                 true
             })
             .collect();
-        Ground { runs, open, inside_map, outer_rings }
+        Ground { runs, open, inside_map, deep, outer_rings }
     }
 
     fn fits(&self, k: usize, width: f64, spec: &Spec) -> bool {
@@ -96,20 +106,17 @@ impl<'a> Ground<'a> {
     }
 
     /// a door in the middle of the open run facing `target` most squarely (optionally restricted to
-    /// one outer ring), preferring runs whose front clearance lies inside the map square
+    /// one outer ring), preferring runs inside the map square and backed by interior room depth
     fn facing_ring(&self, spec: &Spec, target: Pt, size: &AddedDoor, sign: f64, ring: Option<usize>) -> Option<Door> {
-        let pick = |only_inside: bool| {
-            (0..self.runs.len())
-                .filter(|&k| self.fits(k, size.width, spec) && ring.is_none_or(|ri| self.runs[k].ring == ri) && (!only_inside || self.inside_map[k]))
-                .map(|k| {
-                    let r = &self.runs[k];
-                    let (p, _, o, _, _) = r.at(r.len() / 2.0);
-                    (k, sign * dot(o, unit(sub(target, p))))
-                })
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(k, _)| self.door(k, self.runs[k].len() / 2.0, size))
-        };
-        pick(true).or_else(|| pick(false))
+        (0..self.runs.len())
+            .filter(|&k| self.fits(k, size.width, spec) && ring.is_none_or(|ri| self.runs[k].ring == ri))
+            .map(|k| {
+                let r = &self.runs[k];
+                let (p, _, o, _, _) = r.at(r.len() / 2.0);
+                (k, self.inside_map[k], self.deep[k], sign * dot(o, unit(sub(target, p))))
+            })
+            .max_by(|a, b| a.1.cmp(&b.1).then(a.2.cmp(&b.2)).then(a.3.total_cmp(&b.3)))
+            .map(|(k, _, _, _)| self.door(k, self.runs[k].len() / 2.0, size))
     }
 
     fn facing(&self, spec: &Spec, target: Pt, size: &AddedDoor, sign: f64) -> Option<Door> {
@@ -149,11 +156,12 @@ pub fn added(spec: &Spec, map: &Map, bi: usize, g: &Ground, doors: &[Door], back
     }
     if g.outer_rings.len() > 1 {
         let size = spec.added_door.get(&b.class).unwrap_or(&spec.added_door["default"]);
+        let eps = 1.0 / map::units::decimal_scale(map::gx::gd().decimals);
         for &ri in &g.outer_rings {
             let ring_has_door = doors.iter().chain(out.iter()).any(|dr| {
                 b.rings.get(ri).is_some_and(|ring| {
                     let r = walls::open(ring);
-                    (0..r.len()).any(|i| len(sub(walls::closest(dr.p, r[i], r[(i + 1) % r.len()]).0, dr.p)) <= spec.neighbour.party)
+                    (0..r.len()).any(|i| len(sub(walls::closest(dr.p, r[i], r[(i + 1) % r.len()]).0, dr.p)) <= eps)
                 })
             });
             if !ring_has_door {

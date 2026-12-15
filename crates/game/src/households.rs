@@ -122,7 +122,13 @@ fn tilt(p: &[f64], top: f64, mean: f64, tilt_max: f64) -> Vec<f64> {
 pub fn census(map: &Map) -> Result<Option<Country>> {
     let d: CensusDef = def("census")?;
     let code = sources::countries::at(map.meta.lat, map.meta.lon)?;
-    Ok(code.and_then(|c| d.country.get(&c).cloned()))
+    let mut out = code.and_then(|c| d.country.get(&c).cloned());
+    if let (Some(k), Some((m2, _))) = (out.as_mut(), map.meta.rates.get("dwelling_m2")) {
+        if *m2 > 0.0 {
+            k.apartment_m2 = *m2;
+        }
+    }
+    Ok(out)
 }
 
 /// a value of a piecewise-linear table at x

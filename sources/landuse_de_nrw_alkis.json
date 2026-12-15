@@ -1,0 +1,409 @@
+{
+ "id": "landuse_de_nrw_alkis",
+ "name": "Nordrhein-Westfalen ALKIS vereinfacht Nutzung (OGC API lika)",
+ "license": "Datenlizenz Deutschland Zero 2.0 (Geobasis NRW)",
+ "notes": [
+  "Collection nutzung of the OGC API Features https://ogc-api.nrw.de/lika/v1 (ALKIS vereinfacht, AdV Tatsaechliche Nutzung; read 2026-12-15): nutzart = main land-use class (Wohnbauflaeche, Industrie- und Gewerbeflaeche, Landwirtschaft, Wald, Gehoelz, Stehendes Gewaesser, Fliessgewaesser, Friedhof, Bahnverkehr, Sport-, Freizeit- und Erholungsflaeche, Flaeche besonderer funktionaler Praegung, Flaeche gemischter Nutzung, Platz, ...), bez = subtype text (Handel und Dienstleistung, Industrie und Gewerbe, Ackerland, Gruenland, Laubholz, Nadelholz, Laub- und Nadelholz, Teich, Graben, Park, Kleingarten, Parkplatz, ...).",
+  "Emits cadastre-grade landuse, water (ponds, lakes, rivers, streams, ditches), and wood (forests with leaf_type and tree groves) polygons across all of Nordrhein-Westfalen.",
+  "Priority 55, matching buildings_de_nrw_alkis: authoritative state cadastre over OSM (50) and coarse land-cover maps (40). Paged by the API's next link; limit 1000 a page."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   50.32,
+   5.86,
+   52.53,
+   9.46
+  ]
+ ],
+ "countries": [
+  "DEU"
+ ],
+ "sample": [
+  50.933,
+  6.94
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://ogc-api.nrw.de/lika/v1/collections/nutzung/items?bbox={w},{s},{e},{n}&limit=1000&f=json",
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "nutzart": "Wohnbaufläche"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "residential"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Fläche gemischter Nutzung",
+    "bez": "*Wohnen*"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "residential"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Fläche gemischter Nutzung",
+    "bez": "*Land-*|*Landwirtschaft*"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "farmyard"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Industrie- und Gewerbefläche",
+    "bez": "Handel und Dienstleistung"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "commercial"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Industrie- und Gewerbefläche"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "industrial"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Fläche besonderer funktionaler Prägung",
+    "bez": "Bildung und Wissenschaft"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "school"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Fläche besonderer funktionaler Prägung",
+    "bez": "Gesundheit*"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "hospital"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Fläche besonderer funktionaler Prägung",
+    "bez": "Religiöse Einrichtung"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "religious"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Fläche besonderer funktionaler Prägung"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "civic"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Friedhof"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "cemetery"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Bahnverkehr"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "railway"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Platz",
+    "bez": "Parkplatz"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "parking"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Landwirtschaft",
+    "bez": "Ackerland"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "farmland"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Landwirtschaft",
+    "bez": "Streuobstwiese|Obstplantage"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "orchard"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Landwirtschaft",
+    "bez": "Weingarten|Weinbaufläche"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "vineyard"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Landwirtschaft"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "meadow"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Sport-, Freizeit- und Erholungsfläche",
+    "bez": "Kleingarten|Garten"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "allotments"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Sport-, Freizeit- und Erholungsfläche",
+    "bez": "Park|Grünanlage|Siedlungsgrünfläche"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "park"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Sport-, Freizeit- und Erholungsfläche",
+    "bez": "Spielplatz*"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "playground"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Sport-, Freizeit- und Erholungsfläche"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "recreation_ground"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Tagebau, Grube, Steinbruch"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "quarry"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Wald",
+    "bez": "Laubholz"
+   },
+   "kind": "wood",
+   "geom": "area",
+   "group": "wood",
+   "set": {
+    "leaf_type": "broadleaved"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Wald",
+    "bez": "Nadelholz"
+   },
+   "kind": "wood",
+   "geom": "area",
+   "group": "wood",
+   "set": {
+    "leaf_type": "needleleaved"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Wald",
+    "bez": "Laub- und Nadelholz"
+   },
+   "kind": "wood",
+   "geom": "area",
+   "group": "wood",
+   "set": {
+    "leaf_type": "mixed"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Wald|Gehölz"
+   },
+   "kind": "wood",
+   "geom": "area",
+   "group": "wood"
+  },
+  {
+   "match": {
+    "nutzart": "Wald"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "set": {
+    "use": "forest"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Stehendes Gewässer",
+    "bez": "Teich"
+   },
+   "kind": "water",
+   "geom": "area",
+   "group": "water",
+   "attrs": {
+    "name": "name"
+   },
+   "set": {
+    "type": "pond"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Stehendes Gewässer"
+   },
+   "kind": "water",
+   "geom": "area",
+   "group": "water",
+   "attrs": {
+    "name": "name"
+   },
+   "set": {
+    "type": "water"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Fließgewässer",
+    "bez": "Graben"
+   },
+   "kind": "water",
+   "geom": "area",
+   "group": "water",
+   "attrs": {
+    "name": "name"
+   },
+   "set": {
+    "type": "ditch"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Fließgewässer",
+    "bez": "Bach"
+   },
+   "kind": "water",
+   "geom": "area",
+   "group": "water",
+   "attrs": {
+    "name": "name"
+   },
+   "set": {
+    "type": "stream"
+   }
+  },
+  {
+   "match": {
+    "nutzart": "Fließgewässer"
+   },
+   "kind": "water",
+   "geom": "area",
+   "group": "water",
+   "attrs": {
+    "name": "name"
+   },
+   "set": {
+    "type": "river"
+   }
+  }
+ ]
+}

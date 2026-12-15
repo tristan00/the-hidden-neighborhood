@@ -106,7 +106,7 @@ pub fn bodies(b: &Building) -> Vec<Body<'_>> {
         .iter()
         .enumerate()
         .map(|(k, p)| {
-            let material = if p.wall_material.is_empty() { &b.wall_material } else { &p.wall_material };
+            let material = if p.wall_material.is_empty() || p.wall_material == "unknown" { &b.wall_material } else { &p.wall_material };
             Body { part: Some(k), rings: &p.rings, base: p.base, eave: p.eave, ridge: p.ridge, levels: p.levels, roof: &p.roof, roof_dir: p.roof_dir, material, grounded: p.base <= b.base }
         })
         .collect()
@@ -174,8 +174,27 @@ impl Run<'_> {
     }
 }
 
+/// classify each ring of `rings` as an interior hole (using its interior point, never a boundary
+/// vertex that can touch an adjacent exterior ring in multi-part buildings, against strictly larger rings)
+pub fn ring_is_hole(rings: &[Vec<Pt>]) -> Vec<bool> {
+    let areas: Vec<f64> = rings.iter().map(|r| signed_area(open(r)).abs()).collect();
+    (0..rings.len())
+        .map(|ri| {
+            let r = open(&rings[ri]);
+            if r.len() < 3 {
+                return true;
+            }
+            let poly = geo::Polygon::new(geo::LineString(r.iter().map(|q| geo::Coord { x: q[0], y: q[1] }).collect()), vec![]);
+            let Some(ip) = geo::InteriorPoint::interior_point(&poly) else { return false };
+            let pt = [ip.x(), ip.y()];
+            rings.iter().enumerate().any(|(j, o)| j != ri && areas[j] > areas[ri] && inside(std::slice::from_ref(o), pt))
+        })
+        .collect()
+}
+
 /// the runs of every ring of a body
 pub fn runs<'a>(body: &Body<'a>, run_turn: f64) -> Vec<Run<'a>> {
+    let holes = ring_is_hole(body.rings);
     let mut out = vec![];
     for (ri, ring) in body.rings.iter().enumerate() {
         let r = open(ring);
@@ -183,8 +202,8 @@ pub fn runs<'a>(body: &Body<'a>, run_turn: f64) -> Vec<Run<'a>> {
         if n < 3 {
             continue;
         }
-        // a hole is a ring inside another of the body's rings; out is away from the floor
-        let hole = body.rings.iter().enumerate().any(|(j, o)| j != ri && inside(std::slice::from_ref(o), r[0]));
+        // out is away from the floor
+        let hole = holes[ri];
         let out_sign = if (signed_area(r) > 0.0) != hole { 1.0 } else { -1.0 };
         let whole = Run { ring: ri, r, edges: vec![], out_sign };
         let turn = |i: usize| {
@@ -230,7 +249,7 @@ impl Index {
     }
 
     fn others<'a>(&'a self, building: usize, part: Option<usize>, lo: f64, hi: f64) -> impl Iterator<Item = &'a Vol> {
-        self.vols.iter().filter(move |v| !(v.building == building && v.part == part) && v.base < hi && v.top > lo)
+        self.vols.iter().filter(move |v| !(v.building == building && (part.is_none() || v.part == part)) && v.base < hi && v.top > lo)
     }
 
     /// another volume stands at p, between heights lo and hi
@@ -277,4 +296,18 @@ pub fn ray(rings: &[Vec<Pt>], p: Pt, q: Pt, keep: &dyn Fn(Pt, Pt) -> bool) -> Op
         .filter(|(a, c)| keep(*a, *c))
         .filter_map(|(a, c)| crossing(p, q, a, c).map(|(t, _)| t * l))
         .fold(None, |m: Option<f64>, d| Some(m.map_or(d, |m| m.min(d))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ring_is_hole_ignores_shared_vertex_and_detects_courtyard() {
+        // two exterior squares sharing vertex (10, 0) as r[0] of the second ring
+        let a = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]];
+        let b = vec![[10.0, 0.0], [16.0, 0.0], [16.0, 6.0], [10.0, 6.0], [10.0, 0.0]];
+        let courtyard = vec![[2.0, 2.0], [8.0, 2.0], [8.0, 8.0], [2.0, 8.0], [2.0, 2.0]];
+        assert_eq!(ring_is_hole(&[a, b, courtyard]), vec![false, false, true]);
+    }
 }

@@ -3,7 +3,7 @@
 # (crates/render_ground, render_plants, render_things); the rest is the plan's alone.
 px_per_m = 2.0
 background = [196, 214, 160]
-surface_order = ["water", "pool", "wetland", "forest_floor", "long_grass", "scrub", "allotment", "grass", "lawn", "vegetation", "bed", "mulch", "bare", "sand", "rock", "clay", "gravel", "turf", "track", "rubber", "acrylic", "concrete", "asphalt", "turning_head", "sett", "paving", "parking_lane", "parking_bay", "cycle_track", "island", "driveway", "walk", "tree_pit", "patio", "deck", "hot_tub"]
+surface_order = ["water", "pool", "wetland", "forest_floor", "long_grass", "scrub", "allotment", "grass", "lawn", "vegetation", "bed", "allotment_bed", "mulch", "bare", "sand", "rock", "clay", "gravel", "turf", "track", "rubber", "acrylic", "concrete", "asphalt", "turning_head", "sett", "paving", "parking_lane", "parking_bay", "cycle_track", "island", "driveway", "walk", "tree_pit", "patio", "deck", "hot_tub"]
 building_default = [150, 150, 150]
 lot_outline = [120, 140, 100]
 curb = [240, 240, 240]
@@ -69,6 +69,7 @@ long_grass = [165, 180, 110]
 scrub = [110, 140, 80]
 allotment = [140, 150, 95]
 bed = [105, 85, 60]
+allotment_bed = [110, 88, 62]
 sand = [179, 170, 149]
 rock = [150, 145, 135]
 clay = [185, 100, 60]

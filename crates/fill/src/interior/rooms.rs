@@ -82,7 +82,11 @@ pub fn run(c: &mut Ctx) -> Result<()> {
 
 #[allow(clippy::too_many_arguments)]
 fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, Pt)>, d: &Def, fp: &FloorPlans, sd: &stairs::Def, levels_def: &super::levels::Def, p: &Params, t: &mut Tally) -> Result<()> {
-    let (_, layout) = d.layout_of(b);
+    let (_, mut layout) = d.layout_of(b);
+    if drive.is_none() && layout.ground.iter().any(|s| s.kind == d.garage.kind) {
+        let fb = d.layout_of_class.get(&b.class).map_or("rooms", String::as_str);
+        layout = &d.layout[fb];
+    }
     // rooms lit from one side are kept within a multiple of the storey's clear height deep
     let tall = it.levels.iter().filter(|l| l.kind == "storey").map(|l| l.height).fold(0.0, f64::max);
     let p = &Params { max_depth: d.max_depth_per_height * tall, ..*p };

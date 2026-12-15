@@ -207,29 +207,30 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("businesses run from a house or outbuilding (no shop front)", home);
     let (wd, ht) = size("shop");
     let (mut at_poi, mut to_park) = (0, 0);
-    for b in w.bld.iter_mut().filter(|b| b.b.shop && !map::claims::matches(Some(&b.b.class), &d.home_classes)) {
-        if !b.b.doors.is_empty() {
+    for bi in 0..w.bld.len() {
+        if !w.bld[bi].b.shop || map::claims::matches(Some(&w.bld[bi].b.class), &d.home_classes) || !w.bld[bi].b.doors.is_empty() {
             continue;
         }
-        let area = geo::Area::unsigned_area(&b.poly);
+        let poly = w.bld[bi].poly.clone();
+        let area = geo::Area::unsigned_area(&poly);
         if area >= d.big_store {
-            let grown = geo::Buffer::buffer(&b.poly, d.park_reach);
+            let grown = geo::Buffer::buffer(&poly, d.park_reach);
             let park = parks.iter().filter(|p| geo::Intersects::intersects(*p, &grown)).max_by(|x, y| geo::Area::unsigned_area(*x).total_cmp(&geo::Area::unsigned_area(*y)));
             if let Some(pk) = park {
-                // the outline point nearest the car park's middle
-                let best = geo::Centroid::centroid(pk).and_then(|c| on_wall(&b.poly, c.0));
+                // the clear outline point nearest the car park's middle
+                let best = geo::Centroid::centroid(pk).and_then(|c| clear_wall(w, bi, c.0, wd, d.clearance, &barriers));
                 if let Some((q, n, _)) = best {
-                    b.b.doors.push(Door { p: gx::round_pt(q), dir: [n.x, n.y], width: wd, height: ht, kind: "shop".into(), inferred: true, filled_by: String::new() });
+                    w.bld[bi].b.doors.push(Door { p: gx::round_pt(q), dir: [n.x, n.y], width: wd, height: ht, kind: "shop".into(), inferred: true, filled_by: String::new() });
                     to_park += 1;
                     continue;
                 }
             }
         }
         let mut idx = gx::SegIndex::new();
-        idx.add_mp(&gx::parts_near(&outer, &geo::Buffer::buffer(&b.poly, d.shop_reach)), 0);
+        idx.add_mp(&gx::parts_near(&outer, &geo::Buffer::buffer(&poly, d.shop_reach)), 0);
         // the walls facing the street: their middle within reach of it, their outside toward it
         let mut facing: Vec<(P, P, P)> = vec![];
-        for pg in &b.poly.0 {
+        for pg in &poly.0 {
             let pg = geo::Orient::orient(pg, geo::orient::Direction::Default);
             for s in pg.exterior().0.windows(2) {
                 let (a, c) = (s[0], s[1]);
@@ -246,9 +247,9 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         }
         let mut doors: Vec<(P, P)> = vec![];
-        for z in &b.b.business {
-            let Some(pz) = z.p.map(|p| P { x: p[0], y: p[1] }) else { continue };
-            let Some((q, n, _)) = facing
+        let biz_pts: Vec<P> = w.bld[bi].b.business.iter().filter_map(|z| z.p.map(|p| P { x: p[0], y: p[1] })).collect();
+        for pz in biz_pts {
+            let mut cands: Vec<(P, P, f64)> = facing
                 .iter()
                 .map(|(a, c, n)| {
                     // the projection, kept half a door from the wall's ends
@@ -258,8 +259,9 @@ pub fn run(w: &mut World) -> Result<()> {
                     let q = gx::add(*a, gx::mul(t, s));
                     (q, *n, gx::dist(q, pz))
                 })
-                .min_by(|x, y| x.2.total_cmp(&y.2))
-            else {
+                .collect();
+            cands.sort_by(|x, y| x.2.total_cmp(&y.2));
+            let Some((q, n, _)) = cands.into_iter().find(|(q, n, _)| front_clear(w, *q, *n, wd, d.clearance, &barriers)) else {
                 continue;
             };
             if doors.iter().all(|(o, _)| gx::dist(*o, q) >= wd) {
@@ -267,9 +269,9 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         }
         if doors.is_empty() {
-            let Some(c) = geo::Centroid::centroid(&b.poly).map(|p| p.0) else { continue };
+            let Some(c) = geo::Centroid::centroid(&poly).map(|p| p.0) else { continue };
             let Some((q, _, _)) = idx.near(c, d.shop_reach) else { continue };
-            if let Some((p, n, _)) = on_wall(&b.poly, q) {
+            if let Some((p, n, _)) = clear_wall(w, bi, q, wd, d.clearance, &barriers) {
                 doors.push((p, n));
                 shops += 1;
             }
@@ -277,7 +279,7 @@ pub fn run(w: &mut World) -> Result<()> {
             at_poi += doors.len();
         }
         for (p, n) in doors {
-            b.b.doors.push(Door { p: gx::round_pt(p), dir: [n.x, n.y], width: wd, height: ht, kind: "shop".into(), inferred: true, filled_by: String::new() });
+            w.bld[bi].b.doors.push(Door { p: gx::round_pt(p), dir: [n.x, n.y], width: wd, height: ht, kind: "shop".into(), inferred: true, filled_by: String::new() });
         }
     }
     w.ledger.infer("shop doors on a street-facing wall where the business's mapped point projects", at_poi);

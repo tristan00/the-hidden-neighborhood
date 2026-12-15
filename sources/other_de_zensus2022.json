@@ -54,7 +54,26 @@
     "built_1991_2000": "a1991bis2000",
     "built_2001_2010": "a2001bis2010",
     "built_2011_2019": "a2011bis2019",
-    "built_2020_later": "a2020undspaeter"
+    "built_2020_later": "a2020undspaeter",
+    "dwelling_m2": "durchschnFlaechejeWohn",
+    "mean_age": "Durchschnittsalter"
+   },
+   "derive": {
+    "share_age_0_17": [
+     "*",
+     "AnteilUnter18",
+     0.01
+    ],
+    "share_age_65_plus": [
+     "*",
+     "AnteilUeber65",
+     0.01
+    ],
+    "owner_share": [
+     "*",
+     "Eigentuemerquote",
+     0.01
+    ]
    }
   }
  ]
