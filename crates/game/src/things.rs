@@ -167,17 +167,26 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let mut rng = Rng::new(c.layer.seed, "things");
     // stores first: shop stock and shop doors read them
     let mut stores = vec![];
-    let mut filled_hours = 0;
+    let (mut observed_hours, mut filled_hours) = (0, 0);
     for (bi, b) in map.buildings.iter().enumerate() {
         for bz in &b.business {
             let Some(cat) = store_category(&d, &bz.category) else { continue };
             let door = b.doors.iter().find(|x| x.kind == "shop").or(b.doors.first()).map(|x| x.p).unwrap_or_else(|| centroid(&b.rings));
-            filled_hours += 1;
-            stores.push(Store { building: bi, name: bz.name.clone(), category: cat.name.clone(), hours: cat.hours.clone(), hours_from: "filled".into(), door });
+            let (hours_str, from) = match bz.attrs.get("opening_hours").filter(|s| hours::parse(s).is_some()) {
+                Some(s) => {
+                    observed_hours += 1;
+                    (s.clone(), "observed")
+                }
+                None => {
+                    filled_hours += 1;
+                    (cat.hours.clone(), "filled")
+                }
+            };
+            stores.push(Store { building: bi, name: bz.name.clone(), category: cat.name.clone(), hours: hours_str, hours_from: from.into(), door });
         }
     }
     if filled_hours > 0 {
-        c.note("things", "opening hours", format!("the map carries no opening hours: {filled_hours} stores take their category's default (defs/game/things.toml), marked filled"));
+        c.note("things", "opening hours", format!("{observed_hours} stores carry stated opening hours; {filled_hours} stores with none take their category's default (defs/game/things.toml), marked filled"));
     }
     let mut out: Vec<Thing> = vec![];
     let mk = |kind: &str, k: &KindDef, p: Pt, z: f64, from: String, home: Option<usize>, facing: Option<Pt>, st: String| Thing { kind: kind.into(), p, z, facing, home, from, state: st, stock: k.food.max(k.water), range: k.range, cone: k.cone, at: None };

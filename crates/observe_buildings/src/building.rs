@@ -25,6 +25,9 @@ pub struct Rule {
     /// kinds of mapped places standing inside the footprint (a shop, a place of worship)
     #[serde(default)]
     holds: Option<String>,
+    /// fewest stated dwellings (units) needed for the rule to fire
+    #[serde(default)]
+    min_units: Option<f64>,
     class: String,
     /// the kind an untyped footprint this rule classes is taken to be (marked inferred)
     #[serde(default)]
@@ -118,7 +121,17 @@ pub fn apply_class(b: &mut Bld, d: &Def, class: &str, why: &str) {
     b.b.levels = lv;
     b.b.base = c.f("min_height").unwrap_or(0.0);
     let valid = |x: &f64| *x >= d.height_valid[0] && *x <= d.height_valid[1];
+    let height_estimated = c.attrs.get("estimated").and_then(|v| v.as_array()).is_some_and(|a| a.iter().any(|x| x.as_str() == Some("height")));
     let eave = match (c.f("height").filter(valid), c.f("eave_height").filter(valid)) {
+        // an estimated (modelled) height yields to a stated storey count, and stays marked inferred
+        (Some(_), None) if height_estimated && levels.is_some() => {
+            b.b.inferred.push("height".into());
+            b.b.base + k.plinth + lv * k.floor_height
+        }
+        (Some(h), _) if height_estimated => {
+            b.b.inferred.push("height".into());
+            b.b.base + h
+        }
         // a stated height is the top; the roof concept takes its own height off it
         (Some(h), _) => b.b.base + h,
         // a stated eave height (the walls' top) is where the roof starts
@@ -196,6 +209,7 @@ pub fn make(w: &World, d: &Def, c: Claim) -> Option<Bld> {
             && r.zone.as_ref().is_none_or(|z| matches(zone.as_deref(), z))
             && r.area.is_none_or(|[lo, hi]| area >= lo && area < hi)
             && r.holds.as_ref().is_none_or(|k| !inside(k).is_empty())
+            && r.min_units.is_none_or(|u| c.f("units").is_some_and(|n| n >= u))
     });
     let class = rule.map(|r| r.class.clone()).unwrap_or_else(|| "other".into());
     let shops = inside(&d.shop_kinds);

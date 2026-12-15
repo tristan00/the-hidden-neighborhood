@@ -53,7 +53,11 @@ class = "house"
 [[rule]]
 when = { type = "apartments|dormitory" }
 class = "apartments"
-# a footprint typed only "residential": a house up to the size a house reaches, else apartments
+# a footprint typed only "residential": multi-dwelling buildings are apartments; else a house up to the size a house reaches, else apartments
+[[rule]]
+when = { type = "residential" }
+min_units = 2.0
+class = "apartments"
 [[rule]]
 when = { type = "residential" }
 area = [0.0, 600.0]
@@ -71,7 +75,7 @@ class = "commercial"
 when = { type = "industrial|warehouse|manufacture|service" }
 class = "industrial"
 [[rule]]
-when = { type = "church|chapel|cathedral|mosque|synagogue|temple|school|university|college|kindergarten|hospital|public|civic|government|fire_station|library" }
+when = { type = "church|chapel|cathedral|mosque|synagogue|temple|monastery|convent|shrine|basilica|school|university|college|kindergarten|hospital|public|civic|government|fire_station|library|museum|theatre|cinema|arts_centre|townhall|courthouse|palace|castle|train_station|transportation|stadium|sports_hall|sports_centre|community_centre" }
 class = "civic"
 # untyped footprints a building-role classifier names (an attribute-only source adding `role` to
 # the footprints: home, garage, shed, carport, other; synthesis BLD25). No such source is in the

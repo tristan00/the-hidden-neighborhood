@@ -116,6 +116,18 @@ fn is_generic(d: &FuseDef, attr: &str, v: &serde_json::Value) -> bool {
     v.as_str().is_some_and(|s| d.generic.get(attr).is_some_and(|gs| gs.iter().any(|g| g.eq_ignore_ascii_case(s))))
 }
 
+/// whether two attribute values agree (treating numerically-equal strings and JSON numbers, e.g. "6" and 6, as equal)
+fn same_val(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    if a == b {
+        return true;
+    }
+    let num = |v: &serde_json::Value| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok()));
+    match (num(a), num(b)) {
+        (Some(x), Some(y)) if x.is_finite() && y.is_finite() => x == y,
+        _ => false,
+    }
+}
+
 pub fn fuse(claims: Vec<Claim>, authority: &BTreeMap<String, BTreeMap<String, i64>>, ledger: &mut Ledger) -> ByKind {
     use rayon::prelude::*;
     use std::collections::HashMap;
@@ -169,25 +181,45 @@ pub fn fuse(claims: Vec<Claim>, authority: &BTreeMap<String, BTreeMap<String, i6
                             parts += 1;
                         }
                         let k = &mut kept[i];
-                        for (a, v) in c.attrs.iter().filter(|_| whole) {
+                        let mut took: Vec<String> = vec![];
+                        for (a, v) in c.attrs.iter().filter(|(a, _)| whole && a.as_str() != "estimated") {
                             match k.attrs.get(a) {
                                 None => {
                                     k.attrs.insert(a.clone(), v.clone());
+                                    took.push(a.clone());
                                 }
                                 // a generic placeholder (e.g. type = "yes") yields to a specific value
                                 Some(o) if is_generic(d, a, o) && !v.is_null() && !is_generic(d, a, v) => {
                                     k.attrs.insert(a.clone(), v.clone());
+                                    took.push(a.clone());
                                 }
                                 Some(_) if is_generic(d, a, v) => {}
                                 // the merged source is the better authority for this attribute (EVL-088)
-                                Some(o) if o != v && !v.is_null() && rank(&c, a, authority) > rank(k, a, authority) => {
+                                Some(o) if !same_val(o, v) && !v.is_null() && rank(&c, a, authority) > rank(k, a, authority) => {
                                     conflicts.push(format!("{kind} {} vs {}: {a} = {v} kept over {o} (authority)", c.key(), k.key()));
                                     k.attrs.insert(a.clone(), v.clone());
+                                    took.push(a.clone());
                                 }
-                                Some(o) if o != v && !o.is_null() && !v.is_null() => {
+                                Some(o) if !same_val(o, v) && !o.is_null() && !v.is_null() => {
                                     conflicts.push(format!("{kind} {} vs {}: {a} = {o} kept over {v}", k.key(), c.key()));
                                 }
                                 _ => {}
+                            }
+                        }
+                        // carry `estimated` markers only for attributes actually taken from this claim
+                        if whole && !took.is_empty() {
+                            if let Some(est) = c.attrs.get("estimated").and_then(|v| v.as_array()) {
+                                let kept_est: Vec<serde_json::Value> = est.iter().filter(|x| x.as_str().is_some_and(|s| took.iter().any(|t| t == s))).cloned().collect();
+                                if !kept_est.is_empty() {
+                                    let arr = k.attrs.entry("estimated".into()).or_insert_with(|| serde_json::json!([]));
+                                    if let Some(v) = arr.as_array_mut() {
+                                        for e in kept_est {
+                                            if !v.contains(&e) {
+                                                v.push(e);
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                         k.attrs.entry("also_from".into()).or_insert_with(|| serde_json::json!([])).as_array_mut().map(|v| v.push(serde_json::json!(c.key())));
@@ -305,5 +337,30 @@ mod tests {
         assert!(types.contains(&"waste_basket"));
         assert!(types.contains(&"bench"));
         assert!(ledger.conflicts.is_empty());
+    }
+
+    #[test]
+    fn numeric_string_equals_json_number_and_estimated_scopes_to_taken_attrs() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let mut reg = claim("reg", "1", 55, 0.0, "apartments");
+        reg.attrs.insert("levels".into(), json!("6"));
+        reg.attrs.insert("height".into(), json!("20"));
+        let mut ov = claim("ov", "1", 40, 0.0, "apartments");
+        ov.attrs.insert("levels".into(), json!(6));
+        ov.attrs.insert("height".into(), json!(20.0));
+        let mut dbsm = claim("dbsm", "1", 15, 0.0, "apartments");
+        dbsm.attrs.insert("height".into(), json!(12.0));
+        dbsm.attrs.insert("estimated".into(), json!(["height"]));
+        let mut ledger = Ledger::default();
+        let out = fuse(vec![reg, ov, dbsm], &BTreeMap::new(), &mut ledger);
+        let b = &out.get("building")[0];
+        assert_eq!(b.f("levels"), Some(6.0));
+        assert_eq!(b.f("height"), Some(20.0));
+        // estimated must NOT be copied for height since reg already stated height
+        assert!(b.attrs.get("estimated").is_none());
+        // only the real height disagreement (20 vs 12) logs a conflict, not "6" vs 6 or "20" vs 20.0
+        assert_eq!(ledger.conflicts.len(), 1);
+        assert!(ledger.conflicts[0].contains("height"));
     }
 }

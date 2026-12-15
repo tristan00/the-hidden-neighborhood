@@ -26,7 +26,10 @@ struct Columns {
     auth: String,
     status: String,
     provider: String,
-    /// download URLs in order of preference (the first present is used)
+    /// keyless mirror URL column (used even when the agency's own URL needs authentication)
+    #[serde(default)]
+    mirror: Option<String>,
+    /// download URLs in order of preference (used when `auth` is keyless)
     urls: Vec<String>,
     min_lat: String,
     max_lat: String,
@@ -70,19 +73,25 @@ fn candidates(p: &Params, text: &str, lat: f64, lon: f64) -> Result<Vec<Feed>> {
     let t = Table::new(text)?;
     let c = &p.columns;
     let (id, ty, auth, st, prov) = (t.need(&c.id)?, t.need(&c.data_type)?, t.need(&c.auth)?, t.need(&c.status)?, t.need(&c.provider)?);
+    let mirror = c.mirror.as_deref().map(|u| t.need(u)).transpose()?;
     let urls: Vec<usize> = c.urls.iter().map(|u| t.need(u)).collect::<Result<_>>()?;
     let bx: Vec<usize> = [&c.min_lat, &c.max_lat, &c.min_lon, &c.max_lon].iter().map(|k| t.need(k)).collect::<Result<_>>()?;
     let mut out: Vec<Feed> = vec![];
     for r in t {
-        if at(&r, ty) != p.data_type || !p.keyless.iter().any(|k| k == at(&r, auth)) || p.skip_status.iter().any(|s| s == at(&r, st)) {
+        if at(&r, ty) != p.data_type || p.skip_status.iter().any(|s| s == at(&r, st)) {
             continue;
         }
+        let keyless = p.keyless.iter().any(|k| k == at(&r, auth));
+        let url = mirror
+            .map(|i| at(&r, i))
+            .filter(|u| u.starts_with("http"))
+            .or_else(|| keyless.then(|| urls.iter().map(|&i| at(&r, i)).find(|u| u.starts_with("http"))).flatten());
+        let Some(url) = url else { continue };
         let v: Vec<f64> = bx.iter().filter_map(|&i| at(&r, i).parse().ok()).collect();
         let [s, n, w, e] = v[..] else { continue };
         if !(s <= lat && lat <= n && w <= lon && lon <= e) || n - s > p.max_span_deg || e - w > p.max_span_deg {
             continue;
         }
-        let Some(url) = urls.iter().map(|&i| at(&r, i)).find(|u| u.starts_with("http")) else { continue };
         if !out.iter().any(|f| f.url == url) {
             out.push(Feed { id: at(&r, id).to_string(), provider: at(&r, prov).to_string(), url: url.to_string(), area: (n - s) * (e - w) });
         }
@@ -154,4 +163,39 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         return Ok(Got::Nothing(note));
     }
     Ok(Got::Claims(claims, hit, note))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mirror_url_used_even_when_direct_url_requires_auth() {
+        let p: Params = serde_json::from_value(json!({
+            "catalogue": "",
+            "data_type": "gtfs",
+            "keyless": ["", "0"],
+            "skip_status": ["inactive"],
+            "max_span_deg": 5.0,
+            "max_feed_bytes": 1000000,
+            "max_table_bytes": 1000000,
+            "max_feeds": 4,
+            "pad_m": 100.0,
+            "columns": {
+                "id": "id", "data_type": "dt", "auth": "auth", "status": "st", "provider": "prov",
+                "mirror": "latest", "urls": ["direct"],
+                "min_lat": "s", "max_lat": "n", "min_lon": "w", "max_lon": "e"
+            }
+        }))
+        .unwrap();
+        let csv = "id,dt,auth,st,prov,latest,direct,s,n,w,e\n\
+                   1,gtfs,1,active,AuthWithMirror,https://mirror.example/1.zip,https://auth.example/1.zip,41.0,42.0,-5.0,-4.0\n\
+                   2,gtfs,1,active,AuthNoMirror,,https://auth.example/2.zip,41.0,42.0,-5.0,-4.0\n\
+                   3,gtfs,0,active,KeylessDirect,,https://open.example/3.zip,41.0,42.0,-5.0,-4.0\n";
+        let feeds = candidates(&p, csv, 41.5, -4.5).unwrap();
+        let ids: Vec<&str> = feeds.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(ids, vec!["1", "3"]);
+        assert_eq!(feeds[0].url, "https://mirror.example/1.zip");
+        assert_eq!(feeds[1].url, "https://open.example/3.zip");
+    }
 }

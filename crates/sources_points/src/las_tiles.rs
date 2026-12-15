@@ -76,13 +76,16 @@ enum Tiles {
         member: Option<String>,
     },
     /// tiles named by their place on a grid (origin 0, 0) in the points' coordinates; templates
-    /// read `x` and `y` (the tile's south-west corner) and `letters` (see `Letters`)
+    /// read `x`, `y` (south-west corner), `x1`, `y1` (north-east corner), `letters` (see `Letters`)
+    /// and `sheet` (when `sheet_boxes` names a table of `[name, minx, miny, maxx, maxy]` boxes)
     Grid {
         /// tile width and height in the points' units
         size: [f64; 2],
         name: String,
         #[serde(default)]
         letters: Option<Letters>,
+        #[serde(default)]
+        sheet_boxes: Option<String>,
         /// where tiles are published, most wanted first: a tile is read from the first that lists it
         editions: Vec<Edition>,
     },
@@ -111,11 +114,21 @@ struct Edition {
     /// a file name in the listing sits between these
     open: String,
     close: String,
-    /// the listed file that is the tile starts with `prefix` and ends with `suffix` (templates)
+    /// the listed file that is the tile starts with `prefix`, ends with `suffix` and (if non-empty) contains `contains` (templates)
     prefix: String,
     suffix: String,
+    #[serde(default)]
+    contains: String,
     /// the file's url (template; `key` is the listed name)
     url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SheetBoxes {
+    #[allow(dead_code)]
+    source: String,
+    boxes: Vec<(String, f64, f64, f64, f64)>,
 }
 
 
@@ -133,36 +146,59 @@ fn letters(l: &Letters, x: f64, y: f64) -> Result<String> {
     Ok(out)
 }
 
-fn from_grid(cache: &std::path::Path, size: [f64; 2], name: &str, lt: &Option<Letters>, editions: &[Edition], b: [f64; 4]) -> Result<(BTreeMap<String, Tile>, Vec<String>)> {
+fn from_grid(cache: &std::path::Path, size: [f64; 2], name: &str, lt: &Option<Letters>, sheet_boxes: &Option<String>, editions: &[Edition], b: [f64; 4]) -> Result<(BTreeMap<String, Tile>, Vec<String>)> {
+    let boxes: Option<Vec<(String, f64, f64, f64, f64)>> = match sheet_boxes {
+        Some(rel) => {
+            let path = map::defs::root().join(rel);
+            let sb: SheetBoxes = serde_json::from_slice(&std::fs::read(&path).with_context(|| path.display().to_string())?)?;
+            Some(sb.boxes)
+        }
+        None => None,
+    };
     let mut tiles = BTreeMap::new();
     let mut missing = vec![];
     let mut y = (b[1] / size[1]).floor() * size[1];
     while y < b[3] {
         let mut x = (b[0] / size[0]).floor() * size[0];
         while x < b[2] {
+            let (x1, y1) = (x + size[0], y + size[1]);
             let lets = lt.as_ref().map(|l| letters(l, x + size[0] / 2.0, y + size[1] / 2.0)).transpose()?;
-            let at = |k: &str| -> Option<Value> {
+            let sheets: Vec<Option<String>> = match &boxes {
+                Some(bs) => bs.iter().filter(|(_, x0, y0, bx1, by1)| *bx1 >= x && *x0 <= x1 && *by1 >= y && *y0 <= y1).map(|(s, ..)| Some(s.clone())).collect(),
+                None => vec![None],
+            };
+            let at = |sheet: &Option<String>, k: &str| -> Option<Value> {
                 match k {
                     "x" => Some(x.into()),
                     "y" => Some(y.into()),
+                    "x1" => Some(x1.into()),
+                    "y1" => Some(y1.into()),
                     "letters" => lets.clone().map(Value::from),
+                    "sheet" => sheet.clone().map(Value::from),
                     _ => None,
                 }
             };
-            let nm = fill(name, &at)?;
-            let named = |k: &str| if k == "name" { Some(Value::from(nm.clone())) } else { at(k) };
+            let nm = fill(name, &|k| at(&None, k))?;
             let mut found = None;
-            for ed in editions {
-                let list = fill(&ed.list, &named)?;
-                let (body, _) = net::cached_page(&cache.join(format!("list_{}.txt", net::hash8(&list))), || net::get(&list))?;
-                let text = String::from_utf8_lossy(&body);
-                let (pre, suf) = (fill(&ed.prefix, &named)?, fill(&ed.suffix, &named)?);
-                let listed = text.split(ed.open.as_str()).skip(1).filter_map(|s| s.split(ed.close.as_str()).next()).filter(|k| k.starts_with(&pre) && k.ends_with(&suf)).max();
-                if let Some(k) = listed {
-                    let key = k.to_string();
-                    let url = fill(&ed.url, &|v: &str| if v == "key" { Some(Value::from(key.clone())) } else { named(v) })?;
-                    found = Some(Tile { url, member: String::new(), edition: ed.label.clone() });
-                    break;
+            'ed: for ed in editions {
+                for sh in &sheets {
+                    let named = |k: &str| if k == "name" { Some(Value::from(nm.clone())) } else { at(sh, k) };
+                    let list = fill(&ed.list, &named)?;
+                    let (body, _) = net::cached_page(&cache.join(format!("list_{}.txt", net::hash8(&list))), || net::get(&list))?;
+                    let text = String::from_utf8_lossy(&body);
+                    let (pre, suf, mid) = (fill(&ed.prefix, &named)?, fill(&ed.suffix, &named)?, fill(&ed.contains, &named)?);
+                    let listed = text
+                        .split(ed.open.as_str())
+                        .skip(1)
+                        .filter_map(|s| s.split(ed.close.as_str()).next())
+                        .filter(|k| k.starts_with(&pre) && k.ends_with(&suf) && (mid.is_empty() || k.contains(&mid)))
+                        .max();
+                    if let Some(k) = listed {
+                        let key = k.to_string();
+                        let url = fill(&ed.url, &|v: &str| if v == "key" { Some(Value::from(key.clone())) } else { named(v) })?;
+                        found = Some(Tile { url, member: String::new(), edition: ed.label.clone() });
+                        break 'ed;
+                    }
                 }
             }
             match found {
@@ -208,7 +244,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let b = box_in(&grid, &p.crs, ll, &cache)?;
     let (tiles, missing) = match &p.tiles {
         Tiles::Features { url, max_pages, key, edition, href, asset_suffix, member } => (from_features(&cache, url, *max_pages, key, edition, href, asset_suffix, member, ll)?, vec![]),
-        Tiles::Grid { size, name, letters, editions } => from_grid(&cache, *size, name, letters, editions, b)?,
+        Tiles::Grid { size, name, letters, sheet_boxes, editions } => from_grid(&cache, *size, name, letters, sheet_boxes, editions, b)?,
         Tiles::Sheets(s) => (crate::sheets::tiles(s, b)?, vec![]),
     };
     if tiles.is_empty() {

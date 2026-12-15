@@ -55,6 +55,9 @@ struct Prop {
     /// "year": the year of a point in time; else the value itself
     #[serde(default)]
     take: Option<String>,
+    /// required Wikidata unit QID for a quantity (e.g. "Q11573" for metres); others are skipped
+    #[serde(default)]
+    unit: Option<String>,
     /// put before a text value (e.g. "#" before a hex colour)
     #[serde(default)]
     prefix: String,
@@ -66,7 +69,15 @@ fn statement_value(dv: &Value, pr: &Prop) -> Option<Value> {
     let v = &dv["value"];
     match dv["type"].as_str()? {
         "wikibase-entityid" => v["id"].as_str().map(|q| Value::String(q.to_string())),
-        "quantity" => v["amount"].as_str().and_then(|a| a.trim_start_matches('+').parse::<f64>().ok()).map(|x| serde_json::json!(x)),
+        "quantity" => {
+            if let Some(u) = &pr.unit {
+                let got = v["unit"].as_str().unwrap_or("");
+                if !got.ends_with(&format!("/{u}")) && got != u {
+                    return None;
+                }
+            }
+            v["amount"].as_str().and_then(|a| a.trim_start_matches('+').parse::<f64>().ok()).map(|x| serde_json::json!(x))
+        }
         "time" => {
             let t = v["time"].as_str()?;
             if pr.take.as_deref() == Some("year") {
@@ -245,4 +256,18 @@ pub fn fetch(m: &Manifest, _proj: &Proj, _half: f64, given: &[Claim]) -> Result<
         return Ok(Got::Nothing(note));
     }
     Ok(Got::Claims(claims, hit, note))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quantity_unit_filter_accepts_matching_unit_and_skips_others() {
+        let pr = Prop { var: "height".into(), prop: Some("P2048".into()), lang: None, take: None, unit: Some("Q11573".into()), prefix: String::new() };
+        let metres = serde_json::json!({"type": "quantity", "value": {"amount": "+42.5", "unit": "http://www.wikidata.org/entity/Q11573"}});
+        let feet = serde_json::json!({"type": "quantity", "value": {"amount": "+140", "unit": "http://www.wikidata.org/entity/Q3710"}});
+        assert_eq!(statement_value(&metres, &pr), Some(serde_json::json!(42.5)));
+        assert_eq!(statement_value(&feet, &pr), None);
+    }
 }

@@ -35,6 +35,9 @@ max_crown = 24.0
 smooth = 1.0
 spacing_per_height = 0.3
 min_crown = 1.5
+# even narrow fastigiate conifers (Italian cypress, Cupressus sempervirens, UF/IFAS ST-219: 12-18 m
+# tall by 1.5-2.5 m wide) have crown/height >= 0.12; narrower high spikes are poles, cranes, or wall rims
+min_crown_per_height = 0.12
 # lowest return above the ground, and ground returns, per cell (tools/ept_raster.py bands)
 base = ["lidar", "low", "ground"]
 # a base is measured when at least half of the crown's cells have pulses reaching the ground: else

@@ -27,8 +27,8 @@
    "auth": "urls.authentication_type",
    "status": "status",
    "provider": "provider",
+   "mirror": "urls.latest",
    "urls": [
-    "urls.latest",
     "urls.direct_download"
    ],
    "min_lat": "location.bounding_box.minimum_latitude",
