@@ -628,7 +628,7 @@ fn noise(sim: &mut Sim, i: usize, db: f64, cue: &'static str) {
 
 /// tip thing k over (a loud knock; its lid no longer holds)
 fn tip(sim: &mut Sim, i: usize, k: usize) -> bool {
-    let d = &def().thing[&sim.things[k].kind];
+    let d = sim.thing_defs[k];
     if !d.tips || sim.things[k].tipped || sim.agents[i].body.t.mass < def().tip_kg {
         return false;
     }
@@ -759,10 +759,10 @@ pub fn eat(sim: &mut Sim, i: usize, k: usize) -> bool {
     if !get_at(sim, i, k, true) {
         return false;
     }
-    let d = &def().thing[&sim.things[k].kind];
+    let kcal = sim.thing_defs[k].kcal;
     sim.things[k].food -= 1;
     let t = sim.agents[i].body.t.clone();
-    sim.agents[i].vitals.eat(&t, d.kcal);
+    sim.agents[i].vitals.eat(&t, kcal);
     sim.agents[i].next_eat = sim.now() + def().eat_cooldown_s;
     let s = format!("{} eats from {} {k}", sim.agents[i].name, sim.things[k].kind);
     sim.note(s);
@@ -860,14 +860,16 @@ pub fn restock(sim: &mut Sim) {
     let first = sim.last_restock_day == i64::MIN;
     sim.last_restock_day = day;
     let share = def().restock_share;
-    let sparse_ground = sim.things.iter().filter(|t| matches!(t.kind.as_str(), "shrub_forage" | "garden_bed")).count() > 16;
+    let sparse_ground = sim.food_things.iter().filter(|&&idx| matches!(sim.things[idx].kind.as_str(), "shrub_forage" | "garden_bed")).count() > 16;
     let ground_share = def().ground_forage_share;
-    for (idx, t) in sim.things.iter_mut().enumerate() {
+    for k in 0..sim.food_things.len() {
+        let idx = sim.food_things[k];
+        let max = sim.thing_defs[idx].portions;
+        let t = &mut sim.things[idx];
         if t.last_restock == day {
             continue;
         }
         t.last_restock = day;
-        let max = def().thing[&t.kind].portions;
         if sparse_ground && matches!(t.kind.as_str(), "shrub_forage" | "garden_bed") {
             let h = ((idx as u64).wrapping_mul(2654435761) ^ (day as u64).wrapping_mul(11400714819323198485) ^ sim.spec.seed) % 100;
             if (h as f64) < ground_share * 100.0 && max > 0 {

@@ -81,7 +81,7 @@ pub fn islands(w: &World, a: &Areas) -> (Vec<MultiPolygon>, usize, usize) {
             }
             let side = |l: &[P], s: usize, from: f64, to: f64| if s == 0 { gx::strip(l, to, -from) } else { gx::strip(l, -from, to) };
             let m = gx::inter(&side(&e.pts, se, e.hw[se], gap), &side(&f.pts, sf_, f.hw[sf_], gap));
-            let m = gx::clean(gx::minus(&m, &w.net.carriage));
+            let m = gx::clean(gx::minus(&m, &gx::parts_near(&w.net.carriage, &m)));
             if m.unsigned_area() > 0.0 {
                 out.push(m);
                 medians += 1;
@@ -93,60 +93,86 @@ pub fn islands(w: &World, a: &Areas) -> (Vec<MultiPolygon>, usize, usize) {
 
 /// sidewalk pieces carried across side streets' mouths
 pub fn continuous(w: &World, a: &Areas) -> MultiPolygon {
+    use rayon::prelude::*;
     let crossings: Vec<P> = a.crossing_kinds.iter().flat_map(|k| w.facts.get(k).iter()).filter_map(|c| c.point().or_else(|| c.line().map(|l| gx::along(l, gx::length(l) / 2.0).0))).collect();
     let side: Vec<MultiPolygon> = w.net.edges.iter().filter(|e| matches(Some(&w.map.streets[e.street].class), &a.side_classes)).map(|e| gx::strip(&e.pts, e.hw[0], e.hw[1])).collect();
     let side = gx::inter(&gx::union_all(&side), &w.net.carriage);
-    let mut out = vec![];
-    for c in w.facts.get(&a.sidewalk_kind) {
-        let Some(l) = c.line() else { continue };
-        let width = c.f("width").unwrap_or(a.sidewalk_width);
-        let over = gx::clean(gx::inter(&gx::strip(l, width / 2.0, width / 2.0), &side));
-        for p in over.0 {
-            let centre = geo::Centroid::centroid(&p).map(|c| c.0);
-            if centre.is_some_and(|q| !crossings.iter().any(|x| gx::dist(*x, q) <= a.crossing_reach)) {
-                out.push(MultiPolygon::new(vec![p]));
+    let out: Vec<MultiPolygon> = w
+        .facts
+        .get(&a.sidewalk_kind)
+        .par_iter()
+        .flat_map_iter(|c| {
+            let mut local = vec![];
+            let Some(l) = c.line() else { return local };
+            let width = c.f("width").unwrap_or(a.sidewalk_width);
+            let strip = gx::strip(l, width / 2.0, width / 2.0);
+            let near_side = gx::parts_near(&side, &strip);
+            if near_side.0.is_empty() {
+                return local;
             }
-        }
-    }
+            let over = gx::clean(gx::inter(&strip, &near_side));
+            for p in over.0 {
+                let centre = geo::Centroid::centroid(&p).map(|c| c.0);
+                if centre.is_some_and(|q| !crossings.iter().any(|x| gx::dist(*x, q) <= a.crossing_reach)) {
+                    local.push(MultiPolygon::new(vec![p]));
+                }
+            }
+            local
+        })
+        .collect();
     gx::clean(gx::union_all(&out))
 }
 
 /// the gap between a sidewalk's outer edge and the shopfront walls behind it, where paved or hidden
 pub fn shopfront(w: &World, a: &Areas) -> MultiPolygon {
+    use rayon::prelude::*;
     let mut idx = gx::SegIndex::new();
     for (i, b) in w.bld.iter().enumerate() {
         if matches(Some(&b.b.kind), &a.shop_kinds) {
             idx.add_mp(&b.poly, i);
         }
     }
-    let mut out = vec![];
-    for e in &w.net.edges {
-        let total = gx::length(&e.pts);
-        let n = (total / a.shop_step).ceil().max(1.0) as usize;
-        for s in 0..2 {
-            if e.walk[s] <= 0.0 {
-                continue;
-            }
-            let sg = if s == 0 { 1.0 } else { -1.0 };
-            for k in 0..n {
-                let (p0, t) = gx::along(&e.pts, total * k as f64 / n as f64);
-                let p1 = gx::along(&e.pts, total * (k + 1) as f64 / n as f64).0;
-                let ray = gx::mul(gx::perp(t), sg);
-                let from = gx::add(p0, gx::mul(ray, e.outer(s)));
-                let Some((g, _)) = idx.ray(from, ray, a.shop_gap) else { continue };
-                if g <= 0.0 {
+    let out: Vec<MultiPolygon> = w
+        .net
+        .edges
+        .par_iter()
+        .flat_map_iter(|e| {
+            let mut local = vec![];
+            let total = gx::length(&e.pts);
+            let n = (total / a.shop_step).ceil().max(1.0) as usize;
+            for s in 0..2 {
+                if e.walk[s] <= 0.0 {
                     continue;
                 }
-                let piece = if s == 0 { gx::strip(&[p0, p1], e.outer(s) + g, -e.outer(s)) } else { gx::strip(&[p0, p1], -e.outer(s), e.outer(s) + g) };
-                let piece = gx::minus(&piece, &w.net.outer);
-                let (shares, cells) = w.cover.as_ref().map(|c| c.shares(&piece)).unwrap_or_default();
-                let share = |pat: &str| shares.iter().filter(|(c, _)| matches(Some(c), pat)).map(|(_, v)| v).sum::<f64>();
-                if cells > 0 && share(&a.paved_cover) > share(&a.plants_cover) {
-                    out.push(piece);
+                let sg = if s == 0 { 1.0 } else { -1.0 };
+                for k in 0..n {
+                    let (p0, t) = gx::along(&e.pts, total * k as f64 / n as f64);
+                    let p1 = gx::along(&e.pts, total * (k + 1) as f64 / n as f64).0;
+                    let ray = gx::mul(gx::perp(t), sg);
+                    let from = gx::add(p0, gx::mul(ray, e.outer(s)));
+                    let Some((g, _)) = idx.ray(from, ray, a.shop_gap) else { continue };
+                    if g <= 0.0 {
+                        continue;
+                    }
+                    let piece = if s == 0 { gx::strip(&[p0, p1], e.outer(s) + g, -e.outer(s)) } else { gx::strip(&[p0, p1], -e.outer(s), e.outer(s) + g) };
+                    let piece = gx::minus(&piece, &gx::parts_near(&w.net.outer, &piece));
+                    if piece.0.is_empty() {
+                        continue;
+                    }
+                    let (shares, cells) = w.cover.as_ref().map(|c| c.shares(&piece)).unwrap_or_default();
+                    let share = |pat: &str| shares.iter().filter(|(c, _)| matches(Some(c), pat)).map(|(_, v)| v).sum::<f64>();
+                    if cells > 0 && share(&a.paved_cover) > share(&a.plants_cover) {
+                        local.push(piece);
+                    }
                 }
             }
-        }
+            local
+        })
+        .collect();
+    if out.is_empty() {
+        return MultiPolygon(vec![]);
     }
+    let merged = gx::union_all(&out);
     let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
-    gx::clean(gx::minus(&gx::union_all(&out), &blds))
+    gx::clean(gx::minus(&merged, &gx::parts_near(&blds, &merged)))
 }

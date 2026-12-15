@@ -13,7 +13,7 @@ use super::{rect, shape, Found};
 use map::gx::P;
 use map::grid::Mask;
 use observe::world::World;
-use geo::{Contains, Intersects};
+use geo::Contains;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -127,10 +127,16 @@ pub(super) fn raised(w: &World, d: &Raised) -> Result<Vec<Found>, String> {
     for l in &w.lots {
         lots.fill(&l.poly, true);
     }
-    let blds = map::gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
-    lots.fill(&geo::Buffer::buffer(&blds, d.building_gap), false);
     let mut bm = Mask::like(&lots);
-    bm.fill(&blds, true);
+    let bld_bbs: Vec<Option<geo::Rect>> = w
+        .bld
+        .iter()
+        .map(|b| {
+            bm.fill(&b.poly, true);
+            lots.fill(&geo::Buffer::buffer(&b.poly, d.building_gap), false);
+            geo::BoundingRect::bounding_rect(&b.poly)
+        })
+        .collect();
     let mut m = Mask::like(&lots);
     for k in 0..m.v.len() {
         let v = h[k] as f64;
@@ -167,7 +173,8 @@ pub(super) fn raised(w: &World, d: &Raised) -> Result<Vec<Found>, String> {
             continue;
         }
         let outline = rect(&s);
-        if blds.intersects(&outline) && blds.contains(&geo::Point(s.c)) {
+        let pt = geo::Point(s.c);
+        if w.bld.iter().zip(&bld_bbs).any(|(b, bb)| bb.is_some_and(|r| s.c.x >= r.min().x && s.c.x <= r.max().x && s.c.y >= r.min().y && s.c.y <= r.max().y) && b.poly.contains(&pt)) {
             continue;
         }
         if !on_ground(cv, h, &bm, &outline, d) {

@@ -58,6 +58,10 @@ pub struct Traffic {
     next: Vec<f64>,
     route_bb: Vec<[f64; 4]>,
     route_len: Vec<f64>,
+    /// precomputed cumulative arc-length per route vertex for O(log L) `place` and single-pass `closest_with_s`
+    route_cum: Vec<Vec<f64>>,
+    /// O(1) resolved Kind definition per route (eliminates per-tick BTreeMap string lookups)
+    route_kind: Vec<&'static Kind>,
 }
 
 /// interaction between a moving vehicle and an outdoor body
@@ -72,6 +76,7 @@ pub struct TrafficEvent {
 
 impl Traffic {
     pub fn new(routes: &[Route]) -> Traffic {
+        let kinds = &def().kind;
         let route_bb = routes
             .iter()
             .map(|r| {
@@ -79,8 +84,25 @@ impl Traffic {
                 [lo[0], lo[1], hi[0], hi[1]]
             })
             .collect();
-        let route_len = routes.iter().map(|r| geom::line_length(&r.line)).collect();
-        Traffic { routes: routes.to_vec(), vehicles: vec![], next_id: 0, next: vec![0.0; routes.len()], route_bb, route_len }
+        let mut route_cum = Vec::with_capacity(routes.len());
+        let mut route_len = Vec::with_capacity(routes.len());
+        let mut route_kind = Vec::with_capacity(routes.len());
+        for r in routes {
+            let mut cum = Vec::with_capacity(r.line.len());
+            let mut acc = 0.0;
+            if !r.line.is_empty() {
+                cum.push(0.0);
+                for w in r.line.windows(2) {
+                    acc += geom::dist(w[0], w[1]);
+                    cum.push(acc);
+                }
+            }
+            route_len.push(acc);
+            route_cum.push(cum);
+            let k = kinds.get(&r.kind).unwrap_or_else(|| panic!("vehicle kind {} is not in defs/sim/traffic.toml", r.kind));
+            route_kind.push(k);
+        }
+        Traffic { routes: routes.to_vec(), vehicles: vec![], next_id: 0, next: vec![0.0; routes.len()], route_bb, route_len, route_cum, route_kind }
     }
 
     /// build traffic from scenario routes plus (when not bare) the busiest in-bounds game-layer flows
@@ -111,13 +133,29 @@ impl Traffic {
         Self::new(&routes)
     }
 
-    fn kind(&self, r: usize) -> &'static Kind {
-        def().kind.get(&self.routes[r].kind).unwrap_or_else(|| panic!("vehicle kind {} is not in defs/sim/traffic.toml", self.routes[r].kind))
-    }
-
-    /// where a vehicle is: front point, direction
+    /// where a vehicle is: front point, direction (O(log L) via precomputed cumulative lengths)
     pub fn place(&self, v: &Vehicle) -> (Pt, Pt) {
-        geom::along(&self.routes[v.route].line, v.s)
+        let line = &self.routes[v.route].line;
+        let cum = &self.route_cum[v.route];
+        if line.len() < 2 {
+            return (line.first().copied().unwrap_or([0.0, 0.0]), [1.0, 0.0]);
+        }
+        let s = v.s.max(0.0);
+        let idx = cum.partition_point(|&c| c < s);
+        if idx == 0 {
+            let d = geom::norm(geom::sub(line[1], line[0]));
+            return (line[0], d);
+        }
+        if idx >= line.len() {
+            let last = line.len() - 1;
+            let d = geom::norm(geom::sub(line[last], line[last - 1]));
+            return (line[last], d);
+        }
+        let prev = idx - 1;
+        let seg_len = cum[idx] - cum[prev];
+        let t = if seg_len > 0.0 { (s - cum[prev]) / seg_len } else { 0.0 };
+        let d = geom::norm(geom::sub(line[idx], line[prev]));
+        (geom::lerp(line[prev], line[idx], t), d)
     }
 
     /// one tick at local solar `hour`, `now` seconds into the run; returns startle / strike events
@@ -133,7 +171,7 @@ impl Traffic {
             if rate <= 0.0 || now < self.next[r] {
                 continue;
             }
-            let k = self.kind(r);
+            let k = self.route_kind[r];
             let clear = self.vehicles.iter().filter(|v| v.route == r).all(|v| v.s > k.size[0] + d.gap_m);
             if clear {
                 let id = self.next_id;
@@ -142,56 +180,73 @@ impl Traffic {
             }
             self.next[r] = now + crate::clock::Clock::hour_secs() / rate;
         }
+        if self.vehicles.is_empty() {
+            solids.dynamic.clear();
+            return events;
+        }
+        // gather active outdoor agents once instead of scanning away/indoor/sheltered agents per vehicle
+        let outdoor: Vec<(usize, Pt, f64, bool)> = agents
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.present && !b.sheltered && b.vitals.health > 0.0 && b.body.indoor.is_none())
+            .map(|(bi, b)| (bi, b.body.p, b.body.t.radius, b.body.t.person || b.body.t.mass >= 10.0))
+            .collect();
         // the Intelligent Driver Model, behind the next vehicle on the route or a large body / person
         let n = self.vehicles.len();
         let mut acc = vec![0.0; n];
         for (i, a) in acc.iter_mut().enumerate() {
             let v = &self.vehicles[i];
-            let k = self.kind(v.route);
+            let k = self.route_kind[v.route];
             let mut gap = f64::INFINITY;
             let mut dv = 0.0;
             for (j, o) in self.vehicles.iter().enumerate() {
                 if j != i && o.route == v.route && o.s > v.s {
-                    let g = o.s - self.kind(o.route).size[0] - v.s;
+                    let g = o.s - self.route_kind[o.route].size[0] - v.s;
                     if g < gap {
                         gap = g;
                         dv = v.v - o.v;
                     }
                 }
             }
-            let line = &self.routes[v.route].line;
-            let bb = self.route_bb[v.route];
-            let half_w = k.size[1] * 0.5;
-            for (bi, b) in agents.iter().enumerate() {
-                if !b.present || b.sheltered || b.vitals.health <= 0.0 || b.body.indoor.is_some() {
-                    continue;
-                }
-                let pad = half_w + b.body.t.radius;
-                let bp = b.body.p;
-                if bp[0] < bb[0] - pad || bp[0] > bb[2] + pad || bp[1] < bb[1] - pad || bp[1] > bb[3] + pad {
-                    continue;
-                }
-                let (q, _) = geom::line_closest(bp, line);
-                if geom::dist(q, bp) > pad {
-                    continue;
-                }
-                let s = s_along(line, bp);
-                let g = s - v.s - b.body.t.radius;
-                // drivers brake cleanly for people and large animals (dogs, badgers); smaller wild
-                // animals darting into traffic are startled and risk being clipped
-                if b.body.t.person || b.body.t.mass >= 10.0 {
-                    if g > 0.0 && g < d.look_m && g < gap {
-                        gap = g;
-                        dv = v.v;
+            if !outdoor.is_empty() {
+                let line = &self.routes[v.route].line;
+                let cum = &self.route_cum[v.route];
+                let bb = self.route_bb[v.route];
+                let half_w = k.size[1] * 0.5;
+                let (vfront, vdir) = self.place(v);
+                // cheap squared-distance pre-filter around the vehicle before polyline projection
+                let max_reach = d.look_m.max(k.size[0]) + half_w + 2.0;
+                let max_reach2 = max_reach * max_reach;
+                for &(bi, bp, radius, is_large) in &outdoor {
+                    let dx = bp[0] - vfront[0];
+                    let dy = bp[1] - vfront[1];
+                    if dx * dx + dy * dy > max_reach2 {
+                        continue;
                     }
-                }
-                let struck = v.v >= 2.5 && g <= 0.0 && g >= -(k.size[0] + b.body.t.radius);
-                let startled = !struck && !b.body.t.person && b.body.t.mass < 10.0 && v.v >= 2.0 && g > 0.0 && g < d.look_m;
-                if struck || startled {
-                    let (_, dir) = self.place(v);
-                    let side = geom::perp(dir);
-                    let sign = if geom::dot(geom::sub(bp, q), side) >= 0.0 { 1.0 } else { -1.0 };
-                    events.push(TrafficEvent { agent: bi, push: geom::mul(side, sign), struck });
+                    let pad = half_w + radius;
+                    if bp[0] < bb[0] - pad || bp[0] > bb[2] + pad || bp[1] < bb[1] - pad || bp[1] > bb[3] + pad {
+                        continue;
+                    }
+                    let (q, dist2, s) = closest_with_s(line, cum, bp);
+                    if dist2 > pad * pad {
+                        continue;
+                    }
+                    let g = s - v.s - radius;
+                    // drivers brake cleanly for people and large animals (dogs, badgers); smaller wild
+                    // animals darting into traffic are startled and risk being clipped
+                    if is_large {
+                        if g > 0.0 && g < d.look_m && g < gap {
+                            gap = g;
+                            dv = v.v;
+                        }
+                    }
+                    let struck = v.v >= 2.5 && g <= 0.0 && g >= -(k.size[0] + radius);
+                    let startled = !struck && !is_large && v.v >= 2.0 && g > 0.0 && g < d.look_m;
+                    if struck || startled {
+                        let side = geom::perp(vdir);
+                        let sign = if geom::dot(geom::sub(bp, q), side) >= 0.0 { 1.0 } else { -1.0 };
+                        events.push(TrafficEvent { agent: bi, push: geom::mul(side, sign), struck });
+                    }
                 }
             }
             let want = d.gap_m + v.v * d.headway_s + v.v * dv / (2.0 * (k.accel * k.brake).sqrt());
@@ -199,19 +254,19 @@ impl Traffic {
             *a = k.accel * (free - if gap.is_finite() { (want.max(0.0) / gap.max(f64::EPSILON)).powi(2) } else { 0.0 });
         }
         for (v, a) in self.vehicles.iter_mut().zip(acc) {
-            let k = def().kind.get(&self.routes[v.route].kind).expect("kind");
+            let k = self.route_kind[v.route];
             // hard braking is about twice the comfortable rate (IDM's comfortable 1.7-4 m/s2 against
             // the 8 m/s2 a car stops with on a dry road)
             let a = a.max(-k.brake * 2.0);
             v.v = (v.v + a * dt).max(0.0);
             v.s += v.v * dt;
         }
-        let routes = &self.routes;
+        let route_kind = &self.route_kind;
         let route_len = &self.route_len;
-        self.vehicles.retain(|v| v.s - def().kind[&routes[v.route].kind].size[0] < route_len[v.route]);
+        self.vehicles.retain(|v| v.s - route_kind[v.route].size[0] < route_len[v.route]);
         solids.dynamic.clear();
         for (i, v) in self.vehicles.iter().enumerate() {
-            let k = self.kind(v.route);
+            let k = self.route_kind[v.route];
             let (front, dir) = self.place(v);
             let back = geom::sub(front, geom::mul(dir, k.size[0]));
             let z = solids.ground(front);
@@ -231,18 +286,36 @@ impl Traffic {
     }
 }
 
-/// distance along a line of the point on it closest to p
-fn s_along(line: &[Pt], p: Pt) -> f64 {
-    let mut best = (f64::MAX, 0.0);
-    let mut walked = 0.0;
-    for w in line.windows(2) {
+/// closest point on `line` to `p`, its squared distance, and arc-length `s` along `line` in one pass
+fn closest_with_s(line: &[Pt], cum: &[f64], p: Pt) -> (Pt, f64, f64) {
+    let mut best_q = line.first().copied().unwrap_or([0.0, 0.0]);
+    let mut best_d2 = f64::INFINITY;
+    let mut best_s = 0.0;
+    for (idx, w) in line.windows(2).enumerate() {
         let (q, t) = geom::seg_closest(p, w[0], w[1]);
-        let l = geom::dist(w[0], w[1]);
-        let d = geom::dist(p, q);
-        if d < best.0 {
-            best = (d, walked + t * l);
+        let dx = p[0] - q[0];
+        let dy = p[1] - q[1];
+        let d2 = dx * dx + dy * dy;
+        if d2 < best_d2 {
+            best_d2 = d2;
+            best_q = q;
+            best_s = cum[idx] + t * (cum[idx + 1] - cum[idx]);
         }
-        walked += l;
     }
-    best.1
+    (best_q, best_d2, best_s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closest_with_s_matches_arc_length_across_segments() {
+        let line = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]];
+        let cum = [0.0, 10.0, 20.0];
+        let (q, d2, s) = closest_with_s(&line, &cum, [13.0, 4.0]);
+        assert!((q[0] - 10.0).abs() < 1e-9 && (q[1] - 4.0).abs() < 1e-9);
+        assert!((d2 - 9.0).abs() < 1e-9);
+        assert!((s - 14.0).abs() < 1e-9);
+    }
 }

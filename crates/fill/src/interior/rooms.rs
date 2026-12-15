@@ -303,14 +303,25 @@ fn merge_thin_slivers(pieces: &mut Vec<Piece>, min_thick: f64) {
         let per: f64 = m.0.iter().map(|q| Euclidean.length(q.exterior())).sum();
         per > 0.0 && (2.0 * a / per) < min_thick
     };
+    let mut bbs: Vec<[f64; 4]> = pieces.iter().map(|pc| geom::bbox(&pc.poly)).collect();
+    let mut slivers: Vec<bool> = pieces.iter().map(|pc| is_sliver(&pc.poly)).collect();
     let tol = 0.05;
     for i in 0..pieces.len() {
-        if !is_sliver(&pieces[i].poly) {
+        if !slivers[i] {
             continue;
         }
         let u_i = pieces[i].unit;
+        let bi = bbs[i];
         let best = (0..pieces.len())
-            .filter(|&j| j != i && !pieces[j].poly.0.is_empty() && !is_sliver(&pieces[j].poly))
+            .filter(|&j| {
+                j != i
+                    && !pieces[j].poly.0.is_empty()
+                    && !slivers[j]
+                    && bbs[j][2] + tol >= bi[0]
+                    && bi[2] + tol >= bbs[j][0]
+                    && bbs[j][3] + tol >= bi[1]
+                    && bi[3] + tol >= bbs[j][1]
+            })
             .filter_map(|j| {
                 let dist = Euclidean.distance(&pieces[i].poly, &pieces[j].poly);
                 (dist <= tol).then_some((j, pieces[j].unit == u_i, dist))
@@ -320,14 +331,18 @@ fn merge_thin_slivers(pieces: &mut Vec<Piece>, min_thick: f64) {
         if let Some(j) = best {
             let merged = gx::union_all(&[pieces[j].poly.clone(), pieces[i].poly.clone()]);
             if merged.0.len() == 1 {
+                bbs[j] = geom::bbox(&merged);
+                slivers[j] = is_sliver(&merged);
                 pieces[j].poly = merged;
                 pieces[i].poly = MultiPolygon(vec![]);
+                slivers[i] = false;
                 continue;
             }
         }
         // drop any remaining degenerate thin sliver that could not merge cleanly (a 1-20 cm
         // strip can never hold a room or door)
         pieces[i].poly = MultiPolygon(vec![]);
+        slivers[i] = false;
     }
     pieces.retain(|pc| !pc.poly.0.is_empty());
 }
@@ -389,22 +404,29 @@ fn units(pieces: Vec<Piece>, b: &Building, d: &Def, fp: &FloorPlans, p: &Params,
         shared.buffer_with_style(BufferStyle::new(p.sliver / 2.0).line_join(LineJoin::Bevel))
     };
     let mut out = vec![];
-    for pc in pieces {
-        if pc.kind != "unit" {
-            out.push(pc);
-            continue;
-        }
-        let u = pc.unit.unwrap_or_default();
-        let e = door_of(&pc.poly, &shared_near).unwrap_or_else(|| {
-            let bb = geom::bbox(&pc.poly);
-            [(bb[0] + bb[2]) / 2.0, bb[1]]
-        });
-        let w = programme::dwelling(geom::area(&pc.poly) * (1.0 - fp.kind(&d.corridor_kind)?.area_p50 / fp.dwelling.median_area), fp, d, b, u)?;
-        let usk = partition::skeleton(&pc.poly, Some(e), w.len(), p, false);
-        let (rooms, left) = partition::plan(&pc.poly, usk, Some(e), true, vec![], w, p, d, &d.corridor_kind);
-        t.left += left.len();
-        t.dwellings += 1;
-        out.extend(rooms.into_iter().map(|r| Piece { unit: Some(u), ..r }));
+    // cut dwellings in parallel so multi-unit mega-blocks work-steal across cores instead of straggling
+    let hall_share = fp.kind(&d.corridor_kind)?.area_p50 / fp.dwelling.median_area;
+    let res: Vec<(Vec<Piece>, usize, usize)> = pieces
+        .into_par_iter()
+        .map(|pc| -> Result<(Vec<Piece>, usize, usize)> {
+            if pc.kind != "unit" {
+                return Ok((vec![pc], 0, 0));
+            }
+            let u = pc.unit.unwrap_or_default();
+            let e = door_of(&pc.poly, &shared_near).unwrap_or_else(|| {
+                let bb = geom::bbox(&pc.poly);
+                [(bb[0] + bb[2]) / 2.0, bb[1]]
+            });
+            let w = programme::dwelling(geom::area(&pc.poly) * (1.0 - hall_share), fp, d, b, u)?;
+            let usk = partition::skeleton(&pc.poly, Some(e), w.len(), p, false);
+            let (rooms, left) = partition::plan(&pc.poly, usk, Some(e), true, vec![], w, p, d, &d.corridor_kind);
+            Ok((rooms.into_iter().map(|r| Piece { unit: Some(u), ..r }).collect(), left.len(), 1))
+        })
+        .collect::<Result<_>>()?;
+    for (pcs, left_n, dw_n) in res {
+        t.left += left_n;
+        t.dwellings += dw_n;
+        out.extend(pcs);
     }
     Ok(out)
 }
@@ -414,7 +436,16 @@ fn units(pieces: Vec<Piece>, b: &Building, d: &Def, fp: &FloorPlans, p: &Params,
 pub(super) fn walls(rooms: &[Room], outline: &MultiPolygon) -> Vec<[Pt; 2]> {
     let tol = 1.0 / map::units::decimal_scale(gx::gd().decimals);
     let rings: Vec<&Vec<Pt>> = rooms.iter().flat_map(|r| r.rings.iter()).collect();
-    let corners: Vec<Pt> = rings.iter().flat_map(|r| r.iter().copied()).collect();
+    let key = |p: Pt| ((p[0] / tol).round() as i64, (p[1] / tol).round() as i64);
+    let mut corner_keys = map::gx::GridMap::default();
+    let mut corners: Vec<Pt> = Vec::new();
+    for r in &rings {
+        for &p in r.iter() {
+            if corner_keys.insert(key(p), ()).is_none() {
+                corners.push(p);
+            }
+        }
+    }
     let border: Vec<([f64; 4], Vec<gx::P>)> = gx::rings_of(outline)
         .iter()
         .map(|r| {
@@ -423,7 +454,6 @@ pub(super) fn walls(rooms: &[Room], outline: &MultiPolygon) -> Vec<[Pt; 2]> {
             (bb, pts)
         })
         .collect();
-    let key = |p: Pt| ((p[0] / tol).round() as i64, (p[1] / tol).round() as i64);
     let mut seen = BTreeSet::new();
     let mut out = vec![];
     for r in rings {

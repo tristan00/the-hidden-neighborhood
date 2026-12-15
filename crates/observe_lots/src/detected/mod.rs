@@ -128,14 +128,19 @@ fn share_in(a: &MultiPolygon, b: &MultiPolygon) -> f64 {
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("detected")?;
-    let mut all: Vec<Found> = vec![];
-    for det in &d.detector {
-        let (name, got) = match det {
+    use rayon::prelude::*;
+    let results: Vec<(String, Result<Vec<Found>, String>)> = d
+        .detector
+        .par_iter()
+        .map(|det| match det {
             Detector::Claims(c) => (format!("{} from tags and registers", c.kind), Ok(claims::find(w, c))),
             Detector::Colour(c) => (format!("{} by colour in the {}", c.kind, c.raster), imagery::colour(w, c)),
             Detector::Class(c) => (format!("{} by the {} class {}", c.kind, c.layer, c.class), imagery::class(w, c)),
             Detector::Raised(c) => (format!("{} by shape in the lidar's heights", c.kind), lidar::raised(w, c)),
-        };
+        })
+        .collect();
+    let mut all: Vec<Found> = vec![];
+    for (name, got) in results {
         match got {
             Ok(v) => {
                 w.ledger.observe(&format!("detected {name}"), v.len());

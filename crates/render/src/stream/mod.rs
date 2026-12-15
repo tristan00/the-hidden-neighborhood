@@ -3,6 +3,7 @@
 //! the chunk's centre (vertices near their origin keep f32 precision across the map). In the window
 //! each chunk also has simplified tiers drawn by distance; offline frames draw full detail only.
 
+pub mod interiors;
 pub mod lod;
 mod pack;
 pub mod stats;
@@ -74,7 +75,7 @@ pub fn pieces(map: &Map, game: Option<&map::game::GameLayer>, defs: &Defs, w: &D
     let skip_ref = &skip;
     let (ground_res, buildings_res, plants_res, things_res, game_res) = std::thread::scope(|s| {
         let tg = s.spawn(move || render_ground::pieces_in(map, g, dry));
-        let tb = s.spawn(move || render_buildings::pieces_in(map, g, Some(year)));
+        let tb = s.spawn(move || if live { render_buildings::exterior_pieces_in(map, g, Some(year)) } else { render_buildings::pieces_in(map, g, Some(year)) });
         let tp = s.spawn(move || if trees { render_plants::pieces_in_season(map, g, season) } else { render_plants::shrub_pieces(map, g, season) });
         let tt = s.spawn(move || render_things::pieces_except(map, g, skip_ref));
         let tgm = game.map(|game| s.spawn(move || render_things::game_pieces(game, g)));
@@ -293,7 +294,7 @@ fn tangents(m: &Tris) -> Vec<[f32; 4]> {
     out
 }
 
-fn vertices(mut m: Tris, sky: Option<&[f32]>) -> pack::Vertices {
+fn vertices_with(mut m: Tris, sky: Option<&[f32]>, default_sky: f32) -> pack::Vertices {
     let lut = srgb_lut();
     let tg = tangents(&m);
     // to_bevy([x, y, z]) == [x, z, -y], applied in place so positions/normals/uvs/wear aren't cloned
@@ -308,14 +309,14 @@ fn vertices(mut m: Tris, sky: Option<&[f32]>) -> pack::Vertices {
         m.normals.par_iter_mut().for_each(to_bevy_in_place);
         match sky {
             Some(s) => m.colours.par_iter().zip(s.par_iter()).map(|(c, &a)| rgb(c, a)).collect(),
-            None => m.colours.par_iter().map(|c| rgb(c, 1.0)).collect(),
+            None => m.colours.par_iter().map(|c| rgb(c, default_sky)).collect(),
         }
     } else {
         m.positions.iter_mut().for_each(to_bevy_in_place);
         m.normals.iter_mut().for_each(to_bevy_in_place);
         match sky {
             Some(s) => m.colours.iter().zip(s).map(|(c, &a)| rgb(c, a)).collect(),
-            None => m.colours.iter().map(|c| rgb(c, 1.0)).collect(),
+            None => m.colours.iter().map(|c| rgb(c, default_sky)).collect(),
         }
     };
     pack::Vertices { positions: m.positions, normals: m.normals, uvs: m.uvs, tangents: tg, colours, wear: m.wear }
@@ -326,7 +327,15 @@ fn vertices(mut m: Tris, sky: Option<&[f32]>) -> pack::Vertices {
 /// and foot in the second uv set; packed for the GPU (pack.rs). The CPU copy is dropped once
 /// uploaded (RENDER_WORLD only)
 pub fn mesh(m: Tris, sky: Option<&[f32]>) -> Mesh {
-    let v = vertices(m, sky);
+    let v = vertices_with(m, sky, 1.0);
+    let packed = pack::indexed(&v);
+    drop(v);
+    packed.compressed()
+}
+
+/// packed GPU mesh with a constant sky-occlusion alpha (avoids allocating a per-vertex sky buffer)
+pub fn mesh_sky(m: Tris, sky: f32) -> Mesh {
+    let v = vertices_with(m, None, sky);
     let packed = pack::indexed(&v);
     drop(v);
     packed.compressed()
@@ -335,7 +344,7 @@ pub fn mesh(m: Tris, sky: Option<&[f32]>) -> Mesh {
 /// fast GPU mesh for dynamic / frequently rebuilt geometry (animated figures, traffic, grass
 /// patches, below-ground cutouts): avoids per-frame vertex-dedup hashing and mesh compression
 pub fn dynamic_mesh(m: Tris, sky: Option<&[f32]>) -> Mesh {
-    pack::dynamic(vertices(m, sky))
+    pack::dynamic(vertices_with(m, sky, 1.0))
 }
 
 /// the chunks built before the engine starts
@@ -373,7 +382,16 @@ fn split_chunk(mut c: Chunk, out: &mut Vec<Chunk>) {
     out[start..].reverse();
 }
 
-pub fn spawn(mut commands: Commands, mut chunks: ResMut<Chunks>, defs: Res<Defs>, detail: Res<Detail>, table: Res<Table>, mut meshes: ResMut<Assets<Mesh>>, mut stats: ResMut<stats::Stats>) {
+pub fn spawn(
+    mut commands: Commands,
+    mut chunks: ResMut<Chunks>,
+    defs: Res<Defs>,
+    detail: Res<Detail>,
+    map: Res<crate::TheMap>,
+    table: Res<Table>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut stats: ResMut<stats::Stats>,
+) {
     use rayon::prelude::*;
     let s = &defs.stream;
     let use_tiers = detail.tiers && !s.tiers.is_empty();
@@ -382,48 +400,70 @@ pub fn spawn(mut commands: Commands, mut chunks: ResMut<Chunks>, defs: Res<Defs>
     for c in raw {
         split_chunk(c, &mut list);
     }
-    // consume chunks in parallel so each chunk's CPU triangle/sky buffers are freed immediately
-    // once packed into its GPU mesh(es), minimizing peak startup RAM and parallelizing compression
-    let built: Vec<(String, [f64; 3], usize, Vec<(Mesh, Option<VisibilityRange>)>)> = list
-        .into_par_iter()
-        .map(|c| {
-            let Chunk { row, centre, tris, sky } = c;
-            let tri_count = tris.triangles();
-            let mut entries = Vec::with_capacity(1 + if use_tiers && tri_count > MIN_LOD_TRIS { s.tiers.len() } else { 0 });
-            if !use_tiers || tri_count <= MIN_LOD_TRIS {
-                entries.push((mesh(tris, Some(&sky)), None));
-            } else {
-                let near = s.tiers[0].from as f32;
-                let fade = s.fade as f32;
-                let mut tier_entries = Vec::with_capacity(s.tiers.len());
-                for (k, t) in s.tiers.iter().enumerate() {
-                    let (m, tsky) = lod::cluster(&tris, &sky, t.cell);
-                    if m.is_empty() {
-                        continue;
-                    }
-                    let from = t.from as f32;
-                    let end = s.tiers.get(k + 1).map_or(f32::INFINITY, |n| n.from as f32);
-                    tier_entries.push((mesh(m, Some(&tsky)), Some(VisibilityRange { start_margin: from..from + fade, end_margin: end..end + fade, use_aabb: false })));
-                }
-                entries.push((mesh(tris, Some(&sky)), Some(VisibilityRange { start_margin: 0.0..0.0, end_margin: near..near + fade, use_aabb: false })));
-                entries.extend(tier_entries);
-            }
-            (row, centre, tri_count, entries)
-        })
-        .collect();
     commands.remove_resource::<Chunks>();
-    for (row, centre, tris, entries) in built {
-        let place = Transform::from_translation(to_bevy(centre));
-        let material = MeshMaterial3d(table.handles[&row].clone());
-        let casts = defs.materials.row(&row).map_or(true, |(_, r)| r.cast_shadows);
-        stats.add(tris);
-        for (m, range) in entries {
-            let mut entity = match range {
-                Some(r) => commands.spawn((Mesh3d(meshes.add(m)), material.clone(), place, r)),
-                None => commands.spawn((Mesh3d(meshes.add(m)), material.clone(), place)),
-            };
-            if !casts {
-                entity.insert(NotShadowCaster);
+    // maximum distance a camera inside the map square can sit from a non-backdrop chunk
+    let half = map.0.meta.half_size;
+    let inner_max_dist = (half * 2.0 * std::f64::consts::SQRT_2 + 120.0).max(200.0);
+    // process chunks in bounded parallel batches so CPU triangle/sky/LOD intermediates are freed
+    // batch by batch instead of peaking across all chunks simultaneously
+    const BATCH_CHUNKS: usize = 64;
+    let mut rest = list;
+    while !rest.is_empty() {
+        let take = rest.len().min(BATCH_CHUNKS);
+        let batch: Vec<Chunk> = rest.drain(..take).collect();
+        let built: Vec<(String, [f64; 3], usize, Vec<(Mesh, Option<VisibilityRange>)>)> = batch
+            .into_par_iter()
+            .map(|c| {
+                let Chunk { row, centre, tris, sky } = c;
+                let tri_count = tris.triangles();
+                let is_backdrop = centre == [0.0; 3] && half > 0.0;
+                let mut entries = Vec::with_capacity(1 + if use_tiers && tri_count > MIN_LOD_TRIS { s.tiers.len() } else { 0 });
+                if !use_tiers || tri_count <= MIN_LOD_TRIS {
+                    entries.push((mesh(tris, Some(&sky)), None));
+                } else {
+                    let fade = s.fade as f32;
+                    let mut kept_tiers: Vec<(f32, Mesh)> = Vec::with_capacity(s.tiers.len());
+                    let mut prev_tris = tri_count;
+                    for t in &s.tiers {
+                        if !is_backdrop && t.from > inner_max_dist {
+                            continue;
+                        }
+                        let (m, tsky) = lod::cluster(&tris, &sky, t.cell);
+                        let m_tris = m.triangles();
+                        if m_tris == 0 || m_tris * 100 > prev_tris * 85 {
+                            continue;
+                        }
+                        prev_tris = m_tris;
+                        kept_tiers.push((t.from as f32, mesh(m, Some(&tsky))));
+                    }
+                    if kept_tiers.is_empty() {
+                        entries.push((mesh(tris, Some(&sky)), None));
+                    } else {
+                        let first_from = kept_tiers[0].0;
+                        entries.push((mesh(tris, Some(&sky)), Some(VisibilityRange { start_margin: 0.0..0.0, end_margin: first_from..first_from + fade, use_aabb: false })));
+                        let mut it = kept_tiers.into_iter().peekable();
+                        while let Some((from, m)) = it.next() {
+                            let end = it.peek().map_or(f32::INFINITY, |n| n.0);
+                            entries.push((m, Some(VisibilityRange { start_margin: from..from + fade, end_margin: end..end + fade, use_aabb: false })));
+                        }
+                    }
+                }
+                (row, centre, tri_count, entries)
+            })
+            .collect();
+        for (row, centre, tris, entries) in built {
+            let place = Transform::from_translation(to_bevy(centre));
+            let material = MeshMaterial3d(table.handles[&row].clone());
+            let casts = defs.materials.row(&row).map_or(true, |(_, r)| r.cast_shadows);
+            stats.add(tris);
+            for (m, range) in entries {
+                let mut entity = match range {
+                    Some(r) => commands.spawn((Mesh3d(meshes.add(m)), material.clone(), place, r)),
+                    None => commands.spawn((Mesh3d(meshes.add(m)), material.clone(), place)),
+                };
+                if !casts {
+                    entity.insert(NotShadowCaster);
+                }
             }
         }
     }

@@ -89,13 +89,23 @@ fn hit(o: V, d: V, [a, b, c]: [V; 3]) -> Option<f64> {
 
 impl Solids {
     pub fn new(meshes: &[&Mesh], cell: f64) -> Solids {
-        let total_tris: usize = meshes.iter().map(|m| m.positions.len() / 3).sum();
-        let mut tris: Vec<[V32; 3]> = Vec::with_capacity(total_tris);
+        // skip micro-detail triangles (< 0.12 m in all 3 axes: window mullions, door knobs, trim,
+        // weeds, brackets) that cannot block a 0.25 m camera sphere or third-person ray
+        const MIN_EXTENT: f32 = 0.12;
+        let mut tris: Vec<[V32; 3]> = Vec::new();
         for m in meshes {
             for t in m.positions.chunks_exact(3) {
-                tris.push([t[0], t[1], t[2]]);
+                let (a, b, c) = (t[0], t[1], t[2]);
+                let ex = a[0].max(b[0]).max(c[0]) - a[0].min(b[0]).min(c[0]);
+                let ey = a[1].max(b[1]).max(c[1]) - a[1].min(b[1]).min(c[1]);
+                let ez = a[2].max(b[2]).max(c[2]) - a[2].min(b[2]).min(c[2]);
+                if ex < MIN_EXTENT && ey < MIN_EXTENT && ez < MIN_EXTENT {
+                    continue;
+                }
+                tris.push([a, b, c]);
             }
         }
+        tris.shrink_to_fit();
         let inv_cell = 1.0 / cell;
         let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
         for t in &tris {

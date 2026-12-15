@@ -375,13 +375,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 }
     var emit = vec3<f32>(0.0);
-    var far_night_glass = 0.0;
-    if (clear_glass && surface.place.x < surface.place.w) {
-        // seamlessly bridge beyond the live indoor PointLight streaming radius so mid- and
-        // far-distance buildings and commercial fronts glow warmly across the nocturnal streetscape
-        far_night_glass = smoothstep(24.0, 44.0, cam_dist);
-        if (far_night_glass > 0.01) {
-            emit = room(p, normalize(in.world_normal), vec3<f32>(0.76, 0.72, 0.66)) * far_night_glass;
+    var far_glass = 0.0;
+    if (clear_glass && abs(up) < 0.5) {
+        // seamlessly bridge vertical clear-glass windows to procedural interior rooms beyond the
+        // live interior / indoor-light streaming radius (earlier at night for warm streetscape glow)
+        let is_night = surface.place.x < surface.place.w;
+        far_glass = select(smoothstep(38.0, 52.0, cam_dist), smoothstep(24.0, 44.0, cam_dist), is_night);
+        if (far_glass > 0.01) {
+            emit = room(p, normalize(in.world_normal), vec3<f32>(0.76, 0.72, 0.66)) * far_glass;
         }
     }
     if (kind > 0.5 && kind < 1.5) {
@@ -463,7 +464,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let r0 = pbr_input.material.reflectance.r;
             let f0 = 0.16 * r0 * r0;
             let fresnel = f0 + (1.0 - f0) * pow(1.0 - ndotv, 5.0);
-            out.color.a = clamp(max(alpha + fresnel * (1.0 - alpha), far_night_glass * 0.88), alpha, 0.95);
+            out.color.a = clamp(max(alpha + fresnel * (1.0 - alpha), far_glass * 0.96), alpha, 0.96);
         }
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);

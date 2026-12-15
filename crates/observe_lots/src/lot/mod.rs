@@ -87,15 +87,20 @@ pub fn run(w: &mut World) -> Result<()> {
     let bd: BDef = w.def("building")?;
     let claims: Vec<Claim> = w.facts.get("parcel").to_vec();
     let parcels: Vec<(usize, MultiPolygon, String)> = claims.iter().enumerate().filter_map(|(k, c)| Some((k, c.area()?.clone(), c.s("use").unwrap_or("").to_string()))).filter(|(_, a, _)| a.intersects(&w.bounds)).collect();
+    let parcel_bbs: Vec<Option<geo::Rect>> = parcels.iter().map(|(_, a, _)| a.bounding_rect()).collect();
+    let parcel_areas: Vec<f64> = parcels.iter().map(|(_, a, _)| a.unsigned_area()).collect();
+    let bld_bbs: Vec<Option<geo::Rect>> = w.bld.iter().map(|b| b.poly.bounding_rect()).collect();
+    let bb_hit = |a: Option<geo::Rect>, b: Option<geo::Rect>| a.zip(b).is_some_and(|(x, y)| x.intersects(&y));
     // stacked parcels belong to the larger one
     let mut order: Vec<usize> = (0..parcels.len()).collect();
-    order.sort_by(|a, b| parcels[*b].1.unsigned_area().total_cmp(&parcels[*a].1.unsigned_area()).then(claims[parcels[*a].0].key().cmp(&claims[parcels[*b].0].key())));
+    order.sort_by(|a, b| parcel_areas[*b].total_cmp(&parcel_areas[*a]).then(claims[parcels[*a].0].key().cmp(&claims[parcels[*b].0].key())));
     let mut kept: Vec<usize> = vec![];
     let mut stacked = 0;
     for &i in &order {
         let a = &parcels[i].1;
-        let ai = a.unsigned_area();
-        if kept.iter().any(|&k| parcels[k].1.intersection(a).unsigned_area() > d.parcel.stacked_share * ai) {
+        let ai = parcel_areas[i];
+        let bi = parcel_bbs[i];
+        if kept.iter().any(|&k| bb_hit(parcel_bbs[k], bi) && parcels[k].1.intersection(a).unsigned_area() > d.parcel.stacked_share * ai) {
             stacked += 1;
             continue;
         }
@@ -105,18 +110,36 @@ pub fn run(w: &mut World) -> Result<()> {
     let mut groups: Vec<(Vec<usize>, Option<usize>)> = vec![];
     for &i in &kept {
         let a = &parcels[i].1;
-        let ai = a.unsigned_area();
-        let on = if ai < d.parcel.unit_max_area { w.bld.iter().position(|b| b.poly.intersection(a).unsigned_area() > d.parcel.unit_on_building * ai) } else { None };
+        let ai = parcel_areas[i];
+        let bi = parcel_bbs[i];
+        let on = if ai < d.parcel.unit_max_area {
+            w.bld.iter().enumerate().position(|(j, b)| bb_hit(bld_bbs[j], bi) && b.poly.intersection(a).unsigned_area() > d.parcel.unit_on_building * ai)
+        } else {
+            None
+        };
         match on.and_then(|b| groups.iter().position(|g| g.1 == Some(b))) {
             Some(g) => groups[g].0.push(i),
             None => groups.push((vec![i], on)),
         }
     }
+    let group_polys: Vec<MultiPolygon> = {
+        use rayon::prelude::*;
+        groups
+            .par_iter()
+            .map(|(members, _)| {
+                let u = if members.len() == 1 {
+                    parcels[members[0]].1.clone()
+                } else {
+                    let polys: Vec<MultiPolygon> = members.iter().map(|&i| parcels[i].1.clone()).collect();
+                    gx::union_all(&polys)
+                };
+                gx::inter(&u, &gx::parts_near(&w.blocks, &u))
+            })
+            .collect()
+    };
     let mut lots: Vec<LotW> = vec![];
     let mut merged_units = 0;
-    for (members, _) in &groups {
-        let polys: Vec<MultiPolygon> = members.iter().map(|&i| parcels[i].1.clone()).collect();
-        let a = gx::inter(&gx::union_all(&polys), &w.blocks);
+    for ((members, _), a) in groups.iter().zip(group_polys) {
         if a.unsigned_area() < d.parcel.min_area {
             continue;
         }
@@ -134,7 +157,20 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("parcels stacked on a larger parcel", stacked);
     w.ledger.observe("unit parcels merged into one lot", merged_units);
     w.ledger.observe("lots with facts their parcel states (storeys, year, units, garage, materials)", lots.iter().filter(|l| !l.rec.facts.is_empty()).count());
-    let owner_of = |lots: &[LotW], w: &World| -> Vec<Option<usize>> { w.bld.iter().map(|b| b.poly.interior_point().and_then(|p| lots.iter().position(|l| l.poly.contains(&p)))).collect() };
+    let owner_of = |lots: &[LotW], w: &World| -> Vec<Option<usize>> {
+        let lot_bbs: Vec<Option<geo::Rect>> = lots.iter().map(|l| l.poly.bounding_rect()).collect();
+        w.bld
+            .iter()
+            .map(|b| {
+                b.poly.interior_point().and_then(|p| {
+                    let c = p.0;
+                    lots.iter().zip(&lot_bbs).position(|(l, bb)| {
+                        bb.is_some_and(|r| c.x >= r.min().x && c.x <= r.max().x && c.y >= r.min().y && c.y <= r.max().y) && l.poly.contains(&p)
+                    })
+                })
+            })
+            .collect()
+    };
     // a row of homes sharing party walls on one parcel: one lot per unit
     let mut owner = owner_of(&lots, w);
     let mut units = 0;

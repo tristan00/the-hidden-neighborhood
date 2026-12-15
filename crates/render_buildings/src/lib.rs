@@ -100,6 +100,35 @@ pub fn pieces(map: &Map, ground: Option<&Grid>) -> Result<Vec<Piece>> {
 
 /// every building, its walls weathered by the years from their stated year to `year` (the render's)
 pub fn pieces_in(map: &Map, ground: Option<&Grid>, year: Option<i64>) -> Result<Vec<Piece>> {
+    pieces_in_mode(map, ground, year, true)
+}
+
+/// every building's exterior, elements, and drives without interiors (used by live play, which
+/// streams nearby interiors on demand so distant buildings do not consume static RAM/VRAM)
+pub fn exterior_pieces_in(map: &Map, ground: Option<&Grid>, year: Option<i64>) -> Result<Vec<Piece>> {
+    pieces_in_mode(map, ground, year, false)
+}
+
+/// load the shared part kit for building elements and interior furniture
+pub fn element_kit() -> Result<render_kit::parts::Kit> {
+    element::load()
+}
+
+/// draw a single building's interior pieces (shared by static offline builds and live interior streaming)
+pub fn interior_pieces_for(bl: &Building, it: &map::layers::Interior, ground: Option<&Grid>, d: &Defs, kit: &render_kit::parts::Kit) -> Result<Vec<Piece>> {
+    let mut b = Builder::new(ground.cloned());
+    let lift = match (ground, bl.ground) {
+        (Some(_), None) => bail!("building {} has no ground on a map with terrain (fill/facade sets it)", bl.id),
+        (_, g) => g,
+    };
+    b.stand(lift);
+    let mut unknown_furniture = BTreeMap::new();
+    interior::draw(&mut b, bl, it, d, kit, &mut unknown_furniture)?;
+    b.stand(None);
+    Ok(b.finish())
+}
+
+fn pieces_in_mode(map: &Map, ground: Option<&Grid>, year: Option<i64>, include_interiors: bool) -> Result<Vec<Piece>> {
     use rayon::prelude::*;
     let d = Defs::load()?;
     let rain = map.season.as_ref().and_then(|s| s.precip_mm);
@@ -132,8 +161,10 @@ pub fn pieces_in(map: &Map, ground: Option<&Grid>, year: Option<i64>) -> Result<
                 draw(&mut b, bl, &d, foot.min(0.0), d.walls.wear.of(bl.year, year, rain), inside.contains_key(&bi));
                 element::draw(&mut b, bl, &kit, &mut unknown_elements)?;
                 drive::draw(&mut b, bl, &d.openings.drive);
-                if let Some(it) = inside.get(&bi) {
-                    interior::draw(&mut b, bl, it, &d, &kit, &mut unknown_furniture)?;
+                if include_interiors {
+                    if let Some(it) = inside.get(&bi) {
+                        interior::draw(&mut b, bl, it, &d, &kit, &mut unknown_furniture)?;
+                    }
                 }
             }
             b.stand(None);

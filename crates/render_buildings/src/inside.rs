@@ -407,24 +407,44 @@ pub fn rooms(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, wall: 
                             if cz <= z {
                                 continue;
                             }
-                            let band = |b: &mut Builder, depth: f64, z0: f64, z1: f64, colour: Rgb, material: &str| {
+                            let left_in = u[0] * n[1] - u[1] * n[0] >= 0.0;
+                            // visible-face-only wall band: skips buried back/wall-flush/floor/ceiling faces
+                            // (6x fewer tris for 2 mm AO strips, 3x fewer for skirting, tiles, and crown)
+                            let band_face = |b: &mut Builder, depth: f64, z0: f64, z1: f64, cap: i8, colour: Rgb, material: &str| {
                                 let hi = z1.min(cz);
-                                if hi > z0 {
-                                    let shift = |q: Pt| [q[0] + n[0] * depth / 2.0, q[1] + n[1] * depth / 2.0];
-                                    b.bar(shift(qa), shift(qb), depth, z0, hi, &Paint::new(material, colour));
+                                if hi <= z0 {
+                                    return;
+                                }
+                                let fa = [qa[0] + n[0] * depth, qa[1] + n[1] * depth];
+                                let fb = [qb[0] + n[0] * depth, qb[1] + n[1] * depth];
+                                let paint = Paint::new(material, colour);
+                                if left_in {
+                                    b.quad([fb[0], fb[1], z0], [fa[0], fa[1], z0], [fa[0], fa[1], hi], [fb[0], fb[1], hi], &paint);
+                                    if cap > 0 {
+                                        b.quad([qa[0], qa[1], hi], [qb[0], qb[1], hi], [fb[0], fb[1], hi], [fa[0], fa[1], hi], &paint);
+                                    } else if cap < 0 {
+                                        b.quad([qa[0], qa[1], z0], [fa[0], fa[1], z0], [fb[0], fb[1], z0], [qb[0], qb[1], z0], &paint);
+                                    }
+                                } else {
+                                    b.quad([fa[0], fa[1], z0], [fb[0], fb[1], z0], [fb[0], fb[1], hi], [fa[0], fa[1], hi], &paint);
+                                    if cap > 0 {
+                                        b.quad([qb[0], qb[1], hi], [qa[0], qa[1], hi], [fa[0], fa[1], hi], [fb[0], fb[1], hi], &paint);
+                                    } else if cap < 0 {
+                                        b.quad([qb[0], qb[1], z0], [fb[0], fb[1], z0], [fa[0], fa[1], z0], [qa[0], qa[1], z0], &paint);
+                                    }
                                 }
                             };
                             // the corner's darkening, step by step up from the floor, under the bands
                             for (k, shade) in t.ao_shades.iter().enumerate() {
                                 let z0 = z + k as f64 * t.ao_step;
-                                band(b, t.ao_depth, z0, z0 + t.ao_step, scale(wall, *shade), "inner_wall");
+                                band_face(b, t.ao_depth, z0, z0 + t.ao_step, 0, scale(wall, *shade), "inner_wall");
                             }
                             if tiled {
-                                band(b, t.tile_depth, z, z + t.tile_height, t.tile_colour, "inner_wall/tile");
+                                band_face(b, t.tile_depth, z, z + t.tile_height, 1, t.tile_colour, "inner_wall/tile");
                             }
-                            band(b, t.skirting[1], z, z + t.skirting[0], t.skirting_colour, "trim");
+                            band_face(b, t.skirting[1], z, z + t.skirting[0], 1, t.skirting_colour, "trim");
                             if cz >= top - f64::EPSILON {
-                                band(b, t.crown[1], top - t.crown[0], top, t.skirting_colour, "trim");
+                                band_face(b, t.crown[1], top - t.crown[0], top, -1, t.skirting_colour, "trim");
                             }
                         }
                     }
@@ -722,6 +742,42 @@ mod tests {
             for (p, &z) in tri.iter().zip(zs) {
                 assert!(p[0] <= 6.0 + 1e-4, "clipped triangle leaked into lower part at {p:?}");
                 assert!((z - 4.75).abs() < 1e-4);
+            }
+        }
+    }
+
+    #[test]
+    fn rooms_trim_bands_face_inward_without_backfaces() {
+        init_defs();
+        let defs = crate::Defs::load().unwrap();
+        let ring = vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0]];
+        let lvl = Level {
+            kind: "storey".into(),
+            z: 0.0,
+            height: 2.8,
+            outline: vec![ring.clone()],
+            rooms: vec![map::layers::Room { kind: "living".into(), rings: vec![ring], floor: "wood".into(), unit: Some(0), filled_by: String::new() }],
+            walls: vec![],
+            doors: vec![],
+            stairs: vec![],
+            furniture: vec![],
+            cavities: vec![],
+            filled_by: String::new(),
+        };
+        let mut b = Builder::new(None);
+        rooms(&mut b, &lvl, 0.0, None, [200, 200, 200], &defs.interior.trim);
+        let pieces = b.finish();
+        // 2 ceiling tris + 4 walls * (3 AO quads * 2 tris + skirting 4 tris + crown 4 tris) = 58 tris (vs 242 with 6-face boxes)
+        let total_tris: usize = pieces.iter().map(|p| p.mesh.triangles()).sum();
+        assert_eq!(total_tris, 58);
+        let center = [2.0_f32, 2.0_f32];
+        for p in &pieces {
+            for i in 0..p.mesh.positions.len() {
+                let n = p.mesh.normals[i];
+                if n[2].abs() < 0.5 {
+                    let to_c = [center[0] - p.mesh.positions[i][0], center[1] - p.mesh.positions[i][1]];
+                    assert!(n[0] * to_c[0] + n[1] * to_c[1] > 0.0, "band normal {n:?} at {:?} does not face room center", p.mesh.positions[i]);
+                }
             }
         }
     }

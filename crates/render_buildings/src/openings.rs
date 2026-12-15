@@ -153,6 +153,30 @@ impl At<'_> {
         self.b.boxy(c, self.p.ax, u1 - u0, d1 - d0, self.p.base + z0, self.p.base + z1, paint);
     }
 
+    /// a thin sheet (glass pane, curtain, blind) across u0..u1 at depth `d`: two faces (front and
+    /// back) instead of a 6-face box, saving 8 triangles per pane/curtain with identical appearance
+    fn sheet(&mut self, u0: f64, u1: f64, d: f64, z0: f64, z1: f64, double_sided: bool, paint: &Paint) {
+        if u1 <= u0 || z1 <= z0 {
+            return;
+        }
+        let pt = |u: f64| -> Pt { [self.p.a[0] + self.p.ax[0] * (self.u + u) + self.p.out[0] * d, self.p.a[1] + self.p.ax[1] * (self.u + u) + self.p.out[1] * d] };
+        let (pa, pb) = (pt(u0), pt(u1));
+        let (z0, z1) = (self.p.base + z0, self.p.base + z1);
+        // right of ax is [ax[1], -ax[0]]; match `out` so front face normal points along `out`
+        let right_out = self.p.ax[1] * self.p.out[0] - self.p.ax[0] * self.p.out[1] >= 0.0;
+        if right_out {
+            self.b.quad([pa[0], pa[1], z0], [pb[0], pb[1], z0], [pb[0], pb[1], z1], [pa[0], pa[1], z1], paint);
+            if double_sided {
+                self.b.quad([pb[0], pb[1], z0], [pa[0], pa[1], z0], [pa[0], pa[1], z1], [pb[0], pb[1], z1], paint);
+            }
+        } else {
+            self.b.quad([pb[0], pb[1], z0], [pa[0], pa[1], z0], [pa[0], pa[1], z1], [pb[0], pb[1], z1], paint);
+            if double_sided {
+                self.b.quad([pa[0], pa[1], z0], [pb[0], pb[1], z0], [pb[0], pb[1], z1], [pa[0], pa[1], z1], paint);
+            }
+        }
+    }
+
     /// a frame round glass divided into panes, its face at depth d (negative: in the wall)
     #[allow(clippy::too_many_arguments)]
     fn glazed(&mut self, f: &Frame, glass: &Paint, frame: &Paint, w: f64, z0: f64, z1: f64, d: f64, panes: [u32; 2]) {
@@ -162,9 +186,10 @@ impl At<'_> {
         self.block(x1 - fw, x1, d - fd, d, z0, z1, frame);
         self.block(x0 + fw, x1 - fw, d - fd, d, z0, z0 + fw, frame);
         self.block(x0 + fw, x1 - fw, d - fd, d, z1 - fw, z1, frame);
-        // the glass in the frame's middle, the bars on it
+        // the glass in the frame's middle, the bars on it (double-sided for clear glazing over
+        // real rooms, front-only for opaque parallax room glazing)
         let mid = d - fd / 2.0;
-        self.block(x0 + fw, x1 - fw, mid - f.bar / 2.0, mid, z0 + fw, z1 - fw, glass);
+        self.sheet(x0 + fw, x1 - fw, mid, z0 + fw, z1 - fw, glass.material == "glass/clear", glass);
         let (iw, ih) = (w - 2.0 * fw, z1 - z0 - 2.0 * fw);
         for k in 1..panes[0] {
             let u = x0 + fw + iw * k as f64 / panes[0] as f64;
@@ -273,16 +298,16 @@ fn vent(at: &mut At, o: &Opening, v: &Vent, w: f64, z0: f64, z1: f64, r: f64) {
 /// the window states them (attrs curtains, blinds: "yes"; colours curtain_colour, blind_colour)
 #[allow(clippy::too_many_arguments)]
 fn covering(at: &mut At, o: &Opening, c: &Covering, f: &Frame, w: f64, z0: f64, z1: f64, r: f64) {
-    let (d0, d1) = (-r - f.bar - c.behind - c.depth, -r - f.bar - c.behind);
+    let d_mid = -r - f.bar - c.behind - c.depth * 0.5;
     if o.attrs.get("curtains").is_some_and(|v| v == "yes") {
         let paint = Paint::new("fabric", colour(o.attrs.get("curtain_colour")).unwrap_or(c.curtain));
         let cw = w * c.curtain_share;
-        at.block(-w / 2.0, -w / 2.0 + cw, d0, d1, z0, z1, &paint);
-        at.block(w / 2.0 - cw, w / 2.0, d0, d1, z0, z1, &paint);
+        at.sheet(-w / 2.0, -w / 2.0 + cw, d_mid, z0, z1, true, &paint);
+        at.sheet(w / 2.0 - cw, w / 2.0, d_mid, z0, z1, true, &paint);
     }
     if o.attrs.get("blinds").is_some_and(|v| v == "yes") {
         let paint = Paint::new("fabric", colour(o.attrs.get("blind_colour")).unwrap_or(c.blind));
-        at.block(-w / 2.0, w / 2.0, d0, d1, z1 - (z1 - z0) * c.blind_share, z1, &paint);
+        at.sheet(-w / 2.0, w / 2.0, d_mid, z1 - (z1 - z0) * c.blind_share, z1, true, &paint);
     }
 }
 

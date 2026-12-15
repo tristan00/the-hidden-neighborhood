@@ -49,8 +49,10 @@ pub struct Shown {
     /// active moving traffic vehicle part entities keyed by vehicle id with last-seen stamp
     traffic_ents: BTreeMap<u32, (u64, Vec<Entity>)>,
     traffic_frame: u64,
-    /// each live game thing drawn (by its index): the state it was drawn in, its entities
-    things: BTreeMap<usize, (Option<(bool, bool)>, Vec<(Entity, Handle<Mesh>, Handle<crate::material::World>)>)>,
+    /// cached compressed GPU meshes per `(row_name, open, tipped)` for instanced game things (e.g. home bins)
+    thing_models: BTreeMap<(String, bool, bool), Vec<(Handle<Mesh>, Handle<crate::material::World>)>>,
+    /// each live game thing drawn (by its index): `(state, entities)`
+    things: BTreeMap<usize, ((bool, bool), Vec<Entity>)>,
 }
 
 impl Shown {
@@ -305,6 +307,39 @@ pub fn traffic(
     *last_t = Some(now);
 }
 
+/// spatial index of watched interactive things for O(nearby) streaming around the camera
+pub struct ThingWatch {
+    cell: f64,
+    items: Vec<(usize, Option<usize>, Option<String>)>,
+    grid: map::gx::GridMap<(i64, i64), Vec<usize>>,
+}
+
+impl ThingWatch {
+    fn build(sim: &sim::world::Sim, defs: &crate::defs::Defs) -> ThingWatch {
+        const CELL: f64 = 32.0;
+        let inv = 1.0 / CELL;
+        let mut items = Vec::new();
+        let mut grid: map::gx::GridMap<(i64, i64), Vec<usize>> = map::gx::GridMap::default();
+        for (n, st) in sim.things.iter().enumerate() {
+            let layer_t = sim.layer.things.get(n);
+            let prop = layer_t.and_then(|t| render_things::prop_of(&t.from));
+            let row = defs
+                .play
+                .rows
+                .get(&st.kind)
+                .filter(|_| layer_t.is_none_or(|t| t.from.is_empty()))
+                .cloned();
+            if prop.is_some() || row.is_some() {
+                let idx = items.len();
+                let key = ((st.p[0] * inv).floor() as i64, (st.p[1] * inv).floor() as i64);
+                grid.entry(key).or_default().push(idx);
+                items.push((n, prop, row));
+            }
+        }
+        ThingWatch { cell: CELL, items, grid }
+    }
+}
+
 /// the game's things that stand for map props, streamed around the camera in their state (lid open,
 /// knocked over) and redrawn when it changes (the static pieces leave these props out: stream::pieces `live`)
 #[allow(clippy::too_many_arguments)]
@@ -317,7 +352,7 @@ pub fn things(
     mut meshes: ResMut<Assets<Mesh>>,
     mut shown: ResMut<Shown>,
     mut kit: Local<Option<render_things::Kit>>,
-    mut watch: Local<Option<Vec<(usize, Option<usize>, Option<String>)>>>,
+    mut watch: Local<Option<ThingWatch>>,
     mut last: Local<Option<(u64, [i64; 2])>>,
 ) {
     if kit.is_none() {
@@ -336,61 +371,86 @@ pub fn things(
         return;
     }
     *last = Some(key);
-    let map = &play.rec.sim.map;
-    let watch = watch.get_or_insert_with(|| {
-        play.rec
-            .sim
-            .things
-            .iter()
-            .enumerate()
-            .filter_map(|(n, st)| {
-                let layer_t = play.rec.sim.layer.things.get(n);
-                let prop = layer_t.and_then(|t| render_things::prop_of(&t.from));
-                let row = defs
-                    .play
-                    .rows
-                    .get(&st.kind)
-                    .filter(|_| layer_t.is_none_or(|t| t.from.is_empty()))
-                    .cloned();
-                (prop.is_some() || row.is_some()).then_some((n, prop, row))
-            })
-            .collect()
-    });
+    let sim = &play.rec.sim;
+    let map = &sim.map;
+    let watch = watch.get_or_insert_with(|| ThingWatch::build(sim, &defs));
     let spawn2 = THING_SPAWN_M * THING_SPAWN_M;
     let keep2 = THING_KEEP_M * THING_KEEP_M;
     let shown = &mut *shown;
     let grid = shown.terrain_grid(map).cloned();
-    for (n, prop, row) in watch.iter() {
-        let Some(state) = play.rec.sim.things.get(*n) else { continue };
-        let facing = play.rec.sim.layer.things.get(*n).and_then(|t| t.facing);
-        let dx = state.p[0] - cam[0];
-        let dy = state.p[1] - cam[1];
-        let d2 = dx * dx + dy * dy;
-        let live = shown.things.contains_key(n);
-        if live {
-            if d2 > keep2 {
-                if let Some((_, mut parts)) = shown.things.remove(n) {
-                    for (e, _, _) in parts.drain(..) {
+
+    // evict live things that moved beyond keep radius
+    shown.things.retain(|n, (_, ents)| {
+        let keep = sim.things.get(*n).is_some_and(|st| {
+            let (dx, dy) = (st.p[0] - cam[0], st.p[1] - cam[1]);
+            dx * dx + dy * dy <= keep2
+        });
+        if !keep {
+            for e in ents.drain(..) {
+                commands.entity(e).despawn();
+            }
+        }
+        keep
+    });
+
+    // visit only cells overlapping the spawn radius around the camera
+    let inv = 1.0 / watch.cell;
+    let rad = (THING_SPAWN_M * inv).ceil() as i64;
+    let cx = (cam[0] * inv).floor() as i64;
+    let cy = (cam[1] * inv).floor() as i64;
+    for gy in (cy - rad)..=(cy + rad) {
+        for gx in (cx - rad)..=(cx + rad) {
+            let Some(bucket) = watch.grid.get(&(gx, gy)) else { continue };
+            for &wi in bucket {
+                let (n, prop, ref row) = watch.items[wi];
+                let Some(state) = sim.things.get(n) else { continue };
+                let (dx, dy) = (state.p[0] - cam[0], state.p[1] - cam[1]);
+                if dx * dx + dy * dy > spawn2 {
+                    continue;
+                }
+                let now = (state.lid > 0, state.tipped);
+                if shown.things.get(&n).is_some_and(|(st, _)| *st == now) {
+                    continue;
+                }
+                if let Some((_, mut old)) = shown.things.remove(&n) {
+                    for e in old.drain(..) {
                         commands.entity(e).despawn();
                     }
                 }
-                continue;
+                let ents: Vec<Entity> = if let Some(i) = prop {
+                    let Ok(pieces) = render_things::prop_in_state(map, i, k, grid.as_ref(), now.0, now.1) else { continue };
+                    pieces
+                        .into_iter()
+                        .filter_map(|p| {
+                            let (mr, _) = defs.materials.row(&p.material).ok()?;
+                            let mat = table.handles.get(mr)?.clone();
+                            let mh = meshes.add(stream::mesh(p.mesh, None));
+                            Some(commands.spawn((Mesh3d(mh), MeshMaterial3d(mat), Transform::default())).id())
+                        })
+                        .collect()
+                } else if let Some(r) = row.as_deref() {
+                    let model_key = (r.to_string(), now.0, now.1);
+                    let parts = shown.thing_models.entry(model_key).or_insert_with(|| {
+                        let Ok(pieces) = render_things::thing_in_state(r, [0.0, 0.0], Some([0.0, 1.0]), k, None, now.0, now.1) else { return vec![] };
+                        pieces
+                            .into_iter()
+                            .filter_map(|p| {
+                                let (mr, _) = defs.materials.row(&p.material).ok()?;
+                                let mat = table.handles.get(mr)?.clone();
+                                Some((meshes.add(stream::mesh(p.mesh, None)), mat))
+                            })
+                            .collect()
+                    });
+                    let facing = sim.layer.things.get(n).and_then(|t| t.facing).unwrap_or([0.0, 1.0]);
+                    let yaw = facing[0].atan2(facing[1]);
+                    let z = grid.as_ref().map_or(0.0, |g| g.at(state.p));
+                    let xform = Transform::from_translation(crate::camera::to_bevy([state.p[0], state.p[1], z])).with_rotation(Quat::from_rotation_y(-yaw as f32));
+                    parts.iter().map(|(mh, mat)| commands.spawn((Mesh3d(mh.clone()), MeshMaterial3d(mat.clone()), xform)).id()).collect()
+                } else {
+                    continue;
+                };
+                shown.things.insert(n, (now, ents));
             }
-        } else if d2 > spawn2 {
-            continue;
         }
-        let now = (state.lid > 0, state.tipped);
-        let entry = shown.things.entry(*n).or_insert((None, vec![]));
-        if entry.0 == Some(now) {
-            continue;
-        }
-        let drawn = match (*prop, row.as_deref()) {
-            (Some(i), _) => render_things::prop_in_state(map, i, k, grid.as_ref(), now.0, now.1),
-            (None, Some(r)) => render_things::thing_in_state(r, state.p, facing, k, grid.as_ref(), now.0, now.1),
-            _ => continue,
-        };
-        let Ok(pieces) = drawn else { continue };
-        entry.0 = Some(now);
-        show(&mut commands, &mut meshes, &table, &defs, &mut entry.1, pieces);
     }
 }

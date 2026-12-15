@@ -203,16 +203,18 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, map_crowns: O
     let probe_all = sites_of(c, row, row.probe, placed, keep)?;
     let filter_probe = row.seen_by.is_some() && !blind;
     let probe_list: Vec<&Site> = if filter_probe { probe_all.list.iter().filter(|s| !unseen(s.p)).collect() } else { probe_all.list.iter().collect() };
-    let mut site_at = Near::new(row.reach);
-    for s in &probe_list {
-        site_at.add(s.p);
-    }
     let mut with_obs = vec![false; probe_list.len()];
     let mut n_obs = 0;
-    for q in &seen.pts {
-        if let Some(&i) = site_at.within(*q, row.reach).first() {
-            with_obs[i] = true;
-            n_obs += 1;
+    if !seen.pts.is_empty() && !probe_list.is_empty() {
+        let mut site_at = Near::new(row.reach);
+        for s in &probe_list {
+            site_at.add(s.p);
+        }
+        for q in &seen.pts {
+            if let Some(&i) = site_at.within(*q, row.reach).first() {
+                with_obs[i] = true;
+                n_obs += 1;
+            }
         }
     }
     let groups_with: std::collections::BTreeSet<usize> = probe_list.iter().zip(&with_obs).filter(|(_, o)| **o).map(|(s, _)| s.group).collect();
@@ -251,7 +253,11 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, map_crowns: O
         groups.entry(s.group).or_insert_with(|| groups_with.contains(&s.group) || gq.yes(group_share));
     }
     // at points: the share of the free sites that makes the place's total reach the rate
-    let free: Vec<bool> = sites.list.iter().map(|s| !any.has_within(s.p, row.reach)).collect();
+    let free: Vec<bool> = if any.pts.is_empty() {
+        vec![true; sites.list.len()]
+    } else {
+        sites.list.iter().map(|s| !any.has_within(s.p, row.reach)).collect()
+    };
     let point_share = if sites.shape == Shape::Point {
         let n = sites.list.len() as f64;
         let nfree = free.iter().filter(|x| **x).count() as f64;
@@ -298,7 +304,9 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, map_crowns: O
         }
         let kind = if row.kinds.is_empty() { row.name.clone() } else { kinds_mix.draw().unwrap_or_else(|| row.name.clone()) };
         if emit::put(c.map, row, size, &kind, s) {
-            mine.add(s.p);
+            if sites.shape != Shape::Point {
+                mine.add(s.p);
+            }
             placed_count += 1;
             if keep {
                 out.push(s.clone());

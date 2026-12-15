@@ -128,7 +128,7 @@ fn floors(b: &mut Builder, lvl: &Level, z: f64, wells: &[gx::Rings], under: Opti
             }
         } else {
             for poly in polygons(&rings) {
-                b.prism(&poly, z - d.finish, z, &paint);
+                b.cap(&poly, &|_| z, &paint);
             }
         }
     }

@@ -100,7 +100,16 @@ pub fn run(w: &mut World) -> Result<()> {
     let lots = gx::union_all(&w.lots.iter().map(|l| l.poly.clone()).collect::<Vec<_>>());
     let band = geo::Buffer::buffer(&w.net.outer, d.slack);
     let keep_out = gx::union_all(&[bld, lots, band.clone(), w.mapped.clone()]);
-    let areas: Vec<geo::MultiPolygon> = w.facts.get(&d.area_kind).iter().filter(|c| matches(c.s("class"), &d.area_class)).filter_map(|c| c.area().cloned()).collect();
+    let areas: Vec<(geo::MultiPolygon, Option<geo::Rect>)> = w
+        .facts
+        .get(&d.area_kind)
+        .iter()
+        .filter(|c| matches(c.s("class"), &d.area_class))
+        .filter_map(|c| {
+            let a = c.area()?;
+            Some((a.clone(), geo::BoundingRect::bounding_rect(a)))
+        })
+        .collect();
     let mut claims: Vec<Claim> = w.facts.get(&d.kind).iter().filter(|c| matches(c.s("class"), &d.classes)).cloned().collect();
     let have: std::collections::BTreeSet<String> = claims.iter().map(|c| c.fid.clone()).collect();
     claims.extend(w.facts.get(&d.sidewalk_kind).iter().filter(|c| !have.contains(&c.fid)).cloned());
@@ -109,52 +118,80 @@ pub fn run(w: &mut World) -> Result<()> {
     let mut steps_out: Vec<Steps> = vec![];
     let mut rails: Vec<Barrier> = vec![];
     let rail_lines: Vec<Vec<P>> = w.facts.get(&d.steps.rail_kind).iter().filter(|c| matches(c.s("type"), &d.steps.rail_type)).filter_map(|c| c.line().cloned()).collect();
-    for c in &claims {
-        let Some(l) = c.line().cloned() else { continue };
-        if l.len() < 2 || !l.iter().any(|p| w.in_bounds(*p)) {
-            continue;
+    struct PathWork {
+        step_data: Option<(usize, Vec<P>, f64)>,
+        surface: Option<(String, geo::MultiPolygon, bool, String)>,
+        from_area: usize,
+        width_median: usize,
+        by_usual: usize,
+    }
+    let work: Vec<Option<PathWork>> = {
+        use rayon::prelude::*;
+        claims
+            .par_iter()
+            .enumerate()
+            .map(|(ci, c)| {
+                let l = c.line()?;
+                if l.len() < 2 || !l.iter().any(|p| w.in_bounds(*p)) {
+                    return None;
+                }
+                let class = c.s("class").unwrap_or(&d.sidewalk_kind).to_string();
+                let is_steps = matches(Some(&class), &d.steps_class);
+                let len = gx::length(l);
+                let n = (len / d.sample).ceil().max(1.0) as usize;
+                let pts: Vec<P> = (0..=n).map(|k| gx::along(l, len * k as f64 / n as f64).0).collect();
+                let pbb = pts.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)]);
+                let area = areas.iter().find_map(|(a, bb)| {
+                    let r = (*bb)?;
+                    if r.max().x < pbb[0] || r.min().x > pbb[2] || r.max().y < pbb[1] || r.min().y > pbb[3] {
+                        return None;
+                    }
+                    let hits = pts.iter().filter(|p| p.x >= r.min().x && p.x <= r.max().x && p.y >= r.min().y && p.y <= r.max().y && a.contains(&geo::Point(**p))).count();
+                    (hits as f64 >= d.area_share * pts.len() as f64).then_some(a)
+                });
+                let stated = c.f("width").filter(|x| *x >= d.width_valid[0] && *x <= d.width_valid[1]);
+                let (mut l_fa, mut l_wm, mut l_bu) = (0, 0, 0);
+                let (width, w_inferred) = match (stated, area) {
+                    (Some(x), _) => (x, false),
+                    (None, Some(a)) => {
+                        l_fa = 1;
+                        let per: f64 = a.0.iter().map(|p| geo::Euclidean.length(p.exterior())).sum();
+                        ((2.0 * a.unsigned_area() / per.max(d.sample)).min(d.area_max), false)
+                    }
+                    _ => {
+                        l_wm = 1;
+                        (d.width.get(&class).or_else(|| d.width.get("default")).copied().unwrap_or(d.width_valid[0]), true)
+                    }
+                };
+                let step_data = is_steps.then(|| (ci, l.clone(), width));
+                let stated_s = c.s("surface").and_then(kind_of);
+                let (kind, s_inferred) = match stated_s {
+                    Some(k) => (k, false),
+                    None => {
+                        l_bu = 1;
+                        (d.usual.get(&class).and_then(|u| kind_of(u)).unwrap_or_else(|| d.default_surface.clone()), true)
+                    }
+                };
+                let strip = gx::strip(l, width / 2.0, width / 2.0);
+                let near_out = gx::parts_near(&keep_out, &strip);
+                let part = if near_out.0.is_empty() { gx::clean(strip) } else { gx::clean(gx::minus(&strip, &near_out)) };
+                let part = geo::MultiPolygon(part.0.into_iter().filter(|p| p.unsigned_area() >= d.min_len * width).collect());
+                let surface = (!part.0.is_empty()).then(|| (kind, part, w_inferred || s_inferred, c.source.clone()));
+                Some(PathWork { step_data, surface, from_area: l_fa, width_median: l_wm, by_usual: l_bu })
+            })
+            .collect()
+    };
+    for pw in work.into_iter().flatten() {
+        from_area += pw.from_area;
+        width_median += pw.width_median;
+        by_usual += pw.by_usual;
+        if let Some((ci, l, width)) = pw.step_data {
+            steps_out.push(steps_of(w, &d.steps, &claims[ci], &l, width, &rail_lines, &mut rails));
         }
-        let class = c.s("class").unwrap_or(&d.sidewalk_kind).to_string();
-        let is_steps = matches(Some(&class), &d.steps_class);
-        // width: stated, else the footway area it runs in, else the place's median for its class
-        let len = gx::length(&l);
-        let n = (len / d.sample).ceil().max(1.0) as usize;
-        let pts: Vec<P> = (0..=n).map(|k| gx::along(&l, len * k as f64 / n as f64).0).collect();
-        let area = areas.iter().find(|a| pts.iter().filter(|p| a.contains(&geo::Point(**p))).count() as f64 >= d.area_share * pts.len() as f64);
-        let stated = c.f("width").filter(|x| *x >= d.width_valid[0] && *x <= d.width_valid[1]);
-        let (width, w_inferred) = match (stated, area) {
-            (Some(x), _) => (x, false),
-            (None, Some(a)) => {
-                from_area += 1;
-                // a strip's width: twice its area over its outline
-                let per: f64 = a.0.iter().map(|p| geo::Euclidean.length(p.exterior())).sum();
-                ((2.0 * a.unsigned_area() / per.max(d.sample)).min(d.area_max), false)
-            }
-            _ => {
-                width_median += 1;
-                (d.width.get(&class).or_else(|| d.width.get("default")).copied().unwrap_or(d.width_valid[0]), true)
-            }
-        };
-        if is_steps {
-            steps_out.push(steps_of(w, &d.steps, c, &l, width, &rail_lines, &mut rails));
+        if let Some((kind, part, inf, src)) = pw.surface {
+            w.surface(&kind, &part, None, inf, &src);
+            drawn += 1;
         }
-        // surface: stated, else the place's usual for the class
-        let stated_s = c.s("surface").and_then(kind_of);
-        let (kind, s_inferred) = match stated_s {
-            Some(k) => (k, false),
-            None => {
-                by_usual += 1;
-                (d.usual.get(&class).and_then(|u| kind_of(u)).unwrap_or_else(|| d.default_surface.clone()), true)
-            }
-        };
-        let strip = gx::strip(&l, width / 2.0, width / 2.0);
-        let part = gx::clean(gx::minus(&strip, &keep_out));
-        let part = geo::MultiPolygon(part.0.into_iter().filter(|p| p.unsigned_area() >= d.min_len * width).collect());
-        if part.0.is_empty() {
-            continue;
-        }
-        w.surface(&kind, &part, None, w_inferred || s_inferred, &c.source);
-        drawn += 1;
     }
     let (n_steps, n_rails) = (steps_out.len(), rails.len());
     w.map.steps = steps_out;

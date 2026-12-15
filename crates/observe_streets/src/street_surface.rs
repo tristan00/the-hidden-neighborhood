@@ -321,12 +321,17 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     // mapped parking spaces: drawn where they are; those meeting the carriageway are at its level
     let spaces: Vec<MultiPolygon> = w.facts.get(&d.parking.space_kind).iter().filter_map(|c| c.area().cloned()).collect();
+    let mut bay_add: Vec<MultiPolygon> = Vec::new();
     let mut on_street = 0;
     for sp in &spaces {
-        if sp.intersects(&carriage) || sp.intersects(&bays) {
-            bays = gx::union_all(&[bays, sp.clone()]);
+        if sp.intersects(&gx::parts_near(&carriage, sp)) || sp.intersects(&gx::parts_near(&bays, sp)) {
+            bay_add.push(sp.clone());
             on_street += 1;
         }
+    }
+    if !bay_add.is_empty() {
+        bay_add.push(bays);
+        bays = gx::union_all(&bay_add);
     }
     w.ledger.observe("mapped parking spaces at the carriageway's edge", on_street);
     w.ledger.observe("mapped parking spaces", spaces.len());
@@ -367,7 +372,9 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     for c in w.facts.get(&d.crossing.line_kind) {
         let Some(l) = c.line() else { continue };
-        if !geo::LineString::new(l.clone()).intersects(&carriage) {
+        let ls = geo::LineString::new(l.clone());
+        let lbb = geo::BoundingRect::bounding_rect(&ls);
+        if !lbb.is_some_and(|r| carriage.0.iter().any(|p| geo::BoundingRect::bounding_rect(p).is_some_and(|pr| pr.intersects(&r)) && ls.intersects(p))) {
             continue;
         }
         let kerb = kerb_state(c.s("kerb"), &d.kerb);
@@ -620,21 +627,36 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         (a, b)
     };
-    let open_only = gx::minus(&gx::union_all(&open_band), &gx::union_all(&curbed_band));
-    let ramps: Vec<MultiPolygon> = curbs
-        .iter()
-        .filter(|c| c.lowered)
-        .map(|c| {
-            let l: Vec<P> = c.line.iter().map(|p| P { x: p[0], y: p[1] }).collect();
-            gx::strip(&l, (curb_h - c.height).max(0.0) * d.ramp_run, (curb_h - c.height).max(0.0) * d.ramp_run)
-        })
-        .collect();
-    let flat = gx::union_all(&[gx::union_all(&ramps), gx::union_all(&w.paved), open_only, street_level.clone(), shared.clone()]);
+    let ((open_only, ramps_u), paved_u) = rayon::join(
+        || {
+            rayon::join(
+                || {
+                    let (ou, cu) = rayon::join(|| gx::union_all(&open_band), || gx::union_all(&curbed_band));
+                    gx::minus(&ou, &cu)
+                },
+                || {
+                    let ramps: Vec<MultiPolygon> = curbs
+                        .iter()
+                        .filter(|c| c.lowered)
+                        .map(|c| {
+                            let l: Vec<P> = c.line.iter().map(|p| P { x: p[0], y: p[1] }).collect();
+                            gx::strip(&l, (curb_h - c.height).max(0.0) * d.ramp_run, (curb_h - c.height).max(0.0) * d.ramp_run)
+                        })
+                        .collect();
+                    gx::union_all(&ramps)
+                },
+            )
+        },
+        || gx::union_all(&w.paved),
+    );
+    let flat = gx::union_all(&[ramps_u, paved_u, open_only, street_level.clone(), shared.clone()]);
     let raised = gx::minus(&w.net.outer, &flat);
     let lift = |m: &MultiPolygon| (gx::clean(gx::inter(m, &raised)), gx::clean(gx::minus(m, &raised)));
 
-    let verge = gx::clean(gx::minus(&gx::minus(&gx::minus(&gx::minus(&w.net.kerbside, &carriage), &shared), &bays), &tracks));
-    let walk = gx::clean(gx::minus(&gx::minus(&gx::minus(&w.net.outer, &w.net.kerbside), &bays), &tracks));
+    let (verge, walk) = rayon::join(
+        || gx::clean(gx::minus(&gx::minus(&gx::minus(&gx::minus(&w.net.kerbside, &carriage), &shared), &bays), &tracks)),
+        || gx::clean(gx::minus(&gx::minus(&gx::minus(&w.net.outer, &w.net.kerbside), &bays), &tracks)),
+    );
     // each edge side's sidewalk: its stated surface, else what the imagery shows, else the usual
     let usual_walk = kind_of(&d.tone.usual_sidewalk).unwrap_or_else(|| d.sidewalk.clone());
     let mut walk_by: std::collections::BTreeMap<(String, bool), Vec<MultiPolygon>> = Default::default();
@@ -721,14 +743,23 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     w.ledger.observe("verge pieces the imagery shows paved", paved.len());
     let mut raised_area = 0.0;
-    let mut layers = vec![(d.verge.clone(), gx::union_all(&planted), false), (d.verge_paved.clone(), gx::union_all(&paved), false)];
-    layers.extend(walk_by.into_iter().map(|((k, inf), v)| (k, gx::clean(gx::union_all(&v)), inf)));
-    layers.push((d.track.surface.clone(), tracks, false));
+    let mut raw_layers: Vec<(String, Vec<MultiPolygon>, bool, bool)> = vec![
+        (d.verge.clone(), planted, false, false),
+        (d.verge_paved.clone(), paved, false, false),
+    ];
+    raw_layers.extend(walk_by.into_iter().map(|((k, inf), v)| (k, v, inf, true)));
+    raw_layers.push((d.track.surface.clone(), vec![tracks], false, false));
     let lifted: Vec<(String, MultiPolygon, MultiPolygon, bool)> = {
         use rayon::prelude::*;
-        layers
+        raw_layers
             .into_par_iter()
-            .map(|(kind, m, inferred)| {
+            .map(|(kind, parts, inferred, clean)| {
+                let m = if parts.len() == 1 && !clean {
+                    parts.into_iter().next().unwrap()
+                } else {
+                    let u = gx::union_all(&parts);
+                    if clean { gx::clean(u) } else { u }
+                };
                 let (up, down) = lift(&m);
                 (kind, up, down, inferred)
             })
