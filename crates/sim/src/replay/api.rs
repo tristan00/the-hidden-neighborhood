@@ -98,21 +98,27 @@ fn on_run(sim: &mut Sim, r: Request) -> Result<Value> {
                     json!({
                         "name": kg.name,
                         "rank": crate::kingdom::rank_of(sim, k),
+                        "ruler": crate::kingdom::ruler_of(sim, k).map(|r| format!("{} ({})", r.name, r.body.t.kind)),
                         "members": kg.members,
                         "stash": st.stash,
                         "influence": st.influence,
                         "active_marks": crate::kingdom::active_marks_of(sim, k),
                         "marks": st.marks_placed,
                         "overmarks": st.overmarks,
+                        "standoffs": st.standoffs,
                         "skirmishes": st.skirmishes,
                         "rallies": st.rallies,
                         "raids": st.raids,
+                        "gatherings": st.gatherings,
                         "seats_claimed": st.seats_claimed,
+                        "danger_spots": st.dangers.len(),
                         "seat_contested": crate::kingdom::seat_contested(sim, k).map(|rk| crate::kingdom::name_of(&sim.layer, rk)),
                     })
                 })
                 .collect();
             let turf = i.map(|i| crate::kingdom::turf_label(sim, sim.agents[i].body.p, sim.agents[i].kingdom));
+            let chronicle: Vec<&crate::kingdom::ChronicleEntry> = sim.chronicle.iter().rev().take(super::def().journal_tail).collect();
+            let sheltered = sim.agents.iter().filter(|a| a.den.is_some() && a.sheltered).count();
             json!({
                 "ok": true,
                 "t": sim.now(),
@@ -125,6 +131,8 @@ fn on_run(sim: &mut Sim, r: Request) -> Result<Value> {
                 "kingdoms": kingdoms,
                 "active_marks": sim.marks.len(),
                 "dropped_food": sim.drops.len(),
+                "sheltered_animals": sheltered,
+                "chronicle": chronicle,
                 "journal": tail,
             })
         }

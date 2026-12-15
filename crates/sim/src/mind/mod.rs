@@ -146,6 +146,10 @@ pub struct Mind {
     pub rally: Option<(Pt, f64)>,
     /// cooldown (s) before greeting another same-kingdom ally
     pub greet_until: f64,
+    /// personal memory of other individuals by id: trust/familiarity in [-1.0, 1.0]
+    pub memory: BTreeMap<u32, f64>,
+    /// rival individual warned in a border stand-off, and until when (s) lingering escalates to chase
+    pub warned: Option<(u32, f64)>,
     /// activity rows it gave up on, and until when it leaves each alone
     pub gave_up: BTreeMap<usize, f64>,
 }
@@ -171,7 +175,9 @@ impl Reaction {
         match self.does.as_str() {
             "shoo" => "shoo",
             "look" => "look",
-            "stalk" | "chase" | "greet" => "",
+            "warn" => "hiss",
+            "greet" => "sniff",
+            "stalk" | "chase" => "",
             _ => "",
         }
     }

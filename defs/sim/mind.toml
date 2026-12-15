@@ -220,6 +220,17 @@ secs = [600.0, 1800.0]
 # observations and field experiments on the urine marking behaviour of the red fox"; Roper,
 # Shepherdson & Davies 1986, badger latrines at territory borders); shares are game design
 [[activity]]
+name = "gather"
+who = ["animal"]
+when = "hours"
+hours = [0.0, 0.5]
+share = 0.5
+target = "meet"
+gait = "walk"
+pose = "sniff"
+secs = [120.0, 240.0]
+
+[[activity]]
 name = "border_walk"
 who = ["animal"]
 when = "hours"
@@ -240,17 +251,6 @@ target = "border"
 gait = "walk"
 pose = "sit"
 secs = [20.0, 60.0]
-
-[[activity]]
-name = "gather"
-who = ["animal"]
-when = "hours"
-hours = [0.0, 1.0]
-share = 0.5
-target = "meet"
-gait = "walk"
-pose = "sniff"
-secs = [60.0, 180.0]
 
 # bold nocturnal raiders sneak across borders to pilfer stocked rival kingdom food caches
 [[activity]]
@@ -308,12 +308,19 @@ who = ["dog"]
 to = ["person"]
 does = "greet"
 own_m = 30.0
-# living wildlife kingdoms: natural urban predator-prey, territorial defence against rival kingdoms
-# trespassing on home turf, and same-kingdom greetings that share alerts and build cohesion
+# living wildlife kingdoms: territorial stand-offs/defence on home turf, personal-memory greetings,
+# and natural predator-prey only outside shared kingdom membership
 [[react]]
 who = ["red_fox", "stone_marten"]
 to = ["brown_rat", "grey_squirrel", "red_squirrel", "fox_squirrel"]
 does = "stalk"
+relation = "not_same_kingdom"
+[[react]]
+who = ["animal"]
+to = ["animal"]
+does = "warn"
+relation = "rival_kingdom"
+own_turf = true
 [[react]]
 who = ["animal"]
 to = ["animal"]
@@ -325,3 +332,8 @@ who = ["animal"]
 to = ["animal"]
 does = "greet"
 relation = "same_kingdom"
+[[react]]
+who = ["animal"]
+to = ["animal"]
+does = "greet"
+relation = "familiar"
