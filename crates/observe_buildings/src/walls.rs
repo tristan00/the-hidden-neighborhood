@@ -81,37 +81,62 @@ fn majority(votes: &BTreeMap<String, usize>, excl: &str, min: usize) -> Option<S
 
 /// groups of footprints sharing a wall (union-find)
 pub fn attached_groups(polys: &[geo::MultiPolygon], touch: f64, shared_min: f64) -> Vec<usize> {
-    let mut parent: Vec<usize> = (0..polys.len()).collect();
-    fn find(p: &mut Vec<usize>, i: usize) -> usize {
-        let mut r = i;
-        while p[r] != r {
-            r = p[r];
+    let n = polys.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn find(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
         }
-        let mut k = i;
-        while p[k] != r {
-            let n = p[k];
-            p[k] = r;
-            k = n;
+        i
+    }
+    let raw_boxes: Vec<Option<[f64; 4]>> = polys
+        .iter()
+        .map(|p| p.bounding_rect().map(|r| [r.min().x, r.min().y, r.max().x, r.max().y]))
+        .collect();
+    let pad = 2.0 * touch + 1e-6;
+    let mut order: Vec<usize> = (0..n).filter(|&i| raw_boxes[i].is_some()).collect();
+    order.sort_by(|&a, &b| raw_boxes[a].unwrap()[0].total_cmp(&raw_boxes[b].unwrap()[0]));
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    let mut need = vec![false; n];
+    for pos in 0..order.len() {
+        let i = order[pos];
+        let [_, ay0, ax1, ay1] = raw_boxes[i].unwrap();
+        for &j in &order[pos + 1..] {
+            let [bx0, by0, _, by1] = raw_boxes[j].unwrap();
+            if bx0 > ax1 + pad {
+                break;
+            }
+            if by0 <= ay1 + pad && by1 >= ay0 - pad {
+                pairs.push((i, j));
+                need[i] = true;
+                need[j] = true;
+            }
         }
-        r
+    }
+    if pairs.is_empty() {
+        return parent;
     }
     use rayon::prelude::*;
-    let grown: Vec<geo::MultiPolygon> = polys.par_iter().map(|p| geo::Buffer::buffer(p, touch)).collect();
-    let boxes: Vec<Option<geo::Rect>> = grown.iter().map(|g| g.bounding_rect()).collect();
-    for i in 0..polys.len() {
-        for j in i + 1..polys.len() {
-            let (Some(a), Some(b)) = (boxes[i], boxes[j]) else { continue };
-            if !a.intersects(&b) || !grown[i].intersects(&grown[j]) {
-                continue;
-            }
-            // the overlap of the grown outlines is about 2 touch wide along a shared wall
-            if gx::inter(&grown[i], &grown[j]).unsigned_area() >= 2.0 * touch * shared_min {
-                let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
-                parent[ri] = rj;
-            }
-        }
+    // only buffer buildings that have at least one neighbour within 2 * touch
+    let grown: Vec<Option<geo::MultiPolygon>> = polys
+        .par_iter()
+        .enumerate()
+        .map(|(i, p)| need[i].then(|| geo::Buffer::buffer(p, touch)))
+        .collect();
+    let min_area = 2.0 * touch * shared_min;
+    let linked: Vec<(usize, usize)> = pairs
+        .into_par_iter()
+        .filter(|&(i, j)| {
+            let (Some(gi), Some(gj)) = (grown[i].as_ref(), grown[j].as_ref()) else { return false };
+            gi.intersects(gj) && gx::inter(gi, gj).unsigned_area() >= min_area
+        })
+        .collect();
+    for (i, j) in linked {
+        let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
+        parent[ri] = rj;
     }
-    (0..polys.len()).map(|i| find(&mut parent, i)).collect()
+    (0..n).map(|i| find(&mut parent, i)).collect()
 }
 
 /// claims of a kind on a building: points inside it or within `reach` of its walls, areas over its

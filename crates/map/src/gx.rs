@@ -145,17 +145,100 @@ pub fn empty() -> MultiPolygon {
     MultiPolygon(vec![])
 }
 
-/// union of many areas, merged pairwise in a balanced tree (a single many-way union lost areas on
-/// large inputs: a point inside one footprint fell outside the union of 900)
-pub fn union_all(v: &[MultiPolygon]) -> MultiPolygon {
-    let mut level: Vec<MultiPolygon> = v.iter().filter(|m| !m.0.is_empty()).cloned().collect();
+/// pairwise balanced-tree union of a single overlapping cluster
+fn union_tree(mut level: Vec<MultiPolygon>) -> MultiPolygon {
     if level.is_empty() {
         return empty();
     }
     while level.len() > 1 {
-        level = level.par_chunks(2).map(|c| if c.len() == 2 { c[0].union(&c[1]) } else { c[0].clone() }).collect();
+        if level.len() >= 4 {
+            level = level.par_chunks(2).map(|c| if c.len() == 2 { c[0].union(&c[1]) } else { c[0].clone() }).collect();
+        } else {
+            level = level.chunks(2).map(|c| if c.len() == 2 { c[0].union(&c[1]) } else { c[0].clone() }).collect();
+        }
     }
     level.pop().unwrap()
+}
+
+/// union of many areas: partitions polygons into bbox-overlapping connected components via an
+/// x-sorted sweep so disjoint polygons skip BooleanOps entirely and overlapping clusters union
+/// pairwise in parallel (a single many-way union lost areas on large inputs)
+pub fn union_all(v: &[MultiPolygon]) -> MultiPolygon {
+    let total: usize = v.iter().map(|m| m.0.len()).sum();
+    if total == 0 {
+        return empty();
+    }
+    let mut polys: Vec<Polygon> = Vec::with_capacity(total);
+    let mut bbs: Vec<[f64; 4]> = Vec::with_capacity(total);
+    for m in v {
+        for p in &m.0 {
+            if let Some(r) = p.bounding_rect() {
+                bbs.push([r.min().x, r.min().y, r.max().x, r.max().y]);
+                polys.push(p.clone());
+            }
+        }
+    }
+    let n = polys.len();
+    if n <= 1 {
+        return MultiPolygon(polys);
+    }
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn find(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        i
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| bbs[a][0].total_cmp(&bbs[b][0]));
+    for a_pos in 0..n {
+        let i = order[a_pos];
+        let [_, ay0, ax1, ay1] = bbs[i];
+        for &j in &order[a_pos + 1..] {
+            if bbs[j][0] > ax1 {
+                break;
+            }
+            if bbs[j][1] <= ay1 && bbs[j][3] >= ay0 {
+                let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
+                if ri != rj {
+                    if ri < rj {
+                        parent[rj] = ri;
+                    } else {
+                        parent[ri] = rj;
+                    }
+                }
+            }
+        }
+    }
+    let mut groups: GridMap<usize, Vec<usize>> = GridMap::default();
+    for i in 0..n {
+        let r = find(&mut parent, i);
+        groups.entry(r).or_default().push(i);
+    }
+    let mut roots: Vec<(usize, Vec<usize>)> = groups.into_iter().collect();
+    roots.sort_unstable_by_key(|(r, _)| *r);
+    let mut out: Vec<Polygon> = Vec::with_capacity(n);
+    let mut multi: Vec<Vec<MultiPolygon>> = Vec::new();
+    let mut slot_polys: Vec<Option<Polygon>> = polys.into_iter().map(Some).collect();
+    for (_, idxs) in roots {
+        if idxs.len() == 1 {
+            out.push(slot_polys[idxs[0]].take().unwrap());
+        } else {
+            multi.push(idxs.into_iter().map(|i| MultiPolygon(vec![slot_polys[i].take().unwrap()])).collect());
+        }
+    }
+    if multi.len() >= 2 {
+        let merged: Vec<MultiPolygon> = multi.into_par_iter().map(union_tree).collect();
+        for m in merged {
+            out.extend(m.0);
+        }
+    } else {
+        for items in multi {
+            out.extend(union_tree(items).0);
+        }
+    }
+    MultiPolygon(out)
 }
 
 pub fn union_polys(v: &[Polygon]) -> MultiPolygon {
@@ -596,7 +679,8 @@ impl SegIndex {
     }
 }
 
-/// the area of a multipolygon minus another, cleaned (bbox-prefiltered so disjoint parts skip BooleanOps)
+/// the area of a multipolygon minus another, cleaned (per-polygon bbox-prefiltered and parallelized
+/// so disjoint parts skip BooleanOps and multi-polygon inputs only subtract overlapping cutters)
 pub fn minus(a: &MultiPolygon, b: &MultiPolygon) -> MultiPolygon {
     if a.0.is_empty() {
         return empty();
@@ -608,31 +692,28 @@ pub fn minus(a: &MultiPolygon, b: &MultiPolygon) -> MultiPolygon {
     if !ra.intersects(&rb) {
         return clean(a.clone());
     }
-    let b_near: Vec<Polygon> = if b.0.len() == 1 {
-        b.0.clone()
-    } else {
-        b.0.iter().filter(|p| p.bounding_rect().is_some_and(|r| r.intersects(&ra))).cloned().collect()
-    };
+    let b_near: Vec<(geo::Rect, &Polygon)> = b.0.iter().filter_map(|p| p.bounding_rect().filter(|r| r.intersects(&ra)).map(|r| (r, p))).collect();
     if b_near.is_empty() {
         return clean(a.clone());
     }
-    let b_mp = MultiPolygon(b_near);
     if a.0.len() == 1 {
+        let b_mp = MultiPolygon(b_near.into_iter().map(|(_, p)| p.clone()).collect());
         return clean(a.difference(&b_mp));
     }
-    let Some(rb_near) = b_mp.bounding_rect() else { return clean(a.clone()) };
-    let mut keep = vec![];
-    let mut cut = vec![];
-    for p in &a.0 {
-        if p.bounding_rect().is_some_and(|r| r.intersects(&rb_near)) {
-            cut.push(p.clone());
+    let cut_one = |p: &Polygon| -> Vec<Polygon> {
+        let Some(rp) = p.bounding_rect() else { return vec![] };
+        let local_b: Vec<Polygon> = b_near.iter().filter(|(r, _)| r.intersects(&rp)).map(|(_, bp)| (*bp).clone()).collect();
+        if local_b.is_empty() {
+            vec![p.clone()]
         } else {
-            keep.push(p.clone());
+            MultiPolygon(vec![p.clone()]).difference(&MultiPolygon(local_b)).0
         }
-    }
-    if !cut.is_empty() {
-        keep.extend(MultiPolygon(cut).difference(&b_mp).0);
-    }
+    };
+    let keep: Vec<Polygon> = if a.0.len() >= 16 {
+        a.0.par_iter().flat_map_iter(cut_one).collect()
+    } else {
+        a.0.iter().flat_map(cut_one).collect()
+    };
     clean(MultiPolygon(keep))
 }
 
@@ -644,21 +725,34 @@ pub fn inter(a: &MultiPolygon, b: &MultiPolygon) -> MultiPolygon {
     if !ra.intersects(&rb) {
         return empty();
     }
-    let a_near = if a.0.len() == 1 {
-        a.clone()
-    } else {
-        MultiPolygon(a.0.iter().filter(|p| p.bounding_rect().is_some_and(|r| r.intersects(&rb))).cloned().collect())
-    };
-    let Some(ra_near) = a_near.bounding_rect() else { return empty() };
-    let b_near = if b.0.len() == 1 {
-        b.clone()
-    } else {
-        MultiPolygon(b.0.iter().filter(|p| p.bounding_rect().is_some_and(|r| r.intersects(&ra_near))).cloned().collect())
-    };
-    if b_near.0.is_empty() {
+    let a_near: Vec<(geo::Rect, &Polygon)> = a.0.iter().filter_map(|p| p.bounding_rect().filter(|r| r.intersects(&rb)).map(|r| (r, p))).collect();
+    if a_near.is_empty() {
         return empty();
     }
-    clean(a_near.intersection(&b_near))
+    let b_near: Vec<(geo::Rect, &Polygon)> = b.0.iter().filter_map(|p| p.bounding_rect().filter(|r| r.intersects(&ra)).map(|r| (r, p))).collect();
+    if b_near.is_empty() {
+        return empty();
+    }
+    if a_near.len() == 1 || b_near.len() == 1 {
+        let am = MultiPolygon(a_near.into_iter().map(|(_, p)| p.clone()).collect());
+        let bm = MultiPolygon(b_near.into_iter().map(|(_, p)| p.clone()).collect());
+        return clean(am.intersection(&bm));
+    }
+    let (small, big) = if a_near.len() <= b_near.len() { (a_near, b_near) } else { (b_near, a_near) };
+    let cut_one = |&(rp, p): &(geo::Rect, &Polygon)| -> Vec<Polygon> {
+        let local_big: Vec<Polygon> = big.iter().filter(|(r, _)| r.intersects(&rp)).map(|(_, bp)| (*bp).clone()).collect();
+        if local_big.is_empty() {
+            vec![]
+        } else {
+            MultiPolygon(vec![p.clone()]).intersection(&MultiPolygon(local_big)).0
+        }
+    };
+    let out: Vec<Polygon> = if small.len() >= 16 {
+        small.par_iter().flat_map_iter(cut_one).collect()
+    } else {
+        small.iter().flat_map(cut_one).collect()
+    };
+    clean(MultiPolygon(out))
 }
 
 /// The region of grid cells where `inside(i, j)` holds, as polygons via exact O(nx·ny) rectilinear
@@ -818,6 +912,30 @@ pub fn grid_region(nx: usize, ny: usize, x0: f64, y0: f64, cell: f64, inside: im
     MultiPolygon(exteriors.into_iter().map(|(_, _, ext, hs)| Polygon::new(ext, hs)).collect())
 }
 
+/// precomputed bounding boxes for a MultiPolygon's parts so repeated `near` queries avoid
+/// recomputing every polygon's `bounding_rect()` on each lookup
+pub struct PolyBoxes<'a> {
+    items: Vec<(geo::Rect, &'a Polygon)>,
+}
+
+impl<'a> PolyBoxes<'a> {
+    pub fn of(m: &'a MultiPolygon) -> Self {
+        PolyBoxes { items: m.0.iter().filter_map(|p| p.bounding_rect().map(|r| (r, p))).collect() }
+    }
+
+    pub fn near(&self, target: &MultiPolygon) -> MultiPolygon {
+        let Some(r) = target.bounding_rect() else { return empty() };
+        MultiPolygon(self.items.iter().filter(|(b, _)| b.intersects(&r)).map(|(_, p)| (*p).clone()).collect())
+    }
+
+    pub fn contains_pt(&self, p: P) -> bool {
+        let pt = geo::Point(p);
+        self.items
+            .iter()
+            .any(|(b, poly)| p.x >= b.min().x && p.x <= b.max().x && p.y >= b.min().y && p.y <= b.max().y && poly.contains(&pt))
+    }
+}
+
 /// the parts of `m` whose bounding boxes meet the bounding box of `near` (to keep booleans local)
 pub fn parts_near(m: &MultiPolygon, near: &MultiPolygon) -> MultiPolygon {
     let Some(r) = near.bounding_rect() else { return empty() };
@@ -933,5 +1051,33 @@ mod tests {
         assert_eq!(hrs.len(), 2, "expected exterior + hole preserved");
         let hole_area: f64 = hrs[1].windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>() / 2.0;
         assert!(hole_area < -90.0, "expected clockwise hole with ~100 m² area, got {hole_area:.2}");
+    }
+
+    #[test]
+    fn boolean_ops_match_naive_on_disjoint_and_overlapping_clusters() {
+        crate::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let mut items = vec![];
+        for k in 0..24 {
+            let x = (k % 6) as f64 * 10.0;
+            let y = (k / 6) as f64 * 10.0;
+            items.push(mp(rect_poly(x, y, x + 4.0, y + 4.0)));
+            // overlap every third tile with a shifted box to form mixed clusters + singletons
+            if k % 3 == 0 {
+                items.push(mp(rect_poly(x + 2.0, y + 2.0, x + 6.0, y + 6.0)));
+            }
+        }
+        let got_u = union_all(&items);
+        let naive_u = items.iter().fold(empty(), |acc, m| acc.union(m));
+        assert!(got_u.xor(&naive_u).unsigned_area() < 1e-9, "union_all mismatch");
+
+        let cutters: Vec<MultiPolygon> = (0..20).map(|k| mp(rect_poly((k % 5) as f64 * 11.0 + 1.0, (k / 5) as f64 * 11.0 + 1.0, (k % 5) as f64 * 11.0 + 5.0, (k / 5) as f64 * 11.0 + 5.0))).collect();
+        let cut_mp = union_all(&cutters);
+        let got_m = minus(&got_u, &cut_mp);
+        let naive_m = clean(got_u.difference(&cut_mp));
+        assert!(got_m.xor(&naive_m).unsigned_area() < 1e-9, "minus mismatch");
+
+        let got_i = inter(&got_u, &cut_mp);
+        let naive_i = clean(got_u.intersection(&cut_mp));
+        assert!(got_i.xor(&naive_i).unsigned_area() < 1e-9, "inter mismatch");
     }
 }

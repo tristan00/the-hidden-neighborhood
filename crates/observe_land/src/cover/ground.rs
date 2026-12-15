@@ -100,11 +100,12 @@ pub fn run(w: &mut World) -> Result<()> {
         || gx::union_all(&w.lots.iter().map(|l| l.poly.clone()).collect::<Vec<_>>()),
     );
     // ground by lot, then the land outside lots; each split by use areas
+    let free_idx = gx::PolyBoxes::of(&free);
     let mut regions: Vec<(Option<usize>, MultiPolygon)> = w
         .lots
         .par_iter()
         .enumerate()
-        .map(|(i, l)| (Some(i), gx::inter(&l.poly, &gx::parts_near(&free, &l.poly))))
+        .map(|(i, l)| (Some(i), gx::inter(&l.poly, &free_idx.near(&l.poly))))
         .collect();
     regions.push((None, gx::minus(&free, &lots_all)));
     let uses = use_areas(w, &d.uses);

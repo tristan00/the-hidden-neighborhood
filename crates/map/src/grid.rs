@@ -137,6 +137,13 @@ impl Mask {
         if k <= 0.0 || self.v.is_empty() {
             return self.clone();
         }
+        let any_true = self.v.iter().any(|&x| x);
+        if !any_true {
+            return Mask::like(self);
+        }
+        if !grow && self.v.iter().all(|&x| x) {
+            return self.clone();
+        }
         let k2 = k * k;
         let mut out = Mask::like(self);
         if grow {

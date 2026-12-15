@@ -354,7 +354,7 @@ fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, lens: Res<cr
     ));
     commands.spawn((DirectionalLight { illuminance: 0.0, shadow_maps_enabled: false, ..default() }, Transform::default(), Moon));
     lamps::spawn(&mut commands, &map.0, &d.lamps, &d.planck);
-    rooms::spawn(&mut commands, &map.0, &d.rooms, &d.planck);
+    rooms::spawn(&mut commands, &map.0);
     // sky domes start hidden with textures generated lazily on first use in `follow` (clear
     // daylight never pays for procedural overcast cloud or 3072x1536 HDR starfield synthesis)
     let deck = standard.add(StandardMaterial { base_color: Color::NONE, emissive_texture: None, emissive_exposure_weight: 1.0, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, fog_enabled: false, ..default() });

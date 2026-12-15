@@ -123,7 +123,8 @@ pub fn interior_pieces_for(bl: &Building, it: &map::layers::Interior, ground: Op
     };
     b.stand(lift);
     let mut unknown_furniture = BTreeMap::new();
-    interior::draw(&mut b, bl, it, d, kit, &mut unknown_furniture)?;
+    let under = inside::Under::of(bl, d);
+    interior::draw(&mut b, bl, it, d, under.as_ref(), kit, &mut unknown_furniture)?;
     b.stand(None);
     Ok(b.finish())
 }
@@ -135,7 +136,7 @@ fn pieces_in_mode(map: &Map, ground: Option<&Grid>, year: Option<i64>, include_i
     unknown(map, &d);
     let kit = element::load()?;
     let inside: BTreeMap<usize, &map::layers::Interior> = map.interiors.iter().map(|it| (it.building, it)).collect();
-    let chunk_size = 2usize;
+    let chunk_size = (map.buildings.len() / (rayon::current_num_threads() * 2).max(1)).clamp(8, 32);
     let batches: Vec<(Vec<Piece>, BTreeMap<String, usize>, BTreeMap<String, usize>)> = map
         .buildings
         .par_chunks(chunk_size)
@@ -158,14 +159,14 @@ fn pieces_in_mode(map: &Map, ground: Option<&Grid>, year: Option<i64>, include_i
                     (Some(g), Some(z)) => bl.rings.iter().flatten().map(|p| g.at(*p)).fold(f64::INFINITY, f64::min) - z,
                     _ => 0.0,
                 };
+                let int_opt = include_interiors.then(|| inside.get(&bi).copied()).flatten();
                 draw(&mut b, bl, &d, foot.min(0.0), d.walls.wear.of(bl.year, year, rain), inside.contains_key(&bi));
-                let under = bl.elements.iter().any(|e| matches!(e.kind.as_str(), "gutter" | "downpipe")).then(|| inside::Under::of(bl, &d)).flatten();
+                let need_under = int_opt.is_some() || bl.elements.iter().any(|e| matches!(e.kind.as_str(), "gutter" | "downpipe"));
+                let under = need_under.then(|| inside::Under::of(bl, &d)).flatten();
                 element::draw(&mut b, bl, &d, under.as_ref(), &kit, &mut unknown_elements)?;
                 drive::draw(&mut b, bl, &d.openings.drive);
-                if include_interiors {
-                    if let Some(it) = inside.get(&bi) {
-                        interior::draw(&mut b, bl, it, &d, &kit, &mut unknown_furniture)?;
-                    }
+                if let Some(it) = int_opt {
+                    interior::draw(&mut b, bl, it, &d, under.as_ref(), &kit, &mut unknown_furniture)?;
                 }
             }
             b.stand(None);
