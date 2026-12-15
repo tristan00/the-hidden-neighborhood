@@ -30,6 +30,14 @@ pub fn draw(b: &mut Builder, bl: &Building, kit: &Kit, unknown: &mut BTreeMap<St
         if let Some(f) = bl.floor {
             nums.insert("floor_h".into(), f);
         }
+        if e.z <= 0.05 {
+            if let (Some(g), Some(bg)) = (b.ground(), bl.ground) {
+                let drop = kit.footprint_drop(g, &kind, e.p, e.dir, &nums, false, bg + e.z);
+                if drop > 0.0 {
+                    nums.insert("drop".into(), drop);
+                }
+            }
+        }
         let colour = match e.colour.as_slice() {
             [r, g, bb] => Some([*r, *g, *bb]),
             _ => None,

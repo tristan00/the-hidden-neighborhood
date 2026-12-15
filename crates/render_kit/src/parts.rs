@@ -133,6 +133,28 @@ pub struct Kit {
 }
 
 impl Kit {
+    /// the terrain drop from `base_z` down to the lowest corner of a thing's footprint (`w` wide
+    /// across `out`, `y0..=y1` along `out`), so props and building steps on sloped hillsides can
+    /// extend their plinths/posts cleanly into the earth without floating
+    pub fn footprint_drop(&self, g: &crate::Grid, kind: &str, p: Pt, out: Pt, nums: &BTreeMap<String, f64>, centered: bool, base_z: f64) -> f64 {
+        let Some(k) = self.table.kind.get(kind) else { return 0.0 };
+        let w = nums.get("w").copied().filter(|v| *v > 0.0).unwrap_or(k.size[0]);
+        let d = nums.get("d").copied().filter(|v| *v > 0.0).unwrap_or(k.size[1]);
+        if w <= 0.0 && d <= 0.0 {
+            return 0.0;
+        }
+        let ax = [out[1], -out[0]];
+        let (y0, y1) = if centered { (-d * 0.5, d * 0.5) } else { (0.0, d) };
+        let mut lo = base_z;
+        for sx in [-0.5, 0.5] {
+            for sy in [y0, y1] {
+                let q = [p[0] + ax[0] * sx * w + out[0] * sy, p[1] + ax[1] * sx * w + out[1] * sy];
+                lo = lo.min(g.at(q));
+            }
+        }
+        (base_z - lo).clamp(0.0, 4.0)
+    }
+
     /// the table and its font, checked
     pub fn new(table: Table, font: Font) -> Result<Kit, String> {
         let k = Kit { table, font };
@@ -301,5 +323,33 @@ impl Kit {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn footprint_drop_measures_downhill_corner_on_sloped_grid() {
+        // grid sloping downward along +x by 0.5 m per metre (z = 10 - 0.5 * x)
+        let (nx, ny) = (11, 11);
+        let mut z = Vec::with_capacity(nx * ny);
+        for _ in 0..ny {
+            for i in 0..nx {
+                z.push(10.0 - 0.5 * i as f32);
+            }
+        }
+        let g = crate::Grid { cell: 1.0, x0: 0.0, y0: 0.0, nx, ny, z: Arc::from(z) };
+        let mut kind = BTreeMap::new();
+        kind.insert("shed".into(), Kind { size: [2.0, 2.0, 2.2], material: "wall".into(), ..Default::default() });
+        let kit = Kit { table: Table { sides: 8, text_lift: 0.004, unknown: "shed".into(), kind }, font: Font::default() };
+        let nums = BTreeMap::new();
+        let drop = kit.footprint_drop(&g, "shed", [5.0, 5.0], [0.0, 1.0], &nums, true, g.at([5.0, 5.0]));
+        assert!((drop - 0.5).abs() < 1e-4, "expected 0.5 m downhill drop across 2 m width, got {drop}");
+        // flat grid produces zero drop
+        let flat = crate::Grid { cell: 1.0, x0: 0.0, y0: 0.0, nx: 4, ny: 4, z: Arc::from(vec![3.0; 16]) };
+        assert_eq!(kit.footprint_drop(&flat, "shed", [2.0, 2.0], [0.0, 1.0], &nums, true, 3.0), 0.0);
     }
 }

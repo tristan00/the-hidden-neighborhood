@@ -58,7 +58,7 @@ struct Surface {
     rooms_light: vec4<f32>,
     // the lamp shade's radius (m) and luminance (cd/m2); the pane's transmittance; night lit share
     lamp: vec4<f32>,
-    // water: rms slope of the swell (Cox & Munk), gravity (m/s2), a clear body's brightening
+    // water: rms slope of the swell (Cox & Munk), gravity (m/s2), a clear body's brightening, w: puddles flag (1 = impervious)
     water: vec4<f32>,
     // three wave trains: wavelength (m), bearing (radians)
     waves: array<vec4<f32>, 3>,
@@ -341,6 +341,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.specular_occlusion = pbr_input.specular_occlusion * sky;
 
     let p = in.world_position.xyz;
+    let cam_dist = distance(view.world_position, p);
     let kind = surface.look.x;
     // preserve outward smooth crown/ground normals on double-sided foliage when the authored
     // vertex normal already faces the viewer (avoids flipping radial tree cards or grass downward)
@@ -355,7 +356,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var macro01 = 0.5;
     if (kind < 0.5 && !clear_glass && surface.look.z > 0.5 && surface.tex.y > 0.0) {
         let mp = p.xz + vec2<f32>(p.y * 0.7, -p.y * 0.5);
-        macro01 = vnoise(mp / surface.tex.y) * 0.65 + vnoise((mp * 2.1 + vec2<f32>(17.3, 31.7)) / surface.tex.y) * 0.35;
+        let mp_rot = vec2<f32>(mp.x * 0.799 - mp.y * 0.602, mp.x * 0.602 + mp.y * 0.799);
+        macro01 = vnoise(mp / surface.tex.y) * 0.50
+            + vnoise((mp_rot * 2.3 + vec2<f32>(17.3, 31.7)) / surface.tex.y) * 0.32
+            + vnoise((mp * 5.1 + vec2<f32>(43.1, 11.9)) / surface.tex.y) * 0.18;
         let m = (macro01 - 0.5) * 2.0;
         colour = colour * (1.0 + m * surface.tex.z);
         rough = clamp(rough + m * surface.tex.w, 0.04, 1.0);
@@ -371,6 +375,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 }
     var emit = vec3<f32>(0.0);
+    var far_night_glass = 0.0;
+    if (clear_glass && surface.place.x < surface.place.w) {
+        // seamlessly bridge beyond the live indoor PointLight streaming radius (rooms.rs SPAWN_M)
+        // so distant apartment towers and neighborhoods glow warmly across the nocturnal skyline
+        far_night_glass = smoothstep(36.0, 56.0, cam_dist);
+        if (far_night_glass > 0.01) {
+            emit = room(p, normalize(in.world_normal), vec3<f32>(0.76, 0.72, 0.66)) * far_night_glass;
+        }
+    }
     if (kind > 0.5 && kind < 1.5) {
         // a pane: what is seen is the room behind it, and the sky in it by reflection
         emit = room(p, normalize(in.world_normal), colour);
@@ -389,19 +402,23 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         emit = colour * vec3<f32>(1.15, 1.12, 0.65) * (surface.place.x / PI) * 0.08 * hemi * sky;
     }
 
-    // spatially-varying rain wetness: domain-warped organic puddles on solid flat ground contrast
-    // with damp textured aggregate and catch subtle Fresnel sky sheen and rain ripples
-    let pq = p.xz / 6.0;
-    let pw = vec2<f32>(vnoise(pq + vec2<f32>(3.1, 7.4)), vnoise(pq + vec2<f32>(19.3, 11.2))) - 0.5;
-    let p1 = pq + pw * 0.9;
-    let p2 = vec2<f32>(p1.x * 0.799 - p1.y * 0.602, p1.x * 0.602 + p1.y * 0.799) * 2.15 + vec2<f32>(11.7, 23.1);
-    let p3 = vec2<f32>(p1.x * 0.326 + p1.y * 0.946, -p1.x * 0.946 + p1.y * 0.326) * 4.3 + vec2<f32>(5.3, 17.9);
-    let puddle_n = vnoise(p1) * 0.52 + vnoise(p2) * 0.32 + vnoise(p3) * 0.16;
-    let flat_solid = select(0.0, 1.0, kind < 0.5 && !clear_glass);
-    let puddle = flat_solid * smoothstep(0.50, 0.68, puddle_n) * smoothstep(0.92, 0.99, up);
+    // spatially-varying rain wetness: domain-warped organic puddles form only on impervious flat
+    // surfaces (roads, paving, concrete, flat roofs; never raw hillsides/soil) and fade cleanly
+    // before distant aliasing so far terrain never turns into bright silver glare
     let wet = surface.weather.x * surface.answer.x * clamp(0.76 + 0.40 * macro01, 0.0, 1.0);
-    let wet_albedo = mix(surface.weather.w, surface.weather.w * 0.76, puddle);
-    let wet_rough = mix(max(surface.answer.z * 3.0, 0.30), 0.04, puddle);
+    var puddle = 0.0;
+    let puddle_dist = 1.0 - smoothstep(35.0, 115.0, cam_dist);
+    if (wet > 0.01 && surface.water.w > 0.5 && puddle_dist > 0.01 && kind < 0.5 && !clear_glass && up > 0.92) {
+        let pq = p.xz / 6.5;
+        let pw = vec2<f32>(vnoise(pq + vec2<f32>(3.1, 7.4)), vnoise(pq + vec2<f32>(19.3, 11.2))) - 0.5;
+        let p1 = pq + pw * 0.9;
+        let p2 = vec2<f32>(p1.x * 0.799 - p1.y * 0.602, p1.x * 0.602 + p1.y * 0.799) * 2.15 + vec2<f32>(11.7, 23.1);
+        let p3 = vec2<f32>(p1.x * 0.326 + p1.y * 0.946, -p1.x * 0.946 + p1.y * 0.326) * 4.3 + vec2<f32>(5.3, 17.9);
+        let puddle_n = vnoise(p1) * 0.52 + vnoise(p2) * 0.32 + vnoise(p3) * 0.16;
+        puddle = smoothstep(0.55, 0.72, puddle_n) * smoothstep(0.92, 0.99, up) * puddle_dist;
+    }
+    let wet_albedo = mix(surface.weather.w, surface.weather.w * 0.78, puddle);
+    let wet_rough = mix(max(surface.answer.z * 3.0, 0.36), 0.05, puddle);
     colour = mix(colour, colour * wet_albedo, wet);
     rough = mix(rough, min(rough, wet_rough), wet);
     let puddle_film = wet * puddle;
@@ -412,11 +429,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let rp = rain_ripple(p.xz, surface.ripples.x * 1.35, globals.time, length(fwidth(p.xz))) * 0.32 * puddle_film;
         pn = normalize(pn + vec3<f32>(-rp.x, 0.0, -rp.y));
         pbr_input.N = pn;
-        // Fresnel overcast sky reflection on standing water pools (occluded under eaves/trees via sky)
+        // restrained Fresnel overcast sky reflection on standing water pools (occluded under eaves/trees via sky)
         let ndotv = clamp(dot(pn, pbr_input.V), 0.0, 1.0);
-        let fres = 0.02 + 0.98 * pow(1.0 - ndotv, 5.0);
-        let sky_lum = (surface.place.x / PI) * 0.042 * sky;
-        emit = emit + vec3<f32>(0.76, 0.83, 0.93) * sky_lum * fres * puddle_film;
+        let fres = min(0.02 + 0.98 * pow(1.0 - ndotv, 5.0), 0.55);
+        let sky_lum = (surface.place.x / PI) * 0.020 * sky * puddle_dist;
+        emit = emit + vec3<f32>(0.76, 0.83, 0.92) * sky_lum * fres * puddle_film;
     }
     let snow = surface.weather.y * surface.answer.y * smoothstep(surface.weather.z - 0.08, surface.weather.z + 0.08, up);
     colour = mix(colour, surface.snow.rgb, snow);
@@ -446,7 +463,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let r0 = pbr_input.material.reflectance.r;
             let f0 = 0.16 * r0 * r0;
             let fresnel = f0 + (1.0 - f0) * pow(1.0 - ndotv, 5.0);
-            out.color.a = clamp(alpha + fresnel * (1.0 - alpha), alpha, 0.95);
+            out.color.a = clamp(max(alpha + fresnel * (1.0 - alpha), far_night_glass * 0.88), alpha, 0.95);
         }
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);

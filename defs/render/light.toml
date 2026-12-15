@@ -61,11 +61,11 @@ env_intensity = 0.96
 # and natural cloud-billow contrast
 cloud_pixels = [512, 256]
 cloud_zenith_gain = 1.5
-cloud_contrast = 0.38
+cloud_contrast = 0.46
 # urban/suburban night skyglow (illuminance in lux and cool zenith-scattered tint, sRGB): gives
 # natural nocturnal silhouette readability on unlit streets while staying shadowed under eaves via sky AO
-night_lux = 1.15
-night_colour = [110, 148, 220]
+night_lux = 1.85
+night_colour = [114, 152, 224]
 
 [shadows]
 # shadow map texels across each cascade
@@ -131,7 +131,7 @@ bloom = [-15.0, 0.0, 20.0]
 # reflects), reaching each vertex over the share of its hemisphere that sees no sky (the BRE
 # daylight factor's externally reflected component works the same way). Albedo of facades: brick
 # 0.20-0.40, concrete 0.10-0.35 (Oke 1987, Boundary Layer Climates, table 1.1): the middle, 0.3
-surround_albedo = 0.24
+surround_albedo = 0.28
 
 [fog]
 # haze in front of the scene is the engine's atmosphere (its aerial perspective); weather with a

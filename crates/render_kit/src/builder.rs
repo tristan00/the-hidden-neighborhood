@@ -168,7 +168,17 @@ impl Builder {
         let u = [ax[0] * len / 2.0, ax[1] * len / 2.0];
         if wid <= 0.0 {
             let (a, b) = ([c[0] - u[0], c[1] - u[1]], [c[0] + u[0], c[1] + u[1]]);
-            self.quad([a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [a[0], a[1], z1], paint);
+            if paint.material.starts_with("foliage") {
+                // ground flora cards receive soft upward-tilted normals so rosettes catch overhead sky
+                // and sunlight instead of reading as dark vertical slats against sunlit lawns
+                let nx = ax[1] * 0.38;
+                let ny = -ax[0] * 0.38;
+                let nz = (1.0 - nx * nx - ny * ny).sqrt();
+                let n = [nx, ny, nz];
+                self.quad_n([a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [a[0], a[1], z1], [n, n, n, n], paint);
+            } else {
+                self.quad([a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [a[0], a[1], z1], paint);
+            }
             return;
         }
         let v = [-ax[1] * wid / 2.0, ax[0] * wid / 2.0];
