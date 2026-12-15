@@ -334,12 +334,18 @@ impl Sim {
         }
         // ecological scarcity & balanced urban food web on full places:
         // 1) thin ubiquitous ground forage and residential home_bins so home turf is finite and drives cross-border friction
-        // 2) seed sparse tree_mast & shrub_forage under mature trees when seeds or invertebrates/fruit are scarce
-        // 3) seed sparse street_bin hotspots beside commercial stores when no outdoor bins were mapped
+        // 2) seed sparse tree_mast & shrub_forage under mature trees (and grass/fern margins when trees are clustered)
+        // 3) seed sparse street_bin hotspots beside stores and non-residential building doors so no ward is a food desert
         if !spec.bare {
             let terrain_g = map::ground::Ground::new(&map);
             let ground_at = |p: Pt| terrain_g.as_ref().map_or(0.0, |g| g.at(p));
             let lim = map.meta.half_size - 8.0;
+            let in_water = |p: Pt| {
+                map.water.iter().any(|w| {
+                    w.rings.first().is_some_and(|r| geom::inside(p, geom::open_ring_slice(r)))
+                        && !w.rings.iter().skip(1).any(|h| geom::inside(p, geom::open_ring_slice(h)))
+                })
+            };
             let thin = |things: &mut [ThingState], share: f64, pred: fn(&ThingState) -> bool| {
                 if things.iter().filter(|t| t.active && pred(t)).count() <= 16 {
                     return;
@@ -355,67 +361,113 @@ impl Sim {
             };
             thin(&mut things, act::def().ground_forage_share, |t| matches!(t.kind.as_str(), "shrub_forage" | "garden_bed"));
             thin(&mut things, act::def().home_bin_share, |t| t.indoor.is_none() && t.kind == "home_bin");
+            let kingdom_seats: Vec<Pt> = (0..layer.kingdoms.len())
+                .filter(|&k| layer.kingdoms[k].members > 0)
+                .filter_map(|k| kingdom::seat_of(&layer, k))
+                .collect();
+            let near_any_seat = |p: Pt, max_d: f64| kingdom_seats.iter().any(|&s| geom::dist(p, s) <= max_d);
             let existing_seeds = things.iter().filter(|t| t.active && t.indoor.is_none() && matches!(t.kind.as_str(), "fruit_tree" | "bird_feeder" | "tree_mast")).count();
-            let existing_inverts = things
+            let mut invert_pts: Vec<Pt> = things
                 .iter()
                 .filter(|t| t.active && t.indoor.is_none() && matches!(t.kind.as_str(), "shrub_forage" | "garden_bed" | "fruit_tree" | "compost"))
-                .count();
-            let mut seed_under_trees = |kind: &str, min_h: f64, spacing: f64, dx_sign: f64, existing: usize| {
-                if existing >= 16 {
-                    return;
-                }
+                .map(|t| t.p)
+                .collect();
+            let mut bin_pts: Vec<Pt> = things
+                .iter()
+                .filter(|t| t.active && t.indoor.is_none() && matches!(t.kind.as_str(), "street_bin" | "dumpster" | "home_bin"))
+                .map(|t| t.p)
+                .collect();
+            let mut push_food = |kind: &str, p: Pt| {
                 let Some(td) = act::def().thing.get(kind) else { return };
+                let z = ground_at(p);
+                let idx = things.len();
+                sizes.push((p, td.radius, td.height));
+                food_things.push(idx);
+                thing_defs.push(td);
+                things.push(ThingState { kind: kind.into(), p, z, home: None, indoor: None, food: td.portions, lid: td.lid, tipped: false, mess: false, last_restock: i64::MIN, active: true });
+            };
+            if existing_seeds < 16 {
                 let mut placed: Vec<Pt> = vec![];
-                for tr in map.trees.iter().filter(|t| t.height >= min_h && t.p[0].abs() < lim && t.p[1].abs() < lim) {
-                    if placed.len() + existing >= 16 {
+                for tr in map.trees.iter().filter(|t| t.height >= 8.0 && t.p[0].abs() < lim && t.p[1].abs() < lim) {
+                    if placed.len() + existing_seeds >= 16 {
                         break;
                     }
-                    if placed.iter().any(|&q| geom::dist(q, tr.p) < spacing) {
+                    if placed.iter().any(|&q| geom::dist(q, tr.p) < 38.0) {
                         continue;
                     }
-                    let off = (tr.trunk * 0.5).max(0.3) + if dx_sign > 0.0 { 0.9 } else { 1.1 };
-                    let p = [tr.p[0] + dx_sign * off, tr.p[1]];
-                    let z = ground_at(p);
-                    let idx = things.len();
-                    sizes.push((p, td.radius, td.height));
-                    food_things.push(idx);
-                    thing_defs.push(td);
-                    things.push(ThingState { kind: kind.into(), p, z, home: None, indoor: None, food: td.portions, lid: 0, tipped: false, mess: false, last_restock: i64::MIN, active: true });
-                    placed.push(p);
-                }
-            };
-            seed_under_trees("tree_mast", 8.0, 38.0, 1.0, existing_seeds);
-            seed_under_trees("shrub_forage", 5.0, 32.0, -1.0, existing_inverts);
-            let existing_bins = things.iter().filter(|t| t.active && t.indoor.is_none() && matches!(t.kind.as_str(), "street_bin" | "dumpster" | "home_bin")).count();
-            if existing_bins < 8 && !layer.stores.is_empty() {
-                if let Some(bin_def) = act::def().thing.get("street_bin") {
-                    let mut placed: Vec<Pt> = vec![];
-                    for st in &layer.stores {
-                        if placed.len() + existing_bins >= 8 {
-                            break;
-                        }
-                        if st.door[0].abs() >= lim || st.door[1].abs() >= lim {
-                            continue;
-                        }
-                        if placed.iter().any(|&q| geom::dist(q, st.door) < 42.0) {
-                            continue;
-                        }
-                        let out_dir = map
-                            .buildings
-                            .get(st.building)
-                            .and_then(|b| b.doors.iter().min_by(|a, c| geom::dist(a.p, st.door).total_cmp(&geom::dist(c.p, st.door))))
-                            .map_or([1.0, 0.0], |d| d.dir);
-                        let side = geom::perp(out_dir);
-                        let p = geom::add(geom::add(st.door, geom::mul(out_dir, 1.4)), geom::mul(side, 1.3));
-                        let z = ground_at(p);
-                        let idx = things.len();
-                        sizes.push((p, bin_def.radius, bin_def.height));
-                        food_things.push(idx);
-                        thing_defs.push(bin_def);
-                        things.push(ThingState { kind: "street_bin".into(), p, z, home: None, indoor: None, food: bin_def.portions, lid: bin_def.lid, tipped: false, mess: false, last_restock: i64::MIN, active: true });
+                    let off = (tr.trunk * 0.5).max(0.3) + 0.9;
+                    let p = [tr.p[0] + off, tr.p[1]];
+                    if !in_water(p) {
+                        push_food("tree_mast", p);
                         placed.push(p);
                     }
                 }
+            }
+            let mut seed_scarce = |kind: &str, existing: &mut Vec<Pt>, cands: &[Pt], target: usize, spacing: f64, near_m: f64| {
+                for &near_only in &[true, false] {
+                    for &p in cands {
+                        if existing.len() >= target {
+                            return;
+                        }
+                        if (near_only && !near_any_seat(p, near_m)) || in_water(p) || existing.iter().any(|&q| geom::dist(q, p) < spacing) {
+                            continue;
+                        }
+                        push_food(kind, p);
+                        existing.push(p);
+                    }
+                }
+            };
+            // natural ground invertebrate forage: trees first, then grass/forest/fern margins so
+            // non-forested industrial/commercial wards still have finite, depletable ground forage
+            if invert_pts.len() < 18 {
+                let mut cands: Vec<Pt> = map
+                    .trees
+                    .iter()
+                    .filter(|t| t.height >= 5.0 && t.p[0].abs() < lim && t.p[1].abs() < lim)
+                    .map(|tr| [tr.p[0] - ((tr.trunk * 0.5).max(0.3) + 1.1), tr.p[1]])
+                    .collect();
+                cands.extend(
+                    map.props
+                        .iter()
+                        .filter(|pr| matches!(pr.kind.as_str(), "fern" | "clover" | "daisy" | "kerb_weed") && pr.p[0].abs() < lim && pr.p[1].abs() < lim)
+                        .map(|pr| pr.p),
+                );
+                cands.extend(
+                    map.surfaces
+                        .iter()
+                        .filter(|s| matches!(s.kind.as_str(), "grass" | "forest_floor"))
+                        .filter_map(|s| s.rings.first().and_then(|r| r.first()).copied())
+                        .filter(|p| p[0].abs() < lim && p[1].abs() < lim),
+                );
+                seed_scarce("shrub_forage", &mut invert_pts, &cands, 18, 34.0, 55.0);
+            }
+            // outdoor scrap bins: stores first, then non-residential building doors (scarce & distributed)
+            let ha = (2.0 * map.meta.half_size).powi(2) / 10_000.0;
+            let bin_target = (ha * 0.48).round().clamp(6.0, 14.0) as usize;
+            if bin_pts.len() < bin_target {
+                let mut cands: Vec<Pt> = vec![];
+                for st in &layer.stores {
+                    if st.door[0].abs() >= lim || st.door[1].abs() >= lim {
+                        continue;
+                    }
+                    let out_dir = map
+                        .buildings
+                        .get(st.building)
+                        .and_then(|b| b.doors.iter().min_by(|a, c| geom::dist(a.p, st.door).total_cmp(&geom::dist(c.p, st.door))))
+                        .map_or([1.0, 0.0], |d| d.dir);
+                    let side = geom::perp(out_dir);
+                    cands.push(geom::add(geom::add(st.door, geom::mul(out_dir, 1.4)), geom::mul(side, 1.3)));
+                }
+                for b in &map.buildings {
+                    if let Some(dr) = b.doors.first() {
+                        let side = geom::perp(dr.dir);
+                        let p = geom::add(geom::add(dr.p, geom::mul(dr.dir, 1.4)), geom::mul(side, 1.2));
+                        if p[0].abs() < lim && p[1].abs() < lim {
+                            cands.push(p);
+                        }
+                    }
+                }
+                seed_scarce("street_bin", &mut bin_pts, &cands, bin_target, 42.0, 58.0);
             }
         }
         let solids = Solids::from_map(&map, &layer, &sizes, body::def());
@@ -494,7 +546,7 @@ impl Sim {
                 })
             })
             .collect();
-        let walkway_spots = choose::walkway_spots(&layer, map.meta.half_size, 10.0);
+        let walkway_spots = choose::walkway_spots(&map, &layer, map.meta.half_size, 10.0);
         let mut sim = Sim {
             map,
             layer,
@@ -644,7 +696,7 @@ impl Sim {
                         }
                     }
                 } else {
-                    let spots = choose::walkway_spots(&self.layer, self.map.meta.half_size, 12.0);
+                    let spots = choose::walkway_spots(&self.map, &self.layer, self.map.meta.half_size, 12.0);
                     let mut picked: Vec<Pt> = vec![];
                     for p in spots {
                         if picked.len() >= 10 {
@@ -1178,12 +1230,22 @@ impl Sim {
         let at_dens: Vec<bool> = (0..self.agents.len()).map(|i| !self.agents[i].body.t.person && kingdom::at_friendly_den(self, i)).collect();
         while self.now() < end && !until(self) {
             self.clock.jump(step);
+            let now = self.now();
             for (a, &at_den) in self.agents.iter_mut().zip(&at_dens) {
                 a.vitals.step(step as f64 * self.clock.dt, Gait::Still, at_den, false);
                 if at_den {
                     a.mind.nerve = 1.0;
                 }
-                a.mind.until = None;
+                if !a.present {
+                    // bring away residents/workers back on time instead of wiping their return clock
+                    if a.mind.until.is_none_or(|u| now >= u) {
+                        a.present = true;
+                        a.mind.act = None;
+                        a.mind.until = None;
+                    }
+                } else {
+                    a.mind.until = None;
+                }
                 a.mind.walker = None;
                 a.mind.next_think = 0.0;
             }

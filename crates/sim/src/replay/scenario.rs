@@ -86,7 +86,11 @@ pub fn run(name: &str, map: &Arc<Map>, layer: &Arc<GameLayer>) -> Result<Outcome
         "walk" => {
             let ds = doors(map);
             let a = *ds.first().context("no doors on the map")?;
-            let b = *ds.iter().find(|d| geom::dist(**d, a) >= sc.walk_m).context("no door far enough")?;
+            let b = *ds
+                .iter()
+                .filter(|d| geom::dist(**d, a) >= sc.walk_m)
+                .min_by(|x, y| geom::dist(**x, a).total_cmp(&geom::dist(**y, a)))
+                .context("no door far enough")?;
             let mut sim = Sim::new(Arc::clone(map), Arc::clone(layer), spec(map, false, vec![spawn("person", a, Some(b), "walker")]))?;
             run_for(&mut sim, sc.walk_s, |s| s.agents[0].script.as_ref().is_some_and(|w| w.arrived(&s.agents[0].body) || w.failed));
             let w = sim.agents[0].script.as_ref().expect("script");
@@ -286,33 +290,54 @@ fn fence(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Res
     Ok(fox_over && jumped)
 }
 
-/// the night watch: animals of each wild kind at yards, from an hour past midnight, logged
+/// the night watch: animals of each wild kind at yards (or open outdoor spots on lot-less maps),
+/// from an hour past midnight, logged
 fn night(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Result<bool> {
     let sc = &def().scenario;
     let yards: Vec<Vec<Pt>> = map.lots.iter().filter_map(|l| l.rings.first()).map(|r| geom::open_ring(r).to_vec()).collect();
-    if yards.is_empty() {
-        bail!("no lots");
-    }
     let wild: Vec<String> = crate::mind::traits::table().kind.keys().filter(|k| *k != "dog" && *k != "cat").cloned().collect();
-    // each kind at yards it can walk to from the longest street (not shut in a courtyard)
+    // each kind at yards (or open spots when the map has no residential lots) it can walk to from the longest street
     let (_, street) = inner_street(map).context("no street inside the map")?;
     let (from, _) = geom::along(&street, geom::line_length(&street) * 0.5);
     let empty = Sim::new(Arc::clone(map), Arc::clone(layer), spec(map, true, vec![]))?;
     let nav = empty.nav.as_ref().context("no nav grid")?;
+    let fallback_spots: Vec<Pt> = if yards.is_empty() {
+        let mut pts: Vec<Pt> = layer.dens.iter().map(|d| d.p).collect();
+        pts.extend(doors(map));
+        let mut spaced: Vec<Pt> = vec![];
+        for p in pts {
+            if spaced.iter().all(|&q| geom::dist(q, p) >= 18.0) {
+                spaced.push(p);
+            }
+        }
+        if spaced.is_empty() {
+            spaced.push(from);
+        }
+        spaced
+    } else {
+        vec![]
+    };
     let mut spawns = vec![];
     for kind in &wild {
         let body = crate::body::Body::new(Traits::of(kind, 2.0, 1.0)?, from, empty.solids.ground(from));
         let open = nav.reach(&body, from);
-        // in each lot, the first cell (row by row) the kind can walk to
-        let step = crate::body::nav::nd().cell_m;
-        let ok: Vec<Pt> = yards
-            .iter()
-            .filter_map(|r| {
-                let (lo, hi) = geom::bbox(r.iter());
-                let (nx, ny) = (((hi[0] - lo[0]) / step) as usize, ((hi[1] - lo[1]) / step) as usize);
-                (0..ny * nx).map(|k| [lo[0] + (k % nx) as f64 * step, lo[1] + (k / nx) as f64 * step]).find(|p| geom::inside(*p, r) && nav.cell_at(*p).is_some_and(|c| open[c]))
-            })
-            .collect();
+        let ok: Vec<Pt> = if !yards.is_empty() {
+            // in each lot, the first cell (row by row) the kind can walk to
+            let step = crate::body::nav::nd().cell_m;
+            yards
+                .iter()
+                .filter_map(|r| {
+                    let (lo, hi) = geom::bbox(r.iter());
+                    let (nx, ny) = (((hi[0] - lo[0]) / step) as usize, ((hi[1] - lo[1]) / step) as usize);
+                    (0..ny * nx).map(|k| [lo[0] + (k % nx) as f64 * step, lo[1] + (k / nx) as f64 * step]).find(|p| geom::inside(*p, r) && nav.cell_at(*p).is_some_and(|c| open[c]))
+                })
+                .collect()
+        } else {
+            fallback_spots
+                .iter()
+                .filter_map(|&p| nav.snap(&body, p).filter(|&sp| nav.cell_at(sp).is_some_and(|c| open[c])))
+                .collect()
+        };
         for e in 0..sc.night_each.min(ok.len()) {
             spawns.push(Spawn { kind: kind.clone(), at: ok[(e * ok.len() / sc.night_each + spawns.len()) % ok.len()], age: 2.0, name: format!("{kind}{e}"), goal: None, gait: None });
         }

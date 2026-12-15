@@ -433,7 +433,7 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
             if r.own_turf && !me.kingdom.is_some_and(|k| kingdom::defends_at(sim, k, o.body.p)) {
                 return false;
             }
-            if r.does == "stalk" && r.relation.as_deref() == Some("not_same_kingdom") {
+            if r.does == "stalk" || (r.does == "chase" && (me.role == "dog" || me.role == "cat")) {
                 // do not farm a wild animal that is already beaten/fleeing or sheltering in its den
                 if o.vitals.health <= 0.0 || o.mind.threat.is_some() || now < o.mind.hide_until || kingdom::at_friendly_den(sim, j) {
                     return false;

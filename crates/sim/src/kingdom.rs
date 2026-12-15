@@ -436,6 +436,85 @@ pub fn init_societies(sim: &mut Sim) {
             sim.agents[p].society_role = SocietyRole::Forager;
         }
     }
+    seed_living_state(sim);
+}
+
+/// walkable dry-land points sampled along kingdom `k`'s ward perimeter, tagged with whether each
+/// point faces another inhabited kingdom's frontier (shared by border patrols and initial seeding)
+pub fn border_samples(sim: &Sim, k: usize, body: &crate::body::Body) -> Vec<(bool, Pt)> {
+    let Some(kg) = sim.layer.kingdoms.get(k) else { return vec![] };
+    let Some(ring) = kg.rings.first().map(|r| geom::open_ring_slice(r)) else { return vec![] };
+    if ring.is_empty() {
+        return vec![];
+    }
+    let step = def().claim_radius_m.max(8.0);
+    let lim = sim.map.meta.half_size - 6.0;
+    let mut out = Vec::new();
+    for idx in 0..ring.len() {
+        let a = ring[idx];
+        let b = ring[(idx + 1) % ring.len()];
+        let steps = (geom::dist(a, b) / step).ceil().max(1.0) as usize;
+        for s in 0..steps {
+            let v = geom::lerp(a, b, (s as f64 + 0.5) / steps as f64);
+            if v[0].abs() >= lim || v[1].abs() >= lim || sim.solids.in_water(v) {
+                continue;
+            }
+            let Some(sp) = sim.nav.as_ref().and_then(|n| n.snap(body, v)) else { continue };
+            if sim.solids.in_water(sp) {
+                continue;
+            }
+            let faces_rival = (0..sim.layer.kingdoms.len()).any(|ok| {
+                ok != k
+                    && sim.layer.kingdoms[ok].members > 0
+                    && sim.kingdom_bb.get(ok).is_some_and(|bb| {
+                        sp[0] >= bb[0] - 12.0 && sp[0] <= bb[2] + 12.0 && sp[1] >= bb[1] - 12.0 && sp[1] <= bb[3] + 12.0
+                    })
+            });
+            out.push((faces_rival, sp));
+        }
+    }
+    out
+}
+
+/// give populated neighborhoods a lived-in starting state (modest seat larders and aged frontier
+/// scent marks) so the world feels active from minute one rather than freshly blank
+fn seed_living_state(sim: &mut Sim) {
+    if sim.spec.bare || sim.layer.animals.len() < 12 || sim.kingdoms.len() < 2 {
+        return;
+    }
+    let now = sim.now();
+    let hour = Clock::hour_secs();
+    let d = def();
+    for k in 0..sim.kingdoms.len() {
+        let members = sim.layer.kingdoms[k].members;
+        if members == 0 {
+            continue;
+        }
+        sim.kingdoms[k].stash = (members / 5).clamp(1, 3) as u32;
+        sim.kingdoms[k].stash_kcal = 220.0;
+        let Some(ruler) = ruler_of(sim, k) else { continue };
+        let (by, species, r_body) = (ruler.id, ruler.body.t.kind.clone(), ruler.body.clone());
+        let Some(seat) = sim.kingdom_seat(k) else { continue };
+        let mut cands: Vec<(bool, f64, Pt)> = border_samples(sim, k, &r_body)
+            .into_iter()
+            .map(|(faces_rival, sp)| (faces_rival, geom::dist(sp, seat), sp))
+            .collect();
+        cands.sort_by(|x, y| y.0.cmp(&x.0).then(x.1.total_cmp(&y.1)));
+        let mut placed: Vec<Pt> = vec![];
+        for (_, _, sp) in cands {
+            if placed.len() >= 2 {
+                break;
+            }
+            if placed.iter().any(|&q| geom::dist(q, sp) < d.claim_radius_m * 1.6)
+                || sim.marks.iter().any(|m| geom::dist(m.p, sp) <= d.contest_m * 1.5)
+            {
+                continue;
+            }
+            let age_h = 2.5 + (placed.len() as f64) * 3.0;
+            sim.marks.push(ScentMark { p: sp, kingdom: k, by, species: species.clone(), at: now - age_h * hour });
+            placed.push(sp);
+        }
+    }
 }
 
 /// award or deduct personal prestige and check for organic role progression and leadership succession
@@ -511,6 +590,7 @@ pub fn chronicle(sim: &mut Sim, kind: &'static str, text: String) {
     });
     let quiet_s = match kind {
         "standoff" if !involves_player => 60.0,
+        "skirmish" if !involves_player => 45.0,
         "border" if !involves_player => 180.0,
         _ => 0.0,
     };
@@ -791,9 +871,40 @@ pub fn call_kin(sim: &mut Sim, i: usize, explicit_threat: Option<u32>, force: bo
     let cue = crate::world::vocal_cue(&a.body.t.kind);
     let n = Noise { p: a.body.p, indoor: a.body.indoor, db, t: now, by: a.id, kind, kingdom: a.kingdom, threat, cue };
     let name = a.name.clone();
+    let k_opt = a.kingdom;
+    let is_ruler = a.society_role == SocietyRole::Ruler;
+    let my_p = a.body.p;
+    let my_id = a.id;
+    let my_indoor = a.body.indoor;
     sim.agents[i].next_call = now + d.call_cooldown_s;
     sim.noises.push(n);
-    sim.note(format!("{name} {verb}"));
+    if Some(i) == sim.player {
+        let lim = d.rally_m * if is_ruler { d.ruler_rally_mult } else { 1.0 };
+        let kin_in_earshot = k_opt.map_or(0, |k| {
+            sim.agents
+                .iter()
+                .enumerate()
+                .filter(|&(j, o)| {
+                    j != i
+                        && o.present
+                        && !o.sheltered
+                        && !is_asleep(sim, j)
+                        && o.vitals.health > 0.0
+                        && o.id != my_id
+                        && o.body.indoor == my_indoor
+                        && o.kingdom == Some(k)
+                        && geom::dist(o.body.p, my_p) <= lim
+                })
+                .count()
+        });
+        if kin_in_earshot > 0 {
+            sim.note(format!("{name} {verb} ({kin_in_earshot} kin in earshot)"));
+        } else {
+            sim.note(format!("{name} {verb}"));
+        }
+    } else {
+        sim.note(format!("{name} {verb}"));
+    }
     true
 }
 
@@ -898,13 +1009,30 @@ fn alert_defenders(sim: &mut Sim, rk: usize, challenger_idx: usize, p: Pt, max_d
     }
 }
 
+/// whether agent `i` is off its scent-marking cooldown at its current position (overmarking a
+/// rival mark or contesting/reclaiming a seat only waits a brief 15 s floor)
+pub fn can_mark_here(sim: &Sim, i: usize) -> bool {
+    let d = def();
+    let now = sim.now();
+    let a = &sim.agents[i];
+    let Some(k) = a.kingdom.filter(|&k| k < sim.kingdoms.len()) else { return false };
+    if now >= a.next_mark {
+        return true;
+    }
+    let p = a.body.p;
+    let active_contest = sim.marks.iter().any(|m| m.kingdom != k && geom::dist(m.p, p) <= d.contest_m)
+        || (0..sim.kingdoms.len()).any(|rk| rk != k && sim.kingdom_seat(rk).is_some_and(|s| geom::dist(s, p) <= d.contest_m));
+    let floor_ready = now >= a.next_mark - (d.mark_cooldown_s - 15.0).max(0.0);
+    active_contest && floor_ready
+}
+
 /// deposit a territory scent mark at agent `i`'s position; overmarks any rival mark within
 /// `contest_m` and alerts nearby rivals
 pub fn deposit_mark(sim: &mut Sim, i: usize) -> bool {
     let d = def();
     let now = sim.now();
     let Some(k) = sim.agents[i].kingdom else { return false };
-    if k >= sim.kingdoms.len() || now < sim.agents[i].next_mark {
+    if !can_mark_here(sim, i) {
         return false;
     }
     prune(sim);
@@ -993,7 +1121,7 @@ pub fn rival_mark_near(sim: &Sim, i: usize) -> Option<Pt> {
     if now < a.next_mark && seat_contested(sim, k).is_none() {
         return None;
     }
-    let reach = a.body.t.smell * d.mark_smell_scale * 0.65;
+    let reach = a.body.t.smell * d.mark_smell_scale;
     if seat_contested(sim, k).is_some() {
         if let Some(seat) = sim.kingdom_seat(k) {
             let cr2 = d.claim_radius_m * d.claim_radius_m;
@@ -1634,8 +1762,20 @@ pub fn scent_impression(sim: &Sim, i: usize) -> Option<String> {
             return Some(format!("cool scent of water drifts from the {} ({d:.0} m)", compass_to(p, wp)));
         }
     }
+    // home-seat pull when carrying food back to stash in the kingdom larder
+    if a.cargo > 0 {
+        if let Some(k) = a.kingdom {
+            if let Some(seat) = sim.kingdom_seat(k) {
+                let d = geom::dist(p, seat);
+                if d > def().stash_reach_m {
+                    return Some(format!("home scent of {}'s seat draws you {} ({d:.0} m)", name_of(&sim.layer, k), compass_to(p, seat)));
+                }
+            }
+        }
+    }
     // food scent when hungry or with carrying room to forage for the kingdom cache
     if a.vitals.hunger >= 0.30 || (a.cargo == 0 && a.kingdom.is_some()) {
+        let food_reach = if a.vitals.hunger >= 0.45 { smell * 1.6 } else { smell * 1.2 };
         let best_food = sim
             .food_things
             .iter()
@@ -1649,7 +1789,7 @@ pub fn scent_impression(sim: &Sim, i: usize) -> Option<String> {
                     return None;
                 }
                 let d = geom::dist(p, t.p);
-                let lim = if t.lid > 0 && !t.tipped { smell * crate::senses::def().smell.indoor_share } else { smell };
+                let lim = if t.lid > 0 && !t.tipped { food_reach * crate::senses::def().smell.indoor_share } else { food_reach };
                 (d > 1.5 && d <= lim).then_some((d, t.p, td.food.as_str()))
             })
             .min_by(|x, y| x.0.total_cmp(&y.0));
@@ -1688,6 +1828,37 @@ pub fn scent_impression(sim: &Sim, i: usize) -> Option<String> {
         .min_by(|x, y| x.0.total_cmp(&y.0))
     {
         return Some(format!("fresh {} tracks pass {} ({d:.0} m)", tr.species.replace('_', " "), compass_to(p, tr.p)));
+    }
+    // subtle warm scent of nearby active wildlife when nothing more urgent is on the wind
+    if let Some((d, o)) = sim
+        .agents
+        .iter()
+        .enumerate()
+        .filter(|&(j, o)| {
+            j != i
+                && o.present
+                && !o.sheltered
+                && !is_asleep(sim, j)
+                && o.vitals.health > 0.0
+                && o.body.indoor == a.body.indoor
+                && o.role.is_empty()
+                && !o.body.t.person
+        })
+        .map(|(_, o)| (geom::dist(p, o.body.p), o))
+        .filter(|(d, _)| *d > 5.0 && *d <= smell * 1.1)
+        .min_by(|x, y| {
+            let rival_x = x.1.kingdom != a.kingdom;
+            let rival_y = y.1.kingdom != a.kingdom;
+            rival_y.cmp(&rival_x).then(x.0.total_cmp(&y.0))
+        })
+    {
+        let sp = o.body.t.kind.replace('_', " ");
+        let dir = compass_to(p, o.body.p);
+        if o.kingdom.is_some() && o.kingdom == a.kingdom {
+            return Some(format!("familiar scent of kin ({sp}) drifts from the {dir} ({d:.0} m)"));
+        }
+        let k_tag = o.kingdom.map(|k| format!("{} ", name_of(&sim.layer, k))).unwrap_or_default();
+        return Some(format!("warm scent of a {k_tag}{sp} drifts from the {dir} ({d:.0} m)"));
     }
     None
 }
@@ -2674,5 +2845,38 @@ mod tests {
             let _ = crate::body::step(&mut sim.agents[0].body, &climb, &sim.solids, sim.clock.dt);
         }
         assert!(matches!(sim.agents[0].body.mode, crate::body::Mode::Climb { .. }), "explicit climb intent should engage wall climbing");
+    }
+
+    #[test]
+    fn skip_returns_away_agents_and_cargo_pulls_toward_home_seat() {
+        let (map, layer) = two_kingdom_world();
+        let spec = Spec {
+            start: "2026-06-15 15:00:00".into(),
+            seed: 113,
+            player: Some(Spawn { kind: "raccoon".into(), at: [10.0, 0.0], age: 2.0, name: "you".into(), goal: None, gait: None }),
+            ..Spec::default()
+        };
+        let mut sim = Sim::new(map, layer, spec).expect("sim");
+        let p = sim.player.unwrap();
+        // Put player in West Ward carrying food away from seat -> scent impression guides home
+        sim.agents[p].kingdom = Some(0);
+        sim.agents[p].cargo = 1;
+        sim.agents[p].cargo_kcal = 250.0;
+        let home_scent = scent_impression(&sim, p).expect("carrying food should catch home seat scent");
+        assert!(home_scent.contains("West Ward") && home_scent.contains("west"), "unexpected home scent: {home_scent}");
+
+        // Away agent with mind.until must come back after Sim::skip instead of vanishing permanently
+        sim.agents[0].present = false;
+        sim.agents[0].mind.until = Some(sim.now() + 600.0);
+        sim.skip(1200.0, |_| false);
+        assert!(sim.agents[0].present, "away agent should return once its away timer passes during skip()");
+
+        // Active contest overmarking bypasses the routine cooldown after the 15 s floor
+        sim.agents[2].body.p = [8.0, 0.0];
+        assert!(deposit_mark(&mut sim, 2));
+        sim.agents[p].body.p = [8.0, 0.0];
+        sim.agents[p].next_mark = sim.now() + 50.0; // > 15 s after previous mark, still inside 120 s routine cooldown
+        assert!(can_mark_here(&sim, p), "overmarking a rival mark should be allowed after the 15 s floor");
+        assert!(deposit_mark(&mut sim, p));
     }
 }

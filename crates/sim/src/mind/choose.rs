@@ -77,8 +77,8 @@ fn holds(sim: &Sim, i: usize, k: usize, a: &Activity) -> bool {
     }
 }
 
-/// in-bounds sidewalk / storefront spots for commercial-district pedestrians
-pub fn walkway_spots(layer: &map::game::GameLayer, half_size: f64, margin: f64) -> Vec<Pt> {
+/// in-bounds sidewalk / storefront / building-door spots for commercial & industrial pedestrians
+pub fn walkway_spots(map: &map::schema::Map, layer: &map::game::GameLayer, half_size: f64, margin: f64) -> Vec<Pt> {
     let lim = half_size - margin;
     let mut pts: Vec<Pt> = layer
         .roads
@@ -89,8 +89,17 @@ pub fn walkway_spots(layer: &map::game::GameLayer, half_size: f64, margin: f64) 
             (mid[0].abs() < lim && mid[1].abs() < lim).then_some(mid)
         })
         .collect();
-    if pts.is_empty() {
+    if pts.len() < 12 {
         pts.extend(layer.stores.iter().map(|s| s.door).filter(|p| p[0].abs() < lim && p[1].abs() < lim));
+    }
+    if pts.len() < 12 {
+        pts.extend(
+            map.buildings
+                .iter()
+                .filter_map(|b| b.doors.first())
+                .map(|d| geom::add(d.p, geom::mul(d.dir, 1.5)))
+                .filter(|p| p[0].abs() < lim && p[1].abs() < lim),
+        );
     }
     pts
 }
@@ -190,51 +199,15 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
                 }
             }
             let ki = ag.kingdom?;
-            let k = sim.layer.kingdoms.get(ki)?;
-            let ring = geom::open_ring_slice(k.rings.first()?);
-            if ring.is_empty() {
-                return None;
-            }
             let rad2 = kd.claim_radius_m * kd.claim_radius_m;
-            let lim = sim.map.meta.half_size - 6.0;
             let anchor = ag.den.and_then(|d| sim.layer.dens.get(d)).map_or(body.p, |d| d.p);
             let patrol2 = kd.patrol_m * kd.patrol_m;
-            // prefer real shared frontiers bordering another inhabited kingdom rather than outer map walls
-            let faces_rival = |p: Pt| -> bool {
-                sim.layer.kingdoms.iter().enumerate().any(|(ok, okg)| {
-                    if ok == ki || okg.members == 0 {
-                        return false;
-                    }
-                    let bb = sim.kingdom_bb.get(ok).copied().unwrap_or([f64::MAX, f64::MAX, f64::MIN, f64::MIN]);
-                    p[0] >= bb[0] - 12.0 && p[0] <= bb[2] + 12.0 && p[1] >= bb[1] - 12.0 && p[1] <= bb[3] + 12.0
-                })
-            };
             let mut frontier_fresh: Vec<Pt> = vec![];
             let mut near_fresh: Vec<Pt> = vec![];
             let mut near_any: Vec<Pt> = vec![];
             let mut all_snapped: Vec<(f64, Pt)> = vec![];
             let life = kd.mark_hours * crate::clock::Clock::hour_secs();
-            let step = kd.claim_radius_m.max(8.0);
-            // sample along each polygon edge (works equally well on 4-vertex convex Voronoi wards
-            // and finely-tessellated rings) so patrols spread along the whole frontier rather than
-            // piling onto one shared corner vertex
-            let n_ring = ring.len();
-            let mut samples: Vec<Pt> = Vec::new();
-            for idx in 0..n_ring {
-                let a = ring[idx];
-                let b = ring[(idx + 1) % n_ring];
-                let seg = geom::dist(a, b);
-                let steps = (seg / step).ceil().max(1.0) as usize;
-                for s in 0..steps {
-                    let t = (s as f64 + 0.5) / steps as f64;
-                    samples.push(geom::lerp(a, b, t));
-                }
-            }
-            for v in samples {
-                if v[0].abs() >= lim || v[1].abs() >= lim {
-                    continue;
-                }
-                let Some(sp) = sim.nav.as_ref().and_then(|n| n.snap(&body, v)) else { continue };
+            for (faces_rival, sp) in kingdom::border_samples(sim, ki, &body) {
                 let dx = sp[0] - anchor[0];
                 let dy = sp[1] - anchor[1];
                 let d2 = dx * dx + dy * dy;
@@ -248,7 +221,7 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
                 });
                 if d2 <= patrol2 {
                     if !marked && kingdom::spot_risk(sim, i, sp) < 0.75 {
-                        if faces_rival(sp) {
+                        if faces_rival {
                             frontier_fresh.push(sp);
                         }
                         near_fresh.push(sp);
@@ -268,8 +241,8 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
                 all_snapped.into_iter().take(6).map(|(_, p)| p).collect()
             };
             let nav = sim.nav.as_mut()?;
-            // try up to 4 random border candidates so walled courtyards or disconnected blocks are skipped cleanly
-            for _ in 0..4 {
+            // try up to 2 random border candidates so walled courtyards or disconnected blocks are skipped cleanly
+            for _ in 0..2 {
                 if pool.is_empty() {
                     break;
                 }
@@ -394,6 +367,10 @@ pub fn think(sim: &mut Sim, i: usize) {
         if let Some(t) = target(sim, i, &table[k]) {
             start(sim, i, k, t);
             return;
+        }
+        // back off briefly when an expensive target search (border patrol / raid) has no reachable spot
+        if matches!(table[k].target.as_str(), "border" | "rival_stash") {
+            sim.agents[i].mind.gave_up.insert(k, now + 60.0);
         }
     }
     sim.agents[i].mind.act = None;
