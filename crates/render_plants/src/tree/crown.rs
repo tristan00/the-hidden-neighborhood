@@ -90,19 +90,27 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
             ring += 1.0;
         }
     }
-    if (leaf >= 1.0 || mid && leaf > 0.0) && h.depth > 0.0 {
-        // the crown's dense heart, shaded as its innermost tufts: no daylight through the middle
-        let core: Vec<[f64; 2]> = h.outline.iter().map(|q| [q[0], q[1] * h.depth]).collect();
-        b.revolve(t.p, cr, base, top, &core, d.crown_sides, &Paint::new("foliage", scale(leaves, h.shade)));
+    // solid inner heart only for distant Mid LOD or unstated habits with no leaf tufts;
+    // Near crowns are built entirely from layered leaf-card clusters so no smooth egg shows through
+    if (mid && leaf > 0.0 || h.tufts <= 0.0 && leaf >= 1.0) && h.depth > 0.0 {
+        let inner = if h.tufts > 0.0 { h.depth * 0.85 } else { h.depth };
+        let core: Vec<[f64; 2]> = h.outline.iter().map(|q| [q[0], q[1] * inner]).collect();
+        b.revolve(t.p, cr, base, top, &core, d.crown_sides.max(12), &Paint::new("foliage", scale(leaves, h.shade.max(0.68))));
     }
-    let all = (area(h, cr, ch) * h.tufts).clamp(h.tufts_min, h.tufts_max);
-    // the mid level: fewer tufts of larger cards, the same leaf area
-    let (n, grow) = if mid { ((all * d.lod_mid_tufts).ceil().max(1.0) as usize, d.lod_mid_tufts.recip().sqrt()) } else { (all as usize, 1.0) };
+    let raw_tufts = area(h, cr, ch) * h.tufts;
+    let all = raw_tufts.clamp(h.tufts_min, h.tufts_max);
+    // when a large crown hits the tuft cap, scale card size by sqrt(raw / capped) to preserve cover
+    let cap_grow = if raw_tufts > all && all > 0.0 { (raw_tufts / all).sqrt() } else { 1.0 };
+    // near cards are slightly fuller to fill the crown volume organically without an opaque core;
+    // the mid level uses fewer tufts of larger cards for the same leaf area
+    let (n, grow) = if mid { ((all * d.lod_mid_tufts).ceil().max(1.0) as usize, cap_grow * d.lod_mid_tufts.recip().sqrt()) } else { (all as usize, cap_grow * 1.28) };
+    let crown_mid: P3 = [t.p[0], t.p[1], base + ch * 0.45];
+    let inner_depth = if mid { h.depth } else { h.depth * 0.45 };
     for i in 0..n {
         let s = (i as f64 + 0.5) / n as f64;
         let a = phase + i as f64 * d.golden_angle;
         let (q1, q2) = (frac(i as f64 * d.r2[0]), frac(i as f64 * d.r2[1]));
-        let depth = h.depth + (1.0 - h.depth) * q1;
+        let depth = inner_depth + (1.0 - inner_depth) * q1;
         let lump = 1.0 + h.lumps * (h.lump_count * a).sin() * (PI * h.lump_count * s + phase).sin();
         let c = at(a, cr * outline(h, s) * lump * depth, base + s * ch);
         if leaf < 1.0 && !mid {
@@ -111,9 +119,11 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
             b.tube(from, c, d.twig, d.limb_sides, bark);
         }
         if q2 < leaf {
-            // the colour patchy across the crown: by the tuft's turn in the R2 sequence
+            // patchy colour across the crown with gentle vertical canopy gradient and tuft variation
             let colour = f.colour(frac(i as f64 * d.r2[1] + d.r2[0]));
-            cards(b, c, h, grow, a + q2 * TAU, &Paint::new(&d.foliage(t), scale(colour, h.shade + (1.0 - h.shade) * depth)));
+            let inner_shade = h.shade.max(0.65);
+            let tone = (inner_shade + (1.0 - inner_shade) * depth) * (0.86 + 0.24 * s) * (0.92 + 0.16 * q1);
+            cards(b, c, crown_mid, ch, h, grow, a + q2 * TAU, &Paint::new(&d.foliage(t), scale(colour, tone)));
         }
     }
 }
@@ -122,8 +132,15 @@ fn dist(a: P3, b: P3) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-/// a tuft: cards crossed round its centre, turned by `yaw`; hanging cards drop from it
-fn cards(b: &mut Builder, c: P3, h: &Habit, grow: f64, yaw: f64, paint: &Paint) {
+fn norm3(v: P3) -> P3 {
+    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(f64::EPSILON);
+    [v[0] / l, v[1] / l, v[2] / l]
+}
+
+/// a tuft: cards crossed round its centre, turned by `yaw`, carrying smooth radial crown normals
+/// blended with each card's own facing so canopies shade volumetrically without harsh X-seams
+#[allow(clippy::too_many_arguments)]
+fn cards(b: &mut Builder, c: P3, crown_mid: P3, ch: f64, h: &Habit, grow: f64, yaw: f64, paint: &Paint) {
     let (len, wid) = (h.card * grow, h.card * grow * h.card_width);
     for k in 0..h.cards {
         let a = yaw + PI * k as f64 / h.cards as f64;
@@ -135,9 +152,74 @@ fn cards(b: &mut Builder, c: P3, h: &Habit, grow: f64, yaw: f64, paint: &Paint) 
             let e = PI / 2.0 * (k as f64 + 0.5) / h.cards as f64;
             (across, [-a.sin() * e.cos(), a.cos() * e.cos(), e.sin()])
         };
+        let face_n = norm3([u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]);
         let (hu, hv) = if h.hang { (wid / 2.0, len) } else { (len / 2.0, wid / 2.0) };
         let off = if h.hang { 0.0 } else { -1.0 };
         let p = |su: f64, sv: f64| [c[0] + u[0] * su * hu + v[0] * sv * hv, c[1] + u[1] * su * hu + v[1] * sv * hv, c[2] + u[2] * su * hu + v[2] * sv * hv];
-        b.quad(p(-1.0, off), p(1.0, off), p(1.0, 1.0), p(-1.0, 1.0), paint);
+        let n_at = |pt: P3| -> P3 {
+            let rad = norm3([pt[0] - crown_mid[0], pt[1] - crown_mid[1], (pt[2] - crown_mid[2]) + ch * 0.22]);
+            let sign = if face_n[0] * rad[0] + face_n[1] * rad[1] + face_n[2] * rad[2] >= 0.0 { 1.0 } else { -1.0 };
+            norm3([rad[0] * 0.8 + face_n[0] * sign * 0.2, rad[1] * 0.8 + face_n[1] * sign * 0.2, rad[2] * 0.8 + face_n[2] * sign * 0.2])
+        };
+        let (p0, p1, p2, p3) = (p(-1.0, off), p(1.0, off), p(1.0, 1.0), p(-1.0, 1.0));
+        b.quad_n(p0, p1, p2, p3, [n_at(p0), n_at(p1), n_at(p2), n_at(p3)], paint);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn near_crown_omits_opaque_core_and_uses_radial_card_normals() {
+        let mut b = Builder::new(None);
+        let h = Habit {
+            kind: "crown".into(),
+            outline: vec![[0.0, 0.0], [0.5, 1.0], [1.0, 0.0]],
+            limbs: 4,
+            limb_reach: 0.6,
+            limb_rise: 0.5,
+            limb_share: 0.4,
+            tufts: 1.0,
+            tufts_min: 10.0,
+            tufts_max: 50.0,
+            cards: 2,
+            card: 1.0,
+            card_width: 0.6,
+            depth: 0.55,
+            shade: 0.55,
+            ..Default::default()
+        };
+        let d = Def {
+            trunk_sides: 8,
+            limb_sides: 4,
+            crown_sides: 8,
+            trunk_unstated: 0.12,
+            flare: [0.4, 0.06],
+            taper: 0.6,
+            twig: 0.015,
+            golden_angle: 2.399963229728653,
+            r2: [0.7548776662466927, 0.5698402909980532],
+            leaf: Default::default(),
+            autumn: Default::default(),
+            blossom: Default::default(),
+            bark: Default::default(),
+            genus: Default::default(),
+            leaf_shape: [("broadleaved".into(), "oval".into())].into_iter().collect(),
+            unstated: "unstated".into(),
+            lod_mid_tufts: 0.25,
+            lod_far_sides: 5,
+            habit: Default::default(),
+        };
+        let t = Tree { p: [0.0, 0.0], height: 10.0, crown: 6.0, crown_base: 2.5, leaf: "broadleaved".into(), species: String::new(), genus: String::new(), leaf_cycle: String::new(), trunk: 0.3, form: "round".into(), form_from: String::new(), profile: vec![], source: String::new(), inferred: false, filled_by: String::new() };
+        let bark = Paint::new("bark", [95, 75, 55]);
+        let fol = Foliage { share: 1.0, leaf: [62, 105, 42], turned: None };
+        tree(&mut b, &t, &h, &d, 0.15, &bark, &fol, super::super::Detail::Near);
+        let pieces = b.finish();
+        // no solid opaque "foliage" egg on Detail::Near; only "bark" and cut-out "foliage/oval"
+        assert!(pieces.iter().all(|p| p.material != "foliage"));
+        let leaves = pieces.iter().find(|p| p.material == "foliage/oval").expect("leaf cards");
+        // smooth radial normals differ across corners of a leaf card
+        assert_ne!(leaves.mesh.normals[0], leaves.mesh.normals[1]);
     }
 }

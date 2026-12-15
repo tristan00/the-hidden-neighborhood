@@ -298,19 +298,65 @@ pub fn carry(frames: &[Frame], p: V3, j: [u16; 4], w: [f32; 4]) -> V3 {
     out
 }
 
-/// the skinned pieces posed by the skinning frames, as flat-shaded render_kit pieces in the world
+/// a rest normal rotated by the skinning frames with its weights
+fn carry_normal(frames: &[Frame], n: V3, j: [u16; 4], w: [f32; 4]) -> V3 {
+    let mut out = [0.0; 3];
+    for k in 0..4 {
+        if w[k] > 0.0 {
+            out = add(out, mul(frames[j[k] as usize].rot.rotate(n), w[k] as f64));
+        }
+    }
+    let l = len(out);
+    if l > 0.0 {
+        mul(out, 1.0 / l)
+    } else {
+        n
+    }
+}
+
+/// the skinned pieces posed by the skinning frames, keeping smooth normals and per-vertex colours
 pub fn skin(pieces: &[SkinPiece], frames: &[Frame]) -> Vec<Piece> {
     pieces
         .iter()
         .map(|sp| {
             let posed: Vec<V3> = (0..sp.positions.len()).map(|i| carry(frames, sp.positions[i], sp.joints[i], sp.weights[i])).collect();
+            let nrms: Vec<V3> = (0..sp.normals.len()).map(|i| carry_normal(frames, sp.normals[i], sp.joints[i], sp.weights[i])).collect();
             let mut mesh = Mesh::default();
             for t in sp.indices.chunks(3) {
                 let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
-                mesh.push(posed[a], posed[b], posed[c], sp.colours[a]);
+                mesh.push_nc(posed[a], posed[b], posed[c], Some([nrms[a], nrms[b], nrms[c]]), [sp.colours[a], sp.colours[b], sp.colours[c]]);
             }
             Piece { mesh, material: sp.material.clone() }
         })
         .filter(|p| !p.mesh.is_empty())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Quat;
+
+    #[test]
+    fn skin_preserves_smooth_normals_and_vertex_colours() {
+        let sp = SkinPiece {
+            material: "figure_fur".into(),
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            normals: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            joints: vec![[0, 0, 0, 0]; 3],
+            weights: vec![[1.0, 0.0, 0.0, 0.0]; 3],
+            colours: vec![[180, 90, 50], [230, 225, 220], [40, 40, 40]],
+            indices: vec![0, 1, 2],
+        };
+        let rot = Quat::axis_angle([0.0, 0.0, 1.0], std::f64::consts::FRAC_PI_2);
+        let frames = vec![Frame { at: [0.0; 3], rot }];
+        let out = skin(&[sp], &frames);
+        assert_eq!(out.len(), 1);
+        let m = &out[0].mesh;
+        assert_eq!(m.colours, vec![[180, 90, 50], [230, 225, 220], [40, 40, 40]]);
+        // [1, 0, 0] rotated +90 deg about z -> [0, 1, 0]
+        assert!(m.normals[0][1] > 0.99);
+        assert!(m.normals[1][0] < -0.99);
+        assert!(m.normals[2][2] > 0.99);
+    }
 }

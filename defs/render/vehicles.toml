@@ -7,21 +7,35 @@
 # the form drawn for a vehicle whose body no row names (a plain box-like body)
 unstated = "box"
 # glazing and tyres
-glass = [60, 75, 85]
-tyre = [25, 25, 25]
-sides = 12
+glass = [36, 46, 54]
+tyre = [28, 29, 31]
+rim = [195, 200, 208]
+trim = [38, 40, 44]
+sides = 16
 
 # Observed vehicles in the map's props (kind car, measured length and width from the imagery):
 # the body by overall length, the first whose bound it is under (Euro NCAP / ACRISS size classes:
 # small hatchbacks under 4.2 m, saloons and estates under 4.9 m, vans and pickups longer), the
 # height when the prop states none (passenger cars 1.4-1.6 m, ISO 612 overall height), and the
-# colour when no source states one (neutral grey: white, black and grey make up over 70% of cars,
-# Axalta Global Automotive Color Popularity Report 2023)
+# colour palette when no source states one (Axalta Global Automotive Color Popularity Report 2023:
+# white, black, grey, silver dominate, with muted blues, reds and greens)
 props = ["car"]
 by_length = [[4.2, "hatchback"], [4.9, "saloon"]]
 longer = "van"
 height = 1.5
 colour = [128, 128, 128]
+palette = [
+  [222, 224, 226],
+  [184, 188, 192],
+  [112, 116, 122],
+  [54, 58, 64],
+  [36, 38, 42],
+  [48, 72, 108],
+  [136, 42, 44],
+  [82, 98, 114],
+  [52, 82, 64],
+  [152, 140, 124],
+]
 
 # [share of the length from the rear, sill share of the height, top share, width share]
 # a saloon: 4.5 m long and 1.45 m high: boot to 0.65 of the height, roof 0.3-0.7 of the length,
@@ -50,7 +64,7 @@ wheel = 0.2
 stations = [[0.0, 0.15, 1.0, 1.0], [0.82, 0.15, 1.0, 1.0], [0.9, 0.15, 0.62, 1.0], [1.0, 0.18, 0.5, 0.96]]
 belt = 0.55
 axles = [0.17, 0.82]
-wheel = 0.15
+wheel = 0.21
 # a bus or tram: a box with a glazed band from 0.45 of its height
 [body.bus]
 stations = [[0.0, 0.1, 1.0, 1.0], [1.0, 0.1, 1.0, 1.0]]

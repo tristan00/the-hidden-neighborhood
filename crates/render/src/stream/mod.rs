@@ -157,20 +157,23 @@ pub fn chunks(pieces: &[Piece], defs: &Defs, chunked: bool) -> Result<Vec<Chunk>
     Ok(out.into_values().collect())
 }
 
-/// per-triangle tangents along the texture's u, with the sign that makes the bitangent run along v
+/// per-vertex tangents along the texture's u, orthogonalised to each vertex's normal
 fn tangents(m: &Tris) -> Vec<[f32; 4]> {
     let mut out = Vec::with_capacity(m.positions.len());
     for t in 0..m.triangles() {
-        let (p, uv, n) = (&m.positions[3 * t..3 * t + 3], &m.uvs[3 * t..3 * t + 3], m.normals[3 * t]);
-        let n = Vec3::from(n);
+        let (p, uv, ns) = (&m.positions[3 * t..3 * t + 3], &m.uvs[3 * t..3 * t + 3], &m.normals[3 * t..3 * t + 3]);
         let (e1, e2) = (Vec3::from(p[1]) - Vec3::from(p[0]), Vec3::from(p[2]) - Vec3::from(p[0]));
         let (d1, d2) = (Vec2::from(uv[1]) - Vec2::from(uv[0]), Vec2::from(uv[2]) - Vec2::from(uv[0]));
         let det = d1.x * d2.y - d2.x * d1.y;
-        let (tan, bit) = if det.abs() > f32::EPSILON { ((e1 * d2.y - e2 * d1.y) / det, (e2 * d1.x - e1 * d2.x) / det) } else { (n.any_orthonormal_vector(), n.cross(n.any_orthonormal_vector())) };
-        let tan = (tan - n * n.dot(tan)).normalize_or(n.any_orthonormal_vector());
-        let w = if n.cross(tan).dot(bit) < 0.0 { -1.0 } else { 1.0 };
-        let tb = to_bevy([tan.x as f64, tan.y as f64, tan.z as f64]);
-        out.extend([[tb.x, tb.y, tb.z, w]; 3]);
+        let (raw_t, raw_b) = if det.abs() > f32::EPSILON { ((e1 * d2.y - e2 * d1.y) / det, (e2 * d1.x - e1 * d2.x) / det) } else { (Vec3::ZERO, Vec3::ZERO) };
+        for n in ns {
+            let n = Vec3::from(*n).normalize_or(Vec3::Z);
+            let (tan, bit) = if det.abs() > f32::EPSILON { (raw_t, raw_b) } else { (n.any_orthonormal_vector(), n.cross(n.any_orthonormal_vector())) };
+            let tan = (tan - n * n.dot(tan)).normalize_or(n.any_orthonormal_vector());
+            let w = if n.cross(tan).dot(bit) < 0.0 { -1.0 } else { 1.0 };
+            let tb = to_bevy([tan.x as f64, tan.y as f64, tan.z as f64]);
+            out.push([tb.x, tb.y, tb.z, w]);
+        }
     }
     out
 }

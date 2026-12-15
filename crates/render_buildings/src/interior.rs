@@ -34,13 +34,13 @@ pub fn draw(b: &mut Builder, bl: &Building, it: &Interior, defs: &crate::Defs) {
         let z = bl.base + lvl.z;
         // the stairwell: the floor is open over every stair that climbs to this level
         let wells: Vec<gx::Rings> = it.levels.iter().flat_map(|l| &l.stairs).filter(|s| s.to_level == li && s.kind != "hatch").map(stair_plan).collect();
-        floors(b, lvl, z, &wells, d);
-        walls(b, lvl, z, d);
+        floors(b, lvl, z, &wells, under.as_ref(), d);
+        walls(b, lvl, z, under.as_ref(), d);
         for s in lvl.stairs.iter().filter(|s| s.kind != "hatch") {
             stair(b, s, z, d);
         }
         crate::inside::rooms(b, lvl, z, under.as_ref(), d.wall, &d.trim);
-        crate::inside::doors(b, lvl, z, &d.trim);
+        crate::inside::doors(b, lvl, z, under.as_ref(), &d.trim);
         crate::inside::stairs(b, bl, it, li, z, d.handrail_height, &d.trim);
         if let (Some(u), "attic") = (under.as_ref(), lvl.kind.as_str()) {
             crate::inside::attic(b, bl, lvl, z, u, &d.trim);
@@ -61,7 +61,7 @@ pub fn stair_plan(s: &Stair) -> gx::Rings {
     gx::rings_of(&gx::union_all(&legs))
 }
 
-fn floors(b: &mut Builder, lvl: &Level, z: f64, wells: &[gx::Rings], d: &Def) {
+fn floors(b: &mut Builder, lvl: &Level, z: f64, wells: &[gx::Rings], under: Option<&crate::inside::Under>, d: &Def) {
     let holes = gx::union_all(&wells.iter().map(gx::poly_of).collect::<Vec<_>>());
     for r in &lvl.rooms {
         // each finish its own material (floorboards, tile, carpet: GAM76), its grain along the
@@ -71,15 +71,59 @@ fn floors(b: &mut Builder, lvl: &Level, z: f64, wells: &[gx::Rings], d: &Def) {
         let paint = Paint::new(&format!("floor/{finish}"), look(&[], &d.floor, finish)).along(long);
         let rings = if wells.is_empty() { r.rings.clone() } else { gx::rings_of(&gx::minus(&gx::poly_of(&r.rings), &holes)) };
         for poly in polygons(&rings) {
-            b.prism(&poly, z - d.finish, z, &paint);
+            if let Some(u) = under.filter(|u| z > u.eave() - d.trim.roof_depth) {
+                let (pts, tris) = render_kit::plane::triangulate(&poly);
+                for tri in tris.chunks(3) {
+                    let raw = [pts[tri[0] as usize], pts[tri[1] as usize], pts[tri[2] as usize]];
+                    for [p0, p1, p2] in u.clip_tri(raw, z, d.trim.roof_depth) {
+                        b.tri([p0[0], p0[1], z], [p1[0], p1[1], z], [p2[0], p2[1], z], &paint);
+                        b.tri([p0[0], p0[1], z - d.finish], [p2[0], p2[1], z - d.finish], [p1[0], p1[1], z - d.finish], &paint);
+                    }
+                }
+            } else {
+                b.prism(&poly, z - d.finish, z, &paint);
+            }
         }
     }
 }
 
-/// the inner walls, each segment cut where a door of the level stands on it
-fn walls(b: &mut Builder, lvl: &Level, z: f64, d: &Def) {
+/// a wall segment from `a` to `c` with thickness `thick`, flat foot `z0`, and sloped top `ta..tb`
+#[allow(clippy::too_many_arguments)]
+fn wall_block(b: &mut Builder, a: Pt, c: Pt, thick: f64, z0: f64, ta: f64, tb: f64, paint: &Paint) {
+    if (ta - tb).abs() <= 1e-4 {
+        if ta > z0 {
+            b.bar(a, c, thick, z0, ta, paint);
+        }
+        return;
+    }
+    let Some((u, _)) = dir(a, c) else { return };
+    let v = [-u[1] * thick / 2.0, u[0] * thick / 2.0];
+    let (a0, a1) = ([a[0] - v[0], a[1] - v[1]], [a[0] + v[0], a[1] + v[1]]);
+    let (c0, c1) = ([c[0] - v[0], c[1] - v[1]], [c[0] + v[0], c[1] + v[1]]);
+    b.quad([a0[0], a0[1], z0], [c0[0], c0[1], z0], [c0[0], c0[1], tb], [a0[0], a0[1], ta], paint);
+    b.quad([c1[0], c1[1], z0], [a1[0], a1[1], z0], [a1[0], a1[1], ta], [c1[0], c1[1], tb], paint);
+    b.quad([a0[0], a0[1], ta], [c0[0], c0[1], tb], [c1[0], c1[1], tb], [a1[0], a1[1], ta], paint);
+    if ta > z0 {
+        b.quad([a1[0], a1[1], z0], [a0[0], a0[1], z0], [a0[0], a0[1], ta], [a1[0], a1[1], ta], paint);
+    }
+    if tb > z0 {
+        b.quad([c0[0], c0[1], z0], [c1[0], c1[1], z0], [c1[0], c1[1], tb], [c0[0], c0[1], tb], paint);
+    }
+}
+
+/// the inner walls, each segment cut where a door of the level stands on it and clipped under pitched roofs
+fn walls(b: &mut Builder, lvl: &Level, z: f64, under: Option<&crate::inside::Under>, d: &Def) {
     let paint = Paint::new("inner_wall", d.wall);
     let top = z + lvl.height;
+    let draw_span = |b: &mut Builder, a: Pt, c: Pt, thick: f64, z0: f64, z1: f64| {
+        if let Some(u) = under.filter(|u| z1 > u.eave() - d.trim.roof_depth) {
+            for (pa, pb, ta, tb) in u.wall_spans(a, c, z0, z1, d.trim.roof_depth) {
+                wall_block(b, pa, pb, thick, z0, ta, tb, &paint);
+            }
+        } else {
+            b.bar(a, c, thick, z0, z1, &paint);
+        }
+    };
     for w in &lvl.walls {
         for seg in w.line.windows(2) {
             let (a, c) = (seg[0], seg[1]);
@@ -100,15 +144,15 @@ fn walls(b: &mut Builder, lvl: &Level, z: f64, d: &Def) {
             for (lo, hi, head) in cuts {
                 let (lo, hi) = (lo.max(0.0), hi.min(len));
                 if lo > from {
-                    b.bar(at(from), at(lo), w.thickness, z, top, &paint);
+                    draw_span(b, at(from), at(lo), w.thickness, z, top);
                 }
                 if hi > lo && head < top {
-                    b.bar(at(lo), at(hi), w.thickness, head, top, &paint);
+                    draw_span(b, at(lo), at(hi), w.thickness, head, top);
                 }
                 from = from.max(hi);
             }
             if len > from {
-                b.bar(at(from), at(len), w.thickness, z, top, &paint);
+                draw_span(b, at(from), at(len), w.thickness, z, top);
             }
         }
     }

@@ -28,18 +28,17 @@ impl Builder {
         let other = if t[2].abs() < t[0].abs().max(t[1].abs()) { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
         let Some(u) = norm(cross(t, other)) else { return };
         let v = cross(t, u);
-        let ring = |c: P3| -> Vec<P3> {
-            (0..sides)
-                .map(|k| {
-                    let ang = std::f64::consts::TAU * k as f64 / sides as f64;
-                    add(add(c, u, r * ang.cos()), v, r * ang.sin())
-                })
-                .collect()
-        };
+        let dirs: Vec<P3> = (0..sides)
+            .map(|k| {
+                let ang = std::f64::consts::TAU * k as f64 / sides as f64;
+                add(add([0.0; 3], u, ang.cos()), v, ang.sin())
+            })
+            .collect();
+        let ring = |c: P3| -> Vec<P3> { dirs.iter().map(|d| add(c, *d, r)).collect() };
         let (ra, re) = (ring(a), ring(e));
         for k in 0..sides {
             let j = (k + 1) % sides;
-            self.quad(ra[k], ra[j], re[j], re[k], paint);
+            self.quad_n(ra[k], ra[j], re[j], re[k], [dirs[k], dirs[j], dirs[j], dirs[k]], paint);
         }
         for k in 1..sides.saturating_sub(1) {
             self.tri(re[0], re[k], re[k + 1], paint);

@@ -1653,30 +1653,73 @@ parts = [
   { shape = "post", at = [0, 0, 1.2], r = 0.04, size = [0, 0, 0.3], material = "glass/clear", colour = [170, 195, 205] },
 ]
 
+# Garden outbuildings and pools placed by fill (defs/fill/place.toml)
+# a garden shed: weathered timber walls on a concrete base, pitched gable roof with overhang,
+# timber door on the front and a small side window (common 8x6 ft / 2.4x1.8 m yard shed)
+[kind.shed]
+size = [2.4, 1.8, 2.25]
+material = "wall/wood"
+parts = [
+  { shape = "box", at = [0, 0, 0], size = ["w + 0.1", "d + 0.1", 0.08], material = "concrete", colour = [165, 163, 156] },
+  { shape = "box", at = [0, 0, 0.08], size = ["w", "d", "h * 0.72 - 0.08"], colour = [142, 110, 78], tint = true },
+  { shape = "profile", at = [0, 0, "h * 0.72"], size = ["w", "d", "h * 0.28"], profile = [[-0.5, 0.0], [0.0, 1.0], [0.5, 0.0]], colour = [142, 110, 78], tint = true },
+  { shape = "profile", at = [0, 0, "h * 0.70"], size = ["w + 0.2", "d + 0.24", "h * 0.31"], profile = [[-0.5, 0.0], [0.0, 1.0], [0.5, 0.0]], material = "roof/asphalt", colour = [78, 78, 82] },
+  { shape = "box", at = [0, "d/2 + 0.01", 0.08], size = [0.78, 0.03, "min(h * 0.66, 1.75)"], material = "door", colour = [108, 80, 54] },
+  { shape = "box", at = ["w/2 + 0.01", 0, "h * 0.36"], size = [0.03, 0.56, 0.56], material = "frame", colour = [232, 230, 224] },
+  { shape = "box", at = ["w/2 + 0.018", 0, "h * 0.39"], size = [0.02, 0.46, 0.46], material = "window", colour = [55, 68, 76] },
+]
+# a garden greenhouse: brick dwarf base, glazed walls and pitched glass roof framed in aluminium
+[kind.greenhouse]
+size = [2.4, 3.0, 2.3]
+material = "glass/clear"
+parts = [
+  { shape = "box", at = [0, 0, 0], size = ["w", "d", 0.55], material = "wall/brick", colour = [155, 115, 97] },
+  { shape = "box", at = [0, 0, 0.55], size = ["w - 0.04", "d - 0.04", "h * 0.72 - 0.55"], colour = [175, 200, 210] },
+  { shape = "profile", at = [0, 0, "h * 0.72"], size = ["w - 0.04", "d - 0.04", "h * 0.28"], profile = [[-0.5, 0.0], [0.0, 1.0], [0.5, 0.0]], colour = [175, 200, 210] },
+  { shape = "box", at = ["-w/2 + 0.02", "-d/2 + 0.02", 0.55], size = [0.04, 0.04, "h * 0.72 - 0.55"], material = "frame", colour = [192, 196, 200], repeat = { n = 2, step = ["w - 0.04", 0, 0] } },
+  { shape = "box", at = ["-w/2 + 0.02", "d/2 - 0.02", 0.55], size = [0.04, 0.04, "h * 0.72 - 0.55"], material = "frame", colour = [192, 196, 200], repeat = { n = 2, step = ["w - 0.04", 0, 0] } },
+  { shape = "box", at = [0, "-d/2 + 0.02", "h * 0.72"], size = ["w", 0.04, 0.04], material = "frame", colour = [192, 196, 200] },
+  { shape = "box", at = [0, "d/2 - 0.02", "h * 0.72"], size = ["w", 0.04, 0.04], material = "frame", colour = [192, 196, 200] },
+  { shape = "box", at = [0, 0, "h - 0.03"], size = ["w", 0.05, 0.05], material = "frame", colour = [192, 196, 200] },
+]
+# a backyard swimming pool: pale concrete coping rim framing clear blue pool water
+[kind.pool]
+size = [6.0, 3.5, 0.06]
+material = "concrete"
+parts = [
+  { shape = "box", at = [0, 0, 0], size = ["w", "d", "h"], colour = [198, 194, 186] },
+  { shape = "box", at = [0, 0, "h + 0.002"], size = ["w - 0.5", "d - 0.5", 0.008], material = "water/pool", colour = [80, 155, 190] },
+]
+
 # Ground scatter fill places (defs/fill/place.toml, VEG72) and puddles (LOT148); sizes by eye from
 # street and garden photos
-# a daisy clump: a rosette 12 cm across with white heads 2 cm across on 5 cm stalks
+# a daisy clump: leafy rosette with slender stalks and white petalled heads with yellow centres
 [kind.daisy]
-size = [0.12, 0.12, 0.05]
-material = "foliage"
+size = [0.14, 0.14, 0.06]
+material = "foliage/oval"
 parts = [
-  { shape = "disc", axis = "z", r = "w/2", size = [0, 0, 0.01], colour = [70, 110, 45] },
-  { shape = "disc", axis = "z", at = [0.02, 0.01, 0.05], r = 0.01, size = [0, 0, 0.005], colour = [240, 240, 235] },
-  { shape = "disc", axis = "z", at = [-0.02, -0.015, 0.05], r = 0.01, size = [0, 0, 0.005], colour = [240, 240, 235] },
+  { shape = "box", at = [0, 0, 0], size = ["w", 0.0, 0.03], turn = "i / 2", colour = [68, 108, 44], repeat = { n = 2 } },
+  { shape = "post", at = [0.02, 0.01, 0], r = 0.0025, sides = 4, size = [0, 0, 0.052], material = "foliage", colour = [75, 115, 48] },
+  { shape = "post", at = [-0.02, -0.015, 0], r = 0.0025, sides = 4, size = [0, 0, 0.046], material = "foliage", colour = [75, 115, 48] },
+  { shape = "disc", axis = "z", at = [0.02, 0.01, 0.053], r = 0.011, size = [0, 0, 0.004], material = "foliage", colour = [245, 245, 238] },
+  { shape = "disc", axis = "z", at = [0.02, 0.01, 0.056], r = 0.0045, size = [0, 0, 0.003], material = "foliage", colour = [235, 195, 45] },
+  { shape = "disc", axis = "z", at = [-0.02, -0.015, 0.047], r = 0.010, size = [0, 0, 0.004], material = "foliage", colour = [245, 245, 238] },
+  { shape = "disc", axis = "z", at = [-0.02, -0.015, 0.050], r = 0.004, size = [0, 0, 0.003], material = "foliage", colour = [235, 195, 45] },
 ]
-# a white clover patch: a low mat 30 cm across with white heads 1.5 cm across
+# a white clover patch: low leafy mat of crossed leaf cards with tiny ivory flower heads
 [kind.clover]
-size = [0.3, 0.3, 0.06]
-material = "foliage"
+size = [0.3, 0.3, 0.07]
+material = "foliage/oval"
 parts = [
-  { shape = "disc", axis = "z", r = "w/2", size = [0, 0, 0.03], colour = [60, 105, 50] },
-  { shape = "blob", at = [0.05, 0.03, 0.05], r = 0.0075, size = [0, 0, 0.015], colour = [235, 235, 225] },
+  { shape = "box", at = [0, 0, 0], size = ["w", 0.0, 0.055], turn = "i / 3", colour = [62, 108, 48], repeat = { n = 3 } },
+  { shape = "blob", at = [0.05, 0.03, 0.05], r = 0.008, size = [0, 0, 0.014], material = "foliage", colour = [238, 236, 224] },
+  { shape = "blob", at = [-0.06, -0.02, 0.045], r = 0.007, size = [0, 0, 0.012], material = "foliage", colour = [238, 236, 224] },
 ]
-# a weed in the kerb joint: a tuft 15 cm across and 20 cm tall
+# a weed in the kerb joint: three crossed leafy cards grounded at its foot (18 cm across and tall)
 [kind.kerb_weed]
-size = [0.15, 0.15, 0.2]
-material = "foliage"
-parts = [{ shape = "cone", r = "w/2", size = [0, 0, 0.2], colour = [85, 115, 50] }]
+size = [0.18, 0.18, 0.18]
+material = "foliage/oval"
+parts = [{ shape = "box", at = [0, 0, 0], size = ["w", 0.0, "h"], turn = "i / 3", colour = [82, 118, 48], repeat = { n = 3 } }]
 # a fern at a wall's foot: three crossed leafy frond cards grounded at its foot (60 cm across,
 # 40 cm tall), cut out by the oval leaf texture
 [kind.fern]

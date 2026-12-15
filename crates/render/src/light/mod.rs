@@ -136,6 +136,11 @@ pub struct Moon;
 #[derive(Component)]
 pub struct Cloud(Handle<StandardMaterial>);
 
+/// the clear night sky dome: deep navy zenith fading to cool urban horizon skyglow with faint
+/// stars, visible only as daylight fades so roofs and trees keep crisp silhouettes against the sky
+#[derive(Component)]
+pub struct NightSky(Handle<StandardMaterial>);
+
 pub fn plugin(app: &mut App, d: &LightDef) {
     app.insert_resource(DirectionalLightShadowMap { size: d.shadows.map as usize })
         // the clear sky's light comes from the atmosphere's environment map; a flat term only for cloud (follow)
@@ -161,6 +166,19 @@ pub fn camera(d: &LightDef) -> impl Bundle {
     )
 }
 
+/// wraps RGBA8 equirectangular sky pixels with seamless horizontal repeat and clamped poles
+fn sky_image(w: usize, h: usize, data: Vec<u8>) -> Image {
+    let mut img = Image::new(Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8Unorm, bevy::asset::RenderAssetUsages::RENDER_WORLD);
+    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        ..Default::default()
+    });
+    img
+}
+
 /// CIE Standard Overcast Sky luminance distribution (L(el) = 3/7 * (1 + 2 sin(el)) of mean
 /// luminance, normalized by `cloud_zenith_gain`) with soft horizontal cloud billows, mapped onto
 /// the sky dome's equirectangular UVs (v = 0 zenith, v = 0.5 horizon)
@@ -183,15 +201,26 @@ fn cloud_image(d: &SkyDef) -> Image {
             data.extend_from_slice(&[b, b, b, u8::MAX]);
         }
     }
-    let mut img = Image::new(Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8Unorm, bevy::asset::RenderAssetUsages::RENDER_WORLD);
-    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::Repeat,
-        address_mode_v: ImageAddressMode::ClampToEdge,
-        mag_filter: ImageFilterMode::Linear,
-        min_filter: ImageFilterMode::Linear,
-        ..Default::default()
-    });
-    img
+    sky_image(w, h, data)
+}
+
+/// clear night sky gradient: deep midnight indigo zenith rising smoothly to subtle cool urban
+/// horizon skyglow (equirectangular, v = 0 zenith, v = 0.5 horizon)
+fn night_image(d: &SkyDef) -> Image {
+    let [w, h] = [d.cloud_pixels[0].max(1), d.cloud_pixels[1].max(1)];
+    let mut data = Vec::with_capacity(w * h * 4);
+    for j in 0..h {
+        let v = (j as f32 + 0.5) / h as f32;
+        let sin_el = (std::f32::consts::PI * (0.5 - v)).sin().max(0.0);
+        // horizon urban skyglow band fading smoothly toward dark zenith
+        let horizon = (1.0 - sin_el).powf(2.6);
+        let to_u8 = |x: f32| (x.clamp(0.0, 1.0) * u8::MAX as f32).round() as u8;
+        let px = [to_u8(0.08 + 0.34 * horizon), to_u8(0.13 + 0.44 * horizon), to_u8(0.28 + 0.60 * horizon), u8::MAX];
+        for _ in 0..w {
+            data.extend_from_slice(&px);
+        }
+    }
+    sky_image(w, h, data)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -220,7 +249,11 @@ fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, lens: Res<cr
     let deck = standard.add(StandardMaterial { base_color: Color::NONE, emissive_texture: Some(cloud_tex), emissive_exposure_weight: 1.0, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, fog_enabled: false, ..default() });
     // beyond everything the map draws
     let radius = (2.0 * lens.far) as f32;
-    commands.spawn((Mesh3d(meshes.add(Sphere::default().mesh().build())), MeshMaterial3d(deck.clone()), Transform::from_scale(Vec3::splat(radius)), NotShadowCaster, NotShadowReceiver, Cloud(deck)));
+    let sphere = meshes.add(Sphere::default().mesh().build());
+    commands.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(deck.clone()), Transform::from_scale(Vec3::splat(radius)), NotShadowCaster, NotShadowReceiver, Cloud(deck)));
+    let night_tex = images.add(night_image(&d.sky));
+    let night = standard.add(StandardMaterial { base_color: Color::NONE, emissive_texture: Some(night_tex), emissive_exposure_weight: 1.0, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, fog_enabled: false, ..default() });
+    commands.spawn((Mesh3d(sphere), MeshMaterial3d(night.clone()), Transform::from_scale(Vec3::splat(radius * 1.04)), NotShadowCaster, NotShadowReceiver, Visibility::Hidden, NightSky(night)));
 }
 
 /// where the sun is, how bright the day is and what the exposure is, at the conditions over a map
@@ -246,6 +279,7 @@ fn follow(
     mut ambient: ResMut<GlobalAmbientLight>,
     mut standard: ResMut<Assets<StandardMaterial>>,
     deck: Query<&Cloud>,
+    mut night_sky: Query<(&NightSky, &mut Visibility), (Without<Lamp>, Without<Sun>, Without<Moon>)>,
 ) {
     let d = &defs.light;
     let l = lighting(&conditions, &map.0.meta, d);
@@ -291,7 +325,18 @@ fn follow(
     for c in &deck {
         if let Some(mut m) = standard.get_mut(&c.0) {
             m.base_color = Color::LinearRgba(LinearRgba::BLACK.with_alpha(cloud as f32));
-            m.emissive = grey * (day.sky * d.sky.cloud_zenith_gain / std::f64::consts::PI) as f32;
+            let cloud_glow = (day.sky * d.sky.cloud_zenith_gain + night_lux * 0.45) / std::f64::consts::PI;
+            m.emissive = grey.mix(&nc, night_mix) * cloud_glow as f32;
+        }
+    }
+    // clear night skyglow dome: smooth navy-to-horizon glow and subtle stars once daylight fades
+    let clear_night = (night_share * (1.0 - cloud)) as f32;
+    for (ns, mut vis) in &mut night_sky {
+        *vis = if clear_night > 0.01 { Visibility::Inherited } else { Visibility::Hidden };
+        if let Some(mut m) = standard.get_mut(&ns.0) {
+            m.base_color = Color::LinearRgba(LinearRgba::BLACK.with_alpha(clear_night));
+            let lum = (d.sky.night_lux / std::f64::consts::PI * 0.55) as f32 * clear_night;
+            m.emissive = LinearRgba::rgb(lum, lum, lum);
         }
     }
     let around = sky::surround(s.elevation, &day, d.bounce.surround_albedo);
