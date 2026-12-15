@@ -20,6 +20,7 @@ pub struct Def {
     pub restock_hour: f64,
     pub restock_share: f64,
     pub ground_forage_share: f64,
+    pub home_bin_share: f64,
     pub opens: BTreeMap<String, u8>,
     pub tip_kg: f64,
     pub mess_m: f64,
@@ -285,6 +286,7 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
     let food = nearest_thing(sim, i, sim.food_things.iter().copied()).filter(|k| sim.things[*k].food > 0 && can_get(sim, i, *k));
     let drop = nearest_drop(sim, i);
     let at_den = kingdom::at_friendly_den(sim, i);
+    let at_seat = a.kingdom.is_some_and(|k| kingdom::at_kingdom_seat(sim, i, k));
     let rival_stash = kingdom::rival_stash_near(sim, i);
     let stash = a.kingdom.and_then(|k| sim.kingdoms.get(k)).map_or(0, |s| s.stash);
     let drop_hint = |d_idx: usize, eat_verb: bool| {
@@ -303,13 +305,13 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
             "pick up dropped food".into()
         }
     };
-    if a.cargo > 0 && at_den && a.kingdom.is_some() && stash < kingdom::def().max_stash {
-        v.push(("use", Command::Stash, "stash food at the den".into()));
+    if a.cargo > 0 && at_seat && stash < kingdom::def().max_stash {
+        v.push(("use", Command::Stash, "stash food at the kingdom seat".into()));
     } else if let Some(k) = food {
         v.push(("use", Command::Eat, format!("eat from the {}", sim.things[k].kind)));
     } else if let Some(d_idx) = drop {
         v.push(("use", Command::Eat, drop_hint(d_idx, true)));
-    } else if at_den && stash > 0 {
+    } else if at_seat && stash > 0 {
         v.push(("use", Command::Eat, "eat from the kingdom cache".into()));
     } else if let Some(rk) = rival_stash {
         v.push(("use", Command::Eat, format!("raid {}'s cache (eat)", kingdom::name_of(&sim.layer, rk))));
@@ -608,14 +610,25 @@ pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
     best_wide.map(|(_, tgt)| tgt)
 }
 
-/// the nearest water for body i: a water thing or the edge of a pond or stream
+/// the safest reachable water for body i: a water thing within physical reach height or the edge
+/// of a pond or stream, scored with elementary risk assessment
 pub fn find_water(sim: &Sim, i: usize) -> Option<Target> {
     let a = &sim.agents[i];
     let p = a.body.p;
-    let thing = sim.water_things.iter().filter(|&&k| sim.things[k].indoor == a.body.indoor).map(|&k| (geom::dist(p, sim.things[k].p), Target::Thing(k)));
+    let rw = kingdom::def().risk_weight_m;
+    let score = |q: Pt| geom::dist(p, q) + kingdom::spot_risk(sim, i, q) * rw;
+    let thing = sim.water_things.iter().filter_map(|&k| {
+        let t = &sim.things[k];
+        if t.indoor != a.body.indoor {
+            return None;
+        }
+        let d = sim.thing_defs[k];
+        let stand_z = if t.indoor.is_some() { a.body.z } else { sim.solids.ground(t.p) };
+        reaches_height(&a.body, stand_z, t, d).then(|| (score(t.p), Target::Thing(k)))
+    });
     let edge = sim.solids.water.iter().filter(|_| a.body.indoor.is_none()).map(|r| {
-        let (q, d, _) = geom::ring_closest(p, r);
-        (d, Target::Point(q))
+        let (q, _, _) = geom::ring_closest(p, r);
+        (score(q), Target::Point(q))
     });
     thing.chain(edge).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
 }
@@ -860,22 +873,30 @@ pub fn restock(sim: &mut Sim) {
     let first = sim.last_restock_day == i64::MIN;
     sim.last_restock_day = day;
     let share = def().restock_share;
-    let sparse_ground = sim.things.iter().filter(|t| matches!(t.kind.as_str(), "shrub_forage" | "garden_bed")).count() > 16;
+    let sparse_ground = sim.things.iter().filter(|t| t.active && matches!(t.kind.as_str(), "shrub_forage" | "garden_bed")).count() > 16;
+    let sparse_bins = sim.things.iter().filter(|t| t.active && t.indoor.is_none() && t.kind == "home_bin").count() > 16;
     let ground_share = def().ground_forage_share;
+    let bin_share = def().home_bin_share;
     for (idx, t) in sim.things.iter_mut().enumerate() {
-        if t.last_restock == day {
+        if !t.active || t.last_restock == day {
             continue;
         }
         t.last_restock = day;
         let max = def().thing[&t.kind].portions;
+        if max == 0 {
+            continue;
+        }
         if sparse_ground && matches!(t.kind.as_str(), "shrub_forage" | "garden_bed") {
             let h = ((idx as u64).wrapping_mul(2654435761) ^ (day as u64).wrapping_mul(11400714819323198485) ^ sim.spec.seed) % 100;
-            if (h as f64) < ground_share * 100.0 && max > 0 {
+            if (h as f64) < ground_share * 100.0 {
                 t.food = (t.food + 1).min(max);
             }
-        } else if first {
-            t.food = max;
-        } else if max > 0 {
+        } else if sparse_bins && t.indoor.is_none() && t.kind == "home_bin" {
+            let h = ((idx as u64).wrapping_mul(2654435761) ^ (day as u64).wrapping_mul(11400714819323198485) ^ sim.spec.seed) % 100;
+            if (h as f64) < bin_share * 100.0 {
+                t.food = (t.food + 1).min(max);
+            }
+        } else if !first {
             let add = ((max as f64) * share).ceil() as u32;
             t.food = (t.food + add).min(max);
         }

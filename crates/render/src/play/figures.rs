@@ -344,6 +344,9 @@ pub fn things(
             .iter()
             .enumerate()
             .filter_map(|(n, st)| {
+                if !st.active {
+                    return None;
+                }
                 let layer_t = play.rec.sim.layer.things.get(n);
                 let prop = layer_t.and_then(|t| render_things::prop_of(&t.from));
                 let row = defs

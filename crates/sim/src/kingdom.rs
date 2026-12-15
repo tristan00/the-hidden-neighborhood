@@ -421,15 +421,34 @@ pub fn init_societies(sim: &mut Sim) {
             sim.agents[i].society_role = SocietyRole::Warden;
         }
     }
+    if let Some(p) = sim.player {
+        if sim.agents[p].kingdom.is_some() {
+            // newcomer player starts with modest standing so actions organically build toward warden & ruler
+            sim.agents[p].prestige = (initial_prestige(&sim.agents[p]) / 2).max(4);
+            sim.agents[p].society_role = SocietyRole::Forager;
+        }
+    }
 }
 
-/// award or deduct personal prestige and check for organic kingdom leadership succession
+/// award or deduct personal prestige and check for organic role progression and leadership succession
 pub fn award_prestige(sim: &mut Sim, i: usize, delta: i32) {
     if delta == 0 {
         return;
     }
     sim.agents[i].prestige += delta;
     if let Some(k) = sim.agents[i].kingdom.filter(|&k| k < sim.kingdoms.len()) {
+        if sim.agents[i].society_role == SocietyRole::Forager && delta > 0 {
+            let ruler_p = ruler_of(sim, k).map_or(16, |r| r.prestige);
+            let warden_bar = (ruler_p - 4).max(12);
+            if sim.agents[i].prestige >= warden_bar {
+                sim.agents[i].society_role = SocietyRole::Warden;
+                if Some(i) == sim.player {
+                    let cname = sim.agents[i].name.clone();
+                    let kname = name_of(&sim.layer, k).to_string();
+                    chronicle(sim, "role", format!("{cname} earns respect as a border warden of {kname}"));
+                }
+            }
+        }
         check_succession(sim, k);
     }
 }
@@ -1004,19 +1023,25 @@ pub fn rival_mark_near(sim: &Sim, i: usize) -> Option<Pt> {
         .map(|(p, _)| p)
 }
 
+/// whether agent `i` is within reach of kingdom `k`'s physical seat (where the shared cache lives)
+pub fn at_kingdom_seat(sim: &Sim, i: usize, k: usize) -> bool {
+    let Some(s) = sim.kingdom_seat(k) else { return false };
+    let reach = def().stash_reach_m;
+    let p = sim.agents[i].body.p;
+    let dx = p[0] - s[0];
+    let dy = p[1] - s[1];
+    dx * dx + dy * dy <= reach * reach
+}
+
 /// whether agent `i` is within reach of its kingdom's seat or one of its own dens
 pub fn at_friendly_den(sim: &Sim, i: usize) -> bool {
     let a = &sim.agents[i];
+    if a.kingdom.is_some_and(|k| at_kingdom_seat(sim, i, k)) {
+        return true;
+    }
     let reach = def().stash_reach_m;
     let r2 = reach * reach;
     let p = a.body.p;
-    if let Some(s) = a.kingdom.and_then(|k| sim.kingdom_seat(k)) {
-        let dx = p[0] - s[0];
-        let dy = p[1] - s[1];
-        if dx * dx + dy * dy <= r2 {
-            return true;
-        }
-    }
     a.dens.iter().filter_map(|&d| sim.layer.dens.get(d)).any(|d| {
         let dx = p[0] - d.p[0];
         let dy = p[1] - d.p[1];
@@ -1064,7 +1089,7 @@ pub fn bury_food(sim: &mut Sim, i: usize) -> bool {
     true
 }
 
-/// stash one portion of agent `i`'s carried food into its kingdom's seat cache (at a friendly den),
+/// stash one portion of agent `i`'s carried food into its kingdom's physical seat cache (at the seat),
 /// or bury a scatter-cache on soft ground if the species digs
 pub fn stash_food(sim: &mut Sim, i: usize) -> bool {
     let d = def();
@@ -1072,7 +1097,7 @@ pub fn stash_food(sim: &mut Sim, i: usize) -> bool {
         return false;
     }
     if let Some(k) = sim.agents[i].kingdom.filter(|&k| k < sim.kingdoms.len()) {
-        if at_friendly_den(sim, i) && sim.kingdoms[k].stash < d.max_stash {
+        if at_kingdom_seat(sim, i, k) && sim.kingdoms[k].stash < d.max_stash {
             let kcal = sim.agents[i].cargo_kcal;
             sim.agents[i].cargo -= 1;
             let st = &mut sim.kingdoms[k];
@@ -1084,18 +1109,23 @@ pub fn stash_food(sim: &mut Sim, i: usize) -> bool {
             let kname = name_of(&sim.layer, k).to_string();
             let aname = sim.agents[i].name.clone();
             award_prestige(sim, i, 1);
-            chronicle(sim, "cache", format!("{aname} caches food for {kname} (stash {total})"));
+            let msg = format!("{aname} caches food for {kname} (stash {total})");
+            if Some(i) == sim.player || total == 1 || total % 5 == 0 {
+                chronicle(sim, "cache", msg);
+            } else {
+                sim.note(msg);
+            }
             return true;
         }
     }
     bury_food(sim, i)
 }
 
-/// eat one portion from kingdom `k`'s stash when at its seat or a friendly den
+/// eat one portion from kingdom `k`'s physical seat cache when at the seat
 pub fn eat_from_stash(sim: &mut Sim, i: usize) -> bool {
     let now = sim.now();
     let Some(k) = sim.agents[i].kingdom else { return false };
-    if k >= sim.kingdoms.len() || sim.kingdoms[k].stash == 0 || now < sim.agents[i].next_eat || !at_friendly_den(sim, i) {
+    if k >= sim.kingdoms.len() || sim.kingdoms[k].stash == 0 || now < sim.agents[i].next_eat || !at_kingdom_seat(sim, i, k) {
         return false;
     }
     let kcal = sim.kingdoms[k].stash_kcal;
@@ -2485,5 +2515,97 @@ mod tests {
         sim.agents[p].vitals.hunger = 0.6;
         let scent = scent_impression(&sim, p).expect("hungry wild player should catch scent of nearby bin");
         assert!(scent.contains("scraps") && scent.contains("west"), "unexpected scent impression: {scent}");
+    }
+
+    #[test]
+    fn physical_seat_cache_and_player_role_progression() {
+        let (map, layer) = two_kingdom_world();
+        let spec = Spec {
+            start: "2026-06-15 15:00:00".into(),
+            seed: 110,
+            player: Some(Spawn { kind: "raccoon".into(), at: [-10.0, 10.0], age: 2.0, name: "you".into(), goal: None, gait: None }),
+            ..Spec::default()
+        };
+        let mut sim = Sim::new(map, layer, spec).expect("sim");
+        let p = sim.player.unwrap();
+        // Player is standing at secondary den 1 ([-10, 10]), NOT at kingdom seat 0 ([-25, 0])
+        assert!(at_friendly_den(&sim, p));
+        assert!(!at_kingdom_seat(&sim, p, 0));
+        sim.agents[p].cargo = 1;
+        sim.agents[p].cargo_kcal = 250.0;
+        // Raccoon (non-digger) cannot teleport-stash into the kingdom seat cache from a secondary den
+        assert!(!stash_food(&mut sim, p));
+        assert_eq!(sim.kingdoms[0].stash, 0);
+        // Walking to the physical seat lets the player cache food and draw from the cache
+        sim.agents[p].body.p = [-24.5, 0.0];
+        assert!(at_kingdom_seat(&sim, p, 0));
+        assert!(stash_food(&mut sim, p));
+        assert_eq!(sim.kingdoms[0].stash, 1);
+        sim.agents[p].body.p = [-10.0, 10.0];
+        sim.agents[p].vitals.hunger = 0.8;
+        assert!(!eat_from_stash(&mut sim, p), "cannot eat from kingdom seat cache remotely at secondary den");
+        sim.agents[p].body.p = [-24.5, 0.0];
+        assert!(eat_from_stash(&mut sim, p), "should eat from kingdom seat cache at the seat");
+
+        // Earning prestige organically promotes a wild player from forager -> warden -> ruler
+        assert_eq!(sim.agents[p].society_role, SocietyRole::Forager);
+        award_prestige(&mut sim, p, 14);
+        assert_eq!(sim.agents[p].society_role, SocietyRole::Warden);
+        assert!(sim.chronicle.iter().any(|e| e.kind == "role"));
+        award_prestige(&mut sim, p, 20);
+        assert_eq!(sim.agents[p].society_role, SocietyRole::Ruler);
+        assert_eq!(sim.kingdoms[0].ruler, Some(sim.agents[p].id));
+    }
+
+    #[test]
+    fn duplicate_home_bins_folded_and_insectivore_web_seeded() {
+        let (mut map, mut layer) = two_kingdom_world();
+        // Add a mature tree and 6 co-located apartment home_bins at the exact same doorway
+        map.trees.push(
+            serde_json::from_str(r#"{"p":[10.0,10.0],"height":10.0,"crown":5.0,"crown_base":3.0,"leaf":"","species":"","trunk":0.4,"source":"","inferred":false}"#).unwrap(),
+        );
+        layer.things.clear();
+        for _ in 0..6 {
+            layer.things.push(Thing { kind: "home_bin".into(), p: [-20.0, 0.0], z: 0.0, facing: None, home: None, from: String::new(), state: String::new(), stock: 1.0, range: 0.0, cone: 0.0, at: None });
+        }
+        let spec = Spec { start: "2026-06-15 15:00:00".into(), seed: 111, ..Spec::default() };
+        let sim = Sim::new(map, layer, spec).expect("sim");
+        let active_bins = sim.things.iter().filter(|t| t.active && t.kind == "home_bin").count();
+        assert_eq!(active_bins, 1, "co-located apartment home_bins should fold to one active bin");
+        assert!(sim.things.iter().any(|t| t.active && t.kind == "shrub_forage"), "sparse natural invertebrate forage should be seeded under trees when absent");
+        assert!(sim.things.iter().any(|t| t.active && t.kind == "tree_mast"), "sparse tree mast should be seeded under mature trees when absent");
+    }
+
+    #[test]
+    fn brushing_wall_without_climb_intent_slides_cleanly() {
+        let (mut map, layer) = two_kingdom_world();
+        // Add a brick building right beside x = 0
+        map.buildings.push(map::schema::Building {
+            rings: vec![vec![[0.0, -5.0], [10.0, -5.0], [10.0, 5.0], [0.0, 5.0], [0.0, -5.0]]],
+            eave: 12.0,
+            ridge: 12.0,
+            wall_material: "brick".into(),
+            ..Default::default()
+        });
+        let spec = Spec {
+            start: "2026-06-15 15:00:00".into(),
+            seed: 112,
+            bare: true,
+            spawns: vec![Spawn { kind: "brown_rat".into(), at: [-0.2, 0.0], age: 2.0, name: "rat".into(), goal: None, gait: None }],
+            ..Spec::default()
+        };
+        let mut sim = Sim::new(map, layer, spec).expect("sim");
+        // Walking diagonally along the brick wall with jump=false should slide rather than latch into Mode::Climb
+        let intent = crate::body::Intent { dir: [0.3, 0.95], gait: Some(Gait::Walk), jump: false, drop: false, enter: false };
+        for _ in 0..10 {
+            let _ = crate::body::step(&mut sim.agents[0].body, &intent, &sim.solids, sim.clock.dt);
+        }
+        assert_eq!(sim.agents[0].body.mode, crate::body::Mode::Ground, "walking past a brick wall without climb intent should stay grounded");
+        // With explicit jump/climb intent into the wall, the rat climbs immediately
+        let climb = crate::body::Intent { dir: [1.0, 0.0], gait: Some(Gait::Walk), jump: true, drop: false, enter: false };
+        for _ in 0..5 {
+            let _ = crate::body::step(&mut sim.agents[0].body, &climb, &sim.solids, sim.clock.dt);
+        }
+        assert!(matches!(sim.agents[0].body.mode, crate::body::Mode::Climb { .. }), "explicit climb intent should engage wall climbing");
     }
 }

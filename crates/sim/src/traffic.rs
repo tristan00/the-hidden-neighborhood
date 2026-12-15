@@ -88,7 +88,7 @@ impl Traffic {
         let mut routes = extra.to_vec();
         if !bare {
             let kinds = &def().kind;
-            let mut cands: Vec<(f64, Route)> = layer
+            let mut cands: Vec<(f64, String, Vec<Pt>, [f64; 2], f64)> = layer
                 .flows
                 .iter()
                 .filter(|f| f.headway > 0.0 && f.path.len() >= 2 && kinds.contains_key(&f.kind))
@@ -99,14 +99,18 @@ impl Traffic {
                         return None;
                     }
                     let rate = crate::clock::Clock::hour_secs() / f.headway;
-                    let per_hour: Vec<f64> = (0..24)
-                        .map(|h| if crate::mind::choose::in_hours(h as f64 + 0.5, f.active) { rate } else { 0.0 })
-                        .collect();
-                    Some((len, Route { kind: f.kind.clone(), line: f.path.clone(), per_hour }))
+                    Some((len, f.kind.clone(), f.path.clone(), f.active, rate))
                 })
                 .collect();
             cands.sort_by(|a, b| b.0.total_cmp(&a.0));
-            routes.extend(cands.into_iter().take(24).map(|(_, r)| r));
+            for (rank, (_, kind, line, active, rate)) in cands.into_iter().take(24).enumerate() {
+                // keep sparse late-night vehicles on the top arterial routes so night crossings carry real hazard
+                let night_rate = if rank < 8 { (rate * 0.15).clamp(2.0, 8.0) } else { 0.0 };
+                let per_hour: Vec<f64> = (0..24)
+                    .map(|h| if crate::mind::choose::in_hours(h as f64 + 0.5, active) { rate } else { night_rate })
+                    .collect();
+                routes.push(Route { kind, line, per_hour });
+            }
         }
         Self::new(&routes)
     }

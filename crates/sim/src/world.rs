@@ -135,6 +135,8 @@ pub struct ThingState {
     /// a wild animal fed here and its household has not found the mess yet
     pub mess: bool,
     pub last_restock: i64,
+    /// false when folded into a co-located duplicate (e.g. multi-unit apartment home_bins sharing one doorway)
+    pub active: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -290,8 +292,27 @@ impl Sim {
         let mut home_things = vec![vec![]; layer.homes.len()];
         let mut water_things = vec![];
         let mut food_things = vec![];
+        let mut kept_bins: Vec<Pt> = vec![];
         for (idx, t) in layer.things.iter().enumerate() {
             let Some(k) = act::def().thing.get(&t.kind) else { bail!("game layer thing kind {:?} is not in defs/sim/act.toml", t.kind) };
+            let indoor = if let Some(rest) = t.from.strip_prefix("interior:") {
+                rest.split('/').next().and_then(|s| s.parse::<usize>().ok()).and_then(|ii| map.interiors.get(ii)).map(|it| it.building)
+            } else if t.kind == "shop_stock" {
+                t.from.strip_prefix("building:").and_then(|s| s.parse::<usize>().ok())
+            } else {
+                None
+            };
+            // fold co-located multi-unit apartment home_bins into one physical bin per doorway
+            let duplicate_bin = !spec.bare && indoor.is_none() && t.kind == "home_bin" && kept_bins.iter().any(|&q| geom::dist(q, t.p) < 2.5);
+            if duplicate_bin {
+                sizes.push((t.p, 0.0, 0.0));
+                thing_defs.push(k);
+                things.push(ThingState { kind: t.kind.clone(), p: t.p, z: t.z, home: t.home, indoor, food: 0, lid: k.lid, tipped: false, mess: false, last_restock: i64::MIN, active: false });
+                continue;
+            }
+            if !spec.bare && indoor.is_none() && t.kind == "home_bin" {
+                kept_bins.push(t.p);
+            }
             sizes.push((t.p, k.radius, k.height));
             if let Some(h) = t.home.filter(|&h| h < home_things.len()) {
                 home_things[h].push(idx);
@@ -303,59 +324,63 @@ impl Sim {
                 food_things.push(idx);
             }
             thing_defs.push(k);
-            let indoor = if let Some(rest) = t.from.strip_prefix("interior:") {
-                rest.split('/').next().and_then(|s| s.parse::<usize>().ok()).and_then(|ii| map.interiors.get(ii)).map(|it| it.building)
-            } else if t.kind == "shop_stock" {
-                t.from.strip_prefix("building:").and_then(|s| s.parse::<usize>().ok())
-            } else {
-                None
-            };
-            things.push(ThingState { kind: t.kind.clone(), p: t.p, z: t.z, home: t.home, indoor, food: k.portions, lid: k.lid, tipped: false, mess: false, last_restock: i64::MIN });
+            things.push(ThingState { kind: t.kind.clone(), p: t.p, z: t.z, home: t.home, indoor, food: k.portions, lid: k.lid, tipped: false, mess: false, last_restock: i64::MIN, active: true });
         }
         // ecological scarcity & balanced urban food web on full places:
-        // 1) thin ubiquitous ground forage (shrubs, garden beds) so home turf is finite and drives cross-border friction
-        // 2) seed sparse tree_mast under mature trees when fruit/seed trees are scarce (feeds diurnal squirrels everywhere)
+        // 1) thin ubiquitous ground forage and residential home_bins so home turf is finite and drives cross-border friction
+        // 2) seed sparse tree_mast & shrub_forage under mature trees when seeds or invertebrates/fruit are scarce
         // 3) seed sparse street_bin hotspots beside commercial stores when no outdoor bins were mapped
         if !spec.bare {
             let terrain_g = map::ground::Ground::new(&map);
             let ground_at = |p: Pt| terrain_g.as_ref().map_or(0.0, |g| g.at(p));
             let lim = map.meta.half_size - 8.0;
-            let ground_forage_n = things.iter().filter(|t| matches!(t.kind.as_str(), "shrub_forage" | "garden_bed")).count();
-            if ground_forage_n > 16 {
-                let share = act::def().ground_forage_share;
+            let thin = |things: &mut [ThingState], share: f64, pred: fn(&ThingState) -> bool| {
+                if things.iter().filter(|t| t.active && pred(t)).count() <= 16 {
+                    return;
+                }
                 for (idx, t) in things.iter_mut().enumerate() {
-                    if matches!(t.kind.as_str(), "shrub_forage" | "garden_bed") {
+                    if t.active && pred(t) {
                         let h = ((idx as u64).wrapping_mul(2654435761) ^ spec.seed) % 100;
                         if (h as f64) >= share * 100.0 {
                             t.food = 0;
                         }
                     }
                 }
-            }
-            let existing_seeds = things.iter().filter(|t| t.indoor.is_none() && matches!(t.kind.as_str(), "fruit_tree" | "bird_feeder" | "tree_mast")).count();
-            if existing_seeds < 16 {
-                if let Some(mast_def) = act::def().thing.get("tree_mast") {
-                    let mut placed: Vec<Pt> = vec![];
-                    for tr in map.trees.iter().filter(|t| t.height >= 8.0 && t.p[0].abs() < lim && t.p[1].abs() < lim) {
-                        if placed.len() + existing_seeds >= 16 {
-                            break;
-                        }
-                        if placed.iter().any(|&q| geom::dist(q, tr.p) < 38.0) {
-                            continue;
-                        }
-                        let off = (tr.trunk * 0.5).max(0.3) + 0.9;
-                        let p = [tr.p[0] + off, tr.p[1]];
-                        let z = ground_at(p);
-                        let idx = things.len();
-                        sizes.push((p, mast_def.radius, mast_def.height));
-                        food_things.push(idx);
-                        thing_defs.push(mast_def);
-                        things.push(ThingState { kind: "tree_mast".into(), p, z, home: None, indoor: None, food: mast_def.portions, lid: 0, tipped: false, mess: false, last_restock: i64::MIN });
-                        placed.push(p);
-                    }
+            };
+            thin(&mut things, act::def().ground_forage_share, |t| matches!(t.kind.as_str(), "shrub_forage" | "garden_bed"));
+            thin(&mut things, act::def().home_bin_share, |t| t.indoor.is_none() && t.kind == "home_bin");
+            let existing_seeds = things.iter().filter(|t| t.active && t.indoor.is_none() && matches!(t.kind.as_str(), "fruit_tree" | "bird_feeder" | "tree_mast")).count();
+            let existing_inverts = things
+                .iter()
+                .filter(|t| t.active && t.indoor.is_none() && matches!(t.kind.as_str(), "shrub_forage" | "garden_bed" | "fruit_tree" | "compost"))
+                .count();
+            let mut seed_under_trees = |kind: &str, min_h: f64, spacing: f64, dx_sign: f64, existing: usize| {
+                if existing >= 16 {
+                    return;
                 }
-            }
-            let existing_bins = things.iter().filter(|t| t.indoor.is_none() && matches!(t.kind.as_str(), "street_bin" | "dumpster" | "home_bin")).count();
+                let Some(td) = act::def().thing.get(kind) else { return };
+                let mut placed: Vec<Pt> = vec![];
+                for tr in map.trees.iter().filter(|t| t.height >= min_h && t.p[0].abs() < lim && t.p[1].abs() < lim) {
+                    if placed.len() + existing >= 16 {
+                        break;
+                    }
+                    if placed.iter().any(|&q| geom::dist(q, tr.p) < spacing) {
+                        continue;
+                    }
+                    let off = (tr.trunk * 0.5).max(0.3) + if dx_sign > 0.0 { 0.9 } else { 1.1 };
+                    let p = [tr.p[0] + dx_sign * off, tr.p[1]];
+                    let z = ground_at(p);
+                    let idx = things.len();
+                    sizes.push((p, td.radius, td.height));
+                    food_things.push(idx);
+                    thing_defs.push(td);
+                    things.push(ThingState { kind: kind.into(), p, z, home: None, indoor: None, food: td.portions, lid: 0, tipped: false, mess: false, last_restock: i64::MIN, active: true });
+                    placed.push(p);
+                }
+            };
+            seed_under_trees("tree_mast", 8.0, 38.0, 1.0, existing_seeds);
+            seed_under_trees("shrub_forage", 5.0, 32.0, -1.0, existing_inverts);
+            let existing_bins = things.iter().filter(|t| t.active && t.indoor.is_none() && matches!(t.kind.as_str(), "street_bin" | "dumpster" | "home_bin")).count();
             if existing_bins < 8 && !layer.stores.is_empty() {
                 if let Some(bin_def) = act::def().thing.get("street_bin") {
                     let mut placed: Vec<Pt> = vec![];
@@ -381,7 +406,7 @@ impl Sim {
                         sizes.push((p, bin_def.radius, bin_def.height));
                         food_things.push(idx);
                         thing_defs.push(bin_def);
-                        things.push(ThingState { kind: "street_bin".into(), p, z, home: None, indoor: None, food: bin_def.portions, lid: bin_def.lid, tipped: false, mess: false, last_restock: i64::MIN });
+                        things.push(ThingState { kind: "street_bin".into(), p, z, home: None, indoor: None, food: bin_def.portions, lid: bin_def.lid, tipped: false, mess: false, last_restock: i64::MIN, active: true });
                         placed.push(p);
                     }
                 }
@@ -558,26 +583,69 @@ impl Sim {
                     choose::go_inside(self, i, home.building);
                 }
             }
-            // commercial / mixed districts with no residential homes still have daytime street life
-            if self.layer.homes.is_empty() {
-                let spots = choose::walkway_spots(&self.layer, self.map.meta.half_size, 12.0);
-                let mut picked: Vec<Pt> = vec![];
-                for p in spots {
-                    if picked.len() >= 10 {
-                        break;
+            // when the game layer populated no household residents (e.g. commercial districts or cities
+            // without census resident counts), seed a compact living neighborhood of households, pets,
+            // and/or daytime passersby so humans, dogs, and prowling cats remain part of the ecosystem
+            let has_residents = self.agents.iter().any(|a| a.home.is_some());
+            if !has_residents {
+                if !self.layer.homes.is_empty() {
+                    let lim = self.map.meta.half_size - 12.0;
+                    let mut picked: Vec<(usize, Pt)> = vec![];
+                    for (h, home) in self.layer.homes.iter().enumerate() {
+                        if picked.len() >= 10 {
+                            break;
+                        }
+                        if home.door[0].abs() >= lim || home.door[1].abs() >= lim {
+                            continue;
+                        }
+                        if picked.iter().any(|&(_, q)| geom::dist(q, home.door) < 45.0) {
+                            continue;
+                        }
+                        picked.push((h, home.door));
                     }
-                    if picked.iter().all(|&q| geom::dist(q, p) >= 35.0) {
-                        picked.push(p);
+                    for (idx, (h, door)) in picked.into_iter().enumerate() {
+                        let building = self.layer.homes[h].building;
+                        let role = if idx % 3 == 0 { "senior" } else { "adult" };
+                        let age = if role == "senior" { self.rng.range(66.0, 78.0) } else { self.rng.range(24.0, 56.0) };
+                        let i = self.add(PERSON, role, age, door, format!("{role}-{h}-0"))?;
+                        self.agents[i].home = Some(h);
+                        choose::go_inside(self, i, building);
+                        if idx < 3 {
+                            // outdoor neighborhood cats prowl day and night as natural urban hazards
+                            let cat_age = self.rng.range(2.0, 7.0);
+                            let ci = self.add("cat", "cat", cat_age, door, format!("cat-{h}"))?;
+                            self.agents[ci].base = door;
+                        } else if idx < 5 {
+                            let dog_age = self.rng.range(2.0, 8.0);
+                            let di = self.add("dog", "dog", dog_age, door, format!("dog-{h}"))?;
+                            self.agents[di].home = Some(h);
+                            choose::go_inside(self, di, building);
+                        }
                     }
-                }
-                let daytime = choose::in_hours(self.clock.hour(), [8.0, 20.0]);
-                for (k, at) in picked.into_iter().enumerate() {
-                    let age = self.rng.range(22.0, 62.0);
-                    let i = self.add(PERSON, "visitor", age, at, format!("passerby-{k}"))?;
-                    if !daytime {
-                        self.agents[i].present = false;
-                        let until_8 = (8.0 - self.clock.hour()).rem_euclid(24.0) * crate::clock::Clock::hour_secs();
-                        self.agents[i].mind.until = Some(self.now() + until_8);
+                } else {
+                    let spots = choose::walkway_spots(&self.layer, self.map.meta.half_size, 12.0);
+                    let mut picked: Vec<Pt> = vec![];
+                    for p in spots {
+                        if picked.len() >= 10 {
+                            break;
+                        }
+                        if picked.iter().all(|&q| geom::dist(q, p) >= 35.0) {
+                            picked.push(p);
+                        }
+                    }
+                    let daytime = choose::in_hours(self.clock.hour(), [8.0, 20.0]);
+                    for (k, at) in picked.into_iter().enumerate() {
+                        let age = self.rng.range(22.0, 62.0);
+                        let i = self.add(PERSON, "visitor", age, at, format!("passerby-{k}"))?;
+                        if !daytime {
+                            self.agents[i].present = false;
+                            let until_8 = (8.0 - self.clock.hour()).rem_euclid(24.0) * crate::clock::Clock::hour_secs();
+                            self.agents[i].mind.until = Some(self.now() + until_8);
+                        }
+                        if k < 2 {
+                            let cat_age = self.rng.range(2.0, 7.0);
+                            let _ = self.add("cat", "cat", cat_age, at, format!("stray-cat-{k}"))?;
+                        }
                     }
                 }
             }
@@ -898,8 +966,10 @@ impl Sim {
                     let now = self.now();
                     self.controls.blocked_at.get_or_insert(now);
                     let (s, b) = (self.solids.get(k), &self.agents[i].body);
-                    if self.controls.blocked_at.is_some_and(|t| now - t >= act::def().controls.mount_s) && s.top - b.z > b.t.reach_top && !b.t.can_grip(&s.grip) {
-                        let msg = format!("{} cannot get onto that: {:.1} m up, out of reach", self.agents[i].name, s.top - b.z);
+                    let rise = s.top - b.z;
+                    // only hint on plausibly jumpable obstacles (fences, bins, low walls), never spam on 20 m facades
+                    if self.controls.blocked_at.is_some_and(|t| now - t >= act::def().controls.mount_s) && rise > b.t.reach_top && rise <= b.t.reach_top * 2.5 && !b.t.can_grip(&s.grip) {
+                        let msg = format!("{} cannot get onto that: {:.1} m up, out of reach", self.agents[i].name, rise);
                         self.note(msg);
                         self.controls.blocked_at = None;
                     }

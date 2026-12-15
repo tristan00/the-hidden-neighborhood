@@ -32,15 +32,15 @@ fn slide(b: &mut Body, d: Pt, w: &Solids, intent: &Intent, ev: &mut Vec<Event>) 
             }
             Some(h) => {
                 let s = w.get(h.solid);
-                // pressing into it: climb what the kind grips, jump onto what it can reach
+                // pressing into it with jump/climb intent: climb what the kind grips, or jump onto what it can reach
                 let pressing = geom::dot(intent.dir, h.normal) < 0.0;
-                if b.mode == Mode::Ground && pressing && (intent.jump || b.t.can_grip(&s.grip)) && b.indoor.is_none() {
+                if b.mode == Mode::Ground && pressing && intent.jump && b.indoor.is_none() {
                     if b.t.can_grip(&s.grip) && h.top > b.z + b.t.step_up {
                         b.mode = Mode::Climb { solid: h.solid, normal: h.normal, up: true };
                         ev.push(Event::Climbing { solid: h.solid });
                         return;
                     }
-                    if intent.jump && h.top - b.z <= b.t.reach_top {
+                    if h.top - b.z <= b.t.reach_top {
                         b.vz = b.t.take_off(h.top - b.z + b.t.hip);
                         b.mode = Mode::Air;
                         b.peak = b.z;
