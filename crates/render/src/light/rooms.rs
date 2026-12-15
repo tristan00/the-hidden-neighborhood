@@ -109,10 +109,11 @@ fn room_fixtures(map: &Map, d: &RoomsDef) -> Vec<RoomFixture> {
                             } else if bl.ridge > bl.eave {
                                 z = z.min((bl.base + bl.eave - 0.35).max(bl.base + lvl.z + 0.4));
                             }
-                            // bound range to the nearest room wall plus wall thickness so unshadowed
-                            // interior fixtures never bleed across exterior walls onto streets or neighbours
-                            let wall_dist = room
-                                .rings
+                            // bound range to the nearest exterior wall (or room wall when no outline
+                            // is given) plus wall thickness so unshadowed fixtures illuminate whole
+                            // rooms warmly at night without leaking onto exterior facades or streets
+                            let bound_rings = if bl.rings.is_empty() { &room.rings } else { &bl.rings };
+                            let wall_dist = bound_rings
                                 .iter()
                                 .flat_map(|r| {
                                     let pts = render_kit::plane::open_ring(r);

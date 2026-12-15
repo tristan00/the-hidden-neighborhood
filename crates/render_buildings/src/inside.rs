@@ -203,6 +203,17 @@ impl Under {
             .map(|((_, q), patch)| patch.eval(q))
     }
 
+    /// roof surface height extrapolated to an eave/overhang point `p` (up to 2 m outside the wall
+    /// footprint) so gutters and downpipes hug the actual sloped overhang fascia without floating
+    pub fn eave_at(&self, p: Pt) -> Option<f64> {
+        self.patches
+            .iter()
+            .map(|patch| (patch.closest(p).0, patch))
+            .filter(|(dist, _)| *dist <= 2.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, patch)| patch.eval(p))
+    }
+
     pub fn eave(&self) -> f64 {
         self.min_eave
     }
@@ -719,6 +730,18 @@ mod tests {
             assert!(ta <= under.z(a).unwrap() - roof_depth + 1e-5);
             assert!(tb <= under.z(b).unwrap() - roof_depth + 1e-5);
         }
+    }
+
+    #[test]
+    fn under_eave_at_extrapolates_sloped_overhang_below_wall_eave() {
+        init_defs();
+        let defs = crate::Defs::load().unwrap();
+        let ring = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0], [0.0, 0.0]];
+        let bl = Building { base: 0.0, eave: 6.0, ridge: 9.0, roof: "gabled".into(), roof_dir: [1.0, 0.0], rings: vec![ring], ..Default::default() };
+        let under = Under::of(&bl, &defs).expect("gabled roof under");
+        // wall eave at y = 0 is 6.0 m; 0.45 m overhang outward at y = -0.45 drops 0.45 m (1:1 slope)
+        let overhang_z = under.eave_at([5.0, -0.45]).expect("overhang point within 2 m");
+        assert!((overhang_z - 5.55).abs() < 1e-3, "expected sloped overhang at 5.55 m, got {overhang_z}");
     }
 
     #[test]

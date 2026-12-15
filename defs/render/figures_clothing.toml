@@ -57,19 +57,15 @@ cover = [{ tag = "chest" }, { tag = "belly" }, { tag = "waist" }, { tag = "upper
 clo = 0.36
 material = "figure_cloth"
 palette = "outer"
-pad = 0.015
+pad = 0.011
 cover = [{ tag = "chest" }, { tag = "belly" }, { tag = "waist" }, { tag = "hips" }, { tag = "upperarm" }, { tag = "forearm", to = 0.95 }]
-# its zip up the front and subtle flush hip patch pockets (all coordinates are shares of stature)
-parts = [{ bone = "spine", from = ["waist + 0.009", 0, 0], to = ["chest*0.98 + 0.009", 0, "trunk*0.35"], r = [0.0022, 0.0022], colour = "garment", material = "figure_prop" }, { bone = "chest", from = ["chest + 0.009", 0, 0], to = ["chest*0.82 + 0.009", 0, "trunk*0.24"], r = [0.0022, 0.0022], colour = "garment", material = "figure_prop" }, { bone = "root", shape = "box", at = ["hips*0.72", "hips*hips_aspect*0.62", "-trunk*0.02"], radii = [0.005, 0.026, 0.032], colour = "garment", material = "figure_cloth" }, { bone = "root", shape = "box", at = ["hips*0.72", "-hips*hips_aspect*0.62", "-trunk*0.02"], radii = [0.005, 0.026, 0.032], colour = "garment", material = "figure_cloth" }]
 
 [garment.coat]
 clo = 0.6
 material = "figure_cloth"
 palette = "outer"
-pad = 0.022
+pad = 0.016
 cover = [{ tag = "chest" }, { tag = "belly" }, { tag = "waist" }, { tag = "hips" }, { tag = "upperarm" }, { tag = "forearm", to = 0.97 }, { tag = "thigh", to = 0.55 }]
-# its zip up the front and subtle flush hip patch pockets (all coordinates are shares of stature)
-parts = [{ bone = "spine", from = ["waist + 0.013", 0, 0], to = ["chest*0.98 + 0.013", 0, "trunk*0.35"], r = [0.0024, 0.0024], colour = "garment", material = "figure_prop" }, { bone = "chest", from = ["chest + 0.013", 0, 0], to = ["chest*0.82 + 0.013", 0, "trunk*0.24"], r = [0.0024, 0.0024], colour = "garment", material = "figure_prop" }, { bone = "root", shape = "box", at = ["hips*0.74", "hips*hips_aspect*0.64", "-trunk*0.03"], radii = [0.006, 0.028, 0.036], colour = "garment", material = "figure_cloth" }, { bone = "root", shape = "box", at = ["hips*0.74", "-hips*hips_aspect*0.64", "-trunk*0.03"], radii = [0.006, 0.028, 0.036], colour = "garment", material = "figure_cloth" }]
 
 [garment.raincoat]
 clo = 0.15
@@ -183,7 +179,7 @@ clo = 0.0
 material = "figure_leather"
 palette = "leather"
 pad = 0.0
-parts = [{ bone = "root", shape = "box", at = [0, "-hips*hips_aspect - 0.036", "-trunk*0.06"], radii = [0.08, 0.022, 0.062], colour = "garment", material = "figure_leather" }, { bone = "chest", from = [0, "-shoulder*0.84", "trunk*0.24"], to = ["chest*0.75", "shoulder*0.36", "-trunk*0.08"], r = [0.005, 0.005], colour = "garment", material = "figure_leather" }]
+parts = [{ bone = "root", shape = "box", at = ["-hips*0.55", "-hips*hips_aspect - 0.028", "-trunk*0.06"], radii = [0.072, 0.022, 0.058], colour = "garment", material = "figure_leather" }, { bone = "chest", from = [0, "-shoulder*0.80", "trunk*0.22"], to = ["chest*0.72", "shoulder*0.34", "-trunk*0.08"], r = [0.005, 0.005], colour = "garment", material = "figure_leather" }]
 
 # outfits people put together, each with a share (no measured source: equal shares, so the
 # weather alone decides between them) and the age from which it is worn

@@ -188,5 +188,15 @@ mod tests {
             let resolved = key(&kit, &prop);
             assert!(kit.table.kind.contains_key(resolved.as_ref()), "{kind} resolved to missing row {resolved}");
         }
+        // bus_stop draws shelter glazing and timber bench directly from OSM shelter=yes / bench=yes attrs
+        let mut attrs = BTreeMap::new();
+        attrs.insert("shelter".into(), "yes".into());
+        attrs.insert("bench".into(), "yes".into());
+        let mut b = Builder::new(None);
+        let t = Thing { p: [0.0, 0.0], out: [0.0, 1.0], z: 0.0, size: [0.0; 3], nums: BTreeMap::new(), attrs: &attrs, colour: None, text: "" };
+        assert!(kit.draw(&mut b, "bus_stop", &t).expect("bus_stop draws"));
+        let pieces = b.finish();
+        assert!(pieces.iter().any(|p| p.material == "glass/clear"), "shelter=yes should emit glass windscreens");
+        assert!(pieces.iter().any(|p| p.material == "wall/wood"), "bench=yes should emit timber bench");
     }
 }

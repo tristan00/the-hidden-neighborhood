@@ -298,7 +298,10 @@ pub fn follow(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, place: lo
         let cut = (m.extension.u.cut, m.extension.u.cut_from);
         m.extension.u = uniform(row, weather, wd, &defs.look, place);
         (m.extension.u.cut, m.extension.u.cut_from) = (cut.0, cut.1.truncate().extend(m.extension.u.cut_from.w));
-        m.extension.u.bounce.x = surround as f32;
+        // exterior street-canyon bounce lights shaded alcoves; interior-only room materials stay
+        // dark from outside in daylight (~8% indirect bounce) while window/room lights illuminate indoors
+        let indoor = key.starts_with("inner_wall") || key.starts_with("floor") || key == "stair";
+        m.extension.u.bounce.x = (surround * if indoor { 0.08 } else { 1.0 }) as f32;
         let glow = if lamps_on { row.glow } else { 0.0 };
         m.base.emissive = LinearRgba::rgb(glow, glow, glow);
     }

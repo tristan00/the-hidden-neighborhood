@@ -54,18 +54,18 @@ night_lux = 5.0
 # values
 falloff_resolution = 256
 phase_resolution = 256
-# sky environment light gain (balanced skylight fill in cast shadows without washing out direct sun)
-env_intensity = 0.96
+# sky environment light gain (crisp sunlit warmth against cool sky shadow depth)
+env_intensity = 0.80
 # overcast cloud deck texture (equirectangular width x height), CIE Standard Overcast Sky zenith
 # luminance peak relative to horizontal mean (3/7 * (1 + 2 sin el), peak 1.5 with cloud billows),
 # and natural cloud-billow contrast
 cloud_pixels = [512, 256]
 cloud_zenith_gain = 1.5
-cloud_contrast = 0.46
+cloud_contrast = 0.62
 # urban/suburban night skyglow (illuminance in lux and cool zenith-scattered tint, sRGB): gives
-# natural nocturnal silhouette and street readability while staying shadowed under eaves via sky AO
-night_lux = 2.45
-night_colour = [118, 158, 228]
+# natural nocturnal silhouette and street readability while letting lit windows and stars stand out
+night_lux = 2.05
+night_colour = [110, 150, 224]
 
 [shadows]
 # shadow map texels across each cascade
@@ -131,7 +131,7 @@ bloom = [-15.0, 0.0, 20.0]
 # reflects), reaching each vertex over the share of its hemisphere that sees no sky (the BRE
 # daylight factor's externally reflected component works the same way). Albedo of facades: brick
 # 0.20-0.40, concrete 0.10-0.35 (Oke 1987, Boundary Layer Climates, table 1.1): the middle, 0.3
-surround_albedo = 0.28
+surround_albedo = 0.22
 
 [fog]
 # haze in front of the scene is the engine's atmosphere (its aerial perspective); weather with a
@@ -170,8 +170,8 @@ switch_lux = 21.5
 # ranges (living and bedrooms 100-150 lx general, kitchens 300 lx on the counter, bathrooms 200 lx,
 # halls and stairs 100 lx, offices and classrooms 500 lx, shops 300 lx); other kinds 150 lx
 [rooms]
-lux = { living = 150.0, bedroom = 100.0, kitchen = 300.0, bathroom = 200.0, hall = 100.0, dining = 150.0, office = 500.0, classroom = 500.0, shop = 300.0, store = 100.0, garage = 100.0 }
-lux_other = 150.0
+lux = { living = 260.0, bedroom = 180.0, kitchen = 380.0, bathroom = 240.0, hall = 180.0, dining = 260.0, office = 500.0, classroom = 500.0, shop = 380.0, store = 140.0, garage = 120.0 }
+lux_other = 220.0
 # direct luminous flux of a bare point light inside a room: no extra luminaire-loss inflation
 # (a real room loses light in shades and bounce, whereas a point light radiates unobstructed)
 utilisation = 1.0
@@ -183,9 +183,9 @@ max = 4
 drop = 0.75
 # warm white household lamps, 2700 K
 kelvin = 2700.0
-# margin past the room's nearest wall edge (m): stays inside the exterior wall envelope so
-# unshadowed interior fixtures light rooms warmly through windows without leaking onto facades
-margin = 0.08
+# margin past the building's nearest exterior wall edge (m): within typical 0.30 m wall thickness
+# so unshadowed fixtures illuminate rooms warmly through windows without leaking onto facades
+margin = 0.24
 # daylight through a window: scaled to realistic indoor daylight factor (~2-4% behind clear glass)
 # so daytime interiors stay readable indoors without blasting exterior windows chalky white
 vertical_share = 0.08

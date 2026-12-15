@@ -153,19 +153,29 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     return out;
 }
 
+// exact integer-lattice hash (0..1): avoids float32 FMA reassociation seams from sin(dot(...))
+@if(!PREPASS_PIPELINE)
+fn hash2i(p: vec2<i32>) -> f32 {
+    var h = bitcast<u32>(p.x) * 374761393u + bitcast<u32>(p.y) * 668265263u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h = h ^ (h >> 16u);
+    return f32(h & 0x00ffffffu) * (1.0 / 16777216.0);
+}
+
 @if(!PREPASS_PIPELINE)
 fn hash2(p: vec2<f32>) -> f32 {
-    return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
+    return hash2i(vec2<i32>(floor(p)));
 }
 
 // value noise, 0-1, one feature a unit
 @if(!PREPASS_PIPELINE)
 fn vnoise(p: vec2<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
+    let fi = floor(p);
+    let i = vec2<i32>(fi);
+    let f = p - fi;
     let u = f * f * (3.0 - 2.0 * f);
-    let a = mix(hash2(i), hash2(i + vec2<f32>(1.0, 0.0)), u.x);
-    let b = mix(hash2(i + vec2<f32>(0.0, 1.0)), hash2(i + vec2<f32>(1.0, 1.0)), u.x);
+    let a = mix(hash2i(i), hash2i(i + vec2<i32>(1, 0)), u.x);
+    let b = mix(hash2i(i + vec2<i32>(0, 1)), hash2i(i + vec2<i32>(1, 1)), u.x);
     return mix(a, b, u.y);
 }
 
@@ -287,8 +297,10 @@ fn rain_ripple(xz: vec2<f32>, cell_size: f32, t: f32, footprint: f32) -> vec2<f3
     let cell = xz / cell_size;
     let id = floor(cell);
     let local = fract(cell) - 0.5;
-    let radius = fract(t * r.y + hash2(id)) * 0.5;
-    let ring = exp(-pow((length(local) - radius) / r.w, 2.0)) * (1.0 - 2.0 * radius);
+    let radius = fract(t * r.y + hash2(id)) * 0.44;
+    let d = length(local);
+    let edge = 1.0 - smoothstep(0.36, 0.49, d);
+    let ring = exp(-pow((d - radius) / r.w, 2.0)) * (1.0 - 2.0 * radius) * edge;
     return normalize(local + vec2<f32>(1e-5)) * ring * r.z * keep;
 }
 
@@ -412,38 +424,36 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         emit = colour * vec3<f32>(1.15, 1.12, 0.65) * (surface.place.x / PI) * 0.08 * hemi * sky;
     }
 
-    // spatially-varying rain wetness: domain-warped organic puddles form only on impervious flat
-    // surfaces (roads, paving, concrete, flat roofs; never raw hillsides/soil) and fade cleanly
-    // before distant aliasing so far terrain never turns into bright silver glare
+    // spatially-varying rain wetness: organic dampness and shallow puddles on impervious flat
+    // surfaces (roads, paving, concrete, flat roofs), fading cleanly before distant aliasing
+    let fp_xz = length(fwidth(p.xz));
     let wet = surface.weather.x * surface.answer.x * clamp(0.76 + 0.40 * macro01, 0.0, 1.0);
     var puddle = 0.0;
-    let puddle_dist = 1.0 - smoothstep(35.0, 115.0, cam_dist);
-    if (wet > 0.01 && surface.water.w > 0.5 && puddle_dist > 0.01 && kind < 0.5 && !clear_glass && up > 0.92) {
-        let pq = p.xz / 6.5;
+    let puddle_dist = 1.0 - smoothstep(26.0, 85.0, cam_dist);
+    if (wet > 0.01 && surface.water.w > 0.5 && puddle_dist > 0.01 && kind < 0.5 && !clear_glass && up > 0.82) {
+        let pq = p.xz / 5.5;
         let pw = vec2<f32>(vnoise(pq + vec2<f32>(3.1, 7.4)), vnoise(pq + vec2<f32>(19.3, 11.2))) - 0.5;
-        let p1 = pq + pw * 0.9;
-        let p2 = vec2<f32>(p1.x * 0.799 - p1.y * 0.602, p1.x * 0.602 + p1.y * 0.799) * 2.15 + vec2<f32>(11.7, 23.1);
-        let p3 = vec2<f32>(p1.x * 0.326 + p1.y * 0.946, -p1.x * 0.946 + p1.y * 0.326) * 4.3 + vec2<f32>(5.3, 17.9);
-        let puddle_n = vnoise(p1) * 0.52 + vnoise(p2) * 0.32 + vnoise(p3) * 0.16;
-        puddle = smoothstep(0.55, 0.72, puddle_n) * smoothstep(0.92, 0.99, up) * puddle_dist;
+        let p1 = pq + pw * 0.30;
+        let p2 = vec2<f32>(p1.x * 0.799 - p1.y * 0.602, p1.x * 0.602 + p1.y * 0.799) * 2.05 + vec2<f32>(11.7, 23.1);
+        let p3 = vec2<f32>(p1.x * 0.326 + p1.y * 0.946, -p1.x * 0.946 + p1.y * 0.326) * 4.1 + vec2<f32>(5.3, 17.9);
+        let puddle_n = vnoise(p1) * 0.54 + vnoise(p2) * 0.32 + vnoise(p3) * 0.14;
+        puddle = smoothstep(0.52, 0.82, puddle_n) * smoothstep(0.82, 0.92, up) * puddle_dist;
     }
-    let wet_albedo = mix(surface.weather.w, surface.weather.w * 0.78, puddle);
-    let wet_rough = mix(max(surface.answer.z * 3.0, 0.36), 0.05, puddle);
+    let wet_albedo = mix(surface.weather.w, surface.weather.w * 0.70, puddle);
+    let damp_rough = clamp(rough * 0.68, 0.38, 0.72);
+    let wet_rough = mix(damp_rough, 0.20, puddle);
     colour = mix(colour, colour * wet_albedo, wet);
     rough = mix(rough, min(rough, wet_rough), wet);
     let puddle_film = wet * puddle;
     if (puddle_film > 0.01) {
-        // flatten ground micro-relief under standing water and add gentle rain ripple normals
-        let flat_n = normalize(pbr_input.world_normal);
-        var pn = normalize(mix(pbr_input.N, flat_n, puddle_film * 0.92));
-        let rp = rain_ripple(p.xz, surface.ripples.x * 1.35, globals.time, length(fwidth(p.xz))) * 0.32 * puddle_film;
+        // attenuate grazing ambient-specular overshoot on standing water under overcast skies
+        // while keeping crisp specular response to direct sun and street lamps
+        pbr_input.material.reflectance = mix(pbr_input.material.reflectance, vec3<f32>(0.26), puddle_film);
+        // standing water settles level (world +Y) with subtle rain-drop ripples
+        var pn = normalize(mix(pbr_input.N, vec3<f32>(0.0, 1.0, 0.0), puddle_film * 0.90));
+        let rp = rain_ripple(p.xz, surface.ripples.x * 1.35, globals.time, fp_xz) * 0.25 * puddle_film;
         pn = normalize(pn + vec3<f32>(-rp.x, 0.0, -rp.y));
         pbr_input.N = pn;
-        // restrained Fresnel overcast sky reflection on standing water pools (occluded under eaves/trees via sky)
-        let ndotv = clamp(dot(pn, pbr_input.V), 0.0, 1.0);
-        let fres = min(0.02 + 0.98 * pow(1.0 - ndotv, 5.0), 0.55);
-        let sky_lum = (surface.place.x / PI) * 0.020 * sky * puddle_dist;
-        emit = emit + vec3<f32>(0.76, 0.83, 0.92) * sky_lum * fres * puddle_film;
     }
     let snow = surface.weather.y * surface.answer.y * smoothstep(surface.weather.z - 0.08, surface.weather.z + 0.08, up);
     colour = mix(colour, surface.snow.rgb, snow);

@@ -159,7 +159,8 @@ fn pieces_in_mode(map: &Map, ground: Option<&Grid>, year: Option<i64>, include_i
                     _ => 0.0,
                 };
                 draw(&mut b, bl, &d, foot.min(0.0), d.walls.wear.of(bl.year, year, rain), inside.contains_key(&bi));
-                element::draw(&mut b, bl, &kit, &mut unknown_elements)?;
+                let under = bl.elements.iter().any(|e| matches!(e.kind.as_str(), "gutter" | "downpipe")).then(|| inside::Under::of(bl, &d)).flatten();
+                element::draw(&mut b, bl, &d, under.as_ref(), &kit, &mut unknown_elements)?;
                 drive::draw(&mut b, bl, &d.openings.drive);
                 if include_interiors {
                     if let Some(it) = inside.get(&bi) {

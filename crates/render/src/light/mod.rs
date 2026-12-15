@@ -213,11 +213,11 @@ fn cloud_image(d: &SkyDef) -> Image {
             let billow = macro_c * 0.56 + mid_c * 0.30 + fine_c * 0.14;
             let n = (billow - 0.5) * 2.0;
             let l = (cie * (1.0 + n * d.cloud_contrast as f32 * horizon_fade) / gain).clamp(0.0, 1.0);
-            // subtle cool shadow tint under thicker cloud bases, slightly brighter silver breaks
-            let cool = (1.0 - billow).clamp(0.0, 1.0) * 0.06 * horizon_fade;
-            let r = ((l * (1.0 - cool * 0.7)) * u8::MAX as f32).clamp(0.0, 255.0).round() as u8;
-            let g = ((l * (1.0 - cool * 0.2)) * u8::MAX as f32).clamp(0.0, 255.0).round() as u8;
-            let b = ((l * (1.0 + cool * 0.4)) * u8::MAX as f32).clamp(0.0, 255.0).round() as u8;
+            // cool slate shadow under thicker cloud bases, soft silver breaks between billows
+            let cool = (1.0 - billow).clamp(0.0, 1.0) * 0.11 * horizon_fade;
+            let r = ((l * (1.0 - cool * 0.75)) * u8::MAX as f32).clamp(0.0, 255.0).round() as u8;
+            let g = ((l * (1.0 - cool * 0.20)) * u8::MAX as f32).clamp(0.0, 255.0).round() as u8;
+            let b = ((l * (1.0 + cool * 0.45)) * u8::MAX as f32).clamp(0.0, 255.0).round() as u8;
             let p = i * 4;
             row[p..p + 4].copy_from_slice(&[r, g, b, u8::MAX]);
         }
@@ -428,10 +428,11 @@ fn follow(
     let bevy_exposure = 2.0_f64.powf(l.ev100) * 1.2;
     let horizon_lum = ((day.sky + night_lux * 0.45 / d.sky.cloud_zenith_gain.max(f64::EPSILON)) * (3.0 / 7.0) / std::f64::consts::PI) / bevy_exposure;
     let fog_col = horizon_tint * horizon_lum.clamp(0.0, 1.0) as f32;
+    let overcast_env = 1.0 - 0.75 * cloud;
     for (mut e, mut fog, mut env) in &mut cams {
         *e = Exposure { ev100: l.ev100 as f32 };
         *fog = weather_fog(&conditions.weather, fog_col);
-        env.intensity = (d.sky.env_intensity * (0.08 + 0.92 * (1.0 - night_share))) as f32;
+        env.intensity = (d.sky.env_intensity * overcast_env * (0.08 + 0.92 * (1.0 - night_share))) as f32;
     }
     for (c, mut vis) in &mut deck {
         let show = cloud > 0.0;
