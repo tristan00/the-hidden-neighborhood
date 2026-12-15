@@ -58,21 +58,27 @@ pub struct Target(pub Handle<Image>);
 
 /// whether no pipeline is still compiling (set from the render world)
 #[derive(Resource, Clone, Default)]
-pub struct PipelinesReady(Arc<AtomicBool>);
+pub struct PipelinesReady(pub Arc<AtomicBool>);
 
 fn track(cache: Res<PipelineCache>, ready: Res<PipelinesReady>) {
     ready.0.store(cache.waiting_pipelines().next().is_none(), Ordering::Relaxed);
 }
 
-pub fn plugin(app: &mut App) {
+/// register pipeline readiness tracking for headless capture (offline shots and scripted headless runs)
+pub fn track_pipelines(app: &mut App) {
     let ready = PipelinesReady::default();
-    app.insert_resource(ready.clone()).add_systems(Update, step);
+    app.insert_resource(ready.clone());
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.insert_resource(ready).add_systems(Render, track.in_set(RenderSystems::Prepare));
     }
 }
 
-fn write(shot: &ScreenshotCaptured, out: &PathBuf, s: &crate::stream::StreamDef) -> anyhow::Result<f64> {
+pub fn plugin(app: &mut App) {
+    track_pipelines(app);
+    app.add_systems(Update, step);
+}
+
+pub(crate) fn write(shot: &ScreenshotCaptured, out: &PathBuf, s: &crate::stream::StreamDef) -> anyhow::Result<f64> {
     let img = shot.image.clone().try_into_dynamic()?.to_rgb8();
     if let Some(d) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(d)?;

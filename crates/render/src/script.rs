@@ -8,12 +8,17 @@
 
 use crate::camera::controls::View;
 use crate::camera::Mode;
+use crate::defs::Defs;
+use crate::shots::{PipelinesReady, Target};
+use crate::ui::minimap::Plan;
 use crate::ui::settings::key_named;
 use anyhow::{bail, Context, Result};
-use bevy::prelude::{AppExit, ButtonInput, Commands, KeyCode, MessageWriter, Real, Res, ResMut, Resource, Time};
-use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+use bevy::prelude::{AppExit, ButtonInput, Commands, KeyCode, MessageWriter, On, Real, Res, ResMut, Resource, Time};
+use bevy::render::view::screenshot::{save_to_disk, Screenshot, ScreenshotCaptured};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// one scripted event, at `at` seconds on the script's clock
 #[derive(Clone, Debug, PartialEq)]
@@ -32,6 +37,10 @@ pub struct Script {
     held: Vec<(KeyCode, f64)>,
     start: Option<f64>,
     trail: Option<std::fs::File>,
+    /// in-flight headless screenshots (Quit waits until every shot has finished writing)
+    pending: Arc<AtomicUsize>,
+    failures: Arc<Mutex<Vec<String>>>,
+    quitting: bool,
 }
 
 /// every value of a repeated option
@@ -80,11 +89,37 @@ pub fn parse(args: &[String]) -> Result<Option<Script>> {
         events.push((quit.unwrap_or(last + 1.0), Event::Quit, false));
     }
     events.sort_by(|a, b| a.0.total_cmp(&b.0));
-    Ok(Some(Script { events, held: vec![], start: None, trail }))
+    Ok(Some(Script { events, held: vec![], start: None, trail, pending: Arc::new(AtomicUsize::new(0)), failures: Arc::new(Mutex::new(vec![])), quitting: false }))
 }
 
 /// the script's events due this frame, run before the camera and the interface read the keys
-pub fn run(time: Res<Time<Real>>, mut s: ResMut<Script>, mut keys: ResMut<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut commands: Commands, mut exit: MessageWriter<AppExit>) {
+#[allow(clippy::too_many_arguments)]
+pub fn run(
+    time: Res<Time<Real>>,
+    defs: Res<Defs>,
+    target: Option<Res<Target>>,
+    ready: Option<Res<PipelinesReady>>,
+    plan: Option<Res<Plan>>,
+    mut s: ResMut<Script>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut view: ResMut<View>,
+    mut commands: Commands,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if s.quitting {
+        if s.pending.load(Ordering::Acquire) == 0 {
+            let failed = !s.failures.lock().map(|f| f.is_empty()).unwrap_or(false);
+            exit.write(if failed { AppExit::error() } else { AppExit::Success });
+        }
+        return;
+    }
+    if target.is_some() && s.start.is_none() {
+        let pipelines_ok = ready.is_none_or(|r| r.0.load(Ordering::Relaxed));
+        let minimap_ok = plan.is_none_or(|p| p.frames > defs.window.settle_frames);
+        if !pipelines_ok || !minimap_ok {
+            return;
+        }
+    }
     let now = time.elapsed_secs_f64();
     let t = now - *s.start.get_or_insert(now);
     let mut still = vec![];
@@ -97,6 +132,9 @@ pub fn run(time: Res<Time<Real>>, mut s: ResMut<Script>, mut keys: ResMut<Button
     }
     s.held = still;
     let mut pressed = vec![];
+    let mut quit_later = false;
+    let pending = s.pending.clone();
+    let failures = s.failures.clone();
     for (at, e, done) in s.events.iter_mut().filter(|e| !e.2) {
         if *at > t {
             break;
@@ -109,12 +147,43 @@ pub fn run(time: Res<Time<Real>>, mut s: ResMut<Script>, mut keys: ResMut<Button
             }
             Event::Mode(m) => view.mode = *m,
             Event::Shot(f) => {
-                commands.spawn(Screenshot::primary_window()).observe(save_to_disk(f.clone()));
+                if let Some(t) = target.as_deref() {
+                    let out = f.clone();
+                    let sd = defs.stream.clone();
+                    let pend = pending.clone();
+                    let fails = failures.clone();
+                    pend.fetch_add(1, Ordering::AcqRel);
+                    commands.spawn(Screenshot::image(t.0.clone())).observe(move |shot: On<ScreenshotCaptured>| {
+                        match crate::shots::write(&shot, &out, &sd) {
+                            Ok(clip) => println!("{}: scripted headless shot; clipped pixels {clip:.4}", out.display()),
+                            Err(e) => {
+                                eprintln!("writing {}: {e:#}", out.display());
+                                if let Ok(mut fl) = fails.lock() {
+                                    fl.push(out.display().to_string());
+                                }
+                            }
+                        }
+                        pend.fetch_sub(1, Ordering::AcqRel);
+                    });
+                } else {
+                    if let Some(d) = f.parent().filter(|d| !d.as_os_str().is_empty()) {
+                        let _ = std::fs::create_dir_all(d);
+                    }
+                    commands.spawn(Screenshot::primary_window()).observe(save_to_disk(f.clone()));
+                }
             }
             Event::Quit => {
-                exit.write(AppExit::Success);
+                if pending.load(Ordering::Acquire) == 0 {
+                    let failed = !failures.lock().map(|f| f.is_empty()).unwrap_or(false);
+                    exit.write(if failed { AppExit::error() } else { AppExit::Success });
+                } else {
+                    quit_later = true;
+                }
             }
         }
+    }
+    if quit_later {
+        s.quitting = true;
     }
     s.held.extend(pressed);
     if let Some(f) = s.trail.as_mut() {

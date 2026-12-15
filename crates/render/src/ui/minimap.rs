@@ -185,8 +185,17 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, mut imag
 }
 
 /// the plan camera is despawned once the minimap image has settled, freeing its GPU targets
-pub fn settle(mut commands: Commands, mut plan: ResMut<Plan>, defs: Res<Defs>, cams: Query<Entity, With<PlanCamera>>) {
+pub fn settle(
+    mut commands: Commands,
+    mut plan: ResMut<Plan>,
+    defs: Res<Defs>,
+    ready: Option<Res<crate::shots::PipelinesReady>>,
+    cams: Query<Entity, With<PlanCamera>>,
+) {
     if cams.is_empty() {
+        return;
+    }
+    if ready.is_some_and(|r| !r.0.load(std::sync::atomic::Ordering::Relaxed)) {
         return;
     }
     plan.frames += 1;
@@ -207,6 +216,7 @@ pub fn follow(
     defs: Res<Defs>,
     view: Res<View>,
     windows: Query<&Window>,
+    viewport: Option<Res<super::ViewportSize>>,
     mut plan: ResMut<Plan>,
     mut inset: Query<(&mut Node, &mut GlobalZIndex), (With<Inset>, Without<InsetImage>, Without<Arrow>, Without<BigHint>)>,
     mut image: Query<&mut Node, (With<InsetImage>, Without<Inset>, Without<Arrow>, Without<BigHint>)>,
@@ -222,7 +232,10 @@ pub fn follow(
     }
     let d: &UiDef = &defs.ui;
     let win = windows.iter().next();
-    let (win_w, win_h) = win.map_or((d.minimap_px + 2.0 * d.margin, d.minimap_px + 2.0 * d.margin), |w| (w.width() as f64, w.height() as f64));
+    let (win_w, win_h) = win
+        .map(|w| (w.width() as f64, w.height() as f64))
+        .or_else(|| viewport.map(|v| (v.0.x as f64, v.0.y as f64)))
+        .unwrap_or((d.minimap_px + 2.0 * d.margin, d.minimap_px + 2.0 * d.margin));
     let r = rect(win_w, win_h, settings.ui_scale, plan.big, d);
     let (box_left, box_top, side) = r;
     // the metres it shows and the map point at its centre: the camera's surroundings, the whole

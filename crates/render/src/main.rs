@@ -3,8 +3,8 @@
 //! mapview <map> [--fov DEG] [--cam x,y,yaw,pitch[,z]] [--abs] [--top [--span M]]
 //! mapview <map> --shot file.png [--size WxH] [same view options] [time options]
 //! mapview <map> --poses list.json [--size WxH] [--bench N] [time options]
-//! mapview <map> --press SECS:KEY[:HOLD] --cam-at SECS:MODE --shot FILE@SECS --trail FILE.csv
-//!   (a scripted window run: script.rs)
+//! mapview <map> --press SECS:KEY[:HOLD] --cam-at SECS:MODE --shot FILE@SECS --trail FILE.csv [--headless]
+//!   (a scripted live/HUD run, in a window or offscreen with --headless: script.rs)
 //! mapview <map> [--load SLOT] [--as KIND] [--seed N] [--residents N] [--scenario SPEC.json]
 //!   (a play run's start, where the map has a game layer: play/boot.rs)
 //! time options: --hour H (local solar), --day-of-year D, --when 'YYYY-MM-DD hh:mm:ss+hh:mm',
@@ -128,11 +128,27 @@ fn main() -> Result<()> {
             });
         }
         None => {
+            let headless = argv.iter().any(|x| x == "--headless");
+            let scripted = script::parse(&argv)?;
+            if headless && scripted.is_none() {
+                anyhow::bail!("--headless requires a scripted --shot FILE@SECS (or --quit-at SECS)");
+            }
             let mut c = a.cam.clone();
             ground(&mut c);
             let settings = ui::load_settings(&defs)?;
-            let window = Window { title: map.meta.label.clone(), resolution: WindowResolution::new(a.size.0, a.size.1), ..default() };
-            app.add_plugins(DefaultPlugins.set(log).set(WindowPlugin { primary_window: Some(window), ..default() }));
+            if headless {
+                let plugins = DefaultPlugins
+                    .set(log)
+                    .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
+                    .disable::<WinitPlugin>()
+                    .disable::<bevy::audio::AudioPlugin>();
+                app.add_plugins((plugins, ScheduleRunnerPlugin::run_loop(std::time::Duration::ZERO)));
+                shots::track_pipelines(&mut app);
+                app.insert_resource(ui::ViewportSize(Vec2::new(a.size.0 as f32, a.size.1 as f32)));
+            } else {
+                let window = Window { title: map.meta.label.clone(), resolution: WindowResolution::new(a.size.0, a.size.1), ..default() };
+                app.add_plugins(DefaultPlugins.set(log).set(WindowPlugin { primary_window: Some(window), ..default() }));
+            }
             let solid: Vec<&render_kit::Mesh> = pieces.iter().filter(|p| defs.materials.row(&p.material).is_ok_and(|(_, r)| r.solid)).map(|p| &p.mesh).collect();
             let walls = Solids::new(&solid, 8.0);
             drop(pieces);
@@ -141,15 +157,26 @@ fn main() -> Result<()> {
                 .insert_resource(ui::marks::MapDir(a.map.parent().map(PathBuf::from).unwrap_or_default()))
                 .insert_resource(Detail { tiers: true })
                 .insert_resource(settings);
-            app.add_systems(Startup, |mut commands: Commands, defs: Res<Defs>, settings: Res<ui::settings::Settings>, mut windows: Query<&mut Window>| {
-                commands.spawn((Camera3d::default(), light::camera(&defs.light), Transform::default()));
-                for mut w in &mut windows {
-                    ui::settings::apply(&settings, &mut w);
-                }
-            });
+            let size = a.size;
+            if headless {
+                app.add_systems(Startup, move |mut commands: Commands, mut images: ResMut<Assets<Image>>, defs: Res<Defs>| {
+                    let mut img = Image::new_target_texture(size.0, size.1, TextureFormat::Rgba8UnormSrgb, None);
+                    img.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+                    let h = images.add(img);
+                    commands.insert_resource(shots::Target(h.clone()));
+                    commands.spawn((Camera3d::default(), IsDefaultUiCamera, light::camera(&defs.light), Transform::default(), RenderTarget::Image(h.into())));
+                });
+            } else {
+                app.add_systems(Startup, |mut commands: Commands, defs: Res<Defs>, settings: Res<ui::settings::Settings>, mut windows: Query<&mut Window>| {
+                    commands.spawn((Camera3d::default(), light::camera(&defs.light), Transform::default()));
+                    for mut w in &mut windows {
+                        ui::settings::apply(&settings, &mut w);
+                    }
+                });
+            }
             app.add_systems(Update, (camera::controls::steer, camera::controls::place).chain());
             // a scripted run: keys pressed, modes set and shots taken on the script's clock
-            if let Some(s) = script::parse(&argv)? {
+            if let Some(s) = scripted {
                 app.insert_resource(s).add_systems(PreUpdate, script::run.after(bevy::input::InputSystems));
             }
             // the trees by level of detail and the grass round the camera (offline frames draw the
@@ -176,7 +203,11 @@ fn main() -> Result<()> {
                 play::start(&mut app, Arc::clone(&map), layer, files, &saves, &boot, &conditions, &c, &defs.play)?;
             }
             ui::plugin(&mut app);
-            audio::plugin(&mut app);
+            if headless {
+                app.add_message::<audio::Play>();
+            } else {
+                audio::plugin(&mut app);
+            }
         }
     }
     material::plugin(&mut app);

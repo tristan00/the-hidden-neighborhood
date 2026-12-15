@@ -38,6 +38,10 @@ pub struct UiDef {
     pub notice_s: f64,
 }
 
+/// logical viewport size when rendering UI headlessly without an OS window
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct ViewportSize(pub Vec2);
+
 /// canonical global UI stacking layers so modals and the big map always sit cleanly above corner HUD
 pub const Z_HUD: i32 = 0;
 pub const Z_FLASH: i32 = 10;

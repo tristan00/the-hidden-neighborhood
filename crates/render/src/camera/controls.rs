@@ -302,12 +302,16 @@ pub fn steer(
     if let Some(p) = ctx.plan.as_mut() {
         p.opened_frame = false;
     }
-    let Ok((win, mut cursor)) = window.single_mut() else { return };
+    let mut win_cursor = window.single_mut().ok();
     let c = &defs.controls;
-    let release = |cursor: &mut CursorOptions, view: &mut View| {
-        if cursor.grab_mode != CursorGrabMode::None {
-            cursor.grab_mode = CursorGrabMode::None;
-            cursor.visible = true;
+    let release = |win_cursor: &mut Option<(&Window, Mut<CursorOptions>)>, view: &mut View| {
+        if let Some((_, cursor)) = win_cursor.as_mut() {
+            if cursor.grab_mode != CursorGrabMode::None {
+                cursor.grab_mode = CursorGrabMode::None;
+                cursor.visible = true;
+                view.captured = false;
+            }
+        } else {
             view.captured = false;
         }
         view.vel = [0.0, 0.0, 0.0];
@@ -319,12 +323,12 @@ pub fn steer(
         view.last_click = None;
         view.step_clock = 0.0;
     };
-    if !win.focused || settings.open || settings.closed_frame {
-        release(&mut cursor, &mut view);
+    if win_cursor.as_ref().is_some_and(|(w, _)| !w.focused) || settings.open || settings.closed_frame {
+        release(&mut win_cursor, &mut view);
         return;
     }
     if let Some(h) = ctx.help.as_mut().filter(|h| h.0) {
-        release(&mut cursor, &mut view);
+        release(&mut win_cursor, &mut view);
         if keys.just_pressed(KeyCode::Escape) {
             h.0 = false;
             sound.write(audio::Play::ui("ui_close"));
@@ -332,7 +336,7 @@ pub fn steer(
         return;
     }
     if ctx.play.as_ref().is_some_and(|pl| pl.blocking_overlay()) {
-        release(&mut cursor, &mut view);
+        release(&mut win_cursor, &mut view);
         if keys.just_pressed(KeyCode::Escape) {
             if let Some(pl) = ctx.play.as_mut().filter(|pl| pl.paused && !pl.dead()) {
                 pl.paused = false;
@@ -381,10 +385,10 @@ pub fn steer(
     if big_map && view.captured {
         view.captured = false;
     }
-    let cursor_ui = crate::ui::minimap::cursor_in_ui(win, settings.ui_scale);
+    let cursor_ui = win_cursor.as_ref().and_then(|(w, _)| crate::ui::minimap::cursor_in_ui(w, settings.ui_scale));
     let mut map_clicked = false;
     if buttons.just_pressed(MouseButton::Left) && !view.captured {
-        if let Some(pos) = cursor_ui {
+        if let (Some((win, _)), Some(pos)) = (win_cursor.as_ref(), cursor_ui) {
             let r = crate::ui::minimap::rect(win.width() as f64, win.height() as f64, settings.ui_scale, big_map, &defs.ui);
             let inside = crate::ui::minimap::contains(pos, r);
             if !big_map && inside {
@@ -434,7 +438,7 @@ pub fn steer(
     if buttons.just_pressed(MouseButton::Left) && !big_map && !map_clicked {
         view.drag_px = 0.0;
         view.toggled_capture = false;
-        let click_pos = win.cursor_position();
+        let click_pos = win_cursor.as_ref().and_then(|(w, _)| w.cursor_position());
         let is_double = view.last_click.is_some_and(|(t, pos)| {
             now - t <= c.double_click
                 && match (pos, click_pos) {
@@ -481,9 +485,11 @@ pub fn steer(
         }
     }
     let grab = if view.captured { CursorGrabMode::Locked } else { CursorGrabMode::None };
-    if cursor.grab_mode != grab {
-        cursor.grab_mode = grab;
-        cursor.visible = !view.captured;
+    if let Some((_, cursor)) = win_cursor.as_mut() {
+        if cursor.grab_mode != grab {
+            cursor.grab_mode = grab;
+            cursor.visible = !view.captured;
+        }
     }
     let optical_zoom = if view.mode == Mode::Third || view.cam.top.is_some() { 1.0 } else { ctx.zoom.as_ref().map_or(1.0, |z| z.current) };
     let left_drag = !big_map && !view.drag_suppressed && buttons.pressed(MouseButton::Left) && view.drag_px >= c.drag_px;
@@ -491,11 +497,13 @@ pub fn steer(
     if let Some(span) = view.cam.top {
         // top view: left-drag pans the map 1:1; right-drag rotates bearing without changing pitch
         if left_drag && motion.delta != Vec2::ZERO {
-            view.user_moved = true;
-            let [dx, dy] = top_pan_delta(motion.delta.x as f64, motion.delta.y as f64, span, win.height() as f64, view.cam.yaw);
-            view.cam.x += dx;
-            view.cam.y += dy;
-            view.cam.ground = map.0.terrain.as_ref().map_or(0.0, |t| t.at([view.cam.x, view.cam.y]));
+            if let Some((win, _)) = win_cursor.as_ref() {
+                view.user_moved = true;
+                let [dx, dy] = top_pan_delta(motion.delta.x as f64, motion.delta.y as f64, span, win.height() as f64, view.cam.yaw);
+                view.cam.x += dx;
+                view.cam.y += dy;
+                view.cam.ground = map.0.terrain.as_ref().map_or(0.0, |t| t.at([view.cam.x, view.cam.y]));
+            }
         } else if (right_drag || view.captured) && motion.delta != Vec2::ZERO {
             view.user_moved = true;
             look(&mut view.cam, motion.delta.x as f64, 0.0, c, s, 1.0);
