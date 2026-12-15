@@ -254,6 +254,28 @@ pub fn spawn_keycap(
     (pill_e, text_e)
 }
 
+/// spawns a compact clickable `×` close button for modal and overlay headers
+pub fn spawn_close_btn<M: Component>(parent: &mut ChildSpawnerCommands, fonts: &UiFonts, fs: f32, marker: M) {
+    parent
+        .spawn((
+            Node {
+                width: Val::Px(26.0),
+                height: Val::Px(26.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                ..default()
+            },
+            BackgroundColor(COL_KEYCAP_BG),
+            BorderColor::all(COL_KEYCAP_BORDER),
+            marker,
+        ))
+        .with_children(|btn| {
+            btn.spawn((Text::new("×"), fonts.font_bold(fs + 1.0), TextColor(COL_MUTED)));
+        });
+}
+
 /// scrolls a vertically scrollable UI container when the mouse wheel moves while hovering it
 pub fn scroll_node(
     cursor: Option<Vec2>,
@@ -328,7 +350,7 @@ pub fn plugin(app: &mut App) {
         .init_resource::<hud::HudVisible>()
         .init_resource::<cutaway::Cutaway>()
         .add_systems(Startup, (hud::spawn, minimap::spawn))
-        .add_systems(Update, (settings::keys, hud::toggle_help).chain().before(crate::camera::controls::steer))
+        .add_systems(Update, (settings::keys, hud::toggle_help, hud::hint_clicks).chain().before(crate::camera::controls::steer))
         .add_systems(
             Update,
             (
@@ -340,7 +362,7 @@ pub fn plugin(app: &mut App) {
                 cutaway::follow,
                 scale,
             )
-                .after(hud::toggle_help),
+                .after(hud::hint_clicks),
         )
         // run minimap and HUD updates after camera::controls::place (and play::step) so mode,
         // bearing, coordinates, and follow state never lag by one frame

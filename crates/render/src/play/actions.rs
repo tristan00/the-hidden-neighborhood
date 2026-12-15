@@ -203,10 +203,7 @@ pub fn keys(
                     }
                 }
                 PauseItem::Settings => {
-                    settings.open = true;
-                    settings.confirm_reset = false;
-                    let total = settings.row_count();
-                    settings.keep_visible(total, defs.ui.settings_visible.max(1));
+                    settings.open_modal(&defs);
                     sound.write(audio::Play::ui("ui_open"));
                 }
                 PauseItem::Quit => {

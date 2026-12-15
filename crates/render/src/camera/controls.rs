@@ -178,6 +178,10 @@ pub fn target_velocity(cam: &Cam, held: Held, mode: Mode, c: &ControlsDef, e: &C
     };
     let speed = match cam.top {
         Some(span) if e.top_span > 0.0 => base * (span / e.top_span).clamp(0.15, 4.0),
+        None if mode == Mode::Fly => {
+            let alt = (cam.eye(e.top_height)[2] - cam.ground).max(0.0);
+            base * (1.0 + (alt / 60.0).clamp(0.0, 2.5))
+        }
         _ => base,
     };
     let w = move_wish(cam.yaw, held);
@@ -281,8 +285,9 @@ pub fn third_person_arm(cam: &Cam, e: &CameraDef, terrain: Option<&Terrain>, wal
     arm
 }
 
-/// the third-person camera positioned `arm` m behind the lifted pivot, guarded against wall corners and terrain
-pub fn third_person_at(cam: &Cam, e: &CameraDef, arm: f64, follow_scale: f64, terrain: Option<&Terrain>, walls: Option<&Solids>) -> Transform {
+/// third-person camera `(eye, pivot)` in map coordinates `arm` m behind the lifted pivot,
+/// guarded against wall corners and terrain
+pub fn third_person_eye(cam: &Cam, e: &CameraDef, arm: f64, follow_scale: f64, terrain: Option<&Terrain>, walls: Option<&Solids>) -> ([f64; 3], [f64; 3]) {
     let scale = follow_scale.clamp(0.25, 1.25);
     let head = cam.eye(e.top_height);
     let pivot = [head[0], head[1], head[2] + e.third_lift * scale];
@@ -295,6 +300,13 @@ pub fn third_person_at(cam: &Cam, e: &CameraDef, arm: f64, follow_scale: f64, te
     if eye[2] < min_z {
         eye[2] = min_z;
     }
+    (eye, pivot)
+}
+
+/// the third-person camera positioned `arm` m behind the lifted pivot, guarded against wall corners and terrain
+pub fn third_person_at(cam: &Cam, e: &CameraDef, arm: f64, follow_scale: f64, terrain: Option<&Terrain>, walls: Option<&Solids>) -> Transform {
+    let (eye, pivot) = third_person_eye(cam, e, arm, follow_scale, terrain, walls);
+    let f = cam.forward();
     let to_pivot = [pivot[0] - eye[0], pivot[1] - eye[1], pivot[2] - eye[2]];
     let horiz = to_pivot[0].hypot(to_pivot[1]);
     let dist = horiz.hypot(to_pivot[2]);
@@ -375,12 +387,8 @@ pub fn steer(
         release(&mut win_cursor, &mut view);
         return;
     }
-    if let Some(h) = ctx.help.as_mut().filter(|h| h.0) {
+    if ctx.help.as_ref().is_some_and(|h| h.0) {
         release(&mut win_cursor, &mut view);
-        if keys.just_pressed(KeyCode::Escape) {
-            h.0 = false;
-            sound.write(audio::Play::ui("ui_close"));
-        }
         return;
     }
     if ctx.play.as_ref().is_some_and(|pl| pl.blocking_overlay()) {
@@ -400,15 +408,35 @@ pub fn steer(
         view.captured = false;
     }
     let s = &**settings;
+    let terrain = map.0.terrain.as_ref();
+    let solid = ctx.walls.as_ref().map(|w| &w.0);
+    let in_play = ctx.play.is_some();
     let switch_mode = |view: &mut View, next: Mode| {
         let prev = view.mode;
-        if view.cam.top.is_some() || prev == Mode::Third {
+        let was_top = view.cam.top.is_some();
+        if was_top || (prev == Mode::Third && next != Mode::Fly) {
             view.snapped = true;
         }
         view.cam.top = None;
         view.mode = next;
         if next == Mode::Fly {
-            if view.cam.absolute {
+            // hand off seamlessly from the current third-person camera eye, or step clear of
+            // the player's own head when detaching from first-person walk in play mode
+            let handoff_arm = if !was_top && prev == Mode::Third && view.arm > 0.05 {
+                Some(view.arm)
+            } else if !was_top && prev == Mode::Walk && in_play {
+                Some((1.4 * view.follow_scale).max(0.65))
+            } else {
+                None
+            };
+            if let Some(arm) = handoff_arm {
+                let (eye, _) = third_person_eye(&view.cam, &defs.camera, arm, view.follow_scale, terrain, solid);
+                view.cam.x = eye[0];
+                view.cam.y = eye[1];
+                view.cam.ground = terrain.map_or(0.0, |t| t.at([eye[0], eye[1]]));
+                view.cam.z = (eye[2] - view.cam.ground).clamp(defs.camera.near, defs.camera.top_height);
+                view.cam.absolute = false;
+            } else if view.cam.absolute {
                 view.cam.z = (view.cam.z - view.cam.ground).max(defs.camera.near);
                 view.cam.absolute = false;
             }
@@ -498,7 +526,7 @@ pub fn steer(
         }
     }
     let now = time.elapsed_secs_f64();
-    if buttons.just_pressed(MouseButton::Left) && !big_map && !map_clicked {
+    if buttons.just_pressed(MouseButton::Left) && !big_map && !map_clicked && !view.drag_suppressed {
         view.drag_px = 0.0;
         view.toggled_capture = false;
         let click_pos = win_cursor.as_ref().and_then(|(w, _)| w.cursor_position());
@@ -546,13 +574,7 @@ pub fn steer(
             view.ignore_motion = true;
             sound.write(audio::Play::ui("ui_close"));
         } else if let Some(pl) = ctx.play.as_mut() {
-            pl.paused = true;
-            pl.pause_sel = 0;
-            pl.pause_opened_frame = true;
-            if let Some(n) = ctx.notice.as_mut() {
-                n.text.clear();
-                n.until = 0.0;
-            }
+            pl.open_pause(ctx.notice.as_deref_mut());
             sound.write(audio::Play::ui("ui_open"));
             return;
         } else {
@@ -626,11 +648,14 @@ pub fn steer(
             *v = smooth(*v, t, tau, dt);
         }
         let vel = view.vel;
-        let prev = [view.cam.x, view.cam.y];
+        let prev = [view.cam.x, view.cam.y, view.cam.z];
         integrate(&mut view.cam, vel, mode, dt, &defs.camera, &map.0, ctx.walls.as_ref().map(|w| &w.0));
-        let moved_speed = if dt > 1e-6 { (view.cam.x - prev[0]).hypot(view.cam.y - prev[1]) / dt } else { 0.0 };
+        let moved_horiz = (view.cam.x - prev[0]).hypot(view.cam.y - prev[1]);
+        let moved_speed = if dt > 1e-6 { moved_horiz / dt } else { 0.0 };
+        let moved_3d = if dt > 1e-6 { moved_horiz.hypot(view.cam.z - prev[2]) / dt } else { 0.0 };
         let on_foot = mode != Mode::Fly && view.cam.top.is_none();
-        view.sprinting = on_foot && held.run && moved_speed > c.walk_speed * 1.1;
+        view.sprinting = (on_foot && held.run && moved_speed > c.walk_speed * 1.1)
+            || (mode == Mode::Fly && view.cam.top.is_none() && held.run && moved_3d > c.fly_speed * 1.1);
         let gait = if view.sprinting { "run" } else { "walk" };
         let interval = defs.audio.step_interval_s.get(gait).copied().unwrap_or(0.45);
         if s.head_bob && on_foot && mode == Mode::Walk && moved_speed > 0.25 {
@@ -688,13 +713,19 @@ pub fn place(
         // resting arm at 0 ensures switching Walk -> Third glides smoothly out instead of snapping
         view.arm = 0.0;
     }
-    let target_boost = if view.sprinting && view.mode != Mode::Fly && !is_top { e.run_fov_boost } else { 0.0 };
+    let target_boost = if view.sprinting && !is_top {
+        e.run_fov_boost * if view.mode == Mode::Fly { 0.85 } else { 1.0 }
+    } else {
+        0.0
+    };
     view.fov_boost = smooth(view.fov_boost, target_boost, 0.14, dt);
     view.land_dip = smooth(view.land_dip, 0.0, 0.11, dt);
     if view.land_dip.abs() < 1e-4 {
         view.land_dip = 0.0;
     }
-    let fp_bob = if view.mode == Mode::Walk && !is_top { view.bob_amp * view.bob_phase.sin() } else { 0.0 };
+    let fp_walk = view.mode == Mode::Walk && !is_top;
+    let fp_bob = if fp_walk { view.bob_amp * view.bob_phase.sin() } else { 0.0 };
+    let fp_sway = if fp_walk { view.bob_amp * 0.35 * (view.bob_phase * 0.5).cos() } else { 0.0 };
     let y_nudge = fp_bob + if !is_top && view.mode != Mode::Fly { view.land_dip } else { 0.0 };
     let base_fov = (settings.fov.unwrap_or(lens.fov) + view.fov_boost).clamp(25.0, 120.0);
     let fov = base_fov / if third { 1.0 } else { z };
@@ -713,6 +744,9 @@ pub fn place(
         };
         if y_nudge.abs() > 1e-5 {
             tf.translation.y += y_nudge as f32;
+        }
+        if fp_sway.abs() > 1e-5 {
+            tf.translation += *tf.right() * fp_sway as f32;
         }
         *t = tf;
         if proj_changed {
@@ -829,6 +863,13 @@ mod tests {
         let v_near = target_velocity(&c_near, Held { forward: true, ..default() }, Mode::Fly, &defs.controls, &defs.camera);
         let v_far = target_velocity(&c_far, Held { forward: true, ..default() }, Mode::Fly, &defs.controls, &defs.camera);
         assert!(v_far[1] > v_near[1] * 3.5);
+
+        // free-fly speed scales smoothly upward with altitude above ground
+        let c_low = Cam::at(0.0, 0.0, 0.0, 0.0, 2.0);
+        let c_high = Cam::at(0.0, 0.0, 0.0, 0.0, 120.0);
+        let v_low = target_velocity(&c_low, Held { forward: true, ..default() }, Mode::Fly, &defs.controls, &defs.camera);
+        let v_high = target_velocity(&c_high, Held { forward: true, ..default() }, Mode::Fly, &defs.controls, &defs.camera);
+        assert!(v_high[1] > v_low[1] * 2.0);
     }
 
     #[test]
@@ -980,6 +1021,10 @@ mod tests {
         assert_eq!(
             crate::play::overlay::format_feed_line("Sorrel (eurasian badger) recognizes kin"),
             "• Sorrel (Eurasian badger) recognizes kin"
+        );
+        assert_eq!(
+            crate::play::overlay::format_feed_line("scent of scraps drifts from the south-east (10 m)"),
+            "• Scent of scraps drifts from the south-east (10 m)"
         );
         // explored bounds clamp strictly inside [-half, +half] so big map never shows black border gutters
         let mut exp = crate::play::explore::Explored::new(250.0, 5.0);

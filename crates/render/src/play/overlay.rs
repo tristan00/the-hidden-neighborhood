@@ -40,9 +40,15 @@ pub struct ActionRow(pub usize);
 #[derive(Component, Clone, Copy)]
 pub struct KingdomCard(pub usize);
 
-/// formats a feed/impression line with clean capitalization for parenthesized species names
+/// formats a feed/impression line with clean sentence-case start and capitalized parenthesized species names
 pub fn format_feed_line(raw: &str) -> String {
-    format!("• {}", crate::ui::format_species_parens(raw))
+    let sp = crate::ui::format_species_parens(raw);
+    let mut chars = sp.chars();
+    let capped = match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    };
+    format!("• {capped}")
 }
 
 struct KingdomSlotEntities {
@@ -630,6 +636,7 @@ pub fn update(
     let Some(i) = play.rec.sim.player else { return };
     let a = &play.rec.sim.agents[i];
     let followed = play.follow.and_then(|f| play.rec.sim.agents.iter().find(|o| o.id == f && o.present));
+    let observing_other = followed.is_some();
     let observer = a.body.t.person && a.kingdom.is_none();
     let shown_agent = followed.unwrap_or(a);
     let dead = a.vitals.health <= 0.0;
@@ -831,20 +838,27 @@ pub fn update(
 
     let s = &play.rec.sim;
     let a = &s.agents[i];
-    let actions: Vec<(String, String)> = sim::act::actions(s, i)
-        .into_iter()
-        .take(MAX_ACTION_PROMPTS)
-        .map(|(slot, _, hint)| (settings.label(slot), hint))
-        .collect();
+    // while following another animal across town, hide the unseen player's own proximity prompts & local scents
+    let actions: Vec<(String, String)> = if observing_other {
+        vec![]
+    } else {
+        sim::act::actions(s, i)
+            .into_iter()
+            .take(MAX_ACTION_PROMPTS)
+            .map(|(slot, _, hint)| (settings.label(slot), hint))
+            .collect()
+    };
     let mut feed_lines: Vec<String> = Vec::new();
     // naturalistic nose/track impression for wild animal players
-    if let Some(scent) = sim::kingdom::scent_impression(s, i) {
-        feed_lines.push(scent);
+    if !observing_other {
+        if let Some(scent) = sim::kingdom::scent_impression(s, i) {
+            feed_lines.push(scent);
+        }
     }
-    // species-grounded unspoken body-language impressions (skip for detached observers):
+    // species-grounded unspoken body-language impressions (skip for detached observers or while following another animal):
     // prioritize active reactions and non-kin notices, and cap calm kin to 1 (ruler first) so
     // resting kin never crowd out meaningful sensory or territorial cues
-    if !observer {
+    if !observer && !observing_other {
         let mut noticed: Vec<(u8, f64, usize, bool)> = s
             .agents
             .iter()

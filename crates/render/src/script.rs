@@ -137,13 +137,13 @@ pub fn run(
     let failures = s.failures.clone();
     let mut shot_this_frame = false;
     for (at, e, done) in s.events.iter_mut().filter(|e| !e.2) {
-        if *at > t {
+        if *at > t || shot_this_frame {
             break;
         }
         // Bevy drops duplicate Screenshot requests targeting the same image in one frame, and
         // switching projections (e.g. KeyT top view) compiles specialized pipelines asynchronously
         let pipelines_ok = ready.as_deref().is_none_or(|r| r.0.load(Ordering::Relaxed));
-        if matches!(e, Event::Shot(_)) && target.is_some() && (shot_this_frame || pending.load(Ordering::Acquire) > 0 || !pipelines_ok) {
+        if matches!(e, Event::Shot(_)) && target.is_some() && (pending.load(Ordering::Acquire) > 0 || !pipelines_ok) {
             break;
         }
         *done = true;

@@ -486,7 +486,10 @@ pub fn input(
             }
         } else if let Some(mut f) = field {
             if focused {
-                if back_count > 0 && ctrl {
+                let clear_field = (back_count > 0 && ctrl)
+                    || keys.just_pressed(KeyCode::Delete)
+                    || (ctrl && keys.just_pressed(KeyCode::KeyU));
+                if clear_field {
                     f.text.clear();
                 } else {
                     for _ in 0..back_count {

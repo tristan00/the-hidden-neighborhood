@@ -178,12 +178,27 @@ pub fn run(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Icon
             });
             if menu.run.is_none() {
                 c.spawn(muted_text(d, fonts, "No build or scenario currently running."));
+            } else {
+                c.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        padding: UiRect::axes(Val::Px(12.0), Val::Px(10.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba_u8(6, 9, 15, 225)),
+                    BorderColor::all(Color::srgba_u8(90, 108, 134, 90)),
+                ))
+                .with_children(|log_box| {
+                    log_box.spawn((
+                        Text::new(""),
+                        fonts.font_regular((d.font_size * 0.84) as f32),
+                        TextColor(Color::srgb_u8(208, 218, 232)),
+                        RunText,
+                    ));
+                });
             }
-            c.spawn((
-                text(d, fonts, ""),
-                Node { display: if menu.run.is_some() { Display::Flex } else { Display::None }, ..default() },
-                RunText,
-            ));
             let running = menu.run.as_ref().is_some_and(|r| r.done.is_none());
             if menu.run.as_ref().is_some_and(|r| r.done == Some(true) && r.out.is_some()) {
                 primary_button(c, d, fonts, icons, "play_built", "Play there", Icon::Play, 1);
@@ -201,22 +216,36 @@ pub fn run(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Icon
     });
 }
 
+/// semantic color for menu status banners (coral for errors, accent blue for active actions)
+fn status_color(msg: &str) -> Color {
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("failed") || lower.contains("error") || lower.contains("not found") || lower.contains("cannot") {
+        Color::srgb_u8(236, 104, 96)
+    } else {
+        Color::srgb_u8(136, 194, 248)
+    }
+}
+
 /// keeps live status text updated on the title and run screens and follows background runs
 #[allow(clippy::type_complexity)]
 pub fn follow(
     d: Res<MenuDef>,
     mut menu: ResMut<Menu>,
     mut run_texts: Query<(&mut Node, &mut Text), (With<RunText>, Without<StatusText>)>,
-    mut status_texts: Query<(&mut Node, &mut Text), (With<StatusText>, Without<RunText>)>,
+    mut status_texts: Query<(&mut Node, &mut Text, &mut TextColor), (With<StatusText>, Without<RunText>)>,
 ) {
     if matches!(menu.screen, Screen::Title | Screen::Run) {
         let want_disp = if menu.status.is_empty() { Display::None } else { Display::Flex };
-        for (mut n, mut t) in &mut status_texts {
+        let want_col = status_color(&menu.status);
+        for (mut n, mut t, mut tc) in &mut status_texts {
             if n.display != want_disp {
                 n.display = want_disp;
             }
             if t.0 != menu.status {
                 t.0 = menu.status.clone();
+            }
+            if tc.0 != want_col {
+                tc.0 = want_col;
             }
         }
     }
