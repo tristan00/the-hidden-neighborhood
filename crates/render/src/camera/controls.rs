@@ -53,6 +53,8 @@ pub struct View {
     pub last_click: Option<(f64, Option<Vec2>)>,
     /// suppresses `short_click` on release of a double-click that toggled mouse capture
     pub toggled_capture: bool,
+    /// discards a single frame of raw mouse delta after cursor grab transitions to prevent OS lock spikes
+    pub ignore_motion: bool,
     /// smoothed third-person camera boom distance (m)
     pub arm: f64,
     /// third-person boom scale factor (1.0 for an adult person, scaled down for small animals)
@@ -100,6 +102,7 @@ impl View {
             captured: false,
             last_click: None,
             toggled_capture: false,
+            ignore_motion: false,
             arm: 0.0,
             follow_scale: 1.0,
             drag_px: 0.0,
@@ -127,8 +130,11 @@ impl View {
 #[derive(Resource)]
 pub struct Walls(pub Solids);
 
-/// mouse movement (pixels) turns the view, scaled by settings sensitivity, inversion, and optical zoom
+/// mouse movement (pixels) turns the view, scaled by settings sensitivity, inversion, and optical zoom,
+/// clamping pathological single-frame OS spikes so focus/grab transitions never whip the camera
 pub fn look(cam: &mut Cam, dx: f64, dy: f64, c: &ControlsDef, s: &Settings, zoom: f64) {
+    let dx = dx.clamp(-250.0, 250.0);
+    let dy = dy.clamp(-250.0, 250.0);
     let k = c.look * s.sensitivity / zoom.max(1.0);
     cam.yaw = bearing(cam.yaw + dx * k);
     if cam.top.is_none() {
@@ -227,19 +233,25 @@ fn integrate(cam: &mut Cam, vel: [f64; 3], mode: Mode, dt: f64, e: &CameraDef, m
 }
 
 /// target unobstructed third-person boom distance (m) behind the head along the view,
-/// scaled by `follow_scale` and clamped against solid walls (center + lateral whisker rays) and terrain
+/// scaled by `follow_scale` and clamped against solid walls (center, lateral, and upper whisker rays) and terrain
 pub fn third_person_arm(cam: &Cam, e: &CameraDef, terrain: Option<&Terrain>, walls: Option<&Solids>, zoom: f64, follow_scale: f64) -> f64 {
-    let scale = follow_scale.clamp(0.35, 1.25);
+    let scale = follow_scale.clamp(0.25, 1.25);
     let head = cam.eye(e.top_height);
     let pivot = [head[0], head[1], head[2] + e.third_lift * scale];
     let f = cam.forward();
     let follow = e.follow * scale / zoom.max(f64::EPSILON);
     let y = cam.yaw.to_radians();
     let side = [y.cos() * e.clearance * 0.6, -y.sin() * e.clearance * 0.6];
+    let up_off = e.clearance * 0.7;
     let mut share = 1.0f64;
     if let Some(w) = walls {
-        for sgn in [0.0, -1.0, 1.0] {
-            let from = [pivot[0] + side[0] * sgn, pivot[1] + side[1] * sgn, pivot[2]];
+        for off in [
+            [0.0, 0.0, 0.0],
+            [-side[0], -side[1], 0.0],
+            [side[0], side[1], 0.0],
+            [0.0, 0.0, up_off],
+        ] {
+            let from = [pivot[0] + off[0], pivot[1] + off[1], pivot[2] + off[2]];
             let to = [from[0] - f[0] * follow, from[1] - f[1] * follow, from[2] - f[2] * follow];
             if let Some(t) = w.ray(from, to) {
                 share = share.min((t - e.clearance / follow).max(0.0));
@@ -271,7 +283,7 @@ pub fn third_person_arm(cam: &Cam, e: &CameraDef, terrain: Option<&Terrain>, wal
 
 /// the third-person camera positioned `arm` m behind the lifted pivot, guarded against wall corners and terrain
 pub fn third_person_at(cam: &Cam, e: &CameraDef, arm: f64, follow_scale: f64, terrain: Option<&Terrain>, walls: Option<&Solids>) -> Transform {
-    let scale = follow_scale.clamp(0.35, 1.25);
+    let scale = follow_scale.clamp(0.25, 1.25);
     let head = cam.eye(e.top_height);
     let pivot = [head[0], head[1], head[2] + e.third_lift * scale];
     let f = cam.forward();
@@ -310,6 +322,7 @@ pub struct SteerWorld<'w> {
     views: Option<ResMut<'w, super::views::Views>>,
     plan: Option<ResMut<'w, Plan>>,
     help: Option<ResMut<'w, Help>>,
+    notice: Option<ResMut<'w, crate::ui::hud::Notice>>,
     reach: Option<ResMut<'w, crate::play::reach::Overlay>>,
     play: Option<ResMut<'w, crate::play::Play>>,
 }
@@ -498,6 +511,7 @@ pub fn steer(
         });
         if view.cam.top.is_none() && is_double {
             view.captured = !view.captured;
+            view.ignore_motion = true;
             view.last_click = None;
             view.toggled_capture = true;
             sound.write(audio::Play::ui(if view.captured { "ui_open" } else { "ui_close" }));
@@ -529,11 +543,16 @@ pub fn steer(
             sound.write(audio::Play::ui("ui_close"));
         } else if view.captured {
             view.captured = false;
+            view.ignore_motion = true;
             sound.write(audio::Play::ui("ui_close"));
         } else if let Some(pl) = ctx.play.as_mut() {
             pl.paused = true;
             pl.pause_sel = 0;
             pl.pause_opened_frame = true;
+            if let Some(n) = ctx.notice.as_mut() {
+                n.text.clear();
+                n.until = 0.0;
+            }
             sound.write(audio::Play::ui("ui_open"));
             return;
         } else {
@@ -553,30 +572,31 @@ pub fn steer(
         view.sprinting = false;
         return;
     }
+    let skip_motion = std::mem::take(&mut view.ignore_motion);
     let optical_zoom = if view.mode == Mode::Third || view.cam.top.is_some() { 1.0 } else { ctx.zoom.as_ref().map_or(1.0, |z| z.current) };
     let left_drag = !view.drag_suppressed && buttons.pressed(MouseButton::Left) && view.drag_px >= c.drag_px;
     let right_drag = buttons.pressed(MouseButton::Right);
+    let delta = if skip_motion { Vec2::ZERO } else { motion.delta };
     if let Some(span) = view.cam.top {
         // top view: left-drag pans the map 1:1; right-drag rotates bearing without changing pitch
-        if left_drag && motion.delta != Vec2::ZERO {
+        if left_drag && delta != Vec2::ZERO {
             if let Some((win, _)) = win_cursor.as_ref() {
                 view.user_moved = true;
-                let [dx, dy] = top_pan_delta(motion.delta.x as f64, motion.delta.y as f64, span, win.height() as f64, view.cam.yaw);
+                let [dx, dy] = top_pan_delta(delta.x as f64, delta.y as f64, span, win.height() as f64, view.cam.yaw);
                 view.cam.x += dx;
                 view.cam.y += dy;
                 clamp_to_map(&mut view.cam, map.0.meta.half_size, false);
                 view.cam.ground = map.0.terrain.as_ref().map_or(0.0, |t| t.at([view.cam.x, view.cam.y]));
             }
-        } else if (right_drag || view.captured) && motion.delta != Vec2::ZERO {
+        } else if (right_drag || view.captured) && delta != Vec2::ZERO {
             view.user_moved = true;
-            look(&mut view.cam, motion.delta.x as f64, 0.0, c, s, 1.0);
+            look(&mut view.cam, delta.x as f64, 0.0, c, s, 1.0);
         }
     } else if left_drag || right_drag || view.captured {
-        let d = motion.delta;
-        if d != Vec2::ZERO {
+        if delta != Vec2::ZERO {
             view.user_moved = true;
+            look(&mut view.cam, delta.x as f64, delta.y as f64, c, s, optical_zoom);
         }
-        look(&mut view.cam, d.x as f64, d.y as f64, c, s, optical_zoom);
     }
     let p = |a: &str| keys.pressed(key(s, a));
     let held = Held { forward: p("forward"), back: p("back"), left: p("left"), right: p("right"), run: p("run"), up: p("up"), down: p("down"), turn_left: p("turn_left"), turn_right: p("turn_right") };
@@ -611,7 +631,7 @@ pub fn steer(
         let moved_speed = if dt > 1e-6 { (view.cam.x - prev[0]).hypot(view.cam.y - prev[1]) / dt } else { 0.0 };
         let on_foot = mode != Mode::Fly && view.cam.top.is_none();
         view.sprinting = on_foot && held.run && moved_speed > c.walk_speed * 1.1;
-        if on_foot && mode == Mode::Walk && moved_speed > 0.25 {
+        if s.head_bob && on_foot && mode == Mode::Walk && moved_speed > 0.25 {
             let cadence_hz = if view.sprinting { 3.0 } else { 2.0 };
             view.bob_phase = (view.bob_phase + dt * std::f64::consts::TAU * cadence_hz).rem_euclid(std::f64::consts::TAU);
             view.bob_amp = smooth(view.bob_amp, if view.sprinting { 0.024 } else { 0.016 }, 0.10, dt);
@@ -745,6 +765,23 @@ mod tests {
         let tf_vert = third_person_at(&cam_vert, &defs.camera, 0.0, 1.0, None, None);
         assert!(tf_vert.rotation.is_finite() && tf_vert.translation.is_finite());
 
+        // upper whisker ray catches low roof eaves right above the pivot
+        let mut eave = render_kit::Mesh::default();
+        eave.positions.extend_from_slice(&[
+            [-2.0, -3.0, 1.92], [2.0, -3.0, 1.92], [2.0, -1.0, 1.92],
+            [-2.0, -3.0, 1.92], [2.0, -1.0, 1.92], [-2.0, -1.0, 1.92],
+        ]);
+        // vertical lip hanging down to z = 1.90 at y = -1.2 (above pivot 1.85, inside upper whisker 1.99)
+        eave.positions.extend_from_slice(&[
+            [-2.0, -1.2, 1.90], [2.0, -1.2, 1.90], [2.0, -1.2, 2.50],
+            [-2.0, -1.2, 1.90], [2.0, -1.2, 2.50], [-2.0, -1.2, 2.50],
+        ]);
+        let eave_solids = Solids::new(&[&eave], 4.0);
+        let cam_eave = Cam::at(0.0, 0.0, 0.0, 0.0, defs.camera.eye);
+        let arm_clear = third_person_arm(&cam_eave, &defs.camera, None, None, 1.0, 1.0);
+        let arm_eave = third_person_arm(&cam_eave, &defs.camera, None, Some(&eave_solids), 1.0, 1.0);
+        assert!(arm_eave < arm_clear * 0.5, "upper whisker should pull in clear of overhang: {arm_eave} vs {arm_clear}");
+
         // top-view zoom-to-cursor keeps the map point under the cursor anchored regardless of bearing
         let cam_xy = [10.0, -20.0];
         let off = [80.0, -60.0];
@@ -798,6 +835,10 @@ mod tests {
         // rotated 90 deg east: dragging down moves camera east (+x)
         let d90 = top_pan_delta(0.0, 100.0, 200.0, 400.0, 90.0);
         assert!((d90[0] - 50.0).abs() < 1e-6 && d90[1].abs() < 1e-6);
+        // pathological mouse lock spike is clamped so focus/grab transitions never whip the view
+        let mut c_spike = Cam::at(0.0, 0.0, 0.0, 0.0, defs.camera.eye);
+        look(&mut c_spike, 5000.0, 0.0, &defs.controls, &s, 1.0);
+        assert!(c_spike.yaw <= 250.0 * defs.controls.look + 1e-6);
     }
 
     #[test]
@@ -862,6 +903,19 @@ mod tests {
         assert_eq!(crate::ui::settings::section_of(5, &s.ordered_keys()), "CAMERA & DISPLAY");
         assert_eq!(crate::ui::settings::section_of(crate::ui::settings::LINES.len() + 2, &s.ordered_keys()), "CONTROLS — MOVEMENT");
 
+        // head_bob toggle at index 8 toggles and resets cleanly; category_of tracks sections accurately
+        assert!(s.head_bob);
+        s.line = 8;
+        assert!(s.change(1.0, true, &defs));
+        assert!(!s.head_bob);
+        assert!(s.reset_selected(&defs));
+        assert!(s.head_bob);
+        let ord = s.ordered_keys();
+        let starts = crate::ui::settings::category_starts(&ord);
+        for (cat_idx, &row_start) in starts.iter().enumerate() {
+            assert_eq!(crate::ui::settings::category_of(row_start, &ord), cat_idx);
+        }
+
         let n = s.rows(&defs).len();
         assert_eq!(n, s.row_count());
         assert_eq!(crate::ui::settings::section_before(n - 1, &s.ordered_keys()), Some("RESET"));
@@ -902,6 +956,20 @@ mod tests {
         assert_eq!(compass(359.0), "N");
         assert_eq!(format_hour(14.5), "14:30");
         assert_eq!(format_hour(0.0), "00:00");
+        assert_eq!(crate::ui::format_date(2026, 172), "Jun 21");
+        assert_eq!(crate::ui::title_case("ward 4"), "Ward 4");
+        assert_eq!(crate::ui::title_case("red_squirrel"), "Red squirrel");
+        assert_eq!(
+            crate::play::overlay::format_feed_line("Sorrel (eurasian badger) recognizes kin"),
+            "• Sorrel (Eurasian badger) recognizes kin"
+        );
+        // explored bounds clamp strictly inside [-half, +half] so big map never shows black border gutters
+        let mut exp = crate::play::explore::Explored::new(250.0, 5.0);
+        exp.see([245.0, 245.0], 25.0);
+        let (ec, eside) = exp.bounds(25.0).expect("explored bounds");
+        assert!(eside <= 500.0 + 1e-6);
+        assert!(ec[0] + eside * 0.5 <= 250.0 + 1e-6 && ec[0] - eside * 0.5 >= -250.0 - 1e-6);
+        assert!(ec[1] + eside * 0.5 <= 250.0 + 1e-6 && ec[1] - eside * 0.5 >= -250.0 - 1e-6);
         assert_eq!(clean_place_label("de_0045 (commercial_strip), Nordrhein-Westfalen, Germany"), "Nordrhein-Westfalen, Germany");
         assert_eq!(clean_place_label("Berlin, Germany"), "Berlin, Germany");
         let h_play = help_text(&s, true);

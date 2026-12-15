@@ -258,7 +258,7 @@ pub fn keys(
     let pressed = |a: &str| settings.keys.get(a).is_some_and(|k| keys.just_pressed(*k));
     if pressed("markers") {
         views.markers = !views.markers;
-        sound.write(crate::audio::Play::ui("click"));
+        sound.write(crate::audio::Play::ui(if views.markers { "ui_open" } else { "ui_close" }));
     }
     if !pressed("view") || views.list.is_empty() {
         return;

@@ -10,7 +10,7 @@ use crate::defs::Defs;
 use crate::ui::settings::Settings;
 use crate::ui::{
     card_border, panel_bg, scroll_node, set_bc, set_bg, set_disp, set_tc, set_text, text_color,
-    COL_ACCENT, COL_DIVIDER, COL_MUTED, COL_ROW_SELECTED, RADIUS_CARD,
+    title_case, HudBlock, COL_ACCENT, COL_DIVIDER, COL_MUTED, COL_ROW_SELECTED, RADIUS_CARD,
 };
 use anyhow::Result;
 use bevy::ecs::system::SystemParam;
@@ -78,14 +78,6 @@ fn format_area(m2: f64) -> String {
     }
 }
 
-fn title_species(raw: &str) -> String {
-    let mut s = raw.replace('_', " ");
-    if let Some(first) = s.get_mut(0..1) {
-        first.make_ascii_uppercase();
-    }
-    s
-}
-
 fn build(play: &Play, kind: &str) -> Result<Overlay> {
     let s = &play.rec.sim;
     let (map, layer) = (&s.map, &s.layer);
@@ -103,7 +95,13 @@ fn build(play: &Play, kind: &str) -> Result<Overlay> {
         let is_player = name == kind || sim::mind::traits::kind_for(name).as_deref() == Some(kind);
         let is_local = is_player || name == sim::mind::traits::PERSON || local.contains(name);
         let climbs = if b.climbs.is_empty() { "none".into() } else { b.climbs.join(", ") };
-        let label = if is_player { format!("{}  (you)", title_species(name)) } else { title_species(name) };
+        let label = if is_player {
+            format!("{}  (you)", title_case(name))
+        } else if !is_local {
+            format!("{}  ·  other region", title_case(name))
+        } else {
+            title_case(name)
+        };
         entries.push(ReachEntry {
             name: label,
             is_player,
@@ -152,6 +150,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFo
             panel_bg(d),
             ScrollPosition::default(),
             GlobalZIndex(crate::ui::Z_HUD),
+            HudBlock,
         ))
         .with_children(|card| {
             card.spawn((
@@ -296,7 +295,7 @@ pub fn keys(
             scroll_node(cursor, &ctx.scroll, pn, pat, &mut sp);
         }
     }
-    set_text(&mut texts, handles.close_hint, &format!("{} / Esc closes", settings.label("reach")));
+    set_text(&mut texts, handles.close_hint, &format!("Scroll  ·  {} / Esc closes", settings.label("reach")));
     let norm = text_color(&defs.ui);
     for (idx, &(row_e, name_e, stats_e, detail_e)) in handles.rows.iter().enumerate() {
         match overlay.entries.get(idx) {
@@ -307,8 +306,9 @@ pub fn keys(
                 set_text(&mut texts, name_e, &e.name);
                 set_tc(&mut text_colors, name_e, if e.is_local { norm } else { COL_MUTED });
                 set_text(&mut texts, stats_e, &e.stats);
-                set_tc(&mut text_colors, stats_e, if e.is_player { COL_ACCENT } else if e.is_local { Color::srgb_u8(186, 204, 224) } else { COL_MUTED });
+                set_tc(&mut text_colors, stats_e, if e.is_player { norm } else if e.is_local { Color::srgb_u8(186, 204, 224) } else { COL_MUTED });
                 set_text(&mut texts, detail_e, &e.detail);
+                set_tc(&mut text_colors, detail_e, if e.is_player { Color::srgb_u8(216, 228, 244) } else { COL_MUTED });
             }
             None => set_disp(&mut nodes, row_e, Display::None),
         }
