@@ -114,7 +114,7 @@ pub fn run(
         return;
     }
     if target.is_some() && s.start.is_none() {
-        let pipelines_ok = ready.is_none_or(|r| r.0.load(Ordering::Relaxed));
+        let pipelines_ok = ready.as_deref().is_none_or(|r| r.0.load(Ordering::Relaxed));
         let minimap_ok = plan.is_none_or(|p| p.frames > defs.window.settle_frames);
         if !pipelines_ok || !minimap_ok {
             return;
@@ -135,8 +135,15 @@ pub fn run(
     let mut quit_later = false;
     let pending = s.pending.clone();
     let failures = s.failures.clone();
+    let mut shot_this_frame = false;
     for (at, e, done) in s.events.iter_mut().filter(|e| !e.2) {
         if *at > t {
+            break;
+        }
+        // Bevy drops duplicate Screenshot requests targeting the same image in one frame, and
+        // switching projections (e.g. KeyT top view) compiles specialized pipelines asynchronously
+        let pipelines_ok = ready.as_deref().is_none_or(|r| r.0.load(Ordering::Relaxed));
+        if matches!(e, Event::Shot(_)) && target.is_some() && (shot_this_frame || pending.load(Ordering::Acquire) > 0 || !pipelines_ok) {
             break;
         }
         *done = true;
@@ -147,6 +154,7 @@ pub fn run(
             }
             Event::Mode(m) => view.mode = *m,
             Event::Shot(f) => {
+                shot_this_frame = true;
                 if let Some(t) = target.as_deref() {
                     let out = f.clone();
                     let sd = defs.stream.clone();

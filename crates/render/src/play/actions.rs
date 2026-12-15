@@ -29,7 +29,8 @@ fn slot_command(offered: &[(&'static str, Command, String)], slot: &str) -> Opti
 /// immediate feedback sound for a player command (sim noises also play bin/lid/vocal/threaten sounds)
 fn action_sound(c: &Command) -> Option<&'static str> {
     match c {
-        Command::Eat | Command::Drink => Some("eat"),
+        Command::Eat => Some("eat"),
+        Command::Drink => Some("drink"),
         Command::Carry | Command::Stash => Some("rummage"),
         Command::Mark => Some("spray"),
         Command::Swipe => Some("swipe"),
@@ -47,7 +48,7 @@ pub fn saves(dir: &MapDir, defs: &Defs) -> std::path::PathBuf {
 }
 
 fn do_save(
-    play: &Play,
+    play: &mut Play,
     explored: &Explored,
     folder: &std::path::Path,
     defs: &Defs,
@@ -60,6 +61,9 @@ fn do_save(
         .map_err(anyhow::Error::from)
         .and_then(|_| play.rec.save(&slot))
         .and_then(|_| explored.save(&slot.with_extension(&defs.play.fog_ext)));
+    if wrote.is_ok() {
+        play.has_save = true;
+    }
     sound.write(audio::Play::ui(if wrote.is_ok() { "save_ok" } else { "ui_deny" }));
     *notice = Notice {
         text: match wrote {
@@ -154,10 +158,10 @@ pub fn keys(
         let items = pause_items(dead);
         let n = items.len();
         play.pause_sel = play.pause_sel.min(n.saturating_sub(1));
-        if input.just_pressed(KeyCode::ArrowDown) {
+        if input.just_pressed(KeyCode::ArrowDown) || input.just_pressed(KeyCode::KeyS) {
             play.pause_sel = (play.pause_sel + 1) % n;
             sound.write(audio::Play::ui_soft("ui_tick", 0.55));
-        } else if input.just_pressed(KeyCode::ArrowUp) {
+        } else if input.just_pressed(KeyCode::ArrowUp) || input.just_pressed(KeyCode::KeyW) {
             play.pause_sel = (play.pause_sel + n - 1) % n;
             sound.write(audio::Play::ui_soft("ui_tick", 0.55));
         }

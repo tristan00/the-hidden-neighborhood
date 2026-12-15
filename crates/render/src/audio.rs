@@ -62,6 +62,9 @@ pub struct AmbientDef {
     pub city_hz: f32,
     pub city_gain: f32,
     pub city_dist_m: f64,
+    pub water_hz: f32,
+    pub water_gain: f32,
+    pub water_dist_m: f64,
     pub bird_interval_s: [f64; 2],
     pub bird_gain: f32,
     pub cricket_interval_s: [f64; 2],
@@ -347,6 +350,34 @@ pub fn city_ambient(street_dist_m: f64, near_vehicles: usize, altitude_m: f64, i
     ((0.35 * prox + traffic_boost * (0.35 + 0.65 * prox)) * alt_fade * muffle * a.city_gain as f64).clamp(0.0, 1.0) as f32
 }
 
+/// waterfront / river / harbor lapping ambience gain from nearest water distance, height, and indoor state
+pub fn water_ambient(water_dist_m: f64, altitude_m: f64, indoor: bool, a: &AmbientDef) -> f32 {
+    if a.water_gain <= 0.0 || a.water_dist_m <= 0.0 || !water_dist_m.is_finite() {
+        return 0.0;
+    }
+    let prox = (1.0 - water_dist_m.max(0.0) / a.water_dist_m).clamp(0.0, 1.0).powf(1.3);
+    let ceiling = (a.wind_alt_m * 0.7).max(1.0);
+    let alt_fade = (1.0 - altitude_m.max(0.0) / ceiling).clamp(0.0, 1.0);
+    let muffle = if indoor { a.indoor_gain as f64 } else { 1.0 };
+    (prox * alt_fade * muffle * a.water_gain as f64).clamp(0.0, 1.0) as f32
+}
+
+/// distance (m) from map point `p` to the nearest mapped water body (0 when over/inside water)
+pub fn nearest_water_dist(map: &map::schema::Map, p: [f64; 2]) -> f64 {
+    let mut best = f64::INFINITY;
+    for w in &map.water {
+        if inside(&w.rings, p) {
+            return 0.0;
+        }
+        for ring in &w.rings {
+            if let Some((d, _, _)) = line_near(ring, p) {
+                best = best.min(d);
+            }
+        }
+    }
+    best
+}
+
 /// gentle low-pass filter used to spectrally muffle sounds across indoor/outdoor boundaries or distance
 pub fn low_pass(samples: &[f32], cutoff_hz: f32, rate: u32) -> Vec<f32> {
     let a = (1.0 - (-TAU * cutoff_hz / rate.max(1) as f32).exp()).clamp(0.0, 1.0);
@@ -418,6 +449,7 @@ enum AmbientBed {
     Rain,
     RainIndoor,
     City,
+    Water,
 }
 
 #[derive(Resource, Default)]
@@ -426,10 +458,12 @@ struct AmbientState {
     rain: f64,
     rain_indoor: f64,
     city: f64,
+    water: f64,
     next_wildlife: f64,
     seq: u32,
     cached_pos: Option<[f64; 2]>,
     cached_street_dist: f64,
+    cached_water_dist: f64,
     cached_indoor_eye: Option<[f64; 3]>,
     cached_indoor: bool,
 }
@@ -550,10 +584,12 @@ fn build(mut commands: Commands, defs: Res<Defs>, mut assets: ResMut<Assets<Synt
     let rain = stereo_bed(amb.rain_hz, 211, 223);
     let rain_indoor = stereo_bed(MUFFLE_HZ.min(amb.rain_hz), 227, 229);
     let city = stereo_bed(amb.city_hz, 307, 311);
+    let water = stereo_bed(amb.water_hz, 401, 409);
     commands.spawn((AudioPlayer(wind), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)), AmbientBed::Wind));
     commands.spawn((AudioPlayer(rain), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)), AmbientBed::Rain));
     commands.spawn((AudioPlayer(rain_indoor), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)), AmbientBed::RainIndoor));
     commands.spawn((AudioPlayer(city), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)), AmbientBed::City));
+    commands.spawn((AudioPlayer(water), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)), AmbientBed::Water));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -642,8 +678,8 @@ fn update_ambient(
     // duck ambient beds smoothly while paused/stopped instead of cutting to jarring dead silence
     let duck = if stopped { 0.25f32 } else { 1.0 };
     let eff_level = level * duck;
-    let (tw, tr_out, tr_in, tc) = if eff_level <= 0.0 {
-        (0.0, 0.0, 0.0, 0.0)
+    let (tw, tr_out, tr_in, tc, twater) = if eff_level <= 0.0 {
+        (0.0, 0.0, 0.0, 0.0, 0.0)
     } else {
         if state.cached_pos.is_none_or(|p| (eye[0] - p[0]).hypot(eye[1] - p[1]) >= 1.5) {
             state.cached_pos = Some([eye[0], eye[1]]);
@@ -653,6 +689,7 @@ fn update_ambient(
                 .iter()
                 .filter_map(|s| line_near(&s.line, [eye[0], eye[1]]).map(|(d, _, _)| d))
                 .fold(f64::INFINITY, f64::min);
+            state.cached_water_dist = nearest_water_dist(&map.0, [eye[0], eye[1]]);
         }
         let near_vehicles = play_res
             .as_ref()
@@ -660,22 +697,32 @@ fn update_ambient(
         let eff_wind = conditions.weather.wind + airspeed_wind(view.vel, view.mode, view.cam.top.is_some());
         let (w, r) = ambient_gains(eff_wind, wet, alt, indoor, &defs.audio.ambient);
         let c = city_ambient(state.cached_street_dist, near_vehicles, alt, indoor, &defs.audio.ambient);
+        let wat = water_ambient(state.cached_water_dist, alt, indoor, &defs.audio.ambient);
         let gust = wind_gust(now, defs.audio.ambient.gust_depth) as f32;
+        let swell = (1.0 + 0.18 * (now * 0.45).sin()) as f32;
         let rain_v = (r * eff_level).clamp(0.0, 1.0);
         let (ro, ri) = if indoor { (0.0, rain_v) } else { (rain_v, 0.0) };
-        ((w * gust * eff_level).clamp(0.0, 1.0), ro, ri, (c * eff_level).clamp(0.0, 1.0))
+        (
+            (w * gust * eff_level).clamp(0.0, 1.0),
+            ro,
+            ri,
+            (c * eff_level).clamp(0.0, 1.0),
+            (wat * swell * eff_level).clamp(0.0, 1.0),
+        )
     };
     let dt = time.delta_secs_f64().min(0.1);
     state.wind = smooth(state.wind, tw as f64, 0.25, dt);
     state.rain = smooth(state.rain, tr_out as f64, 0.25, dt);
     state.rain_indoor = smooth(state.rain_indoor, tr_in as f64, 0.25, dt);
     state.city = smooth(state.city, tc as f64, 0.35, dt);
+    state.water = smooth(state.water, twater as f64, 0.35, dt);
     for (bed, mut sink) in &mut sinks {
         let v = match bed {
             AmbientBed::Wind => state.wind as f32,
             AmbientBed::Rain => state.rain as f32,
             AmbientBed::RainIndoor => state.rain_indoor as f32,
             AmbientBed::City => state.city as f32,
+            AmbientBed::Water => state.water as f32,
         };
         sink.set_volume(Volume::Linear(v.clamp(0.0, 1.0)));
     }
@@ -885,7 +932,24 @@ mod tests {
         assert_eq!(step_cue("grass", false, sim::body::Mode::Climb { solid: 0, normal: [1.0, 0.0], up: true }, 0.0), "climb");
 
         assert!(a.sound.contains_key("land"));
+        assert!(a.sound.contains_key("drink"));
         assert!(a.sound.contains_key("bird_c"));
+        let w_shore = water_ambient(0.0, 1.6, false, &a.ambient);
+        let w_mid = water_ambient(20.0, 1.6, false, &a.ambient);
+        let w_in = water_ambient(0.0, 1.6, true, &a.ambient);
+        let w_far = water_ambient(120.0, 1.6, false, &a.ambient);
+        assert!(w_shore > w_mid && w_mid > 0.0 && w_in < w_shore && w_far == 0.0);
+        let mut wmap = map::schema::Map::default();
+        wmap.water.push(map::land::Water {
+            rings: vec![vec![[10.0, 0.0], [20.0, 0.0], [20.0, 10.0], [10.0, 10.0], [10.0, 0.0]]],
+            kind: "sea".into(),
+            level: 0.0,
+            level_from: "datum".into(),
+            source: "test".into(),
+            inferred: false,
+        });
+        assert_eq!(nearest_water_dist(&wmap, [15.0, 5.0]), 0.0);
+        assert!((nearest_water_dist(&wmap, [5.0, 5.0]) - 5.0).abs() < 1e-6);
         let dawn = wildlife_ambient(10.0, 0.0, 1.6, false, &a.ambient).expect("dawn bird");
         let noon = wildlife_ambient(45.0, 0.0, 1.6, false, &a.ambient).expect("noon bird");
         assert_eq!(dawn.0, "bird");

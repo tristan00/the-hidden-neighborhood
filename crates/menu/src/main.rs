@@ -357,7 +357,8 @@ fn main() -> Result<()> {
     let mut menu = Menu { root: root.clone(), screen: Screen::Title, dirty: true, builds: vec![], place: 0, species: vec![], kind: 0, saves: vec![], saves_folder, scenario: 0, status: String::new(), run: None, pick: picker::Pick::new(&d), skyline, icons };
     menu.refresh(&d, None);
     let fetcher = tiles::Fetcher::new(&d, &root);
-    app.insert_resource(menu)
+    app.insert_resource(ClearColor(Color::srgb_u8(8, 11, 18)))
+        .insert_resource(menu)
         .insert_resource(fonts)
         .insert_resource(picker::TileImages { fetcher, images: Default::default(), shown: vec![] })
         .insert_resource(d.clone())

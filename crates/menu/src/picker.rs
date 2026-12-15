@@ -143,7 +143,7 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
                 field(c, d, fonts, icons, "address", &p.asked, next());
                 button(c, d, fonts, icons, "search", "Search address", Icon::Search, next());
                 choice(c, d, fonts, icons, "preset", "Preset", p.presets.iter().map(|x| x.0.clone()).collect(), p.preset, next());
-                choice(c, d, fonts, icons, "size", "Half side (m)", d.halves.iter().map(|h| format!("{h:.0}")).collect(), p.half, next());
+                choice(c, d, fonts, icons, "size", "Build size", d.halves.iter().map(|h| format!("{:.0} × {:.0} m", h * 2.0, h * 2.0)).collect(), p.half, next());
                 primary_button(c, d, fonts, icons, "build", "Build this square", Icon::Build, next());
                 button(c, d, fonts, icons, "back", "Back (Esc)", Icon::Back, next());
                 c.spawn(muted_text(
@@ -584,6 +584,9 @@ mod tests {
         assert_eq!(meta.half_size, 250.0);
         let b = crate::launch::Build { name: "nl_0028".into(), label: "Gelderland".into(), half_size: 250.0, dir: std::path::PathBuf::new() };
         assert_eq!(b.display_name(), "nl_0028 — Gelderland");
+        let b2 = crate::launch::Build { name: "no_0006".into(), label: "no_0006 (industrial), Oslo, Norway".into(), half_size: 250.0, dir: std::path::PathBuf::new() };
+        assert_eq!(b2.display_name(), "no_0006 — Oslo, Norway");
+        assert_eq!(crate::launch::title_case("red_fox"), "Red fox");
         // precision touchpad pixel scroll accumulates across small frames instead of dropping events
         let mut acc = 0.0f32;
         let small = AccumulatedMouseScroll { unit: bevy::input::mouse::MouseScrollUnit::Pixel, delta: Vec2::new(0.0, 8.0) };

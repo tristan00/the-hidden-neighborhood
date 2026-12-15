@@ -127,13 +127,35 @@ pub struct Build {
     pub dir: PathBuf,
 }
 
+/// capitalizes the first Unicode character and turns underscores into spaces
+pub fn title_case(raw: &str) -> String {
+    let clean = raw.trim().replace('_', " ");
+    let mut chars = clean.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+/// strips a redundant internal site-code prefix like `"no_0006 (industrial), "` when a human label follows
+fn clean_label(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some((head, tail)) = trimmed.split_once(", ") {
+        if head.contains('_') && head.contains('(') && head.ends_with(')') && !tail.trim().is_empty() {
+            return tail.trim();
+        }
+    }
+    trimmed
+}
+
 impl Build {
-    /// display label for the place selector: folder name plus place label when informative
+    /// display label for the place selector: folder name plus clean place label when informative
     pub fn display_name(&self) -> String {
-        if self.label.is_empty() || self.label.eq_ignore_ascii_case(&self.name) {
+        let label = clean_label(&self.label);
+        if label.is_empty() || label.eq_ignore_ascii_case(&self.name) {
             self.name.clone()
         } else {
-            format!("{} — {}", self.name, self.label)
+            format!("{} — {label}", self.name)
         }
     }
 }
