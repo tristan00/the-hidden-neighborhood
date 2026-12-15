@@ -93,6 +93,12 @@ hydrant = 1.0
 junction = 10.0
 crossing = 5.0
 hydrant = 1.0
+# NOR: Trafikkreglene § 17 nr. 1 b-c (no stopping/parking within 5 m of an intersection or
+# within 5 m before a pedestrian crossing; hydrant access clear width 1 m)
+[no_parking.NOR]
+junction = 5.0
+crossing = 5.0
+hydrant = 1.0
 
 # passing traffic: daily vehicles both ways by class where no count is in the map: the middle of
 # the urban AADT ranges of FHWA Highway Functional Classification Concepts, Criteria and Procedures

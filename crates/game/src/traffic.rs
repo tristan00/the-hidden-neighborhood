@@ -279,6 +279,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     }
     // passing traffic
     let mut flows = vec![];
+    let (mut counted_flows, mut default_flows) = (0usize, 0usize);
     for e in c.layer.roads.edges.iter().filter(|e| !e.inferred && !e.blocked) {
         // the street's own count (a count source, or the traffic model), else the class default
         let own = e.street.and_then(|i| map.streets[i].attrs.get(AADT)).and_then(|v| v.parse::<f64>().ok()).filter(|v| *v > 0.0);
@@ -294,6 +295,11 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             lanes.push(e.lanes[e.forward].clone());
         }
         for l in lanes {
+            if own.is_some() {
+                counted_flows += 1;
+            } else {
+                default_flows += 1;
+            }
             flows.push(Flow { kind: "car".into(), path: l, headway, active: t.active, length: t.car[0], width: t.car[1], from: from.clone() });
         }
     }
@@ -332,7 +338,11 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         let e = &c.layer.roads.edges[i];
         flows.push(Flow { kind: "bus".into(), path: e.lanes.first().cloned().unwrap_or_else(|| e.line.clone()), headway: hw, active: [f64::from_bits(h0), f64::from_bits(h1)], length: t.bus[0], width: t.bus[1], from: "timetable".into() });
     }
-    c.note("traffic", "traffic counts", "the map holds no traffic counts: every car flow's headway is its street class's default (defs/game/traffic.toml)");
+    if counted_flows == 0 {
+        c.note("traffic", "traffic counts", "the map holds no traffic counts: every car flow's headway is its street class's default (defs/game/traffic.toml)");
+    } else {
+        c.note("traffic", "traffic counts", format!("{counted_flows} car flows use observed street AADT; {default_flows} use street class defaults (defs/game/traffic.toml)"));
+    }
     c.layer.cars = cars;
     c.layer.flows = flows;
     Ok(())

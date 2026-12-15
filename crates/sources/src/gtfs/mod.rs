@@ -236,7 +236,11 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         if !claims.is_empty() || group.is_empty() {
             continue;
         }
-        for f in group.iter().take(p.max_feeds) {
+        let mut used = 0usize;
+        for f in group.iter().take(p.max_feeds.saturating_mul(5)) {
+            if used >= p.max_feeds {
+                break;
+            }
             let (loaded, h, skip_note) = load_feed(&p, f, &dir, &near)?;
             hit &= h;
             let Some((files, stops)) = loaded else {
@@ -245,6 +249,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                 }
                 continue;
             };
+            used += 1;
             let n0 = claims.len();
             for (i, mut fields) in service::headways(&files, &stops, &d).with_context(|| format!("feed {} ({})", f.id, f.provider))? {
                 fields.insert("feed".into(), json!(f.id));

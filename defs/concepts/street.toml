@@ -123,7 +123,7 @@ depth = { parallel = 2.0, diagonal = 4.8, perpendicular = 5.0 }
 # registers' stated positional accuracy is about a metre) of it
 [register]
 kind = "road"
-attrs = ["width", "lanes", "maxspeed", "name", "surface", "cycleway", "oneway", "bridge", "layer"]
+attrs = ["width", "lanes", "maxspeed", "name", "surface", "cycleway", "oneway", "bridge", "layer", "aadt"]
 share = 0.5
 reach = 1.5
 sample = 4.0

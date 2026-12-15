@@ -36,6 +36,16 @@
    "photovoltaic",
    "pv"
   ],
+  "layer_not_words": [
+   "viability",
+   "potential",
+   "suitability",
+   "candidate",
+   "irradiance",
+   "radiation",
+   "estimate",
+   "model"
+  ],
   "fields": {
    "status": [
     "STATUS",

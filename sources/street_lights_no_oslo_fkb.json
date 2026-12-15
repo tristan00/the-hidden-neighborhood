@@ -1,0 +1,43 @@
+{
+ "id": "street_lights_no_oslo_fkb",
+ "name": "City of Oslo FKB street lamps (Bymiljøetaten Basisdata)",
+ "license": "NLOD 2.0 / CC BY 4.0 (Oslo kommune, Bymiljøetaten / FKB-Ledning)",
+ "notes": [
+  "Layer Basisdata/MapServer/7 (Belysningspunkt FKB) on geodata.bymoslo.no: surveyed lighting poles/luminaires (BELYSNING='JA'), GeoJSON in EPSG:4326. HØYDE is NN2000 elevation, not pole height."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   59.80,
+   10.48,
+   60.14,
+   10.95
+  ]
+ ],
+ "countries": [
+  "NOR"
+ ],
+ "sample": [
+  59.89043,
+  10.75865
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geodata.bymoslo.no/arcgis/rest/services/geodata/Basisdata/MapServer/7/query?where=BELYSNING%3D%27JA%27&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,BELYSNING&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "BELYSNING": "JA"
+   },
+   "kind": "street_lamp",
+   "geom": "point"
+  }
+ ]
+}

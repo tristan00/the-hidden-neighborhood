@@ -200,6 +200,51 @@ fn census_rates(w: &mut World) {
         let two_plus = pos(c, "households_2_vehicles")? + pos(c, "households_3_vehicles").unwrap_or(0.0) + pos(c, "households_3_plus_vehicles").unwrap_or(0.0) + pos(c, "households_4_plus_vehicles").unwrap_or(0.0);
         Some(((two_plus / tot).clamp(0.0, 1.0), tot))
     };
+    let children_from_counts = |c: &map::claims::Claim| -> Option<(f64, f64)> {
+        let tot = pop(c)?;
+        if let Some(u18) = pos(c, "persons_0_17") {
+            return Some(((u18 / tot).clamp(0.0, 1.0), tot));
+        }
+        // 5-year census age bands (e.g. UK ONS TS007A): 0-14 + 3/5 of 15-19 = ages 0-17
+        let u18 = pos(c, "persons_0_4")? + pos(c, "persons_5_9")? + pos(c, "persons_10_14")? + 0.6 * pos(c, "persons_15_19")?;
+        Some(((u18 / tot).clamp(0.0, 1.0), tot))
+    };
+    let seniors_from_counts = |c: &map::claims::Claim| -> Option<(f64, f64)> {
+        let tot = pop(c)?;
+        if let Some(s65) = pos(c, "persons_65_plus") {
+            return Some(((s65 / tot).clamp(0.0, 1.0), tot));
+        }
+        let s65 = pos(c, "persons_65_69")? + pos(c, "persons_70_74")? + pos(c, "persons_75_79")? + pos(c, "persons_80_84")? + pos(c, "persons_85_plus")?;
+        Some(((s65 / tot).clamp(0.0, 1.0), tot))
+    };
+    // mean dwelling floor area (m2) from bracketed utility-area counts (e.g. SSB 06513)
+    let area_from_buckets = |c: &map::claims::Claim| -> Option<(f64, f64)> {
+        const BUCKETS: &[(&str, f64)] = &[
+            ("dwellings_lt_30", 24.0),
+            ("dwellings_30_39", 35.0),
+            ("dwellings_40_49", 45.0),
+            ("dwellings_50_59", 55.0),
+            ("dwellings_60_79", 70.0),
+            ("dwellings_80_99", 90.0),
+            ("dwellings_100_119", 110.0),
+            ("dwellings_120_139", 130.0),
+            ("dwellings_140_159", 150.0),
+            ("dwellings_160_179", 170.0),
+            ("dwellings_180_199", 190.0),
+            ("dwellings_200_249", 225.0),
+            ("dwellings_250_299", 275.0),
+            ("dwellings_300_plus", 330.0),
+        ];
+        let (mut area, mut total, mut hits) = (0.0, 0.0, 0usize);
+        for (k, mid) in BUCKETS {
+            if let Some(n) = pos(c, k) {
+                area += n * mid;
+                total += n;
+                hits += 1;
+            }
+        }
+        (hits >= 3 && total > 0.0).then(|| (area / total, total))
+    };
     let mut added = 0usize;
     for (key, val) in [
         (
@@ -212,10 +257,10 @@ fn census_rates(w: &mut World) {
                     .or_else(|| hh_from_buckets(c))
             }),
         ),
-        ("children_share", wmean(&|c| Some((c.f("share_age_0_17")?.clamp(0.0, 1.0), pop(c).unwrap_or(1.0))))),
-        ("seniors_share", wmean(&|c| Some((c.f("share_age_65_plus")?.clamp(0.0, 1.0), pop(c).unwrap_or(1.0))))),
+        ("children_share", wmean(&|c| c.f("share_age_0_17").map(|v| (v.clamp(0.0, 1.0), pop(c).unwrap_or(1.0))).or_else(|| children_from_counts(c)))),
+        ("seniors_share", wmean(&|c| c.f("share_age_65_plus").map(|v| (v.clamp(0.0, 1.0), pop(c).unwrap_or(1.0))).or_else(|| seniors_from_counts(c)))),
         ("owner_share", wmean(&|c| c.f("owner_share").map(|v| (v.clamp(0.0, 1.0), hh(c).unwrap_or(1.0))).or_else(|| owner_from_counts(c)))),
-        ("dwelling_m2", wmean(&|c| Some((c.f("dwelling_m2").filter(|x| *x > 0.0)?, hh(c).unwrap_or(1.0))))),
+        ("dwelling_m2", wmean(&|c| c.f("dwelling_m2").filter(|x| *x > 0.0).map(|v| (v, hh(c).unwrap_or(1.0))).or_else(|| area_from_buckets(c)))),
         ("no_car_share", wmean(&|c| c.f("no_car_share").map(|v| (v.clamp(0.0, 1.0), hh(c).unwrap_or(1.0))).or_else(|| no_car_from_counts(c)))),
         ("two_cars_share", wmean(&|c| c.f("two_cars_share").map(|v| (v.clamp(0.0, 1.0), hh(c).unwrap_or(1.0))).or_else(|| two_cars_from_counts(c)))),
     ] {
@@ -290,5 +335,39 @@ fn transit(w: &mut World) -> anyhow::Result<()> {
     w.ledger.observe("transit stops with a timetable", out.len());
     w.map.transit = out;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::claims::{ByKind, Claim, Geom};
+    use serde_json::json;
+
+    #[test]
+    fn census_rates_aggregates_age_bands_and_dwelling_area_buckets() {
+        let place = Place { lat: 59.89, lon: 10.76, half: 250.0, label: "test".into() };
+        let claim = |src: &str, attrs: &[(&str, f64)]| Claim {
+            source: src.into(),
+            unit: src.into(),
+            fid: "1".into(),
+            kind: "census_area".into(),
+            geom: Geom::Point(geo::Coord { x: 0.0, y: 0.0 }),
+            attrs: attrs.iter().map(|(k, v)| ((*k).to_string(), json!(v))).collect(),
+            priority: 0,
+            attrs_only: false,
+        };
+        let ev = vec![
+            claim("age_src", &[("population", 1000.0), ("persons_0_4", 50.0), ("persons_5_9", 60.0), ("persons_10_14", 60.0), ("persons_15_19", 50.0), ("persons_65_69", 50.0), ("persons_70_74", 40.0), ("persons_75_79", 30.0), ("persons_80_84", 20.0), ("persons_85_plus", 10.0)]),
+            claim("area_src", &[("dwellings_30_39", 100.0), ("dwellings_60_79", 200.0), ("dwellings_80_99", 100.0)]),
+        ];
+        let mut w = World::new(place, ByKind::new(vec![]), ev, Ledger::default());
+        census_rates(&mut w);
+        let (ch, _) = w.map.meta.rates["children_share"];
+        let (sr, _) = w.map.meta.rates["seniors_share"];
+        let (m2, _) = w.map.meta.rates["dwelling_m2"];
+        assert!((ch - 0.20).abs() < 1e-6, "expected 0.20 got {ch}");
+        assert!((sr - 0.15).abs() < 1e-6, "expected 0.15 got {sr}");
+        assert!((m2 - 66.25).abs() < 1e-6, "expected 66.25 got {m2}");
+    }
 }
 

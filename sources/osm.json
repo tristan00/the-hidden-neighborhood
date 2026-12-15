@@ -72,7 +72,12 @@
     "cycleway_left_width": "cycleway:left:width",
     "cycleway_right_width": "cycleway:right:width",
     "kerb": "kerb",
-    "smoothness": "smoothness"
+    "smoothness": "smoothness",
+    "maxheight": "maxheight",
+    "foot": "foot",
+    "sidewalk_surface": "sidewalk:surface|sidewalk:both:surface",
+    "tracktype": "tracktype",
+    "handrail": "handrail"
    }
   },
   {
@@ -101,7 +106,7 @@
     "island": "crossing:island",
     "kerb": "kerb",
     "tactile_paving": "tactile_paving",
-    "tactile_colour": "tactile_paving:colour"
+    "tactile_paving_colour": "tactile_paving:colour"
    },
    "group": "walk"
   },
@@ -117,7 +122,11 @@
     "width": "width",
     "surface": "surface",
     "footway": "footway",
-    "access": "access"
+    "access": "access",
+    "maxheight": "maxheight",
+    "step_count": "step_count",
+    "handrail": "handrail",
+    "tracktype": "tracktype"
    },
    "group": "walk"
   },
@@ -135,7 +144,7 @@
     "kerb": "kerb",
     "kerb_height": "kerb:height",
     "tactile_paving": "tactile_paving",
-    "tactile_colour": "tactile_paving:colour",
+    "tactile_paving_colour": "tactile_paving:colour",
     "traffic_calming": "traffic_calming"
    },
    "group": "hwnode"
@@ -259,7 +268,8 @@
     "layer": "layer",
     "service": "service",
     "electrified": "electrified",
-    "voltage": "voltage"
+    "voltage": "voltage",
+    "maxheight": "maxheight"
    }
   },
   {
@@ -447,7 +457,7 @@
     "kerb": "kerb",
     "kerb_height": "kerb:height",
     "tactile_paving": "tactile_paving",
-    "tactile_colour": "tactile_paving:colour"
+    "tactile_paving_colour": "tactile_paving:colour"
    },
    "group": "barrier_node"
   },
@@ -460,7 +470,7 @@
    "attrs": {
     "species": "species|taxon",
     "genus": "genus",
-    "common": "species:en|species:fr|species:de|species:es|species:it|species:nl|taxon:en|taxon:fr|genus:en|genus:fr",
+    "common": "species:en|species:fr|species:de|species:es|species:it|species:nl|species:no|species:nb|species:sv|species:da|taxon:en|taxon:fr|genus:en|genus:fr",
     "cultivar": "taxon:cultivar|cultivar",
     "leaf_type": "leaf_type",
     "leaf_cycle": "leaf_cycle",

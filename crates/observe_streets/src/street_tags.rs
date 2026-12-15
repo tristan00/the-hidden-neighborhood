@@ -48,45 +48,48 @@ pub struct Side {
 /// lend register facts to the roads: the count of ways lent something
 pub fn register(roads: &mut [Claim], evidence: &[Claim], r: &Register) -> usize {
     let own: std::collections::BTreeSet<String> = roads.iter().map(|c| c.fid.clone()).collect();
-    let lines: Vec<&Claim> = evidence.iter().filter(|c| c.line().is_some() && !own.contains(&c.fid)).collect();
-    if lines.is_empty() {
+    let mut by_source: BTreeMap<&str, Vec<&Claim>> = BTreeMap::new();
+    for c in evidence.iter().filter(|c| c.line().is_some() && !own.contains(&c.fid)) {
+        by_source.entry(c.source.as_str()).or_default().push(c);
+    }
+    if by_source.is_empty() {
         return 0;
     }
-    let mut idx = gx::SegIndex::new();
-    for (i, c) in lines.iter().enumerate() {
-        idx.add_line(c.line().unwrap(), i);
-    }
-    let mut lent = 0;
-    for c in roads.iter_mut() {
-        let Some(l) = c.line().cloned() else { continue };
-        if r.attrs.iter().all(|a| c.attrs.contains_key(a)) {
-            continue;
+    let mut lent_roads = vec![false; roads.len()];
+    for lines in by_source.values() {
+        let mut idx = gx::SegIndex::new();
+        for (i, c) in lines.iter().enumerate() {
+            idx.add_line(c.line().unwrap(), i);
         }
-        let total = gx::length(&l);
-        let n = (total / r.sample).ceil().max(1.0) as usize;
-        let mut votes: BTreeMap<usize, usize> = BTreeMap::new();
-        for k in 0..=n {
-            let p = gx::along(&l, total * k as f64 / n as f64).0;
-            if let Some((_, _, i)) = idx.near(p, r.reach) {
-                *votes.entry(i).or_default() += 1;
+        for (ri, c) in roads.iter_mut().enumerate() {
+            let Some(l) = c.line().cloned() else { continue };
+            if r.attrs.iter().all(|a| c.attrs.contains_key(a)) {
+                continue;
             }
-        }
-        let Some((i, v)) = votes.into_iter().max_by_key(|x| x.1) else { continue };
-        if (v as f64) < r.share * (n + 1) as f64 {
-            continue;
-        }
-        let mut any = false;
-        for a in &r.attrs {
-            if !c.attrs.contains_key(a) {
-                if let Some(x) = lines[i].attrs.get(a).filter(|x| !x.is_null()) {
-                    c.attrs.insert(a.clone(), x.clone());
-                    any = true;
+            let total = gx::length(&l);
+            let n = (total / r.sample).ceil().max(1.0) as usize;
+            let mut votes: BTreeMap<usize, usize> = BTreeMap::new();
+            for k in 0..=n {
+                let p = gx::along(&l, total * k as f64 / n as f64).0;
+                if let Some((_, _, i)) = idx.near(p, r.reach) {
+                    *votes.entry(i).or_default() += 1;
+                }
+            }
+            let Some((i, v)) = votes.into_iter().max_by_key(|x| x.1) else { continue };
+            if (v as f64) < r.share * (n + 1) as f64 {
+                continue;
+            }
+            for a in &r.attrs {
+                if !c.attrs.contains_key(a) {
+                    if let Some(x) = lines[i].attrs.get(a).filter(|x| !x.is_null()) {
+                        c.attrs.insert(a.clone(), x.clone());
+                        lent_roads[ri] = true;
+                    }
                 }
             }
         }
-        lent += any as usize;
     }
-    lent
+    lent_roads.into_iter().filter(|x| *x).count()
 }
 
 /// the attributes kept on the street record, as stated (preserving `maxspeed_unit` such as mph
@@ -284,5 +287,20 @@ mod tests {
         let c = Claim { source: "overture_transportation".into(), unit: String::new(), fid: "1".into(), kind: "road".into(), geom: Geom::Line(vec![]), attrs, priority: 40, attrs_only: false };
         let got = attrs_of(&c, &["maxspeed".into()]);
         assert_eq!(got.get("maxspeed").map(String::as_str), Some("30 mph"));
+    }
+
+    #[test]
+    fn register_lends_distinct_attrs_from_multiple_evidence_sources() {
+        map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let line = vec![P { x: 0.0, y: 0.0 }, P { x: 20.0, y: 0.0 }];
+        let mut roads = vec![Claim { source: "osm".into(), unit: String::new(), fid: "r1".into(), kind: "road".into(), geom: Geom::Line(line.clone()), attrs: BTreeMap::new(), priority: 50, attrs_only: false }];
+        let ev = vec![
+            Claim { source: "speed_reg".into(), unit: String::new(), fid: "s1".into(), kind: "road".into(), geom: Geom::Line(line.clone()), attrs: [("maxspeed".into(), json!(50))].into(), priority: 0, attrs_only: false },
+            Claim { source: "aadt_reg".into(), unit: String::new(), fid: "a1".into(), kind: "road".into(), geom: Geom::Line(line), attrs: [("aadt".into(), json!(12000))].into(), priority: 0, attrs_only: false },
+        ];
+        let reg = Register { kind: "road".into(), attrs: vec!["maxspeed".into(), "aadt".into()], share: 0.5, reach: 1.5, sample: 4.0 };
+        assert_eq!(register(&mut roads, &ev, &reg), 1);
+        assert_eq!(roads[0].attrs["maxspeed"], json!(50));
+        assert_eq!(roads[0].attrs["aadt"], json!(12000));
     }
 }

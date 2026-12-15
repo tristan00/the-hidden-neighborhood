@@ -1,0 +1,42 @@
+{
+ "id": "ortho_no_oslo",
+ "name": "City of Oslo orthophoto (Bymiljøetaten, 4 cm GSD), MapServer export",
+ "license": "NLOD 2.0 / CC BY 4.0 (Oslo kommune, Bymiljøetaten)",
+ "notes": [
+  "Keyless ArcGIS MapServer https://geodata.bymoslo.no/arcgis/rest/services/geodata/Ortofoto/MapServer (finest tile LOD 0.041 m GSD in EPSG:25832; exports RGB JPEG reprojected to EPSG:3857 on request).",
+  "Asked at 0.15 m, the finest the concepts use; pieces of 2048 px. Coverage: City of Oslo."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 10,
+ "provides": "ortho",
+ "coverage": [
+  [
+   59.80,
+   10.48,
+   60.14,
+   10.95
+  ]
+ ],
+ "countries": [
+  "NOR"
+ ],
+ "sample": [
+  59.89043,
+  10.75865
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://geodata.bymoslo.no/arcgis/rest/services/geodata/Ortofoto/MapServer/export?bbox={minx},{miny},{maxx},{maxy}&bboxSR=3857&imageSR=3857&size={width},{height}&format=jpg&f=image",
+  "format": "rgb",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.15,
+  "max_px": 2048,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

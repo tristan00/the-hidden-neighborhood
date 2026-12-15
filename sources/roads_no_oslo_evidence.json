@@ -1,0 +1,47 @@
+{
+ "id": "roads_no_oslo_evidence",
+ "name": "City of Oslo NVDB speed limits (Bymiljøetaten Temadata)",
+ "license": "NLOD 2.0 / CC BY 4.0 (Statens vegvesen NVDB / Oslo kommune Bymiljøetaten)",
+ "notes": [
+  "Layer Temadata_Publikum/MapServer/82 (Fartsgrenser, synced from NVDB 105) on geodata.bymoslo.no, GeoJSON in EPSG:4326.",
+  "Read as road evidence so street_tags::register lends official speed limits (km/h) to mapped streets lacking a maxspeed tag."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   59.80,
+   10.48,
+   60.14,
+   10.95
+  ]
+ ],
+ "countries": [
+  "NOR"
+ ],
+ "sample": [
+  59.89043,
+  10.75865
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geodata.bymoslo.no/arcgis/rest/services/geodata/Temadata_Publikum/MapServer/82/query?where=fartsgrense%20IS%20NOT%20NULL&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=objectid,fartsgrense&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "fartsgrense": "*"
+   },
+   "kind": "road",
+   "geom": "line",
+   "attrs": {
+    "maxspeed": "fartsgrense"
+   }
+  }
+ ]
+}

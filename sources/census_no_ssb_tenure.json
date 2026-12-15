@@ -1,0 +1,55 @@
+{
+ "id": "census_no_ssb_tenure",
+ "name": "Statistics Norway (SSB) 14891 household tenure, by municipality (Norway)",
+ "license": "NLOD 2.0 / CC BY 4.0 (Statistisk sentralbyrå PxWebApi v2); Kartverket kommuneinfo API (CC BY 4.0)",
+ "notes": [
+  "SSB PxWebApi v2 table 14891 (2025, keyless CSV GET): households by tenure status (0 Total, 1 Freeholder, 2 Part-/shareholder cooperative borettslag, 3 Tenant). Freeholder + cooperative shareholder together form owner-occupied households in Norway."
+ ],
+ "role": "evidence",
+ "adapter": "area_table",
+ "priority": 0,
+ "coverage": [
+  [
+   57.9,
+   4.5,
+   71.2,
+   31.2
+  ]
+ ],
+ "countries": [
+  "NOR"
+ ],
+ "sample": [
+  59.89043,
+  10.75865
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "lookups": [
+   {
+    "name": "kommune",
+    "url": "https://api.kartverket.no/kommuneinfo/v1/punkt?nord={lat}&ost={lon}&koordsys=4326",
+    "pointer": "/kommunenummer"
+   }
+  ],
+  "url": "https://data.ssb.no/api/pxwebapi/v2/tables/14891/data?lang=en&valueCodes[Region]={kommune}&valueCodes[EierStatus]=*&valueCodes[ContentsCode]=Husholdning&valueCodes[Tid]=2025&outputFormat=csv",
+  "key_column": "EierStatus",
+  "value_column": "Husholdning 2025"
+ },
+ "rules": [
+  {
+   "match": {
+    "kommune": "*"
+   },
+   "kind": "census_area",
+   "geom": "point",
+   "attrs": {
+    "area_id": "kommune",
+    "households": "0",
+    "households_owned_outright": "1",
+    "households_owned_mortgage": "2",
+    "households_rented": "3"
+   }
+  }
+ ]
+}

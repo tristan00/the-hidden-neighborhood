@@ -1,0 +1,204 @@
+{
+ "id": "buildings_no_oslo_fkb",
+ "name": "City of Oslo FKB building footprints (Bymiljøetaten Basisdata)",
+ "license": "NLOD 2.0 / CC BY 4.0 (Oslo kommune, Bymiljøetaten / FKB-Bygning)",
+ "notes": [
+  "Layer Basisdata/MapServer/3 (Bygningsnummer FKB) on geodata.bymoslo.no: official photogrammetric FKB building footprints with SSB 3-digit building type codes (BYGGTYP_NBR), GeoJSON in EPSG:4326.",
+  "HØYDE on this layer is elevation above NN2000 datum, not building height above ground, so it is not read as height.",
+  "OBJTYPE: 'Bygning' (registered building with BYGGTYP_NBR), 'AnnenBygning' (other/unregistered small structure), 'Takoverbygg' (canopy/roof). Priority 55: above OpenStreetMap (50) for accurate FKB footprints and official SSB building classifications."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   59.80,
+   10.48,
+   60.14,
+   10.95
+  ]
+ ],
+ "countries": [
+  "NOR"
+ ],
+ "sample": [
+  59.89043,
+  10.75865
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geodata.bymoslo.no/arcgis/rest/services/geodata/Basisdata/MapServer/3/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,OBJTYPE,BYGGTYP_NBR,BYGGSTAT_STATUS,IDENT_LOKALID&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJTYPE": "Takoverbygg"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "set": {
+    "type": "roof"
+   },
+   "attrs": {
+    "register_id": "IDENT_LOKALID|OBJECTID"
+   }
+  },
+  {
+   "match": {
+    "OBJTYPE": "Bygning",
+    "BYGGSTAT_STATUS": "!Ugyldig"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "type": "BYGGTYP_NBR",
+    "register_id": "IDENT_LOKALID|OBJECTID"
+   },
+   "codes": {
+    "type": [
+     [
+      "111|112|113",
+      "detached"
+     ],
+     [
+      "121|122|123|124",
+      "semidetached_house"
+     ],
+     [
+      "131|133|135|136",
+      "terrace"
+     ],
+     [
+      "141|142|143|144|145|146",
+      "apartments"
+     ],
+     [
+      "151|152|159",
+      "dormitory"
+     ],
+     [
+      "161|162|163",
+      "cabin"
+     ],
+     [
+      "181|182",
+      "garage"
+     ],
+     [
+      "183",
+      "boathouse"
+     ],
+     [
+      "193|199",
+      "residential"
+     ],
+     [
+      "211|212|214|216|219",
+      "industrial"
+     ],
+     [
+      "221|223|229",
+      "service"
+     ],
+     [
+      "231|232|233|239",
+      "warehouse"
+     ],
+     [
+      "241|243|244|245|248|249",
+      "barn"
+     ],
+     [
+      "242",
+      "greenhouse"
+     ],
+     [
+      "311|312|313|319",
+      "office"
+     ],
+     [
+      "321|322|323|329",
+      "retail"
+     ],
+     [
+      "330",
+      "commercial"
+     ],
+     [
+      "411|412|415|416|419|429",
+      "transportation"
+     ],
+     [
+      "431|439",
+      "parking"
+     ],
+     [
+      "441|449",
+      "service"
+     ],
+     [
+      "511|512|519|521|522|523|524|529",
+      "hotel"
+     ],
+     [
+      "531|532|533|539",
+      "commercial"
+     ],
+     [
+      "611|612|613|614|615|616|619",
+      "school"
+     ],
+     [
+      "621|623|629",
+      "university"
+     ],
+     [
+      "641|642|643|649",
+      "civic"
+     ],
+     [
+      "651|652|653|654|655|659",
+      "sports_hall"
+     ],
+     [
+      "661|662|663|669",
+      "civic"
+     ],
+     [
+      "671|672|673|674|675|679",
+      "church"
+     ],
+     [
+      "719|721|722|723|729|731|732|739",
+      "hospital"
+     ],
+     [
+      "819|821|822|823|824|825|829|840",
+      "public"
+     ],
+     [
+      "999",
+      "yes"
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "OBJTYPE": "AnnenBygning"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "IDENT_LOKALID|OBJECTID"
+   }
+  }
+ ]
+}
