@@ -4,7 +4,7 @@
  "license": "Licence Ouverte v2.0 (Etalab), Ville et Eurométropole de Strasbourg",
  "notes": [
   "Opendatasoft Explore API v2.1 exports/geojson with where=in_bbox(geo_point_2d, s, w, n, e): one GeoJSON FeatureCollection (lon,lat) of every record in the tile, unpaged, keyless (checked 2026-12-13).",
-  "Dataset patrimoine_arbore on data.strasbourg.eu (https://data.strasbourg.eu/explore/dataset/patrimoine_arbore/, ~84 000 trees: street trees, parks, public facilities; updated monthly). Field labels from the dataset schema: si_essence 'Essence' (botanical name) -> species; si_hauteur 'Hauteur en mètres' -> height; si_largeur_couronne 'Largeur de la couronne en mètres' -> crown; si_diametre_fut 'Diamètre du tronc en centimètres' (not mapped: claims take metres). num_arbre -> register_id."
+  "Dataset patrimoine_arbore on data.strasbourg.eu (https://data.strasbourg.eu/explore/dataset/patrimoine_arbore/, ~84 000 trees: street trees, parks, public facilities; updated monthly). Field labels from the dataset schema: si_essence 'Essence' (botanical name) -> species; si_hauteur 'Hauteur en mètres' -> height; si_largeur_couronne 'Largeur de la couronne en mètres' -> crown; si_diametre_fut 'Diamètre du tronc en centimètres' -> dbh (read by trunk.rs via defs/concepts/tree.toml). num_arbre -> register_id."
  ],
  "role": "facts",
  "adapter": "features",
@@ -42,6 +42,7 @@
     "species": "si_essence|genre",
     "height": "si_hauteur",
     "crown": "si_largeur_couronne",
+    "dbh": "si_diametre_fut",
     "register_id": "num_arbre"
    }
   }

@@ -1,0 +1,58 @@
+{
+ "id": "census_fr_insee_vehicles",
+ "name": "INSEE RP 2023 household car ownership by commune (France, Melodi API)",
+ "license": "Licence Ouverte / Open Licence 2.0 (Etalab), INSEE Recensement de la population 2023; geo.api.gouv.fr (DINUM / IGN)",
+ "notes": [
+  "Commune INSEE code looked up at the place's centre via geo.api.gouv.fr (keyless French government geo API).",
+  "INSEE Melodi API (keyless, https://api.insee.fr/melodi/data/DS_RP_LOGEMENT_PRINC) for RP 2023 main dwellings (OCS=DW_MAIN, RP_MEASURE=DWELLINGS) by CARS dimension: _T = all main-residence households, C0 = 0 vehicles, C1 = 1 vehicle, C_GE2 = 2 or more vehicles.",
+  "Fills local no_car_share and two_cars_share across all communes in France (which the 200 m INSEE Filosofi grid omits)."
+ ],
+ "role": "evidence",
+ "adapter": "area_table",
+ "priority": 0,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "sample": [
+  48.94455,
+  2.34099
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "lookups": [
+   {
+    "name": "commune",
+    "url": "https://geo.api.gouv.fr/communes?lat={lat}&lon={lon}&fields=code",
+    "pointer": "/0/code"
+   }
+  ],
+  "url": "https://api.insee.fr/melodi/data/DS_RP_LOGEMENT_PRINC?GEO=COM-{commune}&TIME_PERIOD=2023&OCS=DW_MAIN&RP_MEASURE=DWELLINGS&TDW=_T&BUILD_END=_T&NRG_SRC=_T&TSH=_T&CARPARK=_T&NOR=_T&L_STAY=_T",
+  "records": "/observations",
+  "key_column": "/dimensions/CARS",
+  "value_column": "/measures/OBS_VALUE_NIVEAU/value"
+ },
+ "rules": [
+  {
+   "match": {
+    "commune": "*"
+   },
+   "kind": "census_area",
+   "geom": "point",
+   "attrs": {
+    "area_id": "commune",
+    "households": "_T",
+    "households_0_vehicles": "C0",
+    "households_1_vehicle": "C1",
+    "households_2_plus_vehicles": "C_GE2"
+   }
+  }
+ ]
+}

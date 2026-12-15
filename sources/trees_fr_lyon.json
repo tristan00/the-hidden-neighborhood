@@ -4,7 +4,7 @@
  "license": "Licence Ouverte / Etalab 2.0 (Métropole de Lyon, data.grandlyon.com)",
  "notes": [
   "WFS 2.0 https://data.grandlyon.com/geoserver/metropole-de-lyon/ows (GeoServer, keyless), GeoJSON with srsName EPSG:4326, answered in lon,lat order for this layer (checked with probe 2026-12-13).",
-  "Layer abr_arbres_alignement.abrarbre (https://data.grandlyon.com/portail/fr/jeux-de-donnees/arbres-alignement-metropole-lyon): street trees managed by the Métropole. Fields: essence = botanical name (genre + espèce), hauteurtotale_m = total height (m), diametrecouronne_m = crown diameter (m), circonference_cm = trunk girth (cm, not mapped: claims take metres), architecture = Libre | Semi-Libre | ... | 'Sans arbre' (an empty planting pit: skipped).",
+  "Layer abr_arbres_alignement.abrarbre (https://data.grandlyon.com/portail/fr/jeux-de-donnees/arbres-alignement-metropole-lyon): street trees managed by the Métropole. Fields: essence = botanical name (genre + espèce), hauteurtotale_m = total height (m), diametrecouronne_m = crown diameter (m), circonference_cm = trunk girth (cm -> circumference_cm, read by trunk.rs via defs/concepts/tree.toml), architecture = Libre | Semi-Libre | ... | 'Sans arbre' (an empty planting pit: skipped).",
   "A height or crown of 0 is 'not measured' (16% of heights 0 in central Lyon on 2026-12-13); a rule without height takes those records so no 0 m tree is stated."
  ],
  "role": "facts",
@@ -45,6 +45,7 @@
    "attrs": {
     "species": "essence",
     "crown": "diametrecouronne_m",
+    "circumference_cm": "circonference_cm",
     "register_id": "gid"
    }
   },
@@ -59,6 +60,7 @@
     "species": "essence",
     "height": "hauteurtotale_m",
     "crown": "diametrecouronne_m",
+    "circumference_cm": "circonference_cm",
     "register_id": "gid"
    }
   }

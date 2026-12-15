@@ -1,0 +1,57 @@
+{
+ "id": "addresses_fr_ban",
+ "name": "Base Adresse Nationale (BAN, France): official address points",
+ "license": "Licence Ouverte Etalab 2.0 (IGN, DGFiP, ANCT, La Poste — Base Adresse Nationale)",
+ "notes": [
+  "WFS https://data.geopf.fr/wfs/ows typeName BAN.DATA.GOUV:ban, GeoJSON in EPSG:4326 (lon,lat).",
+  "Official national address register covering all of France: numero = house number, rep = repetition index (bis, ter, quater, ...; concatenated onto housenumber via derive '+' when present), nom_voie = street name, code_postal = postal code."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "sample": [
+  48.94455,
+  2.34099
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=BAN.DATA.GOUV:ban&outputFormat=application/json&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "numero": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "numero",
+    "street": "nom_voie",
+    "postcode": "code_postal",
+    "register_id": "id"
+   },
+   "derive": {
+    "housenumber": [
+     "+",
+     "numero",
+     "rep"
+    ]
+   }
+  }
+ ]
+}

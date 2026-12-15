@@ -170,7 +170,16 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         };
         b.b.roof_material = match c.s("roof_material") {
-            Some(m) => m.to_lowercase(),
+            Some(m) => {
+                let m = m.to_lowercase();
+                match inherit_material(&d, &b.b.class, &shape, &m) {
+                    Some(rep) => {
+                        b.b.inferred.push("roof_material".into());
+                        rep
+                    }
+                    None => m,
+                }
+            }
             None => {
                 b.b.inferred.push("roof_material".into());
                 material_for(&d, &b.b.class, &shape)

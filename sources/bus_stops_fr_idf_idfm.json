@@ -1,0 +1,53 @@
+{
+ "id": "bus_stops_fr_idf_idfm",
+ "name": "Île-de-France Mobilités Référentiel des arrêts (bus stops, Île-de-France)",
+ "license": "Licence Mobilités / Licence Ouverte Etalab 2.0 (Île-de-France Mobilités, data.iledefrance-mobilites.fr)",
+ "notes": [
+  "Opendatasoft Explore API v2.1 exports/geojson on data.iledefrance-mobilites.fr, dataset arrets (~34 000 bus stops across Île-de-France).",
+  "Filtered to arrtype='bus' (official bus stops: arrname -> name, arrid -> ref)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   48.12,
+   1.44,
+   49.25,
+   3.56
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "sample": [
+  48.94455,
+  2.34099
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.iledefrance-mobilites.fr/api/explore/v2.1/catalog/datasets/arrets/exports/geojson?where=in_bbox(arrgeopoint,{s},{w},{n},{e})",
+  "page": 0,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "arrtype": "bus",
+    "arrid": "*"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "bus_stop",
+    "operator": "Île-de-France Mobilités"
+   },
+   "attrs": {
+    "name": "arrname",
+    "ref": "arrid"
+   }
+  }
+ ]
+}

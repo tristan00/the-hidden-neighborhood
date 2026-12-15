@@ -189,18 +189,22 @@ impl World {
 
     /// mapped address points carrying a house number, keyed consistently as normalized `(street, housenumber[, unit])`
     pub fn addresses(&self, include_unit: bool) -> Vec<(P, String)> {
+        let text = |c: &map::claims::Claim, k: &str| -> Option<String> {
+            match c.attrs.get(k)? {
+                serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+                serde_json::Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            }
+        };
         self.facts
             .get("address")
             .iter()
             .filter_map(|c| {
                 let p = c.point()?;
-                let hn = c.s("housenumber")?.trim();
-                if hn.is_empty() {
-                    return None;
-                }
+                let hn = text(c, "housenumber")?;
                 let st = c.s("street").unwrap_or("").trim().to_lowercase();
                 let key = if include_unit {
-                    format!("{st}|{}|{}", hn.to_lowercase(), c.s("unit").unwrap_or("").trim().to_lowercase())
+                    format!("{st}|{}|{}", hn.to_lowercase(), text(c, "unit").unwrap_or_default().to_lowercase())
                 } else {
                     format!("{st}|{}", hn.to_lowercase())
                 };

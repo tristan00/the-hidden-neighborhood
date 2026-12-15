@@ -5,7 +5,7 @@
  "notes": [
   "WFS https://data.geopf.fr/wfs/ows typeName BDTOPO_V3:troncon_de_route, GeoJSON in lon,lat (checked with probe 2026-12-13). Field meanings and code values from BD TOPO 3.4 Descriptif de contenu (IGN, juillet 2024; https://geoservices.ign.fr/sites/default/files/2024-08/DC_BDTOPO_3-4.pdf, now redirected to cartes.gouv.fr; read from the web.archive.org copy 2026-12-13).",
   "Section 13.14 Tronçon de route. Read as EVIDENCE only (measured typical values), not as facts: OSM already maps every road with a richer class, and two road networks would be drawn twice.",
-  "largeur_de_chaussee (metres, decimal): 'width of the carriageway from verge to verge; in town measured from sidewalk to sidewalk; indicative, measured or estimated on the ground or on orthophotos in part of the cases and computed from the number of lanes in the rest' -> width. nombre_de_voies -> lanes ('Sans objet' for Chemin, Sentier, Escalier, Route empierrée: no value). sens_de_circulation: Double sens -> oneway no, Sens direct -> yes, Sens inverse -> -1 (OSM convention), Sans objet -> nothing. position_par_rapport_au_sol (-4..4, 'Gué ou radier' = ford) -> layer.",
+  "largeur_de_chaussee (metres, decimal): 'width of the carriageway from verge to verge; in town measured from sidewalk to sidewalk; indicative, measured or estimated on the ground or on orthophotos in part of the cases and computed from the number of lanes in the rest' -> width. nombre_de_voies -> lanes ('Sans objet' for Chemin, Sentier, Escalier, Route empierrée: no value). sens_de_circulation: Double sens -> oneway no, Sens direct -> yes, Sens inverse -> -1 (OSM convention), Sans objet -> nothing. position_par_rapport_au_sol (-4..4, 'Gué ou radier' = ford) -> layer. nom_voie_ban_gauche|nom_voie_ban_droite (clean title-cased BAN street name, falling back to nom_collaboratif_gauche|nom_collaboratif_droite) -> name. amenagement_cyclable_gauche|amenagement_cyclable_droit -> cycleway (Bande cyclable -> lane, Piste cyclable / Voie verte -> track, Double sens cyclable -> opposite_lane, Couloir bus+vélo -> share_busway). Route empierrée -> surface gravel.",
   "Class from nature: Type autoroutier -> motorway, Bretelle -> motorway_link is NOT assumed (a bretelle can join any road), so Bretelle, Route à 1 chaussée, Route à 2 chaussées, Rond-point keep class 'road' (OSM's value for a road of unknown class); Route empierrée and Chemin -> track; Sentier (< 2 m, no motor vehicles) -> kind path class path; Escalier -> kind path class steps. importance (1-6, traffic hierarchy) is not an administrative class and is not mapped to OSM classes. fictif=True sections (virtual links through squares) are skipped."
  ],
  "role": "evidence",
@@ -53,7 +53,7 @@
     "lanes": "nombre_de_voies",
     "oneway": "sens_de_circulation",
     "layer": "position_par_rapport_au_sol",
-    "name": "nom_collaboratif_gauche"
+    "name": "nom_voie_ban_gauche|nom_voie_ban_droite|nom_collaboratif_gauche|nom_collaboratif_droite"
    },
    "codes": {
     "oneway": [
@@ -135,9 +135,32 @@
     "lanes": "nombre_de_voies",
     "oneway": "sens_de_circulation",
     "layer": "position_par_rapport_au_sol",
-    "name": "nom_collaboratif_gauche"
+    "name": "nom_voie_ban_gauche|nom_voie_ban_droite|nom_collaboratif_gauche|nom_collaboratif_droite",
+    "cycleway": "amenagement_cyclable_gauche|amenagement_cyclable_droit"
    },
    "codes": {
+    "cycleway": [
+     [
+      "Bande cyclable*",
+      "lane"
+     ],
+     [
+      "Piste cyclable*|Voie verte*",
+      "track"
+     ],
+     [
+      "Double sens cyclable*",
+      "opposite_lane"
+     ],
+     [
+      "Couloir bus*",
+      "share_busway"
+     ],
+     [
+      "*",
+      null
+     ]
+    ],
     "oneway": [
      [
       "Double sens",
@@ -202,7 +225,25 @@
   },
   {
    "match": {
-    "nature": "Route empierrée|Chemin",
+    "nature": "Route empierrée",
+    "fictif": "false",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "road",
+   "geom": "line",
+   "group": "road",
+   "set": {
+    "class": "track",
+    "surface": "gravel"
+   },
+   "attrs": {
+    "width": "largeur_de_chaussee",
+    "name": "nom_voie_ban_gauche|nom_voie_ban_droite|nom_collaboratif_gauche|nom_collaboratif_droite"
+   }
+  },
+  {
+   "match": {
+    "nature": "Chemin",
     "fictif": "false",
     "etat_de_l_objet": "En service"
    },
@@ -214,7 +255,7 @@
    },
    "attrs": {
     "width": "largeur_de_chaussee",
-    "name": "nom_collaboratif_gauche"
+    "name": "nom_voie_ban_gauche|nom_voie_ban_droite|nom_collaboratif_gauche|nom_collaboratif_droite"
    }
   },
   {

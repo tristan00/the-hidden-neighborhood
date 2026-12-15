@@ -181,10 +181,19 @@ pub fn run(w: &mut World) -> Result<()> {
         w.ledger.param("roof_colour.material.rule_agrees", serde_json::json!(rate(by_rule)), true, tests.len());
         w.ledger.param("roof_colour.material.most_common_agrees", serde_json::json!(rate(by_most)), true, tests.len());
         if by_rule > by_most {
+            let roof_def: crate::roof::Def = w.def("roof")?;
+            let flat_clusters: BTreeMap<String, (Rgb, usize)> = clusters
+                .iter()
+                .filter(|(m, _)| !map::claims::matches(Some(m.as_str()), &roof_def.slope_materials))
+                .map(|(k, v)| (k.clone(), *v))
+                .collect();
             for b in w.bld.iter_mut().filter(|b| !told(b)) {
-                if let Some(m) = colour(b).and_then(|c| nearest(&clusters, c, None)) {
-                    b.b.roof_material = m;
-                    by_material += 1;
+                let pool = if map::claims::matches(Some(b.b.roof.as_str()), &roof_def.sloped) { &clusters } else { &flat_clusters };
+                if pool.len() >= 2 {
+                    if let Some(m) = colour(b).and_then(|c| nearest(pool, c, None)) {
+                        b.b.roof_material = m;
+                        by_material += 1;
+                    }
                 }
             }
         }

@@ -6,7 +6,8 @@
   "Fields: BD TOPO V3 batiment (IGN, Descriptif de contenu BD TOPO 3.x, table BATIMENT). hauteur = lowest roof altitude minus lowest ground altitude, i.e. the eave height; nombre_d_etages = storeys; nombre_de_logements = dwellings; date_d_apparition is the date the object first appeared in the IGN's survey, not the year it was built, so it is not read as start_date (synthesis BLD75; the construction year comes from the BDNB or the Fichiers fonciers).",
   "Wall codes (materiaux_des_murs) are MAJIC dmatgm codes from the Fichiers fonciers: two characters, the main material first, '0x' meaning x alone: 0 undetermined, 1 stone, 2 millstone grit (meulière, a stone), 3 concrete, 4 brick, 5 concrete block (aggloméré), 6 wood, 9 other.",
   "Roof codes (materiaux_de_la_toiture) are MAJIC dmatto codes: 0 undetermined, 1 tiles, 2 slate, 3 zinc or aluminium, 4 concrete, 9 other. Undetermined and other state nothing (null).",
-  "usage_1 values: Résidentiel, Annexe, Commercial et services, Industriel, Agricole, Religieux, Sportif, Indifférencié; a residence with one dwelling is a house, with more an apartment building. usage_2 (same values, the secondary use of a mixed building, e.g. shops below dwellings) is kept as use_secondary."
+  "usage_1 values: Résidentiel, Annexe, Commercial et services, Industriel, Agricole, Religieux, Sportif, Indifférencié; a residence with one dwelling is a house, with more an apartment building. usage_2 (same values, the secondary use of a mixed building, e.g. shops below dwellings) is kept as use_secondary.",
+  "Ridge height derived as altitude_maximale_toit - altitude_minimale_sol (-> height) and roof_height as height - hauteur when both altitudes are stated; when usage_1 is Indifférencié, nature refines building type (Industriel, agricole ou commercial -> industrial, Église/Chapelle -> church, Serre -> greenhouse, Silo -> silo, Tour, donjon -> tower, Tribune -> grandstand)."
  ],
  "role": "facts",
  "adapter": "features",
@@ -117,6 +118,18 @@
       null
      ]
     ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "altitude_maximale_toit",
+     "altitude_minimale_sol"
+    ],
+    "roof_height": [
+     "-",
+     "height",
+     "hauteur"
+    ]
    }
   },
   {
@@ -201,6 +214,18 @@
       "9*|09",
       null
      ]
+    ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "altitude_maximale_toit",
+     "altitude_minimale_sol"
+    ],
+    "roof_height": [
+     "-",
+     "height",
+     "hauteur"
     ]
    }
   },
@@ -287,6 +312,18 @@
       null
      ]
     ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "altitude_maximale_toit",
+     "altitude_minimale_sol"
+    ],
+    "roof_height": [
+     "-",
+     "height",
+     "hauteur"
+    ]
    }
   },
   {
@@ -370,6 +407,18 @@
       "9*|09",
       null
      ]
+    ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "altitude_maximale_toit",
+     "altitude_minimale_sol"
+    ],
+    "roof_height": [
+     "-",
+     "height",
+     "hauteur"
     ]
    }
   },
@@ -455,6 +504,18 @@
       null
      ]
     ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "altitude_maximale_toit",
+     "altitude_minimale_sol"
+    ],
+    "roof_height": [
+     "-",
+     "height",
+     "hauteur"
+    ]
    }
   },
   {
@@ -538,6 +599,18 @@
       "9*|09",
       null
      ]
+    ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "altitude_maximale_toit",
+     "altitude_minimale_sol"
+    ],
+    "roof_height": [
+     "-",
+     "height",
+     "hauteur"
     ]
    }
   },
@@ -623,6 +696,18 @@
       null
      ]
     ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "altitude_maximale_toit",
+     "altitude_minimale_sol"
+    ],
+    "roof_height": [
+     "-",
+     "height",
+     "hauteur"
+    ]
    }
   },
   {
@@ -706,6 +791,18 @@
       "9*|09",
       null
      ]
+    ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "altitude_maximale_toit",
+     "altitude_minimale_sol"
+    ],
+    "roof_height": [
+     "-",
+     "height",
+     "hauteur"
     ]
    }
   },
@@ -791,6 +888,18 @@
       null
      ]
     ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "altitude_maximale_toit",
+     "altitude_minimale_sol"
+    ],
+    "roof_height": [
+     "-",
+     "height",
+     "hauteur"
+    ]
    }
   },
   {
@@ -875,6 +984,594 @@
       null
      ]
     ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "altitude_maximale_toit",
+     "altitude_minimale_sol"
+    ],
+    "roof_height": [
+     "-",
+     "height",
+     "hauteur"
+    ]
+   }
+  },
+  {
+   "match": {
+    "nature": "Industriel, agricole ou commercial",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "nombre_d_etages",
+    "eave_height": "hauteur",
+    "units": "nombre_de_logements",
+    "wall_material": "materiaux_des_murs",
+    "roof_material": "materiaux_de_la_toiture",
+    "register_id": "cleabs",
+    "use": "usage_1",
+    "use_secondary": "usage_2"
+   },
+   "set": {
+    "type": "industrial"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "stone"
+     ],
+     [
+      "2*|02",
+      "stone"
+     ],
+     [
+      "3*|03",
+      "concrete"
+     ],
+     [
+      "4*|04",
+      "brick"
+     ],
+     [
+      "5*|05",
+      "concrete"
+     ],
+     [
+      "6*|06",
+      "wood"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "tile"
+     ],
+     [
+      "2*|02",
+      "slate"
+     ],
+     [
+      "3*|03",
+      "metal"
+     ],
+     [
+      "4*|04",
+      "concrete"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "altitude_maximale_toit",
+     "altitude_minimale_sol"
+    ],
+    "roof_height": [
+     "-",
+     "height",
+     "hauteur"
+    ]
+   }
+  },
+  {
+   "match": {
+    "nature": "Église|Chapelle",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "nombre_d_etages",
+    "eave_height": "hauteur",
+    "units": "nombre_de_logements",
+    "wall_material": "materiaux_des_murs",
+    "roof_material": "materiaux_de_la_toiture",
+    "register_id": "cleabs",
+    "use": "usage_1",
+    "use_secondary": "usage_2"
+   },
+   "set": {
+    "type": "church"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "stone"
+     ],
+     [
+      "2*|02",
+      "stone"
+     ],
+     [
+      "3*|03",
+      "concrete"
+     ],
+     [
+      "4*|04",
+      "brick"
+     ],
+     [
+      "5*|05",
+      "concrete"
+     ],
+     [
+      "6*|06",
+      "wood"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "tile"
+     ],
+     [
+      "2*|02",
+      "slate"
+     ],
+     [
+      "3*|03",
+      "metal"
+     ],
+     [
+      "4*|04",
+      "concrete"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "altitude_maximale_toit",
+     "altitude_minimale_sol"
+    ],
+    "roof_height": [
+     "-",
+     "height",
+     "hauteur"
+    ]
+   }
+  },
+  {
+   "match": {
+    "nature": "Serre",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "nombre_d_etages",
+    "eave_height": "hauteur",
+    "units": "nombre_de_logements",
+    "wall_material": "materiaux_des_murs",
+    "roof_material": "materiaux_de_la_toiture",
+    "register_id": "cleabs",
+    "use": "usage_1",
+    "use_secondary": "usage_2"
+   },
+   "set": {
+    "type": "greenhouse"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "stone"
+     ],
+     [
+      "2*|02",
+      "stone"
+     ],
+     [
+      "3*|03",
+      "concrete"
+     ],
+     [
+      "4*|04",
+      "brick"
+     ],
+     [
+      "5*|05",
+      "concrete"
+     ],
+     [
+      "6*|06",
+      "wood"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "tile"
+     ],
+     [
+      "2*|02",
+      "slate"
+     ],
+     [
+      "3*|03",
+      "metal"
+     ],
+     [
+      "4*|04",
+      "concrete"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "altitude_maximale_toit",
+     "altitude_minimale_sol"
+    ],
+    "roof_height": [
+     "-",
+     "height",
+     "hauteur"
+    ]
+   }
+  },
+  {
+   "match": {
+    "nature": "Silo",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "nombre_d_etages",
+    "eave_height": "hauteur",
+    "units": "nombre_de_logements",
+    "wall_material": "materiaux_des_murs",
+    "roof_material": "materiaux_de_la_toiture",
+    "register_id": "cleabs",
+    "use": "usage_1",
+    "use_secondary": "usage_2"
+   },
+   "set": {
+    "type": "silo"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "stone"
+     ],
+     [
+      "2*|02",
+      "stone"
+     ],
+     [
+      "3*|03",
+      "concrete"
+     ],
+     [
+      "4*|04",
+      "brick"
+     ],
+     [
+      "5*|05",
+      "concrete"
+     ],
+     [
+      "6*|06",
+      "wood"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "tile"
+     ],
+     [
+      "2*|02",
+      "slate"
+     ],
+     [
+      "3*|03",
+      "metal"
+     ],
+     [
+      "4*|04",
+      "concrete"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "altitude_maximale_toit",
+     "altitude_minimale_sol"
+    ],
+    "roof_height": [
+     "-",
+     "height",
+     "hauteur"
+    ]
+   }
+  },
+  {
+   "match": {
+    "nature": "Tour, donjon",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "nombre_d_etages",
+    "eave_height": "hauteur",
+    "units": "nombre_de_logements",
+    "wall_material": "materiaux_des_murs",
+    "roof_material": "materiaux_de_la_toiture",
+    "register_id": "cleabs",
+    "use": "usage_1",
+    "use_secondary": "usage_2"
+   },
+   "set": {
+    "type": "tower"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "stone"
+     ],
+     [
+      "2*|02",
+      "stone"
+     ],
+     [
+      "3*|03",
+      "concrete"
+     ],
+     [
+      "4*|04",
+      "brick"
+     ],
+     [
+      "5*|05",
+      "concrete"
+     ],
+     [
+      "6*|06",
+      "wood"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "tile"
+     ],
+     [
+      "2*|02",
+      "slate"
+     ],
+     [
+      "3*|03",
+      "metal"
+     ],
+     [
+      "4*|04",
+      "concrete"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "altitude_maximale_toit",
+     "altitude_minimale_sol"
+    ],
+    "roof_height": [
+     "-",
+     "height",
+     "hauteur"
+    ]
+   }
+  },
+  {
+   "match": {
+    "nature": "Tribune",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "nombre_d_etages",
+    "eave_height": "hauteur",
+    "units": "nombre_de_logements",
+    "wall_material": "materiaux_des_murs",
+    "roof_material": "materiaux_de_la_toiture",
+    "register_id": "cleabs",
+    "use": "usage_1",
+    "use_secondary": "usage_2"
+   },
+   "set": {
+    "type": "grandstand"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "stone"
+     ],
+     [
+      "2*|02",
+      "stone"
+     ],
+     [
+      "3*|03",
+      "concrete"
+     ],
+     [
+      "4*|04",
+      "brick"
+     ],
+     [
+      "5*|05",
+      "concrete"
+     ],
+     [
+      "6*|06",
+      "wood"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "tile"
+     ],
+     [
+      "2*|02",
+      "slate"
+     ],
+     [
+      "3*|03",
+      "metal"
+     ],
+     [
+      "4*|04",
+      "concrete"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "altitude_maximale_toit",
+     "altitude_minimale_sol"
+    ],
+    "roof_height": [
+     "-",
+     "height",
+     "hauteur"
+    ]
    }
   },
   {
@@ -958,6 +1655,18 @@
       "9*|09",
       null
      ]
+    ]
+   },
+   "derive": {
+    "height": [
+     "-",
+     "altitude_maximale_toit",
+     "altitude_minimale_sol"
+    ],
+    "roof_height": [
+     "-",
+     "height",
+     "hauteur"
     ]
    }
   }

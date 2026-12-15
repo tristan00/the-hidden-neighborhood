@@ -5,7 +5,7 @@
  "notes": [
   "BDNB open API (api.bdnb.io/v1/bdnb/donnees, a PostgREST service, keyless), table batiment_groupe_complet asked over the place's box in Lambert-93 (EPSG:2154, its function /bbox?xmin&ymin&xmax&ymax) with Accept: application/geo+json, ordered by batiment_groupe_id and paged by offset 10 rows at a time (the service's X-Max-Items-Per-Call). Every page is read to the end; past max_pages the source fails rather than stopping short (synthesis BLD76/VIS-009: v13 cut at 400). The host allows 120 calls a minute and 10,000 a day (defs/net.toml): a 500 m place in a dense town costs about 80 calls.",
   "A batiment_groupe is the BDNB's building group: the BD TOPO buildings that touch on one land parcel, its geometry geom_groupe (EPSG:2154, reprojected). Most groups are one building; a terrace on one parcel is one group.",
-  "Fields (BDNB data dictionary): annee_construction = year of construction (from the Fichiers fonciers, the most frequent among the group's premises) -> start_date; nb_niveau = number of levels -> levels; nb_log = dwellings -> units; usage_niveau_1_txt (Résidentiel individuel, Résidentiel collectif, Tertiaire & Autres, Dépendance) -> type house / apartments / outbuilding and use; mat_mur_txt and mat_toit_txt = wall and roof materials of the Fichiers fonciers (MAJIC dmatgm and dmatto), written as the group's materials joined by ' - ' in alphabetical order (BRIQUES - PIERRE, BETON - BRIQUES, PIERRE - AUTRES: the main one is not told), so a single material maps (PIERRE and MEULIERE stone, BRIQUES brick, BETON and AGGLOMERE concrete, BOIS wood; TUILES tile, ARDOISES slate, ZINC ALUMINIUM metal, BETON concrete), two stones are stone, and other pairs, INDETERMINE and AUTRES state nothing.",
+  "Fields (BDNB data dictionary): annee_construction (Fichiers fonciers) with fallback annee_construction_dpe (DPE) -> start_date; nb_niveau -> levels; nb_log (FF) with fallback nb_log_rnc (RNC) -> units; hauteur_mean -> height; usage_niveau_1_txt (Résidentiel individuel, Résidentiel collectif, Secondaire = industrial, Tertiaire & Autres, Dépendance) with fallback usage_principal_bdnb_open and type_batiment_dpe -> type and use; mat_mur_txt (MAJIC dmatgm, treating INDETERMINE/AUTRES as absent via missing) with fallback materiaux_structure_mur_exterieur (DPE exterior wall material) -> wall_material; mat_toit_txt (MAJIC dmatto) -> roof_material; zone_plu_bati_patrimonial -> historic.",
   "Priority below the BD TOPO and OSM footprints: the group geometry is a carrier for its attributes, which observe's fusion takes onto the building it matches."
  ],
  "role": "facts",
@@ -29,7 +29,7 @@
  "tile_zoom": 0,
  "params": {
   "protocol": "wfs",
-  "url": "https://api.bdnb.io/v1/bdnb/donnees/batiment_groupe_complet/bbox?xmin={w}&ymin={s}&xmax={e}&ymax={n}&select=batiment_groupe_id,annee_construction,nb_niveau,nb_log,mat_mur_txt,mat_toit_txt,usage_niveau_1_txt,geom_groupe&order=batiment_groupe_id&limit={count}&offset={start}",
+  "url": "https://api.bdnb.io/v1/bdnb/donnees/batiment_groupe_complet/bbox?xmin={w}&ymin={s}&xmax={e}&ymax={n}&select=batiment_groupe_id,annee_construction,annee_construction_dpe,nb_niveau,nb_log,nb_log_rnc,hauteur_mean,mat_mur_txt,materiaux_structure_mur_exterieur,mat_toit_txt,usage_niveau_1_txt,usage_principal_bdnb_open,type_batiment_dpe,zone_plu_bati_patrimonial,geom_groupe&order=batiment_groupe_id&limit={count}&offset={start}",
   "page": 10,
   "max_pages": 300,
   "axis": "lonlat",
@@ -51,21 +51,25 @@
  "rules": [
   {
    "match": {},
+   "missing": "INDETERMINE|AUTRES",
    "kind": "building",
    "geom": "area",
    "attrs": {
     "register_id": "batiment_groupe_id",
-    "start_date": "annee_construction",
+    "start_date": "annee_construction|annee_construction_dpe",
     "levels": "nb_niveau",
-    "units": "nb_log",
-    "wall_material": "mat_mur_txt",
+    "units": "nb_log|nb_log_rnc",
+    "height": "hauteur_mean",
+    "wall_material": "mat_mur_txt|materiaux_structure_mur_exterieur",
     "roof_material": "mat_toit_txt",
-    "type": "usage_niveau_1_txt",
-    "use": "usage_niveau_1_txt"
+    "type": "usage_niveau_1_txt|usage_principal_bdnb_open|type_batiment_dpe",
+    "use": "usage_niveau_1_txt|usage_principal_bdnb_open",
+    "historic": "zone_plu_bati_patrimonial"
    },
    "words": {
     "start_date": "@count",
     "levels": "@count",
+    "height": "@count",
     "units": [
      [
       null,
@@ -90,12 +94,6 @@
       ]
      ],
      [
-      "brick",
-      [
-       "=BRIQUES"
-      ]
-     ],
-     [
       "concrete",
       [
        "=BETON",
@@ -104,17 +102,56 @@
       ]
      ],
      [
+      null,
+      [
+       " - "
+      ]
+     ],
+     [
+      "stone",
+      [
+       "pierre",
+       "meuli"
+      ]
+     ],
+     [
+      "brick",
+      [
+       "=BRIQUES",
+       "brique"
+      ]
+     ],
+     [
+      "concrete",
+      [
+       "béton",
+       "beton",
+       "parpaing",
+       "agglom"
+      ]
+     ],
+     [
       "wood",
       [
-       "=BOIS"
+       "=BOIS",
+       "bois"
+      ]
+     ],
+     [
+      "metal",
+      [
+       "métal",
+       "metal",
+       "acier"
       ]
      ],
      [
       null,
       [
-       " - ",
-       "=INDETERMINE",
-       "=AUTRES"
+       "indéterminé",
+       "indetermine",
+       "autre",
+       "inconnu"
       ]
      ]
     ],
@@ -146,9 +183,7 @@
      [
       null,
       [
-       " - ",
-       "=INDETERMINE",
-       "=AUTRES"
+       " - "
       ]
      ]
     ],
@@ -156,13 +191,22 @@
      [
       "house",
       [
-       "=Résidentiel individuel"
+       "=Résidentiel individuel",
+       "=maison"
       ]
      ],
      [
       "apartments",
       [
-       "=Résidentiel collectif"
+       "=Résidentiel collectif",
+       "=immeuble",
+       "=appartement"
+      ]
+     ],
+     [
+      "industrial",
+      [
+       "=Secondaire"
       ]
      ],
      [
@@ -174,7 +218,8 @@
      [
       null,
       [
-       "Tertiaire"
+       "Tertiaire",
+       "Indifférencié"
       ]
      ]
     ],
@@ -186,10 +231,37 @@
       ]
      ],
      [
+      "industrial",
+      [
+       "=Secondaire"
+      ]
+     ],
+     [
+      "commercial",
+      [
+       "=Tertiaire"
+      ]
+     ],
+     [
       null,
       [
        "Tertiaire",
-       "Dépendance"
+       "Dépendance",
+       "Indifférencié"
+      ]
+     ]
+    ],
+    "historic": [
+     [
+      "yes",
+      [
+       "=true"
+      ]
+     ],
+     [
+      null,
+      [
+       "=false"
       ]
      ]
     ]

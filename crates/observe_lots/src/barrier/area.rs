@@ -10,7 +10,7 @@ use map::gx::{self, P};
 use geo::{Area, BoundingRect, MultiPolygon};
 
 /// (centreline, thickness) of a barrier polygon, or why it has none
-pub(super) fn centreline(d: &Areas, m: &MultiPolygon) -> Result<Option<(Vec<P>, f64)>, String> {
+pub(super) fn centreline(d: &Areas, m: &MultiPolygon, max_thickness: f64) -> Result<Option<(Vec<P>, f64)>, String> {
     let area = m.unsigned_area();
     let Some(r) = m.bounding_rect() else { return Ok(None) };
     let Some((_, _, hl, hw)) = gx::obb(m) else { return Ok(None) };
@@ -19,6 +19,9 @@ pub(super) fn centreline(d: &Areas, m: &MultiPolygon) -> Result<Option<(Vec<P>, 
     }
     // the mean width spans `cells_across` cells
     let width = area / (2.0 * hl);
+    if width > max_thickness {
+        return Ok(None);
+    }
     let cell = (width / d.cells_across).max(d.min_cell);
     let (nx, ny) = (((r.width() / cell).ceil() as usize) + 2, ((r.height() / cell).ceil() as usize) + 2);
     if (nx * ny) as f64 > d.max_cells {
@@ -30,7 +33,7 @@ pub(super) fn centreline(d: &Areas, m: &MultiPolygon) -> Result<Option<(Vec<P>, 
     let Some(best) = lines.into_iter().max_by(|a, b| gx::length(a).total_cmp(&gx::length(b))) else { return Ok(None) };
     let line = trace::simplify(&best, d.simplify.max(cell));
     let len = gx::length(&line);
-    if len < d.min_len {
+    if len < d.min_len || area / len > max_thickness {
         return Ok(None);
     }
     Ok(Some((line, area / len)))

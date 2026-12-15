@@ -1,0 +1,50 @@
+{
+ "id": "ground_fr_bdtopo_cimetiere",
+ "name": "IGN BD TOPO cimetières (France)",
+ "license": "Licence Ouverte Etalab 2.0 (IGN BD TOPO)",
+ "notes": [
+  "WFS https://data.geopf.fr/wfs/ows typeName BDTOPO_V3:cimetiere, GeoJSON in EPSG:4326 (lon,lat).",
+  "BD TOPO 3.4 section 8.3 Cimetière: active cemetery outlines -> landuse cemetery (priority 45, below OSM 50)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "sample": [
+  48.8615,
+  2.3935
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=BDTOPO_V3:cimetiere&outputFormat=application/json&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "set": {
+    "use": "cemetery"
+   },
+   "attrs": {
+    "name": "toponyme"
+   }
+  }
+ ]
+}

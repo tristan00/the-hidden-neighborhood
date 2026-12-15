@@ -47,9 +47,18 @@ fn val_str(v: &serde_json::Value) -> Option<String> {
     }
 }
 
+/// year built from a claim attribute (accepts both string dates like "1932-05" and JSON numbers like 1932)
+fn claim_year(c: &Claim, keys: &[&str], valid: [i32; 2]) -> Option<i32> {
+    keys.iter().find_map(|k| {
+        c.s(k)
+            .and_then(|v| year_of(v, valid))
+            .or_else(|| c.f(k).filter(|y| y.fract() == 0.0).map(|y| y as i32).filter(|y| *y >= valid[0] && *y <= valid[1]))
+    })
+}
+
 /// the building's own claim: year built, use, dwellings, storeys below ground and in the roof, record facts
 fn own(b: &mut map::schema::Building, c: &Claim, d: &Def, bd: &building::Def) {
-    b.year = c.s("start_date").and_then(|v| year_of(v, bd.year_valid));
+    b.year = claim_year(c, &["start_date"], bd.year_valid);
     b.use_ = c.s("use").map(|s| s.to_lowercase()).unwrap_or_default();
     b.units = c.f("units").filter(|u| *u >= 0.0 && u.fract() == 0.0).map(|u| u as u32);
     b.levels_underground = c.f("levels_underground").filter(|l| *l >= 0.0);
@@ -91,7 +100,7 @@ pub fn run(w: &mut World) -> Result<()> {
         let c = b.claim.clone();
         own(&mut b.b, &c, &d, &bd);
     }
-    let unread: Vec<String> = w.bld.iter().filter(|b| b.b.year.is_none()).filter_map(|b| b.claim.s("start_date").map(String::from)).collect();
+    let unread: Vec<String> = w.bld.iter().filter(|b| b.b.year.is_none()).filter_map(|b| b.claim.attrs.get("start_date").and_then(val_str)).collect();
     if !unread.is_empty() {
         w.ledger.gap("building start dates stated in a form not read as a year", format!("{} buildings: {:?}", unread.len(), map::ledger::examples(unread.iter())));
     }
@@ -122,10 +131,7 @@ pub fn run(w: &mut World) -> Result<()> {
         let b = &mut w.bld[i];
         b.b.record.insert("parcel".into(), p.key());
         if b.b.year.is_none() {
-            if let Some(y) = parcel_str(p, &["year_built", "building_start_date"])
-                .and_then(|v| year_of(v, bd.year_valid))
-                .or_else(|| parcel_num(p, &["year_built", "building_start_date"]).map(|y| y as i32).filter(|y| *y >= bd.year_valid[0] && *y <= bd.year_valid[1]))
-            {
+            if let Some(y) = claim_year(p, &["year_built", "building_start_date"], bd.year_valid) {
                 b.b.year = Some(y);
                 years += 1;
             }
@@ -271,5 +277,23 @@ mod tests {
         assert_eq!(parcel_num(&p, &["stories", "building_levels"]), Some(2.0));
         assert_eq!(parcel_val(&p, &["bedrooms", "building_bedrooms"]).as_deref(), Some("3"));
         assert_eq!(parcel_val(&p, &["floor_area", "building_floor_area", "building_living_area"]).as_deref(), Some("142.5"));
+    }
+
+    #[test]
+    fn claim_year_reads_both_string_and_numeric_start_date() {
+        let mk = |v: serde_json::Value| Claim {
+            source: "bdnb".into(),
+            unit: "bdnb".into(),
+            fid: "1".into(),
+            kind: "building".into(),
+            geom: Geom::Point(geo::Coord { x: 0.0, y: 0.0 }),
+            attrs: [("start_date".into(), v)].into(),
+            priority: 40,
+            attrs_only: false,
+        };
+        assert_eq!(claim_year(&mk(json!(1939)), &["start_date"], [1600, 2030]), Some(1939));
+        assert_eq!(claim_year(&mk(json!(1939.0)), &["start_date"], [1600, 2030]), Some(1939));
+        assert_eq!(claim_year(&mk(json!("1964-05")), &["start_date"], [1600, 2030]), Some(1964));
+        assert_eq!(claim_year(&mk(json!(0)), &["start_date"], [1600, 2030]), None);
     }
 }

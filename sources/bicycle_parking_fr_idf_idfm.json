@@ -1,0 +1,68 @@
+{
+ "id": "bicycle_parking_fr_idf_idfm",
+ "name": "Île-de-France Mobilités stationnement vélo (bicycle parking, Île-de-France)",
+ "license": "Licence Mobilités / ODbL (Île-de-France Mobilités, data.iledefrance-mobilites.fr)",
+ "notes": [
+  "Opendatasoft Explore API v2.1 exports/geojson on data.iledefrance-mobilites.fr, dataset stationnement-velo-en-ile-de-france (bicycle parking across Île-de-France).",
+  "Priority 45 (below OSM 50) since the regional table merges municipal/IDFM stands with OSM records; fusion deduplicates stands within 3 m."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   48.12,
+   1.44,
+   49.25,
+   3.56
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "sample": [
+  48.94455,
+  2.34099
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.iledefrance-mobilites.fr/api/explore/v2.1/catalog/datasets/stationnement-velo-en-ile-de-france/exports/geojson?where=in_bbox(geo_point_2d,{s},{w},{n},{e})",
+  "page": 0,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "bicycle_parking"
+   },
+   "attrs": {
+    "capacity": "capacite",
+    "covered": "couvert"
+   },
+   "words": {
+    "capacity": "@count"
+   },
+   "codes": {
+    "covered": [
+     [
+      "OUI",
+      "yes"
+     ],
+     [
+      "NON",
+      "no"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}
