@@ -51,7 +51,9 @@ pub struct ReachClose;
 #[derive(Resource)]
 pub struct LedgerHandles {
     root: Entity,
+    list: Entity,
     close_hint: Entity,
+    scroll_hint: Entity,
     rows: [(Entity, Entity, Entity, Entity); MAX_REACH_ROWS],
 }
 
@@ -101,9 +103,9 @@ fn build(play: &Play, kind: &str) -> Result<Overlay> {
         let is_local = is_player || name == sim::mind::traits::PERSON || local.contains(name);
         let climbs = if b.climbs.is_empty() { "none".into() } else { b.climbs.join(", ") };
         let label = if is_player {
-            format!("{}  (you)", title_case(name))
+            format!("{} (you)", title_case(name))
         } else if !is_local {
-            format!("{}  ·  other region", title_case(name))
+            format!("{} · other region", title_case(name))
         } else {
             title_case(name)
         };
@@ -111,7 +113,7 @@ fn build(play: &Play, kind: &str) -> Result<Overlay> {
             name: label,
             is_player,
             is_local,
-            stats: format!("{}  ·  {} roofs", format_area(r.cells as f64 * cell_m2), r.roofs),
+            stats: format!("{} · {} roofs", format_area(r.cells as f64 * cell_m2), r.roofs),
             detail: format!("squeeze {:.2} m · hop {:.2} m · jump {:.1} m · drop {:.1} m · climbs {climbs}", b.width, b.hop, b.jump, b.drop),
         });
         if is_player {
@@ -131,6 +133,8 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFo
     let b = UiRect::all(Val::Px(d.border_px as f32));
     let fs = d.font_size as f32;
     let mut close_hint = Entity::PLACEHOLDER;
+    let mut list = Entity::PLACEHOLDER;
+    let mut scroll_hint = Entity::PLACEHOLDER;
     let mut rows = [(Entity::PLACEHOLDER, Entity::PLACEHOLDER, Entity::PLACEHOLDER, Entity::PLACEHOLDER); MAX_REACH_ROWS];
     let legend_keys = [("ground", "Ground"), ("indoor", "Indoor"), ("roof", "Roof"), ("fence_top", "Fence"), ("tree", "Tree"), ("drain", "Drain")];
 
@@ -147,13 +151,11 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFo
                 padding: UiRect::axes(Val::Px(14.0), Val::Px(12.0)),
                 border: b,
                 border_radius: BorderRadius::all(Val::Px(RADIUS_CARD)),
-                overflow: Overflow::scroll_y(),
                 display: Display::None,
                 ..default()
             },
             card_border(d),
             panel_bg(d),
-            ScrollPosition::default(),
             GlobalZIndex(crate::ui::Z_HUD),
             HudBlock,
         ))
@@ -199,43 +201,71 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFo
                         });
                 }
             });
-            for slot in &mut rows {
-                let mut name_e = Entity::PLACEHOLDER;
-                let mut stats_e = Entity::PLACEHOLDER;
-                let mut detail_e = Entity::PLACEHOLDER;
-                let row_e = card
-                    .spawn((
-                        Node {
-                            flex_direction: FlexDirection::Column,
-                            row_gap: Val::Px(2.0),
-                            padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
-                            border: UiRect::left(Val::Px(3.0)),
-                            border_radius: BorderRadius::all(Val::Px(5.0)),
-                            display: Display::None,
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba_u8(24, 32, 44, 150)),
-                        BorderColor::all(Color::NONE),
-                    ))
-                    .with_children(|r| {
-                        r.spawn(Node {
-                            flex_direction: FlexDirection::Row,
-                            justify_content: JustifyContent::SpaceBetween,
-                            align_items: AlignItems::Center,
-                            ..default()
-                        })
-                        .with_children(|top| {
-                            name_e = top.spawn((Text::new(""), fonts.font_bold((fs - 1.5).max(11.5)), TextColor(text_color(d)))).id();
-                            stats_e = top.spawn((Text::new(""), fonts.font_bold((fs - 2.0).max(11.0)), TextColor(COL_ACCENT))).id();
-                        });
-                        detail_e = r.spawn((Text::new(""), fonts.font_regular((fs - 2.5).max(10.5)), TextColor(COL_MUTED))).id();
-                    })
-                    .id();
-                *slot = (row_e, name_e, stats_e, detail_e);
-            }
+            list = card
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(5.0),
+                        flex_shrink: 1.0,
+                        min_height: Val::Px(0.0),
+                        overflow: Overflow::scroll_y(),
+                        ..default()
+                    },
+                    ScrollPosition::default(),
+                ))
+                .with_children(|scroller| {
+                    for slot in &mut rows {
+                        let mut name_e = Entity::PLACEHOLDER;
+                        let mut stats_e = Entity::PLACEHOLDER;
+                        let mut detail_e = Entity::PLACEHOLDER;
+                        let row_e = scroller
+                            .spawn((
+                                Node {
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: Val::Px(2.0),
+                                    padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
+                                    border: UiRect::left(Val::Px(3.0)),
+                                    border_radius: BorderRadius::all(Val::Px(5.0)),
+                                    display: Display::None,
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgba_u8(24, 32, 44, 150)),
+                                BorderColor::all(Color::NONE),
+                            ))
+                            .with_children(|r| {
+                                r.spawn(Node {
+                                    flex_direction: FlexDirection::Row,
+                                    justify_content: JustifyContent::SpaceBetween,
+                                    align_items: AlignItems::Center,
+                                    ..default()
+                                })
+                                .with_children(|top| {
+                                    name_e = top.spawn((Text::new(""), fonts.font_bold((fs - 1.5).max(11.5)), TextColor(text_color(d)))).id();
+                                    stats_e = top.spawn((Text::new(""), fonts.font_bold((fs - 2.0).max(11.0)), TextColor(COL_ACCENT))).id();
+                                });
+                                detail_e = r.spawn((Text::new(""), fonts.font_regular((fs - 2.5).max(10.5)), TextColor(COL_MUTED))).id();
+                            })
+                            .id();
+                        *slot = (row_e, name_e, stats_e, detail_e);
+                    }
+                })
+                .id();
+            scroll_hint = card
+                .spawn((
+                    Text::new("↓ Scroll or PgDn for more"),
+                    fonts.font_regular((fs - 2.5).max(10.5)),
+                    TextColor(COL_MUTED),
+                    Node {
+                        align_self: AlignSelf::Center,
+                        padding: UiRect::top(Val::Px(2.0)),
+                        display: Display::None,
+                        ..default()
+                    },
+                ))
+                .id();
         })
         .id();
-    commands.insert_resource(LedgerHandles { root, close_hint, rows });
+    commands.insert_resource(LedgerHandles { root, list, close_hint, scroll_hint, rows });
 }
 
 #[derive(SystemParam)]
@@ -323,7 +353,7 @@ pub fn keys(
     if !show {
         return;
     }
-    if let (Ok((pn, pat)), Ok(mut sp)) = (ctx.panel_geo.get(handles.root), scroll_pos.get_mut(handles.root)) {
+    if let (Ok((pn, pat)), Ok(mut sp)) = (ctx.panel_geo.get(handles.list), scroll_pos.get_mut(handles.list)) {
         if ctx.scroll.delta.y != 0.0 {
             scroll_node(cursor, &ctx.scroll, pn, pat, &mut sp);
         }
@@ -342,8 +372,10 @@ pub fn keys(
         if key_dy != 0.0 {
             sp.y = (sp.y + key_dy).clamp(0.0, max_y);
         }
+        let more_below = max_y > 4.0 && sp.y + 4.0 < max_y;
+        set_disp(&mut nodes, handles.scroll_hint, if more_below { Display::Flex } else { Display::None });
     }
-    set_text(&mut texts, handles.close_hint, &format!("Scroll / PgDn  ·  {} / Esc", settings.label("reach")));
+    set_text(&mut texts, handles.close_hint, &format!("{} bodies · {} / Esc", overlay.entries.len(), settings.label("reach")));
     let norm = text_color(&defs.ui);
     for (idx, &(row_e, name_e, stats_e, detail_e)) in handles.rows.iter().enumerate() {
         match overlay.entries.get(idx) {

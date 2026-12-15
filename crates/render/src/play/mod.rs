@@ -394,6 +394,16 @@ impl Play {
         !self.rec.sim.kingdoms.is_empty()
     }
 
+    pub fn has_followable(&self) -> bool {
+        let s = &self.rec.sim;
+        let player = s.player.map(|i| s.agents[i].id);
+        s.agents.iter().any(|a| a.present && !a.sheltered && a.vitals.health > 0.0 && !a.body.t.person && Some(a.id) != player)
+    }
+
+    pub fn has_goal(&self) -> bool {
+        self.goal.is_some()
+    }
+
     pub fn is_following(&self) -> bool {
         self.follow.is_some()
     }
@@ -742,7 +752,8 @@ fn keys(
         if input.just_pressed(*key) {
             play.speed = k;
             play.speed_mult = defs.play.speeds[k];
-            sound.write(audio::Play::ui_soft("ui_tick", 0.75));
+            let pitch = if play.speed_mult <= 0.0 { 0.84 } else { (0.92 + k as f32 * 0.08).clamp(0.84, 1.32) };
+            sound.write(audio::Play::ui_soft("ui_tick", 0.75).with_pitch(pitch));
         }
     }
     if input.just_pressed(KeyCode::Tab) {
@@ -1176,6 +1187,11 @@ fn readout(
         lines.push("Walking to waypoint".into());
     }
     let body = lines.join("\n");
+    let trivial_ground = header.eq_ignore_ascii_case("ground") && badge.is_none() && body.is_empty() && followed.is_none();
+    if trivial_ground || (header.is_empty() && badge.is_none() && body.is_empty() && followed.is_none()) {
+        crate::ui::set_disp(&mut nodes, handles.root, Display::None);
+        return;
+    }
     crate::ui::set_text(&mut texts, handles.header, &header);
     match badge {
         Some((lbl, bg, fg)) => {

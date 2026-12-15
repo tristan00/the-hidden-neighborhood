@@ -8,9 +8,11 @@ use crate::audio;
 use crate::defs::Defs;
 use crate::ui::hud::Help;
 use crate::ui::minimap::Plan;
-use crate::ui::settings::Settings;
+use crate::ui::settings::{node_hovered, Settings};
+use crate::ui::HudBlock;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
+use bevy::ui::UiGlobalTransform;
 use bevy::window::PrimaryWindow;
 use serde::Deserialize;
 
@@ -83,6 +85,7 @@ pub fn wheel(
     plan: Option<Res<Plan>>,
     play: Option<Res<crate::play::Play>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    hud_blocks: Query<(&ComputedNode, &UiGlobalTransform), With<HudBlock>>,
     mut view: ResMut<View>,
     mut zoom: ResMut<Zoom>,
     mut sound: MessageWriter<audio::Play>,
@@ -112,7 +115,9 @@ pub fn wheel(
                 sound.write(audio::Play::ui("click"));
             }
         }
-        let steps = scroll_steps(&scroll);
+        let phys_cursor = win.and_then(|w| w.physical_cursor_position());
+        let over_hud = !view.captured && hud_blocks.iter().any(|(cn, at)| cn.size.x > 0.0 && cn.size.y > 0.0 && node_hovered(phys_cursor, cn, at));
+        let steps = if over_hud { 0.0 } else { scroll_steps(&scroll) };
         if steps != 0.0 {
             if let Some(span) = view.cam.top {
                 let base = zoom.top_target.unwrap_or(span);

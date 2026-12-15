@@ -6,7 +6,7 @@
 
 use crate::def::MenuDef;
 use crate::launch::{self, Run};
-use crate::widgets::{button, choice, muted_text, primary_button, section_heading, text, Icon, Icons, MenuFonts, ScrollPanel};
+use crate::widgets::{button, choice, muted_text, primary_button, section_heading, status_color, text, Icon, Icons, MenuFonts, ScrollPanel};
 use crate::{Menu, Root, Screen};
 use bevy::prelude::*;
 
@@ -214,16 +214,6 @@ pub fn run(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Icon
             ));
         });
     });
-}
-
-/// semantic color for menu status banners (coral for errors, accent blue for active actions)
-fn status_color(msg: &str) -> Color {
-    let lower = msg.to_ascii_lowercase();
-    if lower.contains("failed") || lower.contains("error") || lower.contains("not found") || lower.contains("cannot") {
-        Color::srgb_u8(236, 104, 96)
-    } else {
-        Color::srgb_u8(136, 194, 248)
-    }
 }
 
 /// keeps live status text updated on the title and run screens and follows background runs

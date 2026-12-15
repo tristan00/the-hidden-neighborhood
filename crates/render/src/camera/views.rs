@@ -58,10 +58,10 @@ pub fn angle_delta(a: f64, b: f64) -> f64 {
     (b - a + 180.0).rem_euclid(360.0) - 180.0
 }
 
-/// cubic ease-out interpolation factor for progress `u` in 0..=1
-pub fn ease_out(u: f64) -> f64 {
+/// smoothstep S-curve interpolation factor for progress `u` in 0..=1 (zero velocity at both ends)
+pub fn ease_glide(u: f64) -> f64 {
     let t = u.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
+    t * t * (3.0 - 2.0 * t)
 }
 
 #[derive(Resource, Default)]
@@ -291,7 +291,7 @@ pub fn glide(time: Res<Time<Real>>, map: Res<crate::TheMap>, mut views: ResMut<V
     }
     g.elapsed += time.delta_secs_f64().min(0.1);
     let u = (g.elapsed / g.duration.max(f64::EPSILON)).clamp(0.0, 1.0);
-    let e = ease_out(u);
+    let e = ease_glide(u);
     view.cam.x = g.from[0] + (g.to[0] - g.from[0]) * e;
     view.cam.y = g.from[1] + (g.to[1] - g.from[1]) * e;
     view.cam.z = g.from[2] + (g.to[2] - g.from[2]) * e;

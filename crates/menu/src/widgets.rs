@@ -152,6 +152,16 @@ pub fn scroll_step(acc: &mut f32, scroll: &AccumulatedMouseScroll) -> i64 {
     }
 }
 
+/// semantic color for menu status banners (coral for errors, accent blue for active actions)
+pub fn status_color(msg: &str) -> Color {
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("failed") || lower.contains("error") || lower.contains("not found") || lower.contains("cannot") {
+        Color::srgb_u8(236, 104, 96)
+    } else {
+        Color::srgb_u8(136, 194, 248)
+    }
+}
+
 pub fn text(d: &MenuDef, fonts: &MenuFonts, s: &str) -> impl Bundle {
     (Text::new(s), fonts.font_regular(d.font_size as f32), TextColor(rgb(d.text)))
 }
@@ -502,10 +512,11 @@ pub fn input(
                 if press_enter {
                     focus.pressed.push(w.id.clone());
                 }
+                let blink = ((time.elapsed_secs_f64() * 2.0) as u64).is_multiple_of(2);
                 let (disp, col) = if f.text.is_empty() {
-                    ("|  Address or lat, lon...".to_string(), Color::srgba_u8(d.text[0], d.text[1], d.text[2], 185))
+                    ("Type an address or lat, lon...".to_string(), Color::srgba_u8(d.text[0], d.text[1], d.text[2], 195))
                 } else {
-                    (format!("{}|", f.text), rgb(d.text))
+                    (if blink { format!("{}|", f.text) } else { format!("{} ", f.text) }, rgb(d.text))
                 };
                 for c in children.iter() {
                     if let Ok((mut t, mut tc, _)) = labels.get_mut(c) {

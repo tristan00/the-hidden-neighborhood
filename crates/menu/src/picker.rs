@@ -300,7 +300,7 @@ pub fn update(
     all_widgets: Query<(&Widget, Option<&Field>)>,
     mut boxes: Query<&mut Node, (With<BoxNode>, Without<Tile>, Without<Said>)>,
     mut placed: Query<(Entity, &Tile, &mut Node), (Without<BoxNode>, Without<Said>)>,
-    mut said: Query<(&mut Node, &mut Text), (With<Said>, Without<Coords>, Without<BoxNode>, Without<Tile>)>,
+    mut said: Query<(&mut Node, &mut Text, &mut TextColor), (With<Said>, Without<Coords>, Without<BoxNode>, Without<Tile>)>,
     mut coords: Query<&mut Text, (With<Coords>, Without<Said>)>,
 ) {
     let (time, focus, keys, buttons, scroll) = (&inp.time, &mut inp.focus, &inp.keys, &inp.buttons, &inp.scroll);
@@ -465,16 +465,20 @@ pub fn update(
                     None => label,
                 }
             }
-            Err(e) => format!("not found: {e}"),
+            Err(e) => format!("Not found: {e}"),
         };
     }
     let said_disp = if menu.status.is_empty() { Display::None } else { Display::Flex };
-    for (mut n, mut t) in &mut said {
+    let said_col = crate::widgets::status_color(&menu.status);
+    for (mut n, mut t, mut tc) in &mut said {
         if n.display != said_disp {
             n.display = said_disp;
         }
         if t.0 != menu.status {
             t.0 = menu.status.clone();
+        }
+        if tc.0 != said_col {
+            tc.0 = said_col;
         }
     }
     let (plat, plon) = p.latlon();
@@ -550,11 +554,11 @@ pub fn search(menu: &mut Menu, address: String) {
     menu.pick.asked = address.clone();
     if let Some((lat, lon)) = parse_latlon(&address) {
         menu.pick.go(lat, lon);
-        menu.status = format!("moved to {lat:.5}, {lon:.5}");
+        menu.status = format!("Moved to {lat:.5}, {lon:.5}");
         return;
     }
     let found = menu.pick.found.clone();
-    menu.status = format!("searching {address}");
+    menu.status = format!("Searching {address}…");
     std::thread::spawn(move || {
         let r = sources_core::geocode::geocode(&address).map_err(|e| format!("{e:#}"));
         if let Ok(mut f) = found.lock() {
@@ -608,5 +612,7 @@ mod tests {
         let lim = tiles::world_m() * 0.5;
         let clamped = clamp_merc([lim * 2.0, -lim * 2.0]);
         assert!(clamped[0] < lim && clamped[1] > -lim);
+        // shared semantic status color distinguishes errors from active progress across all menu screens
+        assert_ne!(crate::widgets::status_color("Not found: xyz"), crate::widgets::status_color("Launching fr_0014…"));
     }
 }

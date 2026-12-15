@@ -5,9 +5,10 @@
 //! the map; load resumes the newest save. Every key is a binding of defs/render/controls.toml.
 
 use super::explore::Explored;
-use super::overlay::{ActionRow, PauseCard, PauseRow};
+use super::overlay::{ActionRow, PauseCard, PauseClose, PauseRow};
 use super::{pause_items, PauseItem, Play};
 use crate::audio;
+use crate::camera::controls::View;
 use crate::defs::Defs;
 use crate::ui::hud::Notice;
 use crate::ui::marks::MapDir;
@@ -83,6 +84,11 @@ fn do_load(
     notice: &mut Notice,
     sound: &mut MessageWriter<audio::Play>,
 ) {
+    if !play.has_save {
+        sound.write(audio::Play::ui("ui_deny"));
+        *notice = Notice { text: "No saved game yet".into(), until: now + defs.ui.notice_s };
+        return;
+    }
     let loaded = load(play, explored, folder, None, &defs.play.fog_ext);
     if loaded.is_ok() {
         play.paused = false;
@@ -101,7 +107,8 @@ fn do_load(
 pub struct ActionsUi<'w, 's> {
     pause_rows: Query<'w, 's, (&'static PauseRow, &'static ComputedNode, &'static UiGlobalTransform)>,
     pause_card: Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform), (With<PauseCard>, Without<PauseRow>)>,
-    action_rows: Query<'w, 's, (&'static ActionRow, &'static ComputedNode, &'static UiGlobalTransform), (Without<PauseRow>, Without<PauseCard>)>,
+    pause_close: Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform), (With<PauseClose>, Without<PauseRow>, Without<PauseCard>)>,
+    action_rows: Query<'w, 's, (&'static ActionRow, &'static ComputedNode, &'static UiGlobalTransform), (Without<PauseRow>, Without<PauseCard>, Without<PauseClose>)>,
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -113,6 +120,7 @@ pub fn keys(
     plan: Option<Res<Plan>>,
     defs: Res<Defs>,
     dir: Res<MapDir>,
+    view: Res<View>,
     time: Res<Time<Real>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     ui: ActionsUi,
@@ -167,7 +175,7 @@ pub fn keys(
         }
         let cursor = windows.single().ok().and_then(|w| w.physical_cursor_position());
         let mut chosen: Option<PauseItem> = None;
-        if buttons.just_pressed(MouseButton::Left) {
+        if !view.captured && buttons.just_pressed(MouseButton::Left) {
             let mut hit_row = false;
             for (PauseRow(idx), node, at) in &ui.pause_rows {
                 if node.size.y > 0.0 && node_hovered(cursor, node, at) {
@@ -180,8 +188,9 @@ pub fn keys(
                 }
             }
             if !hit_row && !dead && cursor.is_some() {
+                let over_close = ui.pause_close.iter().any(|(cn, at)| cn.size.y > 0.0 && node_hovered(cursor, cn, at));
                 let over_card = ui.pause_card.iter().any(|(cn, at)| cn.size.x > 0.0 && cn.size.y > 0.0 && node_hovered(cursor, cn, at));
-                if !over_card {
+                if over_close || !over_card {
                     chosen = Some(PauseItem::Resume);
                 }
             }
@@ -223,7 +232,7 @@ pub fn keys(
     play.sneaking = play.sneak_toggled || held("sneak");
     if let Some(i) = play.rec.sim.player {
         let mut offered = None;
-        if buttons.just_pressed(MouseButton::Left) {
+        if !view.captured && buttons.just_pressed(MouseButton::Left) {
             let cursor = windows.single().ok().and_then(|w| w.physical_cursor_position());
             for (ActionRow(idx), node, at) in &ui.action_rows {
                 if node.size.y > 0.0 && node_hovered(cursor, node, at) {

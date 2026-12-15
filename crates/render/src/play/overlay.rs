@@ -28,6 +28,10 @@ const MAX_KINGDOM_SLOTS: usize = 12;
 #[derive(Component)]
 pub struct PauseCard;
 
+/// clickable header close (`×`) button on the Pause modal
+#[derive(Component)]
+pub struct PauseClose;
+
 /// clickable/hoverable option row inside the Pause/Death modal
 #[derive(Component, Clone, Copy)]
 pub struct PauseRow(pub usize);
@@ -42,7 +46,7 @@ pub struct KingdomCard(pub usize);
 
 /// formats a feed/impression line with clean sentence-case start and capitalized parenthesized species names
 pub fn format_feed_line(raw: &str) -> String {
-    let sp = crate::ui::format_species_parens(raw);
+    let sp = crate::ui::format_species_parens(raw).replace('_', " ");
     let mut chars = sp.chars();
     let capped = match chars.next() {
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
@@ -75,6 +79,7 @@ pub struct OverlayHandles {
     screen: Entity,
     screen_title: Entity,
     screen_sub: Entity,
+    screen_close: Entity,
     screen_footer: Entity,
     pause_rows: [(Entity, Entity, Entity, Entity); MAX_PAUSE_ROWS],
     right_dock: Entity,
@@ -263,6 +268,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         .id();
     let mut screen_title = Entity::PLACEHOLDER;
     let mut screen_sub = Entity::PLACEHOLDER;
+    let mut screen_close = Entity::PLACEHOLDER;
     let mut screen_footer = Entity::PLACEHOLDER;
     let mut pause_rows = [(Entity::PLACEHOLDER, Entity::PLACEHOLDER, Entity::PLACEHOLDER, Entity::PLACEHOLDER); MAX_PAUSE_ROWS];
     let screen = commands
@@ -287,8 +293,10 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                 .with_children(|card| {
                     card.spawn((
                         Node {
-                            flex_direction: FlexDirection::Column,
-                            row_gap: Val::Px(2.0),
+                            flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::SpaceBetween,
+                            align_items: AlignItems::FlexStart,
+                            column_gap: Val::Px(10.0),
                             margin: UiRect::bottom(Val::Px(6.0)),
                             padding: UiRect::bottom(Val::Px(10.0)),
                             border: UiRect::bottom(Val::Px(1.0)),
@@ -297,8 +305,17 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                         BorderColor::all(COL_DIVIDER),
                     ))
                     .with_children(|hdr| {
-                        screen_title = hdr.spawn((Text::new(""), fonts.font_bold(fs + 8.0), TextColor(text_color(u)))).id();
-                        screen_sub = hdr.spawn((Text::new(""), fonts.font_regular((fs - 1.5).max(11.5)), TextColor(COL_MUTED))).id();
+                        hdr.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), ..default() })
+                            .with_children(|lhs| {
+                                screen_title = lhs.spawn((Text::new(""), fonts.font_bold(fs + 8.0), TextColor(text_color(u)))).id();
+                                screen_sub = lhs.spawn((Text::new(""), fonts.font_regular((fs - 1.5).max(11.5)), TextColor(COL_MUTED))).id();
+                            });
+                        screen_close = hdr
+                            .spawn(Node { margin: UiRect::top(Val::Px(2.0)), ..default() })
+                            .with_children(|rhs| {
+                                crate::ui::spawn_close_btn(rhs, &fonts, fs, PauseClose);
+                            })
+                            .id();
                     });
                     for (idx, slot) in pause_rows.iter_mut().enumerate() {
                         let mut lbl_e = Entity::PLACEHOLDER;
@@ -594,6 +611,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         screen,
         screen_title,
         screen_sub,
+        screen_close,
         screen_footer,
         pause_rows,
         right_dock,
@@ -656,6 +674,7 @@ pub fn update(
         set_text(&mut texts, handles.screen_title, title);
         set_tc(&mut text_colors, handles.screen_title, title_col);
         set_text(&mut texts, handles.screen_sub, &sub);
+        set_disp(&mut nodes, handles.screen_close, if dead { Display::None } else { Display::Flex });
         set_text(&mut texts, handles.screen_footer, footer);
         let items = pause_items(dead);
         let sel = play.pause_sel.min(items.len().saturating_sub(1));

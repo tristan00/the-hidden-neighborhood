@@ -10,13 +10,15 @@ use super::{bearing, Cam, Mode};
 use crate::audio;
 use crate::defs::{CameraDef, ControlsDef, Defs};
 use crate::ui::hud::Help;
-use crate::ui::minimap::Plan;
-use crate::ui::settings::Settings;
+use crate::ui::minimap::{BigMapClose, Plan};
+use crate::ui::settings::{node_hovered, Settings};
+use crate::ui::HudBlock;
 use crate::{Lens, TheMap};
 use bevy::app::AppExit;
 use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
+use bevy::ui::UiGlobalTransform;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use map::schema::{Map, Terrain};
 
@@ -186,7 +188,8 @@ pub fn target_velocity(cam: &Cam, held: Held, mode: Mode, c: &ControlsDef, e: &C
     };
     let w = move_wish(cam.yaw, held);
     let k = |on: bool| if on { 1.0 } else { 0.0 };
-    let vz = if on_foot || cam.top.is_some() { 0.0 } else { (k(held.up) - k(held.down)) * speed };
+    // scale vertical climb/sink gently so rooftop/street altitude framing feels poised in free-fly
+    let vz = if on_foot || cam.top.is_some() { 0.0 } else { (k(held.up) - k(held.down)) * speed * 0.75 };
     [w[0] * speed, w[1] * speed, vz]
 }
 
@@ -310,12 +313,59 @@ pub fn third_person_at(cam: &Cam, e: &CameraDef, arm: f64, follow_scale: f64, te
     let to_pivot = [pivot[0] - eye[0], pivot[1] - eye[1], pivot[2] - eye[2]];
     let horiz = to_pivot[0].hypot(to_pivot[1]);
     let dist = horiz.hypot(to_pivot[2]);
-    let look_dir = if dist > 0.25 && horiz > 1e-3 {
-        [to_pivot[0] / dist, to_pivot[1] / dist, to_pivot[2] / dist]
+    // smoothly blend between pivot-aim and forward-aim as the boom pulls into tight walls/alleys
+    let blend = ((dist - 0.15) / 0.50).clamp(0.0, 1.0);
+    let blend = blend * blend * (3.0 - 2.0 * blend);
+    let look_dir = if blend > 0.0 && horiz > 1e-3 && dist > 1e-4 {
+        let aim = [to_pivot[0] / dist, to_pivot[1] / dist, to_pivot[2] / dist];
+        let raw = [
+            f[0] + (aim[0] - f[0]) * blend,
+            f[1] + (aim[1] - f[1]) * blend,
+            f[2] + (aim[2] - f[2]) * blend,
+        ];
+        let len = (raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2]).sqrt();
+        if len > 1e-4 && raw[0].hypot(raw[1]) > 1e-3 {
+            [raw[0] / len, raw[1] / len, raw[2] / len]
+        } else {
+            f
+        }
     } else {
         f
     };
     Transform::from_translation(super::to_bevy(eye)).looking_to(super::to_bevy(look_dir), Vec3::Y)
+}
+
+/// switches camera mode with seamless third-person / first-person handoff into free-fly
+pub fn switch_mode(view: &mut View, next: Mode, defs: &Defs, terrain: Option<&Terrain>, solid: Option<&Solids>, in_play: bool) {
+    let prev = view.mode;
+    let was_top = view.cam.top.is_some();
+    if was_top || (prev == Mode::Third && next != Mode::Fly) {
+        view.snapped = true;
+    }
+    view.cam.top = None;
+    view.mode = next;
+    if next == Mode::Fly {
+        let handoff_arm = if !was_top && prev == Mode::Third && view.arm > 0.05 {
+            Some(view.arm)
+        } else if !was_top && prev == Mode::Walk && in_play {
+            Some((1.4 * view.follow_scale).max(0.65))
+        } else {
+            None
+        };
+        if let Some(arm) = handoff_arm {
+            let (eye, _) = third_person_eye(&view.cam, &defs.camera, arm, view.follow_scale, terrain, solid);
+            view.cam.x = eye[0];
+            view.cam.y = eye[1];
+            view.cam.ground = terrain.map_or(0.0, |t| t.at([eye[0], eye[1]]));
+            view.cam.z = (eye[2] - view.cam.ground).clamp(defs.camera.near, defs.camera.top_height);
+            view.cam.absolute = false;
+        } else if view.cam.absolute {
+            view.cam.z = (view.cam.z - view.cam.ground).max(defs.camera.near);
+            view.cam.absolute = false;
+        }
+    } else if prev == Mode::Fly && (view.cam.z - defs.camera.eye).abs() > defs.camera.snap_m {
+        view.snapped = true;
+    }
 }
 
 /// the bound key of an action
@@ -339,6 +389,12 @@ pub struct SteerWorld<'w> {
     play: Option<ResMut<'w, crate::play::Play>>,
 }
 
+#[derive(SystemParam)]
+pub struct SteerUi<'w, 's> {
+    hud_blocks: Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform), With<HudBlock>>,
+    big_close: Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform), (With<BigMapClose>, Without<HudBlock>)>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn steer(
     keys: Res<ButtonInput<KeyCode>>,
@@ -346,6 +402,7 @@ pub fn steer(
     motion: Res<AccumulatedMouseMotion>,
     time: Res<Time<Real>>,
     mut ctx: SteerWorld,
+    ui: SteerUi,
     mut view: ResMut<View>,
     mut window: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
     mut sound: MessageWriter<audio::Play>,
@@ -411,51 +468,18 @@ pub fn steer(
     let terrain = map.0.terrain.as_ref();
     let solid = ctx.walls.as_ref().map(|w| &w.0);
     let in_play = ctx.play.is_some();
-    let switch_mode = |view: &mut View, next: Mode| {
-        let prev = view.mode;
-        let was_top = view.cam.top.is_some();
-        if was_top || (prev == Mode::Third && next != Mode::Fly) {
-            view.snapped = true;
-        }
-        view.cam.top = None;
-        view.mode = next;
-        if next == Mode::Fly {
-            // hand off seamlessly from the current third-person camera eye, or step clear of
-            // the player's own head when detaching from first-person walk in play mode
-            let handoff_arm = if !was_top && prev == Mode::Third && view.arm > 0.05 {
-                Some(view.arm)
-            } else if !was_top && prev == Mode::Walk && in_play {
-                Some((1.4 * view.follow_scale).max(0.65))
-            } else {
-                None
-            };
-            if let Some(arm) = handoff_arm {
-                let (eye, _) = third_person_eye(&view.cam, &defs.camera, arm, view.follow_scale, terrain, solid);
-                view.cam.x = eye[0];
-                view.cam.y = eye[1];
-                view.cam.ground = terrain.map_or(0.0, |t| t.at([eye[0], eye[1]]));
-                view.cam.z = (eye[2] - view.cam.ground).clamp(defs.camera.near, defs.camera.top_height);
-                view.cam.absolute = false;
-            } else if view.cam.absolute {
-                view.cam.z = (view.cam.z - view.cam.ground).max(defs.camera.near);
-                view.cam.absolute = false;
-            }
-        } else if prev == Mode::Fly && (view.cam.z - defs.camera.eye).abs() > defs.camera.snap_m {
-            view.snapped = true;
-        }
-    };
     if !big_map && keys.just_pressed(key(s, "mode")) {
         let next = match view.mode {
             Mode::Walk => Mode::Third,
             Mode::Third => Mode::Fly,
             Mode::Fly => Mode::Walk,
         };
-        switch_mode(&mut view, next);
+        switch_mode(&mut view, next, defs, terrain, solid, in_play);
         sound.write(audio::Play::ui("click"));
     }
     if !big_map && keys.just_pressed(key(s, "fly")) {
         let next = if view.mode == Mode::Fly { Mode::Walk } else { Mode::Fly };
-        switch_mode(&mut view, next);
+        switch_mode(&mut view, next, defs, terrain, solid, in_play);
         sound.write(audio::Play::ui("click"));
     }
     if !big_map && keys.just_pressed(key(s, "top")) {
@@ -466,6 +490,7 @@ pub fn steer(
         }
         sound.write(audio::Play::ui("click"));
     }
+    let phys_cursor = win_cursor.as_ref().and_then(|(w, _)| w.physical_cursor_position());
     let cursor_ui = win_cursor.as_ref().and_then(|(w, _)| crate::ui::minimap::cursor_in_ui(w, settings.ui_scale));
     let mut map_clicked = false;
     if buttons.just_pressed(MouseButton::Left) && !view.captured {
@@ -473,6 +498,7 @@ pub fn steer(
             let has_sidebar = ctx.play.as_ref().is_some_and(|p| p.has_kingdoms());
             let r = crate::ui::minimap::rect(win.width() as f64, win.height() as f64, settings.ui_scale, big_map, has_sidebar, &defs.ui);
             let inside = crate::ui::minimap::contains(pos, r);
+            let over_big_close = big_map && ui.big_close.iter().any(|(cn, at)| cn.size.y > 0.0 && node_hovered(phys_cursor, cn, at));
             let in_sidebar = big_map && has_sidebar && {
                 let sw = crate::ui::minimap::sidebar_width(win.width() as f64, settings.ui_scale);
                 let h = win.height() as f64 / settings.ui_scale.max(0.25);
@@ -488,7 +514,7 @@ pub fn steer(
                     view.drag_suppressed = true;
                     sound.write(audio::Play::ui("ui_open"));
                 }
-            } else if big_map && !inside && !in_sidebar {
+            } else if big_map && (over_big_close || (!inside && !in_sidebar)) {
                 if let Some(p) = ctx.plan.as_mut() {
                     p.big = false;
                     big_map = false;
@@ -525,6 +551,15 @@ pub fn steer(
             }
         }
     }
+    // clicks or drags starting on any visible HUD card never drag the 3D camera or lock the mouse
+    if !big_map
+        && !map_clicked
+        && !view.captured
+        && (buttons.just_pressed(MouseButton::Left) || buttons.just_pressed(MouseButton::Right))
+        && ui.hud_blocks.iter().any(|(cn, at)| cn.size.x > 0.0 && cn.size.y > 0.0 && node_hovered(phys_cursor, cn, at))
+    {
+        view.drag_suppressed = true;
+    }
     let now = time.elapsed_secs_f64();
     if buttons.just_pressed(MouseButton::Left) && !big_map && !map_clicked && !view.drag_suppressed {
         view.drag_px = 0.0;
@@ -559,8 +594,10 @@ pub fn steer(
             view.short_click = true;
         }
         view.drag_px = 0.0;
-        view.drag_suppressed = false;
         view.toggled_capture = false;
+    }
+    if !buttons.pressed(MouseButton::Left) && !buttons.pressed(MouseButton::Right) {
+        view.drag_suppressed = false;
     }
     if keys.just_pressed(KeyCode::Escape) {
         if let Some(p) = ctx.plan.as_mut().filter(|p| p.big) {
@@ -597,7 +634,7 @@ pub fn steer(
     let skip_motion = std::mem::take(&mut view.ignore_motion);
     let optical_zoom = if view.mode == Mode::Third || view.cam.top.is_some() { 1.0 } else { ctx.zoom.as_ref().map_or(1.0, |z| z.current) };
     let left_drag = !view.drag_suppressed && buttons.pressed(MouseButton::Left) && view.drag_px >= c.drag_px;
-    let right_drag = buttons.pressed(MouseButton::Right);
+    let right_drag = !view.drag_suppressed && buttons.pressed(MouseButton::Right);
     let delta = if skip_motion { Vec2::ZERO } else { motion.delta };
     if let Some(span) = view.cam.top {
         // top view: left-drag pans the map 1:1; right-drag rotates bearing without changing pitch
@@ -763,11 +800,11 @@ pub fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::camera::views::{angle_delta, ease_out};
+    use crate::camera::views::{angle_delta, ease_glide};
     use crate::camera::zoom::{after, top_after};
-    use crate::ui::hud::{clean_place_label, compass, format_hour, help_text};
+    use crate::ui::hud::{clean_place_label, compass, format_hour, help_text, hint_entries, HintAction};
     use crate::ui::minimap;
-    use crate::ui::settings::{key_label, slider_frac, Settings};
+    use crate::ui::settings::{action_label, key_label, slider_frac, Settings};
 
     fn test_defs() -> Defs {
         map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
@@ -870,6 +907,9 @@ mod tests {
         let v_low = target_velocity(&c_low, Held { forward: true, ..default() }, Mode::Fly, &defs.controls, &defs.camera);
         let v_high = target_velocity(&c_high, Held { forward: true, ..default() }, Mode::Fly, &defs.controls, &defs.camera);
         assert!(v_high[1] > v_low[1] * 2.0);
+        // free-fly vertical climb/sink is gently damped relative to horizontal speed for precise rooftop framing
+        let v_up = target_velocity(&c_low, Held { up: true, ..default() }, Mode::Fly, &defs.controls, &defs.camera);
+        assert!(v_up[2] > 0.0 && v_up[2] < v_low[1]);
     }
 
     #[test]
@@ -904,9 +944,11 @@ mod tests {
     fn viewpoint_glide_math_takes_shortest_arc() {
         assert!((angle_delta(350.0, 10.0) - 20.0).abs() < 1e-6);
         assert!((angle_delta(10.0, 350.0) + 20.0).abs() < 1e-6);
-        assert_eq!(ease_out(0.0), 0.0);
-        assert_eq!(ease_out(1.0), 1.0);
-        assert!(ease_out(0.5) > 0.5);
+        assert_eq!(ease_glide(0.0), 0.0);
+        assert_eq!(ease_glide(1.0), 1.0);
+        assert!((ease_glide(0.5) - 0.5).abs() < 1e-6);
+        // smoothstep S-curve eases gently at both endpoints
+        assert!(ease_glide(0.1) < 0.1 && ease_glide(0.9) > 0.9);
     }
 
     #[test]
@@ -936,9 +978,17 @@ mod tests {
         assert_eq!(key_label(KeyCode::Numpad4), "Num 4");
         assert!((slider_frac(0.5, 0.0, 1.0) - 0.5).abs() < 1e-6);
         assert!(s.conflicts("forward").is_empty());
+        assert_eq!(action_label("hud"), "Toggle HUD");
+        assert_eq!(action_label("mode"), "Camera mode");
+        assert_eq!(action_label("save"), "Quick save");
+        // viewer hint entries are unified for rendering and clicks
+        let viewer_hints = hint_entries(&s, None);
+        assert_eq!(viewer_hints.len(), 4);
+        assert_eq!(viewer_hints[0].2, HintAction::Help);
+        assert_eq!(viewer_hints[1].2, HintAction::Hud);
         // create a conflict and verify detection + single-key reset
         s.keys.insert("back".into(), KeyCode::KeyW);
-        assert!(s.conflicts("forward").iter().any(|c| c == "back"));
+        assert!(s.conflicts("forward").iter().any(|c| c == "Move back"));
         let back_idx = s.ordered_keys().iter().position(|k| k == "back").unwrap();
         s.line = crate::ui::settings::LINES.len() + back_idx;
         assert!(s.reset_selected(&defs));
@@ -1023,8 +1073,8 @@ mod tests {
             "• Sorrel (Eurasian badger) recognizes kin"
         );
         assert_eq!(
-            crate::play::overlay::format_feed_line("scent of scraps drifts from the south-east (10 m)"),
-            "• Scent of scraps drifts from the south-east (10 m)"
+            crate::play::overlay::format_feed_line("scent of pet_food drifts from the south-east (10 m)"),
+            "• Scent of pet food drifts from the south-east (10 m)"
         );
         // explored bounds clamp strictly inside [-half, +half] so big map never shows black border gutters
         let mut exp = crate::play::explore::Explored::new(250.0, 5.0);

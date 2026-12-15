@@ -132,18 +132,19 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
         }
     }
     for id in &focus.pressed {
-        let dir = menu.chosen().map(|b| b.dir.clone());
+        let chosen = menu.chosen().cloned();
+        let dir = chosen.as_ref().map(|b| b.dir.clone());
         match id.as_str() {
             "play" => {
-                if let Some(dir) = &dir {
-                    play(dir, menu.species.get(menu.kind).map(String::as_str), None)?;
-                    menu.status = format!("playing {}", dir.display());
+                if let Some(b) = &chosen {
+                    play(&b.dir, menu.species.get(menu.kind).map(String::as_str), None)?;
+                    menu.status = format!("Launching {}…", b.display_name());
                 }
             }
             "run" => {
-                if let (Some(dir), Some(name)) = (&dir, sim::replay::scenario::ALL.get(menu.scenario)) {
-                    let args = vec![dir.to_string_lossy().into_owned(), "--scenario".into(), name.to_string()];
-                    menu.run = Some(launch::Run::start(&format!("scenario {name} on {}", dir.display()), "sim", &args, None)?);
+                if let (Some(b), Some(name)) = (&chosen, sim::replay::scenario::ALL.get(menu.scenario)) {
+                    let args = vec![b.dir.to_string_lossy().into_owned(), "--scenario".into(), name.to_string()];
+                    menu.run = Some(launch::Run::start(&format!("Scenario {} — {}", launch::title_case(name), b.display_name()), "sim", &args, None)?);
                     menu.status.clear();
                     (menu.screen, menu.dirty) = (Screen::Run, true);
                 }
@@ -174,7 +175,8 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
                 if let Some(out) = menu.run.as_ref().and_then(|r| r.out.clone()) {
                     // never pass a stale species from a previously selected region to a newly built place
                     play(&out, None, None)?;
-                    menu.status = format!("playing {}", out.display());
+                    let name = out.file_name().map_or_else(|| out.display().to_string(), |n| n.to_string_lossy().into_owned());
+                    menu.status = format!("Launching {name}…");
                 }
             }
             "cancel" => {
@@ -189,7 +191,7 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
             s => {
                 if let (Some(slot), Some(dir)) = (s.strip_prefix("load:"), &dir) {
                     play(dir, menu.species.get(menu.kind).map(String::as_str), Some(slot))?;
-                    menu.status = format!("loading {slot}");
+                    menu.status = format!("Loading save {slot}…");
                 }
             }
         }

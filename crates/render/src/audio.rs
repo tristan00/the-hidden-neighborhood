@@ -236,8 +236,8 @@ pub fn synth_loop(cutoff_hz: f32, length_s: f32, fade_s: f32, rate: u32, seed: i
         *slot = l2;
     }
     for i in 0..fade {
-        let t = i as f32 / fade.max(1) as f32;
-        raw[i] = raw[i] * t + raw[n + i] * (1.0 - t);
+        let ang = (i as f32 / fade.max(1) as f32) * std::f32::consts::FRAC_PI_2;
+        raw[i] = raw[i] * ang.sin() + raw[n + i] * ang.cos();
     }
     raw.truncate(n);
     let peak = raw.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
@@ -284,21 +284,30 @@ pub fn ambient_gains(wind_ms: f64, wet: f64, altitude_m: f64, indoor: bool, a: &
     ((wind_level * muffle).clamp(0.0, 1.0), (rain_level * muffle).clamp(0.0, 1.0))
 }
 
-/// outdoor daytime birdsong or evening/night crickets: cue prefix, attenuated gain, and interval range
-pub fn wildlife_ambient(sun_elev: f64, wet: f64, altitude_m: f64, indoor: bool, a: &AmbientDef) -> Option<(&'static str, f32, [f64; 2])> {
+/// outdoor daytime birdsong or evening/night crickets: cue prefix, attenuated gain, and interval range,
+/// subtly boosted near mapped trees/green cover
+pub fn wildlife_ambient(sun_elev: f64, wet: f64, altitude_m: f64, indoor: bool, tree_dist_m: f64, a: &AmbientDef) -> Option<(&'static str, f32, [f64; 2])> {
     let ceiling = (a.wind_alt_m * 0.6).max(1.0);
     if wet > 0.35 || altitude_m >= ceiling {
         return None;
     }
     let muffle = if indoor { a.indoor_gain } else { 1.0 };
     let alt_fade = (1.0 - altitude_m.max(0.0) / ceiling).clamp(0.0, 1.0) as f32;
-    if sun_elev > -2.0 {
-        // dawn and early morning chorus is subtly livelier than midday
-        let chorus = if sun_elev < 25.0 { 0.78 } else { 1.0 };
-        let interval = [a.bird_interval_s[0] * chorus, a.bird_interval_s[1] * chorus];
-        Some(("bird", (a.bird_gain * muffle * alt_fade).clamp(0.0, 1.0), interval))
+    let canopy = if tree_dist_m.is_finite() {
+        (1.0 - (tree_dist_m.max(0.0) / 50.0)).clamp(0.0, 1.0)
     } else {
-        Some(("cricket", (a.cricket_gain * muffle * alt_fade).clamp(0.0, 1.0), a.cricket_interval_s))
+        0.0
+    };
+    if sun_elev > -2.0 {
+        // dawn/early morning chorus and nearby trees/parks are subtly livelier than bare midday avenues
+        let chorus = if sun_elev < 25.0 { 0.78 } else { 1.0 };
+        let pace = chorus * (1.15 - 0.35 * canopy);
+        let gain_k = (0.70 + 0.45 * canopy) as f32;
+        let interval = [a.bird_interval_s[0] * pace, a.bird_interval_s[1] * pace];
+        Some(("bird", (a.bird_gain * gain_k * muffle * alt_fade).clamp(0.0, 1.0), interval))
+    } else {
+        let gain_k = (0.85 + 0.25 * canopy) as f32;
+        Some(("cricket", (a.cricket_gain * gain_k * muffle * alt_fade).clamp(0.0, 1.0), a.cricket_interval_s))
     }
 }
 
@@ -337,8 +346,9 @@ pub fn step_cue(surface: &str, indoor: bool, mode: sim::body::Mode, wet: f64) ->
     if soft { "step_soft" } else { "step" }
 }
 
-/// urban street / traffic hum gain from nearest street distance, nearby live vehicles, height, and indoor state
-pub fn city_ambient(street_dist_m: f64, near_vehicles: usize, altitude_m: f64, indoor: bool, a: &AmbientDef) -> f32 {
+/// urban street / traffic hum gain from nearest street distance, nearby live vehicles, solar
+/// elevation (quieter at night), height, and indoor state
+pub fn city_ambient(street_dist_m: f64, near_vehicles: usize, sun_elev: f64, altitude_m: f64, indoor: bool, a: &AmbientDef) -> f32 {
     if a.city_gain <= 0.0 || a.city_dist_m <= 0.0 {
         return 0.0;
     }
@@ -346,8 +356,17 @@ pub fn city_ambient(street_dist_m: f64, near_vehicles: usize, altitude_m: f64, i
     let traffic_boost = (near_vehicles as f64 * 0.25).min(0.8);
     let ceiling = (a.wind_alt_m * 0.85).max(1.0);
     let alt_fade = (1.0 - altitude_m.max(0.0) / ceiling).clamp(0.0, 1.0);
+    let diurnal = 0.45 + 0.55 * ((sun_elev + 6.0) / 16.0).clamp(0.0, 1.0);
     let muffle = if indoor { a.indoor_gain as f64 } else { 1.0 };
-    ((0.35 * prox + traffic_boost * (0.35 + 0.65 * prox)) * alt_fade * muffle * a.city_gain as f64).clamp(0.0, 1.0) as f32
+    ((0.35 * prox * diurnal + traffic_boost * (0.35 + 0.65 * prox)) * alt_fade * muffle * a.city_gain as f64).clamp(0.0, 1.0) as f32
+}
+
+/// distance (m) from map point `p` to the nearest mapped tree trunk
+pub fn nearest_tree_dist(map: &map::schema::Map, p: [f64; 2]) -> f64 {
+    map.trees
+        .iter()
+        .map(|t| (t.p[0] - p[0]).hypot(t.p[1] - p[1]))
+        .fold(f64::INFINITY, f64::min)
 }
 
 /// waterfront / river / harbor lapping ambience gain from nearest water distance, height, and indoor state
@@ -472,6 +491,7 @@ struct AmbientState {
     cached_pos: Option<[f64; 2]>,
     cached_street_dist: f64,
     cached_water_dist: f64,
+    cached_tree_dist: f64,
     cached_indoor_eye: Option<[f64; 3]>,
     cached_indoor: bool,
 }
@@ -694,6 +714,7 @@ fn update_ambient(
     // duck ambient beds smoothly while paused/stopped instead of cutting to jarring dead silence
     let duck = if stopped { 0.25f32 } else { 1.0 };
     let eff_level = level * duck;
+    let sun_elev = play_res.as_ref().map_or(lighting.elevation, |p| p.sim_sun());
     let (tw, tr_out, tr_in, tc, twater) = if eff_level <= 0.0 {
         (0.0, 0.0, 0.0, 0.0, 0.0)
     } else {
@@ -706,13 +727,14 @@ fn update_ambient(
                 .filter_map(|s| line_near(&s.line, [eye[0], eye[1]]).map(|(d, _, _)| d))
                 .fold(f64::INFINITY, f64::min);
             state.cached_water_dist = nearest_water_dist(&map.0, [eye[0], eye[1]]);
+            state.cached_tree_dist = nearest_tree_dist(&map.0, [eye[0], eye[1]]);
         }
         let near_vehicles = play_res
             .as_ref()
             .map_or(0, |p| p.nearby_vehicles([eye[0], eye[1]], defs.audio.ambient.city_dist_m));
         let eff_wind = conditions.weather.wind + airspeed_wind(view.vel, view.mode, view.cam.top.is_some());
         let (w, r) = ambient_gains(eff_wind, wet, alt, indoor, &defs.audio.ambient);
-        let c = city_ambient(state.cached_street_dist, near_vehicles, alt, indoor, &defs.audio.ambient);
+        let c = city_ambient(state.cached_street_dist, near_vehicles, sun_elev, alt, indoor, &defs.audio.ambient);
         let wat = water_ambient(state.cached_water_dist, alt, indoor, &defs.audio.ambient);
         let gust = wind_gust(now, defs.audio.ambient.gust_depth) as f32;
         let swell = (1.0 + 0.18 * (now * 0.45).sin()) as f32;
@@ -747,10 +769,11 @@ fn update_ambient(
         return;
     }
     if let Some((kind, gain, [lo, hi])) = wildlife_ambient(
-        play_res.as_ref().map_or(lighting.elevation, |p| p.sim_sun()),
+        sun_elev,
         wet,
         alt,
         indoor,
+        state.cached_tree_dist,
         &defs.audio.ambient,
     ) {
         if state.next_wildlife == 0.0 {
@@ -896,11 +919,12 @@ mod tests {
     fn city_ambient_indoor_detection_and_db_scaling() {
         map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
         let a: AudioDef = map::defs::load("render/audio").expect("audio.toml loads");
-        let near = city_ambient(2.0, 0, 1.6, false, &a.ambient);
-        let busy = city_ambient(2.0, 3, 1.6, false, &a.ambient);
-        let indoors = city_ambient(2.0, 3, 1.6, true, &a.ambient);
-        let far = city_ambient(100.0, 0, 1.6, false, &a.ambient);
-        assert!(near > 0.0 && busy > near && indoors < busy && far == 0.0);
+        let near = city_ambient(2.0, 0, 35.0, 1.6, false, &a.ambient);
+        let night = city_ambient(2.0, 0, -15.0, 1.6, false, &a.ambient);
+        let busy = city_ambient(2.0, 3, 35.0, 1.6, false, &a.ambient);
+        let indoors = city_ambient(2.0, 3, 35.0, 1.6, true, &a.ambient);
+        let far = city_ambient(100.0, 0, 35.0, 1.6, false, &a.ambient);
+        assert!(near > 0.0 && night > 0.0 && night < near && busy > near && indoors < busy && far == 0.0);
 
         let mut m = map::schema::Map::default();
         m.buildings.push(map::schema::Building {
@@ -973,13 +997,15 @@ mod tests {
         });
         assert_eq!(nearest_water_dist(&wmap, [15.0, 5.0]), 0.0);
         assert!((nearest_water_dist(&wmap, [5.0, 5.0]) - 5.0).abs() < 1e-6);
-        let dawn = wildlife_ambient(10.0, 0.0, 1.6, false, &a.ambient).expect("dawn bird");
-        let noon = wildlife_ambient(45.0, 0.0, 1.6, false, &a.ambient).expect("noon bird");
+        let dawn = wildlife_ambient(10.0, 0.0, 1.6, false, 10.0, &a.ambient).expect("dawn bird");
+        let noon = wildlife_ambient(45.0, 0.0, 1.6, false, 10.0, &a.ambient).expect("noon bird");
+        let bare = wildlife_ambient(45.0, 0.0, 1.6, false, 200.0, &a.ambient).expect("bare plaza bird");
         assert_eq!(dawn.0, "bird");
         assert!(dawn.2[0] < noon.2[0], "dawn chorus should sing more frequently than midday");
-        assert_eq!(wildlife_ambient(-10.0, 0.0, 1.6, false, &a.ambient).map(|x| x.0), Some("cricket"));
-        assert!(wildlife_ambient(20.0, 0.8, 1.6, false, &a.ambient).is_none());
-        assert!(wildlife_ambient(20.0, 0.0, 100.0, false, &a.ambient).is_none());
+        assert!(noon.1 > bare.1 && noon.2[0] < bare.2[0], "nearby trees should boost birdsong gain and cadence");
+        assert_eq!(wildlife_ambient(-10.0, 0.0, 1.6, false, 10.0, &a.ambient).map(|x| x.0), Some("cricket"));
+        assert!(wildlife_ambient(20.0, 0.8, 1.6, false, 10.0, &a.ambient).is_none());
+        assert!(wildlife_ambient(20.0, 0.0, 100.0, false, 10.0, &a.ambient).is_none());
         let g = wind_gust(3.0, a.ambient.gust_depth);
         assert!(g > 0.5 && g < 1.5);
     }
