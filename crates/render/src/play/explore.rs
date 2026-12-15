@@ -98,15 +98,42 @@ pub struct Fog;
 #[derive(Component)]
 pub struct Icon(usize);
 
-/// the fog image over the big map, and its icons, under the minimap's inset
+#[derive(Clone, Copy)]
+enum MarkerStyle {
+    Badge,
+    Ruler,
+    Dot,
+}
+
+/// the fog image over the big map, and its high-contrast marker badges, under the minimap's inset
 pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFonts>, explored: Res<Explored>, inset: Query<Entity, Added<Inset>>, mut images: ResMut<Assets<Image>>) {
     let d = &defs.play;
+    let badge_fs = (defs.ui.font_size * 0.78).max(10.5) as f32;
     for e in &inset {
         let img = images.add(explored.image(d.fog_grey));
         commands.entity(e).with_children(|c| {
             c.spawn((ImageNode::new(img), Node { position_type: PositionType::Absolute, display: Display::None, ..default() }, Fog));
             for i in 0..d.icons {
-                c.spawn((Text::new(""), fonts.font_bold(defs.ui.font_size as f32), TextColor(crate::ui::text_color(&defs.ui)), Node { position_type: PositionType::Absolute, display: Display::None, ..default() }, ZIndex(1), Icon(i)));
+                c.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        width: Val::Px(18.0),
+                        height: Val::Px(18.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(Val::Px(1.5)),
+                        border_radius: BorderRadius::MAX,
+                        display: Display::None,
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba_u8(10, 14, 22, 228)),
+                    BorderColor::all(Color::WHITE),
+                    ZIndex(1),
+                    Icon(i),
+                ))
+                .with_children(|b| {
+                    b.spawn((Text::new(""), fonts.font_bold(badge_fs), TextColor(Color::WHITE)));
+                });
             }
         });
     }
@@ -127,8 +154,8 @@ pub fn update_fit(defs: Res<Defs>, play: Res<Play>, mut explored: ResMut<Explore
     }
 }
 
-/// the fog and the icons follow the minimap's current viewport
-#[allow(clippy::too_many_arguments)]
+/// the fog and the high-contrast icons follow the minimap's current viewport
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn follow(
     defs: Res<Defs>,
     play: Res<Play>,
@@ -137,7 +164,8 @@ pub fn follow(
     plan: Res<Plan>,
     mut images: ResMut<Assets<Image>>,
     mut fog: Query<(&mut Node, &ImageNode), (With<Fog>, Without<Icon>)>,
-    mut icons: Query<(&mut Node, &mut Text, &mut TextColor, &Icon), Without<Fog>>,
+    mut icons: Query<(&mut Node, &mut BackgroundColor, &mut BorderColor, &Children, &Icon), Without<Fog>>,
+    mut glyphs: Query<(&mut Text, &mut TextColor)>,
 ) {
     let d = &defs.play;
     let s = &play.rec.sim;
@@ -169,74 +197,84 @@ pub fn follow(
             }
         }
     }
-    // colour-coded icons: goal, followed body, kingdom seats (shown on both small minimap and big map;
-    // goal and home/contested seat clamp to the minimap edge so off-screen targets act as compass beacons);
-    // named viewpoints are shown only on the big map to keep the small minimap uncluttered
+    // high-contrast markers: seats/goal/followed as dark-backed circular badges with colored rim,
+    // rulers as bold star badges, and wildlife as crisp outlined kingdom-colored dots
     let col = |c: [u8; 3]| Color::srgb_u8(c[0], c[1], c[2]);
-    let mut marks: Vec<(String, [f64; 2], Color, bool)> = vec![];
+    let mut marks: Vec<(String, [f64; 2], Color, bool, MarkerStyle)> = vec![];
     if let Some(g) = &play.goal {
-        marks.push((d.icon_goal.clone(), g.p, col(d.cue_dropped), true));
+        marks.push((d.icon_goal.clone(), g.p, col(d.cue_dropped), true, MarkerStyle::Badge));
     }
     if let Some(a) = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f)) {
-        marks.push((d.icon_follow.clone(), a.body.p, Color::srgb_u8(110, 210, 255), true));
+        marks.push((d.icon_follow.clone(), a.body.p, Color::srgb_u8(110, 210, 255), true, MarkerStyle::Badge));
     }
     for k in 0..s.kingdoms.len() {
         if let Some(seat) = sim::kingdom::seat_of(&s.layer, k) {
             let contested = sim::kingdom::seat_contested(s, k).is_some();
             if my_kingdom == Some(k) {
                 let (icon, c) = if contested { (&d.icon_contested, d.cue_seat_contested) } else { (&d.icon_seat, d.cue_seat_ally) };
-                marks.push((icon.clone(), seat, col(c), true));
+                marks.push((icon.clone(), seat, col(c), true, MarkerStyle::Badge));
             } else if observer || explored.is_seen(seat) {
                 let (icon, c) = if contested { (&d.icon_contested, d.cue_seat_contested) } else { (&d.icon_rival_seat, d.cue_seat_rival) };
-                marks.push((icon.clone(), seat, col(c), contested));
+                marks.push((icon.clone(), seat, col(c), contested, MarkerStyle::Badge));
             }
         }
     }
     if plan.big {
-        // show awake wild animals on the big kingdom overview map (colour-coded by kingdom)
-        const PALETTE: [[u8; 3]; 8] = [
-            [110, 214, 134],
-            [238, 178, 86],
-            [120, 192, 244],
-            [226, 118, 212],
-            [238, 116, 102],
-            [178, 224, 96],
-            [144, 152, 242],
-            [240, 216, 128],
-        ];
         for a in s.agents.iter().filter(|a| a.present && !a.sheltered && a.den.is_some() && a.vitals.health > 0.0) {
             if !observer && !explored.is_seen(a.body.p) {
                 continue;
             }
-            let c = a.kingdom.map_or(defs.ui.text, |k| PALETTE[k % PALETTE.len()]);
-            let glyph = if a.society_role == sim::kingdom::SocietyRole::Ruler { "^" } else { "." };
-            marks.push((glyph.into(), a.body.p, col(c), false));
+            let c = a.kingdom.map_or_else(|| col(defs.ui.text), crate::ui::kingdom_color);
+            if a.society_role == sim::kingdom::SocietyRole::Ruler {
+                marks.push(("^".into(), a.body.p, c, false, MarkerStyle::Ruler));
+            } else {
+                marks.push((String::new(), a.body.p, c, false, MarkerStyle::Dot));
+            }
         }
         if let Some(v) = views.as_ref().filter(|v| v.show_markers()) {
-            marks.extend(v.list.iter().map(|v| (d.icon_view.clone(), [v.target[0], v.target[1]], crate::ui::COL_MUTED, false)));
+            marks.extend(v.list.iter().map(|v| (d.icon_view.clone(), [v.target[0], v.target[1]], crate::ui::COL_MUTED, false, MarkerStyle::Badge)));
         }
     }
-    let half_glyph = defs.ui.font_size * 0.45;
-    let pad = (half_glyph + 4.0).min(side * 0.45);
-    // extra top clearance on the small minimap so north-clamped beacons don't cover the "N" compass label
-    let top_pad = (pad + defs.ui.font_size + 4.0).min(side * 0.45);
-    for (mut n, mut t, mut tc, Icon(i)) in &mut icons {
+    let dark_bg = Color::srgba_u8(10, 14, 22, 232);
+    for (mut n, mut bg, mut br, children, Icon(i)) in &mut icons {
         match marks.get(*i) {
-            Some((glyph, p, colour, clamp_edge)) if k > 0.0 => {
+            Some((glyph, p, colour, clamp_edge, style)) if k > 0.0 => {
+                let size_px: f64 = match style {
+                    MarkerStyle::Badge => 18.0,
+                    MarkerStyle::Ruler => 15.0,
+                    MarkerStyle::Dot => 8.0,
+                };
+                let half = size_px * 0.5;
+                let pad = (half + 4.0).min(side * 0.45);
+                let top_pad = (pad + defs.ui.font_size + 6.0).min(side * 0.45);
                 let mut q = at(*p);
                 if !plan.big && *clamp_edge {
                     q[0] = q[0].clamp(pad, (side - pad).max(pad));
                     q[1] = q[1].clamp(top_pad, (side - pad).max(top_pad));
                 }
-                let (ql, qt) = (Val::Px((q[0] - half_glyph) as f32), Val::Px((q[1] - half_glyph) as f32));
-                if n.display != Display::Flex || n.left != ql || n.top != qt {
-                    (n.display, n.left, n.top) = (Display::Flex, ql, qt);
+                let (ql, qt, qs) = (Val::Px((q[0] - half) as f32), Val::Px((q[1] - half) as f32), Val::Px(size_px as f32));
+                if n.display != Display::Flex || n.left != ql || n.top != qt || n.width != qs || n.height != qs {
+                    (n.display, n.left, n.top, n.width, n.height) = (Display::Flex, ql, qt, qs, qs);
                 }
-                if t.0 != *glyph {
-                    t.0 = glyph.clone();
+                let (want_bg, want_br) = match style {
+                    MarkerStyle::Dot => (*colour, BorderColor::all(dark_bg)),
+                    MarkerStyle::Badge | MarkerStyle::Ruler => (dark_bg, BorderColor::all(*colour)),
+                };
+                if bg.0 != want_bg {
+                    bg.0 = want_bg;
                 }
-                if tc.0 != *colour {
-                    tc.0 = *colour;
+                if *br != want_br {
+                    *br = want_br;
+                }
+                for child in children.iter() {
+                    if let Ok((mut t, mut tc)) = glyphs.get_mut(child) {
+                        if t.0 != *glyph {
+                            t.0 = glyph.clone();
+                        }
+                        if tc.0 != *colour {
+                            tc.0 = *colour;
+                        }
+                    }
                 }
             }
             _ => {

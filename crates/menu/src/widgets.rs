@@ -331,7 +331,7 @@ pub fn input(
     mut focus: ResMut<Focus>,
     mut panels: Query<(&ComputedNode, &UiGlobalTransform, &mut ScrollPosition), With<ScrollPanel>>,
     mut widgets: Query<(&Widget, &ComputedNode, &UiGlobalTransform, &mut BorderColor, &mut BackgroundColor, Option<&mut Choice>, Option<&mut Field>, &Children), Without<ScrollPanel>>,
-    mut labels: Query<(&mut Text, Option<&Name>), With<Label>>,
+    mut labels: Query<(&mut Text, &mut TextColor, Option<&Name>), With<Label>>,
 ) {
     focus.pressed.clear();
     focus.chosen.clear();
@@ -499,20 +499,34 @@ pub fn input(
                 if press_enter {
                     focus.pressed.push(w.id.clone());
                 }
-                let disp = format!("{}_", f.text);
+                let (disp, col) = if f.text.is_empty() {
+                    ("|  Address or lat, lon...".to_string(), Color::srgba_u8(d.text[0], d.text[1], d.text[2], 185))
+                } else {
+                    (format!("{}|", f.text), rgb(d.text))
+                };
                 for c in children.iter() {
-                    if let Ok((mut t, _)) = labels.get_mut(c) {
+                    if let Ok((mut t, mut tc, _)) = labels.get_mut(c) {
                         if t.0 != disp {
                             t.0 = disp.clone();
+                        }
+                        if tc.0 != col {
+                            tc.0 = col;
                         }
                     }
                 }
             } else {
-                let disp = if f.text.is_empty() { "type an address or lat, lon...".to_string() } else { f.text.clone() };
+                let (disp, col) = if f.text.is_empty() {
+                    ("Address or lat, lon...".to_string(), rgb(d.muted_text))
+                } else {
+                    (f.text.clone(), rgb(d.text))
+                };
                 for c in children.iter() {
-                    if let Ok((mut t, _)) = labels.get_mut(c) {
+                    if let Ok((mut t, mut tc, _)) = labels.get_mut(c) {
                         if t.0 != disp {
                             t.0 = disp.clone();
+                        }
+                        if tc.0 != col {
+                            tc.0 = col;
                         }
                     }
                 }
@@ -522,7 +536,7 @@ pub fn input(
         }
         if let Some((opts, idx)) = shown {
             for c in children.iter() {
-                if let Ok((mut t, name)) = labels.get_mut(c) {
+                if let Ok((mut t, _, name)) = labels.get_mut(c) {
                     t.0 = match name {
                         Some(nm) => format_choice(nm.as_str(), &opts, idx),
                         None => opts.get(idx).cloned().unwrap_or_default(),

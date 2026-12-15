@@ -106,7 +106,11 @@ pub fn title(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
             }
             button(c, d, fonts, icons, "quit", "Quit", Icon::Quit, next());
             c.spawn(muted_text(d, fonts, "Arrows / Tab move  ·  Left / Right / Wheel cycle  ·  Enter select"));
-            c.spawn((text(d, fonts, &menu.status), StatusText));
+            c.spawn((
+                text(d, fonts, &menu.status),
+                Node { display: if menu.status.is_empty() { Display::None } else { Display::Flex }, ..default() },
+                StatusText,
+            ));
         });
     });
 }
@@ -117,11 +121,6 @@ pub fn run_lines(run: &Run, d: &MenuDef) -> String {
     let mut out = vec![run.title.clone()];
     out.extend(launch::summary(&launch::progress(&all)));
     out.extend(all.iter().rev().take(d.build_lines).rev().cloned());
-    out.push(match run.done {
-        None => "running".into(),
-        Some(true) => "done".into(),
-        Some(false) => "failed".into(),
-    });
     out.join("\n")
 }
 
@@ -131,8 +130,40 @@ pub struct RunText;
 pub fn run(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Icons, menu: &Menu, skyline: Handle<Image>) {
     commands.spawn((whole(), ImageNode::new(skyline), Root)).with_children(|r| {
         r.spawn(panel(d)).with_children(|c| {
-            c.spawn(section_heading(d, fonts, "BACKGROUND RUN"));
-            c.spawn((text(d, fonts, ""), RunText));
+            let (badge_lbl, badge_bg, badge_fg) = match menu.run.as_ref().map(|r| r.done) {
+                Some(None) => ("RUNNING", Color::srgba_u8(36, 72, 112, 230), Color::srgb_u8(116, 184, 248)),
+                Some(Some(true)) => ("DONE", Color::srgba_u8(28, 92, 58, 225), Color::srgb_u8(102, 208, 138)),
+                Some(Some(false)) => ("FAILED", Color::srgba_u8(126, 34, 38, 225), Color::srgb_u8(236, 92, 86)),
+                None => ("IDLE", Color::srgba_u8(42, 48, 58, 210), Color::srgb_u8(152, 166, 188)),
+            };
+            c.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|hdr| {
+                hdr.spawn(section_heading(d, fonts, "BACKGROUND RUN"));
+                hdr.spawn((
+                    Node {
+                        padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
+                        border_radius: BorderRadius::all(Val::Px(4.0)),
+                        ..default()
+                    },
+                    BackgroundColor(badge_bg),
+                ))
+                .with_children(|p| {
+                    p.spawn((Text::new(badge_lbl), fonts.font_bold((d.font_size * 0.72) as f32), TextColor(badge_fg)));
+                });
+            });
+            if menu.run.is_none() {
+                c.spawn(muted_text(d, fonts, "No build or scenario currently running."));
+            }
+            c.spawn((
+                text(d, fonts, ""),
+                Node { display: if menu.run.is_some() { Display::Flex } else { Display::None }, ..default() },
+                RunText,
+            ));
             let running = menu.run.as_ref().is_some_and(|r| r.done.is_none());
             if menu.run.as_ref().is_some_and(|r| r.done == Some(true) && r.out.is_some()) {
                 primary_button(c, d, fonts, icons, "play_built", "Play there", Icon::Play, 1);
@@ -141,20 +172,29 @@ pub fn run(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Icon
                 button(c, d, fonts, icons, "cancel", "Cancel", Icon::Quit, 2);
             }
             button(c, d, fonts, icons, "back", if running { "Cancel & back (Esc)" } else { "Back (Esc)" }, Icon::Back, 3);
-            c.spawn((text(d, fonts, &menu.status), StatusText));
+            c.spawn((
+                text(d, fonts, &menu.status),
+                Node { display: if menu.status.is_empty() { Display::None } else { Display::Flex }, ..default() },
+                StatusText,
+            ));
         });
     });
 }
 
 /// keeps live status text updated on the title and run screens and follows background runs
+#[allow(clippy::type_complexity)]
 pub fn follow(
     d: Res<MenuDef>,
     mut menu: ResMut<Menu>,
-    mut run_texts: Query<&mut Text, (With<RunText>, Without<StatusText>)>,
-    mut status_texts: Query<&mut Text, (With<StatusText>, Without<RunText>)>,
+    mut run_texts: Query<(&mut Node, &mut Text), (With<RunText>, Without<StatusText>)>,
+    mut status_texts: Query<(&mut Node, &mut Text), (With<StatusText>, Without<RunText>)>,
 ) {
     if matches!(menu.screen, Screen::Title | Screen::Run) {
-        for mut t in &mut status_texts {
+        let want_disp = if menu.status.is_empty() { Display::None } else { Display::Flex };
+        for (mut n, mut t) in &mut status_texts {
+            if n.display != want_disp {
+                n.display = want_disp;
+            }
             if t.0 != menu.status {
                 t.0 = menu.status.clone();
             }
@@ -170,7 +210,10 @@ pub fn follow(
         menu.dirty = true;
     }
     let s = run_lines(r, &d);
-    for mut t in &mut run_texts {
+    for (mut n, mut t) in &mut run_texts {
+        if n.display != Display::Flex {
+            n.display = Display::Flex;
+        }
         if t.0 != s {
             t.0 = s.clone();
         }

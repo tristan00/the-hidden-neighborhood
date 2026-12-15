@@ -1,16 +1,22 @@
 //! The reach overlay and roster ledger (GAM312), on the reach key: where the player's body can get
 //! from where it stands, by the game's own rules (game/route/reach.rs: the walk grid's parts joined
 //! by the route links the body can use), each route node marked reached or not by what it stands
-//! on (ground, roof, fence top, tree); and a ledger of every body of the game (game/body.rs): its
-//! mass-free measures (squeeze, hop, take-off jump, drop), what it climbs, and how much of the map
-//! it reaches from the player's place (ground m2, roofs). Built when the key is first pressed.
+//! on (ground, roof, fence top, tree); and a structured reachability ledger of the game's bodies.
+//! Built when the key is first pressed.
 
 use super::Play;
 use crate::camera::to_bevy;
 use crate::defs::Defs;
 use crate::ui::settings::Settings;
+use crate::ui::{
+    card_border, panel_bg, scroll_node, set_bc, set_bg, set_disp, set_tc, set_text, text_color,
+    COL_ACCENT, COL_DIVIDER, COL_MUTED, COL_ROW_SELECTED, RADIUS_CARD,
+};
 use anyhow::Result;
+use bevy::ecs::system::SystemParam;
+use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
+use bevy::ui::UiGlobalTransform;
 use game::grid::pass::Walker;
 use game::grid::Grid;
 use game::route::reach::Reach;
@@ -18,16 +24,31 @@ use map::game::GameLayer;
 use map::schema::Map;
 use std::collections::{BTreeMap, BTreeSet};
 
+const MAX_REACH_ROWS: usize = 16;
+
+#[derive(Clone, Debug)]
+pub struct ReachEntry {
+    pub name: String,
+    pub is_player: bool,
+    pub is_local: bool,
+    pub stats: String,
+    pub detail: String,
+}
+
 #[derive(Resource, Default)]
 pub struct Overlay {
     pub on: bool,
     /// per route node: reached by the player's body
     pub nodes: Vec<(Vec3, String, bool)>,
-    pub ledger: Vec<String>,
+    pub entries: Vec<ReachEntry>,
 }
 
-#[derive(Component)]
-pub struct Ledger;
+#[derive(Resource)]
+pub struct LedgerHandles {
+    root: Entity,
+    close_hint: Entity,
+    rows: [(Entity, Entity, Entity, Entity); MAX_REACH_ROWS],
+}
 
 /// one body's reach from a point: the route nodes it reaches, the ground cells, the roofs
 pub struct Reached {
@@ -40,11 +61,29 @@ pub fn reached(map: &Map, layer: &GameLayer, g: &Grid, private: &[bool], b: &gam
     let route = &layer.route;
     let w = Walker::new(g, b, map, private);
     let mut r = Reach::new(&w, route, snap);
-    let Some(start) = game::path::nearest(&w, from, snap).and_then(|k| r.of_cell(k)) else { return Reached { nodes: vec![false; route.nodes.len()], cells: 0, roofs: 0 } };
+    let Some(start) = game::path::nearest(&w, from, snap).and_then(|k| r.of_cell(k)) else {
+        return Reached { nodes: vec![false; route.nodes.len()], cells: 0, roofs: 0 };
+    };
     let nodes: Vec<bool> = (0..route.nodes.len()).map(|n| r.of_node(n) == start).collect();
     let cells = (0..g.f.len()).filter(|k| r.of_cell(*k) == Some(start)).count();
     let roofs: BTreeSet<&str> = route.nodes.iter().zip(&nodes).filter(|(n, on)| **on && n.kind == "roof").map(|(n, _)| n.from.as_str()).collect();
     Reached { nodes, cells, roofs: roofs.len() }
+}
+
+fn format_area(m2: f64) -> String {
+    if m2 >= 10_000.0 {
+        format!("{:.1}k m²", m2 / 1000.0)
+    } else {
+        format!("{m2:.0} m²")
+    }
+}
+
+fn title_species(raw: &str) -> String {
+    let mut s = raw.replace('_', " ");
+    if let Some(first) = s.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    s
 }
 
 fn build(play: &Play, kind: &str) -> Result<Overlay> {
@@ -56,98 +95,222 @@ fn build(play: &Play, kind: &str) -> Result<Overlay> {
     let snap = game::path::pd()?.snap;
     let bodies = game::body::all()?;
     let cell_m2 = g.f.cell * g.f.cell;
-    let mut ledger = vec![];
+    let local: BTreeSet<String> = layer.species.iter().filter(|sp| sp.present).map(|sp| sp.species.clone()).collect();
+    let mut entries = vec![];
     let mut mine = None;
     for (name, b) in &bodies {
         let r = reached(map, layer, &g, &private, b, from, snap);
-        ledger.push(format!(
-            "{name}: squeeze {:.2} m, hop {:.2} m, jump {:.1} m, drop {:.1} m, climbs {} -> ground {:.0} m2, {} roofs",
-            b.width,
-            b.hop,
-            b.jump,
-            b.drop,
-            if b.climbs.is_empty() { "nothing".into() } else { b.climbs.join(", ") },
-            r.cells as f64 * cell_m2,
-            r.roofs
-        ));
-        if name == kind || sim::mind::traits::kind_for(name).as_deref() == Some(kind) {
+        let is_player = name == kind || sim::mind::traits::kind_for(name).as_deref() == Some(kind);
+        let is_local = is_player || name == sim::mind::traits::PERSON || local.contains(name);
+        let climbs = if b.climbs.is_empty() { "none".into() } else { b.climbs.join(", ") };
+        let label = if is_player { format!("{}  (you)", title_species(name)) } else { title_species(name) };
+        entries.push(ReachEntry {
+            name: label,
+            is_player,
+            is_local,
+            stats: format!("{}  ·  {} roofs", format_area(r.cells as f64 * cell_m2), r.roofs),
+            detail: format!("squeeze {:.2} m · hop {:.2} m · jump {:.1} m · drop {:.1} m · climbs {climbs}", b.width, b.hop, b.jump, b.drop),
+        });
+        if is_player {
             mine = Some(r);
         }
     }
+    // sort player first, then local species present on this map, then other global species
+    entries.sort_by(|a, b| (!a.is_player, !a.is_local, &a.name).cmp(&(!b.is_player, !b.is_local, &b.name)));
     let mine = mine.ok_or_else(|| anyhow::anyhow!("no body {kind} in defs/game"))?;
     let nodes = layer.route.nodes.iter().zip(mine.nodes).map(|(n, on)| (to_bevy([n.p[0], n.p[1], n.z]), n.kind.clone(), on)).collect();
-    Ok(Overlay { on: true, nodes, ledger })
+    Ok(Overlay { on: true, nodes, entries })
 }
 
 pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFonts>) {
     let d = &defs.ui;
     let m = Val::Px(d.margin as f32);
     let b = UiRect::all(Val::Px(d.border_px as f32));
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: m,
-            bottom: m,
-            max_width: Val::Px(460.0),
-            padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
-            border: b,
-            border_radius: BorderRadius::all(Val::Px(crate::ui::RADIUS_CARD)),
-            display: Display::None,
-            ..default()
-        },
-        crate::ui::card_border(d),
-        crate::ui::panel_bg(d),
-        Text::new(""),
-        fonts.font_regular((d.font_size - 1.5).max(11.5) as f32),
-        TextColor(crate::ui::text_color(d)),
-        GlobalZIndex(crate::ui::Z_HUD),
-        Ledger,
-    ));
+    let fs = d.font_size as f32;
+    let mut close_hint = Entity::PLACEHOLDER;
+    let mut rows = [(Entity::PLACEHOLDER, Entity::PLACEHOLDER, Entity::PLACEHOLDER, Entity::PLACEHOLDER); MAX_REACH_ROWS];
+    let legend_keys = [("ground", "Ground"), ("indoor", "Indoor"), ("roof", "Roof"), ("fence_top", "Fence"), ("tree", "Tree"), ("drain", "Drain")];
+
+    let root = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: m,
+                bottom: m,
+                width: Val::Px(436.0),
+                max_height: Val::Px(480.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(6.0),
+                padding: UiRect::axes(Val::Px(14.0), Val::Px(12.0)),
+                border: b,
+                border_radius: BorderRadius::all(Val::Px(RADIUS_CARD)),
+                overflow: Overflow::scroll_y(),
+                display: Display::None,
+                ..default()
+            },
+            card_border(d),
+            panel_bg(d),
+            ScrollPosition::default(),
+            GlobalZIndex(crate::ui::Z_HUD),
+        ))
+        .with_children(|card| {
+            card.spawn((
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::Center,
+                    padding: UiRect::bottom(Val::Px(6.0)),
+                    border: UiRect::bottom(Val::Px(1.0)),
+                    ..default()
+                },
+                BorderColor::all(COL_DIVIDER),
+            ))
+            .with_children(|hdr| {
+                hdr.spawn((Text::new("Reachability"), fonts.font_bold(fs + 1.5), TextColor(COL_ACCENT)));
+                close_hint = hdr.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(COL_MUTED))).id();
+            });
+            // 3D route plate colour legend
+            card.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
+                column_gap: Val::Px(10.0),
+                row_gap: Val::Px(3.0),
+                margin: UiRect::bottom(Val::Px(2.0)),
+                ..default()
+            })
+            .with_children(|leg| {
+                for (key, lbl) in legend_keys {
+                    let c = defs.play.reach_colours.get(key).copied().unwrap_or([0.8; 3]);
+                    leg.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(4.0), ..default() })
+                        .with_children(|item| {
+                            item.spawn((
+                                Node { width: Val::Px(7.0), height: Val::Px(7.0), border_radius: BorderRadius::MAX, ..default() },
+                                BackgroundColor(Color::srgb(c[0], c[1], c[2])),
+                            ));
+                            item.spawn((Text::new(lbl), fonts.font_regular((fs - 2.5).max(10.5)), TextColor(COL_MUTED)));
+                        });
+                }
+            });
+            for slot in &mut rows {
+                let mut name_e = Entity::PLACEHOLDER;
+                let mut stats_e = Entity::PLACEHOLDER;
+                let mut detail_e = Entity::PLACEHOLDER;
+                let row_e = card
+                    .spawn((
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(2.0),
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
+                            border: UiRect::left(Val::Px(3.0)),
+                            border_radius: BorderRadius::all(Val::Px(5.0)),
+                            display: Display::None,
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba_u8(24, 32, 44, 150)),
+                        BorderColor::all(Color::NONE),
+                    ))
+                    .with_children(|r| {
+                        r.spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::SpaceBetween,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        })
+                        .with_children(|top| {
+                            name_e = top.spawn((Text::new(""), fonts.font_bold((fs - 1.5).max(11.5)), TextColor(text_color(d)))).id();
+                            stats_e = top.spawn((Text::new(""), fonts.font_bold((fs - 2.0).max(11.0)), TextColor(COL_ACCENT))).id();
+                        });
+                        detail_e = r.spawn((Text::new(""), fonts.font_regular((fs - 2.5).max(10.5)), TextColor(COL_MUTED))).id();
+                    })
+                    .id();
+                *slot = (row_e, name_e, stats_e, detail_e);
+            }
+        })
+        .id();
+    commands.insert_resource(LedgerHandles { root, close_hint, rows });
+}
+
+#[derive(SystemParam)]
+pub struct ReachCtx<'w, 's> {
+    input: Res<'w, ButtonInput<KeyCode>>,
+    scroll: Res<'w, AccumulatedMouseScroll>,
+    settings: Res<'w, Settings>,
+    help: Option<Res<'w, crate::ui::hud::Help>>,
+    hud_visible: Option<Res<'w, crate::ui::hud::HudVisible>>,
+    plan: Option<Res<'w, crate::ui::minimap::Plan>>,
+    defs: Res<'w, Defs>,
+    play: Res<'w, Play>,
+    handles: Res<'w, LedgerHandles>,
+    windows: Query<'w, 's, &'static Window>,
+    panel_geo: Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform)>,
+    time: Res<'w, Time<Real>>,
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn keys(
-    input: Res<ButtonInput<KeyCode>>,
-    settings: Res<Settings>,
-    help: Option<Res<crate::ui::hud::Help>>,
-    hud_visible: Option<Res<crate::ui::hud::HudVisible>>,
-    plan: Option<Res<crate::ui::minimap::Plan>>,
-    defs: Res<Defs>,
-    play: Res<Play>,
+    ctx: ReachCtx,
     mut overlay: ResMut<Overlay>,
-    mut ledger: Query<(&mut Node, &mut Text), With<Ledger>>,
+    mut scroll_pos: Query<&mut ScrollPosition>,
+    mut nodes: Query<&mut Node>,
+    mut texts: Query<&mut Text>,
+    mut text_colors: Query<&mut TextColor>,
+    mut bgs: Query<&mut BackgroundColor>,
+    mut borders: Query<&mut BorderColor>,
     mut notice: ResMut<crate::ui::hud::Notice>,
     mut sound: MessageWriter<crate::audio::Play>,
-    time: Res<Time<Real>>,
 ) {
-    let modal = crate::ui::modal_open(&settings, help.as_deref()) || play.blocking_overlay();
-    if !modal && settings.keys.get("reach").is_some_and(|k| input.just_pressed(*k)) {
+    let settings = &ctx.settings;
+    let help = ctx.help.as_deref();
+    let hud_visible = ctx.hud_visible.as_deref();
+    let plan = ctx.plan.as_deref();
+    let defs = &ctx.defs;
+    let play = &ctx.play;
+    let handles = &ctx.handles;
+    let modal = crate::ui::modal_open(settings, help) || plan.is_some_and(|p| p.big) || play.blocking_overlay();
+    if !modal && settings.keys.get("reach").is_some_and(|k| ctx.input.just_pressed(*k)) {
         if overlay.on {
             overlay.on = false;
             sound.write(crate::audio::Play::ui("ui_close"));
         } else {
             let kind = play.rec.sim.player.map(|i| play.rec.sim.agents[i].body.t.kind.clone()).unwrap_or_default();
-            match build(&play, &kind) {
+            match build(play, &kind) {
                 Ok(o) => {
                     *overlay = o;
                     sound.write(crate::audio::Play::ui("ui_open"));
                 }
                 Err(e) => {
                     sound.write(crate::audio::Play::ui("ui_deny"));
-                    *notice = crate::ui::hud::Notice { text: format!("no reach: {e:#}"), until: time.elapsed_secs_f64() + defs.ui.notice_s };
+                    *notice = crate::ui::hud::Notice { text: format!("no reach: {e:#}"), until: ctx.time.elapsed_secs_f64() + defs.ui.notice_s };
                 }
             }
         }
     }
-    let show = overlay.on && !crate::ui::hud_suppressed(hud_visible.as_deref(), &settings, help.as_deref(), plan.as_deref(), Some(&play));
-    let body = if show { overlay.ledger.join("\n") } else { String::new() };
-    for (mut n, mut t) in &mut ledger {
-        let want = if show { Display::Flex } else { Display::None };
-        if n.display != want {
-            n.display = want;
+    let show = overlay.on && !crate::ui::hud_suppressed(hud_visible, settings, help, plan, Some(play));
+    set_disp(&mut nodes, handles.root, if show { Display::Flex } else { Display::None });
+    if !show {
+        return;
+    }
+    if ctx.scroll.delta.y != 0.0 {
+        let cursor = ctx.windows.iter().next().and_then(|w| w.physical_cursor_position());
+        if let (Ok((pn, pat)), Ok(mut sp)) = (ctx.panel_geo.get(handles.root), scroll_pos.get_mut(handles.root)) {
+            scroll_node(cursor, &ctx.scroll, pn, pat, &mut sp);
         }
-        if t.0 != body {
-            t.0 = body.clone();
+    }
+    set_text(&mut texts, handles.close_hint, &format!("{} / Esc closes", settings.label("reach")));
+    let norm = text_color(&defs.ui);
+    for (idx, &(row_e, name_e, stats_e, detail_e)) in handles.rows.iter().enumerate() {
+        match overlay.entries.get(idx) {
+            Some(e) => {
+                set_disp(&mut nodes, row_e, Display::Flex);
+                set_bg(&mut bgs, row_e, if e.is_player { COL_ROW_SELECTED } else { Color::srgba_u8(24, 32, 44, 150) });
+                set_bc(&mut borders, row_e, if e.is_player { COL_ACCENT } else { Color::NONE });
+                set_text(&mut texts, name_e, &e.name);
+                set_tc(&mut text_colors, name_e, if e.is_local { norm } else { COL_MUTED });
+                set_text(&mut texts, stats_e, &e.stats);
+                set_tc(&mut text_colors, stats_e, if e.is_player { COL_ACCENT } else if e.is_local { Color::srgb_u8(186, 204, 224) } else { COL_MUTED });
+                set_text(&mut texts, detail_e, &e.detail);
+            }
+            None => set_disp(&mut nodes, row_e, Display::None),
         }
     }
 }

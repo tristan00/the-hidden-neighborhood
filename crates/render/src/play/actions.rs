@@ -1,17 +1,22 @@
 //! The player's keys in a play run (GAM300, GAM303): the action slots (use, knock, carry, call,
 //! swipe) and jump, drop and skip become sim commands for the next tick; sneak is held or toggled;
-//! pause stops the sim's clock; save writes the run's log (a save is the log: loading replays it,
-//! sim/replay/log.rs) and the explored map to a slot beside the map; load resumes the newest save.
-//! Every key is a binding of defs/render/controls.toml, rebound on the settings screen.
+//! pause opens the interactive Pause/Death modal (keyboard or mouse); save writes the run's log
+//! (a save is the log: loading replays it, sim/replay/log.rs) and the explored map to a slot beside
+//! the map; load resumes the newest save. Every key is a binding of defs/render/controls.toml.
 
 use super::explore::Explored;
-use super::Play;
+use super::overlay::{PauseCard, PauseRow};
+use super::{pause_items, PauseItem, Play};
 use crate::audio;
 use crate::defs::Defs;
 use crate::ui::hud::Notice;
 use crate::ui::marks::MapDir;
-use crate::ui::settings::Settings;
+use crate::ui::minimap::Plan;
+use crate::ui::settings::{node_hovered, Settings};
+use bevy::app::AppExit;
 use bevy::prelude::*;
+use bevy::ui::UiGlobalTransform;
+use bevy::window::PrimaryWindow;
 use sim::act::Command;
 use sim::replay::log;
 
@@ -41,54 +46,165 @@ pub fn saves(dir: &MapDir, defs: &Defs) -> std::path::PathBuf {
     dir.0.join(&defs.play.saves)
 }
 
-#[allow(clippy::too_many_arguments)]
+fn do_save(
+    play: &Play,
+    explored: &Explored,
+    folder: &std::path::Path,
+    defs: &Defs,
+    now: f64,
+    notice: &mut Notice,
+    sound: &mut MessageWriter<audio::Play>,
+) {
+    let slot = log::slot(folder, &defs.play.quick_slot);
+    let wrote = std::fs::create_dir_all(folder)
+        .map_err(anyhow::Error::from)
+        .and_then(|_| play.rec.save(&slot))
+        .and_then(|_| explored.save(&slot.with_extension(&defs.play.fog_ext)));
+    sound.write(audio::Play::ui(if wrote.is_ok() { "save_ok" } else { "ui_deny" }));
+    *notice = Notice {
+        text: match wrote {
+            Ok(()) => format!("Saved {}", defs.play.quick_slot),
+            Err(e) => format!("Not saved: {e:#}"),
+        },
+        until: now + defs.ui.notice_s,
+    };
+}
+
+fn do_load(
+    play: &mut Play,
+    explored: &mut Explored,
+    folder: &std::path::Path,
+    defs: &Defs,
+    now: f64,
+    notice: &mut Notice,
+    sound: &mut MessageWriter<audio::Play>,
+) {
+    let loaded = load(play, explored, folder, None, &defs.play.fog_ext);
+    if loaded.is_ok() {
+        play.paused = false;
+    }
+    sound.write(audio::Play::ui(if loaded.is_ok() { "save_ok" } else { "ui_deny" }));
+    *notice = Notice {
+        text: match loaded {
+            Ok(name) => format!("Loaded {name}"),
+            Err(e) => format!("Not loaded: {e:#}"),
+        },
+        until: now + defs.ui.notice_s,
+    };
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn keys(
     input: Res<ButtonInput<KeyCode>>,
-    settings: Res<Settings>,
-    help: Option<Res<crate::ui::hud::Help>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    mut settings: ResMut<Settings>,
+    mut help: Option<ResMut<crate::ui::hud::Help>>,
+    plan: Option<Res<Plan>>,
     defs: Res<Defs>,
     dir: Res<MapDir>,
     time: Res<Time<Real>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    pause_rows_q: Query<(&PauseRow, &ComputedNode, &UiGlobalTransform)>,
+    pause_card_q: Query<(&ComputedNode, &UiGlobalTransform), (With<PauseCard>, Without<PauseRow>)>,
     mut play: ResMut<Play>,
     mut explored: ResMut<Explored>,
     mut notice: ResMut<Notice>,
     mut sound: MessageWriter<audio::Play>,
+    mut exit: MessageWriter<AppExit>,
 ) {
+    let play = &mut *play;
+    let opened_now = std::mem::take(&mut play.pause_opened_frame);
     if crate::ui::modal_open(&settings, help.as_deref()) {
         return;
     }
+    let now = time.elapsed_secs_f64();
     let pressed = |a: &str| settings.keys.get(a).is_some_and(|k| input.just_pressed(*k));
     let held = |a: &str| settings.keys.get(a).is_some_and(|k| input.pressed(*k));
-    let play = &mut *play;
-    let mut say = |text: String| *notice = Notice { text, until: time.elapsed_secs_f64() + defs.ui.notice_s };
     let dead = play.dead();
-    if !dead && pressed("pause") {
-        play.paused = !play.paused;
-        sound.write(audio::Play::ui(if play.paused { "ui_open" } else { "ui_close" }));
-    }
     let folder = saves(&dir, &defs);
+
+    if !dead && !opened_now && pressed("pause") {
+        play.paused = !play.paused;
+        if play.paused {
+            play.pause_sel = 0;
+        }
+        sound.write(audio::Play::ui(if play.paused { "ui_open" } else { "ui_close" }));
+        return;
+    }
     if !dead && pressed("save") {
-        let slot = log::slot(&folder, &defs.play.quick_slot);
-        let wrote = std::fs::create_dir_all(&folder).map_err(anyhow::Error::from).and_then(|_| play.rec.save(&slot)).and_then(|_| explored.save(&slot.with_extension(&defs.play.fog_ext)));
-        sound.write(audio::Play::ui(if wrote.is_ok() { "save_ok" } else { "ui_deny" }));
-        say(match wrote {
-            Ok(()) => format!("saved {}", slot.display()),
-            Err(e) => format!("not saved: {e:#}"),
-        });
+        do_save(play, &explored, &folder, &defs, now, &mut notice, &mut sound);
+        return;
     }
     if pressed("load") {
-        let loaded = load(play, &mut explored, &folder, None, &defs.play.fog_ext);
-        if loaded.is_ok() {
-            play.paused = false;
-        }
-        sound.write(audio::Play::ui(if loaded.is_ok() { "save_ok" } else { "ui_deny" }));
-        say(match loaded {
-            Ok(name) => format!("loaded {name}"),
-            Err(e) => format!("not loaded: {e:#}"),
-        });
+        do_load(play, &mut explored, &folder, &defs, now, &mut notice, &mut sound);
         return;
     }
     if play.blocking_overlay() {
+        if opened_now {
+            return;
+        }
+        let items = pause_items(dead);
+        let n = items.len();
+        play.pause_sel = play.pause_sel.min(n.saturating_sub(1));
+        if input.just_pressed(KeyCode::ArrowDown) {
+            play.pause_sel = (play.pause_sel + 1) % n;
+            sound.write(audio::Play::ui_soft("ui_tick", 0.55));
+        } else if input.just_pressed(KeyCode::ArrowUp) {
+            play.pause_sel = (play.pause_sel + n - 1) % n;
+            sound.write(audio::Play::ui_soft("ui_tick", 0.55));
+        }
+        let cursor = windows.single().ok().and_then(|w| w.physical_cursor_position());
+        let mut chosen: Option<PauseItem> = None;
+        if buttons.just_pressed(MouseButton::Left) {
+            let mut hit_row = false;
+            for (PauseRow(idx), node, at) in &pause_rows_q {
+                if node.size.y > 0.0 && node_hovered(cursor, node, at) {
+                    if let Some(&item) = items.get(*idx) {
+                        play.pause_sel = *idx;
+                        chosen = Some(item);
+                        hit_row = true;
+                        break;
+                    }
+                }
+            }
+            if !hit_row && !dead && cursor.is_some() {
+                let over_card = pause_card_q.iter().any(|(cn, at)| cn.size.x > 0.0 && cn.size.y > 0.0 && node_hovered(cursor, cn, at));
+                if !over_card {
+                    chosen = Some(PauseItem::Resume);
+                }
+            }
+        } else if input.just_pressed(KeyCode::Enter) || input.just_pressed(KeyCode::Space) {
+            chosen = items.get(play.pause_sel).copied();
+        }
+        if let Some(item) = chosen {
+            match item {
+                PauseItem::Resume => {
+                    play.paused = false;
+                    sound.write(audio::Play::ui("ui_close"));
+                }
+                PauseItem::Save => do_save(play, &explored, &folder, &defs, now, &mut notice, &mut sound),
+                PauseItem::Load => do_load(play, &mut explored, &folder, &defs, now, &mut notice, &mut sound),
+                PauseItem::Controls => {
+                    if let Some(h) = help.as_mut() {
+                        h.0 = true;
+                        sound.write(audio::Play::ui("ui_open"));
+                    }
+                }
+                PauseItem::Settings => {
+                    settings.open = true;
+                    settings.confirm_reset = false;
+                    let total = settings.row_count();
+                    settings.keep_visible(total, defs.ui.settings_visible.max(1));
+                    sound.write(audio::Play::ui("ui_open"));
+                }
+                PauseItem::Quit => {
+                    exit.write(AppExit::Success);
+                }
+            }
+        }
+        return;
+    }
+    if plan.is_some_and(|p| p.big) {
         return;
     }
     if pressed("sneak_toggle") {
@@ -110,7 +226,7 @@ pub fn keys(
                     }
                     None => {
                         sound.write(audio::Play::ui("ui_deny"));
-                        say(format!("nothing to {slot} here"));
+                        *notice = Notice { text: format!("Nothing to {slot} here"), until: now + defs.ui.notice_s };
                     }
                 }
             }

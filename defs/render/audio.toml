@@ -101,7 +101,10 @@ layer = [{ wave = "noise", freq = [800.0, 5000.0], length = 0.2, attack = 0.05, 
 layer = [{ wave = "noise", freq = [9000.0, 8000.0], length = 0.6, attack = 0.02, decay = 0.4, gain = 0.4 }]
 
 [sound.step]
-layer = [{ wave = "noise", freq = [900.0, 400.0], length = 0.1, attack = 0.002, decay = 0.025, gain = 0.4 }]
+layer = [
+    { wave = "sine", freq = [95.0, 52.0], length = 0.055, attack = 0.002, decay = 0.016, gain = 0.24 },
+    { wave = "noise", freq = [950.0, 420.0], length = 0.095, attack = 0.002, decay = 0.024, gain = 0.36 },
+]
 
 [sound.jump]
 layer = [
@@ -167,18 +170,21 @@ layer = [
 
 [sound.bird_a]
 layer = [
-    { wave = "sine", freq = [2600.0, 3900.0], length = 0.095, attack = 0.008, decay = 0.04, gain = 0.26 },
-    { wave = "sine", freq = [3850.0, 2850.0], delay = 0.085, length = 0.12, attack = 0.008, decay = 0.05, gain = 0.24 },
+    { wave = "sine", freq = [2550.0, 3850.0], length = 0.09, attack = 0.008, decay = 0.038, gain = 0.24 },
+    { wave = "sine", freq = [3800.0, 2750.0], delay = 0.082, length = 0.115, attack = 0.008, decay = 0.048, gain = 0.22 },
+    { wave = "sine", freq = [2950.0, 4200.0], delay = 0.195, length = 0.075, attack = 0.006, decay = 0.032, gain = 0.18 },
 ]
 
 [sound.bird_b]
 layer = [
-    { wave = "sine", freq = [3100.0, 4400.0], length = 0.08, attack = 0.006, decay = 0.032, gain = 0.24 },
-    { wave = "sine", freq = [3300.0, 4650.0], delay = 0.09, length = 0.095, attack = 0.006, decay = 0.038, gain = 0.23 },
+    { wave = "sine", freq = [3100.0, 4450.0], length = 0.078, attack = 0.006, decay = 0.032, gain = 0.22 },
+    { wave = "sine", freq = [3350.0, 4700.0], delay = 0.088, length = 0.092, attack = 0.006, decay = 0.036, gain = 0.21 },
+    { wave = "sine", freq = [4650.0, 3550.0], delay = 0.18, length = 0.085, attack = 0.005, decay = 0.034, gain = 0.16 },
 ]
 
 [sound.cricket]
 layer = [
-    { wave = "sine", freq = [4200.0, 4150.0], length = 0.06, attack = 0.004, decay = 0.024, gain = 0.18 },
-    { wave = "sine", freq = [4250.0, 4180.0], delay = 0.08, length = 0.065, attack = 0.004, decay = 0.026, gain = 0.17 },
+    { wave = "sine", freq = [4200.0, 4150.0], length = 0.052, attack = 0.004, decay = 0.022, gain = 0.17 },
+    { wave = "sine", freq = [4260.0, 4190.0], delay = 0.068, length = 0.054, attack = 0.004, decay = 0.022, gain = 0.16 },
+    { wave = "sine", freq = [4220.0, 4140.0], delay = 0.138, length = 0.058, attack = 0.004, decay = 0.024, gain = 0.15 },
 ]

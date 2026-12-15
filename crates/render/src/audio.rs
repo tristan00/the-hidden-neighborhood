@@ -262,6 +262,15 @@ pub fn listener_altitude(cam: &crate::camera::Cam, eye_z: f64) -> f64 {
     }
 }
 
+/// apparent wind speed (m/s) contributed by camera airspeed in free-flight mode
+pub fn airspeed_wind(vel: [f64; 3], mode: crate::camera::Mode, top: bool) -> f64 {
+    if mode != crate::camera::Mode::Fly || top {
+        return 0.0;
+    }
+    let speed = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
+    (speed * 0.28).clamp(0.0, 12.0)
+}
+
 /// target (wind, rain) ambient bed gains (0..=1) from weather, height over ground, and indoor state
 pub fn ambient_gains(wind_ms: f64, wet: f64, altitude_m: f64, indoor: bool, a: &AmbientDef) -> (f32, f32) {
     let wind_share = (wind_ms.max(0.0) / a.wind_ref_ms.max(f64::EPSILON)).clamp(0.0, 1.0);
@@ -491,8 +500,14 @@ impl Play {
     }
 }
 
-/// coalesces same-frame sound triggers by `(name, is_ui)`, keeping the loudest instance so a faint
-/// distant sound can never suppress a loud nearby cue of the same name
+/// marker for active one-shot world sound entities so simultaneous voices stay bounded
+#[derive(Component)]
+struct WorldVoice;
+
+const MAX_WORLD_VOICES: usize = 14;
+
+/// coalesces same-frame sound triggers by `(name, is_ui)`, keeping the loudest instance and sorting
+/// loudest-first so quiet distant sounds never starve loud nearby cues under the voice cap
 pub fn coalesce_plays(msgs: impl IntoIterator<Item = Play>) -> Vec<Play> {
     let mut best: BTreeMap<(String, bool), Play> = BTreeMap::new();
     for msg in msgs {
@@ -505,7 +520,9 @@ pub fn coalesce_plays(msgs: impl IntoIterator<Item = Play>) -> Vec<Play> {
             _ => {}
         }
     }
-    best.into_values().collect()
+    let mut out: Vec<Play> = best.into_values().collect();
+    out.sort_by(|a, b| b.gain.total_cmp(&a.gain));
+    out
 }
 
 fn build(mut commands: Commands, defs: Res<Defs>, mut assets: ResMut<Assets<Synth>>, mut sounds: ResMut<Sounds>) {
@@ -544,18 +561,23 @@ fn play(
     defs: Res<Defs>,
     settings: Res<Settings>,
     time: Res<Time<Real>>,
+    voices: Query<(), With<WorldVoice>>,
     mut cd: ResMut<Cooldowns>,
     mut commands: Commands,
 ) {
     let master = settings.volume.clamp(0.0, 1.0) as f32;
     let now = time.elapsed_secs_f64();
     let batch = coalesce_plays(msgs.read().cloned());
+    let mut active_world = voices.iter().count();
     for msg in batch {
         let vol = (master * msg.gain).clamp(0.0, 1.0);
         if vol <= 0.0 {
             continue;
         }
         let is_ui = !msg.jitter;
+        if !is_ui && active_world >= MAX_WORLD_VOICES {
+            continue;
+        }
         // UI feedback uses a tighter cooldown so held-key navigation repeat never stutters
         let gap = if is_ui { defs.audio.cooldown_s * 0.5 } else { defs.audio.cooldown_s };
         let cd_key = (msg.name.clone(), is_ui);
@@ -567,7 +589,11 @@ fn play(
                 cd.last.insert(cd_key, now);
                 cd.counter = cd.counter.wrapping_add(1);
                 let speed = if msg.jitter { pitch_speed(cd.counter, defs.audio.pitch_jitter) } else { 1.0 };
-                commands.spawn((AudioPlayer(h), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(vol)).with_speed(speed)));
+                let mut e = commands.spawn((AudioPlayer(h), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(vol)).with_speed(speed)));
+                if !is_ui {
+                    e.insert(WorldVoice);
+                    active_world += 1;
+                }
             }
             None => eprintln!("no sound {} in defs/render/audio.toml", msg.name),
         }
@@ -610,7 +636,10 @@ fn update_ambient(
     };
     let alt = listener_altitude(&view.cam, eye[2]);
     let now = time.elapsed_secs_f64();
-    let (tw, tr_out, tr_in, tc) = if stopped || level <= 0.0 {
+    // duck ambient beds smoothly while paused/stopped instead of cutting to jarring dead silence
+    let duck = if stopped { 0.25f32 } else { 1.0 };
+    let eff_level = level * duck;
+    let (tw, tr_out, tr_in, tc) = if eff_level <= 0.0 {
         (0.0, 0.0, 0.0, 0.0)
     } else {
         if state.cached_pos.is_none_or(|p| (eye[0] - p[0]).hypot(eye[1] - p[1]) >= 1.5) {
@@ -625,12 +654,13 @@ fn update_ambient(
         let near_vehicles = play_res
             .as_ref()
             .map_or(0, |p| p.nearby_vehicles([eye[0], eye[1]], defs.audio.ambient.city_dist_m));
-        let (w, r) = ambient_gains(conditions.weather.wind, wet, alt, indoor, &defs.audio.ambient);
+        let eff_wind = conditions.weather.wind + airspeed_wind(view.vel, view.mode, view.cam.top.is_some());
+        let (w, r) = ambient_gains(eff_wind, wet, alt, indoor, &defs.audio.ambient);
         let c = city_ambient(state.cached_street_dist, near_vehicles, alt, indoor, &defs.audio.ambient);
         let gust = wind_gust(now, defs.audio.ambient.gust_depth) as f32;
-        let rain_v = (r * level).clamp(0.0, 1.0);
+        let rain_v = (r * eff_level).clamp(0.0, 1.0);
         let (ro, ri) = if indoor { (0.0, rain_v) } else { (rain_v, 0.0) };
-        ((w * gust * level).clamp(0.0, 1.0), ro, ri, (c * level).clamp(0.0, 1.0))
+        ((w * gust * eff_level).clamp(0.0, 1.0), ro, ri, (c * eff_level).clamp(0.0, 1.0))
     };
     let dt = time.delta_secs_f64().min(0.1);
     state.wind = smooth(state.wind, tw as f64, 0.25, dt);
@@ -865,10 +895,16 @@ mod tests {
             Play::ui("click"),
         ]);
         assert_eq!(out.len(), 3);
+        // loudest-first ordering ensures loud cues are never starved under the active voice cap
+        assert!(out[0].gain >= out[1].gain && out[1].gain >= out[2].gain);
         let bark = out.iter().find(|p| p.name == "bark").unwrap();
         assert!((bark.gain - 0.85).abs() < 1e-6);
         assert!(!bark.muffled);
         assert!(out.iter().any(|p| p.name == "click" && !p.jitter && (p.gain - 1.0).abs() < 1e-6));
         assert!(out.iter().any(|p| p.name == "click" && p.jitter && (p.gain - 0.4).abs() < 1e-6));
+        // fly airspeed wind rush activates only in free flight
+        assert_eq!(airspeed_wind([40.0, 0.0, 0.0], crate::camera::Mode::Walk, false), 0.0);
+        assert_eq!(airspeed_wind([40.0, 0.0, 0.0], crate::camera::Mode::Fly, true), 0.0);
+        assert!(airspeed_wind([40.0, 0.0, 0.0], crate::camera::Mode::Fly, false) > 8.0);
     }
 }

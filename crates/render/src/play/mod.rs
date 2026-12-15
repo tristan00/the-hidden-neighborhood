@@ -147,6 +147,31 @@ struct Goal {
     since: f64,
 }
 
+/// selectable entries on the interactive Pause / Death modal
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PauseItem {
+    Resume,
+    Save,
+    Load,
+    Controls,
+    Settings,
+    Quit,
+}
+
+/// ordered menu items for the Pause or Death screen
+pub fn pause_items(dead: bool) -> &'static [PauseItem] {
+    const DEAD: &[PauseItem] = &[PauseItem::Load, PauseItem::Controls, PauseItem::Settings, PauseItem::Quit];
+    const PAUSED: &[PauseItem] = &[
+        PauseItem::Resume,
+        PauseItem::Save,
+        PauseItem::Load,
+        PauseItem::Controls,
+        PauseItem::Settings,
+        PauseItem::Quit,
+    ];
+    if dead { DEAD } else { PAUSED }
+}
+
 #[derive(Resource)]
 pub struct Play {
     /// the run, recording every command (a save is its log)
@@ -166,6 +191,9 @@ pub struct Play {
     /// commands the action keys gave, for the next tick
     pending: Vec<Command>,
     pub paused: bool,
+    pub pause_sel: usize,
+    /// set on the single frame Escape opened Pause so `actions::keys` does not react on the same frame
+    pub pause_opened_frame: bool,
     sneaking: bool,
     sneak_toggled: bool,
     last_health: f64,
@@ -186,14 +214,14 @@ pub struct Play {
     last_hud: Option<(u64, bool, Option<u32>, bool, bool)>,
 }
 
-#[derive(Component)]
-struct Readout;
-
-#[derive(Component)]
-struct ReadoutHeader;
-
-#[derive(Component)]
-struct ReadoutBody;
+#[derive(Resource)]
+struct ReadoutHandles {
+    root: Entity,
+    header: Entity,
+    badge: Entity,
+    badge_text: Entity,
+    body: Entity,
+}
 
 /// the month (1-12) and day of the month of a day of the year (map/calendar.rs)
 fn month_day(year: i64, day: u32) -> (usize, u32) {
@@ -427,6 +455,8 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
         last_steer: None,
         pending: vec![],
         paused: false,
+        pause_sel: 0,
+        pause_opened_frame: false,
         sneaking: false,
         sneak_toggled: false,
         last_health: init_health,
@@ -459,7 +489,11 @@ fn spawn_readout(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::
     let m = d.margin as f32;
     let fs = d.font_size as f32;
     let top = Val::Px(m + d.minimap_px as f32 + 8.0);
-    commands
+    let mut header = Entity::PLACEHOLDER;
+    let mut badge = Entity::PLACEHOLDER;
+    let mut badge_text = Entity::PLACEHOLDER;
+    let mut body = Entity::PLACEHOLDER;
+    let root = commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
@@ -476,12 +510,37 @@ fn spawn_readout(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::
             crate::ui::card_border(d),
             crate::ui::panel_bg(d),
             GlobalZIndex(crate::ui::Z_HUD),
-            Readout,
         ))
         .with_children(|card| {
-            card.spawn((Text::new(""), fonts.font_bold((fs - 0.5).max(12.0)), TextColor(crate::ui::text_color(d)), ReadoutHeader));
-            card.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(crate::ui::COL_MUTED), ReadoutBody));
-        });
+            card.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(6.0),
+                row_gap: Val::Px(3.0),
+                ..default()
+            })
+            .with_children(|hdr| {
+                header = hdr.spawn((Text::new(""), fonts.font_bold((fs - 0.5).max(12.0)), TextColor(crate::ui::text_color(d)))).id();
+                badge = hdr
+                    .spawn((
+                        Node {
+                            padding: UiRect::axes(Val::Px(6.0), Val::Px(1.5)),
+                            border_radius: BorderRadius::all(Val::Px(crate::ui::RADIUS_PILL)),
+                            display: Display::None,
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba_u8(28, 92, 58, 220)),
+                    ))
+                    .with_children(|p| {
+                        badge_text = p.spawn((Text::new(""), fonts.font_bold((fs - 3.0).max(10.0)), TextColor(crate::ui::COL_OK))).id();
+                    })
+                    .id();
+            });
+            body = card.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(crate::ui::COL_MUTED))).id();
+        })
+        .id();
+    commands.insert_resource(ReadoutHandles { root, header, badge, badge_text, body });
 }
 
 /// the speed keys (Digit0, Digit1, ...) and Tab / Shift+Tab to cycle followed animals
@@ -752,16 +811,18 @@ fn step(
         } else {
             view.bob_amp = smooth(view.bob_amp, 0.0, 0.12, dt);
         }
-        // landing thud or water splash when touching down from air
+        // landing thud or water splash (plus subtle vertical camera landing impulse) when touching down from air
         if running_clock && matches!(play.last_mode, Some(sim::body::Mode::Air)) {
             match b.mode {
                 sim::body::Mode::Ground | sim::body::Mode::Recover { .. } => {
                     let surf = play.rec.sim.senses.surfaces.at(b.p);
                     let cue = audio::step_cue(surf, b.indoor.is_some(), sim::body::Mode::Ground, wet);
                     sound.write(audio::Play::world(cue, 0.85));
+                    view.land_dip = -(0.065 * target_scale).min(0.07);
                 }
                 sim::body::Mode::Swim => {
                     sound.write(audio::Play::world("splash", 0.9));
+                    view.land_dip = -(0.08 * target_scale).min(0.085);
                 }
                 _ => {}
             }
@@ -823,7 +884,8 @@ fn step(
         let hearing = if is_step { 14.0 } else { defs.audio.hearing_m * db_k };
         let cross_boundary = noise.indoor != listener_indoor;
         let muffle = if cross_boundary { defs.audio.ambient.indoor_gain } else { 1.0 };
-        let scale = if is_step { 0.45 } else { db_k.clamp(0.45, 1.2) as f32 };
+        let ff_scale = if fast_forward { 0.45 } else { 1.0 };
+        let scale = if is_step { 0.45 } else { db_k.clamp(0.45, 1.2) as f32 } * ff_scale;
         let gain = (audio::attenuation(dist, defs.audio.ref_dist_m, hearing) * muffle * scale).clamp(0.0, 1.0);
         if gain > 0.01 {
             let cue = if is_step {
@@ -870,16 +932,18 @@ fn lights(play: Res<Play>, defs: Res<Defs>, table: Res<Table>, mut images: ResMu
 }
 
 /// compact turf, kingdom standing, and followed-body card aligned flush beneath the minimap
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 fn readout(
     play: Res<Play>,
     settings: Res<Settings>,
     help: Option<Res<hud::Help>>,
     plan: Option<Res<Plan>>,
     hud_visible: Option<Res<hud::HudVisible>>,
-    mut root_q: Query<&mut Node, With<Readout>>,
-    mut header_q: Query<&mut Text, (With<ReadoutHeader>, Without<ReadoutBody>)>,
-    mut body_q: Query<&mut Text, (With<ReadoutBody>, Without<ReadoutHeader>)>,
+    handles: Res<ReadoutHandles>,
+    mut nodes: Query<&mut Node>,
+    mut texts: Query<&mut Text>,
+    mut text_colors: Query<&mut TextColor>,
+    mut bgs: Query<&mut BackgroundColor>,
     mut last: Local<Option<(u64, bool, Option<u32>, bool, bool)>>,
 ) {
     let s = &play.rec.sim;
@@ -889,38 +953,52 @@ fn readout(
         return;
     }
     *last = Some(key);
-    let want = if suppressed { Display::None } else { Display::Flex };
-    for mut n in &mut root_q {
-        if n.display != want {
-            n.display = want;
-        }
-    }
+    crate::ui::set_disp(&mut nodes, handles.root, if suppressed { Display::None } else { Display::Flex });
     if suppressed {
         return;
     }
     let mut header = String::new();
+    let mut badge: Option<(&str, Color, Color)> = None;
     let mut lines: Vec<String> = Vec::new();
     if let Some(i) = s.player {
         let a = &s.agents[i];
         let turf = sim::kingdom::turf_label(s, a.body.p, a.kingdom);
-        let has_turf = !turf.is_empty();
         let place = sim::act::place(s, i);
-        header = if has_turf {
-            turf
-        } else if play.sneaking {
-            format!("{place} · sneaking")
+        let mut on_home_turf = false;
+        if let Some(base) = turf.strip_suffix(" (home turf)") {
+            header = base.to_string();
+            badge = Some(("Home turf", Color::srgba_u8(28, 92, 58, 220), crate::ui::COL_OK));
+            on_home_turf = true;
+        } else if let Some(base) = turf.strip_suffix(" (rival turf)") {
+            header = base.to_string();
+            badge = Some(("Rival turf", Color::srgba_u8(126, 36, 36, 225), crate::ui::COL_DANGER));
+        } else if !turf.is_empty() {
+            header = turf;
         } else {
-            place.to_string()
-        };
-        if has_turf && play.sneaking {
-            lines.push(format!("{place} · sneaking"));
+            header = place.to_string();
+        }
+        if play.sneaking {
+            if badge.is_none() {
+                badge = Some(("Sneaking", Color::srgba_u8(88, 60, 22, 220), crate::ui::COL_WARN));
+            } else {
+                lines.push("Sneaking".into());
+            }
         }
         if let Some(k) = a.kingdom.filter(|&k| k < s.kingdoms.len()) {
             let st = &s.kingdoms[k];
             let marks = sim::kingdom::active_marks_of(s, k);
             let pack = sim::kingdom::pack_allies(s, i);
             let ruler = sim::kingdom::ruler_of(s, k).map(|r| format!(" · led by {}", r.name)).unwrap_or_default();
-            lines.push(format!("{} ({}){ruler}", sim::kingdom::name_of(&s.layer, k), a.society_role.name()));
+            let role = a.society_role.name();
+            if on_home_turf {
+                let mut r_cap = role.to_string();
+                if let Some(first) = r_cap.get_mut(0..1) {
+                    first.make_ascii_uppercase();
+                }
+                lines.push(format!("{r_cap}{ruler}"));
+            } else {
+                lines.push(format!("{} ({role}){ruler}", sim::kingdom::name_of(&s.layer, k)));
+            }
             let mut stats = format!("Cache {} · {marks} marks", st.stash);
             if pack > 0 {
                 stats.push_str(&format!(" · {pack} kin near"));
@@ -982,14 +1060,16 @@ fn readout(
         lines.push("Walking to waypoint".into());
     }
     let body = lines.join("\n");
-    for mut t in &mut header_q {
-        if t.0 != header {
-            t.0 = header.clone();
+    crate::ui::set_text(&mut texts, handles.header, &header);
+    match badge {
+        Some((lbl, bg, fg)) => {
+            crate::ui::set_disp(&mut nodes, handles.badge, Display::Flex);
+            crate::ui::set_bg(&mut bgs, handles.badge, bg);
+            crate::ui::set_text(&mut texts, handles.badge_text, lbl);
+            crate::ui::set_tc(&mut text_colors, handles.badge_text, fg);
         }
+        None => crate::ui::set_disp(&mut nodes, handles.badge, Display::None),
     }
-    for mut t in &mut body_q {
-        if t.0 != body {
-            t.0 = body.clone();
-        }
-    }
+    crate::ui::set_disp(&mut nodes, handles.body, if body.is_empty() { Display::None } else { Display::Flex });
+    crate::ui::set_text(&mut texts, handles.body, &body);
 }

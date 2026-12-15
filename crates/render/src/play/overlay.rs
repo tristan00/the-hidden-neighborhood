@@ -3,21 +3,44 @@
 //! separated from wildlife impressions/feed, a non-overlapping big-map kingdoms sidebar, and 3D
 //! world cues (reach rings, scent food, territory marks, seats, paw tracks).
 
-use super::Play;
+use super::{pause_items, PauseItem, Play};
 use crate::audio;
 use crate::camera::to_bevy;
 use crate::defs::Defs;
-use crate::ui::hud::{Help, HudVisible};
+use crate::ui::hud::{clean_place_label, format_hour, Help, HudVisible};
 use crate::ui::minimap::{sidebar_width, Plan};
-use crate::ui::settings::Settings;
+use crate::ui::settings::{node_hovered, Settings};
 use crate::ui::{
-    card_border, hud_suppressed, modal_bg, panel_bg, scrim_bg, text_color, UiFonts, ViewportSize,
-    COL_ACCENT, COL_DANGER, COL_DIVIDER, COL_KEYCAP_BG, COL_KEYCAP_BORDER, COL_MUTED, COL_WARN,
+    card_border, hud_suppressed, kingdom_color, modal_bg, panel_bg, scrim_bg, scroll_node, set_bc,
+    set_bg, set_disp, set_tc, set_text, spawn_keycap, text_color, UiFonts, ViewportSize, COL_ACCENT,
+    COL_DANGER, COL_DIVIDER, COL_MUTED, COL_OK, COL_ROW_HOVER, COL_ROW_SELECTED, COL_WARN,
     RADIUS_CARD, RADIUS_PILL,
 };
+use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
+use bevy::ui::UiGlobalTransform;
 
 const MAX_ACTION_PROMPTS: usize = 8;
+const MAX_PAUSE_ROWS: usize = 6;
+const MAX_KINGDOM_SLOTS: usize = 12;
+
+/// marker on the Pause/Death modal card so clicking outside it on the scrim can resume
+#[derive(Component)]
+pub struct PauseCard;
+
+/// clickable/hoverable option row inside the Pause/Death modal
+#[derive(Component, Clone, Copy)]
+pub struct PauseRow(pub usize);
+
+struct KingdomSlotEntities {
+    card: Entity,
+    swatch: Entity,
+    name: Entity,
+    you_pill: Entity,
+    contested_pill: Entity,
+    contested_text: Entity,
+    stats: Entity,
+}
 
 /// direct entity handles for play HUD nodes spawned at startup
 #[derive(Resource)]
@@ -30,14 +53,18 @@ pub struct OverlayHandles {
     flash: Entity,
     screen: Entity,
     screen_title: Entity,
-    screen_body: Entity,
+    screen_sub: Entity,
+    screen_footer: Entity,
+    pause_rows: [(Entity, Entity, Entity, Entity); MAX_PAUSE_ROWS],
     right_dock: Entity,
     prompts_card: Entity,
     actions: [(Entity, Entity, Entity); MAX_ACTION_PROMPTS],
     feed_card: Entity,
     feed_text: Entity,
     kingdom_panel: Entity,
-    kingdom_body: Entity,
+    kingdom_slots: Vec<KingdomSlotEntities>,
+    chronicle_block: Entity,
+    chronicle_text: Entity,
 }
 
 /// the vitals the bars show: name and share full (hunger and thirst shown as how fed and watered)
@@ -203,34 +230,83 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         ))
         .id();
     let mut screen_title = Entity::PLACEHOLDER;
-    let mut screen_body = Entity::PLACEHOLDER;
+    let mut screen_sub = Entity::PLACEHOLDER;
+    let mut screen_footer = Entity::PLACEHOLDER;
+    let mut pause_rows = [(Entity::PLACEHOLDER, Entity::PLACEHOLDER, Entity::PLACEHOLDER, Entity::PLACEHOLDER); MAX_PAUSE_ROWS];
     let screen = commands
         .spawn((Node { display: Display::None, ..whole() }, scrim_bg(), GlobalZIndex(crate::ui::Z_PLAY_MODAL)))
         .with_children(|scrim| {
             scrim
                 .spawn((
                     Node {
-                        width: Val::Px(420.0),
+                        width: Val::Px(380.0),
                         max_width: Val::Percent(90.0),
                         flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(10.0),
-                        padding: UiRect::axes(Val::Px(24.0), Val::Px(20.0)),
+                        row_gap: Val::Px(6.0),
+                        padding: UiRect::axes(Val::Px(22.0), Val::Px(18.0)),
                         border: b,
                         border_radius: BorderRadius::all(Val::Px(10.0)),
                         ..default()
                     },
                     card_border(u),
                     modal_bg(u),
+                    PauseCard,
                 ))
                 .with_children(|card| {
                     card.spawn((
-                        Node { padding: UiRect::bottom(Val::Px(8.0)), border: UiRect::bottom(Val::Px(1.0)), ..default() },
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(2.0),
+                            margin: UiRect::bottom(Val::Px(6.0)),
+                            padding: UiRect::bottom(Val::Px(10.0)),
+                            border: UiRect::bottom(Val::Px(1.0)),
+                            ..default()
+                        },
                         BorderColor::all(COL_DIVIDER),
                     ))
                     .with_children(|hdr| {
-                        screen_title = hdr.spawn((Text::new(""), fonts.font_bold(fs + 10.0), TextColor(text_color(u)))).id();
+                        screen_title = hdr.spawn((Text::new(""), fonts.font_bold(fs + 8.0), TextColor(text_color(u)))).id();
+                        screen_sub = hdr.spawn((Text::new(""), fonts.font_regular((fs - 1.5).max(11.5)), TextColor(COL_MUTED))).id();
                     });
-                    screen_body = card.spawn((Text::new(""), fonts.font_regular(fs), TextColor(Color::srgb_u8(206, 216, 230)))).id();
+                    for (idx, slot) in pause_rows.iter_mut().enumerate() {
+                        let mut lbl_e = Entity::PLACEHOLDER;
+                        let mut cap_e = Entity::PLACEHOLDER;
+                        let mut key_e = Entity::PLACEHOLDER;
+                        let row_e = card
+                            .spawn((
+                                Node {
+                                    flex_direction: FlexDirection::Row,
+                                    justify_content: JustifyContent::SpaceBetween,
+                                    align_items: AlignItems::Center,
+                                    padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
+                                    border: UiRect::left(Val::Px(3.0)),
+                                    border_radius: BorderRadius::all(Val::Px(6.0)),
+                                    display: Display::None,
+                                    ..default()
+                                },
+                                BackgroundColor(Color::NONE),
+                                BorderColor::all(Color::NONE),
+                                PauseRow(idx),
+                            ))
+                            .with_children(|r| {
+                                lbl_e = r.spawn((Text::new(""), fonts.font_bold(fs), TextColor(text_color(u)))).id();
+                                (cap_e, key_e) = spawn_keycap(r, &fonts, (fs - 2.0).max(11.0), "", COL_MUTED);
+                            })
+                            .id();
+                        *slot = (row_e, lbl_e, cap_e, key_e);
+                    }
+                    card.spawn((
+                        Node {
+                            margin: UiRect::top(Val::Px(6.0)),
+                            padding: UiRect::top(Val::Px(8.0)),
+                            border: UiRect::top(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BorderColor::all(COL_DIVIDER),
+                    ))
+                    .with_children(|ft| {
+                        screen_footer = ft.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(COL_MUTED))).id();
+                    });
                 });
         })
         .id();
@@ -300,21 +376,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                                 ..default()
                             })
                             .with_children(|row| {
-                                row.spawn((
-                                    Node {
-                                        min_width: Val::Px(24.0),
-                                        justify_content: JustifyContent::Center,
-                                        padding: UiRect::axes(Val::Px(6.0), Val::Px(1.5)),
-                                        border: UiRect::all(Val::Px(1.0)),
-                                        border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
-                                        ..default()
-                                    },
-                                    BackgroundColor(COL_KEYCAP_BG),
-                                    BorderColor::all(COL_KEYCAP_BORDER),
-                                ))
-                                .with_children(|cap| {
-                                    k_e = cap.spawn((Text::new(""), fonts.font_bold((fs - 2.0).max(11.0)), TextColor(COL_ACCENT))).id();
-                                });
+                                (_, k_e) = spawn_keycap(row, &fonts, (fs - 2.0).max(11.0), "", COL_ACCENT);
                                 h_e = row.spawn((Text::new(""), fonts.font_regular((fs - 0.5).max(12.0)), TextColor(text_color(u)))).id();
                             })
                             .id();
@@ -325,8 +387,10 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         })
         .id();
 
-    // 4. Non-overlapping big-map kingdoms & chronicle sidebar
-    let mut kingdom_body = Entity::PLACEHOLDER;
+    // 4. Non-overlapping big-map kingdoms & chronicle sidebar (color-coded to match big-map markers)
+    let mut kingdom_slots = Vec::with_capacity(MAX_KINGDOM_SLOTS);
+    let mut chronicle_block = Entity::PLACEHOLDER;
+    let mut chronicle_text = Entity::PLACEHOLDER;
     let kingdom_panel = commands
         .spawn((
             Node {
@@ -335,14 +399,15 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                 top: m,
                 width: Val::Px(300.0),
                 flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(8.0),
-                padding: UiRect::axes(Val::Px(16.0), Val::Px(14.0)),
+                row_gap: Val::Px(7.0),
+                padding: UiRect::axes(Val::Px(14.0), Val::Px(14.0)),
                 border: b,
                 border_radius: BorderRadius::all(Val::Px(RADIUS_CARD)),
-                overflow: Overflow::clip(),
+                overflow: Overflow::scroll_y(),
                 display: Display::None,
                 ..default()
             },
+            ScrollPosition::default(),
             card_border(u),
             modal_bg(u),
             GlobalZIndex(crate::ui::Z_BIG_MAP + 1),
@@ -355,7 +420,102 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
             .with_children(|hdr| {
                 hdr.spawn((Text::new("Living Kingdoms"), fonts.font_bold(fs + 3.0), TextColor(COL_ACCENT)));
             });
-            kingdom_body = kp.spawn((Text::new(""), fonts.font_regular((fs - 1.5).max(11.5)), TextColor(text_color(u)))).id();
+            for _ in 0..MAX_KINGDOM_SLOTS {
+                let mut swatch = Entity::PLACEHOLDER;
+                let mut name = Entity::PLACEHOLDER;
+                let mut you_pill = Entity::PLACEHOLDER;
+                let mut contested_pill = Entity::PLACEHOLDER;
+                let mut contested_text = Entity::PLACEHOLDER;
+                let mut stats = Entity::PLACEHOLDER;
+                let card = kp
+                    .spawn((
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(3.0),
+                            padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(6.0)),
+                            display: Display::None,
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba_u8(22, 29, 42, 190)),
+                        BorderColor::all(Color::srgba_u8(90, 108, 134, 70)),
+                    ))
+                    .with_children(|c| {
+                        c.spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            flex_wrap: FlexWrap::Wrap,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(6.0),
+                            row_gap: Val::Px(3.0),
+                            ..default()
+                        })
+                        .with_children(|hdr| {
+                            swatch = hdr
+                                .spawn((
+                                    Node {
+                                        width: Val::Px(9.0),
+                                        height: Val::Px(9.0),
+                                        border_radius: BorderRadius::MAX,
+                                        flex_shrink: 0.0,
+                                        ..default()
+                                    },
+                                    BackgroundColor(COL_ACCENT),
+                                ))
+                                .id();
+                            name = hdr.spawn((Text::new(""), fonts.font_bold((fs - 1.0).max(12.0)), TextColor(text_color(u)))).id();
+                            you_pill = hdr
+                                .spawn((
+                                    Node {
+                                        padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
+                                        border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                                        display: Display::None,
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgba_u8(28, 92, 58, 220)),
+                                ))
+                                .with_children(|p| {
+                                    p.spawn((Text::new("YOU"), fonts.font_bold((fs - 3.5).max(9.5)), TextColor(COL_OK)));
+                                })
+                                .id();
+                            contested_pill = hdr
+                                .spawn((
+                                    Node {
+                                        padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
+                                        border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                                        display: Display::None,
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgba_u8(126, 30, 30, 225)),
+                                ))
+                                .with_children(|p| {
+                                    contested_text = p.spawn((Text::new("CONTESTED"), fonts.font_bold((fs - 3.5).max(9.5)), TextColor(COL_DANGER))).id();
+                                })
+                                .id();
+                        });
+                        stats = c.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(COL_MUTED))).id();
+                    })
+                    .id();
+                kingdom_slots.push(KingdomSlotEntities { card, swatch, name, you_pill, contested_pill, contested_text, stats });
+            }
+            chronicle_block = kp
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(4.0),
+                        margin: UiRect::top(Val::Px(4.0)),
+                        padding: UiRect::top(Val::Px(8.0)),
+                        border: UiRect::top(Val::Px(1.0)),
+                        display: Display::None,
+                        ..default()
+                    },
+                    BorderColor::all(COL_DIVIDER),
+                ))
+                .with_children(|ch| {
+                    ch.spawn((Text::new("RECENT CHRONICLE"), fonts.font_bold((fs - 2.5).max(10.5)), TextColor(COL_ACCENT)));
+                    chronicle_text = ch.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(Color::srgb_u8(204, 214, 228)))).id();
+                })
+                .id();
         })
         .id();
 
@@ -368,14 +528,18 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         flash,
         screen,
         screen_title,
-        screen_body,
+        screen_sub,
+        screen_footer,
+        pause_rows,
         right_dock,
         prompts_card,
         actions,
         feed_card,
         feed_text,
         kingdom_panel,
-        kingdom_body,
+        kingdom_slots,
+        chronicle_block,
+        chronicle_text,
     });
 }
 
@@ -388,6 +552,8 @@ pub fn update(
     plan: Option<Res<Plan>>,
     time: Res<Time<Real>>,
     handles: Res<OverlayHandles>,
+    windows: Query<&Window>,
+    row_geo: Query<(&ComputedNode, &UiGlobalTransform)>,
     mut play: ResMut<Play>,
     mut nodes: Query<&mut Node>,
     mut texts: Query<&mut Text>,
@@ -396,21 +562,6 @@ pub fn update(
     mut borders: Query<&mut BorderColor>,
     mut sound: MessageWriter<audio::Play>,
 ) {
-    let set_disp = |nodes: &mut Query<&mut Node>, e: Entity, d: Display| {
-        if let Ok(mut n) = nodes.get_mut(e) {
-            if n.display != d {
-                n.display = d;
-            }
-        }
-    };
-    let set_text = |texts: &mut Query<&mut Text>, e: Entity, s: &str| {
-        if let Ok(mut t) = texts.get_mut(e) {
-            if t.0 != s {
-                t.0 = s.to_string();
-            }
-        }
-    };
-
     let d = &defs.play;
     let now = time.elapsed_secs_f64();
     let play = &mut *play;
@@ -421,6 +572,66 @@ pub fn update(
     let followed = play.follow.and_then(|f| play.rec.sim.agents.iter().find(|o| o.id == f && o.present));
     let observer = a.body.t.person && a.kingdom.is_none();
     let shown_agent = followed.unwrap_or(a);
+    let dead = a.vitals.health <= 0.0;
+    let show_screen = !modal && (dead || play.paused);
+
+    // keep Pause / Death modal selection & hover highlights responsive every frame while open
+    set_disp(&mut nodes, handles.screen, if show_screen { Display::Flex } else { Display::None });
+    if show_screen {
+        let cursor = windows.iter().next().and_then(|w| w.physical_cursor_position());
+        let (title, title_col, sub, footer) = if dead {
+            ("YOU DIED", COL_DANGER, "Your run has ended".to_string(), "Arrows navigate  ·  Enter or click select  ·  Esc quit")
+        } else {
+            let place = clean_place_label(&play.rec.sim.map.meta.label);
+            let clock = format!("{}  ·  Day {}", format_hour(play.sim_hour()), play.sim_day_of_year());
+            let sub = if place.is_empty() { clock } else { format!("{clock}  ·  {place}") };
+            ("PAUSED", COL_ACCENT, sub, "Arrows navigate  ·  Enter or click select  ·  Esc resume")
+        };
+        set_text(&mut texts, handles.screen_title, title);
+        set_tc(&mut text_colors, handles.screen_title, title_col);
+        set_text(&mut texts, handles.screen_sub, &sub);
+        set_text(&mut texts, handles.screen_footer, footer);
+        let items = pause_items(dead);
+        let sel = play.pause_sel.min(items.len().saturating_sub(1));
+        let norm_fg = text_color(&defs.ui);
+        for (idx, &(row_e, lbl_e, cap_e, key_e)) in handles.pause_rows.iter().enumerate() {
+            match items.get(idx) {
+                Some(&item) => {
+                    set_disp(&mut nodes, row_e, Display::Flex);
+                    let selected = idx == sel;
+                    let hovered = row_geo.get(row_e).is_ok_and(|(cn, at)| cn.size.y > 0.0 && node_hovered(cursor, cn, at));
+                    let is_quit = item == PauseItem::Quit;
+                    let bg = if selected {
+                        if is_quit { Color::srgba_u8(126, 34, 38, 210) } else { COL_ROW_SELECTED }
+                    } else if hovered {
+                        COL_ROW_HOVER
+                    } else {
+                        Color::NONE
+                    };
+                    let rim = if selected { if is_quit { COL_DANGER } else { COL_ACCENT } } else { Color::NONE };
+                    set_bg(&mut bgs, row_e, bg);
+                    set_bc(&mut borders, row_e, rim);
+                    let (label, key_str): (&str, String) = match item {
+                        PauseItem::Resume => ("Resume", format!("{} / Esc", settings.label("pause"))),
+                        PauseItem::Save => ("Quick save", settings.label("save")),
+                        PauseItem::Load => ("Load last save", settings.label("load")),
+                        PauseItem::Controls => ("Controls", settings.label("help")),
+                        PauseItem::Settings => ("Settings", settings.label("settings")),
+                        PauseItem::Quit => ("Quit to desktop", if dead { "Esc".into() } else { String::new() }),
+                    };
+                    set_text(&mut texts, lbl_e, label);
+                    set_tc(&mut text_colors, lbl_e, if is_quit && (selected || hovered) { COL_DANGER } else { norm_fg });
+                    set_disp(&mut nodes, cap_e, if key_str.is_empty() { Display::None } else { Display::Flex });
+                    if !key_str.is_empty() {
+                        set_text(&mut texts, key_e, &key_str);
+                        set_tc(&mut text_colors, key_e, if selected { COL_ACCENT } else { COL_MUTED });
+                    }
+                }
+                None => set_disp(&mut nodes, row_e, Display::None),
+            }
+        }
+    }
+
     let hud_key = (play.rec.sim.clock.tick, play.paused, play.follow, suppressed, modal);
     let feed_expired = play.feed.first().is_some_and(|(t, _)| now - *t >= d.feed_s);
     let hud_changed = play.last_hud != Some(hud_key) || feed_expired || !play.rec.sim.journal.is_empty();
@@ -508,44 +719,7 @@ pub fn update(
         set_text(&mut texts, handles.cargo_text, &format!("Carrying {}", shown_agent.cargo));
     }
 
-    // 3. Structured Pause / Death modal
-    let dead = a.vitals.health <= 0.0;
-    let screen_state: Option<(&str, Color, String)> = if modal {
-        None
-    } else if dead {
-        Some((
-            "YOU DIED",
-            COL_DANGER,
-            format!("{}   Load last save\n{}   Settings\n{}   Controls\nEsc   Quit", settings.label("load"), settings.label("settings"), settings.label("help")),
-        ))
-    } else if play.paused {
-        Some((
-            "PAUSED",
-            COL_ACCENT,
-            format!(
-                "{} / Esc   Resume\n{}   Quick save\n{}   Load last save\n{}   Controls\n{}   Settings",
-                settings.label("pause"),
-                settings.label("save"),
-                settings.label("load"),
-                settings.label("help"),
-                settings.label("settings"),
-            ),
-        ))
-    } else {
-        None
-    };
-    set_disp(&mut nodes, handles.screen, if screen_state.is_some() { Display::Flex } else { Display::None });
-    if let Some((title, title_col, body)) = screen_state {
-        set_text(&mut texts, handles.screen_title, title);
-        if let Ok(mut tc) = text_colors.get_mut(handles.screen_title) {
-            if tc.0 != title_col {
-                tc.0 = title_col;
-            }
-        }
-        set_text(&mut texts, handles.screen_body, &body);
-    }
-
-    // 4. Bottom-right dock: keycap action prompts cleanly separated from impressions & feed
+    // 3. Bottom-right dock: keycap action prompts cleanly separated from impressions & feed
     // strip raw UTC date prefixes from drained journal lines so HUD lines read naturalistically
     let me = if a.name.is_empty() { a.body.t.kind.clone() } else { a.name.clone() };
     let my_kingdom = a.kingdom.map(|k| sim::kingdom::name_of(&play.rec.sim.layer, k).to_string());
@@ -615,7 +789,7 @@ pub fn update(
     }
 }
 
-/// big-map kingdom overview & live chronicle sidebar, sized cleanly beside the expanded map
+/// big-map kingdom overview & live chronicle sidebar, color-coded to match the map and scrollable
 #[allow(clippy::too_many_arguments)]
 pub fn kingdom_panel(
     defs: Res<Defs>,
@@ -623,21 +797,31 @@ pub fn kingdom_panel(
     help: Option<Res<Help>>,
     plan: Option<Res<Plan>>,
     play: Res<Play>,
+    scroll: Res<AccumulatedMouseScroll>,
     handles: Res<OverlayHandles>,
     windows: Query<&Window>,
     viewport: Option<Res<ViewportSize>>,
+    panel_geo: Query<(&ComputedNode, &UiGlobalTransform)>,
+    mut scroll_pos: Query<&mut ScrollPosition>,
     mut nodes: Query<&mut Node>,
     mut texts: Query<&mut Text>,
+    mut bgs: Query<&mut BackgroundColor>,
+    mut borders: Query<&mut BorderColor>,
     mut last: Local<Option<(u64, bool, u32, u32)>>,
 ) {
     let s = &play.rec.sim;
     let show = plan.is_some_and(|p| p.big) && !crate::ui::modal_open(&settings, help.as_deref()) && !play.blocking_overlay() && !s.kingdoms.is_empty();
-    let (win_w, win_h) = windows
-        .iter()
-        .next()
+    let win = windows.iter().next();
+    let (win_w, win_h) = win
         .map(|w| (w.width() as f64, w.height() as f64))
         .or_else(|| viewport.map(|v| (v.0.x as f64, v.0.y as f64)))
         .unwrap_or((1280.0, 800.0));
+    if show && scroll.delta.y != 0.0 {
+        let cursor = win.and_then(|w| w.physical_cursor_position());
+        if let (Ok((pn, pat)), Ok(mut sp)) = (panel_geo.get(handles.kingdom_panel), scroll_pos.get_mut(handles.kingdom_panel)) {
+            scroll_node(cursor, &scroll, pn, pat, &mut sp);
+        }
+    }
     let key = (s.clock.tick, show, win_w as u32, win_h as u32);
     if *last == Some(key) {
         return;
@@ -655,36 +839,44 @@ pub fn kingdom_panel(
         return;
     }
     let my_k = s.player.and_then(|i| s.agents[i].kingdom);
-    let mut rows: Vec<String> = Vec::new();
     let mut order: Vec<usize> = (0..s.kingdoms.len()).filter(|&k| s.layer.kingdoms[k].members > 0).collect();
     order.sort_by_key(|&k| sim::kingdom::rank_of(s, k));
-    for k in order {
-        let kg = &s.layer.kingdoms[k];
-        let st = &s.kingdoms[k];
-        let active = s
-            .agents
-            .iter()
-            .enumerate()
-            .filter(|(idx, x)| x.kingdom == Some(k) && x.den.is_some() && x.present && !sim::kingdom::is_asleep(s, *idx) && x.vitals.health > 0.0)
-            .count();
-        let ruler = sim::kingdom::ruler_of(s, k).map_or_else(|| "unled".into(), |r| format!("led by {} ({})", r.name, r.body.t.kind.replace('_', " ")));
-        let marks = sim::kingdom::active_marks_of(s, k);
-        let cont = sim::kingdom::seat_contested(s, k).map(|rk| format!(" · CONTESTED by {}", sim::kingdom::name_of(&s.layer, rk))).unwrap_or_default();
-        let you = if my_k == Some(k) { " [you]" } else { "" };
-        rows.push(format!("{}{you} · {ruler}\n   {active}/{} active · cache {} · {marks} marks{cont}", kg.name, kg.members, st.stash));
+    for (idx, slot) in handles.kingdom_slots.iter().enumerate() {
+        match order.get(idx).copied() {
+            Some(k) => {
+                let kg = &s.layer.kingdoms[k];
+                let st = &s.kingdoms[k];
+                let active = s
+                    .agents
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, x)| x.kingdom == Some(k) && x.den.is_some() && x.present && !sim::kingdom::is_asleep(s, *i) && x.vitals.health > 0.0)
+                    .count();
+                let ruler = sim::kingdom::ruler_of(s, k)
+                    .map_or_else(|| "Unled".into(), |r| format!("Led by {} ({})", r.name, r.body.t.kind.replace('_', " ")));
+                let marks = sim::kingdom::active_marks_of(s, k);
+                let contested = sim::kingdom::seat_contested(s, k);
+                let is_mine = my_k == Some(k);
+                set_disp(&mut nodes, slot.card, Display::Flex);
+                set_bg(&mut bgs, slot.card, if is_mine { Color::srgba_u8(28, 46, 66, 205) } else { Color::srgba_u8(22, 29, 42, 190) });
+                set_bc(&mut borders, slot.card, if is_mine { Color::srgba_u8(116, 184, 248, 120) } else { Color::srgba_u8(90, 108, 134, 70) });
+                set_bg(&mut bgs, slot.swatch, kingdom_color(k));
+                set_text(&mut texts, slot.name, &kg.name);
+                set_disp(&mut nodes, slot.you_pill, if is_mine { Display::Flex } else { Display::None });
+                set_disp(&mut nodes, slot.contested_pill, if contested.is_some() { Display::Flex } else { Display::None });
+                if let Some(rk) = contested {
+                    set_text(&mut texts, slot.contested_text, &format!("VS {}", sim::kingdom::name_of(&s.layer, rk)));
+                }
+                set_text(&mut texts, slot.stats, &format!("{ruler}\n{active}/{} active  ·  cache {}  ·  {marks} marks", kg.members, st.stash));
+            }
+            None => set_disp(&mut nodes, slot.card, Display::None),
+        }
     }
+    set_disp(&mut nodes, handles.chronicle_block, if s.chronicle.is_empty() { Display::None } else { Display::Flex });
     if !s.chronicle.is_empty() {
-        rows.push("\nRECENT CHRONICLE".into());
         let start = s.chronicle.len().saturating_sub(6);
-        for e in s.chronicle[start..].iter().rev() {
-            rows.push(format!("• {} {}", e.local, e.text));
-        }
-    }
-    let text = rows.join("\n");
-    if let Ok(mut t) = texts.get_mut(handles.kingdom_body) {
-        if t.0 != text {
-            t.0 = text;
-        }
+        let lines: Vec<String> = s.chronicle[start..].iter().rev().map(|e| format!("• {} {}", e.local, e.text)).collect();
+        set_text(&mut texts, handles.chronicle_text, &lines.join("\n"));
     }
 }
 

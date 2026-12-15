@@ -86,6 +86,8 @@ pub struct View {
     /// subtle first-person walk head-bob phase (rad) and smoothed vertical amplitude (m)
     pub bob_phase: f64,
     pub bob_amp: f64,
+    /// damped vertical landing impact dip (m, <= 0) decaying smoothly back to 0
+    pub land_dip: f64,
     /// set on discrete camera mode switches or snaps so TAA history resets cleanly without ghosting
     pub snapped: bool,
 }
@@ -115,6 +117,7 @@ impl View {
             step_side: false,
             bob_phase: 0.0,
             bob_amp: 0.0,
+            land_dip: 0.0,
             snapped: false,
         }
     }
@@ -177,11 +180,22 @@ pub fn target_velocity(cam: &Cam, held: Held, mode: Mode, c: &ControlsDef, e: &C
     [w[0] * speed, w[1] * speed, vz]
 }
 
+/// gently keeps free/top cameras within a generous margin of the loaded map so users never lose the scene
+pub fn clamp_to_map(cam: &mut Cam, half_size: f64, on_foot: bool) {
+    if half_size <= 0.0 {
+        return;
+    }
+    let lim = if on_foot { half_size } else { half_size + 60.0 };
+    cam.x = cam.x.clamp(-lim, lim);
+    cam.y = cam.y.clamp(-lim, lim);
+}
+
 /// integrates camera position by `vel` (m/s) over `dt` (s) and keeps the camera out of solids
 fn integrate(cam: &mut Cam, vel: [f64; 3], mode: Mode, dt: f64, e: &CameraDef, map: &Map, walls: Option<&Solids>) {
     let on_foot = mode != Mode::Fly && cam.top.is_none();
     cam.x += vel[0] * dt;
     cam.y += vel[1] * dt;
+    clamp_to_map(cam, map.meta.half_size, on_foot);
     let target_ground = map.terrain.as_ref().map_or(0.0, |t| t.at([cam.x, cam.y]));
     cam.ground = if on_foot && (target_ground - cam.ground).abs() <= e.snap_m {
         smooth(cam.ground, target_ground, e.follow_smooth_s, dt)
@@ -193,7 +207,7 @@ fn integrate(cam: &mut Cam, vel: [f64; 3], mode: Mode, dt: f64, e: &CameraDef, m
             cam.z = e.eye;
         }
     } else if cam.top.is_none() {
-        cam.z = (cam.z + vel[2] * dt).max(e.near);
+        cam.z = (cam.z + vel[2] * dt).clamp(e.near, e.top_height);
     }
     let Some(w) = walls.filter(|_| cam.top.is_none()) else { return };
     if on_foot {
@@ -213,15 +227,25 @@ fn integrate(cam: &mut Cam, vel: [f64; 3], mode: Mode, dt: f64, e: &CameraDef, m
 }
 
 /// target unobstructed third-person boom distance (m) behind the head along the view,
-/// scaled by `follow_scale` and clamped against both solid walls and terrain ground
+/// scaled by `follow_scale` and clamped against solid walls (center + lateral whisker rays) and terrain
 pub fn third_person_arm(cam: &Cam, e: &CameraDef, terrain: Option<&Terrain>, walls: Option<&Solids>, zoom: f64, follow_scale: f64) -> f64 {
     let scale = follow_scale.clamp(0.35, 1.25);
     let head = cam.eye(e.top_height);
     let pivot = [head[0], head[1], head[2] + e.third_lift * scale];
     let f = cam.forward();
     let follow = e.follow * scale / zoom.max(f64::EPSILON);
-    let back = [pivot[0] - f[0] * follow, pivot[1] - f[1] * follow, pivot[2] - f[2] * follow];
-    let share = walls.and_then(|w| w.ray(pivot, back)).map_or(1.0, |t| (t - e.clearance / follow).max(0.0));
+    let y = cam.yaw.to_radians();
+    let side = [y.cos() * e.clearance * 0.6, -y.sin() * e.clearance * 0.6];
+    let mut share = 1.0f64;
+    if let Some(w) = walls {
+        for sgn in [0.0, -1.0, 1.0] {
+            let from = [pivot[0] + side[0] * sgn, pivot[1] + side[1] * sgn, pivot[2]];
+            let to = [from[0] - f[0] * follow, from[1] - f[1] * follow, from[2] - f[2] * follow];
+            if let Some(t) = w.ray(from, to) {
+                share = share.min((t - e.clearance / follow).max(0.0));
+            }
+        }
+    }
     let mut arm = follow * share;
     // ground is non-solid in materials.toml, so clamp against terrain along the backward ray
     if arm > 0.0 {
@@ -358,50 +382,48 @@ pub fn steer(
         }
         return;
     }
+    let mut big_map = ctx.plan.as_ref().is_some_and(|p| p.big);
+    if big_map && view.captured {
+        view.captured = false;
+    }
     let s = &**settings;
-    let to_fly = |view: &mut View, near: f64| {
-        if view.cam.absolute {
-            view.cam.z = (view.cam.z - view.cam.ground).max(near);
-            view.cam.absolute = false;
-        }
-    };
-    if keys.just_pressed(key(s, "mode")) {
-        if view.cam.top.is_some() {
+    let switch_mode = |view: &mut View, next: Mode| {
+        let prev = view.mode;
+        if view.cam.top.is_some() || prev == Mode::Third {
             view.snapped = true;
         }
         view.cam.top = None;
-        view.mode = match view.mode {
+        view.mode = next;
+        if next == Mode::Fly {
+            if view.cam.absolute {
+                view.cam.z = (view.cam.z - view.cam.ground).max(defs.camera.near);
+                view.cam.absolute = false;
+            }
+        } else if prev == Mode::Fly && (view.cam.z - defs.camera.eye).abs() > defs.camera.snap_m {
+            view.snapped = true;
+        }
+    };
+    if !big_map && keys.just_pressed(key(s, "mode")) {
+        let next = match view.mode {
             Mode::Walk => Mode::Third,
             Mode::Third => Mode::Fly,
             Mode::Fly => Mode::Walk,
         };
-        if view.mode == Mode::Fly {
-            to_fly(&mut view, defs.camera.near);
-        }
+        switch_mode(&mut view, next);
         sound.write(audio::Play::ui("click"));
     }
-    if keys.just_pressed(key(s, "fly")) {
-        if view.cam.top.is_some() {
-            view.snapped = true;
-        }
-        view.cam.top = None;
-        view.mode = if view.mode == Mode::Fly { Mode::Walk } else { Mode::Fly };
-        if view.mode == Mode::Fly {
-            to_fly(&mut view, defs.camera.near);
-        }
+    if !big_map && keys.just_pressed(key(s, "fly")) {
+        let next = if view.mode == Mode::Fly { Mode::Walk } else { Mode::Fly };
+        switch_mode(&mut view, next);
         sound.write(audio::Play::ui("click"));
     }
-    if keys.just_pressed(key(s, "top")) {
+    if !big_map && keys.just_pressed(key(s, "top")) {
         view.cam.top = if view.cam.top.is_some() { None } else { Some(defs.camera.top_span) };
         view.snapped = true;
         if view.cam.top.is_some() {
             view.captured = false;
         }
         sound.write(audio::Play::ui("click"));
-    }
-    let mut big_map = ctx.plan.as_ref().is_some_and(|p| p.big);
-    if big_map && view.captured {
-        view.captured = false;
     }
     let cursor_ui = win_cursor.as_ref().and_then(|(w, _)| crate::ui::minimap::cursor_in_ui(w, settings.ui_scale));
     let mut map_clicked = false;
@@ -508,6 +530,12 @@ pub fn steer(
         } else if view.captured {
             view.captured = false;
             sound.write(audio::Play::ui("ui_close"));
+        } else if let Some(pl) = ctx.play.as_mut() {
+            pl.paused = true;
+            pl.pause_sel = 0;
+            pl.pause_opened_frame = true;
+            sound.write(audio::Play::ui("ui_open"));
+            return;
         } else {
             exit.write(AppExit::Success);
         }
@@ -519,9 +547,15 @@ pub fn steer(
             cursor.visible = !view.captured;
         }
     }
+    if big_map {
+        view.vel = [0.0, 0.0, 0.0];
+        view.yaw_vel = 0.0;
+        view.sprinting = false;
+        return;
+    }
     let optical_zoom = if view.mode == Mode::Third || view.cam.top.is_some() { 1.0 } else { ctx.zoom.as_ref().map_or(1.0, |z| z.current) };
-    let left_drag = !big_map && !view.drag_suppressed && buttons.pressed(MouseButton::Left) && view.drag_px >= c.drag_px;
-    let right_drag = !big_map && buttons.pressed(MouseButton::Right);
+    let left_drag = !view.drag_suppressed && buttons.pressed(MouseButton::Left) && view.drag_px >= c.drag_px;
+    let right_drag = buttons.pressed(MouseButton::Right);
     if let Some(span) = view.cam.top {
         // top view: left-drag pans the map 1:1; right-drag rotates bearing without changing pitch
         if left_drag && motion.delta != Vec2::ZERO {
@@ -530,13 +564,14 @@ pub fn steer(
                 let [dx, dy] = top_pan_delta(motion.delta.x as f64, motion.delta.y as f64, span, win.height() as f64, view.cam.yaw);
                 view.cam.x += dx;
                 view.cam.y += dy;
+                clamp_to_map(&mut view.cam, map.0.meta.half_size, false);
                 view.cam.ground = map.0.terrain.as_ref().map_or(0.0, |t| t.at([view.cam.x, view.cam.y]));
             }
         } else if (right_drag || view.captured) && motion.delta != Vec2::ZERO {
             view.user_moved = true;
             look(&mut view.cam, motion.delta.x as f64, 0.0, c, s, 1.0);
         }
-    } else if !big_map && (left_drag || right_drag || view.captured) {
+    } else if left_drag || right_drag || view.captured {
         let d = motion.delta;
         if d != Vec2::ZERO {
             view.user_moved = true;
@@ -625,16 +660,21 @@ pub fn place(
     }
     let target_boost = if view.sprinting && view.mode != Mode::Fly && view.cam.top.is_none() { e.run_fov_boost } else { 0.0 };
     view.fov_boost = smooth(view.fov_boost, target_boost, 0.14, dt);
+    view.land_dip = smooth(view.land_dip, 0.0, 0.11, dt);
+    if view.land_dip.abs() < 1e-4 {
+        view.land_dip = 0.0;
+    }
     let snapped = std::mem::take(&mut view.snapped);
     let fp_bob = if view.mode == Mode::Walk && view.cam.top.is_none() { view.bob_amp * view.bob_phase.sin() } else { 0.0 };
+    let y_nudge = fp_bob + if view.cam.top.is_none() && view.mode != Mode::Fly { view.land_dip } else { 0.0 };
     for (mut t, mut p, taa) in &mut cams {
         let mut tf = if third {
             third_person_at(&view.cam, e, view.arm, view.follow_scale, terrain, solid)
         } else {
             view.cam.transform(e.top_height)
         };
-        if fp_bob.abs() > 1e-5 {
-            tf.translation.y += fp_bob as f32;
+        if y_nudge.abs() > 1e-5 {
+            tf.translation.y += y_nudge as f32;
         }
         *t = tf;
         let base_fov = (settings.fov.unwrap_or(lens.fov) + view.fov_boost).clamp(25.0, 120.0);
@@ -901,6 +941,27 @@ mod tests {
         let pixels = bytes.as_chunks::<4>().0;
         assert!(pixels.iter().any(|px| px[0] > 240 && px[3] == 255));
         assert!(pixels.iter().any(|px| px[0] < 30 && px[3] > 200));
+        // scale bar picks clean cartographic steps, triangle formatter stays compact, and map clamping bounds cameras
+        assert_eq!(minimap::nice_scale_m(55.0), 50.0);
+        assert_eq!(minimap::nice_scale_m(110.0), 100.0);
+        assert_eq!(minimap::nice_scale_m(5.0), 10.0);
+        assert_eq!(crate::ui::hud::format_tris(35_230_516), "35.2M");
+        assert_eq!(crate::ui::hud::format_tris(4_200), "4.2k");
+        assert_eq!(crate::ui::hud::format_tris(500), "500");
+        let mut far_cam = Cam::at(900.0, -900.0, 0.0, 0.0, 1.6);
+        clamp_to_map(&mut far_cam, 250.0, false);
+        assert_eq!((far_cam.x, far_cam.y), (310.0, -310.0));
+        clamp_to_map(&mut far_cam, 250.0, true);
+        assert_eq!((far_cam.x, far_cam.y), (250.0, -250.0));
+        // pause/death menu items and direct slider snapping
+        assert_eq!(crate::play::pause_items(false).first(), Some(&crate::play::PauseItem::Resume));
+        assert_eq!(crate::play::pause_items(false).last(), Some(&crate::play::PauseItem::Quit));
+        assert_eq!(crate::play::pause_items(true).first(), Some(&crate::play::PauseItem::Load));
+        let mut s2 = Settings::defaults(&defs).expect("defaults");
+        s2.line = 0; // volume 0..1 step 0.05
+        assert!(s2.set_slider_frac(0.5, &defs));
+        assert!((s2.volume - 0.5).abs() < 1e-6);
+        assert!(!s2.set_slider_frac(0.5, &defs));
     }
 
     #[test]

@@ -11,8 +11,10 @@ pub mod video;
 
 use crate::defs::Defs;
 use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
+use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use bevy::text::FontSource;
+use bevy::ui::UiGlobalTransform;
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone, Debug)]
@@ -123,6 +125,114 @@ pub const COL_KEYCAP_BORDER: Color = Color::srgba_u8(120, 142, 174, 150);
 pub const COL_DIVIDER: Color = Color::srgba_u8(140, 160, 188, 56);
 pub const COL_ROW_SELECTED: Color = Color::srgba_u8(56, 98, 148, 190);
 pub const COL_ROW_HOVER: Color = Color::srgba_u8(40, 52, 72, 130);
+
+/// shared kingdom color palette used consistently on the expanded map and the Living Kingdoms sidebar
+pub const KINGDOM_PALETTE: [[u8; 3]; 8] = [
+    [110, 214, 134],
+    [238, 178, 86],
+    [120, 192, 244],
+    [226, 118, 212],
+    [238, 116, 102],
+    [178, 224, 96],
+    [144, 152, 242],
+    [240, 216, 128],
+];
+
+pub fn kingdom_color(k: usize) -> Color {
+    let c = KINGDOM_PALETTE[k % KINGDOM_PALETTE.len()];
+    Color::srgb_u8(c[0], c[1], c[2])
+}
+
+pub fn set_disp(nodes: &mut Query<&mut Node>, e: Entity, d: Display) {
+    if let Ok(mut n) = nodes.get_mut(e) {
+        if n.display != d {
+            n.display = d;
+        }
+    }
+}
+
+pub fn set_text(texts: &mut Query<&mut Text>, e: Entity, val: &str) {
+    if let Ok(mut t) = texts.get_mut(e) {
+        if t.0 != val {
+            t.0 = val.to_string();
+        }
+    }
+}
+
+pub fn set_tc(colors: &mut Query<&mut TextColor>, e: Entity, c: Color) {
+    if let Ok(mut tc) = colors.get_mut(e) {
+        if tc.0 != c {
+            tc.0 = c;
+        }
+    }
+}
+
+pub fn set_bg(bgs: &mut Query<&mut BackgroundColor>, e: Entity, c: Color) {
+    if let Ok(mut bg) = bgs.get_mut(e) {
+        if bg.0 != c {
+            bg.0 = c;
+        }
+    }
+}
+
+pub fn set_bc(borders: &mut Query<&mut BorderColor>, e: Entity, c: Color) {
+    let bc = BorderColor::all(c);
+    if let Ok(mut br) = borders.get_mut(e) {
+        if *br != bc {
+            *br = bc;
+        }
+    }
+}
+
+/// spawns a compact rounded keycap badge and returns `(pill_entity, text_entity)`
+pub fn spawn_keycap(
+    parent: &mut ChildSpawnerCommands,
+    fonts: &UiFonts,
+    fs: f32,
+    label: &str,
+    fg: Color,
+) -> (Entity, Entity) {
+    let mut text_e = Entity::PLACEHOLDER;
+    let pill_e = parent
+        .spawn((
+            Node {
+                min_width: Val::Px(24.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                padding: UiRect::axes(Val::Px(6.0), Val::Px(1.5)),
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BackgroundColor(COL_KEYCAP_BG),
+            BorderColor::all(COL_KEYCAP_BORDER),
+        ))
+        .with_children(|cap| {
+            text_e = cap.spawn((Text::new(label), fonts.font_bold(fs), TextColor(fg))).id();
+        })
+        .id();
+    (pill_e, text_e)
+}
+
+/// scrolls a vertically scrollable UI container when the mouse wheel moves while hovering it
+pub fn scroll_node(
+    cursor: Option<Vec2>,
+    scroll: &AccumulatedMouseScroll,
+    node: &ComputedNode,
+    at: &UiGlobalTransform,
+    sp: &mut ScrollPosition,
+) {
+    if scroll.delta.y == 0.0 || !settings::node_hovered(cursor, node, at) {
+        return;
+    }
+    let dy = match scroll.unit {
+        MouseScrollUnit::Line => -scroll.delta.y * 36.0,
+        MouseScrollUnit::Pixel => -scroll.delta.y,
+    };
+    let max_y = (node.content_size.y - node.size.y).max(0.0) * node.inverse_scale_factor();
+    sp.y = (sp.y + dy).clamp(0.0, max_y);
+}
 
 pub fn card_border(d: &UiDef) -> BorderColor {
     BorderColor::all(Color::srgba_u8(d.border[0], d.border[1], d.border[2], 96))

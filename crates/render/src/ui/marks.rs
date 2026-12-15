@@ -69,5 +69,6 @@ pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help: Opti
     }
     commands.spawn(Screenshot::primary_window()).observe(save_to_disk(png.clone()));
     sound.write(crate::audio::Play::ui("shutter"));
-    *notice = Notice { text: format!("saved {}", png.display()), until };
+    let short = png.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| png.display().to_string());
+    *notice = Notice { text: format!("Saved {short}"), until };
 }
