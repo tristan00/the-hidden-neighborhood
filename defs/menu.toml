@@ -2,10 +2,10 @@
 # build or a frame. Sizes in logical px, times in s, colours sRGB.
 
 # the window: 1280 x 720 (the viewer's default window, defs/render/window.toml)
-title = "Urban Life"
+title = "The Hidden Neighborhood"
 window = [1280, 720]
 font_size = 16.0
-heading_size = 40.0
+heading_size = 32.0
 margin = 12.0
 gap = 8.0
 text = [240, 240, 236]

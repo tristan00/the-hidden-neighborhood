@@ -16,7 +16,7 @@ square_m = 500
 id_digits = 4
 
 [http]
-user_agent = "urban_life-site-sampler"
+user_agent = "the-hidden-neighborhood-site-sampler"
 connect_s = 20
 read_s = 120
 # Streamed downloads are written in pieces of this size, so an interrupted download resumes (HTTP Range).
