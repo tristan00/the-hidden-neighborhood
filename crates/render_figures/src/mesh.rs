@@ -17,7 +17,7 @@ pub enum Shape {
     /// superellipse exponent `n`
     /// `cap`: how deep each end's rounded cap is, as a share of its radius (1 a half sphere, 0
     /// flat, a cut hem)
-    Tube { a: V3, b: V3, r: [f64; 2], aspect: f64, n: f64, cap: [f64; 2] },
+    Tube { a: V3, b: V3, r: [f64; 2], aspect: [f64; 2], n: f64, cap: [f64; 2], end_dir: [Option<V3>; 2] },
     Ellipsoid { c: V3, radii: V3 },
     Block { c: V3, size: V3 },
 }
@@ -120,39 +120,53 @@ pub fn section_axes(d: V3) -> (V3, V3) {
     (u, cross(d, u))
 }
 
-fn tube(a: V3, b: V3, r: [f64; 2], aspect: f64, n: f64, cap: [f64; 2], lv: &Level) -> Raw {
+fn tube(a: V3, b: V3, r: [f64; 2], aspect: [f64; 2], n: f64, cap: [f64; 2], end_dir: [Option<V3>; 2], lv: &Level) -> Raw {
     let axis = sub(b, a);
     let l = len(axis);
     let d = if l > 0.0 { mul(axis, 1.0 / l) } else { [0.0, 0.0, 1.0] };
-    let (u, v) = section_axes(d);
+    let d0 = if cap[0] < 0.0 { end_dir[0].unwrap_or(d) } else { d };
+    let d1 = if cap[1] < 0.0 { end_dir[1].unwrap_or(d) } else { d };
+    let dir_at = |t: f64| -> V3 {
+        let blend = if t <= 0.5 {
+            let w = (t * 2.0).clamp(0.0, 1.0);
+            add(mul(d0, 1.0 - w), mul(d, w))
+        } else {
+            let w = ((t - 0.5) * 2.0).clamp(0.0, 1.0);
+            add(mul(d, 1.0 - w), mul(d1, w))
+        };
+        if len(blend) > 1e-6 { unit(blend) } else { d }
+    };
     let caps = (lv.rings / 2).max(2);
-    // (offset along the axis, radius) of each ring; cap < 0 leaves that end open so meeting tubes
-    // at an internal joint keep outward normals without a pinched crease ring
-    let mut rows: Vec<(f64, f64)> = vec![];
+    // (offset along the axis, radius, t along tube) of each ring; cap < 0 leaves that end open so
+    // meeting tubes at an internal joint share one bisector plane with zero crack or pinch crease
+    let mut rows: Vec<(f64, f64, f64)> = vec![];
     if cap[0] >= 0.0 {
         for k in 0..caps {
             let th = -FRAC_PI_2 + FRAC_PI_2 * k as f64 / caps as f64;
-            rows.push((r[0] * cap[0] * th.sin(), r[0] * th.cos()));
+            rows.push((r[0] * cap[0] * th.sin(), r[0] * th.cos(), 0.0));
         }
     }
     for k in 0..=lv.rings {
         let t = k as f64 / lv.rings as f64;
-        rows.push((t * l, lerp(r[0], r[1], t)));
+        rows.push((t * l, lerp(r[0], r[1], t), t));
     }
     if cap[1] >= 0.0 {
         for k in 1..=caps {
             let th = FRAC_PI_2 * k as f64 / caps as f64;
-            rows.push((l + r[1] * cap[1] * th.sin(), r[1] * th.cos()));
+            rows.push((l + r[1] * cap[1] * th.sin(), r[1] * th.cos(), 1.0));
         }
     }
-    let mean_circum = 2.0 * PI * 0.5 * (r[0] + r[1]) * (0.5 + 0.5 * aspect);
+    let mean_aspect = 0.5 * (aspect[0] + aspect[1]);
+    let mean_circum = 2.0 * PI * 0.5 * (r[0] + r[1]) * (0.5 + 0.5 * mean_aspect);
     let mut raw = Raw::default();
-    for (s, rad) in &rows {
+    for &(s, rad, t_row) in &rows {
+        let (u, v) = section_axes(dir_at(t_row));
+        let asp = lerp(aspect[0], aspect[1], t_row);
         for j in 0..=lv.ring {
             let frac = j as f64 / lv.ring as f64;
             let (cx, cy) = superellipse(2.0 * PI * (j % lv.ring) as f64 / lv.ring as f64, n);
-            raw.p.push(add(add(a, mul(d, *s)), add(mul(u, cx * rad * aspect), mul(v, cy * rad))));
-            raw.uv.push([(frac * mean_circum) as f32, *s as f32]);
+            raw.p.push(add(add(a, mul(d, s)), add(mul(u, cx * rad * asp), mul(v, cy * rad))));
+            raw.uv.push([(frac * mean_circum) as f32, s as f32]);
             raw.t.push(if l > 0.0 { (s / l).clamp(0.0, 1.0) } else { 0.5 });
         }
     }
@@ -293,7 +307,7 @@ pub fn build(parts: &[Part], lv: &Level, blend: f64) -> Vec<SkinPiece> {
     let mut out: BTreeMap<String, SkinPiece> = BTreeMap::new();
     for part in parts {
         let (raw, along) = match &part.shape {
-            Shape::Tube { a, b, r, aspect, n, cap } => (tube(*a, *b, *r, *aspect, *n, *cap, lv), unit(sub(*b, *a))),
+            Shape::Tube { a, b, r, aspect, n, cap, end_dir } => (tube(*a, *b, *r, *aspect, *n, *cap, *end_dir, lv), unit(sub(*b, *a))),
             Shape::Ellipsoid { c, radii } => (ellipsoid(*c, *radii, lv), [1.0, 0.0, 0.0]),
             Shape::Block { c, size } => (block(*c, *size), [1.0, 0.0, 0.0]),
         };
@@ -486,7 +500,7 @@ mod tests {
     #[test]
     fn open_tube_joint_keeps_pure_outward_normals_without_end_caps() {
         let lv = Level { distance: 0.0, ring: 8, rings: 2, sphere: 8, tufts: false, gait: String::new(), rate: 60.0 };
-        let open = tube([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.2, 0.2], 1.0, 2.0, [-1.0, -1.0], &lv);
+        let open = tube([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.2, 0.2], [1.0, 1.0], 2.0, [-1.0, -1.0], [None, None], &lv);
         let nrm = normals(&open, [0.0, 0.0, 1.0]);
         assert_eq!(open.p.len(), (lv.rings + 1) * (lv.ring + 1));
         assert!(nrm.iter().all(|n| n[2].abs() < 1e-6), "open cylinder wall normals must stay purely radial: {nrm:?}");

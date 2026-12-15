@@ -185,7 +185,7 @@ coats = [
 template = "bird"
 length = 0.32
 mass = 0.35
-params = { legs = 0.19, body_l = 0.28, body_r = 0.14, neck_x = 0.09, neck_z = 0.16, head_r = 0.056, beak = 0.056, beak_r = 0.0125, wing = 0.69, tail = 0.34, tail_w = 0.22, leg_r = 0.0125, toe = 0.094, eye_r = 0.0125, leg_w = 0.047 }
+params = { legs = 0.22, body_l = 0.28, body_r = 0.14, neck_x = 0.09, neck_z = 0.16, head_r = 0.056, beak = 0.056, beak_r = 0.0125, wing = 0.69, tail = 0.34, tail_w = 0.22, leg_r = 0.014, toe = 0.094, eye_r = 0.0125, leg_w = 0.050 }
 coats = [{ coat = [120, 125, 135], under = [130, 135, 145], back = [150, 155, 165], muzzle = [95, 100, 115], tip = [45, 45, 55], nose = [60, 55, 55], legs = [190, 80, 80], eye = [220, 120, 40] }]
 
 # Passer domesticus. Summers-Smith, J. D. (1988) "The sparrows", Poyser (length 0.15 m, mass 30 g;
@@ -195,7 +195,7 @@ template = "bird"
 length = 0.15
 mass = 0.03
 gaits = ["hop"]
-params = { legs = 0.17, body_l = 0.27, body_r = 0.15, neck_x = 0.05, neck_z = 0.1, head_r = 0.075, beak = 0.067, beak_r = 0.027, wing = 0.5, tail = 0.37, tail_w = 0.23, leg_r = 0.01, toe = 0.1, eye_r = 0.013, leg_w = 0.047 }
+params = { legs = 0.21, body_l = 0.27, body_r = 0.15, neck_x = 0.05, neck_z = 0.1, head_r = 0.075, beak = 0.067, beak_r = 0.027, wing = 0.5, tail = 0.37, tail_w = 0.23, leg_r = 0.012, toe = 0.1, eye_r = 0.013, leg_w = 0.050 }
 coats = [{ coat = [140, 105, 70], under = [190, 185, 175], back = [120, 85, 55], muzzle = [120, 120, 120], tip = [70, 50, 35], nose = [60, 55, 50], legs = [170, 140, 120], eye = [15, 10, 10] }]
 
 # Corvus corone. Madge, S. & Burn, H. (1994) "Crows and jays", Helm (length 0.48 m, mass 0.5 kg;
@@ -204,5 +204,5 @@ coats = [{ coat = [140, 105, 70], under = [190, 185, 175], back = [120, 85, 55],
 template = "bird"
 length = 0.48
 mass = 0.5
-params = { legs = 0.15, body_l = 0.25, body_r = 0.125, neck_x = 0.05, neck_z = 0.08, head_r = 0.058, beak = 0.1, beak_r = 0.019, wing = 0.67, tail = 0.37, tail_w = 0.21, leg_r = 0.01, toe = 0.094, eye_r = 0.008, leg_w = 0.042 }
+params = { legs = 0.24, body_l = 0.25, body_r = 0.125, neck_x = 0.05, neck_z = 0.10, head_r = 0.058, beak = 0.1, beak_r = 0.019, wing = 0.67, tail = 0.37, tail_w = 0.21, leg_r = 0.013, toe = 0.094, eye_r = 0.008, leg_w = 0.048 }
 coats = [{ coat = [25, 25, 30], under = [28, 28, 33], back = [35, 35, 42], muzzle = [25, 25, 30], tip = [22, 22, 26], nose = [20, 20, 20], legs = [25, 25, 25], eye = [30, 25, 20] }]

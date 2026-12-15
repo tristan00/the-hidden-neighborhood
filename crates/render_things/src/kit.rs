@@ -89,7 +89,8 @@ pub fn draw(b: &mut Builder, map: &Map, kit: &Kit, vehicles: &[String], skip: &s
                     }
                 }
                 let colour = p.attrs.get("colour").and_then(|c| map::colour::parse(c));
-                let t = Thing { p: p.p, out, z: 0.0, size, nums, attrs: &p.attrs, colour, text: "" };
+                let sign_text = if kind.as_ref() == "street_name_sign" { p.text.split('|').next().unwrap_or("") } else { "" };
+                let t = Thing { p: p.p, out, z: 0.0, size, nums, attrs: &p.attrs, colour, text: sign_text };
                 if !kit.draw(&mut local, &kind, &t).map_err(|e| anyhow!("defs/render/parts.toml {e}"))? {
                     *unknown.entry(kind.into_owned()).or_default() += 1;
                 }

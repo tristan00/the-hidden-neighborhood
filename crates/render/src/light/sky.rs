@@ -129,14 +129,14 @@ pub fn metered_lux(elevation: f64, day: &Daylight) -> f64 {
     }
     if elevation <= 0.0 {
         let twi = ((elevation + 6.0) / 6.0).clamp(0.0, 1.0);
-        return day.global + 2600.0 * day.direct * twi.powi(3);
+        return day.global + 1400.0 * day.direct * twi.powi(3);
     }
     let el = elevation.to_radians();
     let sin_el = el.sin().max(1e-3);
     let direct = (day.global - day.sky).max(0.0);
     let vertical_beam = (direct / sin_el) * el.cos();
-    let horizon_glow = 2600.0 * day.direct * (-elevation / 5.0).exp();
-    day.global + 0.30 * vertical_beam * (1.0 - sin_el) + horizon_glow
+    let horizon_glow = 1400.0 * day.direct * (-elevation / 5.0).exp();
+    day.global + 0.16 * vertical_beam * (1.0 - sin_el) + horizon_glow
 }
 
 /// the exposure value (EV at the def's ISO) an incident-light meter gives for `lux`, never below

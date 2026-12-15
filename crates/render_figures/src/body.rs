@@ -5,7 +5,7 @@
 use crate::clothing;
 use crate::defs::{kinds, motion, plans, poses, Level, PartDef};
 use crate::identity::{self, Look};
-use crate::math::{add, mul, V3};
+use crate::math::{add, len, mul, sub, unit, V3};
 use crate::mesh::{self, Part, Shape, SkinPiece, Strands};
 use crate::skeleton::{flip, twin, Skeleton};
 use crate::term::{eval3, Params};
@@ -75,16 +75,37 @@ fn resolve(d: &PartDef, sk: &Skeleton, p: &Params, scale: f64, look: &Look, garm
     let bone = sk.index(&d.bone).with_context(|| format!("a part names bone {} which the template does not have", d.bone))?;
     let b = &sk.bones[bone];
     let m = |t: &Option<crate::term::T3>, or: V3| -> Result<V3> { Ok(match t { Some(t) => mul(eval3(t, p)?, scale), None => or }) };
+    let full_bone = d.from.is_none() && d.to.is_none();
+    let tip = add(b.head, b.tail);
+    let tol = 1e-4 * scale.max(1.0);
+    // the chain child whose head sits at this bone's tail (e.g. spine on root, forearm on upperarm)
+    let chain_child = sk.children(bone).find(|&c| len(sub(sk.bones[c].head, tip)) < tol);
+    let bisector = |u: V3, v: V3| -> Option<V3> {
+        if len(u) <= 1e-6 || len(v) <= 1e-6 {
+            return None;
+        }
+        let s = add(unit(u), unit(v));
+        (len(s) > 1e-4).then(|| unit(s))
+    };
+    let end_dir = if full_bone {
+        let d0 = b.parent.filter(|&p| len(sub(b.head, add(sk.bones[p].head, sk.bones[p].tail))) < tol).and_then(|p| bisector(sk.bones[p].tail, b.tail));
+        let d1 = chain_child.and_then(|c| bisector(b.tail, sk.bones[c].tail));
+        [d0, d1]
+    } else {
+        [None, None]
+    };
     let shape = match d.shape.as_str() {
         "" | "tube" => {
             let r = d.r.as_ref().with_context(|| format!("a tube on {} has no radii", d.bone))?;
+            let asp = d.aspect.as_ref().map(|a| a.eval(p)).transpose()?.unwrap_or(1.0);
             Shape::Tube {
                 a: add(b.head, m(&d.from, [0.0; 3])?),
                 b: add(b.head, m(&d.to, b.tail)?),
                 r: [r[0].eval(p)? * scale, r[1].eval(p)? * scale],
-                aspect: d.aspect.as_ref().map(|a| a.eval(p)).transpose()?.unwrap_or(1.0),
+                aspect: [asp, asp],
                 n: d.squareness.unwrap_or(2.0),
                 cap: d.cap.unwrap_or([1.0, 1.0]),
+                end_dir,
             }
         }
         "ellipsoid" | "box" => {
@@ -115,10 +136,9 @@ fn resolve(d: &PartDef, sk: &Skeleton, p: &Params, scale: f64, look: &Look, garm
             part.strands = Some(Strands { len, width: t.width, lean: t.lean, cut: t.cut, colour: c });
         }
     }
-    // a tube along its whole bone bends with the bones it joins
-    if d.from.is_none() && d.to.is_none() && matches!(part.shape, Shape::Tube { .. }) {
-        let kids: Vec<usize> = sk.children(bone).collect();
-        part.blend = [b.parent, if kids.len() == 1 { Some(kids[0]) } else { None }];
+    // a tube along its whole bone bends smoothly into its parent and connected chain child
+    if full_bone && matches!(part.shape, Shape::Tube { .. }) {
+        part.blend = [b.parent, chain_child];
     }
     let mut out = vec![part.clone()];
     let twin_bone = twin(&d.bone).and_then(|n| sk.index(&n));
@@ -126,7 +146,7 @@ fn resolve(d: &PartDef, sk: &Skeleton, p: &Params, scale: f64, look: &Look, garm
         let mut q = part;
         q.bone = twin_bone.unwrap_or(bone);
         q.shape = match q.shape {
-            Shape::Tube { a, b, r, aspect, n, cap } => Shape::Tube { a: flip(a), b: flip(b), r, aspect, n, cap },
+            Shape::Tube { a, b, r, aspect, n, cap, end_dir } => Shape::Tube { a: flip(a), b: flip(b), r, aspect, n, cap, end_dir: [end_dir[0].map(flip), end_dir[1].map(flip)] },
             Shape::Ellipsoid { c, radii } => Shape::Ellipsoid { c: flip(c), radii },
             Shape::Block { c, size } => Shape::Block { c: flip(c), size },
         };
@@ -220,7 +240,7 @@ impl Figure {
         for p in &d.parts {
             let shape = match p.shape.as_str() {
                 "box" => Shape::Block { c: add(head, p.at), size: p.size },
-                "tube" => Shape::Tube { a: add(head, p.at), b: add(head, p.to), r: p.r, aspect: 1.0, n: 2.0, cap: p.cap.unwrap_or([1.0, 1.0]) },
+                "tube" => Shape::Tube { a: add(head, p.at), b: add(head, p.to), r: p.r, aspect: [1.0, 1.0], n: 2.0, cap: p.cap.unwrap_or([1.0, 1.0]), end_dir: [None, None] },
                 "ellipsoid" => Shape::Ellipsoid { c: add(head, p.at), radii: p.size },
                 other => bail!("prop {key}: part shape {other} is not box, tube or ellipsoid"),
             };
@@ -261,6 +281,35 @@ mod tests {
                 let toe_z = bf.head[2] + bf.tail[2];
                 assert!(toe_z.abs() < 0.02, "{kind} foot {} rests at z={toe_z:.4}", bf.name);
             }
+        }
+    }
+
+    #[test]
+    fn open_joint_chain_tubes_share_watertight_blend_and_bisector() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let lv = lod::level(0.0);
+        let w = Weather { air_c: 15.0, rain: false };
+        // quadruped root->spine must share blend weights even though root has 4 children
+        let fox = Figure::new(&Spec { kind: "red_fox".into(), seed: 1, age_years: 3.0, height_m: 0.0, mass_kg: 0.0 }, &w, lv).unwrap();
+        let root_i = fox.skeleton.index("root").unwrap();
+        let spine_i = fox.skeleton.index("spine").unwrap();
+        let root_tube = fox.parts.iter().find(|p| p.bone == root_i && matches!(p.shape, Shape::Tube { .. })).unwrap();
+        let spine_tube = fox.parts.iter().find(|p| p.bone == spine_i && matches!(p.shape, Shape::Tube { .. })).unwrap();
+        assert_eq!(root_tube.blend[1], Some(spine_i), "quadruped root tube must blend into spine");
+        assert_eq!(spine_tube.blend[0], Some(root_i), "quadruped spine tube must blend into root");
+        // biped upperarm->forearm must share the exact same bisector end_dir at the elbow
+        let person = Figure::new(&Spec { kind: "person".into(), seed: 7, age_years: 30.0, height_m: 0.0, mass_kg: 0.0 }, &w, lv).unwrap();
+        let ua_i = person.skeleton.index("upperarm_l").unwrap();
+        let fa_i = person.skeleton.index("forearm_l").unwrap();
+        let ua = person.parts.iter().find(|p| p.bone == ua_i && matches!(p.shape, Shape::Tube { .. })).unwrap();
+        let fa = person.parts.iter().find(|p| p.bone == fa_i && matches!(p.shape, Shape::Tube { .. })).unwrap();
+        if let (Shape::Tube { end_dir: ued, .. }, Shape::Tube { end_dir: fed, .. }) = (&ua.shape, &fa.shape) {
+            let a = ued[1].expect("upperarm end bisector");
+            let b = fed[0].expect("forearm start bisector");
+            assert!(len(sub(a, b)) < 1e-6, "elbow bisector mismatch: {a:?} vs {b:?}");
+        } else {
+            panic!("expected tube shapes");
         }
     }
 }

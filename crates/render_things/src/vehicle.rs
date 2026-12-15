@@ -353,15 +353,19 @@ fn one(b: &mut Builder, v: &Vehicle, d: &Def) {
             let sz = fs0 + fh * (0.45 + 0.12 * k as f64);
             b.boxy([fc[0], fc[1]], side, hw_f * 0.84, 0.015, sz, sz + 0.014, &slat_paint);
         }
-        // framed headlight clusters (bright main beam + outer amber indicator)
-        let hs = 1.0 + 0.014 * inv_len;
+        // framed headlight clusters in recessed dark bezels (bright main beam + outer amber indicator)
+        let hb = 1.0 + 0.011 * inv_len;
+        let hs = 1.0 + 0.018 * inv_len;
         for x in [-1.0, 1.0] {
-            let (xa, xb) = (x * hw_f * 0.54, x * hw_f * 0.91);
+            let (xa, xb) = (x * hw_f * 0.52, x * hw_f * 0.93);
             let (lo_x, hi_x) = (xa.min(xb), xa.max(xb));
-            let split = if x > 0.0 { lo_x + (hi_x - lo_x) * 0.76 } else { lo_x + (hi_x - lo_x) * 0.24 };
-            let (m0, m1, a0, a1) = if x > 0.0 { (lo_x, split, split, hi_x) } else { (split, hi_x, lo_x, split) };
-            b.quad(at(hs, m0, fs0 + fh * 0.48), at(hs, m1, fs0 + fh * 0.48), at(hs, m1, fs0 + fh * 0.82), at(hs, m0, fs0 + fh * 0.82), &lamp);
-            b.quad(at(hs, a0, fs0 + fh * 0.48), at(hs, a1, fs0 + fh * 0.48), at(hs, a1, fs0 + fh * 0.82), at(hs, a0, fs0 + fh * 0.82), &amber);
+            b.quad(at(hb, lo_x, fs0 + fh * 0.45), at(hb, hi_x, fs0 + fh * 0.45), at(hb, hi_x, fs0 + fh * 0.85), at(hb, lo_x, fs0 + fh * 0.85), &well_dark);
+            let inset = (hi_x - lo_x) * 0.07;
+            let (lx, hx) = (lo_x + inset, hi_x - inset);
+            let split = if x > 0.0 { lx + (hx - lx) * 0.76 } else { lx + (hx - lx) * 0.24 };
+            let (m0, m1, a0, a1) = if x > 0.0 { (lx, split, split, hx) } else { (split, hx, lx, split) };
+            b.quad(at(hs, m0, fs0 + fh * 0.49), at(hs, m1, fs0 + fh * 0.49), at(hs, m1, fs0 + fh * 0.81), at(hs, m0, fs0 + fh * 0.81), &lamp);
+            b.quad(at(hs, a0, fs0 + fh * 0.49), at(hs, a1, fs0 + fh * 0.49), at(hs, a1, fs0 + fh * 0.81), at(hs, a0, fs0 + fh * 0.81), &amber);
         }
         // front licence plate mounted flush on the bumper front face
         let ps = 1.0 + 0.058 * inv_len;
@@ -420,15 +424,15 @@ fn one(b: &mut Builder, v: &Vehicle, d: &Def) {
             b.plate(rc, [fwd[0], fwd[1], 0.0], [0.0, 0.0, 1.0], &rim_ring, 0.025, &rim_paint);
             let dc = at(*s, x * (face_x + 0.005), r);
             b.plate(dc, [fwd[0], fwd[1], 0.0], [0.0, 0.0, 1.0], &drum_ring, 0.012, &well_dark);
-            let hc = at(*s, x * (face_x + 0.012), r);
-            b.plate(hc, [fwd[0], fwd[1], 0.0], [0.0, 0.0, 1.0], &hub_ring, 0.018, &rim_paint);
+            let hc = at(*s, x * (face_x + 0.008), r);
+            b.plate(hc, [fwd[0], fwd[1], 0.0], [0.0, 0.0, 1.0], &hub_ring, 0.014, &rim_paint);
             for k in 0..5 {
                 let a = std::f64::consts::TAU * k as f64 / 5.0;
                 let (sa, ca) = a.sin_cos();
-                let sp_r = r * 0.56;
-                let p0 = at(*s, x * (face_x + 0.013), r);
+                let sp_r = r * 0.58;
+                let p0 = at(*s, x * (face_x + 0.009), r);
                 let p1 = [p0[0] + fwd[0] * ca * sp_r, p0[1] + fwd[1] * ca * sp_r, p0[2] + sa * sp_r];
-                b.tube(p0, p1, r * 0.075, 4, &rim_paint);
+                b.tube(p0, p1, r * 0.048, 6, &rim_paint);
             }
         }
     }

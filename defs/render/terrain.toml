@@ -16,10 +16,7 @@ outside_drop = 0.05
 earth_radius = 6371008.8
 refraction = 0.13
 # a far tree: a crown of two thirds its height (the crown ratio of open-grown street and park trees,
-# Peper et al. 2001, USDA Forest Service PSW), widest a third of the way up its crown, ending in a
-# rounded top, drawn with 8 sides (by eye: a tree beyond the map is a few pixels wide)
-crown = [[0.0, 0.35], [0.18, 0.85], [0.45, 1.0], [0.75, 0.88], [0.93, 0.50], [1.0, 0.0]]
+# Peper et al. 2001, USDA Forest Service PSW)
 crown_share = 0.67
-crown_sides = 10
 # a road beyond the square 0.05 m over its ground, as the land beyond lies under the square
 road_lift = 0.05

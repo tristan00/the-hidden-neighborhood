@@ -223,14 +223,15 @@ fn cloud_image(d: &SkyDef) -> Image {
             let macro_c = material::noise::fbm(wrap(px + wx), wrap(pz + wz), 5, 5, 4, 17);
             let mid_c = material::noise::fbm(wrap(px * 2.1 + wz), wrap(pz * 2.1 - wx), 7, 7, 3, 71);
             let fine_c = material::noise::fbm(wrap(px * 4.5 - wx * 0.7), wrap(pz * 4.5 + wz * 0.7), 9, 9, 2, 103);
-            let billow = macro_c * 0.56 + mid_c * 0.30 + fine_c * 0.14;
-            let n = (billow - 0.5) * 2.0;
-            let l = (cie * (1.0 + n * d.cloud_contrast as f32 * horizon_fade) / gain).clamp(0.0, 1.0);
-            // cool slate shadow under thicker cloud bases, soft silver breaks between billows
-            let cool = (1.0 - billow).clamp(0.0, 1.0) * 0.11 * horizon_fade;
-            let r = ((l * (1.0 - cool * 0.75)) * u8::MAX as f32).clamp(0.0, 255.0).round() as u8;
-            let g = ((l * (1.0 - cool * 0.20)) * u8::MAX as f32).clamp(0.0, 255.0).round() as u8;
-            let b = ((l * (1.0 + cool * 0.45)) * u8::MAX as f32).clamp(0.0, 255.0).round() as u8;
+            let billow = macro_c * 0.54 + mid_c * 0.30 + fine_c * 0.16;
+            // S-curve cloud layering gives brighter silver breaks and deeper brooding rain bases
+            let shaped = (billow - 0.5) * 2.35;
+            let l = (cie * (1.0 + shaped * d.cloud_contrast as f32 * horizon_fade) / gain).clamp(0.0, 1.0);
+            // cool slate-blue shadow under thicker cloud bases, warm silver glow in thinner breaks
+            let cool = (1.0 - billow).clamp(0.0, 1.0) * 0.22 * horizon_fade;
+            let r = ((l * (1.0 - cool * 0.80)) * u8::MAX as f32).clamp(0.0, 255.0).round() as u8;
+            let g = ((l * (1.0 - cool * 0.25)) * u8::MAX as f32).clamp(0.0, 255.0).round() as u8;
+            let b = ((l * (1.0 + cool * 0.48)) * u8::MAX as f32).clamp(0.0, 255.0).round() as u8;
             let p = i * 4;
             row[p..p + 4].copy_from_slice(&[r, g, b, u8::MAX]);
         }
@@ -473,7 +474,7 @@ fn follow(
             m.emissive = LinearRgba::rgb(lum, lum, lum);
         }
     }
-    let around = sky::surround(s.elevation, &day, d.bounce.surround_albedo);
+    let around = sky::surround(s.elevation, &day, d.bounce.surround_albedo) + night_lux * d.bounce.surround_albedo / std::f64::consts::PI * 0.45;
     material::follow(&defs.materials, &conditions.weather, &defs.weather, place(&map.0, &l, d), l.lamps_on, around, &mut table, &mut materials);
 }
 

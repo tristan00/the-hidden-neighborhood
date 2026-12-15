@@ -16,11 +16,8 @@ pub struct Def {
     /// the earth's mean radius (m) and the refraction coefficient of the air near the ground
     pub earth_radius: f64,
     pub refraction: f64,
-    /// a far crown's outline, base first: [share of the crown's height, share of its radius]
-    pub crown: Vec<[f64; 2]>,
-    /// the crown's share of a far tree's height, and its sides
+    /// the crown's share of a far tree's height
     pub crown_share: f64,
-    pub crown_sides: usize,
     /// a far road's lift over the ground (m), so the ground does not show through it
     pub road_lift: f64,
 }
@@ -195,26 +192,42 @@ pub fn draw(b: &mut Builder, back: &Backdrop, pal: &Palette, d: &Def, outside: R
         let crown_h = (t.height * d.crown_share).max(0.5);
         // ground each far tree with a slender trunk so backdrop woods never float above hills
         let trunk_r = (crown_d * 0.055).clamp(0.10, 0.35);
-        b.cylinder(t.p, trunk_r, base_z - 0.15, z0 + crown_h * 0.28, 6, &bark);
-        // cluster three asymmetric shaded bough lobes instead of a single smooth balloon sphere
-        let ang = h0 * std::f64::consts::TAU;
-        let lobes: [(f64, f64, f64, f64, f64, f64); 3] = [
-            (0.0, 0.0, 0.06, 0.90, 0.80, 0.92),
-            (ang, crown_r * 0.34, -0.04, 0.72, 0.68, 0.80),
-            (ang + 2.3, crown_r * 0.28, 0.24, 0.74, 0.66, 1.06),
-        ];
-        let sides = d.crown_sides.clamp(6, 8);
-        for (a, off, z_frac, r_scale, h_scale, shade) in lobes {
-            let lp = [t.p[0] + a.cos() * off, t.p[1] + a.sin() * off];
-            let lz0 = z0 + crown_h * z_frac;
-            let lz1 = lz0 + crown_h * h_scale;
-            let lc = [
-                (col[0] as f64 * shade).clamp(0.0, 255.0).round() as u8,
-                (col[1] as f64 * shade).clamp(0.0, 255.0).round() as u8,
-                (col[2] as f64 * shade).clamp(0.0, 255.0).round() as u8,
-            ];
-            b.revolve(lp, crown_r * r_scale, lz0, lz1, &d.crown, sides, &Paint::new("foliage", lc));
+        b.cylinder(t.p, trunk_r, base_z - 0.15, z0 + crown_h * 0.32, 6, &bark);
+        // crossed alpha-cutout foliage-sprig cards with smooth radial crown normals: fewer
+        // triangles than revolved blobs and crisp leafy silhouettes matching foreground trees
+        const CARD_UV: [[f32; 2]; 4] = [[0.0, 0.0], [0.5, 0.0], [0.5, 0.5], [0.0, 0.5]];
+        let crown_mid = [t.p[0], t.p[1], z0 + crown_h * 0.45];
+        let norm3 = |v: [f64; 3]| -> [f64; 3] {
+            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(f64::EPSILON);
+            [v[0] / l, v[1] / l, v[2] / l]
+        };
+        let n_at = |pt: [f64; 3]| norm3([pt[0] - crown_mid[0], pt[1] - crown_mid[1], (pt[2] - crown_mid[2]) + crown_h * 0.28]);
+        let ang0 = h0 * std::f64::consts::TAU;
+        let leaf_paint = Paint::new("foliage/oval", col);
+        for k in 0..3 {
+            let a = ang0 + std::f64::consts::PI * k as f64 / 3.0;
+            let (ca, sa) = (a.cos(), a.sin());
+            let r = crown_r * 1.15;
+            let p0 = [t.p[0] - ca * r, t.p[1] - sa * r, z0 - crown_h * 0.06];
+            let p1 = [t.p[0] + ca * r, t.p[1] + sa * r, z0 - crown_h * 0.06];
+            let p2 = [t.p[0] + ca * r, t.p[1] + sa * r, z0 + crown_h * 1.06];
+            let p3 = [t.p[0] - ca * r, t.p[1] - sa * r, z0 + crown_h * 1.06];
+            b.quad_n_uv(p0, p1, p2, p3, [n_at(p0), n_at(p1), n_at(p2), n_at(p3)], CARD_UV, &leaf_paint);
         }
+        // horizontal mid-crown canopy card closes overhead silhouette from aerial views
+        let cap_z = z0 + crown_h * 0.62;
+        let cr_cap = crown_r * 1.05;
+        let (c0, s0) = (ang0.cos() * cr_cap, ang0.sin() * cr_cap);
+        let q0 = [t.p[0] - c0 + s0, t.p[1] - s0 - c0, cap_z];
+        let q1 = [t.p[0] + c0 + s0, t.p[1] + s0 - c0, cap_z];
+        let q2 = [t.p[0] + c0 - s0, t.p[1] + s0 + c0, cap_z];
+        let q3 = [t.p[0] - c0 - s0, t.p[1] - s0 + c0, cap_z];
+        let top_col = [
+            (col[0] as f64 * 1.06).clamp(0.0, 255.0).round() as u8,
+            (col[1] as f64 * 1.06).clamp(0.0, 255.0).round() as u8,
+            (col[2] as f64 * 1.04).clamp(0.0, 255.0).round() as u8,
+        ];
+        b.quad_n_uv(q0, q1, q2, q3, [n_at(q0), n_at(q1), n_at(q2), n_at(q3)], CARD_UV, &Paint::new("foliage/oval", top_col));
     }
     let asphalt = Paint::new("asphalt", pal.surface.get("asphalt").copied().unwrap_or(outside));
     for r in &back.roads {
@@ -235,7 +248,7 @@ mod tests {
         let mut z = vec![0.0; 16];
         z[9] = 120.0; // a hill peak on the outer ring
         let h = Horizon { rings: vec![400.0, 800.0], bins: 8, z, filled: vec![] };
-        let d = Def { earth_radius: 6_371_008.8, refraction: 0.13, crown: vec![], crown_share: 0.67, crown_sides: 8, road_lift: 0.05 };
+        let d = Def { earth_radius: 6_371_008.8, refraction: 0.13, crown_share: 0.67, road_lift: 0.05 };
         let mut b = Builder::new(None);
         rings(&mut b, &h, &d, 250.0, &|_| 0.0, 0.05, &Paint::new("ground", [132, 132, 128]));
         let pieces = b.finish();
