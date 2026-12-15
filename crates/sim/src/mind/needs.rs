@@ -54,6 +54,9 @@ impl Vitals {
     }
 
     pub fn step(&mut self, dt: f64, gait: Gait, at_den: bool, live: bool) {
+        if self.health <= 0.0 {
+            return;
+        }
         let n = &def().needs;
         let day = Clock::day_secs();
         self.hunger = (self.hunger + dt / day).min(1.0);

@@ -25,6 +25,8 @@ pub struct Def {
     pub stash_reach_m: f64,
     pub max_stash: u32,
     pub drop_hours: f64,
+    pub buried_hours: f64,
+    pub soft_surfaces: Vec<String>,
     pub max_drops: usize,
     pub mark_gain: i32,
     pub overmark_gain: i32,
@@ -32,13 +34,20 @@ pub struct Def {
     pub skirmish_gain: i32,
     pub skirmish_loss: i32,
     pub stash_gain: i32,
+    pub buried_gain: i32,
     pub raid_gain: i32,
     pub raid_loss: i32,
+    pub seat_claim_gain: i32,
+    pub seat_claim_loss: i32,
+    pub seat_reclaim_gain: i32,
     pub challenge_mass_ratio: f64,
     pub bold_mass_ratio: f64,
     pub pack_m: f64,
     pub pack_bonus: f64,
     pub pack_max: usize,
+    pub turf_bonus: f64,
+    pub turf_nerve_mult: f64,
+    pub call_cooldown_s: f64,
     pub predator_m: f64,
     pub flee_nerve: f64,
     pub contact_nerve: f64,
@@ -82,6 +91,7 @@ pub struct KingdomState {
     pub skirmishes: u32,
     pub rallies: u32,
     pub raids: u32,
+    pub seats_claimed: u32,
 }
 
 /// a scent mark left on the ground by a kingdom member
@@ -105,7 +115,7 @@ impl ScentMark {
     }
 }
 
-/// a portion of food dropped onto the ground (by a player/animal or knocked loose in a chase)
+/// a portion of food lying on the ground or buried as a scatter-cache
 #[derive(Clone, Debug, Serialize)]
 pub struct DroppedFood {
     pub p: Pt,
@@ -113,6 +123,15 @@ pub struct DroppedFood {
     pub kcal: f64,
     pub food: String,
     pub at: f64,
+    pub buried: bool,
+    pub owner: Option<usize>,
+}
+
+impl DroppedFood {
+    /// whether this morsel's scent is muffled (buried and not belonging to `kingdom`)
+    pub fn muffled_for(&self, kingdom: Option<usize>) -> bool {
+        self.buried && (kingdom.is_none() || self.owner != kingdom)
+    }
 }
 
 /// whether point `p` lies inside any polygon ring set (outer ring with optional holes)
@@ -167,19 +186,43 @@ pub fn active_marks_of(sim: &Sim, k: usize) -> usize {
     sim.marks.iter().filter(|m| m.kingdom == k && m.strength(now) > 0.0).count()
 }
 
-/// effective mass multiplier from nearby same-kingdom kin (pack courage)
-pub fn pack_factor(sim: &Sim, i: usize) -> f64 {
-    let Some(k) = sim.agents[i].kingdom else { return 1.0 };
+/// nearby same-kingdom kin within `pack_m` (capped at `pack_max`)
+pub fn pack_allies(sim: &Sim, i: usize) -> usize {
+    let Some(k) = sim.agents[i].kingdom else { return 0 };
     let d = def();
     let me = &sim.agents[i];
-    let allies = sim
-        .agents
+    sim.agents
         .iter()
         .enumerate()
-        .filter(|(j, o)| *j != i && o.present && o.body.indoor == me.body.indoor && o.kingdom == Some(k) && geom::dist(me.body.p, o.body.p) <= d.pack_m)
+        .filter(|(j, o)| *j != i && o.present && o.vitals.health > 0.0 && o.body.indoor == me.body.indoor && o.kingdom == Some(k) && geom::dist(me.body.p, o.body.p) <= d.pack_m)
         .count()
-        .min(d.pack_max);
-    1.0 + d.pack_bonus * allies as f64
+        .min(d.pack_max)
+}
+
+/// effective mass multiplier from nearby same-kingdom kin (pack courage)
+pub fn pack_factor(sim: &Sim, i: usize) -> f64 {
+    1.0 + def().pack_bonus * pack_allies(sim, i) as f64
+}
+
+/// whether agent `i` currently stands on turf controlled by its own kingdom
+pub fn on_friendly_turf(sim: &Sim, i: usize) -> bool {
+    sim.agents[i].kingdom.is_some_and(|k| controller_at(sim, sim.agents[i].body.p) == Some(k))
+}
+
+/// unified effective combat/territorial mass: body mass scaled by pack courage and home-turf edge
+pub fn effective_mass(sim: &Sim, i: usize) -> f64 {
+    let turf = if on_friendly_turf(sim, i) { 1.0 + def().turf_bonus } else { 1.0 };
+    sim.agents[i].body.t.mass * pack_factor(sim, i) * turf
+}
+
+/// kingdom currently controlling kingdom `k`'s seat point (may be a rival if claimed by scent)
+pub fn seat_controller(sim: &Sim, k: usize) -> Option<usize> {
+    seat_of(&sim.layer, k).and_then(|s| controller_at(sim, s))
+}
+
+/// if kingdom `k`'s seat is currently claimed by a rival scent mark, returns that rival kingdom
+pub fn seat_contested(sim: &Sim, k: usize) -> Option<usize> {
+    seat_controller(sim, k).filter(|&c| c != k)
 }
 
 /// a kingdom's display name
@@ -201,13 +244,51 @@ pub fn seat_of(layer: &GameLayer, k: usize) -> Option<Pt> {
     Some(ring.iter().fold([0.0, 0.0], |s, p| geom::add(s, geom::mul(*p, 1.0 / n))))
 }
 
-/// prune expired scent marks and spoiled dropped food
+/// prune expired scent marks and spoiled dropped/buried food
 pub fn prune(sim: &mut Sim) {
     let now = sim.now();
-    let mark_life = def().mark_hours * Clock::hour_secs();
-    let drop_life = def().drop_hours * Clock::hour_secs();
+    let d = def();
+    let mark_life = d.mark_hours * Clock::hour_secs();
+    let drop_life = d.drop_hours * Clock::hour_secs();
+    let buried_life = d.buried_hours * Clock::hour_secs();
     sim.marks.retain(|m| now - m.at < mark_life);
-    sim.drops.retain(|d| now - d.at < drop_life);
+    sim.drops.retain(|dr| now - dr.at < if dr.buried { buried_life } else { drop_life });
+}
+
+/// emit a vocal kin rally or alarm call (shared by player `Command::Vocal` and autonomous defenders);
+/// returns true when emitted. When `force` is false, respects `call_cooldown_s`.
+pub fn call_kin(sim: &mut Sim, i: usize, explicit_threat: Option<u32>, force: bool) -> bool {
+    let d = def();
+    let now = sim.now();
+    if !force && now < sim.agents[i].next_call {
+        return false;
+    }
+    let s = &crate::senses::def().sound;
+    let a = &sim.agents[i];
+    let db = s.vocal.get(&a.body.t.kind).copied().unwrap_or(s.vocal["default"]);
+    let near_hostile = explicit_threat.or_else(|| {
+        sim.agents
+            .iter()
+            .find(|o| {
+                o.present
+                    && o.id != a.id
+                    && o.body.indoor == a.body.indoor
+                    && !(a.kingdom.is_some() && o.kingdom == a.kingdom)
+                    && (o.mind.react.as_ref().is_some_and(|r| r.at == a.id) || (o.kingdom.is_some() && geom::dist(o.body.p, a.body.p) <= d.pack_m))
+            })
+            .map(|o| o.id)
+    });
+    let (kind, threat, verb) = match a.mind.threat {
+        Some(t) => (NoiseKind::Alarm, Some(t), "sounds an alarm"),
+        None => (NoiseKind::Call, near_hostile, "calls out"),
+    };
+    let cue = crate::world::vocal_cue(&a.body.t.kind);
+    let n = Noise { p: a.body.p, indoor: a.body.indoor, db, t: now, by: a.id, kind, kingdom: a.kingdom, threat, cue };
+    let name = a.name.clone();
+    sim.agents[i].next_call = now + d.call_cooldown_s;
+    sim.noises.push(n);
+    sim.note(format!("{name} {verb}"));
+    true
 }
 
 /// whether kingdom `k` currently shuns thing `thing_idx`
@@ -220,6 +301,31 @@ pub fn shun(sim: &mut Sim, k: usize, thing_idx: usize, until: f64) {
     if let Some(st) = sim.kingdoms.get_mut(k) {
         let entry = st.shun.entry(thing_idx).or_insert(0.0);
         *entry = entry.max(until);
+    }
+}
+
+/// alert alive defenders of kingdom `rk` within range of `p` about `challenger`, and have the
+/// closest aware defender emit a kin rally call (respecting `call_cooldown_s`)
+fn alert_defenders(sim: &mut Sim, rk: usize, challenger_idx: usize, p: Pt, max_dist: Option<f64>) {
+    let d = def();
+    let challenger_id = sim.agents[challenger_idx].id;
+    let mut caller: Option<(usize, f64)> = None;
+    for j in 0..sim.agents.len() {
+        if j == challenger_idx || !sim.agents[j].present || sim.agents[j].vitals.health <= 0.0 || sim.agents[j].kingdom != Some(rk) {
+            continue;
+        }
+        let dist = geom::dist(sim.agents[j].body.p, p);
+        let lim = max_dist.unwrap_or_else(|| sim.agents[j].body.t.smell * d.mark_smell_scale);
+        if dist <= lim {
+            let entry = sim.agents[j].mind.aware.entry(challenger_id).or_insert(0.0);
+            *entry = entry.max(d.alarm_aware);
+            if caller.is_none_or(|(_, bd)| dist < bd) {
+                caller = Some((j, dist));
+            }
+        }
+    }
+    if let Some((defender, _)) = caller {
+        call_kin(sim, defender, Some(challenger_id), false);
     }
 }
 
@@ -291,20 +397,48 @@ pub fn deposit_mark(sim: &mut Sim, i: usize) -> bool {
             }
         }
     }
+    // check whether this mark contests a rival kingdom's seat or reclaims our own contested seat
+    let rival_seat_claimed: Option<usize> = (0..sim.kingdoms.len())
+        .filter(|&rk| rk != k)
+        .find(|&rk| seat_of(&sim.layer, rk).is_some_and(|s| geom::dist(s, p) <= d.contest_m));
+    let reclaimed_own_seat = !overmarked.is_empty() && seat_of(&sim.layer, k).is_some_and(|s| geom::dist(s, p) <= d.contest_m);
+
+    if let Some(rk) = rival_seat_claimed {
+        sim.kingdoms[k].seats_claimed += 1;
+        sim.kingdoms[k].influence += d.seat_claim_gain;
+        sim.kingdoms[rk].influence -= d.seat_claim_loss;
+        let rname = name_of(&sim.layer, rk).to_string();
+        sim.note(format!("{agent_name} claims {rname}'s seat for {my_name}"));
+        alert_defenders(sim, rk, i, p, Some(d.rally_m));
+    } else if reclaimed_own_seat {
+        sim.kingdoms[k].influence += d.seat_reclaim_gain;
+        for j in 0..sim.agents.len() {
+            if sim.agents[j].present && sim.agents[j].kingdom == Some(k) && geom::dist(sim.agents[j].body.p, p) <= d.rally_m {
+                sim.agents[j].mind.nerve = (sim.agents[j].mind.nerve + d.greet_nerve).min(1.0);
+            }
+        }
+        sim.note(format!("{agent_name} reclaims {my_name}'s seat"));
+    }
     true
 }
 
-/// the nearest active rival scent mark agent `i` smells (or inside its own territory)
+/// the nearest active rival scent mark agent `i` smells (or a rival mark contesting its own seat)
 pub fn rival_mark_near(sim: &Sim, i: usize) -> Option<Pt> {
     let d = def();
     let now = sim.now();
     let a = &sim.agents[i];
     let k = a.kingdom?;
     let reach = a.body.t.smell * d.mark_smell_scale;
-    let rings = sim.layer.kingdoms.get(k).map(|x| x.rings.as_slice()).unwrap_or(&[]);
+    if seat_contested(sim, k).is_some() {
+        if let Some(seat) = seat_of(&sim.layer, k) {
+            if let Some(m) = sim.marks.iter().find(|m| m.kingdom != k && m.strength(now) > 0.0 && geom::dist(m.p, seat) <= d.claim_radius_m) {
+                return Some(m.p);
+            }
+        }
+    }
     sim.marks
         .iter()
-        .filter(|m| m.kingdom != k && m.strength(now) > 0.0 && (geom::dist(a.body.p, m.p) <= reach || in_rings(m.p, rings)))
+        .filter(|m| m.kingdom != k && m.strength(now) > 0.0 && geom::dist(a.body.p, m.p) <= reach)
         .min_by(|x, y| geom::dist(a.body.p, x.p).total_cmp(&geom::dist(a.body.p, y.p)))
         .map(|m| m.p)
 }
@@ -321,28 +455,70 @@ pub fn at_friendly_den(sim: &Sim, i: usize) -> bool {
     a.dens.iter().filter_map(|&d| sim.layer.dens.get(d)).any(|d| geom::dist(a.body.p, d.p) <= reach)
 }
 
-/// stash one portion of agent `i`'s carried food into its kingdom's seat cache
+/// whether agent `i` can bury a scatter-cache here (digging species, carrying food, outdoors on soft ground)
+pub fn can_bury(sim: &Sim, i: usize) -> bool {
+    let a = &sim.agents[i];
+    if a.cargo == 0 || !a.body.t.dig || a.body.indoor.is_some() || a.body.mode != crate::body::Mode::Ground || a.body.on.is_some() || sim.solids.in_water(a.body.p) {
+        return false;
+    }
+    let surf = sim.senses.surfaces.at(a.body.p);
+    def().soft_surfaces.iter().any(|s| s == surf)
+}
+
+/// bury one portion of carried food into a long-lasting hidden scatter-cache on soft ground
+pub fn bury_food(sim: &mut Sim, i: usize) -> bool {
+    if !can_bury(sim, i) {
+        return false;
+    }
+    prune(sim);
+    let d = def();
+    sim.agents[i].cargo -= 1;
+    let kcal = sim.agents[i].cargo_kcal;
+    let p = sim.agents[i].body.p;
+    let z = sim.agents[i].body.z;
+    let now = sim.now();
+    let food = sim.agents[i].body.t.diet.first().cloned().unwrap_or_else(|| "scraps".into());
+    let owner = sim.agents[i].kingdom;
+    let id = sim.agents[i].id;
+    let indoor = sim.agents[i].body.indoor;
+    sim.drops.push(DroppedFood { p, z, kcal, food, at: now, buried: true, owner });
+    if sim.drops.len() > d.max_drops {
+        let excess = sim.drops.len() - d.max_drops;
+        sim.drops.drain(..excess);
+    }
+    sim.noises.push(Noise { p, indoor, db: crate::senses::def().sound.dig, t: now, by: id, kind: NoiseKind::Action, kingdom: owner, threat: None, cue: "rummage" });
+    if let Some(k) = owner.filter(|&k| k < sim.kingdoms.len()) {
+        sim.kingdoms[k].influence += d.buried_gain;
+    }
+    let aname = sim.agents[i].name.clone();
+    sim.note(format!("{aname} buries a food cache"));
+    true
+}
+
+/// stash one portion of agent `i`'s carried food into its kingdom's seat cache (at a friendly den),
+/// or bury a scatter-cache on soft ground if the species digs
 pub fn stash_food(sim: &mut Sim, i: usize) -> bool {
     let d = def();
-    let Some(k) = sim.agents[i].kingdom else { return false };
-    if k >= sim.kingdoms.len() || sim.agents[i].cargo == 0 || !at_friendly_den(sim, i) {
+    if sim.agents[i].cargo == 0 {
         return false;
     }
-    if sim.kingdoms[k].stash >= d.max_stash {
-        return false;
+    if let Some(k) = sim.agents[i].kingdom.filter(|&k| k < sim.kingdoms.len()) {
+        if at_friendly_den(sim, i) && sim.kingdoms[k].stash < d.max_stash {
+            let kcal = sim.agents[i].cargo_kcal;
+            sim.agents[i].cargo -= 1;
+            let st = &mut sim.kingdoms[k];
+            let prev = st.stash as f64;
+            st.stash += 1;
+            st.stash_kcal = (st.stash_kcal * prev + kcal) / st.stash as f64;
+            st.influence += d.stash_gain;
+            let total = st.stash;
+            let kname = name_of(&sim.layer, k).to_string();
+            let aname = sim.agents[i].name.clone();
+            sim.note(format!("{aname} caches food for {kname} (stash {total})"));
+            return true;
+        }
     }
-    let kcal = sim.agents[i].cargo_kcal;
-    sim.agents[i].cargo -= 1;
-    let st = &mut sim.kingdoms[k];
-    let prev = st.stash as f64;
-    st.stash += 1;
-    st.stash_kcal = (st.stash_kcal * prev + kcal) / st.stash as f64;
-    st.influence += d.stash_gain;
-    let total = st.stash;
-    let kname = name_of(&sim.layer, k).to_string();
-    let aname = sim.agents[i].name.clone();
-    sim.note(format!("{aname} caches food for {kname} (stash {total})"));
-    true
+    bury_food(sim, i)
 }
 
 /// eat one portion from kingdom `k`'s stash when at its seat or a friendly den
@@ -436,16 +612,7 @@ pub fn raid_stash(sim: &mut Sim, i: usize, rival: usize, carry: bool) -> bool {
         threat: None,
         cue: "rummage",
     });
-    for j in 0..sim.agents.len() {
-        if j == i || !sim.agents[j].present || sim.agents[j].kingdom != Some(rival) {
-            continue;
-        }
-        let o = &mut sim.agents[j];
-        if geom::dist(o.body.p, p) <= o.body.t.smell * d.mark_smell_scale {
-            let entry = o.mind.aware.entry(raider_id).or_insert(0.0);
-            *entry = entry.max(d.alarm_aware);
-        }
-    }
+    alert_defenders(sim, rival, i, p, None);
     let aname = sim.agents[i].name.clone();
     let rname = name_of(&sim.layer, rival).to_string();
     match my_k {
@@ -471,7 +638,8 @@ pub fn drop_food(sim: &mut Sim, i: usize, reason: &str) -> bool {
     let z = sim.agents[i].body.z;
     let now = sim.now();
     let food = sim.agents[i].body.t.diet.first().cloned().unwrap_or_else(|| "scraps".into());
-    sim.drops.push(DroppedFood { p, z, kcal, food, at: now });
+    let owner = sim.agents[i].kingdom;
+    sim.drops.push(DroppedFood { p, z, kcal, food, at: now, buried: false, owner });
     if sim.drops.len() > d.max_drops {
         let excess = sim.drops.len() - d.max_drops;
         sim.drops.drain(..excess);
@@ -680,11 +848,12 @@ pub fn greet_kin(sim: &mut Sim, a: usize, b: usize) {
     }
     // share any active threat between kin so one alerts the other
     let (ta, tb) = (sim.agents[a].mind.threat, sim.agents[b].mind.threat);
-    if let Some(t) = ta {
+    let (ida, idb) = (sim.agents[a].id, sim.agents[b].id);
+    if let Some(t) = ta.filter(|&t| t != idb) {
         let entry = sim.agents[b].mind.aware.entry(t).or_insert(0.0);
         *entry = entry.max(d.alarm_aware);
     }
-    if let Some(t) = tb {
+    if let Some(t) = tb.filter(|&t| t != ida) {
         let entry = sim.agents[a].mind.aware.entry(t).or_insert(0.0);
         *entry = entry.max(d.alarm_aware);
     }
@@ -693,7 +862,9 @@ pub fn greet_kin(sim: &mut Sim, a: usize, b: usize) {
 /// describe the territory a point lies in relative to `my_kingdom` (reflecting active scent claims)
 pub fn turf_label(sim: &Sim, p: Pt, my_kingdom: Option<usize>) -> String {
     let base = kingdom_at(&sim.layer, p);
+    let at_contested = base.filter(|&k| seat_contested(sim, k).is_some() && seat_of(&sim.layer, k).is_some_and(|s| geom::dist(s, p) <= def().claim_radius_m));
     match (controller_at(sim, p), my_kingdom) {
+        (Some(k), Some(me)) if at_contested == Some(me) => format!("{} (seat contested by {}!)", name_of(&sim.layer, me), name_of(&sim.layer, k)),
         (Some(k), Some(me)) if k == me && base != Some(me) => format!("{} (claimed turf)", name_of(&sim.layer, k)),
         (Some(k), Some(me)) if k == me => format!("{} (home turf)", name_of(&sim.layer, k)),
         (Some(k), Some(_)) => format!("{} (rival turf)", name_of(&sim.layer, k)),
@@ -1070,5 +1241,165 @@ mod tests {
         }
         let healed_open = sim.agents[p].vitals.health - 0.5;
         assert!(healed_den > healed_open * 2.0, "den shelter should accelerate healing");
+    }
+
+    #[test]
+    fn all_wildlife_species_resolve_in_sim_and_figures() {
+        init_defs();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let wildlife_txt = std::fs::read_to_string(root.join("defs/game/wildlife.toml")).expect("wildlife.toml");
+        let figures_txt = std::fs::read_to_string(root.join("defs/render/figures_kinds.toml")).expect("figures_kinds.toml");
+        let wildlife: toml::Value = toml::from_str(&wildlife_txt).expect("parse wildlife.toml");
+        let figures: toml::Value = toml::from_str(&figures_txt).expect("parse figures_kinds.toml");
+        let fig_kinds = figures.get("kind").and_then(|v| v.as_table()).expect("figures [kind]");
+        let species = wildlife.get("species").and_then(|v| v.as_array()).expect("wildlife [[species]]");
+        assert!(!species.is_empty());
+        for s in species {
+            let name = s.get("name").and_then(|v| v.as_str()).expect("species name");
+            let traits = crate::mind::traits::Traits::of(name, 2.0, 1.0).unwrap_or_else(|e| panic!("wildlife species {name} missing in sim/species.toml: {e}"));
+            assert!(fig_kinds.contains_key(&traits.kind), "resolved kind {} (from wildlife {name}) missing in figures_kinds.toml", traits.kind);
+        }
+    }
+
+    #[test]
+    fn den_spawn_elevation_does_not_double_add_terrain() {
+        let (mut map, mut layer) = two_kingdom_world();
+        // Sloped plateau at z = 8.0 m; den.z is absolute elevation (8.0), just like crates/game/src/wildlife/dens.rs writes
+        map.terrain = Some(map::schema::Terrain { cell: 20.0, x0: -80.0, y0: -80.0, nx: 9, ny: 9, z: vec![8.0; 81], ..Default::default() });
+        for d in &mut layer.dens {
+            d.z = 8.0;
+        }
+        let spec = Spec { start: "2026-06-15 15:00:00".into(), seed: 71, ..Spec::default() };
+        let mut sim = Sim::new(map, layer, spec).expect("sim");
+        sim.watch = true;
+        for a in &mut sim.agents {
+            a.vitals.hunger = 0.2;
+            a.vitals.thirst = 0.2;
+            assert!((a.body.z - 8.0).abs() < 0.05, "{} spawned at z={}, expected ~8.0", a.name, a.body.z);
+            assert!(a.body.t.age >= 0.5 && a.body.t.age <= 6.0, "wild animal should have a natural seeded age, got {}", a.body.t.age);
+        }
+        for _ in 0..40 {
+            sim.step(&[]);
+        }
+        for a in &sim.agents {
+            assert_eq!(a.vitals.health, 1.0, "{} should not take spawn fall damage on elevated terrain", a.name);
+        }
+        assert!(!sim.journal.iter().any(|l| l.contains("landed from")));
+    }
+
+    #[test]
+    fn contested_seat_claim_reclaim_and_autonomous_rally() {
+        let (map, layer) = two_kingdom_world();
+        let spec = Spec {
+            start: "2026-06-15 15:00:00".into(),
+            seed: 81,
+            player: Some(Spawn { kind: "raccoon".into(), at: [-20.0, 0.0], age: 2.0, name: "you".into(), goal: None, gait: None }),
+            ..Spec::default()
+        };
+        let mut sim = Sim::new(map, layer, spec).expect("sim");
+        sim.watch = true;
+        let p = sim.player.unwrap();
+        // Put East Ward's fox near its seat so it notices and rallies when seat is claimed
+        sim.agents[2].body.p = [20.0, 0.0];
+        let east_before = sim.kingdoms[1].influence;
+
+        // Player sneaks to East Ward's seat [25.0, 0.0] and plants a scent mark
+        sim.agents[p].body.p = [24.5, 0.0];
+        assert!(crate::act::actions(&sim, p).iter().any(|(slot, _, hint)| *slot == "scent" && hint.contains("claim East Ward")));
+        sim.step(&[Command::Mark]);
+        assert_eq!(seat_contested(&sim, 1), Some(0));
+        assert_eq!(sim.kingdoms[0].seats_claimed, 1);
+        assert!(sim.kingdoms[1].influence < east_before);
+        assert!(sim.noises.iter().any(|n| n.kind == NoiseKind::Call && n.kingdom == Some(1)), "seat claim should trigger autonomous defender rally call");
+
+        // East Ward fox reclaims its own contested seat by overmarking
+        let east_after_claim = sim.kingdoms[1].influence;
+        sim.agents[2].body.p = [24.8, 0.0];
+        assert!(deposit_mark(&mut sim, 2));
+        assert_eq!(seat_contested(&sim, 1), None);
+        assert!(sim.kingdoms[1].influence > east_after_claim + def().overmark_gain, "reclaiming own seat should grant seat_reclaim_gain bonus");
+    }
+
+    #[test]
+    fn home_turf_advantage_and_buried_scatter_caches() {
+        let (map, layer) = two_kingdom_world();
+        // Red fox has dig = true; test home turf effective mass & burying scatter-cache away from seat
+        let spec = Spec {
+            start: "2026-06-15 15:00:00".into(),
+            seed: 91,
+            player: Some(Spawn { kind: "red_fox".into(), at: [-15.0, 0.0], age: 2.0, name: "you".into(), goal: None, gait: None }),
+            ..Spec::default()
+        };
+        let mut sim = Sim::new(map.clone(), layer.clone(), spec).expect("sim");
+        sim.watch = true;
+        let p = sim.player.unwrap();
+        let eff_home = effective_mass(&sim, p);
+        sim.agents[p].body.p = [15.0, 0.0]; // inside East Ward (rival turf)
+        let eff_rival = effective_mass(&sim, p);
+        assert!(eff_home > eff_rival * 1.15, "home turf should boost effective mass ({eff_home} vs {eff_rival})");
+
+        // Bury a scatter-cache away from den on soft ground via Command::Stash
+        sim.agents[p].body.p = [-12.0, 0.0];
+        sim.agents[p].cargo = 1;
+        sim.agents[p].cargo_kcal = 220.0;
+        sim.agents[p].vitals.hunger = 0.1;
+        assert!(can_bury(&sim, p));
+        assert!(crate::act::actions(&sim, p).iter().any(|(slot, cmd, hint)| *slot == "use" && *cmd == Command::Stash && hint.contains("bury")));
+        sim.step(&[Command::Stash]);
+        assert_eq!(sim.agents[p].cargo, 0);
+        assert_eq!(sim.drops.len(), 1);
+        assert!(sim.drops[0].buried);
+        assert_eq!(sim.drops[0].owner, Some(0));
+
+        // Rival digs up the buried cache and gains buried_gain credit
+        let east_before = sim.kingdoms[1].influence;
+        sim.agents[2].body.p = [-12.0, 0.0];
+        sim.agents[2].vitals.hunger = 0.8;
+        assert!(crate::act::eat_drop(&mut sim, 2, 0));
+        assert!(sim.drops.is_empty());
+        assert!(sim.kingdoms[1].influence > east_before);
+
+        // Non-digging species (raccoon) cannot bury away from its den
+        let spec2 = Spec {
+            start: "2026-06-15 15:00:00".into(),
+            seed: 92,
+            player: Some(Spawn { kind: "raccoon".into(), at: [-12.0, 0.0], age: 2.0, name: "you".into(), goal: None, gait: None }),
+            ..Spec::default()
+        };
+        let mut sim2 = Sim::new(map, layer, spec2).expect("sim");
+        let p2 = sim2.player.unwrap();
+        sim2.agents[p2].cargo = 1;
+        sim2.agents[p2].cargo_kcal = 200.0;
+        assert!(!can_bury(&sim2, p2));
+        sim2.step(&[Command::Stash]);
+        assert_eq!(sim2.agents[p2].cargo, 1, "raccoon should not bury away from den");
+    }
+
+    #[test]
+    fn flee_shelters_without_thrashing_and_dead_body_stops() {
+        let (map, layer) = two_kingdom_world();
+        let spec = Spec { start: "2026-06-15 15:00:00".into(), seed: 95, ..Spec::default() };
+        let mut sim = Sim::new(map, layer, spec).expect("sim");
+        sim.watch = true;
+        // Frighten agent 0 right beside its den and run 12 seconds: should start flee once, not thrash every second
+        sim.agents[0].body.p = [-24.8, 0.0];
+        sim.agents[0].mind.threat = Some(2);
+        sim.agents[0].mind.hide_until = sim.now() + 120.0;
+        sim.agents[0].mind.next_think = 0.0;
+        for _ in 0..240 {
+            sim.step(&[]);
+        }
+        let flee_starts = sim.journal.iter().filter(|l| l.contains("raccoon-0: flee")).count();
+        assert!(flee_starts <= 2, "sheltered fleeing animal should not thrash flee restarts (got {flee_starts})");
+
+        // Dead body stops moving and displays play_dead pose
+        sim.agents[2].vitals.health = 0.0;
+        let dead_p = sim.agents[2].body.p;
+        for _ in 0..40 {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.agents[2].body.p, dead_p);
+        let dead_view = sim.views().into_iter().find(|v| v.id == sim.agents[2].id).unwrap();
+        assert_eq!(dead_view.pose, "play_dead");
     }
 }

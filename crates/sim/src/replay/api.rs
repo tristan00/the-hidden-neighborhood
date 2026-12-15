@@ -107,6 +107,8 @@ fn on_run(sim: &mut Sim, r: Request) -> Result<Value> {
                         "skirmishes": st.skirmishes,
                         "rallies": st.rallies,
                         "raids": st.raids,
+                        "seats_claimed": st.seats_claimed,
+                        "seat_contested": crate::kingdom::seat_contested(sim, k).map(|rk| crate::kingdom::name_of(&sim.layer, rk)),
                     })
                 })
                 .collect();

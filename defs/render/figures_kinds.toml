@@ -55,6 +55,24 @@ mass = 0.5
 params = { shoulder = 0.36, hip = 0.45, girth = 0.14, aspect = 0.9, torso = 0.53, head = 0.24, head_r = 0.08, snout_r = 0.04, neck_x = 0.05, neck_z = 0.05, neck_r = 0.07, ear = 0.1, ear_r = 0.06, tail = 0.84, tail_r = 0.1, tail_lift = 0.97, tail_back = 0.24, tip_lift = 0.3, tip_back = -0.95, tail_fur = 0.06, tail_tip = 0.12, fur = 0.03, leg_r = 0.024, paw = 0.1, hock = 0.12, body_w = 0.1, eye_r = 0.024 }
 coats = [{ coat = [135, 130, 125], under = [226, 222, 215], back = [125, 112, 100], throat = [226, 222, 215], muzzle = [135, 130, 125], dark = [120, 110, 100], tail = [130, 125, 120], band = [130, 125, 120], tip = [216, 216, 210], nose = [60, 50, 50], eye = [10, 10, 10] }]
 
+# Sciurus vulgaris. Gurnell, J. (1987) "The natural history of squirrels", Christopher Helm
+# (head-body 0.21 m, tail 0.18, mass 0.32 kg; chestnut-red coat, cream-white belly, tufted ears)
+[kind.red_squirrel]
+template = "quadruped"
+length = 0.21
+mass = 0.32
+params = { shoulder = 0.38, hip = 0.46, girth = 0.14, aspect = 0.9, torso = 0.52, head = 0.24, head_r = 0.08, snout_r = 0.038, neck_x = 0.05, neck_z = 0.05, neck_r = 0.07, ear = 0.14, ear_r = 0.055, tail = 0.86, tail_r = 0.1, tail_lift = 0.97, tail_back = 0.24, tip_lift = 0.3, tip_back = -0.95, tail_fur = 0.065, tail_tip = 0.14, fur = 0.03, leg_r = 0.023, paw = 0.1, hock = 0.12, body_w = 0.095, eye_r = 0.025 }
+coats = [{ coat = [172, 74, 34], under = [236, 230, 218], back = [152, 62, 28], throat = [236, 230, 218], muzzle = [176, 80, 38], dark = [118, 46, 22], tail = [164, 68, 30], band = [164, 68, 30], tip = [194, 98, 48], nose = [55, 38, 35], eye = [10, 10, 10] }]
+
+# Sciurus niger. Koprowski, J. L. (1994) "Sciurus niger", Mammalian Species 479: 1-9
+# (head-body 0.28 m, tail 0.24, mass 0.8 kg; grizzled buff-grey back with warm rufous-orange belly)
+[kind.fox_squirrel]
+template = "quadruped"
+length = 0.28
+mass = 0.8
+params = { shoulder = 0.36, hip = 0.45, girth = 0.15, aspect = 0.92, torso = 0.53, head = 0.24, head_r = 0.082, snout_r = 0.04, neck_x = 0.05, neck_z = 0.05, neck_r = 0.072, ear = 0.1, ear_r = 0.06, tail = 0.85, tail_r = 0.1, tail_lift = 0.95, tail_back = 0.3, tip_lift = 0.3, tip_back = -0.92, tail_fur = 0.06, tail_tip = 0.15, fur = 0.032, leg_r = 0.025, paw = 0.1, hock = 0.12, body_w = 0.105, eye_r = 0.023 }
+coats = [{ coat = [148, 122, 92], under = [210, 132, 68], back = [122, 104, 84], throat = [208, 134, 72], muzzle = [184, 132, 82], dark = [110, 88, 66], tail = [156, 110, 66], band = [156, 110, 66], tip = [204, 132, 68], nose = [55, 45, 42], eye = [10, 10, 10] }]
+
 # Didelphis virginiana. McManus, J. J. (1974) "Didelphis virginiana", Mammalian Species 40: 1-6
 # (head-body 0.43 m, tail 0.30, mass 3 kg; grizzled grey with a white face, naked pink tail, black
 # legs and ears)
@@ -117,6 +135,15 @@ length = 0.42
 mass = 3.0
 params = { shoulder = 0.4, hip = 0.45, girth = 0.14, aspect = 0.95, torso = 0.58, head = 0.19, head_r = 0.07, snout_r = 0.036, neck_x = 0.05, neck_z = 0.05, neck_r = 0.08, ear = 0.12, ear_r = 0.06, tail = 0.76, tail_r = 0.07, tail_lift = -0.2, tail_back = 0.98, tip_lift = -0.2, tip_back = 0.98, tail_fur = 0.05, fur = 0.048, leg_r = 0.026, paw = 0.083, hock = 0.08, body_w = 0.095, eye_r = 0.021 }
 coats = [{ coat = [130, 128, 125], under = [215, 210, 195], back = [120, 118, 115], throat = [215, 210, 195], muzzle = [130, 128, 125], dark = [70, 65, 60], tail = [40, 35, 32], band = [40, 35, 32], tip = [40, 35, 32], nose = [220, 170, 170], eye = [10, 10, 10] }]
+
+# Pseudocheirus peregrinus. Kerle, J. A. (2001) "Possums", UNSW Press
+# (head-body 0.33 m, tail 0.33, mass 0.9 kg; grey-brown coat, rufous limbs, slender white-tipped tail)
+[kind.ringtail_possum]
+template = "quadruped"
+length = 0.33
+mass = 0.9
+params = { shoulder = 0.36, hip = 0.42, girth = 0.13, aspect = 0.92, torso = 0.56, head = 0.2, head_r = 0.07, snout_r = 0.034, neck_x = 0.05, neck_z = 0.05, neck_r = 0.075, ear = 0.09, ear_r = 0.06, tail = 0.98, tail_r = 0.032, tail_lift = -0.15, tail_back = 0.98, tip_lift = 0.45, tip_back = 0.85, tail_fur = 0.02, tail_tip = 0.35, fur = 0.04, leg_r = 0.024, paw = 0.085, hock = 0.09, body_w = 0.09, eye_r = 0.024 }
+coats = [{ coat = [126, 114, 102], under = [224, 216, 200], back = [108, 96, 86], throat = [224, 216, 200], muzzle = [136, 116, 98], dark = [144, 96, 62], tail = [102, 92, 84], band = [102, 92, 84], tip = [234, 230, 222], nose = [210, 155, 150], eye = [10, 10, 10] }]
 
 # Felis catus. Turner, D. C. & Bateson, P. (eds) (2014) "The domestic cat: the biology of its
 # behaviour", 3rd ed. (head-body 0.46 m, tail 0.30, shoulder 0.25, mass 4 kg); coats: tabby,

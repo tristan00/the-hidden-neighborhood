@@ -162,7 +162,7 @@ pub fn follow(
     }
     let hint_text = if play.is_some() {
         let p = &defs.play;
-        format!("click map to walk · {} goal · {} followed · {} seat · {} rival · {} viewpoint · {} or Esc closes", p.icon_goal, p.icon_follow, p.icon_seat, p.icon_rival_seat, p.icon_view, settings.label("map"))
+        format!("click map to walk · {} goal · {} followed · {} seat · {} rival · {} contested · {} viewpoint · {} or Esc closes", p.icon_goal, p.icon_follow, p.icon_seat, p.icon_rival_seat, p.icon_contested, p.icon_view, settings.label("map"))
     } else {
         format!("{} or Esc or click outside closes", settings.label("map"))
     };

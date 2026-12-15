@@ -95,21 +95,39 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
             (!cells.is_empty()).then(|| Target::Point(nav.centre(cells[rng.below(cells.len())])))
         }
         "meet" => kingdom::seat_of(&sim.layer, ag.kingdom?).map(Target::Point),
-        "stash" => ag
-            .kingdom
-            .and_then(|k| kingdom::seat_of(&sim.layer, k))
-            .or_else(|| ag.den.and_then(|d| sim.layer.dens.get(d)).map(|d| d.p))
-            .map(Target::Point),
+        "stash" => {
+            let full = ag.kingdom.and_then(|k| sim.kingdoms.get(k)).is_some_and(|s| s.stash >= kingdom::def().max_stash);
+            if full && kingdom::can_bury(sim, i) {
+                Some(Target::Point(ag.body.p))
+            } else {
+                ag.kingdom
+                    .and_then(|k| kingdom::seat_of(&sim.layer, k))
+                    .or_else(|| ag.den.and_then(|d| sim.layer.dens.get(d)).map(|d| d.p))
+                    .map(Target::Point)
+            }
+        }
         "rival_stash" => (ag.cargo == 0).then(|| kingdom::find_rival_stash(sim, i)).flatten().map(Target::Point),
         "rally" => ag.mind.rally.filter(|(_, u)| sim.now() < *u).map(|(p, _)| Target::Point(p)),
         "border" => {
-            // prefer overmarking a rival scent mark it smells; else patrol a vertex of its kingdom border
+            // defend contested seat or overmark a smelled rival mark; else patrol an unmarked border vertex
             if let Some(p) = kingdom::rival_mark_near(sim, i) {
                 return Some(Target::Point(p));
             }
-            let k = sim.layer.kingdoms.get(ag.kingdom?)?;
+            let ki = ag.kingdom?;
+            let k = sim.layer.kingdoms.get(ki)?;
             let ring = geom::open_ring(k.rings.first()?);
-            (!ring.is_empty()).then(|| Target::Point(ring[rng.below(ring.len())]))
+            if ring.is_empty() {
+                return None;
+            }
+            let now = sim.now();
+            let rad = kingdom::def().claim_radius_m;
+            let fresh: Vec<Pt> = ring
+                .iter()
+                .copied()
+                .filter(|p| !sim.marks.iter().any(|m| m.kingdom == ki && m.strength(now) > 0.0 && geom::dist(m.p, *p) <= rad))
+                .collect();
+            let pool = if fresh.is_empty() { &ring } else { &fresh };
+            Some(Target::Point(pool[rng.below(pool.len())]))
         }
         "food" => act::find_food(sim, i),
         "water" => act::find_water(sim, i),
@@ -292,6 +310,10 @@ fn arrive(sim: &mut Sim, i: usize) {
             let s = format!("{} drinks", sim.agents[i].name);
             sim.note(s);
         }
+        ("den", _) if a.name == "flee" => {
+            // lay low inside/beside the den until fear passes instead of restarting flee every tick
+            stay = (sim.agents[i].mind.hide_until - now).max(stay);
+        }
         (_, Some(Target::Inside(b))) => go_inside(sim, i, b),
         _ => {}
     }
@@ -370,6 +392,10 @@ fn react(sim: &mut Sim, i: usize, r: &Reaction, nav: &mut Nav, dt: f64) -> Optio
         return Some(Intent::default());
     }
     if geom::len(to) <= def().threat.reach_m {
+        if matches!(r.does.as_str(), "chase" | "stalk") && sim.now() < sim.agents[i].next_contact {
+            sim.agents[i].body.yaw = geom::yaw_of(to);
+            return Some(Intent::default());
+        }
         resolve_contact(sim, i, j, &r.does);
         return None;
     }
@@ -387,6 +413,11 @@ fn react(sim: &mut Sim, i: usize, r: &Reaction, nav: &mut Nav, dt: f64) -> Optio
     w.goal = them;
     let mut rng = Rng::new(sim.agents[i].seed).fork(sim.clock.tick);
     let it = w.intent(&sim.agents[i].body, nav, dt, &mut rng);
+    if w.failed {
+        sim.agents[i].mind.aware.remove(&r.at);
+        sim.agents[i].mind.chase = None;
+        return None;
+    }
     sim.agents[i].mind.chase = Some(w);
     it
 }

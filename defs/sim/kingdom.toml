@@ -22,7 +22,10 @@ stash_reach_m = 4.0
 max_stash = 24
 # how long dropped food remains edible on the ground (hours) before spoiling / being cleared
 drop_hours = 6.0
-# maximum dropped food morsels lying in the world at once
+# how long a buried scatter-cache lasts (hours) and the soft ground surfaces diggers can cache in
+buried_hours = 24.0
+soft_surfaces = ["", "grass", "bare", "soil", "turf"]
+# maximum dropped food morsels (exposed + buried caches) lying in the world at once
 max_drops = 64
 
 # influence points (kingdom territorial standing): game design
@@ -32,8 +35,12 @@ overmark_loss = 2
 skirmish_gain = 4
 skirmish_loss = 2
 stash_gain = 2
+buried_gain = 1
 raid_gain = 5
 raid_loss = 4
+seat_claim_gain = 8
+seat_claim_loss = 6
+seat_reclaim_gain = 6
 
 # territorial & social interaction tuning:
 # a defender challenges a rival if its effective mass (with pack backup) is at least this share
@@ -44,6 +51,11 @@ bold_mass_ratio = 1.5
 pack_m = 12.0
 pack_bonus = 0.45
 pack_max = 3
+# home-turf advantage: standing on turf controlled by your kingdom boosts effective mass and nerve recovery
+turf_bonus = 0.25
+turf_nerve_mult = 1.5
+# minimum seconds between kin rally calls by the same body (autonomous + cooldown tracking)
+call_cooldown_s = 45.0
 # distance (m) at which a prey animal fears an approaching predator species
 predator_m = 10.0
 # nerve threshold below which a wild animal fears and flees a stronger rival

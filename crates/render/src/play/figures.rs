@@ -130,7 +130,7 @@ pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<
             }
             continue;
         }
-        let (pose_str, prop_str) = if now < a.mind.defence_until { (ab.t.defence.as_str(), "") } else { a.mind.pose(now) };
+        let (pose_str, prop_str) = a.pose(now);
         let mut m = Motion {
             kind: ab.t.kind.clone(),
             seed: a.seed,

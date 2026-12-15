@@ -205,20 +205,44 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
         g.circle(Isometry3d::new(to_bevy([p[0], p[1], z + d.cue_lift]), flat), r as f32, Color::srgb_u8(c[0], c[1], c[2]));
     };
     let reach2 = d.cue_reach * d.cue_reach;
-    let mark_reach2 = d.mark_reach * d.mark_reach;
+    let mark_reach = me.body.t.smell.max(d.mark_reach);
+    let mark_reach2 = mark_reach * mark_reach;
+    let act_things = &sim::act::def().thing;
+    let mut smelled_food: Vec<(f64, [f64; 2], f64)> = vec![];
     for t in &s.things {
+        let dx = t.p[0] - me.body.p[0];
+        let dy = t.p[1] - me.body.p[1];
+        let d2 = dx * dx + dy * dy;
         if t.tipped && t.food > 0 {
             ring(&mut gizmos, t.p, t.z.max(ground(t.p)), d.cue_ring, d.cue_dropped);
-        } else if t.food > 0 || t.tipped {
-            let dx = t.p[0] - me.body.p[0];
-            let dy = t.p[1] - me.body.p[1];
-            if dx * dx + dy * dy <= reach2 {
-                ring(&mut gizmos, t.p, t.z.max(ground(t.p)), d.cue_ring, d.cue_use);
+        } else if (t.food > 0 || t.tipped) && d2 <= reach2 {
+            ring(&mut gizmos, t.p, t.z.max(ground(t.p)), d.cue_ring, d.cue_use);
+        } else if t.food > 0 && me.body.t.smell > 0.0 {
+            if let Some(td) = act_things.get(&t.kind) {
+                if !td.food.is_empty()
+                    && me.body.t.diet.iter().any(|x| x == &td.food)
+                    && sim::senses::Senses::smells(&me.body.t, me.body.p, t.p, t.lid > 0 && !t.tipped)
+                {
+                    smelled_food.push((d2, t.p, t.z.max(ground(t.p))));
+                }
             }
         }
     }
+    if smelled_food.len() > d.scent_food_max {
+        smelled_food.select_nth_unstable_by(d.scent_food_max, |a, b| a.0.total_cmp(&b.0));
+        smelled_food.truncate(d.scent_food_max);
+    }
+    for (_, p, z) in smelled_food {
+        ring(&mut gizmos, p, z, d.cue_ring * 0.85, d.cue_scent_food);
+    }
     for dr in &s.drops {
-        ring(&mut gizmos, dr.p, dr.z.max(ground(dr.p)), d.cue_ring, d.cue_dropped);
+        if dr.buried {
+            if me.body.t.smell > 0.0 && sim::senses::Senses::smells(&me.body.t, me.body.p, dr.p, dr.muffled_for(me.kingdom)) {
+                ring(&mut gizmos, dr.p, dr.z.max(ground(dr.p)), d.cue_ring * 0.9, d.cue_buried);
+            }
+        } else {
+            ring(&mut gizmos, dr.p, dr.z.max(ground(dr.p)), d.cue_ring, d.cue_dropped);
+        }
     }
     let now = s.now();
     for m in &s.marks {
@@ -233,12 +257,24 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
     }
     for k in 0..s.kingdoms.len() {
         let is_mine = me.kingdom == Some(k);
-        if !is_mine && s.kingdoms[k].stash == 0 {
+        let contested = sim::kingdom::seat_contested(s, k).is_some();
+        if !is_mine && !contested && s.kingdoms[k].stash == 0 {
             continue;
         }
         let Some(seat) = sim::kingdom::seat_of(&s.layer, k) else { continue };
         if (seat[0] - me.body.p[0]).hypot(seat[1] - me.body.p[1]) <= d.seat_reach {
-            ring(&mut gizmos, seat, ground(seat), d.seat_ring, if is_mine { d.cue_seat_ally } else { d.cue_seat_rival });
+            let colour = if contested {
+                d.cue_seat_contested
+            } else if is_mine {
+                d.cue_seat_ally
+            } else {
+                d.cue_seat_rival
+            };
+            let z = ground(seat);
+            ring(&mut gizmos, seat, z, d.seat_ring, colour);
+            if contested {
+                ring(&mut gizmos, seat, z, d.seat_ring * 1.35, colour);
+            }
         }
     }
     for o in s.agents.iter().filter(|o| o.present && o.id != me.id) {
