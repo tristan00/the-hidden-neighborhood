@@ -34,7 +34,13 @@ pub struct Tiles {
     pub members: Vec<String>,
 }
 
-/// the GDAL paths (`/vsizip//vsicurl/<archive>/<member>`) of the members over the box (s, w, n, e)
+/// GDAL virtual path for a member inside a remote zip archive: curly braces delimit the archive
+/// path so URLs with query strings or without a `.zip` suffix parse unambiguously (GDAL /vsizip/)
+fn vsizip_url(url: &str, member: &str) -> String {
+    format!("/vsizip/{{/vsicurl/{url}}}/{member}")
+}
+
+/// the GDAL paths (`/vsizip/{/vsicurl/<archive>}/<member>`) of the members over the box (s, w, n, e)
 pub fn tile_paths(t: &Tiles, r: &Runner, bbox: (f64, f64, f64, f64), cache: &std::path::Path) -> Result<Vec<String>> {
     let (x0, y0, x1, y1) = reproject::bboxes_to(r, &[bbox], t.crs)?.into_iter().next().context("no box")?;
     let mut codes = vec![];
@@ -59,7 +65,7 @@ pub fn tile_paths(t: &Tiles, r: &Runner, bbox: (f64, f64, f64, f64), cache: &std
         })?;
         for want in &t.members {
             let name = names.as_array().into_iter().flatten().filter_map(|n| n.as_str()).find(|n| n.ends_with(want.as_str())).with_context(|| format!("no member ending {want} in {url}"))?;
-            out.push(format!("/vsizip//vsicurl/{url}/{name}"));
+            out.push(vsizip_url(url, name));
         }
     }
     Ok(out)
@@ -92,7 +98,7 @@ pub fn area_path(a: &Areas, lat: f64, lon: f64, cache: &std::path::Path) -> Resu
         match found {
             Ok((names, _)) => {
                 let m = names.as_array().into_iter().flatten().filter_map(|n| n.as_str()).find(|n| n.ends_with(a.member.as_str())).with_context(|| format!("no member ending {} in {url}", a.member))?;
-                return Ok(format!("/vsizip//vsicurl/{url}/{m}"));
+                return Ok(vsizip_url(&url, m));
             }
             Err(e) => tried.push(format!("{n}: {e:#}")),
         }
@@ -118,4 +124,18 @@ pub fn features(r: &Runner, path: &str, layer: Option<&str>, (s, w, n, e): (f64,
         let _ = std::fs::remove_file(&out);
         Ok(v)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vsizip_url_wraps_remote_archive_with_braces() {
+        let url = "https://api.os.uk/downloads/v1/products/OpenMapLocal/downloads?area=TQ&format=ESRI%C2%AE+Shapefile&redirect";
+        assert_eq!(
+            vsizip_url(url, "OS OpenMap Local/data/TQ_Building.shp"),
+            format!("/vsizip/{{/vsicurl/{url}}}/OS OpenMap Local/data/TQ_Building.shp")
+        );
+    }
 }

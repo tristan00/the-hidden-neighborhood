@@ -40,7 +40,11 @@ fn names(s: &Scene, d: &Def) -> Check {
     for p in s.map.props.iter().filter(|p| matches(Some(&p.kind), &g.name_signs) && s.inside(pt(p.p))) {
         k.tested += 1;
         let q = pt(p.p);
-        let ok = !p.text.is_empty() && s.map.streets.iter().enumerate().any(|(i, t)| t.name.eq_ignore_ascii_case(&p.text) && to_street(s, i, q) <= g.junction_reach);
+        // a corner sign may carry blades for each intersecting street joined with '|'
+        let ok = !p.text.is_empty()
+            && p.text
+                .split('|')
+                .all(|name| !name.is_empty() && s.map.streets.iter().enumerate().any(|(i, t)| t.name.eq_ignore_ascii_case(name) && to_street(s, i, q) <= g.junction_reach));
         if !ok {
             k.failed.push(format!("{} at {} says '{}'", p.kind, at(q), p.text));
         }

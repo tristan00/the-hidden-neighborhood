@@ -48,6 +48,8 @@ pub struct Def {
     /// shapes not learnt as a class's most common (drawn only from measured faces)
     not_learnt: String,
     flat: String,
+    /// materials that shed water only on a slope: an inferred flat roof never takes one
+    pub slope_materials: String,
     /// stated shapes that only say the roof is pitched (as roof_lidar.toml `generic`)
     generic: String,
     /// compass words for a bearing, from north clockwise, evenly spaced (OSM roof:direction)
@@ -107,9 +109,15 @@ pub fn bearing(v: &serde_json::Value, compass: &[String]) -> Option<f64> {
     Some(i as f64 / compass.len() as f64 * std::f64::consts::TAU.to_degrees())
 }
 
-/// an untold roof's material for a class
-pub fn class_material(d: &Def, class: &str) -> String {
-    d.class.get(class).unwrap_or(&d.default).material.clone()
+/// an untold roof's material for a class and roof shape: a flat roof never takes a slope-only material
+pub fn material_for(d: &Def, class: &str, shape: &str) -> String {
+    let m = d.class.get(class).unwrap_or(&d.default).material.as_str();
+    inherit_material(d, class, shape, m).unwrap_or_else(|| m.to_string())
+}
+
+/// replacement material when `inherited` does not fit `shape` (a slope-only material on a flat roof)
+pub fn inherit_material(d: &Def, _class: &str, shape: &str, inherited: &str) -> Option<String> {
+    (!matches(Some(shape), &d.sloped) && matches(Some(inherited), &d.slope_materials)).then(|| d.default.material.clone())
 }
 
 /// the place's pitch: the median of its measured or stated roof angles (roof_lidar writes the
@@ -165,7 +173,7 @@ pub fn run(w: &mut World) -> Result<()> {
             Some(m) => m.to_lowercase(),
             None => {
                 b.b.inferred.push("roof_material".into());
-                k.material.clone()
+                material_for(&d, &b.b.class, &shape)
             }
         };
         // ridge direction: stated (or measured) as a bearing, else along the long axis, across it
@@ -191,13 +199,13 @@ pub fn run(w: &mut World) -> Result<()> {
         };
         let (roof_h, roof_h_inferred) = if !matches(Some(&shape), &d.sloped) {
             (0.0, false)
-        } else if let Some(h) = c.f("roof_height") {
+        } else if let Some(h) = c.f("roof_height").filter(|h| *h > 0.0) {
             (h, false)
-        } else if let Some(l) = c.f("roof_levels") {
+        } else if let Some(l) = c.f("roof_levels").filter(|l| *l > 0.0) {
             (l * d.level_height, false)
         } else if let Some(a) = c.f("roof_angle").filter(|a| *a > 0.0 && *a < std::f64::consts::FRAC_PI_2.to_degrees()) {
-            // the building's own angle across its half width
-            (half_short * a.to_radians().tan(), false)
+            // the building's own angle across half its wing width
+            (half_wing() * a.to_radians().tan(), false)
         } else {
             b.b.inferred.push("roof_height".into());
             (guess_height(&d, half_wing()), true)
@@ -206,13 +214,16 @@ pub fn run(w: &mut World) -> Result<()> {
             // a stated height is the top of the roof
             b.b.ridge = b.b.eave;
             let mut eave = (b.b.ridge - roof_h).max(b.b.base);
-            if roof_h_inferred && matches(Some(&shape), &d.sloped) {
-                let storeys = if b.b.inferred.iter().any(|x| x == "levels") { 1.0 } else { b.b.levels.max(1.0) };
-                let floor = b.b.base + d.min_storey_eave * storeys;
+            if matches(Some(&shape), &d.sloped) {
                 let ceiling = (b.b.ridge - d.min_rise).max(b.b.base);
-                if eave < floor.min(ceiling) {
-                    eave = floor.min(ceiling);
+                if roof_h_inferred {
+                    let storeys = if b.b.inferred.iter().any(|x| x == "levels") { 1.0 } else { b.b.levels.max(1.0) };
+                    let floor = b.b.base + d.min_storey_eave * storeys;
+                    if eave < floor.min(ceiling) {
+                        eave = floor.min(ceiling);
+                    }
                 }
+                eave = eave.min(ceiling);
             }
             b.b.eave = eave;
         } else {
@@ -277,4 +288,52 @@ pub fn wing_half_width(poly: &geo::MultiPolygon, half_short: f64, step: f64, max
     }
     ridge.sort_by(|a, b| a.total_cmp(b));
     ridge[ridge.len() / 2]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn def() -> Def {
+        serde_json::from_value(serde_json::json!({
+            "sloped": "gabled|hipped|skillion",
+            "not_learnt": "skillion",
+            "pitch": 30.0,
+            "level_height": 2.5,
+            "min_storey_eave": 2.134,
+            "min_rise": 0.25,
+            "max_pitched_width": 20.0,
+            "width_step": 0.5,
+            "width_cells": 4000,
+            "flat": "flat",
+            "slope_materials": "tile|slate",
+            "generic": "sloped",
+            "compass": [],
+            "across": "across",
+            "learn_min": 10,
+            "learn_share": 0.5,
+            "default": { "shape": "flat", "material": "asphalt" },
+            "class": {
+                "house": { "shape": "gabled", "material": "tile" },
+                "industrial": { "shape": "flat", "material": "metal" }
+            },
+            "aerial": {
+                "image": "ortho",
+                "inset": 0.5,
+                "min_ratio": 1.5,
+                "min_pixels": 20,
+                "min_checked": 20,
+                "ridged": "gabled|hipped"
+            }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn flat_roof_never_takes_slope_only_material() {
+        let d = def();
+        assert_eq!(material_for(&d, "house", "gabled"), "tile");
+        assert_eq!(material_for(&d, "house", "flat"), "asphalt");
+        assert_eq!(material_for(&d, "industrial", "flat"), "metal");
+    }
 }

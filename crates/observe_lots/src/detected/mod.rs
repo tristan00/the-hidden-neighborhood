@@ -220,7 +220,7 @@ fn write(w: &mut World, d: &Def, kept: Vec<Found>) -> Result<()> {
                 let Some(mut b) = observe_buildings::building::make(w, &bd, c) else { continue };
                 let half_short = gx::obb(&b.poly).map(|(.., h)| h).unwrap_or(0.0);
                 b.b.roof = observe_buildings::roof::guess_shape(&rd, &learnt, &b.b.class, half_short);
-                b.b.roof_material = observe_buildings::roof::class_material(&rd, &b.b.class);
+                b.b.roof_material = observe_buildings::roof::material_for(&rd, &b.b.class, &b.b.roof);
                 b.b.inferred.extend(["roof".to_string(), "roof_material".to_string()]);
                 if map::claims::matches(Some(&b.b.roof), &rd.sloped) {
                     // the lidar measured the top: the roof's guessed rise comes off it, at most half

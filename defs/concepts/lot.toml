@@ -6,6 +6,9 @@
 residential_use = "RESIDEN|RÉSIDEN|WOHN|DWELL|DWLG|FAMILY|FAM |SINGLE|DUPLEX|TRIPLEX|CONDO|TOWNHOUSE|MOBILE HOME|R-1|R1 "
 non_house_use = "COMMERC|INDUSTR|EXEMPT|VACANT|RESTAURANT|OFFICE|RETAIL|CHURCH|SCHOOL|PARK|UTILIT|RAILROAD|AGRIC|APARTMENT|GOVERN|PARKING|WAREHOUSE|RELIGI|SPORT"
 house_class = "house"
+# building classes people live in (defs/coherence.toml home_classes): derived lots cover these when
+# no parcel source covers them
+dwelling_classes = "house|apartments"
 accessory_class = "outbuilding"
 # a building whose source states only that it is a building (OSM building=yes): the parcel's
 # dwelling use may make it a house

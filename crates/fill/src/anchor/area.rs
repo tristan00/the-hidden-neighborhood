@@ -8,19 +8,53 @@ use crate::common::{inside, line, p, ring_walk, scan_ring};
 use map::gx::{self, P};
 use map::schema::Map;
 
-fn grid(r: &[P], step: f64, inset: f64, mut f: impl FnMut(P)) {
-    let seg_idx = (inset > 0.0 && r.len() > 32).then(|| {
+fn bbox_of(r: &[P]) -> (P, P) {
+    r.iter().fold((r[0], r[0]), |(lo, hi), q| (P { x: lo.x.min(q.x), y: lo.y.min(q.y) }, P { x: hi.x.max(q.x), y: hi.y.max(q.y) }))
+}
+
+fn in_bb(q: P, lo: P, hi: P) -> bool {
+    q.x >= lo.x && q.x <= hi.x && q.y >= lo.y && q.y <= hi.y
+}
+
+fn in_rings(q: P, outer: &[P], holes: &[(P, P, Vec<P>)]) -> bool {
+    inside(q, outer) && !holes.iter().any(|(lo, hi, h)| in_bb(q, *lo, *hi) && inside(q, h))
+}
+
+type PolyRings = (P, P, Vec<P>, Vec<(P, P, Vec<P>)>);
+
+fn poly_rings(rings: &[Vec<[f64; 2]>]) -> Option<PolyRings> {
+    let r = line(rings.first()?);
+    if r.len() < 3 {
+        return None;
+    }
+    let (lo, hi) = bbox_of(&r);
+    let holes = rings.iter().skip(1).map(|h| line(h)).filter(|h| h.len() >= 3).map(|h| {
+        let (hlo, hhi) = bbox_of(&h);
+        (hlo, hhi, h)
+    }).collect();
+    Some((lo, hi, r, holes))
+}
+
+fn grid(rings: &[Vec<[f64; 2]>], step: f64, inset: f64, mut f: impl FnMut(P)) {
+    let Some((_, _, r, holes)) = poly_rings(rings) else { return };
+    let seg_idx = (inset > 0.0 && (r.len() > 32 || !holes.is_empty())).then(|| {
         let mut idx = gx::SegIndex::new();
-        idx.add_line(r, 0);
+        idx.add_line(&r, 0);
+        for (_, _, h) in &holes {
+            idx.add_line(h, 0);
+        }
         idx
     });
-    scan_ring(r, step, |q| {
+    scan_ring(&r, step, |q| {
+        if holes.iter().any(|(lo, hi, h)| in_bb(q, *lo, *hi) && inside(q, h)) {
+            return;
+        }
         let clear = if inset <= 0.0 {
             true
         } else if let Some(idx) = &seg_idx {
             idx.near(q, inset).is_none_or(|(_, d, _)| d >= inset)
         } else {
-            gx::line_dist(q, r) >= inset
+            gx::line_dist(q, &r) >= inset
         };
         if clear {
             f(q);
@@ -38,16 +72,12 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
     let shape = match a.name {
         "area" => {
             for (i, s) in m.surfaces.iter().enumerate().filter(|(_, s)| listed(a.s("kinds"), &s.kind)) {
-                if let Some(r) = s.rings.first() {
-                    let on_lot = if s.lot.is_some() { "yes" } else { "no" };
-                    grid(&line(r), step, a.offset, |q| list.push(Site::new(q, P { x: 0.0, y: 1.0 }, i, step * step).tag("kind", s.kind.clone()).tag("on_lot", on_lot)));
-                }
+                let on_lot = if s.lot.is_some() { "yes" } else { "no" };
+                grid(&s.rings, step, a.offset, |q| list.push(Site::new(q, P { x: 0.0, y: 1.0 }, i, step * step).tag("kind", s.kind.clone()).tag("on_lot", on_lot)));
             }
             let base = m.surfaces.len();
             for (i, l) in m.lots.iter().enumerate().filter(|(_, l)| listed(a.s("uses"), &l.land_use)) {
-                if let Some(r) = l.rings.first() {
-                    grid(&line(r), step, a.offset, |q| list.push(Site::new(q, P { x: 0.0, y: 1.0 }, base + i, step * step).tag("use", l.land_use.clone())));
-                }
+                grid(&l.rings, step, a.offset, |q| list.push(Site::new(q, P { x: 0.0, y: 1.0 }, base + i, step * step).tag("use", l.land_use.clone())));
             }
             Shape::Area
         }
@@ -63,32 +93,12 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
             Shape::Line
         }
         "tree" => {
-            let bbox = |r: &[P]| r.iter().fold((r[0], r[0]), |(lo, hi), q| (P { x: lo.x.min(q.x), y: lo.y.min(q.y) }, P { x: hi.x.max(q.x), y: hi.y.max(q.y) }));
-            let in_bb = |q: P, lo: P, hi: P| q.x >= lo.x && q.x <= hi.x && q.y >= lo.y && q.y <= hi.y;
-            let lot_rings: Vec<(P, P, Vec<P>)> = m
-                .lots
-                .iter()
-                .filter_map(|l| l.rings.first().map(|r| line(r)))
-                .filter(|r| !r.is_empty())
-                .map(|r| {
-                    let (lo, hi) = bbox(&r);
-                    (lo, hi, r)
-                })
-                .collect();
-            let surf_rings: Vec<(P, P, Vec<P>, &str)> = m
-                .surfaces
-                .iter()
-                .filter_map(|s| s.rings.first().map(|r| (line(r), s.kind.as_str())))
-                .filter(|(r, _)| !r.is_empty())
-                .map(|(r, k)| {
-                    let (lo, hi) = bbox(&r);
-                    (lo, hi, r, k)
-                })
-                .collect();
+            let lot_rings: Vec<_> = m.lots.iter().filter_map(|l| poly_rings(&l.rings)).collect();
+            let surf_rings: Vec<_> = m.surfaces.iter().filter_map(|s| poly_rings(&s.rings).map(|p| (p, s.kind.as_str()))).collect();
             for (i, t) in m.trees.iter().enumerate() {
                 let q = p(t.p);
-                let on_lot = lot_rings.iter().any(|(lo, hi, r)| in_bb(q, *lo, *hi) && inside(q, r));
-                let ground = surf_rings.iter().rev().find(|(lo, hi, r, _)| in_bb(q, *lo, *hi) && inside(q, r)).map(|(_, _, _, k)| (*k).to_string()).unwrap_or_default();
+                let on_lot = lot_rings.iter().any(|(lo, hi, r, h)| in_bb(q, *lo, *hi) && in_rings(q, r, h));
+                let ground = surf_rings.iter().rev().find(|((lo, hi, r, h), _)| in_bb(q, *lo, *hi) && in_rings(q, r, h)).map(|(_, k)| (*k).to_string()).unwrap_or_default();
                 list.push(
                     Site::new(q, P { x: 0.0, y: 1.0 }, i, 1.0)
                         .tag("leaf_cycle", t.leaf_cycle.clone())
@@ -135,4 +145,19 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
         _ => return None,
     };
     Some(Sites { shape, list })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn area_grid_excludes_polygon_holes() {
+        let outer = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]];
+        let hole = vec![[3.0, 3.0], [7.0, 3.0], [7.0, 7.0], [3.0, 7.0], [3.0, 3.0]];
+        let mut pts = vec![];
+        grid(&[outer, hole], 1.0, 0.0, |q| pts.push(q));
+        assert!(!pts.is_empty());
+        assert!(pts.iter().all(|q| !(q.x > 3.0 && q.x < 7.0 && q.y > 3.0 && q.y < 7.0)), "grid emitted points inside hole");
+    }
 }
