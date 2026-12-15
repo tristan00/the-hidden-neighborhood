@@ -91,11 +91,13 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
         let mut z = base;
         let mut ring = 0.0;
         while z < top {
-            let rad = cr * outline(h, (z - base) / ch);
+            // keep conifer whorl branches tucked inside the needle envelope so bare limbs support
+            // foliage organically rather than poking out past the crown silhouette
+            let rad = cr * outline(h, (z - base) / ch) * 0.68;
             for j in 0..h.whorl_branches {
                 let a = phase + TAU * j as f64 / h.whorl_branches as f64 + ring * d.golden_angle;
                 let e = at(a, rad, z - h.droop * rad);
-                b.tube([t.p[0], t.p[1], z], e, stem(z) * h.limb_share, d.limb_sides, bark);
+                b.tube([t.p[0], t.p[1], z], e, stem(z) * h.limb_share * 0.80, d.limb_sides, bark);
                 ends.push(e);
             }
             z += h.whorl;

@@ -28,10 +28,9 @@ stride_drop = 0.035
 # SIGGRAPH, heat-diffusion weights falling off over about that share)
 skin_blend = 0.2
 
-# a knee or elbow is never shown locked straight: 5 degrees short of straight, about the knee
-# flexion at heel strike in walking (Perry, J. (1992) "Gait analysis: normal and pathological
-# function", knee 5 degrees at initial contact)
-straight = 5.0
+# a knee or elbow is never shown locked straight: 9 degrees short of straight for natural
+# athletic limb flexion through stance and mid-stride (Perry 1992)
+straight = 9.0
 
 # seconds to blend one pose into the next: about the duration of a human postural transition
 # component (sit-to-stand phases 0.2-0.4 s; Schenkman et al. (1990) Physical Therapy 70: 638-648)

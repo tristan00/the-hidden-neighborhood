@@ -236,3 +236,28 @@ impl Figure {
         self.pieces.iter().map(|p| (p.material.clone(), p.indices.len() / 3)).collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lod;
+
+    #[test]
+    fn all_figure_kinds_build_and_ground_cleanly() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let lv = lod::level(0.0);
+        let w = Weather { air_c: 15.0, rain: false };
+        for kind in kinds().kind.keys() {
+            let spec = Spec { kind: kind.clone(), seed: 23, age_years: 30.0, height_m: 0.0, mass_kg: 0.0 };
+            let fig = Figure::new(&spec, &w, lv).unwrap_or_else(|e| panic!("{kind}: {e:#}"));
+            assert!(fig.triangles() > 0, "{kind} produced no triangles");
+            // rest foot tips should sit cleanly on the ground plane z = 0
+            for leg in &fig.legs {
+                let bf = &fig.skeleton.bones[leg.foot];
+                let toe_z = bf.head[2] + bf.tail[2];
+                assert!(toe_z.abs() < 0.02, "{kind} foot {} rests at z={toe_z:.4}", bf.name);
+            }
+        }
+    }
+}

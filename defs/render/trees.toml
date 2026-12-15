@@ -193,21 +193,21 @@ shade = 0.55
 [habit.conical]
 kind = "crown"
 outline = [[0.0, 0.0], [0.02, 0.9], [0.08, 1.0], [1.0, 0.0]]
-lumps = 0.06
+lumps = 0.08
 lump_count = 7.0
 leader = true
-whorl = 0.5
+whorl = 0.55
 whorl_branches = 5
-droop = 0.25
-limb_share = 0.2
-tufts = 1.6
-tufts_min = 40.0
-tufts_max = 600.0
+droop = 0.18
+limb_share = 0.18
+tufts = 2.0
+tufts_min = 50.0
+tufts_max = 650.0
 cards = 3
-card = 0.8
-card_width = 0.5
-depth = 0.45
-shade = 0.5
+card = 0.95
+card_width = 0.65
+depth = 0.42
+shade = 0.52
 # columnar (cypress, fastigiate cultivars): a leader and dense sprays in a narrow shell
 [habit.columnar]
 kind = "crown"

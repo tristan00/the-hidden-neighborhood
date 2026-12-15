@@ -24,8 +24,8 @@ template = "biped"
 template = "quadruped"
 length = 0.68
 mass = 5.5
-params = { shoulder = 0.55, hip = 0.55, girth = 0.135, aspect = 0.8, torso = 0.51, head = 0.22, head_r = 0.082, snout_r = 0.036, neck_x = 0.09, neck_z = 0.11, neck_r = 0.082, ear = 0.13, ear_r = 0.062, tail = 0.60, tail_r = 0.082, tail_lift = -0.24, tail_back = 0.97, tip_lift = -0.14, tip_back = 0.99, tail_fur = 0.0, tail_tip = 0.26, fur = 0.0, leg_r = 0.027, paw = 0.07, hock = 0.3, body_w = 0.058, eye_r = 0.013 }
-coats = [{ coat = [190, 92, 42], under = [236, 230, 220], back = [172, 80, 36], throat = [236, 230, 220], muzzle = [236, 228, 215], dark = [42, 32, 27], tail = [182, 88, 42], band = [182, 88, 42], tip = [240, 240, 235], nose = [30, 25, 25], eye = [150, 100, 30] }]
+params = { shoulder = 0.55, hip = 0.55, girth = 0.138, aspect = 0.82, torso = 0.50, head = 0.22, head_r = 0.084, snout_r = 0.036, neck_x = 0.09, neck_z = 0.11, neck_r = 0.084, ear = 0.14, ear_r = 0.064, tail = 0.62, tail_r = 0.088, tail_lift = -0.22, tail_back = 0.97, tip_lift = -0.10, tip_back = 0.99, tail_fur = 0.0, tail_tip = 0.26, fur = 0.0, leg_r = 0.028, paw = 0.07, hock = 0.28, body_w = 0.056, eye_r = 0.015 }
+coats = [{ coat = [196, 90, 38], under = [238, 232, 222], back = [174, 76, 32], throat = [238, 232, 222], muzzle = [238, 230, 218], dark = [40, 30, 25], tail = [188, 86, 38], band = [188, 86, 38], tip = [242, 242, 236], nose = [26, 22, 22], eye = [165, 110, 32] }]
 
 # Procyon lotor. Lotze, J.-H. & Anderson, S. (1979) "Procyon lotor", Mammalian Species 119: 1-8
 # (head-body 0.60 m, tail 0.25, shoulder 0.30, mass 7 kg; ringed tail of 5-7 dark bands; black mask)
@@ -42,7 +42,7 @@ coats = [{ coat = [130, 125, 115], under = [162, 157, 147], back = [105, 100, 92
 template = "quadruped"
 length = 0.22
 mass = 0.35
-params = { shoulder = 0.34, hip = 0.4, girth = 0.16, aspect = 0.95, torso = 0.48, head = 0.25, head_r = 0.08, snout_r = 0.04, neck_x = 0.06, neck_z = 0.04, neck_r = 0.07, ear = 0.09, ear_r = 0.07, tail = 0.9, tail_r = 0.018, tail_lift = -0.05, tail_back = 1.0, tip_lift = -0.05, tip_back = 1.0, fur = 0.036, leg_r = 0.027, paw = 0.09, hock = 0.1, body_w = 0.11, eye_r = 0.018 }
+params = { shoulder = 0.32, hip = 0.38, girth = 0.16, aspect = 0.95, torso = 0.48, head = 0.25, head_r = 0.08, snout_r = 0.04, neck_x = 0.06, neck_z = 0.01, neck_r = 0.075, ear = 0.09, ear_r = 0.07, tail = 0.9, tail_r = 0.018, tail_lift = -0.05, tail_back = 1.0, tip_lift = -0.05, tip_back = 1.0, fur = 0.036, leg_r = 0.027, paw = 0.09, hock = 0.1, body_w = 0.10, eye_r = 0.019 }
 coats = [{ coat = [110, 95, 80], under = [175, 165, 150], back = [95, 82, 70], throat = [160, 150, 136], muzzle = [110, 95, 80], dark = [190, 155, 145], tail = [170, 140, 130], band = [170, 140, 130], tip = [170, 140, 130], nose = [190, 140, 140], eye = [15, 10, 10] }]
 
 # Sciurus carolinensis. Koprowski, J. L. (1994) "Sciurus carolinensis", Mammalian Species 480: 1-9
@@ -52,7 +52,7 @@ coats = [{ coat = [110, 95, 80], under = [175, 165, 150], back = [95, 82, 70], t
 template = "quadruped"
 length = 0.25
 mass = 0.5
-params = { shoulder = 0.36, hip = 0.45, girth = 0.14, aspect = 0.9, torso = 0.53, head = 0.24, head_r = 0.08, snout_r = 0.04, neck_x = 0.05, neck_z = 0.05, neck_r = 0.07, ear = 0.1, ear_r = 0.06, tail = 0.84, tail_r = 0.1, tail_lift = 0.97, tail_back = 0.24, tip_lift = 0.3, tip_back = -0.95, tail_fur = 0.06, tail_tip = 0.12, fur = 0.03, leg_r = 0.024, paw = 0.1, hock = 0.12, body_w = 0.1, eye_r = 0.024 }
+params = { shoulder = 0.36, hip = 0.45, girth = 0.14, aspect = 0.9, torso = 0.53, head = 0.24, head_r = 0.08, snout_r = 0.04, neck_x = 0.05, neck_z = 0.05, neck_r = 0.07, ear = 0.1, ear_r = 0.06, tail = 0.84, tail_r = 0.112, tail_lift = 0.95, tail_back = 0.30, tip_lift = 0.35, tip_back = -0.85, tail_fur = 0.06, tail_tip = 0.12, fur = 0.03, leg_r = 0.024, paw = 0.1, hock = 0.12, body_w = 0.095, eye_r = 0.024 }
 coats = [{ coat = [135, 130, 125], under = [226, 222, 215], back = [125, 112, 100], throat = [226, 222, 215], muzzle = [135, 130, 125], dark = [120, 110, 100], tail = [130, 125, 120], band = [130, 125, 120], tip = [216, 216, 210], nose = [60, 50, 50], eye = [10, 10, 10] }]
 
 # Sciurus vulgaris. Gurnell, J. (1987) "The natural history of squirrels", Christopher Helm
@@ -61,7 +61,7 @@ coats = [{ coat = [135, 130, 125], under = [226, 222, 215], back = [125, 112, 10
 template = "quadruped"
 length = 0.21
 mass = 0.32
-params = { shoulder = 0.38, hip = 0.46, girth = 0.14, aspect = 0.9, torso = 0.52, head = 0.24, head_r = 0.08, snout_r = 0.038, neck_x = 0.05, neck_z = 0.05, neck_r = 0.07, ear = 0.14, ear_r = 0.055, tail = 0.86, tail_r = 0.1, tail_lift = 0.97, tail_back = 0.24, tip_lift = 0.3, tip_back = -0.95, tail_fur = 0.065, tail_tip = 0.14, fur = 0.03, leg_r = 0.023, paw = 0.1, hock = 0.12, body_w = 0.095, eye_r = 0.025 }
+params = { shoulder = 0.38, hip = 0.46, girth = 0.14, aspect = 0.9, torso = 0.52, head = 0.24, head_r = 0.08, snout_r = 0.038, neck_x = 0.05, neck_z = 0.05, neck_r = 0.07, ear = 0.14, ear_r = 0.055, tail = 0.86, tail_r = 0.115, tail_lift = 0.95, tail_back = 0.30, tip_lift = 0.35, tip_back = -0.85, tail_fur = 0.065, tail_tip = 0.14, fur = 0.03, leg_r = 0.023, paw = 0.1, hock = 0.12, body_w = 0.09, eye_r = 0.025 }
 coats = [{ coat = [172, 74, 34], under = [236, 230, 218], back = [152, 62, 28], throat = [236, 230, 218], muzzle = [176, 80, 38], dark = [118, 46, 22], tail = [164, 68, 30], band = [164, 68, 30], tip = [194, 98, 48], nose = [55, 38, 35], eye = [10, 10, 10] }]
 
 # Sciurus niger. Koprowski, J. L. (1994) "Sciurus niger", Mammalian Species 479: 1-9
@@ -70,7 +70,7 @@ coats = [{ coat = [172, 74, 34], under = [236, 230, 218], back = [152, 62, 28], 
 template = "quadruped"
 length = 0.28
 mass = 0.8
-params = { shoulder = 0.36, hip = 0.45, girth = 0.15, aspect = 0.92, torso = 0.53, head = 0.24, head_r = 0.082, snout_r = 0.04, neck_x = 0.05, neck_z = 0.05, neck_r = 0.072, ear = 0.1, ear_r = 0.06, tail = 0.85, tail_r = 0.1, tail_lift = 0.95, tail_back = 0.3, tip_lift = 0.3, tip_back = -0.92, tail_fur = 0.06, tail_tip = 0.15, fur = 0.032, leg_r = 0.025, paw = 0.1, hock = 0.12, body_w = 0.105, eye_r = 0.023 }
+params = { shoulder = 0.36, hip = 0.45, girth = 0.15, aspect = 0.92, torso = 0.53, head = 0.24, head_r = 0.082, snout_r = 0.04, neck_x = 0.05, neck_z = 0.05, neck_r = 0.072, ear = 0.1, ear_r = 0.06, tail = 0.85, tail_r = 0.114, tail_lift = 0.94, tail_back = 0.32, tip_lift = 0.34, tip_back = -0.85, tail_fur = 0.06, tail_tip = 0.15, fur = 0.032, leg_r = 0.025, paw = 0.1, hock = 0.12, body_w = 0.10, eye_r = 0.023 }
 coats = [{ coat = [148, 122, 92], under = [210, 132, 68], back = [122, 104, 84], throat = [208, 134, 72], muzzle = [184, 132, 82], dark = [110, 88, 66], tail = [156, 110, 66], band = [156, 110, 66], tip = [204, 132, 68], nose = [55, 45, 42], eye = [10, 10, 10] }]
 
 # Didelphis virginiana. McManus, J. J. (1974) "Didelphis virginiana", Mammalian Species 40: 1-6
@@ -91,8 +91,8 @@ coats = [{ coat = [178, 175, 168], under = [150, 145, 140], back = [125, 122, 11
 template = "quadruped"
 length = 0.24
 mass = 0.9
-params = { shoulder = 0.52, hip = 0.52, girth = 0.2, aspect = 1.25, torso = 0.34, head = 0.25, head_r = 0.09, snout_r = 0.04, neck_x = 0.03, neck_z = 0.02, neck_r = 0.1, ear = 0.06, ear_r = 0.03, tail = 0.08, tail_r = 0.02, tail_lift = -0.29, tail_back = 0.96, tip_lift = -0.29, tip_back = 0.96, spines = 0.1, fur = 0.0, leg_r = 0.025, paw = 0.08, hock = 0.06, body_w = 0.12, eye_r = 0.017 }
-coats = [{ coat = [120, 100, 80], under = [150, 130, 110], back = [150, 128, 100], throat = [140, 122, 104], muzzle = [110, 95, 80], dark = [70, 60, 50], tail = [120, 100, 80], band = [120, 100, 80], tip = [120, 100, 80], nose = [20, 15, 15], eye = [10, 10, 10] }]
+params = { shoulder = 0.45, hip = 0.45, girth = 0.20, aspect = 1.25, torso = 0.34, head = 0.25, head_r = 0.09, snout_r = 0.04, neck_x = 0.03, neck_z = 0.01, neck_r = 0.1, ear = 0.06, ear_r = 0.03, tail = 0.08, tail_r = 0.02, tail_lift = -0.29, tail_back = 0.96, tip_lift = -0.29, tip_back = 0.96, spines = 0.1, fur = 0.0, leg_r = 0.026, paw = 0.08, hock = 0.06, body_w = 0.11, eye_r = 0.019 }
+coats = [{ coat = [115, 96, 76], under = [145, 125, 105], back = [152, 130, 102], throat = [135, 116, 98], muzzle = [92, 78, 65], dark = [65, 55, 46], tail = [115, 96, 76], band = [115, 96, 76], tip = [115, 96, 76], nose = [18, 14, 14], eye = [10, 10, 10] }]
 
 # Mephitis mephitis. Wade-Smith, J. & Verts, B. J. (1982) "Mephitis mephitis", Mammalian Species
 # 173: 1-7 (head-body 0.40 m, tail 0.25, mass 2.5 kg; black with white dorsal stripes and a

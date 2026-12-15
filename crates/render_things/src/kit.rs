@@ -18,12 +18,18 @@ pub fn load() -> Result<Kit> {
     Kit::new(map::defs::load("render/parts")?, map::defs::load("render/font")?).map_err(|e| anyhow!("defs/render/{e}"))
 }
 
-/// the row a prop is drawn by
+/// the row a prop is drawn by: `kind/text` where present, else `kind`, else `furniture/<kind>`
 fn key<'a>(kit: &Kit, p: &'a Prop) -> std::borrow::Cow<'a, str> {
     if !p.text.is_empty() {
         let typed = format!("{}/{}", p.kind, p.text);
         if kit.table.kind.contains_key(&typed) {
             return std::borrow::Cow::Owned(typed);
+        }
+    }
+    if !kit.table.kind.contains_key(&p.kind) {
+        let furn = format!("furniture/{}", p.kind);
+        if kit.table.kind.contains_key(&furn) {
+            return std::borrow::Cow::Owned(furn);
         }
     }
     std::borrow::Cow::Borrowed(p.kind.as_str())
@@ -165,5 +171,22 @@ pub fn dens(b: &mut Builder, game: &GameLayer, kit: &Kit) -> Result<()> {
 pub fn report(unknown: &BTreeMap<String, usize>, what: &str) {
     if !unknown.is_empty() {
         eprintln!("{what} with no row in defs/render/parts.toml, drawn as its unknown marker: {unknown:?}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bare_furniture_kinds_and_bridge_pier_resolve() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let kit = load().expect("parts.toml loads");
+        for kind in ["drinking_water", "vending_machine", "picnic_table", "bridge_pier", "recycling", "street_lamp"] {
+            let prop = Prop { kind: kind.into(), p: [0.0, 0.0], height: 0.0, yaw: 0.0, text: String::new(), attrs: BTreeMap::new(), source: String::new(), inferred: false, filled_by: String::new() };
+            let resolved = key(&kit, &prop);
+            assert!(kit.table.kind.contains_key(resolved.as_ref()), "{kind} resolved to missing row {resolved}");
+        }
     }
 }
