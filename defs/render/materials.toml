@@ -462,12 +462,14 @@ pixels = 128
 layer = [{ kind = "courses", unit = [0.0008, 0.1], joint = [0.0002, 0.0], offset = 0.0, spread = 0.22, joint_tone = 0.72, relief = 0.0003, bevel = 0.0001, rough = [0.56, 0.72] }]
 
 [texture.fur]
-# soft multi-scale animal coat: fine directional guard-hair grain with gentle organic coat mottle
+# soft multi-scale animal coat: fine longitudinal guard-hair strands with zero transverse brick
+# joints plus layered organic coat mottle so fur reads velvety rather than tiled
 tile = [0.08, 0.16]
 pixels = 128
 layer = [
-    { kind = "courses", unit = [0.003, 0.04], joint = [0.0006, 0.002], offset = 0.5, spread = 0.18, joint_tone = 0.80, relief = 0.0005, bevel = 0.0004, rough = [0.78, 0.90] },
-    { kind = "noise", size = 0.025, octaves = 3, tone = 0.14, relief = 0.0004, rough = 0.06 },
+    { kind = "courses", unit = [0.0025, 0.08], joint = [0.0005, 0.0], offset = 0.0, spread = 0.14, joint_tone = 0.90, relief = 0.00025, bevel = 0.0002, rough = [0.80, 0.90] },
+    { kind = "noise", size = 0.035, octaves = 3, tone = 0.14, relief = 0.00035, rough = 0.06 },
+    { kind = "noise", size = 0.012, octaves = 2, tone = 0.08, relief = 0.0002, rough = 0.04 },
 ]
 
 [texture.feather]

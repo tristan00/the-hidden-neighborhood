@@ -102,8 +102,17 @@ pub fn pieces(map: &Map, game: Option<&map::game::GameLayer>, defs: &Defs, w: &D
 
 /// the half diagonal of the box holding every piece: the farthest anything can be seen
 pub fn reach(pieces: &[Piece]) -> f64 {
-    let (lo, hi) = pieces.iter().filter_map(|p| p.mesh.bounds()).fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), (a, b)| ([lo[0].min(a[0]), lo[1].min(a[1]), lo[2].min(a[2])], [hi[0].max(b[0]), hi[1].max(b[1]), hi[2].max(b[2])]));
-    ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt() as f64
+    let (lo, hi) = pieces
+        .iter()
+        .filter_map(|p| p.mesh.bounds())
+        .filter(|(a, b)| a.iter().all(|v| v.is_finite()) && b.iter().all(|v| v.is_finite()))
+        .fold(([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]), |(lo, hi), (a, b)| {
+            ([lo[0].min(a[0] as f64), lo[1].min(a[1] as f64), lo[2].min(a[2] as f64)], [hi[0].max(b[0] as f64), hi[1].max(b[1] as f64), hi[2].max(b[2] as f64)])
+        });
+    if !lo[0].is_finite() || !hi[0].is_finite() {
+        return 1000.0;
+    }
+    ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt()
 }
 
 /// one material row's triangles in one chunk, positions relative to `centre`, with the sky each

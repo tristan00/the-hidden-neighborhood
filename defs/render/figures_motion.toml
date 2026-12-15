@@ -129,8 +129,8 @@ teleport = 3.0
 # 30 m, frozen past 120 m, crates/client/src/engine/gait.rs:1231-1285).
 [[lod]]
 distance = 8.0
-ring = 16
-rings = 7
+ring = 18
+rings = 8
 sphere = 16
 tufts = true
 gait = "full"

@@ -47,7 +47,7 @@ pub fn far(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint, 
     b.revolve(t.p, r, 0.0, trunk_top, &[[0.0, 1.0], [1.0, d.taper]], d.lod_far_sides, bark);
     if top - base > 0.0 && cr > 0.0 && f.share > 0.0 {
         let shell: Vec<[f64; 2]> = h.outline.iter().map(|q| [q[0], q[1] * f.share.min(1.0)]).collect();
-        b.revolve(t.p, cr, base, top, &shell, d.lod_far_sides, &Paint::new(&d.foliage(t), f.leaf));
+        b.revolve(t.p, cr, base, top, &shell, d.lod_far_sides, &Paint::new("foliage", f.leaf));
     }
 }
 
@@ -117,7 +117,7 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
     let cap_grow = if raw_tufts > all && all > 0.0 { (raw_tufts / all).sqrt() } else { 1.0 };
     // near cards are fuller to close the crown volume lushly from street and aerial views alike;
     // the mid level uses fewer tufts of larger cards for the same leaf area
-    let (n, grow) = if mid { ((all * d.lod_mid_tufts).ceil().max(1.0) as usize, cap_grow * d.lod_mid_tufts.recip().sqrt()) } else { (all as usize, cap_grow * 1.45) };
+    let (n, grow) = if mid { ((all * d.lod_mid_tufts).ceil().max(1.0) as usize, cap_grow * d.lod_mid_tufts.recip().sqrt() * 1.15) } else { (all as usize, cap_grow * 1.62) };
     let crown_mid: P3 = [t.p[0], t.p[1], base + ch * 0.45];
     let inner_depth = if mid { h.depth } else { h.depth * 0.35 };
     for i in 0..n {
@@ -183,7 +183,9 @@ fn cards(b: &mut Builder, c: P3, crown_mid: P3, ch: f64, h: &Habit, grow: f64, y
             norm3([rad[0] * 0.8 + face_n[0] * sign * 0.2, rad[1] * 0.8 + face_n[1] * sign * 0.2, rad[2] * 0.8 + face_n[2] * sign * 0.2])
         };
         let (p0, p1, p2, p3) = (p(-1.0, off), p(1.0, off), p(1.0, 1.0), p(-1.0, 1.0));
-        b.quad_n(p0, p1, p2, p3, [n_at(p0), n_at(p1), n_at(p2), n_at(p3)], paint);
+        // map one complete organic sprig-cluster tile (0.5 m x 0.5 m) cleanly onto each leaf card
+        const CARD_UV: [[f32; 2]; 4] = [[0.0, 0.0], [0.5, 0.0], [0.5, 0.5], [0.0, 0.5]];
+        b.quad_n_uv(p0, p1, p2, p3, [n_at(p0), n_at(p1), n_at(p2), n_at(p3)], CARD_UV, paint);
     }
 }
 

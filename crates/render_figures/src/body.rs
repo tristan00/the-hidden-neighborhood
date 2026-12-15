@@ -90,6 +90,9 @@ fn resolve(d: &PartDef, sk: &Skeleton, p: &Params, scale: f64, look: &Look, garm
         "ellipsoid" | "box" => {
             let c = add(b.head, m(&d.at, [0.0; 3])?);
             let radii = mul(eval3(d.radii.as_ref().with_context(|| format!("a blob on {} has no radii", d.bone))?, p)?, scale);
+            if radii.iter().any(|&v| v <= 0.0) {
+                return Ok(vec![]);
+            }
             if d.shape == "box" {
                 Shape::Block { c, size: mul(radii, 2.0) }
             } else {

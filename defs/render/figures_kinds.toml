@@ -33,7 +33,7 @@ coats = [{ coat = [196, 90, 38], under = [238, 232, 222], back = [174, 76, 32], 
 template = "quadruped"
 length = 0.6
 mass = 7.0
-params = { shoulder = 0.5, hip = 0.55, girth = 0.17, aspect = 0.95, torso = 0.48, head = 0.22, head_r = 0.11, snout_r = 0.037, neck_x = 0.08, neck_z = 0.08, neck_r = 0.11, ear = 0.08, ear_r = 0.08, tail = 0.42, tail_r = 0.06, tail_lift = -0.15, tail_back = 0.99, tip_lift = -0.15, tip_back = 0.99, tail_fur = 0.03, tail_bands = 6.0, tail_tip = 0.15, fur = 0.05, leg_r = 0.033, paw = 0.08, hock = 0.08, body_w = 0.11, eye_r = 0.03 }
+params = { shoulder = 0.5, hip = 0.55, girth = 0.16, aspect = 0.94, torso = 0.48, head = 0.22, head_r = 0.10, snout_r = 0.036, neck_x = 0.08, neck_z = 0.08, neck_r = 0.10, ear = 0.08, ear_r = 0.07, tail = 0.42, tail_r = 0.06, tail_lift = -0.15, tail_back = 0.99, tip_lift = -0.15, tip_back = 0.99, tail_fur = 0.03, tail_bands = 6.0, tail_tip = 0.15, fur = 0.05, leg_r = 0.033, paw = 0.08, hock = 0.08, body_w = 0.10, eye_r = 0.013, mask_l = 0.07, mask_w = 0.036 }
 coats = [{ coat = [130, 125, 115], under = [162, 157, 147], back = [105, 100, 92], throat = [150, 145, 138], muzzle = [215, 212, 205], dark = [70, 65, 60], tail = [140, 134, 124], band = [45, 40, 38], tip = [45, 40, 38], nose = [20, 20, 20], eye = [25, 22, 20] }]
 
 # Rattus norvegicus. Hedrich, H. J. (ed.) (2006) "The laboratory rat", ch. 1 (wild form: head-body
@@ -123,8 +123,8 @@ coats = [{ coat = [100, 75, 55], under = [90, 65, 48], back = [90, 68, 50], thro
 template = "quadruped"
 length = 0.75
 mass = 12.0
-params = { shoulder = 0.38, hip = 0.42, girth = 0.175, aspect = 1.18, torso = 0.50, head = 0.20, head_r = 0.078, snout_r = 0.034, neck_x = 0.05, neck_z = 0.02, neck_r = 0.105, ear = 0.035, ear_r = 0.042, tail = 0.22, tail_r = 0.044, tail_lift = -0.22, tail_back = 0.98, tip_lift = -0.22, tip_back = 0.98, tail_fur = 0.04, fur = 0.053, leg_r = 0.036, paw = 0.085, hock = 0.07, body_w = 0.096, eye_r = 0.024 }
-coats = [{ coat = [132, 130, 126], under = [26, 25, 25], back = [154, 152, 148], throat = [26, 25, 25], muzzle = [238, 238, 234], dark = [24, 24, 24], tail = [148, 146, 142], band = [148, 146, 142], tip = [148, 146, 142], nose = [18, 18, 18], eye = [12, 12, 12] }]
+params = { shoulder = 0.41, hip = 0.44, girth = 0.145, aspect = 1.06, torso = 0.50, head = 0.22, head_r = 0.076, snout_r = 0.032, neck_x = 0.06, neck_z = 0.02, neck_r = 0.098, ear = 0.045, ear_r = 0.042, tail = 0.22, tail_r = 0.044, tail_lift = -0.22, tail_back = 0.98, tip_lift = -0.22, tip_back = 0.98, tail_fur = 0.04, fur = 0.053, leg_r = 0.042, paw = 0.085, hock = 0.08, body_w = 0.092, eye_r = 0.011, mask_l = 0.135, mask_w = 0.021 }
+coats = [{ coat = [118, 116, 112], under = [24, 24, 24], back = [142, 140, 136], throat = [24, 24, 24], muzzle = [238, 238, 234], dark = [22, 22, 22], tail = [142, 140, 136], band = [142, 140, 136], tip = [142, 140, 136], nose = [18, 18, 18], eye = [12, 12, 12] }]
 
 # Trichosurus vulpecula. Kerle, J. A. (2001) "Possums: the brushtails, ringtails and greater
 # glider", UNSW Press (head-body 0.42 m, tail 0.32, mass 3 kg; silver grey, pale belly, large ears,

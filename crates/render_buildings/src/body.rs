@@ -123,6 +123,28 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
             (base[2] as f64 * (val - warm)).clamp(0.0, 255.0).round() as u8,
         ];
         (c, mat)
+    } else if body.wall_material == "metal" {
+        // architectural coated-steel cladding variety (weathered zinc, slate blue-grey, charcoal,
+        // warm industrial grey, muted Nordic ochre-steel) so industrial estates avoid uniform glare
+        const METAL_PALETTE: &[[u8; 3]] = &[
+            [156, 162, 168],
+            [118, 126, 134],
+            [138, 144, 146],
+            [92, 98, 106],
+            [148, 152, 144],
+            [126, 136, 146],
+            [162, 156, 146],
+            [106, 114, 112],
+        ];
+        let base = METAL_PALETTE[(h2 * METAL_PALETTE.len() as f64) as usize % METAL_PALETTE.len()];
+        let val = 0.93 + 0.14 * h0;
+        let warm = 0.04 * (h1 - 0.5);
+        let c = [
+            (base[0] as f64 * (val + warm)).clamp(0.0, 255.0).round() as u8,
+            (base[1] as f64 * val).clamp(0.0, 255.0).round() as u8,
+            (base[2] as f64 * (val - warm)).clamp(0.0, 255.0).round() as u8,
+        ];
+        (c, None)
     } else {
         let val = 0.90 + 0.18 * h0;
         let warm = 0.09 * (h1 - 0.35);
@@ -160,8 +182,19 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
     let form = d.roofs.form(body.roof).filter(|f| f.kind != "flat" && rise > 0.0);
     // the covering's courses run along the ridge (VIS-102); pitched roofs with unstated material
     // receive realistic clay-tile or slate courses keyed deterministically by building anchor
-    let (roof_key, roof_c) = if body.roof_colour.len() >= 3 || !matches!(body.roof_material, "" | "unknown") {
+    let (roof_key, roof_c) = if body.roof_colour.len() >= 3 {
         (key("roof", body.roof_material), look(body.roof_colour, &d.roofs.colour, body.roof_material))
+    } else if !matches!(body.roof_material, "" | "unknown") {
+        // subtle weathering/ballast variation on stated flat/pitched roof materials without stated colour
+        let rbase = look(&[], &d.roofs.colour, body.roof_material);
+        let rv = 0.86 + 0.24 * h0;
+        let rwarm = 0.04 * (h1 - 0.5);
+        let rc = [
+            (rbase[0] as f64 * (rv + rwarm)).clamp(0.0, 255.0).round() as u8,
+            (rbase[1] as f64 * rv).clamp(0.0, 255.0).round() as u8,
+            (rbase[2] as f64 * (rv - rwarm)).clamp(0.0, 255.0).round() as u8,
+        ];
+        (key("roof", body.roof_material), rc)
     } else if form.is_some() {
         const PITCHED_ROOFS: &[(&str, [u8; 3])] = &[
             ("roof/tile", [148, 76, 54]),

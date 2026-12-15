@@ -290,15 +290,32 @@ pub fn paint(t: &TextureDef, roughness: f32) -> Canvas {
                 let (cw, ch) = (t.tile[0] / cols as f32, t.tile[1] / rows as f32);
                 let inv_size = 1.0 / *size;
                 let seed_base = seed * ld.seed_stride;
-                // precompute per-cell leaf offset, orientation (cos/sin) and tone id once per layer
+                // precompute per-cell leaf offset, orientation (cos/sin) and tone id once per layer;
+                // for cut-out leaf cards (`t.cut`), shape leaves into an organic card-centred sprig
+                // with radiating outer leaf tips so no leaf is ever sliced flat at the quad border
                 let mut grid = Vec::with_capacity((cols * rows) as usize);
+                // keep outer leaf tips cleanly inside the card margin for every blade length
+                let tip_reach = (*size / t.tile[0].min(t.tile[1]).max(f32::EPSILON)) * 0.90;
+                let max_r = (0.47 - tip_reach).clamp(0.18, 0.34);
                 for rj in 0..rows {
                     for ri in 0..cols {
                         let ox = hash(ri, rj, seed_base + 1);
                         let oy = hash(ri, rj, seed_base + 2);
-                        let (st, ct) = (hash(ri, rj, seed_base + 3) * TAU).sin_cos();
+                        let u_cell = (ri as f32 + ox) / cols as f32;
+                        let v_cell = (rj as f32 + oy) / rows as f32;
+                        let du = u_cell - 0.5;
+                        let dv = v_cell - 0.5;
+                        let rad = du.hypot(dv);
+                        let keep = !t.cut || rad < max_r;
+                        let ang = if t.cut && rad > max_r * 0.42 {
+                            // bias outer blades radially outward so card silhouettes end in natural leaf tips
+                            dv.atan2(du) + (hash(ri, rj, seed_base + 3) - 0.5) * 1.0
+                        } else {
+                            hash(ri, rj, seed_base + 3) * TAU
+                        };
+                        let (st, ct) = ang.sin_cos();
                         let id4 = hash(ri, rj, seed_base + 4);
-                        grid.push((ox, oy, ct, st, id4));
+                        grid.push((ox, oy, ct, st, id4, keep));
                     }
                 }
                 for j in 0..n {
@@ -309,6 +326,10 @@ pub fn paint(t: &TextureDef, roughness: f32) -> Canvas {
                     let base_at = j * n;
                     for i in 0..n {
                         let u = (i as f32 + 0.5) * inv_n;
+                        // keep a 2% transparent margin at cut-card borders so mips never bleed flat edges
+                        if t.cut && (u < 0.02 || u > 0.98 || v < 0.02 || v > 0.98) {
+                            continue;
+                        }
                         let x = u * cols as f32;
                         let ci = x.floor() as i32;
                         let px = x * cw;
@@ -316,12 +337,21 @@ pub fn paint(t: &TextureDef, roughness: f32) -> Canvas {
                         // a leaf can reach over from neighbouring cells; 5x5 radius keeps large dense leaves unclipped
                         for dj in -2..=2 {
                             let gj = cj + dj;
+                            if t.cut && (gj < 0 || gj >= rows) {
+                                continue;
+                            }
                             let rj = gj.rem_euclid(rows) as usize;
                             let row_off = rj * cols as usize;
                             for di in -2..=2 {
                                 let gi = ci + di;
+                                if t.cut && (gi < 0 || gi >= cols) {
+                                    continue;
+                                }
                                 let ri = gi.rem_euclid(cols) as usize;
-                                let (ox, oy, ct, st, id4) = grid[row_off + ri];
+                                let (ox, oy, ct, st, id4, keep) = grid[row_off + ri];
+                                if !keep {
+                                    continue;
+                                }
                                 let dx = px - (gi as f32 + ox) * cw;
                                 let dy = py - (gj as f32 + oy) * ch;
                                 let (lx, ly) = ((dx * ct + dy * st) * inv_size, (-dx * st + dy * ct) * inv_size);

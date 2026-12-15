@@ -76,15 +76,14 @@ pub fn cover(body: &[Part], g: &Garment, colour: Rgb) -> Vec<Part> {
             match &p.shape {
                 Shape::Tube { a, b, r, aspect, n, cap } => {
                     let at = |t: f64| [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
-                    // keep shoulder caps rounded and footwear compact so outerwear drapes smoothly
-                    // over deltoids without puffing into square blocks or flat shelves
+                    // keep shoulder caps rounded and footwear compact while matching elbow/knee
+                    // seams so sleeves and trousers drape cleanly across joints without rings
                     let pad0 = match c.tag.as_str() {
-                        "upperarm" => g.pad * 0.55,
+                        "upperarm" => g.pad * 0.65,
                         "foot" => g.pad * 0.55,
                         _ => g.pad,
                     };
                     let pad1 = match c.tag.as_str() {
-                        "upperarm" => g.pad * 0.85,
                         "foot" => g.pad * 0.55,
                         _ => g.pad,
                     };
@@ -92,13 +91,11 @@ pub fn cover(body: &[Part], g: &Garment, colour: Rgb) -> Vec<Part> {
                     let rad = |t: f64| lerp(r[0], r[1], t) + pad_at(t);
                     // the padded side radius keeps the section's shape
                     let side = |t: f64| (lerp(r[0], r[1], t) * aspect + pad_at(t)) / rad(t);
-                    // a garment cut short of a part's end ends in a flat hem; internal trunk seams stay
-                    // shallow so stacked segments drape as one continuous garment without rings
+                    // a garment cut short of a part's end ends in a flat hem; internal open joints
+                    // (cap < 0) stay open so stacked trunk/limb tubes drape as one seamless surface
                     let hem = |cut: bool, own: f64| if cut { 0.0 } else { own };
                     let (c0, c1) = match c.tag.as_str() {
-                        "waist" | "belly" => (hem(c.from > 0.0, cap[0].min(0.20)), hem(c.to < 1.0, cap[1].min(0.20))),
-                        "chest" => (hem(c.from > 0.0, cap[0].min(0.20)), hem(c.to < 1.0, cap[1].min(0.28))),
-                        "upperarm" if c.from == 0.0 => (cap[0].max(0.75), hem(c.to < 1.0, cap[1])),
+                        "upperarm" if c.from == 0.0 => (cap[0].max(0.80), hem(c.to < 1.0, cap[1])),
                         _ => (hem(c.from > 0.0, cap[0]), hem(c.to < 1.0, cap[1])),
                     };
                     q.shape = Shape::Tube { a: at(c.from), b: at(c.to), r: [rad(c.from), rad(c.to)], aspect: lerp(side(c.from), side(c.to), 0.5), n: *n, cap: [c0, c1] };
@@ -106,7 +103,7 @@ pub fn cover(body: &[Part], g: &Garment, colour: Rgb) -> Vec<Part> {
                 }
                 Shape::Ellipsoid { c: centre, radii } => {
                     let r = if c.tag == "chest" {
-                        [radii[0] + g.pad * 0.78, radii[1] + g.pad * 0.58, radii[2] + g.pad * 0.22]
+                        [radii[0] + g.pad * 0.72, radii[1] + g.pad * 0.42, radii[2] + g.pad * 0.25]
                     } else {
                         radii.map(|v| v + g.pad)
                     };

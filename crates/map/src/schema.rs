@@ -669,4 +669,138 @@ impl Terrain {
             z(i, j) + v * (z(i, j + 1) - z(i, j)) + u * (z(i + 1, j + 1) - z(i, j + 1))
         }
     }
+
+    /// repairs non-finite or corrupted/unmasked nodata elevation spikes (and adjacent ringing)
+    /// by harmonic interpolation from valid neighbouring nodes; leaves clean grids untouched
+    pub fn sanitize(&mut self) {
+        let n = self.nx.saturating_mul(self.ny);
+        if n == 0 || self.z.len() != n {
+            return;
+        }
+        const MAX_LOCAL_REL_M: f32 = 1500.0;
+        let (nx, ny) = (self.nx, self.ny);
+        let nbs4 = |idx: usize| -> [Option<usize>; 4] {
+            let (x, y) = (idx % nx, idx / nx);
+            [(x > 0).then(|| idx - 1), (x + 1 < nx).then(|| idx + 1), (y > 0).then(|| idx - nx), (y + 1 < ny).then(|| idx + nx)]
+        };
+        let mut bad = vec![false; n];
+        let mut any_bad = false;
+        for (i, &z) in self.z.iter().enumerate() {
+            if !z.is_finite() || z.abs() > MAX_LOCAL_REL_M {
+                bad[i] = true;
+                any_bad = true;
+            }
+        }
+        if !any_bad {
+            return;
+        }
+        let mut ok: Vec<f32> = self.z.iter().enumerate().filter_map(|(i, &z)| (!bad[i]).then_some(z)).collect();
+        if ok.is_empty() {
+            self.z.fill(0.0);
+            return;
+        }
+        ok.sort_unstable_by(f32::total_cmp);
+        let p2 = ok[(ok.len() - 1) * 2 / 100];
+        let p98 = ok[(ok.len() - 1) * 98 / 100];
+        let margin = ((p98 - p2) * 1.5).max(80.0);
+        let (lo, hi) = (p2 - margin, p98 + margin);
+        for (i, &z) in self.z.iter().enumerate() {
+            if !bad[i] && (z < lo || z > hi) {
+                bad[i] = true;
+            }
+        }
+        // propagate bad mask across steep ringing halos bordering exploded cells
+        let max_step = (self.cell as f32 * 1.6).clamp(3.0, 12.0);
+        let mut ring_q: Vec<usize> = (0..n).filter(|&i| bad[i]).collect();
+        while let Some(idx) = ring_q.pop() {
+            for nb in nbs4(idx).into_iter().flatten() {
+                if !bad[nb] && nbs4(nb).into_iter().flatten().any(|m| !bad[m] && (self.z[nb] - self.z[m]).abs() > max_step) {
+                    bad[nb] = true;
+                    ring_q.push(nb);
+                }
+            }
+        }
+        // multi-source wave fill from valid boundary cells
+        let mut filled: Vec<bool> = bad.iter().map(|&b| !b).collect();
+        let mut frontier: Vec<usize> = (0..n).filter(|&i| bad[i] && nbs4(i).into_iter().flatten().any(|nb| filled[nb])).collect();
+        let mut next = Vec::new();
+        while !frontier.is_empty() {
+            next.clear();
+            let mut updates = Vec::with_capacity(frontier.len());
+            for &idx in &frontier {
+                if filled[idx] {
+                    continue;
+                }
+                let (mut sum, mut cnt) = (0.0f64, 0u32);
+                for nb in nbs4(idx).into_iter().flatten() {
+                    if filled[nb] {
+                        sum += self.z[nb] as f64;
+                        cnt += 1;
+                    }
+                }
+                if cnt > 0 {
+                    updates.push((idx, (sum / cnt as f64) as f32));
+                }
+            }
+            if updates.is_empty() {
+                break;
+            }
+            for (idx, val) in updates {
+                self.z[idx] = val;
+                filled[idx] = true;
+                for nb in nbs4(idx).into_iter().flatten() {
+                    if !filled[nb] {
+                        next.push(nb);
+                    }
+                }
+            }
+            std::mem::swap(&mut frontier, &mut next);
+        }
+        // fallback for any isolated component + harmonic relaxation across repaired cells
+        let median = ok[ok.len() / 2];
+        for i in 0..n {
+            if !filled[i] {
+                self.z[i] = median;
+            }
+        }
+        let bad_indices: Vec<usize> = (0..n).filter(|&i| bad[i]).collect();
+        let mut scratch = vec![0.0f32; bad_indices.len()];
+        for _ in 0..8 {
+            for (slot, &idx) in bad_indices.iter().enumerate() {
+                let (mut sum, mut cnt) = (0.0f64, 0u32);
+                for nb in nbs4(idx).into_iter().flatten() {
+                    sum += self.z[nb] as f64;
+                    cnt += 1;
+                }
+                scratch[slot] = if cnt > 0 { (sum / cnt as f64) as f32 } else { self.z[idx] };
+            }
+            for (&idx, &val) in bad_indices.iter().zip(&scratch) {
+                self.z[idx] = val;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod terrain_tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_repairs_exploded_pocket_and_ringing_halo_without_touching_clean_hills() {
+        let mut t = Terrain { cell: 2.0, x0: 0.0, y0: 0.0, nx: 9, ny: 9, datum: 0.0, z: vec![0.0; 81], filled: vec![] };
+        for y in 0..9 {
+            for x in 0..9 {
+                // gentle natural slope along x (1 m per 2 m cell = 26 deg)
+                t.z[y * 9 + x] = x as f32;
+            }
+        }
+        let clean = t.z.clone();
+        t.sanitize();
+        assert_eq!(t.z, clean, "clean terrain must stay untouched");
+        // inject exploded nodata cell + adjacent steep ringing spire
+        t.z[4 * 9 + 4] = 1.0e32;
+        t.z[4 * 9 + 5] = 95.0;
+        t.sanitize();
+        assert!(t.z.iter().all(|v| v.is_finite() && *v >= -1.0 && *v <= 10.0), "repaired terrain must have no spikes: {:?}", t.z);
+    }
 }

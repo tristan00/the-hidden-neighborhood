@@ -12,7 +12,8 @@ use crate::Defs;
 use anyhow::{anyhow, Result};
 use map::schema::Building;
 use render_kit::parts::{Kit, Thing};
-use render_kit::Builder;
+use render_kit::plane::inside;
+use render_kit::{Builder, Paint, Pt};
 use std::collections::BTreeMap;
 
 pub fn load() -> Result<&'static Kit> {
@@ -24,10 +25,86 @@ pub fn load() -> Result<&'static Kit> {
     .map_err(|e| anyhow!(e))
 }
 
+/// draws rooftop solar PV array rows aligned with `e.dir` (long axis = `size[0]`, short axis =
+/// `size[1]`) and clipped strictly inside the building's roof polygon so panels never overhang
+/// parapets or jut into mid-air over L-shaped / irregular footprints
+fn draw_solar_panel(b: &mut Builder, bl: &Building, e: &map::layers::Element) {
+    let w = if e.size[0] > 0.0 { e.size[0] } else { 3.4 };
+    let d = if e.size[1] > 0.0 { e.size[1] } else { 2.0 };
+    let len = e.dir[0].hypot(e.dir[1]);
+    let ax = if len > 1e-6 { [e.dir[0] / len, e.dir[1] / len] } else { [1.0, 0.0] };
+    let perp = [-ax[1], ax[0]];
+    let z = e.z;
+    let margin = 0.45f64;
+    let inside_roof = |pt: Pt| -> bool {
+        if bl.rings.is_empty() {
+            return true;
+        }
+        // require centre and 4 inset probes inside the roof footprint so panels stay clear of parapets
+        inside(&bl.rings, pt)
+            && inside(&bl.rings, [pt[0] + margin, pt[1]])
+            && inside(&bl.rings, [pt[0] - margin, pt[1]])
+            && inside(&bl.rings, [pt[0], pt[1] + margin])
+            && inside(&bl.rings, [pt[0], pt[1] - margin])
+    };
+    let frame_paint = Paint::new("frame", [168, 172, 178]);
+    let cell_paint = Paint::new("window", [22, 32, 54]);
+    let rail_paint = Paint::new("rail", [122, 126, 132]);
+    // subdivide large arrays into realistic PV rows (~1.75 m module width + 0.65 m service aisle)
+    // and ~3.6 m bank segments so L-shaped/courtyard roofs receive clean roof-hugging PV banks
+    let row_pitch = 2.40f64;
+    let row_d = 1.72f64;
+    let bank_w = 3.80f64;
+    let bank_gap = 0.20f64;
+    let n_rows = ((d / row_pitch).floor() as usize).max(1);
+    let n_cols = ((w / (bank_w + bank_gap)).floor() as usize).max(1);
+    let actual_d = if n_rows == 1 { d.min(row_d) } else { row_d };
+    let actual_w = if n_cols == 1 { w.min(bank_w) } else { (w - (n_cols.saturating_sub(1)) as f64 * bank_gap) / n_cols as f64 };
+    let row_step = if n_rows == 1 { 0.0 } else { (d - actual_d) / (n_rows - 1) as f64 };
+    let col_step = if n_cols == 1 { 0.0 } else { (w - actual_w) / (n_cols - 1) as f64 };
+    for r in 0..n_rows {
+        let v_off = if n_rows == 1 { 0.0 } else { -d * 0.5 + actual_d * 0.5 + r as f64 * row_step };
+        for c in 0..n_cols {
+            let u_off = if n_cols == 1 { 0.0 } else { -w * 0.5 + actual_w * 0.5 + c as f64 * col_step };
+            let cx = e.p[0] + ax[0] * u_off + perp[0] * v_off;
+            let cy = e.p[1] + ax[1] * u_off + perp[1] * v_off;
+            let hw = actual_w * 0.5;
+            let hd = actual_d * 0.5;
+            let corners = [
+                [cx - ax[0] * hw - perp[0] * hd, cy - ax[1] * hw - perp[1] * hd],
+                [cx + ax[0] * hw - perp[0] * hd, cy + ax[1] * hw - perp[1] * hd],
+                [cx + ax[0] * hw + perp[0] * hd, cy + ax[1] * hw + perp[1] * hd],
+                [cx - ax[0] * hw + perp[0] * hd, cy - ax[1] * hw + perp[1] * hd],
+            ];
+            if !corners.iter().all(|&q| inside_roof(q)) {
+                continue;
+            }
+            // low-profile aluminium ballast rack + gently tilted dark PV glass panel (10 deg rise)
+            let z_lo = z + 0.08;
+            let z_hi = z + 0.08 + actual_d * 0.16;
+            b.boxy([cx, cy], ax, actual_w * 0.92, actual_d * 0.80, z, z_lo, &rail_paint);
+            let p0 = [corners[0][0], corners[0][1], z_lo];
+            let p1 = [corners[1][0], corners[1][1], z_lo];
+            let p2 = [corners[2][0], corners[2][1], z_hi];
+            let p3 = [corners[3][0], corners[3][1], z_hi];
+            // outer aluminium frame underside + tilted front glass face
+            b.quad(p0, p1, p2, p3, &cell_paint);
+            b.quad([p0[0], p0[1], z_lo - 0.03], [p1[0], p1[1], z_lo - 0.03], p1, p0, &frame_paint);
+            b.quad([p1[0], p1[1], z_lo - 0.03], [p2[0], p2[1], z_hi - 0.03], p2, p1, &frame_paint);
+            b.quad([p2[0], p2[1], z_hi - 0.03], [p3[0], p3[1], z_hi - 0.03], p3, p2, &frame_paint);
+            b.quad([p3[0], p3[1], z_hi - 0.03], [p0[0], p0[1], z_lo - 0.03], p0, p3, &frame_paint);
+        }
+    }
+}
+
 /// draws a building's elements (the builder stands where the building does); counts the kinds
 /// drawn as the marker
 pub fn draw(b: &mut Builder, bl: &Building, d: &Defs, under: Option<&Under>, kit: &Kit, unknown: &mut BTreeMap<String, usize>) -> Result<()> {
     for e in &bl.elements {
+        if e.kind == "solar_panel" {
+            draw_solar_panel(b, bl, e);
+            continue;
+        }
         let on_wall = format!("wall/{}", e.kind);
         let kind = if kit.table.kind.contains_key(&on_wall) { on_wall } else { e.kind.clone() };
         let mut nums = BTreeMap::new();
@@ -80,4 +157,34 @@ pub fn draw(b: &mut Builder, bl: &Building, d: &Defs, under: Option<&Under>, kit
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn solar_panel_aligns_long_axis_with_dir_and_clips_inside_roof() {
+        let bl = Building {
+            rings: vec![vec![[0.0, 0.0], [6.0, 0.0], [6.0, 20.0], [0.0, 20.0], [0.0, 0.0]]],
+            eave: 8.0,
+            ..Default::default()
+        };
+        // long axis along +Y (length 18 m, width 5 m) — must stay strictly inside [0..6, 0..20]
+        let e = map::layers::Element {
+            kind: "solar_panel".into(),
+            p: [3.0, 10.0],
+            dir: [0.0, 1.0],
+            z: 8.0,
+            size: [18.0, 5.0, 0.0],
+            ..Default::default()
+        };
+        let mut b = Builder::new(None);
+        draw_solar_panel(&mut b, &bl, &e);
+        let pieces = b.finish();
+        let glass = pieces.iter().find(|p| p.material == "window").expect("solar panel glass");
+        for p in &glass.mesh.positions {
+            assert!(p[0] >= 0.0 && p[0] <= 6.0 && p[1] >= 0.0 && p[1] <= 20.0, "solar vertex outside roof: {p:?}");
+        }
+    }
 }

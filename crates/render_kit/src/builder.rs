@@ -80,6 +80,11 @@ impl Builder {
 
     /// a triangle with explicit per-corner normals (smooth shading), set on the ground
     pub fn tri_n(&mut self, a: P3, b: P3, c: P3, normals: Option<[P3; 3]>, paint: &Paint) {
+        self.tri_n_uv(a, b, c, normals, None, paint);
+    }
+
+    /// a triangle with explicit per-corner normals and optional explicit UVs, set on the ground
+    pub fn tri_n_uv(&mut self, a: P3, b: P3, c: P3, normals: Option<[P3; 3]>, uvs: Option<[[f32; 2]; 3]>, paint: &Paint) {
         let idx = self.mesh_idx(&paint.material);
         let lift = self.lift;
         let smooth = self.smooth;
@@ -88,8 +93,8 @@ impl Builder {
         let col = paint.colour;
         let from = mesh.wear.len();
         match (ground, lift) {
-            (None, _) => mesh.push_n(a, b, c, normals, col),
-            (Some(_), Some(dz)) => mesh.push_n([a[0], a[1], a[2] + dz], [b[0], b[1], b[2] + dz], [c[0], c[1], c[2] + dz], normals, col),
+            (None, _) => mesh.push_nc_uv(a, b, c, normals, [col; 3], uvs),
+            (Some(_), Some(dz)) => mesh.push_nc_uv([a[0], a[1], a[2] + dz], [b[0], b[1], b[2] + dz], [c[0], c[1], c[2] + dz], normals, [col; 3], uvs),
             (Some(g), None) if smooth => g.drape(a, b, c, &mut |p, q, r| mesh.push_n(p, q, r, Some([g.normal([p[0], p[1]]), g.normal([q[0], q[1]]), g.normal([r[0], r[1]])]), col)),
             (Some(g), None) => g.drape(a, b, c, &mut |p, q, r| mesh.push_n(p, q, r, normals, col)),
         }
@@ -131,6 +136,11 @@ impl Builder {
     pub fn quad_n(&mut self, a: P3, b: P3, c: P3, d: P3, normals: [P3; 4], paint: &Paint) {
         self.tri_n(a, b, c, Some([normals[0], normals[1], normals[2]]), paint);
         self.tri_n(a, c, d, Some([normals[0], normals[2], normals[3]]), paint);
+    }
+
+    pub fn quad_n_uv(&mut self, a: P3, b: P3, c: P3, d: P3, normals: [P3; 4], uvs: [[f32; 2]; 4], paint: &Paint) {
+        self.tri_n_uv(a, b, c, Some([normals[0], normals[1], normals[2]]), Some([uvs[0], uvs[1], uvs[2]]), paint);
+        self.tri_n_uv(a, c, d, Some([normals[0], normals[2], normals[3]]), Some([uvs[0], uvs[2], uvs[3]]), paint);
     }
 
     /// a flat polygon (outline and holes) at heights given per point
