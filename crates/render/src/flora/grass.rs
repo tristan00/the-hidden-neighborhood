@@ -130,6 +130,9 @@ impl Index {
             }
         };
         for q in &map.props {
+            if matches!(q.kind.as_str(), "daisy" | "clover" | "leaf_litter" | "puddle") {
+                continue;
+            }
             add_pt(q.p, 0.0);
         }
         for t in &map.trees {

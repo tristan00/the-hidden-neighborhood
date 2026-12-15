@@ -454,6 +454,43 @@ pub fn rooms(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, wall: 
     }
 }
 
+/// Douglas-Peucker simplification of a vertical loft ribbon along a straight horizontal run,
+/// collapsing collinear samples along planar roof slopes while preserving every ridge/bend within `tol`
+fn simplify_loft(pts: &[([f64; 3], [f64; 3])], tol: f64) -> Vec<([f64; 3], [f64; 3])> {
+    if pts.len() <= 2 {
+        return pts.to_vec();
+    }
+    let mut keep = vec![false; pts.len()];
+    keep[0] = true;
+    keep[pts.len() - 1] = true;
+    let mut stack = vec![(0usize, pts.len() - 1)];
+    while let Some((lo, hi)) = stack.pop() {
+        if hi <= lo + 1 {
+            continue;
+        }
+        let (a, b) = (pts[lo].1, pts[hi].1);
+        let (dx, dy, dz) = (b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+        let l2 = dx * dx + dy * dy;
+        let mut best_i = lo;
+        let mut best_err = 0.0f64;
+        for (i, item) in pts.iter().enumerate().take(hi).skip(lo + 1) {
+            let p = item.1;
+            let t = if l2 > 1e-12 { ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2 } else { 0.0 };
+            let ez = (p[2] - (a[2] + dz * t)).abs();
+            if ez > best_err {
+                best_err = ez;
+                best_i = i;
+            }
+        }
+        if best_err > tol {
+            keep[best_i] = true;
+            stack.push((lo, best_i));
+            stack.push((best_i, hi));
+        }
+    }
+    pts.iter().zip(keep).filter_map(|(&p, k)| k.then_some(p)).collect()
+}
+
 /// an attic's rafters under the roof and its knee walls (GAM68)
 pub fn attic(b: &mut Builder, bl: &Building, lvl: &Level, z: f64, under: &Under, t: &Trim) {
     let [rw, rd, spacing] = t.rafter;
@@ -480,7 +517,7 @@ pub fn attic(b: &mut Builder, bl: &Building, lvl: &Level, z: f64, under: &Under,
                 Some(r) => run.push(([p[0], p[1], r - t.roof_depth - rd], [p[0], p[1], r - t.roof_depth])),
                 None => {
                     if run.len() > 1 {
-                        b.loft(&run, true, &paint);
+                        b.loft(&simplify_loft(&run, 1e-3), true, &paint);
                     }
                     run.clear();
                 }
@@ -488,7 +525,7 @@ pub fn attic(b: &mut Builder, bl: &Building, lvl: &Level, z: f64, under: &Under,
             c += step;
         }
         if run.len() > 1 {
-            b.loft(&run, true, &paint);
+            b.loft(&simplify_loft(&run, 1e-3), true, &paint);
         }
         s += spacing;
     }

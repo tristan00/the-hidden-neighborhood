@@ -13,8 +13,13 @@ use render_kit::parts::{Kit, Thing};
 use render_kit::Builder;
 use std::collections::BTreeMap;
 
-pub fn load() -> Result<Kit> {
-    Kit::new(map::defs::load("render/parts")?, map::defs::load("render/font")?).map_err(|e| anyhow!("defs/render/{e}"))
+pub fn load() -> Result<&'static Kit> {
+    Kit::shared(|| {
+        let table = map::defs::load("render/parts").map_err(|e| format!("{e:#}"))?;
+        let font = map::defs::load("render/font").map_err(|e| format!("{e:#}"))?;
+        Kit::new(table, font).map_err(|e| format!("defs/render/{e}"))
+    })
+    .map_err(|e| anyhow!(e))
 }
 
 /// draws a building's elements (the builder stands where the building does); counts the kinds

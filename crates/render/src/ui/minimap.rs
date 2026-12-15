@@ -194,7 +194,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
             ..OrthographicProjection::default_3d()
         }),
         Transform::from_translation(to_bevy([0.0, 0.0, cam.top_height])).looking_to(Vec3::NEG_Y, Vec3::NEG_Z),
-        crate::light::camera(&defs.light),
+        crate::light::plan_camera(&defs.light),
         PlanCamera,
     ));
     commands.insert_resource(Plan { span, frames: 0, big: false, opened_frame: false, fit: None, shown: [0.0; 4] });

@@ -119,7 +119,7 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
         }
         "kerb" => home.map(|h| Target::Point(h.kerb)),
         "walkway" => {
-            let pts = walkway_spots(&sim.layer, sim.map.meta.half_size, 10.0);
+            let pts = &sim.walkway_spots;
             if pts.is_empty() {
                 return Some(Target::Point(base));
             }

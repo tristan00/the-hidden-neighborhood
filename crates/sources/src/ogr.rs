@@ -113,6 +113,9 @@ pub fn features(r: &Runner, path: &str, layer: Option<&str>, (s, w, n, e): (f64,
     let script_text = std::fs::read(&script).with_context(|| format!("reading {}", r.script))?;
     let key = net::hash8(&format!("{arg} {}", net::hash_bytes(&script_text)));
     net::cached_json(&cache.join(format!("ogr_{key}.json")), || {
+        if net::offline() && path.contains("/vsicurl/") {
+            bail!("offline (MAPMAKER_OFFLINE=1): {path} is not in the cache");
+        }
         sources_core::python::ensure(&r.python, &r.packages)?;
         std::fs::create_dir_all(cache)?;
         let out = cache.join(format!("ogr_{key}.part"));

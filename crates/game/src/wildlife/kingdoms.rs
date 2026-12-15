@@ -79,33 +79,68 @@ fn wards(map: &map::schema::Map, g: &Grid, d: &KingdomDef) -> (Vec<u32>, Vec<Opt
 
 /// merge the smallest ward into the neighbour it shares the longest border with, until `target`
 fn merge(ward: &mut [u32], g: &Grid, target: usize) {
-    loop {
-        let mut size: BTreeMap<u32, usize> = BTreeMap::new();
-        for w in ward.iter().filter(|w| **w != u32::MAX) {
-            *size.entry(*w).or_default() += 1;
-        }
-        if size.len() <= target.max(1) {
-            return;
-        }
-        let Some((&small, _)) = size.iter().min_by(|a, b| a.1.cmp(b.1).then(a.0.cmp(b.0))) else { return };
-        let mut border: BTreeMap<u32, usize> = BTreeMap::new();
-        for k in 0..ward.len() {
-            if ward[k] != small {
+    let mut size: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut adj: BTreeMap<u32, BTreeMap<u32, usize>> = BTreeMap::new();
+    let nx = g.f.nx;
+    let ny = g.f.ny;
+    for j in 0..ny {
+        let row = j * nx;
+        for i in 0..nx {
+            let w = ward[row + i];
+            if w == u32::MAX {
                 continue;
             }
-            let (x, y) = g.f.ij(k);
-            for (dx, dy) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
-                if let Some(m) = g.f.k(x + dx, y + dy) {
-                    if ward[m] != small && ward[m] != u32::MAX {
-                        *border.entry(ward[m]).or_default() += 1;
-                    }
+            *size.entry(w).or_default() += 1;
+            if i + 1 < nx {
+                let r = ward[row + i + 1];
+                if r != w && r != u32::MAX {
+                    *adj.entry(w).or_default().entry(r).or_default() += 1;
+                    *adj.entry(r).or_default().entry(w).or_default() += 1;
+                }
+            }
+            if j + 1 < ny {
+                let u = ward[row + nx + i];
+                if u != w && u != u32::MAX {
+                    *adj.entry(w).or_default().entry(u).or_default() += 1;
+                    *adj.entry(u).or_default().entry(w).or_default() += 1;
                 }
             }
         }
-        let Some((&into, _)) = border.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))) else { return };
-        for w in ward.iter_mut() {
-            if *w == small {
-                *w = into;
+    }
+    let mut remap: BTreeMap<u32, u32> = size.keys().map(|&k| (k, k)).collect();
+    while size.len() > target.max(1) {
+        let Some((&small, &small_sz)) = size.iter().min_by(|a, b| a.1.cmp(b.1).then(a.0.cmp(b.0))) else { break };
+        let Some(nbrs) = adj.remove(&small) else { break };
+        let Some((&into, _)) = nbrs.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))) else { break };
+        size.remove(&small);
+        *size.entry(into).or_default() += small_sz;
+        for (nbr, cnt) in nbrs {
+            if let Some(m) = adj.get_mut(&nbr) {
+                m.remove(&small);
+                if nbr != into {
+                    *m.entry(into).or_default() += cnt;
+                }
+            }
+            if nbr != into {
+                *adj.entry(into).or_default().entry(nbr).or_default() += cnt;
+            }
+        }
+        remap.insert(small, into);
+    }
+    let resolve = |mut w: u32| -> u32 {
+        while let Some(&p) = remap.get(&w) {
+            if p == w {
+                break;
+            }
+            w = p;
+        }
+        w
+    };
+    let final_map: BTreeMap<u32, u32> = remap.keys().map(|&k| (k, resolve(k))).collect();
+    for w in ward.iter_mut() {
+        if *w != u32::MAX {
+            if let Some(&r) = final_map.get(w) {
+                *w = r;
             }
         }
     }

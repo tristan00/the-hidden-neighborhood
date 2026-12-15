@@ -327,19 +327,44 @@ fn derived(w: &World, d: &Def, lots: &mut Vec<LotW>, free: &MultiPolygon, houses
     let c = d.derived.cell;
     let (nx, ny) = (((r.max().x - r.min().x) / c).ceil() as usize, ((r.max().y - r.min().y) / c).ceil() as usize);
     let (x0, y0) = (r.min().x, r.min().y);
+    // index house and non-accessory building bboxes into coarse spatial cells to avoid O(N_bld) scans per grid pixel
+    let b_cell = 16.0;
+    let inv_b = 1.0 / b_cell;
+    let mut house_grid: gx::GridMap<(i64, i64), Vec<usize>> = gx::GridMap::default();
+    for (hi, &(_, bb)) in house_boxes.iter().enumerate() {
+        for gy in (bb.min().y * inv_b).floor() as i64..=(bb.max().y * inv_b).floor() as i64 {
+            for gx_i in (bb.min().x * inv_b).floor() as i64..=(bb.max().x * inv_b).floor() as i64 {
+                house_grid.entry((gx_i, gy)).or_default().push(hi);
+            }
+        }
+    }
+    let mut other_grid: gx::GridMap<(i64, i64), Vec<usize>> = gx::GridMap::default();
+    for (oi, &(_, bb)) in other_blds.iter().enumerate() {
+        for gy in (bb.min().y * inv_b).floor() as i64..=(bb.max().y * inv_b).floor() as i64 {
+            for gx_i in (bb.min().x * inv_b).floor() as i64..=(bb.max().x * inv_b).floor() as i64 {
+                other_grid.entry((gx_i, gy)).or_default().push(oi);
+            }
+        }
+    }
     let mut label = vec![usize::MAX; nx * ny];
     label.par_chunks_mut(nx).enumerate().for_each(|(j, row)| {
         let y = y0 + (j as f64 + 0.5) * c;
+        let gy = (y * inv_b).floor() as i64;
         for (i, slot) in row.iter_mut().enumerate() {
             let p = P { x: x0 + (i as f64 + 0.5) * c, y };
             let pt = geo::Point(p);
+            let gx_i = (p.x * inv_b).floor() as i64;
             // inside a footprint: strictly that footprint's (never assigned to a touching neighbour)
-            if let Some((k, _)) = house_boxes.iter().find(|(k, bb)| bb.intersects(&pt) && w.bld[houses[*k]].poly.contains(&pt)) {
-                *slot = *k;
-                continue;
+            if let Some(cands) = house_grid.get(&(gx_i, gy)) {
+                if let Some((k, _)) = cands.iter().map(|&hi| house_boxes[hi]).find(|(k, bb)| bb.intersects(&pt) && w.bld[houses[*k]].poly.contains(&pt)) {
+                    *slot = k;
+                    continue;
+                }
             }
-            if other_blds.iter().any(|(b, bb)| bb.intersects(&pt) && w.bld[*b].poly.contains(&pt)) {
-                continue;
+            if let Some(cands) = other_grid.get(&(gx_i, gy)) {
+                if cands.iter().map(|&oi| other_blds[oi]).any(|(b, bb)| bb.intersects(&pt) && w.bld[b].poly.contains(&pt)) {
+                    continue;
+                }
             }
             if let Some((_, _, t)) = idx.near(p, d.derived.max_dist) {
                 *slot = t;
@@ -425,9 +450,12 @@ fn merge_landlocked_derived(w: &World, d: &Def, lots: &mut Vec<LotW>, start: usi
             r.min().x <= -w.half + d.edge_tol || r.min().y <= -w.half + d.edge_tol || r.max().x >= w.half - d.edge_tol || r.max().y >= w.half - d.edge_tol
         })
     };
+    use rayon::prelude::*;
     let mut active = vec![true; m];
-    let mut dist_street: Vec<f64> = (0..m).map(|i| Euclidean.distance(&lots[start + i].poly, &w.net.outer)).collect();
+    let mut bbs: Vec<Option<geo::Rect>> = (0..m).map(|i| lots[start + i].poly.bounding_rect()).collect();
+    let mut dist_street: Vec<f64> = (0..m).into_par_iter().map(|i| Euclidean.distance(&lots[start + i].poly, &w.net.outer)).collect();
     let mut at_edge: Vec<bool> = (0..m).map(|i| cut_edge(&lots[start + i].poly)).collect();
+    let max_gap = d.derived.cell * 1.5;
     loop {
         let mut merged_any = false;
         // merge the landlocked lot closest to a street first so chains of inner lots coalesce outward
@@ -437,11 +465,19 @@ fn merge_landlocked_derived(w: &World, d: &Def, lots: &mut Vec<LotW>, start: usi
             if !active[i] || dist_street[i] <= LOT_REACH || at_edge[i] {
                 continue;
             }
+            let Some(bi) = bbs[i] else { continue };
             let best = (0..m)
                 .filter(|&j| j != i && active[j])
+                .filter(|&j| {
+                    bbs[j].is_some_and(|bj| {
+                        let dx = (bi.min().x - bj.max().x).max(0.0).max(bj.min().x - bi.max().x);
+                        let dy = (bi.min().y - bj.max().y).max(0.0).max(bj.min().y - bi.max().y);
+                        dx * dx + dy * dy <= max_gap * max_gap
+                    })
+                })
                 .filter_map(|j| {
                     let gap = Euclidean.distance(&lots[start + i].poly, &lots[start + j].poly);
-                    (gap <= d.derived.cell * 1.5).then_some((j, dist_street[j] <= LOT_REACH, dist_street[j], gap))
+                    (gap <= max_gap).then_some((j, dist_street[j] <= LOT_REACH, dist_street[j], gap))
                 })
                 .min_by(|a, b| b.1.cmp(&a.1).then(a.2.total_cmp(&b.2)).then(a.3.total_cmp(&b.3)))
                 .map(|x| x.0);
@@ -450,6 +486,8 @@ fn merge_landlocked_derived(w: &World, d: &Def, lots: &mut Vec<LotW>, start: usi
             let blds_i = std::mem::take(&mut lots[start + i].rec.buildings);
             let target = &mut lots[start + j];
             target.poly = gx::clean(gx::union_all(&[target.poly.clone(), poly_i]));
+            bbs[j] = target.poly.bounding_rect();
+            bbs[i] = None;
             target.rec.buildings.extend(blds_i);
             target.rec.buildings.sort_unstable();
             target.rec.buildings.dedup();

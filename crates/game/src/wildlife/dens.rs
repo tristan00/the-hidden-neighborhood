@@ -68,25 +68,125 @@ fn node_of(route: &Route, kind: &str, from: &str) -> Option<usize> {
     route.nodes.iter().position(|n| n.kind == kind && n.from == from)
 }
 
-fn any_near(f: &crate::grid::raster::Frame, k: usize, p: Pt, radius: f64, mut pred: impl FnMut(usize) -> bool) -> bool {
-    if radius <= 0.0 {
-        return false;
-    }
-    let rad = (radius / f.cell).ceil() as i64;
-    let r2 = radius * radius;
-    let (ci, cj) = f.ij(k);
-    for dj in -rad..=rad {
-        for di in -rad..=rad {
-            if let Some(m) = f.k(ci + di, cj + dj) {
-                let q = f.centre(m);
-                let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
-                if dx * dx + dy * dy <= r2 && pred(m) {
-                    return true;
+const DT_INF: u32 = u32::MAX / 4;
+
+/// exact 1D squared Euclidean distance transform (Felzenszwalb & Huttenlocher 2012)
+fn edt_1d(f: &[u32], out: &mut [u32], v: &mut [usize], z: &mut [f64]) {
+    let n = f.len();
+    let mut k = 0usize;
+    let mut any = false;
+    for q in 0..n {
+        if f[q] >= DT_INF {
+            continue;
+        }
+        if !any {
+            v[0] = q;
+            z[0] = f64::NEG_INFINITY;
+            z[1] = f64::INFINITY;
+            any = true;
+            continue;
+        }
+        let fq = f[q] as f64;
+        let qf = q as f64;
+        let mut s;
+        loop {
+            let vk = v[k];
+            let vkf = vk as f64;
+            s = ((fq + qf * qf) - (f[vk] as f64 + vkf * vkf)) / (2.0 * (qf - vkf));
+            if s <= z[k] {
+                if k == 0 {
+                    break;
                 }
+                k -= 1;
+            } else {
+                break;
             }
         }
+        if s <= z[k] {
+            v[0] = q;
+            z[0] = f64::NEG_INFINITY;
+            z[1] = f64::INFINITY;
+        } else {
+            k += 1;
+            v[k] = q;
+            z[k] = s;
+            z[k + 1] = f64::INFINITY;
+        }
     }
-    false
+    if !any {
+        out.fill(DT_INF);
+        return;
+    }
+    let mut k = 0usize;
+    for q in 0..n {
+        let qf = q as f64;
+        while z[k + 1] < qf {
+            k += 1;
+        }
+        let vk = v[k];
+        let d = q.abs_diff(vk) as u32;
+        out[q] = f[vk].saturating_add(d.saturating_mul(d));
+    }
+}
+
+/// exact 2D squared Euclidean distance (in cell^2 units) from every grid cell to the nearest cell
+/// satisfying `pred`
+fn edt_sq_2d(nx: usize, ny: usize, pred: impl Fn(usize) -> bool) -> Vec<u32> {
+    let len = nx * ny;
+    let mut h = vec![DT_INF; len];
+    // pass 1: horizontal 1D distance^2 on 0/INF rows
+    for j in 0..ny {
+        let row = &mut h[j * nx..(j + 1) * nx];
+        let base = j * nx;
+        let mut d = DT_INF;
+        for i in 0..nx {
+            if pred(base + i) {
+                d = 0;
+            } else if d < DT_INF {
+                d += 1;
+            }
+            row[i] = d;
+        }
+        let mut d = DT_INF;
+        for i in (0..nx).rev() {
+            if row[i] == 0 {
+                d = 0;
+            } else {
+                if d < DT_INF {
+                    d += 1;
+                }
+                if d < row[i] {
+                    row[i] = d;
+                }
+            }
+            row[i] = if row[i] >= DT_INF { DT_INF } else { row[i].saturating_mul(row[i]) };
+        }
+    }
+    // pass 2: vertical 1D parabola lower envelope
+    let mut out = vec![DT_INF; len];
+    let mut col_in = vec![0u32; ny];
+    let mut col_out = vec![0u32; ny];
+    let mut v = vec![0usize; ny];
+    let mut z = vec![0.0f64; ny + 1];
+    for i in 0..nx {
+        for j in 0..ny {
+            col_in[j] = h[j * nx + i];
+        }
+        edt_1d(&col_in, &mut col_out, &mut v, &mut z);
+        for j in 0..ny {
+            out[j * nx + i] = col_out[j];
+        }
+    }
+    out
+}
+
+#[inline]
+fn within_dt(dt2: &[u32], k: usize, radius: f64, cell: f64) -> bool {
+    if radius <= 0.0 || dt2[k] >= DT_INF {
+        return false;
+    }
+    let lim = radius / cell;
+    (dt2[k] as f64) <= lim * lim + 1e-9
 }
 
 struct Hosts<'a> {
@@ -96,15 +196,47 @@ struct Hosts<'a> {
     w: &'a WildlifeDef,
     food: Vec<Pt>,
     open: Vec<String>,
+    /// exact squared-cell-distance transforms for O(1) ground-candidate clearance and cover checks
+    dt_bld: Vec<u32>,
+    dt_road: Vec<u32>,
+    dt_bar: Vec<u32>,
+    dt_top: Vec<u32>,
+    dt_cover: Vec<u32>,
 }
 
 impl<'a> Hosts<'a> {
     fn new(map: &'a Map, g: &'a Grid, route: &'a Route, w: &'a WildlifeDef, food: Vec<Pt>, open: Vec<String>) -> Self {
+        use rayon::prelude::*;
         let mut node_idx = std::collections::HashMap::with_capacity(route.nodes.len());
         for (i, n) in route.nodes.iter().enumerate() {
             node_idx.entry((n.kind.as_str(), n.from.as_str())).or_insert(i);
         }
-        Hosts { map, g, node_idx, w, food, open }
+        let (nx, ny) = (g.f.nx, g.f.ny);
+        let is_hedge: Vec<bool> = map.barriers.iter().map(|b| b.kind == "hedge").collect();
+        let dts: Vec<Vec<u32>> = (0..5usize)
+            .into_par_iter()
+            .map(|kind| match kind {
+                0 => edt_sq_2d(nx, ny, |m| g.bld[m] != 0),
+                1 => edt_sq_2d(nx, ny, |m| g.road[m]),
+                2 => edt_sq_2d(nx, ny, |m| g.bar[m] != 0),
+                3 => edt_sq_2d(nx, ny, |m| g.top[m] > 0.0),
+                _ => edt_sq_2d(nx, ny, |m| g.cover[m] > 0.0 || is_hedge.get((g.bar[m] as usize).wrapping_sub(1)).copied().unwrap_or(false)),
+            })
+            .collect();
+        let mut it = dts.into_iter();
+        Hosts {
+            map,
+            g,
+            node_idx,
+            w,
+            food,
+            open,
+            dt_bld: it.next().unwrap(),
+            dt_road: it.next().unwrap(),
+            dt_bar: it.next().unwrap(),
+            dt_top: it.next().unwrap(),
+            dt_cover: it.next().unwrap(),
+        }
     }
 
     #[inline]
@@ -248,9 +380,10 @@ impl<'a> Hosts<'a> {
         let ok_class: Vec<bool> = g.classes.iter().map(|c| s.ground.contains(c)).collect();
         let open = |k: usize| ok_class[g.class[k] as usize] && g.bld[k] == 0 && !g.road[k] && g.bar[k] == 0 && g.top[k] <= 0.0 && g.water[k] <= 0.0;
         // area of each piece of open ground, for setts
-        let mut piece = vec![u32::MAX; f.len()];
+        let mut piece = Vec::new();
         let mut area: Vec<f64> = vec![];
         if kd.min_ground_m2 > 0.0 {
+            piece.resize(f.len(), u32::MAX);
             for st in 0..f.len() {
                 if piece[st] != u32::MAX || !open(st) {
                     continue;
@@ -285,18 +418,18 @@ impl<'a> Hosts<'a> {
                 if kd.min_ground_m2 > 0.0 && area.get(piece[k] as usize).is_none_or(|a| *a < kd.min_ground_m2) {
                     continue;
                 }
-                let p = f.centre(k);
-                if any_near(f, k, p, kd.building_clear_m, |m| g.bld[m] != 0)
-                    || any_near(f, k, p, kd.way_clear_m, |m| g.road[m])
-                    || any_near(f, k, p, kd.fence_clear_m, |m| g.bar[m] != 0)
-                    || any_near(f, k, p, kd.prop_clear_m, |m| g.top[m] > 0.0)
+                if within_dt(&self.dt_bld, k, kd.building_clear_m, f.cell)
+                    || within_dt(&self.dt_road, k, kd.way_clear_m, f.cell)
+                    || within_dt(&self.dt_bar, k, kd.fence_clear_m, f.cell)
+                    || within_dt(&self.dt_top, k, kd.prop_clear_m, f.cell)
                 {
                     continue;
                 }
-                let cover = any_near(f, k, p, kd.cover_reach_m, |m| g.cover[m] > 0.0 || self.map.barriers.get((g.bar[m] as usize).wrapping_sub(1)).is_some_and(|b| b.kind == "hedge"));
+                let cover = within_dt(&self.dt_cover, k, kd.cover_reach_m, f.cell);
                 if s.needs_cover && !cover {
                     continue;
                 }
+                let p = f.centre(k);
                 let (ii, jj) = (i as i64, j as i64);
                 let z = |a: i64, b: i64| f.k(a, b).map(|m| g.floor[m] as f64).unwrap_or(g.floor[k] as f64);
                 let slope = ((z(ii + 1, jj) - z(ii - 1, jj)).powi(2) + (z(ii, jj + 1) - z(ii, jj - 1)).powi(2)).sqrt() / (2.0 * f.cell);
@@ -456,5 +589,34 @@ pub fn access_of(d: &Den, map: &Map, route: &Route, kd: &KindDef, cell: f64) -> 
         "trunk" if d.z - ground > kd.base_m => or_ground(node("tree")),
         "trunk" | "under" | "wall_foot" => Access::Ground(off(d.p, d.facing, cell)),
         _ => Access::Ground(d.p),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edt_sq_2d_matches_brute_force() {
+        let (nx, ny) = (17, 13);
+        let mask: Vec<bool> = (0..nx * ny).map(|k| (k * 37 + 11) % 23 == 0).collect();
+        let got = edt_sq_2d(nx, ny, |k| mask[k]);
+        for j in 0..ny {
+            for i in 0..nx {
+                let mut best = DT_INF;
+                for y in 0..ny {
+                    for x in 0..nx {
+                        if mask[y * nx + x] {
+                            let d2 = (i.abs_diff(x).pow(2) + j.abs_diff(y).pow(2)) as u32;
+                            best = best.min(d2);
+                        }
+                    }
+                }
+                assert_eq!(got[j * nx + i], best, "mismatch at ({i}, {j})");
+            }
+        }
+        // empty mask returns DT_INF everywhere
+        let empty = edt_sq_2d(5, 4, |_| false);
+        assert!(empty.iter().all(|&v| v == DT_INF));
     }
 }

@@ -105,7 +105,7 @@ pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentInde
     let kd = kingdom::def();
     let now = sim.now();
     let dark = sim.clock.dark();
-    let sun = sim.clock.sun();
+    let day_lux = senses::daylight(sim.clock.sun());
     let mut aware = std::mem::take(&mut sim.agents[i].mind.aware);
     let me = &sim.agents[i];
     let (eye, eye_z, yaw, indoor, my_kingdom) = (me.body.p, me.body.z + me.body.eye(), me.body.yaw, me.body.indoor, me.kingdom);
@@ -137,9 +137,14 @@ pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentInde
                 return;
             }
         }
-        let lux = sim.senses.light_grid(o.body.p, o.body.z, sun, extra);
-        let s = Seen { p: o.body.p, z: o.body.z, height: o.body.t.height, size: o.body.t.height.min(o.body.t.length), gait: o.body.gait, indoor: o.body.indoor };
-        let sight_gain = sim.senses.sight(&sim.solids, eye, eye_z, yaw, &me.body.t, &s, lux) * sd.rate;
+        let off = geom::angle_gap(geom::yaw_of(geom::sub(o.body.p, eye)), yaw).abs();
+        let sight_gain = if off <= me.body.t.field {
+            let lux = sim.senses.light_grid(o.body.p, o.body.z, day_lux, extra);
+            let s = Seen { p: o.body.p, z: o.body.z, height: o.body.t.height, size: o.body.t.height.min(o.body.t.length), gait: o.body.gait, indoor: o.body.indoor };
+            sim.senses.sight(&sim.solids, eye, eye_z, yaw, &me.body.t, &s, lux) * sd.rate
+        } else {
+            0.0
+        };
         let mut scent_gain = 0.0;
         if smell_base > 0.0 {
             let reach = smell_base * if o.body.gait == crate::body::Gait::Sneak { 0.6 } else { 1.0 };

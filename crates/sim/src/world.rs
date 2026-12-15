@@ -279,6 +279,8 @@ pub struct Sim {
     kingdom_seats: Vec<Option<Pt>>,
     /// precomputed outer-ring bounding box `[min_x, min_y, max_x, max_y]` per kingdom
     pub(crate) kingdom_bb: Vec<[f64; 4]>,
+    /// precomputed outdoor walkway targets (10 m margin) for resident strolls
+    pub(crate) walkway_spots: Vec<Pt>,
 }
 
 impl Sim {
@@ -488,6 +490,7 @@ impl Sim {
                 })
             })
             .collect();
+        let walkway_spots = choose::walkway_spots(&layer, map.meta.half_size, 10.0);
         let mut sim = Sim {
             map,
             layer,
@@ -527,6 +530,7 @@ impl Sim {
             thing_defs,
             kingdom_seats,
             kingdom_bb,
+            walkway_spots,
         };
         sim.populate()?;
         sim.agent_index = Some(perceive::AgentIndex::build(&sim.agents, crate::senses::def().sight.reach_m));
