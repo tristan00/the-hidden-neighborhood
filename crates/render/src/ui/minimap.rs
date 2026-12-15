@@ -58,6 +58,7 @@ pub struct MinimapHandles {
     big_hint: Entity,
     big_hint_text: Entity,
     big_legend: Entity,
+    home_seat_legend: Entity,
 }
 
 /// picks a clean cartographic scale-bar distance (m) not exceeding `target_m`
@@ -230,6 +231,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
     let mut big_hint = Entity::PLACEHOLDER;
     let mut big_hint_text = Entity::PLACEHOLDER;
     let mut big_legend = Entity::PLACEHOLDER;
+    let mut home_seat_legend = Entity::PLACEHOLDER;
     let pdef = &defs.play;
     let inset = commands
         .spawn((
@@ -363,11 +365,16 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
                             })
                             .with_children(|leg| {
                                 for (sym, col, lbl) in legend_items {
-                                    leg.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(4.0), ..default() })
+                                    let row_e = leg
+                                        .spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(4.0), ..default() })
                                         .with_children(|it| {
                                             it.spawn((Text::new(sym), fonts.font_bold(badge_fs), TextColor(col)));
                                             it.spawn((Text::new(lbl), fonts.font_regular(badge_fs), TextColor(COL_MUTED)));
-                                        });
+                                        })
+                                        .id();
+                                    if lbl == "Home seat" {
+                                        home_seat_legend = row_e;
+                                    }
                                 }
                             })
                             .id();
@@ -389,6 +396,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
         big_hint,
         big_hint_text,
         big_legend,
+        home_seat_legend,
     });
 }
 
@@ -537,6 +545,11 @@ pub fn follow(
     let show_hint = plan.big && !hide;
     set_disp(&mut nodes, handles.big_hint, if show_hint { Display::Flex } else { Display::None });
     set_disp(&mut nodes, handles.big_legend, if show_hint && play.is_some() { Display::Flex } else { Display::None });
+    set_disp(
+        &mut nodes,
+        handles.home_seat_legend,
+        if show_hint && play.is_some_and(|p| !p.is_observer()) { Display::Flex } else { Display::None },
+    );
     if show_hint {
         let hover_prefix = win
             .and_then(|w| cursor_in_ui(w, settings.ui_scale))

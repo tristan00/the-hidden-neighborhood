@@ -586,6 +586,7 @@ pub struct SettingsGeo<'w, 's> {
     sliders: Query<'w, 's, (&'static SliderTrack, &'static ComputedNode, &'static bevy::ui::UiGlobalTransform), Without<RowSlot>>,
     tabs: Query<'w, 's, (&'static CategoryTab, &'static ComputedNode, &'static bevy::ui::UiGlobalTransform), (Without<RowSlot>, Without<SliderTrack>)>,
     cards: Query<'w, 's, (&'static ComputedNode, &'static bevy::ui::UiGlobalTransform), (With<super::hud::ModalCard>, Without<RowSlot>, Without<SliderTrack>, Without<CategoryTab>)>,
+    close_btns: Query<'w, 's, (&'static ComputedNode, &'static bevy::ui::UiGlobalTransform), (With<super::hud::ModalClose>, Without<RowSlot>, Without<SliderTrack>, Without<CategoryTab>, Without<super::hud::ModalCard>)>,
 }
 
 /// hit-test a UI node against the window's physical cursor position
@@ -623,6 +624,7 @@ pub fn keys(
     let fs_key = s.keys.get("fullscreen").copied();
     let cursor = windows.single().ok().and_then(|w| w.physical_cursor_position());
     let over_card = geo.cards.iter().any(|(n, at)| n.size.x > 0.0 && n.size.y > 0.0 && node_hovered(cursor, n, at));
+    let over_close = geo.close_btns.iter().any(|(n, at)| n.size.x > 0.0 && n.size.y > 0.0 && node_hovered(cursor, n, at));
     if let Some(action) = s.binding.clone() {
         *dragging_slider = None;
         if keys.just_pressed(KeyCode::Escape) {
@@ -667,8 +669,8 @@ pub fn keys(
         sound.write(audio::Play::ui("ui_open"));
         return;
     }
-    // clicking outside the Help card on the dark scrim closes Help cleanly
-    if !s.open && help.as_ref().is_some_and(|h| h.0) && buttons.just_pressed(MouseButton::Left) && cursor.is_some() && !over_card {
+    // clicking the header × button or outside the Help card on the dark scrim closes Help cleanly
+    if !s.open && help.as_ref().is_some_and(|h| h.0) && buttons.just_pressed(MouseButton::Left) && cursor.is_some() && (!over_card || over_close) {
         if let Some(h) = help.as_mut() {
             h.0 = false;
         }
@@ -689,7 +691,7 @@ pub fn keys(
         }
         return;
     }
-    if keys.just_pressed(KeyCode::Escape) || (buttons.just_pressed(MouseButton::Left) && cursor.is_some() && !over_card) {
+    if keys.just_pressed(KeyCode::Escape) || (buttons.just_pressed(MouseButton::Left) && cursor.is_some() && (!over_card || over_close)) {
         s.open = false;
         s.confirm_reset = false;
         *scroll_acc = 0.0;

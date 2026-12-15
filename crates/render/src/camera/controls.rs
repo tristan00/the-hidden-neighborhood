@@ -631,21 +631,28 @@ pub fn steer(
         let moved_speed = if dt > 1e-6 { (view.cam.x - prev[0]).hypot(view.cam.y - prev[1]) / dt } else { 0.0 };
         let on_foot = mode != Mode::Fly && view.cam.top.is_none();
         view.sprinting = on_foot && held.run && moved_speed > c.walk_speed * 1.1;
+        let gait = if view.sprinting { "run" } else { "walk" };
+        let interval = defs.audio.step_interval_s.get(gait).copied().unwrap_or(0.45);
         if s.head_bob && on_foot && mode == Mode::Walk && moved_speed > 0.25 {
-            let cadence_hz = if view.sprinting { 3.0 } else { 2.0 };
+            let cadence_hz = 1.0 / interval.max(0.15);
             view.bob_phase = (view.bob_phase + dt * std::f64::consts::TAU * cadence_hz).rem_euclid(std::f64::consts::TAU);
             view.bob_amp = smooth(view.bob_amp, if view.sprinting { 0.024 } else { 0.016 }, 0.10, dt);
         } else {
             view.bob_amp = smooth(view.bob_amp, 0.0, 0.12, dt);
         }
-        let gait = if view.sprinting { "run" } else { "walk" };
-        let interval = defs.audio.step_interval_s.get(gait).copied().unwrap_or(0.45);
         if audio::step_cadence(&mut view.step_clock, dt, interval, on_foot && moved_speed > 0.25) {
             view.step_side = !view.step_side;
             let pan = if view.step_side { 0.07 } else { -0.07 };
             let gain = defs.audio.step_gain.get(gait).copied().unwrap_or(0.5);
             let indoor = audio::is_indoor(&map.0, view.cam.eye(defs.camera.top_height));
-            let cue = audio::step_cue("", indoor, sim::body::Mode::Ground, ctx.conditions.weather.wet);
+            let pos2 = [view.cam.x, view.cam.y];
+            let surface = map
+                .0
+                .surfaces
+                .iter()
+                .find(|sf| render_kit::plane::inside(&sf.rings, pos2))
+                .map_or("", |sf| sf.kind.as_str());
+            let cue = audio::step_cue(surface, indoor, sim::body::Mode::Ground, ctx.conditions.weather.wet);
             sound.write(audio::Play::world_spatial(cue, gain, pan, false));
         }
     }
@@ -663,6 +670,7 @@ pub fn place(
     map: Res<TheMap>,
     walls: Option<Res<Walls>>,
     zoom: Option<Res<super::zoom::Zoom>>,
+    mut last_proj: Local<Option<(Option<f64>, f64)>>,
     mut cams: Query<(&mut Transform, &mut Projection, Option<&mut bevy::anti_alias::taa::TemporalAntiAliasing>), (With<Camera3d>, Without<crate::ui::minimap::PlanCamera>)>,
 ) {
     let e = &defs.camera;
@@ -670,23 +678,33 @@ pub fn place(
     let dt = time.delta_secs_f64().min(0.1);
     let terrain = map.0.terrain.as_ref();
     let solid = walls.as_ref().map(|w| &w.0);
-    let third = view.mode == Mode::Third && view.cam.top.is_none();
+    let is_top = view.cam.top.is_some();
+    let snapped = std::mem::take(&mut view.snapped);
+    let third = view.mode == Mode::Third && !is_top;
     if third {
         let target = third_person_arm(&view.cam, e, terrain, solid, z, view.follow_scale);
-        view.arm = if target < view.arm { target } else { smooth(view.arm, target, e.arm_recover_s, dt) };
+        view.arm = if snapped || target < view.arm { target } else { smooth(view.arm, target, e.arm_recover_s, dt) };
     } else {
         // resting arm at 0 ensures switching Walk -> Third glides smoothly out instead of snapping
         view.arm = 0.0;
     }
-    let target_boost = if view.sprinting && view.mode != Mode::Fly && view.cam.top.is_none() { e.run_fov_boost } else { 0.0 };
+    let target_boost = if view.sprinting && view.mode != Mode::Fly && !is_top { e.run_fov_boost } else { 0.0 };
     view.fov_boost = smooth(view.fov_boost, target_boost, 0.14, dt);
     view.land_dip = smooth(view.land_dip, 0.0, 0.11, dt);
     if view.land_dip.abs() < 1e-4 {
         view.land_dip = 0.0;
     }
-    let snapped = std::mem::take(&mut view.snapped);
-    let fp_bob = if view.mode == Mode::Walk && view.cam.top.is_none() { view.bob_amp * view.bob_phase.sin() } else { 0.0 };
-    let y_nudge = fp_bob + if view.cam.top.is_none() && view.mode != Mode::Fly { view.land_dip } else { 0.0 };
+    let fp_bob = if view.mode == Mode::Walk && !is_top { view.bob_amp * view.bob_phase.sin() } else { 0.0 };
+    let y_nudge = fp_bob + if !is_top && view.mode != Mode::Fly { view.land_dip } else { 0.0 };
+    let base_fov = (settings.fov.unwrap_or(lens.fov) + view.fov_boost).clamp(25.0, 120.0);
+    let fov = base_fov / if third { 1.0 } else { z };
+    let proj_key = (view.cam.top, fov);
+    let proj_changed = last_proj.is_none_or(|(pt, pf)| {
+        pt.map_or(view.cam.top.is_some(), |a| view.cam.top.is_none_or(|b| (a - b).abs() > 1e-4)) || (pf - fov).abs() > 1e-4
+    });
+    if proj_changed {
+        *last_proj = Some(proj_key);
+    }
     for (mut t, mut p, taa) in &mut cams {
         let mut tf = if third {
             third_person_at(&view.cam, e, view.arm, view.follow_scale, terrain, solid)
@@ -697,9 +715,9 @@ pub fn place(
             tf.translation.y += y_nudge as f32;
         }
         *t = tf;
-        let base_fov = (settings.fov.unwrap_or(lens.fov) + view.fov_boost).clamp(25.0, 120.0);
-        let fov = base_fov / if third { 1.0 } else { z };
-        *p = view.cam.projection(fov, e.near, lens.far, e.top_height);
+        if proj_changed {
+            *p = view.cam.projection(fov, e.near, lens.far, e.top_height);
+        }
         if snapped {
             if let Some(mut taa) = taa {
                 taa.reset = true;
@@ -1021,6 +1039,10 @@ mod tests {
         assert_eq!((far_cam.x, far_cam.y), (310.0, -310.0));
         clamp_to_map(&mut far_cam, 250.0, true);
         assert_eq!((far_cam.x, far_cam.y), (250.0, -250.0));
+        assert_eq!(
+            crate::ui::format_species_parens("Greet kin Ivy (european hedgehog)"),
+            "Greet kin Ivy (European hedgehog)"
+        );
         // pause/death menu items and direct slider snapping
         assert_eq!(crate::play::pause_items(false).first(), Some(&crate::play::PauseItem::Resume));
         assert_eq!(crate::play::pause_items(false).last(), Some(&crate::play::PauseItem::Quit));

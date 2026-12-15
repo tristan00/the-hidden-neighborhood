@@ -134,7 +134,8 @@ pub fn wheel(
             if let (Some(w), Some(off)) = (win.filter(|_| !view.captured && (next - span).abs() > 1e-6), zoom.top_anchor) {
                 let [nx, ny] = top_zoom_at([view.cam.x, view.cam.y], off, span, next, w.height() as f64, view.cam.yaw);
                 (view.cam.x, view.cam.y) = (nx, ny);
-                view.cam.ground = map.0.terrain.as_ref().map_or(0.0, |ter| ter.at([nx, ny]));
+                super::controls::clamp_to_map(&mut view.cam, map.0.meta.half_size, false);
+                view.cam.ground = map.0.terrain.as_ref().map_or(0.0, |ter| ter.at([view.cam.x, view.cam.y]));
             }
             view.cam.top = Some(next);
             if done {

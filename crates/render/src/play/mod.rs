@@ -194,6 +194,8 @@ pub struct Play {
     pending: Vec<Command>,
     pub paused: bool,
     pub pause_sel: usize,
+    /// whether at least one save slot exists beside this map (updated at start and on save)
+    pub has_save: bool,
     /// set on the single frame Escape opened Pause so `actions::keys` does not react on the same frame
     pub pause_opened_frame: bool,
     sneaking: bool,
@@ -273,34 +275,55 @@ pub fn wild_spawn_spot(map: &map::schema::Map, layer: &GameLayer, kind: &str) ->
     } else {
         (sim::kingdom::seat_of(layer, best_k)?, [0.0, 0.0])
     };
-    let in_building = |p: [f64; 2]| map.buildings.iter().any(|b| render_kit::plane::inside(&b.rings, p));
+    let blocked = |p: [f64; 2]| {
+        map.buildings.iter().any(|b| render_kit::plane::inside(&b.rings, p))
+            || map.barriers.iter().any(|b| b.height >= 0.4 && render_kit::plane::line_near(&b.line, p).is_some_and(|(d, _, _)| d < 0.65))
+    };
+    let ray_clear = |from: [f64; 2], dir: [f64; 2], max_m: f64, step_m: f64| -> f64 {
+        let mut clear = 0.0;
+        let mut dist = step_m;
+        while dist <= max_m {
+            if blocked([from[0] + dir[0] * dist, from[1] + dir[1] * dist]) {
+                break;
+            }
+            clear = dist;
+            dist += step_m;
+        }
+        clear
+    };
     let hl = hint_dir[0].hypot(hint_dir[1]);
     let hint_u = (hl > 0.01).then(|| [hint_dir[0] / hl, hint_dir[1] / hl]);
-    // pick the direction around the den with the longest clear sightline out onto a yard/alley/street
+    // pick an open spawn spot near the den and a viewing yaw where BOTH the forward sightline
+    // and the third-person camera boom behind the animal stay clear of buildings and fences
+    let mut best_pos = [anchor[0] + 2.2, anchor[1]];
     let mut best_dir = [1.0, 0.0];
     let mut best_score = -1.0f64;
     for k in 0..16 {
         let ang = std::f64::consts::TAU * k as f64 / 16.0;
-        let d = [ang.cos(), ang.sin()];
-        let mut clear = 0.0;
-        for step in 1..=8 {
-            let dist = step as f64 * 1.5;
-            if in_building([anchor[0] + d[0] * dist, anchor[1] + d[1] * dist]) {
-                break;
+        let out = [ang.cos(), ang.sin()];
+        let Some(pos) = [2.4, 3.4, 1.6]
+            .into_iter()
+            .map(|r| [anchor[0] + out[0] * r, anchor[1] + out[1] * r])
+            .find(|&p| !blocked(p))
+        else {
+            continue;
+        };
+        let align = hint_u.map_or(0.0, |h| (out[0] * h[0] + out[1] * h[1]).max(0.0) * 0.6);
+        for j in 0..16 {
+            let vang = std::f64::consts::TAU * j as f64 / 16.0;
+            let vd = [vang.cos(), vang.sin()];
+            let fwd = ray_clear(pos, vd, 10.5, 1.5);
+            let back = ray_clear(pos, [-vd[0], -vd[1]], 3.2, 0.4);
+            let score = fwd + back * 3.0 + align;
+            if score > best_score {
+                best_score = score;
+                best_pos = pos;
+                best_dir = vd;
             }
-            clear = dist;
-        }
-        let align = hint_u.map_or(0.0, |h| (d[0] * h[0] + d[1] * h[1]).max(0.0) * 0.8);
-        let score = clear + align;
-        if score > best_score {
-            best_score = score;
-            best_dir = d;
         }
     }
-    let dir = best_dir;
-    let pos = [anchor[0] + dir[0] * 1.8, anchor[1] + dir[1] * 1.8];
-    let yaw = crate::camera::bearing(dir[0].atan2(dir[1]).to_degrees());
-    Some((pos, yaw))
+    let yaw = crate::camera::bearing(best_dir[0].atan2(best_dir[1]).to_degrees());
+    Some((best_pos, yaw))
 }
 
 /// the month (1-12) of a day of the year
@@ -340,6 +363,15 @@ impl Play {
 
     pub fn has_kingdoms(&self) -> bool {
         !self.rec.sim.kingdoms.is_empty()
+    }
+
+    pub fn is_following(&self) -> bool {
+        self.follow.is_some()
+    }
+
+    pub fn is_observer(&self) -> bool {
+        let s = &self.rec.sim;
+        s.player.is_none_or(|i| s.agents[i].kingdom.is_none())
     }
 
     pub fn pace_label(&self) -> String {
@@ -452,6 +484,7 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
     let weather = render_figures::Weather { air_c: air.unwrap_or(d.unstated_air_c), rain };
     let speed_mult = d.speeds.get(d.start_speed).copied().unwrap_or(1.0);
     let init_health = rec.sim.player.map_or(1.0, |i| rec.sim.agents[i].vitals.health);
+    let has_save = sim::replay::log::slots(saves).is_ok_and(|s| !s.is_empty());
     let mut play = Play {
         rec,
         files,
@@ -468,6 +501,7 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
         pending: vec![],
         paused: false,
         pause_sel: 0,
+        has_save,
         pause_opened_frame: false,
         sneaking: false,
         sneak_toggled: false,
@@ -647,13 +681,15 @@ fn keys(
             (Some(f), false) => animals.iter().position(|a| *a == f).and_then(|i| animals.get(i + 1)).copied(),
             (Some(f), true) => animals.iter().position(|a| *a == f).and_then(|i| i.checked_sub(1).and_then(|j| animals.get(j))).copied(),
         };
-        // always frame a followed animal in third-person with gentle downward framing so small animals stand out
+        // always frame a followed animal in third-person facing along its heading with gentle downward framing
         view.cam.top = None;
-        if play.follow.is_some() {
+        if let Some(fa) = play.follow.and_then(|id| play.rec.sim.agents.iter().find(|a| a.id == id)) {
             view.mode = Mode::Third;
-            if view.cam.pitch.abs() < 4.0 {
+            view.cam.yaw = crate::camera::bearing(90.0 - fa.body.yaw.to_degrees());
+            if view.cam.pitch > -6.0 || view.cam.pitch < -45.0 {
                 view.cam.pitch = -14.0;
             }
+            view.snapped = true;
         } else if view.mode == Mode::Fly {
             view.mode = Mode::Third;
         }
@@ -826,25 +862,29 @@ fn step(
         let sneak_k = if target == player && play.sneaking { 0.80 } else { 1.0 };
         let eye = (b.t.height * ce.eye_ratio * sneak_k).clamp(ce.min_eye, ce.eye);
         let target_z = b.z + eye;
+        let target_scale = (b.t.height / ce.eye.max(f64::EPSILON)).sqrt().clamp(0.28, 1.0);
         let jump = (b.p[0] - view.cam.x).hypot(b.p[1] - view.cam.y);
         if jump > ce.snap_m || !view.cam.absolute {
             view.cam.x = b.p[0];
             view.cam.y = b.p[1];
             view.cam.z = target_z;
+            view.follow_scale = target_scale;
             view.snapped = true;
         } else {
             view.cam.x = smooth(view.cam.x, b.p[0], ce.follow_smooth_s, dt);
             view.cam.y = smooth(view.cam.y, b.p[1], ce.follow_smooth_s, dt);
             view.cam.z = smooth(view.cam.z, target_z, ce.follow_smooth_s, dt);
+            view.follow_scale = smooth(view.follow_scale, target_scale, 0.15, dt);
         }
-        let target_scale = (b.t.height / ce.eye.max(f64::EPSILON)).sqrt().clamp(0.28, 1.0);
-        view.follow_scale = smooth(view.follow_scale, target_scale, 0.15, dt);
         view.cam.ground = play.rec.sim.map.terrain.as_ref().map_or(0.0, |t| t.at([view.cam.x, view.cam.y]));
         view.cam.absolute = true;
-        // subtle first-person walk cadence bob synced to real body speed (honors Settings head_bob toggle)
+        // rhythmic surface-, gait-, and species-scaled stereo footsteps + synced first-person walk cadence bob
+        let gait = b.gait.name();
+        let size_k = (b.t.height / ce.eye.max(f64::EPSILON)).clamp(0.4, 1.0);
+        let interval = defs.audio.step_interval_s.get(gait).copied().unwrap_or(0.45) * (0.72 + 0.28 * size_k);
         let moving_fp = settings.head_bob && running_clock && view.mode == Mode::Walk && b.speed > 0.25 && b.mode == sim::body::Mode::Ground;
         if moving_fp {
-            let cadence_hz = if b.gait == Gait::Run { 3.1 } else if b.gait == Gait::Sneak { 1.4 } else { 2.0 };
+            let cadence_hz = 1.0 / interval.max(0.15);
             view.bob_phase = (view.bob_phase + dt * std::f64::consts::TAU * cadence_hz).rem_euclid(std::f64::consts::TAU);
             let amp_target = (0.018 * target_scale * if b.gait == Gait::Run { 1.35 } else if b.gait == Gait::Sneak { 0.5 } else { 1.0 }).min(0.028);
             view.bob_amp = smooth(view.bob_amp, amp_target, 0.10, dt);
@@ -867,11 +907,7 @@ fn step(
             }
         }
         play.last_mode = Some(b.mode);
-        // rhythmic surface-, gait-, and species-scaled stereo footsteps for the tracked body
         let stepping = running_clock && b.speed > 0.1 && matches!(b.mode, sim::body::Mode::Ground | sim::body::Mode::Swim | sim::body::Mode::Climb { .. });
-        let gait = b.gait.name();
-        let size_k = (b.t.height / ce.eye.max(f64::EPSILON)).clamp(0.4, 1.0);
-        let interval = defs.audio.step_interval_s.get(gait).copied().unwrap_or(0.45) * (0.72 + 0.28 * size_k);
         if audio::step_cadence(&mut play.step_clock, dt, interval, stepping) {
             play.step_side = !play.step_side;
             let pan = if play.step_side { 0.07 } else { -0.07 };

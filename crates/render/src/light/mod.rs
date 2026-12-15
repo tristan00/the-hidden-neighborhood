@@ -357,9 +357,9 @@ fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, lens: Res<cr
     // sky domes start hidden with textures generated lazily on first use in `follow` (clear
     // daylight never pays for procedural overcast cloud or 3072x1536 HDR starfield synthesis)
     let deck = standard.add(StandardMaterial { base_color: Color::NONE, emissive_texture: None, emissive_exposure_weight: 1.0, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, fog_enabled: false, ..default() });
-    // beyond everything the map draws (Sphere radius 0.5 -> world radius 0.92 * lens.far, well inside camera far 1.25 * lens.far);
+    // beyond everything the map draws and always enclosing top_height (Sphere radius 0.5 -> world radius 0.92 * far);
     // Bevy's UV sphere places its v=0 pole on +Z, so rotate -90 deg around X to put v=0 at +Y (zenith) and v=0.5 on the horizon
-    let scale = (1.84 * lens.far) as f32;
+    let scale = (1.84 * lens.far.max(defs.camera.top_height * 1.25)) as f32;
     let sphere = meshes.add(Sphere::default().mesh().uv(64, 32));
     let dome_rot = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
     commands.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(deck.clone()), Transform::from_rotation(dome_rot).with_scale(Vec3::splat(scale)), NotShadowCaster, NotShadowReceiver, Visibility::Hidden, Cloud(deck)));

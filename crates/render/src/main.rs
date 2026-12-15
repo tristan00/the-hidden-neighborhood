@@ -190,6 +190,7 @@ fn main() -> Result<()> {
             let mut view = View::new(c, &defs.camera);
             if start_third {
                 view.mode = camera::Mode::Third;
+                view.snapped = true;
             }
             app.insert_resource(Walls(walls))
                 .insert_resource(view)

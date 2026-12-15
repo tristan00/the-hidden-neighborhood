@@ -95,7 +95,8 @@ pub fn title(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
                     facts.push(if menu.saves.is_empty() { "No saves".into() } else { format!("{} saves", menu.saves.len()) });
                     c.spawn(muted_text(d, fonts, &facts.join("  ·  ")));
                 }
-                choice(c, d, fonts, icons, "as", "Play as", menu.species.clone(), menu.kind, next());
+                let species_labels = menu.species.iter().map(|s| launch::title_case(s)).collect();
+                choice(c, d, fonts, icons, "as", "Play as", species_labels, menu.kind, next());
                 primary_button(c, d, fonts, icons, "play", "Play", Icon::Play, next());
                 if !menu.saves.is_empty() {
                     c.spawn(section_heading(d, fonts, "SAVES"));
@@ -108,7 +109,7 @@ pub fn title(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
                     }
                 }
                 c.spawn(section_heading(d, fonts, "SCENARIOS"));
-                let all = sim::replay::scenario::ALL.iter().map(|s| s.to_string()).collect();
+                let all = sim::replay::scenario::ALL.iter().map(|s| launch::title_case(s)).collect();
                 choice(c, d, fonts, icons, "scenario", "Scenario", all, menu.scenario, next());
                 button(c, d, fonts, icons, "run", "Run scenario", Icon::Play, next());
             }

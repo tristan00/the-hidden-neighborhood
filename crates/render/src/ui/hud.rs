@@ -47,15 +47,23 @@ pub fn here(map: &Map, x: f64, y: f64) -> Here {
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, n)| n.clone())
         .unwrap_or_default();
-    let lot = map.lots.iter().find(|l| inside(&l.rings, p)).map(|l| format!("lot {} {}", l.id, l.land_use.trim())).unwrap_or_default();
+    let lot = map
+        .lots
+        .iter()
+        .find(|l| inside(&l.rings, p))
+        .map(|l| {
+            let lu = title_case(l.land_use.trim());
+            if lu.is_empty() { format!("Lot {}", l.id) } else { lu }
+        })
+        .unwrap_or_default();
     let building = map
         .buildings
         .iter()
         .find(|b| inside(&b.rings, p))
         .map(|b| {
-            let year = b.year.map(|y| format!(", built {y}")).unwrap_or_default();
-            let used = if b.use_.is_empty() { String::new() } else { format!(", {}", b.use_) };
-            format!("{} {} ({} storeys, {:.0} m{year}{used})", b.kind, b.id, b.levels, b.eave)
+            let kind = title_case(if !b.use_.is_empty() { &b.use_ } else { &b.kind });
+            let year = b.year.map(|y| format!(", {y}")).unwrap_or_default();
+            format!("{kind} ({} storeys, {:.0} m{year})", b.levels, b.eave)
         })
         .unwrap_or_default();
     Here { lat, lon, street, lot, building }
@@ -121,6 +129,10 @@ impl Default for HudVisible {
 /// marker on centered modal cards so clicking outside them on the scrim closes the modal
 #[derive(Component)]
 pub struct ModalCard;
+
+/// clickable header close (`×`) button on the Settings and Controls modals
+#[derive(Component)]
+pub struct ModalClose;
 
 const MAX_HELP_ROWS: usize = 8;
 const HINT_SLOTS: usize = 5;
@@ -257,6 +269,27 @@ pub fn format_tris(n: usize) -> String {
 
 const SLIDER_W: f32 = 112.0;
 const SLIDER_THUMB: f32 = 10.0;
+
+fn spawn_close_btn(parent: &mut ChildSpawnerCommands, fonts: &UiFonts, fs: f32) {
+    parent
+        .spawn((
+            Node {
+                width: Val::Px(26.0),
+                height: Val::Px(26.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                ..default()
+            },
+            BackgroundColor(COL_KEYCAP_BG),
+            BorderColor::all(COL_KEYCAP_BORDER),
+            ModalClose,
+        ))
+        .with_children(|btn| {
+            btn.spawn((Text::new("×"), fonts.font_bold(fs + 1.0), TextColor(COL_MUTED)));
+        });
+}
 
 pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
     let d = &defs.ui;
@@ -513,7 +546,11 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                     ))
                     .with_children(|hdr| {
                         hdr.spawn((Text::new("Settings"), fonts.font_bold(fs + 6.0), TextColor(text_color(d))));
-                        settings_count = hdr.spawn((Text::new(""), fonts.font_regular(fs - 1.0), TextColor(COL_MUTED))).id();
+                        hdr.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(10.0), ..default() })
+                            .with_children(|rhs| {
+                                settings_count = rhs.spawn((Text::new(""), fonts.font_regular(fs - 1.0), TextColor(COL_MUTED))).id();
+                                spawn_close_btn(rhs, &fonts, fs);
+                            });
                     });
                     card.spawn(Node {
                         flex_direction: FlexDirection::Row,
@@ -563,6 +600,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                     .with_children(|body| {
                         body.spawn(Node {
                             flex_grow: 1.0,
+                            min_height: Val::Px(460.0),
                             flex_direction: FlexDirection::Column,
                             row_gap: Val::Px(3.0),
                             ..default()
@@ -635,12 +673,14 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                                                     hit.spawn((
                                                         Node {
                                                             width: Val::Percent(100.0),
-                                                            height: Val::Px(5.0),
+                                                            height: Val::Px(6.0),
+                                                            border: UiRect::all(Val::Px(1.0)),
                                                             border_radius: BorderRadius::MAX,
                                                             overflow: Overflow::clip(),
                                                             ..default()
                                                         },
-                                                        BackgroundColor(Color::srgba_u8(54, 66, 84, 210)),
+                                                        BackgroundColor(Color::srgba_u8(12, 16, 26, 235)),
+                                                        BorderColor::all(Color::srgba_u8(110, 130, 160, 96)),
                                                     ))
                                                     .with_children(|tr| {
                                                         slider_fill = tr
@@ -788,7 +828,11 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                     ))
                     .with_children(|hdr| {
                         hdr.spawn((Text::new("Controls"), fonts.font_bold(fs + 6.0), TextColor(text_color(d))));
-                        help_close = hdr.spawn((Text::new(""), fonts.font_regular(fs - 1.0), TextColor(COL_MUTED))).id();
+                        hdr.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(10.0), ..default() })
+                            .with_children(|rhs| {
+                                help_close = rhs.spawn((Text::new(""), fonts.font_regular(fs - 1.0), TextColor(COL_MUTED))).id();
+                                spawn_close_btn(rhs, &fonts, fs);
+                            });
                     });
                     card.spawn(Node {
                         flex_direction: FlexDirection::Row,
@@ -1010,10 +1054,11 @@ pub fn update(
             if l.lamps_on { "on" } else { "off" }
         );
         set_text(&mut texts, handles.debug_text, &dbg_str);
+        let warn_perf = s.stats.draws > s.defs.stream.draw_call_budget || (fps > 0.5 && fps < 30.0);
+        set_tc(&mut text_colors, handles.debug_text, if warn_perf { COL_WARN } else { COL_MUTED });
     }
 
-    let big_map = s.plan.as_ref().is_some_and(|p| p.big);
-    let show_toast = s.time.elapsed_secs_f64() < s.notice.until && !s.notice.text.is_empty() && !s.settings.open && !s.help.0 && !big_map;
+    let show_toast = s.time.elapsed_secs_f64() < s.notice.until && !s.notice.text.is_empty() && !s.settings.open && !s.help.0;
     set_disp(&mut nodes, handles.toast, if show_toast { Display::Flex } else { Display::None });
     if show_toast {
         set_text(&mut texts, handles.toast_text, &s.notice.text);
@@ -1023,15 +1068,21 @@ pub fn update(
     let show_hint = !suppressed && !reach_on;
     set_disp(&mut nodes, handles.hint_bar, if show_hint { Display::Flex } else { Display::None });
     if show_hint {
-        let mut items: Vec<(String, &str)> = vec![
-            (s.settings.label("help"), "Controls"),
-            (s.settings.label("hud"), "HUD"),
-            (s.settings.label("settings"), "Settings"),
-            (s.settings.label("map"), "Map"),
-        ];
-        if s.play.is_some() {
-            items.push(("Esc".into(), "Pause"));
-        }
+        let items: Vec<(String, &str)> = match s.play.as_deref() {
+            Some(p) => vec![
+                (s.settings.label("help"), "Controls"),
+                (s.settings.label("settings"), "Settings"),
+                (s.settings.label("map"), "Map"),
+                ("Tab".into(), if p.is_following() { "Next" } else { "Follow" }),
+                ("Esc".into(), "Pause"),
+            ],
+            None => vec![
+                (s.settings.label("help"), "Controls"),
+                (s.settings.label("hud"), "HUD"),
+                (s.settings.label("settings"), "Settings"),
+                (s.settings.label("map"), "Map"),
+            ],
+        };
         for (idx, &(item_e, key_e, lbl_e)) in handles.hint_items.iter().enumerate() {
             match items.get(idx) {
                 Some((k, l)) => {
@@ -1143,7 +1194,7 @@ pub fn update(
                             th_node.left = left;
                         }
                     }
-                    set_bg(&mut bgs, slot.slider_fill, if *muted { COL_MUTED } else { COL_ACCENT });
+                    set_bg(&mut bgs, slot.slider_fill, if *muted { COL_MUTED } else if selected { Color::srgb_u8(168, 218, 255) } else { COL_ACCENT });
                     set_bg(&mut bgs, slot.slider_thumb, if *muted { COL_MUTED } else { norm_fg });
                     set_bg(&mut bgs, slot.value_pill, Color::srgba_u8(26, 34, 46, 220));
                     set_bc(&mut borders, slot.value_pill, Color::srgba_u8(96, 114, 140, 110));

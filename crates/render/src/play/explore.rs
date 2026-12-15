@@ -361,12 +361,14 @@ pub fn click(
     help: Option<Res<crate::ui::hud::Help>>,
     plan: Res<Plan>,
     defs: Res<Defs>,
+    time: Res<Time<Real>>,
     table: Res<crate::material::Table>,
     mut meshes: ResMut<Assets<Mesh>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     kingdom_cards: Query<(&super::overlay::KingdomCard, &ComputedNode, &bevy::ui::UiGlobalTransform)>,
     explored: Res<Explored>,
     mut play: ResMut<Play>,
+    mut notice: ResMut<crate::ui::hud::Notice>,
     mut sound: MessageWriter<crate::audio::Play>,
 ) {
     if crate::ui::modal_open(&settings, help.as_deref())
@@ -378,6 +380,7 @@ pub fn click(
         return;
     }
     let Ok(w) = windows.single() else { return };
+    let until = time.elapsed_secs_f64() + defs.ui.notice_s;
     // clicking a kingdom card in the Living Kingdoms sidebar sets a waypoint to its seat (when known)
     let phys = w.physical_cursor_position();
     for (super::overlay::KingdomCard(slot_idx), node, at) in &kingdom_cards {
@@ -385,12 +388,17 @@ pub fn click(
             let s = &play.rec.sim;
             let observer = s.player.is_none_or(|i| s.agents[i].kingdom.is_none());
             let order = super::overlay::ordered_kingdoms(s);
-            if let Some(seat) = order.get(*slot_idx).and_then(|&k| s.kingdom_seat(k)) {
-                if observer || explored.is_seen(seat) {
-                    super::set_goal(&mut commands, &mut meshes, &table, &defs, &mut play, seat);
-                    sound.write(crate::audio::Play::ui("click"));
-                } else {
-                    sound.write(crate::audio::Play::ui("ui_deny"));
+            if let Some(&k) = order.get(*slot_idx) {
+                let kname = crate::ui::title_case(sim::kingdom::name_of(&s.layer, k));
+                if let Some(seat) = s.kingdom_seat(k) {
+                    if observer || explored.is_seen(seat) {
+                        super::set_goal(&mut commands, &mut meshes, &table, &defs, &mut play, seat);
+                        *notice = crate::ui::hud::Notice { text: format!("Walking to {kname} seat"), until };
+                        sound.write(crate::audio::Play::ui("click"));
+                    } else {
+                        *notice = crate::ui::hud::Notice { text: format!("Scout {kname} first to locate its seat"), until };
+                        sound.write(crate::audio::Play::ui("ui_deny"));
+                    }
                 }
             }
             return;
@@ -400,5 +408,6 @@ pub fn click(
     let r = crate::ui::minimap::rect(w.width() as f64, w.height() as f64, settings.ui_scale, true, play.has_kingdoms(), &defs.ui);
     let Some(p) = crate::ui::minimap::to_map(c_ui, r, plan.shown) else { return };
     super::set_goal(&mut commands, &mut meshes, &table, &defs, &mut play, p);
+    *notice = crate::ui::hud::Notice { text: "Waypoint set".into(), until };
     sound.write(crate::audio::Play::ui("click"));
 }

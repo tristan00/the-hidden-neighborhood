@@ -59,6 +59,18 @@ pub fn title_case(raw: &str) -> String {
     }
 }
 
+/// capitalizes parenthesized species names like `"(red fox)"` -> `"(Red fox)"` in a phrase
+pub fn format_species_parens(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let (Some(open), Some(close)) = (trimmed.find('('), trimmed.find(')')) {
+        if close > open + 1 {
+            let inside = title_case(&trimmed[open + 1..close]);
+            return format!("{}({}){}", &trimmed[..open], inside, &trimmed[close + 1..]);
+        }
+    }
+    trimmed.to_string()
+}
+
 /// formats a year and 1-based day-of-year cleanly as `"Jun 21"`
 pub fn format_date(year: i64, day: u32) -> String {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -319,9 +331,20 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, (settings::keys, hud::toggle_help).chain().before(crate::camera::controls::steer))
         .add_systems(
             Update,
-            (hud::toggle_debug, hud::toggle_hud, marks::keys, video::keys, minimap::follow, minimap::settle, cutaway::follow, hud::update, scale)
+            (
+                hud::toggle_debug,
+                hud::toggle_hud,
+                marks::keys,
+                video::keys,
+                minimap::settle,
+                cutaway::follow,
+                scale,
+            )
                 .after(hud::toggle_help),
-        );
+        )
+        // run minimap and HUD updates after camera::controls::place (and play::step) so mode,
+        // bearing, coordinates, and follow state never lag by one frame
+        .add_systems(Update, (minimap::follow, hud::update).after(crate::camera::controls::place));
 }
 
 /// the settings, or the defaults with the reason the file was not read
