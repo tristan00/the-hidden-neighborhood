@@ -63,7 +63,8 @@ pub struct Class {
     /// the aerial cover's layer and the class in it
     pub layer: String,
     pub class: String,
-    /// the classes of the layer, in their order (defs/concepts/aerial_cover.toml)
+    /// the classes of the layer, in their order (defs/concepts/aerial_cover.toml); empty when reading fused aerial_cover
+    #[serde(default)]
     classes: Vec<String>,
     length: [f64; 2],
     width: [f64; 2],
@@ -182,9 +183,14 @@ fn sample(m: &geo::MultiPolygon, step: f64) -> Vec<P> {
 
 pub(super) fn class(w: &World, d: &Class) -> Result<Vec<Found>, String> {
     let cv = w.cover.as_ref().ok_or("no aerial cover here")?;
-    let l = cv.layers.get(&d.layer).ok_or_else(|| format!("no {} layer in the aerial cover here (no {} raster)", d.layer, d.layer))?;
-    let id = d.classes.iter().position(|c| *c == d.class).ok_or_else(|| format!("class {} is not among the layer's classes", d.class))? as f32;
-    let (parts, cell) = pieces(w, &|k, _| l[k] == id).ok_or("no aerial cover here")?;
+    let (parts, cell) = if d.layer == "aerial_cover" {
+        let id = cv.names.iter().position(|c| *c == d.class).ok_or_else(|| format!("class {} is not among the aerial_cover classes", d.class))? as u8;
+        pieces(w, &|k, _| cv.class[k] == id).ok_or("no aerial cover here")?
+    } else {
+        let l = cv.layers.get(&d.layer).ok_or_else(|| format!("no {} layer in the aerial cover here (no {} raster)", d.layer, d.layer))?;
+        let id = d.classes.iter().position(|c| *c == d.class).ok_or_else(|| format!("class {} is not among the layer's classes", d.class))? as f32;
+        pieces(w, &|k, _| l[k] == id).ok_or("no aerial cover here")?
+    };
     let parks: Vec<&geo::MultiPolygon> = w.facts.get(&d.parking_facts).iter().filter_map(|c| c.area()).collect();
     let mut out = vec![];
     for p in parts {

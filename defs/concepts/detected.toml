@@ -198,17 +198,16 @@ max_ring_in_building = 0.5
 imagery = "ortho"
 min_colour_diff = 20.0
 
-# Garden beds (VEG70): compact pieces of the FLAIR model's bare soil (aerial_cover.toml flair; VEG85)
-# off the carriageway, the size beds are dug: 0.6-1.2 m across (a bed is worked from its sides, and
-# 1.2 m is the reach from both; RHS raised-bed guidance) and 1-6 m long, filling 60 % of their box
-# as the pieces above; 0.3 m high (a raised bed's one to two boards, RHS). A bare piece larger than
-# this is open ground or works, not a bed.
+# Garden beds (VEG70): compact pieces of fused bare soil (aerial_cover "bare": already clear of
+# tree canopy and live NIR vegetation; VEG85) off the carriageway, the size beds are dug: 0.6-1.2 m
+# across (a bed is worked from its sides, and 1.2 m is the reach from both; RHS raised-bed guidance)
+# and 1-6 m long, filling 60 % of their box as the pieces above; 0.3 m high (a raised bed's one to
+# two boards, RHS). A bare piece larger than this is open ground or works, not a bed.
 [[detector]]
 how = "class"
 kind = "raised_bed"
-layer = "flair"
-class = "bare_soil"
-classes = ["building", "pervious", "impervious", "bare_soil", "water", "coniferous", "deciduous", "brushwood", "vineyard", "herbaceous", "agricultural", "plowed", "pool", "snow", "clear_cut", "mixed", "ligneous", "greenhouse", "other"]
+layer = "aerial_cover"
+class = "bare"
 length = [1.0, 6.0]
 width = [0.6, 1.2]
 min_fill = 0.6

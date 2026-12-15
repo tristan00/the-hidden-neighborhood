@@ -235,7 +235,7 @@ fn building(at: &At, floor: f64) -> Filled {
     let mut doors: Vec<Door> = b.doors.clone();
     if let Some(body) = bs.iter().find(|x| x.grounded) {
         let size = spec.added_door.get(&b.class).unwrap_or(&spec.added_door["default"]);
-        let g = entrances::Ground::new(spec, index, bi, body, floor + size.height);
+        let g = entrances::Ground::new(spec, map, index, bi, body, floor + size.height);
         let area = body.rings.iter().map(|r| signed_area(open(r))).sum::<f64>().abs();
         f.doors = entrances::added(spec, map, bi, &g, &doors, at.back, area);
         doors.extend(f.doors.iter().cloned());

@@ -79,7 +79,7 @@ fn breaks(faces: &[&Pl], d: &ShapeDef) -> bool {
 
 /// the roof told from its planes, the samples (x, y, height) and the outline's corners; None when
 /// no plane holds a face's share
-pub fn tell(planes: &[Pl], pts: &[[f64; 3]], corners: &[P], d: &ShapeDef) -> Option<Told> {
+pub fn tell(planes: &[Pl], pts: &[[f64; 3]], corners: &[P], inset: f64, tol: f64, d: &ShapeDef) -> Option<Told> {
     let major: Vec<&Pl> = planes.iter().filter(|p| p.share >= d.major_share).collect();
     if major.is_empty() {
         return None;
@@ -139,17 +139,92 @@ pub fn tell(planes: &[Pl], pts: &[[f64; 3]], corners: &[P], d: &ShapeDef) -> Opt
             _ => ("complex", ridge_dir),
         }
     };
+    // height span of the upper sloped roof tier (faces vertically connected to the highest sloped
+    // face, so a 1-storey flat extension or porch does not pull the main building's eave down)
+    let top_hi = sloped.iter().map(|p| p.hi).fold(f64::NEG_INFINITY, f64::max);
+    let mut band_lo = sloped.iter().filter(|p| p.hi >= top_hi - tol).map(|p| p.lo).fold(f64::INFINITY, f64::min);
+    loop {
+        let next = sloped.iter().filter(|p| p.hi >= band_lo - tol).map(|p| p.lo).fold(band_lo, f64::min);
+        if next >= band_lo {
+            break;
+        }
+        band_lo = next;
+    }
+    let inset_drop = inset * pitch.unwrap_or(0.0).to_radians().tan();
+    let eave_floor = (band_lo - inset_drop - tol).max(0.0);
+    let ridge_ceil = top_hi + inset_drop + tol;
     // the lower envelope of the sloped faces (a skillion's single face)
     let env = |x: f64, y: f64| sloped.iter().map(|p| z_at(&p.c, x, y)).fold(f64::INFINITY, f64::min);
     let mut off: Vec<f64> = pts.iter().map(|p| (env(p[0], p[1]) - p[2]).abs()).collect();
     let fits = shape != "complex" && quantile(&mut off, d.fit_q) <= d.fit_m;
+    let fallback = || {
+        let e = (band_lo - inset_drop).max(qe).max(0.0);
+        let r = top_hi.max(qr);
+        if band_lo.is_finite() && r > e { (e, r, false) } else { (qe, qr, false) }
+    };
     let (eave, ridge, enveloped) = if fits {
-        let eave = corners.iter().map(|c| env(c.x, c.y)).fold(f64::INFINITY, f64::min);
+        // ignore protruding lower-wing corners where the extrapolated main slope drops below eave_floor
+        let c_eave = corners.iter().map(|c| env(c.x, c.y)).filter(|z| *z >= eave_floor).fold(f64::INFINITY, f64::min);
+        let eave = if c_eave.is_finite() { c_eave } else { (band_lo - inset_drop).max(0.0) };
         // the envelope peaks at a sample, a corner or where faces cross: the samples bound it
-        let ridge = pts.iter().map(|p| env(p[0], p[1])).chain(corners.iter().map(|c| env(c.x, c.y))).fold(f64::NEG_INFINITY, f64::max);
-        if eave.is_finite() && ridge > eave && eave > 0.0 { (eave, ridge, true) } else { (qe, qr, false) }
+        let ridge = pts
+            .iter()
+            .map(|p| env(p[0], p[1]))
+            .chain(corners.iter().map(|c| env(c.x, c.y)).filter(|z| *z <= ridge_ceil))
+            .fold(f64::NEG_INFINITY, f64::max);
+        if eave.is_finite() && ridge > eave && eave > 0.0 { (eave, ridge, true) } else { fallback() }
     } else {
-        (qe, qr, false)
+        fallback()
     };
     Some(Told { shape: shape.into(), dir, pitch, eave, ridge, enveloped, sides: groups.len() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn def() -> ShapeDef {
+        ShapeDef {
+            level_deg: 6.5,
+            major_share: 0.08,
+            az_tol: 35.0,
+            flat_share: 0.72,
+            complex_level: 0.35,
+            break_deg: 45.0,
+            break_diff: 15.0,
+            half_hip: 0.3,
+            fit_q: 0.9,
+            fit_m: 0.35,
+            eave_q: 0.05,
+            ridge_q: 0.95,
+        }
+    }
+
+    #[test]
+    fn protruding_low_extension_does_not_crush_gabled_eave() {
+        // main gabled house x in [0, 8]: ridge at x=4, z=10; eaves at x=0 and x=8, z=6 (45 deg)
+        // plus a 1-storey flat extension x in [8, 13] at z=2.8
+        let p_left = Pl { c: [6.0, 1.0, 0.0], share: 0.42, slope: 45.0, az: 270.0, lo: 6.5, hi: 9.8 };
+        let p_right = Pl { c: [14.0, -1.0, 0.0], share: 0.42, slope: 45.0, az: 90.0, lo: 6.5, hi: 9.8 };
+        let p_ext = Pl { c: [2.8, 0.0, 0.0], share: 0.16, slope: 0.0, az: 0.0, lo: 2.8, hi: 2.8 };
+        let mut pts = vec![];
+        for i in 1..=15 {
+            let x = i as f64 * 0.5;
+            let z = 10.0 - (x - 4.0).abs();
+            for j in 1..=10 {
+                pts.push([x, j as f64 * 0.5, z]);
+            }
+        }
+        // extension samples at z = 2.8
+        for i in 17..=24 {
+            for j in 1..=4 {
+                pts.push([i as f64 * 0.5, j as f64 * 0.5, 2.8]);
+            }
+        }
+        let corners = vec![P { x: 0.0, y: 0.0 }, P { x: 13.0, y: 0.0 }, P { x: 13.0, y: 3.0 }, P { x: 8.0, y: 3.0 }, P { x: 8.0, y: 6.0 }, P { x: 0.0, y: 6.0 }];
+        let t = tell(&[p_left, p_right, p_ext], &pts, &corners, 0.75, 0.15, &def()).unwrap();
+        assert_eq!(t.shape, "gabled");
+        assert!(t.eave >= 5.5 && t.eave <= 6.5, "expected main eave near 6 m, got {:.2}", t.eave);
+        assert!(t.ridge >= 9.5 && t.ridge <= 10.5, "expected ridge near 10 m, got {:.2}", t.ridge);
+    }
 }

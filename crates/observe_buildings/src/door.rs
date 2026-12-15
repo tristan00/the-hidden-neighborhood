@@ -26,6 +26,8 @@ struct Def {
     snap: f64,
     /// a walk or drive this close to a wall meets it
     touch: f64,
+    /// manoeuvring clearance (m) in front of an inferred door: avoid walls blocked within this
+    clearance: f64,
     size: BTreeMap<String, Size>,
     max_garage: f64,
     /// a shop's street is within this distance
@@ -58,9 +60,68 @@ pub(crate) fn on_wall(poly: &geo::MultiPolygon, p: P) -> Option<(P, P, f64)> {
     best
 }
 
+/// whether the clearance ray from `q` outward along `n` for `clearance` stays clear of other
+/// buildings and mapped barriers
+fn front_clear(w: &World, bi: usize, q: P, n: P, clearance: f64, barriers: &gx::SegIndex) -> bool {
+    if barriers.ray(q, n, clearance).is_some() {
+        return false;
+    }
+    let far = gx::add(q, gx::mul(n, clearance));
+    let ray_bb = geo::Rect::new(P { x: q.x.min(far.x), y: q.y.min(far.y) }, P { x: q.x.max(far.x), y: q.y.max(far.y) });
+    let eps = 1.0 / map::units::decimal_scale(gx::gd().decimals);
+    let seg = geo::LineString::new(vec![gx::add(q, gx::mul(n, eps)), far]);
+    for (j, o) in w.bld.iter().enumerate() {
+        if j == bi {
+            continue;
+        }
+        let Some(bb) = geo::BoundingRect::bounding_rect(&o.poly) else { continue };
+        if bb.max().x < ray_bb.min().x || ray_bb.max().x < bb.min().x || bb.max().y < ray_bb.min().y || ray_bb.max().y < bb.min().y {
+            continue;
+        }
+        if geo::Intersects::intersects(&o.poly, &seg) {
+            return false;
+        }
+    }
+    true
+}
+
+/// nearest point on building `bi`'s outline to `target` whose front clearance is unblocked; falls
+/// back to `on_wall` when every wall is blocked
+fn clear_wall(w: &World, bi: usize, target: P, clearance: f64, barriers: &gx::SegIndex) -> Option<(P, P, f64)> {
+    let poly = &w.bld[bi].poly;
+    let mut best: Option<(P, P, f64)> = None;
+    for pg in &poly.0 {
+        let pg = geo::Orient::orient(pg, geo::orient::Direction::Default);
+        for s in pg.exterior().0.windows(2) {
+            let t = gx::norm(gx::sub(s[1], s[0]));
+            let n = gx::mul(gx::perp(t), -1.0);
+            let (q, _) = gx::seg_closest(target, s[0], s[1]);
+            for cand in [q, gx::lerp(s[0], s[1], 0.5)] {
+                let dd = gx::dist(target, cand);
+                if best.is_some_and(|b| dd >= b.2) {
+                    continue;
+                }
+                if front_clear(w, bi, cand, n, clearance, barriers) {
+                    best = Some((cand, n, dd));
+                }
+            }
+        }
+    }
+    best.or_else(|| on_wall(poly, target))
+}
+
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("door")?;
     let size = |k: &str| d.size.get(k).map(|s| (s.width, s.height)).expect("door.toml sizes door, garage, shop");
+    let barriers = {
+        let mut idx = gx::SegIndex::new();
+        for (i, c) in w.facts.get("barrier").iter().enumerate() {
+            if let Some(l) = c.line() {
+                idx.add_line(l, i);
+            }
+        }
+        idx
+    };
     let entrances: Vec<(P, String)> = w.facts.get("entrance").iter().filter_map(|c| Some((c.point()?, c.s("type").unwrap_or("yes").to_string()))).collect();
     let (mut mapped, mut walk_doors, mut front_doors, mut garages, mut shops) = (0, 0, 0, 0, 0);
     for b in w.bld.iter_mut() {
@@ -85,7 +146,7 @@ pub fn run(w: &mut World) -> Result<()> {
                 _ => (None, ""),
             };
             if let Some(t) = target {
-                if let Some((q, n, _)) = on_wall(&w.bld[h].poly, t) {
+                if let Some((q, n, _)) = clear_wall(w, h, t, d.clearance, &barriers) {
                     let (wd, ht) = size("door");
                     w.bld[h].b.doors.push(Door { p: gx::round_pt(q), dir: [n.x, n.y], width: wd, height: ht, kind: "front".into(), inferred: true, filled_by: String::new() });
                     if how == "walk" {

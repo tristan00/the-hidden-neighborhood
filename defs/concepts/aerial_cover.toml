@@ -118,12 +118,9 @@ is = { cover = "conifer|broadleaf|mixed_trees" }
 [[class]]
 name = "vegetation"
 is = { cover = "shrub|grass|developed_open|crop|vineyard|wetland" }
-# the FLAIR model's bare soil and open water (VEG85): its bare-soil IoU 61 % and water the best of its
-# classes on the FLAIR test set (model card), ahead of the colour and index rows below; water is gated
-# below roof height where lidar exists so dark flat roofs are not classed water
-[[class]]
-name = "bare"
-is = { flair = "bare_soil|plowed" }
+# the FLAIR model's open water (VEG85): water is the best of its classes on the FLAIR test set
+# (model card), ahead of the colour and index rows below; gated below roof height where lidar exists
+# so dark flat roofs are not classed water
 [[class]]
 name = "water"
 is = { flair = "water" }
@@ -196,6 +193,17 @@ is = { flair = "pervious" }
 [[class]]
 name = "tree"
 range = { chm = [2.5, "inf"] }
+# FLAIR bare soil / plowed ground (VEG85): after tree canopy (leaf-off crowns are not soil) and
+# gated below the NIR vegetation split where near-infrared imagery exists so pale spring lawns
+# showing live chlorophyll in NIR stay vegetation rather than bare dirt
+[[class]]
+name = "bare"
+is = { flair = "bare_soil|plowed" }
+range = { ndvi = ["-inf", "otsu"] }
+[[class]]
+name = "bare"
+absent = ["ndvi"]
+is = { flair = "bare_soil|plowed" }
 # no near-infrared image: the model's vegetation classes are vegetation
 [[class]]
 name = "vegetation"

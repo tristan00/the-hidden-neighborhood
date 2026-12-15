@@ -15,14 +15,46 @@ pub struct Ground<'a> {
     open: Vec<bool>,
 }
 
+/// whether segment p-q crosses any barrier in `map` outside its gate spans
+fn hits_barrier(map: &Map, p: Pt, q: Pt) -> bool {
+    for bar in &map.barriers {
+        let mut along = 0.0;
+        for w in bar.line.windows(2) {
+            let slen = len(sub(w[1], w[0]));
+            if let Some((_, u)) = walls::crossing(p, q, w[0], w[1]) {
+                let at = along + u * slen;
+                let in_gate = bar.gates.iter().any(|g| at >= g.from && at <= g.to);
+                if !in_gate {
+                    return true;
+                }
+            }
+            along += slen;
+        }
+    }
+    false
+}
+
 impl<'a> Ground<'a> {
-    pub fn new(spec: &Spec, index: &Index, bi: usize, body: &Body<'a>, height: f64) -> Ground<'a> {
+    pub fn new(spec: &Spec, map: &Map, index: &Index, bi: usize, body: &Body<'a>, height: f64) -> Ground<'a> {
         let runs = walls::runs(body, spec.run_turn);
+        let clear = spec.neighbour.door_clearance;
+        let eps = 1.0 / map::units::decimal_scale(map::gx::gd().decimals);
         let open = runs
             .iter()
             .map(|r| {
                 let (p, _, o, _, _) = r.at(r.len() / 2.0);
-                r.ring == 0 && !index.against(bi, body.part, add(p, mul(o, spec.neighbour.party)), body.base, body.base + height)
+                if r.ring != 0 {
+                    return false;
+                }
+                if index.against(bi, body.part, add(p, mul(o, spec.neighbour.party)), body.base, body.base + height) {
+                    return false;
+                }
+                let start = add(p, mul(o, eps));
+                let end = add(p, mul(o, clear));
+                if index.hit(bi, body.part, start, end, body.base, body.base + height, &|_| true).is_some() {
+                    return false;
+                }
+                !hits_barrier(map, start, end)
             })
             .collect();
         Ground { runs, open }

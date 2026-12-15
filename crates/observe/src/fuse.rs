@@ -48,9 +48,21 @@ pub fn line_dist(p: Coord, l: &[Coord]) -> f64 {
     l.windows(2).map(|w| seg_dist(p, w[0], w[1])).fold(f64::INFINITY, f64::min)
 }
 
+/// two point claims with different specific `type` attributes (e.g. a bench beside a waste basket,
+/// or a manhole beside a lamp mast) describe distinct objects rather than one object seen twice
+fn point_types_compatible(a: &Claim, b: &Claim, d: &FuseDef) -> bool {
+    match (a.attrs.get("type"), b.attrs.get("type")) {
+        (Some(va), Some(vb)) if !is_generic(d, "type", va) && !is_generic(d, "type", vb) => match (va.as_str(), vb.as_str()) {
+            (Some(sa), Some(sb)) => sa.eq_ignore_ascii_case(sb),
+            _ => va == vb,
+        },
+        _ => true,
+    }
+}
+
 fn same(a: &Claim, b: &Claim, d: &FuseDef) -> bool {
     match (&a.geom, &b.geom) {
-        (Geom::Point(p), Geom::Point(q)) => ((p.x - q.x).powi(2) + (p.y - q.y).powi(2)).sqrt() <= d.point_match,
+        (Geom::Point(p), Geom::Point(q)) => point_types_compatible(a, b, d) && ((p.x - q.x).powi(2) + (p.y - q.y).powi(2)).sqrt() <= d.point_match,
         (Geom::Area(x), Geom::Area(y)) => {
             let i = x.intersection(y).unsigned_area();
             if i <= 0.0 {
@@ -240,5 +252,36 @@ mod tests {
         assert_eq!(b[2].s("type"), Some("house"));
         assert_eq!(ledger.conflicts.len(), 1);
         assert!(ledger.conflicts[0].contains("\"house\" kept over \"apartments\""));
+    }
+
+    #[test]
+    fn distinct_nearby_point_types_do_not_merge() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let pt = |source: &str, fid: &str, priority: i64, x: f64, ty: &str| {
+            let mut attrs = BTreeMap::new();
+            attrs.insert("type".into(), json!(ty));
+            Claim { source: source.into(), unit: source.into(), fid: fid.into(), kind: "furniture".into(), geom: Geom::Point(Coord { x, y: 0.0 }), attrs, priority, attrs_only: false }
+        };
+        let mut ledger = Ledger::default();
+        let out = fuse(
+            vec![
+                // waste_basket and bench 1 m apart from different sources: distinct objects, both kept
+                pt("bgt_bak", "1", 55, 0.0, "waste_basket"),
+                pt("bgt_meub", "2", 55, 1.0, "bench"),
+                // same type 1 m apart from different sources: merged into one
+                pt("osm", "3", 50, 1.2, "bench"),
+                // generic "yes" merges with specific type
+                pt("other", "4", 45, 0.2, "yes"),
+            ],
+            &BTreeMap::new(),
+            &mut ledger,
+        );
+        let f = out.get("furniture");
+        assert_eq!(f.len(), 2);
+        let types: Vec<&str> = f.iter().filter_map(|c| c.s("type")).collect();
+        assert!(types.contains(&"waste_basket"));
+        assert!(types.contains(&"bench"));
+        assert!(ledger.conflicts.is_empty());
     }
 }

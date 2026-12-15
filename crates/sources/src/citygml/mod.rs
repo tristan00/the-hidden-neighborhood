@@ -175,14 +175,14 @@ fn records<'a>(models: &'a [Model], flat_deg: f64, ground_field: Option<&str>) -
         if let Some(pa) = &m.parent {
             f.insert("building".into(), Value::from(pa.clone()));
         }
-        if let (Some(g), Some((top, low))) = (ground, measure::roof_span(&ss)) {
+        let faces: Vec<measure::Face> = ss.iter().filter(|s| s.kind == Kind::Roof).filter_map(|s| measure::face(s)).collect();
+        if let (Some(g), Some((top, low))) = (ground, measure::roof_span(&ss, &faces, flat_deg)) {
             if top >= g {
                 f.insert("measured_height".into(), num(top - g));
                 f.insert("measured_eave_height".into(), num(low - g));
                 f.insert("measured_roof_height".into(), num(top - low));
             }
         }
-        let faces: Vec<measure::Face> = ss.iter().filter(|s| s.kind == Kind::Roof).filter_map(|s| measure::face(s)).collect();
         if !faces.is_empty() && faces.iter().all(|x| x.slope_deg <= flat_deg) {
             f.insert("measured_roof_shape".into(), Value::from("flat"));
         }

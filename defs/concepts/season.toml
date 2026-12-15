@@ -1,7 +1,8 @@
-# The season (crates/observe_land/src/plants/season.rs), from the place's climate normals.
-# evidence kind of the climate normals: monthly `tmean` (C) and `precip` (mm), January first (no
-# source in sources/ provides it yet: the ledger says so)
+# The season (crates/observe_land/src/plants/season.rs), from the place's climate normals
+# (sources/climate_nasa_power.json: fact claim of kind "climate", monthly arrays January first).
 kind = "climate"
+temp_attr = "t_mean_monthly_c"
+precip_attr = "precip_monthly_mm"
 # the thermal growing season: mean daily temperature above 5 C (ETCCDI index GSL, Frich et al. 2002,
 # Climate Research 19: 193-212)
 growing_base = 5.0

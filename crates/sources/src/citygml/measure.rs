@@ -34,10 +34,30 @@ pub fn ground(s: &[&Surface]) -> Option<f64> {
     min(zs(s.iter().copied().filter(|s| s.kind == Kind::Ground))).or_else(|| min(zs(s.iter().copied().filter(|s| s.kind == Kind::Wall))))
 }
 
-/// the highest and lowest roof points
-pub fn roof_span(s: &[&Surface]) -> Option<(f64, f64)> {
+/// the highest roof point and the main roof's eave altitude. When every roof face is flat, the
+/// eave equals the top (zero roof rise, even if a lower wing sits beside it). When sloped faces
+/// exist, the eave is the bottom of the sloped faces vertically connected to the highest sloped
+/// face, so a 1-storey flat extension or porch does not drag a multi-storey building's eave down.
+pub fn roof_span(s: &[&Surface], faces: &[Face], flat_deg: f64) -> Option<(f64, f64)> {
     let roof = || s.iter().copied().filter(|s| s.kind == Kind::Roof);
-    Some((max(zs(roof()))?, min(zs(roof()))?))
+    let top = max(zs(roof()))?;
+    if faces.is_empty() {
+        return Some((top, min(zs(roof()))?));
+    }
+    let sloped: Vec<&Face> = faces.iter().filter(|f| f.slope_deg > flat_deg).collect();
+    if sloped.is_empty() {
+        return Some((top, top));
+    }
+    let peak = sloped.iter().max_by(|a, b| a.z_max.total_cmp(&b.z_max))?;
+    let mut band_lo = peak.z_min;
+    loop {
+        let next = sloped.iter().filter(|f| f.z_max >= band_lo).map(|f| f.z_min).fold(band_lo, f64::min);
+        if next >= band_lo {
+            break;
+        }
+        band_lo = next;
+    }
+    Some((top.max(peak.z_max), band_lo))
 }
 
 /// Newell's normal of a ring (twice its vector area), turned to face up
@@ -95,4 +115,38 @@ pub fn face(s: &Surface) -> Option<Face> {
         z_max: max(zs(std::iter::once(s)))?,
         area,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn surf(zs: &[f64]) -> Surface {
+        Surface { id: None, kind: Kind::Roof, polys: vec![vec![zs.iter().enumerate().map(|(i, &z)| [i as f64, 0.0, z]).collect()]] }
+    }
+
+    fn mk_face(slope_deg: f64, z_min: f64, z_max: f64) -> Face {
+        Face { slope_deg, aspect_deg: None, z_min, z_max, area: MultiPolygon::new(vec![]) }
+    }
+
+    #[test]
+    fn roof_span_ignores_flat_annex_and_disjoint_porch() {
+        let s = surf(&[2.8, 6.5, 10.0]);
+        let faces = vec![
+            mk_face(40.0, 6.5, 10.0),
+            mk_face(40.0, 6.5, 10.0),
+            mk_face(0.0, 2.8, 2.8),   // 1-storey flat extension
+            mk_face(25.0, 2.6, 3.5),  // low disjoint porch roof
+        ];
+        let (top, low) = roof_span(&[&s], &faces, 6.5).unwrap();
+        assert_eq!((top, low), (10.0, 6.5));
+    }
+
+    #[test]
+    fn roof_span_flat_building_with_low_wing_has_zero_rise() {
+        let s = surf(&[3.0, 12.0]);
+        let faces = vec![mk_face(1.0, 12.0, 12.0), mk_face(0.5, 3.0, 3.0)];
+        let (top, low) = roof_span(&[&s], &faces, 6.5).unwrap();
+        assert_eq!((top, low), (12.0, 12.0));
+    }
 }
