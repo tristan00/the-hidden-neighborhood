@@ -96,10 +96,22 @@ struct Sport {
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("path")?;
-    let bld = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
-    let lots = gx::union_all(&w.lots.iter().map(|l| l.poly.clone()).collect::<Vec<_>>());
-    let band = geo::Buffer::buffer(&w.net.outer, d.slack);
-    let keep_out = gx::union_all(&[bld, lots, band.clone(), w.mapped.clone()]);
+    let mut claims: Vec<Claim> = w.facts.get(&d.kind).iter().filter(|c| matches(c.s("class"), &d.classes)).cloned().collect();
+    let have: std::collections::BTreeSet<String> = claims.iter().map(|c| c.fid.clone()).collect();
+    claims.extend(w.facts.get(&d.sidewalk_kind).iter().filter(|c| !have.contains(&c.fid)).cloned());
+    // keep keep-out obstacles as individual bbox-indexed polygons so each path strip only unions
+    // the few obstacles whose AABB intersects it instead of differencing against one global union
+    let band = if claims.is_empty() { gx::empty() } else { geo::Buffer::buffer(&w.net.outer, d.slack) };
+    let mut obstacles: Vec<(geo::Rect, &geo::Polygon)> = Vec::new();
+    if !claims.is_empty() {
+        for mp in w.bld.iter().map(|b| &b.poly).chain(w.lots.iter().map(|l| &l.poly)).chain([&band, &w.mapped]) {
+            for p in &mp.0 {
+                if let Some(bb) = geo::BoundingRect::bounding_rect(p) {
+                    obstacles.push((bb, p));
+                }
+            }
+        }
+    }
     let areas: Vec<(geo::MultiPolygon, Option<geo::Rect>)> = w
         .facts
         .get(&d.area_kind)
@@ -110,9 +122,6 @@ pub fn run(w: &mut World) -> Result<()> {
             Some((a.clone(), geo::BoundingRect::bounding_rect(a)))
         })
         .collect();
-    let mut claims: Vec<Claim> = w.facts.get(&d.kind).iter().filter(|c| matches(c.s("class"), &d.classes)).cloned().collect();
-    let have: std::collections::BTreeSet<String> = claims.iter().map(|c| c.fid.clone()).collect();
-    claims.extend(w.facts.get(&d.sidewalk_kind).iter().filter(|c| !have.contains(&c.fid)).cloned());
     let kind_of = |s: &str| d.surface.iter().find(|(p, _)| matches(Some(s), p)).map(|(_, k)| k.clone());
     let (mut drawn, mut by_usual, mut from_area, mut width_median) = (0, 0, 0, 0);
     let mut steps_out: Vec<Steps> = vec![];
@@ -173,8 +182,20 @@ pub fn run(w: &mut World) -> Result<()> {
                     }
                 };
                 let strip = gx::strip(l, width / 2.0, width / 2.0);
-                let near_out = gx::parts_near(&keep_out, &strip);
-                let part = if near_out.0.is_empty() { gx::clean(strip) } else { gx::clean(gx::minus(&strip, &near_out)) };
+                let near_polys: Vec<geo::MultiPolygon> = match geo::BoundingRect::bounding_rect(&strip) {
+                    Some(sb) => obstacles
+                        .iter()
+                        .filter(|(ob, _)| ob.min().x <= sb.max().x && ob.max().x >= sb.min().x && ob.min().y <= sb.max().y && ob.max().y >= sb.min().y)
+                        .map(|(_, p)| geo::MultiPolygon(vec![(*p).clone()]))
+                        .collect(),
+                    None => vec![],
+                };
+                let part = if near_polys.is_empty() {
+                    gx::clean(strip)
+                } else {
+                    let near_out = gx::union_all(&near_polys);
+                    gx::clean(gx::minus(&strip, &near_out))
+                };
                 let part = geo::MultiPolygon(part.0.into_iter().filter(|p| p.unsigned_area() >= d.min_len * width).collect());
                 let surface = (!part.0.is_empty()).then(|| (kind, part, w_inferred || s_inferred, c.source.clone()));
                 Some(PathWork { step_data, surface, from_area: l_fa, width_median: l_wm, by_usual: l_bu })

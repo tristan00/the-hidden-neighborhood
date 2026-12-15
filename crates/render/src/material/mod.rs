@@ -164,11 +164,141 @@ impl MaterialExtension for Surface {
 
 pub type World = ExtendedMaterial<StandardMaterial, Surface>;
 
-/// the engine's material for each row, by row key, and the lit windows' texture they share
+struct Uploaded {
+    tone: Handle<Image>,
+    normal: Handle<Image>,
+    orm: Handle<Image>,
+    tone_scale: f32,
+    cut: bool,
+}
+
+struct BakeCtx {
+    weather: Weather,
+    place: look::Place,
+    compress: bool,
+    lamps_on: bool,
+    surround: f64,
+    textures: BTreeMap<(String, u32, bool), Uploaded>,
+}
+
+/// the engine's material for each row, by row key, and the lit windows' texture they share;
+/// rows not needed at startup are painted, baked, and uploaded lazily on first use
 #[derive(Resource, Default)]
 pub struct Table {
     pub handles: BTreeMap<String, Handle<World>>,
     pub lit: Handle<Image>,
+    ctx: Option<BakeCtx>,
+}
+
+impl Table {
+    /// ensure every row key in `rows` is baked and present in `self.handles` (no-op when already loaded);
+    /// paints and bakes missing textures in bounded parallel batches to keep peak commit/RSS low
+    pub fn ensure<'a>(
+        &mut self,
+        rows: impl IntoIterator<Item = &'a str>,
+        defs: &MaterialsDef,
+        wd: &WeatherDef,
+        images: &mut Assets<Image>,
+        materials: &mut Assets<World>,
+    ) {
+        let Some(ctx) = self.ctx.as_mut() else { return };
+        let mut missing_rows: Vec<&'a str> = Vec::new();
+        for k in rows {
+            if !self.handles.contains_key(k) && defs.material.contains_key(k) && !missing_rows.contains(&k) {
+                missing_rows.push(k);
+            }
+        }
+        if missing_rows.is_empty() {
+            return;
+        }
+        let mut missing_tex: Vec<(String, u32, bool)> = Vec::new();
+        for &k in &missing_rows {
+            if let Some(t) = &defs.material[k].texture {
+                let r = &defs.material[k];
+                let tkey = (t.clone(), r.roughness.to_bits(), r.metallic > 0.0);
+                if !ctx.textures.contains_key(&tkey) && !missing_tex.contains(&tkey) {
+                    missing_tex.push(tkey);
+                }
+            }
+        }
+        // bake in bounded parallel batches so CPU Canvas + mip-chain intermediates are freed after each batch
+        const BAKE_BATCH: usize = 8;
+        let compress = ctx.compress;
+        for chunk in missing_tex.chunks(BAKE_BATCH) {
+            let baked: Vec<((String, u32, bool), bake::Baked)> = chunk
+                .par_iter()
+                .map(|(t, rough_bits, metallic)| {
+                    let canvas = paint::paint(&defs.texture[t.as_str()], f32::from_bits(*rough_bits));
+                    let mut b = bake::bake(canvas, *metallic, &defs.bake);
+                    if compress {
+                        // compress grayscale tone + leaf coverage; keep normal maps and ORM uncompressed
+                        // so 5-bit BC3 RGB quantization never wipes out fine relief or couples AO/roughness
+                        bc::compress(&mut b.tone);
+                    }
+                    ((t.clone(), *rough_bits, *metallic), b)
+                })
+                .collect();
+            for (tkey, b) in baked {
+                ctx.textures.insert(
+                    tkey,
+                    Uploaded {
+                        tone: images.add(b.tone),
+                        normal: images.add(b.normal),
+                        orm: images.add(b.orm),
+                        tone_scale: b.tone_scale,
+                        cut: b.cut,
+                    },
+                );
+            }
+        }
+        for k in missing_rows {
+            let row = &defs.material[k];
+            let mut base = StandardMaterial {
+                base_color: Color::WHITE,
+                perceptual_roughness: row.roughness,
+                metallic: row.metallic,
+                reflectance: row.reflectance,
+                double_sided: true,
+                cull_mode: None,
+                fog_enabled: row.fog,
+                unlit: row.look == look::Look::Unlit,
+                ..default()
+            };
+            if let Some(a) = row.alpha {
+                // premultiplied alpha so specular Fresnel reflections on clear glazing are not
+                // crushed by low transmittance alpha
+                base.alpha_mode = AlphaMode::Premultiplied;
+                base.base_color = base.base_color.with_alpha(a);
+            }
+            if row.look == look::Look::Foliage {
+                base.diffuse_transmission = defs.look.foliage.diffuse_transmission;
+            }
+            if let Some(t) = &row.texture {
+                let u = &ctx.textures[&(t.clone(), row.roughness.to_bits(), row.metallic > 0.0)];
+                let tile = defs.texture[t.as_str()].tile;
+                base.base_color = Color::LinearRgba(LinearRgba::rgb(u.tone_scale, u.tone_scale, u.tone_scale));
+                base.base_color_texture = Some(u.tone.clone());
+                base.normal_map_texture = Some(u.normal.clone());
+                base.metallic_roughness_texture = Some(u.orm.clone());
+                base.occlusion_texture = Some(u.orm.clone());
+                // the texture's roughness is absolute: the factor is one
+                base.perceptual_roughness = 1.0;
+                base.metallic = if row.metallic > 0.0 { row.metallic } else { 0.0 };
+                base.uv_transform = Affine2::from_scale(Vec2::new(1.0 / tile[0], 1.0 / tile[1]));
+                // a leaf texture's coverage cuts the card's outline
+                if u.cut && row.alpha.is_none() {
+                    base.alpha_mode = AlphaMode::Mask(defs.bake.alpha_cutoff);
+                }
+            }
+            let glow = if ctx.lamps_on { row.glow } else { 0.0 };
+            base.emissive = LinearRgba::rgb(glow, glow, glow);
+            let mut u = uniform(row, &ctx.weather, wd, &defs.look, ctx.place);
+            let indoor = k.starts_with("inner_wall") || k.starts_with("floor") || k == "stair";
+            u.bounce.x = (ctx.surround * if indoor { 0.08 } else { 1.0 }) as f32;
+            let h = materials.add(World { base, extension: Surface { u, lit: self.lit.clone() } });
+            self.handles.insert(k.to_string(), h);
+        }
+    }
 }
 
 pub fn plugin(app: &mut App) {
@@ -193,9 +323,8 @@ fn uniform(row: &Row, w: &Weather, d: &WeatherDef, l: &look::LookDef, place: loo
     u
 }
 
-/// paints and bakes every unique texture combination the table uses, then makes one engine material
-/// per row sharing GPU texture handles across identical (texture, roughness, metallic) rows
-/// (`compress`: the GPU reads block-compressed textures, bc.rs; `only`: restrict to used rows)
+/// builds the material table, painting and baking only the initial used rows (additional rows
+/// are baked lazily via `Table::ensure` if streamed in later during live play)
 #[allow(clippy::too_many_arguments)]
 pub fn build(
     defs: &MaterialsDef,
@@ -203,96 +332,28 @@ pub fn build(
     wd: &WeatherDef,
     place: look::Place,
     compress: bool,
-    only: Option<&std::collections::BTreeSet<&str>>,
+    only: &std::collections::BTreeSet<&str>,
     images: &mut Assets<Image>,
     materials: &mut Assets<World>,
 ) -> Table {
-    type TexKey<'a> = (&'a str, u32, bool);
-    let mut unique: Vec<TexKey<'_>> = Vec::new();
-    let mut seen: BTreeMap<TexKey<'_>, usize> = BTreeMap::new();
-    for (k, r) in &defs.material {
-        if only.is_some_and(|set| !set.contains(k.as_str())) {
-            continue;
-        }
-        if let Some(t) = &r.texture {
-            let key = (t.as_str(), r.roughness.to_bits(), r.metallic > 0.0);
-            if !seen.contains_key(&key) {
-                let id = unique.len();
-                seen.insert(key, id);
-                unique.push(key);
-            }
-        }
-    }
-    let baked: Vec<bake::Baked> = unique
-        .par_iter()
-        .map(|&(t, rough_bits, metallic)| {
-            let mut b = bake::bake(&paint::paint(&defs.texture[t], f32::from_bits(rough_bits)), metallic, &defs.bake);
-            if compress {
-                // compress grayscale tone + leaf coverage; keep normal maps and ORM uncompressed
-                // so 5-bit BC3 RGB quantization never wipes out fine relief or couples AO/roughness
-                bc::compress(&mut b.tone);
-            }
-            b
-        })
-        .collect();
-    struct Uploaded {
-        tone: Handle<Image>,
-        normal: Handle<Image>,
-        orm: Handle<Image>,
-        tone_scale: f32,
-        cut: bool,
-    }
-    let uploaded: Vec<Uploaded> = baked
-        .into_iter()
-        .map(|b| Uploaded {
-            tone: images.add(b.tone),
-            normal: images.add(b.normal),
-            orm: images.add(b.orm),
-            tone_scale: b.tone_scale,
-            cut: b.cut,
-        })
-        .collect();
-    let mut table = Table { lit: images.add(look::lit_image(&[])), ..default() };
-    for (key, row) in &defs.material {
-        if only.is_some_and(|set| !set.contains(key.as_str())) {
-            continue;
-        }
-        let mut base = StandardMaterial { base_color: Color::WHITE, perceptual_roughness: row.roughness, metallic: row.metallic, reflectance: row.reflectance, double_sided: true, cull_mode: None, fog_enabled: row.fog, unlit: row.look == look::Look::Unlit, ..default() };
-        if let Some(a) = row.alpha {
-            // premultiplied alpha so specular Fresnel reflections on clear glazing are not
-            // crushed by low transmittance alpha
-            base.alpha_mode = AlphaMode::Premultiplied;
-            base.base_color = base.base_color.with_alpha(a);
-        }
-        if row.look == look::Look::Foliage {
-            base.diffuse_transmission = defs.look.foliage.diffuse_transmission;
-        }
-        if let Some(t) = &row.texture {
-            let u = &uploaded[seen[&(t.as_str(), row.roughness.to_bits(), row.metallic > 0.0)]];
-            let tile = defs.texture[t].tile;
-            base.base_color = Color::LinearRgba(LinearRgba::rgb(u.tone_scale, u.tone_scale, u.tone_scale));
-            base.base_color_texture = Some(u.tone.clone());
-            base.normal_map_texture = Some(u.normal.clone());
-            base.metallic_roughness_texture = Some(u.orm.clone());
-            base.occlusion_texture = Some(u.orm.clone());
-            // the texture's roughness is absolute: the factor is one
-            base.perceptual_roughness = 1.0;
-            base.metallic = if row.metallic > 0.0 { row.metallic } else { 0.0 };
-            base.uv_transform = Affine2::from_scale(Vec2::new(1.0 / tile[0], 1.0 / tile[1]));
-            // a leaf texture's coverage cuts the card's outline
-            if u.cut && row.alpha.is_none() {
-                base.alpha_mode = AlphaMode::Mask(defs.bake.alpha_cutoff);
-            }
-        }
-        let h = materials.add(World { base, extension: Surface { u: uniform(row, weather, wd, &defs.look, place), lit: table.lit.clone() } });
-        table.handles.insert(key.clone(), h);
-    }
+    let mut table = Table {
+        handles: BTreeMap::new(),
+        lit: images.add(look::lit_image(&[])),
+        ctx: Some(BakeCtx { weather: weather.clone(), place, compress, lamps_on: false, surround: 0.0, textures: BTreeMap::new() }),
+    };
+    table.ensure(only.iter().copied(), defs, wd, images, materials);
     table
 }
 
 /// the weather or the lamps changed: every material follows
 #[allow(clippy::too_many_arguments)]
-pub fn follow(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, place: look::Place, lamps_on: bool, surround: f64, table: &Table, materials: &mut Assets<World>) {
+pub fn follow(defs: &MaterialsDef, weather: &Weather, wd: &WeatherDef, place: look::Place, lamps_on: bool, surround: f64, table: &mut Table, materials: &mut Assets<World>) {
+    if let Some(ctx) = table.ctx.as_mut() {
+        ctx.weather = weather.clone();
+        ctx.place = place;
+        ctx.lamps_on = lamps_on;
+        ctx.surround = surround;
+    }
     for (key, h) in &table.handles {
         let (Some(mut m), Some(row)) = (materials.get_mut(h), defs.material.get(key)) else { continue };
         let cut = (m.extension.u.cut, m.extension.u.cut_from);

@@ -308,9 +308,9 @@ pub fn controller_at(sim: &Sim, p: Pt) -> Option<usize> {
     claimed.or_else(|| (0..sim.layer.kingdoms.len()).find(|&k| in_ward(sim, k, p)))
 }
 
-/// whether kingdom `k` defends point `p`: either actively controlled by `k`'s scent OR inside `k`'s home ward
+/// whether kingdom `k` defends point `p`: inside `k`'s home ward OR actively controlled by `k`'s scent
 pub fn defends_at(sim: &Sim, k: usize, p: Pt) -> bool {
-    controller_at(sim, p) == Some(k) || in_ward(sim, k, p)
+    in_ward(sim, k, p) || controller_at(sim, p) == Some(k)
 }
 
 /// organic territorial strength of kingdom `k` from physical presence: living members, active
@@ -712,7 +712,7 @@ fn pack_allies_with(sim: &Sim, i: usize, idx: Option<&crate::mind::perceive::Age
     match idx {
         Some(idx) => {
             let mut allies = 0usize;
-            idx.for_each_near(me.body.p, me.body.indoor, |j| {
+            idx.for_each_within(me.body.p, d.pack_m, me.body.indoor, |j| {
                 if j != i && allies < d.pack_max && is_pack_ally(me, k, &sim.agents[j], p2) {
                     allies += 1;
                 }
@@ -869,7 +869,7 @@ pub fn call_kin(sim: &mut Sim, i: usize, explicit_threat: Option<u32>, force: bo
         None => (NoiseKind::Call, near_hostile, "calls out"),
     };
     let cue = crate::world::vocal_cue(&a.body.t.kind);
-    let n = Noise { p: a.body.p, indoor: a.body.indoor, db, t: now, by: a.id, kind, kingdom: a.kingdom, threat, cue };
+    let n = Noise::new(a.body.p, a.body.indoor, db, now, a.id, kind, a.kingdom, threat, cue);
     let name = a.name.clone();
     let k_opt = a.kingdom;
     let is_ruler = a.society_role == SocietyRole::Ruler;
@@ -877,7 +877,7 @@ pub fn call_kin(sim: &mut Sim, i: usize, explicit_threat: Option<u32>, force: bo
     let my_id = a.id;
     let my_indoor = a.body.indoor;
     sim.agents[i].next_call = now + d.call_cooldown_s;
-    sim.noises.push(n);
+    sim.noises.push_back(n);
     if Some(i) == sim.player {
         let lim = d.rally_m * if is_ruler { d.ruler_rally_mult } else { 1.0 };
         let kin_in_earshot = k_opt.map_or(0, |k| {
@@ -1209,7 +1209,7 @@ pub fn bury_food(sim: &mut Sim, i: usize) -> bool {
         let excess = sim.drops.len() - d.max_drops;
         sim.drops.drain(..excess);
     }
-    sim.noises.push(Noise { p, indoor, db: crate::senses::def().sound.dig, t: now, by: id, kind: NoiseKind::Action, kingdom: owner, threat: None, cue: "rummage" });
+    sim.noises.push_back(Noise::new(p, indoor, crate::senses::def().sound.dig, now, id, NoiseKind::Action, owner, None, "rummage"));
     let aname = sim.agents[i].name.clone();
     sim.note(format!("{aname} buries a food cache"));
     true
@@ -1344,17 +1344,17 @@ pub fn raid_stash(sim: &mut Sim, i: usize, rival: usize, carry: bool) -> bool {
     }
     let raider_id = sim.agents[i].id;
     let p = sim.agents[i].body.p;
-    sim.noises.push(Noise {
+    sim.noises.push_back(Noise::new(
         p,
-        indoor: sim.agents[i].body.indoor,
-        db: crate::senses::def().sound.rummage,
-        t: now,
-        by: raider_id,
-        kind: NoiseKind::Action,
-        kingdom: my_k,
-        threat: None,
-        cue: "rummage",
-    });
+        sim.agents[i].body.indoor,
+        crate::senses::def().sound.rummage,
+        now,
+        raider_id,
+        NoiseKind::Action,
+        my_k,
+        None,
+        "rummage",
+    ));
     alert_defenders(sim, rival, i, p, None);
     award_prestige(sim, i, 2);
     let aname = sim.agents[i].name.clone();
@@ -1494,7 +1494,7 @@ pub fn trigger_defence(sim: &mut Sim, i: usize) -> bool {
         "spray" => {
             sim.agents[i].next_defence = now + d.defence_cooldown_s;
             let db = crate::senses::def().sound.vocal.get(&sim.agents[i].body.t.kind).copied().unwrap_or(crate::senses::def().sound.vocal["default"]);
-            sim.noises.push(Noise { p: me_p, indoor: me_indoor, db, t: now, by: me_id, kind: NoiseKind::Action, kingdom: my_k, threat: None, cue: "spray" });
+            sim.noises.push_back(Noise::new(me_p, me_indoor, db, now, me_id, NoiseKind::Action, my_k, None, "spray"));
             let victims: Vec<usize> = (0..sim.agents.len())
                 .filter(|&j| {
                     j != i

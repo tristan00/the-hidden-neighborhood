@@ -88,8 +88,16 @@ pub fn instances(map: &Map, d: &FloraDef) -> Vec<Inst> {
         .collect()
 }
 
-/// the meshes of a model put in the engine
-fn upload(m: models::Model, table: &Table, meshes: &mut Assets<Mesh>) -> ((Key, Detail), Parts) {
+/// the meshes of a model put in the engine (lazily baking any material rows not yet loaded)
+fn upload(
+    m: models::Model,
+    defs: &Defs,
+    table: &mut Table,
+    images: &mut Assets<Image>,
+    materials: &mut Assets<World>,
+    meshes: &mut Assets<Mesh>,
+) -> ((Key, Detail), Parts) {
+    table.ensure(m.meshes.iter().map(|(r, _)| r.as_str()), &defs.materials, &defs.weather, images, materials);
     let parts = m.meshes.into_iter().filter_map(|(row, mesh)| table.handles.get(&row).map(|h| (meshes.add(mesh), h.clone()))).collect();
     ((m.key, m.detail), parts)
 }
@@ -122,11 +130,16 @@ pub fn start(world: &mut bevy::ecs::world::World, map: &Map, season: Season) -> 
     let built: Vec<models::Model> = firsts.par_iter().map(|(k, t)| models::build(&defs, &td, &fd, &map.trees[*t], k, season, Detail::Far)).collect();
     let mut models = BTreeMap::new();
     world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
-        let table = world.resource::<Table>();
-        for m in built {
-            let (k, parts) = upload(m, table, &mut meshes);
-            models.insert(k, parts);
-        }
+        world.resource_scope(|world, mut table: Mut<Table>| {
+            world.resource_scope(|world, mut images: Mut<Assets<Image>>| {
+                world.resource_scope(|_world, mut materials: Mut<Assets<World>>| {
+                    for m in built {
+                        let (k, parts) = upload(m, &defs, &mut table, &mut images, &mut materials, &mut meshes);
+                        models.insert(k, parts);
+                    }
+                });
+            });
+        });
     });
     let mut far = vec![];
     let mut cells: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();

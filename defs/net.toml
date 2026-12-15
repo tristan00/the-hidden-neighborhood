@@ -50,6 +50,21 @@ in_flight = 2
 gap_s = 1.05
 policy = "overpass-api.de: two slots per IP address; a client keeps to them"
 [[host]]
+name = "overpass.private.coffee"
+in_flight = 2
+gap_s = 0.5
+policy = "Overpass mirror: modest concurrency avoids 429 storms when osm and osm_evidence fan out together"
+[[host]]
+name = "overpass.kumi.systems"
+in_flight = 2
+gap_s = 0.5
+policy = "Overpass mirror: modest concurrency avoids 429 storms when osm and osm_evidence fan out together"
+[[host]]
+name = "maps.mail.ru"
+in_flight = 2
+gap_s = 0.5
+policy = "Overpass mirror: modest concurrency avoids 429 storms when osm and osm_evidence fan out together"
+[[host]]
 name = "api.openstreetmap.org"
 in_flight = 1
 gap_s = 1.05

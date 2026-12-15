@@ -159,7 +159,7 @@ fn merge_row(row: String, mut items: Vec<Tris>, sky_map: &occlusion::SkyMap) -> 
 /// with the same row share a chunk mesh. A triangle wider than a chunk (the land to the horizon)
 /// goes to one chunk of its row at the centre, not one draw each. Without chunks (offline frames, which draw everything at
 /// full detail) every row is one mesh: one draw call per material
-pub fn chunks(pieces: Vec<Piece>, defs: &Defs, chunked: bool) -> Result<Vec<Chunk>> {
+pub fn chunks(pieces: Vec<Piece>, defs: &Defs, chunked: bool, half_bound: Option<f64>) -> Result<Vec<Chunk>> {
     use rayon::prelude::*;
     let mut row_names: Vec<String> = vec![];
     let mut row_idx_map: BTreeMap<String, usize> = BTreeMap::new();
@@ -181,7 +181,7 @@ pub fn chunks(pieces: Vec<Piece>, defs: &Defs, chunked: bool) -> Result<Vec<Chun
     }
     let sky_map = {
         let meshes: Vec<&Tris> = pieces.iter().map(|p| &p.mesh).collect();
-        occlusion::bake_map(&meshes, &solid, &defs.light.occlusion)
+        occlusion::bake_map(&meshes, &solid, &defs.light.occlusion, half_bound)
     };
     let n_rows = row_names.len();
     let mut by_row: Vec<Vec<Tris>> = (0..n_rows).map(|_| Vec::new()).collect();

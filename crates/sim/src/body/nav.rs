@@ -10,7 +10,7 @@ use crate::geom::{self, Pt};
 use crate::replay::rng::Rng;
 use serde::Deserialize;
 use std::cmp::Ordering;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashMap};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -50,6 +50,21 @@ struct SearchNode {
     stamp: u32,
 }
 
+/// conservative passability superset key for cached 4-connected component labeling:
+/// increasing `max_top` or decreasing `squeeze` only adds passable cells, so disconnectedness
+/// under `PassKey` mathematically proves disconnectedness for the exact body while collapsing
+/// per-individual size jitter into ~4-6 shared profiles across the whole simulation
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct PassKey {
+    gmask: u32,
+    swim: bool,
+    person: bool,
+    /// ceiling of `step_up.max(reach_top)` in 0.25 m steps
+    max_top_q: u16,
+    /// floor of `squeeze` in 0.05 m steps
+    squeeze_q: u16,
+}
+
 pub struct Nav {
     cell: f64,
     inv_cell: f64,
@@ -57,12 +72,15 @@ pub struct Nav {
     n: [usize; 2],
     /// packed per-cell geometry (12 B, single cache line per cell)
     cells: Vec<Cell>,
+    /// 2D prefix sum of non-plain cells (`!(flags == 0 && top == 0.0)`), shape `(nx + 1) * (ny + 1)`
+    non_plain_sum: Vec<u32>,
     grips: Vec<String>,
+    /// lazy exact 4-connected component id per cell per passability profile (`0` = impassable, `u16::MAX` = overflow)
+    comps: HashMap<PassKey, Vec<u16>>,
     // search scratch, reused (12 B per cell, single cache line per probe)
     search: Vec<SearchNode>,
     gen: u32,
     open: BinaryHeap<Open>,
-    rev_queue: Vec<usize>,
 }
 
 #[derive(PartialEq)]
@@ -92,11 +110,12 @@ impl Nav {
             origin,
             n,
             cells: vec![Cell { top: 0.0, gap: f32::INFINITY, flags: 0, grip: 0 }; len],
+            non_plain_sum: Vec::new(),
             grips: vec!["none".into()],
+            comps: HashMap::new(),
             search: vec![SearchNode { g: 0.0, parent: 0, stamp: 0 }; len],
             gen: 0,
             open: BinaryHeap::new(),
-            rev_queue: Vec::new(),
         };
         let apply_cell = |cells: &mut [Cell], c: usize, ground: f32, s_top: f32, s_gap: f32, gi: u8, is_building: bool, is_gate: bool| {
             let top = (s_top - ground).max(0.0);
@@ -212,6 +231,23 @@ impl Nav {
                 nav.cells[c].flags |= WATER;
             }
         }
+        // build 2D prefix sum of non-plain cells for O(1) clear-corridor rejection in `plain_masked`
+        let pw = side + 1;
+        let mut psum = vec![0u32; pw * (side + 1)];
+        for j in 0..side {
+            let mut row_acc = 0u32;
+            let crow = j * side;
+            let prev = j * pw;
+            let cur = (j + 1) * pw;
+            for i in 0..side {
+                let c = nav.cells[crow + i];
+                if !(c.flags == 0 && c.top == 0.0) {
+                    row_acc += 1;
+                }
+                psum[cur + i + 1] = psum[prev + i + 1] + row_acc;
+            }
+        }
+        nav.non_plain_sum = psum;
         nav
     }
 
@@ -422,52 +458,164 @@ impl Nav {
         self.open_near_masked(b, gmask, d, c).map(|k| self.centre(k))
     }
 
-    /// bounded reverse BFS from goal cell `t` using stamp `rev_gen` without disturbing `gen` cells;
-    /// returns `true` if `t` is proven disconnected from every `gen`-stamped cell (unreachable)
-    fn goal_isolated(&mut self, b: &Body, gmask: u32, d: &NavDef, t: usize, gen: u32, rev_gen: u32, budget: usize) -> bool {
-        let nx_u = self.n[0];
-        let nx = nx_u as i64;
-        let ny = self.n[1] as i64;
-        let mut q = std::mem::take(&mut self.rev_queue);
-        q.clear();
-        q.push(t);
-        self.search[t].stamp = rev_gen;
-        let mut head = 0usize;
-        let mut isolated = true;
-        while head < q.len() {
-            if head >= budget {
-                isolated = false;
-                break;
+    #[inline]
+    fn pass_key(b: &Body, gmask: u32) -> PassKey {
+        let max_top = b.t.step_up.max(b.t.reach_top).max(0.0);
+        let max_top_q = (max_top / 0.25).ceil().min(u16::MAX as f64) as u16;
+        let squeeze_q = (b.t.squeeze.max(0.0) / 0.05).floor().min(u16::MAX as f64) as u16;
+        PassKey { gmask, swim: b.t.swim, person: b.t.person, max_top_q, squeeze_q }
+    }
+
+    #[inline]
+    fn passable_key(&self, key: PassKey, c: usize) -> bool {
+        let cell = self.cells[c];
+        if cell.flags == 0 && cell.top == 0.0 {
+            return true;
+        }
+        let f = cell.flags;
+        let can_grip = (key.gmask & (1u32 << (cell.grip & 31))) != 0;
+        if f & WATER != 0 {
+            return key.swim;
+        }
+        if f & BUILDING != 0 {
+            return can_grip;
+        }
+        let top_lim = key.max_top_q as f32 * 0.25;
+        let squeeze_lim = key.squeeze_q as f32 * 0.05;
+        cell.top <= top_lim || (key.person && f & GATE != 0) || cell.gap >= squeeze_lim || can_grip
+    }
+
+    /// lazily compute conservative 4-connected passability components for `PassKey`
+    fn ensure_components(&mut self, b: &Body, gmask: u32) -> PassKey {
+        let key = Self::pass_key(b, gmask);
+        if self.comps.contains_key(&key) {
+            return key;
+        }
+        let nx = self.n[0];
+        let ny = self.n[1];
+        let len = nx * ny;
+        let mut comp = vec![0u16; len];
+        let mut queue: Vec<usize> = Vec::new();
+        let mut next_id = 1u16;
+        for start in 0..len {
+            if comp[start] != 0 || !self.passable_key(key, start) {
+                continue;
             }
-            let c = q[head];
-            head += 1;
-            let cj = (c / nx_u) as i64;
-            let ci = (c - cj as usize * nx_u) as i64;
-            for (di, dj) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)] {
-                let (i, j) = (ci + di, cj + dj);
-                if i < 0 || j < 0 || i >= nx || j >= ny {
-                    continue;
-                }
-                let k = (j * nx + i) as usize;
-                let st = self.search[k].stamp;
-                if st == gen {
-                    isolated = false;
-                    break;
-                }
-                if st == rev_gen {
-                    continue;
-                }
-                if self.cost_masked(b, gmask, d, k).is_some() {
-                    self.search[k].stamp = rev_gen;
-                    q.push(k);
-                }
+            let id = next_id;
+            if next_id < u16::MAX {
+                next_id += 1;
             }
-            if !isolated {
-                break;
+            comp[start] = id;
+            queue.clear();
+            queue.push(start);
+            let mut head = 0usize;
+            while head < queue.len() {
+                let c = queue[head];
+                head += 1;
+                let j = c / nx;
+                let i = c - j * nx;
+                if i + 1 < nx {
+                    let k = c + 1;
+                    if comp[k] == 0 && self.passable_key(key, k) {
+                        comp[k] = id;
+                        queue.push(k);
+                    }
+                }
+                if i > 0 {
+                    let k = c - 1;
+                    if comp[k] == 0 && self.passable_key(key, k) {
+                        comp[k] = id;
+                        queue.push(k);
+                    }
+                }
+                if j + 1 < ny {
+                    let k = c + nx;
+                    if comp[k] == 0 && self.passable_key(key, k) {
+                        comp[k] = id;
+                        queue.push(k);
+                    }
+                }
+                if j > 0 {
+                    let k = c - nx;
+                    if comp[k] == 0 && self.passable_key(key, k) {
+                        comp[k] = id;
+                        queue.push(k);
+                    }
+                }
             }
         }
-        self.rev_queue = q;
-        isolated
+        self.comps.insert(key, comp);
+        key
+    }
+
+    /// O(1) conservative connectivity check between `a` and `goal` for a grounded body `b`
+    pub fn can_reach(&mut self, b: &Body, a: Pt, goal: Pt) -> bool {
+        let d = nd();
+        let gmask = self.grip_mask(b);
+        let Some(raw_s) = self.cell_at(a) else { return false };
+        let s = if b.on.is_none() && self.cost_masked(b, gmask, d, raw_s).is_none() {
+            self.open_near_masked(b, gmask, d, raw_s).unwrap_or(raw_s)
+        } else {
+            raw_s
+        };
+        let Some(t) = self.cell_at(goal).and_then(|c| self.open_near_masked(b, gmask, d, c)) else { return false };
+        if self.cost_masked(b, gmask, d, s).is_none() {
+            return true;
+        }
+        let key = self.ensure_components(b, gmask);
+        let comp = &self.comps[&key];
+        let cs = comp[s];
+        let ct = comp[t];
+        cs != 0 && (cs == ct || (cs == u16::MAX && ct == u16::MAX))
+    }
+
+    /// sample up to `count` random cells within `radius` of `from` in the same connected component as `from`
+    pub fn sample_reachable(&mut self, b: &Body, from: Pt, radius: f64, count: usize, rng: &mut Rng) -> Vec<Pt> {
+        let d = nd();
+        let gmask = self.grip_mask(b);
+        let Some(s) = self.cell_at(from).and_then(|c| self.open_near_masked(b, gmask, d, c)) else { return vec![] };
+        let key = self.ensure_components(b, gmask);
+        let comp = &self.comps[&key];
+        let cs = comp[s];
+        if cs == 0 {
+            return vec![];
+        }
+        let nx = self.n[0];
+        let ny = self.n[1];
+        let i0 = (((from[0] - radius - self.origin[0]) * self.inv_cell).floor().max(0.0) as usize).min(nx - 1);
+        let j0 = (((from[1] - radius - self.origin[1]) * self.inv_cell).floor().max(0.0) as usize).min(ny - 1);
+        let i1 = (((from[0] + radius - self.origin[0]) * self.inv_cell).floor().max(0.0) as usize).min(nx - 1);
+        let j1 = (((from[1] + radius - self.origin[1]) * self.inv_cell).floor().max(0.0) as usize).min(ny - 1);
+        let wi = i1 - i0 + 1;
+        let wj = j1 - j0 + 1;
+        let r2 = radius * radius;
+        let mut out = Vec::with_capacity(count);
+        for _ in 0..(count * 16) {
+            let i = i0 + rng.below(wi);
+            let j = j0 + rng.below(wj);
+            let k = j * nx + i;
+            if comp[k] != cs || self.cost_masked(b, gmask, d, k).is_none() {
+                continue;
+            }
+            let p = [self.origin[0] + (i as f64 + 0.5) * self.cell, self.origin[1] + (j as f64 + 0.5) * self.cell];
+            let dx = p[0] - from[0];
+            let dy = p[1] - from[1];
+            if dx * dx + dy * dy <= r2 {
+                out.push(p);
+                if out.len() == count {
+                    return out;
+                }
+            }
+        }
+        if out.is_empty() {
+            let cells = self.reach_within(b, from, radius);
+            if !cells.is_empty() {
+                for _ in 0..count {
+                    out.push(self.centre(cells[rng.below(cells.len())]));
+                }
+            }
+        }
+        out
     }
 
     pub fn path(&mut self, b: &Body, a: Pt, goal: Pt) -> Option<Vec<Pt>> {
@@ -484,17 +632,24 @@ impl Nav {
         let t = self.open_near_masked(b, gmask, d, self.cell_at(goal)?)?;
         // a body standing on what it could not walk onto (a roof, a wall top) walks along it to an edge
         let on_top = self.cost_masked(b, gmask, d, s).is_none();
-        // reserve 2 generation ids (`gen` for forward A*, `gen + 1` for optional reverse isolation proof)
-        if self.gen >= u32::MAX - 2 {
+        if !on_top {
+            let key = self.ensure_components(b, gmask);
+            let comp = &self.comps[&key];
+            let cs = comp[s];
+            let ct = comp[t];
+            if cs == 0 || ct == 0 || (cs != ct && !(cs == u16::MAX && ct == u16::MAX)) {
+                return None;
+            }
+        }
+        if self.gen >= u32::MAX - 1 {
             for sn in &mut self.search {
                 sn.stamp = 0;
             }
             self.gen = 1;
         } else {
-            self.gen += 2;
+            self.gen += 1;
         }
         let gen = self.gen;
-        let rev_gen = gen + 1;
         let mut open = std::mem::take(&mut self.open);
         open.clear();
         let nx_u = self.n[0];
@@ -518,12 +673,6 @@ impl Nav {
             }
             expanded += 1;
             if expanded > d.max_nodes {
-                self.open = open;
-                return None;
-            }
-            // if forward A* is bogging down on a long/failed search, prove whether `t` is trapped
-            // in a disconnected pocket (e.g. a fenced yard) before spending 300k expansions
-            if expanded == 4096 && !on_top && self.search[t].stamp != gen && self.goal_isolated(b, gmask, d, t, gen, rev_gen, 32_768) {
                 self.open = open;
                 return None;
             }
@@ -606,15 +755,32 @@ impl Nav {
 
     /// a straight walk with nothing to cross
     fn plain_masked(&self, b: &Body, gmask: u32, d: &NavDef, a: Pt, c: Pt) -> bool {
+        let inv_cell = self.inv_cell;
+        let (ox, oy) = (self.origin[0], self.origin[1]);
+        let (nx, ny) = (self.n[0], self.n[1]);
+        // O(1) prefix-sum fast path: if the widened segment AABB contains zero non-plain cells,
+        // every sample along the corridor has `flags == 0 && top == 0.0` (cost == Some(1.0))
+        let r = b.t.radius;
+        let x0f = ((a[0].min(c[0]) - r - ox) * inv_cell).floor();
+        let y0f = ((a[1].min(c[1]) - r - oy) * inv_cell).floor();
+        let x1f = ((a[0].max(c[0]) + r - ox) * inv_cell).floor();
+        let y1f = ((a[1].max(c[1]) + r - oy) * inv_cell).floor();
+        if x0f >= 0.0 && y0f >= 0.0 && (x1f as usize) < nx && (y1f as usize) < ny {
+            let (i0, j0, i1, j1) = (x0f as usize, y0f as usize, x1f as usize + 1, y1f as usize + 1);
+            let pw = nx + 1;
+            let count = self.non_plain_sum[j1 * pw + i1] + self.non_plain_sum[j0 * pw + i0]
+                - self.non_plain_sum[j0 * pw + i1]
+                - self.non_plain_sum[j1 * pw + i0];
+            if count == 0 {
+                return true;
+            }
+        }
         let dx = c[0] - a[0];
         let dy = c[1] - a[1];
         let dist = dx.hypot(dy);
         let k = (dist / (self.cell * 0.5)).ceil().max(1.0) as usize;
         let inv_k = 1.0 / k as f64;
-        let (sx, sy) = if dist > 0.0 { (-dy / dist * b.t.radius, dx / dist * b.t.radius) } else { (0.0, 0.0) };
-        let inv_cell = self.inv_cell;
-        let (ox, oy) = (self.origin[0], self.origin[1]);
-        let (nx, ny) = (self.n[0], self.n[1]);
+        let (sx, sy) = if dist > 0.0 { (-dy / dist * r, dx / dist * r) } else { (0.0, 0.0) };
         let plain_pt = |px: f64, py: f64| -> bool {
             let ci = ((px - ox) * inv_cell).floor();
             let cj = ((py - oy) * inv_cell).floor();
@@ -654,6 +820,10 @@ pub struct Walker {
 impl Walker {
     pub fn new(goal: Pt, gait: Gait) -> Walker {
         Walker { goal, gait, path: vec![], next: 0, since: f64::INFINITY, mark: [f64::MAX; 2], mark_z: 0.0, sidestep: 0.0, side: [0.0; 2], tries: 0, failed: false }
+    }
+
+    pub fn with_path(goal: Pt, gait: Gait, path: Vec<Pt>) -> Walker {
+        Walker { goal, gait, path, next: 0, since: f64::INFINITY, mark: [f64::MAX; 2], mark_z: 0.0, sidestep: 0.0, side: [0.0; 2], tries: 0, failed: false }
     }
 
     pub fn arrived(&self, b: &Body) -> bool {

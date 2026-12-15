@@ -6,7 +6,7 @@
 use crate::camera::controls::View;
 use crate::camera::to_bevy;
 use crate::defs::Defs;
-use crate::material::Table;
+use crate::material::{Table, World};
 use crate::TheMap;
 use bevy::camera::visibility::VisibilityRange;
 use bevy::light::NotShadowCaster;
@@ -108,7 +108,16 @@ fn build_one(map: &Map, ground: Option<&Grid>, defs: &Defs, idx: usize, centre: 
     Some(Built { idx, centre, meshes })
 }
 
-fn spawn_built(commands: &mut Commands, b: Built, defs: &Defs, table: &Table, meshes: &mut Assets<Mesh>) -> Vec<Entity> {
+fn spawn_built(
+    commands: &mut Commands,
+    b: Built,
+    defs: &Defs,
+    table: &mut Table,
+    images: &mut Assets<Image>,
+    materials: &mut Assets<World>,
+    meshes: &mut Assets<Mesh>,
+) -> Vec<Entity> {
+    table.ensure(b.meshes.iter().map(|(r, _)| r.as_str()), &defs.materials, &defs.weather, images, materials);
     let place = Transform::from_translation(to_bevy(b.centre));
     let range = VisibilityRange { start_margin: 0.0..0.0, end_margin: 50.0..60.0, use_aabb: false };
     let mut ents = Vec::with_capacity(b.meshes.len());
@@ -136,12 +145,15 @@ fn dispatch(map: Arc<Map>, ground: Option<Grid>, defs: Defs, jobs: Vec<(usize, [
     Builder { ready: Mutex::new(rx) }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn start_system(
     mut commands: Commands,
     map: Res<TheMap>,
     view: Res<View>,
     defs: Res<Defs>,
-    table: Res<Table>,
+    mut table: ResMut<Table>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<World>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     if map.0.interiors.is_empty() {
@@ -189,7 +201,7 @@ pub fn start_system(
     let mut live = BTreeMap::new();
     for b in built_now {
         let idx = b.idx;
-        live.insert(idx, spawn_built(&mut commands, b, &defs, &table, &mut meshes));
+        live.insert(idx, spawn_built(&mut commands, b, &defs, &mut table, &mut images, &mut materials, &mut meshes));
     }
     let mut builders = Vec::new();
     if !bg.is_empty() {
@@ -203,8 +215,10 @@ pub fn stream(
     mut commands: Commands,
     view: Res<View>,
     defs: Res<Defs>,
-    table: Res<Table>,
+    mut table: ResMut<Table>,
     map: Res<TheMap>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<World>>,
     mut meshes: ResMut<Assets<Mesh>>,
     interiors: Option<ResMut<Interiors>>,
     mut last_cam: Local<Option<[f64; 2]>>,
@@ -235,7 +249,7 @@ pub fn stream(
             continue;
         }
         let idx = b.idx;
-        st.live.insert(idx, spawn_built(&mut commands, b, &defs, &table, &mut meshes));
+        st.live.insert(idx, spawn_built(&mut commands, b, &defs, &mut table, &mut images, &mut materials, &mut meshes));
         uploaded += 1;
     }
 

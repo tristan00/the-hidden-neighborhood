@@ -96,7 +96,7 @@ fn hollows(c: &Canvas, b: &BakeDef) -> Vec<f32> {
     out
 }
 
-fn first(c: &Canvas, b: &BakeDef) -> Level {
+fn first(c: Canvas, b: &BakeDef) -> Level {
     let n = c.n;
     let (du, dv) = (c.tile[0] / n as f32, c.tile[1] / n as f32);
     let h = |i: isize, j: isize| c.height[wrap(j, n) * n + wrap(i, n)];
@@ -109,7 +109,9 @@ fn first(c: &Canvas, b: &BakeDef) -> Level {
             normal[j as usize * n + i as usize] = [-gx / l, -gy / l, 1.0 / l];
         }
     }
-    Level { n, tone: c.tone.clone(), normal, rough: c.rough.clone(), ao: hollows(c, b), cover: c.cover.clone().unwrap_or_else(|| vec![1.0; n * n]) }
+    let ao = hollows(&c, b);
+    let cover = c.cover.unwrap_or_else(|| vec![1.0; n * n]);
+    Level { n, tone: c.tone, normal, rough: c.rough, ao, cover }
 }
 
 fn half(l: &Level) -> Level {
@@ -191,20 +193,20 @@ fn keep_coverage(l: &mut Level, target: f32, cutoff: f32) {
 }
 
 /// the textures of a painted canvas, for a metallic material or not
-pub fn bake(c: &Canvas, metallic: bool, b: &BakeDef) -> Baked {
+pub fn bake(c: Canvas, metallic: bool, b: &BakeDef) -> Baked {
+    let cut = c.cover.is_some();
+    let scale = c.tone.iter().copied().fold(f32::EPSILON, f32::max);
     let mut levels = vec![first(c, b)];
     while levels.last().is_some_and(|l| l.n > 1) {
         let next = half(levels.last().unwrap());
         levels.push(next);
     }
-    let cut = c.cover.is_some();
     if cut {
         let target = kept(&levels[0], b.alpha_cutoff);
         for l in levels.iter_mut().skip(1) {
             keep_coverage(l, target, b.alpha_cutoff);
         }
     }
-    let scale = c.tone.iter().copied().fold(f32::EPSILON, f32::max);
     let metal = if metallic { 1.0 } else { 0.0 };
     Baked {
         tone: image(&levels, |l, at| [l.tone[at] / scale, l.tone[at] / scale, l.tone[at] / scale, l.cover[at]], b),

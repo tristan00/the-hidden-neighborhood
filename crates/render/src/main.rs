@@ -141,7 +141,7 @@ fn main() -> Result<()> {
     });
     let started = Instant::now();
     // consume `pieces` so raw piece meshes are freed incrementally as chunks are built
-    let chunks = stream::chunks(pieces, &defs, live)?;
+    let chunks = stream::chunks(pieces, &defs, live, Some(map.meta.half_size))?;
     let stats = Stats { build_s: started.elapsed().as_secs_f64(), ..default() };
     let mut app = App::new();
     let log = LogPlugin { level: Level::WARN, ..default() };
@@ -277,6 +277,12 @@ fn table(
 ) {
     let place = light::place(&map.0, &light::lighting(&conditions, &map.0.meta, &defs.light), &defs.light);
     let bc = device.features().contains(bevy::render::settings::WgpuFeatures::TEXTURE_COMPRESSION_BC);
-    let used: Option<std::collections::BTreeSet<&str>> = (!detail.tiers).then(|| chunks.0.iter().map(|c| c.row.as_str()).collect());
-    commands.insert_resource(material::build(&defs.materials, &conditions.weather, &defs.weather, place, bc, used.as_ref(), &mut images, &mut materials));
+    let mut used: std::collections::BTreeSet<&str> = chunks.0.iter().map(|c| c.row.as_str()).collect();
+    if detail.tiers {
+        used.insert("marking");
+        if let Ok((grass_row, _)) = defs.materials.row(&defs.flora.grass.material) {
+            used.insert(grass_row);
+        }
+    }
+    commands.insert_resource(material::build(&defs.materials, &conditions.weather, &defs.weather, place, bc, &used, &mut images, &mut materials));
 }

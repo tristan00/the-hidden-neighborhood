@@ -271,12 +271,57 @@ pub fn rings_of(m: &MultiPolygon) -> Rings {
     };
     let self_crosses = |v: &[[f64; 2]]| -> bool {
         let n = v.len().saturating_sub(1);
-        (0..n).any(|i| {
-            let (a, b) = (P { x: v[i][0], y: v[i][1] }, P { x: v[i + 1][0], y: v[i + 1][1] });
-            (i + 2..n).any(|j| {
-                !(i == 0 && j == n - 1) && seg_cross(a, b, P { x: v[j][0], y: v[j][1] }, P { x: v[j + 1][0], y: v[j + 1][1] }).is_some()
+        if n < 4 {
+            return false;
+        }
+        if n <= 32 {
+            return (0..n).any(|i| {
+                let (ax0, ay0, ax1, ay1) = (v[i][0].min(v[i + 1][0]), v[i][1].min(v[i + 1][1]), v[i][0].max(v[i + 1][0]), v[i][1].max(v[i + 1][1]));
+                let (a, b) = (P { x: v[i][0], y: v[i][1] }, P { x: v[i + 1][0], y: v[i + 1][1] });
+                (i + 2..n).any(|j| {
+                    if i == 0 && j == n - 1 {
+                        return false;
+                    }
+                    let (bx0, bx1) = (v[j][0].min(v[j + 1][0]), v[j][0].max(v[j + 1][0]));
+                    if bx0 > ax1 || bx1 < ax0 {
+                        return false;
+                    }
+                    let (by0, by1) = (v[j][1].min(v[j + 1][1]), v[j][1].max(v[j + 1][1]));
+                    if by0 > ay1 || by1 < ay0 {
+                        return false;
+                    }
+                    seg_cross(a, b, P { x: v[j][0], y: v[j][1] }, P { x: v[j + 1][0], y: v[j + 1][1] }).is_some()
+                })
+            });
+        }
+        // sweep-line on x-sorted segment AABBs: O(n log n) instead of O(n^2) on complex union rings
+        let mut segs: Vec<(f64, f64, f64, f64, usize)> = (0..n)
+            .map(|i| {
+                let (p0, p1) = (v[i], v[i + 1]);
+                (p0[0].min(p1[0]), p0[0].max(p1[0]), p0[1].min(p1[1]), p0[1].max(p1[1]), i)
             })
-        })
+            .collect();
+        segs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for a_idx in 0..segs.len() {
+            let (_, ax1, ay0, ay1, i) = segs[a_idx];
+            let (pa, pb) = (P { x: v[i][0], y: v[i][1] }, P { x: v[i + 1][0], y: v[i + 1][1] });
+            for &(bx0, _, by0, by1, j) in &segs[a_idx + 1..] {
+                if bx0 > ax1 {
+                    break;
+                }
+                if by0 > ay1 || by1 < ay0 {
+                    continue;
+                }
+                let diff = i.abs_diff(j);
+                if diff <= 1 || diff == n - 1 {
+                    continue;
+                }
+                if seg_cross(pa, pb, P { x: v[j][0], y: v[j][1] }, P { x: v[j + 1][0], y: v[j + 1][1] }).is_some() {
+                    return true;
+                }
+            }
+        }
+        false
     };
     let to_ls = |v: &[[f64; 2]]| LineString::new(v.iter().map(|q| P { x: q[0], y: q[1] }).collect());
     // exteriors counter-clockwise, holes clockwise: readers group holes by orientation

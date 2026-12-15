@@ -55,15 +55,25 @@ pub fn seg_closest(p: Pt, a: Pt, b: Pt) -> (Pt, f64) {
 }
 
 /// where segments a-b and c-d cross, as shares along each
+#[inline]
 pub fn seg_cross(a: Pt, b: Pt, c: Pt, d: Pt) -> Option<(f64, f64)> {
     let (r, s) = (sub(b, a), sub(d, c));
     let den = cross(r, s);
     if den == 0.0 {
         return None;
     }
-    let t = cross(sub(c, a), s) / den;
-    let u = cross(sub(c, a), r) / den;
-    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some((t, u))
+    let ca = sub(c, a);
+    let tn = cross(ca, s);
+    let un = cross(ca, r);
+    if den > 0.0 {
+        if tn < 0.0 || tn > den || un < 0.0 || un > den {
+            return None;
+        }
+    } else if tn > 0.0 || tn < den || un > 0.0 || un < den {
+        return None;
+    }
+    let inv = 1.0 / den;
+    Some((tn * inv, un * inv))
 }
 
 /// even-odd point in ring (the ring need not repeat its first point)
@@ -85,12 +95,14 @@ pub fn ring_closest(p: Pt, ring: &[Pt]) -> (Pt, f64, usize) {
     let mut best = (p, f64::MAX, 0);
     for i in 0..n {
         let (q, _) = seg_closest(p, ring[i], ring[(i + 1) % n]);
-        let d = dist(p, q);
-        if d < best.1 {
-            best = (q, d, i);
+        let dx = p[0] - q[0];
+        let dy = p[1] - q[1];
+        let d2 = dx * dx + dy * dy;
+        if d2 < best.1 {
+            best = (q, d2, i);
         }
     }
-    best
+    (best.0, if best.1 == f64::MAX { f64::MAX } else { best.1.sqrt() }, best.2)
 }
 
 /// the closest point on an open line
@@ -98,12 +110,14 @@ pub fn line_closest(p: Pt, l: &[Pt]) -> (Pt, f64) {
     let mut best = (l.first().copied().unwrap_or(p), f64::MAX);
     for s in l.windows(2) {
         let (q, _) = seg_closest(p, s[0], s[1]);
-        let d = dist(p, q);
-        if d < best.1 {
-            best = (q, d);
+        let dx = p[0] - q[0];
+        let dy = p[1] - q[1];
+        let d2 = dx * dx + dy * dy;
+        if d2 < best.1 {
+            best = (q, d2);
         }
     }
-    best
+    (best.0, if best.1 == f64::MAX { f64::MAX } else { best.1.sqrt() })
 }
 
 pub fn line_length(l: &[Pt]) -> f64 {

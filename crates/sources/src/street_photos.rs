@@ -110,15 +110,20 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         return Ok(Got::Nothing("no picture outside the check's box on a day apart from its photos".into()));
     }
     let mut todo = vec![];
+    let mut to_dl = vec![];
     for (pic, _) in kept.iter() {
         let img = cache.join(format!("{}.jpg", net::hash8(&pic.id)));
         let read = cache.join(format!("{}.json", net::hash8(&pic.id)));
         if !read.exists() {
+            to_dl.push((pic.url.clone(), img.clone()));
             todo.push((img, read));
         }
     }
-    for res in kept.net_map(|(pic, _)| net::download(&pic.url, &cache.join(format!("{}.jpg", net::hash8(&pic.id))))) {
-        res?;
+    let all_hit = todo.is_empty();
+    if !to_dl.is_empty() {
+        for res in to_dl.net_map(|(url, img)| net::download(url, img)) {
+            res?;
+        }
     }
     if !todo.is_empty() {
         sources_core::python::ensure(&p.python, &p.packages)?;
@@ -141,5 +146,5 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         claims.push(Claim { source: m.id.clone(), unit: m.id.clone(), fid: id, kind: "street_photo".into(), geom: Geom::Point(geo::Coord { x: q[0], y: q[1] }), attrs, priority: m.priority, attrs_only: false });
     }
     let n = claims.len();
-    Ok(Got::Claims(claims, false, format!("{n} pictures read outside the check's box, on days apart from its photos")))
+    Ok(Got::Claims(claims, all_hit, format!("{n} pictures read outside the check's box, on days apart from its photos")))
 }

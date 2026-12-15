@@ -76,12 +76,25 @@ pub fn join(pieces: &mut Vec<Piece>, hall: &str, roots: &[usize], wid: f64, tol:
     if roots.is_empty() {
         return 0;
     }
-    let meets = |a: &Prep, b: &Prep| shared_prep(a, b, tol).is_some_and(|(l, _)| l >= wid);
-    let touches = |a: &Prep, b: &Prep| shared_prep(a, b, tol).is_some_and(|(l, _)| l > tol * 0.5);
     let mut prep: Vec<Prep> = pieces.iter().map(|pc| Prep::of(&pc.poly, tol)).collect();
     let n0 = pieces.len();
-    let mut adj: Vec<Vec<usize>> = (0..n0).map(|i| (0..n0).filter(|&j| j != i && meets(&prep[i], &prep[j])).collect()).collect();
-    let mut touch_adj: Vec<Vec<usize>> = (0..n0).map(|i| (0..n0).filter(|&j| j != i && touches(&prep[i], &prep[j])).collect()).collect();
+    let mut adj: Vec<Vec<usize>> = vec![vec![]; n0];
+    let mut touch_adj: Vec<Vec<usize>> = vec![vec![]; n0];
+    let touch_min = tol * 0.5;
+    for i in 0..n0 {
+        for j in (i + 1)..n0 {
+            if let Some((l, _)) = shared_prep(&prep[i], &prep[j], tol) {
+                if l >= wid {
+                    adj[i].push(j);
+                    adj[j].push(i);
+                }
+                if l > touch_min {
+                    touch_adj[i].push(j);
+                    touch_adj[j].push(i);
+                }
+            }
+        }
+    }
     let mut stuck = 0;
     let mut skip: Vec<bool> = vec![];
     let mut tried_pinch: HashSet<(usize, usize)> = HashSet::new();
@@ -256,22 +269,38 @@ pub fn join(pieces: &mut Vec<Piece>, hall: &str, roots: &[usize], wid: f64, tol:
         let nn = pieces.len();
         for i in 0..nn {
             if dirty.contains(&i) {
-                adj[i] = (0..nn).filter(|&j| j != i && meets(&prep[i], &prep[j])).collect();
-                touch_adj[i] = (0..nn).filter(|&j| j != i && touches(&prep[i], &prep[j])).collect();
+                adj[i].clear();
+                touch_adj[i].clear();
             } else {
                 adj[i].retain(|j| !dirty.contains(j));
                 touch_adj[i].retain(|j| !dirty.contains(j));
-                for &j in &dirty {
-                    if meets(&prep[i], &prep[j]) {
+            }
+        }
+        let dirty_sorted: Vec<usize> = {
+            let mut v: Vec<usize> = dirty.iter().copied().collect();
+            v.sort_unstable();
+            v
+        };
+        for &i in &dirty_sorted {
+            for j in 0..nn {
+                if j == i || (dirty.contains(&j) && j < i) {
+                    continue;
+                }
+                if let Some((l, _)) = shared_prep(&prep[i], &prep[j], tol) {
+                    if l >= wid {
                         adj[i].push(j);
+                        adj[j].push(i);
                     }
-                    if touches(&prep[i], &prep[j]) {
+                    if l > touch_min {
                         touch_adj[i].push(j);
+                        touch_adj[j].push(i);
                     }
                 }
-                adj[i].sort_unstable();
-                touch_adj[i].sort_unstable();
             }
+        }
+        for i in 0..nn {
+            adj[i].sort_unstable();
+            touch_adj[i].sort_unstable();
         }
         if was_pinch {
             let now_reached = shared_halls_reached(pieces, &adj, roots);

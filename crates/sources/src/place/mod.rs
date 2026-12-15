@@ -62,9 +62,27 @@ pub fn fetch(m: &Manifest, proj: &Proj, _half: f64, given: &[Claim]) -> Result<G
         a.insert(k.to_string(), v);
         a.insert(format!("{k}_source"), json!(src));
     };
-    let (zone, hit, by) = tz::zone_at(&p.time_zone, lat, lon, &dir)?;
+    // fetch time zone + TZif rules and Wikidata driving side in parallel
+    let (tz_res, side_res) = std::thread::scope(|s| {
+        let tz_h = s.spawn(|| -> Result<(String, bool, &tz::ZoneParams, Vec<u8>, bool)> {
+            let (zone, hit, by) = tz::zone_at(&p.time_zone, lat, lon, &dir)?;
+            let (bytes, hit2) = tz::tzif(&p.tz_rules, &zone, &dir)?;
+            Ok((zone, hit, by, bytes, hit2))
+        });
+        let side_h = s.spawn(|| -> Result<Option<(String, Vec<BTreeMap<String, Value>>, bool)>> {
+            // the ISO 3166-1 alpha-3 code the Wikidata query is asked with (no branch on which it is)
+            match countries::at(lat, lon)? {
+                Some(c) => {
+                    let (rows, h) = wikidata::sparql(&p.driving_side.endpoints, &p.driving_side.query.replace("{country}", &c), &dir)?;
+                    Ok(Some((c, rows, h)))
+                }
+                None => Ok(None),
+            }
+        });
+        (tz_h.join().expect("tz thread panicked"), side_h.join().expect("driving_side thread panicked"))
+    });
+    let (zone, hit, by, bytes, hit2) = tz_res?;
     set(&mut a, "time_zone", json!(zone), &by.name);
-    let (bytes, hit2) = tz::tzif(&p.tz_rules, &zone, &dir)?;
     for (k, v) in tz::facts(&zone, &bytes, tz::this_year()?)? {
         set(&mut a, &k, v, &p.tz_rules.name);
     }
@@ -72,11 +90,8 @@ pub fn fetch(m: &Manifest, proj: &Proj, _half: f64, given: &[Claim]) -> Result<G
         missing.push(format!("no daylight saving time in {zone} this year"));
     }
     let mut hit3 = true;
-    // the ISO 3166-1 alpha-3 code the Wikidata query is asked with (no branch on which it is)
-    let iso = countries::at(lat, lon)?;
-    match iso {
-        Some(c) => {
-            let (rows, h) = wikidata::sparql(&p.driving_side.endpoints, &p.driving_side.query.replace("{country}", &c), &dir)?;
+    match side_res? {
+        Some((c, rows, h)) => {
             hit3 = h;
             match side_of(&p.driving_side, &rows) {
                 Some(s) => set(&mut a, "driving_side", json!(s), &format!("{} ({c})", p.driving_side.name)),

@@ -123,21 +123,39 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
             Shape::Line
         }
         "tree" => {
-            let lot_rings: Vec<_> = m.lots.iter().filter_map(|l| poly_rings(&l.rings)).collect();
-            let surf_rings: Vec<_> = m.surfaces.iter().filter_map(|s| poly_rings(&s.rings).map(|p| (p, s.kind.as_str()))).collect();
+            let need_lot = a.need_tags || a.when.is_some_and(|w| w.contains_key("on_lot"));
+            let need_ground = a.need_tags || a.when.is_some_and(|w| w.contains_key("ground"));
+            let lot_rings: Vec<_> = if need_lot { m.lots.iter().filter_map(|l| poly_rings(&l.rings)).collect() } else { vec![] };
+            let surf_rings: Vec<_> = if need_ground { m.surfaces.iter().filter_map(|s| poly_rings(&s.rings).map(|p| (p, s.kind.as_str()))).collect() } else { vec![] };
             for (i, t) in m.trees.iter().enumerate() {
+                if !a.allows("leaf_cycle", &t.leaf_cycle) || !a.allows("leaf", &t.leaf) || !a.allows("genus", &t.genus) {
+                    continue;
+                }
                 let q = p(t.p);
-                let on_lot = lot_rings.iter().any(|(lo, hi, r, h)| in_bb(q, *lo, *hi) && in_rings(q, r, h));
-                let ground = surf_rings.iter().rev().find(|((lo, hi, r, h), _)| in_bb(q, *lo, *hi) && in_rings(q, r, h)).map(|(_, k)| (*k).to_string()).unwrap_or_default();
-                list.push(
-                    Site::new(q, P { x: 0.0, y: 1.0 }, i, 1.0)
+                let on_lot = need_lot && lot_rings.iter().any(|(lo, hi, r, h)| in_bb(q, *lo, *hi) && in_rings(q, r, h));
+                let on_lot_str = if on_lot { "yes" } else { "no" };
+                if need_lot && !a.allows("on_lot", on_lot_str) {
+                    continue;
+                }
+                let ground = if need_ground {
+                    surf_rings.iter().rev().find(|((lo, hi, r, h), _)| in_bb(q, *lo, *hi) && in_rings(q, r, h)).map(|(_, k)| *k).unwrap_or("")
+                } else {
+                    ""
+                };
+                if need_ground && !a.allows("ground", ground) {
+                    continue;
+                }
+                let mut site = Site::new(q, P { x: 0.0, y: 1.0 }, i, 1.0);
+                if a.need_tags || a.when.is_some() {
+                    site = site
                         .tag("leaf_cycle", t.leaf_cycle.clone())
                         .tag("leaf", t.leaf.clone())
                         .tag("genus", t.genus.clone())
-                        .tag("on_lot", if on_lot { "yes" } else { "no" })
+                        .tag("on_lot", on_lot_str)
                         .tag("crown", t.crown.to_string())
-                        .tag("ground", ground),
-                );
+                        .tag("ground", ground);
+                }
+                list.push(site);
             }
             Shape::Point
         }

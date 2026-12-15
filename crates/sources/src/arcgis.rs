@@ -561,6 +561,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                 Err(e) => dead.push(format!("{e:#}")),
             }
         }
+        let layers: Vec<Layer> = layers.into_iter().filter(|l| can_satisfy_values(&p, l)).collect();
         let counts: Vec<Result<u64>> = layers.net_map(|l| count(l, bbox, &m.id));
         let mut ranked: Vec<(u64, Layer)> = vec![];
         for (l, c) in layers.into_iter().zip(counts) {

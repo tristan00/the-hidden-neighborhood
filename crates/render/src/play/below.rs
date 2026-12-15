@@ -202,7 +202,17 @@ pub fn below(play: &Play, d: &BelowDef) -> Option<([f64; 2], f64, bool)> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn draw(mut commands: Commands, play: Res<Play>, defs: Res<Defs>, table: Res<Table>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<World>>, cams: Query<&Transform, (With<Camera3d>, Without<crate::ui::minimap::PlanCamera>)>, mut shown: Local<Shown>) {
+pub fn draw(
+    mut commands: Commands,
+    play: Res<Play>,
+    defs: Res<Defs>,
+    mut table: ResMut<Table>,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<World>>,
+    cams: Query<&Transform, (With<Camera3d>, Without<crate::ui::minimap::PlanCamera>)>,
+    mut shown: Local<Shown>,
+) {
     let d = &defs.below;
     let Some((p, z, under)) = below(&play, d) else { return };
     let key = (under, [(p[0] / d.step).round() as i64, (p[1] / d.step).round() as i64]);
@@ -235,7 +245,15 @@ pub fn draw(mut commands: Commands, play: Res<Play>, defs: Res<Defs>, table: Res
         shown.light = Some(commands.spawn((PointLight { intensity: d.light as f32, range: d.light_range as f32, ..default() }, Transform::from_translation(eye))).id());
     }
     dens(&mut b, &s.map, &s.layer, d, p, under);
-    for piece in b.finish() {
+    let pieces = b.finish();
+    table.ensure(
+        pieces.iter().filter_map(|p| defs.materials.row(&p.material).ok().map(|(r, _)| r)),
+        &defs.materials,
+        &defs.weather,
+        &mut images,
+        &mut materials,
+    );
+    for piece in pieces {
         let Some(mat) = defs.materials.row(&piece.material).ok().and_then(|(r, _)| table.handles.get(r)).cloned() else { continue };
         shown.entities.push(commands.spawn((Mesh3d(meshes.add(crate::stream::dynamic_mesh(piece.mesh, None))), MeshMaterial3d(mat), Transform::default())).id());
     }

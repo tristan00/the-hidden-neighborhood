@@ -39,11 +39,21 @@ impl Frame {
 
 /// every cell whose centre lies inside the rings (holes by the even-odd rule)
 pub fn cells_in(f: &Frame, rings: &[Vec<Pt>], mut each: impl FnMut(usize)) {
-    let ys = rings.iter().flatten().map(|p| p[1]);
-    let (ymin, ymax) = ys.fold((f64::MAX, f64::MIN), |(a, b), y| (a.min(y), b.max(y)));
-    if ymin > ymax {
+    let ring_bounds: Vec<(f64, f64, usize)> = rings
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, r)| {
+            if r.len() < 2 {
+                return None;
+            }
+            let (lo, hi) = r.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p[1]), b.max(p[1])));
+            (lo <= hi).then_some((lo, hi, idx))
+        })
+        .collect();
+    if ring_bounds.is_empty() {
         return;
     }
+    let (ymin, ymax) = ring_bounds.iter().fold((f64::MAX, f64::MIN), |(a, b), &(lo, hi, _)| (a.min(lo), b.max(hi)));
     let j0 = ((ymin - f.y0) / f.cell - 0.5).ceil().max(0.0) as usize;
     let j1 = ((ymax - f.y0) / f.cell - 0.5).floor();
     if j1 < 0.0 {
@@ -54,8 +64,11 @@ pub fn cells_in(f: &Frame, rings: &[Vec<Pt>], mut each: impl FnMut(usize)) {
     for j in j0..=j1 {
         let yc = f.y0 + (j as f64 + 0.5) * f.cell;
         xs.clear();
-        for r in rings {
-            for s in r.windows(2) {
+        for &(lo, hi, idx) in &ring_bounds {
+            if yc < lo || yc > hi {
+                continue;
+            }
+            for s in rings[idx].windows(2) {
                 if (s[0][1] <= yc) != (s[1][1] <= yc) {
                     xs.push(s[0][0] + (yc - s[0][1]) / (s[1][1] - s[0][1]) * (s[1][0] - s[0][0]));
                 }

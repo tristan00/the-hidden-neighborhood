@@ -145,27 +145,40 @@ fn sections(w: &World, lidar: (&Raster, usize), l: &[P], width: f64, d: &Def) ->
 
 /// sea cells: right of the nearest coastline segment
 fn sea(w: &World, lines: &[Vec<P>], cell: f64) -> MultiPolygon {
+    use rayon::prelude::*;
     let segs: Vec<(P, P)> = lines.iter().flat_map(|l| l.windows(2).map(|s| (s[0], s[1]))).collect();
     if segs.is_empty() {
         return gx::empty();
     }
     let n = (2.0 * w.half / cell).ceil() as usize;
     let mut m = map::grid::Mask::empty(n, n, -w.half, -w.half, cell);
-    for j in 0..n {
-        for i in 0..n {
-            let p = P { x: -w.half + (i as f64 + 0.5) * cell, y: -w.half + (j as f64 + 0.5) * cell };
-            let (a, b) = segs.iter().min_by(|x, y| gx::seg_dist(p, x.0, x.1).total_cmp(&gx::seg_dist(p, y.0, y.1))).unwrap();
-            // the side of the nearest point's segment; at a shared vertex the nearer of the two
-            // segments' sides is that of the one the point is more squarely beside
-            m.v[j * n + i] = gx::cross(gx::sub(*b, *a), gx::sub(p, *a)) < 0.0;
+    let half = w.half;
+    m.v.par_chunks_mut(n).enumerate().for_each(|(j, row)| {
+        let y = -half + (j as f64 + 0.5) * cell;
+        for (i, dst) in row.iter_mut().enumerate() {
+            let p = P { x: -half + (i as f64 + 0.5) * cell, y };
+            let mut best_d2 = f64::INFINITY;
+            let mut best = (segs[0].0, segs[0].1);
+            for &(a, b) in &segs {
+                let (dx, dy) = (b.x - a.x, b.y - a.y);
+                let l2 = dx * dx + dy * dy;
+                let t = if l2 > 0.0 { (((p.x - a.x) * dx + (p.y - a.y) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                let (qx, qy) = (a.x + dx * t - p.x, a.y + dy * t - p.y);
+                let d2 = qx * qx + qy * qy;
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    best = (a, b);
+                }
+            }
+            *dst = gx::cross(gx::sub(best.1, best.0), gx::sub(p, best.0)) < 0.0;
         }
-    }
+    });
     m.polys(cell / 2.0)
 }
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("water")?;
-    let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
+    let mut blds_cache: Option<MultiPolygon> = None;
     let lidar_r = w.raster(&d.lidar).cloned();
     let lidar = lidar_r.as_ref().and_then(|r| Some((r, r.band(&d.dtm_band)?)));
     let mut bodies: Vec<(MultiPolygon, String, Option<f64>, &str, String, bool)> = vec![];
@@ -176,8 +189,9 @@ pub fn run(w: &mut World) -> Result<()> {
             if !m.intersects(&w.bounds) || !a.when.iter().all(|(k, p)| matches(c.s(k), p)) {
                 continue;
             }
+            let blds = blds_cache.get_or_insert_with(|| gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>()));
             let kind = c.s(&a.kind_attr).unwrap_or(&a.water).to_string();
-            bodies.push((gx::minus(m, &blds), kind, None, "shore", c.source.clone(), false));
+            bodies.push((gx::minus(m, blds), kind, None, "shore", c.source.clone(), false));
         }
     }
     let mapped_areas = bodies.len();
@@ -228,37 +242,40 @@ pub fn run(w: &mut World) -> Result<()> {
         if let Some(db) = r.band(&d.density_band) {
             let empty: Vec<bool> = (0..r.w * r.h).map(|i| r.data[db].get(i) <= 0.0).collect();
             let open = crate::plants::morph(&crate::plants::morph(&empty, r.w, r.h, d.open_cells, false), r.w, r.h, d.open_cells, true);
-            let taken = gx::union_all(&[blds.clone(), w.net.carriage.clone(), gx::union_all(&bodies.iter().map(|b| b.0.clone()).collect::<Vec<_>>())]);
-            let px = r.pixel_m();
-            let mut cells = vec![];
-            for (i, o) in open.iter().enumerate() {
-                if *o {
-                    let p = r.at_px((i % r.w) as f64, (i / r.w) as f64);
-                    if w.in_bounds(p) && !taken.contains(&geo::Point(p)) {
-                        cells.push(p);
-                    }
-                }
-            }
-            if !cells.is_empty() {
-                let n = (2.0 * w.half / px).ceil() as usize;
-                let mut m = map::grid::Mask::empty(n, n, -w.half, -w.half, px);
-                for p in cells {
-                    let (i, j) = (((p.x + w.half) / px) as usize, ((p.y + w.half) / px) as usize);
-                    m.v[j.min(n - 1) * n + i.min(n - 1)] = true;
-                }
-                let cover = w.cover.as_ref().filter(|c| c.layers.contains_key(&d.imagery_layer));
-                for poly in m.polys(px / 2.0).0 {
-                    if poly.unsigned_area() < d.min_area {
-                        continue;
-                    }
-                    let poly = gx::mp(poly);
-                    match cover.map(|c| c.shares(&poly).0.get(&d.imagery_class).copied().unwrap_or(0.0)) {
-                        Some(s) if s >= 0.5 => {
-                            unseen += 1;
-                            bodies.push((poly, "water".into(), None, "shore", d.lidar.clone(), false));
+            if open.iter().any(|&o| o) {
+                let blds = blds_cache.get_or_insert_with(|| gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>()));
+                let taken = gx::union_all(&[blds.clone(), w.net.carriage.clone(), gx::union_all(&bodies.iter().map(|b| b.0.clone()).collect::<Vec<_>>())]);
+                let px = r.pixel_m();
+                let mut cells = vec![];
+                for (i, o) in open.iter().enumerate() {
+                    if *o {
+                        let p = r.at_px((i % r.w) as f64, (i / r.w) as f64);
+                        if w.in_bounds(p) && !taken.contains(&geo::Point(p)) {
+                            cells.push(p);
                         }
-                        Some(_) => dry += 1,
-                        None => unconfirmed += 1,
+                    }
+                }
+                if !cells.is_empty() {
+                    let n = (2.0 * w.half / px).ceil() as usize;
+                    let mut m = map::grid::Mask::empty(n, n, -w.half, -w.half, px);
+                    for p in cells {
+                        let (i, j) = (((p.x + w.half) / px) as usize, ((p.y + w.half) / px) as usize);
+                        m.v[j.min(n - 1) * n + i.min(n - 1)] = true;
+                    }
+                    let cover = w.cover.as_ref().filter(|c| c.layers.contains_key(&d.imagery_layer));
+                    for poly in m.polys(px / 2.0).0 {
+                        if poly.unsigned_area() < d.min_area {
+                            continue;
+                        }
+                        let poly = gx::mp(poly);
+                        match cover.map(|c| c.shares(&poly).0.get(&d.imagery_class).copied().unwrap_or(0.0)) {
+                            Some(s) if s >= 0.5 => {
+                                unseen += 1;
+                                bodies.push((poly, "water".into(), None, "shore", d.lidar.clone(), false));
+                            }
+                            Some(_) => dry += 1,
+                            None => unconfirmed += 1,
+                        }
                     }
                 }
             }

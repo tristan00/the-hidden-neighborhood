@@ -64,14 +64,30 @@ impl Shown {
     }
 }
 
-/// the pieces handed to entities: an entity per piece kept from frame to frame, its mesh replaced
-/// without vertex-dedup hashing or compression; material only re-inserted when it actually changes
-fn show(commands: &mut Commands, meshes: &mut Assets<Mesh>, table: &Table, defs: &crate::defs::Defs, parts: &mut Vec<(Entity, Handle<Mesh>, Handle<crate::material::World>)>, pieces: Vec<render_kit::Piece>) {
+/// the built GPU meshes handed to entities: an entity per piece kept from frame to frame, its mesh
+/// replaced in place; material only re-inserted when it actually changes
+#[allow(clippy::too_many_arguments)]
+fn show(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    table: &mut Table,
+    images: &mut Assets<Image>,
+    materials: &mut Assets<crate::material::World>,
+    defs: &crate::defs::Defs,
+    parts: &mut Vec<(Entity, Handle<Mesh>, Handle<crate::material::World>)>,
+    built: Vec<(String, Mesh)>,
+) {
+    table.ensure(
+        built.iter().filter_map(|(mat, _)| defs.materials.row(mat).ok().map(|(r, _)| r)),
+        &defs.materials,
+        &defs.weather,
+        images,
+        materials,
+    );
     let mut k = 0;
-    for p in pieces {
-        let Ok((row, _)) = defs.materials.row(&p.material) else { continue };
+    for (mat_name, mesh) in built {
+        let Ok((row, _)) = defs.materials.row(&mat_name) else { continue };
         let Some(material) = table.handles.get(row) else { continue };
-        let mesh = stream::dynamic_mesh(p.mesh, None);
         if let Some((e, h, cur_mat)) = parts.get_mut(k) {
             let _ = meshes.insert(h.id(), mesh);
             if *cur_mat != *material {
@@ -109,7 +125,18 @@ fn rings(at: [f64; 3], entered: f64, now: f64, d: &super::PlayDef) -> Vec<render
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<Time<Real>>, defs: Res<crate::defs::Defs>, table: Res<Table>, mut meshes: ResMut<Assets<Mesh>>, mut shown: ResMut<Shown>) {
+pub fn draw(
+    mut commands: Commands,
+    play: Res<Play>,
+    view: Res<View>,
+    time: Res<Time<Real>>,
+    defs: Res<crate::defs::Defs>,
+    mut table: ResMut<Table>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<crate::material::World>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut shown: ResMut<Shown>,
+) {
     let dt = time.delta_secs_f64();
     let sim = &play.rec.sim;
     let now = sim.now();
@@ -121,6 +148,19 @@ pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<
     let shown = &mut *shown;
     shown.frame = shown.frame.wrapping_add(1);
     let frame = shown.frame;
+    struct Job {
+        id: u32,
+        body: Body,
+        motion: Motion,
+        swimming: bool,
+        is_still: bool,
+        followed: Option<([f64; 3], f64)>,
+        pose_str: String,
+        prop_str: String,
+        rate: f64,
+        first_pose: bool,
+    }
+    let mut jobs: Vec<Job> = Vec::new();
     for a in &sim.agents {
         if !a.present || a.sheltered || Some(a.id) == first_person_id {
             continue;
@@ -176,7 +216,7 @@ pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<
         if is_still && followed.is_none() {
             continue;
         }
-        let mut m = Motion {
+        let m = Motion {
             kind: ab.t.kind.clone(),
             seed: a.seed,
             age_years: ab.t.age,
@@ -191,25 +231,65 @@ pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<
             prop: prop_str.into(),
             time: now,
         };
-        if rebuild {
+        let body = if rebuild {
             let Ok(fig) = Figure::new(&m.spec(), &play.weather, level) else { continue };
             let old = shown.bodies.remove(&a.id);
             let (anim, track, parts) = old.map_or_else(|| (Animator::default(), Track::default(), vec![]), |b| (b.anim, b.track, b.parts));
-            shown.bodies.insert(a.id, Body { fig, reach: level.distance, anim, track, posed: f64::MIN, swam: None, seen_frame: frame, last_static: None, parts });
+            Body { fig, reach: level.distance, anim, track, posed: f64::MIN, swam: None, seen_frame: frame, last_static: None, parts }
+        } else {
+            let Some(b) = shown.bodies.remove(&a.id) else { continue };
+            b
+        };
+        jobs.push(Job {
+            id: a.id,
+            body,
+            motion: m,
+            swimming,
+            is_still,
+            followed,
+            pose_str: pose_str.to_string(),
+            prop_str: prop_str.to_string(),
+            rate: level.rate,
+            first_pose: rebuild,
+        });
+    }
+    let play_def = &defs.play;
+    let run_job = |mut job: Job| -> (u32, Body, Option<Vec<(String, Mesh)>>) {
+        job.body.seen_frame = frame;
+        let (at, yaw) = job.followed.unwrap_or_else(|| job.body.track.follow(job.motion.position, job.motion.yaw, dt));
+        (job.motion.position, job.motion.yaw) = (at, yaw);
+        // stagger initial pose phase by agent id so bodies at the same LOD tier spread across frames
+        // instead of thundering-herding on synchronized ticks
+        let phase = if job.first_pose && job.rate > 0.0 {
+            ((job.id as f64 * 0.618_033_988_749_895).fract()) / job.rate
+        } else {
+            0.0
+        };
+        job.body.posed = now - phase;
+        job.body.last_static = job.is_still.then(|| (at, yaw, job.pose_str, job.prop_str));
+        let built = match job.body.anim.step(&job.body.fig, &job.motion, &ground).and_then(|pose| job.body.fig.draw(&pose)) {
+            Ok(mut pieces) => {
+                job.body.swam = if job.swimming { Some(job.body.swam.unwrap_or(now)) } else { None };
+                if let Some(entered) = job.body.swam {
+                    pieces.extend(rings(at, entered, now, play_def));
+                }
+                Some(pieces.into_iter().map(|p| (p.material, stream::dynamic_mesh(p.mesh, None))).collect())
+            }
+            Err(_) => None,
+        };
+        (job.id, job.body, built)
+    };
+    let finished: Vec<(u32, Body, Option<Vec<(String, Mesh)>>)> = if jobs.len() >= 2 {
+        use rayon::prelude::*;
+        jobs.into_par_iter().map(run_job).collect()
+    } else {
+        jobs.into_iter().map(run_job).collect()
+    };
+    for (id, mut body, built) in finished {
+        if let Some(built) = built {
+            show(&mut commands, &mut meshes, &mut table, &mut images, &mut materials, &defs, &mut body.parts, built);
         }
-        let Some(b) = shown.bodies.get_mut(&a.id) else { continue };
-        b.seen_frame = frame;
-        let (at, yaw) = followed.unwrap_or_else(|| b.track.follow(pos, ab.yaw, dt));
-        (m.position, m.yaw) = (at, yaw);
-        b.posed = now;
-        b.last_static = is_still.then(|| (at, yaw, pose_str.to_string(), prop_str.to_string()));
-        let Ok(pose) = b.anim.step(&b.fig, &m, &ground) else { continue };
-        let Ok(mut pieces) = b.fig.draw(&pose) else { continue };
-        b.swam = if swimming { Some(b.swam.unwrap_or(now)) } else { None };
-        if let Some(entered) = b.swam {
-            pieces.extend(rings(at, entered, now, &defs.play));
-        }
-        show(&mut commands, &mut meshes, &table, &defs, &mut b.parts, pieces);
+        shown.bodies.insert(id, body);
     }
     shown.bodies.retain(|_, b| {
         let keep = b.seen_frame == frame;
@@ -229,7 +309,9 @@ pub fn traffic(
     mut commands: Commands,
     play: Res<Play>,
     defs: Res<crate::defs::Defs>,
-    table: Res<Table>,
+    mut table: ResMut<Table>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<crate::material::World>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut shown: ResMut<Shown>,
     mut transforms: Query<&mut Transform>,
@@ -283,7 +365,15 @@ pub fn traffic(
         let parts = shown.traffic_models.entry(model_key).or_insert_with(|| {
             let mut b = render_kit::Builder::new(None);
             render_things::vehicle::draw(&mut b, &[d.of_slot(kind.size, slot)], d);
-            b.finish()
+            let built = b.finish();
+            table.ensure(
+                built.iter().filter_map(|p| defs.materials.row(&p.material).ok().map(|(r, _)| r)),
+                &defs.materials,
+                &defs.weather,
+                &mut images,
+                &mut materials,
+            );
+            built
                 .into_iter()
                 .filter_map(|p| {
                     let (row, _) = defs.materials.row(&p.material).ok()?;
@@ -351,7 +441,9 @@ pub fn things(
     play: Res<Play>,
     view: Res<View>,
     defs: Res<crate::defs::Defs>,
-    table: Res<Table>,
+    mut table: ResMut<Table>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<crate::material::World>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut shown: ResMut<Shown>,
     mut kit: Local<Option<&'static render_things::Kit>>,
@@ -424,6 +516,13 @@ pub fn things(
                 }
                 let ents: Vec<Entity> = if let Some(i) = prop {
                     let Ok(pieces) = render_things::prop_in_state(map, i, k, grid.as_ref(), now.0, now.1) else { continue };
+                    table.ensure(
+                        pieces.iter().filter_map(|p| defs.materials.row(&p.material).ok().map(|(r, _)| r)),
+                        &defs.materials,
+                        &defs.weather,
+                        &mut images,
+                        &mut materials,
+                    );
                     pieces
                         .into_iter()
                         .filter_map(|p| {
@@ -437,6 +536,13 @@ pub fn things(
                     let model_key = (r.to_string(), now.0, now.1);
                     let parts = shown.thing_models.entry(model_key).or_insert_with(|| {
                         let Ok(pieces) = render_things::thing_in_state(r, [0.0, 0.0], Some([0.0, 1.0]), k, None, now.0, now.1) else { return vec![] };
+                        table.ensure(
+                            pieces.iter().filter_map(|p| defs.materials.row(&p.material).ok().map(|(r, _)| r)),
+                            &defs.materials,
+                            &defs.weather,
+                            &mut images,
+                            &mut materials,
+                        );
                         pieces
                             .into_iter()
                             .filter_map(|p| {

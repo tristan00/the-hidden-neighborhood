@@ -133,6 +133,96 @@ impl Builder {
         self.tri(a, c, d, paint);
     }
 
+    /// emit the smooth terrain square `[-half, half]^2` directly from the height grid without
+    /// running Sutherland-Hodgman clipping or repeated per-vertex normal interpolation over
+    /// tens of thousands of interior cells
+    pub fn ground_square(&mut self, half: f64, paint: &Paint) {
+        let Some(g) = self.ground.clone() else {
+            self.quad([-half, -half, 0.0], [half, -half, 0.0], [half, half, 0.0], [-half, half, 0.0], paint);
+            return;
+        };
+        if g.nx < 2 || g.ny < 2 {
+            self.quad([-half, -half, 0.0], [half, -half, 0.0], [half, half, 0.0], [-half, half, 0.0], paint);
+            return;
+        }
+        let cell = g.cell;
+        let i0 = ((-half - g.x0) / cell).floor().max(0.0) as usize;
+        let j0 = ((-half - g.y0) / cell).floor().max(0.0) as usize;
+        let i1 = (((half - g.x0) / cell).ceil().max(0.0) as usize).min(g.nx - 1);
+        let j1 = (((half - g.y0) / cell).ceil().max(0.0) as usize).min(g.ny - 1);
+        if i0 >= i1 || j0 >= j1 {
+            return;
+        }
+        // precompute unit vertex normals once for the covered grid nodes
+        let gw = i1 - i0 + 1;
+        let gh = j1 - j0 + 1;
+        let mut normals = vec![[0.0f64; 3]; gw * gh];
+        let z_at = |a: usize, b: usize| g.z[b.min(g.ny - 1) * g.nx + a.min(g.nx - 1)] as f64;
+        for dj in 0..gh {
+            let j = j0 + dj;
+            let (b0, b1) = (j.saturating_sub(1), (j + 1).min(g.ny - 1));
+            let inv_dy = 1.0 / ((b1 - b0) as f64 * cell).max(f64::MIN_POSITIVE);
+            let row = dj * gw;
+            for di in 0..gw {
+                let i = i0 + di;
+                let (a0, a1) = (i.saturating_sub(1), (i + 1).min(g.nx - 1));
+                let inv_dx = 1.0 / ((a1 - a0) as f64 * cell).max(f64::MIN_POSITIVE);
+                let gx = (z_at(a1, j) - z_at(a0, j)) * inv_dx;
+                let gy = (z_at(i, b1) - z_at(i, b0)) * inv_dy;
+                let inv_l = 1.0 / (gx * gx + gy * gy + 1.0).sqrt();
+                normals[row + di] = [-gx * inv_l, -gy * inv_l, inv_l];
+            }
+        }
+        let idx = self.mesh_idx(&paint.material);
+        let mesh = &mut self.meshes[idx].1;
+        let col = paint.colour;
+        let est_verts = (i1 - i0) * (j1 - j0) * 6;
+        mesh.positions.reserve(est_verts);
+        mesh.normals.reserve(est_verts);
+        mesh.uvs.reserve(est_verts);
+        mesh.colours.reserve(est_verts);
+        mesh.wear.reserve(est_verts);
+        for j in j0..j1 {
+            let ya = g.y0 + j as f64 * cell;
+            let yb = ya + cell;
+            let y_in = ya >= -half && yb <= half;
+            let nr0 = (j - j0) * gw;
+            let nr1 = nr0 + gw;
+            let zr0 = j * g.nx;
+            let zr1 = zr0 + g.nx;
+            for i in i0..i1 {
+                let xa = g.x0 + i as f64 * cell;
+                let xb = xa + cell;
+                if y_in && xa >= -half && xb <= half {
+                    let di = i - i0;
+                    let p00 = [xa, ya, g.z[zr0 + i] as f64];
+                    let p10 = [xb, ya, g.z[zr0 + i + 1] as f64];
+                    let p11 = [xb, yb, g.z[zr1 + i + 1] as f64];
+                    let p01 = [xa, yb, g.z[zr1 + i] as f64];
+                    let n00 = normals[nr0 + di];
+                    let n10 = normals[nr0 + di + 1];
+                    let n11 = normals[nr1 + di + 1];
+                    let n01 = normals[nr1 + di];
+                    mesh.push_n(p00, p10, p11, Some([n00, n10, n11]), col);
+                    mesh.push_n(p00, p11, p01, Some([n00, n11, n01]), col);
+                } else {
+                    let cx0 = xa.max(-half);
+                    let cx1 = xb.min(half);
+                    let cy0 = ya.max(-half);
+                    let cy1 = yb.min(half);
+                    if cx1 > cx0 && cy1 > cy0 {
+                        let a = [cx0, cy0, 0.0];
+                        let b = [cx1, cy0, 0.0];
+                        let c = [cx1, cy1, 0.0];
+                        let d = [cx0, cy1, 0.0];
+                        g.drape(a, b, c, &mut |p, q, r| mesh.push_n(p, q, r, Some([g.normal([p[0], p[1]]), g.normal([q[0], q[1]]), g.normal([r[0], r[1]])]), col));
+                        g.drape(a, c, d, &mut |p, q, r| mesh.push_n(p, q, r, Some([g.normal([p[0], p[1]]), g.normal([q[0], q[1]]), g.normal([r[0], r[1]])]), col));
+                    }
+                }
+            }
+        }
+    }
+
     pub fn quad_n(&mut self, a: P3, b: P3, c: P3, d: P3, normals: [P3; 4], paint: &Paint) {
         self.tri_n(a, b, c, Some([normals[0], normals[1], normals[2]]), paint);
         self.tri_n(a, c, d, Some([normals[0], normals[2], normals[3]]), paint);
