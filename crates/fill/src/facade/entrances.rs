@@ -13,6 +13,10 @@ use map::schema::{Door, Map, Pt};
 pub struct Ground<'a> {
     pub runs: Vec<Run<'a>>,
     open: Vec<bool>,
+    /// whether the run's midpoint and front clearance lie inside the map square
+    inside_map: Vec<bool>,
+    /// indices of outer rings (non-hole rings) on the ground body
+    outer_rings: Vec<usize>,
 }
 
 /// whether segment p-q crosses any barrier in `map` outside its gate spans
@@ -39,11 +43,25 @@ impl<'a> Ground<'a> {
         let runs = walls::runs(body, spec.run_turn);
         let clear = spec.neighbour.door_clearance;
         let eps = 1.0 / map::units::decimal_scale(map::gx::gd().decimals);
+        let half = map.meta.half_size;
+        let is_hole: Vec<bool> = (0..body.rings.len())
+            .map(|ri| {
+                let r = walls::open(&body.rings[ri]);
+                !r.is_empty() && body.rings.iter().enumerate().any(|(j, o)| j != ri && walls::inside(std::slice::from_ref(o), r[0]))
+            })
+            .collect();
+        let outer_rings: Vec<usize> = (0..body.rings.len()).filter(|&ri| !is_hole[ri]).collect();
+        let in_map = |p: Pt, o: Pt| {
+            let far = add(p, mul(o, clear));
+            p[0].abs().max(p[1].abs()) <= half - eps && far[0].abs().max(far[1].abs()) <= half - eps
+        };
+        let mut inside_map = Vec::with_capacity(runs.len());
         let open = runs
             .iter()
             .map(|r| {
                 let (p, ax, o, _, _) = r.at(r.len() / 2.0);
-                if r.ring != 0 {
+                inside_map.push(in_map(p, o));
+                if is_hole.get(r.ring).copied().unwrap_or(true) {
                     return false;
                 }
                 if index.against(bi, body.part, add(p, mul(o, spec.neighbour.party)), body.base, body.base + height) {
@@ -65,7 +83,7 @@ impl<'a> Ground<'a> {
                 true
             })
             .collect();
-        Ground { runs, open }
+        Ground { runs, open, inside_map, outer_rings }
     }
 
     fn fits(&self, k: usize, width: f64, spec: &Spec) -> bool {
@@ -77,17 +95,25 @@ impl<'a> Ground<'a> {
         Door { p, dir: o, width: size.width, height: size.height, kind: size.kind.clone(), inferred: true, filled_by: FILLED_BY.into() }
     }
 
-    /// a door in the middle of the open run facing `target` most squarely
+    /// a door in the middle of the open run facing `target` most squarely (optionally restricted to
+    /// one outer ring), preferring runs whose front clearance lies inside the map square
+    fn facing_ring(&self, spec: &Spec, target: Pt, size: &AddedDoor, sign: f64, ring: Option<usize>) -> Option<Door> {
+        let pick = |only_inside: bool| {
+            (0..self.runs.len())
+                .filter(|&k| self.fits(k, size.width, spec) && ring.is_none_or(|ri| self.runs[k].ring == ri) && (!only_inside || self.inside_map[k]))
+                .map(|k| {
+                    let r = &self.runs[k];
+                    let (p, _, o, _, _) = r.at(r.len() / 2.0);
+                    (k, sign * dot(o, unit(sub(target, p))))
+                })
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(k, _)| self.door(k, self.runs[k].len() / 2.0, size))
+        };
+        pick(true).or_else(|| pick(false))
+    }
+
     fn facing(&self, spec: &Spec, target: Pt, size: &AddedDoor, sign: f64) -> Option<Door> {
-        (0..self.runs.len())
-            .filter(|&k| self.fits(k, size.width, spec))
-            .map(|k| {
-                let r = &self.runs[k];
-                let (p, _, o, _, _) = r.at(r.len() / 2.0);
-                (k, sign * dot(o, unit(sub(target, p))))
-            })
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(k, _)| self.door(k, self.runs[k].len() / 2.0, size))
+        self.facing_ring(spec, target, size, sign, None)
     }
 }
 
@@ -113,11 +139,28 @@ pub fn added(spec: &Spec, map: &Map, bi: usize, g: &Ground, doors: &[Door], back
     let b = &map.buildings[bi];
     let mut out: Vec<Door> = vec![];
     let target = door_target(map, bi);
-    // the door of a building with none
+    // the door of a building with none, plus an entrance for every disconnected outer ring of a
+    // multipolygon building that has no door yet
     if doors.is_empty() {
         let size = spec.added_door.get(&b.class).unwrap_or(&spec.added_door["default"]);
         if let Some(d) = target.and_then(|t| g.facing(spec, t, size, 1.0)) {
             out.push(d);
+        }
+    }
+    if g.outer_rings.len() > 1 {
+        let size = spec.added_door.get(&b.class).unwrap_or(&spec.added_door["default"]);
+        for &ri in &g.outer_rings {
+            let ring_has_door = doors.iter().chain(out.iter()).any(|dr| {
+                b.rings.get(ri).is_some_and(|ring| {
+                    let r = walls::open(ring);
+                    (0..r.len()).any(|i| len(sub(walls::closest(dr.p, r[i], r[(i + 1) % r.len()]).0, dr.p)) <= spec.neighbour.party)
+                })
+            });
+            if !ring_has_door {
+                if let Some(d) = target.and_then(|t| g.facing_ring(spec, t, size, 1.0, Some(ri))) {
+                    out.push(d);
+                }
+            }
         }
     }
     let all = |out: &[Door]| doors.iter().chain(out.iter()).cloned().collect::<Vec<Door>>();
@@ -137,11 +180,12 @@ pub fn added(spec: &Spec, map: &Map, bi: usize, g: &Ground, doors: &[Door], back
             .flat_map(|k| {
                 let l = g.runs[k].len();
                 let m = size.width / 2.0 + spec.pier;
-                [m, l / 2.0, l - m].map(|s| (k, s, len(sub(g.runs[k].at(s).0, first))))
+                let in_map = g.inside_map[k];
+                [m, l / 2.0, l - m].map(|s| (k, s, in_map, len(sub(g.runs[k].at(s).0, first))))
             })
-            .filter(|x| x.2 >= apart)
-            .max_by(|a, b| a.2.total_cmp(&b.2));
-        if let (Some((k, s, _)), false) = (best, r.is_empty()) {
+            .filter(|x| x.3 >= apart)
+            .max_by(|a, b| a.2.cmp(&b.2).then(a.3.total_cmp(&b.3)));
+        if let (Some((k, s, _, _)), false) = (best, r.is_empty()) {
             out.push(g.door(k, s, size));
         }
     }

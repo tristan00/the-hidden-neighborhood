@@ -93,11 +93,15 @@ fn front_clear(w: &World, q: P, n: P, width: f64, clearance: f64, barriers: &gx:
     true
 }
 
-/// nearest point on building `bi`'s outline to `target` whose front clearance is unblocked; falls
-/// back to `on_wall` when every wall is blocked
+/// nearest point on building `bi`'s outline to `target` whose front clearance is unblocked,
+/// preferring walls inside the map square and backed by habitable room depth (not thin wings that
+/// interior opening drops); falls back to `on_wall` when every wall is blocked
 fn clear_wall(w: &World, bi: usize, target: P, width: f64, clearance: f64, barriers: &gx::SegIndex) -> Option<(P, P, f64)> {
     let poly = &w.bld[bi].poly;
-    let mut best: Option<(P, P, f64)> = None;
+    // Rank candidates by (inside_map, deep_enough, -distance): a wall backed by >= 2.8 m inside
+    // the building survives interior wall inset + habitable-width opening.
+    const DEEP_CHECK: f64 = 2.8;
+    let mut best: Option<(bool, bool, P, P, f64)> = None;
     for pg in &poly.0 {
         let pg = geo::Orient::orient(pg, geo::orient::Direction::Default);
         for s in pg.exterior().0.windows(2) {
@@ -106,16 +110,24 @@ fn clear_wall(w: &World, bi: usize, target: P, width: f64, clearance: f64, barri
             let (q, _) = gx::seg_closest(target, s[0], s[1]);
             for cand in [q, gx::lerp(s[0], s[1], 0.5)] {
                 let dd = gx::dist(target, cand);
-                if best.is_some_and(|b| dd >= b.2) {
+                let far = gx::add(cand, gx::mul(n, clearance));
+                let in_map = cand.x.abs().max(cand.y.abs()) <= w.half - 0.1 && far.x.abs().max(far.y.abs()) <= w.half - 0.1;
+                let deep = geo::Contains::contains(poly, &geo::Point(gx::sub(cand, gx::mul(n, DEEP_CHECK * 0.5))))
+                    && geo::Contains::contains(poly, &geo::Point(gx::sub(cand, gx::mul(n, DEEP_CHECK))));
+                let better = match best {
+                    None => true,
+                    Some((bi_in, bi_deep, _, _, bd)) => (in_map, deep) > (bi_in, bi_deep) || ((in_map, deep) == (bi_in, bi_deep) && dd < bd),
+                };
+                if !better {
                     continue;
                 }
                 if front_clear(w, cand, n, width, clearance, barriers) {
-                    best = Some((cand, n, dd));
+                    best = Some((in_map, deep, cand, n, dd));
                 }
             }
         }
     }
-    best.or_else(|| on_wall(poly, target))
+    best.map(|(_, _, q, n, d)| (q, n, d)).or_else(|| on_wall(poly, target))
 }
 
 pub fn run(w: &mut World) -> Result<()> {

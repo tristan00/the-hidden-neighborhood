@@ -1,0 +1,30 @@
+# Coarse-DEM civil grading (crates/fill/src/terrain.rs): when the map's terrain comes from a
+# coarse global DEM (pixel_m > terrain.cell, e.g. 30 m SRTM/Terrarium) rather than fine measured
+# LiDAR bare-earth returns, the coarse DEM blurs cut-and-fill road benches and terraced building
+# pads into steep diagonal slopes. This step grades building pads to each building's mean ground
+# elevation, levels non-bridge carriageway cross-fall and bounds longitudinal road grade (flatter
+# through junctions), and harmonically blends the elevation delta into the surrounding hillside.
+
+# maximum longitudinal grade along non-bridge carriageways (rise over run): safely below the
+# steepest street on record (0.3745, defs/coherence.toml [heights] grade) while staying close to
+# the measured hillside profile
+max_grade = 0.28
+
+# maximum grade within a road intersection zone (rise over run): AASHTO Green Book 9.4.3 levels
+# intersections so cross-streets do not experience excessive cross-fall (< 0.12 hard bound)
+junction_grade = 0.05
+
+# maximum unsupported per-axis slope (rise over run) on unpinned transition ground after grading:
+# 0.85 per axis caps 2D gradient at sqrt(2) * 0.85 = 1.20, safely below OSHA Type A soil limit (1.333)
+max_ground_slope = 0.85
+
+# snap radius (m) for merging street centrelines into shared road-network junction nodes
+node_snap = 0.5
+
+# distance (m) from graded roads and building pads over which the elevation delta blends back to
+# the unedited DEM (harmonic relaxation)
+blend_dist = 24.0
+
+# iterations for road-network grade projection and harmonic delta blending
+grade_iters = 1000
+blend_iters = 200

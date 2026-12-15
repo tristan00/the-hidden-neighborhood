@@ -106,7 +106,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 let sg = stair_ground(&all, li);
                 let (tidied, cached_spans) = behind_dead_ends(it, li, first, b, &sg, &d, &fp, &prog);
                 t.tidied += tidied;
-                let roots = roots(it, li, first, b);
+                let roots = roots(it, li, first, b, &sg, &d, &fp);
                 let lvl = &mut it.levels[li];
                 let (doors, unreached, through) = doors(lvl, li, &roots, &sg, cached_spans, b, &d, &fp);
                 t.through += through;
@@ -114,6 +114,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 t.doors += doors.len();
                 t.unreached += unreached;
                 lvl.doors = doors;
+                t.tidied += fix_pass_through_dead_ends(lvl, &d, &fp, &prog);
             }
             t.cavities += cavities(it, b, &d.cavity);
             t
@@ -159,7 +160,7 @@ fn behind_dead_ends(it: &mut Interior, li: usize, first: Option<usize>, b: &Buil
     let like = |k: &str| d.link_like.get(k).cloned().unwrap_or_else(|| k.to_string());
     let mut cached_spans: Option<Vec<Span>> = None;
     for _ in 0..it.levels[li].rooms.len() {
-        let roots = roots(it, li, first, b);
+        let roots = roots(it, li, first, b, stair, d, fp);
         let lvl = &mut it.levels[li];
         let n = lvl.rooms.len();
         if n < 2 {
@@ -167,19 +168,51 @@ fn behind_dead_ends(it: &mut Interior, li: usize, first: Option<usize>, b: &Buil
         }
         let dead = |i: usize| fp.room.get(&like(&lvl.rooms[i].kind)).is_some_and(|r| r.one_door >= d.dead_end_share);
         let cur_spans = cached_spans.take().unwrap_or_else(|| spans(lvl, stair, d, fp.door.inner_p50));
-        // the rooms reached without passing through a dead end
+        // count rooms per unit so a multi-room dwelling does not enter via a dead end (bathroom)
+        let mut unit_rooms: BTreeMap<usize, usize> = BTreeMap::new();
+        for r in &lvl.rooms {
+            if let Some(u) = r.unit {
+                *unit_rooms.entry(u).or_default() += 1;
+            }
+        }
+        // the rooms reached without passing through a dead end or crossing between dwellings
         let mut reached: BTreeSet<usize> = roots.iter().copied().filter(|r| *r < n).collect();
         let mut q: Vec<usize> = reached.iter().copied().collect();
         while let Some(i) = q.pop() {
             if dead(i) && !roots.contains(&i) {
                 continue;
             }
+            let ui = lvl.rooms[i].unit;
             for s in cur_spans.iter().filter(|s| s.a == i || s.b == i) {
                 let j = if s.a == i { s.b } else { s.a };
-                if reached.insert(j) {
+                let uj = lvl.rooms[j].unit;
+                let ok = match (ui, uj) {
+                    (x, y) if x == y => true,
+                    (None, Some(u)) => !dead(j) || unit_rooms.get(&u).copied().unwrap_or(0) <= 1,
+                    _ => false,
+                };
+                if ok && reached.insert(j) {
                     q.push(j);
                 }
             }
+        }
+        // also check a dwelling whose only touch to a reached shared hall is a dead-end room:
+        // mark that dead-end room as reached so the pair finder below can swap it with an adjacent
+        // non-dead room inside the same dwelling
+        let mut entry_dead: Vec<usize> = vec![];
+        for s in &cur_spans {
+            for (from, to) in [(s.a, s.b), (s.b, s.a)] {
+                if reached.contains(&from) && lvl.rooms[from].unit.is_none() && !dead(from) && !reached.contains(&to) && dead(to) {
+                    if let Some(u) = lvl.rooms[to].unit {
+                        if !reached.iter().any(|&r| lvl.rooms[r].unit == Some(u)) {
+                            entry_dead.push(to);
+                        }
+                    }
+                }
+            }
+        }
+        for dd in entry_dead {
+            reached.insert(dd);
         }
         let pair = cur_spans.iter().find_map(|s| {
             [(s.a, s.b), (s.b, s.a)].into_iter().find(|(dd, x)| reached.contains(dd) && dead(*dd) && !reached.contains(x) && lvl.rooms[*dd].unit == lvl.rooms[*x].unit && !tried.contains(&(*dd, *x)))
@@ -214,33 +247,92 @@ fn behind_dead_ends(it: &mut Interior, li: usize, first: Option<usize>, b: &Buil
     (changed, cached_spans)
 }
 
-/// the room the ways on a level start from: where the front door opens (the entrance storey),
-/// else where a stair arrives or leaves, else the largest room
-fn roots(it: &Interior, li: usize, first: Option<usize>, b: &Building) -> Vec<usize> {
+/// the rooms the ways on a level start from: one per connected room component of the level (so a
+/// single-part floor joins all its rooms internally, while each disconnected wing of a multi-part
+/// or multipolygon building gets its own root). Prefers a door or stair in a shared non-dead-end
+/// room, else any door/stair in that component, else the largest shared/non-dead-end room.
+fn roots(it: &Interior, li: usize, first: Option<usize>, b: &Building, stair: &MultiPolygon, d: &Def, fp: &FloorPlans) -> Vec<usize> {
     let lvl = &it.levels[li];
+    let n = lvl.rooms.len();
+    if n == 0 {
+        return vec![];
+    }
     let polys: Vec<MultiPolygon> = lvl.rooms.iter().map(|r| gx::poly_of(&r.rings)).collect();
+    let areas: Vec<f64> = polys.iter().map(|m| geo::Area::unsigned_area(m)).collect();
+    let like = |k: &str| d.link_like.get(k).cloned().unwrap_or_else(|| k.to_string());
+    let dead = |i: usize| fp.room.get(&like(&lvl.rooms[i].kind)).is_some_and(|r| r.one_door >= d.dead_end_share);
     let nearest = |p: Pt| -> Option<usize> {
         let q = Point::new(p[0], p[1]);
-        (0..polys.len()).min_by(|a, c| Euclidean.distance(&polys[*a], &q).total_cmp(&Euclidean.distance(&polys[*c], &q)))
+        (0..n).min_by(|a, c| Euclidean.distance(&polys[*a], &q).total_cmp(&Euclidean.distance(&polys[*c], &q)))
     };
-    let mut out = vec![];
+    let mut cands: Vec<usize> = vec![];
     if Some(li) == first {
-        out.extend(b.doors.first().and_then(|d| nearest(d.p)));
-    }
-    for (k, l) in it.levels.iter().enumerate() {
-        for s in &l.stairs {
-            if k == li {
-                out.extend(nearest(s.from));
-            } else if s.to_level == li {
-                out.extend(nearest(s.to));
+        for dr in &b.doors {
+            if let Some(ri) = nearest(dr.p) {
+                if !cands.contains(&ri) {
+                    cands.push(ri);
+                }
             }
         }
     }
-    if out.is_empty() {
-        out.extend((0..polys.len()).max_by(|a, c| geo::Area::unsigned_area(&polys[*a]).total_cmp(&geo::Area::unsigned_area(&polys[*c]))));
+    for (k, l) in it.levels.iter().enumerate() {
+        for s in &l.stairs {
+            let pt = if k == li { Some(s.from) } else if s.to_level == li { Some(s.to) } else { None };
+            if let Some(ri) = pt.and_then(nearest) {
+                if !cands.contains(&ri) {
+                    cands.push(ri);
+                }
+            }
+        }
     }
-    // one room: the level's rooms are joined to each other, not only through the outside
-    out.truncate(1);
+    // connected components of rooms across all possible door spans on this level
+    let all_spans = spans_with(lvl, stair, d, d.door.sample, true);
+    let mut adj: Vec<Vec<usize>> = vec![vec![]; n];
+    for s in &all_spans {
+        adj[s.a].push(s.b);
+        adj[s.b].push(s.a);
+    }
+    let mut comp = vec![usize::MAX; n];
+    let mut n_comps = 0usize;
+    for i in 0..n {
+        if comp[i] != usize::MAX {
+            continue;
+        }
+        let cid = n_comps;
+        n_comps += 1;
+        let mut stack = vec![i];
+        comp[i] = cid;
+        while let Some(u) = stack.pop() {
+            for &v in &adj[u] {
+                if comp[v] == usize::MAX {
+                    comp[v] = cid;
+                    stack.push(v);
+                }
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(n_comps);
+    for cid in 0..n_comps {
+        let has_shared = (0..n).any(|i| comp[i] == cid && lvl.rooms[i].unit.is_none());
+        let pick_best = |pool: &[usize]| -> Option<usize> {
+            pool.iter()
+                .copied()
+                .filter(|&i| comp[i] == cid)
+                .max_by(|&a, &c| {
+                    let key = |i: usize| (lvl.rooms[i].unit.is_none() || !has_shared, !dead(i), areas[i]);
+                    let (sa, da, aa) = key(a);
+                    let (sc, dc, ac) = key(c);
+                    sa.cmp(&sc).then(da.cmp(&dc)).then(aa.total_cmp(&ac))
+                })
+        };
+        let picked = pick_best(&cands).or_else(|| {
+            let members: Vec<usize> = (0..n).filter(|&i| comp[i] == cid).collect();
+            pick_best(&members)
+        });
+        if let Some(r) = picked {
+            out.push(r);
+        }
+    }
     out
 }
 
@@ -343,13 +435,25 @@ fn doors(lvl: &Level, li: usize, roots: &[usize], stair: &MultiPolygon, pre_span
     let entry_cost = |k: &str| -((fp.entry.get(k).copied().unwrap_or_default() + 1.0) / (entries + 1.0)).ln();
     let dead = |i: usize| fp.room.get(&kinds[i]).is_some_and(|r| r.one_door >= d.dead_end_share);
     let units: Vec<Option<usize>> = lvl.rooms.iter().map(|r| r.unit).collect();
+    let mut unit_rooms: BTreeMap<usize, usize> = BTreeMap::new();
+    for u in units.iter().flatten() {
+        *unit_rooms.entry(*u).or_default() += 1;
+    }
     let mut reached: BTreeSet<usize> = roots.iter().copied().filter(|r| *r < n).collect();
     let mut entered: BTreeSet<usize> = BTreeSet::new();
     let mut chosen: Vec<&Span> = vec![];
     // grow the tree: full-width spans first (avoiding dead ends, then allowing them), then narrow
-    // fallback spans only if rooms remain unreached, last letting a way pass through a dwelling
+    // fallback spans, then allowing a second shared-hall entry into a unit before ever crossing
+    // directly between two dwellings
     let mut through_dwelling = 0;
-    for (allow_narrow, through_dead, through_unit) in [(false, false, false), (true, false, false), (false, true, false), (true, true, false), (true, true, true)] {
+    for (allow_narrow, through_dead, multi_entry, cross_unit) in [
+        (false, false, false, false),
+        (true, false, false, false),
+        (false, true, false, false),
+        (true, true, false, false),
+        (true, true, true, false),
+        (true, true, true, true),
+    ] {
         loop {
             let mut best: Option<(f64, &Span, usize)> = None;
             for s in &spans {
@@ -363,10 +467,19 @@ fn doors(lvl: &Level, li: usize, roots: &[usize], stair: &MultiPolygon, pre_span
                     if dead(from) && !roots.contains(&from) && !through_dead {
                         continue;
                     }
+                    // never enter a multi-room dwelling through a dead-end room (bathroom) while
+                    // through_dead is false, so the bathroom keeps a single door
+                    if !through_dead && units[from].is_none() && dead(to) {
+                        if let Some(u) = units[to] {
+                            if unit_rooms.get(&u).copied().unwrap_or(0) > 1 {
+                                continue;
+                            }
+                        }
+                    }
                     let ok = match (units[from], units[to]) {
                         (x, y) if x == y => true,
-                        (None, Some(u)) => !entered.contains(&u) || through_unit,
-                        _ => through_unit,
+                        (None, Some(u)) => !entered.contains(&u) || multi_entry,
+                        _ => cross_unit,
                     };
                     // into a dwelling from the shared rooms: as dear as the corpus's entrance doors
                     // into that kind of room are rare
@@ -405,6 +518,57 @@ fn doors(lvl: &Level, li: usize, roots: &[usize], stair: &MultiPolygon, pre_span
         put(s, true);
     }
     (out, n - reached.len(), through_dwelling)
+}
+
+/// after the door spanning tree is built, any dead-end room kind (e.g. a bathroom) that ended up
+/// as an internal pass-through node (`degree >= 2`) swaps its kind with a degree-1 leaf room of
+/// the same dwelling if one fits, else becomes a hallway so no route runs through a bathroom
+fn fix_pass_through_dead_ends(lvl: &mut Level, d: &Def, fp: &FloorPlans, prog: &super::programme::Def) -> usize {
+    let n = lvl.rooms.len();
+    if n < 2 {
+        return 0;
+    }
+    let mut deg = vec![0usize; n];
+    for dr in &lvl.doors {
+        for &ri in &dr.rooms {
+            if ri < n {
+                deg[ri] += 1;
+            }
+        }
+    }
+    let like = |k: &str| d.link_like.get(k).cloned().unwrap_or_else(|| k.to_string());
+    let is_dead = |k: &str| fp.room.get(&like(k)).is_some_and(|r| r.one_door >= d.dead_end_share);
+    let p10 = |k: &str| fp.room.get(&like(k)).map(|r| r.area_p10).unwrap_or(f64::INFINITY);
+    let areas: Vec<f64> = lvl.rooms.iter().map(|r| geo::Area::unsigned_area(&gx::poly_of(&r.rings))).collect();
+    let mut fixed = 0;
+    for i in 0..n {
+        if deg[i] <= 1 || !is_dead(&lvl.rooms[i].kind) {
+            continue;
+        }
+        let kd = lvl.rooms[i].kind.clone();
+        let ui = lvl.rooms[i].unit;
+        // prefer relocating the dead-end room to a degree-1 leaf of the same dwelling
+        let leaf = (0..n)
+            .filter(|&j| j != i && lvl.rooms[j].unit == ui && deg[j] == 1 && !is_dead(&lvl.rooms[j].kind) && areas[j] >= p10(&kd))
+            .min_by(|&a, &c| areas[a].total_cmp(&areas[c]));
+        if let Some(j) = leaf {
+            let kj = lvl.rooms[j].kind.clone();
+            if areas[i] >= p10(&kj) {
+                lvl.rooms[i].kind = kj.clone();
+                lvl.rooms[i].floor = prog.floor_of(&kj);
+            } else {
+                lvl.rooms[i].kind = prog.corridor_kind.clone();
+                lvl.rooms[i].floor = prog.floor_of(&prog.corridor_kind);
+            }
+            lvl.rooms[j].kind = kd.clone();
+            lvl.rooms[j].floor = prog.floor_of(&kd);
+        } else {
+            lvl.rooms[i].kind = prog.corridor_kind.clone();
+            lvl.rooms[i].floor = prog.floor_of(&prog.corridor_kind);
+        }
+        fixed += 1;
+    }
+    fixed
 }
 
 /// wall cavities along the outer walls of each storey where the wall material has one; a pipe

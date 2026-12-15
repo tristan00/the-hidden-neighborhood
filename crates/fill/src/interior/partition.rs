@@ -137,7 +137,7 @@ pub fn plan(floor: &MultiPolygon, sk: Skeleton, entry: Option<Pt>, entry_hall: b
     let (a0, a1) = span(&b, ax);
     let (b0, b1) = span(&b, across);
     let x = entry.map_or((a0 + a1) / 2.0, |e| e[ax]).clamp(a0 + p.corridor, a1 - p.corridor);
-    let unit = wants.first().and_then(|w| w.unit);
+    let unit = wants.first().and_then(|w| w.unit).filter(|_| wants.iter().all(|w| w.unit == wants[0].unit));
     let mut out: Vec<Piece> = vec![];
     let mut rest = floor.clone();
     for f in fixed {
@@ -363,13 +363,13 @@ pub fn cut(floor: &MultiPolygon, sk: &Skeleton, entry: Option<Pt>, entry_hall: b
         } else {
             ws.sort_by_key(|w| d.rank(&w.kind));
         }
-        slice(&s, sk.axis, ws, p, &mut out);
+        slice(&s, sk.axis, ws, p, hall, &mut out);
     }
     (out, left)
 }
 
 /// cut a strip across `axis` into the wanted rooms in order, each to its share of the strip
-fn slice(s: &MultiPolygon, axis: usize, mut ws: Vec<Want>, p: &Params, out: &mut Vec<Piece>) {
+fn slice(s: &MultiPolygon, axis: usize, mut ws: Vec<Want>, p: &Params, hall: &str, out: &mut Vec<Piece>) {
     // a room is at least its least side wide across the strip: a small room in a deep strip takes
     // that much
     let (lo, hi) = span(&bbox(s), 1 - axis);
@@ -400,7 +400,15 @@ fn slice(s: &MultiPolygon, axis: usize, mut ws: Vec<Want>, p: &Params, out: &mut
         let mut parts: Vec<MultiPolygon> = mine.0.into_iter().map(gx::mp).collect();
         parts.sort_by(|a, b| area(b).total_cmp(&area(a)));
         for (j, part) in parts.into_iter().enumerate() {
-            out.push(Piece { kind: if j == 0 { w.kind.clone() } else { "store".into() }, poly: part, unit: w.unit });
+            if j == 0 {
+                out.push(Piece { kind: w.kind.clone(), poly: part, unit: w.unit });
+            } else if w.kind == "unit" {
+                // a bent strip cut into dwellings must never split one dwelling across a gap;
+                // detached fragments stay unassigned so access/cleanup can absorb them cleanly
+                out.push(Piece { kind: hall.into(), poly: part, unit: None });
+            } else {
+                out.push(Piece { kind: "store".into(), poly: part, unit: w.unit });
+            }
         }
     }
 }

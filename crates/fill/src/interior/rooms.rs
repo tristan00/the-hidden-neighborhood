@@ -122,18 +122,39 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
         }
         v
     };
-    // the stair hall: beside the entry hall on the entrance storey, the same place on every storey
+    // the stair hall: beside the entry hall on the entrance storey, the same place on every storey;
+    // a multi-part floor (e.g. a two-wing multipolygon building) gets one stair core per part
     let climbs = storeys.len() > 1 || it.levels.iter().any(|l| l.kind == "basement");
     let ground_sk = partition::skeleton(&floors[first], entry, wants[0].len(), p, depth_row);
-    let core = if climbs {
+    let cores: Vec<MultiPolygon> = if climbs {
         let dz = it.levels[first].height + levels_def.slab;
-        // laid out as a corridor plan even where the entrance storey is one row (a shop's)
-        let csk = if depth_row { partition::skeleton(&floors[first], entry, usize::MAX, p, false) } else { ground_sk };
-        partition::core(&floors[first], &csk, entry, stairs::hall_len(dz, sd), p)
+        let hlen = stairs::hall_len(dz, sd);
+        if floors[first].0.len() <= 1 {
+            let csk = if depth_row { partition::skeleton(&floors[first], entry, usize::MAX, p, false) } else { ground_sk };
+            partition::core(&floors[first], &csk, entry, hlen, p).into_iter().collect()
+        } else {
+            let entries: Vec<Pt> = b.doors.iter().map(|dr| f.local(dr.p)).collect();
+            floors[first]
+                .0
+                .iter()
+                .filter_map(|poly| {
+                    let mp = gx::mp(poly.clone());
+                    let part_entry = entries
+                        .iter()
+                        .copied()
+                        .min_by(|a, c| {
+                            use geo::{Distance, Euclidean, Point};
+                            Euclidean.distance(&mp, &Point::new(a[0], a[1])).total_cmp(&Euclidean.distance(&mp, &Point::new(c[0], c[1])))
+                        });
+                    let csk = partition::skeleton(&mp, part_entry, usize::MAX, p, false);
+                    partition::core(&mp, &csk, part_entry, hlen, p)
+                })
+                .collect()
+        }
     } else {
-        None
+        vec![]
     };
-    t.cores += core.is_some() as usize;
+    t.cores += cores.len();
     let core_unit = house.then_some(0);
     // an integral or detached garage directly behind a shell's garage door
     let garage = drive.and_then(|(c, n)| {
@@ -177,7 +198,7 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
             let k = storeys.iter().position(|i| *i == li).unwrap_or_default();
             let w = std::mem::take(&mut wants[k]);
             let sk: Skeleton = if li == first || !crosses(&floors[li], &ground_sk) { partition::skeleton(&floors[li], entry.filter(|_| li == first), w.len(), p, depth_row) } else { ground_sk };
-            let mut fixed: Vec<Piece> = core.iter().map(|c| gx::inter(c, &floors[li])).filter(|c| geom::area(c) > p.sliver * p.sliver).map(|c| Piece { kind: d.corridor_kind.clone(), poly: c, unit: core_unit }).collect();
+            let mut fixed: Vec<Piece> = cores.iter().map(|c| gx::inter(c, &floors[li])).filter(|c| geom::area(c) > p.sliver * p.sliver).map(|c| Piece { kind: d.corridor_kind.clone(), poly: c, unit: core_unit }).collect();
             if let Some(g) = garage.as_ref().filter(|_| li == first) {
                 let taken = gx::union_all(&fixed.iter().map(|x| x.poly.clone()).collect::<Vec<_>>());
                 fixed.push(Piece { kind: d.garage.kind.clone(), poly: gx::minus(g, &taken), unit: core_unit });
@@ -186,24 +207,74 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
             let (mut pieces, left) = partition::plan(&floors[li], sk, e, e.is_some() && !depth_row, fixed, w, p, d, &d.corridor_kind);
             t.left += left.len();
             if flats {
-                // every dwelling off the halls the stair hall (else the entry's hall) joins
-                let shared_at = |q: &MultiPolygon| pieces.iter().enumerate().filter(|(_, pc)| pc.unit.is_none()).max_by(|a, c| geom::area(&gx::inter(&a.1.poly, q)).total_cmp(&geom::area(&gx::inter(&c.1.poly, q)))).map(|x| x.0);
-                let root = core.as_ref().and_then(shared_at).or_else(|| pieces.iter().enumerate().filter(|(_, pc)| pc.unit.is_none()).max_by(|a, c| geom::area(&a.1.poly).total_cmp(&geom::area(&c.1.poly))).map(|x| x.0));
-                if let Some(root) = root {
-                    t.no_access += access::join(&mut pieces, &d.corridor_kind, root, p.entry, p.sliver / 2.0, levels_def.miter_min_angle);
+                // split multi-polygon pieces into single polygons before access::join so adjacency
+                // reflects true geometric connectivity (never bridging disconnected wings/islands)
+                pieces = pieces
+                    .into_iter()
+                    .flat_map(|pc| {
+                        let (kind, unit) = (pc.kind, pc.unit);
+                        let mut parts: Vec<MultiPolygon> = pc.poly.0.into_iter().map(gx::mp).collect();
+                        parts.sort_by(|a, c| geom::area(c).total_cmp(&geom::area(a)));
+                        parts.into_iter().enumerate().map(move |(j, mp)| {
+                            if j == 0 || unit.is_none() {
+                                Piece { kind: kind.clone(), poly: mp, unit }
+                            } else {
+                                Piece { kind: d.corridor_kind.clone(), poly: mp, unit: None }
+                            }
+                        })
+                    })
+                    .collect();
+                // one shared-hall root per disconnected floor polygon (preferring its stair core,
+                // else the largest shared hall in that polygon)
+                let shared_in = |q: &MultiPolygon| {
+                    pieces
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, pc)| pc.unit.is_none())
+                        .map(|(idx, pc)| (idx, geom::area(&gx::inter(&pc.poly, q))))
+                        .filter(|(_, a)| *a > 0.0)
+                        .max_by(|a, c| a.1.total_cmp(&c.1))
+                        .map(|x| x.0)
+                };
+                let mut access_roots: Vec<usize> = vec![];
+                for part in &floors[li].0 {
+                    let part_mp = gx::mp(part.clone());
+                    let r = cores
+                        .iter()
+                        .map(|c| gx::inter(c, &part_mp))
+                        .filter(|c| geom::area(c) > 0.0)
+                        .find_map(|c| shared_in(&c))
+                        .or_else(|| shared_in(&part_mp));
+                    if let Some(r) = r {
+                        if !access_roots.contains(&r) {
+                            access_roots.push(r);
+                        }
+                    }
+                }
+                if !access_roots.is_empty() {
+                    t.no_access += access::join(&mut pieces, &d.corridor_kind, &access_roots, p.entry, p.sliver / 2.0, levels_def.miter_min_angle);
                 }
                 pieces = units(pieces, b, d, fp, p, t)?;
             }
             pieces
         };
         let lvl = &mut it.levels[li];
-        // a piece in several parts is that many rooms: a room is one floor
-        lvl.rooms = pieces
+        // explode multi-polygon pieces into single-polygon rooms and merge ultra-thin boolean
+        // slivers (narrower than twice a wall's thickness) into their adjacent room so no 5 cm
+        // sliver becomes an unreachable phantom room
+        let mut flat: Vec<Piece> = pieces
             .into_iter()
             .flat_map(|pc| {
                 let (kind, unit) = (pc.kind, pc.unit);
-                pc.poly.0.into_iter().map(move |q| Room { floor: d.floor_of(&kind), kind: kind.clone(), rings: gx::rings_of(&f.to_world(&gx::mp(q))), unit, filled_by: NAME.into() })
+                pc.poly.0.into_iter().map(move |q| Piece { kind: kind.clone(), poly: gx::mp(q), unit })
             })
+            .filter(|pc| geom::area(&pc.poly) > 0.0)
+            .collect();
+        merge_thin_slivers(&mut flat, (d.wall * 2.5).max(0.3));
+        lvl.rooms = flat
+            .into_iter()
+            .filter(|pc| !pc.poly.0.is_empty())
+            .map(|pc| Room { floor: d.floor_of(&pc.kind), kind: pc.kind, rings: gx::rings_of(&f.to_world(&pc.poly)), unit: pc.unit, filled_by: NAME.into() })
             .filter(|r| !r.rings.is_empty())
             .collect();
         t.rooms += lvl.rooms.len();
@@ -211,6 +282,50 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
         lvl.walls = walls(&lvl.rooms, &outline).into_iter().map(|s| InnerWall { line: s.to_vec(), thickness: d.wall, filled_by: NAME.into() }).collect();
     }
     Ok(())
+}
+
+/// merge degenerate thin sliver polygons (width < `min_thick`, where width ≈ 2 * area / perimeter)
+/// into their touching neighbor (preferring the same dwelling), dropping any unmergeable sliver
+fn merge_thin_slivers(pieces: &mut Vec<Piece>, min_thick: f64) {
+    use geo::{Distance, Euclidean, Length};
+    if pieces.len() < 2 {
+        return;
+    }
+    let is_sliver = |m: &MultiPolygon| -> bool {
+        let a = geom::area(m);
+        if a <= 0.0 {
+            return true;
+        }
+        let per: f64 = m.0.iter().map(|q| Euclidean.length(q.exterior())).sum();
+        per > 0.0 && (2.0 * a / per) < min_thick
+    };
+    let tol = 0.05;
+    for i in 0..pieces.len() {
+        if !is_sliver(&pieces[i].poly) {
+            continue;
+        }
+        let u_i = pieces[i].unit;
+        let best = (0..pieces.len())
+            .filter(|&j| j != i && !pieces[j].poly.0.is_empty() && !is_sliver(&pieces[j].poly))
+            .filter_map(|j| {
+                let dist = Euclidean.distance(&pieces[i].poly, &pieces[j].poly);
+                (dist <= tol).then_some((j, pieces[j].unit == u_i, dist))
+            })
+            .min_by(|a, b| b.1.cmp(&a.1).then(a.2.total_cmp(&b.2)))
+            .map(|x| x.0);
+        if let Some(j) = best {
+            let merged = gx::union_all(&[pieces[j].poly.clone(), pieces[i].poly.clone()]);
+            if merged.0.len() == 1 {
+                pieces[j].poly = merged;
+                pieces[i].poly = MultiPolygon(vec![]);
+                continue;
+            }
+        }
+        // drop any remaining degenerate thin sliver that could not merge cleanly (a 1-20 cm
+        // strip can never hold a room or door)
+        pieces[i].poly = MultiPolygon(vec![]);
+    }
+    pieces.retain(|pc| !pc.poly.0.is_empty());
 }
 
 /// position and inward normal of a building's garage door (from `b.doors` or `b.openings`)
@@ -252,7 +367,7 @@ fn door_of(unit: &MultiPolygon, shared_near: &MultiPolygon) -> Option<Pt> {
     if shared_near.0.is_empty() {
         return None;
     }
-    let edge = MultiLineString(unit.0.iter().map(|q| q.exterior().clone()).collect());
+    let edge = MultiLineString(unit.0.iter().flat_map(|q| std::iter::once(q.exterior().clone()).chain(q.interiors().iter().cloned())).collect());
     let along = shared_near.clip(&edge, false);
     let best = along.0.iter().max_by(|a, c| Euclidean.length(*a).total_cmp(&Euclidean.length(*c)))?;
     let m = best.point_at_ratio_from_start(&Euclidean, 0.5)?;

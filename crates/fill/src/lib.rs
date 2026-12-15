@@ -17,6 +17,7 @@ pub mod lot;
 pub mod network;
 pub mod place;
 pub mod street;
+pub mod terrain;
 pub mod interior;
 
 use anyhow::{bail, Result};
@@ -56,6 +57,7 @@ pub fn run(map: &mut Map, ledger: &mut Ledger) -> Result<()> {
 
 fn step(name: &str, c: &mut Ctx) -> Result<()> {
     match name {
+        terrain::NAME => terrain::run(c),
         interior::levels::NAME => interior::levels::run(c),
         interior::rooms::NAME => interior::rooms::run(c),
         interior::connect::NAME => interior::connect::run(c),

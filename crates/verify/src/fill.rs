@@ -69,19 +69,27 @@ fn entrance(it: &Interior) -> Option<usize> {
     it.levels.iter().enumerate().filter(|(_, l)| l.kind == "storey").min_by(|a, b| a.1.z.total_cmp(&b.1.z)).map(|(i, _)| i)
 }
 
-/// rooms (level, room) reached from the room nearest the front door through doors and stairs
+/// rooms (level, room) reached from the building's exterior doors through doors and stairs
 fn reached(m: &Map, it: &Interior, polys: &[Vec<MultiPolygon>], d: &Def) -> BTreeSet<(usize, usize)> {
     let mut seen = BTreeSet::new();
     let Some(e) = entrance(it) else { return seen };
     let b = &m.buildings[it.building];
-    let door = b.doors.first().map(|x| x.p).or_else(|| b.rings.first().and_then(|r| r.first().copied()));
-    let root = door.and_then(|p| {
-        let q = Point::new(p[0], p[1]);
-        polys[e].iter().enumerate().map(|(i, m)| (i, Euclidean.distance(m, &q))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0)
-    });
-    let Some(root) = root else { return seen };
-    let mut q = VecDeque::from([(e, root)]);
-    seen.insert((e, root));
+    let mut doors: Vec<[f64; 2]> = b.doors.iter().map(|x| x.p).collect();
+    if doors.is_empty() {
+        doors.extend(b.rings.first().and_then(|r| r.first().copied()));
+    }
+    let mut q = VecDeque::new();
+    for p in doors {
+        let pt = Point::new(p[0], p[1]);
+        if let Some(root) = polys[e].iter().enumerate().map(|(i, m)| (i, Euclidean.distance(m, &pt))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0) {
+            if seen.insert((e, root)) {
+                q.push_back((e, root));
+            }
+        }
+    }
+    if q.is_empty() {
+        return seen;
+    }
     while let Some((li, ri)) = q.pop_front() {
         let lvl = &it.levels[li];
         let mut next = vec![];

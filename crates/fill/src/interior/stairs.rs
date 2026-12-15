@@ -110,8 +110,8 @@ fn fit(region: &MultiPolygon, dz: f64, d: &Def, step: f64, pass: f64) -> Option<
     None
 }
 
-fn polys(l: &Level, keep: impl Fn(&str) -> bool) -> MultiPolygon {
-    gx::union_all(&l.rooms.iter().filter(|r| keep(&r.kind)).map(|r| gx::poly_of(&r.rings)).collect::<Vec<_>>())
+fn polys(l: &Level, keep: impl Fn(&map::layers::Room) -> bool) -> MultiPolygon {
+    gx::union_all(&l.rooms.iter().filter(|r| keep(r)).map(|r| gx::poly_of(&r.rings)).collect::<Vec<_>>())
 }
 
 /// stairs and hatches for one building's levels; returns how many climbs found no room
@@ -139,16 +139,41 @@ pub fn place(it: &mut Interior, d: &Def, hall: &str, step: f64, pass: f64, fille
             }
             continue;
         }
-        let halls = |l: &Level| if l.kind == "basement" { polys(l, |_| true) } else { polys(l, |k| k == hall) };
-        let rooms = |l: &Level| polys(l, |k| k != "bathroom");
+        let has_shared = |l: &Level| l.rooms.iter().any(|r| r.unit.is_none()) && l.rooms.iter().any(|r| r.unit.is_some());
+        let shared_halls = |l: &Level| {
+            if l.kind == "basement" {
+                polys(l, |_| true)
+            } else if has_shared(l) {
+                polys(l, |r| r.unit.is_none() && r.kind == hall)
+            } else {
+                polys(l, |r| r.kind == hall)
+            }
+        };
+        let shared_rooms = |l: &Level| {
+            if l.kind == "basement" {
+                polys(l, |_| true)
+            } else if has_shared(l) {
+                polys(l, |r| r.unit.is_none() && r.kind != "bathroom")
+            } else {
+                polys(l, |r| r.kind != "bathroom")
+            }
+        };
+        let halls = |l: &Level| if l.kind == "basement" { polys(l, |_| true) } else { polys(l, |r| r.kind == hall) };
+        let rooms = |l: &Level| polys(l, |r| r.kind != "bathroom");
         // a flight up to each part of the upper floor (a wing over its own part of the floor below
-        // gets its own stair), in the halls both levels share where it fits, else in any rooms
+        // gets its own stair): on multi-dwelling storeys, keep stairs in shared halls/rooms so a
+        // building's staircase never lands inside a private dwelling
+        let (sh, sr) = (gx::clean(shared_halls(a).intersection(&shared_halls(b))), gx::clean(shared_rooms(a).intersection(&shared_rooms(b))));
         let (hh, rr) = (gx::clean(halls(a).intersection(&halls(b))), gx::clean(rooms(a).intersection(&rooms(b))));
         let parts = gx::poly_of(&b.outline);
         let mut climbs = vec![];
         for part in &parts.0 {
             let part = gx::mp(part.clone());
-            let found = fit(&gx::inter(&hh, &part), dz, d, step, pass)
+            let found = fit(&gx::inter(&sh, &part), dz, d, step, pass)
+                .or_else(|| fit(&gx::inter(&sr, &part), dz, d, step, pass))
+                .or_else(|| fit(&gx::inter(&sh, &part), dz, d, step, 0.0))
+                .or_else(|| fit(&gx::inter(&sr, &part), dz, d, step, 0.0))
+                .or_else(|| fit(&gx::inter(&hh, &part), dz, d, step, pass))
                 .or_else(|| fit(&gx::inter(&rr, &part), dz, d, step, pass))
                 .or_else(|| fit(&gx::inter(&hh, &part), dz, d, step, 0.0))
                 .or_else(|| fit(&gx::inter(&rr, &part), dz, d, step, 0.0));

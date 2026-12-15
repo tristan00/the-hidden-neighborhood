@@ -250,8 +250,12 @@ fn derived(w: &World, d: &Def, lots: &mut Vec<LotW>, free: &MultiPolygon, houses
     for (k, &b) in houses.iter().enumerate() {
         idx.add_mp(&w.bld[b].poly, k);
     }
-    // every other building is a wall in the partition too, so lots never take it
-    let other_blds: Vec<(usize, geo::Rect)> = (0..w.bld.len()).filter(|b| !houses.contains(b)).filter_map(|b| w.bld[b].poly.bounding_rect().map(|r| (b, r))).collect();
+    // every other non-accessory building is a wall in the partition too, so lots never take it;
+    // accessory outbuildings (sheds, garages) belong to their nearest dwelling's derived lot
+    let other_blds: Vec<(usize, geo::Rect)> = (0..w.bld.len())
+        .filter(|b| !houses.contains(b) && w.bld[*b].b.class != d.accessory_class)
+        .filter_map(|b| w.bld[b].poly.bounding_rect().map(|r| (b, r)))
+        .collect();
     for &(b, _) in &other_blds {
         idx.add_mp(&w.bld[b].poly, usize::MAX);
     }
@@ -319,7 +323,7 @@ fn derived(w: &World, d: &Def, lots: &mut Vec<LotW>, free: &MultiPolygon, houses
             (a.unsigned_area() >= d.derived.min_area).then_some(a)
         })
         .collect();
-    let mut n = 0;
+    let start = lots.len();
     for (&b, shape) in houses.iter().zip(shapes) {
         let Some(a) = shape else { continue };
         let id = lots.len();
@@ -336,7 +340,84 @@ fn derived(w: &World, d: &Def, lots: &mut Vec<LotW>, free: &MultiPolygon, houses
             }
         }
         lots.push(l);
-        n += 1;
     }
-    n
+    // Landlocked derived Voronoi lots (e.g. interior buildings of a multi-building housing estate
+    // surrounded by sibling derived lots with no parcel registry) share common estate grounds with
+    // the adjacent derived lot in the same block so every lot and entrance reaches a street.
+    merge_landlocked_derived(w, d, lots, start, owner);
+    lots.len() - start
+}
+
+/// merge derived lots that do not reach a street (and are not cut by the map edge) into the
+/// adjacent derived lot in the same block that reaches or lies closer to a street
+fn merge_landlocked_derived(w: &World, d: &Def, lots: &mut Vec<LotW>, start: usize, owner: &mut [Option<usize>]) {
+    use geo::{Distance, Euclidean};
+    const LOT_REACH: f64 = 2.0;
+    let m = lots.len().saturating_sub(start);
+    if m < 2 || w.net.outer.0.is_empty() {
+        return;
+    }
+    let cut_edge = |poly: &MultiPolygon| {
+        poly.bounding_rect().is_some_and(|r| {
+            r.min().x <= -w.half + d.edge_tol || r.min().y <= -w.half + d.edge_tol || r.max().x >= w.half - d.edge_tol || r.max().y >= w.half - d.edge_tol
+        })
+    };
+    let mut active = vec![true; m];
+    let mut dist_street: Vec<f64> = (0..m).map(|i| Euclidean.distance(&lots[start + i].poly, &w.net.outer)).collect();
+    let mut at_edge: Vec<bool> = (0..m).map(|i| cut_edge(&lots[start + i].poly)).collect();
+    loop {
+        let mut merged_any = false;
+        // merge the landlocked lot closest to a street first so chains of inner lots coalesce outward
+        let mut order: Vec<usize> = (0..m).filter(|&i| active[i] && dist_street[i] > LOT_REACH && !at_edge[i]).collect();
+        order.sort_by(|a, b| dist_street[*a].total_cmp(&dist_street[*b]));
+        for i in order {
+            if !active[i] || dist_street[i] <= LOT_REACH || at_edge[i] {
+                continue;
+            }
+            let best = (0..m)
+                .filter(|&j| j != i && active[j])
+                .filter_map(|j| {
+                    let gap = Euclidean.distance(&lots[start + i].poly, &lots[start + j].poly);
+                    (gap <= d.derived.cell * 1.5).then_some((j, dist_street[j] <= LOT_REACH, dist_street[j], gap))
+                })
+                .min_by(|a, b| b.1.cmp(&a.1).then(a.2.total_cmp(&b.2)).then(a.3.total_cmp(&b.3)))
+                .map(|x| x.0);
+            let Some(j) = best else { continue };
+            let poly_i = std::mem::replace(&mut lots[start + i].poly, gx::empty());
+            let blds_i = std::mem::take(&mut lots[start + i].rec.buildings);
+            let target = &mut lots[start + j];
+            target.poly = gx::clean(gx::union_all(&[target.poly.clone(), poly_i]));
+            target.rec.buildings.extend(blds_i);
+            target.rec.buildings.sort_unstable();
+            target.rec.buildings.dedup();
+            // a shared multi-building estate lot has multiple dwellings, not one detached house
+            let n_dwellings = target.rec.buildings.iter().filter(|&&bi| matches(Some(&w.bld[bi].b.class), &d.dwelling_classes)).count();
+            if n_dwellings > 1 {
+                target.house = None;
+                if target.rec.land_use.is_empty() {
+                    target.rec.land_use = "residential".into();
+                }
+            }
+            dist_street[j] = dist_street[j].min(dist_street[i]);
+            at_edge[j] = at_edge[j] || at_edge[i];
+            active[i] = false;
+            merged_any = true;
+        }
+        if !merged_any {
+            break;
+        }
+    }
+    if active.iter().all(|&a| a) {
+        return;
+    }
+    let mut keep = std::iter::repeat(true).take(start).chain(active.into_iter());
+    lots.retain(|_| keep.next().unwrap_or(true));
+    for (idx, l) in lots.iter_mut().enumerate() {
+        l.rec.id = idx;
+        for &bi in &l.rec.buildings {
+            if let Some(slot) = owner.get_mut(bi) {
+                *slot = Some(idx);
+            }
+        }
+    }
 }

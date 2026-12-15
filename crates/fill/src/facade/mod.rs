@@ -103,9 +103,10 @@ pub fn run(map: &mut Map, ledger: &mut Ledger) -> Result<()> {
         let mut mark = |what: &str| b.filled.push(what.into());
         if b.floor.is_none() {
             mark("floor");
-            // a floor the slope raised well over its class's plinth stands on piers (BLD72)
+            // a floor the slope raised well over its class's plinth stands on piers (BLD72) on
+            // low-rise structures (<= 2 storeys); taller buildings sit on a cut plinth/basement
             let base = plinth.get(&b.class).copied().unwrap_or(0.0);
-            if f.floor.is_some_and(|x| x > base + spec.floor.piers_over) && !b.attrs.contains_key("foundation") {
+            if b.levels <= 2.0 && f.floor.is_some_and(|x| x > base + spec.floor.piers_over) && !b.attrs.contains_key("foundation") {
                 b.attrs.insert("foundation".into(), "piers".into());
                 mark("foundation");
             }
@@ -219,9 +220,15 @@ fn building(at: &At, floor: f64) -> Filled {
     let mut f = Filled::default();
     f.ground = b.ground.or_else(|| map.terrain.as_ref().and_then(|t| ground(t, &b.rings)));
     // a filled ground floor stands clear of the highest ground under the outline (on sloping
-    // ground the floor is raised over the low side: a shed on piers, a house on a taller plinth)
+    // ground the floor is raised over the low side: a shed on piers, a house on a taller plinth),
+    // capped so it never steals a stated storey from the building's eave/ridge height
     let floor = match (b.floor, map.terrain.as_ref(), f.ground) {
-        (None, Some(t), Some(g)) => floor.max(b.rings.iter().flat_map(|r| open(r)).map(|p| t.at(*p)).fold(f64::MIN, f64::max) - g),
+        (None, Some(t), Some(g)) => {
+            let slope_floor = b.rings.iter().flat_map(|r| open(r)).map(|p| t.at(*p)).fold(f64::MIN, f64::max) - g;
+            let want = b.levels.round().max(1.0);
+            let headroom = (b.eave.max(b.ridge) - b.base - want * spec.storey.least).max(floor);
+            floor.max(slope_floor.min(headroom))
+        }
         _ => floor,
     };
     f.floor = Some(floor);
