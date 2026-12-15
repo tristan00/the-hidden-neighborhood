@@ -85,6 +85,10 @@ cue_reach = 1.5
 cue_use = [240, 240, 236]
 cue_dropped = [224, 138, 52]
 cue_strike = [214, 40, 40]
+cue_mark_ally = [92, 206, 128]
+cue_mark_rival = [196, 82, 214]
+mark_ring = 0.55
+mark_reach = 25.0
 strike_does = ["chase", "stalk", "shoo"]
 # the explored map: 25 m round the player is explored (a street's width and the fronts across it),
 # in 5 m cells; the rest under 70% grey; at most 64 icons: the goal x, the followed body o and the

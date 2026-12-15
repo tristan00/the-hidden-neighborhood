@@ -1,0 +1,54 @@
+# Living wildlife kingdoms (crates/sim/src/kingdom.rs): territory scent marks, border contests,
+# food stashes at kingdom seats, alarm/rally calls, and territorial encounters.
+# Values here are game design parameters unless a behavioural study is cited.
+
+# how long a scent mark remains detectable (hours): fox urine marks are renewed nightly and fade
+# over roughly a day (Macdonald 1979, "Some observations and field experiments on the urine
+# marking behaviour of the red fox")
+mark_hours = 18.0
+# minimum seconds between two scent marks by the same body (prevents mark spam on one spot)
+mark_cooldown_s = 60.0
+# a rival scent mark within this distance (m) is overmarked rather than sitting beside it
+contest_m = 6.0
+# how many active scent marks the world holds at most (oldest pruned when exceeded)
+max_marks = 256
+# how far an animal smells scent marks as a share of its food smell_m (defs/sim/species.toml)
+mark_smell_scale = 1.0
+# how close to a kingdom seat or friendly den (m) a body can stash or draw from the food cache
+stash_reach_m = 4.0
+# maximum portions a single kingdom seat holds in its stash
+max_stash = 24
+# how long dropped food remains edible on the ground (hours) before spoiling / being cleared
+drop_hours = 6.0
+# maximum dropped food morsels lying in the world at once
+max_drops = 64
+
+# influence points (kingdom territorial standing): game design
+mark_gain = 1
+overmark_gain = 3
+overmark_loss = 2
+skirmish_gain = 4
+skirmish_loss = 2
+stash_gain = 2
+
+# territorial & social interaction tuning:
+# a defender challenges a rival if its mass is at least this share of the rival's mass
+challenge_mass_ratio = 0.65
+# a wild animal ignores a smaller pet if its own mass is at least this multiple of the pet's mass
+bold_mass_ratio = 1.5
+# distance (m) at which a prey animal fears an approaching predator species
+predator_m = 10.0
+# nerve threshold below which a wild animal fears and flees a stronger rival
+flee_nerve = 0.45
+# nerve and health impact when a chaser/stalker catches up within reach_m (defs/sim/mind.toml)
+contact_nerve = 0.6
+contact_hurt = 0.08
+contact_cooldown_s = 4.0
+# nerve regained when greeting a same-kingdom ally, and cooldown before greeting again (s)
+greet_nerve = 0.25
+greet_cooldown_s = 120.0
+# how far (m) a kin rally call draws nearby same-kingdom allies, and how long they move toward it (s)
+rally_m = 45.0
+rally_s = 45.0
+# awareness raised when an animal smells a rival overmarking nearby or hears a kin alarm
+alarm_aware = 1.0
