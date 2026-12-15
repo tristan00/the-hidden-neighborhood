@@ -5,7 +5,7 @@
 
 use crate::def::MenuDef;
 use bevy::input::keyboard::{Key, KeyboardInput};
-use bevy::input::mouse::AccumulatedMouseScroll;
+use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy::ui::UiGlobalTransform;
@@ -56,6 +56,21 @@ pub enum Icon {
 
 fn rgb(c: [u8; 3]) -> Color {
     Color::srgb_u8(c[0], c[1], c[2])
+}
+
+/// unit-aware discrete scroll step (-1, 0, or +1) so precision touchpads don't overscroll
+pub fn scroll_dir(scroll: &AccumulatedMouseScroll) -> i64 {
+    let thresh = match scroll.unit {
+        MouseScrollUnit::Line => 0.1,
+        MouseScrollUnit::Pixel => 24.0,
+    };
+    if scroll.delta.y >= thresh {
+        1
+    } else if scroll.delta.y <= -thresh {
+        -1
+    } else {
+        0
+    }
 }
 
 pub fn text(d: &MenuDef, s: &str) -> impl Bundle {
@@ -228,13 +243,7 @@ pub fn input(
         }
     }
     focus.at = order[at];
-    let wheel_dir: i64 = if scroll.delta.y > 0.0 {
-        -1
-    } else if scroll.delta.y < 0.0 {
-        1
-    } else {
-        0
-    };
+    let wheel_dir: i64 = -scroll_dir(&scroll);
     let mut text_in = String::new();
     let mut back_count: usize = 0;
     for k in typed.read().filter(|k| k.state == ButtonState::Pressed) {

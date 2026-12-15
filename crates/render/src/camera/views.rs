@@ -237,6 +237,7 @@ pub fn keys(
     settings: Res<Settings>,
     help: Option<Res<crate::ui::hud::Help>>,
     plan: Option<Res<crate::ui::minimap::Plan>>,
+    play: Option<Res<crate::play::Play>>,
     defs: Res<Defs>,
     time: Res<Time<Real>>,
     mut views: ResMut<Views>,
@@ -244,7 +245,10 @@ pub fn keys(
     mut notice: ResMut<crate::ui::hud::Notice>,
     mut sound: MessageWriter<crate::audio::Play>,
 ) {
-    if crate::ui::modal_open(&settings, help.as_deref()) || plan.is_some_and(|p| p.big) {
+    if crate::ui::modal_open(&settings, help.as_deref())
+        || plan.is_some_and(|p| p.big)
+        || play.is_some_and(|p| p.blocking_overlay())
+    {
         return;
     }
     let pressed = |a: &str| settings.keys.get(a).is_some_and(|k| keys.just_pressed(*k));

@@ -115,9 +115,16 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, m
             .with_children(|mp| {
                 let b = d.box_colour;
                 let col = Color::srgb_u8(b[0], b[1], b[2]);
+                let fill = Color::srgba_u8(b[0], b[1], b[2], 32);
                 let bar = Val::Px(d.border_px as f32);
                 let pin = Val::Px(d.icon_px as f32);
-                mp.spawn((Node { position_type: PositionType::Absolute, border: UiRect::all(bar), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, BorderColor::all(col), BoxNode)).with_children(|bx| {
+                mp.spawn((
+                    Node { position_type: PositionType::Absolute, border: UiRect::all(bar), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
+                    BackgroundColor(fill),
+                    BorderColor::all(col),
+                    BoxNode,
+                ))
+                .with_children(|bx| {
                     bx.spawn((Node { position_type: PositionType::Absolute, width: pin, height: bar, ..default() }, BackgroundColor(col)));
                     bx.spawn((Node { position_type: PositionType::Absolute, width: bar, height: pin, ..default() }, BackgroundColor(col)));
                 });
@@ -138,7 +145,7 @@ fn over_panel(win: &Window, node: &ComputedNode, at: &UiGlobalTransform) -> Opti
 #[derive(SystemParam)]
 pub struct PickerInput<'w> {
     time: Res<'w, Time<Real>>,
-    focus: Res<'w, crate::widgets::Focus>,
+    focus: ResMut<'w, crate::widgets::Focus>,
     keys: Res<'w, ButtonInput<KeyCode>>,
     buttons: Res<'w, ButtonInput<MouseButton>>,
     scroll: Res<'w, AccumulatedMouseScroll>,
@@ -149,27 +156,35 @@ pub struct PickerInput<'w> {
 pub fn update(
     mut commands: Commands,
     d: Res<MenuDef>,
-    inp: PickerInput,
+    mut inp: PickerInput,
     mut menu: ResMut<Menu>,
     mut tiles_res: ResMut<TileImages>,
     mut images: ResMut<Assets<Image>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     panel: Query<(Entity, &ComputedNode, &UiGlobalTransform), With<MapPanel>>,
-    fields: Query<(&Widget, &Field)>,
+    all_widgets: Query<(&Widget, Option<&Field>)>,
     mut boxes: Query<&mut Node, (With<BoxNode>, Without<Tile>)>,
     mut placed: Query<(Entity, &Tile, &mut Node), Without<BoxNode>>,
     mut said: Query<&mut Text, (With<Said>, Without<Coords>)>,
     mut coords: Query<&mut Text, (With<Coords>, Without<Said>)>,
 ) {
-    let (time, focus, keys, buttons, scroll) = (&inp.time, &inp.focus, &inp.keys, &inp.buttons, &inp.scroll);
+    let (time, focus, keys, buttons, scroll) = (&inp.time, &mut inp.focus, &inp.keys, &inp.buttons, &inp.scroll);
     let (Ok(win), Ok((panel_e, node, at))) = (windows.single(), panel.single()) else { return };
     let menu = &mut *menu;
     let p = &mut menu.pick;
     let mut field_focused = false;
-    if let Some((w, f)) = fields.iter().find(|(w, _)| w.id == "address") {
-        field_focused = w.order == focus.at;
-        if p.asked != f.text {
-            p.asked = f.text.clone();
+    let mut build_order = None;
+    for (w, f) in &all_widgets {
+        if w.id == "build" {
+            build_order = Some(w.order);
+        }
+        if w.id == "address" {
+            field_focused = w.order == focus.at;
+            if let Some(f) = f {
+                if p.asked != f.text {
+                    p.asked = f.text.clone();
+                }
+            }
         }
     }
     let mut k = p.m_per_px(&d);
@@ -180,6 +195,15 @@ pub fn update(
     let now = time.elapsed_secs_f64();
     if let Some(c) = cursor {
         let m = [p.centre[0] + c.x as f64 * k, p.centre[1] - c.y as f64 * k];
+        if buttons.just_pressed(MouseButton::Left) || buttons.just_pressed(MouseButton::Right) {
+            // interacting with the map panel blurs the address box so +/-/Home/C map shortcuts work immediately
+            if field_focused {
+                if let Some(ord) = build_order {
+                    focus.at = ord;
+                    field_focused = false;
+                }
+            }
+        }
         if buttons.just_pressed(MouseButton::Left) {
             let is_double = p.last_click.is_some_and(|(t, pos)| now - t <= 0.32 && (c - pos).length() <= 8.0);
             if is_double {
@@ -199,8 +223,9 @@ pub fn update(
         if buttons.just_pressed(MouseButton::Right) {
             p.pin = m;
         }
-        if scroll.delta.y != 0.0 {
-            let z = (p.z as i64 + scroll.delta.y.signum() as i64).clamp(d.zoom_range[0] as i64, d.zoom_range[1] as i64) as u32;
+        let wheel = crate::widgets::scroll_dir(scroll);
+        if wheel != 0 {
+            let z = (p.z as i64 + wheel).clamp(d.zoom_range[0] as i64, d.zoom_range[1] as i64) as u32;
             if z != p.z {
                 p.z = z;
                 let new_k = p.m_per_px(&d);

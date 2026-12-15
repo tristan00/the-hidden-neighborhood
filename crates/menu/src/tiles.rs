@@ -7,7 +7,7 @@ use crate::def::MenuDef;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 
 /// a tile: zoom, column, row
@@ -50,7 +50,7 @@ pub fn corner(k: Key) -> [f64; 2] {
 pub struct Fetcher {
     jobs: Arc<Mutex<VecDeque<(u64, Key)>>>,
     generation: Arc<AtomicU64>,
-    done: Mutex<Receiver<(Key, Vec<u8>)>>,
+    done: Mutex<Receiver<(Key, Option<Vec<u8>>)>>,
     pub asked: BTreeMap<Key, ()>,
 }
 
@@ -78,7 +78,7 @@ impl Fetcher {
     pub fn new(d: &MenuDef, root: &std::path::Path) -> Fetcher {
         let jobs: Arc<Mutex<VecDeque<(u64, Key)>>> = Arc::default();
         let generation: Arc<AtomicU64> = Arc::default();
-        let (tx, rx): (Sender<(Key, Vec<u8>)>, Receiver<(Key, Vec<u8>)>) = channel();
+        let (tx, rx) = channel::<(Key, Option<Vec<u8>>)>();
         let cache = root.join(&d.tile_cache);
         let max_age = std::time::Duration::from_millis((d.tile_max_age_days * map::units::MS_PER_DAY) as u64);
         let idle = std::time::Duration::from_millis(d.tile_idle_ms);
@@ -90,10 +90,9 @@ impl Fetcher {
                     // a job of an older view is dropped unfetched (cancelled)
                     Some((g, _)) if g != generation.load(Ordering::SeqCst) => {}
                     Some((_, k)) => {
-                        if let Ok(b) = fetch(&url, &cache, max_age, k) {
-                            if tx.send((k, b)).is_err() {
-                                return;
-                            }
+                        let res = fetch(&url, &cache, max_age, k).ok();
+                        if tx.send((k, res)).is_err() {
+                            return;
                         }
                     }
                     None => std::thread::park_timeout(idle),
@@ -119,9 +118,20 @@ impl Fetcher {
         }
     }
 
-    /// tiles fetched since the last call
-    pub fn fetched(&self) -> Vec<(Key, Vec<u8>)> {
-        self.done.lock().map(|r| r.try_iter().collect()).unwrap_or_default()
+    /// tiles fetched since the last call; failed fetches are cleared from `asked` so they can retry
+    pub fn fetched(&mut self) -> Vec<(Key, Vec<u8>)> {
+        let mut out = vec![];
+        if let Ok(r) = self.done.lock() {
+            for (k, bytes) in r.try_iter() {
+                match bytes {
+                    Some(b) => out.push((k, b)),
+                    None => {
+                        self.asked.remove(&k);
+                    }
+                }
+            }
+        }
+        out
     }
 }
 
@@ -130,9 +140,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cancelled_tiles_can_be_re_requested() {
+    fn cancelled_and_failed_tiles_can_be_re_requested() {
         let jobs: Arc<Mutex<VecDeque<(u64, Key)>>> = Arc::default();
-        let (_, rx) = channel();
+        let (tx, rx) = channel();
         let mut f = Fetcher { jobs: jobs.clone(), generation: Arc::default(), done: Mutex::new(rx), asked: BTreeMap::new() };
         let a = (16, 10, 20);
         let b = (16, 11, 20);
@@ -142,6 +152,10 @@ mod tests {
         f.want(&[b]);
         assert!(!f.asked.contains_key(&a));
         assert!(f.asked.contains_key(&b));
+        // transient fetch failure for `b` clears `asked` so panning back retries it
+        tx.send((b, None)).unwrap();
+        assert!(f.fetched().is_empty());
+        assert!(!f.asked.contains_key(&b));
         // pan back: `a` is queued again instead of being stuck permanently missing
         f.want(&[a]);
         assert!(f.asked.contains_key(&a));

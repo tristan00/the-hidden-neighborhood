@@ -36,6 +36,8 @@ fn panel(d: &MenuDef) -> (Node, BackgroundColor, BorderColor) {
         margin: UiRect::all(m),
         border: UiRect::all(Val::Px(d.border_px as f32)),
         align_self: AlignSelf::FlexStart,
+        max_height: Val::Percent(94.0),
+        overflow: Overflow::scroll_y(),
         ..default()
     };
     (
@@ -74,8 +76,12 @@ pub fn title(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, m
                 primary_button(c, d, images, "play", "play", Icon::Play, next());
                 if !menu.saves.is_empty() {
                     c.spawn(muted_text(d, "SAVES"));
-                    for (slot, secs) in &menu.saves {
+                    const MAX_SAVES: usize = 5;
+                    for (slot, secs) in menu.saves.iter().take(MAX_SAVES) {
                         button(c, d, images, &format!("load:{slot}"), &format!("load {slot} ({} played)", clock(*secs)), Icon::Load, next());
+                    }
+                    if menu.saves.len() > MAX_SAVES {
+                        c.spawn(muted_text(d, &format!("+{} older saves", menu.saves.len() - MAX_SAVES)));
                     }
                 }
                 c.spawn(muted_text(d, "SCENARIOS"));

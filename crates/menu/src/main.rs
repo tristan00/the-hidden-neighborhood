@@ -71,10 +71,10 @@ impl Menu {
 }
 
 /// a play run of a built place in the viewer, left to run on its own
-fn play(menu: &Menu, dir: &std::path::Path, load: Option<&str>) -> Result<()> {
+fn play(dir: &std::path::Path, kind: Option<&str>, load: Option<&str>) -> Result<()> {
     let mut args = vec![dir.to_string_lossy().into_owned()];
-    if let Some(k) = menu.species.get(menu.kind) {
-        args.extend(["--as".to_string(), k.clone()]);
+    if let Some(k) = kind {
+        args.extend(["--as".to_string(), k.to_string()]);
     }
     if let Some(s) = load {
         args.extend(["--load".to_string(), s.to_string()]);
@@ -110,7 +110,7 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
         match id.as_str() {
             "play" => {
                 if let Some(dir) = &dir {
-                    play(menu, dir, None)?;
+                    play(dir, menu.species.get(menu.kind).map(String::as_str), None)?;
                     menu.status = format!("playing {}", dir.display());
                 }
             }
@@ -141,7 +141,9 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
             }
             "play_built" => {
                 if let Some(out) = menu.run.as_ref().and_then(|r| r.out.clone()) {
-                    play(menu, &out, None)?;
+                    // never pass a stale species from a previously selected region to a newly built place
+                    play(&out, None, None)?;
+                    menu.status = format!("playing {}", out.display());
                 }
             }
             "cancel" => {
@@ -159,7 +161,7 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
             }
             s => {
                 if let (Some(slot), Some(dir)) = (s.strip_prefix("load:"), &dir) {
-                    play(menu, dir, Some(slot))?;
+                    play(dir, menu.species.get(menu.kind).map(String::as_str), Some(slot))?;
                     menu.status = format!("loading {slot}");
                 }
             }

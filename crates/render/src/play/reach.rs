@@ -105,7 +105,7 @@ pub fn keys(
     mut sound: MessageWriter<crate::audio::Play>,
     time: Res<Time<Real>>,
 ) {
-    let modal = crate::ui::modal_open(&settings, help.as_deref());
+    let modal = crate::ui::modal_open(&settings, help.as_deref()) || play.blocking_overlay();
     if !modal && settings.keys.get("reach").is_some_and(|k| input.just_pressed(*k)) {
         if overlay.on {
             overlay.on = false;

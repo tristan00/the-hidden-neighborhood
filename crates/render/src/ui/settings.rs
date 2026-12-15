@@ -128,9 +128,30 @@ pub fn key_label(k: KeyCode) -> String {
         KeyCode::ArrowLeft => "Left".into(),
         KeyCode::ArrowRight => "Right".into(),
         KeyCode::Escape => "Esc".into(),
+        KeyCode::Backquote => "`".into(),
+        KeyCode::Minus => "-".into(),
+        KeyCode::Equal => "=".into(),
+        KeyCode::BracketLeft => "[".into(),
+        KeyCode::BracketRight => "]".into(),
+        KeyCode::Backslash => "\\".into(),
+        KeyCode::Semicolon => ";".into(),
+        KeyCode::Quote => "'".into(),
+        KeyCode::Comma => ",".into(),
+        KeyCode::Period => ".".into(),
+        KeyCode::Slash => "/".into(),
+        KeyCode::NumpadAdd => "Num +".into(),
+        KeyCode::NumpadSubtract => "Num -".into(),
+        KeyCode::NumpadMultiply => "Num *".into(),
+        KeyCode::NumpadDivide => "Num /".into(),
         _ => {
             let s = key_name(k);
-            s.strip_prefix("Key").or_else(|| s.strip_prefix("Digit")).unwrap_or(&s).to_string()
+            if let Some(r) = s.strip_prefix("Key").or_else(|| s.strip_prefix("Digit")) {
+                r.to_string()
+            } else if let Some(r) = s.strip_prefix("Numpad") {
+                format!("Num {r}")
+            } else {
+                s
+            }
         }
     }
 }
@@ -369,6 +390,8 @@ pub fn keys(
             if let Some(h) = help.as_mut() {
                 h.0 = false;
             }
+            let n = s.lines(&defs).len();
+            s.keep_visible(n, defs.ui.settings_visible.max(1));
         }
         sound.write(audio::Play::ui(if s.open { "ui_open" } else { "ui_close" }));
         return;
@@ -392,11 +415,12 @@ pub fn keys(
     }
     let n = s.lines(&defs).len();
     let vis = defs.ui.settings_visible.max(1);
-    if keys.just_pressed(KeyCode::ArrowDown) || scroll.delta.y < 0.0 {
+    let wheel = crate::camera::zoom::scroll_steps(&scroll);
+    if keys.just_pressed(KeyCode::ArrowDown) || wheel <= -0.25 {
         s.line = (s.line + 1) % n;
         s.keep_visible(n, vis);
     }
-    if keys.just_pressed(KeyCode::ArrowUp) || scroll.delta.y > 0.0 {
+    if keys.just_pressed(KeyCode::ArrowUp) || wheel >= 0.25 {
         s.line = (s.line + n - 1) % n;
         s.keep_visible(n, vis);
     }

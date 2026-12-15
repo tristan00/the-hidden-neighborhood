@@ -223,7 +223,11 @@ pub fn update(
         lines.push(place.join(" · "));
     }
     let l = &*s.lighting;
-    lines.push(format!("day {} · {} · {} · {:.0} fps", s.conditions.time.day, format_hour(s.conditions.time.hour(s.map.0.meta.lon)), s.conditions.weather.name, fps));
+    let (day, hour) = match s.play.as_ref() {
+        Some(p) => (p.sim_day_of_year(), p.sim_hour()),
+        None => (s.conditions.time.day, s.conditions.time.hour(s.map.0.meta.lon)),
+    };
+    lines.push(format!("day {day} · {} · {} · {:.0} fps", format_hour(hour), s.conditions.weather.name, fps));
     if s.debug.0 {
         lines.push(format!("x {:.1} y {:.1} z {:.1} m · {:.6}, {:.6} · sun {:.1}°", c.x, c.y, eye[2], h.lat, h.lon, l.elevation));
         lines.push(s.stats.line(&s.defs.stream));
