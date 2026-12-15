@@ -10,7 +10,9 @@ use std::collections::BTreeMap;
 const M2_PER_HA: f64 = 10_000.0;
 const MIN_ANIMALS_FOR_REBALANCE: usize = 12;
 const MIN_PER_KINGDOM: usize = 6;
+const MIN_VIABLE_KINGDOM: usize = 3;
 const MAX_DOMINANT_SHARE: f64 = 0.55;
+const SEAT_EDGE_MARGIN_M: f64 = 12.0;
 
 #[inline]
 fn d2(a: Pt, b: Pt) -> f64 {
@@ -76,7 +78,8 @@ pub fn needs_rebalance(layer: &GameLayer) -> bool {
     let dominant = (max_members as f64) / (n as f64) > MAX_DOMINANT_SHARE;
     let missing_seat = layer.kingdoms.iter().any(|k| k.members > 0 && k.seat.is_none());
     let empty_wards = layer.kingdoms.iter().filter(|k| k.members == 0).count();
-    dominant || missing_seat || empty_wards > 0
+    let tiny_wards = layer.kingdoms.len() > 2 && layer.kingdoms.iter().any(|k| k.members > 0 && k.members < MIN_VIABLE_KINGDOM);
+    dominant || missing_seat || empty_wards > 0 || tiny_wards
 }
 
 /// partition `layer.animals` into compact, non-overlapping mixed-species neighborhood kingdoms
@@ -167,7 +170,8 @@ pub fn partition(map: &Map, layer: &mut GameLayer, ha_per_kingdom: f64, rounds: 
         }
     }
 
-    // drop any empty cluster and sort deterministically by geographic band (south->north, west->east)
+    // drop any empty cluster, dissolve tiny outlier wards (< MIN_VIABLE_KINGDOM) into their
+    // nearest neighbor on populated maps, and sort deterministically (south->north, west->east)
     let mut active_centres: Vec<Pt> = centres
         .iter()
         .enumerate()
@@ -176,6 +180,36 @@ pub fn partition(map: &Map, layer: &mut GameLayer, ha_per_kingdom: f64, rounds: 
         .collect();
     if active_centres.is_empty() {
         return;
+    }
+    if pts.len() >= MIN_ANIMALS_FOR_REBALANCE {
+        while active_centres.len() > 2 {
+            let mut counts = vec![0usize; active_centres.len()];
+            for &p in &pts {
+                counts[nearest_centre(&active_centres, p)] += 1;
+            }
+            let smallest = counts
+                .iter()
+                .enumerate()
+                .filter(|&(_, &c)| c < MIN_VIABLE_KINGDOM)
+                .min_by_key(|&(i, &c)| (c, i))
+                .map(|(i, _)| i);
+            let Some(drop_idx) = smallest else { break };
+            active_centres.remove(drop_idx);
+            // re-center surviving clusters around their merged members
+            let mut sums = vec![[0.0, 0.0]; active_centres.len()];
+            let mut merged = vec![0usize; active_centres.len()];
+            for &p in &pts {
+                let k = nearest_centre(&active_centres, p);
+                sums[k][0] += p[0];
+                sums[k][1] += p[1];
+                merged[k] += 1;
+            }
+            for k in 0..active_centres.len() {
+                if merged[k] > 0 {
+                    active_centres[k] = [sums[k][0] / merged[k] as f64, sums[k][1] / merged[k] as f64];
+                }
+            }
+        }
     }
     let band = (map.meta.half_size * 0.4).max(1.0);
     active_centres.sort_by(|a, b| {
@@ -257,7 +291,8 @@ pub fn partition(map: &Map, layer: &mut GameLayer, ha_per_kingdom: f64, rounds: 
         taken.push(kg.name.clone());
 
         // pick a central accessible den as the kingdom's gathering seat:
-        // prefer ground-level shelters (sett, earth, under, nest, burrow, bed) and nurseries near center
+        // prefer dens inset from the map edge, ground-level shelters, and nurseries near center
+        let inner_lim = (h - SEAT_EDGE_MARGIN_M).max(0.0);
         let mut cand_dens: Vec<usize> = layer
             .dens
             .iter()
@@ -269,18 +304,20 @@ pub fn partition(map: &Map, layer: &mut GameLayer, ha_per_kingdom: f64, rounds: 
             let da = &layer.dens[a];
             let db = &layer.dens[b];
             let rank = |dn: &crate::game::Den| -> u8 {
+                let edge_pen = if dn.p[0].abs() >= inner_lim || dn.p[1].abs() >= inner_lim { 5 } else { 0 };
                 let ground_den = matches!(dn.kind.as_str(), "sett" | "earth" | "under" | "nest" | "burrow" | "bed");
-                if dn.kind == "sett" {
-                    0
-                } else if ground_den && dn.nursery {
-                    1
-                } else if ground_den {
-                    2
-                } else if dn.nursery {
-                    3
-                } else {
-                    4
-                }
+                edge_pen
+                    + if dn.kind == "sett" {
+                        0
+                    } else if ground_den && dn.nursery {
+                        1
+                    } else if ground_den {
+                        2
+                    } else if dn.nursery {
+                        3
+                    } else {
+                        4
+                    }
             };
             rank(da)
                 .cmp(&rank(db))
@@ -342,5 +379,15 @@ mod tests {
             assert!(k.seat.is_some());
             assert!(!k.rings.is_empty());
         }
+
+        // Adding a lone outlier den must be detected by needs_rebalance and dissolved into its nearest neighbor
+        let di = layer.dens.len();
+        layer.dens.push(Den { species: "hedgehog".into(), kind: "under".into(), p: [10.0, 0.0], sleeps: 1, ..Den::default() });
+        layer.animals.push(Animal { species: "hedgehog".into(), core: di, dens: vec![di], kingdom: Some(3), ..Animal::default() });
+        layer.kingdoms.push(Kingdom { name: "Tiny".into(), members: 1, seat: Some(di), ..Kingdom::default() });
+        assert!(needs_rebalance(&layer));
+        partition(&map, &mut layer, 5.0, 30);
+        assert!(layer.kingdoms.iter().all(|k| k.members >= MIN_VIABLE_KINGDOM));
+        assert!(!needs_rebalance(&layer));
     }
 }

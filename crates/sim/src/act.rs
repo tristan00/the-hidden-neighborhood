@@ -336,7 +336,7 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
         }
     }
     if let Some(k) = a.kingdom {
-        if sim.now() >= a.next_mark {
+        if kingdom::can_mark_here(sim, i) {
             let kd = kingdom::def();
             let rival_seat = (0..sim.kingdoms.len())
                 .filter(|&rk| rk != k)
@@ -411,7 +411,12 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
         v.push(("drop", Command::Drop, drop_hint.into()));
     }
     if !a.body.t.person && at_den {
-        v.push(("skip", Command::Skip, "rest in den".into()));
+        let rest_hint = if !a.body.t.active_at(sim.clock.sun()) {
+            if a.body.t.is_diurnal() { "sleep till dawn" } else { "sleep till dusk" }
+        } else {
+            "rest in den"
+        };
+        v.push(("skip", Command::Skip, rest_hint.into()));
     }
     v
 }
@@ -939,7 +944,12 @@ fn blow(sim: &mut Sim, i: usize, c: &Command) {
             if same_kingdom || sim.agents[j].role.is_empty() {
                 kingdom::greet_kin(sim, i, j);
                 sim.agents[j].mind.react = None;
-                let s = format!("{} greets {}", sim.agents[i].name, sim.agents[j].name);
+                let s = if same_kingdom {
+                    format!("{} greets kin {}", sim.agents[i].name, sim.agents[j].name)
+                } else {
+                    let att = kingdom::attitude(sim, j, sim.agents[i].id).label();
+                    format!("{} greets {} [{att}]", sim.agents[i].name, sim.agents[j].name)
+                };
                 sim.note(s);
                 continue;
             }
@@ -962,6 +972,12 @@ fn blow(sim: &mut Sim, i: usize, c: &Command) {
             sim.note(s);
         } else if *c == Command::Greet {
             o.mind.react = None;
+        } else if *c == Command::Swipe {
+            let s = format!("{} swipes at {} — it flinches back", sim.agents[i].name, sim.agents[j].name);
+            sim.note(s);
+        } else if *c == Command::Threaten {
+            let s = format!("{} threatens {}", sim.agents[i].name, sim.agents[j].name);
+            sim.note(s);
         }
     }
 }

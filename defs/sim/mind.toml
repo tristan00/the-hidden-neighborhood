@@ -262,7 +262,7 @@ when = "active_hours"
 hours = [22.0, 3.0]
 share = 0.3
 target = "rival_stash"
-gait = "sneak"
+gait = "walk"
 pose = "sniff"
 secs = [10.0, 20.0]
 

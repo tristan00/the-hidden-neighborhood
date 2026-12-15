@@ -248,9 +248,50 @@ fn stamp(year: i64, day: u32, minutes: f64) -> String {
     format!("{year:04}-{m:02}-{d:02} {}", t.strftime("%H:%M:%S"))
 }
 
+/// pick a clear compass yaw (deg) and unit direction from `at` with long forward sightline
+/// (and optional rear clearance for third-person follow framing), favoring `pref_dir` when clear
+fn open_camera_yaw(map: &map::schema::Map, at: [f64; 2], pref_dir: Option<[f64; 2]>, check_back: bool) -> (f64, [f64; 2]) {
+    let blocked = |p: [f64; 2]| {
+        map.buildings.iter().any(|b| render_kit::plane::inside(&b.rings, p))
+            || map.water.iter().any(|w| render_kit::plane::inside(&w.rings, p))
+    };
+    let mut best_dir = pref_dir.unwrap_or([1.0, 0.0]);
+    let mut best_score = -1.0f64;
+    for k in 0..16 {
+        let ang = std::f64::consts::TAU * k as f64 / 16.0;
+        let d = [ang.cos(), ang.sin()];
+        let mut fwd = 0.0;
+        for step in 1..=8 {
+            let dist = step as f64 * 1.5;
+            if blocked([at[0] + d[0] * dist, at[1] + d[1] * dist]) {
+                break;
+            }
+            fwd = dist;
+        }
+        let mut back = 0.0;
+        if check_back {
+            for step in 1..=3 {
+                let dist = step as f64 * 1.0;
+                if blocked([at[0] - d[0] * dist, at[1] - d[1] * dist]) {
+                    break;
+                }
+                back = dist;
+            }
+        }
+        let align = pref_dir.map_or(0.0, |h| (d[0] * h[0] + d[1] * h[1]).max(0.0) * 1.5);
+        let score = fwd + back + align;
+        if score > best_score {
+            best_score = score;
+            best_dir = d;
+        }
+    }
+    let yaw = crate::camera::bearing(best_dir[0].atan2(best_dir[1]).to_degrees());
+    (yaw, best_dir)
+}
+
 /// pick a welcoming starting spot and outward compass yaw for a wild animal player: beside a
 /// friendly den or seat in a kingdom that has members of its species, stepped clear of walls and
-/// oriented outward into open ground rather than facing a building facade
+/// water into open ground
 pub fn wild_spawn_spot(map: &map::schema::Map, layer: &GameLayer, kind: &str) -> Option<([f64; 2], f64)> {
     let resolved = sim::mind::traits::kind_for(kind).unwrap_or_else(|| kind.to_string());
     let matches_kind = |sp: &str| sim::mind::traits::kind_for(sp).as_deref() == Some(resolved.as_str()) || sp == kind;
@@ -273,33 +314,10 @@ pub fn wild_spawn_spot(map: &map::schema::Map, layer: &GameLayer, kind: &str) ->
     } else {
         (sim::kingdom::seat_of(layer, best_k)?, [0.0, 0.0])
     };
-    let in_building = |p: [f64; 2]| map.buildings.iter().any(|b| render_kit::plane::inside(&b.rings, p));
     let hl = hint_dir[0].hypot(hint_dir[1]);
     let hint_u = (hl > 0.01).then(|| [hint_dir[0] / hl, hint_dir[1] / hl]);
-    // pick the direction around the den with the longest clear sightline out onto a yard/alley/street
-    let mut best_dir = [1.0, 0.0];
-    let mut best_score = -1.0f64;
-    for k in 0..16 {
-        let ang = std::f64::consts::TAU * k as f64 / 16.0;
-        let d = [ang.cos(), ang.sin()];
-        let mut clear = 0.0;
-        for step in 1..=8 {
-            let dist = step as f64 * 1.5;
-            if in_building([anchor[0] + d[0] * dist, anchor[1] + d[1] * dist]) {
-                break;
-            }
-            clear = dist;
-        }
-        let align = hint_u.map_or(0.0, |h| (d[0] * h[0] + d[1] * h[1]).max(0.0) * 0.8);
-        let score = clear + align;
-        if score > best_score {
-            best_score = score;
-            best_dir = d;
-        }
-    }
-    let dir = best_dir;
+    let (yaw, dir) = open_camera_yaw(map, anchor, hint_u, false);
     let pos = [anchor[0] + dir[0] * 1.8, anchor[1] + dir[1] * 1.8];
-    let yaw = crate::camera::bearing(dir[0].atan2(dir[1]).to_degrees());
     Some((pos, yaw))
 }
 
@@ -435,17 +453,22 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
     let mut explored = explore::Explored::new(map.meta.half_size, d.explore_cell);
     let mut rec = Recorder::of(map, layer, files.clone(), spec)?;
     rec.sim.watch = true;
-    // a wild player already knows its own home ward (its kingdom's dens and seat), while rival
-    // territories remain shrouded in fog until scouted
+    // a wild player already knows its own home ward (its kingdom's seat, dens, and starting
+    // frontier marks), while rival territories remain shrouded in fog until scouted
     if let Some(ki) = rec.sim.player.and_then(|i| rec.sim.agents[i].kingdom) {
         if let Some(seat) = rec.sim.kingdom_seat(ki) {
-            explored.see(seat, d.explore_m);
+            explored.see(seat, d.explore_m * 1.8);
         }
         for a in &rec.sim.agents {
             if a.kingdom == Some(ki) {
                 if let Some(dn) = a.den.and_then(|di| rec.sim.layer.dens.get(di)) {
-                    explored.see(dn.p, d.explore_m * 0.85);
+                    explored.see(dn.p, d.explore_m * 1.1);
                 }
+            }
+        }
+        for m in &rec.sim.marks {
+            if m.kingdom == ki {
+                explored.see(m.p, d.explore_m * 0.7);
             }
         }
     }
@@ -647,12 +670,16 @@ fn keys(
             (Some(f), false) => animals.iter().position(|a| *a == f).and_then(|i| animals.get(i + 1)).copied(),
             (Some(f), true) => animals.iter().position(|a| *a == f).and_then(|i| i.checked_sub(1).and_then(|j| animals.get(j))).copied(),
         };
-        // always frame a followed animal in third-person with gentle downward framing so small animals stand out
+        // always frame a followed animal in third-person from an unobstructed angle
         view.cam.top = None;
-        if play.follow.is_some() {
+        if let Some(fid) = play.follow {
             view.mode = Mode::Third;
-            if view.cam.pitch.abs() < 4.0 {
-                view.cam.pitch = -14.0;
+            if let Some(fa) = play.rec.sim.agents.iter().find(|a| a.id == fid) {
+                let heading = [fa.body.yaw.cos(), fa.body.yaw.sin()];
+                let (yaw, _) = open_camera_yaw(&play.rec.sim.map, fa.body.p, Some(heading), true);
+                view.cam.yaw = yaw;
+                view.cam.pitch = -16.0;
+                view.snapped = true;
             }
         } else if view.mode == Mode::Fly {
             view.mode = Mode::Third;
@@ -1003,13 +1030,16 @@ fn readout(
     if let Some(i) = s.player {
         let a = &s.agents[i];
         let focus_p = followed.map_or(a.body.p, |fa| fa.body.p);
-        let focus_k = followed.map_or(a.kingdom, |fa| fa.kingdom);
-        let turf = sim::kingdom::turf_label(s, focus_p, focus_k);
+        let turf = sim::kingdom::turf_label(s, focus_p, a.kingdom);
         let place = sim::act::place(s, i);
         let mut on_home_turf = false;
         if let Some(base) = turf.strip_suffix(" (home turf)") {
             header = crate::ui::title_case(base);
             badge = Some(("Home turf", Color::srgba_u8(28, 92, 58, 220), crate::ui::COL_OK));
+            on_home_turf = true;
+        } else if let Some(base) = turf.strip_suffix(" (claimed turf)") {
+            header = crate::ui::title_case(base);
+            badge = Some(("Claimed turf", Color::srgba_u8(28, 92, 58, 220), crate::ui::COL_OK));
             on_home_turf = true;
         } else if let Some(base) = turf.strip_suffix(" (rival turf)") {
             header = crate::ui::title_case(base);
@@ -1019,60 +1049,62 @@ fn readout(
         } else {
             header = crate::ui::title_case(place);
         }
-        if play.sneaking {
-            if badge.is_none() {
-                badge = Some(("Sneaking", Color::srgba_u8(88, 60, 22, 220), crate::ui::COL_WARN));
-            } else {
-                lines.push("Sneaking".into());
+        if followed.is_none() {
+            if play.sneaking {
+                if badge.is_none() {
+                    badge = Some(("Sneaking", Color::srgba_u8(88, 60, 22, 220), crate::ui::COL_WARN));
+                } else {
+                    lines.push("Sneaking".into());
+                }
             }
-        }
-        if let Some(k) = a.kingdom.filter(|&k| k < s.kingdoms.len()) {
-            let st = &s.kingdoms[k];
-            let marks = sim::kingdom::active_marks_of(s, k);
-            let pack = sim::kingdom::pack_allies(s, i);
-            let ruler = sim::kingdom::ruler_of(s, k).map(|r| format!(" · led by {}", r.name)).unwrap_or_default();
-            let role = crate::ui::title_case(a.society_role.name());
-            if on_home_turf {
-                lines.push(format!("{role}{ruler}"));
-            } else {
-                lines.push(format!("{} ({}){ruler}", crate::ui::title_case(sim::kingdom::name_of(&s.layer, k)), a.society_role.name()));
+            if let Some(k) = a.kingdom.filter(|&k| k < s.kingdoms.len()) {
+                let st = &s.kingdoms[k];
+                let marks = sim::kingdom::active_marks_of(s, k);
+                let pack = sim::kingdom::pack_allies(s, i);
+                let ruler = sim::kingdom::ruler_of(s, k).map(|r| format!(" · led by {}", r.name)).unwrap_or_default();
+                let role = crate::ui::title_case(a.society_role.name());
+                if on_home_turf {
+                    lines.push(format!("{role}{ruler}"));
+                } else {
+                    lines.push(format!("{} ({}){ruler}", crate::ui::title_case(sim::kingdom::name_of(&s.layer, k)), a.society_role.name()));
+                }
+                let mut stats = format!("Cache {} · {marks} marks", st.stash);
+                if pack > 0 {
+                    stats.push_str(&format!(" · {pack} kin near"));
+                }
+                lines.push(stats);
+                if let Some(rk) = sim::kingdom::seat_contested(s, k) {
+                    lines.push(format!("SEAT CONTESTED ({})", crate::ui::title_case(sim::kingdom::name_of(&s.layer, rk))));
+                }
+            } else if !s.kingdoms.is_empty() {
+                let active = s
+                    .agents
+                    .iter()
+                    .enumerate()
+                    .filter(|(idx, x)| x.den.is_some() && x.present && !sim::kingdom::is_asleep(s, *idx) && x.vitals.health > 0.0)
+                    .count();
+                let resting = s
+                    .agents
+                    .iter()
+                    .enumerate()
+                    .filter(|(idx, x)| x.den.is_some() && sim::kingdom::is_asleep(s, *idx) && x.vitals.health > 0.0)
+                    .count();
+                let cars = s.traffic.vehicles.len();
+                let bands = s.layer.kingdoms.iter().filter(|k| k.members > 0).count();
+                lines.push(format!("{bands} bands · {active} active · {resting} resting"));
+                if cars > 0 {
+                    lines.push(format!("{cars} vehicles on streets"));
+                }
             }
-            let mut stats = format!("Cache {} · {marks} marks", st.stash);
-            if pack > 0 {
-                stats.push_str(&format!(" · {pack} kin near"));
+            if matches!(a.body.t.defence.as_str(), "spray" | "play_dead" | "curl") {
+                let now = s.now();
+                let cd = (a.next_defence - now).max(0.0);
+                let label = match a.body.t.defence.as_str() {
+                    "play_dead" => "play dead",
+                    other => other,
+                };
+                lines.push(if cd <= 0.0 { format!("Defence {label} ready") } else { format!("Defence {label} ({cd:.0}s)") });
             }
-            lines.push(stats);
-            if let Some(rk) = sim::kingdom::seat_contested(s, k) {
-                lines.push(format!("SEAT CONTESTED ({})", crate::ui::title_case(sim::kingdom::name_of(&s.layer, rk))));
-            }
-        } else if !s.kingdoms.is_empty() {
-            let active = s
-                .agents
-                .iter()
-                .enumerate()
-                .filter(|(idx, x)| x.den.is_some() && x.present && !sim::kingdom::is_asleep(s, *idx) && x.vitals.health > 0.0)
-                .count();
-            let resting = s
-                .agents
-                .iter()
-                .enumerate()
-                .filter(|(idx, x)| x.den.is_some() && sim::kingdom::is_asleep(s, *idx) && x.vitals.health > 0.0)
-                .count();
-            let cars = s.traffic.vehicles.len();
-            let bands = s.layer.kingdoms.iter().filter(|k| k.members > 0).count();
-            lines.push(format!("{bands} bands · {active} active · {resting} resting"));
-            if cars > 0 {
-                lines.push(format!("{cars} vehicles on streets"));
-            }
-        }
-        if matches!(a.body.t.defence.as_str(), "spray" | "play_dead" | "curl") {
-            let now = s.now();
-            let cd = (a.next_defence - now).max(0.0);
-            let label = match a.body.t.defence.as_str() {
-                "play_dead" => "play dead",
-                other => other,
-            };
-            lines.push(if cd <= 0.0 { format!("Defence {label} ready") } else { format!("Defence {label} ({cd:.0}s)") });
         }
     }
     if play.goal.is_some() {
@@ -1101,8 +1133,15 @@ fn readout(
                 format!("{} · {kind} ({})", a.name, a.body.t.stage())
             };
             let mut detail_lines: Vec<String> = Vec::new();
-            if let Some(k) = a.kingdom {
-                detail_lines.push(format!("{} · {}", crate::ui::title_case(sim::kingdom::name_of(&s.layer, k)), crate::ui::title_case(a.society_role.name())));
+            if let Some(k) = a.kingdom.filter(|&k| k < s.kingdoms.len()) {
+                let st = &s.kingdoms[k];
+                let marks = sim::kingdom::active_marks_of(s, k);
+                detail_lines.push(format!(
+                    "{} · {} · Cache {} · {marks} marks",
+                    crate::ui::title_case(sim::kingdom::name_of(&s.layer, k)),
+                    crate::ui::title_case(a.society_role.name()),
+                    st.stash
+                ));
             }
             let kd = sim::kingdom::def();
             let friends = a.mind.memory.values().filter(|&&v| v >= kd.greet_trust).count();
@@ -1110,6 +1149,13 @@ fn readout(
             let mut parts: Vec<String> = Vec::new();
             if !act.is_empty() {
                 parts.push(crate::ui::title_case(act));
+            }
+            if let Some(pi) = s.player {
+                let p = &s.agents[pi];
+                if !p.body.t.person && p.kingdom != a.kingdom && a.role.is_empty() {
+                    let att = sim::kingdom::attitude(s, a.id as usize, p.id).label();
+                    parts.push(format!("Toward you: {att}"));
+                }
             }
             if a.cargo > 0 {
                 parts.push("Carrying food".into());

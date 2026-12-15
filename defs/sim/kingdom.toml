@@ -7,7 +7,7 @@
 # marking behaviour of the red fox")
 mark_hours = 18.0
 # minimum seconds between two scent marks by the same body (prevents border ping-pong spam)
-mark_cooldown_s = 240.0
+mark_cooldown_s = 120.0
 # a rival scent mark within this distance (m) is overmarked rather than sitting beside it
 contest_m = 6.0
 # active scent marks dynamically claim turf within this radius (m), overriding base ward borders
