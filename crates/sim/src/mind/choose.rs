@@ -53,29 +53,27 @@ fn holds(sim: &Sim, i: usize, k: usize, a: &Activity) -> bool {
         }),
         "need" => ag.vitals.need(&a.need) >= a.at && (a.name != "eat" || now >= ag.next_eat),
         "cargo" => ag.cargo > 0 && ag.kingdom.is_some(),
+        "campaign" => kingdom::active_for_agent(sim, ag.id).is_some(),
         "rally" => ag.mind.rally.is_some_and(|(_, u)| now < u),
         _ => true,
     };
     if !ok || !a.days.as_ref().is_none_or(|d| d.contains(&sim.clock.weekday())) || (a.dry && sim.spec.weather.is_some_and(|w| w.rain)) {
         return false;
     }
-    let role = ag.society_role;
+    let role = ag.rank;
     match a.name.as_str() {
         "border_walk" => {
-            let contested = ag.kingdom.is_some_and(|ki| kingdom::seat_contested(sim, ki).is_some());
-            if now < ag.next_mark && !contested && kingdom::rival_mark_near(sim, i).is_none() {
-                false
-            } else if role == kingdom::SocietyRole::Warden || (role == kingdom::SocietyRole::Ruler && contested) {
+            if role == kingdom::Rank::Warden {
                 true
             } else {
                 a.share.is_none_or(|s| todays(sim, i, k) < s)
             }
         }
-        "latrine" if role == kingdom::SocietyRole::Warden => true,
+        "latrine" if role == kingdom::Rank::Warden => true,
         "gather" => {
             if now < ag.next_gather {
                 false
-            } else if matches!(role, kingdom::SocietyRole::Ruler | kingdom::SocietyRole::Warden) {
+            } else if matches!(role, kingdom::Rank::Ruler | kingdom::Rank::Warden) {
                 true
             } else {
                 a.share.is_none_or(|s| todays(sim, i, k) < s)
@@ -83,7 +81,7 @@ fn holds(sim: &Sim, i: usize, k: usize, a: &Activity) -> bool {
         }
         "raid" => {
             let lean_larder = ag.kingdom.and_then(|ki| sim.kingdoms.get(ki)).is_some_and(|s| s.stash <= 2);
-            if role == kingdom::SocietyRole::Forager && ag.vitals.hunger < 0.35 && !lean_larder {
+            if role == kingdom::Rank::Member && ag.vitals.hunger < 0.35 && !lean_larder {
                 false
             } else {
                 a.share.is_none_or(|s| todays(sim, i, k) < s)
@@ -190,17 +188,13 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<(Target, Option<Vec<P
         }
         "stash" => {
             let body = ag.body.clone();
-            let k_opt = ag.kingdom;
-            let seat = k_opt.and_then(|k| sim.kingdom_seat(k));
-            let seat_stock = k_opt.and_then(|k| sim.kingdoms.get(k)).map_or(0, |s| s.stash);
-            let far_from_seat = seat.is_none_or(|s| geom::dist(body.p, s) > 45.0);
-            let well_stocked = seat_stock >= 4 || seat_stock >= kingdom::def().max_stash;
-            // digging species scatter-cache in soft soil on friendly turf when far afield or when the seat larder is already stocked
-            if (well_stocked || far_from_seat) && kingdom::on_friendly_turf(sim, i) && kingdom::can_bury(sim, i) {
-                return just(Target::Point(body.p));
-            }
-            let raw = seat.or_else(|| ag.den.and_then(|d| sim.den_spot(d)))?;
-            reachable_point(sim, &body, raw).or_else(|| (kingdom::on_friendly_turf(sim, i) && kingdom::can_bury(sim, i)).then_some((Target::Point(body.p), None)))
+            let raw = ag.kingdom.and_then(|k| sim.kingdom_seat(k)).or_else(|| ag.den.and_then(|d| sim.den_spot(d)))?;
+            reachable_point(sim, &body, raw)
+        }
+        "campaign" => {
+            let body = ag.body.clone();
+            let p = kingdom::campaign_target_for(sim, i)?;
+            reachable_point(sim, &body, p)
         }
         "rival_stash" => {
             if ag.cargo > 0 {
@@ -217,29 +211,14 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<(Target, Option<Vec<P
         }
         "border" => {
             let body = ag.body.clone();
-            let now = sim.now();
             let kd = kingdom::def();
-            // defend contested seat or overmark a smelled rival mark; else patrol a reachable border point
-            if let Some(p) = kingdom::rival_mark_near(sim, i) {
-                if let Some(nav) = sim.nav.as_mut() {
-                    if let Some(sp) = nav.snap(&body, p) {
-                        if let Some(path) = nav.path(&body, body.p, sp) {
-                            return Some((Target::Point(sp), Some(path)));
-                        }
-                    }
-                }
-            }
             let ki = ag.kingdom?;
-            let rad2 = kd.claim_radius_m * kd.claim_radius_m;
             let anchor = ag.den.and_then(|d| sim.layer.dens.get(d)).map_or(body.p, |d| d.p);
             let patrol2 = kd.patrol_m * kd.patrol_m;
-            let mut frontier_fresh: Vec<Pt> = vec![];
-            let mut near_fresh: Vec<Pt> = vec![];
+            let mut frontier: Vec<Pt> = vec![];
             let mut near_any: Vec<Pt> = vec![];
             let mut all_snapped: Vec<(f64, Pt)> = vec![];
-            let life = kd.mark_hours * crate::clock::Clock::hour_secs();
             let samples = kingdom::border_samples(sim, ki, &body);
-            // pre-filter samples by O(1) connected-component reachability so unreachable border points are skipped
             let reachable_samples: Vec<(bool, Pt)> = {
                 let nav = sim.nav.as_mut()?;
                 samples.into_iter().filter(|&(_, sp)| nav.can_reach(&body, body.p, sp)).collect()
@@ -248,29 +227,16 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<(Target, Option<Vec<P
                 let dx = sp[0] - anchor[0];
                 let dy = sp[1] - anchor[1];
                 let d2 = dx * dx + dy * dy;
-                let marked = sim.marks.iter().any(|m| {
-                    if m.kingdom != ki {
-                        return false;
-                    }
-                    let mx = m.p[0] - sp[0];
-                    let my = m.p[1] - sp[1];
-                    mx * mx + my * my <= rad2 && m.strength_with(now, life) > 0.0
-                });
                 if d2 <= patrol2 {
-                    if !marked && kingdom::spot_risk(sim, i, sp) < 0.75 {
-                        if faces_rival {
-                            frontier_fresh.push(sp);
-                        }
-                        near_fresh.push(sp);
+                    if faces_rival && kingdom::spot_risk(sim, i, sp) < 0.75 {
+                        frontier.push(sp);
                     }
                     near_any.push(sp);
                 }
                 all_snapped.push((d2, sp));
             }
-            let mut pool: Vec<Pt> = if !frontier_fresh.is_empty() {
-                frontier_fresh
-            } else if !near_fresh.is_empty() {
-                near_fresh
+            let mut pool: Vec<Pt> = if !frontier.is_empty() {
+                frontier
             } else if !near_any.is_empty() {
                 near_any
             } else {
@@ -474,6 +440,13 @@ fn arrive(sim: &mut Sim, i: usize) {
         ("stash", _) => {
             kingdom::stash_food(sim, i);
         }
+        ("campaign", _) => {
+            if sim.agents[i].cargo > 0 {
+                kingdom::stash_food(sim, i);
+            } else if let Some(rival) = kingdom::rival_stash_near(sim, i) {
+                let _ = kingdom::raid_stash(sim, i, rival, true);
+            }
+        }
         ("rival_stash", _) => {
             if let Some(rival) = kingdom::rival_stash_near(sim, i) {
                 if kingdom::raid_stash(sim, i, rival, true) {
@@ -486,17 +459,9 @@ fn arrive(sim: &mut Sim, i: usize) {
                 stay = 0.0;
             }
         }
-        ("border", _) => {
-            kingdom::deposit_mark(sim, i);
-        }
+        ("border", _) => {}
         ("rally", _) => {
             sim.agents[i].mind.rally = None;
-            if let Some(k) = sim.agents[i].kingdom {
-                let rival_here = sim.marks.iter().any(|m| m.kingdom != k && geom::dist(m.p, sim.agents[i].body.p) <= kingdom::def().contest_m);
-                if rival_here {
-                    kingdom::deposit_mark(sim, i);
-                }
-            }
         }
         ("water", _) => {
             sim.agents[i].vitals.drink();
@@ -520,7 +485,7 @@ fn arrive(sim: &mut Sim, i: usize) {
                 let kin_here = kingdom::pack_allies(sim, i) >= 1;
                 let fresh = sim.kingdoms[k].last_gather_at.is_none_or(|t| now - t >= 1800.0);
                 let ruler_awake = kingdom::ruler_of(sim, k).is_some_and(|r| r.present && !r.sheltered && !kingdom::is_asleep(sim, r.id as usize));
-                let led_here = !ruler_awake || sim.agents[i].society_role == kingdom::SocietyRole::Ruler || kingdom::ruler_nearby(sim, i);
+                let led_here = !ruler_awake || sim.agents[i].rank == kingdom::Rank::Ruler || kingdom::ruler_nearby(sim, i);
                 if kin_here && fresh && led_here {
                     sim.kingdoms[k].gatherings += 1;
                     sim.kingdoms[k].last_gather_at = Some(now);

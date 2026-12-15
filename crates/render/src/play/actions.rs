@@ -33,12 +33,17 @@ fn action_sound(c: &Command) -> Option<&'static str> {
         Command::Eat => Some("eat"),
         Command::Drink => Some("drink"),
         Command::Carry | Command::Stash => Some("rummage"),
-        Command::Mark => Some("spray"),
         Command::Swipe => Some("swipe"),
         Command::Greet => Some("chatter"),
         Command::Jump => Some("jump"),
         Command::Drop => Some("step"),
-        Command::Skip => Some("click"),
+        Command::Skip
+        | Command::JoinKingdom(_)
+        | Command::LeaveKingdom
+        | Command::AcceptQuest(_)
+        | Command::JoinCampaign(_)
+        | Command::StartCampaign { .. }
+        | Command::SetDiplomacy { .. } => Some("click"),
         _ => None,
     }
 }
@@ -249,7 +254,7 @@ pub fn keys(
                 }
             }
         }
-        for slot in ["use", "knock", "carry", "scent", "call", "swipe", "greet"] {
+        for slot in ["use", "knock", "carry", "kingdom", "call", "swipe", "greet"] {
             if pressed(slot) {
                 let list = offered.get_or_insert_with(|| sim::act::actions(&play.rec.sim, i));
                 match slot_command(list, slot) {

@@ -1,0 +1,82 @@
+{
+ "id": "roads_es_ign_evidence",
+ "name": "IGN España road network segments (Spain, Tramos de carreteras, evidence)",
+ "license": "CC BY 4.0 (Instituto Geográfico Nacional / Esri España)",
+ "notes": [
+  "National road segments from IGN Spain / Esri España Living Atlas (https://services1.arcgis.com/nCKYwcSONQTkPA4K/arcgis/rest/services/Tramos_de_carreteras/FeatureServer/0, GeoJSON in EPSG:4326, keyless).",
+  "Provides nombre -> name, firmeD -> surface (Pavimentado -> paved, Sin pavimentar -> unpaved), sentidoD -> oneway (Único -> yes, Doble -> no), and claseD -> class."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   27.5,
+   -18.3,
+   43.9,
+   4.5
+  ]
+ ],
+ "countries": [
+  "ESP"
+ ],
+ "sample": [
+  40.405,
+  -3.665
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/nCKYwcSONQTkPA4K/arcgis/rest/services/Tramos_de_carreteras/FeatureServer/0/query?where=estadofisD%3D%27En%20uso%27&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,nombre,claseD,firmeD,sentidoD,estadofisD&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "estadofisD": "En uso"
+   },
+   "kind": "road",
+   "geom": "line",
+   "set": {
+    "class": "road"
+   },
+   "attrs": {
+    "name": "nombre",
+    "surface": "firmeD",
+    "oneway": "sentidoD"
+   },
+   "codes": {
+    "surface": [
+     [
+      "Pavimentado",
+      "paved"
+     ],
+     [
+      "Sin pavimentar",
+      "unpaved"
+     ],
+     [
+      "*",
+      null
+     ]
+    ],
+    "oneway": [
+     [
+      "Único",
+      "yes"
+     ],
+     [
+      "Doble",
+      "no"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

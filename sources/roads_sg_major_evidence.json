@@ -1,0 +1,67 @@
+{
+ "id": "roads_sg_major_evidence",
+ "name": "LTA major road centrelines (Singapore, evidence)",
+ "license": "Singapore Open Data Licence (Land Transport Authority / data.gov.sg, served via ArcGIS Online)",
+ "notes": [
+  "Singapore major road centrelines with road name and traffic direction (https://services5.arcgis.com/XqaKEQIgV03geG0E/arcgis/rest/services/Major_Roads/FeatureServer/4, GeoJSON in EPSG:4326, keyless).",
+  "Evidence role so OSM road topology is preserved while enriching street names and one-way traffic direction."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   1.15,
+   103.6,
+   1.48,
+   104.1
+  ]
+ ],
+ "countries": [
+  "SGP"
+ ],
+ "sample": [
+  1.29812,
+  103.84017
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services5.arcgis.com/XqaKEQIgV03geG0E/arcgis/rest/services/Major_Roads/FeatureServer/4/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,NAME,TYPE,TRAFFIC_DI,SemiExpr&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "NAME": "*"
+   },
+   "kind": "road",
+   "geom": "line",
+   "set": {
+    "class": "road"
+   },
+   "attrs": {
+    "name": "NAME",
+    "oneway": "TRAFFIC_DI"
+   },
+   "codes": {
+    "oneway": [
+     [
+      "ONE-WAY*",
+      "yes"
+     ],
+     [
+      "TWO-WAY*",
+      "no"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

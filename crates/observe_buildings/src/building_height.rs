@@ -47,6 +47,12 @@ pub struct Def {
     /// their median take the median
     small_area: f64,
     small_drop: f64,
+    /// standalone unstated footprints under `tiny_area` (m2) cannot plausibly measure taller than
+    /// `tiny_max_height` (m) — a canopy-buried shed keeps its class default instead of a tree height
+    #[serde(default = "default_tiny_area")]
+    tiny_area: f64,
+    #[serde(default = "default_tiny_max_height")]
+    tiny_max_height: f64,
     /// when the height raster lacks a vegetation band (e.g. DEM), exclude cells where aerial cover
     /// shows these classes, where `canopy_raster.canopy_band` is at least `canopy_min` (m), or
     /// where the 3x3 local plane-fit RMS exceeds `dem_max_rough` (m)
@@ -62,6 +68,13 @@ pub struct Def {
     dem_max_rough: f64,
     #[serde(default)]
     dem_min_planar_share: f64,
+}
+
+fn default_tiny_area() -> f64 {
+    25.0
+}
+fn default_tiny_max_height() -> f64 {
+    5.0
 }
 
 /// the height raster measured in, with its bands
@@ -101,8 +114,8 @@ pub fn height_raster(w: &World, d: &Def) -> std::result::Result<Height, String> 
             lacking.push(format!("{} has no {} band", f.raster, f.band));
             continue;
         };
-        let cover = if vb.is_none() { w.cover.clone() } else { None };
-        let canopy = if vb.is_none() && !d.canopy_raster.is_empty() {
+        let cover = w.cover.clone();
+        let canopy = if !d.canopy_raster.is_empty() {
             w.raster(&d.canopy_raster).and_then(|cr| cr.band(&d.canopy_band).map(|cb| (cr.clone(), cb)))
         } else {
             None
@@ -140,6 +153,12 @@ pub fn run(w: &mut World) -> Result<()> {
     let (mut measured, mut conflicts, mut small) = (0, 0, 0);
     for (b, got) in w.bld.iter_mut().zip(tops) {
         let Some((top, median)) = got else { continue };
+        let area = geo::Area::unsigned_area(&b.poly);
+        let unstated = b.claim.f("height").is_none() && b.claim.f("levels").is_none();
+        let tall_kind = matches!(b.b.kind.as_str(), "tower" | "chimney" | "silo" | "water_tower" | "bunker" | "lighthouse" | "minaret" | "bell_tower" | "spire");
+        if unstated && !tall_kind && area < d.tiny_area && top > d.tiny_max_height {
+            continue;
+        }
         small += usize::from(median);
         if let Some(stated) = b.claim.f("height") {
             if (stated - top).abs() > d.conflict_m {
@@ -198,9 +217,14 @@ fn plane_roughness(r: &Raster, b: usize, p: P) -> Option<f64> {
     Some((err2 / 9.0).sqrt())
 }
 
-fn is_crown(h: &Height, p: P, d: &Def) -> bool {
+fn is_crown(h: &Height, p: P, d: &Def, small: bool) -> bool {
     if let Some((vb, min)) = h.vb {
-        return h.r.at(vb, p).is_none_or(|v| v as f64 >= min);
+        if h.r.at(vb, p).is_none_or(|v| v as f64 >= min) {
+            return true;
+        }
+        if !small {
+            return false;
+        }
     }
     if h.cover.as_ref().is_some_and(|cov| cov.at(p).is_some_and(|c| d.cover_veg_classes.iter().any(|v| v == c))) {
         return true;
@@ -213,9 +237,11 @@ fn is_crown(h: &Height, p: P, d: &Def) -> bool {
 
 /// the top, and whether it is a small building's median (see the module note)
 fn top_of(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<(f64, bool)> {
+    let area = geo::Area::unsigned_area(poly);
+    let small = area < d.small_area;
     let inner = geo::Buffer::buffer(poly, -d.inset);
     let bb = geo::BoundingRect::bounding_rect(&inner)?;
-    let check_planar = h.vb.is_none() && d.dem_max_rough > 0.0;
+    let check_planar = (h.vb.is_none() || small) && d.dem_max_rough > 0.0;
     let mut hs: Vec<f64> = vec![];
     let (mut non_crown_standing, mut planar_standing) = (0usize, 0usize);
     let mut y = bb.min().y + d.sample / 2.0;
@@ -229,8 +255,8 @@ fn top_of(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<(f64, bool)> 
                     let z = h.r.get(h.hb, ix, iy);
                     if z.is_finite() {
                         let crown = match h.vb {
-                            Some((vb, min)) => h.r.get(vb, ix, iy) as f64 >= min,
-                            None => is_crown(h, p, d),
+                            Some((vb, min)) if !small => h.r.get(vb, ix, iy) as f64 >= min,
+                            _ => is_crown(h, p, d, small),
                         };
                         if !crown {
                             let z = z as f64;

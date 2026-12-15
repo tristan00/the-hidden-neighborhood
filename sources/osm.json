@@ -72,10 +72,11 @@
     "cycleway_left_width": "cycleway:left:width",
     "cycleway_right_width": "cycleway:right:width",
     "kerb": "kerb",
+    "kerb_height": "kerb:height",
     "smoothness": "smoothness",
     "maxheight": "maxheight",
     "foot": "foot",
-    "sidewalk_surface": "sidewalk:surface|sidewalk:both:surface",
+    "sidewalk_surface": "sidewalk:surface|sidewalk:both:surface|sidewalk:left:surface|sidewalk:right:surface",
     "tracktype": "tracktype",
     "handrail": "handrail"
    }
@@ -106,7 +107,7 @@
     "island": "crossing:island",
     "kerb": "kerb",
     "tactile_paving": "tactile_paving",
-    "tactile_paving_colour": "tactile_paving:colour"
+    "tactile_paving_colour": "tactile_paving:colour|tactile_paving:color"
    },
    "group": "walk"
   },
@@ -144,7 +145,7 @@
     "kerb": "kerb",
     "kerb_height": "kerb:height",
     "tactile_paving": "tactile_paving",
-    "tactile_paving_colour": "tactile_paving:colour",
+    "tactile_paving_colour": "tactile_paving:colour|tactile_paving:color",
     "traffic_calming": "traffic_calming"
    },
    "group": "hwnode"
@@ -353,13 +354,16 @@
     "roof_levels": "roof:levels",
     "roof_height": "roof:height",
     "roof_material": "roof:material",
-    "roof_colour": "roof:colour",
+    "roof_colour": "roof:colour|roof:color",
     "roof_direction": "roof:direction",
     "roof_orientation": "roof:orientation",
-    "wall_material": "building:material",
-    "colour": "building:colour",
+    "wall_material": "building:material|building:facade:material|facade:material",
+    "colour": "building:colour|building:color|building:facade:colour|building:facade:color",
+    "name": "name",
     "housenumber": "addr:housenumber",
     "street": "addr:street",
+    "unit": "addr:unit",
+    "postcode": "addr:postcode",
     "start_date": "start_date|construction_date",
     "roof_angle": "roof:angle",
     "use": "building:use",
@@ -394,10 +398,13 @@
     "roof_levels": "roof:levels",
     "roof_height": "roof:height",
     "roof_material": "roof:material",
-    "roof_colour": "roof:colour",
+    "roof_colour": "roof:colour|roof:color",
     "roof_direction": "roof:direction",
-    "wall_material": "building:material",
-    "colour": "building:colour"
+    "roof_orientation": "roof:orientation",
+    "roof_angle": "roof:angle",
+    "levels_underground": "building:levels:underground",
+    "wall_material": "building:material|building:facade:material|facade:material",
+    "colour": "building:colour|building:color|building:facade:colour|building:facade:color"
    },
    "words": {
     "roof_material": "@roof_material_osm"
@@ -424,7 +431,7 @@
     "fence_type": "fence_type",
     "material": "material",
     "wall": "wall",
-    "height": "height",
+    "height": "height|est_height",
     "kerb": "kerb",
     "kerb_height": "kerb:height",
     "colour": "colour|color",
@@ -457,7 +464,7 @@
     "kerb": "kerb",
     "kerb_height": "kerb:height",
     "tactile_paving": "tactile_paving",
-    "tactile_paving_colour": "tactile_paving:colour"
+    "tactile_paving_colour": "tactile_paving:colour|tactile_paving:color"
    },
    "group": "barrier_node"
   },
@@ -470,7 +477,7 @@
    "attrs": {
     "species": "species|taxon",
     "genus": "genus",
-    "common": "species:en|species:fr|species:de|species:es|species:it|species:nl|species:no|species:nb|species:sv|species:da|taxon:en|taxon:fr|genus:en|genus:fr",
+    "common": "species:en|species:fr|species:de|species:es|species:it|species:nl|species:no|species:nb|species:sv|species:da|species:fi|species:pl|species:cs|species:pt|species:ja|species:ko|taxon:en|taxon:fr|genus:en|genus:fr",
     "cultivar": "taxon:cultivar|cultivar",
     "leaf_type": "leaf_type",
     "leaf_cycle": "leaf_cycle",
@@ -629,7 +636,7 @@
   },
   {
    "match": {
-    "man_made": "utility_pole|street_cabinet|manhole|flagpole|surveillance|mast"
+    "man_made": "utility_pole|street_cabinet|manhole|flagpole|surveillance|mast|water_tap"
    },
    "kind": "furniture",
    "geom": "point",
@@ -695,7 +702,10 @@
    "attrs": {
     "type": "entrance",
     "door": "door",
-    "width": "width"
+    "width": "width",
+    "housenumber": "addr:housenumber",
+    "unit": "addr:unit|addr:flats",
+    "access": "access"
    },
    "group": "door"
   },
@@ -721,7 +731,8 @@
    "attrs": {
     "housenumber": "addr:housenumber",
     "street": "addr:street",
-    "unit": "addr:unit"
+    "unit": "addr:unit",
+    "postcode": "addr:postcode"
    }
   },
   {
@@ -789,7 +800,7 @@
   },
   {
    "match": {
-    "amenity": "restaurant|cafe|bar|pub|fast_food|bank|pharmacy|dentist|doctors|clinic|ice_cream|post_office|veterinary|car_wash|car_rental"
+    "amenity": "restaurant|cafe|bar|pub|fast_food|bank|pharmacy|dentist|doctors|clinic|ice_cream|post_office|veterinary|car_wash|car_rental|fuel"
    },
    "kind": "shop",
    "geom": "point",
@@ -858,6 +869,7 @@
     "species": "species",
     "genus": "genus",
     "form": "shrub:form",
+    "leaf_type": "leaf_type",
     "leaf_cycle": "leaf_cycle",
     "crown": "diameter_crown"
    }

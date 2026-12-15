@@ -123,7 +123,9 @@ fn sheet(m: &Map, g: &GameLayer, hs: &[Holding], d: &Def, dd: &den_map::Def) -> 
     for (i, (k, h)) in g.kingdoms.iter().zip(hs).enumerate() {
         let c = tint(i);
         let r = sh.text_h(scale) / 2.0;
-        sh.legend_row(&mut at, &format!("{} {} - {} DENS", i + 1, k.name, h.dens.len()), |s, q| s.fill(&[vec![(q.0 - r, q.1 - r), (q.0 + r, q.1 - r), (q.0 + r, q.1 + r), (q.0 - r, q.1 + r), (q.0 - r, q.1 - r)]], c));
+        let name = fold_label(&k.name);
+        let display = if name.is_empty() { format!("WARD {}", i + 1) } else { name };
+        sh.legend_row(&mut at, &format!("{} {} - {} DENS", i + 1, display, h.dens.len()), |s, q| s.fill(&[vec![(q.0 - r, q.1 - r), (q.0 + r, q.1 - r), (q.0 + r, q.1 + r), (q.0 - r, q.1 + r), (q.0 - r, q.1 - r)]], c));
     }
     den_map::legend_dens(&mut sh, &mut at, dd, &g.dens.iter().collect::<Vec<_>>())?;
     let (food, water, px) = (d.food, d.water, dd.mark_px / 2.0);
@@ -141,4 +143,125 @@ pub fn run(args: &[String]) -> Result<()> {
     let hs: Vec<Holding> = g.kingdoms.iter().map(|k| holding(k, &g, &d)).collect();
     print!("{}", report(&m, &g, &hs));
     sheet(&m, &g, &hs, &d, &dd)?.save(out)
+}
+
+fn fold_char(ch: char) -> Option<&'static str> {
+    Some(match ch {
+        'À' | 'Á' | 'Â' | 'Ã' | 'Ä' | 'Å' | 'à' | 'á' | 'â' | 'ã' | 'ä' | 'å'
+        | 'Ā' | 'ā' | 'Ă' | 'ă' | 'Ą' | 'ą' | 'Ǎ' | 'ǎ'
+        | 'Ạ' | 'ạ' | 'Ả' | 'ả' | 'Ấ' | 'ấ' | 'Ầ' | 'ầ' | 'Ẩ' | 'ẩ' | 'Ẫ' | 'ẫ' | 'Ậ' | 'ậ'
+        | 'Ắ' | 'ắ' | 'Ằ' | 'ằ' | 'Ẳ' | 'ẳ' | 'Ẵ' | 'ẵ' | 'Ặ' | 'ặ' => "A",
+        'Æ' | 'æ' | 'Ǣ' | 'ǣ' | 'Ǽ' | 'ǽ' => "AE",
+        'Ç' | 'ç' | 'Ć' | 'ć' | 'Ĉ' | 'ĉ' | 'Ċ' | 'ċ' | 'Č' | 'č' => "C",
+        'Ď' | 'ď' | 'Đ' | 'đ' | 'Ð' | 'ð' => "D",
+        'È' | 'É' | 'Ê' | 'Ë' | 'è' | 'é' | 'ê' | 'ë'
+        | 'Ē' | 'ē' | 'Ĕ' | 'ĕ' | 'Ė' | 'ė' | 'Ę' | 'ę' | 'Ě' | 'ě'
+        | 'Ẹ' | 'ẹ' | 'Ẻ' | 'ẻ' | 'Ẽ' | 'ẽ' | 'Ế' | 'ế' | 'Ề' | 'ề' | 'Ể' | 'ể' | 'Ễ' | 'ễ' | 'Ệ' | 'ệ' => "E",
+        'Ĝ' | 'ĝ' | 'Ğ' | 'ğ' | 'Ġ' | 'ġ' | 'Ģ' | 'ģ' | 'Ǧ' | 'ǧ' => "G",
+        'Ĥ' | 'ĥ' | 'Ħ' | 'ħ' => "H",
+        'Ì' | 'Í' | 'Î' | 'Ï' | 'ì' | 'í' | 'î' | 'ï'
+        | 'Ĩ' | 'ĩ' | 'Ī' | 'ī' | 'Ĭ' | 'ĭ' | 'Į' | 'į' | 'İ' | 'ı' | 'Ǐ' | 'ǐ' | 'Ỉ' | 'ỉ' | 'Ị' | 'ị' => "I",
+        'Ĳ' | 'ĳ' => "IJ",
+        'Ĵ' | 'ĵ' => "J",
+        'Ķ' | 'ķ' | 'Ǩ' | 'ǩ' => "K",
+        'Ĺ' | 'ĺ' | 'Ļ' | 'ļ' | 'Ľ' | 'ľ' | 'Ŀ' | 'ŀ' | 'Ł' | 'ł' => "L",
+        'Ñ' | 'ñ' | 'Ń' | 'ń' | 'Ņ' | 'ņ' | 'Ň' | 'ň' | 'Ŋ' | 'ŋ' => "N",
+        'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ö' | 'Ø' | 'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø'
+        | 'Ō' | 'ō' | 'Ŏ' | 'ŏ' | 'Ő' | 'ő' | 'Ơ' | 'ơ' | 'Ǒ' | 'ǒ'
+        | 'Ọ' | 'ọ' | 'Ỏ' | 'ỏ' | 'Ố' | 'ố' | 'Ồ' | 'ồ' | 'Ổ' | 'ổ' | 'Ỗ' | 'ỗ' | 'Ộ' | 'ộ'
+        | 'Ớ' | 'ớ' | 'Ờ' | 'ờ' | 'Ở' | 'ở' | 'Ỡ' | 'ỡ' | 'Ợ' | 'ợ' => "O",
+        'Œ' | 'œ' => "OE",
+        'Ŕ' | 'ŕ' | 'Ŗ' | 'ŗ' | 'Ř' | 'ř' => "R",
+        'Ś' | 'ś' | 'Ŝ' | 'ŝ' | 'Ş' | 'ş' | 'Š' | 'š' | 'Ș' | 'ș' => "S",
+        'ß' | 'ẞ' => "SS",
+        'Ţ' | 'ţ' | 'Ť' | 'ť' | 'Ŧ' | 'ŧ' | 'Ț' | 'ț' => "T",
+        'Þ' | 'þ' => "TH",
+        'Ù' | 'Ú' | 'Û' | 'Ü' | 'ù' | 'ú' | 'û' | 'ü'
+        | 'Ũ' | 'ũ' | 'Ū' | 'ū' | 'Ŭ' | 'ŭ' | 'Ů' | 'ů' | 'Ű' | 'ű' | 'Ų' | 'ų' | 'Ư' | 'ư' | 'Ǔ' | 'ǔ'
+        | 'Ụ' | 'ụ' | 'Ủ' | 'ủ' | 'Ứ' | 'ứ' | 'Ừ' | 'ừ' | 'Ử' | 'ử' | 'Ữ' | 'ữ' | 'Ự' | 'ự' => "U",
+        'Ŵ' | 'ŵ' | 'Ẁ' | 'ẁ' | 'Ẃ' | 'ẃ' | 'Ẅ' | 'ẅ' => "W",
+        'Ý' | 'ý' | 'ÿ' | 'Ÿ' | 'Ŷ' | 'ŷ' | 'Ỳ' | 'ỳ' | 'Ỵ' | 'ỵ' | 'Ỷ' | 'ỷ' | 'Ỹ' | 'ỹ' => "Y",
+        'Ź' | 'ź' | 'Ż' | 'ż' | 'Ž' | 'ž' => "Z",
+        '‘' | '’' | '‚' | '‛' | '′' | '`' => "'",
+        '–' | '—' | '−' | '‐' | '‑' => "-",
+        _ => return None,
+    })
+}
+
+/// fold international street/kingdom names to uppercase ASCII glyphs supported by `defs/cli/font.toml`
+pub fn fold_label(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut last_space = true;
+    for ch in s.chars() {
+        // drop combining diacritical marks (NFD-decomposed accents)
+        if ('\u{0300}'..='\u{036F}').contains(&ch) {
+            continue;
+        }
+        // Hangul syllables (U+AC00..=U+D7A3) -> simple Revised Romanization
+        if ('\u{AC00}'..='\u{D7A3}').contains(&ch) {
+            const LEAD: [&str; 19] = ["G", "KK", "N", "D", "TT", "R", "M", "B", "PP", "S", "SS", "", "J", "JJ", "CH", "K", "T", "P", "H"];
+            const VOWEL: [&str; 21] = ["A", "AE", "YA", "YAE", "EO", "E", "YEO", "YE", "O", "WA", "WAE", "OE", "YO", "U", "WEO", "WE", "WI", "YU", "EU", "UI", "I"];
+            const TAIL: [&str; 28] = ["", "K", "K", "K", "N", "N", "N", "T", "L", "L", "L", "L", "L", "L", "L", "L", "M", "P", "P", "T", "T", "NG", "T", "T", "K", "T", "P", "T"];
+            let idx = (ch as u32 - 0xAC00) as usize;
+            out.push_str(LEAD[idx / 588]);
+            out.push_str(VOWEL[(idx % 588) / 28]);
+            out.push_str(TAIL[idx % 28]);
+            last_space = false;
+            continue;
+        }
+        if let Some(mapped) = fold_char(ch) {
+            out.push_str(mapped);
+            last_space = false;
+            continue;
+        }
+        let up = ch.to_ascii_uppercase();
+        if up.is_ascii_alphanumeric() || matches!(up, '-' | '.' | ',' | ':' | '/' | '(' | ')' | '\'' | '&' | '+') {
+            out.push(up);
+            last_space = false;
+        } else if ch == '_' || ch.is_whitespace() {
+            if !last_space {
+                out.push(' ');
+                last_space = true;
+            }
+        }
+    }
+    out.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fold_label_handles_european_diacritics_and_ligatures() {
+        assert_eq!(fold_label("Avenue de la République"), "AVENUE DE LA REPUBLIQUE");
+        assert_eq!(fold_label("Rue de l'Yser"), "RUE DE L'YSER");
+        assert_eq!(fold_label("Rue de l’Étoile"), "RUE DE L'ETOILE");
+        assert_eq!(fold_label("Hollefeldstraße"), "HOLLEFELDSTRASSE");
+        assert_eq!(fold_label("Ålborgvej"), "ALBORGVEJ");
+        assert_eq!(fold_label("Sjursøya"), "SJURSOYA");
+        assert_eq!(fold_label("Jomfrubråtveien"), "JOMFRUBRATVEIEN");
+        assert_eq!(fold_label("Calle de Ruiz Hernández"), "CALLE DE RUIZ HERNANDEZ");
+        assert_eq!(fold_label("Avenida de Ramón y Cajal"), "AVENIDA DE RAMON Y CAJAL");
+        assert_eq!(fold_label("Calle de la Chancillería"), "CALLE DE LA CHANCILLERIA");
+        assert_eq!(fold_label("Łódź – Cœur d'Ægir & Þór"), "LODZ - COEUR D'AEGIR & THOR");
+        assert_eq!(fold_label("Re\u{0301}publique"), "REPUBLIQUE");
+        assert_eq!(fold_label("월영남18길"), "WEOLYEONGNAM18GIL");
+    }
+
+    #[test]
+    fn folded_french_label_draws_every_non_space_glyph() {
+        defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let mut sh = Sheet::blank(400, 40).expect("blank sheet");
+        let label = fold_label("Avenue de la République");
+        let scale = 2;
+        sh.text((0.0, 4.0), &label, scale, sh.d.ink);
+        let step = (5 + sh.d.glyph_gap) * scale;
+        let paper = sh.d.paper;
+        for (i, ch) in label.chars().enumerate() {
+            let x0 = i as u32 * step;
+            let has_ink = (x0..(x0 + 5 * scale)).any(|x| (4..4 + 7 * scale).any(|y| sh.img.get_pixel(x, y).0 != paper));
+            assert_eq!(has_ink, ch != ' ', "char {ch:?} at index {i} ink mismatch");
+        }
+    }
 }

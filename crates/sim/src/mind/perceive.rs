@@ -255,7 +255,7 @@ pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentInde
                             }
                         }
                         NoiseKind::Call if !asleep && me.mind.threat.is_none() && now >= me.mind.hide_until => {
-                            let caller_ruler = sim.agents.get(n.by as usize).is_some_and(|c| c.society_role == kingdom::SocietyRole::Ruler);
+                            let caller_ruler = sim.agents.get(n.by as usize).is_some_and(|c| c.rank == kingdom::Rank::Ruler);
                             let mult = if caller_ruler { kd.ruler_rally_mult } else { 1.0 };
                             if d2 <= rally_m2 * mult * mult {
                                 if rally.is_none() {
@@ -471,7 +471,14 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
             if r.does == "look" && geom::dist(me.body.p, o.body.p) > 12.0 {
                 return false;
             }
-            if r.own_turf && !me.kingdom.is_some_and(|k| kingdom::defends_at(sim, k, o.body.p)) {
+            let in_campaign_clash = me.kingdom.zip(o.kingdom).is_some_and(|(mk, ok)| {
+                mk != ok
+                    && sim.campaigns.iter().any(|c| {
+                        c.members.contains(&me.id)
+                            && ((c.attacker == mk && c.target_kingdom == ok) || (c.attacker == ok && c.target_kingdom == mk))
+                    })
+            });
+            if r.own_turf && !in_campaign_clash && !me.kingdom.is_some_and(|k| kingdom::defends_at(sim, k, o.body.p)) {
                 return false;
             }
             if r.does == "stalk" || (r.does == "chase" && (me.role == "dog" || me.role == "cat")) {
@@ -489,10 +496,10 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
                 if o.vitals.health <= 0.0 || o.mind.threat.is_some() || now < o.mind.hide_until || kingdom::at_friendly_den(sim, j) {
                     return false;
                 }
-                let at_my_seat = my_seat.is_some_and(|s| geom::dist(s, o.body.p) <= kd.contest_m * 1.5);
+                let at_my_seat = my_seat.is_some_and(|s| geom::dist(s, o.body.p) <= kd.seat_alert_m);
                 let att = kingdom::attitude(sim, i, *id);
-                // remembered tolerant or friendly neighbors are ignored unless raiding our seat
-                if matches!(att, kingdom::Attitude::Ignoring | kingdom::Attitude::Greeting) && !at_my_seat {
+                // remembered tolerant or friendly neighbors are ignored unless raiding our seat or in a campaign clash
+                if matches!(att, kingdom::Attitude::Ignoring | kingdom::Attitude::Greeting) && !at_my_seat && !in_campaign_clash {
                     return false;
                 }
                 // defensive/non-aggressive species (hedgehogs, opossums) warn or curl rather than
@@ -518,7 +525,7 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
                     return false;
                 }
                 let already_warned = me.mind.warned.is_some_and(|(wid, u)| wid == *id && now < u);
-                let escalate = att == kingdom::Attitude::Grudge || already_warned || at_my_seat || o.cargo > 0;
+                let escalate = att == kingdom::Attitude::Grudge || already_warned || at_my_seat || o.cargo > 0 || in_campaign_clash;
                 if r.does == "warn" && escalate {
                     return false;
                 }

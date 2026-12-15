@@ -33,6 +33,12 @@ expr = "luma"
 name = "exg"
 raster = "ortho"
 expr = "exg"
+# normalised straw-yellow chromaticity (min(r, g) - b) / (r + g + b): cured golden summer grass
+# reads high (~0.09-0.15) whereas neutral concrete/asphalt (~0.00-0.03) and red brick (~0.02-0.05) stay low
+[[layer]]
+name = "straw"
+raster = "ortho"
+expr = "straw"
 [[layer]]
 name = "nluma"
 raster = "nir_ortho"
@@ -176,6 +182,26 @@ absent = ["height"]
 name = "water"
 absent = ["flair"]
 range = { ndwi = [0.0, "inf"] }
+# tree crowns in canopy height before ground classes so overhanging canopies stay tree
+[[class]]
+name = "tree"
+range = { chm = [2.5, "inf"] }
+# live chlorophyll on the ground (above the place's own Otsu NIR vegetation split) beats FLAIR's
+# impervious/pervious predictions so watered lawns are never misread as concrete, while neutral
+# concrete driveways (below the local Otsu NDVI threshold) stay paved
+[[class]]
+name = "vegetation"
+range = { ndvi = ["otsu", "inf"], height = ["-inf", 2.0] }
+[[class]]
+name = "vegetation"
+absent = ["height"]
+is = { flair = "!building" }
+range = { ndvi = ["otsu", "inf"] }
+# dormant/cured golden summer grass: strong straw-yellow chromaticity ((min(r,g)-b)/(r+g+b) >= 0.085)
+# with positive NIR distinguishes dry lawns from neutral grey concrete/asphalt and from red clay brick
+[[class]]
+name = "vegetation"
+range = { straw = [0.085, "inf"], ndvi = [0.02, "inf"], height = ["-inf", 2.0] }
 # what the model calls building but the lidar shows on the ground is pavement, split by brightness
 [[class]]
 name = "concrete"
@@ -200,9 +226,6 @@ is = { seg = "car" }
 [[class]]
 name = "gravel"
 is = { flair = "pervious" }
-[[class]]
-name = "tree"
-range = { chm = [2.5, "inf"] }
 # FLAIR bare soil / plowed ground (VEG85): after tree canopy (leaf-off crowns are not soil) and
 # gated below the NIR vegetation split where near-infrared imagery exists so pale spring lawns
 # showing live chlorophyll in NIR stay vegetation rather than bare dirt
@@ -279,7 +302,12 @@ range = { ndvi = ["-inf", "otsu"], footprint = ["-inf", 0.5] }
 [[class]]
 name = "vegetation"
 range = { ndvi = ["otsu", "inf"] }
-# low growth the near infrared shows is not green: dry grass or bare soil.
+# low growth the near infrared shows is not green: straw-toned cured grass stays vegetation,
+# while neutral dirt/soil becomes bare
+[[class]]
+name = "vegetation"
+range = { straw = [0.065, "inf"] }
+is = { flair = "herbaceous|brushwood|agricultural" }
 [[class]]
 name = "bare"
 range = { ndvi = ["-inf", "otsu"] }

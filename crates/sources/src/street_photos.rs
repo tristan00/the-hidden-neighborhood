@@ -55,7 +55,9 @@ struct Pic {
 fn list(p: &Params, proj: &Proj, half: f64, cache: &std::path::Path) -> Result<Vec<Pic>> {
     let (s, w, n, e) = proj.bbox(half * p.outer);
     let first = p.search.replace("{w}", &w.to_string()).replace("{s}", &s.to_string()).replace("{e}", &e.to_string()).replace("{n}", &n.to_string()).replace("{limit}", &p.limit.to_string());
-    let (v, _) = net::cached_json(&cache.join(format!("list_{}.json", net::hash8(&first))), || {
+    let path = cache.join(format!("list_{}.json", net::hash8(&first)));
+    let mut partial: Option<Vec<Value>> = None;
+    let res = net::cached_json(&path, || {
         let (mut all, mut next, mut pages) = (vec![], Some(first.clone()), 0);
         while let Some(u) = next.take() {
             pages += 1;
@@ -63,7 +65,15 @@ fn list(p: &Params, proj: &Proj, half: f64, cache: &std::path::Path) -> Result<V
                 eprintln!("{first}: more than {} pages of pictures over the square; the first {} are kept", p.max_pages, p.max_pages);
                 break;
             }
-            let j = net::get_json_named(&u)?;
+            let j = match net::get_json_named(&u) {
+                Ok(j) => j,
+                Err(err) if !all.is_empty() => {
+                    eprintln!("street_photos: page {pages} failed ({err:#}); using {} pictures listed so far", all.len());
+                    partial = Some(all);
+                    return Err(err);
+                }
+                Err(err) => return Err(err),
+            };
             let fs = j["features"].as_array().with_context(|| format!("no features in {}", net::excerpt(j.to_string().as_bytes())))?;
             for f in fs {
                 let c = &f["geometry"]["coordinates"];
@@ -76,8 +86,13 @@ fn list(p: &Params, proj: &Proj, half: f64, cache: &std::path::Path) -> Result<V
             }
         }
         Ok(Value::Array(all))
-    })?;
-    Ok(v.as_array().context("picture list cache")?.iter().filter_map(|r| serde_json::from_value(r.clone()).ok()).collect())
+    });
+    let arr = match res {
+        Ok((v, _)) => v.as_array().context("picture list cache")?.clone(),
+        Err(_) if partial.is_some() => partial.unwrap(),
+        Err(err) => return Err(err),
+    };
+    Ok(arr.into_iter().filter_map(|r| serde_json::from_value(r).ok()).collect())
 }
 
 /// the builder's pictures: outside the check's box, on days no picture inside it was taken, thinned

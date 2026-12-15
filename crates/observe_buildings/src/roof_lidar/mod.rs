@@ -267,7 +267,7 @@ mod tests {
             shape: shape::ShapeDef { level_deg: 6.5, major_share: 0.08, az_tol: 35.0, flat_share: 0.72, complex_level: 0.35, break_deg: 45.0, break_diff: 15.0, half_hip: 0.3, fit_q: 0.9, fit_m: 0.35, eave_q: 0.05, ridge_q: 0.95 },
             faces: faces::FaceDef { simplify: 0.5, min_area: 1.0, max_slope: 67.0 },
             aspect: aspect::AspectDef { slope_reach: 0.5, pitch: [10.0, 60.0], decide_share: 0.6, sectors: 8, sector_share: 0.12, half_hip: 0.3, low_q: 0.05, band_q: [0.1, 0.5, 0.9], even_tol: 0.1, eave_floor: 2.0 },
-            objects: objects::ObjectDef { above: [0.55, 2.6], area: [1.5, 25.0], edge: 1.5, dormer_area: 2.5, height_q: 0.9 },
+            objects: objects::ObjectDef { above: [0.55, 2.6], area: [1.5, 25.0], edge: 1.5, dormer_area: 2.5, chimney_max: [1.1, 0.9, 1.4], chimney_max_span: 2.2, height_q: 0.9 },
             parapet: Parapet { ring: 0.8, q: 0.9, min_samples: 8, range: [0.25, 1.5] },
             generic: "sloped".into(),
             summary: ["flat".into(), "skillion".into(), "gabled".into(), "hipped".into()],

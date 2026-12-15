@@ -119,13 +119,52 @@ pub fn features(r: &Runner, path: &str, layer: Option<&str>, (s, w, n, e): (f64,
         sources_core::python::ensure(&r.python, &r.packages)?;
         std::fs::create_dir_all(cache)?;
         let out = cache.join(format!("ogr_{key}.part"));
-        let o = Command::new(&r.python).arg(&script).arg(&arg).arg(&out).output().with_context(|| format!("running {}", script.display()))?;
-        if !o.status.success() {
-            bail!("{} failed on {path}: {}", r.script, String::from_utf8_lossy(&o.stderr).lines().rev().take(3).collect::<Vec<_>>().join(" | "));
+        let d = net::def();
+        let rounds = d.rounds.max(1);
+        let mut last_err = None;
+        for attempt in 0..rounds {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_secs(d.pause_s.saturating_mul(attempt as u64)));
+            }
+            let _ = std::fs::remove_file(&out);
+            let o = Command::new(&r.python)
+                .arg(&script)
+                .arg(&arg)
+                .arg(&out)
+                .env("GDAL_HTTP_CONNECTTIMEOUT", d.connect_s.to_string())
+                .env("GDAL_HTTP_TIMEOUT", d.silence_s.to_string())
+                .env("GDAL_HTTP_MAX_RETRY", "3")
+                .env("GDAL_HTTP_RETRY_DELAY", "2")
+                .env("GDAL_HTTP_USERAGENT", &d.user_agent)
+                .output()
+                .with_context(|| format!("running {}", script.display()))?;
+            if !o.status.success() {
+                let _ = std::fs::remove_file(&out);
+                let tail = String::from_utf8_lossy(&o.stderr).lines().rev().take(3).collect::<Vec<_>>().join(" | ");
+                let err = anyhow::anyhow!("{} failed on {path}: {tail}", r.script);
+                let transient = ["HTTP", "CURL", "timeout", "timed out", "Connection", "reset", "503", "502", "429"].iter().any(|k| tail.contains(k));
+                if transient && attempt + 1 < rounds {
+                    last_err = Some(err);
+                    continue;
+                }
+                return Err(err);
+            }
+            let raw = std::fs::read(&out).with_context(|| format!("reading {} output {}", r.script, out.display()))?;
+            let _ = std::fs::remove_file(&out);
+            match serde_json::from_slice::<Value>(&raw) {
+                Ok(v) => return Ok(v),
+                Err(e) => {
+                    let tail = String::from_utf8_lossy(&raw[raw.len().saturating_sub(120)..]);
+                    let err = anyhow::anyhow!("invalid JSON from {} on {path} ({} bytes, tail {:?}): {e}", r.script, raw.len(), tail);
+                    if attempt + 1 < rounds {
+                        last_err = Some(err);
+                        continue;
+                    }
+                    return Err(err);
+                }
+            }
         }
-        let v: Value = serde_json::from_slice(&std::fs::read(&out)?)?;
-        let _ = std::fs::remove_file(&out);
-        Ok(v)
+        Err(last_err.unwrap_or_else(|| anyhow::anyhow!("{} failed on {path}", r.script)))
     })
 }
 

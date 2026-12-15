@@ -23,8 +23,21 @@ pub struct ObjectDef {
     pub edge: f64,
     /// on a pitched roof, blobs at least this large (m2) are dormers
     pub dormer_area: f64,
+    /// maximum residential chimney [width, depth, height] (m)
+    #[serde(default = "default_chimney_max")]
+    pub chimney_max: [f64; 3],
+    /// maximum raw lidar blob horizontal span (m) that can be classified as a chimney
+    #[serde(default = "default_chimney_max_span")]
+    pub chimney_max_span: f64,
     /// a blob's height is this quantile of its samples' rise
     pub height_q: f64,
+}
+
+fn default_chimney_max() -> [f64; 3] {
+    [1.1, 0.9, 1.4]
+}
+fn default_chimney_max_span() -> f64 {
+    2.2
 }
 
 /// the objects on one roof: its samples (x, y, height over the ground) `step` apart, the planes
@@ -76,13 +89,26 @@ pub fn objects(pts: &[[f64; 3]], faces: &[&Pl], flat: bool, poly: &geo::MultiPol
         };
         let mut rs: Vec<f64> = cells.iter().map(|k| rise[*k]).collect();
         let h = quantile(&mut rs, d.height_q);
-        let kind = if flat { "rooftop_unit" } else if area >= d.dormer_area { "dormer" } else { "chimney" };
+        let (w, depth) = (span(t), span(dir));
+        let (kind, size) = if flat {
+            ("rooftop_unit", [w, depth, h])
+        } else if area >= d.dormer_area {
+            ("dormer", [w, depth, h])
+        } else if w.max(depth) > d.chimney_max_span {
+            if area >= 1.8 {
+                ("dormer", [w, depth, h])
+            } else {
+                continue;
+            }
+        } else {
+            ("chimney", [w.min(d.chimney_max[0]), depth.min(d.chimney_max[1]), h.min(d.chimney_max[2])])
+        };
         out.push(Element {
             kind: kind.into(),
             p: gx::round_pt(c),
             dir: [dir.x, dir.y],
             z: env(c.x, c.y),
-            size: [span(t), span(dir), h],
+            size,
             source: "lidar".into(),
             ..Default::default()
         });

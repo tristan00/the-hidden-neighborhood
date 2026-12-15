@@ -106,18 +106,18 @@ pub struct PlayDef {
     pub cue_reach: f64,
     pub cue_use: [u8; 3],
     pub cue_dropped: [u8; 3],
-    pub cue_buried: [u8; 3],
     pub cue_scent_food: [u8; 3],
     pub cue_strike: [u8; 3],
-    pub cue_mark_ally: [u8; 3],
-    pub cue_mark_rival: [u8; 3],
-    pub mark_ring: f64,
-    pub mark_reach: f64,
+    pub cue_track_ally: [u8; 3],
+    pub cue_track_rival: [u8; 3],
+    pub track_reach: f64,
     pub cue_seat_ally: [u8; 3],
     pub cue_seat_rival: [u8; 3],
-    pub cue_seat_contested: [u8; 3],
     pub seat_ring: f64,
     pub seat_reach: f64,
+    pub cue_campaign_skirmish: [u8; 3],
+    pub cue_campaign_raid: [u8; 3],
+    pub cue_campaign_defence: [u8; 3],
     pub scent_food_max: usize,
     pub strike_does: Vec<String>,
     /// the explored map: radius explored round the player (m), cell (m), the grey over the rest,
@@ -131,7 +131,9 @@ pub struct PlayDef {
     pub icon_view: String,
     pub icon_seat: String,
     pub icon_rival_seat: String,
-    pub icon_contested: String,
+    pub icon_skirmish: String,
+    pub icon_raid: String,
+    pub icon_defence: String,
     /// the reach overlay: plate radius and lift (m), the dimming of what is not reached, the colour
     /// of each kind of route node
     pub reach_plate: f32,
@@ -427,7 +429,7 @@ impl Play {
 
     pub fn is_observer(&self) -> bool {
         let s = &self.rec.sim;
-        s.player.is_none_or(|i| s.agents[i].kingdom.is_none())
+        s.player.is_none_or(|i| s.agents[i].body.t.person)
     }
 
     pub fn pace_label(&self) -> String {
@@ -523,20 +525,6 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
     let mut explored = explore::Explored::new(map.meta.half_size, d.explore_cell);
     let mut rec = Recorder::of(map, layer, files.clone(), spec)?;
     rec.sim.watch = true;
-    // a wild player already knows its own home ward (its kingdom's seat and dens), while rival
-    // territories remain shrouded in fog until scouted
-    if let Some(ki) = rec.sim.player.and_then(|i| rec.sim.agents[i].kingdom) {
-        if let Some(seat) = rec.sim.kingdom_seat(ki) {
-            explored.see(seat, d.explore_m * 1.8);
-        }
-        for a in &rec.sim.agents {
-            if a.kingdom == Some(ki) {
-                if let Some(dp) = a.den.and_then(|di| rec.sim.den_spot(di)) {
-                    explored.see(dp, d.explore_m * 0.9);
-                }
-            }
-        }
-    }
     let weather = render_figures::Weather { air_c: air.unwrap_or(d.unstated_air_c), rain };
     let speed_mult = d.speeds.get(d.start_speed).copied().unwrap_or(1.0);
     let init_health = rec.sim.player.map_or(1.0, |i| rec.sim.agents[i].vitals.health);
@@ -696,14 +684,14 @@ pub fn cycle_follow(
         } else {
             // surface dramatic moments (standoffs/chases/raids), rulers, and food carriers first
             let drama = a.mind.react.as_ref().is_some_and(|r| matches!(r.does.as_str(), "warn" | "chase" | "stalk"))
-                || a.mind.activity().is_some_and(|act| matches!(act.name.as_str(), "raid" | "rally"));
+                || a.mind.activity().is_some_and(|act| matches!(act.name.as_str(), "campaign" | "raid" | "rally"));
             let prio = if drama {
                 4
-            } else if a.society_role == sim::kingdom::SocietyRole::Ruler {
+            } else if a.rank == sim::kingdom::Rank::Ruler {
                 3
             } else if a.cargo > 0 {
                 2
-            } else if a.society_role == sim::kingdom::SocietyRole::Warden {
+            } else if a.rank == sim::kingdom::Rank::Warden {
                 1
             } else {
                 0
@@ -1135,13 +1123,14 @@ fn readout(
             header = crate::ui::title_case(base);
             badge = Some(("Home turf", Color::srgba_u8(28, 92, 58, 220), crate::ui::COL_OK));
             on_home_turf = true;
-        } else if let Some(base) = turf.strip_suffix(" (claimed turf)") {
-            header = crate::ui::title_case(base);
-            badge = Some(("Claimed turf", Color::srgba_u8(28, 92, 58, 220), crate::ui::COL_OK));
-            on_home_turf = true;
         } else if let Some(base) = turf.strip_suffix(" (rival turf)") {
             header = crate::ui::title_case(base);
             badge = Some(("Rival turf", Color::srgba_u8(126, 36, 36, 225), crate::ui::COL_DANGER));
+        } else if let Some(base) = turf.strip_suffix(" territory") {
+            header = crate::ui::title_case(base);
+            if !a.body.t.person {
+                badge = Some(("Independent", Color::srgba_u8(46, 78, 118, 210), crate::ui::COL_ACCENT));
+            }
         } else if !turf.is_empty() {
             header = crate::ui::title_case(&turf);
         } else {
@@ -1157,22 +1146,36 @@ fn readout(
             }
             if let Some(k) = a.kingdom.filter(|&k| k < s.kingdoms.len()) {
                 let st = &s.kingdoms[k];
-                let marks = sim::kingdom::active_marks_of(s, k);
                 let pack = sim::kingdom::pack_allies(s, i);
-                let ruler = sim::kingdom::ruler_of(s, k).map(|r| format!(" · led by {}", r.name)).unwrap_or_default();
-                let role = crate::ui::title_case(a.society_role.name());
+                let ruler = sim::kingdom::ruler_of(s, k)
+                    .filter(|r| r.id != a.id)
+                    .map(|r| format!(" · led by {}", r.name))
+                    .unwrap_or_default();
+                let role = a.rank.label();
                 if on_home_turf {
                     lines.push(format!("{role}{ruler}"));
                 } else {
-                    lines.push(format!("{} ({}){ruler}", crate::ui::title_case(sim::kingdom::name_of(&s.layer, k)), a.society_role.name()));
+                    lines.push(format!("{} ({role}){ruler}", crate::ui::title_case(sim::kingdom::name_of(&s.layer, k))));
                 }
-                let mut stats = format!("Cache {} · {marks} marks", st.stash);
+                let mut stats = format!("Larder {}", st.stash);
                 if pack > 0 {
                     stats.push_str(&format!(" · {pack} kin near"));
                 }
                 lines.push(stats);
-                if let Some(rk) = sim::kingdom::seat_contested(s, k) {
-                    lines.push(format!("SEAT CONTESTED ({})", crate::ui::title_case(sim::kingdom::name_of(&s.layer, rk))));
+            } else if !a.body.t.person && !s.kingdoms.is_empty() {
+                // Independent wild player: show local kingdom cred & progress to join
+                if let Some(local_k) = sim::kingdom::controller_at(s, a.body.p) {
+                    let c = sim::kingdom::cred_of(s, local_k);
+                    let need = sim::kingdom::def().join_cred;
+                    if sim::kingdom::is_exiled(s, local_k) {
+                        lines.push("Exiled from this ward".into());
+                    } else if c >= need {
+                        lines.push(format!("Cred {c} · Ready to join"));
+                    } else {
+                        lines.push(format!("Cred {c}/{need} to join"));
+                    }
+                } else {
+                    lines.push("Roam independent · M map".into());
                 }
             } else if !s.kingdoms.is_empty() {
                 let active = s
@@ -1193,6 +1196,13 @@ fn readout(
                 if cars > 0 {
                     lines.push(format!("{cars} vehicles on streets"));
                 }
+            }
+            if let Some(q) = &s.active_quest {
+                lines.push(format!("Favor: {}", q.description));
+            }
+            if let Some(c) = sim::kingdom::active_for_agent(s, a.id) {
+                let tgt = crate::ui::title_case(sim::kingdom::name_of(&s.layer, c.target_kingdom));
+                lines.push(format!("{} vs {tgt}", c.kind.label()));
             }
             if matches!(a.body.t.defence.as_str(), "spray" | "play_dead" | "curl") {
                 let now = s.now();
@@ -1238,11 +1248,10 @@ fn readout(
             let mut detail_lines: Vec<String> = Vec::new();
             if let Some(k) = a.kingdom.filter(|&k| k < s.kingdoms.len()) {
                 let st = &s.kingdoms[k];
-                let marks = sim::kingdom::active_marks_of(s, k);
                 detail_lines.push(format!(
-                    "{} · {} · Cache {} · {marks} marks",
+                    "{} · {} · Larder {}",
                     crate::ui::title_case(sim::kingdom::name_of(&s.layer, k)),
-                    crate::ui::title_case(a.society_role.name()),
+                    a.rank.label(),
                     st.stash
                 ));
             }

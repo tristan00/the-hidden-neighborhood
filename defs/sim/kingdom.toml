@@ -1,36 +1,24 @@
-# Living wildlife kingdoms (crates/sim/src/kingdom.rs): territory scent marks, border contests,
-# food stashes at kingdom seats, alarm/rally calls, and territorial encounters.
+# Living wildlife kingdoms (crates/sim/src/kingdom/): territory borders, seat food larders,
+# king-set diplomacy (Peace / Tense / War), physical military campaigns (Border Skirmish, Stash
+# Raid, Defence), grounded quests, per-kingdom cred & personal trust, and the 4-tier rank ladder.
 # Values here are game design parameters unless a behavioural study is cited.
 
-# how long a scent mark remains detectable (hours): fox urine marks are renewed nightly and fade
-# over roughly a day (Macdonald 1979, "Some observations and field experiments on the urine
-# marking behaviour of the red fox")
-mark_hours = 18.0
-# minimum seconds between two routine scent marks by the same body (prevents border ping-pong spam)
-mark_cooldown_s = 240.0
-# a rival scent mark within this distance (m) is overmarked rather than sitting beside it
-contest_m = 6.0
-# active scent marks dynamically claim turf within this radius (m), overriding base ward borders
-claim_radius_m = 18.0
-# how many active scent marks the world holds at most (oldest pruned when exceeded)
-max_marks = 256
-# how far an animal smells scent marks as a share of its food smell_m (defs/sim/species.toml)
-mark_smell_scale = 1.0
-# how close to a kingdom seat or friendly den (m) a body can stash or draw from the food cache
+# how close to a kingdom seat or friendly den (m) a body can stash or draw from the larder
 stash_reach_m = 4.0
-# maximum portions a single kingdom seat holds in its stash
+# maximum portions a single kingdom seat holds in its larder
 max_stash = 24
+# proximity to a rival seat (m) treated as direct seat trespass
+seat_alert_m = 8.0
 # how long dropped food remains edible on the ground (hours) before spoiling / being cleared
 drop_hours = 6.0
-# how long a buried scatter-cache lasts (hours) and the soft ground surfaces diggers can cache in
-buried_hours = 24.0
-soft_surfaces = ["", "grass", "bare", "soil", "turf", "forest_floor", "tree_pit"]
-# maximum dropped food morsels (exposed + buried caches) lying in the world at once
+# maximum dropped food morsels lying in the world at once
 max_drops = 64
 
 # compact neighborhood kingdom clustering defaults (shared with defs/game/wildlife.toml)
 ha_per_kingdom = 5.0
 cluster_rounds = 40
+border_step_m = 18.0
+neighbor_gap_m = 28.0
 
 # territorial & social interaction tuning:
 # a defender challenges a rival if its effective mass (with pack backup) is at least this share
@@ -62,10 +50,9 @@ greet_cooldown_s = 240.0
 # how far (m) a kin rally call draws nearby same-kingdom allies, and how long they move toward it (s)
 rally_m = 45.0
 rally_s = 45.0
-# awareness raised when an animal smells a rival overmarking/raiding nearby or hears a kin alarm
+# awareness raised when an animal hears a kin alarm or spots a raid at its seat
 alarm_aware = 1.0
-# tactical food distraction: a dropped morsel distracts chasing/stalking pursuers within this distance (m)
-bait_m = 12.0
+
 # species signature defences (defs/sim/species.toml defence: spray, play_dead, curl, stand)
 defence_cooldown_s = 30.0
 spray_m = 5.0
@@ -77,12 +64,32 @@ stand_nerve_mult = 0.5
 stand_counter_nerve = 0.45
 stand_counter_hurt = 0.05
 
-# respected kingdom rulers & organic roles (Watership Down tone: expressed through behavior, no formal courts)
+# respected kingdom rulers, wardens, cred & optional 4-tier rank ladder (Independent -> Member -> Warden -> Ruler)
 ruler_bonus = 0.35
 ruler_rally_mult = 1.4
 ruler_nerve_mult = 1.4
 warden_share = 0.33
 succession_margin = 6
+join_cred = 6
+warden_cred = 18
+ruler_cred = 36
+cred_stash = 3
+cred_quest = 6
+cred_campaign_join = 2
+cred_campaign_win = 8
+quest_trust_gain = 0.35
+exile_hours = 12.0
+
+# king-set diplomacy & physical military campaigns (Border Skirmish, Stash Raid, Defence)
+diplomacy_tick_s = 120.0
+campaign_tick_s = 5.0
+campaign_min_band = 2
+campaign_max_band = 5
+campaign_duration_s = 420.0
+campaign_cooldown_s = 180.0
+campaign_objective_m = 14.0
+skirmish_strip_m = 32.0
+skirmish_win_s = 20.0
 
 # personal memory of individuals: trust in [-1, 1] shifts encounters from warning -> ignoring -> greeting
 ignore_trust = 0.15
@@ -99,7 +106,7 @@ warn_s = 8.0
 warn_nerve_per_s = 0.09
 warn_close_m = 3.0
 
-# elementary risk assessment & spatial danger memory (replaces narrow thing-only shun table)
+# elementary risk assessment & spatial danger memory
 danger_radius_m = 16.0
 danger_merge_m = 10.0
 max_dangers = 16

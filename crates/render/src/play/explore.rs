@@ -91,7 +91,7 @@ impl Explored {
         let n = self.n;
         let c = self.cell();
         let has_kingdoms = !sim.kingdoms.is_empty();
-        // classify every cell's controlling kingdom (base ward + active scent claims) so borders
+        // classify every cell's controlling kingdom (base ward + skirmish border shifts) so borders
         // are drawn only between neighboring kingdoms, never along fog-of-war edges
         let mut ctrl: Vec<Option<usize>> = vec![None; n * n];
         if has_kingdoms {
@@ -197,8 +197,8 @@ pub fn update_fit(defs: Res<Defs>, play: Res<Play>, mut explored: ResMut<Explore
             *last_cell = Some(cell);
         }
     }
-    // observers (no wild kingdom) see the full neighborhood cleanly on the big map without fog of war
-    let observer = s.player.is_none_or(|i| s.agents[i].kingdom.is_none());
+    // observers (person) see the full neighborhood cleanly on the big map without fog of war
+    let observer = s.player.is_none_or(|i| s.agents[i].body.t.person);
     if explored.fit_dirty {
         plan.fit = if observer { None } else { explored.bounds(d.explore_m) };
         explored.fit_dirty = false;
@@ -218,7 +218,7 @@ pub fn follow(
     mut icons: Query<(&mut Node, &mut BackgroundColor, &mut BorderColor, &Children, &Icon), Without<Fog>>,
     mut glyphs: Query<(&mut Text, &mut TextColor)>,
     mut last_key: Local<Option<(u64, bool, [i64; 4], Option<[i64; 2]>, Option<u32>, bool)>>,
-    mut last_overlay: Local<Option<(bool, usize, u32)>>,
+    mut last_overlay: Local<Option<(bool, u64)>>,
 ) {
     let d = &defs.play;
     let s = &play.rec.sim;
@@ -233,11 +233,10 @@ pub fn follow(
     *last_key = Some(key);
     let at = |p: [f64; 2]| [side / 2.0 + (p[0] - cx) * k, side / 2.0 - (p[1] - cy) * k];
     let my_kingdom = s.player.and_then(|i| s.agents[i].kingdom);
-    let observer = my_kingdom.is_none();
+    let observer = s.player.is_none_or(|i| s.agents[i].body.t.person);
     // composite territory borders + fog of war shown on the expanded big map for both wild players and observers
     let show_overlay = plan.big && (!observer || !s.kingdoms.is_empty());
-    let total_marks: u32 = s.kingdoms.iter().map(|st| st.marks_placed).sum();
-    let overlay_sig = (observer, s.marks.len(), total_marks);
+    let overlay_sig = (observer, s.territory_rev);
     if show_overlay {
         let corner = at([-explored.half, explored.half]);
         let full = 2.0 * explored.half * k;
@@ -275,17 +274,29 @@ pub fn follow(
     }
     for k in 0..s.kingdoms.len() {
         if let Some(seat) = s.kingdom_seat(k) {
-            let contested = sim::kingdom::seat_contested(s, k).is_some();
             if my_kingdom == Some(k) {
-                let (icon, c) = if contested { (&d.icon_contested, d.cue_seat_contested) } else { (&d.icon_seat, d.cue_seat_ally) };
-                marks.push((icon.clone(), seat, col(c), true, MarkerStyle::Badge));
+                marks.push((d.icon_seat.clone(), seat, col(d.cue_seat_ally), true, MarkerStyle::Badge));
             } else if observer {
-                let (icon, c) = if contested { (&d.icon_contested, col(d.cue_seat_contested)) } else { (&d.icon_seat, crate::ui::kingdom_color(k)) };
-                marks.push((icon.clone(), seat, c, contested, MarkerStyle::Badge));
+                marks.push((d.icon_seat.clone(), seat, crate::ui::kingdom_color(k), false, MarkerStyle::Badge));
             } else if explored.is_seen(seat) {
-                let (icon, c) = if contested { (&d.icon_contested, d.cue_seat_contested) } else { (&d.icon_rival_seat, d.cue_seat_rival) };
-                marks.push((icon.clone(), seat, col(c), contested, MarkerStyle::Badge));
+                marks.push((d.icon_rival_seat.clone(), seat, col(d.cue_seat_rival), false, MarkerStyle::Badge));
             }
+        }
+    }
+    // active military campaign markers (Border Skirmish, Stash Raid, Defence) & quest target
+    for c in &s.campaigns {
+        if observer || c.player_joined || my_kingdom == Some(c.attacker) || my_kingdom == Some(c.target_kingdom) || explored.is_seen(c.objective) {
+            let (icon, rgb) = match c.kind {
+                sim::kingdom::CampaignKind::Skirmish => (&d.icon_skirmish, d.cue_campaign_skirmish),
+                sim::kingdom::CampaignKind::Raid => (&d.icon_raid, d.cue_campaign_raid),
+                sim::kingdom::CampaignKind::Defence => (&d.icon_defence, d.cue_campaign_defence),
+            };
+            marks.push((icon.clone(), c.objective, col(rgb), c.player_joined, MarkerStyle::Badge));
+        }
+    }
+    if let Some(q) = &s.active_quest {
+        if let Some(tp) = q.target_point {
+            marks.push(("Q".into(), tp, col(d.cue_seat_ally), true, MarkerStyle::Badge));
         }
     }
     if plan.big {
@@ -294,7 +305,7 @@ pub fn follow(
                 continue;
             }
             let c = a.kingdom.map_or_else(|| col(defs.ui.text), crate::ui::kingdom_color);
-            if a.society_role == sim::kingdom::SocietyRole::Ruler {
+            if a.rank == sim::kingdom::Rank::Ruler {
                 marks.push(("^".into(), a.body.p, c, false, MarkerStyle::Ruler));
             } else {
                 marks.push((String::new(), a.body.p, c, false, MarkerStyle::Dot));
@@ -355,8 +366,15 @@ pub fn follow(
     }
 }
 
-/// a click on the big map (or a kingdom card in its sidebar) sends the player there and places the
-/// 3D goal marker (or glides the sky camera there when observing in Fly mode)
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct ClickUi<'w, 's> {
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    kingdom_btns: Query<'w, 's, (&'static super::overlay::KingdomActionBtn, &'static ComputedNode, &'static bevy::ui::UiGlobalTransform)>,
+    kingdom_cards: Query<'w, 's, (&'static super::overlay::KingdomCard, &'static ComputedNode, &'static bevy::ui::UiGlobalTransform)>,
+}
+
+/// a click on the big map (or a kingdom card / action chip in its sidebar) sends the player there
+/// or executes the clicked diplomacy/campaign/membership command
 #[allow(clippy::too_many_arguments)]
 pub fn click(
     mut commands: Commands,
@@ -368,8 +386,7 @@ pub fn click(
     time: Res<Time<Real>>,
     table: Res<crate::material::Table>,
     mut meshes: ResMut<Assets<Mesh>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    kingdom_cards: Query<(&super::overlay::KingdomCard, &ComputedNode, &bevy::ui::UiGlobalTransform)>,
+    ui: ClickUi,
     explored: Res<Explored>,
     mut view: ResMut<crate::camera::controls::View>,
     mut play: ResMut<Play>,
@@ -384,7 +401,7 @@ pub fn click(
     {
         return;
     }
-    let Ok(w) = windows.single() else { return };
+    let Ok(w) = ui.windows.single() else { return };
     let until = time.elapsed_secs_f64() + defs.ui.notice_s;
     let flying = view.mode == crate::camera::Mode::Fly;
     let mut goto = |play: &mut Play, p: [f64; 2], min_alt: f64, fly_msg: String, walk_msg: String| {
@@ -403,13 +420,34 @@ pub fn click(
         }
         sound.write(crate::audio::Play::ui("click"));
     };
-    // clicking a kingdom card in the Living Kingdoms sidebar sets a waypoint (or moves the sky camera) to its seat
+    // clickable diplomacy / campaign / join-leave buttons inside the Living Kingdoms sidebar
     let phys = w.physical_cursor_position();
-    for (super::overlay::KingdomCard(slot_idx), node, at) in &kingdom_cards {
+    for (super::overlay::KingdomActionBtn(slot_idx, btn_idx), node, at) in &ui.kingdom_btns {
+        if node.size.y > 0.0 && crate::ui::settings::node_hovered(phys, node, at) {
+            let cmd = {
+                let s = &play.rec.sim;
+                let order = super::overlay::ordered_kingdoms(s);
+                order.get(*slot_idx).and_then(|&k| {
+                    super::overlay::card_actions(s, k)
+                        .into_iter()
+                        .nth(*btn_idx)
+                        .map(|(lbl, cmd, _)| (lbl, cmd, crate::ui::title_case(sim::kingdom::name_of(&s.layer, k))))
+                })
+            };
+            if let Some((lbl, c, kname)) = cmd {
+                play.pending.push(c);
+                *notice = crate::ui::hud::Notice { text: format!("{lbl} ({kname})"), until };
+                sound.write(crate::audio::Play::ui("click"));
+            }
+            return;
+        }
+    }
+    // clicking a kingdom card in the Living Kingdoms sidebar sets a waypoint (or moves the sky camera) to its seat
+    for (super::overlay::KingdomCard(slot_idx), node, at) in &ui.kingdom_cards {
         if node.size.y > 0.0 && crate::ui::settings::node_hovered(phys, node, at) {
             let target_seat = {
                 let s = &play.rec.sim;
-                let observer = s.player.is_none_or(|i| s.agents[i].kingdom.is_none());
+                let observer = s.player.is_none_or(|i| s.agents[i].body.t.person);
                 let order = super::overlay::ordered_kingdoms(s);
                 order.get(*slot_idx).and_then(|&k| {
                     let kname = crate::ui::title_case(sim::kingdom::name_of(&s.layer, k));

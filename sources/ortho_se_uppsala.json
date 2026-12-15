@@ -1,0 +1,41 @@
+{
+ "id": "ortho_se_uppsala",
+ "name": "Uppsala kommun Ortofoto (Sweden, Web Mercator tile cache)",
+ "license": "Open public data (Uppsala kommun / Lantmäteriet open geodata)",
+ "notes": [
+  "Uppsala municipality cached orthophoto MapServer (https://kartportal.uppsala.se/cacheimage/rest/services/ortofoto/Ortofoto_cache/MapServer/tile/{z}/{y}/{x}, keyless, Web Mercator EPSG:3857, zoom up to 23).",
+  "Read at zoom 20 (~0.075 m/px at 59.86 N, ~0.15 m Mercator m/px), covering Uppsala municipality (including site se_0002)."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 5,
+ "provides": "ortho",
+ "coverage": [
+  [
+   59.65,
+   17.05,
+   60.15,
+   18.5
+  ]
+ ],
+ "countries": [
+  "SWE"
+ ],
+ "sample": [
+  59.86132,
+  17.64582
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://kartportal.uppsala.se/cacheimage/rest/services/ortofoto/Ortofoto_cache/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 19,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 600
+ },
+ "radius_m": 260.0
+}

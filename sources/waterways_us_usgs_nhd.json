@@ -1,0 +1,93 @@
+{
+ "id": "waterways_us_usgs_nhd",
+ "name": "USGS NHDPlus High Resolution streams, rivers and canals (United States)",
+ "license": "Public Domain (U.S. Geological Survey, National Hydrography Dataset Plus HR)",
+ "notes": [
+  "USGS NHDPlus HR NetworkNHDFlowline polylines (https://hydro.nationalmap.gov/arcgis/rest/services/NHDPlus_HR/MapServer/3, GeoJSON in EPSG:4326, keyless).",
+  "Maps NHD FType codes: 460 StreamRiver -> stream, 336 CanalDitch -> canal, 428 Pipeline -> stream (tunnel=yes); excludes 558 ArtificialPath (virtual centerlines through water polygons) and 566 Coastline."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   18.5,
+   -179.2,
+   71.5,
+   -65.0
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.049,
+  -83.018
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://hydro.nationalmap.gov/arcgis/rest/services/NHDPlus_HR/MapServer/3/query?where=ftype%20IN%20(460,336,428)&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,gnis_name,ftype,fcode&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "ftype": "460"
+   },
+   "kind": "waterway",
+   "geom": "line",
+   "group": "ww",
+   "set": {
+    "type": "stream"
+   },
+   "attrs": {
+    "name": "gnis_name",
+    "intermittent": "fcode"
+   },
+   "codes": {
+    "intermittent": [
+     [
+      "46003|46007",
+      "yes"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "ftype": "336"
+   },
+   "kind": "waterway",
+   "geom": "line",
+   "group": "ww",
+   "set": {
+    "type": "canal"
+   },
+   "attrs": {
+    "name": "gnis_name"
+   }
+  },
+  {
+   "match": {
+    "ftype": "428"
+   },
+   "kind": "waterway",
+   "geom": "line",
+   "group": "ww",
+   "set": {
+    "type": "stream",
+    "tunnel": "yes"
+   },
+   "attrs": {
+    "name": "gnis_name"
+   }
+  }
+ ]
+}

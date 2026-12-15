@@ -8,7 +8,7 @@ use crate::body::solids::Solids;
 use crate::body::{self, Body, Event, Gait, Intent};
 use crate::clock::Clock;
 use crate::geom::{self, Pt};
-use crate::kingdom::{self, DroppedFood, KingdomState, ScentMark, TrackMark};
+use crate::kingdom::{self, BorderShift, Campaign, Diplomacy, DroppedFood, KingdomState, Quest, Rank, TrackMark};
 use crate::mind::needs::Vitals;
 use crate::mind::traits::{size_factor, Traits, PERSON};
 use crate::mind::{self, choose, perceive, Mind};
@@ -88,17 +88,16 @@ pub struct Agent {
     pub has_mind: bool,
     /// where it started: the centre of its wanderings when it has no den
     pub base: Pt,
-    /// portions it carries, their energy each (kcal), and when it may eat, mark, call, strike, or defend again
+    /// portions it carries, their energy each (kcal), and when it may eat, call, strike, or defend again
     pub cargo: u32,
     pub cargo_kcal: f64,
     pub next_eat: f64,
-    pub next_mark: f64,
     pub next_call: f64,
     pub next_contact: f64,
     pub next_defence: f64,
     pub next_gather: f64,
-    /// organic behavioral role within its kingdom (forager, warden, ruler)
-    pub society_role: kingdom::SocietyRole,
+    /// rank within its kingdom (Independent, Member, Warden, Ruler)
+    pub rank: Rank,
     /// personal standing earned through defending borders, caching food, and winning contests
     pub prestige: i32,
     /// tucked out of sight inside a concealed den during off-hours sleep or hiding
@@ -243,10 +242,29 @@ pub struct Sim {
     pub things: Vec<ThingState>,
     pub cameras: Vec<Camera>,
     pub homes: Vec<HomeState>,
-    /// per kingdom: remembered danger spots, respected ruler, seat food cache, and activity counts
+    /// per kingdom: remembered danger spots, respected ruler, seat food larder, and activity counts
     pub kingdoms: Vec<KingdomState>,
-    /// active territory scent marks in the world
-    pub marks: Vec<ScentMark>,
+    /// king-set diplomatic posture between neighboring kingdom pairs `(min(a,b), max(a,b))`
+    pub diplomacy: BTreeMap<(usize, usize), Diplomacy>,
+    /// active physical military campaigns (Border Skirmish, Stash Raid, Defence)
+    pub campaigns: Vec<Campaign>,
+    /// border strips won in physical Border Skirmishes
+    pub border_shifts: Vec<BorderShift>,
+    /// current owner kingdom per den index (reflecting Border Skirmish den transfers)
+    pub den_owners: Vec<Option<usize>>,
+    /// player's per-kingdom cred
+    pub cred: Vec<i32>,
+    /// sim time (s) until which the player is exiled from each kingdom
+    pub exiled_until: Vec<f64>,
+    /// player's current active starter quest, if any
+    pub active_quest: Option<Quest>,
+    /// total starter quests completed by the player
+    pub quests_completed: u32,
+    /// increments whenever territory borders shift (triggers big-map overlay redraw)
+    pub territory_rev: u64,
+    pub(crate) next_campaign_id: u32,
+    pub(crate) next_diplomacy: f64,
+    pub(crate) next_campaign_tick: f64,
     /// food portions lying dropped on the ground
     pub drops: Vec<DroppedFood>,
     /// fading paw-track traces left outdoors by moving wildlife
@@ -493,6 +511,37 @@ impl Sim {
                 }
                 seed_scarce("street_bin", &mut bin_pts, &cands, bin_target, 42.0, 58.0);
             }
+            // runtime fallback only for pre-built read-only game.json sites that predate
+            // `game/src/things.rs` urban water synthesis and have zero water access
+            if water_things.is_empty() && map.water.is_empty() {
+                let mut water_pts: Vec<Pt> = vec![];
+                let mut added = false;
+                let mut add_water = |kind: &str, p: Pt| {
+                    if !water_pts.iter().all(|&w| geom::dist(w, p) >= 80.0) {
+                        return false;
+                    }
+                    let Some(td) = act::def().thing.get(kind) else { return false };
+                    let idx = things.len();
+                    sizes.push((p, td.radius, td.height));
+                    water_things.push(idx);
+                    thing_defs.push(td);
+                    things.push(ThingState { kind: kind.into(), p, z: ground_at(p), home: None, indoor: None, food: 0, lid: td.lid, tipped: false, mess: false, last_restock: i64::MIN, active: true });
+                    water_pts.push(p);
+                    true
+                };
+                for h in &layer.homes {
+                    let cand = h.garden.first().and_then(|r| r.first()).copied().unwrap_or(h.door);
+                    if cand[0].abs() < lim && cand[1].abs() < lim {
+                        added |= add_water("bird_bath", cand);
+                    }
+                }
+                for &seat in &kingdom_seats {
+                    added |= add_water("drain_inlet", [seat[0].clamp(-lim, lim), seat[1].clamp(-lim, lim)]);
+                }
+                if !added {
+                    add_water("drain_inlet", [0.0, 0.0]);
+                }
+            }
         }
         let solids = Solids::from_map(&map, &layer, &sizes, body::def());
         let building_windows: Vec<Vec<(Pt, f64)>> = map
@@ -571,7 +620,7 @@ impl Sim {
             })
             .collect();
         let kingdom_borders: Vec<Vec<Pt>> = {
-            let step = kingdom::def().claim_radius_m.max(8.0);
+            let step = kingdom::def().border_step_m.max(8.0);
             let lim = map.meta.half_size - 6.0;
             layer
                 .kingdoms
@@ -596,6 +645,20 @@ impl Sim {
         };
         let walkway_spots = choose::walkway_spots(&map, &layer, map.meta.half_size, 10.0);
         let last_restock_day = if clock.hour() >= act::def().restock_hour { clock.day() } else { clock.day() - 1 };
+        let den_owners: Vec<Option<usize>> = layer
+            .dens
+            .iter()
+            .enumerate()
+            .map(|(di, d)| {
+                layer
+                    .animals
+                    .iter()
+                    .find(|a| a.core == di || a.dens.contains(&di))
+                    .and_then(|a| a.kingdom)
+                    .or_else(|| kingdom::kingdom_at(&layer, d.p))
+            })
+            .collect();
+        let n_kingdoms = layer.kingdoms.len();
         let mut sim = Sim {
             map,
             layer,
@@ -609,7 +672,18 @@ impl Sim {
             cameras,
             homes,
             kingdoms,
-            marks: vec![],
+            diplomacy: BTreeMap::new(),
+            campaigns: vec![],
+            border_shifts: vec![],
+            den_owners,
+            cred: vec![0; n_kingdoms],
+            exiled_until: vec![0.0; n_kingdoms],
+            active_quest: None,
+            quests_completed: 0,
+            territory_rev: 0,
+            next_campaign_id: 1,
+            next_diplomacy: kingdom::def().diplomacy_tick_s,
+            next_campaign_tick: kingdom::def().campaign_tick_s,
             drops: vec![],
             tracks: vec![],
             noises: VecDeque::new(),
@@ -698,7 +772,7 @@ impl Sim {
                 activity_mask |= 1u64 << k;
             }
         }
-        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_mark: 0.0, next_call: 0.0, next_contact: 0.0, next_defence: 0.0, next_gather: 0.0, society_role: kingdom::SocietyRole::Forager, prestige: 0, sheltered: false, last_track: None, mass_step_db, activity_mask });
+        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_call: 0.0, next_contact: 0.0, next_defence: 0.0, next_gather: 0.0, rank: Rank::Independent, prestige: 0, sheltered: false, last_track: None, mass_step_db, activity_mask });
         Ok(id as usize)
     }
 
@@ -757,8 +831,18 @@ impl Sim {
             for h in 0..self.layer.homes.len() {
                 let home = self.layer.homes[h].clone();
                 for (k, r) in home.residents.iter().enumerate() {
-                    let kind = if r.role == "dog" || r.role == "cat" { r.role.clone() } else { PERSON.to_string() };
-                    let i = self.add(&kind, &r.role, r.age as f64, home.door, format!("{}-{h}-{k}", r.role))?;
+                    let is_pet = r.role == "dog" || r.role == "cat";
+                    let kind = if is_pet { r.role.clone() } else { PERSON.to_string() };
+                    let label = if is_pet {
+                        if !r.name.is_empty() {
+                            r.name.clone()
+                        } else {
+                            kingdom::pet_name(&kind, h * 4 + k, self.spec.seed)
+                        }
+                    } else {
+                        kingdom::human_descriptor(&r.role, h * 4 + k, self.spec.seed)
+                    };
+                    let i = self.add(&kind, &r.role, r.age as f64, home.door, label)?;
                     self.agents[i].home = Some(h);
                     choose::go_inside(self, i, home.building);
                 }
@@ -787,17 +871,20 @@ impl Sim {
                         let building = self.layer.homes[h].building;
                         let role = if idx % 3 == 0 { "senior" } else { "adult" };
                         let age = if role == "senior" { self.rng.range(66.0, 78.0) } else { self.rng.range(24.0, 56.0) };
-                        let i = self.add(PERSON, role, age, door, format!("{role}-{h}-0"))?;
+                        let person_name = kingdom::human_descriptor(role, h, self.spec.seed);
+                        let i = self.add(PERSON, role, age, door, person_name)?;
                         self.agents[i].home = Some(h);
                         choose::go_inside(self, i, building);
                         if idx < 3 {
                             // outdoor neighborhood cats prowl day and night as natural urban hazards
                             let cat_age = self.rng.range(2.0, 7.0);
-                            let ci = self.add("cat", "cat", cat_age, door, format!("cat-{h}"))?;
+                            let cname = kingdom::pet_name("cat", h + idx, self.spec.seed);
+                            let ci = self.add("cat", "cat", cat_age, door, cname)?;
                             self.agents[ci].base = door;
                         } else if idx < 5 {
                             let dog_age = self.rng.range(2.0, 8.0);
-                            let di = self.add("dog", "dog", dog_age, door, format!("dog-{h}"))?;
+                            let dname = kingdom::pet_name("dog", h + idx, self.spec.seed);
+                            let di = self.add("dog", "dog", dog_age, door, dname)?;
                             self.agents[di].home = Some(h);
                             choose::go_inside(self, di, building);
                         }
@@ -816,7 +903,8 @@ impl Sim {
                     let daytime = choose::in_hours(self.clock.hour(), [8.0, 20.0]);
                     for (k, at) in picked.into_iter().enumerate() {
                         let age = self.rng.range(22.0, 62.0);
-                        let i = self.add(PERSON, "visitor", age, at, format!("passerby-{k}"))?;
+                        let pname = kingdom::human_descriptor("visitor", k, self.spec.seed);
+                        let i = self.add(PERSON, "visitor", age, at, pname)?;
                         if !daytime {
                             self.agents[i].present = false;
                             let until_8 = (8.0 - self.clock.hour()).rem_euclid(24.0) * crate::clock::Clock::hour_secs();
@@ -824,7 +912,8 @@ impl Sim {
                         }
                         if k < 2 {
                             let cat_age = self.rng.range(2.0, 7.0);
-                            let _ = self.add("cat", "cat", cat_age, at, format!("stray-cat-{k}"))?;
+                            let cname = kingdom::pet_name("cat", k, self.spec.seed);
+                            let _ = self.add("cat", "cat", cat_age, at, cname)?;
                         }
                     }
                 }
@@ -868,22 +957,10 @@ impl Sim {
         if let Some(p) = self.spec.player.clone() {
             let i = self.add(&p.kind, "", p.age, p.at, if p.name.is_empty() { "player".into() } else { p.name.clone() })?;
             self.agents[i].has_mind = false;
-            // start the player comfortably fed and watered rather than rolling random near-starvation
+            // start the player comfortably fed and watered, and arrive as an Independent outsider
             self.agents[i].vitals = Vitals::start(0.25, 0.20);
-            if !self.agents[i].body.t.person && self.agents[i].body.t.kind != "dog" && self.agents[i].body.t.kind != "cat" {
-                let k = kingdom::kingdom_at(&self.layer, self.agents[i].body.p).or_else(|| kingdom::nearest_kingdom(&self.layer, self.agents[i].body.p));
-                self.agents[i].kingdom = k;
-                if let Some(ki) = k {
-                    let mut dens: Vec<usize> = self.layer.kingdoms[ki].seat.into_iter().collect();
-                    for (di, d) in self.layer.dens.iter().enumerate() {
-                        if !dens.contains(&di) && kingdom::in_rings(d.p, &self.layer.kingdoms[ki].rings) {
-                            dens.push(di);
-                        }
-                    }
-                    self.agents[i].den = dens.first().copied();
-                    self.agents[i].dens = dens;
-                }
-            }
+            self.agents[i].kingdom = None;
+            self.agents[i].rank = Rank::Independent;
             self.player = Some(i);
         }
         kingdom::init_societies(self);
@@ -1013,7 +1090,7 @@ impl Sim {
                 continue;
             }
             let intent = if self.agents[i].vitals.health <= 0.0 {
-                if self.agents[i].society_role == kingdom::SocietyRole::Ruler {
+                if self.agents[i].rank == Rank::Ruler {
                     if let Some(k) = self.agents[i].kingdom {
                         kingdom::check_succession(self, k);
                     }
@@ -1144,6 +1221,9 @@ impl Sim {
         if self.clock.tick % 1200 == 0 {
             kingdom::prune(self);
         }
+        kingdom::step_diplomacy(self);
+        kingdom::step_campaigns(self);
+        kingdom::step_quest(self);
         act::restock(self);
         self.clock.advance();
     }
@@ -1362,26 +1442,39 @@ impl Sim {
         }
         for k in &self.kingdoms {
             h.u64(k.stash as u64);
-            h.u64(k.marks_placed as u64);
-            h.u64(k.overmarks as u64);
             h.u64(k.skirmishes as u64);
             h.u64(k.rallies as u64);
             h.u64(k.raids as u64);
-            h.u64(k.seats_claimed as u64);
+            h.u64(k.gatherings as u64);
         }
-        for m in &self.marks {
-            h.f64(m.p[0]);
-            h.f64(m.p[1]);
-            h.u64(m.kingdom as u64);
-            h.u64(m.by as u64);
-            h.f64(m.at);
+        for (&(a, b), &dip) in &self.diplomacy {
+            h.u64(a as u64);
+            h.u64(b as u64);
+            h.u64(dip as u64);
         }
+        for c in &self.campaigns {
+            h.u64(c.id as u64);
+            h.u64(c.kind as u64);
+            h.u64(c.attacker as u64);
+            h.u64(c.target_kingdom as u64);
+            h.f64(c.progress);
+            h.u64(c.loot as u64);
+        }
+        for sh in &self.border_shifts {
+            h.u64(sh.winner as u64);
+            h.u64(sh.loser as u64);
+            h.f64(sh.center[0]);
+            h.f64(sh.center[1]);
+        }
+        for &c in &self.cred {
+            h.u64(c as u64);
+        }
+        h.u64(self.quests_completed as u64);
         for d in &self.drops {
             h.f64(d.p[0]);
             h.f64(d.p[1]);
             h.f64(d.kcal);
             h.f64(d.at);
-            h.u64(u64::from(d.buried));
             h.u64(d.owner.map_or(u64::MAX, |k| k as u64));
         }
         for tr in &self.tracks {

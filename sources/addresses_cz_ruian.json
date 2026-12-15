@@ -1,0 +1,50 @@
+{
+ "id": "addresses_cz_ruian",
+ "name": "ČÚZK RÚIAN adresní místa (Czechia official address register)",
+ "license": "CC BY 4.0 (ČÚZK RÚIAN open data)",
+ "notes": [
+  "Layer 1 (AdresniMisto) of ČÚZK RÚIAN ArcGIS MapServer (https://ags.cuzk.cz/arcgis/rest/services/RUIAN/MapServer/1, GeoJSON in EPSG:4326, keyless).",
+  "Carries cislodomovni (building number), cisloorientacni (orientation number), psc (postcode), adresa (formatted address), and kod -> register_id."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   48.55,
+   12.09,
+   51.06,
+   18.86
+  ]
+ ],
+ "countries": [
+  "CZE"
+ ],
+ "sample": [
+  50.076,
+  14.44
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://ags.cuzk.cz/arcgis/rest/services/RUIAN/MapServer/1/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=objectid,kod,cislodomovni,cisloorientacni,cisloorientacnipismeno,psc,adresa&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "cislodomovni": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "cislodomovni",
+    "unit": "cisloorientacni",
+    "postcode": "psc",
+    "register_id": "kod"
+   }
+  }
+ ]
+}

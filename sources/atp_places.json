@@ -50,7 +50,12 @@
     "name": "name",
     "brand": "brand",
     "brand_wikidata": "brand:wikidata",
-    "opening_hours": "opening_hours"
+    "opening_hours": "opening_hours",
+    "cuisine": "cuisine",
+    "drive_through": "drive_through",
+    "outdoor_seating": "outdoor_seating",
+    "takeaway": "takeaway",
+    "colour": "brand:colour|colour|color"
    },
    "group": "biz"
   },
@@ -65,7 +70,12 @@
     "name": "name",
     "brand": "brand",
     "brand_wikidata": "brand:wikidata",
-    "opening_hours": "opening_hours"
+    "opening_hours": "opening_hours",
+    "cuisine": "cuisine",
+    "drive_through": "drive_through",
+    "outdoor_seating": "outdoor_seating",
+    "takeaway": "takeaway",
+    "colour": "brand:colour|colour|color"
    },
    "group": "biz"
   },
@@ -80,7 +90,8 @@
     "name": "name",
     "brand": "brand",
     "brand_wikidata": "brand:wikidata",
-    "opening_hours": "opening_hours"
+    "opening_hours": "opening_hours",
+    "colour": "brand:colour|colour|color"
    },
    "group": "biz"
   },
@@ -95,7 +106,8 @@
     "name": "name",
     "brand": "brand",
     "brand_wikidata": "brand:wikidata",
-    "opening_hours": "opening_hours"
+    "opening_hours": "opening_hours",
+    "colour": "brand:colour|colour|color"
    },
    "group": "biz"
   }

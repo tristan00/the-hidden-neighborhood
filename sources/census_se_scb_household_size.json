@@ -1,0 +1,60 @@
+{
+ "id": "census_se_scb_household_size",
+ "name": "Statistics Sweden (SCB) TAB6661 household size by municipality (Sweden, 2025)",
+ "license": "CC0 1.0 (Statistiska centralbyrån, PxWebApi v2)",
+ "notes": [
+  "Municipality code (4-digit kommunkod, zero-padded via pad_zero_width=4) looked up at the place's centre via the public Swedish municipal boundaries FeatureServer.",
+  "SCB PxWebApi v2 table TAB6661 (2025, keyless CSV GET): percentage of households by size (1P, 2P, 3P, 4P, 5P, 6P, 7+P), aggregated by observe::build::census_rates into local mean household_size."
+ ],
+ "role": "evidence",
+ "adapter": "area_table",
+ "priority": 0,
+ "coverage": [
+  [
+   55.3,
+   10.9,
+   69.1,
+   24.2
+  ]
+ ],
+ "countries": [
+  "SWE"
+ ],
+ "sample": [
+  59.30904,
+  18.02511
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "lookups": [
+   {
+    "name": "kommun",
+    "url": "https://services.arcgis.com/Wg2zs1fqOqzMSWtW/arcgis/rest/services/Medianl%C3%B6nens_utveckling_bland_Sveriges_kommuner_mellan_1990_och_2018/FeatureServer/0/query?geometry={lon},{lat}&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=KOMMUNKOD&returnGeometry=false&f=json",
+    "pointer": "/features/0/attributes/KOMMUNKOD",
+    "pad_zero_width": 4
+   }
+  ],
+  "url": "https://statistikdatabasen.scb.se/api/v2/tables/TAB6661/data?lang=en&valueCodes[Region]={kommun}&valueCodes[Hushallsstorlek]=*&valueCodes[ContentsCode]=0000087U&valueCodes[Tid]=2025&outputFormat=csv",
+  "key_column": "Hushallsstorlek",
+  "value_column": "0000087U 2025"
+ },
+ "rules": [
+  {
+   "match": {
+    "kommun": "*"
+   },
+   "kind": "census_area",
+   "geom": "point",
+   "attrs": {
+    "area_id": "kommun",
+    "households_1_person": "1P",
+    "households_2_persons": "2P",
+    "households_3_persons": "3P",
+    "households_4_persons": "4P",
+    "households_5_persons": "5P",
+    "households_6_persons": "6P",
+    "households_7_plus_persons": "7+P"
+   }
+  }
+ ]
+}

@@ -1,0 +1,87 @@
+{
+ "id": "roads_ee_etak_evidence",
+ "name": "Maa- ja Ruumiamet ETAK roads (Estonia, evidence), WFS",
+ "license": "Maa- ja Ruumiamet open data licence (free use with attribution: Maa- ja Ruumiamet, ETAK)",
+ "notes": [
+  "Layer etak:e_501_tee_j on https://gsavalik.envir.ee/geoserver/ows (GeoJSON in EPSG:4326, keyless).",
+  "Provides measured road width (laius -> width), surface (teekate: 10 paved, 20 gravel, 30 unpaved), oneway (liiklus: 10 no, 20 yes), and street name (ads_nimetus|nimetus)."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   57.5,
+   21.7,
+   59.8,
+   28.3
+  ]
+ ],
+ "countries": [
+  "EST"
+ ],
+ "sample": [
+  59.433,
+  24.75
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gsavalik.envir.ee/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=etak:e_501_tee_j&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "tyyp": "10|20|30|40|50|60"
+   },
+   "kind": "road",
+   "geom": "line",
+   "set": {
+    "class": "road"
+   },
+   "attrs": {
+    "width": "laius",
+    "surface": "teekate",
+    "oneway": "liiklus",
+    "name": "ads_nimetus|nimetus"
+   },
+   "codes": {
+    "surface": [
+     [
+      "10",
+      "paved"
+     ],
+     [
+      "20",
+      "gravel"
+     ],
+     [
+      "30",
+      "unpaved"
+     ],
+     [
+      "*",
+      null
+     ]
+    ],
+    "oneway": [
+     [
+      "10",
+      "no"
+     ],
+     [
+      "20",
+      "yes"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

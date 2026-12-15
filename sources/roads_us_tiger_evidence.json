@@ -1,0 +1,64 @@
+{
+ "id": "roads_us_tiger_evidence",
+ "name": "US Census TIGERweb local roads (United States, evidence)",
+ "license": "Public Domain (U.S. Census Bureau, TIGER/Line)",
+ "notes": [
+  "US Census Bureau TIGERweb Transportation Local Roads (https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/8, GeoJSON in EPSG:4326, keyless).",
+  "Evidence role providing authoritative US Census street names (NAME) and MTFCC road classifications (S1400 residential/local, S1630 ramp, S1640 service, S1740 private/service)."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   18.5,
+   -179.2,
+   71.5,
+   -65.0
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.049,
+  -83.018
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/8/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,NAME,MTFCC&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "MTFCC": "S1400|S1630|S1640|S1740"
+   },
+   "kind": "road",
+   "geom": "line",
+   "attrs": {
+    "name": "NAME",
+    "class": "MTFCC"
+   },
+   "codes": {
+    "class": [
+     [
+      "S1400",
+      "residential"
+     ],
+     [
+      "S1630",
+      "road"
+     ],
+     [
+      "S1640|S1740",
+      "service"
+     ]
+    ]
+   }
+  }
+ ]
+}

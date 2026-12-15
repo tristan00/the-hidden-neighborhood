@@ -99,7 +99,9 @@ surface = "cycle_track"
 [tone]
 by_cover = [["concrete", "concrete"], ["paved", "asphalt"]]
 min_paved = 0.5
-min_seen = 0.6
+# require a strong consensus (85%) before overriding a street's surface from the imagery brightness
+# split so weathered sunlit asphalt does not turn into contrasting concrete across intersections
+min_seen = 0.85
 usual_carriage = { measure = "mode", kind = "road", attr = "surface", where = { class = "!pedestrian|living_street|footway|path|track" }, min_samples = 10, default = "asphalt" }
 usual_sidewalk = { measure = "mode", kind = "sidewalk", attr = "surface", min_samples = 10, default = "concrete" }
 image = "ortho"

@@ -382,7 +382,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
                             (pdef.icon_follow.as_str(), Color::srgb_u8(110, 210, 255), "Followed"),
                             (pdef.icon_seat.as_str(), rgb(pdef.cue_seat_ally), "Home seat"),
                             (pdef.icon_rival_seat.as_str(), rgb(pdef.cue_seat_rival), "Rival seat"),
-                            (pdef.icon_contested.as_str(), rgb(pdef.cue_seat_contested), "Contested"),
+                            (pdef.icon_skirmish.as_str(), rgb(pdef.cue_campaign_skirmish), "Campaign"),
                             ("^", Color::srgb_u8(240, 216, 128), "Ruler"),
                             ("●", Color::srgb_u8(110, 214, 134), "Wildlife"),
                         ];
@@ -413,7 +413,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
                                             home_seat_label = lbl_e;
                                         }
                                         "Rival seat" => rival_seat_legend = row_e,
-                                        "Contested" => kingdom_legends[0] = row_e,
+                                        "Campaign" => kingdom_legends[0] = row_e,
                                         "Ruler" => kingdom_legends[1] = row_e,
                                         "Wildlife" => kingdom_legends[2] = row_e,
                                         _ => {}

@@ -174,6 +174,55 @@ pub fn triangulate(poly: &[&Vec<Pt>]) -> (Vec<Pt>, Vec<u32>) {
     (pts, tris)
 }
 
+/// cuts a polyline at arc-length `gaps` `(from, to)`, returning the solid runs between gaps and the gap spans
+pub fn split_gaps(line: &[Pt], gaps: &[(f64, f64)]) -> (Vec<Vec<Pt>>, Vec<(Pt, Pt)>) {
+    if gaps.is_empty() {
+        return (if line.len() >= 2 { vec![line.to_vec()] } else { vec![] }, vec![]);
+    }
+    let (mut runs, mut spans) = (vec![], vec![]);
+    let mut cur: Vec<Pt> = vec![];
+    let mut along = 0.0;
+    for s in line.windows(2) {
+        let (a, e) = (s[0], s[1]);
+        let len = (e[0] - a[0]).hypot(e[1] - a[1]);
+        if len <= 0.0 {
+            continue;
+        }
+        let mut cuts = vec![0.0, len];
+        for &(from, to) in gaps {
+            for t in [from - along, to - along] {
+                if t > 0.0 && t < len {
+                    cuts.push(t);
+                }
+            }
+        }
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup_by(|x, y| (*x - *y).abs() < 1e-6);
+        let p = |u: f64| [a[0] + (e[0] - a[0]) * u / len, a[1] + (e[1] - a[1]) * u / len];
+        for w in cuts.windows(2) {
+            let mid = along + (w[0] + w[1]) * 0.5;
+            if gaps.iter().any(|&(from, to)| mid >= from && mid <= to) {
+                if cur.len() >= 2 {
+                    runs.push(std::mem::take(&mut cur));
+                }
+                cur.clear();
+                spans.push((p(w[0]), p(w[1])));
+            } else {
+                let p0 = p(w[0]);
+                if cur.last().is_none_or(|q| (q[0] - p0[0]).hypot(q[1] - p0[1]) > 1e-6) {
+                    cur.push(p0);
+                }
+                cur.push(p(w[1]));
+            }
+        }
+        along += len;
+    }
+    if cur.len() >= 2 {
+        runs.push(cur);
+    }
+    (runs, spans)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

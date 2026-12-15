@@ -35,26 +35,31 @@ pub(crate) struct Listing {
     max_pages: usize,
 }
 
-/// every key of a listing (pages followed by their continuation token)
+/// every key of a listing (pages followed by their continuation token), cached as an index
 fn keys(l: &Listing, prefix: &str) -> Result<Vec<String>> {
-    let (mut out, mut token, mut pages) = (vec![], None::<String>, 0);
-    loop {
-        pages += 1;
-        if pages > l.max_pages {
-            bail!("more than {} pages listing {prefix}", l.max_pages);
+    let cache = net::cache_root().join("s3_listing").join(format!("{}.json", net::hash8(&format!("{}|{prefix}", l.bucket))));
+    let (v, _) = net::cached_json_index(&cache, || {
+        let (mut out, mut token, mut pages) = (vec![], None::<String>, 0);
+        loop {
+            pages += 1;
+            if pages > l.max_pages {
+                bail!("more than {} pages listing {prefix}", l.max_pages);
+            }
+            let mut u = format!("{}?list-type=2&prefix={}", l.bucket, net::urlenc(prefix));
+            if let Some(t) = &token {
+                u.push_str(&format!("&continuation-token={}", net::urlenc(t)));
+            }
+            let raw = net::get_opt_named(&u)?.with_context(|| format!("404 from {u}"))?;
+            let body = String::from_utf8(raw).context("listing is not text")?;
+            let tag = |t: &str| -> Vec<String> { body.split(&format!("<{t}>")).skip(1).filter_map(|s| s.split(&format!("</{t}>")).next()).map(String::from).collect() };
+            out.extend(tag("Key"));
+            token = tag("NextContinuationToken").into_iter().next();
+            if token.is_none() {
+                return Ok(serde_json::Value::Array(out.into_iter().map(serde_json::Value::String).collect()));
+            }
         }
-        let mut u = format!("{}?list-type=2&prefix={}", l.bucket, net::urlenc(prefix));
-        if let Some(t) = &token {
-            u.push_str(&format!("&continuation-token={}", net::urlenc(t)));
-        }
-        let body = String::from_utf8(net::get(&u)?).context("listing is not text")?;
-        let tag = |t: &str| -> Vec<String> { body.split(&format!("<{t}>")).skip(1).filter_map(|s| s.split(&format!("</{t}>")).next()).map(String::from).collect() };
-        out.extend(tag("Key"));
-        token = tag("NextContinuationToken").into_iter().next();
-        if token.is_none() {
-            return Ok(out);
-        }
-    }
+    })?;
+    Ok(v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect())
 }
 
 /// the files over the place's box (south, west, north, east degrees), newest first

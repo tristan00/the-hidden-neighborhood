@@ -98,17 +98,54 @@ pub fn from_props(map: &map::schema::Map, d: &Def) -> Vec<Vehicle> {
         .iter()
         .filter(|p| d.props.contains(&p.kind))
         .filter_map(|p| {
-            let (length, width) = (num(p, "length")?, num(p, "width")?);
+            let length = num(p, "length")?.clamp(3.3, 5.6);
+            let width = num(p, "width")?.clamp(1.62, 2.10);
             let body = d.by_length.iter().find(|(l, _)| length < *l).map_or(&d.longer, |(_, b)| b).clone();
             let colour = p.attrs.get("colour").and_then(|c| map::colour::parse(c)).unwrap_or_else(|| d.pick_colour(p.p, p.yaw));
-            Some(Vehicle { p: p.p, heading: p.yaw, length, width, height: if p.height > 0.0 { p.height } else { d.height }, body, colour })
+            let base_h = if p.height > 0.0 { p.height } else { d.height };
+            let height = if (base_h - d.height).abs() < 0.05 {
+                match body.as_str() {
+                    "suv" => 1.66,
+                    "pickup" => 1.78,
+                    "van" => 1.92,
+                    _ => base_h,
+                }
+            } else {
+                base_h
+            };
+            Some(Vehicle { p: p.p, heading: p.yaw, length, width, height, body, colour })
         })
         .collect()
 }
 
-pub fn draw(b: &mut Builder, list: &[Vehicle], d: &Def) {
+/// draw vehicles; when `map` is provided, stand each vehicle cleanly atop any raised surface (curb/island)
+pub fn draw(b: &mut Builder, map: Option<&map::schema::Map>, list: &[Vehicle], d: &Def) {
+    let raised: Vec<(&[Vec<Pt>], f64, [f64; 4])> = map
+        .into_iter()
+        .flat_map(|m| m.surfaces.iter())
+        .filter(|s| s.lift > 0.0 && !s.rings.is_empty())
+        .map(|s| (s.rings.as_slice(), s.lift, render_kit::plane::bbox(&s.rings)))
+        .collect();
     for v in list {
-        b.stand(b.ground().map(|g| g.at(v.p)));
+        let mut lift = 0.0f64;
+        if !raised.is_empty() {
+            let fwd = [v.heading.sin(), v.heading.cos()];
+            let side = [fwd[1], -fwd[0]];
+            let (hw, hl) = (v.width * 0.44, v.length * 0.34);
+            let probes = [
+                v.p,
+                [v.p[0] + fwd[0] * hl + side[0] * hw, v.p[1] + fwd[1] * hl + side[1] * hw],
+                [v.p[0] + fwd[0] * hl - side[0] * hw, v.p[1] + fwd[1] * hl - side[1] * hw],
+                [v.p[0] - fwd[0] * hl + side[0] * hw, v.p[1] - fwd[1] * hl + side[1] * hw],
+                [v.p[0] - fwd[0] * hl - side[0] * hw, v.p[1] - fwd[1] * hl - side[1] * hw],
+            ];
+            for (rings, l, bb) in &raised {
+                if probes.iter().any(|q| q[0] >= bb[0] && q[0] <= bb[2] && q[1] >= bb[1] && q[1] <= bb[3] && render_kit::plane::inside(rings, *q)) {
+                    lift = lift.max(*l);
+                }
+            }
+        }
+        b.stand(b.ground().map(|g| g.at(v.p) + lift));
         one(b, v, d);
     }
     b.stand(None);
@@ -500,7 +537,7 @@ mod tests {
         };
         let v = Vehicle { p: [0.0, 0.0], heading: 0.3, length: 4.5, width: 1.85, height: 1.48, body: "saloon".into(), colour: [210, 212, 216] };
         let mut b = Builder::new(None);
-        draw(&mut b, std::slice::from_ref(&v), &d);
+        draw(&mut b, None, std::slice::from_ref(&v), &d);
         let pieces = b.finish();
         assert!(pieces.iter().any(|p| p.material == "vehicle"));
         assert!(pieces.iter().any(|p| p.material == "window"));

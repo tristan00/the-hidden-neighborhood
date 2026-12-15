@@ -1,0 +1,70 @@
+{
+ "id": "rail_au_national",
+ "name": "Digital Atlas of Australia National Railways (Australia)",
+ "license": "CC BY 4.0 (Geoscience Australia / Digital Atlas of Australia)",
+ "notes": [
+  "Operational railway lines from Digital Atlas of Australia (https://services-ap1.arcgis.com/ypkPEy1AmwPKGNNv/arcgis/rest/services/Railway_Lines_vw/FeatureServer/0, GeoJSON in EPSG:4326, keyless)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   -43.7,
+   112.9,
+   -10.0,
+   154.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -33.8688,
+  151.2093
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-ap1.arcgis.com/ypkPEy1AmwPKGNNv/arcgis/rest/services/Railway_Lines_vw/FeatureServer/0/query?where=operational_status%3D%27Operational%27&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=objectid,name,ground_relationship,track_gauge&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "rail",
+   "geom": "line",
+   "set": {
+    "type": "rail"
+   },
+   "attrs": {
+    "tunnel": "ground_relationship",
+    "bridge": "ground_relationship"
+   },
+   "codes": {
+    "tunnel": [
+     [
+      "InTunnel|Underground",
+      "yes"
+     ],
+     [
+      "*",
+      null
+     ]
+    ],
+    "bridge": [
+     [
+      "OnBridge|Elevated",
+      "yes"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

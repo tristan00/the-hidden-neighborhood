@@ -2,7 +2,9 @@
 //! play run in the viewer (mapview); a new place is picked on a map of tiles and built in the
 //! background (mapmaker build), its progress followed; scenarios run in the sim.
 //!
-//! urban [--tour DIR]   (--tour: a screenshot of each screen into DIR, then quit)
+//! urban [--screen title|picker|run] [--headless] [--shot PATH | --tour DIR]
+//!   (--headless: offscreen render with no OS window; --shot writes one PNG and exits;
+//!    --tour writes title.png, picker.png and run.png into DIR and exits)
 //!
 //! def.rs the values; widgets.rs buttons, choices and fields; skyline.rs the title's picture;
 //! screens.rs the title and run screens; picker.rs and tiles.rs the location picker; launch.rs
@@ -19,14 +21,16 @@ mod widgets;
 use anyhow::Result;
 use bevy::app::{AppExit, ScheduleRunnerPlugin};
 use bevy::camera::RenderTarget;
+use bevy::log::{Level, LogPlugin};
 use bevy::prelude::*;
-use bevy::render::render_resource::{TextureFormat, TextureUsages};
-use bevy::render::view::screenshot::{save_to_disk, Screenshot, ScreenshotCaptured};
+use bevy::render::render_resource::{PipelineCache, TextureFormat, TextureUsages};
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::window::{ExitCondition, WindowResolution};
 use bevy::winit::WinitPlugin;
 use def::MenuDef;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use widgets::{Field, Focus, Icons, MenuFonts, Widget};
 
@@ -259,68 +263,143 @@ fn redraw(
 #[derive(Resource)]
 struct HeadlessTarget(Handle<Image>);
 
-/// the screenshot tour: each screen held, shot, then the next; quit after the last
-#[derive(Resource)]
-struct Tour {
-    dir: PathBuf,
-    at: usize,
-    frames: u32,
-    shooting: bool,
-    pending: Arc<AtomicUsize>,
+/// whether no render pipeline is still compiling (set from the render world)
+#[derive(Resource, Clone, Default)]
+struct PipelinesReady(Arc<AtomicBool>);
+
+fn track_pipelines(cache: Res<PipelineCache>, ready: Res<PipelinesReady>) {
+    ready.0.store(cache.waiting_pipelines().next().is_none(), Ordering::Relaxed);
+}
+
+#[derive(Debug, PartialEq)]
+struct Args {
+    headless: bool,
+    screen: Screen,
+    shots: Vec<(Screen, PathBuf)>,
 }
 
 const TOUR: [Screen; 3] = [Screen::Title, Screen::Picker, Screen::Run];
 
-fn tour(
+fn parse_screen(s: &str) -> Result<Screen> {
+    match s.to_ascii_lowercase().as_str() {
+        "title" => Ok(Screen::Title),
+        "picker" => Ok(Screen::Picker),
+        "run" => Ok(Screen::Run),
+        _ => anyhow::bail!("unknown --screen {s:?} (expected title, picker, or run)"),
+    }
+}
+
+fn parse_args(argv: &[String]) -> Result<Args> {
+    let mut headless = false;
+    let mut screen = Screen::Title;
+    let mut shot: Option<PathBuf> = None;
+    let mut tour: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < argv.len() {
+        match argv[i].as_str() {
+            "--headless" => headless = true,
+            "--screen" => {
+                let v = argv.get(i + 1).filter(|a| !a.starts_with("--")).ok_or_else(|| anyhow::anyhow!("--screen requires title|picker|run"))?;
+                screen = parse_screen(v)?;
+                i += 1;
+            }
+            "--shot" => {
+                let v = argv.get(i + 1).filter(|a| !a.starts_with("--")).ok_or_else(|| anyhow::anyhow!("--shot requires PATH"))?;
+                shot = Some(PathBuf::from(v));
+                i += 1;
+            }
+            "--tour" => {
+                let v = argv.get(i + 1).filter(|a| !a.starts_with("--")).ok_or_else(|| anyhow::anyhow!("--tour requires DIR"))?;
+                tour = Some(PathBuf::from(v));
+                i += 1;
+            }
+            other => anyhow::bail!("unknown argument {other:?} (expected [--screen title|picker|run] [--headless] [--shot PATH | --tour DIR])"),
+        }
+        i += 1;
+    }
+    if shot.is_some() && tour.is_some() {
+        anyhow::bail!("--shot and --tour cannot be combined");
+    }
+    let shots = if let Some(out) = shot {
+        vec![(screen, out)]
+    } else if let Some(dir) = tour {
+        TOUR.iter().map(|&s| (s, dir.join(format!("{s:?}.png").to_lowercase()))).collect()
+    } else {
+        vec![]
+    };
+    if headless && shots.is_empty() {
+        anyhow::bail!("--headless requires --shot PATH or --tour DIR");
+    }
+    Ok(Args { headless, screen: shots.first().map_or(screen, |(s, _)| *s), shots })
+}
+
+/// queued screenshot captures (`--shot` or `--tour`), waiting for pipelines and settle frames
+#[derive(Resource)]
+struct Capture {
+    shots: Vec<(Screen, PathBuf)>,
+    at: usize,
+    settled: u32,
+    shooting: bool,
+    pending: Arc<AtomicUsize>,
+    failed: Arc<AtomicBool>,
+}
+
+fn capture(
     mut commands: Commands,
     d: Res<MenuDef>,
     target: Option<Res<HeadlessTarget>>,
-    mut t: ResMut<Tour>,
+    ready: Option<Res<PipelinesReady>>,
+    mut cap: ResMut<Capture>,
     mut menu: ResMut<Menu>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    // wait until the in-flight screenshot finishes writing before advancing to the next screen
-    if t.shooting {
-        if t.pending.load(Ordering::Acquire) > 0 {
+    if cap.shooting {
+        if cap.pending.load(Ordering::Acquire) > 0 {
             return;
         }
-        t.shooting = false;
-        t.at += 1;
-        t.frames = 0;
-        if let Some(next) = TOUR.get(t.at) {
+        cap.shooting = false;
+        cap.at += 1;
+        cap.settled = 0;
+        if let Some((next, _)) = cap.shots.get(cap.at) {
             (menu.screen, menu.dirty) = (*next, true);
         } else {
-            exit.write(AppExit::Success);
+            exit.write(if cap.failed.load(Ordering::Acquire) { AppExit::error() } else { AppExit::Success });
         }
         return;
     }
-    let Some(&s) = TOUR.get(t.at) else {
-        exit.write(AppExit::Success);
+    let Some((_, out)) = cap.shots.get(cap.at).cloned() else {
+        exit.write(if cap.failed.load(Ordering::Acquire) { AppExit::error() } else { AppExit::Success });
         return;
     };
-    t.frames += 1;
-    if t.frames < d.tour_frames {
+    let pipes_ok = ready.as_deref().is_none_or(|r| r.0.load(Ordering::Relaxed));
+    cap.settled = if pipes_ok { cap.settled + 1 } else { 0 };
+    if cap.settled < d.tour_frames {
         return;
     }
-    let out = t.dir.join(format!("{s:?}.png").to_lowercase());
-    if let Some(tgt) = target.as_deref() {
-        let pend = t.pending.clone();
-        pend.fetch_add(1, Ordering::AcqRel);
-        t.shooting = true;
-        commands.spawn(Screenshot::image(tgt.0.clone())).observe(move |shot: On<ScreenshotCaptured>| {
-            if let Ok(img) = shot.image.clone().try_into_dynamic() {
-                let _ = img.to_rgb8().save(&out);
-            }
-            pend.fetch_sub(1, Ordering::AcqRel);
-        });
-    } else {
-        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(out));
-        t.at += 1;
-        t.frames = 0;
-        if let Some(next) = TOUR.get(t.at) {
-            (menu.screen, menu.dirty) = (*next, true);
+    if let Some(dir) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            eprintln!("creating {}: {e:#}", dir.display());
+            cap.failed.store(true, Ordering::Release);
+            cap.at += 1;
+            cap.settled = 0;
+            return;
         }
     }
+    let (pend, failed) = (cap.pending.clone(), cap.failed.clone());
+    pend.fetch_add(1, Ordering::AcqRel);
+    cap.shooting = true;
+    let req = match target.as_deref() {
+        Some(tgt) => Screenshot::image(tgt.0.clone()),
+        None => Screenshot::primary_window(),
+    };
+    commands.spawn(req).observe(move |shot: On<ScreenshotCaptured>| {
+        let res = shot.image.clone().try_into_dynamic().map_err(anyhow::Error::from).and_then(|img| Ok(img.to_rgb8().save(&out)?));
+        if let Err(e) = res {
+            eprintln!("writing {}: {e:#}", out.display());
+            failed.store(true, Ordering::Release);
+        }
+        pend.fetch_sub(1, Ordering::AcqRel);
+    });
 }
 
 fn picker_shown(menu: Res<Menu>) -> bool {
@@ -329,23 +408,26 @@ fn picker_shown(menu: Res<Menu>) -> bool {
 
 fn main() -> Result<()> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    let args = parse_args(&argv)?;
     let root = std::env::var_os("MAPMAKER_ROOT").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
     map::defs::init(&root);
     let d = def::load()?;
-    let headless = argv.iter().any(|a| a == "--headless");
-    let tour_dir = argv.iter().position(|a| a == "--tour").map(|i| PathBuf::from(argv.get(i + 1).cloned().unwrap_or_default()));
-    if headless && tour_dir.is_none() {
-        anyhow::bail!("--headless requires --tour DIR");
-    }
     let mut app = App::new();
-    if headless {
+    let log = LogPlugin { level: Level::WARN, ..default() };
+    if args.headless {
         let plugins = DefaultPlugins
+            .set(log)
             .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
             .disable::<WinitPlugin>();
         app.add_plugins((plugins, ScheduleRunnerPlugin::run_loop(std::time::Duration::ZERO)));
+        let ready = PipelinesReady::default();
+        app.insert_resource(ready.clone());
+        if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            render.insert_resource(ready).add_systems(Render, track_pipelines.in_set(RenderSystems::Prepare));
+        }
     } else {
         let window = Window { title: d.title.clone(), resolution: WindowResolution::new(d.window[0], d.window[1]), ..default() };
-        app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }));
+        app.add_plugins(DefaultPlugins.set(log).set(WindowPlugin { primary_window: Some(window), ..default() }));
     }
     let (skyline, icons, fonts) = {
         let mut imgs = app.world_mut().resource_mut::<Assets<Image>>();
@@ -356,7 +438,7 @@ fn main() -> Result<()> {
         (sky, ic, mf)
     };
     let saves_folder = map::defs::load::<toml::Value>("render/play").ok().and_then(|v| v.get("saves").and_then(|s| s.as_str()).map(str::to_string)).unwrap_or_default();
-    let mut menu = Menu { root: root.clone(), screen: Screen::Title, dirty: true, builds: vec![], place: 0, species: vec![], kind: 0, saves: vec![], saves_folder, scenario: 0, status: String::new(), run: None, pick: picker::Pick::new(&d), skyline, icons };
+    let mut menu = Menu { root: root.clone(), screen: args.screen, dirty: true, builds: vec![], place: 0, species: vec![], kind: 0, saves: vec![], saves_folder, scenario: 0, status: String::new(), run: None, pick: picker::Pick::new(&d), skyline, icons };
     menu.refresh(&d, None);
     let fetcher = tiles::Fetcher::new(&d, &root);
     app.insert_resource(ClearColor(Color::srgb_u8(8, 11, 18)))
@@ -365,7 +447,7 @@ fn main() -> Result<()> {
         .insert_resource(picker::TileImages { fetcher, images: Default::default(), shown: vec![] })
         .insert_resource(d.clone())
         .init_resource::<Focus>();
-    if headless {
+    if args.headless {
         let size = d.window;
         app.add_systems(Startup, move |mut commands: Commands, mut images: ResMut<Assets<Image>>| {
             let mut img = Image::new_target_texture(size[0], size[1], TextureFormat::Rgba8UnormSrgb, None);
@@ -380,10 +462,60 @@ fn main() -> Result<()> {
         });
     }
     app.add_systems(Update, (widgets::input, act_system, redraw, picker::update.run_if(picker_shown), screens::follow).chain());
-    if let Some(dir) = tour_dir {
-        std::fs::create_dir_all(&dir)?;
-        app.insert_resource(Tour { dir, at: 0, frames: 0, shooting: false, pending: Arc::new(AtomicUsize::new(0)) }).add_systems(Update, tour);
+    if !args.shots.is_empty() {
+        app.insert_resource(Capture {
+            shots: args.shots,
+            at: 0,
+            settled: 0,
+            shooting: false,
+            pending: Arc::new(AtomicUsize::new(0)),
+            failed: Arc::new(AtomicBool::new(false)),
+        })
+        .add_systems(Update, capture);
     }
-    app.run();
-    Ok(())
+    match app.run() {
+        AppExit::Success => Ok(()),
+        AppExit::Error(_) => anyhow::bail!("failed to write screenshot"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(xs: &[&str]) -> Vec<String> {
+        xs.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn parse_args_supports_headless_shot_screen_and_tour() {
+        let a = parse_args(&s(&[])).unwrap();
+        assert!(!a.headless);
+        assert_eq!(a.screen, Screen::Title);
+        assert!(a.shots.is_empty());
+
+        let b = parse_args(&s(&["--headless", "--shot", "out/menu.png"])).unwrap();
+        assert!(b.headless);
+        assert_eq!(b.screen, Screen::Title);
+        assert_eq!(b.shots, vec![(Screen::Title, PathBuf::from("out/menu.png"))]);
+
+        let c = parse_args(&s(&["--screen", "picker", "--headless", "--shot", "out/pick.png"])).unwrap();
+        assert!(c.headless);
+        assert_eq!(c.screen, Screen::Picker);
+        assert_eq!(c.shots, vec![(Screen::Picker, PathBuf::from("out/pick.png"))]);
+
+        let d = parse_args(&s(&["--headless", "--screen", "run", "--shot", "out/run.png"])).unwrap();
+        assert_eq!(d.shots, vec![(Screen::Run, PathBuf::from("out/run.png"))]);
+
+        let e = parse_args(&s(&["--headless", "--tour", "shots"])).unwrap();
+        assert_eq!(e.shots.len(), 3);
+        assert_eq!(e.shots[0], (Screen::Title, PathBuf::from("shots/title.png")));
+        assert_eq!(e.shots[1], (Screen::Picker, PathBuf::from("shots/picker.png")));
+        assert_eq!(e.shots[2], (Screen::Run, PathBuf::from("shots/run.png")));
+
+        assert!(parse_args(&s(&["--headless"])).is_err());
+        assert!(parse_args(&s(&["--screen", "invalid"])).is_err());
+        assert!(parse_args(&s(&["--shot"])).is_err());
+        assert!(parse_args(&s(&["--shot", "a.png", "--tour", "dir"])).is_err());
+    }
 }

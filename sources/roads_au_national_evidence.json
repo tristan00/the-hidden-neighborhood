@@ -1,0 +1,96 @@
+{
+ "id": "roads_au_national_evidence",
+ "name": "Digital Atlas of Australia National Roads (Australia, evidence)",
+ "license": "CC BY 4.0 (Geoscience Australia / Digital Atlas of Australia)",
+ "notes": [
+  "National Roads dataset from Digital Atlas of Australia (https://services-ap1.arcgis.com/ypkPEy1AmwPKGNNv/arcgis/rest/services/National_Roads/FeatureServer/0, GeoJSON in EPSG:4326, keyless).",
+  "Provides full_street_name -> name, surface (SEALED -> paved, UNSEALED -> unpaved), lane_count -> lanes, one_way, and hierarchy -> class."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   -43.7,
+   112.9,
+   -10.0,
+   154.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -33.8688,
+  151.2093
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-ap1.arcgis.com/ypkPEy1AmwPKGNNv/arcgis/rest/services/National_Roads/FeatureServer/0/query?where=status%3D%27OPERATIONAL%27&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,full_street_name,hierarchy,surface,lane_count,one_way,ground_relationship&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "full_street_name": "*"
+   },
+   "kind": "road",
+   "geom": "line",
+   "attrs": {
+    "name": "full_street_name",
+    "surface": "surface",
+    "lanes": "lane_count",
+    "class": "hierarchy"
+   },
+   "codes": {
+    "surface": [
+     [
+      "SEALED",
+      "paved"
+     ],
+     [
+      "UNSEALED",
+      "unpaved"
+     ],
+     [
+      "*",
+      null
+     ]
+    ],
+    "class": [
+     [
+      "MOTORWAY|FREEWAY",
+      "motorway"
+     ],
+     [
+      "HIGHWAY",
+      "trunk"
+     ],
+     [
+      "ARTERIAL*",
+      "primary"
+     ],
+     [
+      "SUB-ARTERIAL*",
+      "secondary"
+     ],
+     [
+      "COLLECTOR*",
+      "tertiary"
+     ],
+     [
+      "LOCAL*",
+      "residential"
+     ],
+     [
+      "*",
+      "road"
+     ]
+    ]
+   }
+  }
+ ]
+}

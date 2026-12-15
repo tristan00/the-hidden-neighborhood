@@ -1,0 +1,128 @@
+{
+ "id": "buildings_sg_hdb",
+ "name": "HDB public housing buildings with completion year and use (Singapore)",
+ "license": "Singapore Open Data Licence (Housing & Development Board / data.gov.sg, served via ArcGIS Online)",
+ "notes": [
+  "HDB building polygons across Singapore (https://services5.arcgis.com/XqaKEQIgV03geG0E/arcgis/rest/services/HDB_Buildings/FeatureServer/0, GeoJSON in EPSG:4326, keyless).",
+  "Carries YEAROFCOMP -> start_date, POSTAL_COD -> postcode, and use flags: RESIDENTIA=Yes -> apartments (HDB blocks are multi-storey flats), MULTISTORE=Yes -> garage (multi-storey carpark), COMMERCIAL=Yes / MARKETORHA=Yes -> commercial, PRECINCTPA=Yes -> roof."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   1.15,
+   103.6,
+   1.48,
+   104.1
+  ]
+ ],
+ "countries": [
+  "SGP"
+ ],
+ "sample": [
+  1.43562,
+  103.80392
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services5.arcgis.com/XqaKEQIgV03geG0E/arcgis/rest/services/HDB_Buildings/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,POSTAL_COD,YEAROFCOMP,RESIDENTIA,COMMERCIAL,MARKETORHA,MULTISTORE,PRECINCTPA&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "RESIDENTIA": "Yes"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "set": {
+    "type": "apartments"
+   },
+   "attrs": {
+    "start_date": "YEAROFCOMP",
+    "postcode": "POSTAL_COD",
+    "register_id": "OBJECTID"
+   }
+  },
+  {
+   "match": {
+    "MULTISTORE": "Yes"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "set": {
+    "type": "garage"
+   },
+   "attrs": {
+    "start_date": "YEAROFCOMP",
+    "postcode": "POSTAL_COD",
+    "register_id": "OBJECTID"
+   }
+  },
+  {
+   "match": {
+    "COMMERCIAL": "Yes"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "set": {
+    "type": "commercial"
+   },
+   "attrs": {
+    "start_date": "YEAROFCOMP",
+    "postcode": "POSTAL_COD",
+    "register_id": "OBJECTID"
+   }
+  },
+  {
+   "match": {
+    "MARKETORHA": "Yes"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "set": {
+    "type": "retail"
+   },
+   "attrs": {
+    "start_date": "YEAROFCOMP",
+    "postcode": "POSTAL_COD",
+    "register_id": "OBJECTID"
+   }
+  },
+  {
+   "match": {
+    "PRECINCTPA": "Yes"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "set": {
+    "type": "roof"
+   },
+   "attrs": {
+    "start_date": "YEAROFCOMP",
+    "postcode": "POSTAL_COD",
+    "register_id": "OBJECTID"
+   }
+  },
+  {
+   "match": {},
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "start_date": "YEAROFCOMP",
+    "postcode": "POSTAL_COD",
+    "register_id": "OBJECTID"
+   }
+  }
+ ]
+}

@@ -1,0 +1,58 @@
+{
+ "id": "addresses_nl_bag",
+ "name": "BAG nummeraanduidingen / adressen (Netherlands, Kadaster PDOK)",
+ "license": "CC0 (Basisregistratie Adressen en Gebouwen, Kadaster, via PDOK)",
+ "notes": [
+  "Official Dutch national address register via PDOK BAG OGC API Features v2 (https://api.pdok.nl/kadaster/bag/ogc/v2/collections/adres/items, GeoJSON in EPSG:4326, keyless).",
+  "Provides openbare_ruimte_naam -> street, huisnummer (+ huisletter via derive '+') -> housenumber, huisnummertoevoeging -> unit, postcode -> postcode, and identificatie -> register_id."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.75,
+   3.35,
+   53.56,
+   7.23
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "sample": [
+  52.091,
+  5.115
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://api.pdok.nl/kadaster/bag/ogc/v2/collections/adres/items?bbox={w},{s},{e},{n}&limit=1000&f=json",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "huisnummer": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "huisnummer",
+    "street": "openbare_ruimte_naam",
+    "unit": "huisnummertoevoeging",
+    "postcode": "postcode",
+    "register_id": "identificatie"
+   },
+   "derive": {
+    "housenumber": [
+     "+",
+     "huisnummer",
+     "huisletter"
+    ]
+   }
+  }
+ ]
+}

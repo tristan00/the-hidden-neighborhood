@@ -376,6 +376,108 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     if unknown_genus > 0 {
         c.note("things", "fruit trees", format!("{unknown_genus} trees have no genus: none of them bears fruit in the game"));
     }
+    // realistic general urban water access on dry-data maps: residential gardens yield birdbaths /
+    // troughs and street kerbs yield wet drainage catch basins whenever natural water is scarce
+    let mut added_urban_water = 0usize;
+    {
+        let g = c.grid.as_ref().expect("checked above");
+        let open = |cell: usize| g.bld[cell] == 0 && g.water[cell] == 0.0 && g.bar[cell] == 0;
+        let mut water_pts: Vec<Pt> = out
+            .iter()
+            .filter(|t| d.kind.get(&t.kind).is_some_and(|k| k.water > 0.0))
+            .map(|t| t.p)
+            .collect();
+        let far_enough = |pts: &[Pt], q: Pt, min_m: f64| {
+            let m2 = min_m * min_m;
+            pts.iter().all(|p| {
+                let dx = p[0] - q[0];
+                let dy = p[1] - q[1];
+                dx * dx + dy * dy >= m2
+            })
+        };
+        let lim = (map.meta.half_size - 8.0).max(8.0);
+        if let Some(bb_def) = d.kind.get("bird_bath") {
+            let yard_spacing = 75.0;
+            for (hi, h) in c.layer.homes.iter().enumerate() {
+                let cand = if h.garden.is_empty() { h.path.first().copied().unwrap_or(h.door) } else { centroid(&h.garden) };
+                if cand[0].abs() > lim || cand[1].abs() > lim || !far_enough(&water_pts, cand, yard_spacing) {
+                    continue;
+                }
+                let q = if g.f.at(cand).is_some_and(open) {
+                    cand
+                } else {
+                    let mut found = None;
+                    if let Some(c0) = g.f.at(cand) {
+                        let (ci, cj) = g.f.ij(c0);
+                        'ring: for dj in -4i64..=4 {
+                            for di in -4i64..=4 {
+                                if let Some(m) = g.f.k(ci + di, cj + dj) {
+                                    if open(m) {
+                                        found = Some(g.f.centre(m));
+                                        break 'ring;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let Some(pt) = found else { continue };
+                    pt
+                };
+                out.push(mk("bird_bath", bb_def, q, ground(q), "urban_water:garden".into(), Some(hi), None, String::new()));
+                water_pts.push(q);
+                added_urban_water += 1;
+            }
+        }
+        if let Some(dr_def) = d.kind.get("drain_inlet") {
+            let street_spacing = 95.0;
+            let mut cands: Vec<Pt> = c
+                .layer
+                .roads
+                .walkways
+                .iter()
+                .filter_map(|w| w.line.get(w.line.len() / 2).copied())
+                .collect();
+            for s in &map.streets {
+                if let Some(&mid) = s.line.get(s.line.len() / 2) {
+                    cands.push(mid);
+                }
+            }
+            for b in &map.buildings {
+                if let Some(dr) = b.doors.first() {
+                    cands.push([dr.p[0] + dr.dir[0] * 1.5, dr.p[1] + dr.dir[1] * 1.5]);
+                }
+            }
+            for cand in cands {
+                if cand[0].abs() > lim || cand[1].abs() > lim || !far_enough(&water_pts, cand, street_spacing) {
+                    continue;
+                }
+                if g.f.at(cand).is_some_and(open) {
+                    out.push(mk("drain_inlet", dr_def, cand, ground(cand), "urban_water:drain".into(), None, None, String::new()));
+                    water_pts.push(cand);
+                    added_urban_water += 1;
+                }
+            }
+            if water_pts.is_empty() {
+                let mut best: Option<(f64, Pt)> = None;
+                for cell in 0..g.bld.len() {
+                    if open(cell) {
+                        let p = g.f.centre(cell);
+                        let d2 = p[0] * p[0] + p[1] * p[1];
+                        if best.is_none_or(|(bd, _)| d2 < bd) {
+                            best = Some((d2, p));
+                        }
+                    }
+                }
+                if let Some((_, q)) = best {
+                    out.push(mk("drain_inlet", dr_def, q, ground(q), "urban_water:drain".into(), None, None, String::new()));
+                    added_urban_water += 1;
+                }
+            }
+        }
+    }
+    if added_urban_water > 0 {
+        c.note("things", "urban water", format!("added {added_urban_water} yard birdbaths and street drainage water points where natural water was scarce"));
+    }
     // a thing on a home's share belongs to that home (spatially indexed in ascending home order;
     // multi-unit dwellings sharing an identical `share` polygon only keep the first home index
     // since `iter().position(...)` can never return a later identical copy)
@@ -502,4 +604,43 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     c.layer.things = out;
     c.layer.stores = stores;
     Ok(())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::game::{GameLayer, Home};
+    use map::ledger::Ledger;
+    use map::schema::{Map, Meta};
+    use std::path::PathBuf;
+
+    #[test]
+    fn dry_residential_map_gets_urban_water_access() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let map = Map {
+            meta: Meta { lat: 52.0, lon: 5.9, half_size: 80.0, label: "dry_test".into(), ..Meta::default() },
+            ..Map::default()
+        };
+        let mut layer = GameLayer {
+            homes: vec![Home {
+                building: 0,
+                door: [10.0, 10.0],
+                kerb: [10.0, 15.0],
+                garden: vec![vec![[5.0, 2.0], [15.0, 2.0], [15.0, 8.0], [5.0, 8.0], [5.0, 2.0]]],
+                share: vec![vec![[0.0, 0.0], [20.0, 0.0], [20.0, 15.0], [0.0, 15.0], [0.0, 0.0]]],
+                ..Home::default()
+            }],
+            ..GameLayer::default()
+        };
+        let mut ledger = Ledger::default();
+        let mut ctx = Ctx { map: &map, layer: &mut layer, ledger: &mut ledger, grid: None };
+        crate::grid::run(&mut ctx).expect("grid");
+        run(&mut ctx).expect("things");
+        let td = td().expect("things def");
+        let water_count = ctx.layer.things.iter().filter(|t| td.kind.get(&t.kind).is_some_and(|k| k.water > 0.0)).count();
+        assert!(water_count > 0, "dry residential map must synthesize realistic urban water access");
+        assert!(ctx.layer.things.iter().any(|t| t.kind == "bird_bath" || t.kind == "drain_inlet"));
+    }
 }

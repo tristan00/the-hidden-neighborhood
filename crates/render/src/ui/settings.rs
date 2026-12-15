@@ -137,7 +137,7 @@ pub fn action_label(action: &str) -> String {
         "use" => "Use / interact".into(),
         "knock" => "Knock over".into(),
         "carry" => "Carry / stash".into(),
-        "scent" => "Scent mark".into(),
+        "kingdom" => "Kingdom / favor".into(),
         "call" => "Vocal call".into(),
         "swipe" => "Swipe / strike".into(),
         "greet" => "Greet".into(),
@@ -159,7 +159,7 @@ const KEY_ORDER: &[&str] = &[
     "forward", "back", "left", "right", "run", "up", "down", "turn_left", "turn_right",
     "mode", "fly", "top", "cutaway", "view", "markers",
     "help", "hud", "settings", "map", "fullscreen", "debug", "screenshot", "mark", "record",
-    "use", "knock", "carry", "scent", "call", "swipe", "greet", "jump", "drop",
+    "use", "knock", "carry", "kingdom", "call", "swipe", "greet", "jump", "drop",
     "sneak", "sneak_toggle", "pause", "skip", "save", "load", "reach",
 ];
 
@@ -710,14 +710,20 @@ pub fn keys(
         }
         return;
     }
-    if open_key.is_some_and(|k| keys.just_pressed(k)) {
+    let close_settings = |s: &mut Settings, scroll_acc: &mut f64, dragging_slider: &mut Option<usize>, dragging_rail: &mut bool| {
+        s.open = false;
+        s.confirm_reset = false;
         *scroll_acc = 0.0;
         *dragging_slider = None;
         *dragging_rail = false;
+    };
+    if open_key.is_some_and(|k| keys.just_pressed(k)) {
         if s.open {
-            s.open = false;
-            s.confirm_reset = false;
+            close_settings(&mut s, &mut scroll_acc, &mut dragging_slider, &mut dragging_rail);
         } else {
+            *scroll_acc = 0.0;
+            *dragging_slider = None;
+            *dragging_rail = false;
             s.open_modal(&defs);
             if let Some(h) = help.as_mut() {
                 h.0 = false;
@@ -728,11 +734,7 @@ pub fn keys(
     }
     // allow switching straight from Settings to Controls via the help key (mirrors F10 from Controls)
     if s.open && help_key.is_some_and(|k| keys.just_pressed(k)) {
-        s.open = false;
-        s.confirm_reset = false;
-        *scroll_acc = 0.0;
-        *dragging_slider = None;
-        *dragging_rail = false;
+        close_settings(&mut s, &mut scroll_acc, &mut dragging_slider, &mut dragging_rail);
         if let Some(h) = help.as_mut() {
             h.0 = true;
         }
@@ -767,11 +769,7 @@ pub fn keys(
         return;
     }
     if keys.just_pressed(KeyCode::Escape) || (buttons.just_pressed(MouseButton::Left) && cursor.is_some() && (!over_card || over_close)) {
-        s.open = false;
-        s.confirm_reset = false;
-        *scroll_acc = 0.0;
-        *dragging_slider = None;
-        *dragging_rail = false;
+        close_settings(&mut s, &mut scroll_acc, &mut dragging_slider, &mut dragging_rail);
         s.closed_frame = true;
         sound.write(audio::Play::ui("ui_close"));
         return;
@@ -897,34 +895,27 @@ pub fn keys(
     }
     if rep == Some(KeyCode::ArrowDown) {
         s.line = (s.line + 1) % n;
-        s.keep_visible(n, vis);
     } else if rep == Some(KeyCode::ArrowUp) {
         s.line = (s.line + n - 1) % n;
-        s.keep_visible(n, vis);
     } else if wheel_steps < 0 {
         s.line = (s.line + (-wheel_steps) as usize).min(n.saturating_sub(1));
-        s.keep_visible(n, vis);
     } else if wheel_steps > 0 {
         s.line = s.line.saturating_sub(wheel_steps as usize);
-        s.keep_visible(n, vis);
     }
     if keys.just_pressed(KeyCode::PageDown) {
         s.line = (s.line + vis).min(n - 1);
-        s.keep_visible(n, vis);
     }
     if keys.just_pressed(KeyCode::PageUp) {
         s.line = s.line.saturating_sub(vis);
-        s.keep_visible(n, vis);
     }
     if keys.just_pressed(KeyCode::Home) {
         s.line = 0;
-        s.keep_visible(n, vis);
     }
     if keys.just_pressed(KeyCode::End) {
         s.line = n.saturating_sub(1);
-        s.keep_visible(n, vis);
     }
     if s.line != prev_line {
+        s.keep_visible(n, vis);
         s.confirm_reset = false;
         sound.write(audio::Play::ui_soft("ui_tick", 0.55));
     }

@@ -1,0 +1,50 @@
+{
+ "id": "addresses_nz_linz",
+ "name": "LINZ NZ Street Addresses (New Zealand)",
+ "license": "CC BY 4.0 (Toitū Te Whenua Land Information New Zealand)",
+ "notes": [
+  "Official New Zealand street address points from LINZ ArcGIS Online (https://services.arcgis.com/xdsHIIxuCWByZiCB/arcgis/rest/services/LINZ_NZ_Addresses/FeatureServer/0, GeoJSON in EPSG:4326, keyless).",
+  "Filtered to address_lifecycle='Current'; provides full_address_number -> housenumber, full_road_name -> street, unit -> unit, address_id -> register_id."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   -47.4,
+   166.3,
+   -34.3,
+   178.6
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "sample": [
+  -41.29,
+  174.777
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/xdsHIIxuCWByZiCB/arcgis/rest/services/LINZ_NZ_Addresses/FeatureServer/0/query?where=address_lifecycle%3D%27Current%27&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,address_id,full_address_number,full_road_name,unit,address_lifecycle&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "full_address_number": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "full_address_number",
+    "street": "full_road_name",
+    "unit": "unit",
+    "register_id": "address_id"
+   }
+  }
+ ]
+}

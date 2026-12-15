@@ -242,10 +242,15 @@ fn building(at: &At, floor: f64) -> Filled {
     f.floor = Some(floor);
     let pitched = |roof: &str, rise: f64| rise > 0.0 && !spec.roof.no_eaves.iter().any(|r| r == roof);
     let bs = bodies(b);
-    if bs.iter().any(|x| pitched(x.roof, x.ridge - x.eave)) {
+    if b.roof_faces.is_empty() && bs.iter().any(|x| pitched(x.roof, x.ridge - x.eave)) {
         f.overhang = Some(spec.roof.overhang);
     }
     f.wells = Some(wells(spec, b));
+    // open-sided roof structures (carports, shelters, canopies, porches on posts) have no walls
+    // and therefore receive no doors, windows, steps, or wall-mounted facade elements
+    if b.open {
+        return f;
+    }
     // the entrances the map does not hold, evaluated on the whole building footprint so multi-part
     // buildings see every exterior ring and every concave wing
     let mut doors: Vec<Door> = b.doors.clone();

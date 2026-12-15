@@ -88,7 +88,9 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     fences(c, &d)?;
     gates(c, &d);
     let mut check = Check::new(c.map);
-    access::run(c, &d, &mut check)
+    access::run(c, &d, &mut check)?;
+    open_crossings(c, &d);
+    Ok(())
 }
 
 struct Edge {
@@ -161,6 +163,7 @@ fn fences(c: &mut Ctx, d: &Def) -> Result<()> {
         }
     }
     let check = Check::new(c.map);
+    let aprons = garage_aprons(&c.map.buildings);
     let mut q: BTreeMap<&str, Quota> = BTreeMap::new();
     let (mut added, mut refused) = (0, 0);
     for side in ["front", "side", "back"] {
@@ -176,7 +179,9 @@ fn fences(c: &mut Ctx, d: &Def) -> Result<()> {
                 continue;
             }
             let Some(key) = dist.draw() else { continue };
-            if check.line_fault(&e.line, 0.0, d.sample).is_some() {
+            if check.line_fault(&e.line, 0.0, d.sample).is_some()
+                || e.line.windows(2).any(|w| aprons.iter().any(|&(a, b, _)| gx::seg_cross(w[0], w[1], a, b).is_some()))
+            {
                 refused += 1;
                 continue;
             }
@@ -262,4 +267,114 @@ fn gates(c: &mut Ctx, d: &Def) {
     }
     c.ledger.infer("fill/lot: gates in filled fences at the observed rate", by_rate);
     c.ledger.infer("fill/lot: gates giving a fenced-in lot a way out", way_out);
+}
+
+/// 5.2 m garage access aprons `(door_pt, outer_pt, width)` across all buildings
+fn garage_aprons(buildings: &[map::schema::Building]) -> Vec<(P, P, f64)> {
+    buildings
+        .iter()
+        .flat_map(|b| b.doors.iter().filter(|dr| dr.kind == "garage"))
+        .map(|dr| {
+            let p = common::p(dr.p);
+            let dir = gx::norm(common::p(dr.dir));
+            (p, gx::add(p, gx::mul(dir, 5.2)), dr.width.max(3.0))
+        })
+        .collect()
+}
+
+/// open any barrier (observed or filled) where a garage apron, driveway, or front walk crosses it
+fn open_crossings(c: &mut Ctx, d: &Def) {
+    let aprons = garage_aprons(&c.map.buildings);
+    let mut ways: Vec<(geo::MultiPolygon, geo::Rect, bool)> = vec![];
+    for s in &c.map.surfaces {
+        let drive = d.access.drive_kinds.iter().any(|k| k == &s.kind);
+        let walk = d.access.walk_kinds.iter().any(|k| k == &s.kind);
+        if !drive && !walk {
+            continue;
+        }
+        let poly = gx::poly_of(&s.rings);
+        if let Some(bb) = geo::BoundingRect::bounding_rect(&poly) {
+            ways.push((poly, bb, drive));
+        }
+    }
+    let mut opened = 0usize;
+    for b in &mut c.map.barriers {
+        let l = line(&b.line);
+        let total = gx::length(&l);
+        if total <= 0.0 {
+            continue;
+        }
+        let before = b.gates.len();
+        for &(dp, fp, apron_w) in &aprons {
+            let mut acc = 0.0;
+            for seg in l.windows(2) {
+                let slen = gx::dist(seg[0], seg[1]);
+                if let Some((u, _)) = gx::seg_cross(seg[0], seg[1], dp, fp) {
+                    let s = acc + u * slen;
+                    let (s0, s1) = ((s - apron_w * 0.5).max(0.0), (s + apron_w * 0.5).min(total));
+                    if !b.gates.iter().any(|g| g.vehicle && g.from <= s && g.to >= s) {
+                        b.gates.push(Gate { from: s0, to: s1, vehicle: true, inferred: false, filled_by: "lot".into() });
+                    }
+                }
+                acc += slen;
+            }
+        }
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for q in &l {
+            min_x = min_x.min(q.x);
+            min_y = min_y.min(q.y);
+            max_x = max_x.max(q.x);
+            max_y = max_y.max(q.y);
+        }
+        let ls = geo::LineString::new(l.clone());
+        for (poly, bb, vehicle) in &ways {
+            if max_x < bb.min().x || min_x > bb.max().x || max_y < bb.min().y || min_y > bb.max().y {
+                continue;
+            }
+            if !geo::Intersects::intersects(poly, &ls) {
+                continue;
+            }
+            let n = (total / 0.25).ceil().max(1.0) as usize;
+            let mut start: Option<f64> = None;
+            let mut push_span = |a: f64, e: f64| {
+                if !b.gates.iter().any(|g| (!*vehicle || g.vehicle) && g.from <= a && g.to >= e) {
+                    b.gates.push(Gate { from: a, to: e, vehicle: *vehicle, inferred: false, filled_by: "lot".into() });
+                }
+            };
+            for k in 0..=n {
+                let s = total * k as f64 / n as f64;
+                let inn = geo::Contains::contains(poly, &geo::Point(gx::along(&l, s).0));
+                match (inn, start) {
+                    (true, None) => start = Some(s),
+                    (false, Some(a)) => {
+                        push_span(a, s);
+                        start = None;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(a) = start {
+                push_span(a, total);
+            }
+        }
+        if b.gates.len() > before {
+            opened += b.gates.len() - before;
+            b.gates.sort_by(|a, b| a.from.total_cmp(&b.from));
+            let mut merged: Vec<Gate> = Vec::with_capacity(b.gates.len());
+            for g in b.gates.drain(..) {
+                if let Some(last) = merged.last_mut() {
+                    if g.from <= last.to + 0.05 {
+                        last.to = last.to.max(g.to);
+                        last.vehicle |= g.vehicle;
+                        continue;
+                    }
+                }
+                merged.push(g);
+            }
+            b.gates = merged;
+        }
+    }
+    if opened > 0 {
+        c.ledger.infer("fill/lot: gates opened where drives, walks, or garage aprons cross barriers", opened);
+    }
 }

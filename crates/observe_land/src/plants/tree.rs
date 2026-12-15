@@ -197,23 +197,43 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     let carriage = w.net.carriage.clone();
     let carriage_boxes = gx::PolyBoxes::of(&carriage);
-    let deep_at = |q: P| carriage_boxes.contains_pt(q) && edge.near(q, d.trunk_slack).is_none();
     let bld_boxes = gx::PolyBoxes::of(&blds);
     let mut bld_edges = gx::SegIndex::new();
     bld_edges.add_mp(&blds, 0);
-    let admissible = |p: P| {
+    // no trunk may stand inside a carriageway, and canopy trunks keep `trunk_slack` shoulder
+    // clearance outside the carriageway edge so street trees never stand inside painted road edges
+    let off_blds = |q: P| !bld_boxes.contains_pt(q) && bld_edges.near(q, d.wall_clear).is_none();
+    let on_road_shoulder = |q: P| carriage_boxes.contains_pt(q) || edge.near(q, d.trunk_slack).is_some();
+    let admissible_canopy = |p: P| {
         let r = gx::round_pt(p);
         let q = P { x: r[0], y: r[1] };
-        !bld_boxes.contains_pt(q) && bld_edges.near(q, d.wall_clear).is_none() && !deep_at(q)
+        off_blds(q) && !on_road_shoulder(q)
     };
     let mut misplaced = 0;
-    trees.retain(|t| {
-        let ok = admissible(P { x: t.t.p[0], y: t.t.p[1] });
-        if !ok {
-            w.ledger.conflicts.push(format!("tree from {} at ({:.1}, {:.1}) left out: its trunk would stand in a building or a carriageway", t.t.source, t.t.p[0], t.t.p[1]));
+    trees.retain_mut(|t| {
+        let q = P { x: t.t.p[0], y: t.t.p[1] };
+        if !off_blds(q) {
+            w.ledger.conflicts.push(format!("tree from {} at ({:.1}, {:.1}) left out: its trunk would stand in a building", t.t.source, t.t.p[0], t.t.p[1]));
             misplaced += 1;
+            return false;
         }
-        ok
+        if carriage_boxes.contains_pt(q) {
+            // a mapped tree point slightly inside the carriageway edge is nudged onto the verge
+            if let Some((eq, dist, _)) = edge.near(q, d.trunk_slack) {
+                if dist <= d.trunk_slack {
+                    let out_dir = gx::norm(gx::sub(eq, q));
+                    let nudged = gx::add(eq, gx::mul(out_dir, d.trunk_slack + 0.15));
+                    if admissible_canopy(nudged) {
+                        t.t.p = gx::round_pt(nudged);
+                        return true;
+                    }
+                }
+            }
+            w.ledger.conflicts.push(format!("tree from {} at ({:.1}, {:.1}) left out: its trunk would stand in a carriageway", t.t.source, t.t.p[0], t.t.p[1]));
+            misplaced += 1;
+            return false;
+        }
+        true
     });
     w.ledger.observe("mapped trees left out: trunk in a building or a carriageway", misplaced);
     let mapped_n = trees.len();
@@ -226,15 +246,19 @@ pub fn run(w: &mut World) -> Result<()> {
             if bld_boxes.contains_pt(c.p) {
                 continue;
             }
-            // a crown over the road stands on a trunk beside it: the nearest admissible point under the crown
-            let p = if admissible(c.p) {
+            // a crown over the road or shoulder stands on a trunk clearly outside the carriageway edge
+            let p = if admissible_canopy(c.p) {
                 c.p
             } else {
-                match edge.near(c.p, (c.crown / 2.0 - d.trunk_slack).max(0.0)) {
+                match edge.near(c.p, (c.crown / 2.0).max(d.trunk_slack)) {
                     Some((q, _, _)) => {
-                        let dir = gx::norm(gx::sub(q, c.p));
-                        let at = gx::add(q, gx::mul(dir, d.trunk_slack));
-                        if !admissible(at) {
+                        let out_dir = if carriage_boxes.contains_pt(c.p) {
+                            gx::norm(gx::sub(q, c.p))
+                        } else {
+                            gx::norm(gx::sub(c.p, q))
+                        };
+                        let at = gx::add(q, gx::mul(out_dir, d.trunk_slack + 0.15));
+                        if !admissible_canopy(at) {
                             continue;
                         }
                         leaned += 1;

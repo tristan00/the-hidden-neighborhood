@@ -118,6 +118,9 @@ area = [1.5, 25.0]
 edge = 1.5
 # a dormer is at least 2.5 m2 in plan (a single-window dormer is about 1.5 m wide and deep)
 dormer_area = 2.5
+# maximum residential chimney stack [width, depth, height] (m) and max raw lidar blob span (m)
+chimney_max = [1.1, 0.9, 1.4]
+chimney_max_span = 2.2
 height_q = 0.9
 
 [parapet]

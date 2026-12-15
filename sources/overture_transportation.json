@@ -78,9 +78,20 @@
     "maxspeed": "speed_limits.max_speed.value",
     "maxspeed_unit": "speed_limits.max_speed.unit",
     "oneway": "access_restrictions[heading=backward].access_type",
-    "access": "access_restrictions.access_type"
+    "access": "access_restrictions.access_type",
+    "junction": "subclass_rules.value|subclass"
    },
    "codes": {
+    "junction": [
+     [
+      "roundabout",
+      "roundabout"
+     ],
+     [
+      "*",
+      null
+     ]
+    ],
     "bridge": [
      [
       "true",
@@ -189,9 +200,20 @@
     "maxspeed": "speed_limits.max_speed.value",
     "maxspeed_unit": "speed_limits.max_speed.unit",
     "oneway": "access_restrictions[heading=backward].access_type",
-    "access": "access_restrictions.access_type"
+    "access": "access_restrictions.access_type",
+    "junction": "subclass_rules.value|subclass"
    },
    "codes": {
+    "junction": [
+     [
+      "roundabout",
+      "roundabout"
+     ],
+     [
+      "*",
+      null
+     ]
+    ],
     "bridge": [
      [
       "true",
@@ -402,9 +424,20 @@
     "maxspeed": "speed_limits.max_speed.value",
     "maxspeed_unit": "speed_limits.max_speed.unit",
     "oneway": "access_restrictions[heading=backward].access_type",
-    "access": "access_restrictions.access_type"
+    "access": "access_restrictions.access_type",
+    "junction": "subclass_rules.value|subclass"
    },
    "codes": {
+    "junction": [
+     [
+      "roundabout",
+      "roundabout"
+     ],
+     [
+      "*",
+      null
+     ]
+    ],
     "bridge": [
      [
       "true",

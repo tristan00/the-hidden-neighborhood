@@ -108,44 +108,6 @@ fn leaf(b: &mut Builder, a: Pt, e: Pt, f: &Form, br: &Barrier, d: &Def, paint: &
 
 /// the line cut at its gates: the runs between them, and the gate spans
 fn split(br: &Barrier) -> (Vec<Vec<Pt>>, Vec<(Pt, Pt)>) {
-    let (mut runs, mut gates) = (vec![], vec![]);
-    let mut cur: Vec<Pt> = vec![];
-    let mut along = 0.0;
-    for s in br.line.windows(2) {
-        let (a, e) = (s[0], s[1]);
-        let len = ((e[0] - a[0]).powi(2) + (e[1] - a[1]).powi(2)).sqrt();
-        if len <= 0.0 {
-            continue;
-        }
-        let mut cuts = vec![0.0, len];
-        for g in &br.gates {
-            for x in [g.from - along, g.to - along] {
-                if x > 0.0 && x < len {
-                    cuts.push(x);
-                }
-            }
-        }
-        cuts.sort_by(|x, y| x.total_cmp(y));
-        let p = |u: f64| [a[0] + (e[0] - a[0]) * u / len, a[1] + (e[1] - a[1]) * u / len];
-        for w in cuts.windows(2) {
-            let mid = along + (w[0] + w[1]) / 2.0;
-            if br.gates.iter().any(|g| mid >= g.from && mid <= g.to) {
-                if cur.len() >= 2 {
-                    runs.push(std::mem::take(&mut cur));
-                }
-                cur.clear();
-                gates.push((p(w[0]), p(w[1])));
-            } else {
-                if cur.is_empty() {
-                    cur.push(p(w[0]));
-                }
-                cur.push(p(w[1]));
-            }
-        }
-        along += len;
-    }
-    if cur.len() >= 2 {
-        runs.push(cur);
-    }
-    (runs, gates)
+    let gaps: Vec<(f64, f64)> = br.gates.iter().map(|g| (g.from, g.to)).collect();
+    render_kit::plane::split_gaps(&br.line, &gaps)
 }

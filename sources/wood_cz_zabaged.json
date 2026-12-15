@@ -1,0 +1,42 @@
+{
+ "id": "wood_cz_zabaged",
+ "name": "ČÚZK ZABAGED woodland (Czechia, Lesní půda se stromy)",
+ "license": "CC BY 4.0 (ČÚZK ZABAGED open data)",
+ "notes": [
+  "Layer 142 (Lesní půda se stromy) of ČÚZK ZABAGED_POLOHOPIS ArcGIS MapServer (https://ags.cuzk.cz/arcgis/rest/services/ZABAGED_POLOHOPIS/MapServer/142, GeoJSON in EPSG:4326, keyless)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   48.55,
+   12.09,
+   51.06,
+   18.86
+  ]
+ ],
+ "countries": [
+  "CZE"
+ ],
+ "sample": [
+  50.105,
+  14.418
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://ags.cuzk.cz/arcgis/rest/services/ZABAGED_POLOHOPIS/MapServer/142/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,fid_zbg&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "wood",
+   "geom": "area",
+   "attrs": {}
+  }
+ ]
+}

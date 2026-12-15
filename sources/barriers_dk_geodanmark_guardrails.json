@@ -1,0 +1,46 @@
+{
+ "id": "barriers_dk_geodanmark_guardrails",
+ "name": "GeoDanmark traffic guardrails and roadside fences (Denmark, trafikhegn)",
+ "license": "Danish open public data (GeoDanmark / Klimadatastyrelsen, served via Esri Denmark Living Atlas)",
+ "notes": [
+  "National photogrammetric roadside guardrails/traffic barriers from GeoDanmark Spec 6.0 (layer geodkv_trafikhegn FeatureServer/8 on services-eu1.arcgis.com/ralETAUbDxi38gnU, GeoJSON in EPSG:4326, keyless)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   54.5,
+   8.0,
+   57.8,
+   15.2
+  ]
+ ],
+ "countries": [
+  "DNK"
+ ],
+ "sample": [
+  55.70847,
+  12.56873
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-eu1.arcgis.com/ralETAUbDxi38gnU/arcgis/rest/services/geodkv_trafikhegn/FeatureServer/8/query?where=status%3D%27Anlagt%27&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,status&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "status": "Anlagt"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "guard_rail"
+   }
+  }
+ ]
+}

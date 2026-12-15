@@ -48,46 +48,71 @@ fn inside(l: &[P], m: &MultiPolygon, step: f64) -> Vec<(f64, f64)> {
     out
 }
 
+/// merge overlapping or touching gate intervals on one barrier (vehicle wins on overlap)
+fn merge_gates(gates: &mut Vec<Gate>) {
+    gates.sort_by(|a, b| a.from.total_cmp(&b.from));
+    let mut merged: Vec<Gate> = Vec::with_capacity(gates.len());
+    for g in gates.drain(..) {
+        if let Some(last) = merged.last_mut() {
+            if g.from <= last.to + 0.05 {
+                last.to = last.to.max(g.to);
+                last.vehicle |= g.vehicle;
+                last.inferred &= g.inferred;
+                continue;
+            }
+        }
+        merged.push(g);
+    }
+    *gates = merged;
+}
+
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("gate")?;
     let nodes: Vec<(P, Option<f64>, bool)> = w.facts.get("gate").iter().filter_map(|c| Some((c.point()?, c.f("width"), map::claims::matches(c.s("type"), &d.vehicle_types)))).collect();
-    let (mut mapped, mut crossed, mut front_access) = (0, 0, 0);
-    // door clearance and door-to-street access segments, so continuous cadastral fences/hedges
-    // (which do not map garden gates) neither block doorways nor wall off buildings from the street
+    let (mut mapped, mut crossed, mut front_access, mut garage_access) = (0, 0, 0, 0);
+    // door clearance, door-to-street access segments, and 5 m garage aprons so fences, walls, and
+    // hedges neither block doorways, wall off buildings from the street, nor cut across garage aprons
     let mut outer = gx::SegIndex::new();
     outer.add_mp(&w.net.outer, 0);
     let mut bld_walls = gx::SegIndex::new();
     for (i, b) in w.bld.iter().enumerate() {
         bld_walls.add_mp(&b.poly, i);
     }
-    let mut front_paths: Vec<(P, P)> = vec![];
+    let mut access_paths: Vec<(P, P, f64, bool)> = vec![];
     for b in &w.bld {
-        for door in b.b.doors.iter().filter(|dr| dr.kind != "garage") {
+        for door in &b.b.doors {
             let dp = P { x: door.p[0], y: door.p[1] };
             let dir = gx::norm(P { x: door.dir[0], y: door.dir[1] });
-            front_paths.push((dp, gx::add(dp, gx::mul(dir, 2.0))));
+            if door.kind == "garage" {
+                access_paths.push((dp, gx::add(dp, gx::mul(dir, 5.2)), door.width.max(d.vehicle_width), true));
+                continue;
+            }
+            access_paths.push((dp, gx::add(dp, gx::mul(dir, 2.0)), d.width, false));
             if let Some((q, dist, _)) = outer.near(dp, 60.0) {
                 let step = gx::add(dp, gx::mul(dir, 0.25));
                 let ray_d = gx::dist(step, q);
                 let ray_u = gx::norm(gx::sub(q, step));
                 if dist <= 0.5 || bld_walls.ray(step, ray_u, ray_d).is_none() {
-                    front_paths.push((dp, q));
+                    access_paths.push((dp, q, d.width, false));
                 }
             }
         }
     }
     for b in w.map.barriers.iter_mut() {
-        if !map::claims::matches(Some(&b.kind), &d.gated) {
-            continue;
-        }
+        let is_gated = map::claims::matches(Some(&b.kind), &d.gated);
         let l: Vec<P> = b.line.iter().map(|q| P { x: q[0], y: q[1] }).collect();
         let total = gx::length(&l);
-        for (p, width, vehicle) in &nodes {
-            let (q, s, _) = gx::line_closest(*p, &l);
-            if gx::dist(q, *p) <= d.snap {
-                let wd = width.unwrap_or(if *vehicle { d.vehicle_width } else { d.width });
-                b.gates.push(Gate { from: (s - wd / 2.0).max(0.0), to: (s + wd / 2.0).min(total), vehicle: *vehicle, inferred: false, filled_by: String::new() });
-                mapped += 1;
+        if total <= 0.0 {
+            continue;
+        }
+        if is_gated {
+            for (p, width, vehicle) in &nodes {
+                let (q, s, _) = gx::line_closest(*p, &l);
+                if gx::dist(q, *p) <= d.snap {
+                    let wd = width.unwrap_or(if *vehicle { d.vehicle_width } else { d.width });
+                    b.gates.push(Gate { from: (s - wd / 2.0).max(0.0), to: (s + wd / 2.0).min(total), vehicle: *vehicle, inferred: false, filled_by: String::new() });
+                    mapped += 1;
+                }
             }
         }
         let line = geo::LineString::new(l.clone());
@@ -95,33 +120,33 @@ pub fn run(w: &mut World) -> Result<()> {
             for (area, vehicle) in [(lot.drive.as_ref(), true), (lot.walk.as_ref(), false)] {
                 let Some(a) = area.filter(|a| a.intersects(&line)) else { continue };
                 for (s0, s1) in inside(&l, a, d.sample) {
-                    if b.gates.iter().any(|g| g.from < s1 && g.to > s0) {
-                        continue;
-                    }
                     b.gates.push(Gate { from: s0, to: s1, vehicle, inferred: true, filled_by: String::new() });
                     crossed += 1;
                 }
             }
         }
-        for &(dp, fp) in &front_paths {
+        for &(dp, fp, width, vehicle) in &access_paths {
             let mut acc = 0.0;
             for seg in l.windows(2) {
                 let slen = gx::dist(seg[0], seg[1]);
                 if let Some((u, _)) = gx::seg_cross(seg[0], seg[1], dp, fp) {
                     let s = acc + u * slen;
-                    let (s0, s1) = ((s - d.width / 2.0).max(0.0), (s + d.width / 2.0).min(total));
-                    if !b.gates.iter().any(|g| g.from < s1 && g.to > s0) {
-                        b.gates.push(Gate { from: s0, to: s1, vehicle: false, inferred: true, filled_by: String::new() });
+                    let (s0, s1) = ((s - width / 2.0).max(0.0), (s + width / 2.0).min(total));
+                    b.gates.push(Gate { from: s0, to: s1, vehicle, inferred: true, filled_by: String::new() });
+                    if vehicle {
+                        garage_access += 1;
+                    } else {
                         front_access += 1;
                     }
                 }
                 acc += slen;
             }
         }
-        b.gates.sort_by(|a, b| a.from.total_cmp(&b.from));
+        merge_gates(&mut b.gates);
     }
     w.ledger.observe("gates from mapped gate nodes", mapped);
     w.ledger.infer("gates where an observed drive or walk crosses a barrier", crossed);
+    w.ledger.infer("gates where a garage apron crosses a barrier", garage_access);
     w.ledger.infer("gates where a building's door-to-street path crosses a barrier", front_access);
     Ok(())
 }

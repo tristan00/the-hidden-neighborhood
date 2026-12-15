@@ -73,11 +73,11 @@ yard_m = 6.0
 #   when: "threat" (frightened), "inactive" (outside its kind's active sun window), "hours" (the
 #     local solar hours in `hours`, wrapping past midnight), "active_hours" (like "hours" for
 #     nocturnal/crepuscular species and shifted +12 h into daytime for diurnal species), "need"
-#     (`need` at least `at`), "cargo" (carrying food for its kingdom), "rally" (answering a kin
-#     rally call), "any"
+#     (`need` at least `at`), "cargo" (carrying food for its kingdom), "campaign" (marching in an
+#     active Skirmish, Raid, or Defence band), "rally" (answering a kin rally call), "any"
 #   share: the chance a day it is done (people's routines; time-use surveys below)
 #   days: weekdays it is done on (0 Monday .. 6 Sunday); dry: not in rain
-#   target: home, bed, den, food, water, roam, yard, kerb, meet, here, border (a point on its kingdom's edge or a rival scent mark), stash, rally
+#   target: home, bed, den, food, water, roam, yard, kerb, meet, here, border (a point on its kingdom's edge), stash, campaign, rally
 #   gait, pose, prop: how it goes and what it does there (pose and prop keys are render_figures')
 #   secs: how long it stays once there [min, max]; away: hidden while there (gone out)
 # People's hours and shares: harmonised European and American time-use surveys (HETUS 2010,
@@ -171,6 +171,15 @@ pose = "sniff"
 secs = [10.0, 20.0]
 
 [[activity]]
+name = "campaign"
+who = ["animal"]
+when = "campaign"
+target = "campaign"
+gait = "run"
+pose = "sniff"
+secs = [6.0, 12.0]
+
+[[activity]]
 name = "rally"
 who = ["animal"]
 when = "rally"
@@ -241,10 +250,7 @@ pose = "stand"
 secs = [60.0, 240.0]
 
 # kingdom routines (GAM236; no route is planned: each is a place picked when the routine starts):
-# an animal walks its kingdom's border in the first hours of the night and visits a latrine at its
-# edge (urban foxes and badgers mark territory edges with scent and latrines: Macdonald 1979, "Some
-# observations and field experiments on the urine marking behaviour of the red fox"; Roper,
-# Shepherdson & Davies 1986, badger latrines at territory borders); shares are game design
+# animals gather at their seat, patrol their borders, and (when Tense/War) scout rival larders
 [[activity]]
 name = "gather"
 who = ["animal"]
@@ -278,7 +284,7 @@ gait = "walk"
 pose = "sit"
 secs = [20.0, 60.0]
 
-# bold raiders sneak across borders during their active shift to pilfer stocked rival kingdom caches
+# bold raiders sneak across Tense/War borders during their active shift to pilfer stocked rival larders
 [[activity]]
 name = "raid"
 who = ["animal"]

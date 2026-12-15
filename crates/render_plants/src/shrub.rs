@@ -208,7 +208,11 @@ pub fn draw(b: &mut Builder, map: &Map, plant: &dyn Fn(&str) -> bool, season: cr
         };
         let base_col = vary_leaf(pal.shrub, frac(bi as f64 * d.r2[0]), frac(bi as f64 * d.r2[1]));
         let colour = winter.map_or(base_col, |w| mix(base_col, w, 1.0 - season.leaf));
-        hedge(b, &br.line, br.height, br.thickness.filter(|t| *t > 0.0).unwrap_or(d.unstated_thickness), &d, colour);
+        let thick = br.thickness.filter(|t| *t > 0.0).unwrap_or(d.unstated_thickness).min(1.6);
+        let gaps: Vec<(f64, f64)> = br.gates.iter().map(|g| (g.from, g.to)).collect();
+        for run in render_kit::plane::split_gaps(&br.line, &gaps).0 {
+            hedge(b, &run, br.height, thick, &d, colour);
+        }
     }
     b.stand(None);
     flowers(b, map, &d, season);

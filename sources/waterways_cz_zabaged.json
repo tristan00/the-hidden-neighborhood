@@ -1,0 +1,61 @@
+{
+ "id": "waterways_cz_zabaged",
+ "name": "ČÚZK ZABAGED waterways (Czechia, Vodní tok)",
+ "license": "CC BY 4.0 (ČÚZK ZABAGED open data)",
+ "notes": [
+  "Layer 93 (Vodní tok) of ČÚZK ZABAGED_POLOHOPIS ArcGIS MapServer (https://ags.cuzk.cz/arcgis/rest/services/ZABAGED_POLOHOPIS/MapServer/93, GeoJSON in EPSG:4326, keyless)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   48.55,
+   12.09,
+   51.06,
+   18.86
+  ]
+ ],
+ "countries": [
+  "CZE"
+ ],
+ "sample": [
+  50.078,
+  14.413
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://ags.cuzk.cz/arcgis/rest/services/ZABAGED_POLOHOPIS/MapServer/93/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,jmeno,vydattok_p,typtoku_p&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "waterway",
+   "geom": "line",
+   "group": "ww",
+   "set": {
+    "type": "stream"
+   },
+   "attrs": {
+    "name": "jmeno",
+    "intermittent": "vydattok_p"
+   },
+   "codes": {
+    "intermittent": [
+     [
+      "občasný*",
+      "yes"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

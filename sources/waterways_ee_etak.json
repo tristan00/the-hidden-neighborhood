@@ -1,0 +1,73 @@
+{
+ "id": "waterways_ee_etak",
+ "name": "Maa- ja Ruumiamet ETAK waterways and ditches (Estonia), WFS",
+ "license": "Maa- ja Ruumiamet open data licence (free use with attribution: Maa- ja Ruumiamet, ETAK)",
+ "notes": [
+  "Layer etak:e_203_vooluveekogu_j on https://gsavalik.envir.ee/geoserver/ows (GeoJSON in EPSG:4326, keyless).",
+  "Maps tyyp: 10 river -> river, 20 stream -> stream, 30 canal -> canal, 40/50 ditch -> ditch."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   57.5,
+   21.7,
+   59.8,
+   28.3
+  ]
+ ],
+ "countries": [
+  "EST"
+ ],
+ "sample": [
+  59.455,
+  24.845
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gsavalik.envir.ee/geoserver/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=etak:e_203_vooluveekogu_j&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "tyyp": "*"
+   },
+   "kind": "waterway",
+   "geom": "line",
+   "group": "ww",
+   "attrs": {
+    "type": "tyyp",
+    "name": "nimetus"
+   },
+   "codes": {
+    "type": [
+     [
+      "10",
+      "river"
+     ],
+     [
+      "20",
+      "stream"
+     ],
+     [
+      "30",
+      "canal"
+     ],
+     [
+      "40|50",
+      "ditch"
+     ],
+     [
+      "*",
+      "stream"
+     ]
+    ]
+   }
+  }
+ ]
+}

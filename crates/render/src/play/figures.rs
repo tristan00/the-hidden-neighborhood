@@ -371,7 +371,7 @@ pub fn traffic(
         let model_key = (kind_name.clone(), slot);
         let parts = shown.traffic_models.entry(model_key).or_insert_with(|| {
             let mut b = render_kit::Builder::new(None);
-            render_things::vehicle::draw(&mut b, &[d.of_slot(kind.size, slot)], d);
+            render_things::vehicle::draw(&mut b, None, &[d.of_slot(kind.size, slot)], d);
             let built = b.finish();
             table.ensure(
                 built.iter().filter_map(|p| defs.materials.row(&p.material).ok().map(|(r, _)| r)),

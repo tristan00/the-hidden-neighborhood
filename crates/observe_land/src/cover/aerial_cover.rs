@@ -19,7 +19,7 @@ struct Layer {
     /// a raster, read by `expr` ...
     #[serde(default)]
     raster: String,
-    /// a band name, or "ndvi" (nir, red), "ndwi" (green, nir), "luma" (red, green, blue), "exg" (2g - r - b)
+    /// a band name, or "ndvi" (nir, red), "ndwi" (green, nir), "luma" (red, green, blue), "exg" (2g - r - b), "warmth" (r + g - 2b)
     #[serde(default)]
     expr: String,
     /// ... or mapped areas of this kind: 1 inside one, 0 elsewhere
@@ -83,6 +83,7 @@ enum Expr {
     Ndwi(usize, usize),
     Luma(usize, usize, usize),
     Exg(usize, usize, usize),
+    Straw(usize, usize, usize),
     Band(usize),
 }
 
@@ -93,6 +94,7 @@ impl Expr {
             "ndwi" => Some(Expr::Ndwi(r.band("green")?, r.band("nir")?)),
             "luma" => Some(Expr::Luma(r.band("red")?, r.band("green")?, r.band("blue")?)),
             "exg" => Some(Expr::Exg(r.band("red")?, r.band("green")?, r.band("blue")?)),
+            "straw" => Some(Expr::Straw(r.band("red")?, r.band("green")?, r.band("blue")?)),
             name => Some(Expr::Band(r.band(name)?)),
         }
     }
@@ -113,6 +115,11 @@ impl Expr {
                 let (r_, g, bl) = (r.get(ri, ix, iy) as f64, r.get(gi, ix, iy) as f64, r.get(bi, ix, iy) as f64);
                 let s = r_ + g + bl;
                 (s > 0.0).then(|| (2.0 * g - r_ - bl) / s)
+            }
+            Expr::Straw(ri, gi, bi) => {
+                let (r_, g, bl) = (r.get(ri, ix, iy) as f64, r.get(gi, ix, iy) as f64, r.get(bi, ix, iy) as f64);
+                let s = r_ + g + bl;
+                (s > 0.0).then(|| (r_.min(g) - bl) / s)
             }
             Expr::Band(i) => {
                 let v = r.get(i, ix, iy) as f64;

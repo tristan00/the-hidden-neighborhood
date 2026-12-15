@@ -1,7 +1,7 @@
 //! The redesigned play HUD: a compact 2x2 vitals dock (health, stamina, fed, watered + cargo),
 //! an acute-only perimeter hurt flash, structured pause/death modal, keycap action prompts cleanly
 //! separated from wildlife impressions/feed, a non-overlapping big-map kingdoms sidebar, and 3D
-//! world cues (reach rings, scent food, territory marks, seats, paw tracks).
+//! world cues (reach rings, scent food, seats, campaigns, paw tracks).
 
 use super::{pause_items, PauseItem, Play};
 use crate::audio;
@@ -23,6 +23,7 @@ use bevy::ui::UiGlobalTransform;
 const MAX_ACTION_PROMPTS: usize = 8;
 const MAX_PAUSE_ROWS: usize = 6;
 const MAX_KINGDOM_SLOTS: usize = 12;
+const MAX_CARD_ACTIONS: usize = 5;
 
 /// marker on the Pause/Death modal card so clicking outside it on the scrim can resume
 #[derive(Component)]
@@ -44,6 +45,53 @@ pub struct ActionRow(pub usize);
 #[derive(Component, Clone, Copy)]
 pub struct KingdomCard(pub usize);
 
+/// clickable command chip inside a kingdom card (Join, Leave, Join Campaign, Skirmish, Raid, Diplomacy)
+#[derive(Component, Clone, Copy)]
+pub struct KingdomActionBtn(pub usize, pub usize);
+
+/// single source of truth for contextual action chips on kingdom `k`'s Big Map card
+pub fn card_actions(s: &sim::Sim, k: usize) -> Vec<(String, sim::act::Command, Color)> {
+    use sim::act::Command;
+    use sim::kingdom::{self, CampaignKind, Diplomacy, Rank};
+    let Some(p) = s.player else { return vec![] };
+    let a = &s.agents[p];
+    if a.body.t.person || k >= s.kingdoms.len() {
+        return vec![];
+    }
+    let mut out = Vec::new();
+    if kingdom::can_join(s, p, k) {
+        out.push(("Join".into(), Command::JoinKingdom(k), COL_OK));
+    }
+    if a.kingdom == Some(k) {
+        out.push(("Leave".into(), Command::LeaveKingdom, COL_MUTED));
+    }
+    if let Some(c) = s.campaigns.iter().find(|c| c.attacker == k && kingdom::can_join_campaign(s, p, c.id)) {
+        out.push((format!("Join {}", c.kind.name()), Command::JoinCampaign(c.id), COL_ACCENT));
+    }
+    if let Some(my_k) = a.kingdom.filter(|&mk| mk != k) {
+        if kingdom::can_start(s, p, CampaignKind::Skirmish, k) {
+            out.push(("Skirmish".into(), Command::StartCampaign { kind: CampaignKind::Skirmish, target: k }, COL_DANGER));
+        }
+        if kingdom::can_start(s, p, CampaignKind::Raid, k) {
+            out.push(("Raid".into(), Command::StartCampaign { kind: CampaignKind::Raid, target: k }, COL_WARN));
+        }
+        if a.rank == Rank::Ruler {
+            let cur = kingdom::diplomacy_of(s, my_k, k);
+            for (st, lbl, col) in [
+                (Diplomacy::Peace, "Peace", COL_OK),
+                (Diplomacy::Tense, "Tense", COL_WARN),
+                (Diplomacy::War, "War", COL_DANGER),
+            ] {
+                if st != cur {
+                    out.push((lbl.into(), Command::SetDiplomacy { target: k, state: st }, col));
+                }
+            }
+        }
+    }
+    out.truncate(MAX_CARD_ACTIONS);
+    out
+}
+
 /// formats a feed/impression line with clean sentence-case start and capitalized parenthesized species names
 pub fn format_feed_line(raw: &str) -> String {
     let sp = crate::ui::format_species_parens(raw).replace('_', " ");
@@ -60,10 +108,12 @@ struct KingdomSlotEntities {
     swatch: Entity,
     name: Entity,
     you_pill: Entity,
-    contested_pill: Entity,
-    contested_text: Entity,
+    dip_pill: Entity,
+    dip_text: Entity,
     unexplored_pill: Entity,
     stats: Entity,
+    actions_row: Entity,
+    action_btns: [(Entity, Entity); MAX_CARD_ACTIONS],
 }
 
 /// direct entity handles for play HUD nodes spawned at startup
@@ -89,6 +139,8 @@ pub struct OverlayHandles {
     feed_text: Entity,
     kingdom_panel: Entity,
     kingdom_sub: Entity,
+    player_banner: Entity,
+    player_banner_text: Entity,
     kingdom_slots: Vec<KingdomSlotEntities>,
     chronicle_block: Entity,
     chronicle_text: Entity,
@@ -446,6 +498,8 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
 
     // 4. Non-overlapping big-map kingdoms & chronicle sidebar (color-coded to match big-map markers)
     let mut kingdom_sub = Entity::PLACEHOLDER;
+    let mut player_banner = Entity::PLACEHOLDER;
+    let mut player_banner_text = Entity::PLACEHOLDER;
     let mut kingdom_slots = Vec::with_capacity(MAX_KINGDOM_SLOTS);
     let mut chronicle_block = Entity::PLACEHOLDER;
     let mut chronicle_text = Entity::PLACEHOLDER;
@@ -485,14 +539,33 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                 hdr.spawn((Text::new("Living Kingdoms"), fonts.font_bold(fs + 3.0), TextColor(COL_ACCENT)));
                 kingdom_sub = hdr.spawn((Text::new("Click a kingdom to walk to its seat"), fonts.font_regular((fs - 2.5).max(10.5)), TextColor(COL_MUTED))).id();
             });
+            player_banner = kp
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        padding: UiRect::axes(Val::Px(9.0), Val::Px(6.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                        display: Display::None,
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba_u8(20, 32, 48, 210)),
+                    BorderColor::all(Color::srgba_u8(116, 184, 248, 90)),
+                ))
+                .with_children(|pb| {
+                    player_banner_text = pb.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(text_color(u)))).id();
+                })
+                .id();
             for slot_idx in 0..MAX_KINGDOM_SLOTS {
                 let mut swatch = Entity::PLACEHOLDER;
                 let mut name = Entity::PLACEHOLDER;
                 let mut you_pill = Entity::PLACEHOLDER;
-                let mut contested_pill = Entity::PLACEHOLDER;
-                let mut contested_text = Entity::PLACEHOLDER;
+                let mut dip_pill = Entity::PLACEHOLDER;
+                let mut dip_text = Entity::PLACEHOLDER;
                 let mut unexplored_pill = Entity::PLACEHOLDER;
                 let mut stats = Entity::PLACEHOLDER;
+                let mut actions_row = Entity::PLACEHOLDER;
+                let mut action_btns = [(Entity::PLACEHOLDER, Entity::PLACEHOLDER); MAX_CARD_ACTIONS];
                 let card = kp
                     .spawn((
                         Node {
@@ -531,53 +604,67 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                                 ))
                                 .id();
                             name = hdr.spawn((Text::new(""), fonts.font_bold((fs - 1.0).max(12.0)), TextColor(text_color(u)))).id();
-                            you_pill = hdr
-                                .spawn((
-                                    Node {
-                                        padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
-                                        border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
-                                        display: Display::None,
-                                        ..default()
-                                    },
-                                    BackgroundColor(Color::srgba_u8(28, 92, 58, 220)),
-                                ))
-                                .with_children(|p| {
-                                    p.spawn((Text::new("YOU"), fonts.font_bold((fs - 3.5).max(9.5)), TextColor(COL_OK)));
-                                })
-                                .id();
-                            contested_pill = hdr
-                                .spawn((
-                                    Node {
-                                        padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
-                                        border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
-                                        display: Display::None,
-                                        ..default()
-                                    },
-                                    BackgroundColor(Color::srgba_u8(126, 30, 30, 225)),
-                                ))
-                                .with_children(|p| {
-                                    contested_text = p.spawn((Text::new("CONTESTED"), fonts.font_bold((fs - 3.5).max(9.5)), TextColor(COL_DANGER))).id();
-                                })
-                                .id();
-                            unexplored_pill = hdr
-                                .spawn((
-                                    Node {
-                                        padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
-                                        border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
-                                        display: Display::None,
-                                        ..default()
-                                    },
-                                    BackgroundColor(Color::srgba_u8(44, 52, 66, 200)),
-                                ))
-                                .with_children(|p| {
-                                    p.spawn((Text::new("UNEXPLORED"), fonts.font_bold((fs - 3.5).max(9.5)), TextColor(COL_MUTED)));
-                                })
-                                .id();
+                            let pill_fs = (fs - 3.5).max(9.5);
+                            let spawn_pill = |parent: &mut ChildSpawnerCommands, lbl: &str, bg: Color, fg: Color| -> (Entity, Entity) {
+                                let mut txt = Entity::PLACEHOLDER;
+                                let pill = parent
+                                    .spawn((
+                                        Node {
+                                            padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
+                                            border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                                            display: Display::None,
+                                            ..default()
+                                        },
+                                        BackgroundColor(bg),
+                                    ))
+                                    .with_children(|p| {
+                                        txt = p.spawn((Text::new(lbl), fonts.font_bold(pill_fs), TextColor(fg))).id();
+                                    })
+                                    .id();
+                                (pill, txt)
+                            };
+                            (you_pill, _) = spawn_pill(hdr, "YOU", Color::srgba_u8(28, 92, 58, 220), COL_OK);
+                            (dip_pill, dip_text) = spawn_pill(hdr, "PEACE", Color::srgba_u8(44, 52, 66, 200), COL_OK);
+                            (unexplored_pill, _) = spawn_pill(hdr, "UNEXPLORED", Color::srgba_u8(44, 52, 66, 200), COL_MUTED);
                         });
                         stats = c.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(COL_MUTED))).id();
+                        actions_row = c
+                            .spawn(Node {
+                                flex_direction: FlexDirection::Row,
+                                flex_wrap: FlexWrap::Wrap,
+                                column_gap: Val::Px(4.0),
+                                row_gap: Val::Px(4.0),
+                                margin: UiRect::top(Val::Px(3.0)),
+                                display: Display::None,
+                                ..default()
+                            })
+                            .with_children(|ar| {
+                                for (btn_idx, slot) in action_btns.iter_mut().enumerate() {
+                                    let mut lbl_e = Entity::PLACEHOLDER;
+                                    let btn_e = ar
+                                        .spawn((
+                                            Node {
+                                                padding: UiRect::axes(Val::Px(7.0), Val::Px(2.0)),
+                                                border: UiRect::all(Val::Px(1.0)),
+                                                border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                                                display: Display::None,
+                                                ..default()
+                                            },
+                                            BackgroundColor(Color::srgba_u8(28, 38, 54, 225)),
+                                            BorderColor::all(Color::srgba_u8(110, 130, 160, 120)),
+                                            KingdomActionBtn(slot_idx, btn_idx),
+                                        ))
+                                        .with_children(|b| {
+                                            lbl_e = b.spawn((Text::new(""), fonts.font_bold((fs - 3.0).max(10.0)), TextColor(text_color(u)))).id();
+                                        })
+                                        .id();
+                                    *slot = (btn_e, lbl_e);
+                                }
+                            })
+                            .id();
                     })
                     .id();
-                kingdom_slots.push(KingdomSlotEntities { card, swatch, name, you_pill, contested_pill, contested_text, unexplored_pill, stats });
+                kingdom_slots.push(KingdomSlotEntities { card, swatch, name, you_pill, dip_pill, dip_text, unexplored_pill, stats, actions_row, action_btns });
             }
             chronicle_block = kp
                 .spawn((
@@ -621,6 +708,8 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         feed_text,
         kingdom_panel,
         kingdom_sub,
+        player_banner,
+        player_banner_text,
         kingdom_slots,
         chronicle_block,
         chronicle_text,
@@ -660,9 +749,9 @@ pub fn update(
     let show_screen = !modal && (dead || play.paused);
 
     // keep Pause / Death modal selection & hover highlights responsive every frame while open
+    let cursor = windows.iter().next().and_then(|w| w.physical_cursor_position());
     set_disp(&mut nodes, handles.screen, if show_screen { Display::Flex } else { Display::None });
     if show_screen {
-        let cursor = windows.iter().next().and_then(|w| w.physical_cursor_position());
         let (title, title_col, sub, footer) = if dead {
             ("YOU DIED", COL_DANGER, "Your run has ended".to_string(), "Arrows navigate  ·  Enter or click select  ·  Esc quit")
         } else {
@@ -729,7 +818,6 @@ pub fn update(
     }
 
     // responsive hover highlight on clickable action prompt rows
-    let cursor = windows.iter().next().and_then(|w| w.physical_cursor_position());
     if !suppressed {
         for &(row_e, _, _) in &handles.actions {
             let hovered = row_geo.get(row_e).is_ok_and(|(cn, at)| cn.size.y > 0.0 && node_hovered(cursor, cn, at));
@@ -760,17 +848,9 @@ pub fn update(
     let strength = u * u * play.hurt_strength;
     let fc = d.flash_colour;
     let flash_bg = Color::srgba_u8(fc[0], fc[1], fc[2], (strength * d.flash_alpha * 0.28 * u8::MAX as f64) as u8);
-    let flash_border = BorderColor::all(Color::srgba_u8(fc[0], fc[1], fc[2], (strength * (d.flash_alpha * 1.4).min(0.75) * u8::MAX as f64) as u8));
-    if let Ok(mut bg) = bgs.get_mut(handles.flash) {
-        if bg.0 != flash_bg {
-            bg.0 = flash_bg;
-        }
-    }
-    if let Ok(mut br) = borders.get_mut(handles.flash) {
-        if *br != flash_border {
-            *br = flash_border;
-        }
-    }
+    let flash_border = Color::srgba_u8(fc[0], fc[1], fc[2], (strength * (d.flash_alpha * 1.4).min(0.75) * u8::MAX as f64) as u8);
+    set_bg(&mut bgs, handles.flash, flash_bg);
+    set_bc(&mut borders, handles.flash, flash_border);
 
     // 2. Vitals bars (pulse smoothly when low; otherwise skip idle-frame rebuilds)
     let show_vitals = !suppressed && (!observer || followed.is_some());
@@ -795,11 +875,7 @@ pub fn update(
             } else {
                 Color::srgb_u8(base[0], base[1], base[2])
             };
-            if let Ok(mut bg) = bgs.get_mut(handles.bars[k]) {
-                if bg.0 != want_col {
-                    bg.0 = want_col;
-                }
-            }
+            set_bg(&mut bgs, handles.bars[k], want_col);
         }
     }
     if !hud_changed {
@@ -826,11 +902,7 @@ pub fn update(
         let share = v[k].1.clamp(0.0, 1.0);
         set_text(&mut texts, handles.pcts[k], &format!("{:.0}%", share * 100.0));
         let pct_col = if share < 0.15 { COL_DANGER } else if share < 0.25 { COL_WARN } else { norm_col };
-        if let Ok(mut tc) = text_colors.get_mut(handles.pcts[k]) {
-            if tc.0 != pct_col {
-                tc.0 = pct_col;
-            }
-        }
+        set_tc(&mut text_colors, handles.pcts[k], pct_col);
     }
     set_disp(&mut nodes, handles.cargo, if shown_agent.cargo > 0 { Display::Flex } else { Display::None });
     if shown_agent.cargo > 0 {
@@ -855,7 +927,6 @@ pub fn update(
     play.feed.drain(..keep);
 
     let s = &play.rec.sim;
-    let a = &s.agents[i];
     let followed_idx = play.follow.and_then(|f| s.agents.iter().position(|o| o.id == f && o.present));
     // when following another animal with Tab, show its senses/impressions instead of the player's distant prompts
     let actions: Vec<(String, String)> = if followed_idx.is_some() {
@@ -891,7 +962,7 @@ pub fn update(
                     0
                 } else if !same_k {
                     1
-                } else if o.society_role == sim::kingdom::SocietyRole::Ruler {
+                } else if o.rank == sim::kingdom::Rank::Ruler {
                     2
                 } else {
                     3
@@ -916,7 +987,7 @@ pub fn update(
             shown_impressions += 1;
         }
     }
-    if (a.kingdom.is_none() || followed_idx.is_some()) && !s.chronicle.is_empty() {
+    if (observer || followed_idx.is_some()) && !s.chronicle.is_empty() {
         let start = s.chronicle.len().saturating_sub(d.feed_lines.min(3));
         for e in &s.chronicle[start..] {
             feed_lines.push(format!("{} {}", e.local, e.text));
@@ -996,7 +1067,7 @@ pub fn kingdom_panel(
         .unwrap_or((1280.0, 800.0));
     let cursor = win.and_then(|w| w.physical_cursor_position());
     let my_k = s.player.and_then(|i| s.agents[i].kingdom);
-    let observer = my_k.is_none();
+    let observer = s.player.is_none_or(|i| s.agents[i].body.t.person);
     let seat_known = |k: usize| observer || my_k == Some(k) || s.kingdom_seat(k).is_some_and(|seat| explored.is_seen(seat));
     let mut order_cache: Option<Vec<usize>> = None;
     if show {
@@ -1052,6 +1123,37 @@ pub fn kingdom_panel(
             (false, false) => "Click a discovered kingdom to walk to its seat",
         },
     );
+    // player standing, active quest, and active campaigns summary banner
+    if !observer {
+        if let Some(p) = s.player {
+            let pa = &s.agents[p];
+            let mut blines = Vec::new();
+            match pa.kingdom {
+                Some(k) => {
+                    let kname = title_case(sim::kingdom::name_of(&s.layer, k));
+                    let c = sim::kingdom::cred_of(s, k);
+                    blines.push(format!("{} of {kname}  ·  Cred {c}", pa.rank.label()));
+                }
+                None => {
+                    blines.push("Independent  ·  Earn cred via stashes, favors, or campaigns".into());
+                }
+            }
+            if let Some(q) = &s.active_quest {
+                blines.push(format!("Favor: {}", q.description));
+            }
+            if let Some(c) = sim::kingdom::active_for_agent(s, pa.id) {
+                let an = title_case(sim::kingdom::name_of(&s.layer, c.attacker));
+                let tn = title_case(sim::kingdom::name_of(&s.layer, c.target_kingdom));
+                blines.push(format!("Active {}: {an} vs {tn}", c.kind.label()));
+            }
+            set_disp(&mut nodes, handles.player_banner, Display::Flex);
+            set_text(&mut texts, handles.player_banner_text, &blines.join("\n"));
+        } else {
+            set_disp(&mut nodes, handles.player_banner, Display::None);
+        }
+    } else {
+        set_disp(&mut nodes, handles.player_banner, Display::None);
+    }
     let norm_fg = text_color(&defs.ui);
     let order = order_cache.as_deref().unwrap_or(&[]);
     for (idx, slot) in handles.kingdom_slots.iter().enumerate() {
@@ -1067,23 +1169,71 @@ pub fn kingdom_panel(
                     .count();
                 let ruler = sim::kingdom::ruler_of(s, k)
                     .map_or_else(|| "Unled".into(), |r| format!("Led by {} ({})", r.name, title_case(&r.body.t.kind)));
-                let marks = sim::kingdom::active_marks_of(s, k);
-                let contested = sim::kingdom::seat_contested(s, k);
                 let is_mine = my_k == Some(k);
                 let known = seat_known(k);
+                // diplomacy pill: relative to player's kingdom, or highest active frontier posture
+                let shown_dip = if let Some(mk) = my_k.filter(|&mk| mk != k) {
+                    Some(sim::kingdom::diplomacy_of(s, mk, k))
+                } else {
+                    let max_dip = sim::kingdom::neighbors(s, k)
+                        .into_iter()
+                        .map(|nb| sim::kingdom::diplomacy_of(s, k, nb))
+                        .max_by_key(|d| *d as u8);
+                    max_dip.filter(|&d| d != sim::kingdom::Diplomacy::Peace)
+                };
                 set_disp(&mut nodes, slot.card, Display::Flex);
                 set_bg(&mut bgs, slot.swatch, kingdom_color(k));
                 set_text(&mut texts, slot.name, &title_case(&kg.name));
                 set_tc(&mut text_colors, slot.name, if known { norm_fg } else { COL_MUTED });
                 set_disp(&mut nodes, slot.you_pill, if is_mine { Display::Flex } else { Display::None });
-                set_disp(&mut nodes, slot.contested_pill, if known && contested.is_some() { Display::Flex } else { Display::None });
                 set_disp(&mut nodes, slot.unexplored_pill, if !known { Display::Flex } else { Display::None });
                 if known {
-                    if let Some(rk) = contested {
-                        set_text(&mut texts, slot.contested_text, &format!("VS {}", title_case(sim::kingdom::name_of(&s.layer, rk))));
+                    if let Some(dip) = shown_dip {
+                        let (lbl, bg, fg) = match dip {
+                            sim::kingdom::Diplomacy::Peace => ("PEACE", Color::srgba_u8(28, 76, 52, 210), COL_OK),
+                            sim::kingdom::Diplomacy::Tense => ("TENSE", Color::srgba_u8(96, 66, 20, 220), COL_WARN),
+                            sim::kingdom::Diplomacy::War => ("WAR", Color::srgba_u8(126, 30, 30, 225), COL_DANGER),
+                        };
+                        set_disp(&mut nodes, slot.dip_pill, Display::Flex);
+                        set_bg(&mut bgs, slot.dip_pill, bg);
+                        set_text(&mut texts, slot.dip_text, lbl);
+                        set_tc(&mut text_colors, slot.dip_text, fg);
+                    } else {
+                        set_disp(&mut nodes, slot.dip_pill, Display::None);
                     }
-                    set_text(&mut texts, slot.stats, &format!("{ruler}\n{active}/{} active  ·  Cache {}  ·  {marks} marks", kg.members, st.stash));
+                    let mut stat_lines = vec![
+                        ruler,
+                        format!("{active}/{} active  ·  Larder {}", kg.members, st.stash),
+                    ];
+                    if !observer && !is_mine {
+                        let cred = sim::kingdom::cred_of(s, k);
+                        if sim::kingdom::is_exiled(s, k) {
+                            stat_lines.push("Exiled".into());
+                        } else if cred != 0 {
+                            stat_lines.push(format!("Cred {cred}/{}", sim::kingdom::def().join_cred));
+                        }
+                    }
+                    if let Some(c) = s.campaigns.iter().find(|c| c.attacker == k) {
+                        let tn = title_case(sim::kingdom::name_of(&s.layer, c.target_kingdom));
+                        stat_lines.push(format!("{} vs {tn} ({})", c.kind.label(), c.members.len()));
+                    }
+                    set_text(&mut texts, slot.stats, &stat_lines.join("\n"));
+                    let acts = card_actions(s, k);
+                    set_disp(&mut nodes, slot.actions_row, if acts.is_empty() { Display::None } else { Display::Flex });
+                    for (bidx, &(btn_e, lbl_e)) in slot.action_btns.iter().enumerate() {
+                        match acts.get(bidx) {
+                            Some((lbl, _, col)) => {
+                                set_disp(&mut nodes, btn_e, Display::Flex);
+                                set_text(&mut texts, lbl_e, lbl);
+                                set_tc(&mut text_colors, lbl_e, *col);
+                                set_bc(&mut borders, btn_e, *col);
+                            }
+                            None => set_disp(&mut nodes, btn_e, Display::None),
+                        }
+                    }
                 } else {
+                    set_disp(&mut nodes, slot.dip_pill, Display::None);
+                    set_disp(&mut nodes, slot.actions_row, Display::None);
                     set_text(&mut texts, slot.stats, "Scout its borders to discover\nits seat, leader, and larder");
                 }
             }
@@ -1106,7 +1256,7 @@ pub struct CueCache {
 }
 
 /// rings in the world: what the tracked body (player or followed animal) can use within reach,
-/// food lying dropped, smelled food, territory marks, seats, paw tracks, and readying reactions.
+/// food lying dropped, smelled food, seats, active campaign beacons, paw tracks, and readying reactions.
 /// Recomputed only when the sim tick or focus changes and replayed cheaply between ticks.
 pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos, mut cache: Local<CueCache>) {
     let d = &defs.play;
@@ -1132,8 +1282,8 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos, mut cache: Loc
         };
         let reach2 = d.cue_reach * d.cue_reach;
         let smell2 = me.body.t.smell * me.body.t.smell;
-        let mark_reach = me.body.t.smell.max(d.mark_reach);
-        let mark_reach2 = mark_reach * mark_reach;
+        let track_reach = me.body.t.smell.max(d.track_reach);
+        let track_reach2 = track_reach * track_reach;
         let seat_reach2 = d.seat_reach * d.seat_reach;
         let mut smelled_food: Vec<(f64, [f64; 2], f64)> = vec![];
         for &ti in s.food_things() {
@@ -1166,29 +1316,9 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos, mut cache: Loc
             push_ring(p, z, d.cue_ring * 0.85, d.cue_scent_food);
         }
         for dr in &s.drops {
-            if dr.buried {
-                if me.body.t.smell > 0.0 && sim::senses::Senses::smells(&me.body.t, me.body.p, dr.p, dr.muffled_for(me.kingdom)) {
-                    push_ring(dr.p, dr.z.max(ground(dr.p)), d.cue_ring * 0.9, d.cue_buried);
-                }
-            } else {
-                push_ring(dr.p, dr.z.max(ground(dr.p)), d.cue_ring, d.cue_dropped);
-            }
+            push_ring(dr.p, dr.z.max(ground(dr.p)), d.cue_ring, d.cue_dropped);
         }
         let now = s.now();
-        let mark_life = sim::kingdom::def().mark_hours * sim::clock::Clock::hour_secs();
-        for m in &s.marks {
-            let dx = m.p[0] - me.body.p[0];
-            let dy = m.p[1] - me.body.p[1];
-            if dx * dx + dy * dy > mark_reach2 {
-                continue;
-            }
-            let strength = m.strength_with(now, mark_life);
-            if strength <= 0.0 {
-                continue;
-            }
-            let colour = if me.kingdom == Some(m.kingdom) { d.cue_mark_ally } else { d.cue_mark_rival };
-            push_ring(m.p, ground(m.p), d.mark_ring * strength, colour);
-        }
         for k in 0..s.kingdoms.len() {
             let Some(seat) = s.kingdom_seat(k) else { continue };
             let dx = seat[0] - me.body.p[0];
@@ -1197,27 +1327,25 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos, mut cache: Loc
                 continue;
             }
             let is_mine = me.kingdom == Some(k);
-            let contested = sim::kingdom::seat_contested(s, k).is_some();
-            if !is_mine && !contested && s.kingdoms[k].stash == 0 {
+            if !is_mine && s.kingdoms[k].stash == 0 && me.kingdom.is_some() {
                 continue;
             }
-            let colour = if contested {
-                d.cue_seat_contested
-            } else if is_mine {
-                d.cue_seat_ally
-            } else {
-                d.cue_seat_rival
+            let colour = if is_mine { d.cue_seat_ally } else { d.cue_seat_rival };
+            push_ring(seat, ground(seat), d.seat_ring, colour);
+        }
+        // campaign objective beacon when tracking a member of an active campaign
+        if let Some(c) = sim::kingdom::active_for_agent(s, me.id) {
+            let col = match c.kind {
+                sim::kingdom::CampaignKind::Skirmish => d.cue_campaign_skirmish,
+                sim::kingdom::CampaignKind::Raid => d.cue_campaign_raid,
+                sim::kingdom::CampaignKind::Defence => d.cue_campaign_defence,
             };
-            let z = ground(seat);
-            push_ring(seat, z, d.seat_ring, colour);
-            if contested {
-                push_ring(seat, z, d.seat_ring * 1.35, colour);
-            }
+            push_ring(c.objective, ground(c.objective), d.seat_ring * 1.2, col);
         }
         for tr in &s.tracks {
             let dx = tr.p[0] - me.body.p[0];
             let dy = tr.p[1] - me.body.p[1];
-            if dx * dx + dy * dy > mark_reach2 {
+            if dx * dx + dy * dy > track_reach2 {
                 continue;
             }
             let strength = tr.strength(now);
@@ -1229,7 +1357,7 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos, mut cache: Loc
             let (fx, fy) = (tr.yaw.cos() * len, tr.yaw.sin() * len);
             let a = to_bevy([tr.p[0] - fx, tr.p[1] - fy, z]);
             let b = to_bevy([tr.p[0] + fx, tr.p[1] + fy, z]);
-            let col = if me.kingdom.is_some() && me.kingdom == tr.kingdom { d.cue_mark_ally } else { d.cue_buried };
+            let col = if me.kingdom.is_some() && me.kingdom == tr.kingdom { d.cue_track_ally } else { d.cue_track_rival };
             lines.push((a, b, Color::srgba_u8(col[0], col[1], col[2], (strength * 180.0) as u8)));
         }
         for o in s.agents.iter().filter(|o| o.present && !o.sheltered && o.id != me.id) {
@@ -1239,7 +1367,7 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos, mut cache: Loc
                 } else if r.does == "warn" {
                     Some(d.cue_dropped)
                 } else if r.does == "greet" {
-                    Some(d.cue_mark_ally)
+                    Some(d.cue_track_ally)
                 } else {
                     None
                 };

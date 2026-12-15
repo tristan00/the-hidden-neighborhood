@@ -62,7 +62,7 @@ pub fn pieces_except(map: &Map, ground: Option<&Grid>, skip: &BTreeSet<usize>) -
     barrier::draw(&mut b, map)?;
     let cars = vehicle::Def::load()?;
     kit::draw(&mut b, map, &kit, &cars.props, skip)?;
-    vehicle::draw(&mut b, &vehicle::from_props(map, &cars), &cars);
+    vehicle::draw(&mut b, Some(map), &vehicle::from_props(map, &cars), &cars);
     wire::draw(&mut b, map)?;
     Ok(b.finish())
 }
@@ -72,14 +72,6 @@ pub fn game_pieces(game: &GameLayer, ground: Option<&Grid>) -> Result<Vec<Piece>
     let kit = kit::load()?;
     let mut b = Builder::new(ground.cloned());
     kit::dens(&mut b, game, &kit)?;
-    Ok(b.finish())
-}
-
-/// vehicles (the map's or the game layer's), set on `ground`
-pub fn vehicle_pieces(list: &[vehicle::Vehicle], ground: Option<&Grid>) -> Result<Vec<Piece>> {
-    let d = vehicle::Def::load()?;
-    let mut b = Builder::new(ground.cloned());
-    vehicle::draw(&mut b, list, &d);
     Ok(b.finish())
 }
 

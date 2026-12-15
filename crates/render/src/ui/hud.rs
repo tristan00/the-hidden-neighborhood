@@ -107,6 +107,62 @@ pub fn clean_place_label(raw: &str) -> &str {
     trimmed
 }
 
+/// truncates `s` to at most `max_chars` characters, appending `…` when trimmed
+fn truncate_ellipsis(s: String, max_chars: usize) -> String {
+    if s.chars().count() > max_chars {
+        let trunc: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+        format!("{}…", trunc.trim_end())
+    } else {
+        s
+    }
+}
+
+/// formats a raw geocoder/Nominatim address concisely for a single-line HUD subtitle so long
+/// addresses never wrap into 3 lines or clip the environment line below
+pub fn format_place_label(raw: &str, current_street: &str) -> String {
+    let cleaned = clean_place_label(raw);
+    let parts: Vec<&str> = cleaned.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    let concise = if parts.len() <= 2 {
+        cleaned.to_string()
+    } else {
+        let is_postal_or_num = |s: &str| {
+            let digits = s.chars().filter(|c| c.is_ascii_digit()).count();
+            digits > 0 && digits * 2 >= s.len()
+        };
+        let is_admin_clutter = |s: &str| {
+            let lo = s.to_lowercase();
+            lo.contains("county")
+                || lo.contains("arrondissement")
+                || lo.contains("metropolitan")
+                || lo.contains("borough of")
+                || lo.starts_with("district ")
+        };
+        let mut kept: Vec<&str> = parts
+            .iter()
+            .copied()
+            .filter(|s| !is_postal_or_num(s) && !is_admin_clutter(s))
+            .collect();
+        // drop trailing country when at least city + region/state remain
+        if kept.len() >= 3 {
+            kept.pop();
+        }
+        // drop leading street when primary street title is already shown and city + region remain
+        if kept.len() >= 3 && !current_street.is_empty() {
+            kept.remove(0);
+        }
+        if kept.len() > 2 {
+            let n = kept.len();
+            kept = vec![kept[n - 2], kept[n - 1]];
+        }
+        if kept.is_empty() {
+            cleaned.to_string()
+        } else {
+            kept.join(", ")
+        }
+    };
+    truncate_ellipsis(concise, 44)
+}
+
 pub fn mode_name(cam: &Cam, mode: Mode) -> &'static str {
     match (cam.top, mode) {
         (Some(_), _) => "Top",
@@ -304,7 +360,7 @@ pub fn help_sections(s: &Settings, play_mode: bool) -> (Vec<(&'static str, Vec<(
                 ("0–4 · Tab / Shift+Tab".into(), "Sim speed / follow wildlife"),
                 (format!("{} / {} / {}", k("pause"), k("save"), k("load")), "Pause / quick save / load"),
                 (format!("{} {} {} {}", k("use"), k("knock"), k("carry"), k("drop")), "Use / knock / carry / drop"),
-                (format!("{} {} {} {}", k("scent"), k("call"), k("swipe"), k("greet")), "Mark / call / swipe / greet"),
+                (format!("{} {} {} {}", k("kingdom"), k("call"), k("swipe"), k("greet")), "Kingdom / call / swipe / greet"),
                 (format!("{} · {} ({})", k("jump"), k("sneak"), k("sneak_toggle")), "Jump / sneak (toggle)"),
                 (format!("{} / {}", k("skip"), k("reach")), "Skip time / reach overlay"),
             ],
@@ -364,8 +420,8 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                 top: m,
                 max_width: Val::Px(460.0),
                 flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(4.0),
-                padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
+                row_gap: Val::Px(5.0),
+                padding: UiRect::axes(Val::Px(14.0), Val::Px(11.0)),
                 border: b,
                 border_radius: BorderRadius::all(Val::Px(RADIUS_CARD)),
                 ..default()
@@ -412,8 +468,8 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                     })
                     .id();
             });
-            sub = card.spawn((Text::new(""), fonts.font_regular((fs - 1.5).max(11.5)), TextColor(COL_MUTED))).id();
-            env = card.spawn((Text::new(""), fonts.font_regular((fs - 1.0).max(12.0)), TextColor(Color::srgb_u8(206, 216, 230)))).id();
+            sub = card.spawn((Text::new(""), TextLayout::no_wrap(), fonts.font_regular((fs - 1.5).max(11.5)), TextColor(COL_MUTED))).id();
+            env = card.spawn((Text::new(""), TextLayout::no_wrap(), fonts.font_regular((fs - 1.0).max(12.0)), TextColor(Color::srgb_u8(206, 216, 230)))).id();
             debug_block = card
                 .spawn((
                     Node {
@@ -1064,8 +1120,8 @@ pub fn update(
     let suppressed = hud_suppressed(Some(&s.hud_visible), &s.settings, Some(&s.help), s.plan.as_deref(), s.play.as_deref());
     set_disp(&mut nodes, handles.readout, if suppressed { Display::None } else { Display::Flex });
 
-    let place_name = clean_place_label(&s.map.0.meta.label);
-    let primary_title = if !h.street.is_empty() { h.street.as_str() } else { place_name };
+    let place_name = format_place_label(&s.map.0.meta.label, &h.street);
+    let primary_title = if !h.street.is_empty() { h.street.as_str() } else { place_name.as_str() };
     set_text(&mut texts, handles.title, primary_title);
     let mode_yaw = (c.top.is_some(), s.view.mode, c.yaw.round() as i32);
     if cache.mode_yaw != Some(mode_yaw) {
@@ -1115,14 +1171,14 @@ pub fn update(
     if refresh {
         let mut sub_parts: Vec<&str> = Vec::with_capacity(2);
         if !h.street.is_empty() && !place_name.is_empty() {
-            sub_parts.push(place_name);
+            sub_parts.push(place_name.as_str());
         }
         if !h.building.is_empty() {
             sub_parts.push(h.building.as_str());
         } else if !h.lot.is_empty() {
             sub_parts.push(h.lot.as_str());
         }
-        let sub_str = sub_parts.join("  ·  ");
+        let sub_str = truncate_ellipsis(sub_parts.join("  ·  "), 54);
         set_disp(&mut nodes, handles.sub, if sub_str.is_empty() { Display::None } else { Display::Flex });
         set_text(&mut texts, handles.sub, &sub_str);
     }
@@ -1197,7 +1253,7 @@ pub fn update(
         let need_title = cache.title_key.as_ref().is_none_or(|(t, m, st)| *t != c.top.is_some() || *m != s.view.mode || st != &h.street);
         if need_title {
             cache.title_key = Some((c.top.is_some(), s.view.mode, h.street.clone()));
-            let title = [place_name, &h.street, mode_name(c, s.view.mode)]
+            let title = [place_name.as_str(), &h.street, mode_name(c, s.view.mode)]
                 .iter()
                 .filter(|x| !x.is_empty())
                 .cloned()
@@ -1476,5 +1532,28 @@ pub fn hint_clicks(
                 sound.write(audio::Play::ui("ui_open"));
             }
         }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_place_label_keeps_long_nominatim_addresses_single_line() {
+        let us = format_place_label(
+            "120, Oak Street, Brookline, Norfolk County, Massachusetts, 02445, United States",
+            "Maple Avenue",
+        );
+        assert_eq!(us, "Brookline, Massachusetts");
+        assert!(us.chars().count() <= 44);
+
+        let eu = format_place_label("nl_0028 (campus_park), Gelderland, Netherlands", "Apeldoornseweg");
+        assert_eq!(eu, "Gelderland, Netherlands");
+
+        let long = format_place_label("Very Long Hypothetical Neighborhood Name That Exceeds Width Limits", "");
+        assert!(long.chars().count() <= 44);
+        assert!(long.ends_with('…'));
     }
 }

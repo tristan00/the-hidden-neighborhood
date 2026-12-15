@@ -242,6 +242,34 @@ names = [
 dog_names = ["Luna", "Bella", "Max", "Milo", "Nala", "Rocky", "Lola", "Charlie"]
 cat_names = ["Luna", "Milo", "Nala", "Simba", "Minou", "Felix", "Lola", "Tijger"]
 
+[country.NLD]
+# CBS StatLine 2024 (huishoudens naar grootte: 1p 39.4 %, 2p 32.6 %, 3p 11.7 %, 4p 11.3 %, 5+ 5.0 %;
+# under 18 ~18.6 %, 65+ ~20.5 %); FEDIAF / Dibevo Netherlands (dogs 18 %, cats 24 % of households);
+# CBS Personenauto's & mobiliteit (~27 % no car, ~24 % two or more); CBS Arbeidsdeelname (~72 %,
+# thuiswerken ~14 %, avond/nacht ~10 %); Rijksoverheid basisschool ~08:30-14:30; CBS BAG flat ~75 m2
+size = [0.394, 0.326, 0.117, 0.113, 0.050]
+size5 = 5.4
+children = 0.186
+seniors = 0.205
+dogs = 0.18
+cats = 0.24
+cars = [0.27, 0.24]
+roles = { commuter = 0.50, home_worker = 0.14, shift = 0.10, at_home = 0.26 }
+students = 0.50
+student_age = 25
+school = [8.5, 14.5]
+weekend = [6, 7]
+apartment_m2 = 75.0
+# SVB Kindernet / Meertens Instituut Nederlandse voornamen (1960s, 1990s, 2020s)
+names = [
+  { from = 1900, male = ["Jan", "Johannes", "Cornelis", "Hendrik", "Willem", "Pieter", "Peter", "Gerrit"], female = ["Maria", "Johanna", "Anna", "Cornelia", "Hendrika", "Elisabeth", "Wilhelmina", "Catharina"] },
+  { from = 1980, male = ["Jeroen", "Dennis", "Sander", "Mark", "Martijn", "Bas", "Tim", "Kevin"], female = ["Sanne", "Laura", "Anne", "Lisa", "Kim", "Esther", "Linda", "Judith"] },
+  { from = 2010, male = ["Noah", "Lucas", "Liam", "Sem", "Daan", "Milan", "Levi", "Luuk"], female = ["Emma", "Julia", "Mila", "Sophie", "Olivia", "Yara", "Saar", "Nora"] },
+]
+# Huisdiernamen Nederland (NDG / PetBase)
+dog_names = ["Max", "Bella", "Luna", "Milo", "Pip", "Sam", "Bram", "Guus"]
+cat_names = ["Simba", "Luna", "Milo", "Puk", "Nala", "Tijger", "Loki", "Minoes"]
+
 # ages and bodies, the same everywhere
 [ages]
 # adults 18-64, seniors 65 up to `oldest`, children 0-17: drawn evenly within each band (the

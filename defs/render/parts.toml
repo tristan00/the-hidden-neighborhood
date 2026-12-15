@@ -522,11 +522,20 @@ parts = [
   { shape = "blob", at = [0, 0, "h - 0.3"], r = "w/2 + 0.02", size = [0, 0, 0.3], sides = 12, colour = [128, 128, 128], tint = true },
 ]
 [kind.rural_mailbox]
-size = [0.2, 0.5, 1.1]
+size = [0.2, 0.5, 1.28]
 material = "prop"
+vars = { drop = 0.0 }
 parts = [
-  { shape = "box", size = [0.1, 0.1, "h - 0.25"], colour = [140, 105, 70] },
-  { shape = "box", at = [0, 0.1, "h - 0.25"], size = ["w", "d", 0.25], colour = [128, 128, 128], tint = true },
+  # timber post, horizontal mounting arm, classic arched-top residential mailbox, front door lip, and red signal flag
+  { shape = "box", at = [0, -0.04, "-drop"], size = [0.095, 0.095, "h - 0.22 + drop"], colour = [136, 102, 68] },
+  { shape = "box", at = [0, 0.04, "h - 0.25"], size = [0.095, 0.34, 0.055], colour = [136, 102, 68] },
+  { shape = "box", at = [0, 0.04, "h - 0.20"], size = ["w", "d", 0.13], colour = [48, 52, 56], tint = true },
+  { shape = "box", at = [0, 0.04, "h - 0.07"], size = ["w * 0.84", "d", 0.05], colour = [48, 52, 56], tint = true },
+  { shape = "box", at = [0, 0.04, "h - 0.02"], size = ["w * 0.56", "d", 0.025], colour = [48, 52, 56], tint = true },
+  { shape = "box", at = [0, "0.04 + d/2 + 0.008", "h - 0.20"], size = ["w + 0.01", 0.016, 0.18], colour = [38, 42, 46] },
+  { shape = "box", at = [0, "0.04 + d/2 + 0.02", "h - 0.055"], size = [0.032, 0.016, 0.024], colour = [185, 188, 190] },
+  { shape = "box", at = ["w/2 + 0.01", 0.10, "h - 0.14"], size = [0.012, 0.02, 0.12], colour = [192, 42, 34] },
+  { shape = "box", at = ["w/2 + 0.01", 0.13, "h - 0.045"], size = [0.012, 0.065, 0.042], colour = [192, 42, 34] },
 ]
 # a telephone box: 0.9 x 0.9 x 2.5 m (a kiosk, glazed)
 [kind.telephone]
@@ -1198,6 +1207,32 @@ parts = [{ shape = "text", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = 
 size = [0.3, 0.02, 0.1]
 material = "frame"
 parts = [{ shape = "text", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [30, 30, 30], tint = true, ink = [241, 240, 234] }]
+# a wall-mounted residential letterbox beside the front door (shifted clear of the door leaf)
+[kind.letterbox]
+size = [0.26, 0.10, 0.34]
+material = "prop"
+parts = [
+  { shape = "box", at = [0.64, "d/2", 0], size = ["w", "d", "h"], colour = [52, 58, 64], tint = true },
+  { shape = "box", at = [0.64, "d/2 + 0.014", "h"], size = ["w + 0.03", "d + 0.04", 0.032], colour = [40, 44, 48] },
+  { shape = "box", at = [0.64, "d + 0.005", "h - 0.075"], size = ["w * 0.72", 0.012, 0.03], colour = [20, 22, 24] },
+  { shape = "box", at = [0.64, "d + 0.006", "h * 0.42"], size = ["w * 0.44", 0.01, 0.045], colour = [210, 212, 208] },
+]
+# a multi-dwelling letter-box bank beside an apartment entrance
+[kind.letter_boxes]
+size = [0.65, 0.12, 0.75]
+material = "prop"
+parts = [
+  { shape = "box", at = [0.85, "d/2", 0], size = ["w", "d", "h"], colour = [74, 80, 86], tint = true },
+  { shape = "box", at = [0.85, "d + 0.006", "h * 0.2"], size = ["w * 0.82", 0.012, 0.022], colour = [22, 24, 26], repeat = { n = 3, step = [0, 0, "h * 0.25"] } },
+]
+# a residential doormat outside a front door: dark rubber frame with warm woven coir inset
+[kind.doormat]
+size = [0.76, 0.46, 0.022]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0, 0], size = ["w", "d", "h * 0.72"], colour = [46, 44, 42] },
+  { shape = "box", at = [0, 0, "h * 0.72"], size = ["w - 0.07", "d - 0.07", "h * 0.28"], colour = [152, 114, 72] },
+]
 # a projecting (blade) sign: a board out from the wall on a bracket
 [kind.blade_sign]
 size = [0.06, 0.7, 0.7]

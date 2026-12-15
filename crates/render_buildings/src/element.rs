@@ -120,15 +120,46 @@ pub fn draw(b: &mut Builder, bl: &Building, d: &Defs, under: Option<&Under>, kit
         }
         let mut z = e.z;
         let mut size = e.size;
+        if e.kind == "doormat" {
+            // sit flush on any step/stoop/porch landing at this door, else on the local walkway/ground
+            let landing = bl.elements.iter().find_map(|o| {
+                let d2 = (o.p[0] - e.p[0]).powi(2) + (o.p[1] - e.p[1]).powi(2);
+                if d2 > 0.95 * 0.95 {
+                    return None;
+                }
+                match o.kind.as_str() {
+                    "steps" | "stoop" => Some(o.z + o.size[2]),
+                    "porch" => Some(bl.floor.unwrap_or(0.6)),
+                    _ => None,
+                }
+            });
+            if let Some(lz) = landing {
+                z = lz + 0.004;
+            } else if let (Some(g), Some(bg)) = (b.ground(), bl.ground) {
+                z = (g.at(e.p) - bg) + 0.008;
+            }
+        }
+        if e.kind == "chimney" && bl.eave < 12.0 {
+            if size[0] > 0.0 {
+                size[0] = size[0].min(1.1);
+            }
+            if size[1] > 0.0 {
+                size[1] = size[1].min(0.9);
+            }
+            if size[2] > 0.0 {
+                size[2] = size[2].min(1.5);
+            }
+        }
         // sloped overhangs drop below the wall eave: align gutters and downpipes to the actual
         // extrapolated roof edge so gutters tuck cleanly against the fascia instead of floating
         if let Some(u) = under {
             if e.kind == "gutter" {
                 if let Some(rz) = u.eave_at(e.p) {
                     let target = (rz - d.roofs.thickness * 0.55 - size[2] * 0.5).max(0.0);
-                    if target < z {
-                        z = target;
+                    if (target - z).abs() > 1.2 {
+                        continue;
                     }
+                    z = target;
                 }
             } else if e.kind == "downpipe" {
                 if let Some(rz) = u.eave_at(e.p) {

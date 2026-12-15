@@ -1,0 +1,47 @@
+{
+ "id": "landuse_sg_parks",
+ "name": "NParks parks and green spaces (Singapore)",
+ "license": "Singapore Open Data Licence (National Parks Board / data.gov.sg, served via ArcGIS Online)",
+ "notes": [
+  "NParks parks and green space polygons across Singapore (https://services5.arcgis.com/XqaKEQIgV03geG0E/arcgis/rest/services/Parks___Green_Spaces/FeatureServer/6, GeoJSON in EPSG:4326, keyless)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   1.15,
+   103.6,
+   1.48,
+   104.1
+  ]
+ ],
+ "countries": [
+  "SGP"
+ ],
+ "sample": [
+  1.29812,
+  103.84017
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services5.arcgis.com/XqaKEQIgV03geG0E/arcgis/rest/services/Parks___Green_Spaces/FeatureServer/6/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,TYPE_NAME,PARK_NAME&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "landuse",
+   "geom": "area",
+   "set": {
+    "use": "park"
+   },
+   "attrs": {
+    "name": "PARK_NAME"
+   }
+  }
+ ]
+}

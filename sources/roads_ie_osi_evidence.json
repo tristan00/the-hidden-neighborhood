@@ -1,0 +1,44 @@
+{
+ "id": "roads_ie_osi_evidence",
+ "name": "Tailte Éireann national roads (Ireland, OSi 250k Roads, evidence)",
+ "license": "CC BY 4.0 (© Tailte Éireann)",
+ "notes": [
+  "National road network from Tailte Éireann ArcGIS Online (https://services-eu1.arcgis.com/FH5XCsx8rYXqnjF5/arcgis/rest/services/Roads___OSi_National_250k_Map_Of_Ireland/FeatureServer/0, GeoJSON in EPSG:4326, keyless)."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   51.35,
+   -10.7,
+   55.45,
+   -5.95
+  ]
+ ],
+ "countries": [
+  "IRL"
+ ],
+ "sample": [
+  53.345,
+  -6.265
+ ],
+ "tile_zoom": 14,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-eu1.arcgis.com/FH5XCsx8rYXqnjF5/arcgis/rest/services/Roads___OSi_National_250k_Map_Of_Ireland/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,RTT&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "road",
+   "geom": "line",
+   "set": {
+    "class": "road"
+   }
+  }
+ ]
+}

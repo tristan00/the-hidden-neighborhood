@@ -42,29 +42,30 @@ pub fn kingdoms(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>)
     }
     let moved = sim.agents.iter().zip(&starts).filter(|(a, s)| a.den.is_some() && crate::geom::dist(a.body.p, **s) > 1.0).count();
     let sheltered = sim.agents.iter().filter(|a| a.den.is_some() && a.sheltered).count();
-    lines.push(format!("{animals} animals of {} kingdoms from their dens: {moved} went out, {sheltered} sheltered in dens ({} active marks, {} drops)", sim.layer.kingdoms.len(), sim.marks.len(), sim.drops.len()));
+    let water = sim.water_things.len() + sim.solids.water.len();
+    lines.push(format!(
+        "{animals} animals of {} kingdoms from their dens: {moved} went out, {sheltered} sheltered in dens (water: {water}, campaigns: {}, border shifts: {}, drops: {})",
+        sim.layer.kingdoms.len(),
+        sim.campaigns.len(),
+        sim.border_shifts.len(),
+        sim.drops.len()
+    ));
     for (k, (kg, st)) in sim.layer.kingdoms.iter().zip(&sim.kingdoms).enumerate() {
-        let contested = crate::kingdom::seat_contested(&sim, k)
-            .map(|rk| format!(" [seat contested by {}]", crate::kingdom::name_of(&sim.layer, rk)))
-            .unwrap_or_default();
         let ruler = crate::kingdom::ruler_of(&sim, k)
             .map(|r| format!("{} ({})", r.name, r.body.t.kind))
             .unwrap_or_else(|| "none".into());
+        let dens = (0..sim.layer.dens.len()).filter(|&di| crate::kingdom::den_owner(&sim, di) == Some(k)).count();
         lines.push(format!(
-            "  #{} kingdom {} (ruler: {ruler}): {} members, stash {}, marks {} ({} active, {} overmarks), standoffs {}, skirmishes {}, rallies {}, raids {}, gatherings {}, seats_claimed {}, dangers {}{contested}",
+            "  #{} kingdom {} (ruler: {ruler}): {} members, {dens} dens, larder {}, standoffs {}, skirmishes {}, rallies {}, raids {}, gatherings {}, dangers {}",
             crate::kingdom::rank_of(&sim, k),
             kg.name,
             kg.members,
             st.stash,
-            st.marks_placed,
-            crate::kingdom::active_marks_of(&sim, k),
-            st.overmarks,
             st.standoffs,
             st.skirmishes,
             st.rallies,
             st.raids,
             st.gatherings,
-            st.seats_claimed,
             st.dangers.len(),
         ));
     }

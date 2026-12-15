@@ -193,7 +193,7 @@ pub fn run(w: &mut World) -> Result<()> {
             let lot = &w.lots[li];
             let Some(h) = lot.house else { return (None, vec![]) };
             let mut front = None;
-            if w.bld[h].b.doors.is_empty() {
+            if !w.bld[h].b.open && w.bld[h].b.doors.is_empty() {
                 let walk_contact = lot.walk.as_ref().map(|wk| gx::inter(wk, &geo::Buffer::buffer(&w.bld[h].poly, d.touch))).filter(|c| !c.0.is_empty());
                 let (target, is_walk) = match (walk_contact, lot.frame) {
                     (Some(c), _) => (geo::Centroid::centroid(&c).map(|p| p.0), true),
@@ -209,19 +209,52 @@ pub fn run(w: &mut World) -> Result<()> {
             let mut gar = Vec::new();
             if let Some(drive) = &lot.drive {
                 for &bi in &lot.rec.buildings {
+                    if w.bld[bi].b.open {
+                        continue;
+                    }
                     let contact = drive.intersection(&geo::Buffer::buffer(&w.bld[bi].poly, d.touch));
                     if contact.0.is_empty() {
                         continue;
                     }
                     let Some(c) = geo::Centroid::centroid(&contact).map(|p| p.0) else { continue };
                     let Some((q, n, _)) = on_wall(&w.bld[bi].poly, c) else { continue };
+                    // verify the drive actually extends in front of the wall along its outward normal
+                    // (not merely grazing a side corner or running behind a wall)
+                    let opens_on_drive = [0.4, 0.8, 1.2].iter().any(|&dist| {
+                        let probe = gx::add(q, gx::mul(n, dist));
+                        geo::Contains::contains(drive, &geo::Point(probe))
+                    });
+                    if !opens_on_drive {
+                        continue;
+                    }
                     let t = gx::perp(n);
                     let ss: Vec<f64> = contact.0.iter().flat_map(|p| p.exterior().0.iter().map(|v| gx::dot(gx::sub(*v, q), t))).collect();
                     let span = ss.iter().cloned().fold(f64::MIN, f64::max) - ss.iter().cloned().fold(f64::MAX, f64::min);
                     if span < gar_wmin {
                         continue;
                     }
-                    gar.push((bi, Door { p: gx::round_pt(q), dir: [n.x, n.y], width: span.min(d.max_garage), height: gar_ht, kind: "garage".into(), inferred: true, filled_by: String::new() }));
+                    let gw = span.min(d.max_garage);
+                    // avoid overlapping an inferred front door on the same wall
+                    if let Some((fh, ref mut fdr, _)) = front {
+                        if fh == bi {
+                            let fn_ = P { x: fdr.dir[0], y: fdr.dir[1] };
+                            let fp = P { x: fdr.p[0], y: fdr.p[1] };
+                            let same_face = gx::dot(fn_, n) > 0.85 && gx::dot(gx::sub(fp, q), n).abs() < 0.6;
+                            let along = gx::dot(gx::sub(fp, q), t);
+                            let need = (fdr.width + gw) * 0.5 + 0.35;
+                            if same_face && along.abs() < need {
+                                let side = if along >= 0.0 { 1.0 } else { -1.0 };
+                                let shifted = gx::add(q, gx::mul(t, side * need));
+                                if let Some((sq, sn, sd)) = on_wall(&w.bld[bi].poly, shifted) {
+                                    if sd < 0.35 && gx::dot(sn, n) > 0.85 && front_clear(w, sq, sn, fdr.width, d.clearance, &ctx) {
+                                        fdr.p = gx::round_pt(sq);
+                                        fdr.dir = [sn.x, sn.y];
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    gar.push((bi, Door { p: gx::round_pt(q), dir: [n.x, n.y], width: gw, height: gar_ht, kind: "garage".into(), inferred: true, filled_by: String::new() }));
                 }
             }
             (front, gar)
@@ -260,7 +293,7 @@ pub fn run(w: &mut World) -> Result<()> {
     let shop_res: Vec<(usize, Vec<Door>, usize, usize, usize)> = (0..w.bld.len())
         .into_par_iter()
         .filter_map(|bi| {
-            if !w.bld[bi].b.shop || map::claims::matches(Some(&w.bld[bi].b.class), &d.home_classes) || !w.bld[bi].b.doors.is_empty() {
+            if w.bld[bi].b.open || !w.bld[bi].b.shop || map::claims::matches(Some(&w.bld[bi].b.class), &d.home_classes) || !w.bld[bi].b.doors.is_empty() {
                 return None;
             }
             let poly = &w.bld[bi].poly;

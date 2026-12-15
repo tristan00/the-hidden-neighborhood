@@ -20,7 +20,7 @@ sides = 20
 # colour palette when no source states one (Axalta Global Automotive Color Popularity Report 2023:
 # white, black, grey, silver dominate, with muted blues, reds and greens)
 props = ["car"]
-by_length = [[4.2, "hatchback"], [4.9, "saloon"]]
+by_length = [[4.15, "hatchback"], [4.75, "saloon"], [5.15, "suv"]]
 longer = "van"
 height = 1.5
 colour = [128, 128, 128]
@@ -61,8 +61,8 @@ belt = 0.64
 axles = [0.17, 0.8]
 wheel = 0.2
 [body.van]
-stations = [[0.0, 0.15, 1.0, 1.0], [0.82, 0.15, 1.0, 1.0], [0.9, 0.15, 0.62, 1.0], [1.0, 0.18, 0.5, 0.96]]
-belt = 0.55
+stations = [[0.0, 0.22, 0.90, 0.94], [0.04, 0.18, 0.98, 0.98], [0.76, 0.18, 1.0, 0.98], [0.88, 0.18, 0.64, 0.98], [0.97, 0.20, 0.56, 0.94], [1.0, 0.25, 0.46, 0.86]]
+belt = 0.56
 axles = [0.17, 0.82]
 wheel = 0.21
 # a bus or tram: a box with a glazed band from 0.45 of its height

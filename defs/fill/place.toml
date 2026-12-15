@@ -215,17 +215,21 @@ reach = 15.0
 why = "STR154"
 min_samples = 10
 
-# Kerbside mailboxes at the frontages of lots with a house, the box's bottom 43 in = 1.09 m over the
-# road, the middle of the USPS 41-45 in.
+# Kerbside residential mailboxes on posts at the frontages of lots with a house (distinct from
+# public mail collection boxes `post_box` / `mailbox`). Box bottom ~43 in = 1.09 m (top 1.28 m),
+# the middle of the USPS 41-45 in kerbside standard; zero outside kerbside-delivery countries.
 [[row]]
-name = "mailbox"
+name = "rural_mailbox"
 emit = "prop"
 anchor = "frontage"
 offset = 0.6
 when = { house = ["yes"] }
-observed = ["mailbox", "letter_box"]
-size = [0.0, 0.0, 1.09]
-default = [{ value = 0.41, source = "USPS OIG RISC-WP-22-004 (2022): curbside delivery is 41 % of all delivery points (FY2021)", coverage = ["USA"] }]
+observed = ["rural_mailbox", "mailbox", "letter_box"]
+size = [0.2, 0.5, 1.28]
+default = [
+  { value = 0.41, source = "USPS OIG RISC-WP-22-004 (2022): curbside delivery is 41 % of all delivery points (FY2021)", coverage = ["USA", "CAN", "AUS", "NZL"] },
+  { value = 0.0, source = "Residential kerbside post-mounted mailboxes are not standard outside North America and Australasia" },
+]
 reach = 5.0
 why = "STR153"
 min_samples = 10
@@ -380,7 +384,40 @@ anchor = "door"
 when = { units = ["*"], kind = ["front", "main", "entrance", "yes", "home"] }
 observed = ["letter_boxes"]
 reach = 1.5
+z = 1.15
 attrs = { count = "@units" }
+why = "VIS-058"
+min_samples = 10
+
+# Wall-mounted residential letterboxes beside single-family front doors (EN 13724 / porch delivery).
+[[row]]
+name = "letterbox"
+emit = "element"
+anchor = "door"
+when = { class = ["house", "detached", "semidetached_house", "terrace", "residential", "bungalow", "villa"], kind = ["front", "main", "entrance", "yes", "home"] }
+observed = ["letterbox", "letter_boxes"]
+reach = 1.5
+z = 1.25
+size = [0.26, 0.10, 0.34]
+default = [
+  { value = 0.35, source = "USPS OIG RISC-WP-22-004 (2022): door/wall residential delivery share alongside kerbside boxes", coverage = ["USA", "CAN", "AUS", "NZL"] },
+  { value = 0.65, source = "EN 13724:2013 postal private letter boxes at residential entrances (mounted beside doors where not integrated as door slots)" },
+]
+why = "STR153 VIS-058"
+min_samples = 10
+
+# Residential doormats outside front doors, centred on the threshold/landing clear of the wall.
+[[row]]
+name = "doormat"
+emit = "element"
+anchor = "door"
+offset = 0.34
+when = { class = ["house", "detached", "semidetached_house", "terrace", "residential", "apartments", "bungalow", "villa"], kind = ["front", "main", "entrance", "yes", "home"] }
+observed = ["doormat"]
+reach = 1.2
+z = 0.0
+size = [0.76, 0.46, 0.022]
+default = [{ value = 0.55, source = "Everyday residential front-entry doormat share across single-family and apartment doorways" }]
 why = "VIS-058"
 min_samples = 10
 

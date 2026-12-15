@@ -27,6 +27,9 @@ pub(crate) struct Lookup {
     /// strip leading ASCII '0' characters from the looked-up code (e.g. "0810" -> "810")
     #[serde(default)]
     trim_leading_zero: bool,
+    /// left-pad numeric codes with ASCII '0' to this width (e.g. 180 -> "0180")
+    #[serde(default)]
+    pad_zero_width: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -74,6 +77,11 @@ pub(crate) fn resolve(lookups: &[Lookup], lat: f64, lon: f64, dir: &std::path::P
                     let trimmed = x.trim_start_matches('0');
                     if !trimmed.is_empty() {
                         x = trimmed.to_string();
+                    }
+                }
+                if let Some(w) = l.pad_zero_width {
+                    if x.len() < w && x.bytes().all(|b| b.is_ascii_digit()) {
+                        x = format!("{:0>width$}", x, width = w);
                     }
                 }
                 found.push((l.name.clone(), x));

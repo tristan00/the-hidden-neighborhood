@@ -204,23 +204,95 @@ pub(super) fn class(w: &World, d: &Class) -> Result<Vec<Found>, String> {
         pieces(w, &|k, _| l[k] == id).ok_or("no aerial cover here")?
     };
     let parks: Vec<&geo::MultiPolygon> = w.facts.get(&d.parking_facts).iter().filter_map(|c| c.area()).collect();
+    let is_car = d.kind == "car";
+    // raised sidewalk strips and carriageway boundary for kerbside parked vehicle alignment
+    let sidewalk_zone = if is_car {
+        let raw = gx::union_all(
+            &w.net
+                .edges
+                .iter()
+                .filter(|e| !e.bridge)
+                .flat_map(|e| {
+                    (0..2).filter(|&side| e.walk[side] > 0.0).map(move |side| {
+                        let from = e.hw[side] + e.verge[side];
+                        let to = from + e.walk[side];
+                        if side == 0 { gx::strip(&e.pts, to, -from) } else { gx::strip(&e.pts, -from, to) }
+                    })
+                })
+                .collect::<Vec<_>>(),
+        );
+        gx::minus(&raw, &w.net.carriage)
+    } else {
+        geo::MultiPolygon(vec![])
+    };
+    let mut curb_edges = gx::SegIndex::new();
+    if is_car {
+        curb_edges.add_mp(&w.net.carriage, 0);
+    }
     let mut out = vec![];
     for p in parts {
-        let Some(s): Option<Shape> = shape(&p, cell) else { continue };
-        let (len, wid) = (2.0 * s.hl, 2.0 * s.hw);
-        if len < d.length[0] || len > d.length[1] || wid < d.width[0] || wid > d.width[1] || s.fill < d.min_fill {
+        let Some(mut s): Option<Shape> = shape(&p, cell) else { continue };
+        let (raw_len, raw_wid) = (2.0 * s.hl, 2.0 * s.hw);
+        if raw_len < d.length[0] || raw_len > d.length[1] || raw_wid < d.width[0] || raw_wid > d.width[1] || s.fill < d.min_fill {
             continue;
         }
         let pt = geo::Point(s.c);
-        if d.off_carriageway && w.net.carriage.intersects(&pt) && !parks.iter().any(|a| a.contains(&pt)) {
+        let in_park = parks.iter().any(|a| a.contains(&pt));
+        if d.off_carriageway && w.net.carriage.intersects(&pt) && !in_park {
             continue;
         }
         if d.dwelling_only && !w.lots.iter().any(|l| (l.rec.dwelling == Some(true) || l.house.is_some()) && l.poly.contains(&pt)) {
             continue;
         }
+        let outline = if is_car {
+            // trim aerial segmentation halo (~1 cell each side) and clamp to passenger-car envelope
+            let len = (raw_len - 0.40).clamp(3.6, 4.95);
+            let wid = (raw_wid - 0.35).clamp(1.68, 1.98);
+            s.hl = len * 0.5;
+            s.hw = wid * 0.5;
+            // align kerbside cars with the street and nudge wheels cleanly off raised sidewalks/curbs
+            let mut outline = rect(&s);
+            if !sidewalk_zone.0.is_empty() && super::share_in(&outline, &sidewalk_zone) > 0.04 {
+                if let Some((cq, _, _)) = curb_edges.near(s.c, 6.0) {
+                    let away = gx::norm(gx::sub(s.c, cq));
+                    let tang = gx::perp(away);
+                    if gx::dot(s.u, tang).abs() > 0.65 {
+                        s.u = if gx::dot(s.u, tang) >= 0.0 { tang } else { gx::mul(tang, -1.0) };
+                        outline = rect(&s);
+                    }
+                    let mut best: Option<(P, geo::MultiPolygon)> = None;
+                    'nudge: for &step in &[0.15, 0.30, 0.45, 0.65, 0.90, 1.25, 1.60] {
+                        for &sign in &[-1.0, 1.0] {
+                            let cand_c = gx::add(s.c, gx::mul(away, sign * step));
+                            let cand_pt = geo::Point(cand_c);
+                            if d.off_carriageway && w.net.carriage.intersects(&cand_pt) && !parks.iter().any(|a| a.contains(&cand_pt)) {
+                                continue;
+                            }
+                            let cand_out = rect(&Shape { c: cand_c, ..s });
+                            if w.bld.iter().any(|b| b.poly.intersects(&cand_out)) {
+                                continue;
+                            }
+                            if super::share_in(&cand_out, &sidewalk_zone) <= 0.03 {
+                                best = Some((cand_c, cand_out));
+                                break 'nudge;
+                            }
+                        }
+                    }
+                    if let Some((nc, nout)) = best {
+                        s.c = nc;
+                        outline = nout;
+                    } else if super::share_in(&outline, &sidewalk_zone) > 0.15 {
+                        continue;
+                    }
+                }
+            }
+            outline
+        } else {
+            rect(&s)
+        };
         let mut attrs = BTreeMap::new();
         attrs.insert("seen_in".into(), d.layer.clone());
-        out.push(Found { kind: d.kind.clone(), outline: rect(&s), c: s.c, u: s.u, height: d.height, attrs, source: d.layer.clone() });
+        out.push(Found { kind: d.kind.clone(), outline, c: s.c, u: s.u, height: d.height, attrs, source: d.layer.clone() });
     }
     Ok(out)
 }

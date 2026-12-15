@@ -142,10 +142,20 @@ pub enum Command {
     Vocal,
     /// take a portion from the nearest food into the body's cargo
     Carry,
-    /// cache a carried portion at a friendly den or kingdom seat
+    /// cache a carried portion at a tolerant kingdom's seat larder
     Stash,
-    /// deposit a territory scent mark (or overmark a rival's mark)
-    Mark,
+    /// join a kingdom once cred crosses threshold
+    JoinKingdom(usize),
+    /// leave current kingdom, returning to Independent
+    LeaveKingdom,
+    /// accept the starter quest offered by a kingdom's ruler or wardens
+    AcceptQuest(usize),
+    /// join an active military campaign (Skirmish, Raid, or Defence)
+    JoinCampaign(u32),
+    /// launch a Border Skirmish or Stash Raid (Warden or Ruler)
+    StartCampaign { kind: kingdom::CampaignKind, target: usize },
+    /// set diplomacy with a neighboring kingdom (Ruler only)
+    SetDiplomacy { target: usize, state: kingdom::Diplomacy },
     /// skip ahead to when the player's kind is out
     Skip,
 }
@@ -154,6 +164,12 @@ impl Command {
     pub fn text(&self) -> String {
         match self {
             Command::Steer { dir, gait } => format!("steer {} {} {}", dir[0], dir[1], gait.name()),
+            Command::JoinKingdom(k) => format!("join_kingdom {k}"),
+            Command::LeaveKingdom => "leave_kingdom".into(),
+            Command::AcceptQuest(k) => format!("accept_quest {k}"),
+            Command::JoinCampaign(id) => format!("join_campaign {id}"),
+            Command::StartCampaign { kind, target } => format!("start_campaign {} {target}", kind.name()),
+            Command::SetDiplomacy { target, state } => format!("set_diplomacy {target} {}", state.name()),
             c => format!("{c:?}").to_lowercase(),
         }
     }
@@ -178,7 +194,18 @@ impl Command {
             ["vocal"] => Command::Vocal,
             ["carry"] => Command::Carry,
             ["stash"] => Command::Stash,
-            ["mark"] => Command::Mark,
+            ["join_kingdom", k] => Command::JoinKingdom(k.parse().context("join_kingdom")?),
+            ["leave_kingdom"] => Command::LeaveKingdom,
+            ["accept_quest", k] => Command::AcceptQuest(k.parse().context("accept_quest")?),
+            ["join_campaign", id] => Command::JoinCampaign(id.parse().context("join_campaign")?),
+            ["start_campaign", kind, target] => Command::StartCampaign {
+                kind: kingdom::CampaignKind::parse(kind).with_context(|| format!("no campaign kind {kind}"))?,
+                target: target.parse().context("start_campaign target")?,
+            },
+            ["set_diplomacy", target, state] => Command::SetDiplomacy {
+                target: target.parse().context("set_diplomacy target")?,
+                state: kingdom::Diplomacy::parse(state).with_context(|| format!("no diplomacy {state}"))?,
+            },
             ["skip"] => Command::Skip,
             _ => bail!("not a command: {s:?}"),
         })
@@ -242,8 +269,27 @@ pub fn command(sim: &mut Sim, c: &Command) {
         Command::Stash => {
             kingdom::stash_food(sim, i);
         }
-        Command::Mark => {
-            kingdom::deposit_mark(sim, i);
+        Command::JoinKingdom(k) => {
+            kingdom::join_kingdom(sim, i, *k);
+        }
+        Command::LeaveKingdom => {
+            kingdom::leave_kingdom(sim, i);
+        }
+        Command::AcceptQuest(k) => {
+            kingdom::accept_quest(sim, i, *k);
+        }
+        Command::JoinCampaign(id) => {
+            kingdom::join_campaign(sim, i, *id);
+        }
+        Command::StartCampaign { kind, target } => {
+            kingdom::start_campaign(sim, i, *kind, *target);
+        }
+        Command::SetDiplomacy { target, state } => {
+            if let Some(k) = sim.agents[i].kingdom {
+                if sim.agents[i].rank == kingdom::Rank::Ruler {
+                    kingdom::set_diplomacy(sim, k, *target, *state);
+                }
+            }
         }
         Command::Drink => {
             let water = nearest_thing(sim, i, sim.water_things.iter().copied()).is_some() || sim.solids.water.iter().any(|r| geom::ring_closest(sim.agents[i].body.p, r).1 <= def().reach_m);
@@ -308,9 +354,9 @@ pub fn player_intent(sim: &mut Sim, i: usize) -> Intent {
     it
 }
 
-/// what each of the player's action slots does where body i is now (GAM270): use (stash at den,
-/// eat, drink, or eat carried), knock, carry, mark (kingdom territory scent), call (rally kin /
-/// alarm), swipe (rival/pet) or greet (kin/pet); each with a hint
+/// what each of the player's action slots does where body i is now (GAM270): use (stash at seat
+/// larder, eat, drink, or eat carried), knock, carry, kingdom (join kingdom / accept quest / join
+/// active campaign), call (rally kin / alarm), swipe (rival/pet) or greet (kin/neighbor); each with a hint
 pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
     let mut v = vec![];
     let a = &sim.agents[i];
@@ -318,41 +364,26 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
     let drop = nearest_drop(sim, i);
     let at_den = kingdom::at_friendly_den(sim, i);
     let at_seat = a.kingdom.is_some_and(|k| kingdom::at_kingdom_seat(sim, i, k));
+    let stash_seat = kingdom::seat_near(sim, i).filter(|&k| kingdom::can_stash_at(sim, i, k));
     let rival_stash = kingdom::rival_stash_near(sim, i);
     let stash = a.kingdom.and_then(|k| sim.kingdoms.get(k)).map_or(0, |s| s.stash);
-    let drop_hint = |d_idx: usize, eat_verb: bool| {
-        let dr = &sim.drops[d_idx];
-        if dr.buried {
-            let rival = dr.owner.filter(|&ok| Some(ok) != a.kingdom);
-            match (rival, eat_verb) {
-                (Some(rk), true) => format!("dig up and eat {}'s buried cache", kingdom::name_of(&sim.layer, rk)),
-                (Some(rk), false) => format!("dig up {}'s buried cache", kingdom::name_of(&sim.layer, rk)),
-                (None, true) => "dig up and eat buried cache".into(),
-                (None, false) => "dig up buried cache".into(),
-            }
-        } else if eat_verb {
-            "eat dropped food".into()
-        } else {
-            "pick up dropped food".into()
-        }
-    };
     let can_eat = sim.now() >= a.next_eat;
-    if a.cargo > 0 && at_seat && stash < kingdom::def().max_stash {
-        v.push(("use", Command::Stash, "stash food at the kingdom seat".into()));
+    if a.cargo > 0 && stash_seat.is_some() {
+        let sk = stash_seat.unwrap();
+        let kname = kingdom::name_of(&sim.layer, sk);
+        v.push(("use", Command::Stash, format!("stash food in {kname}'s larder")));
     } else if can_eat && food.is_some() {
         let k = food.unwrap();
         v.push(("use", Command::Eat, format!("eat from the {}", thing_label(&sim.things[k].kind))));
     } else if can_eat && drop.is_some() {
-        v.push(("use", Command::Eat, drop_hint(drop.unwrap(), true)));
+        v.push(("use", Command::Eat, "eat dropped food".into()));
     } else if can_eat && at_seat && stash > 0 {
-        v.push(("use", Command::Eat, "eat from the kingdom cache".into()));
+        v.push(("use", Command::Eat, "eat from the kingdom larder".into()));
     } else if can_eat && rival_stash.is_some() {
         let rk = rival_stash.unwrap();
-        v.push(("use", Command::Eat, format!("raid {}'s cache (eat)", kingdom::name_of(&sim.layer, rk))));
+        v.push(("use", Command::Eat, format!("raid {}'s larder (eat)", kingdom::name_of(&sim.layer, rk))));
     } else if nearest_thing(sim, i, sim.water_things.iter().copied()).is_some() || sim.solids.water.iter().any(|r| geom::ring_closest(a.body.p, r).1 <= def().reach_m) {
         v.push(("use", Command::Drink, "drink".into()));
-    } else if a.cargo > 0 && a.vitals.hunger < 0.4 && kingdom::can_bury(sim, i) {
-        v.push(("use", Command::Stash, "bury food cache".into()));
     } else if can_eat && a.cargo > 0 {
         v.push(("use", Command::Eat, "eat carried food".into()));
     }
@@ -365,39 +396,48 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
     if a.cargo < most {
         if let Some(k) = food {
             v.push(("carry", Command::Carry, format!("take a portion from the {}", thing_label(&sim.things[k].kind))));
-        } else if let Some(d_idx) = drop {
-            v.push(("carry", Command::Carry, drop_hint(d_idx, false)));
+        } else if drop.is_some() {
+            v.push(("carry", Command::Carry, "pick up dropped food".into()));
         } else if let Some(rk) = rival_stash {
-            v.push(("carry", Command::Carry, format!("raid {}'s cache", kingdom::name_of(&sim.layer, rk))));
+            v.push(("carry", Command::Carry, format!("raid {}'s larder", kingdom::name_of(&sim.layer, rk))));
         }
     }
-    if let Some(k) = a.kingdom {
-        if kingdom::can_mark_here(sim, i) {
-            let kd = kingdom::def();
-            let life = kd.mark_hours * crate::clock::Clock::hour_secs();
-            let now = sim.now();
-            let rival_seat = (0..sim.kingdoms.len())
-                .filter(|&rk| rk != k)
-                .find(|&rk| sim.kingdom_seat(rk).is_some_and(|s| geom::dist(s, a.body.p) <= kd.contest_m));
-            let own_contested = kingdom::seat_contested(sim, k).is_some()
-                && sim.kingdom_seat(k).is_some_and(|s| geom::dist(s, a.body.p) <= kd.contest_m);
-            let rival_here = sim.marks.iter().any(|m| m.kingdom != k && geom::dist(m.p, a.body.p) <= kd.contest_m);
-            let fresh_own = sim
-                .marks
-                .iter()
-                .any(|m| m.kingdom == k && geom::dist(m.p, a.body.p) <= kd.contest_m && m.strength_with(now, life) > 0.65);
-            if rival_seat.is_some() || own_contested || rival_here || !fresh_own {
-                let hint = if let Some(rk) = rival_seat {
-                    format!("claim {}'s seat", kingdom::name_of(&sim.layer, rk))
-                } else if own_contested {
-                    format!("reclaim {}'s seat", kingdom::name_of(&sim.layer, k))
-                } else if rival_here {
-                    "overmark rival scent".into()
-                } else {
-                    "mark territory".into()
-                };
-                v.push(("scent", Command::Mark, hint));
+    // naturalistic in-world kingdom interaction near rulers, wardens, or seats (join kingdom,
+    // join active campaign, or accept a starter favor)
+    if !a.body.t.person {
+        let near_leader_k = sim
+            .agents
+            .iter()
+            .enumerate()
+            .filter(|&(j, o)| {
+                j != i
+                    && o.present
+                    && !o.sheltered
+                    && o.vitals.health > 0.0
+                    && matches!(o.rank, kingdom::Rank::Ruler | kingdom::Rank::Warden)
+                    && geom::dist(o.body.p, a.body.p) <= 10.0
+            })
+            .min_by(|(_, x), (_, y)| geom::dist(x.body.p, a.body.p).total_cmp(&geom::dist(y.body.p, a.body.p)))
+            .and_then(|(_, o)| o.kingdom);
+        let focus_k = kingdom::seat_near(sim, i).or(near_leader_k);
+        if let Some(fk) = focus_k {
+            let kname = kingdom::name_of(&sim.layer, fk);
+            if kingdom::can_join(sim, i, fk) {
+                v.push(("kingdom", Command::JoinKingdom(fk), format!("join {kname} as a member")));
+            } else if let Some(c) = sim.campaigns.iter().find(|c| c.attacker == fk && kingdom::can_join_campaign(sim, i, c.id)) {
+                v.push(("kingdom", Command::JoinCampaign(c.id), format!("join {kname}'s {}", c.kind.label())));
+            } else if sim.active_quest.as_ref().is_none_or(|q| q.kingdom != fk) {
+                if let Some(q) = kingdom::offered_for(sim, fk) {
+                    v.push(("kingdom", Command::AcceptQuest(fk), format!("favor for {kname}: {}", q.description)));
+                }
             }
+        } else if let Some(c) = sim
+            .campaigns
+            .iter()
+            .find(|c| kingdom::can_join_campaign(sim, i, c.id) && geom::dist(c.objective, a.body.p) <= 28.0)
+        {
+            let kname = kingdom::name_of(&sim.layer, c.attacker);
+            v.push(("kingdom", Command::JoinCampaign(c.id), format!("join {kname}'s {}", c.kind.label())));
         }
     }
     if !a.body.t.person {
@@ -423,8 +463,14 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
     if let Some((j, o)) = near_other {
         let same_kingdom = a.kingdom.is_some() && a.kingdom == o.kingdom;
         let who = if o.role.is_empty() {
-            let role_tag = if o.society_role == kingdom::SocietyRole::Ruler { ", leader" } else { "" };
+            let role_tag = match o.rank {
+                kingdom::Rank::Ruler => ", ruler",
+                kingdom::Rank::Warden => ", warden",
+                _ => "",
+            };
             format!("{} ({}{role_tag})", o.name, o.body.t.kind.replace('_', " "))
+        } else if !o.name.is_empty() {
+            format!("{} ({})", o.name, o.role)
         } else {
             o.role.clone()
         };
@@ -675,7 +721,7 @@ fn find_food_with_nav(sim: &Sim, mut nav: Option<&mut crate::body::nav::Nav>, i:
     for (idx, dr) in sim.drops.iter().enumerate() {
         if a.body.t.diet.iter().any(|x| *x == dr.food) && (a.body.indoor.is_some() || nav.as_deref_mut().is_none_or(|n| n.can_reach(&a.body, p, dr.p))) {
             let dist = geom::dist(p, dr.p);
-            consider(&mut best_local, &mut best_wide, dr.p, dist, dr.muffled_for(a.kingdom), Target::Drop(idx));
+            consider(&mut best_local, &mut best_wide, dr.p, dist, false, Target::Drop(idx));
         }
     }
     if let Some((_, tgt)) = best_local {
@@ -823,20 +869,7 @@ pub fn carry_from_thing(sim: &mut Sim, i: usize, k: usize) -> bool {
     true
 }
 
-/// handle sound & rival-cache note when digging up a buried scatter-cache
-fn unearth(sim: &mut Sim, i: usize, dr: &kingdom::DroppedFood) {
-    if !dr.buried {
-        return;
-    }
-    noise(sim, i, crate::senses::def().sound.dig, "rummage");
-    if let Some(rk) = dr.owner.filter(|&rk| Some(rk) != sim.agents[i].kingdom) {
-        let name = sim.agents[i].name.clone();
-        let rname = kingdom::name_of(&sim.layer, rk).to_string();
-        sim.note(format!("{name} digs up {rname}'s buried cache"));
-    }
-}
-
-/// body i picks up dropped or buried food morsel d into its cargo
+/// body i picks up dropped food morsel d into its cargo
 fn carry_from_drop(sim: &mut Sim, i: usize, d: usize) -> bool {
     let a = &sim.agents[i];
     let most = def().cargo.get(&a.body.t.kind).copied().unwrap_or(def().cargo["default"]);
@@ -844,13 +877,12 @@ fn carry_from_drop(sim: &mut Sim, i: usize, d: usize) -> bool {
         return false;
     }
     let dr = sim.drops.remove(d);
-    unearth(sim, i, &dr);
     sim.agents[i].cargo += 1;
     sim.agents[i].cargo_kcal = dr.kcal;
     true
 }
 
-/// body i eats dropped or buried food morsel d
+/// body i eats dropped food morsel d
 pub fn eat_drop(sim: &mut Sim, i: usize, d: usize) -> bool {
     if d >= sim.drops.len() || sim.now() < sim.agents[i].next_eat {
         return false;
@@ -859,26 +891,23 @@ pub fn eat_drop(sim: &mut Sim, i: usize, d: usize) -> bool {
         return false;
     }
     let dr = sim.drops.remove(d);
-    unearth(sim, i, &dr);
-    if !dr.buried {
-        if let Some(giver) = dr.by.filter(|&id| id != sim.agents[i].id) {
-            kingdom::adjust_trust(sim, i, giver, kingdom::def().gift_trust_gain);
-            let gi = giver as usize;
-            if sim.agents.get(gi).is_some_and(|g| g.kingdom.is_some() && g.kingdom == sim.agents[i].kingdom) {
-                kingdom::award_prestige(sim, gi, 1);
-            }
-            if sim.player == Some(gi) {
-                let eater = sim.agents[i].name.clone();
-                let att = kingdom::attitude(sim, i, giver).label();
-                sim.note(format!("{eater} eats the food you left [{att}]"));
-            }
+    if let Some(giver) = dr.by.filter(|&id| id != sim.agents[i].id) {
+        kingdom::adjust_trust(sim, i, giver, kingdom::def().gift_trust_gain);
+        let gi = giver as usize;
+        if sim.agents.get(gi).is_some_and(|g| g.kingdom.is_some() && g.kingdom == sim.agents[i].kingdom) {
+            kingdom::award_prestige(sim, gi, 1);
+        }
+        if sim.player == Some(gi) {
+            let eater = sim.agents[i].name.clone();
+            let att = kingdom::attitude(sim, i, giver).label();
+            sim.note(format!("{eater} eats the food you left [{att}]"));
         }
     }
     let next_eat = sim.now() + def().eat_cooldown_s;
     let a = &mut sim.agents[i];
     a.vitals.eat(&a.body.t, dr.kcal);
     a.next_eat = next_eat;
-    if !dr.buried && sim.watch && dr.by.is_none_or(|g| sim.player != Some(g as usize)) {
+    if sim.watch && dr.by.is_none_or(|g| sim.player != Some(g as usize)) {
         let s = actor_verb(&sim.agents[i].name, "eat dropped food", "eats dropped food");
         sim.note(s);
     }
@@ -1069,6 +1098,11 @@ fn blow(sim: &mut Sim, i: usize, c: &Command) {
             _ => -bl.threaten_nerve,
         };
         if *c == Command::Swipe {
+            if same_kingdom {
+                if let Some(k) = my_kingdom {
+                    kingdom::exile_from(sim, i, k);
+                }
+            }
             kingdom::drop_food(sim, j, "knocked loose");
             let attacker_id = sim.agents[i].id;
             kingdom::adjust_trust(sim, j, attacker_id, -kingdom::def().grudge_trust_loss);

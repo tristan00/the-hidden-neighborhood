@@ -1,0 +1,48 @@
+{
+ "id": "water_au_geofabric",
+ "name": "Australian Hydrological Geospatial Fabric (AHGF) Waterbodies (Australia)",
+ "license": "CC BY 4.0 (Bureau of Meteorology / Geoscience Australia Digital Atlas)",
+ "notes": [
+  "AHGF Waterbodies polygons from Digital Atlas of Australia (https://services-ap1.arcgis.com/ypkPEy1AmwPKGNNv/arcgis/rest/services/AHGF_Waterbodies/FeatureServer/0, GeoJSON in EPSG:4326, keyless)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -43.7,
+   112.9,
+   -10.0,
+   154.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -35.28,
+  149.13
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-ap1.arcgis.com/ypkPEy1AmwPKGNNv/arcgis/rest/services/AHGF_Waterbodies/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=objectid,name,perennial&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "water",
+   "geom": "area",
+   "group": "water",
+   "set": {
+    "type": "water"
+   },
+   "attrs": {
+    "name": "name"
+   }
+  }
+ ]
+}

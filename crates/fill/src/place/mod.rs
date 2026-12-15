@@ -301,10 +301,17 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, map_crowns: O
         if sites.shape == Shape::Point && !q.yes(point_share) {
             continue;
         }
-        // on a wall or a corner: only where the wall is outside, not against a neighbour's
-        if matches!(row.emit.as_str(), "element" | "opening") && !row.on_top && check.in_building(gx::add(s.p, gx::mul(s.dir, crate::check::def().object_radius)), 0.0) {
-            *refused.entry("Building".into()).or_default() += 1;
-            continue;
+        // on a wall or a corner: only where the wall is outside, not against a neighbour's;
+        // ground-level elements (such as doormats) also stay clear of carriageways
+        if matches!(row.emit.as_str(), "element" | "opening") && !row.on_top {
+            if check.in_building(gx::add(s.p, gx::mul(s.dir, crate::check::def().object_radius)), 0.0) {
+                *refused.entry("Building".into()).or_default() += 1;
+                continue;
+            }
+            if row.emit == "element" && row.z <= 0.1 && check.on_carriageway(s.p, 0.25) {
+                *refused.entry("Carriageway".into()).or_default() += 1;
+                continue;
+            }
         }
         let radius = if row.radius > 0.0 { row.radius } else if !row.allow_overlap && matches!(row.emit.as_str(), "prop" | "shrub" | "surface") { crate::check::def().object_radius } else { 0.0 };
         if !row.unchecked {

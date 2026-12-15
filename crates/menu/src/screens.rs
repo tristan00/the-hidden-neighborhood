@@ -45,7 +45,7 @@ fn panel(d: &MenuDef) -> (Node, BackgroundColor, BorderColor, ScrollPosition, Sc
     };
     (
         n,
-        BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], d.panel[3].max(225))),
+        BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], d.panel[3].max(242))),
         BorderColor::all(Color::srgba_u8(d.panel_border[0], d.panel_border[1], d.panel_border[2], 120)),
         ScrollPosition::default(),
         ScrollPanel,

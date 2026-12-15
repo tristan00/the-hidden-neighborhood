@@ -63,6 +63,9 @@
     "name": "@name",
     "height_source": "@height_source",
     "geometry_source": "@geometry_source"
+   },
+   "words": {
+    "roof_material": "@roof_material_osm"
    }
   }
  ]

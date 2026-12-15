@@ -262,6 +262,42 @@ enum Answer {
     NotFound,
 }
 
+const MAX_RATE_RETRIES: usize = 3;
+
+fn backoff_sleep(d: &NetDef, rate_hits: usize) {
+    let secs = if rate_hits > 0 {
+        d.pause_s.saturating_mul(1u64 << rate_hits.min(4)).min(d.retry_after_max_s)
+    } else {
+        d.pause_s
+    };
+    std::thread::sleep(Duration::from_secs(secs));
+}
+
+fn read_excerpt(resp: &mut ureq::http::Response<ureq::Body>, limit: usize) -> String {
+    let mut v = vec![];
+    let _ = resp.body_mut().as_reader().take(limit as u64).read_to_end(&mut v);
+    excerpt(&v)
+}
+
+/// handles a 429/503 response: waits out short `Retry-After` (returning `Ok(note)` to retry),
+/// or refuses the host and returns `Err(fatal)` for long/date `Retry-After`
+fn handle_rate_limit(url: &str, code: u16, after: Option<u64>, resp: &mut ureq::http::Response<ureq::Body>, slot: Slot, d: &NetDef) -> Result<anyhow::Error> {
+    let ex = read_excerpt(resp, d.error_excerpt);
+    match after {
+        Some(s) if s <= d.retry_after_max_s => {
+            drop(slot);
+            std::thread::sleep(Duration::from_secs(s));
+            Ok(anyhow!("status {code}, waited the {s} s it asked"))
+        }
+        Some(s) => {
+            let why = format!("status {code}, Retry-After {}", if s == u64::MAX { "a date".to_string() } else { format!("{s} s") });
+            refuse_host(url, Duration::from_secs(s.min(d.retry_after_max_s.saturating_mul(d.rounds as u64 + 1))), why.clone());
+            Err(anyhow!("GET {url}: {why}: {ex}"))
+        }
+        None => Ok(anyhow!("status {code}: {ex}")),
+    }
+}
+
 /// GET under the host's limits; `Ok(None)` only for 404. 429/503 with a short Retry-After are
 /// waited out; 5xx and stalls are asked again (`rounds`, plus `named_silent_rounds` for a named
 /// service); other 4xx fail at once.
@@ -275,13 +311,14 @@ pub fn get_req(url: &str, rq: &Req) -> Result<Option<Vec<u8>>> {
     let silent_rounds = if rq.named { d.named_silent_rounds } else { 0 };
     let mut last = anyhow!("no attempt");
     let mut silences = 0;
+    let mut rate_hits = 0;
     let mut round = 0;
-    while round < d.rounds + silences.min(silent_rounds) {
+    while round < d.rounds + silences.min(silent_rounds) + rate_hits.min(MAX_RATE_RETRIES) {
         if round > 0 {
-            std::thread::sleep(Duration::from_secs(d.pause_s));
+            backoff_sleep(d, rate_hits);
         }
         round += 1;
-        let got: Result<Answer, (anyhow::Error, bool, Option<ureq::Error>)> = {
+        let got: Result<Answer, (anyhow::Error, bool, bool, Option<ureq::Error>)> = {
             let _slot = slot(url, rq.parallel.unwrap_or(d.per_host))?;
             let mut r = ag.get(url);
             for (k, v) in &rq.headers {
@@ -291,7 +328,7 @@ pub fn get_req(url: &str, rq: &Req) -> Result<Option<Vec<u8>>> {
                 r = r.header("Range", format!("bytes={}-{}", start, start + len - 1));
             }
             match r.call() {
-                Err(e) => Err((anyhow!("{e}"), matches!(e, ureq::Error::Timeout(_)) || matches!(e, ureq::Error::Io(_)), Some(e))),
+                Err(e) => Err((anyhow!("{e}"), matches!(e, ureq::Error::Timeout(_)) || matches!(e, ureq::Error::Io(_)), false, Some(e))),
                 Ok(mut resp) => {
                     let code = resp.status().as_u16();
                     let after = retry_after_s(resp.headers().get("retry-after").and_then(|v| v.to_str().ok()));
@@ -307,33 +344,15 @@ pub fn get_req(url: &str, rq: &Req) -> Result<Option<Vec<u8>>> {
                                 count(url, v.len());
                                 Ok(Answer::Body(v))
                             }
-                            Err(e) => Err((anyhow!("body stalled: {e}"), true, None)),
+                            Err(e) => Err((anyhow!("body stalled: {e}"), true, false, None)),
                         }
                     } else if code == TOO_MANY || code == UNAVAILABLE {
-                        let excerpt = {
-                            let mut v = vec![];
-                            let _ = resp.body_mut().as_reader().take(d.error_excerpt as u64).read_to_end(&mut v);
-                            excerpt(&v)
-                        };
-                        match after {
-                            Some(s) if s <= d.retry_after_max_s => {
-                                drop(_slot);
-                                std::thread::sleep(Duration::from_secs(s));
-                                Err((anyhow!("status {code}, waited the {s} s it asked"), false, None))
-                            }
-                            Some(s) => {
-                                let why = format!("status {code}, Retry-After {}", if s == u64::MAX { "a date".to_string() } else { format!("{s} s") });
-                                refuse_host(url, Duration::from_secs(s.min(d.retry_after_max_s.saturating_mul(d.rounds as u64 + 1))), why.clone());
-                                return Err(anyhow!("GET {url}: {why}: {excerpt}"));
-                            }
-                            None => Err((anyhow!("status {code}: {excerpt}"), false, None)),
-                        }
+                        let note = handle_rate_limit(url, code, after, &mut resp, _slot, d)?;
+                        Err((note, false, true, None))
                     } else if SERVER_ERRORS.contains(&code) {
-                        Err((anyhow!("status {code}"), false, None))
+                        Err((anyhow!("status {code}"), false, false, None))
                     } else {
-                        let mut v = vec![];
-                        let _ = resp.body_mut().as_reader().take(d.error_excerpt as u64).read_to_end(&mut v);
-                        return Err(anyhow!("GET {url}: status {code}: {}", excerpt(&v)));
+                        return Err(anyhow!("GET {url}: status {code}: {}", read_excerpt(&mut resp, d.error_excerpt)));
                     }
                 }
             }
@@ -341,10 +360,12 @@ pub fn get_req(url: &str, rq: &Req) -> Result<Option<Vec<u8>>> {
         match got {
             Ok(Answer::Body(b)) => return Ok(Some(b)),
             Ok(Answer::NotFound) => return Ok(None),
-            Err((e, stalled, cause)) => {
+            Err((e, stalled, throttled, cause)) => {
                 silences += usize::from(stalled);
+                rate_hits += usize::from(throttled);
+                let max_rounds = d.rounds + silences.min(silent_rounds) + rate_hits.min(MAX_RATE_RETRIES);
                 // a stall past the silent rounds ends it, as does the last round
-                if (stalled && silences > silent_rounds) || round >= d.rounds + silences.min(silent_rounds) {
+                if (stalled && silences > silent_rounds) || (throttled && rate_hits > MAX_RATE_RETRIES) || round >= max_rounds {
                     if let Some(c) = &cause {
                         mark_down(url, c);
                     }
@@ -411,19 +432,11 @@ pub fn excerpt(b: &[u8]) -> String {
 
 static DOWNLOADER: OnceLock<ureq::Agent> = OnceLock::new();
 fn downloader() -> &'static ureq::Agent {
-    DOWNLOADER.get_or_init(|| {
-        let d = def();
-        ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(d.connect_s)))
-            .timeout_recv_response(Some(Duration::from_secs(d.silence_s)))
-            .timeout_global(Some(Duration::from_secs(d.download_s)))
-            .user_agent(&d.user_agent)
-            .build()
-            .into()
-    })
+    DOWNLOADER.get_or_init(|| build_agent(def().silence_s, def().download_s))
 }
 
-/// a large file streamed to `path` once (kept as the cache); returns whether it was cached
+/// a large file streamed to `path` once (kept as the cache); returns whether it was cached.
+/// Handles 429/503 Retry-After and exponential backoff like `get_req`.
 pub fn download(url: &str, path: &std::path::Path) -> Result<bool> {
     if path.exists() {
         return Ok(true);
@@ -437,21 +450,47 @@ pub fn download(url: &str, path: &std::path::Path) -> Result<bool> {
     let d = def();
     let part = path.with_extension("part");
     let mut last = anyhow!("no attempt");
-    for round in 0..d.rounds {
+    let mut rate_hits = 0usize;
+    let mut round = 0usize;
+    while round < d.rounds + rate_hits.min(MAX_RATE_RETRIES) {
         if round > 0 {
-            std::thread::sleep(Duration::from_secs(d.pause_s));
+            backoff_sleep(d, rate_hits);
         }
+        round += 1;
         let _slot = slot(url, d.per_host)?;
         match downloader().get(url).call() {
             Ok(mut r) => {
-                let mut f = std::fs::File::create(&part)?;
-                std::io::copy(&mut r.body_mut().as_reader(), &mut f).with_context(|| format!("downloading {url}"))?;
-                drop(f);
-                std::fs::rename(&part, path)?;
-                return Ok(false);
+                let code = r.status().as_u16();
+                let after = retry_after_s(r.headers().get("retry-after").and_then(|v| v.to_str().ok()));
+                if SUCCESS.contains(&code) {
+                    let mut f = std::fs::File::create(&part)?;
+                    match std::io::copy(&mut r.body_mut().as_reader(), &mut f) {
+                        Ok(n) => {
+                            drop(f);
+                            count(url, n as usize);
+                            std::fs::rename(&part, path)?;
+                            return Ok(false);
+                        }
+                        Err(e) => {
+                            drop(f);
+                            let _ = std::fs::remove_file(&part);
+                            last = anyhow!("downloading {url}: {e}");
+                        }
+                    }
+                } else if code == TOO_MANY || code == UNAVAILABLE {
+                    last = handle_rate_limit(url, code, after, &mut r, _slot, d)?;
+                    rate_hits += 1;
+                    if rate_hits > MAX_RATE_RETRIES {
+                        return Err(last.context(format!("GET {url}")));
+                    }
+                } else if SERVER_ERRORS.contains(&code) {
+                    last = anyhow!("status {code}");
+                } else {
+                    return Err(anyhow!("GET {url}: status {code}: {}", read_excerpt(&mut r, d.error_excerpt)));
+                }
             }
             Err(e) => {
-                if round + 1 == d.rounds {
+                if round >= d.rounds + rate_hits.min(MAX_RATE_RETRIES) {
                     mark_down(url, &e);
                 }
                 last = anyhow!("{e}");

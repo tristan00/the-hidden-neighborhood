@@ -154,6 +154,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     if tiles == 0 {
         return Ok(Got::Nothing(format!("release {release} has no {} tile here", p.layer)));
     }
+    let want_point = m.rules.iter().any(|r| r.geom == "point" || r.geom.is_empty());
     let want_area = m.rules.iter().any(|r| r.geom == "area" || r.geom.is_empty());
     let want_line = m.rules.iter().any(|r| r.geom == "line" || r.geom.is_empty());
     let stitch = || -> Result<Stitch> { p.stitch.with_context(|| format!("{}: layer {} has lines or polygons: params.stitch is needed", m.id, p.layer)) };
@@ -173,6 +174,15 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         }
         for q in g.points.iter().filter(|q| inside(mvt::lonlat(z, **q))) {
             points.push((key.clone(), g.fields.clone(), to_m(q)));
+        }
+        // A point-only manifest (e.g. AllThePlaces) may receive polygon brand footprints:
+        // emit the exterior ring centroid as a point rather than dropping the feature or requiring stitch.
+        if want_point && !want_area && g.points.is_empty() && !g.polygons.is_empty() {
+            if let Some(q) = polygon_centroid(&g.polygons) {
+                if inside(mvt::lonlat(z, q)) {
+                    points.push((key.clone(), g.fields.clone(), to_m(&q)));
+                }
+            }
         }
         if want_area && !g.polygons.is_empty() {
             let polys: Vec<Polygon> = stitch()?
@@ -235,4 +245,56 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         note += &format!(", {stretches} stretches cut at ranged rules, {unplaced} lines not whole here (ranged rules left out)");
     }
     Ok(Got::Claims(claims, !ar.fetched.get(), note))
+}
+
+/// Centroid of the largest polygon ring in tile coordinates (for point-only PMTiles manifests
+/// that receive polygon features, e.g. AllThePlaces building-footprint brand entries).
+fn polygon_centroid(pieces: &[Piece]) -> Option<(f64, f64)> {
+    let mut best: Option<(f64, (f64, f64))> = None;
+    for pc in pieces {
+        for ring in &pc.parts {
+            if ring.len() < 3 {
+                continue;
+            }
+            let (mut a2, mut cx, mut cy) = (0.0, 0.0, 0.0);
+            for i in 0..ring.len() {
+                let (x0, y0) = ring[i];
+                let (x1, y1) = ring[(i + 1) % ring.len()];
+                let cross = x0 * y1 - x1 * y0;
+                a2 += cross;
+                cx += (x0 + x1) * cross;
+                cy += (y0 + y1) * cross;
+            }
+            let area = a2.abs() * 0.5;
+            let pt = if a2.abs() > 1e-12 {
+                (cx / (3.0 * a2), cy / (3.0 * a2))
+            } else {
+                let n = ring.len() as f64;
+                (ring.iter().map(|p| p.0).sum::<f64>() / n, ring.iter().map(|p| p.1).sum::<f64>() / n)
+            };
+            if best.is_none_or(|(ba, _)| area > ba) {
+                best = Some((area, pt));
+            }
+        }
+    }
+    best.map(|(_, pt)| pt)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn polygon_centroid_extracts_largest_ring_center() {
+        let pieces = vec![Piece {
+            tile: (10, 20),
+            parts: vec![
+                vec![(10.0, 20.0), (10.2, 20.0), (10.2, 20.2), (10.0, 20.2)],
+                vec![(10.0, 20.0), (11.0, 20.0), (11.0, 21.0), (10.0, 21.0)],
+            ],
+        }];
+        let c = polygon_centroid(&pieces).expect("centroid");
+        assert!((c.0 - 10.5).abs() < 1e-9);
+        assert!((c.1 - 20.5).abs() < 1e-9);
+    }
 }

@@ -64,13 +64,20 @@ pub(super) fn measure(w: &World, d: &Measure, line: &[P]) -> Option<Seen> {
         let Some((j0, top)) = (-k..=k).filter(|j| stands(*j)).filter_map(|j| h(j).map(|v| (j, v))).max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.abs().cmp(&a.0.abs()))) else { continue };
         seen += 1;
         hs.push(top);
-        // its width: the run of standing cells through it
+        // its width: the run of standing cells through it, total width bounded by kmax
         let (mut a, mut b) = (j0, j0);
-        while j0 - a < kmax && stands(a - 1) {
-            a -= 1;
-        }
-        while b - j0 < kmax && stands(b + 1) {
-            b += 1;
+        while b - a + 1 < kmax {
+            let la = stands(a - 1);
+            let rb = stands(b + 1);
+            if !la && !rb {
+                break;
+            }
+            if la {
+                a -= 1;
+            }
+            if rb && b - a + 1 < kmax {
+                b += 1;
+            }
         }
         ws.push((b - a + 1) as f64 * pm);
         let cells = (b - a + 1) as f64;
@@ -348,7 +355,13 @@ pub(super) fn attributes(w: &World, d: &Def, dr: &mut Draft, t: &mut Tally) {
         }
     }
     if let Some(s) = seen.as_ref().filter(|s| s.seen >= d.own_lidar.min_seen) {
-        b.thickness = Some(s.thickness);
+        // hedges can be wide; solid/unknown walls and fences whose lidar width was inflated by
+        // adjacent vegetation or parked cars keep their realistic form thickness instead of a slab
+        if b.form == "hedge" || b.kind == "hedge" {
+            b.thickness = Some(s.thickness.min(1.5));
+        } else if s.thickness <= 0.45 {
+            b.thickness = Some(s.thickness);
+        }
         b.see_through = s.see_through;
         if dr.height.is_none() && s.height >= d.height_valid[0] && s.height <= d.height_valid[1] {
             dr.height = Some(s.height);

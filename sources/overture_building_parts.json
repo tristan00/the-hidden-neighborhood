@@ -62,6 +62,9 @@
     "height_source": "@height_source",
     "geometry_source": "@geometry_source",
     "building_id": "building_id"
+   },
+   "words": {
+    "roof_material": "@roof_material_osm"
    }
   }
  ]

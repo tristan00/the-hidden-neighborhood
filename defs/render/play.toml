@@ -82,25 +82,25 @@ cue_lift = 0.05
 cue_reach = 1.5
 cue_use = [240, 240, 236]
 cue_dropped = [224, 138, 52]
-cue_buried = [166, 134, 86]
 cue_scent_food = [235, 186, 98]
 cue_strike = [214, 40, 40]
-cue_mark_ally = [92, 206, 128]
-cue_mark_rival = [196, 82, 214]
-mark_ring = 0.55
-mark_reach = 25.0
-# kingdom seat beacons: gold for your kingdom's seat/cache, amber-red for raidable rival caches, crimson when contested
+cue_track_ally = [92, 206, 128]
+cue_track_rival = [166, 134, 86]
+track_reach = 25.0
+# kingdom seat beacons: gold for your kingdom's seat/larder, amber-red for raidable rival larders
 cue_seat_ally = [240, 206, 86]
 cue_seat_rival = [230, 102, 72]
-cue_seat_contested = [236, 76, 76]
 seat_ring = 0.85
 seat_reach = 45.0
+# active campaign markers (Border Skirmish, Stash Raid, Defence)
+cue_campaign_skirmish = [236, 76, 76]
+cue_campaign_raid = [238, 178, 86]
+cue_campaign_defence = [110, 210, 255]
 # maximum nearby food sources highlighted by an animal player's species smell sense
 scent_food_max = 5
 strike_does = ["chase", "stalk", "shoo"]
 # the explored map: 25 m round the player is explored (a street's width and the fronts across it),
-# in 5 m cells; the rest under 70% grey; at most 64 icons: the goal x, the followed body o and the
-# named viewpoints +
+# in 5 m cells; the rest under 70% grey; at most 128 icons
 explore_m = 25.0
 explore_cell = 5.0
 fog_grey = [20, 22, 26, 180]
@@ -110,7 +110,9 @@ icon_follow = "o"
 icon_view = "+"
 icon_seat = "*"
 icon_rival_seat = "!"
-icon_contested = "X"
+icon_skirmish = "S"
+icon_raid = "R"
+icon_defence = "D"
 # the reach overlay: plates 0.3 m across their radius, 0.1 m over their node; what is not reached at
 # a third of its colour and crossed
 reach_plate = 0.3

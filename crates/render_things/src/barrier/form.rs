@@ -99,7 +99,7 @@ pub fn parts(b: &mut Builder, run: &[Pt], f: &Form, z0: f64, z1: f64, measured: 
         }
     }
     if f.slab > 0.0 {
-        let t = measured.filter(|m| *m > 0.0).unwrap_or(f.slab);
+        let t = measured.filter(|m| *m > 0.0).map(|m| m.clamp(0.05, 0.50)).unwrap_or(f.slab);
         for s in run.windows(2) {
             if f.coping[1] > 0.0 && h > f.coping[1] {
                 b.bar(s[0], s[1], t, z0, z1 - f.coping[1], paint);

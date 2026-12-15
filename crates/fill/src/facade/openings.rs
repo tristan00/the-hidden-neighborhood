@@ -160,28 +160,66 @@ impl On<'_> {
         out.push(self.opening("window", half, sill, w.width, height, self.window_attrs(w.panes, &w.frame)));
     }
 
-    /// the run's doors as openings: their place observed (source "door"), their leaf filled
+    /// the run's doors as openings: their place observed (source "door"), their leaf filled;
+    /// enforces non-overlapping spans along the run so pedestrian doors and garage doors never collide
     pub fn doors(&self, doors: &[DoorAt], out: &mut Vec<Opening>) {
-        for d in doors {
+        let len = self.run.len();
+        let pier = self.spec.pier.max(0.25);
+        // place pedestrian/entrance doors first, then garage doors into remaining clear intervals
+        let mut order: Vec<usize> = (0..doors.len()).collect();
+        order.sort_by_key(|&i| usize::from(self.spec.door(&doors[i].door.kind).leaf == "sectional"));
+        let mut taken: Vec<(f64, f64)> = vec![];
+        for i in order {
+            let d = &doors[i];
             let dr = d.door;
             let spec = self.spec.door(&dr.kind);
-            let kind = match spec.leaf.as_str() {
-                "sectional" => "garage_door",
-                _ => "door",
-            };
+            let is_garage = spec.leaf == "sectional";
+            let kind = if is_garage { "garage_door" } else { "door" };
             // a door's sill as its row states it (a garage's at the drive, a loading door's at the
             // dock), others at the ground floor
             let sill = spec.sill.unwrap_or(self.st.floor);
+            let mut width = dr.width.min(len);
+            let mut center = d.along.clamp(width / 2.0, len - width / 2.0);
+            let overlaps = |c: f64, w: f64, spans: &[(f64, f64)]| spans.iter().any(|&(a, b)| c - w / 2.0 < b + pier && c + w / 2.0 > a - pier);
+            if overlaps(center, width, &taken) {
+                // collect clear sub-intervals on [0, len] outside existing door spans + pier
+                let mut blocked = taken.clone();
+                blocked.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut free = vec![];
+                let mut cur = 0.0;
+                for (a, b) in &blocked {
+                    let hi = (a - pier).max(cur);
+                    if hi > cur {
+                        free.push((cur, hi));
+                    }
+                    cur = cur.max(b + pier);
+                }
+                if len > cur {
+                    free.push((cur, len));
+                }
+                let min_w = if is_garage { 2.0 } else { 0.7 };
+                let best = free
+                    .into_iter()
+                    .filter(|(a, b)| b - a >= min_w)
+                    .map(|(a, b)| {
+                        let w = width.min(b - a);
+                        let c = d.along.clamp(a + w / 2.0, b - w / 2.0);
+                        (c, w, (c - d.along).abs())
+                    })
+                    .min_by(|x, y| x.2.total_cmp(&y.2));
+                let Some((c, w, _)) = best else {
+                    continue;
+                };
+                center = c;
+                width = w;
+            }
+            taken.push((center - width / 2.0, center + width / 2.0));
             let mut a = BTreeMap::new();
             a.insert("leaf".into(), spec.leaf.clone());
             a.insert("panels".into(), format!("{}x{}", spec.panels[0], spec.panels[1]));
             a.insert("colour".into(), hex(spec.colour));
             a.insert("door".into(), dr.kind.clone());
-            // the opening stays on its run of wall (a door mapped at a corner, or wider than the
-            // wall, is fitted to it)
-            let len = self.run.len();
-            let width = dr.width.min(len);
-            let mut o = self.opening(kind, d.along.clamp(width / 2.0, len - width / 2.0), sill, width, dr.height, a);
+            let mut o = self.opening(kind, center, sill, width, dr.height, a);
             if dr.filled_by.is_empty() {
                 o.source = "door".into();
             }

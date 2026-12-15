@@ -1,0 +1,208 @@
+{
+ "id": "buildings_kr_mois",
+ "name": "MOIS Korea national building footprints v2 (South Korea, 행정안전부 건물도형)",
+ "license": "Korea Open Government License (공공누리, Ministry of the Interior and Safety / Esri Korea Living Atlas)",
+ "notes": [
+  "National South Korea building footprints published by Esri Korea Living Atlas from MOIS road-name address spatial data (https://portal.esrikr.com/arcgis/rest/services/MOIS_KR_Buildings_v2/FeatureServer/0, GeoJSON in EPSG:4326, keyless).",
+  "Carries above-ground storey count (gro_flo_co -> levels), underground storey count (und_flo_co -> levels_underground), MOIS 5-digit building usage code (bdtyp_cd -> type: 01001-01002 detached house, 01003/02001/02003 apartments, 02002 terrace, 03*/04* commercial, 07* retail, 09* hospital, 10* school, 14* office, 15* hotel, 17* industrial, 18* warehouse, 20* garage), official building_id, building_name, street_name, and house_number.",
+  "Priority 55: above OSM (50) so authoritative MOIS building footprints and storey counts fill in nationwide across all Korean cities."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   33.0,
+   124.5,
+   38.7,
+   131.9
+  ]
+ ],
+ "countries": [
+  "KOR"
+ ],
+ "sample": [
+  37.5831,
+  127.05274
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://portal.esrikr.com/arcgis/rest/services/MOIS_KR_Buildings_v2/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=objectid,building_id,building_name,bdtyp_cd,gro_flo_co,und_flo_co,street_name,house_number&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "gro_flo_co": "*!0"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "building_id",
+    "name": "building_name",
+    "levels": "gro_flo_co",
+    "levels_underground": "und_flo_co",
+    "type": "bdtyp_cd",
+    "street": "street_name",
+    "housenumber": "house_number"
+   },
+   "codes": {
+    "type": [
+     [
+      "01001|01002",
+      "house"
+     ],
+     [
+      "01003|02001|02003|02004",
+      "apartments"
+     ],
+     [
+      "02002",
+      "terrace"
+     ],
+     [
+      "03*|04*",
+      "commercial"
+     ],
+     [
+      "05*",
+      "civic"
+     ],
+     [
+      "06*",
+      "civic"
+     ],
+     [
+      "07*",
+      "retail"
+     ],
+     [
+      "08*",
+      "transportation"
+     ],
+     [
+      "09*",
+      "hospital"
+     ],
+     [
+      "10*",
+      "school"
+     ],
+     [
+      "14*",
+      "office"
+     ],
+     [
+      "15*",
+      "hotel"
+     ],
+     [
+      "17*",
+      "industrial"
+     ],
+     [
+      "18*",
+      "warehouse"
+     ],
+     [
+      "20*",
+      "garage"
+     ],
+     [
+      "21*",
+      "farm_auxiliary"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {},
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "building_id",
+    "name": "building_name",
+    "type": "bdtyp_cd",
+    "street": "street_name",
+    "housenumber": "house_number"
+   },
+   "codes": {
+    "type": [
+     [
+      "01001|01002",
+      "house"
+     ],
+     [
+      "01003|02001|02003|02004",
+      "apartments"
+     ],
+     [
+      "02002",
+      "terrace"
+     ],
+     [
+      "03*|04*",
+      "commercial"
+     ],
+     [
+      "05*|06*",
+      "civic"
+     ],
+     [
+      "07*",
+      "retail"
+     ],
+     [
+      "08*",
+      "transportation"
+     ],
+     [
+      "09*",
+      "hospital"
+     ],
+     [
+      "10*",
+      "school"
+     ],
+     [
+      "14*",
+      "office"
+     ],
+     [
+      "15*",
+      "hotel"
+     ],
+     [
+      "17*",
+      "industrial"
+     ],
+     [
+      "18*",
+      "warehouse"
+     ],
+     [
+      "20*",
+      "garage"
+     ],
+     [
+      "21*",
+      "farm_auxiliary"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

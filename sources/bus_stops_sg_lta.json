@@ -1,0 +1,49 @@
+{
+ "id": "bus_stops_sg_lta",
+ "name": "LTA bus stops (Singapore)",
+ "license": "Singapore Open Data Licence (Land Transport Authority / data.gov.sg, served via ArcGIS Online)",
+ "notes": [
+  "LTA official bus stop locations across Singapore (https://services5.arcgis.com/XqaKEQIgV03geG0E/arcgis/rest/services/Bus_Stop/FeatureServer/2, GeoJSON in EPSG:4326, keyless)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   1.15,
+   103.6,
+   1.48,
+   104.1
+  ]
+ ],
+ "countries": [
+  "SGP"
+ ],
+ "sample": [
+  1.29812,
+  103.84017
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services5.arcgis.com/XqaKEQIgV03geG0E/arcgis/rest/services/Bus_Stop/FeatureServer/2/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=FID,BUS_STOP_N&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "BUS_STOP_N": "*"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "bus_stop"
+   },
+   "attrs": {
+    "ref": "BUS_STOP_N"
+   }
+  }
+ ]
+}
