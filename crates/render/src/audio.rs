@@ -281,8 +281,8 @@ pub fn stereo_pan(source: [f64; 3], eye: [f64; 3], yaw_deg: f64) -> f32 {
     (dot_right * ramp * 0.85).clamp(-1.0, 1.0) as f32
 }
 
-/// surface- and locomotion-aware footstep cue name for a moving body
-pub fn step_cue(map: &map::schema::Map, p: [f64; 2], indoor: bool, mode: sim::body::Mode, wet: f64) -> &'static str {
+/// surface- and locomotion-aware footstep cue name for a moving body (surface from `sim.senses.surfaces.at`)
+pub fn step_cue(surface: &str, indoor: bool, mode: sim::body::Mode, wet: f64) -> &'static str {
     match mode {
         sim::body::Mode::Swim => return "splash",
         sim::body::Mode::Climb { .. } => return "climb",
@@ -294,12 +294,10 @@ pub fn step_cue(map: &map::schema::Map, p: [f64; 2], indoor: bool, mode: sim::bo
     if wet > 0.25 {
         return "step_wet";
     }
-    let soft = map.surfaces.iter().any(|s| {
-        matches!(
-            s.kind.as_str(),
-            "grass" | "soil" | "park" | "garden" | "meadow" | "wood" | "forest" | "sand" | "mud" | "lawn" | "verge" | "shrub" | "turf" | "dirt"
-        ) && inside(&s.rings, p)
-    });
+    let soft = matches!(
+        surface,
+        "grass" | "soil" | "park" | "garden" | "meadow" | "wood" | "forest" | "sand" | "mud" | "lawn" | "verge" | "shrub" | "turf" | "dirt"
+    );
     if soft { "step_soft" } else { "step" }
 }
 
@@ -699,18 +697,13 @@ mod tests {
     fn surface_step_and_wildlife_ambience() {
         map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
         let a: AudioDef = map::defs::load("render/audio").expect("audio.toml loads");
-        let mut m = map::schema::Map::default();
-        m.surfaces.push(map::schema::Surface {
-            kind: "grass".into(),
-            rings: vec![vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]]],
-            ..Default::default()
-        });
-        assert_eq!(step_cue(&m, [5.0, 5.0], false, sim::body::Mode::Ground, 0.0), "step_soft");
-        assert_eq!(step_cue(&m, [20.0, 20.0], false, sim::body::Mode::Ground, 0.0), "step");
-        assert_eq!(step_cue(&m, [20.0, 20.0], true, sim::body::Mode::Ground, 0.0), "step_indoor");
-        assert_eq!(step_cue(&m, [20.0, 20.0], false, sim::body::Mode::Ground, 0.5), "step_wet");
-        assert_eq!(step_cue(&m, [5.0, 5.0], false, sim::body::Mode::Swim, 0.0), "splash");
-        assert_eq!(step_cue(&m, [5.0, 5.0], false, sim::body::Mode::Climb { solid: 0, normal: [1.0, 0.0], up: true }, 0.0), "climb");
+        assert_eq!(step_cue("grass", false, sim::body::Mode::Ground, 0.0), "step_soft");
+        assert_eq!(step_cue("asphalt", false, sim::body::Mode::Ground, 0.0), "step");
+        assert_eq!(step_cue("", false, sim::body::Mode::Ground, 0.0), "step");
+        assert_eq!(step_cue("asphalt", true, sim::body::Mode::Ground, 0.0), "step_indoor");
+        assert_eq!(step_cue("asphalt", false, sim::body::Mode::Ground, 0.5), "step_wet");
+        assert_eq!(step_cue("grass", false, sim::body::Mode::Swim, 0.0), "splash");
+        assert_eq!(step_cue("grass", false, sim::body::Mode::Climb { solid: 0, normal: [1.0, 0.0], up: true }, 0.0), "climb");
 
         assert_eq!(wildlife_ambient(20.0, 0.0, 1.6, false, &a.ambient).map(|x| x.0), Some("bird"));
         assert_eq!(wildlife_ambient(-10.0, 0.0, 1.6, false, &a.ambient).map(|x| x.0), Some("cricket"));

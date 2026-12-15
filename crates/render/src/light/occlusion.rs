@@ -8,7 +8,39 @@ use render_kit::Mesh;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{AtomicU32, Ordering};
+
+/// fast non-cryptographic hasher for integer spatial keys
+#[derive(Default)]
+struct FxHasher(u64);
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ b as u64).wrapping_mul(0x517cc1b727220a95);
+        }
+    }
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0.rotate_left(5) ^ i as u64).wrapping_mul(0x517cc1b727220a95);
+    }
+    #[inline]
+    fn write_i32(&mut self, i: i32) {
+        self.write_u32(i as u32);
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517cc1b727220a95);
+    }
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -70,35 +102,37 @@ pub fn raster(solids: &[&Mesh], cell: f64) -> Option<Raster> {
     let min_ord = to_ord(f32::MIN);
     let atomic_z: Vec<AtomicU32> = (0..nx * ny).map(|_| AtomicU32::new(min_ord)).collect();
     solids.par_iter().for_each(|m| {
-        for t in m.positions.chunks_exact(3) {
-            let [a, b, c] = [t[0], t[1], t[2]].map(|p| p.map(|v| v as f64));
-            let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-            let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-            let bc = [c[0] - b[0], c[1] - b[1], c[2] - b[2]];
-            let max_len2 = (ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2])
-                .max(ac[0] * ac[0] + ac[1] * ac[1] + ac[2] * ac[2])
-                .max(bc[0] * bc[0] + bc[1] * bc[1] + bc[2] * bc[2]);
-            let n = (max_len2.sqrt() / step).ceil().max(1.0) as usize;
-            let inv_n = 1.0 / n as f64;
-            let dab = [ab[0] * inv_n, ab[1] * inv_n, ab[2] * inv_n];
-            let dac = [ac[0] * inv_n, ac[1] * inv_n, ac[2] * inv_n];
-            for i in 0..=n {
-                let bx = a[0] + i as f64 * dab[0];
-                let by = a[1] + i as f64 * dab[1];
-                let bz = a[2] + i as f64 * dab[2];
-                for j in 0..=n - i {
-                    let px = bx + j as f64 * dac[0];
-                    let py = by + j as f64 * dac[1];
-                    let ord = to_ord((bz + j as f64 * dac[2]) as f32);
-                    let ci = (((px - x0) * inv_cell) as usize).min(nx - 1);
-                    let cj = (((py - y0) * inv_cell) as usize).min(ny - 1);
-                    let slot = &atomic_z[cj * nx + ci];
-                    if ord > slot.load(Ordering::Relaxed) {
-                        slot.fetch_max(ord, Ordering::Relaxed);
+        m.positions.par_chunks(3 * 4096).for_each(|chunk| {
+            for t in chunk.chunks_exact(3) {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|p| p.map(|v| v as f64));
+                let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                let bc = [c[0] - b[0], c[1] - b[1], c[2] - b[2]];
+                let max_len2 = (ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2])
+                    .max(ac[0] * ac[0] + ac[1] * ac[1] + ac[2] * ac[2])
+                    .max(bc[0] * bc[0] + bc[1] * bc[1] + bc[2] * bc[2]);
+                let n = (max_len2.sqrt() / step).ceil().max(1.0) as usize;
+                let inv_n = 1.0 / n as f64;
+                let dab = [ab[0] * inv_n, ab[1] * inv_n, ab[2] * inv_n];
+                let dac = [ac[0] * inv_n, ac[1] * inv_n, ac[2] * inv_n];
+                for i in 0..=n {
+                    let bx = a[0] + i as f64 * dab[0];
+                    let by = a[1] + i as f64 * dab[1];
+                    let bz = a[2] + i as f64 * dab[2];
+                    for j in 0..=n - i {
+                        let px = bx + j as f64 * dac[0];
+                        let py = by + j as f64 * dac[1];
+                        let ord = to_ord((bz + j as f64 * dac[2]) as f32);
+                        let ci = (((px - x0) * inv_cell) as usize).min(nx - 1);
+                        let cj = (((py - y0) * inv_cell) as usize).min(ny - 1);
+                        let slot = &atomic_z[cj * nx + ci];
+                        if ord > slot.load(Ordering::Relaxed) {
+                            slot.fetch_max(ord, Ordering::Relaxed);
+                        }
                     }
                 }
             }
-        }
+        });
     });
     let z: Vec<f32> = atomic_z.into_iter().map(|a| from_ord(a.into_inner())).collect();
     Some(Raster { x0, y0, cell, nx, ny, z, top })
@@ -168,22 +202,59 @@ pub fn bake(meshes: &[&Mesh], solid: &[bool], d: &OcclusionDef) -> Vec<Vec<f32>>
     let Some(r) = raster(&solids, d.cell) else {
         return meshes.iter().map(|m| vec![1.0; m.positions.len()]).collect();
     };
-    // the cell of the position and the direction of the normal
-    type Key = ([i64; 3], [i64; 3]);
+    // compact 16-byte key: cell coordinates (i32 x 3) and quantized normal (26 directions packed into 1 u32)
+    type Key = [i32; 4];
+    let inv_cell = 1.0 / d.cell;
     let key = |p: &[f32; 3], n: &[f32; 3]| -> Key {
-        let c = |v: f32| (v as f64 / d.cell).floor() as i64;
-        // normals to the nearest of 26 directions (each axis -1, 0 or 1)
-        let q = |v: f32| (v as f64 * 2.0).round().clamp(-1.0, 1.0) as i64;
-        (p.map(c), n.map(q))
+        let c = |v: f32| (v as f64 * inv_cell).floor() as i32;
+        let q = |v: f32| ((v as f64 * 2.0).round().clamp(-1.0, 1.0) as i32) + 1;
+        let nq = q(n[0]) | (q(n[1]) << 2) | (q(n[2]) << 4);
+        [c(p[0]), c(p[1]), c(p[2]), nq]
     };
-    let mut keys: HashMap<Key, ([f64; 3], [f64; 3])> = HashMap::new();
-    for m in meshes {
-        for (p, n) in m.positions.iter().zip(&m.normals) {
-            keys.entry(key(p, n)).or_insert_with(|| (p.map(|v| v as f64), n.map(|v| v as f64)));
+    // gather unique (cell, normal) keys in parallel across meshes and large mesh slices
+    let locals: Vec<FastMap<Key, ([f64; 3], [f64; 3])>> = meshes
+        .par_iter()
+        .flat_map_iter(|m| m.positions.chunks(65_536).zip(m.normals.chunks(65_536)))
+        .collect::<Vec<_>>()
+        .into_par_iter()
+        .map(|(ps, ns)| {
+            let mut local: FastMap<Key, ([f64; 3], [f64; 3])> = FastMap::default();
+            for (p, n) in ps.iter().zip(ns) {
+                local.entry(key(p, n)).or_insert_with(|| (p.map(|v| v as f64), n.map(|v| v as f64)));
+            }
+            local
+        })
+        .collect();
+    let mut keys: FastMap<Key, ([f64; 3], [f64; 3])> = FastMap::with_capacity_and_hasher(locals.iter().map(|m| m.len()).sum::<usize>().min(500_000), Default::default());
+    for local in locals {
+        for (k, v) in local {
+            keys.entry(k).or_insert(v);
         }
     }
     let rays = hemisphere_rays(d);
     let list: Vec<(Key, ([f64; 3], [f64; 3]))> = keys.into_iter().collect();
-    let seen: HashMap<Key, f32> = list.par_iter().map(|(k, (p, n))| (*k, sky_seen(&r, *p, *n, d, &rays) as f32)).collect();
-    meshes.iter().map(|m| m.positions.iter().zip(&m.normals).map(|(p, n)| seen[&key(p, n)]).collect()).collect()
+    let results: Vec<(Key, f32)> = list.par_iter().map(|(k, (p, n))| (*k, sky_seen(&r, *p, *n, d, &rays) as f32)).collect();
+    let mut seen: FastMap<Key, f32> = FastMap::with_capacity_and_hasher(results.len(), Default::default());
+    for (k, v) in results {
+        seen.insert(k, v);
+    }
+    meshes
+        .par_iter()
+        .map(|m| {
+            if m.positions.len() >= 65_536 {
+                let mut out = vec![0.0f32; m.positions.len()];
+                out.par_chunks_mut(65_536)
+                    .zip(m.positions.par_chunks(65_536))
+                    .zip(m.normals.par_chunks(65_536))
+                    .for_each(|((dst, ps), ns)| {
+                        for ((slot, p), n) in dst.iter_mut().zip(ps).zip(ns) {
+                            *slot = seen[&key(p, n)];
+                        }
+                    });
+                out
+            } else {
+                m.positions.iter().zip(&m.normals).map(|(p, n)| seen[&key(p, n)]).collect()
+            }
+        })
+        .collect()
 }

@@ -5,14 +5,16 @@
 
 use crate::plane::{dir, open_ring, triangulate};
 use crate::{Grid, Mesh, Paint, Piece, Pt, P3};
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 /// a face whose normal is at least this upright receives sloped-grain UV projection (up to ~81 deg)
 const ROOF_NZ: f32 = 0.15;
 
 #[derive(Default)]
 pub struct Builder {
-    meshes: BTreeMap<String, Mesh>,
+    meshes: Vec<(String, Mesh)>,
+    index: HashMap<String, usize>,
+    last: usize,
     ground: Option<Grid>,
     /// None: draped over the ground; Some(z): lifted whole by z
     lift: Option<f64>,
@@ -22,7 +24,24 @@ pub struct Builder {
 
 impl Builder {
     pub fn new(ground: Option<Grid>) -> Builder {
-        Builder { meshes: BTreeMap::new(), ground, lift: None, smooth: false }
+        Builder { meshes: Vec::new(), index: HashMap::new(), last: 0, ground, lift: None, smooth: false }
+    }
+
+    #[inline]
+    fn mesh_idx(&mut self, material: &str) -> usize {
+        if self.meshes.get(self.last).is_some_and(|(k, _)| k == material) {
+            return self.last;
+        }
+        if let Some(&i) = self.index.get(material) {
+            self.last = i;
+            return i;
+        }
+        let i = self.meshes.len();
+        let owned = material.to_string();
+        self.meshes.push((owned.clone(), Mesh::default()));
+        self.index.insert(owned, i);
+        self.last = i;
+        i
     }
 
     pub fn ground(&self) -> Option<&Grid> {
@@ -43,12 +62,15 @@ impl Builder {
 
     /// a piece built elsewhere, as it is (already placed), added to its material's mesh
     pub fn add(&mut self, mut piece: Piece) {
-        self.meshes.entry(piece.material.clone()).or_default().append(&mut piece.mesh);
+        let i = self.mesh_idx(&piece.material);
+        self.meshes[i].1.append(&mut piece.mesh);
     }
 
-    /// the pieces built, one per material
+    /// the pieces built, one per material (sorted by material for deterministic output)
     pub fn finish(self) -> Vec<Piece> {
-        self.meshes.into_iter().filter(|(_, m)| !m.is_empty()).map(|(material, mesh)| Piece { mesh, material }).collect()
+        let mut out: Vec<Piece> = self.meshes.into_iter().filter(|(_, m)| !m.is_empty()).map(|(material, mesh)| Piece { mesh, material }).collect();
+        out.sort_by(|a, b| a.material.cmp(&b.material));
+        out
     }
 
     /// a triangle, set on the ground
@@ -58,13 +80,17 @@ impl Builder {
 
     /// a triangle with explicit per-corner normals (smooth shading), set on the ground
     pub fn tri_n(&mut self, a: P3, b: P3, c: P3, normals: Option<[P3; 3]>, paint: &Paint) {
-        let mesh = self.meshes.entry(paint.material.clone()).or_default();
+        let idx = self.mesh_idx(&paint.material);
+        let lift = self.lift;
+        let smooth = self.smooth;
+        let ground = &self.ground;
+        let mesh = &mut self.meshes[idx].1;
         let col = paint.colour;
         let from = mesh.wear.len();
-        match (&self.ground, self.lift) {
+        match (ground, lift) {
             (None, _) => mesh.push_n(a, b, c, normals, col),
             (Some(_), Some(dz)) => mesh.push_n([a[0], a[1], a[2] + dz], [b[0], b[1], b[2] + dz], [c[0], c[1], c[2] + dz], normals, col),
-            (Some(g), None) if self.smooth => g.drape(a, b, c, &mut |p, q, r| mesh.push_n(p, q, r, Some([g.normal([p[0], p[1]]), g.normal([q[0], q[1]]), g.normal([r[0], r[1]])]), col)),
+            (Some(g), None) if smooth => g.drape(a, b, c, &mut |p, q, r| mesh.push_n(p, q, r, Some([g.normal([p[0], p[1]]), g.normal([q[0], q[1]]), g.normal([r[0], r[1]])]), col)),
             (Some(g), None) => g.drape(a, b, c, &mut |p, q, r| mesh.push_n(p, q, r, normals, col)),
         }
         if let Some(g) = paint.grain {

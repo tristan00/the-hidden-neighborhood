@@ -1,7 +1,7 @@
 //! Flat geometry the drawn things share: rings grouped into polygons, areas, point in rings,
 //! distances to lines, convex clipping, a ring grown outward, a convex hull, triangulation.
 
-use crate::{Pt, P3};
+use crate::Pt;
 
 /// rings of a multipolygon grouped into polygons: each outline (counter-clockwise) with the holes
 /// that follow it (clockwise)
@@ -97,23 +97,6 @@ pub fn clip(poly: &[Pt], f: &dyn Fn(Pt) -> f64) -> Vec<Pt> {
         if (fp >= 0.0) != (fq >= 0.0) {
             let u = fp / (fp - fq);
             out.push([p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u]);
-        }
-    }
-    out
-}
-
-/// the part of a convex polygon in space where f >= 0
-pub fn clip3(poly: &[P3], f: &dyn Fn(P3) -> f64) -> Vec<P3> {
-    let mut out = vec![];
-    for k in 0..poly.len() {
-        let (p, q) = (poly[k], poly[(k + 1) % poly.len()]);
-        let (fp, fq) = (f(p), f(q));
-        if fp >= 0.0 {
-            out.push(p);
-        }
-        if (fp >= 0.0) != (fq >= 0.0) {
-            let u = fp / (fp - fq);
-            out.push([p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u, p[2] + (q[2] - p[2]) * u]);
         }
     }
     out

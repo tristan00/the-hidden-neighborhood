@@ -110,17 +110,23 @@ pub fn update(
     let pulse = (0.5 + 0.5 * (now * 6.0).sin()) as f32;
     for (mut n, mut bg, Bar(k)) in &mut bars {
         let share = v[*k].1.clamp(0.0, 1.0);
-        n.width = Val::Px((share * d.bar_px[0]) as f32);
+        let want_w = Val::Px((share * d.bar_px[0]) as f32);
+        if n.width != want_w {
+            n.width = want_w;
+        }
         let base = d.bar_colours[*k];
-        if share < 0.25 {
+        let want_col = if share < 0.25 {
             let mix = 0.45 * pulse;
-            bg.0 = Color::srgb(
+            Color::srgb(
                 (base[0] as f32 / 255.0) * (1.0 - mix) + mix,
                 (base[1] as f32 / 255.0) * (1.0 - mix) + mix * 0.2,
                 (base[2] as f32 / 255.0) * (1.0 - mix) + mix * 0.2,
-            );
+            )
         } else {
-            bg.0 = Color::srgb_u8(base[0], base[1], base[2]);
+            Color::srgb_u8(base[0], base[1], base[2])
+        };
+        if bg.0 != want_col {
+            bg.0 = want_col;
         }
     }
     for (mut t, BarPct(k)) in &mut pcts {
@@ -245,8 +251,10 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
         g.circle(Isometry3d::new(to_bevy([p[0], p[1], z + d.cue_lift]), flat), r as f32, Color::srgb_u8(c[0], c[1], c[2]));
     };
     let reach2 = d.cue_reach * d.cue_reach;
+    let smell2 = me.body.t.smell * me.body.t.smell;
     let mark_reach = me.body.t.smell.max(d.mark_reach);
     let mark_reach2 = mark_reach * mark_reach;
+    let seat_reach2 = d.seat_reach * d.seat_reach;
     let act_things = &sim::act::def().thing;
     let mut smelled_food: Vec<(f64, [f64; 2], f64)> = vec![];
     for t in &s.things {
@@ -257,7 +265,7 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
             ring(&mut gizmos, t.p, t.z.max(ground(t.p)), d.cue_ring, d.cue_dropped);
         } else if (t.food > 0 || t.tipped) && d2 <= reach2 {
             ring(&mut gizmos, t.p, t.z.max(ground(t.p)), d.cue_ring, d.cue_use);
-        } else if t.food > 0 && me.body.t.smell > 0.0 {
+        } else if t.food > 0 && smell2 > 0.0 && d2 <= smell2 {
             if let Some(td) = act_things.get(&t.kind) {
                 if !td.food.is_empty()
                     && me.body.t.diet.iter().any(|x| x == &td.food)
@@ -286,35 +294,41 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
     }
     let now = s.now();
     for m in &s.marks {
-        let strength = m.strength(now);
         let dx = m.p[0] - me.body.p[0];
         let dy = m.p[1] - me.body.p[1];
-        if strength <= 0.0 || dx * dx + dy * dy > mark_reach2 {
+        if dx * dx + dy * dy > mark_reach2 {
+            continue;
+        }
+        let strength = m.strength(now);
+        if strength <= 0.0 {
             continue;
         }
         let colour = if me.kingdom == Some(m.kingdom) { d.cue_mark_ally } else { d.cue_mark_rival };
         ring(&mut gizmos, m.p, ground(m.p), d.mark_ring * strength, colour);
     }
     for k in 0..s.kingdoms.len() {
+        let Some(seat) = sim::kingdom::seat_of(&s.layer, k) else { continue };
+        let dx = seat[0] - me.body.p[0];
+        let dy = seat[1] - me.body.p[1];
+        if dx * dx + dy * dy > seat_reach2 {
+            continue;
+        }
         let is_mine = me.kingdom == Some(k);
         let contested = sim::kingdom::seat_contested(s, k).is_some();
         if !is_mine && !contested && s.kingdoms[k].stash == 0 {
             continue;
         }
-        let Some(seat) = sim::kingdom::seat_of(&s.layer, k) else { continue };
-        if (seat[0] - me.body.p[0]).hypot(seat[1] - me.body.p[1]) <= d.seat_reach {
-            let colour = if contested {
-                d.cue_seat_contested
-            } else if is_mine {
-                d.cue_seat_ally
-            } else {
-                d.cue_seat_rival
-            };
-            let z = ground(seat);
-            ring(&mut gizmos, seat, z, d.seat_ring, colour);
-            if contested {
-                ring(&mut gizmos, seat, z, d.seat_ring * 1.35, colour);
-            }
+        let colour = if contested {
+            d.cue_seat_contested
+        } else if is_mine {
+            d.cue_seat_ally
+        } else {
+            d.cue_seat_rival
+        };
+        let z = ground(seat);
+        ring(&mut gizmos, seat, z, d.seat_ring, colour);
+        if contested {
+            ring(&mut gizmos, seat, z, d.seat_ring * 1.35, colour);
         }
     }
     for o in s.agents.iter().filter(|o| o.present && o.id != me.id) {

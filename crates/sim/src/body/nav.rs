@@ -51,6 +51,7 @@ pub struct Nav {
     parent: Vec<u32>,
     stamp: Vec<u32>,
     gen: u32,
+    open: BinaryHeap<Open>,
 }
 
 #[derive(PartialEq)]
@@ -74,7 +75,7 @@ impl Nav {
         let side = ((half * 2.0) / cell).ceil() as usize;
         let n = [side, side];
         let len = side * side;
-        let mut nav = Nav { cell, origin, n, top: vec![0.0; len], grip: vec![0; len], gap: vec![f32::INFINITY; len], flags: vec![0; len], grips: vec!["none".into()], g: vec![0.0; len], parent: vec![0; len], stamp: vec![0; len], gen: 0 };
+        let mut nav = Nav { cell, origin, n, top: vec![0.0; len], grip: vec![0; len], gap: vec![f32::INFINITY; len], flags: vec![0; len], grips: vec!["none".into()], g: vec![0.0; len], parent: vec![0; len], stamp: vec![0; len], gen: 0, open: BinaryHeap::new() };
         for s in &w.list {
             let gi = match nav.grips.iter().position(|g| *g == s.grip) {
                 Some(i) => i,
@@ -345,18 +346,21 @@ impl Nav {
             self.gen = 1;
         }
         let gen = self.gen;
-        let mut open = BinaryHeap::new();
-        let (tx, ty) = ((t % self.n[0]) as f32, (t / self.n[0]) as f32);
-        let h = |c: usize| {
-            let (dx, dy) = (((c % self.n[0]) as f32 - tx).abs(), ((c / self.n[0]) as f32 - ty).abs());
+        let mut open = std::mem::take(&mut self.open);
+        open.clear();
+        let nx_u = self.n[0];
+        let nx = nx_u as i64;
+        let ny = self.n[1] as i64;
+        let (tx, ty) = ((t % nx_u) as f32, (t / nx_u) as f32);
+        let h_xy = |x: f32, y: f32| {
+            let (dx, dy) = ((x - tx).abs(), (y - ty).abs());
             dx.max(dy) + (std::f32::consts::SQRT_2 - 1.0) * dx.min(dy)
         };
         self.stamp[s] = gen;
         self.g[s] = 0.0;
         self.parent[s] = s as u32;
-        open.push(Open(h(s), 0.0, s as u32));
+        open.push(Open(h_xy((s % nx_u) as f32, (s / nx_u) as f32), 0.0, s as u32));
         let mut expanded = 0;
-        let nx = self.n[0] as i64;
         while let Some(Open(_, cur_g, c)) = open.pop() {
             let c = c as usize;
             if cur_g > self.g[c] {
@@ -367,31 +371,47 @@ impl Nav {
             }
             expanded += 1;
             if expanded > d.max_nodes {
+                self.open = open;
                 return None;
             }
-            let (ci, cj) = ((c % self.n[0]) as i64, (c / self.n[0]) as i64);
-            for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            let (ci, cj) = ((c % nx_u) as i64, (c / nx_u) as i64);
+            // evaluate the 4 cardinal neighbours once and reuse passability for diagonal corner checks
+            let mut card_ok = [false; 4];
+            let cardinals = [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)];
+            for (idx, &(di, dj)) in cardinals.iter().enumerate() {
                 let (i, j) = (ci + di, cj + dj);
-                if i < 0 || j < 0 || i >= nx || j >= self.n[1] as i64 {
+                if i < 0 || j < 0 || i >= nx || j >= ny {
                     continue;
                 }
                 let k = (j * nx + i) as usize;
                 let Some(cost) = self.cost_masked(b, gmask, d, k).or_else(|| self.on_top_masked(b, gmask, d, on_top, c, k)) else { continue };
-                let diag = di != 0 && dj != 0;
-                let pass = |x: usize| self.cost_masked(b, gmask, d, x).is_some() || self.on_top_masked(b, gmask, d, on_top, c, x).is_some();
-                if diag && (!pass((cj * nx + i) as usize) || !pass((j * nx + ci) as usize)) {
-                    continue;
-                }
-                let step = if diag { std::f32::consts::SQRT_2 } else { 1.0 } * cost;
-                let g = cur_g + step;
+                card_ok[idx] = true;
+                let g = cur_g + cost;
                 if self.stamp[k] != gen || g < self.g[k] {
                     self.stamp[k] = gen;
                     self.g[k] = g;
                     self.parent[k] = c as u32;
-                    open.push(Open(g + h(k), g, k as u32));
+                    open.push(Open(g + h_xy(i as f32, j as f32), g, k as u32));
+                }
+            }
+            let diagonals = [(1i64, 1i64, 0usize, 2usize), (1, -1, 0, 3), (-1, 1, 1, 2), (-1, -1, 1, 3)];
+            for &(di, dj, c1, c2) in &diagonals {
+                if !card_ok[c1] || !card_ok[c2] {
+                    continue;
+                }
+                let (i, j) = (ci + di, cj + dj);
+                let k = (j * nx + i) as usize;
+                let Some(cost) = self.cost_masked(b, gmask, d, k).or_else(|| self.on_top_masked(b, gmask, d, on_top, c, k)) else { continue };
+                let g = cur_g + std::f32::consts::SQRT_2 * cost;
+                if self.stamp[k] != gen || g < self.g[k] {
+                    self.stamp[k] = gen;
+                    self.g[k] = g;
+                    self.parent[k] = c as u32;
+                    open.push(Open(g + h_xy(i as f32, j as f32), g, k as u32));
                 }
             }
         }
+        self.open = open;
         if self.stamp[t] != gen {
             return None;
         }
@@ -411,7 +431,8 @@ impl Nav {
         let mut from = 0;
         let mut i = 1;
         while i < cells.len() {
-            if !self.plain_masked(b, gmask, d, self.centre(cells[from]), self.centre(cells[i])) {
+            let plain = !self.obstacle(b, cells[i]) && self.plain_masked(b, gmask, d, self.centre(cells[from]), self.centre(cells[i]));
+            if !plain {
                 out.push(self.centre(cells[i - 1]));
                 from = i - 1;
                 if self.obstacle(b, cells[i]) {
@@ -428,12 +449,32 @@ impl Nav {
 
     /// a straight walk with nothing to cross
     fn plain_masked(&self, b: &Body, gmask: u32, d: &NavDef, a: Pt, c: Pt) -> bool {
-        let k = (geom::dist(a, c) / (self.cell * 0.5)).ceil().max(1.0) as usize;
-        let side = geom::mul(geom::perp(geom::norm(geom::sub(c, a))), b.t.radius);
-        (0..=k).all(|i| {
-            let p = geom::lerp(a, c, i as f64 / k as f64);
-            [p, geom::add(p, side), geom::sub(p, side)].iter().all(|q| self.cell_at(*q).is_some_and(|x| self.cost_masked(b, gmask, d, x) == Some(1.0)))
-        })
+        let dx = c[0] - a[0];
+        let dy = c[1] - a[1];
+        let dist = dx.hypot(dy);
+        let k = (dist / (self.cell * 0.5)).ceil().max(1.0) as usize;
+        let inv_k = 1.0 / k as f64;
+        let (sx, sy) = if dist > 0.0 { (-dy / dist * b.t.radius, dx / dist * b.t.radius) } else { (0.0, 0.0) };
+        let inv_cell = 1.0 / self.cell;
+        let (ox, oy) = (self.origin[0], self.origin[1]);
+        let (nx, ny) = (self.n[0], self.n[1]);
+        let plain_pt = |px: f64, py: f64| -> bool {
+            let ci = ((px - ox) * inv_cell).floor();
+            let cj = ((py - oy) * inv_cell).floor();
+            if ci < 0.0 || cj < 0.0 || ci as usize >= nx || cj as usize >= ny {
+                return false;
+            }
+            self.cost_masked(b, gmask, d, cj as usize * nx + ci as usize) == Some(1.0)
+        };
+        for i in 0..=k {
+            let t = i as f64 * inv_k;
+            let px = a[0] + dx * t;
+            let py = a[1] + dy * t;
+            if !plain_pt(px, py) || !plain_pt(px + sx, py + sy) || !plain_pt(px - sx, py - sy) {
+                return false;
+            }
+        }
+        true
     }
 }
 

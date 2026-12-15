@@ -544,7 +544,8 @@ fn step(
             if play.step_clock >= interval {
                 play.step_clock -= interval;
                 let gain = defs.audio.step_gain.get(gait).copied().unwrap_or(0.5);
-                let cue = audio::step_cue(&play.rec.sim.map, b.p, b.indoor.is_some(), b.mode, conditions.weather.wet);
+                let surf = play.rec.sim.senses.surfaces.at(b.p);
+                let cue = audio::step_cue(surf, b.indoor.is_some(), b.mode, conditions.weather.wet);
                 sound.write(audio::Play::world(cue, gain));
             }
         } else {
@@ -575,7 +576,8 @@ fn step(
         let gain = (audio::attenuation(dist, defs.audio.ref_dist_m, hearing) * muffle * scale).clamp(0.0, 1.0);
         if gain > 0.01 {
             let cue = if is_step {
-                audio::step_cue(&play.rec.sim.map, noise.p, noise.indoor.is_some(), sim::body::Mode::Ground, conditions.weather.wet)
+                let surf = play.rec.sim.senses.surfaces.at(noise.p);
+                audio::step_cue(surf, noise.indoor.is_some(), sim::body::Mode::Ground, conditions.weather.wet)
             } else {
                 noise.cue
             };

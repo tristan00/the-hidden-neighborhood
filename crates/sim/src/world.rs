@@ -253,14 +253,21 @@ pub struct Sim {
     pub(crate) floor_cache: std::collections::HashMap<(usize, u32, u32), Option<crate::body::indoor::Floor>>,
     /// precomputed building doors and barrier gate midpoints for steering assist
     pub(crate) assist_pts: Vec<Pt>,
+    /// O(1) resolved ThingDef reference per thing index (eliminates repeated BTreeMap string lookups)
+    pub(crate) thing_defs: Vec<&'static act::ThingDef>,
+    /// precomputed seat point per kingdom
+    pub(crate) kingdom_seats: Vec<Option<Pt>>,
+    /// precomputed outer-ring bounding box `[min_x, min_y, max_x, max_y]` per kingdom
+    pub(crate) kingdom_bb: Vec<[f64; 4]>,
 }
 
 impl Sim {
     pub fn new(map: impl Into<Arc<Map>>, layer: GameLayer, spec: Spec) -> Result<Sim> {
         let map = map.into();
         let clock = Clock::new(&spec.start, map.meta.lat, map.meta.lon)?;
-        let mut things = vec![];
-        let mut sizes = vec![];
+        let mut things = Vec::with_capacity(layer.things.len());
+        let mut thing_defs = Vec::with_capacity(layer.things.len());
+        let mut sizes = Vec::with_capacity(layer.things.len());
         let mut home_things = vec![vec![]; layer.homes.len()];
         let mut water_things = vec![];
         for (idx, t) in layer.things.iter().enumerate() {
@@ -272,6 +279,7 @@ impl Sim {
             if k.water {
                 water_things.push(idx);
             }
+            thing_defs.push(k);
             things.push(ThingState { kind: t.kind.clone(), p: t.p, z: t.z, home: t.home, food: k.portions, lid: k.lid, tipped: false, mess: false, last_restock: i64::MIN });
         }
         let solids = Solids::from_map(&map, &layer, &sizes, body::def());
@@ -321,6 +329,17 @@ impl Sim {
                 assist_pts.extend(br.gates.iter().map(|g| geom::along(&br.line, (g.from + g.to) * 0.5).0));
             }
         }
+        let kingdom_seats: Vec<Option<Pt>> = (0..layer.kingdoms.len()).map(|k| kingdom::seat_of(&layer, k)).collect();
+        let kingdom_bb: Vec<[f64; 4]> = layer
+            .kingdoms
+            .iter()
+            .map(|kg| {
+                kg.rings.first().map_or([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |r| {
+                    let (lo, hi) = geom::bbox(r.iter());
+                    [lo[0], lo[1], hi[0], hi[1]]
+                })
+            })
+            .collect();
         let mut sim = Sim {
             map,
             layer,
@@ -354,6 +373,9 @@ impl Sim {
             building_interior,
             floor_cache: std::collections::HashMap::new(),
             assist_pts,
+            thing_defs,
+            kingdom_seats,
+            kingdom_bb,
         };
         sim.populate()?;
         sim.agent_index = Some(perceive::AgentIndex::build(&sim.agents, crate::senses::def().sight.reach_m));
@@ -614,13 +636,20 @@ impl Sim {
         let a = &mut self.agents[i];
         a.vitals.step(self.clock.dt, a.body.gait, at_den, true);
         a.mind.nerve = (a.mind.nerve + act::def().blow.regain * nerve_mult * self.clock.dt).min(1.0);
-        let mut notes = vec![];
-        for e in ev {
-            if let Event::Landed { hurt, drop } = e {
-                if *hurt > 0.0 {
-                    a.vitals.hurt(*hurt);
-                    notes.push(format!("{} landed from {drop:.1} m, hurt {hurt:.2}", a.name));
+        if !ev.is_empty() {
+            let mut notes = vec![];
+            for e in ev {
+                if let Event::Landed { hurt, drop } = e {
+                    if *hurt > 0.0 {
+                        self.agents[i].vitals.hurt(*hurt);
+                        if self.watch {
+                            notes.push(format!("{} landed from {drop:.1} m, hurt {hurt:.2}", self.agents[i].name));
+                        }
+                    }
                 }
+            }
+            for n in notes {
+                self.note(n);
             }
         }
         // the player pressing against something: auto-mount's clock, and a refusal when a jump at
@@ -633,15 +662,13 @@ impl Sim {
                     self.controls.blocked_at.get_or_insert(now);
                     let (s, b) = (self.solids.get(k), &self.agents[i].body);
                     if self.controls.blocked_at.is_some_and(|t| now - t >= act::def().controls.mount_s) && s.top - b.z > b.t.reach_top && !b.t.can_grip(&s.grip) {
-                        notes.push(format!("{} cannot get onto that: {:.1} m up, out of reach", self.agents[i].name, s.top - b.z));
+                        let msg = format!("{} cannot get onto that: {:.1} m up, out of reach", self.agents[i].name, s.top - b.z);
+                        self.note(msg);
                         self.controls.blocked_at = None;
                     }
                 }
                 None => self.controls.blocked_at = None,
             }
-        }
-        for n in notes {
-            self.note(n);
         }
         act::find_mess(self, i);
         self.cameras_see(i);
@@ -703,6 +730,9 @@ impl Sim {
     /// the cameras that see wild body i (in reach, inside the field, a clear line from the lens)
     /// tell their households (GAM261)
     fn cameras_see(&mut self, i: usize) {
+        if self.cameras.is_empty() {
+            return;
+        }
         let a = &self.agents[i];
         if !a.role.is_empty() || a.body.t.person || a.body.indoor.is_some() {
             return;
@@ -710,9 +740,9 @@ impl Sim {
         let (p, z) = (a.body.p, a.body.z + a.body.t.height * 0.5);
         let id = a.id;
         for c in &self.cameras {
-            let to = geom::sub(p, c.p);
             let Some(h) = c.home else { continue };
-            if geom::len(to) > c.range || geom::angle_gap(geom::yaw_of(to), geom::yaw_of(c.facing)).abs() > c.cone || self.solids.clear(c.p, c.z, p, z, None) <= 0.0 {
+            let to = geom::sub(p, c.p);
+            if to[0] * to[0] + to[1] * to[1] > c.range * c.range || geom::angle_gap(geom::yaw_of(to), geom::yaw_of(c.facing)).abs() > c.cone || self.solids.clear(c.p, c.z, p, z, None) <= 0.0 {
                 continue;
             }
             if !self.homes[h].seen.contains(&id) {

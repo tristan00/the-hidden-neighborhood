@@ -7,7 +7,6 @@ use crate::body::{Gait, Intent, Mode};
 use crate::geom::{self, Pt};
 use crate::kingdom;
 use crate::mind::Target;
-use crate::senses::Senses;
 use crate::world::{Noise, NoiseKind, Sim};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -447,15 +446,22 @@ fn reaches_height(b: &crate::body::Body, t: &crate::world::ThingState, d: &Thing
 fn reaches(sim: &Sim, i: usize, k: usize) -> bool {
     let b = &sim.agents[i].body;
     let t = &sim.things[k];
-    let d = &def().thing[&t.kind];
-    geom::dist(b.p, t.p) <= def().reach_m + d.radius + b.t.radius && reaches_height(b, t, d)
+    let d = sim.thing_defs[k];
+    let lim = def().reach_m + d.radius + b.t.radius;
+    let dx = b.p[0] - t.p[0];
+    let dy = b.p[1] - t.p[1];
+    dx * dx + dy * dy <= lim * lim && reaches_height(b, t, d)
 }
 
 fn nearest_thing(sim: &Sim, i: usize, f: impl Fn(&ThingDef) -> bool) -> Option<usize> {
-    (0..sim.things.len()).filter(|k| f(&def().thing[&sim.things[*k].kind]) && reaches(sim, i, *k)).min_by(|a, b| {
-        let p = sim.agents[i].body.p;
-        geom::dist(p, sim.things[*a].p).total_cmp(&geom::dist(p, sim.things[*b].p))
-    })
+    let p = sim.agents[i].body.p;
+    (0..sim.things.len())
+        .filter(|&k| f(sim.thing_defs[k]) && reaches(sim, i, k))
+        .min_by(|&a, &b| {
+            let da = (p[0] - sim.things[a].p[0]).powi(2) + (p[1] - sim.things[a].p[1]).powi(2);
+            let db = (p[0] - sim.things[b].p[0]).powi(2) + (p[1] - sim.things[b].p[1]).powi(2);
+            da.total_cmp(&db)
+        })
 }
 
 /// the lid strength this kind opens
@@ -467,47 +473,76 @@ fn opens(kind: &str) -> u8 {
 /// whether body i could get food out of thing k at all (lid it opens, or a bin it tips)
 fn can_get(sim: &Sim, i: usize, k: usize) -> bool {
     let t = &sim.things[k];
-    let d = &def().thing[&t.kind];
+    let d = sim.thing_defs[k];
     let b = &sim.agents[i].body;
     t.tipped || t.lid <= opens(&b.t.kind) || (d.tips && b.t.mass >= def().tip_kg)
 }
 
 fn nearest_drop(sim: &Sim, i: usize) -> Option<usize> {
     let b = &sim.agents[i].body;
+    let lim = def().reach_m + b.t.radius;
+    let lim2 = lim * lim;
     (0..sim.drops.len())
-        .filter(|&d| geom::dist(b.p, sim.drops[d].p) <= def().reach_m + b.t.radius)
-        .min_by(|a, b_idx| geom::dist(b.p, sim.drops[*a].p).total_cmp(&geom::dist(b.p, sim.drops[*b_idx].p)))
+        .filter_map(|d| {
+            let dx = b.p[0] - sim.drops[d].p[0];
+            let dy = b.p[1] - sim.drops[d].p[1];
+            let d2 = dx * dx + dy * dy;
+            (d2 <= lim2).then_some((d, d2))
+        })
+        .min_by(|a, b_idx| a.1.total_cmp(&b_idx.1))
+        .map(|(d, _)| d)
 }
 
 /// the nearest food target for body i: a thing it smells and can get into, a dropped morsel, or
 /// its kingdom's seat cache
 pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
     let a = &sim.agents[i];
+    let p = a.body.p;
+    let open_lim = a.body.t.smell;
+    let open_lim2 = open_lim * open_lim;
+    let closed_lim = open_lim * crate::senses::def().smell.indoor_share;
+    let closed_lim2 = closed_lim * closed_lim;
+    let open_cap = opens(&a.body.t.kind);
+    let can_tip_mass = a.body.t.mass >= def().tip_kg;
     let shunned = |k: usize| a.kingdom.is_some_and(|g| kingdom::is_shunned(sim, g, k));
-    let thing = (0..sim.things.len())
-        .filter(|k| {
-            let t = &sim.things[*k];
-            let d = &def().thing[&t.kind];
-            t.food > 0
-                && a.body.t.diet.iter().any(|x| *x == d.food)
-                && reaches_height(&a.body, t, d)
-                && Senses::smells(&a.body.t, a.body.p, t.p, t.lid > 0 && !t.tipped)
-                && can_get(sim, i, *k)
-                && !shunned(*k)
-        })
-        .map(|k| (geom::dist(a.body.p, sim.things[k].p), Target::Thing(k)))
-        .min_by(|x, y| x.0.total_cmp(&y.0));
-    let drop = (0..sim.drops.len())
-        .filter(|&d| {
-            let dr = &sim.drops[d];
-            a.body.t.diet.iter().any(|x| *x == dr.food) && Senses::smells(&a.body.t, a.body.p, dr.p, dr.muffled_for(a.kingdom))
-        })
-        .map(|d| (geom::dist(a.body.p, sim.drops[d].p), Target::Drop(d)))
-        .min_by(|x, y| x.0.total_cmp(&y.0));
-    match (thing, drop) {
-        (Some(t), Some(d)) => Some(if d.0 < t.0 { d.1 } else { t.1 }),
-        (Some(t), None) => Some(t.1),
-        (None, Some(d)) => Some(d.1),
+    let mut best_thing: Option<(f64, usize)> = None;
+    for (k, t) in sim.things.iter().enumerate() {
+        if t.food == 0 {
+            continue;
+        }
+        let dx = p[0] - t.p[0];
+        let dy = p[1] - t.p[1];
+        let d2 = dx * dx + dy * dy;
+        let lim2 = if t.lid > 0 && !t.tipped { closed_lim2 } else { open_lim2 };
+        if d2 > lim2 || best_thing.is_some_and(|(bd2, _)| d2 >= bd2) {
+            continue;
+        }
+        let d = sim.thing_defs[k];
+        if (t.tipped || t.lid <= open_cap || (d.tips && can_tip_mass))
+            && a.body.t.diet.iter().any(|x| *x == d.food)
+            && reaches_height(&a.body, t, d)
+            && !shunned(k)
+        {
+            best_thing = Some((d2, k));
+        }
+    }
+    let mut best_drop: Option<(f64, usize)> = None;
+    for (idx, dr) in sim.drops.iter().enumerate() {
+        let dx = p[0] - dr.p[0];
+        let dy = p[1] - dr.p[1];
+        let d2 = dx * dx + dy * dy;
+        let lim2 = if dr.muffled_for(a.kingdom) { closed_lim2 } else { open_lim2 };
+        if d2 > lim2 || best_drop.is_some_and(|(bd2, _)| d2 >= bd2) {
+            continue;
+        }
+        if a.body.t.diet.iter().any(|x| *x == dr.food) {
+            best_drop = Some((d2, idx));
+        }
+    }
+    match (best_thing, best_drop) {
+        (Some((td2, tk)), Some((dd2, dk))) => Some(if dd2 < td2 { Target::Drop(dk) } else { Target::Thing(tk) }),
+        (Some((_, tk)), None) => Some(Target::Thing(tk)),
+        (None, Some((_, dk))) => Some(Target::Drop(dk)),
         (None, None) => a.kingdom.and_then(|k| sim.kingdoms.get(k)).filter(|s| s.stash > 0).map(|_| Target::Stash),
     }
 }

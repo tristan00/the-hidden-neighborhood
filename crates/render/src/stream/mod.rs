@@ -138,68 +138,177 @@ pub fn chunks(pieces: &[Piece], defs: &Defs, chunked: bool) -> Result<Vec<Chunk>
     }
     let meshes: Vec<&Tris> = pieces.iter().map(|p| &p.mesh).collect();
     let sky = occlusion::bake(&meshes, &solid, &defs.light.occlusion);
-    let size = defs.stream.chunk;
-    let mut out: BTreeMap<(usize, i64, i64), Chunk> = BTreeMap::new();
-    for ((p, &row_id), sky) in pieces.iter().zip(&row_ids).zip(&sky) {
-        let m = &p.mesh;
-        for t in 0..m.triangles() {
-            let v = [3 * t, 3 * t + 1, 3 * t + 2];
-            let p0 = m.positions[v[0]];
-            let p1 = m.positions[v[1]];
-            let p2 = m.positions[v[2]];
-            let cx = (p0[0] as f64 + p1[0] as f64 + p2[0] as f64) / 3.0;
-            let cy = (p0[1] as f64 + p1[1] as f64 + p2[1] as f64) / 3.0;
-            let wide = ((p0[0] - p1[0]).abs() as f64 > size)
-                || ((p0[1] - p1[1]).abs() as f64 > size)
-                || ((p1[0] - p2[0]).abs() as f64 > size)
-                || ((p1[1] - p2[1]).abs() as f64 > size)
-                || ((p2[0] - p0[0]).abs() as f64 > size)
-                || ((p2[1] - p0[1]).abs() as f64 > size);
-            let (i, j) = if chunked && !wide { ((cx / size).floor() as i64, (cy / size).floor() as i64) } else { (i64::MIN, i64::MIN) };
-            let centre = if i != i64::MIN { [(i as f64 + 0.5) * size, (j as f64 + 0.5) * size, 0.0] } else { [0.0; 3] };
-            let ch = out.entry((row_id, i, j)).or_insert_with(|| Chunk { row: row_names[row_id].clone(), centre, tris: Tris::default(), sky: vec![] });
-            for &k in &v {
-                let q = m.positions[k];
-                ch.tris.positions.push([(q[0] as f64 - centre[0]) as f32, (q[1] as f64 - centre[1]) as f32, q[2]]);
-                ch.tris.normals.push(m.normals[k]);
-                ch.tris.uvs.push(m.uvs[k]);
-                ch.tris.colours.push(m.colours[k]);
-                ch.tris.wear.push(m.wear[k]);
-                ch.sky.push(sky[k]);
-            }
+    let n_rows = row_names.len();
+    if !chunked {
+        // offline frames: one chunk per material row at the origin — bulk-copy without per-triangle map lookups
+        let mut counts = vec![0usize; n_rows];
+        for (p, &row_id) in pieces.iter().zip(&row_ids) {
+            counts[row_id] += p.mesh.positions.len();
         }
+        let mut out: Vec<Chunk> = row_names
+            .into_iter()
+            .zip(&counts)
+            .map(|(row, &n)| Chunk {
+                row,
+                centre: [0.0; 3],
+                tris: Tris {
+                    positions: Vec::with_capacity(n),
+                    normals: Vec::with_capacity(n),
+                    uvs: Vec::with_capacity(n),
+                    colours: Vec::with_capacity(n),
+                    wear: Vec::with_capacity(n),
+                },
+                sky: Vec::with_capacity(n),
+            })
+            .collect();
+        for ((p, &row_id), s) in pieces.iter().zip(&row_ids).zip(&sky) {
+            let m = &p.mesh;
+            let ch = &mut out[row_id];
+            ch.tris.positions.extend_from_slice(&m.positions);
+            ch.tris.normals.extend_from_slice(&m.normals);
+            ch.tris.uvs.extend_from_slice(&m.uvs);
+            ch.tris.colours.extend_from_slice(&m.colours);
+            ch.tris.wear.extend_from_slice(&m.wear);
+            ch.sky.extend_from_slice(s);
+        }
+        out.retain(|c| !c.tris.is_empty());
+        return Ok(out);
     }
-    Ok(out.into_values().collect())
+    // live window: group pieces by material row and cut each row into spatial chunks in parallel
+    use rayon::prelude::*;
+    let mut by_row: Vec<Vec<(&Piece, &[f32])>> = vec![vec![]; n_rows];
+    for ((p, &row_id), s) in pieces.iter().zip(&row_ids).zip(&sky) {
+        by_row[row_id].push((p, s.as_slice()));
+    }
+    let size = defs.stream.chunk;
+    let inv_size = 1.0 / size;
+    let per_row: Vec<Vec<Chunk>> = by_row
+        .into_par_iter()
+        .enumerate()
+        .map(|(row_id, items)| {
+            let mut map: std::collections::HashMap<(i64, i64), usize> = std::collections::HashMap::new();
+            let mut list: Vec<((i64, i64), Chunk)> = Vec::new();
+            let mut last_key: (i64, i64) = (i64::MAX, i64::MAX);
+            let mut last_idx: usize = 0;
+            for (p, s) in items {
+                let m = &p.mesh;
+                for t in 0..m.triangles() {
+                    let v0 = 3 * t;
+                    let p0 = m.positions[v0];
+                    let p1 = m.positions[v0 + 1];
+                    let p2 = m.positions[v0 + 2];
+                    let cx = (p0[0] as f64 + p1[0] as f64 + p2[0] as f64) * (1.0 / 3.0);
+                    let cy = (p0[1] as f64 + p1[1] as f64 + p2[1] as f64) * (1.0 / 3.0);
+                    let wide = ((p0[0] - p1[0]).abs() as f64 > size)
+                        || ((p0[1] - p1[1]).abs() as f64 > size)
+                        || ((p1[0] - p2[0]).abs() as f64 > size)
+                        || ((p1[1] - p2[1]).abs() as f64 > size)
+                        || ((p2[0] - p0[0]).abs() as f64 > size)
+                        || ((p2[1] - p0[1]).abs() as f64 > size);
+                    let cell = if !wide { ((cx * inv_size).floor() as i64, (cy * inv_size).floor() as i64) } else { (i64::MIN, i64::MIN) };
+                    let idx = if cell == last_key {
+                        last_idx
+                    } else {
+                        let i = *map.entry(cell).or_insert_with(|| {
+                            let centre = if cell.0 != i64::MIN { [(cell.0 as f64 + 0.5) * size, (cell.1 as f64 + 0.5) * size, 0.0] } else { [0.0; 3] };
+                            let idx = list.len();
+                            list.push((cell, Chunk { row: row_names[row_id].clone(), centre, tris: Tris::default(), sky: vec![] }));
+                            idx
+                        });
+                        last_key = cell;
+                        last_idx = i;
+                        i
+                    };
+                    let ch = &mut list[idx].1;
+                    let centre = ch.centre;
+                    for k in v0..v0 + 3 {
+                        let q = m.positions[k];
+                        ch.tris.positions.push([(q[0] as f64 - centre[0]) as f32, (q[1] as f64 - centre[1]) as f32, q[2]]);
+                        ch.tris.normals.push(m.normals[k]);
+                        ch.tris.uvs.push(m.uvs[k]);
+                        ch.tris.colours.push(m.colours[k]);
+                        ch.tris.wear.push(m.wear[k]);
+                        ch.sky.push(s[k]);
+                    }
+                }
+            }
+            list.sort_by_key(|(cell, _)| *cell);
+            list.into_iter().map(|(_, ch)| ch).collect()
+        })
+        .collect();
+    Ok(per_row.into_iter().flatten().collect())
+}
+
+/// 256-entry sRGB u8 -> linear f32 lookup table (replaces millions of per-vertex powf calls)
+fn srgb_lut() -> &'static [f32; 256] {
+    static LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| std::array::from_fn(|i| LinearRgba::from(Color::srgb_u8(i as u8, 0, 0)).red))
+}
+
+#[inline]
+fn tri_tangents(p: &[[f32; 3]], uv: &[[f32; 2]], ns: &[[f32; 3]], out: &mut [[f32; 4]]) {
+    let (e1, e2) = (Vec3::from(p[1]) - Vec3::from(p[0]), Vec3::from(p[2]) - Vec3::from(p[0]));
+    let (d1, d2) = (Vec2::from(uv[1]) - Vec2::from(uv[0]), Vec2::from(uv[2]) - Vec2::from(uv[0]));
+    let det = d1.x * d2.y - d2.x * d1.y;
+    let has_det = det.abs() > f32::EPSILON;
+    let (raw_t, raw_b) = if has_det { ((e1 * d2.y - e2 * d1.y) / det, (e2 * d1.x - e1 * d2.x) / det) } else { (Vec3::ZERO, Vec3::ZERO) };
+    for (dst, n) in out.iter_mut().zip(ns) {
+        let n = Vec3::from(*n).normalize_or(Vec3::Z);
+        let (tan, bit) = if has_det { (raw_t, raw_b) } else { (n.any_orthonormal_vector(), n.cross(n.any_orthonormal_vector())) };
+        let tan = (tan - n * n.dot(tan)).normalize_or(n.any_orthonormal_vector());
+        let w = if n.cross(tan).dot(bit) < 0.0 { -1.0 } else { 1.0 };
+        // to_bevy([x, y, z]) == [x, z, -y]
+        *dst = [tan.x, tan.z, -tan.y, w];
+    }
 }
 
 /// per-vertex tangents along the texture's u, orthogonalised to each vertex's normal
 fn tangents(m: &Tris) -> Vec<[f32; 4]> {
-    let mut out = Vec::with_capacity(m.positions.len());
-    for t in 0..m.triangles() {
-        let (p, uv, ns) = (&m.positions[3 * t..3 * t + 3], &m.uvs[3 * t..3 * t + 3], &m.normals[3 * t..3 * t + 3]);
-        let (e1, e2) = (Vec3::from(p[1]) - Vec3::from(p[0]), Vec3::from(p[2]) - Vec3::from(p[0]));
-        let (d1, d2) = (Vec2::from(uv[1]) - Vec2::from(uv[0]), Vec2::from(uv[2]) - Vec2::from(uv[0]));
-        let det = d1.x * d2.y - d2.x * d1.y;
-        let (raw_t, raw_b) = if det.abs() > f32::EPSILON { ((e1 * d2.y - e2 * d1.y) / det, (e2 * d1.x - e1 * d2.x) / det) } else { (Vec3::ZERO, Vec3::ZERO) };
-        for n in ns {
-            let n = Vec3::from(*n).normalize_or(Vec3::Z);
-            let (tan, bit) = if det.abs() > f32::EPSILON { (raw_t, raw_b) } else { (n.any_orthonormal_vector(), n.cross(n.any_orthonormal_vector())) };
-            let tan = (tan - n * n.dot(tan)).normalize_or(n.any_orthonormal_vector());
-            let w = if n.cross(tan).dot(bit) < 0.0 { -1.0 } else { 1.0 };
-            let tb = to_bevy([tan.x as f64, tan.y as f64, tan.z as f64]);
-            out.push([tb.x, tb.y, tb.z, w]);
+    let n = m.positions.len();
+    let mut out = vec![[0.0f32; 4]; n];
+    if n >= 65_536 {
+        use rayon::prelude::*;
+        out.par_chunks_mut(3 * 4096)
+            .zip(m.positions.par_chunks(3 * 4096))
+            .zip(m.uvs.par_chunks(3 * 4096))
+            .zip(m.normals.par_chunks(3 * 4096))
+            .for_each(|(((dst, ps), uvs), ns)| {
+                for t in 0..(ps.len() / 3) {
+                    let s = 3 * t;
+                    tri_tangents(&ps[s..s + 3], &uvs[s..s + 3], &ns[s..s + 3], &mut dst[s..s + 3]);
+                }
+            });
+    } else {
+        for t in 0..m.triangles() {
+            let s = 3 * t;
+            tri_tangents(&m.positions[s..s + 3], &m.uvs[s..s + 3], &m.normals[s..s + 3], &mut out[s..s + 3]);
         }
     }
     out
 }
 
 fn vertices(m: &Tris, sky: Option<&[f32]>) -> pack::Vertices {
-    let at = |v: &[f32; 3]| to_bevy([v[0] as f64, v[1] as f64, v[2] as f64]).to_array();
-    let colours: Vec<[f32; 4]> = match sky {
-        Some(s) => m.colours.iter().zip(s).map(|(c, a)| LinearRgba::from(Color::srgb_u8(c[0], c[1], c[2])).with_alpha(*a).to_f32_array()).collect(),
-        None => m.colours.iter().map(|c| LinearRgba::from(Color::srgb_u8(c[0], c[1], c[2])).with_alpha(1.0).to_f32_array()).collect(),
+    let lut = srgb_lut();
+    // to_bevy([x, y, z]) == [x, z, -y]
+    let at = |v: &[f32; 3]| [v[0], v[2], -v[1]];
+    let rgb = |c: &[u8; 3], a: f32| [lut[c[0] as usize], lut[c[1] as usize], lut[c[2] as usize], a];
+    let (positions, normals, colours) = if m.positions.len() >= 65_536 {
+        use rayon::prelude::*;
+        let positions = m.positions.par_iter().map(at).collect();
+        let normals = m.normals.par_iter().map(at).collect();
+        let colours = match sky {
+            Some(s) => m.colours.par_iter().zip(s.par_iter()).map(|(c, &a)| rgb(c, a)).collect(),
+            None => m.colours.par_iter().map(|c| rgb(c, 1.0)).collect(),
+        };
+        (positions, normals, colours)
+    } else {
+        let colours = match sky {
+            Some(s) => m.colours.iter().zip(s).map(|(c, &a)| rgb(c, a)).collect(),
+            None => m.colours.iter().map(|c| rgb(c, 1.0)).collect(),
+        };
+        (m.positions.iter().map(at).collect(), m.normals.iter().map(at).collect(), colours)
     };
-    pack::Vertices { positions: m.positions.iter().map(at).collect(), normals: m.normals.iter().map(at).collect(), uvs: m.uvs.clone(), tangents: tangents(m), colours, wear: m.wear.clone() }
+    pack::Vertices { positions, normals, uvs: m.uvs.clone(), tangents: tangents(m), colours, wear: m.wear.clone() }
 }
 
 /// a chunk's triangles as an engine mesh: positions and vectors in the engine's axes, the colour

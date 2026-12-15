@@ -58,6 +58,7 @@ pub fn run(w: &mut World) -> Result<()> {
         w.ledger.gap("shrubs from lidar", format!("{} has no {} and {} bands", d.raster, d.height_band, d.veg_band));
         return Ok(());
     };
+    use rayon::prelude::*;
     let half = w.half;
     let cell = r.pixel_m();
     let n = (2.0 * half / cell).ceil() as usize;
@@ -65,60 +66,85 @@ pub fn run(w: &mut World) -> Result<()> {
     // where shrubs may stand: soft or unsurfaced ground, off the carriageway, clear of buildings
     // an inferred surface (ground hidden from the imagery, given what surrounds it) does not stop a
     // shrub the lidar sees
-    let hard: Vec<geo::MultiPolygon> = w.map.surfaces.iter().filter(|s| !s.inferred && !matches(Some(&s.kind), &d.on)).map(|s| gx::poly_of(&s.rings)).collect();
-    let hard = gx::union_all(&hard);
-    let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
-    let near_blds = gx::close(&blds, 0.0).buffer(d.building_gap);
+    let ((hard, blds), fences) = rayon::join(
+        || {
+            rayon::join(
+                || {
+                    let hard: Vec<geo::MultiPolygon> = w.map.surfaces.iter().filter(|s| !s.inferred && !matches(Some(&s.kind), &d.on)).map(|s| gx::poly_of(&s.rings)).collect();
+                    gx::union_all(&hard)
+                },
+                || gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>()),
+            )
+        },
+        || {
+            let fences: Vec<geo::MultiPolygon> = w
+                .map
+                .barriers
+                .iter()
+                .map(|b| {
+                    let l: Vec<P> = b.line.iter().map(|q| P { x: q[0], y: q[1] }).collect();
+                    gx::strip(&l, d.barrier_gap, d.barrier_gap)
+                })
+                .collect();
+            gx::union_all(&fences)
+        },
+    );
     let green: Vec<&str> = d.green.iter().map(String::as_str).collect();
     let cover = w.cover.clone();
-    let mut near = map::grid::Mask::empty(n, n, -half, -half, cell);
-    near.fill(&near_blds, true);
-    // barriers already drawn (a board fence two cells thick is no shrub)
-    let fences: Vec<geo::MultiPolygon> = w.map.barriers.iter().map(|b| {
-        let l: Vec<P> = b.line.iter().map(|q| P { x: q[0], y: q[1] }).collect();
-        gx::strip(&l, d.barrier_gap, d.barrier_gap)
-    }).collect();
-    let blocked = gx::union_all(&[hard, w.net.carriage.clone(), blds.clone(), gx::union_all(&fences)]);
+    let (near, blocked) = rayon::join(
+        || {
+            let near_blds = gx::close(&blds, 0.0).buffer(d.building_gap);
+            let mut near = map::grid::Mask::empty(n, n, -half, -half, cell);
+            near.fill(&near_blds, true);
+            near
+        },
+        || gx::union_all(&[hard, w.net.carriage.clone(), blds.clone(), fences]),
+    );
 
     let mut mask = vec![false; n * n];
-    for j in 0..n {
+    mask.par_chunks_mut(n).enumerate().for_each(|(j, row)| {
+        let near_row = &near.v[j * n..(j + 1) * n];
         for i in 0..n {
             let p = centre(i, j);
             let (Some(h), Some(v)) = (r.at(hb, p), r.at(vb, p)) else { continue };
             let (h, v) = (h as f64, v as f64);
-            mask[j * n + i] = h >= d.height[0] && h <= d.height[1] && (h < d.veg_above || v >= d.veg_min);
+            let mut ok = h >= d.height[0] && h <= d.height[1] && (h < d.veg_above || v >= d.veg_min);
             // next to a wall: only where the imagery sees vegetation
-            if mask[j * n + i] && near.v[j * n + i] {
-                mask[j * n + i] = cover.as_ref().and_then(|c| c.at(p)).is_some_and(|k| green.contains(&k));
+            if ok && near_row[i] {
+                ok = cover.as_ref().and_then(|c| c.at(p)).is_some_and(|k| green.contains(&k));
             }
+            row[i] = ok;
         }
-    }
+    });
     let shrubs_raw = gx::grid_region(n, n, -half, -half, cell, |i, j| mask[j * n + i]);
     let shrubs = gx::minus(&gx::open(&shrubs_raw, d.open_m), &blocked);
     // height: the median surface height of a body's cells
     let open_h = |p: P| r.at(hb, p).map(|h| h as f64).filter(|h| *h >= d.height[0] && *h <= d.height[1]);
-    let mut bodies: Vec<(geo::Polygon, Vec<f64>)> = vec![];
-    for poly in shrubs.0 {
-        if poly.unsigned_area() < d.min_area {
-            continue;
-        }
-        // height: the median surface height inside, capped at the shrub range
-        let mut hs = vec![];
-        let bb = geo::BoundingRect::bounding_rect(&poly).unwrap();
-        let (i0, i1) = (((bb.min().x + half) / cell) as usize, (((bb.max().x + half) / cell) as usize).min(n - 1));
-        let (j0, j1) = (((bb.min().y + half) / cell) as usize, (((bb.max().y + half) / cell) as usize).min(n - 1));
-        for j in j0..=j1 {
-            for i in i0..=i1 {
-                let p = centre(i, j);
-                if poly.contains(&geo::Point(p)) {
-                    if let Some(h) = open_h(p) {
-                        hs.push(h);
+    let bodies: Vec<(geo::Polygon, Vec<f64>)> = shrubs
+        .0
+        .into_par_iter()
+        .filter_map(|poly| {
+            if poly.unsigned_area() < d.min_area {
+                return None;
+            }
+            // height: the median surface height inside, capped at the shrub range
+            let mut hs = vec![];
+            let bb = geo::BoundingRect::bounding_rect(&poly)?;
+            let (i0, i1) = (((bb.min().x + half) / cell) as usize, (((bb.max().x + half) / cell) as usize).min(n - 1));
+            let (j0, j1) = (((bb.min().y + half) / cell) as usize, (((bb.max().y + half) / cell) as usize).min(n - 1));
+            for j in j0..=j1 {
+                for i in i0..=i1 {
+                    let p = centre(i, j);
+                    if poly.contains(&geo::Point(p)) {
+                        if let Some(h) = open_h(p) {
+                            hs.push(h);
+                        }
                     }
                 }
             }
-        }
-        bodies.push((poly, hs));
-    }
+            Some((poly, hs))
+        })
+        .collect();
     let mut out = vec![];
     for (poly, mut hs) in bodies {
         if hs.is_empty() {

@@ -77,123 +77,159 @@ pub fn run(w: &mut World) -> Result<()> {
             return Ok(());
         }
     };
+    use rayon::prelude::*;
     let step = rd.sample.step;
-    let (mut parted, mut n_parts, mut grounded) = (0, 0, 0);
-    for b in w.bld.iter_mut() {
-        if !b.b.parts.is_empty() || b.b.open {
-            continue;
-        }
-        let Some((g, obs)) = l.ground_of(&b.poly, &rd.sample) else { continue };
-        let Some(roof) = l.roof(&b.poly, &rd.sample, g, obs) else { continue };
-        let z = zones(&roof.pts, step, d.step_m);
-        let mut by: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
-        for (i, r) in z.iter().enumerate() {
-            by.entry(*r).or_default().push(i);
-        }
-        let cell = step * step;
-        let mut big: Vec<Vec<usize>> = by.into_values().filter(|v| v.len() as f64 * cell >= d.min_area).collect();
-        if big.len() < 2 {
-            continue;
-        }
-        let median = |v: &[usize]| {
-            let mut h: Vec<f64> = v.iter().map(|&i| roof.pts[i][2]).collect();
-            roof_lidar::sample::quantile(&mut h, 0.5)
-        };
-        if big.iter().any(|v| median(v) < d.min_height) {
-            grounded += 1;
-            continue;
-        }
-        big.sort_by(|a, c| median(c).total_cmp(&median(a)));
-        big.truncate(d.max_parts);
-        // every footprint cell to its nearest zone, spread one ring of cells at a time
-        let Some(bb) = geo::BoundingRect::bounding_rect(&b.poly) else { continue };
-        let (x0, y0) = ((bb.min().x / step).floor() * step - step, (bb.min().y / step).floor() * step - step);
-        let nx = ((bb.max().x - x0) / step).ceil() as usize + 1;
-        let ny = ((bb.max().y - y0) / step).ceil() as usize + 1;
-        let mut inside = Mask::empty(nx, ny, x0, y0, step);
-        inside.fill(&b.poly, true);
-        let mut label: Vec<Option<usize>> = vec![None; nx * ny];
-        for (k, v) in big.iter().enumerate() {
-            for &i in v {
-                let (a, c) = (((roof.pts[i][0] - x0) / step).floor() as usize, ((roof.pts[i][1] - y0) / step).floor() as usize);
-                if a < nx && c < ny {
-                    label[c * nx + a] = Some(k);
+    let tallies: Vec<(usize, usize, usize)> = w
+        .bld
+        .par_iter_mut()
+        .map(|b| {
+            if !b.b.parts.is_empty() || b.b.open {
+                return (0, 0, 0);
+            }
+            let Some((g, obs)) = l.ground_of(&b.poly, &rd.sample) else { return (0, 0, 0) };
+            let Some(roof) = l.roof(&b.poly, &rd.sample, g, obs) else { return (0, 0, 0) };
+            let z = zones(&roof.pts, step, d.step_m);
+            let mut by: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+            for (i, r) in z.iter().enumerate() {
+                by.entry(*r).or_default().push(i);
+            }
+            let cell = step * step;
+            let mut big: Vec<Vec<usize>> = by.into_values().filter(|v| v.len() as f64 * cell >= d.min_area).collect();
+            if big.len() < 2 {
+                return (0, 0, 0);
+            }
+            let median = |v: &[usize]| {
+                let mut h: Vec<f64> = v.iter().map(|&i| roof.pts[i][2]).collect();
+                roof_lidar::sample::quantile(&mut h, 0.5)
+            };
+            if big.iter().any(|v| median(v) < d.min_height) {
+                return (0, 0, 1);
+            }
+            big.sort_by(|a, c| median(c).total_cmp(&median(a)));
+            big.truncate(d.max_parts);
+            // every footprint cell to its nearest zone, spread one ring of cells at a time (level-synchronous BFS)
+            let Some(bb) = geo::BoundingRect::bounding_rect(&b.poly) else { return (0, 0, 0) };
+            let (x0, y0) = ((bb.min().x / step).floor() * step - step, (bb.min().y / step).floor() * step - step);
+            let nx = ((bb.max().x - x0) / step).ceil() as usize + 1;
+            let ny = ((bb.max().y - y0) / step).ceil() as usize + 1;
+            let mut inside = Mask::empty(nx, ny, x0, y0, step);
+            inside.fill(&b.poly, true);
+            let total = nx * ny;
+            let mut label: Vec<Option<usize>> = vec![None; total];
+            let mut seeded: Vec<usize> = Vec::new();
+            for (k, v) in big.iter().enumerate() {
+                for &i in v {
+                    let (a, c) = (((roof.pts[i][0] - x0) / step).floor() as usize, ((roof.pts[i][1] - y0) / step).floor() as usize);
+                    if a < nx && c < ny {
+                        let idx = c * nx + a;
+                        if label[idx].is_none() {
+                            seeded.push(idx);
+                        }
+                        label[idx] = Some(k);
+                    }
                 }
             }
-        }
-        loop {
-            let mut next = label.clone();
-            let mut grew = false;
-            for k in 0..nx * ny {
-                if label[k].is_some() || !inside.v[k] {
+            let mut queued = vec![false; total];
+            let mut cand: Vec<usize> = Vec::new();
+            let mut updates: Vec<(usize, usize)> = Vec::new();
+            let push_nbrs = |idx: usize, inside: &Mask, label: &[Option<usize>], queued: &mut [bool], cand: &mut Vec<usize>| {
+                let (i, j) = (idx % nx, idx / nx);
+                for (a, c) in [(i.wrapping_sub(1), j), (i + 1, j), (i, j.wrapping_sub(1)), (i, j + 1)] {
+                    if a < nx && c < ny {
+                        let ni = c * nx + a;
+                        if inside.v[ni] && label[ni].is_none() && !queued[ni] {
+                            queued[ni] = true;
+                            cand.push(ni);
+                        }
+                    }
+                }
+            };
+            for &idx in &seeded {
+                push_nbrs(idx, &inside, &label, &mut queued, &mut cand);
+            }
+            while !cand.is_empty() {
+                updates.clear();
+                for &idx in &cand {
+                    let (i, j) = (idx % nx, idx / nx);
+                    let near = [(i.wrapping_sub(1), j), (i + 1, j), (i, j.wrapping_sub(1)), (i, j + 1)]
+                        .into_iter()
+                        .filter(|(a, c)| *a < nx && *c < ny)
+                        .find_map(|(a, c)| label[c * nx + a]);
+                    if let Some(z) = near {
+                        updates.push((idx, z));
+                    }
+                }
+                cand.clear();
+                for &(idx, z) in &updates {
+                    label[idx] = Some(z);
+                }
+                for &(idx, _) in &updates {
+                    push_nbrs(idx, &inside, &label, &mut queued, &mut cand);
+                }
+            }
+            let k = bd.class.get(&b.b.class).unwrap_or(&bd.class["other"]).clone();
+            let mut placed = gx::empty();
+            let mut parts = vec![];
+            for z in 0..big.len() {
+                let mut m = Mask::empty(nx, ny, x0, y0, step);
+                for c in 0..total {
+                    m.v[c] = label[c] == Some(z);
+                }
+                // grown by a cell so the clip keeps the true walls; higher zones first keep the overlap
+                let shape = gx::clean(gx::minus(&gx::inter(&geo::Buffer::buffer(&m.polys(d.simplify), step), &b.poly), &placed));
+                if shape.unsigned_area() < d.min_area {
                     continue;
                 }
-                let (i, j) = (k % nx, k / nx);
-                let near = [(i.wrapping_sub(1), j), (i + 1, j), (i, j.wrapping_sub(1)), (i, j + 1)].into_iter().filter(|(a, c)| *a < nx && *c < ny).find_map(|(a, c)| label[c * nx + a]);
-                if near.is_some() {
-                    next[k] = near;
-                    grew = true;
+                placed = gx::union_all(&[placed, shape.clone()]);
+                let read = l.ground_of(&shape, &rd.sample).and_then(|(g, obs)| l.roof(&shape, &rd.sample, g, obs)).and_then(|r| roof_lidar::read(&l, &shape, &r, &rd, &roof_def).ok());
+                let top = median(&big[z]);
+                let (mut roof, mut rise, dir, top) = match &read {
+                    Some(r) => (r.m.shape.clone(), r.m.rise, Some(r.m.dir), r.m.top.unwrap_or(top + r.m.rise / 2.0)),
+                    None => ("flat".to_string(), 0.0, None, top),
+                };
+                let sloped = map::claims::matches(Some(&roof), &roof_def.sloped);
+                if sloped && rise <= roof_def.min_rise {
+                    roof = "flat".to_string();
+                    rise = 0.0;
                 }
+                let roof_material = crate::roof::inherit_material(&roof_def, &b.b.class, &roof, &b.b.roof_material).unwrap_or_else(|| b.b.roof_material.clone());
+                let (_, axis, _, _) = gx::obb(&shape).unwrap_or((P { x: 0.0, y: 0.0 }, P { x: 1.0, y: 0.0 }, 0.0, 0.0));
+                let roof_dir = dir.map(|g| [g.to_radians().sin(), g.to_radians().cos()]).unwrap_or([axis.x, axis.y]);
+                let eave = b.b.base + (top - rise).max(0.0);
+                let mut inferred = vec!["footprint: a height zone in the lidar (roof_parts)".to_string()];
+                if read.is_none() {
+                    inferred.push("roof".into());
+                }
+                parts.push(Part {
+                    rings: gx::rings_of(&shape),
+                    base: b.b.base,
+                    eave,
+                    ridge: b.b.base + top,
+                    levels: ((eave - b.b.base - k.plinth) / k.floor_height).round().max(1.0),
+                    roof,
+                    roof_dir,
+                    roof_material,
+                    roof_colour: b.b.roof_colour.clone(),
+                    wall_material: b.b.wall_material.clone(),
+                    wall_colour: b.b.wall_colour.clone(),
+                    source: "lidar".into(),
+                    inferred,
+                });
             }
-            label = next;
-            if !grew {
-                break;
+            if parts.len() >= 2 {
+                let np = parts.len();
+                b.b.parts = parts;
+                (1, np, 0)
+            } else {
+                (0, 0, 0)
             }
-        }
-        let k = bd.class.get(&b.b.class).unwrap_or(&bd.class["other"]).clone();
-        let mut placed = gx::empty();
-        let mut parts = vec![];
-        for z in 0..big.len() {
-            let mut m = Mask::empty(nx, ny, x0, y0, step);
-            for c in 0..nx * ny {
-                m.v[c] = label[c] == Some(z);
-            }
-            // grown by a cell so the clip keeps the true walls; higher zones first keep the overlap
-            let shape = gx::clean(gx::minus(&gx::inter(&geo::Buffer::buffer(&m.polys(d.simplify), step), &b.poly), &placed));
-            if shape.unsigned_area() < d.min_area {
-                continue;
-            }
-            placed = gx::union_all(&[placed, shape.clone()]);
-            let read = l.ground_of(&shape, &rd.sample).and_then(|(g, obs)| l.roof(&shape, &rd.sample, g, obs)).and_then(|r| roof_lidar::read(&l, &shape, &r, &rd, &roof_def).ok());
-            let top = median(&big[z]);
-            let (mut roof, mut rise, dir, top) = match &read {
-                Some(r) => (r.m.shape.clone(), r.m.rise, Some(r.m.dir), r.m.top.unwrap_or(top + r.m.rise / 2.0)),
-                None => ("flat".to_string(), 0.0, None, top),
-            };
-            let sloped = map::claims::matches(Some(&roof), &roof_def.sloped);
-            if sloped && rise <= roof_def.min_rise {
-                roof = "flat".to_string();
-                rise = 0.0;
-            }
-            let roof_material = crate::roof::inherit_material(&roof_def, &b.b.class, &roof, &b.b.roof_material).unwrap_or_else(|| b.b.roof_material.clone());
-            let (_, axis, _, _) = gx::obb(&shape).unwrap_or((P { x: 0.0, y: 0.0 }, P { x: 1.0, y: 0.0 }, 0.0, 0.0));
-            let roof_dir = dir.map(|g| [g.to_radians().sin(), g.to_radians().cos()]).unwrap_or([axis.x, axis.y]);
-            let eave = b.b.base + (top - rise).max(0.0);
-            let mut inferred = vec!["footprint: a height zone in the lidar (roof_parts)".to_string()];
-            if read.is_none() {
-                inferred.push("roof".into());
-            }
-            parts.push(Part {
-                rings: gx::rings_of(&shape),
-                base: b.b.base,
-                eave,
-                ridge: b.b.base + top,
-                levels: ((eave - b.b.base - k.plinth) / k.floor_height).round().max(1.0),
-                roof,
-                roof_dir,
-                roof_material,
-                roof_colour: b.b.roof_colour.clone(),
-                wall_material: b.b.wall_material.clone(),
-                wall_colour: b.b.wall_colour.clone(),
-                source: "lidar".into(),
-                inferred,
-            });
-        }
-        if parts.len() >= 2 {
-            parted += 1;
-            n_parts += parts.len();
-            b.b.parts = parts;
-        }
+        })
+        .collect();
+    let (mut parted, mut n_parts, mut grounded) = (0, 0, 0);
+    for (p, np, g) in tallies {
+        parted += p;
+        n_parts += np;
+        grounded += g;
     }
     w.ledger.infer("buildings parted at height steps in the lidar", parted);
     w.ledger.infer("building parts from lidar height zones", n_parts);

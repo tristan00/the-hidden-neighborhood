@@ -44,7 +44,11 @@ pub struct Shown {
     /// shared terrain height grid (built once, reused by traffic and things without duplicating DEM RAM)
     grid: Option<render_kit::Grid>,
     bodies: BTreeMap<u32, Body>,
-    traffic: Vec<(Entity, Handle<Mesh>, Handle<crate::material::World>)>,
+    /// cached compressed GPU meshes per `(vehicle kind, palette slot)` for zero-rebuild instanced traffic
+    traffic_models: BTreeMap<(String, usize), Vec<(Handle<Mesh>, Handle<crate::material::World>)>>,
+    /// active moving traffic vehicle part entities keyed by vehicle id with last-seen stamp
+    traffic_ents: BTreeMap<u32, (u64, Vec<Entity>)>,
+    traffic_frame: u64,
     /// each live game thing drawn (by its index): the state it was drawn in, its entities
     things: BTreeMap<usize, (Option<(bool, bool)>, Vec<(Entity, Handle<Mesh>, Handle<crate::material::World>)>)>,
 }
@@ -147,6 +151,24 @@ pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<
             continue;
         }
         let (pose_str, prop_str) = a.pose(now);
+        let swimming = ab.mode == sim::body::Mode::Swim;
+        let is_still = ab.speed == 0.0 && !swimming && !rebuild && ab.mode == sim::body::Mode::Ground;
+        let followed = if is_still {
+            shown.bodies.get_mut(&a.id).and_then(|b| {
+                let f = b.track.follow(pos, ab.yaw, dt);
+                if b.last_static.as_ref().is_some_and(|(lp, ly, lpose, lprop)| *lp == f.0 && *ly == f.1 && lpose == pose_str && lprop == prop_str) {
+                    b.seen_frame = frame;
+                    b.posed = now;
+                    return None;
+                }
+                Some(f)
+            })
+        } else {
+            None
+        };
+        if is_still && followed.is_none() {
+            continue;
+        }
         let mut m = Motion {
             kind: ab.t.kind.clone(),
             seed: a.seed,
@@ -170,20 +192,10 @@ pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<
         }
         let Some(b) = shown.bodies.get_mut(&a.id) else { continue };
         b.seen_frame = frame;
-        let (at, yaw) = b.track.follow(pos, ab.yaw, dt);
+        let (at, yaw) = followed.unwrap_or_else(|| b.track.follow(pos, ab.yaw, dt));
         (m.position, m.yaw) = (at, yaw);
         b.posed = now;
-        let swimming = ab.mode == sim::body::Mode::Swim;
-        let is_still = ab.speed == 0.0 && !swimming && !rebuild && ab.mode == sim::body::Mode::Ground;
-        if is_still {
-            let key = (at, yaw, m.pose.clone(), m.prop.clone());
-            if b.last_static.as_ref() == Some(&key) {
-                continue;
-            }
-            b.last_static = Some(key);
-        } else {
-            b.last_static = None;
-        }
+        b.last_static = is_still.then(|| (at, yaw, pose_str.to_string(), prop_str.to_string()));
         let Ok(pose) = b.anim.step(&b.fig, &m, &ground) else { continue };
         let Ok(mut pieces) = b.fig.draw(&pose) else { continue };
         b.swam = if swimming { Some(b.swam.unwrap_or(now)) } else { None };
@@ -203,15 +215,26 @@ pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<
     });
 }
 
-/// the traffic's vehicles where the sim has them, redrawn when sim time advances
+/// the traffic's vehicles where the sim has them, instanced from cached compressed GPU meshes and
+/// updated via entity Transforms when sim time advances
 #[allow(clippy::too_many_arguments)]
-pub fn traffic(mut commands: Commands, play: Res<Play>, defs: Res<crate::defs::Defs>, table: Res<Table>, mut meshes: ResMut<Assets<Mesh>>, mut shown: ResMut<Shown>, mut vd: Local<Option<render_things::vehicle::Def>>, mut last_t: Local<Option<f64>>) {
+pub fn traffic(
+    mut commands: Commands,
+    play: Res<Play>,
+    defs: Res<crate::defs::Defs>,
+    table: Res<Table>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut shown: ResMut<Shown>,
+    mut transforms: Query<&mut Transform>,
+    mut vd: Local<Option<render_things::vehicle::Def>>,
+    mut last_t: Local<Option<f64>>,
+) {
     let now = play.rec.sim.now();
     if *last_t == Some(now) {
         return;
     }
     let t = &play.rec.sim.traffic;
-    if t.vehicles.is_empty() && shown.traffic.is_empty() {
+    if t.vehicles.is_empty() && shown.traffic_ents.is_empty() {
         *last_t = Some(now);
         return;
     }
@@ -225,22 +248,55 @@ pub fn traffic(mut commands: Commands, play: Res<Play>, defs: Res<crate::defs::D
         }
     }
     let Some(d) = vd.as_ref() else { return };
-    let list: Vec<render_things::vehicle::Vehicle> = t
-        .vehicles
-        .iter()
-        .filter_map(|v| {
-            let kind = sim::traffic::def().kind.get(&t.routes[v.route].kind)?;
-            let (front, dir) = t.place(v);
-            let half = kind.size[0] / 2.0;
-            Some(d.of([front[0] - dir[0] * half, front[1] - dir[1] * half], dir[0].atan2(dir[1]), kind.size))
-        })
-        .collect();
     let shown = &mut *shown;
+    shown.traffic_frame = shown.traffic_frame.wrapping_add(1);
+    let tf = shown.traffic_frame;
+    let pal_len = d.palette_len();
     let grid = shown.terrain_grid(&play.rec.sim.map).cloned();
-    let mut b = render_kit::Builder::new(grid);
-    render_things::vehicle::draw(&mut b, &list, d);
-    let pieces = b.finish();
-    show(&mut commands, &mut meshes, &table, &defs, &mut shown.traffic, &pieces);
+    for v in &t.vehicles {
+        let kind_name = &t.routes[v.route].kind;
+        let Some(kind) = sim::traffic::def().kind.get(kind_name) else { continue };
+        let (front, dir) = t.place(v);
+        let half = kind.size[0] * 0.5;
+        let mid = [front[0] - dir[0] * half, front[1] - dir[1] * half];
+        let z = grid.as_ref().map_or(0.0, |g| g.at(mid));
+        let heading = dir[0].atan2(dir[1]);
+        let xform = Transform::from_translation(crate::camera::to_bevy([mid[0], mid[1], z])).with_rotation(Quat::from_rotation_y(-heading as f32));
+        if let Some((seen, ents)) = shown.traffic_ents.get_mut(&v.id) {
+            *seen = tf;
+            for &e in ents.iter() {
+                if let Ok(mut tr) = transforms.get_mut(e) {
+                    *tr = xform;
+                }
+            }
+            continue;
+        }
+        let slot = (v.id as usize) % pal_len;
+        let model_key = (kind_name.clone(), slot);
+        let parts = shown.traffic_models.entry(model_key).or_insert_with(|| {
+            let mut b = render_kit::Builder::new(None);
+            render_things::vehicle::draw(&mut b, &[d.of_slot(kind.size, slot)], d);
+            b.finish()
+                .into_iter()
+                .filter_map(|p| {
+                    let (row, _) = defs.materials.row(&p.material).ok()?;
+                    let mat = table.handles.get(row)?.clone();
+                    Some((meshes.add(stream::mesh(&p.mesh, None)), mat))
+                })
+                .collect()
+        });
+        let ents: Vec<Entity> = parts.iter().map(|(mh, mat)| commands.spawn((Mesh3d(mh.clone()), MeshMaterial3d(mat.clone()), xform)).id()).collect();
+        shown.traffic_ents.insert(v.id, (tf, ents));
+    }
+    shown.traffic_ents.retain(|_, (seen, ents)| {
+        let keep = *seen == tf;
+        if !keep {
+            for e in ents.drain(..) {
+                commands.entity(e).despawn();
+            }
+        }
+        keep
+    });
     *last_t = Some(now);
 }
 

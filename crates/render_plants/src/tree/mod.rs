@@ -219,15 +219,30 @@ impl Foliage {
 }
 
 pub fn draw(b: &mut Builder, map: &Map, season: Season) -> Result<()> {
+    use rayon::prelude::*;
     let d = Def::load()?;
-    for t in &map.trees {
-        if t.height <= 0.0 {
-            continue;
+    let ground = b.ground().cloned();
+    let batches: Vec<Vec<render_kit::Piece>> = map
+        .trees
+        .par_chunks(32)
+        .map(|slice| {
+            let mut lb = Builder::new(ground.clone());
+            for t in slice {
+                if t.height <= 0.0 {
+                    continue;
+                }
+                lb.stand(ground.as_ref().map(|g| g.at(t.p)));
+                one(&mut lb, t, &d, season, Detail::Near);
+            }
+            lb.stand(None);
+            lb.finish()
+        })
+        .collect();
+    for pieces in batches {
+        for p in pieces {
+            b.add(p);
         }
-        b.stand(b.ground().map(|g| g.at(t.p)));
-        one(b, t, &d, season, Detail::Near);
     }
-    b.stand(None);
     Ok(())
 }
 
