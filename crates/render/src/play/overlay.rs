@@ -9,13 +9,19 @@ use super::Play;
 use crate::audio;
 use crate::camera::to_bevy;
 use crate::defs::Defs;
-use crate::ui::hud::{border, panel, text, Help};
+use crate::ui::hud::{border, panel, scrim, text, Help, HudVisible};
 use crate::ui::minimap::Plan;
 use crate::ui::settings::Settings;
 use bevy::prelude::*;
 
 #[derive(Component)]
+pub struct VitalsRoot;
+
+#[derive(Component)]
 pub struct Bar(usize);
+
+#[derive(Component)]
+pub struct BarPct(usize);
 
 #[derive(Component)]
 pub struct Cargo;
@@ -41,7 +47,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
     // the bars, bottom centre
     let foot = Node { position_type: PositionType::Absolute, bottom: m, left: Val::Px(0.0), right: Val::Px(0.0), justify_content: JustifyContent::Center, ..default() };
     let column = Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(d.bar_gap as f32), padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), ..default() };
-    commands.spawn(foot).with_children(|f| {
+    commands.spawn((foot, VitalsRoot)).with_children(|f| {
         f.spawn((column, BorderColor::all(border(u)), panel(u))).with_children(|c| {
             for (i, (name, _)) in vitals(&Default::default()).iter().enumerate() {
                 c.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(d.bar_gap as f32), align_items: AlignItems::Center, ..default() }).with_children(|r| {
@@ -49,6 +55,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
                     r.spawn((Node { width: Val::Px(d.bar_px[0] as f32), height: Val::Px(d.bar_px[1] as f32), ..default() }, BackgroundColor(colour(d.bar_back)))).with_children(|b| {
                         b.spawn((Node { width: Val::Px(d.bar_px[0] as f32), height: Val::Px(d.bar_px[1] as f32), ..default() }, BackgroundColor(colour(d.bar_colours[i])), Bar(i)));
                     });
+                    r.spawn((text(u, "100%"), Node { width: Val::Px(42.0), ..default() }, BarPct(i)));
                 });
             }
             c.spawn((Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(d.bar_gap as f32), align_items: AlignItems::Center, display: Display::None, ..default() }, Cargo)).with_children(|r| {
@@ -60,7 +67,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
     // the hurt flash and the paused / death screen over the whole window
     let whole = || Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(0.0), bottom: Val::Px(0.0), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() };
     commands.spawn((whole(), BackgroundColor(Color::NONE), Flash, Pickable::IGNORE));
-    commands.spawn((Node { display: Display::None, ..whole() }, Screen)).with_children(|c| {
+    commands.spawn((Node { display: Display::None, ..whole() }, scrim(), Screen)).with_children(|c| {
         c.spawn((Node { padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), ..default() }, BorderColor::all(border(u)), panel(u), text(u, "")));
     });
     // prompts, who has noticed and the feed, bottom right (hidden when empty)
@@ -72,15 +79,18 @@ pub fn update(
     defs: Res<Defs>,
     settings: Res<Settings>,
     help: Option<Res<Help>>,
+    hud_visible: Option<Res<HudVisible>>,
     plan: Option<Res<Plan>>,
     time: Res<Time<Real>>,
     mut play: ResMut<Play>,
-    mut bars: Query<(&mut Node, &mut BackgroundColor, &Bar), (Without<Cargo>, Without<Screen>, Without<Lines>, Without<Flash>)>,
-    mut cargo: Query<(&mut Node, &Children), (With<Cargo>, Without<Bar>, Without<Screen>, Without<Lines>)>,
+    mut vitals_root: Query<&mut Node, (With<VitalsRoot>, Without<Bar>, Without<Cargo>, Without<Screen>, Without<Lines>)>,
+    mut bars: Query<(&mut Node, &mut BackgroundColor, &Bar), (Without<VitalsRoot>, Without<Cargo>, Without<Screen>, Without<Lines>, Without<Flash>)>,
+    mut pcts: Query<(&mut Text, &BarPct), Without<Lines>>,
+    mut cargo: Query<(&mut Node, &Children), (With<Cargo>, Without<VitalsRoot>, Without<Bar>, Without<Screen>, Without<Lines>)>,
     mut flash: Query<&mut BackgroundColor, (With<Flash>, Without<Bar>)>,
-    mut screen: Query<(&mut Node, &Children), (With<Screen>, Without<Bar>, Without<Cargo>, Without<Lines>)>,
-    mut texts: Query<&mut Text>,
-    mut lines: Query<(Entity, &mut Node), (With<Lines>, Without<Bar>, Without<Cargo>, Without<Screen>)>,
+    mut screen: Query<(&mut Node, &Children), (With<Screen>, Without<VitalsRoot>, Without<Bar>, Without<Cargo>, Without<Lines>)>,
+    mut texts: Query<&mut Text, Without<BarPct>>,
+    mut lines: Query<(Entity, &mut Node), (With<Lines>, Without<VitalsRoot>, Without<Bar>, Without<Cargo>, Without<Screen>)>,
     mut sound: MessageWriter<audio::Play>,
 ) {
     let d = &defs.play;
@@ -89,6 +99,13 @@ pub fn update(
     let s = &play.rec.sim;
     let Some(i) = s.player else { return };
     let a = &s.agents[i];
+    let hud_on = hud_visible.is_none_or(|h| h.0);
+    let v_disp = if hud_on { Display::Flex } else { Display::None };
+    for mut n in &mut vitals_root {
+        if n.display != v_disp {
+            n.display = v_disp;
+        }
+    }
     let v = vitals(&a.vitals);
     let pulse = (0.5 + 0.5 * (now * 6.0).sin()) as f32;
     for (mut n, mut bg, Bar(k)) in &mut bars {
@@ -104,6 +121,12 @@ pub fn update(
             );
         } else {
             bg.0 = Color::srgb_u8(base[0], base[1], base[2]);
+        }
+    }
+    for (mut t, BarPct(k)) in &mut pcts {
+        let label = format!("{:.0}%", v[*k].1.clamp(0.0, 1.0) * 100.0);
+        if t.0 != label {
+            t.0 = label;
         }
     }
     for (mut n, children) in &mut cargo {
@@ -132,14 +155,26 @@ pub fn update(
     for mut b in &mut flash {
         b.0 = Color::srgba_u8(d.flash_colour[0], d.flash_colour[1], d.flash_colour[2], (alpha * u8::MAX as f64) as u8);
     }
-    let modal = settings.open || help.is_some_and(|h| h.0) || plan.is_some_and(|p| p.big);
+    let modal = crate::ui::modal_open(&settings, help.as_deref()) || plan.is_some_and(|p| p.big);
     let dead = a.vitals.health <= 0.0;
     let says = if modal {
         None
     } else if dead {
-        Some(format!("dead · {} loads last save · {} settings", settings.label("load"), settings.label("settings")))
+        Some(format!(
+            "YOU DIED\n{} load last save · {} settings · {} controls",
+            settings.label("load"),
+            settings.label("settings"),
+            settings.label("help")
+        ))
     } else if play.paused {
-        Some(format!("paused · {} or Esc resumes · {} settings", settings.label("pause"), settings.label("settings")))
+        Some(format!(
+            "PAUSED\n{} or Esc resume · {} save · {} load\n{} controls · {} settings",
+            settings.label("pause"),
+            settings.label("save"),
+            settings.label("load"),
+            settings.label("help"),
+            settings.label("settings")
+        ))
     } else {
         None
     };
@@ -179,7 +214,7 @@ pub fn update(
     }
     out.extend(play.feed.iter().map(|(_, l)| l.clone()));
     let joined = out.join("\n");
-    let want_disp = if out.is_empty() { Display::None } else { Display::Flex };
+    let want_disp = if !hud_on || out.is_empty() { Display::None } else { Display::Flex };
     for (e, mut n) in &mut lines {
         if n.display != want_disp {
             n.display = want_disp;

@@ -54,7 +54,7 @@ pub fn keys(
     mut notice: ResMut<Notice>,
     mut sound: MessageWriter<audio::Play>,
 ) {
-    if settings.open || help.is_some_and(|h| h.0) {
+    if crate::ui::modal_open(&settings, help.as_deref()) {
         return;
     }
     let pressed = |a: &str| settings.keys.get(a).is_some_and(|k| input.just_pressed(*k));
@@ -63,7 +63,7 @@ pub fn keys(
     let mut say = |text: String| *notice = Notice { text, until: time.elapsed_secs_f64() + defs.ui.notice_s };
     if pressed("pause") {
         play.paused = !play.paused;
-        sound.write(audio::Play::ui("click"));
+        sound.write(audio::Play::ui(if play.paused { "ui_open" } else { "ui_close" }));
     }
     if pressed("sneak_toggle") {
         play.sneak_toggled = !play.sneak_toggled;
@@ -81,7 +81,10 @@ pub fn keys(
                         }
                         play.pending.push(c);
                     }
-                    None => say(format!("nothing to {slot} here")),
+                    None => {
+                        sound.write(audio::Play::ui("ui_deny"));
+                        say(format!("nothing to {slot} here"));
+                    }
                 }
             }
         }
@@ -98,15 +101,16 @@ pub fn keys(
     if pressed("save") {
         let slot = log::slot(&folder, &defs.play.quick_slot);
         let wrote = std::fs::create_dir_all(&folder).map_err(anyhow::Error::from).and_then(|_| play.rec.save(&slot)).and_then(|_| explored.save(&slot.with_extension(&defs.play.fog_ext)));
-        sound.write(audio::Play::ui("click"));
+        sound.write(audio::Play::ui(if wrote.is_ok() { "save_ok" } else { "ui_deny" }));
         say(match wrote {
             Ok(()) => format!("saved {}", slot.display()),
             Err(e) => format!("not saved: {e:#}"),
         });
     }
     if pressed("load") {
-        sound.write(audio::Play::ui("click"));
-        say(match load(play, &mut explored, &folder, None, &defs.play.fog_ext) {
+        let loaded = load(play, &mut explored, &folder, None, &defs.play.fog_ext);
+        sound.write(audio::Play::ui(if loaded.is_ok() { "save_ok" } else { "ui_deny" }));
+        say(match loaded {
             Ok(name) => format!("loaded {name}"),
             Err(e) => format!("not loaded: {e:#}"),
         });

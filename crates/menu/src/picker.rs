@@ -8,6 +8,7 @@ use crate::def::MenuDef;
 use crate::tiles::{self, Fetcher, Key};
 use crate::widgets::{button, choice, field, muted_text, primary_button, text, Field, Icon, Widget};
 use crate::{Menu, Root};
+use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use bevy::ui::UiGlobalTransform;
@@ -26,6 +27,7 @@ pub struct Pick {
     pub found: Arc<Mutex<Option<Result<(f64, f64, String), String>>>>,
     pub asked: String,
     drag: Option<(bool, Vec2)>,
+    last_click: Option<(f64, Vec2)>,
 }
 
 impl Pick {
@@ -33,7 +35,7 @@ impl Pick {
         let presets: Vec<(String, f64, f64)> = map::places::all().unwrap_or_default().into_iter().map(|p| (format!("{}, {}", p.name, p.city), p.lat, p.lon)).collect();
         let (lat, lon) = presets.first().map_or((0.0, 0.0), |p| (p.1, p.2));
         let (x, y) = map::proj::merc(lat, lon);
-        Pick { centre: [x, y], pin: [x, y], z: d.zoom, half: d.halves.len() / 2, presets, preset: 0, found: Arc::default(), asked: String::new(), drag: None }
+        Pick { centre: [x, y], pin: [x, y], z: d.zoom, half: d.halves.len() / 2, presets, preset: 0, found: Arc::default(), asked: String::new(), drag: None, last_click: None }
     }
     pub fn latlon(&self) -> (f64, f64) {
         map::proj::from_merc(self.pin[0], self.pin[1])
@@ -82,9 +84,9 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, m
     let border_col = Color::srgb_u8(d.panel_border[0], d.panel_border[1], d.panel_border[2]);
     let b = UiRect::all(Val::Px(d.border_px as f32));
     commands.spawn((crate::screens::whole(), Root)).with_children(|r| {
-        r.spawn(Node { flex_direction: FlexDirection::Row, column_gap: m, padding: UiRect::all(m), ..default() }).with_children(|row| {
+        r.spawn(Node { width: Val::Percent(100.0), height: Val::Percent(100.0), flex_direction: FlexDirection::Row, column_gap: m, padding: UiRect::all(m), ..default() }).with_children(|row| {
             row.spawn((
-                Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(d.gap as f32), padding: UiRect::all(m), border: b, align_self: AlignSelf::FlexStart, ..default() },
+                Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(d.gap as f32), padding: UiRect::all(m), border: b, align_self: AlignSelf::FlexStart, flex_shrink: 0.0, ..default() },
                 BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], d.panel[3])),
                 BorderColor::all(border_col),
             ))
@@ -104,9 +106,8 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, m
                 c.spawn((muted_text(d, ""), Coords));
                 c.spawn((text(d, &menu.status), Said));
             });
-            let [w, h] = d.map_px;
             row.spawn((
-                Node { width: Val::Px(w as f32), height: Val::Px(h as f32), overflow: Overflow::clip(), border: b, ..default() },
+                Node { flex_grow: 1.0, height: Val::Percent(100.0), min_width: Val::Px(320.0), overflow: Overflow::clip(), border: b, ..default() },
                 BackgroundColor(Color::srgb_u8(d.button[0], d.button[1], d.button[2])),
                 BorderColor::all(border_col),
                 MapPanel,
@@ -134,17 +135,24 @@ fn over_panel(win: &Window, node: &ComputedNode, at: &UiGlobalTransform) -> Opti
     at.try_inverse().map(|i| i.transform_point2(p) * node.inverse_scale_factor())
 }
 
+#[derive(SystemParam)]
+pub struct PickerInput<'w> {
+    time: Res<'w, Time<Real>>,
+    focus: Res<'w, crate::widgets::Focus>,
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    buttons: Res<'w, ButtonInput<MouseButton>>,
+    scroll: Res<'w, AccumulatedMouseScroll>,
+}
+
 /// dragging, the wheel, Shift and the arrows; the tiles asked for and placed, the box placed
 #[allow(clippy::too_many_arguments)]
 pub fn update(
     mut commands: Commands,
     d: Res<MenuDef>,
+    inp: PickerInput,
     mut menu: ResMut<Menu>,
     mut tiles_res: ResMut<TileImages>,
     mut images: ResMut<Assets<Image>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    buttons: Res<ButtonInput<MouseButton>>,
-    scroll: Res<AccumulatedMouseScroll>,
     windows: Query<&Window, With<PrimaryWindow>>,
     panel: Query<(Entity, &ComputedNode, &UiGlobalTransform), With<MapPanel>>,
     fields: Query<(&Widget, &Field)>,
@@ -153,10 +161,13 @@ pub fn update(
     mut said: Query<&mut Text, (With<Said>, Without<Coords>)>,
     mut coords: Query<&mut Text, (With<Coords>, Without<Said>)>,
 ) {
+    let (time, focus, keys, buttons, scroll) = (&inp.time, &inp.focus, &inp.keys, &inp.buttons, &inp.scroll);
     let (Ok(win), Ok((panel_e, node, at))) = (windows.single(), panel.single()) else { return };
     let menu = &mut *menu;
     let p = &mut menu.pick;
-    if let Some((_, f)) = fields.iter().find(|(w, _)| w.id == "address") {
+    let mut field_focused = false;
+    if let Some((w, f)) = fields.iter().find(|(w, _)| w.id == "address") {
+        field_focused = w.order == focus.at;
         if p.asked != f.text {
             p.asked = f.text.clone();
         }
@@ -166,11 +177,24 @@ pub fn update(
     // the box's half side in Mercator m: ground metres stretched by 1 / cos(latitude)
     let half_m = d.halves.get(p.half).copied().unwrap_or_default() / lat.to_radians().cos();
     let cursor = over_panel(win, node, at);
+    let now = time.elapsed_secs_f64();
     if let Some(c) = cursor {
         let m = [p.centre[0] + c.x as f64 * k, p.centre[1] - c.y as f64 * k];
         if buttons.just_pressed(MouseButton::Left) {
-            let on_box = (m[0] - p.pin[0]).abs() <= half_m && (m[1] - p.pin[1]).abs() <= half_m;
-            p.drag = Some((on_box, c));
+            let is_double = p.last_click.is_some_and(|(t, pos)| now - t <= 0.32 && (c - pos).length() <= 8.0);
+            if is_double {
+                p.last_click = None;
+                p.pin = m;
+                let z = (p.z + 1).min(d.zoom_range[1]);
+                p.z = z;
+                p.centre = m;
+                k = p.m_per_px(&d);
+                p.drag = None;
+            } else {
+                p.last_click = Some((now, c));
+                let on_box = (m[0] - p.pin[0]).abs() <= half_m && (m[1] - p.pin[1]).abs() <= half_m;
+                p.drag = Some((on_box, c));
+            }
         }
         if buttons.just_pressed(MouseButton::Right) {
             p.pin = m;
@@ -183,6 +207,25 @@ pub fn update(
                 p.centre = zoom_at(p.centre, c, k, new_k);
                 k = new_k;
             }
+        }
+    }
+    if !field_focused {
+        let zoom_step: i64 = if keys.just_pressed(KeyCode::Equal) || keys.just_pressed(KeyCode::NumpadAdd) {
+            1
+        } else if keys.just_pressed(KeyCode::Minus) || keys.just_pressed(KeyCode::NumpadSubtract) {
+            -1
+        } else {
+            0
+        };
+        if zoom_step != 0 {
+            let z = (p.z as i64 + zoom_step).clamp(d.zoom_range[0] as i64, d.zoom_range[1] as i64) as u32;
+            if z != p.z {
+                p.z = z;
+                k = p.m_per_px(&d);
+            }
+        }
+        if keys.just_pressed(KeyCode::Home) || keys.just_pressed(KeyCode::KeyC) {
+            p.centre = p.pin;
         }
     }
     if let (Some((on_box, last)), Some(c)) = (p.drag, cursor) {
@@ -226,7 +269,7 @@ pub fn update(
     }
     let (plat, plon) = p.latlon();
     let side_m = d.halves.get(p.half).copied().unwrap_or_default() * 2.0;
-    let info = format!("{plat:.5}, {plon:.5} · {side_m:.0}x{side_m:.0} m · zoom {}\ndrag map pan · drag box / right-click place · Shift+arrows nudge", p.z);
+    let info = format!("{plat:.5}, {plon:.5} · {side_m:.0}x{side_m:.0} m · zoom {}\ndrag pan · drag box / right-click / dbl-click place\nShift+arrows nudge · +/- zoom · Home recenter", p.z);
     for mut t in &mut coords {
         if t.0 != info {
             t.0 = info.clone();
@@ -316,5 +359,12 @@ mod tests {
         let world_after = [new_centre[0] + cursor.x as f64 * new_k, new_centre[1] - cursor.y as f64 * new_k];
         assert!((world_before[0] - world_after[0]).abs() < 1e-6);
         assert!((world_before[1] - world_after[1]).abs() < 1e-6);
+        // verify lightweight prefix metadata extraction handles nested objects and escaped quotes
+        let sample = r#"{"meta":{"lat":51.99,"lon":5.90,"half_size":250.0,"label":"Gelderland \"Park\"","curb_height":0.12,"generated_by":"test","attribution":[],"known":{"buildings":["osm"]}},"streets":[]}"#;
+        let meta = crate::launch::parse_meta_prefix(sample).expect("meta prefix parses");
+        assert_eq!(meta.label, "Gelderland \"Park\"");
+        assert_eq!(meta.half_size, 250.0);
+        let b = crate::launch::Build { name: "nl_0028".into(), label: "Gelderland".into(), half_size: 250.0, dir: std::path::PathBuf::new() };
+        assert_eq!(b.display_name(), "nl_0028 — Gelderland");
     }
 }

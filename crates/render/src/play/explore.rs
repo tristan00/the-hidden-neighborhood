@@ -119,7 +119,7 @@ pub fn follow(
     mut plan: ResMut<Plan>,
     mut images: ResMut<Assets<Image>>,
     mut fog: Query<(&mut Node, &ImageNode), (With<Fog>, Without<Icon>)>,
-    mut icons: Query<(&mut Node, &mut Text, &Icon), Without<Fog>>,
+    mut icons: Query<(&mut Node, &mut Text, &mut TextColor, &Icon), Without<Fog>>,
 ) {
     let d = &defs.play;
     let s = &play.rec.sim;
@@ -140,34 +140,41 @@ pub fn follow(
         }
     }
     explored.changed = false;
-    // the icons: the goal, the followed body, kingdom seats (yours + explored rivals), and named viewpoints
-    let mut marks: Vec<(String, [f64; 2])> = vec![];
+    // colour-coded icons: goal, followed body, kingdom seats (yours + explored rivals), named viewpoints
+    let col = |c: [u8; 3]| Color::srgb_u8(c[0], c[1], c[2]);
+    let mut marks: Vec<(String, [f64; 2], Color)> = vec![];
     if let Some(g) = &play.goal {
-        marks.push((d.icon_goal.clone(), g.p));
+        marks.push((d.icon_goal.clone(), g.p, col(d.cue_dropped)));
     }
     if let Some(a) = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f)) {
-        marks.push((d.icon_follow.clone(), a.body.p));
+        marks.push((d.icon_follow.clone(), a.body.p, Color::srgb_u8(110, 210, 255)));
     }
     let my_kingdom = s.player.and_then(|i| s.agents[i].kingdom);
     for k in 0..s.kingdoms.len() {
         if let Some(seat) = sim::kingdom::seat_of(&s.layer, k) {
             let contested = sim::kingdom::seat_contested(s, k).is_some();
             if my_kingdom == Some(k) {
-                marks.push((if contested { d.icon_contested.clone() } else { d.icon_seat.clone() }, seat));
+                let (icon, c) = if contested { (&d.icon_contested, d.cue_seat_contested) } else { (&d.icon_seat, d.cue_seat_ally) };
+                marks.push((icon.clone(), seat, col(c)));
             } else if explored.is_seen(seat) {
-                marks.push((if contested { d.icon_contested.clone() } else { d.icon_rival_seat.clone() }, seat));
+                let (icon, c) = if contested { (&d.icon_contested, d.cue_seat_contested) } else { (&d.icon_rival_seat, d.cue_seat_rival) };
+                marks.push((icon.clone(), seat, col(c)));
             }
         }
     }
     if let Some(v) = &views {
-        marks.extend(v.list.iter().map(|v| (d.icon_view.clone(), [v.target[0], v.target[1]])));
+        marks.extend(v.list.iter().map(|v| (d.icon_view.clone(), [v.target[0], v.target[1]], col(defs.ui.text))));
     }
-    for (mut n, mut t, Icon(i)) in &mut icons {
+    let half_glyph = defs.ui.font_size * 0.45;
+    for (mut n, mut t, mut tc, Icon(i)) in &mut icons {
         match marks.get(*i).filter(|_| plan.big) {
-            Some((glyph, p)) => {
+            Some((glyph, p, colour)) => {
                 let q = at(*p);
-                (n.display, n.left, n.top) = (Display::Flex, Val::Px(q[0] as f32), Val::Px(q[1] as f32));
-                t.0 = glyph.clone();
+                (n.display, n.left, n.top) = (Display::Flex, Val::Px((q[0] - half_glyph) as f32), Val::Px((q[1] - half_glyph) as f32));
+                if t.0 != *glyph {
+                    t.0 = glyph.clone();
+                }
+                tc.0 = *colour;
             }
             None => n.display = Display::None,
         }
@@ -189,18 +196,13 @@ pub fn click(
     mut play: ResMut<Play>,
     mut sound: MessageWriter<crate::audio::Play>,
 ) {
-    if settings.open || help.is_some_and(|h| h.0) || !plan.big || !buttons.just_pressed(MouseButton::Left) {
+    if crate::ui::modal_open(&settings, help.as_deref()) || !plan.big || !buttons.just_pressed(MouseButton::Left) {
         return;
     }
     let Ok(w) = windows.single() else { return };
-    let Some(c) = w.cursor_position() else { return };
-    let [cx, cy, k, _] = plan.shown;
-    let (x0, y0, side) = crate::ui::minimap::rect(w.width() as f64, w.height() as f64, true, &defs.ui);
-    let (u, v) = (c.x as f64 - x0, c.y as f64 - y0);
-    if !(0.0..=side).contains(&u) || !(0.0..=side).contains(&v) || k <= 0.0 {
-        return;
-    }
-    let p = [cx + (u - side / 2.0) / k, cy - (v - side / 2.0) / k];
+    let Some(c_ui) = crate::ui::minimap::cursor_in_ui(w, settings.ui_scale) else { return };
+    let r = crate::ui::minimap::rect(w.width() as f64, w.height() as f64, settings.ui_scale, true, &defs.ui);
+    let Some(p) = crate::ui::minimap::to_map(c_ui, r, plan.shown) else { return };
     super::set_goal(&mut commands, &mut meshes, &table, &defs, &mut play, p);
     sound.write(crate::audio::Play::ui("click"));
 }

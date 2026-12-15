@@ -26,10 +26,10 @@ impl Recording {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<Defs>, dir: Res<MapDir>, time: Res<Time<Real>>, mut rec: ResMut<Recording>, mut notice: ResMut<Notice>, mut sound: MessageWriter<crate::audio::Play>, mut commands: Commands) {
+pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help: Option<Res<super::hud::Help>>, defs: Res<Defs>, dir: Res<MapDir>, time: Res<Time<Real>>, mut rec: ResMut<Recording>, mut notice: ResMut<Notice>, mut sound: MessageWriter<crate::audio::Play>, mut commands: Commands) {
     let now = time.elapsed_secs_f64();
     let until = now + defs.ui.notice_s;
-    if !settings.open && settings.keys.get("record").is_some_and(|k| keys.just_pressed(*k)) {
+    if !super::modal_open(&settings, help.as_deref()) && settings.keys.get("record").is_some_and(|k| keys.just_pressed(*k)) {
         match rec.dir.take() {
             None => {
                 let out = dir.0.join(&defs.window.captures);

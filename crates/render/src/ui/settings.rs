@@ -20,6 +20,7 @@ use std::path::PathBuf;
 pub struct Settings {
     pub keys: BTreeMap<String, KeyCode>,
     pub volume: f64,
+    pub ambient_volume: f64,
     pub sensitivity: f64,
     pub invert_y: bool,
     /// None: the command line's or the camera def's
@@ -42,6 +43,7 @@ pub struct Settings {
 #[serde(deny_unknown_fields)]
 struct Saved {
     volume: Option<f64>,
+    ambient_volume: Option<f64>,
     sensitivity: Option<f64>,
     invert_y: Option<bool>,
     fov: Option<f64>,
@@ -53,16 +55,36 @@ struct Saved {
 }
 
 /// the settings the screen lists before the keys
-const LINES: &[&str] = &["audio volume", "mouse sensitivity", "invert mouse Y", "field of view", "interface scale", "vsync", "fullscreen"];
+pub const LINES: &[&str] = &["audio volume", "ambient volume", "mouse sensitivity", "invert mouse Y", "field of view", "interface scale", "vsync", "fullscreen"];
 
 /// logical display order for keybindings: movement/camera, interface, then play actions
 const KEY_ORDER: &[&str] = &[
     "forward", "back", "left", "right", "run", "up", "down", "turn_left", "turn_right",
     "mode", "fly", "top", "cutaway", "view", "markers",
-    "help", "settings", "map", "fullscreen", "debug", "screenshot", "mark", "record",
+    "help", "hud", "settings", "map", "fullscreen", "debug", "screenshot", "mark", "record",
     "use", "knock", "carry", "scent", "call", "swipe", "greet", "jump", "drop",
     "sneak", "sneak_toggle", "pause", "skip", "save", "load", "reach",
 ];
+
+/// optional category heading displayed immediately above settings row `i`
+pub fn section_before(i: usize, ordered_keys: &[String]) -> Option<&'static str> {
+    if i == 0 {
+        return Some("AUDIO");
+    }
+    if i == 2 {
+        return Some("CAMERA & DISPLAY");
+    }
+    if i >= LINES.len() {
+        let k = ordered_keys.get(i - LINES.len()).map(String::as_str);
+        return match k {
+            Some("forward") => Some("CONTROLS — MOVEMENT"),
+            Some("mode") => Some("CONTROLS — CAMERA & INTERFACE"),
+            Some("use") => Some("CONTROLS — PLAY"),
+            _ => None,
+        };
+    }
+    None
+}
 
 /// compact 10-cell bar gauge for numeric settings
 pub fn gauge(value: f64, lo: f64, hi: f64) -> String {
@@ -132,6 +154,7 @@ impl Settings {
         Ok(Settings {
             keys,
             volume: d.audio.volume as f64,
+            ambient_volume: d.audio.ambient_volume as f64,
             sensitivity: 1.0,
             invert_y: false,
             fov: None,
@@ -155,10 +178,11 @@ impl Settings {
         }
         let saved: Saved = toml::from_str(&std::fs::read_to_string(&f)?).map_err(|e| anyhow!("reading {}: {e}", f.display()))?;
         s.volume = saved.volume.unwrap_or(s.volume).clamp(d.ui.volume[0], d.ui.volume[1]);
-        s.sensitivity = saved.sensitivity.unwrap_or(s.sensitivity);
+        s.ambient_volume = saved.ambient_volume.unwrap_or(s.ambient_volume).clamp(d.ui.volume[0], d.ui.volume[1]);
+        s.sensitivity = saved.sensitivity.unwrap_or(s.sensitivity).clamp(d.ui.sensitivity[0], d.ui.sensitivity[1]);
         s.invert_y = saved.invert_y.unwrap_or(s.invert_y);
-        s.fov = saved.fov.or(s.fov);
-        s.ui_scale = saved.ui_scale.unwrap_or(s.ui_scale);
+        s.fov = saved.fov.or(s.fov).map(|v| v.clamp(d.ui.fov[0], d.ui.fov[1]));
+        s.ui_scale = saved.ui_scale.unwrap_or(s.ui_scale).clamp(d.ui.ui_scale[0], d.ui.ui_scale[1]);
         s.vsync = saved.vsync.unwrap_or(s.vsync);
         s.fullscreen = saved.fullscreen.unwrap_or(s.fullscreen);
         for (action, name) in saved.keys {
@@ -173,6 +197,7 @@ impl Settings {
     pub fn save(&self) -> Result<()> {
         let saved = Saved {
             volume: Some(self.volume),
+            ambient_volume: Some(self.ambient_volume),
             sensitivity: Some(self.sensitivity),
             invert_y: Some(self.invert_y),
             fov: self.fov,
@@ -215,13 +240,16 @@ impl Settings {
     pub fn lines(&self, d: &Defs) -> Vec<(String, String)> {
         let u = &d.ui;
         let fov = self.fov.unwrap_or(d.camera.fov);
-        let vol = if self.volume <= 0.001 {
-            format!("{} muted", gauge(0.0, u.volume[0], u.volume[1]))
-        } else {
-            format!("{} {:.0}%", gauge(self.volume, u.volume[0], u.volume[1]), self.volume * 100.0)
+        let vol = |v: f64| {
+            if v <= 0.001 {
+                format!("{} muted", gauge(0.0, u.volume[0], u.volume[1]))
+            } else {
+                format!("{} {:.0}%", gauge(v, u.volume[0], u.volume[1]), v * 100.0)
+            }
         };
         let values = [
-            vol,
+            vol(self.volume),
+            vol(self.ambient_volume),
             format!("{} {:.2}", gauge(self.sensitivity, u.sensitivity[0], u.sensitivity[1]), self.sensitivity),
             if self.invert_y { "on".into() } else { "off".into() },
             format!("{} {fov:.0}°", gauge(fov, u.fov[0], u.fov[1])),
@@ -266,6 +294,7 @@ impl Settings {
         let range = |v: f64, r: [f64; 3]| (v + step * r[2]).clamp(r[0], r[1]);
         match LINES.get(self.line).copied() {
             Some("audio volume") => self.volume = range(self.volume, u.volume),
+            Some("ambient volume") => self.ambient_volume = range(self.ambient_volume, u.volume),
             Some("mouse sensitivity") => self.sensitivity = range(self.sensitivity, u.sensitivity),
             Some("invert mouse Y") => self.invert_y = !self.invert_y,
             Some("field of view") => self.fov = Some(range(self.fov.unwrap_or(d.camera.fov), u.fov)),
@@ -306,11 +335,13 @@ impl Settings {
 }
 
 /// the settings screen's keys and fullscreen hotkey: open, close, scroll, change, rebind
+#[allow(clippy::too_many_arguments)]
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     scroll: Res<AccumulatedMouseScroll>,
     defs: Res<Defs>,
     mut s: ResMut<Settings>,
+    mut help: Option<ResMut<super::hud::Help>>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut sound: MessageWriter<audio::Play>,
 ) {
@@ -321,7 +352,7 @@ pub fn keys(
         if keys.just_pressed(KeyCode::Escape) {
             s.binding = None;
             s.closed_frame = true;
-            sound.write(audio::Play::ui("click"));
+            sound.write(audio::Play::ui("ui_close"));
             return;
         }
         if let Some(k) = keys.get_just_pressed().next() {
@@ -334,7 +365,12 @@ pub fn keys(
     }
     if open_key.is_some_and(|k| keys.just_pressed(k)) {
         s.open = !s.open;
-        sound.write(audio::Play::ui("click"));
+        if s.open {
+            if let Some(h) = help.as_mut() {
+                h.0 = false;
+            }
+        }
+        sound.write(audio::Play::ui(if s.open { "ui_open" } else { "ui_close" }));
         return;
     }
     if !s.open {
@@ -351,7 +387,7 @@ pub fn keys(
     if keys.just_pressed(KeyCode::Escape) {
         s.open = false;
         s.closed_frame = true;
-        sound.write(audio::Play::ui("click"));
+        sound.write(audio::Play::ui("ui_close"));
         return;
     }
     let n = s.lines(&defs).len();

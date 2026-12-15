@@ -45,7 +45,6 @@ pub struct MenuDef {
     pub tile_max_age_days: f64,
     pub tile_cache: String,
     pub tile_idle_ms: u64,
-    pub map_px: [f64; 2],
     pub zoom: u32,
     pub zoom_range: [u32; 2],
     pub halves: Vec<f64>,

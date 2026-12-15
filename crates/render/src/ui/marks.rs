@@ -36,8 +36,8 @@ pub fn note(n: usize, map: &map::schema::Map, x: f64, y: f64, when: &str) -> Str
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<Defs>, dir: Res<MapDir>, map: Res<TheMap>, view: Res<View>, conditions: Res<crate::light::Conditions>, time: Res<Time<Real>>, mut notice: ResMut<Notice>, mut sound: MessageWriter<crate::audio::Play>, mut commands: Commands) {
-    if settings.open {
+pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help: Option<Res<super::hud::Help>>, defs: Res<Defs>, dir: Res<MapDir>, map: Res<TheMap>, view: Res<View>, conditions: Res<crate::light::Conditions>, time: Res<Time<Real>>, mut notice: ResMut<Notice>, mut sound: MessageWriter<crate::audio::Play>, mut commands: Commands) {
+    if super::modal_open(&settings, help.as_deref()) {
         return;
     }
     let pressed = |a: &str| settings.keys.get(a).is_some_and(|k| keys.just_pressed(*k));
