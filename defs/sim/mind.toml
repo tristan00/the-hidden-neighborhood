@@ -90,7 +90,7 @@ when = "threat"
 target = "den"
 gait = "run"
 pose = "flee"
-secs = [0.0, 0.0]
+secs = [15.0, 30.0]
 
 [[activity]]
 name = "sleep"
@@ -301,7 +301,7 @@ to = ["animal", "cat"]
 does = "chase"
 [[react]]
 who = ["cat"]
-to = ["brown_rat", "grey_squirrel"]
+to = ["brown_rat", "grey_squirrel", "red_squirrel", "fox_squirrel"]
 does = "stalk"
 [[react]]
 who = ["dog"]
@@ -312,7 +312,7 @@ own_m = 30.0
 # trespassing on home turf, and same-kingdom greetings that share alerts and build cohesion
 [[react]]
 who = ["red_fox", "stone_marten"]
-to = ["brown_rat", "grey_squirrel"]
+to = ["brown_rat", "grey_squirrel", "red_squirrel", "fox_squirrel"]
 does = "stalk"
 [[react]]
 who = ["animal"]

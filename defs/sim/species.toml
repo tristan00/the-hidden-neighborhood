@@ -138,6 +138,51 @@ diet = ["seeds", "fruit", "eggs", "scraps"]
 defence = "flee"
 safe_drop_m = 6.0
 
+# Sciurus vulgaris: Gurnell (1987) "The Natural History of Squirrels"; Harris & Yalden (2008)
+# (head-body 0.21 m, mass 0.32 kg, arboreal leaps ~2 m, diurnal)
+[kind.red_squirrel]
+mass_kg = 0.32
+length_m = 0.21
+hip_m = 0.09
+squeeze_m = 0.035
+run_mps = 5.5
+jump_m = 2.0
+grips = ["rough", "trunk", "pipe", "mesh", "rails"]
+swim = true
+dig = true
+active = "diurnal"
+flight_m = 4.0
+night_gain = 1.0
+acuity_cpd = 4.0
+field_deg = 160.0
+hearing_db = 0.0
+smell_m = 15.0
+diet = ["seeds", "fruit", "eggs", "scraps"]
+defence = "flee"
+safe_drop_m = 6.0
+
+# Sciurus niger: Koprowski (1994) Mammalian Species 479 (head-body 0.28 m, mass 0.8 kg, diurnal)
+[kind.fox_squirrel]
+mass_kg = 0.80
+length_m = 0.28
+hip_m = 0.11
+squeeze_m = 0.045
+run_mps = 6.5
+jump_m = 2.0
+grips = ["rough", "trunk", "pipe", "mesh", "rails"]
+swim = true
+dig = true
+active = "diurnal"
+flight_m = 3.5
+night_gain = 1.0
+acuity_cpd = 4.0
+field_deg = 160.0
+hearing_db = 0.0
+smell_m = 15.0
+diet = ["seeds", "fruit", "eggs", "scraps"]
+defence = "flee"
+safe_drop_m = 6.0
+
 [kind.virginia_opossum]
 mass_kg = 2.8
 length_m = 0.40
@@ -263,6 +308,28 @@ smell_m = 25.0
 diet = ["fruit", "vegetation", "scraps", "seeds", "eggs"]
 defence = "stand"
 safe_drop_m = 3.0
+
+# Pseudocheirus peregrinus: Kerle (2001) "Possums" (head-body 0.33 m, mass 0.9 kg, arboreal nocturnal)
+[kind.ringtail_possum]
+mass_kg = 0.90
+length_m = 0.33
+hip_m = 0.12
+squeeze_m = 0.055
+run_mps = 3.2
+jump_m = 1.5
+grips = ["rough", "trunk", "pipe", "mesh", "rails"]
+swim = false
+dig = false
+active = "nocturnal"
+flight_m = 3.0
+night_gain = 3.0
+acuity_cpd = 3.0  # allometry
+field_deg = 130.0  # allometry
+hearing_db = 0.0
+smell_m = 20.0
+diet = ["fruit", "vegetation", "seeds", "scraps"]
+defence = "flee"
+safe_drop_m = 3.5
 
 # pets: the game layer's residents with role dog or cat
 [kind.dog]

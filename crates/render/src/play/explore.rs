@@ -151,10 +151,11 @@ pub fn follow(
     let my_kingdom = s.player.and_then(|i| s.agents[i].kingdom);
     for k in 0..s.kingdoms.len() {
         if let Some(seat) = sim::kingdom::seat_of(&s.layer, k) {
+            let contested = sim::kingdom::seat_contested(s, k).is_some();
             if my_kingdom == Some(k) {
-                marks.push((d.icon_seat.clone(), seat));
+                marks.push((if contested { d.icon_contested.clone() } else { d.icon_seat.clone() }, seat));
             } else if explored.is_seen(seat) {
-                marks.push((d.icon_rival_seat.clone(), seat));
+                marks.push((if contested { d.icon_contested.clone() } else { d.icon_rival_seat.clone() }, seat));
             }
         }
     }

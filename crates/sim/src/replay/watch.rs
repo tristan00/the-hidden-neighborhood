@@ -42,8 +42,11 @@ pub fn kingdoms(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result
     let moved = sim.agents.iter().zip(&starts).filter(|(a, s)| a.den.is_some() && crate::geom::dist(a.body.p, **s) > 1.0).count();
     lines.push(format!("{animals} animals of {} kingdoms from their dens: {moved} went out ({} active marks, {} drops)", layer.kingdoms.len(), sim.marks.len(), sim.drops.len()));
     for (k, (kg, st)) in layer.kingdoms.iter().zip(&sim.kingdoms).enumerate() {
+        let contested = crate::kingdom::seat_contested(&sim, k)
+            .map(|rk| format!(" [seat contested by {}]", crate::kingdom::name_of(&sim.layer, rk)))
+            .unwrap_or_default();
         lines.push(format!(
-            "  #{} kingdom {}: {} members, influence {}, stash {}, marks {} ({} active, {} overmarks), skirmishes {}, rallies {}, raids {}",
+            "  #{} kingdom {}: {} members, influence {}, stash {}, marks {} ({} active, {} overmarks), skirmishes {}, rallies {}, raids {}, seats_claimed {}{contested}",
             crate::kingdom::rank_of(&sim, k),
             kg.name,
             kg.members,
@@ -55,6 +58,7 @@ pub fn kingdoms(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result
             st.skirmishes,
             st.rallies,
             st.raids,
+            st.seats_claimed,
         ));
     }
     lines.extend(sim.journal.iter().cloned());

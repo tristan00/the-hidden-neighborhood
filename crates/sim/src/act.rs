@@ -233,29 +233,7 @@ pub fn command(sim: &mut Sim, c: &Command) {
         }
         Command::Swipe | Command::Greet => blow(sim, i, c),
         Command::Vocal => {
-            let s = &crate::senses::def().sound;
-            let a = &sim.agents[i];
-            let db = s.vocal.get(&a.body.t.kind).copied().unwrap_or(s.vocal["default"]);
-            let near_hostile = sim
-                .agents
-                .iter()
-                .find(|o| {
-                    o.present
-                        && o.id != a.id
-                        && o.body.indoor == a.body.indoor
-                        && !(a.kingdom.is_some() && o.kingdom == a.kingdom)
-                        && (o.mind.react.as_ref().is_some_and(|r| r.at == a.id) || (o.kingdom.is_some() && geom::dist(o.body.p, a.body.p) <= kingdom::def().pack_m))
-                })
-                .map(|o| o.id);
-            let (kind, threat, verb) = match a.mind.threat {
-                Some(t) => (NoiseKind::Alarm, Some(t), "sounds an alarm"),
-                None => (NoiseKind::Call, near_hostile, "calls out"),
-            };
-            let cue = crate::world::vocal_cue(&a.body.t.kind);
-            let n = Noise { p: a.body.p, indoor: a.body.indoor, db, t: now, by: a.id, kind, kingdom: a.kingdom, threat, cue };
-            let name = a.name.clone();
-            sim.noises.push(n);
-            sim.note(format!("{name} {verb}"));
+            kingdom::call_kin(sim, i, None, true);
         }
         Command::Skip => {
             if kingdom::at_friendly_den(sim, i) {
@@ -303,18 +281,36 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
     let at_den = kingdom::at_friendly_den(sim, i);
     let rival_stash = kingdom::rival_stash_near(sim, i);
     let stash = a.kingdom.and_then(|k| sim.kingdoms.get(k)).map_or(0, |s| s.stash);
+    let drop_hint = |d_idx: usize, eat_verb: bool| {
+        let dr = &sim.drops[d_idx];
+        if dr.buried {
+            let rival = dr.owner.filter(|&ok| Some(ok) != a.kingdom);
+            match (rival, eat_verb) {
+                (Some(rk), true) => format!("dig up and eat {}'s buried cache", kingdom::name_of(&sim.layer, rk)),
+                (Some(rk), false) => format!("dig up {}'s buried cache", kingdom::name_of(&sim.layer, rk)),
+                (None, true) => "dig up and eat buried cache".into(),
+                (None, false) => "dig up buried cache".into(),
+            }
+        } else if eat_verb {
+            "eat dropped food".into()
+        } else {
+            "pick up dropped food".into()
+        }
+    };
     if a.cargo > 0 && at_den && a.kingdom.is_some() && stash < kingdom::def().max_stash {
         v.push(("use", Command::Stash, "stash food at the den".into()));
     } else if let Some(k) = food {
         v.push(("use", Command::Eat, format!("eat from the {}", sim.things[k].kind)));
-    } else if drop.is_some() {
-        v.push(("use", Command::Eat, "eat dropped food".into()));
+    } else if let Some(d_idx) = drop {
+        v.push(("use", Command::Eat, drop_hint(d_idx, true)));
     } else if at_den && stash > 0 {
         v.push(("use", Command::Eat, "eat from the kingdom cache".into()));
     } else if let Some(rk) = rival_stash {
         v.push(("use", Command::Eat, format!("raid {}'s cache (eat)", kingdom::name_of(&sim.layer, rk))));
     } else if nearest_thing(sim, i, |t| t.water).is_some() || sim.solids.water.iter().any(|r| geom::ring_closest(a.body.p, r).1 <= def().reach_m) {
         v.push(("use", Command::Drink, "drink".into()));
+    } else if a.cargo > 0 && a.vitals.hunger < 0.4 && kingdom::can_bury(sim, i) {
+        v.push(("use", Command::Stash, "bury food cache".into()));
     } else if a.cargo > 0 {
         v.push(("use", Command::Eat, "eat what it carries".into()));
     }
@@ -325,16 +321,31 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
     if a.cargo < most {
         if let Some(k) = food {
             v.push(("carry", Command::Carry, format!("take a portion from the {}", sim.things[k].kind)));
-        } else if drop.is_some() {
-            v.push(("carry", Command::Carry, "pick up dropped food".into()));
+        } else if let Some(d_idx) = drop {
+            v.push(("carry", Command::Carry, drop_hint(d_idx, false)));
         } else if let Some(rk) = rival_stash {
             v.push(("carry", Command::Carry, format!("raid {}'s cache", kingdom::name_of(&sim.layer, rk))));
         }
     }
     if let Some(k) = a.kingdom {
         if sim.now() >= a.next_mark {
-            let rival_here = sim.marks.iter().any(|m| m.kingdom != k && geom::dist(m.p, a.body.p) <= kingdom::def().contest_m);
-            v.push(("scent", Command::Mark, if rival_here { "overmark rival scent".into() } else { "mark territory".into() }));
+            let kd = kingdom::def();
+            let rival_seat = (0..sim.kingdoms.len())
+                .filter(|&rk| rk != k)
+                .find(|&rk| kingdom::seat_of(&sim.layer, rk).is_some_and(|s| geom::dist(s, a.body.p) <= kd.contest_m));
+            let own_contested = kingdom::seat_contested(sim, k).is_some()
+                && kingdom::seat_of(&sim.layer, k).is_some_and(|s| geom::dist(s, a.body.p) <= kd.contest_m);
+            let rival_here = sim.marks.iter().any(|m| m.kingdom != k && geom::dist(m.p, a.body.p) <= kd.contest_m);
+            let hint = if let Some(rk) = rival_seat {
+                format!("claim {}'s seat", kingdom::name_of(&sim.layer, rk))
+            } else if own_contested {
+                format!("reclaim {}'s seat", kingdom::name_of(&sim.layer, k))
+            } else if rival_here {
+                "overmark rival scent".into()
+            } else {
+                "mark territory".into()
+            };
+            v.push(("scent", Command::Mark, hint));
         }
     }
     let call_hint = if a.kingdom.is_some() { format!("rally kin / call ({})", a.body.t.kind) } else { format!("call ({})", a.body.t.kind) };
@@ -479,7 +490,7 @@ pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
     let drop = (0..sim.drops.len())
         .filter(|&d| {
             let dr = &sim.drops[d];
-            a.body.t.diet.iter().any(|x| *x == dr.food) && Senses::smells(&a.body.t, a.body.p, dr.p, false)
+            a.body.t.diet.iter().any(|x| *x == dr.food) && Senses::smells(&a.body.t, a.body.p, dr.p, dr.muffled_for(a.kingdom))
         })
         .map(|d| (geom::dist(a.body.p, sim.drops[d].p), Target::Drop(d)))
         .min_by(|x, y| x.0.total_cmp(&y.0));
@@ -573,7 +584,24 @@ pub fn carry_from_thing(sim: &mut Sim, i: usize, k: usize) -> bool {
     true
 }
 
-/// body i picks up dropped food morsel d into its cargo
+/// handle sound & rival-cache credit when digging up a buried scatter-cache
+fn unearth(sim: &mut Sim, i: usize, dr: &kingdom::DroppedFood) {
+    if !dr.buried {
+        return;
+    }
+    noise(sim, i, crate::senses::def().sound.dig, "rummage");
+    if let Some(rk) = dr.owner.filter(|&rk| Some(rk) != sim.agents[i].kingdom) {
+        let kd = kingdom::def();
+        if let Some(k) = sim.agents[i].kingdom.filter(|&k| k < sim.kingdoms.len()) {
+            sim.kingdoms[k].influence += kd.buried_gain;
+        }
+        let name = sim.agents[i].name.clone();
+        let rname = kingdom::name_of(&sim.layer, rk).to_string();
+        sim.note(format!("{name} digs up {rname}'s buried cache"));
+    }
+}
+
+/// body i picks up dropped or buried food morsel d into its cargo
 fn carry_from_drop(sim: &mut Sim, i: usize, d: usize) -> bool {
     let a = &sim.agents[i];
     let most = def().cargo.get(&a.body.t.kind).copied().unwrap_or(def().cargo["default"]);
@@ -581,12 +609,13 @@ fn carry_from_drop(sim: &mut Sim, i: usize, d: usize) -> bool {
         return false;
     }
     let dr = sim.drops.remove(d);
+    unearth(sim, i, &dr);
     sim.agents[i].cargo += 1;
     sim.agents[i].cargo_kcal = dr.kcal;
     true
 }
 
-/// body i eats dropped food morsel d
+/// body i eats dropped or buried food morsel d
 pub fn eat_drop(sim: &mut Sim, i: usize, d: usize) -> bool {
     if d >= sim.drops.len() || sim.now() < sim.agents[i].next_eat {
         return false;
@@ -595,11 +624,14 @@ pub fn eat_drop(sim: &mut Sim, i: usize, d: usize) -> bool {
         return false;
     }
     let dr = sim.drops.remove(d);
+    unearth(sim, i, &dr);
     let t = sim.agents[i].body.t.clone();
     sim.agents[i].vitals.eat(&t, dr.kcal);
     sim.agents[i].next_eat = sim.now() + def().eat_cooldown_s;
     let name = sim.agents[i].name.clone();
-    sim.note(format!("{name} eats dropped food"));
+    if !dr.buried {
+        sim.note(format!("{name} eats dropped food"));
+    }
     true
 }
 
@@ -745,7 +777,7 @@ fn blow(sim: &mut Sim, i: usize, c: &Command) {
             continue;
         }
         let hit = match c {
-            Command::Swipe => bl.swipe_nerve * me.t.mass / sim.agents[j].body.t.mass,
+            Command::Swipe => bl.swipe_nerve * kingdom::effective_mass(sim, i) / kingdom::effective_mass(sim, j).max(f64::EPSILON),
             Command::Threaten => bl.threaten_nerve,
             _ => -bl.threaten_nerve,
         };

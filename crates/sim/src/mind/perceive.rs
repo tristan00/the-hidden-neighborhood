@@ -159,7 +159,7 @@ pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex) {
             if wild && my_kingdom.is_some() && n.kingdom == my_kingdom {
                 match n.kind {
                     NoiseKind::Alarm => {
-                        if let Some(tid) = n.threat {
+                        if let Some(tid) = n.threat.filter(|&tid| tid != me.id) {
                             let e = aware.entry(tid).or_insert(0.0);
                             *e = e.max(kd.alarm_aware);
                         }
@@ -169,7 +169,7 @@ pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex) {
                             rallied = true;
                         }
                         rally = Some((n.p, now + kd.rally_s));
-                        if let Some(tid) = n.threat {
+                        if let Some(tid) = n.threat.filter(|&tid| tid != me.id) {
                             let e = aware.entry(tid).or_insert(0.0);
                             *e = e.max(kd.alarm_aware);
                         }
@@ -219,15 +219,18 @@ fn feared(sim: &Sim, i: usize) -> Option<(usize, f64)> {
     let th = &def().threat;
     let kd = kingdom::def();
     let mut my_eff: Option<f64> = None;
-    let eff = |slot: &mut Option<f64>| *slot.get_or_insert_with(|| me.body.t.mass * kingdom::pack_factor(sim, i));
+    let eff = |slot: &mut Option<f64>| *slot.get_or_insert_with(|| kingdom::effective_mass(sim, i));
     me.mind
         .aware
         .iter()
         .filter(|(_, a)| **a >= 1.0)
         .filter_map(|(id, _)| {
             let j = *id as usize;
+            if j == i {
+                return None;
+            }
             let o = sim.agents.get(j)?;
-            if !o.present || o.body.indoor != me.body.indoor {
+            if !o.present || o.vitals.health <= 0.0 || o.body.indoor != me.body.indoor {
                 return None;
             }
             let d = geom::dist(me.body.p, o.body.p);
@@ -240,7 +243,7 @@ fn feared(sim: &Sim, i: usize) -> Option<(usize, f64)> {
                 && o.kingdom.is_some()
                 && me.kingdom != o.kingdom
                 && me.mind.nerve < kd.flee_nerve
-                && o.body.t.mass * kingdom::pack_factor(sim, j) > eff(&mut my_eff);
+                && kingdom::effective_mass(sim, j) > eff(&mut my_eff);
             ((person && d <= me.body.t.flight) || pet_scary || predator || rival_scary).then_some((j, d))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -308,9 +311,14 @@ fn reaction(sim: &mut Sim, i: usize, now: f64) {
         }
     }
     let home = me.home.map(|h| sim.layer.homes[h].door);
+    let mut rally_threat: Option<u32> = None;
     let pick = me.mind.aware.iter().filter(|(_, a)| **a >= 1.0).find_map(|(id, _)| {
-        let o = sim.agents.get(*id as usize)?;
-        if !o.present || o.body.indoor != me.body.indoor {
+        let j = *id as usize;
+        if j == i {
+            return None;
+        }
+        let o = sim.agents.get(j)?;
+        if !o.present || o.vitals.health <= 0.0 || o.body.indoor != me.body.indoor {
             return None;
         }
         let row = crate::world::reacts().iter().find(|r| {
@@ -330,8 +338,12 @@ fn reaction(sim: &mut Sim, i: usize, now: f64) {
                 if o.vitals.health <= 0.0 || o.mind.threat.is_some() || now < o.mind.hide_until || kingdom::at_friendly_den(sim, j) {
                     return false;
                 }
-                let my_eff = me.body.t.mass * kingdom::pack_factor(sim, i);
-                let other_eff = o.body.t.mass * kingdom::pack_factor(sim, j);
+                let my_eff = kingdom::effective_mass(sim, i);
+                let other_eff = kingdom::effective_mass(sim, j);
+                if my_eff < other_eff && rally_threat.is_none() {
+                    // evenly matched or outmatched on home turf: summon nearby kin for pack backup
+                    rally_threat = Some(*id);
+                }
                 if my_eff < other_eff * kd.challenge_mass_ratio || me.mind.nerve < kd.flee_nerve {
                     return false;
                 }
@@ -350,4 +362,7 @@ fn reaction(sim: &mut Sim, i: usize, now: f64) {
         }
     }
     sim.agents[i].mind.react = pick;
+    if let Some(tid) = rally_threat {
+        kingdom::call_kin(sim, i, Some(tid), false);
+    }
 }

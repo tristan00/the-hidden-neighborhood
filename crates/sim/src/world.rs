@@ -88,13 +88,27 @@ pub struct Agent {
     pub has_mind: bool,
     /// where it started: the centre of its wanderings when it has no den
     pub base: Pt,
-    /// portions it carries, their energy each (kcal), and when it may eat, mark, strike, or defend again
+    /// portions it carries, their energy each (kcal), and when it may eat, mark, call, strike, or defend again
     pub cargo: u32,
     pub cargo_kcal: f64,
     pub next_eat: f64,
     pub next_mark: f64,
+    pub next_call: f64,
     pub next_contact: f64,
     pub next_defence: f64,
+}
+
+impl Agent {
+    /// visual pose and prop keys for this body at sim time `now` (shared by `Sim::views` and `render`)
+    pub fn pose(&self, now: f64) -> (&str, &str) {
+        if self.vitals.health <= 0.0 {
+            ("play_dead", "")
+        } else if now < self.mind.defence_until {
+            (self.body.t.defence.as_str(), "")
+        } else {
+            self.mind.pose(now)
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -328,7 +342,7 @@ impl Sim {
         let mut b = Body::new(t, at, z);
         b.yaw = r.range(-std::f64::consts::PI, std::f64::consts::PI);
         let vit = Vitals::start(r.f(), r.f());
-        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_mark: 0.0, next_contact: 0.0, next_defence: 0.0 });
+        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_mark: 0.0, next_call: 0.0, next_contact: 0.0, next_defence: 0.0 });
         Ok(id as usize)
     }
 
@@ -379,11 +393,13 @@ impl Sim {
                     }
                     continue;
                 };
-                let i = self.add(&kind, "", 0.0, den.p, format!("{species}-{idx}"))?;
+                // deterministic age across young, prime adult, and elder life stages; keep add()'s
+                // grounded free_spot elevation (den.z is already absolute elevation, not a ground offset)
+                let age = self.rng.range(0.6, 5.4);
+                let i = self.add(&kind, "", age, den.p, format!("{species}-{idx}"))?;
                 self.agents[i].den = Some(core);
                 self.agents[i].dens = dens;
                 self.agents[i].kingdom = kingdom.or_else(|| kingdom::kingdom_at(&self.layer, den.p));
-                self.agents[i].body.z = self.solids.ground(den.p) + den.z;
             }
         }
         for s in self.spec.spawns.clone() {
@@ -482,7 +498,11 @@ impl Sim {
                 }
                 continue;
             }
-            let intent = if Some(i) == self.player {
+            let intent = if self.agents[i].vitals.health <= 0.0 {
+                self.agents[i].mind.react = None;
+                self.agents[i].mind.walker = None;
+                Intent::default()
+            } else if Some(i) == self.player {
                 act::player_intent(self, i)
             } else if let Some(mut w) = self.agents[i].script.take() {
                 let mut r = self.rng.fork(self.clock.tick ^ i as u64);
@@ -533,7 +553,14 @@ impl Sim {
 
     fn after_step(&mut self, i: usize, ev: &[Event]) {
         let at_den = !self.agents[i].body.t.person && self.agents[i].body.speed == 0.0 && kingdom::at_friendly_den(self, i);
-        let nerve_mult = if at_den { crate::mind::def().needs.den_nerve_mult } else { 1.0 };
+        let on_turf = !self.agents[i].body.t.person && kingdom::on_friendly_turf(self, i);
+        let nerve_mult = if at_den {
+            crate::mind::def().needs.den_nerve_mult
+        } else if on_turf {
+            kingdom::def().turf_nerve_mult
+        } else {
+            1.0
+        };
         let a = &mut self.agents[i];
         a.vitals.step(self.clock.dt, a.body.gait, at_den, true);
         a.mind.nerve = (a.mind.nerve + act::def().blow.regain * nerve_mult * self.clock.dt).min(1.0);
@@ -650,7 +677,7 @@ impl Sim {
             .filter(|a| a.present)
             .map(|a| {
                 let b = &a.body;
-                let (pose, prop) = if now < a.mind.defence_until { (b.t.defence.as_str(), "") } else { a.mind.pose(now) };
+                let (pose, prop) = a.pose(now);
                 View {
                     id: a.id,
                     kind: b.t.kind.clone(),
@@ -706,6 +733,7 @@ impl Sim {
             h.u64(k.skirmishes as u64);
             h.u64(k.rallies as u64);
             h.u64(k.raids as u64);
+            h.u64(k.seats_claimed as u64);
         }
         for m in &self.marks {
             h.f64(m.p[0]);
@@ -719,6 +747,8 @@ impl Sim {
             h.f64(d.p[1]);
             h.f64(d.kcal);
             h.f64(d.at);
+            h.u64(u64::from(d.buried));
+            h.u64(d.owner.map_or(u64::MAX, |k| k as u64));
         }
         self.traffic.hash(&mut h);
         h.finish()

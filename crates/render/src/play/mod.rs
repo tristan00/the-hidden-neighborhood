@@ -107,6 +107,8 @@ pub struct PlayDef {
     pub cue_reach: f64,
     pub cue_use: [u8; 3],
     pub cue_dropped: [u8; 3],
+    pub cue_buried: [u8; 3],
+    pub cue_scent_food: [u8; 3],
     pub cue_strike: [u8; 3],
     pub cue_mark_ally: [u8; 3],
     pub cue_mark_rival: [u8; 3],
@@ -114,8 +116,10 @@ pub struct PlayDef {
     pub mark_reach: f64,
     pub cue_seat_ally: [u8; 3],
     pub cue_seat_rival: [u8; 3],
+    pub cue_seat_contested: [u8; 3],
     pub seat_ring: f64,
     pub seat_reach: f64,
+    pub scent_food_max: usize,
     pub strike_does: Vec<String>,
     /// the explored map: radius explored round the player (m), cell (m), the grey over the rest,
     /// the most icons and their glyphs
@@ -128,6 +132,7 @@ pub struct PlayDef {
     pub icon_view: String,
     pub icon_seat: String,
     pub icon_rival_seat: String,
+    pub icon_contested: String,
     /// the reach overlay: plate radius and lift (m), the dimming of what is not reached, the colour
     /// of each kind of route node
     pub reach_plate: f32,
@@ -503,7 +508,24 @@ fn readout(play: Res<Play>, defs: Res<Defs>, plan: Option<Res<Plan>>, mut q: Que
             let st = &s.kingdoms[k];
             let rank = sim::kingdom::rank_of(s, k);
             let marks = sim::kingdom::active_marks_of(s, k);
-            lines.push(format!("kingdom {} · #{rank} (standing {}) · stash {} · marks {marks}", sim::kingdom::name_of(&s.layer, k), st.influence, st.stash));
+            let pack = sim::kingdom::pack_allies(s, i);
+            let mut extra = String::new();
+            if pack > 0 {
+                extra.push_str(&format!(" · pack +{pack}"));
+            }
+            if let Some(rk) = sim::kingdom::seat_contested(s, k) {
+                extra.push_str(&format!(" · SEAT CONTESTED ({})", sim::kingdom::name_of(&s.layer, rk)));
+            }
+            lines.push(format!("kingdom {} · #{rank}/{} (standing {}) · stash {} · marks {marks}{extra}", sim::kingdom::name_of(&s.layer, k), s.kingdoms.len(), st.influence, st.stash));
+        }
+        if matches!(a.body.t.defence.as_str(), "spray" | "play_dead" | "curl") {
+            let now = s.now();
+            let cd = (a.next_defence - now).max(0.0);
+            let label = match a.body.t.defence.as_str() {
+                "play_dead" => "play dead",
+                other => other,
+            };
+            lines.push(if cd <= 0.0 { format!("defence {label} ready") } else { format!("defence {label} ({cd:.0}s)") });
         }
     }
     if let Some(a) = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f)) {
