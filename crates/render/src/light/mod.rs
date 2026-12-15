@@ -230,10 +230,10 @@ fn cloud_image(d: &SkyDef) -> Image {
 /// v = 0 zenith, v = 0.5 horizon)
 fn night_image(d: &SkyDef) -> Image {
     use rayon::prelude::*;
-    let [w, h] = [(d.cloud_pixels[0] * 5).max(2560), (d.cloud_pixels[1] * 5).max(1280)];
+    let [w, h] = [(d.cloud_pixels[0] * 6).max(3072), (d.cloud_pixels[1] * 6).max(1536)];
     let mut pixels = vec![0.0f32; w * h * 4];
-    // uniform-area angular star cell grid (~0.62 deg per cell) so stars stay circular at every latitude
-    let cell_rows = 145.0f32;
+    // fine uniform-area angular star cell grid (~0.375 deg per cell) so stars stay crisp pinpoints
+    let cell_rows = 240.0f32;
     let d_theta = std::f32::consts::FRAC_PI_2 / cell_rows;
     pixels.par_chunks_mut(w * 4).enumerate().for_each(|(j, row)| {
         let v = (j as f32 + 0.5) / h as f32;
@@ -268,7 +268,7 @@ fn night_image(d: &SkyDef) -> Image {
                     for di in -1..=1 {
                         let ci = (ci0 + di).rem_euclid(cols);
                         let h0 = material::noise::hash(ci, cj, 911);
-                        if h0 <= 0.968 {
+                        if h0 <= 0.978 {
                             continue;
                         }
                         let ox = 0.2 + 0.6 * material::noise::hash(ci, cj, 1741);
@@ -284,12 +284,12 @@ fn night_image(d: &SkyDef) -> Image {
                         let dt = (theta - st) / d_theta;
                         let da = (dp * cos_el) / d_theta;
                         let d2 = dt * dt + da * da;
-                        if d2 < 0.14 {
-                            let core = (-d2 * 58.0).exp();
+                        if d2 < 0.045 {
+                            let core = (-d2 * 240.0).exp();
                             let h1 = material::noise::hash(ci, cj, 1307);
-                            let rank = (h0 - 0.968) / 0.032;
+                            let rank = (h0 - 0.978) / 0.022;
                             // crisp pinpoint circular stars with realistic magnitude distribution
-                            let mag = (0.28 + 4.8 * rank.powf(3.0)) * (0.65 + 0.35 * h1) * star_vis * core;
+                            let mag = (0.20 + 4.2 * rank.powf(3.5)) * (0.65 + 0.35 * h1) * star_vis * core;
                             let tint_r = 0.84 + 0.34 * h1;
                             let tint_b = 1.16 - 0.28 * h1;
                             r += mag * tint_r;

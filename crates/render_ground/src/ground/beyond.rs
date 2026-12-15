@@ -163,17 +163,21 @@ pub fn draw(b: &mut Builder, back: &Backdrop, pal: &Palette, d: &Def, outside: R
     for t in &back.trees {
         let base_z = at(t.p);
         let z0 = base_z + t.height * (1.0 - d.crown_share);
-        let h = ((t.p[0] * 12.9898 + t.p[1] * 78.233).sin() * 43758.5453).fract().abs();
-        let gain = 0.86 + 0.28 * h;
+        let h0 = ((t.p[0] * 12.9898 + t.p[1] * 78.233).sin() * 43758.5453).fract().abs();
+        let h1 = ((t.p[0] * 39.3468 + t.p[1] * 11.1353).sin() * 24634.6345).fract().abs();
+        let gain = 0.84 + 0.30 * h0;
+        let warm = 0.14 * (h1 - 0.5);
         let col = [
-            ((tree[0] as f64 * 0.58 + 34.0) * gain).clamp(0.0, 255.0).round() as u8,
+            ((tree[0] as f64 * 0.58 + 34.0) * (gain + warm)).clamp(0.0, 255.0).round() as u8,
             ((tree[1] as f64 * 0.64 + 18.0) * gain).clamp(0.0, 255.0).round() as u8,
-            ((tree[2] as f64 * 0.56 + 22.0) * gain).clamp(0.0, 255.0).round() as u8,
+            ((tree[2] as f64 * 0.56 + 22.0) * (gain - warm)).clamp(0.0, 255.0).round() as u8,
         ];
+        // clamp narrow lidar crown widths to realistic woodland proportions so horizon trees never spike
+        let crown_d = t.crown.max(t.height * 0.38);
         // ground each far tree with a slender trunk so backdrop woods never float above hills
-        let trunk_r = (t.crown * 0.055).clamp(0.10, 0.35);
+        let trunk_r = (crown_d * 0.055).clamp(0.10, 0.35);
         b.cylinder(t.p, trunk_r, base_z - 0.15, z0 + t.height * 0.12, 6, &bark);
-        b.revolve(t.p, t.crown / 2.0, z0, base_z + t.height, &d.crown, d.crown_sides, &Paint::new("foliage", col));
+        b.revolve(t.p, crown_d / 2.0, z0, base_z + t.height, &d.crown, d.crown_sides, &Paint::new("foliage", col));
     }
     let asphalt = Paint::new("asphalt", pal.surface.get("asphalt").copied().unwrap_or(outside));
     for r in &back.roads {

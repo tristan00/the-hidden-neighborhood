@@ -88,15 +88,15 @@ pub fn key(role: &str, material: &str) -> String {
 
 pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
     let base_wall_c = look(body.wall_colour, &d.walls.colour, body.wall_material);
-    // subtle deterministic per-building tonal micro-variation (±4.5% value, ±2.5% warmth) when
-    // the map states no explicit wall colour so neighbouring houses read as distinct structures
+    // subtle deterministic per-building tonal micro-variation (±7% value, ±4% warmth) when
+    // the map states no explicit wall colour so neighbouring buildings read as distinct structures
     let wall_c = if body.wall_colour.len() >= 3 {
         base_wall_c
     } else if let Some(p) = body.rings.first().and_then(|r| r.first()) {
         let h0 = ((p[0] * 12.9898 + p[1] * 78.233).sin() * 43758.5453).fract().abs();
         let h1 = ((p[0] * 39.3468 + p[1] * 11.1353).sin() * 24634.6345).fract().abs();
-        let val = 1.0 + 0.09 * (h0 - 0.5);
-        let warm = 0.04 * (h1 - 0.5);
+        let val = 1.0 + 0.14 * (h0 - 0.5);
+        let warm = 0.07 * (h1 - 0.5);
         [
             (base_wall_c[0] as f64 * (val + warm)).clamp(0.0, 255.0).round() as u8,
             (base_wall_c[1] as f64 * val).clamp(0.0, 255.0).round() as u8,

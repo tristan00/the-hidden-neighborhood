@@ -222,27 +222,45 @@ fn normals(raw: &Raw, fallback: V3) -> Vec<V3> {
     n.into_iter().map(|v| if len(v) > 0.0 { unit(v) } else { fallback }).collect()
 }
 
+fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn mix_rgb(a: Rgb, b: Rgb, t: f64) -> Rgb {
+    let t = t.clamp(0.0, 1.0);
+    [
+        (a[0] as f64 + (b[0] as f64 - a[0] as f64) * t).round().clamp(0.0, 255.0) as u8,
+        (a[1] as f64 + (b[1] as f64 - a[1] as f64) * t).round().clamp(0.0, 255.0) as u8,
+        (a[2] as f64 + (b[2] as f64 - a[2] as f64) * t).round().clamp(0.0, 255.0) as u8,
+    ]
+}
+
 fn paint(part: &Part, n: V3, t: f64) -> Rgb {
     let mut c = part.colour;
     if let Some((col, k)) = part.bands {
-        if k > 0.0 && ((t * k).floor() as i64) % 2 == 1 {
-            c = col;
+        if k > 0.0 {
+            let phase = (t * k).rem_euclid(2.0);
+            let m = smoothstep(0.88, 1.12, phase) * (1.0 - smoothstep(1.88, 2.0, phase));
+            c = mix_rgb(c, col, m);
         }
     }
     if let Some((col, cut)) = part.under {
-        if n[2] < cut {
-            c = col;
-        }
+        c = mix_rgb(c, col, smoothstep(cut + 0.18, cut - 0.18, n[2]));
     }
     if let Some((col, cut)) = part.over {
-        if n[2] > cut {
-            c = col;
-        }
+        c = mix_rgb(c, col, smoothstep(cut - 0.18, cut + 0.18, n[2]));
     }
     if let Some((col, share)) = part.tip {
-        if t > 1.0 - share {
-            c = col;
+        if share > 0.0 {
+            let start = (1.0 - share).clamp(0.0, 1.0);
+            c = mix_rgb(c, col, smoothstep((start - 0.07).max(0.0), (start + 0.05).min(1.0), t));
         }
+    }
+    // subtle dorsal-ventral anatomical shading for organic volume without crushing eyes
+    if part.material != "figure_eye" {
+        let shade = 0.90 + 0.12 * (0.5 + 0.5 * n[2].clamp(-1.0, 1.0));
+        c = c.map(|v| (v as f64 * shade).round().clamp(0.0, 255.0) as u8);
     }
     c
 }
@@ -303,10 +321,15 @@ pub fn build(parts: &[Part], lv: &Level, blend: f64) -> Vec<SkinPiece> {
                 if n[2] < s.cut || len(side) == 0.0 {
                     continue;
                 }
-                let side = mul(unit(side), s.width * s.len * 0.5);
-                // a strand `len` long, leaning back along the part `lean` times as far as it stands out
-                let tip = add(raw.p[i], mul(unit(sub(n, mul(along, s.lean))), s.len));
+                let h0 = ((i as f64 * 12.9898 + raw.t[i] * 78.233).sin() * 43758.5453).fract().abs();
+                let h1 = ((i as f64 * 39.3468 + raw.t[i] * 11.1353).sin() * 24634.6345).fract().abs();
+                let len_var = s.len * (0.78 + 0.40 * h0);
+                let lean_var = s.lean * (0.85 + 0.30 * h1);
+                let side = mul(unit(side), s.width * len_var * 0.5);
+                // double-sided quill with subtle deterministic variation so spines read naturally from all sides
+                let tip = add(raw.p[i], mul(unit(sub(n, mul(along, lean_var))), len_var));
                 let (j, w) = weights(part, raw.t[i], blend);
+                let col = s.colour.map(|v| (v as f64 * (0.86 + 0.24 * h0)).round().clamp(0.0, 255.0) as u8);
                 let at = piece.positions.len() as u32;
                 for (p, uv) in [add(raw.p[i], side), sub(raw.p[i], side), tip].into_iter().zip(strand_uvs) {
                     piece.positions.push(p);
@@ -314,9 +337,9 @@ pub fn build(parts: &[Part], lv: &Level, blend: f64) -> Vec<SkinPiece> {
                     piece.uvs.push(uv);
                     piece.joints.push(j);
                     piece.weights.push(w);
-                    piece.colours.push(s.colour);
+                    piece.colours.push(col);
                 }
-                piece.indices.extend([at, at + 1, at + 2]);
+                piece.indices.extend([at, at + 1, at + 2, at + 1, at, at + 2]);
             }
         }
     }
@@ -398,5 +421,20 @@ mod tests {
         assert!(m.normals[0][1] > 0.99);
         assert!(m.normals[1][0] < -0.99);
         assert!(m.normals[2][2] > 0.99);
+    }
+
+    #[test]
+    fn paint_blends_smoothly_across_under_and_tip_transitions() {
+        let mut part = Part::plain(0, Shape::Block { c: [0.0; 3], size: [1.0; 3] }, "figure_fur", [200, 100, 40]);
+        part.under = Some(([240, 230, 220], -0.35));
+        part.tip = Some(([240, 240, 235], 0.25));
+        let top = paint(&part, [0.0, 0.0, 1.0], 0.1);
+        let mid = paint(&part, [0.0, 0.0, -0.35], 0.1);
+        let belly = paint(&part, [0.0, 0.0, -1.0], 0.1);
+        assert!(mid[2] > top[2] && mid[2] < belly[2], "expected smooth ventral blend, got top={top:?} mid={mid:?} belly={belly:?}");
+        let base_tail = paint(&part, [0.0, 1.0, 0.0], 0.2);
+        let tip_edge = paint(&part, [0.0, 1.0, 0.0], 0.74);
+        let tip_end = paint(&part, [0.0, 1.0, 0.0], 0.95);
+        assert!(tip_edge[2] > base_tail[2] && tip_edge[2] < tip_end[2], "expected smooth tip blend, got base={base_tail:?} edge={tip_edge:?} end={tip_end:?}");
     }
 }
