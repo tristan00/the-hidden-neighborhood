@@ -318,6 +318,7 @@ pub fn things(
     mut shown: ResMut<Shown>,
     mut kit: Local<Option<render_things::Kit>>,
     mut watch: Local<Option<Vec<(usize, Option<usize>, Option<String>)>>>,
+    mut last: Local<Option<(u64, [i64; 2])>>,
 ) {
     if kit.is_none() {
         match render_things::kit() {
@@ -329,6 +330,12 @@ pub fn things(
         }
     }
     let Some(k) = kit.as_ref() else { return };
+    let cam = [view.cam.x, view.cam.y];
+    let key = (play.rec.sim.clock.tick, [cam[0].floor() as i64, cam[1].floor() as i64]);
+    if *last == Some(key) {
+        return;
+    }
+    *last = Some(key);
     let map = &play.rec.sim.map;
     let watch = watch.get_or_insert_with(|| {
         play.rec
@@ -349,7 +356,6 @@ pub fn things(
             })
             .collect()
     });
-    let cam = [view.cam.x, view.cam.y];
     let spawn2 = THING_SPAWN_M * THING_SPAWN_M;
     let keep2 = THING_KEEP_M * THING_KEEP_M;
     let shown = &mut *shown;

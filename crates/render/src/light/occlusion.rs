@@ -73,8 +73,34 @@ impl Raster {
     }
 }
 
+fn raster_tri(t: &[[f32; 3]], x0: f64, y0: f64, inv_cell: f64, step: f64, nx: usize, ny: usize, mut put: impl FnMut(usize, f32)) {
+    let [a, b, c] = [t[0], t[1], t[2]].map(|p| p.map(|v| v as f64));
+    let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    let bc = [c[0] - b[0], c[1] - b[1], c[2] - b[2]];
+    let max_len2 = (ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2])
+        .max(ac[0] * ac[0] + ac[1] * ac[1] + ac[2] * ac[2])
+        .max(bc[0] * bc[0] + bc[1] * bc[1] + bc[2] * bc[2]);
+    let n = (max_len2.sqrt() / step).ceil().max(1.0) as usize;
+    let inv_n = 1.0 / n as f64;
+    let dab = [ab[0] * inv_n, ab[1] * inv_n, ab[2] * inv_n];
+    let dac = [ac[0] * inv_n, ac[1] * inv_n, ac[2] * inv_n];
+    for i in 0..=n {
+        let bx = a[0] + i as f64 * dab[0];
+        let by = a[1] + i as f64 * dab[1];
+        let bz = a[2] + i as f64 * dab[2];
+        for j in 0..=n - i {
+            let px = bx + j as f64 * dac[0];
+            let py = by + j as f64 * dac[1];
+            let ci = (((px - x0) * inv_cell) as usize).min(nx - 1);
+            let cj = (((py - y0) * inv_cell) as usize).min(ny - 1);
+            put(cj * nx + ci, (bz + j as f64 * dac[2]) as f32);
+        }
+    }
+}
+
 /// the raster of the solid meshes, sampled every half cell over each triangle
-pub fn raster(solids: &[&Mesh], cell: f64) -> Option<Raster> {
+fn raster(solids: &[&Mesh], cell: f64, parallel: bool) -> Option<Raster> {
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
     let mut top = f64::MIN;
     for m in solids {
@@ -90,51 +116,45 @@ pub fn raster(solids: &[&Mesh], cell: f64) -> Option<Raster> {
     let step = cell * 0.5;
     let inv_cell = 1.0 / cell;
     let (x0, y0) = (lo[0], lo[1]);
-    // order-preserving f32 <-> u32 encoding for lock-free atomic max into one shared raster
-    let to_ord = |v: f32| -> u32 {
-        let b = v.to_bits();
-        if b & 0x8000_0000 != 0 { !b } else { b ^ 0x8000_0000 }
-    };
-    let from_ord = |u: u32| -> f32 {
-        let b = if u & 0x8000_0000 != 0 { u ^ 0x8000_0000 } else { !u };
-        f32::from_bits(b)
-    };
-    let min_ord = to_ord(f32::MIN);
-    let atomic_z: Vec<AtomicU32> = (0..nx * ny).map(|_| AtomicU32::new(min_ord)).collect();
-    solids.par_iter().for_each(|m| {
-        m.positions.par_chunks(3 * 4096).for_each(|chunk| {
-            for t in chunk.chunks_exact(3) {
-                let [a, b, c] = [t[0], t[1], t[2]].map(|p| p.map(|v| v as f64));
-                let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-                let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-                let bc = [c[0] - b[0], c[1] - b[1], c[2] - b[2]];
-                let max_len2 = (ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2])
-                    .max(ac[0] * ac[0] + ac[1] * ac[1] + ac[2] * ac[2])
-                    .max(bc[0] * bc[0] + bc[1] * bc[1] + bc[2] * bc[2]);
-                let n = (max_len2.sqrt() / step).ceil().max(1.0) as usize;
-                let inv_n = 1.0 / n as f64;
-                let dab = [ab[0] * inv_n, ab[1] * inv_n, ab[2] * inv_n];
-                let dac = [ac[0] * inv_n, ac[1] * inv_n, ac[2] * inv_n];
-                for i in 0..=n {
-                    let bx = a[0] + i as f64 * dab[0];
-                    let by = a[1] + i as f64 * dab[1];
-                    let bz = a[2] + i as f64 * dab[2];
-                    for j in 0..=n - i {
-                        let px = bx + j as f64 * dac[0];
-                        let py = by + j as f64 * dac[1];
-                        let ord = to_ord((bz + j as f64 * dac[2]) as f32);
-                        let ci = (((px - x0) * inv_cell) as usize).min(nx - 1);
-                        let cj = (((py - y0) * inv_cell) as usize).min(ny - 1);
-                        let slot = &atomic_z[cj * nx + ci];
+    let z: Vec<f32> = if parallel {
+        // order-preserving f32 <-> u32 encoding for lock-free atomic max into one shared raster
+        let to_ord = |v: f32| -> u32 {
+            let b = v.to_bits();
+            if b & 0x8000_0000 != 0 { !b } else { b ^ 0x8000_0000 }
+        };
+        let from_ord = |u: u32| -> f32 {
+            let b = if u & 0x8000_0000 != 0 { u ^ 0x8000_0000 } else { !u };
+            f32::from_bits(b)
+        };
+        let min_ord = to_ord(f32::MIN);
+        let atomic_z: Vec<AtomicU32> = (0..nx * ny).map(|_| AtomicU32::new(min_ord)).collect();
+        solids.par_iter().for_each(|m| {
+            m.positions.par_chunks(3 * 4096).for_each(|chunk| {
+                for t in chunk.chunks_exact(3) {
+                    raster_tri(t, x0, y0, inv_cell, step, nx, ny, |idx, vz| {
+                        let ord = to_ord(vz);
+                        let slot = &atomic_z[idx];
                         if ord > slot.load(Ordering::Relaxed) {
                             slot.fetch_max(ord, Ordering::Relaxed);
                         }
-                    }
+                    });
                 }
-            }
+            });
         });
-    });
-    let z: Vec<f32> = atomic_z.into_iter().map(|a| from_ord(a.into_inner())).collect();
+        atomic_z.into_iter().map(|a| from_ord(a.into_inner())).collect()
+    } else {
+        let mut z = vec![f32::MIN; nx * ny];
+        for m in solids {
+            for t in m.positions.chunks_exact(3) {
+                raster_tri(t, x0, y0, inv_cell, step, nx, ny, |idx, vz| {
+                    if vz > z[idx] {
+                        z[idx] = vz;
+                    }
+                });
+            }
+        }
+        z
+    };
     Some(Raster { x0, y0, cell, nx, ny, z, top })
 }
 
@@ -195,22 +215,56 @@ fn normalize(v: [f64; 3]) -> [f64; 3] {
     [v[0] / l, v[1] / l, v[2] / l]
 }
 
-/// the sky seen at every vertex of every mesh; vertices in the same cell facing the same way share
-/// one answer (the cell is the raster's)
-pub fn bake(meshes: &[&Mesh], solid: &[bool], d: &OcclusionDef) -> Vec<Vec<f32>> {
-    let solids: Vec<&Mesh> = meshes.iter().zip(solid).filter(|(_, s)| **s).map(|(m, _)| *m).collect();
-    let Some(r) = raster(&solids, d.cell) else {
-        return meshes.iter().map(|m| vec![1.0; m.positions.len()]).collect();
-    };
-    // compact 16-byte key: cell coordinates (i32 x 3) and quantized normal (26 directions packed into 1 u32)
-    type Key = [i32; 4];
+/// compact 16-byte key: cell coordinates (i32 x 3) and quantized normal (26 directions packed into 1 u32)
+type Key = [i32; 4];
+
+#[inline]
+fn cell_key(inv_cell: f64, p: &[f32; 3], n: &[f32; 3]) -> Key {
+    let c = |v: f32| (v as f64 * inv_cell).floor() as i32;
+    let q = |v: f32| ((v as f64 * 2.0).round().clamp(-1.0, 1.0) as i32) + 1;
+    let nq = q(n[0]) | (q(n[1]) << 2) | (q(n[2]) << 4);
+    [c(p[0]), c(p[1]), c(p[2]), nq]
+}
+
+/// baked sky visibility keyed by `(cell, quantized normal)`, queried inline during chunk assembly
+/// without allocating a full per-vertex intermediate buffer
+pub struct SkyMap {
+    inv_cell: f64,
+    seen: FastMap<Key, f32>,
+}
+
+impl SkyMap {
+    #[inline]
+    pub fn at(&self, p: &[f32; 3], n: &[f32; 3]) -> f32 {
+        if self.seen.is_empty() {
+            return 1.0;
+        }
+        self.seen.get(&cell_key(self.inv_cell, p, n)).copied().unwrap_or(1.0)
+    }
+}
+
+/// bake the sky seen at every unique `(cell, quantized normal)` of `meshes`; runs serially for
+/// small meshes (such as per-tree background jobs already inside a rayon worker) to avoid nested
+/// parallelism overhead
+pub fn bake_map(meshes: &[&Mesh], solid: &[bool], d: &OcclusionDef) -> SkyMap {
     let inv_cell = 1.0 / d.cell;
-    let key = |p: &[f32; 3], n: &[f32; 3]| -> Key {
-        let c = |v: f32| (v as f64 * inv_cell).floor() as i32;
-        let q = |v: f32| ((v as f64 * 2.0).round().clamp(-1.0, 1.0) as i32) + 1;
-        let nq = q(n[0]) | (q(n[1]) << 2) | (q(n[2]) << 4);
-        [c(p[0]), c(p[1]), c(p[2]), nq]
+    let total_verts: usize = meshes.iter().map(|m| m.positions.len()).sum();
+    let parallel = total_verts >= 65_536;
+    let solids: Vec<&Mesh> = meshes.iter().zip(solid).filter(|(_, s)| **s).map(|(m, _)| *m).collect();
+    let Some(r) = raster(&solids, d.cell, parallel) else {
+        return SkyMap { inv_cell, seen: FastMap::default() };
     };
+    let rays = hemisphere_rays(d);
+    if !parallel {
+        let mut seen: FastMap<Key, f32> = FastMap::default();
+        for m in meshes {
+            for (p, n) in m.positions.iter().zip(&m.normals) {
+                let k = cell_key(inv_cell, p, n);
+                seen.entry(k).or_insert_with(|| sky_seen(&r, p.map(|v| v as f64), n.map(|v| v as f64), d, &rays) as f32);
+            }
+        }
+        return SkyMap { inv_cell, seen };
+    }
     // gather unique (cell, normal) keys in parallel across meshes and large mesh slices
     let locals: Vec<FastMap<Key, ([f64; 3], [f64; 3])>> = meshes
         .par_iter()
@@ -220,7 +274,7 @@ pub fn bake(meshes: &[&Mesh], solid: &[bool], d: &OcclusionDef) -> Vec<Vec<f32>>
         .map(|(ps, ns)| {
             let mut local: FastMap<Key, ([f64; 3], [f64; 3])> = FastMap::default();
             for (p, n) in ps.iter().zip(ns) {
-                local.entry(key(p, n)).or_insert_with(|| (p.map(|v| v as f64), n.map(|v| v as f64)));
+                local.entry(cell_key(inv_cell, p, n)).or_insert_with(|| (p.map(|v| v as f64), n.map(|v| v as f64)));
             }
             local
         })
@@ -231,30 +285,11 @@ pub fn bake(meshes: &[&Mesh], solid: &[bool], d: &OcclusionDef) -> Vec<Vec<f32>>
             keys.entry(k).or_insert(v);
         }
     }
-    let rays = hemisphere_rays(d);
     let list: Vec<(Key, ([f64; 3], [f64; 3]))> = keys.into_iter().collect();
     let results: Vec<(Key, f32)> = list.par_iter().map(|(k, (p, n))| (*k, sky_seen(&r, *p, *n, d, &rays) as f32)).collect();
     let mut seen: FastMap<Key, f32> = FastMap::with_capacity_and_hasher(results.len(), Default::default());
     for (k, v) in results {
         seen.insert(k, v);
     }
-    meshes
-        .par_iter()
-        .map(|m| {
-            if m.positions.len() >= 65_536 {
-                let mut out = vec![0.0f32; m.positions.len()];
-                out.par_chunks_mut(65_536)
-                    .zip(m.positions.par_chunks(65_536))
-                    .zip(m.normals.par_chunks(65_536))
-                    .for_each(|((dst, ps), ns)| {
-                        for ((slot, p), n) in dst.iter_mut().zip(ps).zip(ns) {
-                            *slot = seen[&key(p, n)];
-                        }
-                    });
-                out
-            } else {
-                m.positions.iter().zip(&m.normals).map(|(p, n)| seen[&key(p, n)]).collect()
-            }
-        })
-        .collect()
+    SkyMap { inv_cell, seen }
 }

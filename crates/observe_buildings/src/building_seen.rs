@@ -256,9 +256,12 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         }
     }
-    for b in &w.bld {
-        let near = geo::Buffer::buffer(&b.poly, d.footprint_gap);
-        roof.fill(&near, false);
+    {
+        use rayon::prelude::*;
+        let nears: Vec<geo::MultiPolygon> = w.bld.par_iter().map(|b| geo::Buffer::buffer(&b.poly, d.footprint_gap)).collect();
+        for near in &nears {
+            roof.fill(near, false);
+        }
     }
     // mapped roads and railways (pavement, vehicles, rolling stock) never become seen buildings
     let mut corridors = vec![];

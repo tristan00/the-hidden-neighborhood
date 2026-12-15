@@ -118,12 +118,13 @@ pub struct Chunk {
 /// with the same row share a chunk mesh. A triangle wider than a chunk (the land to the horizon)
 /// goes to one chunk of its row at the centre, not one draw each. Without chunks (offline frames, which draw everything at
 /// full detail) every row is one mesh: one draw call per material
-pub fn chunks(pieces: &[Piece], defs: &Defs, chunked: bool) -> Result<Vec<Chunk>> {
+pub fn chunks(pieces: Vec<Piece>, defs: &Defs, chunked: bool) -> Result<Vec<Chunk>> {
+    use rayon::prelude::*;
     let mut row_names: Vec<String> = vec![];
     let mut row_idx_map: BTreeMap<String, usize> = BTreeMap::new();
     let mut row_ids: Vec<usize> = Vec::with_capacity(pieces.len());
     let mut solid: Vec<bool> = Vec::with_capacity(pieces.len());
-    for p in pieces {
+    for p in &pieces {
         let (k, r) = defs.materials.row(&p.material)?;
         solid.push(r.solid);
         let id = match row_idx_map.get(k) {
@@ -137,69 +138,65 @@ pub fn chunks(pieces: &[Piece], defs: &Defs, chunked: bool) -> Result<Vec<Chunk>
         };
         row_ids.push(id);
     }
-    let meshes: Vec<&Tris> = pieces.iter().map(|p| &p.mesh).collect();
-    let sky = occlusion::bake(&meshes, &solid, &defs.light.occlusion);
+    let sky_map = {
+        let meshes: Vec<&Tris> = pieces.iter().map(|p| &p.mesh).collect();
+        occlusion::bake_map(&meshes, &solid, &defs.light.occlusion)
+    };
     let n_rows = row_names.len();
-    if !chunked {
-        // offline frames: one chunk per material row at the origin, bulk-copied in parallel
-        use rayon::prelude::*;
-        let mut by_row: Vec<Vec<(&Tris, &[f32])>> = vec![vec![]; n_rows];
-        for ((p, &row_id), s) in pieces.iter().zip(&row_ids).zip(&sky) {
-            if !p.mesh.is_empty() {
-                by_row[row_id].push((&p.mesh, s.as_slice()));
-            }
+    let mut by_row: Vec<Vec<Tris>> = (0..n_rows).map(|_| Vec::new()).collect();
+    for (p, row_id) in pieces.into_iter().zip(row_ids) {
+        if !p.mesh.is_empty() {
+            by_row[row_id].push(p.mesh);
         }
+    }
+    if !chunked {
+        // offline frames: one chunk per material row at the origin; single-piece rows move without
+        // copying vertices and multi-piece rows free each piece immediately after appending
         let out: Vec<Chunk> = row_names
             .into_par_iter()
             .zip(by_row.into_par_iter())
-            .filter_map(|(row, items)| {
-                let n: usize = items.iter().map(|(m, _)| m.positions.len()).sum();
-                if n == 0 {
+            .filter_map(|(row, mut items)| {
+                if items.is_empty() {
                     return None;
                 }
-                let mut ch = Chunk {
-                    row,
-                    centre: [0.0; 3],
-                    tris: Tris {
+                let tris = if items.len() == 1 {
+                    items.pop().unwrap()
+                } else {
+                    let n: usize = items.iter().map(|m| m.positions.len()).sum();
+                    let mut tris = Tris {
                         positions: Vec::with_capacity(n),
                         normals: Vec::with_capacity(n),
                         uvs: Vec::with_capacity(n),
                         colours: Vec::with_capacity(n),
                         wear: Vec::with_capacity(n),
-                    },
-                    sky: Vec::with_capacity(n),
+                    };
+                    for m in items {
+                        tris.positions.extend_from_slice(&m.positions);
+                        tris.normals.extend_from_slice(&m.normals);
+                        tris.uvs.extend_from_slice(&m.uvs);
+                        tris.colours.extend_from_slice(&m.colours);
+                        tris.wear.extend_from_slice(&m.wear);
+                    }
+                    tris
                 };
-                for (m, s) in items {
-                    ch.tris.positions.extend_from_slice(&m.positions);
-                    ch.tris.normals.extend_from_slice(&m.normals);
-                    ch.tris.uvs.extend_from_slice(&m.uvs);
-                    ch.tris.colours.extend_from_slice(&m.colours);
-                    ch.tris.wear.extend_from_slice(&m.wear);
-                    ch.sky.extend_from_slice(s);
-                }
-                Some(ch)
+                let sky: Vec<f32> = tris.positions.iter().zip(&tris.normals).map(|(p, n)| sky_map.at(p, n)).collect();
+                Some(Chunk { row, centre: [0.0; 3], tris, sky })
             })
             .collect();
         return Ok(out);
     }
-    // live window: group pieces by material row and cut each row into spatial chunks in parallel
-    use rayon::prelude::*;
-    let mut by_row: Vec<Vec<(&Piece, &[f32])>> = vec![vec![]; n_rows];
-    for ((p, &row_id), s) in pieces.iter().zip(&row_ids).zip(&sky) {
-        by_row[row_id].push((p, s.as_slice()));
-    }
+    // live window: cut each row into spatial chunks in parallel, dropping each source mesh as binned
     let size = defs.stream.chunk;
     let inv_size = 1.0 / size;
     let per_row: Vec<Vec<Chunk>> = by_row
         .into_par_iter()
         .enumerate()
         .map(|(row_id, items)| {
-            let mut map: std::collections::HashMap<(i64, i64), usize> = std::collections::HashMap::new();
+            let mut map: map::gx::GridMap<(i64, i64), usize> = map::gx::GridMap::default();
             let mut list: Vec<((i64, i64), Chunk)> = Vec::new();
             let mut last_key: (i64, i64) = (i64::MAX, i64::MAX);
             let mut last_idx: usize = 0;
-            for (p, s) in items {
-                let m = &p.mesh;
+            for m in items {
                 for t in 0..m.triangles() {
                     let v0 = 3 * t;
                     let p0 = m.positions[v0];
@@ -231,12 +228,13 @@ pub fn chunks(pieces: &[Piece], defs: &Defs, chunked: bool) -> Result<Vec<Chunk>
                     let centre = ch.centre;
                     for k in v0..v0 + 3 {
                         let q = m.positions[k];
+                        let nrm = m.normals[k];
                         ch.tris.positions.push([(q[0] as f64 - centre[0]) as f32, (q[1] as f64 - centre[1]) as f32, q[2]]);
-                        ch.tris.normals.push(m.normals[k]);
+                        ch.tris.normals.push(nrm);
                         ch.tris.uvs.push(m.uvs[k]);
                         ch.tris.colours.push(m.colours[k]);
                         ch.tris.wear.push(m.wear[k]);
-                        ch.sky.push(s[k]);
+                        ch.sky.push(sky_map.at(&q, &nrm));
                     }
                 }
             }
@@ -346,7 +344,10 @@ pub struct Chunks(pub Vec<Chunk>);
 
 /// cap per-mesh triangles during GPU packing so mega-chunks parallelize vertex dedup and Bevy's
 /// single-threaded mesh compression across all cores while keeping peak RAM and draw calls bounded
-const MAX_CHUNK_TRIS: usize = 524_288;
+const MAX_CHUNK_TRIS: usize = 131_072;
+
+/// tiny chunks gain nothing from multi-tier LOD meshes and extra ECS entities
+const MIN_LOD_TRIS: usize = 128;
 
 /// split any chunk exceeding `MAX_CHUNK_TRIS` into balanced slices via in-place `split_off`
 fn split_chunk(mut c: Chunk, out: &mut Vec<Chunk>) {
@@ -388,8 +389,8 @@ pub fn spawn(mut commands: Commands, mut chunks: ResMut<Chunks>, defs: Res<Defs>
         .map(|c| {
             let Chunk { row, centre, tris, sky } = c;
             let tri_count = tris.triangles();
-            let mut entries = Vec::with_capacity(1 + if use_tiers { s.tiers.len() } else { 0 });
-            if !use_tiers {
+            let mut entries = Vec::with_capacity(1 + if use_tiers && tri_count > MIN_LOD_TRIS { s.tiers.len() } else { 0 });
+            if !use_tiers || tri_count <= MIN_LOD_TRIS {
                 entries.push((mesh(tris, Some(&sky)), None));
             } else {
                 let near = s.tiers[0].from as f32;

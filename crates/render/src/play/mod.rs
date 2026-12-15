@@ -182,6 +182,8 @@ pub struct Play {
     step_side: bool,
     /// previous locomotion mode of the tracked body (for landing audio cues)
     last_mode: Option<sim::body::Mode>,
+    /// last HUD state key `(sim_tick, paused, follow, suppressed, modal)` to skip idle-frame HUD rebuilds
+    last_hud: Option<(u64, bool, Option<u32>, bool, bool)>,
 }
 
 #[derive(Component)]
@@ -397,6 +399,7 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
         step_clock: 0.0,
         step_side: false,
         last_mode: None,
+        last_hud: None,
     };
     if let Some(slot) = &boot.load {
         actions::load(&mut play, &mut explored, saves, Some(slot), &d.fog_ext)?;

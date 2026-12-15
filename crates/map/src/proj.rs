@@ -37,11 +37,29 @@ impl Proj {
         let mlon = g.lon[0] * p.cos() + g.lon[1] * (3.0 * p).cos() + g.lon[2] * (5.0 * p).cos();
         Proj { lat0, lon0, mlat, mlon }
     }
-    pub fn fwd(&self, lat: f64, lon: f64) -> Coord {
-        Coord { x: (lon - self.lon0) * self.mlon, y: (lat - self.lat0) * self.mlat }
+    #[inline]
+    pub fn fwd_x(&self, lon: f64) -> f64 {
+        (lon - self.lon0) * self.mlon
     }
+    #[inline]
+    pub fn fwd_y(&self, lat: f64) -> f64 {
+        (lat - self.lat0) * self.mlat
+    }
+    #[inline]
+    pub fn fwd(&self, lat: f64, lon: f64) -> Coord {
+        Coord { x: self.fwd_x(lon), y: self.fwd_y(lat) }
+    }
+    #[inline]
+    pub fn inv_y(&self, y: f64) -> f64 {
+        self.lat0 + y / self.mlat
+    }
+    #[inline]
+    pub fn inv_x(&self, x: f64) -> f64 {
+        self.lon0 + x / self.mlon
+    }
+    #[inline]
     pub fn inv(&self, c: Coord) -> (f64, f64) {
-        (self.lat0 + c.y / self.mlat, self.lon0 + c.x / self.mlon)
+        (self.inv_y(c.y), self.inv_x(c.x))
     }
     /// (south, west, north, east) of the square of half-size `half` metres
     pub fn bbox(&self, half: f64) -> (f64, f64, f64, f64) {
@@ -51,18 +69,34 @@ impl Proj {
     }
 }
 
-pub fn merc(lat: f64, lon: f64) -> (f64, f64) {
-    let r = geodesy().mercator_radius;
-    let x = r * lon.to_radians();
-    let y = r * (std::f64::consts::FRAC_PI_4 + lat.to_radians() / 2.0).tan().ln();
-    (x, y)
+#[inline]
+pub fn merc_x(lon: f64) -> f64 {
+    geodesy().mercator_radius * lon.to_radians()
 }
 
+#[inline]
+pub fn merc_y(lat: f64) -> f64 {
+    geodesy().mercator_radius * (std::f64::consts::FRAC_PI_4 + lat.to_radians() / 2.0).tan().ln()
+}
+
+#[inline]
+pub fn merc(lat: f64, lon: f64) -> (f64, f64) {
+    (merc_x(lon), merc_y(lat))
+}
+
+#[inline]
+pub fn from_merc_x(x: f64) -> f64 {
+    (x / geodesy().mercator_radius).to_degrees()
+}
+
+#[inline]
+pub fn from_merc_y(y: f64) -> f64 {
+    (2.0 * (y / geodesy().mercator_radius).exp().atan() - std::f64::consts::FRAC_PI_2).to_degrees()
+}
+
+#[inline]
 pub fn from_merc(x: f64, y: f64) -> (f64, f64) {
-    let r = geodesy().mercator_radius;
-    let lon = (x / r).to_degrees();
-    let lat = (2.0 * (y / r).exp().atan() - std::f64::consts::FRAC_PI_2).to_degrees();
-    (lat, lon)
+    (from_merc_y(y), from_merc_x(x))
 }
 
 /// slippy tile of a point

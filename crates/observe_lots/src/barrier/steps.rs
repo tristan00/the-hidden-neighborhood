@@ -131,25 +131,47 @@ pub(super) fn find(d: &Steps, g: &Ground) -> Vec<Step> {
 }
 
 /// the steps in a place's lidar; Err(why) where the survey cannot show them
-pub(super) fn retaining_walls(w: &World, d: &Steps, blocked: &dyn Fn(P) -> bool) -> Result<Vec<Step>, String> {
+pub(super) fn retaining_walls(w: &World, d: &Steps, blocked: &(dyn Fn(P) -> bool + Sync)) -> Result<Vec<Step>, String> {
+    use rayon::prelude::*;
     let r = w.raster(&d.raster).ok_or(format!("no {} raster here", d.raster))?;
     let (zb, gb, db) = match (r.band(&d.dtm_band), r.band(&d.ground_band), r.band(&d.density_band)) {
         (Some(a), Some(b), Some(c)) => (a, b, c),
         _ => return Err(format!("no {} raster with bands {}, {}, {} here", d.raster, d.dtm_band, d.ground_band, d.density_band)),
     };
     let pm = r.pixel_m();
-    let dens: Vec<f64> = (0..r.w * r.h).map(|i| r.data[db].get(i) as f64).filter(|v| *v > 0.0).collect();
-    let density = dens.iter().sum::<f64>() / dens.len().max(1) as f64 / (pm * pm);
+    let (mut dsum, mut dcnt) = (0.0f64, 0usize);
+    for i in 0..r.w * r.h {
+        let v = r.data[db].get(i) as f64;
+        if v > 0.0 {
+            dsum += v;
+            dcnt += 1;
+        }
+    }
+    let density = dsum / dcnt.max(1) as f64 / (pm * pm);
     if density < d.min_density {
         return Err(format!("the survey has {density:.1} returns/m2, under {} (the ground between returns is interpolated over steps)", d.min_density));
     }
-    // map coordinates, south row first, so the uphill direction is the map's
-    let z = |i: usize, j: usize| -> Option<f64> {
+    // map coordinates, south row first, so the uphill direction is the map's; precompute separable coords and valid z grid once
+    let xs: Vec<f64> = (0..r.w).map(|i| r.at_px_x(i as f64)).collect();
+    let ys: Vec<f64> = (0..r.h).map(|j| r.at_px_y((r.h - 1 - j) as f64)).collect();
+    let mut z_grid = vec![f64::NAN; r.w * r.h];
+    z_grid.par_chunks_mut(r.w).enumerate().for_each(|(j, row)| {
         let y = r.h - 1 - j;
-        let p = r.at_px(i as f64, y as f64);
-        (r.get(gb, i, y) > 0.0 && !blocked(p)).then(|| r.get(zb, i, y) as f64).filter(|v| v.is_finite())
+        let py = ys[j];
+        for i in 0..r.w {
+            if r.get(gb, i, y) > 0.0 && !blocked(P { x: xs[i], y: py }) {
+                let v = r.get(zb, i, y) as f64;
+                if v.is_finite() {
+                    row[i] = v;
+                }
+            }
+        }
+    });
+    let z = |i: usize, j: usize| -> Option<f64> {
+        let v = z_grid[j * r.w + i];
+        v.is_finite().then_some(v)
     };
-    let centre = |i: usize, j: usize| r.at_px(i as f64, (r.h - 1 - j) as f64);
+    let centre = |i: usize, j: usize| P { x: xs[i], y: ys[j] };
     let g = Ground { nx: r.w, ny: r.h, cell: pm, z: &z, centre: &centre };
     Ok(find(d, &g).into_iter().filter(|s| s.line.iter().all(|p| w.in_bounds(*p))).collect())
 }

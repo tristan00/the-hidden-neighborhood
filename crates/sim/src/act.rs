@@ -185,7 +185,7 @@ pub fn command(sim: &mut Sim, c: &Command) {
             }
         }
         Command::Eat => {
-            if let Some(k) = nearest_thing(sim, i, |t| !t.food.is_empty()) {
+            if let Some(k) = nearest_thing(sim, i, sim.food_things.iter().copied()) {
                 eat(sim, i, k);
             } else if let Some(d) = nearest_drop(sim, i) {
                 eat_drop(sim, i, d);
@@ -202,7 +202,7 @@ pub fn command(sim: &mut Sim, c: &Command) {
             }
         }
         Command::Carry => {
-            if let Some(k) = nearest_thing(sim, i, |t| !t.food.is_empty()) {
+            if let Some(k) = nearest_thing(sim, i, sim.food_things.iter().copied()) {
                 carry_from_thing(sim, i, k);
             } else if let Some(d) = nearest_drop(sim, i) {
                 carry_from_drop(sim, i, d);
@@ -217,13 +217,13 @@ pub fn command(sim: &mut Sim, c: &Command) {
             kingdom::deposit_mark(sim, i);
         }
         Command::Drink => {
-            let water = nearest_thing(sim, i, |t| t.water).is_some() || sim.solids.water.iter().any(|r| geom::ring_closest(sim.agents[i].body.p, r).1 <= def().reach_m);
+            let water = nearest_thing(sim, i, sim.water_things.iter().copied()).is_some() || sim.solids.water.iter().any(|r| geom::ring_closest(sim.agents[i].body.p, r).1 <= def().reach_m);
             if water {
                 sim.agents[i].vitals.drink();
             }
         }
         Command::Knock => {
-            if let Some(k) = nearest_thing(sim, i, |t| t.tips) {
+            if let Some(k) = nearest_thing(sim, i, (0..sim.things.len()).filter(|&k| sim.thing_defs[k].tips)) {
                 tip(sim, i, k);
             }
         }
@@ -282,7 +282,7 @@ pub fn player_intent(sim: &mut Sim, i: usize) -> Intent {
 pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
     let mut v = vec![];
     let a = &sim.agents[i];
-    let food = nearest_thing(sim, i, |t| !t.food.is_empty()).filter(|k| sim.things[*k].food > 0 && can_get(sim, i, *k));
+    let food = nearest_thing(sim, i, sim.food_things.iter().copied()).filter(|k| sim.things[*k].food > 0 && can_get(sim, i, *k));
     let drop = nearest_drop(sim, i);
     let at_den = kingdom::at_friendly_den(sim, i);
     let rival_stash = kingdom::rival_stash_near(sim, i);
@@ -313,14 +313,14 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
         v.push(("use", Command::Eat, "eat from the kingdom cache".into()));
     } else if let Some(rk) = rival_stash {
         v.push(("use", Command::Eat, format!("raid {}'s cache (eat)", kingdom::name_of(&sim.layer, rk))));
-    } else if nearest_thing(sim, i, |t| t.water).is_some() || sim.solids.water.iter().any(|r| geom::ring_closest(a.body.p, r).1 <= def().reach_m) {
+    } else if nearest_thing(sim, i, sim.water_things.iter().copied()).is_some() || sim.solids.water.iter().any(|r| geom::ring_closest(a.body.p, r).1 <= def().reach_m) {
         v.push(("use", Command::Drink, "drink".into()));
     } else if a.cargo > 0 && a.vitals.hunger < 0.4 && kingdom::can_bury(sim, i) {
         v.push(("use", Command::Stash, "bury food cache".into()));
     } else if a.cargo > 0 {
         v.push(("use", Command::Eat, "eat what it carries".into()));
     }
-    if let Some(k) = nearest_thing(sim, i, |t| t.tips).filter(|k| !sim.things[*k].tipped && a.body.t.mass >= def().tip_kg) {
+    if let Some(k) = nearest_thing(sim, i, (0..sim.things.len()).filter(|&k| sim.thing_defs[k].tips)).filter(|k| !sim.things[*k].tipped && a.body.t.mass >= def().tip_kg) {
         v.push(("knock", Command::Knock, format!("knock the {} over", sim.things[k].kind)));
     }
     let most = def().cargo.get(&a.body.t.kind).copied().unwrap_or(def().cargo["default"]);
@@ -338,9 +338,9 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
             let kd = kingdom::def();
             let rival_seat = (0..sim.kingdoms.len())
                 .filter(|&rk| rk != k)
-                .find(|&rk| kingdom::seat_of(&sim.layer, rk).is_some_and(|s| geom::dist(s, a.body.p) <= kd.contest_m));
+                .find(|&rk| sim.kingdom_seats.get(rk).copied().flatten().is_some_and(|s| geom::dist(s, a.body.p) <= kd.contest_m));
             let own_contested = kingdom::seat_contested(sim, k).is_some()
-                && kingdom::seat_of(&sim.layer, k).is_some_and(|s| geom::dist(s, a.body.p) <= kd.contest_m);
+                && sim.kingdom_seats.get(k).copied().flatten().is_some_and(|s| geom::dist(s, a.body.p) <= kd.contest_m);
             let rival_here = sim.marks.iter().any(|m| m.kingdom != k && geom::dist(m.p, a.body.p) <= kd.contest_m);
             let hint = if let Some(rk) = rival_seat {
                 format!("claim {}'s seat", kingdom::name_of(&sim.layer, rk))
@@ -494,10 +494,10 @@ fn reaches(sim: &Sim, i: usize, k: usize) -> bool {
     dx * dx + dy * dy <= lim * lim && reaches_height(b, b.z, t, d)
 }
 
-fn nearest_thing(sim: &Sim, i: usize, f: impl Fn(&ThingDef) -> bool) -> Option<usize> {
+fn nearest_thing(sim: &Sim, i: usize, indices: impl Iterator<Item = usize>) -> Option<usize> {
     let p = sim.agents[i].body.p;
-    (0..sim.things.len())
-        .filter(|&k| f(sim.thing_defs[k]) && reaches(sim, i, k))
+    indices
+        .filter(|&k| reaches(sim, i, k))
         .min_by(|&a, &b| {
             let da = (p[0] - sim.things[a].p[0]).powi(2) + (p[1] - sim.things[a].p[1]).powi(2);
             let db = (p[0] - sim.things[b].p[0]).powi(2) + (p[1] - sim.things[b].p[1]).powi(2);
@@ -571,9 +571,15 @@ pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
             *slot = Some((sc, tgt));
         }
     };
+    let wide_open_lim2 = wide_open_lim * wide_open_lim;
     for &k in &sim.food_things {
         let t = &sim.things[k];
         if t.food == 0 || t.indoor != a.body.indoor {
+            continue;
+        }
+        let dx = p[0] - t.p[0];
+        let dy = p[1] - t.p[1];
+        if dx * dx + dy * dy > wide_open_lim2 {
             continue;
         }
         let d = sim.thing_defs[k];

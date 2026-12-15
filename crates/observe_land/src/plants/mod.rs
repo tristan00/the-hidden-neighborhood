@@ -41,29 +41,60 @@ pub fn split(a: &[f64], b: &[f64]) -> Option<(f64, f64)> {
     best
 }
 
-/// erode (grow = false) or dilate a row-major mask by a square of radius r cells
+/// erode (grow = false) or dilate a row-major mask by a square of radius r cells (O(w*h) sliding count)
 pub fn morph(m: &[bool], w: usize, h: usize, r: usize, grow: bool) -> Vec<bool> {
-    let pass = |src: &[bool], horiz: bool| -> Vec<bool> {
-        let mut out = vec![false; src.len()];
-        for y in 0..h {
-            for x in 0..w {
-                let (lo, hi) = if horiz { (x.saturating_sub(r), (x + r).min(w - 1)) } else { (y.saturating_sub(r), (y + r).min(h - 1)) };
-                let mut v = !grow;
-                for k in lo..=hi {
-                    let s = if horiz { src[y * w + k] } else { src[k * w + x] };
-                    if grow {
-                        v |= s
-                    } else {
-                        v &= s
-                    }
-                }
-                out[y * w + x] = v;
+    if w == 0 || h == 0 || r == 0 {
+        return m.to_vec();
+    }
+    use rayon::prelude::*;
+    let target = grow;
+    let mut horiz = vec![false; m.len()];
+    horiz.par_chunks_mut(w).enumerate().for_each(|(y, out)| {
+        let row = &m[y * w..(y + 1) * w];
+        let mut count = 0usize;
+        let init_hi = r.min(w - 1);
+        for &b in &row[..=init_hi] {
+            count += usize::from(b == target);
+        }
+        for x in 0..w {
+            out[x] = if target { count > 0 } else { count == 0 };
+            if x >= r {
+                count -= usize::from(row[x - r] == target);
+            }
+            if x + r + 1 < w {
+                count += usize::from(row[x + r + 1] == target);
             }
         }
-        out
-    };
-    let a = pass(m, true);
-    pass(&a, false)
+    });
+    let mut out = vec![false; m.len()];
+    // vertical pass in parallel over columns
+    let cols: Vec<Vec<bool>> = (0..w)
+        .into_par_iter()
+        .map(|x| {
+            let mut col = vec![false; h];
+            let mut count = 0usize;
+            let init_hi = r.min(h - 1);
+            for y in 0..=init_hi {
+                count += usize::from(horiz[y * w + x] == target);
+            }
+            for y in 0..h {
+                col[y] = if target { count > 0 } else { count == 0 };
+                if y >= r {
+                    count -= usize::from(horiz[(y - r) * w + x] == target);
+                }
+                if y + r + 1 < h {
+                    count += usize::from(horiz[(y + r + 1) * w + x] == target);
+                }
+            }
+            col
+        })
+        .collect();
+    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (x, col) in cols.iter().enumerate() {
+            row[x] = col[y];
+        }
+    });
+    out
 }
 
 /// distance (in cells) from every set cell to the nearest unset cell (or the raster's edge), by

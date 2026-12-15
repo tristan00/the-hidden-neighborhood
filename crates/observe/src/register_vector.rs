@@ -136,16 +136,17 @@ pub fn run(facts: &mut [Claim], rasters: &[Raster], half: f64, ledger: &mut Ledg
             }
             None => {
                 let Some(r) = rasters.iter().find(|r| r.source == pair.reference) else { continue };
-                let ex = Expr::resolve(r, &pair.reference_expr);
-                (-inner.n..=inner.n)
-                    .into_par_iter()
-                    .flat_map_iter(|j| {
-                        let ex = &ex;
-                        (-inner.n..=inner.n).filter_map(move |i| {
-                            ex.as_ref().and_then(|e| e.eval(r, inner.p(i, j))).map(|v| (i, j, v))
-                        })
-                    })
-                    .collect()
+                match Expr::resolve(r, &pair.reference_expr) {
+                    Some(e) => {
+                        let side = inner.side();
+                        e.eval_grid(r, inner.n, inner.step)
+                            .into_iter()
+                            .enumerate()
+                            .filter_map(|(idx, v)| v.map(|v| ((idx % side) as i64 - inner.n, (idx / side) as i64 - inner.n, v)))
+                            .collect()
+                    }
+                    None => vec![],
+                }
             }
         };
         let stride = ((d.coarse_sample_m / d.step_m).round() as i64).max(1);

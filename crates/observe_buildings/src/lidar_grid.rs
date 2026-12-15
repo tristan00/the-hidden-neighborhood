@@ -29,23 +29,30 @@ pub struct Bands<'a> {
 impl LidarGrid {
     /// the raster over the square of half side `half`, at the raster's own pixel size
     pub fn read(r: &Raster, b: &Bands, half: f64) -> Option<LidarGrid> {
+        use rayon::prelude::*;
         let (hb, db, mb) = (r.band(b.height)?, r.band(b.dsm)?, r.band(b.multi)?);
         let cell = r.pixel_m();
         let n = (2.0 * half / cell).ceil() as usize;
         let (x0, y0) = (-half, -half);
-        let mut g = LidarGrid { nx: n, ny: n, x0, y0, cell, height: vec![f32::NAN; n * n], dsm: vec![f32::NAN; n * n], multi: vec![f32::NAN; n * n] };
-        for j in 0..n {
-            for i in 0..n {
-                let p = g.centre(i, j);
-                let k = j * n + i;
-                if let (Some(h), Some(d), Some(m)) = (r.at(hb, p), r.at(db, p), r.at(mb, p)) {
-                    g.height[k] = h;
-                    g.dsm[k] = d;
-                    g.multi[k] = m;
+        let xs: Vec<Option<usize>> = (0..n).map(|i| r.col_x(x0 + (i as f64 + 0.5) * cell)).collect();
+        let mut height = vec![f32::NAN; n * n];
+        let mut dsm = vec![f32::NAN; n * n];
+        let mut multi = vec![f32::NAN; n * n];
+        height
+            .par_chunks_mut(n)
+            .zip(dsm.par_chunks_mut(n))
+            .zip(multi.par_chunks_mut(n))
+            .enumerate()
+            .for_each(|(j, ((hr, dr), mr))| {
+                let Some(iy) = r.row_y(y0 + (j as f64 + 0.5) * cell) else { return };
+                for i in 0..n {
+                    let Some(ix) = xs[i] else { continue };
+                    hr[i] = r.get(hb, ix, iy);
+                    dr[i] = r.get(db, ix, iy);
+                    mr[i] = r.get(mb, ix, iy);
                 }
-            }
-        }
-        Some(g)
+            });
+        Some(LidarGrid { nx: n, ny: n, x0, y0, cell, height, dsm, multi })
     }
     pub fn centre(&self, i: usize, j: usize) -> P {
         P { x: self.x0 + (i as f64 + 0.5) * self.cell, y: self.y0 + (j as f64 + 0.5) * self.cell }

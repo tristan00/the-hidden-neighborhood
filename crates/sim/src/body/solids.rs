@@ -93,9 +93,15 @@ pub struct Solids {
     water_bb: Vec<[f64; 4]>,
     terrain: Option<map::ground::Ground>,
     cell: f64,
+    inv_cell: f64,
     origin: Pt,
     n: [usize; 2],
-    cells: Vec<Vec<u32>>,
+    /// compact CSR of all static solids per cell
+    cell_offsets: Vec<u32>,
+    cell_items: Vec<u32>,
+    /// compact CSR of sight-blocking (`see_through < 1.0`) static solids per cell
+    sight_offsets: Vec<u32>,
+    sight_items: Vec<u32>,
     building_solid: Vec<Option<usize>>,
 }
 
@@ -307,23 +313,81 @@ impl Solids {
                 [wlo[0], wlo[1], whi[0], whi[1]]
             })
             .collect();
-        let mut s = Solids { list, dynamic: vec![], water, water_bb, terrain, cell, origin: lo, n, cells: vec![vec![]; n[0] * n[1]], building_solid };
-        for i in 0..s.list.len() {
-            let bb = s.list[i].bb;
-            let (i0, j0) = s.cell_of([bb[0], bb[1]]);
-            let (i1, j1) = s.cell_of([bb[2], bb[3]]);
+        let inv_cell = 1.0 / cell;
+        let num_cells = n[0] * n[1];
+        let cell_of = |p: Pt| -> (usize, usize) {
+            let i = (((p[0] - lo[0]) * inv_cell).floor().max(0.0) as usize).min(n[0] - 1);
+            let j = (((p[1] - lo[1]) * inv_cell).floor().max(0.0) as usize).min(n[1] - 1);
+            (i, j)
+        };
+        let mut counts = vec![0u32; num_cells];
+        let mut sight_counts = vec![0u32; num_cells];
+        for s in &list {
+            let (i0, j0) = cell_of([s.bb[0], s.bb[1]]);
+            let (i1, j1) = cell_of([s.bb[2], s.bb[3]]);
+            let blocks_sight = s.see_through < 1.0;
             for j in j0..=j1 {
+                let row = j * n[0];
                 for k in i0..=i1 {
-                    s.cells[j * n[0] + k].push(i as u32);
+                    counts[row + k] += 1;
+                    if blocks_sight {
+                        sight_counts[row + k] += 1;
+                    }
                 }
             }
         }
-        s
+        let mut cell_offsets = Vec::with_capacity(num_cells + 1);
+        let mut sight_offsets = Vec::with_capacity(num_cells + 1);
+        let (mut acc, mut sacc) = (0u32, 0u32);
+        cell_offsets.push(0);
+        sight_offsets.push(0);
+        for c in 0..num_cells {
+            acc += counts[c];
+            sacc += sight_counts[c];
+            cell_offsets.push(acc);
+            sight_offsets.push(sacc);
+        }
+        let mut cell_items = vec![0u32; acc as usize];
+        let mut sight_items = vec![0u32; sacc as usize];
+        let mut cursor = cell_offsets[..num_cells].to_vec();
+        let mut scursor = sight_offsets[..num_cells].to_vec();
+        for (i, s) in list.iter().enumerate() {
+            let (i0, j0) = cell_of([s.bb[0], s.bb[1]]);
+            let (i1, j1) = cell_of([s.bb[2], s.bb[3]]);
+            let blocks_sight = s.see_through < 1.0;
+            for j in j0..=j1 {
+                let row = j * n[0];
+                for k in i0..=i1 {
+                    let c = row + k;
+                    let pos = cursor[c] as usize;
+                    cell_items[pos] = i as u32;
+                    cursor[c] = (pos + 1) as u32;
+                    if blocks_sight {
+                        let spos = scursor[c] as usize;
+                        sight_items[spos] = i as u32;
+                        scursor[c] = (spos + 1) as u32;
+                    }
+                }
+            }
+        }
+        Solids { list, dynamic: vec![], water, water_bb, terrain, cell, inv_cell, origin: lo, n, cell_offsets, cell_items, sight_offsets, sight_items, building_solid }
     }
 
+    #[inline]
     fn cell_of(&self, p: Pt) -> (usize, usize) {
-        let f = |v: f64, o: f64, n: usize| (((v - o) / self.cell).floor().max(0.0) as usize).min(n - 1);
-        (f(p[0], self.origin[0], self.n[0]), f(p[1], self.origin[1], self.n[1]))
+        let i = (((p[0] - self.origin[0]) * self.inv_cell).floor().max(0.0) as usize).min(self.n[0] - 1);
+        let j = (((p[1] - self.origin[1]) * self.inv_cell).floor().max(0.0) as usize).min(self.n[1] - 1);
+        (i, j)
+    }
+
+    #[inline]
+    fn cell_slice(&self, c: usize) -> &[u32] {
+        &self.cell_items[self.cell_offsets[c] as usize..self.cell_offsets[c + 1] as usize]
+    }
+
+    #[inline]
+    fn sight_slice(&self, c: usize) -> &[u32] {
+        &self.sight_items[self.sight_offsets[c] as usize..self.sight_offsets[c + 1] as usize]
     }
 
     /// solid index of building `b`, if present (O(1))
@@ -341,7 +405,7 @@ impl Solids {
         for j in j0..=j1 {
             let row = j * self.n[0];
             for i in i0..=i1 {
-                for &idx in &self.cells[row + i] {
+                for &idx in self.cell_slice(row + i) {
                     f(idx as usize);
                 }
             }
@@ -565,7 +629,7 @@ impl Solids {
         let max_steps = ((tex - gx).abs() + (tey - gy).abs()) as usize + 2;
         for _ in 0..max_steps {
             if gx >= 0 && gy >= 0 && (gx as usize) < self.n[0] && (gy as usize) < self.n[1] {
-                for &idx in &self.cells[gy as usize * self.n[0] + gx as usize] {
+                for &idx in self.sight_slice(gy as usize * self.n[0] + gx as usize) {
                     if test(idx as usize, &mut left, &mut seen_partial) {
                         return 0.0;
                     }
@@ -583,7 +647,7 @@ impl Solids {
             } else {
                 for &(cx, cy) in &[(gx + step_x, gy), (gx, gy + step_y)] {
                     if cx >= 0 && cy >= 0 && (cx as usize) < self.n[0] && (cy as usize) < self.n[1] {
-                        for &idx in &self.cells[cy as usize * self.n[0] + cx as usize] {
+                        for &idx in self.sight_slice(cy as usize * self.n[0] + cx as usize) {
                             if test(idx as usize, &mut left, &mut seen_partial) {
                                 return 0.0;
                             }

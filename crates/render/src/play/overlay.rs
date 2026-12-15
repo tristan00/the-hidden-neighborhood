@@ -415,56 +415,19 @@ pub fn update(
     let now = time.elapsed_secs_f64();
     let play = &mut *play;
     let suppressed = hud_suppressed(hud_visible.as_deref(), &settings, help.as_deref(), plan.as_deref(), Some(play));
+    let modal = crate::ui::modal_open(&settings, help.as_deref()) || plan.is_some_and(|p| p.big);
     let Some(i) = play.rec.sim.player else { return };
     let a = &play.rec.sim.agents[i];
     let followed = play.follow.and_then(|f| play.rec.sim.agents.iter().find(|o| o.id == f && o.present));
     let observer = a.body.t.person && a.kingdom.is_none();
     let shown_agent = followed.unwrap_or(a);
-
-    // 1. Vitals bars & cargo (hidden for detached observers unless following an animal)
-    let show_vitals = !suppressed && (!observer || followed.is_some());
-    set_disp(&mut nodes, handles.vitals_root, if show_vitals { Display::Flex } else { Display::None });
+    let hud_key = (play.rec.sim.clock.tick, play.paused, play.follow, suppressed, modal);
+    let feed_expired = play.feed.first().is_some_and(|(t, _)| now - *t >= d.feed_s);
+    let hud_changed = play.last_hud != Some(hud_key) || feed_expired || !play.rec.sim.journal.is_empty();
     let v = vitals(&shown_agent.vitals);
-    let pulse = (0.5 + 0.5 * (now * 5.0).sin()) as f32;
-    let norm_col = text_color(&defs.ui);
-    for k in 0..4 {
-        let share = v[k].1.clamp(0.0, 1.0);
-        if let Ok(mut n) = nodes.get_mut(handles.bars[k]) {
-            let w = Val::Px((share * d.bar_px[0]).round() as f32);
-            if n.width != w {
-                n.width = w;
-            }
-        }
-        let base = d.bar_colours[k];
-        let want_col = if share < 0.25 {
-            let mix = 0.42 * pulse;
-            Color::srgb(
-                (base[0] as f32 / 255.0) * (1.0 - mix) + mix,
-                (base[1] as f32 / 255.0) * (1.0 - mix) + mix * 0.22,
-                (base[2] as f32 / 255.0) * (1.0 - mix) + mix * 0.22,
-            )
-        } else {
-            Color::srgb_u8(base[0], base[1], base[2])
-        };
-        if let Ok(mut bg) = bgs.get_mut(handles.bars[k]) {
-            if bg.0 != want_col {
-                bg.0 = want_col;
-            }
-        }
-        set_text(&mut texts, handles.pcts[k], &format!("{:.0}%", share * 100.0));
-        let pct_col = if share < 0.15 { COL_DANGER } else if share < 0.25 { COL_WARN } else { norm_col };
-        if let Ok(mut tc) = text_colors.get_mut(handles.pcts[k]) {
-            if tc.0 != pct_col {
-                tc.0 = pct_col;
-            }
-        }
-    }
-    set_disp(&mut nodes, handles.cargo, if shown_agent.cargo > 0 { Display::Flex } else { Display::None });
-    if shown_agent.cargo > 0 {
-        set_text(&mut texts, handles.cargo_text, &format!("Carrying {}", shown_agent.cargo));
-    }
+    let any_low = v.iter().any(|(_, share)| *share < 0.25);
 
-    // 2. Non-blinding acute hurt flash (active survival players only, not detached observers)
+    // 1. Non-blinding acute hurt flash (active survival players only, not detached observers)
     let drop = (play.last_health - a.vitals.health).max(0.0);
     play.last_health = a.vitals.health;
     if !observer {
@@ -475,6 +438,9 @@ pub fn update(
         }
     }
     let u = play.hurt_at.map_or(0.0, |t| (1.0 - (now - t) / d.flash_s).clamp(0.0, 1.0));
+    if u == 0.0 {
+        play.hurt_at = None;
+    }
     let strength = u * u * play.hurt_strength;
     let fc = d.flash_colour;
     let flash_bg = Color::srgba_u8(fc[0], fc[1], fc[2], (strength * d.flash_alpha * 0.28 * u8::MAX as f64) as u8);
@@ -490,8 +456,59 @@ pub fn update(
         }
     }
 
+    // 2. Vitals bars (pulse smoothly when low; otherwise skip idle-frame rebuilds)
+    let show_vitals = !suppressed && (!observer || followed.is_some());
+    if (show_vitals && any_low) || hud_changed {
+        let pulse = (0.5 + 0.5 * (now * 5.0).sin()) as f32;
+        for k in 0..4 {
+            let share = v[k].1.clamp(0.0, 1.0);
+            if let Ok(mut n) = nodes.get_mut(handles.bars[k]) {
+                let w = Val::Px((share * d.bar_px[0]).round() as f32);
+                if n.width != w {
+                    n.width = w;
+                }
+            }
+            let base = d.bar_colours[k];
+            let want_col = if share < 0.25 {
+                let mix = 0.42 * pulse;
+                Color::srgb(
+                    (base[0] as f32 / 255.0) * (1.0 - mix) + mix,
+                    (base[1] as f32 / 255.0) * (1.0 - mix) + mix * 0.22,
+                    (base[2] as f32 / 255.0) * (1.0 - mix) + mix * 0.22,
+                )
+            } else {
+                Color::srgb_u8(base[0], base[1], base[2])
+            };
+            if let Ok(mut bg) = bgs.get_mut(handles.bars[k]) {
+                if bg.0 != want_col {
+                    bg.0 = want_col;
+                }
+            }
+        }
+    }
+    if !hud_changed {
+        return;
+    }
+    play.last_hud = Some(hud_key);
+
+    set_disp(&mut nodes, handles.vitals_root, if show_vitals { Display::Flex } else { Display::None });
+    let norm_col = text_color(&defs.ui);
+    for k in 0..4 {
+        let share = v[k].1.clamp(0.0, 1.0);
+        set_text(&mut texts, handles.pcts[k], &format!("{:.0}%", share * 100.0));
+        let pct_col = if share < 0.15 { COL_DANGER } else if share < 0.25 { COL_WARN } else { norm_col };
+        if let Ok(mut tc) = text_colors.get_mut(handles.pcts[k]) {
+            if tc.0 != pct_col {
+                tc.0 = pct_col;
+            }
+        }
+    }
+    set_disp(&mut nodes, handles.cargo, if shown_agent.cargo > 0 { Display::Flex } else { Display::None });
+    if shown_agent.cargo > 0 {
+        set_text(&mut texts, handles.cargo_text, &format!("Carrying {}", shown_agent.cargo));
+    }
+
     // 3. Structured Pause / Death modal
-    let modal = crate::ui::modal_open(&settings, help.as_deref()) || plan.is_some_and(|p| p.big);
     let dead = a.vitals.health <= 0.0;
     let screen_state: Option<(&str, Color, String)> = if modal {
         None
@@ -691,7 +708,7 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
     let act_things = &sim::act::def().thing;
     let mut smelled_food: Vec<(f64, [f64; 2], f64)> = vec![];
     for t in &s.things {
-        if t.indoor != me.body.indoor {
+        if (t.food == 0 && !t.tipped) || t.indoor != me.body.indoor {
             continue;
         }
         let dx = t.p[0] - me.body.p[0];
@@ -699,7 +716,7 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
         let d2 = dx * dx + dy * dy;
         if t.tipped && t.food > 0 {
             ring(&mut gizmos, t.p, t.z.max(ground(t.p)), d.cue_ring, d.cue_dropped);
-        } else if (t.food > 0 || t.tipped) && d2 <= reach2 {
+        } else if d2 <= reach2 {
             ring(&mut gizmos, t.p, t.z.max(ground(t.p)), d.cue_ring, d.cue_use);
         } else if t.food > 0 && smell2 > 0.0 && d2 <= smell2 {
             if let Some(td) = act_things.get(&t.kind) {
@@ -729,13 +746,14 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
         }
     }
     let now = s.now();
+    let mark_life = sim::kingdom::def().mark_hours * sim::clock::Clock::hour_secs();
     for m in &s.marks {
         let dx = m.p[0] - me.body.p[0];
         let dy = m.p[1] - me.body.p[1];
         if dx * dx + dy * dy > mark_reach2 {
             continue;
         }
-        let strength = m.strength(now);
+        let strength = m.strength_with(now, mark_life);
         if strength <= 0.0 {
             continue;
         }
@@ -743,7 +761,7 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
         ring(&mut gizmos, m.p, ground(m.p), d.mark_ring * strength, colour);
     }
     for k in 0..s.kingdoms.len() {
-        let Some(seat) = sim::kingdom::seat_of(&s.layer, k) else { continue };
+        let Some(seat) = s.kingdom_seat(k) else { continue };
         let dx = seat[0] - me.body.p[0];
         let dy = seat[1] - me.body.p[1];
         if dx * dx + dy * dy > seat_reach2 {

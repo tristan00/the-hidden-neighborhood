@@ -101,16 +101,20 @@ pub fn run(w: &mut World) -> Result<()> {
         || gx::union_all(&[hard, w.net.carriage.clone(), blds.clone(), fences]),
     );
 
+    let xs: Vec<Option<usize>> = (0..n).map(|i| r.col_x(-half + (i as f64 + 0.5) * cell)).collect();
     let mut mask = vec![false; n * n];
     mask.par_chunks_mut(n).enumerate().for_each(|(j, row)| {
+        let y = -half + (j as f64 + 0.5) * cell;
+        let Some(iy) = r.row_y(y) else { return };
         let near_row = &near.v[j * n..(j + 1) * n];
         for i in 0..n {
-            let p = centre(i, j);
-            let (Some(h), Some(v)) = (r.at(hb, p), r.at(vb, p)) else { continue };
-            let (h, v) = (h as f64, v as f64);
+            let Some(ix) = xs[i] else { continue };
+            let h = r.get(hb, ix, iy) as f64;
+            let v = r.get(vb, ix, iy) as f64;
             let mut ok = h >= d.height[0] && h <= d.height[1] && (h < d.veg_above || v >= d.veg_min);
             // next to a wall: only where the imagery sees vegetation
             if ok && near_row[i] {
+                let p = P { x: -half + (i as f64 + 0.5) * cell, y };
                 ok = cover.as_ref().and_then(|c| c.at(p)).is_some_and(|k| green.contains(&k));
             }
             row[i] = ok;
@@ -119,7 +123,6 @@ pub fn run(w: &mut World) -> Result<()> {
     let shrubs_raw = gx::grid_region(n, n, -half, -half, cell, |i, j| mask[j * n + i]);
     let shrubs = gx::minus(&gx::open(&shrubs_raw, d.open_m), &blocked);
     // height: the median surface height of a body's cells
-    let open_h = |p: P| r.at(hb, p).map(|h| h as f64).filter(|h| *h >= d.height[0] && *h <= d.height[1]);
     let bodies: Vec<(geo::Polygon, Vec<f64>)> = shrubs
         .0
         .into_par_iter()
@@ -133,10 +136,14 @@ pub fn run(w: &mut World) -> Result<()> {
             let (i0, i1) = (((bb.min().x + half) / cell) as usize, (((bb.max().x + half) / cell) as usize).min(n - 1));
             let (j0, j1) = (((bb.min().y + half) / cell) as usize, (((bb.max().y + half) / cell) as usize).min(n - 1));
             for j in j0..=j1 {
+                let y = -half + (j as f64 + 0.5) * cell;
+                let Some(iy) = r.row_y(y) else { continue };
                 for i in i0..=i1 {
+                    let Some(ix) = xs[i] else { continue };
                     let p = centre(i, j);
                     if poly.contains(&geo::Point(p)) {
-                        if let Some(h) = open_h(p) {
+                        let h = r.get(hb, ix, iy) as f64;
+                        if h >= d.height[0] && h <= d.height[1] {
                             hs.push(h);
                         }
                     }

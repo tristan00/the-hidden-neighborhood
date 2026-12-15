@@ -57,20 +57,64 @@ impl Expr {
     }
 
     #[inline]
-    pub(crate) fn eval(&self, r: &Raster, p: P) -> Option<f64> {
+    fn eval_xy(&self, r: &Raster, ix: usize, iy: usize) -> Option<f64> {
+        match self {
+            Expr::Ndvi(ni, ri) => {
+                let (n, red) = (r.get(*ni, ix, iy) as f64, r.get(*ri, ix, iy) as f64);
+                (n + red > 0.0).then(|| (n - red) / (n + red))
+            }
+            Expr::Luma(ri, gi, bi) => Some((r.get(*ri, ix, iy) as f64 + r.get(*gi, ix, iy) as f64 + r.get(*bi, ix, iy) as f64) / 3.0),
+            Expr::Band(i) => Some(r.get(*i, ix, iy) as f64),
+            Expr::Edge(..) => unreachable!(),
+        }
+    }
+
+    /// evaluate `self` on the regular grid `i in -n..=n, j in -n..=n` at spacing `step`,
+    /// precomputing separable Mercator column/row indices once per axis
+    pub(crate) fn eval_grid(&self, r: &Raster, n: i64, step: f64) -> Vec<Option<f64>> {
+        use rayon::prelude::*;
+        let side = (2 * n + 1) as usize;
         match self {
             Expr::Edge(base, h) => {
                 let h = *h;
-                let gx = (base.eval(r, P { x: p.x + h, y: p.y })? - base.eval(r, P { x: p.x - h, y: p.y })?) / (2.0 * h);
-                let gy = (base.eval(r, P { x: p.x, y: p.y + h })? - base.eval(r, P { x: p.x, y: p.y - h })?) / (2.0 * h);
-                Some((gx * gx + gy * gy).sqrt())
+                let inv_2h = 1.0 / (2.0 * h);
+                let xs: Vec<Option<usize>> = (-n..=n).map(|i| r.col_x(i as f64 * step)).collect();
+                let xs_m: Vec<Option<usize>> = (-n..=n).map(|i| r.col_x(i as f64 * step - h)).collect();
+                let xs_p: Vec<Option<usize>> = (-n..=n).map(|i| r.col_x(i as f64 * step + h)).collect();
+                (-n..=n)
+                    .into_par_iter()
+                    .flat_map_iter(|j| {
+                        let y = j as f64 * step;
+                        let iy = r.row_y(y);
+                        let iy_m = r.row_y(y - h);
+                        let iy_p = r.row_y(y + h);
+                        let xs = &xs;
+                        let xs_m = &xs_m;
+                        let xs_p = &xs_p;
+                        (0..side).map(move |ci| {
+                            let (iy, iy_m, iy_p) = (iy?, iy_m?, iy_p?);
+                            let (ix, ix_m, ix_p) = (xs[ci]?, xs_m[ci]?, xs_p[ci]?);
+                            let gx = (base.eval_xy(r, ix_p, iy)? - base.eval_xy(r, ix_m, iy)?) * inv_2h;
+                            let gy = (base.eval_xy(r, ix, iy_p)? - base.eval_xy(r, ix, iy_m)?) * inv_2h;
+                            Some((gx * gx + gy * gy).sqrt())
+                        })
+                    })
+                    .collect()
             }
-            Expr::Ndvi(ni, ri) => {
-                let (n, red) = (r.at(*ni, p)? as f64, r.at(*ri, p)? as f64);
-                (n + red > 0.0).then(|| (n - red) / (n + red))
+            _ => {
+                let xs: Vec<Option<usize>> = (-n..=n).map(|i| r.col_x(i as f64 * step)).collect();
+                (-n..=n)
+                    .into_par_iter()
+                    .flat_map_iter(|j| {
+                        let iy = r.row_y(j as f64 * step);
+                        let xs = &xs;
+                        (0..side).map(move |ci| {
+                            let (ix, iy) = (xs[ci]?, iy?);
+                            self.eval_xy(r, ix, iy)
+                        })
+                    })
+                    .collect()
             }
-            Expr::Luma(ri, gi, bi) => Some((r.at(*ri, p)? as f64 + r.at(*gi, p)? as f64 + r.at(*bi, p)? as f64) / 3.0),
-            Expr::Band(i) => r.at(*i, p).map(|v| v as f64),
         }
     }
 }
@@ -137,26 +181,21 @@ pub fn run(rasters: &mut [Raster], half: f64, ledger: &mut Ledger) -> Result<()>
         let side = (2 * (n + k) + 1) as usize;
         let mov_ex = Expr::resolve(mov, &pair.moving_expr);
         let ref_ex = Expr::resolve(reff, &pair.reference_expr);
-        let mv: Vec<f64> = (-(n + k)..=(n + k))
-            .into_par_iter()
-            .flat_map_iter(|j| {
-                let y = j as f64 * step;
-                let mov_ex = &mov_ex;
-                (-(n + k)..=(n + k)).map(move |i| {
-                    mov_ex.as_ref().and_then(|e| e.eval(mov, P { x: i as f64 * step, y })).unwrap_or(f64::NAN)
-                })
-            })
-            .collect();
-        let rv: Vec<(i64, i64, f64)> = (-n..=n)
-            .into_par_iter()
-            .flat_map_iter(|j| {
-                let y = j as f64 * step;
-                let ref_ex = &ref_ex;
-                (-n..=n).filter_map(move |i| {
-                    ref_ex.as_ref().and_then(|e| e.eval(reff, P { x: i as f64 * step, y })).map(|v| (i, j, v))
-                })
-            })
-            .collect();
+        let mv: Vec<f64> = match &mov_ex {
+            Some(e) => e.eval_grid(mov, n + k, step).into_iter().map(|v| v.unwrap_or(f64::NAN)).collect(),
+            None => vec![f64::NAN; side * side],
+        };
+        let rv: Vec<(i64, i64, f64)> = match &ref_ex {
+            Some(e) => {
+                let rside = (2 * n + 1) as usize;
+                let vals = e.eval_grid(reff, n, step);
+                vals.into_iter()
+                    .enumerate()
+                    .filter_map(|(idx, v)| v.map(|v| ((idx % rside) as i64 - n, (idx / rside) as i64 - n, v)))
+                    .collect()
+            }
+            None => vec![],
+        };
         let at = |i: i64, j: i64| mv[((j + n + k) as usize) * side + (i + n + k) as usize];
         let stride = ((d.coarse_sample_m / d.step_m).round() as i64).max(1);
         let rv_coarse: Vec<(i64, i64, f64)> = rv.iter().copied().filter(|(i, j, _)| i.rem_euclid(stride) == 0 && j.rem_euclid(stride) == 0).collect();

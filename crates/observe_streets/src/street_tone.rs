@@ -50,6 +50,8 @@ pub fn colour(w: &World, t: &Tone, m: &MultiPolygon) -> Vec<u8> {
     let (nx, ny) = (((r.max().x - r.min().x) / t.step).ceil() as usize, ((r.max().y - r.min().y) / t.step).ceil() as usize);
     let hidden_ids: Vec<bool> = w.cover.as_ref().map(|c| c.names.iter().map(|k| matches(Some(k), &t.hidden)).collect()).unwrap_or_default();
     let mut ch: [Vec<f32>; 3] = [vec![], vec![], vec![]];
+    let mut last_j = usize::MAX;
+    let mut cached_iy: Option<usize> = None;
     map::scan::scan_mp(m, r.min().x, r.min().y, t.step, nx, ny, |i, j| {
         let p = P { x: r.min().x + (i as f64 + 0.5) * t.step, y: r.min().y + (j as f64 + 0.5) * t.step };
         if !w.in_bounds(p) {
@@ -62,11 +64,15 @@ pub fn colour(w: &World, t: &Tone, m: &MultiPolygon) -> Vec<u8> {
                 return;
             }
         }
-        if let (Some(a), Some(b), Some(c)) = (img.at(ri, p), img.at(gi, p), img.at(bi, p)) {
-            ch[0].push(a);
-            ch[1].push(b);
-            ch[2].push(c);
+        if j != last_j {
+            last_j = j;
+            cached_iy = img.row_y(p.y);
         }
+        let Some(iy) = cached_iy else { return };
+        let Some(ix) = img.col_x(p.x) else { return };
+        ch[0].push(img.get(ri, ix, iy));
+        ch[1].push(img.get(gi, ix, iy));
+        ch[2].push(img.get(bi, ix, iy));
     });
     if ch[0].len() < t.min_cells {
         return vec![];

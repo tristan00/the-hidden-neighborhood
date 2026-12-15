@@ -153,11 +153,7 @@ pub fn union_all(v: &[MultiPolygon]) -> MultiPolygon {
         return empty();
     }
     while level.len() > 1 {
-        level = if level.len() >= 16 {
-            level.par_chunks(2).map(|c| if c.len() == 2 { c[0].union(&c[1]) } else { c[0].clone() }).collect()
-        } else {
-            level.chunks(2).map(|c| if c.len() == 2 { c[0].union(&c[1]) } else { c[0].clone() }).collect()
-        };
+        level = level.par_chunks(2).map(|c| if c.len() == 2 { c[0].union(&c[1]) } else { c[0].clone() }).collect();
     }
     level.pop().unwrap()
 }
@@ -193,7 +189,22 @@ pub fn open(m: &MultiPolygon, r: f64) -> MultiPolygon {
     if m.0.is_empty() || r <= 0.0 {
         return m.clone();
     }
-    m.buffer(-r).buffer(r)
+    let eroded = if m.0.len() >= 16 {
+        let min_span = 2.0 * r;
+        let parts: Vec<Polygon> = m
+            .0
+            .par_iter()
+            .filter(|p| p.bounding_rect().is_some_and(|bb| bb.width() > min_span && bb.height() > min_span))
+            .flat_map_iter(|p| p.buffer(-r).0)
+            .collect();
+        MultiPolygon(parts)
+    } else {
+        m.buffer(-r)
+    };
+    if eroded.0.is_empty() {
+        return eroded;
+    }
+    eroded.buffer(r)
 }
 
 /// A strip along a polyline from `-right` to `left` of it (left positive), with flat ends and

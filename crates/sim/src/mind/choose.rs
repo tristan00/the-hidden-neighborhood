@@ -55,10 +55,13 @@ fn holds(sim: &Sim, i: usize, k: usize, a: &Activity) -> bool {
         "rally" => ag.mind.rally.is_some_and(|(_, u)| now < u),
         _ => true,
     };
+    if !ok || !a.days.as_ref().is_none_or(|d| d.contains(&sim.clock.weekday())) || (a.dry && sim.spec.weather.is_some_and(|w| w.rain)) {
+        return false;
+    }
     let role = ag.society_role;
-    let contested = ag.kingdom.is_some_and(|ki| kingdom::seat_contested(sim, ki).is_some());
-    let share_ok = match a.name.as_str() {
+    match a.name.as_str() {
         "border_walk" => {
+            let contested = ag.kingdom.is_some_and(|ki| kingdom::seat_contested(sim, ki).is_some());
             if now < ag.next_mark && !contested && kingdom::rival_mark_near(sim, i).is_none() {
                 false
             } else if role == kingdom::SocietyRole::Warden || (role == kingdom::SocietyRole::Ruler && contested) {
@@ -71,10 +74,7 @@ fn holds(sim: &Sim, i: usize, k: usize, a: &Activity) -> bool {
         "gather" if role == kingdom::SocietyRole::Ruler => true,
         "raid" if role == kingdom::SocietyRole::Forager && ag.vitals.hunger < 0.45 => false,
         _ => a.share.is_none_or(|s| todays(sim, i, k) < s),
-    };
-    ok && a.days.as_ref().is_none_or(|d| d.contains(&sim.clock.weekday()))
-        && share_ok
-        && !(a.dry && sim.spec.weather.is_some_and(|w| w.rain))
+    }
 }
 
 /// in-bounds sidewalk / storefront spots for commercial-district pedestrians
@@ -149,14 +149,14 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
                 .min_by(|a, b| kingdom::spot_risk(sim, i, *a).total_cmp(&kingdom::spot_risk(sim, i, *b)))?;
             Some(Target::Point(best))
         }
-        "meet" => kingdom::seat_of(&sim.layer, ag.kingdom?).map(Target::Point),
+        "meet" => sim.kingdom_seats.get(ag.kingdom?).copied().flatten().map(Target::Point),
         "stash" => {
             let full = ag.kingdom.and_then(|k| sim.kingdoms.get(k)).is_some_and(|s| s.stash >= kingdom::def().max_stash);
             if full && kingdom::can_bury(sim, i) {
                 Some(Target::Point(ag.body.p))
             } else {
                 ag.kingdom
-                    .and_then(|k| kingdom::seat_of(&sim.layer, k))
+                    .and_then(|k| sim.kingdom_seats.get(k).copied().flatten())
                     .or_else(|| ag.den.and_then(|d| sim.layer.dens.get(d)).map(|d| d.p))
                     .map(Target::Point)
             }
@@ -230,7 +230,7 @@ fn point_of(sim: &Sim, i: usize, t: &Target) -> Option<Pt> {
         Target::Point(p) => Some(*p),
         Target::Thing(k) => sim.things.get(*k).map(|x| x.p),
         Target::Drop(d) => sim.drops.get(*d).map(|x| x.p),
-        Target::Stash => sim.agents[i].kingdom.and_then(|k| kingdom::seat_of(&sim.layer, k)),
+        Target::Stash => sim.agents[i].kingdom.and_then(|k| sim.kingdom_seats.get(k).copied().flatten()),
         Target::Inside(b) => door_of(sim, *b).map(|d| d.0),
     }
 }

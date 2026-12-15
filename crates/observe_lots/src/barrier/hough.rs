@@ -9,9 +9,8 @@
 //! running along a building wall is its eave or wall (LOT48).
 
 use super::def::Lines;
-use map::gx::{self, P};
+use map::gx::{self, GridMap, P};
 use observe::world::World;
-use std::collections::HashMap;
 
 /// a return (or a cell of returns) at fence height
 #[derive(Clone, Copy, Debug)]
@@ -33,11 +32,11 @@ pub(super) struct Seg {
 }
 
 /// the points in 1 m buckets
-struct Buckets(HashMap<(i64, i64), Vec<usize>>);
+struct Buckets(GridMap<(i64, i64), Vec<usize>>);
 
 impl Buckets {
     fn new(pts: &[Bp]) -> Self {
-        let mut m: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+        let mut m: GridMap<(i64, i64), Vec<usize>> = GridMap::default();
         for (k, q) in pts.iter().enumerate() {
             m.entry((q.p.x.floor() as i64, q.p.y.floor() as i64)).or_default().push(k);
         }
@@ -446,18 +445,24 @@ pub(super) fn keep(d: &Lines, segs: Vec<Seg>, walls: &[Vec<P>]) -> Vec<Seg> {
 }
 
 /// the detector over a place's lidar: (line, height, hedge); None where the raster lacks a band
-pub(super) fn lidar_lines(w: &World, d: &Lines, blocked: &dyn Fn(P) -> bool, walls: &[Vec<P>]) -> Option<Vec<Seg>> {
+pub(super) fn lidar_lines(w: &World, d: &Lines, blocked: &(dyn Fn(P) -> bool + Sync), walls: &[Vec<P>]) -> Option<Vec<Seg>> {
     let r = w.raster(&d.raster)?;
     let (mb, hb, vb, xb, db) = (r.band(&d.mid_band)?, r.band(&d.height_band)?, r.band(&d.veg_band)?, r.band(&d.multi_band)?, r.band(&d.density_band)?);
     let pm2 = r.pixel_m() * r.pixel_m();
+    let xs: Vec<f64> = (0..r.w).map(|x| r.at_px_x(x as f64)).collect();
     let mut pts = vec![];
     let (mut dsum, mut dn) = (0.0, 0usize);
     for y in 0..r.h {
+        let py = r.at_px_y(y as f64);
+        if py < -w.half || py > w.half {
+            continue;
+        }
         for x in 0..r.w {
-            let p = r.at_px(x as f64, y as f64);
-            if !w.in_bounds(p) {
+            let px = xs[x];
+            if px < -w.half || px > w.half {
                 continue;
             }
+            let p = P { x: px, y: py };
             let dens = r.get(db, x, y) as f64;
             if dens > 0.0 {
                 dsum += dens;

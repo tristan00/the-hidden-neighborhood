@@ -125,14 +125,19 @@ fn main() -> Result<()> {
         }
     }
     let lens = Lens { fov: a.fov, far: stream::reach(&pieces) };
+    let live = a.shots.is_none();
+    let live_walls = live.then(|| {
+        let solid: Vec<&render_kit::Mesh> = pieces.iter().filter(|p| defs.materials.row(&p.material).is_ok_and(|(_, r)| r.solid)).map(|p| &p.mesh).collect();
+        Solids::new(&solid, 8.0)
+    });
     let started = Instant::now();
-    let chunks = stream::chunks(&pieces, &defs, a.shots.is_none())?;
+    // consume `pieces` so raw piece meshes are freed incrementally as chunks are built
+    let chunks = stream::chunks(pieces, &defs, live)?;
     let stats = Stats { build_s: started.elapsed().as_secs_f64(), ..default() };
     let mut app = App::new();
     let log = LogPlugin { level: Level::WARN, ..default() };
     match a.shots.take() {
         Some(mut list) => {
-            drop(pieces);
             for s in &mut list {
                 ground(&mut s.cam);
             }
@@ -172,9 +177,7 @@ fn main() -> Result<()> {
                 let window = Window { title: map.meta.label.clone(), resolution: WindowResolution::new(a.size.0, a.size.1), ..default() };
                 app.add_plugins(DefaultPlugins.set(log).set(WindowPlugin { primary_window: Some(window), ..default() }));
             }
-            let solid: Vec<&render_kit::Mesh> = pieces.iter().filter(|p| defs.materials.row(&p.material).is_ok_and(|(_, r)| r.solid)).map(|p| &p.mesh).collect();
-            let walls = Solids::new(&solid, 8.0);
-            drop(pieces);
+            let walls = live_walls.expect("live walls built before chunks");
             let mut view = View::new(c, &defs.camera);
             if start_third {
                 view.mode = camera::Mode::Third;

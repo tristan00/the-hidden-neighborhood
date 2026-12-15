@@ -134,10 +134,12 @@ pub fn run(w: &mut World) -> Result<()> {
             return Ok(());
         }
     };
+    use rayon::prelude::*;
     w.ledger.param("building_height.raster", json!(h.src), true, 1);
+    let tops: Vec<Option<(f64, bool)>> = w.bld.par_iter().map(|b| top_of(&h, &b.poly, &d)).collect();
     let (mut measured, mut conflicts, mut small) = (0, 0, 0);
-    for b in w.bld.iter_mut() {
-        let Some((top, median)) = top_of(&h, &b.poly, &d) else { continue };
+    for (b, got) in w.bld.iter_mut().zip(tops) {
+        let Some((top, median)) = got else { continue };
         small += usize::from(median);
         if let Some(stated) = b.claim.f("height") {
             if (stated - top).abs() > d.conflict_m {
@@ -218,23 +220,31 @@ fn top_of(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<(f64, bool)> 
     let (mut non_crown_standing, mut planar_standing) = (0usize, 0usize);
     let mut y = bb.min().y + d.sample / 2.0;
     while y < bb.max().y {
+        let iy = h.r.row_y(y);
         let mut x = bb.min().x + d.sample / 2.0;
         while x < bb.max().x {
             let p = P { x, y };
             if geo::Contains::contains(&inner, &geo::Point(p)) {
-                if let Some(z) = h.r.at(h.hb, p).filter(|z| z.is_finite()) {
-                    if !is_crown(h, p, d) {
-                        let z = z as f64;
-                        if check_planar {
-                            let standing = z >= d.min_height;
-                            non_crown_standing += usize::from(standing);
-                            if plane_roughness(&h.r, h.hb, p).is_some_and(|r| r > d.dem_max_rough) {
-                                x += d.sample;
-                                continue;
+                if let (Some(iy), Some(ix)) = (iy, h.r.col_x(x)) {
+                    let z = h.r.get(h.hb, ix, iy);
+                    if z.is_finite() {
+                        let crown = match h.vb {
+                            Some((vb, min)) => h.r.get(vb, ix, iy) as f64 >= min,
+                            None => is_crown(h, p, d),
+                        };
+                        if !crown {
+                            let z = z as f64;
+                            if check_planar {
+                                let standing = z >= d.min_height;
+                                non_crown_standing += usize::from(standing);
+                                if plane_roughness(&h.r, h.hb, p).is_some_and(|r| r > d.dem_max_rough) {
+                                    x += d.sample;
+                                    continue;
+                                }
+                                planar_standing += usize::from(standing);
                             }
-                            planar_standing += usize::from(standing);
+                            hs.push(z);
                         }
-                        hs.push(z);
                     }
                 }
             }

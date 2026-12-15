@@ -204,8 +204,38 @@ pub fn run(w: &mut World) -> Result<()> {
     let n_mapped = out.len();
     let taken: Vec<Vec<P>> = out.iter().map(|dr| pts(&dr.b)).collect();
     let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
+    let walls: Vec<Vec<P>> = w.bld.iter().flat_map(|b| b.poly.0.iter().map(|p| p.exterior().0.clone())).collect();
+    // run the five independent read-only detectors in parallel, then assemble in deterministic tier order
+    let ((lot_hedges, strip_hedges), ((lot_fences, hough_res), step_res)) = rayon::join(
+        || {
+            rayon::join(
+                || strips::along_lots(w, &d.hedge, &taken),
+                || {
+                    let keep_out = gx::union_all(&[blds.clone(), w.net.carriage.clone()]);
+                    strips::strips(w, &d.strip, &keep_out)
+                },
+            )
+        },
+        || {
+            rayon::join(
+                || {
+                    rayon::join(
+                        || detect::lot_line_fences(w, &d.lot_lidar, &blds, &[]),
+                        || {
+                            let near_bld = lookup(w, d.mask_cell, &gx::union_all(&[geo::Buffer::buffer(&blds, d.lines.building_gap), w.net.carriage.clone()]));
+                            hough::lidar_lines(w, &d.lines, &near_bld, &walls)
+                        },
+                    )
+                },
+                || {
+                    let step_block = lookup(w, d.mask_cell, &geo::Buffer::buffer(&blds, d.steps.building_gap));
+                    steps::retaining_walls(w, &d.steps, &step_block)
+                },
+            )
+        },
+    );
     // imagery: hedges along lot lines, hedge strips anywhere, a yard model's marks
-    match strips::along_lots(w, &d.hedge, &taken) {
+    match lot_hedges {
         Some(v) => {
             w.ledger.observe("hedges along lot lines seen in the canopy height", v.len());
             for (line, h, _) in v {
@@ -219,8 +249,7 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         None => w.ledger.gap("hedges from canopy height", "no canopy raster or aerial cover here"),
     }
-    let keep_out = gx::union_all(&[blds.clone(), w.net.carriage.clone()]);
-    match strips::strips(w, &d.strip, &keep_out) {
+    match strip_hedges {
         Some(v) => {
             w.ledger.observe("hedges from narrow strips of hedge-high vegetation", v.len());
             for (line, h, _) in v {
@@ -234,7 +263,7 @@ pub fn run(w: &mut World) -> Result<()> {
         None => w.ledger.gap("hedges from vegetation strips", "no surface height raster (defs/concepts/barrier.toml strip.canopy) or no aerial cover here"),
     }
     // lidar: fences along lot lines, fence and hedge lines anywhere, ground steps
-    match detect::lot_line_fences(w, &d.lot_lidar, &blds, &[]) {
+    match lot_fences {
         Some((lines, rate, samples)) => {
             w.ledger.observe("fences along lot lines seen in the lidar", lines.len());
             w.ledger.param("barrier.lot_lidar.yard_rate", serde_json::json!(rate), true, samples);
@@ -248,12 +277,9 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         None => w.ledger.gap("fences along lot lines from lidar", format!("no {} raster with bands {}, {}, {} here", d.lot_lidar.raster, d.lot_lidar.mid_band, d.lot_lidar.veg_band, d.lot_lidar.height_band)),
     }
-    let walls: Vec<Vec<P>> = w.bld.iter().flat_map(|b| b.poly.0.iter().map(|p| p.exterior().0.clone())).collect();
-    let near_bld = lookup(w, d.mask_cell, &gx::union_all(&[geo::Buffer::buffer(&blds, d.lines.building_gap), w.net.carriage.clone()]));
-    let blocked = |p: P| near_bld(p);
     // the Hough lines are found anywhere: each is checked against its own surface profile below
     let hough_from = out.len();
-    match hough::lidar_lines(w, &d.lines, &blocked, &walls) {
+    match hough_res {
         Some(segs) => {
             let (nf, nh) = (segs.iter().filter(|s| !s.hedge).count(), segs.iter().filter(|s| s.hedge).count());
             w.ledger.observe("fence lines found in the lidar's returns at fence height", nf);
@@ -270,9 +296,8 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         None => w.ledger.gap("fences from lidar", format!("no {} raster with bands {}, {}, {}, {}, {} here", d.lines.raster, d.lines.mid_band, d.lines.height_band, d.lines.veg_band, d.lines.multi_band, d.lines.density_band)),
     }
-    let step_block = lookup(w, d.mask_cell, &geo::Buffer::buffer(&blds, d.steps.building_gap));
     let hough_to = out.len();
-    match steps::retaining_walls(w, &d.steps, &step_block) {
+    match step_res {
         Ok(v) => {
             w.ledger.observe("retaining walls where the lidar's ground steps", v.len());
             for s in v {
@@ -288,8 +313,11 @@ pub fn run(w: &mut World) -> Result<()> {
     // each line's own surface profile (its form where nothing else tells it); a Hough line with no
     // ridge there is no barrier (the lot-line detector has its own test against the yard rate)
     let mut no_ridge = 0;
-    for dr in out.iter_mut() {
-        dr.prof = own::profile(w, &d.profile, &pts(&dr.b));
+    {
+        use rayon::prelude::*;
+        out.par_iter_mut().for_each(|dr| {
+            dr.prof = own::profile(w, &d.profile, &pts(&dr.b));
+        });
     }
     let mut k = 0;
     out.retain(|dr| {
@@ -361,7 +389,7 @@ pub fn run(w: &mut World) -> Result<()> {
 /// typed guard rail; the count
 /// a test of points against an area, rasterised once over the map (a point-in-polygon test per
 /// raster cell against every building is too slow)
-fn lookup(w: &World, cell: f64, m: &geo::MultiPolygon) -> impl Fn(P) -> bool {
+fn lookup(w: &World, cell: f64, m: &geo::MultiPolygon) -> impl Fn(P) -> bool + Sync {
     let n = (2.0 * w.half / cell).ceil() as usize;
     let mut k = map::grid::Mask::empty(n, n, -w.half, -w.half, cell);
     k.fill(m, true);

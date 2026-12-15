@@ -60,15 +60,15 @@ pub fn build(defs: &Defs, td: &TreeDef, fd: &FloraDef, t: &Tree, k: &Key, season
     let rows: Vec<String> = pieces.iter().map(|p| defs.materials.row(&p.material).map(|(r, _)| r.to_string()).unwrap_or_default()).collect();
     // the crown shades itself: its leaves count as solid as its wood
     let solid = vec![true; pieces.len()];
-    let sky = {
+    let sky_map = {
         let meshes: Vec<&render_kit::Mesh> = pieces.iter().map(|p| &p.mesh).collect();
-        occlusion::bake(&meshes, &solid, &defs.light.occlusion)
+        occlusion::bake_map(&meshes, &solid, &defs.light.occlusion)
     };
     let mut by_row: BTreeMap<String, (render_kit::Mesh, Vec<f32>)> = BTreeMap::new();
-    for ((mut p, row), s) in pieces.into_iter().zip(rows).zip(sky) {
+    for (mut p, row) in pieces.into_iter().zip(rows) {
         let e = by_row.entry(row).or_default();
+        e.1.extend(p.mesh.positions.iter().zip(&p.mesh.normals).map(|(pos, nrm)| sky_map.at(pos, nrm)));
         e.0.append(&mut p.mesh);
-        e.1.extend(s);
     }
     let meshes = by_row.into_iter().filter(|(r, _)| !r.is_empty()).map(|(r, (m, s))| (r, crate::stream::mesh(m, Some(&s)))).collect();
     Model { key: k.clone(), detail, meshes }

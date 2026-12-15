@@ -44,8 +44,24 @@ impl<R: Read> Buf<R> {
         self.eof = n == 0;
         Ok(n > 0)
     }
+    /// the position of byte `ch` at or after `from`, reading as needed
+    fn find_byte(&mut self, from: usize, ch: u8) -> Result<Option<usize>> {
+        let mut s = from;
+        loop {
+            if let Some(k) = self.b.get(s..).and_then(|t| t.iter().position(|&c| c == ch)) {
+                return Ok(Some(s + k));
+            }
+            s = self.b.len();
+            if !self.more()? {
+                return Ok(None);
+            }
+        }
+    }
     /// the position of `pat` at or after `from`, reading as needed
     fn find(&mut self, from: usize, pat: &[u8]) -> Result<Option<usize>> {
+        if pat.len() == 1 {
+            return self.find_byte(from, pat[0]);
+        }
         let mut s = from;
         loop {
             if let Some(k) = self.b.get(s..).and_then(|t| t.windows(pat.len()).position(|w| w == pat)) {
@@ -91,16 +107,50 @@ impl<R: Read> Buf<R> {
     }
 }
 
+/// parse `srsDimension="..."` directly from tag bytes without allocating
+fn parse_srs_dim(tag: &[u8]) -> Option<usize> {
+    const NEEDLE: &[u8] = b"srsDimension=";
+    if tag.len() < NEEDLE.len() + 3 {
+        return None;
+    }
+    let pos = tag.windows(NEEDLE.len()).position(|w| w == NEEDLE)?;
+    let rest = &tag[pos + NEEDLE.len()..];
+    let q = *rest.first()?;
+    if q != b'"' && q != b'\'' {
+        return None;
+    }
+    let inner = &rest[1..];
+    let end = inner.iter().position(|&c| c == q)?;
+    std::str::from_utf8(&inner[..end]).ok()?.trim().parse().ok()
+}
+
 /// what markup starts at a '<'
 enum Mark {
     /// a comment, CDATA section, processing instruction or declaration, ending at the index given
     Skip(usize),
     End(usize),
-    /// a start tag: its end, whether it closes itself, its local name and its srsDimension
-    Start(usize, bool, String, Option<usize>),
+    /// a start tag: its end, whether it closes itself, whether its local name is `posList`/`pos`, and its srsDimension
+    Start(usize, bool, bool, Option<usize>),
 }
 
 fn mark<R: Read>(f: &mut Buf<R>, i: usize) -> Result<Mark> {
+    // fast path: ordinary start or end tag (next byte is not '!' or '?')
+    if !f.starts(i + 1, b"!")? && !f.starts(i + 1, b"?")? {
+        let e = f.tag_end(i)?;
+        if f.b[i + 1] == b'/' {
+            return Ok(Mark::End(e));
+        }
+        let tag = &f.b[i + 1..e];
+        let qend = tag.iter().position(|c| c.is_ascii_whitespace() || *c == b'/').unwrap_or(tag.len());
+        let qname = &tag[..qend];
+        let local = match qname.iter().rposition(|&c| c == b':') {
+            Some(c) => &qname[c + 1..],
+            None => qname,
+        };
+        let is_pos = local == b"posList" || local == b"pos";
+        let dim = parse_srs_dim(&tag[qend..]);
+        return Ok(Mark::Start(e, tag.last() == Some(&b'/'), is_pos, dim));
+    }
     for (open, close) in [(&b"<!--"[..], &b"-->"[..]), (b"<![CDATA[", b"]]>"), (b"<?", b"?>")] {
         if f.starts(i, open)? {
             return Ok(Mark::Skip(f.expect(i + open.len(), close)? + close.len() - 1));
@@ -109,27 +159,18 @@ fn mark<R: Read>(f: &mut Buf<R>, i: usize) -> Result<Mark> {
     if f.starts(i, b"<!")? {
         return Ok(Mark::Skip(f.tag_end(i)?));
     }
-    let e = f.tag_end(i)?;
-    if f.b[i + 1] == b'/' {
-        return Ok(Mark::End(e));
-    }
-    let tag = &f.b[i + 1..e];
-    let qname: String = tag.iter().take_while(|c| !c.is_ascii_whitespace() && **c != b'/').map(|&c| c as char).collect();
-    let local = qname.rsplit(':').next().unwrap_or("").to_string();
-    let t = String::from_utf8_lossy(tag);
-    let dim = t.split("srsDimension=").nth(1).and_then(|r| r.trim_start_matches(['"', '\'']).split(['"', '\'']).next()).and_then(|d| d.trim().parse().ok());
-    Ok(Mark::Start(e, tag.last() == Some(&b'/'), local, dim))
+    unreachable!()
 }
 
-/// Every top-level member of the document in `r`, in order, to `each`. Unterminated markup is an
-/// error (a truncated download is never read as a shorter document).
-pub fn members(r: impl Read, chunk: usize, each: &mut dyn FnMut(Member) -> Result<()>) -> Result<()> {
+/// Every top-level member of the document in `r` whose bbox satisfies `want`, in order, to `each`.
+/// Unterminated markup is an error (a truncated download is never read as a shorter document).
+pub fn members(r: impl Read, chunk: usize, want: &dyn Fn(Option<[f64; 4]>) -> bool, each: &mut dyn FnMut(Member) -> Result<()>) -> Result<()> {
     let mut f = Buf { r, b: vec![], eof: false, chunk };
     // the prolog: the declaration is kept, comments and the doctype skipped, up to the root
     let mut i = 0;
     let mut decl: Vec<u8> = vec![];
     let (root_tag, root_q) = loop {
-        let Some(k) = f.find(i, b"<")? else { bail!("no root element") };
+        let Some(k) = f.find_byte(i, b'<')? else { bail!("no root element") };
         match mark(&mut f, k)? {
             Mark::Skip(e) => {
                 if f.b[k..].starts_with(b"<?xml ") {
@@ -149,14 +190,20 @@ pub fn members(r: impl Read, chunk: usize, each: &mut dyn FnMut(Member) -> Resul
             }
         }
     };
-    let root_dim = String::from_utf8_lossy(&root_tag).split("srsDimension=").nth(1).and_then(|r| r.trim_start_matches(['"', '\'']).split(['"', '\'']).next()?.trim().parse().ok()).unwrap_or(CITYGML_DIM);
+    let root_dim = parse_srs_dim(&root_tag).unwrap_or(CITYGML_DIM);
     let close = format!("</{root_q}>");
+    let mut dims = Vec::with_capacity(16);
     loop {
-        // drop what is read: the buffer holds one member at a time
-        f.b.drain(..i);
-        let Some(k) = f.find(0, b"<")? else { bail!("the document ends inside its root element") };
+        // compact consumed bytes once per chunk instead of shifting the whole buffer every member
+        if i >= f.chunk {
+            f.b.drain(..i);
+            i = 0;
+        }
+        let Some(k) = f.find_byte(i, b'<')? else { bail!("the document ends inside its root element") };
         let mut start = k;
-        let (mut depth, mut dims) = (0usize, vec![root_dim]);
+        let mut depth = 0usize;
+        dims.clear();
+        dims.push(root_dim);
         let mut bbox: Option<[f64; 4]> = None;
         let mut at = k;
         loop {
@@ -177,18 +224,38 @@ pub fn members(r: impl Read, chunk: usize, each: &mut dyn FnMut(Member) -> Resul
                     dims.pop();
                     at = e + 1;
                 }
-                Mark::Start(e, closed, local, dim) => {
+                Mark::Start(e, closed, is_pos, dim) => {
                     let d = dim.unwrap_or(*dims.last().unwrap_or(&root_dim));
                     at = e + 1;
                     if !closed {
                         depth += 1;
                         dims.push(d);
-                        if local == "posList" || local == "pos" {
+                        if is_pos {
                             let t = f.expect(at, b"<")?;
-                            let nums: Vec<f64> = String::from_utf8_lossy(&f.b[at..t]).split_ascii_whitespace().filter_map(|x| x.parse().ok()).collect();
-                            for c in nums.chunks_exact(d.max(2)) {
-                                let b = bbox.get_or_insert([c[0], c[1], c[0], c[1]]);
-                                *b = [b[0].min(c[0]), b[1].min(c[1]), b[2].max(c[0]), b[3].max(c[1])];
+                            let stride = d.max(2);
+                            let mut lane = 0usize;
+                            let mut x = 0.0f64;
+                            let text = std::str::from_utf8(&f.b[at..t]).ok();
+                            let lossy;
+                            let s: &str = match text {
+                                Some(s) => s,
+                                None => {
+                                    lossy = String::from_utf8_lossy(&f.b[at..t]);
+                                    &lossy
+                                }
+                            };
+                            for tok in s.split_ascii_whitespace() {
+                                let Ok(v) = tok.parse::<f64>() else { continue };
+                                if lane == 0 {
+                                    x = v;
+                                } else if lane == 1 {
+                                    let b = bbox.get_or_insert([x, v, x, v]);
+                                    *b = [b[0].min(x), b[1].min(v), b[2].max(x), b[3].max(v)];
+                                }
+                                lane += 1;
+                                if lane == stride {
+                                    lane = 0;
+                                }
                             }
                             at = t;
                         }
@@ -198,17 +265,19 @@ pub fn members(r: impl Read, chunk: usize, each: &mut dyn FnMut(Member) -> Resul
             if depth == 0 {
                 break;
             }
-            match f.find(at, b"<")? {
+            match f.find_byte(at, b'<')? {
                 Some(k) => at = k,
                 None => bail!("the document ends inside a member"),
             }
         }
-        let mut doc = Vec::with_capacity(decl.len() + root_tag.len() + at - start + close.len());
-        doc.extend_from_slice(&decl);
-        doc.extend_from_slice(&root_tag);
-        doc.extend_from_slice(&f.b[start..at]);
-        doc.extend_from_slice(close.as_bytes());
-        each(Member { doc, bbox })?;
+        if want(bbox) {
+            let mut doc = Vec::with_capacity(decl.len() + root_tag.len() + at - start + close.len());
+            doc.extend_from_slice(&decl);
+            doc.extend_from_slice(&root_tag);
+            doc.extend_from_slice(&f.b[start..at]);
+            doc.extend_from_slice(close.as_bytes());
+            each(Member { doc, bbox })?;
+        }
         i = at;
         if f.b[i..].starts_with(close.as_bytes()) {
             return Ok(());
