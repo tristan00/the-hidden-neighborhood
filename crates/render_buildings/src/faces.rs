@@ -60,6 +60,11 @@ impl Faces {
         (!faces.is_empty()).then_some(Faces { faces, base })
     }
 
+    /// each planar face's 2D ring and absolute plane `z = p[0] + p[1] x + p[2] y`
+    pub(crate) fn planes(&self) -> impl Iterator<Item = (&[Pt], [f64; 3])> {
+        self.faces.iter().map(|f| (f.ring.as_slice(), [self.base + f.c[0], f.c[1], f.c[2]]))
+    }
+
     /// the roof's height (absolute) over p: the highest face within `tol` of it, else the nearest
     pub fn top(&self, p: Pt, tol: f64) -> f64 {
         let ds: Vec<f64> = self.faces.iter().map(|f| dist(&f.ring, p)).collect();

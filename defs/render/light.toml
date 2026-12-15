@@ -60,9 +60,9 @@ env_intensity = 1.6
 # overcast cloud deck texture (equirectangular width x height), CIE Standard Overcast Sky zenith
 # luminance peak relative to horizontal mean (3/7 * (1 + 2 sin el), peak 1.5 with cloud billows),
 # and gentle cloud-billow contrast
-cloud_pixels = [256, 128]
+cloud_pixels = [384, 192]
 cloud_zenith_gain = 1.5
-cloud_contrast = 0.14
+cloud_contrast = 0.22
 # urban/suburban night skyglow (illuminance in lux and cool zenith-scattered tint, sRGB): gives
 # natural nocturnal silhouette readability on unlit streets while staying shadowed under eaves via sky AO
 night_lux = 0.85
@@ -184,9 +184,9 @@ max = 4
 drop = 0.75
 # warm white household lamps, 2700 K
 kelvin = 2700.0
-# margin past the room's nearest wall edge (m): clears the engine's smooth range-cutoff roll-off
-# so inner walls glow warmly through windows without bleeding across streets onto neighbors
-margin = 0.85
+# margin past the room's nearest wall edge (m): stays inside the exterior wall thickness so
+# unshadowed interior fixtures light rooms warmly through windows without punching hotspots outside
+margin = 0.18
 # daylight through a window: a wall facing an overcast sky receives about half the horizontal
 # illuminance (the CIE overcast sky's vertical/horizontal ratio is 0.396 for an unobstructed wall;
 # 0.5 for a clear sky's average), clear double glazing transmits 0.8 of the light (EN 410 light

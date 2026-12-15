@@ -150,7 +150,8 @@ fn one(b: &mut Builder, v: &Vehicle, d: &Def) {
                     b.quad(q, p, u, r, paint);
                 }
             }
-            let top = roof.unwrap_or(paint);
+            let is_sloped_glass = roof.is_some() && (t1 - t0).abs() > (hi - lo) * 0.25;
+            let top = if is_sloped_glass { paint } else { roof.unwrap_or(paint) };
             b.quad(at(s0, ht0, t0), at(s1, ht1, t1), at(s1, -ht1, t1), at(s0, -ht0, t0), top);
             b.quad(at(s0, -hb0, a0), at(s1, -hb1, a1), at(s1, hb1, a1), at(s0, hb0, a0), paint);
         }

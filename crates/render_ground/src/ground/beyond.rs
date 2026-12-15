@@ -105,10 +105,17 @@ pub fn draw(b: &mut Builder, back: &Backdrop, pal: &Palette, d: &Def, outside: R
             b.prism(&poly, z0, z0 + f.height, &wall);
         }
     }
-    let crown = Paint::new("ground", tree);
     for t in &back.trees {
         let z0 = at(t.p) + t.height * (1.0 - d.crown_share);
-        b.revolve(t.p, t.crown / 2.0, z0, at(t.p) + t.height, &d.crown, d.crown_sides, &crown);
+        // muted atmospheric woodland green with subtle per-tree variation so far woods blend with near crowns
+        let h = ((t.p[0] * 12.9898 + t.p[1] * 78.233).sin() * 43758.5453).fract().abs();
+        let gain = 0.88 + 0.24 * h;
+        let col = [
+            ((tree[0] as f64 * 0.55 + 38.0) * gain).clamp(0.0, 255.0).round() as u8,
+            ((tree[1] as f64 * 0.62 + 18.0) * gain).clamp(0.0, 255.0).round() as u8,
+            ((tree[2] as f64 * 0.55 + 24.0) * gain).clamp(0.0, 255.0).round() as u8,
+        ];
+        b.revolve(t.p, t.crown / 2.0, z0, at(t.p) + t.height, &d.crown, d.crown_sides, &Paint::new("ground", col));
     }
     let asphalt = Paint::new("asphalt", pal.surface.get("asphalt").copied().unwrap_or(outside));
     for r in &back.roads {

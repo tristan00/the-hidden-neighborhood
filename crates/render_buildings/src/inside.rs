@@ -6,8 +6,10 @@
 //! states one; the linings and sill boards of windows seen from inside. Values in
 //! defs/render/interior.toml [trim].
 
+use crate::faces::Faces;
 use crate::roof::Planes;
 use crate::Defs;
+use map::gx;
 use map::layers::{Interior, Level, Stair};
 use map::schema::Building;
 use render_kit::plane::{dir, inside, open_ring, polygons, seg_dist, triangulate};
@@ -69,82 +71,182 @@ pub struct Trim {
     rafter_samples: f64,
 }
 
-/// the roof's underside over a point (absolute height), where the building has a pitched roof of
-/// its own outline (no mapped parts)
-pub struct Under {
-    parts: Vec<(Vec<Vec<Pt>>, Planes, f64)>,
-    eave: f64,
-    rise: f64,
+/// one roof patch covering a region in plan: either parametric planes (gable/hip/etc.) or a single
+/// planar surface (an LoD2.2 / lidar roof face, or a flat part roof)
+enum RoofPatch {
+    Planes { rings: Vec<Vec<Pt>>, planes: Planes, eave: f64, rise: f64, top: f64 },
+    Flat { rings: Vec<Vec<Pt>>, plane: [f64; 3] },
 }
 
-impl Under {
-    pub fn of(bl: &Building, d: &Defs) -> Option<Under> {
-        let rise = bl.ridge - bl.eave;
-        let form = d.roofs.form(&bl.roof).filter(|f| f.kind != "flat" && rise > 0.0)?;
-        if !bl.parts.is_empty() {
-            return None;
+impl RoofPatch {
+    fn rings(&self) -> &gx::Rings {
+        match self {
+            RoofPatch::Planes { rings, .. } | RoofPatch::Flat { rings, .. } => rings,
         }
-        let mut parts = vec![];
-        for poly in polygons(&bl.rings) {
+    }
+
+    fn eval(&self, p: Pt) -> f64 {
+        match self {
+            RoofPatch::Planes { planes, eave, rise, top, .. } => eave + rise * planes.share(p) / top,
+            RoofPatch::Flat { plane, .. } => plane[0] + plane[1] * p[0] + plane[2] * p[1],
+        }
+    }
+
+    fn dist(&self, p: Pt) -> f64 {
+        let rings = self.rings();
+        if inside(rings, p) {
+            return 0.0;
+        }
+        rings
+            .iter()
+            .flat_map(|r| {
+                let pts = open_ring(r);
+                (0..pts.len()).map(move |i| seg_dist(p, pts[i], pts[(i + 1) % pts.len()]))
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+}
+
+/// the roof's underside over a point (absolute height), unified across single-volume parametric
+/// roofs, multi-part buildings (`bl.parts`), and planar lidar/LoD2.2 roof faces (`bl.roof_faces`)
+pub struct Under {
+    patches: Vec<RoofPatch>,
+    min_eave: f64,
+}
+
+fn push_parametric(patches: &mut Vec<RoofPatch>, rings: &[Vec<Pt>], base: f64, eave: f64, ridge: f64, roof: &str, roof_dir: Pt, d: &Defs) {
+    let rise = ridge - eave;
+    let form = d.roofs.form(roof).filter(|f| f.kind != "flat" && rise > 0.0);
+    for poly in polygons(rings) {
+        let owned: Vec<Vec<Pt>> = poly.iter().map(|r| r.to_vec()).collect();
+        if let Some(form) = form {
             let slopes: Vec<bool> = poly[1..].iter().map(|_| true).collect();
-            let planes = Planes::of(bl.roof_dir, form, &poly, &slopes, d.roofs.plane_tolerance);
-            // the highest of the roof's corners over the walls and the ridges within: share 1
+            let planes = Planes::of(roof_dir, form, &poly, &slopes, d.roofs.plane_tolerance);
             let (pts, tris) = triangulate(&poly);
             let mut pieces = vec![];
             for t in tris.chunks(3) {
                 planes.pieces([pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]], &mut pieces);
             }
             let top = pieces.iter().flatten().map(|p| planes.share(*p)).fold(f64::NEG_INFINITY, f64::max);
-            parts.push((poly.iter().map(|r| r.to_vec()).collect(), planes, if top > 0.0 { top } else { 1.0 }));
+            patches.push(RoofPatch::Planes { rings: owned, planes, eave: base + eave, rise, top: if top > 0.0 { top } else { 1.0 } });
+        } else {
+            patches.push(RoofPatch::Flat { rings: owned, plane: [base + eave, 0.0, 0.0] });
         }
-        Some(Under { parts, eave: bl.base + bl.eave, rise })
+    }
+}
+
+impl Under {
+    pub fn of(bl: &Building, d: &Defs) -> Option<Under> {
+        let mut patches = vec![];
+        let mut min_eave = f64::INFINITY;
+        let mut max_top = f64::NEG_INFINITY;
+        if !bl.parts.is_empty() {
+            for p in &bl.parts {
+                push_parametric(&mut patches, &p.rings, p.base, p.eave, p.ridge, &p.roof, p.roof_dir, d);
+                min_eave = min_eave.min(p.base + p.eave);
+                max_top = max_top.max(p.base + p.ridge.max(p.eave));
+            }
+        } else if let Some(faces) = Faces::of(&bl.roof_faces, bl.base) {
+            for (ring, plane) in faces.planes() {
+                for &pt in ring {
+                    let z = plane[0] + plane[1] * pt[0] + plane[2] * pt[1];
+                    min_eave = min_eave.min(z);
+                    max_top = max_top.max(z);
+                }
+                patches.push(RoofPatch::Flat { rings: vec![ring.to_vec()], plane });
+            }
+        } else {
+            let rise = bl.ridge - bl.eave;
+            let _form = d.roofs.form(&bl.roof).filter(|f| f.kind != "flat" && rise > 0.0)?;
+            push_parametric(&mut patches, &bl.rings, bl.base, bl.eave, bl.ridge, &bl.roof, bl.roof_dir, d);
+            min_eave = bl.base + bl.eave;
+            max_top = bl.base + bl.ridge;
+        }
+        if patches.is_empty() || !min_eave.is_finite() || (max_top - min_eave) < 0.05 && bl.parts.is_empty() && bl.roof_faces.is_empty() {
+            return None;
+        }
+        Some(Under { patches, min_eave })
     }
 
-    /// the roof's surface over p, if p is under (or on the boundary of) a roof part
+    /// the roof's surface over p (maximum across overlapping patches; falls back to the nearest
+    /// patch within 0.5 m so boundary rounding never spikes an interior ceiling above the eave)
     pub fn z(&self, p: Pt) -> Option<f64> {
-        let eval = |pl: &Planes, top: f64| self.eave + self.rise * pl.share(p) / top;
-        if let Some((_, pl, top)) = self.parts.iter().find(|(rings, _, _)| inside(rings, p)) {
-            return Some(eval(pl, *top));
+        let mut best: Option<f64> = None;
+        for patch in &self.patches {
+            if patch.dist(p) <= 1e-4 {
+                let z = patch.eval(p);
+                best = Some(best.map_or(z, |b| b.max(z)));
+            }
         }
-        self.parts
+        if best.is_some() {
+            return best;
+        }
+        self.patches
             .iter()
-            .find(|(rings, _, _)| rings.iter().any(|r| open_ring(r).windows(2).any(|w| seg_dist(p, w[0], w[1]) <= 1e-4) || r.len() >= 2 && seg_dist(p, r[r.len() - 1], r[0]) <= 1e-4))
-            .map(|(_, pl, top)| eval(pl, *top))
+            .map(|patch| (patch.dist(p), patch))
+            .filter(|(dist, _)| *dist <= 0.5)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, patch)| patch.eval(p))
     }
 
     pub fn eave(&self) -> f64 {
-        self.eave
+        self.min_eave
     }
 
-    /// splits a triangle along the roof's ridge/hip planes and clips it to where the roof underside
-    /// (`roof - roof_depth`) is at or above `min_z`
-    pub fn clip_tri(&self, tri: [Pt; 3], min_z: f64, roof_depth: f64) -> Vec<[Pt; 3]> {
+    /// clips a room's 2D rings against every roof patch, returning planar triangles whose roof
+    /// underside (`roof - roof_depth`) is at or above `min_z`, each paired with its corner roof
+    /// heights (no straddling across part steps or LoD2.2 face seams)
+    pub fn clip_rings(&self, rings: &gx::Rings, min_z: f64, roof_depth: f64) -> Vec<([Pt; 3], [f64; 3])> {
+        let mut rem = gx::poly_of(rings);
         let mut out = vec![];
-        for (rings, planes, top) in &self.parts {
-            let mut pieces = vec![];
-            planes.pieces(tri, &mut pieces);
-            for piece in pieces {
-                let mid = [(piece[0][0] + piece[1][0] + piece[2][0]) / 3.0, (piece[0][1] + piece[1][1] + piece[2][1]) / 3.0];
-                if !inside(rings, mid) {
-                    continue;
-                }
-                let kept = render_kit::plane::clip(&piece, &|p| self.eave + self.rise * planes.share(p) / top - roof_depth - min_z);
-                for k in 1..kept.len().saturating_sub(1) {
-                    out.push([kept[0], kept[k], kept[k + 1]]);
+        for patch in &self.patches {
+            let patch_poly = gx::poly_of(patch.rings());
+            let overlap = gx::rings_of(&gx::inter(&rem, &patch_poly));
+            if overlap.is_empty() {
+                continue;
+            }
+            rem = gx::minus(&rem, &patch_poly);
+            for poly in polygons(&overlap) {
+                let (pts, tris) = triangulate(&poly);
+                for tri in tris.chunks(3) {
+                    let raw = [pts[tri[0] as usize], pts[tri[1] as usize], pts[tri[2] as usize]];
+                    let mut pieces = vec![];
+                    match patch {
+                        RoofPatch::Planes { planes, .. } => planes.pieces(raw, &mut pieces),
+                        RoofPatch::Flat { .. } => pieces.push(raw),
+                    }
+                    for piece in pieces {
+                        let kept = render_kit::plane::clip(&piece, &|p| patch.eval(p) - roof_depth - min_z);
+                        for k in 1..kept.len().saturating_sub(1) {
+                            let t = [kept[0], kept[k], kept[k + 1]];
+                            let zs = [patch.eval(t[0]) - roof_depth, patch.eval(t[1]) - roof_depth, patch.eval(t[2]) - roof_depth];
+                            out.push((t, zs));
+                        }
+                    }
                 }
             }
         }
         out
     }
 
-    /// splits wall segment `a..c` (height `z0..z1`) at roof bends and height crossings so no part
-    /// rises above the roof underside (`roof - roof_depth`)
+    /// splits wall segment `a..c` (height `z0..z1`) at roof bends, patch boundaries, and height
+    /// crossings so no part rises above the roof underside (`roof - roof_depth`)
     pub fn wall_spans(&self, a: Pt, c: Pt, z0: f64, z1: f64, roof_depth: f64) -> Vec<(Pt, Pt, f64, f64)> {
         let Some((u, len)) = dir(a, c) else { return vec![] };
         let mut us = vec![0.0, len];
         let mut bends = vec![];
-        for (_, planes, _) in &self.parts {
-            planes.edge(a, c, &mut bends);
+        for patch in &self.patches {
+            if let RoofPatch::Planes { planes, .. } = patch {
+                planes.edge(a, c, &mut bends);
+            }
+            for ring in patch.rings() {
+                let pts = open_ring(ring);
+                for i in 0..pts.len() {
+                    if let Some(s) = seg_cross_s(a, u, len, pts[i], pts[(i + 1) % pts.len()]) {
+                        us.push(s);
+                    }
+                }
+            }
         }
         for p in bends {
             let s = (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1];
@@ -155,7 +257,7 @@ impl Under {
         us.sort_by(f64::total_cmp);
         us.dedup_by(|x, y| (*x - *y).abs() <= 1e-4);
         let pt = |s: f64| -> Pt { [a[0] + u[0] * s, a[1] + u[1] * s] };
-        let cap_at = |p: Pt| self.z(p).map_or(z1, |r| r - roof_depth);
+        let cap_at = |p: Pt| self.z(p).map_or(self.min_eave - roof_depth, |r| r - roof_depth);
         let mut out = vec![];
         for w in us.windows(2) {
             let (s0, s1) = (w[0], w[1]);
@@ -180,6 +282,19 @@ impl Under {
         }
         out
     }
+}
+
+/// distance `s` in `(0, len)` where ray `a + u*s` crosses segment `p..q`
+fn seg_cross_s(a: Pt, u: Pt, len: f64, p: Pt, q: Pt) -> Option<f64> {
+    let v = [q[0] - p[0], q[1] - p[1]];
+    let denom = u[0] * v[1] - u[1] * v[0];
+    if denom.abs() <= 1e-9 {
+        return None;
+    }
+    let d = [p[0] - a[0], p[1] - a[1]];
+    let s = (d[0] * v[1] - d[1] * v[0]) / denom;
+    let t = (d[0] * u[1] - d[1] * u[0]) / denom;
+    (s > 1e-4 && s < len - 1e-4 && (-1e-6..=1.0 + 1e-6).contains(&t)).then_some(s)
 }
 
 /// the inward unit normal of a ring's edge a->c (the side its points' interior lies on)
@@ -226,22 +341,20 @@ fn free(len: f64, mut spans: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
 /// every room's bands and ceiling (GAM67)
 pub fn rooms(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, wall: Rgb, t: &Trim) {
     let top = z + lvl.height;
-    let ceiling = |p: Pt| under.and_then(|u| u.z(p)).map_or(top, |r| (r - t.roof_depth).min(top));
+    let ceiling = |p: Pt| under.map_or(top, |u| u.z(p).map_or(u.eave() - t.roof_depth, |r| r - t.roof_depth).min(top));
     let ceil_paint = Paint::new("inner_wall", t.ceiling);
     for r in &lvl.rooms {
         let tiled = t.tile_rooms.contains(&r.kind);
-        for poly in polygons(&r.rings) {
-            if let Some(u) = under.filter(|u| top > u.eave() - t.roof_depth) {
-                let (pts, tris) = triangulate(&poly);
-                for tri in tris.chunks(3) {
-                    let raw = [pts[tri[0] as usize], pts[tri[1] as usize], pts[tri[2] as usize]];
-                    for [p0, p1, p2] in u.clip_tri(raw, z, t.roof_depth) {
-                        b.tri([p0[0], p0[1], ceiling(p0)], [p1[0], p1[1], ceiling(p1)], [p2[0], p2[1], ceiling(p2)], &ceil_paint);
-                    }
-                }
-            } else {
+        if let Some(u) = under.filter(|u| top > u.eave() - t.roof_depth) {
+            for ([p0, p1, p2], [z0, z1, z2]) in u.clip_rings(&r.rings, z, t.roof_depth) {
+                b.tri([p0[0], p0[1], z0.min(top)], [p1[0], p1[1], z1.min(top)], [p2[0], p2[1], z2.min(top)], &ceil_paint);
+            }
+        } else {
+            for poly in polygons(&r.rings) {
                 b.cap(&poly, &|p| ceiling(p), &ceil_paint);
             }
+        }
+        for poly in polygons(&r.rings) {
             for ring in &poly {
                 let pts = open_ring(ring);
                 for i in 0..pts.len() {
@@ -486,21 +599,27 @@ pub fn linings(b: &mut Builder, bl: &Building, t: &Trim) {
 mod tests {
     use super::*;
 
+    fn init_defs() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| map::defs::init(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")));
+    }
+
     #[test]
     fn under_clips_attic_floor_and_walls_inside_gabled_roof() {
+        init_defs();
         let form = crate::forms::RoofForm { kind: "ridge".into(), profile: vec![[0.0, 0.0], [1.0, 1.0]], curve: None, segments: 1, ridge: 0.5, hip_from: 1.0, apex: false };
         let ring = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0], [0.0, 0.0]];
         let poly = vec![&ring];
         let planes = Planes::of([1.0, 0.0], &form, &poly, &[], 1e-7);
-        let under = Under { parts: vec![(vec![ring], planes, 1.0)], eave: 2.0, rise: 3.0 };
+        let under = Under { patches: vec![RoofPatch::Planes { rings: vec![ring.clone()], planes, eave: 2.0, rise: 3.0, top: 1.0 }], min_eave: 2.0 };
         let roof_depth = 0.25;
         // attic floor at z = 3.0 only fits near the ridge (y in ~[1.67, 6.33]), not at the eaves y=0 or y=8
-        let clipped = under.clip_tri([[0.0, 0.0], [10.0, 0.0], [5.0, 8.0]], 3.0, roof_depth);
+        let clipped = under.clip_rings(&vec![ring], 3.0, roof_depth);
         assert!(!clipped.is_empty());
-        for tri in &clipped {
-            for p in tri {
-                let cap = under.z(*p).unwrap() - roof_depth;
+        for (tri, zs) in &clipped {
+            for (p, &cap) in tri.iter().zip(zs) {
                 assert!(cap >= 3.0 - 1e-5, "clipped floor vertex at {p:?} exceeds roof cap {cap}");
+                assert!((cap - (under.z(*p).unwrap() - roof_depth)).abs() < 1e-4);
             }
         }
         // wall across the gable from eave y=0 to eave y=8 (z0=0.5..z1=3.5) stays under roof cap everywhere
@@ -509,6 +628,31 @@ mod tests {
         for (a, b, ta, tb) in spans {
             assert!(ta <= under.z(a).unwrap() - roof_depth + 1e-5);
             assert!(tb <= under.z(b).unwrap() - roof_depth + 1e-5);
+        }
+    }
+
+    #[test]
+    fn under_clips_multipart_and_roof_face_ceilings() {
+        init_defs();
+        // two-part gabled building with different ridge heights + LoD2.2 sloped face
+        let r0 = vec![[0.0, 0.0], [6.0, 0.0], [6.0, 6.0], [0.0, 6.0], [0.0, 0.0]];
+        let r1 = vec![[6.0, 0.0], [10.0, 0.0], [10.0, 6.0], [6.0, 6.0], [6.0, 0.0]];
+        let under = Under {
+            patches: vec![
+                RoofPatch::Flat { rings: vec![r0], plane: [5.0, 0.0, 0.0] },
+                RoofPatch::Flat { rings: vec![r1], plane: [3.0, 0.0, 0.0] },
+            ],
+            min_eave: 3.0,
+        };
+        let room = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 6.0], [0.0, 6.0], [0.0, 0.0]];
+        // level at z = 3.5 should keep only the x in [0, 6] portion (roof 5.0 - 0.25 = 4.75 >= 3.5)
+        let clipped = under.clip_rings(&vec![room], 3.5, 0.25);
+        assert!(!clipped.is_empty());
+        for (tri, zs) in &clipped {
+            for (p, &z) in tri.iter().zip(zs) {
+                assert!(p[0] <= 6.0 + 1e-4, "clipped triangle leaked into lower part at {p:?}");
+                assert!((z - 4.75).abs() < 1e-4);
+            }
         }
     }
 }

@@ -70,17 +70,13 @@ fn floors(b: &mut Builder, lvl: &Level, z: f64, wells: &[gx::Rings], under: Opti
         let long = r.rings.first().and_then(|ring| ring.windows(2).filter_map(|w| dir(w[0], w[1])).max_by(|a, b| a.1.total_cmp(&b.1))).map_or([1.0, 0.0], |x| x.0);
         let paint = Paint::new(&format!("floor/{finish}"), look(&[], &d.floor, finish)).along(long);
         let rings = if wells.is_empty() { r.rings.clone() } else { gx::rings_of(&gx::minus(&gx::poly_of(&r.rings), &holes)) };
-        for poly in polygons(&rings) {
-            if let Some(u) = under.filter(|u| z > u.eave() - d.trim.roof_depth) {
-                let (pts, tris) = render_kit::plane::triangulate(&poly);
-                for tri in tris.chunks(3) {
-                    let raw = [pts[tri[0] as usize], pts[tri[1] as usize], pts[tri[2] as usize]];
-                    for [p0, p1, p2] in u.clip_tri(raw, z, d.trim.roof_depth) {
-                        b.tri([p0[0], p0[1], z], [p1[0], p1[1], z], [p2[0], p2[1], z], &paint);
-                        b.tri([p0[0], p0[1], z - d.finish], [p2[0], p2[1], z - d.finish], [p1[0], p1[1], z - d.finish], &paint);
-                    }
-                }
-            } else {
+        if let Some(u) = under.filter(|u| z > u.eave() - d.trim.roof_depth) {
+            for ([p0, p1, p2], _) in u.clip_rings(&rings, z, d.trim.roof_depth) {
+                b.tri([p0[0], p0[1], z], [p1[0], p1[1], z], [p2[0], p2[1], z], &paint);
+                b.tri([p0[0], p0[1], z - d.finish], [p2[0], p2[1], z - d.finish], [p1[0], p1[1], z - d.finish], &paint);
+            }
+        } else {
+            for poly in polygons(&rings) {
                 b.prism(&poly, z - d.finish, z, &paint);
             }
         }

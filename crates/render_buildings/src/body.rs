@@ -193,15 +193,16 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
             b.tri(at(*a, 0.0), at(*c, 0.0), at(*e, 0.0), &roof);
         }
         if body.overhang > 0.0 {
-            // the roof's thickness where it reaches past the walls: soffit under, fascia round
+            // the roof's thickness where it reaches past the walls: painted eaves trim soffit and fascia
             let t = d.roofs.thickness;
+            let eaves = Paint::new("trim", d.openings.sill.colour);
             for [a, c, e] in &pieces {
-                b.tri(at(*a, -t), at(*e, -t), at(*c, -t), &roof);
+                b.tri(at(*a, -t), at(*e, -t), at(*c, -t), &eaves);
             }
             let edge = bent(open_ring(&grown));
             for i in 0..edge.len() {
                 let (p, q) = (edge[i], edge[(i + 1) % edge.len()]);
-                b.quad(at(p, -t), at(q, -t), at(q, 0.0), at(p, 0.0), &roof);
+                b.quad(at(p, -t), at(q, -t), at(q, 0.0), at(p, 0.0), &eaves);
             }
         }
         for (k, pts) in &walls {

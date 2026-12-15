@@ -512,10 +512,9 @@ transmittance = 0.9
 # mean square slope of a clean water surface: 0.003 + 0.00512 U, U the wind (m/s) at 12.5 m (Cox &
 # Munk 1954, J. Opt. Soc. Am. 44)
 slope = [0.003, 0.00512]
-# the swell of a pond or canal: wind waves limited by a fetch of tens of metres; the JONSWAP peak
-# (Hasselmann et al. 1973) over a 50 m fetch is 0.17 m long at 3 m/s and 0.29 m at 6.7 m/s. Three
-# trains: [wavelength m, bearing off the wind degrees]
-waves = [[0.3, 0.0], [0.17, 35.0], [0.1, -50.0]]
+# the swell of a pond, canal or harbour: three wave trains spanning wind chop to longer swell
+# so waves read cleanly from close up out to mid-distance without sub-pixel aliasing
+waves = [[1.4, 0.0], [0.55, 38.0], [0.22, -48.0]]
 gravity = 9.81
 # a clear body shows its floor brighter (by eye)
 clear_body = 1.5
