@@ -107,6 +107,53 @@ pub fn category_of(line: usize, ordered_keys: &[String]) -> usize {
     starts.iter().rposition(|&s| line >= s).unwrap_or(0)
 }
 
+/// human-readable label for a keybinding action in Settings and conflict hints
+pub fn action_label(action: &str) -> String {
+    match action {
+        "forward" => "Move forward".into(),
+        "back" => "Move back".into(),
+        "left" => "Strafe left".into(),
+        "right" => "Strafe right".into(),
+        "run" => "Run / fast fly".into(),
+        "up" => "Fly up".into(),
+        "down" => "Fly down".into(),
+        "turn_left" => "Turn left".into(),
+        "turn_right" => "Turn right".into(),
+        "mode" => "Camera mode".into(),
+        "fly" => "Toggle free fly".into(),
+        "top" => "Top view".into(),
+        "cutaway" => "Wall cutaway".into(),
+        "view" => "Next viewpoint".into(),
+        "markers" => "Viewpoint markers".into(),
+        "help" => "Controls help".into(),
+        "hud" => "Toggle HUD".into(),
+        "settings" => "Open settings".into(),
+        "map" => "Expand map".into(),
+        "fullscreen" => "Toggle fullscreen".into(),
+        "debug" => "Debug overlay".into(),
+        "screenshot" => "Screenshot".into(),
+        "mark" => "Place mark".into(),
+        "record" => "Record video".into(),
+        "use" => "Use / interact".into(),
+        "knock" => "Knock over".into(),
+        "carry" => "Carry / stash".into(),
+        "scent" => "Scent mark".into(),
+        "call" => "Vocal call".into(),
+        "swipe" => "Swipe / strike".into(),
+        "greet" => "Greet".into(),
+        "jump" => "Jump".into(),
+        "drop" => "Drop carried".into(),
+        "sneak" => "Sneak (hold)".into(),
+        "sneak_toggle" => "Sneak (toggle)".into(),
+        "pause" => "Pause menu".into(),
+        "skip" => "Skip time".into(),
+        "save" => "Quick save".into(),
+        "load" => "Quick load".into(),
+        "reach" => "Reachability overlay".into(),
+        other => super::title_case(other),
+    }
+}
+
 /// logical display order for keybindings: movement/camera, interface, then play actions
 const KEY_ORDER: &[&str] = &[
     "forward", "back", "left", "right", "run", "up", "down", "turn_left", "turn_right",
@@ -302,7 +349,7 @@ impl Settings {
         self.keys
             .iter()
             .filter(|(a, &k)| a.as_str() != action && k == code && !allowed_pair(action, a))
-            .map(|(a, _)| a.replace('_', " "))
+            .map(|(a, _)| action_label(a))
             .collect()
     }
 
@@ -360,7 +407,7 @@ impl Settings {
                 if c.is_empty() { String::new() } else { format!("also: {}", c.join(", ")) }
             };
             out.push(SettingRow {
-                label: super::title_case(&a),
+                label: action_label(&a),
                 value: RowValue::Key {
                     key: if binding { "Press a key (Esc cancels)".into() } else { key_label(k) },
                     conflict,

@@ -43,6 +43,10 @@ pub struct PlanCamera;
 #[derive(Component)]
 pub struct Inset;
 
+/// clickable top-right `×` close button shown inside the expanded map
+#[derive(Component)]
+pub struct BigMapClose;
+
 /// direct entity handles for minimap/big-map UI nodes spawned at startup
 #[derive(Resource)]
 pub struct MinimapHandles {
@@ -50,6 +54,7 @@ pub struct MinimapHandles {
     inset: Entity,
     image: Entity,
     arrow: Entity,
+    close_btn: Entity,
     scale_pill: Entity,
     scale_bar: Entity,
     scale_text: Entity,
@@ -58,9 +63,12 @@ pub struct MinimapHandles {
     big_hint: Entity,
     big_hint_text: Entity,
     big_legend: Entity,
+    goal_legend: Entity,
+    follow_legend: Entity,
     home_seat_legend: Entity,
     home_seat_label: Entity,
     rival_seat_legend: Entity,
+    kingdom_legends: [Entity; 3],
 }
 
 /// picks a clean cartographic scale-bar distance (m) not exceeding `target_m`
@@ -225,6 +233,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
     let badge_fs = (d.font_size * 0.78).max(11.0) as f32;
     let mut image_e = Entity::PLACEHOLDER;
     let mut arrow_e = Entity::PLACEHOLDER;
+    let mut close_btn = Entity::PLACEHOLDER;
     let mut scale_pill = Entity::PLACEHOLDER;
     let mut scale_bar = Entity::PLACEHOLDER;
     let mut scale_text = Entity::PLACEHOLDER;
@@ -233,9 +242,12 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
     let mut big_hint = Entity::PLACEHOLDER;
     let mut big_hint_text = Entity::PLACEHOLDER;
     let mut big_legend = Entity::PLACEHOLDER;
+    let mut goal_legend = Entity::PLACEHOLDER;
+    let mut follow_legend = Entity::PLACEHOLDER;
     let mut home_seat_legend = Entity::PLACEHOLDER;
     let mut home_seat_label = Entity::PLACEHOLDER;
     let mut rival_seat_legend = Entity::PLACEHOLDER;
+    let mut kingdom_legends = [Entity::PLACEHOLDER; 3];
     let pdef = &defs.play;
     let inset = commands
         .spawn((
@@ -269,6 +281,22 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
                         pill.spawn((Text::new("N"), fonts.font_bold(badge_fs), TextColor(text_color(d))));
                     });
                 });
+            // top-right × close button shown when the map is expanded (matches Settings/Controls/Reachability)
+            close_btn = c
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        right: Val::Px(8.0),
+                        top: Val::Px(8.0),
+                        display: Display::None,
+                        ..default()
+                    },
+                    ZIndex(4),
+                ))
+                .with_children(|wrap| {
+                    super::spawn_close_btn(wrap, &fonts, d.font_size as f32, BigMapClose);
+                })
+                .id();
             // dynamic distance scale bar
             scale_pill = c
                 .spawn((
@@ -377,11 +405,18 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
                                             lbl_e = it.spawn((Text::new(lbl), fonts.font_regular(badge_fs), TextColor(COL_MUTED))).id();
                                         })
                                         .id();
-                                    if lbl == "Home seat" {
-                                        home_seat_legend = row_e;
-                                        home_seat_label = lbl_e;
-                                    } else if lbl == "Rival seat" {
-                                        rival_seat_legend = row_e;
+                                    match lbl {
+                                        "Goal" => goal_legend = row_e,
+                                        "Followed" => follow_legend = row_e,
+                                        "Home seat" => {
+                                            home_seat_legend = row_e;
+                                            home_seat_label = lbl_e;
+                                        }
+                                        "Rival seat" => rival_seat_legend = row_e,
+                                        "Contested" => kingdom_legends[0] = row_e,
+                                        "Ruler" => kingdom_legends[1] = row_e,
+                                        "Wildlife" => kingdom_legends[2] = row_e,
+                                        _ => {}
                                     }
                                 }
                             })
@@ -396,6 +431,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
         inset,
         image: image_e,
         arrow: arrow_e,
+        close_btn,
         scale_pill,
         scale_bar,
         scale_text,
@@ -404,9 +440,12 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
         big_hint,
         big_hint_text,
         big_legend,
+        goal_legend,
+        follow_legend,
         home_seat_legend,
         home_seat_label,
         rival_seat_legend,
+        kingdom_legends,
     });
 }
 
@@ -554,12 +593,23 @@ pub fn follow(
     set_disp(&mut nodes, handles.mini_hint, mini_disp);
     set_text(&mut texts, handles.mini_hint_text, &map_key);
     let show_hint = plan.big && !hide;
+    let has_kingdoms = play.is_some_and(|p| p.has_kingdoms());
+    let has_goal = play.is_some_and(|p| p.has_goal());
+    let is_following = play.is_some_and(|p| p.is_following());
     let observer = play.is_some_and(|p| p.is_observer());
+    let show_legend = show_hint && play.is_some() && (has_kingdoms || has_goal || is_following);
+    set_disp(&mut nodes, handles.close_btn, if show_hint { Display::Flex } else { Display::None });
     set_disp(&mut nodes, handles.big_hint, if show_hint { Display::Flex } else { Display::None });
-    set_disp(&mut nodes, handles.big_legend, if show_hint && play.is_some() { Display::Flex } else { Display::None });
-    set_disp(&mut nodes, handles.home_seat_legend, if show_hint && play.is_some() { Display::Flex } else { Display::None });
-    set_disp(&mut nodes, handles.rival_seat_legend, if show_hint && play.is_some() && !observer { Display::Flex } else { Display::None });
-    if show_hint && play.is_some() {
+    set_disp(&mut nodes, handles.big_legend, if show_legend { Display::Flex } else { Display::None });
+    set_disp(&mut nodes, handles.goal_legend, if show_legend && (has_kingdoms || has_goal) { Display::Flex } else { Display::None });
+    set_disp(&mut nodes, handles.follow_legend, if show_legend && (has_kingdoms || is_following) { Display::Flex } else { Display::None });
+    let kingdom_disp = if show_legend && has_kingdoms { Display::Flex } else { Display::None };
+    set_disp(&mut nodes, handles.home_seat_legend, kingdom_disp);
+    set_disp(&mut nodes, handles.rival_seat_legend, if show_legend && has_kingdoms && !observer { Display::Flex } else { Display::None });
+    for e in handles.kingdom_legends {
+        set_disp(&mut nodes, e, kingdom_disp);
+    }
+    if show_legend && has_kingdoms {
         set_text(&mut texts, handles.home_seat_label, if observer { "Seat" } else { "Home seat" });
     }
     if show_hint {

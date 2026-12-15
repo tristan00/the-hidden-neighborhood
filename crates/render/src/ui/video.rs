@@ -45,13 +45,13 @@ pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help: Opti
                     *notice = Notice { text: format!("cannot make {}: {e}", d.display()), until };
                     return;
                 }
-                *notice = Notice { text: format!("recording to {}", d.display()), until };
+                *notice = Notice { text: format!("Recording to {}", d.file_name().map_or_else(|| d.display().to_string(), |n| n.to_string_lossy().into_owned())), until };
                 *rec = Recording { dir: Some(d), last_due: 0, saved: 0, start: now };
-                sound.write(crate::audio::Play::ui("click"));
+                sound.write(crate::audio::Play::ui("ui_open"));
             }
             Some(d) => {
                 *notice = Notice { text: encode(&d, &defs.window.video), until };
-                sound.write(crate::audio::Play::ui("click"));
+                sound.write(crate::audio::Play::ui("ui_close"));
                 return;
             }
         }

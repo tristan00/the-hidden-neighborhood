@@ -135,6 +135,46 @@ pub struct ModalClose;
 #[derive(Component, Clone, Copy)]
 pub struct HintSlot(pub usize);
 
+/// action triggered by clicking a chip in the bottom-left HUD hint strip
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HintAction {
+    Help,
+    Settings,
+    Hud,
+    Map,
+    CameraMode,
+    Follow,
+    Pause,
+}
+
+/// single source of truth for the bottom-left hotkey strip labels and click actions
+pub fn hint_entries(settings: &Settings, play: Option<&crate::play::Play>) -> Vec<(String, &'static str, HintAction)> {
+    match play {
+        Some(p) => {
+            let fourth = if p.is_following() {
+                ("Tab".into(), "Next", HintAction::Follow)
+            } else if p.has_followable() {
+                ("Tab".into(), "Follow", HintAction::Follow)
+            } else {
+                (settings.label("mode"), "Camera", HintAction::CameraMode)
+            };
+            vec![
+                (settings.label("help"), "Controls", HintAction::Help),
+                (settings.label("settings"), "Settings", HintAction::Settings),
+                (settings.label("map"), "Map", HintAction::Map),
+                fourth,
+                ("Esc".into(), "Pause", HintAction::Pause),
+            ]
+        }
+        None => vec![
+            (settings.label("help"), "Controls", HintAction::Help),
+            (settings.label("hud"), "HUD", HintAction::Hud),
+            (settings.label("settings"), "Settings", HintAction::Settings),
+            (settings.label("map"), "Map", HintAction::Map),
+        ],
+    }
+}
+
 const MAX_HELP_ROWS: usize = 8;
 const HINT_SLOTS: usize = 5;
 
@@ -998,7 +1038,11 @@ pub fn update(
         flags.push(format!("REC {}:{:02}", total / 60, total % 60));
         recording = true;
     }
-    if let Some(z) = s.zoom.as_ref().filter(|z| z.current > 1.02 && c.top.is_none()) {
+    if let Some(span) = c.top {
+        if (span - s.defs.camera.top_span).abs() > 5.0 {
+            flags.push(format!("{span:.0} m"));
+        }
+    } else if let Some(z) = s.zoom.as_ref().filter(|z| z.current > 1.02) {
         flags.push(format!("{:.1}x", z.current));
     }
     if s.cut.on && s.view.mode == Mode::Third && c.top.is_none() {
@@ -1085,24 +1129,10 @@ pub fn update(
     let show_hint = !suppressed && !reach_on;
     set_disp(&mut nodes, handles.hint_bar, if show_hint { Display::Flex } else { Display::None });
     if show_hint {
-        let items: Vec<(String, &str)> = match s.play.as_deref() {
-            Some(p) => vec![
-                (s.settings.label("help"), "Controls"),
-                (s.settings.label("settings"), "Settings"),
-                (s.settings.label("map"), "Map"),
-                ("Tab".into(), if p.is_following() { "Next" } else { "Follow" }),
-                ("Esc".into(), "Pause"),
-            ],
-            None => vec![
-                (s.settings.label("help"), "Controls"),
-                (s.settings.label("hud"), "HUD"),
-                (s.settings.label("settings"), "Settings"),
-                (s.settings.label("map"), "Map"),
-            ],
-        };
+        let items = hint_entries(&s.settings, s.play.as_deref());
         for (idx, &(item_e, key_e, lbl_e)) in handles.hint_items.iter().enumerate() {
             match items.get(idx) {
-                Some((k, l)) => {
+                Some((k, l, _)) => {
                     set_disp(&mut nodes, item_e, Display::Flex);
                     set_text(&mut texts, key_e, k);
                     set_text(&mut texts, lbl_e, l);
@@ -1316,6 +1346,8 @@ pub fn toggle_hud(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help
 pub fn hint_clicks(
     buttons: Res<ButtonInput<MouseButton>>,
     defs: Res<Defs>,
+    map: Res<TheMap>,
+    walls: Option<Res<crate::camera::controls::Walls>>,
     time: Res<Time<Real>>,
     windows: Query<&Window>,
     slots: Query<(&HintSlot, &ComputedNode, &UiGlobalTransform)>,
@@ -1340,39 +1372,56 @@ pub fn hint_clicks(
     let Some(idx) = slots.iter().find_map(|(HintSlot(i), cn, at)| (cn.size.y > 0.0 && node_hovered(Some(cursor), cn, at)).then_some(*i)) else {
         return;
     };
+    let Some(&(_, _, action)) = hint_entries(&settings, play.as_deref()).get(idx) else {
+        return;
+    };
     view.drag_suppressed = true;
-    let in_play = play.is_some();
-    match (in_play, idx) {
-        (_, 0) => {
+    match action {
+        HintAction::Help => {
             help.0 = true;
             sound.write(audio::Play::ui("ui_open"));
         }
-        (true, 1) | (false, 2) => {
+        HintAction::Settings => {
             settings.open_modal(&defs);
             sound.write(audio::Play::ui("ui_open"));
         }
-        (false, 1) => {
+        HintAction::Hud => {
             hud.0 = false;
             sound.write(audio::Play::ui("ui_close"));
         }
-        (true, 2) | (false, 3) => {
+        HintAction::Map => {
             if let Some(p) = plan.as_mut() {
                 p.big = true;
                 p.opened_frame = true;
                 sound.write(audio::Play::ui("ui_open"));
             }
         }
-        (true, 3) => {
+        HintAction::CameraMode => {
+            let next = match view.mode {
+                Mode::Walk => Mode::Third,
+                Mode::Third => Mode::Fly,
+                Mode::Fly => Mode::Walk,
+            };
+            crate::camera::controls::switch_mode(
+                &mut view,
+                next,
+                &defs,
+                map.0.terrain.as_ref(),
+                walls.as_ref().map(|w| &w.0),
+                play.is_some(),
+            );
+            sound.write(audio::Play::ui("click"));
+        }
+        HintAction::Follow => {
             if let Some(pl) = play.as_mut() {
                 crate::play::cycle_follow(pl, &mut view, &mut notice, &mut sound, time.elapsed_secs_f64(), defs.ui.notice_s, false);
             }
         }
-        (true, 4) => {
+        HintAction::Pause => {
             if let Some(pl) = play.as_mut() {
                 pl.open_pause(Some(&mut notice));
                 sound.write(audio::Play::ui("ui_open"));
             }
         }
-        _ => {}
     }
 }
