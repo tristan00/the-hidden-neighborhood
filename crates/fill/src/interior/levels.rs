@@ -102,7 +102,18 @@ fn floor(vs: &[Volume], lo: f64, hi: f64, top: impl Fn(&Volume) -> f64, wall: f6
     // opened (shrunk and grown back) so parts narrower than a room drop out, clipped back to
     // `inner` so mitred corners never shoot past the outer walls
     let opened = offset(&offset(&inner, -d.min_width / 2.0, d), d.min_width / 2.0, d);
-    gx::clean(gx::inter(&opened, &inner))
+    let clean_opened = gx::clean(gx::inter(&opened, &inner));
+    // if opening by full habitable room width severs a narrow corridor/waist connecting two wings
+    // of a single building (or erases the whole floor), use a corridor-width opening instead
+    if clean_opened.0.len() > inner.0.len() || (clean_opened.0.is_empty() && !inner.0.is_empty()) {
+        let half_corr = (d.min_width * 0.25).max(wall);
+        let soft = offset(&offset(&inner, -half_corr, d), half_corr, d);
+        let clean_soft = gx::clean(gx::inter(&soft, &inner));
+        if !clean_soft.0.is_empty() && clean_soft.0.len() <= clean_opened.0.len() {
+            return clean_soft;
+        }
+    }
+    clean_opened
 }
 
 /// a floor grown (shrunk when negative) by `by`, its corners kept sharp (mitred) down to the

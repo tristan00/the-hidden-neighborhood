@@ -54,15 +54,18 @@ pub fn run(map: &mut Map, ledger: &mut Ledger) -> Result<()> {
                 }
                 let Some((p, inward, lift)) = place(b, o, rs.probe) else { return Act::Keep };
                 let q = add(p, mul(inward, rs.probe));
-                let sill = lift + o.sill;
-                let room = it.levels.iter().filter(|l| l.z <= sill && sill < l.z + l.height).flat_map(|l| &l.rooms).find(|r| walls::inside(&r.rings, q));
-                match room {
-                    Some(r) if rs.blank.contains(&r.kind) => Act::Drop,
-                    Some(r) => match rs.small.get(&r.kind) {
+                let h = lift + o.sill + o.height * 0.5;
+                let lvl = it.levels.iter().find(|l| l.z <= h && h <= l.z + l.height);
+                let room = lvl.and_then(|l| l.rooms.iter().find(|r| walls::inside(&r.rings, q)));
+                match (lvl, room) {
+                    (_, Some(r)) if rs.blank.contains(&r.kind) => Act::Drop,
+                    (_, Some(r)) => match rs.small.get(&r.kind) {
                         Some(s) if s.width < o.width || s.height < o.height => Act::Resize(s.width.min(o.width), s.height.min(o.height)),
                         _ => Act::Keep,
                     },
-                    None => Act::Keep,
+                    // filled window on a solid narrow stub with no interior room behind it
+                    (Some(l), None) if l.kind == "storey" => Act::Drop,
+                    _ => Act::Keep,
                 }
             })
             .collect();

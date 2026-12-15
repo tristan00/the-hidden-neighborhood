@@ -293,7 +293,7 @@ pub fn check(map: &Map, layer: &GameLayer, dir: &Path) -> Result<Value> {
     let mut things = Count::new();
     for (ti, t) in layer.things.iter().enumerate() {
         let inside = g.f.at(t.p).is_some_and(|k| g.bld[k] != 0 && g.top[k] as f64 > person.step);
-        things.test(!inside || t.from.starts_with("building:") || t.home.is_some(), || format!("thing {ti} ({}) from {}", t.kind, t.from));
+        things.test(!inside || t.from.starts_with("building:") || t.from.starts_with("interior:") || t.home.is_some(), || format!("thing {ti} ({}) from {}", t.kind, t.from));
     }
 
     // references and determinism

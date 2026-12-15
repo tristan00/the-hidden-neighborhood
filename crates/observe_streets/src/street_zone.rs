@@ -296,6 +296,89 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("street sides of a stated width bounded by a building wall inside it (a conflict)", stated_cut);
     w.ledger.observe("street sides of a mapped kerb with a building wall inside it (kept, a conflict)", kerb_kept);
     w.ledger.observe("sides of streets of no lanes with a building closer to the line than a footway's half width (a conflict)", shared_tight);
+    // An inferred verge or sidewalk must not run along the inside of an acute junction over
+    // another street's carriageway (longer than that carriageway's own width). Drop the inferred
+    // verge first, then the inferred sidewalk on any side where that happens.
+    let carr_strips: Vec<(usize, f64, Option<geo::Rect>, MultiPolygon)> = edges
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !e.shared && !w.map.streets[e.street].bridge && w.map.streets[e.street].lanes > 0)
+        .map(|(i, e)| {
+            let m = gx::strip(&e.pts, e.hw[0], e.hw[1]);
+            (i, e.hw[0] + e.hw[1], geo::BoundingRect::bounding_rect(&m), m)
+        })
+        .collect();
+    let mut trimmed_by_carr = 0usize;
+    for ei in 0..edges.len() {
+        if edges[ei].shared || w.map.streets[edges[ei].street].bridge {
+            continue;
+        }
+        let pts = edges[ei].pts.clone();
+        let total = gx::length(&pts);
+        if total <= 0.0 {
+            continue;
+        }
+        let n = (total / d.wall.sample).ceil().max(1.0) as usize;
+        let step = total / n as f64;
+        for s in 0..2 {
+            let side_name = if s == 0 { "left" } else { "right" };
+            let walk_inf = w.map.streets[edges[ei].street].inferred.iter().any(|x| x == &format!("sidewalk_{side_name}"));
+            let verge_inf = w.map.streets[edges[ei].street].inferred.iter().any(|x| x == &format!("verge_{side_name}"));
+            if !walk_inf && !verge_inf {
+                continue;
+            }
+            let hw_s = edges[ei].hw[s];
+            let mut cur_verge = edges[ei].verge[s];
+            let mut cur_walk = edges[ei].walk[s];
+            let sign = if s == 0 { 1.0 } else { -1.0 };
+            let overlaps_other = |verge: f64, walk: f64| -> bool {
+                if walk <= 0.0 {
+                    return false;
+                }
+                let off = hw_s + verge + walk * 0.5;
+                let (mut run, mut width) = (0.0f64, 0.0f64);
+                for k in 0..=n {
+                    let (p, dir) = gx::along(&pts, total * k as f64 / n as f64);
+                    let q = gx::add(p, gx::mul(gx::perp(dir), sign * off));
+                    let pt = geo::Point(q);
+                    let hit = carr_strips.iter().find(|(j, _, bb, m)| {
+                        *j != ei
+                            && bb.is_some_and(|r| q.x >= r.min().x && q.x <= r.max().x && q.y >= r.min().y && q.y <= r.max().y)
+                            && m.contains(&pt)
+                    });
+                    match hit {
+                        Some((_, w_other, _, _)) => {
+                            run += step;
+                            width = width.max(*w_other);
+                            if run > width {
+                                return true;
+                            }
+                        }
+                        None => {
+                            run = 0.0;
+                            width = 0.0;
+                        }
+                    }
+                }
+                false
+            };
+            if overlaps_other(cur_verge, cur_walk) {
+                if verge_inf && cur_verge > 0.0 {
+                    cur_verge = 0.0;
+                }
+                if walk_inf && overlaps_other(cur_verge, cur_walk) {
+                    cur_walk = 0.0;
+                }
+                edges[ei].verge[s] = cur_verge;
+                edges[ei].walk[s] = cur_walk;
+                let st = &mut w.map.streets[edges[ei].street];
+                st.verge = edges[ei].verge;
+                st.sidewalk = edges[ei].walk;
+                trimmed_by_carr += 1;
+            }
+        }
+    }
+    w.ledger.infer("street sides whose inferred verge or sidewalk was trimmed clear of an adjacent carriageway", trimmed_by_carr);
     // turning circles: the stated diameter's radius, else the guides'
     let tc: Vec<(P, f64)> = w.facts.get("turning_circle").iter().filter_map(|c| Some((c.point()?, c.f("diameter").filter(|x| *x >= d.diameter_valid[0] && *x <= d.diameter_valid[1]).map(|x| x / 2.0).unwrap_or(d.turning_circle_radius)))).collect();
     w.ledger.observe("turning circles stating their diameter", w.facts.get("turning_circle").iter().filter(|c| c.f("diameter").is_some_and(|x| x >= d.diameter_valid[0] && x <= d.diameter_valid[1])).count());
