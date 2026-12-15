@@ -71,9 +71,21 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
     let mut ends: Vec<P3> = vec![];
     for k in 0..h.limbs {
         let a = phase + TAU * k as f64 / h.limbs as f64;
+        let limb_r = stem(base) * h.limb_share;
         let e = at(a, cr * outline(h, h.limb_rise) * h.limb_reach, base + ch * h.limb_rise);
-        b.tube(fork, e, stem(base) * h.limb_share, d.limb_sides, bark);
+        b.tube(fork, e, limb_r, d.limb_sides, bark);
         ends.push(e);
+        // forked secondary sub-branches on near trees give crowns realistic woody structure underneath
+        if !mid {
+            let sub_rise = (h.limb_rise + 0.24).min(0.86);
+            let sub_reach = (h.limb_reach + 0.22).min(0.88);
+            for side in [-0.42f64, 0.42f64] {
+                let sa = a + side;
+                let se = at(sa, cr * outline(h, sub_rise) * sub_reach, base + ch * sub_rise);
+                b.tube(e, se, (limb_r * 0.55).max(d.twig), d.limb_sides, bark);
+                ends.push(se);
+            }
+        }
     }
     if h.whorl > 0.0 && !mid {
         let mut z = base;
@@ -101,11 +113,11 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
     let all = raw_tufts.clamp(h.tufts_min, h.tufts_max);
     // when a large crown hits the tuft cap, scale card size by sqrt(raw / capped) to preserve cover
     let cap_grow = if raw_tufts > all && all > 0.0 { (raw_tufts / all).sqrt() } else { 1.0 };
-    // near cards are slightly fuller to fill the crown volume organically without an opaque core;
+    // near cards are fuller to close the crown volume lushly from street and aerial views alike;
     // the mid level uses fewer tufts of larger cards for the same leaf area
-    let (n, grow) = if mid { ((all * d.lod_mid_tufts).ceil().max(1.0) as usize, cap_grow * d.lod_mid_tufts.recip().sqrt()) } else { (all as usize, cap_grow * 1.28) };
+    let (n, grow) = if mid { ((all * d.lod_mid_tufts).ceil().max(1.0) as usize, cap_grow * d.lod_mid_tufts.recip().sqrt()) } else { (all as usize, cap_grow * 1.45) };
     let crown_mid: P3 = [t.p[0], t.p[1], base + ch * 0.45];
-    let inner_depth = if mid { h.depth } else { h.depth * 0.45 };
+    let inner_depth = if mid { h.depth } else { h.depth * 0.35 };
     for i in 0..n {
         let s = (i as f64 + 0.5) / n as f64;
         let a = phase + i as f64 * d.golden_angle;
@@ -119,11 +131,11 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
             b.tube(from, c, d.twig, d.limb_sides, bark);
         }
         if q2 < leaf {
-            // patchy colour across the crown with gentle vertical canopy gradient and tuft variation
+            // patchy colour across the crown with sunlit-top to shaded-interior depth gradient
             let colour = f.colour(frac(i as f64 * d.r2[1] + d.r2[0]));
-            let inner_shade = h.shade.max(0.65);
-            let tone = (inner_shade + (1.0 - inner_shade) * depth) * (0.86 + 0.24 * s) * (0.92 + 0.16 * q1);
-            let card_scale = grow * (h.card.min((cr * 1.45).max(0.55)) / h.card.max(f64::EPSILON));
+            let inner_shade = h.shade.max(0.58);
+            let tone = (inner_shade + (1.0 - inner_shade) * depth) * (0.82 + 0.32 * s) * (0.90 + 0.20 * q1);
+            let card_scale = grow * (h.card.min((cr * 1.55).max(0.58)) / h.card.max(f64::EPSILON));
             cards(b, c, crown_mid, ch, h, card_scale, a + q2 * TAU, &Paint::new(&d.foliage(t), scale(colour, tone)));
         }
     }

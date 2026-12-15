@@ -54,9 +54,8 @@ night_lux = 5.0
 # values
 falloff_resolution = 256
 phase_resolution = 256
-# sky environment light gain (subtle urban aerosol skylight boost keeping cool sky fill in cast
-# shadows and crisp sky reflections on glass/water without washing out shadow contrast)
-env_intensity = 1.15
+# sky environment light gain (balanced skylight fill in cast shadows without washing out direct sun)
+env_intensity = 0.96
 # overcast cloud deck texture (equirectangular width x height), CIE Standard Overcast Sky zenith
 # luminance peak relative to horizontal mean (3/7 * (1 + 2 sin el), peak 1.5 with cloud billows),
 # and natural cloud-billow contrast
@@ -65,8 +64,8 @@ cloud_zenith_gain = 1.5
 cloud_contrast = 0.38
 # urban/suburban night skyglow (illuminance in lux and cool zenith-scattered tint, sRGB): gives
 # natural nocturnal silhouette readability on unlit streets while staying shadowed under eaves via sky AO
-night_lux = 0.85
-night_colour = [135, 165, 225]
+night_lux = 1.15
+night_colour = [110, 148, 220]
 
 [shadows]
 # shadow map texels across each cascade
@@ -132,7 +131,7 @@ bloom = [-15.0, 0.0, 20.0]
 # reflects), reaching each vertex over the share of its hemisphere that sees no sky (the BRE
 # daylight factor's externally reflected component works the same way). Albedo of facades: brick
 # 0.20-0.40, concrete 0.10-0.35 (Oke 1987, Boundary Layer Climates, table 1.1): the middle, 0.3
-surround_albedo = 0.3
+surround_albedo = 0.24
 
 [fog]
 # haze in front of the scene is the engine's atmosphere (its aerial perspective); weather with a

@@ -114,6 +114,11 @@ pub fn draw(b: &mut Builder, list: &[Vehicle], d: &Def) {
     b.stand(None);
 }
 
+fn norm3(v: P3) -> P3 {
+    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(f64::EPSILON);
+    [v[0] / l, v[1] / l, v[2] / l]
+}
+
 fn one(b: &mut Builder, v: &Vehicle, d: &Def) {
     let body = d.body.get(&v.body).unwrap_or(&d.body[&d.unstated]);
     let fwd = [v.heading.sin(), v.heading.cos()];
@@ -123,85 +128,199 @@ fn one(b: &mut Builder, v: &Vehicle, d: &Def) {
     let paint = Paint::new("vehicle", v.colour);
     let glass = Paint::new("window", d.glass);
     let trim = Paint::new("prop", d.trim);
+    let well_dark = Paint::new("prop", [18, 19, 21]);
     let belt = body.belt * v.height;
-    let cabin_taper = if matches!(v.body.as_str(), "bus" | "tram" | "box") { 0.96 } else { 0.85 };
-    // a band of the body between two heights (clipped to each section's sill and top): its sides,
-    // its top and bottom, and its ends; upper cabin bands taper smoothly inward toward the roof
-    let band = |b: &mut Builder, lo: f64, hi: f64, top_scale: f64, paint: &Paint, roof: Option<&Paint>| {
-        let sec: Vec<(f64, f64, f64, f64, f64)> = body
+    let is_boxy = matches!(v.body.as_str(), "bus" | "tram" | "box");
+    let cabin_taper = if is_boxy { 0.96 } else { 0.84 };
+
+    // lower body with tucked rocker skirt, subtle curved flank, and chamfered beltline shoulder
+    // using smooth cross-section normals so specular paint highlights roll across fenders and hood
+    {
+        let sec: Vec<(f64, f64, f64, f64)> = body
             .stations
             .iter()
-            .map(|q| {
-                let a = (q[1] * v.height).max(lo);
-                let t = (q[2] * v.height).min(hi);
-                let hw = q[3] * v.width / 2.0;
-                let span = (hi - lo).max(f64::EPSILON);
-                let hb = hw * (1.0 + (top_scale - 1.0) * ((a - lo) / span).clamp(0.0, 1.0));
-                let ht = hw * (1.0 + (top_scale - 1.0) * ((t - lo) / span).clamp(0.0, 1.0));
-                (q[0], a, t, hb, ht)
-            })
+            .map(|q| (q[0], q[1] * v.height, (q[2] * v.height).min(belt), q[3] * v.width / 2.0))
             .collect();
-        for w in sec.windows(2) {
-            let ((s0, a0, t0, hb0, ht0), (s1, a1, t1, hb1, ht1)) = (w[0], w[1]);
+        // cross-section profile around each half-width: (height fraction, width scale, normal (side, up))
+        let prof: [(f64, f64, f64, f64); 4] = if is_boxy {
+            [(0.0, 0.97, 0.98, -0.2), (0.14, 1.0, 1.0, 0.0), (0.90, 1.0, 0.99, 0.14), (1.0, 0.97, 0.70, 0.71)]
+        } else {
+            [(0.0, 0.93, 0.92, -0.39), (0.16, 1.0, 0.99, -0.10), (0.82, 1.0, 0.98, 0.18), (1.0, 0.95, 0.62, 0.78)]
+        };
+        let mut rings: Vec<(f64, f64, f64, f64, [f64; 4], [f64; 4])> = Vec::with_capacity(sec.len());
+        for &(s, a, t, hw) in &sec {
+            let h = (t - a).max(0.0);
+            let zs = [a + h * prof[0].0, a + h * prof[1].0, a + h * prof[2].0, a + h * prof[3].0];
+            let ws = [hw * prof[0].1, hw * prof[1].1, hw * prof[2].1, hw * prof[3].1];
+            rings.push((s, a, t, hw, zs, ws));
+        }
+        for w in rings.windows(2) {
+            let ((s0, a0, t0, _, z0, w0), (s1, a1, t1, _, z1, w1)) = (w[0], w[1]);
             if t0 <= a0 && t1 <= a1 {
                 continue;
             }
-            let (t0, t1) = (t0.max(a0), t1.max(a1));
-            for x in [-1.0, 1.0] {
-                let (p, q, r, u) = (at(s0, x * hb0, a0), at(s1, x * hb1, a1), at(s1, x * ht1, t1), at(s0, x * ht0, t0));
-                if x > 0.0 {
-                    b.quad(p, q, r, u, paint);
-                } else {
-                    b.quad(q, p, u, r, paint);
-                }
-            }
-            let is_sloped_glass = roof.is_some() && (t1 - t0).abs() > (hi - lo) * 0.25;
-            let top = if is_sloped_glass { paint } else { roof.unwrap_or(paint) };
-            b.quad(at(s0, ht0, t0), at(s1, ht1, t1), at(s1, -ht1, t1), at(s0, -ht0, t0), top);
-            b.quad(at(s0, -hb0, a0), at(s1, -hb1, a1), at(s1, hb1, a1), at(s0, hb0, a0), paint);
-        }
-        for (k, back) in [(0, true), (sec.len() - 1, false)] {
-            let (s, a, t, hb, ht) = sec[k];
-            if t > a {
-                let (p, q, r, u) = (at(s, -hb, a), at(s, hb, a), at(s, ht, t), at(s, -ht, t));
-                if back {
-                    b.quad(q, p, u, r, paint);
-                } else {
-                    b.quad(p, q, r, u, paint);
-                }
-            }
-        }
-    };
-    // lower body with subtle rocker/bumper base trim and tapered glazed greenhouse under painted roof
-    band(b, 0.0, belt, 1.0, &paint, None);
-    band(b, belt, v.height, cabin_taper, &glass, Some(&paint));
-    // body-coloured window pillars along the cabin sides so vehicles read as framed windows
-    let cabin_stations: Vec<[f64; 4]> = body.stations.iter().copied().filter(|q| q[2] > body.belt + 0.15).collect();
-    if let (Some(c0), Some(c1)) = (cabin_stations.first(), cabin_stations.last()) {
-        let span = c1[0] - c0[0];
-        if span > 0.12 {
-            let pw = (0.045 / v.length.max(1.0)).clamp(0.008, 0.025);
-            let mut ps = vec![c0[0], c1[0]];
-            if span > 0.35 {
-                ps.push((c0[0] + c1[0]) * 0.5);
-            }
-            for s in ps {
-                let s0 = (s - pw).max(c0[0]);
-                let s1 = (s + pw).min(c1[0]);
-                let hw_b = v.width / 2.0 + 0.004;
-                let hw_t = v.width / 2.0 * cabin_taper + 0.004;
+            for k in 0..3 {
+                let band_paint = if k == 0 && !is_boxy { &trim } else { &paint };
                 for x in [-1.0, 1.0] {
-                    let (p, q, r, u) = (at(s0, x * hw_b, belt), at(s1, x * hw_b, belt), at(s1, x * hw_t, v.height), at(s0, x * hw_t, v.height));
+                    let na = norm3([side[0] * x * prof[k].2, side[1] * x * prof[k].2, prof[k].3]);
+                    let nb = norm3([side[0] * x * prof[k + 1].2, side[1] * x * prof[k + 1].2, prof[k + 1].3]);
+                    let (p, q, r, u) = (at(s0, x * w0[k], z0[k]), at(s1, x * w1[k], z1[k]), at(s1, x * w1[k + 1], z1[k + 1]), at(s0, x * w0[k + 1], z0[k + 1]));
                     if x > 0.0 {
-                        b.quad(p, q, r, u, &paint);
+                        b.quad_n(p, q, r, u, [na, na, nb, nb], band_paint);
                     } else {
+                        b.quad_n(q, p, u, r, [na, na, nb, nb], band_paint);
+                    }
+                }
+            }
+            // crowned top deck (hood/boot/beltline) and flat underbody
+            b.quad(at(s0, w0[3], z0[3]), at(s1, w1[3], z1[3]), at(s1, -w1[3], z1[3]), at(s0, -w0[3], z0[3]), &paint);
+            b.quad(at(s0, -w0[0], z0[0]), at(s1, -w1[0], z1[0]), at(s1, w1[0], z1[0]), at(s0, w0[0], z0[0]), &well_dark);
+        }
+        // end caps of the lower body
+        for (k, back) in [(0, true), (rings.len() - 1, false)] {
+            let (s, a, t, _, zs, ws) = rings[k];
+            if t > a {
+                for j in 0..3 {
+                    let (p, q, r, u) = (at(s, -ws[j], zs[j]), at(s, ws[j], zs[j]), at(s, ws[j + 1], zs[j + 1]), at(s, -ws[j + 1], zs[j + 1]));
+                    if back {
                         b.quad(q, p, u, r, &paint);
+                    } else {
+                        b.quad(p, q, r, u, &paint);
                     }
                 }
             }
         }
     }
-    // front & rear bumpers, radiator grille, headlights (warm glow at night) and red taillights
+
+    // tapered glazed greenhouse under a crowned painted roof, framed by sloped A/C pillars and side B-pillars
+    let mut cabin_sec: Vec<(f64, f64, f64, f64, f64)> = Vec::with_capacity(body.stations.len());
+    let span_cab = (v.height - belt).max(f64::EPSILON);
+    for q in &body.stations {
+        let a = (q[1] * v.height).max(belt);
+        let t = (q[2] * v.height).min(v.height);
+        let hw = q[3] * v.width / 2.0 * 0.95;
+        let hb = hw * (1.0 + (cabin_taper - 1.0) * ((a - belt) / span_cab).clamp(0.0, 1.0));
+        let ht = hw * (1.0 + (cabin_taper - 1.0) * ((t - belt) / span_cab).clamp(0.0, 1.0));
+        cabin_sec.push((q[0], a, t, hb, ht));
+    }
+    let roof_crown = if is_boxy { 0.015 } else { 0.035 };
+    for w in cabin_sec.windows(2) {
+        let ((s0, a0, t0, hb0, ht0), (s1, a1, t1, hb1, ht1)) = (w[0], w[1]);
+        if t0 <= a0 && t1 <= a1 {
+            continue;
+        }
+        let (t0, t1) = (t0.max(a0), t1.max(a1));
+        for x in [-1.0, 1.0] {
+            let (p, q, r, u) = (at(s0, x * hb0, a0), at(s1, x * hb1, a1), at(s1, x * ht1, t1), at(s0, x * ht0, t0));
+            if x > 0.0 {
+                b.quad(p, q, r, u, &glass);
+            } else {
+                b.quad(q, p, u, r, &glass);
+            }
+        }
+        let is_sloped_glass = (t1 - t0).abs() > span_cab * 0.25;
+        if is_sloped_glass {
+            // sloped windscreen or rear glass + solid painted A/C pillars framing both outer edges
+            b.quad(at(s0, ht0, t0), at(s1, ht1, t1), at(s1, -ht1, t1), at(s0, -ht0, t0), &glass);
+            let pillar_w = (v.width * 0.048).clamp(0.055, 0.11);
+            let proud = 0.010;
+            for x in [-1.0, 1.0] {
+                let (o0, o1) = (x * (ht0 + proud), x * (ht1 + proud));
+                let (i0, i1) = (x * (ht0 - pillar_w).max(0.0), x * (ht1 - pillar_w).max(0.0));
+                if x > 0.0 {
+                    b.quad(at(s0, o0, t0 + proud), at(s1, o1, t1 + proud), at(s1, i1, t1 + proud), at(s0, i0, t0 + proud), &paint);
+                    b.quad(at(s0, o0, t0 - 0.02), at(s1, o1, t1 - 0.02), at(s1, o1, t1 + proud), at(s0, o0, t0 + proud), &paint);
+                } else {
+                    b.quad(at(s0, i0, t0 + proud), at(s1, i1, t1 + proud), at(s1, o1, t1 + proud), at(s0, o0, t0 + proud), &paint);
+                    b.quad(at(s1, o1, t1 - 0.02), at(s0, o0, t0 - 0.02), at(s0, o0, t0 + proud), at(s1, o1, t1 + proud), &paint);
+                }
+            }
+        } else {
+            // crowned painted roof panel with side cant rails above the windows
+            let mid_z0 = t0 + roof_crown;
+            let mid_z1 = t1 + roof_crown;
+            let edge_z0 = t0 - 0.015;
+            let edge_z1 = t1 - 0.015;
+            let n_up = [0.0, 0.0, 1.0];
+            let n_r = norm3([side[0] * 0.35, side[1] * 0.35, 0.94]);
+            let n_l = norm3([-side[0] * 0.35, -side[1] * 0.35, 0.94]);
+            b.quad_n(at(s0, ht0, edge_z0), at(s1, ht1, edge_z1), at(s1, 0.0, mid_z1), at(s0, 0.0, mid_z0), [n_r, n_r, n_up, n_up], &paint);
+            b.quad_n(at(s0, 0.0, mid_z0), at(s1, 0.0, mid_z1), at(s1, -ht1, edge_z1), at(s0, -ht0, edge_z0), [n_up, n_up, n_l, n_l], &paint);
+            // painted upper roof cant rail strips flanking the side windows
+            let rail_h = (span_cab * 0.14).clamp(0.04, 0.09);
+            for x in [-1.0, 1.0] {
+                let (rw0, rw1) = (x * (ht0 + 0.008), x * (ht1 + 0.008));
+                let (p, q, r, u) = (at(s0, rw0, t0 - rail_h), at(s1, rw1, t1 - rail_h), at(s1, rw1, t1), at(s0, rw0, t0));
+                if x > 0.0 {
+                    b.quad(p, q, r, u, &paint);
+                } else {
+                    b.quad(q, p, u, r, &paint);
+                }
+            }
+        }
+    }
+    for (k, back) in [(0, true), (cabin_sec.len() - 1, false)] {
+        let (s, a, t, hb, ht) = cabin_sec[k];
+        if t > a {
+            let (p, q, r, u) = (at(s, -hb, a), at(s, hb, a), at(s, ht, t), at(s, -ht, t));
+            if back {
+                b.quad(q, p, u, r, &glass);
+            } else {
+                b.quad(p, q, r, u, &glass);
+            }
+        }
+    }
+    // vertical B/C/D pillars along the cabin sides, trimmed cleanly to the roofline at each station
+    let cabin_at = |s: f64| -> Option<(f64, f64, f64)> {
+        for w in cabin_sec.windows(2) {
+            let ((s0, a0, t0, hb0, ht0), (s1, a1, t1, hb1, ht1)) = (w[0], w[1]);
+            if s >= s0 - 1e-6 && s <= s1 + 1e-6 {
+                let u = if (s1 - s0).abs() > 1e-9 { ((s - s0) / (s1 - s0)).clamp(0.0, 1.0) } else { 0.0 };
+                let a = a0 + (a1 - a0) * u;
+                let t = t0 + (t1 - t0) * u;
+                let hb = hb0 + (hb1 - hb0) * u;
+                let ht = ht0 + (ht1 - ht0) * u;
+                return (t > a + 0.05).then_some((t, hb, ht));
+            }
+        }
+        None
+    };
+    let cabin_stations: Vec<[f64; 4]> = body.stations.iter().copied().filter(|q| q[2] > body.belt + 0.15).collect();
+    if let (Some(c0), Some(c1)) = (cabin_stations.first(), cabin_stations.last()) {
+        let span = c1[0] - c0[0];
+        if span > 0.12 {
+            let pw = (0.048 / v.length.max(1.0)).clamp(0.010, 0.026);
+            let mut ps: Vec<(f64, bool)> = vec![(c0[0], true), (c1[0], true)];
+            if span > 0.30 {
+                ps.push(((c0[0] + c1[0]) * 0.5, false));
+            }
+            if span > 0.60 {
+                ps.push((c0[0] + span * 0.25, false));
+                ps.push((c0[0] + span * 0.75, false));
+            }
+            for (s, painted) in ps {
+                let s0 = (s - pw).max(c0[0]);
+                let s1 = (s + pw).min(c1[0]);
+                let (Some((t0, hb0, ht0)), Some((t1, hb1, ht1))) = (cabin_at(s0), cabin_at(s1)) else { continue };
+                let pillar_mat = if painted { &paint } else { &trim };
+                for x in [-1.0, 1.0] {
+                    let (p, q, r, u) = (
+                        at(s0, x * (hb0 + 0.008), belt),
+                        at(s1, x * (hb1 + 0.008), belt),
+                        at(s1, x * (ht1 + 0.008), t1),
+                        at(s0, x * (ht0 + 0.008), t0),
+                    );
+                    if x > 0.0 {
+                        b.quad(p, q, r, u, pillar_mat);
+                    } else {
+                        b.quad(q, p, u, r, pillar_mat);
+                    }
+                }
+            }
+        }
+    }
+
+    // 3D front & rear bumpers, recessed slatted radiator grille, framed headlights & ruby taillights
     let first = body.stations[0];
     let last = body.stations[body.stations.len() - 1];
     let hw_f = last[3] * v.width / 2.0;
@@ -209,53 +328,154 @@ fn one(b: &mut Builder, v: &Vehicle, d: &Def) {
     let (fs0, fs1) = (last[1] * v.height, (last[2] * v.height).min(belt));
     let (rs0, rs1) = (first[1] * v.height, (first[2] * v.height).min(belt));
     let lamp = Paint::new("lamp", [255, 246, 224]);
+    let amber = Paint::new("signal", [235, 148, 24]);
     let tail = Paint::new("signal", [215, 28, 22]);
     let plate_paint = Paint::new("prop", [235, 235, 230]);
+    let inv_len = 1.0 / v.length.max(1.0);
     if fs1 > fs0 {
         let fh = fs1 - fs0;
-        // lower front bumper strip & recessed grille
-        b.quad(at(1.003, -hw_f * 0.94, fs0), at(1.003, hw_f * 0.94, fs0), at(1.003, hw_f * 0.94, fs0 + fh * 0.28), at(1.003, -hw_f * 0.94, fs0 + fh * 0.28), &trim);
-        b.quad(at(1.003, -hw_f * 0.44, fs0 + fh * 0.36), at(1.003, hw_f * 0.44, fs0 + fh * 0.36), at(1.003, hw_f * 0.44, fs0 + fh * 0.78), at(1.003, -hw_f * 0.44, fs0 + fh * 0.78), &trim);
-        // pair of headlights
-        for x in [-1.0, 1.0] {
-            let (xa, xb) = (x * hw_f * 0.56, x * hw_f * 0.9);
-            let (lo_x, hi_x) = (xa.min(xb), xa.max(xb));
-            b.quad(at(1.004, lo_x, fs0 + fh * 0.48), at(1.004, hi_x, fs0 + fh * 0.48), at(1.004, hi_x, fs0 + fh * 0.82), at(1.004, lo_x, fs0 + fh * 0.82), &lamp);
+        // protruding 3D front bumper bar (front face at 1.0 + 0.055 * inv_len)
+        let fc = at(1.0 + 0.025 * inv_len, 0.0, 0.0);
+        b.boxy([fc[0], fc[1]], side, hw_f * 1.88, 0.06, fs0, fs0 + fh * 0.30, &trim);
+        // dark radiator grille backing + metallic horizontal slats
+        let gc = at(1.0 + 0.012 * inv_len, 0.0, 0.0);
+        b.boxy([gc[0], gc[1]], side, hw_f * 0.90, 0.03, fs0 + fh * 0.38, fs0 + fh * 0.78, &well_dark);
+        let slat_paint = Paint::new("rail", d.rim);
+        for k in 0..3 {
+            let sz = fs0 + fh * (0.45 + 0.12 * k as f64);
+            b.boxy([fc[0], fc[1]], side, hw_f * 0.84, 0.015, sz, sz + 0.014, &slat_paint);
         }
-        // front plate
-        b.quad(at(1.005, -0.22, fs0 + fh * 0.08), at(1.005, 0.22, fs0 + fh * 0.08), at(1.005, 0.22, fs0 + fh * 0.24), at(1.005, -0.22, fs0 + fh * 0.24), &plate_paint);
+        // framed headlight clusters (bright main beam + outer amber indicator)
+        let hs = 1.0 + 0.014 * inv_len;
+        for x in [-1.0, 1.0] {
+            let (xa, xb) = (x * hw_f * 0.54, x * hw_f * 0.91);
+            let (lo_x, hi_x) = (xa.min(xb), xa.max(xb));
+            let split = if x > 0.0 { lo_x + (hi_x - lo_x) * 0.76 } else { lo_x + (hi_x - lo_x) * 0.24 };
+            let (m0, m1, a0, a1) = if x > 0.0 { (lo_x, split, split, hi_x) } else { (split, hi_x, lo_x, split) };
+            b.quad(at(hs, m0, fs0 + fh * 0.48), at(hs, m1, fs0 + fh * 0.48), at(hs, m1, fs0 + fh * 0.82), at(hs, m0, fs0 + fh * 0.82), &lamp);
+            b.quad(at(hs, a0, fs0 + fh * 0.48), at(hs, a1, fs0 + fh * 0.48), at(hs, a1, fs0 + fh * 0.82), at(hs, a0, fs0 + fh * 0.82), &amber);
+        }
+        // front licence plate mounted flush on the bumper front face
+        let ps = 1.0 + 0.058 * inv_len;
+        b.quad(at(ps, -0.22, fs0 + fh * 0.08), at(ps, 0.22, fs0 + fh * 0.08), at(ps, 0.22, fs0 + fh * 0.24), at(ps, -0.22, fs0 + fh * 0.24), &plate_paint);
     }
     if rs1 > rs0 {
         let rh = rs1 - rs0;
-        b.quad(at(-0.003, hw_r * 0.94, rs0), at(-0.003, -hw_r * 0.94, rs0), at(-0.003, -hw_r * 0.94, rs0 + rh * 0.28), at(-0.003, hw_r * 0.94, rs0 + rh * 0.28), &trim);
+        let rc = at(-0.025 * inv_len, 0.0, 0.0);
+        b.boxy([rc[0], rc[1]], side, hw_r * 1.88, 0.06, rs0, rs0 + rh * 0.30, &trim);
+        let ts = -0.014 * inv_len;
         for x in [-1.0, 1.0] {
-            let (xa, xb) = (x * hw_r * 0.56, x * hw_r * 0.9);
+            let (xa, xb) = (x * hw_r * 0.54, x * hw_r * 0.91);
             let (lo_x, hi_x) = (xa.min(xb), xa.max(xb));
-            b.quad(at(-0.004, hi_x, rs0 + rh * 0.52), at(-0.004, lo_x, rs0 + rh * 0.52), at(-0.004, lo_x, rs0 + rh * 0.82), at(-0.004, hi_x, rs0 + rh * 0.82), &tail);
+            b.quad(at(ts, hi_x, rs0 + rh * 0.52), at(ts, lo_x, rs0 + rh * 0.52), at(ts, lo_x, rs0 + rh * 0.82), at(ts, hi_x, rs0 + rh * 0.82), &tail);
+            // crisp white reverse-light accent band along lower edge of taillight
+            b.quad(at(ts, hi_x, rs0 + rh * 0.44), at(ts, lo_x, rs0 + rh * 0.44), at(ts, lo_x, rs0 + rh * 0.52), at(ts, hi_x, rs0 + rh * 0.52), &plate_paint);
         }
-        b.quad(at(-0.005, 0.22, rs0 + rh * 0.28), at(-0.005, -0.22, rs0 + rh * 0.28), at(-0.005, -0.22, rs0 + rh * 0.44), at(-0.005, 0.22, rs0 + rh * 0.44), &plate_paint);
+        let rps = -0.014 * inv_len;
+        b.quad(at(rps, 0.22, rs0 + rh * 0.34), at(rps, -0.22, rs0 + rh * 0.34), at(rps, -0.22, rs0 + rh * 0.50), at(rps, 0.22, rs0 + rh * 0.50), &plate_paint);
     }
-    // side mirrors on passenger bodies just aft of the windscreen base
+    // side mirrors on stalks + subtle side door handles on passenger bodies
     if matches!(v.body.as_str(), "saloon" | "hatchback" | "suv" | "pickup" | "van") {
         let ms = body.stations.windows(2).find(|w| w[0][2] > body.belt && w[1][2] <= body.belt + 0.1).map_or(0.68, |w| w[0][0] * 0.35 + w[1][0] * 0.65);
         for x in [-1.0, 1.0] {
-            let mc = at(ms, x * (v.width / 2.0 + 0.07), belt + 0.04);
-            b.boxy([mc[0], mc[1]], fwd, 0.12, 0.16, mc[2], mc[2] + 0.09, &paint);
+            let stalk = at(ms, x * (v.width / 2.0 + 0.01), belt + 0.01);
+            b.boxy([stalk[0], stalk[1]], fwd, 0.06, 0.08, stalk[2], stalk[2] + 0.04, &trim);
+            let mc = at(ms, x * (v.width / 2.0 + 0.085), belt + 0.035);
+            b.boxy([mc[0], mc[1]], fwd, 0.11, 0.15, mc[2], mc[2] + 0.085, &paint);
+            // subtle front door handle just below the beltline
+            let hc = at((ms - 0.14).clamp(0.25, 0.72), x * (v.width / 2.0 + 0.012), belt - 0.10);
+            b.boxy([hc[0], hc[1]], fwd, 0.14, 0.025, hc[2], hc[2] + 0.032, &trim);
         }
     }
-    // matte rubber tyres flush with the fender outer edge + metallic alloy wheel rims
+
+    // dark recessed wheel-arch housings + sculpted rubber tyres + 5-spoke metallic alloy wheels
     let r = body.wheel * v.height;
-    let tyre_w = (r * 0.72).clamp(0.16, 0.26);
+    let tyre_w = (r * 0.74).clamp(0.16, 0.26);
     let tyre_paint = Paint::new("prop", d.tyre);
     let rim_paint = Paint::new("rail", d.rim);
     let tyre_ring = render_kit::solid::polygon(2.0 * r, 2.0 * r, d.sides, 0.0);
-    let rim_ring = render_kit::solid::polygon(1.24 * r, 1.24 * r, d.sides, 0.0);
+    let well_ring = render_kit::solid::polygon(2.26 * r, 2.26 * r, d.sides, 0.0);
+    let rim_ring = render_kit::solid::polygon(1.32 * r, 1.32 * r, d.sides, 0.0);
+    let drum_ring = render_kit::solid::polygon(1.16 * r, 1.16 * r, d.sides, 0.0);
+    let hub_ring = render_kit::solid::polygon(0.36 * r, 0.36 * r, 8, 0.0);
     for s in &body.axles {
         for x in [-1.0, 1.0] {
-            let c = at(*s, x * (v.width / 2.0 - tyre_w * 0.42), r);
+            // dark fender well backing sits flush with body flank so tyre never clips into bright paint
+            let wc = at(*s, x * (v.width / 2.0 - 0.015), r * 1.03);
+            b.plate(wc, [fwd[0], fwd[1], 0.0], [0.0, 0.0, 1.0], &well_ring, 0.06, &well_dark);
+            // rubber tyre
+            let c = at(*s, x * (v.width / 2.0 - tyre_w * 0.38), r);
             b.plate(c, [fwd[0], fwd[1], 0.0], [0.0, 0.0, 1.0], &tyre_ring, tyre_w, &tyre_paint);
-            let rc = at(*s, x * (v.width / 2.0 + 0.015), r);
-            b.plate(rc, [fwd[0], fwd[1], 0.0], [0.0, 0.0, 1.0], &rim_ring, 0.03, &rim_paint);
+            // outer alloy rim lip, dark recessed brake backing, centre hubcap, and 5 alloy spokes
+            let face_x = v.width / 2.0 + tyre_w * 0.12;
+            let rc = at(*s, x * (face_x - 0.008), r);
+            b.plate(rc, [fwd[0], fwd[1], 0.0], [0.0, 0.0, 1.0], &rim_ring, 0.025, &rim_paint);
+            let dc = at(*s, x * (face_x + 0.005), r);
+            b.plate(dc, [fwd[0], fwd[1], 0.0], [0.0, 0.0, 1.0], &drum_ring, 0.012, &well_dark);
+            let hc = at(*s, x * (face_x + 0.012), r);
+            b.plate(hc, [fwd[0], fwd[1], 0.0], [0.0, 0.0, 1.0], &hub_ring, 0.018, &rim_paint);
+            for k in 0..5 {
+                let a = std::f64::consts::TAU * k as f64 / 5.0;
+                let (sa, ca) = a.sin_cos();
+                let sp_r = r * 0.56;
+                let p0 = at(*s, x * (face_x + 0.013), r);
+                let p1 = [p0[0] + fwd[0] * ca * sp_r, p0[1] + fwd[1] * ca * sp_r, p0[2] + sa * sp_r];
+                b.tube(p0, p1, r * 0.075, 4, &rim_paint);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sculpted_vehicle_builds_valid_geometry_for_all_bodies() {
+        let mut body = BTreeMap::new();
+        body.insert(
+            "saloon".into(),
+            Body {
+                stations: vec![
+                    [0.0, 0.24, 0.56, 0.88],
+                    [0.22, 0.19, 0.69, 1.0],
+                    [0.35, 0.19, 0.99, 0.96],
+                    [0.61, 0.19, 1.0, 0.96],
+                    [0.76, 0.19, 0.63, 1.0],
+                    [1.0, 0.25, 0.46, 0.86],
+                ],
+                belt: 0.61,
+                axles: vec![0.2, 0.8],
+                wheel: 0.22,
+            },
+        );
+        let d = Def {
+            unstated: "saloon".into(),
+            glass: [36, 46, 54],
+            tyre: [28, 29, 31],
+            rim: [195, 200, 208],
+            trim: [38, 40, 44],
+            sides: 16,
+            props: vec!["car".into()],
+            by_length: vec![],
+            longer: "saloon".into(),
+            height: 1.5,
+            colour: [180, 184, 188],
+            palette: vec![],
+            body,
+        };
+        let v = Vehicle { p: [0.0, 0.0], heading: 0.3, length: 4.5, width: 1.85, height: 1.48, body: "saloon".into(), colour: [210, 212, 216] };
+        let mut b = Builder::new(None);
+        draw(&mut b, &[v], &d);
+        let pieces = b.finish();
+        assert!(pieces.iter().any(|p| p.material == "vehicle"));
+        assert!(pieces.iter().any(|p| p.material == "window"));
+        assert!(pieces.iter().any(|p| p.material == "lamp"));
+        assert!(pieces.iter().any(|p| p.material == "signal"));
+        assert!(pieces.iter().any(|p| p.material == "rail"));
+        for p in &pieces {
+            assert!(p.mesh.positions.iter().all(|q| q.iter().all(|v| v.is_finite())));
+            assert!(p.mesh.normals.iter().all(|n| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1.0).abs() < 1e-3));
         }
     }
 }

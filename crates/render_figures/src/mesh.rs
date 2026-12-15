@@ -61,12 +61,13 @@ impl Part {
     }
 }
 
-/// a skinned mesh in one material: smooth vertices with up to four bone weights, and triangles
+/// a skinned mesh in one material: smooth vertices with rest-space metric UVs and up to four bone weights
 #[derive(Clone, Debug, Default)]
 pub struct SkinPiece {
     pub material: String,
     pub positions: Vec<V3>,
     pub normals: Vec<V3>,
+    pub uvs: Vec<[f32; 2]>,
     pub joints: Vec<[u16; 4]>,
     pub weights: Vec<[f32; 4]>,
     pub colours: Vec<Rgb>,
@@ -77,22 +78,27 @@ pub struct SkinPiece {
 #[derive(Default)]
 struct Raw {
     p: Vec<V3>,
+    uv: Vec<[f32; 2]>,
     /// share along the tube (weights, tips, bands)
     t: Vec<f64>,
     tris: Vec<[usize; 3]>,
+    /// (rows, stride) for seam-welded wrapped grids so first/last column normals stay seamless
+    seam: Option<(usize, usize)>,
 }
 
 impl Raw {
-    /// a grid of rings (each `ring` points, closed around) joined into quads
-    fn grid(&mut self, rows: usize, ring: usize) {
+    /// a grid of rings (each `ring + 1` columns, the last duplicating the first with wrapped u)
+    fn grid_wrapped(&mut self, rows: usize, ring: usize) {
+        let stride = ring + 1;
         for k in 0..rows.saturating_sub(1) {
             for j in 0..ring {
-                let (a, b) = (k * ring + j, k * ring + (j + 1) % ring);
-                let (c, d) = (b + ring, a + ring);
+                let (a, b) = (k * stride + j, k * stride + j + 1);
+                let (c, d) = (b + stride, a + stride);
                 self.tris.push([a, b, c]);
                 self.tris.push([a, c, d]);
             }
         }
+        self.seam = Some((rows, stride));
     }
 }
 
@@ -134,30 +140,38 @@ fn tube(a: V3, b: V3, r: [f64; 2], aspect: f64, n: f64, cap: [f64; 2], lv: &Leve
         let th = FRAC_PI_2 * k as f64 / caps as f64;
         rows.push((l + r[1] * cap[1] * th.sin(), r[1] * th.cos()));
     }
+    let mean_circum = 2.0 * PI * 0.5 * (r[0] + r[1]) * (0.5 + 0.5 * aspect);
     let mut raw = Raw::default();
     for (s, rad) in &rows {
-        for j in 0..lv.ring {
-            let (cx, cy) = superellipse(2.0 * PI * j as f64 / lv.ring as f64, n);
+        for j in 0..=lv.ring {
+            let frac = j as f64 / lv.ring as f64;
+            let (cx, cy) = superellipse(2.0 * PI * (j % lv.ring) as f64 / lv.ring as f64, n);
             raw.p.push(add(add(a, mul(d, *s)), add(mul(u, cx * rad * aspect), mul(v, cy * rad))));
+            raw.uv.push([(frac * mean_circum) as f32, *s as f32]);
             raw.t.push(if l > 0.0 { (s / l).clamp(0.0, 1.0) } else { 0.5 });
         }
     }
-    raw.grid(rows.len(), lv.ring);
+    raw.grid_wrapped(rows.len(), lv.ring);
     raw
 }
 
 fn ellipsoid(c: V3, r: V3, lv: &Level) -> Raw {
     let rows = lv.sphere / 2 + 1;
+    let eq_circum = 2.0 * PI * 0.5 * (r[0] + r[1]);
+    let mer_len = PI * r[2];
     let mut raw = Raw::default();
     for k in 0..rows {
-        let lat = -FRAC_PI_2 + PI * k as f64 / (rows - 1) as f64;
-        for j in 0..lv.sphere {
-            let lon = 2.0 * PI * j as f64 / lv.sphere as f64;
+        let vf = k as f64 / (rows - 1) as f64;
+        let lat = -FRAC_PI_2 + PI * vf;
+        for j in 0..=lv.sphere {
+            let uf = j as f64 / lv.sphere as f64;
+            let lon = 2.0 * PI * (j % lv.sphere) as f64 / lv.sphere as f64;
             raw.p.push(add(c, [r[0] * lat.cos() * lon.cos(), r[1] * lat.cos() * lon.sin(), r[2] * lat.sin()]));
+            raw.uv.push([(uf * eq_circum) as f32, (vf * mer_len) as f32]);
             raw.t.push(0.5);
         }
     }
-    raw.grid(rows, lv.sphere);
+    raw.grid_wrapped(rows, lv.sphere);
     raw
 }
 
@@ -173,6 +187,7 @@ fn block(c: V3, s: V3) -> Raw {
                 p[i] += a * s[i] * 0.5;
                 p[j] += b * s[j] * 0.5;
                 raw.p.push(p);
+                raw.uv.push([(a * s[i] * 0.5) as f32, (b * s[j] * 0.5) as f32]);
                 raw.t.push(0.5);
             }
             // faces wound outward
@@ -192,6 +207,16 @@ fn normals(raw: &Raw, fallback: V3) -> Vec<V3> {
         let f = cross(sub(raw.p[t[1]], raw.p[t[0]]), sub(raw.p[t[2]], raw.p[t[0]]));
         for &i in t {
             n[i] = add(n[i], f);
+        }
+    }
+    // weld seam normals between column 0 and column ring so wrapped UVs have zero lighting seam
+    if let Some((rows, stride)) = raw.seam {
+        for k in 0..rows {
+            let a = k * stride;
+            let b = a + stride - 1;
+            let sum = add(n[a], n[b]);
+            n[a] = sum;
+            n[b] = sum;
         }
     }
     n.into_iter().map(|v| if len(v) > 0.0 { unit(v) } else { fallback }).collect()
@@ -256,13 +281,23 @@ pub fn build(parts: &[Part], lv: &Level, blend: f64) -> Vec<SkinPiece> {
             let (j, w) = weights(part, raw.t[i], blend);
             piece.positions.push(raw.p[i]);
             piece.normals.push(nrm[i]);
+            piece.uvs.push(raw.uv[i]);
             piece.joints.push(j);
             piece.weights.push(w);
             piece.colours.push(paint(part, nrm[i], raw.t[i]));
         }
         piece.indices.extend(raw.tris.iter().flat_map(|t| t.map(|i| base + i as u32)));
         if let (Some(s), true) = (&part.strands, lv.tufts) {
+            let sw = (s.width * s.len) as f32;
+            let sl = s.len as f32;
+            let strand_uvs = [[0.0, 0.0], [sw, 0.0], [sw * 0.5, sl]];
             for i in 0..raw.p.len() {
+                // skip duplicated seam column so strands aren't doubled along the UV seam
+                if let Some((_, stride)) = raw.seam {
+                    if i % stride == stride - 1 {
+                        continue;
+                    }
+                }
                 let n = nrm[i];
                 let side = cross(n, along);
                 if n[2] < s.cut || len(side) == 0.0 {
@@ -273,9 +308,10 @@ pub fn build(parts: &[Part], lv: &Level, blend: f64) -> Vec<SkinPiece> {
                 let tip = add(raw.p[i], mul(unit(sub(n, mul(along, s.lean))), s.len));
                 let (j, w) = weights(part, raw.t[i], blend);
                 let at = piece.positions.len() as u32;
-                for p in [add(raw.p[i], side), sub(raw.p[i], side), tip] {
+                for (p, uv) in [add(raw.p[i], side), sub(raw.p[i], side), tip].into_iter().zip(strand_uvs) {
                     piece.positions.push(p);
                     piece.normals.push(n);
+                    piece.uvs.push(uv);
                     piece.joints.push(j);
                     piece.weights.push(w);
                     piece.colours.push(s.colour);
@@ -324,7 +360,8 @@ pub fn skin(pieces: &[SkinPiece], frames: &[Frame]) -> Vec<Piece> {
             let mut mesh = Mesh::default();
             for t in sp.indices.chunks(3) {
                 let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
-                mesh.push_nc(posed[a], posed[b], posed[c], Some([nrms[a], nrms[b], nrms[c]]), [sp.colours[a], sp.colours[b], sp.colours[c]]);
+                let uvs = (sp.uvs.len() == sp.positions.len()).then(|| [sp.uvs[a], sp.uvs[b], sp.uvs[c]]);
+                mesh.push_nc_uv(posed[a], posed[b], posed[c], Some([nrms[a], nrms[b], nrms[c]]), [sp.colours[a], sp.colours[b], sp.colours[c]], uvs);
             }
             Piece { mesh, material: sp.material.clone() }
         })
@@ -338,22 +375,25 @@ mod tests {
     use crate::math::Quat;
 
     #[test]
-    fn skin_preserves_smooth_normals_and_vertex_colours() {
+    fn skin_preserves_smooth_normals_rest_uvs_and_vertex_colours() {
         let sp = SkinPiece {
             material: "figure_fur".into(),
             positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
             normals: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            uvs: vec![[0.1, 0.2], [0.4, 0.2], [0.1, 0.6]],
             joints: vec![[0, 0, 0, 0]; 3],
             weights: vec![[1.0, 0.0, 0.0, 0.0]; 3],
             colours: vec![[180, 90, 50], [230, 225, 220], [40, 40, 40]],
             indices: vec![0, 1, 2],
         };
         let rot = Quat::axis_angle([0.0, 0.0, 1.0], std::f64::consts::FRAC_PI_2);
-        let frames = vec![Frame { at: [0.0; 3], rot }];
+        let frames = vec![Frame { at: [12.0, -5.0, 3.0], rot }];
         let out = skin(&[sp], &frames);
         assert_eq!(out.len(), 1);
         let m = &out[0].mesh;
         assert_eq!(m.colours, vec![[180, 90, 50], [230, 225, 220], [40, 40, 40]]);
+        // rest-space UVs stay pinned to the mesh regardless of world translation/rotation
+        assert_eq!(m.uvs, vec![[0.1, 0.2], [0.4, 0.2], [0.1, 0.6]]);
         // [1, 0, 0] rotated +90 deg about z -> [0, 1, 0]
         assert!(m.normals[0][1] > 0.99);
         assert!(m.normals[1][0] < -0.99);

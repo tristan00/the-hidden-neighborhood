@@ -167,9 +167,9 @@ fn leaves(l: &Layer, u: f32, v: f32, tile: [f32; 2], seed: u32) -> Option<Mark> 
     let (ci, cj) = (x.floor() as i32, y.floor() as i32);
     let (cw, ch) = (tile[0] / cols as f32, tile[1] / rows as f32);
     let mut best: Option<(f32, f32)> = None;
-    // a leaf can reach over from the cells around
-    for dj in -1..=1 {
-        for di in -1..=1 {
+    // a leaf can reach over from neighbouring cells; 5x5 radius keeps large dense leaves unclipped
+    for dj in -2..=2 {
+        for di in -2..=2 {
             let (i, j) = (ci + di, cj + dj);
             let id = |k: u32| hash(i.rem_euclid(cols), j.rem_euclid(rows), seed * leaf_def().seed_stride + k);
             let base = [(i as f32 + id(1)) * cw, (j as f32 + id(2)) * ch];

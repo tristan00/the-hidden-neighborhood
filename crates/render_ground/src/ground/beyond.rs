@@ -35,9 +35,11 @@ fn grid(t: &Terrain) -> Grid {
     Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: std::sync::Arc::from(t.z.as_slice()) }
 }
 
-/// the backdrop's ground: each grid cell not wholly inside the map square, `drop` under its height
-fn ground(b: &mut Builder, t: &Terrain, half: f64, drop: f64, paint: &Paint) {
+/// the backdrop's ground: each grid cell not wholly inside the map square, `drop` under its height,
+/// shaded with smooth vertex normals so surrounding hills read seamlessly without faceting
+fn ground(b: &mut Builder, t: &Terrain, g: &Grid, half: f64, drop: f64, paint: &Paint) {
     let z = |i: usize, j: usize| t.z[j * t.nx + i] as f64 - drop;
+    let n = |x: f64, y: f64| g.normal([x, y]);
     for j in 0..t.ny.saturating_sub(1) {
         for i in 0..t.nx.saturating_sub(1) {
             let (x0, y0) = (t.x0 + i as f64 * t.cell, t.y0 + j as f64 * t.cell);
@@ -45,7 +47,14 @@ fn ground(b: &mut Builder, t: &Terrain, half: f64, drop: f64, paint: &Paint) {
             if x0 >= -half && x1 <= half && y0 >= -half && y1 <= half {
                 continue;
             }
-            b.quad([x0, y0, z(i, j)], [x1, y0, z(i + 1, j)], [x1, y1, z(i + 1, j + 1)], [x0, y1, z(i, j + 1)], paint);
+            b.quad_n(
+                [x0, y0, z(i, j)],
+                [x1, y0, z(i + 1, j)],
+                [x1, y1, z(i + 1, j + 1)],
+                [x0, y1, z(i, j + 1)],
+                [n(x0, y0), n(x1, y0), n(x1, y1), n(x0, y1)],
+                paint,
+            );
         }
     }
 }
@@ -89,14 +98,14 @@ pub fn draw(b: &mut Builder, back: &Backdrop, pal: &Palette, d: &Def, outside: R
     // where the backdrop states no ground: the map's lowest, as the flat land beyond (terrain.rs)
     let base = b.ground().map_or(0.0, |g| g.lowest()) - drop;
     let at = |p: [f64; 2]| g.as_ref().map_or(base, |g| g.at(p));
-    if let Some(t) = &back.terrain {
-        ground(b, t, half, drop, &land);
+    if let (Some(t), Some(gr)) = (&back.terrain, &g) {
+        ground(b, t, gr, half, drop, &land);
     }
     let inner = back.terrain.as_ref().map(|_| back.reach);
     if let Some(h) = &back.horizon {
         rings(b, h, d, inner.unwrap_or(half), &|p| at(p) - drop, 2.0 * drop, &land);
     }
-    let wall = Paint::new("concrete", building);
+    let wall = Paint::new("wall/concrete", building);
     for f in &back.buildings {
         let Some(outer) = f.rings.first() else { continue };
         let z0 = outer.iter().map(|p| at(*p)).fold(f64::INFINITY, f64::min);
@@ -105,17 +114,21 @@ pub fn draw(b: &mut Builder, back: &Backdrop, pal: &Palette, d: &Def, outside: R
             b.prism(&poly, z0, z0 + f.height, &wall);
         }
     }
+    let bark = Paint::new("bark", [90, 72, 54]);
     for t in &back.trees {
-        let z0 = at(t.p) + t.height * (1.0 - d.crown_share);
-        // muted atmospheric woodland green with subtle per-tree variation so far woods blend with near crowns
+        let base_z = at(t.p);
+        let z0 = base_z + t.height * (1.0 - d.crown_share);
         let h = ((t.p[0] * 12.9898 + t.p[1] * 78.233).sin() * 43758.5453).fract().abs();
-        let gain = 0.88 + 0.24 * h;
+        let gain = 0.86 + 0.28 * h;
         let col = [
-            ((tree[0] as f64 * 0.55 + 38.0) * gain).clamp(0.0, 255.0).round() as u8,
-            ((tree[1] as f64 * 0.62 + 18.0) * gain).clamp(0.0, 255.0).round() as u8,
-            ((tree[2] as f64 * 0.55 + 24.0) * gain).clamp(0.0, 255.0).round() as u8,
+            ((tree[0] as f64 * 0.58 + 34.0) * gain).clamp(0.0, 255.0).round() as u8,
+            ((tree[1] as f64 * 0.64 + 18.0) * gain).clamp(0.0, 255.0).round() as u8,
+            ((tree[2] as f64 * 0.56 + 22.0) * gain).clamp(0.0, 255.0).round() as u8,
         ];
-        b.revolve(t.p, t.crown / 2.0, z0, at(t.p) + t.height, &d.crown, d.crown_sides, &Paint::new("ground", col));
+        // ground each far tree with a slender trunk so backdrop woods never float above hills
+        let trunk_r = (t.crown * 0.055).clamp(0.10, 0.35);
+        b.cylinder(t.p, trunk_r, base_z - 0.15, z0 + t.height * 0.12, 6, &bark);
+        b.revolve(t.p, t.crown / 2.0, z0, base_z + t.height, &d.crown, d.crown_sides, &Paint::new("foliage", col));
     }
     let asphalt = Paint::new("asphalt", pal.surface.get("asphalt").copied().unwrap_or(outside));
     for r in &back.roads {

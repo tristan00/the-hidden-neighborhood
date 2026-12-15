@@ -186,8 +186,8 @@ pub fn draw(b: &mut Builder, o: &Opening, p: &Place, d: &Defs) {
         "door" | "garage_door" => door(&mut at, o, def, &glass, w, z0, z1, r),
         // an open bay (a parking deck's): the cut only
         "open" => {}
-        // a vent through the wall: a grille of slats in its reveal, a pipe hole dark
-        "wall_vent" | "air_brick" | "pipe_hole" => vent(&mut at, o, &def.vent, w, z0, z1, r),
+        // a vent through the wall or foundation: a grille of slats in its reveal, a pipe hole dark
+        "wall_vent" | "air_brick" | "crawl_vent" | "pipe_hole" => vent(&mut at, o, &def.vent, w, z0, z1, r),
         _ => {
             // a sash raised (VIS-034): the gap under it dark, the window drawn over the rest
             let ajar = o.attrs.get("ajar").and_then(|v| v.parse::<f64>().ok()).map_or(0.0, |a| a.clamp(0.0, 1.0));
@@ -331,9 +331,38 @@ fn door(at: &mut At, o: &Opening, def: &Def, glass: &Paint, w: f64, z0: f64, z1:
             }
         }
         "sectional" => {
-            for j in 1..panels[1] {
-                let z = z0 + h * j as f64 / panels[1] as f64;
-                at.block(-w / 2.0, w / 2.0, -r, -r + dd.groove, z - dd.groove / 2.0, z + dd.groove / 2.0, &groove);
+            // perimeter jamb frame + horizontal section grooves + fielded panel insets
+            let jt = 0.045;
+            let frame_paint = Paint::new("frame", scale(c, 0.96));
+            at.block(-w / 2.0, -w / 2.0 + jt, -r, -r + 0.02, z0, z1, &frame_paint);
+            at.block(w / 2.0 - jt, w / 2.0, -r, -r + 0.02, z0, z1, &frame_paint);
+            at.block(-w / 2.0, w / 2.0, -r, -r + 0.02, z1 - jt, z1, &frame_paint);
+            let rows = panels[1].max(3);
+            let cols = panels[0].max(if w > 3.2 { 4 } else { 2 });
+            let g_th = (dd.groove * 1.8).max(0.016);
+            for j in 1..rows {
+                let z = z0 + h * j as f64 / rows as f64;
+                at.block(-w / 2.0 + jt, w / 2.0 - jt, -r, -r + dd.panel, z - g_th / 2.0, z + g_th / 2.0, &groove);
+            }
+            let inset = Paint::new("door", scale(c, 0.88));
+            let iw = (w - 2.0 * jt).max(0.2);
+            let cw = iw / cols as f64;
+            let rh = h / rows as f64;
+            let pad_x = (cw * 0.14).clamp(0.05, 0.14);
+            let pad_z = (rh * 0.18).clamp(0.04, 0.10);
+            for j in 0..rows {
+                let rz0 = z0 + j as f64 * rh + pad_z;
+                let rz1 = z0 + (j + 1) as f64 * rh - pad_z;
+                if rz1 <= rz0 {
+                    continue;
+                }
+                for i in 0..cols {
+                    let rx0 = -w / 2.0 + jt + i as f64 * cw + pad_x;
+                    let rx1 = -w / 2.0 + jt + (i + 1) as f64 * cw - pad_x;
+                    if rx1 > rx0 {
+                        at.block(rx0, rx1, -r, -r + dd.panel * 0.85, rz0, rz1, &inset);
+                    }
+                }
             }
         }
         "plank" => {
@@ -344,5 +373,13 @@ fn door(at: &mut At, o: &Opening, def: &Def, glass: &Paint, w: f64, z0: f64, z1:
             }
         }
         _ => {}
+    }
+    // entry door hardware (metallic handle + dark threshold sill) so doors read crisply from the street
+    if o.kind == "door" && h >= 1.5 && w >= 0.6 {
+        let handle = Paint::new("rail", [185, 178, 160]);
+        let hz = (z0 + 1.0).min(z1 - 0.3);
+        let hx = w / 2.0 - st.min(w * 0.16) * 0.85;
+        at.block(hx - 0.02, hx + 0.02, -r, -r + 0.045, hz - 0.06, hz + 0.06, &handle);
+        at.block(-w / 2.0, w / 2.0, -r, 0.02, z0, z0 + 0.03, &Paint::new("plinth", scale(c, 0.55)));
     }
 }

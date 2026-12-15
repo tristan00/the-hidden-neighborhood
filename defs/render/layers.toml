@@ -1,4 +1,5 @@
 # Ground surfaces lie in layers (crates/render_ground/src/ground/layers.rs), one per kind in the palette's
 # surface_order; bridges, markings and rails above them all.
-# vertical step between ground-surface layers (m), in surface_order
-layer_step = 0.004
+# vertical step between ground-surface layers (m), in surface_order: sub-millimetre step keeps
+# layers cleanly ordered in reverse-Z depth without lifting driveways or markings into mid-air
+layer_step = 0.0006

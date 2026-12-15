@@ -13,6 +13,7 @@ use crate::light::occlusion;
 use crate::material::Table;
 use anyhow::Result;
 use bevy::camera::visibility::VisibilityRange;
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use map::schema::Map;
 use render_kit::{Grid, Mesh as Tris, Piece};
@@ -364,12 +365,16 @@ pub fn spawn(mut commands: Commands, mut chunks: ResMut<Chunks>, defs: Res<Defs>
     for (row, centre, tris, entries) in built {
         let place = Transform::from_translation(to_bevy(centre));
         let material = MeshMaterial3d(table.handles[&row].clone());
+        let casts = defs.materials.row(&row).map_or(true, |(_, r)| r.cast_shadows);
         stats.add(tris);
         for (m, range) in entries {
-            match range {
+            let mut entity = match range {
                 Some(r) => commands.spawn((Mesh3d(meshes.add(m)), material.clone(), place, r)),
                 None => commands.spawn((Mesh3d(meshes.add(m)), material.clone(), place)),
             };
+            if !casts {
+                entity.insert(NotShadowCaster);
+            }
         }
     }
 }

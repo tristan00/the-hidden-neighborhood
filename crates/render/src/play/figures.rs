@@ -152,7 +152,10 @@ pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<
         }
         let (pose_str, prop_str) = a.pose(now);
         let swimming = ab.mode == sim::body::Mode::Swim;
-        let is_still = ab.speed == 0.0 && !swimming && !rebuild && ab.mode == sim::body::Mode::Ground;
+        // keep nearby figures (<35 m) and figures mid-transition alive with breathing, idle look,
+        // tail/ear cycles and smooth pose blending; skip redundant static re-skinning beyond 35 m
+        let anim_settled = shown.bodies.get(&a.id).is_some_and(|b| b.anim.state.mix.len() <= 1 && b.anim.state.speed <= 0.02);
+        let is_still = dist >= 35.0 && anim_settled && ab.speed == 0.0 && !swimming && !rebuild && ab.mode == sim::body::Mode::Ground;
         let followed = if is_still {
             shown.bodies.get_mut(&a.id).and_then(|b| {
                 let f = b.track.follow(pos, ab.yaw, dt);

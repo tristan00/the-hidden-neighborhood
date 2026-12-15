@@ -940,10 +940,17 @@ parts = [
 # a raised bed: 2.4 x 1.2 x 0.4 m of boards with soil
 [kind.raised_bed]
 size = [2.4, 1.2, 0.4]
-material = "prop"
+material = "deck"
 parts = [
-  { shape = "box", size = ["w", "d", "h"], colour = [140, 105, 70] },
-  { shape = "box", at = [0, 0, "h"], size = ["w - 0.08", "d - 0.08", 0.005], colour = [90, 70, 50] },
+  { shape = "box", at = [0, "d/2 - 0.04", 0], size = ["w", 0.08, "h"], colour = [138, 102, 68] },
+  { shape = "box", at = [0, "-d/2 + 0.04", 0], size = ["w", 0.08, "h"], colour = [138, 102, 68] },
+  { shape = "box", at = ["-w/2 + 0.04", 0, 0], size = [0.08, "d - 0.16", "h"], colour = [132, 98, 64] },
+  { shape = "box", at = ["w/2 - 0.04", 0, 0], size = [0.08, "d - 0.16", "h"], colour = [132, 98, 64] },
+  { shape = "box", at = ["-w/2 + 0.05", "-d/2 + 0.05", 0], size = [0.11, 0.11, "h + 0.02"], colour = [115, 84, 54] },
+  { shape = "box", at = ["w/2 - 0.05", "-d/2 + 0.05", 0], size = [0.11, 0.11, "h + 0.02"], colour = [115, 84, 54] },
+  { shape = "box", at = ["-w/2 + 0.05", "d/2 - 0.05", 0], size = [0.11, 0.11, "h + 0.02"], colour = [115, 84, 54] },
+  { shape = "box", at = ["w/2 - 0.05", "d/2 - 0.05", 0], size = [0.11, 0.11, "h + 0.02"], colour = [115, 84, 54] },
+  { shape = "box", at = [0, 0, "h - 0.06"], size = ["w - 0.14", "d - 0.14", 0.03], material = "soil", colour = [86, 68, 52] },
 ]
 # a woodpile: 2 x 0.6 x 1.2 m
 [kind.woodpile]
@@ -1782,3 +1789,15 @@ parts = [{ shape = "disc", axis = "z", r = "w/2", size = [0, 0, 0.003], colour =
 size = [0.0, 0.0, 0.0]
 material = "foliage"
 parts = []
+
+# a drainage culvert end / concrete headwall with recessed dark pipe bore and wing curbs
+[kind.culvert_end]
+size = [2.0, 0.6, 0.8]
+material = "wall/concrete"
+parts = [
+  { shape = "box", at = [0, 0, 0], size = ["w", 0.28, "h"], colour = [152, 150, 144] },
+  { shape = "box", at = [0, 0, "h"], size = ["w + 0.08", 0.34, 0.07], colour = [164, 162, 156] },
+  { shape = "box", at = ["-w/2 + 0.12", 0.26, 0], size = [0.22, 0.36, "h * 0.65"], colour = [146, 144, 138] },
+  { shape = "box", at = ["w/2 - 0.12", 0.26, 0], size = [0.22, 0.36, "h * 0.65"], colour = [146, 144, 138] },
+  { shape = "disc", axis = "y", at = [0, 0.15, "h * 0.36"], r = "min(h * 0.32, w * 0.26)", size = [0, 0.06, 0], sides = 12, material = "prop", colour = [24, 24, 26] },
+]

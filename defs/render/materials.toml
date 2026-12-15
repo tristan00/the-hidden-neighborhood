@@ -22,9 +22,9 @@
 # database (physicallybased.info): concrete, asphalt and brick 0.8-0.95, polished stone 0.3-0.6,
 # glazed tile and painted metal 0.3-0.6, glass and still water under 0.1, leaves 0.6-0.8.
 [material]
-ground = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, triplanar = true }
+ground = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
 curb = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = false }
-marking = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false }
+marking = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, cast_shadows = false }
 rail = { roughness = 0.35, metallic = 1.0, reflectance = 0.5, wet = false, snow = false, solid = false }
 bridge = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = true }
 wall = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = false, solid = true }
@@ -53,7 +53,7 @@ wire = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow =
 plinth = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = false, solid = true }
 frame = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
 trim = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
-glass = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, look = "rooms" }
+glass = { roughness = 0.05, metallic = 0.0, reflectance = 0.72, wet = false, snow = false, solid = true, look = "rooms" }
 # glazing with the map's own interior behind it (render_buildings draws fill/interior's rooms):
 # seen through while keeping crisp architectural sky reflections from outside
 "glass/clear" = { roughness = 0.05, metallic = 0.0, reflectance = 0.65, wet = false, snow = false, solid = true, alpha = 0.22 }
@@ -61,23 +61,23 @@ glass = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow
 # at the top (asphalt, concrete 0.8-0.95, setts and flags 0.7-0.8, grass 0.8); water and glass smooth (under 0.1),
 # painted vehicle bodies and fabric as painted metal and cloth (0.3-0.6 and 0.8-0.9, Physically Based
 # database), steel rail metallic, timber deck and sleepers as wood
-asphalt = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "asphalt", wet = true, snow = true, solid = false, triplanar = true }
-paving = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "flags", wet = true, snow = true, solid = false }
-concrete = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = false }
-sett = { roughness = 0.75, metallic = 0.0, reflectance = 0.5, texture = "setts", wet = true, snow = true, solid = false }
-gravel = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, triplanar = true }
-soil = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, triplanar = true }
+asphalt = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "asphalt", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
+paving = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "flags", wet = true, snow = true, solid = false, cast_shadows = false }
+concrete = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = false, cast_shadows = false }
+sett = { roughness = 0.75, metallic = 0.0, reflectance = 0.5, texture = "setts", wet = true, snow = true, solid = false, cast_shadows = false }
+gravel = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
+soil = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
 # bark mulch (wood chips 10-50 mm, the common grade of landscape mulch) and leaf litter, matte as soil
-mulch = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "chips", wet = true, snow = true, solid = false, triplanar = true }
-litter = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "litter", wet = true, snow = true, solid = false, triplanar = true }
-grass = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grass", wet = false, snow = true, solid = false, triplanar = true }
-water = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = false, look = "water" }
+mulch = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "chips", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
+litter = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "litter", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
+grass = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grass", wet = false, snow = true, solid = false, triplanar = true, cast_shadows = false }
+water = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = false, look = "water", cast_shadows = false }
 # a pool: water seen to its floor
-"water/pool" = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = false, look = "clear_water" }
+"water/pool" = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = false, look = "clear_water", cast_shadows = false }
 deck = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "weatherboard", wet = true, snow = true, solid = true }
 track = { roughness = 0.35, metallic = 1.0, reflectance = 0.5, wet = false, snow = false, solid = false }
 sleeper = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false }
-ballast = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, triplanar = true }
+ballast = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
 vehicle = { roughness = 0.22, metallic = 0.2, reflectance = 0.6, wet = true, snow = true, solid = true }
 fabric = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, wet = true, snow = false, solid = true }
 # interiors (render_buildings interior.rs): room floors, inner walls (plaster), stairs (timber)
@@ -137,7 +137,7 @@ figure_knit = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "k
 figure_leather = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, texture = "crease", wet = true, snow = false, solid = false }
 figure_prop = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = false }
 # a surface giving off its own light only (lit faces of screens and signs where a piece asks for it)
-unlit = { roughness = 1.0, metallic = 0.0, reflectance = 0.0, wet = false, snow = false, solid = false, look = "unlit" }
+unlit = { roughness = 1.0, metallic = 0.0, reflectance = 0.0, wet = false, snow = false, solid = false, look = "unlit", cast_shadows = false }
 
 # How a painted texture is baked (crates/render/src/material/bake.rs):
 [bake]
@@ -404,37 +404,37 @@ layer = [{ kind = "cells", per_m = 15.0, jitter = 0.9, joint = 0.01, share = 1.0
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "oval", per_m = 15.0, size = 0.08, spread = 0.15, vein = 0.12, curl = 0.25, teeth = 0.1, relief = 0.002, rough = 0.7 }]
+layer = [{ kind = "leaves", shape = "oval", per_m = 20.0, size = 0.09, spread = 0.22, vein = 0.14, curl = 0.3, teeth = 0.12, relief = 0.003, rough = 0.65 }]
 
 [texture.leaf_lobed]
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "lobed", per_m = 11.0, size = 0.11, spread = 0.15, vein = 0.12, curl = 0.25, teeth = 0.0, relief = 0.002, rough = 0.7 }]
+layer = [{ kind = "leaves", shape = "lobed", per_m = 15.0, size = 0.12, spread = 0.22, vein = 0.14, curl = 0.3, teeth = 0.0, relief = 0.003, rough = 0.65 }]
 
 [texture.leaf_heart]
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "heart", per_m = 14.0, size = 0.08, spread = 0.15, vein = 0.1, curl = 0.25, teeth = 0.05, relief = 0.002, rough = 0.7 }]
+layer = [{ kind = "leaves", shape = "heart", per_m = 18.0, size = 0.09, spread = 0.22, vein = 0.12, curl = 0.3, teeth = 0.05, relief = 0.003, rough = 0.65 }]
 
 [texture.leaf_palmate]
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "palmate", per_m = 9.0, size = 0.08, spread = 0.15, vein = 0.08, curl = 0.25, teeth = 0.0, relief = 0.002, rough = 0.7 }]
+layer = [{ kind = "leaves", shape = "palmate", per_m = 13.0, size = 0.095, spread = 0.22, vein = 0.1, curl = 0.3, teeth = 0.0, relief = 0.003, rough = 0.65 }]
 
 [texture.leaf_wedge]
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "wedge", per_m = 14.0, size = 0.06, spread = 0.15, vein = 0.0, curl = 0.2, teeth = 0.0, relief = 0.002, rough = 0.7 }]
+layer = [{ kind = "leaves", shape = "wedge", per_m = 18.0, size = 0.075, spread = 0.22, vein = 0.0, curl = 0.25, teeth = 0.0, relief = 0.003, rough = 0.65 }]
 
 [texture.leaf_needle]
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "needle", per_m = 40.0, size = 0.04, spread = 0.1, vein = 0.0, curl = 0.1, teeth = 0.0, relief = 0.001, rough = 0.6 }]
+layer = [{ kind = "leaves", shape = "needle", per_m = 52.0, size = 0.048, spread = 0.16, vein = 0.0, curl = 0.14, teeth = 0.0, relief = 0.0015, rough = 0.58 }]
 
 # People's and animals' surfaces (render_figures' keys): a plain weave of 1.5 mm yarns (a cotton
 # shirting's 30-40 threads a cm is finer; at a figure's distance the weave reads, not the thread),
@@ -484,24 +484,23 @@ macro_tone = 0.14
 macro_rough = 0.12
 
 [look.rooms]
-# a room 4 m along the pane and 5 m deep (a living room of 16-20 m2: Neufert, Architects' Data, 4th
-# ed., dwellings), a storey 3 m floor to floor (defs/render/parts.toml's storey)
-room = [4.0, 5.0, 3.0]
-# by day a room's walls are lit by the daylight through its windows: an average daylight factor of
-# 2 % (BS 8206-2:2008, the recommended minimum for living rooms)
-daylight_factor = 0.02
+# a room 2.8 m along the pane and 4.5 m deep, a storey 3 m floor to floor (defs/render/parts.toml)
+room = [2.8, 4.5, 3.0]
+# by day an unlit room behind glass reads deep and dark compared to sunlit facades (0.8% effective
+# interior daylight factor through double glazing), letting crisp sky reflections dominate
+daylight_factor = 0.008
 # floor, ceiling and side-wall shades of the room's colour (SLL Code for Lighting 2012)
-floor_shade = 0.4
-ceiling_shade = 1.4
-side_shade = 0.82
-# a lit room: 150 lux on its walls (SLL Code for Lighting: domestic living rooms 50-300 lux)
-lamp_lux = 150.0
+floor_shade = 0.35
+ceiling_shade = 1.35
+side_shade = 0.80
+# a lit room: 240 lux on its walls (warm domestic living space)
+lamp_lux = 240.0
 # a window lit by the sim (Sim::lights) lights the pane within a metre of its point: half a
 # typical window's width with its frame
 lit_radius = 1.0
-# share of rooms lit at night when no live sim supplies window lights, and their warm 2700 K tint
-night_share = 0.35
-night_tint = [255, 214, 165]
+# share of rooms lit at night when no live sim supplies window lights, and their warm 2600 K tint
+night_share = 0.48
+night_tint = [255, 206, 148]
 # the lamp under the ceiling's middle: a shade 0.15 m across its radius, glowing at 3,000 cd/m2 (an
 # opal or fabric shade over a domestic lamp: diffusers run 1,000-10,000 cd/m2, SLL Lighting Handbook
 # 2009, luminaire luminance)
@@ -542,7 +541,7 @@ shiver = [0.001, 4.0]
 # client's near fade) and seen within about 80 degrees of edge-on (facing under 0.2, the cosine of
 # 78 degrees: a card seen that thin is a sliver that flickers)
 fade_near = 1.0
-fade_edge = 0.10
+fade_edge = 0.06
 
 [look.wear]
 # rain streaks: how much a fully worn wall darkens under them, their spacing along it and length

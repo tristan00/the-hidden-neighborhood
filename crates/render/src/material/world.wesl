@@ -256,9 +256,14 @@ fn room(p: vec3<f32>, n: vec3<f32>, colour: vec3<f32>) -> vec3<f32> {
         let r = length(hit * vec3<f32>(size.x, 0.0, size.y));
         lamp = select(0.0, surface.lamp.y, lit && dy > 0.0 && r < surface.lamp.x);
     }
-    let room_var = 0.85 + 0.3 * fract(rh * 7.31);
-    let light_tint = select(vec3<f32>(1.0), surface.bounce.yzw, lit);
-    return (colour * room_var * shade * depth_fade * light_tint * lux / PI + light_tint * lamp) * surface.lamp.z;
+    let room_var = 0.82 + 0.36 * fract(rh * 7.31);
+    // subtle per-room colour temperature variation at night (cosy amber 2300K to soft white 3200K)
+    let temp = fract(rh * 29.7);
+    let warm_tint = mix(surface.bounce.yzw * vec3<f32>(1.08, 0.92, 0.78), mix(surface.bounce.yzw, vec3<f32>(1.0, 0.96, 0.90), 0.55), temp);
+    let light_tint = select(vec3<f32>(0.86, 0.91, 1.0), warm_tint, lit);
+    // soft upper-pane valence/curtain shadow so windows read with lived-in interior depth
+    let curtain = 1.0 - 0.18 * smoothstep(0.68, 0.98, f.y) * step(0.45, fract(rh * 13.1));
+    return (colour * room_var * shade * depth_fade * curtain * light_tint * lux / PI + light_tint * lamp) * surface.lamp.z;
 }
 
 // rain-ring normal slope on water or standing puddles, attenuated smoothly as cell size falls
@@ -395,7 +400,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let flat_solid = select(0.0, 1.0, kind < 0.5 && !clear_glass);
     let puddle = flat_solid * smoothstep(0.50, 0.68, puddle_n) * smoothstep(0.92, 0.99, up);
     let wet = surface.weather.x * surface.answer.x * clamp(0.76 + 0.40 * macro01, 0.0, 1.0);
-    let wet_albedo = mix(surface.weather.w, surface.weather.w * 0.58, puddle);
+    let wet_albedo = mix(surface.weather.w, surface.weather.w * 0.76, puddle);
     let wet_rough = mix(max(surface.answer.z * 3.0, 0.30), 0.04, puddle);
     colour = mix(colour, colour * wet_albedo, wet);
     rough = mix(rough, min(rough, wet_rough), wet);
@@ -407,11 +412,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let rp = rain_ripple(p.xz, surface.ripples.x * 1.35, globals.time, length(fwidth(p.xz))) * 0.32 * puddle_film;
         pn = normalize(pn + vec3<f32>(-rp.x, 0.0, -rp.y));
         pbr_input.N = pn;
-        // restrained Fresnel overcast sky reflection on standing water pools (occluded under eaves/trees via sky)
+        // Fresnel overcast sky reflection on standing water pools (occluded under eaves/trees via sky)
         let ndotv = clamp(dot(pn, pbr_input.V), 0.0, 1.0);
         let fres = 0.02 + 0.98 * pow(1.0 - ndotv, 5.0);
-        let sky_lum = (surface.place.x / PI) * 0.028 * sky;
-        emit = emit + vec3<f32>(0.78, 0.84, 0.92) * sky_lum * fres * puddle_film;
+        let sky_lum = (surface.place.x / PI) * 0.042 * sky;
+        emit = emit + vec3<f32>(0.76, 0.83, 0.93) * sky_lum * fres * puddle_film;
     }
     let snow = surface.weather.y * surface.answer.y * smoothstep(surface.weather.z - 0.08, surface.weather.z + 0.08, up);
     colour = mix(colour, surface.snow.rgb, snow);
